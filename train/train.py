@@ -357,6 +357,11 @@ def main():
                     help="exponent of the error in the training loss; above 2 concentrates on the "
                          "positions the network gets most wrong (held-out loss is always squared error)")
     ap.add_argument("--weight-decay", type=float, default=0.01)
+    ap.add_argument("--pin-scale", type=float, default=170.0, metavar="K",
+                    help="multiply the finished network's output so that sigmoid(evaluation / K) "
+                         "best predicts the results of the held-out games: gives every network the "
+                         "same size of numbers, which the search's margins depend on. 170 is where "
+                         "the search of 0.2.x plays best (HISTORY.md); 0 leaves the output as trained")
     ap.add_argument("--output-scale", type=float, default=1.0,
                     help="multiply the finished network's output by this before export, "
                          "to study how the search responds to the scale of the evaluation")
@@ -478,24 +483,41 @@ def main():
                       f"lr {sched.get_last_lr()[0]:.2e}  {rate / 1e6:.2f}M positions/s", flush=True)
                 running, sampled = 0.0, 0
 
-    if args.output_scale != 1.0:
+    # Measured before any rescaling of the output: the loss of this run, and
+    # two measures that mean the same whatever the settings of the run, squared
+    # error against the search score alone and against the result alone.
+    final_loss = validate()
+    with torch.no_grad():
+        against_score = against_result = 0.0
+        evals, results = [], []
+        for i in range(0, n_val, 65536):
+            us, them, bucket, score, result, trusted = unpack(val[i: i + 65536])
+            value = net(us, them, bucket)
+            p = torch.sigmoid(value)
+            against_score += ((p - torch.sigmoid(score / SCALE)) ** 2).sum().item()
+            against_result += ((p - result) ** 2).sum().item()
+            evals.append((value * SCALE)[trusted > 0].cpu().numpy())
+            results.append(result[trusted > 0].cpu().numpy())
+
+    # The size of the network's numbers. The search compares the evaluation
+    # with margins in centipawns, so the same network plays differently when
+    # its output is multiplied by a constant, and what size training produces
+    # depends on the data, the result weight and even the learning rate.
+    # Measured as for the data (fit_scale): the k for which
+    # sigmoid(evaluation / k) best predicts the results of the held-out games.
+    own_k = fit_scale(np.concatenate(evals), np.concatenate(results)) if n_val else SCALE
+    factor = args.output_scale * (args.pin_scale / own_k if args.pin_scale else 1.0)
+    print(f"the network's evaluation predicts held-out results best at k = {own_k:.0f}"
+          + (f"; output multiplied by {factor:.3f}" if factor != 1.0 else ""))
+    if factor != 1.0:
         with torch.no_grad():
-            net.out_w.mul_(args.output_scale)
-            net.out_b.mul_(args.output_scale)
+            net.out_w.mul_(factor)
+            net.out_b.mul_(factor)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     torch.save(net.state_dict(), out.with_suffix(".pt"))
     net.export(out)
-    print(f"wrote {out} ({out.stat().st_size:,} bytes), held-out loss {validate():.6f}")
-    # Two measures that mean the same whatever the settings of this run:
-    # squared error against the search score alone and against the result alone.
-    with torch.no_grad():
-        against_score = against_result = 0.0
-        for i in range(0, n_val, 65536):
-            us, them, bucket, score, result, _ = unpack(val[i: i + 65536])
-            p = torch.sigmoid(net(us, them, bucket))
-            against_score += ((p - torch.sigmoid(score / SCALE)) ** 2).sum().item()
-            against_result += ((p - result) ** 2).sum().item()
+    print(f"wrote {out} ({out.stat().st_size:,} bytes), held-out loss {final_loss:.6f}")
     print(f"held-out error against the score {against_score / max(n_val, 1):.6f}, "
           f"against the result {against_result / max(n_val, 1):.6f}")
 

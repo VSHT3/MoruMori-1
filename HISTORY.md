@@ -24,6 +24,49 @@ a public list.
 
 ## Versions
 
+### 0.2.1 (2026-12-14)
+
+Same search, same network shape. The network is trained properly, on more
+data, and its output has the size the search plays best with.
+
+- Network: (768 -> 256) x 2 -> 1 x 8, trained on 32.1M positions (10.5M
+  from self-play of the hand-written evaluation, 12.5M of 0.1.0, 12.0M of
+  0.2.0, less the held-out games and the positions with a capture pending),
+  learning rate 4e-3 on a cosine schedule instead of 1e-3 with constant
+  decay, 16 passes, result weight 0.1. Output multiplied by 0.652 so that
+  sigmoid(evaluation / 170) best predicts the held-out results. SHA-256
+  `7fcc1ffdede1c062989c7e83a8f16d42533fe3074ed8f583d69df4a0302a35bd`,
+  output scale 196. Bench 2787013.
+- Against 0.2.0 on the clock: **+167 +/- 27 Elo** (160 wins, 26 losses, 114
+  draws; 300 games at 5+0.05, one thread, 64 MB hash, `openings` v1, eight
+  games at a time on `nimue` with nothing else running).
+- Against the frozen hand-written evaluation (`scripts/elo.sh`): **+511 +/-
+  67 Elo** (368 wins, 8 losses, 24 draws; 400 games at 1+0.01). At 95% this
+  yardstick is nearly used up.
+- First strength estimate against an outside engine since the rule allowing
+  it (`AGENTS.md`): Stockfish 19 with `UCI_LimitStrength` and `UCI_Elo` set,
+  200 games per cell at 5+0.05, one thread, 64 MB hash, own openings, eight
+  games at a time, nothing else running. Score, then the rating it implies:
+
+  | | against "3100" | against "3190" |
+  |---|---|---|
+  | 0.2.0 | 49.0% (67 wins, 71 losses, 62 draws): 3093 +/- 37 | 40.0% (51, 91, 58): 3120 +/- 39 |
+  | 0.2.1 | 63.0% (93, 41, 66): 3192 +/- 38 | 57.3% (76, 47, 77): 3241 +/- 35 |
+
+  So about 3105 for 0.2.0 and about 3215 for 0.2.1 on that scale. This is a
+  local estimate, not a CCRL rating: one opponent, whose limited mode is
+  calibrated at a much slower clock and weakens itself by playing
+  deliberately worse moves now and then, which no ordinary engine does. Note
+  the gain: 110 here against 167 in the direct match. Self-play overstates
+  it, as expected.
+- Where the gain comes from, at 30000 nodes per move (tables under
+  "Experiments and lessons"): the training recipe about +100 on equal data,
+  the extra 12M positions about +30, the size of the output about +50.
+- The matches used the 0.2.0 binary loading this network; the release build
+  gives the same node count with it, so it is the same player.
+- Not in this version, trained but not yet matched: weight decay 0.1,
+  look-ahead targets, data with random moves. The search is untouched.
+
 ### 0.2.0 (2026-12-14)
 
 Same search, same network shape, much better network.
@@ -249,6 +292,32 @@ cap of eight times the budget is hit by 0.27% of searches. 7.8% of searches
 are of positions in check, which are not recorded. In the 12M positions of
 gen2, 11.6% have |score| > 1000 and 22% come from games that pass ply 200.
 
+**How small should the output be?** The 0.2.1 network before rescaling
+(its evaluation predicts held-out results best at k = 261), 1010 games each:
+
+| Output multiplied by | k | Elo in the pool |
+|---|---|---|
+| 0.40 | 104 | -23 +/- 16 |
+| 0.50 | 131 | +3 +/- 16 |
+| 0.60 | 157 | +27 +/- 16 |
+| 0.70 | 183 | +9 +/- 16 |
+| 0.85 | 222 | +14 +/- 16 |
+| 1.00 | 261 | -29 +/- 16 |
+
+A broad top between k = 150 and 220. Pinned at 170 (`train.py --pin-scale`,
+now the default), close to the hand-written evaluation's 141 that the
+search constants grew up with. When the search is tuned, this is the size
+it will be tuned for.
+
+**Weight decay and look-ahead targets, 32.1M positions** (held-out loss,
+then squared error against the result alone): decay 0.01 0.004497 /
+0.083686; 0.1 0.004457 / 0.083765; 0.3 0.004737 / 0.084788; 1.0 0.005931 /
+0.088298; 512 hidden with decay 0.3 0.004544 / 0.084199. Targets mixed
+with the scores of the following positions of the game (`--lookahead`):
+decay 0.5 0.004543 / 0.083303; 0.75 0.004705 / 0.082544. Looking ahead
+predicts the result better and the position's own score worse, as it must;
+whether it plays better is not known yet.
+
 **Wider is better even with little data.** Held-out loss at 5.5M positions:
 64 hidden 0.02302, 128 hidden 0.02272, 256 hidden 0.02218. Not yet matched.
 At 18.2M positions and result weight 0.1: 128 hidden 0.006740, 256 hidden
@@ -311,8 +380,9 @@ the correlation is 0.25. So there is a signal, but a weak one, and the
 training data leaves out exactly the tactical positions where it should be
 strongest. Parked until the data includes them.
 
-**Measurements made before the project-only rule** (kept as history, not to
-be repeated): against Stockfish limited to a stated rating at 5+0.05, the
+**Measurements made before the project-only rule** (kept as history; since
+2026-12-14 outside engines are allowed again for strength estimates only,
+see the 0.2.1 entry): against Stockfish limited to a stated rating at 5+0.05, the
 hand-written evaluation scored 90% against "2400", 57.5% against "2800" and
 31.9% against "3100" (80 games each); the first network scored 48% against
 "2900" and 24.5% against "3190" (100 games each, on a heavily loaded

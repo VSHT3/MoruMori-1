@@ -5,19 +5,37 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2022
-    timeout-minutes: 12
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     env:
       # Override target-cpu=native: do not inherit runner-specific instructions.
-      RUSTFLAGS: -C target-feature=+avx2,+crt-static
+      # x86-64-v3 = AVX2 plus popcnt, lzcnt, bmi1, fma (every AVX2 CPU has them).
+      # bmi2 stays off so the magic lookup is used, not PEXT, which is
+      # microcoded and slow on AMD Zen 1 and 2.
+      FLAGS: -C target-cpu=x86-64-v3 -C target-feature=-bmi2,+crt-static
+      TARGET: x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Test release and full perft
+        run: RUSTFLAGS="$FLAGS" cargo test --release --locked --target $TARGET -- --include-ignored
+      - name: Profile-guided build (as scripts/pgo.sh)
         run: |
-          cargo test --release --locked --target x86_64-pc-windows-msvc -- --include-ignored
-      - name: Build Windows x64 AVX2
-        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+          rustup component add llvm-tools
+          PROFDATA="$(rustc --print sysroot)/lib/rustlib/$TARGET/bin/llvm-profdata.exe"
+          RAW="$RUNNER_TEMP/pgo-raw"
+          RUSTFLAGS="$FLAGS -C profile-generate=$RAW" cargo build --release --locked --target $TARGET --target-dir target/pgo-gen
+          GEN=target/pgo-gen/$TARGET/release/MoruMori-1.exe
+          "$GEN" bench 13 | tail -1 | tee gen.txt
+          "$GEN" bench 15 > /dev/null
+          "$PROFDATA" merge -o "$RUNNER_TEMP/merged.profdata" "$RAW"
+          RUSTFLAGS="$FLAGS -C profile-use=$RUNNER_TEMP/merged.profdata" cargo build --release --locked --target $TARGET
+          target/$TARGET/release/MoruMori-1.exe bench 13 | tail -1 | tee use.txt
+          # PGO must not change search behaviour: same node count.
+          test "$(cut -d' ' -f1 gen.txt)" = "$(cut -d' ' -f1 use.txt)"
       - name: Verify embedded network, UCI, clocks and package
         run: python scripts/ccrl.py package
       - uses: actions/upload-artifact@v4

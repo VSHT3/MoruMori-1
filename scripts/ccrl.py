@@ -132,14 +132,16 @@ def draft(repo, digest):
     subject = f'{TITLE} — CCRL 40/15 and Blitz testing request'
     body = f'''Hi, we’re Damián and Alex, both from Slovakia. Could you test {TITLE} for CCRL 40/15 and Blitz?
 
-We built this UCI engine in Rust with AI coding assistance. The code is private. We trained the embedded neural network exclusively on games our own engine played against itself. We used no third-party weights or teacher evaluations for training.
+Engine: {TITLE}, UCI, written from scratch in Rust. Closed source, no homepage.
+Authors: Damián and Alex (Slovakia). AI-assisted: we wrote it with AI coding assistance.
+Credit: no code or weights from other engines. The embedded neural network was trained only on games our own engine played against itself, with no third-party weights, teacher evaluations or game databases.
 
-Our rough estimate is around 2,900 Elo from short local tests at 1+0.01. This is not a CCRL rating.
+Estimated strength: about 3,200 on one thread, from our own tests against Stockfish 19 limited to 3100 and 3190 at 5+0.05 (400 games). This is a local estimate, not a CCRL rating.
 
 Windows x64 AVX2 download: {url}
 SHA-256: {digest}
 
-Extract the ZIP and load the .exe in a UCI GUI. No external files or opening book are needed. Please use one thread, 256 MB hash, pondering off and the built-in evaluation.
+Extract the ZIP and load the .exe in a UCI GUI. The network is embedded; no external files, opening book or tablebases are used. UCI options: Hash, Threads, Move Overhead, EvalFile (leave it built-in). Recommended: 1 thread, 256 MB hash, pondering off (not supported).
 
 Thanks for your time!
 Damián and Alex'''

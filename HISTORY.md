@@ -41,6 +41,17 @@ with weight decay and look-ahead targets.
 - Against 0.2.1 on the clock: **+73 +/- 24 Elo** (105 wins, 43 losses, 152
   draws; 300 games at 5+0.05, one thread, 64 MB hash, `openings` v1, eight
   games at a time on `nimue` with nothing else running).
+- Strength estimate against Stockfish 19 limited to a stated rating, under
+  the conditions used for 0.2.1 (200 games per level at 5+0.05, one thread,
+  64 MB hash, own openings, eight games at a time, nothing else running):
+
+  | | against "3100" | against "3190" |
+  |---|---|---|
+  | 0.2.2 | 72.5% (119 wins, 29 losses, 52 draws): 3268 +/- 41 | 58.8% (88, 53, 59): 3251 +/- 36 |
+
+  So about 3260 for 0.2.2 on that scale, 45 above 0.2.1, where the direct
+  match says 73. A local estimate with the caveats given under 0.2.1, not
+  a CCRL rating.
 - The wider network searches 6% fewer nodes per second (4.80M against
   5.12M on the bench, same machine). The match above includes that cost.
 - At 30000 nodes per move the same network was +113 over 0.2.1, and a

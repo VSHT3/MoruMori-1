@@ -49,15 +49,53 @@ class Net(torch.nn.Module):
         super().__init__()
         self.hidden = hidden
         self.king_buckets = king_buckets
-        self.n_inputs = (max(king_buckets) + 1) * 768
-        # One extra all-zero row that padding indices point at.
+        self.n_buckets = max(king_buckets) + 1
+        self.n_inputs = self.n_buckets * 768
+        # One extra row that padding indices point at; it is never used.
         self.ft_w = torch.nn.Parameter(torch.empty(self.n_inputs + 1, hidden).uniform_(-0.1, 0.1))
         self.ft_b = torch.nn.Parameter(torch.zeros(hidden))
         bound = 1 / math.sqrt(2 * hidden)
         self.out_w = torch.nn.Parameter(torch.empty(OUTPUT_BUCKETS, 2 * hidden).uniform_(-bound, bound))
         self.out_b = torch.nn.Parameter(torch.zeros(OUTPUT_BUCKETS))
 
+    def accumulate(self, idx):
+        """One side's accumulator from its feature indices (padded to 32).
+
+        All of a position's inputs lie in one king bucket, so the layer is the
+        product of a 0/1 matrix (positions x 768) with that bucket's weights.
+        On a GPU that is several times faster than summing looked-up rows,
+        whose gradient is a scatter in which thousands of positions collide
+        on the same few rows.
+        """
+        n = idx.shape[0]
+        king = idx[:, 0] // 768  # the first entry is always a real piece
+        local = torch.where(idx < self.n_inputs, idx - king[:, None] * 768, 768)
+        x = torch.zeros(n, 769, device=idx.device, dtype=self.ft_w.dtype).scatter_(1, local, 1.0)[:, :768]
+        w = self.ft_w[: self.n_inputs]
+        if self.n_buckets == 1:
+            return x @ w + self.ft_b
+        # One product per king bucket, over the positions that use it.
+        w = w.view(self.n_buckets, 768, self.hidden)
+        order = torch.argsort(king)
+        x = x[order]
+        parts, start = [], 0
+        for b, count in enumerate(torch.bincount(king, minlength=self.n_buckets).tolist()):
+            if count:
+                parts.append(x[start: start + count] @ w[b])
+            start += count
+        back = torch.empty_like(order)
+        back[order] = torch.arange(n, device=idx.device)
+        return torch.cat(parts)[back] + self.ft_b
+
     def forward(self, us, them, bucket):
+        a, b = self.accumulate(us), self.accumulate(them)
+        x = torch.cat((a.clamp(0, 1) ** 2, b.clamp(0, 1) ** 2), dim=1)
+        # Every output bucket at once, then each position's own: again much
+        # cheaper to differentiate than picking a row of weights per position.
+        return torch.addmm(self.out_b, x, self.out_w.t()).gather(1, bucket[:, None]).squeeze(1)
+
+    def forward_by_lookup(self, us, them, bucket):
+        """The same function written the obvious way, to check `forward` against."""
         pad = self.n_inputs
         a = F.embedding_bag(us, self.ft_w, padding_idx=pad, mode="sum") + self.ft_b
         b = F.embedding_bag(them, self.ft_w, padding_idx=pad, mode="sum") + self.ft_b
@@ -230,33 +268,45 @@ def main():
 
     torch.manual_seed(args.seed)
     device = "cuda"
-    torch.backends.cuda.matmul.allow_tf32 = True
+    # Full-precision products: the reduced-precision mode is under a tenth
+    # faster here and perturbs every accumulator.
+    torch.backends.cuda.matmul.allow_tf32 = False
 
-    parts = []
+    kept, held, extreme, noisy = [], [], 0, 0
     for path in args.data:
         raw = np.fromfile(path, dtype=np.uint8)
-        parts.append(raw[: len(raw) // RECORD * RECORD].reshape(-1, RECORD))
-    data = np.concatenate(parts) if len(parts) > 1 else parts[0]
-    # Positions whose best move was a capture or promotion are marked by the
-    # generator and are not evaluation targets.
-    quiet = (data[:, 27] & NOISY_FLAG) == 0
-    data = data[quiet]
-    score = data[:, 24:26].copy().view("<i2")[:, 0]
-    keep = np.abs(score.astype(np.int32)) <= args.max_score
-    data = data[keep]
-    # Games are stored whole, so the tail is a set of games the training never sees.
-    n_val = min(len(data) // 50, 500_000)
-    train = torch.from_numpy(data[: len(data) - n_val]).to(device)
-    val = torch.from_numpy(data[len(data) - n_val:]).to(device)
-    n = train.shape[0]
-    print(f"{n:,} training positions, {n_val:,} held out ({(~keep).sum():,} dropped for extreme scores, "
-          f"{(~quiet).sum():,} with a capture pending)")
+        data = raw[: len(raw) // RECORD * RECORD].reshape(-1, RECORD)
+        # Positions whose best move was a capture or promotion are marked by
+        # the generator and are not evaluation targets.
+        quiet = (data[:, 27] & NOISY_FLAG) == 0
+        data = data[quiet]
+        score = data[:, 24:26].copy().view("<i2")[:, 0]
+        keep = np.abs(score.astype(np.int32)) <= args.max_score
+        data = data[keep]
+        extreme += int((~keep).sum())
+        noisy += int((~quiet).sum())
+        # Games are stored whole, so the tail of a file is a set of games the
+        # training never sees. Holding out part of every file keeps the
+        # held-out set the same mixture as the training set.
+        tail = min(len(data) // 50, 500_000)
+        kept.append(data[: len(data) - tail])
+        held.append(data[len(data) - tail:])
+    train = torch.from_numpy(np.concatenate(kept)).to(device)
+    val = torch.from_numpy(np.concatenate(held)).to(device)
+    del kept, held
+    n, n_val = train.shape[0], val.shape[0]
+    print(f"{n:,} training positions, {n_val:,} held out ({extreme:,} dropped for extreme scores, "
+          f"{noisy:,} with a capture pending)")
 
     layout = king_bucket_layouts()[args.king_buckets]
     net = Net(args.hidden, layout).to(device)
     if args.resume:
         net.load_state_dict(torch.load(args.resume, map_location=device))
     unpack = Unpacker(layout, device)
+    with torch.no_grad():
+        sample = unpack(train[:4096])[:3]
+        gap = (net(*sample) - net.forward_by_lookup(*sample)).abs().max().item()
+        assert gap < 1e-4, f"the two ways of computing the network disagree by {gap}"
     opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=0.01)
     steps = int(args.epochs * n / args.batch)
     sched = torch.optim.lr_scheduler.LambdaLR(
@@ -277,7 +327,7 @@ def main():
             total += loss_on(chunk).item() * len(chunk)
         return total / max(n_val, 1)
 
-    start, step, running = time.time(), 0, 0.0
+    start, step, running, sampled = time.time(), 0, 0.0, 0
     per_epoch = n // args.batch
     print(f"{steps:,} steps of {args.batch:,} ({per_epoch:,} per pass), hidden {args.hidden}, "
           f"{args.king_buckets} king bucket(s), result weight {args.wdl}")
@@ -292,13 +342,15 @@ def main():
             opt.step()
             sched.step()
             net.clip()
-            running += loss.item() if step % 50 == 0 else 0.0
+            if step % 50 == 0:
+                running += loss.item()
+                sampled += 1
             step += 1
             if step % 2000 == 0 or step == steps:
                 rate = step * args.batch / (time.time() - start)
-                print(f"step {step:>7,}/{steps:,}  train {running / 40:.6f}  held-out {validate():.6f}  "
+                print(f"step {step:>7,}/{steps:,}  train {running / max(sampled, 1):.6f}  held-out {validate():.6f}  "
                       f"lr {sched.get_last_lr()[0]:.2e}  {rate / 1e6:.2f}M positions/s", flush=True)
-                running = 0.0
+                running, sampled = 0.0, 0
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -307,7 +359,7 @@ def main():
     print(f"wrote {out} ({out.stat().st_size:,} bytes), held-out loss {validate():.6f}")
 
     # How much does rounding to integers cost, and does the engine agree?
-    sample = val[:: max(n_val // 400, 1)][:400]
+    sample = val[:: max(n_val // 400, 1)][:400]  # spread over every file's held-out games
     with torch.no_grad():
         us, them, bucket, _, _ = unpack(sample)
         exact = (net(us, them, bucket) * SCALE).cpu().numpy()

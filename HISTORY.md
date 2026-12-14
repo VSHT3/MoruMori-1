@@ -721,6 +721,48 @@ temperatures and budgets. The laptop spends the night of 2026-12-14 on
 two such runs side by side (2500 and 1250 nodes, 9 threads each, network
 r004 of the loop) so that the budgets can be compared at equal time.
 
+**A 1250-node position is worth a little less than a 2500-node one, and
+costs half.** From the loop's alternating segments, 512 wide, default
+recipe: segments 1 and 3 (40.0M positions at 2500 nodes per move) against
+segments 2 and 4 (40.0M at 1250). At 30000 nodes the half-budget network
+scored **-17 +/- 16** (326 wins, 376 losses, 308 draws; 1010 games). The
+generator made the 2500-node segments at 10,600 positions a second and the
+1250-node ones at 22,200, so for the same time the half budget gives twice
+the positions, and at this size twice the data has been worth far more
+than 17 (rounds r001 to r004 of the loop: 1.76 times the data, +67). So
+the cheaper position wins on the clock that matters, generating time. Not
+a clean test: segment 3 was played by network r002 and segment 4 by r003,
+and the equal-time comparison (80M against 40M) could not be run because
+the machine was switched off for the night. The question of how far down
+this goes is open: 72 minutes at 625 nodes were made on the laptop the
+same night.
+
+**The loop's first night: +67 over the 0.2.3 network in two and a half
+hours.** `scripts/loop.sh`, 2026-12-14 from 21:30, stopped by hand at 23:49
+because the desktop was switched off for the night. It generates 20M
+positions at a time with the best network so far (30 threads, 2500 and
+1250 nodes per move in turn), trains a 512-wide network from scratch on
+everything (the 70.0M of 0.2.3, the laptop's 20.5M, and its own segments),
+plays it against the best and against the 0.2.3 network (1010 games each
+at 30000 nodes) and promotes it at +7 or more.
+
+| Round | Positions | Held-out loss | Against the best before it | Against the 0.2.3 network | |
+|---|---|---|---|---|---|
+| r001 | 75.9M | 0.003941 | +4 +/- 16 | +4 +/- 16 | kept |
+| r002 | 98.9M | 0.003757 | +36 +/- 16 | +36 +/- 16 | promoted |
+| r003 | 117.9M | 0.003655 | +14 +/- 15 | +43 +/- 15 | promoted |
+| r004 | 133.7M | 0.003572 | +13 +/- 15 | **+67 +/- 17** | promoted |
+| r005 | 149.5M | 0.003542 | +7 +/- 15 | +62 +/- 15 | kept |
+
+The best network is r004 (`nets/loop/best.nnue` on Nimue, SHA-256 starting
+`f41bc9f66d1fe6e5`; not in git, not released: a release needs its match on
+the clock, and by the two releases before it about two thirds of a
+fixed-node gain arrives there). Four segments were completed, 80.0M
+positions: 10,600 a second at 2500 nodes and 22,200 at 1250 with all
+cores, less while the fast cores were lent to the strength matches. More
+data kept paying at every step up to 134M; the last 16M added nothing
+that 1010 games can see.
+
 **Measurements made before the project-only rule** (kept as history; since
 2026-12-14 outside engines are allowed again for strength estimates only,
 see the 0.2.1 entry): against Stockfish limited to a stated rating at 5+0.05, the

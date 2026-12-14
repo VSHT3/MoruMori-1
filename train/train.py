@@ -208,6 +208,29 @@ class Unpacker:
         return us, them, bucket, score, result, trusted
 
 
+def fit_scale(score, result):
+    """The k for which sigmoid(score / k) best predicts the games' results.
+
+    It measures the units a file's scores are in. Each generation of data is
+    labelled by a different evaluation, and their centipawns are not the
+    same size: the same advantage was called 140 by the hand-written
+    evaluation, 375 by the first network and 215 by the second.
+    """
+    if len(score) > 2_000_000:
+        pick = np.random.default_rng(0).choice(len(score), 2_000_000, replace=False)
+        score, result = score[pick], result[pick]
+    score, result = score.astype(np.float64), result.astype(np.float64)
+
+    def loss(k):
+        return float(np.mean((1 / (1 + np.exp(-score / k)) - result) ** 2))
+
+    grid = np.geomspace(30, 3000, 47)
+    best = min(grid, key=loss)
+    for step in (1.05, 1.01, 1.002):
+        best = min((best / step ** i for i in range(-5, 6)), key=loss)
+    return float(best)
+
+
 def trunc_div(a, b):
     q = abs(a) // abs(b)
     return q if (a >= 0) == (b >= 0) else -q
@@ -292,6 +315,10 @@ def main():
                          "per step, or along half a cosine (stays high for longer)")
     ap.add_argument("--wdl", type=float, default=0.4, help="weight of the game result against the search score")
     ap.add_argument("--max-score", type=int, default=4000, help="drop positions with a larger |score|")
+    ap.add_argument("--normalise", type=float, default=0.0, metavar="K",
+                    help="rescale every file's scores so that sigmoid(score / K) best predicts that "
+                         "file's game results, putting data labelled by different evaluations into "
+                         "the same units; 0 leaves the scores as they are")
     ap.add_argument("--sigmoid-scale", type=float, default=SCALE,
                     help="centipawns per unit when scores are squashed for the loss; larger values "
                          "put more weight on getting big advantages right")
@@ -299,6 +326,9 @@ def main():
                     help="exponent of the error in the training loss; above 2 concentrates on the "
                          "positions the network gets most wrong (held-out loss is always squared error)")
     ap.add_argument("--weight-decay", type=float, default=0.01)
+    ap.add_argument("--output-scale", type=float, default=1.0,
+                    help="multiply the finished network's output by this before export, "
+                         "to study how the search responds to the scale of the evaluation")
     ap.add_argument("--resume", help="checkpoint to continue from")
     ap.add_argument("--engine", default="target/release/MoruMori-1", help="binary used to verify the export; it must be built for this network shape "
                          "(\"none\" skips the check)")
@@ -320,16 +350,24 @@ def main():
         quiet = (data[:, 27] & NOISY_FLAG) == 0
         data = data[quiet]
         score = data[:, 24:26].copy().view("<i2")[:, 0]
+        if args.normalise:
+            # Bring this file's scores into common units (see fit_scale).
+            trusted = ((data[:, 27] & EXPLORED_FLAG) == 0) & (np.abs(score.astype(np.int32)) <= args.max_score)
+            k = fit_scale(score[trusted], data[trusted, 26] / 2)
+            score = np.clip(np.rint(score * (args.normalise / k)), -32767, 32767).astype("<i2")
+            data[:, 24:26] = score.view(np.uint8).reshape(-1, 2)
+            print(f"{path}: scores predict results best at k = {k:.0f}, multiplied by {args.normalise / k:.3f}")
         keep = np.abs(score.astype(np.int32)) <= args.max_score
         data = data[keep]
         extreme += int((~keep).sum())
         noisy += int((~quiet).sum())
-        # Games are stored whole, so the tail of a file is a set of games the
-        # training never sees. Holding out part of every file keeps the
-        # held-out set the same mixture as the training set.
-        tail = min(len(data) // 50, 500_000)
-        kept.append(data[: len(data) - tail])
-        held.append(data[len(data) - tail:])
+        # Games are stored whole, so the start of a file is a set of games
+        # the training never sees. Holding out part of every file keeps the
+        # held-out set the same mixture as the training set, and taking it
+        # from the start keeps it the same games while a file is still growing.
+        head = min(len(data) // 50, 500_000)
+        held.append(data[:head])
+        kept.append(data[head:])
     train = torch.from_numpy(np.concatenate(kept)).to(device)
     val = torch.from_numpy(np.concatenate(held)).to(device)
     del kept, held
@@ -399,11 +437,26 @@ def main():
                       f"lr {sched.get_last_lr()[0]:.2e}  {rate / 1e6:.2f}M positions/s", flush=True)
                 running, sampled = 0.0, 0
 
+    if args.output_scale != 1.0:
+        with torch.no_grad():
+            net.out_w.mul_(args.output_scale)
+            net.out_b.mul_(args.output_scale)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     torch.save(net.state_dict(), out.with_suffix(".pt"))
     net.export(out)
     print(f"wrote {out} ({out.stat().st_size:,} bytes), held-out loss {validate():.6f}")
+    # Two measures that mean the same whatever the settings of this run:
+    # squared error against the search score alone and against the result alone.
+    with torch.no_grad():
+        against_score = against_result = 0.0
+        for i in range(0, n_val, 65536):
+            us, them, bucket, score, result, _ = unpack(val[i: i + 65536])
+            p = torch.sigmoid(net(us, them, bucket))
+            against_score += ((p - torch.sigmoid(score / SCALE)) ** 2).sum().item()
+            against_result += ((p - result) ** 2).sum().item()
+    print(f"held-out error against the score {against_score / max(n_val, 1):.6f}, "
+          f"against the result {against_result / max(n_val, 1):.6f}")
 
     # How much does rounding to integers cost, and does the engine agree?
     sample = val[:: max(n_val // 400, 1)][:400]  # spread over every file's held-out games

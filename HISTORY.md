@@ -173,7 +173,10 @@ near being the bottleneck: generating games and playing test matches are.
 **Held-out losses changed meaning at commit `375f3d6`.** Before it the
 held-out set was the tail of the last data file, afterwards the last 2% of
 every file. The same network scores 0.006515 on the old set and 0.004898 on
-the new one. Compare losses only within one of the two.
+the new one. Compare losses only within one of the two. From the commit after
+`2b3e45b` the held-out games are the first 2% of every file instead of the
+last, so that the set stays the same while a file is still being written;
+that changes the numbers once more, slightly.
 
 **Round the output weights finely.** Storing them at a scale chosen per
 network instead of a fixed 1/64 cut the loss caused by rounding from 0.6% to

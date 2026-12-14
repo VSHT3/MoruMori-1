@@ -81,7 +81,7 @@ for line in "${opponents[@]}"; do
     -openings "file=$BOOK" format=epd order=random \
     -games 2 -rounds $((GAMES / 2)) -repeat \
     -pgnout "file=data/strength/$stamp-$name.pgn" \
-    "${affinity[@]}" -concurrency "$CONC" -recover -ratinginterval 0)
+    ${affinity[@]+"${affinity[@]}"} -concurrency "$CONC" -recover -ratinginterval 0)
   read -r wins losses draws < <(grep -E '^Games:' <<<"$out" | tail -1 |
     sed -E 's/.*Wins: ([0-9]+), Losses: ([0-9]+), Draws: ([0-9]+).*/\1 \2 \3/')
   results+=("$name $blitz $long ${wins:-0} ${losses:-0} ${draws:-0} $(uci "$binary" | tr ' ' '_')")

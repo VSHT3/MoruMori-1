@@ -73,7 +73,7 @@ echo "$# networks, $pairings pairings, $ROUNDS openings per pair, $NODES nodes p
 fastchess "${players[@]}" \
   -each "nodes=$NODES" option.Hash=32 option.Threads=1 \
   -openings "file=$BOOK" format=epd order=random -srand "$SEED" \
-  -games 2 -rounds "$ROUNDS" -repeat "${adjudicate[@]}" "${affinity[@]}" \
+  -games 2 -rounds "$ROUNDS" -repeat ${adjudicate[@]+"${adjudicate[@]}"} ${affinity[@]+"${affinity[@]}"} \
   -concurrency "$CONC" -recover -ratinginterval 0 |
   grep -E '^(Rank| +[0-9]+ |Results of|Elo:|Games:|Ptnml)'   # table for 3+, summary for 2
 rm -f config.json

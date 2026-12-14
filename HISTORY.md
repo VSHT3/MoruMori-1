@@ -769,6 +769,26 @@ cores, less while the fast cores were lent to the strength matches. More
 data kept paying at every step up to 134M; the last 16M added nothing
 that 1010 games can see.
 
+**Search switches at fixed nodes, first screens (2026-12-14/15, M2): nothing
+proven yet.** Each switch against the same tune build without it
+(`c78ab98`; the 0.2.3 network), 20,000 nodes per move, own v1 openings,
+adjudicated, SPRT `0 10` (normalised) capped at 2,000 or 4,000 games.
+Fixed-node games play the same on the M2 as on Nimue, but at these sizes
+the margin is +/- 8 to 11, so only a large effect would show:
+
+| Switch | Games | Elo | Reading |
+|---|---|---|---|
+| `f_cont_corr` (continuation correction history) | 4000 | +4.6 +/- 7.8 | leans positive; confirm at 30,000 nodes |
+| `f_piece_corr` (minor/major correction history) | 2000 | -0.2 +/- 11.2 | nothing visible |
+| `f_fh_damp` (fail-high damping) | 2260 | -0.8 +/- 11.4 | nothing visible (stopped early, scored from the PGN) |
+
+None of these is a reason to change a default. Why `f_cont_corr` is worth
+the longer test (a hunch, not a result): it is the only one of the three
+that leans one way at all, and it corrects the evaluation by the last two
+moves played, which the pawn and non-pawn hashes the search already corrects
+by cannot see. A gain of a few Elo is what such tables usually bring, and
+that is below what 4,000 games can tell from zero.
+
 **Measurements made before the project-only rule** (kept as history; since
 2026-12-14 outside engines are allowed again for strength estimates only,
 see the 0.2.1 entry): against Stockfish limited to a stated rating at 5+0.05, the

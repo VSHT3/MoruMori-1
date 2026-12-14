@@ -769,25 +769,34 @@ cores, less while the fast cores were lent to the strength matches. More
 data kept paying at every step up to 134M; the last 16M added nothing
 that 1010 games can see.
 
-**Search switches at fixed nodes, first screens (2026-12-14/15, M2): nothing
-proven yet.** Each switch against the same tune build without it
-(`c78ab98`; the 0.2.3 network), 20,000 nodes per move, own v1 openings,
-adjudicated, SPRT `0 10` (normalised) capped at 2,000 or 4,000 games.
-Fixed-node games play the same on the M2 as on Nimue, but at these sizes
-the margin is +/- 8 to 11, so only a large effect would show:
+**Search switches at fixed nodes, first screens (2026-12-14/15, M2): two
+leads, one rejected.** Each switch against the same tune build without it
+(`392e33b` and `c78ab98`, which play identically with the new switches off;
+the 0.2.3 network), 20,000 nodes per move, own v1 openings, adjudicated,
+SPRT `0 10` (normalised) capped at 2,000 or 4,000 games. Fixed-node games
+play the same on the M2 as on Nimue, but at these sizes the margins are
+wide, so only a large effect shows. Damián stopped the queue after two
+hours: the M2 is too slow for this; the rest is listed in `TODO.md`.
 
 | Switch | Games | Elo | Reading |
 |---|---|---|---|
-| `f_cont_corr` (continuation correction history) | 4000 | +4.6 +/- 7.8 | leans positive; confirm at 30,000 nodes |
+| `f_eval_hist` (quiet history from the evaluation swing) | 520 | +28.8 +/- 23.7 | best lead, stopped early: test first |
+| `f_cont_corr` (continuation correction history) | 4000 | +4.6 +/- 7.8 | leans positive |
+| `f_nmp_cut` (null move only at cut nodes) | 1014 | +0.3 +/- 17.1 | nothing visible (stopped) |
 | `f_piece_corr` (minor/major correction history) | 2000 | -0.2 +/- 11.2 | nothing visible |
-| `f_fh_damp` (fail-high damping) | 2260 | -0.8 +/- 11.4 | nothing visible (stopped early, scored from the PGN) |
+| `f_fh_damp` (fail-high damping) | 2260 | -0.8 +/- 11.4 | nothing visible (stopped) |
+| `f_prior_hist` (bonus for the opponent's last move when every reply failed low) | 1050 | -22.2 +/- 16.0 | rejected by the SPRT: leave off |
 
-None of these is a reason to change a default. Why `f_cont_corr` is worth
-the longer test (a hunch, not a result): it is the only one of the three
-that leans one way at all, and it corrects the evaluation by the last two
-moves played, which the pawn and non-pawn hashes the search already corrects
-by cannot see. A gain of a few Elo is what such tables usually bring, and
-that is below what 4,000 games can tell from zero.
+Stopped runs were scored from their PGNs. None of this changes a default.
+Why the two leads (hunches, not results): `f_eval_hist` rewards a quiet
+move whose evaluation swing favoured the mover, which teaches the history
+tables at every node rather than only at cutoffs, and +28.8 is outside its
+margin even at 520 games, though short runs often shrink. `f_cont_corr`
+corrects the evaluation by the last two moves played, which the pawn and
+non-pawn corrections cannot see; a few Elo is what such tables usually
+bring, below what 4,000 games can tell from zero. `f_prior_hist` losing
+clearly is the surprise: it is common practice elsewhere, and why it loses
+here is not known.
 
 **Measurements made before the project-only rule** (kept as history; since
 2026-12-14 outside engines are allowed again for strength estimates only,

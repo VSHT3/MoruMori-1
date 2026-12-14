@@ -33,6 +33,8 @@
 #   SEGMENT   positions per segment                (20000000)
 #   BUDGETS   node budgets to alternate            ("2500 1250")
 #   THREADS   generator threads                    (30)
+#   GEN_OPTS  more options for the generator       ("", for instance "siblings 1000";
+#             the binary in GEN_BIN must know them)
 #   FARM      other machines to pull data from     ("", see scripts/farm.sh)
 #   PROMOTE   Elo over the best network to promote (7)
 #   MIN_FREE_GB  stop generating below this much free disk (15)
@@ -50,6 +52,7 @@ BASE=${BASE:-data/gen0.bin data/gen1.bin data/gen2.bin data/gen3.bin data/gen3x.
 HIDDEN=${HIDDEN:-512}
 SEGMENT=${SEGMENT:-20000000}
 BUDGETS=(${BUDGETS:-2500 1250})
+GEN_OPTS=${GEN_OPTS:-}
 THREADS=${THREADS:-30}
 FARM=${FARM:-}
 PROMOTE=${PROMOTE:-7}
@@ -76,9 +79,9 @@ generate() {
     part=$LOOP/seg-$(printf %04d "$i")-n$budget.part
     with=$(cat "$LOOP/best.txt")
     line=$(MORUMORI_NET=$NETS/best.nnue nice -n 19 "$GEN_BIN" datagen "$part" \
-             threads "$THREADS" nodes "$budget" positions "$SEGMENT" 2>&1 | tail -1)
+             threads "$THREADS" nodes "$budget" positions "$SEGMENT" $GEN_OPTS 2>&1 | tail -1)
     mv "$part" "${part%.part}.bin"
-    say "segment $i ($budget nodes, network $with): $line"
+    say "segment $i ($budget nodes${GEN_OPTS:+, $GEN_OPTS}, network $with): $line"
   done
   say "generator finished"
 }

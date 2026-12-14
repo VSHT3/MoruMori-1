@@ -3,6 +3,10 @@ name = "morgana"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+# Expose search constants as UCI options for automatic tuning.
+tune = []
+
 [profile.release]
 opt-level = 3
 lto = "fat"

@@ -6,11 +6,12 @@
 
 use crate::eval;
 use crate::nnue::{self, Accumulators};
+use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
 use crate::types::*;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
 const HIST_MAX: i32 = 16384;
@@ -24,17 +25,26 @@ const SS: usize = 4;
 const PV_W: usize = MAX_PLY + 1;
 
 /// Late-move reduction amounts, [is_quiet][depth][move number].
-static LMR: LazyLock<[[[i32; 64]; 64]; 2]> = LazyLock::new(|| {
-    let mut t = [[[0; 64]; 64]; 2];
+static LMR: [[[AtomicI32; 64]; 64]; 2] = [const { [const { [const { AtomicI32::new(0) }; 64] }; 64] }; 2];
+
+/// Fill the reduction table. Must run once at startup, and again whenever
+/// a tuning parameter changes.
+pub fn init_tables() {
+    let (noisy_base, noisy_div) = (lmr_noisy_base() as f64 / 100.0, lmr_noisy_div() as f64 / 100.0);
+    let (quiet_base, quiet_div) = (lmr_quiet_base() as f64 / 100.0, lmr_quiet_div() as f64 / 100.0);
     for d in 1..64 {
         for m in 1..64 {
             let x = (d as f64).ln() * (m as f64).ln();
-            t[0][d][m] = (0.20 + x / 3.30) as i32;
-            t[1][d][m] = (0.80 + x / 2.40) as i32;
+            LMR[0][d][m].store((noisy_base + x / noisy_div) as i32, Relaxed);
+            LMR[1][d][m].store((quiet_base + x / quiet_div) as i32, Relaxed);
         }
     }
-    t
-});
+}
+
+#[inline(always)]
+fn lmr(quiet: bool, depth: i32, moves: usize) -> i32 {
+    LMR[quiet as usize][depth.min(63) as usize][moves.min(63)].load(Relaxed)
+}
 
 /// State shared by all search threads.
 pub struct Shared {
@@ -414,7 +424,9 @@ impl Worker {
     #[inline(always)]
     fn corrected(&self, pos: &Position, raw: i32) -> i32 {
         let [p, w, b] = Self::corr_indices(pos);
-        let corr = self.pawn_corr[p] as i32 + self.nonpawn_corr[w] as i32 + self.nonpawn_corr[b] as i32;
+        let corr = (self.pawn_corr[p] as i32 * corr_pawn()
+            + (self.nonpawn_corr[w] as i32 + self.nonpawn_corr[b] as i32) * corr_nonpawn())
+            / 256;
         (raw + corr / CORR_GRAIN).clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1)
     }
 
@@ -548,7 +560,7 @@ impl Worker {
         let mut picker = Picker::new(tt_move, Move::NONE, true, self.cont_rows(ply));
         let mut best_move = Move::NONE;
         let mut tried = 0;
-        let futility = static_eval + 120;
+        let futility = static_eval + qs_fut();
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self) {
             if !pos.is_legal(mv) {
@@ -712,7 +724,7 @@ impl Worker {
         if !pv_node && !in_check && excluded.is_none() {
             // Reverse futility: so far ahead that a shallow search will not change it.
             if depth <= 8
-                && eval - 75 * (depth - improving as i32) >= beta
+                && eval - rfp_margin() * (depth - improving as i32) >= beta
                 && eval < MATE_IN_MAX
                 && beta > -MATE_IN_MAX
             {
@@ -720,7 +732,7 @@ impl Worker {
             }
 
             // Razoring: so far behind that only tactics could help.
-            if depth <= 3 && eval + 250 * depth < alpha && alpha < MATE_IN_MAX {
+            if depth <= 3 && eval + razor_margin() * depth < alpha && alpha < MATE_IN_MAX {
                 let score = self.qsearch(pos, alpha, alpha + 1, ply);
                 if score <= alpha {
                     return score;
@@ -730,13 +742,13 @@ impl Worker {
             // Null move: if passing still beats beta, the position is too good.
             if depth >= 3
                 && eval >= beta
-                && static_eval >= beta - 20 * depth + 180
+                && static_eval >= beta - nmp_margin_depth() * depth + nmp_margin_base()
                 && !self.stack[s - 1].mv.is_none()
                 && pos.has_non_pawn_material(pos.stm)
                 && ply >= self.nmp_min_ply
                 && beta > -MATE_IN_MAX
             {
-                let r = 4 + depth / 3 + ((eval - beta) / 200).min(3);
+                let r = nmp_base() + depth / 3 + ((eval - beta) / nmp_eval_div()).min(3);
                 let mut next = *pos;
                 next.make_null();
                 self.sh.tt.prefetch(next.hash);
@@ -772,7 +784,7 @@ impl Worker {
 
             // ProbCut: a capture that beats beta by a margin at reduced depth
             // almost always beats beta at full depth.
-            let pc_beta = beta + 200;
+            let pc_beta = beta + probcut_margin();
             if depth >= 5
                 && beta.abs() < MATE_IN_MAX
                 && !entry.is_some_and(|e| e.depth >= depth - 3 && e.score < pc_beta)
@@ -837,7 +849,7 @@ impl Worker {
 
             // Shallow pruning of moves that are unlikely to matter.
             if !root && best_score > -MATE_IN_MAX && pos.has_non_pawn_material(pos.stm) {
-                let lmr_depth = (depth - LMR[1][depth.min(63) as usize][tried.min(63)]).max(0);
+                let lmr_depth = (depth - lmr(true, depth, tried)).max(0);
                 if quiet {
                     if tried as i32 >= (3 + depth * depth) / (2 - improving as i32) {
                         picker.skip_quiets = true;
@@ -845,19 +857,19 @@ impl Worker {
                     }
                     if !in_check
                         && lmr_depth <= 8
-                        && static_eval + 100 + 90 * lmr_depth <= alpha
+                        && static_eval + fut_base() + fut_mult() * lmr_depth <= alpha
                         && alpha < MATE_IN_MAX
                     {
                         picker.skip_quiets = true;
                         continue;
                     }
-                    if lmr_depth <= 4 && hist < -3500 * depth {
+                    if lmr_depth <= 4 && hist < -hist_prune() * depth {
                         continue;
                     }
-                    if lmr_depth <= 8 && !pos.see_ge(mv, -25 * lmr_depth * lmr_depth) {
+                    if lmr_depth <= 8 && !pos.see_ge(mv, -see_quiet() * lmr_depth * lmr_depth) {
                         continue;
                     }
-                } else if depth <= 8 && !pos.see_ge(mv, -95 * depth) {
+                } else if depth <= 8 && !pos.see_ge(mv, -see_noisy() * depth) {
                     continue;
                 }
             }
@@ -873,7 +885,7 @@ impl Worker {
             {
                 let e = entry.unwrap();
                 if e.depth >= depth - 3 && e.bound != BOUND_UPPER && e.score.abs() < MATE_IN_MAX {
-                    let s_beta = e.score - depth;
+                    let s_beta = e.score - depth * se_margin() / 16;
                     self.stack[s].excluded = mv;
                     self.keys.pop();
                     let score = self.search(pos, s_beta - 1, s_beta, (depth - 1) / 2, ply, cut_node);
@@ -885,8 +897,8 @@ impl Worker {
                     }
                     if score < s_beta {
                         ext = 1;
-                        if !pv_node && score < s_beta - 20 && self.stack[s].double_exts <= 8 {
-                            ext = 2 + (quiet && score < s_beta - 120) as i32;
+                        if !pv_node && score < s_beta - se_double() && self.stack[s].double_exts <= 8 {
+                            ext = 2 + (quiet && score < s_beta - se_triple()) as i32;
                             self.stack[s].double_exts += 1;
                         }
                     } else if s_beta >= beta {
@@ -917,20 +929,20 @@ impl Worker {
             // Late move reductions: later moves get a shallower look first.
             let full_window = pv_node && tried == 1;
             if depth >= 2 && tried > 1 + root as usize {
-                let mut r = LMR[quiet as usize][depth.min(63) as usize][tried.min(63)];
+                let mut r = lmr(quiet, depth, tried);
                 r += !improving as i32;
                 r += 2 * cut_node as i32;
                 r -= pv_node as i32;
                 r -= tt_pv as i32;
                 r -= next.in_check() as i32;
                 r += (quiet && tt_noisy) as i32;
-                r -= hist / if quiet { 8192 } else { 6000 };
+                r -= hist / if quiet { lmr_hist_quiet() } else { lmr_hist_noisy() };
                 let d = (new_depth - r).clamp(1, new_depth.max(1));
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 if score > alpha && d < new_depth {
                     // The reduced search surprised us; decide how deep to verify.
-                    new_depth += (score > best_score + 40 + 2 * new_depth) as i32;
-                    new_depth -= (score < best_score + 8) as i32;
+                    new_depth += (score > best_score + lmr_deeper() + 2 * new_depth) as i32;
+                    new_depth -= (score < best_score + lmr_shallower()) as i32;
                     if d < new_depth {
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
                     }
@@ -989,7 +1001,7 @@ impl Worker {
 
         if best_score >= beta {
             // Reward the move that refuted this node; penalise those tried before it.
-            let bonus = (300 * depth - 250).min(2400);
+            let bonus = (hist_mult() * depth - hist_sub()).min(hist_max());
             if !best_move.is_noisy() {
                 self.stack[s].killer = best_move;
                 self.update_quiet(pos, best_move, &rows, bonus);
@@ -1064,7 +1076,7 @@ impl Worker {
                     Some(mtg) => t / mtg.clamp(1, 40) + inc * 3 / 4,
                     None => t / 22 + inc * 3 / 4,
                 };
-                soft_ms = (base * 7 / 10).min(t);
+                soft_ms = (base * tm_soft() as u64 / 100).min(t);
                 self.hard_ms = (base * 4).min(t * 6 / 10).max(1);
                 managed = true;
                 if legal.len == 1 {
@@ -1079,7 +1091,7 @@ impl Worker {
         for depth in 1..=max_depth {
             self.root_depth = depth;
             self.seldepth = 0;
-            let mut delta = 14;
+            let mut delta = asp_delta();
             let (mut alpha, mut beta) = (-INF, INF);
             if depth >= 4 {
                 delta += result.score * result.score / 16000;
@@ -1129,7 +1141,9 @@ impl Worker {
                 }
                 if managed {
                     let frac = self.root_nodes[result.best.from_to()] as f64 / self.nodes.max(1) as f64;
-                    let scale = (1.5 - frac) * 1.35 * (1.3 - 0.05 * stability.min(10) as f64);
+                    let scale = (1.5 - frac)
+                        * (tm_nodes() as f64 / 100.0)
+                        * (1.3 - tm_stability() as f64 / 100.0 * stability.min(10) as f64);
                     if self.start.elapsed().as_millis() as f64 >= soft_ms as f64 * scale {
                         break;
                     }

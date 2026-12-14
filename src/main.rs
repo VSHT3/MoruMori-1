@@ -3,6 +3,7 @@ mod bench;
 mod datagen;
 mod eval;
 mod nnue;
+mod params;
 mod play;
 mod position;
 mod search;
@@ -45,6 +46,7 @@ fn perft_suite() -> bool {
 
 fn main() {
     attacks::init();
+    search::init_tables();
     nnue::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {

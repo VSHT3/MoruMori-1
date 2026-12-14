@@ -12,7 +12,10 @@ use crate::uci::Engine;
 
 fn init() {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(attacks::init);
+    ONCE.call_once(|| {
+        attacks::init();
+        crate::search::init_tables();
+    });
 }
 
 struct Rng(u64);

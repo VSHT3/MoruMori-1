@@ -1,0 +1,126 @@
+//! Search constants.
+//!
+//! In a normal build each is a compile-time constant. Built with
+//! `--features tune` they become UCI options, so that an automatic tuner
+//! (scripts/spsa.py) can vary them between games.
+
+#[cfg(feature = "tune")]
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+
+#[cfg(feature = "tune")]
+pub struct Param {
+    pub name: &'static str,
+    pub value: &'static AtomicI32,
+    pub default: i32,
+    pub min: i32,
+    pub max: i32,
+}
+
+macro_rules! params {
+    ($($name:ident = $default:expr, $min:expr, $max:expr;)*) => {
+        $(
+            #[cfg(not(feature = "tune"))]
+            #[inline(always)]
+            pub fn $name() -> i32 {
+                $default
+            }
+            #[cfg(feature = "tune")]
+            #[inline(always)]
+            pub fn $name() -> i32 {
+                store::$name.load(Relaxed)
+            }
+        )*
+
+        #[cfg(feature = "tune")]
+        #[allow(non_upper_case_globals)]
+        mod store {
+            use std::sync::atomic::AtomicI32;
+            $(pub static $name: AtomicI32 = AtomicI32::new($default);)*
+        }
+
+        #[cfg(feature = "tune")]
+        pub static LIST: &[Param] = &[
+            $(Param { name: stringify!($name), value: &store::$name, default: $default, min: $min, max: $max },)*
+        ];
+    };
+}
+
+params! {
+    // Aspiration window half-width at the start of an iteration.
+    asp_delta = 14, 6, 40;
+
+    // Reverse futility: margin per remaining ply.
+    rfp_margin = 75, 30, 150;
+    // Razoring: margin per remaining ply.
+    razor_margin = 250, 100, 500;
+
+    // Null move: reduction = base + depth / 3 + min((eval - beta) / eval_div, 3),
+    // allowed when static eval >= beta - margin_depth * depth + margin_base.
+    nmp_base = 4, 2, 7;
+    nmp_eval_div = 200, 80, 400;
+    nmp_margin_base = 180, 0, 400;
+    nmp_margin_depth = 20, 0, 50;
+
+    probcut_margin = 200, 80, 400;
+
+    // Futility pruning of quiet moves: base + mult * reduced depth.
+    fut_base = 100, 20, 250;
+    fut_mult = 90, 40, 180;
+    // History pruning threshold per ply (negated).
+    hist_prune = 3500, 1500, 8000;
+    // Exchange pruning: quiets lose see_quiet * d^2, captures see_noisy * d.
+    see_quiet = 25, 8, 60;
+    see_noisy = 95, 40, 200;
+
+    // Singular extensions: margin = depth * se_margin / 16.
+    se_margin = 16, 6, 48;
+    se_double = 20, 0, 60;
+    se_triple = 120, 30, 300;
+
+    // Late move reductions: (base + ln(depth) * ln(moves) / div), in hundredths.
+    lmr_quiet_base = 80, 0, 180;
+    lmr_quiet_div = 240, 150, 400;
+    lmr_noisy_base = 20, -60, 120;
+    lmr_noisy_div = 330, 200, 550;
+    lmr_hist_quiet = 8192, 3000, 16000;
+    lmr_hist_noisy = 6000, 2500, 14000;
+    // After a reduced search beats alpha: search deeper / shallower margins.
+    lmr_deeper = 40, 10, 120;
+    lmr_shallower = 8, 0, 40;
+
+    // History bonus for a cutoff: min(mult * depth - sub, max).
+    hist_mult = 300, 100, 600;
+    hist_sub = 250, 0, 700;
+    hist_max = 2400, 1000, 4500;
+
+    // Quiescence: a capture must reach alpha with this much to spare.
+    qs_fut = 120, 30, 300;
+
+    // Correction history strength, in 1/256ths, per table.
+    corr_pawn = 256, 64, 600;
+    corr_nonpawn = 256, 64, 600;
+
+    // Time: soft limit as a percentage of the per-move budget, and how the
+    // budget shrinks as the best move stays the same.
+    tm_soft = 70, 30, 120;
+    tm_stability = 5, 0, 10;
+    tm_nodes = 135, 80, 220;
+}
+
+#[cfg(feature = "tune")]
+pub fn set(name: &str, value: i32) -> bool {
+    match LIST.iter().find(|p| p.name.eq_ignore_ascii_case(name)) {
+        Some(p) => {
+            p.value.store(value.clamp(p.min, p.max), Relaxed);
+            true
+        }
+        None => false,
+    }
+}
+
+#[cfg(feature = "tune")]
+pub fn print_uci_options() {
+    for p in LIST {
+        println!("option name {} type spin default {} min {} max {}", p.name, p.default, p.min, p.max);
+    }
+}

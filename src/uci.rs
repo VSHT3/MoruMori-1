@@ -187,6 +187,8 @@ pub fn run() {
                 println!("option name Threads type spin default 1 min 1 max 512");
                 println!("option name Move Overhead type spin default 10 min 0 max 5000");
                 println!("option name EvalFile type string default <built-in>");
+                #[cfg(feature = "tune")]
+                crate::params::print_uci_options();
                 println!("uciok");
             }
             "isready" => println!("readyok"),
@@ -212,6 +214,13 @@ pub fn run() {
                         }
                     }
                     continue;
+                }
+                #[cfg(feature = "tune")]
+                if let Ok(v) = value.parse::<i32>() {
+                    if crate::params::set(&name, v) {
+                        search::init_tables();
+                        continue;
+                    }
                 }
                 match (name.as_str(), value.parse::<usize>()) {
                     ("hash", Ok(mb)) => engine.resize(mb.clamp(1, 1_048_576), engine.threads),

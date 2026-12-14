@@ -1,0 +1,197 @@
+"""Prepare privately by default. Only `publish` makes the tested ZIP public."""
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import tempfile
+import tomllib
+from pathlib import Path
+from zipfile import ZipFile, ZIP_DEFLATED
+
+ROOT = Path(__file__).resolve().parents[1]
+PROJECT = 'VSHT3/morgana'
+WORKFLOW = 'ccrl.yml'
+ARTIFACT = 'ccrl-windows-avx2'
+OUT = ROOT / 'data/ccrl'
+PACKAGE = tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']
+NAME, VERSION = PACKAGE['name'], PACKAGE['version']
+TITLE = f'{NAME} {VERSION}'
+STEM = f'{NAME}-{VERSION}-windows-x64-avx2'
+EXE = STEM + '.exe'
+ZIP = STEM + '.zip'
+NETWORK = ROOT / 'nets' / f'{NAME}.nnue'
+CREDIT = 'Damián and Alex (Slovakia)'
+DESCRIPTION = 'Official MoruMori-1 Windows binaries for chess engine testing'
+FORUM = 'https://kirill-kryukov.com/chess/discussion-board/posting.php?mode=post&f=7'
+
+
+def run(*args):
+    return subprocess.check_output(args, text=True, encoding='utf-8').strip()
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def verify_binary(binary):
+    check(binary[:2] == b'MZ', 'Not a Windows executable')
+    pe = int.from_bytes(binary[60:64], 'little')
+    check(binary[pe:pe+6] == b'PE\x00\x00\x64\x86', 'Expected Windows x86-64')
+    check(NETWORK.read_bytes() in binary, 'The checked-in network is not embedded')
+
+
+def smoke(executable):
+    # Run away from the repository so the test cannot rely on a sidecar network.
+    commands = '''uci
+setoption name Threads value 1
+setoption name Hash value 256
+isready
+ucinewgame
+position startpos
+eval
+go wtime 5000 btime 5000 movestogo 40 depth 6
+wait
+position startpos moves e2e4
+go wtime 5000 btime 5000 movestogo 1 depth 6
+wait
+quit
+'''
+    with tempfile.TemporaryDirectory() as work:
+        env = os.environ.copy()
+        env.pop('MORUMORI_NET', None)
+        result = subprocess.run([executable], cwd=work, input=commands, capture_output=True,
+                                env=env, encoding='utf-8', timeout=30, check=True)
+    output = result.stdout
+    print(output)
+    for line in (f'id name {TITLE}', f'id author {CREDIT}', 'uciok', 'readyok'):
+        check(line in output.splitlines(), f'Missing UCI response: {line}')
+    check(re.search(r'network evaluation: -?\d+ cp', output), 'No embedded evaluation')
+    check(len(re.findall(r'^bestmove [a-h][1-8][a-h][1-8]$', output, re.M)) == 2,
+          'Expected two UCI moves')
+    check(not result.stderr and 'info string' not in output, result.stderr or output)
+
+
+def package():
+    executable = ROOT / 'target/x86_64-pc-windows-msvc/release' / f'{NAME}.exe'
+    binary = executable.read_bytes()
+    verify_binary(binary)
+    smoke(executable)
+    bench = run(executable, 'bench', '13').splitlines()[-1]
+    print(bench)
+    instructions = f'''{TITLE} — {CREDIT}
+Windows x64 with AVX2. UCI engine, not a standalone board.
+Extract the ZIP and select {EXE} in your chess GUI.
+The neural network is embedded. No other downloads or opening book required.
+Use Threads=1, Hash=256 MB, pondering off, EvalFile=<built-in>.
+Remove any MORUMORI_NET environment override before starting.
+AI-assisted development. Original engine and weights trained only on our self-play.
+'''
+    OUT.mkdir(parents=True, exist_ok=True)
+    with ZipFile(OUT / ZIP, 'w', compression=ZIP_DEFLATED) as archive:
+        archive.write(executable, EXE)
+        archive.writestr('README.txt', instructions)
+
+
+def get_package(sha):
+    runs = json.loads(run('gh', 'run', 'list', '-R', PROJECT, '-w', WORKFLOW,
+                          '--commit', sha, '--branch', 'main', '--status', 'success',
+                          '--json', 'databaseId', '--limit', '1'))
+    run_id = None
+    if runs:
+        candidate = str(runs[0]['databaseId'])
+        artifacts = json.loads(run('gh', 'api', f'repos/{PROJECT}/actions/runs/{candidate}/artifacts'))
+        if any(a['name'] == ARTIFACT and not a['expired'] for a in artifacts['artifacts']):
+            run_id = candidate
+    if not run_id:
+        dispatched = run('gh', 'workflow', 'run', WORKFLOW, '-R', PROJECT, '--ref', 'main')
+        print(dispatched, flush=True)
+        match = re.search(r'/actions/runs/(\d+)', dispatched)
+        check(match, 'No run URL returned. Use current GitHub CLI and rerun after the private build completes.')
+        run_id = match[1]
+        subprocess.run(['gh', 'run', 'watch', run_id, '-R', PROJECT, '--compact', '--exit-status'], check=True)
+    actual = run('gh', 'run', 'view', run_id, '-R', PROJECT, '--json', 'headSha', '-q', '.headSha')
+    check(actual == sha, 'main changed during preparation. Pull and prepare again.')
+    OUT.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+        run('gh', 'run', 'download', run_id, '-R', PROJECT, '-n', ARTIFACT, '-D', tmp)
+        asset = Path(tmp) / ZIP
+        with ZipFile(asset) as archive:
+            check(sorted(archive.namelist()) == sorted([EXE, 'README.txt']), 'Unexpected ZIP contents')
+            verify_binary(archive.read(EXE))
+            check(archive.testzip() is None, 'Corrupt ZIP')
+        asset.replace(OUT / ZIP)
+    print(f'Private build: https://github.com/{PROJECT}/actions/runs/{run_id}')
+    return hashlib.sha256((OUT / ZIP).read_bytes()).hexdigest()
+
+
+def draft(repo, digest):
+    url = f'https://github.com/{repo}/releases/download/v{VERSION}/{ZIP}'
+    subject = f'{TITLE} — CCRL 40/15 and Blitz testing request'
+    body = f'''Hi, we’re Damián and Alex, both from Slovakia. Could you test {TITLE} for CCRL 40/15 and Blitz?
+
+We built this UCI engine in Rust with AI coding assistance. The code is private. We trained the embedded neural network exclusively on games our own engine played against itself. We used no third-party weights or teacher evaluations for training.
+
+Our rough estimate is around 2,900 Elo from short local tests at 1+0.01. This is not a CCRL rating.
+
+Windows x64 AVX2 download: {url}
+SHA-256: {digest}
+
+Extract the ZIP and load the .exe in a UCI GUI. No external files or opening book are needed. Please use one thread, 256 MB hash, pondering off and the built-in evaluation.
+
+Thanks for your time!
+Damián and Alex'''
+    (OUT / 'subject.txt').write_text(subject, encoding='utf-8')
+    (OUT / 'post.txt').write_text(body, encoding='utf-8')
+    print(subject, body, sep='\n\n')
+    return url
+
+
+def publish(repo, digest, url):
+    # Never use the source repo, upload a checkout, or change any repo's visibility.
+    existing = subprocess.run(['gh', 'repo', 'view', repo, '--json', 'description,visibility'],
+                              capture_output=True, text=True)
+    if existing.returncode:
+        run('gh', 'repo', 'create', repo, '--public', '--add-readme', '--description', DESCRIPTION)
+    else:
+        info = json.loads(existing.stdout)
+        check(info['visibility'] == 'PUBLIC' and info['description'] == DESCRIPTION,
+              'Destination is not the dedicated public binaries repository.')
+    tag = 'v' + VERSION
+    releases = json.loads(run('gh', 'release', 'list', '-R', repo, '--json', 'tagName', '--limit', '100'))
+    if not any(r['tagName'] == tag for r in releases):
+        run('gh', 'release', 'create', tag, str(OUT / ZIP), '-R', repo, '--title', TITLE,
+            '--notes', f'{CREDIT}. Windows x64 AVX2 UCI engine with embedded network. SHA-256: {digest}')
+    with tempfile.TemporaryDirectory() as tmp:
+        public = Path(tmp) / ZIP
+        run('curl', '-fsSL', '--max-time', '60', '-o', str(public), url)
+        check(hashlib.sha256(public.read_bytes()).hexdigest() == digest,
+              'Public asset differs. Do not post or overwrite it; review the version.')
+    print(f'Public ZIP verified. Submit subject.txt and post.txt at {FORUM}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', nargs='?', choices=['package', 'prepare', 'publish'], default='prepare')
+    args = parser.parse_args()
+    os.chdir(ROOT)
+    if args.action == 'package':
+        package()
+        return
+    sha = run('git', 'rev-parse', 'HEAD')
+    check(not run('git', 'status', '--porcelain', '--untracked-files=no'), 'Use a clean checkout.')
+    check(sha == run('gh', 'api', f'repos/{PROJECT}/commits/main', '-q', '.sha'), 'Pull main first.')
+    owner = run('gh', 'api', 'user', '-q', '.login')
+    repo = f'{owner}/MoruMori-1-releases'
+    digest = get_package(sha)
+    url = draft(repo, digest)
+    if args.action == 'publish':
+        publish(repo, digest, url)
+    else:
+        print('Private preview only. The proposed public link is not live. Files:', OUT)
+
+
+if __name__ == '__main__':
+    main()

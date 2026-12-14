@@ -1,0 +1,28 @@
+name: Private CCRL package
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    env:
+      # Override target-cpu=native: do not inherit runner-specific instructions.
+      RUSTFLAGS: -C target-feature=+avx2,+crt-static
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test release and full perft
+        run: |
+          cargo test --release --locked --target x86_64-pc-windows-msvc -- --include-ignored
+      - name: Build Windows x64 AVX2
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+      - name: Verify embedded network, UCI, clocks and package
+        run: python scripts/ccrl.py package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ccrl-windows-avx2
+          path: data/ccrl/*.zip
+          if-no-files-found: error
+          compression-level: 0

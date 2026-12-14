@@ -12,6 +12,30 @@ network comes from [our own 10.5M self-play positions](https://github.com/VSHT3/
 That commit reports +72 ±44 Elo over 200 games for the earlier 8.8M
 checkpoint, not the bundled one. Historical self-play game counts are unknown.
 
+## CCRL release
+
+`python3 scripts/ccrl.py prepare` on a clean current `main` builds or retrieves
+a **private** GitHub Actions artifact and writes the Windows x64 AVX2 ZIP,
+`subject.txt` and `post.txt` under `data/ccrl/`. Requires Python 3.11+ and
+a current `gh` signed in with Actions access. The workflow is manual,
+read-only and runs release tests, full perft, UCI clock/NNUE checks and
+the benchmark on Windows. The private download and preview link are not
+for testers. If the artifact expires, prepare builds it again.
+
+Only on explicit publication approval, `python3 scripts/ccrl.py publish`
+uploads the tested ZIP to the signed-in publisher's separate public
+`MoruMori-1-releases` repository. It creates that binary-only repository
+if needed and verifies the anonymous download against the local SHA-256.
+Never make this source repository public. Coordinate one publisher per
+version. Never replace a released asset; bump the version for a new build.
+
+The script does **not** post to CCRL. After verifying the release, use
+the generated title and body in a [new CCRL Public topic](https://kirill-kryukov.com/chess/discussion-board/posting.php?mode=post&f=7).
+[Author checklist](https://kirill-kryukov.com/chess/discussion-board/viewtopic.php?t=11975)
+· [Registration instructions](https://kirill-kryukov.com/chess/discussion-board/viewtopic.php?t=19069).
+The authors are Damián and Alex, both Slovak. Disclose AI coding assistance.
+Review the strength estimate and authorship before each submission.
+
 ## Local statistics
 
 Run `python3 dashboard/server.py` with Python 3.11 or newer. It opens

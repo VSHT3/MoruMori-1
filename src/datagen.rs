@@ -18,6 +18,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 pub const RECORD_SIZE: usize = 32;
 /// Set in byte 27 of a record whose best move was a capture or promotion.
 pub const NOISY_FLAG: u8 = 2;
+/// Set in byte 27 of every record of a game in which a random move was
+/// played after the opening (`explore`): its result says little about any
+/// of its positions.
+pub const EXPLORED_FLAG: u8 = 4;
 
 /// Layout (little-endian):
 ///   0..8    occupancy bitboard
@@ -28,6 +32,8 @@ pub const NOISY_FLAG: u8 = 2;
 ///   27      bit 0: side to move (0 White, 1 Black)
 ///           bit 1: the move played from here was a capture or promotion,
 ///           so the score is not one a static evaluation should match
+///           bit 2: the game contained random moves after the opening, so
+///           only the score is a training target, not the result
 ///   28, 29  White king square, Black king square
 ///   30..32  game ply
 pub fn pack(pos: &Position, white_score: i32, ply: usize) -> [u8; RECORD_SIZE] {
@@ -181,6 +187,12 @@ struct Config {
     random_plies: usize,
     /// Openings worse than this for either side are thrown away.
     max_opening_score: i32,
+    /// Chance per thousand, at each move of the game, of playing a random
+    /// legal move instead of the best one. The search only ever labels
+    /// positions; which ones it gets to label is up to the games, and games
+    /// between two careful players never visit most of the positions a
+    /// search has to judge, where one side has just gone wrong.
+    explore: usize,
     win_score: i32,
     win_plies: u32,
     draw_score: i32,
@@ -239,6 +251,7 @@ fn play_game(worker: &mut Worker, rng: &mut Rng, cfg: &Config, records: &mut Vec
     }
 
     let (mut win_run, mut draw_run) = (0u32, 0u32);
+    let mut explored = false;
     let result: u8 = loop {
         let ply = history.len();
         if pos.legal_moves().len == 0 {
@@ -291,17 +304,32 @@ fn play_game(worker: &mut Worker, rng: &mut Rng, cfg: &Config, records: &mut Vec
             records.extend_from_slice(&record);
         }
         history.push(pos.hash);
-        pos.make(best);
+        if cfg.explore > 0 && rng.below(1000) < cfg.explore {
+            let legal = pos.legal_moves();
+            pos.make(legal.get(rng.below(legal.len)));
+            explored = true;
+            // The scores that made the game look decided or dead no longer apply.
+            (win_run, draw_run) = (0, 0);
+        } else {
+            pos.make(best);
+        }
     };
     for r in records.chunks_exact_mut(RECORD_SIZE) {
         r[26] = result;
+        if explored {
+            r[27] |= EXPLORED_FLAG;
+        }
     }
     Some(result)
 }
 
 pub fn run(args: &[String]) {
     let Some(path) = args.first() else {
-        eprintln!("usage: MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]");
+        eprintln!(
+            "usage: MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]\n\
+             \x20      [random N]   random plies at the start of each game (default 8)\n\
+             \x20      [explore N]  chance per thousand of a random move at any later ply (default 0)"
+        );
         return;
     };
     let mut threads = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -313,6 +341,7 @@ pub fn run(args: &[String]) {
         nodes: 5000,
         random_plies: 8,
         max_opening_score: 500,
+        explore: 0,
         win_score: 2000,
         win_plies: 4,
         draw_score: 8,
@@ -329,6 +358,7 @@ pub fn run(args: &[String]) {
             ("nodes", Ok(v)) => cfg.nodes = v.max(1),
             ("seed", Ok(v)) => seed = v,
             ("random", Ok(v)) => cfg.random_plies = v as usize,
+            ("explore", Ok(v)) => cfg.explore = (v as usize).min(1000),
             (name, _) => {
                 eprintln!("bad option '{name} {}'", args[i + 1]);
                 return;
@@ -349,7 +379,10 @@ pub fn run(args: &[String]) {
         results: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
         stop: AtomicBool::new(false),
     };
-    println!("datagen: {threads} threads, {} nodes per move, seed {seed}, writing {path}", cfg.nodes);
+    println!(
+        "datagen: {threads} threads, {} nodes per move, {} random opening plies, explore {}/1000, seed {seed}, writing {path}",
+        cfg.nodes, cfg.random_plies, cfg.explore
+    );
     let start = std::time::Instant::now();
 
     std::thread::scope(|scope| {

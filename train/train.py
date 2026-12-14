@@ -23,6 +23,7 @@ import torch.nn.functional as F
 
 RECORD = 32
 NOISY_FLAG = 2  # in byte 27, see src/datagen.rs
+EXPLORED_FLAG = 4
 QA, SCALE = 255, 400
 OUTPUT_BUCKETS = 8
 MAGIC, VERSION, HEADER = b"MGNA", 2, 64
@@ -179,6 +180,8 @@ class Unpacker:
         score = torch.where(score >= 32768, score - 65536, score).float()
         result = r[:, 26].float() / 2
         stm = r[:, 27] & 1
+        # Games with random moves in them carry no usable result.
+        trusted = ((r[:, 27] & EXPLORED_FLAG) == 0).float()
         kw, kb = r[:, 28], r[:, 29] ^ 56
 
         def view(king, flip, own):
@@ -197,7 +200,7 @@ class Unpacker:
         flip = stm == 1
         score = torch.where(flip, -score, score)
         result = torch.where(flip, 1 - result, result)
-        return us, them, bucket, score, result
+        return us, them, bucket, score, result, trusted
 
 
 def trunc_div(a, b):
@@ -284,6 +287,10 @@ def main():
     ap.add_argument("--sigmoid-scale", type=float, default=SCALE,
                     help="centipawns per unit when scores are squashed for the loss; larger values "
                          "put more weight on getting big advantages right")
+    ap.add_argument("--loss-power", type=float, default=2.0,
+                    help="exponent of the error in the training loss; above 2 concentrates on the "
+                         "positions the network gets most wrong (held-out loss is always squared error)")
+    ap.add_argument("--weight-decay", type=float, default=0.01)
     ap.add_argument("--resume", help="checkpoint to continue from")
     ap.add_argument("--engine", default="target/release/MoruMori-1", help="binary used to verify the export")
     ap.add_argument("--seed", type=int, default=1)
@@ -330,17 +337,19 @@ def main():
         sample = unpack(train[:4096])[:3]
         gap = (net(*sample) - net.forward_by_lookup(*sample)).abs().max().item()
         assert gap < 1e-4, f"the two ways of computing the network disagree by {gap}"
-    opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=0.01)
+    opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     steps = int(args.epochs * n / args.batch)
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: (args.final_lr / args.lr) ** (min(s, steps) / max(steps, 1))
     )
 
-    def loss_on(rec):
-        us, them, bucket, score, result = unpack(rec)
+    def loss_on(rec, power=2.0):
+        us, them, bucket, score, result, trusted = unpack(rec)
         k = args.sigmoid_scale
-        target = (1 - args.wdl) * torch.sigmoid(score / k) + args.wdl * result
-        return ((torch.sigmoid(net(us, them, bucket) * (SCALE / k)) - target) ** 2).mean()
+        weight = args.wdl * trusted
+        target = (1 - weight) * torch.sigmoid(score / k) + weight * result
+        error = torch.sigmoid(net(us, them, bucket) * (SCALE / k)) - target
+        return (error ** 2).mean() if power == 2.0 else (error.abs() ** power).mean()
 
     @torch.no_grad()
     def validate():
@@ -359,7 +368,7 @@ def main():
         for i in range(per_epoch):
             if step >= steps:
                 break
-            loss = loss_on(train[perm[i * args.batch: (i + 1) * args.batch]])
+            loss = loss_on(train[perm[i * args.batch: (i + 1) * args.batch]], args.loss_power)
             opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()
@@ -384,7 +393,7 @@ def main():
     # How much does rounding to integers cost, and does the engine agree?
     sample = val[:: max(n_val // 400, 1)][:400]  # spread over every file's held-out games
     with torch.no_grad():
-        us, them, bucket, _, _ = unpack(sample)
+        us, them, bucket = unpack(sample)[:3]
         exact = (net(us, them, bucket) * SCALE).cpu().numpy()
     records = sample.cpu().numpy()
     quantised = net.quantised()

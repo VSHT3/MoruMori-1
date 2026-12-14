@@ -45,7 +45,7 @@ def king_bucket_layouts():
 
 
 class Net(torch.nn.Module):
-    def __init__(self, hidden, king_buckets):
+    def __init__(self, hidden, king_buckets, shared=False):
         super().__init__()
         self.hidden = hidden
         self.king_buckets = king_buckets
@@ -53,10 +53,26 @@ class Net(torch.nn.Module):
         self.n_inputs = self.n_buckets * 768
         # One extra row that padding indices point at; it is never used.
         self.ft_w = torch.nn.Parameter(torch.empty(self.n_inputs + 1, hidden).uniform_(-0.1, 0.1))
+        # With several king buckets each bucket sees only a fraction of the
+        # data. Optionally every bucket's weights are a common part plus the
+        # bucket's own difference from it, which starts at zero: what holds
+        # wherever the king stands is then learned from all positions. The
+        # exported network has the two added together, so the engine does
+        # not know about it.
+        self.shared = shared and self.n_buckets > 1
+        if self.shared:
+            self.ft_shared = torch.nn.Parameter(torch.empty(768, hidden).uniform_(-0.1, 0.1))
+            with torch.no_grad():
+                self.ft_w.zero_()
         self.ft_b = torch.nn.Parameter(torch.zeros(hidden))
         bound = 1 / math.sqrt(2 * hidden)
         self.out_w = torch.nn.Parameter(torch.empty(OUTPUT_BUCKETS, 2 * hidden).uniform_(-bound, bound))
         self.out_b = torch.nn.Parameter(torch.zeros(OUTPUT_BUCKETS))
+
+    def input_weights(self):
+        """First-layer weights as the engine will have them: [bucket, input, hidden]."""
+        w = self.ft_w[: self.n_inputs].view(self.n_buckets, 768, self.hidden)
+        return w + self.ft_shared if self.shared else w
 
     def accumulate(self, idx):
         """One side's accumulator from its feature indices (padded to 32).
@@ -71,11 +87,10 @@ class Net(torch.nn.Module):
         king = idx[:, 0] // 768  # the first entry is always a real piece
         local = torch.where(idx < self.n_inputs, idx - king[:, None] * 768, 768)
         x = torch.zeros(n, 769, device=idx.device, dtype=self.ft_w.dtype).scatter_(1, local, 1.0)[:, :768]
-        w = self.ft_w[: self.n_inputs]
+        w = self.input_weights()
         if self.n_buckets == 1:
-            return x @ w + self.ft_b
+            return x @ w[0] + self.ft_b
         # One product per king bucket, over the positions that use it.
-        w = w.view(self.n_buckets, 768, self.hidden)
         order = torch.argsort(king)
         x = x[order]
         parts, start = [], 0
@@ -97,21 +112,27 @@ class Net(torch.nn.Module):
     def forward_by_lookup(self, us, them, bucket):
         """The same function written the obvious way, to check `forward` against."""
         pad = self.n_inputs
-        a = F.embedding_bag(us, self.ft_w, padding_idx=pad, mode="sum") + self.ft_b
-        b = F.embedding_bag(them, self.ft_w, padding_idx=pad, mode="sum") + self.ft_b
+        table = torch.cat((self.input_weights().reshape(pad, self.hidden), self.ft_w[pad:]))
+        a = F.embedding_bag(us, table, padding_idx=pad, mode="sum") + self.ft_b
+        b = F.embedding_bag(them, table, padding_idx=pad, mode="sum") + self.ft_b
         x = torch.cat((a.clamp(0, 1) ** 2, b.clamp(0, 1) ** 2), dim=1)
         return (x * self.out_w[bucket]).sum(1) + self.out_b[bucket]
 
     @torch.no_grad()
     def clip(self):
-        self.ft_w.clamp_(-FT_CLIP, FT_CLIP)
+        if self.shared:
+            self.ft_shared.clamp_(-FT_CLIP, FT_CLIP)
+            own = self.ft_w[: self.n_inputs].view(self.n_buckets, 768, self.hidden)
+            own.copy_(torch.minimum(torch.maximum(own, -FT_CLIP - self.ft_shared), FT_CLIP - self.ft_shared))
+        else:
+            self.ft_w.clamp_(-FT_CLIP, FT_CLIP)
         self.out_w.clamp_(-OUT_CLIP, OUT_CLIP)
 
     def quantised(self):
         """Integer weights as the engine uses them, and the output scale QB."""
         qb = int(min(MAX_QB, 127 / self.out_w.detach().abs().max().item()))
         q = lambda t, s: torch.round(t.detach().double() * s).cpu().numpy().astype(np.int64)
-        ft_w, ft_b = q(self.ft_w[: self.n_inputs], QA), q(self.ft_b, QA)
+        ft_w, ft_b = q(self.input_weights().reshape(self.n_inputs, self.hidden), QA), q(self.ft_b, QA)
         out_w, out_b = q(self.out_w, qb), q(self.out_b, QA * qb)
         assert np.abs(ft_w).max() < 32768 and np.abs(ft_b).max() < 32768 and np.abs(out_w).max() <= 127
         return ft_w, ft_b, out_w, out_b, qb
@@ -252,6 +273,8 @@ def main():
     ap.add_argument("--out", required=True, help="network file to write")
     ap.add_argument("--hidden", type=int, default=256)
     ap.add_argument("--king-buckets", type=int, default=1, choices=sorted(king_bucket_layouts()))
+    ap.add_argument("--shared-inputs", action="store_true",
+                    help="with several king buckets, learn a part common to all of them (see Net)")
     ap.add_argument("--epochs", type=float, default=30, help="passes over the data")
     ap.add_argument("--batch", type=int, default=16384)
     ap.add_argument("--lr", type=float, default=1e-3)
@@ -299,7 +322,7 @@ def main():
           f"{noisy:,} with a capture pending)")
 
     layout = king_bucket_layouts()[args.king_buckets]
-    net = Net(args.hidden, layout).to(device)
+    net = Net(args.hidden, layout, args.shared_inputs).to(device)
     if args.resume:
         net.load_state_dict(torch.load(args.resume, map_location=device))
     unpack = Unpacker(layout, device)
@@ -330,7 +353,7 @@ def main():
     start, step, running, sampled = time.time(), 0, 0.0, 0
     per_epoch = n // args.batch
     print(f"{steps:,} steps of {args.batch:,} ({per_epoch:,} per pass), hidden {args.hidden}, "
-          f"{args.king_buckets} king bucket(s), result weight {args.wdl}")
+          f"{args.king_buckets} king bucket(s){' with a shared part' if net.shared else ''}, result weight {args.wdl}")
     while step < steps:
         perm = torch.randperm(n, device=device)
         for i in range(per_epoch):

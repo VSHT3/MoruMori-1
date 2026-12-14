@@ -67,7 +67,24 @@ filled as White's expected score sigmoid(score / 170), the units in which
 the scores of 0.2.1 and later predict results (`train.py --pin-scale`).
 Older versions count in other units, so for them the fill is approximate.
 Hovering over the bar shows the depth and score; the player cards show the
-same live score. Each version is built once from its tag
+same live score.
+
+Under the board, a graph of White's expected score move by move, and in
+the move list chess.com-style labels with a count per player: live while
+two versions play, and after the game when you play. A move is judged by
+the engine that has to answer it: its search before the move (the one that
+chose the move leading there) against its search after it, or the result,
+so two versions that value positions differently never grade each other's
+numbers. The expected score the mover lost gives the label: Best up to
+0.01, Excellent 0.02, Good 0.05, Inaccuracy 0.10, Mistake 0.20, Blunder
+above. Great: the answering engine finds itself at least 0.10 worse off
+than it expected. Miss: losing at least 0.10 right after an opponent's
+Mistake or Blunder. Brilliant: a sacrifice, a piece moved to where the
+reply takes it with the material still not won back a move later, losing
+at most 0.02, from a position not already won (0.9) into one not lost
+(0.45). The first move, and an engine's move against you, have no such
+pair of searches and get no label; there is no opening book, so no Book.
+Each version is built once from its tag
 into `engines/` (needs `cargo`); the engines run only while a game is on,
 and closing the board stops an engine-only game. Board games are not
 recorded and never reach `data/` or training.

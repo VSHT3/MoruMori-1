@@ -234,8 +234,8 @@ class Arena:
         self.engines = {}
         self.referee = None
         self.state = dict(serial=0, white=HUMAN, black=None, movetime=2.0, moves=[], san=[], fen=START,
-                          fens=[START], legal=[], check=False, result=None, reason=None, info={}, thinking=None,
-                          live=None, status='idle', error=None)
+                          fens=[START], legal=[], check=False, result=None, reason=None, info={}, evals=[],
+                          thinking=None, live=None, status='idle', error=None)
 
     def snapshot(self):
         with self.lock:
@@ -260,7 +260,7 @@ class Arena:
                 engine.send('stop')
             self.state = dict(serial=serial, white=white, black=black, movetime=max(0.1, min(float(movetime), 60.0)),
                               moves=[], san=[], fen=START, fens=[START], legal=[], check=False, result=None,
-                              reason=None, info={}, thinking=None, live=None, status='building', error=None)
+                              reason=None, info={}, evals=[], thinking=None, live=None, status='building', error=None)
         threading.Thread(target=self._run, args=(serial,), daemon=True).start()
 
     def _run(self, serial):
@@ -334,6 +334,9 @@ class Arena:
                     return
                 s.update(thinking=None, live=None)
                 s['info'] = {**s['info'], side: info}
+                # The search made at each position, by ply; None where you were to move.
+                s['evals'].extend([None] * (len(moves) - len(s['evals'])))
+                s['evals'].append(info)
                 self._push(move)
 
     def move(self, uci):
@@ -356,6 +359,7 @@ class Arena:
                 s['fens'].pop()
                 if s[self._side(s['fens'][-1])] == HUMAN:
                     break
+            del s['evals'][len(s['moves']):]
             s.update(result=None, reason=None)
             self._refresh()
 

@@ -97,8 +97,12 @@ table{width:100%;border-collapse:collapse;text-align:right;font-size:.875rem;whi
 dialog{border:none;border-radius:12px;padding:28px;width:min(1180px,96vw);max-height:96vh;box-shadow:0 20px 60px oklch(.2 .02 250/.3);color:var(--ink)}
 dialog::backdrop{background:oklch(.2 .02 250/.45)}
 #game{display:grid;grid-template-columns:auto 1fr;gap:32px;align-items:start}
-#board{display:grid;grid-template-columns:repeat(8,var(--sq));grid-template-rows:repeat(8,var(--sq));--sq:min(10.2vh,9vw,84px);border-radius:4px;overflow:hidden;user-select:none;box-shadow:0 0 0 1px var(--ink)}
+#board{display:grid;grid-template-columns:repeat(8,var(--sq));grid-template-rows:repeat(8,var(--sq));--sq:min(calc((96vh - 150px) / 8),9vw,84px);border-radius:4px;overflow:hidden;user-select:none;box-shadow:0 0 0 1px var(--ink)}
+#viewer{display:flex;flex-direction:column;gap:12px;min-width:0}
 #stage{display:flex;gap:10px}
+#graph{height:72px;border-radius:4px;overflow:hidden;background:oklch(.3 .012 250);box-shadow:0 0 0 1px var(--ink)}#graph svg{display:block}
+.tag{display:inline-grid;place-items:center;min-width:17px;height:17px;padding:0 3px;margin-left:5px;border-radius:9px;font:700 10px/1 system-ui;color:#fff;vertical-align:1px}
+#review{font-size:.82rem}#review :is(td,th){padding:4px 10px 4px 0;font-size:.82rem}#review td:first-child .tag{margin:0 6px 0 0}
 #evalbar{position:relative;flex:0 0 26px;border-radius:4px;overflow:hidden;background:oklch(.3 .012 250);box-shadow:0 0 0 1px var(--ink)}
 #evalfill{position:absolute;left:0;right:0;bottom:0;height:50%;background:oklch(.98 .003 250)}#evalbar.flip #evalfill{top:0;bottom:auto}
 #evaltext{position:absolute;left:0;right:0;text-align:center;font-size:11px;font-weight:650;color:var(--ink)}#evaltext.black{color:oklch(.98 .003 250)}
@@ -173,13 +177,17 @@ dialog::backdrop{background:oklch(.2 .02 250/.45)}
 <dialog id="arena" aria-label="Board">
  <button id="close" aria-label="Close">×</button>
  <div id="game">
-  <div id="stage"><div id="evalbar" role="img" hidden><div id="evalfill"></div><span id="evaltext"></span></div><div id="board"></div></div>
+  <div id="viewer">
+   <div id="stage"><div id="evalbar" role="img" hidden><div id="evalfill"></div><span id="evaltext"></span></div><div id="board"></div></div>
+   <div id="graph" hidden></div>
+  </div>
   <div id="side">
    <div class="row" style="gap:10px"><label>White<select id="pwhite"></select></label><label>Black<select id="pblack"></select></label><label>Per move<select id="ptime"><option value="0.2">0.2 s</option><option value="0.5">0.5 s</option><option value="1">1 s</option><option value="2" selected>2 s</option><option value="5">5 s</option><option value="10">10 s</option></select></label></div>
    <div class="row controls" style="justify-content:flex-start;gap:8px"><button id="gnew">New game</button><button id="gstop">Stop</button><button id="gundo">Take back</button><button id="gflip">Flip board</button></div>
    <div id="gstatus">Pick the players and start a game.</div>
    <div id="players"></div>
    <div id="gmoves"></div>
+   <table id="review" hidden></table>
   </div>
  </div>
 </dialog>
@@ -537,6 +545,7 @@ function models(d) {
 const glyph = {k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'}
 let game = null, picked = null, flipped = false, gameTimer = null, sending = false
 const nameOf = p => p === 'human' ? 'You' : 'MoruMori-1 v' + p.slice(1)
+const short = p => p === 'human' ? 'You' : p
 function squaresOf(fen) {
   const map = {}
   fen.split(' ')[0].split('/').forEach((row, i) => {
@@ -576,6 +585,102 @@ function evalText(info, side) {
   const text = kind === 'mate' ? `#${n * sign}` : signed((n * sign / 100).toFixed(2))
   return `depth ${info.depth} · ${text}`
 }
+// White's expected score from a score seen by `side`. From 0.2.1 on, sigmoid(score / 170) predicts
+// the result (train.py --pin-scale); older versions count in other units.
+function expected([kind, n], side) {
+  const p = kind === 'mate' ? +(n > 0) : 1 / (1 + Math.exp(-n / 170))
+  return side === 'white' ? p : 1 - p
+}
+const moveName = (s, k) => `${Math.ceil(k / 2)}${k % 2 ? '.' : '…'} ${s.san[k - 1]}`
+// Move labels in chess.com's style: name, mark and colour.
+const CLASSES = {
+  brilliant: ['Brilliant', '!!', '#26c2a3'], great: ['Great', '!', '#749bbf'], best: ['Best', '★', '#81b64c'],
+  excellent: ['Excellent', '✓', '#96bc4b'], good: ['Good', '✓', '#97af8b'], inaccuracy: ['Inaccuracy', '?!', '#f7c045'],
+  mistake: ['Mistake', '?', '#ffa459'], miss: ['Miss', '✗', '#ff7769'], blunder: ['Blunder', '??', '#fa412d']}
+const worth = {p: 1, n: 3, b: 3, r: 5, q: 9}
+function material(fen) {  // White's material minus Black's, in pawns
+  let total = 0
+  for (const c of fen.split(' ')[0]) total += (worth[c.toLowerCase()] || 0) * (c < 'a' ? 1 : -1)
+  return total
+}
+function sacrifice(s, k, mover) {
+  // A piece moved to where the reply takes it, and the material still not won back a move later.
+  const square = s.moves[k - 1].slice(2, 4)
+  if (s.moves[k]?.slice(2, 4) !== square || !(worth[squaresOf(s.fens[k])[square].toLowerCase()] >= 3)) return false
+  const later = s.fens[k + 2] ?? (s.result ? s.fens[k + 1] : null)
+  return later != null && (mover === 'white' ? 1 : -1) * (material(later) - material(s.fens[k - 1])) <= -2
+}
+// Game review. White's expected score at each position comes from the search made at it or, where you
+// were to move, from the engine's search just before. A move is judged by the engine that has to answer
+// it, so two versions that value positions differently never grade each other's numbers: its search
+// before the move (the one that chose the move leading there) against its search after it, or the
+// result. The expected score the mover lost picks the label, in chess.com's bands. The first move, and
+// an engine's move against you, have no such pair of searches and get no label.
+function review(s) {
+  const n = s.moves.length, over = s.result && s.result !== '*' ? (s.result === '1-0' ? 1 : s.result === '0-1' ? 0 : .5) : null
+  const searched = k => s.evals[k]?.score ? expected(s.evals[k].score, k % 2 ? 'black' : 'white') : null
+  const points = []
+  for (let k = 0; k <= n; k++) {
+    let p = searched(k)
+    if (p == null && k === n) p = over
+    if (p == null && k > 0 && s[k % 2 ? 'black' : 'white'] === 'human') p = searched(k - 1)
+    points.push(p)
+  }
+  const marks = []
+  for (let k = 1; k <= n; k++) {
+    const mover = k % 2 ? 'white' : 'black', a = searched(k - 2), b = k === n && over != null ? over : searched(k)
+    if (a == null || b == null) { marks.push(null); continue }
+    const before = mover === 'white' ? a : 1 - a, after = mover === 'white' ? b : 1 - b, lost = before - after
+    let cls = lost <= .01 ? 'best' : lost <= .02 ? 'excellent' : lost <= .05 ? 'good' : lost <= .1 ? 'inaccuracy' : lost <= .2 ? 'mistake' : 'blunder'
+    if (lost <= -.1) cls = 'great'  // the answering engine finds itself far worse off than it expected
+    if (lost >= .1 && marks[k - 2]?.lost >= .1) cls = 'miss'  // the opponent's mistake given back
+    if (lost <= .02 && before <= .9 && after >= .45 && sacrifice(s, k, mover)) cls = 'brilliant'
+    marks.push({cls, lost})
+  }
+  return {points, marks}
+}
+function badge(cls, parent) {
+  const [, mark, color] = CLASSES[cls], tag = element('b', mark, parent)
+  tag.className = 'tag'
+  tag.style.background = color
+}
+function drawReview(s) {
+  // Watching two versions: live. Against you: once the game is over, as chess.com reviews it.
+  const shown = s.status === 'playing' && !!(s.result || (s.white !== 'human' && s.black !== 'human'))
+  $('graph').hidden = $('review').hidden = !shown
+  if (!shown) return []
+  const {points, marks} = review(s), n = s.moves.length
+  if (points[n] == null && s.thinking && s.live?.score) points[n] = expected(s.live.score, s.thinking)
+  const box = $('graph'), w = box.clientWidth, h = box.clientHeight
+  const x = k => k * w / Math.max(n, 1), y = p => (1 - p) * h
+  const known = points.flatMap((p, k) => p == null ? [] : [[x(k), y(p)]])
+  if (known.length && known[0][0] > 0) known.unshift([0, known[0][1]])  // no search at the start: you moved first
+  let svg = `<svg width="${w}" height="${h}" role="img" aria-label="Expected score for White, move by move">`
+  if (known.length) svg += `<polygon fill="oklch(.98 .003 250)" points="${known[0][0]},${h} ${known.map(p => p.join(',')).join(' ')} ${known.at(-1)[0]},${h}"/>`
+  svg += `<path d="M0 ${h / 2}H${w}" stroke="oklch(.6 .02 250)" stroke-dasharray="3 4"/>`
+  marks.forEach((m, i) => {
+    if (!m || !['brilliant', 'great', 'miss', 'mistake', 'blunder'].includes(m.cls)) return
+    const [name, , color] = CLASSES[m.cls]
+    svg += `<circle cx="${x(i + 1)}" cy="${y(points[i + 1])}" r="4" fill="${color}" stroke="#fff" stroke-width="1.5"><title>${moveName(s, i + 1)} · ${name}</title></circle>`
+  })
+  box.innerHTML = svg + '</svg>'
+  return marks
+}
+function summary(s, marks) {
+  const table = $('review'), count = {}
+  marks.forEach((m, i) => { if (m) count[m.cls + i % 2] = (count[m.cls + i % 2] || 0) + 1 })
+  table.replaceChildren()
+  const head = element('tr', '', element('thead', '', table)), body = element('tbody', '', table)
+  for (const text of ['', short(s.white), short(s.black)]) element('th', text, head)
+  for (const [cls, [name]] of Object.entries(CLASSES)) {
+    if (!count[cls + 0] && !count[cls + 1]) continue
+    const row = element('tr', '', body), label = element('td', '', row)
+    badge(cls, label)
+    label.append(name)
+    element('td', count[cls + 0] || 0, row)
+    element('td', count[cls + 1] || 0, row)
+  }
+}
 function drawEval(s) {
   const bar = $('evalbar')
   // Only while two versions play: against you the bar would lag behind your own moves.
@@ -593,11 +698,9 @@ function drawEval(s) {
     label = 'Result ' + text
   } else if (info?.score) {
     const [kind, n] = info.score, cp = side === 'white' ? n : -n
-    // From 0.2.1 on, sigmoid(score / 170) predicts the result (train.py --pin-scale); older versions use other units.
-    white = kind === 'mate' ? +(cp > 0) : 1 / (1 + Math.exp(-cp / 170))
+    white = expected(info.score, side)
     text = kind === 'mate' ? 'M' + Math.abs(cp) : Math.abs(cp / 100).toFixed(1)
-    const when = live ? 'thinking' : `after ${Math.ceil(s.san.length / 2)}${side === 'white' ? '.' : '…'} ${s.san.at(-1)}`
-    label = `${nameOf(s[side])} ${when}: ${evalText(info, side)} · expected score for White ${Math.round(white * 100)}%`
+    label = `${nameOf(s[side])} ${live ? 'thinking' : 'after ' + moveName(s, s.moves.length)}: ${evalText(info, side)} · expected score for White ${Math.round(white * 100)}%`
   }
   const ahead = white >= .5, top = ahead === flipped  // the number sits at the leading side's end
   bar.classList.toggle('flip', flipped)
@@ -615,6 +718,7 @@ function drawGame() {
   const s = game, turn = s.fen.split(' ')[1] === 'w' ? 'white' : 'black'
   drawBoard()
   drawEval(s)
+  const marks = drawReview(s)
   $('players').replaceChildren()
   for (const side of flipped ? ['white', 'black'] : ['black', 'white']) {
     if (!s[side]) continue
@@ -624,12 +728,19 @@ function drawGame() {
     element('small', s.thinking === side ? `thinking… ${evalText(s.live, side)}`.trim() : evalText(s.info[side], side), card)
   }
   // Live scores redraw the board several times a second; rebuild the move list only when it changes.
-  const moves = $('gmoves'), key = s.serial + ':' + s.san.length
+  const moves = $('gmoves'), key = [s.serial, s.san.length, ...marks.map(m => m?.cls)].join()
   if (moves.dataset.key !== key) {
     moves.dataset.key = key
     moves.replaceChildren()
-    s.san.forEach((m, i) => { if (i % 2 === 0) element('span', i / 2 + 1 + '.', moves); element('span', m, moves) })
+    s.san.forEach((m, i) => {
+      if (i % 2 === 0) element('span', i / 2 + 1 + '.', moves)
+      const cell = element('span', m, moves), mark = marks[i]
+      if (!mark) return
+      badge(mark.cls, cell)
+      cell.title = `${CLASSES[mark.cls][0]} · ${signed(Math.round(-mark.lost * 1000) / 10)}% expected score`
+    })
     moves.scrollTop = moves.scrollHeight
+    summary(s, marks)
   }
   const human = s[turn] === 'human'
   $('gstatus').textContent =
@@ -700,6 +811,7 @@ $('gnew').onclick = newGame
 $('gstop').onclick = () => gamePost('/game/stop')
 $('gundo').onclick = () => { picked = null; gamePost('/game/undo') }
 $('gflip').onclick = () => { flipped = !flipped; drawGame() }
+new ResizeObserver(() => { if (game) drawReview(game) }).observe($('graph'))
 
 refresh(); ranks(); hardware().catch(()=>{$('profile').textContent='Benchmark unavailable.'})
 </script>

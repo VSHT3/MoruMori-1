@@ -508,11 +508,17 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     }
     bytes[20..52].copy_from_slice(&KING_BUCKETS);
     bytes[52..56].copy_from_slice(&64u32.to_le_bytes());
-    for pair in bytes[HEADER..].chunks_exact_mut(2) {
+    // Output weights are kept small enough for any hidden size to pass the
+    // overflow checks in `parse`.
+    let inputs = INPUT_BUCKETS * 768 * HIDDEN + HIDDEN;
+    let outputs = inputs..inputs + OUTPUT_BUCKETS * 2 * HIDDEN;
+    let small = (16_000 / HIDDEN as u64).clamp(1, 63);
+    for (i, pair) in bytes[HEADER..].chunks_exact_mut(2).enumerate() {
         seed ^= seed << 13;
         seed ^= seed >> 7;
         seed ^= seed << 17;
-        pair.copy_from_slice(&((seed % 127) as i16 - 63).to_le_bytes());
+        let reach = if outputs.contains(&i) { small } else { 63 };
+        pair.copy_from_slice(&((seed % (2 * reach + 1)) as i16 - reach as i16).to_le_bytes());
     }
     parse(&bytes).unwrap()
 }

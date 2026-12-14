@@ -231,6 +231,33 @@ def fit_scale(score, result):
     return float(best)
 
 
+def look_ahead(score, ply, own_only, decay, k, terms=24):
+    """Each position's score mixed with the scores its game reached afterwards.
+
+    The records of a game follow each other in the file, so the score of the
+    position a few moves later is known: it is the verdict of a search that
+    started deeper in the line that was actually played. The mix is done on
+    winning chances, sigmoid(score / k), with weights falling by `decay` per
+    position: (1 - decay) for the position itself, (1 - decay) * decay for
+    the next one, and so on, the rest going to the last one looked at. A game
+    ends where the ply counter stops rising. Positions marked in `own_only`
+    keep their own score (games with random moves in them, where what came
+    later says nothing about what came before).
+    """
+    n = len(score)
+    last = np.flatnonzero(np.r_[ply[1:] <= ply[:-1], True])
+    index = np.arange(n)
+    end = last[np.searchsorted(last, index)]
+    chance = 1 / (1 + np.exp(-score.astype(np.float32) / k))
+    mixed = np.zeros(n, dtype=np.float32)
+    for t in range(terms):
+        mixed += (1 - decay) * decay ** t * chance[np.minimum(index + t, end)]
+    mixed += decay ** terms * chance[np.minimum(index + terms, end)]
+    mixed[own_only] = chance[own_only]
+    mixed = np.clip(mixed, 1e-4, 1 - 1e-4)
+    return np.clip(np.rint(k * np.log(mixed / (1 - mixed))), -32767, 32767).astype("<i2")
+
+
 def trunc_div(a, b):
     q = abs(a) // abs(b)
     return q if (a >= 0) == (b >= 0) else -q
@@ -319,6 +346,10 @@ def main():
                     help="rescale every file's scores so that sigmoid(score / K) best predicts that "
                          "file's game results, putting data labelled by different evaluations into "
                          "the same units; 0 leaves the scores as they are")
+    ap.add_argument("--lookahead", type=float, default=0.0, metavar="DECAY",
+                    help="mix each position's score with the scores of the positions that followed it "
+                         "in its game, each counting DECAY times the one before (see look_ahead); "
+                         "0 uses the position's own score only")
     ap.add_argument("--sigmoid-scale", type=float, default=SCALE,
                     help="centipawns per unit when scores are squashed for the loss; larger values "
                          "put more weight on getting big advantages right")
@@ -348,25 +379,35 @@ def main():
         # Positions whose best move was a capture or promotion are marked by
         # the generator and are not evaluation targets.
         quiet = (data[:, 27] & NOISY_FLAG) == 0
-        data = data[quiet]
+        explored = (data[:, 27] & EXPLORED_FLAG) != 0
         score = data[:, 24:26].copy().view("<i2")[:, 0]
         if args.normalise:
             # Bring this file's scores into common units (see fit_scale).
-            trusted = ((data[:, 27] & EXPLORED_FLAG) == 0) & (np.abs(score.astype(np.int32)) <= args.max_score)
+            trusted = quiet & ~explored & (np.abs(score.astype(np.int32)) <= args.max_score)
             k = fit_scale(score[trusted], data[trusted, 26] / 2)
             score = np.clip(np.rint(score * (args.normalise / k)), -32767, 32767).astype("<i2")
-            data[:, 24:26] = score.view(np.uint8).reshape(-1, 2)
             print(f"{path}: scores predict results best at k = {k:.0f}, multiplied by {args.normalise / k:.3f}")
-        keep = np.abs(score.astype(np.int32)) <= args.max_score
-        data = data[keep]
-        extreme += int((~keep).sum())
+        # The whole game is needed to look ahead, so this comes before any
+        # position is dropped.
+        ahead = None
+        if args.lookahead:
+            ply = data[:, 30:32].copy().view("<u2")[:, 0].astype(np.int32)
+            ahead = look_ahead(score, ply, explored, args.lookahead, args.sigmoid_scale)
+        keep = quiet & (np.abs(score.astype(np.int32)) <= args.max_score)
+        extreme += int((quiet & ~keep).sum())
         noisy += int((~quiet).sum())
+        data = data[keep]
+        data[:, 24:26] = score[keep].view(np.uint8).reshape(-1, 2)
         # Games are stored whole, so the start of a file is a set of games
         # the training never sees. Holding out part of every file keeps the
         # held-out set the same mixture as the training set, and taking it
         # from the start keeps it the same games while a file is still growing.
         head = min(len(data) // 50, 500_000)
         held.append(data[:head])
+        if ahead is not None:
+            # Only what is trained on is changed; the held-out positions keep
+            # their own scores, so their error stays comparable between runs.
+            data[head:, 24:26] = ahead[keep][head:].view(np.uint8).reshape(-1, 2)
         kept.append(data[head:])
     train = torch.from_numpy(np.concatenate(kept)).to(device)
     val = torch.from_numpy(np.concatenate(held)).to(device)

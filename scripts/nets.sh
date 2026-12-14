@@ -6,7 +6,8 @@
 #   scripts/nets.sh a=nets/a.nnue b=nets/b.nnue c=@engines/wide ...
 #
 # name=file.nnue plays $ENGINE with that network; name=@binary plays another
-# binary with the network built into it (for a different network shape).
+# binary with the network built into it; name=file.nnue@binary plays that
+# binary with that network (for a network shape $ENGINE was not built for).
 #   ENGINE  binary for the name=file form     (default target/release/MoruMori-1)
 #   NODES   nodes per move                    (default 30000)
 #   ROUNDS  openings per pair of networks     (default 100, see below)
@@ -37,6 +38,10 @@ for spec in "$@"; do
   if [[ $what == @* ]]; then
     [[ -x ${what#@} ]] || { echo "no such binary: ${what#@}" >&2; exit 2; }
     players+=(-engine "cmd=${what#@}" "name=$name")
+  elif [[ $what == *@* ]]; then
+    [[ -f ${what%@*} ]] || { echo "no such network: ${what%@*}" >&2; exit 2; }
+    [[ -x ${what#*@} ]] || { echo "no such binary: ${what#*@}" >&2; exit 2; }
+    players+=(-engine "cmd=${what#*@}" "name=$name" "option.EvalFile=${what%@*}")
   else
     [[ -f $what ]] || { echo "no such network: $what" >&2; exit 2; }
     players+=(-engine "cmd=$ENGINE" "name=$name" "option.EvalFile=$what")

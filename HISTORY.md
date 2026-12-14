@@ -193,6 +193,62 @@ network's held-out loss is worse than the 256-wide one's (0.004946 against
 from under-training. Not adopted; to be repeated at equal time with the new
 recipe.
 
+**The size of the evaluation matters as much as its quality.** The search
+compares the evaluation with margins in centipawns, so multiplying the
+network's output by a constant changes the play. The 0.2.0 network, 808
+games each:
+
+| Output multiplied by | Elo in the pool |
+|---|---|
+| 0.70 | +76 +/- 20 |
+| 0.85 | +56 +/- 19 |
+| 1.00 | +33 +/- 19 |
+| 1.20 | -42 +/- 20 |
+| 1.45 | -127 +/- 21 |
+
+The search constants were set while the hand-written evaluation was in use,
+and the networks produce larger numbers than it did (the result weight in
+training, the mix of data and even the learning rate all move the size).
+That reinterprets earlier findings. Result weight, 10.5M positions, 800
+games each: weight 0.1 +128 +/- 22; weight 0.5 with its output multiplied
+by 0.57, which makes it the same size, +46 +/- 22; weight 0.5 as trained
+-184 +/- 22. So of the 310 Elo between the first network's recipe and
+weight 0.1, 230 were size and 80 the weight itself. From here on the size
+is chosen by match and then held fixed (`train.py --normalise`,
+`--output-scale`).
+
+**More data, and data in mixed units.** Scores in the three data files are
+in different units: sigmoid(score / k) predicts the game result best at
+k = 141 for the hand-written evaluation's searches (gen0), 373 for the
+first network's (gen1) and 216 for the second's (gen2). New recipe, 1010
+games each:
+
+| Trained on | Elo in the pool |
+|---|---|
+| gen0 + gen1 + gen2 (32.1M) | +45 +/- 18 |
+| the same, each file rescaled to k = 215 | +39 +/- 17 |
+| gen1 + gen2, rescaled (21.9M) | +37 +/- 17 |
+| gen0 + gen1 (22.6M) | +13 +/- 16 |
+| gen1 + gen2, as they are | -39 +/- 18 |
+| gen2 alone (9.6M) | -96 +/- 18 |
+
+Adding the 12M positions of 0.2.0 self-play is worth about +30. Rescaling
+changes nothing when all three files are mixed and 76 Elo when only gen1
+and gen2 are, which is again the size of the output rather than its
+quality: unscaled gen1 pulls the network's numbers up.
+
+**Regularisation, 32.1M positions, new recipe** (held-out loss; the first
+2% of each file): weight decay 0 0.004534, 0.01 0.004497, 0.1 0.004457;
+512 hidden 0.004541; four king buckets with a shared part 0.004964. More
+decay helps, a bigger network still does not: the data is the limit.
+
+**What a "5000-node" self-play search really costs.** The search finishes
+the iteration in which it passes the budget, so the mean is 10,100 nodes
+(depth 10.2), and 38% of searches use more than twice the budget. The hard
+cap of eight times the budget is hit by 0.27% of searches. 7.8% of searches
+are of positions in check, which are not recorded. In the 12M positions of
+gen2, 11.6% have |score| > 1000 and 22% come from games that pass ply 200.
+
 **Wider is better even with little data.** Held-out loss at 5.5M positions:
 64 hidden 0.02302, 128 hidden 0.02272, 256 hidden 0.02218. Not yet matched.
 At 18.2M positions and result weight 0.1: 128 hidden 0.006740, 256 hidden

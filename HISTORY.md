@@ -61,6 +61,30 @@ positions made at half the node budget.
   over 600 games) is the sharper instrument. From here on a release this
   small is not worth a Stockfish measurement of its own; measure every
   100 Elo or so.
+- Against engines that have a CCRL rating, each at full strength
+  (`scripts/gauntlet.sh`). Built from their authors' sources, and each
+  build's bench equals the one its authors recorded (Stockfish 11
+  5,156,767, Stockfish 10 3,939,338, Ethereal 12.00 5,132,900). One
+  thread, 64 MB hash, own openings, eight games at a time on Nimue's fast
+  cores with everything else moved to the slow ones. Ratings are those of
+  the two lists as downloaded on 2026-12-14 (Blitz, 40/15):
+
+  | Opponent | Clock | Games | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|---|---|
+  | Stockfish 11 (3564, 3491) | 60+0.6 | 48 | 14, 11, 23 | 53.1% | 3586 | 3513 |
+  | Stockfish 10 (3512, 3442) | 60+0.6 | 48 | 21, 4, 23 | 67.7% | 3641 | 3571 |
+  | Ethereal 12.00 (3391, 3318) | 60+0.6 | 16, stopped early | 13, 3, 0 | 81.2% | (3646) | (3573) |
+  | Ethereal 12.00 | 10+0.1 | 240 | 188, 10, 42 | 87.1% | (3723) | (3650) |
+
+  The two Stockfish matches together: **3612 +/- 49 on the scale of the
+  CCRL Blitz list and 3540 +/- 49 on that of the 40/15 list** (96 games; a
+  local estimate, not a list rating). 60+0.6 on Nimue is close to the CCRL
+  Blitz clock, 2'+1" on hardware about half as fast. The Ethereal rows are
+  in brackets and not in the estimate: a score that lopsided measures
+  little, and the 10+0.1 row shows how a fast clock stretches a lead.
+  The figure from rating-limited Stockfish above is therefore not on the
+  CCRL scale: at 5+0.05 that yardstick reads about 350 too low. It still
+  compares our own versions with each other.
 - The match used the 512-wide test binary loading this network; the
   release build gives the same node count with it, so it is the same
   player.
@@ -618,6 +642,22 @@ correlates 0.60, and among roughly balanced positions (|evaluation| < 150)
 the correlation is 0.25. So there is a signal, but a weak one, and the
 training data leaves out exactly the tactical positions where it should be
 strongest. Parked until the data includes them.
+
+**Rating-limited Stockfish at a fast clock is not the CCRL scale.** Until
+2026-12-14 the only yardstick was Stockfish 19 with `UCI_Elo` at 5+0.05,
+and it put 0.2.3 at 3255. Against Stockfish 10 and 11 at full strength and
+a clock close to CCRL Blitz, the same build is at 3612 +/- 49 on the Blitz
+scale (table in the 0.2.3 entry). The likely reason: the limited mode
+weakens Stockfish by a wrong move now and then, which costs it the same at
+any clock, while every ordinary engine loses depth as the clock gets
+shorter, so at a fast clock the limited engine is far stronger than its
+label. Three rules follow. Take the scale from `scripts/gauntlet.sh`, and
+`scripts/strength.sh` only for one version against another. Pick opponents
+we score between 25% and 75% against: the first choice (Stash 32 to 35,
+Weiss 1.4 and 2.0, Ethereal 12.00) was made from the wrong estimate and is
+too weak to measure with. And play 60+0.6: Ethereal 12.00 went from 87% at
+10+0.1 to 81% in the 16 games played at 60+0.6, the direction expected,
+though 16 games prove nothing by themselves.
 
 **Recipe changes that other engines use, one at a time at 70M positions:
 none helps.** The data and shape of the 0.2.3 network (gen0 to gen3, 3x,

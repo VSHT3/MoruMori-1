@@ -8,3 +8,4 @@ __pycache__/
 # Only the network built into the engine is kept in the repository.
 nets/*
 !nets/morgana.nnue
+config.json

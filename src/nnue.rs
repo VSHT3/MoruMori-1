@@ -111,8 +111,21 @@ fn install(net: Box<Network>) {
     NETWORK.store(Box::into_raw(net), Relaxed);
 }
 
-/// Load the network built into the binary, if there is one.
+/// Load the network named by the MORGANA_NET environment variable
+/// ("none" for the hand-written evaluation), or else the one built into
+/// the binary, if there is one.
 pub fn init() {
+    match std::env::var("MORGANA_NET") {
+        Ok(path) if path == "none" => return unload(),
+        Ok(path) => match load_file(&path) {
+            Ok(()) => return,
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        },
+        Err(_) => {}
+    }
     #[cfg(embedded_net)]
     match parse(EMBEDDED) {
         Ok(net) => install(net),

@@ -131,11 +131,16 @@ class Net(torch.nn.Module):
 
     def quantised(self):
         """Integer weights as the engine uses them, and the output scale QB."""
-        qb = int(min(MAX_QB, 127 / self.out_w.detach().abs().max().item()))
+        # Two limits on the output scale: the weights must fit in 8 bits, and
+        # the engine's 32-bit sum over both accumulators must not overflow
+        # even with every activation at its maximum.
+        w = self.out_w.detach().abs()
+        qb = int(min(MAX_QB, 127 / w.max().item(), 0.99 * 2 ** 31 / QA ** 2 / w.sum(1).max().item()))
         q = lambda t, s: torch.round(t.detach().double() * s).cpu().numpy().astype(np.int64)
         ft_w, ft_b = q(self.input_weights().reshape(self.n_inputs, self.hidden), QA), q(self.ft_b, QA)
         out_w, out_b = q(self.out_w, qb), q(self.out_b, QA * qb)
         assert np.abs(ft_w).max() < 32768 and np.abs(ft_b).max() < 32768 and np.abs(out_w).max() <= 127
+        assert QA * QA * int(np.abs(out_w).sum(1).max()) < 2 ** 31, "the engine's output sum could overflow"
         return ft_w, ft_b, out_w, out_b, qb
 
     def export(self, path):
@@ -282,6 +287,9 @@ def main():
     ap.add_argument("--batch", type=int, default=16384)
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--final-lr", type=float, default=3e-6)
+    ap.add_argument("--schedule", choices=("exp", "cosine"), default="exp",
+                    help="how the learning rate falls from --lr to --final-lr: by a constant factor "
+                         "per step, or along half a cosine (stays high for longer)")
     ap.add_argument("--wdl", type=float, default=0.4, help="weight of the game result against the search score")
     ap.add_argument("--max-score", type=int, default=4000, help="drop positions with a larger |score|")
     ap.add_argument("--sigmoid-scale", type=float, default=SCALE,
@@ -339,9 +347,15 @@ def main():
         assert gap < 1e-4, f"the two ways of computing the network disagree by {gap}"
     opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     steps = int(args.epochs * n / args.batch)
-    sched = torch.optim.lr_scheduler.LambdaLR(
-        opt, lambda s: (args.final_lr / args.lr) ** (min(s, steps) / max(steps, 1))
-    )
+    floor = args.final_lr / args.lr
+
+    def lr_factor(s):
+        done = min(s, steps) / max(steps, 1)
+        if args.schedule == "cosine":
+            return floor + (1 - floor) * 0.5 * (1 + math.cos(math.pi * done))
+        return floor ** done
+
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_factor)
 
     def loss_on(rec, power=2.0):
         us, them, bucket, score, result, trusted = unpack(rec)

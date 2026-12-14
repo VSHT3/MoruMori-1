@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MoruMori-1 · Statistics</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--paper:oklch(1 0 0);--ink:oklch(.22 .013 250);--muted:oklch(.48 .018 250);--line:oklch(.9 .009 250);--blue:oklch(.53 .17 250);--soft:oklch(.96 .009 250);--draw:oklch(.78 .024 250);--green:oklch(.55 .13 157)}
+*{box-sizing:border-box}
+body{margin:0 auto;width:min(960px,90%);background:var(--paper);color:var(--ink);font: .9375rem/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums;padding-bottom:60px}
+header,.row,dt,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{padding:34px 0 24px;border-bottom:1px solid var(--ink)}
+h1,h2,p,dl,dd{margin:0}h1{font-size:1.55rem;letter-spacing:-.04em;font-weight:650}h2{font-size:1.0625rem;letter-spacing:-.02em;font-weight:620}
+small,dt,footer,#status,th,.note,button{font-size:.84rem;color:var(--muted);font-weight:450}
+#status:before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:7px}#status.error:before{background:currentColor}
+.summary,.split{display:grid;grid-template-columns:repeat(4,1fr);gap:24px;padding:32px 0}
+.summary dd{font-size:2rem;font-weight:540;letter-spacing:-.035em;margin-top:3px}
+section,.split,footer{border-top:1px solid var(--line);padding-top:24px}
+.tabs{display:flex;gap:3px;padding:3px;background:var(--soft);border-radius:8px}
+button{border:none;background:none;cursor:pointer;padding:6px 12px;border-radius:6px;font-family:inherit;transition:color .15s}
+button[aria-pressed=true]{background:var(--paper);color:var(--ink);box-shadow:0 1px 3px oklch(.2 .02 250/.12)}button:hover,a:hover{color:var(--blue)}:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+#plot{height:225px;margin:20px 0 26px;display:grid;place-items:center;position:relative;color:var(--muted);font-size:.875rem;text-align:center}
+#plot svg{width:100%;height:100%;position:absolute;inset:0;overflow:visible}text{font:12px system-ui;fill:var(--muted)}
+.split{grid-template-columns:1.12fr 1fr;gap:9%;padding-bottom:30px}
+#strip{display:flex;gap:2px;height:9px;margin:20px 0 14px;overflow:hidden;border-radius:3px;background:var(--soft)}
+#outcomes{display:flex;justify-content:space-between;gap:6px}#outcomes dd{margin-top:5px;font-weight:550}#outcomes dt{justify-content:flex-start;gap:6px}i{width:8px;height:8px;border-radius:2px}
+a{color:inherit;text-decoration:none}a:after{content:' ↗';color:var(--muted)}#rankings{margin-top:9px}#rankings .row{padding:8px 0}#rankings .row+.row{border-top:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;text-align:right;font-size:.875rem;white-space:nowrap}td,th{padding:12px 12px 12px 0;border-bottom:1px solid var(--line)}:is(td,th):first-child{text-align:left}:is(td,th):last-child{padding-right:0}tbody tr:last-child td{border:none}
+.scroll{overflow:auto;margin:8px 0 20px}.note{margin-top:10px}footer{padding-top:16px;flex-wrap:wrap}
+@media(max-width:680px){header{padding:22px 0 18px}.summary{grid-template-columns:1fr 1fr;gap:18px;padding:22px 0}.summary dd{font-size:1.65rem}.split{grid-template-columns:1fr;gap:30px}.brand{gap:7px}h1{font-size:1.22rem}#status,small{font-size:.75rem}#plot{height:174px}.chart-head{align-items:flex-start;flex-direction:column}.row{flex-wrap:wrap}button{padding:9px 14px}body{padding-bottom:30px}}
+#rating{display:flex;align-items:baseline;gap:14px;padding-top:24px;flex-wrap:wrap}
+#elo{font-size:3.75rem;font-weight:580;line-height:1.15;letter-spacing:-.04em}
+#gain{color:var(--blue);font-weight:550}
+#rating small{font-size:1rem}
+.summary{grid-template-columns:repeat(3,1fr);padding:22px 0;border-top:1px solid var(--line)}
+.summary dd{font-size:1.5rem}
+#rankings .row{display:grid;grid-template-columns:1.1fr 1fr 1fr;text-align:right;gap:5px}
+#rankings .row :first-child{text-align:left}
+#rankings .row:first-child{padding:0 0 6px}
+#rankings .row span:last-child{color:var(--blue)}
+#plot{height:205px}
+.split{grid-template-columns:1fr 1.14fr;gap:6%}
+@media(max-width:680px){.split{grid-template-columns:1fr;gap:26px}.summary{gap:5px}.summary dt{font-size:.77rem;line-height:1.3;min-height:2.6em}.summary dd{font-size:1.25rem}#rating{gap:8px}#elo{font-size:3rem}#rating small{font-size:.88rem}button{padding:8px 10px}#plot{height:165px}}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
+</style>
+<header>
+ <div class="row brand"><svg width="31" height="34" viewBox="0 0 32 34" aria-hidden="true"><path fill="currentColor" d="M3 32v-3h26v3zM5 26c0-6 10-9 10-15l-7 7-6-3L12 3V0l5 3c10 2 11 14 11 23h-5c0-8-1-14-5-17 3 6 2 10-5 17z"/><circle cx="11.5" cy="9.5" r="1.3" fill="var(--paper)"/></svg><h1 id="name">MoruMori-1</h1><small id="version"></small></div>
+ <span id="status" role="status">Connecting</span>
+</header>
+<main>
+<div id="rating"><strong id="elo">—</strong><small>Estimated Elo</small><span id="gain"></span></div>
+<p class="note" id="basis"></p>
+<div class="row chart-head" style="margin-top:24px"><h2 id="title">Elo by game</h2><div class="tabs" role="group" aria-label="History"><button aria-pressed="true">Latest test</button><button aria-pressed="false">Elo history</button><button aria-pressed="false">Self-play</button></div></div>
+<div id="plot"></div>
+<dl class="summary">
+ <div><dt>Recorded games</dt><dd id="total">—</dd></div>
+ <div><dt>Self-play games</dt><dd id="games">—</dd></div>
+ <div><dt>Positions logged</dt><dd id="positions">—</dd></div>
+</dl>
+<div class="split">
+ <div><h2>Self-play results</h2><div id="strip" aria-hidden="true"></div><dl id="outcomes"></dl></div>
+ <div><h2>World rankings</h2><div id="rankings" aria-live="polite">Checking CCRL…</div><p class="note">Unofficial placement compares numbers only. The rating scales and clocks differ.</p></div>
+</div>
+<section><div class="row"><h2>Match history</h2><small id="matchCount"></small></div>
+ <p class="note" id="hint"></p>
+ <div class="scroll"><table><thead><tr><th>Date</th><th>Build</th><th>Test</th><th>Clock</th><th>Games</th><th>W / D / L</th><th>Elo / Δ</th></tr></thead><tbody></tbody></table></div>
+ <p class="note"><a href="https://github.com/VSHT3/morgana/commit/6564cb5">Earlier checkpoint</a> · 8.8M positions · +72 ±44 Elo over 200 games at 3+0.03. Predates game logs.</p>
+</section>
+</main>
+<footer><span id="since"></span><span id="terminal"></span></footer>
+<script>
+const $ = id => document.getElementById(id)
+const number = n => n.toLocaleString('en-US')
+const buttons = document.querySelectorAll('button')
+let data, view = 0, rated = [], boards, estimate, latest
+const signed = n => (n>0?'+':'')+n
+function element(tag, text, parent) {
+  const node = document.createElement(tag)
+  node.textContent = text
+  parent.append(node)
+  return node
+}
+function chart() {
+  if (!data) return
+  const plot = $('plot')
+  const showElo = view !== 2
+  $('title').textContent = ['Elo by game','Elo by test','Training positions by game'][view]
+  const points = view === 0 ? latest?.history.map(([g,delta]) => [g, rated[0].elo+delta]) :
+    view === 1 ? rated.map((r,i) => [i+1, r.elo]) : data.points
+  if (!points?.length) { plot.textContent = 'Run scripts/elo.sh to compare against the original evaluator.'; return }
+  if (!showElo && !data.games) { plot.textContent = 'Completed self-play games will appear here.'; return }
+  const width = plot.clientWidth, height = plot.clientHeight, left = 54, right = width-24
+  const values = points.map(p => p[1])
+  const min = showElo ? Math.min(...values)-20 : 0
+  const max = showElo ? Math.max(...values)+20 : Math.max(1,data.positions)
+  const start = points[0][0], end = points.at(-1)[0]
+  const x = n => start===end ? width/2 : left + (right-left)*(n-start)/(end-start)
+  const y = n => 10 + (height-40)*(max-n)/(max-min)
+  const line = points.map(([a,b]) => `${x(a)},${y(b)}`).join(' ')
+  let svg = `<svg role="img" aria-label="${$('title').textContent}, ${number(values[0])} to ${number(values.at(-1))}">`
+  for(let i=0;i<=4;i++) {
+    const n = min + (max-min)*i/4
+    const label = showElo ? number(Math.round(n)) : n.toLocaleString('en-US',{notation:'compact',maximumFractionDigits:1})
+    svg += `<path stroke="var(--line)" d="M${left} ${y(n)}H${right}"/><text x="0" y="${y(n)+4}">${label}</text>`
+  }
+  const ticks = Math.min(width<500 ? 3 : 6, end-start)
+  for(let i=0;i<=ticks;i++) {
+    const n = Math.round(i*(end-start)/(ticks||1)) + start
+    svg += `<text text-anchor="middle" x="${x(n)}" y="${height-4}">${number(n)}</text>`
+  }
+  if(!showElo) svg += `<polygon points="${line} ${right},${y(0)}" fill="var(--blue)" opacity=".07"/>`
+  svg += `<polyline points="${line}" stroke="var(--blue)" stroke-linejoin="round" stroke-width="2.3" fill="none"/>`
+  for (const [a,b] of showElo && points.length<100 ? points : points.slice(-1)) {
+    svg += `<circle cx="${x(a)}" cy="${y(b)}" r="${a===end?4:2}" fill="var(--blue)"><title>${view===1?'Test':'Game'} ${a}: ${number(b)}</title></circle>`
+  }
+  plot.innerHTML = svg + '</svg>'
+}
+buttons.forEach((button,i) => button.onclick = () => {
+  view = i
+  buttons.forEach(b => b.setAttribute('aria-pressed', b === button))
+  chart()
+})
+new ResizeObserver(chart).observe($('plot'))
+function render(d) {
+  data = d
+  const anchor = d.matches.find(r => r.kind==='Stockfish' && r.version?.includes('72160eb') && r.tc==='1+0.01' && Number.isFinite(r.elo))
+  rated = anchor ? [anchor] : []
+  if(anchor) for(const run of d.matches) {
+    if(run.kind==='Baseline' && run.base==='5c6ce1e' && run.tc===anchor.tc && run.history.length) {
+      rated.push({...run,elo:anchor.elo+run.history.at(-1)[1]})
+    }
+  }
+  latest = rated.length>1 ? rated.at(-1) : null
+  estimate = latest?.elo
+  const tests = d.matches.reduce((n,r) => n+r.games,0)
+  $('name').textContent = d.name
+  $('version').textContent = 'v'+d.version
+  $('total').textContent = number(d.games + tests + d.terminal)
+  $('games').textContent = number(d.games)
+  $('positions').textContent = number(d.positions)
+  $('elo').textContent = latest ? number(estimate) : '—'
+  $('gain').textContent = latest ? `${signed(estimate-anchor.elo)} vs baseline` : ''
+  $('basis').textContent = latest ? `${latest.history.at(-1)[0]} games · ${latest.tc} · ${number(anchor.elo)} starting estimate from 30 games` : 'No comparable baseline test yet.'
+  drawRanks()
+  $('since').textContent = d.first ? 'Self-play since '+new Date(d.first*1000).toLocaleDateString('en-GB',{dateStyle:'medium'}) : 'No self-play logged'
+  $('terminal').textContent = number(d.terminal)+' terminal games'
+  $('matchCount').textContent = number(tests)+' games'
+  $('strip').replaceChildren(); $('outcomes').replaceChildren()
+  ;['White wins','Draws','Black wins'].forEach((label,i) => {
+    const count = d.results[2-i], color = ['var(--blue)','var(--draw)','var(--ink)'][i]
+    if(count) element('span','',$('strip')).style.cssText = `flex:${count};background:${color}`
+    const group = element('div','',$('outcomes')), dt = element('dt','',group)
+    element('i','',dt).style.background = color
+    dt.append(label)
+    element('dd',number(count)+(d.games ? ` · ${(count*100/d.games).toFixed(1)}%` : ''),group)
+  })
+  $('hint').textContent = tests ? 'Changes are relative to the opponent in each test. Short matches are noisy.' : 'Run scripts/elo.sh to start a match.'
+  const body = document.querySelector('tbody')
+  body.closest('table').hidden = !tests
+  body.replaceChildren()
+  for(const r of d.matches.slice().reverse()) {
+    const row = element('tr','',body)
+    for(const value of [r.date,r.version,r.kind==='Stockfish'?'Legacy calibration':r.kind,r.tc,number(r.games),`${r.wins} / ${r.draws} / ${r.losses}`,r.delta==null?r.elo:signed(r.delta)]) element('td',value ?? '—',row)
+  }
+  chart()
+}
+async function fetchJSON(path) {
+  const response = await fetch(path)
+  if(!response.ok) throw Error(response.status)
+  return response.json()
+}
+async function refresh() {
+  try {
+    const next = await fetchJSON('/stats')
+    if(JSON.stringify(data)!==JSON.stringify(next)) render(next)
+    $('status').className = ''; $('status').textContent = 'Live'
+  } catch { $('status').className = 'error'; $('status').textContent = 'Stats offline' }
+  setTimeout(refresh,1000)
+}
+function drawRanks() {
+  if(!boards) return
+  const target = $('rankings')
+  target.replaceChildren()
+  const labels = element('div','',target); labels.className = 'row'
+  for(const label of ['List','Official','Unofficial']) element('small',label,labels)
+  for(const r of boards) {
+    const row = element('div','',target); row.className = 'row'
+    const link = element('a',r.name,row); link.href = r.url; link.target = '_blank'; link.rel = 'noreferrer'
+    element('span',r.status==='ranked' ? `#${r.rank}` : r.status==='unlisted' ? 'Unranked' : 'Unavailable',row)
+    const placement = r.ratings.length && estimate!=null ? '#' + number(1+r.ratings.filter(n=>n>estimate).length) : '—'
+    element('span',placement,row)
+    if(r.as_of) row.title = 'As of '+r.as_of
+  }
+}
+async function ranks() {
+  try {
+    boards = await fetchJSON('/rankings')
+    drawRanks()
+  } catch { $('rankings').textContent = 'CCRL rankings unavailable' }
+  setTimeout(ranks, boards?.every(r=>r.status!=='unavailable') ? 3600000 : 60000)
+}
+refresh(); ranks()
+</script>
+</html>

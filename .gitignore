@@ -7,5 +7,5 @@ __pycache__/
 *.pgn
 # Only the network built into the engine is kept in the repository.
 nets/*
-!nets/morgana.nnue
+!nets/MoruMori-1.nnue
 config.json

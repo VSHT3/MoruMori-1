@@ -1,9 +1,58 @@
-# Morgana
+# MoruMori-1
 
 A chess engine written from scratch in Rust: its own move generator, search,
 evaluation network and network trainer, with no code or weights taken from
-other engines. The network learns only from games Morgana plays against
+other engines. The network learns only from games MoruMori-1 plays against
 itself.
+
+**Damián, Alex and coding agents: read [AGENTS.md](AGENTS.md) first.**
+Only our own model, games, generated openings and evaluation data. No
+downloaded games or models, including for tuning or testing. The bundled
+network comes from [our own 10.5M self-play positions](https://github.com/VSHT3/morgana/commit/6564cb5).
+That commit reports +72 ±44 Elo over 200 games for the earlier 8.8M
+checkpoint, not the bundled one. Historical self-play game counts are unknown.
+
+## Local statistics
+
+Run `python3 dashboard/server.py` with Python 3.11 or newer. It opens
+http://127.0.0.1:8765/ in your browser. Stop with Ctrl+C. The page reads
+the version from Cargo, refreshes results every second and checks the
+public CCRL 40/15 and Blitz lists separately. Only the list downloads need
+internet access. No game data is uploaded by the server.
+
+Run commands from the repository root. `datagen` logs each completed game
+to `data/selfplay.csv` (Unix seconds, version, White result 0/1/2 for
+loss/draw/win, positions saved). `play` records finished terminal games
+separately. Training positions are not games. Old training binaries have
+no reliable game boundaries. External UCI clients must supply match PGNs;
+the engine cannot see a GUI's final result. Keep original logs in `data/`.
+
+To share runs, each developer runs `python3 dashboard/snapshot.py` and
+commits their summary in `results/`. Pull each other's summaries. Each
+computer replaces its own snapshot; the dashboard uses live logs instead
+of that computer's snapshot. Keep `data/source` with its logs. Don't copy
+games already shared by another machine. The training curve joins sources
+in order of their first recorded game, not by elapsed time.
+
+Run `scripts/elo.sh target/release/MoruMori-1 1+0.01 100` with fastchess
+on PATH and a full Git checkout. On the first run it builds and caches
+our hand evaluator from `5c6ce1e` without a network. All match scripts
+use paired colors and `MoruMori-1 openings`, which
+generates 4,096 positions from scratch. No downloaded book is needed.
+
+Elo change is 400 log10(score / (1 − score)), counting draws as half.
+The chart uses the initial hand-evaluator estimate (2,859 at 1+0.01,
+30 historical games before the project-only rule) plus measured change
+against that baseline. This is a rough comparison, not a calibrated CCRL
+rating. Different clocks or baselines are not interchangeable. The list
+comparison counts ranked entries above the estimate, not a published rank.
+Self-play volume alone does not measure improvement.
+
+Build on the machine that plays. For one game use `play threads N hash MB`
+or the UCI equivalents. For throughput `datagen` defaults to all available
+workers; `CONC` limits simultaneous matches. Don't oversubscribe memory
+or threads. The PyTorch trainer needs CUDA and enough GPU memory for the
+records and batches. Start with a batch smaller than the training set.
 
 ## Using it
 
@@ -11,16 +60,16 @@ itself.
 cargo build --release
 ```
 
-The binary is `target/release/morgana`. It is built for the CPU it is compiled
+The binary is `target/release/MoruMori-1`. It is built for the CPU it is compiled
 on (`target-cpu=native`, see `.cargo/config.toml`).
 
 | Command | What it does |
 |---|---|
-| `morgana` | Speaks [UCI](https://www.chessprogramming.org/UCI) on standard input/output, for use in a chess GUI (Cute Chess, En Croissant, Arena, ...). |
-| `morgana play [white\|black] [time <secs>]` | Play against it in the terminal. Moves are typed as `e4`, `Nf3`, `O-O` or `e2e4`; `help` lists the other commands. |
-| `morgana bench [depth]` | Searches a fixed set of positions and prints the node total and speed. The node total changes whenever search behaviour changes. |
-| `morgana perft` | Move-generator self-test against known node counts. |
-| `morgana datagen <file> ...` | Plays self-play games and writes training positions (see below). |
+| `MoruMori-1` | Speaks [UCI](https://www.chessprogramming.org/UCI) on standard input/output, for use in a chess GUI (Cute Chess, En Croissant, Arena, ...). |
+| `MoruMori-1 play [white\|black] [time <secs>]` | Play against it in the terminal. Moves are typed as `e4`, `Nf3`, `O-O` or `e2e4`; `help` lists the other commands. |
+| `MoruMori-1 bench [depth]` | Searches a fixed set of positions and prints the node total and speed. The node total changes whenever search behaviour changes. |
+| `MoruMori-1 perft` | Move-generator self-test against known node counts. |
+| `MoruMori-1 datagen <file> ...` | Plays self-play games and writes training positions (see below). |
 
 UCI options: `Hash` (MB), `Threads`, `Move Overhead` (ms) and `EvalFile`
 (a network file to use instead of the built-in one; `<none>` switches to the
@@ -57,7 +106,8 @@ cut off before evaluating cost nothing.
 ## Training the network
 
 ```
-morgana datagen data/gen.bin threads 30 nodes 5000     # self-play games
+mkdir -p data nets
+MoruMori-1 datagen data/gen.bin threads 30 nodes 5000     # self-play games
 uv venv .venv && uv pip install --python .venv/bin/python torch numpy
 .venv/bin/python train/train.py --data data/gen.bin --out nets/new.nnue
 ```
@@ -67,7 +117,7 @@ node budget per move and records quiet positions with the search score and
 the game result. `train/train.py` fits the network on a GPU, writes it in the
 engine's integer format and then checks that the engine reproduces the
 trainer's integer arithmetic exactly on sample positions. A network placed at
-`nets/morgana.nnue` is built into the binary.
+`nets/MoruMori-1.nnue` is built into the binary.
 
 ## Testing
 
@@ -75,7 +125,7 @@ trainer's integer arithmetic exactly on sample positions. A network placed at
 cargo test --release                 # unit and consistency tests
 cargo test --release -- --ignored    # full-depth perft
 scripts/sprt.sh <new> <base>         # is a change an improvement? (needs fastchess)
-scripts/elo.sh                       # strength against rating-limited Stockfish
+scripts/elo.sh                       # Elo change vs our frozen hand evaluator
 ```
 
 The tests include an exhaustive check that the hash-move validator accepts
@@ -87,9 +137,9 @@ probability ratio test), not on intuition.
 
 ## Contributing
 
-1. `cargo test --release` must pass, and `morgana perft` must print `ok` for
+1. `cargo test --release` must pass, and `MoruMori-1 perft` must print `ok` for
    every position if you touched move generation.
-2. `morgana bench` prints a node count that acts as a fingerprint of the
+2. `MoruMori-1 bench` prints a node count that acts as a fingerprint of the
    search. A change meant only to speed things up or tidy the code must leave
    it unchanged; a change to search or evaluation will move it, and then
    needs a match: `scripts/sprt.sh <new-binary> <old-binary>`. Put the test
@@ -101,8 +151,8 @@ probability ratio test), not on intuition.
 
    ```
    cargo build --release --features tune --target-dir target/tune
-   NEW_OPTS="option.rfp_margin=90" scripts/sprt.sh target/tune/release/morgana{,}
+   NEW_OPTS="option.rfp_margin=90" scripts/sprt.sh target/tune/release/MoruMori-1{,}
    scripts/spsa.py        # tune all of them at once by self-play
    ```
-4. `MORGANA_NET=<file>` (or `none`) picks the network for `bench`, `datagen`
+4. `MORUMORI_NET=<file>` (or `none`) picks the network for `bench`, `datagen`
    and `play`; under UCI use the `EvalFile` option.

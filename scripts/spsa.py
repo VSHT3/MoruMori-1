@@ -2,22 +2,24 @@
 """Tune the search constants by playing games (SPSA).
 
     cargo build --release --features tune --target-dir target/tune
-    scripts/spsa.py --engine target/tune/release/morgana --iterations 1500
+    scripts/spsa.py --engine target/tune/release/MoruMori-1 --iterations 1500
 
 Each iteration nudges every parameter up or down at random, plays a batch of
 game pairs between the "all nudged one way" and "all nudged the other way"
 engines, and moves each parameter a little towards the side that won. The
 state is saved after every iteration and the run can be resumed.
 
-Needs fastchess on the PATH and an opening book (see --book).
+Needs fastchess on the PATH. MoruMori generates the starting positions.
 """
 
 import argparse
 import json
+import os
 import random
 import re
 import subprocess
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 # Options the engine reports that are not search constants.
@@ -38,7 +40,21 @@ def engine_params(engine):
     return params
 
 
-def play(args, plus, minus, seed):
+def match_record():
+    root = Path(__file__).resolve().parents[1]
+    matches_dir = root / "data" / "matches"
+    matches_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"], cwd=root, capture_output=True, text=True
+        ).stdout.strip()
+    except FileNotFoundError:
+        commit = ""
+    return matches_dir / f"{timestamp}-{os.getpid()}-spsa.pgn", f"MoruMori-1 SPSA checkout={commit}"
+
+
+def play(args, plus, minus, seed, pgn, event):
     cmd = ["fastchess"]
     for name, values in (("plus", plus), ("minus", minus)):
         cmd += ["-engine", f"cmd={args.engine}", f"name={name}"] + [f"option.{k}={v}" for k, v in values.items()]
@@ -48,6 +64,7 @@ def play(args, plus, minus, seed):
     cmd += each + [
         "-openings", f"file={args.book}", "format=epd", "order=random",
         "-games", "2", "-rounds", str(args.pairs), "-repeat",
+        "-event", event, "-pgnout", f"file={pgn}", "append=true",
         "-concurrency", str(args.concurrency), "-recover", "-ratinginterval", "0", "-srand", str(seed),
     ]
     out = subprocess.run(cmd, capture_output=True, text=True).stdout
@@ -60,13 +77,12 @@ def play(args, plus, minus, seed):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--engine", default="target/tune/release/morgana")
+    ap.add_argument("--engine", default="target/tune/release/MoruMori-1")
     ap.add_argument("--net", help="network file for both sides (default: the engine's built-in one)")
     ap.add_argument("--iterations", type=int, default=1500)
     ap.add_argument("--pairs", type=int, default=14, help="game pairs per iteration")
     ap.add_argument("--tc", default="3+0.03")
-    ap.add_argument("--concurrency", type=int, default=14)
-    ap.add_argument("--book", default=str(Path.home() / ".local/share/chess-tools/books/UHO_Lichess_4852_v1.epd"))
+    ap.add_argument("--concurrency", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--state", default="data/spsa.json", help="file the run is saved to and resumed from")
     ap.add_argument("--step", type=float, default=0.05, help="final perturbation as a fraction of each range")
     ap.add_argument("--rate", type=float, default=0.002, help="final learning rate (fishtest's r_end)")
@@ -91,6 +107,11 @@ def main():
         p["a"] = args.rate * p["c_end"] ** 2 * (big_a + n) ** ALPHA
 
     start = time.time()
+    if state["iteration"] < n:
+        pgn, event = match_record()
+        args.book = subprocess.check_output(
+            ["bash", Path(__file__).with_name("openings.sh"), Path(args.engine).resolve()], text=True
+        ).strip()
     while state["iteration"] < n:
         k = state["iteration"] + 1
         plus, minus, flips = {}, {}, {}
@@ -103,7 +124,7 @@ def main():
             flips[name] = random.choice((-1, 1))
             clamp = lambda v: int(min(p["max"], max(p["min"], round(v))))
             plus[name], minus[name] = clamp(p["value"] + c_k * flips[name]), clamp(p["value"] - c_k * flips[name])
-        wins, losses, draws = play(args, plus, minus, seed=random.randrange(1 << 30))
+        wins, losses, draws = play(args, plus, minus, random.randrange(1 << 30), pgn, event)
         for name in names:
             p = params[name]
             c_k = p["c"] / k ** GAMMA

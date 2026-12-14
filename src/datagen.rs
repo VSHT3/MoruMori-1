@@ -1,6 +1,6 @@
 //! Self-play training data for the neural network evaluation.
 //!
-//!   morgana datagen <file> [threads N] [positions N] [nodes N] [seed N]
+//!   MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]
 //!
 //! Every thread plays games against itself from randomised openings, with a
 //! small node budget per move. Quiet positions are appended to `<file>` as
@@ -57,6 +57,26 @@ impl Rng {
     }
     fn below(&mut self, n: usize) -> usize {
         ((self.next() as u128 * n as u128) >> 64) as usize
+    }
+}
+
+/// Deterministic paired-match openings, generated from our legal moves only.
+pub fn openings() {
+    let mut rng = Rng(0x4d6f_7275);
+    let mut seen = std::collections::HashSet::new();
+    while seen.len() < 4096 {
+        let mut pos = Position::startpos();
+        for _ in 0..4 {
+            let moves = pos.legal_moves();
+            if moves.len == 0 { break; }
+            pos.make(moves.get(rng.below(moves.len)));
+        }
+        if !pos.in_check() && pos.legal_moves().len > 0
+            && crate::eval::evaluate(&pos).abs() <= 100 && seen.insert(pos.hash)
+        {
+            let fen = pos.fen();
+            println!("{}", fen.rsplitn(3, ' ').last().unwrap());
+        }
     }
 }
 
@@ -180,7 +200,7 @@ fn play_game(worker: &mut Worker, rng: &mut Rng, cfg: &Config, records: &mut Vec
 
 pub fn run(args: &[String]) {
     let Some(path) = args.first() else {
-        eprintln!("usage: morgana datagen <file> [threads N] [positions N] [nodes N] [seed N]");
+        eprintln!("usage: MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]");
         return;
     };
     let mut threads = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -220,7 +240,7 @@ pub fn run(args: &[String]) {
         eprintln!("cannot open {path}: {e}");
         std::process::exit(1);
     });
-    let file = Mutex::new(file);
+    let file = Mutex::new((file, crate::journal::open("selfplay")));
     let stop_file = format!("{path}.stop");
     let totals = Totals {
         positions: AtomicU64::new(0),
@@ -244,8 +264,13 @@ pub fn run(args: &[String]) {
                         let Some(result) = play_game(&mut worker, &mut rng, &cfg, &mut records) else {
                             continue;
                         };
-                        file.lock().unwrap().write_all(&records).expect("write failed");
-                        totals.positions.fetch_add((records.len() / RECORD_SIZE) as u64, Relaxed);
+                        let count = records.len() / RECORD_SIZE;
+                        {
+                            let mut output = file.lock().unwrap();
+                            output.0.write_all(&records).expect("write failed");
+                            crate::journal::record(&mut output.1, result, count);
+                        }
+                        totals.positions.fetch_add(count as u64, Relaxed);
                         totals.games.fetch_add(1, Relaxed);
                         totals.results[result as usize].fetch_add(1, Relaxed);
                     }

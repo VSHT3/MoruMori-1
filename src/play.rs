@@ -1,4 +1,4 @@
-//! Play against the engine in a terminal: `morgana play`.
+//! Play against the engine in a terminal: `MoruMori-1 play`.
 
 use crate::position::{Position, START_FEN};
 use crate::search::Limits;
@@ -208,7 +208,7 @@ pub fn run(args: &[String]) {
                 break;
             }
             other => {
-                eprintln!("unknown option '{other}'\nusage: morgana play [white|black] [time <secs>] [threads <n>] [hash <mb>] [fen <fen>]");
+                eprintln!("unknown option '{other}'\nusage: MoruMori-1 play [white|black] [time <secs>] [threads <n>] [hash <mb>] [fen <fen>]");
                 return;
             }
         }
@@ -222,6 +222,7 @@ pub fn run(args: &[String]) {
         return;
     }
     let mut played: Vec<String> = Vec::new();
+    let mut recorded = false;
     let mut last: Option<Move> = None;
     let mut flipped = human == BLACK;
     let stdin = std::io::stdin();
@@ -231,6 +232,13 @@ pub fn run(args: &[String]) {
     loop {
         print!("{}", render(&engine.pos, flipped, last, colour));
         if let Some(reason) = game_over(&engine) {
+            if !recorded && !played.is_empty() {
+                let result = if !engine.pos.in_check() || engine.pos.legal_moves().len != 0 {
+                    1
+                } else if engine.pos.stm == WHITE { 0 } else { 2 };
+                crate::journal::record(&mut crate::journal::open("terminal"), result, 0);
+                recorded = true;
+            }
             println!("\n{reason}  ('new' for another game, 'undo' to go back, 'quit' to leave)");
         } else if engine.pos.stm != human {
             print!("\n{NAME} is thinking...");
@@ -268,6 +276,7 @@ pub fn run(args: &[String]) {
             Some("new") => {
                 engine.new_game();
                 played.clear();
+                recorded = false;
                 last = None;
                 engine.set_position(&start_fen, &[]).unwrap();
             }
@@ -289,6 +298,7 @@ pub fn run(args: &[String]) {
                     }
                 }
                 played.truncate(n);
+                recorded = false;
                 let moves: Vec<&str> = played.iter().map(|s| s.as_str()).collect();
                 engine.set_position(&start_fen, &moves).unwrap();
                 last = None;

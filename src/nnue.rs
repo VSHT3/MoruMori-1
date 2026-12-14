@@ -51,7 +51,7 @@ const BODY: usize =
 static NETWORK: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
 
 #[cfg(embedded_net)]
-static EMBEDDED: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/nets/morgana.nnue"));
+static EMBEDDED: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/nets/MoruMori-1.nnue"));
 
 /// The active network, if one is loaded.
 #[inline(always)]
@@ -61,7 +61,7 @@ pub fn network() -> Option<&'static Network> {
 
 fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     if bytes.len() < HEADER || &bytes[0..4] != MAGIC {
-        return Err("not a Morgana network file".into());
+        return Err("not a MoruMori-1 network file".into());
     }
     let word = |i: usize| u32::from_le_bytes(bytes[4 + 4 * i..8 + 4 * i].try_into().unwrap());
     if word(0) != VERSION {
@@ -111,11 +111,11 @@ fn install(net: Box<Network>) {
     NETWORK.store(Box::into_raw(net), Relaxed);
 }
 
-/// Load the network named by the MORGANA_NET environment variable
+/// Load the network named by the MORUMORI_NET environment variable
 /// ("none" for the hand-written evaluation), or else the one built into
 /// the binary, if there is one.
 pub fn init() {
-    match std::env::var("MORGANA_NET") {
+    match std::env::var("MORUMORI_NET") {
         Ok(path) if path == "none" => return unload(),
         Ok(path) => match load_file(&path) {
             Ok(()) => return,

@@ -2,6 +2,7 @@ mod attacks;
 mod bench;
 mod datagen;
 mod eval;
+mod journal;
 mod nnue;
 mod params;
 mod play;
@@ -59,15 +60,16 @@ fn main() {
         }
         Some("play") => play::run(&args[1..]),
         Some("datagen") => datagen::run(&args[1..]),
+        Some("openings") => datagen::openings(),
         Some("version") | Some("--version") => println!("{} {}", uci::NAME, uci::VERSION),
         Some(other) => {
             eprintln!(
                 "unknown command '{other}'\n\
-                 usage: morgana            speak UCI on standard input/output\n\
-                 \x20      morgana play       play against it in the terminal\n\
-                 \x20      morgana bench [d]  fixed-depth search fingerprint and speed\n\
-                 \x20      morgana perft      move generator self-test\n\
-                 \x20      morgana datagen <file> [threads N] [positions N] [nodes N]"
+                 usage: MoruMori-1            speak UCI on standard input/output\n\
+                 \x20      MoruMori-1 play       play against it in the terminal\n\
+                 \x20      MoruMori-1 bench [d]  fixed-depth search fingerprint and speed\n\
+                 \x20      MoruMori-1 perft      move generator self-test\n\
+                 \x20      MoruMori-1 datagen <file> [threads N] [positions N] [nodes N]"
             );
             std::process::exit(2);
         }

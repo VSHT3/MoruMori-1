@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Train Morgana's evaluation network from self-play records.
+"""Train MoruMori-1's evaluation network from self-play records.
 
     .venv/bin/python train/train.py --data data/gen0.bin --out nets/gen0.nnue
 
-The records are the 32-byte ones written by `morgana datagen` (layout in
+The records are the 32-byte ones written by `MoruMori-1 datagen` (layout in
 src/datagen.rs). Everything, including unpacking the records into network
 inputs, runs on the GPU. The network shape must match src/nnue.rs:
 
@@ -220,7 +220,7 @@ def main():
     ap.add_argument("--wdl", type=float, default=0.4, help="weight of the game result against the search score")
     ap.add_argument("--max-score", type=int, default=4000, help="drop positions with a larger |score|")
     ap.add_argument("--resume", help="checkpoint to continue from")
-    ap.add_argument("--engine", default="target/release/morgana", help="binary used to verify the export")
+    ap.add_argument("--engine", default="target/release/MoruMori-1", help="binary used to verify the export")
     ap.add_argument("--seed", type=int, default=1)
     args = ap.parse_args()
 

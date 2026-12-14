@@ -306,14 +306,14 @@ def main():
     ap.add_argument("--king-buckets", type=int, default=1, choices=sorted(king_bucket_layouts()))
     ap.add_argument("--shared-inputs", action="store_true",
                     help="with several king buckets, learn a part common to all of them (see Net)")
-    ap.add_argument("--epochs", type=float, default=30, help="passes over the data")
+    ap.add_argument("--epochs", type=float, default=16, help="passes over the data")
     ap.add_argument("--batch", type=int, default=16384)
-    ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--lr", type=float, default=4e-3)
     ap.add_argument("--final-lr", type=float, default=3e-6)
-    ap.add_argument("--schedule", choices=("exp", "cosine"), default="exp",
+    ap.add_argument("--schedule", choices=("exp", "cosine"), default="cosine",
                     help="how the learning rate falls from --lr to --final-lr: by a constant factor "
                          "per step, or along half a cosine (stays high for longer)")
-    ap.add_argument("--wdl", type=float, default=0.4, help="weight of the game result against the search score")
+    ap.add_argument("--wdl", type=float, default=0.1, help="weight of the game result against the search score")
     ap.add_argument("--max-score", type=int, default=4000, help="drop positions with a larger |score|")
     ap.add_argument("--normalise", type=float, default=0.0, metavar="K",
                     help="rescale every file's scores so that sigmoid(score / K) best predicts that "

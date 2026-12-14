@@ -136,6 +136,63 @@ by 0.2.0 against 0.1.0). Given the correction above, these tables do not
 separate 0.0, 0.1 and 0.2 from each other, nor show what the extra seven
 million positions were worth.
 
+**Corrected runs (every pair of networks plays every opening once).**
+All at 30000 nodes per move with `scripts/nets.sh`; "games" is per network.
+
+Result weight, 18.2M positions, 906 games:
+
+| Result weight | Elo in the pool |
+|---|---|
+| 0.1 | +42 +/- 17 |
+| 0.0 | +30 +/- 17 |
+| 0.2 | -2 +/- 18 |
+| 0.3 | -71 +/- 18 |
+
+The earlier conclusion stands: 0.0 to 0.1 is best and 0.3 is clearly worse.
+
+Training recipe, 22.6M positions, result weight 0.1 unless noted, 808 games:
+
+| Recipe | Held-out loss | Elo in the pool |
+|---|---|---|
+| rate 4e-3, cosine, 16 passes | 0.004831 | +40 +/- 19 |
+| rate 4e-3, cosine, 32 passes | 0.004826 | +38 +/- 19 |
+| rate 4e-3, cosine, 16 passes, result weight 0.0 | (other target) | +1 +/- 18 |
+| rate 4e-3, falling by a constant factor, 16 passes | 0.004924 | -13 +/- 18 |
+| rate 1e-3, falling by a constant factor, 16 passes (the 0.2.0 recipe) | 0.005149 | -67 +/- 19 |
+
+**The learning rate was four times too low: about 100 Elo.** The network of
+0.2.0 was simply under-trained. With too few steps at a useful rate, more
+passes looked helpful (see below); at the right rate 16 passes are enough
+and 32 add nothing. A cosine schedule, which stays high for longer, beats
+the constant-factor decay by about 50. The trainer's defaults are now this
+recipe. Other held-out losses from the same sweep, for the record (rate,
+schedule, passes, batch if not 16384): 2e-3 exp 0.005021; 8e-3 exp
+0.004855; 1.6e-2 exp 0.004948; 2e-3 exp 32 passes 0.004930; 1e-3 exp 32
+passes 0.005006; 2e-3 exp batch 8192 0.004950; 4e-3 exp batch 8192
+0.004854; 4e-3 exp 32 passes 0.004867; 2e-3 exp ending at 1e-5 0.004994;
+1e-3 cosine 0.004943; 2e-3 cosine 0.004870; 8e-3 cosine 0.004871; 4e-3
+cosine batch 8192 0.004826. Everything good lands near 0.00483: that is
+what this data and this network size can give. Three seeds of the same
+recipe differ by 0.3% in held-out loss, so smaller differences mean
+nothing. Weight decay could not have mattered at the old rate (it shrank
+weights by 3% over a whole run); at the new rate it is about twenty times
+stronger and has not been tested separately.
+
+Width, 18.2M positions, the old under-trained recipe, 800 games:
+
+| Hidden | Elo in the pool at equal nodes |
+|---|---|
+| 512 | +38 +/- 18 |
+| 256 | -2 +/- 18 |
+| 128 | -36 +/- 19 |
+
+But a 512-wide engine searches roughly 13% fewer nodes per second (rough
+figure from a loaded machine), and with the new recipe the 512-wide
+network's held-out loss is worse than the 256-wide one's (0.004946 against
+0.004831), so part of its lead was only that wider networks suffer less
+from under-training. Not adopted; to be repeated at equal time with the new
+recipe.
+
 **Wider is better even with little data.** Held-out loss at 5.5M positions:
 64 hidden 0.02302, 128 hidden 0.02272, 256 hidden 0.02218. Not yet matched.
 At 18.2M positions and result weight 0.1: 128 hidden 0.006740, 256 hidden
@@ -160,9 +217,11 @@ plus a difference (`--shared-inputs`; the exported file is unchanged in
 format) removes most of the damage, and four buckets then break even. Not
 matched. Worth repeating at 50M positions and more.
 
-**More passes help now.** 18.2M positions, weight 0.1, held-out loss after
-8, 16 and 24 passes: 0.006777, 0.006514, 0.006429 (old held-out set). The
-opposite of what the 10.5M data with weight 0.5 showed. Match pending.
+**More passes helped only because the learning rate was too low.** 18.2M
+positions, weight 0.1, rate 1e-3, held-out loss after 8, 16 and 24 passes:
+0.006777, 0.006514, 0.006429 (old held-out set), and the (flawed, see the
+correction) round robin ranked them in that order. See the recipe table
+above for what happens at the right rate.
 
 **Training speed.** Computing both layers as dense matrix products instead
 of per-position lookups made the trainer 2.9 times faster on the RTX 4090

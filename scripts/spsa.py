@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 # Options the engine reports that are not search constants.
-NOT_TUNABLE = {"hash", "threads", "move overhead", "evalfile"}
+NOT_TUNABLE = {"hash", "threads", "move overhead", "evalfile", "nodetime"}
 ALPHA, GAMMA = 0.602, 0.101
 
 
@@ -76,6 +76,8 @@ def play(args, plus, minus, seed, pgn, event):
         "-event", event, "-pgnout", f"file={pgn}", "append=true",
         "-concurrency", str(args.concurrency), "-recover", "-ratinginterval", "0", "-srand", str(seed),
     ]
+    if args.affinity:
+        cmd += ["-use-affinity", args.affinity]
     out = subprocess.check_output(cmd, text=True)
     m = re.findall(r"Games: (\d+), Wins: (\d+), Losses: (\d+), Draws: (\d+)", out)
     if not m:
@@ -97,6 +99,9 @@ def main():
     limit.add_argument("--nodes", type=int, help="fixed nodes per move instead of wall time")
     ap.add_argument("--seed", type=int, default=1, help="perturbation and opening sequence")
     ap.add_argument("--concurrency", type=int, default=os.cpu_count() or 1)
+    ap.add_argument("--affinity", default=os.environ.get("AFFINITY"),
+                    help="CPUs to bind the games to, as 16-31 (default: $AFFINITY; with --nodes, the line in "
+                         "data/affinity-nets if it exists)")
     ap.add_argument("--state", default="data/spsa.json", help="file the run is saved to and resumed from")
     ap.add_argument("--step", type=float, default=0.05, help="final perturbation as a fraction of each range")
     ap.add_argument("--rate", type=float, default=0.002, help="final learning rate (fishtest's r_end)")
@@ -105,6 +110,10 @@ def main():
 
     if args.nodes is not None and args.nodes < 1:
         ap.error("--nodes must be positive")
+    if not args.affinity and args.nodes:
+        # Fixed-node games do not care how fast their core is.
+        cores = Path(__file__).resolve().parents[1] / "data" / "affinity-nets"
+        args.affinity = cores.read_text().strip() if cores.exists() else None
     defaults = engine_params(args.engine)
     inactive = set()
     if args.nodes:

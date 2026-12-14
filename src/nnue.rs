@@ -319,10 +319,13 @@ fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &P
     *out = c.vals;
 }
 
-/// Sum over one accumulator of clamp(x, 0, QA)^2 * weight.
+/// Sum over one accumulator of clamp(x, 0, QA)^2 * weight. Every version
+/// computes exactly the same integer, so the bench node count is the same
+/// on every machine.
 #[inline(always)]
 fn activate(acc: &[i16; HIDDEN], weights: &[i16]) -> i32 {
     debug_assert!(weights.len() == HIDDEN);
+    const { assert!(HIDDEN % 16 == 0) };
     #[cfg(target_feature = "avx2")]
     unsafe {
         use core::arch::x86_64::*;
@@ -346,7 +349,29 @@ fn activate(acc: &[i16; HIDDEN], weights: &[i16]) -> i32 {
         let s = _mm_add_epi32(s, _mm_shuffle_epi32::<0b00_00_00_01>(s));
         _mm_cvtsi128_si32(s)
     }
-    #[cfg(not(target_feature = "avx2"))]
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        use core::arch::aarch64::*;
+        let zero = vdupq_n_s16(0);
+        let qa = vdupq_n_s16(QA as i16);
+        let (mut s0, mut s1, mut s2, mut s3) = (vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0));
+        let mut i = 0;
+        while i < HIDDEN {
+            let x0 = vminq_s16(vmaxq_s16(vld1q_s16(acc.as_ptr().add(i)), zero), qa);
+            let x1 = vminq_s16(vmaxq_s16(vld1q_s16(acc.as_ptr().add(i + 8)), zero), qa);
+            // x * w fits in 16 bits because |w| <= 127; the widening
+            // multiply-add by x again gives x^2 * w exactly.
+            let y0 = vmulq_s16(x0, vld1q_s16(weights.as_ptr().add(i)));
+            let y1 = vmulq_s16(x1, vld1q_s16(weights.as_ptr().add(i + 8)));
+            s0 = vmlal_s16(s0, vget_low_s16(y0), vget_low_s16(x0));
+            s1 = vmlal_high_s16(s1, y0, x0);
+            s2 = vmlal_s16(s2, vget_low_s16(y1), vget_low_s16(x1));
+            s3 = vmlal_high_s16(s3, y1, x1);
+            i += 16;
+        }
+        vaddvq_s32(vaddq_s32(vaddq_s32(s0, s1), vaddq_s32(s2, s3)))
+    }
+    #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
     {
         let mut sum = 0i32;
         for i in 0..HIDDEN {
@@ -521,6 +546,47 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
         pair.copy_from_slice(&((seed % (2 * reach + 1)) as i16 - reach as i16).to_le_bytes());
     }
     parse(&bytes).unwrap()
+}
+
+#[cfg(test)]
+mod activate_tests {
+    use super::*;
+
+    /// Every vector version of the output layer gives the integer of the
+    /// plain formula, for any accumulator and any weights a network may have.
+    #[test]
+    fn activate_matches_formula() {
+        #[repr(align(64))]
+        struct Aligned([i16; HIDDEN]);
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let edges = [i16::MIN, -1, 0, 1, 127, 254, 255, 256, i16::MAX];
+        let mut acc = Aligned([0; HIDDEN]);
+        let mut weights = vec![0i16; HIDDEN];
+        for round in 0..300 {
+            for i in 0..HIDDEN {
+                let r = next();
+                acc.0[i] = if r % 4 == 0 { edges[(r >> 8) as usize % edges.len()] } else { ((r >> 16) % 400) as i16 - 100 };
+                weights[i] = match r % 64 {
+                    0 => 127,
+                    1 => -127,
+                    _ => ((r >> 32) % 129) as i16 - 64,
+                };
+            }
+            let expected: i64 = (0..HIDDEN)
+                .map(|i| {
+                    let x = (acc.0[i] as i64).clamp(0, QA as i64);
+                    x * x * weights[i] as i64
+                })
+                .sum();
+            assert_eq!(activate(&acc.0, &weights) as i64, expected, "round {round}");
+        }
+    }
 }
 
 #[cfg(test)]

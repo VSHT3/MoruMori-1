@@ -125,6 +125,19 @@ params! {
     f_capt_fut = 0, 0, 1;
     f_cutoff_cnt = 0, 0, 1;
     f_piece_corr = 0, 0, 1;
+    // Fail-high damping: pull scores above beta towards beta.
+    f_fh_damp = 0, 0, 1;
+    // Null move only at expected cut nodes.
+    f_nmp_cut = 0, 0, 1;
+    // Hash cutoffs: one more ply for a cutoff above beta; at depth 5 or less
+    // only the bound the node type expects.
+    f_tt_strict = 0, 0, 1;
+    // No reverse futility pruning at nodes that were once on a PV.
+    f_rfp_ttpv = 0, 0, 1;
+    // Quiescence stores exact bounds at PV nodes.
+    f_qs_exact = 0, 0, 1;
+    // Time: more time when the root score falls (iteration and search).
+    f_tm_fall = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

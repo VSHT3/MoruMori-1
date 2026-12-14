@@ -80,6 +80,9 @@ pub struct Limits {
     pub infinite: bool,
     pub overhead: u64,
     pub silent: bool,
+    /// Node clock: count this many nodes, summed over all threads, as one
+    /// millisecond (0: the wall clock).
+    pub node_time: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -142,6 +145,9 @@ pub struct Worker {
     hard_ms: u64,
     node_limit: u64,
     stopped: bool,
+    node_time: u64,
+    /// Root score of the previous search, for the time manager.
+    prev_score: i32,
 }
 
 #[inline(always)]
@@ -400,6 +406,8 @@ impl Worker {
             hard_ms: u64::MAX,
             node_limit: u64::MAX,
             stopped: false,
+            node_time: 0,
+            prev_score: NO_SCORE,
         }
     }
 
@@ -413,6 +421,7 @@ impl Worker {
         self.pawn_corr.fill(0);
         self.nonpawn_corr.fill(0);
         self.piece_corr.fill(0);
+        self.prev_score = NO_SCORE;
     }
 
     /// Static evaluation of `pos` (the position at `ply`) for the side to
@@ -537,12 +546,21 @@ impl Worker {
             self.stopped = true;
         } else if self.id == 0
             && (self.nodes >= self.node_limit
-                || (self.hard_ms != u64::MAX
-                    && self.start.elapsed().as_millis() as u64 >= self.hard_ms))
+                || (self.hard_ms != u64::MAX && self.spent_ms() >= self.hard_ms))
         {
             self.sh.stop.store(true, Relaxed);
             self.stopped = true;
         }
+    }
+
+    /// Milliseconds this search has used: by the wall clock, or under a node
+    /// clock the nodes of all threads divided by the rate.
+    fn spent_ms(&self) -> u64 {
+        if self.node_time == 0 {
+            return self.start.elapsed().as_millis() as u64;
+        }
+        self.sh.nodes[self.id].store(self.nodes, Relaxed);
+        self.sh.total_nodes() / self.node_time
     }
 
     /// Fifty-move rule, bare material, or a repeated position. A repetition
@@ -634,6 +652,9 @@ impl Worker {
                 }
             }
             if best >= beta {
+                if f_fh_damp() != 0 && best.abs() < MATE_IN_MAX {
+                    best = (best + beta) / 2;
+                }
                 if entry.is_none() {
                     self.sh.tt.store(pos.hash, Move::NONE, best, raw_eval, 0, BOUND_LOWER, false, ply);
                 }
@@ -717,7 +738,16 @@ impl Worker {
         if in_check && tried == 0 {
             return -MATE + ply as i32;
         }
-        let bound = if best >= beta { BOUND_LOWER } else { BOUND_UPPER };
+        if f_fh_damp() != 0 && best >= beta && best.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
+            best = (best + beta) / 2;
+        }
+        let bound = if best >= beta {
+            BOUND_LOWER
+        } else if f_qs_exact() != 0 && pv_node && !best_move.is_none() {
+            BOUND_EXACT
+        } else {
+            BOUND_UPPER
+        };
         self.sh.tt.store(pos.hash, best_move, best, raw_eval, 0, bound, false, ply);
         best
     }
@@ -769,8 +799,15 @@ impl Worker {
         let tt_move = entry.map_or(Move::NONE, |e| e.mv);
         let tt_pv = pv_node || entry.is_some_and(|e| e.pv);
         if let Some(e) = entry {
+            let deep_enough = if f_tt_strict() != 0 {
+                // One ply more for a cutoff above beta, and at low depth only
+                // the bound this kind of node is expected to return.
+                e.depth > depth - (e.score <= beta) as i32 && (depth > 5 || cut_node == (e.score >= beta))
+            } else {
+                e.depth >= depth
+            };
             if !pv_node
-                && e.depth >= depth
+                && deep_enough
                 && pos.halfmove < 90
                 && (e.bound == BOUND_EXACT
                     || (e.bound == BOUND_LOWER && e.score >= beta)
@@ -830,6 +867,7 @@ impl Worker {
         if !pv_node && !in_check && excluded.is_none() {
             // Reverse futility: so far ahead that a shallow search will not change it.
             if depth <= 8
+                && (f_rfp_ttpv() == 0 || !tt_pv)
                 && eval - rfp_margin() * (depth - improving as i32) >= beta
                 && eval < MATE_IN_MAX
                 && beta > -MATE_IN_MAX
@@ -847,6 +885,7 @@ impl Worker {
 
             // Null move: if passing still beats beta, the position is too good.
             if depth >= 3
+                && (f_nmp_cut() == 0 || cut_node)
                 && eval >= beta
                 && static_eval >= beta - nmp_margin_depth() * depth + nmp_margin_base()
                 && !self.stack[s - 1].mv.is_none()
@@ -1117,6 +1156,12 @@ impl Worker {
             };
         }
 
+        // A score far above beta from a shallow search is less certain than
+        // its size suggests: pull it towards beta.
+        if f_fh_damp() != 0 && best_score >= beta && best_score.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
+            best_score = (best_score * depth + beta) / (depth + 1);
+        }
+
         if best_score >= beta {
             self.stack[s].cutoffs += 1;
             // Reward the move that refuted this node; penalise those tried before it.
@@ -1178,6 +1223,7 @@ impl Worker {
     pub fn iterate(&mut self, pos: &Position, limits: &Limits) -> SearchResult {
         let main = self.id == 0;
         self.start = Instant::now();
+        self.node_time = limits.node_time;
         self.nodes = 0;
         self.stopped = false;
         self.nmp_min_ply = 0;
@@ -1221,6 +1267,7 @@ impl Worker {
         let max_depth = limits.depth.unwrap_or(MAX_PLY as i32 - 2).min(MAX_PLY as i32 - 2);
         let mut stability = 0;
         let mut prev_best = Move::NONE;
+        let mut last_score = NO_SCORE;
 
         for depth in 1..=max_depth {
             self.root_depth = depth;
@@ -1275,19 +1322,29 @@ impl Worker {
                 }
                 if managed {
                     let frac = self.root_nodes[result.best.from_to()] as f64 / self.nodes.max(1) as f64;
-                    let scale = (1.5 - frac)
+                    let mut scale = (1.5 - frac)
                         * (tm_nodes() as f64 / 100.0)
                         * (1.3 - tm_stability() as f64 / 100.0 * stability.min(10) as f64);
-                    if self.start.elapsed().as_millis() as f64 >= soft_ms as f64 * scale {
+                    if f_tm_fall() != 0 && score.abs() < MATE_IN_MAX {
+                        // More time while the score falls, measured against the
+                        // last iteration and against the previous search.
+                        let fall = |before: i32| if before.abs() < MATE_IN_MAX { (before - score) as f64 } else { 0.0 };
+                        scale *= (0.86 + 0.010 * fall(last_score) + 0.025 * fall(self.prev_score)).clamp(0.81, 1.5);
+                    }
+                    if self.spent_ms() as f64 >= soft_ms as f64 * scale {
                         break;
                     }
                 }
+                last_score = score;
                 if limits.soft_nodes.is_some_and(|n| self.nodes >= n) {
                     break;
                 }
             }
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
+        if main && result.depth > 0 {
+            self.prev_score = result.score;
+        }
         result.nodes = self.nodes;
         result
     }

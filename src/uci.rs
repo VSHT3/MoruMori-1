@@ -6,7 +6,7 @@ use crate::position::{Position, START_FEN};
 use crate::search::{self, Limits, SearchResult, Shared, Worker};
 use crate::types::*;
 use std::io::BufRead;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -25,6 +25,13 @@ pub struct Engine {
     pub hash_mb: usize,
     pub threads: usize,
     pub overhead: u64,
+    /// Node clock rate in nodes per millisecond (UCI `NodeTime`, 0 = off).
+    pub node_time: u64,
+    /// The node clock's time left in this game, in milliseconds; i64::MIN
+    /// until the first `go` of a game sets it from the GUI's clock.
+    clock: Arc<AtomicI64>,
+    /// Plies played before the last `go`; fewer means a new game.
+    clock_plies: usize,
     running: Option<JoinHandle<()>>,
 }
 
@@ -40,6 +47,9 @@ impl Engine {
             hash_mb,
             threads,
             overhead: 10,
+            node_time: 0,
+            clock: Arc::new(AtomicI64::new(i64::MIN)),
+            clock_plies: 0,
             running: None,
         }
     }
@@ -70,6 +80,8 @@ impl Engine {
 
     pub fn new_game(&mut self) {
         self.halt();
+        self.clock.store(i64::MIN, Relaxed);
+        self.clock_plies = 0;
         self.shared.tt.clear();
         for w in self.workers.lock().unwrap().iter_mut() {
             w.clear();
@@ -97,9 +109,10 @@ impl Engine {
     }
 
     /// Search in the background and print `bestmove` when done.
-    pub fn go_async(&mut self, limits: Limits) {
+    pub fn go_async(&mut self, mut limits: Limits) {
         self.halt();
         self.shared.stop.store(false, Relaxed);
+        let clock = self.node_clock(&mut limits);
         let (pos, history, workers) = (self.pos, self.history.clone(), self.workers.clone());
         let handle = std::thread::Builder::new()
             .stack_size(SEARCH_STACK)
@@ -107,10 +120,44 @@ impl Engine {
                 let mut workers = workers.lock().unwrap();
                 workers[0].keys = history;
                 let result = search::go(&mut workers, &pos, &limits);
+                // Charge the search to the node clock before the GUI can send
+                // the next `go`.
+                if let Some((clock, inc, rate)) = clock {
+                    clock.fetch_add(inc as i64 - (result.nodes / rate) as i64, Relaxed);
+                }
                 println!("bestmove {}", result.best.to_uci());
             })
             .expect("failed to start the search thread");
         self.running = Some(handle);
+    }
+
+    /// Under a node clock (`NodeTime`) the search measures time as nodes /
+    /// rate, and the engine keeps the game's clock itself, starting from the
+    /// GUI's time at the first `go` and adding the increment after each
+    /// move, so a match is immune to machine load; the GUI's clock is only a
+    /// safety net (give it room, e.g. fastchess `timemargin`). For clocks
+    /// with an increment; a `movestogo` period is not refilled. Returns the
+    /// clock, increment and rate for charging the search afterwards.
+    fn node_clock(&mut self, limits: &mut Limits) -> Option<(Arc<AtomicI64>, u64, u64)> {
+        if self.node_time == 0 {
+            return None;
+        }
+        limits.node_time = self.node_time;
+        limits.overhead = 0;
+        let stm = self.pos.stm;
+        let gui_time = limits.time[stm]?;
+        let plies = self.history.len();
+        if plies <= self.clock_plies {
+            self.clock.store(i64::MIN, Relaxed);
+        }
+        self.clock_plies = plies;
+        let left = match self.clock.load(Relaxed) {
+            i64::MIN => gui_time as i64,
+            left => left,
+        };
+        self.clock.store(left, Relaxed);
+        limits.time[stm] = Some(left.max(1) as u64);
+        Some((self.clock.clone(), limits.inc[stm], self.node_time))
     }
 
     /// Search and return the result.
@@ -187,6 +234,7 @@ pub fn run() {
                 println!("option name Threads type spin default 1 min 1 max 512");
                 println!("option name Move Overhead type spin default 10 min 0 max 5000");
                 println!("option name EvalFile type string default <built-in>");
+                println!("option name NodeTime type spin default 0 min 0 max 100000");
                 #[cfg(feature = "tune")]
                 crate::params::print_uci_options();
                 println!("uciok");
@@ -226,6 +274,11 @@ pub fn run() {
                     ("hash", Ok(mb)) => engine.resize(mb.clamp(1, 1_048_576), engine.threads),
                     ("threads", Ok(t)) => engine.resize(engine.hash_mb, t.clamp(1, 512)),
                     ("move overhead", Ok(ms)) => engine.overhead = ms.min(5000) as u64,
+                    ("nodetime", Ok(rate)) => {
+                        engine.halt();
+                        engine.node_time = rate.min(100_000) as u64;
+                        engine.clock.store(i64::MIN, Relaxed);
+                    }
                     _ => println!("info string unknown option or bad value: {name}"),
                 }
             }

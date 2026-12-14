@@ -118,7 +118,16 @@ impl TT {
             use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
             _mm_prefetch::<_MM_HINT_T0>(self.bucket(hash) as *const Bucket as *const i8);
         }
-        #[cfg(not(target_arch = "x86_64"))]
+        // A hint only: it can make the probe faster, never different.
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            core::arch::asm!(
+                "prfm pldl1keep, [{0}]",
+                in(reg) self.bucket(hash) as *const Bucket,
+                options(nostack, readonly, preserves_flags)
+            );
+        }
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         let _ = hash;
     }
 

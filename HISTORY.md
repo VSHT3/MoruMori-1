@@ -309,6 +309,19 @@ now the default), close to the hand-written evaluation's 141 that the
 search constants grew up with. When the search is tuned, this is the size
 it will be tuned for.
 
+**Calibrating each phase of the game separately: no.** The same score
+means very different chances depending on how many pieces are left: for
+the 0.2.1 network, sigmoid(evaluation / k) fits held-out results best at
+k = 863 with 2-5 pieces on the board, 334 with 6-9, then 230, 208, 201,
+206, 191, 201 for the fuller boards. An extra pawn in a sparse ending is
+worth far less than the number says. Multiplying each piece-count bucket's
+output so that all fit the same k (smallest bucket x0.30, largest x1.36)
+lost: -28 +/- 17 against +17 +/- 19 for the network as it is, with a half
+measure (x0.55 to x1.17) at +11 +/- 19 in between (800 games each, 30000
+nodes). The search wants the endings' numbers large, probably because
+that is what drives it to convert an advantage rather than sit on it.
+Code removed.
+
 **Weight decay and look-ahead targets, 32.1M positions** (held-out loss,
 then squared error against the result alone): decay 0.01 0.004497 /
 0.083686; 0.1 0.004457 / 0.083765; 0.3 0.004737 / 0.084788; 1.0 0.005931 /

@@ -1,6 +1,7 @@
 //! Engine state and the UCI protocol loop.
 
-use crate::eval::evaluate;
+use crate::eval;
+use crate::nnue;
 use crate::position::{Position, START_FEN};
 use crate::search::{self, Limits, SearchResult, Shared, Worker};
 use crate::types::*;
@@ -185,6 +186,7 @@ pub fn run() {
                 println!("option name Hash type spin default 64 min 1 max 1048576");
                 println!("option name Threads type spin default 1 min 1 max 512");
                 println!("option name Move Overhead type spin default 10 min 0 max 5000");
+                println!("option name EvalFile type string default <built-in>");
                 println!("uciok");
             }
             "isready" => println!("readyok"),
@@ -198,6 +200,19 @@ pub fn run() {
                 }
                 let name = tokens[n + 1..v].join(" ").to_ascii_lowercase();
                 let value = tokens[v + 1..].join(" ");
+                if name == "evalfile" {
+                    engine.new_game();
+                    match value.as_str() {
+                        "<built-in>" | "" => nnue::init(),
+                        "<none>" => nnue::unload(),
+                        path => {
+                            if let Err(e) = nnue::load_file(path) {
+                                println!("info string {e}");
+                            }
+                        }
+                    }
+                    continue;
+                }
                 match (name.as_str(), value.parse::<usize>()) {
                     ("hash", Ok(mb)) => engine.resize(mb.clamp(1, 1_048_576), engine.threads),
                     ("threads", Ok(t)) => engine.resize(engine.hash_mb, t.clamp(1, 512)),
@@ -239,7 +254,14 @@ pub fn run() {
                 if engine.pos.in_check() {
                     println!("in check: no static evaluation");
                 } else {
-                    println!("static evaluation: {} cp (side to move)", evaluate(&engine.pos));
+                    println!("hand-written evaluation: {} cp (side to move)", eval::evaluate(&engine.pos));
+                    match nnue::network() {
+                        Some(net) => println!(
+                            "network evaluation: {} cp (side to move)",
+                            nnue::evaluate_fresh(net, &engine.pos)
+                        ),
+                        None => println!("network evaluation: no network loaded"),
+                    }
                 }
             }
             "bench" => {

@@ -1,6 +1,8 @@
 mod attacks;
 mod bench;
+mod datagen;
 mod eval;
+mod nnue;
 mod play;
 mod position;
 mod search;
@@ -43,6 +45,7 @@ fn perft_suite() -> bool {
 
 fn main() {
     attacks::init();
+    nnue::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         None => uci::run(),
@@ -53,6 +56,7 @@ fn main() {
             }
         }
         Some("play") => play::run(&args[1..]),
+        Some("datagen") => datagen::run(&args[1..]),
         Some("version") | Some("--version") => println!("{} {}", uci::NAME, uci::VERSION),
         Some(other) => {
             eprintln!(
@@ -60,7 +64,8 @@ fn main() {
                  usage: morgana            speak UCI on standard input/output\n\
                  \x20      morgana play       play against it in the terminal\n\
                  \x20      morgana bench [d]  fixed-depth search fingerprint and speed\n\
-                 \x20      morgana perft      move generator self-test"
+                 \x20      morgana perft      move generator self-test\n\
+                 \x20      morgana datagen <file> [threads N] [positions N] [nodes N]"
             );
             std::process::exit(2);
         }

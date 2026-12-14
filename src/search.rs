@@ -4,7 +4,8 @@
 //! pruning rules. One `Worker` per thread; threads cooperate only through the
 //! transposition table (Lazy SMP).
 
-use crate::eval::evaluate;
+use crate::eval;
+use crate::nnue::{self, Accumulators};
 use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
 use crate::types::*;
@@ -106,6 +107,7 @@ pub struct Worker {
     pawn_corr: Vec<i16>,    // [side][pawn hash]
     nonpawn_corr: Vec<i16>, // [colour][side][non-pawn hash]
     stack: [Stack; MAX_PLY + SS + 4],
+    nnue: Accumulators,
     pv: Vec<Move>,
     pv_len: [usize; PV_W + 1],
     /// Hashes of every position before the current one (game, then search path).
@@ -315,6 +317,7 @@ impl Worker {
             pawn_corr: vec![0; 2 * CORR_SIZE],
             nonpawn_corr: vec![0; 4 * CORR_SIZE],
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
+            nnue: Accumulators::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
             pv_len: [0; PV_W + 1],
             keys: Vec::with_capacity(1024),
@@ -338,6 +341,17 @@ impl Worker {
         self.cont_hist.fill(0);
         self.pawn_corr.fill(0);
         self.nonpawn_corr.fill(0);
+    }
+
+    /// Static evaluation of `pos` (the position at `ply`) for the side to
+    /// move: the neural network if one is loaded, otherwise the hand-written
+    /// evaluation.
+    #[inline(always)]
+    fn evaluate(&mut self, pos: &Position, ply: usize) -> i32 {
+        match nnue::network() {
+            Some(net) => self.nnue.evaluate(net, pos, ply),
+            None => eval::evaluate(pos),
+        }
     }
 
     #[inline(always)]
@@ -459,7 +473,7 @@ impl Worker {
             return 0;
         }
         if ply >= MAX_PLY - 1 {
-            return if pos.in_check() { 0 } else { evaluate(pos) };
+            return if pos.in_check() { 0 } else { self.evaluate(pos, ply) };
         }
         let pv_node = beta - alpha > 1;
         let in_check = pos.in_check();
@@ -486,7 +500,7 @@ impl Worker {
         } else {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
-                _ => evaluate(pos),
+                _ => self.evaluate(pos, ply),
             };
             static_eval = self.corrected(pos, raw_eval);
             best = static_eval;
@@ -547,6 +561,7 @@ impl Worker {
             let mut next = *pos;
             next.make(mv);
             self.sh.tt.prefetch(next.hash);
+            self.nnue.push(ply + 1, pos, mv);
             self.stack[ply + SS].mv = mv;
             self.stack[ply + SS].cont = pos.piece_on(mv.from()) * 64 + mv.to();
             tried += 1;
@@ -611,7 +626,7 @@ impl Worker {
                 return 0;
             }
             if ply >= MAX_PLY - 1 {
-                return if in_check { 0 } else { evaluate(pos) };
+                return if in_check { 0 } else { self.evaluate(pos, ply) };
             }
             // No line from here can beat a mate already found closer to the root.
             alpha = alpha.max(-MATE + ply as i32);
@@ -646,7 +661,7 @@ impl Worker {
         } else {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
-                _ => evaluate(pos),
+                _ => self.evaluate(pos, ply),
             };
             static_eval = self.corrected(pos, raw_eval);
             eval = static_eval;
@@ -704,6 +719,7 @@ impl Worker {
                 let mut next = *pos;
                 next.make_null();
                 self.sh.tt.prefetch(next.hash);
+                self.nnue.push_null(ply + 1);
                 self.stack[s].mv = Move::NONE;
                 self.stack[s].cont = CONT_NONE;
                 self.keys.push(pos.hash);
@@ -750,6 +766,7 @@ impl Worker {
                     let mut next = *pos;
                     next.make(mv);
                     self.sh.tt.prefetch(next.hash);
+                    self.nnue.push(ply + 1, pos, mv);
                     self.stack[s].mv = mv;
                     self.stack[s].cont = pos.piece_on(mv.from()) * 64 + mv.to();
                     let mut score = -self.qsearch(&next, -pc_beta, -pc_beta + 1, ply + 1);
@@ -868,6 +885,7 @@ impl Worker {
             let mut next = *pos;
             next.make(mv);
             self.sh.tt.prefetch(next.hash);
+            self.nnue.push(ply + 1, pos, mv);
             self.stack[s].mv = mv;
             self.stack[s].cont = pos.piece_on(mv.from()) * 64 + mv.to();
             tried += 1;
@@ -998,6 +1016,7 @@ impl Worker {
         self.nmp_min_ply = 0;
         self.root_nodes.fill(0);
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
+        self.nnue.reset(pos);
         let game_len = self.keys.len();
 
         let legal = pos.legal_moves();

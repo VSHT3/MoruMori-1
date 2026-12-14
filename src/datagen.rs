@@ -1,0 +1,284 @@
+//! Self-play training data for the neural network evaluation.
+//!
+//!   morgana datagen <file> [threads N] [positions N] [nodes N] [seed N]
+//!
+//! Every thread plays games against itself from randomised openings, with a
+//! small node budget per move. Quiet positions are appended to `<file>` as
+//! 32-byte records holding the position, the search score and how the game
+//! ended. Creating `<file>.stop` ends the run after the games in progress.
+
+use crate::position::Position;
+use crate::search::{Limits, Shared, Worker};
+use crate::types::*;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+
+pub const RECORD_SIZE: usize = 32;
+
+/// Layout (little-endian):
+///   0..8    occupancy bitboard
+///   8..24   one 4-bit piece code (colour * 6 + type) per occupied square,
+///           in ascending square order, low nibble first
+///   24..26  search score in centipawns, from White's point of view
+///   26      game result for White: 0 loss, 1 draw, 2 win
+///   27      side to move: 0 White, 1 Black
+///   28, 29  White king square, Black king square
+///   30..32  game ply
+pub fn pack(pos: &Position, white_score: i32, ply: usize) -> [u8; RECORD_SIZE] {
+    let mut r = [0u8; RECORD_SIZE];
+    r[0..8].copy_from_slice(&pos.occ().to_le_bytes());
+    let mut occ = pos.occ();
+    let mut i = 0;
+    while occ != 0 {
+        let sq = pop_lsb(&mut occ);
+        r[8 + i / 2] |= (pos.piece_on(sq) as u8) << (4 * (i & 1));
+        i += 1;
+    }
+    r[24..26].copy_from_slice(&(white_score.clamp(-32000, 32000) as i16).to_le_bytes());
+    r[26] = 1;
+    r[27] = pos.stm as u8;
+    r[28] = pos.king_sq(WHITE) as u8;
+    r[29] = pos.king_sq(BLACK) as u8;
+    r[30..32].copy_from_slice(&(ply.min(65535) as u16).to_le_bytes());
+    r
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        // splitmix64
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    fn below(&mut self, n: usize) -> usize {
+        ((self.next() as u128 * n as u128) >> 64) as usize
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Config {
+    nodes: u64,
+    random_plies: usize,
+    /// Openings worse than this for either side are thrown away.
+    max_opening_score: i32,
+    win_score: i32,
+    win_plies: u32,
+    draw_score: i32,
+    draw_plies: u32,
+    draw_from_ply: usize,
+    max_plies: usize,
+}
+
+struct Totals {
+    positions: AtomicU64,
+    games: AtomicU64,
+    results: [AtomicU64; 3],
+    stop: AtomicBool,
+}
+
+fn search(worker: &mut Worker, pos: &Position, history: &[u64], nodes: u64) -> (Move, i32) {
+    worker.sh.stop.store(false, Relaxed);
+    worker.sh.tt.new_search();
+    worker.keys.clear();
+    worker.keys.extend_from_slice(history);
+    let limits = Limits {
+        soft_nodes: Some(nodes),
+        nodes: Some(nodes * 8),
+        silent: true,
+        ..Limits::default()
+    };
+    let r = worker.iterate(pos, &limits);
+    (r.best, r.score)
+}
+
+/// Plays one game; returns its records with the result filled in, or
+/// nothing if the opening was unusable.
+fn play_game(worker: &mut Worker, rng: &mut Rng, cfg: &Config, records: &mut Vec<u8>) -> Option<u8> {
+    records.clear();
+    worker.sh.tt.clear();
+    worker.clear();
+
+    let mut pos = Position::startpos();
+    let mut history: Vec<u64> = Vec::with_capacity(512);
+    // An odd or even number of random moves, so both sides get to move first.
+    let plies = cfg.random_plies + (rng.next() & 1) as usize;
+    for _ in 0..plies {
+        let legal = pos.legal_moves();
+        if legal.len == 0 {
+            return None;
+        }
+        history.push(pos.hash);
+        pos.make(legal.get(rng.below(legal.len)));
+    }
+    if pos.legal_moves().len == 0 || pos.is_insufficient_material() {
+        return None;
+    }
+    let (_, opening_score) = search(worker, &pos, &history, cfg.nodes);
+    if opening_score.abs() > cfg.max_opening_score {
+        return None;
+    }
+
+    let (mut win_run, mut draw_run) = (0u32, 0u32);
+    let result: u8 = loop {
+        let ply = history.len();
+        if pos.legal_moves().len == 0 {
+            break if !pos.in_check() {
+                1
+            } else if pos.stm == WHITE {
+                0
+            } else {
+                2
+            };
+        }
+        if pos.halfmove >= 100
+            || pos.is_insufficient_material()
+            || history.iter().rev().take(pos.halfmove as usize).filter(|&&h| h == pos.hash).count() >= 2
+            || ply >= cfg.max_plies
+        {
+            break 1;
+        }
+
+        let (best, score) = search(worker, &pos, &history, cfg.nodes);
+        let white_score = if pos.stm == WHITE { score } else { -score };
+
+        // Decisive or dead-drawn games are stopped early.
+        if score.abs() >= cfg.win_score {
+            win_run += 1;
+            if win_run >= cfg.win_plies || score.abs() >= MATE_IN_MAX {
+                break if white_score > 0 { 2 } else { 0 };
+            }
+        } else {
+            win_run = 0;
+        }
+        if ply >= cfg.draw_from_ply && score.abs() <= cfg.draw_score {
+            draw_run += 1;
+            if draw_run >= cfg.draw_plies {
+                break 1;
+            }
+        } else {
+            draw_run = 0;
+        }
+
+        // Keep positions whose static evaluation should match the score:
+        // no check, and no capture or promotion about to change material.
+        if !pos.in_check() && !best.is_noisy() {
+            records.extend_from_slice(&pack(&pos, white_score, ply));
+        }
+        history.push(pos.hash);
+        pos.make(best);
+    };
+    for r in records.chunks_exact_mut(RECORD_SIZE) {
+        r[26] = result;
+    }
+    Some(result)
+}
+
+pub fn run(args: &[String]) {
+    let Some(path) = args.first() else {
+        eprintln!("usage: morgana datagen <file> [threads N] [positions N] [nodes N] [seed N]");
+        return;
+    };
+    let mut threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut target = u64::MAX;
+    let mut seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| d.as_nanos() as u64);
+    let mut cfg = Config {
+        nodes: 5000,
+        random_plies: 8,
+        max_opening_score: 500,
+        win_score: 2000,
+        win_plies: 4,
+        draw_score: 8,
+        draw_plies: 10,
+        draw_from_ply: 80,
+        max_plies: 500,
+    };
+    let mut i = 1;
+    while i + 1 < args.len() {
+        let value = args[i + 1].parse::<u64>();
+        match (args[i].as_str(), value) {
+            ("threads", Ok(v)) => threads = (v as usize).max(1),
+            ("positions", Ok(v)) => target = v,
+            ("nodes", Ok(v)) => cfg.nodes = v.max(1),
+            ("seed", Ok(v)) => seed = v,
+            ("random", Ok(v)) => cfg.random_plies = v as usize,
+            (name, _) => {
+                eprintln!("bad option '{name} {}'", args[i + 1]);
+                return;
+            }
+        }
+        i += 2;
+    }
+
+    let file = OpenOptions::new().create(true).append(true).open(path).unwrap_or_else(|e| {
+        eprintln!("cannot open {path}: {e}");
+        std::process::exit(1);
+    });
+    let file = Mutex::new(file);
+    let stop_file = format!("{path}.stop");
+    let totals = Totals {
+        positions: AtomicU64::new(0),
+        games: AtomicU64::new(0),
+        results: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
+        stop: AtomicBool::new(false),
+    };
+    println!("datagen: {threads} threads, {} nodes per move, seed {seed}, writing {path}", cfg.nodes);
+    let start = std::time::Instant::now();
+
+    std::thread::scope(|scope| {
+        for t in 0..threads {
+            let (file, totals) = (&file, &totals);
+            std::thread::Builder::new()
+                .stack_size(32 << 20)
+                .spawn_scoped(scope, move || {
+                    let mut rng = Rng(seed ^ (t as u64 + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93));
+                    let mut worker = Worker::new(0, Shared::new(8, 1));
+                    let mut records = Vec::with_capacity(RECORD_SIZE * 512);
+                    while !totals.stop.load(Relaxed) {
+                        let Some(result) = play_game(&mut worker, &mut rng, &cfg, &mut records) else {
+                            continue;
+                        };
+                        file.lock().unwrap().write_all(&records).expect("write failed");
+                        totals.positions.fetch_add((records.len() / RECORD_SIZE) as u64, Relaxed);
+                        totals.games.fetch_add(1, Relaxed);
+                        totals.results[result as usize].fetch_add(1, Relaxed);
+                    }
+                })
+                .expect("failed to start a datagen thread");
+        }
+
+        let mut last_report = std::time::Instant::now();
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let positions = totals.positions.load(Relaxed);
+            if positions >= target || std::path::Path::new(&stop_file).exists() {
+                totals.stop.store(true, Relaxed);
+                break;
+            }
+            if last_report.elapsed().as_secs() >= 30 {
+                last_report = std::time::Instant::now();
+                report(&totals, start);
+            }
+        }
+    });
+    let _ = std::fs::remove_file(&stop_file);
+    report(&totals, start);
+}
+
+fn report(totals: &Totals, start: std::time::Instant) {
+    let positions = totals.positions.load(Relaxed);
+    let games = totals.games.load(Relaxed).max(1);
+    let secs = start.elapsed().as_secs_f64().max(1e-9);
+    let [l, d, w] = [0, 1, 2].map(|i| totals.results[i].load(Relaxed) * 100 / games);
+    println!(
+        "{positions} positions, {games} games ({w}% white wins, {d}% draws, {l}% black wins), {:.0} positions/s, {:.0} per game",
+        positions as f64 / secs,
+        positions as f64 / games as f64
+    );
+}

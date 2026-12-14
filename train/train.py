@@ -1,0 +1,306 @@
+#!/usr/bin/env python3
+"""Train Morgana's evaluation network from self-play records.
+
+    .venv/bin/python train/train.py --data data/gen0.bin --out nets/gen0.nnue
+
+The records are the 32-byte ones written by `morgana datagen` (layout in
+src/datagen.rs). Everything, including unpacking the records into network
+inputs, runs on the GPU. The network shape must match src/nnue.rs:
+
+    (768 inputs x king buckets, mirrored) -> hidden, twice (one per side)
+    -> squared clipped ReLU -> one output per piece-count bucket
+"""
+
+import argparse
+import math
+import subprocess
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+RECORD = 32
+QA, QB, SCALE = 255, 64, 400
+OUTPUT_BUCKETS = 8
+MAGIC, VERSION, HEADER = b"MGNA", 1, 64
+# Largest weight that still fits the engine's integer arithmetic.
+CLIP = 127 / QB
+
+
+def king_bucket_layouts():
+    """King bucket per square of the queenside half-board (a1, b1, c1, d1, a2, ...)."""
+    return {
+        1: [0] * 32,
+        4: [0, 0, 1, 1] + [2, 2, 2, 2] + [3] * 24,
+        8: [0, 1, 2, 3] + [4, 4, 5, 5] + [6] * 8 + [7] * 16,
+    }
+
+
+class Net(torch.nn.Module):
+    def __init__(self, hidden, king_buckets):
+        super().__init__()
+        self.hidden = hidden
+        self.king_buckets = king_buckets
+        self.n_inputs = (max(king_buckets) + 1) * 768
+        # One extra all-zero row that padding indices point at.
+        self.ft_w = torch.nn.Parameter(torch.empty(self.n_inputs + 1, hidden).uniform_(-0.1, 0.1))
+        self.ft_b = torch.nn.Parameter(torch.zeros(hidden))
+        bound = 1 / math.sqrt(2 * hidden)
+        self.out_w = torch.nn.Parameter(torch.empty(OUTPUT_BUCKETS, 2 * hidden).uniform_(-bound, bound))
+        self.out_b = torch.nn.Parameter(torch.zeros(OUTPUT_BUCKETS))
+
+    def forward(self, us, them, bucket):
+        pad = self.n_inputs
+        a = F.embedding_bag(us, self.ft_w, padding_idx=pad, mode="sum") + self.ft_b
+        b = F.embedding_bag(them, self.ft_w, padding_idx=pad, mode="sum") + self.ft_b
+        x = torch.cat((a.clamp(0, 1) ** 2, b.clamp(0, 1) ** 2), dim=1)
+        return (x * self.out_w[bucket]).sum(1) + self.out_b[bucket]
+
+    @torch.no_grad()
+    def clip(self):
+        self.ft_w.clamp_(-CLIP, CLIP)
+        self.out_w.clamp_(-CLIP, CLIP)
+
+    def quantised(self):
+        q = lambda t, s: torch.round(t.detach().double() * s).clamp(-32768, 32767).short().cpu().numpy()
+        return (
+            q(self.ft_w[: self.n_inputs], QA),
+            q(self.ft_b, QA),
+            q(self.out_w, QB),
+            q(self.out_b, QA * QB),
+        )
+
+    def export(self, path):
+        ft_w, ft_b, out_w, out_b = self.quantised()
+        header = bytearray(HEADER)
+        header[0:4] = MAGIC
+        header[4:20] = np.array(
+            [VERSION, self.hidden, max(self.king_buckets) + 1, OUTPUT_BUCKETS], dtype="<u4"
+        ).tobytes()
+        header[20:52] = bytes(self.king_buckets)
+        with open(path, "wb") as f:
+            f.write(header)
+            for part in (ft_w, ft_b, out_w, out_b):
+                f.write(part.astype("<i2").tobytes())
+
+
+class Unpacker:
+    """Turns raw records into feature indices and training targets, on the GPU."""
+
+    def __init__(self, king_buckets, device):
+        self.kb = torch.tensor(king_buckets, device=device)
+        self.pad = (max(king_buckets) + 1) * 768
+        self.shifts = torch.arange(8, device=device).view(1, 1, 8)
+        self.squares = torch.arange(64, device=device).view(1, 64)
+
+    def __call__(self, rec):
+        n = rec.shape[0]
+        r = rec.long()
+        bits = ((r[:, 0:8].unsqueeze(2) >> self.shifts) & 1).reshape(n, 64)
+        # Squares of the pieces in ascending order, 64 where there is none;
+        # the piece codes are stored in the same order.
+        sq = torch.where(bits.bool(), self.squares, 64).sort(dim=1).values[:, :32]
+        valid = sq < 64
+        sq = sq.clamp(max=63)
+        pcs = r[:, 8:24]
+        code = torch.stack((pcs & 15, pcs >> 4), dim=2).reshape(n, 32)
+        colour, kind = code // 6, code % 6
+
+        score = r[:, 24] | (r[:, 25] << 8)
+        score = torch.where(score >= 32768, score - 65536, score).float()
+        result = r[:, 26].float() / 2
+        stm = r[:, 27]
+        kw, kb = r[:, 28], r[:, 29] ^ 56
+
+        def view(king, flip, own):
+            mirror = ((king & 7) >= 4).long() * 7
+            k = king ^ mirror
+            bucket = self.kb[(k >> 3) * 4 + (k & 7)]
+            side = colour if own == 0 else 1 - colour
+            idx = bucket[:, None] * 768 + side * 384 + kind * 64 + (sq ^ flip ^ mirror[:, None])
+            return torch.where(valid, idx, self.pad)
+
+        white, black = view(kw, 0, 0), view(kb, 56, 1)
+        white_to_move = (stm == 0)[:, None]
+        us = torch.where(white_to_move, white, black)
+        them = torch.where(white_to_move, black, white)
+        bucket = ((valid.sum(1) - 2) // 4).clamp(0, OUTPUT_BUCKETS - 1)
+        flip = stm == 1
+        score = torch.where(flip, -score, score)
+        result = torch.where(flip, 1 - result, result)
+        return us, them, bucket, score, result
+
+
+def trunc_div(a, b):
+    q = abs(a) // abs(b)
+    return q if (a >= 0) == (b >= 0) else -q
+
+
+def integer_eval(net, rec):
+    """The engine's exact integer arithmetic for one record, in plain Python."""
+    ft_w, ft_b, out_w, out_b = (x.astype(np.int64) for x in net.quantised())
+    occ = int.from_bytes(bytes(rec[0:8]), "little")
+    nibbles = [n for b in rec[8:24] for n in (int(b) & 15, int(b) >> 4)]
+    pieces = [(nibbles[i], sq) for i, sq in enumerate(s for s in range(64) if occ >> s & 1)]
+    stm, kings = int(rec[27]), (int(rec[28]), int(rec[29]))
+    acc = []
+    for persp in (0, 1):
+        k = kings[persp] ^ (persp * 56)
+        mirror = 7 if (k & 7) >= 4 else 0
+        k ^= mirror
+        bucket = net.king_buckets[(k >> 3) * 4 + (k & 7)]
+        a = ft_b.copy()
+        for code, sq in pieces:
+            a += ft_w[bucket * 768 + ((code // 6) ^ persp) * 384 + (code % 6) * 64 + (sq ^ (persp * 56) ^ mirror)]
+        assert np.abs(a).max() < 32768, "accumulator would overflow 16 bits"
+        acc.append(np.clip(a, 0, QA))
+    ob = min((len(pieces) - 2) // 4, OUTPUT_BUCKETS - 1)
+    h = net.hidden
+    total = int((acc[stm] ** 2 * out_w[ob, :h]).sum() + (acc[stm ^ 1] ** 2 * out_w[ob, h:]).sum())
+    return trunc_div((trunc_div(total, QA) + int(out_b[ob])) * SCALE, QA * QB)
+
+
+def record_fen(rec):
+    occ = int.from_bytes(bytes(rec[0:8]), "little")
+    nibbles = [n for b in rec[8:24] for n in (int(b) & 15, int(b) >> 4)]
+    board, i = {}, 0
+    for sq in range(64):
+        if occ >> sq & 1:
+            board[sq] = "PNBRQKpnbrqk"[nibbles[i]]
+            i += 1
+    rows = []
+    for rank in range(7, -1, -1):
+        row, empty = "", 0
+        for file in range(8):
+            piece = board.get(rank * 8 + file)
+            if piece is None:
+                empty += 1
+            else:
+                row += (str(empty) if empty else "") + piece
+                empty = 0
+        rows.append(row + (str(empty) if empty else ""))
+    return "/".join(rows) + (" w" if rec[27] == 0 else " b") + " - - 0 1"
+
+
+def verify_against_engine(net, net_path, records, engine):
+    """The engine must reproduce the integer evaluation exactly."""
+    expected = [integer_eval(net, r) for r in records]
+    script = f"setoption name EvalFile value {net_path}\n"
+    for r in records:
+        script += f"position fen {record_fen(r)}\neval\n"
+    out = subprocess.run([engine], input=script + "quit\n", capture_output=True, text=True, timeout=120).stdout
+    got = [int(line.split()[2]) for line in out.splitlines() if line.startswith("network evaluation:")]
+    if got != expected:
+        bad = [(record_fen(r), e, g) for r, e, g in zip(records, expected, got) if e != g]
+        raise SystemExit(f"engine disagrees with the trainer on {len(bad)} of {len(expected)} positions "
+                         f"(engine answered {len(got)}); first: {bad[:3]}\n{out[-400:]}")
+    print(f"engine reproduces the network exactly on {len(expected)} positions")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--data", nargs="+", required=True, help="record files")
+    ap.add_argument("--out", required=True, help="network file to write")
+    ap.add_argument("--hidden", type=int, default=256)
+    ap.add_argument("--king-buckets", type=int, default=1, choices=sorted(king_bucket_layouts()))
+    ap.add_argument("--epochs", type=float, default=30, help="passes over the data")
+    ap.add_argument("--batch", type=int, default=16384)
+    ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--final-lr", type=float, default=3e-6)
+    ap.add_argument("--wdl", type=float, default=0.4, help="weight of the game result against the search score")
+    ap.add_argument("--max-score", type=int, default=4000, help="drop positions with a larger |score|")
+    ap.add_argument("--resume", help="checkpoint to continue from")
+    ap.add_argument("--engine", default="target/release/morgana", help="binary used to verify the export")
+    ap.add_argument("--seed", type=int, default=1)
+    args = ap.parse_args()
+
+    torch.manual_seed(args.seed)
+    device = "cuda"
+    torch.backends.cuda.matmul.allow_tf32 = True
+
+    parts = []
+    for path in args.data:
+        raw = np.fromfile(path, dtype=np.uint8)
+        parts.append(raw[: len(raw) // RECORD * RECORD].reshape(-1, RECORD))
+    data = np.concatenate(parts) if len(parts) > 1 else parts[0]
+    score = data[:, 24:26].copy().view("<i2")[:, 0]
+    keep = np.abs(score.astype(np.int32)) <= args.max_score
+    data = data[keep]
+    # Games are stored whole, so the tail is a set of games the training never sees.
+    n_val = min(len(data) // 50, 500_000)
+    train = torch.from_numpy(data[: len(data) - n_val]).to(device)
+    val = torch.from_numpy(data[len(data) - n_val:]).to(device)
+    n = train.shape[0]
+    print(f"{n:,} training positions, {n_val:,} held out ({(~keep).sum():,} dropped for extreme scores)")
+
+    layout = king_bucket_layouts()[args.king_buckets]
+    net = Net(args.hidden, layout).to(device)
+    if args.resume:
+        net.load_state_dict(torch.load(args.resume, map_location=device))
+    unpack = Unpacker(layout, device)
+    opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=0.01)
+    steps = int(args.epochs * n / args.batch)
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt, lambda s: (args.final_lr / args.lr) ** (min(s, steps) / max(steps, 1))
+    )
+
+    def loss_on(rec):
+        us, them, bucket, score, result = unpack(rec)
+        target = (1 - args.wdl) * torch.sigmoid(score / SCALE) + args.wdl * result
+        return ((torch.sigmoid(net(us, them, bucket)) - target) ** 2).mean()
+
+    @torch.no_grad()
+    def validate():
+        total = 0.0
+        for i in range(0, n_val, 65536):
+            chunk = val[i: i + 65536]
+            total += loss_on(chunk).item() * len(chunk)
+        return total / max(n_val, 1)
+
+    start, step, running = time.time(), 0, 0.0
+    per_epoch = n // args.batch
+    print(f"{steps:,} steps of {args.batch:,} ({per_epoch:,} per pass), hidden {args.hidden}, "
+          f"{args.king_buckets} king bucket(s), result weight {args.wdl}")
+    while step < steps:
+        perm = torch.randperm(n, device=device)
+        for i in range(per_epoch):
+            if step >= steps:
+                break
+            loss = loss_on(train[perm[i * args.batch: (i + 1) * args.batch]])
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            opt.step()
+            sched.step()
+            net.clip()
+            running += loss.item() if step % 50 == 0 else 0.0
+            step += 1
+            if step % 2000 == 0 or step == steps:
+                rate = step * args.batch / (time.time() - start)
+                print(f"step {step:>7,}/{steps:,}  train {running / 40:.6f}  held-out {validate():.6f}  "
+                      f"lr {sched.get_last_lr()[0]:.2e}  {rate / 1e6:.2f}M positions/s", flush=True)
+                running = 0.0
+
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(net.state_dict(), out.with_suffix(".pt"))
+    net.export(out)
+    print(f"wrote {out} ({out.stat().st_size:,} bytes), held-out loss {validate():.6f}")
+
+    # How much does rounding to integers cost, and does the engine agree?
+    sample = val[:: max(n_val // 400, 1)][:400]
+    with torch.no_grad():
+        us, them, bucket, _, _ = unpack(sample)
+        exact = (net(us, them, bucket) * SCALE).cpu().numpy()
+    records = sample.cpu().numpy()
+    rounded = np.array([integer_eval(net, r) for r in records])
+    print(f"rounding error: mean {np.abs(exact - rounded).mean():.2f} cp, worst {np.abs(exact - rounded).max():.1f} cp")
+    if Path(args.engine).exists():
+        verify_against_engine(net, out, records[:200], args.engine)
+    else:
+        print(f"{args.engine} not found: export not checked against the engine")
+
+
+if __name__ == "__main__":
+    main()

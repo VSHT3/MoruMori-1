@@ -24,6 +24,7 @@ import torch.nn.functional as F
 RECORD = 32
 NOISY_FLAG = 2  # in byte 27, see src/datagen.rs
 EXPLORED_FLAG = 4
+SIBLING_FLAG = 8    # a position beside a game, not of it (datagen `siblings`)
 QA, SCALE = 255, 400
 OUTPUT_BUCKETS = 8
 MAGIC, VERSION, HEADER = b"MGNA", 2, 64
@@ -231,7 +232,7 @@ def fit_scale(score, result):
     return float(best)
 
 
-def look_ahead(score, ply, own_only, decay, k, terms=24):
+def look_ahead(score, ply, own_only, decay, k, terms=24, beside=None):
     """Each position's score mixed with the scores its game reached afterwards.
 
     The records of a game follow each other in the file, so the score of the
@@ -242,10 +243,15 @@ def look_ahead(score, ply, own_only, decay, k, terms=24):
     the next one, and so on, the rest going to the last one looked at. A game
     ends where the ply counter stops rising. Positions marked in `own_only`
     keep their own score (games with random moves in them, where what came
-    later says nothing about what came before).
+    later says nothing about what came before). Positions marked in `beside`
+    follow their game in the file and belong to no line at all: where that
+    mark changes a game ends too, so that no game looks into them.
     """
     n = len(score)
-    last = np.flatnonzero(np.r_[ply[1:] <= ply[:-1], True])
+    rising = ply[1:] > ply[:-1]
+    if beside is not None:
+        rising &= beside[1:] == beside[:-1]
+    last = np.flatnonzero(np.r_[~rising, True])
     index = np.arange(n)
     end = last[np.searchsorted(last, index)]
     chance = 1 / (1 + np.exp(-score.astype(np.float32) / k))
@@ -342,6 +348,9 @@ def main():
                          "per step, or along half a cosine (stays high for longer)")
     ap.add_argument("--wdl", type=float, default=0.1, help="weight of the game result against the search score")
     ap.add_argument("--max-score", type=int, default=4000, help="drop positions with a larger |score|")
+    ap.add_argument("--no-siblings", action="store_true",
+                    help="leave out the positions beside the games (datagen `siblings`), "
+                         "to compare a data set with and without them")
     ap.add_argument("--keep-noisy", action="store_true",
                     help="also train on positions whose best move was a capture or promotion, "
                          "which are normally left out because their score is not a static one")
@@ -417,9 +426,12 @@ def main():
         ahead = None
         if args.lookahead:
             ply = data[:, 30:32].copy().view("<u2")[:, 0].astype(np.int32)
-            ahead = look_ahead(score, ply, explored, args.lookahead, args.sigmoid_scale)
+            ahead = look_ahead(score, ply, explored, args.lookahead, args.sigmoid_scale,
+                               beside=(data[:, 27] & SIBLING_FLAG) != 0)
         keep = quiet & (np.abs(score.astype(np.int32)) <= args.max_score)
         extreme += int((quiet & ~keep).sum())
+        if args.no_siblings:
+            keep &= (data[:, 27] & SIBLING_FLAG) == 0
         noisy += int((~quiet).sum())
         data = data[keep]
         data[:, 24:26] = score[keep].view(np.uint8).reshape(-1, 2)

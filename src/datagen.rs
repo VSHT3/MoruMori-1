@@ -2,6 +2,7 @@
 //!
 //!   MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]
 //!                      [random N] [explore N] [opening N] [win N]
+//!                      [siblings N] [sibnodes N] [sibtemp N]
 //!
 //! Every thread plays games against itself from randomised openings, with a
 //! small node budget per move. Quiet positions are appended to `<file>` as
@@ -23,6 +24,10 @@ pub const NOISY_FLAG: u8 = 2;
 /// played after the opening (`explore`): its result says little about any
 /// of its positions.
 pub const EXPLORED_FLAG: u8 = 4;
+/// Set in byte 27 of a record that is not a position of the game but one
+/// step to the side of it (`siblings`), searched on its own. No game was
+/// played from it, so it always carries EXPLORED_FLAG as well.
+pub const SIBLING_FLAG: u8 = 8;
 
 /// Layout (little-endian):
 ///   0..8    occupancy bitboard
@@ -35,6 +40,8 @@ pub const EXPLORED_FLAG: u8 = 4;
 ///           so the score is not one a static evaluation should match
 ///           bit 2: the game contained random moves after the opening, so
 ///           only the score is a training target, not the result
+///           bit 3: a position beside the game, not of it (see `sibling`);
+///           the records of a game come first, then its side positions
 ///   28, 29  White king square, Black king square
 ///   30..32  game ply
 pub fn pack(pos: &Position, white_score: i32, ply: usize) -> [u8; RECORD_SIZE] {
@@ -194,6 +201,15 @@ struct Config {
     /// between two careful players never visit most of the positions a
     /// search has to judge, where one side has just gone wrong.
     explore: usize,
+    /// Chance per thousand, at each position of the game, of also labelling
+    /// a position one step to the side of it (see `sibling`), the node
+    /// budget of the searches that do it, and how strongly the step is
+    /// drawn towards good moves: a move the search put `sibling_temp`
+    /// centipawns below the best is e times less likely than one as good
+    /// as the best. A temperature of 0 draws uniformly.
+    siblings: usize,
+    sibling_nodes: u64,
+    sibling_temp: i32,
     win_score: i32,
     win_plies: u32,
     draw_score: i32,
@@ -204,6 +220,7 @@ struct Config {
 
 struct Totals {
     positions: AtomicU64,
+    siblings: AtomicU64,
     games: AtomicU64,
     results: [AtomicU64; 3],
     stop: AtomicBool,
@@ -224,8 +241,105 @@ fn search(worker: &mut Worker, pos: &Position, history: &[u64], nodes: u64) -> (
     (r.best, r.score)
 }
 
+/// How many replies are followed from a side step before giving up on
+/// finding a quiet position.
+const SIBLING_STEPS: usize = 3;
+/// What a move costs, in centipawns, when the table no longer says.
+const SIBLING_UNKNOWN_LOSS: i32 = 150;
+
+/// Labels a position the game does not go to.
+///
+/// A game visits only the positions two careful players reach. A search has
+/// to judge far more: every line it considers and turns down. `explore`
+/// reaches some of them by spoiling a whole game with a random move. This
+/// takes one step to the side instead and comes back: a move other than the
+/// best one, then best replies for as long as a capture or a check is still
+/// pending, and the first quiet position is written with the score of its
+/// own search. The game goes on from where it was.
+///
+/// Two things make such a position cheap. The table still holds what the
+/// search of the game position worked out about this very line, so a small
+/// budget reaches far. And the step is drawn towards the moves that search
+/// did not think much worse than the best (it left a bound for each of them
+/// in the table), because the positions an evaluation most needs to tell
+/// apart are the ones a search hesitates between, not the ones that drop a
+/// queen.
+///
+/// `history` holds the keys up to and including `pos`.
+fn sibling(
+    worker: &mut Worker,
+    rng: &mut Rng,
+    cfg: &Config,
+    pos: &Position,
+    best: Move,
+    best_score: i32,
+    history: &mut Vec<u64>,
+) -> Option<[u8; RECORD_SIZE]> {
+    let legal = pos.legal_moves();
+    let mut weights = [0f64; MAX_MOVES];
+    let mut total = 0.0;
+    for i in 0..legal.len {
+        let mv = legal.get(i);
+        if mv == best {
+            continue;
+        }
+        weights[i] = if cfg.sibling_temp <= 0 {
+            1.0
+        } else {
+            let mut child = *pos;
+            child.make(mv);
+            // The entry is from the opponent's side, so its score and the
+            // best score add up to what the move gives away. For a move the
+            // search turned down that is a bound: it loses at least this.
+            let loss = worker.sh.tt.probe(child.hash, 1).map_or(SIBLING_UNKNOWN_LOSS, |e| best_score + e.score);
+            (-(loss.clamp(0, 3000) as f64) / cfg.sibling_temp as f64).exp()
+        };
+        total += weights[i];
+    }
+    if total <= 0.0 {
+        return None;
+    }
+    let mut draw = (rng.next() >> 11) as f64 / (1u64 << 53) as f64 * total;
+    let mut chosen = None;
+    for i in 0..legal.len {
+        if weights[i] > 0.0 {
+            chosen = Some(legal.get(i));
+            draw -= weights[i];
+            if draw < 0.0 {
+                break;
+            }
+        }
+    }
+    let mut side = *pos;
+    side.make(chosen?);
+
+    let length = history.len();
+    let mut found = None;
+    for _ in 0..SIBLING_STEPS {
+        if side.legal_moves().len == 0 || side.halfmove >= 100 || side.is_insufficient_material() {
+            break;
+        }
+        let (reply, score) = search(worker, &side, history, cfg.sibling_nodes);
+        if score.abs() >= MATE_IN_MAX {
+            break;
+        }
+        if !side.in_check() && !reply.is_noisy() {
+            let white_score = if side.stm == WHITE { score } else { -score };
+            let mut record = pack(&side, white_score, history.len());
+            record[27] |= EXPLORED_FLAG | SIBLING_FLAG;
+            found = Some(record);
+            break;
+        }
+        history.push(side.hash);
+        side.make(reply);
+    }
+    history.truncate(length);
+    found
+}
+
 /// Plays one game; returns its records with the result filled in, or
-/// nothing if the opening was unusable.
+/// nothing if the opening was unusable. The positions beside the game, if
+/// any were asked for, follow the game's own.
 fn play_game(worker: &mut Worker, rng: &mut Rng, cfg: &Config, records: &mut Vec<u8>) -> Option<u8> {
     records.clear();
     worker.sh.tt.clear();
@@ -253,6 +367,7 @@ fn play_game(worker: &mut Worker, rng: &mut Rng, cfg: &Config, records: &mut Vec
 
     let (mut win_run, mut draw_run) = (0u32, 0u32);
     let mut explored = false;
+    let mut beside: Vec<u8> = Vec::new();
     let result: u8 = loop {
         let ply = history.len();
         if pos.legal_moves().len == 0 {
@@ -305,6 +420,11 @@ fn play_game(worker: &mut Worker, rng: &mut Rng, cfg: &Config, records: &mut Vec
             records.extend_from_slice(&record);
         }
         history.push(pos.hash);
+        if cfg.siblings > 0 && rng.below(1000) < cfg.siblings {
+            if let Some(record) = sibling(worker, rng, cfg, &pos, best, score, &mut history) {
+                beside.extend_from_slice(&record);
+            }
+        }
         if cfg.explore > 0 && rng.below(1000) < cfg.explore {
             let legal = pos.legal_moves();
             pos.make(legal.get(rng.below(legal.len)));
@@ -321,6 +441,9 @@ fn play_game(worker: &mut Worker, rng: &mut Rng, cfg: &Config, records: &mut Vec
             r[27] |= EXPLORED_FLAG;
         }
     }
+    // After the game, as a block: the trainer tells where a game ends by the
+    // ply counter no longer rising, and these keep their own scores.
+    records.extend_from_slice(&beside);
     Some(result)
 }
 
@@ -329,7 +452,12 @@ pub fn run(args: &[String]) {
         eprintln!(
             "usage: MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]\n\
              \x20      [random N]   random plies at the start of each game (default 8)\n\
-             \x20      [explore N]  chance per thousand of a random move at any later ply (default 0)"
+             \x20      [explore N]  chance per thousand of a random move at any later ply (default 0)\n\
+             \x20      [siblings N] chance per thousand, per position, of also labelling a position\n\
+             \x20                   one step beside the game (default 0)\n\
+             \x20      [sibnodes N] node budget of those searches (default: half of nodes)\n\
+             \x20      [sibtemp N]  how far below the best move, in centipawns, makes a side step\n\
+             \x20                   e times less likely; 0 draws uniformly (default 100)"
         );
         return;
     };
@@ -351,6 +479,9 @@ pub fn run(args: &[String]) {
         // whose numbers were up to 2.7 times larger.
         max_opening_score: 300,
         explore: 0,
+        siblings: 0,
+        sibling_nodes: 0,
+        sibling_temp: 100,
         win_score: 1200,
         win_plies: 4,
         draw_score: 6,
@@ -368,6 +499,9 @@ pub fn run(args: &[String]) {
             ("seed", Ok(v)) => seed = v,
             ("random", Ok(v)) => cfg.random_plies = v as usize,
             ("explore", Ok(v)) => cfg.explore = (v as usize).min(1000),
+            ("siblings", Ok(v)) => cfg.siblings = (v as usize).min(1000),
+            ("sibnodes", Ok(v)) => cfg.sibling_nodes = v.max(1),
+            ("sibtemp", Ok(v)) => cfg.sibling_temp = v as i32,
             ("opening", Ok(v)) => cfg.max_opening_score = v as i32,
             ("win", Ok(v)) => cfg.win_score = (v as i32).max(1),
             (name, _) => {
@@ -378,6 +512,10 @@ pub fn run(args: &[String]) {
         i += 2;
     }
 
+    if cfg.sibling_nodes == 0 {
+        cfg.sibling_nodes = (cfg.nodes / 2).max(1);
+    }
+
     let file = OpenOptions::new().create(true).append(true).open(path).unwrap_or_else(|e| {
         eprintln!("cannot open {path}: {e}");
         std::process::exit(1);
@@ -386,6 +524,7 @@ pub fn run(args: &[String]) {
     let stop_file = format!("{path}.stop");
     let totals = Totals {
         positions: AtomicU64::new(0),
+        siblings: AtomicU64::new(0),
         games: AtomicU64::new(0),
         results: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
         stop: AtomicBool::new(false),
@@ -394,6 +533,12 @@ pub fn run(args: &[String]) {
         "datagen: {threads} threads, {} nodes per move, {} random opening plies (kept within {}), explore {}/1000, won at {}, seed {seed}, writing {path}",
         cfg.nodes, cfg.random_plies, cfg.max_opening_score, cfg.explore, cfg.win_score
     );
+    if cfg.siblings > 0 {
+        println!(
+            "datagen: side positions at {}/1000 of the game's, {} nodes each, temperature {}",
+            cfg.siblings, cfg.sibling_nodes, cfg.sibling_temp
+        );
+    }
     let start = std::time::Instant::now();
 
     std::thread::scope(|scope| {
@@ -410,12 +555,15 @@ pub fn run(args: &[String]) {
                             continue;
                         };
                         let count = records.len() / RECORD_SIZE;
+                        let beside =
+                            records.chunks_exact(RECORD_SIZE).filter(|r| r[27] & SIBLING_FLAG != 0).count();
                         {
                             let mut output = file.lock().unwrap();
                             output.0.write_all(&records).expect("write failed");
                             crate::journal::record(&mut output.1, result, count);
                         }
                         totals.positions.fetch_add(count as u64, Relaxed);
+                        totals.siblings.fetch_add(beside as u64, Relaxed);
                         totals.games.fetch_add(1, Relaxed);
                         totals.results[result as usize].fetch_add(1, Relaxed);
                     }
@@ -446,8 +594,10 @@ fn report(totals: &Totals, start: std::time::Instant) {
     let games = totals.games.load(Relaxed).max(1);
     let secs = start.elapsed().as_secs_f64().max(1e-9);
     let [l, d, w] = [0, 1, 2].map(|i| totals.results[i].load(Relaxed) * 100 / games);
+    let beside = totals.siblings.load(Relaxed);
+    let tail = if beside > 0 { format!(", {beside} of them beside the games") } else { String::new() };
     println!(
-        "{positions} positions, {games} games ({w}% white wins, {d}% draws, {l}% black wins), {:.0} positions/s, {:.0} per game",
+        "{positions} positions, {games} games ({w}% white wins, {d}% draws, {l}% black wins), {:.0} positions/s, {:.0} per game{tail}",
         positions as f64 / secs,
         positions as f64 / games as f64
     );

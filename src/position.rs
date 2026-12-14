@@ -1,0 +1,765 @@
+//! Board state, make-move, move generation, legality and static exchange
+//! evaluation. Positions are small `Copy` values: the search copies and makes
+//! rather than unmaking.
+
+use crate::attacks::*;
+use crate::types::*;
+
+pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+pub const WK: u8 = 1;
+pub const WQ: u8 = 2;
+pub const BK: u8 = 4;
+pub const BQ: u8 = 8;
+
+/// Castling rights that survive a move touching each square.
+const CASTLE_MASK: [u8; 64] = {
+    let mut m = [15u8; 64];
+    m[0] = 15 & !WQ;
+    m[4] = 15 & !(WK | WQ);
+    m[7] = 15 & !WK;
+    m[56] = 15 & !BQ;
+    m[60] = 15 & !(BK | BQ);
+    m[63] = 15 & !BK;
+    m
+};
+
+struct Zobrist {
+    piece: [[u64; 64]; 12],
+    castle: [u64; 16],
+    ep: [u64; 8],
+    side: u64,
+}
+
+const fn splitmix(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+static ZOBRIST: Zobrist = {
+    let mut s = 0x4D6F_7267_616E_6121u64;
+    let mut z = Zobrist { piece: [[0; 64]; 12], castle: [0; 16], ep: [0; 8], side: 0 };
+    let mut p = 0;
+    while p < 12 {
+        let mut sq = 0;
+        while sq < 64 {
+            z.piece[p][sq] = splitmix(&mut s);
+            sq += 1;
+        }
+        p += 1;
+    }
+    let mut i = 1; // castle[0] stays 0 so "no rights" contributes nothing
+    while i < 16 {
+        z.castle[i] = splitmix(&mut s);
+        i += 1;
+    }
+    i = 0;
+    while i < 8 {
+        z.ep[i] = splitmix(&mut s);
+        i += 1;
+    }
+    z.side = splitmix(&mut s);
+    z
+};
+
+pub const SEE_VALUE: [i32; 7] = [100, 320, 330, 500, 950, 0, 0];
+
+#[derive(Clone, Copy)]
+pub struct Position {
+    pub pieces: [u64; 6],
+    pub colors: [u64; 2],
+    pub board: [u8; 64],
+    pub stm: usize,
+    pub castling: u8,
+    pub ep: u8,
+    pub halfmove: u8,
+    pub fullmove: u16,
+    pub hash: u64,
+    /// Hash of pawns only, and of each side's non-pawn pieces: keys for the
+    /// evaluation-correction tables.
+    pub pawn_hash: u64,
+    pub nonpawn_hash: [u64; 2],
+    /// Enemy pieces giving check to the side to move.
+    pub checkers: u64,
+    /// Side-to-move pieces pinned to their own king.
+    pub pinned: u64,
+}
+
+impl Position {
+    pub fn startpos() -> Self {
+        Self::from_fen(START_FEN).unwrap()
+    }
+
+    pub fn from_fen(fen: &str) -> Result<Self, String> {
+        let mut p = Position {
+            pieces: [0; 6],
+            colors: [0; 2],
+            board: [NO_PIECE; 64],
+            stm: WHITE,
+            castling: 0,
+            ep: NO_SQ,
+            halfmove: 0,
+            fullmove: 1,
+            hash: 0,
+            pawn_hash: 0,
+            nonpawn_hash: [0; 2],
+            checkers: 0,
+            pinned: 0,
+        };
+        let mut parts = fen.split_whitespace();
+        let placement = parts.next().ok_or("empty FEN")?;
+        let (mut file, mut rank) = (0i32, 7i32);
+        for ch in placement.chars() {
+            match ch {
+                '/' => {
+                    file = 0;
+                    rank -= 1;
+                }
+                '1'..='8' => file += ch as i32 - '0' as i32,
+                _ => {
+                    let pt = "pnbrqk"
+                        .find(ch.to_ascii_lowercase())
+                        .ok_or_else(|| format!("bad piece '{ch}'"))?;
+                    if !(0..8).contains(&file) || !(0..8).contains(&rank) {
+                        return Err("piece placement off the board".into());
+                    }
+                    let c = if ch.is_ascii_uppercase() { WHITE } else { BLACK };
+                    p.add_piece(c, pt, (rank * 8 + file) as usize);
+                    file += 1;
+                }
+            }
+        }
+        for c in [WHITE, BLACK] {
+            if (p.pieces[KING] & p.colors[c]).count_ones() != 1 {
+                return Err("each side needs exactly one king".into());
+            }
+        }
+        p.stm = match parts.next() {
+            Some("w") | None => WHITE,
+            Some("b") => BLACK,
+            Some(s) => return Err(format!("bad side to move '{s}'")),
+        };
+        for ch in parts.next().unwrap_or("-").chars() {
+            // A right only counts if king and rook are actually at home.
+            let (flag, c, ksq, rsq) = match ch {
+                'K' => (WK, WHITE, 4, 7),
+                'Q' => (WQ, WHITE, 4, 0),
+                'k' => (BK, BLACK, 60, 63),
+                'q' => (BQ, BLACK, 60, 56),
+                _ => continue,
+            };
+            if p.board[ksq] == make_piece(c, KING) && p.board[rsq] == make_piece(c, ROOK) {
+                p.castling |= flag;
+            }
+        }
+        if let Some(s) = parts.next() {
+            let b = s.as_bytes();
+            if b.len() == 2 && (b'a'..=b'h').contains(&b[0]) && (b[1] == b'3' || b[1] == b'6') {
+                let sq = ((b[1] - b'1') * 8 + (b[0] - b'a')) as usize;
+                // Keep the square only if a capture is really available, so
+                // identical positions always hash identically.
+                if pawn_attacks(p.stm ^ 1, sq) & p.pieces[PAWN] & p.colors[p.stm] != 0 {
+                    p.ep = sq as u8;
+                }
+            }
+        }
+        p.halfmove = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0).min(255) as u8;
+        p.fullmove = parts.next().and_then(|s| s.parse().ok()).unwrap_or(1);
+
+        if p.stm == BLACK {
+            p.hash ^= ZOBRIST.side;
+        }
+        p.hash ^= ZOBRIST.castle[p.castling as usize];
+        if p.ep != NO_SQ {
+            p.hash ^= ZOBRIST.ep[file_of(p.ep as usize)];
+        }
+        p.update_check_info();
+        if p.attacked_by(p.king_sq(p.stm ^ 1), p.stm, p.occ()) {
+            return Err("side not to move is in check".into());
+        }
+        Ok(p)
+    }
+
+    pub fn fen(&self) -> String {
+        let mut s = String::new();
+        for rank in (0..8).rev() {
+            let mut empty = 0;
+            for file in 0..8 {
+                let pc = self.board[rank * 8 + file];
+                if pc == NO_PIECE {
+                    empty += 1;
+                    continue;
+                }
+                if empty > 0 {
+                    s.push((b'0' + empty) as char);
+                    empty = 0;
+                }
+                s.push(b"PNBRQKpnbrqk"[pc as usize] as char);
+            }
+            if empty > 0 {
+                s.push((b'0' + empty) as char);
+            }
+            if rank > 0 {
+                s.push('/');
+            }
+        }
+        s.push_str(if self.stm == WHITE { " w " } else { " b " });
+        if self.castling == 0 {
+            s.push('-');
+        } else {
+            for (flag, ch) in [(WK, 'K'), (WQ, 'Q'), (BK, 'k'), (BQ, 'q')] {
+                if self.castling & flag != 0 {
+                    s.push(ch);
+                }
+            }
+        }
+        s.push(' ');
+        if self.ep == NO_SQ {
+            s.push('-');
+        } else {
+            s.push_str(&square_name(self.ep as usize));
+        }
+        s.push_str(&format!(" {} {}", self.halfmove, self.fullmove));
+        s
+    }
+
+    #[inline(always)]
+    pub fn occ(&self) -> u64 {
+        self.colors[0] | self.colors[1]
+    }
+    #[inline(always)]
+    pub fn piece_bb(&self, c: usize, pt: usize) -> u64 {
+        self.pieces[pt] & self.colors[c]
+    }
+    #[inline(always)]
+    pub fn king_sq(&self, c: usize) -> usize {
+        lsb(self.pieces[KING] & self.colors[c])
+    }
+    #[inline(always)]
+    pub fn piece_on(&self, sq: usize) -> usize {
+        self.board[sq] as usize
+    }
+    #[inline(always)]
+    pub fn in_check(&self) -> bool {
+        self.checkers != 0
+    }
+    #[inline(always)]
+    pub fn has_non_pawn_material(&self, c: usize) -> bool {
+        self.colors[c] & !(self.pieces[PAWN] | self.pieces[KING]) != 0
+    }
+
+    #[inline(always)]
+    fn add_piece(&mut self, c: usize, pt: usize, sq: usize) {
+        let b = bit(sq);
+        self.pieces[pt] |= b;
+        self.colors[c] |= b;
+        self.board[sq] = make_piece(c, pt);
+        let key = ZOBRIST.piece[c * 6 + pt][sq];
+        self.hash ^= key;
+        if pt == PAWN {
+            self.pawn_hash ^= key;
+        } else {
+            self.nonpawn_hash[c] ^= key;
+        }
+    }
+
+    #[inline(always)]
+    fn remove_piece(&mut self, c: usize, pt: usize, sq: usize) {
+        let b = bit(sq);
+        self.pieces[pt] ^= b;
+        self.colors[c] ^= b;
+        self.board[sq] = NO_PIECE;
+        let key = ZOBRIST.piece[c * 6 + pt][sq];
+        self.hash ^= key;
+        if pt == PAWN {
+            self.pawn_hash ^= key;
+        } else {
+            self.nonpawn_hash[c] ^= key;
+        }
+    }
+
+    /// All pieces of both colours attacking `sq` given occupancy `occ`.
+    #[inline]
+    pub fn attackers_to(&self, sq: usize, occ: u64) -> u64 {
+        (pawn_attacks(BLACK, sq) & self.pieces[PAWN] & self.colors[WHITE])
+            | (pawn_attacks(WHITE, sq) & self.pieces[PAWN] & self.colors[BLACK])
+            | (knight_attacks(sq) & self.pieces[KNIGHT])
+            | (king_attacks(sq) & self.pieces[KING])
+            | (bishop_attacks(sq, occ) & (self.pieces[BISHOP] | self.pieces[QUEEN]))
+            | (rook_attacks(sq, occ) & (self.pieces[ROOK] | self.pieces[QUEEN]))
+    }
+
+    #[inline]
+    pub fn attacked_by(&self, sq: usize, by: usize, occ: u64) -> bool {
+        let them = self.colors[by];
+        (pawn_attacks(by ^ 1, sq) & self.pieces[PAWN] & them) != 0
+            || (knight_attacks(sq) & self.pieces[KNIGHT] & them) != 0
+            || (king_attacks(sq) & self.pieces[KING] & them) != 0
+            || (bishop_attacks(sq, occ) & (self.pieces[BISHOP] | self.pieces[QUEEN]) & them) != 0
+            || (rook_attacks(sq, occ) & (self.pieces[ROOK] | self.pieces[QUEEN]) & them) != 0
+    }
+
+    fn update_check_info(&mut self) {
+        let us = self.stm;
+        let them = self.colors[us ^ 1];
+        let ksq = self.king_sq(us);
+        let occ = self.occ();
+        self.checkers = self.attackers_to(ksq, occ) & them;
+        self.pinned = 0;
+        let mut snipers = ((rook_attacks(ksq, 0) & (self.pieces[ROOK] | self.pieces[QUEEN]))
+            | (bishop_attacks(ksq, 0) & (self.pieces[BISHOP] | self.pieces[QUEEN])))
+            & them;
+        while snipers != 0 {
+            let s = pop_lsb(&mut snipers);
+            let blockers = between(ksq, s) & occ;
+            if blockers & (blockers.wrapping_sub(1)) == 0 {
+                self.pinned |= blockers & self.colors[us];
+            }
+        }
+    }
+
+    pub fn make(&mut self, mv: Move) {
+        let us = self.stm;
+        let them = us ^ 1;
+        let (from, to, flag) = (mv.from(), mv.to(), mv.flag());
+        let pt = self.board[from] as usize % 6;
+
+        if self.ep != NO_SQ {
+            self.hash ^= ZOBRIST.ep[file_of(self.ep as usize)];
+            self.ep = NO_SQ;
+        }
+        self.halfmove = self.halfmove.saturating_add(1);
+
+        if flag == EN_PASSANT {
+            self.remove_piece(them, PAWN, to ^ 8);
+        } else if mv.is_capture() {
+            let captured = self.board[to] as usize % 6;
+            self.remove_piece(them, captured, to);
+        }
+        self.remove_piece(us, pt, from);
+        self.add_piece(us, if mv.is_promo() { mv.promo_type() } else { pt }, to);
+
+        if pt == PAWN || mv.is_capture() {
+            self.halfmove = 0;
+        }
+        match flag {
+            DOUBLE_PUSH => {
+                let ep = to ^ 8;
+                if pawn_attacks(us, ep) & self.pieces[PAWN] & self.colors[them] != 0 {
+                    self.ep = ep as u8;
+                    self.hash ^= ZOBRIST.ep[file_of(ep)];
+                }
+            }
+            KING_CASTLE => {
+                self.remove_piece(us, ROOK, to + 1);
+                self.add_piece(us, ROOK, to - 1);
+            }
+            QUEEN_CASTLE => {
+                self.remove_piece(us, ROOK, to - 2);
+                self.add_piece(us, ROOK, to + 1);
+            }
+            _ => {}
+        }
+
+        let rights = self.castling & CASTLE_MASK[from] & CASTLE_MASK[to];
+        self.hash ^= ZOBRIST.castle[self.castling as usize] ^ ZOBRIST.castle[rights as usize];
+        self.castling = rights;
+
+        self.stm = them;
+        self.hash ^= ZOBRIST.side;
+        if us == BLACK {
+            self.fullmove += 1;
+        }
+        self.update_check_info();
+    }
+
+    /// Pass the turn. Only valid when not in check.
+    pub fn make_null(&mut self) {
+        if self.ep != NO_SQ {
+            self.hash ^= ZOBRIST.ep[file_of(self.ep as usize)];
+            self.ep = NO_SQ;
+        }
+        self.halfmove = self.halfmove.saturating_add(1);
+        self.stm ^= 1;
+        self.hash ^= ZOBRIST.side;
+        self.update_check_info();
+    }
+
+    /// Pseudo-legal moves: `noisy` adds captures and promotions, `quiet` adds
+    /// the rest. When in check only moves that address the check are produced,
+    /// so `is_legal` is all that remains to be tested.
+    pub fn gen_moves(&self, list: &mut MoveList, noisy: bool, quiet: bool) {
+        let us = self.stm;
+        let them = us ^ 1;
+        let occ = self.occ();
+        let ours = self.colors[us];
+        let theirs = self.colors[them];
+        let empty = !occ;
+        let ksq = self.king_sq(us);
+
+        let king_targets = king_attacks(ksq) & !ours;
+        if noisy {
+            let mut b = king_targets & theirs;
+            while b != 0 {
+                list.push(Move::new(ksq, pop_lsb(&mut b), CAPTURE));
+            }
+        }
+        if quiet {
+            let mut b = king_targets & empty;
+            while b != 0 {
+                list.push(Move::new(ksq, pop_lsb(&mut b), QUIET));
+            }
+        }
+
+        let checkers = self.checkers;
+        if checkers & checkers.wrapping_sub(1) != 0 {
+            return; // double check: only the king can move
+        }
+        let mask = if checkers != 0 { between(ksq, lsb(checkers)) | checkers } else { !0 };
+
+        // Pawns.
+        let pawns = self.pieces[PAWN] & ours;
+        let (rank7, rank3) = if us == WHITE { (RANK_7, RANK_3) } else { (RANK_2, RANK_6) };
+        let forward = |b: u64| if us == WHITE { b << 8 } else { b >> 8 };
+        let back = |sq: usize| if us == WHITE { sq - 8 } else { sq + 8 };
+
+        if quiet {
+            let single = forward(pawns & !rank7) & empty;
+            let mut b = single & mask;
+            while b != 0 {
+                let to = pop_lsb(&mut b);
+                list.push(Move::new(back(to), to, QUIET));
+            }
+            let mut b = forward(single & rank3) & empty & mask;
+            while b != 0 {
+                let to = pop_lsb(&mut b);
+                list.push(Move::new(back(back(to)), to, DOUBLE_PUSH));
+            }
+        }
+        if noisy {
+            let mut b = forward(pawns & rank7) & empty & mask;
+            while b != 0 {
+                let to = pop_lsb(&mut b);
+                for p in [3, 0, 2, 1] {
+                    list.push(Move::new(back(to), to, PROMO + p));
+                }
+            }
+            let mut attackers = pawns;
+            while attackers != 0 {
+                let from = pop_lsb(&mut attackers);
+                let mut b = pawn_attacks(us, from) & theirs & mask;
+                while b != 0 {
+                    let to = pop_lsb(&mut b);
+                    if bit(from) & rank7 != 0 {
+                        for p in [3, 0, 2, 1] {
+                            list.push(Move::new(from, to, PROMO_CAPTURE + p));
+                        }
+                    } else {
+                        list.push(Move::new(from, to, CAPTURE));
+                    }
+                }
+            }
+            if self.ep != NO_SQ {
+                let ep = self.ep as usize;
+                // In check, en passant helps only by taking the checking pawn
+                // or by landing on the blocking square.
+                if checkers == 0 || checkers & bit(ep ^ 8) != 0 || mask & bit(ep) != 0 {
+                    let mut b = pawn_attacks(them, ep) & pawns;
+                    while b != 0 {
+                        list.push(Move::new(pop_lsb(&mut b), ep, EN_PASSANT));
+                    }
+                }
+            }
+        }
+
+        // Knights, bishops, rooks, queens.
+        for pt in KNIGHT..=QUEEN {
+            let mut from_bb = self.pieces[pt] & ours;
+            while from_bb != 0 {
+                let from = pop_lsb(&mut from_bb);
+                let att = piece_attacks(pt, from, occ) & mask;
+                if noisy {
+                    let mut b = att & theirs;
+                    while b != 0 {
+                        list.push(Move::new(from, pop_lsb(&mut b), CAPTURE));
+                    }
+                }
+                if quiet {
+                    let mut b = att & empty;
+                    while b != 0 {
+                        list.push(Move::new(from, pop_lsb(&mut b), QUIET));
+                    }
+                }
+            }
+        }
+
+        if quiet && checkers == 0 {
+            for flag in [KING_CASTLE, QUEEN_CASTLE] {
+                if self.can_castle(flag) {
+                    let to = if flag == KING_CASTLE { ksq + 2 } else { ksq - 2 };
+                    list.push(Move::new(ksq, to, flag));
+                }
+            }
+        }
+    }
+
+    /// Castling is fully legal when this returns true (assuming no check).
+    fn can_castle(&self, flag: u16) -> bool {
+        let us = self.stm;
+        let home = if us == WHITE { 4 } else { 60 };
+        let (right, empty_sqs, pass, land) = if flag == KING_CASTLE {
+            (if us == WHITE { WK } else { BK }, bit(home + 1) | bit(home + 2), home + 1, home + 2)
+        } else {
+            (
+                if us == WHITE { WQ } else { BQ },
+                bit(home - 1) | bit(home - 2) | bit(home - 3),
+                home - 1,
+                home - 2,
+            )
+        };
+        let occ = self.occ();
+        self.castling & right != 0
+            && occ & empty_sqs == 0
+            && !self.attacked_by(pass, us ^ 1, occ)
+            && !self.attacked_by(land, us ^ 1, occ)
+    }
+
+    /// Whether an arbitrary 16-bit move (from the hash table or a killer
+    /// slot) is one `gen_moves` would produce here.
+    pub fn is_pseudo_legal(&self, mv: Move) -> bool {
+        if mv.is_none() {
+            return false;
+        }
+        let us = self.stm;
+        let them = us ^ 1;
+        let (from, to, flag) = (mv.from(), mv.to(), mv.flag());
+        let pc = self.board[from];
+        if pc == NO_PIECE || pc as usize / 6 != us {
+            return false;
+        }
+        let pt = pc as usize % 6;
+        let target = self.board[to];
+        let occ = self.occ();
+        let ksq = self.king_sq(us);
+
+        if mv.is_castle() {
+            return pt == KING
+                && self.checkers == 0
+                && from == (if us == WHITE { 4 } else { 60 })
+                && to == (if flag == KING_CASTLE { from + 2 } else { from - 2 })
+                && self.can_castle(flag);
+        }
+        if flag == EN_PASSANT {
+            if pt != PAWN || self.ep as usize != to || pawn_attacks(us, from) & bit(to) == 0 {
+                return false;
+            }
+        } else if mv.is_capture() {
+            if target == NO_PIECE || target as usize / 6 != them || target as usize % 6 == KING {
+                return false;
+            }
+        } else if target != NO_PIECE {
+            return false;
+        }
+
+        if pt == PAWN {
+            // Flags 6 and 7 are never generated.
+            if flag == CAPTURE + 2 || flag == CAPTURE + 3 {
+                return false;
+            }
+            let last_rank = relative_rank(us, to) == 7;
+            if mv.is_promo() != last_rank {
+                return false;
+            }
+            if flag == EN_PASSANT {
+                // geometry checked above
+            } else if mv.is_capture() {
+                if pawn_attacks(us, from) & bit(to) == 0 {
+                    return false;
+                }
+            } else {
+                let step = if us == WHITE { from + 8 } else { from.wrapping_sub(8) };
+                if flag == DOUBLE_PUSH {
+                    if relative_rank(us, from) != 1
+                        || self.board[step] != NO_PIECE
+                        || to != (if us == WHITE { from + 16 } else { from - 16 })
+                    {
+                        return false;
+                    }
+                } else if to != step {
+                    return false;
+                }
+            }
+        } else {
+            if flag != QUIET && flag != CAPTURE {
+                return false;
+            }
+            if piece_attacks(pt, from, occ) & bit(to) == 0 {
+                return false;
+            }
+        }
+
+        if self.checkers != 0 && pt != KING {
+            if self.checkers & self.checkers.wrapping_sub(1) != 0 {
+                return false;
+            }
+            let mask = between(ksq, lsb(self.checkers)) | self.checkers;
+            if flag == EN_PASSANT {
+                return self.checkers & bit(to ^ 8) != 0 || mask & bit(to) != 0;
+            }
+            return mask & bit(to) != 0;
+        }
+        true
+    }
+
+    /// Whether a pseudo-legal move leaves our own king safe.
+    pub fn is_legal(&self, mv: Move) -> bool {
+        let us = self.stm;
+        let them = us ^ 1;
+        let (from, to) = (mv.from(), mv.to());
+        let ksq = self.king_sq(us);
+        let occ = self.occ();
+
+        if from == ksq {
+            return mv.is_castle() || !self.attacked_by(to, them, occ ^ bit(from));
+        }
+        if mv.is_en_passant() {
+            let cap = to ^ 8;
+            let after = occ ^ bit(from) ^ bit(cap) | bit(to);
+            let theirs = self.colors[them] & !bit(cap);
+            return (pawn_attacks(us, ksq) & self.pieces[PAWN] & theirs) == 0
+                && (knight_attacks(ksq) & self.pieces[KNIGHT] & theirs) == 0
+                && (bishop_attacks(ksq, after) & (self.pieces[BISHOP] | self.pieces[QUEEN]) & theirs)
+                    == 0
+                && (rook_attacks(ksq, after) & (self.pieces[ROOK] | self.pieces[QUEEN]) & theirs)
+                    == 0;
+        }
+        self.pinned & bit(from) == 0 || line(from, to) & bit(ksq) != 0
+    }
+
+    pub fn legal_moves(&self) -> MoveList {
+        let mut all = MoveList::new();
+        self.gen_moves(&mut all, true, true);
+        let mut legal = MoveList::new();
+        for &m in all.as_slice() {
+            if self.is_legal(m) {
+                legal.push(m);
+            }
+        }
+        legal
+    }
+
+    /// Static exchange evaluation: does the capture sequence started by `mv`
+    /// on its target square net at least `threshold` for the mover?
+    pub fn see_ge(&self, mv: Move, threshold: i32) -> bool {
+        if mv.is_castle() {
+            return threshold <= 0;
+        }
+        let (from, to) = (mv.from(), mv.to());
+        let mut next = self.board[from] as usize % 6;
+        let mut balance = -threshold;
+        if mv.is_en_passant() {
+            balance += SEE_VALUE[PAWN];
+        } else if mv.is_capture() {
+            balance += SEE_VALUE[self.board[to] as usize % 6];
+        }
+        if mv.is_promo() {
+            next = mv.promo_type();
+            balance += SEE_VALUE[next] - SEE_VALUE[PAWN];
+        }
+        if balance < 0 {
+            return false;
+        }
+        balance -= SEE_VALUE[next];
+        if balance >= 0 {
+            return true;
+        }
+
+        let mut occ = self.occ() ^ bit(from) | bit(to);
+        if mv.is_en_passant() {
+            occ ^= bit(to ^ 8);
+        }
+        let diag = self.pieces[BISHOP] | self.pieces[QUEEN];
+        let orth = self.pieces[ROOK] | self.pieces[QUEEN];
+        let mut attackers = self.attackers_to(to, occ) & occ;
+        let mut side = self.stm ^ 1;
+        loop {
+            let mine = attackers & self.colors[side];
+            if mine == 0 {
+                break;
+            }
+            let mut pt = PAWN;
+            while mine & self.pieces[pt] == 0 {
+                pt += 1;
+            }
+            occ ^= bit(lsb(mine & self.pieces[pt]));
+            // Removing a piece can uncover a slider behind it.
+            if pt == PAWN || pt == BISHOP || pt == QUEEN {
+                attackers |= bishop_attacks(to, occ) & diag;
+            }
+            if pt == ROOK || pt == QUEEN {
+                attackers |= rook_attacks(to, occ) & orth;
+            }
+            attackers &= occ;
+            side ^= 1;
+            balance = -balance - 1 - SEE_VALUE[pt];
+            if balance >= 0 {
+                // A king "capture" into remaining attackers is illegal.
+                if pt == KING && attackers & self.colors[side] != 0 {
+                    side ^= 1;
+                }
+                break;
+            }
+        }
+        side != self.stm
+    }
+
+    /// Draw by material: bare kings, or a single minor piece on the board.
+    pub fn is_insufficient_material(&self) -> bool {
+        if self.pieces[PAWN] | self.pieces[ROOK] | self.pieces[QUEEN] != 0 {
+            return false;
+        }
+        (self.pieces[KNIGHT] | self.pieces[BISHOP]).count_ones() <= 1
+    }
+
+    /// Parse coordinate notation ("e2e4", "e7e8q") against the legal moves.
+    pub fn parse_move(&self, s: &str) -> Option<Move> {
+        self.legal_moves().as_slice().iter().copied().find(|m| m.to_uci() == s)
+    }
+
+    pub fn perft(&self, depth: u32) -> u64 {
+        let mut list = MoveList::new();
+        self.gen_moves(&mut list, true, true);
+        let mut nodes = 0;
+        for &m in list.as_slice() {
+            if !self.is_legal(m) {
+                continue;
+            }
+            if depth <= 1 {
+                nodes += 1;
+            } else {
+                let mut next = *self;
+                next.make(m);
+                nodes += next.perft(depth - 1);
+            }
+        }
+        nodes
+    }
+
+    pub fn pretty(&self) -> String {
+        let mut s = String::new();
+        for rank in (0..8).rev() {
+            s.push_str(&format!(" {} ", rank + 1));
+            for file in 0..8 {
+                let pc = self.board[rank * 8 + file];
+                s.push(' ');
+                s.push(if pc == NO_PIECE { '.' } else { b"PNBRQKpnbrqk"[pc as usize] as char });
+            }
+            s.push('\n');
+        }
+        s.push_str("    a b c d e f g h\n");
+        s
+    }
+}

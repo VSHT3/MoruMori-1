@@ -1,0 +1,205 @@
+//! Transposition table: cache-line buckets of four 16-byte entries, safe to
+//! share between search threads without locks. Each entry stores `key ^ data`
+//! beside `data`, so a torn write simply fails verification.
+
+use crate::types::*;
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
+
+pub const BOUND_UPPER: u8 = 1;
+pub const BOUND_LOWER: u8 = 2;
+pub const BOUND_EXACT: u8 = 3;
+
+const BUCKET_ENTRIES: usize = 4;
+const AGE_MASK: u8 = 31;
+
+#[repr(align(64))]
+struct Bucket([[AtomicU64; 2]; BUCKET_ENTRIES]);
+
+pub struct TT {
+    buckets: Box<[Bucket]>,
+    age: AtomicU8,
+}
+
+#[derive(Clone, Copy)]
+pub struct TTEntry {
+    pub mv: Move,
+    pub score: i32,
+    pub eval: i32,
+    pub depth: i32,
+    pub bound: u8,
+    pub pv: bool,
+}
+
+#[inline(always)]
+fn pack(mv: Move, score: i32, eval: i32, depth: i32, bound: u8, pv: bool, age: u8) -> u64 {
+    mv.0 as u64
+        | (score as i16 as u16 as u64) << 16
+        | (eval as i16 as u16 as u64) << 32
+        | (depth.clamp(0, 255) as u64) << 48
+        | (bound as u64) << 56
+        | (pv as u64) << 58
+        | (age as u64) << 59
+}
+
+#[inline(always)]
+fn unpack(d: u64) -> TTEntry {
+    TTEntry {
+        mv: Move(d as u16),
+        score: (d >> 16) as i16 as i32,
+        eval: (d >> 32) as i16 as i32,
+        depth: (d >> 48 & 255) as i32,
+        bound: (d >> 56 & 3) as u8,
+        pv: d >> 58 & 1 != 0,
+    }
+}
+
+/// Mate scores are stored relative to the node, not the root.
+#[inline(always)]
+pub fn score_to_tt(score: i32, ply: usize) -> i32 {
+    if score >= MATE_IN_MAX {
+        score + ply as i32
+    } else if score <= -MATE_IN_MAX {
+        score - ply as i32
+    } else {
+        score
+    }
+}
+
+#[inline(always)]
+pub fn score_from_tt(score: i32, ply: usize) -> i32 {
+    if score >= MATE_IN_MAX {
+        score - ply as i32
+    } else if score <= -MATE_IN_MAX {
+        score + ply as i32
+    } else {
+        score
+    }
+}
+
+impl TT {
+    pub fn new(megabytes: usize) -> TT {
+        let n = (megabytes.max(1) * 1024 * 1024 / std::mem::size_of::<Bucket>()).max(1);
+        let layout = std::alloc::Layout::array::<Bucket>(n).unwrap();
+        // All-zero bytes are a valid empty table.
+        let buckets = unsafe {
+            let p = std::alloc::alloc_zeroed(layout) as *mut Bucket;
+            if p.is_null() {
+                std::alloc::handle_alloc_error(layout);
+            }
+            Box::from_raw(std::ptr::slice_from_raw_parts_mut(p, n))
+        };
+        TT { buckets, age: AtomicU8::new(0) }
+    }
+
+    pub fn clear(&self) {
+        for b in self.buckets.iter() {
+            for e in &b.0 {
+                e[0].store(0, Relaxed);
+                e[1].store(0, Relaxed);
+            }
+        }
+        self.age.store(0, Relaxed);
+    }
+
+    pub fn new_search(&self) {
+        self.age.store((self.age.load(Relaxed) + 1) & AGE_MASK, Relaxed);
+    }
+
+    #[inline(always)]
+    fn bucket(&self, hash: u64) -> &Bucket {
+        let i = ((hash as u128 * self.buckets.len() as u128) >> 64) as usize;
+        unsafe { self.buckets.get_unchecked(i) }
+    }
+
+    #[inline(always)]
+    pub fn prefetch(&self, hash: u64) {
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+            _mm_prefetch::<_MM_HINT_T0>(self.bucket(hash) as *const Bucket as *const i8);
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = hash;
+    }
+
+    pub fn probe(&self, hash: u64, ply: usize) -> Option<TTEntry> {
+        for e in &self.bucket(hash).0 {
+            let data = e[1].load(Relaxed);
+            if data != 0 && e[0].load(Relaxed) ^ data == hash {
+                let mut entry = unpack(data);
+                entry.score = score_from_tt(entry.score, ply);
+                return Some(entry);
+            }
+        }
+        None
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn store(
+        &self,
+        hash: u64,
+        mut mv: Move,
+        score: i32,
+        eval: i32,
+        depth: i32,
+        bound: u8,
+        pv: bool,
+        ply: usize,
+    ) {
+        let age = self.age.load(Relaxed);
+        let bucket = self.bucket(hash);
+        let mut slot = &bucket.0[0];
+        let mut worst = i32::MAX;
+        for e in &bucket.0 {
+            let data = e[1].load(Relaxed);
+            if data != 0 && e[0].load(Relaxed) ^ data == hash {
+                let old = unpack(data);
+                let old_age = (data >> 59) as u8;
+                if mv.is_none() {
+                    mv = old.mv;
+                }
+                // Keep a deeper result for the same position from this search,
+                // but still remember the newer best move.
+                if bound != BOUND_EXACT && old_age == age && depth + 4 + 2 * pv as i32 <= old.depth
+                {
+                    if mv != old.mv {
+                        let patched = (data & !0xFFFF) | mv.0 as u64;
+                        e[0].store(hash ^ patched, Relaxed);
+                        e[1].store(patched, Relaxed);
+                    }
+                    return;
+                }
+                slot = e;
+                break;
+            }
+            // Otherwise replace the shallowest, oldest entry.
+            let quality = if data == 0 {
+                i32::MIN
+            } else {
+                let old_age = (data >> 59) as u8;
+                (data >> 48 & 255) as i32 - 8 * (age.wrapping_sub(old_age) & AGE_MASK) as i32
+            };
+            if quality < worst {
+                worst = quality;
+                slot = e;
+            }
+        }
+        let data = pack(mv, score_to_tt(score, ply), eval, depth, bound, pv, age);
+        slot[0].store(hash ^ data, Relaxed);
+        slot[1].store(data, Relaxed);
+    }
+
+    /// Per-mille of sampled entries written during the current search.
+    pub fn hashfull(&self) -> usize {
+        let age = self.age.load(Relaxed);
+        let sample = self.buckets.len().min(250);
+        let mut used = 0;
+        for b in &self.buckets[..sample] {
+            for e in &b.0 {
+                let data = e[1].load(Relaxed);
+                used += (data != 0 && (data >> 59) as u8 == age) as usize;
+            }
+        }
+        used * 1000 / (sample * BUCKET_ENTRIES)
+    }
+}

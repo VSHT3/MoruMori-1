@@ -1,0 +1,254 @@
+//! Engine state and the UCI protocol loop.
+
+use crate::eval::evaluate;
+use crate::position::{Position, START_FEN};
+use crate::search::{self, Limits, SearchResult, Shared, Worker};
+use crate::types::*;
+use std::io::BufRead;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+
+pub const NAME: &str = "Morgana";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Stack for the thread that runs the main search worker.
+const SEARCH_STACK: usize = 32 << 20;
+
+pub struct Engine {
+    pub pos: Position,
+    /// Hashes of the game positions before `pos`, for repetition detection.
+    pub history: Vec<u64>,
+    pub shared: Arc<Shared>,
+    workers: Arc<Mutex<Vec<Worker>>>,
+    pub hash_mb: usize,
+    pub threads: usize,
+    pub overhead: u64,
+    running: Option<JoinHandle<()>>,
+}
+
+impl Engine {
+    pub fn new(hash_mb: usize, threads: usize) -> Engine {
+        let shared = Shared::new(hash_mb, threads);
+        let workers = (0..threads).map(|i| Worker::new(i, shared.clone())).collect();
+        Engine {
+            pos: Position::startpos(),
+            history: Vec::new(),
+            shared,
+            workers: Arc::new(Mutex::new(workers)),
+            hash_mb,
+            threads,
+            overhead: 10,
+            running: None,
+        }
+    }
+
+    /// Stop any running search and wait for it to report.
+    pub fn halt(&mut self) {
+        if let Some(handle) = self.running.take() {
+            self.shared.stop.store(true, Relaxed);
+            let _ = handle.join();
+        }
+    }
+
+    /// Wait for a running search to finish by itself.
+    pub fn wait(&mut self) {
+        if let Some(handle) = self.running.take() {
+            let _ = handle.join();
+        }
+    }
+
+    pub fn resize(&mut self, hash_mb: usize, threads: usize) {
+        self.halt();
+        self.hash_mb = hash_mb;
+        self.threads = threads;
+        self.shared = Shared::new(hash_mb, threads);
+        *self.workers.lock().unwrap() =
+            (0..threads).map(|i| Worker::new(i, self.shared.clone())).collect();
+    }
+
+    pub fn new_game(&mut self) {
+        self.halt();
+        self.shared.tt.clear();
+        for w in self.workers.lock().unwrap().iter_mut() {
+            w.clear();
+        }
+    }
+
+    pub fn set_position(&mut self, fen: &str, moves: &[&str]) -> Result<(), String> {
+        self.halt();
+        let mut pos = Position::from_fen(fen)?;
+        let mut history = Vec::with_capacity(moves.len() + 64);
+        for m in moves {
+            let mv = pos.parse_move(m).ok_or_else(|| format!("illegal move '{m}'"))?;
+            history.push(pos.hash);
+            pos.make(mv);
+        }
+        self.pos = pos;
+        self.history = history;
+        Ok(())
+    }
+
+    /// Play a move on the board (used by the terminal and data modes).
+    pub fn push_move(&mut self, mv: Move) {
+        self.history.push(self.pos.hash);
+        self.pos.make(mv);
+    }
+
+    /// Search in the background and print `bestmove` when done.
+    pub fn go_async(&mut self, limits: Limits) {
+        self.halt();
+        self.shared.stop.store(false, Relaxed);
+        let (pos, history, workers) = (self.pos, self.history.clone(), self.workers.clone());
+        let handle = std::thread::Builder::new()
+            .stack_size(SEARCH_STACK)
+            .spawn(move || {
+                let mut workers = workers.lock().unwrap();
+                workers[0].keys = history;
+                let result = search::go(&mut workers, &pos, &limits);
+                println!("bestmove {}", result.best.to_uci());
+            })
+            .expect("failed to start the search thread");
+        self.running = Some(handle);
+    }
+
+    /// Search and return the result.
+    pub fn go_sync(&mut self, limits: Limits) -> SearchResult {
+        self.halt();
+        self.shared.stop.store(false, Relaxed);
+        let (pos, history, workers) = (self.pos, self.history.clone(), self.workers.clone());
+        std::thread::Builder::new()
+            .stack_size(SEARCH_STACK)
+            .spawn(move || {
+                let mut workers = workers.lock().unwrap();
+                workers[0].keys = history;
+                search::go(&mut workers, &pos, &limits)
+            })
+            .expect("failed to start the search thread")
+            .join()
+            .expect("search thread panicked")
+    }
+}
+
+fn parse_go(tokens: &[&str], overhead: u64) -> Limits {
+    let mut limits = Limits { overhead, ..Limits::default() };
+    let mut i = 0;
+    while i < tokens.len() {
+        let value = tokens.get(i + 1).and_then(|s| s.parse::<i64>().ok());
+        // Clocks can be reported as negative; treat that as nothing left.
+        let ms = value.map(|v| v.max(0) as u64);
+        let mut used_value = true;
+        match tokens[i] {
+            "wtime" => limits.time[WHITE] = ms,
+            "btime" => limits.time[BLACK] = ms,
+            "winc" => limits.inc[WHITE] = ms.unwrap_or(0),
+            "binc" => limits.inc[BLACK] = ms.unwrap_or(0),
+            "movestogo" => limits.movestogo = ms.filter(|&n| n > 0),
+            "movetime" => limits.movetime = ms,
+            "depth" => limits.depth = value.map(|v| v.clamp(1, MAX_PLY as i64) as i32),
+            "nodes" => limits.nodes = ms.filter(|&n| n > 0),
+            "infinite" => {
+                limits.infinite = true;
+                used_value = false;
+            }
+            _ => used_value = false,
+        }
+        i += 1 + used_value as usize;
+    }
+    limits
+}
+
+fn perft_divide(pos: &Position, depth: u32) {
+    let start = std::time::Instant::now();
+    let mut total = 0;
+    for &m in pos.legal_moves().as_slice() {
+        let mut next = *pos;
+        next.make(m);
+        let n = if depth <= 1 { 1 } else { next.perft(depth - 1) };
+        println!("{}: {n}", m.to_uci());
+        total += n;
+    }
+    let secs = start.elapsed().as_secs_f64().max(1e-9);
+    println!("\nNodes searched: {total} ({:.0} nps)", total as f64 / secs);
+}
+
+pub fn run() {
+    let mut engine = Engine::new(64, 1);
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        let Some(&cmd) = tokens.first() else { continue };
+        match cmd {
+            "uci" => {
+                println!("id name {NAME} {VERSION}");
+                println!("id author vsht");
+                println!("option name Hash type spin default 64 min 1 max 1048576");
+                println!("option name Threads type spin default 1 min 1 max 512");
+                println!("option name Move Overhead type spin default 10 min 0 max 5000");
+                println!("uciok");
+            }
+            "isready" => println!("readyok"),
+            "ucinewgame" => engine.new_game(),
+            "setoption" => {
+                let name_at = tokens.iter().position(|&t| t == "name");
+                let value_at = tokens.iter().position(|&t| t == "value");
+                let (Some(n), Some(v)) = (name_at, value_at) else { continue };
+                if v < n {
+                    continue;
+                }
+                let name = tokens[n + 1..v].join(" ").to_ascii_lowercase();
+                let value = tokens[v + 1..].join(" ");
+                match (name.as_str(), value.parse::<usize>()) {
+                    ("hash", Ok(mb)) => engine.resize(mb.clamp(1, 1_048_576), engine.threads),
+                    ("threads", Ok(t)) => engine.resize(engine.hash_mb, t.clamp(1, 512)),
+                    ("move overhead", Ok(ms)) => engine.overhead = ms.min(5000) as u64,
+                    _ => println!("info string unknown option or bad value: {name}"),
+                }
+            }
+            "position" => {
+                let moves_at = tokens.iter().position(|&t| t == "moves").unwrap_or(tokens.len());
+                let fen = match tokens.get(1) {
+                    Some(&"startpos") => START_FEN.to_string(),
+                    Some(&"fen") => tokens[2..moves_at].join(" "),
+                    _ => continue,
+                };
+                let moves = if moves_at < tokens.len() { &tokens[moves_at + 1..] } else { &[][..] };
+                if let Err(e) = engine.set_position(&fen, moves) {
+                    println!("info string {e}");
+                }
+            }
+            "go" => {
+                if tokens.get(1) == Some(&"perft") {
+                    engine.halt();
+                    let depth = tokens.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
+                    perft_divide(&engine.pos, depth);
+                } else {
+                    engine.go_async(parse_go(&tokens[1..], engine.overhead));
+                }
+            }
+            "stop" => engine.halt(),
+            "quit" => break,
+            // Conveniences beyond the protocol.
+            "d" => {
+                engine.halt();
+                print!("{}", engine.pos.pretty());
+                println!("fen {}\nkey {:016x}", engine.pos.fen(), engine.pos.hash);
+            }
+            "eval" => {
+                engine.halt();
+                if engine.pos.in_check() {
+                    println!("in check: no static evaluation");
+                } else {
+                    println!("static evaluation: {} cp (side to move)", evaluate(&engine.pos));
+                }
+            }
+            "bench" => {
+                engine.halt();
+                crate::bench::run(tokens.get(1).and_then(|s| s.parse().ok()));
+            }
+            "wait" => engine.wait(),
+            _ => println!("info string unknown command: {cmd}"),
+        }
+    }
+    engine.halt();
+}

@@ -1,0 +1,8 @@
+target/
+data/
+engines/
+nets/*.tmp
+.venv/
+__pycache__/
+*.log
+*.pgn

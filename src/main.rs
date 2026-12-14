@@ -1,0 +1,68 @@
+mod attacks;
+mod bench;
+mod eval;
+mod play;
+mod position;
+mod search;
+#[cfg(test)]
+mod tests;
+mod tt;
+mod types;
+mod uci;
+
+use position::Position;
+
+/// Positions with known node counts, exercising castling, en passant,
+/// promotions, pins and checks: (FEN, depth, expected nodes).
+pub const PERFT_SUITE: &[(&str, u32, u64)] = &[
+    (position::START_FEN, 6, 119_060_324),
+    ("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", 5, 193_690_690),
+    ("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1", 6, 11_030_083),
+    ("r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1", 5, 15_833_292),
+    ("rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8", 5, 89_941_194),
+    ("r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10", 5, 164_075_551),
+];
+
+fn perft_suite() -> bool {
+    let start = std::time::Instant::now();
+    let (mut total, mut ok) = (0u64, true);
+    for &(fen, depth, expected) in PERFT_SUITE {
+        let nodes = Position::from_fen(fen).unwrap().perft(depth);
+        total += nodes;
+        ok &= nodes == expected;
+        println!("{} depth {depth}: {nodes} {fen}", if nodes == expected { "ok  " } else { "FAIL" });
+    }
+    let secs = start.elapsed().as_secs_f64();
+    println!(
+        "{total} nodes in {secs:.2}s = {:.0} Mnps, {}",
+        total as f64 / secs / 1e6,
+        if ok { "all ok" } else { "FAILED" }
+    );
+    ok
+}
+
+fn main() {
+    attacks::init();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        None => uci::run(),
+        Some("bench") => bench::run(args.get(1).and_then(|s| s.parse().ok())),
+        Some("perft") => {
+            if !perft_suite() {
+                std::process::exit(1);
+            }
+        }
+        Some("play") => play::run(&args[1..]),
+        Some("version") | Some("--version") => println!("{} {}", uci::NAME, uci::VERSION),
+        Some(other) => {
+            eprintln!(
+                "unknown command '{other}'\n\
+                 usage: morgana            speak UCI on standard input/output\n\
+                 \x20      morgana play       play against it in the terminal\n\
+                 \x20      morgana bench [d]  fixed-depth search fingerprint and speed\n\
+                 \x20      morgana perft      move generator self-test"
+            );
+            std::process::exit(2);
+        }
+    }
+}

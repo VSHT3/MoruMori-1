@@ -1,0 +1,255 @@
+//! Self-checks. `cargo test --release` runs everything in a few seconds;
+//! `cargo test --release -- --ignored` adds the full-depth perft suite.
+
+use crate::attacks;
+use crate::play::{parse_user_move, san};
+use crate::position::*;
+use crate::search::Limits;
+use crate::tt::*;
+use crate::types::*;
+use crate::uci::Engine;
+
+fn init() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(attacks::init);
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+}
+
+/// Positions reached by random play from the perft suite's starting points.
+fn random_positions(count: usize, seed: u64) -> Vec<Position> {
+    init();
+    let mut rng = Rng(seed);
+    let mut out = Vec::with_capacity(count);
+    'outer: loop {
+        for &(fen, _, _) in crate::PERFT_SUITE {
+            let mut pos = Position::from_fen(fen).unwrap();
+            for _ in 0..120 {
+                let legal = pos.legal_moves();
+                if legal.len == 0 || pos.halfmove >= 100 {
+                    break;
+                }
+                out.push(pos);
+                if out.len() == count {
+                    break 'outer;
+                }
+                pos.make(legal.get(rng.next() as usize % legal.len));
+            }
+        }
+    }
+    out
+}
+
+const SHALLOW_PERFT: &[(usize, u32, u64)] =
+    &[(0, 4, 197_281), (1, 3, 97_862), (2, 4, 43_238), (3, 3, 9_467), (4, 3, 62_379), (5, 3, 89_890)];
+
+#[test]
+fn perft_shallow() {
+    init();
+    for &(i, depth, expected) in SHALLOW_PERFT {
+        let fen = crate::PERFT_SUITE[i].0;
+        assert_eq!(Position::from_fen(fen).unwrap().perft(depth), expected, "{fen} depth {depth}");
+    }
+}
+
+#[test]
+#[ignore = "slow without optimisation; run with --release -- --ignored"]
+fn perft_full() {
+    init();
+    for &(fen, depth, expected) in crate::PERFT_SUITE {
+        assert_eq!(Position::from_fen(fen).unwrap().perft(depth), expected, "{fen} depth {depth}");
+    }
+}
+
+#[test]
+fn fen_round_trip() {
+    init();
+    for &(fen, _, _) in crate::PERFT_SUITE {
+        assert_eq!(Position::from_fen(fen).unwrap().fen(), fen);
+    }
+    for pos in random_positions(500, 11) {
+        let again = Position::from_fen(&pos.fen()).unwrap();
+        assert_eq!(again.fen(), pos.fen());
+    }
+}
+
+/// The incrementally updated hashes must equal those computed from scratch.
+#[test]
+fn hashes_are_incremental() {
+    for pos in random_positions(3000, 7) {
+        let fresh = Position::from_fen(&pos.fen()).unwrap();
+        assert_eq!(pos.hash, fresh.hash, "{}", pos.fen());
+        assert_eq!(pos.pawn_hash, fresh.pawn_hash, "{}", pos.fen());
+        assert_eq!(pos.nonpawn_hash, fresh.nonpawn_hash, "{}", pos.fen());
+        assert_eq!(pos.checkers, fresh.checkers, "{}", pos.fen());
+        assert_eq!(pos.pinned, fresh.pinned, "{}", pos.fen());
+    }
+}
+
+/// `is_pseudo_legal` must accept exactly the moves the generator produces,
+/// for every one of the 65536 possible move encodings.
+#[test]
+fn pseudo_legal_matches_generator() {
+    let count = if cfg!(debug_assertions) { 150 } else { 3000 };
+    for pos in random_positions(count, 3) {
+        let mut list = MoveList::new();
+        pos.gen_moves(&mut list, true, true);
+        let mut generated = vec![false; 65536];
+        for &m in list.as_slice() {
+            assert!(!generated[m.0 as usize], "duplicate {} in {}", m.to_uci(), pos.fen());
+            generated[m.0 as usize] = true;
+        }
+        for raw in 0..=65535u16 {
+            assert_eq!(
+                pos.is_pseudo_legal(Move(raw)),
+                generated[raw as usize],
+                "move {} (flag {}) in {}",
+                Move(raw).to_uci(),
+                Move(raw).flag(),
+                pos.fen()
+            );
+        }
+    }
+}
+
+/// Split generation (captures, then quiets) must equal generating everything,
+/// and `is_legal` must agree with actually making the move.
+#[test]
+fn legality_matches_make() {
+    for pos in random_positions(5000, 5) {
+        let (mut all, mut noisy, mut quiet) = (MoveList::new(), MoveList::new(), MoveList::new());
+        pos.gen_moves(&mut all, true, true);
+        pos.gen_moves(&mut noisy, true, false);
+        pos.gen_moves(&mut quiet, false, true);
+        assert_eq!(all.len, noisy.len + quiet.len, "{}", pos.fen());
+        assert!(noisy.as_slice().iter().all(|m| m.is_noisy()), "{}", pos.fen());
+        assert!(quiet.as_slice().iter().all(|m| !m.is_noisy()), "{}", pos.fen());
+        for &m in all.as_slice() {
+            let mut next = pos;
+            next.make(m);
+            let king_safe = !next.attacked_by(next.king_sq(pos.stm), next.stm, next.occ());
+            assert_eq!(pos.is_legal(m), king_safe, "{} in {}", m.to_uci(), pos.fen());
+        }
+    }
+}
+
+fn see_value(pos: &Position, mv: Move) -> i32 {
+    // The exact exchange value is the largest threshold the move still meets.
+    (-3000..=3000).rev().find(|&t| pos.see_ge(mv, t)).unwrap()
+}
+
+#[test]
+fn static_exchange() {
+    init();
+    let cases = [
+        ("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1", "e4d5", 100),
+        ("4k3/8/2p5/3p4/8/8/3Q4/4K3 w - - 0 1", "d2d5", -850),
+        ("1k1r4/1pp4p/p7/4p3/8/P5P1/1PP4P/2K1R3 w - - 0 1", "e1e5", 100),
+        ("1k1r3q/1ppn3p/p4b2/4p3/8/P2N2P1/1PP1R1BP/2K1Q3 w - - 0 1", "d3e5", -220),
+        // Rook takes a pawn defended by a pawn, with a second rook behind:
+        // two pawns for the rook.
+        ("4k3/8/3p4/4p3/8/8/4R3/4RK2 w - - 0 1", "e2e5", -300),
+        // A plain move to a safe square is worth nothing; to an attacked one it loses the piece.
+        ("4k3/8/8/8/8/8/3N4/4K3 w - - 0 1", "d2e4", 0),
+        ("4k3/8/8/3p4/8/8/3N4/4K3 w - - 0 1", "d2e4", -320),
+    ];
+    for (fen, mv, expected) in cases {
+        let pos = Position::from_fen(fen).unwrap();
+        let m = pos.parse_move(mv).unwrap_or_else(|| panic!("{mv} not legal in {fen}"));
+        assert_eq!(see_value(&pos, m), expected, "{mv} in {fen}");
+    }
+}
+
+#[test]
+fn algebraic_notation() {
+    init();
+    let cases = [
+        (START_FEN, "e2e4", "e4"),
+        (START_FEN, "g1f3", "Nf3"),
+        ("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", "e1g1", "O-O"),
+        ("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", "e1c1", "O-O-O"),
+        ("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", "d5e6", "dxe6"),
+        ("4k3/8/8/8/8/8/4K3/R6R w - - 0 1", "a1d1", "Rad1"),
+        ("4k3/8/8/R7/8/8/8/R3K3 w - - 0 1", "a1a3", "R1a3"),
+        ("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", "d1d8", "Rd8#"),
+        ("8/P6k/8/8/8/8/8/K7 w - - 0 1", "a7a8q", "a8=Q"),
+    ];
+    for (fen, uci, expected) in cases {
+        let pos = Position::from_fen(fen).unwrap();
+        let m = pos.parse_move(uci).unwrap_or_else(|| panic!("{uci} not legal in {fen}"));
+        assert_eq!(san(&pos, m), expected, "{uci} in {fen}");
+        assert!(parse_user_move(&pos, expected) == Ok(m), "{expected} in {fen}");
+        assert!(parse_user_move(&pos, uci) == Ok(m), "{uci} in {fen}");
+    }
+    let start = Position::startpos();
+    assert!(parse_user_move(&start, "nf3") == Ok(start.parse_move("g1f3").unwrap()));
+    assert!(parse_user_move(&start, "e5").is_err());
+}
+
+#[test]
+fn hash_table_round_trip() {
+    let tt = TT::new(1);
+    let cases = [
+        (0x1234_5678_9ABC_DEF0u64, Move::new(12, 28, DOUBLE_PUSH), 37, -5, 9, BOUND_EXACT, true, 0),
+        (0xDEAD_BEEF_0BAD_F00D, Move::new(60, 62, KING_CASTLE), -31_990, NO_SCORE, 0, BOUND_UPPER, false, 7),
+        (0x0F0F_0F0F_F0F0_F0F0, Move::NONE, 31_950, 31_000, 200, BOUND_LOWER, false, 30),
+    ];
+    for &(hash, mv, score, eval, depth, bound, pv, ply) in &cases {
+        tt.store(hash, mv, score, eval, depth, bound, pv, ply);
+    }
+    for &(hash, mv, score, eval, depth, bound, pv, ply) in &cases {
+        let e = tt.probe(hash, ply).expect("stored entry is found");
+        assert!(e.mv == mv && e.score == score && e.eval == eval && e.depth == depth);
+        assert!(e.bound == bound && e.pv == pv);
+    }
+    assert!(tt.probe(0x1111_2222_3333_4444, 0).is_none());
+    // A mate score is stored relative to its node and read back relative to the reader's.
+    let e = tt.probe(cases[1].0, 9).unwrap();
+    assert_eq!(e.score, -31_990 + 2);
+}
+
+fn search(fen: &str, depth: i32) -> (String, i32) {
+    init();
+    let mut engine = Engine::new(8, 1);
+    engine.set_position(fen, &[]).unwrap();
+    let r = engine.go_sync(Limits { depth: Some(depth), silent: true, ..Limits::default() });
+    (r.best.to_uci(), r.score)
+}
+
+#[test]
+fn finds_forced_mates() {
+    // Back-rank mate in one.
+    assert_eq!(search("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", 5), ("d1d8".into(), MATE - 1));
+    // Mate in two: Kf7 Kh7, Rh1#. (Rg7 instead would be stalemate.)
+    assert_eq!(search("7k/8/5K2/8/8/8/8/6R1 w - - 0 1", 10), ("f6f7".into(), MATE - 3));
+    // King and queen against king: a forced win is seen as a mate score.
+    let (_, score) = search("8/8/8/4k3/8/8/8/KQ6 w - - 0 1", 16);
+    assert!(score >= MATE_IN_MAX, "score {score}");
+    // The side being mated reports it too.
+    let (_, score) = search("6k1/5ppp/8/8/8/8/5PPP/3R2K1 b - - 0 1", 6);
+    assert!(score > -MATE_IN_MAX, "black to move can avoid the mate, score {score}");
+}
+
+#[test]
+fn recognises_draws() {
+    // Bare kings and king plus minor piece cannot win.
+    assert_eq!(search("8/8/4k3/8/8/3K4/8/8 w - - 0 1", 6).1, 0);
+    assert_eq!(search("8/8/4k3/8/8/3KN3/8/8 w - - 0 1", 6).1, 0);
+    // Stalemate is the only way out: Qf7 would throw the win away, so it must not be played.
+    let (best, score) = search("7k/8/6K1/8/8/8/8/5Q2 w - - 0 1", 8);
+    assert!(score >= MATE_IN_MAX && best != "f1f7", "{best} {score}");
+}
+
+#[test]
+fn search_is_deterministic() {
+    let fen = "r1bqk2r/pp2bppp/2n1pn2/3p4/2PP4/2N2N2/PP2BPPP/R1BQ1RK1 b kq - 0 8";
+    assert_eq!(search(fen, 9), search(fen, 9));
+}

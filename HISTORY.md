@@ -85,7 +85,7 @@ Same search, same network shape, much better network.
 - At 30000 nodes per move, in a round robin of five networks: this one +61,
   the 0.1.0 network -221 (margins about +/- 70, see the correction under
   "Experiments and lessons").
-- The matches used a build of `5168591` with this network. The tagged commit
+- The matches used a build of `e095721` with this network. The tagged commit
   also contains later changes that leave the node count unchanged (faster
   start-up, smaller workers, the trainer rewrite), so it is the same player.
 - Not in this version: the eleven search ideas behind `f_*` switches are
@@ -95,9 +95,9 @@ Same search, same network shape, much better network.
 
 First complete engine, then the first network.
 
-- Search and hand-written evaluation only (commit `d3ace00` and following).
+- Search and hand-written evaluation only (commit `88d640c` and following).
   Bench 2904830.
-- First network built in at `6564cb5`: (768 -> 256) x 2 -> 1 x 8, trained on
+- First network built in at `a3b3603`: (768 -> 256) x 2 -> 1 x 8, trained on
   10.5M positions from self-play of the hand-written evaluation at 5000
   nodes per move, result weight 0.5, 16 passes. Bench 2676690.
 - Measured: a network trained the same way on the first 8.8M positions
@@ -422,11 +422,11 @@ of per-position lookups made the trainer 2.9 times faster on the RTX 4090
 A 16-pass run over 18M positions takes 35 seconds, so the GPU is nowhere
 near being the bottleneck: generating games and playing test matches are.
 
-**Held-out losses changed meaning at commit `375f3d6`.** Before it the
+**Held-out losses changed meaning at commit `96aec59`.** Before it the
 held-out set was the tail of the last data file, afterwards the last 2% of
 every file. The same network scores 0.006515 on the old set and 0.004898 on
 the new one. Compare losses only within one of the two. From the commit after
-`2b3e45b` the held-out games are the first 2% of every file instead of the
+`d0e0ef6` the held-out games are the first 2% of every file instead of the
 last, so that the set stays the same while a file is still being written;
 that changes the numbers once more, slightly.
 

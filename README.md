@@ -8,7 +8,7 @@ itself.
 **Damián, Alex and coding agents: read [AGENTS.md](AGENTS.md) first.**
 Only our own model, games, generated openings and evaluation data. No
 downloaded games or models, including for tuning or testing. The bundled
-network comes from [our own 10.5M self-play positions](https://github.com/VSHT3/morgana/commit/6564cb5).
+network comes from [our own 10.5M self-play positions](https://github.com/VSHT3/morgana/commit/a3b3603).
 That commit reports +72 ±44 Elo over 200 games for the earlier 8.8M
 checkpoint, not the bundled one. Historical self-play game counts are unknown.
 
@@ -73,7 +73,7 @@ in order of their first recorded game, not by elapsed time.
 
 Run `scripts/elo.sh target/release/MoruMori-1 1+0.01 100` with fastchess
 on PATH and a full Git checkout. On the first run it builds and caches
-our hand evaluator from `5c6ce1e` without a network. All match scripts
+our hand evaluator from `5c6ce1e` (tag `baseline-5c6ce1e`) without a network. All match scripts
 use paired colors and `MoruMori-1 openings`, which
 generates 4,096 positions from scratch. No downloaded book is needed.
 

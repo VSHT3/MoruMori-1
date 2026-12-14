@@ -10,12 +10,15 @@ if (( GAMES < 2 || GAMES % 2 )); then echo 'Use an even number of games (paired 
 mkdir -p data/matches
 BOOK=$(bash scripts/openings.sh "$ENGINE")
 # Build the same project revision on both machines, regardless of current HEAD.
+# REV is the baseline's name in every record made so far. The commit it was
+# taken from has had another ID since the history was rewritten on
+# 2026-12-14, so the source is fetched through a tag instead.
 REV=5c6ce1e
 BASE=data/MoruMori-base-$REV
 if [[ ! -x $BASE ]]; then
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
-  git archive "$REV" Cargo.toml Cargo.lock build.rs src .cargo | tar -x -C "$tmp"
+  git archive "baseline-$REV" Cargo.toml Cargo.lock build.rs src .cargo | tar -x -C "$tmp"
   (cd "$tmp" && cargo build --release --locked --offline)
   mv "$tmp/target/release/morgana" "$BASE"
   rm -rf "$tmp"

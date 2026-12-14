@@ -40,6 +40,32 @@ pub struct Network {
     out_bias: [i32; OUTPUT_BUCKETS],
     /// Scale of the output weights, chosen by the trainer to use their full range.
     qb: i32,
+    /// For dividing by `QA * qb` with a multiplication (see `Divisor`).
+    unscale: Divisor,
+}
+
+/// Division of a 64-bit value by a fixed positive number, done as a
+/// multiplication by its rounded-up reciprocal and a shift. The output scale
+/// is only known when a network is loaded, so the compiler cannot do this
+/// itself, and a real division is one of the slowest instructions there is.
+/// Exact, rounding toward zero like `/`, for |n| < 2^46 and divisors up to
+/// 2^18 (the error of the reciprocal, at most d / 2^64, times n stays below
+/// one unit).
+#[derive(Clone, Copy)]
+struct Divisor(u64);
+
+impl Divisor {
+    fn new(d: u64) -> Divisor {
+        debug_assert!(d > 1 && d <= 1 << 18);
+        Divisor((((1u128 << 64) / d as u128) + 1) as u64)
+    }
+
+    #[inline(always)]
+    fn divide(self, n: i64) -> i64 {
+        debug_assert!(n.unsigned_abs() < 1 << 46);
+        let q = ((n.unsigned_abs() as u128 * self.0 as u128) >> 64) as i64;
+        if n < 0 { -q } else { q }
+    }
 }
 
 /// Bytes of weights in a network file.
@@ -98,8 +124,23 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
         *dst = i32::from_le_bytes(b.try_into().unwrap());
     }
     net.qb = qb;
+    net.unscale = Divisor::new((QA * qb) as u64);
     if net.out_weights.iter().flatten().any(|w| w.unsigned_abs() > 127) {
         return Err("network output weight out of range".into());
+    }
+    // The evaluation adds up 16- and 32-bit numbers without checking, so a
+    // file is only accepted if no position can make them overflow: at most
+    // 32 pieces add their weights to an accumulator, and every activation
+    // is at most QA.
+    let largest = |values: &[i16]| values.iter().map(|w| w.unsigned_abs() as u64).max().unwrap_or(0);
+    let input = net.ft_weights.iter().map(|row| largest(row)).max().unwrap_or(0);
+    if 32 * input + largest(&net.ft_bias) > i16::MAX as u64 {
+        return Err("network input weights could overflow an accumulator".into());
+    }
+    let heaviest =
+        net.out_weights.iter().map(|row| row.iter().map(|w| w.unsigned_abs() as u64).sum::<u64>()).max().unwrap_or(0);
+    if (QA as u64 * QA as u64) * heaviest > i32::MAX as u64 {
+        return Err("network output weights could overflow the output sum".into());
     }
     Ok(net)
 }
@@ -444,7 +485,9 @@ impl Accumulators {
         let weights = &net.out_weights[bucket];
         let sum = activate(&e.vals[pos.stm], &weights[..HIDDEN])
             + activate(&e.vals[pos.stm ^ 1], &weights[HIDDEN..]);
-        ((sum / QA + net.out_bias[bucket]) as i64 * SCALE / (QA * net.qb) as i64) as i32
+        let cp = net.unscale.divide((sum / QA + net.out_bias[bucket]) as i64 * SCALE);
+        // Never a score the search could mistake for a forced mate.
+        cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
     }
 }
 
@@ -472,4 +515,34 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
         pair.copy_from_slice(&((seed % 127) as i16 - 63).to_le_bytes());
     }
     parse(&bytes).unwrap()
+}
+
+#[cfg(test)]
+mod divisor_tests {
+    use super::Divisor;
+
+    #[test]
+    fn divisor_matches_division() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for qb in (1..=1024u64).chain([1 << 18].map(|d| d / 255)) {
+            let d = 255 * qb;
+            let divisor = Divisor::new(d);
+            let edge = (1i64 << 46) - 1;
+            for n in [0, 1, -1, d as i64, -(d as i64), d as i64 - 1, d as i64 + 1, edge, -edge] {
+                assert_eq!(divisor.divide(n), n / d as i64, "{n} / {d}");
+            }
+            for _ in 0..200 {
+                let n = (next() >> 18) as i64 - (1 << 45);
+                assert_eq!(divisor.divide(n), n / d as i64, "{n} / {d}");
+                let small = (next() % (4 * d)) as i64 - 2 * d as i64;
+                assert_eq!(divisor.divide(small), small / d as i64, "{small} / {d}");
+            }
+        }
+    }
 }

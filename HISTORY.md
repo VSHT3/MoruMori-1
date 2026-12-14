@@ -364,6 +364,19 @@ not matter. And for the first time the wider network is ahead on both
 counts, held-out loss and play (+25 at equal nodes; it searches fewer
 nodes per second, so the clock has the last word).
 
+**Look-ahead targets hold up on new data.** gen0 to gen3, decay 0.1,
+pinned, 808 games each: look-ahead 0.9 +17 and +12 (two seeds), plain
+targets -6 and -10 (two seeds), look-ahead 0.95 -12. About +22 for 0.9,
+on top of the +28 it showed with decay on the older data. It needs the
+decay: without it 0.9 did nothing. So the recipe is decay 0.1 with
+look-ahead 0.9; 0.95 looks too far ahead.
+
+**512 hidden on the clock: not yet.** Same data (41.7M) and recipe, 512
+against 256 hidden at 5+0.05: +6 +/- 24 (71 wins, 66 losses, 163 draws; 300
+games, nothing else running). It searches 6% fewer nodes per second (4.80M
+against 5.12M on the bench) and was +25 at equal nodes, so the two
+roughly cancel. To be repeated when there is more data.
+
 **Calibrating each phase of the game separately: no.** The same score
 means very different chances depending on how many pieces are left: for
 the 0.2.1 network, sigmoid(evaluation / k) fits held-out results best at

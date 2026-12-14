@@ -24,6 +24,29 @@ a public list.
 
 ## Versions
 
+### 0.2.0 (2026-12-14)
+
+Same search, same network shape, much better network.
+
+- Network: (768 -> 256) x 2 -> 1 x 8 as before, trained on 18.2M positions
+  (10.5M from self-play of the hand-written evaluation, 7.7M from self-play
+  of 0.1.0), result weight 0.1 instead of 0.5, 16 passes. SHA-256
+  `28a93259ef279d9b5260c78cfce01c8281d5875a8f02c0b65c9f85d2bc5833e1`,
+  output scale 128. Bench 2490796.
+- Against 0.1.0 on the clock: **+200 +/- 34 Elo** (185 wins, 29 losses, 86
+  draws; 300 games at 5+0.05, one thread, 32 MB hash, `openings` v1, eight
+  games at a time on `nimue` with data generation stopped).
+- Against the frozen hand-written evaluation (`scripts/elo.sh`): **+319 +/-
+  37 Elo** (312 wins, 22 losses, 66 draws; 400 games at 1+0.01, same
+  conditions).
+- At 30000 nodes per move, in a round robin of five networks (800 games
+  each): this one +61 +/- 22, the 0.1.0 network -221 +/- 26.
+- The matches used a build of `5168591` with this network. The tagged commit
+  also contains later changes that leave the node count unchanged (faster
+  start-up, smaller workers, the trainer rewrite), so it is the same player.
+- Not in this version: the eleven search ideas behind `f_*` switches are
+  still off and untested, and the search constants are still untuned.
+
 ### 0.1.0 (2026-12-14)
 
 First complete engine, then the first network.
@@ -67,15 +90,80 @@ Leaning on the search score rather than the game result is far better with
 this little data, and training twice as long made things worse (the
 held-out loss rises too: 0.02187 -> 0.02229).
 
+Second round, lower weights, same 10.5M positions and conditions (900 games
+each, positions from `MoruMori-1 openings`):
+
+| Result weight | Elo in the pool |
+|---|---|
+| 0.1 | +49 +/- 17 |
+| 0.0 | +12 +/- 18 |
+| 0.2 | +9 +/- 17 |
+| 0.3 | -70 +/- 16 |
+
+Third round, on 18.2M positions, with the best 10.5M network and the 0.1.0
+network in the pool (800 games each):
+
+| Network | Elo in the pool |
+|---|---|
+| 18.2M, weight 0.0 | +66 +/- 23 |
+| 18.2M, weight 0.1 (became 0.2.0) | +61 +/- 22 |
+| 10.5M, weight 0.1 | +39 +/- 19 |
+| 18.2M, weight 0.2 | +30 +/- 20 |
+| 0.1.0 (10.5M, weight 0.5) | -221 +/- 26 |
+
+So anything from 0.0 to 0.1 is right, the game result adds nothing
+measurable at this stage, and 0.5 cost about 200 Elo. Seven more million
+positions were worth roughly 20 Elo here, inside the error margins. The
+optimum will move as the data grows and the scores in it get better; test
+again then.
+
 **Wider is better even with little data.** Held-out loss at 5.5M positions:
 64 hidden 0.02302, 128 hidden 0.02272, 256 hidden 0.02218. Not yet matched.
+At 18.2M positions and result weight 0.1: 128 hidden 0.006740, 256 hidden
+0.006514, 512 hidden 0.006418. Doubling to 512 now buys only 1.5% of loss
+and costs speed; not yet matched.
+
+**King buckets need more data than we have.** Separate first-layer weights
+depending on where the own king stands, 256 hidden, 18.2M positions (losses
+on the new held-out set, see below):
+
+| King buckets | Training loss | Held-out loss |
+|---|---|---|
+| 1 (0.2.0) | 0.00457 | 0.004898 |
+| 4 | 0.00417 | 0.005028 |
+| 8 | 0.00386 | 0.005210 |
+| 4, with a shared part | 0.00388 | 0.004883 |
+| 8, with a shared part | 0.00353 | 0.004986 |
+
+Training loss falls and held-out loss rises: each bucket sees too few
+positions. Writing each bucket's weights as a part common to all buckets
+plus a difference (`--shared-inputs`; the exported file is unchanged in
+format) removes most of the damage, and four buckets then break even. Not
+matched. Worth repeating at 50M positions and more.
+
+**More passes help now.** 18.2M positions, weight 0.1, held-out loss after
+8, 16 and 24 passes: 0.006777, 0.006514, 0.006429 (old held-out set). The
+opposite of what the 10.5M data with weight 0.5 showed. Match pending.
+
+**Training speed.** Computing both layers as dense matrix products instead
+of per-position lookups made the trainer 2.9 times faster on the RTX 4090
+(3.0M -> 8.6M positions/s at 256 hidden), with gradients identical to 1e-16.
+A 16-pass run over 18M positions takes 35 seconds, so the GPU is nowhere
+near being the bottleneck: generating games and playing test matches are.
+
+**Held-out losses changed meaning at commit `375f3d6`.** Before it the
+held-out set was the tail of the last data file, afterwards the last 2% of
+every file. The same network scores 0.006515 on the old set and 0.004898 on
+the new one. Compare losses only within one of the two.
 
 **Round the output weights finely.** Storing them at a scale chosen per
 network instead of a fixed 1/64 cut the loss caused by rounding from 0.6% to
 under 0.2% of the held-out loss.
 
 **A profile-guided build is free speed.** `scripts/pgo.sh`: 5.9% less CPU
-time on bench 13, identical node count.
+time on bench 13, identical node count. Repeated for 0.2.0 on an idle
+machine, three alternating runs each: 5.77M -> 5.97M nodes/s (+3.5%). The
+data generator uses such a build; releases do not yet.
 
 **Can the network tell when its own evaluation is unreliable?** Probe only,
 nothing in the engine yet: a second linear output on the hidden layer,

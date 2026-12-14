@@ -84,6 +84,97 @@ pub fn openings() {
     }
 }
 
+/// Second opening set: random legal plies from the start position, kept
+/// when our own search scores the result within `margin` centipawns of
+/// level. Deeper and more varied than `openings`, and judged by search
+/// rather than by a static evaluation.
+///
+///   MoruMori-1 openings2 [count N] [plies N] [nodes N] [margin N] [threads N]
+///
+/// The output depends only on the arguments and on the engine build (its
+/// search and network), not on the number of threads: candidate `i` is
+/// always the same position, and accepted candidates are printed in order.
+pub fn openings2(args: &[String]) {
+    let (mut count, mut plies, mut nodes, mut margin) = (8192usize, 8usize, 5000u64, 100i32);
+    let mut threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut i = 0;
+    while i + 1 < args.len() {
+        match (args[i].as_str(), args[i + 1].parse::<u64>()) {
+            ("count", Ok(v)) => count = v as usize,
+            ("plies", Ok(v)) => plies = v as usize,
+            ("nodes", Ok(v)) => nodes = v.max(1),
+            ("margin", Ok(v)) => margin = v as i32,
+            ("threads", Ok(v)) => threads = (v as usize).max(1),
+            (name, _) => {
+                eprintln!("bad option '{name} {}'", args[i + 1]);
+                std::process::exit(2);
+            }
+        }
+        i += 2;
+    }
+
+    // Candidate `index`: its position hash and EPD line, if it passes.
+    let candidate = |worker: &mut Worker, index: u64| -> Option<(u64, String)> {
+        let mut rng = Rng(0x4d6f_7275_0002 ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut pos = Position::startpos();
+        let mut history = Vec::with_capacity(plies);
+        for _ in 0..plies {
+            let legal = pos.legal_moves();
+            if legal.len == 0 {
+                return None;
+            }
+            history.push(pos.hash);
+            pos.make(legal.get(rng.below(legal.len)));
+        }
+        if pos.in_check() || pos.legal_moves().len == 0 {
+            return None;
+        }
+        worker.sh.tt.clear();
+        worker.clear();
+        let (_, score) = search(worker, &pos, &history, nodes);
+        if score.abs() > margin {
+            return None;
+        }
+        let fen = pos.fen();
+        Some((pos.hash, fen.rsplitn(3, ' ').last().unwrap().to_string()))
+    };
+
+    const BATCH: u64 = 1024;
+    let mut seen = std::collections::HashSet::new();
+    let mut first = 0u64;
+    let mut printed = 0;
+    while printed < count {
+        let mut batch: Vec<(u64, Option<(u64, String)>)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..threads as u64)
+                .map(|t| {
+                    let candidate = &candidate;
+                    std::thread::Builder::new()
+                        .stack_size(32 << 20)
+                        .spawn_scoped(scope, move || {
+                            let mut worker = Worker::new(0, Shared::new(1, 1));
+                            (first..first + BATCH)
+                                .filter(|index| index % threads as u64 == t)
+                                .map(|index| (index, candidate(&mut worker, index)))
+                                .collect::<Vec<_>>()
+                        })
+                        .expect("failed to start a thread")
+                })
+                .collect();
+            handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        batch.sort_by_key(|&(index, _)| index);
+        for (_, found) in batch {
+            if let Some((hash, epd)) = found {
+                if printed < count && seen.insert(hash) {
+                    println!("{epd}");
+                    printed += 1;
+                }
+            }
+        }
+        first += BATCH;
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Config {
     nodes: u64,

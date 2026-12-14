@@ -61,6 +61,7 @@ fn main() {
         Some("play") => play::run(&args[1..]),
         Some("datagen") => datagen::run(&args[1..]),
         Some("openings") => datagen::openings(),
+        Some("openings2") => datagen::openings2(&args[1..]),
         Some("version") | Some("--version") => println!("{} {}", uci::NAME, uci::VERSION),
         Some(other) => {
             eprintln!(

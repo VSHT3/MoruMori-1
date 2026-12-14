@@ -16,6 +16,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 pub const RECORD_SIZE: usize = 32;
+/// Set in byte 27 of a record whose best move was a capture or promotion.
+pub const NOISY_FLAG: u8 = 2;
 
 /// Layout (little-endian):
 ///   0..8    occupancy bitboard
@@ -23,7 +25,9 @@ pub const RECORD_SIZE: usize = 32;
 ///           in ascending square order, low nibble first
 ///   24..26  search score in centipawns, from White's point of view
 ///   26      game result for White: 0 loss, 1 draw, 2 win
-///   27      side to move: 0 White, 1 Black
+///   27      bit 0: side to move (0 White, 1 Black)
+///           bit 1: the move played from here was a capture or promotion,
+///           so the score is not one a static evaluation should match
 ///   28, 29  White king square, Black king square
 ///   30..32  game ply
 pub fn pack(pos: &Position, white_score: i32, ply: usize) -> [u8; RECORD_SIZE] {
@@ -184,10 +188,16 @@ fn play_game(worker: &mut Worker, rng: &mut Rng, cfg: &Config, records: &mut Vec
             draw_run = 0;
         }
 
-        // Keep positions whose static evaluation should match the score:
-        // no check, and no capture or promotion about to change material.
-        if !pos.in_check() && !best.is_noisy() {
-            records.extend_from_slice(&pack(&pos, white_score, ply));
+        // The evaluation is trained on positions whose score a static
+        // evaluation should match: no check, and no capture or promotion
+        // about to change material. Positions with such a move pending are
+        // kept too, marked, for studying where the evaluation is unreliable.
+        if !pos.in_check() {
+            let mut record = pack(&pos, white_score, ply);
+            if best.is_noisy() {
+                record[27] |= NOISY_FLAG;
+            }
+            records.extend_from_slice(&record);
         }
         history.push(pos.hash);
         pos.make(best);

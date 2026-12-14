@@ -22,6 +22,7 @@ import torch
 import torch.nn.functional as F
 
 RECORD = 32
+NOISY_FLAG = 2  # in byte 27, see src/datagen.rs
 QA, SCALE = 255, 400
 OUTPUT_BUCKETS = 8
 MAGIC, VERSION, HEADER = b"MGNA", 2, 64
@@ -118,7 +119,7 @@ class Unpacker:
         score = r[:, 24] | (r[:, 25] << 8)
         score = torch.where(score >= 32768, score - 65536, score).float()
         result = r[:, 26].float() / 2
-        stm = r[:, 27]
+        stm = r[:, 27] & 1
         kw, kb = r[:, 28], r[:, 29] ^ 56
 
         def view(king, flip, own):
@@ -151,7 +152,7 @@ def integer_eval(net, quantised, rec):
     occ = int.from_bytes(bytes(rec[0:8]), "little")
     nibbles = [n for b in rec[8:24] for n in (int(b) & 15, int(b) >> 4)]
     pieces = [(nibbles[i], sq) for i, sq in enumerate(s for s in range(64) if occ >> s & 1)]
-    stm, kings = int(rec[27]), (int(rec[28]), int(rec[29]))
+    stm, kings = int(rec[27]) & 1, (int(rec[28]), int(rec[29]))
     acc = []
     for persp in (0, 1):
         k = kings[persp] ^ (persp * 56)
@@ -188,7 +189,7 @@ def record_fen(rec):
                 row += (str(empty) if empty else "") + piece
                 empty = 0
         rows.append(row + (str(empty) if empty else ""))
-    return "/".join(rows) + (" w" if rec[27] == 0 else " b") + " - - 0 1"
+    return "/".join(rows) + (" w" if rec[27] & 1 == 0 else " b") + " - - 0 1"
 
 
 def verify_against_engine(net, net_path, records, engine):
@@ -233,6 +234,10 @@ def main():
         raw = np.fromfile(path, dtype=np.uint8)
         parts.append(raw[: len(raw) // RECORD * RECORD].reshape(-1, RECORD))
     data = np.concatenate(parts) if len(parts) > 1 else parts[0]
+    # Positions whose best move was a capture or promotion are marked by the
+    # generator and are not evaluation targets.
+    quiet = (data[:, 27] & NOISY_FLAG) == 0
+    data = data[quiet]
     score = data[:, 24:26].copy().view("<i2")[:, 0]
     keep = np.abs(score.astype(np.int32)) <= args.max_score
     data = data[keep]
@@ -241,7 +246,8 @@ def main():
     train = torch.from_numpy(data[: len(data) - n_val]).to(device)
     val = torch.from_numpy(data[len(data) - n_val:]).to(device)
     n = train.shape[0]
-    print(f"{n:,} training positions, {n_val:,} held out ({(~keep).sum():,} dropped for extreme scores)")
+    print(f"{n:,} training positions, {n_val:,} held out ({(~keep).sum():,} dropped for extreme scores, "
+          f"{(~quiet).sum():,} with a capture pending)")
 
     layout = king_bucket_layouts()[args.king_buckets]
     net = Net(args.hidden, layout).to(device)

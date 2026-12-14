@@ -84,6 +84,9 @@ reply takes it with the material still not won back a move later, losing
 at most 0.02, from a position not already won (0.9) into one not lost
 (0.45). The first move, and an engine's move against you, have no such
 pair of searches and get no label; there is no opening book, so no Book.
+Moves make sounds as on chess.com (move, capture, castling, check,
+promotion, game end), synthesised in the browser; **Sound on/off** beside
+the board buttons remembers your choice.
 Each version is built once from its tag
 into `engines/` (needs `cargo`); the engines run only while a game is on,
 and closing the board stops an engine-only game. Board games are not

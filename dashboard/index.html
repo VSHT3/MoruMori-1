@@ -183,7 +183,7 @@ dialog::backdrop{background:oklch(.2 .02 250/.45)}
   </div>
   <div id="side">
    <div class="row" style="gap:10px"><label>White<select id="pwhite"></select></label><label>Black<select id="pblack"></select></label><label>Per move<select id="ptime"><option value="0.2">0.2 s</option><option value="0.5">0.5 s</option><option value="1">1 s</option><option value="2" selected>2 s</option><option value="5">5 s</option><option value="10">10 s</option></select></label></div>
-   <div class="row controls" style="justify-content:flex-start;gap:8px"><button id="gnew">New game</button><button id="gstop">Stop</button><button id="gundo">Take back</button><button id="gflip">Flip board</button></div>
+   <div class="row controls" style="justify-content:flex-start;gap:8px"><button id="gnew">New game</button><button id="gstop">Stop</button><button id="gundo">Take back</button><button id="gflip">Flip board</button><button id="gsound"></button></div>
    <div id="gstatus">Pick the players and start a game.</div>
    <div id="players"></div>
    <div id="gmoves"></div>
@@ -713,9 +713,54 @@ function drawEval(s) {
   tag.style.top = top ? '6px' : ''
   tag.style.bottom = top ? '' : '6px'
 }
+// Sounds as on chess.com, made with Web Audio rather than recorded: a knock of filtered noise for a
+// move, a sharper double knock for a capture, two knocks for castling, a bell for check, a chime at the end.
+let audio = null, heard = null, muted = localStorage.getItem('sound') === 'off'
+function knock(ctx, t, pitch, level) {
+  const n = Math.round(ctx.sampleRate * .07), buffer = ctx.createBuffer(1, n, ctx.sampleRate), data = buffer.getChannelData(0)
+  for (let i = 0; i < n; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-7 * i / n)
+  const source = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), gain = ctx.createGain()
+  source.buffer = buffer
+  filter.type = 'bandpass'
+  filter.frequency.value = pitch
+  filter.Q.value = 1.6
+  gain.gain.value = level
+  source.connect(filter).connect(gain).connect(ctx.destination)
+  source.start(t)
+}
+function bell(ctx, t, freq, length, level) {
+  const osc = ctx.createOscillator(), gain = ctx.createGain()
+  osc.frequency.value = freq
+  gain.gain.setValueAtTime(level, t)
+  gain.gain.exponentialRampToValueAtTime(.001, t + length)
+  osc.connect(gain).connect(ctx.destination)
+  osc.start(t)
+  osc.stop(t + length)
+}
+function sound(kind, ctx = audio, delay = 0) {
+  if (!ctx) return
+  const t = ctx.currentTime + .01 + delay
+  if (kind === 'end') { bell(ctx, t, 523, .3, .2); bell(ctx, t + .16, 784, .5, .2); return }
+  knock(ctx, t, kind === 'capture' ? 1500 : 950, kind === 'capture' ? 1.6 : 1.1)
+  if (kind === 'capture') knock(ctx, t + .04, 700, .9)
+  if (kind === 'castle') knock(ctx, t + .1, 950, 1.1)
+  if (kind === 'check') bell(ctx, t + .02, 880, .18, .12)
+  if (kind === 'promote') { bell(ctx, t + .02, 660, .12, .1); bell(ctx, t + .1, 990, .2, .1) }
+}
+const soundOf = m => m.includes('=') ? 'promote' : /[+#]/.test(m) ? 'check' : m.includes('x') ? 'capture' : m.startsWith('O-O') ? 'castle' : 'move'
+function moveSound(s) {
+  // Only for a move added to the game already on the board, not for one just opened or started.
+  const was = heard
+  heard = {serial: s.serial, count: s.san.length, over: !!s.result}
+  if (muted || was?.serial !== s.serial) return
+  if (s.san.length > was.count) sound(soundOf(s.san.at(-1)))  // fast games can add two moves between polls
+  if (s.result && s.result !== '*' && !was.over) sound('end', audio, .15)
+}
+function drawSound() { $('gsound').textContent = muted ? 'Sound off' : 'Sound on' }
 function drawGame() {
   if (!game) return
   const s = game, turn = s.fen.split(' ')[1] === 'w' ? 'white' : 'black'
+  moveSound(s)
   drawBoard()
   drawEval(s)
   const marks = drawReview(s)
@@ -791,6 +836,9 @@ function openBoard(white, black, start = false) {
   if (white) $('pwhite').value = white
   if (black) $('pblack').value = black
   flipped = $('pwhite').value !== 'human' && $('pblack').value === 'human'
+  // Browsers let a page make sound only after a click; this runs from one.
+  audio ??= new AudioContext()
+  audio.resume()
   if (!$('arena').open) $('arena').showModal()
   poll()
   if (start || white) newGame()
@@ -811,6 +859,12 @@ $('gnew').onclick = newGame
 $('gstop').onclick = () => gamePost('/game/stop')
 $('gundo').onclick = () => { picked = null; gamePost('/game/undo') }
 $('gflip').onclick = () => { flipped = !flipped; drawGame() }
+$('gsound').onclick = () => {
+  muted = !muted
+  localStorage.setItem('sound', muted ? 'off' : 'on')
+  drawSound()
+}
+drawSound()
 new ResizeObserver(() => { if (game) drawReview(game) }).observe($('graph'))
 
 refresh(); ranks(); hardware().catch(()=>{$('profile').textContent='Benchmark unavailable.'})

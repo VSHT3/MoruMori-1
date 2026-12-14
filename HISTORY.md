@@ -42,6 +42,20 @@ positions made at half the node budget.
 - At 30000 nodes per move the same network was +48 over the 0.2.2 one, so
   about two thirds of a fixed-node gain arrived on the clock, as with 0.2.2
   (73 of 113). Same shape, same speed: nothing else differs.
+- Strength estimate against Stockfish 19 limited to a stated rating, same
+  conditions as before (200 games per level at 5+0.05, one thread, 64 MB
+  hash, own openings, eight games at a time, nothing else running):
+
+  | | against "3100" | against "3190" |
+  |---|---|---|
+  | 0.2.3 | 69.5% (116 wins, 38 losses, 46 draws): 3243 +/- 44 | 61.0% (97, 53, 50): 3268 +/- 37 |
+
+  So about 3255 for 0.2.3 on that scale, where 0.2.2 measured 3260: no
+  difference that this yardstick can see. Its margin with 400 games is
+  about 28, the size of the gain itself, and the direct match (+33 +/- 16
+  over 600 games) is the sharper instrument. From here on a release this
+  small is not worth a Stockfish measurement of its own; measure every
+  100 Elo or so.
 - The match used the 512-wide test binary loading this network; the
   release build gives the same node count with it, so it is the same
   player.

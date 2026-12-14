@@ -21,6 +21,11 @@ a public list.
    the bundled one is recoverable from the tag) and of the binary under
    `engines/`.
 5. Commit, `git tag v<version>`, push with `--tags`.
+6. `gh release create v<version> --verify-tag --title "MoruMori-1 <version>"
+   --notes-file <the entry>`: a release page in this private repository, so
+   the versions can be read on GitHub. It carries no binary (builds are for
+   the machine that plays; the tester's Windows build is `scripts/ccrl.py`,
+   which publishes to a separate repository and only on request).
 
 ## Versions
 

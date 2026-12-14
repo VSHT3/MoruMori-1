@@ -7,7 +7,7 @@
 <style>
 :root{--paper:oklch(1 0 0);--ink:oklch(.22 .013 250);--muted:oklch(.48 .018 250);--line:oklch(.9 .009 250);--blue:oklch(.53 .17 250);--soft:oklch(.96 .009 250);--draw:oklch(.78 .024 250);--green:oklch(.55 .13 157)}
 *{box-sizing:border-box}
-body{margin:0 auto;width:min(960px,90%);background:var(--paper);color:var(--ink);font: .9375rem/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums;padding-bottom:60px}
+body{margin:0 auto;width:min(1440px,94%);background:var(--paper);color:var(--ink);font: .9375rem/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums;padding-bottom:60px}
 header,.row,dt,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
 header{padding:34px 0 24px;border-bottom:1px solid var(--ink)}
 h1,h2,p,dl,dd{margin:0}h1{font-size:1.55rem;letter-spacing:-.04em;font-weight:650}h2{font-size:1.0625rem;letter-spacing:-.02em;font-weight:620}
@@ -89,10 +89,35 @@ table{width:100%;border-collapse:collapse;text-align:right;font-size:.875rem;whi
  #compare small{font-size:.78rem}
 }
 @media(prefers-reduced-motion:reduce){button{transition:none}}
+#open{color:var(--paper);background:var(--ink);padding:7px 16px;font-weight:550}#open:hover{background:var(--blue);color:var(--paper)}
+#models table{white-space:normal}#models td,#models th{padding:11px 14px 11px 0;vertical-align:top}#models :is(td,th):first-child{text-align:left;width:120px}
+#models td:first-child strong{font-size:1.05rem}#models td:first-child small{display:block}#models .current td:first-child strong{color:var(--blue)}
+#models .summary-text{text-align:left;color:var(--muted);font-size:.84rem;max-width:340px}
+#models td:last-child{white-space:nowrap}#models td:last-child button{color:var(--blue);background:var(--soft);margin-left:4px}
+dialog{border:none;border-radius:12px;padding:28px;width:min(1180px,96vw);max-height:96vh;box-shadow:0 20px 60px oklch(.2 .02 250/.3);color:var(--ink)}
+dialog::backdrop{background:oklch(.2 .02 250/.45)}
+#game{display:grid;grid-template-columns:auto 1fr;gap:32px;align-items:start}
+#board{display:grid;grid-template-columns:repeat(8,var(--sq));grid-template-rows:repeat(8,var(--sq));--sq:min(10.2vh,9vw,84px);border-radius:4px;overflow:hidden;user-select:none;box-shadow:0 0 0 1px var(--ink)}
+.sq{display:grid;place-items:center;position:relative;font-size:calc(var(--sq)*.74);line-height:1;cursor:default}.sq.go{cursor:pointer}
+.sq.l{background:oklch(.92 .03 80)}.sq.d{background:oklch(.64 .06 60)}
+.sq.last:before,.sq.sel:before,.sq.chk:before{content:'';position:absolute;inset:0}.sq.last:before{background:oklch(.85 .15 95/.45)}.sq.sel:before{background:oklch(.6 .15 250/.45)}.sq.chk:before{background:radial-gradient(oklch(.6 .22 25) 15%,transparent 72%)}
+.sq.dot:after{content:'';position:absolute;width:28%;height:28%;border-radius:50%;background:oklch(.2 .02 250/.28)}
+.sq span{position:relative}.pw{color:#fff;-webkit-text-stroke:1.4px oklch(.2 .02 250)}.pb{color:oklch(.18 .01 250)}
+.sq .rank,.sq .file{position:absolute;font-size:11px;font-weight:600;color:oklch(.3 .03 60/.7)}.sq .rank{left:4px;top:2px}.sq .file{right:4px;bottom:1px}
+#side{display:flex;flex-direction:column;gap:14px;min-width:0}
+#side select{border:1px solid var(--line);border-radius:6px;padding:7px 9px;font:inherit;background:var(--paper);color:var(--ink);flex:1}
+#side label{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(--muted);flex:1}
+#side .controls button{background:var(--soft);color:var(--ink)}#side .controls button:first-child{background:var(--ink);color:var(--paper)}
+#players{display:grid;gap:8px}.player{display:flex;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font-size:.9rem}.player.turn{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}.player small{font-size:.8rem}
+#gstatus{font-weight:620;font-size:1.05rem}
+#gmoves{height:230px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:13px/1.7 ui-monospace,monospace;display:grid;grid-template-columns:34px 1fr 1fr;align-content:start}
+#gmoves span:nth-child(3n+1){color:var(--muted)}
+#close{position:absolute;right:14px;top:10px;font-size:1.3rem}
+@media(max-width:820px){#game{grid-template-columns:1fr}#board{--sq:min(11vw,60px)}}
 </style>
 <header>
  <div class="row brand"><svg width="31" height="34" viewBox="0 0 32 34" aria-hidden="true"><path fill="currentColor" d="M3 32v-3h26v3zM5 26c0-6 10-9 10-15l-7 7-6-3L12 3V0l5 3c10 2 11 14 11 23h-5c0-8-1-14-5-17 3 6 2 10-5 17z"/><circle cx="11.5" cy="9.5" r="1.3" fill="var(--paper)"/></svg><h1 id="name">MoruMori-1</h1><small id="version"></small></div>
- <span id="status" role="status">Connecting</span>
+ <div class="row"><span id="status" role="status">Connecting</span><button id="open">Play</button></div>
 </header>
 <main>
 <div id="rating"><strong id="elo">—</strong><small>Estimated Elo</small><span id="gain"></span></div>
@@ -108,6 +133,10 @@ table{width:100%;border-collapse:collapse;text-align:right;font-size:.875rem;whi
  <div><h2>Self-play results</h2><div id="strip" aria-hidden="true"></div><dl id="outcomes"></dl></div>
  <div><h2>World rankings</h2><div id="rankings" aria-live="polite">Checking CCRL…</div><p class="note">Unofficial placement compares numbers only. The rating scales and clocks differ.</p></div>
 </div>
+<section id="models"><div class="row"><h2>Models</h2><small>Released versions, from HISTORY.md and the git tags</small></div>
+ <div class="scroll"><table><thead><tr><th>Version</th><th style="text-align:left">What changed</th><th>Trained on</th><th>Bench</th><th>vs previous</th><th>vs hand eval</th><th>vs Stockfish</th><th></th></tr></thead><tbody id="modelRows"></tbody></table></div>
+ <p class="note">Gains are from matches at 5+0.05 (previous version) and 1+0.01 (hand-written evaluation). The Stockfish column is a local estimate against Stockfish 19 limited by UCI_Elo, not a CCRL rating.</p>
+</section>
 <section id="compare">
  <div class="row"><h2>Rating comparison</h2>
   <div class="tabs" role="group" aria-label="Rating source">
@@ -136,6 +165,19 @@ table{width:100%;border-collapse:collapse;text-align:right;font-size:.875rem;whi
  <p class="note"><a href="https://github.com/VSHT3/morgana/commit/a3b3603">Earlier checkpoint</a> · 8.8M positions · +72 ±44 Elo over 200 games at 3+0.03. Predates game logs.</p>
 </section>
 </main>
+<dialog id="arena" aria-label="Board">
+ <button id="close" aria-label="Close">×</button>
+ <div id="game">
+  <div id="board"></div>
+  <div id="side">
+   <div class="row" style="gap:10px"><label>White<select id="pwhite"></select></label><label>Black<select id="pblack"></select></label><label>Per move<select id="ptime"><option value="0.2">0.2 s</option><option value="0.5">0.5 s</option><option value="1">1 s</option><option value="2" selected>2 s</option><option value="5">5 s</option><option value="10">10 s</option></select></label></div>
+   <div class="row controls" style="justify-content:flex-start;gap:8px"><button id="gnew">New game</button><button id="gstop">Stop</button><button id="gundo">Take back</button><button id="gflip">Flip board</button></div>
+   <div id="gstatus">Pick the players and start a game.</div>
+   <div id="players"></div>
+   <div id="gmoves"></div>
+  </div>
+ </div>
+</dialog>
 <footer><span id="since"></span><span id="terminal"></span></footer>
 <script>
 const $ = id => document.getElementById(id)
@@ -200,22 +242,29 @@ function render(d) {
     }
   }
   latest = rated.length>1 ? rated.at(-1) : null
-  estimate = latest?.elo
+  // The newest release measured against an outside engine outranks the old baseline extrapolation.
+  const released = d.models?.find(m => m.stockfish)
+  const before = released && d.models.find(m => m.version===released.previous?.opponent && m.stockfish)
+  const unmeasured = released && d.models.find(m => m.version===d.version && m.version!==released.version && m.previous)
+  estimate = released ? released.stockfish.elo : latest?.elo
+  models(d)
   const tests = d.matches.reduce((n,r) => n+r.games,0)
   $('name').textContent = d.name
   $('version').textContent = 'v'+d.version
   $('total').textContent = number(d.games + tests + d.terminal)
   $('games').textContent = number(d.games)
   $('positions').textContent = number(d.positions)
-  const label = latest ? number(estimate) : '—'
+  const label = estimate!=null ? number(estimate) : '—'
   if ($('elo').textContent !== label) {
     $('elo').textContent = label
     animate($('elo'))
     if (boards && mode<2) compare(!initialized)
     if (mode===2 && archives[mode]?.rows.length) timeline(archives[mode].rows)
   }
-  $('gain').textContent = latest ? `${signed(estimate-anchor.elo)} vs baseline` : ''
-  $('basis').textContent = latest ? `${latest.history.at(-1)[0]} games · ${latest.tc} · ${number(anchor.elo)} starting estimate from 30 games` : 'No comparable baseline test yet.'
+  $('gain').textContent = released ? (before ? `${signed(estimate-before.stockfish.elo)} vs v${before.version}` : '') : latest ? `${signed(estimate-anchor.elo)} vs baseline` : ''
+  $('basis').textContent = released ? `v${released.version} · local estimate against ${released.stockfish.opponent}${released.stockfish.games ? ` · ${number(released.stockfish.games)} games` : ''} at ${released.stockfish.tc} · not a CCRL rating`
+      + (unmeasured ? ` · v${unmeasured.version} is ${unmeasured.previous.elo} over v${unmeasured.previous.opponent}, not yet measured against Stockfish` : '')
+    : latest ? `${latest.history.at(-1)[0]} games · ${latest.tc} · ${number(anchor.elo)} starting estimate from 30 games` : 'No comparable baseline test yet.'
   drawRanks()
   $('since').textContent = d.first ? 'Self-play since '+new Date(d.first*1000).toLocaleDateString('en-GB',{dateStyle:'medium'}) : 'No self-play logged'
   $('terminal').textContent = number(d.terminal)+(d.terminal===1?' terminal game':' terminal games')
@@ -434,6 +483,172 @@ document.addEventListener('visibilitychange',()=>{
   clearTimeout(timer)
   if(!document.hidden) refresh()
 })
+let tags = []
+function models(d) {
+  const list = d.models || [], body = $('modelRows')
+  const signature = JSON.stringify(list)
+  if (body.dataset.signature === signature) return
+  body.dataset.signature = signature
+  tags = list.map(m => m.tag)
+  body.replaceChildren()
+  list.forEach((m, i) => {
+    const row = element('tr', '', body)
+    if (m.version === d.version) row.className = 'current'
+    const name = element('td', '', row)
+    element('strong', 'v' + m.version, name)
+    element('small', (m.date || '') + (m.version === d.version ? ' · current' : ''), name)
+    element('td', m.summary, row).className = 'summary-text'
+    element('td', m.positions ? m.positions + ' positions' : '—', row)
+    element('td', m.bench ? number(m.bench) : '—', row)
+    element('td', m.previous ? `${m.previous.elo} vs v${m.previous.opponent}` : '—', row)
+    element('td', m.baseline || '—', row)
+    element('td', m.stockfish ? '≈ ' + number(m.stockfish.elo) : '—', row)
+    const actions = element('td', '', row)
+    element('button', 'Play', actions).onclick = () => openBoard('human', m.tag)
+    const rival = list[i + 1] || list[i - 1]
+    if (rival) {
+      const watch = element('button', 'Watch vs v' + rival.version, actions)
+      watch.onclick = () => openBoard(m.tag, rival.tag, true)
+    }
+  })
+  for (const id of ['pwhite', 'pblack']) {
+    const select = $(id), value = select.value
+    select.replaceChildren()
+    element('option', 'You', select).value = 'human'
+    for (const m of list) element('option', 'v' + m.version, select).value = m.tag
+    select.value = value || (id === 'pwhite' ? 'human' : tags[0])
+  }
+}
+
+// Board: the server holds the game and runs the engines; this only draws it and sends clicks.
+const glyph = {k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'}
+let game = null, picked = null, flipped = false, gameTimer = null, sending = false
+const nameOf = p => p === 'human' ? 'You' : 'MoruMori-1 v' + p.slice(1)
+function squaresOf(fen) {
+  const map = {}
+  fen.split(' ')[0].split('/').forEach((row, i) => {
+    let f = 0
+    for (const c of row) if (/\d/.test(c)) f += +c; else map['abcdefgh'[f++] + (8 - i)] = c
+  })
+  return map
+}
+function drawBoard() {
+  const s = game, map = squaresOf(s.fen), turn = s.fen.split(' ')[1]
+  const targets = picked ? s.legal.filter(m => m.startsWith(picked)).map(m => m.slice(2, 4)) : []
+  const king = s.check ? Object.keys(map).find(k => map[k] === (turn === 'w' ? 'K' : 'k')) : null
+  const last = s.moves.at(-1)
+  const cells = []
+  for (let i = 0; i < 64; i++) {
+    const row = i >> 3, col = i & 7
+    const r = flipped ? row : 7 - row, f = flipped ? 7 - col : col
+    const sq = 'abcdefgh'[f] + (r + 1), c = map[sq]
+    const cell = document.createElement('div')
+    cell.className = 'sq ' + ((f + r) % 2 ? 'l' : 'd')
+    if (last && (last.slice(0, 2) === sq || last.slice(2, 4) === sq)) cell.classList.add('last')
+    if (picked === sq) cell.classList.add('sel')
+    if (king === sq) cell.classList.add('chk')
+    if (targets.includes(sq)) cell.classList.add('dot')
+    if (s.legal.some(m => m.startsWith(sq)) || targets.includes(sq)) cell.classList.add('go')
+    if (c) element('span', glyph[c.toLowerCase()], cell).className = c === c.toUpperCase() ? 'pw' : 'pb'
+    if (col === 0) element('span', r + 1, cell).className = 'rank'
+    if (row === 7) element('span', 'abcdefgh'[f], cell).className = 'file'
+    cell.onclick = () => pick(sq)
+    cells.push(cell)
+  }
+  $('board').replaceChildren(...cells)
+}
+function evalText(info, side) {
+  if (!info?.score) return ''
+  const [kind, n] = info.score, sign = side === 'white' ? 1 : -1  // engine scores are from its own side
+  const text = kind === 'mate' ? `#${n * sign}` : signed((n * sign / 100).toFixed(2))
+  return `depth ${info.depth} · ${text}`
+}
+function drawGame() {
+  if (!game) return
+  const s = game, turn = s.fen.split(' ')[1] === 'w' ? 'white' : 'black'
+  drawBoard()
+  $('players').replaceChildren()
+  for (const side of flipped ? ['white', 'black'] : ['black', 'white']) {
+    if (!s[side]) continue
+    const card = element('div', '', $('players'))
+    card.className = 'player' + (s.status === 'playing' && !s.result && turn === side ? ' turn' : '')
+    element('span', `${side === 'white' ? '○' : '●'} ${nameOf(s[side])}`, card)
+    element('small', s.thinking === side ? 'thinking…' : evalText(s.info[side], side), card)
+  }
+  const moves = $('gmoves')
+  moves.replaceChildren()
+  s.san.forEach((m, i) => { if (i % 2 === 0) element('span', i / 2 + 1 + '.', moves); element('span', m, moves) })
+  moves.scrollTop = moves.scrollHeight
+  const human = s[turn] === 'human'
+  $('gstatus').textContent =
+    s.status === 'error' ? 'Error: ' + s.error :
+    s.status === 'building' ? 'Building the engines (first time only)…' :
+    s.status === 'idle' ? 'Pick the players and start a game.' :
+    s.result ? `${s.result === '1-0' ? 'White wins' : s.result === '0-1' ? 'Black wins' : s.result === '*' ? 'Stopped' : 'Draw'}${s.reason && s.result !== '*' ? ' · ' + s.reason : ''}` :
+    human ? 'Your move' : `${nameOf(s[turn])} is thinking…`
+  $('gundo').disabled = !(s.white === 'human' || s.black === 'human')
+}
+async function gamePost(path, body = {}) {
+  sending = true
+  try {
+    const response = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
+    if (response.ok) game = await response.json()
+  } finally { sending = false }
+  drawGame()
+}
+async function poll() {
+  clearTimeout(gameTimer)
+  if (!$('arena').open) return
+  if (!sending) {
+    try {
+      const next = await (await fetch('/game', {cache: 'no-store'})).json()
+      if (JSON.stringify(next) !== JSON.stringify(game)) { if (next.serial !== game?.serial) picked = null; game = next; drawGame() }
+    } catch {}
+  }
+  gameTimer = setTimeout(poll, 300)
+}
+function pick(sq) {
+  if (!game || sending) return
+  if (picked) {
+    const options = game.legal.filter(m => m.startsWith(picked + sq))
+    if (options.length) {
+      let uci = options[0]
+      if (options.length > 1) {
+        const piece = (prompt('Promote to: q, r, b or n', 'q') || 'q').trim().toLowerCase()[0]
+        uci = options.find(m => m.endsWith(piece)) || options.find(m => m.endsWith('q'))
+      }
+      picked = null
+      return gamePost('/game/move', {uci})
+    }
+  }
+  picked = game.legal.some(m => m.startsWith(sq)) && picked !== sq ? sq : null
+  drawBoard()
+}
+function openBoard(white, black, start = false) {
+  if (white) $('pwhite').value = white
+  if (black) $('pblack').value = black
+  flipped = $('pwhite').value !== 'human' && $('pblack').value === 'human'
+  if (!$('arena').open) $('arena').showModal()
+  poll()
+  if (start || white) newGame()
+}
+function newGame() {
+  picked = null
+  flipped = $('pwhite').value !== 'human' && $('pblack').value === 'human'
+  gamePost('/game/new', {white: $('pwhite').value, black: $('pblack').value, movetime: $('ptime').value})
+}
+$('open').onclick = () => openBoard()
+$('close').onclick = () => $('arena').close()
+$('arena').addEventListener('close', () => {
+  clearTimeout(gameTimer)
+  // Nobody watching an engine-only game: stop it rather than burn the CPU unseen.
+  if (game && !game.result && game.white !== 'human' && game.black !== 'human' && game.status !== 'idle') gamePost('/game/stop')
+})
+$('gnew').onclick = newGame
+$('gstop').onclick = () => gamePost('/game/stop')
+$('gundo').onclick = () => { picked = null; gamePost('/game/undo') }
+$('gflip').onclick = () => { flipped = !flipped; drawGame() }
+
 refresh(); ranks(); hardware().catch(()=>{$('profile').textContent='Benchmark unavailable.'})
 </script>
 </html>

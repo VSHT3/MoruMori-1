@@ -7,8 +7,10 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
+from urllib.parse import urlsplit
 
 from matches import matches
+from arena import arena, models
 from measure import network
 from rankings import rankings
 
@@ -93,12 +95,14 @@ def stats():
                 first=min((s['first'] for s in sources if s['first']), default=0),
                 results=[sum(group) for group in zip(*(s['results'] for s in sources))],
                 terminal=sum(s['terminal'] for s in sources),
-                matches=sorted(runs, key=lambda r: (r['date'] or '', r.get('time', ''))))
+                matches=sorted(runs, key=lambda r: (r['date'] or '', r.get('time', ''))),
+                models=models())
 
 
 def stats_tag():
     # A conditional request avoids decoding every team snapshot on idle ticks.
-    paths = [Path('Cargo.toml'), Path('data/source'), training.path, terminal.path,
+    paths = [Path('Cargo.toml'), Path('data/source'), training.path, terminal.path, Path('HISTORY.md'),
+             Path('.git/packed-refs'), *Path('.git/refs/tags').glob('*'), *Path('engines').glob('v*/MoruMori-1'),
              *Path('results').glob('*.json'), *Path('data/matches').glob('*.[pP][gG][nN]')]
     digest = hashlib.blake2s(digest_size=12)
     for path in sorted(paths):
@@ -144,8 +148,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.log_error('%s', error)
                 return self.send_error(503)
             mime = 'application/json'
+        elif self.path == '/game':
+            body = json.dumps(arena.snapshot()).encode()
+            mime = 'application/json'
         else:
             return self.send_error(404)
+        self.reply(body, mime, tag)
+
+    def reply(self, body, mime='application/json', tag=None):
         self.send_response(200)
         self.send_header('Content-Type', mime + '; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
@@ -155,6 +165,27 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self):
+        # Only this page may drive the board: refuse other hosts and cross-site form posts.
+        origin = self.headers.get('Origin')
+        if self.headers.get('Host') not in ('127.0.0.1:8765', 'localhost:8765') or \
+                (origin and urlsplit(origin).netloc != self.headers.get('Host')):
+            return self.send_error(403)
+        try:
+            data = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}')
+            if self.path == '/game/new':
+                arena.new(data['white'], data['black'], data.get('movetime', 2))
+            elif self.path == '/game/move':
+                arena.move(data['uci'])
+            elif self.path == '/game/undo':
+                arena.undo()
+            elif self.path == '/game/stop':
+                arena.stop()
+            else:
+                return self.send_error(404)
+        except (KeyError, TypeError, ValueError) as error:
+            return self.send_error(400, str(error))
+        self.reply(json.dumps(arena.snapshot()).encode())
 
 
     def log_request(self, code='-', size='-'):

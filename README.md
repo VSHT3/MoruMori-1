@@ -54,8 +54,15 @@ For local hardware numbers, build in release mode and run
 This runs a separate single-thread depth-13 benchmark and stores
 `data/benchmark.json`. Otherwise the page labels the shared measurement
 as a reference. Supported Macs report estimated whole-process power,
-not neural-network-only power or training energy. The website itself
-never starts a search, polls a running engine or changes its settings.
+not neural-network-only power or training energy. The statistics never
+start a search, poll a running engine or change its settings.
+
+**Models** lists each `v*` tag with the results its HISTORY entry reports.
+**Play** opens a board: play any released version, or pick two versions
+to watch them play each other. Each version is built once from its tag
+into `engines/` (needs `cargo`); the engines run only while a game is on,
+and closing the board stops an engine-only game. Board games are not
+recorded and never reach `data/` or training.
 
 Run commands from the repository root. `datagen` logs each completed game
 to `data/selfplay.csv` (Unix seconds, version, White result 0/1/2 for

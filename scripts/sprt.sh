@@ -15,8 +15,9 @@
 # NODES=<n> plays with a fixed node budget per move instead of a clock:
 # quicker, and unaffected by other load on the machine, but blind to any
 # change in speed, so only for changes that cost or save no time per node.
-# Fixed-node games from the same opening repeat exactly, so with NODES the
-# book is played at most once: MAXROUNDS is capped at its number of lines.
+# Fixed-node and node-clock games from the same opening repeat exactly, so
+# then the book is played at most once: MAXROUNDS is capped at its number
+# of lines.
 #
 # A node clock tests on the clock and is still immune to load: each side
 # counts nodes / NodeTime as milliseconds, NodeTime being that build's own
@@ -29,8 +30,8 @@
 # scripts/nets.sh: resign at 600 behind for three moves, draw from move 34
 # after eight moves within 20).
 # AFFINITY=16-31 binds the games to those CPUs (fastchess -use-affinity).
-# Default with NODES: the line in data/affinity-nets if that file exists.
-# Clock games want one kind of core only, so give it explicitly there.
+# Default with NODES or a node clock: the line in data/affinity-nets if that
+# file exists. Clock games want one kind of core only; give it explicitly.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 NEW=$1
@@ -43,14 +44,19 @@ MAXROUNDS=${MAXROUNDS:-20000}
 
 LIMIT="tc=$TC"
 AFFINITY=${AFFINITY:-}
+deterministic=
 if [ -n "${NODES:-}" ]; then
   LIMIT="nodes=$NODES"
-  [ -n "$AFFINITY" ] || AFFINITY=$(cat data/affinity-nets 2>/dev/null || true)
+  deterministic=1
+fi
+case "${NEW_OPTS:-} ${BASE_OPTS:-} ${EACH_OPTS:-}" in *NodeTime=*) deterministic=1 ;; esac
+if [ -n "$deterministic" ] && [ -z "$AFFINITY" ]; then
+  AFFINITY=$(cat data/affinity-nets 2>/dev/null || true)
 fi
 
 mkdir -p data/matches
 BOOK=$(bash scripts/openings.sh "$NEW")
-if [ -n "${NODES:-}" ]; then
+if [ -n "$deterministic" ]; then
   lines=$(grep -c . "$BOOK")
   if [ "$MAXROUNDS" -gt "$lines" ]; then MAXROUNDS=$lines; fi
 fi

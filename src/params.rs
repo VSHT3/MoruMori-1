@@ -138,6 +138,8 @@ params! {
     f_qs_exact = 0, 0, 1;
     // Time: more time when the root score falls (iteration and search).
     f_tm_fall = 0, 0, 1;
+    // More than one thread: play the move the threads vote for.
+    f_smp_vote = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

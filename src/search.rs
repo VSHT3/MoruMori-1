@@ -1387,21 +1387,61 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits) -> SearchResu
     }
     let (main, helpers) = workers.split_first_mut().unwrap();
     let result = std::thread::scope(|scope| {
-        for h in helpers.iter_mut() {
-            h.keys.clone_from(&main.keys);
-            let helper_limits = Limits { silent: true, ..Limits::default() };
-            std::thread::Builder::new()
-                .stack_size(16 << 20)
-                .spawn_scoped(scope, move || h.iterate(pos, &helper_limits))
-                .unwrap();
-        }
+        let handles: Vec<_> = helpers
+            .iter_mut()
+            .map(|h| {
+                h.keys.clone_from(&main.keys);
+                let helper_limits = Limits { silent: true, ..Limits::default() };
+                std::thread::Builder::new()
+                    .stack_size(16 << 20)
+                    .spawn_scoped(scope, move || h.iterate(pos, &helper_limits))
+                    .unwrap()
+            })
+            .collect();
         let result = main.iterate(pos, limits);
         // "go infinite" must not answer until told to stop.
         while limits.infinite && !sh.stop.load(Relaxed) {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         sh.stop.store(true, Relaxed);
-        result
+        if f_smp_vote() == 0 || handles.is_empty() {
+            return result;
+        }
+        let mut all = vec![result];
+        all.extend(handles.into_iter().map(|h| h.join().expect("search thread panicked")));
+        let pick = vote(&all);
+        all.swap_remove(pick)
     });
     SearchResult { nodes: sh.total_nodes(), ..result }
+}
+
+/// Which thread's result to play (`f_smp_vote`). Every thread that finished
+/// an iteration votes for its move with weight (score - lowest + 14) *
+/// depth; a forced win is taken as soon as one is seen, the shortest first.
+fn vote(results: &[SearchResult]) -> usize {
+    let done = |r: &SearchResult| r.depth > 0;
+    let lowest = results.iter().filter(|r| done(r)).map(|r| r.score).min().unwrap_or(0);
+    let votes = |mv: Move| -> i64 {
+        results
+            .iter()
+            .filter(|r| done(r) && r.best == mv)
+            .map(|r| (r.score - lowest + 14) as i64 * r.depth as i64)
+            .sum()
+    };
+    let mut pick = 0;
+    for (i, r) in results.iter().enumerate().skip(1) {
+        if !done(r) || r.score <= -MATE_IN_MAX {
+            continue;
+        }
+        let b = &results[pick];
+        let better = if b.score >= MATE_IN_MAX {
+            r.score > b.score
+        } else {
+            r.score >= MATE_IN_MAX || votes(r.best) > votes(b.best)
+        };
+        if better {
+            pick = i;
+        }
+    }
+    pick
 }

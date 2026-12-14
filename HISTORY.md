@@ -309,6 +309,32 @@ now the default), close to the hand-written evaluation's 141 that the
 search constants grew up with. When the search is tuned, this is the size
 it will be tuned for.
 
+**With the size held fixed, what else matters in training?** All on the
+32.1M positions of 0.2.1, every network rescaled to k = 170 on the same
+reference positions, 30000 nodes per move. Earlier comparisons of this kind
+mixed up quality and size; these do not.
+
+Result weight (808 games each): 0.1 +55 +/- 18, 0.2 +31 +/- 19, 0.3 +14 +/-
+18, 0.0 +11 +/- 18, 0.5 -115 +/- 20. So 0.1 it stays, and 0.5 is bad in its
+own right, not only through the size of its numbers.
+
+Noise from the random seed (1010 games each, in a pool with three other
+networks): three trainings of the same recipe came out at -7, -10 and -12.
+The seed is worth a few Elo at most; differences of 20 between recipes are
+not seed noise.
+
+Weight decay 0.1 instead of 0.01: +20 +/- 16 against the three seeds'
+-10 in that pool, and +16 +/- 17 against -4 for the 0.2.1 network in
+another (1010 games each). Twice about +25.
+
+Loss shape (1010 games each, same pool as the second decay result): score
+squashed with 250 instead of 400 centipawns per unit +1, with 600 -4;
+positions beyond |1500| dropped instead of |4000| +4; error to the power
+2.5 instead of 2 -14; the 0.2.1 network itself -4. Nothing there.
+
+Look-ahead targets (see `--lookahead`; 1010 games each): decay 0.75 +6,
+decay 0.5 +2, against the seeds' -10. Possibly +10 to +15; not established.
+
 **Calibrating each phase of the game separately: no.** The same score
 means very different chances depending on how many pieces are left: for
 the 0.2.1 network, sigmoid(evaluation / k) fits held-out results best at

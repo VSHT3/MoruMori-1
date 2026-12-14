@@ -342,6 +342,9 @@ def main():
                          "per step, or along half a cosine (stays high for longer)")
     ap.add_argument("--wdl", type=float, default=0.1, help="weight of the game result against the search score")
     ap.add_argument("--max-score", type=int, default=4000, help="drop positions with a larger |score|")
+    ap.add_argument("--keep-noisy", action="store_true",
+                    help="also train on positions whose best move was a capture or promotion, "
+                         "which are normally left out because their score is not a static one")
     ap.add_argument("--normalise", type=float, default=0.0, metavar="K",
                     help="rescale every file's scores so that sigmoid(score / K) best predicts that "
                          "file's game results, putting data labelled by different evaluations into "
@@ -387,6 +390,8 @@ def main():
         # Positions whose best move was a capture or promotion are marked by
         # the generator and are not evaluation targets.
         quiet = (data[:, 27] & NOISY_FLAG) == 0
+        if args.keep_noisy:
+            quiet[:] = True
         explored = (data[:, 27] & EXPLORED_FLAG) != 0
         score = data[:, 24:26].copy().view("<i2")[:, 0]
         if args.normalise:

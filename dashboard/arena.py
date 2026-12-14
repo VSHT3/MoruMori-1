@@ -31,6 +31,29 @@ def binary(tag):
     return ENGINES / tag / NAME
 
 
+def _gauntlet(entry):
+    """The local CCRL-scale estimate a HISTORY entry reports from scripts/gauntlet.sh, or None.
+
+    The figures are the bold "NNNN +/- M on the scale of the CCRL Blitz list and NNNN +/- M
+    on that of the 40/15 list". The opponents, clock and games are those of the table rows
+    whose scale columns are not in brackets: the matches the figures count.
+    """
+    for bold in re.findall(r'\*\*(.+?)\*\*', ' '.join(entry.split())):
+        blitz = re.search(r'(\d{4}) \+/- (\d+) on the scale of the CCRL Blitz list', bold)
+        standard = re.search(r'(\d{4}) \+/- (\d+) on (?:the scale|that) of the (?:CCRL )?40/15 list', bold)
+        if blitz and standard:
+            break
+    else:
+        return None
+    rows = re.findall(r'^\s*\| (.+?) \(\d{4}, \d{4}\) \| (\S+) \| (\d+) \| \d+, \d+, \d+ \| [\d.]+% \| \d{4} \| \d{4} \|\s*$',
+                      entry, re.M)
+    return dict(blitz=dict(elo=int(blitz[1]), margin=int(blitz[2])),
+                standard=dict(elo=int(standard[1]), margin=int(standard[2])),
+                opponents=[name for name, _, _ in rows],
+                tc=', '.join(dict.fromkeys(tc for _, tc, _ in rows)) or None,
+                games=sum(int(games) for _, _, games in rows) or None)
+
+
 def models():
     """One entry per tag, newest first, with the figures its HISTORY.md entry reports."""
     history = (ROOT / 'HISTORY.md').read_text()
@@ -60,7 +83,7 @@ def models():
             previous=previous and dict(opponent=previous[1], elo=previous[2].replace('+/-', '±').replace(' Elo', ''),
                                        games=int(previous[6]), tc=previous[7]),
             baseline=baseline and baseline[1].replace('+/-', '±').replace(' Elo', ''),
-            stockfish=stockfish, built=binary(tag).is_file()))
+            stockfish=stockfish, ccrl=_gauntlet(text), built=binary(tag).is_file()))
     return result
 
 

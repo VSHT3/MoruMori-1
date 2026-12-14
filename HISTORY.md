@@ -16,7 +16,13 @@ a public list.
 1. Bump `version` in `Cargo.toml`, rebuild, run `cargo test --release`.
 2. Measure against the previous version (`scripts/sprt.sh` or a fixed-length
    match) and against the frozen baseline (`scripts/elo.sh`).
-3. Add an entry below with the bench count and the results.
+3. Add an entry below with the bench count and the results. A strength
+   estimate from `scripts/gauntlet.sh` goes in as the bold `**NNNN +/- M
+   on the scale of the CCRL Blitz list and NNNN +/- M on that of the 40/15
+   list**`, above a table of its matches (opponent with its Blitz and 40/15
+   ratings, clock, games, wins, losses, draws, score, both scales) with
+   brackets around the scale figures of any match it leaves out, as in
+   0.2.3. The dashboard's headline reads exactly that.
 4. Keep a copy of the network as `nets/archive/<version>.nnue` (not in git;
    the bundled one is recoverable from the tag) and of the binary under
    `engines/`.

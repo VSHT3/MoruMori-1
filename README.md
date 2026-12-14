@@ -59,7 +59,13 @@ start a search, poll a running engine or change its settings.
 
 **Models** lists each `v*` tag with the results its HISTORY entry reports.
 **Play** opens a board: play any released version, or pick two versions
-to watch them play each other. Each version is built once from its tag
+to watch them play each other. While two versions play, a bar beside the
+board shows who is ahead, as on chess.com: the score of the side that just
+moved, from White's side, filled as White's expected score
+sigmoid(score / 170), the units in which the scores of 0.2.1 and later
+predict results (`train.py --pin-scale`). Older versions count in other
+units, so for them the fill is approximate. Hovering over the bar shows
+the depth and score. Each version is built once from its tag
 into `engines/` (needs `cargo`); the engines run only while a game is on,
 and closing the board stops an engine-only game. Board games are not
 recorded and never reach `data/` or training.
@@ -85,12 +91,19 @@ use paired colors and `MoruMori-1 openings`, which
 generates 4,096 positions from scratch. No downloaded book is needed.
 
 Elo change is 400 log10(score / (1 − score)), counting draws as half.
-The chart uses the initial hand-evaluator estimate (2,859 at 1+0.01,
-30 historical games before the project-only rule) plus measured change
-against that baseline. This is a rough comparison, not a calibrated CCRL
-rating. Different clocks or baselines are not interchangeable. The list
-comparison counts ranked entries above the estimate, not a published rank.
-Self-play volume alone does not measure improvement.
+The **Latest test** and **Elo history** charts use the initial
+hand-evaluator estimate (2,859 at 1+0.01, 30 historical games before the
+project-only rule) plus measured change against that baseline: a rough
+comparison, not a calibrated CCRL rating. The headline **Estimated Elo**
+is the newest release measured with `scripts/gauntlet.sh` against
+full-strength engines that have CCRL ratings, written in its HISTORY entry
+as step 3 of "Releasing a version" there describes: the Blitz-scale
+figure, with the 40/15 one beside it. The world rankings, the list
+comparison and the Stockfish chart (CCRL 40/15 ratings) each use the
+figure on their own list's scale. It is still a local estimate, not a
+CCRL rating. Different clocks or baselines are not interchangeable. The
+list comparison counts ranked entries above the estimate, not a published
+rank. Self-play volume alone does not measure improvement.
 
 Build on the machine that plays. For one game use `play threads N hash MB`
 or the UCI equivalents. For throughput `datagen` defaults to all available

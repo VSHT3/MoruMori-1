@@ -39,8 +39,9 @@ Same search, same network shape, much better network.
 - Against the frozen hand-written evaluation (`scripts/elo.sh`): **+319 +/-
   37 Elo** (312 wins, 22 losses, 66 draws; 400 games at 1+0.01, same
   conditions).
-- At 30000 nodes per move, in a round robin of five networks (800 games
-  each): this one +61 +/- 22, the 0.1.0 network -221 +/- 26.
+- At 30000 nodes per move, in a round robin of five networks: this one +61,
+  the 0.1.0 network -221 (margins about +/- 70, see the correction under
+  "Experiments and lessons").
 - The matches used a build of `5168591` with this network. The tagged commit
   also contains later changes that leave the node count unchanged (faster
   start-up, smaller workers, the trainer rewrite), so it is the same player.
@@ -66,6 +67,25 @@ Kept here so nobody has to repeat them. "Fixed nodes" means every move is
 searched to a set number of nodes, so the result is independent of machine
 load but blind to speed differences.
 
+**Correction, 2026-12-14: the round robins below marked (*) were weaker
+evidence than their margins say.** fastchess gives pairing number i of a
+round robin the opening i mod (number of rounds). Those runs used 150
+rounds with 6 pairings per round, or 100 rounds with 10, so every opening
+kept returning to the same two networks, and at fixed nodes that replays
+the same game. Each pair of networks really met on 25 openings (first two
+tables) or 10 openings (third table and the passes/scale run), repeated 6
+or 10 times. The true margins are about 2.4 and 3.2 times the printed ones:
+roughly +/- 45 to 50 for the first two tables and +/- 60 to 70 for the
+others. What survives that: result weight 0.3 beats 0.5 and 0.7 clearly,
+and the 0.1.0 network is far behind every network trained with a low
+result weight. What does not: any ordering among weights 0.0 to 0.2, the
+gain from 10.5M to 18.2M positions, and 16 against 24 passes. The clock
+results for 0.2.0 are unaffected (two players, and games on the clock never
+repeat exactly), as is any match between just two players.
+`scripts/nets.sh` now runs network round robins with a number of rounds
+that has no common factor with the number of pairings, so every pair plays
+every opening once. Corrected runs are further down.
+
 **More data helps a lot at this scale.** Same recipe, matched against the
 hand-written evaluation at 3+0.03:
 
@@ -77,7 +97,7 @@ hand-written evaluation at 3+0.03:
 
 **Weight of the game result in the training target matters more than
 anything else tried so far.** Four networks on the same 10.5M positions,
-round robin, 30000 nodes per move, 900 games each:
+round robin, 30000 nodes per move, 900 games each (*):
 
 | Result weight | Passes | Elo in the pool |
 |---|---|---|
@@ -91,7 +111,7 @@ this little data, and training twice as long made things worse (the
 held-out loss rises too: 0.02187 -> 0.02229).
 
 Second round, lower weights, same 10.5M positions and conditions (900 games
-each, positions from `MoruMori-1 openings`):
+each, positions from `MoruMori-1 openings`) (*):
 
 | Result weight | Elo in the pool |
 |---|---|
@@ -101,7 +121,7 @@ each, positions from `MoruMori-1 openings`):
 | 0.3 | -70 +/- 16 |
 
 Third round, on 18.2M positions, with the best 10.5M network and the 0.1.0
-network in the pool (800 games each):
+network in the pool (800 games each) (*):
 
 | Network | Elo in the pool |
 |---|---|
@@ -111,11 +131,10 @@ network in the pool (800 games each):
 | 18.2M, weight 0.2 | +30 +/- 20 |
 | 0.1.0 (10.5M, weight 0.5) | -221 +/- 26 |
 
-So anything from 0.0 to 0.1 is right, the game result adds nothing
-measurable at this stage, and 0.5 cost about 200 Elo. Seven more million
-positions were worth roughly 20 Elo here, inside the error margins. The
-optimum will move as the data grows and the scores in it get better; test
-again then.
+So a low weight is right and 0.5 cost about 200 Elo (confirmed on the clock
+by 0.2.0 against 0.1.0). Given the correction above, these tables do not
+separate 0.0, 0.1 and 0.2 from each other, nor show what the extra seven
+million positions were worth.
 
 **Wider is better even with little data.** Held-out loss at 5.5M positions:
 64 hidden 0.02302, 128 hidden 0.02272, 256 hidden 0.02218. Not yet matched.

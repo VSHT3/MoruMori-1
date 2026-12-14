@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Round robin between networks, every move searched to a fixed number of
+# nodes, so the result does not depend on machine load (and says nothing
+# about speed: compare networks of different sizes on the clock as well).
+#
+#   scripts/nets.sh a=nets/a.nnue b=nets/b.nnue c=@engines/wide ...
+#
+# name=file.nnue plays $ENGINE with that network; name=@binary plays another
+# binary with the network built into it (for a different network shape).
+#   ENGINE  binary for the name=file form     (default target/release/MoruMori-1)
+#   NODES   nodes per move                    (default 30000)
+#   ROUNDS  openings per pair of networks     (default 100, see below)
+#   CONC    games at once                     (default 16)
+#   SEED    opening shuffle                   (default 1)
+#
+# fastchess numbers the pairings of a round robin consecutively and gives
+# pairing i the opening i mod ROUNDS. If ROUNDS shares a factor with the
+# number of pairings per round, an opening keeps returning to the same pair
+# of players, and at fixed nodes that replays the identical game: with ten
+# pairings and 100 rounds each pair meets on only ten openings, ten times
+# each, and the reported error margin is far too small. ROUNDS is therefore
+# raised until it has no common factor with the number of pairings; then
+# every pair plays every opening exactly once, both colours.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ENGINE=${ENGINE:-target/release/MoruMori-1}
+NODES=${NODES:-30000}
+ROUNDS=${ROUNDS:-100}
+CONC=${CONC:-16}
+SEED=${SEED:-1}
+(( $# >= 2 )) || { echo "usage: scripts/nets.sh name=net.nnue name=net.nnue ..." >&2; exit 2; }
+
+players=()
+for spec in "$@"; do
+  name=${spec%%=*}
+  what=${spec#*=}
+  if [[ $what == @* ]]; then
+    [[ -x ${what#@} ]] || { echo "no such binary: ${what#@}" >&2; exit 2; }
+    players+=(-engine "cmd=${what#@}" "name=$name")
+  else
+    [[ -f $what ]] || { echo "no such network: $what" >&2; exit 2; }
+    players+=(-engine "cmd=$ENGINE" "name=$name" "option.EvalFile=$what")
+  fi
+done
+
+pairings=$(( $# * ($# - 1) / 2 ))
+gcd() { local a=$1 b=$2; while (( b )); do local t=$(( a % b )); a=$b; b=$t; done; echo "$a"; }
+while (( $(gcd "$ROUNDS" "$pairings") != 1 )); do ROUNDS=$(( ROUNDS + 1 )); done
+
+BOOK=$(bash scripts/openings.sh "$ENGINE")
+echo "$# networks, $pairings pairings, $ROUNDS openings per pair, $NODES nodes per move, seed $SEED"
+fastchess "${players[@]}" \
+  -each "nodes=$NODES" option.Hash=32 option.Threads=1 \
+  -openings "file=$BOOK" format=epd order=random -srand "$SEED" \
+  -games 2 -rounds "$ROUNDS" -repeat \
+  -concurrency "$CONC" -recover -ratinginterval 0 | sed -n '/^Rank/,/^---/p'
+rm -f config.json

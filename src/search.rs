@@ -370,17 +370,21 @@ impl Picker {
 
 impl Worker {
     pub fn new(id: usize, sh: Arc<Shared>) -> Worker {
+        // UCI tuning can enable these tables after the workers are created.
+        let optional = |enabled, size| {
+            if cfg!(feature = "tune") || enabled { vec![0; size] } else { Vec::new() }
+        };
         Worker {
             id,
             sh,
             main_hist: vec![0; 2 * 4 * 4096],
-            pawn_hist: vec![0; PAWN_HIST * 768],
-            cont_corr: vec![0; 769 * 769],
+            pawn_hist: optional(f_pawn_hist() != 0, PAWN_HIST * 768),
+            cont_corr: optional(f_cont_corr() != 0, 769 * 769),
             capt_hist: vec![0; 12 * 64 * 7],
             cont_hist: vec![0; 769 * 768],
             pawn_corr: vec![0; 2 * CORR_SIZE],
             nonpawn_corr: vec![0; 4 * CORR_SIZE],
-            piece_corr: vec![0; 4 * CORR_SIZE],
+            piece_corr: optional(f_piece_corr() != 0, 4 * CORR_SIZE),
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
             nnue: Accumulators::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
@@ -1325,10 +1329,9 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits) -> SearchResu
         n.store(0, Relaxed);
     }
     let (main, helpers) = workers.split_first_mut().unwrap();
-    let keys = main.keys.clone();
     let result = std::thread::scope(|scope| {
         for h in helpers.iter_mut() {
-            h.keys.clone_from(&keys);
+            h.keys.clone_from(&main.keys);
             let helper_limits = Limits { silent: true, ..Limits::default() };
             std::thread::Builder::new()
                 .stack_size(16 << 20)

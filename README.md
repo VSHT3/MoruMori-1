@@ -158,6 +158,29 @@ trainer's integer arithmetic exactly on sample positions. A network placed at
 
 ## Testing
 
+`OPENINGS=v2` selects our own eight-ply, search-filtered opening set for
+SPRT, SPSA and baseline matches. `OPENING_COUNT` defaults to 8192 for v2.
+The cache key includes the generator build and network. Keep the default
+v1 set for comparisons with previous v1 matches.
+
+For reproducible search tuning on a busy machine, build with `--features
+tune` as below, then run e.g. `scripts/spsa.py --nodes 5000 --seed 17
+--only rfp_margin --state data/rfp.json`. Fixed-node runs exclude clock
+parameters. Disabled experiments' weights are not tuned. Resume with
+the same arguments, engine, network and opening set; use a new state file
+for changed settings or a legacy checkpoint. Validate candidates on fresh
+paired openings. Clock trials are still needed to measure speed effects.
+
+`target/release/MoruMori-1 review <match.pgn> 150000` reviews our completed
+annotated fastchess files, not arbitrary PGNs. It checks the candidate
+(MoruMori-1, new or plus), screening the largest drop between successive
+own evaluations per game (at least a pawn, starting within ±3 pawns).
+It searches for another move and rechecks both children independently
+at the given nodes per search. TSV rows show alternatives preferred by
+at least 100 cp, from the mover's perspective. Game numbers are file order.
+Repeat at a larger budget: these are leads, not proven blunders or training
+labels. No analysis runs during a game.
+
 ```
 cargo test --release                 # unit and consistency tests
 cargo test --release -- --ignored    # full-depth perft

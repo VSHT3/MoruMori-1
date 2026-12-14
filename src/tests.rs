@@ -89,6 +89,8 @@ fn fen_round_trip() {
 #[test]
 fn attack_map_matches_attackers() {
     for pos in random_positions(2000, 23) {
+        let attackers = pos.attackers_to(pos.king_sq(pos.stm), pos.occ());
+        assert_eq!(pos.checkers, attackers & pos.colors[pos.stm ^ 1], "{}", pos.fen());
         for c in [WHITE, BLACK] {
             let map = pos.attacks_by(c);
             for sq in 0..64 {

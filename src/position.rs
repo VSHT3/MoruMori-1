@@ -338,7 +338,11 @@ impl Position {
         let them = self.colors[us ^ 1];
         let ksq = self.king_sq(us);
         let occ = self.occ();
-        self.checkers = self.attackers_to(ksq, occ) & them;
+        // The pin scan already visits every aligned enemy slider. A clear
+        // ray is check, so no occupied-board slider lookups are needed here.
+        self.checkers = ((pawn_attacks(us, ksq) & self.pieces[PAWN])
+            | (knight_attacks(ksq) & self.pieces[KNIGHT])
+            | (king_attacks(ksq) & self.pieces[KING])) & them;
         self.pinned = 0;
         let mut snipers = ((rook_attacks(ksq, 0) & (self.pieces[ROOK] | self.pieces[QUEEN]))
             | (bishop_attacks(ksq, 0) & (self.pieces[BISHOP] | self.pieces[QUEEN])))
@@ -346,7 +350,9 @@ impl Position {
         while snipers != 0 {
             let s = pop_lsb(&mut snipers);
             let blockers = between(ksq, s) & occ;
-            if blockers & (blockers.wrapping_sub(1)) == 0 {
+            if blockers == 0 {
+                self.checkers |= bit(s);
+            } else if blockers.is_power_of_two() {
                 self.pinned |= blockers & self.colors[us];
             }
         }

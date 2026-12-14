@@ -1,6 +1,7 @@
 //! Attack tables. Leapers are compile-time constants; sliders use a table per
-//! square indexed by PEXT (BMI2) or, on CPUs without it, by magic multipliers
-//! found at startup.
+//! square indexed by PEXT (BMI2) or our precomputed magic multipliers.
+
+mod factors;
 
 use crate::types::*;
 
@@ -81,9 +82,7 @@ fn index(m: &Magic, occ: u64) -> usize {
     }
 }
 
-unsafe fn init_slider(table: *mut u64, magics: *mut Magic, dirs: &[(i32, i32); 4]) {
-    #[allow(unused_mut, unused_variables)]
-    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+unsafe fn init_slider(table: *mut u64, magics: *mut Magic, dirs: &[(i32, i32); 4], factors: &[u64; 64]) {
     let mut offset = 0;
     for sq in 0..64 {
         let edges = ((RANK_1 | RANK_8) & !(RANK_1 << (8 * rank_of(sq))))
@@ -92,48 +91,18 @@ unsafe fn init_slider(table: *mut u64, magics: *mut Magic, dirs: &[(i32, i32); 4
         let bits = mask.count_ones();
         let size = 1usize << bits;
 
-        // Every subset of the mask (carry-rippler) with its true attack set.
-        let mut subsets = Vec::with_capacity(size);
+        let m = Magic { mask, magic: factors[sq], shift: 64 - bits, offset };
+        // Fill directly, checking for harmful collisions if geometry changes.
         let mut sub = 0u64;
         loop {
-            subsets.push((sub, ray_attacks(sq, sub, dirs)));
+            let att = ray_attacks(sq, sub, dirs);
+            let slot = unsafe { &mut *table.add(index(&m, sub)) };
+            assert!(*slot == 0 || *slot == att, "slider collision on square {sq}");
+            *slot = att;
             sub = sub.wrapping_sub(mask) & mask;
             if sub == 0 {
                 break;
             }
-        }
-
-        #[allow(unused_mut)]
-        let mut m = Magic { mask, magic: 0, shift: 64 - bits, offset };
-        #[cfg(not(target_feature = "bmi2"))]
-        {
-            // Sparse random candidates until one maps every subset without a
-            // harmful collision.
-            let mut next = || {
-                seed ^= seed << 13;
-                seed ^= seed >> 7;
-                seed ^= seed << 17;
-                seed
-            };
-            let mut used = vec![0u64; size];
-            'search: loop {
-                m.magic = next() & next() & next();
-                if (mask.wrapping_mul(m.magic) >> 56).count_ones() < 6 {
-                    continue;
-                }
-                used.iter_mut().for_each(|u| *u = 0);
-                for &(occ, att) in &subsets {
-                    let i = index(&m, occ) - offset;
-                    if used[i] != 0 && used[i] != att {
-                        continue 'search;
-                    }
-                    used[i] = att;
-                }
-                break;
-            }
-        }
-        for &(occ, att) in &subsets {
-            unsafe { *table.add(index(&m, occ)) = att };
         }
         unsafe { *magics.add(sq) = m };
         offset += size;
@@ -143,8 +112,8 @@ unsafe fn init_slider(table: *mut u64, magics: *mut Magic, dirs: &[(i32, i32); 4
 /// Must run once before any slider lookup. Not thread-safe; call from main.
 pub fn init() {
     unsafe {
-        init_slider((&raw mut ROOK_TABLE).cast(), (&raw mut ROOK_MAGICS).cast(), &ROOK_DIRS);
-        init_slider((&raw mut BISHOP_TABLE).cast(), (&raw mut BISHOP_MAGICS).cast(), &BISHOP_DIRS);
+        init_slider((&raw mut ROOK_TABLE).cast(), (&raw mut ROOK_MAGICS).cast(), &ROOK_DIRS, &factors::ROOK_FACTORS);
+        init_slider((&raw mut BISHOP_TABLE).cast(), (&raw mut BISHOP_MAGICS).cast(), &BISHOP_DIRS, &factors::BISHOP_FACTORS);
         let between: *mut [u64; 64] = (&raw mut BETWEEN).cast();
         let line: *mut [u64; 64] = (&raw mut LINE).cast();
         for a in 0..64 {

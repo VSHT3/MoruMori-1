@@ -125,7 +125,12 @@ impl TT {
     pub fn probe(&self, hash: u64, ply: usize) -> Option<TTEntry> {
         for e in &self.bucket(hash).0 {
             let data = e[1].load(Relaxed);
-            if data != 0 && e[0].load(Relaxed) ^ data == hash {
+            // Stores fill the first empty slot. Slots never become empty
+            // again until the whole table is cleared between games.
+            if data == 0 {
+                break;
+            }
+            if e[0].load(Relaxed) ^ data == hash {
                 let mut entry = unpack(data);
                 entry.score = score_from_tt(entry.score, ply);
                 return Some(entry);
@@ -152,7 +157,11 @@ impl TT {
         let mut worst = i32::MAX;
         for e in &bucket.0 {
             let data = e[1].load(Relaxed);
-            if data != 0 && e[0].load(Relaxed) ^ data == hash {
+            if data == 0 {
+                slot = e;
+                break;
+            }
+            if e[0].load(Relaxed) ^ data == hash {
                 let old = unpack(data);
                 let old_age = (data >> 59) as u8;
                 if mv.is_none() {
@@ -173,12 +182,8 @@ impl TT {
                 break;
             }
             // Otherwise replace the shallowest, oldest entry.
-            let quality = if data == 0 {
-                i32::MIN
-            } else {
-                let old_age = (data >> 59) as u8;
-                (data >> 48 & 255) as i32 - 8 * (age.wrapping_sub(old_age) & AGE_MASK) as i32
-            };
+            let old_age = (data >> 59) as u8;
+            let quality = (data >> 48 & 255) as i32 - 8 * (age.wrapping_sub(old_age) & AGE_MASK) as i32;
             if quality < worst {
                 worst = quality;
                 slot = e;

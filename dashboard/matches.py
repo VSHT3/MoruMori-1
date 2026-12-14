@@ -154,6 +154,9 @@ class _Run:
             elif checkout:
                 self.commit = checkout[1][:10]
         tc = tags.get("TimeControl") or tags.get(f"{color}TimeControl")
+        nodes = re.search(r"\bnodes=(\d+)\b", tags.get("Event", ""))
+        if nodes:
+            tc = f"{int(nodes[1]):,} nodes"
         other_tc = tags.get(f"{other}TimeControl")
         if tc and tc not in {"?", "-"}:
             self.controls.add(f"{tc} vs {other_tc}" if other_tc not in (None, tc) else tc)

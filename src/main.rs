@@ -7,6 +7,7 @@ mod nnue;
 mod params;
 mod play;
 mod position;
+mod review;
 mod search;
 #[cfg(test)]
 mod tests;
@@ -62,6 +63,12 @@ fn main() {
         Some("datagen") => datagen::run(&args[1..]),
         Some("openings") => datagen::openings(),
         Some("openings2") => datagen::openings2(&args[1..]),
+        Some("review") => {
+            if let Err(e) = review::run(&args[1..]) {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
         Some("version") | Some("--version") => println!("{} {}", uci::NAME, uci::VERSION),
         Some(other) => {
             eprintln!(
@@ -70,6 +77,7 @@ fn main() {
                  \x20      MoruMori-1 play       play against it in the terminal\n\
                  \x20      MoruMori-1 bench [d]  fixed-depth search fingerprint and speed\n\
                  \x20      MoruMori-1 perft      move generator self-test\n\
+                 \x20      MoruMori-1 review <match.pgn> [nodes]   recheck our decisions\n\
                  \x20      MoruMori-1 datagen <file> [threads N] [positions N] [nodes N]"
             );
             std::process::exit(2);

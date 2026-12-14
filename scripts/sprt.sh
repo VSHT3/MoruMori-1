@@ -34,5 +34,6 @@ exec fastchess \
   -openings "file=$BOOK" format=epd order=random \
   -games 2 -rounds "$MAXROUNDS" -repeat \
   -sprt "elo0=$ELO0" "elo1=$ELO1" alpha=0.05 beta=0.05 \
-  -event "MoruMori-1 SPRT checkout=$COMMIT" -pgnout "file=$PGN" append=true \
+  -event "MoruMori-1 SPRT checkout=$COMMIT $LIMIT openings=${OPENINGS:-v1} new=${NEW_OPTS:-} base=${BASE_OPTS:-}" \
+  -pgnout "file=$PGN" append=true \
   -concurrency "$CONC" -recover -ratinginterval 0

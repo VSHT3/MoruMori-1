@@ -346,6 +346,12 @@ def main():
     ap.add_argument("--schedule", choices=("exp", "cosine"), default="cosine",
                     help="how the learning rate falls from --lr to --final-lr: by a constant factor "
                          "per step, or along half a cosine (stays high for longer)")
+    ap.add_argument("--warmup", type=float, default=0.0, metavar="FRACTION",
+                    help="raise the learning rate from nothing over this share of the steps "
+                         "(0.02 is the first 2%%) before the schedule takes over")
+    ap.add_argument("--min-ply", type=int, default=0,
+                    help="do not train on positions before this ply of their game; "
+                         "the held-out positions are not affected")
     ap.add_argument("--wdl", type=float, default=0.1, help="weight of the game result against the search score")
     ap.add_argument("--max-score", type=int, default=4000, help="drop positions with a larger |score|")
     ap.add_argument("--no-siblings", action="store_true",
@@ -404,7 +410,7 @@ def main():
     # collecting the files in a list and joining them would need it twice.
     rows = sum(Path(path).stat().st_size // RECORD for path in args.data)
     train_np = np.empty((rows, RECORD), dtype=np.uint8)
-    n, held, extreme, noisy = 0, [], 0, 0
+    n, held, extreme, noisy, skipped = 0, [], 0, 0, 0
     for path in args.data:
         raw = np.fromfile(path, dtype=np.uint8)
         data = raw[: len(raw) // RECORD * RECORD].reshape(-1, RECORD)
@@ -424,8 +430,8 @@ def main():
         # The whole game is needed to look ahead, so this comes before any
         # position is dropped.
         ahead = None
+        ply = data[:, 30:32].copy().view("<u2")[:, 0].astype(np.int32) if args.lookahead or args.min_ply else None
         if args.lookahead:
-            ply = data[:, 30:32].copy().view("<u2")[:, 0].astype(np.int32)
             ahead = look_ahead(score, ply, explored, args.lookahead, args.sigmoid_scale,
                                beside=(data[:, 27] & SIBLING_FLAG) != 0)
         keep = quiet & (np.abs(score.astype(np.int32)) <= args.max_score)
@@ -445,8 +451,13 @@ def main():
             # Only what is trained on is changed; the held-out positions keep
             # their own scores, so their error stays comparable between runs.
             data[head:, 24:26] = ahead[keep][head:].view(np.uint8).reshape(-1, 2)
-        train_np[n: n + len(data) - head] = data[head:]
-        n += len(data) - head
+        rest = data[head:]
+        if args.min_ply:
+            early = ply[keep][head:] < args.min_ply
+            skipped += int(early.sum())
+            rest = rest[~early]
+        train_np[n: n + len(rest)] = rest
+        n += len(rest)
         del raw, data
     train_np = train_np[:n]
     val = torch.from_numpy(np.concatenate(held)).to(device)
@@ -462,7 +473,7 @@ def main():
         np.random.default_rng(args.seed).shuffle(train_np.view(f"V{RECORD}").reshape(-1))
         train, pieces = None, [(i, min(i + args.chunk, n)) for i in range(0, n, args.chunk)]
     print(f"{n:,} training positions, {n_val:,} held out ({extreme:,} dropped for extreme scores, "
-          f"{noisy:,} with a capture pending)")
+          f"{noisy:,} with a capture pending" + (f", {skipped:,} before ply {args.min_ply}" if args.min_ply else "") + ")")
 
     layout = king_bucket_layouts()[args.king_buckets]
     net = Net(args.hidden, layout, args.shared_inputs).to(device)
@@ -477,11 +488,14 @@ def main():
     steps = int(args.epochs * n / args.batch)
     floor = args.final_lr / args.lr
 
+    warm = int(args.warmup * steps)
+
     def lr_factor(s):
         done = min(s, steps) / max(steps, 1)
+        ramp = min(1.0, (s + 1) / warm) if warm else 1.0
         if args.schedule == "cosine":
-            return floor + (1 - floor) * 0.5 * (1 + math.cos(math.pi * done))
-        return floor ** done
+            return ramp * (floor + (1 - floor) * 0.5 * (1 + math.cos(math.pi * done)))
+        return ramp * floor ** done
 
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_factor)
 

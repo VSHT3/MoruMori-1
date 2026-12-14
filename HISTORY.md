@@ -24,6 +24,40 @@ a public list.
 
 ## Versions
 
+### 0.2.2 (2026-12-14)
+
+Same search. The network is twice as wide, has more data, and is trained
+with weight decay and look-ahead targets.
+
+- Network: (768 -> 512) x 2 -> 1 x 8, trained on 51.0M positions: the
+  32.1M of 0.2.1 plus 24M from self-play of 0.2.1, half of them from games
+  with random moves in the first 20 plies (less the held-out games and the
+  positions with a capture pending). Weight decay 0.1 and look-ahead
+  targets at 0.9 are new; learning rate, schedule, passes and result weight
+  as in 0.2.1. Output multiplied by 0.646, which puts it at the same size
+  as 0.2.1 (k = 170 on the reference file). SHA-256
+  `bad42f54878daf9605db1150bc58cd39f8486926b363a1403f1b54b8d440b0c5`,
+  output scale 198. Bench 2352076.
+- Against 0.2.1 on the clock: **+73 +/- 24 Elo** (105 wins, 43 losses, 152
+  draws; 300 games at 5+0.05, one thread, 64 MB hash, `openings` v1, eight
+  games at a time on `nimue` with nothing else running).
+- The wider network searches 6% fewer nodes per second (4.80M against
+  5.12M on the bench, same machine). The match above includes that cost.
+- At 30000 nodes per move the same network was +113 over 0.2.1, and a
+  256-wide network from the same recipe and data about +67. On the clock
+  +73 is left of the +113. One 300-game match cannot say how much of the
+  difference is real, but gains measured at a fixed, small number of nodes
+  should be expected to shrink at the depths the clock allows; the clock
+  match is the one that counts.
+- The frozen hand-written evaluation was not played again: at 95% for
+  0.2.1 it no longer measures anything.
+- The match used the 512-wide test binary loading this network; the
+  release build gives the same node count with it, so it is the same
+  player.
+- Not in this version: 24M more positions made at half the node budget,
+  and networks 768 and 1024 wide, both trained or in training but not
+  matched. The search is untouched.
+
 ### 0.2.1 (2026-12-14)
 
 Same search, same network shape. The network is trained properly, on more

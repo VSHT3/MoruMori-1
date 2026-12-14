@@ -13,6 +13,11 @@
 #   ROUNDS  openings per pair of networks     (default 100, see below)
 #   CONC    games at once                     (default 16)
 #   SEED    opening shuffle                   (default 1)
+#   ADJUDICATE  0 plays every game to its end (default 1: a game is given up
+#           when one side has been 600 or more behind for three moves, and
+#           called a draw from move 34 when both sides have stayed within
+#           20 for eight moves: the rule the Stockfish testers use. It ends
+#           decided games early and changes very few results.)
 #
 # fastchess numbers the pairings of a round robin consecutively and gives
 # pairing i the opening i mod ROUNDS. If ROUNDS shares a factor with the
@@ -29,6 +34,8 @@ NODES=${NODES:-30000}
 ROUNDS=${ROUNDS:-100}
 CONC=${CONC:-16}
 SEED=${SEED:-1}
+adjudicate=()
+[[ ${ADJUDICATE:-1} == 0 ]] || adjudicate=(-resign movecount=3 score=600 -draw movenumber=34 movecount=8 score=20)
 (( $# >= 2 )) || { echo "usage: scripts/nets.sh name=net.nnue name=net.nnue ..." >&2; exit 2; }
 
 players=()
@@ -57,7 +64,7 @@ echo "$# networks, $pairings pairings, $ROUNDS openings per pair, $NODES nodes p
 fastchess "${players[@]}" \
   -each "nodes=$NODES" option.Hash=32 option.Threads=1 \
   -openings "file=$BOOK" format=epd order=random -srand "$SEED" \
-  -games 2 -rounds "$ROUNDS" -repeat \
+  -games 2 -rounds "$ROUNDS" -repeat "${adjudicate[@]}" \
   -concurrency "$CONC" -recover -ratinginterval 0 |
   grep -E '^(Rank| +[0-9]+ |Results of|Elo:|Games:|Ptnml)'   # table for 3+, summary for 2
 rm -f config.json

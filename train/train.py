@@ -300,7 +300,8 @@ def main():
                          "positions the network gets most wrong (held-out loss is always squared error)")
     ap.add_argument("--weight-decay", type=float, default=0.01)
     ap.add_argument("--resume", help="checkpoint to continue from")
-    ap.add_argument("--engine", default="target/release/MoruMori-1", help="binary used to verify the export")
+    ap.add_argument("--engine", default="target/release/MoruMori-1", help="binary used to verify the export; it must be built for this network shape "
+                         "(\"none\" skips the check)")
     ap.add_argument("--seed", type=int, default=1)
     args = ap.parse_args()
 

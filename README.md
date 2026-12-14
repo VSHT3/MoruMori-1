@@ -144,17 +144,44 @@ cut off before evaluating cost nothing.
 
 ```
 mkdir -p data nets
-MoruMori-1 datagen data/gen.bin threads 30 nodes 5000     # self-play games
+MoruMori-1 datagen data/gen.bin threads 30 nodes 5000 positions 40000000   # self-play games
 uv venv .venv && uv pip install --python .venv/bin/python torch numpy
 .venv/bin/python train/train.py --data data/gen.bin --out nets/new.nnue
+scripts/nets.sh old=nets/MoruMori-1.nnue new=nets/new.nnue                  # which is stronger?
 ```
 
 `datagen` starts each game with a few random moves, then plays with a fixed
-node budget per move and records quiet positions with the search score and
-the game result. `train/train.py` fits the network on a GPU, writes it in the
-engine's integer format and then checks that the engine reproduces the
-trainer's integer arithmetic exactly on sample positions. A network placed at
-`nets/MoruMori-1.nnue` is built into the binary.
+node budget per move and records every position where the side to move is
+not in check, with the search score and the game result. Always give it a
+`positions` limit; creating `<file>.stop` ends a run early. Positions whose
+best move is a capture or promotion are marked and left out of training,
+and `explore N` (off by default) plays a random move now and then so that
+the games reach more unusual positions; such games are marked too and only
+their scores are used.
+
+`train/train.py` fits the network on a GPU (several million positions a
+second), writes it in the engine's integer format and then checks that the
+engine reproduces the trainer's integer arithmetic exactly on sample
+positions. Several `--data` files are simply combined; the last 2% of each is
+held out to measure the loss on games the training never saw. `HISTORY.md`
+records which settings have been tried and how they did.
+
+A network placed at `nets/MoruMori-1.nnue` is built into the binary, and
+the binary takes its shape (hidden size, king buckets) from that file. To
+try a network of another shape without replacing the bundled one:
+
+```
+.venv/bin/python train/train.py --data data/gen.bin --out nets/wide.nnue --hidden 512 --engine none
+MORUMORI_BUNDLE=nets/wide.nnue cargo build --release --target-dir target/wide
+# now that an engine of that shape exists, check it agrees with the trainer:
+.venv/bin/python train/train.py --data data/gen.bin --out nets/wide.nnue --hidden 512 \
+    --resume nets/wide.pt --epochs 0 --engine target/wide/release/MoruMori-1
+scripts/nets.sh current=nets/MoruMori-1.nnue wide=@target/wide/release/MoruMori-1
+```
+
+`scripts/nets.sh` plays a round robin at a fixed number of nodes per move,
+which is immune to machine load but blind to speed, so a wider network also
+has to prove itself on the clock (`scripts/sprt.sh`).
 
 ## Testing
 

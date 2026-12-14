@@ -52,8 +52,11 @@ with weight decay and look-ahead targets.
   So about 3260 for 0.2.2 on that scale, 45 above 0.2.1, where the direct
   match says 73. A local estimate with the caveats given under 0.2.1, not
   a CCRL rating.
-- The wider network searches 6% fewer nodes per second (4.80M against
-  5.12M on the bench, same machine). The match above includes that cost.
+- The wider network searches 13% fewer nodes per second (4.5M against
+  5.3M; median of five bench runs each, same idle machine). The match above
+  includes that cost. A first single measurement with another 512-wide
+  network had said 6%: the bench tree differs from network to network, so
+  one run of each is not a speed comparison.
 - At 30000 nodes per move the same network was +113 over 0.2.1, and a
   256-wide network from the same recipe and data about +67. On the clock
   +73 is left of the +113. One 300-game match cannot say how much of the
@@ -442,6 +445,45 @@ Swapping 12M plain positions for 12M exploration positions changes nothing
 (+3): at about 40M positions that network has no room left. The 512-wide
 one does use them: +46 over 256 on the same 51M, where it was +25 on
 41.7M. From here on more data only pays with a wider network.
+
+**Width needs data, and cheap positions are worth as much as dear ones.**
+Two round robins at 30000 nodes per move, 1010 games per network, all with
+decay 0.1, look-ahead 0.9, pinned.
+
+Widths on the same 51M positions:
+
+| network | Elo |
+|---|---|
+| 512 hidden (the 0.2.2 network) | +25 +/- 17 |
+| 512 hidden, another seed | +22 |
+| 512 hidden without the hand-evaluation data | -6 |
+| 1024 hidden | -9 |
+| 768 hidden | -10 |
+| 256 hidden (40.7M) | -22 |
+
+With the 24M positions made at half the node budget (2500 instead of 5000
+per move, so the same computing time as 12M ordinary ones):
+
+| network | positions | Elo |
+|---|---|---|
+| 768 hidden, everything | 75M | +43 +/- 16 |
+| 512 hidden, everything | 75M | +20 |
+| 512 hidden, everything but the hand-evaluation data | 65M | +15 |
+| 512 hidden, gen0-2 + the half-budget positions | 56M | -10 |
+| 512 hidden, the 0.2.2 network | 51M | -28 |
+| 512 hidden, gen0-2 + plain gen3 | 42M | -40 |
+
+- More data still pays at 512 wide: 42M, 51M, 75M give -40, -28, +20.
+- 768 hidden is 35 behind 512 on 51M positions and 22 ahead on 75M. At
+  equal nodes, that is: it searches 8% fewer per second than 512 (bench
+  medians on the idle machine: 256 wide 5.3M nps, 512 wide 4.5 to 4.6M,
+  768 wide 4.2M, 1024 wide 3.8M), so on the clock the two are about level
+  for now. The wider network becomes the choice as the data grows.
+- 24M positions at 2500 nodes beat 12M at 5000 by 30 (-10 against -40),
+  for the same computing time, and are no worse than 24M at 5000 (-28).
+  Data is generated at 2500 nodes from here on; lower budgets are untested.
+- Seeds differ by 3. Dropping the hand-evaluation data costs 31 on 51M
+  and 5 on 75M: it stays in.
 
 **Calibrating each phase of the game separately: no.** The same score
 means very different chances depending on how many pieces are left: for

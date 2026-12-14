@@ -377,6 +377,27 @@ games, nothing else running). It searches 6% fewer nodes per second (4.80M
 against 5.12M on the bench) and was +25 at equal nodes, so the two
 roughly cancel. To be repeated when there is more data.
 
+**Exploration data is worth the same as plain data, and 256 hidden is
+full.** The second 12M of generation 3 came from games with random moves
+in the first 20 plies (`explore 20`; their results are not used). All
+networks: decay 0.1, look-ahead 0.9, pinned; 1010 games each at 30000
+nodes.
+
+| network | positions | Elo |
+|---|---|---|
+| 512 hidden, gen0-3 + exploration | 51.0M | +50 +/- 16 |
+| 256 hidden, gen1-3 + exploration | 40.7M | +11 |
+| 256 hidden, gen0-3 + exploration | 51.0M | +3 |
+| 256 hidden, gen0-2 + exploration | 41.4M | +1 |
+| 256 hidden, gen0-2 + plain gen3 | 41.7M | -1 |
+| 0.2.1 | 32.1M | -64 |
+
+Swapping 12M plain positions for 12M exploration positions changes nothing
+(+1 against -1), and adding both to a 256-wide network adds nothing either
+(+3): at about 40M positions that network has no room left. The 512-wide
+one does use them: +46 over 256 on the same 51M, where it was +25 on
+41.7M. From here on more data only pays with a wider network.
+
 **Calibrating each phase of the game separately: no.** The same score
 means very different chances depending on how many pieces are left: for
 the 0.2.1 network, sigmoid(evaluation / k) fits held-out results best at

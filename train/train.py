@@ -349,17 +349,20 @@ def main():
                     help="rescale every file's scores so that sigmoid(score / K) best predicts that "
                          "file's game results, putting data labelled by different evaluations into "
                          "the same units; 0 leaves the scores as they are")
-    ap.add_argument("--lookahead", type=float, default=0.0, metavar="DECAY",
+    ap.add_argument("--lookahead", type=float, default=0.9, metavar="DECAY",
                     help="mix each position's score with the scores of the positions that followed it "
                          "in its game, each counting DECAY times the one before (see look_ahead); "
-                         "0 uses the position's own score only")
+                         "0 uses the position's own score only. 0.9 with --weight-decay 0.1 measured "
+                         "+22 to +30 Elo over plain targets; without the decay it did nothing")
     ap.add_argument("--sigmoid-scale", type=float, default=SCALE,
                     help="centipawns per unit when scores are squashed for the loss; larger values "
                          "put more weight on getting big advantages right")
     ap.add_argument("--loss-power", type=float, default=2.0,
                     help="exponent of the error in the training loss; above 2 concentrates on the "
                          "positions the network gets most wrong (held-out loss is always squared error)")
-    ap.add_argument("--weight-decay", type=float, default=0.01)
+    ap.add_argument("--weight-decay", type=float, default=0.1,
+                    help="AdamW weight decay: 0.1 gave the lowest held-out loss and the best play "
+                         "of 0 to 1.0 (HISTORY.md)")
     ap.add_argument("--pin-scale", type=float, default=170.0, metavar="K",
                     help="multiply the finished network's output so that sigmoid(evaluation / K) "
                          "best predicts the results of the games in --pin-data: gives every network "

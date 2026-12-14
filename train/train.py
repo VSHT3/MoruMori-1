@@ -374,6 +374,10 @@ def main():
     ap.add_argument("--output-scale", type=float, default=1.0,
                     help="multiply the finished network's output by this before export, "
                          "to study how the search responds to the scale of the evaluation")
+    ap.add_argument("--chunk", type=int, default=128_000_000, metavar="POSITIONS",
+                    help="positions held on the graphics card at a time. With more training data "
+                         "than this, the data stays in RAM, is shuffled once, and is trained on one "
+                         "piece at a time, so the size of the data is limited by RAM and not by the card")
     ap.add_argument("--resume", help="checkpoint to continue from")
     ap.add_argument("--engine", default="target/release/MoruMori-1", help="binary used to verify the export; it must be built for this network shape "
                          "(\"none\" skips the check)")
@@ -386,7 +390,12 @@ def main():
     # faster here and perturbs every accumulator.
     torch.backends.cuda.matmul.allow_tf32 = False
 
-    kept, held, extreme, noisy = [], [], 0, 0
+    # One array for all training positions, sized for the case that every
+    # record is kept: memory is only committed where something is written, and
+    # collecting the files in a list and joining them would need it twice.
+    rows = sum(Path(path).stat().st_size // RECORD for path in args.data)
+    train_np = np.empty((rows, RECORD), dtype=np.uint8)
+    n, held, extreme, noisy = 0, [], 0, 0
     for path in args.data:
         raw = np.fromfile(path, dtype=np.uint8)
         data = raw[: len(raw) // RECORD * RECORD].reshape(-1, RECORD)
@@ -424,11 +433,22 @@ def main():
             # Only what is trained on is changed; the held-out positions keep
             # their own scores, so their error stays comparable between runs.
             data[head:, 24:26] = ahead[keep][head:].view(np.uint8).reshape(-1, 2)
-        kept.append(data[head:])
-    train = torch.from_numpy(np.concatenate(kept)).to(device)
+        train_np[n: n + len(data) - head] = data[head:]
+        n += len(data) - head
+        del raw, data
+    train_np = train_np[:n]
     val = torch.from_numpy(np.concatenate(held)).to(device)
-    del kept, held
-    n, n_val = train.shape[0], val.shape[0]
+    del held
+    n_val = val.shape[0]
+    # Up to --chunk positions the whole set lives on the card and every pass
+    # draws its batches from all of it. Beyond that the records are shuffled
+    # once here, so that any stretch of the array is a fair sample of all
+    # files and games, and the passes go through the array a piece at a time.
+    if n <= args.chunk:
+        train, pieces = torch.from_numpy(train_np).to(device), None
+    else:
+        np.random.default_rng(args.seed).shuffle(train_np.view(f"V{RECORD}").reshape(-1))
+        train, pieces = None, [(i, min(i + args.chunk, n)) for i in range(0, n, args.chunk)]
     print(f"{n:,} training positions, {n_val:,} held out ({extreme:,} dropped for extreme scores, "
           f"{noisy:,} with a capture pending)")
 
@@ -438,7 +458,7 @@ def main():
         net.load_state_dict(torch.load(args.resume, map_location=device))
     unpack = Unpacker(layout, device)
     with torch.no_grad():
-        sample = unpack(train[:4096])[:3]
+        sample = unpack(torch.from_numpy(train_np[:4096]).to(device))[:3]
         gap = (net(*sample) - net.forward_by_lookup(*sample)).abs().max().item()
         assert gap < 1e-4, f"the two ways of computing the network disagree by {gap}"
     opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=args.weight_decay)
@@ -469,16 +489,32 @@ def main():
             total += loss_on(chunk).item() * len(chunk)
         return total / max(n_val, 1)
 
+    def batches():
+        """The batches of one pass over the training positions, on the card."""
+        if pieces is None:
+            perm = torch.randperm(n, device=device)
+            for i in range(n // args.batch):
+                yield train[perm[i * args.batch: (i + 1) * args.batch]]
+            return
+        for p in torch.randperm(len(pieces)).tolist():
+            first, last = pieces[p]
+            part = torch.from_numpy(train_np[first:last]).to(device)
+            perm = torch.randperm(last - first, device=device)
+            for i in range((last - first) // args.batch):
+                yield part[perm[i * args.batch: (i + 1) * args.batch]]
+            del part, perm
+
     start, step, running, sampled = time.time(), 0, 0.0, 0
     per_epoch = n // args.batch
+    if pieces:
+        print(f"more than --chunk {args.chunk:,}: shuffled once, trained in {len(pieces)} pieces")
     print(f"{steps:,} steps of {args.batch:,} ({per_epoch:,} per pass), hidden {args.hidden}, "
           f"{args.king_buckets} king bucket(s){' with a shared part' if net.shared else ''}, result weight {args.wdl}")
     while step < steps:
-        perm = torch.randperm(n, device=device)
-        for i in range(per_epoch):
+        for batch in batches():
             if step >= steps:
                 break
-            loss = loss_on(train[perm[i * args.batch: (i + 1) * args.batch]], args.loss_power)
+            loss = loss_on(batch, args.loss_power)
             opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()

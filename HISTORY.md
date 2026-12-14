@@ -598,10 +598,17 @@ that changes the numbers once more, slightly.
 network instead of a fixed 1/64 cut the loss caused by rounding from 0.6% to
 under 0.2% of the held-out loss.
 
-**A profile-guided build is free speed.** `scripts/pgo.sh`: 5.9% less CPU
-time on bench 13, identical node count. Repeated for 0.2.0 on an idle
-machine, three alternating runs each: 5.77M -> 5.97M nodes/s (+3.5%). The
-data generator uses such a build; releases do not yet.
+**Profile-guided builds improve speed without changing search, but measure per machine.**
+`scripts/pgo.sh` was 5.9% faster on the v0.1.0 bench at Nimue, and the 0.2.0
+build was 3.5% faster there. On the v0.2.3 M2 build, the first seven
+alternating runs showed +7.1% at depth 13 and +5.6% at depth 15. A second
+seven-run sample showed +2.1% at depth 13 and -1.5% at depth 15. Across both
+samples the per-position moves, scores and nodes were identical, but the
+speed gain did not reproduce consistently. Do not treat it as an Elo gain
+or promote the M2 PGO binary on these measurements. Recheck on an idle
+Nimue before using PGO as the release build. `scripts/pgo.sh` now selects
+the `llvm-profdata` matching `rustc`; if the Rust component is absent,
+install it with `rustup component add llvm-tools-preview`.
 
 **Can the network tell when its own evaluation is unreliable?** Probe only,
 nothing in the engine yet: a second linear output on the hidden layer,

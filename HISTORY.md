@@ -24,6 +24,30 @@ a public list.
 
 ## Versions
 
+### 0.2.3 (2026-12-14)
+
+Same search, same network shape and recipe as 0.2.2. More data: 24M
+positions made at half the node budget.
+
+- Network: (768 -> 512) x 2 -> 1 x 8, trained on 70.0M positions: those
+  of 0.2.2 plus 24M from self-play of 0.2.1 at 2500 nodes per move instead
+  of 5000 (less the held-out games and the positions with a capture
+  pending). Weight decay 0.1, look-ahead 0.9, output pinned at k = 170 as
+  before (multiplied by 0.670). SHA-256
+  `7ac39a97984a522f6ae60fc011e5001ea4f992c11b1fbf36dcc396b8bc5b1599`,
+  output scale 191. Bench 2461426.
+- Against 0.2.2 on the clock: **+33 +/- 16 Elo** (174 wins, 118 losses, 308
+  draws; 600 games at 5+0.05, one thread, 64 MB hash, `openings` v1, eight
+  games at a time on `nimue` with nothing else running).
+- At 30000 nodes per move the same network was +48 over the 0.2.2 one, so
+  about two thirds of a fixed-node gain arrived on the clock, as with 0.2.2
+  (73 of 113). Same shape, same speed: nothing else differs.
+- The match used the 512-wide test binary loading this network; the
+  release build gives the same node count with it, so it is the same
+  player.
+- Not in this version: a 768-wide network on the same data, +22 over this
+  one at equal nodes but 8% slower, so about level on the clock for now.
+
 ### 0.2.2 (2026-12-14)
 
 Same search. The network is twice as wide, has more data, and is trained

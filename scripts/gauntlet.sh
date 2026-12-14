@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Local strength estimate on the scale of the public CCRL lists: MoruMori
+# against ordinary engines that have a rating there, each at full strength.
+#
+#   scripts/gauntlet.sh [engine]
+#   TC=10+0.1  GAMES=160 (per opponent)  CONC=8  NET=other.nnue
+#   AFFINITY=0,2,4,6   CPUs to bind the games to: one kind of core only
+#   OPPONENTS=file     lines of: name  binary  blitz-rating  40/15-rating
+#
+# Measurement only (see AGENTS.md): nothing from these games may reach
+# training, tuning or test positions. The games go to data/strength/, which
+# no other script reads. Run it on an otherwise idle machine, or on cores
+# nothing else may use.
+#
+# The opponents are built from their authors' sources at the tagged version
+# and kept outside this repository; only their binaries are named here, in
+# engines/opponents/. The default set spans three families around our
+# level, with the ratings of the two lists as downloaded on 2026-12-14
+# (computerchess.org.uk, "all versions", one CPU):
+#
+#   Weiss 1.4        Blitz 3255   40/15 3207
+#   Stash 32.0             3241         3203
+#   Weiss 2.0              3319         3263
+#   Stash 35.0             3346         3303
+#   Ethereal 12.00         3391         3318
+#
+# What the number is worth. It is one rating that explains all the scores
+# at once, on each list's scale, with the margin the number of games gives.
+# It is not a list rating: the lists play a slower clock on other hardware
+# against dozens of opponents, each opponent's own rating is uncertain by
+# 10 to 18, and an engine can suit or not suit particular opponents. Expect
+# it within about 30 to 50 of what the list would say.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ENGINE=${1:-target/release/MoruMori-1}
+TC=${TC:-10+0.1}
+GAMES=${GAMES:-160}
+CONC=${CONC:-8}
+command -v fastchess >/dev/null || { echo "fastchess not found on PATH" >&2; exit 1; }
+[[ -x $ENGINE ]] || { echo "no such engine: $ENGINE" >&2; exit 1; }
+
+if [[ -n ${OPPONENTS:-} ]]; then
+  mapfile -t opponents < <(grep -v '^ *#' "$OPPONENTS" | grep .)
+else
+  opponents=(
+    "Weiss-1.4 engines/opponents/weiss-1.4 3255 3207"
+    "Stash-32 engines/opponents/stash-32 3241 3203"
+    "Weiss-2.0 engines/opponents/weiss-2.0 3319 3263"
+    "Stash-35 engines/opponents/stash-35 3346 3303"
+    "Ethereal-12.00 engines/opponents/ethereal-12.00 3391 3318"
+  )
+fi
+for line in "${opponents[@]}"; do
+  read -r name binary _ <<<"$line"
+  [[ -x $binary ]] || { echo "opponent $name: no binary at $binary" >&2; exit 1; }
+done
+
+BOOK=$(bash scripts/openings.sh "$ENGINE")
+mkdir -p data/strength
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+ours=(-engine "cmd=$ENGINE" name=MoruMori)
+[[ -n ${NET:-} ]] && ours+=("option.EvalFile=$NET")
+affinity=()
+[[ -n ${AFFINITY:-} ]] && affinity=(-use-affinity "$AFFINITY")
+uci() { printf 'uci\nquit\n' | "$1" | sed -n 's/^id name //p' | head -1; }
+echo "$(uci "$ENGINE")${NET:+ with $NET}, $TC, $GAMES games per opponent, $CONC at a time${AFFINITY:+ on CPUs $AFFINITY}, own openings, one thread, 64 MB hash"
+
+results=()
+for line in "${opponents[@]}"; do
+  read -r name binary blitz long <<<"$line"
+  out=$(fastchess "${ours[@]}" -engine "cmd=$binary" "name=$name" \
+    -each "tc=$TC" option.Hash=64 option.Threads=1 \
+    -openings "file=$BOOK" format=epd order=random \
+    -games 2 -rounds $((GAMES / 2)) -repeat \
+    -pgnout "file=data/strength/$stamp-$name.pgn" \
+    "${affinity[@]}" -concurrency "$CONC" -recover -ratinginterval 0)
+  read -r wins losses draws < <(grep -E '^Games:' <<<"$out" | tail -1 |
+    sed -E 's/.*Wins: ([0-9]+), Losses: ([0-9]+), Draws: ([0-9]+).*/\1 \2 \3/')
+  results+=("$name $blitz $long ${wins:-0} ${losses:-0} ${draws:-0} $(uci "$binary" | tr ' ' '_')")
+  echo "  against $name ($(uci "$binary")): ${wins:-?} wins, ${losses:-?} losses, ${draws:-?} draws"
+done
+rm -f config.json
+
+python3 - "${results[@]}" <<'PY'
+import math, sys
+
+rows = []
+for r in sys.argv[1:]:
+    name, blitz, long, w, l, d, _ = r.split()
+    rows.append((name, int(blitz), int(long), int(w), int(l), int(d)))
+
+
+def expected(diff):
+    return 1 / (1 + 10 ** (-diff / 400))
+
+
+def estimate(column):
+    """The one rating under which the expected points equal the points made."""
+    played = [(r[column], r[3], r[4], r[5]) for r in rows if r[3] + r[4] + r[5]]
+    points = sum(w + d / 2 for _, w, l, d in played)
+    games = sum(w + l + d for _, w, l, d in played)
+    if not games or points in (0, games):
+        return None
+    low, high = 0.0, 6000.0
+    for _ in range(60):
+        mid = (low + high) / 2
+        if sum((w + l + d) * expected(mid - a) for a, w, l, d in played) < points:
+            low = mid
+        else:
+            high = mid
+    rating = (low + high) / 2
+    # Margin: the spread of the points actually made, turned into rating by
+    # how fast the expected points move with it.
+    variance = slope = 0.0
+    for a, w, l, d in played:
+        n = w + l + d
+        s = (w + d / 2) / n
+        variance += w * (1 - s) ** 2 + d * (0.5 - s) ** 2 + l * s ** 2
+        e = expected(rating - a)
+        slope += n * math.log(10) / 400 * e * (1 - e)
+    return rating, 1.96 * math.sqrt(variance) / slope
+
+
+print()
+print(f"  {'opponent':16s} {'score':>7s}  {'on the Blitz list':>19s}  {'on the 40/15 list':>19s}")
+for name, blitz, long, w, l, d in rows:
+    n = w + l + d
+    if not n:
+        continue
+    s = (w + d / 2) / n
+    if 0 < s < 1:
+        diff = -400 * math.log10(1 / s - 1)
+        print(f"  {name:16s} {100 * s:6.1f}%  {blitz:5d} -> {blitz + diff:5.0f}        {long:5d} -> {long + diff:5.0f}")
+    else:
+        print(f"  {name:16s} {100 * s:6.1f}%  (all one way: no estimate from this opponent)")
+total = sum(w + l + d for _, _, _, w, l, d in rows)
+for label, column in (("Blitz", 1), ("40/15", 2)):
+    e = estimate(column)
+    if e:
+        print(f"about {e[0]:.0f} +/- {e[1]:.0f} on the scale of the CCRL {label} list ({total} games, local estimate)")
+PY

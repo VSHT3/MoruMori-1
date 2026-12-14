@@ -120,7 +120,13 @@ train() {
     positions=$(tr '\r' '\n' < "$LOOP/$name.train.log" | sed -n 's/^\([0-9,]*\) training positions.*/\1/p' | tr -d ,)
     loss=$(tr '\r' '\n' < "$LOOP/$name.train.log" | sed -n 's/.*held-out loss \([0-9.]*\).*/\1/p' | tail -1)
     read -r elo margin < <(match "$NETS/$name.nnue" "$NETS/best.nnue") || true
-    read -r curve curve_margin < <(match "$NETS/$name.nnue" "$START") || true
+    if cmp -s "$NETS/best.nnue" "$START"; then
+      # Nothing has been promoted yet: the best network is the starting one,
+      # and the same match played twice would give the same games.
+      curve=${elo:-} curve_margin=${margin:-}
+    else
+      read -r curve curve_margin < <(match "$NETS/$name.nnue" "$START") || true
+    fi
     verdict=kept
     if [[ -n ${elo:-} ]] && awk -v e="$elo" -v p="$PROMOTE" 'BEGIN { exit !(e + 0 > p + 0) }'; then
       cp "$NETS/$name.nnue" "$NETS/best.tmp" && mv "$NETS/best.tmp" "$NETS/best.nnue"

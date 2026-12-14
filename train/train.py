@@ -220,6 +220,9 @@ def main():
     ap.add_argument("--final-lr", type=float, default=3e-6)
     ap.add_argument("--wdl", type=float, default=0.4, help="weight of the game result against the search score")
     ap.add_argument("--max-score", type=int, default=4000, help="drop positions with a larger |score|")
+    ap.add_argument("--sigmoid-scale", type=float, default=SCALE,
+                    help="centipawns per unit when scores are squashed for the loss; larger values "
+                         "put more weight on getting big advantages right")
     ap.add_argument("--resume", help="checkpoint to continue from")
     ap.add_argument("--engine", default="target/release/MoruMori-1", help="binary used to verify the export")
     ap.add_argument("--seed", type=int, default=1)
@@ -262,8 +265,9 @@ def main():
 
     def loss_on(rec):
         us, them, bucket, score, result = unpack(rec)
-        target = (1 - args.wdl) * torch.sigmoid(score / SCALE) + args.wdl * result
-        return ((torch.sigmoid(net(us, them, bucket)) - target) ** 2).mean()
+        k = args.sigmoid_scale
+        target = (1 - args.wdl) * torch.sigmoid(score / k) + args.wdl * result
+        return ((torch.sigmoid(net(us, them, bucket) * (SCALE / k)) - target) ** 2).mean()
 
     @torch.no_grad()
     def validate():

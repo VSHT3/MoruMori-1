@@ -1,6 +1,7 @@
 //! Self-play training data for the neural network evaluation.
 //!
 //!   MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]
+//!                      [random N] [explore N] [opening N] [win N]
 //!
 //! Every thread plays games against itself from randomised openings, with a
 //! small node budget per move. Quiet positions are appended to `<file>` as
@@ -340,11 +341,19 @@ pub fn run(args: &[String]) {
     let mut cfg = Config {
         nodes: 5000,
         random_plies: 8,
-        max_opening_score: 500,
+        // The three score thresholds are in the units of the network that
+        // plays. Since 0.2.1 those are fixed (a knight is about 320), and
+        // these values are for them: an opening may be up to a little less
+        // than a piece out of balance, and a game is called won once the
+        // score has been past 1200 for four moves running, where 99.9% of
+        // games go the same way. The previous values (500, 2000, 8) were
+        // set for the hand-written evaluation and then used with networks
+        // whose numbers were up to 2.7 times larger.
+        max_opening_score: 300,
         explore: 0,
-        win_score: 2000,
+        win_score: 1200,
         win_plies: 4,
-        draw_score: 8,
+        draw_score: 6,
         draw_plies: 10,
         draw_from_ply: 80,
         max_plies: 500,
@@ -359,6 +368,8 @@ pub fn run(args: &[String]) {
             ("seed", Ok(v)) => seed = v,
             ("random", Ok(v)) => cfg.random_plies = v as usize,
             ("explore", Ok(v)) => cfg.explore = (v as usize).min(1000),
+            ("opening", Ok(v)) => cfg.max_opening_score = v as i32,
+            ("win", Ok(v)) => cfg.win_score = (v as i32).max(1),
             (name, _) => {
                 eprintln!("bad option '{name} {}'", args[i + 1]);
                 return;
@@ -380,8 +391,8 @@ pub fn run(args: &[String]) {
         stop: AtomicBool::new(false),
     };
     println!(
-        "datagen: {threads} threads, {} nodes per move, {} random opening plies, explore {}/1000, seed {seed}, writing {path}",
-        cfg.nodes, cfg.random_plies, cfg.explore
+        "datagen: {threads} threads, {} nodes per move, {} random opening plies (kept within {}), explore {}/1000, won at {}, seed {seed}, writing {path}",
+        cfg.nodes, cfg.random_plies, cfg.max_opening_score, cfg.explore, cfg.win_score
     );
     let start = std::time::Instant::now();
 

@@ -14,15 +14,22 @@
 #
 # The opponents are built from their authors' sources at the tagged version
 # and kept outside this repository; only their binaries are named here, in
-# engines/opponents/. The default set spans three families around our
-# level, with the ratings of the two lists as downloaded on 2026-12-14
-# (computerchess.org.uk, "all versions", one CPU):
+# engines/opponents/. An opponent whose binary is missing is left out with
+# a note. The default set, with the ratings of the two lists as downloaded
+# on 2026-12-14 (computerchess.org.uk, "all versions", one CPU):
 #
-#   Weiss 1.4        Blitz 3255   40/15 3207
-#   Stash 32.0             3241         3203
-#   Weiss 2.0              3319         3263
-#   Stash 35.0             3346         3303
-#   Ethereal 12.00         3391         3318
+#   Ethereal 12.00   Blitz 3391   40/15 3318
+#   Stockfish 10           3512         3442
+#   Stockfish 11           3564         3491
+#
+# Choose opponents we score between about 25% and 75% against: a lopsided
+# score moves the estimate a long way for each game won or lost. (0.2.3
+# took 87% from Ethereal 12.00 at 10+0.1, so anything rated below it, such
+# as Stash 32-35 or Weiss 1.4-2.0, which were the first choice, is too weak
+# to measure with.) The clock matters as well: rating gaps are wider at
+# fast clocks, and CCRL Blitz is 2'+1" on hardware about half as fast as
+# Nimue, so TC=60+0.6 is the comparable clock here and 10+0.1 overstates
+# a lead.
 #
 # What the number is worth. It is one rating that explains all the scores
 # at once, on each list's scale, with the margin the number of games gives.
@@ -43,17 +50,18 @@ if [[ -n ${OPPONENTS:-} ]]; then
   mapfile -t opponents < <(grep -v '^ *#' "$OPPONENTS" | grep .)
 else
   opponents=(
-    "Weiss-1.4 engines/opponents/weiss-1.4 3255 3207"
-    "Stash-32 engines/opponents/stash-32 3241 3203"
-    "Weiss-2.0 engines/opponents/weiss-2.0 3319 3263"
-    "Stash-35 engines/opponents/stash-35 3346 3303"
     "Ethereal-12.00 engines/opponents/ethereal-12.00 3391 3318"
+    "Stockfish-10 engines/opponents/stockfish-10 3512 3442"
+    "Stockfish-11 engines/opponents/stockfish-11 3564 3491"
   )
 fi
+present=()
 for line in "${opponents[@]}"; do
   read -r name binary _ <<<"$line"
-  [[ -x $binary ]] || { echo "opponent $name: no binary at $binary" >&2; exit 1; }
+  if [[ -x $binary ]]; then present+=("$line"); else echo "opponent $name left out: no binary at $binary" >&2; fi
 done
+(( ${#present[@]} )) || { echo "no opponent binary found" >&2; exit 1; }
+opponents=("${present[@]}")
 
 BOOK=$(bash scripts/openings.sh "$ENGINE")
 mkdir -p data/strength

@@ -335,6 +335,35 @@ positions beyond |1500| dropped instead of |4000| +4; error to the power
 Look-ahead targets (see `--lookahead`; 1010 games each): decay 0.75 +6,
 decay 0.5 +2, against the seeds' -10. Possibly +10 to +15; not established.
 
+Weight decay sweep and look-ahead with decay (1414 games each, one pool):
+decay 0.1 with look-ahead 0.9 +30 +/- 14; decay 0.1 (two seeds) +5 and -1;
+decay 0.1 with look-ahead 0.75 +3; decay 0.05 0; look-ahead 0.9 alone -10;
+the 0.2.1 network -12; decay 0.2 -17. Decay 0.05 to 0.1 is right, and over
+four pools it has been worth +30, +20, +14 and +5 against the 0.2.1
+recipe: about +15, less than it first looked. Look-ahead 0.9 with decay
+is the best network of the pool, but 0.9 without decay and 0.75 with it
+show nothing, so it wants repeating before it is believed.
+
+**Generation 3: 12.0M positions from self-play of 0.2.1** (104,770 games,
+34% White wins, 30% draws, 35% Black wins; scores predict results best at
+k = 139). Decay 0.1, pinned, 1010 games each:
+
+| Trained on | Hidden | Held-out loss | Elo in the pool |
+|---|---|---|---|
+| gen0 to gen3 (41.7M) | 512 | 0.004119 | +33 +/- 16 |
+| gen0 to gen3 (41.7M) | 256 | 0.004201 | +8 +/- 17 |
+| gen1 to gen3 (31.4M) | 256 | (other set) | +7 +/- 16 |
+| gen0 to gen3, files rescaled to common units | 256 | (other targets) | +6 +/- 16 |
+| gen0 to gen2 (32.1M) | 256 | | -24 +/- 16 |
+| the 0.2.1 network (gen0 to gen2, decay 0.01) | 256 | | -29 +/- 16 |
+
+Twelve million positions from the stronger engine add about 33 Elo at
+equal nodes. The hand-written evaluation's 10.5M positions no longer
+contribute anything, and rescaling the files to common units still does
+not matter. And for the first time the wider network is ahead on both
+counts, held-out loss and play (+25 at equal nodes; it searches fewer
+nodes per second, so the clock has the last word).
+
 **Calibrating each phase of the game separately: no.** The same score
 means very different chances depending on how many pieces are left: for
 the 0.2.1 network, sigmoid(evaluation / k) fits held-out results best at

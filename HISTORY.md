@@ -619,6 +619,28 @@ the correlation is 0.25. So there is a signal, but a weak one, and the
 training data leaves out exactly the tactical positions where it should be
 strongest. Parked until the data includes them.
 
+**Recipe changes that other engines use, one at a time at 70M positions:
+none helps.** The data and shape of the 0.2.3 network (gen0 to gen3, 3x,
+3n; 512 wide), one change each, against the 0.2.3 network itself, which
+the default recipe reproduces byte for byte. 30000 nodes per move, 1010
+games each:
+
+| Change | Against the default | Held-out error against the score |
+|---|---|---|
+| (default: result weight 0.1, peak rate 4e-3, no warm-up, all plies) | | 0.003794 |
+| result weight 0.2 | -10 +/- 16 | 0.004474 |
+| result weight 0.3 | -33 +/- 16 | 0.005388 |
+| warm-up over the first 2% of the steps | +1 +/- 16 | 0.003806 |
+| peak rate 2e-3, with that warm-up | +4 +/- 16 | 0.003804 |
+| no positions before ply 16 | -3 +/- 16 | 0.003821 |
+
+More weight on the game result costs strength in step with what it costs
+in agreement with the search score, so 0.1 stays. Engines trained on a
+billion positions report 0.3 to 0.5 as best; that is worth another look
+past 300M, not before. The other three are inside the margin: nothing to
+adopt, and nothing lost by leaving the trainer's options (`--warmup`,
+`--min-ply`) off.
+
 **Measurements made before the project-only rule** (kept as history; since
 2026-12-14 outside engines are allowed again for strength estimates only,
 see the 0.2.1 entry): against Stockfish limited to a stated rating at 5+0.05, the

@@ -25,23 +25,28 @@ pub const OUTPUT_BUCKETS: usize = 8;
 /// King bucket for each square of the queenside half (a1, b1, c1, d1, a2, ...).
 pub const KING_BUCKETS: [u8; 32] = [0; 32];
 
+/// Accumulator values are stored in 255ths.
 const QA: i32 = 255;
-const QB: i32 = 64;
-const SCALE: i32 = 400;
+const SCALE: i64 = 400;
 
 const MAGIC: &[u8; 4] = b"MGNA";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const HEADER: usize = 64;
 
 #[repr(C, align(64))]
 pub struct Network {
     ft_weights: [[i16; HIDDEN]; INPUT_BUCKETS * 768],
     ft_bias: [i16; HIDDEN],
+    /// At most 127 in magnitude, in `qb`-ths.
     out_weights: [[i16; 2 * HIDDEN]; OUTPUT_BUCKETS],
-    out_bias: [i16; OUTPUT_BUCKETS],
+    out_bias: [i32; OUTPUT_BUCKETS],
+    /// Scale of the output weights, chosen by the trainer to use their full range.
+    qb: i32,
 }
 
-const PARAMS: usize = INPUT_BUCKETS * 768 * HIDDEN + HIDDEN + OUTPUT_BUCKETS * 2 * HIDDEN + OUTPUT_BUCKETS;
+/// Bytes of weights in a network file.
+const BODY: usize =
+    2 * (INPUT_BUCKETS * 768 * HIDDEN + HIDDEN + OUTPUT_BUCKETS * 2 * HIDDEN) + 4 * OUTPUT_BUCKETS;
 
 static NETWORK: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
 
@@ -68,9 +73,13 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
             "network shape {shape:?} does not match this build ({HIDDEN}, {INPUT_BUCKETS}, {OUTPUT_BUCKETS}) or its king buckets"
         ));
     }
+    let qb = word(12) as i32;
+    if !(1..=1024).contains(&qb) {
+        return Err(format!("network output scale {qb} out of range"));
+    }
     let body = &bytes[HEADER..];
-    if body.len() != PARAMS * 2 {
-        return Err(format!("network file holds {} bytes of weights, expected {}", body.len(), PARAMS * 2));
+    if body.len() != BODY {
+        return Err(format!("network file holds {} bytes of weights, expected {BODY}", body.len()));
     }
     // The struct is plain i16 arrays in file order; any padding stays zero.
     let layout = std::alloc::Layout::new::<Network>();
@@ -81,12 +90,19 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
         }
         Box::from_raw(p)
     };
-    let mut values = body.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]));
+    let (words, biases) = body.split_at(BODY - 4 * OUTPUT_BUCKETS);
+    let mut values = words.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]));
     let mut fill = |dst: &mut [i16]| dst.iter_mut().for_each(|d| *d = values.next().unwrap());
     net.ft_weights.iter_mut().for_each(|row| fill(row));
     fill(&mut net.ft_bias);
     net.out_weights.iter_mut().for_each(|row| fill(row));
-    fill(&mut net.out_bias);
+    for (dst, b) in net.out_bias.iter_mut().zip(biases.chunks_exact(4)) {
+        *dst = i32::from_le_bytes(b.try_into().unwrap());
+    }
+    net.qb = qb;
+    if net.out_weights.iter().flatten().any(|w| w.unsigned_abs() > 127) {
+        return Err("network output weight out of range".into());
+    }
     Ok(net)
 }
 
@@ -417,7 +433,7 @@ impl Accumulators {
         let weights = &net.out_weights[bucket];
         let sum = activate(&e.vals[pos.stm], &weights[..HIDDEN])
             + activate(&e.vals[pos.stm ^ 1], &weights[HIDDEN..]);
-        (sum / QA + net.out_bias[bucket] as i32) * SCALE / (QA * QB)
+        ((sum / QA + net.out_bias[bucket]) as i64 * SCALE / (QA * net.qb) as i64) as i32
     }
 }
 
@@ -431,12 +447,13 @@ pub fn evaluate_fresh(net: &Network, pos: &Position) -> i32 {
 /// A network of small random weights, for testing the bookkeeping.
 #[cfg(test)]
 pub fn random_network(mut seed: u64) -> Box<Network> {
-    let mut bytes = vec![0u8; HEADER + PARAMS * 2];
+    let mut bytes = vec![0u8; HEADER + BODY];
     bytes[0..4].copy_from_slice(MAGIC);
     for (i, word) in [VERSION, HIDDEN as u32, INPUT_BUCKETS as u32, OUTPUT_BUCKETS as u32].iter().enumerate() {
         bytes[4 + 4 * i..8 + 4 * i].copy_from_slice(&word.to_le_bytes());
     }
     bytes[20..52].copy_from_slice(&KING_BUCKETS);
+    bytes[52..56].copy_from_slice(&64u32.to_le_bytes());
     for pair in bytes[HEADER..].chunks_exact_mut(2) {
         seed ^= seed << 13;
         seed ^= seed >> 7;

@@ -22,11 +22,16 @@ import torch
 import torch.nn.functional as F
 
 RECORD = 32
-QA, QB, SCALE = 255, 64, 400
+QA, SCALE = 255, 400
 OUTPUT_BUCKETS = 8
-MAGIC, VERSION, HEADER = b"MGNA", 1, 64
-# Largest weight that still fits the engine's integer arithmetic.
-CLIP = 127 / QB
+MAGIC, VERSION, HEADER = b"MGNA", 2, 64
+# Feature weights are stored in 255ths as 16-bit integers; this bound keeps
+# the sum of 32 of them from overflowing.
+FT_CLIP = 1.98
+# Output weights are stored as integers of at most 127 in QB-ths, where QB is
+# chosen at export to use that range fully. Bounding them keeps QB >= 128.
+OUT_CLIP = 127 / 128
+MAX_QB = 512
 
 
 def king_bucket_layouts():
@@ -60,30 +65,32 @@ class Net(torch.nn.Module):
 
     @torch.no_grad()
     def clip(self):
-        self.ft_w.clamp_(-CLIP, CLIP)
-        self.out_w.clamp_(-CLIP, CLIP)
+        self.ft_w.clamp_(-FT_CLIP, FT_CLIP)
+        self.out_w.clamp_(-OUT_CLIP, OUT_CLIP)
 
     def quantised(self):
-        q = lambda t, s: torch.round(t.detach().double() * s).clamp(-32768, 32767).short().cpu().numpy()
-        return (
-            q(self.ft_w[: self.n_inputs], QA),
-            q(self.ft_b, QA),
-            q(self.out_w, QB),
-            q(self.out_b, QA * QB),
-        )
+        """Integer weights as the engine uses them, and the output scale QB."""
+        qb = int(min(MAX_QB, 127 / self.out_w.detach().abs().max().item()))
+        q = lambda t, s: torch.round(t.detach().double() * s).cpu().numpy().astype(np.int64)
+        ft_w, ft_b = q(self.ft_w[: self.n_inputs], QA), q(self.ft_b, QA)
+        out_w, out_b = q(self.out_w, qb), q(self.out_b, QA * qb)
+        assert np.abs(ft_w).max() < 32768 and np.abs(ft_b).max() < 32768 and np.abs(out_w).max() <= 127
+        return ft_w, ft_b, out_w, out_b, qb
 
     def export(self, path):
-        ft_w, ft_b, out_w, out_b = self.quantised()
+        ft_w, ft_b, out_w, out_b, qb = self.quantised()
         header = bytearray(HEADER)
         header[0:4] = MAGIC
         header[4:20] = np.array(
             [VERSION, self.hidden, max(self.king_buckets) + 1, OUTPUT_BUCKETS], dtype="<u4"
         ).tobytes()
         header[20:52] = bytes(self.king_buckets)
+        header[52:56] = np.array([qb], dtype="<u4").tobytes()
         with open(path, "wb") as f:
             f.write(header)
-            for part in (ft_w, ft_b, out_w, out_b):
+            for part in (ft_w, ft_b, out_w):
                 f.write(part.astype("<i2").tobytes())
+            f.write(out_b.astype("<i4").tobytes())
 
 
 class Unpacker:
@@ -138,9 +145,9 @@ def trunc_div(a, b):
     return q if (a >= 0) == (b >= 0) else -q
 
 
-def integer_eval(net, rec):
+def integer_eval(net, quantised, rec):
     """The engine's exact integer arithmetic for one record, in plain Python."""
-    ft_w, ft_b, out_w, out_b = (x.astype(np.int64) for x in net.quantised())
+    ft_w, ft_b, out_w, out_b, qb = quantised
     occ = int.from_bytes(bytes(rec[0:8]), "little")
     nibbles = [n for b in rec[8:24] for n in (int(b) & 15, int(b) >> 4)]
     pieces = [(nibbles[i], sq) for i, sq in enumerate(s for s in range(64) if occ >> s & 1)]
@@ -159,7 +166,7 @@ def integer_eval(net, rec):
     ob = min((len(pieces) - 2) // 4, OUTPUT_BUCKETS - 1)
     h = net.hidden
     total = int((acc[stm] ** 2 * out_w[ob, :h]).sum() + (acc[stm ^ 1] ** 2 * out_w[ob, h:]).sum())
-    return trunc_div((trunc_div(total, QA) + int(out_b[ob])) * SCALE, QA * QB)
+    return trunc_div((trunc_div(total, QA) + int(out_b[ob])) * SCALE, QA * qb)
 
 
 def record_fen(rec):
@@ -186,7 +193,8 @@ def record_fen(rec):
 
 def verify_against_engine(net, net_path, records, engine):
     """The engine must reproduce the integer evaluation exactly."""
-    expected = [integer_eval(net, r) for r in records]
+    quantised = net.quantised()
+    expected = [integer_eval(net, quantised, r) for r in records]
     script = f"setoption name EvalFile value {net_path}\n"
     for r in records:
         script += f"position fen {record_fen(r)}\neval\n"
@@ -294,8 +302,10 @@ def main():
         us, them, bucket, _, _ = unpack(sample)
         exact = (net(us, them, bucket) * SCALE).cpu().numpy()
     records = sample.cpu().numpy()
-    rounded = np.array([integer_eval(net, r) for r in records])
-    print(f"rounding error: mean {np.abs(exact - rounded).mean():.2f} cp, worst {np.abs(exact - rounded).max():.1f} cp")
+    quantised = net.quantised()
+    rounded = np.array([integer_eval(net, quantised, r) for r in records])
+    print(f"rounding error: mean {np.abs(exact - rounded).mean():.2f} cp, worst {np.abs(exact - rounded).max():.1f} cp "
+          f"(output scale {quantised[4]})")
     if Path(args.engine).exists():
         verify_against_engine(net, out, records[:200], args.engine)
     else:

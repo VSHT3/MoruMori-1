@@ -1,8 +1,10 @@
 target/
 data/
 engines/
-nets/*.tmp
 .venv/
 __pycache__/
 *.log
 *.pgn
+# Only the network built into the engine is kept in the repository.
+nets/*
+!nets/morgana.nnue

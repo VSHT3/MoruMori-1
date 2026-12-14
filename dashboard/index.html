@@ -121,6 +121,10 @@ dialog::backdrop{background:oklch(.2 .02 250/.45)}
 #gstatus{font-weight:620;font-size:1.05rem}
 #gmoves{height:230px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:13px/1.7 ui-monospace,monospace;display:grid;grid-template-columns:34px 1fr 1fr;align-content:start}
 #gmoves span:nth-child(3n+1){color:var(--muted)}
+#gmoves span[data-ply]{cursor:pointer;border-radius:4px;padding-left:3px}#gmoves span.at{background:var(--soft);color:var(--blue);font-weight:650}
+#side .controls{flex-wrap:wrap}#side .controls button{white-space:nowrap}
+#gnav{justify-content:center;gap:6px}#gnav button{background:var(--soft);color:var(--ink);min-width:54px;font-size:1.05rem}#gnav button:disabled{opacity:.45;cursor:default}
+#graph{cursor:pointer}
 #close{position:absolute;right:14px;top:10px;font-size:1.3rem}
 @media(max-width:820px){#game{grid-template-columns:1fr}#board{--sq:min(calc(10vw - 5px),60px)}}
 </style>
@@ -187,6 +191,7 @@ dialog::backdrop{background:oklch(.2 .02 250/.45)}
    <div id="gstatus">Pick the players and start a game.</div>
    <div id="players"></div>
    <div id="gmoves"></div>
+   <div class="row" id="gnav"><button id="gfirst" aria-label="First position" title="First position (Home)">«</button><button id="gprev" aria-label="Previous move" title="Previous move (←)">‹</button><button id="gnext" aria-label="Next move" title="Next move (→)">›</button><button id="glast" aria-label="Current position" title="Current position (End)">»</button></div>
    <table id="review" hidden></table>
   </div>
  </div>
@@ -554,11 +559,24 @@ function squaresOf(fen) {
   })
   return map
 }
+// The position on show: `seek` is a ply when you step back through the game, null to follow it.
+let seek = null, seekSerial = null
+const at = () => seek == null ? game.moves.length : Math.min(seek, game.moves.length)
+function setView(ply) {
+  if (!game) return
+  const n = game.moves.length, next = Math.max(0, Math.min(ply, n))
+  if (next !== at() && next > 0 && !muted) sound(soundOf(game.san[next - 1]))
+  seek = next === n ? null : next
+  picked = null
+  drawGame()
+}
 function drawBoard() {
-  const s = game, map = squaresOf(s.fen), turn = s.fen.split(' ')[1]
-  const targets = picked ? s.legal.filter(m => m.startsWith(picked)).map(m => m.slice(2, 4)) : []
-  const king = s.check ? Object.keys(map).find(k => map[k] === (turn === 'w' ? 'K' : 'k')) : null
-  const last = s.moves.at(-1)
+  const s = game, v = at(), past = v < s.moves.length
+  const fen = s.fens[v] ?? s.fen, map = squaresOf(fen), turn = fen.split(' ')[1]
+  const legal = past ? [] : s.legal, check = past ? /[+#]$/.test(s.san[v - 1] ?? '') : s.check
+  const targets = picked ? legal.filter(m => m.startsWith(picked)).map(m => m.slice(2, 4)) : []
+  const king = check ? Object.keys(map).find(k => map[k] === (turn === 'w' ? 'K' : 'k')) : null
+  const last = s.moves[v - 1]
   const cells = []
   for (let i = 0; i < 64; i++) {
     const row = i >> 3, col = i & 7
@@ -570,7 +588,7 @@ function drawBoard() {
     if (picked === sq) cell.classList.add('sel')
     if (king === sq) cell.classList.add('chk')
     if (targets.includes(sq)) cell.classList.add('dot')
-    if (s.legal.some(m => m.startsWith(sq)) || targets.includes(sq)) cell.classList.add('go')
+    if (legal.some(m => m.startsWith(sq)) || targets.includes(sq)) cell.classList.add('go')
     if (c) element('span', glyph[c.toLowerCase()], cell).className = c === c.toUpperCase() ? 'pw' : 'pb'
     if (col === 0) element('span', r + 1, cell).className = 'rank'
     if (row === 7) element('span', 'abcdefgh'[f], cell).className = 'file'
@@ -658,6 +676,7 @@ function drawReview(s) {
   let svg = `<svg width="${w}" height="${h}" role="img" aria-label="Expected score for White, move by move">`
   if (known.length) svg += `<polygon fill="oklch(.98 .003 250)" points="${known[0][0]},${h} ${known.map(p => p.join(',')).join(' ')} ${known.at(-1)[0]},${h}"/>`
   svg += `<path d="M0 ${h / 2}H${w}" stroke="oklch(.6 .02 250)" stroke-dasharray="3 4"/>`
+  if (seek != null) svg += `<path d="M${x(at())} 0V${h}" stroke="var(--blue)" stroke-width="2"/>`
   marks.forEach((m, i) => {
     if (!m || !['brilliant', 'great', 'miss', 'mistake', 'blunder'].includes(m.cls)) return
     const [name, , color] = CLASSES[m.cls]
@@ -687,12 +706,15 @@ function drawEval(s) {
   bar.hidden = s.status !== 'playing' || s.white === 'human' || s.black === 'human'
   if (bar.hidden) return
   // The newest verdict on this position: the running search of the side to move once it has
-  // finished a depth, until then the search the last mover ended on.
-  const live = s.thinking && s.live?.score ? s.live : null
-  const side = live ? s.thinking : s.fen.split(' ')[1] === 'w' ? 'black' : 'white'
-  const info = live || (s.moves.length ? s.info[side] : null)
+  // finished a depth, until then the search the last mover ended on. An earlier position shows
+  // the search made at it, or, where you were to move, the engine's search just before.
+  const v = at(), past = v < s.moves.length
+  const live = !past && s.thinking && s.live?.score ? s.live : null
+  let side = past ? (v % 2 ? 'black' : 'white') : live ? s.thinking : s.fen.split(' ')[1] === 'w' ? 'black' : 'white'
+  let info = past ? s.evals[v] : live || (s.moves.length ? s.info[side] : null)
+  if (past && !info?.score && v > 0) [info, side] = [s.evals[v - 1], side === 'white' ? 'black' : 'white']
   let white = .5, text = '0.0', label = 'Start position'
-  if (s.result && s.result !== '*') {
+  if (!past && s.result && s.result !== '*') {
     white = s.result === '1-0' ? 1 : s.result === '0-1' ? 0 : .5
     text = s.result === '1/2-1/2' ? '½-½' : s.result
     label = 'Result ' + text
@@ -700,7 +722,8 @@ function drawEval(s) {
     const [kind, n] = info.score, cp = side === 'white' ? n : -n
     white = expected(info.score, side)
     text = kind === 'mate' ? 'M' + Math.abs(cp) : Math.abs(cp / 100).toFixed(1)
-    label = `${nameOf(s[side])} ${live ? 'thinking' : 'after ' + moveName(s, s.moves.length)}: ${evalText(info, side)} · expected score for White ${Math.round(white * 100)}%`
+    const when = past ? (v ? 'at ' + moveName(s, v) : 'at the start') : live ? 'thinking' : 'after ' + moveName(s, s.moves.length)
+    label = `${nameOf(s[side])} ${when}: ${evalText(info, side)} · expected score for White ${Math.round(white * 100)}%`
   }
   const ahead = white >= .5, top = ahead === flipped  // the number sits at the leading side's end
   bar.classList.toggle('flip', flipped)
@@ -760,6 +783,7 @@ function drawSound() { $('gsound').textContent = muted ? 'Sound off' : 'Sound on
 function drawGame() {
   if (!game) return
   const s = game, turn = s.fen.split(' ')[1] === 'w' ? 'white' : 'black'
+  if (s.serial !== seekSerial) [seek, seekSerial] = [null, s.serial]
   moveSound(s)
   drawBoard()
   drawEval(s)
@@ -780,13 +804,21 @@ function drawGame() {
     s.san.forEach((m, i) => {
       if (i % 2 === 0) element('span', i / 2 + 1 + '.', moves)
       const cell = element('span', m, moves), mark = marks[i]
+      cell.dataset.ply = i + 1
+      cell.onclick = () => setView(i + 1)
       if (!mark) return
       badge(mark.cls, cell)
       cell.title = `${CLASSES[mark.cls][0]} · ${signed(Math.round(-mark.lost * 1000) / 10)}% expected score`
     })
-    moves.scrollTop = moves.scrollHeight
+    if (seek == null) moves.scrollTop = moves.scrollHeight
     summary(s, marks)
   }
+  const v = at(), shown = moves.querySelector('.at')
+  if (shown?.dataset.ply != v || seek == null) shown?.classList.remove('at')
+  const current = seek == null ? null : moves.querySelector(`[data-ply="${v}"]`)
+  if (current && !current.classList.contains('at')) { current.classList.add('at'); current.scrollIntoView({block: 'nearest'}) }
+  $('gfirst').disabled = $('gprev').disabled = v === 0
+  $('gnext').disabled = $('glast').disabled = seek == null
   const human = s[turn] === 'human'
   $('gstatus').textContent =
     s.status === 'error' ? 'Error: ' + s.error :
@@ -817,6 +849,7 @@ async function poll() {
 }
 function pick(sq) {
   if (!game || sending) return
+  if (seek != null) return setView(game.moves.length)  // a click on an earlier position goes back to the game
   if (picked) {
     const options = game.legal.filter(m => m.startsWith(picked + sq))
     if (options.length) {
@@ -857,7 +890,23 @@ $('arena').addEventListener('close', () => {
 })
 $('gnew').onclick = newGame
 $('gstop').onclick = () => gamePost('/game/stop')
-$('gundo').onclick = () => { picked = null; gamePost('/game/undo') }
+$('gundo').onclick = () => { picked = null; seek = null; gamePost('/game/undo') }
+$('gfirst').onclick = () => setView(0)
+$('gprev').onclick = () => setView(at() - 1)
+$('gnext').onclick = () => setView(at() + 1)
+$('glast').onclick = () => setView(game.moves.length)
+$('graph').onclick = e => {
+  const box = $('graph').getBoundingClientRect()
+  setView(Math.round((e.clientX - box.left) / box.width * game.moves.length))
+}
+document.addEventListener('keydown', e => {
+  // Arrow keys step through the game as on chess.com, unless a menu has the keyboard.
+  if (!$('arena').open || !game || e.target.closest('select, input')) return
+  const ply = {ArrowLeft: at() - 1, ArrowRight: at() + 1, ArrowUp: 0, Home: 0, ArrowDown: game.moves.length, End: game.moves.length}[e.key]
+  if (ply == null) return
+  e.preventDefault()
+  setView(ply)
+})
 $('gflip').onclick = () => { flipped = !flipped; drawGame() }
 $('gsound').onclick = () => {
   muted = !muted

@@ -359,9 +359,12 @@ def main():
     ap.add_argument("--weight-decay", type=float, default=0.01)
     ap.add_argument("--pin-scale", type=float, default=170.0, metavar="K",
                     help="multiply the finished network's output so that sigmoid(evaluation / K) "
-                         "best predicts the results of the held-out games: gives every network the "
-                         "same size of numbers, which the search's margins depend on. 170 is where "
+                         "best predicts the results of the games in --pin-data: gives every network "
+                         "the same size of numbers, which the search's margins depend on. 170 is where "
                          "the search of 0.2.x plays best (HISTORY.md); 0 leaves the output as trained")
+    ap.add_argument("--pin-data", default="data/pin-reference.bin",
+                    help="positions on which --pin-scale measures the size; keep them the same from "
+                         "one network to the next (default: the held-out positions of 0.2.1's training)")
     ap.add_argument("--output-scale", type=float, default=1.0,
                     help="multiply the finished network's output by this before export, "
                          "to study how the search responds to the scale of the evaluation")
@@ -489,25 +492,39 @@ def main():
     final_loss = validate()
     with torch.no_grad():
         against_score = against_result = 0.0
-        evals, results = [], []
         for i in range(0, n_val, 65536):
-            us, them, bucket, score, result, trusted = unpack(val[i: i + 65536])
-            value = net(us, them, bucket)
-            p = torch.sigmoid(value)
+            us, them, bucket, score, result, _ = unpack(val[i: i + 65536])
+            p = torch.sigmoid(net(us, them, bucket))
             against_score += ((p - torch.sigmoid(score / SCALE)) ** 2).sum().item()
             against_result += ((p - result) ** 2).sum().item()
-            evals.append((value * SCALE)[trusted > 0].cpu().numpy())
-            results.append(result[trusted > 0].cpu().numpy())
 
     # The size of the network's numbers. The search compares the evaluation
     # with margins in centipawns, so the same network plays differently when
     # its output is multiplied by a constant, and what size training produces
     # depends on the data, the result weight and even the learning rate.
     # Measured as for the data (fit_scale): the k for which
-    # sigmoid(evaluation / k) best predicts the results of the held-out games.
-    own_k = fit_scale(np.concatenate(evals), np.concatenate(results)) if n_val else SCALE
+    # sigmoid(evaluation / k) best predicts the results of a set of games.
+    # The same network gives a different k on different games (345 on the
+    # first network's self-play, 261 on the mix 0.2.1 was trained on), so
+    # the set has to stay the same from one network to the next: a file of
+    # positions kept for the purpose, or failing that this run's held-out
+    # positions, which is only comparable between runs on the same data.
+    reference, where = val, "this run's held-out positions"
+    if Path(args.pin_data).is_file():
+        raw = np.fromfile(args.pin_data, dtype=np.uint8)
+        reference = torch.from_numpy(raw[: len(raw) // RECORD * RECORD].reshape(-1, RECORD)).to(device)
+        where = args.pin_data
+    elif args.pin_scale:
+        print(f"warning: {args.pin_data} not found, so the output size is set on {where}")
+    with torch.no_grad():
+        evals, results = [], []
+        for i in range(0, reference.shape[0], 65536):
+            us, them, bucket, _, result, trusted = unpack(reference[i: i + 65536])
+            evals.append((net(us, them, bucket) * SCALE)[trusted > 0].cpu().numpy())
+            results.append(result[trusted > 0].cpu().numpy())
+    own_k = fit_scale(np.concatenate(evals), np.concatenate(results)) if evals else SCALE
     factor = args.output_scale * (args.pin_scale / own_k if args.pin_scale else 1.0)
-    print(f"the network's evaluation predicts held-out results best at k = {own_k:.0f}"
+    print(f"on {where} the network's evaluation predicts results best at k = {own_k:.0f}"
           + (f"; output multiplied by {factor:.3f}" if factor != 1.0 else ""))
     if factor != 1.0:
         with torch.no_grad():

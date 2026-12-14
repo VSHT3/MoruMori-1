@@ -60,12 +60,14 @@ start a search, poll a running engine or change its settings.
 **Models** lists each `v*` tag with the results its HISTORY entry reports.
 **Play** opens a board: play any released version, or pick two versions
 to watch them play each other. While two versions play, a bar beside the
-board shows who is ahead, as on chess.com: the score of the side that just
-moved, from White's side, filled as White's expected score
-sigmoid(score / 170), the units in which the scores of 0.2.1 and later
-predict results (`train.py --pin-scale`). Older versions count in other
-units, so for them the fill is approximate. Hovering over the bar shows
-the depth and score. Each version is built once from its tag
+board shows who is ahead, as on chess.com: the score of the version that
+is thinking, updated as each depth of its search finishes (between moves,
+the score the last mover's search ended on), seen from White's side and
+filled as White's expected score sigmoid(score / 170), the units in which
+the scores of 0.2.1 and later predict results (`train.py --pin-scale`).
+Older versions count in other units, so for them the fill is approximate.
+Hovering over the bar shows the depth and score; the player cards show the
+same live score. Each version is built once from its tag
 into `engines/` (needs `cargo`); the engines run only while a game is on,
 and closing the board stops an engine-only game. Board games are not
 recorded and never reach `data/` or training.

@@ -581,19 +581,23 @@ function drawEval(s) {
   // Only while two versions play: against you the bar would lag behind your own moves.
   bar.hidden = s.status !== 'playing' || s.white === 'human' || s.black === 'human'
   if (bar.hidden) return
-  // The side that moved last: its own search score is the newest verdict on this position.
-  const mover = s.fen.split(' ')[1] === 'w' ? 'black' : 'white', info = s.moves.length ? s.info[mover] : null
+  // The newest verdict on this position: the running search of the side to move once it has
+  // finished a depth, until then the search the last mover ended on.
+  const live = s.thinking && s.live?.score ? s.live : null
+  const side = live ? s.thinking : s.fen.split(' ')[1] === 'w' ? 'black' : 'white'
+  const info = live || (s.moves.length ? s.info[side] : null)
   let white = .5, text = '0.0', label = 'Start position'
   if (s.result && s.result !== '*') {
     white = s.result === '1-0' ? 1 : s.result === '0-1' ? 0 : .5
     text = s.result === '1/2-1/2' ? '½-½' : s.result
     label = 'Result ' + text
   } else if (info?.score) {
-    const [kind, n] = info.score, cp = mover === 'white' ? n : -n
+    const [kind, n] = info.score, cp = side === 'white' ? n : -n
     // From 0.2.1 on, sigmoid(score / 170) predicts the result (train.py --pin-scale); older versions use other units.
     white = kind === 'mate' ? +(cp > 0) : 1 / (1 + Math.exp(-cp / 170))
     text = kind === 'mate' ? 'M' + Math.abs(cp) : Math.abs(cp / 100).toFixed(1)
-    label = `${nameOf(s[mover])} after ${Math.ceil(s.san.length / 2)}${mover === 'white' ? '.' : '…'} ${s.san.at(-1)}: ${evalText(info, mover)} · expected score for White ${Math.round(white * 100)}%`
+    const when = live ? 'thinking' : `after ${Math.ceil(s.san.length / 2)}${side === 'white' ? '.' : '…'} ${s.san.at(-1)}`
+    label = `${nameOf(s[side])} ${when}: ${evalText(info, side)} · expected score for White ${Math.round(white * 100)}%`
   }
   const ahead = white >= .5, top = ahead === flipped  // the number sits at the leading side's end
   bar.classList.toggle('flip', flipped)
@@ -617,12 +621,16 @@ function drawGame() {
     const card = element('div', '', $('players'))
     card.className = 'player' + (s.status === 'playing' && !s.result && turn === side ? ' turn' : '')
     element('span', `${side === 'white' ? '○' : '●'} ${nameOf(s[side])}`, card)
-    element('small', s.thinking === side ? 'thinking…' : evalText(s.info[side], side), card)
+    element('small', s.thinking === side ? `thinking… ${evalText(s.live, side)}`.trim() : evalText(s.info[side], side), card)
   }
-  const moves = $('gmoves')
-  moves.replaceChildren()
-  s.san.forEach((m, i) => { if (i % 2 === 0) element('span', i / 2 + 1 + '.', moves); element('span', m, moves) })
-  moves.scrollTop = moves.scrollHeight
+  // Live scores redraw the board several times a second; rebuild the move list only when it changes.
+  const moves = $('gmoves'), key = s.serial + ':' + s.san.length
+  if (moves.dataset.key !== key) {
+    moves.dataset.key = key
+    moves.replaceChildren()
+    s.san.forEach((m, i) => { if (i % 2 === 0) element('span', i / 2 + 1 + '.', moves); element('span', m, moves) })
+    moves.scrollTop = moves.scrollHeight
+  }
   const human = s[turn] === 'human'
   $('gstatus').textContent =
     s.status === 'error' ? 'Error: ' + s.error :

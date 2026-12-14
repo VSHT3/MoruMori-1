@@ -122,11 +122,11 @@ class Engine:
         self.proc.stdin.write(''.join(line + '\n' for line in lines))
         self.proc.stdin.flush()
 
-    def until(self, done, *commands):
+    def until(self, done, *commands, each=None):
         with self.busy:
-            return self._until(done, commands)
+            return self._until(done, commands, each)
 
-    def _until(self, done, commands):
+    def _until(self, done, commands, each):
         self.send(*commands)
         lines = []
         while True:
@@ -135,19 +135,26 @@ class Engine:
                 raise RuntimeError('engine exited')
             line = line.rstrip('\n')
             lines.append(line)
+            if each:
+                each(line)
             if done(line):
                 return lines
 
     def position(self, moves):
         return 'position startpos' + (' moves ' + ' '.join(moves) if moves else '')
 
-    def best(self, moves, seconds):
-        lines = self.until(lambda l: l.startswith('bestmove'), self.position(moves), f'go movetime {int(seconds * 1000)}')
+    def best(self, moves, seconds, report=None):
+        """The move, with the depth and score of the last finished iteration.
+
+        `report`, if given, receives each iteration's depth and score while the search runs.
+        """
+        def each(line):
+            if line.startswith('info depth') and ' score ' in line:
+                report(_info(line))
+        lines = self.until(lambda l: l.startswith('bestmove'), self.position(moves),
+                           f'go movetime {int(seconds * 1000)}', each=report and each)
         info = next((l for l in reversed(lines) if l.startswith('info depth') and ' score ' in l), '')
-        depth = re.search(r' depth (\d+)', info)
-        score = re.search(r' score (cp|mate) (-?\d+)', info)
-        return lines[-1].split()[1], dict(depth=depth and int(depth[1]),
-                                          score=score and (score[1], int(score[2])))
+        return lines[-1].split()[1], _info(info)
 
     def inspect(self, moves):
         """Legal moves, FEN and whether the side to move is in check, by asking the engine."""
@@ -162,6 +169,12 @@ class Engine:
             self.proc.wait(2)
         except (OSError, subprocess.TimeoutExpired):
             self.proc.kill()
+
+
+def _info(line):
+    depth = re.search(r' depth (\d+)', line)
+    score = re.search(r' score (cp|mate) (-?\d+)', line)
+    return dict(depth=depth and int(depth[1]), score=score and (score[1], int(score[2])))
 
 
 def board(fen):
@@ -221,7 +234,8 @@ class Arena:
         self.engines = {}
         self.referee = None
         self.state = dict(serial=0, white=HUMAN, black=None, movetime=2.0, moves=[], san=[], fen=START,
-                          fens=[START], legal=[], check=False, result=None, reason=None, info={}, status='idle', error=None)
+                          fens=[START], legal=[], check=False, result=None, reason=None, info={}, thinking=None,
+                          live=None, status='idle', error=None)
 
     def snapshot(self):
         with self.lock:
@@ -246,7 +260,7 @@ class Arena:
                 engine.send('stop')
             self.state = dict(serial=serial, white=white, black=black, movetime=max(0.1, min(float(movetime), 60.0)),
                               moves=[], san=[], fen=START, fens=[START], legal=[], check=False, result=None,
-                              reason=None, info={}, status='building', error=None)
+                              reason=None, info={}, thinking=None, live=None, status='building', error=None)
         threading.Thread(target=self._run, args=(serial,), daemon=True).start()
 
     def _run(self, serial):
@@ -307,12 +321,18 @@ class Arena:
                 if player == HUMAN:
                     return
                 engine, moves, seconds = self.engines[player], list(s['moves']), s['movetime']
-                s['thinking'] = side
-            move, info = engine.best(moves, seconds)
+                s.update(thinking=side, live=None)
+
+            def report(info):
+                # Each finished depth of the running search, for the evaluation bar.
+                with self.lock:
+                    if serial == self.serial and s['moves'] == moves:
+                        s['live'] = info
+            move, info = engine.best(moves, seconds, report)
             with self.lock:
                 if serial != self.serial or s['moves'] != moves:
                     return
-                s['thinking'] = None
+                s.update(thinking=None, live=None)
                 s['info'] = {**s['info'], side: info}
                 self._push(move)
 
@@ -344,6 +364,7 @@ class Arena:
             s = self.state
             if not s['result'] and s['status'] in ('playing', 'building'):
                 s.update(result='*', reason='stopped')
+            s.update(thinking=None, live=None)
             self.serial += 1
             s['serial'] = self.serial
             for engine in self.engines.values():

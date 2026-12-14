@@ -19,11 +19,9 @@ use crate::position::Position;
 use crate::types::*;
 use std::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 
-pub const HIDDEN: usize = 256;
-pub const INPUT_BUCKETS: usize = 1;
-pub const OUTPUT_BUCKETS: usize = 8;
-/// King bucket for each square of the queenside half (a1, b1, c1, d1, a2, ...).
-pub const KING_BUCKETS: [u8; 32] = [0; 32];
+// HIDDEN, INPUT_BUCKETS, OUTPUT_BUCKETS and KING_BUCKETS: the shape of the
+// network this binary is built for, read from the network file by build.rs.
+include!(concat!(env!("OUT_DIR"), "/arch.rs"));
 
 /// Accumulator values are stored in 255ths.
 const QA: i32 = 255;
@@ -51,7 +49,7 @@ const BODY: usize =
 static NETWORK: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
 
 #[cfg(embedded_net)]
-static EMBEDDED: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/nets/MoruMori-1.nnue"));
+static EMBEDDED: &[u8] = include_bytes!(env!("MORUMORI_BUNDLED_NET"));
 
 /// The active network, if one is loaded.
 #[inline(always)]

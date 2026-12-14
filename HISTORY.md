@@ -681,6 +681,46 @@ past 300M, not before. The other three are inside the margin: nothing to
 adopt, and nothing lost by leaving the trainer's options (`--warmup`,
 `--min-ply`) off.
 
+**Positions beside the game: +72 Elo for the same generating time (our own
+idea, small scale).** A self-play game only visits positions that good play
+reaches, while the search asks the network about positions one mistake
+away from them all the time. `datagen ... siblings N` therefore takes, from
+a game position, one step that the game did not take (drawn towards moves
+the search thought nearly as good, `sibtemp`), follows the best replies
+until the position is quiet, searches that position with its own small
+budget (`sibnodes`, half the game's by default) and writes it after the
+game's records with its own score and no result (flag bit 3). The game
+itself is untouched.
+
+Test on `caelestia`, 18 threads, network 0.2.2, 2500 nodes per move:
+a plain run (20,525,340 positions at 4,776 a second) and a run with one
+side position per game position at 1250 nodes (24,005,118 records at 5,880
+a second: 12,121,447 of the games, 11,883,671 beside them). Four 256-wide
+networks, default recipe, round robin at 30000 nodes, 3030 games each:
+
+| Network | Data | Positions trained on | Elo in the pool |
+|---|---|---|---|
+| B | the run with side positions | 21.24M | +116 +/- 10 |
+| C | plain, the same generating time (19,498,034 positions) | 15.45M | +21 +/- 10 |
+| Bg | the game positions of B's run alone (`--no-siblings`) | 9.60M | -63 +/- 10 |
+| A | plain, as many game positions as B's run has | 9.61M | -72 +/- 10 |
+
+Head to head, B against C: **+71.9 +/- 11.9** (905 wins, 493 losses, 622
+draws; 2020 games, 30000 nodes).
+
+What it says. Bg and A agree, so the games of such a run are worth what
+plain games are, and the gain is the side positions. Most of it is
+quantity: a side position costs half a game position, is always quiet
+(23% of game positions are dropped for a pending capture), so the same
+time yields 1.37 times the usable positions, and going by A against C
+(+93 for 1.61 times the positions) that alone is worth about 60. Whether
+their kind adds to that is inside this test's margin. What is not known
+yet: the size of the gain at 150M positions and 512 wide (data is worth
+less per doubling there), at 1250 nodes per move, and for other ratios,
+temperatures and budgets. The laptop spends the night of 2026-12-14 on
+two such runs side by side (2500 and 1250 nodes, 9 threads each, network
+r004 of the loop) so that the budgets can be compared at equal time.
+
 **Measurements made before the project-only rule** (kept as history; since
 2026-12-14 outside engines are allowed again for strength estimates only,
 see the 0.2.1 entry): against Stockfish limited to a stated rating at 5+0.05, the

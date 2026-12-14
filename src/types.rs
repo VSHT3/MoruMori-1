@@ -190,7 +190,10 @@ impl MoveList {
     #[inline(always)]
     pub fn swap(&mut self, a: usize, b: usize) {
         debug_assert!(a < self.len && b < self.len);
-        self.moves.swap(a, b);
+        unsafe {
+            let p = self.moves.as_mut_ptr();
+            std::ptr::swap(p.add(a), p.add(b));
+        }
     }
     #[inline(always)]
     pub fn as_slice(&self) -> &[Move] {

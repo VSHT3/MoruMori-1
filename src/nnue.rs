@@ -127,9 +127,25 @@ fn view(persp: usize, ksq: usize) -> View {
     View { flip: (persp * 56) ^ mirror, bucket: KING_BUCKETS[(k >> 3) * 4 + (k & 7)] as usize }
 }
 
+/// Feature offset of each piece code as seen by each side: own pieces
+/// first, then the opponent's, 64 squares per piece type.
+const PIECE_OFFSET: [[usize; 12]; 2] = {
+    let mut t = [[0; 12]; 2];
+    let mut persp = 0;
+    while persp < 2 {
+        let mut piece = 0;
+        while piece < 12 {
+            t[persp][piece] = ((piece / 6) ^ persp) * 384 + (piece % 6) * 64;
+            piece += 1;
+        }
+        persp += 1;
+    }
+    t
+};
+
 #[inline(always)]
 fn feature(persp: usize, v: View, piece: usize, sq: usize) -> usize {
-    v.bucket * 768 + ((piece / 6) ^ persp) * 384 + (piece % 6) * 64 + (sq ^ v.flip)
+    v.bucket * 768 + PIECE_OFFSET[persp][piece] + (sq ^ v.flip)
 }
 
 #[derive(Clone, Copy)]

@@ -156,7 +156,8 @@ const ST_DONE: u8 = 7;
 /// quiet moves by history, losing captures.
 struct Picker {
     list: MoveList,
-    scores: [i32; 256],
+    /// Ordering score of each generated move; slots are written before use.
+    scores: [std::mem::MaybeUninit<i32>; MAX_MOVES],
     cur: usize,
     end: usize,
     bad_end: usize,
@@ -173,7 +174,7 @@ impl Picker {
     fn new(tt: Move, killer: Move, noisy_only: bool, cont: [usize; 3]) -> Picker {
         Picker {
             list: MoveList::new(),
-            scores: [0; 256],
+            scores: [std::mem::MaybeUninit::uninit(); MAX_MOVES],
             cur: 0,
             end: 0,
             bad_end: 0,
@@ -187,17 +188,37 @@ impl Picker {
     }
 
     #[inline(always)]
-    fn pick_best(&mut self) -> Move {
+    fn score(&self, i: usize) -> i32 {
+        debug_assert!(i < self.list.len);
+        unsafe { self.scores.get_unchecked(i).assume_init() }
+    }
+
+    #[inline(always)]
+    fn set_score(&mut self, i: usize, score: i32) {
+        debug_assert!(i < self.list.len);
+        unsafe { self.scores.get_unchecked_mut(i).write(score) };
+    }
+
+    /// Move the highest-scored remaining move to the front and return it
+    /// with its score. Requires `cur < end`.
+    #[inline(always)]
+    fn pick_best(&mut self) -> (Move, i32) {
         let mut best = self.cur;
+        let mut best_score = self.score(best);
         for i in self.cur + 1..self.end {
-            if self.scores[i] > self.scores[best] {
+            let s = self.score(i);
+            if s > best_score {
                 best = i;
+                best_score = s;
             }
         }
         self.list.swap(self.cur, best);
-        self.scores.swap(self.cur, best);
+        unsafe {
+            let p = self.scores.as_mut_ptr();
+            std::ptr::swap(p.add(self.cur), p.add(best));
+        }
         self.cur += 1;
-        self.list.get(self.cur - 1)
+        (self.list.get(self.cur - 1), best_score)
     }
 
     fn next(&mut self, pos: &Position, w: &Worker) -> Option<Move> {
@@ -225,7 +246,7 @@ impl Picker {
                         if m.is_promo() {
                             s += if m.promo_type() == QUEEN { 16000 } else { -30000 };
                         }
-                        self.scores[i] = s;
+                        self.set_score(i, s);
                     }
                     self.cur = 0;
                     self.end = self.list.len;
@@ -236,8 +257,7 @@ impl Picker {
                         self.stage = if self.noisy_only && !pos.in_check() { ST_DONE } else { ST_KILLER };
                         continue;
                     }
-                    let score = self.scores[self.cur..self.end].iter().copied().max().unwrap();
-                    let m = self.pick_best();
+                    let (m, score) = self.pick_best();
                     if m == self.tt {
                         continue;
                     }
@@ -272,10 +292,11 @@ impl Picker {
                     for i in start..self.list.len {
                         let m = self.list.get(i);
                         let pt = pos.piece_on(m.from()) * 64 + m.to();
-                        self.scores[i] = w.main_hist[side + m.from_to()] as i32
+                        let s = w.main_hist[side + m.from_to()] as i32
                             + w.cont_hist[self.cont[0] + pt] as i32
                             + w.cont_hist[self.cont[1] + pt] as i32
                             + w.cont_hist[self.cont[2] + pt] as i32;
+                        self.set_score(i, s);
                     }
                     self.cur = start;
                     self.end = self.list.len;
@@ -287,7 +308,7 @@ impl Picker {
                         self.cur = 0;
                         continue;
                     }
-                    let m = self.pick_best();
+                    let (m, _) = self.pick_best();
                     if m != self.tt && m != self.killer {
                         return Some(m);
                     }

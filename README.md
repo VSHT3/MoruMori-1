@@ -84,3 +84,25 @@ thousands of positions), legality against make-move, incremental hashing
 against recomputation, exchange evaluation, and forced-mate and draw
 recognition. Search changes are accepted on match results (sequential
 probability ratio test), not on intuition.
+
+## Contributing
+
+1. `cargo test --release` must pass, and `morgana perft` must print `ok` for
+   every position if you touched move generation.
+2. `morgana bench` prints a node count that acts as a fingerprint of the
+   search. A change meant only to speed things up or tidy the code must leave
+   it unchanged; a change to search or evaluation will move it, and then
+   needs a match: `scripts/sprt.sh <new-binary> <old-binary>`. Put the test
+   result in the commit message.
+3. Numbers in the search (margins, reductions, ...) live in `src/params.rs`.
+   Building with `--features tune` turns each into a UCI option, so a new
+   value, or a new idea behind an on/off parameter, can be tried against the
+   same binary without rebuilding:
+
+   ```
+   cargo build --release --features tune --target-dir target/tune
+   NEW_OPTS="option.rfp_margin=90" scripts/sprt.sh target/tune/release/morgana{,}
+   scripts/spsa.py        # tune all of them at once by self-play
+   ```
+4. `MORGANA_NET=<file>` (or `none`) picks the network for `bench`, `datagen`
+   and `play`; under UCI use the `EvalFile` option.

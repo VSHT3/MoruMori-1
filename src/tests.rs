@@ -85,6 +85,20 @@ fn fen_round_trip() {
     }
 }
 
+/// The all-at-once attack map must agree with asking square by square.
+#[test]
+fn attack_map_matches_attackers() {
+    for pos in random_positions(2000, 23) {
+        for c in [WHITE, BLACK] {
+            let map = pos.attacks_by(c);
+            for sq in 0..64 {
+                let attacked = pos.attackers_to(sq, pos.occ()) & pos.colors[c] != 0;
+                assert_eq!(map >> sq & 1 != 0, attacked, "{} square {sq} side {c}", pos.fen());
+            }
+        }
+    }
+}
+
 /// The incrementally updated hashes must equal those computed from scratch.
 #[test]
 fn hashes_are_incremental() {
@@ -93,6 +107,8 @@ fn hashes_are_incremental() {
         assert_eq!(pos.hash, fresh.hash, "{}", pos.fen());
         assert_eq!(pos.pawn_hash, fresh.pawn_hash, "{}", pos.fen());
         assert_eq!(pos.nonpawn_hash, fresh.nonpawn_hash, "{}", pos.fen());
+        assert_eq!(pos.minor_hash, fresh.minor_hash, "{}", pos.fen());
+        assert_eq!(pos.major_hash, fresh.major_hash, "{}", pos.fen());
         assert_eq!(pos.checkers, fresh.checkers, "{}", pos.fen());
         assert_eq!(pos.pinned, fresh.pinned, "{}", pos.fen());
     }

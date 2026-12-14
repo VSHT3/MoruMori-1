@@ -2,6 +2,10 @@
 # Is NEW stronger than BASE? Sequential test that stops as soon as the
 # answer is statistically clear.
 #   scripts/sprt.sh <new-binary> <base-binary> [tc] [elo0] [elo1]
+# Engine options can be given through the environment, for instance to try a
+# switch of a `--features tune` build against the same binary without it:
+#   NEW_OPTS="option.f_pawn_hist=1" scripts/sprt.sh target/tune/release/morgana{,}
+# NEW_OPTS, BASE_OPTS apply to one side, EACH_OPTS to both.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 NEW=$1
@@ -13,9 +17,10 @@ BOOK=${BOOK:-$HOME/.local/share/chess-tools/books/UHO_Lichess_4852_v1.epd}
 CONC=${CONC:-16}
 MAXROUNDS=${MAXROUNDS:-20000}
 
+# shellcheck disable=SC2086  # the option lists are meant to be split into words
 exec fastchess \
-  -engine "cmd=$NEW" name=new -engine "cmd=$BASE" name=base \
-  -each "tc=$TC" option.Hash=32 option.Threads=1 \
+  -engine "cmd=$NEW" name=new ${NEW_OPTS:-} -engine "cmd=$BASE" name=base ${BASE_OPTS:-} \
+  -each "tc=$TC" option.Hash=32 option.Threads=1 ${EACH_OPTS:-} \
   -openings "file=$BOOK" format=epd order=random \
   -games 2 -rounds "$MAXROUNDS" -repeat \
   -sprt "elo0=$ELO0" "elo1=$ELO1" alpha=0.05 beta=0.05 \

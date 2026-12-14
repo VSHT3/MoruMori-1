@@ -105,6 +105,26 @@ params! {
     tm_soft = 70, 30, 120;
     tm_stability = 5, 0, 10;
     tm_nodes = 135, 80, 220;
+
+    // Material scaling of the network's output: * (mat_base + material) / 32768.
+    mat_base = 24000, 12000, 40000;
+    // Strength of the continuation correction history, in 1/256ths.
+    corr_cont = 256, 64, 600;
+    // ... and of the minor-piece and major-piece correction histories.
+    corr_piece = 200, 64, 600;
+
+    // Experimental switches (0 = off, 1 = on), to be settled by matches.
+    f_mat_scale = 0, 0, 1;
+    f_halfmove = 0, 0, 1;
+    f_cont_corr = 0, 0, 1;
+    f_threat_hist = 0, 0, 1;
+    f_pawn_hist = 0, 0, 1;
+    f_qs_see = 0, 0, 1;
+    f_prior_hist = 0, 0, 1;
+    f_eval_hist = 0, 0, 1;
+    f_capt_fut = 0, 0, 1;
+    f_cutoff_cnt = 0, 0, 1;
+    f_piece_corr = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

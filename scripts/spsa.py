@@ -30,7 +30,8 @@ def engine_params(engine):
     params = {}
     for m in re.finditer(r"option name (.+?) type spin default (-?\d+) min (-?\d+) max (-?\d+)", out):
         name, default, lo, hi = m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))
-        if name.lower() not in NOT_TUNABLE:
+        # Names starting with f_ are on/off feature switches, not quantities.
+        if name.lower() not in NOT_TUNABLE and not name.startswith("f_"):
             params[name] = {"value": float(default), "min": lo, "max": hi}
     if not params:
         raise SystemExit(f"{engine} reports no tunable options; build it with --features tune")

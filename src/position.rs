@@ -82,11 +82,18 @@ pub struct Position {
     /// evaluation-correction tables.
     pub pawn_hash: u64,
     pub nonpawn_hash: [u64; 2],
+    /// Hash of knights, bishops and kings, and of rooks, queens and kings.
+    pub minor_hash: u64,
+    pub major_hash: u64,
     /// Enemy pieces giving check to the side to move.
     pub checkers: u64,
     /// Side-to-move pieces pinned to their own king.
     pub pinned: u64,
 }
+
+/// All-ones for the piece types that belong to each of the two piece hashes.
+const IN_MINOR_HASH: [u64; 6] = [0, !0, !0, 0, 0, !0];
+const IN_MAJOR_HASH: [u64; 6] = [0, 0, 0, !0, !0, !0];
 
 impl Position {
     pub fn startpos() -> Self {
@@ -106,6 +113,8 @@ impl Position {
             hash: 0,
             pawn_hash: 0,
             nonpawn_hash: [0; 2],
+            minor_hash: 0,
+            major_hash: 0,
             checkers: 0,
             pinned: 0,
         };
@@ -263,6 +272,8 @@ impl Position {
             self.pawn_hash ^= key;
         } else {
             self.nonpawn_hash[c] ^= key;
+            self.minor_hash ^= key & IN_MINOR_HASH[pt];
+            self.major_hash ^= key & IN_MAJOR_HASH[pt];
         }
     }
 
@@ -278,6 +289,8 @@ impl Position {
             self.pawn_hash ^= key;
         } else {
             self.nonpawn_hash[c] ^= key;
+            self.minor_hash ^= key & IN_MINOR_HASH[pt];
+            self.major_hash ^= key & IN_MAJOR_HASH[pt];
         }
     }
 
@@ -300,6 +313,24 @@ impl Position {
             || (king_attacks(sq) & self.pieces[KING] & them) != 0
             || (bishop_attacks(sq, occ) & (self.pieces[BISHOP] | self.pieces[QUEEN]) & them) != 0
             || (rook_attacks(sq, occ) & (self.pieces[ROOK] | self.pieces[QUEEN]) & them) != 0
+    }
+
+    /// Every square attacked by side `c`.
+    pub fn attacks_by(&self, c: usize) -> u64 {
+        let occ = self.occ();
+        let pawns = self.pieces[PAWN] & self.colors[c];
+        let mut attacked = if c == WHITE {
+            ((pawns & !FILE_A) << 7) | ((pawns & !FILE_H) << 9)
+        } else {
+            ((pawns & !FILE_A) >> 9) | ((pawns & !FILE_H) >> 7)
+        };
+        for pt in KNIGHT..=KING {
+            let mut bb = self.pieces[pt] & self.colors[c];
+            while bb != 0 {
+                attacked |= piece_attacks(pt, pop_lsb(&mut bb), occ);
+            }
+        }
+        attacked
     }
 
     fn update_check_info(&mut self) {

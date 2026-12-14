@@ -10,6 +10,10 @@
 //!
 //! Accumulators live on a stack indexed by search ply and are brought up to
 //! date lazily: a node that never asks for an evaluation never pays for one.
+//! When a king move changes a view's orientation the accumulator cannot be
+//! updated step by step; it is rebuilt from a cache holding, for every
+//! orientation, the last accumulator computed and the board it belongs to,
+//! so that only the pieces that differ have to be added or removed.
 
 use crate::position::Position;
 use crate::types::*;
@@ -119,6 +123,14 @@ struct View {
     bucket: usize,
 }
 
+impl View {
+    /// Index into the refresh cache: one slot per side, mirror state and bucket.
+    #[inline(always)]
+    fn slot(self, persp: usize) -> usize {
+        (persp * 2 + (self.flip & 1)) * INPUT_BUCKETS + self.bucket
+    }
+}
+
 #[inline(always)]
 fn view(persp: usize, ksq: usize) -> View {
     let k = ksq ^ (persp * 56);
@@ -161,9 +173,24 @@ struct Entry {
     sub: [(u8, u8); 2],
 }
 
+/// The accumulator of one view orientation and the board it was built for.
+#[derive(Clone, Copy)]
+#[repr(C, align(64))]
+struct Cached {
+    vals: [i16; HIDDEN],
+    pieces: [u64; 6],
+    colors: [u64; 2],
+}
+
 pub struct Accumulators {
     stack: Box<[Entry]>,
+    cache: Box<[Cached]>,
+    /// The network the cache was filled from.
+    cache_net: *const Network,
 }
+
+// The raw pointer is only compared, never dereferenced.
+unsafe impl Send for Accumulators {}
 
 #[inline(always)]
 fn add_sub(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], a: &[i16; HIDDEN], s: &[i16; HIDDEN]) {
@@ -193,17 +220,35 @@ fn add2_sub2(
     }
 }
 
-fn refresh(net: &Network, out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
+/// Bring the cached accumulator for this view's orientation in line with
+/// `pos` and copy it out.
+fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
     let v = view(persp, pos.king_sq(persp));
-    *out = net.ft_bias;
-    let mut occ = pos.occ();
-    while occ != 0 {
-        let sq = pop_lsb(&mut occ);
-        let w = &net.ft_weights[feature(persp, v, pos.piece_on(sq), sq)];
-        for i in 0..HIDDEN {
-            out[i] += w[i];
+    let c = &mut cache[v.slot(persp)];
+    for colour in [WHITE, BLACK] {
+        for pt in PAWN..=KING {
+            let now = pos.pieces[pt] & pos.colors[colour];
+            let was = c.pieces[pt] & c.colors[colour];
+            let piece = colour * 6 + pt;
+            let mut added = now & !was;
+            while added != 0 {
+                let w = &net.ft_weights[feature(persp, v, piece, pop_lsb(&mut added))];
+                for i in 0..HIDDEN {
+                    c.vals[i] += w[i];
+                }
+            }
+            let mut removed = was & !now;
+            while removed != 0 {
+                let w = &net.ft_weights[feature(persp, v, piece, pop_lsb(&mut removed))];
+                for i in 0..HIDDEN {
+                    c.vals[i] -= w[i];
+                }
+            }
         }
     }
+    c.pieces = pos.pieces;
+    c.colors = pos.colors;
+    *out = c.vals;
 }
 
 /// Sum over one accumulator of clamp(x, 0, QA)^2 * weight.
@@ -255,15 +300,26 @@ impl Accumulators {
             add: [(0, 0); 2],
             sub: [(0, 0); 2],
         };
-        Accumulators { stack: vec![empty; MAX_PLY + 8].into_boxed_slice() }
+        let blank = Cached { vals: [0; HIDDEN], pieces: [0; 6], colors: [0; 2] };
+        Accumulators {
+            stack: vec![empty; MAX_PLY + 8].into_boxed_slice(),
+            cache: vec![blank; 4 * INPUT_BUCKETS].into_boxed_slice(),
+            cache_net: std::ptr::null(),
+        }
     }
 
-    /// Start a search: build both views of the root position from scratch.
-    pub fn reset(&mut self, pos: &Position) {
-        let Some(net) = network() else { return };
+    /// Start a search: compute both views of the root position.
+    pub fn reset(&mut self, net: &Network, pos: &Position) {
+        if !std::ptr::eq(self.cache_net, net) {
+            // An empty board has just the biases.
+            for c in self.cache.iter_mut() {
+                *c = Cached { vals: net.ft_bias, pieces: [0; 6], colors: [0; 2] };
+            }
+            self.cache_net = net;
+        }
         let e = &mut self.stack[0];
         for persp in [WHITE, BLACK] {
-            refresh(net, &mut e.vals[persp], pos, persp);
+            refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
         }
         e.computed = [true; 2];
         e.refresh = [false; 2];
@@ -352,7 +408,7 @@ impl Accumulators {
                 }
             } else {
                 let e = &mut self.stack[ply];
-                refresh(net, &mut e.vals[persp], pos, persp);
+                refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
                 e.computed[persp] = true;
             }
         }
@@ -368,6 +424,24 @@ impl Accumulators {
 /// Evaluate a position on its own, without any search state.
 pub fn evaluate_fresh(net: &Network, pos: &Position) -> i32 {
     let mut acc = Accumulators::new();
-    acc.reset(pos);
+    acc.reset(net, pos);
     acc.evaluate(net, pos, 0)
+}
+
+/// A network of small random weights, for testing the bookkeeping.
+#[cfg(test)]
+pub fn random_network(mut seed: u64) -> Box<Network> {
+    let mut bytes = vec![0u8; HEADER + PARAMS * 2];
+    bytes[0..4].copy_from_slice(MAGIC);
+    for (i, word) in [VERSION, HIDDEN as u32, INPUT_BUCKETS as u32, OUTPUT_BUCKETS as u32].iter().enumerate() {
+        bytes[4 + 4 * i..8 + 4 * i].copy_from_slice(&word.to_le_bytes());
+    }
+    bytes[20..52].copy_from_slice(&KING_BUCKETS);
+    for pair in bytes[HEADER..].chunks_exact_mut(2) {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        pair.copy_from_slice(&((seed % 127) as i16 - 63).to_le_bytes());
+    }
+    parse(&bytes).unwrap()
 }

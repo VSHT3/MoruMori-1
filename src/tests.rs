@@ -2,6 +2,7 @@
 //! `cargo test --release -- --ignored` adds the full-depth perft suite.
 
 use crate::attacks;
+use crate::nnue;
 use crate::play::{parse_user_move, san};
 use crate::position::*;
 use crate::search::Limits;
@@ -252,4 +253,47 @@ fn recognises_draws() {
 fn search_is_deterministic() {
     let fen = "r1bqk2r/pp2bppp/2n1pn2/3p4/2PP4/2N2N2/PP2BPPP/R1BQ1RK1 b kq - 0 8";
     assert_eq!(search(fen, 9), search(fen, 9));
+}
+
+/// Accumulators updated move by move, lazily and across king moves that
+/// change a view's orientation, must equal ones computed from scratch.
+#[test]
+fn network_updates_are_exact() {
+    init();
+    let net = nnue::random_network(0x5EED);
+    let mut rng = Rng(99);
+    let mut acc = nnue::Accumulators::new();
+    let mut checked = 0;
+    for game in 0..300 {
+        let mut pos = Position::from_fen(crate::PERFT_SUITE[game % crate::PERFT_SUITE.len()].0).unwrap();
+        acc.reset(&net, &pos);
+        for ply in 1..=100 {
+            let legal = pos.legal_moves();
+            if legal.len == 0 {
+                break;
+            }
+            // Prefer king moves now and then so orientation changes are exercised.
+            let kings: Vec<Move> =
+                legal.as_slice().iter().copied().filter(|m| pos.piece_on(m.from()) % 6 == KING).collect();
+            let mv = if !kings.is_empty() && rng.next() % 4 == 0 {
+                kings[rng.next() as usize % kings.len()]
+            } else {
+                legal.get(rng.next() as usize % legal.len)
+            };
+            acc.push(ply, &pos, mv);
+            pos.make(mv);
+            // Evaluating only sometimes leaves chains of pending updates.
+            if rng.next() % 3 == 0 {
+                assert_eq!(
+                    acc.evaluate(&net, &pos, ply),
+                    nnue::evaluate_fresh(&net, &pos),
+                    "after {} in game {game} ply {ply}: {}",
+                    mv.to_uci(),
+                    pos.fen()
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 5000);
 }

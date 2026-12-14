@@ -1037,7 +1037,9 @@ impl Worker {
         self.nmp_min_ply = 0;
         self.root_nodes.fill(0);
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
-        self.nnue.reset(pos);
+        if let Some(net) = nnue::network() {
+            self.nnue.reset(net, pos);
+        }
         let game_len = self.keys.len();
 
         let legal = pos.legal_moves();

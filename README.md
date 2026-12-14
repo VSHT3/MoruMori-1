@@ -20,6 +20,19 @@ the version from Cargo, refreshes results every second and checks the
 public CCRL 40/15 and Blitz lists separately. Only the list downloads need
 internet access. No game data is uploaded by the server.
 
+The comparison shows the ranked CCRL entries by default. Choose **All
+versions** to search older builds and hardware configurations. Stockfish
+releases and human peaks have separate sources and scales; the charts
+show only years covered by those records, not head-to-head results.
+
+For local hardware numbers, build in release mode and run
+`python3 dashboard/measure.py` when the computer is idle, then reload.
+This runs a separate single-thread depth-13 benchmark and stores
+`data/benchmark.json`. Otherwise the page labels the shared measurement
+as a reference. Supported Macs report estimated whole-process power,
+not neural-network-only power or training energy. The website itself
+never starts a search, polls a running engine or changes its settings.
+
 Run commands from the repository root. `datagen` logs each completed game
 to `data/selfplay.csv` (Unix seconds, version, White result 0/1/2 for
 loss/draw/win, positions saved). `play` records finished terminal games

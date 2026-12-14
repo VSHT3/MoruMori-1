@@ -1,0 +1,15 @@
+{
+  "cpu": "Apple M2",
+  "cores": 8,
+  "date": "2026-12-14T13:43:36.389251+00:00",
+  "sha": "b9ebe98faa59",
+  "depth": 13,
+  "threads": 1,
+  "positions": 24,
+  "nodes": 2676690,
+  "nps": 4156350,
+  "elapsed": 1.063,
+  "cpu_seconds": 1.058,
+  "watts": 4.21,
+  "sample_seconds": 1.062
+}

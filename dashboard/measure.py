@@ -1,0 +1,97 @@
+"""One manual release benchmark. The website never starts or samples an engine."""
+import ctypes
+import hashlib
+import json
+import os
+import platform
+import re
+import resource
+import struct
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+NET = ROOT / 'nets/MoruMori-1.nnue'
+
+
+def network():
+    if not NET.exists():
+        return None
+    raw = NET.read_bytes()
+    magic, version, hidden, inputs, outputs = struct.unpack_from('<4s4I', raw)
+    if magic != b'MGNA' or version != 2:
+        raise ValueError('Unknown network format')
+    weights = (768 * inputs + 1) * hidden + 2 * hidden * outputs
+    if len(raw) != 64 + weights * 2 + outputs * 4:
+        raise ValueError('Network size does not match its header')
+    return dict(hidden=hidden, inputs=inputs * 768, outputs=outputs, parameters=weights + outputs,
+                bytes=len(raw), sha=hashlib.sha256(raw).hexdigest()[:12])
+
+
+def energy_reader():
+    if sys.platform != 'darwin':
+        return None
+    # Darwin sys/resource.h, rusage_info_v6: 16-byte UUID then uint64 fields.
+    # ri_energy_nj is the process energy estimate, not wall power or GPU power.
+    info = (ctypes.c_uint64 * 64)()
+    read = ctypes.CDLL(None).proc_pid_rusage
+
+    def sample(pid):
+        if read(pid, 6, ctypes.byref(info)) == 0:
+            return info[42] / 1e9
+    return sample
+
+
+def main():
+    os.chdir(ROOT)
+    net = network()
+    if not net:
+        raise SystemExit('No team network installed.')
+    executable = 'target/release/MoruMori-1'
+    environment = dict(os.environ, MORUMORI_NET=str(NET))
+    cpu = platform.processor() or platform.machine()
+    if sys.platform == 'darwin':
+        cpu = subprocess.check_output(['sysctl', '-n', 'machdep.cpu.brand_string'], text=True).strip()
+    elif sys.platform == 'linux':
+        for line in Path('/proc/cpuinfo').read_text().splitlines():
+            if line.startswith('model name'):
+                cpu = line.partition(':')[2].strip()
+                break
+    sample = energy_reader()
+    joules = sample_time = None
+    positions = 0
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    start = time.perf_counter()
+    with subprocess.Popen([executable, 'bench', '13'], stdout=subprocess.PIPE,
+                          text=True, env=environment) as process:
+        for line in process.stdout:
+            if ' cp ' in line:
+                positions += 1
+                if sample:
+                    energy = sample(process.pid)
+                    if energy:
+                        joules = energy
+                        sample_time = time.perf_counter() - start
+        if process.wait():
+            raise SystemExit('Engine benchmark failed.')
+    elapsed = time.perf_counter() - start
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    nodes, nps = map(int, re.fullmatch(r'(\d+) nodes (\d+) nps', line.strip()).groups())
+    result = dict(cpu=cpu, cores=os.cpu_count(), date=datetime.now(timezone.utc).isoformat(),
+                  sha=net['sha'], depth=13, threads=1, positions=positions, nodes=nodes, nps=nps,
+                  elapsed=round(elapsed, 3), cpu_seconds=round(after.ru_utime + after.ru_stime
+                  - before.ru_utime - before.ru_stime, 3), watts=round(joules/sample_time, 2)
+                  if sample_time else None, sample_seconds=round(sample_time, 3) if sample_time else None)
+    path = ROOT / 'data/benchmark.json'
+    path.parent.mkdir(exist_ok=True)
+    temp = path.with_suffix('.tmp')
+    temp.write_text(json.dumps(result, indent=2) + '\n')
+    temp.replace(path)
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == '__main__':
+    main()

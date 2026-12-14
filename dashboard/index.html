@@ -41,6 +41,53 @@ table{width:100%;border-collapse:collapse;text-align:right;font-size:.875rem;whi
 #plot{height:205px}
 .split{grid-template-columns:1fr 1.14fr;gap:6%}
 @media(max-width:680px){.split{grid-template-columns:1fr;gap:26px}.summary{gap:5px}.summary dt{font-size:.77rem;line-height:1.3;min-height:2.6em}.summary dd{font-size:1.25rem}#rating{gap:8px}#elo{font-size:3rem}#rating small{font-size:.88rem}button{padding:8px 10px}#plot{height:165px}}
+#compare,#machine{padding-bottom:30px}
+#compare input,#compare select{border:1px solid var(--line);border-radius:6px;padding:8px 10px;background:var(--paper);color:var(--ink);font:inherit;font-size:.86rem;max-width:100%}
+#query{flex:1;min-width:120px}
+#versions{margin:0;accent-color:var(--blue)}
+#reference[hidden]{display:none}
+#timeline{width:100%;height:115px;margin:12px 0}
+#timeline svg{width:100%;height:100%;overflow:visible}
+.toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:18px 0 8px}
+#compare button:disabled{opacity:.55;cursor:default;color:var(--muted)}
+#compare button:not([aria-pressed]):not(:disabled){color:var(--blue)}
+#compare button:not([aria-pressed]):hover{background:var(--soft)}
+#compare tbody tr:hover{background:var(--soft)}
+#compare table{table-layout:fixed;white-space:normal}
+#compare td,#compare th{padding:9px 5px}
+#compare :is(th,td):first-child{width:64px;color:var(--muted)}
+#compare :is(th,td):nth-child(2){text-align:left;overflow-wrap:anywhere}
+#compare :is(th,td):last-child{width:80px}
+#compare :is(th,td):nth-child(3){width:34%}
+#compare .ours td{color:var(--blue);font-weight:620;background:oklch(.965 .017 250)}
+.meter{height:5px;border-radius:4px;background:var(--line)}
+.meter div{height:100%;border-radius:inherit;background:var(--muted)}
+.ours .meter div{background:var(--blue)}
+#reference{display:block;color:var(--muted);font-size:.82rem;margin-top:12px}
+#compare .tabs{overflow-x:auto;max-width:100%;white-space:nowrap}
+#compare .tabs button{flex:1}
+#compare .scroll{margin-bottom:6px}
+#machine dl{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;padding:18px 0}
+#machine dd{font-size:1.16rem;font-weight:550;margin-top:4px}
+#machine dl+dl{border-top:1px solid var(--line)}
+#machine .note{margin:0}
+#scope{display:flex;align-items:center;gap:6px;font-size:.85rem;color:var(--muted)}
+#elo{display:inline-block}
+@media(prefers-reduced-motion:no-preference){
+ .changed{animation:settle .24s ease-out}
+ @keyframes settle{from{opacity:.68;transform:translateY(3px)}to{opacity:1;transform:none}}
+ #compare tbody tr{transition:background .16s ease-out}
+}
+@media(max-width:680px){
+ #machine dl{grid-template-columns:1fr 1fr}
+ #compare :is(th,td):nth-child(3){display:none}
+ #compare :is(th,td):first-child{width:52px}
+ #compare .tabs button{padding:9px 7px;font-size:.78rem}
+ #compare .tabs{width:100%}
+ .toolbar input{flex-basis:100%}
+ #compare .row{gap:6px}
+ #compare small{font-size:.78rem}
+}
 @media(prefers-reduced-motion:reduce){button{transition:none}}
 </style>
 <header>
@@ -61,6 +108,28 @@ table{width:100%;border-collapse:collapse;text-align:right;font-size:.875rem;whi
  <div><h2>Self-play results</h2><div id="strip" aria-hidden="true"></div><dl id="outcomes"></dl></div>
  <div><h2>World rankings</h2><div id="rankings" aria-live="polite">Checking CCRL…</div><p class="note">Unofficial placement compares numbers only. The rating scales and clocks differ.</p></div>
 </div>
+<section id="compare">
+ <div class="row"><h2>Rating comparison</h2>
+  <div class="tabs" role="group" aria-label="Rating source">
+   <button aria-pressed="true">40/15</button><button aria-pressed="false">Blitz</button><button aria-pressed="false">Stockfish</button><button aria-pressed="false">Humans</button>
+  </div>
+ </div>
+ <div class="toolbar">
+  <input id="query" type="search" aria-label="Search names" placeholder="Search engines">
+  <label id="scope"><input id="versions" type="checkbox">All versions</label>
+  <select id="sort" aria-label="Order"><option value="rating">Highest rated</option><option value="old">Earliest first</option><option value="new">Latest first</option></select>
+  <button id="near">Find MoruMori</button>
+ </div>
+ <p class="note" id="context"></p>
+ <div id="timeline" hidden></div>
+ <div class="scroll"><table aria-label="Ratings"><thead><tr><th id="order">Rank</th><th id="entity">Engine</th><th aria-label="Relative rating"></th><th>Rating</th></tr></thead><tbody id="ladder"></tbody></table></div>
+ <div class="row"><small id="range" aria-live="polite"></small><div><button id="first">First</button><button id="prev">Previous</button><button id="next">Next</button></div></div>
+ <a id="reference" target="_blank" rel="noreferrer"></a>
+</section>
+<section id="machine">
+ <div class="row"><h2>Network &amp; search</h2><small id="chip"></small></div>
+ <dl id="speed"></dl><dl id="net"></dl><p class="note" id="profile"></p>
+</section>
 <section><div class="row"><h2>Match history</h2><small id="matchCount"></small></div>
  <p class="note" id="hint"></p>
  <div class="scroll"><table><thead><tr><th>Date</th><th>Build</th><th>Test</th><th>Clock</th><th>Games</th><th>W / D / L</th><th>Elo / Δ</th></tr></thead><tbody></tbody></table></div>
@@ -71,7 +140,7 @@ table{width:100%;border-collapse:collapse;text-align:right;font-size:.875rem;whi
 <script>
 const $ = id => document.getElementById(id)
 const number = n => n.toLocaleString('en-US')
-const buttons = document.querySelectorAll('button')
+const buttons = document.querySelectorAll('.chart-head button')
 let data, view = 0, rated = [], boards, estimate, latest
 const signed = n => (n>0?'+':'')+n
 function element(tag, text, parent) {
@@ -138,12 +207,18 @@ function render(d) {
   $('total').textContent = number(d.games + tests + d.terminal)
   $('games').textContent = number(d.games)
   $('positions').textContent = number(d.positions)
-  $('elo').textContent = latest ? number(estimate) : '—'
+  const label = latest ? number(estimate) : '—'
+  if ($('elo').textContent !== label) {
+    $('elo').textContent = label
+    animate($('elo'))
+    if (boards && mode<2) compare(!initialized)
+    if (mode===2 && archives[mode]?.rows.length) timeline(archives[mode].rows)
+  }
   $('gain').textContent = latest ? `${signed(estimate-anchor.elo)} vs baseline` : ''
   $('basis').textContent = latest ? `${latest.history.at(-1)[0]} games · ${latest.tc} · ${number(anchor.elo)} starting estimate from 30 games` : 'No comparable baseline test yet.'
   drawRanks()
   $('since').textContent = d.first ? 'Self-play since '+new Date(d.first*1000).toLocaleDateString('en-GB',{dateStyle:'medium'}) : 'No self-play logged'
-  $('terminal').textContent = number(d.terminal)+' terminal games'
+  $('terminal').textContent = number(d.terminal)+(d.terminal===1?' terminal game':' terminal games')
   $('matchCount').textContent = number(tests)+' games'
   $('strip').replaceChildren(); $('outcomes').replaceChildren()
   ;['White wins','Draws','Black wins'].forEach((label,i) => {
@@ -155,7 +230,7 @@ function render(d) {
     element('dd',number(count)+(d.games ? ` · ${(count*100/d.games).toFixed(1)}%` : ''),group)
   })
   $('hint').textContent = tests ? 'Changes are relative to the opponent in each test. Short matches are noisy.' : 'Run scripts/elo.sh to start a match.'
-  const body = document.querySelector('tbody')
+  const body = document.querySelector('#matchCount').closest('section').querySelector('tbody')
   body.closest('table').hidden = !tests
   body.replaceChildren()
   for(const r of d.matches.slice().reverse()) {
@@ -164,18 +239,28 @@ function render(d) {
   }
   chart()
 }
+let statsTag
 async function fetchJSON(path) {
-  const response = await fetch(path)
+  const headers = path==='/stats' && statsTag ? {'If-None-Match':statsTag} : {}
+  const response = await fetch(path,{headers,cache:'no-store'})
+  if(response.status===304) return null
   if(!response.ok) throw Error(response.status)
-  return response.json()
+  const result = await response.json()
+  if(path==='/stats') statsTag=response.headers.get('ETag')
+  return result
 }
+let waiting=false
 async function refresh() {
+  if(document.hidden || waiting) return
+  waiting=true
   try {
     const next = await fetchJSON('/stats')
-    if(JSON.stringify(data)!==JSON.stringify(next)) render(next)
+    if(next) render(next)
+    if(!data) throw Error('No results')
     $('status').className = ''; $('status').textContent = 'Live'
-  } catch { $('status').className = 'error'; $('status').textContent = 'Stats offline' }
-  setTimeout(refresh,1000)
+  } catch { statsTag=null; $('status').className = 'error'; $('status').textContent = 'Stats offline' }
+  waiting=false
+  if(!document.hidden) timer=setTimeout(refresh,1000)
 }
 function drawRanks() {
   if(!boards) return
@@ -187,7 +272,7 @@ function drawRanks() {
     const row = element('div','',target); row.className = 'row'
     const link = element('a',r.name,row); link.href = r.url; link.target = '_blank'; link.rel = 'noreferrer'
     element('span',r.status==='ranked' ? `#${r.rank}` : r.status==='unlisted' ? 'Unranked' : 'Unavailable',row)
-    const placement = r.ratings.length && estimate!=null ? '#' + number(1+r.ratings.filter(n=>n>estimate).length) : '—'
+    const placement = r.ranked.length && estimate!=null ? '#' + number(1+r.ranked.filter(row=>row[1]>estimate).length) : '—'
     element('span',placement,row)
     if(r.as_of) row.title = 'As of '+r.as_of
   }
@@ -195,10 +280,160 @@ function drawRanks() {
 async function ranks() {
   try {
     boards = await fetchJSON('/rankings')
+    for(const board of boards) board.ranked = board.rows.filter(row=>row[2]!=null)
     drawRanks()
+    if(mode<2) compare(!initialized)
   } catch { $('rankings').textContent = 'CCRL rankings unavailable' }
   setTimeout(ranks, boards?.every(r=>r.status!=='unavailable') ? 3600000 : 60000)
 }
-refresh(); ranks()
+function animate(node) {
+  node.classList.remove('changed')
+  requestAnimationFrame(()=>requestAnimationFrame(()=>node.classList.add('changed')))
+}
+const sources = document.querySelectorAll('#compare .tabs button')
+const archives = []
+let mode=0, offset=0, initialized=false
+const size=7
+function timeline(rows) {
+  const box=$('timeline')
+  const peaks=new Map()
+  for(const [,year,rating] of rows) peaks.set(year,Math.max(peaks.get(year)??-Infinity,rating))
+  const years=Array.from(peaks.keys()).sort((a,b)=>a-b)
+  const showEstimate=mode===2 && estimate!=null
+  const values=Array.from(peaks.values())
+  if(showEstimate) values.push(estimate)
+  const low=Math.min(...values), high=Math.max(...values)
+  const width=box.clientWidth-94
+  const x=y=>47+width*(y-years[0])/(years.at(-1)-years[0]||1)
+  const y=n=>80-61*(n-low)/(high-low||1)
+  const path=years.map(year=>`${x(year)},${y(peaks.get(year))}`).join(' ')
+  let svg=`<svg role="img" aria-label="Highest rating per year in this selection, ${years[0]} to ${years.at(-1)}"><polyline points="${path}" fill="none" stroke="var(--blue)" stroke-width="2"/>`
+  for(const year of years) {
+    const n=peaks.get(year)
+    svg+=`<circle cx="${x(year)}" cy="${y(n)}" r="3" fill="var(--blue)"><title>${year}: ${n}</title></circle>`
+    if(year===years[0] || year===years.at(-1)) {
+      const first=year===years[0]
+      svg+=`<text x="${x(year)}" y="108" text-anchor="middle">${year}</text><text x="${x(year)+(first?-8:8)}" y="${y(n)+4}" text-anchor="${first?'end':'start'}">${number(n)}</text>`
+    }
+  }
+  if(showEstimate) {
+    const pos=y(estimate)
+    svg+=`<path d="M47 ${pos}h${width}" stroke="var(--muted)" stroke-dasharray="3 5"/><text x="${width+47}" y="${pos+14}" text-anchor="end">MoruMori-1 ≈ ${number(estimate)}</text>`
+  }
+  box.innerHTML=svg+'</svg>'
+}
+new ResizeObserver(()=>{if(mode>=2 && archives[mode]?.rows.length) timeline(archives[mode].rows)}).observe($('timeline'))
+function compare(center=false) {
+  const historical = mode>=2, people = mode===3
+  const source = historical ? archives[mode] : boards?.[mode]
+  $('timeline').hidden = !historical || !source?.rows.length
+  $('scope').style.display = historical?'none':'flex'
+  $('near').hidden = historical
+  $('sort').hidden = !historical
+  $('query').placeholder = people?'Search players':'Search engines'
+  $('entity').textContent = people?'Player':historical?'Release':'Engine'
+  $('order').textContent = historical?'Year':$('versions').checked?'Index':'Rank'
+  const body=$('ladder')
+  body.replaceChildren()
+  $('reference').hidden = !source
+  if(!source || !source.rows.length) {
+    $('context').textContent = source?'List unavailable.':'Loading ratings…'
+    $('range').textContent=''
+    for(const id of ['first','prev','next','near']) $(id).disabled=true
+    return
+  }
+  $('reference').textContent = historical?source.source:`${source.name} · ${source.as_of || 'Complete list'}`
+  $('reference').title = source.releaseSources?.join(' · ') || ''
+  $('reference').href = source.url
+  let rows
+  if(historical) {
+    rows=source.rows.map(([name,year,rating])=>[name,rating,year])
+    const sort=$('sort').value
+    if(sort==='new') rows.reverse()
+    rows.sort((a,b)=>sort==='rating'?b[1]-a[1]:(a[2]-b[2])*(sort==='old'?1:-1))
+    $('context').textContent = source.note + (people?' FIDE ratings are separate from engine Elo.':'')+' Chart: highest rating by year in this selection.'
+    timeline(source.rows)
+  } else {
+    initialized=estimate!=null
+    const all=$('versions').checked
+    rows=(all?source.rows:source.ranked).slice()
+    if(estimate!=null) {
+      const index=rows.filter(row=>row[1]>estimate).length
+      rows.splice(index,0,[data.name+' · estimate',estimate,null,true])
+    }
+    $('context').textContent = all?'All entries, including older versions and hardware variants. Order is by rating.':'Published ranks stay unchanged. MoruMori’s position is an unofficial comparison.'
+    $('near').disabled=estimate==null
+    if(center) offset=Math.max(0,rows.findIndex(row=>row[3])-3)
+  }
+  const max=rows.reduce((n,row)=>Math.max(n,row[1]),1)
+  const query=$('query').value.trim().toLowerCase()
+  if(!historical && $('versions').checked) rows=rows.map((r,i)=>[r[0],r[1],i+1,r[3]])
+  if(query) rows=rows.filter(r=>r[0].toLowerCase().includes(query))
+  if(offset>=rows.length) offset=Math.max(0,rows.length-size)
+  for(const [name,rating,place,ours] of rows.slice(offset,offset+size)) {
+    const row=element('tr','',body)
+    if(ours) row.className='ours'
+    element('td',ours?'≈':place,row)
+    element('td',name,row)
+    const meter=element('div','',element('td','',row))
+    meter.className='meter'
+    element('div','',meter).style.width=`${100*Math.max(0,rating)/max}%`
+    element('td',number(rating),row)
+  }
+  $('range').textContent=rows.length?`${offset+1}–${Math.min(offset+size,rows.length)} of ${number(rows.length)}`:'No matches'
+  $('first').disabled=$('prev').disabled=offset===0
+  $('next').disabled=offset+size>=rows.length
+}
+function pageBy(n) {
+  offset=Math.max(0,offset+n)
+  compare()
+  animate($('ladder'))
+}
+sources.forEach((b,i)=>b.onclick=async()=>{
+  mode=i; offset=0; $('query').value=''
+  sources.forEach(item=>item.setAttribute('aria-pressed',item===b))
+  $('sort').value=i===2?'old':'rating'
+  compare(true)
+  if(i>=2 && !archives[i]) {
+    try { archives[i]=await fetchJSON(i===2?'/stockfish':'/people') }
+    catch { archives[i]={rows:[]} }
+  }
+  if(mode===i) {compare(true); animate($('ladder'))}
+})
+$('query').oninput=$('sort').onchange=()=>{offset=0;compare()}
+$('versions').onchange=()=>{offset=0;compare(!$('query').value)}
+$('near').onclick=()=>{$('query').value='';compare(true);animate($('ladder'))}
+$('first').onclick=()=>pageBy(-offset)
+$('prev').onclick=()=>pageBy(-size)
+$('next').onclick=()=>pageBy(size)
+function stat(id,label,value) {
+  const group=element('div','',$(id))
+  element('dt',label,group)
+  element('dd',value,group)
+}
+async function hardware() {
+  const {network:n,bench:b,local}=await fetchJSON('/hardware')
+  $('chip').textContent=`${b.cpu} · ${b.cores} logical cores`
+  stat('speed','Search nodes',number(b.nodes))
+  stat('speed','Nodes / second',number(b.nps))
+  stat('speed','CPU time',b.cpu_seconds+' s')
+  stat('speed','Process power',b.watts==null?'Not measured':b.watts+' W')
+  if(n) {
+    stat('net','Parameters',number(n.parameters))
+    stat('net','Inputs per view',number(n.inputs))
+    stat('net','Hidden units',`2 × ${n.hidden}`)
+    stat('net','Output buckets',n.outputs)
+  }
+  $('profile').textContent=`${local?'Local':'Reference'} benchmark · ${b.date.slice(0,10)} · depth ${b.depth} · ${b.positions} positions · ${b.threads} thread · ${b.elapsed} s elapsed. `+
+    (b.watts==null?'':`Power is the OS estimate for the whole engine over ${b.sample_seconds} s, not the network alone. `)+
+    (n?`Network: ${number(n.bytes)} bytes · ${n.sha}.`:'No network file.')+
+    (b.sha!==n?.sha?' Benchmark used a different network.':'')
+}
+let timer
+document.addEventListener('visibilitychange',()=>{
+  clearTimeout(timer)
+  if(!document.hidden) refresh()
+})
+refresh(); ranks(); hardware().catch(()=>{$('profile').textContent='Benchmark unavailable.'})
 </script>
 </html>

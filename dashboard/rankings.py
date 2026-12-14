@@ -19,7 +19,8 @@ _RETRY_SECONDS = 60
 # CCRL adds hardware to the display name. Do not match other versions or settings.
 _ENGINE = re.compile(r"MoruMori-1(?: (?:32|64)-bit)?(?: [1-9][0-9]*CPU)?")
 _COMPUTED_ON = re.compile(r"Computed on ([A-Za-z]+ [0-9]{1,2}, [0-9]{4}) with\b")
-_RANK = re.compile(r"[1-9][0-9]*")
+# CCRL repeats tied places on each row, e.g. 4&#8209;5. Both engines rank fourth.
+_RANK = re.compile(r"([1-9][0-9]*)(?:[-‑–][1-9][0-9]*)?")
 _ELO = re.compile(r"[-−]?[0-9]+")
 
 
@@ -30,7 +31,7 @@ class _Ranking(TypedDict):
     rank: int | None
     elo: int | None
     as_of: str | None
-    ratings: list[int]
+    rows: list[tuple[str, int, int | None]]
 
 
 class _RatingTable(HTMLParser):
@@ -38,7 +39,7 @@ class _RatingTable(HTMLParser):
         super().__init__()
         self.complete = False
         self.has_rows = False
-        self.ratings: list[int] = []
+        self.rows: list[tuple[str, int, int | None]] = []
         self.rank: int | None = None
         self.elo: int | None = None
         self._active = False
@@ -80,16 +81,16 @@ class _RatingTable(HTMLParser):
             return
 
         match = _ENGINE.fullmatch(name)
-        if not name or (rank_text and not _RANK.fullmatch(rank_text)) or not _ELO.fullmatch(elo_text):
+        place = _RANK.fullmatch(rank_text)
+        if not name or (rank_text and not place) or not _ELO.fullmatch(elo_text):
             if match:
                 raise ValueError("Invalid CCRL rank or Elo for MoruMori-1")
             return
         self.has_rows = True
-        rank = int(rank_text) if rank_text else None
+        rank = int(place[1]) if place else None
         elo = int(elo_text.replace("−", "-"))
-        if rank is not None and not match:
-            self.ratings.append(elo)
         if not match:
+            self.rows.append((name, elo, rank))
             return
         # A blank Rank is intentional: CCRL only ranks eligible best versions.
         if rank is not None:
@@ -99,7 +100,7 @@ class _RatingTable(HTMLParser):
             self.elo = elo
 
 
-_Result = tuple[int | None, int | None, str | None, list[int]]
+_Result = tuple[int | None, int | None, str | None, list[tuple[str, int, int | None]]]
 
 
 def _parse(page: str) -> _Result:
@@ -109,7 +110,7 @@ def _parse(page: str) -> _Result:
     if not table.complete or not table.has_rows:
         raise ValueError("Incomplete or unrecognized CCRL rating list")
     date = _COMPUTED_ON.search(page)
-    return table.rank, table.elo, date[1] if date else None, table.ratings
+    return table.rank, table.elo, date[1] if date else None, table.rows
 
 
 def _fetch(url: str, deadline: float) -> _Result:
@@ -172,10 +173,10 @@ class _Source:
         with self._lock:
             result = self._last_good
         if result is None:
-            return dict(name=self.name, url=self.url, status="unavailable", rank=None, elo=None, as_of=None, ratings=[])
-        rank, elo, as_of, ratings = result
+            return dict(name=self.name, url=self.url, status="unavailable", rank=None, elo=None, as_of=None, rows=[])
+        rank, elo, as_of, rows = result
         return dict(name=self.name, url=self.url, status="ranked" if rank is not None else "unlisted",
-                    rank=rank, elo=elo, as_of=as_of, ratings=ratings)
+                    rank=rank, elo=elo, as_of=as_of, rows=rows)
 
 
 _SOURCES = (_Source("CCRL 40/15", "4040"), _Source("CCRL Blitz", "404"))

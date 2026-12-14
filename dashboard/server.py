@@ -1,5 +1,6 @@
 """Run from any directory with python3 dashboard/server.py."""
 import json
+import hashlib
 import os
 import tomllib
 import webbrowser
@@ -8,6 +9,7 @@ from pathlib import Path
 from threading import Lock
 
 from matches import matches
+from measure import network
 from rankings import rankings
 
 HERE = Path(__file__).resolve().parent
@@ -94,20 +96,50 @@ def stats():
                 matches=sorted(runs, key=lambda r: (r['date'] or '', r.get('time', ''))))
 
 
+def stats_tag():
+    # A conditional request avoids decoding every team snapshot on idle ticks.
+    paths = [Path('Cargo.toml'), Path('data/source'), training.path, terminal.path,
+             *Path('results').glob('*.json'), *Path('data/matches').glob('*.[pP][gG][nN]')]
+    digest = hashlib.blake2s(digest_size=12)
+    for path in sorted(paths):
+        try:
+            s = path.stat()
+        except FileNotFoundError:
+            continue
+        digest.update(f'{path}:{s.st_ino}:{s.st_size}:{s.st_mtime_ns}'.encode())
+    return '"' + digest.hexdigest() + '"'
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.headers.get('Host') not in ('127.0.0.1:8765', 'localhost:8765'):
             return self.send_error(403)
+        tag = None
         if self.path == '/':
             body = (HERE / 'index.html').read_bytes()
             mime = 'text/html'
-        elif self.path in ('/stats', '/rankings'):
+        elif self.path in ('/stats', '/rankings', '/hardware', '/people', '/stockfish'):
             try:
                 if self.path == '/stats':
+                    tag = stats_tag()
+                    if tag == self.headers.get('If-None-Match'):
+                        self.send_response(304)
+                        self.send_header('ETag', tag)
+                        self.end_headers()
+                        return
                     with lock:
                         body = json.dumps(stats()).encode()
-                else:
+                elif self.path == '/rankings':
                     body = json.dumps(rankings()).encode()
+                elif self.path == '/hardware':
+                    path = ROOT / 'data/benchmark.json'
+                    local = path.is_file()
+                    if not local:
+                        path = HERE / 'benchmark.json'
+                    body = json.dumps(dict(network=network(), local=local,
+                                           bench=json.loads(path.read_text()))).encode()
+                else:
+                    body = (HERE / (self.path[1:] + '.json')).read_bytes()
             except (OSError, ValueError, IndexError) as error:
                 self.log_error('%s', error)
                 return self.send_error(503)
@@ -117,9 +149,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header('Content-Type', mime + '; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-store')
+        if tag:
+            self.send_header('ETag', tag)
+        self.send_header('Cache-Control', 'no-cache' if tag else 'no-store')
         self.end_headers()
         self.wfile.write(body)
+
+
+
+    def log_request(self, code='-', size='-'):
+        if code not in (200, 304):
+            super().log_request(code, size)
 
 
 if __name__ == '__main__':

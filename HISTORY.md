@@ -61,6 +61,17 @@ constants are re-tuned (SPSA).
   - `f_cont_corr`: +22 at 300,000 nodes, -1.7 +/- 12 on the node clock.
   - Data generation moved to 1250 nodes per position (side positions 625)
     on all machines: at this scale more cheap positions stopped paying.
+  - Error-focused data generation (keep a position with a probability
+    that grows with |network eval - search score|; code on branch
+    `experiment/focus`, not in `main`). The error signal is real: in the
+    top 3% by error the network is wrong by 500e-4 against a 20,000-node
+    reference while the 1250-node label is off by only 63e-4. But training
+    on what it keeps is worse: 256-wide networks, equal steps, error
+    against the reference 57.7 for the focused half, 55.7 for a random
+    half and 52.1 for all the data from the same search time (two seeds,
+    noise about 0.5). Dropping easy positions throws away paid-for
+    information. Not used; spending more search where the error is large
+    is the variant left to try.
 
 ### 0.2.4 (2026-12-15)
 

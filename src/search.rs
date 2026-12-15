@@ -1299,7 +1299,6 @@ impl Worker {
         self.nodes = 0;
         self.stopped = false;
         self.nmp_min_ply = 0;
-        self.root_nodes.fill(0);
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
         if let Some(net) = nnue::network() {
             self.nnue.reset(net, pos);
@@ -1307,6 +1306,10 @@ impl Worker {
         let game_len = self.keys.len();
 
         let legal = pos.legal_moves();
+        // Only the root moves' entries are ever written or read.
+        for &mv in legal.as_slice() {
+            self.root_nodes[mv.from_to()] = 0;
+        }
         self.root_best = legal.as_slice().first().copied().unwrap_or(Move::NONE);
         let mut result = SearchResult { best: self.root_best, score: 0, depth: 0, nodes: 0 };
         if legal.len == 0 {

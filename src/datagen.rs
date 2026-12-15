@@ -391,12 +391,11 @@ fn sibling(
         weights[i] = if cfg.sibling_temp <= 0 {
             1.0
         } else {
-            let mut child = *pos;
-            child.make(mv);
             // The entry is from the opponent's side, so its score and the
             // best score add up to what the move gives away. For a move the
             // search turned down that is a bound: it loses at least this.
-            let loss = worker.sh.tt.probe(child.hash, 1).map_or(SIBLING_UNKNOWN_LOSS, |e| best_score + e.score);
+            let loss =
+                worker.sh.tt.probe(pos.key_after(mv), 1).map_or(SIBLING_UNKNOWN_LOSS, |e| best_score + e.score);
             (-(loss.clamp(0, 3000) as f64) / cfg.sibling_temp as f64).exp()
         };
         total += weights[i];

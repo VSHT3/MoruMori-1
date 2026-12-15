@@ -137,13 +137,29 @@ impl TT {
         TT { buckets: Table::new(n), age: AtomicU8::new(0) }
     }
 
+    /// Empties the table. Must not run while a search uses it.
     pub fn clear(&self) {
-        for b in self.buckets.iter() {
-            for e in &b.0 {
-                e[0].store(0, Relaxed);
-                e[1].store(0, Relaxed);
+        let bytes = self.buckets.len() * std::mem::size_of::<Bucket>();
+        let p = self.buckets.ptr.as_ptr().cast::<u8>();
+        // SAFETY: the table owns `bytes` bytes of atomics, for which all
+        // zero is a valid value, and no other thread accesses them now.
+        // Data generation clears its table for every game, a few percent of
+        // its time at small node budgets: on x86-64 the zeros are streamed
+        // to memory, which skips reading every line in first.
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            use core::arch::x86_64::*;
+            let z = _mm_setzero_si128();
+            let p = p.cast::<__m128i>();
+            for i in 0..bytes / 16 {
+                _mm_stream_si128(p.add(i), z);
             }
+            _mm_sfence();
         }
+        #[cfg(not(target_arch = "x86_64"))]
+        unsafe {
+            std::ptr::write_bytes(p, 0, bytes)
+        };
         self.age.store(0, Relaxed);
     }
 

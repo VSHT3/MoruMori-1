@@ -143,7 +143,8 @@ fn pseudo_legal_matches_generator() {
 }
 
 /// Split generation (captures, then quiets) must equal generating everything,
-/// and `is_legal` must agree with actually making the move.
+/// `is_legal` must agree with actually making the move, and `key_after` with
+/// the hash the move produces (data generation relies on it being exact).
 #[test]
 fn legality_matches_make() {
     for pos in random_positions(5000, 5) {
@@ -159,6 +160,7 @@ fn legality_matches_make() {
             next.make(m);
             let king_safe = !next.attacked_by(next.king_sq(pos.stm), next.stm, next.occ());
             assert_eq!(pos.is_legal(m), king_safe, "{} in {}", m.to_uci(), pos.fen());
+            assert_eq!(pos.key_after(m), next.hash, "{} in {}", m.to_uci(), pos.fen());
         }
     }
 }

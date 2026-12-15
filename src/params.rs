@@ -139,6 +139,17 @@ params! {
     f_tm_fall = 0, 0, 1;
     // More than one thread: play the move the threads vote for.
     f_smp_vote = 0, 0, 1;
+    // Where the correction tables moved the evaluation far, it is often
+    // wrong there: widen the futility margins and reduce less.
+    f_corr_unc = 0, 0, 1;
+    // Hindsight: a node reached through a deep reduction searches one ply
+    // more unless the move into it looks bad for the mover; one reached
+    // through a reduction after a move that worsened the mover's position
+    // searches one ply less.
+    f_hindsight = 0, 0, 1;
+    // A reduced search that beat alpha and was searched again teaches the
+    // continuation histories whether the move held at full depth.
+    f_post_lmr = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

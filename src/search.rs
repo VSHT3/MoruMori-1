@@ -98,6 +98,9 @@ struct Stack {
     threats: u64,
     /// Beta cutoffs seen at this ply since the grandparent node was entered.
     cutoffs: i32,
+    /// Plies the late-move reduction took off the search of the move at this
+    /// ply, while that reduced search runs (0 otherwise).
+    reduction: i32,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -109,6 +112,7 @@ const EMPTY_STACK: Stack = Stack {
     double_exts: 0,
     threats: 0,
     cutoffs: 0,
+    reduction: 0,
 };
 
 pub struct SearchResult {
@@ -459,6 +463,15 @@ impl Worker {
             + self.cont_hist[rows[0] + pt] as i32
             + self.cont_hist[rows[1] + pt] as i32
             + self.cont_hist[rows[2] + pt] as i32
+    }
+
+    fn update_cont(&mut self, pos: &Position, mv: Move, rows: &[usize; 3], bonus: i32) {
+        let pt = pos.piece_on(mv.from()) * 64 + mv.to();
+        for &row in rows {
+            if row != CONT_NONE * 768 {
+                gravity(&mut self.cont_hist[row + pt], bonus);
+            }
+        }
     }
 
     fn update_quiet(&mut self, pos: &Position, mv: Move, rows: &[usize; 3], bonus: i32, threats: u64) {
@@ -840,6 +853,19 @@ impl Worker {
             }
         }
         self.stack[s].static_eval = static_eval;
+        // How far the correction tables moved the evaluation here.
+        let unc = if f_corr_unc() != 0 && !in_check { (static_eval - raw_eval).abs() } else { 0 };
+        if f_hindsight() != 0 && !in_check && excluded.is_none() && self.stack[s - 1].static_eval != NO_SCORE {
+            // Our evaluation plus the mover's own before its move: above zero,
+            // the move into this node made things worse for the mover.
+            let worsened = static_eval + self.stack[s - 1].static_eval;
+            let prior = self.stack[s - 1].reduction;
+            if prior >= 3 && worsened <= 0 {
+                depth += 1;
+            } else if prior >= 2 && depth >= 2 && worsened > 175 {
+                depth -= 1;
+            }
+        }
         // Is our position getting better compared with two plies ago?
         let improving = !in_check && {
             let prev = if self.stack[s - 2].static_eval != NO_SCORE {
@@ -868,7 +894,7 @@ impl Worker {
             // Reverse futility: so far ahead that a shallow search will not change it.
             if depth <= 8
                 && (f_rfp_ttpv() == 0 || !tt_pv)
-                && eval - rfp_margin() * (depth - improving as i32) >= beta
+                && eval - rfp_margin() * (depth - improving as i32) - unc >= beta
                 && eval < MATE_IN_MAX
                 && beta > -MATE_IN_MAX
             {
@@ -1004,7 +1030,7 @@ impl Worker {
                     }
                     if !in_check
                         && lmr_depth <= 8
-                        && static_eval + fut_base() + fut_mult() * lmr_depth <= alpha
+                        && static_eval + fut_base() + fut_mult() * lmr_depth + unc <= alpha
                         && alpha < MATE_IN_MAX
                     {
                         picker.skip_quiets = true;
@@ -1094,14 +1120,21 @@ impl Worker {
                 r += (quiet && tt_noisy) as i32;
                 r += (f_cutoff_cnt() != 0 && self.stack[s + 1].cutoffs > 3) as i32;
                 r -= hist / if quiet { lmr_hist_quiet() } else { lmr_hist_noisy() };
+                r -= unc / 16;
                 let d = (new_depth - r).clamp(1, new_depth.max(1));
+                self.stack[s].reduction = new_depth - d;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
+                self.stack[s].reduction = 0;
                 if score > alpha && d < new_depth {
                     // The reduced search surprised us; decide how deep to verify.
                     new_depth += (score > best_score + lmr_deeper() + 2 * new_depth) as i32;
                     new_depth -= (score < best_score + lmr_shallower()) as i32;
                     if d < new_depth {
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
+                        if f_post_lmr() != 0 && quiet {
+                            let bonus = (hist_mult() * new_depth - hist_sub()).min(hist_max());
+                            self.update_cont(pos, mv, &rows, if score > alpha { bonus } else { -bonus });
+                        }
                     }
                 }
             } else if !full_window {

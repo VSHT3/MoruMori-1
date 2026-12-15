@@ -928,6 +928,169 @@ draws, 63.3%, +94.9 +/- 35.2, so about 3660 on the CCRL Blitz scale
 (0.2.3 scored 53.1% in 48 games). For fun at 2+0.02: 1000 games, 732 /
 82 / 186, 82.5%, +269 +/- 22: a fast clock stretches the lead, as before.
 
+**The search pair that won at 30,000 nodes is worth nothing on the clock
+(2026-12-15).** `f_eval_hist` and `f_cutoff_cnt`, made permanent in
+`9241204`, same r004 network on both sides:
+
+| Condition | Games | W / L / D | Elo |
+|---|---|---|---|
+| 30,000 nodes (the H1 of the pair) | | | +40.4 +/- 18.1 |
+| 300,000 nodes | 402 | 98 / 72 / 232 | +22.5 +/- 18.6 |
+| clock 5+0.05, fast cores | 600 | 118 / 121 / 361 | -1.7 +/- 14.3 |
+
+Per node the new search costs 0.6% more instructions and 2% more cycles
+over the whole bench (a first figure of 25% came from one position and
+was wrong). The gain shrinks with depth and the small cost takes the rest.
+Hence the rule now in `AGENTS.md`: a fixed-node screen is a first filter;
+a search change must also win on the node clock and then on the real one.
+`f_tm_fall` on the node clock (10+0.1, `NodeTime=4000`, 512 on
+everything): +3.4 after 507 games (+102 -97 =308), stopped undecided.
+
+**Wider pays on the clock now; more data at 768 wide does not (2026-12-15).**
+`9241204`, one thread, 64 MB, fast cores for the clock rows:
+
+| Match | Clock | Games | W / L / D | Elo |
+|---|---|---|---|---|
+| 768 on everything (377M) against 512 on everything | 30000 nodes | 1010 | 328 / 274 / 408 | +18.6 +/- 14.9 |
+| 768 on everything (377M) against 0.2.3 | 5+0.05 | 600 | 196 / 73 / 331 | +72.3 +/- 16.2 |
+| 768 on 634M against 0.2.3 | 5+0.05 | 600 | 197 / 85 / 318 | +65.6 +/- 15.7 |
+| 768 on 634M against 768 on 377M | 30000 nodes | 1010 | 289 / 297 / 424 | -2.8 +/- 15.0 |
+
+The 512 on the same 377M was +55.5 on the clock, so 768 keeps about its
+fixed-node lead in spite of being 8% slower. The extra 257M positions
+(all of the day's 625-node data and the laptop's night) gave nothing that
+1010 games can see; the margin still allows about +10, which is what a
+doubling is worth to others at this size. The network's shape is the next
+limit, not the amount of data.
+
+**312 nodes beat 625 at equal generating time: +30.0 +/- 15.6** (1010
+games at 30,000 nodes, 369 / 282 / 359; 512 wide; both with side positions
+at half the budget, network r004, 9 threads each side by side on the
+laptop for 65 minutes: 110.4M positions against 53.1M). A "312" search
+costs 536 nodes on average and its side search 238, because the iteration
+in progress is always finished; 506 per record. `datagen ... hard` (new,
+off by default) ends every search exactly at its budget instead: 320
+nodes per record and 38% fewer cycles, so 1.6 times the positions per
+hour. Whether those labels are worth as much is being tested at equal
+time, together with 156 nodes.
+
+**The generator at 312 nodes has little fixed cost left to remove.**
+Profile: about 6% of the time was per search or per game (clearing the
+8 MB table every game 2.6%, zeroing 4,096 root counters every search
+1.4%), the rest scales with nodes (`evaluate` 22%, `Picker::next` 20%,
+`search` 16%). Streaming stores for the clear, clearing only the root
+moves' counters and `key_after` for side positions: 2.3% fewer cycles per
+record on one thread, 2.6% on four, output byte for byte the same (five
+seed and option combinations, 200,000 records each).
+
+**An instrument for data questions: `relabel` and `train/labellab.py`.**
+194,507 records (969 whole games of the 512-on-everything network's
+625-node data) searched again with 156 to 2,500 nodes and with 20,000 as
+the reference, same network. Error against the reference in the trainer's
+space (sigmoid(score / 400), units of 1e-4), split into a part that only
+depends on how good the position is ("cal"), a part that differs between
+kinds of positions, and noise:
+
+| Budget | Nodes spent | Plain label (cal / kinds / noise) | Look-ahead 0.9 |
+|---|---|---|---|
+| 156 | 248 | 38.6 (13.1 / 0.27 / 25.2) | 35.5 |
+| 312 | 507 | 31.9 (10.3 / 0.26 / 21.4) | 31.4 |
+| 625 | 996 | 24.6 (7.8 / 0.20 / 16.7) | 27.9 |
+| 1250 | 2004 | 17.1 (5.0 / 0.13 / 12.1) | 24.5 |
+| 2500 | 4049 | 11.1 (2.8 / 0.07 / 8.3) | 21.5 |
+
+The network's own error against the reference is 26.7. Error grows by
+about 7 per halving while the cost halves, so label noise is not what
+limits cheap data down to 156 nodes: the instrument reproduces 625 over
+2500, 1250 over 2500 and 312 over 625. It does not reproduce look-ahead
+0.9 over plain labels, and cannot see the variety of positions or how
+well a 156-node game is played. Cheap searches return compressed scores:
+a 312-node 400 is a 20,000-node 516, 800 is 1143.
+
+**What look-ahead targets do: mostly, undo that compression.** Same 130M
+positions (r004, 625 nodes with side positions), 512 wide, round robin at
+30,000 nodes on the MacBook (1518 games each):
+
+| Targets | Elo in the pool |
+|---|---|
+| labels mapped onto the 20,000-node scale (`labellab.py calibrate`), no look-ahead | +7.1 +/- 12.7 |
+| the same with look-ahead 0.9 | +6.6 +/- 12.9 |
+| plain labels, look-ahead 0.9 (the recipe) | +1.1 +/- 12.4 |
+| plain labels, no look-ahead | -14.9 +/- 13.1 |
+
+Either repair is worth about 16 to 22 over plain labels and the two do
+not add up. Nothing to change today; at 156 nodes the compression is
+larger, and it can now be corrected directly.
+
+**Recipe sweep on 130M positions: the recipe stands.** Same data, 512
+wide, one change each, round robin at 30,000 nodes, 3036 games each:
+
+| Variant | Held-out loss | Elo in the pool |
+|---|---|---|
+| positions from ply 16 on (`--min-ply 16`) | 0.003403 (other set) | +24.9 +/- 8.7 |
+| the recipe, seed 2 | | +20.3 +/- 8.9 |
+| result weight 0.25 | (other target) | +10.0 +/- 8.9 |
+| the recipe | 0.003390 | +9.7 +/- 9.0 |
+| loss power 2.5 | 0.003498 | +4.7 +/- 8.8 |
+| rate 2e-3 with 2% warm-up | 0.003423 | +4.4 +/- 8.8 |
+| weight decay 0.3 | 0.003741 | -75.0 +/- 9.2 |
+
+Two seeds of one recipe are 10 apart, so only weight decay 0.3 is a
+result: far too much. Result weight 0.25 no longer loses to 0.1 as it did
+on 18M to 32M positions, and does not win either.
+
+**Ranking networks without games (`~/wip/netlab/netlab.py` on Nimue, not
+yet in the repository).** A network's static evaluation against the
+20,000-node reference above, game positions only, after the one output
+scale that suits it best (units of 1e-4; the two seeds of the recipe are
+0.02 apart):
+
+| Known from matches | Instrument |
+|---|---|
+| 768 over 512, +18.6 | 30.57 against 31.53 |
+| 312-node data over 625, +30 | 33.95 against 34.87 |
+| night b over night a, +38 | 31.68 against 32.44 |
+| 625 over side positions over plain 2500, +63 and +98 | 36.67, 38.07, 41.10 |
+| weight decay 0.3, -85 | 36.82 against 32.57 |
+| rate 2e-3 with warm-up, -5; ply 16, +5 to +15 | 32.93; 32.44 against 32.57 |
+| r004 between night a and night b | 33.86, worse than both: wrong |
+| result weight 0.25 level, loss power 2.5 -5 | 33.94 and 34.65: far too pessimistic |
+
+About 20 to 45 Elo per unit. Right wherever the kind of target, the loss
+and the generation of the data are the same; wrong across data
+generations (the reference is the newest network's own search) and for a
+changed target or loss. With side positions counted in, networks trained
+on side positions look better than they play. So: a screen for recipe and
+shape changes on one data set, with a match for whatever it picks.
+
+**Rounding of the exported network (`--output-rounding fit`, now the
+default).** The integer network differed from the trained one by 6 cp on
+average at 768 wide (output weights are held near +/-127 for the fast
+output layer, and the overflow bound lowers their scale as the layer
+widens), worth 0.80% of held-out loss; 0.17% at 512. Squared activations
+are never negative, so those rounding errors add up to an offset (-2.0 cp
+at 768) and are not only noise. Choosing each output weight's rounding
+direction and the bias by integer least squares per bucket, against the
+float network on 2M training positions, brings the gap to -0.10% (mean
+error 5.97 -> 2.59 cp, 99.9th percentile 20.6 -> 12.2). Engine and file
+format unchanged. Fit against nearest export of the same checkpoint at
+30,000 nodes, 2020 games each: -0.5 +/- 10.0 (768) and -0.7 +/- 10.2
+(512): no loss; the expected +5 or so is below what the match resolves.
+
+**A profile-guided build**, 768 network, over `bench`: 9.7% fewer
+instructions, but 0.7% fewer cycles on an E-core and 2.6% fewer on a
+P-core. Not adopted for now.
+
+**The tuner (`scripts/spsa.py`) checked against known answers** before its
+first real run: from the defaults with two placebo constants, the placebos
+stayed at z 0.0 and -0.4; started from `rfp_margin` 140 it moved a third
+of the way back in 4,400 games at 5,000 nodes (140 against 75 is only
+-10.3 +/- 9.9 there, 3,000 games). `lmr_quiet_base`, `hist_mult`,
+`qs_fut` and `hist_prune` rose in every run at 5,000 nodes: what shallow
+searches want, not to be applied. The real run is on the node clock at
+3+0.03 (`NodeTime=4000`), 33 constants including the three of time
+management, 768 on everything, started 2026-12-15 12:00 UTC.
+
 **Measurements made before the project-only rule** (kept as history; since
 2026-12-14 outside engines are allowed again for strength estimates only,
 see the 0.2.1 entry): against Stockfish limited to a stated rating at 5+0.05, the

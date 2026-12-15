@@ -35,6 +35,56 @@ a public list.
 
 ## Versions
 
+### 0.2.4 (2026-12-15)
+
+A 768-wide network on five times the data, and Damián's search and speed
+work since 0.2.3. The gain is the network's: the search change measured
+level on the clock.
+
+- Network: (768 -> 768) x 2 -> 1 x 8, trained on about 377M positions, all
+  the self-play data there was on the morning of 2026-12-15 (gen0-gen3, the
+  loop's segments, caelestia's farm, the side-position and night runs at
+  625 to 2500 nodes per move), recipe as in 0.2.3. Held-out loss 0.003292,
+  output scale 126, SHA-256
+  `e611e25cc16f9c6a6ec3740b43ca42ffe9c2cb44d11f6576bd0649dedcd559a9`.
+  Bench 1325511.
+- Search: `9241204` (`f_eval_hist` and `f_cutoff_cnt` always on), the hash
+  table on huge pages, Hash 256 MB by default, and speed work that leaves
+  the bench unchanged (NNUE output layer 1-2%, `dc9afa5` about 5%).
+- Against 0.2.3 on the clock: **+72 +/- 16 Elo** (196 wins, 73 losses, 331
+  draws; 600 games at 5+0.05, one thread, 64 MB hash, `openings` v1, eight
+  games at a time on Nimue's fast cores, other work on the slow ones).
+  Played by the `9241204` test binary with this network, before the speed
+  commits.
+- Against engines with a CCRL rating at full strength (`scripts/gauntlet.sh`
+  conditions as in 0.2.3, 60+0.6 on Nimue's fast cores; Stockfish 10 was
+  stopped at 97 of 200 games so the clock matches could have those cores):
+
+  | Opponent | Clock | Games | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|---|---|
+  | Stockfish 11 (3564, 3491) | 60+0.6 | 120 | 49, 16, 55 | 63.7% | 3662 | 3589 |
+  | Stockfish 10 (3512, 3442) | 60+0.6 | 97 | 45, 14, 38 | 66.0% | 3627 | 3557 |
+
+  Together: **3647 +/- 35 on the scale of the CCRL Blitz list and 3575 +/- 35
+  on that of the 40/15 list** (217 games; a local estimate, not a list
+  rating). 35 above 0.2.3's 3612 +/- 49, about half the direct gain, as
+  usual for a gain over one's own previous version.
+- Measured the same day, for what comes next:
+  - Damián's search change, same network, new against old search: +40 at
+    30,000 nodes, +22 at 300,000, **-1.7 +/- 14 on the clock** (600 games).
+    A gain that shrinks with depth does not survive the clock; `AGENTS.md`
+    now asks for node-clock and clock tests before a search change merges.
+  - The same recipe at 512 wide on the same data: +55.5 +/- 15 against
+    0.2.3 on the clock. Width pays now that there is data for it.
+  - 768 wide on 634M positions instead of 377M: +65.6 +/- 16 against 0.2.3,
+    no better than this one. More data at the same recipe stopped paying.
+  - 1024 wide against 768 on the same data: +18 +/- 15 at fixed nodes, about
+    11% slower; not measured on the clock yet.
+  - Training recipe, 512 wide, 906 games each at fixed nodes against the
+    recipe used here: batch 32768 with twice the learning rate +47, loss
+    power 1.8 +38, weight decay 0.03 +30 (+/- 23). The next network gets
+    them.
+
 ### 0.2.3 (2026-12-14)
 
 Same search, same network shape and recipe as 0.2.2. More data: 24M

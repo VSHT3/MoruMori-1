@@ -753,9 +753,11 @@ impl Worker {
             }
             if best > -MATE_IN_MAX {
                 if in_check {
-                    // One sound evasion found: quiet alternatives rarely matter.
+                    // One sound evasion found: quiet alternatives rarely
+                    // matter, but the losing captures sorted after them may.
                     if !mv.is_noisy() && tried >= 2 {
-                        break;
+                        picker.skip_quiets = true;
+                        continue;
                     }
                 } else {
                     if picker.unsorted_exchanges && mv.is_promo() && mv.promo_type() != QUEEN {

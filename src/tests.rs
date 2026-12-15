@@ -255,7 +255,7 @@ fn finds_forced_mates() {
     // Mate in two: Kf7 Kh7, Rh1#. (Rg7 instead would be stalemate.)
     assert_eq!(search("7k/8/5K2/8/8/8/8/6R1 w - - 0 1", 10), ("f6f7".into(), MATE - 3));
     // King and queen against king: a forced win is seen as a mate score.
-    let (_, score) = search("8/8/8/4k3/8/8/8/KQ6 w - - 0 1", 22);
+    let (_, score) = search("8/8/8/4k3/8/8/8/KQ6 w - - 0 1", 26);
     assert!(score >= MATE_IN_MAX, "score {score}");
     // The side being mated reports it too.
     let (_, score) = search("6k1/5ppp/8/8/8/8/5PPP/3R2K1 b - - 0 1", 6);

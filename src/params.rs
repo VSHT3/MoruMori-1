@@ -54,64 +54,64 @@ macro_rules! params {
 
 params! {
     // Aspiration window half-width at the start of an iteration.
-    asp_delta = 14, 6, 40, 1.5;
+    asp_delta = 11, 6, 40, 1.5;
 
     // Reverse futility: margin per remaining ply.
-    rfp_margin = 75, 30, 150, 6.0;
+    rfp_margin = 71, 30, 150, 6.0;
     // Razoring: margin per remaining ply.
-    razor_margin = 250, 100, 500, 20.0;
+    razor_margin = 261, 100, 500, 20.0;
 
     // Null move: reduction = base + depth / 3 + min((eval - beta) / eval_div, 3),
     // allowed when static eval >= beta - margin_depth * depth + margin_base.
-    nmp_base = 4, 2, 7, 0.5;
-    nmp_eval_div = 200, 80, 400, 16.0;
-    nmp_margin_base = 180, 0, 400, 20.0;
-    nmp_margin_depth = 20, 0, 50, 2.5;
+    nmp_base = 5, 2, 7, 0.5;
+    nmp_eval_div = 198, 80, 400, 16.0;
+    nmp_margin_base = 153, 0, 400, 20.0;
+    nmp_margin_depth = 22, 0, 50, 2.5;
 
-    probcut_margin = 200, 80, 400, 16.0;
+    probcut_margin = 192, 80, 400, 16.0;
 
     // Futility pruning of quiet moves: base + mult * reduced depth.
-    fut_base = 100, 20, 250, 12.0;
-    fut_mult = 90, 40, 180, 7.0;
+    fut_base = 96, 20, 250, 12.0;
+    fut_mult = 85, 40, 180, 7.0;
     // History pruning threshold per ply (negated).
-    hist_prune = 3500, 1500, 8000, 300.0;
+    hist_prune = 4179, 1500, 8000, 300.0;
     // Exchange pruning: quiets lose see_quiet * d^2, captures see_noisy * d.
-    see_quiet = 25, 8, 60, 2.5;
-    see_noisy = 95, 40, 200, 8.0;
+    see_quiet = 24, 8, 60, 2.5;
+    see_noisy = 96, 40, 200, 8.0;
 
     // Singular extensions: margin = depth * se_margin / 16.
-    se_margin = 16, 6, 48, 2.0;
-    se_double = 20, 0, 60, 3.0;
-    se_triple = 120, 30, 300, 12.0;
+    se_margin = 15, 6, 48, 2.0;
+    se_double = 16, 0, 60, 3.0;
+    se_triple = 109, 30, 300, 12.0;
 
     // Late move reductions: (base + ln(depth) * ln(moves) / div), in hundredths.
     lmr_quiet_base = 80, 0, 250, 9.0;
-    lmr_quiet_div = 240, 150, 400, 12.0;
-    lmr_noisy_base = 20, -60, 120, 9.0;
-    lmr_noisy_div = 330, 200, 550, 16.0;
-    lmr_hist_quiet = 8192, 3000, 16000, 600.0;
-    lmr_hist_noisy = 6000, 2500, 14000, 550.0;
+    lmr_quiet_div = 242, 150, 400, 12.0;
+    lmr_noisy_base = 28, -60, 120, 9.0;
+    lmr_noisy_div = 335, 200, 550, 16.0;
+    lmr_hist_quiet = 8518, 3000, 16000, 600.0;
+    lmr_hist_noisy = 6398, 2500, 14000, 550.0;
     // After a reduced search beats alpha: search deeper / shallower margins.
-    lmr_deeper = 40, 10, 120, 5.0;
+    lmr_deeper = 42, 10, 120, 5.0;
     lmr_shallower = 8, 0, 40, 2.0;
 
     // History bonus for a cutoff: min(mult * depth - sub, max).
-    hist_mult = 300, 100, 900, 25.0;
-    hist_sub = 250, 0, 700, 30.0;
-    hist_max = 2400, 1000, 4500, 160.0;
+    hist_mult = 321, 100, 900, 25.0;
+    hist_sub = 239, 0, 700, 30.0;
+    hist_max = 2347, 1000, 4500, 160.0;
 
     // Quiescence: a capture must reach alpha with this much to spare.
-    qs_fut = 120, 30, 450, 12.0;
+    qs_fut = 136, 30, 450, 12.0;
 
     // Correction history strength, in 1/256ths, per table.
-    corr_pawn = 256, 64, 600, 24.0;
-    corr_nonpawn = 256, 64, 600, 24.0;
+    corr_pawn = 246, 64, 600, 24.0;
+    corr_nonpawn = 258, 64, 600, 24.0;
 
     // Time: soft limit as a percentage of the per-move budget, and how the
     // budget shrinks as the best move stays the same.
-    tm_soft = 70, 30, 120, 4.0;
+    tm_soft = 79, 30, 120, 4.0;
     tm_stability = 5, 0, 10, 0.5;
-    tm_nodes = 135, 80, 220, 7.0;
+    tm_nodes = 146, 80, 220, 7.0;
 
     // Strength of the continuation correction history, in 1/256ths.
     corr_cont = 256, 64, 600, 24.0;

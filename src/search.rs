@@ -853,8 +853,6 @@ impl Worker {
             }
         }
         self.stack[s].static_eval = static_eval;
-        // How far the correction tables moved the evaluation here.
-        let unc = if f_corr_unc() != 0 && !in_check { (static_eval - raw_eval).abs() } else { 0 };
         if f_hindsight() != 0 && !in_check && excluded.is_none() && self.stack[s - 1].static_eval != NO_SCORE {
             // Our evaluation plus the mover's own before its move: above zero,
             // the move into this node made things worse for the mover.
@@ -882,7 +880,7 @@ impl Worker {
 
         // A quiet move after which the evaluation swung towards the mover was
         // probably a good one, whatever the search later says.
-        if f_eval_hist() != 0 && !in_check && !root && excluded.is_none() {
+        if !in_check && !root && excluded.is_none() {
             let prev = self.stack[s - 1];
             if !prev.mv.is_none() && !prev.mv.is_noisy() && prev.static_eval != NO_SCORE {
                 let bonus = (-8 * (prev.static_eval + static_eval)).clamp(-1200, 1200);
@@ -894,7 +892,7 @@ impl Worker {
             // Reverse futility: so far ahead that a shallow search will not change it.
             if depth <= 8
                 && (f_rfp_ttpv() == 0 || !tt_pv)
-                && eval - rfp_margin() * (depth - improving as i32) - unc >= beta
+                && eval - rfp_margin() * (depth - improving as i32) >= beta
                 && eval < MATE_IN_MAX
                 && beta > -MATE_IN_MAX
             {
@@ -1030,7 +1028,7 @@ impl Worker {
                     }
                     if !in_check
                         && lmr_depth <= 8
-                        && static_eval + fut_base() + fut_mult() * lmr_depth + unc <= alpha
+                        && static_eval + fut_base() + fut_mult() * lmr_depth <= alpha
                         && alpha < MATE_IN_MAX
                     {
                         picker.skip_quiets = true;
@@ -1118,9 +1116,10 @@ impl Worker {
                 r -= tt_pv as i32;
                 r -= next.in_check() as i32;
                 r += (quiet && tt_noisy) as i32;
-                r += (f_cutoff_cnt() != 0 && self.stack[s + 1].cutoffs > 3) as i32;
+                // The ply below has failed high more than three times since
+                // the node above this one began: this move is likely refuted too.
+                r += (self.stack[s + 1].cutoffs > 3) as i32;
                 r -= hist / if quiet { lmr_hist_quiet() } else { lmr_hist_noisy() };
-                r -= unc / 16;
                 let d = (new_depth - r).clamp(1, new_depth.max(1));
                 self.stack[s].reduction = new_depth - d;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);

@@ -120,9 +120,7 @@ params! {
     f_threat_hist = 0, 0, 1;
     f_pawn_hist = 0, 0, 1;
     f_qs_see = 0, 0, 1;
-    f_eval_hist = 0, 0, 1;
     f_capt_fut = 0, 0, 1;
-    f_cutoff_cnt = 0, 0, 1;
     f_piece_corr = 0, 0, 1;
     // Fail-high damping: pull scores above beta towards beta.
     f_fh_damp = 0, 0, 1;
@@ -139,9 +137,6 @@ params! {
     f_tm_fall = 0, 0, 1;
     // More than one thread: play the move the threads vote for.
     f_smp_vote = 0, 0, 1;
-    // Where the correction tables moved the evaluation far, it is often
-    // wrong there: widen the futility margins and reduce less.
-    f_corr_unc = 0, 0, 1;
     // Hindsight: a node reached through a deep reduction searches one ply
     // more unless the move into it looks bad for the mover; one reached
     // through a reduction after a move that worsened the mover's position

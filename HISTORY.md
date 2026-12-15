@@ -841,6 +841,30 @@ is the least certain. All of this is at fixed nodes, which does not charge
 `f_cont_corr` for its extra table lookups; the others cost nothing per
 node. `f_prior_hist` is deleted (bench unchanged).
 
+**The best pair made permanent (2026-12-15).** `f_eval_hist` and
+`f_cutoff_cnt` are now part of the search, on the strength of the pair's
+SPRT above (+40.4 +/- 18.1, 692 games, H1 against all switches off; each
+alone also passed). Both cost nothing per node, so the fixed-node result
+should hold on the clock. Bench 2461426 -> 1532713: the extra reductions
+take 38% off the depth-13 tree. One side effect: with the hand-written
+evaluation, king and queen against king is now first seen as a mate at
+depth 21 (239,150 nodes) instead of 16 (118,745), so the unit test asks
+for depth 22. `f_cont_corr` stays a switch: whether it adds anything to
+the pair is the open question (all three measured +30.7 +/- 15.7).
+
+**New switches on the M2 (2026-12-15, 30,000 nodes, same conditions as
+Nimue's).** Damián had the M2 stop running matches during the second, to
+keep its compute for other work.
+
+| Switch | Games | Elo | Reading |
+|---|---|---|---|
+| `f_corr_unc` (futility margins grow by the correction applied; one ply less reduction per 16 cp of it) | 880 | -24.9 +/- 15.9 | H0 accepted: deleted |
+| `f_hindsight` (one ply more after a deep reduction, one less after the mover clearly worsened) | 584 | +11.3 +/- 21.7 | stopped, undecided (scored from the log) |
+| `f_post_lmr` (continuation history taught by the verification of a reduced search) | 0 | | not run |
+
+`f_corr_unc` made the depth-13 tree 32% larger: wider margins and fewer
+reductions cost more nodes than the uncertainty saved.
+
 **Measurements made before the project-only rule** (kept as history; since
 2026-12-14 outside engines are allowed again for strength estimates only,
 see the 0.2.1 entry): against Stockfish limited to a stated rating at 5+0.05, the

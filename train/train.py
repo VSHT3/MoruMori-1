@@ -437,9 +437,17 @@ class Loader:
     MIX = 256  # pieces per load: at the default --chunk, reads of 16 MB
     THREADS = 2  # pieces prepared at once (numpy lets go of the interpreter lock)
 
-    def __init__(self, pieces, rows, seed, device):
+    def __init__(self, pieces, rows, seed, device, start=None):
         self.pieces = pieces
         self.order = torch.Generator().manual_seed(seed)
+        # The stream starts at the beginning, or at a load an earlier Loader
+        # gave as `where`: the order's state at the start of that load's
+        # pass and the load's place in the pass (for a resumed run).
+        self.skip = 0
+        if start is not None:
+            self.order.set_state(start[0])
+            self.skip = start[1]
+        self.where = None
         self.host = torch.empty((rows, RECORD), dtype=torch.uint8, pin_memory=True)
         self.card = torch.empty((rows, RECORD), dtype=torch.uint8, device=device)
         self.ready, self.free = queue.Queue(1), queue.Queue(1)
@@ -453,23 +461,26 @@ class Loader:
             host = self.host.numpy()
             with ThreadPoolExecutor(self.THREADS) as pool:
                 while True:
+                    state = self.order.get_state()
                     order = torch.randperm(len(self.pieces), generator=self.order).tolist()
-                    for g in range(0, len(order), self.MIX):
+                    for g in range(self.skip * self.MIX, len(order), self.MIX):
                         at = 0
                         group = [self.pieces[i] for i in order[g: g + self.MIX]]
                         for part in pool.map(lambda p: p[0].prepare(p[1], p[2]), group):
                             host[at: at + len(part)] = part
                             at += len(part)
-                        self.ready.put(at)
+                        self.ready.put((at, (state, g // self.MIX)))
                         self.free.get().synchronize()
+                    self.skip = 0
         except BaseException as e:
-            self.ready.put(e)
+            self.ready.put((e, None))
 
     def next(self):
         """The next load, on the card."""
-        at = self.ready.get()
+        at, where = self.ready.get()
         if isinstance(at, BaseException):
             raise at
+        self.where = where
         # The card copy waits for the batches already queued from the last load.
         self.card[:at].copy_(self.host[:at], non_blocking=True)
         done = torch.cuda.Event()
@@ -620,6 +631,40 @@ def verify_against_engine(net, quantised, net_path, records, engine):
     print(f"engine reproduces the network exactly on {len(expected)} positions")
 
 
+CHECKPOINT = "morumori-train-1"  # format of the checkpoint files
+# Arguments that may change when a run is resumed: they do not change what is trained.
+RESUME_FREE = ("resume", "checkpoint_minutes", "engine")
+
+
+def data_fingerprint(paths):
+    """The record files as [path, size] pairs: a run resumes only on the same data."""
+    return [[str(p), Path(p).stat().st_size] for p in paths]
+
+
+def check_resumable(saved, path, args):
+    """Refuses to continue a checkpoint with other data or other settings."""
+    if saved["data"] != data_fingerprint(args.data):
+        sys.exit(f"cannot resume {path}: it was trained on other data\n  then: "
+                 + ", ".join(f"{p} ({s:,} bytes)" for p, s in saved["data"]) + "\n  now:  "
+                 + ", ".join(f"{p} ({s:,} bytes)" for p, s in data_fingerprint(args.data)))
+    then = {k: v for k, v in saved["args"].items() if k not in RESUME_FREE}
+    now = {k: v for k, v in vars(args).items() if k not in RESUME_FREE}
+    changed = sorted(k for k in then.keys() | now.keys() if then.get(k) != now.get(k))
+    if changed:
+        sys.exit(f"cannot resume {path}: it was trained with other settings: "
+                 + ", ".join(f"--{k.replace('_', '-')} {then.get(k)} (now {now.get(k)})" for k in changed))
+
+
+def save_checkpoint(path, state):
+    """Writes `state` to `path` whole or not at all: to a temporary file, then renamed over it."""
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "wb") as f:
+        torch.save(state, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", nargs="+", required=True, help="record files")
@@ -695,11 +740,36 @@ def main():
                          "before 2026-12-15: slower, and reproduces earlier networks bit for bit "
                          "(the default replays each step as one CUDA graph, results differ in the "
                          "last bits)")
-    ap.add_argument("--resume", help="checkpoint to continue from")
+    ap.add_argument("--resume", metavar="FILE",
+                    help="a checkpoint (<out> with .ckpt for .nnue) continues its interrupted run from "
+                         "the step it was written at, on the same data and settings; a .pt file of "
+                         "weights starts from those weights")
+    ap.add_argument("--checkpoint-minutes", type=float, default=5.0, metavar="M",
+                    help="every M minutes and when the steps are done, save the whole state of the "
+                         "training to <out> with .ckpt for .nnue, for --resume; deleted once the "
+                         "network is written and checked. 0 saves none")
     ap.add_argument("--engine", default="target/release/MoruMori-1", help="binary used to verify the export; it must be built for this network shape "
                          "(\"none\" skips the check)")
     ap.add_argument("--seed", type=int, default=1)
     args = ap.parse_args()
+
+    # A checkpoint holds everything a run needs to go on exactly as if it had
+    # not stopped: the network, the optimizer, the step (the learning rate
+    # follows from it), the place in the stream of data with the random
+    # state that shuffled it, and the settings and data it is valid for.
+    checkpoint_path = Path(args.out).with_suffix(".ckpt")
+    resumed = weights = None
+    if args.resume:
+        saved = torch.load(args.resume, map_location="cpu")
+        if isinstance(saved, dict) and saved.get("format") == CHECKPOINT:
+            check_resumable(saved, args.resume, args)
+            resumed = saved
+        else:
+            weights = saved
+        del saved
+    if checkpoint_path.exists() and not (resumed and Path(args.resume).resolve() == checkpoint_path.resolve()):
+        sys.exit(f"{checkpoint_path} holds an interrupted run: continue it with --resume {checkpoint_path}, "
+                 f"or delete it to start again")
 
     torch.manual_seed(args.seed)
     device = "cuda"
@@ -732,14 +802,17 @@ def main():
         del host
     else:
         pieces = [p for f in files for p in f.pieces(max(args.chunk // Loader.MIX, 1))]
-        train, loader = None, Loader(pieces, args.chunk, args.seed, device)
+        train, loader = None, Loader(pieces, args.chunk, args.seed, device,
+                                     resumed["position"]["load"] if resumed else None)
     print(f"{n:,} training positions, {n_val:,} held out ({extreme:,} dropped for extreme scores, "
           f"{noisy:,} with a capture pending" + (f", {skipped:,} before ply {args.min_ply}" if args.min_ply else "") + ")")
 
     layout = king_bucket_layouts()[args.king_buckets]
     net = Net(args.hidden, layout, args.shared_inputs).to(device)
-    if args.resume:
-        net.load_state_dict(torch.load(args.resume, map_location=device))
+    if resumed:
+        net.load_state_dict(resumed["net"])
+    elif weights is not None:
+        net.load_state_dict(weights)
     unpack = Unpacker(layout, device)
     if n_val:
         with torch.no_grad():
@@ -758,6 +831,12 @@ def main():
         lr = None
         opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=args.weight_decay,
                                 fused=None if args.eager else True)
+    if resumed:
+        opt.load_state_dict(resumed["opt"])
+        if lr is not None:
+            # Loading replaced the learning rate the recorded step must read.
+            opt.param_groups[0]["lr"] = lr
+        torch.set_rng_state(resumed["cpu_rng"])
     steps = int(args.epochs * n / args.batch)
     floor = args.final_lr / args.lr
 
@@ -792,13 +871,25 @@ def main():
             total += loss_on(chunk).double() * len(chunk)
         return total.item() / max(n_val, 1)
 
-    def batches():
+    # Where the stream of batches is: the card's random state from which the
+    # current load (or pass) was shuffled, the Loader's place, and how many of
+    # the load's batches have been taken. With it a resumed run draws exactly
+    # the batches the interrupted one would have drawn.
+    position = {"rng": None, "load": None, "done": 0}
+
+    def batches(rng=None, skip=0):
         """Endless (records, indices of a batch among them) on the card, pass after pass."""
         while True:
             data = train if loader is None else loader.next()
+            if rng is not None:
+                torch.cuda.set_rng_state(rng)
+                rng = None
+            position["rng"], position["load"] = torch.cuda.get_rng_state(), loader and loader.where
             perm = torch.randperm(len(data), device=device)
-            for i in range(len(data) // args.batch):
+            for i in range(skip, len(data) // args.batch):
+                position["done"] = i + 1
                 yield data, perm[i * args.batch: (i + 1) * args.batch]
+            skip = 0
 
     batch = torch.empty((args.batch, RECORD), dtype=torch.uint8, device=device)
 
@@ -827,6 +918,7 @@ def main():
         return loss.detach()
 
     def step_on_card(s):
+        """Step s of those of this process (a resumed run counts from 0 again)."""
         nonlocal graph, graph_loss
         if not capture:
             return train_step()
@@ -843,8 +935,25 @@ def main():
         graph.replay()
         return graph_loss
 
-    start, step, sampled, timed = time.time(), 0, 0, 0
+    start, step, sampled = time.time(), 0, 0
     running = torch.zeros((), dtype=torch.float64, device=device)
+    if resumed:
+        step, sampled = resumed["step"], resumed["sampled"]
+        running.fill_(resumed["running"])
+        print(f"resuming {args.resume} at step {step:,}")
+    first = timed = step
+    every = args.checkpoint_minutes * 60
+    saved_at = time.time()
+
+    def checkpoint():
+        # The network is the plain module (only the loss function is
+        # compiled), so its state_dict has the usual names.
+        save_checkpoint(checkpoint_path, {
+            "format": CHECKPOINT, "args": vars(args), "data": data_fingerprint(args.data),
+            "step": step, "net": net.state_dict(), "opt": opt.state_dict(),
+            "cpu_rng": torch.get_rng_state(), "position": dict(position),
+            "running": running.item(), "sampled": sampled})
+
     # Steps are queued at most this many ahead of the card. Waiting on an
     # event that blocks lets the thread sleep, instead of spinning in the
     # driver once its queue is full, and so leaves the core to the Loader.
@@ -855,19 +964,19 @@ def main():
               f"{Loader.MIX} at a time")
     print(f"{steps:,} steps of {args.batch:,} ({per_epoch:,} per pass), hidden {args.hidden}, "
           f"{args.king_buckets} king bucket(s){' with a shared part' if net.shared else ''}, result weight {args.wdl}")
-    for data, idx in batches():
+    for data, idx in batches(*(resumed["position"]["rng"], resumed["position"]["done"]) if resumed else ()):
         if step >= steps:
             break
         pace[step % len(pace)].synchronize()
         torch.index_select(data, 0, idx, out=batch)
         set_lr(step)
-        loss = step_on_card(step)
+        loss = step_on_card(step - first)
         pace[step % len(pace)].record()
         if step % 50 == 0:
             running += loss.detach().double()
             sampled += 1
         step += 1
-        if capture and step == 4:
+        if capture and step - first == 4:
             # Speeds from here on, without the compiling.
             print(f"step compiled and recorded in {time.time() - start:.0f} s", flush=True)
             start, timed = time.time(), step
@@ -877,6 +986,9 @@ def main():
                   f"lr {args.lr * lr_factor(step):.2e}  {rate / 1e6:.2f}M positions/s", flush=True)
             running.zero_()
             sampled = 0
+        if every and (step == steps or time.time() - saved_at >= every):
+            checkpoint()
+            saved_at = time.time()
 
     # Measured before any rescaling of the output: the loss of this run, and
     # two measures that mean the same whatever the settings of the run, squared
@@ -948,6 +1060,8 @@ def main():
         verify_against_engine(net, quantised, out, records[:200], args.engine)
     else:
         print(f"{args.engine} not found: export not checked against the engine")
+    # The network is written and checked: the run is no longer one to resume.
+    checkpoint_path.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

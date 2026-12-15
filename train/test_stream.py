@@ -137,7 +137,10 @@ def main():
         chunk = len(want) // 5
         pieces = [p for f in files for p in f.pieces(max(chunk // train.Loader.MIX, 1))]
         loader = train.Loader(pieces, chunk, 1, "cuda")
-        loads = [loader.next().cpu().numpy() for _ in range(-(-len(pieces) // train.Loader.MIX))]
+        loads, wheres = [], []
+        for _ in range(-(-len(pieces) // train.Loader.MIX)):
+            loads.append(loader.next().cpu().numpy())
+            wheres.append(loader.where)
         got = np.concatenate(loads)
 
         def order(a):
@@ -146,6 +149,15 @@ def main():
         assert np.array_equal(order(got), order(want)), "a Loader pass is not the training set once"
         assert max(map(len, loads)) <= chunk
         print(f"one Loader pass: {len(loads)} loads of at most {chunk:,}, every training record once")
+
+        # A Loader started where a checkpoint says must deliver what the
+        # interrupted one would have: the rest of that pass, then the next.
+        later = [loader.next().cpu().numpy() for _ in range(len(loads))]
+        for k in (1, len(loads) - 1):
+            again = train.Loader(pieces, chunk, 1, "cuda", start=wheres[k])
+            for want_load in loads[k:] + later:
+                assert np.array_equal(again.next().cpu().numpy(), want_load), f"a Loader resumed at load {k} differs"
+        print("a Loader resumed at a checkpoint's place goes on with the same loads")
 
 
 if __name__ == "__main__":

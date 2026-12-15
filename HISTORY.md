@@ -41,7 +41,7 @@ A 768-wide network on five times the data, and Damián's search and speed
 work since 0.2.3. The gain is the network's: the search change measured
 level on the clock.
 
-- Network: (768 -> 768) x 2 -> 1 x 8, trained on about 377M positions, all
+- Network: (768 -> 768) x 2 -> 1 x 8, trained on 377M positions (rounded), all
   the self-play data there was on the morning of 2026-12-15 (gen0-gen3, the
   loop's segments, caelestia's farm, the side-position and night runs at
   625 to 2500 nodes per move), recipe as in 0.2.3. Held-out loss 0.003292,

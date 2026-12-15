@@ -798,6 +798,49 @@ bring, below what 4,000 games can tell from zero. `f_prior_hist` losing
 clearly is the surprise: it is common practice elsewhere, and why it loses
 here is not known.
 
+**The same switches on Nimue at 30,000 nodes (2026-12-15): three pass
+alone, and together they are worth no more than one.** Each switch against
+the same tune build without it (`ea64d04`, bench 2461426, the 0.2.3
+network), 30,000 nodes per move, own v1 openings, adjudicated, SPRT `0 10`
+(normalised) capped at 2,000 games, 32 games at a time
+(`scripts/screen.sh`). The whole list took 22 minutes: about 900 games a
+minute.
+
+| Switch | Games | Elo | Reading |
+|---|---|---|---|
+| `f_cutoff_cnt` (one ply more reduction when the child node has had more than three cutoffs) | 806 | +35.9 +/- 17.4 | H1 accepted |
+| `f_eval_hist` (quiet history from the evaluation swing) | 958 | +29.8 +/- 15.3 | H1 accepted |
+| `f_cont_corr` (continuation correction history) | 1534 | +19.7 +/- 12.1 | H1 accepted |
+| `f_capt_fut` (futility pruning of captures) | 2000 | +4.0 +/- 11.1 | undecided |
+| `f_pawn_hist` (pawn-structure history in quiet ordering) | 2000 | +3.7 +/- 10.6 | undecided |
+| `f_rfp_ttpv` (no reverse futility at former PV nodes) | 2000 | +2.8 +/- 10.6 | undecided |
+| `f_qs_exact` (exact bound from quiescence at PV nodes) | 2000 | +0.4 +/- 10.5 | undecided |
+| `f_halfmove` (evaluation shrinks with the fifty-move counter) | 2000 | -0.5 +/- 11.1 | undecided |
+| `f_tt_strict` (stricter depth for hash cutoffs) | 1668 | -11.9 +/- 12.1 | H0 accepted |
+| `f_mat_scale` (evaluation shrinks with less material) | 1616 | -12.0 +/- 11.8 | H0 accepted |
+
+The winners together, each combination against the build with all off:
+
+| Switches on | Games | Elo | Reading |
+|---|---|---|---|
+| `f_eval_hist` + `f_cutoff_cnt` | 692 | +40.4 +/- 18.1 | H1 accepted |
+| `f_eval_hist` + `f_cont_corr` | 824 | +34.7 +/- 16.9 | H1 accepted |
+| all three | 942 | +30.7 +/- 15.7 | H1 accepted |
+| `f_cont_corr` + `f_cutoff_cnt` | 1164 | +25.7 +/- 14.4 | H1 accepted |
+
+No default is changed yet. What is measured: each of the three beats the
+build without it, and every combination does too. What is not: that a
+second or third adds anything to the first. All seven figures lie between
++20 and +40 with margins of 12 to 18, so they cannot be told apart, and an
+SPRT stopped at H1 overstates its Elo. Which to keep needs matches of one
+combination against another (all three against the best pair, the pair
+against `f_eval_hist` alone), on the 0.2.4 network once it is in `main`.
+`f_cont_corr` measured +4.6 +/- 7.8 on the M2 at 20,000 nodes and +19.7
++/- 12.1 here at 30,000: the two overlap only at their edges, so its size
+is the least certain. All of this is at fixed nodes, which does not charge
+`f_cont_corr` for its extra table lookups; the others cost nothing per
+node. `f_prior_hist` is deleted (bench unchanged).
+
 **Measurements made before the project-only rule** (kept as history; since
 2026-12-14 outside engines are allowed again for strength estimates only,
 see the 0.2.1 entry): against Stockfish limited to a stated rating at 5+0.05, the

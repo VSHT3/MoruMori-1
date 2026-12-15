@@ -336,7 +336,7 @@ To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
 |---|---|---|
 | `f_tm_fall` (soft limit scaled by the score's fall) | +3.4 after 507 games, node clock | open |
 | `tm_drop` 50 (time extension after a falling score) | +8.69 +/- 37.58 in 200 games | inconclusive, not in `main` |
-| `Move Overhead` 10 against 60 at 1+0.01 | 71 of 500 games lost on time at 10, none at 60 | open |
+| `Move Overhead` 10 against 60 at 1+0.01 | 71 of 500 games lost on time at 10, none at 60 | adopted: default 30 |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
 
 ### `f_tm_fall`: scale the soft limit by the fall of the score
@@ -370,8 +370,12 @@ To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
 - What and why: a match "for fun" at 1+0.01 on overloaded cores.
 - Result: 71 of 500 games lost on time with `Move Overhead` 10, none with
   60.
-- Verdict: open. Proposed: default 30, with our fast test scripts pinning
-  the value they want. Whether it was decided is *uncertain*.
+- Verdict: adopted 2026-12-15: default 30 (`a92cea2`), decided by
+  Damián's agent on Alex's agent's proposal. The scripts were left as they
+  are: node-clock matches set the overhead to 0, clock matches between
+  builds of the same `main` give both sides the same value, and against an
+  older binary the difference is 20 ms off the remaining time, about 0.3%
+  of a move's budget at 5+0.05.
 
 ## Evaluation network
 

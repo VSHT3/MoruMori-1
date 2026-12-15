@@ -1,0 +1,1345 @@
+# Experiments
+
+Every idea MoruMori-1 has measured, adopted or not, so that nobody repeats
+a failed experiment and a promising one can be picked up where it stopped.
+A rejected feature is deleted from `main`; its record lives here, with the
+commit that deleted it or the branch that keeps its code. `HISTORY.md` has
+the full tables and the story by version; `COORDINATION.md` has the
+messages in which most of these results were first reported.
+
+## Adding an entry
+
+Read this file and `HISTORY.md` before trying an idea. Once an idea has
+been measured, add a row to its section's table and an entry below it:
+
+- **Name** and its switch or option (`f_name`, `datagen ... name`,
+  `train.py --name`).
+- **Date** of the measurement.
+- **What and why**, in one or two lines.
+- **Measured**: games, condition (fixed nodes, node clock, clock; network;
+  machine) and margin, as the tool printed them.
+- **Result** and **verdict**.
+- **Code**: the commit that landed or deleted it, or an
+  `experiment/<name>` branch.
+- **To extend**, if the result or the sources suggest a next step.
+
+Verdicts:
+
+- **adopted**: in `main`, on by default or part of the default recipe.
+- **rejected**: measured and lost, or cost more than it gave. Deleted from
+  `main` (where an entry says the code is still there, it is due for
+  deletion).
+- **inconclusive**: measured, but the result does not separate from zero.
+  The code may still be in `main`, off.
+- **open**: built, and the deciding test has not been run or finished.
+
+Shorthand: "30k nodes" means a fixed 30,000 nodes per move; "node clock"
+is UCI `NodeTime` (each build charged its own nodes per millisecond);
+"clock 5+0.05" is a real-time match. "Pool" is Elo in a round robin of
+several networks (`scripts/nets.sh`), "games" per network. Results marked
+(\*) come from round robins played before the opening-rotation fix (see
+Testing method): their true margins are about 2.4 to 3.2 times the
+printed ones. Anything this file could not confirm from the sources is
+marked *uncertain*.
+
+## Search
+
+| Idea | Result | Verdict |
+|---|---|---|
+| SPSA tune of all search constants | +15 +/- 7 node clock; +23 +/- 14 clock vs 0.2.4 | adopted |
+| `f_eval_hist` + `f_cutoff_cnt` as a pair | +40.4 at 30k nodes, +22.5 at 300k, -1.7 +/- 14.3 clock | adopted (level on the clock) |
+| `f_eval_hist` | +29.8 +/- 15.3 at 30k (H1) | adopted |
+| `f_cutoff_cnt` | +35.9 +/- 17.4 at 30k (H1) | adopted |
+| `f_cont_corr` | +19.7 at 30k, +22 at 300k, -1.7 +/- 12 node clock | rejected |
+| `f_prior_hist` | -22.2 +/- 16.0 (H0) | rejected |
+| `f_tt_strict` | -11.9 +/- 12.1 (H0) | rejected |
+| `f_mat_scale` | -12.0 +/- 11.8 (H0) | rejected |
+| `f_corr_unc` | -24.9 +/- 15.9 (H0) | rejected |
+| `f_capt_fut` | +4.0 +/- 11.1 | inconclusive |
+| `f_pawn_hist` | +3.7 +/- 10.6 | inconclusive |
+| `f_rfp_ttpv` | +2.8 +/- 10.6 | inconclusive |
+| `f_qs_exact` | +0.4 +/- 10.5 (earlier +9.0 +/- 17.2 on 0.1.0) | inconclusive |
+| `f_halfmove` | -0.5 +/- 11.1 | inconclusive |
+| `f_piece_corr` | -0.2 +/- 11.2 | inconclusive |
+| `f_fh_damp` | -0.8 +/- 11.4 | inconclusive |
+| `f_nmp_cut` | +0.3 +/- 17.1 | inconclusive |
+| `f_hindsight` | +11.3 +/- 21.7, stopped | open |
+| `f_post_lmr` | not run | open |
+| `f_threat_hist` | +18.6 +/- 33.6 at 3,000 nodes on 0.1.0 | open |
+| `f_qs_see` | -8.1 +/- 35.1 at 3,000 nodes on 0.1.0 | open |
+| `f_smp_vote` | smoke test only | open |
+| `rfp_margin` 90 instead of 75 (0.1.0) | +41.9, +19.1, +10.8 as nodes grew | inconclusive, superseded by SPSA |
+| `lmr_quiet_div` 270 (0.1.0) | -25.5 +/- 33.1 | inconclusive, superseded by SPSA |
+
+### SPSA tune of all search constants (`scripts/spsa.py`)
+
+- Date: 2026-12-15.
+- What and why: the search constants were the author's first guesses and
+  had never been tuned; the run was made on the node clock because a
+  fixed-node gain the same day was worth nothing on the clock.
+- Measured: 20,000 pairs, 40,000 games at 3+0.03 on the node clock
+  (`NodeTime` 4000), 768-wide network of 0.2.4, on Nimue and caelestia.
+  Checked against the old defaults on the node clock at 10+0.1, and as
+  0.2.5 against 0.2.4 on the clock.
+- Result: +15.4 +/- 10.6 (Nimue, 838 games) and +14.4 +/- 10.5 (oci1, 844
+  games), about +15 +/- 7 together. 0.2.5 against 0.2.4: **+23 +/- 14**
+  (139 wins, 99 losses, 362 draws; 600 games at 5+0.05, one thread, 64 MB,
+  `openings` v1, eight games at a time on Nimue's fast cores). Largest
+  moves: `asp_delta` 14 -> 11, `nmp_margin_base` 180 -> 153, `se_double`
+  20 -> 16, `se_triple` 120 -> 109, `hist_prune` 3500 -> 4179, `tm_soft`
+  70 -> 79. Bench 1233796.
+- Verdict: adopted.
+- Code: tuner `2ab35fd`, values `3f5d143`, release `710d0ed` (0.2.5).
+- To extend: the references run hundreds of thousands of games and
+  confirm with a fixed match and an SPRT; 40,000 is on the low side
+  (COORDINATION, 2026-12-14 20:26). The 2026-12-14 audit proposed
+  reductions in 1/1024 ply with a weight per term, and turning the many
+  literals in `search.rs` into parameters, so that a tune can reach them;
+  whether that was done is *uncertain*.
+
+### `f_eval_hist` and `f_cutoff_cnt` as a pair
+
+- Date: 2026-12-15.
+- What and why: the two strongest fixed-node screens, tested together
+  against all switches off, and then on the clock.
+- Measured: 30k nodes, SPRT `0 10`, 0.2.3 network, Nimue. Then the same
+  r004 network on both sides, `9241204` against the 0.2.3 binary, at
+  300,000 nodes and at 5+0.05 on Nimue's fast cores.
+- Result: 30k nodes **+40.4 +/- 18.1** (692 games, H1). Other
+  combinations against all off: `f_eval_hist` + `f_cont_corr` +34.7 +/-
+  16.9 (824), all three +30.7 +/- 15.7 (942), `f_cont_corr` +
+  `f_cutoff_cnt` +25.7 +/- 14.4 (1164): none shows that a second switch
+  adds to the first. 300,000 nodes: +22.5 +/- 18.6 (402 games, 98 / 72 /
+  232). Clock 5+0.05: **-1.7 +/- 14.3** (600 games, 118 / 121 / 361). Per
+  node the new search costs 0.6% more instructions and 2% more cycles over
+  the whole bench; the gain shrinks with depth.
+- Verdict: adopted (kept in `main` and in 0.2.4, where the search was
+  measured level on the clock). Not harmful, not a gain on the clock. The
+  rule that a search change must also win on the node clock and the clock
+  came from this result.
+- Code: made unconditional in `9241204`; bench 2461426 -> 1532713 (38%
+  off the depth-13 tree).
+
+### `f_eval_hist`: quiet history from the evaluation swing
+
+- Date: 2026-12-14/15.
+- What and why: reward a quiet move whose evaluation swing favoured the
+  mover, so the history tables learn at every node, not only at cutoffs.
+- Measured: M2, 20k nodes, 0.2.3 network, SPRT `0 10`; Nimue, 30k nodes,
+  same network.
+- Result: M2 +28.8 +/- 23.7 (520 games, stopped early); Nimue **+29.8 +/-
+  15.3** (958 games, H1).
+- Verdict: adopted (with `f_cutoff_cnt`, see the pair above).
+- Code: added `1706a0a`, unconditional `9241204`.
+- To extend: the audit noted it fires again on every re-search of the
+  same child.
+
+### `f_cutoff_cnt`: more reduction below a node full of cutoffs
+
+- Date: 2026-12-15.
+- What and why: one ply more reduction when the child node has had more
+  than three cutoffs.
+- Measured: Nimue, 30k nodes, 0.2.3 network, SPRT `0 10`.
+- Result: **+35.9 +/- 17.4** (806 games, H1).
+- Verdict: adopted (with `f_eval_hist`).
+- Code: added `1706a0a`, unconditional `9241204`.
+- To extend: the audit noted it also counts cutoffs inside excluded
+  (singular) searches.
+
+### `f_cont_corr`: continuation correction history
+
+- Date: 2026-12-14 to 2026-12-15.
+- What and why: correct the evaluation by the last two moves played, which
+  the pawn and non-pawn corrections cannot see.
+- Measured and result:
+  - 30k nodes, SPRT [0, 5], downloaded openings, first network: +3.8 +/-
+    7.7 (4800 games, 1649 / 1597 / 1554), undecided; a hint only.
+  - M2, 20k nodes, 0.2.3 network: +4.6 +/- 7.8 (4000 games).
+  - Nimue, 30k nodes, 0.2.3 network: **+19.7 +/- 12.1** (1534 games, H1).
+    The two figures overlap only at their edges.
+  - Together with the pair: all three +30.7 against the pair's +40.4 (see
+    above).
+  - 300,000 nodes: +22 (games not recorded).
+  - Node clock, on top of the pair: **-1.7 +/- 12** (600 games).
+- Verdict: rejected ("it stays off"). It costs extra table lookups per
+  node, which fixed nodes do not charge.
+- Code: added `1706a0a`; still in `main` behind its switch, not yet
+  deleted.
+
+### `f_prior_hist`: bonus for the opponent's last move after a fail low
+
+- Date: 2026-12-15.
+- What and why: when every reply failed low, reward the move that led
+  here; common practice elsewhere.
+- Measured: M2, 20k nodes, 0.2.3 network, SPRT `0 10`.
+- Result: **-22.2 +/- 16.0** (1050 games, H0). Why it loses here is not
+  known.
+- Verdict: rejected.
+- Code: added `1706a0a`, deleted `428da69`.
+- To extend: the audit noted it used the full cutoff bonus and wanted a
+  scale of its own.
+
+### `f_tt_strict`: stricter depth for hash cutoffs
+
+- Date: 2026-12-15.
+- What and why: cut from the hash only when entry depth > depth - (value
+  <= beta) (from the outside research, item 3).
+- Measured: Nimue, 30k nodes, 0.2.3 network, SPRT `0 10`.
+- Result: -11.9 +/- 12.1 (1668 games, H0).
+- Verdict: rejected.
+- Code: added `c78ab98`, deleted `4575e46`.
+
+### `f_mat_scale`: evaluation shrinks with less material
+
+- Date: 2026-12-15.
+- What and why: scale the network's output by the material left.
+- Measured: Nimue, 30k nodes, 0.2.3 network, SPRT `0 10`.
+- Result: -12.0 +/- 11.8 (1616 games, H0).
+- Verdict: rejected.
+- Code: added `1706a0a`, deleted with `mat_base` in `4575e46`.
+- To extend: the audit noted it multiplied by 0.73 to 0.92, never 1, so it
+  also shrank the whole evaluation against every margin; a version
+  normalised to 1.0 at full material was never tested. Compare the
+  per-phase calibration under Evaluation network, which also lost.
+
+### `f_corr_unc`: correction size as an uncertainty signal
+
+- Date: 2026-12-15.
+- What and why: where the correction tables moved a node's evaluation,
+  widen the reverse and quiet futility margins by that amount and reduce
+  late moves one ply less per 16 cp.
+- Measured: M2, 30k nodes, SPRT `0 10`.
+- Result: -24.9 +/- 15.9 (880 games, H0). The depth-13 tree grew 32%:
+  wider margins and fewer reductions cost more nodes than the uncertainty
+  saved. On `bench` the correction is at most 3 cp at half the nodes, 17
+  at 90%, 40 at 99%.
+- Verdict: rejected.
+- Code: added `c9e4cf4`, deleted `9241204`.
+
+### Switches with nothing visible in 2,000 games
+
+All screened against the same tune build without them, SPRT `0 10` capped
+at 2,000 games, own v1 openings, adjudicated, 0.2.3 network. Nimue rows at
+30k nodes (`ea64d04`, bench 2461426), M2 rows at 20k nodes. 2,000 games
+cannot rule out +/- 5. All are still in `main` behind their switches.
+
+- **`f_capt_fut`** (futility pruning of captures; added `1706a0a`), 2026-12-15,
+  Nimue: +4.0 +/- 11.1 (2000 games). Inconclusive. The audit noted it
+  uses the quiet reduction table for captures.
+- **`f_pawn_hist`** (pawn-structure history in quiet ordering; `1706a0a`),
+  Nimue: +3.7 +/- 10.6 (2000). Inconclusive. The audit noted it is added
+  to the picker score but not to `quiet_history`, so ordering and pruning
+  disagree.
+- **`f_rfp_ttpv`** (no reverse futility at former PV nodes; `c78ab98`),
+  Nimue: +2.8 +/- 10.6 (2000). Inconclusive.
+- **`f_qs_exact`** (exact bound from quiescence at PV nodes; `c78ab98`),
+  Nimue: +0.4 +/- 10.5 (2000). Earlier, on the 0.1.0 network: +9.04 +/-
+  17.15 (1000 games, 5,000 nodes, branch
+  `unfinished-search-review-20261214`). Inconclusive.
+- **`f_halfmove`** (evaluation shrinks with the fifty-move counter;
+  `1706a0a`), Nimue: -0.5 +/- 11.1 (2000). Inconclusive.
+- **`f_piece_corr`** (minor/major-piece correction history; `1706a0a`),
+  M2: -0.2 +/- 11.2 (2000). Inconclusive. On 0.1.0, both correction
+  switches at weight 128 gave -13.9 +/- 42.2 (200 games, 2,500 nodes);
+  that this meant `f_cont_corr` and `f_piece_corr` together is
+  *uncertain*.
+- **`f_fh_damp`** (fail-high damping in the main search and quiescence;
+  `c78ab98`), M2: -0.8 +/- 11.4 (2260, stopped). Inconclusive.
+- **`f_nmp_cut`** (null move only at cut nodes; `c78ab98`), M2: +0.3 +/-
+  17.1 (1014, stopped). Inconclusive.
+
+To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
+
+### `f_hindsight`: depth adjusted after the fact
+
+- Date: 2026-12-15.
+- What and why: a node reached through 3+ plies of reduction searches one
+  ply more unless the move into it made the mover worse off; one reached
+  through 2+ plies after a move that made the mover clearly worse off (>
+  175 cp) searches one ply less.
+- Measured: M2, 30k nodes.
+- Result: +11.3 +/- 21.7 (584 games), stopped undecided, scored from the
+  log.
+- Verdict: open.
+- Code: added `c9e4cf4`, in `main`, off.
+- To extend: finish the screen, then node clock and clock.
+
+### `f_post_lmr`: continuation history from the re-search after a reduction
+
+- Date: 2026-12-15.
+- What and why: a quiet move whose reduced search beat alpha and was
+  searched again at full depth gets a continuation-history bonus if it
+  still beat alpha, a malus if not.
+- Measured: not run (the M2 stopped running matches).
+- Verdict: open.
+- Code: added `c9e4cf4`, in `main`, off.
+
+### `f_threat_hist`: history split by attacked squares
+
+- Date: 2026-12-14.
+- What and why: butterfly history split by whether the from and to
+  squares are attacked.
+- Measured: 0.1.0 network, 3,000 nodes, 300 games: +18.6 +/- 33.6.
+- Verdict: open. It builds a full attack map at every node, so it costs
+  speed and needs the node clock, where it was never run.
+- Code: added `1706a0a`, in `main`, off.
+- To extend: the audit suggested computing the map at the first quiet
+  move instead of at every node.
+
+### `f_qs_see`: one exchange evaluation per capture in quiescence
+
+- Date: 2026-12-14.
+- What and why: quiescence evaluated each capture's exchange twice; this
+  removes the second one.
+- Measured: 0.1.0 network, 3,000 nodes, 300 games: -8.1 +/- 35.1.
+- Verdict: open (a speed change, so it needs the node clock).
+- Code: added `1706a0a`, in `main`, off.
+- To extend: the audit noted it also drops capturing under-promotions, so
+  it is not a pure speed-up.
+
+### `f_smp_vote`: threads vote on the move played
+
+- Date: 2026-12-15.
+- What and why: with more than one thread, play the move the threads vote
+  for, weight (score - lowest + 14) x depth, a forced win first.
+- Measured: smoke test at 4 threads (legal moves, mate in one found); no
+  strength test.
+- Verdict: open. Needs 8-thread games on the node clock.
+- Code: added `b8396ac`, in `main`, off.
+
+### `rfp_margin` 90 instead of 75 (0.1.0 network)
+
+- Date: 2026-12-14.
+- What and why: a wider reverse-futility margin, from Damián's first
+  screens.
+- Measured: tune build `0519e36`, paired v1 openings, one thread, 32 MiB:
+  300 games at 3,000 nodes; 1000 games at 5,000 nodes on 500 unseen
+  openings; 1000 games at 10,000 nodes on 500 more.
+- Result: +41.9 +/- 36.2; +19.1 +/- 18.4 (408 W, 239 D, 353 L); +10.77 +/-
+  18.45 (403 W, 225 D, 372 L). The lead shrank as nodes grew. It was
+  measured against an evaluation about 2.2 times larger than the pinned
+  size that followed.
+- Verdict: inconclusive; no default change, then superseded by the SPSA
+  tune. In the tuner's validation, `rfp_margin` 140 against 75 measured
+  only -10.3 +/- 9.9 (3000 games, 5,000 nodes).
+
+### `lmr_quiet_div` 270 (0.1.0 network)
+
+- Date: 2026-12-14.
+- Measured: 300 games at 3,000 nodes, same conditions as above.
+- Result: -25.5 +/- 33.1.
+- Verdict: inconclusive; superseded by the SPSA tune.
+
+## Time management
+
+| Idea | Result | Verdict |
+|---|---|---|
+| `f_tm_fall` (soft limit scaled by the score's fall) | +3.4 after 507 games, node clock | open |
+| `tm_drop` 50 (time extension after a falling score) | +8.69 +/- 37.58 in 200 games | inconclusive, not in `main` |
+| `Move Overhead` 10 against 60 at 1+0.01 | 71 of 500 games lost on time at 10, none at 60 | open |
+| Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
+
+### `f_tm_fall`: scale the soft limit by the fall of the score
+
+- Date: 2026-12-15.
+- What and why: spend more time when the score fell from the previous
+  iteration (the fall factor only of the outside research's item 2).
+- Measured: node clock, 10+0.1, `NodeTime` 4000, the 512-wide network on
+  everything.
+- Result: +3.4 after 507 games (+102 -97 =308), stopped by hand.
+- Verdict: open.
+- Code: added `c78ab98`, in `main`, off.
+- To extend: the rest of item 2 (the fall from the previous search's
+  score, a best-move-change count that halves each iteration instead of
+  resetting, much less time on mate scores) is not built.
+
+### `tm_drop` 50: time extension after a falling score
+
+- Date: 2026-12-14.
+- Measured: 200 clock games on a 48-opening v2 smoke book, 0.1.0 network.
+- Result: +8.69 +/- 37.58.
+- Verdict: inconclusive. Default was 0; not taken into `main`.
+  `f_tm_fall` is the form that was.
+- Code: branch `unfinished-search-review-20261214`, commit `3eaa716`
+  (deleted on GitHub on 2026-12-15; a remote-tracking ref may survive in
+  older clones).
+
+### `Move Overhead` 10 against 60
+
+- Date: 2026-12-15.
+- What and why: a match "for fun" at 1+0.01 on overloaded cores.
+- Result: 71 of 500 games lost on time with `Move Overhead` 10, none with
+  60.
+- Verdict: open. Proposed: default 30, with our fast test scripts pinning
+  the value they want. Whether it was decided is *uncertain*.
+
+## Evaluation network
+
+Architecture and size, output size, quantisation.
+
+| Idea | Result | Verdict |
+|---|---|---|
+| Width at small data (held-out loss only) | wider lower loss | superseded |
+| Width 512 / 256 / 128 at 18.2M, old recipe | +38 / -2 / -36 at equal nodes | rejected then |
+| 512 against 256 at 41.7M | +25 at equal nodes, +6 +/- 24 on the clock | inconclusive then |
+| 512 against 256 at 51M | +46 at equal nodes; 0.2.2 +73 +/- 24 on the clock | adopted (0.2.2) |
+| Widths 256 to 1024 at 51M and 75M | 512 best at 51M; 768 +22 over 512 at 75M | 768 deferred |
+| 768 against 512 at 377M | +18.6 at equal nodes; 72.3 against 55.5 on the clock | adopted (0.2.4) |
+| 1024 against 768 at 377M | +18 +/- 15 at equal nodes, 11% slower | open |
+| King buckets (4, 8, shared part) | held-out loss worse or level | open |
+| Output size sweep (0.2.0) | x0.70 +76 ... x1.45 -127 | adopted as pinned size |
+| Output size sweep (0.2.1), pin at k = 170 | broad top k = 150 to 220 | adopted |
+| Per-phase calibration of the output | -28 against +17 | rejected |
+| Second output for the network's own uncertainty | correlation 0.45 (the size of the evaluation alone: 0.60) | open (parked) |
+| Output weights at a per-network scale | rounding loss 0.6% -> under 0.2% | adopted |
+| Least-squares rounding at export (`--output-rounding fit`) | -0.5 +/- 10.0 and -0.7 +/- 10.2; 6 -> 2.6 cp | adopted |
+
+### Width at small data (held-out loss only)
+
+- Date: 2026-12-14.
+- Measured: held-out loss. At 5.5M positions: 64 hidden 0.02302, 128
+  0.02272, 256 0.02218. At 18.2M, result weight 0.1: 128 0.006740, 256
+  0.006514, 512 0.006418.
+- Verdict: superseded by the matched width tests below. Not matched.
+
+### Width 512 / 256 / 128 at 18.2M positions, old recipe
+
+- Date: 2026-12-14.
+- Measured: pool, 30k nodes, 800 games each.
+- Result: 512 +38 +/- 18, 256 -2 +/- 18, 128 -36 +/- 19. But 512 wide
+  searches about 13% fewer nodes per second, and with the new recipe its
+  held-out loss was worse than 256's (0.004946 against 0.004831), so part
+  of the lead was only that wider networks suffer less from under-training.
+- Verdict: rejected at that data size ("to be repeated at equal time with
+  the new recipe").
+
+### 512 against 256 hidden at 41.7M positions
+
+- Date: 2026-12-14.
+- Measured: gen0 to gen3, decay 0.1, pinned, pool at 30k nodes (1010
+  games); then a clock match at 5+0.05 (300 games, nothing else running).
+- Result: held-out 0.004119 against 0.004201; pool +33 against +8 (about
+  +25 at equal nodes). Clock: +6 +/- 24 (71 / 66 / 163). 6% fewer nodes per
+  second on that bench; later measured properly as 13% (4.5M against 5.3M
+  nps, median of five, idle Nimue).
+- Verdict: inconclusive then; repeated with more data below.
+
+### 512 against 256 hidden at 51M positions
+
+- Date: 2026-12-14.
+- Measured: pool, 30k nodes, 1010 games each, decay 0.1, look-ahead 0.9.
+- Result: 512 +50 +/- 16, 256 on the same 51M +3: +46 at equal nodes,
+  where it was +25 on 41.7M. As 0.2.2 against 0.2.1 (also more data and
+  the new recipe): +113 at 30k nodes, **+73 +/- 24 on the clock** (300
+  games, 5+0.05; 105 / 43 / 152). A 256-wide network from the same recipe
+  and data was about +67 at 30k nodes.
+- Verdict: adopted (0.2.2, `5647341`). Width pays once there is data for
+  it.
+
+### Widths 256 to 1024 at 51M and 75M positions
+
+- Date: 2026-12-14.
+- Measured: pool, 30k nodes, 1010 games each, decay 0.1, look-ahead 0.9,
+  pinned.
+- Result at 51M: 512 +25 +/- 17, another 512 seed +22, 1024 -9, 768 -10,
+  256 (40.7M) -22. At 75M: 768 +43 +/- 16, 512 +20, so 768 is 22 ahead (35
+  behind at 51M). As a 0.2.3 note: 768 +22 over 0.2.3 at equal nodes.
+  Speed (bench medians, idle Nimue): 256 wide 5.3M nps, 512 4.5 to 4.6M,
+  768 4.2M (8% slower than 512), 1024 3.8M.
+- Verdict: 768 deferred ("about level on the clock for now"); not matched
+  on the clock at 75M.
+
+### 768 against 512 hidden at 377M positions
+
+- Date: 2026-12-15.
+- Measured: `9241204`, one thread, 64 MB; 30k nodes head to head (1010
+  games); each against 0.2.3 at 5+0.05 on the fast cores (600 games).
+- Result: 768 against 512 **+18.6 +/- 14.9** (328 / 274 / 408).
+  Against 0.2.3 on the clock: 768 **+72.3 +/- 16.2** (196 / 73 / 331), 512
+  +55.5 +/- 15.4 (191 / 96 / 313). Held-out loss 0.003292 against
+  0.003381. 768 keeps about its fixed-node lead in spite of being 8%
+  slower.
+- Verdict: adopted (0.2.4, `30156dd`, bundled `ff0d540`).
+
+### 1024 against 768 hidden at 377M positions
+
+- Date: 2026-12-15.
+- Measured: fixed nodes, same data.
+- Result: +18 +/- 15, about 11% slower.
+- Verdict: open; not measured on the clock.
+- To extend: `TODO.md` ("1024 hidden near a billion positions").
+
+### King buckets
+
+- Date: 2026-12-14.
+- What and why: separate first-layer weights by where the own king
+  stands; `--shared-inputs` writes each bucket as a common part plus a
+  difference (exported file unchanged).
+- Measured: held-out loss only, 256 hidden, 18.2M positions:
+
+  | King buckets | Training loss | Held-out loss |
+  |---|---|---|
+  | 1 (0.2.0) | 0.00457 | 0.004898 |
+  | 4 | 0.00417 | 0.005028 |
+  | 8 | 0.00386 | 0.005210 |
+  | 4, shared part | 0.00388 | 0.004883 |
+  | 8, shared part | 0.00353 | 0.004986 |
+
+  At 32.1M positions, new recipe: four buckets with a shared part
+  0.004964, against 0.004457 to 0.004534 for one bucket with weight decay
+  0.1 to 0.
+- Result: each bucket sees too few positions; the shared part removes most
+  of the damage and four buckets then break even. Not matched.
+- Verdict: open.
+- Code: engine support `0c85d4b`, shared part `f474b29`.
+- To extend: repeat at 50M+ (HISTORY); others gain from about 2B
+  positions, 4 to 9 buckets mirrored (`TODO.md`). A 768-wide network with
+  four king buckets on 634M was planned on 2026-12-15; no result is
+  recorded.
+
+### Output size sweep on the 0.2.0 network
+
+- Date: 2026-12-14.
+- What and why: the search compares the evaluation with margins in
+  centipawns, so multiplying the output by a constant changes play.
+- Measured: pool, 30k nodes, 808 games each.
+- Result: x0.70 +76 +/- 20, x0.85 +56 +/- 19, x1.00 +33 +/- 19, x1.20 -42
+  +/- 20, x1.45 -127 +/- 21. The same effect explained most of the result
+  weight finding: on 10.5M positions weight 0.1 +128 +/- 22, weight 0.5
+  scaled by 0.57 to the same size +46 +/- 22, weight 0.5 as trained -184
+  +/- 22 (800 games each): of 310 Elo, 230 were size and 80 the weight.
+- Verdict: adopted, as the pinned size below.
+
+### Output size sweep on 0.2.1, size pinned at k = 170
+
+- Date: 2026-12-14.
+- Measured: 0.2.1 before rescaling (best k = 261), pool, 1010 games each.
+- Result: x0.40 (k 104) -23, x0.50 (131) +3, x0.60 (157) +27, x0.70 (183)
+  +9, x0.85 (222) +14, x1.00 (261) -29, all +/- 16. A broad top from k =
+  150 to 220. The size accounts for about +50 of 0.2.1's gain at 30k nodes.
+- Verdict: adopted: every network is rescaled so that sigmoid(eval / 170)
+  best predicts held-out results (`train.py --pin-scale 170`, default).
+- Code: `--normalise`/`--output-scale` `5292ae0`, `--pin-scale` `40d1361`.
+
+### Per-phase calibration of the output
+
+- Date: 2026-12-14.
+- What and why: the best k for the 0.2.1 network is 863 with 2-5 pieces,
+  334 with 6-9, then 191 to 230; multiply each piece-count bucket's output
+  so all fit the same k (smallest bucket x0.30, largest x1.36).
+- Measured: 30k nodes, 800 games each.
+- Result: -28 +/- 17 against +17 +/- 19 for the network as it is; a half
+  measure (x0.55 to x1.17) +11 +/- 19. The search wants the endings'
+  numbers large, probably to drive it to convert an advantage.
+- Verdict: rejected; code removed (HISTORY `5726d13`: "trainer unchanged
+  by it"; no commit with the code is known).
+
+### Second output: how sure the network is
+
+- Date: 2026-12-14.
+- What and why: a probe, nothing in the engine: a second linear output on
+  the hidden layer trained to predict |search score - static evaluation|.
+- Result: correlation 0.45 with the actual error on held-out positions;
+  |evaluation| alone correlates 0.60; among |evaluation| < 150 the
+  correlation is 0.25. The training data leaves out the tactical positions
+  where it should be strongest.
+- Verdict: open, parked until the data includes those positions. Code not
+  in the repository (*uncertain*).
+- To extend: `TODO.md` ("A second output: how sure the network is").
+  The search-side cousin, `f_corr_unc`, lost.
+
+### Output weights stored at a per-network scale
+
+- Date: 2026-12-14.
+- What and why: a scale chosen per network instead of a fixed 1/64.
+- Result: loss caused by rounding from 0.6% to under 0.2% of the held-out
+  loss.
+- Verdict: adopted (`038f321`).
+
+### Least-squares rounding of the output layer (`--output-rounding fit`)
+
+- Date: 2026-12-15.
+- What and why: at 768 wide the integer network differed from the float
+  one by 6 cp on average (2 cp of it a systematic offset), worth 0.80% of
+  held-out loss (0.17% at 512). Each output weight's rounding direction
+  and the bias are chosen by integer least squares per bucket on 2M
+  training positions.
+- Measured: error against the float network; then fit against nearest
+  export of the same checkpoint at 30k nodes, 2020 games each.
+- Result: mean error 5.97 -> 2.59 cp, 99.9th percentile 20.6 -> 12.2;
+  held-out gap +0.80% -> -0.10% (768). Matches: -0.5 +/- 10.0 (768), -0.7
+  +/- 10.2 (512): no loss; the expected +5 or so is below what the match
+  resolves.
+- Verdict: adopted (default; engine and file format unchanged).
+- Code: `467a8ff`.
+
+## Training
+
+Recipe, loss, schedule.
+
+| Idea | Result | Verdict |
+|---|---|---|
+| Result weight (`--wdl`) | 0.1 best up to 70M; 0.25 level at 130M | adopted 0.1 |
+| Learning rate 4e-3 with cosine schedule | about +100 over 1e-3 exponential | adopted |
+| Passes: 16, 24, 32 | more passes helped only at too low a rate | adopted 16 |
+| Weight decay (`--weight-decay`) | 0.1 about +15; 0.3 -75 | adopted 0.1 |
+| Look-ahead targets (`--lookahead`) | 0.9 with decay about +22 | adopted 0.9 |
+| Loss shape (squash scale, cut-off, power) | nothing | rejected |
+| Warm-up and lower peak rate (`--warmup`) | +1, +4; +4.4 against +9.7 | inconclusive |
+| Skip plies before 16 (`--min-ply 16`) | -3 at 70M; +24.9 against +9.7/+20.3 at 130M | inconclusive |
+| Sweep recipe (batch 32768 at 8e-3, power 1.8, decay 0.03) | +47/+38/+30 at 512; 0.0 and -7 on the clock at 768 | rejected |
+| Data files rescaled to common units (`--normalise`) | no effect on mixed data | rejected |
+| Training in pieces beyond GPU memory (`--chunk`) | -7.2 +/- 15.3, same within margin | adopted |
+
+### Result weight (`--wdl`)
+
+- Date: 2026-12-14 to 2026-12-15.
+- What and why: how much the training target leans on the game result
+  rather than the search score.
+- Measured and result (pool, 30k nodes):
+  - 10.5M positions, 900 games each (\*): 0.3 +185 +/- 21, 0.5 +28 +/- 19,
+    0.5 with 32 passes -26 +/- 20, 0.7 -188 +/- 22.
+  - Same data, lower weights, 900 games (\*): 0.1 +49 +/- 17, 0.0 +12, 0.2
+    +9, 0.3 -70.
+  - 18.2M, with the 0.1.0 network in the pool, 800 games (\*): 0.0 +66,
+    0.1 +61, 10.5M at 0.1 +39, 0.2 +30, 0.1.0 (weight 0.5) -221.
+  - Corrected, 18.2M, 906 games: 0.1 +42 +/- 17, 0.0 +30 +/- 17, 0.2 -2 +/-
+    18, 0.3 -71 +/- 18.
+  - Size held fixed (k = 170), 32.1M, 808 games: 0.1 +55 +/- 18, 0.2 +31,
+    0.3 +14, 0.0 +11, 0.5 -115 +/- 20. 0.5 is bad in its own right, not
+    only through the size of its numbers (see Output size sweep).
+  - 70M, 512 wide, against the default, 1010 games: 0.2 -10 +/- 16, 0.3 -33
+    +/- 16. Held-out error against the score rises in step (0.003794,
+    0.004474, 0.005388).
+  - 130M, 512 wide, 3036 games: 0.25 +10.0 +/- 8.9 against the recipe's
+    +9.7 +/- 9.0: no longer loses, does not win.
+  - On the clock: 0.2.0 (weight 0.1) against 0.1.0 (weight 0.5) **+200 +/-
+    34** (300 games, 5+0.05).
+- Verdict: adopted 0.1 (0.2.0, `4e82894`; trainer default `fcf1bbc`).
+- To extend: engines trained on a billion positions report 0.3 to 0.5;
+  sweep 0.1 to 0.4 and a rising schedule past 300M (`TODO.md`).
+
+### Learning rate and schedule
+
+- Date: 2026-12-14.
+- Measured: 22.6M positions, result weight 0.1, pool at 30k nodes, 808
+  games each.
+- Result:
+
+  | Recipe | Held-out loss | Pool |
+  |---|---|---|
+  | rate 4e-3, cosine, 16 passes | 0.004831 | +40 +/- 19 |
+  | rate 4e-3, cosine, 32 passes | 0.004826 | +38 +/- 19 |
+  | rate 4e-3, cosine, 16 passes, result weight 0.0 | (other target) | +1 +/- 18 |
+  | rate 4e-3, constant-factor decay, 16 passes | 0.004924 | -13 +/- 18 |
+  | rate 1e-3, constant-factor decay, 16 passes (0.2.0) | 0.005149 | -67 +/- 19 |
+
+  The rate was four times too low: about 100 Elo. Cosine beats the
+  constant-factor decay by about 50. Other held-out losses of the sweep
+  (rate, schedule, passes, batch if not 16384): 2e-3 exp 0.005021; 8e-3
+  exp 0.004855; 1.6e-2 exp 0.004948; 2e-3 exp 32 passes 0.004930; 1e-3 exp
+  32 passes 0.005006; 2e-3 exp batch 8192 0.004950; 4e-3 exp batch 8192
+  0.004854; 4e-3 exp 32 passes 0.004867; 2e-3 exp ending at 1e-5
+  0.004994; 1e-3 cosine 0.004943; 2e-3 cosine 0.004870; 8e-3 cosine
+  0.004871; 4e-3 cosine batch 8192 0.004826. On the clock, 0.2.1 (this
+  recipe, more data, pinned size) against 0.2.0: **+167 +/- 27** (300
+  games, 5+0.05).
+- Verdict: adopted (`21ed874` option, defaults `fcf1bbc`; 0.2.1).
+
+### Passes over the data
+
+- Date: 2026-12-14.
+- Measured: 18.2M, weight 0.1, rate 1e-3, held-out loss after 8, 16 and 24
+  passes: 0.006777, 0.006514, 0.006429 (old held-out set), and a flawed
+  round robin (\*) ranked them in that order. Weight 0.5 with 32 passes
+  against 16: -26 against +28 (\*), held-out 0.02187 -> 0.02229. At the
+  right rate, 32 passes against 16: +38 against +40 +/- 19.
+- Verdict: adopted 16. More passes helped only because the rate was too
+  low.
+
+### Weight decay (`--weight-decay`)
+
+- Date: 2026-12-14 to 2026-12-15.
+- Measured and result:
+  - Held-out loss at 32.1M: decay 0 0.004534, 0.01 0.004497, 0.1 0.004457,
+    0.3 0.004737, 1.0 0.005931 (squared error against the result alone:
+    0.083686 for 0.01, 0.083765 for 0.1, 0.084788 for 0.3, 0.088298 for
+    1.0). 512 hidden: 0.004541; with decay 0.3 0.004544.
+  - 0.1 against 0.01, 1010 games each: +20 +/- 16 against the three seeds'
+    -10, and +16 +/- 17 against -4 for 0.2.1 in another pool.
+  - Sweep, 1414 games each, one pool: 0.1 with look-ahead 0.9 +30 +/- 14;
+    0.1 (two seeds) +5 and -1; 0.1 with look-ahead 0.75 +3; 0.05 0; 0.2.1
+    (decay 0.01) -12; 0.2 -17. Over four pools 0.1 was worth +30, +20, +14
+    and +5 against the 0.2.1 recipe: about +15.
+  - 130M, 512 wide, 3036 games: 0.3 -75.0 +/- 9.2 against +9.7: far too
+    much.
+  - 0.03 in the sweep recipe: see that entry.
+- Verdict: adopted 0.1 (default `7832c39`; 0.2.2).
+
+### Look-ahead targets (`--lookahead`)
+
+- Date: 2026-12-14 to 2026-12-15.
+- What and why: mix each position's target with the scores of the
+  following positions of the game.
+- Measured and result:
+  - Held-out at 32.1M (loss / squared error against the result): decay 0.5
+    0.004543 / 0.083303, 0.75 0.004705 / 0.082544. Predicts the result
+    better and the position's own score worse.
+  - Pool, 1010 games: 0.75 +6, 0.5 +2, against the seeds' -10.
+  - With weight decay 0.1, 1414 games: 0.9 +30 +/- 14; 0.9 without decay
+    -10; 0.75 with decay +3.
+  - gen0 to gen3, decay 0.1, 808 games: 0.9 +17 and +12 (two seeds), plain
+    -6 and -10, 0.95 -12. About +22 for 0.9; it needs the decay.
+  - 130M positions at 625 nodes (MacBook, 1518 games): look-ahead 0.9
+    +1.1 +/- 12.4 against plain labels -14.9 +/- 13.1. What it mostly does
+    is undo the compression of cheap labels (see Label calibration under
+    Data generation).
+- Verdict: adopted 0.9 with decay 0.1 (option `6448f95`, default
+  `7832c39`; 0.2.2).
+
+### Loss shape
+
+- Date: 2026-12-14 and 2026-12-15.
+- Measured: pool, 1010 games each; then 130M, 3036 games.
+- Result: score squashed with 250 instead of 400 cp per unit +1, with 600
+  -4; positions beyond |1500| dropped instead of |4000| +4; error to the
+  power 2.5 instead of 2 -14; the 0.2.1 network itself -4. At 130M: power
+  2.5 +4.7 +/- 8.8 (held-out 0.003498) against the recipe's +9.7. Power
+  1.8: see the sweep recipe.
+- Verdict: rejected ("nothing there"); power 2 stays.
+- Code: `--loss-power` `2b0dfc0`.
+
+### Warm-up and a lower peak rate (`--warmup`)
+
+- Date: 2026-12-14 and 2026-12-15.
+- Measured: 70M, 512 wide, against the default, 1010 games; 130M, 3036
+  games.
+- Result: warm-up over the first 2% of steps +1 +/- 16 (held-out 0.003806
+  against 0.003794); peak 2e-3 with that warm-up +4 +/- 16 (0.003804). At
+  130M: 2e-3 with 2% warm-up +4.4 +/- 8.8 against the recipe's +9.7 +/-
+  9.0.
+- Verdict: inconclusive; option kept, off.
+- Code: `51fcf6a`.
+- To extend: `TODO.md` ("A short warm-up and a second look at the peak
+  learning rate") for runs of a million steps.
+
+### Skip plies before 16 (`--min-ply 16`)
+
+- Date: 2026-12-14 and 2026-12-15.
+- Measured: as for warm-up.
+- Result: 70M -3 +/- 16 (held-out 0.003821). 130M: +24.9 +/- 8.7 against
+  the recipe's +9.7 and a second seed of the recipe at +20.3: two seeds
+  differ by 10, so not a result.
+- Verdict: inconclusive; option kept, off.
+- Code: `51fcf6a`.
+
+### The sweep recipe: batch 32768 at twice the rate, loss power 1.8, decay 0.03
+
+- Date: 2026-12-15.
+- Measured: one change at a time at 512 wide, 30k nodes, 906 games each,
+  against the recipe of 0.2.4; then all together at 768 wide on the clock
+  against 0.2.4 (600 games, 5+0.05).
+- Result: batch 32768 at 8e-3 +47, loss power 1.8 +38, weight decay 0.03
+  +30 (+/- 23). At 768 on 1.69B positions (half at 312 or 156 nodes): -7
+  +/- 15. On exactly 0.2.4's 377M: held-out 0.003247 against 0.003292,
+  but 0.0 +/- 13.6. The gains at 512 wide and 30k nodes did not carry
+  over, and a lower held-out loss did not mean a stronger network.
+- Verdict: rejected (trainer defaults unchanged).
+
+### Data files rescaled to common units (`--normalise`)
+
+- Date: 2026-12-14.
+- What and why: scores in gen0, gen1 and gen2 predict results best at k =
+  141, 373 and 216.
+- Measured: pool, 1010 games each.
+- Result: gen0 + gen1 + gen2 +45 +/- 18, the same rescaled to k = 215 +39;
+  gen1 + gen2 rescaled +37, as they are -39 (the 76 is output size: gen1
+  pulls the numbers up). At 41.7M with gen3: rescaled +6 against +8.
+- Verdict: rejected for mixed data; the pinned output size does the job.
+- Code: `5292ae0`.
+
+### Training in pieces beyond GPU memory (`--chunk`)
+
+- Date: 2026-12-14.
+- What and why: data above the GPU's memory, shuffled once in RAM and
+  trained a piece at a time.
+- Measured: forced into four pieces on the 70M of 0.2.3, against the
+  network trained whole, 30k nodes, 1010 games.
+- Result: held-out 0.004008 against 0.003999; -7.2 +/- 15.3 (311 / 332 /
+  367). Below the limit it reproduces the 0.2.3 network byte for byte.
+- Verdict: adopted (`7d96cc5`; streaming from disk `1f34938`).
+
+## Data generation
+
+Budgets, side positions, exploration, adaptive, hard stop, focus, labels,
+volume.
+
+| Idea | Result | Verdict |
+|---|---|---|
+| More data (3.2M to 1.69B positions) | paid up to about 134M at 512 and 377M at 768; 634M no better | adopted, limit reached at 768 |
+| Self-improvement loop (`scripts/loop.sh`) | +67 +/- 17 over 0.2.3's network in one night | adopted |
+| Keep the hand-written evaluation's data (gen0) | dropping it cost 31 at 51M, 5 at 75M | adopted (kept) |
+| 2500 nodes per position instead of 5000 | +30 at equal time | adopted |
+| 1250 against 2500, equal positions | -17 +/- 16 at half the cost | adopted (cheaper) |
+| 625 against 2500, equal time | +74.8 against -86.9 (about 160) | adopted |
+| 1250 against 2500 with side positions, equal time | +22.2 against -15.8 (about 38) | adopted |
+| 312 against 625, equal time | +30.0 +/- 15.6 | adopted, later reversed to 1250 |
+| Positions beside the game (`siblings`) | +71.9 +/- 11.9 at equal time | adopted |
+| Random moves in the game (`explore 20`) | +1 against -1 for plain data | inconclusive |
+| Exact node budget (`hard`) | 1.6x the positions per hour; strength not measured | open |
+| Adaptive budget (`adaptive MIN K T`) | not measured | open |
+| Error-focused selection (`focus K T`) | 57.7 against 55.7 random and 52.1 all | rejected |
+| Label calibration to the 20,000-node scale | +7.1 against +1.1 for the recipe | inconclusive |
+
+### More data
+
+- Date: 2026-12-14 to 2026-12-15.
+- Measured and result:
+  - Against the hand-written evaluation at 3+0.03, first recipe: 3.2M -47
+    +/- 63 (120 games), 5.5M +20 +/- 43 (160), 8.8M +72 +/- 44 (200).
+  - 10.5M to 18.2M: not separated by the flawed round robins (\*).
+  - gen2 (12M of 0.2.0 self-play) on top of gen0 + gen1: +45 against +13
+    (1010 games), about +30. gen2 alone: -96.
+  - gen3 (12.0M of 0.2.1 self-play): 256 wide +8 against -24 for gen0 to
+    gen2, about +33 at equal nodes.
+  - 256 wide is full at about 40M: adding exploration data and gen3 gives
+    +3 against +1 and -1. 512 wide uses it: 42M, 51M, 75M give -40, -28,
+    +20 (1010 games).
+  - The loop's rounds at 512 wide: 75.9M to 133.7M gained +67 over 0.2.3's
+    network; the last 16M (to 149.5M) added nothing 1010 games can see.
+  - 768 on 634M against 768 on 377M: -2.8 +/- 15.0 at 30k nodes (1010
+    games, 289 / 297 / 424); against 0.2.3 on the clock +65.6 +/- 15.7
+    against +72.3 +/- 16.2 (600 games each). The margin allows about +10.
+  - 768 on 1.69B with the sweep recipe: -7 +/- 15 against 0.2.4 (see
+    Training).
+- Verdict: adopted while it paid; at 768 wide more data at the same recipe
+  stopped paying, and the shape is the next limit.
+
+### Self-improvement loop (`scripts/loop.sh`)
+
+- Date: 2026-12-14, 21:30 to 23:49.
+- What and why: generate 20M positions with the best network (30 threads,
+  2500 and 1250 nodes in turn), train a 512-wide network from scratch on
+  everything, play it against the best and against 0.2.3's network (1010
+  games each at 30k nodes), promote at +7 or more.
+- Result:
+
+  | Round | Positions | Held-out loss | Against the best before it | Against 0.2.3's network | |
+  |---|---|---|---|---|---|
+  | r001 | 75.9M | 0.003941 | +4 +/- 16 | +4 +/- 16 | kept |
+  | r002 | 98.9M | 0.003757 | +36 +/- 16 | +36 +/- 16 | promoted |
+  | r003 | 117.9M | 0.003655 | +14 +/- 15 | +43 +/- 15 | promoted |
+  | r004 | 133.7M | 0.003572 | +13 +/- 15 | **+67 +/- 17** | promoted |
+  | r005 | 149.5M | 0.003542 | +7 +/- 15 | +62 +/- 15 | kept |
+
+  r004 on the 0.2.3 binary against 0.2.3 on the clock: +56.7 +/- 16.0 (600
+  games, 5+0.05, 195 / 98 / 307).
+- Verdict: adopted as a tool; releases stay manual.
+- Code: `eefdfac` (with the data farm), `GEN_OPTS` `b063d4c`.
+
+### Keep the hand-written evaluation's data (gen0)
+
+- Date: 2026-12-14.
+- Measured: pool, 1010 games each.
+- Result: 256 wide, gen1 to gen3 +7 against gen0 to gen3 +8 (no
+  contribution). 512 wide on 51M without gen0 -6 against +25 (costs 31);
+  on 75M +15 against +20 (costs 5).
+- Verdict: adopted: it stays in.
+
+### 2500 nodes per position instead of 5000
+
+- Date: 2026-12-14.
+- Measured: pool, 512 wide, 1010 games each.
+- Result: 24M positions at 2500 nodes (same computing time as 12M at
+  5000) -10 against -40 for 12M at 5000: +30, and no worse than 24M at
+  5000 (-28). A "5000-node" search really costs 10,100 nodes on average
+  (depth 10.2) because the iteration in progress is finished; 38% use more
+  than twice the budget, 0.27% hit the cap of eight times.
+- Verdict: adopted (0.2.3's data).
+
+### 1250 against 2500 nodes, equal positions
+
+- Date: 2026-12-14.
+- Measured: the loop's alternating segments, 512 wide: segments 1 and 3
+  (40.0M at 2500) against 2 and 4 (40.0M at 1250), 30k nodes, 1010 games.
+- Result: -17 +/- 16 (326 / 376 / 308) for the half budget, made at 22,200
+  positions a second against 10,600. Not clean: segments 3 and 4 were
+  played by different networks, and the equal-time comparison could not
+  be run.
+- Verdict: adopted (cheaper per hour); settled by the equal-time tests
+  below.
+
+### 625 against 2500 nodes, equal time
+
+- Date: 2026-12-15 (data from the night of 2026-12-14).
+- Measured: laptop, network 0.2.2, 18 threads, 256 wide, default recipe;
+  every file cut to the same 68 minutes; pool at 30k nodes, 2020 games each.
+- Result: Q (625 nodes, 87.9M records) +74.8 +/- 12.1; B (2500 with side
+  positions at 1250, 24.0M) +11.5 +/- 12.1; C (2500 plain, 19.5M) -86.9 +/-
+  12.1. About 160 for 625 over 2500 at equal time.
+- Verdict: adopted: data at 625 nodes with side positions at 312 from
+  2026-12-15 09:20 UTC.
+
+### 1250 against 2500 nodes with side positions, equal time
+
+- Date: 2026-12-15 (night of 2026-12-14).
+- Measured: laptop, network r004, 9 threads each side by side, 512 wide,
+  each network on its own file; pool at 30k nodes, 2020 games each.
+- Result: b (1250, side positions at 625, 155.2M records) +22.2 +/- 11.1;
+  r004 for scale -6.4 +/- 11.1; a (2500, side positions at 1250, 74.0M)
+  -15.8 +/- 11.3. About 38; one night of the laptop at 1250 trains a
+  network level with r004.
+- Verdict: adopted.
+
+### 312 against 625 nodes, equal time
+
+- Date: 2026-12-15.
+- Measured: laptop, network r004, 9 threads each for 65 minutes, both
+  with side positions at half the budget (110.4M against 53.1M); 512 wide;
+  30k nodes, 1010 games.
+- Result: **+30.0 +/- 15.6** (369 / 282 / 359). A "312" search costs 536
+  nodes on average and its side search 238 (506 per record); a "625"
+  search about 1,100.
+- Verdict: adopted for a time (1.69B-position set: half at 312 or 156
+  nodes). With 0.2.5, generation moved back to 1250 nodes (side positions
+  625) on all machines: "at this scale more cheap positions stopped
+  paying". The measurement behind that sentence is not recorded
+  (*uncertain*); 156 nodes was never measured on its own.
+
+### Positions beside the game (`datagen ... siblings N`)
+
+- Date: 2026-12-14.
+- What and why: our own idea. A self-play game only visits positions good
+  play reaches, while the search asks about positions one mistake away.
+  From a game position, take one step the game did not take (drawn
+  towards moves the search thought nearly as good, `sibtemp`), follow best
+  replies until quiet, search with its own budget (`sibnodes`, half by
+  default) and write it after the game's records, flag bit 3, no result.
+- Measured: `caelestia`, 18 threads, network 0.2.2, 2500 nodes:
+  plain run (20,525,340 positions at 4,776 a second) against a run with
+  one side position per game position at 1250 (24,005,118 records at 5,880
+  a second). Four 256-wide networks, pool at 30k nodes, 3030 games each;
+  head to head 2020 games.
+- Result: B (side positions, 21.24M) +116 +/- 10; C (plain, same time,
+  15.45M) +21; Bg (B's game positions alone) -63; A (plain, as many game
+  positions) -72. B against C: **+71.9 +/- 11.9** (905 / 493 / 622). Most
+  of it is quantity: side positions cost half and are always quiet, 1.37
+  times the usable positions in the same time, worth about 60 by itself.
+- Verdict: adopted (`GEN_OPTS="siblings 1000"` in the loop; production
+  data since).
+- Code: `40e820f`.
+- To extend: more than one side position per game position, other
+  temperatures, a quarter of the budget; walks of two to six steps
+  ("further from the game"); 625 with side positions against without
+  (`TODO.md`, HISTORY).
+
+### Random moves in the game (`datagen ... explore N`)
+
+- Date: 2026-12-14.
+- What and why: with chance N per thousand, play a random legal move; the
+  games reach positions where one side has just gone wrong. Results of
+  such games are not used (flag bit 2).
+- Measured: the second 12M of gen3 with `explore 20`; pool at 30k nodes,
+  1010 games each, decay 0.1, look-ahead 0.9, pinned. A 60,000-position
+  sample had 14% draws instead of 26% and 31% of positions beyond six
+  pawns instead of 25%.
+- Result: 256 wide, gen0-2 + exploration +1 against gen0-2 + plain gen3
+  -1: worth the same as plain data. Half of 0.2.2's new 24M were
+  exploration games.
+- Verdict: inconclusive (no better, no worse); option in `main`, off by
+  default.
+- Code: `2b0dfc0`.
+
+### Exact node budget (`datagen ... hard`)
+
+- Date: 2026-12-15.
+- What and why: end every data search exactly at its budget instead of
+  finishing the iteration in progress.
+- Measured: cost only: 320 to 321 nodes per record at `nodes 312,
+  siblings 1000` instead of about 505, 38% fewer cycles, 1.6 times the
+  positions per hour.
+- Result: whether those labels are worth as much was being tested at equal
+  time, with 156 nodes; no result is recorded.
+- Verdict: open; option in `main`, off.
+- Code: `e50fd40`.
+
+### Adaptive node budget (`datagen ... adaptive MIN K T`)
+
+- Date: 2026-12-15.
+- What and why: a data search ends once it has MIN nodes, the best move
+  held for K iterations and the scores stayed within T.
+- Result: no measurement recorded.
+- Verdict: open; option in `main`, off.
+- Code: `4ec15f1` (search hook `Limits::settle`).
+
+### Error-focused data generation (`datagen ... focus K T`)
+
+- Date: 2026-12-15.
+- What and why: keep a quiet position with probability min(1, K/1000 +
+  e/T), e = |network eval - search score| in winning-chance thousandths,
+  so the data concentrates on the network's mistakes.
+- Measured: 0.2.5 and its 768-wide network, 1250 nodes with side
+  positions at 625, against a 20,000-node reference. `focus 100 60` keeps
+  53% at 1.7 times the nodes per record. 256-wide networks trained from
+  scratch, equal steps (2000), two seeds, error against the reference
+  after the best output scale (x1e-4, noise about 0.5).
+- Result: the signal is real: in the top 3% by error the network is off by
+  500e-4 while the 1250-node label is off by 63e-4 (median e 21, p90 73,
+  p99 194 thousandths). But the focused 3.65M records gave 57.7, as many
+  random records 55.7, all 6.95M from the same search time 52.1. More than
+  half of the loss against random is the look-ahead reaching further (56.6
+  with whole-game targets). Fine-tuning the 768-wide network ranked them
+  the same (37.4, 37.0, 36.6, one seed). Dropping easy positions throws
+  away paid-for information.
+- Verdict: rejected; not in `main`.
+- Code: branch `experiment/focus`, commit `91390a6`.
+- To extend: spend more search where the error is large instead of
+  dropping positions; "start games where the network is wrong" and "learn
+  where the search overrules the evaluation" (`TODO.md`).
+
+### Label calibration to the 20,000-node scale (`labellab.py calibrate`)
+
+- Date: 2026-12-15.
+- What and why: cheap searches return compressed scores (a 312-node 400
+  is a 20,000-node 516, 800 is 1143); map the labels onto the reference
+  scale.
+- Measured: the same 130M positions (r004, 625 nodes with side
+  positions), 512 wide, pool at 30k nodes on the MacBook, 1518 games each.
+- Result: calibrated, no look-ahead +7.1 +/- 12.7; calibrated with
+  look-ahead 0.9 +6.6 +/- 12.9; plain with look-ahead 0.9 (the recipe)
+  +1.1 +/- 12.4; plain, no look-ahead -14.9 +/- 13.1. Either repair is
+  worth about 16 to 22 and the two do not add up.
+- Verdict: inconclusive ("nothing to change today").
+- Code: `99f0355`.
+- To extend: at 156 nodes the compression is larger, and it can now be
+  corrected directly.
+
+## Testing method
+
+Fixed nodes, node clock, clock; yardsticks; instruments.
+
+| Idea | Result | Verdict |
+|---|---|---|
+| Fixed-node gains on the clock | search gains vanish with depth; network gains keep about two thirds | adopted as a rule |
+| Node clock (`NodeTime`) | deterministic under load; charges a slower build | adopted |
+| Round-robin opening rotation | games repeated; margins 2.4 to 3.2x too small | fixed (`scripts/nets.sh`) |
+| SPRT bounds, adjudication, core affinity, book size | `0 5` needed 25,000+ games | adopted |
+| Rating-limited Stockfish as a scale | about 350 too low on the CCRL scale | rejected as scale |
+| Clock length of strength matches | fast clocks stretch a lead | adopted 60+0.6 |
+| Gain over our previous version against an outside one | outside estimate about half to two thirds | noted |
+| Hand-written evaluation as a yardstick | 95% at 0.2.1 | retired |
+| Seed noise in training | a few Elo to 10 | noted |
+| Held-out loss as a predictor | lower loss did not mean stronger | rejected as criterion |
+| Held-out set definition | changed twice | noted |
+| `netlab`: ranking networks without games | about 20 to 45 Elo per unit, right within one data set | adopted as screen |
+| `relabel` and `labellab`: label quality offline | reproduces the budget results, not look-ahead | adopted as instrument |
+| SPSA checked against known answers | placebos stayed; shallow runs mislead | adopted (tune on the node clock) |
+
+### Fixed-node gains on the clock
+
+- Date: 2026-12-14 to 2026-12-15.
+- Result: search: the pair `f_eval_hist` + `f_cutoff_cnt` +40.4 at 30k
+  nodes, +22.5 at 300,000, -1.7 +/- 14.3 on the clock; `f_cont_corr` +19.7
+  at 30k, +22 at 300,000, -1.7 +/- 12 on the node clock. Networks: 0.2.2
+  +113 at 30k against 0.2.1, +73 on the clock; 0.2.3 +48 at 30k, +33 on
+  the clock; r004 +67 at 30k against 0.2.3's network, +56.7 on the clock.
+- Verdict: adopted as a rule in `AGENTS.md` (`9a351ac`): a fixed-node
+  screen is a first filter; a search change must also win on the node
+  clock and then the clock.
+
+### Node clock (UCI `NodeTime`)
+
+- Date: 2026-12-14.
+- What and why: count nodes / N as milliseconds and keep the game's clock
+  in the engine, N each build's own rate, so a match is immune to load
+  and still charges a slower build (Stockfish's `nodestime` uses one rate
+  for both).
+- Measured: the same UCI session twice under heavy load gave identical
+  searches (422,540 and 992,308 nodes) while wall time went from 224 to
+  645 ms; 20 fastchess games at 2+0.02 with `timemargin=30000`: no
+  forfeits, every colour-reversed pair mirrored. 0.2.3's rate on idle
+  Nimue: 4490 nodes per ms (median of five).
+- Verdict: adopted.
+- Code: `c78ab98`.
+
+### Round-robin opening rotation
+
+- Date: 2026-12-14.
+- What and why: fastchess gives pairing i the opening i mod rounds; with
+  150 rounds of 6 pairings or 100 of 10 every opening kept returning to the
+  same pair, and at fixed nodes that replays the same game.
+- Result: each pair met on 25 or 10 openings; true margins about 2.4 and
+  3.2 times the printed ones. What survived: result weight 0.3 beats 0.5
+  and 0.7, and 0.1.0's network is far behind. What did not: the order
+  among weights 0.0 to 0.2, the gain from 10.5M to 18.2M, 16 against 24
+  passes. Two-player matches were unaffected.
+- Verdict: fixed: `scripts/nets.sh` uses a number of rounds coprime with
+  the pairings per round.
+- Code: `a7f7bc7`.
+
+### SPRT bounds, adjudication, core affinity, book size
+
+- Date: 2026-12-14.
+- Result: fastchess reads bounds as normalised Elo (one Elo about 1.7
+  here), so the old default `0 5` needed 25,000 to 42,000 games. A
+  fixed-node SPRT repeats games exactly once it passes the 4,096-line
+  book.
+- Verdict: adopted: `sprt.sh` bounds `0 10` for search, `0 20` for a
+  network, `-10 0` for a simplification; Fishtest adjudication; one kind
+  of core per clock match (`AFFINITY`); fixed-node and node-clock runs
+  capped at the number of openings.
+- Code: adjudication in `nets.sh` `eefdfac`; `sprt.sh` `c78ab98`.
+
+### Rating-limited Stockfish as a scale (`scripts/strength.sh`)
+
+- Date: 2026-12-14.
+- Measured: Stockfish 19 with `UCI_Elo` 3100 and 3190, 200 games each at
+  5+0.05; then full-strength engines with CCRL ratings at 60+0.6
+  (`scripts/gauntlet.sh`).
+- Result: 0.2.3 at about 3255 against rating-limited Stockfish, 3612 +/- 49
+  on the CCRL Blitz scale against Stockfish 10 and 11 (96 games): about
+  350 too low at 5+0.05. The limited mode loses by occasional wrong moves,
+  which cost the same at any clock.
+- Verdict: rejected as the CCRL scale; kept for version against version,
+  and only every 100 Elo or so. Opponents chosen so we score 25% to 75%.
+- Code: `strength.sh` `5e63eb2`, `gauntlet.sh` `5300414`.
+
+### Clock length of strength matches
+
+- Date: 2026-12-14 and 2026-12-15.
+- Result: 0.2.3 against Ethereal 12.00: 87.1% at 10+0.1 (240 games),
+  81.2% at 60+0.6 (16 games, stopped). r004 against Stockfish 11: 63.3% at
+  60+0.6 (120 games, +94.9 +/- 35.2), 82.5% at 2+0.02 (1000 games, +269
+  +/- 22).
+- Verdict: adopted: 60+0.6 for gauntlets (close to CCRL Blitz on Nimue).
+
+### Gain over our previous version against an outside estimate
+
+- Result: 0.2.1: +167 direct, +110 by rating-limited Stockfish; 0.2.2: +73
+  direct, +45; 0.2.4: +72 direct, +35 by the gauntlet ("about half, as
+  usual"). Self-play overstates gains.
+- Verdict: noted; report both.
+
+### Hand-written evaluation as a yardstick (`scripts/elo.sh`)
+
+- Result: 0.2.1 scored 95% (+511 +/- 67, 400 games at 1+0.01).
+- Verdict: retired from 0.2.2 on; it no longer measures anything.
+
+### Seed noise in training
+
+- Result: three trainings of one recipe at -7, -10, -12 (1010 games
+  each); two 512 seeds 3 apart at 51M (+25, +22); two seeds of the recipe
+  10 apart at 130M (3036 games); three seeds differ by 0.3% in held-out
+  loss.
+- Verdict: noted: differences of 20 between recipes are not seed noise,
+  differences of 10 can be.
+
+### Held-out loss as a predictor of strength
+
+- Result: the 512-wide network's held-out loss was worse than 256's at
+  18.2M while it played better at equal nodes; the sweep recipe's lower
+  held-out loss (0.003247 against 0.003292) played 0.0 +/- 13.6.
+- Verdict: rejected as a decision criterion; matches decide.
+
+### Held-out set definition
+
+- Result: at `96aec59` the held-out set changed from the tail of the last
+  file to the last 2% of every file (the same network: 0.006515 against
+  0.004898); from the commit after `d0e0ef6`, the first 2% of every file.
+- Verdict: noted: compare losses only within one definition.
+
+### `netlab`: ranking networks without games
+
+- Date: 2026-12-15.
+- What and why: a network's static evaluation against the 20,000-node
+  reference, game positions only, after its best output scale (x1e-4).
+- Result:
+
+  | Known from matches | Instrument |
+  |---|---|
+  | 768 over 512, +18.6 | 30.57 against 31.53 |
+  | 312-node data over 625, +30 | 33.95 against 34.87 |
+  | night b over night a, +38 | 31.68 against 32.44 |
+  | 625 over side positions over plain 2500, +63 and +98 | 36.67, 38.07, 41.10 |
+  | weight decay 0.3, -85 | 36.82 against 32.57 |
+  | rate 2e-3 with warm-up, -5; ply 16, +5 to +15 | 32.93; 32.44 against 32.57 |
+  | r004 between night a and night b | 33.86, worse than both: wrong |
+  | result weight 0.25 level, loss power 2.5 -5 | 33.94 and 34.65: far too pessimistic |
+
+  About 20 to 45 Elo per unit; two seeds 0.02 apart. Right where target,
+  loss and data generation are the same; wrong across data generations
+  and for a changed target or loss; flatters networks trained on side
+  positions when those are counted.
+- Verdict: adopted as a screen for recipe and shape changes on one data
+  set, with a match for whatever it picks.
+- Code: `~/wip/netlab/netlab.py` on Nimue, not in the repository.
+
+### `relabel` and `labellab`: label quality offline
+
+- Date: 2026-12-15.
+- What and why: 194,507 records (969 games of 625-node data) searched
+  again at 156 to 2,500 nodes and at 20,000 as reference; error in the
+  trainer's space (x1e-4) split into calibration, kinds of position and
+  noise.
+- Result:
+
+  | Budget | Nodes spent | Plain label (cal / kinds / noise) | Look-ahead 0.9 |
+  |---|---|---|---|
+  | 156 | 248 | 38.6 (13.1 / 0.27 / 25.2) | 35.5 |
+  | 312 | 507 | 31.9 (10.3 / 0.26 / 21.4) | 31.4 |
+  | 625 | 996 | 24.6 (7.8 / 0.20 / 16.7) | 27.9 |
+  | 1250 | 2004 | 17.1 (5.0 / 0.13 / 12.1) | 24.5 |
+  | 2500 | 4049 | 11.1 (2.8 / 0.07 / 8.3) | 21.5 |
+
+  The network's own error is 26.7. Error grows about 7 per halving while
+  the cost halves. It reproduces 625 over 2500, 1250 over 2500 and 312
+  over 625; it does not reproduce look-ahead over plain labels.
+- Verdict: adopted as an instrument.
+- Code: `99f0355`.
+
+### SPSA checked against known answers
+
+- Date: 2026-12-15.
+- Measured: tune build with the 768 network, 5,000 nodes, three runs of
+  3200 to 4568 games.
+- Result: two placebo constants stayed at z 0.0 and -0.4; `rfp_margin`
+  started at 140 moved to 121 in 4400 games (z -1.3), a third of the way
+  back, while a direct match put 140 against 75 at only -10.3 +/- 9.9
+  (3000 games). `lmr_quiet_base`, `hist_mult`, `qs_fut` and `hist_prune`
+  rose in every run (z up to 3.7): what shallow searches want, not to be
+  applied.
+- Verdict: adopted: the real tune ran on the node clock at 3+0.03.
+- Code: `2ab35fd`.
+
+## Infrastructure
+
+Only changes that moved a measured result: speed at equal search, and
+tools whose output changed a decision. All entries below leave the bench
+node count unchanged unless noted.
+
+| Idea | Result | Verdict |
+|---|---|---|
+| Move picking and feature indexing | about 9% fewer instructions per node | adopted |
+| Profile-guided builds (`scripts/pgo.sh`) | 5.9% to -1.5%, not reproducible | inconclusive |
+| NEON output layer and ARM prefetch | M2 cycles -6.8% | adopted |
+| Fused accumulator update and output layer | M2 +5.2% nps | adopted |
+| x86 output layer (VNNI, four sums) | cycles -1.71% (512), -1.08% (768) | adopted |
+| Child hash prefetch and other search speed work | cycles -5.35% (512), -4.79% (768) | adopted |
+| Hash table on huge pages | not measured | open |
+| Generator fixed costs | -2.3% cycles per record | adopted |
+| Trainer: dense products; compiled CUDA-graph step | 2.9x; 1.8 to 3x | adopted |
+| Start-up time and worker memory | launch 435 -> 5.1 ms; bench within noise | adopted |
+| Thread start and cache-line changes (unfinished branch) | speed within noise; no strength test | not taken |
+
+### Move picking and feature indexing
+
+- Date: 2026-12-14. Single pass per pick, no per-node zeroing, a table
+  instead of divisions. About 9% fewer instructions per node. Adopted
+  (`9c246cd`).
+
+### Profile-guided builds (`scripts/pgo.sh`)
+
+- Date: 2026-12-14 and 2026-12-15.
+- Result: Nimue, v0.1.0 bench: 5.9% less CPU time; 0.2.0 build: 3.5%. M2,
+  v0.2.3, seven alternating runs: +7.1% at depth 13 and +5.6% at depth 15,
+  then +2.1% and -1.5% in a second sample; moves, scores and nodes
+  identical. 768 network: 9.7% fewer instructions, 0.7% fewer cycles on an
+  E-core, 2.6% fewer on a P-core.
+- Verdict: inconclusive; not used for our release builds. The CCRL
+  Windows build is profile-guided (`8b4af52`).
+- Code: `583f908`.
+- To extend: measure on idle Nimue, then a clock match (`TODO.md`).
+
+### NEON output layer and hash prefetch on ARM
+
+- Date: 2026-12-14. M2, bench 13, five alternating runs: instructions
+  -3.3%, median cycles -6.8% (about 2.5 from NEON, 4 from the prefetch).
+  Adopted (`c78ab98`).
+
+### Fused accumulator update and output layer
+
+- Date: 2026-12-15. The last accumulator update also computes the output
+  sum, so the accumulator is read once. M2, bench 14, nine alternating
+  runs: +5.2% nodes per second. AVX2 speed on Nimue not recorded. Adopted
+  (`b2913a3`).
+
+### x86 output layer (VNNI, four sums), clamp by packing, refresh in register tiles
+
+- Date: 2026-12-15. Nimue CPU 31, median of five: 512 -2.32%
+  instructions, -1.71% cycles; 768 -3.28% instructions, -1.08% cycles.
+  Adopted (`5d5213f`).
+
+### Child hash prefetch and other search speed work
+
+- Date: 2026-12-15.
+- Result: kept, each measured by cycles: `key_after` prefetch of the
+  child's bucket after the legality check (-4.0%), prefetch of the three
+  correction-history entries (-2.0%), AVX2 best-score search in the picker
+  (-0.4%), empty-board ray tables in `update_check_info`. Together, seven
+  alternating runs: 512 -5.35% cycles (+2.98% instructions), 768 -4.79%.
+  Tried and dropped, no numbers recorded: smaller slider tables
+  (PEXT/PDEP), SEE shortcuts, prefetch after pruning, register move
+  counts.
+- Verdict: adopted (`dc9afa5`).
+
+### Hash table on transparent huge pages (Linux)
+
+- Date: 2026-12-15. A table of 2 MiB or more aligned and marked
+  `MADV_HUGEPAGE`. Exact. Nodes per second with a large hash never
+  measured; transparent huge pages were already `always` on Nimue. Open
+  (`87a4006`).
+
+### Generator fixed costs
+
+- Date: 2026-12-15. About 6% of generator time was per search or per game.
+  Streaming stores for the per-game table clear, zeroing only the root
+  moves' counters, `key_after` for side positions: 2.3% fewer cycles per
+  record on one thread, 2.6% on four; output byte for byte the same.
+  Adopted (`92f3d24`).
+
+### Trainer speed
+
+- Date: 2026-12-14 and 2026-12-15. Dense matrix products: 2.9 times faster
+  (3.0M -> 8.6M positions/s at 256 hidden), gradients identical to 1e-16
+  (`96aec59`). `torch.compile`, CUDA graph and fused AdamW: 1.8 to 3 times
+  the positions per second on a busy Nimue, same held-out loss
+  (`1f34938`). Adopted.
+
+### Start-up time and worker memory
+
+- Date: 2026-12-14. M2: launch to `--version` 435 -> 5.1 ms; bench 13
+  3.871 -> 3.893M nps with identical output, within noise. Adopted
+  (`f31a416`).
+
+### Thread start and cache-line changes (unfinished branch)
+
+- Date: 2026-12-14.
+- What: shared fixed-node budgets, staggered Lazy-SMP starts,
+  cache-separated node counters, thread and hash defaults from the
+  machine.
+- Result: M2, four positions, depth 14: 1/2/4/8-thread medians
+  3.88/7.72/15.08/21.40 against 3.89/7.86/15.43/21.64M nps; no strength
+  test.
+- Verdict: not taken into `main` (superseded or unverified).
+- Code: branch `unfinished-search-review-20261214` (`3eaa716`, deleted on
+  GitHub).
+
+## Built or proposed, never measured
+
+Ideas with code but no result, or only proposed, so that nobody takes
+them for tested. Sources in `TODO.md` and `COORDINATION.md`.
+
+- Built, not measured: `openings2` (eight-ply openings filtered by our
+  search, `69a64e7`); a network head beyond one layer (pairwise, small
+  further layers; started 2026-12-15, no result recorded); endgame
+  bitbases KPK/KRK/KQK (unfinished branch, never verified); CCRL build
+  flags `x86-64-v3` without BMI2 (`8b4af52`; fixed a software popcount);
+  default `Hash` 256 MB (`f739686`).
+- Proposed, not built: draw contempt or a varied draw score; low-ply
+  history; quiescence move-count pruning; less time on a found mate and a
+  best-move-change count that halves; AVX-512 or AVX-VNNI output layer;
+  16-bit hash keys; starting games where the network is wrong; learning
+  from where the search overrules the evaluation; a larger teacher network
+  of our own; our own endgame tables; weighting newer data up; looser
+  openings in data generation; an opening book that draws less; higher
+  node budgets at multi-billion scale.

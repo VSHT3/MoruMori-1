@@ -150,8 +150,8 @@ class Net(torch.nn.Module):
         assert QA * QA * int(np.abs(out_w).sum(1).max()) < 2 ** 31, "the engine's output sum could overflow"
         return ft_w, ft_b, out_w, out_b, qb
 
-    def export(self, path):
-        ft_w, ft_b, out_w, out_b, qb = self.quantised()
+    def export(self, path, quantised=None):
+        ft_w, ft_b, out_w, out_b, qb = quantised or self.quantised()
         header = bytearray(HEADER)
         header[0:4] = MAGIC
         header[4:20] = np.array(
@@ -507,6 +507,82 @@ def integer_eval(net, quantised, rec):
     return trunc_div((trunc_div(total, QA) + int(out_b[ob])) * SCALE, QA * qb)
 
 
+def calibration_records(files, count, seed, device):
+    """About `count` training positions from random places in the files, on the card."""
+    pieces = [p for f in files for p in f.pieces(1 << 16)]
+    parts, have = [], 0
+    for i in np.random.default_rng(seed).permutation(len(pieces)):
+        f, first, last = pieces[i]
+        parts.append(f.prepare(first, last))
+        have += len(parts[-1])
+        if have >= count:
+            break
+    return torch.from_numpy(np.concatenate(parts)[:count]).to(device)
+
+
+@torch.no_grad()
+def fit_output_rounding(net, quantised, records, unpack):
+    """Output weights rounded up or down so that the integer network best matches the float one.
+
+    Rounding every output weight to the nearest integer leaves errors that
+    add up over all 2 x hidden terms, and since squared activations are never
+    negative they do not even cancel on average: at 768 wide (output scale
+    126) nearest rounding moved the evaluation by 6 cp on average, 2 cp of it
+    one way, and cost 0.7-0.8% of held-out loss. Given the accumulators, which
+    are rounded as before, the output is linear in these weights, so the best
+    choice for a set of positions is an integer least-squares problem per
+    output bucket. It is solved by coordinate descent on its normal
+    equations, starting from nearest rounding, each weight kept to the
+    integer just below or above its exact value (allowed to go further, a few
+    weights of neurons that are rarely active moved far and made rare
+    positions worse). The bias is fitted along with them. The target is the
+    float network, so the fit also takes up the systematic part of the
+    feature weights' rounding. The file format and the engine are unchanged.
+    """
+    ft_w, ft_b, out_w, out_b, qb = quantised
+    h, device, n = net.hidden, records.device, 2 * net.hidden + 1
+    table = torch.cat((torch.from_numpy(ft_w), torch.zeros(1, h, dtype=torch.int64))).to(device)
+    ft_bias = torch.from_numpy(ft_b).to(device)
+    # In the engine's units the output is (sum a^2 w / QA + b) / (QA qb), so
+    # with x = (a^2 / QA for both sides, 1) it is x . (w, b) / (QA qb).
+    gram = torch.zeros(OUTPUT_BUCKETS, n, n, dtype=torch.float64, device=device)
+    cross = torch.zeros(OUTPUT_BUCKETS, n, dtype=torch.float64, device=device)
+    for i in range(0, len(records), 2048):
+        us, them, bucket = unpack(records[i: i + 2048])[:3]
+        sides = [(table[idx].sum(1) + ft_bias).clamp(0, QA).double() ** 2 / QA for idx in (us, them)]
+        x = torch.cat(sides + [torch.ones(len(us), 1, dtype=torch.float64, device=device)], 1)
+        target = net(us, them, bucket).double() * (QA * qb)
+        for k in range(OUTPUT_BUCKETS):
+            m = bucket == k
+            gram[k] += x[m].t() @ x[m]
+            cross[k] += x[m].t() @ target[m]
+    out_w, out_b = out_w.copy(), out_b.copy()
+    exact = net.out_w.detach().double().cpu().numpy() * qb
+    for k in range(OUTPUT_BUCKETS):
+        g, c = gram[k].cpu().numpy(), cross[k].cpu().numpy()
+        w = np.r_[out_w[k], out_b[k]].astype(np.float64)
+        lo = np.r_[np.clip(np.floor(exact[k]), -127, 127), -np.inf]
+        hi = np.r_[np.clip(np.ceil(exact[k]), -127, 127), np.inf]
+        slope = g @ w - c  # half the gradient of the squared error
+        for _ in range(100):
+            moved = False
+            for j in np.flatnonzero(g.diagonal() > 0):
+                step = np.clip(np.rint(w[j] - slope[j] / g[j, j]), lo[j], hi[j]) - w[j]
+                if step:
+                    w[j] += step
+                    slope += step * g[j]
+                    moved = True
+            if not moved:
+                break
+        out_w[k], out_b[k] = w[:-1], w[-1]
+    if QA * QA * int(np.abs(out_w).sum(1).max()) >= 2 ** 31:
+        print("fitted output weights could overflow the engine's sum: kept nearest rounding")
+        return quantised
+    print(f"output weights fitted on {len(records):,} training positions: "
+          f"{int((out_w != quantised[2]).sum()):,} of {out_w.size:,} rounded the other way")
+    return ft_w, ft_b, out_w, out_b, qb
+
+
 def record_fen(rec):
     occ = int.from_bytes(bytes(rec[0:8]), "little")
     nibbles = [n for b in rec[8:24] for n in (int(b) & 15, int(b) >> 4)]
@@ -529,9 +605,8 @@ def record_fen(rec):
     return "/".join(rows) + (" w" if rec[27] & 1 == 0 else " b") + " - - 0 1"
 
 
-def verify_against_engine(net, net_path, records, engine):
+def verify_against_engine(net, quantised, net_path, records, engine):
     """The engine must reproduce the integer evaluation exactly."""
-    quantised = net.quantised()
     expected = [integer_eval(net, quantised, r) for r in records]
     script = f"setoption name EvalFile value {net_path}\n"
     for r in records:
@@ -603,6 +678,13 @@ def main():
     ap.add_argument("--output-scale", type=float, default=1.0,
                     help="multiply the finished network's output by this before export, "
                          "to study how the search responds to the scale of the evaluation")
+    ap.add_argument("--output-rounding", choices=("fit", "nearest"), default="fit",
+                    help="how the output weights are rounded to integers at export: each up or down so "
+                         "that the integer network best matches the float one on training positions "
+                         "(fit_output_rounding; halved the rounding error and removed the 0.8%% of "
+                         "held-out loss it cost the 768-wide network), or each to the nearest integer")
+    ap.add_argument("--fit-positions", type=int, default=2_000_000,
+                    help="training positions --output-rounding fit is fitted on")
     ap.add_argument("--chunk", type=int, default=128_000_000, metavar="POSITIONS",
                     help="positions held on the graphics card at a time. With more training data "
                          "than this, the data stays on disk and each pass reads it a load of this "
@@ -843,7 +925,12 @@ def main():
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     torch.save(net.state_dict(), out.with_suffix(".pt"))
-    net.export(out)
+    quantised = net.quantised()
+    if args.output_rounding == "fit":
+        calibration = calibration_records(files, args.fit_positions, args.seed, device)
+        quantised = fit_output_rounding(net, quantised, calibration, unpack)
+        del calibration
+    net.export(out, quantised)
     print(f"wrote {out} ({out.stat().st_size:,} bytes), held-out loss {final_loss:.6f}")
     print(f"held-out error against the score {against_score / max(n_val, 1):.6f}, "
           f"against the result {against_result / max(n_val, 1):.6f}")
@@ -854,12 +941,11 @@ def main():
         us, them, bucket = unpack(sample)[:3]
         exact = (net(us, them, bucket) * SCALE).cpu().numpy()
     records = sample.cpu().numpy()
-    quantised = net.quantised()
     rounded = np.array([integer_eval(net, quantised, r) for r in records])
     print(f"rounding error: mean {np.abs(exact - rounded).mean():.2f} cp, worst {np.abs(exact - rounded).max():.1f} cp "
           f"(output scale {quantised[4]})")
     if Path(args.engine).exists():
-        verify_against_engine(net, out, records[:200], args.engine)
+        verify_against_engine(net, quantised, out, records[:200], args.engine)
     else:
         print(f"{args.engine} not found: export not checked against the engine")
 

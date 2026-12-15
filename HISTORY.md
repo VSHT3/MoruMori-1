@@ -50,6 +50,20 @@ constants are re-tuned (SPSA).
 - Against 0.2.4 on the clock: **+23 +/- 14 Elo** (139 wins, 99 losses, 362
   draws; 600 games at 5+0.05, one thread, 64 MB hash, `openings` v1, eight
   games at a time on Nimue's fast cores).
+- Against engines with a CCRL rating at full strength (`scripts/gauntlet.sh`,
+  60+0.6, one thread, 64 MB hash, own openings, eight games at a time on
+  Nimue's fast cores; the last few minutes ran in Nimue's quieter night
+  power profile, which slows both engines alike):
+
+  | Opponent | Clock | Games | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|---|---|
+  | Stockfish 11 (3564, 3491) | 60+0.6 | 120 | 47, 18, 55 | 62.1% | 3650 | 3577 |
+  | Stockfish 10 (3512, 3442) | 60+0.6 | 120 | 58, 12, 50 | 69.2% | 3652 | 3582 |
+
+  Together: **3651 +/- 33 on the scale of the CCRL Blitz list and 3579 +/- 33
+  on that of the 40/15 list** (240 games; a local estimate, not a list
+  rating). That is 0.2.4's 3647 +/- 35 within the margins: the +23 of the
+  direct match does not show against these two opponents.
 - Measured the same day, not in this version:
   - 768 wide on 1.69B positions (half of them at 312 or 156 nodes) with the
     sweep recipe (batch 32768 at lr 8e-3, loss power 1.8, weight decay

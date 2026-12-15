@@ -18,6 +18,11 @@ const SEARCH_STACK: usize = 32 << 20;
 /// Hash table size in MB until the GUI sets one: what the CCRL testers
 /// asked engines to default to.
 const DEFAULT_HASH: usize = 256;
+/// Milliseconds kept back from the clock for the GUI and the operating
+/// system until the GUI sets `Move Overhead`. 10 lost 71 of 500 games on
+/// time at 1+0.01 on overloaded cores, 60 none; one Windows timer tick is
+/// about 16.
+const DEFAULT_OVERHEAD: u64 = 30;
 
 pub struct Engine {
     pub pos: Position,
@@ -49,7 +54,7 @@ impl Engine {
             workers: Arc::new(Mutex::new(workers)),
             hash_mb,
             threads,
-            overhead: 10,
+            overhead: DEFAULT_OVERHEAD,
             node_time: 0,
             clock: Arc::new(AtomicI64::new(i64::MIN)),
             clock_plies: 0,
@@ -235,7 +240,7 @@ pub fn run() {
                 println!("id author Damián and Alex (Slovakia)");
                 println!("option name Hash type spin default {DEFAULT_HASH} min 1 max 1048576");
                 println!("option name Threads type spin default 1 min 1 max 512");
-                println!("option name Move Overhead type spin default 10 min 0 max 5000");
+                println!("option name Move Overhead type spin default {DEFAULT_OVERHEAD} min 0 max 5000");
                 println!("option name EvalFile type string default <built-in>");
                 println!("option name NodeTime type spin default 0 min 0 max 100000");
                 #[cfg(feature = "tune")]

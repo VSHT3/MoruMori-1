@@ -3,6 +3,12 @@
 //! In a normal build each is a compile-time constant. Built with
 //! `--features tune` they become UCI options, so that an automatic tuner
 //! (scripts/spsa.py) can vary them between games.
+//!
+//! Each entry is `name = default, min, max[, step];`. The optional step is
+//! the tuner's final perturbation (SPSA's c_end): a change that should be
+//! worth a few Elo, about a twentieth of the sensible range. Ranges are wide
+//! on purpose: the tuner clips at them. Entries without a step, like the
+//! `f_*` switches, are not tuned.
 
 #[cfg(feature = "tune")]
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
@@ -14,10 +20,11 @@ pub struct Param {
     pub default: i32,
     pub min: i32,
     pub max: i32,
+    pub step: f64,
 }
 
 macro_rules! params {
-    ($($name:ident = $default:expr, $min:expr, $max:expr;)*) => {
+    ($($name:ident = $default:expr, $min:expr, $max:expr $(, $step:expr)?;)*) => {
         $(
             #[cfg(not(feature = "tune"))]
             #[inline(always)]
@@ -40,76 +47,76 @@ macro_rules! params {
 
         #[cfg(feature = "tune")]
         pub static LIST: &[Param] = &[
-            $(Param { name: stringify!($name), value: &store::$name, default: $default, min: $min, max: $max },)*
+            $(Param { name: stringify!($name), value: &store::$name, default: $default, min: $min, max: $max, step: 0.0 $(+ $step)? },)*
         ];
     };
 }
 
 params! {
     // Aspiration window half-width at the start of an iteration.
-    asp_delta = 14, 6, 40;
+    asp_delta = 14, 6, 40, 1.5;
 
     // Reverse futility: margin per remaining ply.
-    rfp_margin = 75, 30, 150;
+    rfp_margin = 75, 30, 150, 6.0;
     // Razoring: margin per remaining ply.
-    razor_margin = 250, 100, 500;
+    razor_margin = 250, 100, 500, 20.0;
 
     // Null move: reduction = base + depth / 3 + min((eval - beta) / eval_div, 3),
     // allowed when static eval >= beta - margin_depth * depth + margin_base.
-    nmp_base = 4, 2, 7;
-    nmp_eval_div = 200, 80, 400;
-    nmp_margin_base = 180, 0, 400;
-    nmp_margin_depth = 20, 0, 50;
+    nmp_base = 4, 2, 7, 0.5;
+    nmp_eval_div = 200, 80, 400, 16.0;
+    nmp_margin_base = 180, 0, 400, 20.0;
+    nmp_margin_depth = 20, 0, 50, 2.5;
 
-    probcut_margin = 200, 80, 400;
+    probcut_margin = 200, 80, 400, 16.0;
 
     // Futility pruning of quiet moves: base + mult * reduced depth.
-    fut_base = 100, 20, 250;
-    fut_mult = 90, 40, 180;
+    fut_base = 100, 20, 250, 12.0;
+    fut_mult = 90, 40, 180, 7.0;
     // History pruning threshold per ply (negated).
-    hist_prune = 3500, 1500, 8000;
+    hist_prune = 3500, 1500, 8000, 300.0;
     // Exchange pruning: quiets lose see_quiet * d^2, captures see_noisy * d.
-    see_quiet = 25, 8, 60;
-    see_noisy = 95, 40, 200;
+    see_quiet = 25, 8, 60, 2.5;
+    see_noisy = 95, 40, 200, 8.0;
 
     // Singular extensions: margin = depth * se_margin / 16.
-    se_margin = 16, 6, 48;
-    se_double = 20, 0, 60;
-    se_triple = 120, 30, 300;
+    se_margin = 16, 6, 48, 2.0;
+    se_double = 20, 0, 60, 3.0;
+    se_triple = 120, 30, 300, 12.0;
 
     // Late move reductions: (base + ln(depth) * ln(moves) / div), in hundredths.
-    lmr_quiet_base = 80, 0, 180;
-    lmr_quiet_div = 240, 150, 400;
-    lmr_noisy_base = 20, -60, 120;
-    lmr_noisy_div = 330, 200, 550;
-    lmr_hist_quiet = 8192, 3000, 16000;
-    lmr_hist_noisy = 6000, 2500, 14000;
+    lmr_quiet_base = 80, 0, 250, 9.0;
+    lmr_quiet_div = 240, 150, 400, 12.0;
+    lmr_noisy_base = 20, -60, 120, 9.0;
+    lmr_noisy_div = 330, 200, 550, 16.0;
+    lmr_hist_quiet = 8192, 3000, 16000, 600.0;
+    lmr_hist_noisy = 6000, 2500, 14000, 550.0;
     // After a reduced search beats alpha: search deeper / shallower margins.
-    lmr_deeper = 40, 10, 120;
-    lmr_shallower = 8, 0, 40;
+    lmr_deeper = 40, 10, 120, 5.0;
+    lmr_shallower = 8, 0, 40, 2.0;
 
     // History bonus for a cutoff: min(mult * depth - sub, max).
-    hist_mult = 300, 100, 600;
-    hist_sub = 250, 0, 700;
-    hist_max = 2400, 1000, 4500;
+    hist_mult = 300, 100, 900, 25.0;
+    hist_sub = 250, 0, 700, 30.0;
+    hist_max = 2400, 1000, 4500, 160.0;
 
     // Quiescence: a capture must reach alpha with this much to spare.
-    qs_fut = 120, 30, 300;
+    qs_fut = 120, 30, 450, 12.0;
 
     // Correction history strength, in 1/256ths, per table.
-    corr_pawn = 256, 64, 600;
-    corr_nonpawn = 256, 64, 600;
+    corr_pawn = 256, 64, 600, 24.0;
+    corr_nonpawn = 256, 64, 600, 24.0;
 
     // Time: soft limit as a percentage of the per-move budget, and how the
     // budget shrinks as the best move stays the same.
-    tm_soft = 70, 30, 120;
-    tm_stability = 5, 0, 10;
-    tm_nodes = 135, 80, 220;
+    tm_soft = 70, 30, 120, 4.0;
+    tm_stability = 5, 0, 10, 0.5;
+    tm_nodes = 135, 80, 220, 7.0;
 
     // Strength of the continuation correction history, in 1/256ths.
-    corr_cont = 256, 64, 600;
+    corr_cont = 256, 64, 600, 24.0;
     // ... and of the minor-piece and major-piece correction histories.
-    corr_piece = 200, 64, 600;
+    corr_piece = 200, 64, 600, 24.0;
 
     // Experimental switches (0 = off, 1 = on), to be settled by matches.
     f_halfmove = 0, 0, 1;
@@ -156,5 +163,9 @@ pub fn set(name: &str, value: i32) -> bool {
 pub fn print_uci_options() {
     for p in LIST {
         println!("option name {} type spin default {} min {} max {}", p.name, p.default, p.min, p.max);
+    }
+    // For scripts/spsa.py: each tunable constant's final perturbation.
+    for p in LIST.iter().filter(|p| p.step > 0.0) {
+        println!("info string spsa {} step {}", p.name, p.step);
     }
 }

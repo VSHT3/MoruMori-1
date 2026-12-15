@@ -3,6 +3,7 @@
 //!   MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]
 //!                      [random N] [explore N] [opening N] [win N]
 //!                      [siblings N] [sibnodes N] [sibtemp N]
+//!                      [adaptive MIN K T]
 //!
 //! Every thread plays games against itself from randomised openings, with a
 //! small node budget per move. Quiet positions are appended to `<file>` as
@@ -10,7 +11,7 @@
 //! ended. Creating `<file>.stop` ends the run after the games in progress.
 
 use crate::position::Position;
-use crate::search::{Limits, Shared, Worker};
+use crate::search::{Limits, Settle, Shared, Worker};
 use crate::types::*;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -145,7 +146,7 @@ pub fn openings2(args: &[String]) {
         }
         worker.sh.tt.clear();
         worker.clear();
-        let (_, score) = search(worker, &pos, &history, nodes);
+        let (_, score) = search(worker, &pos, &history, nodes, None, None);
         if score.abs() > margin {
             return None;
         }
@@ -210,6 +211,11 @@ struct Config {
     siblings: usize,
     sibling_nodes: u64,
     sibling_temp: i32,
+    /// `adaptive`: searches past their minimum end as soon as the root is
+    /// settled (see `Settle`), for the game's searches and, with the
+    /// minimum scaled to their budget, for the side positions'.
+    settle: Option<Settle>,
+    sibling_settle: Option<Settle>,
     win_score: i32,
     win_plies: u32,
     draw_score: i32,
@@ -224,9 +230,100 @@ struct Totals {
     games: AtomicU64,
     results: [AtomicU64; 3],
     stop: AtomicBool,
+    spent: Mutex<Spent>,
 }
 
-fn search(worker: &mut Worker, pos: &Position, history: &[u64], nodes: u64) -> (Move, i32) {
+/// Buckets of the node histogram: exact below 16, then 16 per power of two
+/// (about 6% wide).
+const BUCKETS: usize = 16 * 61;
+
+fn bucket(nodes: u64) -> usize {
+    if nodes < 16 {
+        return nodes as usize;
+    }
+    let e = 63 - nodes.leading_zeros() as usize;
+    16 * (e - 3) + ((nodes >> (e - 4)) & 15) as usize
+}
+
+/// The smallest node count that falls in bucket `b`.
+fn bucket_floor(b: usize) -> u64 {
+    if b < 16 { b as u64 } else { (16 + (b % 16) as u64) << (b / 16 - 1) }
+}
+
+/// Nodes spent by one kind of search: count, sum, how many ended before
+/// their budget, and the distribution.
+#[derive(Clone)]
+struct Searches {
+    count: u64,
+    nodes: u64,
+    early: u64,
+    histogram: Vec<u64>,
+}
+
+impl Searches {
+    fn new() -> Searches {
+        Searches { count: 0, nodes: 0, early: 0, histogram: vec![0; BUCKETS] }
+    }
+
+    /// Adds `other` to these and empties it.
+    fn take(&mut self, other: &mut Searches) {
+        self.count += std::mem::take(&mut other.count);
+        self.nodes += std::mem::take(&mut other.nodes);
+        self.early += std::mem::take(&mut other.early);
+        for (a, b) in self.histogram.iter_mut().zip(&mut other.histogram) {
+            *a += std::mem::take(b);
+        }
+    }
+
+    /// Lower edge of the bucket holding the `q` quantile.
+    fn quantile(&self, q: f64) -> u64 {
+        let want = ((self.count as f64 * q).ceil() as u64).max(1);
+        let mut seen = 0;
+        for (b, &n) in self.histogram.iter().enumerate() {
+            seen += n;
+            if seen >= want {
+                return bucket_floor(b);
+            }
+        }
+        0
+    }
+
+    fn summary(&self) -> String {
+        format!(
+            "{} searches, mean {:.0} nodes (p10 {}, p50 {}, p90 {}, p99 {}), {:.1}% stopped early",
+            self.count,
+            self.nodes as f64 / self.count.max(1) as f64,
+            self.quantile(0.10),
+            self.quantile(0.50),
+            self.quantile(0.90),
+            self.quantile(0.99),
+            self.early as f64 * 100.0 / self.count.max(1) as f64
+        )
+    }
+}
+
+/// Searches of the game (its positions and the opening check) and of the
+/// side positions (with the replies followed to reach them).
+#[derive(Clone)]
+struct Spent {
+    game: Searches,
+    side: Searches,
+}
+
+impl Spent {
+    fn new() -> Spent {
+        Spent { game: Searches::new(), side: Searches::new() }
+    }
+}
+
+fn search(
+    worker: &mut Worker,
+    pos: &Position,
+    history: &[u64],
+    nodes: u64,
+    settle: Option<Settle>,
+    spent: Option<&mut Searches>,
+) -> (Move, i32) {
     worker.sh.stop.store(false, Relaxed);
     worker.sh.tt.new_search();
     worker.keys.clear();
@@ -235,9 +332,16 @@ fn search(worker: &mut Worker, pos: &Position, history: &[u64], nodes: u64) -> (
         soft_nodes: Some(nodes),
         nodes: Some(nodes * 8),
         silent: true,
+        settle,
         ..Limits::default()
     };
     let r = worker.iterate(pos, &limits);
+    if let Some(spent) = spent {
+        spent.count += 1;
+        spent.nodes += r.nodes;
+        spent.early += (r.nodes < nodes) as u64;
+        spent.histogram[bucket(r.nodes)] += 1;
+    }
     (r.best, r.score)
 }
 
@@ -274,6 +378,7 @@ fn sibling(
     best: Move,
     best_score: i32,
     history: &mut Vec<u64>,
+    spent: &mut Spent,
 ) -> Option<[u8; RECORD_SIZE]> {
     let legal = pos.legal_moves();
     let mut weights = [0f64; MAX_MOVES];
@@ -319,7 +424,7 @@ fn sibling(
         if side.legal_moves().len == 0 || side.halfmove >= 100 || side.is_insufficient_material() {
             break;
         }
-        let (reply, score) = search(worker, &side, history, cfg.sibling_nodes);
+        let (reply, score) = search(worker, &side, history, cfg.sibling_nodes, cfg.sibling_settle, Some(&mut spent.side));
         if score.abs() >= MATE_IN_MAX {
             break;
         }
@@ -340,7 +445,13 @@ fn sibling(
 /// Plays one game; returns its records with the result filled in, or
 /// nothing if the opening was unusable. The positions beside the game, if
 /// any were asked for, follow the game's own.
-fn play_game(worker: &mut Worker, rng: &mut Rng, cfg: &Config, records: &mut Vec<u8>) -> Option<u8> {
+fn play_game(
+    worker: &mut Worker,
+    rng: &mut Rng,
+    cfg: &Config,
+    records: &mut Vec<u8>,
+    spent: &mut Spent,
+) -> Option<u8> {
     records.clear();
     worker.sh.tt.clear();
     worker.clear();
@@ -360,7 +471,7 @@ fn play_game(worker: &mut Worker, rng: &mut Rng, cfg: &Config, records: &mut Vec
     if pos.legal_moves().len == 0 || pos.is_insufficient_material() {
         return None;
     }
-    let (_, opening_score) = search(worker, &pos, &history, cfg.nodes);
+    let (_, opening_score) = search(worker, &pos, &history, cfg.nodes, cfg.settle, Some(&mut spent.game));
     if opening_score.abs() > cfg.max_opening_score {
         return None;
     }
@@ -387,7 +498,7 @@ fn play_game(worker: &mut Worker, rng: &mut Rng, cfg: &Config, records: &mut Vec
             break 1;
         }
 
-        let (best, score) = search(worker, &pos, &history, cfg.nodes);
+        let (best, score) = search(worker, &pos, &history, cfg.nodes, cfg.settle, Some(&mut spent.game));
         let white_score = if pos.stm == WHITE { score } else { -score };
 
         // Decisive or dead-drawn games are stopped early.
@@ -421,7 +532,7 @@ fn play_game(worker: &mut Worker, rng: &mut Rng, cfg: &Config, records: &mut Vec
         }
         history.push(pos.hash);
         if cfg.siblings > 0 && rng.below(1000) < cfg.siblings {
-            if let Some(record) = sibling(worker, rng, cfg, &pos, best, score, &mut history) {
+            if let Some(record) = sibling(worker, rng, cfg, &pos, best, score, &mut history, spent) {
                 beside.extend_from_slice(&record);
             }
         }
@@ -457,7 +568,10 @@ pub fn run(args: &[String]) {
              \x20                   one step beside the game (default 0)\n\
              \x20      [sibnodes N] node budget of those searches (default: half of nodes)\n\
              \x20      [sibtemp N]  how far below the best move, in centipawns, makes a side step\n\
-             \x20                   e times less likely; 0 draws uniformly (default 100)"
+             \x20                   e times less likely; 0 draws uniformly (default 100)\n\
+             \x20      [adaptive MIN K T] after MIN nodes, end a search once its best move has held\n\
+             \x20                   for K iterations and its score moved at most T over them;\n\
+             \x20                   nodes stays the most (side positions: MIN scaled to sibnodes)"
         );
         return;
     };
@@ -482,6 +596,8 @@ pub fn run(args: &[String]) {
         siblings: 0,
         sibling_nodes: 0,
         sibling_temp: 100,
+        settle: None,
+        sibling_settle: None,
         win_score: 1200,
         win_plies: 4,
         draw_score: 6,
@@ -491,6 +607,16 @@ pub fn run(args: &[String]) {
     };
     let mut i = 1;
     while i + 1 < args.len() {
+        if args[i] == "adaptive" {
+            let values: Vec<i64> = args[i + 1..].iter().take(3).map_while(|a| a.parse().ok()).collect();
+            let &[min, k, t] = values.as_slice() else {
+                eprintln!("usage: adaptive MIN K T (nodes, iterations, centipawns)");
+                return;
+            };
+            cfg.settle = Some(Settle { min_nodes: min.max(0) as u64, iterations: k.max(0) as u32, margin: t as i32 });
+            i += 4;
+            continue;
+        }
         let value = args[i + 1].parse::<u64>();
         match (args[i].as_str(), value) {
             ("threads", Ok(v)) => threads = (v as usize).max(1),
@@ -515,6 +641,10 @@ pub fn run(args: &[String]) {
     if cfg.sibling_nodes == 0 {
         cfg.sibling_nodes = (cfg.nodes / 2).max(1);
     }
+    cfg.sibling_settle = cfg.settle.map(|s| Settle {
+        min_nodes: (s.min_nodes as u128 * cfg.sibling_nodes as u128 / cfg.nodes as u128) as u64,
+        ..s
+    });
 
     let file = OpenOptions::new().create(true).append(true).open(path).unwrap_or_else(|e| {
         eprintln!("cannot open {path}: {e}");
@@ -528,6 +658,7 @@ pub fn run(args: &[String]) {
         games: AtomicU64::new(0),
         results: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
         stop: AtomicBool::new(false),
+        spent: Mutex::new(Spent::new()),
     };
     println!(
         "datagen: {threads} threads, {} nodes per move, {} random opening plies (kept within {}), explore {}/1000, won at {}, seed {seed}, writing {path}",
@@ -537,6 +668,12 @@ pub fn run(args: &[String]) {
         println!(
             "datagen: side positions at {}/1000 of the game's, {} nodes each, temperature {}",
             cfg.siblings, cfg.sibling_nodes, cfg.sibling_temp
+        );
+    }
+    if let (Some(s), Some(side)) = (cfg.settle, cfg.sibling_settle) {
+        println!(
+            "datagen: adaptive, a search ends after {} nodes (side positions {}) once its best move held for {} iterations within {} cp",
+            s.min_nodes, side.min_nodes, s.iterations, s.margin
         );
     }
     let start = std::time::Instant::now();
@@ -550,8 +687,16 @@ pub fn run(args: &[String]) {
                     let mut rng = Rng(seed ^ (t as u64 + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93));
                     let mut worker = Worker::new(0, Shared::new(8, 1));
                     let mut records = Vec::with_capacity(RECORD_SIZE * 512);
+                    let mut spent = Spent::new();
                     while !totals.stop.load(Relaxed) {
-                        let Some(result) = play_game(&mut worker, &mut rng, &cfg, &mut records) else {
+                        let result = play_game(&mut worker, &mut rng, &cfg, &mut records, &mut spent);
+                        {
+                            // Searches of unusable openings cost time too.
+                            let mut all = totals.spent.lock().unwrap();
+                            all.game.take(&mut spent.game);
+                            all.side.take(&mut spent.side);
+                        }
+                        let Some(result) = result else {
                             continue;
                         };
                         let count = records.len() / RECORD_SIZE;
@@ -600,5 +745,13 @@ fn report(totals: &Totals, start: std::time::Instant) {
         "{positions} positions, {games} games ({w}% white wins, {d}% draws, {l}% black wins), {:.0} positions/s, {:.0} per game{tail}",
         positions as f64 / secs,
         positions as f64 / games as f64
+    );
+    let spent = totals.spent.lock().unwrap().clone();
+    let all = spent.game.nodes + spent.side.nodes;
+    println!(
+        "nodes: {:.0} per record; game {}{}",
+        all as f64 / positions.max(1) as f64,
+        spent.game.summary(),
+        if spent.side.count > 0 { format!("; side {}", spent.side.summary()) } else { String::new() }
     );
 }

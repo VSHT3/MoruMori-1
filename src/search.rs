@@ -83,6 +83,18 @@ pub struct Limits {
     /// Node clock: count this many nodes, summed over all threads, as one
     /// millisecond (0: the wall clock).
     pub node_time: u64,
+    /// Data generation only: end the search early once the root is settled.
+    pub settle: Option<Settle>,
+}
+
+/// After at least `min_nodes`, a completed iteration ends the search if the
+/// best move has stayed the same over the last `iterations` iterations and
+/// the scores of those iterations and the one before lie within `margin`.
+#[derive(Clone, Copy)]
+pub struct Settle {
+    pub min_nodes: u64,
+    pub iterations: u32,
+    pub margin: i32,
 }
 
 #[derive(Clone, Copy)]
@@ -1267,6 +1279,8 @@ impl Worker {
         let mut stability = 0;
         let mut prev_best = Move::NONE;
         let mut last_score = NO_SCORE;
+        // Scores of the last iterations, for `limits.settle`.
+        let mut recent = [0i32; 16];
 
         for depth in 1..=max_depth {
             self.root_depth = depth;
@@ -1337,6 +1351,17 @@ impl Worker {
                 last_score = score;
                 if limits.soft_nodes.is_some_and(|n| self.nodes >= n) {
                     break;
+                }
+                if let Some(s) = limits.settle {
+                    let k = s.iterations.min(15) as usize;
+                    recent[depth as usize & 15] = score;
+                    if self.nodes >= s.min_nodes && stability >= k as i32 {
+                        let window = (depth as usize - k..=depth as usize).map(|d| recent[d & 15]);
+                        let (lo, hi) = window.fold((INF, -INF), |(lo, hi), v| (lo.min(v), hi.max(v)));
+                        if hi - lo <= s.margin {
+                            break;
+                        }
+                    }
                 }
             }
         }

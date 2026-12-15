@@ -106,15 +106,12 @@ params! {
     tm_stability = 5, 0, 10;
     tm_nodes = 135, 80, 220;
 
-    // Material scaling of the network's output: * (mat_base + material) / 32768.
-    mat_base = 24000, 12000, 40000;
     // Strength of the continuation correction history, in 1/256ths.
     corr_cont = 256, 64, 600;
     // ... and of the minor-piece and major-piece correction histories.
     corr_piece = 200, 64, 600;
 
     // Experimental switches (0 = off, 1 = on), to be settled by matches.
-    f_mat_scale = 0, 0, 1;
     f_halfmove = 0, 0, 1;
     f_cont_corr = 0, 0, 1;
     f_threat_hist = 0, 0, 1;
@@ -126,9 +123,6 @@ params! {
     f_fh_damp = 0, 0, 1;
     // Null move only at expected cut nodes.
     f_nmp_cut = 0, 0, 1;
-    // Hash cutoffs: one more ply for a cutoff above beta; at depth 5 or less
-    // only the bound the node type expects.
-    f_tt_strict = 0, 0, 1;
     // No reverse futility pruning at nodes that were once on a PV.
     f_rfp_ttpv = 0, 0, 1;
     // Quiescence stores exact bounds at PV nodes.

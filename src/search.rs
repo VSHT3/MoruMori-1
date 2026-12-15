@@ -434,18 +434,7 @@ impl Worker {
     #[inline(always)]
     fn evaluate(&mut self, pos: &Position, ply: usize) -> i32 {
         match nnue::network() {
-            Some(net) => {
-                let v = self.nnue.evaluate(net, pos, ply);
-                if f_mat_scale() != 0 {
-                    // Fewer pieces, fewer winning chances: shrink the score.
-                    let material = 300 * (pos.pieces[KNIGHT] | pos.pieces[BISHOP]).count_ones() as i32
-                        + 500 * pos.pieces[ROOK].count_ones() as i32
-                        + 900 * pos.pieces[QUEEN].count_ones() as i32;
-                    v * (mat_base() + material) / 32768
-                } else {
-                    v
-                }
-            }
+            Some(net) => self.nnue.evaluate(net, pos, ply),
             None => eval::evaluate(pos),
         }
     }
@@ -812,15 +801,8 @@ impl Worker {
         let tt_move = entry.map_or(Move::NONE, |e| e.mv);
         let tt_pv = pv_node || entry.is_some_and(|e| e.pv);
         if let Some(e) = entry {
-            let deep_enough = if f_tt_strict() != 0 {
-                // One ply more for a cutoff above beta, and at low depth only
-                // the bound this kind of node is expected to return.
-                e.depth > depth - (e.score <= beta) as i32 && (depth > 5 || cut_node == (e.score >= beta))
-            } else {
-                e.depth >= depth
-            };
             if !pv_node
-                && deep_enough
+                && e.depth >= depth
                 && pos.halfmove < 90
                 && (e.bound == BOUND_EXACT
                     || (e.bound == BOUND_LOWER && e.score >= beta)

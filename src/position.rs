@@ -762,8 +762,10 @@ impl Position {
     }
 
     /// Parse coordinate notation ("e2e4", "e7e8q") against the legal moves.
+    /// Letters may come in either case: a GUI that writes "e7e8Q" must not
+    /// leave the engine on the previous position.
     pub fn parse_move(&self, s: &str) -> Option<Move> {
-        self.legal_moves().as_slice().iter().copied().find(|m| m.to_uci() == s)
+        self.legal_moves().as_slice().iter().copied().find(|m| m.to_uci().eq_ignore_ascii_case(s))
     }
 
     pub fn perft(&self, depth: u32) -> u64 {

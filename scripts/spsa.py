@@ -41,8 +41,7 @@ def engine_params(engine):
             params[name] = {"value": float(default), "min": lo, "max": hi}
     if not params:
         raise SystemExit(f"{engine} reports no tunable options; build it with --features tune")
-    for switch, weight in (("f_mat_scale", "mat_base"), ("f_cont_corr", "corr_cont"),
-                           ("f_piece_corr", "corr_piece")):
+    for switch, weight in (("f_cont_corr", "corr_cont"), ("f_piece_corr", "corr_piece")):
         if switch in disabled:
             params.pop(weight, None)
     return params

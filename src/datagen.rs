@@ -3,12 +3,18 @@
 //!   MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]
 //!                      [random N] [explore N] [opening N] [win N]
 //!                      [siblings N] [sibnodes N] [sibtemp N]
-//!                      [adaptive MIN K T] [hard]
+//!                      [adaptive MIN K T] [hard] [moves]
 //!
 //! Every thread plays games against itself from randomised openings, with a
 //! small node budget per move. Quiet positions are appended to `<file>` as
 //! 32-byte records holding the position, the search score and how the game
 //! ended. Creating `<file>.stop` ends the run after the games in progress.
+//!
+//! With `moves`, `<file>.moves` gets two bytes per record, in the same
+//! order: the move the search chose in that position, little-endian, as
+//! from | to << 6 | flag << 12 (the flags of `types.rs`: 4 capture,
+//! 5 en passant, 8..11 promotion to knight..queen, 12..15 the same with a
+//! capture, 2 and 3 castling). The records themselves do not change.
 
 use crate::position::Position;
 use crate::search::{Limits, Settle, Shared, Worker};
@@ -385,7 +391,7 @@ fn sibling(
     best_score: i32,
     history: &mut Vec<u64>,
     spent: &mut Spent,
-) -> Option<[u8; RECORD_SIZE]> {
+) -> Option<([u8; RECORD_SIZE], Move)> {
     let legal = pos.legal_moves();
     let mut weights = [0f64; MAX_MOVES];
     let mut total = 0.0;
@@ -438,7 +444,7 @@ fn sibling(
             let white_score = if side.stm == WHITE { score } else { -score };
             let mut record = pack(&side, white_score, history.len());
             record[27] |= EXPLORED_FLAG | SIBLING_FLAG;
-            found = Some(record);
+            found = Some((record, reply));
             break;
         }
         history.push(side.hash);
@@ -449,16 +455,19 @@ fn sibling(
 }
 
 /// Plays one game; returns its records with the result filled in, or
-/// nothing if the opening was unusable. The positions beside the game, if
+/// nothing if the opening was unusable. `moves` gets the chosen move of
+/// every record, two bytes each. The positions beside the game, if
 /// any were asked for, follow the game's own.
 fn play_game(
     worker: &mut Worker,
     rng: &mut Rng,
     cfg: &Config,
     records: &mut Vec<u8>,
+    moves: &mut Vec<u8>,
     spent: &mut Spent,
 ) -> Option<u8> {
     records.clear();
+    moves.clear();
     worker.sh.tt.clear();
     worker.clear();
 
@@ -485,6 +494,7 @@ fn play_game(
     let (mut win_run, mut draw_run) = (0u32, 0u32);
     let mut explored = false;
     let mut beside: Vec<u8> = Vec::new();
+    let mut beside_moves: Vec<u8> = Vec::new();
     let result: u8 = loop {
         let ply = history.len();
         if pos.legal_moves().len == 0 {
@@ -535,11 +545,13 @@ fn play_game(
                 record[27] |= NOISY_FLAG;
             }
             records.extend_from_slice(&record);
+            moves.extend_from_slice(&best.0.to_le_bytes());
         }
         history.push(pos.hash);
         if cfg.siblings > 0 && rng.below(1000) < cfg.siblings {
-            if let Some(record) = sibling(worker, rng, cfg, &pos, best, score, &mut history, spent) {
+            if let Some((record, reply)) = sibling(worker, rng, cfg, &pos, best, score, &mut history, spent) {
                 beside.extend_from_slice(&record);
+                beside_moves.extend_from_slice(&reply.0.to_le_bytes());
             }
         }
         if cfg.explore > 0 && rng.below(1000) < cfg.explore {
@@ -561,7 +573,41 @@ fn play_game(
     // After the game, as a block: the trainer tells where a game ends by the
     // ply counter no longer rising, and these keep their own scores.
     records.extend_from_slice(&beside);
+    moves.extend_from_slice(&beside_moves);
     Some(result)
+}
+
+/// Opens `<file>.moves` with exactly one entry per record already in
+/// `<file>`. A run that was killed can leave one game in one file and not
+/// in the other, or half a record; both files are cut back to the records
+/// they share. Anything further apart is not a torn tail, and is refused.
+fn open_moves(path: &str, data: &std::fs::File) -> std::fs::File {
+    let moves_path = format!("{path}.moves");
+    let fail = |message: String| -> ! {
+        eprintln!("{message}");
+        std::process::exit(1);
+    };
+    let moves = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&moves_path)
+        .unwrap_or_else(|e| fail(format!("cannot open {moves_path}: {e}")));
+    let length = |f: &std::fs::File| f.metadata().map_or(0, |m| m.len());
+    let (records, entries) = (length(data) / RECORD_SIZE as u64, length(&moves) / 2);
+    let shared = records.min(entries);
+    // The moves are written first, so a torn tail never leaves records
+    // without any moves: that file is from a run without `moves`.
+    if records.max(entries) - shared > 4096 || (entries == 0 && records > 0) {
+        fail(format!(
+            "{path} holds {records} records and {moves_path} {entries} moves: not the same run; use a new file"
+        ));
+    }
+    if length(data) != shared * RECORD_SIZE as u64 || length(&moves) != shared * 2 {
+        println!("datagen: {path} and {moves_path} cut back to the {shared} records they share");
+        data.set_len(shared * RECORD_SIZE as u64).expect("cannot shorten the data file");
+        moves.set_len(shared * 2).expect("cannot shorten the moves file");
+    }
+    moves
 }
 
 pub fn run(args: &[String]) {
@@ -579,7 +625,8 @@ pub fn run(args: &[String]) {
              \x20                   for K iterations and its score moved at most T over them;\n\
              \x20                   nodes stays the most (side positions: MIN scaled to sibnodes)\n\
              \x20      [hard]       stop every search at its node budget instead of finishing\n\
-             \x20                   the iteration under way (default off)"
+             \x20                   the iteration under way (default off)\n\
+             \x20      [moves]      also write <file>.moves: the chosen move of every record"
         );
         return;
     };
@@ -614,8 +661,14 @@ pub fn run(args: &[String]) {
         max_plies: 500,
         hard: false,
     };
+    let mut with_moves = false;
     let mut i = 1;
     while i < args.len() {
+        if args[i] == "moves" {
+            with_moves = true;
+            i += 1;
+            continue;
+        }
         if args[i] == "hard" {
             cfg.hard = true;
             i += 1;
@@ -668,7 +721,8 @@ pub fn run(args: &[String]) {
         eprintln!("cannot open {path}: {e}");
         std::process::exit(1);
     });
-    let file = Mutex::new((file, crate::journal::open("selfplay")));
+    let moves_file = with_moves.then(|| open_moves(path, &file));
+    let file = Mutex::new((file, crate::journal::open("selfplay"), moves_file));
     let stop_file = format!("{path}.stop");
     let totals = Totals {
         positions: AtomicU64::new(0),
@@ -710,9 +764,10 @@ pub fn run(args: &[String]) {
                     let mut rng = Rng(seed ^ (t as u64 + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93));
                     let mut worker = Worker::new(0, Shared::new(8, 1));
                     let mut records = Vec::with_capacity(RECORD_SIZE * 512);
+                    let mut moves = Vec::with_capacity(2 * 512);
                     let mut spent = Spent::new();
                     while !totals.stop.load(Relaxed) {
-                        let result = play_game(&mut worker, &mut rng, &cfg, &mut records, &mut spent);
+                        let result = play_game(&mut worker, &mut rng, &cfg, &mut records, &mut moves, &mut spent);
                         {
                             // Searches of unusable openings cost time too.
                             let mut all = totals.spent.lock().unwrap();
@@ -727,6 +782,12 @@ pub fn run(args: &[String]) {
                             records.chunks_exact(RECORD_SIZE).filter(|r| r[27] & SIBLING_FLAG != 0).count();
                         {
                             let mut output = file.lock().unwrap();
+                            // Moves first: a kill between the two writes
+                            // then leaves the surplus where `open_moves`
+                            // looks for it.
+                            if let Some(side) = output.2.as_mut() {
+                                side.write_all(&moves).expect("write failed");
+                            }
                             output.0.write_all(&records).expect("write failed");
                             crate::journal::record(&mut output.1, result, count);
                         }

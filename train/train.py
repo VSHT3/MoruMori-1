@@ -166,6 +166,42 @@ class Net(torch.nn.Module):
             f.write(out_b.astype("<i4").tobytes())
 
 
+def load_teacher(path, device):
+    """A finished network of ours (a .pt of weights or a checkpoint) to learn from, frozen.
+
+    Its width and king buckets are read from its weights, so the teacher may
+    be wider than, and bucketed differently from, the network being trained.
+    """
+    saved = torch.load(path, map_location="cpu")
+    if isinstance(saved, dict) and saved.get("format") == CHECKPOINT:
+        saved = saved["net"]
+    hidden = saved["ft_w"].shape[1]
+    layout = king_bucket_layouts()[(saved["ft_w"].shape[0] - 1) // 768]
+    teacher = Net(hidden, layout, "ft_shared" in saved)
+    teacher.load_state_dict(saved)
+    return teacher.to(device).requires_grad_(False)
+
+
+def fit_teacher_scale(evals, score, k):
+    """The c for which sigmoid(c * evals / k) best matches sigmoid(score / k).
+
+    A finished network's output was multiplied to the pinned size
+    (--pin-scale), so its centipawns are not those of the data's scores;
+    c brings them back into the units the targets are in.
+    """
+    pick = subsample(len(score))
+    t = 1 / (1 + np.exp(-score[pick].astype(np.float64) / k))
+    evals = evals[pick].astype(np.float64)
+
+    def loss(c):
+        return float(np.mean((1 / (1 + np.exp(-c * evals / k)) - t) ** 2))
+
+    best = min(np.geomspace(0.25, 4, 49), key=loss)
+    for step in (1.02, 1.004, 1.001):
+        best = min((best / step ** i for i in range(-5, 6)), key=loss)
+    return float(best)
+
+
 class Unpacker:
     """Turns raw records into feature indices and training targets, on the GPU."""
 
@@ -641,13 +677,17 @@ def data_fingerprint(paths):
     return [[str(p), Path(p).stat().st_size] for p in paths]
 
 
-def check_resumable(saved, path, args):
-    """Refuses to continue a checkpoint with other data or other settings."""
+def check_resumable(saved, path, args, defaults):
+    """Refuses to continue a checkpoint with other data or other settings.
+
+    A setting added after the checkpoint was written counts as having had
+    its default then.
+    """
     if saved["data"] != data_fingerprint(args.data):
         sys.exit(f"cannot resume {path}: it was trained on other data\n  then: "
                  + ", ".join(f"{p} ({s:,} bytes)" for p, s in saved["data"]) + "\n  now:  "
                  + ", ".join(f"{p} ({s:,} bytes)" for p, s in data_fingerprint(args.data)))
-    then = {k: v for k, v in saved["args"].items() if k not in RESUME_FREE}
+    then = {k: v for k, v in {**defaults, **saved["args"]}.items() if k not in RESUME_FREE}
     now = {k: v for k, v in vars(args).items() if k not in RESUME_FREE}
     changed = sorted(k for k in then.keys() | now.keys() if then.get(k) != now.get(k))
     if changed:
@@ -687,6 +727,15 @@ def main():
                     help="do not train on positions before this ply of their game; "
                          "the held-out positions are not affected")
     ap.add_argument("--wdl", type=float, default=0.1, help="weight of the game result against the search score")
+    ap.add_argument("--teacher", metavar="FILE",
+                    help="a network of our own (the .pt beside a .nnue, or a checkpoint) whose "
+                         "evaluation, computed on each batch, is mixed into the search score as the "
+                         "target: knowledge distillation from a wider network into a faster one. Its "
+                         "output is first rescaled to the data's units on the held-out positions "
+                         "(fit_teacher_scale). The held-out loss stays against the usual targets")
+    ap.add_argument("--teacher-weight", type=float, default=0.5, metavar="W",
+                    help="with --teacher, the score part of the target is (1 - W) x the search score "
+                         "and W x the teacher; the result keeps its --wdl weight")
     ap.add_argument("--max-score", type=int, default=4000, help="drop positions with a larger |score|")
     ap.add_argument("--no-siblings", action="store_true",
                     help="leave out the positions beside the games (datagen `siblings`), "
@@ -762,7 +811,7 @@ def main():
     if args.resume:
         saved = torch.load(args.resume, map_location="cpu")
         if isinstance(saved, dict) and saved.get("format") == CHECKPOINT:
-            check_resumable(saved, args.resume, args)
+            check_resumable(saved, args.resume, args, {k: ap.get_default(k) for k in vars(args)})
             resumed = saved
         else:
             weights = saved
@@ -819,8 +868,14 @@ def main():
             sample = unpack(val[:4096])[:3]
             gap = (net(*sample) - net.forward_by_lookup(*sample)).abs().max().item()
             assert gap < 1e-4, f"the two ways of computing the network disagree by {gap}"
+    teacher = teacher_unpack = None
+    teacher_c = 1.0
+    if args.teacher:
+        teacher = load_teacher(args.teacher, device)
+        if teacher.king_buckets != layout:
+            teacher_unpack = Unpacker(teacher.king_buckets, device)
     # Whether the training step is compiled and recorded as a CUDA graph (below).
-    capture = not args.eager and net.n_buckets == 1
+    capture = not args.eager and net.n_buckets == 1 and (teacher is None or teacher.n_buckets == 1)
     if capture:
         # The learning rate lives on the card, so that a recorded step reads
         # the current one.
@@ -855,13 +910,48 @@ def main():
         else:
             lr.fill_(args.lr * lr_factor(s))
 
-    def loss_on(rec, power=2.0):
+    def teacher_eval(rec, inputs):
+        """The teacher's evaluation in the units of the data's scores."""
+        if teacher_unpack is not None:
+            inputs = teacher_unpack(rec)[:3]
+        return teacher(*inputs) * (teacher_c * SCALE)
+
+    def loss_on(rec, power=2.0, teach=False):
         us, them, bucket, score, result, trusted = unpack(rec)
         k = args.sigmoid_scale
         weight = args.wdl * trusted
-        target = (1 - weight) * torch.sigmoid(score / k) + weight * result
+        aim = torch.sigmoid(score / k)
+        if teach:
+            w = args.teacher_weight
+            aim = (1 - w) * aim + w * torch.sigmoid(teacher_eval(rec, (us, them, bucket)) / k)
+        target = (1 - weight) * aim + weight * result
         error = torch.sigmoid(net(us, them, bucket) * (SCALE / k)) - target
         return (error ** 2).mean() if power == 2.0 else (error.abs() ** power).mean()
+
+    if teacher is not None:
+        with torch.no_grad():
+            parts, scores = [], []
+            for i in range(0, n_val, 65536):
+                chunk = val[i: i + 65536]
+                us, them, bucket, score = unpack(chunk)[:4]
+                parts.append(teacher_eval(chunk, (us, them, bucket)).cpu().numpy())
+                scores.append(score.cpu().numpy())
+        teacher_c = fit_teacher_scale(np.concatenate(parts), np.concatenate(scores), args.sigmoid_scale)
+        del parts, scores
+        # How well the teacher itself does on this run's held-out positions:
+        # the loss the network being trained would have if it matched it.
+        with torch.no_grad():
+            total = 0.0
+            for i in range(0, n_val, 65536):
+                chunk = val[i: i + 65536]
+                us, them, bucket, score, result, trusted = unpack(chunk)
+                weight = args.wdl * trusted
+                target = (1 - weight) * torch.sigmoid(score / args.sigmoid_scale) + weight * result
+                p = torch.sigmoid(teacher_eval(chunk, (us, them, bucket)) / args.sigmoid_scale)
+                total += ((p - target) ** 2).sum().item()
+        print(f"teacher {args.teacher}: hidden {teacher.hidden}, {teacher.n_buckets} king bucket(s), "
+              f"weight {args.teacher_weight}; output x {teacher_c:.3f} matches the scores best; "
+              f"held-out loss {total / max(n_val, 1):.6f}")
 
     @torch.no_grad()
     def validate():
@@ -909,7 +999,7 @@ def main():
     side = torch.cuda.Stream() if capture else None
 
     def train_step():
-        loss = step_loss(batch, args.loss_power)
+        loss = step_loss(batch, args.loss_power, teacher is not None)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
@@ -995,12 +1085,15 @@ def main():
     # error against the search score alone and against the result alone.
     final_loss = validate()
     with torch.no_grad():
-        against_score = against_result = 0.0
+        against_score = against_result = against_teacher = 0.0
         for i in range(0, n_val, 65536):
-            us, them, bucket, score, result, _ = unpack(val[i: i + 65536])
+            chunk = val[i: i + 65536]
+            us, them, bucket, score, result, _ = unpack(chunk)
             p = torch.sigmoid(net(us, them, bucket))
             against_score += ((p - torch.sigmoid(score / SCALE)) ** 2).sum().item()
             against_result += ((p - result) ** 2).sum().item()
+            if teacher is not None:
+                against_teacher += ((p - torch.sigmoid(teacher_eval(chunk, (us, them, bucket)) / SCALE)) ** 2).sum().item()
 
     # The size of the network's numbers. The search compares the evaluation
     # with margins in centipawns, so the same network plays differently when
@@ -1045,7 +1138,8 @@ def main():
     net.export(out, quantised)
     print(f"wrote {out} ({out.stat().st_size:,} bytes), held-out loss {final_loss:.6f}")
     print(f"held-out error against the score {against_score / max(n_val, 1):.6f}, "
-          f"against the result {against_result / max(n_val, 1):.6f}")
+          f"against the result {against_result / max(n_val, 1):.6f}"
+          + (f", against the teacher {against_teacher / max(n_val, 1):.6f}" if teacher is not None else ""))
 
     # How much does rounding to integers cost, and does the engine agree?
     sample = val[:: max(n_val // 400, 1)][:400]  # spread over every file's held-out games

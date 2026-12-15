@@ -3,7 +3,7 @@
 //!   MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]
 //!                      [random N] [explore N] [opening N] [win N]
 //!                      [siblings N] [sibnodes N] [sibtemp N]
-//!                      [adaptive MIN K T] [hard] [moves]
+//!                      [adaptive MIN K T] [hard] [focus K T] [moves]
 //!
 //! Every thread plays games against itself from randomised openings, with a
 //! small node budget per move. Quiet positions are appended to `<file>` as
@@ -15,6 +15,35 @@
 //! from | to << 6 | flag << 12 (the flags of `types.rs`: 4 capture,
 //! 5 en passant, 8..11 promotion to knight..queen, 12..15 the same with a
 //! capture, 2 and 3 castling). The records themselves do not change.
+//!
+//! With `focus K T`, a quiet record (game or side position) is written only
+//! with probability min(1, K/1000 + e/T), where e is how far the network's
+//! static evaluation of the position is from the search's score, both
+//! turned into winning chances as the trainer does (sigmoid(score / 400)),
+//! in thousandths. `K` keeps that share of the positions the network
+//! already judges well, so the data never becomes only its mistakes;
+//! `focus 1000 0` keeps everything and only reports the errors. The games
+//! are played exactly as without it (the draws come from their own random
+//! stream), so with one thread and the same seed the output is a subset of
+//! the unfocused one. Records with a capture pending are always kept. The
+//! trainer's look-ahead then mixes each position with the next kept ones,
+//! which lie further apart in the game.
+//!
+//! Measured 2026-12-15 (0.2.5 and its 768-wide network, nodes 1250 with
+//! side positions at 625): the error's median is 21, p90 73, p99 194
+//! thousandths. On a 20,000-node reference it points at real mistakes of
+//! the network, not at noisy labels: in the half with e < 21 the network's
+//! error against the reference is 11.9e-4 and the label's 10.3e-4; in the
+//! top 3% they are 500e-4 and 63e-4. `focus 100 60` keeps 53% and costs
+//! 1.7 times the nodes per record. Yet networks 256 wide trained from
+//! scratch (2000 steps, two seeds, error against that reference after the
+//! best output scale, x1e-4) did worse on its 3.65M records than on as many
+//! drawn at random, and much worse than on all 6.95M from the same games
+//! (the same search time): 57.7 against 55.7 and 52.1. More than half of
+//! the loss to random is the look-ahead reaching further (56.6 with the
+//! targets of the whole games), the rest is the selection itself.
+//! Fine-tuning the 768-wide network (one seed) ranked them the same way
+//! (37.4, 37.0, 36.6). Off by default for that reason.
 
 use crate::position::Position;
 use crate::search::{Limits, Settle, Shared, Worker};
@@ -231,6 +260,10 @@ struct Config {
     /// `hard`: the node budget ends a search exactly, instead of only
     /// keeping it from starting another iteration.
     hard: bool,
+    /// `focus K T`: the chance, per thousand, of keeping a quiet record the
+    /// network already evaluates exactly, and the error (thousandths of a
+    /// winning chance) that adds certainty; see the top of this file.
+    focus: Option<(u32, u32)>,
 }
 
 struct Totals {
@@ -240,6 +273,119 @@ struct Totals {
     results: [AtomicU64; 3],
     stop: AtomicBool,
     spent: Mutex<Spent>,
+    focus: Mutex<FocusStats>,
+}
+
+/// Error buckets: thousandths of a winning chance, 0..=1000.
+const ERROR_BUCKETS: usize = 1001;
+
+/// What `focus` saw: quiet records considered and kept, for the game's
+/// positions [0] and the side positions [1], and the distribution of the
+/// error among all of them and among those kept.
+#[derive(Clone)]
+struct FocusStats {
+    seen: [u64; 2],
+    kept: [u64; 2],
+    /// Sums of squared errors (winning chance), all and kept.
+    square: [f64; 2],
+    all: Vec<u64>,
+    chosen: Vec<u64>,
+}
+
+impl FocusStats {
+    fn new() -> FocusStats {
+        FocusStats { seen: [0; 2], kept: [0; 2], square: [0.0; 2], all: vec![0; ERROR_BUCKETS], chosen: vec![0; ERROR_BUCKETS] }
+    }
+
+    /// Adds `other` to these and empties it.
+    fn take(&mut self, other: &mut FocusStats) {
+        for k in 0..2 {
+            self.seen[k] += std::mem::take(&mut other.seen[k]);
+            self.kept[k] += std::mem::take(&mut other.kept[k]);
+            self.square[k] += std::mem::take(&mut other.square[k]);
+        }
+        for (a, b) in self.all.iter_mut().zip(&mut other.all).chain(self.chosen.iter_mut().zip(&mut other.chosen)) {
+            *a += std::mem::take(b);
+        }
+    }
+
+    fn summary(&self) -> String {
+        let quantiles = |h: &[u64]| {
+            let count: u64 = h.iter().sum();
+            let at = |q: f64| {
+                let want = ((count as f64 * q).ceil() as u64).max(1);
+                let mut seen = 0;
+                h.iter().position(|&n| {
+                    seen += n;
+                    seen >= want
+                })
+                .unwrap_or(0)
+            };
+            format!("{}/{}/{}/{}", at(0.5), at(0.9), at(0.99), at(0.999))
+        };
+        let (seen, kept) = (self.seen[0] + self.seen[1], self.kept[0] + self.kept[1]);
+        let share = |k: u64, n: u64| k as f64 * 100.0 / n.max(1) as f64;
+        format!(
+            "focus: kept {kept} of {seen} quiet records ({:.1}%; game {:.1}%, side {:.1}%); error in 1/1000 of a winning chance p50/p90/p99/p99.9: all {}, kept {}; mean square x1e-4: all {:.2}, kept {:.2}",
+            share(kept, seen),
+            share(self.kept[0], self.seen[0]),
+            share(self.kept[1], self.seen[1]),
+            quantiles(&self.all),
+            quantiles(&self.chosen),
+            self.square[0] * 1e4 / seen.max(1) as f64,
+            self.square[1] * 1e4 / kept.max(1) as f64
+        )
+    }
+}
+
+/// One thread's `focus`: its own random draws (the game's stay as they
+/// would be without it), an accumulator for the static evaluation, and
+/// what it saw since the last report.
+struct Focuser {
+    base: f64,
+    gain: f64,
+    rng: Rng,
+    nnue: crate::nnue::Accumulators,
+    stats: FocusStats,
+}
+
+impl Focuser {
+    fn new((base, scale): (u32, u32), seed: u64) -> Focuser {
+        Focuser {
+            base: base as f64 / 1000.0,
+            gain: if scale == 0 { 0.0 } else { 1000.0 / scale as f64 },
+            rng: Rng(seed),
+            nnue: crate::nnue::Accumulators::new(),
+            stats: FocusStats::new(),
+        }
+    }
+
+    /// Whether to write the quiet record of `pos`, searched to `score`
+    /// (side to move); `side` for a position beside the game.
+    fn keep(&mut self, pos: &Position, score: i32, side: bool) -> bool {
+        let eval = match crate::nnue::network() {
+            Some(net) => {
+                self.nnue.reset(net, pos);
+                self.nnue.evaluate(net, pos, 0)
+            }
+            None => crate::eval::evaluate(pos),
+        };
+        let chance = |cp: i32| 1.0 / (1.0 + (-cp as f64 / 400.0).exp());
+        let error = (chance(eval) - chance(score)).abs();
+        let draw = (self.rng.next() >> 11) as f64 / (1u64 << 53) as f64;
+        let keep = draw < self.base + error * self.gain;
+        let s = &mut self.stats;
+        let bucket = ((error * 1000.0).round() as usize).min(ERROR_BUCKETS - 1);
+        s.seen[side as usize] += 1;
+        s.all[bucket] += 1;
+        s.square[0] += error * error;
+        if keep {
+            s.kept[side as usize] += 1;
+            s.chosen[bucket] += 1;
+            s.square[1] += error * error;
+        }
+        keep
+    }
 }
 
 /// Buckets of the node histogram: exact below 16, then 16 per power of two
@@ -391,6 +537,7 @@ fn sibling(
     best_score: i32,
     history: &mut Vec<u64>,
     spent: &mut Spent,
+    focus: Option<&mut Focuser>,
 ) -> Option<([u8; RECORD_SIZE], Move)> {
     let legal = pos.legal_moves();
     let mut weights = [0f64; MAX_MOVES];
@@ -441,6 +588,9 @@ fn sibling(
             break;
         }
         if !side.in_check() && !reply.is_noisy() {
+            if focus.is_some_and(|f| !f.keep(&side, score, true)) {
+                break;
+            }
             let white_score = if side.stm == WHITE { score } else { -score };
             let mut record = pack(&side, white_score, history.len());
             record[27] |= EXPLORED_FLAG | SIBLING_FLAG;
@@ -465,6 +615,7 @@ fn play_game(
     records: &mut Vec<u8>,
     moves: &mut Vec<u8>,
     spent: &mut Spent,
+    focus: &mut Option<Focuser>,
 ) -> Option<u8> {
     records.clear();
     moves.clear();
@@ -539,7 +690,10 @@ fn play_game(
         // evaluation should match: no check, and no capture or promotion
         // about to change material. Positions with such a move pending are
         // kept too, marked, for studying where the evaluation is unreliable.
-        if !pos.in_check() {
+        // `focus` may leave out a quiet one.
+        if !pos.in_check()
+            && (best.is_noisy() || focus.as_mut().is_none_or(|f| f.keep(&pos, score, false)))
+        {
             let mut record = pack(&pos, white_score, ply);
             if best.is_noisy() {
                 record[27] |= NOISY_FLAG;
@@ -549,7 +703,9 @@ fn play_game(
         }
         history.push(pos.hash);
         if cfg.siblings > 0 && rng.below(1000) < cfg.siblings {
-            if let Some((record, reply)) = sibling(worker, rng, cfg, &pos, best, score, &mut history, spent) {
+            if let Some((record, reply)) =
+                sibling(worker, rng, cfg, &pos, best, score, &mut history, spent, focus.as_mut())
+            {
                 beside.extend_from_slice(&record);
                 beside_moves.extend_from_slice(&reply.0.to_le_bytes());
             }
@@ -626,6 +782,9 @@ pub fn run(args: &[String]) {
              \x20                   nodes stays the most (side positions: MIN scaled to sibnodes)\n\
              \x20      [hard]       stop every search at its node budget instead of finishing\n\
              \x20                   the iteration under way (default off)\n\
+             \x20      [focus K T]  keep a quiet record with chance min(1, K/1000 + e/T), e the\n\
+             \x20                   network's error against the search in 1/1000 of a winning\n\
+             \x20                   chance; focus 1000 0 keeps all and reports (default off)\n\
              \x20      [moves]      also write <file>.moves: the chosen move of every record"
         );
         return;
@@ -660,6 +819,7 @@ pub fn run(args: &[String]) {
         draw_from_ply: 80,
         max_plies: 500,
         hard: false,
+        focus: None,
     };
     let mut with_moves = false;
     let mut i = 1;
@@ -672,6 +832,16 @@ pub fn run(args: &[String]) {
         if args[i] == "hard" {
             cfg.hard = true;
             i += 1;
+            continue;
+        }
+        if args[i] == "focus" {
+            let values: Vec<u32> = args[i + 1..].iter().take(2).map_while(|a| a.parse().ok()).collect();
+            let &[k, t] = values.as_slice() else {
+                eprintln!("usage: focus K T (per thousand, thousandths of a winning chance)");
+                return;
+            };
+            cfg.focus = Some((k.min(1000), t));
+            i += 3;
             continue;
         }
         if args[i] == "adaptive" {
@@ -731,6 +901,7 @@ pub fn run(args: &[String]) {
         results: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
         stop: AtomicBool::new(false),
         spent: Mutex::new(Spent::new()),
+        focus: Mutex::new(FocusStats::new()),
     };
     println!(
         "datagen: {threads} threads, {} nodes per move{}, {} random opening plies (kept within {}), explore {}/1000, won at {}, seed {seed}, writing {path}",
@@ -745,6 +916,11 @@ pub fn run(args: &[String]) {
         println!(
             "datagen: side positions at {}/1000 of the game's, {} nodes each, temperature {}",
             cfg.siblings, cfg.sibling_nodes, cfg.sibling_temp
+        );
+    }
+    if let Some((k, t)) = cfg.focus {
+        println!(
+            "datagen: focus, a quiet record is kept with chance min(1, {k}/1000 + error/{t}), error in 1/1000 of a winning chance"
         );
     }
     if let (Some(s), Some(side)) = (cfg.settle, cfg.sibling_settle) {
@@ -766,13 +942,19 @@ pub fn run(args: &[String]) {
                     let mut records = Vec::with_capacity(RECORD_SIZE * 512);
                     let mut moves = Vec::with_capacity(2 * 512);
                     let mut spent = Spent::new();
+                    let mut focus =
+                        cfg.focus.map(|f| Focuser::new(f, seed ^ (t as u64 + 1).wrapping_mul(0x9E6C_63D0_676A_9A99)));
                     while !totals.stop.load(Relaxed) {
-                        let result = play_game(&mut worker, &mut rng, &cfg, &mut records, &mut moves, &mut spent);
+                        let result =
+                            play_game(&mut worker, &mut rng, &cfg, &mut records, &mut moves, &mut spent, &mut focus);
                         {
                             // Searches of unusable openings cost time too.
                             let mut all = totals.spent.lock().unwrap();
                             all.game.take(&mut spent.game);
                             all.side.take(&mut spent.side);
+                        }
+                        if let Some(f) = focus.as_mut() {
+                            totals.focus.lock().unwrap().take(&mut f.stats);
                         }
                         let Some(result) = result else {
                             continue;
@@ -810,15 +992,15 @@ pub fn run(args: &[String]) {
             }
             if last_report.elapsed().as_secs() >= 30 {
                 last_report = std::time::Instant::now();
-                report(&totals, start, cfg.hard);
+                report(&totals, start, &cfg);
             }
         }
     });
     let _ = std::fs::remove_file(&stop_file);
-    report(&totals, start, cfg.hard);
+    report(&totals, start, &cfg);
 }
 
-fn report(totals: &Totals, start: std::time::Instant, hard: bool) {
+fn report(totals: &Totals, start: std::time::Instant, cfg: &Config) {
     let positions = totals.positions.load(Relaxed);
     let games = totals.games.load(Relaxed).max(1);
     let secs = start.elapsed().as_secs_f64().max(1e-9);
@@ -834,9 +1016,12 @@ fn report(totals: &Totals, start: std::time::Instant, hard: bool) {
     let all = spent.game.nodes + spent.side.nodes;
     println!(
         "nodes{}: {:.0} per record; game {}{}",
-        if hard { " (hard limit)" } else { "" },
+        if cfg.hard { " (hard limit)" } else { "" },
         all as f64 / positions.max(1) as f64,
         spent.game.summary(),
         if spent.side.count > 0 { format!("; side {}", spent.side.summary()) } else { String::new() }
     );
+    if cfg.focus.is_some() {
+        println!("{}", totals.focus.lock().unwrap().summary());
+    }
 }

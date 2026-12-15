@@ -208,6 +208,17 @@ and `explore N` (off by default) plays a random move now and then so that
 the games reach more unusual positions; such games are marked too and only
 their scores are used.
 
+`focus K T` (off by default) keeps a quiet position only with probability
+min(1, K/1000 + e/T), where e is how far the network's own static
+evaluation is from the search's score in thousandths of a winning chance,
+so the data leans towards what the network still gets wrong; the report
+gives the share kept and both error distributions, and `focus 1000 0`
+keeps everything and only reports. The games are the same as without it,
+so each kept record costs more search (1.7 times at `focus 100 60`, which
+keeps 53%). In its first test, small networks trained on focused data did
+worse than on as many unselected positions, and much worse than on all of
+them; `src/datagen.rs` has the numbers.
+
 `train/train.py` fits the network on a GPU (several million positions a
 second), writes it in the engine's integer format and then checks that the
 engine reproduces the trainer's integer arithmetic exactly on sample

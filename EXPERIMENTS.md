@@ -163,8 +163,8 @@ marked *uncertain*.
   - Node clock, on top of the pair: **-1.7 +/- 12** (600 games).
 - Verdict: rejected ("it stays off"). It costs extra table lookups per
   node, which fixed nodes do not charge.
-- Code: added `1706a0a`; still in `main` behind its switch, not yet
-  deleted.
+- Code: added `1706a0a`, deleted `09ce3f6` with its weight `corr_cont`;
+  the code is on branch `experiment/cont-corr`.
 
 ### `f_prior_hist`: bonus for the opponent's last move after a fail low
 

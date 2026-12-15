@@ -259,19 +259,62 @@ impl Picker {
         unsafe { self.scores.get_unchecked_mut(i).write(score) };
     }
 
+    /// Index of the first highest score in `cur..end`. Requires `cur < end`.
+    #[inline(always)]
+    fn best_index(&self) -> usize {
+        #[cfg(target_feature = "avx2")]
+        unsafe {
+            use core::arch::x86_64::*;
+            // Eight scores at a time: the largest value first, then the first
+            // slot holding it, so ties go to the earliest move as below.
+            let p = self.scores.as_ptr().cast::<i32>();
+            let lanes = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+            let low = _mm256_set1_epi32(i32::MIN);
+            // Slots at and past `end` may be uninitialised: masked loads skip them.
+            let chunk = |i: usize| {
+                let live = _mm256_cmpgt_epi32(_mm256_set1_epi32((self.end - i) as i32), lanes);
+                (_mm256_blendv_epi8(low, _mm256_maskload_epi32(p.add(i), live), live), live)
+            };
+            let mut top = low;
+            let mut i = self.cur;
+            while i < self.end {
+                top = _mm256_max_epi32(top, chunk(i).0);
+                i += 8;
+            }
+            let top = _mm256_max_epi32(top, _mm256_permute2x128_si256::<1>(top, top));
+            let top = _mm256_max_epi32(top, _mm256_shuffle_epi32::<0b01_00_11_10>(top));
+            let top = _mm256_max_epi32(top, _mm256_shuffle_epi32::<0b10_11_00_01>(top));
+            let mut i = self.cur;
+            loop {
+                let (v, live) = chunk(i);
+                let hit = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_and_si256(_mm256_cmpeq_epi32(v, top), live)));
+                if hit != 0 {
+                    return i + hit.trailing_zeros() as usize;
+                }
+                i += 8;
+            }
+        }
+        #[cfg(not(target_feature = "avx2"))]
+        {
+            let mut best = self.cur;
+            let mut best_score = self.score(best);
+            for i in self.cur + 1..self.end {
+                let s = self.score(i);
+                if s > best_score {
+                    best = i;
+                    best_score = s;
+                }
+            }
+            best
+        }
+    }
+
     /// Move the highest-scored remaining move to the front and return it
     /// with its score. Requires `cur < end`.
     #[inline(always)]
     fn pick_best(&mut self) -> (Move, i32) {
-        let mut best = self.cur;
-        let mut best_score = self.score(best);
-        for i in self.cur + 1..self.end {
-            let s = self.score(i);
-            if s > best_score {
-                best = i;
-                best_score = s;
-            }
-        }
+        let best = self.best_index();
+        let best_score = self.score(best);
         self.list.swap(self.cur, best);
         unsafe {
             let p = self.scores.as_mut_ptr();
@@ -486,6 +529,21 @@ impl Worker {
                 gravity(&mut self.cont_hist[row + pt], bonus);
             }
         }
+    }
+
+    /// Ask for the correction-history entries `corrected` will read at `pos`.
+    #[inline(always)]
+    fn prefetch_corr(&self, pos: &Position) {
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+            let [p, w, b] = Self::corr_indices(pos);
+            _mm_prefetch::<_MM_HINT_T0>(self.pawn_corr.as_ptr().wrapping_add(p).cast());
+            _mm_prefetch::<_MM_HINT_T0>(self.nonpawn_corr.as_ptr().wrapping_add(w).cast());
+            _mm_prefetch::<_MM_HINT_T0>(self.nonpawn_corr.as_ptr().wrapping_add(b).cast());
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = pos;
     }
 
     #[inline(always)]
@@ -716,6 +774,7 @@ impl Worker {
                             continue;
                         }
                     }
+                    self.sh.tt.prefetch(pos.key_after(mv));
                     if !pos.see_ge(mv, 0) {
                         continue;
                     }
@@ -724,6 +783,7 @@ impl Worker {
             let mut next = *pos;
             next.make(mv);
             self.sh.tt.prefetch(next.hash);
+            self.prefetch_corr(&next);
             self.nnue.push(ply + 1, pos, mv);
             self.stack[ply + SS].mv = mv;
             self.stack[ply + SS].cont = pos.piece_on(mv.from()) * 64 + mv.to();
@@ -1005,6 +1065,7 @@ impl Worker {
             if mv == excluded || !pos.is_legal(mv) {
                 continue;
             }
+            self.sh.tt.prefetch(pos.key_after(mv));
             let quiet = !mv.is_noisy();
             let hist = if quiet {
                 self.quiet_history(pos, mv, &rows, threats)
@@ -1091,7 +1152,7 @@ impl Worker {
 
             let mut next = *pos;
             next.make(mv);
-            self.sh.tt.prefetch(next.hash);
+            self.prefetch_corr(&next);
             self.nnue.push(ply + 1, pos, mv);
             self.stack[s].mv = mv;
             self.stack[s].cont = pos.piece_on(mv.from()) * 64 + mv.to();

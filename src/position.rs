@@ -344,8 +344,8 @@ impl Position {
             | (knight_attacks(ksq) & self.pieces[KNIGHT])
             | (king_attacks(ksq) & self.pieces[KING])) & them;
         self.pinned = 0;
-        let mut snipers = ((rook_attacks(ksq, 0) & (self.pieces[ROOK] | self.pieces[QUEEN]))
-            | (bishop_attacks(ksq, 0) & (self.pieces[BISHOP] | self.pieces[QUEEN])))
+        let mut snipers = ((rook_rays(ksq) & (self.pieces[ROOK] | self.pieces[QUEEN]))
+            | (bishop_rays(ksq) & (self.pieces[BISHOP] | self.pieces[QUEEN])))
             & them;
         while snipers != 0 {
             let s = pop_lsb(&mut snipers);
@@ -411,6 +411,35 @@ impl Position {
             self.fullmove += 1;
         }
         self.update_check_info();
+    }
+
+    /// The hash `make(mv)` would produce, without making the move: lets the
+    /// search fetch the child's hash-table entry while it still decides
+    /// whether to play the move at all.
+    #[inline]
+    pub fn key_after(&self, mv: Move) -> u64 {
+        let us = self.stm;
+        let (from, to, flag) = (mv.from(), mv.to(), mv.flag());
+        let piece = self.board[from] as usize;
+        let placed = if mv.is_promo() { us * 6 + mv.promo_type() } else { piece };
+        let mut h = self.hash ^ ZOBRIST.side ^ ZOBRIST.piece[piece][from] ^ ZOBRIST.piece[placed][to];
+        if self.ep != NO_SQ {
+            h ^= ZOBRIST.ep[file_of(self.ep as usize)];
+        }
+        match flag {
+            EN_PASSANT => h ^= ZOBRIST.piece[(us ^ 1) * 6 + PAWN][to ^ 8],
+            DOUBLE_PUSH => {
+                if pawn_attacks(us, to ^ 8) & self.pieces[PAWN] & self.colors[us ^ 1] != 0 {
+                    h ^= ZOBRIST.ep[file_of(to)];
+                }
+            }
+            KING_CASTLE => h ^= ZOBRIST.piece[us * 6 + ROOK][to + 1] ^ ZOBRIST.piece[us * 6 + ROOK][to - 1],
+            QUEEN_CASTLE => h ^= ZOBRIST.piece[us * 6 + ROOK][to - 2] ^ ZOBRIST.piece[us * 6 + ROOK][to + 1],
+            _ if mv.is_capture() => h ^= ZOBRIST.piece[self.board[to] as usize][to],
+            _ => {}
+        }
+        let rights = self.castling & CASTLE_MASK[from] & CASTLE_MASK[to];
+        h ^ ZOBRIST.castle[self.castling as usize] ^ ZOBRIST.castle[rights as usize]
     }
 
     /// Pass the turn. Only valid when not in check.

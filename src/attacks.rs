@@ -29,6 +29,40 @@ static KING_ATT: [u64; 64] =
     leaper(&[(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]);
 static PAWN_ATT: [[u64; 64]; 2] = [leaper(&[(-1, 1), (1, 1)]), leaper(&[(-1, -1), (1, -1)])];
 
+/// Squares a slider reaches from each square on an empty board.
+const fn rays(dirs: &[(i32, i32); 4]) -> [u64; 64] {
+    let mut t = [0u64; 64];
+    let mut sq = 0;
+    while sq < 64 {
+        let mut i = 0;
+        while i < 4 {
+            let (mut f, mut r) = ((sq & 7) as i32 + dirs[i].0, (sq >> 3) as i32 + dirs[i].1);
+            while f >= 0 && f < 8 && r >= 0 && r < 8 {
+                t[sq] |= 1u64 << (r * 8 + f);
+                f += dirs[i].0;
+                r += dirs[i].1;
+            }
+            i += 1;
+        }
+        sq += 1;
+    }
+    t
+}
+
+static ROOK_RAYS: [u64; 64] = rays(&ROOK_DIRS);
+static BISHOP_RAYS: [u64; 64] = rays(&BISHOP_DIRS);
+
+/// Rook attacks on an empty board.
+#[inline(always)]
+pub fn rook_rays(sq: usize) -> u64 {
+    unsafe { *ROOK_RAYS.get_unchecked(sq) }
+}
+/// Bishop attacks on an empty board.
+#[inline(always)]
+pub fn bishop_rays(sq: usize) -> u64 {
+    unsafe { *BISHOP_RAYS.get_unchecked(sq) }
+}
+
 #[derive(Clone, Copy)]
 struct Magic {
     mask: u64,

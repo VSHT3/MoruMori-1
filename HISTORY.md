@@ -35,6 +35,33 @@ a public list.
 
 ## Versions
 
+### 0.2.5 (2026-12-15)
+
+Same network as 0.2.4 (768 wide, trained on 377M positions). The search
+constants are re-tuned (SPSA).
+
+- Search: the defaults in `params.rs` are the end point of a 20,000-pair
+  SPSA run (40,000 games at 3+0.03 on the node clock, NodeTime 4000, 0.2.4
+  network, Nimue and caelestia). Largest moves: asp_delta 14 -> 11,
+  nmp_margin_base 180 -> 153, se_double 20 -> 16, se_triple 120 -> 109,
+  hist_prune 3500 -> 4179, tm_soft 70 -> 79. Bench 1233796.
+- On the node clock at 10+0.1 against the old defaults: +15.4 +/- 10.6
+  (Nimue, 838 games) and +14.4 +/- 10.5 (oci1, 844 games), about +15 +/- 7.
+- Against 0.2.4 on the clock: **+23 +/- 14 Elo** (139 wins, 99 losses, 362
+  draws; 600 games at 5+0.05, one thread, 64 MB hash, `openings` v1, eight
+  games at a time on Nimue's fast cores).
+- Measured the same day, not in this version:
+  - 768 wide on 1.69B positions (half of them at 312 or 156 nodes) with the
+    sweep recipe (batch 32768 at lr 8e-3, loss power 1.8, weight decay
+    0.03): -7 +/- 15 against 0.2.4 on the clock (600 games).
+  - The same recipe on exactly 0.2.4's 377M positions: held-out loss
+    0.003247 against 0.003292, but 0.0 +/- 13.6 on the clock (600 games).
+    The recipe's gains at 512 wide and 30,000 nodes did not carry over, and
+    a lower held-out loss did not mean a stronger network.
+  - `f_cont_corr`: +22 at 300,000 nodes, -1.7 +/- 12 on the node clock.
+  - Data generation moved to 1250 nodes per position (side positions 625)
+    on all machines: at this scale more cheap positions stopped paying.
+
 ### 0.2.4 (2026-12-15)
 
 A 768-wide network on five times the data, and Damián's search and speed

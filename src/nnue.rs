@@ -225,7 +225,16 @@ const PIECE_OFFSET: [[usize; 12]; 2] = {
 
 #[inline(always)]
 fn feature(persp: usize, v: View, piece: usize, sq: usize) -> usize {
-    v.bucket * 768 + PIECE_OFFSET[persp][piece] + (sq ^ v.flip)
+    debug_assert!(persp < 2 && piece < 12 && sq < 64);
+    v.bucket * 768 + unsafe { *PIECE_OFFSET.get_unchecked(persp).get_unchecked(piece) } + (sq ^ v.flip)
+}
+
+/// The input weights of one feature. Features are made by `feature` from
+/// pieces and squares of real boards, so the index is always in range.
+#[inline(always)]
+fn row(net: &Network, feature: usize) -> &[i16; HIDDEN] {
+    debug_assert!(feature < INPUT_BUCKETS * 768);
+    unsafe { net.ft_weights.get_unchecked(feature) }
 }
 
 #[derive(Clone, Copy)]
@@ -293,30 +302,138 @@ fn add2_sub2(
 fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
     let v = view(persp, pos.king_sq(persp));
     let c = &mut cache[v.slot(persp)];
+    // A board has at most 32 pieces, so at most 32 are added and 32 removed.
+    let (mut added, mut removed) = ([0usize; 32], [0usize; 32]);
+    let (mut n_add, mut n_sub) = (0, 0);
     for colour in [WHITE, BLACK] {
         for pt in PAWN..=KING {
             let now = pos.pieces[pt] & pos.colors[colour];
             let was = c.pieces[pt] & c.colors[colour];
             let piece = colour * 6 + pt;
-            let mut added = now & !was;
-            while added != 0 {
-                let w = &net.ft_weights[feature(persp, v, piece, pop_lsb(&mut added))];
-                for i in 0..HIDDEN {
-                    c.vals[i] += w[i];
-                }
+            let mut bits = now & !was;
+            while bits != 0 {
+                added[n_add] = feature(persp, v, piece, pop_lsb(&mut bits));
+                n_add += 1;
             }
-            let mut removed = was & !now;
-            while removed != 0 {
-                let w = &net.ft_weights[feature(persp, v, piece, pop_lsb(&mut removed))];
-                for i in 0..HIDDEN {
-                    c.vals[i] -= w[i];
-                }
+            let mut bits = was & !now;
+            while bits != 0 {
+                removed[n_sub] = feature(persp, v, piece, pop_lsb(&mut bits));
+                n_sub += 1;
             }
         }
     }
     c.pieces = pos.pieces;
     c.colors = pos.colors;
-    *out = c.vals;
+    // A slice of the accumulator at a time, small enough to stay in
+    // registers while every changed piece is added or removed: each value is
+    // read and written once instead of once per piece.
+    const TILE: usize = if HIDDEN % 128 == 0 {
+        128
+    } else if HIDDEN % 64 == 0 {
+        64
+    } else if HIDDEN % 32 == 0 {
+        32
+    } else {
+        16
+    };
+    let mut t = 0;
+    while t < HIDDEN {
+        let mut tile: [i16; TILE] = c.vals[t..t + TILE].try_into().unwrap();
+        for &f in &added[..n_add] {
+            let w = &row(net, f)[t..t + TILE];
+            for i in 0..TILE {
+                tile[i] = tile[i].wrapping_add(w[i]);
+            }
+        }
+        for &f in &removed[..n_sub] {
+            let w = &row(net, f)[t..t + TILE];
+            for i in 0..TILE {
+                tile[i] = tile[i].wrapping_sub(w[i]);
+            }
+        }
+        c.vals[t..t + TILE].copy_from_slice(&tile);
+        out[t..t + TILE].copy_from_slice(&tile);
+        t += TILE;
+    }
+}
+
+/// The output layer on x86-64: clamping by saturation, and several sums so
+/// that the multiply-adds do not wait on each other.
+#[cfg(target_feature = "avx2")]
+mod avx2 {
+    use super::{HIDDEN, QA};
+    use core::arch::x86_64::*;
+
+    #[inline(always)]
+    pub unsafe fn load(p: *const i16) -> __m256i {
+        unsafe { _mm256_loadu_si256(p.cast()) }
+    }
+
+    /// clamp(x, 0, QA) of two vectors in three instructions instead of
+    /// four: packing to bytes saturates to 0..=255, and unpacking each half
+    /// with zeros puts the lanes back in their original order.
+    #[inline(always)]
+    unsafe fn clamp2(a: __m256i, b: __m256i) -> (__m256i, __m256i) {
+        const { assert!(QA == 255) };
+        unsafe {
+            let p = _mm256_packus_epi16(a, b);
+            let zero = _mm256_setzero_si256();
+            (_mm256_unpacklo_epi8(p, zero), _mm256_unpackhi_epi8(p, zero))
+        }
+    }
+
+    /// `sum` plus x^2 * w summed in pairs, given y = x * w, which fits in 16
+    /// bits because |w| <= 127.
+    #[inline(always)]
+    unsafe fn dot(sum: __m256i, y: __m256i, x: __m256i) -> __m256i {
+        #[cfg(target_feature = "avxvnni")]
+        unsafe {
+            _mm256_dpwssd_avx_epi32(sum, y, x)
+        }
+        #[cfg(not(target_feature = "avxvnni"))]
+        unsafe {
+            _mm256_add_epi32(sum, _mm256_madd_epi16(y, x))
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn term(sum: __m256i, x: __m256i, w: *const i16) -> __m256i {
+        unsafe { dot(sum, _mm256_mullo_epi16(x, load(w)), x) }
+    }
+
+    /// Σ clamp(x, 0, QA)^2 * w over the accumulator whose 16 values at `i`
+    /// are `acc(i)`, called once for each `i` in increasing order.
+    #[inline(always)]
+    pub unsafe fn output_sum(w: *const i16, mut acc: impl FnMut(usize) -> __m256i) -> i32 {
+        unsafe {
+            let mut s = [_mm256_setzero_si256(); 4];
+            let mut i = 0;
+            while i + 64 <= HIDDEN {
+                let (x0, x1) = clamp2(acc(i), acc(i + 16));
+                let (x2, x3) = clamp2(acc(i + 32), acc(i + 48));
+                s[0] = term(s[0], x0, w.add(i));
+                s[1] = term(s[1], x1, w.add(i + 16));
+                s[2] = term(s[2], x2, w.add(i + 32));
+                s[3] = term(s[3], x3, w.add(i + 48));
+                i += 64;
+            }
+            if HIDDEN % 64 >= 32 {
+                let (x0, x1) = clamp2(acc(i), acc(i + 16));
+                s[0] = term(s[0], x0, w.add(i));
+                s[1] = term(s[1], x1, w.add(i + 16));
+                i += 32;
+            }
+            if HIDDEN % 32 == 16 {
+                let x = _mm256_min_epi16(_mm256_max_epi16(acc(i), _mm256_setzero_si256()), _mm256_set1_epi16(QA as i16));
+                s[2] = term(s[2], x, w.add(i));
+            }
+            let sum = _mm256_add_epi32(_mm256_add_epi32(s[0], s[1]), _mm256_add_epi32(s[2], s[3]));
+            let s = _mm_add_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256::<1>(sum));
+            let s = _mm_add_epi32(s, _mm_shuffle_epi32::<0b01_00_11_10>(s));
+            let s = _mm_add_epi32(s, _mm_shuffle_epi32::<0b00_00_00_01>(s));
+            _mm_cvtsi128_si32(s)
+        }
+    }
 }
 
 /// Sum over one accumulator of clamp(x, 0, QA)^2 * weight. Every version
@@ -328,26 +445,7 @@ fn activate(acc: &[i16; HIDDEN], weights: &[i16]) -> i32 {
     const { assert!(HIDDEN % 16 == 0) };
     #[cfg(target_feature = "avx2")]
     unsafe {
-        use core::arch::x86_64::*;
-        let zero = _mm256_setzero_si256();
-        let qa = _mm256_set1_epi16(QA as i16);
-        let mut sum = _mm256_setzero_si256();
-        let mut i = 0;
-        while i < HIDDEN {
-            let x = _mm256_load_si256(acc.as_ptr().add(i).cast());
-            let w = _mm256_loadu_si256(weights.as_ptr().add(i).cast());
-            let x = _mm256_min_epi16(_mm256_max_epi16(x, zero), qa);
-            // x * w fits in 16 bits because |w| <= 127; multiplying by x
-            // again while widening gives x^2 * w without overflow.
-            sum = _mm256_add_epi32(sum, _mm256_madd_epi16(_mm256_mullo_epi16(x, w), x));
-            i += 16;
-        }
-        let lo = _mm256_castsi256_si128(sum);
-        let hi = _mm256_extracti128_si256::<1>(sum);
-        let s = _mm_add_epi32(lo, hi);
-        let s = _mm_add_epi32(s, _mm_shuffle_epi32::<0b01_00_11_10>(s));
-        let s = _mm_add_epi32(s, _mm_shuffle_epi32::<0b00_00_00_01>(s));
-        _mm_cvtsi128_si32(s)
+        avx2::output_sum(weights.as_ptr(), |i| avx2::load(acc.as_ptr().add(i)))
     }
     #[cfg(target_arch = "aarch64")]
     unsafe {
@@ -399,30 +497,17 @@ fn update_and_activate<const A: usize, const S: usize>(
     #[cfg(target_feature = "avx2")]
     unsafe {
         use core::arch::x86_64::*;
-        let zero = _mm256_setzero_si256();
-        let qa = _mm256_set1_epi16(QA as i16);
-        let mut sum = _mm256_setzero_si256();
-        let mut i = 0;
-        while i < HIDDEN {
-            let mut v = _mm256_loadu_si256(src.as_ptr().add(i).cast());
+        avx2::output_sum(weights.as_ptr(), |i| {
+            let mut v = avx2::load(src.as_ptr().add(i));
             for a in add {
-                v = _mm256_add_epi16(v, _mm256_loadu_si256(a.as_ptr().add(i).cast()));
+                v = _mm256_add_epi16(v, avx2::load(a.as_ptr().add(i)));
             }
             for s in sub {
-                v = _mm256_sub_epi16(v, _mm256_loadu_si256(s.as_ptr().add(i).cast()));
+                v = _mm256_sub_epi16(v, avx2::load(s.as_ptr().add(i)));
             }
             _mm256_storeu_si256(out.as_mut_ptr().add(i).cast(), v);
-            let w = _mm256_loadu_si256(weights.as_ptr().add(i).cast());
-            let x = _mm256_min_epi16(_mm256_max_epi16(v, zero), qa);
-            sum = _mm256_add_epi32(sum, _mm256_madd_epi16(_mm256_mullo_epi16(x, w), x));
-            i += 16;
-        }
-        let lo = _mm256_castsi256_si128(sum);
-        let hi = _mm256_extracti128_si256::<1>(sum);
-        let s = _mm_add_epi32(lo, hi);
-        let s = _mm_add_epi32(s, _mm_shuffle_epi32::<0b01_00_11_10>(s));
-        let s = _mm_add_epi32(s, _mm_shuffle_epi32::<0b00_00_00_01>(s));
-        _mm_cvtsi128_si32(s)
+            v
+        })
     }
     #[cfg(target_arch = "aarch64")]
     unsafe {
@@ -558,7 +643,7 @@ impl Accumulators {
     fn update(&mut self, net: &Network, ply: usize, persp: usize, v: View) {
         let (before, after) = self.stack.split_at_mut(ply);
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
-        let w = |(piece, sq): (u8, u8)| &net.ft_weights[feature(persp, v, piece as usize, sq as usize)];
+        let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
         let out = &mut e.vals[persp];
         match (e.n_add, e.n_sub) {
             (1, 1) => add_sub(out, src, w(e.add[0]), w(e.sub[0])),
@@ -574,7 +659,7 @@ impl Accumulators {
     fn update_activate(&mut self, net: &Network, ply: usize, persp: usize, v: View, weights: &[i16]) -> i32 {
         let (before, after) = self.stack.split_at_mut(ply);
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
-        let w = |(piece, sq): (u8, u8)| &net.ft_weights[feature(persp, v, piece as usize, sq as usize)];
+        let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
         let out = &mut e.vals[persp];
         let sum = match (e.n_add, e.n_sub) {
             (1, 1) => update_and_activate(out, src, [w(e.add[0])], [w(e.sub[0])], weights),

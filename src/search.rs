@@ -113,6 +113,8 @@ struct Stack {
     /// Plies the late-move reduction took off the search of the move at this
     /// ply, while that reduced search runs (0 otherwise).
     reduction: i32,
+    /// Number of the move at this ply among those searched at its node.
+    move_count: usize,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -125,6 +127,7 @@ const EMPTY_STACK: Stack = Stack {
     threats: 0,
     cutoffs: 0,
     reduction: 0,
+    move_count: 0,
 };
 
 pub struct SearchResult {
@@ -531,6 +534,24 @@ impl Worker {
         }
     }
 
+    /// A hash entry refuted this node with a quiet move: the move earns the
+    /// bonus a searched cutoff would. And the opponent's quiet move into
+    /// this node, one of its first tries, was a poor choice to try early.
+    fn tt_cut_history(&mut self, pos: &Position, mv: Move, depth: i32, ply: usize) {
+        let bonus = (hist_mult() * depth - hist_sub()).min(hist_max());
+        let threats = if f_threat_hist() != 0 { pos.attacks_by(pos.stm ^ 1) } else { 0 };
+        let rows = self.cont_rows(ply);
+        self.update_quiet(pos, mv, &rows, bonus, threats);
+        let prev = self.stack[ply + SS - 1];
+        if prev.move_count <= 3 && !prev.mv.is_none() && !prev.mv.is_noisy() {
+            for row in self.cont_rows(ply - 1) {
+                if row != CONT_NONE * 768 {
+                    gravity(&mut self.cont_hist[row + prev.cont], -bonus);
+                }
+            }
+        }
+    }
+
     /// Ask for the correction-history entries `corrected` will read at `pos`.
     #[inline(always)]
     fn prefetch_corr(&self, pos: &Position) {
@@ -880,6 +901,9 @@ impl Worker {
                     || (e.bound == BOUND_LOWER && e.score >= beta)
                     || (e.bound == BOUND_UPPER && e.score <= alpha))
             {
+                if e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() {
+                    self.tt_cut_history(pos, tt_move, depth, ply);
+                }
                 return e.score;
             }
         }
@@ -1157,6 +1181,7 @@ impl Worker {
             self.stack[s].mv = mv;
             self.stack[s].cont = pos.piece_on(mv.from()) * 64 + mv.to();
             tried += 1;
+            self.stack[s].move_count = tried;
             let nodes_before = self.nodes;
             let mut new_depth = depth - 1 + ext;
             let mut score = 0;

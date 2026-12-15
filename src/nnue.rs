@@ -382,6 +382,99 @@ fn activate(acc: &[i16; HIDDEN], weights: &[i16]) -> i32 {
     }
 }
 
+/// `out = src + Σadd - Σsub`, and over the result the same sum as `activate`
+/// with `weights`: one pass over the accumulator instead of two. The integers
+/// are those of `update` followed by `activate`, so the bench count is the
+/// same.
+#[inline(always)]
+fn update_and_activate<const A: usize, const S: usize>(
+    out: &mut [i16; HIDDEN],
+    src: &[i16; HIDDEN],
+    add: [&[i16; HIDDEN]; A],
+    sub: [&[i16; HIDDEN]; S],
+    weights: &[i16],
+) -> i32 {
+    debug_assert!(weights.len() == HIDDEN);
+    const { assert!(HIDDEN % 16 == 0) };
+    #[cfg(target_feature = "avx2")]
+    unsafe {
+        use core::arch::x86_64::*;
+        let zero = _mm256_setzero_si256();
+        let qa = _mm256_set1_epi16(QA as i16);
+        let mut sum = _mm256_setzero_si256();
+        let mut i = 0;
+        while i < HIDDEN {
+            let mut v = _mm256_loadu_si256(src.as_ptr().add(i).cast());
+            for a in add {
+                v = _mm256_add_epi16(v, _mm256_loadu_si256(a.as_ptr().add(i).cast()));
+            }
+            for s in sub {
+                v = _mm256_sub_epi16(v, _mm256_loadu_si256(s.as_ptr().add(i).cast()));
+            }
+            _mm256_storeu_si256(out.as_mut_ptr().add(i).cast(), v);
+            let w = _mm256_loadu_si256(weights.as_ptr().add(i).cast());
+            let x = _mm256_min_epi16(_mm256_max_epi16(v, zero), qa);
+            sum = _mm256_add_epi32(sum, _mm256_madd_epi16(_mm256_mullo_epi16(x, w), x));
+            i += 16;
+        }
+        let lo = _mm256_castsi256_si128(sum);
+        let hi = _mm256_extracti128_si256::<1>(sum);
+        let s = _mm_add_epi32(lo, hi);
+        let s = _mm_add_epi32(s, _mm_shuffle_epi32::<0b01_00_11_10>(s));
+        let s = _mm_add_epi32(s, _mm_shuffle_epi32::<0b00_00_00_01>(s));
+        _mm_cvtsi128_si32(s)
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        use core::arch::aarch64::*;
+        let zero = vdupq_n_s16(0);
+        let qa = vdupq_n_s16(QA as i16);
+        let (mut s0, mut s1, mut s2, mut s3) = (vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0));
+        let mut i = 0;
+        while i < HIDDEN {
+            let mut v0 = vld1q_s16(src.as_ptr().add(i));
+            let mut v1 = vld1q_s16(src.as_ptr().add(i + 8));
+            for a in add {
+                v0 = vaddq_s16(v0, vld1q_s16(a.as_ptr().add(i)));
+                v1 = vaddq_s16(v1, vld1q_s16(a.as_ptr().add(i + 8)));
+            }
+            for s in sub {
+                v0 = vsubq_s16(v0, vld1q_s16(s.as_ptr().add(i)));
+                v1 = vsubq_s16(v1, vld1q_s16(s.as_ptr().add(i + 8)));
+            }
+            vst1q_s16(out.as_mut_ptr().add(i), v0);
+            vst1q_s16(out.as_mut_ptr().add(i + 8), v1);
+            let x0 = vminq_s16(vmaxq_s16(v0, zero), qa);
+            let x1 = vminq_s16(vmaxq_s16(v1, zero), qa);
+            let y0 = vmulq_s16(x0, vld1q_s16(weights.as_ptr().add(i)));
+            let y1 = vmulq_s16(x1, vld1q_s16(weights.as_ptr().add(i + 8)));
+            s0 = vmlal_s16(s0, vget_low_s16(y0), vget_low_s16(x0));
+            s1 = vmlal_high_s16(s1, y0, x0);
+            s2 = vmlal_s16(s2, vget_low_s16(y1), vget_low_s16(x1));
+            s3 = vmlal_high_s16(s3, y1, x1);
+            i += 16;
+        }
+        vaddvq_s32(vaddq_s32(vaddq_s32(s0, s1), vaddq_s32(s2, s3)))
+    }
+    #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
+    {
+        let mut sum = 0i32;
+        for i in 0..HIDDEN {
+            let mut v = src[i];
+            for a in add {
+                v += a[i];
+            }
+            for s in sub {
+                v -= s[i];
+            }
+            out[i] = v;
+            let x = (v as i32).clamp(0, QA);
+            sum += x * weights[i] as i32 * x;
+        }
+        sum
+    }
+}
+
 impl Accumulators {
     pub fn new() -> Accumulators {
         let empty = Entry {
@@ -476,10 +569,33 @@ impl Accumulators {
         e.computed[persp] = true;
     }
 
+    /// The last step of `update`, fused with the output layer's sum over the
+    /// result for `weights`.
+    fn update_activate(&mut self, net: &Network, ply: usize, persp: usize, v: View, weights: &[i16]) -> i32 {
+        let (before, after) = self.stack.split_at_mut(ply);
+        let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
+        let w = |(piece, sq): (u8, u8)| &net.ft_weights[feature(persp, v, piece as usize, sq as usize)];
+        let out = &mut e.vals[persp];
+        let sum = match (e.n_add, e.n_sub) {
+            (1, 1) => update_and_activate(out, src, [w(e.add[0])], [w(e.sub[0])], weights),
+            (1, 2) => update_and_activate(out, src, [w(e.add[0])], [w(e.sub[0]), w(e.sub[1])], weights),
+            (2, 2) => update_and_activate(out, src, [w(e.add[0]), w(e.add[1])], [w(e.sub[0]), w(e.sub[1])], weights),
+            _ => update_and_activate::<0, 0>(out, src, [], [], weights),
+        };
+        e.computed[persp] = true;
+        sum
+    }
+
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
+        let weights = &net.out_weights[bucket];
+        let mut sum = 0;
         for persp in [WHITE, BLACK] {
+            // The side to move's view meets the first half of the output weights.
+            let half = if persp == pos.stm { &weights[..HIDDEN] } else { &weights[HIDDEN..] };
             if self.stack[ply].computed[persp] {
+                sum += activate(&self.stack[ply].vals[persp], half);
                 continue;
             }
             // Walk back to the nearest computed ancestor; a refresh on the
@@ -496,20 +612,17 @@ impl Accumulators {
             };
             if incremental {
                 let v = view(persp, pos.king_sq(persp));
-                for i in j + 1..=ply {
+                for i in j + 1..ply {
                     self.update(net, i, persp, v);
                 }
+                sum += self.update_activate(net, ply, persp, v, half);
             } else {
                 let e = &mut self.stack[ply];
                 refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
                 e.computed[persp] = true;
+                sum += activate(&e.vals[persp], half);
             }
         }
-        let e = &self.stack[ply];
-        let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
-        let weights = &net.out_weights[bucket];
-        let sum = activate(&e.vals[pos.stm], &weights[..HIDDEN])
-            + activate(&e.vals[pos.stm ^ 1], &weights[HIDDEN..]);
         let cp = net.unscale.divide((sum / QA + net.out_bias[bucket]) as i64 * SCALE);
         // Never a score the search could mistake for a forced mate.
         cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
@@ -586,6 +699,43 @@ mod activate_tests {
                 .sum();
             assert_eq!(activate(&acc.0, &weights) as i64, expected, "round {round}");
         }
+    }
+
+    /// The fused update gives the accumulator of the plain update and the
+    /// output sum of `activate` over it, for every move shape.
+    #[test]
+    fn update_and_activate_matches_update_then_activate() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut row = || -> Box<[i16; HIDDEN]> {
+            let mut r = Box::new([0i16; HIDDEN]);
+            r.iter_mut().for_each(|x| *x = (next() % 401) as i16 - 200);
+            r
+        };
+        let (src, a1, a2, s1, s2) = (row(), row(), row(), row(), row());
+        let weights: Vec<i16> = row().iter().map(|w| w % 128).collect();
+        let check = |out: &[i16; HIDDEN], sum: i32, adds: &[&[i16; HIDDEN]], subs: &[&[i16; HIDDEN]]| {
+            let mut plain = *src;
+            for i in 0..HIDDEN {
+                plain[i] += adds.iter().map(|a| a[i]).sum::<i16>() - subs.iter().map(|s| s[i]).sum::<i16>();
+            }
+            assert!(out == &plain);
+            assert_eq!(sum, activate(&plain, &weights));
+        };
+        let mut out = [0i16; HIDDEN];
+        let sum = update_and_activate(&mut out, &src, [&*a1], [&*s1], &weights);
+        check(&out, sum, &[&*a1], &[&*s1]);
+        let sum = update_and_activate(&mut out, &src, [&*a1], [&*s1, &*s2], &weights);
+        check(&out, sum, &[&*a1], &[&*s1, &*s2]);
+        let sum = update_and_activate(&mut out, &src, [&*a1, &*a2], [&*s1, &*s2], &weights);
+        check(&out, sum, &[&*a1, &*a2], &[&*s1, &*s2]);
+        let sum = update_and_activate::<0, 0>(&mut out, &src, [], [], &weights);
+        check(&out, sum, &[], &[]);
     }
 }
 

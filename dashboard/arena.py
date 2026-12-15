@@ -54,6 +54,12 @@ def _gauntlet(entry):
                 games=sum(int(games) for _, _, games in rows) or None)
 
 
+def _gain(text):
+    """The Elo and margin of a bold "+NN +/- M Elo" as numbers, or None for each."""
+    found = re.fullmatch(r'([+-]?\d+(?:\.\d+)?) \+/- (\d+(?:\.\d+)?)(?: Elo)?', text.strip())
+    return dict(gain=float(found[1]) if found else None, margin=float(found[2]) if found else None)
+
+
 def models():
     """One entry per tag, newest first, with the figures its HISTORY.md entry reports."""
     history = (ROOT / 'HISTORY.md').read_text()
@@ -81,7 +87,8 @@ def models():
             positions=trained[-1] if trained else None,
             bench=int(bench[-1]) if bench else None,
             previous=previous and dict(opponent=previous[1], elo=previous[2].replace('+/-', '±').replace(' Elo', ''),
-                                       games=int(previous[6]), tc=previous[7]),
+                                       **_gain(previous[2]), wins=int(previous[3]), losses=int(previous[4]),
+                                       draws=int(previous[5]), games=int(previous[6]), tc=previous[7]),
             baseline=baseline and baseline[1].replace('+/-', '±').replace(' Elo', ''),
             stockfish=stockfish, ccrl=_gauntlet(text), built=binary(tag).is_file()))
     return result

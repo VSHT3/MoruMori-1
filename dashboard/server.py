@@ -11,11 +11,16 @@ from urllib.parse import urlsplit
 
 from matches import matches
 from arena import arena, models
+from progress import against, rounds
 from measure import network
 from rankings import rankings
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+PORT = int(os.environ.get('MORUMORI_DASHBOARD_PORT', 8765))
+HOSTS = (f'127.0.0.1:{PORT}', f'localhost:{PORT}')
+# Lines of the self-play journal further apart than this count as a pause, not generation time.
+PAUSE = 600
 lock = Lock()
 
 
@@ -26,7 +31,8 @@ class Journal:
         self.reset()
 
     def reset(self):
-        self.offset = self.games = self.positions = self.first = 0
+        self.offset = self.games = self.positions = self.first = self.last = self.active = 0
+        self.paced = 0  # positions of the games that ended within PAUSE of the previous one
         self.results = [0, 0, 0]
         self.points = []
         self.step = 1
@@ -47,7 +53,12 @@ class Journal:
                 if not line.endswith(b'\n'):
                     break  # concurrent append, retry from this line next time
                 timestamp, _, score, count = line.split(b',')
-                self.first = self.first or int(timestamp)
+                stamp = int(timestamp)
+                self.first = self.first or stamp
+                if self.last and 0 <= stamp - self.last <= PAUSE:
+                    self.active += stamp - self.last
+                    self.paced += int(count)
+                self.last = stamp
                 self.results[int(score)] += 1
                 self.games += 1
                 self.positions += int(count)
@@ -69,13 +80,15 @@ def local_stats():
     points = [(0, 0), *training.points]
     if points[-1][0] != training.games:
         points.append((training.games, training.positions))
-    return dict(games=training.games, first=training.first, results=list(training.results),
+    return dict(games=training.games, first=training.first, last=training.last, active=training.active, paced=training.paced,
+                results=list(training.results),
                 positions=training.positions, points=points, terminal=terminal.games,
                 matches=matches())
 
 
 def stats():
     package = tomllib.loads(Path('Cargo.toml').read_text())['package']
+    releases = models()
     identity = Path('data/source')
     own = identity.read_text().strip() if identity.exists() else None
     sources = [local_stats()]
@@ -96,12 +109,27 @@ def stats():
                 results=[sum(group) for group in zip(*(s['results'] for s in sources))],
                 terminal=sum(s['terminal'] for s in sources),
                 matches=sorted(runs, key=lambda r: (r['date'] or '', r.get('time', ''))),
-                models=models())
+                models=releases, against=against(releases[0]['version'], releases[0]['bench']) if releases else [],
+                rounds=rounds(), target=target(),
+                # Generation rate per machine: snapshots written before 'active' was recorded have none.
+                generation=[dict(games=s['games'], positions=s['positions'], first=s['first'],
+                                 last=s.get('last'), active=s.get('active'),
+                                 paced=s.get('paced'), local=i == 0)
+                            for i, s in enumerate(sources) if s['games']])
+
+
+def target():
+    """The goal on the CCRL Blitz scale from dashboard/target.json, or None without that file."""
+    try:
+        goal = json.loads((HERE / 'target.json').read_text())
+        return dict(blitz=int(goal.get('blitz', 3700)), label=goal.get('label') or None)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None  # no file, or one that is not {"blitz": NNNN, "label": "..."}
 
 
 def stats_tag():
     # A conditional request avoids decoding every team snapshot on idle ticks.
-    paths = [Path('Cargo.toml'), Path('data/source'), training.path, terminal.path, Path('HISTORY.md'),
+    paths = [Path('Cargo.toml'), Path('data/source'), HERE / 'target.json', training.path, terminal.path, Path('HISTORY.md'),
              Path('.git/packed-refs'), *Path('.git/refs/tags').glob('*'), *Path('engines').glob('v*/MoruMori-1'),
              *Path('results').glob('*.json'), *Path('data/matches').glob('*.[pP][gG][nN]')]
     digest = hashlib.blake2s(digest_size=12)
@@ -116,7 +144,7 @@ def stats_tag():
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.headers.get('Host') not in ('127.0.0.1:8765', 'localhost:8765'):
+        if self.headers.get('Host') not in HOSTS:
             return self.send_error(403)
         tag = None
         if self.path == '/':
@@ -168,7 +196,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         # Only this page may drive the board: refuse other hosts and cross-site form posts.
         origin = self.headers.get('Origin')
-        if self.headers.get('Host') not in ('127.0.0.1:8765', 'localhost:8765') or \
+        if self.headers.get('Host') not in HOSTS or \
                 (origin and urlsplit(origin).netloc != self.headers.get('Host')):
             return self.send_error(403)
         try:
@@ -195,8 +223,8 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     os.chdir(ROOT)
-    with ThreadingHTTPServer(('127.0.0.1', 8765), Handler) as server:
-        url = 'http://127.0.0.1:8765/'
+    with ThreadingHTTPServer(('127.0.0.1', PORT), Handler) as server:
+        url = f'http://127.0.0.1:{PORT}/'
         print(url, flush=True)
         webbrowser.open(url)
         try:

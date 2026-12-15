@@ -5,177 +5,334 @@
 <title>MoruMori-1 · Statistics</title>
 <link rel="icon" href="data:,">
 <style>
-:root{--paper:oklch(1 0 0);--ink:oklch(.22 .013 250);--muted:oklch(.48 .018 250);--line:oklch(.9 .009 250);--blue:oklch(.53 .17 250);--soft:oklch(.96 .009 250);--draw:oklch(.78 .024 250);--green:oklch(.55 .13 157)}
+:root{
+ --paper:#FBFBFA;--card:#FFFFFF;--ink:#1F1E1C;--ink2:#37352F;--muted:#787774;--faint:#A9A6A0;--line:#EAEAEA;--wash:#F4F3F0;
+ --blue:#1F6C9F;--blue-soft:#E1F3FE;--green:#346538;--green-soft:#EDF3EC;--red:#9F2F2D;--red-soft:#FDEBEC;--yellow:#956400;--yellow-soft:#FBF3DB;--draw:#CFCCC5;
+ --sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue',system-ui,sans-serif;
+ --display:-apple-system,BlinkMacSystemFont,'SF Pro Display','Helvetica Neue',system-ui,sans-serif;
+ --mono:ui-monospace,'SF Mono','JetBrains Mono',Menlo,monospace;
+ --ease:cubic-bezier(.16,1,.3,1)
+}
 *{box-sizing:border-box}
-body{margin:0 auto;width:min(1440px,94%);background:var(--paper);color:var(--ink);font: .9375rem/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums;padding-bottom:60px}
-header,.row,dt,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
-header{padding:34px 0 24px;border-bottom:1px solid var(--ink)}
-h1,h2,p,dl,dd{margin:0}h1{font-size:1.55rem;letter-spacing:-.04em;font-weight:650}h2{font-size:1.0625rem;letter-spacing:-.02em;font-weight:620}
-small,dt,footer,#status,th,.note,button{font-size:.84rem;color:var(--muted);font-weight:450}
-#status:before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:7px}#status.error:before{background:currentColor}
-.summary,.split{display:grid;grid-template-columns:repeat(4,1fr);gap:24px;padding:32px 0}
-.summary dd{font-size:2rem;font-weight:540;letter-spacing:-.035em;margin-top:3px}
-section,.split,footer{border-top:1px solid var(--line);padding-top:24px}
-.tabs{display:flex;gap:3px;padding:3px;background:var(--soft);border-radius:8px}
-button{border:none;background:none;cursor:pointer;padding:6px 12px;border-radius:6px;font-family:inherit;transition:color .15s}
-button[aria-pressed=true]{background:var(--paper);color:var(--ink);box-shadow:0 1px 3px oklch(.2 .02 250/.12)}button:hover,a:hover{color:var(--blue)}:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
-#plot{height:225px;margin:20px 0 26px;display:grid;place-items:center;position:relative;color:var(--muted);font-size:.875rem;text-align:center}
-#plot svg{width:100%;height:100%;position:absolute;inset:0;overflow:visible}text{font:12px system-ui;fill:var(--muted)}
-.split{grid-template-columns:1.12fr 1fr;gap:9%;padding-bottom:30px}
-#strip{display:flex;gap:2px;height:9px;margin:20px 0 14px;overflow:hidden;border-radius:3px;background:var(--soft)}
-#outcomes{display:flex;justify-content:space-between;gap:6px}#outcomes dd{margin-top:5px;font-weight:550}#outcomes dt{justify-content:flex-start;gap:6px}i{width:8px;height:8px;border-radius:2px}
-a{color:inherit;text-decoration:none}a:after{content:' ↗';color:var(--muted)}#rankings{margin-top:9px}#rankings .row{padding:8px 0}#rankings .row+.row{border-top:1px solid var(--line)}
-table{width:100%;border-collapse:collapse;text-align:right;font-size:.875rem;white-space:nowrap}td,th{padding:12px 12px 12px 0;border-bottom:1px solid var(--line)}:is(td,th):first-child{text-align:left}:is(td,th):last-child{padding-right:0}tbody tr:last-child td{border:none}
-.scroll{overflow:auto;margin:8px 0 20px}.note{margin-top:10px}footer{padding-top:16px;flex-wrap:wrap}
-@media(max-width:680px){header{padding:22px 0 18px}.summary{grid-template-columns:1fr 1fr;gap:18px;padding:22px 0}.summary dd{font-size:1.65rem}.split{grid-template-columns:1fr;gap:30px}.brand{gap:7px}h1{font-size:1.22rem}#status,small{font-size:.75rem}#plot{height:174px}.chart-head{align-items:flex-start;flex-direction:column}.row{flex-wrap:wrap}button{padding:9px 14px}body{padding-bottom:30px}}
-#rating{display:flex;align-items:baseline;gap:14px;padding-top:24px;flex-wrap:wrap}
-#elo{font-size:3.75rem;font-weight:580;line-height:1.15;letter-spacing:-.04em}
-#gain{color:var(--blue);font-weight:550}
-#rating small{font-size:1rem}
-.summary{grid-template-columns:repeat(3,1fr);padding:22px 0;border-top:1px solid var(--line)}
-.summary dd{font-size:1.5rem}
-#rankings .row{display:grid;grid-template-columns:1.1fr 1fr 1fr;text-align:right;gap:5px}
+html{background:var(--paper)}
+body{margin:0 auto;width:min(1180px,92%);color:var(--ink2);font:15px/1.55 var(--sans);font-variant-numeric:tabular-nums;padding-bottom:64px;-webkit-font-smoothing:antialiased}
+h1,h2,h3,p,dl,dd,figure{margin:0}
+h1{font-size:1.2rem;font-weight:650;letter-spacing:-.02em;color:var(--ink)}
+h2{font-size:1.02rem;font-weight:620;letter-spacing:-.01em;color:var(--ink)}
+small,.note,.eyebrow,dt,th,.caption{color:var(--muted);font-size:.82rem;font-weight:450}
+.eyebrow{font:500 .72rem/1.4 var(--mono);text-transform:uppercase;letter-spacing:.06em}
+.note{line-height:1.5;max-width:78ch}
+a{color:inherit;text-decoration:none;border-bottom:1px solid var(--line)}a:hover{color:var(--blue);border-color:currentColor}
+:focus-visible{outline:2px solid var(--blue);outline-offset:3px;border-radius:3px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+button{border:none;background:none;cursor:pointer;padding:6px 11px;border-radius:6px;font:inherit;font-size:.82rem;color:var(--muted);transition:color .15s,background .15s,transform .1s}
+button:hover{color:var(--ink)}button:active{transform:scale(.98)}button:disabled{opacity:.45;cursor:default;transform:none}
+.tabs{display:inline-flex;gap:2px;padding:3px;background:var(--wash);border-radius:8px;max-width:100%;overflow-x:auto}
+.tabs button{white-space:nowrap}
+.tabs button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+.solid{background:var(--ink);color:var(--card);font-weight:550;padding:7px 16px}.solid:hover{background:#333;color:var(--card)}
+.ghost{background:var(--wash);color:var(--ink)}.ghost:hover{background:var(--line)}
+
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:28px 0 20px}
+.brand{display:flex;align-items:center;gap:10px;color:var(--ink)}
+.pill{font:500 .7rem/1 var(--mono);letter-spacing:.04em;padding:5px 8px;border-radius:999px;background:var(--wash);color:var(--muted)}
+#status{font-size:.8rem;color:var(--muted)}#status:before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--green);margin-right:7px;vertical-align:1px}#status.error:before{background:var(--red)}
+
+section{padding:44px 0 8px;border-top:1px solid var(--line)}
+.head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px 20px;flex-wrap:wrap;margin-bottom:18px}
+.head p{margin-top:3px}
+
+#hero{display:grid;grid-template-columns:1.35fr 1fr;gap:20px;padding:8px 0 36px;border-top:1px solid var(--line)}
+#hero.single{grid-template-columns:1fr}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:28px 30px}
+#estimate .big{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:12px 0 4px}
+#elo{font:600 clamp(3rem,7vw,4.4rem)/1 var(--display);letter-spacing:-.04em;color:var(--ink)}
+#eloMargin{font:500 1.2rem var(--display);color:var(--muted)}
+#standard{font-size:.95rem;color:var(--ink2)}
+#basis{margin-top:16px}
+.flag{display:inline-block;font:500 .68rem/1 var(--mono);letter-spacing:.05em;text-transform:uppercase;padding:4px 7px;border-radius:999px;background:var(--yellow-soft);color:var(--yellow);vertical-align:2px;margin-left:8px}
+#target .goal{display:flex;align-items:baseline;gap:8px;margin:12px 0 2px}
+#goal{font:500 2.4rem/1 var(--display);letter-spacing:-.03em;color:var(--ink)}
+#ruler{position:relative;height:64px;margin:22px 0 10px}
+#ruler .track{position:absolute;left:0;right:0;top:27px;height:2px;background:var(--line)}
+#ruler .fill{position:absolute;left:0;top:27px;height:2px;background:var(--ink);transform-origin:left;transition:transform 1s var(--ease)}
+#ruler .band{position:absolute;top:21px;height:14px;border-radius:3px;background:var(--blue-soft);transition:left 1s var(--ease)}
+#ruler .now{position:absolute;top:22px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:var(--blue);box-shadow:0 0 0 3px var(--card);transition:left 1s var(--ease)}
+#ruler .aim{position:absolute;top:14px;width:2px;height:28px;margin-left:-1px;background:var(--ink)}
+#ruler .tick{position:absolute;top:46px;transform:translateX(-50%);font:11px var(--mono);color:var(--faint)}
+#ruler .lab{position:absolute;top:0;transform:translateX(-50%);font:500 11px var(--mono);white-space:nowrap}
+#gap{font-size:.92rem;color:var(--ink2)}
+
+#figures{display:grid;grid-template-columns:repeat(5,1fr);border:1px solid var(--line);border-radius:12px;background:var(--card);margin-bottom:44px}
+#figures>div{padding:18px 20px;min-width:0}#figures>div+div{border-left:1px solid var(--line)}
+#figures dd{font:500 1.55rem/1.2 var(--display);letter-spacing:-.02em;color:var(--ink);margin:6px 0 2px;white-space:nowrap}
+#figures dd small{font:inherit;font-size:.9rem;color:var(--muted)}
+#figures .caption{font-size:.76rem;line-height:1.35}
+
+.chart{position:relative;height:250px;margin:6px 0 10px}
+.chart svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.chart text{font:11px var(--mono);fill:var(--faint)}
+.chart .empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--muted);font-size:.88rem;border:1px dashed var(--line);border-radius:10px;padding:20px}
+.chart .readout{position:absolute;top:0;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 11px;font-size:.78rem;line-height:1.45;color:var(--ink2);min-width:150px;max-width:260px;opacity:0;transition:opacity .12s;z-index:2}
+.chart .readout b{display:block;color:var(--ink);font-weight:620}
+.chart.hover .readout{opacity:1}
+.chart .guide{opacity:0}.chart.hover .guide{opacity:1}
+.fade{transition:opacity .18s ease,transform .18s ease}.fade.out{opacity:0;transform:translateY(4px)}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:.78rem;color:var(--muted);margin-top:4px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.legend i.dot{border-radius:50%}.legend i.ring{border-radius:50%;background:none!important;box-shadow:inset 0 0 0 2px var(--blue)}
+.legend i.dash{height:0;border-top:2px dashed var(--ink);border-radius:0;vertical-align:3px}
+
+table{width:100%;border-collapse:collapse;text-align:right;font-size:.86rem}
+td,th{padding:10px 14px 10px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:500;white-space:nowrap;border-bottom-color:var(--ink2)}
+:is(td,th):first-child{text-align:left}:is(td,th):last-child{padding-right:0}
+tbody tr:last-child td{border-bottom:none}
+.scroll{overflow-x:auto}
+.mono{font-family:var(--mono);font-size:.8rem}
+.sub{display:block;color:var(--muted);font-size:.76rem;margin-top:1px;white-space:nowrap}
+.pos{color:var(--green)}.neg{color:var(--red)}.mute{color:var(--muted)}
+
+#against table{table-layout:fixed}
+#against td,#against th{padding:8px 12px 8px 0;vertical-align:middle}
+#against .name{text-align:left;width:31%}#against .name small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#against .forest{width:24%;position:relative}
+#against .w-elo{width:96px}#against .w-g{width:64px}#against .w-wld{width:104px}#against .w-tc{width:112px;white-space:nowrap}#against .w-r{width:17%;text-align:left}
+#against.nowld .w-wld{display:none}
+#against td.reading{text-align:left;color:var(--muted);font-size:.8rem}
+#against tr.group th{padding:18px 0 8px;border-bottom:1px solid var(--line);text-align:left}
+#against tr.group button{padding:0;color:var(--ink);font-weight:600;font-size:.86rem;text-align:left;display:flex;gap:8px;align-items:baseline;width:100%}
+#against tr.group button:before{content:'−';font-family:var(--mono);color:var(--muted);width:10px}
+#against tr.group button[aria-expanded=false]:before{content:'+'}
+#against tr.group .meta{color:var(--muted);font-weight:450;font-size:.78rem;margin-left:auto;white-space:nowrap}
+.ci{position:relative;height:16px}
+.ci .zero{position:absolute;top:-4px;bottom:-4px;width:1px;background:var(--ink2);opacity:.35}
+.ci .bar{position:absolute;top:7px;height:2px;border-radius:2px;background:var(--faint)}
+.ci .pt{position:absolute;top:4px;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:var(--muted)}
+.ci.pos .bar,.ci.pos .pt{background:var(--green)}.ci.neg .bar,.ci.neg .pt{background:var(--red)}
+.axis{position:relative;height:14px}.axis span{position:absolute;transform:translateX(-50%);font:10px var(--mono);color:var(--faint)}
+#against tbody tr:not(.group):hover td{background:var(--wash)}
+
+#data .split{display:grid;grid-template-columns:1.5fr 1fr;gap:40px}
+#gen{display:grid;gap:0}
+#gen .machine{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:12px 0;border-bottom:1px solid var(--line)}
+#gen .machine:last-child{border-bottom:none}
+#gen strong{font:500 1.1rem var(--display);color:var(--ink)}
+#selfplay dl{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:6px 0 16px}
+#selfplay dd{font:500 1.25rem var(--display);color:var(--ink)}
+#strip{display:flex;gap:2px;height:8px;margin:8px 0 10px;overflow:hidden;border-radius:3px;background:var(--wash)}
+#strip span{transition:flex-grow .8s var(--ease)}
+#outcomes{display:flex;justify-content:space-between;gap:8px}#outcomes dd{font-size:.86rem;color:var(--ink2)}#outcomes dt{display:flex;align-items:center;gap:6px}
+#outcomes i{width:8px;height:8px;border-radius:2px;display:inline-block}
+
+#models td,#models th{padding:12px 16px 12px 0}
+#models td:first-child{white-space:nowrap}
+#models td:first-child strong{font:500 1.05rem var(--display);color:var(--ink)}
+#models .current td:first-child strong{color:var(--blue)}
+#models .what{text-align:left;color:var(--muted);font-size:.82rem;min-width:220px;max-width:340px}
+#models .what span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#models .num{white-space:nowrap}
+#models td:last-child{white-space:nowrap}#models td:last-child button{margin-left:4px}
+#models .current td{background:linear-gradient(var(--blue-soft),var(--blue-soft)) left/3px 100% no-repeat}
+#models .current td:not(:first-child){background:none}
+#models .current td:first-child{padding-left:12px}#models tbody td:first-child{padding-left:12px}
+
+#ratings .split{display:grid;grid-template-columns:1fr 1.7fr;gap:44px}
+#rankings{margin-top:6px}
+#rankings .row{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:6px;text-align:right;padding:10px 0;border-bottom:1px solid var(--line);font-size:.88rem}
+#rankings .row:last-child{border-bottom:none}
+#rankings a,#reference{border:none}a[target]:after{content:' ↗';color:var(--faint)}
 #rankings .row :first-child{text-align:left}
-#rankings .row:first-child{padding:0 0 6px}
-#rankings .row span:last-child{color:var(--blue)}
-#plot{height:205px}
-.split{grid-template-columns:1fr 1.14fr;gap:6%}
-@media(max-width:680px){.split{grid-template-columns:1fr;gap:26px}.summary{gap:5px}.summary dt{font-size:.77rem;line-height:1.3;min-height:2.6em}.summary dd{font-size:1.25rem}#rating{gap:8px}#elo{font-size:3rem}#rating small{font-size:.88rem}button{padding:8px 10px}#plot{height:165px}}
-#compare,#machine{padding-bottom:30px}
-#compare input,#compare select{border:1px solid var(--line);border-radius:6px;padding:8px 10px;background:var(--paper);color:var(--ink);font:inherit;font-size:.86rem;max-width:100%}
+#rankings .row:first-child{padding-top:0;border-bottom-color:var(--ink2)}
+#rankings .row span:last-child{color:var(--blue);font-weight:550}
+#compare input[type=search],#compare select{border:1px solid var(--line);border-radius:6px;padding:7px 10px;background:var(--card);color:var(--ink);font:inherit;font-size:.84rem;max-width:100%}
 #query{flex:1;min-width:120px}
 #versions{margin:0;accent-color:var(--blue)}
 #reference[hidden]{display:none}
 #timeline{width:100%;height:115px;margin:12px 0}
 #timeline svg{width:100%;height:100%;overflow:visible}
-.toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:18px 0 8px}
-#compare button:disabled{opacity:.55;cursor:default;color:var(--muted)}
-#compare button:not([aria-pressed]):not(:disabled){color:var(--blue)}
-#compare button:not([aria-pressed]):hover{background:var(--soft)}
-#compare tbody tr:hover{background:var(--soft)}
-#compare table{table-layout:fixed;white-space:normal}
-#compare td,#compare th{padding:9px 5px}
-#compare :is(th,td):first-child{width:64px;color:var(--muted)}
+#timeline text{font:11px var(--mono);fill:var(--faint)}
+.toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0 6px}
+#compare table{table-layout:fixed}
+#compare td,#compare th{padding:8px 6px}
+#compare :is(th,td):first-child{width:58px;color:var(--muted)}
 #compare :is(th,td):nth-child(2){text-align:left;overflow-wrap:anywhere}
-#compare :is(th,td):last-child{width:80px}
-#compare :is(th,td):nth-child(3){width:34%}
-#compare .ours td{color:var(--blue);font-weight:620;background:oklch(.965 .017 250)}
-.meter{height:5px;border-radius:4px;background:var(--line)}
-.meter div{height:100%;border-radius:inherit;background:var(--muted)}
+#compare :is(th,td):last-child{width:76px}
+#compare :is(th,td):nth-child(3){width:30%}
+#compare tbody tr{transition:background .16s ease-out}
+#compare tbody tr:hover{background:var(--wash)}
+#compare .ours td{color:var(--blue);font-weight:620;background:var(--blue-soft)}
+.meter{height:4px;border-radius:4px;background:var(--wash);margin-top:7px}
+.meter div{height:100%;border-radius:inherit;background:var(--faint)}
 .ours .meter div{background:var(--blue)}
-#reference{display:block;color:var(--muted);font-size:.82rem;margin-top:12px}
-#compare .tabs{overflow-x:auto;max-width:100%;white-space:nowrap}
-#compare .tabs button{flex:1}
-#compare .scroll{margin-bottom:6px}
-#machine dl{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;padding:18px 0}
-#machine dd{font-size:1.16rem;font-weight:550;margin-top:4px}
+#reference{display:inline-block;color:var(--muted);font-size:.8rem;margin-top:12px}
+#scope{display:flex;align-items:center;gap:6px;font-size:.84rem;color:var(--muted)}
+#pager button{color:var(--blue)}
+
+#machine dl{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;padding:16px 0}
+#machine dd{font:500 1.15rem var(--display);color:var(--ink);margin-top:2px}
 #machine dl+dl{border-top:1px solid var(--line)}
-#machine .note{margin:0}
-#scope{display:flex;align-items:center;gap:6px;font-size:.85rem;color:var(--muted)}
-#elo{display:inline-block}
+#matches td{white-space:nowrap}
+footer{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:36px;padding-top:16px;font-size:.8rem;color:var(--muted)}
+
 @media(prefers-reduced-motion:no-preference){
  .changed{animation:settle .24s ease-out}
- @keyframes settle{from{opacity:.68;transform:translateY(3px)}to{opacity:1;transform:none}}
- #compare tbody tr{transition:background .16s ease-out}
+ @keyframes settle{from{opacity:.6;transform:translateY(3px)}to{opacity:1;transform:none}}
+ .reveal{opacity:0;transform:translateY(12px);transition:opacity .6s var(--ease),transform .6s var(--ease)}
+ .reveal.in{opacity:1;transform:none}
+ .grow{animation:grow .7s var(--ease) both;transform-box:fill-box}
+ @keyframes grow{from{transform:scaleY(0)}}
+ .draw{stroke-dasharray:1;animation:draw 1s var(--ease) both}
+ @keyframes draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+ .pop{animation:pop .5s var(--ease) both;transform-box:fill-box;transform-origin:center}
+ @keyframes pop{from{opacity:0;transform:scale(.4)}}
 }
-@media(max-width:680px){
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important}}
+@media(max-width:900px){
+ #hero{grid-template-columns:1fr}
+ #figures{grid-template-columns:1fr 1fr}#figures>div+div{border-left:none}#figures>div{border-bottom:1px solid var(--line)}#figures>div:nth-child(even){border-left:1px solid var(--line)}
+ #data .split,#ratings .split{grid-template-columns:1fr;gap:28px}
+ #against .w-tc,#against .w-r,#against .w-wld{display:none}
+ #against .name{width:42%}#against .forest{width:30%}
+}
+@media(max-width:600px){
+ header{padding:20px 0 14px}
+ .panel{padding:22px 20px}
+ #figures dd{font-size:1.3rem}
+ #figures>div{padding:14px}
+ .chart{height:210px}
+ #against .w-g{display:none}
+ #against .name{width:46%}#against .forest{width:32%}
  #machine dl{grid-template-columns:1fr 1fr}
  #compare :is(th,td):nth-child(3){display:none}
- #compare :is(th,td):first-child{width:52px}
- #compare .tabs button{padding:9px 7px;font-size:.78rem}
- #compare .tabs{width:100%}
  .toolbar input{flex-basis:100%}
- #compare .row{gap:6px}
- #compare small{font-size:.78rem}
+ #selfplay dl{grid-template-columns:1fr 1fr 1fr}
 }
-@media(prefers-reduced-motion:reduce){button{transition:none}}
-#open{color:var(--paper);background:var(--ink);padding:7px 16px;font-weight:550}#open:hover{background:var(--blue);color:var(--paper)}
-#models table{white-space:normal}#models td,#models th{padding:11px 14px 11px 0;vertical-align:top}#models :is(td,th):first-child{text-align:left;width:120px}
-#models td:first-child strong{font-size:1.05rem}#models td:first-child small{display:block}#models .current td:first-child strong{color:var(--blue)}
-#models .summary-text{text-align:left;color:var(--muted);font-size:.84rem;max-width:340px}
-#models td:last-child{white-space:nowrap}#models td:last-child button{color:var(--blue);background:var(--soft);margin-left:4px}
-dialog{border:none;border-radius:12px;padding:28px;width:min(1180px,96vw);max-height:96vh;box-shadow:0 20px 60px oklch(.2 .02 250/.3);color:var(--ink)}
-dialog::backdrop{background:oklch(.2 .02 250/.45)}
-#game{display:grid;grid-template-columns:auto 1fr;gap:32px;align-items:start}
-#board{display:grid;grid-template-columns:repeat(8,var(--sq));grid-template-rows:repeat(8,var(--sq));--sq:min(calc((96vh - 150px) / 8),9vw,84px);border-radius:4px;overflow:hidden;user-select:none;box-shadow:0 0 0 1px var(--ink)}
+
+/* Board */
+dialog{border:none;border-radius:14px;padding:26px;width:min(1180px,96vw);max-height:96vh;box-shadow:0 30px 80px rgb(0 0 0/.18);color:var(--ink2);background:var(--card)}
+dialog::backdrop{background:rgb(31 30 28/.42)}
+@media(prefers-reduced-motion:no-preference){dialog[open]{animation:rise .32s var(--ease)}@keyframes rise{from{opacity:0;transform:translateY(10px) scale(.99)}}}
+#game{display:grid;grid-template-columns:auto 1fr;gap:30px;align-items:start}
+#board{display:grid;grid-template-columns:repeat(8,var(--sq));grid-template-rows:repeat(8,var(--sq));--sq:min(calc((96vh - 150px) / 8),9vw,84px);border-radius:6px;overflow:hidden;user-select:none;box-shadow:0 0 0 1px rgb(31 30 28/.25)}
 #viewer{display:flex;flex-direction:column;gap:12px;min-width:0}
-#stage{display:flex;gap:10px}
-#graph{height:72px;border-radius:4px;overflow:hidden;background:oklch(.3 .012 250);box-shadow:0 0 0 1px var(--ink)}#graph svg{display:block}
-.tag{display:inline-grid;place-items:center;min-width:17px;height:17px;padding:0 3px;margin-left:5px;border-radius:9px;font:700 10px/1 system-ui;color:#fff;vertical-align:1px}
+#stage{display:flex;gap:10px}#board{flex:none}
+#graph{height:72px;border-radius:6px;overflow:hidden;background:#3a3733;cursor:pointer}#graph svg{display:block}
+.tag{display:inline-grid;place-items:center;min-width:17px;height:17px;padding:0 3px;margin-left:5px;border-radius:9px;font:700 10px/1 var(--sans);color:#fff;vertical-align:1px}
 #review{font-size:.82rem}#review :is(td,th){padding:4px 10px 4px 0;font-size:.82rem}#review td:first-child .tag{margin:0 6px 0 0}
-#evalbar{position:relative;flex:0 0 26px;border-radius:4px;overflow:hidden;background:oklch(.3 .012 250);box-shadow:0 0 0 1px var(--ink)}
-#evalfill{position:absolute;left:0;right:0;bottom:0;height:50%;background:oklch(.98 .003 250)}#evalbar.flip #evalfill{top:0;bottom:auto}
-#evaltext{position:absolute;left:0;right:0;text-align:center;font-size:11px;font-weight:650;color:var(--ink)}#evaltext.black{color:oklch(.98 .003 250)}
+#evalbar{position:relative;flex:0 0 24px;border-radius:6px;overflow:hidden;background:#3a3733}
+#evalfill{position:absolute;left:0;right:0;bottom:0;height:50%;background:#f4f2ee}#evalbar.flip #evalfill{top:0;bottom:auto}
+#evaltext{position:absolute;left:0;right:0;text-align:center;font:650 10px var(--mono);color:var(--ink)}#evaltext.black{color:#f4f2ee}
 @media(prefers-reduced-motion:no-preference){#evalfill{transition:height .35s ease-out}}
 .sq{display:grid;place-items:center;position:relative;font-size:calc(var(--sq)*.74);line-height:1;cursor:default}.sq.go{cursor:pointer}
-.sq.l{background:oklch(.92 .03 80)}.sq.d{background:oklch(.64 .06 60)}
-.sq.last:before,.sq.sel:before,.sq.chk:before{content:'';position:absolute;inset:0}.sq.last:before{background:oklch(.85 .15 95/.45)}.sq.sel:before{background:oklch(.6 .15 250/.45)}.sq.chk:before{background:radial-gradient(oklch(.6 .22 25) 15%,transparent 72%)}
-.sq.dot:after{content:'';position:absolute;width:28%;height:28%;border-radius:50%;background:oklch(.2 .02 250/.28)}
-.sq span{position:relative}.pw{color:#fff;-webkit-text-stroke:1.4px oklch(.2 .02 250)}.pb{color:oklch(.18 .01 250)}
-.sq .rank,.sq .file{position:absolute;font-size:11px;font-weight:600;color:oklch(.3 .03 60/.7)}.sq .rank{left:4px;top:2px}.sq .file{right:4px;bottom:1px}
+.sq.l{background:#ECE3D2}.sq.d{background:#B08D6A}
+.sq.last:before,.sq.sel:before,.sq.chk:before{content:'';position:absolute;inset:0}.sq.last:before{background:rgb(222 196 92/.42)}.sq.sel:before{background:rgb(31 108 159/.38)}.sq.chk:before{background:radial-gradient(rgb(200 60 50/.9) 15%,transparent 72%)}
+.sq.dot:after{content:'';position:absolute;width:26%;height:26%;border-radius:50%;background:rgb(31 30 28/.25)}
+.sq span{position:relative}.pw{color:#fff;-webkit-text-stroke:1.4px #26241f}.pb{color:#1d1b18}
+.sq .rank,.sq .file{position:absolute;font:600 10px var(--mono);color:rgb(60 45 30/.6)}.sq .rank{left:4px;top:3px}.sq .file{right:4px;bottom:2px}
 #side{display:flex;flex-direction:column;gap:14px;min-width:0}
-#side select{border:1px solid var(--line);border-radius:6px;padding:7px 9px;font:inherit;background:var(--paper);color:var(--ink);flex:1}
-#side label{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(--muted);flex:1}
-#side .controls button{background:var(--soft);color:var(--ink)}#side .controls button:first-child{background:var(--ink);color:var(--paper)}
-#players{display:grid;gap:8px}.player{display:flex;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font-size:.9rem}.player.turn{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}.player small{font-size:.8rem}
-#gstatus{font-weight:620;font-size:1.05rem}
-#gmoves{height:230px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:13px/1.7 ui-monospace,monospace;display:grid;grid-template-columns:34px 1fr 1fr;align-content:start}
-#gmoves span:nth-child(3n+1){color:var(--muted)}
-#gmoves span[data-ply]{cursor:pointer;border-radius:4px;padding-left:3px}#gmoves span.at{background:var(--soft);color:var(--blue);font-weight:650}
-#side .controls{flex-wrap:wrap}#side .controls button{white-space:nowrap}
-#gnav{justify-content:center;gap:6px}#gnav button{background:var(--soft);color:var(--ink);min-width:54px;font-size:1.05rem}#gnav button:disabled{opacity:.45;cursor:default}
-#graph{cursor:pointer}
-#close{position:absolute;right:14px;top:10px;font-size:1.3rem}
-@media(max-width:820px){#game{grid-template-columns:1fr}#board{--sq:min(calc(10vw - 5px),60px)}}
+#side select{border:1px solid var(--line);border-radius:6px;padding:7px 9px;font:inherit;font-size:.86rem;background:var(--card);color:var(--ink);flex:1}
+#side label{display:flex;flex-direction:column;gap:4px;font-size:.76rem;color:var(--muted);flex:1}
+#side .controls{flex-wrap:wrap;justify-content:flex-start;gap:6px}#side .controls button{white-space:nowrap;background:var(--wash);color:var(--ink)}#side .controls button:hover{background:var(--line)}
+#side .controls #gnew{background:var(--ink);color:var(--card)}
+#players{display:grid;gap:8px}.player{display:flex;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font-size:.88rem;transition:border-color .2s,box-shadow .2s}.player.turn{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}.player small{font:.76rem var(--mono)}
+#gstatus{font-weight:620;font-size:1.02rem;color:var(--ink)}
+#gmoves{height:230px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:13px/1.7 var(--mono);display:grid;grid-template-columns:34px 1fr 1fr;align-content:start}
+#gmoves span:nth-child(3n+1){color:var(--faint)}
+#gmoves span[data-ply]{cursor:pointer;border-radius:4px;padding-left:3px}#gmoves span.at{background:var(--wash);color:var(--blue);font-weight:650}
+#gnav{justify-content:center;gap:6px}#gnav button{background:var(--wash);color:var(--ink);min-width:54px;font-size:1.05rem}
+#close{position:absolute;right:12px;top:8px;font-size:1.3rem}
+@media(max-width:820px){#game{grid-template-columns:1fr}#board{--sq:min(calc(10vw - 5px),60px)}dialog{padding:18px}}
 </style>
 <header>
- <div class="row brand"><svg width="31" height="34" viewBox="0 0 32 34" aria-hidden="true"><path fill="currentColor" d="M3 32v-3h26v3zM5 26c0-6 10-9 10-15l-7 7-6-3L12 3V0l5 3c10 2 11 14 11 23h-5c0-8-1-14-5-17 3 6 2 10-5 17z"/><circle cx="11.5" cy="9.5" r="1.3" fill="var(--paper)"/></svg><h1 id="name">MoruMori-1</h1><small id="version"></small></div>
- <div class="row"><span id="status" role="status">Connecting</span><button id="open">Play</button></div>
+ <div class="brand"><svg width="26" height="28" viewBox="0 0 32 34" aria-hidden="true"><path fill="currentColor" d="M3 32v-3h26v3zM5 26c0-6 10-9 10-15l-7 7-6-3L12 3V0l5 3c10 2 11 14 11 23h-5c0-8-1-14-5-17 3 6 2 10-5 17z"/><circle cx="11.5" cy="9.5" r="1.3" fill="var(--paper)"/></svg><h1 id="name">MoruMori-1</h1><span class="pill" id="version">—</span></div>
+ <div class="row"><span id="status" role="status">Connecting</span><button id="open" class="solid">Play</button></div>
 </header>
 <main>
-<div id="rating"><strong id="elo">—</strong><small id="scale">Estimated Elo</small><span id="gain"></span></div>
-<p class="note" id="basis"></p>
-<div class="row chart-head" style="margin-top:24px"><h2 id="title">Elo by game</h2><div class="tabs" role="group" aria-label="History"><button aria-pressed="true">Latest test</button><button aria-pressed="false">Elo history</button><button aria-pressed="false">Self-play</button></div></div>
-<div id="plot"></div>
-<dl class="summary">
- <div><dt>Recorded games</dt><dd id="total">—</dd></div>
- <div><dt>Self-play games</dt><dd id="games">—</dd></div>
- <div><dt>Positions logged</dt><dd id="positions">—</dd></div>
-</dl>
-<div class="split">
- <div><h2>Self-play results</h2><div id="strip" aria-hidden="true"></div><dl id="outcomes"></dl></div>
- <div><h2>World rankings</h2><div id="rankings" aria-live="polite">Checking CCRL…</div><p class="note">Unofficial placement compares numbers only. The rating scales and clocks differ.</p></div>
+<div id="hero">
+ <div class="panel" id="estimate">
+  <p class="eyebrow">Strength · local estimate<span class="flag">not a CCRL rating</span></p>
+  <div class="big"><strong id="elo">—</strong><span id="eloMargin"></span><span class="mute" id="scale"></span></div>
+  <p id="standard"></p>
+  <p class="note" id="basis"></p>
+ </div>
+ <div class="panel" id="target" hidden>
+  <p class="eyebrow" id="targetLabel">Goal · CCRL Blitz scale</p>
+  <div class="goal"><strong id="goal">—</strong><span class="mute">Blitz</span></div>
+  <div id="ruler" role="img"></div>
+  <p id="gap"></p>
+ </div>
 </div>
-<section id="models"><div class="row"><h2>Models</h2><small>Released versions, from HISTORY.md and the git tags</small></div>
- <div class="scroll"><table><thead><tr><th>Version</th><th style="text-align:left">What changed</th><th>Trained on</th><th>Bench</th><th>vs previous</th><th>vs hand eval</th><th>CCRL Blitz / 40/15</th><th>vs limited Stockfish</th><th></th></tr></thead><tbody id="modelRows"></tbody></table></div>
- <p class="note">Gains are from matches at 5+0.05 (previous version) and 1+0.01 (hand-written evaluation). CCRL Blitz / 40/15 is a local estimate on each list's scale from matches against full-strength engines rated there (scripts/gauntlet.sh). Limited Stockfish is Stockfish 19 limited by UCI_Elo at 5+0.05: about 350 below the CCRL scale, but still a fair comparison between our versions. Neither is a CCRL rating.</p>
+<dl id="figures">
+ <div><dt>Gain over v0.1.0</dt><dd id="fChain">—</dd><p class="caption" id="fChainNote"></p></div>
+ <div><dt>Latest release gain</dt><dd id="fLast">—</dd><p class="caption" id="fLastNote"></p></div>
+ <div><dt id="fLeadLabel">Best lead over current</dt><dd id="fLead">—</dd><p class="caption" id="fLeadNote"></p></div>
+ <div><dt>Training positions</dt><dd id="fData">—</dd><p class="caption" id="fDataNote"></p></div>
+ <div><dt>Recorded games</dt><dd id="fGames">—</dd><p class="caption" id="fGamesNote"></p></div>
+</dl>
+
+<section id="strength">
+ <div class="head"><div><h2>Strength by release</h2><p class="note">From each version's entry in HISTORY.md.</p></div>
+  <div class="tabs" role="group" aria-label="Strength view"><button aria-pressed="true">Gain per release</button><button aria-pressed="false">Chained from v0.1.0</button><button aria-pressed="false">Outside yardsticks</button></div></div>
+ <div class="chart fade" id="sChart" tabindex="0"></div>
+ <div class="legend" id="sLegend"></div>
+ <p class="note" id="sNote" style="margin-top:10px"></p>
 </section>
-<section id="compare">
- <div class="row"><h2>Rating comparison</h2>
-  <div class="tabs" role="group" aria-label="Rating source">
-   <button aria-pressed="true">40/15</button><button aria-pressed="false">Blitz</button><button aria-pressed="false">Stockfish</button><button aria-pressed="false">Humans</button>
+
+<section id="against">
+ <div class="head"><div><h2 id="againstTitle">Against the current release</h2><p class="note" id="againstNote"></p></div><small id="againstCount"></small></div>
+ <div class="scroll"><table aria-label="Candidates against the current release"><thead><tr><th class="name">Candidate</th><th class="forest"><div class="axis" id="axis"></div></th><th class="w-elo">Elo</th><th class="w-g">Games</th><th class="w-wld">W / L / D</th><th class="w-tc">Clock</th><th class="w-r">Reading</th></tr></thead><tbody id="againstRows"></tbody></table></div>
+</section>
+
+<section id="data">
+ <div class="head"><div><h2>Training data</h2><p class="note">Positions each network learned from, and the self-play that produces them.</p></div>
+  <div class="tabs" role="group" aria-label="Data view"><button aria-pressed="true">Positions per network</button><button aria-pressed="false">Self-play log</button></div></div>
+ <div class="split">
+  <div><div class="chart fade" id="dChart" tabindex="0"></div><div class="legend" id="dLegend"></div><p class="note" id="dNote" style="margin-top:10px"></p></div>
+  <div id="selfplay">
+   <p class="eyebrow">Self-play logged</p>
+   <dl><div><dt>Games</dt><dd id="games">—</dd></div><div><dt>Positions</dt><dd id="positions">—</dd></div><div><dt>Terminal</dt><dd id="terminal">—</dd></div></dl>
+   <div id="strip" aria-hidden="true"></div><dl id="outcomes"></dl>
+   <p class="eyebrow" style="margin-top:26px">Generation rate</p>
+   <div id="gen"></div>
   </div>
  </div>
- <div class="toolbar">
-  <input id="query" type="search" aria-label="Search names" placeholder="Search engines">
-  <label id="scope"><input id="versions" type="checkbox">All versions</label>
-  <select id="sort" aria-label="Order"><option value="rating">Highest rated</option><option value="old">Earliest first</option><option value="new">Latest first</option></select>
-  <button id="near">Find MoruMori</button>
- </div>
- <p class="note" id="context"></p>
- <div id="timeline" hidden></div>
- <div class="scroll"><table aria-label="Ratings"><thead><tr><th id="order">Rank</th><th id="entity">Engine</th><th aria-label="Relative rating"></th><th>Rating</th></tr></thead><tbody id="ladder"></tbody></table></div>
- <div class="row"><small id="range" aria-live="polite"></small><div><button id="first">First</button><button id="prev">Previous</button><button id="next">Next</button></div></div>
- <a id="reference" target="_blank" rel="noreferrer"></a>
 </section>
+
+<section id="models"><div class="head"><div><h2>Models</h2><p class="note">Released versions, from HISTORY.md and the git tags.</p></div></div>
+ <div class="scroll"><table><thead><tr><th>Version</th><th style="text-align:left">What changed</th><th>Trained on</th><th>Bench</th><th>vs previous</th><th>vs hand eval</th><th>CCRL Blitz / 40/15</th><th>Limited SF</th><th></th></tr></thead><tbody id="modelRows"></tbody></table></div>
+ <p class="note" style="margin-top:12px">vs previous: head-to-head at the clock shown. vs hand eval: against the frozen hand-written evaluation at 1+0.01. CCRL Blitz / 40/15: local estimate on each list's scale from full-strength engines rated there (scripts/gauntlet.sh). Limited SF: Stockfish 19 limited by UCI_Elo at 5+0.05, about 350 below the CCRL scale, a comparison between our versions only. None is a CCRL rating.</p>
+</section>
+
+<section id="ratings">
+ <div class="head"><div><h2>Rating lists</h2><p class="note">Published lists, read-only. Our position in them is an unofficial comparison of numbers.</p></div></div>
+ <div class="split">
+  <div><p class="eyebrow">CCRL</p><div id="rankings" aria-live="polite">Checking CCRL…</div><p class="note" style="margin-top:10px">Official: MoruMori-1's own entry. Unofficial: where the local estimate would fall. The scales and clocks differ.</p></div>
+  <div id="compare">
+   <div class="tabs" role="group" aria-label="Rating source"><button aria-pressed="true">40/15</button><button aria-pressed="false">Blitz</button><button aria-pressed="false">Stockfish</button><button aria-pressed="false">Humans</button></div>
+   <div class="toolbar">
+    <input id="query" type="search" aria-label="Search names" placeholder="Search engines">
+    <label id="scope"><input id="versions" type="checkbox">All versions</label>
+    <select id="sort" aria-label="Order"><option value="rating">Highest rated</option><option value="old">Earliest first</option><option value="new">Latest first</option></select>
+    <button id="near" class="ghost">Find MoruMori</button>
+   </div>
+   <p class="note" id="context"></p>
+   <div id="timeline" hidden></div>
+   <div class="scroll"><table aria-label="Ratings"><thead><tr><th id="order">Rank</th><th id="entity">Engine</th><th aria-label="Relative rating"></th><th>Rating</th></tr></thead><tbody id="ladder"></tbody></table></div>
+   <div class="row" style="margin-top:6px"><small id="range" aria-live="polite"></small><div id="pager"><button id="first">First</button><button id="prev">Previous</button><button id="next">Next</button></div></div>
+   <a id="reference" target="_blank" rel="noreferrer"></a>
+  </div>
+ </div>
+</section>
+
 <section id="machine">
- <div class="row"><h2>Network &amp; search</h2><small id="chip"></small></div>
+ <div class="head"><h2>Network &amp; search</h2><small id="chip"></small></div>
  <dl id="speed"></dl><dl id="net"></dl><p class="note" id="profile"></p>
 </section>
-<section><div class="row"><h2>Match history</h2><small id="matchCount"></small></div>
- <p class="note" id="hint"></p>
+
+<section id="matches"><div class="head"><div><h2>Match history</h2><p class="note" id="hint"></p></div><small id="matchCount"></small></div>
  <div class="scroll"><table><thead><tr><th>Date</th><th>Build</th><th>Test</th><th>Clock</th><th>Games</th><th>W / D / L</th><th>Elo / Δ</th></tr></thead><tbody></tbody></table></div>
- <p class="note"><a href="https://github.com/VSHT3/morgana/commit/a3b3603">Earlier checkpoint</a> · 8.8M positions · +72 ±44 Elo over 200 games at 3+0.03. Predates game logs.</p>
+ <p class="note" style="margin-top:12px"><a href="https://github.com/VSHT3/morgana/commit/a3b3603">Earlier checkpoint</a> · 8.8M positions · +72 ±44 Elo over 200 games at 3+0.03. Predates game logs.</p>
 </section>
 </main>
 <dialog id="arena" aria-label="Board">
@@ -196,118 +353,465 @@ dialog::backdrop{background:oklch(.2 .02 250/.45)}
   </div>
  </div>
 </dialog>
-<footer><span id="since"></span><span id="terminal"></span></footer>
+<footer><span id="since"></span><span>Sources: data/, results/, HISTORY.md, git tags, dashboard/target.json</span></footer>
 <script>
 const $ = id => document.getElementById(id)
 const number = n => n.toLocaleString('en-US')
-const buttons = document.querySelectorAll('.chart-head button')
-let data, view = 0, rated = [], boards, scales = {}, latest
 const signed = n => (n>0?'+':'')+n
+// An Elo difference: sign always shown, a true minus, rounded unless the source gave decimals.
+const elo = (n, digits = Number.isInteger(n) ? 0 : 1) => (n > 0 ? '+' : n < 0 ? '−' : '±') + Math.abs(n).toFixed(digits)
+const millions = n => n >= 1e9 ? (n/1e9).toFixed(1)+'B' : n >= 1e6 ? (n/1e6).toFixed(1)+'M' : n >= 1e4 ? Math.round(n/1e3)+'k' : number(Math.round(n))
+const parseM = s => s ? parseFloat(s) * 1e6 : null
 const names = list => list.length>1 ? list.slice(0,-1).join(', ')+' and '+list.at(-1) : list.join('')
 const gauntletText = c => [c.games && number(c.games)+' games', c.tc && 'at '+c.tc, c.opponents.length && 'against '+names(c.opponents)+' at full strength'].filter(Boolean).join(' ')
+const still = matchMedia('(prefers-reduced-motion: reduce)')
+const escape = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
+let data, rated = [], boards, scales = {}
 function element(tag, text, parent) {
   const node = document.createElement(tag)
   node.textContent = text
   parent.append(node)
   return node
 }
-function chart() {
-  if (!data) return
-  const plot = $('plot')
-  const showElo = view !== 2
-  $('title').textContent = ['Elo by game','Elo by test','Training positions by game'][view]
-  const points = view === 0 ? latest?.history.map(([g,delta]) => [g, rated[0].elo+delta]) :
-    view === 1 ? rated.map((r,i) => [i+1, r.elo]) : data.points
-  if (!points?.length) { plot.textContent = 'Run scripts/elo.sh to compare against the original evaluator.'; return }
-  if (!showElo && !data.games) { plot.textContent = 'Completed self-play games will appear here.'; return }
-  const width = plot.clientWidth, height = plot.clientHeight, left = 54, right = width-24
-  const values = points.map(p => p[1])
-  const min = showElo ? Math.min(...values)-20 : 0
-  const max = showElo ? Math.max(...values)+20 : Math.max(1,data.positions)
-  const start = points[0][0], end = points.at(-1)[0]
-  const x = n => start===end ? width/2 : left + (right-left)*(n-start)/(end-start)
-  const y = n => 10 + (height-40)*(max-n)/(max-min)
-  const line = points.map(([a,b]) => `${x(a)},${y(b)}`).join(' ')
-  let svg = `<svg role="img" aria-label="${$('title').textContent}, ${number(values[0])} to ${number(values.at(-1))}">`
-  for(let i=0;i<=4;i++) {
-    const n = min + (max-min)*i/4
-    const label = showElo ? number(Math.round(n)) : n.toLocaleString('en-US',{notation:'compact',maximumFractionDigits:1})
-    svg += `<path stroke="var(--line)" d="M${left} ${y(n)}H${right}"/><text x="0" y="${y(n)+4}">${label}</text>`
+// Numbers count up the first time they appear; after that they change in place.
+function countUp(node, value, format = number, from = 0) {
+  if (value == null || !Number.isFinite(value)) { node.textContent = '—'; delete node.dataset.value; return }
+  if (node.dataset.value === String(value)) return
+  const first = node.dataset.value == null
+  node.dataset.value = value
+  if (!first || still.matches) { node.textContent = format(value); return }
+  const start = performance.now(), length = 900
+  const step = now => {
+    if (node.dataset.value !== String(value)) return
+    const k = Math.min(1, (now - start) / length), eased = 1 - (1 - k) ** 3
+    node.textContent = format(k < 1 ? from + (value - from) * eased : value)
+    if (k < 1) requestAnimationFrame(step)
   }
-  const ticks = Math.min(width<500 ? 3 : 6, end-start)
-  for(let i=0;i<=ticks;i++) {
-    const n = Math.round(i*(end-start)/(ticks||1)) + start
-    svg += `<text text-anchor="middle" x="${x(n)}" y="${height-4}">${number(n)}</text>`
-  }
-  if(!showElo) svg += `<polygon points="${line} ${right},${y(0)}" fill="var(--blue)" opacity=".07"/>`
-  svg += `<polyline points="${line}" stroke="var(--blue)" stroke-linejoin="round" stroke-width="2.3" fill="none"/>`
-  for (const [a,b] of showElo && points.length<100 ? points : points.slice(-1)) {
-    svg += `<circle cx="${x(a)}" cy="${y(b)}" r="${a===end?4:2}" fill="var(--blue)"><title>${view===1?'Test':'Game'} ${a}: ${number(b)}</title></circle>`
-  }
-  plot.innerHTML = svg + '</svg>'
+  requestAnimationFrame(step)
 }
-buttons.forEach((button,i) => button.onclick = () => {
-  view = i
-  buttons.forEach(b => b.setAttribute('aria-pressed', b === button))
-  chart()
-})
-new ResizeObserver(chart).observe($('plot'))
-function render(d) {
-  data = d
-  const anchor = d.matches.find(r => r.kind==='Stockfish' && r.version?.includes('72160eb') && r.tc==='1+0.01' && Number.isFinite(r.elo))
-  rated = anchor ? [anchor] : []
-  if(anchor) for(const run of d.matches) {
-    if(run.kind==='Baseline' && run.base==='5c6ce1e' && run.tc===anchor.tc && run.history.length) {
-      rated.push({...run,elo:anchor.elo+run.history.at(-1)[1]})
+function animate(node) {
+  node.classList.remove('changed')
+  requestAnimationFrame(()=>requestAnimationFrame(()=>node.classList.add('changed')))
+}
+
+// A small chart: categorical or numeric x, bars, lines with a band, dots with error bars,
+// reference lines, and a readout that follows the pointer or the arrow keys.
+function niceStep(span) {
+  const raw = span / 4, power = 10 ** Math.floor(Math.log10(raw)), f = raw / power
+  return power * (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10)
+}
+function plot(box, c, grow = false) {
+  const W = box.clientWidth, H = box.clientHeight
+  if (!W) return
+  if (c.empty) { box.innerHTML = `<div class="empty">${escape(c.empty)}</div>`; return }
+  const L = c.left ?? 56, R = W - 16, T = 14, B = H - 26, n = c.xs.length
+  const X = c.labels ? i => L + (R - L) * (i + .5) / n
+    : (() => { const a = c.xs[0], b = c.xs.at(-1); return i => a === b ? (L + R) / 2 : L + (R - L) * (c.xs[i] - a) / (b - a) })()
+  const values = []
+  for (const s of c.series) for (const d of s.data) if (d) values.push(d.y, d.lo ?? d.y, d.hi ?? d.y)
+  for (const r of c.refs || []) values.push(r.y)
+  if (c.zero) values.push(0)
+  let lo = Math.min(...values), hi = Math.max(...values)
+  if (lo === hi) { lo -= 10; hi += 10 }
+  hi += (hi - lo) * .04  // room above the highest point for its label
+  const step = niceStep(hi - lo)
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step
+  if (c.zero && lo > 0) lo = 0
+  const Y = v => B - (B - T) * (v - lo) / (hi - lo)
+  const format = c.format || number
+  let svg = `<svg role="img" aria-label="${escape(c.aria)}">`
+  for (let v = lo; v <= hi + step / 2; v += step) {
+    svg += `<path d="M${L} ${Y(v)}H${R}" stroke="${v === 0 && c.zero ? 'var(--ink2)' : 'var(--line)'}" stroke-opacity="${v === 0 && c.zero ? .4 : 1}"/><text x="${L - 10}" y="${Y(v) + 4}" text-anchor="end">${v === 0 ? '0' : format(v)}</text>`
+  }
+  const every = c.labels ? Math.max(1, Math.ceil(n / Math.max(1, Math.floor((R - L) / 58)))) : 0
+  if (c.labels) c.labels.forEach((label, i) => { if (i % every === 0 || i === n - 1) svg += `<text x="${X(i)}" y="${H - 6}" text-anchor="middle">${escape(label)}</text>` })
+  else {
+    const ticks = Math.min(W < 500 ? 3 : 5, n - 1), a = c.xs[0], b = c.xs.at(-1)
+    for (let k = 0; k <= ticks; k++) {
+      const v = Math.round(a + (b - a) * k / (ticks || 1)), x = b === a ? (L + R) / 2 : L + (R - L) * (v - a) / (b - a)
+      svg += `<text x="${x}" y="${H - 6}" text-anchor="middle">${(c.xFormat || number)(v)}</text>`
     }
   }
-  latest = rated.length>1 ? rated.at(-1) : null
+  const bw = Math.min(34, (R - L) / n * .5)
+  c.series.forEach((s, si) => {
+    const pts = s.data.map((d, i) => d && [X(i) + (s.dx || 0), Y(d.y), d, i]).filter(Boolean)
+    if (s.kind === 'bar') for (const [x, y, d, i] of pts) {
+      const base = Y(Math.max(lo, 0)), top = Math.min(y, base), h = Math.abs(base - y)
+      svg += `<rect x="${x - bw / 2}" y="${top}" width="${bw}" height="${Math.max(h, 1)}" rx="2" fill="${d.color || s.color}"${d.hatch ? ' fill-opacity=".38"' : ''} class="${grow ? 'grow' : ''}" style="transform-origin:center ${d.y >= 0 ? 'bottom' : 'top'};animation-delay:${i * 60}ms"/>`
+    }
+    if (s.kind === 'line' && pts.length) {
+      if (s.band) {
+        const top = pts.map(([x, , d]) => `${x},${Y(d.hi ?? d.y)}`), bottom = pts.slice().reverse().map(([x, , d]) => `${x},${Y(d.lo ?? d.y)}`)
+        svg += `<polygon points="${top.join(' ')} ${bottom.join(' ')}" fill="${s.color}" fill-opacity=".09"/>`
+      }
+      if (s.area) svg += `<polygon points="${pts.map(p => p[0] + ',' + p[1]).join(' ')} ${pts.at(-1)[0]},${Y(Math.max(lo, 0))} ${pts[0][0]},${Y(Math.max(lo, 0))}" fill="${s.color}" fill-opacity=".07"/>`
+      svg += `<polyline pathLength="1" class="${grow ? 'draw' : ''}" points="${pts.map(p => p[0] + ',' + p[1]).join(' ')}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" stroke-linejoin="round" stroke-linecap="round"${s.dash ? ' stroke-dasharray="4 4"' : ''}/>`
+    }
+    for (const [x, , d, i] of pts) {
+      if (d.lo != null && d.hi != null && s.kind !== 'line') {
+        svg += `<path d="M${x} ${Y(d.lo)}V${Y(d.hi)}M${x - 5} ${Y(d.lo)}h10M${x - 5} ${Y(d.hi)}h10" stroke="${s.kind === 'bar' ? 'var(--ink2)' : s.color}" stroke-width="1.3" fill="none" class="${grow ? 'pop' : ''}" style="animation-delay:${300 + i * 60}ms"/>`
+      }
+    }
+    if (s.kind !== 'bar' && (s.marks ?? pts.length < 60)) for (const [x, y, d, i] of pts) {
+      svg += `<circle cx="${x}" cy="${y}" r="${s.r || 4}" fill="${s.hollow ? 'var(--card)' : s.color}" stroke="${s.color}" stroke-width="2" class="${grow ? 'pop' : ''}" style="animation-delay:${200 + i * 60 + si * 40}ms"/>`
+    }
+  })
+  for (const r of c.refs || []) {
+    svg += `<path d="M${L} ${Y(r.y)}H${R}" stroke="${r.color || 'var(--ink)'}" stroke-dasharray="5 4" stroke-width="1.2"/><text x="${R}" y="${Y(r.y) - 6}" text-anchor="end" style="fill:${r.color || 'var(--ink)'}">${escape(r.label)}</text>`
+  }
+  svg += `<path class="guide" d="M0 ${T}V${B}" stroke="var(--ink2)" stroke-opacity=".35"/><rect x="${L}" y="0" width="${R - L}" height="${H}" fill="transparent"/></svg>`
+  box.innerHTML = svg + '<div class="readout" aria-live="polite"></div>'
+  const guide = box.querySelector('.guide'), readout = box.querySelector('.readout')
+  const show = i => {
+    box.dataset.at = i
+    const x = X(i)
+    guide.setAttribute('d', `M${x} ${T}V${B}`)
+    readout.innerHTML = c.readout(i)
+    const w = readout.offsetWidth
+    readout.style.left = (x + 14 + w > W ? x - 14 - w : x + 14) + 'px'
+    box.classList.add('hover')
+  }
+  const nearest = px => {
+    if (c.labels) return Math.max(0, Math.min(n - 1, Math.floor((px - L) / (R - L) * n)))
+    let best = 0
+    for (let i = 1; i < n; i++) if (Math.abs(X(i) - px) < Math.abs(X(best) - px)) best = i
+    return best
+  }
+  box.onpointermove = e => show(nearest(e.clientX - box.getBoundingClientRect().left))
+  box.onpointerleave = box.onblur = () => box.classList.remove('hover')
+  box.onfocus = () => show(+(box.dataset.at ?? n - 1))
+  box.onkeydown = e => {
+    const d = {ArrowLeft: -1, ArrowRight: 1}[e.key]
+    if (!d) return
+    e.preventDefault()
+    show(Math.max(0, Math.min(n - 1, +(box.dataset.at ?? n - 1) + d)))
+  }
+}
+// A chart with tabs: switching fades the old view out and the new one in, bars growing.
+function tabbed(section, box, views) {
+  const buttons = section.querySelectorAll('.head .tabs button')
+  let view = 0, built = false
+  const draw = grow => { const c = views[view](); if (c) plot(box, c, grow) }
+  buttons.forEach((button, i) => button.onclick = () => {
+    if (i === view) return
+    view = i
+    buttons.forEach(b => b.setAttribute('aria-pressed', b === button))
+    if (still.matches) return draw(false)
+    box.classList.add('out')
+    setTimeout(() => { draw(true); box.classList.remove('out') }, 160)
+  })
+  new ResizeObserver(() => { if (built) draw(false) }).observe(box)
+  return () => { draw(!built); built = true }
+}
+
+// Releases oldest first, and the chain of head-to-head matches from the first one.
+function releases(d) {
+  const list = (d.models || []).slice().reverse()
+  let sum = 0, variance = 0, broken = false
+  const chain = list.map((m, i) => {
+    if (i === 0) return {y: 0, lo: 0, hi: 0, steps: 0}
+    const p = m.previous
+    if (broken || !p || p.gain == null || p.opponent !== list[i - 1].version) { broken = true; return null }
+    sum += p.gain; variance += p.margin ** 2
+    const margin = Math.sqrt(variance)
+    return {y: sum, lo: sum - margin, hi: sum + margin, margin, steps: i}
+  })
+  return {list, chain}
+}
+
+function strengthViews() {
+  const views = [
+    () => {
+      const {list} = releases(data)
+      const gains = list.map(m => m.previous?.gain != null ? {y: m.previous.gain, lo: m.previous.gain - m.previous.margin, hi: m.previous.gain + m.previous.margin} : null)
+      $('sLegend').innerHTML = '<span><i style="background:var(--blue)"></i>Gain over the version before</span><span><i class="dash" style="border-top-style:solid;border-top-width:1.5px"></i>Error margin</span>'
+      $('sNote').textContent = 'Each bar is one head-to-head match against the version before it; the whisker is its margin. ' +
+        'Clocks: ' + [...new Set(list.filter(m => m.previous).map(m => m.previous.tc))].join(', ') + '. Self-play gains overstate gains against other engines (HISTORY 0.2.1: +167 head to head, +110 against limited Stockfish).'
+      if (!gains.some(Boolean)) return {empty: 'No release has a head-to-head match against the version before it in HISTORY.md yet.'}
+      return {labels: list.map(m => 'v' + m.version), xs: list.map((_, i) => i), zero: true, format: v => elo(v),
+        series: [{kind: 'bar', color: 'var(--blue)', data: gains}],
+        aria: 'Elo gain per release: ' + list.filter(m => m.previous).map(m => `v${m.version} ${m.previous.elo}`).join(', '),
+        readout: i => {
+          const m = list[i], p = m.previous
+          if (!p) return `<b>v${m.version}</b>First release: the start of the chain.`
+          return `<b>v${m.version} vs v${p.opponent}</b>${escape(p.elo)} Elo<br>${number(p.wins)} W · ${number(p.losses)} L · ${number(p.draws)} D<br>${number(p.games)} games at ${p.tc}`
+        }}
+    },
+    () => {
+      const {list, chain} = releases(data)
+      $('sLegend').innerHTML = '<span><i style="background:var(--blue)"></i>Sum of the matches since v0.1.0</span><span><i style="background:var(--blue);opacity:.2"></i>Margins combined</span>'
+      $('sNote').textContent = 'A chain of separate matches, each against the version before, added up; margins combine as the root of the sum of squares. ' +
+        'HISTORY.md warns that differences measured under different conditions do not add up exactly: read it as a trend, not a rating.'
+      if (list.length < 2 || !chain[1]) return {empty: 'Needs two releases joined by a head-to-head match.'}
+      return {labels: list.map(m => 'v' + m.version), xs: list.map((_, i) => i), zero: true, format: v => elo(v),
+        series: [{kind: 'line', band: true, color: 'var(--blue)', data: chain, width: 2.2}],
+        aria: 'Chained gain over v0.1.0: ' + chain.map((c, i) => c && `v${list[i].version} ${elo(c.y)}`).filter(Boolean).join(', '),
+        readout: i => {
+          const c = chain[i], m = list[i]
+          if (!c) return `<b>v${m.version}</b>Not joined to the chain by a match.`
+          if (!i) return `<b>v${m.version}</b>Start of the chain.`
+          return `<b>v${m.version}</b>${elo(c.y)} ±${Math.round(c.margin)} over v${list[0].version}<br>${c.steps} match${c.steps > 1 ? 'es' : ''} added`
+        }}
+    },
+    () => {
+      const {list} = releases(data)
+      const sf = list.map(m => m.stockfish ? {y: m.stockfish.elo} : null)
+      const blitz = list.map(m => m.ccrl ? {y: m.ccrl.blitz.elo, lo: m.ccrl.blitz.elo - m.ccrl.blitz.margin, hi: m.ccrl.blitz.elo + m.ccrl.blitz.margin} : null)
+      const standard = list.map(m => m.ccrl ? {y: m.ccrl.standard.elo, lo: m.ccrl.standard.elo - m.ccrl.standard.margin, hi: m.ccrl.standard.elo + m.ccrl.standard.margin} : null)
+      const goal = data.target
+      $('sLegend').innerHTML = '<span><i class="dot" style="background:var(--blue)"></i>CCRL Blitz scale</span><span><i class="ring"></i>CCRL 40/15 scale</span><span><i class="dot" style="background:var(--faint)"></i>Limited Stockfish (not a CCRL scale)</span>' + (goal ? '<span><i class="dash"></i>Goal</span>' : '')
+      $('sNote').textContent = 'Local estimates against outside engines. CCRL scales: full-strength engines rated on those lists (scripts/gauntlet.sh). Limited Stockfish: Stockfish 19 with UCI_Elo at 5+0.05, which reads about 350 below the CCRL scale; it compares our versions with each other, not with the lists.'
+      if (!sf.some(Boolean) && !blitz.some(Boolean)) return {empty: 'No release has been measured against an outside engine yet.'}
+      return {labels: list.map(m => 'v' + m.version), xs: list.map((_, i) => i), format: number,
+        series: [{kind: 'line', color: 'var(--faint)', data: sf, width: 1.6}, {kind: 'dot', color: 'var(--blue)', data: standard, hollow: true, dx: -7}, {kind: 'dot', color: 'var(--blue)', data: blitz, dx: 7}],
+        refs: goal ? [{y: goal.blitz, label: `Goal ${number(goal.blitz)} Blitz`}] : [],
+        aria: 'Outside estimates per release: ' + list.map(m => [m.stockfish && `v${m.version} limited Stockfish ${m.stockfish.elo}`, m.ccrl && `v${m.version} CCRL Blitz scale ${m.ccrl.blitz.elo}, 40/15 scale ${m.ccrl.standard.elo}`].filter(Boolean).join(', ')).filter(Boolean).join('; '),
+        readout: i => {
+          const m = list[i], lines = []
+          if (m.ccrl) lines.push(`CCRL Blitz scale ${number(m.ccrl.blitz.elo)} ±${m.ccrl.blitz.margin}`, `CCRL 40/15 scale ${number(m.ccrl.standard.elo)} ±${m.ccrl.standard.margin}`, `<span class="mute">${escape(gauntletText(m.ccrl))}</span>`)
+          if (m.stockfish) lines.push(`Limited Stockfish ≈ ${number(m.stockfish.elo)}`, `<span class="mute">${m.stockfish.games ? number(m.stockfish.games) + ' games at ' : ''}${m.stockfish.tc}</span>`)
+          return `<b>v${m.version}</b>` + (lines.join('<br>') || 'Not measured against outside engines.')
+        }}
+    }]
+  return views
+}
+
+function dataViews() {
+  return [
+    () => {
+      const {list} = releases(data), rounds = data.rounds || []
+      const bars = [...list.map(m => ({label: 'v' + m.version, y: parseM(m.positions), m})), ...rounds.map(r => ({label: r.name, y: parseM(r.positions), r, hatch: true}))]
+      $('dLegend').innerHTML = '<span><i style="background:var(--ink2)"></i>Released network</span>' + (rounds.length ? '<span><i style="background:var(--ink2);opacity:.38"></i>Training-loop round, not released</span>' : '')
+      $('dNote').textContent = 'From "trained on NN.NM positions" in each release entry' + (rounds.length ? ' and the training loop\'s table in HISTORY.md.' : '.')
+      if (!bars.some(b => b.y)) return {empty: 'No release entry in HISTORY.md says how many positions its network was trained on.'}
+      return {labels: bars.map(b => b.label), xs: bars.map((_, i) => i), zero: true, format: millions,
+        series: [{kind: 'bar', color: 'var(--ink2)', data: bars.map(b => b.y ? {y: b.y, hatch: b.hatch} : null)}],
+        aria: 'Positions trained on: ' + bars.map(b => `${b.label} ${b.m?.positions || b.r?.positions || 'unknown'}`).join(', '),
+        readout: i => {
+          const b = bars[i]
+          if (b.m) return `<b>${b.label}</b>${b.m.positions ? b.m.positions + ' positions' : 'Not stated'}<br><span class="mute">${b.m.date || ''}</span>`
+          return `<b>${escape(b.r.name)} · loop round</b>${b.r.positions} positions<br><span class="mute">${escape(b.r.status || '')}, not released</span>`
+        }}
+    },
+    () => {
+      const points = data.points
+      $('dLegend').innerHTML = '<span><i style="background:var(--blue)"></i>Positions logged, cumulative</span>'
+      $('dNote').textContent = 'Self-play journals of this machine (data/selfplay.csv) and the shared snapshots in results/, one after another.'
+      if (!data.games) return {empty: 'No self-play logged on this machine or in results/ yet. Generation writes data/selfplay.csv; python3 dashboard/snapshot.py shares the totals.'}
+      return {xs: points.map(p => p[0]), zero: true, format: millions, xFormat: v => millions(v),
+        series: [{kind: 'line', color: 'var(--blue)', area: true, data: points.map(p => ({y: p[1]})), marks: false}],
+        aria: `Positions logged by game, ${number(points.at(-1)[1])} after ${number(points.at(-1)[0])} games`,
+        readout: i => `<b>Game ${number(points[i][0])}</b>${number(points[i][1])} positions`}
+    }]
+}
+
+const drawStrength = tabbed($('strength'), $('sChart'), strengthViews())
+const drawData = tabbed($('data'), $('dChart'), dataViews())
+
+function hero(d) {
   // The newest release measured against engines rated on CCRL sets the estimate, on each list's own scale.
   const measured = d.models?.find(m => m.ccrl)
   const newer = measured && d.models.find(m => m.version===d.version && m.version!==measured.version && m.previous)
   scales = measured ? {'CCRL 40/15': measured.ccrl.standard.elo, 'CCRL Blitz': measured.ccrl.blitz.elo} : {}
   const estimate = scales['CCRL Blitz']
-  models(d)
-  const tests = d.matches.reduce((n,r) => n+r.games,0)
-  $('name').textContent = d.name
-  $('version').textContent = 'v'+d.version
-  $('total').textContent = number(d.games + tests + d.terminal)
-  $('games').textContent = number(d.games)
-  $('positions').textContent = number(d.positions)
-  const label = estimate!=null ? number(estimate) : '—'
-  if ($('elo').textContent !== label) {
-    $('elo').textContent = label
-    animate($('elo'))
-    if (boards && mode<2) compare(!initialized)
-    if (mode===2 && archives[mode]?.rows.length) timeline(archives[mode].rows)
-  }
-  $('scale').textContent = measured ? `Estimated Elo · CCRL Blitz scale ±${measured.ccrl.blitz.margin}` : 'Estimated Elo'
-  $('gain').textContent = measured ? `${number(measured.ccrl.standard.elo)} ±${measured.ccrl.standard.margin} on 40/15` : ''
-  $('basis').textContent = measured ? [`v${measured.version}`, 'local estimate', gauntletText(measured.ccrl), 'not a CCRL rating',
+  countUp($('elo'), estimate, v => number(Math.round(v)), estimate ? estimate - 120 : 0)
+  $('eloMargin').textContent = measured ? '±' + measured.ccrl.blitz.margin : ''
+  $('scale').textContent = measured ? 'CCRL Blitz scale' : ''
+  $('standard').textContent = measured ? `${number(measured.ccrl.standard.elo)} ±${measured.ccrl.standard.margin} on the CCRL 40/15 scale` : ''
+  $('basis').textContent = measured ? [`v${measured.version}`, gauntletText(measured.ccrl),
       newer && `v${newer.version} is ${newer.previous.elo} over v${newer.previous.opponent}, not yet measured against CCRL-rated engines`].filter(Boolean).join(' · ')
-    : 'No release measured against CCRL-rated engines yet.'
-  drawRanks()
-  $('since').textContent = d.first ? 'Self-play since '+new Date(d.first*1000).toLocaleDateString('en-GB',{dateStyle:'medium'}) : 'No self-play logged'
-  $('terminal').textContent = number(d.terminal)+(d.terminal===1?' terminal game':' terminal games')
-  $('matchCount').textContent = number(tests)+' games'
+    : 'No release has been measured against CCRL-rated engines yet (scripts/gauntlet.sh).'
+  // Target: a goal set by hand in dashboard/target.json, never derived.
+  const goal = d.target
+  $('target').hidden = !goal
+  $('hero').classList.toggle('single', !goal)
+  if (!goal) return
+  $('targetLabel').textContent = (goal.label || 'Goal') + ' · dashboard/target.json'
+  countUp($('goal'), goal.blitz, v => number(Math.round(v)), goal.blitz - 120)
+  const ruler = $('ruler')
+  if (estimate == null) {
+    ruler.innerHTML = ''
+    $('gap').textContent = 'No local estimate on the Blitz scale yet to compare with the goal.'
+    return
+  }
+  const margin = measured.ccrl.blitz.margin, gap = goal.blitz - estimate
+  const low = Math.floor((Math.min(estimate - margin, goal.blitz) - 60) / 50) * 50, high = Math.ceil((Math.max(estimate + margin, goal.blitz) + 40) / 50) * 50
+  const at = v => (100 * (v - low) / (high - low)).toFixed(2) + '%'
+  const ticks = []
+  for (let v = Math.ceil(low / 100) * 100; v <= high; v += 100) ticks.push(`<span class="tick" style="left:${at(v)}">${number(v)}</span>`)
+  const key = [low, high, estimate, margin, goal.blitz].join()
+  if (ruler.dataset.key !== key) {
+    const fresh = !ruler.dataset.key && !still.matches
+    ruler.dataset.key = key
+    ruler.innerHTML = `<div class="track"></div><div class="fill" style="width:${at(estimate)};transform:scaleX(${fresh ? 0 : 1})"></div>` +
+      `<div class="band" style="left:${at(estimate - margin)};width:calc(${at(estimate + margin)} - ${at(estimate - margin)})"></div>` +
+      `<div class="aim" style="left:${at(goal.blitz)}"></div><div class="now" style="left:${fresh ? '0%' : at(estimate)}"></div>` +
+      `<span class="lab" style="left:${at(estimate)};color:var(--blue)">v${measured.version} ${number(estimate)}</span><span class="lab" style="left:${at(goal.blitz)}">goal ${number(goal.blitz)}</span>` + ticks.join('')
+    if (fresh) requestAnimationFrame(() => requestAnimationFrame(() => {
+      ruler.querySelector('.fill').style.transform = 'scaleX(1)'
+      ruler.querySelector('.now').style.left = at(estimate)
+    }))
+  }
+  ruler.setAttribute('aria-label', `Local estimate ${estimate} ±${margin} against a goal of ${goal.blitz} on the CCRL Blitz scale`)
+  $('gap').innerHTML = gap > 0
+    ? `<strong>${number(gap)}</strong> to go. ${gap > margin ? `The gap is larger than the ±${margin} margin: the goal is not reached within the measurement's uncertainty.` : `The goal lies inside the ±${margin} margin: not yet distinguishable from the estimate.`}`
+    : `Estimate ${number(-gap)} above the goal${-gap > margin ? '.' : `, inside the ±${margin} margin.`}`
+}
+
+function figures(d) {
+  const {list, chain} = releases(d)
+  const last = chain.findLastIndex(Boolean)
+  countUp($('fChain'), last > 0 ? chain[last].y : null, v => elo(Math.round(v)))
+  $('fChainNote').textContent = last > 0 ? `±${Math.round(chain[last].margin)} · v${list[last].version}, ${last} chained matches` : 'No chain of release matches yet'
+  const newest = list.at(-1), p = newest?.previous
+  countUp($('fLast'), p?.gain ?? null, v => elo(Math.round(v)))
+  $('fLastNote').textContent = p ? `±${p.margin} · v${newest.version} vs v${p.opponent}, ${number(p.games)} games` : 'Not measured'
+  const current = d.models?.[0]
+  $('fLeadLabel').textContent = current ? `Best lead over v${current.version}` : 'Best lead over current'
+  // The candidate whose lower bound is highest: the surest gain, not the largest number.
+  const best = (d.against || []).reduce((a, r) => !a || r.elo - r.margin > a.elo - a.margin ? r : a, null)
+  countUp($('fLead'), best ? best.elo : null, v => elo(Math.round(v * 10) / 10))
+  $('fLeadNote').textContent = best ? `±${best.margin} · ${best.name}, ${best.clock || best.group}` : 'No candidate measured yet'
+  const newestData = list.findLast(m => m.positions)
+  countUp($('fData'), newestData ? parseM(newestData.positions) : null, millions)
+  const loopMax = (d.rounds || []).reduce((a, r) => Math.max(a, parseM(r.positions)), 0)
+  $('fDataNote').textContent = newestData ? `in v${newestData.version}'s network` + (loopMax ? ` · loop up to ${millions(loopMax)}` : '') : 'Not stated in HISTORY.md'
+  const tests = d.matches.reduce((n, r) => n + r.games, 0)
+  countUp($('fGames'), d.games + tests + d.terminal)
+  $('fGamesNote').textContent = `${number(d.games)} self-play · ${number(tests)} in matches · ${number(d.terminal)} terminal`
+}
+
+let collapsed = null
+function against(d) {
+  const rows = d.against || [], current = d.models?.[0]
+  $('againstTitle').textContent = current ? `Against v${current.version}` : 'Against the current release'
+  $('againstNote').textContent = current ? `Every candidate HISTORY.md reports as measured against v${current.version} or its network (bench ${current.bench ? number(current.bench) : '—'}). Fixed-node results are blind to speed and usually shrink on the clock.` + (rows.length && !rows.some(r => r.wins != null) ? ' Those tables give no win, loss and draw counts.' : '') : ''
+  $('againstCount').textContent = rows.length ? `${rows.length} measurements` : ''
+  // HISTORY's tables give no wins, losses and draws; the column appears once a source does.
+  $('against').classList.toggle('nowld', !rows.some(r => r.wins != null))
+  const body = $('againstRows')
+  const key = JSON.stringify(rows)
+  if (body.dataset.key === key) return
+  body.dataset.key = key
+  body.replaceChildren()
+  if (!rows.length) {
+    const cell = element('td', current ? `No candidate has been measured against v${current.version} yet.` : 'No release yet.', element('tr', '', body))
+    cell.colSpan = 7; cell.className = 'mute'
+    $('axis').replaceChildren()
+    return
+  }
+  let low = Math.min(0, ...rows.map(r => r.elo - r.margin)), high = Math.max(0, ...rows.map(r => r.elo + r.margin))
+  const step = niceStep(high - low)
+  low = Math.floor(low / step) * step; high = Math.ceil(high / step) * step
+  const at = v => 100 * (v - low) / (high - low)
+  $('axis').replaceChildren()
+  for (let v = low; v <= high; v += step) element('span', v ? elo(v) : '0', $('axis')).style.left = at(v) + '%'
+  // Newest section of HISTORY first; the two newest open.
+  const groups = new Map()
+  for (const r of rows) {
+    const g = r.group || 'Other'
+    if (!groups.has(g)) groups.set(g, [])
+    groups.get(g).push(r)
+  }
+  const order = [...groups.keys()].reverse()
+  collapsed ??= new Set(order.slice(2))
+  for (const g of order) {
+    const items = groups.get(g), head = element('tr', '', body), th = element('th', '', head)
+    head.className = 'group'; th.colSpan = 7
+    const button = element('button', '', th)
+    element('span', g, button)
+    const first = items[0]
+    element('span', [first.date, first.clock, `${items.length} ${items.length > 1 ? 'rows' : 'row'}`].filter(Boolean).join(' · '), button).className = 'meta'
+    button.setAttribute('aria-expanded', !collapsed.has(g))
+    const members = []
+    button.onclick = () => {
+      const open = collapsed.has(g)
+      open ? collapsed.delete(g) : collapsed.add(g)
+      button.setAttribute('aria-expanded', open)
+      for (const tr of members) tr.hidden = !open
+    }
+    for (const r of items) {
+      const tr = element('tr', '', body)
+      tr.hidden = collapsed.has(g)
+      members.push(tr)
+      const name = element('td', '', tr); name.className = 'name'
+      element('span', r.name, name).style.color = 'var(--ink)'
+      const sub = element('small', [r.note, r.positions && r.positions + ' positions'].filter(Boolean).join(' · '), name)
+      sub.title = sub.textContent
+      const forest = element('td', '', tr), ci = element('div', '', forest)
+      ci.className = 'ci ' + (r.elo - r.margin > 0 ? 'pos' : r.elo + r.margin < 0 ? 'neg' : '')
+      ci.title = `${elo(r.elo)} ±${r.margin}: from ${elo(r.elo - r.margin)} to ${elo(r.elo + r.margin)}`
+      element('div', '', ci).className = 'zero'; ci.lastChild.style.left = at(0) + '%'
+      const bar = element('div', '', ci); bar.className = 'bar'; bar.style.left = at(r.elo - r.margin) + '%'; bar.style.width = (at(r.elo + r.margin) - at(r.elo - r.margin)) + '%'
+      const pt = element('div', '', ci); pt.className = 'pt'; pt.style.left = at(r.elo) + '%'
+      const e = element('td', '', tr); e.className = 'num'
+      element('span', elo(r.elo), e).className = r.elo - r.margin > 0 ? 'pos' : r.elo + r.margin < 0 ? 'neg' : ''
+      element('span', ` ±${r.margin}`, e).className = 'mute'
+      element('td', r.games ? number(r.games) : '—', tr).className = 'w-g'
+      element('td', r.wins != null ? `${r.wins} / ${r.losses} / ${r.draws}` : '—', tr).className = 'w-wld' + (r.wins != null ? '' : ' mute')
+      element('td', r.clock || '—', tr).className = 'w-tc mono'
+      element('td', r.reading || '', tr).className = 'w-r reading'
+    }
+  }
+}
+
+function selfplay(d) {
+  countUp($('games'), d.games)
+  countUp($('positions'), d.positions, millions)
+  countUp($('terminal'), d.terminal)
   $('strip').replaceChildren(); $('outcomes').replaceChildren()
   ;['White wins','Draws','Black wins'].forEach((label,i) => {
-    const count = d.results[2-i], color = ['var(--blue)','var(--draw)','var(--ink)'][i]
+    const count = d.results[2-i], color = ['var(--blue)','var(--draw)','var(--ink2)'][i]
     if(count) element('span','',$('strip')).style.cssText = `flex:${count};background:${color}`
     const group = element('div','',$('outcomes')), dt = element('dt','',group)
     element('i','',dt).style.background = color
     dt.append(label)
     element('dd',number(count)+(d.games ? ` · ${(count*100/d.games).toFixed(1)}%` : ''),group)
   })
-  $('hint').textContent = tests ? 'Changes are relative to the opponent in each test. Short matches are noisy.' : 'Run scripts/elo.sh to start a match.'
-  const body = document.querySelector('#matchCount').closest('section').querySelector('tbody')
+  const gen = $('gen')
+  gen.replaceChildren()
+  if (!d.generation?.length) { element('p', 'No self-play journal here or in results/.', gen).className = 'note'; return }
+  for (const s of d.generation) {
+    const row = element('div', '', gen); row.className = 'machine'
+    const rate = s.active ? s.paced / s.active : null
+    const value = element('strong', rate ? `${number(Math.round(rate))} positions/s` : 'Rate not recorded', row)
+    if (!rate) value.className = 'mute'
+    element('small', s.local ? 'this machine' : 'shared snapshot', row).style.textAlign = 'right'
+    const span = s.first ? new Date(s.first * 1000).toLocaleDateString('en-GB', {day: 'numeric', month: 'short'}) + (s.last && s.last - s.first > 86400 ? '–' + new Date(s.last * 1000).toLocaleDateString('en-GB', {day: 'numeric', month: 'short'}) : '') : ''
+    element('small', `${number(s.games)} games · ${millions(s.positions)} positions` + (span ? ' · ' + span : ''), row)
+    element('small', rate ? `over ${s.active >= 3600 ? (s.active / 3600).toFixed(1) + ' h' : s.active >= 120 ? Math.round(s.active / 60) + ' min' : s.active + ' s'} of generation` : s.local ? 'too few games' : 'older snapshot', row).style.textAlign = 'right'
+  }
+}
+
+function render(d) {
+  data = d
+  $('name').textContent = d.name
+  $('version').textContent = 'v' + d.version
+  document.title = `${d.name} v${d.version} · Statistics`
+  const label = $('elo').dataset.value
+  hero(d)
+  if (label !== $('elo').dataset.value) {
+    if (boards && mode<2) compare(!initialized)
+    if (mode===2 && archives[mode]?.rows.length) timeline(archives[mode].rows)
+    drawRanks()
+  }
+  figures(d)
+  models(d)
+  against(d)
+  selfplay(d)
+  drawStrength()
+  drawData()
+  $('since').textContent = d.first ? 'Self-play since '+new Date(d.first*1000).toLocaleDateString('en-GB',{dateStyle:'medium'}) : 'No self-play logged'
+  const tests = d.matches.reduce((n,r) => n+r.games,0)
+  $('matchCount').textContent = number(tests)+' games'
+  $('hint').textContent = tests ? 'Local and shared match logs. Changes are relative to the opponent in each test; short matches are noisy.' : 'No match logs here or in results/. Run scripts/elo.sh to start a match.'
+  const body = $('matches').querySelector('tbody')
   body.closest('table').hidden = !tests
   body.replaceChildren()
   for(const r of d.matches.slice().reverse()) {
     const row = element('tr','',body)
     for(const value of [r.date,r.version,r.kind==='Stockfish'?'Legacy calibration':r.kind,r.tc,number(r.games),`${r.wins} / ${r.draws} / ${r.losses}`,r.delta==null?r.elo:signed(r.delta)]) element('td',value ?? '—',row)
   }
-  chart()
 }
 let statsTag
 async function fetchJSON(path) {
@@ -328,7 +832,7 @@ async function refresh() {
     if(next) render(next)
     if(!data) throw Error('No results')
     $('status').className = ''; $('status').textContent = 'Live'
-  } catch { statsTag=null; $('status').className = 'error'; $('status').textContent = 'Stats offline' }
+  } catch (error) { if (data) console.warn(error); statsTag=null; $('status').className = 'error'; $('status').textContent = 'Stats offline' }
   waiting=false
   if(!document.hidden) timer=setTimeout(refresh,1000)
 }
@@ -356,10 +860,6 @@ async function ranks() {
     if(mode<2) compare(!initialized)
   } catch { $('rankings').textContent = 'CCRL rankings unavailable' }
   setTimeout(ranks, boards?.every(r=>r.status!=='unavailable') ? 3600000 : 60000)
-}
-function animate(node) {
-  node.classList.remove('changed')
-  requestAnimationFrame(()=>requestAnimationFrame(()=>node.classList.add('changed')))
 }
 const sources = document.querySelectorAll('#compare .tabs button')
 const archives = []
@@ -510,30 +1010,49 @@ document.addEventListener('visibilitychange',()=>{
 let tags = []
 function models(d) {
   const list = d.models || [], body = $('modelRows')
-  const signature = JSON.stringify(list)
+  const signature = JSON.stringify(list) + d.version
   if (body.dataset.signature === signature) return
   body.dataset.signature = signature
   tags = list.map(m => m.tag)
   body.replaceChildren()
+  if (!list.length) {
+    const cell = element('td', 'No v* tags in this checkout yet.', element('tr', '', body))
+    cell.colSpan = 9; cell.className = 'mute'
+  }
   list.forEach((m, i) => {
     const row = element('tr', '', body)
     if (m.version === d.version) row.className = 'current'
     const name = element('td', '', row)
     element('strong', 'v' + m.version, name)
-    element('small', (m.date || '') + (m.version === d.version ? ' · current' : ''), name)
-    element('td', m.summary, row).className = 'summary-text'
-    element('td', m.positions ? m.positions + ' positions' : '—', row)
-    element('td', m.bench ? number(m.bench) : '—', row)
-    element('td', m.previous ? `${m.previous.elo} vs v${m.previous.opponent}` : '—', row)
-    element('td', m.baseline || '—', row)
-    const ccrl = element('td', m.ccrl ? `${number(m.ccrl.blitz.elo)} / ${number(m.ccrl.standard.elo)}` : '—', row)
-    if (m.ccrl) ccrl.title = `Blitz ±${m.ccrl.blitz.margin} · 40/15 ±${m.ccrl.standard.margin} · ${gauntletText(m.ccrl)}`
-    element('td', m.stockfish ? '≈ ' + number(m.stockfish.elo) : '—', row)
+    element('span', (m.date || '') + (m.version === d.version ? ' · current' : '') + (m.built ? '' : ' · not built'), name).className = 'sub'
+    const what = element('td', '', row); what.className = 'what'
+    element('span', m.summary || '—', what)
+    what.title = m.summary
+    element('td', m.positions ? m.positions : '—', row).className = 'num'
+    element('td', m.bench ? number(m.bench) : '—', row).className = 'num mono'
+    const prev = element('td', '', row); prev.className = 'num'
+    if (m.previous) {
+      const strong = element('span', m.previous.gain != null ? `${elo(m.previous.gain)} ±${m.previous.margin}` : m.previous.elo, prev)
+      if (m.previous.gain != null) strong.className = m.previous.gain - m.previous.margin > 0 ? 'pos' : m.previous.gain + m.previous.margin < 0 ? 'neg' : ''
+      element('span', `vs v${m.previous.opponent} · ${number(m.previous.games)} g · ${m.previous.tc}`, prev).className = 'sub'
+      if (m.previous.wins != null) prev.title = `${m.previous.wins} wins, ${m.previous.losses} losses, ${m.previous.draws} draws`
+    } else prev.textContent = '—'
+    element('td', m.baseline || '—', row).className = 'num'
+    const ccrl = element('td', '', row); ccrl.className = 'num'
+    if (m.ccrl) {
+      element('span', `${number(m.ccrl.blitz.elo)} / ${number(m.ccrl.standard.elo)}`, ccrl).style.color = 'var(--blue)'
+      element('span', `±${m.ccrl.blitz.margin} · ${number(m.ccrl.games || 0)} g · ${m.ccrl.tc || ''}`, ccrl).className = 'sub'
+      ccrl.title = `Blitz ±${m.ccrl.blitz.margin} · 40/15 ±${m.ccrl.standard.margin} · ${gauntletText(m.ccrl)}`
+    } else ccrl.textContent = '—'
+    element('td', m.stockfish ? '≈ ' + number(m.stockfish.elo) : '—', row).className = 'num'
     const actions = element('td', '', row)
-    element('button', 'Play', actions).onclick = () => openBoard('human', m.tag)
+    const play = element('button', 'Play', actions)
+    play.className = 'ghost'
+    play.onclick = () => openBoard('human', m.tag)
     const rival = list[i + 1] || list[i - 1]
     if (rival) {
-      const watch = element('button', 'Watch vs v' + rival.version, actions)
+      const watch = element('button', 'Watch', actions)
+      watch.title = `Watch v${m.version} play v${rival.version}`
       watch.onclick = () => openBoard(m.tag, rival.tag, true)
     }
   })
@@ -736,39 +1255,119 @@ function drawEval(s) {
   tag.style.top = top ? '6px' : ''
   tag.style.bottom = top ? '' : '6px'
 }
-// Sounds as on chess.com, made with Web Audio rather than recorded: a knock of filtered noise for a
-// move, a sharper double knock for a capture, two knocks for castling, a bell for check, a chime at the end.
-let audio = null, heard = null, muted = localStorage.getItem('sound') === 'off'
-function knock(ctx, t, pitch, level) {
-  const n = Math.round(ctx.sampleRate * .07), buffer = ctx.createBuffer(1, n, ctx.sampleRate), data = buffer.getChannelData(0)
-  for (let i = 0; i < n; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-7 * i / n)
-  const source = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), gain = ctx.createGain()
-  source.buffer = buffer
-  filter.type = 'bandpass'
-  filter.frequency.value = pitch
-  filter.Q.value = 1.6
-  gain.gain.value = level
-  source.connect(filter).connect(gain).connect(ctx.destination)
+// Sounds, synthesised here and never recorded: a piece meeting a wooden board. Each contact is a
+// few decaying modes of a small wooden body at the inharmonic ratios of a free bar (1, 2.76, 5.40,
+// 8.93), a short thump of the board under it that drops slightly in pitch, and a few milliseconds of
+// band-passed noise for the contact itself, all through a gentle low-pass. Every sound is rendered
+// once offline, faded to zero at both ends and normalised to the same peak (-18 dBFS), then played
+// from that buffer: equal loudness, no clipping, no clicks. A few variants of each, slightly
+// detuned, keep a long game from sounding mechanical.
+let audio = null, heard = null, muted = localStorage.getItem('sound') === 'off', bank = null
+const PEAK = 10 ** (-18 / 20)
+const VARIANTS = [1, .982, 1.021]
+function contact(ctx, out, t, {pitch = 1, level = 1, body = 1, click = 1, ring = 1}) {
+  const f0 = 520 * pitch
+  for (const [ratio, amp, tau] of [[1, 1, .048], [2.76, .38, .021], [5.40, .14, .011], [8.93, .05, .006]]) {
+    const osc = ctx.createOscillator(), env = ctx.createGain()
+    osc.frequency.value = f0 * ratio
+    env.gain.setValueAtTime(0, t)
+    env.gain.linearRampToValueAtTime(amp * level, t + .0015)
+    env.gain.setTargetAtTime(0, t + .0015, tau * ring)
+    osc.connect(env).connect(out)
+    osc.start(t)
+    osc.stop(t + .0015 + tau * ring * 9)
+  }
+  const thump = ctx.createOscillator(), low = ctx.createGain()
+  thump.frequency.setValueAtTime(175 * pitch, t)
+  thump.frequency.exponentialRampToValueAtTime(128 * pitch, t + .03)
+  low.gain.setValueAtTime(0, t)
+  low.gain.linearRampToValueAtTime(.62 * body * level, t + .003)
+  low.gain.setTargetAtTime(0, t + .003, .03 * ring)
+  thump.connect(low).connect(out)
+  thump.start(t)
+  thump.stop(t + .3)
+  // Seeded noise: the same contact every time it is rendered.
+  const n = Math.round(ctx.sampleRate * .012), noise = ctx.createBuffer(1, n, ctx.sampleRate), samples = noise.getChannelData(0)
+  let seed = 0x9e3779b9 ^ Math.round(pitch * 1e4)
+  for (let i = 0; i < n; i++) { seed = (seed * 1664525 + 1013904223) >>> 0; samples[i] = seed / 2 ** 31 - 1 }
+  const source = ctx.createBufferSource(), band = ctx.createBiquadFilter(), burst = ctx.createGain()
+  source.buffer = noise
+  band.type = 'bandpass'
+  band.frequency.value = 2400 * pitch
+  band.Q.value = .9
+  burst.gain.setValueAtTime(0, t)
+  burst.gain.linearRampToValueAtTime(.5 * click * level, t + .0005)
+  burst.gain.setTargetAtTime(0, t + .0005, .0025)
+  source.connect(band).connect(burst).connect(out)
   source.start(t)
 }
-function bell(ctx, t, freq, length, level) {
-  const osc = ctx.createOscillator(), gain = ctx.createGain()
-  osc.frequency.value = freq
-  gain.gain.setValueAtTime(level, t)
-  gain.gain.exponentialRampToValueAtTime(.001, t + length)
-  osc.connect(gain).connect(ctx.destination)
-  osc.start(t)
-  osc.stop(t + length)
+function tone(ctx, out, t, freq, level, tau, partials = [[1, 1], [2, .18], [3.01, .05]], attack = .008) {
+  for (const [ratio, amp] of partials) {
+    const osc = ctx.createOscillator(), env = ctx.createGain()
+    osc.frequency.value = freq * ratio
+    env.gain.setValueAtTime(0, t)
+    env.gain.linearRampToValueAtTime(level * amp, t + attack)
+    env.gain.setTargetAtTime(0, t + attack, tau / ratio ** .5)
+    osc.connect(env).connect(out)
+    osc.start(t)
+    osc.stop(t + attack + tau * 8)
+  }
+}
+// Length of each sound in seconds, how it is made (`p` is the variant's detuning), and its fade-out.
+const SOUNDS = {
+  move: [.22, (c, o, t, p) => contact(c, o, t, {pitch: p})],
+  capture: [.26, (c, o, t, p) => {
+    contact(c, o, t, {pitch: 1.16 * p, level: .5, body: .35, click: .8})
+    contact(c, o, t + .03, {pitch: .84 * p, level: 1, body: 1.45, ring: 1.15})
+  }],
+  castle: [.29, (c, o, t, p) => {
+    contact(c, o, t, {pitch: 1.03 * p, level: .78, body: .8})
+    contact(c, o, t + .1, {pitch: .95 * p, level: .9, body: .9})
+  }],
+  check: [.28, (c, o, t, p) => {
+    contact(c, o, t, {pitch: p})
+    tone(c, o, t + .018, 1318.5 * p, .16, .07)
+  }],
+  promote: [.29, (c, o, t, p) => {
+    contact(c, o, t, {pitch: p})
+    tone(c, o, t + .03, 880 * p, .13, .045)
+    tone(c, o, t + .1, 1318.5 * p, .13, .055)
+  }],
+  end: [1.25, (c, o, t, p) => {
+    const partials = [[1, 1], [2, .22], [3.01, .06]]
+    tone(c, o, t, 293.66 * p, .5, .32, partials, .012)
+    tone(c, o, t + .16, 392 * p, .5, .36, partials, .012)
+  }, .35]}
+async function renderSound(kind, variant = 0, rate = audio?.sampleRate || 48000, normalise = true) {
+  const [length, make, fade = .025] = SOUNDS[kind], frames = Math.ceil(length * rate)
+  const ctx = new OfflineAudioContext(1, frames, rate)
+  const lowpass = ctx.createBiquadFilter(), master = ctx.createGain()
+  lowpass.type = 'lowpass'
+  lowpass.frequency.value = 6000
+  lowpass.Q.value = 0
+  master.gain.setValueAtTime(1, length - fade)
+  master.gain.linearRampToValueAtTime(0, length - .002)
+  lowpass.connect(master).connect(ctx.destination)
+  make(ctx, lowpass, .002, VARIANTS[variant])
+  const buffer = await ctx.startRendering(), samples = buffer.getChannelData(0)
+  let peak = 0
+  for (const s of samples) peak = Math.max(peak, Math.abs(s))
+  if (normalise && peak) for (let i = 0; i < samples.length; i++) samples[i] *= PEAK / peak
+  return buffer
+}
+function prepareSounds() {
+  if (bank || !audio) return
+  bank = {}
+  for (const kind of Object.keys(SOUNDS))
+    Promise.all(VARIANTS.map((_, i) => renderSound(kind, i))).then(list => bank[kind] = list, () => {})
 }
 function sound(kind, ctx = audio, delay = 0) {
-  if (!ctx) return
-  const t = ctx.currentTime + .01 + delay
-  if (kind === 'end') { bell(ctx, t, 523, .3, .2); bell(ctx, t + .16, 784, .5, .2); return }
-  knock(ctx, t, kind === 'capture' ? 1500 : 950, kind === 'capture' ? 1.6 : 1.1)
-  if (kind === 'capture') knock(ctx, t + .04, 700, .9)
-  if (kind === 'castle') knock(ctx, t + .1, 950, 1.1)
-  if (kind === 'check') bell(ctx, t + .02, 880, .18, .12)
-  if (kind === 'promote') { bell(ctx, t + .02, 660, .12, .1); bell(ctx, t + .1, 990, .2, .1) }
+  const variants = bank?.[kind]
+  if (!ctx || !variants) return
+  const source = ctx.createBufferSource()
+  source.buffer = variants[Math.floor(Math.random() * variants.length)]
+  source.connect(ctx.destination)
+  source.start(ctx.currentTime + .005 + delay)
 }
 const soundOf = m => m.includes('=') ? 'promote' : /[+#]/.test(m) ? 'check' : m.includes('x') ? 'capture' : m.startsWith('O-O') ? 'castle' : 'move'
 function moveSound(s) {
@@ -872,6 +1471,7 @@ function openBoard(white, black, start = false) {
   // Browsers let a page make sound only after a click; this runs from one.
   audio ??= new AudioContext()
   audio.resume()
+  prepareSounds()
   if (!$('arena').open) $('arena').showModal()
   poll()
   if (start || white) newGame()
@@ -917,5 +1517,12 @@ drawSound()
 new ResizeObserver(() => { if (game) drawReview(game) }).observe($('graph'))
 
 refresh(); ranks(); hardware().catch(()=>{$('profile').textContent='Benchmark unavailable.'})
+// Sections below the first screen fade in as they reach the viewport.
+const reveal = new IntersectionObserver(entries => entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); reveal.unobserve(e.target) } }), {rootMargin: '0px 0px -8% 0px'})
+if (!still.matches) document.querySelectorAll('main > section').forEach(node => {
+  if (node.getBoundingClientRect().top < innerHeight) return
+  node.classList.add('reveal')
+  reveal.observe(node)
+})
 </script>
 </html>

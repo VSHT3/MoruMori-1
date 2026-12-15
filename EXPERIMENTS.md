@@ -786,8 +786,8 @@ volume.
 | 312 against 625, equal time | +30.0 +/- 15.6 | adopted, later reversed to 1250 |
 | Positions beside the game (`siblings`) | +71.9 +/- 11.9 at equal time | adopted |
 | Random moves in the game (`explore 20`) | +1 against -1 for plain data | inconclusive |
-| Exact node budget (`hard`) | 1.6x the positions per hour; strength not measured | open |
-| Adaptive budget (`adaptive MIN K T`) | not measured | open |
+| Exact node budget (`hard`) | -10.8 against +0.3 for plain 312, equal time (about -11 +/- 19) | rejected |
+| Adaptive budget (`adaptive MIN K T`) | +12.0 +/- 15.7 over fixed 625, equal time | inconclusive |
 | Error-focused selection (`focus K T`) | 57.7 against 55.7 random and 52.1 all | rejected |
 | Label calibration to the 20,000-node scale | +7.1 against +1.1 for the recipe | inconclusive |
 
@@ -901,10 +901,13 @@ volume.
   nodes on average and its side search 238 (506 per record); a "625"
   search about 1,100.
 - Verdict: adopted for a time (1.69B-position set: half at 312 or 156
-  nodes). With 0.2.5, generation moved back to 1250 nodes (side positions
-  625) on all machines: "at this scale more cheap positions stopped
-  paying". The measurement behind that sentence is not recorded
-  (*uncertain*); 156 nodes was never measured on its own.
+  nodes). 156 against 312 at equal time (the same three-way match as
+  `hard` below): +10.6 against +0.3, about +10 +/- 19, inconclusive.
+  With 0.2.5, generation moved to 1250 nodes (side positions 625) on all
+  machines. That was a decision, not a measured result: a network on the
+  1.69B set was -7 +/- 15 against 0.2.4 and the same recipe on 0.2.4's
+  377M was 0.0 +/- 13.6, so more cheap positions had stopped paying. 1250
+  against 312 at equal positions is still to be measured.
 
 ### Positions beside the game (`datagen ... siblings N`)
 
@@ -958,9 +961,13 @@ volume.
 - Measured: cost only: 320 to 321 nodes per record at `nodes 312,
   siblings 1000` instead of about 505, 38% fewer cycles, 1.6 times the
   positions per hour.
-- Result: whether those labels are worth as much was being tested at equal
-  time, with 156 nodes; no result is recorded.
-- Verdict: open; option in `main`, off.
+- Result: three-way match at equal generating time (caelestia, 60 minutes
+  each; 512 wide, 30,000 nodes, 1348 games per player): plain 312 +0.3,
+  `hard` 312 -10.8, 156 +10.6 (each +/- about 14 in the pool), so `hard`
+  about -11 +/- 19 against plain. The cheaper labels cost what the extra
+  positions gain. Log: Nimue `data/runs/20261215-rnd/m-split3.log`.
+- Verdict: rejected; the option is still in `main` (off) and should be
+  deleted under the rule in `AGENTS.md`.
 - Code: `e50fd40`.
 
 ### Adaptive node budget (`datagen ... adaptive MIN K T`)
@@ -968,8 +975,13 @@ volume.
 - Date: 2026-12-15.
 - What and why: a data search ends once it has MIN nodes, the best move
   held for K iterations and the scores stayed within T.
-- Result: no measurement recorded.
-- Verdict: open; option in `main`, off.
+- Result: `adaptive 1250 ...` against fixed 625 at equal generating time
+  (caelestia; 512 wide, 30,000 nodes, 1010 games): +12.0 +/- 15.7 (log:
+  Nimue `data/runs/20261215-rnd/m-adaptive.log`). The adaptive rule spent
+  about the same nodes per record but less on settled positions (median
+  640 against 960) and more on unsettled ones (p99 4,096 against 2,944).
+- Verdict: inconclusive; option in `main`, off.
+- To extend: a longer equal-time test, and against 312/1250 fixed.
 - Code: `4ec15f1` (search hook `Limits::settle`).
 
 ### Error-focused data generation (`datagen ... focus K T`)
@@ -1330,11 +1342,18 @@ Ideas with code but no result, or only proposed, so that nobody takes
 them for tested. Sources in `TODO.md` and `COORDINATION.md`.
 
 - Built, not measured: `openings2` (eight-ply openings filtered by our
-  search, `69a64e7`); a network head beyond one layer (pairwise, small
-  further layers; started 2026-12-15, no result recorded); endgame
-  bitbases KPK/KRK/KQK (unfinished branch, never verified); CCRL build
-  flags `x86-64-v3` without BMI2 (`8b4af52`; fixed a software popcount);
-  default `Hash` 256 MB (`f739686`).
+  search, `69a64e7`); endgame bitbases KPK/KRK/KQK (unfinished branch,
+  never verified); CCRL build flags `x86-64-v3` without BMI2 (`8b4af52`;
+  fixed a software popcount); default `Hash` 256 MB (`f739686`).
+- Measured outside `HISTORY.md`, 2026-12-15: a network head beyond one
+  layer (pairwise product, then 16x32 or 32x32 hidden layers; ArchHead):
+  held-out loss 3-4% lower and +15.5 to +32.1 at equal nodes, but -19.6
+  to -52.7 at equal compute (1010 games each, 30,000 nodes against the
+  single layer at its extra node count), because the head costs about as
+  much as the whole single-layer evaluation. Rejected for now; code
+  `d7f90a1` on Nimue in `~/checkouts/archhead`, not in `main`. To extend:
+  if the evaluation gets slower anyway (wider first layer), the head's
+  relative cost falls.
 - Proposed, not built: draw contempt or a varied draw score; low-ply
   history; quiescence move-count pruning; less time on a found mate and a
   best-move-change count that halves; AVX-512 or AVX-VNNI output layer;

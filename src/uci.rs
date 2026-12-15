@@ -15,6 +15,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Stack for the thread that runs the main search worker.
 const SEARCH_STACK: usize = 32 << 20;
+/// Hash table size in MB until the GUI sets one: what the CCRL testers
+/// asked engines to default to.
+const DEFAULT_HASH: usize = 256;
 
 pub struct Engine {
     pub pos: Position,
@@ -221,7 +224,7 @@ fn perft_divide(pos: &Position, depth: u32) {
 }
 
 pub fn run() {
-    let mut engine = Engine::new(64, 1);
+    let mut engine = Engine::new(DEFAULT_HASH, 1);
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         let tokens: Vec<&str> = line.split_whitespace().collect();
@@ -230,7 +233,7 @@ pub fn run() {
             "uci" => {
                 println!("id name {NAME} {VERSION}");
                 println!("id author Damián and Alex (Slovakia)");
-                println!("option name Hash type spin default 64 min 1 max 1048576");
+                println!("option name Hash type spin default {DEFAULT_HASH} min 1 max 1048576");
                 println!("option name Threads type spin default 1 min 1 max 512");
                 println!("option name Move Overhead type spin default 10 min 0 max 5000");
                 println!("option name EvalFile type string default <built-in>");

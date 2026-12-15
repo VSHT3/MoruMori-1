@@ -141,7 +141,7 @@ Estimated strength: about 3,600 on the Blitz scale and 3,540 on 40/15 (± 49), o
 Windows x64 AVX2 download: {url}
 SHA-256: {digest}
 
-Extract the ZIP and load the .exe in a UCI GUI. The network is embedded; no external files, opening book or tablebases are used. UCI options: Hash, Threads, Move Overhead, EvalFile (leave it built-in). Recommended: 1 thread, 256 MB hash, pondering off (not supported).
+Extract the ZIP and load the .exe in a UCI GUI. The network is embedded; no external files, opening book or tablebases are used. UCI options: Hash, Threads, Move Overhead, EvalFile (leave it built-in). Defaults: 1 thread, 256 MB hash; pondering is not supported.
 
 Thanks for your time!
 Damián and Alex'''

@@ -154,7 +154,8 @@ on (`target-cpu=native`, see `.cargo/config.toml`).
 | `MoruMori-1 perft` | Move-generator self-test against known node counts. |
 | `MoruMori-1 datagen <file> ...` | Plays self-play games and writes training positions (see below). |
 
-UCI options: `Hash` (MB), `Threads`, `Move Overhead` (ms), `EvalFile`
+UCI options: `Hash` (MB, default 256), `Threads` (default 1),
+`Move Overhead` (ms, default 10), `EvalFile`
 (a network file to use instead of the built-in one; `<none>` switches to the
 hand-written evaluation) and `NodeTime`, for testing only: when set, the
 engine counts that many nodes as one millisecond and keeps its own clock for

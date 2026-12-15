@@ -5,7 +5,7 @@
 # 0 10, at most MAXROUNDS game pairs) and writes one line per switch.
 #
 #   scripts/screen.sh                          every fixed-node switch that is off
-#   scripts/screen.sh f_cont_corr f_nmp_cut    these
+#   scripts/screen.sh f_hindsight f_nmp_cut    these
 #   scripts/screen.sh f_a+f_b rfp_margin=90    two switches together; a value
 #   NODES=30000  MAXROUNDS=1000 (2,000 games)  CONC=<all cores>  AFFINITY=16-31
 #

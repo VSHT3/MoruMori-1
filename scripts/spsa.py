@@ -52,7 +52,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ALPHA, GAMMA, A_RATIO = 0.602, 0.101, 0.1
 # Constants whose idea is behind a switch: tuned only with the switch on.
-GATED = {"corr_cont": "f_cont_corr", "corr_piece": "f_piece_corr"}
+GATED = {"corr_piece": "f_piece_corr"}
 ADJUDICATION = ["-resign", "movecount=3", "score=600", "-draw", "movenumber=34", "movecount=8", "score=20"]
 
 
@@ -334,7 +334,7 @@ def main():
     ap.add_argument("--nodes", type=int, help="fixed nodes per move instead of a clock")
     ap.add_argument("--hash", type=int, default=16)
     ap.add_argument("--option", action="append", default=[], metavar="NAME=VALUE",
-                    help="fixed UCI option for both sides, e.g. f_cont_corr=1 (repeatable)")
+                    help="fixed UCI option for both sides, e.g. f_piece_corr=1 (repeatable)")
     ap.add_argument("--only", nargs="*", help="tune just these constants")
     ap.add_argument("--exclude", nargs="*", default=[], help="leave these constants at their values")
     ap.add_argument("--start", action="append", default=[], metavar="NAME=VALUE",

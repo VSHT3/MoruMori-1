@@ -113,14 +113,12 @@ params! {
     tm_stability = 5, 0, 10, 0.5;
     tm_nodes = 146, 80, 220, 7.0;
 
-    // Strength of the continuation correction history, in 1/256ths.
-    corr_cont = 256, 64, 600, 24.0;
-    // ... and of the minor-piece and major-piece correction histories.
+    // Strength of the minor-piece and major-piece correction histories, in
+    // 1/256ths.
     corr_piece = 200, 64, 600, 24.0;
 
     // Experimental switches (0 = off, 1 = on), to be settled by matches.
     f_halfmove = 0, 0, 1;
-    f_cont_corr = 0, 0, 1;
     f_threat_hist = 0, 0, 1;
     f_pawn_hist = 0, 0, 1;
     f_qs_see = 0, 0, 1;

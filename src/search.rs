@@ -139,7 +139,6 @@ pub struct Worker {
     pub sh: Arc<Shared>,
     main_hist: Vec<i16>,    // [side][from attacked][to attacked][from-to]
     pawn_hist: Vec<i16>,    // [pawn hash][piece-to]
-    cont_corr: Vec<i16>,    // [previous piece-to][the one before]
     capt_hist: Vec<i16>,    // [piece][to][captured type]
     cont_hist: Vec<i16>,    // [previous piece-to (+1 empty row)][piece-to]
     pawn_corr: Vec<i16>,    // [side][pawn hash]
@@ -444,7 +443,6 @@ impl Worker {
             sh,
             main_hist: vec![0; 2 * 4 * 4096],
             pawn_hist: optional(f_pawn_hist() != 0, PAWN_HIST * 768),
-            cont_corr: optional(f_cont_corr() != 0, 769 * 769),
             capt_hist: vec![0; 12 * 64 * 7],
             cont_hist: vec![0; 769 * 768],
             pawn_corr: vec![0; 2 * CORR_SIZE],
@@ -474,7 +472,6 @@ impl Worker {
     pub fn clear(&mut self) {
         self.main_hist.fill(0);
         self.pawn_hist.fill(0);
-        self.cont_corr.fill(0);
         self.capt_hist.fill(0);
         self.cont_hist.fill(0);
         self.pawn_corr.fill(0);
@@ -565,14 +562,8 @@ impl Worker {
         ]
     }
 
-    /// Slot of the continuation correction table: the last two moves played.
     #[inline(always)]
-    fn cont_corr_index(&self, ply: usize) -> usize {
-        self.stack[ply + SS - 1].cont * 769 + self.stack[ply + SS - 2].cont
-    }
-
-    #[inline(always)]
-    fn corrected(&self, pos: &Position, mut raw: i32, ply: usize) -> i32 {
+    fn corrected(&self, pos: &Position, mut raw: i32) -> i32 {
         if f_halfmove() != 0 {
             // The fifty-move counter running up drains the winning chances.
             raw = raw * (200 - (pos.halfmove as i32).min(100)) / 200;
@@ -580,9 +571,6 @@ impl Worker {
         let [p, w, b] = Self::corr_indices(pos);
         let mut corr = self.pawn_corr[p] as i32 * corr_pawn()
             + (self.nonpawn_corr[w] as i32 + self.nonpawn_corr[b] as i32) * corr_nonpawn();
-        if f_cont_corr() != 0 {
-            corr += self.cont_corr[self.cont_corr_index(ply)] as i32 * corr_cont();
-        }
         if f_piece_corr() != 0 {
             let [minor, major] = Self::piece_corr_indices(pos);
             corr += (self.piece_corr[minor] as i32 + self.piece_corr[major] as i32) * corr_piece();
@@ -590,8 +578,7 @@ impl Worker {
         (raw + corr / 256 / CORR_GRAIN).clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1)
     }
 
-    fn update_correction(&mut self, pos: &Position, diff: i32, depth: i32, ply: usize) {
-        let cont = self.cont_corr_index(ply);
+    fn update_correction(&mut self, pos: &Position, diff: i32, depth: i32) {
         let [p, w, b] = Self::corr_indices(pos);
         let weight = (depth + 1).min(16);
         let target = diff.clamp(-CORR_MAX / CORR_GRAIN * 4, CORR_MAX / CORR_GRAIN * 4) * CORR_GRAIN;
@@ -602,9 +589,6 @@ impl Worker {
         upd(&mut self.pawn_corr[p]);
         upd(&mut self.nonpawn_corr[w]);
         upd(&mut self.nonpawn_corr[b]);
-        if f_cont_corr() != 0 {
-            upd(&mut self.cont_corr[cont]);
-        }
         if f_piece_corr() != 0 {
             let [minor, major] = Self::piece_corr_indices(pos);
             upd(&mut self.piece_corr[minor]);
@@ -713,7 +697,7 @@ impl Worker {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => self.evaluate(pos, ply),
             };
-            static_eval = self.corrected(pos, raw_eval, ply);
+            static_eval = self.corrected(pos, raw_eval);
             best = static_eval;
             if let Some(e) = entry {
                 if e.bound == BOUND_EXACT
@@ -895,7 +879,7 @@ impl Worker {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => self.evaluate(pos, ply),
             };
-            static_eval = self.corrected(pos, raw_eval, ply);
+            static_eval = self.corrected(pos, raw_eval);
             eval = static_eval;
             if let Some(e) = entry {
                 if e.bound == BOUND_EXACT
@@ -1284,7 +1268,7 @@ impl Worker {
                 && !(bound == BOUND_UPPER && best_score >= static_eval)
                 && best_score.abs() < MATE_IN_MAX
             {
-                self.update_correction(pos, best_score - static_eval, depth, ply);
+                self.update_correction(pos, best_score - static_eval, depth);
             }
         }
         best_score

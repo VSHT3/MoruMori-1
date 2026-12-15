@@ -711,7 +711,7 @@ impl Worker {
                 if f_fh_damp() != 0 && best.abs() < MATE_IN_MAX {
                     best = (best + beta) / 2;
                 }
-                if entry.is_none() {
+                if entry.is_none_or(|e| e.bound == BOUND_NONE) {
                     self.sh.tt.store(pos.hash, Move::NONE, best, raw_eval, 0, BOUND_LOWER, false, ply);
                 }
                 return best;
@@ -877,7 +877,15 @@ impl Worker {
         } else {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
-                _ => self.evaluate(pos, ply),
+                _ => {
+                    let raw = self.evaluate(pos, ply);
+                    // Keep it at once: a node cut before its end and visited
+                    // again then skips the network.
+                    if excluded.is_none() {
+                        self.sh.tt.store(pos.hash, Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, tt_pv, ply);
+                    }
+                    raw
+                }
             };
             static_eval = self.corrected(pos, raw_eval);
             eval = static_eval;

@@ -5,6 +5,9 @@
 use crate::types::*;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 
+/// Entry that holds only the static evaluation: its score means nothing
+/// and it can never cut, bound a score or vouch for a move.
+pub const BOUND_NONE: u8 = 0;
 pub const BOUND_UPPER: u8 = 1;
 pub const BOUND_LOWER: u8 = 2;
 pub const BOUND_EXACT: u8 = 3;
@@ -233,6 +236,10 @@ impl TT {
                 break;
             }
             if e[0].load(Relaxed) ^ data == hash {
+                // An evaluation is never worth more than what is already known.
+                if bound == BOUND_NONE {
+                    return;
+                }
                 let old = unpack(data);
                 let old_age = (data >> 59) as u8;
                 if mv.is_none() {

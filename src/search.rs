@@ -1190,21 +1190,6 @@ impl Worker {
             };
             self.sh.tt.store(pos.hash, best_move, best_score, raw_eval, depth, bound, tt_pv, ply);
 
-            // Nothing worked here, so the opponent's last move was a good one.
-            if f_prior_hist() != 0 && bound == BOUND_UPPER && !root {
-                let prev = self.stack[s - 1];
-                if !prev.mv.is_none() && !prev.mv.is_noisy() {
-                    let bonus = (hist_mult() * depth - hist_sub()).min(hist_max());
-                    gravity(&mut self.main_hist[main_index(pos.stm ^ 1, prev.threats, prev.mv)], bonus);
-                    for back in [2, 3, 5] {
-                        let row = self.stack[s - back].cont;
-                        if row != CONT_NONE {
-                            gravity(&mut self.cont_hist[row * 768 + prev.cont], bonus);
-                        }
-                    }
-                }
-            }
-
             // Teach the correction tables how far off the static evaluation was.
             if !in_check
                 && !best_move.is_noisy()

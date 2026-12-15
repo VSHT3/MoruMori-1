@@ -120,7 +120,6 @@ params! {
     f_threat_hist = 0, 0, 1;
     f_pawn_hist = 0, 0, 1;
     f_qs_see = 0, 0, 1;
-    f_prior_hist = 0, 0, 1;
     f_eval_hist = 0, 0, 1;
     f_capt_fut = 0, 0, 1;
     f_cutoff_cnt = 0, 0, 1;

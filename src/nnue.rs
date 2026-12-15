@@ -5,8 +5,12 @@
 //! that the viewer's king is always on files a-d, and selected by which
 //! bucket the viewer's king stands in. The features of a view are summed
 //! into an "accumulator" of `HIDDEN` numbers, which changes by only a few
-//! additions and subtractions per move; a single output layer, chosen by how
-//! many pieces remain, turns the two accumulators into a score.
+//! additions and subtractions per move. In a network of format version 2 a
+//! single output layer, chosen by how many pieces remain, turns the two
+//! accumulators into a score. Version 3 puts two small hidden layers in
+//! between (`L1` and `L2` wide, also chosen by piece count): the clamped
+//! accumulators, multiplied half by half (`PAIRWISE`) or squared, become
+//! 8-bit inputs of the first, whose many zeros are skipped.
 //!
 //! Accumulators live on a stack indexed by search ply and are brought up to
 //! date lazily: a node that never asks for an evaluation never pays for one.
@@ -19,8 +23,9 @@ use crate::position::Position;
 use crate::types::*;
 use std::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 
-// HIDDEN, INPUT_BUCKETS, OUTPUT_BUCKETS and KING_BUCKETS: the shape of the
-// network this binary is built for, read from the network file by build.rs.
+// HIDDEN, INPUT_BUCKETS, OUTPUT_BUCKETS, KING_BUCKETS, L1, L2 and PAIRWISE:
+// the shape of the network this binary is built for, read from the network
+// file by build.rs.
 include!(concat!(env!("OUT_DIR"), "/arch.rs"));
 
 /// Accumulator values are stored in 255ths.
@@ -28,20 +33,47 @@ const QA: i32 = 255;
 const SCALE: i64 = 400;
 
 const MAGIC: &[u8; 4] = b"MGNA";
-const VERSION: u32 = 2;
+const VERSION: u32 = if HEAD { 3 } else { 2 };
 const HEADER: usize = 64;
+
+/// Whether hidden layers follow the accumulators (format version 3).
+const HEAD: bool = L1 > 0;
+/// Inputs of the first hidden layer from each side.
+const SIDE_IN: usize = if PAIRWISE { HIDDEN / 2 } else { HIDDEN };
+/// Hidden-layer activations are integers from 0 to this, standing for 0 to 1.
+const ACT: i32 = 127;
+/// The first layer's sums are in 128ths of an activation unit (its weights
+/// are stored in 128ths), the second layer's in 2^17ths (the trainer chooses
+/// the scale of its weights so).
+const L1_SHIFT: i32 = 7;
+const L2_SHIFT: i32 = 17;
+/// Scale of the weights of the output layer after the hidden layers.
+const L3_SCALE: i64 = 256;
 
 #[repr(C, align(64))]
 pub struct Network {
     ft_weights: [[i16; HIDDEN]; INPUT_BUCKETS * 768],
     ft_bias: [i16; HIDDEN],
-    /// At most 127 in magnitude, in `qb`-ths.
+    /// At most 127 in magnitude, in `qb`-ths. Unused with hidden layers.
     out_weights: [[i16; 2 * HIDDEN]; OUTPUT_BUCKETS],
     out_bias: [i32; OUTPUT_BUCKETS],
     /// Scale of the output weights, chosen by the trainer to use their full range.
     qb: i32,
     /// For dividing by `QA * qb` with a multiplication (see `Divisor`).
     unscale: Divisor,
+    /// The hidden layers, one set per output bucket. The first layer's
+    /// weights are held by groups of four inputs: those of inputs 4c..4c+4
+    /// for output j start at 4 * L1 * c + 4 * j, so that one group of
+    /// inputs meets one contiguous block of weights. The second layer's by
+    /// pairs of inputs: input j, output k at L2 * (j & !1) + 2 * k + (j & 1),
+    /// so that a pair of inputs meets one contiguous row of 16-bit pairs.
+    l1_weights: [[i8; 2 * SIDE_IN * L1]; OUTPUT_BUCKETS],
+    l1_bias: [[i32; L1]; OUTPUT_BUCKETS],
+    l2_weights: [[i16; L1 * L2]; OUTPUT_BUCKETS],
+    l2_bias: [[i32; L2]; OUTPUT_BUCKETS],
+    /// 16-bit values, held in 32 bits.
+    l3_weights: [[i32; L2]; OUTPUT_BUCKETS],
+    l3_bias: [i32; OUTPUT_BUCKETS],
 }
 
 /// Division of a 64-bit value by a fixed positive number, done as a
@@ -69,8 +101,12 @@ impl Divisor {
 }
 
 /// Bytes of weights in a network file.
-const BODY: usize =
-    2 * (INPUT_BUCKETS * 768 * HIDDEN + HIDDEN + OUTPUT_BUCKETS * 2 * HIDDEN) + 4 * OUTPUT_BUCKETS;
+const BODY: usize = if HEAD {
+    2 * (INPUT_BUCKETS * 768 * HIDDEN + HIDDEN)
+        + OUTPUT_BUCKETS * (2 * SIDE_IN * L1 + 4 * L1 + 2 * L2 * L1 + 4 * L2 + 2 * L2 + 4)
+} else {
+    2 * (INPUT_BUCKETS * 768 * HIDDEN + HIDDEN + OUTPUT_BUCKETS * 2 * HIDDEN) + 4 * OUTPUT_BUCKETS
+};
 
 static NETWORK: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
 
@@ -81,6 +117,26 @@ static EMBEDDED: &[u8] = include_bytes!(env!("MORUMORI_BUNDLED_NET"));
 #[inline(always)]
 pub fn network() -> Option<&'static Network> {
     unsafe { NETWORK.load(Relaxed).as_ref() }
+}
+
+/// Little-endian numbers read one after another.
+struct Reader<'a>(&'a [u8]);
+
+impl Reader<'_> {
+    fn take<const N: usize>(&mut self) -> [u8; N] {
+        let (head, rest) = self.0.split_at(N);
+        self.0 = rest;
+        head.try_into().unwrap()
+    }
+    fn i8(&mut self) -> i8 {
+        i8::from_le_bytes(self.take())
+    }
+    fn i16(&mut self) -> i16 {
+        i16::from_le_bytes(self.take())
+    }
+    fn i32(&mut self) -> i32 {
+        i32::from_le_bytes(self.take())
+    }
 }
 
 fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
@@ -97,15 +153,19 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
             "network shape {shape:?} does not match this build ({HIDDEN}, {INPUT_BUCKETS}, {OUTPUT_BUCKETS}) or its king buckets"
         ));
     }
+    let head = (word(13) as usize & 0xFFFF, word(13) as usize >> 16, word(14) & 1 == 1);
+    if HEAD && head != (L1, L2, PAIRWISE) {
+        return Err(format!("network hidden layers {head:?} do not match this build ({L1}, {L2}, {PAIRWISE})"));
+    }
     let qb = word(12) as i32;
-    if !(1..=1024).contains(&qb) {
+    if !HEAD && !(1..=1024).contains(&qb) {
         return Err(format!("network output scale {qb} out of range"));
     }
     let body = &bytes[HEADER..];
     if body.len() != BODY {
         return Err(format!("network file holds {} bytes of weights, expected {BODY}", body.len()));
     }
-    // The struct is plain i16 arrays in file order; any padding stays zero.
+    // The struct is plain integer arrays; what the file does not fill stays zero.
     let layout = std::alloc::Layout::new::<Network>();
     let mut net = unsafe {
         let p = std::alloc::alloc_zeroed(layout) as *mut Network;
@@ -114,28 +174,75 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
         }
         Box::from_raw(p)
     };
-    let (words, biases) = body.split_at(BODY - 4 * OUTPUT_BUCKETS);
-    let mut values = words.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]));
-    let mut fill = |dst: &mut [i16]| dst.iter_mut().for_each(|d| *d = values.next().unwrap());
-    net.ft_weights.iter_mut().for_each(|row| fill(row));
-    fill(&mut net.ft_bias);
-    net.out_weights.iter_mut().for_each(|row| fill(row));
-    for (dst, b) in net.out_bias.iter_mut().zip(biases.chunks_exact(4)) {
-        *dst = i32::from_le_bytes(b.try_into().unwrap());
-    }
-    net.qb = qb;
-    net.unscale = Divisor::new((QA * qb) as u64);
-    if net.out_weights.iter().flatten().any(|w| w.unsigned_abs() > 127) {
-        return Err("network output weight out of range".into());
-    }
+    let mut r = Reader(body);
+    net.ft_weights.iter_mut().flatten().for_each(|d| *d = r.i16());
+    net.ft_bias.iter_mut().for_each(|d| *d = r.i16());
     // The evaluation adds up 16- and 32-bit numbers without checking, so a
     // file is only accepted if no position can make them overflow: at most
-    // 32 pieces add their weights to an accumulator, and every activation
-    // is at most QA.
+    // 32 pieces add their weights to an accumulator, every activation of
+    // the accumulators is at most QA, and every hidden one at most ACT.
     let largest = |values: &[i16]| values.iter().map(|w| w.unsigned_abs() as u64).max().unwrap_or(0);
     let input = net.ft_weights.iter().map(|row| largest(row)).max().unwrap_or(0);
     if 32 * input + largest(&net.ft_bias) > i16::MAX as u64 {
         return Err("network input weights could overflow an accumulator".into());
+    }
+    if HEAD {
+        let fits = |weights: u64, bias: i32, most: u64| most * weights + bias.unsigned_abs() as u64 <= i32::MAX as u64;
+        let square = (ACT * ACT) as u64;
+        let mut l1_sums = [[0u64; L1]; OUTPUT_BUCKETS];
+        for b in 0..OUTPUT_BUCKETS {
+            for j in 0..L1 {
+                for i in 0..2 * SIDE_IN {
+                    let w = r.i8();
+                    // The vector code adds two products of 8 bits in 16.
+                    if w == i8::MIN {
+                        return Err("network hidden-layer weight out of range".into());
+                    }
+                    l1_sums[b][j] += w.unsigned_abs() as u64;
+                    net.l1_weights[b][4 * L1 * (i / 4) + 4 * j + i % 4] = w;
+                }
+            }
+        }
+        for b in 0..OUTPUT_BUCKETS {
+            for j in 0..L1 {
+                net.l1_bias[b][j] = r.i32();
+                if !fits(l1_sums[b][j], net.l1_bias[b][j], ACT as u64) {
+                    return Err("network first hidden layer could overflow".into());
+                }
+            }
+        }
+        for b in 0..OUTPUT_BUCKETS {
+            for k in 0..L2 {
+                for j in 0..L1 {
+                    net.l2_weights[b][L2 * (j & !1) + 2 * k + (j & 1)] = r.i16();
+                }
+            }
+        }
+        for b in 0..OUTPUT_BUCKETS {
+            for k in 0..L2 {
+                net.l2_bias[b][k] = r.i32();
+                let weights = (0..L1).map(|j| net.l2_weights[b][L2 * (j & !1) + 2 * k + (j & 1)].unsigned_abs() as u64).sum();
+                if !fits(weights, net.l2_bias[b][k], square) {
+                    return Err("network second hidden layer could overflow".into());
+                }
+            }
+        }
+        net.l3_weights.iter_mut().flatten().for_each(|d| *d = r.i16() as i32);
+        for b in 0..OUTPUT_BUCKETS {
+            net.l3_bias[b] = r.i32();
+            let weights = net.l3_weights[b].iter().map(|w| w.unsigned_abs() as u64).sum();
+            if !fits(weights, net.l3_bias[b], square) {
+                return Err("network output layer could overflow".into());
+            }
+        }
+        return Ok(net);
+    }
+    net.out_weights.iter_mut().flatten().for_each(|d| *d = r.i16());
+    net.out_bias.iter_mut().for_each(|d| *d = r.i32());
+    net.qb = qb;
+    net.unscale = Divisor::new((QA * qb) as u64);
+    if net.out_weights.iter().flatten().any(|w| w.unsigned_abs() > 127) {
+        return Err("network output weight out of range".into());
     }
     let heaviest =
         net.out_weights.iter().map(|row| row.iter().map(|w| w.unsigned_abs() as u64).sum::<u64>()).max().unwrap_or(0);
@@ -361,7 +468,7 @@ fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &P
 /// that the multiply-adds do not wait on each other.
 #[cfg(target_feature = "avx2")]
 mod avx2 {
-    use super::{HIDDEN, QA};
+    use super::{HIDDEN, L1, L2, QA};
     use core::arch::x86_64::*;
 
     #[inline(always)]
@@ -434,6 +541,280 @@ mod avx2 {
             _mm_cvtsi128_si32(s)
         }
     }
+
+    /// One side's inputs of the first hidden layer, `transform_scalar`'s
+    /// bytes, from the accumulator whose 16 values at `i` are `acc(i)`
+    /// (each `i` asked for once).
+    #[inline(always)]
+    pub unsafe fn transform(out: *mut u8, mut acc: impl FnMut(usize) -> __m256i) {
+        use super::{PAIRWISE, SIDE_IN};
+        unsafe {
+            let zero = _mm256_setzero_si256();
+            let qa = _mm256_set1_epi16(QA as i16);
+            let clamp = |v| _mm256_min_epi16(_mm256_max_epi16(v, zero), qa);
+            let mut i = 0;
+            while i < SIDE_IN {
+                let (a0, a1) = (clamp(acc(i)), clamp(acc(i + 16)));
+                let (b0, b1) =
+                    if PAIRWISE { (clamp(acc(i + HIDDEN / 2)), clamp(acc(i + HIDDEN / 2 + 16))) } else { (a0, a1) };
+                // At most 255 * 255 + 256, which fits 16 bits unsigned; the
+                // 256 rounds the division to nearest.
+                let half = _mm256_set1_epi16(256);
+                let p0 = _mm256_srli_epi16::<9>(_mm256_add_epi16(_mm256_mullo_epi16(a0, b0), half));
+                let p1 = _mm256_srli_epi16::<9>(_mm256_add_epi16(_mm256_mullo_epi16(a1, b1), half));
+                // Packing interleaves the 128-bit halves; put them back in order.
+                let bytes = _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_packus_epi16(p0, p1));
+                _mm256_storeu_si256(out.add(i).cast(), bytes);
+                i += 32;
+            }
+        }
+    }
+
+    /// `sum` plus, in each 32-bit lane, the dot product of four unsigned
+    /// bytes of `u` with four signed bytes of `s`. Exact: the bytes of `u`
+    /// are at most 127 and those of `s` above -128, so the pairs summed in 16
+    /// bits on the way stay below 2^15.
+    #[inline(always)]
+    unsafe fn dpbusd(sum: __m256i, u: __m256i, s: __m256i) -> __m256i {
+        #[cfg(target_feature = "avxvnni")]
+        unsafe {
+            _mm256_dpbusd_avx_epi32(sum, u, s)
+        }
+        #[cfg(not(target_feature = "avxvnni"))]
+        unsafe {
+            _mm256_add_epi32(sum, _mm256_madd_epi16(_mm256_maddubs_epi16(u, s), _mm256_set1_epi16(1)))
+        }
+    }
+
+    /// For each 8-bit mask, the positions of its set bits, in order.
+    static SET_BITS: [[u16; 8]; 256] = {
+        let mut t = [[0u16; 8]; 256];
+        let mut m = 0;
+        while m < 256 {
+            let (mut bit, mut n) = (0, 0);
+            while bit < 8 {
+                if m >> bit & 1 == 1 {
+                    t[m][n] = bit as u16;
+                    n += 1;
+                }
+                bit += 1;
+            }
+            m += 1;
+        }
+        t
+    };
+
+    /// `layer1_scalar`, visiting only the groups of four inputs that are
+    /// not all zero.
+    #[inline(always)]
+    pub unsafe fn layer1(weights: *const i8, bias: &[i32; L1], x: *const u8) -> [i32; L1] {
+        use super::{ACT, L1_SHIFT, SIDE_IN};
+        const GROUPS: usize = 2 * SIDE_IN / 4;
+        unsafe {
+            let zero = _mm256_setzero_si256();
+            // First the list of groups that are not all zero, without a
+            // branch: each block of eight groups writes its eight candidates
+            // and advances by the number that are real.
+            let mut live = [0u16; GROUPS + 8];
+            let mut count = 0;
+            let mut base = _mm_setzero_si128();
+            for block in 0..GROUPS / 8 {
+                let v = _mm256_loadu_si256(x.add(32 * block).cast());
+                // Bytes are at most 127, so a group is positive as a 32-bit
+                // number exactly when one of its bytes is not zero.
+                let mask = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(v, zero))) as usize;
+                let found = _mm_loadu_si128(SET_BITS.as_ptr().add(mask).cast());
+                _mm_storeu_si128(live.as_mut_ptr().add(count).cast(), _mm_add_epi16(base, found));
+                count += mask.count_ones() as usize;
+                base = _mm_add_epi16(base, _mm_set1_epi16(8));
+            }
+            // Two sets of sums taking turns, so that each multiply-add does
+            // not wait for the one before.
+            let mut sums = [[zero; L1 / 8]; 2];
+            let add = |sums: &mut [__m256i; L1 / 8], c: usize| {
+                let group = _mm256_set1_epi32(x.add(4 * c).cast::<i32>().read_unaligned());
+                let w = weights.add(4 * L1 * c);
+                for (r, sum) in sums.iter_mut().enumerate() {
+                    *sum = dpbusd(*sum, group, _mm256_loadu_si256(w.add(32 * r).cast()));
+                }
+            };
+            let mut i = 0;
+            while i + 2 <= count {
+                add(&mut sums[0], live[i] as usize);
+                add(&mut sums[1], live[i + 1] as usize);
+                i += 2;
+            }
+            if i < count {
+                add(&mut sums[0], live[i] as usize);
+            }
+            let mut out = [0i32; L1];
+            for r in 0..L1 / 8 {
+                let s = _mm256_add_epi32(sums[0][r], sums[1][r]);
+                let s = _mm256_add_epi32(s, _mm256_loadu_si256(bias.as_ptr().add(8 * r).cast()));
+                let y = _mm256_srai_epi32::<L1_SHIFT>(s);
+                let y = _mm256_min_epi32(_mm256_max_epi32(y, zero), _mm256_set1_epi32(ACT));
+                // y < 2^7: squaring the low 16 bits of each lane is exact.
+                _mm256_storeu_si256(out.as_mut_ptr().add(8 * r).cast(), _mm256_mullo_epi16(y, y));
+            }
+            out
+        }
+    }
+
+    /// `layers23_scalar`.
+    #[inline(always)]
+    pub unsafe fn layers23(z1: &[i32; L1], w2: &[i16; L1 * L2], b2: &[i32; L2], w3: &[i32; L2], b3: i32) -> i32 {
+        use super::{ACT, L2_SHIFT};
+        unsafe {
+            let mut s: [__m256i; L2 / 8] = std::array::from_fn(|r| _mm256_loadu_si256(b2.as_ptr().add(8 * r).cast()));
+            for p in 0..L1 / 2 {
+                // Both activations are below 2^15: one pair of 16-bit values.
+                let pair = _mm256_set1_epi32(z1[2 * p] | z1[2 * p + 1] << 16);
+                let w = w2.as_ptr().add(2 * L2 * p);
+                for (r, sum) in s.iter_mut().enumerate() {
+                    *sum = _mm256_add_epi32(*sum, _mm256_madd_epi16(pair, _mm256_loadu_si256(w.add(16 * r).cast())));
+                }
+            }
+            let zero = _mm256_setzero_si256();
+            let mut out = zero;
+            for (r, sum) in s.iter().enumerate() {
+                let y = _mm256_srai_epi32::<L2_SHIFT>(*sum);
+                let y = _mm256_min_epi32(_mm256_max_epi32(y, zero), _mm256_set1_epi32(ACT));
+                // y^2 below 2^15 in the low half of each lane, zero in the
+                // high half; a weight in the low half of its lane.
+                let z = _mm256_mullo_epi16(y, y);
+                out = _mm256_add_epi32(out, _mm256_madd_epi16(z, _mm256_loadu_si256(w3.as_ptr().add(8 * r).cast())));
+            }
+            let o = _mm_add_epi32(_mm256_castsi256_si128(out), _mm256_extracti128_si256::<1>(out));
+            let o = _mm_add_epi32(o, _mm_shuffle_epi32::<0b01_00_11_10>(o));
+            let o = _mm_add_epi32(o, _mm_shuffle_epi32::<0b00_00_00_01>(o));
+            _mm_cvtsi128_si32(o) + b3
+        }
+    }
+}
+
+/// The inputs of the first hidden layer: the side to move's, then the other's.
+#[repr(C, align(32))]
+struct Inputs([[u8; SIDE_IN]; 2]);
+
+/// One side's inputs of the first hidden layer: the accumulator clamped to
+/// 0..=QA, its first half times its second (or each value squared), / 512
+/// rounded to nearest, which is at most 127.
+#[cfg_attr(target_feature = "avx2", allow(dead_code))]
+fn transform_scalar(acc: &[i16; HIDDEN], out: &mut [u8; SIDE_IN]) {
+    for i in 0..SIDE_IN {
+        let a = (acc[i] as i32).clamp(0, QA);
+        let b = if PAIRWISE { (acc[i + HIDDEN / 2] as i32).clamp(0, QA) } else { a };
+        out[i] = ((a * b + 256) >> 9) as u8;
+    }
+}
+
+#[inline(always)]
+fn transform(acc: &[i16; HIDDEN], out: &mut [u8; SIDE_IN]) {
+    #[cfg(target_feature = "avx2")]
+    unsafe {
+        avx2::transform(out.as_mut_ptr(), |i| avx2::load(acc.as_ptr().add(i)))
+    }
+    #[cfg(not(target_feature = "avx2"))]
+    transform_scalar(acc, out)
+}
+
+/// `out = src + Σadd - Σsub`, and `transform` of the result into `x`, in one
+/// pass over the accumulator.
+#[inline(always)]
+fn update_and_transform<const A: usize, const S: usize>(
+    out: &mut [i16; HIDDEN],
+    src: &[i16; HIDDEN],
+    add: [&[i16; HIDDEN]; A],
+    sub: [&[i16; HIDDEN]; S],
+    x: &mut [u8; SIDE_IN],
+) {
+    #[cfg(target_feature = "avx2")]
+    unsafe {
+        use core::arch::x86_64::*;
+        avx2::transform(x.as_mut_ptr(), |i| {
+            let mut v = avx2::load(src.as_ptr().add(i));
+            for a in add {
+                v = _mm256_add_epi16(v, avx2::load(a.as_ptr().add(i)));
+            }
+            for s in sub {
+                v = _mm256_sub_epi16(v, avx2::load(s.as_ptr().add(i)));
+            }
+            _mm256_storeu_si256(out.as_mut_ptr().add(i).cast(), v);
+            v
+        })
+    }
+    #[cfg(not(target_feature = "avx2"))]
+    {
+        for i in 0..HIDDEN {
+            let mut v = src[i];
+            for a in add {
+                v += a[i];
+            }
+            for s in sub {
+                v -= s[i];
+            }
+            out[i] = v;
+        }
+        transform_scalar(out, x)
+    }
+}
+
+/// The first hidden layer: clamp(Σ x * weight + bias >> L1_SHIFT, 0, ACT),
+/// squared. Weights in groups of four inputs (see `Network`).
+#[cfg_attr(target_feature = "avx2", allow(dead_code))]
+fn layer1_scalar(weights: &[i8; 2 * SIDE_IN * L1], bias: &[i32; L1], x: &Inputs) -> [i32; L1] {
+    let x = x.0.as_flattened();
+    let mut s = *bias;
+    for c in 0..2 * SIDE_IN / 4 {
+        for (j, sum) in s.iter_mut().enumerate() {
+            for b in 0..4 {
+                *sum += x[4 * c + b] as i32 * weights[4 * L1 * c + 4 * j + b] as i32;
+            }
+        }
+    }
+    s.map(|v| {
+        let y = (v >> L1_SHIFT).clamp(0, ACT);
+        y * y
+    })
+}
+
+#[inline(always)]
+fn layer1(weights: &[i8; 2 * SIDE_IN * L1], bias: &[i32; L1], x: &Inputs) -> [i32; L1] {
+    #[cfg(target_feature = "avx2")]
+    unsafe {
+        avx2::layer1(weights.as_ptr(), bias, x.0.as_ptr().cast())
+    }
+    #[cfg(not(target_feature = "avx2"))]
+    layer1_scalar(weights, bias, x)
+}
+
+/// The second hidden layer, clamp(Σ z1 * weight + bias >> L2_SHIFT, 0, ACT)
+/// squared, and the output layer over it: the output sum, in
+/// (ACT^2 * L3_SCALE)-ths of the score in units of SCALE.
+#[cfg_attr(target_feature = "avx2", allow(dead_code))]
+fn layers23_scalar(z1: &[i32; L1], w2: &[i16; L1 * L2], b2: &[i32; L2], w3: &[i32; L2], b3: i32) -> i32 {
+    let mut out = b3;
+    for k in 0..L2 {
+        let mut s = b2[k];
+        for j in 0..L1 {
+            s += z1[j] * w2[L2 * (j & !1) + 2 * k + (j & 1)] as i32;
+        }
+        let y = (s >> L2_SHIFT).clamp(0, ACT);
+        out += y * y * w3[k];
+    }
+    out
+}
+
+/// Score in centipawns from the inputs of the first hidden layer.
+#[inline(always)]
+fn head(net: &Network, bucket: usize, x: &Inputs) -> i64 {
+    let z1 = layer1(&net.l1_weights[bucket], &net.l1_bias[bucket], x);
+    let (w2, b2, w3, b3) = (&net.l2_weights[bucket], &net.l2_bias[bucket], &net.l3_weights[bucket], net.l3_bias[bucket]);
+    #[cfg(target_feature = "avx2")]
+    let out = unsafe { avx2::layers23(&z1, w2, b2, w3, b3) };
+    #[cfg(not(target_feature = "avx2"))]
+    let out = layers23_scalar(&z1, w2, b2, w3, b3);
+    out as i64 * SCALE / ((ACT * ACT) as i64 * L3_SCALE)
 }
 
 /// Sum over one accumulator of clamp(x, 0, QA)^2 * weight. Every version
@@ -671,9 +1052,48 @@ impl Accumulators {
         sum
     }
 
+    /// The last step of `update`, fused with `transform` of the result.
+    fn update_transform(&mut self, net: &Network, ply: usize, persp: usize, v: View, x: &mut [u8; SIDE_IN]) {
+        let (before, after) = self.stack.split_at_mut(ply);
+        let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
+        let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
+        let out = &mut e.vals[persp];
+        match (e.n_add, e.n_sub) {
+            (1, 1) => update_and_transform(out, src, [w(e.add[0])], [w(e.sub[0])], x),
+            (1, 2) => update_and_transform(out, src, [w(e.add[0])], [w(e.sub[0]), w(e.sub[1])], x),
+            (2, 2) => update_and_transform(out, src, [w(e.add[0]), w(e.add[1])], [w(e.sub[0]), w(e.sub[1])], x),
+            _ => update_and_transform::<0, 0>(out, src, [], [], x),
+        }
+        e.computed[persp] = true;
+    }
+
+    /// The nearest ancestor of `ply` whose accumulator for `persp` is
+    /// computed, or None if a refresh on the way means updating step by
+    /// step is not possible. `ply` itself is not computed.
+    #[inline(always)]
+    fn ancestor(&self, ply: usize, persp: usize) -> Option<usize> {
+        let mut j = ply;
+        loop {
+            if self.stack[j].refresh[persp] {
+                return None;
+            }
+            j -= 1;
+            if self.stack[j].computed[persp] {
+                return Some(j);
+            }
+        }
+    }
+
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
+        let cp = if HEAD { self.evaluate_head(net, pos, ply, bucket) } else { self.evaluate_single(net, pos, ply, bucket) };
+        // Never a score the search could mistake for a forced mate.
+        cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
+    }
+
+    #[inline(always)]
+    fn evaluate_single(&mut self, net: &Network, pos: &Position, ply: usize, bucket: usize) -> i64 {
         let weights = &net.out_weights[bucket];
         let mut sum = 0;
         for persp in [WHITE, BLACK] {
@@ -683,19 +1103,7 @@ impl Accumulators {
                 sum += activate(&self.stack[ply].vals[persp], half);
                 continue;
             }
-            // Walk back to the nearest computed ancestor; a refresh on the
-            // way means updating step by step is not possible.
-            let mut j = ply;
-            let incremental = loop {
-                if self.stack[j].refresh[persp] {
-                    break false;
-                }
-                j -= 1;
-                if self.stack[j].computed[persp] {
-                    break true;
-                }
-            };
-            if incremental {
+            if let Some(j) = self.ancestor(ply, persp) {
                 let v = view(persp, pos.king_sq(persp));
                 for i in j + 1..ply {
                     self.update(net, i, persp, v);
@@ -708,9 +1116,32 @@ impl Accumulators {
                 sum += activate(&e.vals[persp], half);
             }
         }
-        let cp = net.unscale.divide((sum / QA + net.out_bias[bucket]) as i64 * SCALE);
-        // Never a score the search could mistake for a forced mate.
-        cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
+        net.unscale.divide((sum / QA + net.out_bias[bucket]) as i64 * SCALE)
+    }
+
+    #[inline(always)]
+    fn evaluate_head(&mut self, net: &Network, pos: &Position, ply: usize, bucket: usize) -> i64 {
+        let mut x = Inputs([[0; SIDE_IN]; 2]);
+        for persp in [WHITE, BLACK] {
+            let half = &mut x.0[(persp != pos.stm) as usize];
+            if self.stack[ply].computed[persp] {
+                transform(&self.stack[ply].vals[persp], half);
+                continue;
+            }
+            if let Some(j) = self.ancestor(ply, persp) {
+                let v = view(persp, pos.king_sq(persp));
+                for i in j + 1..ply {
+                    self.update(net, i, persp, v);
+                }
+                self.update_transform(net, ply, persp, v, half);
+            } else {
+                let e = &mut self.stack[ply];
+                refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
+                e.computed[persp] = true;
+                transform(&e.vals[persp], half);
+            }
+        }
+        head(net, bucket, &x)
     }
 }
 
@@ -736,12 +1167,34 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     let inputs = INPUT_BUCKETS * 768 * HIDDEN + HIDDEN;
     let outputs = inputs..inputs + OUTPUT_BUCKETS * 2 * HIDDEN;
     let small = (16_000 / HIDDEN as u64).clamp(1, 63);
-    for (i, pair) in bytes[HEADER..].chunks_exact_mut(2).enumerate() {
+    let mut next = move || {
         seed ^= seed << 13;
         seed ^= seed >> 7;
         seed ^= seed << 17;
+        seed
+    };
+    for (i, pair) in bytes[HEADER..].chunks_exact_mut(2).enumerate() {
         let reach = if outputs.contains(&i) { small } else { 63 };
-        pair.copy_from_slice(&((seed % (2 * reach + 1)) as i16 - reach as i16).to_le_bytes());
+        pair.copy_from_slice(&((next() % (2 * reach + 1)) as i16 - reach as i16).to_le_bytes());
+    }
+    if HEAD {
+        bytes[56..60].copy_from_slice(&((L1 | L2 << 16) as u32).to_le_bytes());
+        bytes[60..64].copy_from_slice(&(PAIRWISE as u32).to_le_bytes());
+        // The hidden layers, sized so that their activations meet zero, the
+        // middle and the top.
+        let mut at = HEADER + 2 * inputs;
+        let mut put = |reach: u64, size: usize| {
+            let v = (next() % (2 * reach + 1)) as i64 - reach as i64;
+            bytes[at..at + size].copy_from_slice(&v.to_le_bytes()[..size]);
+            at += size;
+        };
+        (0..OUTPUT_BUCKETS * L1 * 2 * SIDE_IN).for_each(|_| put(31, 1));
+        (0..OUTPUT_BUCKETS * L1).for_each(|_| put(5_000, 4));
+        (0..OUTPUT_BUCKETS * L2 * L1).for_each(|_| put(63, 2));
+        (0..OUTPUT_BUCKETS * L2).for_each(|_| put(200_000, 4));
+        (0..OUTPUT_BUCKETS * L2).for_each(|_| put(63, 2));
+        (0..OUTPUT_BUCKETS).for_each(|_| put(10_000, 4));
+        assert_eq!(at, bytes.len());
     }
     parse(&bytes).unwrap()
 }
@@ -821,6 +1274,53 @@ mod activate_tests {
         check(&out, sum, &[&*a1, &*a2], &[&*s1, &*s2]);
         let sum = update_and_activate::<0, 0>(&mut out, &src, [], [], &weights);
         check(&out, sum, &[], &[]);
+    }
+
+    /// The vector versions of the hidden layers' input and first layer give
+    /// the integers of the plain ones, zeros skipped or not.
+    #[test]
+    fn head_vectors_match_scalar() {
+        if !HEAD {
+            return;
+        }
+        let mut seed = 0xD1B5_4A32_D192_ED03u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let edges = [i16::MIN, -1, 0, 1, 127, 254, 255, 256, i16::MAX];
+        let mut weights = Box::new([0i8; 2 * SIDE_IN * L1]);
+        for round in 0..200 {
+            let mut acc = [[0i16; HIDDEN]; 2];
+            for a in acc.iter_mut().flatten() {
+                let r = next();
+                // Mostly negative, as in a real network, so many inputs are zero.
+                *a = if r % 8 == 0 { edges[(r >> 8) as usize % edges.len()] } else { ((r >> 16) % 600) as i16 - 400 };
+            }
+            for w in weights.iter_mut() {
+                let r = next();
+                *w = if r % 16 == 0 { if r & 16 == 0 { 127 } else { -127 } } else { (((r >> 8) % 255) as i32 - 127) as i8 };
+            }
+            let bias: [i32; L1] = std::array::from_fn(|_| (next() % 20_001) as i32 - 10_000);
+            let (mut x, mut plain) = (Inputs([[0; SIDE_IN]; 2]), Inputs([[0; SIDE_IN]; 2]));
+            for side in 0..2 {
+                transform(&acc[side], &mut x.0[side]);
+                transform_scalar(&acc[side], &mut plain.0[side]);
+            }
+            assert!(x.0 == plain.0, "round {round}");
+            let z1 = layer1(&weights, &bias, &x);
+            assert_eq!(z1, layer1_scalar(&weights, &bias, &x), "round {round}");
+            let w2: Vec<i16> = (0..L1 * L2).map(|_| (next() % 4097) as i16 - 2048).collect();
+            let b2: [i32; L2] = std::array::from_fn(|_| (next() % (1 << 22)) as i32 - (1 << 21));
+            let w3: [i32; L2] = std::array::from_fn(|_| (next() % 2001) as i32 - 1000);
+            let w2: &[i16; L1 * L2] = w2.as_slice().try_into().unwrap();
+            #[cfg_attr(not(target_feature = "avx2"), allow(unused_variables))]
+            let plain = layers23_scalar(&z1, w2, &b2, &w3, 77);
+            #[cfg(target_feature = "avx2")]
+            assert_eq!(unsafe { avx2::layers23(&z1, w2, &b2, &w3, 77) }, plain, "round {round}");
+        }
     }
 }
 

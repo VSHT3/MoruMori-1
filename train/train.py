@@ -9,6 +9,8 @@ inputs, runs on the GPU. The network shape must match src/nnue.rs:
 
     (768 inputs x king buckets, mirrored) -> hidden, twice (one per side)
     -> squared clipped ReLU -> one output per piece-count bucket
+
+or, with --head, through two small hidden layers to the output (HeadNet).
 """
 
 import argparse
@@ -164,6 +166,180 @@ class Net(torch.nn.Module):
             for part in (ft_w, ft_b, out_w):
                 f.write(part.astype("<i2").tobytes())
             f.write(out_b.astype("<i4").tobytes())
+
+
+# Hidden layers between the accumulators and the output (--head, format
+# version 3). Their integer arithmetic, mirrored by HeadNet.integer_eval, is
+# that of src/nnue.rs: the accumulators clamped to 0..QA, multiplied half by
+# half (or squared) and divided by 512 rounding to nearest, are the 8-bit
+# inputs of the first layer, whose weights are stored in 128ths. Each hidden
+# layer's sum is shifted to activations of 0..ACT standing for 0..1, clamped
+# and squared.
+HEAD_VERSION = 3
+ACT = 127
+SX = QA * QA / 512  # integer units per 1.0 of a first-layer input (127.002)
+Q1, L1_SHIFT, L2_SHIFT, Q3 = 128, 7, 17, 256
+# The second layer's weight scale makes its shifted sums come out in ACT-ths.
+Q2 = ACT * 2 ** L2_SHIFT / SX ** 2
+# Weight bounds: the first layer's are 8-bit integers. Measured on a 512-wide
+# network: 128ths with this bound and rounded inputs halve the rounding error
+# of 64ths and inputs rounded down (16.7 -> 8.6 cp mean); few weights reach it.
+L1_CLIP, L2_CLIP = 127 / 128, 127 / 64
+
+
+class HeadNet(Net):
+    """Accumulators -> pairwise product (or square) -> l1 -> l2 -> 1, every
+    layer after the accumulators chosen by piece count, each hidden layer a
+    squared clipped ReLU."""
+
+    def __init__(self, hidden, king_buckets, shared, l1, l2, pairwise):
+        super().__init__(hidden, king_buckets, shared)
+        assert hidden % 64 == 0 and l1 % 8 == 0, "--head needs hidden % 64 == 0 and a first layer of a multiple of 8"
+        self.l1, self.l2, self.pairwise = l1, l2, pairwise
+        n_in = hidden if pairwise else 2 * hidden
+        ob = OUTPUT_BUCKETS
+        layer = lambda rows, cols: torch.nn.Parameter(torch.empty(rows, cols).uniform_(-1, 1) / math.sqrt(cols))
+        self.l1_w, self.l1_b = layer(ob * l1, n_in), torch.nn.Parameter(torch.zeros(ob * l1))
+        self.l2_w, self.l2_b = layer(ob * l2, l1), torch.nn.Parameter(torch.zeros(ob * l2))
+        # The last layer keeps the names of the single-layer output, so that
+        # rescaling the output (--pin-scale) works the same.
+        del self.out_w, self.out_b
+        self.out_w, self.out_b = layer(ob, l2), torch.nn.Parameter(torch.zeros(ob))
+
+    def side(self, a):
+        """One side's inputs of the first hidden layer, in 0..1."""
+        c = a.clamp(0, 1)
+        h = self.hidden // 2
+        return c[:, :h] * c[:, h:] if self.pairwise else c * c
+
+    def head(self, x, bucket):
+        """Every output bucket's sums at once, then each position's own."""
+        n = x.shape[0]
+        pick = lambda t, width: t.view(n, OUTPUT_BUCKETS, width).gather(
+            1, bucket.view(n, 1, 1).expand(n, 1, width)).squeeze(1)
+        h1 = pick(torch.addmm(self.l1_b, x, self.l1_w.t()), self.l1).clamp(0, 1) ** 2
+        h2 = pick(torch.addmm(self.l2_b, h1, self.l2_w.t()), self.l2).clamp(0, 1) ** 2
+        return (h2 * self.out_w[bucket]).sum(1) + self.out_b[bucket]
+
+    def forward(self, us, them, bucket):
+        return self.head(torch.cat((self.side(self.accumulate(us)), self.side(self.accumulate(them))), dim=1), bucket)
+
+    def forward_by_lookup(self, us, them, bucket):
+        pad = self.n_inputs
+        table = torch.cat((self.input_weights().reshape(pad, self.hidden), self.ft_w[pad:]))
+        a = F.embedding_bag(us, table, padding_idx=pad, mode="sum") + self.ft_b
+        b = F.embedding_bag(them, table, padding_idx=pad, mode="sum") + self.ft_b
+        x = torch.cat((self.side(a), self.side(b)), dim=1)
+        w1 = self.l1_w.view(OUTPUT_BUCKETS, self.l1, -1)[bucket]
+        h1 = (torch.bmm(w1, x[:, :, None]).squeeze(2) + self.l1_b.view(OUTPUT_BUCKETS, -1)[bucket]).clamp(0, 1) ** 2
+        w2 = self.l2_w.view(OUTPUT_BUCKETS, self.l2, -1)[bucket]
+        h2 = (torch.bmm(w2, h1[:, :, None]).squeeze(2) + self.l2_b.view(OUTPUT_BUCKETS, -1)[bucket]).clamp(0, 1) ** 2
+        return (h2 * self.out_w[bucket]).sum(1) + self.out_b[bucket]
+
+    @torch.no_grad()
+    def clip(self):
+        if self.shared:
+            self.ft_shared.clamp_(-FT_CLIP, FT_CLIP)
+            own = self.ft_w[: self.n_inputs].view(self.n_buckets, 768, self.hidden)
+            own.copy_(torch.minimum(torch.maximum(own, -FT_CLIP - self.ft_shared), FT_CLIP - self.ft_shared))
+        else:
+            self.ft_w.clamp_(-FT_CLIP, FT_CLIP)
+        self.l1_w.clamp_(-L1_CLIP, L1_CLIP)
+        self.l2_w.clamp_(-L2_CLIP, L2_CLIP)
+
+    def quantised(self):
+        """Integer weights as the engine uses them; the last entry describes them."""
+        q = lambda t, s: torch.round(t.detach().double() * s).cpu().numpy().astype(np.int64)
+        ob = OUTPUT_BUCKETS
+        ft_w, ft_b = q(self.input_weights().reshape(self.n_inputs, self.hidden), QA), q(self.ft_b, QA)
+        # The engine shifts the sums right, which rounds down; half a unit
+        # more in the bias makes it round to nearest.
+        w1 = q(self.l1_w, Q1).reshape(ob, self.l1, -1)
+        b1 = q(self.l1_b, SX * Q1).reshape(ob, self.l1) + (1 << L1_SHIFT - 1)
+        w2 = q(self.l2_w, Q2).reshape(ob, self.l2, self.l1)
+        b2 = q(self.l2_b, SX * SX * Q2).reshape(ob, self.l2) + (1 << L2_SHIFT - 1)
+        w3, b3 = q(self.out_w, Q3), q(self.out_b, ACT * ACT * Q3)
+        assert np.abs(ft_w).max() < 32768 and np.abs(ft_b).max() < 32768
+        assert np.abs(w1).max() <= 127 and np.abs(w2).max() < 32768 and np.abs(w3).max() < 32768
+        fits = lambda most, w, b: (most * np.abs(w).sum(-1) + np.abs(b)).max() < 2 ** 31
+        assert fits(ACT, w1, b1) and fits(ACT * ACT, w2, b2) and fits(ACT * ACT, w3, b3), \
+            "a hidden layer's sum could overflow the engine's 32 bits"
+        return ft_w, ft_b, (w1, b1, w2, b2, w3, b3), None, f"{self.l1}x{self.l2} hidden layers"
+
+    def export(self, path):
+        ft_w, ft_b, (w1, b1, w2, b2, w3, b3), _, _ = self.quantised()
+        header = bytearray(HEADER)
+        header[0:4] = MAGIC
+        header[4:20] = np.array(
+            [HEAD_VERSION, self.hidden, max(self.king_buckets) + 1, OUTPUT_BUCKETS], dtype="<u4"
+        ).tobytes()
+        header[20:52] = bytes(self.king_buckets)
+        header[56:64] = np.array([self.l1 | self.l2 << 16, int(self.pairwise)], dtype="<u4").tobytes()
+        with open(path, "wb") as f:
+            f.write(header)
+            for part, kind in ((ft_w, "<i2"), (ft_b, "<i2"), (w1, "<i1"), (b1, "<i4"),
+                               (w2, "<i2"), (b2, "<i4"), (w3, "<i2"), (b3, "<i4")):
+                f.write(part.astype(kind).tobytes())
+
+    @torch.no_grad()
+    def group_for_sparsity(self, us, them, swaps=20000):
+        """Reorder the accumulator's neurons, and the first layer's inputs with
+        them, so that neurons often zero together share a group of four: the
+        engine skips a group of four inputs only when all four are zero.
+        Changes no evaluation, integer or floating point, only the order."""
+        units = self.hidden // 2 if self.pairwise else self.hidden
+        # Whether each unit's 8-bit input is non-zero, on these positions, as
+        # one row of bits per unit.
+        live = (torch.cat([self.side(self.accumulate(i)) for i in (us, them)]) * SX >= 0.5).cpu().numpy()
+        bits = np.ascontiguousarray(np.packbits(live, axis=0).T)
+        share = lambda order: live[:, order].reshape(live.shape[0], -1, 4).any(2).mean()
+        before = share(np.arange(units))
+        # Rarely active units together, then swaps between groups while they help.
+        order = np.argsort(live.mean(0), kind="stable")
+        cost = lambda g: int(np.bitwise_count(np.bitwise_or.reduce(bits[order[4 * g: 4 * g + 4]])).sum())
+        rng = np.random.default_rng(0)
+        for a, b in rng.integers(0, units, (swaps, 2)):
+            if a // 4 == b // 4:
+                continue
+            old = cost(a // 4) + cost(b // 4)
+            order[[a, b]] = order[[b, a]]
+            if cost(a // 4) + cost(b // 4) >= old:
+                order[[a, b]] = order[[b, a]]
+        print(f"groups of four first-layer inputs that are not all zero: {before:.3f} before reordering, "
+              f"{share(order):.3f} after")
+        perm = torch.from_numpy(order).to(self.ft_w.device)
+        cols = torch.cat((perm, perm + self.hidden // 2)) if self.pairwise else perm
+        self.ft_w.data = self.ft_w.data[:, cols]
+        self.ft_b.data = self.ft_b.data[cols]
+        if self.shared:
+            self.ft_shared.data = self.ft_shared.data[:, cols]
+        self.l1_w.data = self.l1_w.data[:, torch.cat((perm, perm + units))]
+
+    def integer_eval(self, quantised, rec):
+        """The engine's exact integer arithmetic for one record, in plain Python."""
+        ft_w, ft_b, (w1, b1, w2, b2, w3, b3), _, _ = quantised
+        occ = int.from_bytes(bytes(rec[0:8]), "little")
+        nibbles = [n for b in rec[8:24] for n in (int(b) & 15, int(b) >> 4)]
+        pieces = [(nibbles[i], sq) for i, sq in enumerate(s for s in range(64) if occ >> s & 1)]
+        stm, kings = int(rec[27]) & 1, (int(rec[28]), int(rec[29]))
+        side = []
+        for persp in (0, 1):
+            k = kings[persp] ^ (persp * 56)
+            mirror = 7 if (k & 7) >= 4 else 0
+            k ^= mirror
+            bucket = self.king_buckets[(k >> 3) * 4 + (k & 7)]
+            a = ft_b.copy()
+            for code, sq in pieces:
+                a += ft_w[bucket * 768 + ((code // 6) ^ persp) * 384 + (code % 6) * 64 + (sq ^ (persp * 56) ^ mirror)]
+            assert np.abs(a).max() < 32768, "accumulator would overflow 16 bits"
+            a = np.clip(a, 0, QA)
+            h = self.hidden // 2
+            side.append(((a[:h] * a[h:] if self.pairwise else a * a) + 256) >> 9)
+        x = np.concatenate((side[stm], side[stm ^ 1]))
+        ob = min((len(pieces) - 2) // 4, OUTPUT_BUCKETS - 1)
+        z1 = np.clip((w1[ob] @ x + b1[ob]) >> L1_SHIFT, 0, ACT) ** 2
+        z2 = np.clip((w2[ob] @ z1 + b2[ob]) >> L2_SHIFT, 0, ACT) ** 2
+        return trunc_div(int(w3[ob] @ z2 + b3[ob]) * SCALE, ACT * ACT * Q3)
 
 
 class Unpacker:
@@ -485,6 +661,8 @@ def trunc_div(a, b):
 
 def integer_eval(net, quantised, rec):
     """The engine's exact integer arithmetic for one record, in plain Python."""
+    if isinstance(net, HeadNet):
+        return net.integer_eval(quantised, rec)
     ft_w, ft_b, out_w, out_b, qb = quantised
     occ = int.from_bytes(bytes(rec[0:8]), "little")
     nibbles = [n for b in rec[8:24] for n in (int(b) & 15, int(b) >> 4)]
@@ -551,6 +729,12 @@ def main():
     ap.add_argument("--out", required=True, help="network file to write")
     ap.add_argument("--hidden", type=int, default=256)
     ap.add_argument("--king-buckets", type=int, default=1, choices=sorted(king_bucket_layouts()))
+    ap.add_argument("--head", metavar="L1xL2",
+                    help="two hidden layers of these sizes between the accumulators and the output, "
+                         "e.g. 16x32 (HeadNet, network format version 3); without it, one output layer")
+    ap.add_argument("--pairwise", action="store_true",
+                    help="with --head, multiply the two halves of each accumulator together on the way "
+                         "into the first hidden layer instead of squaring every value")
     ap.add_argument("--shared-inputs", action="store_true",
                     help="with several king buckets, learn a part common to all of them (see Net)")
     ap.add_argument("--epochs", type=float, default=16, help="passes over the data")
@@ -655,7 +839,11 @@ def main():
           f"{noisy:,} with a capture pending" + (f", {skipped:,} before ply {args.min_ply}" if args.min_ply else "") + ")")
 
     layout = king_bucket_layouts()[args.king_buckets]
-    net = Net(args.hidden, layout, args.shared_inputs).to(device)
+    if args.head:
+        l1, l2 = (int(s) for s in args.head.split("x"))
+        net = HeadNet(args.hidden, layout, args.shared_inputs, l1, l2, args.pairwise).to(device)
+    else:
+        net = Net(args.hidden, layout, args.shared_inputs).to(device)
     if args.resume:
         net.load_state_dict(torch.load(args.resume, map_location=device))
     unpack = Unpacker(layout, device)
@@ -772,7 +960,8 @@ def main():
         print(f"more than --chunk {args.chunk:,}: read from disk in {len(loader.pieces)} pieces, "
               f"{Loader.MIX} at a time")
     print(f"{steps:,} steps of {args.batch:,} ({per_epoch:,} per pass), hidden {args.hidden}, "
-          f"{args.king_buckets} king bucket(s){' with a shared part' if net.shared else ''}, result weight {args.wdl}")
+          f"{args.king_buckets} king bucket(s){' with a shared part' if net.shared else ''}, result weight {args.wdl}"
+          + (f", hidden layers {args.head}{' after pairwise products' if args.pairwise else ''}" if args.head else ""))
     for data, idx in batches():
         if step >= steps:
             break
@@ -842,6 +1031,8 @@ def main():
             net.out_b.mul_(factor)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(net, HeadNet):
+        net.group_for_sparsity(*unpack(reference[:65536])[:2])
     torch.save(net.state_dict(), out.with_suffix(".pt"))
     net.export(out)
     print(f"wrote {out} ({out.stat().st_size:,} bytes), held-out loss {final_loss:.6f}")

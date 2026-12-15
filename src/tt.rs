@@ -15,8 +15,63 @@ const AGE_MASK: u8 = 31;
 #[repr(align(64))]
 struct Bucket([[AtomicU64; 2]; BUCKET_ENTRIES]);
 
+/// The bucket array, all zero bytes (a valid empty table). On Linux a table
+/// of 2 MiB or more is aligned to 2 MiB and marked for transparent huge pages
+/// before its first touch, which removes most of the processor's page-table
+/// misses on a large table; it cannot change what a search does.
+struct Table {
+    ptr: std::ptr::NonNull<Bucket>,
+    len: usize,
+    layout: std::alloc::Layout,
+}
+
+// Only atomics live behind the pointer, so the table is shared like a slice of them.
+unsafe impl Send for Table {}
+unsafe impl Sync for Table {}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" {
+    fn madvise(addr: *mut core::ffi::c_void, len: usize, advice: i32) -> i32;
+}
+
+impl Table {
+    fn new(len: usize) -> Table {
+        const HUGE: usize = 2 << 20;
+        let bytes = len * std::mem::size_of::<Bucket>();
+        let huge = cfg!(target_os = "linux") && bytes >= HUGE;
+        let align = if huge { HUGE } else { std::mem::align_of::<Bucket>() };
+        let layout = std::alloc::Layout::from_size_align(bytes, align).unwrap();
+        unsafe {
+            let p = if huge { std::alloc::alloc(layout) } else { std::alloc::alloc_zeroed(layout) };
+            if p.is_null() {
+                std::alloc::handle_alloc_error(layout);
+            }
+            if huge {
+                // MADV_HUGEPAGE; a refusal only costs the speed-up.
+                #[cfg(target_os = "linux")]
+                madvise(p.cast(), bytes, 14);
+                std::ptr::write_bytes(p, 0, bytes);
+            }
+            Table { ptr: std::ptr::NonNull::new_unchecked(p.cast()), len, layout }
+        }
+    }
+}
+
+impl std::ops::Deref for Table {
+    type Target = [Bucket];
+    fn deref(&self) -> &[Bucket] {
+        unsafe { std::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
+    }
+}
+
+impl Drop for Table {
+    fn drop(&mut self) {
+        unsafe { std::alloc::dealloc(self.ptr.as_ptr().cast(), self.layout) }
+    }
+}
+
 pub struct TT {
-    buckets: Box<[Bucket]>,
+    buckets: Table,
     age: AtomicU8,
 }
 
@@ -79,16 +134,7 @@ pub fn score_from_tt(score: i32, ply: usize) -> i32 {
 impl TT {
     pub fn new(megabytes: usize) -> TT {
         let n = (megabytes.max(1) * 1024 * 1024 / std::mem::size_of::<Bucket>()).max(1);
-        let layout = std::alloc::Layout::array::<Bucket>(n).unwrap();
-        // All-zero bytes are a valid empty table.
-        let buckets = unsafe {
-            let p = std::alloc::alloc_zeroed(layout) as *mut Bucket;
-            if p.is_null() {
-                std::alloc::handle_alloc_error(layout);
-            }
-            Box::from_raw(std::ptr::slice_from_raw_parts_mut(p, n))
-        };
-        TT { buckets, age: AtomicU8::new(0) }
+        TT { buckets: Table::new(n), age: AtomicU8::new(0) }
     }
 
     pub fn clear(&self) {

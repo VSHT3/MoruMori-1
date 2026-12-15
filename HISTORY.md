@@ -865,6 +865,69 @@ keep its compute for other work.
 `f_corr_unc` made the depth-13 tree 32% larger: wider margins and fewer
 reductions cost more nodes than the uncertainty saved.
 
+**Cheaper positions win at equal generating time, down to 625 nodes.**
+Two tests on the laptop's files of the night of 2026-12-14, both 30000
+nodes per move, round robins with every pair on every opening once
+(2020 games per network).
+
+625 nodes against 2500, network 0.2.2, 18 threads, 256 wide, default
+recipe. Q is `data/exp/q625.bin` cut to the 4,082 seconds that network C's
+plain data took (87.9M of its 92.5M records); B and C are the networks of
+the side-position test above:
+
+| Network | Data made in the same 68 minutes | Elo in the pool |
+|---|---|---|
+| Q: 625 nodes, no side positions | 87.9M records | +74.8 +/- 12.1 |
+| B: 2500 nodes with side positions at 1250 | 24.0M | +11.5 +/- 12.1 |
+| C: 2500 nodes, plain | 19.5M | -86.9 +/- 12.1 |
+
+2500 against 1250 with side positions, network r004, 9 threads each,
+running side by side for the same night (so equal time), 512 wide, each
+network trained on its file alone:
+
+| Network | Data | Elo in the pool |
+|---|---|---|
+| b: 1250 nodes, side positions at 625 (`night-b.bin`) | 155.2M records | +22.2 +/- 11.1 |
+| r004 (the loop's best, 133.7M positions, for scale) | | -6.4 +/- 11.1 |
+| a: 2500 nodes, side positions at 1250 (`night-a.bin`) | 74.0M records | -15.8 +/- 11.3 |
+
+So at this scale quantity beats depth: 625 nodes gave about 160 over 2500
+for the same machine time, and 1250 about 38 over 2500. One night of the
+laptop at 1250 alone trains a network level with r004. Data is generated
+at 625 nodes with side positions (at 312) from 2026-12-15 09:20 UTC on
+Nimue and the laptop. Not known: 312 nodes, 625 with side positions
+against without, and whether the trend turns at a billion positions; the
+node budget is in every file name, so equal-time slices can be compared
+again then.
+
+**Networks on everything, and the first clock results of 2026-12-15.**
+Trained on 377.3M positions (gen0-3, 3x, 3n, the loop's five segments,
+the laptop's plain 20.5M, `sib.bin`, `night-a`, `night-b`), default
+recipe: 512 wide held-out loss 0.003381, 768 wide 0.003292.
+
+| Match | Clock | Games | W / L / D | Elo |
+|---|---|---|---|---|
+| r004 network, 0.2.3 binary, against 0.2.3 | 5+0.05 | 600 | 195 / 98 / 307 | +56.7 +/- 16.0 |
+| 512 on everything against r004, both `9241204` | 30000 nodes | 1010 | 326 / 260 / 424 | +22.7 +/- 15.5 |
+| `9241204` (f_eval_hist, f_cutoff_cnt on) with the 512 on everything, against 0.2.3 | 5+0.05 | 600 | 191 / 96 / 313 | +55.5 +/- 15.4 |
+
+All on Nimue's fast cores (0,2,..,14), one thread, 64 MB, `openings` v1,
+data generation on the slow cores only. The last row is about 40 below
+what the parts predicted (r004's +57, two thirds of +23 for the network,
+two thirds of the pair's +40 for the search). Checked and ruled out:
+both binaries load the given network (identical `eval`); the new search
+is not slower per node; transparent huge pages were already `always` on
+Nimue; every other switch in `9241204` is off by default. A clock match of
+the same r004 network with the new search against the old one is
+running to settle it (after 80 games: -26 +/- 45).
+
+Outside engines, measurement only (`AGENTS.md`), games kept out of
+training: r004 on the 0.2.3 binary against Stockfish 11 at 60+0.6,
+eight at a time on the fast cores: 120 games, 43 wins, 11 losses, 66
+draws, 63.3%, +94.9 +/- 35.2, so about 3660 on the CCRL Blitz scale
+(0.2.3 scored 53.1% in 48 games). For fun at 2+0.02: 1000 games, 732 /
+82 / 186, 82.5%, +269 +/- 22: a fast clock stretches the lead, as before.
+
 **Measurements made before the project-only rule** (kept as history; since
 2026-12-14 outside engines are allowed again for strength estimates only,
 see the 0.2.1 entry): against Stockfish limited to a stated rating at 5+0.05, the

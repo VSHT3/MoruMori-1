@@ -3,7 +3,7 @@
 //!   MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]
 //!                      [random N] [explore N] [opening N] [win N]
 //!                      [siblings N] [sibnodes N] [sibtemp N]
-//!                      [adaptive MIN K T] [hard] [moves]
+//!                      [adaptive MIN K T] [moves]
 //!
 //! Every thread plays games against itself from randomised openings, with a
 //! small node budget per move. Quiet positions are appended to `<file>` as
@@ -152,7 +152,7 @@ pub fn openings2(args: &[String]) {
         }
         worker.sh.tt.clear();
         worker.clear();
-        let (_, score) = search(worker, &pos, &history, nodes, false, None, None);
+        let (_, score) = search(worker, &pos, &history, nodes, None, None);
         if score.abs() > margin {
             return None;
         }
@@ -228,9 +228,6 @@ struct Config {
     draw_plies: u32,
     draw_from_ply: usize,
     max_plies: usize,
-    /// `hard`: the node budget ends a search exactly, instead of only
-    /// keeping it from starting another iteration.
-    hard: bool,
 }
 
 struct Totals {
@@ -330,7 +327,6 @@ fn search(
     pos: &Position,
     history: &[u64],
     nodes: u64,
-    hard: bool,
     settle: Option<Settle>,
     spent: Option<&mut Searches>,
 ) -> (Move, i32) {
@@ -340,9 +336,10 @@ fn search(
     worker.keys.extend_from_slice(history);
     let limits = Limits {
         soft_nodes: Some(nodes),
-        // Without `hard` the last iteration is finished, which on average
-        // takes the search well past its budget.
-        nodes: Some(if hard { nodes } else { nodes * 8 }),
+        // The last iteration is finished, which on average takes the search
+        // well past its budget; ending exactly at the budget (`hard`, 2026-12-15)
+        // made worse labels for the same cost, see EXPERIMENTS.md.
+        nodes: Some(nodes * 8),
         silent: true,
         settle,
         ..Limits::default()
@@ -436,7 +433,7 @@ fn sibling(
             break;
         }
         let (reply, score) =
-            search(worker, &side, history, cfg.sibling_nodes, cfg.hard, cfg.sibling_settle, Some(&mut spent.side));
+            search(worker, &side, history, cfg.sibling_nodes, cfg.sibling_settle, Some(&mut spent.side));
         if score.abs() >= MATE_IN_MAX {
             break;
         }
@@ -486,7 +483,7 @@ fn play_game(
     if pos.legal_moves().len == 0 || pos.is_insufficient_material() {
         return None;
     }
-    let (_, opening_score) = search(worker, &pos, &history, cfg.nodes, cfg.hard, cfg.settle, Some(&mut spent.game));
+    let (_, opening_score) = search(worker, &pos, &history, cfg.nodes, cfg.settle, Some(&mut spent.game));
     if opening_score.abs() > cfg.max_opening_score {
         return None;
     }
@@ -514,7 +511,7 @@ fn play_game(
             break 1;
         }
 
-        let (best, score) = search(worker, &pos, &history, cfg.nodes, cfg.hard, cfg.settle, Some(&mut spent.game));
+        let (best, score) = search(worker, &pos, &history, cfg.nodes, cfg.settle, Some(&mut spent.game));
         let white_score = if pos.stm == WHITE { score } else { -score };
 
         // Decisive or dead-drawn games are stopped early.
@@ -624,8 +621,6 @@ pub fn run(args: &[String]) {
              \x20      [adaptive MIN K T] after MIN nodes, end a search once its best move has held\n\
              \x20                   for K iterations and its score moved at most T over them;\n\
              \x20                   nodes stays the most (side positions: MIN scaled to sibnodes)\n\
-             \x20      [hard]       stop every search at its node budget instead of finishing\n\
-             \x20                   the iteration under way (default off)\n\
              \x20      [moves]      also write <file>.moves: the chosen move of every record"
         );
         return;
@@ -659,18 +654,12 @@ pub fn run(args: &[String]) {
         draw_plies: 10,
         draw_from_ply: 80,
         max_plies: 500,
-        hard: false,
     };
     let mut with_moves = false;
     let mut i = 1;
     while i < args.len() {
         if args[i] == "moves" {
             with_moves = true;
-            i += 1;
-            continue;
-        }
-        if args[i] == "hard" {
-            cfg.hard = true;
             i += 1;
             continue;
         }
@@ -733,9 +722,8 @@ pub fn run(args: &[String]) {
         spent: Mutex::new(Spent::new()),
     };
     println!(
-        "datagen: {threads} threads, {} nodes per move{}, {} random opening plies (kept within {}), explore {}/1000, won at {}, seed {seed}, writing {path}",
+        "datagen: {threads} threads, {} nodes per move, {} random opening plies (kept within {}), explore {}/1000, won at {}, seed {seed}, writing {path}",
         cfg.nodes,
-        if cfg.hard { " (hard limit)" } else { "" },
         cfg.random_plies,
         cfg.max_opening_score,
         cfg.explore,
@@ -810,15 +798,15 @@ pub fn run(args: &[String]) {
             }
             if last_report.elapsed().as_secs() >= 30 {
                 last_report = std::time::Instant::now();
-                report(&totals, start, cfg.hard);
+                report(&totals, start);
             }
         }
     });
     let _ = std::fs::remove_file(&stop_file);
-    report(&totals, start, cfg.hard);
+    report(&totals, start);
 }
 
-fn report(totals: &Totals, start: std::time::Instant, hard: bool) {
+fn report(totals: &Totals, start: std::time::Instant) {
     let positions = totals.positions.load(Relaxed);
     let games = totals.games.load(Relaxed).max(1);
     let secs = start.elapsed().as_secs_f64().max(1e-9);
@@ -833,8 +821,7 @@ fn report(totals: &Totals, start: std::time::Instant, hard: bool) {
     let spent = totals.spent.lock().unwrap().clone();
     let all = spent.game.nodes + spent.side.nodes;
     println!(
-        "nodes{}: {:.0} per record; game {}{}",
-        if hard { " (hard limit)" } else { "" },
+        "nodes: {:.0} per record; game {}{}",
         all as f64 / positions.max(1) as f64,
         spent.game.summary(),
         if spent.side.count > 0 { format!("; side {}", spent.side.summary()) } else { String::new() }

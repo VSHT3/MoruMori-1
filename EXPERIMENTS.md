@@ -966,9 +966,9 @@ volume.
   `hard` 312 -10.8, 156 +10.6 (each +/- about 14 in the pool), so `hard`
   about -11 +/- 19 against plain. The cheaper labels cost what the extra
   positions gain. Log: Nimue `data/runs/20261215-rnd/m-split3.log`.
-- Verdict: rejected; the option is still in `main` (off) and should be
-  deleted under the rule in `AGENTS.md`.
-- Code: `e50fd40`.
+- Verdict: rejected; deleted from `main` on 2026-12-15 (commit "datagen:
+  delete the rejected `hard` option"; default output byte-identical).
+- Code: added in `e50fd40`, recoverable from there.
 
 ### Adaptive node budget (`datagen ... adaptive MIN K T`)
 

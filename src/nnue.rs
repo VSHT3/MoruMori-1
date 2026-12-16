@@ -14,6 +14,13 @@
 //! updated step by step; it is rebuilt from a cache holding, for every
 //! orientation, the last accumulator computed and the board it belongs to,
 //! so that only the pieces that differ have to be added or removed.
+//!
+//! That is file format 2. Format 3 (`nnue_sparse.rs`) keeps the views, the
+//! accumulators and their bookkeeping, with input weights of 8 bits, and puts
+//! a deeper output network behind them: pairs of accumulator values
+//! multiplied, a first layer that only looks at the products that are not
+//! zero, and two small layers. A binary is built for the format of the
+//! network it bundles (build.rs).
 
 use crate::position::Position;
 use crate::types::*;
@@ -24,13 +31,29 @@ use std::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 include!(concat!(env!("OUT_DIR"), "/arch.rs"));
 
 /// Accumulator values are stored in 255ths.
+#[cfg(not(sparse_net))]
 const QA: i32 = 255;
+#[cfg(not(sparse_net))]
 const SCALE: i64 = 400;
 
 const MAGIC: &[u8; 4] = b"MGNA";
+#[cfg(not(sparse_net))]
 const VERSION: u32 = 2;
+#[cfg(sparse_net)]
+const VERSION: u32 = 3;
 const HEADER: usize = 64;
 
+/// One input weight: 16 bits in format 2, 8 in format 3.
+#[cfg(not(sparse_net))]
+type Weight = i16;
+#[cfg(sparse_net)]
+type Weight = i8;
+
+#[cfg(sparse_net)]
+#[path = "nnue_sparse.rs"]
+mod sparse;
+
+#[cfg(not(sparse_net))]
 #[repr(C, align(64))]
 pub struct Network {
     ft_weights: [[i16; HIDDEN]; INPUT_BUCKETS * 768],
@@ -44,6 +67,18 @@ pub struct Network {
     unscale: Divisor,
 }
 
+/// Format 3: input weights of 8 bits, and one output network (`sparse::Head`)
+/// per piece-count bucket.
+#[cfg(sparse_net)]
+#[repr(C, align(64))]
+pub struct Network {
+    ft_weights: [[i8; HIDDEN]; INPUT_BUCKETS * 768],
+    ft_bias: [i16; HIDDEN],
+    heads: [sparse::Head; OUTPUT_BUCKETS],
+    /// Centipawns per unit of the network's output, in 1024ths.
+    out_scale: i64,
+}
+
 /// Division of a 64-bit value by a fixed positive number, done as a
 /// multiplication by its rounded-up reciprocal and a shift. The output scale
 /// is only known when a network is loaded, so the compiler cannot do this
@@ -51,9 +86,11 @@ pub struct Network {
 /// Exact, rounding toward zero like `/`, for |n| < 2^46 and divisors up to
 /// 2^18 (the error of the reciprocal, at most d / 2^64, times n stays below
 /// one unit).
+#[cfg(not(sparse_net))]
 #[derive(Clone, Copy)]
 struct Divisor(u64);
 
+#[cfg(not(sparse_net))]
 impl Divisor {
     fn new(d: u64) -> Divisor {
         debug_assert!(d > 1 && d <= 1 << 18);
@@ -69,8 +106,11 @@ impl Divisor {
 }
 
 /// Bytes of weights in a network file.
+#[cfg(not(sparse_net))]
 const BODY: usize =
     2 * (INPUT_BUCKETS * 768 * HIDDEN + HIDDEN + OUTPUT_BUCKETS * 2 * HIDDEN) + 4 * OUTPUT_BUCKETS;
+#[cfg(sparse_net)]
+const BODY: usize = INPUT_BUCKETS * 768 * HIDDEN + 2 * HIDDEN + OUTPUT_BUCKETS * sparse::HEAD_BYTES;
 
 static NETWORK: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
 
@@ -97,15 +137,11 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
             "network shape {shape:?} does not match this build ({HIDDEN}, {INPUT_BUCKETS}, {OUTPUT_BUCKETS}) or its king buckets"
         ));
     }
-    let qb = word(12) as i32;
-    if !(1..=1024).contains(&qb) {
-        return Err(format!("network output scale {qb} out of range"));
-    }
     let body = &bytes[HEADER..];
     if body.len() != BODY {
         return Err(format!("network file holds {} bytes of weights, expected {BODY}", body.len()));
     }
-    // The struct is plain i16 arrays in file order; any padding stays zero.
+    // The struct is plain arrays; any padding stays zero.
     let layout = std::alloc::Layout::new::<Network>();
     let mut net = unsafe {
         let p = std::alloc::alloc_zeroed(layout) as *mut Network;
@@ -114,6 +150,19 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
         }
         Box::from_raw(p)
     };
+    #[cfg(sparse_net)]
+    sparse::fill(&mut net, body, word(12))?;
+    #[cfg(not(sparse_net))]
+    fill(&mut net, body, word(12) as i32)?;
+    Ok(net)
+}
+
+/// The weights of a format 2 file, in file order.
+#[cfg(not(sparse_net))]
+fn fill(net: &mut Network, body: &[u8], qb: i32) -> Result<(), String> {
+    if !(1..=1024).contains(&qb) {
+        return Err(format!("network output scale {qb} out of range"));
+    }
     let (words, biases) = body.split_at(BODY - 4 * OUTPUT_BUCKETS);
     let mut values = words.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]));
     let mut fill = |dst: &mut [i16]| dst.iter_mut().for_each(|d| *d = values.next().unwrap());
@@ -142,7 +191,7 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     if (QA as u64 * QA as u64) * heaviest > i32::MAX as u64 {
         return Err("network output weights could overflow the output sum".into());
     }
-    Ok(net)
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -256,7 +305,7 @@ fn feature(persp: usize, v: View, piece: usize, sq: usize) -> usize {
 /// The input weights of one feature. Features are made by `feature` from
 /// pieces and squares of real boards, so the index is always in range.
 #[inline(always)]
-fn row(net: &Network, feature: usize) -> &[i16; HIDDEN] {
+fn row(net: &Network, feature: usize) -> &[Weight; HIDDEN] {
     debug_assert!(feature < INPUT_BUCKETS * 768);
     unsafe { net.ft_weights.get_unchecked(feature) }
 }
@@ -294,16 +343,16 @@ pub struct Accumulators {
 unsafe impl Send for Accumulators {}
 
 #[inline(always)]
-fn add_sub(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], a: &[i16; HIDDEN], s: &[i16; HIDDEN]) {
+fn add_sub(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], a: &[Weight; HIDDEN], s: &[Weight; HIDDEN]) {
     for i in 0..HIDDEN {
-        out[i] = src[i] + a[i] - s[i];
+        out[i] = src[i] + a[i] as i16 - s[i] as i16;
     }
 }
 
 #[inline(always)]
-fn add_sub2(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], a: &[i16; HIDDEN], s1: &[i16; HIDDEN], s2: &[i16; HIDDEN]) {
+fn add_sub2(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], a: &[Weight; HIDDEN], s1: &[Weight; HIDDEN], s2: &[Weight; HIDDEN]) {
     for i in 0..HIDDEN {
-        out[i] = src[i] + a[i] - s1[i] - s2[i];
+        out[i] = src[i] + a[i] as i16 - s1[i] as i16 - s2[i] as i16;
     }
 }
 
@@ -311,13 +360,13 @@ fn add_sub2(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], a: &[i16; HIDDEN], s1:
 fn add2_sub2(
     out: &mut [i16; HIDDEN],
     src: &[i16; HIDDEN],
-    a1: &[i16; HIDDEN],
-    a2: &[i16; HIDDEN],
-    s1: &[i16; HIDDEN],
-    s2: &[i16; HIDDEN],
+    a1: &[Weight; HIDDEN],
+    a2: &[Weight; HIDDEN],
+    s1: &[Weight; HIDDEN],
+    s2: &[Weight; HIDDEN],
 ) {
     for i in 0..HIDDEN {
-        out[i] = src[i] + a1[i] + a2[i] - s1[i] - s2[i];
+        out[i] = src[i] + a1[i] as i16 + a2[i] as i16 - s1[i] as i16 - s2[i] as i16;
     }
 }
 
@@ -366,13 +415,13 @@ fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &P
         for &f in &added[..n_add] {
             let w = &row(net, f)[t..t + TILE];
             for i in 0..TILE {
-                tile[i] = tile[i].wrapping_add(w[i]);
+                tile[i] = tile[i].wrapping_add(w[i] as i16);
             }
         }
         for &f in &removed[..n_sub] {
             let w = &row(net, f)[t..t + TILE];
             for i in 0..TILE {
-                tile[i] = tile[i].wrapping_sub(w[i]);
+                tile[i] = tile[i].wrapping_sub(w[i] as i16);
             }
         }
         c.vals[t..t + TILE].copy_from_slice(&tile);
@@ -383,7 +432,7 @@ fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &P
 
 /// The output layer on x86-64: clamping by saturation, and several sums so
 /// that the multiply-adds do not wait on each other.
-#[cfg(target_feature = "avx2")]
+#[cfg(all(target_feature = "avx2", not(sparse_net)))]
 mod avx2 {
     use super::{HIDDEN, QA};
     use core::arch::x86_64::*;
@@ -463,6 +512,7 @@ mod avx2 {
 /// Sum over one accumulator of clamp(x, 0, QA)^2 * weight. Every version
 /// computes exactly the same integer, so the bench node count is the same
 /// on every machine.
+#[cfg(not(sparse_net))]
 #[inline(always)]
 fn activate(acc: &[i16; HIDDEN], weights: &[i16]) -> i32 {
     debug_assert!(weights.len() == HIDDEN);
@@ -508,6 +558,7 @@ fn activate(acc: &[i16; HIDDEN], weights: &[i16]) -> i32 {
 /// with `weights`: one pass over the accumulator instead of two. The integers
 /// are those of `update` followed by `activate`, so the bench count is the
 /// same.
+#[cfg(not(sparse_net))]
 #[inline(always)]
 fn update_and_activate<const A: usize, const S: usize>(
     out: &mut [i16; HIDDEN],
@@ -680,6 +731,7 @@ impl Accumulators {
 
     /// The last step of `update`, fused with the output layer's sum over the
     /// result for `weights`.
+    #[cfg(not(sparse_net))]
     fn update_activate(&mut self, net: &Network, ply: usize, persp: usize, v: View, weights: &[i16]) -> i32 {
         let (before, after) = self.stack.split_at_mut(ply);
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
@@ -695,7 +747,66 @@ impl Accumulators {
         sum
     }
 
+    /// The last step of `update`, fused with the pairwise products of the
+    /// result, which go to `l1` from `base` on (format 3).
+    #[cfg(sparse_net)]
+    fn update_transform(&mut self, net: &Network, ply: usize, persp: usize, v: View, l1: &mut sparse::Input, base: usize) {
+        let (before, after) = self.stack.split_at_mut(ply);
+        let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
+        let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
+        let out = &mut e.vals[persp];
+        match (e.n_add, e.n_sub) {
+            (1, 1) => sparse::update_transform(out, src, [w(e.add[0])], [w(e.sub[0])], l1, base),
+            (1, 2) => sparse::update_transform(out, src, [w(e.add[0])], [w(e.sub[0]), w(e.sub[1])], l1, base),
+            (2, 2) => sparse::update_transform(out, src, [w(e.add[0]), w(e.add[1])], [w(e.sub[0]), w(e.sub[1])], l1, base),
+            _ => sparse::update_transform::<0, 0>(out, src, [], [], l1, base),
+        }
+        e.computed[persp] = true;
+    }
+
+    /// Score of `pos`, which is the position at `ply`, for the side to move
+    /// (format 3).
+    #[cfg(sparse_net)]
+    pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
+        let mut l1 = sparse::Input::new();
+        for persp in [WHITE, BLACK] {
+            // The side to move's products come first.
+            let base = if persp == pos.stm { 0 } else { HIDDEN / 2 };
+            if self.stack[ply].computed[persp] {
+                sparse::transform(&self.stack[ply].vals[persp], &mut l1, base);
+                continue;
+            }
+            let mut j = ply;
+            let incremental = loop {
+                if self.stack[j].refresh[persp] {
+                    break false;
+                }
+                j -= 1;
+                if self.stack[j].computed[persp] {
+                    break true;
+                }
+            };
+            if incremental {
+                let v = view(persp, pos.king_sq(persp));
+                for i in j + 1..ply {
+                    self.update(net, i, persp, v);
+                }
+                self.update_transform(net, ply, persp, v, &mut l1, base);
+            } else {
+                let e = &mut self.stack[ply];
+                refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
+                e.computed[persp] = true;
+                sparse::transform(&e.vals[persp], &mut l1, base);
+            }
+        }
+        let cp = sparse::output(&net.heads[bucket], &l1) * net.out_scale / (sparse::UNIT << 10);
+        // Never a score the search could mistake for a forced mate.
+        cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
+    }
+
     /// Score of `pos`, which is the position at `ply`, for the side to move.
+    #[cfg(not(sparse_net))]
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
         let weights = &net.out_weights[bucket];
@@ -746,7 +857,7 @@ pub fn evaluate_fresh(net: &Network, pos: &Position) -> i32 {
 }
 
 /// A network of small random weights, for testing the bookkeeping.
-#[cfg(test)]
+#[cfg(all(test, not(sparse_net)))]
 pub fn random_network(mut seed: u64) -> Box<Network> {
     let mut bytes = vec![0u8; HEADER + BODY];
     bytes[0..4].copy_from_slice(MAGIC);
@@ -770,7 +881,10 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     parse(&bytes).unwrap()
 }
 
-#[cfg(test)]
+#[cfg(all(test, sparse_net))]
+pub use sparse::random_network;
+
+#[cfg(all(test, not(sparse_net)))]
 mod activate_tests {
     use super::*;
 
@@ -848,7 +962,7 @@ mod activate_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(sparse_net)))]
 mod divisor_tests {
     use super::Divisor;
 

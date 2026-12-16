@@ -18,6 +18,7 @@ fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-env-changed=MORUMORI_BUNDLE");
     println!("cargo::rustc-check-cfg=cfg(embedded_net)");
+    println!("cargo::rustc-check-cfg=cfg(sparse_net)");
 
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let chosen = std::env::var("MORUMORI_BUNDLE").ok().filter(|s| !s.is_empty());
@@ -29,18 +30,27 @@ fn main() {
 
     // (hidden, input buckets, output buckets, king bucket per queenside square)
     let mut shape = (256usize, 1usize, 8usize, [0u8; 32]);
+    // File format: 2 is the single output layer, 3 the sparse multi-layer
+    // network (src/nnue_sparse.rs). The bundled file decides which one this
+    // binary is built for.
+    let mut version = 2;
     if path.exists() {
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.len() >= 64 && &bytes[0..4] == b"MGNA", "{} is not a network file", path.display());
         let word = |i: usize| u32::from_le_bytes(bytes[4 + 4 * i..8 + 4 * i].try_into().unwrap()) as usize;
-        assert!(word(0) == 2, "{} has format version {}, this source reads version 2", path.display(), word(0));
+        version = word(0);
+        assert!(version == 2 || version == 3, "{} has format version {version}, this source reads versions 2 and 3", path.display());
         shape = (word(1), word(2), word(3), bytes[20..52].try_into().unwrap());
         let (hidden, inputs, outputs, king) = shape;
         assert!(hidden >= 16 && hidden % 16 == 0 && hidden <= 4096, "hidden size {hidden} must be a multiple of 16");
+        assert!(version == 2 || hidden % 64 == 0, "a version 3 network needs a hidden size that is a multiple of 64");
         assert!((1..=32).contains(&inputs) && (1..=64).contains(&outputs), "unreasonable bucket counts");
         assert!(king.iter().all(|&b| (b as usize) < inputs), "king bucket map names a missing bucket");
         println!("cargo::rustc-cfg=embedded_net");
         println!("cargo::rustc-env=MORUMORI_BUNDLED_NET={}", path.display());
+    }
+    if version == 3 {
+        println!("cargo::rustc-cfg=sparse_net");
     }
 
     let (hidden, inputs, outputs, king) = shape;

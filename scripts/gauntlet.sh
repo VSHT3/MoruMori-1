@@ -3,9 +3,11 @@
 # against ordinary engines that have a rating there, each at full strength.
 #
 #   scripts/gauntlet.sh [engine]
-#   TC=10+0.1  GAMES=160 (per opponent)  CONC=8  NET=other.nnue
+#   TC=10+0.1  GAMES=60 (per opponent)  CONC=8  NET=other.nnue
 #   AFFINITY=0,2,4,6   CPUs to bind the games to: one kind of core only
 #   OPPONENTS=file     lines of: name  binary  blitz-rating  40/15-rating
+#   REFERENCE=1        add Stockfish 11 to the default set, as the line
+#                      that links today's numbers to the earlier ones
 #
 # Measurement only (see AGENTS.md): nothing from these games may reach
 # training, tuning or test positions. The games go to data/strength/, which
@@ -16,20 +18,26 @@
 # and kept outside this repository; only their binaries are named here, in
 # engines/opponents/. An opponent whose binary is missing is left out with
 # a note. The default set, with the ratings of the two lists as downloaded
-# on 2026-12-14 (computerchess.org.uk, "all versions", one CPU):
+# on 2026-12-16 (computerchess.org.uk, "all versions", one CPU):
 #
-#   Ethereal 12.00   Blitz 3391   40/15 3318
-#   Stockfish 10           3512         3442
-#   Stockfish 11           3564         3491
+#   RubiChess 20240817   Blitz 3693   40/15 3567
+#   Stockfish 12               3657         3542   (sf_12, nn-82215d0fd0df)
+#   Seer 2.8.0                 3641         3542   (net q0x35ddef41)
+#   Koivisto 9.0               3632         3522
+#   Stockfish 11               3564         3491   (REFERENCE=1 only)
+#
+# Ethereal 14.25 would have fit, but its NNUE network is commercial and not
+# in the public source; built without it, Ethereal is a much weaker engine
+# than the one the lists rate.
 #
 # Choose opponents we score between about 25% and 75% against: a lopsided
 # score moves the estimate a long way for each game won or lost. (0.2.3
-# took 87% from Ethereal 12.00 at 10+0.1, so anything rated below it, such
-# as Stash 32-35 or Weiss 1.4-2.0, which were the first choice, is too weak
-# to measure with.) The clock matters as well: rating gaps are wider at
-# fast clocks, and CCRL Blitz is 2'+1" on hardware about half as fast as
-# Nimue, so TC=60+0.6 is the comparable clock here and 10+0.1 overstates
-# a lead.
+# took 87% from Ethereal 12.00 at 10+0.1, and 0.2.5 69% and 62% from
+# Stockfish 10 and 11, so those are now too weak to measure with.) The
+# clock matters as well: rating gaps are wider at fast clocks, and CCRL
+# Blitz is 2'+1" on hardware about half as fast as Nimue, so TC=60+0.6 is
+# the comparable clock here and 10+0.1 overstates a lead. At 60+0.6 the
+# default 60 games per opponent make about 240 games.
 #
 # What the number is worth. It is one rating that explains all the scores
 # at once, on each list's scale, with the margin the number of games gives.
@@ -41,7 +49,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ENGINE=${1:-target/release/MoruMori-1}
 TC=${TC:-10+0.1}
-GAMES=${GAMES:-160}
+GAMES=${GAMES:-60}
 CONC=${CONC:-8}
 command -v fastchess >/dev/null || { echo "fastchess not found on PATH" >&2; exit 1; }
 [[ -x $ENGINE ]] || { echo "no such engine: $ENGINE" >&2; exit 1; }
@@ -50,10 +58,12 @@ if [[ -n ${OPPONENTS:-} ]]; then
   mapfile -t opponents < <(grep -v '^ *#' "$OPPONENTS" | grep .)
 else
   opponents=(
-    "Ethereal-12.00 engines/opponents/ethereal-12.00 3391 3318"
-    "Stockfish-10 engines/opponents/stockfish-10 3512 3442"
-    "Stockfish-11 engines/opponents/stockfish-11 3564 3491"
+    "RubiChess-20240817 engines/opponents/rubichess-20240817 3693 3567"
+    "Stockfish-12 engines/opponents/stockfish-12 3657 3542"
+    "Seer-2.8.0 engines/opponents/seer-2.8.0 3641 3542"
+    "Koivisto-9.0 engines/opponents/koivisto-9.0 3632 3522"
   )
+  [[ -n ${REFERENCE:-} ]] && opponents+=("Stockfish-11 engines/opponents/stockfish-11 3564 3491")
 fi
 present=()
 for line in "${opponents[@]}"; do
@@ -130,7 +140,7 @@ def estimate(column):
 
 
 print()
-print(f"  {'opponent':16s} {'score':>7s}  {'on the Blitz list':>19s}  {'on the 40/15 list':>19s}")
+print(f"  {'opponent':18s} {'score':>7s}  {'on the Blitz list':>19s}  {'on the 40/15 list':>19s}")
 for name, blitz, long, w, l, d in rows:
     n = w + l + d
     if not n:
@@ -138,9 +148,9 @@ for name, blitz, long, w, l, d in rows:
     s = (w + d / 2) / n
     if 0 < s < 1:
         diff = -400 * math.log10(1 / s - 1)
-        print(f"  {name:16s} {100 * s:6.1f}%  {blitz:5d} -> {blitz + diff:5.0f}        {long:5d} -> {long + diff:5.0f}")
+        print(f"  {name:18s} {100 * s:6.1f}%  {blitz:5d} -> {blitz + diff:5.0f}        {long:5d} -> {long + diff:5.0f}")
     else:
-        print(f"  {name:16s} {100 * s:6.1f}%  (all one way: no estimate from this opponent)")
+        print(f"  {name:18s} {100 * s:6.1f}%  (all one way: no estimate from this opponent)")
 total = sum(w + l + d for _, _, _, w, l, d in rows)
 for label, column in (("Blitz", 1), ("40/15", 2)):
     e = estimate(column)

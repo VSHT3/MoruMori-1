@@ -145,7 +145,7 @@ params! {
     // continuation histories whether the move held at full depth.
     f_post_lmr = 0, 0, 1;
     // Learned offsets to the late-move reduction (lmr_table.rs).
-    f_lmr_table = 0, 0, 1;
+    f_lmr_table = 0, 0, 3;
 }
 
 #[cfg(feature = "tune")]

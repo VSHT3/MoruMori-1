@@ -306,6 +306,7 @@ def main():
         r = report(f"table lambda {lam:g}", nd[te], fh[te], nodes[te], apply_table(f[te], delta))
         r["cost"] /= c0
         r["delta"] = delta
+        np.save(f"b_table_g{G}_lam{lam:.2f}.npy", delta)
         tab.append(r)
         print(f"{r['name']:24s} {r['reduced']:8.4f} {r['research']:9.4f} {r['miss']:8.4f} {r['miss_n']:8.4f} {r['cost']:9.3f}")
     tab.sort(key=lambda r: r["miss"])

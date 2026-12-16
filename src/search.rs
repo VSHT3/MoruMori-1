@@ -1253,7 +1253,7 @@ impl Worker {
                 r -= hist / if quiet { lmr_hist_quiet() } else { lmr_hist_noisy() };
                 if f_lmr_table() != 0 {
                     let cell = lmr_cell(new_depth, tried, pv_node, cut_node, quiet, improving, hist);
-                    r += crate::lmr_table::LMR_OFFSET[cell] as i32;
+                    r += crate::lmr_table::LMR_OFFSET[f_lmr_table() as usize - 1][cell] as i32;
                 }
                 let d = (new_depth - r).clamp(1, new_depth.max(1));
                 #[cfg(feature = "inventor")]

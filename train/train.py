@@ -232,18 +232,27 @@ class SparseNet(Net):
         # What the output is multiplied by (--pin-scale): in the file, the
         # number of centipawns per unit.
         self.register_buffer("factor", torch.ones(()))
+        # 1 from the step --qat switches it on: the layers after the inputs
+        # compute with their weights and activations rounded as the engine
+        # rounds them, while the gradient passes as if they were not.
+        self.register_buffer("qat", torch.zeros(()), persistent=False)
+
+    def rounded(self, t, scale):
+        return t + self.qat * (torch.round(t * scale) / scale - t).detach()
 
     def head(self, a, b, bucket):
         h = self.hidden // 2
         a, b = a.clamp(0, 1), b.clamp(0, 1)
-        x = torch.cat((a[:, :h] * a[:, h:], b[:, :h] * b[:, h:]), dim=1)
+        x = self.rounded(torch.cat((a[:, :h] * a[:, h:], b[:, :h] * b[:, h:]), dim=1), 127)
         rows = torch.arange(len(x), device=x.device)
         # Every bucket's layer at once, then each position's own.
-        y1 = torch.addmm(self.l1_b, x, self.l1_w.t()).view(-1, OUTPUT_BUCKETS, L1)[rows, bucket]
-        x2 = torch.cat(((y1 * y1).clamp(max=1), y1.clamp(0, 1)), dim=1)
-        y2 = torch.addmm(self.l2_b, x2, self.l2_w.t()).view(-1, OUTPUT_BUCKETS, L2)[rows, bucket]
-        w3 = self.l3_w.view(OUTPUT_BUCKETS, L2)[bucket]
-        out = (y2.clamp(0, 1) * w3).sum(1) + self.l3_b[bucket] + y1[:, L1 - 1]
+        w1, b1 = self.rounded(self.l1_w, 64), self.rounded(self.l1_b, 127 * 64)
+        y1 = torch.addmm(b1, x, w1.t()).view(-1, OUTPUT_BUCKETS, L1)[rows, bucket]
+        x2 = self.rounded(torch.cat(((y1 * y1).clamp(max=1), y1.clamp(0, 1)), dim=1), 127)
+        w2, b2 = self.rounded(self.l2_w, 64), self.rounded(self.l2_b, 127 * 64)
+        y2 = torch.addmm(b2, x2, w2.t()).view(-1, OUTPUT_BUCKETS, L2)[rows, bucket]
+        w3 = self.rounded(self.l3_w, 1024).view(OUTPUT_BUCKETS, L2)[bucket]
+        out = (self.rounded(y2.clamp(0, 1), 127) * w3).sum(1) + self.l3_b[bucket] + y1[:, L1 - 1]
         return out * self.factor
 
     def forward(self, us, them, bucket):
@@ -255,6 +264,46 @@ class SparseNet(Net):
         a = F.embedding_bag(us, table, padding_idx=pad, mode="sum") + self.ft_b
         b = F.embedding_bag(them, table, padding_idx=pad, mode="sum") + self.ft_b
         return self.head(a, b, bucket)
+
+    @torch.no_grad()
+    def permute_for_sparsity(self, records, unpack):
+        """Reorders the hidden numbers so that those that are zero together share a block.
+
+        The engine's first layer skips the blocks of four products that are
+        all zero, and how many there are depends on which products share a
+        block. The network computes the same function in any order (each
+        number moves with its partner in the other half and with its column
+        of the first layer), so the order is chosen greedily on `records`:
+        each block is filled with the product most often zero together with
+        those already in it. Returns the share of blocks not zero, before
+        and after.
+        """
+        h = self.hidden // 2
+        parts = []
+        for i in range(0, len(records), 8192):
+            for idx in unpack(records[i: i + 8192])[:2]:
+                a = self.accumulate(idx).clamp(0, 1)
+                # The engine's product round(a * b / 512) in 255ths is zero below this.
+                parts.append(a[:, :h] * a[:, h:] * (QA * QA) < 256)
+        zero = torch.cat(parts).float()
+        dense = lambda z: (z.view(len(z), -1, 4).amin(2) == 0).float().mean().item()
+        before = dense(zero)
+        left, order = list(range(h)), []
+        while left:
+            block = torch.ones(len(zero), device=zero.device)
+            for _ in range(4):
+                pick = left[int((block @ zero[:, left]).argmax())]
+                block *= zero[:, pick]
+                order.append(pick)
+                left.remove(pick)
+        perm = torch.tensor(order, device=zero.device)
+        cols = torch.cat((perm, perm + h))
+        self.ft_w.data = self.ft_w.data[:, cols].contiguous()
+        if self.shared:
+            self.ft_shared.data = self.ft_shared.data[:, cols].contiguous()
+        self.ft_b.data = self.ft_b.data[cols].contiguous()
+        self.l1_w.data = self.l1_w.data[:, cols].contiguous()
+        return before, dense(zero[:, perm])
 
     @torch.no_grad()
     def clip(self):
@@ -879,6 +928,10 @@ def main():
                     help="single: one output layer on squared accumulators (file format 2); sparse: 8-bit "
                          "input weights, pairwise products and a three-layer head (format 3, SparseNet); "
                          "the engine must be built with a network of the same format to check the export")
+    ap.add_argument("--qat", type=float, default=0.0, metavar="FRACTION",
+                    help="with --arch sparse, train the last FRACTION of the steps with the layers after "
+                         "the inputs rounded as the engine rounds them (quantisation-aware training), so "
+                         "that the exported network loses less to rounding")
     ap.add_argument("--king-buckets", type=int, default=1, choices=sorted(king_bucket_layouts()))
     ap.add_argument("--shared-inputs", action="store_true",
                     help="with several king buckets, learn a part common to all of them (see Net)")
@@ -1235,6 +1288,8 @@ def main():
         pace[step % len(pace)].synchronize()
         torch.index_select(data, 0, idx, out=batch)
         set_lr(step)
+        if isinstance(net, SparseNet) and args.qat and step >= (1 - args.qat) * steps:
+            net.qat.fill_(1.0)
         loss = step_on_card(step - first)
         pace[step % len(pace)].record()
         if step % 50 == 0:
@@ -1300,6 +1355,9 @@ def main():
           + (f"; output multiplied by {factor:.3f}" if factor != 1.0 else ""))
     if factor != 1.0:
         net.scale_output(factor)
+    if isinstance(net, SparseNet) and n_val:
+        before, after = net.permute_for_sparsity(val[:65536], unpack)
+        print(f"hidden numbers reordered for the engine's sparse first layer: blocks not zero {before:.3f} -> {after:.3f}")
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     torch.save(net.state_dict(), out.with_suffix(".pt"))

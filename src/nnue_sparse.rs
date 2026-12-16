@@ -87,24 +87,31 @@ impl Input {
         self.bytes.as_mut_ptr().cast()
     }
 
-    /// Adds the blocks `block + k` for the bits k set in `mask` (8 bits).
-    #[allow(dead_code)]
     #[inline(always)]
-    fn record(&mut self, mask: u32, block: usize) {
-        let t = &NNZ_TABLE[mask as usize];
-        unsafe {
-            let p = self.nnz.as_mut_ptr().cast::<u16>().add(self.n);
-            for k in 0..8 {
-                *p.add(k) = block as u16 + t[k];
-            }
-        }
-        self.n += mask.count_ones() as usize;
+    fn nnz(&mut self) -> *mut u16 {
+        self.nnz.as_mut_ptr().cast()
     }
 
     #[inline(always)]
     fn list(&self) -> &[u16] {
         unsafe { std::slice::from_raw_parts(self.nnz.as_ptr().cast(), self.n) }
     }
+}
+
+/// Writes the blocks `block + k` for the bits k set in `mask` (8 bits) to
+/// the list `nnz`, which has `n` entries, and returns the new count. The
+/// caller keeps the count in a register rather than in `Input`.
+#[allow(dead_code)]
+#[inline(always)]
+unsafe fn record(nnz: *mut u16, n: usize, mask: u32, block: usize) -> usize {
+    let t = &NNZ_TABLE[mask as usize];
+    unsafe {
+        let p = nnz.add(n);
+        for k in 0..8 {
+            *p.add(k) = block as u16 + t[k];
+        }
+    }
+    n + mask.count_ones() as usize
 }
 
 /// Reads one bucket's layers from `body` at `at`.
@@ -352,6 +359,7 @@ mod avx2 {
             let zero = _mm256_setzero_si256();
             let top = _mm256_set1_epi16(255);
             let out = l1.bytes().add(base);
+            let (nnz, mut n) = (l1.nnz(), l1.n);
             let h = HIDDEN / 2;
             let mut j = 0;
             while j < h {
@@ -368,9 +376,10 @@ mod avx2 {
                 // Every byte is at most 127, so a block is not zero exactly
                 // when it is positive as a 32-bit number.
                 let mask = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(v, zero))) as u32;
-                l1.record(mask, (base + j) / 4);
+                n = record(nnz, n, mask, (base + j) / 4);
                 j += 32;
             }
+            l1.n = n;
         }
     }
 
@@ -399,32 +408,31 @@ mod avx2 {
             let w = head.l1_w.as_ptr().cast::<i8>();
             let x = l1.bytes.as_ptr().cast::<i32>();
             let list = l1.list();
-            let mut s = [_mm256_setzero_si256(); 4];
-            // Two blocks at a time into separate sums, so that the
-            // multiply-adds do not wait on each other.
-            let pairs = list.chunks_exact(2);
-            let rest = pairs.remainder();
-            for pair in pairs {
-                let (i, j) = (pair[0] as usize, pair[1] as usize);
-                let xi = _mm256_set1_epi32(x.add(i).read_unaligned());
-                let xj = _mm256_set1_epi32(x.add(j).read_unaligned());
-                s[0] = dot(s[0], xi, w.add(i * 4 * L1));
-                s[1] = dot(s[1], xi, w.add(i * 4 * L1 + 32));
-                s[2] = dot(s[2], xj, w.add(j * 4 * L1));
-                s[3] = dot(s[3], xj, w.add(j * 4 * L1 + 32));
+            // Four blocks at a time into separate sums: a multiply-add
+            // takes five cycles before its sum can take the next one, and
+            // two can start every cycle.
+            let mut s = [_mm256_setzero_si256(); 8];
+            let quads = list.chunks_exact(4);
+            let rest = quads.remainder();
+            for quad in quads {
+                for k in 0..4 {
+                    let i = quad[k] as usize;
+                    let xi = _mm256_set1_epi32(x.add(i).read_unaligned());
+                    s[2 * k] = dot(s[2 * k], xi, w.add(i * 4 * L1));
+                    s[2 * k + 1] = dot(s[2 * k + 1], xi, w.add(i * 4 * L1 + 32));
+                }
             }
-            if let [i] = *rest {
+            for (k, &i) in rest.iter().enumerate() {
                 let i = i as usize;
                 let xi = _mm256_set1_epi32(x.add(i).read_unaligned());
-                s[0] = dot(s[0], xi, w.add(i * 4 * L1));
-                s[1] = dot(s[1], xi, w.add(i * 4 * L1 + 32));
+                s[2 * k] = dot(s[2 * k], xi, w.add(i * 4 * L1));
+                s[2 * k + 1] = dot(s[2 * k + 1], xi, w.add(i * 4 * L1 + 32));
             }
             let b = head.l1_b.as_ptr().cast::<__m256i>();
             let mut y = [0i32; L1];
-            let lo = _mm256_add_epi32(_mm256_add_epi32(s[0], s[2]), _mm256_loadu_si256(b));
-            let hi = _mm256_add_epi32(_mm256_add_epi32(s[1], s[3]), _mm256_loadu_si256(b.add(1)));
-            _mm256_storeu_si256(y.as_mut_ptr().cast(), lo);
-            _mm256_storeu_si256(y.as_mut_ptr().add(8).cast(), hi);
+            let sum = |a: usize| _mm256_add_epi32(_mm256_add_epi32(s[a], s[a + 2]), _mm256_add_epi32(s[a + 4], s[a + 6]));
+            _mm256_storeu_si256(y.as_mut_ptr().cast(), _mm256_add_epi32(sum(0), _mm256_loadu_si256(b)));
+            _mm256_storeu_si256(y.as_mut_ptr().add(8).cast(), _mm256_add_epi32(sum(1), _mm256_loadu_si256(b.add(1))));
             y
         }
     }
@@ -465,6 +473,7 @@ mod neon {
             static BITS: [u32; 4] = [1, 2, 4, 8];
             let bits = vld1q_u32(BITS.as_ptr());
             let out = l1.bytes().add(base);
+            let (nnz, mut n) = (l1.nnz(), l1.n);
             let h = HIDDEN / 2;
             let mut j = 0;
             while j < h {
@@ -477,9 +486,10 @@ mod neon {
                 vst1q_u8(out.add(j), v);
                 let w = vreinterpretq_u32_u8(v);
                 let mask = vaddvq_u32(vandq_u32(vtstq_u32(w, w), bits));
-                l1.record(mask, (base + j) / 4);
+                n = record(nnz, n, mask, (base + j) / 4);
                 j += 16;
             }
+            l1.n = n;
         }
     }
 

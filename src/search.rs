@@ -1223,6 +1223,11 @@ impl Worker {
                     if score >= beta {
                         break;
                     }
+                    // With a good move in hand, the rest only need to show
+                    // they are not better: one ply less after each new best.
+                    if !root && depth > 2 && depth < 14 && score.abs() < MATE_IN_MAX {
+                        depth -= 1;
+                    }
                 }
             }
             if mv != best_move {

@@ -28,7 +28,7 @@ fn main() {
     }
 
     // (hidden, input buckets, output buckets, king bucket per queenside square, threat inputs)
-    let mut shape = (256usize, 1usize, 8usize, [0u8; 32], 0usize);
+    let mut shape = (256usize, 1usize, 8usize, [0u8; 32], 0usize, 0usize);
     if path.exists() {
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.len() >= 64 && &bytes[0..4] == b"MGNA", "{} is not a network file", path.display());
@@ -38,8 +38,11 @@ fn main() {
         // network before them), 1 for the threat inputs of src/threats.rs,
         // 2 for those without pawns as targets.
         assert!(word(13) <= 2, "{} uses input set {}, which this source does not know", path.display(), word(13));
-        shape = (word(1), word(2), word(3), bytes[20..52].try_into().unwrap(), word(13));
-        let (hidden, inputs, outputs, king, _) = shape;
+        // Header bytes 60-63: how many accumulator values the threat inputs
+        // feed, from the first; 0 for all of them.
+        shape = (word(1), word(2), word(3), bytes[20..52].try_into().unwrap(), word(13), word(14));
+        let (hidden, inputs, outputs, king, _, width) = shape;
+        assert!(width % 16 == 0 && width <= hidden, "threat width {width} must be a multiple of 16 and at most {hidden}");
         assert!(hidden >= 16 && hidden % 16 == 0 && hidden <= 4096, "hidden size {hidden} must be a multiple of 16");
         assert!((1..=32).contains(&inputs) && (1..=64).contains(&outputs), "unreasonable bucket counts");
         assert!(king.iter().all(|&b| (b as usize) < inputs), "king bucket map names a missing bucket");
@@ -47,7 +50,8 @@ fn main() {
         println!("cargo::rustc-env=MORUMORI_BUNDLED_NET={}", path.display());
     }
 
-    let (hidden, inputs, outputs, king, threats) = shape;
+    let (hidden, inputs, outputs, king, threats, width) = shape;
+    let width = if width == 0 { hidden } else { width };
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("arch.rs");
     let text = format!(
         "/// Width of each side's accumulator.\n\
@@ -60,7 +64,9 @@ fn main() {
          pub const KING_BUCKETS: [u8; 32] = {king:?};\n\
          /// Extra input set: 0 none, 1 threat inputs (src/threats.rs), 2 threats without pawn targets.\n\
          pub const THREAT_SET: u32 = {threats};\n\
-         pub const THREATS: bool = THREAT_SET != 0;\n"
+         pub const THREATS: bool = THREAT_SET != 0;\n\
+         /// Accumulator values the threat inputs feed, from the first.\n\
+         pub const THREAT_WIDTH: usize = {width};\n"
     );
     std::fs::write(out, text).unwrap();
 }

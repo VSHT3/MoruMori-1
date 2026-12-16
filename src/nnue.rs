@@ -52,10 +52,11 @@ pub struct Network {
     qb: i32,
     /// For dividing by `QA * qb` with a multiplication (see `Divisor`).
     unscale: Divisor,
-    /// One row of 8-bit weights per threat feature, in 255ths. At most 127
+    /// One row of 8-bit weights per threat feature, in 255ths, for the first
+    /// THREAT_WIDTH values of the accumulator (all of them by default). At most 127
     /// in magnitude, so that the at most 256 threats of a position cannot
     /// overflow their 16-bit accumulator.
-    threat_weights: [[i8; HIDDEN]; THREAT_ROWS],
+    threat_weights: [[i8; THREAT_WIDTH]; THREAT_ROWS],
 }
 
 /// Division of a 64-bit value by a fixed positive number, done as a
@@ -86,7 +87,7 @@ impl Divisor {
 /// the 8-bit threat weights.
 const BODY: usize = 2 * (INPUT_BUCKETS * 768 * HIDDEN + HIDDEN + OUTPUT_BUCKETS * 2 * HIDDEN)
     + 4 * OUTPUT_BUCKETS
-    + THREAT_ROWS * HIDDEN;
+    + THREAT_ROWS * THREAT_WIDTH;
 
 static NETWORK: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
 
@@ -113,8 +114,9 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
             "network shape {shape:?} does not match this build ({HIDDEN}, {INPUT_BUCKETS}, {OUTPUT_BUCKETS}) or its king buckets"
         ));
     }
-    if word(13) != THREAT_SET {
-        return Err(format!("network input set {} does not match this build ({THREAT_SET})", word(13)));
+    let width = if word(14) == 0 { HIDDEN as u32 } else { word(14) };
+    if word(13) != THREAT_SET || (THREATS && width != THREAT_WIDTH as u32) {
+        return Err(format!("network input set {} (width {width}) does not match this build ({THREAT_SET}, {THREAT_WIDTH})", word(13)));
     }
     let qb = word(12) as i32;
     if !(1..=1024).contains(&qb) {
@@ -133,7 +135,7 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
         }
         Box::from_raw(p)
     };
-    let (words, rest) = body.split_at(BODY - 4 * OUTPUT_BUCKETS - THREAT_ROWS * HIDDEN);
+    let (words, rest) = body.split_at(BODY - 4 * OUTPUT_BUCKETS - THREAT_ROWS * THREAT_WIDTH);
     let (biases, threat_bytes) = rest.split_at(4 * OUTPUT_BUCKETS);
     let mut values = words.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]));
     let mut fill = |dst: &mut [i16]| dst.iter_mut().for_each(|d| *d = values.next().unwrap());
@@ -143,7 +145,7 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     for (dst, b) in net.out_bias.iter_mut().zip(biases.chunks_exact(4)) {
         *dst = i32::from_le_bytes(b.try_into().unwrap());
     }
-    for (dst, src) in net.threat_weights.iter_mut().zip(threat_bytes.chunks_exact(HIDDEN)) {
+    for (dst, src) in net.threat_weights.iter_mut().zip(threat_bytes.chunks_exact(THREAT_WIDTH)) {
         dst.iter_mut().zip(src).for_each(|(d, &s)| *d = s as i8);
     }
     if net.threat_weights.iter().flatten().any(|&w| w == i8::MIN) {
@@ -292,7 +294,7 @@ struct Cached {
 #[derive(Clone, Copy)]
 #[repr(C, align(64))]
 struct ThreatEntry {
-    vals: [[i16; HIDDEN]; 2],
+    vals: [[i16; THREAT_WIDTH]; 2],
     add: [[u32; MAX_DELTAS]; 2],
     sub: [[u32; MAX_DELTAS]; 2],
     n_add: [u8; 2],
@@ -309,15 +311,15 @@ const SCRATCH: usize = MAX_THREATS;
 #[derive(Clone, Copy)]
 enum Base<'a> {
     Zero,
-    From(&'a [i16; HIDDEN]),
+    From(&'a [i16; THREAT_WIDTH]),
 }
 
 /// Threat rows are added a slice of the accumulator at a time, as in `refresh`.
-const THREAT_TILE: usize = if HIDDEN % 128 == 0 {
+const THREAT_TILE: usize = if THREAT_WIDTH % 128 == 0 {
     128
-} else if HIDDEN % 64 == 0 {
+} else if THREAT_WIDTH % 64 == 0 {
     64
-} else if HIDDEN % 32 == 0 {
+} else if THREAT_WIDTH % 32 == 0 {
     32
 } else {
     16
@@ -326,9 +328,9 @@ const THREAT_TILE: usize = if HIDDEN % 128 == 0 {
 /// `out = base + Σ rows(add) - Σ rows(sub)` over 8-bit threat rows.
 /// Wrapping is harmless: the result fits (see `Network::threat_weights`).
 #[inline]
-fn apply_threats(net: &Network, out: &mut [i16; HIDDEN], base: Base, add: &[u32], sub: &[u32]) {
+fn apply_threats(net: &Network, out: &mut [i16; THREAT_WIDTH], base: Base, add: &[u32], sub: &[u32]) {
     let mut t = 0;
-    while t < HIDDEN {
+    while t < THREAT_WIDTH {
         let mut tile: [i16; THREAT_TILE] = match base {
             Base::Zero => [0; THREAT_TILE],
             Base::From(s) => s[t..t + THREAT_TILE].try_into().unwrap(),
@@ -386,7 +388,7 @@ fn sort_deltas(
         let (f, counts) = threats::feature(persp, flip, k);
         let add = k & ADDED != 0;
         let row = net.threat_weights.as_ptr().wrapping_add(f).cast::<i8>();
-        for line in (0..HIDDEN).step_by(64) {
+        for line in (0..THREAT_WIDTH).step_by(64) {
             prefetch(row.wrapping_add(line));
         }
         unsafe {
@@ -401,9 +403,9 @@ fn sort_deltas(
 /// `activate` over the sum of the piece and threat accumulators. Each is
 /// exact, so the saturating sum clamps to 0..=QA as the true sum would.
 #[inline(always)]
-fn activate_sum(pieces: &[i16; HIDDEN], threats: &[i16; HIDDEN], weights: &[i16]) -> i32 {
-    let mut x = [0i16; HIDDEN];
-    for i in 0..HIDDEN {
+fn activate_sum(pieces: &[i16; HIDDEN], threats: &[i16; THREAT_WIDTH], weights: &[i16]) -> i32 {
+    let mut x = *pieces;
+    for i in 0..THREAT_WIDTH {
         x[i] = pieces[i].saturating_add(threats[i]);
     }
     activate(&x, weights)
@@ -728,7 +730,7 @@ impl Accumulators {
         };
         let blank = Cached { vals: [0; HIDDEN], pieces: [0; 6], colors: [0; 2] };
         let no_threats = ThreatEntry {
-            vals: [[0; HIDDEN]; 2],
+            vals: [[0; THREAT_WIDTH]; 2],
             add: [[0; MAX_DELTAS]; 2],
             sub: [[0; MAX_DELTAS]; 2],
             n_add: [0; 2],
@@ -1014,6 +1016,7 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     bytes[20..52].copy_from_slice(&KING_BUCKETS);
     bytes[52..56].copy_from_slice(&64u32.to_le_bytes());
     bytes[56..60].copy_from_slice(&THREAT_SET.to_le_bytes());
+    bytes[60..64].copy_from_slice(&(if THREATS { THREAT_WIDTH as u32 } else { 0 }).to_le_bytes());
     // Output weights are kept small enough for any hidden size to pass the
     // overflow checks in `parse`.
     let inputs = INPUT_BUCKETS * 768 * HIDDEN + HIDDEN;

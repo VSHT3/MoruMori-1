@@ -188,7 +188,7 @@ def threat_tables():
 
 
 class Net(torch.nn.Module):
-    def __init__(self, hidden, king_buckets, shared=False, threats=False):
+    def __init__(self, hidden, king_buckets, shared=False, threats=0, threat_width=0):
         super().__init__()
         self.hidden = hidden
         self.king_buckets = king_buckets
@@ -213,9 +213,11 @@ class Net(torch.nn.Module):
         self.out_b = torch.nn.Parameter(torch.zeros(OUTPUT_BUCKETS))
         # Threat weights start at zero: the untrained network is the one
         # without them. One extra row for padding.
+        # They may feed only the first `threat_width` accumulator values.
         self.threats = threats
+        self.threat_width = threat_width or hidden
         if threats:
-            self.ft_t = torch.nn.Parameter(torch.zeros(THREAT_FEATURES + 1, hidden))
+            self.ft_t = torch.nn.Parameter(torch.zeros(THREAT_FEATURES + 1, self.threat_width))
 
     def input_weights(self):
         """First-layer weights as the engine will have them: [bucket, input, hidden]."""
@@ -235,7 +237,8 @@ class Net(torch.nn.Module):
         """
         if isinstance(idx, tuple):
             pieces, (flat, offsets) = idx
-            return self.accumulate(pieces) + F.embedding_bag(flat, self.ft_t, offsets, mode="sum")
+            threats = F.embedding_bag(flat, self.ft_t, offsets, mode="sum")
+            return self.accumulate(pieces) + F.pad(threats, (0, self.hidden - self.threat_width))
         n = idx.shape[0]
         king = idx[:, 0] // 768  # the first entry is always a real piece
         local = torch.where(idx < self.n_inputs, idx - king[:, None] * 768, 768)
@@ -270,7 +273,8 @@ class Net(torch.nn.Module):
         def side(idx):
             if isinstance(idx, tuple):
                 flat, offsets = idx[1]
-                return side(idx[0]) + F.embedding_bag(flat, self.ft_t, offsets, mode="sum")
+                threats = F.embedding_bag(flat, self.ft_t, offsets, mode="sum")
+                return side(idx[0]) + F.pad(threats, (0, self.hidden - self.threat_width))
             return F.embedding_bag(idx, table, padding_idx=pad, mode="sum")
         a, b = side(us) + self.ft_b, side(them) + self.ft_b
         x = torch.cat((a.clamp(0, 1) ** 2, b.clamp(0, 1) ** 2), dim=1)
@@ -318,6 +322,8 @@ class Net(torch.nn.Module):
         header[52:56] = np.array([qb], dtype="<u4").tobytes()
         # Word 13: the extra input sets, 1 for threats.
         header[56:60] = np.array([self.threats], dtype="<u4").tobytes()
+        # Word 14: accumulator values the threats feed, 0 for all.
+        header[60:64] = np.array([self.threat_width if self.threats and self.threat_width != self.hidden else 0], dtype="<u4").tobytes()
         with open(path, "wb") as f:
             f.write(header)
             for part in (ft_w, ft_b, out_w):
@@ -338,7 +344,8 @@ def load_teacher(path, device):
         saved = saved["net"]
     hidden = saved["ft_w"].shape[1]
     layout = king_bucket_layouts()[(saved["ft_w"].shape[0] - 1) // 768]
-    teacher = Net(hidden, layout, "ft_shared" in saved, int("ft_t" in saved))
+    teacher = Net(hidden, layout, "ft_shared" in saved, int("ft_t" in saved),
+                  saved["ft_t"].shape[1] if "ft_t" in saved else 0)
     teacher.load_state_dict(saved)
     return teacher.to(device).requires_grad_(False)
 
@@ -765,7 +772,7 @@ def integer_eval(net, quantised, rec):
             # is the same.
             board = {sq: code for code, sq in pieces}
             for f in threat_tables().features(board, persp, persp * 56 ^ mirror, net.threats != 2):
-                a = a + ft_t[f]
+                a[: net.threat_width] += ft_t[f]
         acc.append(np.clip(a, 0, QA))
     ob = min((len(pieces) - 2) // 4, OUTPUT_BUCKETS - 1)
     h = net.hidden
@@ -810,13 +817,14 @@ def fit_output_rounding(net, quantised, records, unpack):
     table = torch.cat((torch.from_numpy(ft_w), torch.zeros(1, h, dtype=torch.int64))).to(device)
     ft_bias = torch.from_numpy(ft_b).to(device)
     threat_table = None if ft_t is None else \
-        torch.cat((torch.from_numpy(ft_t), torch.zeros(1, h, dtype=torch.int64))).to(device)
+        torch.cat((torch.from_numpy(ft_t), torch.zeros(1, net.threat_width, dtype=torch.int64))).to(device)
 
     def accumulator(idx):
         if isinstance(idx, tuple):
             (flat, offsets), n = idx[1], len(idx[0])
             bag = torch.bucketize(torch.arange(len(flat), device=device), offsets, right=True) - 1
-            return table[idx[0]].sum(1) + torch.zeros(n, h, dtype=torch.int64, device=device).index_add_(0, bag, threat_table[flat]) + ft_bias
+            threats = torch.zeros(n, net.threat_width, dtype=torch.int64, device=device).index_add_(0, bag, threat_table[flat])
+            return table[idx[0]].sum(1) + F.pad(threats, (0, h - net.threat_width)) + ft_bias
         return table[idx].sum(1) + ft_bias
     # A few dozen threat rows per position: smaller pieces at a time.
     chunk = 2048 if ft_t is None else 256
@@ -964,6 +972,8 @@ def main():
     ap.add_argument("--threats", type=int, nargs="?", const=1, default=0, choices=(0, 1, 2),
                     help="also give the network threat inputs (which piece attacks or defends which; "
                          "src/threats.rs, docs/threat-inputs.md): 1 all, 2 without pawns as targets")
+    ap.add_argument("--threat-width", type=int, default=0,
+                    help="accumulator values the threat inputs feed, from the first (default all)")
     ap.add_argument("--epochs", type=float, default=16, help="passes over the data")
     ap.add_argument("--batch", type=int, default=16384)
     ap.add_argument("--lr", type=float, default=4e-3)
@@ -1108,7 +1118,7 @@ def main():
           f"{noisy:,} with a capture pending" + (f", {skipped:,} before ply {args.min_ply}" if args.min_ply else "") + ")")
 
     layout = king_bucket_layouts()[args.king_buckets]
-    net = Net(args.hidden, layout, args.shared_inputs, args.threats).to(device)
+    net = Net(args.hidden, layout, args.shared_inputs, args.threats, args.threat_width).to(device)
     if resumed:
         net.load_state_dict(resumed["net"])
     elif weights is not None:

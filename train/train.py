@@ -908,8 +908,15 @@ def main():
                                 fused=None if args.eager else True)
     if resumed:
         opt.load_state_dict(resumed["opt"])
+        # Loading also replaced the optimizer's settings with those of the
+        # interrupted run, which may have stepped otherwise (a run with king
+        # buckets before 2026-12-16 was not recorded).
+        for group in opt.param_groups:
+            group["capturable"], group["fused"] = lr is not None, None if args.eager else True
+        for state in opt.state.values():
+            state["step"] = state["step"].to(device, torch.float32)
         if lr is not None:
-            # Loading replaced the learning rate the recorded step must read.
+            # The learning rate the recorded step must read.
             opt.param_groups[0]["lr"] = lr
         torch.set_rng_state(resumed["cpu_rng"])
     steps = int(args.epochs * n / args.batch)

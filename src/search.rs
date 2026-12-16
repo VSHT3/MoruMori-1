@@ -21,8 +21,13 @@ const CORR_SIZE: usize = 16384;
 const CORR_GRAIN: i32 = 256;
 const CORR_MAX: i32 = 32 * CORR_GRAIN;
 const PAWN_HIST: usize = 1024;
-/// Stack slots before ply 0, so look-backs never go out of bounds.
-const SS: usize = 4;
+/// Stack slots before ply 0, so look-backs (up to six plies) never go out
+/// of bounds.
+const SS: usize = 6;
+/// Continuation-history rows of the moves 1, 2, 3, 4 and 6 plies back.
+type ContRows = [usize; 5];
+/// Weight of each row in halves: the moves 3 and 6 plies back count half.
+const CONT_WEIGHT: [i32; 5] = [2, 2, 1, 2, 1];
 const PV_W: usize = MAX_PLY + 1;
 
 /// Late-move reduction amounts, [is_quiet][depth][move number].
@@ -230,14 +235,14 @@ struct Picker {
     /// Quiescence mode: only captures and promotions (unless in check).
     noisy_only: bool,
     skip_quiets: bool,
-    cont: [usize; 3],
+    cont: ContRows,
     threats: u64,
     /// Hand out every capture in order, leaving exchange evaluation to the caller.
     unsorted_exchanges: bool,
 }
 
 impl Picker {
-    fn new(tt: Move, killer: Move, noisy_only: bool, cont: [usize; 3], threats: u64) -> Picker {
+    fn new(tt: Move, killer: Move, noisy_only: bool, cont: ContRows, threats: u64) -> Picker {
         Picker {
             list: MoveList::new(),
             scores: [std::mem::MaybeUninit::uninit(); MAX_MOVES],
@@ -504,40 +509,37 @@ impl Worker {
     }
 
     #[inline(always)]
-    fn cont_rows(&self, ply: usize) -> [usize; 3] {
+    fn cont_rows(&self, ply: usize) -> ContRows {
         let s = ply + SS;
-        [self.stack[s - 1].cont * 768, self.stack[s - 2].cont * 768, self.stack[s - 4].cont * 768]
+        [1, 2, 3, 4, 6].map(|back| self.stack[s - back].cont * 768)
     }
 
     #[inline(always)]
-    fn quiet_history(&self, pos: &Position, mv: Move, rows: &[usize; 3], threats: u64) -> i32 {
+    fn quiet_history(&self, pos: &Position, mv: Move, rows: &ContRows, threats: u64) -> i32 {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
         hist_entry(&self.main_hist, main_index(pos.stm, threats, mv))
             + hist_entry(&self.cont_hist, rows[0] + pt)
             + hist_entry(&self.cont_hist, rows[1] + pt)
-            + hist_entry(&self.cont_hist, rows[2] + pt)
+            + hist_entry(&self.cont_hist, rows[3] + pt)
+            + (hist_entry(&self.cont_hist, rows[2] + pt) + hist_entry(&self.cont_hist, rows[4] + pt)) / 2
     }
 
-    fn update_cont(&mut self, pos: &Position, mv: Move, rows: &[usize; 3], bonus: i32) {
+    fn update_cont(&mut self, pos: &Position, mv: Move, rows: &ContRows, bonus: i32) {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
-        for &row in rows {
+        for (&row, weight) in rows.iter().zip(CONT_WEIGHT) {
             if row != CONT_NONE * 768 {
-                gravity(&mut self.cont_hist[row + pt], bonus);
+                gravity(&mut self.cont_hist[row + pt], bonus * weight / 2);
             }
         }
     }
 
-    fn update_quiet(&mut self, pos: &Position, mv: Move, rows: &[usize; 3], bonus: i32, threats: u64) {
+    fn update_quiet(&mut self, pos: &Position, mv: Move, rows: &ContRows, bonus: i32, threats: u64) {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
         gravity(&mut self.main_hist[main_index(pos.stm, threats, mv)], bonus);
         if f_pawn_hist() != 0 {
             gravity(&mut self.pawn_hist[pawn_row(pos) + pt], bonus);
         }
-        for &row in rows {
-            if row != CONT_NONE * 768 {
-                gravity(&mut self.cont_hist[row + pt], bonus);
-            }
-        }
+        self.update_cont(pos, mv, rows, bonus);
     }
 
     /// Ask for the correction-history entries `corrected` will read at `pos`.

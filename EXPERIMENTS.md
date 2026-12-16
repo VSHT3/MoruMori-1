@@ -498,6 +498,7 @@ Architecture and size, output size, quantisation.
 | Threat inputs without pawn targets (`--threats 2`), 256 wide | +36.6 +/- 11.4 at 25k nodes; about -52 node clock (783 games, ARM rates) | rejected in this form |
 | Lazy threat changes (worked out at evaluation, walking back) | same tree: 2.06M against 2.04M nps (63% of plain either way) | rejected |
 | Piece states (`--threats 3`: attacked / defended per piece), 256 wide | +52.5 +/- 11.1 at 25k nodes; +14.3 +/- 11.4 node clock (1000 games, x86 rates); 80% of plain nps | open: positive, next 768 |
+| Piece states, 768 wide (small data) | +35.7 +/- 10.8 at 25k nodes; -37.3 +/- 11.8 node clock (1000 games, x86 ratio 0.667) | rejected at 768 in this form |
 | Piece states with attacks by lesser pieces (`--threats 4`), 256 wide | vs set 3: -2.1 +/- 10.6 at 25k nodes, +1.7 +/- 10.8 node clock | rejected |
 
 ### Width at small data (held-out loss only)
@@ -639,10 +640,21 @@ Architecture and size, output size, quantisation.
 - Result: the first threat encoding that wins on the node clock: two
   thirds of set 1's fixed-node gain at 20% speed cost instead of 47-53%.
   (Inference: pairs would need far more at fixed nodes to pay for theirs.)
-- Verdict: open, positive at 256 wide. Next: 768 wide (`s768t3` against
-  `p768`, same small data, oci2) and 768 with 4 king buckets on
-  kbdeep-all's data (`st768kb4`, nimue, queued behind NetFormat's runs),
-  then the real clock against v0.2.5.
+- Verdict: positive at 256 wide, negative at 768 (below).
+- 768 wide, 2026-12-16: `s768t3` (Kaggle T4, same data and recipe, pinned
+  on data/pin-reference.bin like its baseline) against NetFormat's plain
+  `p768` (vivien, same): held-out 0.003054 against 0.003143; engine
+  reproduces it exactly. Speed on caelestia CPU 0 (P-core, datagen
+  stopped), median of 9: 2.53M against 3.79M bench nps (0.667; nimue
+  E-cores under load gave 0.64, oci2 ARM 0.58). On oci2, 44 at a time:
+  - 25,000 nodes, 2,000 games: +35.74 +/- 10.76 (nElo +51.0 +/- 15.2),
+    W 700 L 495 D 805.
+  - Node clock 10+0.1, 1,000 games, NodeTime 1150 against 1725 (the x86
+    ratio): -37.32 +/- 11.78 (nElo -68.8 +/- 21.5), W 180 L 287 D 533.
+  - At 768 the gain per node is smaller (+36 against +52 at 256) and the
+    cost larger: every state flip is two 768-wide rows. The 4-bucket run
+    on kbdeep-all's data (`st768kb4`) is on hold at its checkpoint
+    (nets/st768kb4.ckpt, step 80,000).
 - Not done: updating the attacked/defended maps from the move instead of
   per node. They are unions, so an exact update needs per-square attack
   counts or per-piece attack sets kept per ply, about what the dozen

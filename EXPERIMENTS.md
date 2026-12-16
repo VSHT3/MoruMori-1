@@ -487,6 +487,7 @@ Architecture and size, output size, quantisation.
 | Widths 256 to 1024 at 51M and 75M | 512 best at 51M; 768 +22 over 512 at 75M | 768 deferred |
 | 768 against 512 at 377M | +18.6 at equal nodes; 72.3 against 55.5 on the clock | adopted (0.2.4) |
 | 1024 against 768 at 377M | +18 +/- 15 at equal nodes, 11% slower | open |
+| Format 3: 8-bit inputs, pairwise product, sparse 16-32-1 head (`--arch sparse`) | 1024 vs 768 single, 151M: +55.9 +/- 28.3 at 30k nodes; node clock -8.7 (321 games, stopped) | open |
 | King buckets (4, 8, shared part) | held-out loss worse or level | open |
 | Output size sweep (0.2.0) | x0.70 +76 ... x1.45 -127 | adopted as pinned size |
 | Output size sweep (0.2.1), pin at k = 170 | broad top k = 150 to 220 | adopted |
@@ -569,6 +570,54 @@ Architecture and size, output size, quantisation.
 - Result: +18 +/- 15, about 11% slower.
 - Verdict: open; not measured on the clock.
 - To extend: `TODO.md` ("1024 hidden near a billion positions").
+
+### Network file format 3 (`train.py --arch sparse`, `docs/netformat.md`)
+
+- Date: 2026-12-16.
+- What and why: the format of the strong engines (pairwise CReLU product,
+  sparse first layer over non-zero 4-byte blocks, 16 -> 32 -> 1 head with a
+  skip, one head per piece-count bucket), with 8-bit input weights at our
+  old scale. Width 1024 to 1536 without the cost that sank 1024 and the
+  `ArchHead` head in format 2.
+- Exactness: every exported network (smoke, s1024, s1536, s768q, q1024,
+  qs1024, qs768, qs1024kb4) reproduced exactly by the engine on 200
+  positions; the same bench node count on AVX2+VNNI, AVX2, plain x86-64,
+  M3 NEON with and without dotprod and oci2. Default bench (format 2)
+  unchanged, 1233796.
+- Measured, all on the same 151M vivien positions (ThreatInputs' set), 8
+  epochs, 0.2.4's recipe; held-out loss / blocks not zero after reordering
+  / bench nps on a Nimue P-core (busy cores, medians of 3-5; p768 4.55M to
+  4.83M):
+
+  | Network | Held-out | Blocks | nps vs p768 |
+  |---|---|---|---|
+  | p768 (format 2, 768) | 0.003143 | | 1.00 |
+  | s1024 | 0.002994 | 0.414 | 0.75 |
+  | s1536 | 0.002981 | 0.339 | 0.66 |
+  | s768q (QAT 0.1) | 0.003037 | 0.494 | 0.80 |
+  | q1024 (QAT 0.1) | 0.003018 | 0.424 | 0.78 |
+  | qs1024 (QAT 0.1, `--sparsity 0.01`) | 0.003041 | 0.241 | 0.81 |
+  | qs768 (QAT 0.1, `--sparsity 0.01`) | 0.003059 | 0.278 | 0.86 |
+  | qs1024kb4 (+4 king buckets, shared) | 0.003194 | 0.229 | 0.77 |
+
+  Reordering the hidden numbers at export (`permute_for_sparsity`) cut the
+  blocks to visit from 0.55 to 0.41 (s1024) and gave +3% nps; the sparsity
+  penalty halves them for under 1% of loss. QAT cut the mean rounding error
+  from 8.6 to 4.6 cp (1024). oci2 (NEON) pays more: s1024 0.61 of p768.
+- Matches, s1024 (reordered) against p768, oci2: 30k nodes **+55.86 +/-
+  28.25**, nElo +82.6, 276 games (110 / 66 / 100), SPRT [0, 20] H1. Node
+  clock 10+0.1 at the x86 rate ratio (1339 vs 1773 nodes/ms): -8.7 (321
+  games, 66 / 74 / 181, stopped when oci2 was overloaded); at the oci
+  ratio (1089): -23.1 (346 games). Running: qs1024 against p768, node clock
+  at the x86 ratio (1431 vs 1773), oci2, `~/nf/nc86-qs1024-p768.log`.
+- Verdict: open. The format is right and exact; at 151M positions its
+  fixed-node lead is spent on speed. Deciding test: a production-size run
+  on the deep data, then the clock against v0.2.5.
+- Code: `experiment/netformat`.
+- To extend: production run (1024, `--qat 0.1 --sparsity 0.01`, 4 king
+  buckets once the data is large); threat inputs through the accumulator
+  closure; engine speed (update of the 1024 accumulator is now the largest
+  part, then the first layer, then the block list).
 
 ### King buckets
 

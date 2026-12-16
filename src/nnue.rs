@@ -289,22 +289,20 @@ struct Cached {
     colors: [u64; 2],
 }
 
-/// The threat part of one ply: the move that led to it and the threats that
-/// move changed (worked out when first needed), and for each view the threat
-/// accumulator and the orientation it was computed in. Only used by
+/// The threat part of one ply, for each view: the threat features the move
+/// that led here added and removed (worked out when the move is pushed), the
+/// orientation of this ply's board, and the threat accumulator. Only used by
 /// networks with threat inputs.
 #[derive(Clone, Copy)]
 #[repr(C, align(64))]
 struct ThreatEntry {
     vals: [[i16; HIDDEN]; 2],
-    deltas: [u32; MAX_DELTAS],
-    prev: Position,
-    mv: Move,
-    n_deltas: u8,
-    /// `deltas` holds the changes of `mv` (from the start for a null move).
-    ready: bool,
-    computed: [bool; 2],
+    add: [[u32; MAX_DELTAS]; 2],
+    sub: [[u32; MAX_DELTAS]; 2],
+    n_add: [u8; 2],
+    n_sub: [u8; 2],
     flip: [u8; 2],
+    computed: [bool; 2],
 }
 
 /// Room in the scratch lists of threat features to add and remove: a whole
@@ -358,15 +356,43 @@ fn apply_threats(net: &Network, out: &mut [i16; HIDDEN], base: Base, add: &[u32]
     }
 }
 
+/// Ask for a line of memory ahead of its use.
+#[inline(always)]
+fn prefetch<T>(p: *const T) {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(p.cast());
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        core::arch::asm!("prfm pldl1keep, [{0}]", in(reg) p, options(nostack, readonly, preserves_flags));
+    }
+}
+
 /// Sort `deltas` into features of the view `persp` oriented by `flip`,
 /// without branches: each feature is written to both lists and counted in
-/// the one it belongs to. Both need room for all of `deltas`.
+/// the one it belongs to. Both need room for all of `deltas`. The rows are
+/// fetched from memory meanwhile: a few dozen scattered rows of a table of
+/// many megabytes are mostly not in the nearer caches.
 #[inline(always)]
-fn sort_deltas(deltas: &[u32], persp: usize, flip: usize, added: &mut [u32], na: &mut usize, removed: &mut [u32], nr: &mut usize) {
+fn sort_deltas(
+    net: &Network,
+    deltas: &[u32],
+    persp: usize,
+    flip: usize,
+    added: &mut [u32],
+    na: &mut usize,
+    removed: &mut [u32],
+    nr: &mut usize,
+) {
     debug_assert!(*na + deltas.len() <= added.len() && *nr + deltas.len() <= removed.len());
     for &k in deltas {
         let (f, counts) = threats::feature(persp, flip, k);
         let add = k & ADDED != 0;
+        let row = net.threat_weights.as_ptr().wrapping_add(f).cast::<i8>();
+        for line in (0..HIDDEN).step_by(64) {
+            prefetch(row.wrapping_add(line));
+        }
         unsafe {
             *added.get_unchecked_mut(*na) = f as u32;
             *removed.get_unchecked_mut(*nr) = f as u32;
@@ -707,13 +733,12 @@ impl Accumulators {
         let blank = Cached { vals: [0; HIDDEN], pieces: [0; 6], colors: [0; 2] };
         let no_threats = ThreatEntry {
             vals: [[0; HIDDEN]; 2],
-            deltas: [0; MAX_DELTAS],
-            prev: Position::from_fen(crate::position::START_FEN).unwrap(),
-            mv: Move::NONE,
-            n_deltas: 0,
-            ready: false,
-            computed: [false; 2],
+            add: [[0; MAX_DELTAS]; 2],
+            sub: [[0; MAX_DELTAS]; 2],
+            n_add: [0; 2],
+            n_sub: [0; 2],
             flip: [0; 2],
+            computed: [false; 2],
         };
         Accumulators {
             stack: vec![empty; MAX_PLY + 8].into_boxed_slice(),
@@ -743,6 +768,7 @@ impl Accumulators {
         if THREATS {
             self.threat[0].computed = [false; 2];
             for persp in [WHITE, BLACK] {
+                self.threat[0].flip[persp] = view(persp, pos.king_sq(persp)).flip as u8;
                 self.threats_at(net, pos, 0, persp);
             }
         }
@@ -780,11 +806,23 @@ impl Accumulators {
         if piece % 6 == KING {
             e.refresh[us] = view(us, from) != view(us, to);
         }
-        if THREATS {
+        if THREATS && !self.cache_net.is_null() {
+            // The changed threats as features of both views, worked out now
+            // so that their rows are on their way from memory by the time
+            // the position is evaluated.
+            let buf: &mut [u32; MAX_DELTAS] = (&mut self.added[..MAX_DELTAS]).try_into().unwrap();
+            let n = threats::deltas(prev, mv, buf);
+            // The network of the last reset; networks are never freed.
+            let net = unsafe { &*self.cache_net };
             let t = &mut self.threat[ply];
-            t.prev = *prev;
-            t.mv = mv;
-            t.ready = false;
+            for persp in [WHITE, BLACK] {
+                let king = if piece == make_piece(persp, KING) as usize { to } else { prev.king_sq(persp) };
+                let flip = view(persp, king).flip;
+                t.flip[persp] = flip as u8;
+                let (mut na, mut nr) = (0, 0);
+                sort_deltas(net, &buf[..n], persp, flip, &mut t.add[persp], &mut na, &mut t.sub[persp], &mut nr);
+                (t.n_add[persp], t.n_sub[persp]) = (na as u8, nr as u8);
+            }
             t.computed = [false; 2];
         }
     }
@@ -799,9 +837,11 @@ impl Accumulators {
         e.n_sub = 0;
         if THREATS {
             let t = &mut self.threat[ply];
-            t.prev = *prev;
-            t.n_deltas = 0;
-            t.ready = true;
+            for persp in [WHITE, BLACK] {
+                t.flip[persp] = view(persp, prev.king_sq(persp)).flip as u8;
+            }
+            t.n_add = [0; 2];
+            t.n_sub = [0; 2];
             t.computed = [false; 2];
         }
     }
@@ -862,42 +902,36 @@ impl Accumulators {
     }
 
     /// Bring the threat accumulator of `persp` at `ply` up to date, and those
-    /// of the plies between it and the nearest ancestor that has one: each
-    /// from its parent by the threats its move changed, or, where the view's
-    /// orientation changed, from the board's full list. The plies in between
-    /// are computed too because their other children will need them; the
-    /// root (ply 0) always has both views.
+    /// of the plies between it and the nearest ancestor that has one, each
+    /// from its parent by the features its move changed: their other
+    /// children will need them too. If the view's orientation changed on
+    /// the way, only `ply` is computed, from its board's full list.
     fn threats_at(&mut self, net: &Network, pos: &Position, ply: usize, persp: usize) {
-        let first = (0..ply).rev().find(|&j| self.threat[j].computed[persp]).map_or(0, |j| j + 1);
-        let (added, removed) = (&mut *self.added, &mut *self.removed);
-        for i in first..=ply {
-            let (before, after) = self.threat.split_at_mut(i);
-            let (e, rest) = after.split_first_mut().unwrap();
-            // The board at ply i is the one the next ply's move was played in.
-            let board = if i == ply { pos } else { &rest[0].prev };
-            let flip = view(persp, board.king_sq(persp)).flip;
-            let (mut na, mut nr) = (0, 0);
-            match before.last() {
-                Some(parent) if parent.flip[persp] as usize == flip => {
-                    if !e.ready {
-                        e.n_deltas = threats::deltas(&e.prev, e.mv, &mut e.deltas) as u8;
-                        e.ready = true;
-                    }
-                    sort_deltas(&e.deltas[..e.n_deltas as usize], persp, flip, &mut added[..], &mut na, &mut removed[..], &mut nr);
-                    apply_threats(net, &mut e.vals[persp], Base::From(&parent.vals[persp]), &added[..na], &removed[..nr]);
-                }
-                _ => {
-                    let mut keys = [0u32; MAX_THREATS];
-                    let n = threats::list(board, &mut keys);
-                    for k in &mut keys[..n] {
-                        *k |= ADDED;
-                    }
-                    sort_deltas(&keys[..n], persp, flip, &mut added[..], &mut na, &mut removed[..], &mut nr);
-                    apply_threats(net, &mut e.vals[persp], Base::Zero, &added[..na], &[]);
+        let ancestor = (0..ply).rev().find(|&j| self.threat[j].computed[persp]);
+        let t = &mut self.threat;
+        match ancestor {
+            Some(j) if (j + 1..=ply).all(|i| t[i].flip[persp] == t[i - 1].flip[persp]) => {
+                for i in j + 1..=ply {
+                    let (before, after) = t.split_at_mut(i);
+                    let e = &mut after[0];
+                    let (add, sub) = (&e.add[persp][..e.n_add[persp] as usize], &e.sub[persp][..e.n_sub[persp] as usize]);
+                    apply_threats(net, &mut e.vals[persp], Base::From(&before[i - 1].vals[persp]), add, sub);
+                    e.computed[persp] = true;
                 }
             }
-            e.flip[persp] = flip as u8;
-            e.computed[persp] = true;
+            _ => {
+                let mut keys = [0u32; MAX_THREATS];
+                let n = threats::list(pos, &mut keys);
+                for k in &mut keys[..n] {
+                    *k |= ADDED;
+                }
+                let e = &mut t[ply];
+                let (mut na, mut nr) = (0, 0);
+                let (added, removed) = (&mut *self.added, &mut *self.removed);
+                sort_deltas(net, &keys[..n], persp, e.flip[persp] as usize, &mut added[..], &mut na, &mut removed[..], &mut nr);
+                apply_threats(net, &mut e.vals[persp], Base::Zero, &added[..na], &[]);
+                e.computed[persp] = true;
+            }
         }
     }
 

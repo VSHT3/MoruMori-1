@@ -57,7 +57,6 @@ def king_bucket_layouts():
 # cannot overflow the engine's 16-bit sum.
 THREAT_FEATURES = 75_040
 THREAT_CLIP = 127 / QA
-MAX_THREATS = 256
 KING = 5
 
 
@@ -232,11 +231,11 @@ class Net(torch.nn.Module):
         whose gradient is a scatter in which thousands of positions collide
         on the same few rows. With threat inputs `idx` is a pair (piece
         features, threat features); the threats, 75,040 rows of which a
-        position uses a few dozen, are looked up.
+        position uses a few dozen, are looked up (see Unpacker.bags).
         """
         if isinstance(idx, tuple):
-            pieces, threats = idx
-            return self.accumulate(pieces) + F.embedding_bag(threats, self.ft_t, padding_idx=THREAT_FEATURES, mode="sum")
+            pieces, (flat, offsets) = idx
+            return self.accumulate(pieces) + F.embedding_bag(flat, self.ft_t, offsets, mode="sum")
         n = idx.shape[0]
         king = idx[:, 0] // 768  # the first entry is always a real piece
         local = torch.where(idx < self.n_inputs, idx - king[:, None] * 768, 768)
@@ -270,7 +269,8 @@ class Net(torch.nn.Module):
 
         def side(idx):
             if isinstance(idx, tuple):
-                return side(idx[0]) + F.embedding_bag(idx[1], self.ft_t, padding_idx=THREAT_FEATURES, mode="sum")
+                flat, offsets = idx[1]
+                return side(idx[0]) + F.embedding_bag(flat, self.ft_t, offsets, mode="sum")
             return F.embedding_bag(idx, table, padding_idx=pad, mode="sum")
         a, b = side(us) + self.ft_b, side(them) + self.ft_b
         x = torch.cat((a.clamp(0, 1) ** 2, b.clamp(0, 1) ** 2), dim=1)
@@ -372,6 +372,9 @@ class Unpacker:
         self.shifts = torch.arange(8, device=device).view(1, 1, 8)
         self.squares = torch.arange(64, device=device).view(1, 64)
         self.threats = threat_tables().gpu(device) if threats else None
+        # A few dozen elementwise steps over [positions, 32, 28] tables:
+        # compiled, they become a few kernels instead of many passes.
+        self.threat_views = torch.compile(self.threat_views, dynamic=False) if threats else None
 
     def threat_views(self, sq, valid, code, flips):
         """Threat features of each position for each view (flip per position),
@@ -406,11 +409,13 @@ class Unpacker:
         return out
 
     @staticmethod
-    def compact(idx):
-        """The real features of each row first, cut to the most a position can
-        have (8 per piece): a fixed shape, so that the step can be compiled
-        and recorded."""
-        return idx.sort(dim=1).values[:, :MAX_THREATS]
+    def bags(idx):
+        """The real features of all rows in one list, and where each row's
+        begin: a position has 20 threats on average and at most 256, so a
+        padded table would be mostly padding."""
+        real = idx < THREAT_FEATURES
+        counts = real.sum(1)
+        return idx[real], torch.cumsum(counts, 0) - counts
 
     def __call__(self, rec):
         n = rec.shape[0]
@@ -447,8 +452,8 @@ class Unpacker:
         them = torch.where(white_to_move, black, white)
         if self.threats is not None:
             w_threats, b_threats = self.threat_views(sq, valid, code, (w_flip, b_flip))
-            us = (us, self.compact(torch.where(white_to_move, w_threats, b_threats)))
-            them = (them, self.compact(torch.where(white_to_move, b_threats, w_threats)))
+            us = (us, self.bags(torch.where(white_to_move, w_threats, b_threats)))
+            them = (them, self.bags(torch.where(white_to_move, b_threats, w_threats)))
         bucket = ((valid.sum(1) - 2) // 4).clamp(0, OUTPUT_BUCKETS - 1)
         flip = stm == 1
         score = torch.where(flip, -score, score)
@@ -806,7 +811,9 @@ def fit_output_rounding(net, quantised, records, unpack):
 
     def accumulator(idx):
         if isinstance(idx, tuple):
-            return table[idx[0]].sum(1) + threat_table[idx[1]].sum(1) + ft_bias
+            (flat, offsets), n = idx[1], len(idx[0])
+            bag = torch.bucketize(torch.arange(len(flat), device=device), offsets, right=True) - 1
+            return table[idx[0]].sum(1) + torch.zeros(n, h, dtype=torch.int64, device=device).index_add_(0, bag, threat_table[flat]) + ft_bias
         return table[idx].sum(1) + ft_bias
     # A few dozen threat rows per position: smaller pieces at a time.
     chunk = 2048 if ft_t is None else 256
@@ -852,8 +859,9 @@ def fit_output_rounding(net, quantised, records, unpack):
 
 def check_threat_features(unpack, records):
     """The GPU's threat features must be those of the plain-Python enumeration."""
-    us = unpack(records)[0][1].cpu().numpy()
-    for rec, row in zip(records.cpu().numpy(), us):
+    flat, offsets = (t.cpu().numpy() for t in unpack(records)[0][1])
+    rows = np.split(flat, offsets[1:])
+    for rec, row in zip(records.cpu().numpy(), rows):
         occ = int.from_bytes(bytes(rec[0:8]), "little")
         nibbles = [n for b in rec[8:24] for n in (int(b) & 15, int(b) >> 4)]
         board = {sq: nibbles[i] for i, sq in enumerate(s for s in range(64) if occ >> s & 1)}
@@ -864,7 +872,7 @@ def check_threat_features(unpack, records):
         got = sorted(int(x) for x in row if x < THREAT_FEATURES)
         if got != expected:
             raise SystemExit(f"threat features of {record_fen(rec)} differ: GPU {got}, Python {expected}")
-    print(f"threat features found on the GPU match the plain enumeration on {len(us)} positions")
+    print(f"threat features found on the GPU match the plain enumeration on {len(rows)} positions")
 
 
 def record_fen(rec):
@@ -1120,7 +1128,9 @@ def main():
         if teacher.king_buckets != layout or teacher.threats != net.threats:
             teacher_unpack = Unpacker(teacher.king_buckets, device, teacher.threats)
     # Whether the training step is compiled and recorded as a CUDA graph (below).
-    capture = not args.eager and net.n_buckets == 1 and (teacher is None or teacher.n_buckets == 1)
+    # Not with threat inputs: how many a batch has depends on the data.
+    capture = (not args.eager and net.n_buckets == 1 and not net.threats
+               and (teacher is None or (teacher.n_buckets == 1 and not teacher.threats)))
     if capture:
         # The learning rate lives on the card, so that a recorded step reads
         # the current one.

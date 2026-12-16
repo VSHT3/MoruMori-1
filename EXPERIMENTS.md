@@ -494,6 +494,7 @@ Architecture and size, output size, quantisation.
 | Second output for the network's own uncertainty | correlation 0.45 (the size of the evaluation alone: 0.60) | open (parked) |
 | Output weights at a per-network scale | rounding loss 0.6% -> under 0.2% | adopted |
 | Least-squares rounding at export (`--output-rounding fit`) | -0.5 +/- 10.0 and -0.7 +/- 10.2; 6 -> 2.6 cp | adopted |
+| Threat inputs (`train.py --threats`), 256 wide | +84.1 +/- 11.7 at 25k nodes; -20.8 +/- 13.7 node clock (802 games); nps -49% to -53% | open |
 
 ### Width at small data (held-out loss only)
 
@@ -502,6 +503,47 @@ Architecture and size, output size, quantisation.
   0.02272, 256 0.02218. At 18.2M, result weight 0.1: 128 0.006740, 256
   0.006514, 512 0.006418.
 - Verdict: superseded by the matched width tests below. Not matched.
+
+### Threat inputs (`train.py --threats`, header word 13 = 1)
+
+- Date: 2026-12-16. Design and sources: `docs/threat-inputs.md`.
+- What and why: 75,040 extra inputs per view, one per (attacker, its
+  square, target, its square) for every pair where the target stands on a
+  square the attacker hits (kings never targets; mutual same-type pairs
+  once), 8-bit weights in a second accumulator added before the
+  activation. Stockfish, Reckless, PlentyChess and Cinder report +45 to
+  +53 at fixed nodes and -3 to +4 at a short clock.
+- Measured: two 256-wide networks trained on vivien's RTX 3070 Ti with
+  the same recipe and data (vivien-n1250-20261215T185621Z.bin and
+  ...204812Z.bin, 1,250-node self-play, about 174M positions, 8 passes,
+  `--chunk 40000000`), only `--threats` differing. Held-out loss 0.003248
+  against 0.003388 (4.1% lower). Engine reproduces both exactly.
+  - 25,000 nodes, 2,000 games on oci2 (MoruMori-v1.epd, `-repeat`):
+    +84.12 +/- 11.69 (nElo +113.9 +/- 15.2), W 891 L 416 D 693.
+  - Node clock 10+0.1, each build at its own oci2 rate (NodeTime 1196
+    against 2550): -20.82 +/- 13.70 (nElo -36.6 +/- 24.1), 802 games, W 167 L 215 D 420; stopped there, already outside zero
+  - Speed, bench nps: oci2 (Neoverse) 1.20M against 2.55M (-53%); nimue
+    E-core (taskset 30) 1.68M against 3.27M (-49%); M2 3.12-3.24M against
+    5.12-5.96M (about -42%, noisy). At 768 wide (main's network plus
+    random threat rows, an estimate): nimue E-core 0.95M against 2.56M
+    (-63%), M2 1.84M against 4.2M: the 58 MB of rows do not fit L3.
+  - Not yet run: real clock on nimue's fast cores (busy with other
+    matches all session).
+- Result: the network is much better per node, and roughly as much worse
+  per second. Where the cost goes (perf, E-core): working out the changed
+  threats at each push about 22% of cycles, adding the rows 18%; on
+  average 9 changed threats per move per view, 47% of them on pawns.
+- Verdict: open. Not for `main` in this form.
+- Code: branch `experiment/threats` (engine `src/threats.rs`, threat
+  parts of `src/nnue.rs`; trainer `--threats`). Default network bench
+  unchanged, 1233796.
+- To extend: cut the cost rather than the feature. (1) NetFormat's int8
+  feature transformer with pairwise output (`experiment/netformat`) reads
+  the accumulator through a closure, where the threat sum plugs in as
+  now. (2) Fewer changing features: pawn targets are 47% of all changes,
+  queen attackers 30%. (3) Threat rows narrower than the accumulator
+  (feeding only part of it) to keep the table in L3 at 768 wide. Then
+  retrain at 768 on the production data and test on the clock.
 
 ### Width 512 / 256 / 128 at 18.2M positions, old recipe
 

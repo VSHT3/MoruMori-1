@@ -56,7 +56,8 @@ queen, king, both sides) on every non-king target (both sides).
   have 0 there and load exactly as before.
 - A slider sees only the first piece on each line (no x-rays: Coda measured
   x-ray features as a loss once a bug was fixed). So a position has at most 8
-  threats per piece, 256 in all; a typical middlegame position 40-70.
+  threats per piece, 256 in all; in our data about 20 per view on average,
+  at most 60 in a batch of 16,384.
 - Weights: one row of HIDDEN 8-bit weights per feature, at most 127 in
   255ths (|w| <= 0.498). 256 x 127 = 32,512 fits a 16-bit accumulator, so
   the threat sum is exact; the piece accumulator is exact as before; their
@@ -69,32 +70,46 @@ queen, king, both sides) on every non-king target (both sides).
 The piece accumulator is unchanged. Threats get a second accumulator per view
 and ply, independent of the king bucket:
 
-- Every ply keeps the sorted list of its board's threats (packed keys:
-  attacker square, target square, both pieces). It is built only when the
-  ply is evaluated: at most 32 attack lookups.
-- To compute ply p, take the nearest ancestor that has a threat accumulator
-  for that view. If it was computed in the same orientation, the change is
-  the symmetric difference of the two sorted lists (a merge), and only those
-  rows are added and subtracted. Otherwise (the king crossed the d/e line),
-  it is rebuilt from zero: 40-70 rows.
-- Diffing whole lists instead of deriving the change from the move (as
-  Reckless and Stockfish do, with discovered and blocked slider lines) is
-  simpler to get right and handles any distance between ancestor and child,
-  so lazy evaluation keeps working: an unevaluated node costs nothing. A
-  quiet move changes typically 6-20 threats.
+- At each push, the move is taken apart into pieces leaving and arriving
+  (`threats::deltas`): for each, its own threats, the threats on it from
+  pawns, knights, kings and sliders, and the slider lines through its
+  square that it opens or closes. A capture replaces the target in place,
+  with no line changes. The changed threats become features of both views
+  right away, and their rows are prefetched, so they are in cache when the
+  node is evaluated. `threats::deltas_match_lists` checks the changes
+  against full lists before and after every kind of move.
+- To compute ply p, take the nearest ancestor that has a threat
+  accumulator for that view; if no orientation change lies between them,
+  compute every ply on the way from its parent (siblings reuse them, as
+  for the piece accumulator). Otherwise (the king crossed the d/e line),
+  rebuild ply p from the board's full list: 20-70 rows.
+- Tried first and dropped: listing all threats of each evaluated board and
+  diffing the sorted lists. Simple, but the list and merge cost as much as
+  the rows.
 - `tests::network_updates_are_exact` (built for a threat network) checks
-  lazy, multi-ply and orientation-changing updates against a fresh
-  computation; the trainer checks its GPU enumeration against a plain
-  Python one, and the engine's `eval` against its integer arithmetic.
+  lazy, multi-ply, null-move and orientation-changing updates against a
+  fresh computation; the trainer checks its GPU enumeration against a
+  plain Python one, and the engine's `eval` against its integer
+  arithmetic.
 
 ## Cost
 
-Per evaluated node: listing the threats (about 32 magic lookups and a merge),
-then roughly 10-20 row updates per view. At 256 wide the 19 MB of rows mostly
-fit the 13900K's 36 MB L3; at 768 wide the 58 MB do not, and each row is 12
-cache lines from memory. Expected nps cost before measuring: 15-25% at 256
-wide, 30-45% at 768 wide; others report the same order (Reckless halved its
-width to pay for it). The measured numbers are in `EXPERIMENTS.md`.
+Expected before measuring: 15-25% fewer nps at 256 wide, 30-45% at 768.
+Measured (bench, details in `EXPERIMENTS.md`): -49% at 256 wide on a nimue
+E-core, -53% on oci2, about -42% on the M2; at 768 wide about -63% on the
+E-core. Per move each view changes about 9 threats on average (47% of
+them on pawns, 30% from queens); a position has about 20 per view. Perf
+on the E-core: working out the changes at push about 22% of cycles,
+adding the rows 18%. At 768 the 58 MB of rows do not fit L3. The cost is
+far above the guess and is what decides this idea now.
+
+## Trainer
+
+`train.py --threats`: the GPU finds each piece's threats from 28
+candidate squares (first piece on each of 8 lines, knight, king and pawn
+squares), a compiled function; the threat rows are an `embedding_bag`
+over flat per-position lists. About 1.0M positions/s at 256 wide on the
+RTX 3070 Ti, against 5.8M without threats.
 
 ## What decides it
 

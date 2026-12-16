@@ -53,7 +53,9 @@ L1, L2 = 16, 32
 FT_CLIP_8 = 127 / QA
 HEAD_CLIP = 127 / 64
 L3_CLIP = 32767 / 1024
-SQUARE = 8128 * 64  # a first-layer output in 8128ths, squared, in 127ths
+# The engine squares a first-layer output y (in 8128ths) as (y^2 + 2^18) >> 19:
+# y^2 times this in 127ths.
+SQUARE_SCALE = 8128 ** 2 / 2 ** 19 / 127
 
 
 def king_bucket_layouts():
@@ -248,7 +250,7 @@ class SparseNet(Net):
         # Every bucket's layer at once, then each position's own.
         w1, b1 = self.rounded(self.l1_w, 64), self.rounded(self.l1_b, 127 * 64)
         y1 = torch.addmm(b1, x, w1.t()).view(-1, OUTPUT_BUCKETS, L1)[rows, bucket]
-        x2 = self.rounded(torch.cat(((y1 * y1).clamp(max=1), y1.clamp(0, 1)), dim=1), 127)
+        x2 = self.rounded(torch.cat(((y1 * y1 * SQUARE_SCALE).clamp(max=1), y1.clamp(0, 1)), dim=1), 127)
         w2, b2 = self.rounded(self.l2_w, 64), self.rounded(self.l2_b, 127 * 64)
         y2 = torch.addmm(b2, x2, w2.t()).view(-1, OUTPUT_BUCKETS, L2)[rows, bucket]
         w3 = self.rounded(self.l3_w, 1024).view(OUTPUT_BUCKETS, L2)[bucket]
@@ -766,7 +768,8 @@ def integer_eval_sparse(net, p, rec):
     x = np.concatenate(x)
     ob = min((n - 2) // 4, OUTPUT_BUCKETS - 1)
     y1 = p["l1_w"][ob] @ x + p["l1_b"][ob]
-    x2 = np.concatenate((np.minimum((y1 * y1 + SQUARE // 2) // SQUARE, 127), np.clip((y1 + 32) >> 6, 0, 127)))
+    square = (np.clip(y1, -16383, 16383) ** 2 + (1 << 18)) >> 19
+    x2 = np.concatenate((np.minimum(square, 127), np.clip((y1 + 32) >> 6, 0, 127)))
     y2 = p["l2_w"][ob] @ x2 + p["l2_b"][ob]
     total = int(np.clip((y2 + 32) >> 6, 0, 127) @ p["l3_w"][ob]) + int(p["l3_b"][ob]) + 16 * int(y1[L1 - 1])
     return trunc_div(total * p["scale"], 127 * 1024 * 1024)

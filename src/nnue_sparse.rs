@@ -27,8 +27,11 @@ pub const L2: usize = 32;
 /// One unit of the network's output: 127 (an activation of 1) times 1024 (a
 /// last-layer weight of 1).
 pub const UNIT: i64 = 127 * 1024;
-/// A first-layer output y, in 8128ths, squared in 127ths: y^2 / (8128 * 64).
-const SQUARE: i64 = 8128 * 64;
+/// The squared activation: the square of a first-layer output y (in
+/// 8128ths, clamped to +-16383 so that the square fits 32 bits) shifted
+/// right by 19 bits, rounded, at most 127: y^2 x 126.0078 / 127 in 127ths,
+/// a scale the trainer uses as it is (`SQUARE_SCALE`).
+const SQUARE_SHIFT: u32 = 19;
 
 /// Bytes of one bucket's layers in a network file.
 pub const HEAD_BYTES: usize = L1 * HIDDEN + 4 * L1 + L2 * 2 * L1 + 4 * L2 + 2 * L2 + 4;
@@ -256,17 +259,18 @@ pub fn output(head: &Head, l1: &Input) -> i64 {
     #[repr(align(32))]
     struct Hidden([u8; 2 * L1]);
     let mut x = Hidden([0; 2 * L1]);
+    // Plain loops over 32-bit numbers, which the compiler turns into vector code.
     for i in 0..L1 {
-        let y = y1[i] as i64;
-        x.0[i] = ((y * y + SQUARE / 2) / SQUARE).min(127) as u8;
+        let y = y1[i].clamp(-16383, 16383);
+        x.0[i] = ((y * y + (1 << (SQUARE_SHIFT - 1))) >> SQUARE_SHIFT).min(127) as u8;
         x.0[L1 + i] = ((y1[i] + 32) >> 6).clamp(0, 127) as u8;
     }
     let y2 = layer2(head, &x.0);
-    let mut total = head.l3_b as i64 + 16 * y1[L1 - 1] as i64;
+    let mut sum = 0i32;
     for i in 0..L2 {
-        total += ((y2[i] + 32) >> 6).clamp(0, 127) as i64 * head.l3_w[i] as i64;
+        sum += ((y2[i] + 32) >> 6).clamp(0, 127) * head.l3_w[i];
     }
-    total
+    sum as i64 + head.l3_b as i64 + 16 * y1[L1 - 1] as i64
 }
 
 /// The first layer over the blocks of `l1` that are not zero, with its bias.

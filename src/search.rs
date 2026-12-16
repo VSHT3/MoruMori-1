@@ -684,6 +684,14 @@ impl Worker {
         }
         let pv_node = beta - alpha > 1;
         let in_check = pos.in_check();
+        // As in `search`: a quiet move back to an earlier position draws,
+        // though quiescence would never try it.
+        if alpha < 0 && pos.upcoming_repetition(&self.keys, ply) {
+            alpha = 0;
+            if alpha >= beta {
+                return alpha;
+            }
+        }
 
         let entry = self.sh.tt.probe(pos.hash, ply);
         let mut tt_move = Move::NONE;

@@ -1389,6 +1389,9 @@ node count unchanged unless noted.
 | x86 output layer (VNNI, four sums) | cycles -1.71% (512), -1.08% (768) | adopted |
 | Child hash prefetch and other search speed work | cycles -5.35% (512), -4.79% (768) | adopted |
 | Hash table on huge pages | not measured | open |
+| Network weights on huge pages | +1.4% nps Nimue P-core, +2.2% oci1; node clock SPRT [-10, 0] passed | adopted |
+| Prefetching input weight rows (at the move, or the second view) | -1.3% to -9.5% nps, +1.4% to +5.3% cycles | rejected |
+| One horizontal sum for both views | +0.2% cycles, -0.2% to -0.4% nps | rejected |
 | Generator fixed costs | -2.3% cycles per record | adopted |
 | Trainer: dense products; compiled CUDA-graph step | 2.9x; 1.8 to 3x | adopted |
 | Trainer: king buckets as row sums (Triton), compiled | 2.2x for 4 buckets at 768 | adopted |
@@ -1452,6 +1455,58 @@ node count unchanged unless noted.
   `MADV_HUGEPAGE`. Exact. Nodes per second with a large hash never
   measured; transparent huge pages were already `always` on Nimue. Open
   (`87a4006`).
+
+### Network inference speed (huge pages, prefetch, reductions), 2026-12-16
+
+- What: make the network evaluation faster without changing a single
+  integer. Profile (perf, bench, Nimue): `Accumulators::evaluate` is 24% of
+  cycles on a P-core, 33% on an E-core; on the E-core about half of all
+  cycles stalled on loads that hit L2 fall in it. Per view evaluated in
+  bench (1,350,212): 84.2% one incremental step from the parent, 9.4% two,
+  2.9% three, 2.3% four or more, 1.1% refresh from the cache, 0.07% already
+  computed. Lazy updates, the refresh cache (Finny table), the fused update
+  and output layer and the AVX2/VNNI and NEON output layers were already in
+  `main`.
+- Measured: bench, node count 1233796 for every build; median nps of ten
+  interleaved runs pinned to one idle core (P-core: CPU 2; E-core: CPU 31;
+  oci1: one core with data generation paused, 30 runs on each of two
+  cores), and user cycles (`perf stat -r 10`, P-core, alternating rounds).
+  Every variant below the second row is measured on top of huge pages.
+
+  | Build | P-core nps | P-core cycles | E-core nps | oci1 nodes/ms |
+  |---|---|---|---|---|
+  | `main` (`4b54801`) | 4,772,923 | 1.414G | 2,080,600 | 1735 / 1729 |
+  | network on huge pages | 4,838,415 (+1.4%) | 1.398G (-1.2%) | 2,094,730 (+0.7%) | 1773 / 1768 (+2.2%) |
+  | + prefetch every line of the changed rows at `push` | | +5.3% | -9.5% | |
+  | + prefetch the first line of each changed row at `push` | | +2.2% | -1.3% | |
+  | + prefetch the second view's rows at the start of `evaluate` | | +1.4% | -1.5% | |
+  | + one horizontal sum for both views | 4,819,515 (-0.4%) | +0.2% | -0.2% | |
+  | refresh cache off (full rebuild on a king move) | | +0.9% | -1.4% | |
+
+  The 4-bucket 768 network (`nets/kb4-768.nnue`, 4.7 MB of input weights)
+  gains nothing from huge pages (E-core +0.17%, P-core cycles -0.1%):
+  under THP `always` an allocation that large already got huge pages, the
+  1.2 MB of the one-bucket network did not. oci runs THP `madvise`, where
+  only marked memory gets them.
+- Validation of huge pages: node clock 10+0.1 (NodeTime 1773 vs 1735),
+  oci1, concurrency 44, SPRT [-10, 0]: Elo +1.57 +/- 4.62 (nElo +3.57
+  +/- 10.50), 4204 games, W 798 L 779 D 2627, pentanomial [13, 345, 1367,
+  364, 13], LLR 2.99, H1 accepted. ARM build compiles and benches 1233796.
+- Not applicable: AVX-512 (no machine of ours has it); neuron permutation
+  (it pays off when a sparse layer follows the feature transformer; ours
+  is followed by one dense output layer, where the order of neurons changes
+  nothing).
+- Verdict: huge pages for the network adopted; the prefetches and the
+  single reduction rejected: they cost more instructions than they save.
+- Code: huge pages in `df2703f`; rejected variants on
+  `experiment/eval-prefetch-push` (stride `PF_STEP`: 32 for every line,
+  `HIDDEN` for the first only), `experiment/eval-prefetch-view`,
+  `experiment/eval-one-reduction`.
+- To extend: the exact evaluation is now mostly arithmetic plus L2 traffic
+  for the input rows, so exact rewrites leave a few percent at most. A
+  larger step needs a format change made with the trainer, such as input
+  weights in 8 bits to halve the row traffic (0.34% of the 768 network's
+  input weights exceed 127, so training would have to clip them).
 
 ### Generator fixed costs
 
@@ -1528,7 +1583,7 @@ them for tested. Sources in `TODO.md` and `COORDINATION.md`.
   relative cost falls.
 - Proposed, not built: draw contempt or a varied draw score; low-ply
   history; quiescence move-count pruning; less time on a found mate and a
-  best-move-change count that halves; AVX-512 or AVX-VNNI output layer;
+  best-move-change count that halves;
   16-bit hash keys; starting games where the network is wrong; learning
   from where the search overrules the evaluation; a larger teacher network
   of our own; our own endgame tables; weighting newer data up; looser

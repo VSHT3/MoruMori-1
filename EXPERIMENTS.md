@@ -531,7 +531,7 @@ Architecture and size, output size, quantisation.
 | Widths 256 to 1024 at 51M and 75M | 512 best at 51M; 768 +22 over 512 at 75M | 768 deferred |
 | 768 against 512 at 377M | +18.6 at equal nodes; 72.3 against 55.5 on the clock | adopted (0.2.4) |
 | 1024 against 768 at 377M | +18 +/- 15 at equal nodes, 11% slower | open |
-| King buckets (4, 8, shared part) | held-out loss worse or level | open |
+| King buckets (4, 8, shared part) | 4 shared, 768, 1.84B positions: +35.5 +/- 14.5 vs 0.2.5 on the clock | 0.2.6 candidate |
 | Output size sweep (0.2.0) | x0.70 +76 ... x1.45 -127 | adopted as pinned size |
 | Output size sweep (0.2.1), pin at k = 170 | broad top k = 150 to 220 | adopted |
 | Per-phase calibration of the output | -28 against +17 | rejected |
@@ -636,12 +636,33 @@ Architecture and size, output size, quantisation.
   0.1 to 0.
 - Result: each bucket sees too few positions; the shared part removes most
   of the damage and four buckets then break even. Not matched.
-- Verdict: open.
-- Code: engine support `0c85d4b`, shared part `f474b29`.
-- To extend: repeat at 50M+ (HISTORY); others gain from about 2B
-  positions, 4 to 9 buckets mirrored (`TODO.md`). A 768-wide network with
-  four king buckets on 634M was planned on 2026-12-15; no result is
-  recorded.
+- Clock, 2026-12-15/16, all 600 games against v0.2.5 at 5+0.05, one
+  thread, Hash 64, `openings` v1, 8 games at a time on Nimue's fast cores,
+  network as EvalFile, 0.2.4's recipe (16 passes, batch 16384, cosine 4e-3):
+
+  | Network | Positions | Held-out loss | Elo | W / L / D |
+  |---|---|---|---|---|
+  | `kb4`: 4 buckets, shared, 0.2.4's data (710d0ed build) | 377M | 0.003268 | +13.3 +/- 15.7 | 152 / 129 / 319 |
+  | `deep1`: 1 bucket, + 1250-node data to 02:00 (v0.2.5 build) | 692M | 0.003224 | +11.0 +/- 14.7 | 133 / 114 / 353 |
+  | `kbdeep`: 4 buckets, shared, + 1250-node data (main 4b54801) | 774M | 0.003102 | +28.4 +/- 14.1 | 154 / 105 / 341 |
+  | `kbdeep-all`: 4 buckets, shared, + every finished 1250-node file (main 4b54801) | 1.84B | 0.003029 | +35.5 +/- 14.5 | 156 / 95 / 349 |
+  | control: 0.2.5's network (main 4b54801) | | | -11.0 +/- 11.7 | 96 / 115 / 389 |
+  | control, Move Overhead 10 (main 4b54801) | | | -3.5 +/- 13.8 | 109 / 115 / 376 |
+
+  Held-out losses are on each run's own held-out games, so only roughly
+  comparable. `kbdeep` used the files of `deep1` (its larger count: the
+  same 1250-node files had grown since 02:00 or deep1's filter differed;
+  not checked). The builds of `main` play about 11 Elo below v0.2.5 with
+  0.2.5's own network (Move Overhead 30 against 10 is part of it), so the
+  networks are worth about +40 to +46 over 0.2.5's network in the same
+  build. Buckets paid once the data passed ~700M: one bucket on the deep
+  data gained +11, four buckets on it +28, and doubling the data again +35.
+- Verdict: four buckets with a shared part adopted for the 0.2.6 candidate
+  (`kbdeep-all`, branch `rc/0.2.6`, bench 1083340); not tagged.
+- Code: engine support `0c85d4b`, shared part `f474b29`, fast training
+  `e7a339c`. Runs: `data/runs/20261216-kbdeep/` on Nimue.
+- To extend: 8 buckets, or more data again (the +28 -> +35 step from 774M
+  to 1.84B has not flattened out); `kbdeep-all` against `kbdeep` directly.
 
 ### Output size sweep on the 0.2.0 network
 

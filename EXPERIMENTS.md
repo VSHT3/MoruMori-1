@@ -495,6 +495,9 @@ Architecture and size, output size, quantisation.
 | Output weights at a per-network scale | rounding loss 0.6% -> under 0.2% | adopted |
 | Least-squares rounding at export (`--output-rounding fit`) | -0.5 +/- 10.0 and -0.7 +/- 10.2; 6 -> 2.6 cp | adopted |
 | Threat inputs (`train.py --threats`), 256 wide | +84.1 +/- 11.7 at 25k nodes; -20.8 +/- 13.7 node clock (802 games); nps -49% to -53% | open |
+| Threat inputs without pawn targets (`--threats 2`), 256 wide | +36.6 +/- 11.4 at 25k nodes; about -52 node clock (783 games, ARM rates) | rejected in this form |
+| Lazy threat changes (worked out at evaluation, walking back) | same tree: 2.06M against 2.04M nps (63% of plain either way) | rejected |
+| Piece states (`--threats 3`: attacked / defended per piece), 256 wide | +52.5 +/- 11.1 at 25k nodes; +14.3 +/- 11.4 node clock (1000 games, x86 rates); 80% of plain nps | open: positive, next 768 |
 
 ### Width at small data (held-out loss only)
 
@@ -556,11 +559,90 @@ Architecture and size, output size, quantisation.
     (main's network 2.70M): rows of 768 1.26M (47%), 256 1.56M (58%), 128
     1.71M (63%).
   - So the row arithmetic is not the main cost: the per-move bookkeeping
-    is (working out the changed threats and their features at every push,
-    evaluated or not). Next: compute the changes only when a node is
-    evaluated, backwards from the evaluated board with the move and the
-    captured piece stored at push (no board copy), and skip pushes whose
-    node is never evaluated.
+  is (working out the changed threats and their features at every push,
+  evaluated or not).
+- Input set 2 measured (2026-12-16, network `s256t2`, same recipe and data,
+  vivien): held-out 0.003376 (set 1 0.003248, plain 0.003388).
+  - 25,000 nodes, 2,000 games on oci2: +36.62 +/- 11.44 (nElo +49.1 +/-
+    15.2), W 730 L 520 D 750. Leaving out pawn targets cost about half
+    of the gain at fixed nodes.
+  - Node clock 10+0.1 on oci2, NodeTime from oci2 bench (1386 against
+    2540, ratio 0.55 on ARM): -48.47 +/- 15.50 after 606 games; the run
+    was interrupted at 783 complete games, W 133 L 249 D 401 (42.6%,
+    about -52). Caveat: ARM speed ratio; on x86 set 2 runs at about 61-63%
+    of plain, so an x86-rate test would charge it less, but not +50 less.
+  - Verdict: rejected in this form.
+
+### Lazy threat changes
+
+- Date: 2026-12-16. Branch `experiment/threats-lazy` (be8bf68).
+- What and why: push only records the move and what it captured; the
+  changed threats are worked out when a position at or below that ply is
+  evaluated, walking back from the evaluated board one move at a time
+  (`threats::Walk::undo`, a sparse overlay instead of a board copy, only
+  the lines through the squares the move touched). Expected: skip the
+  work for pushes that are never evaluated. Also: the last threat step
+  fused with the output layer.
+- Measured: bench nodes unchanged (1358806 with the set-2 network);
+  `walk_matches_lists` checks walks of up to four moves against full
+  lists. Counted in bench: 1.27M pushes, 0.71M evaluations, 0.86M plies
+  whose changes were needed (68%): a node whose evaluation comes from the
+  hash table still evaluates children, which need its changes. Speed on
+  the same search tree (plain 256 network with zero threat rows, so every
+  build searches 1157164 nodes), nimue core 30, median of 5: plain 3.26M;
+  set 2 eager 2.04M (63%), lazy 2.06M (63%); lazy with rows of 128 2.17M
+  (67%), of 64 2.26M (69%); set 1 1.74M (53%). Fusing the last threat step
+  into the output: +1%.
+- Result: the saved 32% of the change finding is eaten by losing the
+  push-time prefetch. What is left is about 900 instructions per ply to
+  find the changes and their features for both views, plus the rows.
+  Pair features stay expensive however they are scheduled.
+- Verdict: rejected; code on `experiment/threats-lazy`.
+
+### Piece states (`train.py --threats 3`, header word 13 = 3)
+
+- Date: 2026-12-16. Branch `experiment/threat-states` (also
+  `experiment/threats`).
+- What and why: instead of attacker-target pairs, each piece-square input
+  carries the piece's state: attacked by a piece of the opponent or not,
+  defended by one of its own or not (kings always state 0; a slider sees
+  the first piece on each line, as for the pairs). 4 x 768 inputs per
+  king bucket replace the 768, so there is still one accumulator and at
+  most 32 active inputs; i16 rows, 1.5 MB at 256 wide. A move changes the
+  inputs of the pieces it moves plus those whose state flips, found by
+  comparing two attacked/defended bitboards (`piece_states`, computed
+  once per node: at the push of its first child or at its evaluation).
+  The trainer learns the plain weights plus one difference per state
+  (zero at the start, shared by king buckets) and exports the sums.
+  Idea from the Viridithas/Stormphrax-style threat encodings (state per
+  piece rather than pairs); our version written from scratch.
+- Checks: engine tests incl. `network_updates_are_exact` with a set-3
+  network; the GPU's states equal a plain-Python enumeration; the engine
+  reproduces the trainer exactly (random set-3 network 300 positions,
+  the trained one 1000 positions). Default bench unchanged, 1233796.
+- Speed: same tree (plain 256 rows copied to all four states, 1157164
+  nodes), nimue core 30: 2.58M against plain 3.34M (77%; pair set 2 63%).
+  Trained networks, nimue P-core 2, median of 7: 3.94M against 4.92M
+  (80%); oci1 (ARM) 1.59M against 2.12M (75%).
+- Network `s256t3`: same recipe and data as `s256t0`-`t2` (256 wide, 8
+  passes, `--chunk 40000000`), trained on Modal (L4, about 1.05M
+  positions/s, 22 minutes, under $1). Held-out loss 0.003189: lower than
+  plain (0.003388), set 1 pairs (0.003248) and set 2 (0.003376).
+- Measured on oci1 (44 games at a time, datagen paused):
+  - 25,000 nodes, 2,000 games: +52.51 +/- 11.10 (nElo +73.2 +/- 15.2),
+    W 786 L 486 D 728.
+  - Node clock 10+0.1, 1,000 games, NodeTime 1693 against 2116 (oci1's
+    plain rate, and the dev at the x86 ratio 0.80 from nimue): +14.25 +/-
+    11.37 (nElo +27.0 +/- 21.5), W 244 L 203 D 553.
+- Result: the first threat encoding that wins on the node clock: two
+  thirds of set 1's fixed-node gain at 20% speed cost instead of 47-53%.
+  (Inference: pairs would need far more at fixed nodes to pay for theirs.)
+- Verdict: open, positive at 256 wide. Next: 768 wide on the production
+  data against the 768 plain network, then the real clock. Cheaper still:
+  the attacked/defended maps could be updated from the move instead of
+  computed per node (`piece_states` plus `complete_states` are about 6%
+  of cycles), and richer states (attacked by a lesser piece, several
+  attackers) cost the same per move.
 
 ### Width 512 / 256 / 128 at 18.2M positions, old recipe
 

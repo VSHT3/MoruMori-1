@@ -117,3 +117,15 @@ Fixed nodes is only a filter; others saw +45 to +53 there and −3 to +4 on a
 short clock. The decision is the clock (or node clock with each build at its
 measured rate) at equal width, then whether the gain survives at 768 wide
 on the production data.
+
+## Input set 3: piece states
+
+`train.py --threats 3`, header word 13 = 3. No pairs: each piece-square
+input says whether the piece is attacked by a piece of the opponent and
+whether it is defended by one of its own (kings always neither), so a
+bucket has 4 x 768 inputs instead of 768 and there is still one
+accumulator. A move changes the inputs of the pieces it moves and of those
+whose state flips, which `complete_states` (src/nnue.rs) finds by comparing
+two attacked/defended bitboards of the board before and after. It runs at
+about 80% of plain nps (pairs: 47-63%) and was the first encoding to win
+on the node clock; numbers in `EXPERIMENTS.md` (Piece states).

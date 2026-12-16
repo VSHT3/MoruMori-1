@@ -618,6 +618,19 @@ Architecture and size, output size, quantisation.
   buckets once the data is large); threat inputs through the accumulator
   closure; engine speed (update of the 1024 accumulator is now the largest
   part, then the first layer, then the block list).
+- Engine speed, later the same day (user P-core cycles per bench node,
+  `perf stat -e cpu_core/cycles/u`, median of 3-5, CPU 2; same node counts):
+  p768 1234, qs1024 1533 (0.804 of p768's speed), q1024 1567, qs768 1425
+  (0.866). Non-zero blocks as a bit set walked by trailing zeros instead of
+  a list built by table: 1525 (+0.6%; +5% on an E-core, noisier), adopted
+  (`f685986`). Rejected: prefetching the next block's L1 weights (-2.6% nps
+  on the P-core); fusing two or more steps of the accumulator update into
+  one pass (general chain: -17% nps; two quiet moves specialised: 1528
+  against 1517 cycles, no gain), because the intermediate accumulator is in
+  L1 anyway; dropping the byte reordering after packing (no gain); 16-bit
+  input rows (+1.3%). What is left is arithmetic over the 1024-wide
+  accumulator and the first layer, so the lever is the number of non-zero
+  blocks (`--sparsity`) and the width.
 
 ### King buckets
 

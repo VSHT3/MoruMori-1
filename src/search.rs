@@ -114,6 +114,9 @@ struct Stack {
     /// Plies the late-move reduction took off the search of the move at this
     /// ply, while that reduced search runs (0 otherwise).
     reduction: i32,
+    /// Number of the move at this ply in its node's move loop (1 for the
+    /// first; 0 when ProbCut made it).
+    move_count: i32,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -126,6 +129,7 @@ const EMPTY_STACK: Stack = Stack {
     threats: 0,
     cutoffs: 0,
     reduction: 0,
+    move_count: 0,
 };
 
 pub struct SearchResult {
@@ -1106,6 +1110,7 @@ impl Worker {
                     self.nnue.push(ply + 1, pos, mv);
                     self.stack[s].mv = mv;
                     self.stack[s].cont = pos.piece_on(mv.from()) * 64 + mv.to();
+                    self.stack[s].move_count = 0;
                     let mut score = -self.qsearch(&next, -pc_beta, -pc_beta + 1, ply + 1);
                     if score >= pc_beta {
                         score = -self.search(&next, -pc_beta, -pc_beta + 1, depth - 4, ply + 1, !cut_node);
@@ -1238,6 +1243,7 @@ impl Worker {
             self.stack[s].mv = mv;
             self.stack[s].cont = pos.piece_on(mv.from()) * 64 + mv.to();
             tried += 1;
+            self.stack[s].move_count = tried as i32;
             let nodes_before = self.nodes;
             let mut new_depth = depth - 1 + ext;
             let mut score = 0;
@@ -1355,6 +1361,24 @@ impl Worker {
             }
             for &n in &noisies[..n_noisies] {
                 gravity(&mut self.capt_hist[capt_index(pos, n)], -bonus);
+            }
+        } else if best_move.is_none() && !root && excluded.is_none() {
+            // Every move here failed low, so the opponent's quiet move into
+            // this node was better than its history says: reward it, more
+            // for a deep or expected-to-matter node and for a late move.
+            let prev = self.stack[s - 1];
+            if !prev.mv.is_none() && !prev.mv.is_noisy() {
+                let weight = (depth > 6) as i32 + (pv_node || cut_node) as i32 + (prev.move_count > 10) as i32;
+                if weight > 0 {
+                    let bonus = (hist_mult() * depth - hist_sub()).min(hist_max()) * weight / 2;
+                    let pt = pos.piece_on(prev.mv.to()) * 64 + prev.mv.to();
+                    for row in self.cont_rows(ply - 1) {
+                        if row != CONT_NONE * 768 {
+                            gravity(&mut self.cont_hist[row + pt], bonus);
+                        }
+                    }
+                    gravity(&mut self.main_hist[main_index(pos.stm ^ 1, prev.threats, prev.mv)], bonus / 2);
+                }
             }
         }
 

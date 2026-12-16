@@ -158,6 +158,49 @@ params! {
     // A reduced search that beat alpha and was searched again teaches the
     // continuation histories whether the move held at full depth.
     f_post_lmr = 0, 0, 1;
+
+    // Candidates of the factorial screen (scripts/factorial.py), 2026-12-17.
+    // Evaluation and its corrections.
+    f_cont_corr = 0, 0, 1;      // correction by the last two moves
+    f_corr_grav = 0, 0, 1;      // correction tables: gravity update
+    f_threat_corr = 0, 0, 1;    // correction by what cheaper pieces attack, both sides
+    // Reductions.
+    f_lmr_frac = 0, 0, 1;       // table and history term in 1/1024 ply
+    f_lmr_ext = 0, 0, 1;        // a negative reduction extends by one ply
+    f_lmr_nott = 0, 0, 1;       // a ply more at cut nodes without a hash move
+    f_lmr_eval = 0, 0, 1;       // more the further the evaluation is below alpha
+    f_lmr_ttval = 0, 0, 1;      // less at former PV nodes whose hash score beats alpha
+    f_threat_lmr = 0, 0, 1;     // the ordering's threat score in reductions and history pruning
+    // Pruning before the moves.
+    f_rfp_worse = 0, 0, 1;      // reverse futility: smaller margin when the opponent got worse
+    f_rfp_deep = 0, 0, 1;       // reverse futility up to depth 12, margin growing faster
+    f_rfp_fork = 0, 0, 1;       // reverse futility: a ply more margin with two pieces attacked
+    f_nmp_hang = 0, 0, 1;       // no null move when the attacked piece is worth the lead
+    f_iir_tt = 0, 0, 1;         // reduce too when the hash entry is far shallower
+    f_probcut_imp = 0, 0, 1;    // ProbCut: smaller margin when improving
+    f_small_probcut = 0, 0, 1;  // a nearly deep enough hash bound far above beta cuts
+    // Pruning of moves.
+    f_fut_best = 0, 0, 1;       // futility raises the best score to its estimate
+    f_fut_check = 0, 0, 1;      // futility spares direct checks
+    f_lmrd_hist = 0, 0, 1;      // pruning depth of quiets moves with their history
+    f_see_hist = 0, 0, 1;       // exchange pruning of captures moves with their history
+    // Extensions.
+    f_se_ttpv = 0, 0, 1;        // singular: wider margin at former PV nodes
+    f_se_pv = 0, 0, 1;          // singular: double extension at PV nodes, larger margin
+    f_ldse = 0, 0, 1;           // shallow extension of the hash move when behind alpha
+    // Histories.
+    f_hist_margin = 0, 0, 1;    // bonus of one depth more when beta was beaten clearly
+    f_hist_malus = 0, 0, 1;     // later quiets lose less than the first
+    f_low_ply = 0, 0, 1;        // a table of its own for the first four plies
+    f_evalhist_once = 0, 0, 1;  // evaluation-swing history on the first visit only
+    f_hist_age = 0, 0, 1;       // butterfly history shrinks by a quarter between moves
+    // Hash table.
+    f_ttpv_prop = 0, 0, 1;      // a node that fails low inherits its parent's PV flag
+    f_qs_ttpv = 0, 0, 1;        // quiescence keeps the PV flag
+    f_tt_cutnode = 0, 0, 1;     // shallow hash cutoffs only where the node type agrees
+    // Root and time.
+    f_asp_avg = 0, 0, 1;        // aspiration window around a running average
+    f_tm_instab = 0, 0, 1;      // more time while the best move keeps changing
 }
 
 #[cfg(feature = "tune")]

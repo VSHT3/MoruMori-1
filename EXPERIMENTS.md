@@ -78,6 +78,7 @@ marked *uncertain*.
 | Quiescence move-count pruning | -3.39 +/- 5.89 node clock (H0) | rejected |
 | Quiescence exchange threshold -50 | +0.30 +/- 5.51 node clock, stopped at 5736 games | inconclusive |
 | Upcoming repetition by cuckoo tables (G1) | +1.10 +/- 3.57 node clock, book exhausted at 8192 games, LLR -1.82 | inconclusive |
+| Threat-aware quiet ordering and a check bonus (G5) | +7.59 +/- 5.22 node clock, v3 book (H1) | adopted |
 
 ### SPSA tune of all search constants (`scripts/spsa.py`)
 
@@ -495,6 +496,29 @@ To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
   in quiescence too, against G1) was not run, as agreed only after a pass.
 - Code: branch `search/cuckoo` (`ae111c9`, on 0.2.6; first version
   `7fa699b`).
+
+### Threat-aware quiet ordering and a check bonus (audit G5)
+
+- Date: 2026-12-16.
+- What and why: at quiet generation the picker works out what the
+  opponent's pawns, minors and rooks attack. A quiet move gets
+  `order_check` (8192) for a direct check, and piece value *
+  `order_threat` / 32 for taking an attacked piece out of reach of the
+  cheaper attackers, or loses as much for walking into such an attack.
+  Ordering only: pruning and LMR still read the plain history. Damián's
+  agent. Bench 1113152 (`main` at v0.2.6, 1083340).
+- Measured: node clock 10+0.1, `timemargin=60000`, oci3 (ARM, 46 cores,
+  datagen paused), 0.2.6 network, SPRT `0 10` normalised, base `main` at
+  `4760159`, 44 games at a time. Book v3 (`OPENINGS=v3`, 8192 lines made
+  once by `main` at `92804c2`, shared by every test of this queue).
+  NodeTime 1579 against 1659 (level: `main`'s median bench on idle oci3;
+  ratio: median benches on nimue x86, 0.952).
+- Result: **+7.59 +/- 5.22** (nElo +20.94 +/- 14.38), 2242 games, W 976
+  L 927 D 339, pentanomial [1, 113, 851, 148, 8], LLR 2.98, H1, in 28
+  minutes. The v3 book: 15% draws, against 63% on v1 in the G1 test.
+- Verdict: adopted.
+- Code: merge `9693ae4` (branch `search/threat-order`, `5c141f0`).
+  Bench: 1113152.
 
 ## Time management
 

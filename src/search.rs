@@ -967,7 +967,7 @@ impl Worker {
                 let mut next = *pos;
                 next.make_null();
                 self.sh.tt.prefetch(next.hash);
-                self.nnue.push_null(ply + 1, pos);
+                self.nnue.push_null(ply + 1);
                 self.stack[s].mv = Move::NONE;
                 self.stack[s].cont = CONT_NONE;
                 self.keys.push(pos.hash);

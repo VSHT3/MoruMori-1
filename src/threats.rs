@@ -211,8 +211,8 @@ pub fn feature(persp: usize, flip: usize, k: u32) -> (usize, bool) {
     }
 }
 
-/// Flag of a threat that a move creates, in `deltas`; without it the move
-/// ends the threat.
+/// Flag of a threat that a move creates; without it the move ends the
+/// threat.
 pub const ADDED: u32 = 1 << 31;
 
 /// At most 38 threats change when one piece appears or disappears (8 of its
@@ -220,9 +220,20 @@ pub const ADDED: u32 = 1 << 31;
 /// through its square), and castling is four such changes.
 pub const MAX_DELTAS: usize = 160;
 
-/// The pieces of a board as `deltas` needs them while it takes a move apart.
-struct Board {
-    board: [u8; 64],
+/// Whether a piece can be a target in this input set.
+#[inline(always)]
+const fn is_target(piece: usize) -> bool {
+    piece % 6 != KING && (PAWN_TARGETS || piece % 6 != PAWN)
+}
+
+/// A board walked backwards from an evaluated position, one move at a time,
+/// to find the threats each move changed. The position's own board is only
+/// read: a square that differs from it is kept in `over` and marked in
+/// `changed`, so no board is copied.
+pub struct Walk<'a> {
+    base: &'a [u8; 64],
+    over: [u8; 64],
+    changed: u64,
     occ: u64,
     kings: u64,
     knights: u64,
@@ -232,7 +243,41 @@ struct Board {
     straight: u64,
 }
 
-impl Board {
+impl<'a> Walk<'a> {
+    #[inline(always)]
+    pub fn new(pos: &'a Position) -> Walk<'a> {
+        let p = &pos.pieces;
+        Walk {
+            base: &pos.board,
+            over: [NO_PIECE; 64],
+            changed: 0,
+            occ: pos.occ(),
+            kings: p[KING],
+            knights: p[KNIGHT],
+            pawns: [p[PAWN] & pos.colors[WHITE], p[PAWN] & pos.colors[BLACK]],
+            diagonal: p[BISHOP] | p[QUEEN],
+            straight: p[ROOK] | p[QUEEN],
+        }
+    }
+
+    /// The piece on `sq` of the board walked to.
+    #[inline(always)]
+    pub fn at(&self, sq: usize) -> usize {
+        debug_assert!(sq < 64);
+        (unsafe { if self.changed & bit(sq) != 0 { *self.over.get_unchecked(sq) } else { *self.base.get_unchecked(sq) } }) as usize
+    }
+
+    #[inline(always)]
+    fn set(&mut self, sq: usize, piece: usize) {
+        unsafe { *self.over.get_unchecked_mut(sq) = piece as u8 };
+        self.changed |= bit(sq);
+    }
+
+    #[inline(always)]
+    fn targets(&self) -> u64 {
+        self.occ & !self.kings & if PAWN_TARGETS { !0 } else { !(self.pawns[WHITE] | self.pawns[BLACK]) }
+    }
+
     #[inline(always)]
     fn toggle_bits(&mut self, piece: usize, sq: usize) {
         let b = bit(sq);
@@ -256,28 +301,23 @@ impl Board {
     fn toggle(&mut self, piece: usize, sq: usize, added: bool, out: &mut [u32; MAX_DELTAS], n: &mut usize) {
         if !added {
             self.toggle_bits(piece, sq);
-            self.board[sq] = NO_PIECE;
+            self.set(sq, NO_PIECE as usize);
         }
         // From here on the board is the one without the piece.
         let occ = self.occ;
-        let targets = occ & !self.kings & if PAWN_TARGETS { !0 } else { !(self.pawns[WHITE] | self.pawns[BLACK]) };
+        let targets = self.targets();
         let sign = if added { ADDED } else { 0 };
-        let mut push = |k: u32| {
-            debug_assert!(*n < MAX_DELTAS);
-            unsafe { *out.get_unchecked_mut(*n) = k };
-            *n += 1;
-        };
         let pt = piece % 6;
         let mut own = if pt == PAWN { pawn_attacks(piece / 6, sq) } else { piece_attacks(pt, sq, occ) } & targets;
         while own != 0 {
             let to = pop_lsb(&mut own);
-            push(key(sq, to, piece, self.board[to] as usize) | sign);
+            push(out, n, key(sq, to, piece, self.at(to)) | sign);
         }
         let straight_lines = rook_attacks(sq, occ);
         let diagonal_lines = bishop_attacks(sq, occ);
         let straight = straight_lines & self.straight;
         let diagonal = diagonal_lines & self.diagonal;
-        if pt != KING && (PAWN_TARGETS || pt != PAWN) {
+        if is_target(piece) {
             let mut on = (pawn_attacks(BLACK, sq) & self.pawns[WHITE])
                 | (pawn_attacks(WHITE, sq) & self.pawns[BLACK])
                 | (knight_attacks(sq) & self.knights)
@@ -286,7 +326,7 @@ impl Board {
                 | diagonal;
             while on != 0 {
                 let from = pop_lsb(&mut on);
-                push(key(from, sq, self.board[from] as usize, piece) | sign);
+                push(out, n, key(from, sq, self.at(from), piece) | sign);
             }
         }
         // A slider that sees `sq` sees the next piece behind it only while
@@ -297,33 +337,27 @@ impl Board {
                 let behind = lines & line(from, sq) & !between(from, sq) & !bit(from) & targets;
                 if behind != 0 {
                     let to = lsb(behind);
-                    push(key(from, to, self.board[from] as usize, self.board[to] as usize) | (sign ^ ADDED));
+                    push(out, n, key(from, to, self.at(from), self.at(to)) | (sign ^ ADDED));
                 }
             }
         }
         if added {
             self.toggle_bits(piece, sq);
-            self.board[sq] = piece as u8;
+            self.set(sq, piece);
         }
     }
 
-    /// Threats that change when the piece on `sq` becomes `new` (a capture).
+    /// Threats that change when the piece on `sq` becomes `new` (a capture,
+    /// or one taken back).
     #[inline(always)]
     fn replace(&mut self, new: usize, sq: usize, out: &mut [u32; MAX_DELTAS], n: &mut usize) {
-        let old = self.board[sq] as usize;
+        let old = self.at(sq);
         let occ = self.occ;
-        let mut push = |k: u32| {
-            debug_assert!(*n < MAX_DELTAS);
-            unsafe { *out.get_unchecked_mut(*n) = k };
-            *n += 1;
-        };
-        // Kings are never captured, so `old` is not one.
-        let no_pawns = if PAWN_TARGETS { !0 } else { !(self.pawns[WHITE] | self.pawns[BLACK]) };
-        let targets = occ & !self.kings & no_pawns;
+        let targets = self.targets();
         let mut own = if old % 6 == PAWN { pawn_attacks(old / 6, sq) } else { piece_attacks(old % 6, sq, occ) } & targets;
         while own != 0 {
             let to = pop_lsb(&mut own);
-            push(key(sq, to, old, self.board[to] as usize));
+            push(out, n, key(sq, to, old, self.at(to)));
         }
         let mut on = (pawn_attacks(BLACK, sq) & self.pawns[WHITE])
             | (pawn_attacks(WHITE, sq) & self.pawns[BLACK])
@@ -333,62 +367,65 @@ impl Board {
             | (bishop_attacks(sq, occ) & self.diagonal);
         while on != 0 {
             let from = pop_lsb(&mut on);
-            let attacker = self.board[from] as usize;
-            if PAWN_TARGETS || old % 6 != PAWN {
-                push(key(from, sq, attacker, old));
+            let attacker = self.at(from);
+            if is_target(old) {
+                push(out, n, key(from, sq, attacker, old));
             }
-            if new % 6 != KING && (PAWN_TARGETS || new % 6 != PAWN) {
-                push(key(from, sq, attacker, new) | ADDED);
+            if is_target(new) {
+                push(out, n, key(from, sq, attacker, new) | ADDED);
             }
         }
         self.toggle_bits(old, sq);
         self.toggle_bits(new, sq);
-        self.board[sq] = new as u8;
-        let no_pawns = if PAWN_TARGETS { !0 } else { !(self.pawns[WHITE] | self.pawns[BLACK]) };
-        let targets = self.occ & !self.kings & no_pawns;
+        self.set(sq, new);
+        let targets = self.targets();
         let mut own = if new % 6 == PAWN { pawn_attacks(new / 6, sq) } else { piece_attacks(new % 6, sq, occ) } & targets;
         while own != 0 {
             let to = pop_lsb(&mut own);
-            push(key(sq, to, new, self.board[to] as usize) | ADDED);
+            push(out, n, key(sq, to, new, self.at(to)) | ADDED);
+        }
+    }
+
+    /// Take back `mv`, the move that led to the board walked to, which
+    /// captured `captured` (`NO_PIECE` if nothing), and append to `out` the
+    /// threats the move created (flagged `ADDED`) and ended. A threat may
+    /// appear once as created and once as ended; the two cancel. Afterwards
+    /// the walk is at the board before the move.
+    #[inline]
+    pub fn undo(&mut self, mv: Move, captured: usize, out: &mut [u32; MAX_DELTAS], n: &mut usize) {
+        let (from, to) = (mv.from(), mv.to());
+        let placed = self.at(to);
+        let us = placed / 6;
+        let piece = if mv.is_promo() { make_piece(us, PAWN) as usize } else { placed };
+        let start = *n;
+        // The move's parts in reverse order, each undone: what they ended
+        // comes out as created and the other way round, flipped below.
+        if mv.is_castle() {
+            let (rook_from, rook_to) = if mv.flag() == KING_CASTLE { (to + 1, to - 1) } else { (to - 2, to + 1) };
+            let rook = make_piece(us, ROOK) as usize;
+            self.toggle(rook, rook_to, false, out, n);
+            self.toggle(rook, rook_from, true, out, n);
+            self.toggle(piece, to, false, out, n);
+        } else if mv.is_en_passant() {
+            self.toggle(captured, to ^ 8, true, out, n);
+            self.toggle(piece, to, false, out, n);
+        } else if mv.is_capture() {
+            self.replace(captured, to, out, n);
+        } else {
+            self.toggle(placed, to, false, out, n);
+        }
+        self.toggle(piece, from, true, out, n);
+        for k in &mut out[start..*n] {
+            *k ^= ADDED;
         }
     }
 }
 
-/// The threats that `mv`, played in `prev`, creates (flagged `ADDED`) and
-/// ends. A threat may appear once as created and once as ended; the two
-/// cancel. Returns how many were written.
-pub fn deltas(prev: &Position, mv: Move, out: &mut [u32; MAX_DELTAS]) -> usize {
-    let p = &prev.pieces;
-    let mut b = Board {
-        board: prev.board,
-        occ: prev.occ(),
-        kings: p[KING],
-        knights: p[KNIGHT],
-        pawns: [p[PAWN] & prev.colors[WHITE], p[PAWN] & prev.colors[BLACK]],
-        diagonal: p[BISHOP] | p[QUEEN],
-        straight: p[ROOK] | p[QUEEN],
-    };
-    let mut n = 0;
-    let us = prev.stm;
-    let (from, to) = (mv.from(), mv.to());
-    let piece = prev.board[from] as usize;
-    let placed = if mv.is_promo() { make_piece(us, mv.promo_type()) as usize } else { piece };
-    b.toggle(piece, from, false, out, &mut n);
-    if mv.is_castle() {
-        b.toggle(piece, to, true, out, &mut n);
-        let (rook_from, rook_to) = if mv.flag() == KING_CASTLE { (to + 1, to - 1) } else { (to - 2, to + 1) };
-        let rook = make_piece(us, ROOK) as usize;
-        b.toggle(rook, rook_from, false, out, &mut n);
-        b.toggle(rook, rook_to, true, out, &mut n);
-    } else if mv.is_en_passant() {
-        b.toggle(piece, to, true, out, &mut n);
-        b.toggle(make_piece(us ^ 1, PAWN) as usize, to ^ 8, false, out, &mut n);
-    } else if mv.is_capture() {
-        b.replace(placed, to, out, &mut n);
-    } else {
-        b.toggle(placed, to, true, out, &mut n);
-    }
-    n
+#[inline(always)]
+fn push(out: &mut [u32; MAX_DELTAS], n: &mut usize, k: u32) {
+    debug_assert!(*n < MAX_DELTAS);
+    unsafe { *out.get_unchecked_mut(*n) = k };
+    *n += 1;
 }
 
 #[cfg(test)]
@@ -421,15 +458,18 @@ mod tests {
         }
     }
 
-    /// The threats of the board after a move are those before it with the
-    /// move's changes applied, for every kind of move.
+    /// Walking back from a board up to four moves, each move's changes
+    /// applied to the threats before it give those after it, and the walk
+    /// arrives at the board before it, for every kind of move.
     #[test]
-    fn deltas_match_lists() {
+    fn walk_matches_lists() {
         crate::attacks::init();
         let mut seed = 0x2545_F491_4F6C_DD1Du64;
         let mut counted = 0;
         for game in 0..400 {
             let mut pos = Position::from_fen(crate::PERFT_SUITE[game % crate::PERFT_SUITE.len()].0).unwrap();
+            // The boards of the game so far, and each one's move and capture.
+            let mut played: Vec<(Position, Move, usize)> = Vec::new();
             for _ in 0..120 {
                 let legal = pos.legal_moves();
                 if legal.len == 0 {
@@ -439,27 +479,44 @@ mod tests {
                 seed ^= seed >> 7;
                 seed ^= seed << 17;
                 let mv = legal.get(seed as usize % legal.len);
-                let mut before = [0u32; MAX_THREATS];
-                let n = list(&pos, &mut before);
-                let mut set: std::collections::HashMap<u32, i32> = before[..n].iter().map(|&k| (k, 1)).collect();
-                let mut d = [0u32; MAX_DELTAS];
-                let m = deltas(&pos, mv, &mut d);
-                for &k in &d[..m] {
-                    *set.entry(k & !ADDED).or_insert(0) += if k & ADDED != 0 { 1 } else { -1 };
-                }
-                let fen = pos.fen();
+                let captured = if mv.is_en_passant() {
+                    make_piece(pos.stm ^ 1, PAWN) as usize
+                } else if mv.is_capture() {
+                    pos.board[mv.to()] as usize
+                } else {
+                    NO_PIECE as usize
+                };
+                played.push((pos, mv, captured));
                 pos.make(mv);
+                let mut walk = Walk::new(&pos);
                 let mut after = [0u32; MAX_THREATS];
-                let n = list(&pos, &mut after);
-                let mut got: Vec<u32> = set.iter().filter(|&(_, &c)| c != 0).map(|(&k, &c)| {
-                    assert_eq!(c, 1, "{fen} {}: threat {k:x} counted {c} times", mv.to_uci());
-                    k
-                }).collect();
-                got.sort();
-                assert_eq!(got, after[..n], "{fen} {}", mv.to_uci());
-                counted += 1;
+                let mut n_after = list(&pos, &mut after);
+                for (prev, mv, captured) in played.iter().rev().take(1 + (seed >> 40) as usize % 4) {
+                    let mut d = [0u32; MAX_DELTAS];
+                    let mut m = 0;
+                    walk.undo(*mv, *captured, &mut d, &mut m);
+                    let fen = prev.fen();
+                    for sq in 0..64 {
+                        assert_eq!(walk.at(sq), prev.board[sq] as usize, "{fen} {}: square {sq}", mv.to_uci());
+                    }
+                    assert_eq!(walk.occ, prev.occ(), "{fen} {}", mv.to_uci());
+                    let mut before = [0u32; MAX_THREATS];
+                    let n = list(prev, &mut before);
+                    let mut set: std::collections::HashMap<u32, i32> = before[..n].iter().map(|&k| (k, 1)).collect();
+                    for &k in &d[..m] {
+                        *set.entry(k & !ADDED).or_insert(0) += if k & ADDED != 0 { 1 } else { -1 };
+                    }
+                    let mut got: Vec<u32> = set.iter().filter(|&(_, &c)| c != 0).map(|(&k, &c)| {
+                        assert_eq!(c, 1, "{fen} {}: threat {k:x} counted {c} times", mv.to_uci());
+                        k
+                    }).collect();
+                    got.sort();
+                    assert_eq!(got, after[..n_after], "{fen} {}", mv.to_uci());
+                    (after, n_after) = (before, n);
+                    counted += 1;
+                }
             }
         }
-        assert!(counted > 20_000);
+        assert!(counted > 40_000);
     }
 }

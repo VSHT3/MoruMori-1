@@ -306,7 +306,7 @@ fn network_updates_are_exact() {
             };
             // A null move now and then, as the search plays them.
             if !pos.in_check() && rng.next() % 8 == 0 {
-                acc.push_null(ply, &pos);
+                acc.push_null(ply);
                 pos.make_null();
             } else {
                 acc.push(ply, &pos, mv);

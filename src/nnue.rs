@@ -19,7 +19,9 @@
 //! Their sum is kept in a second accumulator per view, which does not
 //! depend on the king bucket: it is brought up to date from the nearest
 //! computed ancestor by the threats that differ between the two boards, and
-//! added to the first, with saturation, just before the output layer.
+//! added to the first, with saturation, just before the output layer. A push
+//! only records the move; which threats it changed is worked out when a
+//! position below it is evaluated, walking back from that position's board.
 
 use crate::position::Position;
 use crate::threats::{self, ADDED, MAX_DELTAS, MAX_THREATS};
@@ -287,10 +289,11 @@ struct Cached {
     colors: [u64; 2],
 }
 
-/// The threat part of one ply, for each view: the threat features the move
-/// that led here added and removed (worked out when the move is pushed), the
-/// orientation of this ply's board, and the threat accumulator. Only used by
-/// networks with threat inputs.
+/// The threat part of one ply, for each view: the move that led here and
+/// what it captured, the threat features the move added and removed (worked
+/// out only when a position at or below this ply is evaluated, then
+/// `known`), the orientation of this ply's board, and the threat
+/// accumulator. Only used by networks with threat inputs.
 #[derive(Clone, Copy)]
 #[repr(C, align(64))]
 struct ThreatEntry {
@@ -301,6 +304,9 @@ struct ThreatEntry {
     n_sub: [u8; 2],
     flip: [u8; 2],
     computed: [bool; 2],
+    mv: Move,
+    captured: u8,
+    known: bool,
 }
 
 /// Room in the scratch lists of threat features to add and remove: a whole
@@ -400,15 +406,100 @@ fn sort_deltas(
     }
 }
 
-/// `activate` over the sum of the piece and threat accumulators. Each is
-/// exact, so the saturating sum clamps to 0..=QA as the true sum would.
+/// The last step of a threat accumulator fused with `activate` over the sum
+/// of the piece and threat accumulators, in one pass: `t_out = t_src +
+/// Σ rows(add) - Σ rows(sub)`, then the output sum over `pieces` plus
+/// `t_out` (the first THREAT_WIDTH values). Each accumulator is exact, so
+/// the saturating sum clamps to 0..=QA as the true sum would. `t_out` may
+/// be `t_src` when there is nothing to add or remove.
+///
+/// Safety: `t_out` and `t_src` point to THREAT_WIDTH values each.
 #[inline(always)]
-fn activate_sum(pieces: &[i16; HIDDEN], threats: &[i16; THREAT_WIDTH], weights: &[i16]) -> i32 {
+unsafe fn threat_step_and_activate(
+    net: &Network,
+    pieces: &[i16; HIDDEN],
+    t_out: *mut i16,
+    t_src: *const i16,
+    add: &[u32],
+    sub: &[u32],
+    weights: &[i16],
+) -> i32 {
+    debug_assert!(weights.len() == HIDDEN);
+    let rows = net.threat_weights.as_ptr().cast::<i8>();
+    #[cfg(target_feature = "avx2")]
+    if THREAT_WIDTH % 64 == 0 && HIDDEN % 64 == 0 {
+        return unsafe { avx2::threat_output_sum(weights.as_ptr(), pieces.as_ptr(), t_out, t_src, rows, add, sub) };
+    }
+    #[cfg(target_arch = "aarch64")]
+    if THREAT_WIDTH % 16 == 0 {
+        return unsafe { neon_threat_output_sum(weights, pieces, t_out, t_src, rows, add, sub) };
+    }
     let mut x = *pieces;
     for i in 0..THREAT_WIDTH {
-        x[i] = pieces[i].saturating_add(threats[i]);
+        let mut t = unsafe { *t_src.add(i) };
+        for &f in add {
+            t = t.wrapping_add(unsafe { *rows.add(f as usize * THREAT_WIDTH + i) } as i16);
+        }
+        for &f in sub {
+            t = t.wrapping_sub(unsafe { *rows.add(f as usize * THREAT_WIDTH + i) } as i16);
+        }
+        unsafe { *t_out.add(i) = t };
+        x[i] = pieces[i].saturating_add(t);
     }
     activate(&x, weights)
+}
+
+/// `threat_step_and_activate` on ARM, 16 values at a time.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+unsafe fn neon_threat_output_sum(
+    weights: &[i16],
+    pieces: &[i16; HIDDEN],
+    t_out: *mut i16,
+    t_src: *const i16,
+    rows: *const i8,
+    add: &[u32],
+    sub: &[u32],
+) -> i32 {
+    use core::arch::aarch64::*;
+    unsafe {
+        let zero = vdupq_n_s16(0);
+        let qa = vdupq_n_s16(QA as i16);
+        let (mut s0, mut s1, mut s2, mut s3) = (vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0));
+        let mut i = 0;
+        while i < HIDDEN {
+            let mut v0 = vld1q_s16(pieces.as_ptr().add(i));
+            let mut v1 = vld1q_s16(pieces.as_ptr().add(i + 8));
+            if i < THREAT_WIDTH {
+                let mut t0 = vld1q_s16(t_src.add(i));
+                let mut t1 = vld1q_s16(t_src.add(i + 8));
+                for &f in add {
+                    let r = vld1q_s8(rows.add(f as usize * THREAT_WIDTH + i));
+                    t0 = vaddw_s8(t0, vget_low_s8(r));
+                    t1 = vaddw_high_s8(t1, r);
+                }
+                for &f in sub {
+                    let r = vld1q_s8(rows.add(f as usize * THREAT_WIDTH + i));
+                    t0 = vsubw_s8(t0, vget_low_s8(r));
+                    t1 = vsubw_high_s8(t1, r);
+                }
+                vst1q_s16(t_out.add(i), t0);
+                vst1q_s16(t_out.add(i + 8), t1);
+                v0 = vqaddq_s16(v0, t0);
+                v1 = vqaddq_s16(v1, t1);
+            }
+            let x0 = vminq_s16(vmaxq_s16(v0, zero), qa);
+            let x1 = vminq_s16(vmaxq_s16(v1, zero), qa);
+            let y0 = vmulq_s16(x0, vld1q_s16(weights.as_ptr().add(i)));
+            let y1 = vmulq_s16(x1, vld1q_s16(weights.as_ptr().add(i + 8)));
+            s0 = vmlal_s16(s0, vget_low_s16(y0), vget_low_s16(x0));
+            s1 = vmlal_high_s16(s1, y0, x0);
+            s2 = vmlal_s16(s2, vget_low_s16(y1), vget_low_s16(x1));
+            s3 = vmlal_high_s16(s3, y1, x1);
+            i += 16;
+        }
+        vaddvq_s32(vaddq_s32(vaddq_s32(s0, s1), vaddq_s32(s2, s3)))
+    }
 }
 
 pub struct Accumulators {
@@ -518,7 +609,7 @@ fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &P
 /// that the multiply-adds do not wait on each other.
 #[cfg(target_feature = "avx2")]
 mod avx2 {
-    use super::{HIDDEN, QA};
+    use super::{HIDDEN, QA, THREAT_WIDTH};
     use core::arch::x86_64::*;
 
     #[inline(always)]
@@ -583,6 +674,57 @@ mod avx2 {
             if HIDDEN % 32 == 16 {
                 let x = _mm256_min_epi16(_mm256_max_epi16(acc(i), _mm256_setzero_si256()), _mm256_set1_epi16(QA as i16));
                 s[2] = term(s[2], x, w.add(i));
+            }
+            let sum = _mm256_add_epi32(_mm256_add_epi32(s[0], s[1]), _mm256_add_epi32(s[2], s[3]));
+            let s = _mm_add_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256::<1>(sum));
+            let s = _mm_add_epi32(s, _mm_shuffle_epi32::<0b01_00_11_10>(s));
+            let s = _mm_add_epi32(s, _mm_shuffle_epi32::<0b00_00_00_01>(s));
+            _mm_cvtsi128_si32(s)
+        }
+    }
+
+    /// `threat_step_and_activate` (see there) 64 values at a time; needs
+    /// THREAT_WIDTH and HIDDEN to be multiples of 64.
+    #[inline(always)]
+    pub unsafe fn threat_output_sum(
+        w: *const i16,
+        p: *const i16,
+        t_out: *mut i16,
+        t_src: *const i16,
+        rows: *const i8,
+        add: &[u32],
+        sub: &[u32],
+    ) -> i32 {
+        unsafe {
+            let row = |f: u32, i: usize, k: usize| _mm256_cvtepi8_epi16(_mm_loadu_si128(rows.add(f as usize * THREAT_WIDTH + i + 16 * k).cast()));
+            let mut s = [_mm256_setzero_si256(); 4];
+            let mut i = 0;
+            while i < HIDDEN {
+                let mut v = [load(p.add(i)), load(p.add(i + 16)), load(p.add(i + 32)), load(p.add(i + 48))];
+                if i < THREAT_WIDTH {
+                    let mut t = [load(t_src.add(i)), load(t_src.add(i + 16)), load(t_src.add(i + 32)), load(t_src.add(i + 48))];
+                    for &f in add {
+                        for k in 0..4 {
+                            t[k] = _mm256_add_epi16(t[k], row(f, i, k));
+                        }
+                    }
+                    for &f in sub {
+                        for k in 0..4 {
+                            t[k] = _mm256_sub_epi16(t[k], row(f, i, k));
+                        }
+                    }
+                    for k in 0..4 {
+                        _mm256_storeu_si256(t_out.add(i + 16 * k).cast(), t[k]);
+                        v[k] = _mm256_adds_epi16(v[k], t[k]);
+                    }
+                }
+                let (x0, x1) = clamp2(v[0], v[1]);
+                let (x2, x3) = clamp2(v[2], v[3]);
+                s[0] = term(s[0], x0, w.add(i));
+                s[1] = term(s[1], x1, w.add(i + 16));
+                s[2] = term(s[2], x2, w.add(i + 32));
+                s[3] = term(s[3], x3, w.add(i + 48));
+                i += 64;
             }
             let sum = _mm256_add_epi32(_mm256_add_epi32(s[0], s[1]), _mm256_add_epi32(s[2], s[3]));
             let s = _mm_add_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256::<1>(sum));
@@ -737,6 +879,9 @@ impl Accumulators {
             n_sub: [0; 2],
             flip: [0; 2],
             computed: [false; 2],
+            mv: Move::NONE,
+            captured: NO_PIECE,
+            known: true,
         };
         Accumulators {
             stack: vec![empty; MAX_PLY + 8].into_boxed_slice(),
@@ -764,10 +909,15 @@ impl Accumulators {
         e.computed = [true; 2];
         e.refresh = [false; 2];
         if THREATS {
-            self.threat[0].computed = [false; 2];
+            let t = &mut self.threat[0];
+            t.computed = [false; 2];
+            t.known = true;
+            (t.n_add, t.n_sub) = ([0; 2], [0; 2]);
             for persp in [WHITE, BLACK] {
-                self.threat[0].flip[persp] = view(persp, pos.king_sq(persp)).flip as u8;
-                self.threats_at(net, pos, 0, persp);
+                t.flip[persp] = view(persp, pos.king_sq(persp)).flip as u8;
+            }
+            for persp in [WHITE, BLACK] {
+                self.threats_at(net, pos, 0, persp, None);
             }
         }
     }
@@ -804,42 +954,38 @@ impl Accumulators {
         if piece % 6 == KING {
             e.refresh[us] = view(us, from) != view(us, to);
         }
-        if THREATS && !self.cache_net.is_null() {
-            // The changed threats as features of both views, worked out now
-            // so that their rows are on their way from memory by the time
-            // the position is evaluated.
-            let buf: &mut [u32; MAX_DELTAS] = (&mut self.added[..MAX_DELTAS]).try_into().unwrap();
-            let n = threats::deltas(prev, mv, buf);
-            // The network of the last reset; networks are never freed.
-            let net = unsafe { &*self.cache_net };
-            let t = &mut self.threat[ply];
-            for persp in [WHITE, BLACK] {
-                let king = if piece == make_piece(persp, KING) as usize { to } else { prev.king_sq(persp) };
-                let flip = view(persp, king).flip;
-                t.flip[persp] = flip as u8;
-                let (mut na, mut nr) = (0, 0);
-                sort_deltas(net, &buf[..n], persp, flip, &mut t.add[persp], &mut na, &mut t.sub[persp], &mut nr);
-                (t.n_add[persp], t.n_sub[persp]) = (na as u8, nr as u8);
+        if THREATS {
+            // Only the move: which threats it changes is worked out when a
+            // position at or below this ply is evaluated (`threat_deltas`).
+            let (before, after) = self.threat.split_at_mut(ply);
+            let t = &mut after[0];
+            t.flip = before[ply - 1].flip;
+            if piece % 6 == KING {
+                t.flip[us] = view(us, to).flip as u8;
             }
+            t.mv = mv;
+            t.captured = if mv.is_capture() { e.sub[1].0 } else { NO_PIECE };
+            t.known = false;
             t.computed = [false; 2];
         }
     }
 
     /// A null move changes no features.
     #[inline]
-    pub fn push_null(&mut self, ply: usize, prev: &Position) {
+    pub fn push_null(&mut self, ply: usize) {
         let e = &mut self.stack[ply];
         e.computed = [false; 2];
         e.refresh = [false; 2];
         e.n_add = 0;
         e.n_sub = 0;
         if THREATS {
-            let t = &mut self.threat[ply];
-            for persp in [WHITE, BLACK] {
-                t.flip[persp] = view(persp, prev.king_sq(persp)).flip as u8;
-            }
+            let (before, after) = self.threat.split_at_mut(ply);
+            let t = &mut after[0];
+            t.flip = before[ply - 1].flip;
+            t.mv = Move::NONE;
             t.n_add = [0; 2];
             t.n_sub = [0; 2];
+            t.known = true;
             t.computed = [false; 2];
         }
     }
@@ -899,25 +1045,71 @@ impl Accumulators {
         }
     }
 
-    /// Bring the threat accumulator of `persp` at `ply` up to date, and those
-    /// of the plies between it and the nearest ancestor that has one, each
-    /// from its parent by the features its move changed: their other
-    /// children will need them too. If the view's orientation changed on
-    /// the way, only `ply` is computed, from its board's full list.
-    fn threats_at(&mut self, net: &Network, pos: &Position, ply: usize, persp: usize) {
-        let ancestor = (0..ply).rev().find(|&j| self.threat[j].computed[persp]);
+    /// The nearest ancestor of `ply` whose threat accumulator for `persp` is
+    /// computed, if the view's orientation stays the same on the way, so
+    /// that `ply` can be reached from it step by step.
+    fn threat_ancestor(&self, ply: usize, persp: usize) -> Option<usize> {
+        let t = &self.threat;
+        let mut j = ply;
+        while j > 0 {
+            if t[j].flip[persp] != t[j - 1].flip[persp] {
+                return None;
+            }
+            j -= 1;
+            if t[j].computed[persp] {
+                return Some(j);
+            }
+        }
+        None
+    }
+
+    /// Work out the threat features changed by the moves of plies `lowest`
+    /// to `ply` that are not known yet, walking back from `pos`, the board
+    /// at `ply`, and start fetching their rows.
+    fn threat_deltas(&mut self, net: &Network, pos: &Position, ply: usize, lowest: usize) {
+        let t = &mut self.threat;
+        let Some(low) = (lowest..=ply).find(|&i| !t[i].known) else { return };
+        let mut walk = threats::Walk::new(pos);
+        let buf: &mut [u32; MAX_DELTAS] = (&mut self.added[..MAX_DELTAS]).try_into().unwrap();
+        for e in t[low..=ply].iter_mut().rev() {
+            // A null move moved nothing.
+            if e.mv.is_none() {
+                continue;
+            }
+            let mut n = 0;
+            walk.undo(e.mv, e.captured as usize, buf, &mut n);
+            if e.known {
+                continue;
+            }
+            for persp in [WHITE, BLACK] {
+                let (mut na, mut nr) = (0, 0);
+                sort_deltas(net, &buf[..n], persp, e.flip[persp] as usize, &mut e.add[persp], &mut na, &mut e.sub[persp], &mut nr);
+                (e.n_add[persp], e.n_sub[persp]) = (na as u8, nr as u8);
+            }
+            e.known = true;
+        }
+    }
+
+    /// Bring the threat accumulator of `persp` up to date at the parent of
+    /// `ply` from `ancestor` (see `threat_ancestor`), whose descendants'
+    /// changes must be known, computing each ply on the way from its parent:
+    /// their other children will need them too. The step to `ply` is left to
+    /// `threat_step_and_activate`. Without an ancestor, `ply` itself is
+    /// computed, from its board's full list.
+    fn threats_at(&mut self, net: &Network, pos: &Position, ply: usize, persp: usize, ancestor: Option<usize>) {
         let t = &mut self.threat;
         match ancestor {
-            Some(j) if (j + 1..=ply).all(|i| t[i].flip[persp] == t[i - 1].flip[persp]) => {
-                for i in j + 1..=ply {
+            Some(j) => {
+                for i in j + 1..ply {
                     let (before, after) = t.split_at_mut(i);
                     let e = &mut after[0];
+                    debug_assert!(e.known);
                     let (add, sub) = (&e.add[persp][..e.n_add[persp] as usize], &e.sub[persp][..e.n_sub[persp] as usize]);
                     apply_threats(net, &mut e.vals[persp], Base::From(&before[i - 1].vals[persp]), add, sub);
                     e.computed[persp] = true;
                 }
             }
-            _ => {
+            None => {
                 let mut keys = [0u32; MAX_THREATS];
                 let n = threats::list(pos, &mut keys);
                 for k in &mut keys[..n] {
@@ -937,16 +1129,47 @@ impl Accumulators {
     fn evaluate_with_threats(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
         let weights = &net.out_weights[bucket];
-        let mut sum = 0;
+        // The threat changes first, so that their rows are on their way
+        // while the piece accumulators are brought up to date.
+        let need = [!self.threat[ply].computed[WHITE], !self.threat[ply].computed[BLACK]];
+        let mut ancestor = [None; 2];
+        let mut lowest = ply + 1;
         for persp in [WHITE, BLACK] {
-            let half = if persp == pos.stm { &weights[..HIDDEN] } else { &weights[HIDDEN..] };
+            if need[persp] {
+                ancestor[persp] = self.threat_ancestor(ply, persp);
+                if let Some(j) = ancestor[persp] {
+                    lowest = lowest.min(j + 1);
+                }
+            }
+        }
+        if lowest <= ply {
+            self.threat_deltas(net, pos, ply, lowest);
+        }
+        for persp in [WHITE, BLACK] {
             if !self.stack[ply].computed[persp] {
                 self.pieces_at(net, pos, ply, persp);
             }
-            if !self.threat[ply].computed[persp] {
-                self.threats_at(net, pos, ply, persp);
+        }
+        let mut sum = 0;
+        for persp in [WHITE, BLACK] {
+            let half = if persp == pos.stm { &weights[..HIDDEN] } else { &weights[HIDDEN..] };
+            // The step from the parent, if one is left, fused with the output.
+            let step = need[persp] && ancestor[persp].is_some();
+            if need[persp] {
+                self.threats_at(net, pos, ply, persp, ancestor[persp]);
             }
-            sum += activate_sum(&self.stack[ply].vals[persp], &self.threat[ply].vals[persp], half);
+            let (before, after) = self.threat.split_at_mut(ply);
+            let e = &mut after[0];
+            e.computed[persp] = true;
+            let out = e.vals[persp].as_mut_ptr();
+            sum += unsafe {
+                if step {
+                    let (add, sub) = (&e.add[persp][..e.n_add[persp] as usize], &e.sub[persp][..e.n_sub[persp] as usize]);
+                    threat_step_and_activate(net, &self.stack[ply].vals[persp], out, before[ply - 1].vals[persp].as_ptr(), add, sub, half)
+                } else {
+                    threat_step_and_activate(net, &self.stack[ply].vals[persp], out, out, &[], &[], half)
+                }
+            };
         }
         let cp = net.unscale.divide((sum / QA + net.out_bias[bucket]) as i64 * SCALE);
         cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32

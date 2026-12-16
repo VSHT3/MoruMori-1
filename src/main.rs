@@ -2,7 +2,10 @@ mod attacks;
 mod bench;
 mod datagen;
 mod eval;
+#[cfg(feature = "inventor")]
+mod inventor;
 mod journal;
+mod lmr_table;
 mod nnue;
 mod params;
 mod play;
@@ -65,6 +68,8 @@ fn main() {
         Some("openings") => datagen::openings(),
         Some("openings2") => datagen::openings2(&args[1..]),
         Some("relabel") => relabel::run(&args[1..]),
+        #[cfg(feature = "inventor")]
+        Some("probe") => inventor::probe(&args[1..]),
         Some("review") => {
             if let Err(e) = review::run(&args[1..]) {
                 eprintln!("{e}");

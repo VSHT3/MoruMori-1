@@ -6,6 +6,8 @@ edition = "2024"
 [features]
 # Expose search constants as UCI options for automatic tuning.
 tune = []
+# Log sampled search decisions for offline study (docs/inventor.md).
+inventor = []
 
 [profile.release]
 opt-level = 3

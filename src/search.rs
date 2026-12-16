@@ -42,6 +42,24 @@ pub fn init_tables() {
     }
 }
 
+/// Cell of the learned reduction table (`lmr_table.rs`): reduced depth,
+/// move number, node kind (PV, cut, all), quiet, improving and history.
+#[inline(always)]
+fn lmr_cell(new_depth: i32, tried: usize, pv: bool, cut: bool, quiet: bool, improving: bool, hist: i32) -> usize {
+    let nd = (new_depth.clamp(2, 13) - 2) as usize;
+    let mb = match tried {
+        0..=2 => 0,
+        3 => 1,
+        4..=5 => 2,
+        6..=9 => 3,
+        10..=17 => 4,
+        _ => 5,
+    };
+    let node = if pv { 0 } else if cut { 1 } else { 2 };
+    let hb = if hist < -2000 { 0 } else if hist < 2000 { 1 } else { 2 };
+    ((((nd * 6 + mb) * 3 + node) * 2 + quiet as usize) * 2 + improving as usize) * 3 + hb
+}
+
 #[inline(always)]
 fn lmr(quiet: bool, depth: i32, moves: usize) -> i32 {
     LMR[quiet as usize][depth.min(63) as usize][moves.min(63)].load(Relaxed)
@@ -163,6 +181,11 @@ pub struct Worker {
     node_time: u64,
     /// Root score of the previous search, for the time manager.
     prev_score: i32,
+    #[cfg(feature = "inventor")]
+    pub log: crate::inventor::Log,
+    /// `ply + 1` of a node to search without its pruning rules (0: none).
+    #[cfg(feature = "inventor")]
+    skip_prune: usize,
 }
 
 #[inline(always)]
@@ -234,6 +257,9 @@ struct Picker {
     threats: u64,
     /// Hand out every capture in order, leaving exchange evaluation to the caller.
     unsorted_exchanges: bool,
+    /// The quiet moves and their ordering scores as generated (study build).
+    #[cfg(feature = "inventor")]
+    quiet_log: Vec<(Move, i32)>,
 }
 
 impl Picker {
@@ -252,6 +278,8 @@ impl Picker {
             cont,
             threats,
             unsorted_exchanges: false,
+            #[cfg(feature = "inventor")]
+            quiet_log: Vec::new(),
         }
     }
 
@@ -414,6 +442,10 @@ impl Picker {
                             s += w.pawn_hist[pawns + pt] as i32;
                         }
                         self.set_score(i, s);
+                        #[cfg(feature = "inventor")]
+                        if w.log.on() {
+                            self.quiet_log.push((m, s));
+                        }
                     }
                     self.cur = start;
                     self.end = self.list.len;
@@ -477,6 +509,10 @@ impl Worker {
             stopped: false,
             node_time: 0,
             prev_score: NO_SCORE,
+            #[cfg(feature = "inventor")]
+            log: crate::inventor::Log::new(),
+            #[cfg(feature = "inventor")]
+            skip_prune: 0,
         }
     }
 
@@ -946,7 +982,43 @@ impl Worker {
             }
         }
 
-        if !pv_node && !in_check && excluded.is_none() {
+        #[cfg(feature = "inventor")]
+        let unpruned = self.skip_prune == ply + 1;
+        #[cfg(not(feature = "inventor"))]
+        let unpruned = false;
+        #[cfg(feature = "inventor")]
+        if unpruned {
+            self.skip_prune = 0;
+        } else if !root
+            && !pv_node
+            && !in_check
+            && excluded.is_none()
+            && depth <= 8
+            && eval.abs() < MATE_IN_MAX
+            && beta.abs() < MATE_IN_MAX
+            && self.log.sample(0)
+        {
+            // What a search of this node without its pruning rules returns.
+            self.log.busy += 1;
+            self.skip_prune = ply + 1;
+            let n0 = self.nodes;
+            let v = self.search(pos, beta - 1, beta, depth, ply, cut_node);
+            self.log.busy -= 1;
+            if self.stopped {
+                return 0;
+            }
+            let line = format!(
+                "A {} {depth} {ply} {static_eval} {eval} {beta} {} {} {} {v} {} {raw_eval}",
+                pos.fen(),
+                improving as i32,
+                cut_node as i32,
+                entry.is_some() as i32,
+                self.nodes - n0
+            );
+            self.log.line(&line);
+        }
+
+        if !pv_node && !in_check && excluded.is_none() && !unpruned {
             // Reverse futility: so far ahead that a shallow search will not change it.
             if depth <= 8
                 && (f_rfp_ttpv() == 0 || !tt_pv)
@@ -1078,7 +1150,7 @@ impl Worker {
             };
 
             // Shallow pruning of moves that are unlikely to matter.
-            if !root && best_score > -MATE_IN_MAX && pos.has_non_pawn_material(pos.stm) {
+            if !root && !unpruned && best_score > -MATE_IN_MAX && pos.has_non_pawn_material(pos.stm) {
                 let lmr_depth = (depth - lmr(true, depth, tried)).max(0);
                 if quiet {
                     if tried as i32 >= (3 + depth * depth) / (2 - improving as i32) {
@@ -1179,7 +1251,47 @@ impl Worker {
                 // the node above this one began: this move is likely refuted too.
                 r += (self.stack[s + 1].cutoffs > 3) as i32;
                 r -= hist / if quiet { lmr_hist_quiet() } else { lmr_hist_noisy() };
+                if f_lmr_table() != 0 {
+                    let cell = lmr_cell(new_depth, tried, pv_node, cut_node, quiet, improving, hist);
+                    r += crate::lmr_table::LMR_OFFSET[cell] as i32;
+                }
                 let d = (new_depth - r).clamp(1, new_depth.max(1));
+                #[cfg(feature = "inventor")]
+                if new_depth <= 14 && self.log.sample(1) {
+                    // Every depth this move could have been searched to, shallow first.
+                    self.log.busy += 1;
+                    let mut line = format!(
+                        "B {depth} {new_depth} {tried} {} {hist} {} {} {} {} {} {} {} {} {} {r} {d} {ply} {ext} {}",
+                        quiet as i32,
+                        improving as i32,
+                        cut_node as i32,
+                        pv_node as i32,
+                        tt_pv as i32,
+                        next.in_check() as i32,
+                        (quiet && tt_noisy) as i32,
+                        (self.stack[s + 1].cutoffs > 3) as i32,
+                        if in_check { NO_SCORE } else { static_eval - alpha },
+                        in_check as i32,
+                        pos.fen(),
+                    );
+                    for dd in 1..=new_depth {
+                        let n0 = self.nodes;
+                        self.stack[s].reduction = new_depth - dd;
+                        let sc = -self.search(&next, -alpha - 1, -alpha, dd, ply + 1, dd < new_depth || !cut_node);
+                        self.stack[s].reduction = 0;
+                        if self.stopped {
+                            break;
+                        }
+                        line.push_str(&format!(" {dd}:{}:{}", (sc > alpha) as i32, self.nodes - n0));
+                    }
+                    self.log.busy -= 1;
+                    if self.stopped {
+                        self.keys.pop();
+                        return 0;
+                    }
+                    line.push_str(&format!(" | {}", mv.to_uci()));
+                    self.log.line(&line);
+                }
                 self.stack[s].reduction = new_depth - d;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].reduction = 0;
@@ -1251,6 +1363,34 @@ impl Worker {
         // its size suggests: pull it towards beta.
         if f_fh_damp() != 0 && best_score >= beta && best_score.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
             best_score = (best_score * depth + beta) / (depth + 1);
+        }
+
+        #[cfg(feature = "inventor")]
+        if excluded.is_none()
+            && !best_move.is_none()
+            && !best_move.is_noisy()
+            && best_move != picker.tt
+            && best_move != picker.killer
+            && self.log.sample(2)
+        {
+            let mut line = format!(
+                "C {} {} {} {} {depth} {} {} {} {}",
+                pos.fen(),
+                best_move.to_uci(),
+                (best_score >= beta) as i32,
+                pv_node as i32,
+                in_check as i32,
+                picker.tt.to_uci(),
+                picker.killer.to_uci(),
+                tried
+            );
+            // The scores the picker ordered the quiets by, when it generated them.
+            for &(m, sc) in &picker.quiet_log {
+                if pos.is_legal(m) {
+                    line.push_str(&format!(" {}:{sc}", m.to_uci()));
+                }
+            }
+            self.log.line(&line);
         }
 
         if best_score >= beta {

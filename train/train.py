@@ -27,6 +27,8 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from sparse_rows import BH as SPARSE_BH, gather_sum
+
 RECORD = 32
 NOISY_FLAG = 2  # in byte 27, see src/datagen.rs
 EXPLORED_FLAG = 4
@@ -246,6 +248,10 @@ class Net(torch.nn.Module):
         self.n_features = self.n_inputs * self.states
         if self.states > 1:
             self.ft_st = torch.nn.Parameter(torch.zeros(self.states - 1, 768, hidden))
+        # Several king buckets or piece states: sum the picked rows
+        # (sparse_rows) instead of a dense product; see accumulate. Off for
+        # --eager.
+        self.sparse = (self.n_buckets > 1 or self.states > 1) and hidden % SPARSE_BH == 0
 
     def input_weights(self):
         """First-layer weights as the engine will have them: [bucket, input, hidden]."""
@@ -254,6 +260,10 @@ class Net(torch.nn.Module):
         if self.states > 1:
             w = torch.cat([w[:, None], w[:, None] + self.ft_st[None]], 1).reshape(self.n_buckets, self.n_features // self.n_buckets, self.hidden)
         return w
+
+    def weight_table(self):
+        """input_weights as one table of rows, with the padding row after them."""
+        return torch.cat((self.input_weights().reshape(self.n_features, self.hidden), torch.zeros_like(self.ft_w[:1])))
 
     def accumulate(self, idx):
         """One side's accumulator from its feature indices (padded to 32).
@@ -270,6 +280,12 @@ class Net(torch.nn.Module):
             pieces, (flat, offsets) = idx
             threats = F.embedding_bag(flat, self.ft_t, offsets, mode="sum")
             return self.accumulate(pieces) + F.pad(threats, (0, self.hidden - self.threat_width))
+        if self.sparse:
+            # The bucket split below needs the host every step, so a bucketed
+            # step could be neither compiled nor recorded, and piece states
+            # make the dense product 4 times as large; summing the rows has
+            # fixed shapes and the work of one bucket and state.
+            return gather_sum(self.weight_table(), idx.contiguous(), self.n_features) + self.ft_b
         n = idx.shape[0]
         per = 768 * self.states
         king = idx[:, 0] // per  # the first entry is always a real piece
@@ -300,7 +316,7 @@ class Net(torch.nn.Module):
     def forward_by_lookup(self, us, them, bucket):
         """The same function written the obvious way, to check `forward` against."""
         pad = self.n_features
-        table = torch.cat((self.input_weights().reshape(pad, self.hidden), torch.zeros_like(self.ft_w[:1])))
+        table = self.weight_table()
 
         def side(idx):
             if isinstance(idx, tuple):
@@ -1224,9 +1240,15 @@ def main():
         if teacher.king_buckets != layout or teacher.threats != net.threats:
             teacher_unpack = Unpacker(teacher.king_buckets, device, teacher.threats)
     # Whether the training step is compiled and recorded as a CUDA graph (below).
-    # Not with threat inputs: how many a batch has depends on the data.
-    capture = (not args.eager and net.n_buckets == 1 and not net.threats
-               and (teacher is None or (teacher.n_buckets == 1 and not teacher.threats)))
+    if args.eager:
+        # As before 2026-12-16: bucketed first layers by the bucket split.
+        net.sparse = False
+        if teacher is not None:
+            teacher.sparse = False
+    # Not with threat pairs (how many a batch has depends on the data), nor
+    # with a bucket split (--eager, or a width the row sums do not take).
+    capture = not args.eager and all(
+        not m.pair and (m.n_buckets == 1 and m.states == 1 or m.sparse) for m in (net, teacher) if m is not None)
     if capture:
         # The learning rate lives on the card, so that a recorded step reads
         # the current one.
@@ -1239,8 +1261,15 @@ def main():
                                 fused=None if args.eager else True)
     if resumed:
         opt.load_state_dict(resumed["opt"])
+        # Loading also replaced the optimizer's settings with those of the
+        # interrupted run, which may have stepped otherwise (a run with king
+        # buckets or piece states before 2026-12-16 was not recorded).
+        for group in opt.param_groups:
+            group["capturable"], group["fused"] = lr is not None, None if args.eager else True
+        for state in opt.state.values():
+            state["step"] = state["step"].to(device, torch.float32)
         if lr is not None:
-            # Loading replaced the learning rate the recorded step must read.
+            # The learning rate the recorded step must read.
             opt.param_groups[0]["lr"] = lr
         torch.set_rng_state(resumed["cpu_rng"])
     steps = int(args.epochs * n / args.batch)
@@ -1340,9 +1369,9 @@ def main():
     # (which recording needs). Its loss and gradient are compiled first, which
     # joins the many small kernels of unpacking and the loss into a few: 40%
     # less card time per step for the 768-wide network. Compiling takes a few
-    # minutes the first time and seconds once PyTorch has it cached. The
-    # bucket split of several king buckets depends on the data, so that
-    # shape is neither compiled nor recorded.
+    # minutes the first time and seconds once PyTorch has it cached. With
+    # --eager, the bucket split of several king buckets depends on the data,
+    # which is why --eager steps are neither compiled nor recorded.
     # Triton's present default, set so that it does not warn of a change.
     os.environ.setdefault("TRITON_DEFAULT_FP_FUSION", "1")
     step_loss = torch.compile(loss_on) if capture else loss_on

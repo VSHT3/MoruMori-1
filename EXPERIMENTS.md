@@ -1392,6 +1392,8 @@ node count unchanged unless noted.
 | Network weights on huge pages | +1.4% nps Nimue P-core, +2.2% oci1; node clock SPRT [-10, 0] passed | adopted |
 | Prefetching input weight rows (at the move, or the second view) | -1.3% to -9.5% nps, +1.4% to +5.3% cycles | rejected |
 | One horizontal sum for both views | +0.2% cycles, -0.2% to -0.4% nps | rejected |
+| Picker: short lists compared one by one; history read unchecked; generator per piece type | +2.8% nps Nimue P-core, +3.5% E-core, +1.2% oci1; node clock SPRT [-10, 0] passed | adopted |
+| Exchange evaluation skipped when the picker already proved it | P-core cycles +0.3% to +0.6%, E-core -0.3%, oci1 within noise | rejected |
 | Generator fixed costs | -2.3% cycles per record | adopted |
 | Trainer: dense products; compiled CUDA-graph step | 2.9x; 1.8 to 3x | adopted |
 | Trainer: king buckets as row sums (Triton), compiled | 2.2x for 4 buckets at 768 | adopted |
@@ -1507,6 +1509,54 @@ node count unchanged unless noted.
   larger step needs a format change made with the trainer, such as input
   weights in 8 bits to halve the row traffic (0.34% of the 768 network's
   input weights exceed 127, so training would have to clip them).
+
+### Search speed: picker, exchange evaluation, generator, 2026-12-16
+
+- What: the same moves in the same order, faster. Profile (perf, bench,
+  idle Nimue P-core): network 20.3%, `search` 15.5% (a fifth of it the
+  hash probe), `Picker::next` 14.8%, `new_game` 9.7% (bench only: tables
+  cleared between positions), `gen_moves` 8.9%, `see_ge` 8.4%, `qsearch`
+  7.7% (mostly the hash probe), `make` 2.9%. Already in `main` before
+  this: PEXT/magic sliders, pins and checkers kept in the position,
+  staged generation with lazy quiets, AVX2 best-score search. Per bench:
+  2.13M `see_ge` calls (picker 1.03M, quiet pruning 656k, capture pruning
+  234k, quiescence 203k, ProbCut 15k), a third answered by the first
+  test; 2.3M picks, 1.12M of them among four moves or fewer.
+- Measured: bench node count 1233796 for every build; median nps of ten
+  interleaved runs and median user cycles (alternating `perf stat -r 3`
+  rounds) on one idle core: P-core CPU 2, E-core CPU 31; oci1 one core,
+  data generation paused, 20 runs on each of two cores.
+
+  | Build | P-core nps | P-core cycles | E-core cycles | oci1 nodes/ms |
+  |---|---|---|---|---|
+  | `main` (`e731faf`) | 4,791,603 | 1.399G | 1.982G | 1764 / 1763 |
+  | best score by plain loop for up to 8 moves (AVX2 above) | 4,905,768 (+2.4%) | -1.1% | -1.8% | x86 only |
+  | the same with 4 / 16 as the limit | | | -1.6% / -1.5% | |
+  | generator: one attack lookup per piece type | 4,763,762 (-0.6%) | +0.0% | -1.1% | 1760 / 1763 |
+  | skip `see_ge` when the picker proved a higher threshold | | +0.3% to +0.6% | -0.3% | 1758 / 1770 |
+  | all of the above plus unchecked history reads | 4,925,350 | -1.6% | -3.2% | |
+  | adopted: all but the `see_ge` skip | 4,925,350 (+2.8%) | -1.6% | -3.2% (2.54M -> 2.63M nps, +3.5%) | 1751 -> 1778, 1771 -> 1786 (+1.2%) |
+
+  The `see_ge` skip relies on the exchange test being monotone in its
+  threshold, which a test on 400 random positions confirmed for every
+  move and threshold from -1500 to 1500; it still saved nothing.
+- Validation of the adopted set: node clock 10+0.1 (NodeTime 1782 vs
+  1761), oci1, concurrency 44, SPRT [-10, 0]: Elo +0.48 +/- 3.73 (nElo
+  +1.14 +/- 8.93), 5816 games, W 1108 L 1100 D 3608, pentanomial [18,
+  436, 1987, 454, 13], LLR 2.96, H1 accepted.
+- Verdict: adopted (`8c6a18d`): short lists by plain loop, unchecked
+  history reads, and the per-type generator (no slower anywhere, -1.1%
+  cycles on the E-cores where Nimue generates data). Rejected: the
+  `see_ge` skip, branch `experiment/see-floor` (with the monotonicity
+  test).
+- To extend: none of the exact rewrites tried here came near the +10%
+  asked for, and the remaining hot lines are lookups and loads. The largest
+  remaining costs per node are the hash probe's memory latency in
+  `search` and `qsearch` (prefetched already, but only one move ahead) and
+  the network. Bench speed also includes `new_game` (about a tenth of
+  bench time on a P-core), which games do not pay per move: bench nodes
+  per millisecond understate a game's speed-up a little for any change
+  that leaves `new_game` alone.
 
 ### Generator fixed costs
 

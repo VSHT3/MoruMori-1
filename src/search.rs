@@ -4,6 +4,7 @@
 //! pruning rules. One `Worker` per thread; threads cooperate only through the
 //! transposition table (Lazy SMP).
 
+use crate::attacks::{bishop_attacks, knight_attacks, pawn_attacks, rook_attacks};
 use crate::eval;
 use crate::nnue::{self, Accumulators};
 use crate::params::*;
@@ -203,6 +204,79 @@ fn capt_index(pos: &Position, mv: Move) -> usize {
         6 // promotion without capture
     };
     (pos.piece_on(mv.from()) * 64 + mv.to()) * 7 + captured
+}
+
+/// What the opponent's cheaper pieces attack, for ordering quiet moves:
+/// squares hit by pawns, by pawns or minor pieces, and by pawns, minors or
+/// rooks; our pieces standing where something cheaper hits them; and, per
+/// piece type, the squares from which it would give check.
+struct Danger {
+    by_pawn: u64,
+    by_minor: u64,
+    by_rook: u64,
+    threatened: u64,
+    checks: [u64; 6],
+}
+
+impl Danger {
+    fn new(pos: &Position) -> Danger {
+        let us = pos.stm;
+        let them = us ^ 1;
+        let occ = pos.occ();
+        let theirs = pos.colors[them];
+        let pawns = pos.pieces[PAWN] & theirs;
+        let by_pawn = if them == WHITE {
+            ((pawns & !FILE_A) << 7) | ((pawns & !FILE_H) << 9)
+        } else {
+            ((pawns & !FILE_A) >> 9) | ((pawns & !FILE_H) >> 7)
+        };
+        let mut by_minor = by_pawn;
+        let mut bb = pos.pieces[KNIGHT] & theirs;
+        while bb != 0 {
+            by_minor |= knight_attacks(pop_lsb(&mut bb));
+        }
+        bb = pos.pieces[BISHOP] & theirs;
+        while bb != 0 {
+            by_minor |= bishop_attacks(pop_lsb(&mut bb), occ);
+        }
+        let mut by_rook = by_minor;
+        bb = pos.pieces[ROOK] & theirs;
+        while bb != 0 {
+            by_rook |= rook_attacks(pop_lsb(&mut bb), occ);
+        }
+        let ours = pos.colors[us];
+        let threatened = (pos.pieces[QUEEN] & by_rook
+            | pos.pieces[ROOK] & by_minor
+            | (pos.pieces[KNIGHT] | pos.pieces[BISHOP]) & by_pawn)
+            & ours;
+        let ksq = pos.king_sq(them);
+        let (diagonal, straight) = (bishop_attacks(ksq, occ), rook_attacks(ksq, occ));
+        let checks = [pawn_attacks(them, ksq), knight_attacks(ksq), diagonal, straight, diagonal | straight, 0];
+        Danger { by_pawn, by_minor, by_rook, threatened, checks }
+    }
+
+    /// Ordering bonus for a quiet move of a piece of type `pt`: a direct
+    /// check; taking an attacked piece out of reach of the cheaper attackers,
+    /// or, for a piece not under such attack, a malus for walking into it.
+    #[inline(always)]
+    fn score(&self, pt: usize, from: usize, to: usize) -> i32 {
+        let mut s = if self.checks[pt] & bit(to) != 0 { order_check() } else { 0 };
+        let cheaper = match pt {
+            QUEEN => self.by_rook,
+            ROOK => self.by_minor,
+            KNIGHT | BISHOP => self.by_pawn,
+            _ => return s,
+        };
+        let stake = SEE_VALUE[pt] * order_threat() / 32;
+        if self.threatened & bit(from) != 0 {
+            if cheaper & bit(to) == 0 {
+                s += stake;
+            }
+        } else if cheaper & bit(to) != 0 {
+            s -= stake;
+        }
+        s
+    }
 }
 
 const ST_TT: u8 = 0;
@@ -406,10 +480,13 @@ impl Picker {
                     let start = self.list.len;
                     pos.gen_moves(&mut self.list, false, true);
                     let pawns = pawn_row(pos);
+                    let danger = Danger::new(pos);
                     for i in start..self.list.len {
                         let m = self.list.get(i);
-                        let pt = pos.piece_on(m.from()) * 64 + m.to();
-                        let mut s = w.quiet_history(pos, m, &self.cont, self.threats);
+                        let piece = pos.piece_on(m.from());
+                        let pt = piece * 64 + m.to();
+                        let mut s = w.quiet_history(pos, m, &self.cont, self.threats)
+                            + danger.score(piece % 6, m.from(), m.to());
                         if f_pawn_hist() != 0 {
                             s += w.pawn_hist[pawns + pt] as i32;
                         }

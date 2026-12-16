@@ -77,6 +77,7 @@ marked *uncertain*.
 | Quiescence in check keeps losing captures | -8.11 +/- 8.08 node clock (H0) | rejected |
 | Quiescence move-count pruning | -3.39 +/- 5.89 node clock (H0) | rejected |
 | Quiescence exchange threshold -50 | +0.30 +/- 5.51 node clock, stopped at 5736 games | inconclusive |
+| Upcoming repetition by cuckoo tables (G1) | +1.10 +/- 3.57 node clock, book exhausted at 8192 games, LLR -1.82 | inconclusive |
 
 ### SPSA tune of all search constants (`scripts/spsa.py`)
 
@@ -470,6 +471,30 @@ To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
   data generation.
 - Verdict: inconclusive, no sign of a gain; not merged.
 - Code: branch `search/qs-see` (`38e27a5`).
+
+### Upcoming repetition by cuckoo tables (audit G1)
+
+- Date: 2026-12-16.
+- What and why: a non-root node whose side to move can return to a
+  position `is_draw` would score as a repetition raises alpha to 0
+  (cuckoo tables of the 3668 reversible non-pawn moves). Not in the
+  excluded-move search or quiescence. Damián's agent. Bench 1066997
+  (`main` at v0.2.6, 1083340).
+- Measured: node clock 10+0.1, `timemargin=60000`, oci3 (ARM, 46 cores,
+  datagen paused), 0.2.6 network, book `MoruMori-v1.epd`, SPRT `0 10`
+  normalised, base `main` at `4760159`, 44 games at a time. NodeTime: the
+  level is `main`'s median bench on idle oci3 (1659 nodes/ms), scaled by
+  each build's median bench ratio on x86 (nimue; no fully idle P-core, so
+  interleaved benches on the idle hyperthread siblings 1, 3, 5, 7):
+  1660 against 1659.
+- Result: **+1.10 +/- 3.57** (nElo +2.33 +/- 7.52), 8192 games (the whole
+  book, both colours), W 1541 L 1515 D 5136, pentanomial
+  [40, 747, 2497, 771, 41], LLR -1.82, no decision.
+- Verdict: inconclusive, not merged; whatever it gains is below what `0 10`
+  can see in one pass of the v1 book. G1b (`search/cuckoo-qs`, the test
+  in quiescence too, against G1) was not run, as agreed only after a pass.
+- Code: branch `search/cuckoo` (`ae111c9`, on 0.2.6; first version
+  `7fa699b`).
 
 ## Time management
 

@@ -179,6 +179,15 @@ fn main_index(stm: usize, threats: u64, mv: Move) -> usize {
     (stm * 4 + t) * 4096 + mv.from_to()
 }
 
+/// A history value read without a bounds check: `main_index`,
+/// `capt_index` and `cont_rows` plus a piece-square index stay inside their
+/// tables by construction, and these reads are on the move-ordering path.
+#[inline(always)]
+fn hist_entry(table: &[i16], i: usize) -> i32 {
+    debug_assert!(i < table.len());
+    unsafe { *table.get_unchecked(i) as i32 }
+}
+
 #[inline(always)]
 fn pawn_row(pos: &Position) -> usize {
     (pos.pawn_hash as usize % PAWN_HIST) * 768
@@ -261,11 +270,30 @@ impl Picker {
     /// Index of the first highest score in `cur..end`. Requires `cur < end`.
     #[inline(always)]
     fn best_index(&self) -> usize {
+        // Eight scores at a time pay off only for longer lists.
         #[cfg(target_feature = "avx2")]
+        if self.end - self.cur > 8 {
+            return unsafe { self.best_index_avx2() };
+        }
+        let mut best = self.cur;
+        let mut best_score = self.score(best);
+        for i in self.cur + 1..self.end {
+            let s = self.score(i);
+            if s > best_score {
+                best = i;
+                best_score = s;
+            }
+        }
+        best
+    }
+
+    #[cfg(target_feature = "avx2")]
+    #[inline(always)]
+    unsafe fn best_index_avx2(&self) -> usize {
         unsafe {
             use core::arch::x86_64::*;
             // Eight scores at a time: the largest value first, then the first
-            // slot holding it, so ties go to the earliest move as below.
+            // slot holding it, so ties go to the earliest move as in `best_index`.
             let p = self.scores.as_ptr().cast::<i32>();
             let lanes = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
             let low = _mm256_set1_epi32(i32::MIN);
@@ -292,19 +320,6 @@ impl Picker {
                 }
                 i += 8;
             }
-        }
-        #[cfg(not(target_feature = "avx2"))]
-        {
-            let mut best = self.cur;
-            let mut best_score = self.score(best);
-            for i in self.cur + 1..self.end {
-                let s = self.score(i);
-                if s > best_score {
-                    best = i;
-                    best_score = s;
-                }
-            }
-            best
         }
     }
 
@@ -344,7 +359,7 @@ impl Picker {
                         } else {
                             6
                         };
-                        let mut s = SEE_VALUE[victim] * 16 + w.capt_hist[capt_index(pos, m)] as i32;
+                        let mut s = SEE_VALUE[victim] * 16 + hist_entry(&w.capt_hist, capt_index(pos, m));
                         if m.is_promo() {
                             s += if m.promo_type() == QUEEN { 16000 } else { -30000 };
                         }
@@ -394,10 +409,7 @@ impl Picker {
                     for i in start..self.list.len {
                         let m = self.list.get(i);
                         let pt = pos.piece_on(m.from()) * 64 + m.to();
-                        let mut s = w.main_hist[main_index(pos.stm, self.threats, m)] as i32
-                            + w.cont_hist[self.cont[0] + pt] as i32
-                            + w.cont_hist[self.cont[1] + pt] as i32
-                            + w.cont_hist[self.cont[2] + pt] as i32;
+                        let mut s = w.quiet_history(pos, m, &self.cont, self.threats);
                         if f_pawn_hist() != 0 {
                             s += w.pawn_hist[pawns + pt] as i32;
                         }
@@ -500,10 +512,10 @@ impl Worker {
     #[inline(always)]
     fn quiet_history(&self, pos: &Position, mv: Move, rows: &[usize; 3], threats: u64) -> i32 {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
-        self.main_hist[main_index(pos.stm, threats, mv)] as i32
-            + self.cont_hist[rows[0] + pt] as i32
-            + self.cont_hist[rows[1] + pt] as i32
-            + self.cont_hist[rows[2] + pt] as i32
+        hist_entry(&self.main_hist, main_index(pos.stm, threats, mv))
+            + hist_entry(&self.cont_hist, rows[0] + pt)
+            + hist_entry(&self.cont_hist, rows[1] + pt)
+            + hist_entry(&self.cont_hist, rows[2] + pt)
     }
 
     fn update_cont(&mut self, pos: &Position, mv: Move, rows: &[usize; 3], bonus: i32) {
@@ -1062,7 +1074,7 @@ impl Worker {
             let hist = if quiet {
                 self.quiet_history(pos, mv, &rows, threats)
             } else {
-                self.capt_hist[capt_index(pos, mv)] as i32
+                hist_entry(&self.capt_hist, capt_index(pos, mv))
             };
 
             // Shallow pruning of moves that are unlikely to matter.

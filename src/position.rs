@@ -65,6 +65,38 @@ static ZOBRIST: Zobrist = {
     z
 };
 
+/// Moves of the pieces in `from_bb`, whose attacks are given by `attacks`:
+/// for each piece in square order, captures then quiet moves.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn piece_moves(
+    list: &mut MoveList,
+    mut from_bb: u64,
+    mask: u64,
+    theirs: u64,
+    empty: u64,
+    noisy: bool,
+    quiet: bool,
+    attacks: impl Fn(usize) -> u64,
+) {
+    while from_bb != 0 {
+        let from = pop_lsb(&mut from_bb);
+        let att = attacks(from) & mask;
+        if noisy {
+            let mut b = att & theirs;
+            while b != 0 {
+                list.push(Move::new(from, pop_lsb(&mut b), CAPTURE));
+            }
+        }
+        if quiet {
+            let mut b = att & empty;
+            while b != 0 {
+                list.push(Move::new(from, pop_lsb(&mut b), QUIET));
+            }
+        }
+    }
+}
+
 pub const SEE_VALUE: [i32; 7] = [100, 320, 330, 500, 950, 0, 0];
 
 #[derive(Clone, Copy)]
@@ -541,26 +573,13 @@ impl Position {
             }
         }
 
-        // Knights, bishops, rooks, queens.
-        for pt in KNIGHT..=QUEEN {
-            let mut from_bb = self.pieces[pt] & ours;
-            while from_bb != 0 {
-                let from = pop_lsb(&mut from_bb);
-                let att = piece_attacks(pt, from, occ) & mask;
-                if noisy {
-                    let mut b = att & theirs;
-                    while b != 0 {
-                        list.push(Move::new(from, pop_lsb(&mut b), CAPTURE));
-                    }
-                }
-                if quiet {
-                    let mut b = att & empty;
-                    while b != 0 {
-                        list.push(Move::new(from, pop_lsb(&mut b), QUIET));
-                    }
-                }
-            }
-        }
+        // Knights, bishops, rooks, queens, each type with its own attack
+        // lookup rather than a dispatch per piece.
+        let (n, s) = (noisy, quiet);
+        piece_moves(list, self.pieces[KNIGHT] & ours, mask, theirs, empty, n, s, knight_attacks);
+        piece_moves(list, self.pieces[BISHOP] & ours, mask, theirs, empty, n, s, |sq| bishop_attacks(sq, occ));
+        piece_moves(list, self.pieces[ROOK] & ours, mask, theirs, empty, n, s, |sq| rook_attacks(sq, occ));
+        piece_moves(list, self.pieces[QUEEN] & ours, mask, theirs, empty, n, s, |sq| queen_attacks(sq, occ));
 
         if quiet && checkers == 0 {
             for flag in [KING_CASTLE, QUEEN_CASTLE] {

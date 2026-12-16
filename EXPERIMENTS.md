@@ -1394,6 +1394,7 @@ node count unchanged unless noted.
 | One horizontal sum for both views | +0.2% cycles, -0.2% to -0.4% nps | rejected |
 | Picker: short lists compared one by one; history read unchecked; generator per piece type | +2.8% nps Nimue P-core, +3.5% E-core, +1.2% oci1; node clock SPRT [-10, 0] passed | adopted |
 | Exchange evaluation skipped when the picker already proved it | P-core cycles +0.3% to +0.6%, E-core -0.3%, oci1 within noise | rejected |
+| Hash table: 32-byte clusters of three 10-byte entries, 16-bit checks | node clock 10+0.1 Hash 16: -2.73 +/- 5.53, H0; Hash 32: -6.2 after 671 games, stopped | rejected |
 | Generator fixed costs | -2.3% cycles per record | adopted |
 | Trainer: dense products; compiled CUDA-graph step | 2.9x; 1.8 to 3x | adopted |
 | Trainer: king buckets as row sums (Triton), compiled | 2.2x for 4 buckets at 768 | adopted |
@@ -1557,6 +1558,36 @@ node count unchanged unless noted.
   bench time on a P-core), which games do not pay per move: bench nodes
   per millisecond understate a game's speed-up a little for any change
   that leaves `new_game` alone.
+
+### Hash table in 32-byte clusters (Stockfish layout), 2026-12-16
+
+- What: three 10-byte entries per 32-byte cluster (8 bytes of data and a
+  16-bit check: hash bits the cluster index does not use, XORed with a fold
+  of the data, so torn writes still fail), instead of four 16-byte entries
+  with full 64-bit verification per 64-byte bucket. 1.5 times the entries
+  in the same memory. Replacement (depth minus 8 x age, same-key rules),
+  the PV bit, bounds and the child-key prefetch were already in `main` and
+  stayed the same.
+- Measured: bench 1233798 (main 1233796); bench speed the same (Nimue
+  P-core cycles +0.05%, E-core +0.09%; oci1 1769 vs 1771 nodes/ms;
+  caelestia 3802 vs 3785). Hit rate, bench positions: depth 13, 16 MB:
+  42.80% vs 42.80%; depth 16: 16 MB 41.86% vs 41.93% (main), 4 MB 42.13%
+  vs 41.81%, 1 MB 40.07% vs 38.77%. False matches from the 16-bit check
+  (diagnostic build with full keys): 24 per 4.07M probes at 16 MB depth
+  16, 64 per 7.81M at depth 18; 1 MB: 107 per 4.27M, 270 per 8.24M.
+- Node clock 10+0.1, equal NodeTime for both (speeds equal):
+  - Hash 16, oci1 (NodeTime 1770), SPRT [0, 10]: Elo -2.73 +/- 5.53
+    (nElo -5.86 +/- 11.85), 3304 games, W 608 L 634 D 2062, pentanomial
+    [18, 307, 1022, 293, 12], LLR -2.97, H0 accepted.
+  - Hash 32, caelestia (NodeTime 3790), SPRT [0, 10]: stopped at 671
+    games, W 120 L 132 D 419 (-6.2 Elo, about +/- 13), too slow there to
+    finish.
+- Verdict: rejected. At these hash sizes and game lengths the table is
+  not under enough pressure for more entries to matter (hit rates equal at
+  16 MB), and 16-bit checks add a few false matches per million probes.
+- Code: branch `tt/cluster` (`6399af3`).
+- To extend: only worth retrying where the table is full: long time
+  controls, many threads, or small hash; measure hit rate there first.
 
 ### Generator fixed costs
 

@@ -50,39 +50,23 @@ pub struct Head {
     l3_b: i32,
 }
 
-/// The first layer's input and the list of its blocks of four that are not
-/// zero. Written before it is read, so it starts uninitialised.
+/// The first layer's input, and which of its blocks of four bytes are not
+/// zero. The bytes are written before they are read, so they start
+/// uninitialised.
 #[repr(C, align(64))]
 pub struct Input {
     bytes: MaybeUninit<[u8; HIDDEN]>,
-    /// Up to 8 entries are written past the last one.
-    nnz: MaybeUninit<[u16; HIDDEN / 4 + 8]>,
-    n: usize,
+    /// Bit b of the set: block b (bytes 4b..4b+4) is not zero.
+    bits: [u64; WORDS],
 }
 
-/// For each 8-bit mask, the positions of its set bits.
-static NNZ_TABLE: [[u16; 8]; 256] = {
-    let mut t = [[0; 8]; 256];
-    let mut m = 0;
-    while m < 256 {
-        let (mut bit, mut k) = (0, 0);
-        while bit < 8 {
-            if m >> bit & 1 != 0 {
-                t[m][k] = bit as u16;
-                k += 1;
-            }
-            bit += 1;
-        }
-        m += 1;
-    }
-    t
-};
+const WORDS: usize = (HIDDEN / 4).div_ceil(64);
 
 impl Input {
     #[inline(always)]
     pub fn new() -> Input {
         const { assert!(HIDDEN % 64 == 0) };
-        Input { bytes: MaybeUninit::uninit(), nnz: MaybeUninit::uninit(), n: 0 }
+        Input { bytes: MaybeUninit::uninit(), bits: [0; WORDS] }
     }
 
     #[inline(always)]
@@ -90,31 +74,19 @@ impl Input {
         self.bytes.as_mut_ptr().cast()
     }
 
+    /// Marks the blocks `block + k` for the bits k set in `mask`; `block` is
+    /// a multiple of 4 and the mask at most 8 bits, so it stays in one word.
+    #[allow(dead_code)]
     #[inline(always)]
-    fn nnz(&mut self) -> *mut u16 {
-        self.nnz.as_mut_ptr().cast()
+    fn mark(&mut self, mask: u32, block: usize) {
+        self.bits[block / 64] |= (mask as u64) << (block % 64);
     }
 
-    #[inline(always)]
-    fn list(&self) -> &[u16] {
-        unsafe { std::slice::from_raw_parts(self.nnz.as_ptr().cast(), self.n) }
+    /// The blocks that are not zero, in increasing order.
+    #[allow(dead_code)]
+    fn blocks(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..WORDS * 64).filter(|&b| self.bits[b / 64] >> (b % 64) & 1 != 0)
     }
-}
-
-/// Writes the blocks `block + k` for the bits k set in `mask` (8 bits) to
-/// the list `nnz`, which has `n` entries, and returns the new count. The
-/// caller keeps the count in a register rather than in `Input`.
-#[allow(dead_code)]
-#[inline(always)]
-unsafe fn record(nnz: *mut u16, n: usize, mask: u32, block: usize) -> usize {
-    let t = &NNZ_TABLE[mask as usize];
-    unsafe {
-        let p = nnz.add(n);
-        for k in 0..8 {
-            *p.add(k) = block as u16 + t[k];
-        }
-    }
-    n + mask.count_ones() as usize
 }
 
 /// Reads one bucket's layers from `body` at `at`.
@@ -316,10 +288,7 @@ mod scalar {
         }
         for block in (base..base + h).step_by(4) {
             let word = unsafe { out.add(block).cast::<u32>().read_unaligned() };
-            if word != 0 {
-                unsafe { *l1.nnz.as_mut_ptr().cast::<u16>().add(l1.n) = (block / 4) as u16 };
-                l1.n += 1;
-            }
+            l1.mark((word != 0) as u32, block / 4);
         }
     }
 
@@ -337,7 +306,7 @@ mod scalar {
     }
 
     pub fn layer1(head: &Head, l1: &Input) -> [i32; L1] {
-        affine(head.l1_w.as_ptr().cast(), &head.l1_b, l1.bytes.as_ptr().cast(), l1.list().iter().map(|&j| j as usize))
+        affine(head.l1_w.as_ptr().cast(), &head.l1_b, l1.bytes.as_ptr().cast(), l1.blocks())
     }
 
     pub fn layer2(head: &Head, x: &[u8; 2 * L1]) -> [i32; L2] {
@@ -363,7 +332,6 @@ mod avx2 {
             let zero = _mm256_setzero_si256();
             let top = _mm256_set1_epi16(255);
             let out = l1.bytes().add(base);
-            let (nnz, mut n) = (l1.nnz(), l1.n);
             let h = HIDDEN / 2;
             let mut j = 0;
             while j < h {
@@ -380,10 +348,9 @@ mod avx2 {
                 // Every byte is at most 127, so a block is not zero exactly
                 // when it is positive as a 32-bit number.
                 let mask = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(v, zero))) as u32;
-                n = record(nnz, n, mask, (base + j) / 4);
+                l1.mark(mask, (base + j) / 4);
                 j += 32;
             }
-            l1.n = n;
         }
     }
 
@@ -411,26 +378,30 @@ mod avx2 {
         unsafe {
             let w = head.l1_w.as_ptr().cast::<i8>();
             let x = l1.bytes.as_ptr().cast::<i32>();
-            let list = l1.list();
-            // Four blocks at a time into separate sums: a multiply-add
-            // takes five cycles before its sum can take the next one, and
-            // two can start every cycle.
+            // The set blocks, four at a time into separate sums: a
+            // multiply-add takes five cycles before its sum can take the
+            // next one, and two can start every cycle.
             let mut s = [_mm256_setzero_si256(); 8];
-            let quads = list.chunks_exact(4);
-            let rest = quads.remainder();
-            for quad in quads {
-                for k in 0..4 {
-                    let i = quad[k] as usize;
-                    let xi = _mm256_set1_epi32(x.add(i).read_unaligned());
-                    s[2 * k] = dot(s[2 * k], xi, w.add(i * 4 * L1));
-                    s[2 * k + 1] = dot(s[2 * k + 1], xi, w.add(i * 4 * L1 + 32));
+            for (word, &bits) in l1.bits.iter().enumerate() {
+                let mut bits = bits;
+                macro_rules! next {
+                    ($k:expr) => {{
+                        if bits == 0 {
+                            break;
+                        }
+                        let i = word * 64 + bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        let xi = _mm256_set1_epi32(x.add(i).read_unaligned());
+                        s[2 * $k] = dot(s[2 * $k], xi, w.add(i * 4 * L1));
+                        s[2 * $k + 1] = dot(s[2 * $k + 1], xi, w.add(i * 4 * L1 + 32));
+                    }};
                 }
-            }
-            for (k, &i) in rest.iter().enumerate() {
-                let i = i as usize;
-                let xi = _mm256_set1_epi32(x.add(i).read_unaligned());
-                s[2 * k] = dot(s[2 * k], xi, w.add(i * 4 * L1));
-                s[2 * k + 1] = dot(s[2 * k + 1], xi, w.add(i * 4 * L1 + 32));
+                loop {
+                    next!(0);
+                    next!(1);
+                    next!(2);
+                    next!(3);
+                }
             }
             let b = head.l1_b.as_ptr().cast::<__m256i>();
             let mut y = [0i32; L1];
@@ -477,7 +448,6 @@ mod neon {
             static BITS: [u32; 4] = [1, 2, 4, 8];
             let bits = vld1q_u32(BITS.as_ptr());
             let out = l1.bytes().add(base);
-            let (nnz, mut n) = (l1.nnz(), l1.n);
             let h = HIDDEN / 2;
             let mut j = 0;
             while j < h {
@@ -490,10 +460,9 @@ mod neon {
                 vst1q_u8(out.add(j), v);
                 let w = vreinterpretq_u32_u8(v);
                 let mask = vaddvq_u32(vandq_u32(vtstq_u32(w, w), bits));
-                n = record(nnz, n, mask, (base + j) / 4);
+                l1.mark(mask, (base + j) / 4);
                 j += 16;
             }
-            l1.n = n;
         }
     }
 
@@ -521,24 +490,25 @@ mod neon {
         unsafe {
             let w = head.l1_w.as_ptr().cast::<i8>();
             let x = l1.bytes.as_ptr().cast::<i32>();
-            let list = l1.list();
             let mut s = [vdupq_n_s32(0); 8];
-            let pairs = list.chunks_exact(2);
-            let rest = pairs.remainder();
-            for pair in pairs {
-                let (i, j) = (pair[0] as usize, pair[1] as usize);
-                let xi = vreinterpretq_s8_s32(vdupq_n_s32(x.add(i).read_unaligned()));
-                let xj = vreinterpretq_s8_s32(vdupq_n_s32(x.add(j).read_unaligned()));
-                for r in 0..4 {
-                    s[r] = dot(s[r], xi, w.add(i * 4 * L1 + 16 * r));
-                    s[4 + r] = dot(s[4 + r], xj, w.add(j * 4 * L1 + 16 * r));
+            for (word, &bits) in l1.bits.iter().enumerate() {
+                let mut bits = bits;
+                macro_rules! next {
+                    ($k:expr) => {{
+                        if bits == 0 {
+                            break;
+                        }
+                        let i = word * 64 + bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        let xi = vreinterpretq_s8_s32(vdupq_n_s32(x.add(i).read_unaligned()));
+                        for r in 0..4 {
+                            s[4 * $k + r] = dot(s[4 * $k + r], xi, w.add(i * 4 * L1 + 16 * r));
+                        }
+                    }};
                 }
-            }
-            if let [i] = *rest {
-                let i = i as usize;
-                let xi = vreinterpretq_s8_s32(vdupq_n_s32(x.add(i).read_unaligned()));
-                for r in 0..4 {
-                    s[r] = dot(s[r], xi, w.add(i * 4 * L1 + 16 * r));
+                loop {
+                    next!(0);
+                    next!(1);
                 }
             }
             let mut y = [0i32; L1];
@@ -639,17 +609,18 @@ mod tests {
         acc
     }
 
-    /// The bytes and block list of `l1` from `base` on against the formula.
-    fn check(acc: &[i16; HIDDEN], l1: &mut Input, base: usize, listed: std::ops::Range<usize>) {
+    /// The bytes of `l1` from `base` on, and its set of blocks there, against the formula.
+    fn check(acc: &[i16; HIDDEN], l1: &mut Input, base: usize) {
         let h = HIDDEN / 2;
         let bytes = unsafe { std::slice::from_raw_parts(l1.bytes(), HIDDEN) };
         for j in 0..h {
             let (a, b) = (acc[j].clamp(0, 255) as u32, acc[j + h].clamp(0, 255) as u32);
             assert_eq!(bytes[base + j] as u32, (a * b + 256) >> 9, "product {j}");
         }
-        let expected: Vec<u16> =
-            (base / 4..(base + h) / 4).filter(|&b| bytes[4 * b..4 * b + 4] != [0; 4]).map(|b| b as u16).collect();
-        assert_eq!(&l1.list()[listed], &expected[..]);
+        let range = base / 4..(base + h) / 4;
+        let expected: Vec<usize> = range.clone().filter(|&b| bytes[4 * b..4 * b + 4] != [0; 4]).collect();
+        let marked: Vec<usize> = l1.blocks().filter(|b| range.contains(b)).collect();
+        assert_eq!(marked, expected);
     }
 
     /// Every vector version of the products and their block list agrees with
@@ -661,11 +632,10 @@ mod tests {
             let (a, b) = (random_acc(&mut next), random_acc(&mut next));
             let mut l1 = Input::new();
             transform(&a, &mut l1, 0);
-            let first = l1.n;
             transform(&b, &mut l1, HIDDEN / 2);
-            let n = l1.n;
-            check(&a, &mut l1, 0, 0..first);
-            check(&b, &mut l1, HIDDEN / 2, first..n);
+            check(&a, &mut l1, 0);
+            check(&b, &mut l1, HIDDEN / 2);
+            assert!(l1.blocks().all(|b| b < HIDDEN / 4));
         }
     }
 
@@ -689,8 +659,7 @@ mod tests {
             plain[i] += a1[i] as i16 + a2[i] as i16 - s1[i] as i16 - s2[i] as i16;
         }
         assert!(out == plain);
-        let n = l1.n;
-        check(&plain, &mut l1, HIDDEN / 2, 0..n);
+        check(&plain, &mut l1, HIDDEN / 2);
     }
 
     /// The layers in vector form give the integers of the plain loops.

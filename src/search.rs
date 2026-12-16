@@ -1258,7 +1258,14 @@ impl Worker {
                 // the node above this one began: this move is likely refuted too.
                 r += lmr_w_cutoffs() * (self.stack[s + 1].cutoffs > 3) as i32;
                 r -= (hist / if quiet { lmr_hist_quiet() } else { lmr_hist_noisy() }) * 1024;
-                let r = r / 1024;
+                // Back to whole plies: a leftover fraction f of a ply counts
+                // as one more with chance f, drawn from the child's hash, so
+                // a weight between whole plies has the effect its value says.
+                // Plain division made each weight a step function (any
+                // `lmr_w_cut` from 2048 to 3071 gave one search, 1024 to 2047
+                // another), on which the tuner sees no slope. With whole-ply
+                // weights, the defaults, the result is that of plain division.
+                let r = (r + (next.hash & 1023) as i32) >> 10;
                 let d = (new_depth - r).clamp(1, new_depth.max(1));
                 self.stack[s].reduction = new_depth - d;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);

@@ -119,21 +119,39 @@ class ThreatTables:
         assert base == THREAT_FEATURES
         self.index = idx
 
+    @staticmethod
+    def lines(frm, code):
+        """The lines a piece attacks along, nearest square first."""
+        t = code % 6
+        if t == 0:
+            return [_line(frm, df, 1 if code < 6 else -1, False) for df in (-1, 1)]
+        if t == 1:
+            return [_line(frm, *d, False) for d in KNIGHT_STEPS]
+        if t == KING:
+            return [_line(frm, *d, False) for d in ORTHO + DIAG]
+        dirs = {2: DIAG, 3: ORTHO, 4: ORTHO + DIAG}[t]
+        return [_line(frm, *d, True) for d in dirs]
+
+    def states(self, board):
+        """Input set 3 in plain Python: {square: state} of a board {square:
+        piece code}, 1 if a piece of the opponent attacks it, plus 2 if one of
+        its own side does; 0 for kings."""
+        out = dict.fromkeys(board, 0)
+        for frm, code in board.items():
+            for line in self.lines(frm, code):
+                for to in line:
+                    if to in board:
+                        if board[to] % 6 != KING:
+                            out[to] |= 2 if board[to] // 6 == code // 6 else 1
+                        break
+        return out
+
     def features(self, board, persp, flip, pawn_targets=True):
         """Plain-Python list of the threat features of a board {square: piece code}."""
         out = []
         for frm, code in board.items():
             t = code % 6
-            if t == 0:
-                lines = [_line(frm, df, 1 if code < 6 else -1, False) for df in (-1, 1)]
-            elif t == 1:
-                lines = [_line(frm, *d, False) for d in KNIGHT_STEPS]
-            elif t == KING:
-                lines = [_line(frm, *d, False) for d in ORTHO + DIAG]
-            else:
-                dirs = {2: DIAG, 3: ORTHO, 4: ORTHO + DIAG}[t]
-                lines = [_line(frm, *d, True) for d in dirs]
-            for line in lines:
+            for line in self.lines(frm, code):
                 for to in line:
                     if to in board:
                         target = board[to]
@@ -215,14 +233,27 @@ class Net(torch.nn.Module):
         # without them. One extra row for padding.
         # They may feed only the first `threat_width` accumulator values.
         self.threats = threats
+        self.pair = threats in (1, 2)
         self.threat_width = threat_width or hidden
-        if threats:
+        if self.pair:
             self.ft_t = torch.nn.Parameter(torch.zeros(THREAT_FEATURES + 1, self.threat_width))
+        # Input set 3: each piece's input also says whether the piece is
+        # attacked by the opponent and whether it is defended (see
+        # piece_states), 4 x 768 inputs per bucket in the engine. Trained as
+        # the plain weights plus one difference per state, shared by the king
+        # buckets and starting at zero.
+        self.states = 4 if threats == 3 else 1
+        self.n_features = self.n_inputs * self.states
+        if self.states > 1:
+            self.ft_st = torch.nn.Parameter(torch.zeros(self.states - 1, 768, hidden))
 
     def input_weights(self):
         """First-layer weights as the engine will have them: [bucket, input, hidden]."""
         w = self.ft_w[: self.n_inputs].view(self.n_buckets, 768, self.hidden)
-        return w + self.ft_shared if self.shared else w
+        w = w + self.ft_shared if self.shared else w
+        if self.states > 1:
+            w = torch.cat([w[:, None], w[:, None] + self.ft_st[None]], 1).reshape(self.n_buckets, self.n_features // self.n_buckets, self.hidden)
+        return w
 
     def accumulate(self, idx):
         """One side's accumulator from its feature indices (padded to 32).
@@ -240,9 +271,10 @@ class Net(torch.nn.Module):
             threats = F.embedding_bag(flat, self.ft_t, offsets, mode="sum")
             return self.accumulate(pieces) + F.pad(threats, (0, self.hidden - self.threat_width))
         n = idx.shape[0]
-        king = idx[:, 0] // 768  # the first entry is always a real piece
-        local = torch.where(idx < self.n_inputs, idx - king[:, None] * 768, 768)
-        x = torch.zeros(n, 769, device=idx.device, dtype=self.ft_w.dtype).scatter_(1, local, 1.0)[:, :768]
+        per = 768 * self.states
+        king = idx[:, 0] // per  # the first entry is always a real piece
+        local = torch.where(idx < self.n_features, idx - king[:, None] * per, per)
+        x = torch.zeros(n, per + 1, device=idx.device, dtype=self.ft_w.dtype).scatter_(1, local, 1.0)[:, :per]
         w = self.input_weights()
         if self.n_buckets == 1:
             return x @ w[0] + self.ft_b
@@ -267,8 +299,8 @@ class Net(torch.nn.Module):
 
     def forward_by_lookup(self, us, them, bucket):
         """The same function written the obvious way, to check `forward` against."""
-        pad = self.n_inputs
-        table = torch.cat((self.input_weights().reshape(pad, self.hidden), self.ft_w[pad:]))
+        pad = self.n_features
+        table = torch.cat((self.input_weights().reshape(pad, self.hidden), torch.zeros_like(self.ft_w[:1])))
 
         def side(idx):
             if isinstance(idx, tuple):
@@ -289,8 +321,14 @@ class Net(torch.nn.Module):
         else:
             self.ft_w.clamp_(-FT_CLIP, FT_CLIP)
         self.out_w.clamp_(-OUT_CLIP, OUT_CLIP)
-        if self.threats:
+        if self.pair:
             self.ft_t.clamp_(-THREAT_CLIP, THREAT_CLIP)
+        if self.states > 1:
+            # Each combined weight within the clip, in every bucket.
+            w = self.ft_w[: self.n_inputs].view(self.n_buckets, 768, self.hidden)
+            w = w + self.ft_shared if self.shared else w
+            lo, hi = (-FT_CLIP - w).amax(0), (FT_CLIP - w).amin(0)
+            self.ft_st.copy_(torch.minimum(torch.maximum(self.ft_st, lo), hi))
 
     def quantised(self):
         """Integer weights as the engine uses them, the output scale QB, and
@@ -301,12 +339,12 @@ class Net(torch.nn.Module):
         w = self.out_w.detach().abs()
         qb = int(min(MAX_QB, 127 / w.max().item(), 0.99 * 2 ** 31 / QA ** 2 / w.sum(1).max().item()))
         q = lambda t, s: torch.round(t.detach().double() * s).cpu().numpy().astype(np.int64)
-        ft_w, ft_b = q(self.input_weights().reshape(self.n_inputs, self.hidden), QA), q(self.ft_b, QA)
+        ft_w, ft_b = q(self.input_weights().reshape(self.n_features, self.hidden), QA), q(self.ft_b, QA)
         out_w, out_b = q(self.out_w, qb), q(self.out_b, QA * qb)
         assert np.abs(ft_w).max() < 32768 and np.abs(ft_b).max() < 32768 and np.abs(out_w).max() <= 127
         assert QA * QA * int(np.abs(out_w).sum(1).max()) < 2 ** 31, "the engine's output sum could overflow"
         ft_t = None
-        if self.threats:
+        if self.pair:
             ft_t = q(self.ft_t[:THREAT_FEATURES], QA)
             assert np.abs(ft_t).max() <= 127
         return ft_w, ft_b, out_w, out_b, qb, ft_t
@@ -320,10 +358,10 @@ class Net(torch.nn.Module):
         ).tobytes()
         header[20:52] = bytes(self.king_buckets)
         header[52:56] = np.array([qb], dtype="<u4").tobytes()
-        # Word 13: the extra input sets, 1 for threats.
+        # Word 13: the extra input sets, 1 and 2 threat pairs, 3 piece states.
         header[56:60] = np.array([self.threats], dtype="<u4").tobytes()
         # Word 14: accumulator values the threats feed, 0 for all.
-        header[60:64] = np.array([self.threat_width if self.threats and self.threat_width != self.hidden else 0], dtype="<u4").tobytes()
+        header[60:64] = np.array([self.threat_width if self.pair and self.threat_width != self.hidden else 0], dtype="<u4").tobytes()
         with open(path, "wb") as f:
             f.write(header)
             for part in (ft_w, ft_b, out_w):
@@ -344,7 +382,8 @@ def load_teacher(path, device):
         saved = saved["net"]
     hidden = saved["ft_w"].shape[1]
     layout = king_bucket_layouts()[(saved["ft_w"].shape[0] - 1) // 768]
-    teacher = Net(hidden, layout, "ft_shared" in saved, int("ft_t" in saved),
+    threats = 3 if "ft_st" in saved else int("ft_t" in saved)
+    teacher = Net(hidden, layout, "ft_shared" in saved, threats,
                   saved["ft_t"].shape[1] if "ft_t" in saved else 0)
     teacher.load_state_dict(saved)
     return teacher.to(device).requires_grad_(False)
@@ -375,24 +414,26 @@ class Unpacker:
 
     def __init__(self, king_buckets, device, threats=False):
         self.kb = torch.tensor(king_buckets, device=device)
-        self.pad = (max(king_buckets) + 1) * 768
+        self.per = 768 * (4 if threats == 3 else 1)
+        self.pad = (max(king_buckets) + 1) * self.per
         self.shifts = torch.arange(8, device=device).view(1, 1, 8)
         self.squares = torch.arange(64, device=device).view(1, 64)
-        self.threats = threat_tables().gpu(device) if threats else None
+        self.tables = threat_tables().gpu(device) if threats else None
+        self.threats = threats in (1, 2)
+        self.states = threats == 3
         self.pawn_targets = threats != 2
         # A few dozen elementwise steps over [positions, 32, 28] tables:
         # compiled, they become a few kernels instead of many passes.
-        self.threat_views = torch.compile(self.threat_views, dynamic=False) if threats else None
+        self.threat_views = torch.compile(self.threat_views, dynamic=False) if self.threats else None
+        self.piece_states = torch.compile(self.piece_states, dynamic=False) if self.states else None
 
-    def threat_views(self, sq, valid, code, flips):
-        """Threat features of each position for each view (flip per position),
-        as [n, 896] with THREAT_FEATURES where there is none.
-
-        Each piece has 28 candidate targets: the first piece on each of the
-        eight lines from it, and the squares a knight, king or pawn of either
-        colour would attack. Which of them count depends on its type.
-        """
-        rays, leaps, slots, index = self.threats
+    def targets(self, sq, valid, code):
+        """For each piece its 28 candidate targets (squares, 64 for none, and
+        piece codes, 12 for none) and which of them it really attacks: the
+        first piece on each of the eight lines from it, and the squares a
+        knight, king or pawn of either colour would attack; which of them
+        count depends on its type. Kings are never targets."""
+        rays, leaps, slots, index = self.tables
         n = sq.shape[0]
         code = torch.where(valid, code, 12)
         board = torch.full((n, 65), 12, dtype=torch.long, device=sq.device)
@@ -405,6 +446,26 @@ class Unpacker:
         target_sq = torch.cat((nearest, leaps[sq]), 2)  # [n, 32, 28]
         target = board.gather(1, target_sq.reshape(n, -1)).reshape(target_sq.shape)
         real = slots[code] & (target != 12) & (target % 6 != KING)
+        return code, target_sq, target, real
+
+    def piece_states(self, sq, valid, code):
+        """Input set 3: each piece's state, 1 if a piece of the opponent
+        attacks it, plus 2 if one of its own side does; 0 for kings."""
+        n = sq.shape[0]
+        code, target_sq, target, real = self.targets(sq, valid, code)
+        enemy = (target // 6) != (code // 6)[:, :, None]
+        attacked = torch.zeros(n, 65, dtype=torch.long, device=sq.device)
+        attacked.scatter_(1, torch.where(real & enemy, target_sq, 64).reshape(n, -1), 1)
+        defended = torch.zeros(n, 65, dtype=torch.long, device=sq.device)
+        defended.scatter_(1, torch.where(real & ~enemy, target_sq, 64).reshape(n, -1), 1)
+        return torch.where(valid, attacked.gather(1, sq) + 2 * defended.gather(1, sq), 0)
+
+    def threat_views(self, sq, valid, code, flips):
+        """Threat features of each position for each view (flip per position),
+        as [n, 896] with THREAT_FEATURES where there is none."""
+        index = self.tables[3]
+        n = sq.shape[0]
+        code, target_sq, target, real = self.targets(sq, valid, code)
         if not self.pawn_targets:
             real &= target % 6 != 0
         target_sq = target_sq.clamp(max=63)
@@ -448,19 +509,21 @@ class Unpacker:
         trusted = ((r[:, 27] & EXPLORED_FLAG) == 0).float()
         kw, kb = r[:, 28], r[:, 29] ^ 56
 
+        state = self.piece_states(sq, valid, code) if self.states else 0
+
         def view(king, flip, own):
             mirror = ((king & 7) >= 4).long() * 7
             k = king ^ mirror
             bucket = self.kb[(k >> 3) * 4 + (k & 7)]
             side = colour if own == 0 else 1 - colour
-            idx = bucket[:, None] * 768 + side * 384 + kind * 64 + (sq ^ flip ^ mirror[:, None])
+            idx = bucket[:, None] * self.per + state * 768 + side * 384 + kind * 64 + (sq ^ flip ^ mirror[:, None])
             return torch.where(valid, idx, self.pad), flip ^ mirror
 
         (white, w_flip), (black, b_flip) = view(kw, 0, 0), view(kb, 56, 1)
         white_to_move = (stm == 0)[:, None]
         us = torch.where(white_to_move, white, black)
         them = torch.where(white_to_move, black, white)
-        if self.threats is not None:
+        if self.threats:
             w_threats, b_threats = self.threat_views(sq, valid, code, (w_flip, b_flip))
             us = (us, self.bags(torch.where(white_to_move, w_threats, b_threats)))
             them = (them, self.bags(torch.where(white_to_move, b_threats, w_threats)))
@@ -764,8 +827,10 @@ def integer_eval(net, quantised, rec):
         k ^= mirror
         bucket = net.king_buckets[(k >> 3) * 4 + (k & 7)]
         a = ft_b.copy()
+        states = threat_tables().states({sq: code for code, sq in pieces}) if net.states > 1 else {}
         for code, sq in pieces:
-            a += ft_w[bucket * 768 + ((code // 6) ^ persp) * 384 + (code % 6) * 64 + (sq ^ (persp * 56) ^ mirror)]
+            a += ft_w[bucket * 768 * net.states + states.get(sq, 0) * 768
+                      + ((code // 6) ^ persp) * 384 + (code % 6) * 64 + (sq ^ (persp * 56) ^ mirror)]
         assert np.abs(a).max() < 32768, "accumulator would overflow 16 bits"
         if ft_t is not None:
             # Kept apart in the engine and added before clamping; the sum
@@ -885,6 +950,21 @@ def check_threat_features(unpack, records):
             raise SystemExit(f"threat features of {record_fen(rec)} differ: GPU {got}, Python {expected}")
     print(f"threat features found on the GPU match the plain enumeration on {len(rows)} positions")
 
+def check_piece_states(unpack, records):
+    """The GPU's piece states (input set 3) must be those of the plain-Python enumeration."""
+    us = unpack(records)[0].cpu().numpy()
+    for rec, row in zip(records.cpu().numpy(), us):
+        occ = int.from_bytes(bytes(rec[0:8]), "little")
+        nibbles = [n for b in rec[8:24] for n in (int(b) & 15, int(b) >> 4)]
+        board = {sq: nibbles[i] for i, sq in enumerate(s for s in range(64) if occ >> s & 1)}
+        states = threat_tables().states(board)
+        expected = [states[sq] for sq in sorted(board)]
+        got = [int(x) % unpack.per // 768 for x in row[: len(board)]]
+        if got != expected:
+            raise SystemExit(f"piece states of {record_fen(rec)} differ: GPU {got}, Python {expected}")
+    print(f"piece states found on the GPU match the plain enumeration on {len(us)} positions")
+
+
 
 def record_fen(rec):
     occ = int.from_bytes(bytes(rec[0:8]), "little")
@@ -969,9 +1049,10 @@ def main():
     ap.add_argument("--king-buckets", type=int, default=1, choices=sorted(king_bucket_layouts()))
     ap.add_argument("--shared-inputs", action="store_true",
                     help="with several king buckets, learn a part common to all of them (see Net)")
-    ap.add_argument("--threats", type=int, nargs="?", const=1, default=0, choices=(0, 1, 2),
+    ap.add_argument("--threats", type=int, nargs="?", const=1, default=0, choices=(0, 1, 2, 3),
                     help="also give the network threat inputs (which piece attacks or defends which; "
-                         "src/threats.rs, docs/threat-inputs.md): 1 all, 2 without pawns as targets")
+                         "src/threats.rs, docs/threat-inputs.md): 1 all, 2 without pawns as targets, "
+                         "3 instead each piece's input says whether it is attacked and whether defended")
     ap.add_argument("--threat-width", type=int, default=0,
                     help="accumulator values the threat inputs feed, from the first (default all)")
     ap.add_argument("--epochs", type=float, default=16, help="passes over the data")
@@ -1126,9 +1207,11 @@ def main():
     unpack = Unpacker(layout, device, args.threats)
     # Positions evaluated at a time outside training: threat inputs need
     # much more memory per position.
-    span = 8192 if args.threats else 65536
-    if args.threats and n_val:
+    span = 8192 if net.pair else 65536
+    if net.pair and n_val:
         check_threat_features(unpack, val[:512])
+    if net.states > 1 and n_val:
+        check_piece_states(unpack, val[:512])
     if n_val:
         with torch.no_grad():
             sample = unpack(val[:4096])[:3]

@@ -58,6 +58,10 @@ def king_bucket_layouts():
 THREAT_FEATURES = 75_040
 THREAT_CLIP = 127 / QA
 KING = 5
+# Input sets 3 and 4 (piece states): inputs per piece and square.
+STATE_COUNT = {3: 4, 4: 8}
+# Piece values for "attacked by a lesser piece" (set 4), by piece type.
+VALUE = [1, 3, 3, 5, 9, 100]
 
 
 def _line(sq, df, dr, slide):
@@ -132,17 +136,23 @@ class ThreatTables:
         dirs = {2: DIAG, 3: ORTHO, 4: ORTHO + DIAG}[t]
         return [_line(frm, *d, True) for d in dirs]
 
-    def states(self, board):
-        """Input set 3 in plain Python: {square: state} of a board {square:
-        piece code}, 1 if a piece of the opponent attacks it, plus 2 if one of
-        its own side does; 0 for kings."""
+    def states(self, board, lesser=False):
+        """Input sets 3 and 4 in plain Python: {square: state} of a board
+        {square: piece code}, 1 if a piece of the opponent attacks it, plus 2
+        if one of its own side does, plus (with `lesser`) 4 if a piece of the
+        opponent worth less attacks it; 0 for kings."""
         out = dict.fromkeys(board, 0)
         for frm, code in board.items():
             for line in self.lines(frm, code):
                 for to in line:
                     if to in board:
                         if board[to] % 6 != KING:
-                            out[to] |= 2 if board[to] // 6 == code // 6 else 1
+                            if board[to] // 6 == code // 6:
+                                out[to] |= 2
+                            else:
+                                out[to] |= 1
+                                if lesser and VALUE[code % 6] < VALUE[board[to] % 6]:
+                                    out[to] |= 4
                         break
         return out
 
@@ -242,7 +252,7 @@ class Net(torch.nn.Module):
         # piece_states), 4 x 768 inputs per bucket in the engine. Trained as
         # the plain weights plus one difference per state, shared by the king
         # buckets and starting at zero.
-        self.states = 4 if threats == 3 else 1
+        self.states = STATE_COUNT.get(threats, 1)
         self.n_features = self.n_inputs * self.states
         if self.states > 1:
             self.ft_st = torch.nn.Parameter(torch.zeros(self.states - 1, 768, hidden))
@@ -382,7 +392,7 @@ def load_teacher(path, device):
         saved = saved["net"]
     hidden = saved["ft_w"].shape[1]
     layout = king_bucket_layouts()[(saved["ft_w"].shape[0] - 1) // 768]
-    threats = 3 if "ft_st" in saved else int("ft_t" in saved)
+    threats = (3 if saved["ft_st"].shape[0] == 3 else 4) if "ft_st" in saved else int("ft_t" in saved)
     teacher = Net(hidden, layout, "ft_shared" in saved, threats,
                   saved["ft_t"].shape[1] if "ft_t" in saved else 0)
     teacher.load_state_dict(saved)
@@ -414,13 +424,15 @@ class Unpacker:
 
     def __init__(self, king_buckets, device, threats=False):
         self.kb = torch.tensor(king_buckets, device=device)
-        self.per = 768 * (4 if threats == 3 else 1)
+        self.per = 768 * STATE_COUNT.get(threats, 1)
         self.pad = (max(king_buckets) + 1) * self.per
         self.shifts = torch.arange(8, device=device).view(1, 1, 8)
         self.squares = torch.arange(64, device=device).view(1, 64)
         self.tables = threat_tables().gpu(device) if threats else None
         self.threats = threats in (1, 2)
-        self.states = threats == 3
+        self.states = threats in STATE_COUNT
+        self.lesser = threats == 4
+        self.value = torch.tensor(VALUE * 2 + [0], device=device)
         self.pawn_targets = threats != 2
         # A few dozen elementwise steps over [positions, 32, 28] tables:
         # compiled, they become a few kernels instead of many passes.
@@ -449,8 +461,9 @@ class Unpacker:
         return code, target_sq, target, real
 
     def piece_states(self, sq, valid, code):
-        """Input set 3: each piece's state, 1 if a piece of the opponent
-        attacks it, plus 2 if one of its own side does; 0 for kings."""
+        """Input sets 3 and 4: each piece's state, 1 if a piece of the
+        opponent attacks it, plus 2 if one of its own side does, plus (set 4)
+        4 if a piece of the opponent worth less attacks it; 0 for kings."""
         n = sq.shape[0]
         code, target_sq, target, real = self.targets(sq, valid, code)
         enemy = (target // 6) != (code // 6)[:, :, None]
@@ -458,7 +471,13 @@ class Unpacker:
         attacked.scatter_(1, torch.where(real & enemy, target_sq, 64).reshape(n, -1), 1)
         defended = torch.zeros(n, 65, dtype=torch.long, device=sq.device)
         defended.scatter_(1, torch.where(real & ~enemy, target_sq, 64).reshape(n, -1), 1)
-        return torch.where(valid, attacked.gather(1, sq) + 2 * defended.gather(1, sq), 0)
+        state = attacked.gather(1, sq) + 2 * defended.gather(1, sq)
+        if self.lesser:
+            value = self.value[code][:, :, None] < self.value[target]
+            cheap = torch.zeros(n, 65, dtype=torch.long, device=sq.device)
+            cheap.scatter_(1, torch.where(real & enemy & value, target_sq, 64).reshape(n, -1), 1)
+            state = state + 4 * cheap.gather(1, sq)
+        return torch.where(valid, state, 0)
 
     def threat_views(self, sq, valid, code, flips):
         """Threat features of each position for each view (flip per position),
@@ -827,7 +846,7 @@ def integer_eval(net, quantised, rec):
         k ^= mirror
         bucket = net.king_buckets[(k >> 3) * 4 + (k & 7)]
         a = ft_b.copy()
-        states = threat_tables().states({sq: code for code, sq in pieces}) if net.states > 1 else {}
+        states = threat_tables().states({sq: code for code, sq in pieces}, net.states == 8) if net.states > 1 else {}
         for code, sq in pieces:
             a += ft_w[bucket * 768 * net.states + states.get(sq, 0) * 768
                       + ((code // 6) ^ persp) * 384 + (code % 6) * 64 + (sq ^ (persp * 56) ^ mirror)]
@@ -957,7 +976,7 @@ def check_piece_states(unpack, records):
         occ = int.from_bytes(bytes(rec[0:8]), "little")
         nibbles = [n for b in rec[8:24] for n in (int(b) & 15, int(b) >> 4)]
         board = {sq: nibbles[i] for i, sq in enumerate(s for s in range(64) if occ >> s & 1)}
-        states = threat_tables().states(board)
+        states = threat_tables().states(board, unpack.lesser)
         expected = [states[sq] for sq in sorted(board)]
         got = [int(x) % unpack.per // 768 for x in row[: len(board)]]
         if got != expected:
@@ -1049,10 +1068,11 @@ def main():
     ap.add_argument("--king-buckets", type=int, default=1, choices=sorted(king_bucket_layouts()))
     ap.add_argument("--shared-inputs", action="store_true",
                     help="with several king buckets, learn a part common to all of them (see Net)")
-    ap.add_argument("--threats", type=int, nargs="?", const=1, default=0, choices=(0, 1, 2, 3),
+    ap.add_argument("--threats", type=int, nargs="?", const=1, default=0, choices=(0, 1, 2, 3, 4),
                     help="also give the network threat inputs (which piece attacks or defends which; "
                          "src/threats.rs, docs/threat-inputs.md): 1 all, 2 without pawns as targets, "
-                         "3 instead each piece's input says whether it is attacked and whether defended")
+                         "3 instead each piece's input says whether it is attacked and whether defended, "
+                         "4 also whether a piece worth less attacks it")
     ap.add_argument("--threat-width", type=int, default=0,
                     help="accumulator values the threat inputs feed, from the first (default all)")
     ap.add_argument("--epochs", type=float, default=16, help="passes over the data")

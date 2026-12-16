@@ -21,7 +21,7 @@
 //! computed ancestor by the threats that differ between the two boards, and
 //! added to the first, with saturation, just before the output layer.
 
-use crate::attacks::{bishop_attacks, king_attacks, knight_attacks, rook_attacks};
+use crate::attacks::{bishop_attacks, king_attacks, knight_attacks, queen_attacks, rook_attacks};
 use crate::position::Position;
 use crate::threats::{self, ADDED, MAX_DELTAS, MAX_THREATS};
 use crate::types::*;
@@ -253,8 +253,8 @@ const PIECE_OFFSET: [[usize; 12]; 2] = {
 };
 
 /// The feature of a piece on a square for one view. With piece states
-/// (STATES > 1) `piece` carries the piece's state in bits 4-5 (see
-/// `piece_states`); each state has its own 768 inputs in every bucket.
+/// (STATES > 1) `piece` carries the piece's state in bits 4-6 (see
+/// `States::bits`); each state has its own 768 inputs in every bucket.
 #[inline(always)]
 fn feature(persp: usize, v: View, piece: usize, sq: usize) -> usize {
     debug_assert!(persp < 2 && piece & 15 < 12 && piece >> 4 < STATES && sq < 64);
@@ -285,58 +285,104 @@ struct Entry {
     refresh: [bool; 2],
     n_add: u8,
     n_sub: u8,
-    /// (piece, square); with piece states the piece's state in bits 4-5 of
+    /// (piece, square); with piece states the piece's state in bits 4-6 of
     /// the piece, filled in by `complete_states`.
     add: [(u8, u8); MAX_CHANGES],
     sub: [(u8, u8); MAX_CHANGES],
-    /// With piece states: the board's attacked and defended pieces (see
-    /// `piece_states`), and whether they and the state changes are known.
-    attacked: u64,
-    defended: u64,
+    /// With piece states: the board's states (see `piece_states`), and
+    /// whether they and the state changes are known.
+    states: States,
     states_known: bool,
 }
 
-/// Input set 3: the squares of the pieces that a piece of the other side
-/// attacks, and of those that a piece of their own side attacks (defends).
-/// Kings are in neither. A slider attacks the first piece on each line.
+/// Input sets 3 and 4, by square: the pieces that a piece of the other
+/// side attacks, those that a piece of their own side attacks (defends),
+/// and with set 4 those attacked by a piece of the other side worth less
+/// (pawn < knight = bishop < rook < queen). Kings are in none.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct States {
+    attacked: u64,
+    defended: u64,
+    lesser: u64,
+}
+
+impl States {
+    /// A piece's state in the bits `feature` expects.
+    #[inline(always)]
+    fn bits(self, sq: usize) -> u8 {
+        (((self.attacked >> sq) & 1) << 4 | ((self.defended >> sq) & 1) << 5 | ((self.lesser >> sq) & 1) << 6) as u8
+    }
+
+    /// The squares of the pieces in state `s`: all of them without piece
+    /// states.
+    #[inline(always)]
+    fn mask(self, s: usize) -> u64 {
+        if STATES == 1 {
+            return !0;
+        }
+        let pick = |set: u64, on: bool| if on { set } else { !set };
+        pick(self.attacked, s & 1 != 0) & pick(self.defended, s & 2 != 0) & pick(self.lesser, s & 4 != 0)
+    }
+
+    /// The squares whose state differs.
+    #[inline(always)]
+    fn changed(self, other: States) -> u64 {
+        (self.attacked ^ other.attacked) | (self.defended ^ other.defended) | (self.lesser ^ other.lesser)
+    }
+}
+
+/// The piece states of a board (see `States`). A slider attacks the first
+/// piece on each line.
 #[inline]
-fn piece_states(pos: &Position) -> (u64, u64) {
+fn piece_states(pos: &Position) -> States {
     const NOT_A: u64 = !0x0101_0101_0101_0101;
     const NOT_H: u64 = !0x8080_8080_8080_8080;
     let occ = pos.occ();
     let p = &pos.pieces;
-    let mut att = [0u64; 2];
+    // Per side: all its attacks, and those of its pawns, minor pieces and
+    // rooks.
+    let (mut att, mut by_pawn, mut by_minor, mut by_rook) = ([0u64; 2], [0u64; 2], [0u64; 2], [0u64; 2]);
     for c in [WHITE, BLACK] {
         let us = pos.colors[c];
         let pawns = p[PAWN] & us;
-        let mut a = if c == WHITE {
+        by_pawn[c] = if c == WHITE {
             ((pawns & NOT_A) << 7) | ((pawns & NOT_H) << 9)
         } else {
             ((pawns & NOT_A) >> 9) | ((pawns & NOT_H) >> 7)
         };
         let mut b = p[KNIGHT] & us;
         while b != 0 {
-            a |= knight_attacks(pop_lsb(&mut b));
+            by_minor[c] |= knight_attacks(pop_lsb(&mut b));
         }
-        let mut b = (p[BISHOP] | p[QUEEN]) & us;
+        let mut b = p[BISHOP] & us;
         while b != 0 {
-            a |= bishop_attacks(pop_lsb(&mut b), occ);
+            by_minor[c] |= bishop_attacks(pop_lsb(&mut b), occ);
         }
-        let mut b = (p[ROOK] | p[QUEEN]) & us;
+        let mut b = p[ROOK] & us;
         while b != 0 {
-            a |= rook_attacks(pop_lsb(&mut b), occ);
+            by_rook[c] |= rook_attacks(pop_lsb(&mut b), occ);
         }
-        a |= king_attacks(lsb(p[KING] & us));
+        let mut a = by_pawn[c] | by_minor[c] | by_rook[c] | king_attacks(lsb(p[KING] & us));
+        let mut b = p[QUEEN] & us;
+        while b != 0 {
+            a |= queen_attacks(pop_lsb(&mut b), occ);
+        }
         att[c] = a;
     }
-    let (white, black) = (pos.colors[WHITE] & !p[KING], pos.colors[BLACK] & !p[KING]);
-    ((white & att[BLACK]) | (black & att[WHITE]), (white & att[WHITE]) | (black & att[BLACK]))
-}
-
-/// A piece's state in the bits `feature` expects.
-#[inline(always)]
-fn state_bits(attacked: u64, defended: u64, sq: usize) -> u8 {
-    (((attacked >> sq) & 1) << 4 | ((defended >> sq) & 1) << 5) as u8
+    let side = [pos.colors[WHITE] & !p[KING], pos.colors[BLACK] & !p[KING]];
+    let mut s = States {
+        attacked: (side[WHITE] & att[BLACK]) | (side[BLACK] & att[WHITE]),
+        defended: (side[WHITE] & att[WHITE]) | (side[BLACK] & att[BLACK]),
+        lesser: 0,
+    };
+    if STATES == 8 {
+        for c in [WHITE, BLACK] {
+            let e = c ^ 1;
+            s.lesser |= side[c]
+                & ((!p[PAWN] & by_pawn[e]) | ((p[ROOK] | p[QUEEN]) & by_minor[e]) | (p[QUEEN] & by_rook[e]));
+        }
+    }
+    s
 }
 
 /// The accumulator of one view orientation and the board it was built for.
@@ -346,8 +392,7 @@ struct Cached {
     vals: [i16; HIDDEN],
     pieces: [u64; 6],
     colors: [u64; 2],
-    attacked: u64,
-    defended: u64,
+    states: States,
 }
 
 /// The threat part of one ply, for each view: the threat features the move
@@ -545,27 +590,16 @@ fn add_sub_rows<'a>(
     }
 }
 
-/// The squares of the pieces in state `s` (see `piece_states`): all of
-/// them without piece states.
-#[inline(always)]
-fn state_mask(attacked: u64, defended: u64, s: usize) -> u64 {
-    if STATES == 1 {
-        return !0;
-    }
-    (if s & 1 != 0 { attacked } else { !attacked }) & (if s & 2 != 0 { defended } else { !defended })
-}
-
 /// Bring the cached accumulator for this view's orientation in line with
-/// `pos`, whose piece states are `attacked` and `defended` (see
-/// `piece_states`; unused without them), and copy it out.
+/// `pos`, whose piece states are `states` (unused without them), and copy
+/// it out.
 fn refresh(
     net: &Network,
     cache: &mut [Cached],
     out: &mut [i16; HIDDEN],
     pos: &Position,
     persp: usize,
-    attacked: u64,
-    defended: u64,
+    states: States,
 ) {
     let v = view(persp, pos.king_sq(persp));
     let c = &mut cache[v.slot(persp)];
@@ -573,7 +607,7 @@ fn refresh(
     let (mut added, mut removed) = ([0usize; 32], [0usize; 32]);
     let (mut n_add, mut n_sub) = (0, 0);
     for s in 0..STATES {
-        let (in_now, in_was) = (state_mask(attacked, defended, s), state_mask(c.attacked, c.defended, s));
+        let (in_now, in_was) = (states.mask(s), c.states.mask(s));
         for colour in [WHITE, BLACK] {
             for pt in PAWN..=KING {
                 let now = pos.pieces[pt] & pos.colors[colour] & in_now;
@@ -594,7 +628,7 @@ fn refresh(
     }
     c.pieces = pos.pieces;
     c.colors = pos.colors;
-    (c.attacked, c.defended) = (attacked, defended);
+    c.states = states;
     // A slice of the accumulator at a time, small enough to stay in
     // registers while every changed piece is added or removed: each value is
     // read and written once instead of once per piece.
@@ -841,11 +875,10 @@ impl Accumulators {
             n_sub: 0,
             add: [(0, 0); MAX_CHANGES],
             sub: [(0, 0); MAX_CHANGES],
-            attacked: 0,
-            defended: 0,
+            states: States::default(),
             states_known: false,
         };
-        let blank = Cached { vals: [0; HIDDEN], pieces: [0; 6], colors: [0; 2], attacked: 0, defended: 0 };
+        let blank = Cached { vals: [0; HIDDEN], pieces: [0; 6], colors: [0; 2], states: States::default() };
         let no_threats = ThreatEntry {
             vals: [[0; THREAT_WIDTH]; 2],
             add: [[0; MAX_DELTAS]; 2],
@@ -870,17 +903,17 @@ impl Accumulators {
         if !std::ptr::eq(self.cache_net, net) {
             // An empty board has just the biases.
             for c in self.cache.iter_mut() {
-                *c = Cached { vals: net.ft_bias, pieces: [0; 6], colors: [0; 2], attacked: 0, defended: 0 };
+                *c = Cached { vals: net.ft_bias, pieces: [0; 6], colors: [0; 2], states: States::default() };
             }
             self.cache_net = net;
         }
         let e = &mut self.stack[0];
         if STATES > 1 {
-            (e.attacked, e.defended) = piece_states(pos);
+            e.states = piece_states(pos);
             e.states_known = true;
         }
         for persp in [WHITE, BLACK] {
-            refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp, e.attacked, e.defended);
+            refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp, e.states);
         }
         e.computed = [true; 2];
         e.refresh = [false; 2];
@@ -963,7 +996,7 @@ impl Accumulators {
         e.n_add = 0;
         e.n_sub = 0;
         // The same board: the same piece states.
-        (e.attacked, e.defended, e.states_known) = (before[ply - 1].attacked, before[ply - 1].defended, true);
+        (e.states, e.states_known) = (before[ply - 1].states, true);
         if THREATS {
             let t = &mut self.threat[ply];
             for persp in [WHITE, BLACK] {
@@ -984,30 +1017,30 @@ impl Accumulators {
         if self.stack[ply].states_known {
             return;
         }
-        let (attacked, defended) = piece_states(pos);
+        let states = piece_states(pos);
         let (before, after) = self.stack.split_at_mut(ply);
         let e = &mut after[0];
-        (e.attacked, e.defended, e.states_known) = (attacked, defended, true);
+        (e.states, e.states_known) = (states, true);
         // The root has no move (and without a network nothing reset it).
         let Some(p) = before.last() else { return };
         debug_assert!(p.states_known);
         let mut touched = 0;
         for c in &mut e.sub[..e.n_sub as usize] {
             touched |= bit(c.1 as usize);
-            c.0 |= state_bits(p.attacked, p.defended, c.1 as usize);
+            c.0 |= p.states.bits(c.1 as usize);
         }
         for c in &mut e.add[..e.n_add as usize] {
             touched |= bit(c.1 as usize);
-            c.0 |= state_bits(attacked, defended, c.1 as usize);
+            c.0 |= states.bits(c.1 as usize);
         }
         // Squares the move left alone hold the same piece on both boards.
-        let mut changed = ((attacked ^ p.attacked) | (defended ^ p.defended)) & !touched;
+        let mut changed = states.changed(p.states) & !touched;
         let (mut na, mut ns) = (e.n_add as usize, e.n_sub as usize);
         while changed != 0 {
             let sq = pop_lsb(&mut changed);
             let piece = pos.board[sq];
-            e.sub[ns] = (piece | state_bits(p.attacked, p.defended, sq), sq as u8);
-            e.add[na] = (piece | state_bits(attacked, defended, sq), sq as u8);
+            e.sub[ns] = (piece | p.states.bits(sq), sq as u8);
+            e.add[na] = (piece | states.bits(sq), sq as u8);
             (na, ns) = (na + 1, ns + 1);
         }
         (e.n_add, e.n_sub) = (na as u8, ns as u8);
@@ -1067,7 +1100,7 @@ impl Accumulators {
             }
         } else {
             let e = &mut self.stack[ply];
-            refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp, e.attacked, e.defended);
+            refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp, e.states);
             e.computed[persp] = true;
         }
     }
@@ -1163,7 +1196,7 @@ impl Accumulators {
                 sum += self.update_activate(net, ply, persp, v, half);
             } else {
                 let e = &mut self.stack[ply];
-                refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp, e.attacked, e.defended);
+                refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp, e.states);
                 e.computed[persp] = true;
                 sum += activate(&e.vals[persp], half);
             }

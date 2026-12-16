@@ -547,10 +547,11 @@ Architecture and size, output size, quantisation.
 - Speed work, 2026-12-16, bench nps on a nimue E-core (taskset 30); "fake"
   networks reuse trained or random rows, so these are speeds only:
   - Input set 2 (`--threats 2`, no pawns as targets): 2.12M against the
-    plain 3.48M (61%), up from 49% with all threats. Its 256-wide network
-    and its 25k-node and node-clock matches are queued
-    (`~/checkouts/t2chain.sh` on nimue; logs on oci2 `~/thr/fn2-25000.log`,
-    `nc2.log`).
+    plain 3.48M (61%), up from 49% with all threats. Trained like the
+    others: held-out loss 0.003376 (plain 0.003388, all threats
+    0.003248). On oci2 (1.39M against 2.54M nps): 25k nodes, 2,000 games
+    +36.62 +/- 11.44; node clock 10+0.1, 606 games -48.47 +/- 15.50,
+    stopped. Threats on pawns carry most of the value: rejected.
   - Narrower threat rows (`--threat-width`, header word 14), set 2:
     256 wide with rows of 128: 2.32M (67%), of 64: 2.25M. 768 wide
     (main's network 2.70M): rows of 768 1.26M (47%), 256 1.56M (58%), 128

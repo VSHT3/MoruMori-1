@@ -35,6 +35,51 @@ a public list.
 
 ## Versions
 
+### 0.2.6 (2026-12-16)
+
+New network: 768 wide with four king buckets (a common part plus one
+difference per bucket during training, added together in the file), trained
+on 1.84B positions: 0.2.4's 377M plus every finished 1250-node file of
+2026-12-15/16. Search as in 0.2.5 (its SPSA values; the static eval is
+stored in the hash table; Move Overhead default 30 ms).
+
+- Network `kbdeep-all-768`: 0.2.4's recipe (batch 16384, 16 passes, cosine
+  from 4e-3, result weight 0.1), `--king-buckets 4 --shared-inputs`, held-out
+  loss 0.003029. SHA-256 9175234b8f98e8a55eabd01c29ea6286379b98c4aa934b514a8fe88acdd6d52b.
+  Bench 1083340.
+- Training: the bucketed first layer sums the picked weight rows in a
+  Triton kernel (`train/sparse_rows.py`), so a step with king buckets is
+  compiled and recorded as a CUDA graph like a one-bucket step: 2.6M -> 5.8M
+  positions per second on Nimue at 768 wide, four buckets.
+- Eval scale (Damián's check, 3,000 quiet positions from
+  `data/baseline.bin`): standard deviation 340.9 against 0.2.5's 336.4 cp,
+  slope 1.009, correlation 0.996. The search margins tuned with 0.2.5's
+  network carry over unchanged.
+- Against 0.2.5 on the clock: **+35.5 +/- 14.5 Elo** (156 wins, 95 losses,
+  349 draws; 600 games at 5+0.05, one thread, 64 MB hash, `openings` v1,
+  eight games at a time on Nimue's fast cores; network given as EvalFile to
+  a build of `main` 4b54801).
+- Controls with the same command, same build: with 0.2.5's network -11.0 +/-
+  11.7 (96, 115, 389); with that network and Move Overhead 10 -3.5 +/- 13.8
+  (109, 115, 376). The gain is the network's. Move Overhead stays 30: it
+  moves a move's target by under 1 ms at 5+0.05, the two controls differ
+  inside their noise, and the CCRL build runs on Windows with a ~16 ms
+  timer tick.
+- Against engines with a CCRL rating at full strength (`scripts/gauntlet.sh`,
+  60+0.6, one thread, 64 MB hash, own openings, eight games at a time on
+  Nimue's fast cores, 120 games each against Stockfish 10 and 11): running.
+- What we learned:
+  - King buckets pay only with enough data. Four buckets on 0.2.4's 377M
+    (`kb4`): +13.3 +/- 15.7; one bucket on 692M with the 1250-node data
+    (`deep1`): +11.0 +/- 14.7; four buckets on 774M (`kbdeep`): +28.4 +/-
+    14.1, held-out loss 0.003102; four buckets on 1.84B (this one): +35.5.
+    Below ~700M positions each bucket sees too few of them.
+  - More deep (1250-node) data still pays at four buckets: the step from
+    774M to 1.84B has not flattened out. In 0.2.4 more data at 625 to 2500
+    nodes with one bucket had stopped paying at 634M.
+  - The builds of `main` play about 11 Elo below v0.2.5 with 0.2.5's own
+    network, so the network alone is worth about +40 to +46.
+
 ### 0.2.5 (2026-12-15)
 
 Same network as 0.2.4 (768 wide, trained on 377M positions). The search

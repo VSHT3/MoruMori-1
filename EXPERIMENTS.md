@@ -1738,7 +1738,11 @@ them for tested. Sources in `TODO.md` and `COORDINATION.md`.
 - Built, not measured: `openings2` (eight-ply openings filtered by our
   search, `69a64e7`); endgame bitbases KPK/KRK/KQK (unfinished branch,
   never verified); CCRL build flags `x86-64-v3` without BMI2 (`8b4af52`;
-  fixed a software popcount); default `Hash` 256 MB (`f739686`).
+  fixed a software popcount); default `Hash` 256 MB (`f739686`); a book
+  that draws less, `OPENINGS=v3` (2026-12-16: one side 90 to 130 cp ahead
+  after a 10,000-node search; the same 0.2.6 build on both sides at 5,000
+  nodes drew 30.0% of 300 games on it against 36.7% on v1, WL/DD 2.33
+  against 1.73). Whether it needs fewer games per SPRT is not measured.
 - Measured outside `HISTORY.md`, 2026-12-15: a network head beyond one
   layer (pairwise product, then 16x32 or 32x32 hidden layers; ArchHead):
   held-out loss 3-4% lower and +15.5 to +32.1 at equal nodes, but -19.6
@@ -1754,5 +1758,5 @@ them for tested. Sources in `TODO.md` and `COORDINATION.md`.
   16-bit hash keys; starting games where the network is wrong; learning
   from where the search overrules the evaluation; a larger teacher network
   of our own; our own endgame tables; weighting newer data up; looser
-  openings in data generation; an opening book that draws less; higher
+  openings in data generation; higher
   node budgets at multi-billion scale.

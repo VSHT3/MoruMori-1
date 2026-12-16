@@ -235,9 +235,11 @@ has to prove itself on the clock (`scripts/sprt.sh`).
 ## Testing
 
 `OPENINGS=v2` selects our own eight-ply, search-filtered opening set for
-SPRT, SPSA and baseline matches. `OPENING_COUNT` defaults to 8192 for v2.
-The cache key includes the generator build and network. Keep the default
-v1 set for comparisons with previous v1 matches.
+SPRT, SPSA and baseline matches. `OPENINGS=v3` keeps only positions one
+side leads by 90 to 130 cp (10,000-node search), so fewer paired games end
+drawn. `OPENING_COUNT` defaults to 8192 for both. The cache key includes
+the generator build and network. Keep the default v1 set for comparisons
+with previous v1 matches.
 
 For reproducible search tuning on a busy machine, build with `--features
 tune` as below, then run e.g. `scripts/spsa.py --nodes 5000 --seed 17

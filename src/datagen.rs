@@ -110,13 +110,17 @@ pub fn openings() {
 /// level. Deeper and more varied than `openings`, and judged by search
 /// rather than by a static evaluation.
 ///
-///   MoruMori-1 openings2 [count N] [plies N] [nodes N] [margin N] [threads N]
+///   MoruMori-1 openings2 [count N] [plies N] [nodes N] [margin N] [min N] [threads N]
+///
+/// `min` keeps only positions at least that far from equal (either side
+/// ahead), for a book that draws less: with colours paired, the side ahead
+/// wins or holds, and a stronger build converts or defends more often.
 ///
 /// The output depends only on the arguments and on the engine build (its
 /// search and network), not on the number of threads: candidate `i` is
 /// always the same position, and accepted candidates are printed in order.
 pub fn openings2(args: &[String]) {
-    let (mut count, mut plies, mut nodes, mut margin) = (8192usize, 8usize, 5000u64, 100i32);
+    let (mut count, mut plies, mut nodes, mut margin, mut min) = (8192usize, 8usize, 5000u64, 100i32, 0i32);
     let mut threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let mut i = 0;
     while i + 1 < args.len() {
@@ -125,6 +129,7 @@ pub fn openings2(args: &[String]) {
             ("plies", Ok(v)) => plies = v as usize,
             ("nodes", Ok(v)) => nodes = v.max(1),
             ("margin", Ok(v)) => margin = v as i32,
+            ("min", Ok(v)) => min = v as i32,
             ("threads", Ok(v)) => threads = (v as usize).max(1),
             (name, _) => {
                 eprintln!("bad option '{name} {}'", args[i + 1]);
@@ -153,7 +158,7 @@ pub fn openings2(args: &[String]) {
         worker.sh.tt.clear();
         worker.clear();
         let (_, score) = search(worker, &pos, &history, nodes, None, None);
-        if score.abs() > margin {
+        if score.abs() > margin || score.abs() < min {
             return None;
         }
         let fen = pos.fen();

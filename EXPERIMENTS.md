@@ -55,6 +55,8 @@ marked *uncertain*.
 | `f_tt_strict` | -11.9 +/- 12.1 (H0) | rejected |
 | `f_mat_scale` | -12.0 +/- 11.8 (H0) | rejected |
 | `f_corr_unc` | -24.9 +/- 15.9 (H0) | rejected |
+| `f_lmr_table` (learned reduction offsets) | -43.7 +/- 16.6 and -24.9 +/- 13.1 node clock (H0) | rejected |
+| Quiet-move policy from the accumulator | top-1 0.30 at best against history's 0.69; no gain combined | rejected (offline) |
 | `f_capt_fut` | +4.0 +/- 11.1 | inconclusive |
 | `f_pawn_hist` | +3.7 +/- 10.6 | inconclusive |
 | `f_rfp_ttpv` | +2.8 +/- 10.6 | inconclusive |
@@ -220,6 +222,48 @@ marked *uncertain*.
   at 90%, 40 at 99%.
 - Verdict: rejected.
 - Code: added `c9e4cf4`, deleted `9241204`.
+
+### `f_lmr_table`: learned late-move reductions
+
+- Date: 2026-12-16.
+- What and why: an offset to the formula's reduction, looked up in a
+  2592-cell table (new depth, move number, PV/cut/all node, quiet,
+  improving, history), fitted on the search's own logged decisions. Each
+  logged late move was searched at every depth from 1 to its full depth
+  (in a logging build); each cell takes the offset minimising measured
+  nodes plus misses (fail-highs the reduced search did not see), with
+  misses weighted by the size of the full search.
+- Offline (held-out games, `docs/inventor.md`): at the formula's weighted
+  miss rate the table costs 14.5% fewer nodes on the reduced moves and
+  makes 24% fewer re-searches; an MLP saves 20% and 39%.
+- Measured: oci1, node clock 10+0.1, NodeTime 1680 both, tune build
+  against itself, SPRT `0 10`.
+- Result: lambda 8 (bench at fixed depth -33% nodes) -43.66 +/- 16.64,
+  nElo -91.3 +/- 34.4, 392 games (56 / 105 / 231), H0. Lambda 11.3, about
+  equal tree size (bench -6.5%), -24.86 +/- 13.08, nElo -51.2 +/- 26.8,
+  644 games (97 / 143 / 404), H0.
+- Verdict: rejected. The proxy (fail-highs of single late moves) misjudges
+  what strength depends on: the tables reduce all-nodes more and cut nodes
+  less than the SPSA-tuned formula, and lose even at equal size.
+- Code: branch `experiment/inventor` (`44d730a`): `--features inventor`
+  logging build, `probe` command, `f_lmr_table`, `train/inventor_*.py`.
+- To extend: tune a few groups of cells by SPSA on the node clock instead
+  of the proxy, or label each decision by its effect on the root.
+
+### Quiet-move policy from the accumulator (offline only)
+
+- Date: 2026-12-16.
+- What and why: score quiet moves by (E_to + E_from) . (A h) with h the
+  hidden layer and A k x 1536, trained on best-move sidecars or on the
+  search's own best quiet moves, to rank quiets alongside history.
+- Measured: 150,000 held-out search nodes whose best move was quiet and not
+  the hash move or killer, scored as the picker scored them.
+- Result: history top-1 0.692, top-3 0.911; policy at best (k 32) 0.304 /
+  0.580; history + any weight on the policy no better on held-out games
+  (k 32 from the logs: 0.680).
+- Verdict: rejected without an engine test; k 32 would cost 49k
+  multiply-adds per node besides.
+- Code: branch `experiment/inventor`, `train/inventor_c.py`.
 
 ### Switches with nothing visible in 2,000 games
 
@@ -492,6 +536,7 @@ Architecture and size, output size, quantisation.
 | Output size sweep (0.2.1), pin at k = 170 | broad top k = 150 to 220 | adopted |
 | Per-phase calibration of the output | -28 against +17 | rejected |
 | Second output for the network's own uncertainty | correlation 0.45 (the size of the evaluation alone: 0.60) | open (parked) |
+| Uncertainty head on tree nodes against 20k-node scores | rank correlation 0.50 (\|eval\| 0.27); no safer reverse futility | rejected (offline) |
 | Output weights at a per-network scale | rounding loss 0.6% -> under 0.2% | adopted |
 | Least-squares rounding at export (`--output-rounding fit`) | -0.5 +/- 10.0 and -0.7 +/- 10.2; 6 -> 2.6 cp | adopted |
 
@@ -647,7 +692,27 @@ Architecture and size, output size, quantisation.
 - Verdict: open, parked until the data includes those positions. Code not
   in the repository (*uncertain*).
 - To extend: `TODO.md` ("A second output: how sure the network is").
-  The search-side cousin, `f_corr_unc`, lost.
+  The search-side cousin, `f_corr_unc`, lost. Measured again on search
+  tree nodes on 2026-12-16, next entry.
+
+### Uncertainty head on search-tree nodes
+
+- Date: 2026-12-16.
+- What and why: the same idea measured where pruning happens: 325,110
+  non-PV nodes of depth <= 8 sampled from 200k-node self-play, searched
+  again at 20,000 nodes; a head of the output layer's form (sum of
+  clamp(x)^2 * w) fitted by ridge regression to log(1 + |deep - eval|).
+  Each node also carries the result of searching it without its pruning
+  rules, so a margin scaled by the head can be judged.
+- Result (held-out games): rank correlation 0.499 with the error;
+  |evaluation| 0.266, correction size 0.028. Reverse futility at its own
+  prune rate (0.528): wrong prunes 0.87% with the engine margin, 0.94%
+  with margin * u, 0.89% with margin * sqrt(u). A razor-like rule (3.5% of
+  nodes): 16.6% -> 11.3% wrong.
+- Verdict: rejected; the head knows where the network is wrong but not
+  where a margin is, and is not worth another 1536-wide product per
+  evaluation. Details `docs/inventor.md`.
+- Code: branch `experiment/inventor`, `train/inventor_a.py`.
 
 ### Output weights stored at a per-network scale
 

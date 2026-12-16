@@ -1,7 +1,7 @@
 //! Self-play training data for the neural network evaluation.
 //!
 //!   MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]
-//!                      [random N] [explore N] [opening N] [win N]
+//!                      [random N] [explore N] [opening N] [win N] [dfrc N]
 //!                      [siblings N] [sibnodes N] [sibtemp N]
 //!                      [adaptive MIN K T] [moves]
 //!
@@ -15,6 +15,10 @@
 //! from | to << 6 | flag << 12 (the flags of `types.rs`: 4 capture,
 //! 5 en passant, 8..11 promotion to knight..queen, 12..15 the same with a
 //! capture, 2 and 3 castling). The records themselves do not change.
+//!
+//! With `dfrc N`, N games in a thousand start not from the standard
+//! position but from a double Fischer-random one (see `dfrc_start`), and
+//! then take their random plies as usual.
 
 use crate::position::Position;
 use crate::search::{Limits, Settle, Shared, Worker};
@@ -83,6 +87,38 @@ impl Rng {
     fn below(&mut self, n: usize) -> usize {
         ((self.next() as u128 * n as u128) >> 64) as usize
     }
+}
+
+/// A double Fischer-random start: each side's back rank drawn on its own
+/// from the 960 Chess960 arrangements (bishops on squares of both colours,
+/// king between the rooks), pawns at home, White to move. Without castling
+/// rights: `Position` castles only from e1/e8 with rooks on the a- and
+/// h-files (castling flags, `CASTLE_MASK`, `can_castle`, the FEN parser and
+/// UCI move notation all assume it), so these games are played without
+/// castling. Records carry no castling rights, so nothing else changes.
+fn dfrc_start(rng: &mut Rng) -> Position {
+    let mut fen = String::with_capacity(64);
+    for black in [true, false] {
+        let mut row = [b'.'; 8];
+        // Even files and odd files are squares of opposite colours on any rank.
+        row[2 * rng.below(4)] = b'b';
+        row[2 * rng.below(4) + 1] = b'b';
+        for piece in [b'q', b'n', b'n'] {
+            let empty = row.iter().filter(|&&c| c == b'.').count();
+            let k = rng.below(empty);
+            let file = (0..8).filter(|&f| row[f] == b'.').nth(k).unwrap();
+            row[file] = piece;
+        }
+        // The last three free squares, left to right: rook, king, rook.
+        for piece in [b'r', b'k', b'r'] {
+            let file = row.iter().position(|&c| c == b'.').unwrap();
+            row[file] = piece;
+        }
+        let row = row.map(|c| if black { c } else { c.to_ascii_uppercase() });
+        fen.push_str(std::str::from_utf8(&row).unwrap());
+        fen.push_str(if black { "/pppppppp/8/8/8/8/PPPPPPPP/" } else { " w - - 0 1" });
+    }
+    Position::from_fen(&fen).expect("a Fischer-random start is a legal position")
 }
 
 /// Deterministic paired-match openings, generated from our legal moves only.
@@ -207,6 +243,9 @@ struct Config {
     random_plies: usize,
     /// Openings worse than this for either side are thrown away.
     max_opening_score: i32,
+    /// Games per thousand that start from a double Fischer-random position
+    /// (`dfrc_start`) instead of the standard one.
+    dfrc: usize,
     /// Chance per thousand, at each move of the game, of playing a random
     /// legal move instead of the best one. The search only ever labels
     /// positions; which ones it gets to label is up to the games, and games
@@ -473,7 +512,8 @@ fn play_game(
     worker.sh.tt.clear();
     worker.clear();
 
-    let mut pos = Position::startpos();
+    let mut pos =
+        if cfg.dfrc > 0 && rng.below(1000) < cfg.dfrc { dfrc_start(rng) } else { Position::startpos() };
     let mut history: Vec<u64> = Vec::with_capacity(512);
     // An odd or even number of random moves, so both sides get to move first.
     let plies = cfg.random_plies + (rng.next() & 1) as usize;
@@ -617,6 +657,8 @@ pub fn run(args: &[String]) {
         eprintln!(
             "usage: MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]\n\
              \x20      [random N]   random plies at the start of each game (default 8)\n\
+             \x20      [dfrc N]     games per thousand that start from a double Fischer-random\n\
+             \x20                   back rank (no castling in them), then take the random plies (default 0)\n\
              \x20      [explore N]  chance per thousand of a random move at any later ply (default 0)\n\
              \x20      [siblings N] chance per thousand, per position, of also labelling a position\n\
              \x20                   one step beside the game (default 0)\n\
@@ -647,6 +689,7 @@ pub fn run(args: &[String]) {
         // set for the hand-written evaluation and then used with networks
         // whose numbers were up to 2.7 times larger.
         max_opening_score: 300,
+        dfrc: 0,
         explore: 0,
         siblings: 0,
         sibling_nodes: 0,
@@ -694,6 +737,7 @@ pub fn run(args: &[String]) {
             ("sibnodes", Ok(v)) => cfg.sibling_nodes = v.max(1),
             ("sibtemp", Ok(v)) => cfg.sibling_temp = v as i32,
             ("opening", Ok(v)) => cfg.max_opening_score = v as i32,
+            ("dfrc", Ok(v)) => cfg.dfrc = (v as usize).min(1000),
             ("win", Ok(v)) => cfg.win_score = (v as i32).max(1),
             (name, _) => {
                 eprintln!("bad option '{name} {}'", args[i + 1]);
@@ -734,6 +778,9 @@ pub fn run(args: &[String]) {
         cfg.explore,
         cfg.win_score
     );
+    if cfg.dfrc > 0 {
+        println!("datagen: {}/1000 of the games start from a double Fischer-random position", cfg.dfrc);
+    }
     if cfg.siblings > 0 {
         println!(
             "datagen: side positions at {}/1000 of the game's, {} nodes each, temperature {}",

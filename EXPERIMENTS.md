@@ -1834,3 +1834,36 @@ them for tested. Sources in `TODO.md` and `COORDINATION.md`.
   of our own; our own endgame tables; weighting newer data up; looser
   openings in data generation; higher
   node budgets at multi-billion scale.
+
+### Opening diversity in data generation (`datagen ... dfrc N`), 2026-12-16
+
+- What and why: we score about 85 Elo worse against modern NN engines than
+  against classical ones; one suspect is that every training game starts
+  from the standard position (then 8-9 uniform random plies, kept within
+  300 cp by a `nodes` search, which `datagen` already did by default).
+  Top engines mix in double Fischer-random (DFRC) starts. `dfrc N`: N games
+  in a thousand start from an independent Chess960 back rank per side, then
+  take the same random plies and opening filter. No castling in those games:
+  `Position` castles only from e1/e8 with a/h rooks (flags, `CASTLE_MASK`,
+  FEN parser, UCI notation), and proper 960 castling would touch movegen,
+  `is_pseudo_legal` and UCI for a feature only data generation needs. The
+  records carry no castling rights, so the format and the trainer are
+  unchanged. Default 0: no extra random draws, bench unchanged (1066889).
+- Check (Mac M3, 4 threads, 1250 nodes, seed 7, ~150k records each):
+  `dfrc 1000` gave 0 invalid records (kings match bytes 28/29, no pawns on
+  the back ranks), 1464 distinct back-rank pairs in 1464 games (standard:
+  490 distinct first positions in 1376 games); quiet-score sd 426 against
+  404, median |score| 181 against 157, |score| >= 1000 4.7% against 3.9%,
+  draws 20% against 25%, 103 against 110 records per game, 5638 against
+  5297 records/s. Sane, slightly wider.
+- Fleet: from 2026-12-16 ~21:30 CET oci1-oci4, aws-a1, aws1-aws8, gcp1,
+  gcp2 and caelestia run `nodes 1250 siblings 500 sibnodes 625 dfrc 250
+  moves` (a quarter of the games DFRC) with a build of `9693ae4` plus this
+  option (bench 1113152, the same engine that wrote oci4's and aws's
+  `-n1250-` files since 16:12 CET). Files are named `*-n1250-dfrc250-*`.
+- A/B: train two equal small nets (same recipe, seed, steps, equal record
+  counts), one on `*-n1250-dfrc250-*` files, one on `*-n1250-*` files from
+  the same bench-1113152 build (oci4 from 20261216T161206Z on, aws1-8 from
+  T1431), then a node-clock match between them on an ARM machine. Until it
+  is decided, keep `-dfrc250-` files out of other trainings (glob them out).
+- Result: pending.

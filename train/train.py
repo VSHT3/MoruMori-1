@@ -46,11 +46,16 @@ MAX_QB = 512
 
 
 def king_bucket_layouts():
-    """King bucket per square of the queenside half-board (a1, b1, c1, d1, a2, ...)."""
+    """King bucket per square of the queenside half-board (a1, b1, c1, d1, a2, ...).
+
+    16: one bucket per square of the first two ranks, pairs of files on ranks
+    3 and 4, then pairs of files over ranks 5-6 and over ranks 7-8; with the
+    mirroring the 64 king squares share 16 buckets."""
     return {
         1: [0] * 32,
         4: [0, 0, 1, 1] + [2, 2, 2, 2] + [3] * 24,
         8: [0, 1, 2, 3] + [4, 4, 5, 5] + [6] * 8 + [7] * 16,
+        16: list(range(8)) + [8, 8, 9, 9, 10, 10, 11, 11] + [12, 12, 13, 13] * 2 + [14, 14, 15, 15] * 2,
     }
 
 

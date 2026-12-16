@@ -361,7 +361,7 @@ const signed = n => (n>0?'+':'')+n
 // An Elo difference: sign always shown, a true minus, rounded unless the source gave decimals.
 const elo = (n, digits = Number.isInteger(n) ? 0 : 1) => (n > 0 ? '+' : n < 0 ? '−' : '±') + Math.abs(n).toFixed(digits)
 const millions = n => n >= 1e9 ? (n/1e9).toFixed(1)+'B' : n >= 1e6 ? (n/1e6).toFixed(1)+'M' : n >= 1e4 ? Math.round(n/1e3)+'k' : number(Math.round(n))
-const parseM = s => s ? parseFloat(s) * 1e6 : null
+const parseM = s => s ? parseFloat(s) * (/B\s*$/.test(s) ? 1e9 : 1e6) : null
 const names = list => list.length>1 ? list.slice(0,-1).join(', ')+' and '+list.at(-1) : list.join('')
 const gauntletText = c => [c.games && number(c.games)+' games', c.tc && 'at '+c.tc, c.opponents.length && 'against '+names(c.opponents)+' at full strength'].filter(Boolean).join(' ')
 const still = matchMedia('(prefers-reduced-motion: reduce)')

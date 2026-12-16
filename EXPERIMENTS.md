@@ -588,6 +588,10 @@ Architecture and size, output size, quantisation.
 | Uncertainty head on tree nodes against 20k-node scores | rank correlation 0.50 (\|eval\| 0.27); no safer reverse futility | rejected (offline) |
 | Output weights at a per-network scale | rounding loss 0.6% -> under 0.2% | adopted |
 | Least-squares rounding at export (`--output-rounding fit`) | -0.5 +/- 10.0 and -0.7 +/- 10.2; 6 -> 2.6 cp | adopted |
+| Tactical output heads: weights picked by what can be won now | +21.9 +/- 10.1 against the same retraining without them, -20.7 +/- 10.3 against 0.2.6 (25k nodes) | open: train them properly |
+| A wide network cut down to each root | worse than a network trained narrow | rejected (offline) |
+| Learning the output layer during the search | no better than a larger correction history | rejected (offline) |
+| Skipping evaluations far from the window (learned table, or a small network) | table: 29% skipped, 1.1% of those on the wrong side of beta | open, no games |
 
 ### Width at small data (held-out loss only)
 
@@ -809,6 +813,99 @@ Architecture and size, output size, quantisation.
 - Verdict: adopted (default; engine and file format unchanged).
 - Code: `467a8ff`.
 
+### Tactical output heads (weights picked by what can be won now)
+
+- Date: 2026-12-16. Damián's agent.
+- What and why: the network is worst where a capture is pending (see "Error
+  by kind of position" under Testing method), and threat inputs that could
+  tell it so cost a third to half of the speed. So put the knowledge at the
+  output: an attack check finds the most valuable piece the side to move can
+  win at once (nothing, pawn, minor, rook, queen; attacked by something
+  cheaper, or attacked and undefended) and that picks one of five output
+  layers inside each of the eight piece-count phases. No new inputs, no
+  accumulator work.
+- Built: 0.2.6's body unchanged, output weights trained on 4.0M quiet
+  positions (1250 nodes; game, one step beside, and search tree). The
+  control is the same retraining without the heads. `train.py` does not
+  know the heads; its exact integer check was not run on these files.
+- Offline (the tree lab's loss, output size fitted for each):
+
+  | | game | beside | tree, quiet | tree, capture best |
+  |---|---|---|---|---|
+  | 0.2.6 | 20.5 | 40.0 | 66.8 | 480.1 |
+  | control | 21.9 | 38.7 | 63.5 | 455.0 |
+  | heads | 21.2 | 37.2 | 60.6 | 319.1 |
+
+  Other keys with as many heads (random, queens and rooks, pawn counts)
+  leave the capture column at 461 to 462; the tactical key takes it to 317.
+  What the opponent threatens adds almost nothing on top.
+- Measured: 25,000 nodes, Hash 32, M2, 2000 games each, book v1 (openings
+  1-1000 for the first, 1001-2000 for the second).
+  Heads against control: **+21.92 +/- 10.14**, Ptnml [33, 216, 413, 268, 70].
+  Heads against 0.2.6: **-20.70 +/- 10.27**, Ptnml [65, 288, 383, 229, 35].
+- Reading: the heads help, and retraining the output layer on 4.0M
+  positions costs more than they give. Control against 0.2.6 was not
+  played; the two results together imply about -40. Part of the +22 may be
+  the heads repairing that damage, so it need not carry over to 0.2.6.
+- Cost: 2.7% of nodes per second on the M2 (median of 11 benches).
+- Verdict: open. This network is rejected; the idea is not decided.
+- Code: branch `experiment/tactical-heads` (`src/hang.rs`, bench 1033301;
+  control `nets/heads-ctrl.nnue`, bench 1198330).
+- To extend: keep 0.2.6's output weights and train only an addition per
+  head, starting at zero, on the full 1.84B positions with the normal
+  recipe; then a full training with the heads in from the start. Adding
+  positions with a capture pending lowers the capture error to 120 but
+  raises the game error from 21 to 27: only with heads, and as a second
+  step.
+
+### A wide network cut down to each root
+
+- Date: 2026-12-16. Damián's agent.
+- What and why: only 37% of the 768 neurons are active in a position, and
+  those silent in a root's early tree fire 0.06% of the time later. Pick
+  the neurons that matter for this root, refit the output on the early
+  tree, and search with a narrow network.
+- Result (tree loss, ten roots): all 768 85.0; picked per root 128 / 192 /
+  256 / 384: 105.1 / 97.5 / 94.1 / 88.3; picked once for all roots: 149.1 /
+  136.1 / 123.6 / 107.0. Then the control, all trained on the same 4.0M
+  positions: trained 64 / 128 / 512 wide 107.2 / 100.7 / 98.9, the 512 cut
+  to 64 / 128 / 192 / 256: 125.2 / 110.6 / 105.6 / 103.1.
+- Verdict: rejected (offline): a network trained at 128 beats a 512 cut to
+  256. The control is weak in one way: 4.0M positions do not feed 512.
+- Code: branch `experiment/tree-lab`, `train/treelab/e1.py`, `e2.py`,
+  `e4.py`, `t5.py`.
+
+### Learning the output layer during the search
+
+- Date: 2026-12-16. Damián's agent.
+- What and why: correct the output weights online from finished nodes, a
+  correction history that generalises through the hidden layer.
+- Result (nodes of `bench 15`, positions not seen before in that search):
+  correction history cuts the squared error by 12.1%, with online learning
+  15.7%; simply doubling the correction gives 15.6%. Its weights were tuned
+  by SPSA near where they are, so doubling is not a suggestion either.
+- Verdict: rejected (offline).
+- Code: branch `experiment/tree-lab`, `train/treelab/online3.py`.
+
+### Skipping evaluations far from the window
+
+- Date: 2026-12-16. Damián's agent.
+- What and why: most evaluations only decide on which side of a bound the
+  node is. Predict them cheaply and ask the network only when it is close.
+- Result, recorded beside an unchanged search. Learned table (nearest
+  evaluated ancestor plus piece-square differences learned in the search):
+  at 100 cp from every bound it skips 29% of evaluations, 1.13% of those on
+  the wrong side of beta, and 24% of accumulator updates; at 60 cp 37%,
+  2.74% and 31%. With 0.2.1's 256-wide network as the cheap one, 75 cp,
+  pruning margins and lazy updates counted: 47% of evaluations and 39% of
+  updates saved, before its own cost.
+- Verdict: open. No games, and the table's own cost is not measured. It is
+  worth more the dearer the network is, so wait for the format 3 and threat
+  matches; one skipped static evaluation also feeds the correction history
+  and `improving`, which the recording does not show.
+- Code: branch `experiment/tree-lab` (`oracle` in `src/nnue.rs`,
+  `train/treelab/gate.py`).
+
 ## Training
 
 Recipe, loss, schedule.
@@ -1021,6 +1118,8 @@ volume.
 | 1250 against 2500 with side positions, equal time | +22.2 against -15.8 (about 38) | adopted |
 | 312 against 625, equal time | +30.0 +/- 15.6 | adopted, later reversed to 1250 |
 | Positions beside the game (`siblings`) | +71.9 +/- 11.9 at equal time | adopted |
+| Side positions drawn from the search tree | tree loss -2%, game loss -3% | not worth it alone (offline) |
+| Side positions with a capture pending kept in training | capture loss -35%, game loss +49% | rejected without tactical heads (offline) |
 | Random moves in the game (`explore 20`) | +1 against -1 for plain data | inconclusive |
 | Exact node budget (`hard`) | -10.8 against +0.3 for plain 312, equal time (about -11 +/- 19) | rejected |
 | Adaptive budget (`adaptive MIN K T`) | +12.0 +/- 15.7 over fixed 625, equal time | inconclusive |
@@ -1312,6 +1411,23 @@ volume.
   is measured that far ahead), and test the half-and-half mix of old and
   new label before a bigger budget.
 
+### Side positions from the search tree, and with captures pending
+
+- Date: 2026-12-16. Damián's agent.
+- What and why: the search evaluates positions that neither games nor one
+  step beside them contain. Draw the side position from the evaluated nodes
+  of the game search, settled to quiet first (B) or as it is (C), against
+  today's one step beside (A).
+- Measured: 128 wide, 1.2M positions, 8 passes, two seeds, tree lab loss
+  (game / beside / tree quiet / tree capture): A 47.5 / 71.9 / 107.0 / 555,
+  B 46.0 / 70.3 / 104.9 / 560. C quiet only 45.3 / 69.8 / 105.7 / 558, C
+  with the captures 67.7 / 84.9 / 109.7 / 362.
+- Verdict: the tree as a source is worth about 2%, not a change of
+  generator. Captures in training hurt everything else with one output
+  layer. Small networks and little data; no games.
+- Code: branch `experiment/tree-lab` (`datagen ... sibtemp 7777` and
+  `8888`), `train/treelab/t1.py`, `t2.py`.
+
 ## Testing method
 
 Fixed nodes, node clock, clock; yardsticks; instruments.
@@ -1320,6 +1436,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 |---|---|---|
 | Fixed-node gains on the clock | search gains vanish with depth; network gains keep about two thirds | adopted as a rule |
 | Node clock (`NodeTime`) | deterministic under load; charges a slower build | adopted |
+| Error by kind of position (tree lab) | 0.2.6: game 25, beside 50, tree quiet 80, tree capture 479 | a diagnosis; does not predict Elo |
 | Round-robin opening rotation | games repeated; margins 2.4 to 3.2x too small | fixed (`scripts/nets.sh`) |
 | SPRT bounds, adjudication, core affinity, book size | `0 5` needed 25,000+ games | adopted |
 | Rating-limited Stockfish as a scale | about 350 too low on the CCRL scale | rejected as scale |
@@ -1533,6 +1650,26 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - Code: `5eda3aa`.
 - To extend: the table and the history term in 1/1024 ply too (a bench
   change, needs its SPRT); with this rounding both become smooth.
+
+### Error by kind of position (tree lab)
+
+- Date: 2026-12-16. Damián's agent.
+- What and why: held-out loss is measured on positions like the training
+  ones. This asks how good 0.2.6 is where the search uses it: 20,000
+  positions, the raw evaluation against a cold 20,000-node search by the
+  same build, mean squared difference of sigmoid(cp / 400), times 10,000.
+- Result: game 25.4 +/- 2.7, one step beside 50.2 +/- 5.4, search tree with
+  a quiet best move 80.0 +/- 5.8, with a capture or promotion best 478.6
+  +/- 18.2. The last are 47% of the evaluated tree positions and are never
+  trained on. At equal distance from a draw the quiet tree is still about
+  twice as bad as the game. Much of the capture error is expected: the
+  search resolves captures itself.
+- Warning: **do not accept a network on this number.** The tactical heads
+  beat 0.2.6 in all three columns outside the game and lost 20.7 Elo. The
+  game column, the only one that got worse, pointed the right way. Use it to
+  find weaknesses and to compare networks trained the same way.
+- Verdict: kept as a diagnosis.
+- Code: branch `experiment/tree-lab`, `train/treelab/README.md`.
 
 ## Infrastructure
 

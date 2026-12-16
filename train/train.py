@@ -240,7 +240,7 @@ class SparseNet(Net):
     def rounded(self, t, scale):
         return t + self.qat * (torch.round(t * scale) / scale - t).detach()
 
-    def head(self, a, b, bucket):
+    def head(self, a, b, bucket, activity=False):
         h = self.hidden // 2
         a, b = a.clamp(0, 1), b.clamp(0, 1)
         x = self.rounded(torch.cat((a[:, :h] * a[:, h:], b[:, :h] * b[:, h:]), dim=1), 127)
@@ -253,10 +253,14 @@ class SparseNet(Net):
         y2 = torch.addmm(b2, x2, w2.t()).view(-1, OUTPUT_BUCKETS, L2)[rows, bucket]
         w3 = self.rounded(self.l3_w, 1024).view(OUTPUT_BUCKETS, L2)[bucket]
         out = (self.rounded(y2.clamp(0, 1), 127) * w3).sum(1) + self.l3_b[bucket] + y1[:, L1 - 1]
+        if activity:
+            # The mean product: the engine's first layer costs in proportion
+            # to the products that are not zero (--sparsity).
+            return out * self.factor, x.mean()
         return out * self.factor
 
-    def forward(self, us, them, bucket):
-        return self.head(self.accumulate(us), self.accumulate(them), bucket)
+    def forward(self, us, them, bucket, activity=False):
+        return self.head(self.accumulate(us), self.accumulate(them), bucket, activity)
 
     def forward_by_lookup(self, us, them, bucket):
         pad = self.n_inputs
@@ -928,6 +932,9 @@ def main():
                     help="single: one output layer on squared accumulators (file format 2); sparse: 8-bit "
                          "input weights, pairwise products and a three-layer head (format 3, SparseNet); "
                          "the engine must be built with a network of the same format to check the export")
+    ap.add_argument("--sparsity", type=float, default=0.0, metavar="W",
+                    help="with --arch sparse, add W x the mean pairwise product to the training loss, "
+                         "so that more of them are zero and the engine's first layer has less to do")
     ap.add_argument("--qat", type=float, default=0.0, metavar="FRACTION",
                     help="with --arch sparse, train the last FRACTION of the steps with the layers after "
                          "the inputs rounded as the engine rounds them (quantisation-aware training), so "
@@ -1144,7 +1151,7 @@ def main():
             inputs = teacher_unpack(rec)[:3]
         return teacher(*inputs) * (teacher_c * SCALE)
 
-    def loss_on(rec, power=2.0, teach=False):
+    def loss_on(rec, power=2.0, teach=False, train=False):
         us, them, bucket, score, result, trusted = unpack(rec)
         k = args.sigmoid_scale
         weight = args.wdl * trusted
@@ -1153,8 +1160,14 @@ def main():
             w = args.teacher_weight
             aim = (1 - w) * aim + w * torch.sigmoid(teacher_eval(rec, (us, them, bucket)) / k)
         target = (1 - weight) * aim + weight * result
-        error = torch.sigmoid(net(us, them, bucket) * (SCALE / k)) - target
-        return (error ** 2).mean() if power == 2.0 else (error.abs() ** power).mean()
+        penalty = 0.0
+        if train and args.sparsity:
+            out, activity = net(us, them, bucket, activity=True)
+            penalty = args.sparsity * activity
+        else:
+            out = net(us, them, bucket)
+        error = torch.sigmoid(out * (SCALE / k)) - target
+        return ((error ** 2).mean() if power == 2.0 else (error.abs() ** power).mean()) + penalty
 
     if teacher is not None:
         with torch.no_grad():
@@ -1227,7 +1240,7 @@ def main():
     side = torch.cuda.Stream() if capture else None
 
     def train_step():
-        loss = step_loss(batch, args.loss_power, teacher is not None)
+        loss = step_loss(batch, args.loss_power, teacher is not None, True)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()

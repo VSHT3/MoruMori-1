@@ -225,6 +225,9 @@ struct Picker {
     threats: u64,
     /// Hand out every capture in order, leaving exchange evaluation to the caller.
     unsorted_exchanges: bool,
+    /// The move last handed out meets `see_ge` at every threshold up to
+    /// this one (`i32::MIN` when nothing is known).
+    see_floor: i32,
 }
 
 impl Picker {
@@ -243,6 +246,7 @@ impl Picker {
             cont,
             threats,
             unsorted_exchanges: false,
+            see_floor: i32::MIN,
         }
     }
 
@@ -323,7 +327,16 @@ impl Picker {
         (self.list.get(self.cur - 1), best_score)
     }
 
+    /// `pos.see_ge(mv, threshold)` for `mv`, the move last handed out,
+    /// skipping the exchange when sorting it already proved the answer:
+    /// `see_ge` is monotone in the threshold.
+    #[inline(always)]
+    fn see_ge(&self, pos: &Position, mv: Move, threshold: i32) -> bool {
+        threshold <= self.see_floor || pos.see_ge(mv, threshold)
+    }
+
     fn next(&mut self, pos: &Position, w: &Worker) -> Option<Move> {
+        self.see_floor = i32::MIN;
         loop {
             match self.stage {
                 ST_TT => {
@@ -364,10 +377,13 @@ impl Picker {
                         continue;
                     }
                     // Captures that lose material wait until after the quiets.
-                    if !self.unsorted_exchanges && !pos.see_ge(m, -score / 64) {
-                        self.list.set(self.bad_end, m);
-                        self.bad_end += 1;
-                        continue;
+                    if !self.unsorted_exchanges {
+                        if !pos.see_ge(m, -score / 64) {
+                            self.list.set(self.bad_end, m);
+                            self.bad_end += 1;
+                            continue;
+                        }
+                        self.see_floor = -score / 64;
                     }
                     return Some(m);
                 }
@@ -759,7 +775,7 @@ impl Worker {
                         }
                     }
                     self.sh.tt.prefetch(pos.key_after(mv));
-                    if !pos.see_ge(mv, 0) {
+                    if !picker.see_ge(pos, mv, 0) {
                         continue;
                     }
                 }
@@ -1008,7 +1024,7 @@ impl Worker {
                 let mut picker = Picker::new(tt_noisy, Move::NONE, true, self.cont_rows(ply), 0);
                 self.keys.push(pos.hash);
                 while let Some(mv) = picker.next(pos, self) {
-                    if !pos.is_legal(mv) || !pos.see_ge(mv, pc_beta - static_eval) {
+                    if !pos.is_legal(mv) || !picker.see_ge(pos, mv, pc_beta - static_eval) {
                         continue;
                     }
                     let mut next = *pos;
@@ -1095,7 +1111,7 @@ impl Worker {
                             continue;
                         }
                     }
-                    if depth <= 8 && !pos.see_ge(mv, -see_noisy() * depth) {
+                    if depth <= 8 && !picker.see_ge(pos, mv, -see_noisy() * depth) {
                         continue;
                     }
                 }

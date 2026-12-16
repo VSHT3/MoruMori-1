@@ -192,6 +192,23 @@ fn static_exchange() {
     }
 }
 
+/// The picker skips an exchange evaluation when the move already met a
+/// higher threshold, which is only exact if `see_ge` never turns true again
+/// once it has turned false as the threshold rises.
+#[test]
+fn static_exchange_is_monotone_in_threshold() {
+    for pos in random_positions(400, 0x5EE0_5EE0_5EE0_5EE0) {
+        for &m in pos.legal_moves().as_slice() {
+            let mut was = true;
+            for t in -1500..=1500 {
+                let now = pos.see_ge(m, t);
+                assert!(was || !now, "{} in {} at {t}", m.to_uci(), pos.fen());
+                was = now;
+            }
+        }
+    }
+}
+
 #[test]
 fn algebraic_notation() {
     init();

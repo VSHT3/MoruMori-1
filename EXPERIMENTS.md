@@ -631,6 +631,19 @@ Architecture and size, output size, quantisation.
   input rows (+1.3%). What is left is arithmetic over the 1024-wide
   accumulator and the first layer, so the lever is the number of non-zero
   blocks (`--sparsity`) and the width.
+- Sparsity penalty sweep, 1024, QAT 0.1, same data (0.003 and 0.03 on
+  Kaggle T4s by KaggleRunner, both reproduced exactly by the engine):
+
+  | `--sparsity` | Held-out | Blocks not zero | cycles/node | Speed vs p768 (1149) |
+  |---|---|---|---|---|
+  | 0 | 0.003018 | 0.424 | 1476 | 0.779 |
+  | 0.003 | 0.003011 | 0.329 | 1457 | 0.789 |
+  | 0.01 | 0.003041 (+0.8%) | 0.241 | 1433 | 0.802 |
+  | 0.03 | 0.003101 (+2.7%) | 0.170 | 1396 | 0.823 |
+
+  0.01 is the last step under 1% of loss and is what the production runs
+  use; 0.03 buys 2.6% more speed for 2% more loss, to be judged by a match
+  only if speed decides.
 
 ### King buckets
 

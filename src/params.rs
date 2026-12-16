@@ -100,6 +100,12 @@ params! {
     hist_sub = 239, 0, 700, 30.0;
     hist_max = 2347, 1000, 4500, 160.0;
 
+    // Quiet move ordering: bonus for a direct check, and for taking a piece
+    // out of reach of a cheaper attacker (malus for moving into one), as
+    // piece value * order_threat / 32.
+    order_check = 8192, 0, 24000, 800.0;
+    order_threat = 900, 0, 2400, 90.0;
+
     // Quiescence: a capture must reach alpha with this much to spare.
     qs_fut = 136, 30, 450, 12.0;
 

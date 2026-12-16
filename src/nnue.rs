@@ -22,7 +22,7 @@
 //! added to the first, with saturation, just before the output layer.
 
 use crate::position::Position;
-use crate::threats::{self, MAX_THREATS};
+use crate::threats::{self, ADDED, MAX_DELTAS, MAX_THREATS};
 use crate::types::*;
 use std::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 
@@ -289,18 +289,33 @@ struct Cached {
     colors: [u64; 2],
 }
 
-/// The threat part of one ply: the threats on its board and, for each view,
-/// their accumulator and the orientation it was computed in. Only used by
+/// The threat part of one ply: the move that led to it and the threats that
+/// move changed (worked out when first needed), and for each view the threat
+/// accumulator and the orientation it was computed in. Only used by
 /// networks with threat inputs.
 #[derive(Clone, Copy)]
 #[repr(C, align(64))]
 struct ThreatEntry {
     vals: [[i16; HIDDEN]; 2],
-    keys: [u32; MAX_THREATS],
-    n_keys: u16,
-    listed: bool,
+    deltas: [u32; MAX_DELTAS],
+    prev: Position,
+    mv: Move,
+    n_deltas: u8,
+    /// `deltas` holds the changes of `mv` (from the start for a null move).
+    ready: bool,
     computed: [bool; 2],
     flip: [u8; 2],
+}
+
+/// Room in the scratch lists of threat features to add and remove: a whole
+/// board's threats.
+const SCRATCH: usize = MAX_THREATS;
+
+/// What `apply_threats` starts from.
+#[derive(Clone, Copy)]
+enum Base<'a> {
+    Zero,
+    From(&'a [i16; HIDDEN]),
 }
 
 /// Threat rows are added a slice of the accumulator at a time, as in `refresh`.
@@ -314,16 +329,15 @@ const THREAT_TILE: usize = if HIDDEN % 128 == 0 {
     16
 };
 
-/// `out = src + Σ rows(add) - Σ rows(sub)` over 8-bit threat rows, starting
-/// from zero without `src`. Wrapping is harmless: the result fits (see
-/// `Network::threat_weights`).
+/// `out = base + Σ rows(add) - Σ rows(sub)` over 8-bit threat rows.
+/// Wrapping is harmless: the result fits (see `Network::threat_weights`).
 #[inline]
-fn apply_threats(net: &Network, out: &mut [i16; HIDDEN], src: Option<&[i16; HIDDEN]>, add: &[u32], sub: &[u32]) {
+fn apply_threats(net: &Network, out: &mut [i16; HIDDEN], base: Base, add: &[u32], sub: &[u32]) {
     let mut t = 0;
     while t < HIDDEN {
-        let mut tile: [i16; THREAT_TILE] = match src {
-            Some(s) => s[t..t + THREAT_TILE].try_into().unwrap(),
-            None => [0; THREAT_TILE],
+        let mut tile: [i16; THREAT_TILE] = match base {
+            Base::Zero => [0; THREAT_TILE],
+            Base::From(s) => s[t..t + THREAT_TILE].try_into().unwrap(),
         };
         for &f in add {
             debug_assert!((f as usize) < THREAT_ROWS);
@@ -344,18 +358,22 @@ fn apply_threats(net: &Network, out: &mut [i16; HIDDEN], src: Option<&[i16; HIDD
     }
 }
 
-/// The threats of `keys` as features of the view `persp` oriented by `flip`,
-/// written over the front of `keys`; returns how many there are.
+/// Sort `deltas` into features of the view `persp` oriented by `flip`,
+/// without branches: each feature is written to both lists and counted in
+/// the one it belongs to. Both need room for all of `deltas`.
 #[inline(always)]
-fn to_features(keys: &mut [u32], persp: usize, flip: usize) -> usize {
-    let mut n = 0;
-    for i in 0..keys.len() {
-        if let Some(f) = threats::feature(persp, flip, keys[i]) {
-            keys[n] = f as u32;
-            n += 1;
+fn sort_deltas(deltas: &[u32], persp: usize, flip: usize, added: &mut [u32], na: &mut usize, removed: &mut [u32], nr: &mut usize) {
+    debug_assert!(*na + deltas.len() <= added.len() && *nr + deltas.len() <= removed.len());
+    for &k in deltas {
+        let (f, counts) = threats::feature(persp, flip, k);
+        let add = k & ADDED != 0;
+        unsafe {
+            *added.get_unchecked_mut(*na) = f as u32;
+            *removed.get_unchecked_mut(*nr) = f as u32;
         }
+        *na += (counts & add) as usize;
+        *nr += (counts & !add) as usize;
     }
-    n
 }
 
 /// `activate` over the sum of the piece and threat accumulators. Each is
@@ -376,9 +394,9 @@ pub struct Accumulators {
     cache_net: *const Network,
     /// One entry per ply when the network has threat inputs, else none.
     threat: Box<[ThreatEntry]>,
-    /// Scratch lists of threats that appeared and disappeared.
-    added: [u32; MAX_THREATS],
-    removed: [u32; MAX_THREATS],
+    /// Scratch lists of threat features to add and remove.
+    added: Box<[u32; SCRATCH]>,
+    removed: Box<[u32; SCRATCH]>,
 }
 
 // The raw pointer is only compared, never dereferenced.
@@ -687,15 +705,23 @@ impl Accumulators {
             sub: [(0, 0); 2],
         };
         let blank = Cached { vals: [0; HIDDEN], pieces: [0; 6], colors: [0; 2] };
-        let no_threats =
-            ThreatEntry { vals: [[0; HIDDEN]; 2], keys: [0; MAX_THREATS], n_keys: 0, listed: false, computed: [false; 2], flip: [0; 2] };
+        let no_threats = ThreatEntry {
+            vals: [[0; HIDDEN]; 2],
+            deltas: [0; MAX_DELTAS],
+            prev: Position::from_fen(crate::position::START_FEN).unwrap(),
+            mv: Move::NONE,
+            n_deltas: 0,
+            ready: false,
+            computed: [false; 2],
+            flip: [0; 2],
+        };
         Accumulators {
             stack: vec![empty; MAX_PLY + 8].into_boxed_slice(),
             cache: vec![blank; 4 * INPUT_BUCKETS].into_boxed_slice(),
             cache_net: std::ptr::null(),
             threat: vec![no_threats; if THREATS { MAX_PLY + 8 } else { 0 }].into_boxed_slice(),
-            added: [0; MAX_THREATS],
-            removed: [0; MAX_THREATS],
+            added: Box::new([0; SCRATCH]),
+            removed: Box::new([0; SCRATCH]),
         }
     }
 
@@ -715,9 +741,7 @@ impl Accumulators {
         e.computed = [true; 2];
         e.refresh = [false; 2];
         if THREATS {
-            let t = &mut self.threat[0];
-            t.listed = false;
-            t.computed = [false; 2];
+            self.threat[0].computed = [false; 2];
             for persp in [WHITE, BLACK] {
                 self.threats_at(net, pos, 0, persp);
             }
@@ -758,14 +782,16 @@ impl Accumulators {
         }
         if THREATS {
             let t = &mut self.threat[ply];
-            t.listed = false;
+            t.prev = *prev;
+            t.mv = mv;
+            t.ready = false;
             t.computed = [false; 2];
         }
     }
 
     /// A null move changes no features.
     #[inline]
-    pub fn push_null(&mut self, ply: usize) {
+    pub fn push_null(&mut self, ply: usize, prev: &Position) {
         let e = &mut self.stack[ply];
         e.computed = [false; 2];
         e.refresh = [false; 2];
@@ -773,7 +799,9 @@ impl Accumulators {
         e.n_sub = 0;
         if THREATS {
             let t = &mut self.threat[ply];
-            t.listed = false;
+            t.prev = *prev;
+            t.n_deltas = 0;
+            t.ready = true;
             t.computed = [false; 2];
         }
     }
@@ -833,35 +861,44 @@ impl Accumulators {
         }
     }
 
-    /// Bring the threat accumulator of `persp` at `ply` up to date: from the
-    /// nearest ancestor that has one, by the threats that differ between the
-    /// two boards, if it was computed in the same orientation; else from
-    /// nothing. The root (ply 0) always has both.
+    /// Bring the threat accumulator of `persp` at `ply` up to date, and those
+    /// of the plies between it and the nearest ancestor that has one: each
+    /// from its parent by the threats its move changed, or, where the view's
+    /// orientation changed, from the board's full list. The plies in between
+    /// are computed too because their other children will need them; the
+    /// root (ply 0) always has both views.
     fn threats_at(&mut self, net: &Network, pos: &Position, ply: usize, persp: usize) {
-        let flip = view(persp, pos.king_sq(persp)).flip;
-        let (before, after) = self.threat.split_at_mut(ply);
-        let e = &mut after[0];
-        if !e.listed {
-            e.n_keys = threats::list(pos, &mut e.keys) as u16;
-            e.listed = true;
-        }
-        let now = &e.keys[..e.n_keys as usize];
-        let ancestor = before.iter().rev().find(|a| a.computed[persp]).filter(|a| a.flip[persp] as usize == flip);
-        match ancestor {
-            Some(a) => {
-                let (na, nr) = threats::diff(&a.keys[..a.n_keys as usize], now, &mut self.added, &mut self.removed);
-                let na = to_features(&mut self.added[..na], persp, flip);
-                let nr = to_features(&mut self.removed[..nr], persp, flip);
-                apply_threats(net, &mut e.vals[persp], Some(&a.vals[persp]), &self.added[..na], &self.removed[..nr]);
+        let first = (0..ply).rev().find(|&j| self.threat[j].computed[persp]).map_or(0, |j| j + 1);
+        let (added, removed) = (&mut *self.added, &mut *self.removed);
+        for i in first..=ply {
+            let (before, after) = self.threat.split_at_mut(i);
+            let (e, rest) = after.split_first_mut().unwrap();
+            // The board at ply i is the one the next ply's move was played in.
+            let board = if i == ply { pos } else { &rest[0].prev };
+            let flip = view(persp, board.king_sq(persp)).flip;
+            let (mut na, mut nr) = (0, 0);
+            match before.last() {
+                Some(parent) if parent.flip[persp] as usize == flip => {
+                    if !e.ready {
+                        e.n_deltas = threats::deltas(&e.prev, e.mv, &mut e.deltas) as u8;
+                        e.ready = true;
+                    }
+                    sort_deltas(&e.deltas[..e.n_deltas as usize], persp, flip, &mut added[..], &mut na, &mut removed[..], &mut nr);
+                    apply_threats(net, &mut e.vals[persp], Base::From(&parent.vals[persp]), &added[..na], &removed[..nr]);
+                }
+                _ => {
+                    let mut keys = [0u32; MAX_THREATS];
+                    let n = threats::list(board, &mut keys);
+                    for k in &mut keys[..n] {
+                        *k |= ADDED;
+                    }
+                    sort_deltas(&keys[..n], persp, flip, &mut added[..], &mut na, &mut removed[..], &mut nr);
+                    apply_threats(net, &mut e.vals[persp], Base::Zero, &added[..na], &[]);
+                }
             }
-            None => {
-                self.added[..now.len()].copy_from_slice(now);
-                let na = to_features(&mut self.added[..now.len()], persp, flip);
-                apply_threats(net, &mut e.vals[persp], None, &self.added[..na], &[]);
-            }
+            e.flip[persp] = flip as u8;
+            e.computed[persp] = true;
         }
-        e.flip[persp] = flip as u8;
-        e.computed[persp] = true;
     }
 
     /// `evaluate` for a network with threat inputs.

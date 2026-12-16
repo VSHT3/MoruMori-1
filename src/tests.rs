@@ -278,8 +278,9 @@ fn search_is_deterministic() {
     assert_eq!(search(fen, 9), search(fen, 9));
 }
 
-/// Accumulators updated move by move, lazily and across king moves that
-/// change a view's orientation, must equal ones computed from scratch.
+/// Accumulators updated move by move, lazily, across king moves that change
+/// a view's orientation and across null moves, must equal ones computed from
+/// scratch.
 #[test]
 fn network_updates_are_exact() {
     init();
@@ -303,8 +304,14 @@ fn network_updates_are_exact() {
             } else {
                 legal.get(rng.next() as usize % legal.len)
             };
-            acc.push(ply, &pos, mv);
-            pos.make(mv);
+            // A null move now and then, as the search plays them.
+            if !pos.in_check() && rng.next() % 8 == 0 {
+                acc.push_null(ply, &pos);
+                pos.make_null();
+            } else {
+                acc.push(ply, &pos, mv);
+                pos.make(mv);
+            }
             // Evaluating only sometimes leaves chains of pending updates.
             if rng.next() % 3 == 0 {
                 assert_eq!(

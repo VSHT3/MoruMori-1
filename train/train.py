@@ -57,6 +57,7 @@ def king_bucket_layouts():
 # cannot overflow the engine's 16-bit sum.
 THREAT_FEATURES = 75_040
 THREAT_CLIP = 127 / QA
+MAX_THREATS = 256
 KING = 5
 
 
@@ -406,9 +407,10 @@ class Unpacker:
 
     @staticmethod
     def compact(idx):
-        """The real features of each row first, and only as many columns as the fullest row needs."""
-        idx = idx.sort(dim=1).values
-        return idx[:, : max(int((idx < THREAT_FEATURES).sum(1).max()), 1)]
+        """The real features of each row first, cut to the most a position can
+        have (8 per piece): a fixed shape, so that the step can be compiled
+        and recorded."""
+        return idx.sort(dim=1).values[:, :MAX_THREATS]
 
     def __call__(self, rec):
         n = rec.shape[0]
@@ -1101,6 +1103,9 @@ def main():
     elif weights is not None:
         net.load_state_dict(weights)
     unpack = Unpacker(layout, device, args.threats)
+    # Positions evaluated at a time outside training: threat inputs need
+    # much more memory per position.
+    span = 8192 if args.threats else 65536
     if args.threats and n_val:
         check_threat_features(unpack, val[:512])
     if n_val:
@@ -1115,9 +1120,7 @@ def main():
         if teacher.king_buckets != layout or teacher.threats != net.threats:
             teacher_unpack = Unpacker(teacher.king_buckets, device, teacher.threats)
     # Whether the training step is compiled and recorded as a CUDA graph (below).
-    # Not with threat inputs: how many a batch needs depends on the data.
-    capture = (not args.eager and net.n_buckets == 1 and not net.threats
-               and (teacher is None or (teacher.n_buckets == 1 and not teacher.threats)))
+    capture = not args.eager and net.n_buckets == 1 and (teacher is None or teacher.n_buckets == 1)
     if capture:
         # The learning rate lives on the card, so that a recorded step reads
         # the current one.
@@ -1173,8 +1176,8 @@ def main():
     if teacher is not None:
         with torch.no_grad():
             parts, scores = [], []
-            for i in range(0, n_val, 65536):
-                chunk = val[i: i + 65536]
+            for i in range(0, n_val, span):
+                chunk = val[i: i + span]
                 us, them, bucket, score = unpack(chunk)[:4]
                 parts.append(teacher_eval(chunk, (us, them, bucket)).cpu().numpy())
                 scores.append(score.cpu().numpy())
@@ -1184,8 +1187,8 @@ def main():
         # the loss the network being trained would have if it matched it.
         with torch.no_grad():
             total = 0.0
-            for i in range(0, n_val, 65536):
-                chunk = val[i: i + 65536]
+            for i in range(0, n_val, span):
+                chunk = val[i: i + span]
                 us, them, bucket, score, result, trusted = unpack(chunk)
                 weight = args.wdl * trusted
                 target = (1 - weight) * torch.sigmoid(score / args.sigmoid_scale) + weight * result
@@ -1198,8 +1201,8 @@ def main():
     @torch.no_grad()
     def validate():
         total = torch.zeros((), dtype=torch.float64, device=device)
-        for i in range(0, n_val, 65536):
-            chunk = val[i: i + 65536]
+        for i in range(0, n_val, span):
+            chunk = val[i: i + span]
             total += loss_on(chunk).double() * len(chunk)
         return total.item() / max(n_val, 1)
 
@@ -1328,8 +1331,8 @@ def main():
     final_loss = validate()
     with torch.no_grad():
         against_score = against_result = against_teacher = 0.0
-        for i in range(0, n_val, 65536):
-            chunk = val[i: i + 65536]
+        for i in range(0, n_val, span):
+            chunk = val[i: i + span]
             us, them, bucket, score, result, _ = unpack(chunk)
             p = torch.sigmoid(net(us, them, bucket))
             against_score += ((p - torch.sigmoid(score / SCALE)) ** 2).sum().item()
@@ -1357,8 +1360,8 @@ def main():
         print(f"warning: {args.pin_data} not found, so the output size is set on {where}")
     with torch.no_grad():
         evals, results = [], []
-        for i in range(0, reference.shape[0], 65536):
-            us, them, bucket, _, result, trusted = unpack(reference[i: i + 65536])
+        for i in range(0, reference.shape[0], span):
+            us, them, bucket, _, result, trusted = unpack(reference[i: i + span])
             evals.append((net(us, them, bucket) * SCALE)[trusted > 0].cpu().numpy())
             results.append(result[trusted > 0].cpu().numpy())
     own_k = fit_scale(np.concatenate(evals), np.concatenate(results)) if evals else SCALE

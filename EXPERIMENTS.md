@@ -70,6 +70,11 @@ marked *uncertain*.
 | `f_smp_vote` | smoke test only | open |
 | `rfp_margin` 90 instead of 75 (0.1.0) | +41.9, +19.1, +10.8 as nodes grew | inconclusive, superseded by SPSA |
 | `lmr_quiet_div` 270 (0.1.0) | -25.5 +/- 33.1 | inconclusive, superseded by SPSA |
+| Static eval into the hash table at once | +9.35 +/- 6.52 node clock (H1), same bench | adopted |
+| History updates from hash cutoffs | -1.65 +/- 5.00 node clock (H0) | rejected |
+| Quiescence in check keeps losing captures | -8.11 +/- 8.08 node clock (H0) | rejected |
+| Quiescence move-count pruning | -3.39 +/- 5.89 node clock (H0) | rejected |
+| Quiescence exchange threshold -50 | +0.30 +/- 5.51 node clock, stopped at 5736 games | inconclusive |
 
 ### SPSA tune of all search constants (`scripts/spsa.py`)
 
@@ -329,6 +334,98 @@ To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
 - Measured: 300 games at 3,000 nodes, same conditions as above.
 - Result: -25.5 +/- 33.1.
 - Verdict: inconclusive; superseded by the SPSA tune.
+
+### Static evaluation into the hash table at once (audit G2)
+
+- Date: 2026-12-16.
+- What and why: a node cut by reverse futility, razoring, null move or
+  ProbCut stored nothing, so a second visit ran the network again. The
+  raw evaluation now goes into the table as soon as it is computed, as an
+  entry with no bound (`BOUND_NONE`) that cannot cut, bound a score or pass
+  the singular or ProbCut tests, and never replaces an entry for the same
+  position. Pure speed: bench node count unchanged.
+- Measured: bench speed on idle oci1, median of ten: 1745 against 1644
+  nodes/ms (+6.1 %). Then node clock 10+0.1 (`NodeTime` each build's own median bench rate on
+  idle oci1, `timemargin=60000`), oci1 (ARM, 46 cores), 0.2.5 network,
+  book `MoruMori-v1.epd`, SPRT `0 10` normalised, base `main` at `41b2664`
+  (bench 1233796, 1644 nodes/ms); NodeTime 1745 against 1644, 15 games at
+  a time.
+- Result: **+9.35 +/- 6.52** (nElo +19.89 +/- 13.85), 2416 games, W 506
+  L 441 D 1469, pentanomial [7, 198, 743, 243, 17], LLR 2.98, H1.
+- Verdict: adopted.
+- Code: `1a1fdb7` (branch `search/tt-eval`). Bench: 1233796.
+
+### History updates from hash cutoffs (audit G3)
+
+- Date: 2026-12-16.
+- What and why: when a hash lower bound refutes a non-PV node with a quiet
+  move, that move gets the bonus a searched cutoff gives (main and
+  continuation history), and the opponent's quiet move into the node, if
+  it was among its first three tries there, loses the same amount in
+  continuation history. Bench 1241602.
+- Measured: node clock 10+0.1 (`NodeTime` each build's own median bench rate on
+  idle oci1, `timemargin=60000`), oci1 (ARM, 46 cores), 0.2.5 network,
+  book `MoruMori-v1.epd`, SPRT `0 10` normalised, base `main` at `41b2664`
+  (bench 1233796, 1644 nodes/ms); NodeTime 1600 against 1644 (median of ten benches;
+  its tree costs a little more per node), 15 games at a time.
+- Result: **-1.65 +/- 5.00** (nElo -3.47 +/- 10.50), 4206 games, W 790
+  L 810 D 2606, pentanomial [12, 434, 1236, 404, 17], LLR -2.95, H0.
+- Verdict: rejected.
+- Code: branch `search/tt-cut-hist` (`07dbf94`), not merged.
+- To extend: bonus and malus are both the full cutoff bonus at the
+  node's depth; the references scale them separately. The bonus alone, or
+  a smaller malus, would be the next try.
+
+### Quiescence in check keeps its losing captures (audit G14, step 1)
+
+- Date: 2026-12-16.
+- What and why: in check, once two evasions were tried, a quiet evasion
+  ended the loop, which also dropped the losing captures the picker sorts
+  after the quiets. Now only the quiets are skipped. Bench 1227998.
+- Measured: node clock 10+0.1 (`NodeTime` each build's own median bench rate on
+  idle oci1, `timemargin=60000`), oci1 (ARM, 46 cores), 0.2.5 network,
+  book `MoruMori-v1.epd`, SPRT `0 10` normalised, base `main` at `41b2664`
+  (bench 1233796, 1644 nodes/ms); NodeTime 1630 against 1644, 14 games at a time.
+- Result: **-8.11 +/- 8.08** (nElo -16.96 +/- 16.88), 1628 games, W 271
+  L 309 D 1048, pentanomial [10, 170, 488, 140, 6], LLR -2.96, H0.
+- Verdict: rejected. Ending the loop early was not a defect worth fixing
+  here: the extra captures cost more than they find.
+- Code: branch `search/qs-check` (`e36c4ad`), not merged.
+
+### Quiescence move-count pruning (audit G14, step 2)
+
+- Date: 2026-12-16.
+- What and why: out of check, after two captures were searched, skip a
+  further capture that is not a promotion, does not recapture on the
+  square of the last move and does not give check. Built on `main`, not
+  on step 1. Bench 1263778.
+- Measured: node clock 10+0.1 (`NodeTime` each build's own median bench rate on
+  idle oci1, `timemargin=60000`), oci1 (ARM, 46 cores), 0.2.5 network,
+  book `MoruMori-v1.epd`, SPRT `0 10` normalised, base `main` at `41b2664`
+  (bench 1233796, 1644 nodes/ms); same bench speed as `main` under equal load, so
+  NodeTime 1644 for both; 14 games at a time.
+- Result: **-3.39 +/- 5.89** (nElo -7.18 +/- 12.48), 2976 games, W 515
+  L 544 D 1917, pentanomial [20, 280, 903, 279, 6], LLR -3.00, H0.
+- Verdict: rejected.
+- Code: branch `search/qs-prune` (`c0f0d02`), not merged.
+
+### Quiescence exchange threshold -50 (audit G14, step 3)
+
+- Date: 2026-12-16.
+- What and why: quiescence searched only captures with exchange value
+  >= 0; with >= -50, even trades such as bishop for knight stay in. Built
+  on `main`. Bench 1241896.
+- Measured: node clock 10+0.1 (`NodeTime` each build's own median bench rate on
+  idle oci1, `timemargin=60000`), oci1 (ARM, 46 cores), 0.2.5 network,
+  book `MoruMori-v1.epd`, SPRT `0 10` normalised, base `main` at `41b2664`
+  (bench 1233796, 1644 nodes/ms); NodeTime 1631 against 1644 (ratio of interleaved
+  benches under load), 15 games at a time.
+- Result: +0.30 +/- 5.51, 5736 games, W 1080 L 1075 D 3581 (counted from
+  the log: fastchess printed no report when interrupted); trinomial
+  estimate of the LLR about -2.1. Stopped by hand to give oci1 back to
+  data generation.
+- Verdict: inconclusive, no sign of a gain; not merged.
+- Code: branch `search/qs-see` (`38e27a5`).
 
 ## Time management
 

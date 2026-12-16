@@ -14,6 +14,7 @@ fn init() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         attacks::init();
+        assert_eq!(init_cuckoo(), 3668, "every reversible non-pawn move has a cuckoo entry");
         crate::search::init_tables();
     });
 }
@@ -319,4 +320,116 @@ fn network_updates_are_exact() {
         }
     }
     assert!(checked > 5000);
+}
+
+/// Plays `moves` from `fen`; returns the position reached and the hashes of
+/// the positions before it, oldest first, as the search keeps them.
+fn play_line(fen: &str, moves: &[&str]) -> (Position, Vec<u64>) {
+    init();
+    let mut pos = Position::from_fen(fen).unwrap();
+    let mut keys = Vec::new();
+    for m in moves {
+        let mv = pos.parse_move(m).unwrap();
+        keys.push(pos.hash);
+        pos.make(mv);
+    }
+    (pos, keys)
+}
+
+#[test]
+fn upcoming_repetition_cases() {
+    // White's knight went out and back; Black's knight can go back too.
+    let (pos, keys) = play_line(START_FEN, &["g1f3", "g8f6", "f3g1"]);
+    assert!(pos.upcoming_repetition(&keys, 3), "the start position is the root");
+    assert!(!pos.upcoming_repetition(&keys, 2), "before the root it occurred only once");
+    let (pos, keys) = play_line(START_FEN, &["g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1"]);
+    assert!(pos.upcoming_repetition(&keys, 0), "before the root it occurred twice");
+    // Both white knights moved: no single move restores the start.
+    let (pos, keys) = play_line(START_FEN, &["g1f3", "g8f6", "b1c3"]);
+    assert!(!pos.upcoming_repetition(&keys, 3));
+    // The rook went a1-a2-h2-h1 while the black king went round and back:
+    // h1-a1 restores the start unless the white king stands between.
+    let route = ["e8e7", "a1a2", "e7d7", "a2h2", "d7d8", "h2h1", "d8e8"];
+    let (pos, keys) = play_line("4k3/8/8/8/8/2K5/8/R7 b - - 0 1", &route);
+    assert!(pos.upcoming_repetition(&keys, 7));
+    assert!(!pos.upcoming_repetition(&keys, 6));
+    let (pos, keys) = play_line("4k3/8/8/8/8/8/8/R2K4 b - - 0 1", &route);
+    assert!(!pos.upcoming_repetition(&keys, 7), "d1 blocks the rook");
+}
+
+/// The search's repetition rule (`is_draw` without the fifty-move and
+/// material draws), for a position with `keys` before it at `ply`.
+fn repeats(pos: &Position, keys: &[u64], ply: usize) -> bool {
+    let n = keys.len();
+    let limit = (pos.halfmove as usize).min(n);
+    let mut seen = 0;
+    let mut d = 4;
+    while d <= limit {
+        if keys[n - d] == pos.hash {
+            seen += 1;
+            if d <= ply || seen == 2 {
+                return true;
+            }
+        }
+        d += 2;
+    }
+    false
+}
+
+/// The cuckoo test answers exactly what trying every legal move and asking
+/// the repetition rule about the position it leads to would answer.
+#[test]
+fn upcoming_repetition_matches_trying_every_move() {
+    init();
+    let mut rng = Rng(0x0C0C_00C0_FFEE_1234);
+    let fens = [
+        "4k3/8/8/8/8/8/8/R2K4 b - - 0 1",
+        "r3k3/8/2n5/8/8/5N2/8/R2QK3 w - - 0 1",
+        "4k3/2b5/8/8/3q4/8/1B6/4K2R w - - 0 1",
+        "r3k2r/8/2n5/8/8/5B2/8/R3K2R w KQkq - 0 1",
+    ];
+    let (mut checked, mut found) = (0, 0);
+    for fen in fens {
+        for _ in 0..30 {
+            let mut pos = Position::from_fen(fen).unwrap();
+            let mut keys: Vec<u64> = Vec::new();
+            let mut played: Vec<Move> = Vec::new();
+            for _ in 0..60 {
+                let legal = pos.legal_moves();
+                if legal.len == 0 {
+                    break;
+                }
+                let mut child_keys = keys.clone();
+                child_keys.push(pos.hash);
+                for ply in [0, 1, 2, 3, 4, 5, 7, 9, 13, 63] {
+                    let expected = legal.as_slice().iter().any(|&mv| {
+                        let mut child = pos;
+                        child.make(mv);
+                        repeats(&child, &child_keys, ply + 1)
+                    });
+                    assert_eq!(
+                        pos.upcoming_repetition(&keys, ply),
+                        expected,
+                        "ply {ply}, {} after {:?}",
+                        pos.fen(),
+                        played.iter().map(|m| m.to_uci()).collect::<Vec<_>>()
+                    );
+                    checked += 1;
+                    found += expected as usize;
+                }
+                // Mostly undo our own last move when we can, so positions repeat.
+                let undo = played.len().checked_sub(2).map(|i| played[i]).and_then(|prev| {
+                    legal.as_slice().iter().copied().find(|m| m.from() == prev.to() && m.to() == prev.from())
+                });
+                let mv = match undo {
+                    Some(m) if rng.next() % 3 != 0 => m,
+                    _ => legal.as_slice()[(rng.next() % legal.len as u64) as usize],
+                };
+                keys.push(pos.hash);
+                played.push(mv);
+                pos.make(mv);
+            }
+        }
+    }
+    assert!(checked > 20_000 && found > 1_000, "checked {checked}, found {found}");
 }

@@ -862,6 +862,14 @@ impl Worker {
             if alpha >= beta {
                 return alpha;
             }
+            // A move back to an earlier position draws, so the side to move
+            // can count on at least that.
+            if alpha < 0 && self.stack[s].excluded.is_none() && pos.upcoming_repetition(&self.keys, ply) {
+                alpha = 0;
+                if alpha >= beta {
+                    return alpha;
+                }
+            }
         }
 
         let excluded = self.stack[s].excluded;

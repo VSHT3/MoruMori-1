@@ -574,6 +574,7 @@ impl Worker {
     /// evaluation.
     #[inline(always)]
     fn evaluate(&mut self, pos: &Position, ply: usize) -> i32 {
+        crate::datagen::tree_sample(pos, ply);
         match nnue::network() {
             Some(net) => self.nnue.evaluate(net, pos, ply),
             None => eval::evaluate(pos),
@@ -743,6 +744,16 @@ impl Worker {
         self.pv_len[ply] = child + 1;
     }
 
+    #[inline(never)]
+    fn lab(&mut self, pos: &Position, ply: usize, depth: i32, alpha: i32, beta: i32, raw: i32, c: i32) {
+        let mut th = [beta; 4];
+        if depth > 0 && depth <= 8 { th[1] = beta + rfp_margin() * depth; th[2] = beta + rfp_margin() * (depth - 1); }
+        if depth > 0 && depth <= 3 { th[3] = alpha - razor_margin() * depth; }
+        if beta - alpha != 1 { th = [i32::MIN; 4]; }
+        self.nnue.oracle(ply, pos.stm, raw, c - raw, &th);
+        crate::plog::dump(self.nnue.sides(ply), pos, ply, raw, beta - (c - raw), depth);
+    }
+
     fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
@@ -784,7 +795,12 @@ impl Worker {
         } else {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
-                _ => self.evaluate(pos, ply),
+                _ => {
+                    let raw = self.evaluate(pos, ply);
+                    let c = self.corrected(pos, raw);
+                    self.lab(pos, ply, 0, alpha, beta, raw, c);
+                    raw
+                }
             };
             static_eval = self.corrected(pos, raw_eval);
             best = static_eval;
@@ -968,6 +984,8 @@ impl Worker {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => {
                     let raw = self.evaluate(pos, ply);
+                    let c = self.corrected(pos, raw);
+                    self.lab(pos, ply, depth, alpha, beta, raw, c);
                     // Keep it at once: a node cut before its end and visited
                     // again then skips the network.
                     if excluded.is_none() {
@@ -988,6 +1006,7 @@ impl Worker {
             }
         }
         self.stack[s].static_eval = static_eval;
+        let entry_count = crate::plog::count();
         if f_hindsight() != 0 && !in_check && excluded.is_none() && self.stack[s - 1].static_eval != NO_SCORE {
             // Our evaluation plus the mover's own before its move: above zero,
             // the move into this node made things worse for the mover.
@@ -1368,6 +1387,12 @@ impl Worker {
                 && !(bound == BOUND_UPPER && best_score >= static_eval)
                 && best_score.abs() < MATE_IN_MAX
             {
+                if crate::plog::online() {
+                    let net = nnue::network().unwrap();
+                    self.nnue.evaluate(net, pos, ply);
+                    let (a, b) = self.nnue.views(ply, pos.stm);
+                    crate::plog::node(entry_count, pos.occ().count_ones(), raw_eval, static_eval, best_score, depth, bound as i32, a, b);
+                }
                 self.update_correction(pos, best_score - static_eval, depth);
             }
         }

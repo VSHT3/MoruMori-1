@@ -70,6 +70,19 @@ pub fn pack(pos: &Position, white_score: i32, ply: usize) -> [u8; RECORD_SIZE] {
     r
 }
 
+thread_local! { static TREE: std::cell::RefCell<(u64, u64, Option<Position>)> = const { std::cell::RefCell::new((0, 0x9E37_79B9_7F4A_7C15, None)) }; }
+/// Keep one evaluated position of the running search, each equally likely.
+#[inline]
+pub fn tree_sample(pos: &Position, ply: usize) {
+    if ply == 0 { return; }
+    TREE.with_borrow_mut(|t| {
+        t.0 += 1;
+        t.1 ^= t.1 << 13; t.1 ^= t.1 >> 7; t.1 ^= t.1 << 17;
+        if (t.1 >> 11) % t.0 == 0 { t.2 = Some(*pos); }
+    });
+}
+fn tree_reset() { TREE.with_borrow_mut(|t| { t.0 = 0; t.2 = None; }) }
+fn tree_take() -> Option<Position> { TREE.with_borrow(|t| t.2) }
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -394,6 +407,7 @@ fn sibling(
     history: &mut Vec<u64>,
     spent: &mut Spent,
 ) -> Option<([u8; RECORD_SIZE], Move)> {
+    let tree = tree_take();
     let legal = pos.legal_moves();
     let mut weights = [0f64; MAX_MOVES];
     let mut total = 0.0;
@@ -429,7 +443,7 @@ fn sibling(
         }
     }
     let mut side = *pos;
-    side.make(chosen?);
+    if cfg.sibling_temp >= 7777 { side = tree?; } else { side.make(chosen?); }
 
     let length = history.len();
     let mut found = None;
@@ -442,10 +456,11 @@ fn sibling(
         if score.abs() >= MATE_IN_MAX {
             break;
         }
-        if !side.in_check() && !reply.is_noisy() {
+        if !side.in_check() && (!reply.is_noisy() || cfg.sibling_temp == 8888) {
             let white_score = if side.stm == WHITE { score } else { -score };
             let mut record = pack(&side, white_score, history.len());
             record[27] |= EXPLORED_FLAG | SIBLING_FLAG;
+            if reply.is_noisy() { record[27] |= NOISY_FLAG; }
             found = Some((record, reply));
             break;
         }
@@ -516,6 +531,7 @@ fn play_game(
             break 1;
         }
 
+        tree_reset();
         let (best, score) = search(worker, &pos, &history, cfg.nodes, cfg.settle, Some(&mut spent.game));
         let white_score = if pos.stm == WHITE { score } else { -score };
 

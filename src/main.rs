@@ -6,6 +6,7 @@ mod journal;
 mod nnue;
 mod params;
 mod play;
+mod plog;
 mod position;
 mod relabel;
 mod review;
@@ -51,10 +52,14 @@ fn main() {
     attacks::init();
     search::init_tables();
     nnue::init();
+    plog::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         None => uci::run(),
         Some("bench") => bench::run(args.get(1).and_then(|s| s.parse().ok())),
+        Some("lab") => plog::lab(&args[1..]),
+        Some("flags") => plog::flags(&args[1..]),
+        Some("label") => plog::label(&args[1..]),
         Some("perft") => {
             if !perft_suite() {
                 std::process::exit(1);

@@ -41,6 +41,7 @@ pub fn run(depth: Option<i32>) {
     let mut nodes = 0u64;
     for fen in POSITIONS {
         engine.new_game();
+        crate::plog::mark();
         engine.set_position(fen, &[]).unwrap_or_else(|e| panic!("bench position {fen}: {e}"));
         let limits = Limits { depth: Some(depth), silent: true, ..Limits::default() };
         let result = engine.go_sync(limits);
@@ -52,6 +53,7 @@ pub fn run(depth: Option<i32>) {
         );
         nodes += result.nodes;
     }
+    crate::plog::flush();
     let ms = start.elapsed().as_millis().max(1) as u64;
     println!("{nodes} nodes {} nps", nodes * 1000 / ms);
 }

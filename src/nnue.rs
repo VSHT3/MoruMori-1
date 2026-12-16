@@ -584,6 +584,17 @@ fn update_and_activate<const A: usize, const S: usize>(
     }
 }
 
+pub const OG: usize = 6;
+pub static OT: [f32; OG] = [1e9, 60.0, 80.0, 100.0, 150.0, 200.0];
+pub static mut O_HIST: [[u64; 200]; 4] = [[0; 200]; 4];
+pub struct Oracle { p: [[f32; 64]; 12], tempo: f32, has: [bool; MAX_PLY + 8], ev: [f32; MAX_PLY + 8], sr: [f32; MAX_PLY + 9], sn: [f32; MAX_PLY + 9],
+    sh: [[bool; 2]; MAX_PLY + 8], pub total: u64, pub skips: u64, pub wrong: u64, pub steps: u64, pub refr: u64 }
+const ORACLE0: Oracle = Oracle { p: [[0.0; 64]; 12], tempo: 0.0, has: [false; MAX_PLY + 8], ev: [0.0; MAX_PLY + 8], sr: [0.0; MAX_PLY + 9], sn: [0.0; MAX_PLY + 9],
+    sh: [[true; 2]; MAX_PLY + 8], total: 0, skips: 0, wrong: 0, steps: 0, refr: 0 };
+pub static mut OR: [Oracle; OG] = [ORACLE0; OG];
+fn oracle_push(ply: usize) {
+    unsafe { for g in 0..OG { let o = &mut *std::ptr::addr_of_mut!(OR[g]); o.has[ply] = false; o.sh[ply] = [false; 2]; o.sr[ply + 1] = 0.0; o.sn[ply + 1] = 0.0; } }
+}
 impl Accumulators {
     pub fn new() -> Accumulators {
         let empty = Entry {
@@ -612,6 +623,8 @@ impl Accumulators {
             }
             self.cache_net = net;
         }
+        unsafe { for g in 0..OG { let o = &mut *std::ptr::addr_of_mut!(OR[g]); o.has[0] = false; o.sh[0] = [true; 2]; o.sr[1] = 0.0; o.sn[1] = 0.0;
+            if o.total == 0 { for pc in 0..12 { let v = [100.0, 320.0, 330.0, 500.0, 950.0, 0.0][pc % 6]; for sq in 0..64 { o.p[pc][sq] = if pc < 6 { v } else { -v }; } } } } }
         let e = &mut self.stack[0];
         for persp in [WHITE, BLACK] {
             refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
@@ -624,6 +637,7 @@ impl Accumulators {
     /// ply of the position after the move.
     #[inline]
     pub fn push(&mut self, ply: usize, prev: &Position, mv: Move) {
+        oracle_push(ply);
         let e = &mut self.stack[ply];
         e.computed = [false; 2];
         e.refresh = [false; 2];
@@ -657,6 +671,7 @@ impl Accumulators {
     /// A null move changes no features.
     #[inline]
     pub fn push_null(&mut self, ply: usize) {
+        oracle_push(ply);
         let e = &mut self.stack[ply];
         e.computed = [false; 2];
         e.refresh = [false; 2];
@@ -693,6 +708,89 @@ impl Accumulators {
         };
         e.computed[persp] = true;
         sum
+    }
+
+    pub fn sides(&self, ply: usize) -> [&[i16]; 2] {
+        [&self.stack[ply].vals[WHITE], &self.stack[ply].vals[BLACK]]
+    }
+
+    /// Shadow test: predict this evaluation from the nearest really evaluated
+    /// ancestor plus learned per-piece-square differences.
+    pub fn oracle(&mut self, ply: usize, stm: usize, raw: i32, corr: i32, th: &[i32; 4]) {
+        unsafe {
+            let white = if stm == WHITE { raw } else { -raw } as f32;
+            for g in 0..OG {
+                let o = &mut *std::ptr::addr_of_mut!(OR[g]);
+                // walk back
+                let mut j = ply;
+                let mut sum = 0f32;
+                let mut n = 0;
+                let mut found = false;
+                while j > 0 && ply - j < 4 {
+                    let e = &self.stack[j];
+                    for k in 0..e.n_add as usize { sum += o.p[e.add[k].0 as usize][e.add[k].1 as usize]; n += 1; }
+                    for k in 0..e.n_sub as usize { sum -= o.p[e.sub[k].0 as usize][e.sub[k].1 as usize]; n += 1; }
+                    j -= 1;
+                    if o.has[j] { found = true; break; }
+                }
+                let mut skip = false;
+                if found {
+                    let dist = ply - j;
+                    let side = if stm == WHITE { 1.0 } else { -1.0 };
+                    let t = if dist % 2 == 1 { side * o.tempo } else { 0.0 };
+                    let sib = if o.sn[ply] > 0.0 { o.sr[ply] / (o.sn[ply] + 1.0) } else { 0.0 };
+                    let base = o.ev[j] + sum + t;
+                    let pred = base + sib;
+                    let err = white - pred;
+                    let ps = side * pred + corr as f32;
+                    if th[0] != i32::MIN {
+                        let d = th.iter().map(|&x| (ps - x as f32).abs()).fold(1e9f32, f32::min);
+                        skip = d > OT[g];
+                        if skip {
+                            o.skips += 1;
+                            if (ps >= th[0] as f32) != (raw + corr >= th[0]) { o.wrong += 1; }
+                        }
+                    }
+                    if g == 0 {
+                        let b = ((err.abs() / 5.0) as usize).min(199);
+                        O_HIST[dist.min(4) - 1][b] += 1;
+                    }
+                    if !skip {
+                        let e0 = (white - base).clamp(-400.0, 400.0);
+                        o.sr[ply] += e0; o.sn[ply] += 1.0;
+                        let step = 0.02 * err.clamp(-200.0, 200.0) / (n.max(1) as f32).sqrt();
+                        let mut j2 = ply;
+                        while j2 > j {
+                            let e = &self.stack[j2];
+                            for k in 0..e.n_add as usize { o.p[e.add[k].0 as usize][e.add[k].1 as usize] += step; }
+                            for k in 0..e.n_sub as usize { o.p[e.sub[k].0 as usize][e.sub[k].1 as usize] -= step; }
+                            j2 -= 1;
+                        }
+                        if dist % 2 == 1 { o.tempo += 0.001 * side * err.clamp(-200.0, 200.0); }
+                    }
+                }
+                o.total += 1;
+                if !skip {
+                    o.has[ply] = true;
+                    o.ev[ply] = white;
+                    for persp in [WHITE, BLACK] {
+                        if o.sh[ply][persp] { continue; }
+                        let mut j = ply;
+                        let inc = loop {
+                            if self.stack[j].refresh[persp] { break false; }
+                            j -= 1;
+                            if o.sh[j][persp] { break true; }
+                        };
+                        if inc { for i in j + 1..=ply { o.sh[i][persp] = true; o.steps += 1; } }
+                        else { o.sh[ply][persp] = true; o.refr += 1; }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn views(&self, ply: usize, stm: usize) -> (&[i16], &[i16]) {
+        (&self.stack[ply].vals[stm], &self.stack[ply].vals[stm ^ 1])
     }
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.

@@ -78,6 +78,26 @@ stored in the hash table; Move Overhead default 30 ms).
   on that of the 40/15 list** (240 games; a local estimate, not a list
   rating). 23 above 0.2.5's 3651 +/- 33, inside the margins, about two
   thirds of the direct +35.5.
+- Against stronger engines (the modern set of `scripts/gauntlet.sh`), 60+0.6,
+  60 games per opponent, one thread, 64 MB hash, 12 at a time, on the x86
+  lanes (12 Zen 4 cores each, E5.Flex), v0.2.6 built natively:
+
+  | Opponent (Blitz, 40/15) | oci5, `openings` v1: W, L, D | Score | Blitz | 40/15 | oci6, book v3: W, L, D | Score | Blitz | 40/15 |
+  |---|---|---|---|---|---|---|---|---|
+  | RubiChess 20240817 (3693, 3567) | 5, 24, 31 | 34.2% | 3579 | 3453 | 23, 29, 8 | 45.0% | 3658 | 3532 |
+  | Stockfish 12 (3657, 3542) | 4, 19, 37 | 37.5% | 3568 | 3453 | 23, 27, 10 | 46.7% | 3634 | 3519 |
+  | Seer 2.8.0 (3641, 3542) | 10, 15, 35 | 45.8% | 3612 | 3513 | 24, 30, 6 | 45.0% | 3606 | 3507 |
+  | Koivisto 9.0 (3632, 3522) | 10, 16, 34 | 45.0% | 3597 | 3487 | 23, 28, 9 | 45.8% | 3603 | 3493 |
+
+  Together, own openings v1 (oci5): **3590 +/- 28 on the scale of the CCRL
+  Blitz list and 3477 +/- 28 on that of the 40/15 list** (240 games). With
+  the v3 book (oci6; positions one side leads by 90-130 cp, played with
+  both colours): 3625 +/- 41 and 3513 +/- 41 (240 games, 14% draws against
+  57% on v1). Local estimates, not list ratings. Against these four the
+  v1 estimate is 84 below the one against Stockfish 10 and 11 above (that
+  one on Nimue). Logs and games: `data/runs/20261216-oci5x86/` and
+  `20261216-oci6x86/` on Nimue. Current `main` (G4 merged) is playing the
+  same gauntlet on oci5; its entry follows in EXPERIMENTS.md.
 - What we learned:
   - King buckets pay only with enough data. Four buckets on 0.2.4's 377M
     (`kb4`): +13.3 +/- 15.7; one bucket on 692M with the 1250-node data

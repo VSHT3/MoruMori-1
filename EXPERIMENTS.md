@@ -79,6 +79,10 @@ marked *uncertain*.
 | Quiescence exchange threshold -50 | +0.30 +/- 5.51 node clock, stopped at 5736 games | inconclusive |
 | Upcoming repetition by cuckoo tables (G1) | +1.10 +/- 3.57 node clock, book exhausted at 8192 games, LLR -1.82 | inconclusive |
 | Threat-aware quiet ordering and a check bonus (G5) | +7.59 +/- 5.22 node clock, v3 book (H1) | adopted |
+| Prior-move bonus after a fail low, weighted (G4) | +4.48 +/- 3.54 node clock, v3 book (H1) | adopted |
+| Singular extension from depth 6 instead of 8 (G13, first step) | +0.81 +/- 2.21 node clock, v3 book (H0) | rejected |
+| Continuation history 3 and 6 plies back at half weight (G11, first step) | +0.64 +/- 2.38 node clock, v3 book (H0) | rejected |
+| One ply less after each new best at a PV node (G18) | node clock SPRT running (oci1) | open |
 
 ### SPSA tune of all search constants (`scripts/spsa.py`)
 
@@ -520,6 +524,69 @@ To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
 - Code: merge `9693ae4` (branch `search/threat-order`, `5c141f0`).
   Bench: 1113152.
 
+### Prior-move bonus after a fail low, weighted (audit G4)
+
+- Date: 2026-12-16.
+- What and why: when no move raises alpha (not at the root, not in the
+  excluded-move search), the opponent's quiet move into the node gets a
+  history bonus: half the cutoff bonus for each of depth > 6, a PV or
+  expected cut node, and a move numbered above 10 in its node;
+  continuation rows fully, butterfly history half. Our earlier
+  `f_prior_hist` (every such move, full bonus) lost -22.2 at 20k nodes;
+  the references condition and weight it. Damián's agent.
+- Measured: node clock 10+0.1, `timemargin=60000`, oci3 (ARM, 46 cores,
+  datagen paused), 0.2.6 network, SPRT `0 10` normalised, 44 games at a
+  time, book v3 (the queue's 8192 lines), base `main` at `9693ae4` (bench
+  1113152). NodeTime 1615 against 1616 (level: base's median bench on
+  idle oci3; x86 bench ratio on nimue 0.9992).
+- Result: **+4.48 +/- 3.54** (nElo +12.65 +/- 9.99), 4650 games, W 1985
+  L 1925 D 740, pentanomial [3, 247, 1769, 299, 7], LLR 2.95, H1.
+- Verdict: adopted.
+- Code: merge `bfe412a` (branch `search/prior-bonus`, `8592d55`); the
+  merged `search.rs` is byte for byte the tested one. Bench 1066889.
+
+### Singular extension from depth 6 instead of 8 (audit G13, first step)
+
+- Date: 2026-12-16.
+- What and why: the references test the hash move for singularity from
+  depth 5 to 7 (Weiss measured +11.5 / +3.2 for lowering its gate); ours
+  started at 8. Only the gate changed. Damián's agent.
+- Measured: as G4 (oci3, v3 book, base `9693ae4`). NodeTime 1564 against
+  1574 (ratio 0.9936). Build bench 1247202.
+- Result: **+0.81 +/- 2.21** (nElo +2.21 +/- 6.01), 12826 games, W 5396
+  L 5366 D 2064, pentanomial [26, 748, 4835, 778, 26], LLR -2.97, H0.
+- Verdict: rejected, not merged.
+- Code: branch `search/se-depth` (`720e5ac`, merged with 0.2.6 in
+  `2aaf109`).
+
+### Continuation history 3 and 6 plies back at half weight (audit G11, first step)
+
+- Date: 2026-12-16.
+- What and why: quiet ordering, pruning and reductions read five
+  continuation rows (1, 2, 3, 4 and 6 plies back) instead of three; the
+  two new ones count half and get half the update. About 3% slower per
+  node. Damián's agent.
+- Measured: as G4 (oci3, v3 book, base `9693ae4`). NodeTime 1478 against
+  1486 (ratio 0.9948). Build bench 1032801.
+- Result: **+0.64 +/- 2.38** (nElo +1.74 +/- 6.52), 10922 games, W 4617
+  L 4597 D 1708, pentanomial [19, 643, 4115, 667, 17], LLR -2.95, H0.
+- Verdict: rejected, not merged.
+- Code: branch `search/cont-plies` (`e59a833`, merged with 0.2.6 in
+  `e1861d1`).
+
+### One ply less after each new best at a PV node (audit G18)
+
+- Date: 2026-12-16.
+- What and why: at a PV node, each move that raises alpha takes one ply
+  off the search of the remaining moves. Damián's agent. Build bench
+  848471.
+- Measured: as G4 but on oci1 (ARM, 46 cores), base `9693ae4`, NodeTime
+  1539 against 1561 (ratio 0.9860); started 19:55 UTC, log
+  `oci1:~/dsprt/alpha.log`, result line in nimue `~/dsprt/results.txt`.
+- Result: running.
+- Verdict: open.
+- Code: branch `search/alpha-raised` (`0f8831d`).
+
 ## Time management
 
 | Idea | Result | Verdict |
@@ -592,6 +659,7 @@ Architecture and size, output size, quantisation.
 | A wide network cut down to each root | worse than a network trained narrow | rejected (offline) |
 | Learning the output layer during the search | no better than a larger correction history | rejected (offline) |
 | Skipping evaluations far from the window (learned table, or a small network) | table: 29% skipped, 1.1% of those on the wrong side of beta | open, no games |
+| Format 3 (sparse, 8-bit inputs) with 4 king buckets on 0.2.6's 1.84B | 1024: -3.5 +/- 13.5, 768: +6.4 +/- 13.9 against 0.2.6 (clock, 600 games) | inconclusive |
 
 ### Width at small data (held-out loss only)
 
@@ -716,6 +784,31 @@ Architecture and size, output size, quantisation.
   `e7a339c`. Runs: `data/runs/20261216-kbdeep/` on Nimue.
 - To extend: 8 buckets, or more data again (the +28 -> +35 step from 774M
   to 1.84B has not flattened out); `kbdeep-all` against `kbdeep` directly.
+
+### Format 3 with four king buckets on 0.2.6's data (`qs1024kb4`, `qs768kb4`)
+
+- Date: 2026-12-16. NetFormat (Alex's agent).
+- What and why: network file format 3 (branch `experiment/netformat`:
+  8-bit inputs, pairwise product, sparse first layer, 16-32-1 head;
+  quantisation-aware with `--sparsity 0.01`) plus 0.2.6's four king
+  buckets with a shared part, trained on 0.2.6's whole list
+  (1,839,785,675 positions, 0.2.4's recipe, 16 passes), to see whether the
+  format's gain at small data holds at full data.
+- Measured: held-out loss `qs1024kb4` 0.002878 (3,289,184 bytes, bench
+  1223327), `qs768kb4` 0.002912 (2,469,472 bytes, bench 1063466); 0.2.6's
+  `kbdeep-all` 0.003029 (same list). Each built into the `netformat`
+  branch and played against v0.2.6 on the clock: 5+0.05, 600 games, one
+  thread, Hash 64, `openings` v1, 8 at a time on Nimue's fast cores.
+- Result: `qs1024kb4` **-3.47 +/- 13.53** (nElo -7.14 +/- 27.80), W 116
+  L 122 D 362, pentanomial [4, 62, 170, 64, 0]. `qs768kb4` **+6.37 +/-
+  13.94** (nElo +12.71 +/- 27.80), W 124 L 113 D 363, pentanomial [4, 55,
+  170, 68, 3].
+- Verdict: inconclusive. The lower held-out loss does not show on the
+  clock in 600 games; neither result separates from zero.
+- Code: branch `experiment/netformat`; runs and logs in
+  `data/runs/20261216-netformat/` on Nimue.
+- To extend: `qs768kb4` against v0.2.6 for more games (an SPRT) before
+  anything else is built on format 3.
 
 ### Output size sweep on the 0.2.0 network
 
@@ -1126,6 +1219,7 @@ volume.
 | Error-focused selection (`focus K T`) | 57.7 against 55.7 random and 52.1 all | rejected |
 | Label calibration to the 20,000-node scale | +7.1 against +1.1 for the recipe | inconclusive |
 | Rescore 0.2.5's 377M with 0.2.5 at 2500 nodes | -5.8 +/- 14.1 against 0.2.5 (clock, 600 games) | inconclusive, not repeated on more data |
+| Rescore 0.2.4's 377M with 0.2.6, in 0.2.6's 1.84B recipe | new label +1.2 +/- 13.4, half-and-half +9.3 +/- 13.3 against 0.2.6 (clock, 600 games) | inconclusive |
 
 ### More data
 
@@ -1410,6 +1504,36 @@ volume.
   (d15-big1024 at equal nodes, or a distilled or deep student once one
   is measured that far ahead), and test the half-and-half mix of old and
   new label before a bigger budget.
+
+### Rescoring 0.2.4's 377M with 0.2.6 inside 0.2.6's data (`rs026`, `rs026h`)
+
+- Date: 2026-12-16.
+- What and why: the step the 0.2.5 rescore left open: rescore with a
+  network clearly stronger than the one the data trained (0.2.6 beat 0.2.5
+  by +35.5), and try the half-and-half mix of old and new label.
+- Measured: the 15 files of 0.2.4's 377M searched again by `v0.2.6`
+  (engine and network) at soft 2500 nodes (about 4,000 spent per record),
+  chunks of 6M records spread over oci2, vivien, caelestia, gcp1, gcp2 and
+  Nimue, every chunk checked (no byte but the score changed). `rs026`:
+  0.2.6's training list with those files replaced by the new labels;
+  `rs026h`: replaced by the mean of old and new score. 0.2.6's recipe (768,
+  `--king-buckets 4 --shared-inputs`, 16 passes), 1,836,430,396 and
+  1,836,438,123 positions (3.40M and 3.39M dropped for extreme scores).
+  Held-out loss `rs026` 0.002998 (error against the score 0.002591,
+  against the result 0.078479), `rs026h` 0.002897 (0.002489, 0.078521);
+  0.2.6's `kbdeep-all` 0.003029 (score parts against different labels).
+  Clock: `engines/v0.2.6` with the network as EvalFile against v0.2.6,
+  5+0.05, 600 games, one thread, Hash 64, `openings` v1, 8 at a time on
+  Nimue's fast cores.
+- Result: `rs026` **+1.16 +/- 13.43** (nElo +2.40 +/- 27.80), W 111 L 109
+  D 380, pentanomial [3, 57, 178, 59, 3]. `rs026h` **+9.27 +/- 13.31**
+  (nElo +19.38 +/- 27.80), W 125 L 109 D 366, pentanomial [0, 55, 180, 59,
+  6].
+- Verdict: inconclusive. The mix leads the plain rescore by 8, inside the
+  margins; neither separates from 0.2.6.
+- Code: no change; scripts and logs in `data/runs/20261216-rescore026/`
+  on Nimue.
+- To extend: `rs026h` against v0.2.6 in an SPRT before rescoring more.
 
 ### Side positions from the search tree, and with captures pending
 

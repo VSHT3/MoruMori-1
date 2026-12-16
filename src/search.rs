@@ -1117,7 +1117,7 @@ impl Worker {
             // alternative, search it deeper.
             let mut ext = 0;
             if !root
-                && depth >= 8
+                && depth >= 6
                 && mv == tt_move
                 && excluded.is_none()
                 && (ply as i32) < self.root_depth * 2

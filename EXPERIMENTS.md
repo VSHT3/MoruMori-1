@@ -1391,6 +1391,7 @@ node count unchanged unless noted.
 | Hash table on huge pages | not measured | open |
 | Generator fixed costs | -2.3% cycles per record | adopted |
 | Trainer: dense products; compiled CUDA-graph step | 2.9x; 1.8 to 3x | adopted |
+| Trainer: king buckets as row sums (Triton), compiled | 2.2x for 4 buckets at 768 | adopted |
 | Start-up time and worker memory | launch 435 -> 5.1 ms; bench within noise | adopted |
 | Thread start and cache-line changes (unfinished branch) | speed within noise; no strength test | not taken |
 
@@ -1467,6 +1468,26 @@ node count unchanged unless noted.
   (`96aec59`). `torch.compile`, CUDA graph and fused AdamW: 1.8 to 3 times
   the positions per second on a busy Nimue, same held-out loss
   (`1f34938`). Adopted.
+
+### Trainer: king buckets as row sums
+
+- Date: 2026-12-16. With several king buckets the dense product needed the
+  positions split by bucket, whose counts the host read every step, so
+  such steps ran eagerly (no `torch.compile`, no CUDA graph). Now a bucketed
+  first layer sums the picked weight rows in a Triton kernel and its
+  gradient adds into them atomically (`train/sparse_rows.py`); the step is
+  compiled and recorded. torch's `embedding_bag` (same sum) was slower than
+  the split: 2.26M positions/s.
+- Measured on Nimue at full power, 768 hidden, 4 buckets with a shared part,
+  batch 16384: 2.61M -> 5.82M positions/s (2.23x) in memory, 5.68M with the
+  disk loader; 1 bucket, unchanged code, 6.37M. Gradients against the split
+  within 7e-7 relative. 3 passes over gen0+gen1 (16.5M positions), held-out
+  loss: split 0.006583 (seed 1) and 0.006566 (seed 2); row sums 0.006552 and
+  0.006575 (seed 1, two runs: the atomic additions are not bit-reproducible)
+  and 0.006542 (seed 2). Exported files have the same header and size; the
+  engine reproduces them exactly. One bucket keeps its dense path, and
+  `--eager` keeps the split, so earlier networks still reproduce bit for bit.
+- Verdict: adopted.
 
 ### Start-up time and worker memory
 

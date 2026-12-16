@@ -27,6 +27,8 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from sparse_rows import BH as SPARSE_BH, gather_sum
+
 RECORD = 32
 NOISY_FLAG = 2  # in byte 27, see src/datagen.rs
 EXPLORED_FLAG = 4
@@ -73,6 +75,9 @@ class Net(torch.nn.Module):
             with torch.no_grad():
                 self.ft_w.zero_()
         self.ft_b = torch.nn.Parameter(torch.zeros(hidden))
+        # Several king buckets: sum the picked rows (sparse_rows) instead of
+        # splitting the positions by bucket; see accumulate. Off for --eager.
+        self.sparse = self.n_buckets > 1 and hidden % SPARSE_BH == 0
         bound = 1 / math.sqrt(2 * hidden)
         self.out_w = torch.nn.Parameter(torch.empty(OUTPUT_BUCKETS, 2 * hidden).uniform_(-bound, bound))
         self.out_b = torch.nn.Parameter(torch.zeros(OUTPUT_BUCKETS))
@@ -81,6 +86,10 @@ class Net(torch.nn.Module):
         """First-layer weights as the engine will have them: [bucket, input, hidden]."""
         w = self.ft_w[: self.n_inputs].view(self.n_buckets, 768, self.hidden)
         return w + self.ft_shared if self.shared else w
+
+    def weight_table(self):
+        """input_weights as one table of rows, with the padding row after them."""
+        return torch.cat((self.input_weights().reshape(self.n_inputs, self.hidden), self.ft_w[self.n_inputs:]))
 
     def accumulate(self, idx):
         """One side's accumulator from its feature indices (padded to 32).
@@ -91,6 +100,11 @@ class Net(torch.nn.Module):
         whose gradient is a scatter in which thousands of positions collide
         on the same few rows.
         """
+        if self.sparse:
+            # The bucket split below needs the host every step, so a bucketed
+            # step could be neither compiled nor recorded; summing the rows
+            # has fixed shapes and runs about 2.2 times as fast (768 hidden).
+            return gather_sum(self.weight_table(), idx.contiguous(), self.n_inputs) + self.ft_b
         n = idx.shape[0]
         king = idx[:, 0] // 768  # the first entry is always a real piece
         local = torch.where(idx < self.n_inputs, idx - king[:, None] * 768, 768)
@@ -120,7 +134,7 @@ class Net(torch.nn.Module):
     def forward_by_lookup(self, us, them, bucket):
         """The same function written the obvious way, to check `forward` against."""
         pad = self.n_inputs
-        table = torch.cat((self.input_weights().reshape(pad, self.hidden), self.ft_w[pad:]))
+        table = self.weight_table()
         a = F.embedding_bag(us, table, padding_idx=pad, mode="sum") + self.ft_b
         b = F.embedding_bag(them, table, padding_idx=pad, mode="sum") + self.ft_b
         x = torch.cat((a.clamp(0, 1) ** 2, b.clamp(0, 1) ** 2), dim=1)
@@ -875,7 +889,13 @@ def main():
         if teacher.king_buckets != layout:
             teacher_unpack = Unpacker(teacher.king_buckets, device)
     # Whether the training step is compiled and recorded as a CUDA graph (below).
-    capture = not args.eager and net.n_buckets == 1 and (teacher is None or teacher.n_buckets == 1)
+    if args.eager:
+        # As before 2026-12-16: bucketed first layers by the bucket split.
+        net.sparse = False
+        if teacher is not None:
+            teacher.sparse = False
+    # A bucket split (a width the row sums do not take) cannot be recorded.
+    capture = not args.eager and all(m.n_buckets == 1 or m.sparse for m in (net, teacher) if m is not None)
     if capture:
         # The learning rate lives on the card, so that a recorded step reads
         # the current one.
@@ -989,9 +1009,9 @@ def main():
     # (which recording needs). Its loss and gradient are compiled first, which
     # joins the many small kernels of unpacking and the loss into a few: 40%
     # less card time per step for the 768-wide network. Compiling takes a few
-    # minutes the first time and seconds once PyTorch has it cached. The
-    # bucket split of several king buckets depends on the data, so that
-    # shape is neither compiled nor recorded.
+    # minutes the first time and seconds once PyTorch has it cached. With
+    # --eager, the bucket split of several king buckets depends on the data,
+    # which is why --eager steps are neither compiled nor recorded.
     # Triton's present default, set so that it does not warn of a change.
     os.environ.setdefault("TRITON_DEFAULT_FP_FUSION", "1")
     step_loss = torch.compile(loss_on) if capture else loss_on

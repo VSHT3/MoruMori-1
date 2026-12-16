@@ -36,9 +36,10 @@ fn main() {
         assert!(word(0) == 2, "{} has format version {}, this source reads version 2", path.display(), word(0));
         // Header bytes 56-59: the extra input sets, 0 for none (every
         // network before them), 1 for the threat inputs of src/threats.rs,
-        // 2 for those without pawns as targets, 3 for piece states, 4 for them with attacks by lesser pieces (see
+        // 2 for those without pawns as targets, 3 for piece states, 4 for them with attacks by lesser pieces, 5 for
+        // piece states as 8-bit differences from the plain rows (see
         // nnue::STATES).
-        assert!(word(13) <= 4, "{} uses input set {}, which this source does not know", path.display(), word(13));
+        assert!(word(13) <= 5, "{} uses input set {}, which this source does not know", path.display(), word(13));
         // Header bytes 60-63: how many accumulator values the threat inputs
         // feed, from the first; 0 for all of them.
         shape = (word(1), word(2), word(3), bytes[20..52].try_into().unwrap(), word(13), word(14));
@@ -67,6 +68,8 @@ fn main() {
          /// 3 piece states, 4 piece states with attacks by lesser pieces (src/nnue.rs, STATES).\n\
          pub const THREAT_SET: u32 = {threats};\n\
          pub const THREATS: bool = THREAT_SET == 1 || THREAT_SET == 2;\n\
+         /// Input set 5: piece states as 8-bit rows added to the plain ones (src/nnue.rs, STATE_ROWS).\n\
+         pub const STATE_ROWS: bool = THREAT_SET == 5;\n\
          /// Inputs per piece and square: 4 with piece states (attacked, defended), 8 with set 4, else 1.\n\
          pub const STATES: usize = if THREAT_SET == 3 {{ 4 }} else if THREAT_SET == 4 {{ 8 }} else {{ 1 }};\n\
          /// Accumulator values the threat inputs feed, from the first.\n\

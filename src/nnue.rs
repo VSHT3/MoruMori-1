@@ -39,8 +39,19 @@ const MAGIC: &[u8; 4] = b"MGNA";
 const VERSION: u32 = 2;
 const HEADER: usize = 64;
 
-/// Rows of threat weights: none when the network has no threat inputs.
-const THREAT_ROWS: usize = if THREATS { threats::FEATURES } else { 0 };
+/// Rows of 8-bit weights: one per threat feature with threat inputs, one
+/// per piece, square and state other than the first (shared by the king
+/// buckets) with input set 5, else none.
+const THREAT_ROWS: usize = if THREATS {
+    threats::FEATURES
+} else if STATE_ROWS {
+    3 * 768
+} else {
+    0
+};
+
+/// Whether the network's inputs depend on the piece states (sets 3-5).
+const PIECE_STATES: bool = STATES > 1 || STATE_ROWS;
 
 #[repr(C, align(64))]
 pub struct Network {
@@ -56,7 +67,8 @@ pub struct Network {
     /// One row of 8-bit weights per threat feature, in 255ths, for the first
     /// THREAT_WIDTH values of the accumulator (all of them by default). At most 127
     /// in magnitude, so that the at most 256 threats of a position cannot
-    /// overflow their 16-bit accumulator.
+    /// overflow their 16-bit accumulator. With input set 5 instead the
+    /// difference a piece's state makes to its row (see `state_row`).
     threat_weights: [[i8; THREAT_WIDTH]; THREAT_ROWS],
 }
 
@@ -116,7 +128,7 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
         ));
     }
     let width = if word(14) == 0 { HIDDEN as u32 } else { word(14) };
-    if word(13) != THREAT_SET || (THREATS && width != THREAT_WIDTH as u32) {
+    if word(13) != THREAT_SET || (THREAT_ROWS > 0 && width != THREAT_WIDTH as u32) {
         return Err(format!("network input set {} (width {width}) does not match this build ({THREAT_SET}, {THREAT_WIDTH})", word(13)));
     }
     let qb = word(12) as i32;
@@ -162,7 +174,8 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     // 32 pieces add their weights to an accumulator, and every activation
     // is at most QA.
     let largest = |values: &[i16]| values.iter().map(|w| w.unsigned_abs() as u64).max().unwrap_or(0);
-    let input = net.ft_weights.iter().map(|row| largest(row)).max().unwrap_or(0);
+    let input = net.ft_weights.iter().map(|row| largest(row)).max().unwrap_or(0)
+        + if STATE_ROWS { net.threat_weights.iter().flatten().map(|w| w.unsigned_abs() as u64).max().unwrap_or(0) } else { 0 };
     if 32 * input + largest(&net.ft_bias) > i16::MAX as u64 {
         return Err("network input weights could overflow an accumulator".into());
     }
@@ -272,9 +285,145 @@ fn row(net: &Network, feature: usize) -> &[i16; HIDDEN] {
     unsafe { net.ft_weights.get_unchecked(feature) }
 }
 
+/// Input set 5: the 8-bit row of a piece in a state other than the first
+/// (`piece` carries the state as for `feature`), added to the plain row on
+/// the first THREAT_WIDTH values. Shared by the king buckets.
+#[inline(always)]
+fn state_row(net: &Network, persp: usize, v: View, piece: usize, sq: usize) -> &[i8; THREAT_WIDTH] {
+    debug_assert!(STATE_ROWS && piece >> 4 >= 1 && piece >> 4 < 4 && piece & 15 < 12);
+    let i = ((piece >> 4) - 1) * 768 + unsafe { *PIECE_OFFSET.get_unchecked(persp).get_unchecked(piece & 15) } + (sq ^ v.flip);
+    unsafe { net.threat_weights.get_unchecked(i) }
+}
+
+/// `out[..THREAT_WIDTH] += Σ add - Σ sub` over 8-bit rows.
+#[inline(always)]
+fn add_sub_state_rows<'a>(
+    out: &mut [i16; HIDDEN],
+    add: impl Iterator<Item = &'a [i8; THREAT_WIDTH]>,
+    sub: impl Iterator<Item = &'a [i8; THREAT_WIDTH]>,
+) {
+    for w in add {
+        for i in 0..THREAT_WIDTH {
+            out[i] = out[i].wrapping_add(w[i] as i16);
+        }
+    }
+    for w in sub {
+        for i in 0..THREAT_WIDTH {
+            out[i] = out[i].wrapping_sub(w[i] as i16);
+        }
+    }
+}
+
+/// The rows of one update: 16-bit rows to add and remove, and (input set 5)
+/// 8-bit rows to add and remove on the first THREAT_WIDTH values. Kept as
+/// addresses so that each is worked out once, not once per slice.
+struct Rows<'a> {
+    add: [&'a [i16; HIDDEN]; ROW_SLOTS],
+    sub: [&'a [i16; HIDDEN]; ROW_SLOTS],
+    add8: [&'a [i8; THREAT_WIDTH]; STATE_SLOTS],
+    sub8: [&'a [i8; THREAT_WIDTH]; STATE_SLOTS],
+    n: [usize; 4],
+}
+
+/// Room in `Rows`: every piece of a board, and the move's own.
+const ROW_SLOTS: usize = if STATES > 1 { 34 } else { 2 };
+const STATE_SLOTS: usize = if STATE_ROWS { 34 } else { 0 };
+static ZERO_ROW: [i16; HIDDEN] = [0; HIDDEN];
+static ZERO_ROW8: [i8; THREAT_WIDTH] = [0; THREAT_WIDTH];
+
+impl<'a> Rows<'a> {
+    #[inline(always)]
+    fn new(
+        add: impl Iterator<Item = &'a [i16; HIDDEN]>,
+        sub: impl Iterator<Item = &'a [i16; HIDDEN]>,
+        add8: impl Iterator<Item = &'a [i8; THREAT_WIDTH]>,
+        sub8: impl Iterator<Item = &'a [i8; THREAT_WIDTH]>,
+    ) -> Rows<'a> {
+        let mut r = Rows {
+            add: [&ZERO_ROW; ROW_SLOTS],
+            sub: [&ZERO_ROW; ROW_SLOTS],
+            add8: [&ZERO_ROW8; STATE_SLOTS],
+            sub8: [&ZERO_ROW8; STATE_SLOTS],
+            n: [0; 4],
+        };
+        for w in add {
+            r.add[r.n[0]] = w;
+            r.n[0] += 1;
+        }
+        for w in sub {
+            r.sub[r.n[1]] = w;
+            r.n[1] += 1;
+        }
+        for w in add8 {
+            r.add8[r.n[2]] = w;
+            r.n[2] += 1;
+        }
+        for w in sub8 {
+            r.sub8[r.n[3]] = w;
+            r.n[3] += 1;
+        }
+        r
+    }
+}
+
+/// `add_sub_mixed` fused with `activate` over the result for `weights`.
+#[inline(always)]
+fn mixed_and_activate(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], r: &Rows, weights: &[i16]) -> i32 {
+    debug_assert!(weights.len() == HIDDEN);
+    #[cfg(target_feature = "avx2")]
+    if HIDDEN % 64 == 0 && THREAT_WIDTH % 64 == 0 {
+        return unsafe { avx2::mixed_output_sum(weights.as_ptr(), out.as_mut_ptr(), src.as_ptr(), r) };
+    }
+    add_sub_mixed(out, src, r);
+    activate(out, weights)
+}
+
+/// `out = src + Σ add - Σ sub` over the rows of `r`, a slice of the
+/// accumulator at a time so that each value is read and written once.
+#[inline(always)]
+fn add_sub_mixed(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], r: &Rows) {
+    let (a, s, a8, s8) = (&r.add[..r.n[0]], &r.sub[..r.n[1]], &r.add8[..r.n[2]], &r.sub8[..r.n[3]]);
+    let (na, ns, na8, ns8) = (a.len(), s.len(), a8.len(), s8.len());
+    const TILE: usize = if HIDDEN % 64 == 0 && THREAT_WIDTH % 64 == 0 { 64 } else { 16 };
+    let mut t = 0;
+    while t < HIDDEN {
+        let mut tile: [i16; TILE] = src[t..t + TILE].try_into().unwrap();
+        for w in &a[..na] {
+            let w = &w[t..t + TILE];
+            for i in 0..TILE {
+                tile[i] = tile[i].wrapping_add(w[i]);
+            }
+        }
+        for w in &s[..ns] {
+            let w = &w[t..t + TILE];
+            for i in 0..TILE {
+                tile[i] = tile[i].wrapping_sub(w[i]);
+            }
+        }
+        if t < THREAT_WIDTH {
+            for w in &a8[..na8] {
+                let w = &w[t..t + TILE];
+                for i in 0..TILE {
+                    tile[i] = tile[i].wrapping_add(w[i] as i16);
+                }
+            }
+            for w in &s8[..ns8] {
+                let w = &w[t..t + TILE];
+                for i in 0..TILE {
+                    tile[i] = tile[i].wrapping_sub(w[i] as i16);
+                }
+            }
+        }
+        out[t..t + TILE].copy_from_slice(&tile);
+        t += TILE;
+    }
+}
+
 /// Pieces added and removed by one move, at most: with piece states, the
 /// move's own two and one per other piece whose state changes.
 const MAX_CHANGES: usize = if STATES > 1 { 34 } else { 2 };
+/// State rows added and removed by one move, at most (input set 5).
+const MAX_STATE_CHANGES: usize = if STATE_ROWS { 34 } else { 0 };
 
 #[derive(Clone, Copy)]
 #[repr(C, align(64))]
@@ -289,6 +438,12 @@ struct Entry {
     /// the piece, filled in by `complete_states`.
     add: [(u8, u8); MAX_CHANGES],
     sub: [(u8, u8); MAX_CHANGES],
+    /// Input set 5: the state rows to add and remove, (piece with its
+    /// state, square), filled in by `complete_states`.
+    n_state_add: u8,
+    n_state_sub: u8,
+    state_add: [(u8, u8); MAX_STATE_CHANGES],
+    state_sub: [(u8, u8); MAX_STATE_CHANGES],
     /// With piece states: the board's states (see `piece_states`), and
     /// whether they and the state changes are known.
     states: States,
@@ -313,13 +468,9 @@ impl States {
         (((self.attacked >> sq) & 1) << 4 | ((self.defended >> sq) & 1) << 5 | ((self.lesser >> sq) & 1) << 6) as u8
     }
 
-    /// The squares of the pieces in state `s`: all of them without piece
-    /// states.
+    /// The squares of the pieces in state `s`.
     #[inline(always)]
     fn mask(self, s: usize) -> u64 {
-        if STATES == 1 {
-            return !0;
-        }
         let pick = |set: u64, on: bool| if on { set } else { !set };
         pick(self.attacked, s & 1 != 0) & pick(self.defended, s & 2 != 0) & pick(self.lesser, s & 4 != 0)
     }
@@ -562,32 +713,15 @@ fn add2_sub2(
     }
 }
 
-/// `out = src + Σ add - Σ sub` over any number of rows, a slice of the
-/// accumulator at a time so that each value is read and written once.
+/// `out = src + Σ add - Σ sub` over any number of rows (see `add_sub_mixed`).
 #[inline(always)]
 fn add_sub_rows<'a>(
     out: &mut [i16; HIDDEN],
     src: &[i16; HIDDEN],
-    add: impl Iterator<Item = &'a [i16; HIDDEN]> + Clone,
-    sub: impl Iterator<Item = &'a [i16; HIDDEN]> + Clone,
+    add: impl Iterator<Item = &'a [i16; HIDDEN]>,
+    sub: impl Iterator<Item = &'a [i16; HIDDEN]>,
 ) {
-    const TILE: usize = if HIDDEN % 128 == 0 { 128 } else { 16 };
-    let mut t = 0;
-    while t < HIDDEN {
-        let mut tile: [i16; TILE] = src[t..t + TILE].try_into().unwrap();
-        for w in add.clone() {
-            for i in 0..TILE {
-                tile[i] = tile[i].wrapping_add(w[t + i]);
-            }
-        }
-        for w in sub.clone() {
-            for i in 0..TILE {
-                tile[i] = tile[i].wrapping_sub(w[t + i]);
-            }
-        }
-        out[t..t + TILE].copy_from_slice(&tile);
-        t += TILE;
-    }
+    add_sub_mixed(out, src, &Rows::new(add, sub, std::iter::empty(), std::iter::empty()));
 }
 
 /// Bring the cached accumulator for this view's orientation in line with
@@ -607,7 +741,7 @@ fn refresh(
     let (mut added, mut removed) = ([0usize; 32], [0usize; 32]);
     let (mut n_add, mut n_sub) = (0, 0);
     for s in 0..STATES {
-        let (in_now, in_was) = (states.mask(s), c.states.mask(s));
+        let (in_now, in_was) = if STATES > 1 { (states.mask(s), c.states.mask(s)) } else { (!0, !0) };
         for colour in [WHITE, BLACK] {
             for pt in PAWN..=KING {
                 let now = pos.pieces[pt] & pos.colors[colour] & in_now;
@@ -622,6 +756,28 @@ fn refresh(
                 while bits != 0 {
                     removed[n_sub] = feature(persp, v, piece, pop_lsb(&mut bits));
                     n_sub += 1;
+                }
+            }
+        }
+    }
+    // Input set 5: the state rows of the pieces whose state or square differs.
+    let (mut s_added, mut s_removed) = ([(0usize, 0usize); 32], [(0usize, 0usize); 32]);
+    let (mut n_s_add, mut n_s_sub) = (0, 0);
+    if STATE_ROWS {
+        for s in 1..4 {
+            let (in_now, in_was) = (states.mask(s), c.states.mask(s));
+            for piece in 0..12 {
+                let now = pos.pieces[piece % 6] & pos.colors[piece / 6] & in_now;
+                let was = c.pieces[piece % 6] & c.colors[piece / 6] & in_was;
+                let mut bits = now & !was;
+                while bits != 0 {
+                    s_added[n_s_add] = (s << 4 | piece, pop_lsb(&mut bits));
+                    n_s_add += 1;
+                }
+                let mut bits = was & !now;
+                while bits != 0 {
+                    s_removed[n_s_sub] = (s << 4 | piece, pop_lsb(&mut bits));
+                    n_s_sub += 1;
                 }
             }
         }
@@ -660,6 +816,11 @@ fn refresh(
         out[t..t + TILE].copy_from_slice(&tile);
         t += TILE;
     }
+    if STATE_ROWS && n_s_add + n_s_sub > 0 {
+        let w = |&(piece, sq): &(usize, usize)| state_row(net, persp, v, piece, sq);
+        add_sub_state_rows(&mut c.vals, s_added[..n_s_add].iter().map(w), s_removed[..n_s_sub].iter().map(w));
+        *out = c.vals;
+    }
 }
 
 /// The output layer on x86-64: clamping by saturation, and several sums so
@@ -684,6 +845,59 @@ mod avx2 {
             let p = _mm256_packus_epi16(a, b);
             let zero = _mm256_setzero_si256();
             (_mm256_unpacklo_epi8(p, zero), _mm256_unpackhi_epi8(p, zero))
+        }
+    }
+
+    /// `mixed_and_activate`, 64 values at a time, so that the loops over
+    /// the rows run once per 64 values; needs HIDDEN and THREAT_WIDTH to be
+    /// multiples of 64 (`mixed_and_activate` checks).
+    #[inline(always)]
+    pub unsafe fn mixed_output_sum(w: *const i16, out: *mut i16, src: *const i16, r: &super::Rows) -> i32 {
+        let (a, s, a8, s8) = (&r.add[..r.n[0]], &r.sub[..r.n[1]], &r.add8[..r.n[2]], &r.sub8[..r.n[3]]);
+        unsafe {
+            let row8 = |p: *const i8, i: usize, k: usize| _mm256_cvtepi8_epi16(_mm_loadu_si128(p.add(i + 16 * k).cast()));
+            let mut sum = [_mm256_setzero_si256(); 4];
+            let mut i = 0;
+            while i < HIDDEN {
+                let mut v = [load(src.add(i)), load(src.add(i + 16)), load(src.add(i + 32)), load(src.add(i + 48))];
+                for x in a {
+                    for k in 0..4 {
+                        v[k] = _mm256_add_epi16(v[k], load(x.as_ptr().add(i + 16 * k)));
+                    }
+                }
+                for x in s {
+                    for k in 0..4 {
+                        v[k] = _mm256_sub_epi16(v[k], load(x.as_ptr().add(i + 16 * k)));
+                    }
+                }
+                if i < super::THREAT_WIDTH {
+                    for x in a8 {
+                        for k in 0..4 {
+                            v[k] = _mm256_add_epi16(v[k], row8(x.as_ptr(), i, k));
+                        }
+                    }
+                    for x in s8 {
+                        for k in 0..4 {
+                            v[k] = _mm256_sub_epi16(v[k], row8(x.as_ptr(), i, k));
+                        }
+                    }
+                }
+                for k in 0..4 {
+                    _mm256_storeu_si256(out.add(i + 16 * k).cast(), v[k]);
+                }
+                let (x0, x1) = clamp2(v[0], v[1]);
+                let (x2, x3) = clamp2(v[2], v[3]);
+                sum[0] = term(sum[0], x0, w.add(i));
+                sum[1] = term(sum[1], x1, w.add(i + 16));
+                sum[2] = term(sum[2], x2, w.add(i + 32));
+                sum[3] = term(sum[3], x3, w.add(i + 48));
+                i += 64;
+            }
+            let total = _mm256_add_epi32(_mm256_add_epi32(sum[0], sum[1]), _mm256_add_epi32(sum[2], sum[3]));
+            let t = _mm_add_epi32(_mm256_castsi256_si128(total), _mm256_extracti128_si256::<1>(total));
+            let t = _mm_add_epi32(t, _mm_shuffle_epi32::<0b01_00_11_10>(t));
+            let t = _mm_add_epi32(t, _mm_shuffle_epi32::<0b00_00_00_01>(t));
+            _mm_cvtsi128_si32(t)
         }
     }
 
@@ -875,6 +1089,10 @@ impl Accumulators {
             n_sub: 0,
             add: [(0, 0); MAX_CHANGES],
             sub: [(0, 0); MAX_CHANGES],
+            n_state_add: 0,
+            n_state_sub: 0,
+            state_add: [(0, 0); MAX_STATE_CHANGES],
+            state_sub: [(0, 0); MAX_STATE_CHANGES],
             states: States::default(),
             states_known: false,
         };
@@ -908,7 +1126,7 @@ impl Accumulators {
             self.cache_net = net;
         }
         let e = &mut self.stack[0];
-        if STATES > 1 {
+        if PIECE_STATES {
             e.states = piece_states(pos);
             e.states_known = true;
         }
@@ -930,13 +1148,14 @@ impl Accumulators {
     /// ply of the position after the move.
     #[inline]
     pub fn push(&mut self, ply: usize, prev: &Position, mv: Move) {
-        if STATES > 1 {
+        if PIECE_STATES {
             self.complete_states(ply - 1, prev);
         }
         let e = &mut self.stack[ply];
         e.computed = [false; 2];
         e.refresh = [false; 2];
         e.states_known = false;
+        (e.n_state_add, e.n_state_sub) = (0, 0);
         let us = prev.stm;
         let (from, to) = (mv.from(), mv.to());
         let piece = prev.piece_on(from);
@@ -986,7 +1205,7 @@ impl Accumulators {
     /// A null move changes no features.
     #[inline]
     pub fn push_null(&mut self, ply: usize, prev: &Position) {
-        if STATES > 1 {
+        if PIECE_STATES {
             self.complete_states(ply - 1, prev);
         }
         let (before, after) = self.stack.split_at_mut(ply);
@@ -995,6 +1214,7 @@ impl Accumulators {
         e.refresh = [false; 2];
         e.n_add = 0;
         e.n_sub = 0;
+        (e.n_state_add, e.n_state_sub) = (0, 0);
         // The same board: the same piece states.
         (e.states, e.states_known) = (before[ply - 1].states, true);
         if THREATS {
@@ -1024,6 +1244,36 @@ impl Accumulators {
         // The root has no move (and without a network nothing reset it).
         let Some(p) = before.last() else { return };
         debug_assert!(p.states_known);
+        if STATE_ROWS {
+            // The plain rows stay as the move made them; each piece whose
+            // state is not the first also has a state row, on its square.
+            let (mut na, mut ns) = (0, 0);
+            let mut touched = 0;
+            for &(piece, sq) in &e.sub[..e.n_sub as usize] {
+                touched |= bit(sq as usize);
+                let b = p.states.bits(sq as usize);
+                e.state_sub[ns] = (piece | b, sq);
+                ns += (b != 0) as usize;
+            }
+            for &(piece, sq) in &e.add[..e.n_add as usize] {
+                touched |= bit(sq as usize);
+                let b = states.bits(sq as usize);
+                e.state_add[na] = (piece | b, sq);
+                na += (b != 0) as usize;
+            }
+            let mut changed = states.changed(p.states) & !touched;
+            while changed != 0 {
+                let sq = pop_lsb(&mut changed);
+                let piece = pos.board[sq];
+                let (old, new) = (p.states.bits(sq), states.bits(sq));
+                e.state_sub[ns] = (piece | old, sq as u8);
+                ns += (old != 0) as usize;
+                e.state_add[na] = (piece | new, sq as u8);
+                na += (new != 0) as usize;
+            }
+            (e.n_state_add, e.n_state_sub) = (na as u8, ns as u8);
+            return;
+        }
         let mut touched = 0;
         for c in &mut e.sub[..e.n_sub as usize] {
             touched |= bit(c.1 as usize);
@@ -1051,12 +1301,24 @@ impl Accumulators {
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
         let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
         let out = &mut e.vals[persp];
-        match (e.n_add, e.n_sub) {
-            (1, 1) => add_sub(out, src, w(e.add[0]), w(e.sub[0])),
-            (1, 2) => add_sub2(out, src, w(e.add[0]), w(e.sub[0]), w(e.sub[1])),
-            (2, 2) => add2_sub2(out, src, w(e.add[0]), w(e.add[1]), w(e.sub[0]), w(e.sub[1])),
-            (0, 0) => *out = *src,
-            (a, s) => add_sub_rows(out, src, e.add[..a as usize].iter().map(|&c| w(c)), e.sub[..s as usize].iter().map(|&c| w(c))),
+        if STATE_ROWS && e.n_state_add + e.n_state_sub > 0 {
+            // Plain and state rows in one pass over the accumulator.
+            let s = |&(piece, sq): &(u8, u8)| state_row(net, persp, v, piece as usize, sq as usize);
+            let rows = Rows::new(
+                e.add[..e.n_add as usize].iter().map(|&c| w(c)),
+                e.sub[..e.n_sub as usize].iter().map(|&c| w(c)),
+                e.state_add[..e.n_state_add as usize].iter().map(s),
+                e.state_sub[..e.n_state_sub as usize].iter().map(s),
+            );
+            add_sub_mixed(out, src, &rows);
+        } else {
+            match (e.n_add, e.n_sub) {
+                (1, 1) => add_sub(out, src, w(e.add[0]), w(e.sub[0])),
+                (1, 2) => add_sub2(out, src, w(e.add[0]), w(e.sub[0]), w(e.sub[1])),
+                (2, 2) => add2_sub2(out, src, w(e.add[0]), w(e.add[1]), w(e.sub[0]), w(e.sub[1])),
+                (0, 0) => *out = *src,
+                (a, s) => add_sub_rows(out, src, e.add[..a as usize].iter().map(|&c| w(c)), e.sub[..s as usize].iter().map(|&c| w(c))),
+            }
         }
         e.computed[persp] = true;
     }
@@ -1064,6 +1326,20 @@ impl Accumulators {
     /// The last step of `update`, fused with the output layer's sum over the
     /// result for `weights`.
     fn update_activate(&mut self, net: &Network, ply: usize, persp: usize, v: View, weights: &[i16]) -> i32 {
+        if STATE_ROWS && self.stack[ply].n_state_add + self.stack[ply].n_state_sub > 0 {
+            let (before, after) = self.stack.split_at_mut(ply);
+            let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
+            let w = |&(piece, sq): &(u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
+            let s = |&(piece, sq): &(u8, u8)| state_row(net, persp, v, piece as usize, sq as usize);
+            let rows = Rows::new(
+                e.add[..e.n_add as usize].iter().map(w),
+                e.sub[..e.n_sub as usize].iter().map(w),
+                e.state_add[..e.n_state_add as usize].iter().map(s),
+                e.state_sub[..e.n_state_sub as usize].iter().map(s),
+            );
+            e.computed[persp] = true;
+            return mixed_and_activate(&mut e.vals[persp], src, &rows, weights);
+        }
         let (before, after) = self.stack.split_at_mut(ply);
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
         let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
@@ -1074,8 +1350,13 @@ impl Accumulators {
             (2, 2) => update_and_activate(out, src, [w(e.add[0]), w(e.add[1])], [w(e.sub[0]), w(e.sub[1])], weights),
             (0, 0) => update_and_activate::<0, 0>(out, src, [], [], weights),
             (a, s) => {
-                add_sub_rows(out, src, e.add[..a as usize].iter().map(|&c| w(c)), e.sub[..s as usize].iter().map(|&c| w(c)));
-                activate(out, weights)
+                let rows = Rows::new(
+                    e.add[..a as usize].iter().map(|&c| w(c)),
+                    e.sub[..s as usize].iter().map(|&c| w(c)),
+                    std::iter::empty(),
+                    std::iter::empty(),
+                );
+                mixed_and_activate(out, src, &rows, weights)
             }
         };
         e.computed[persp] = true;
@@ -1163,7 +1444,7 @@ impl Accumulators {
         if THREATS {
             return self.evaluate_with_threats(net, pos, ply);
         }
-        if STATES > 1 {
+        if PIECE_STATES {
             self.complete_states(ply, pos);
         }
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
@@ -1225,7 +1506,7 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     bytes[20..52].copy_from_slice(&KING_BUCKETS);
     bytes[52..56].copy_from_slice(&64u32.to_le_bytes());
     bytes[56..60].copy_from_slice(&THREAT_SET.to_le_bytes());
-    bytes[60..64].copy_from_slice(&(if THREATS { THREAT_WIDTH as u32 } else { 0 }).to_le_bytes());
+    bytes[60..64].copy_from_slice(&(if THREAT_ROWS > 0 { THREAT_WIDTH as u32 } else { 0 }).to_le_bytes());
     // Output weights are kept small enough for any hidden size to pass the
     // overflow checks in `parse`.
     let inputs = INPUT_BUCKETS * 768 * STATES * HIDDEN + HIDDEN;

@@ -59,7 +59,7 @@ THREAT_FEATURES = 75_040
 THREAT_CLIP = 127 / QA
 KING = 5
 # Input sets 3 and 4 (piece states): inputs per piece and square.
-STATE_COUNT = {3: 4, 4: 8}
+STATE_COUNT = {3: 4, 4: 8, 5: 4}
 # Piece values for "attacked by a lesser piece" (set 4), by piece type.
 VALUE = [1, 3, 3, 5, 9, 100]
 
@@ -254,15 +254,24 @@ class Net(torch.nn.Module):
         # buckets and starting at zero.
         self.states = STATE_COUNT.get(threats, 1)
         self.n_features = self.n_inputs * self.states
+        # Input set 5: the state differences are 8-bit rows of their own in
+        # the engine (clipped like the threat weights), for the first
+        # `threat_width` accumulator values.
+        self.state_rows = threats == 5
         if self.states > 1:
-            self.ft_st = torch.nn.Parameter(torch.zeros(self.states - 1, 768, hidden))
+            width = self.threat_width if self.state_rows else hidden
+            self.ft_st = torch.nn.Parameter(torch.zeros(self.states - 1, 768, width))
+
+    def state_differences(self):
+        """The per-state differences over the whole accumulator: [states - 1, 768, hidden]."""
+        return F.pad(self.ft_st, (0, self.hidden - self.ft_st.shape[2]))
 
     def input_weights(self):
         """First-layer weights as the engine will have them: [bucket, input, hidden]."""
         w = self.ft_w[: self.n_inputs].view(self.n_buckets, 768, self.hidden)
         w = w + self.ft_shared if self.shared else w
         if self.states > 1:
-            w = torch.cat([w[:, None], w[:, None] + self.ft_st[None]], 1).reshape(self.n_buckets, self.n_features // self.n_buckets, self.hidden)
+            w = torch.cat([w[:, None], w[:, None] + self.state_differences()[None]], 1).reshape(self.n_buckets, self.n_features // self.n_buckets, self.hidden)
         return w
 
     def accumulate(self, idx):
@@ -333,7 +342,9 @@ class Net(torch.nn.Module):
         self.out_w.clamp_(-OUT_CLIP, OUT_CLIP)
         if self.pair:
             self.ft_t.clamp_(-THREAT_CLIP, THREAT_CLIP)
-        if self.states > 1:
+        if self.state_rows:
+            self.ft_st.clamp_(-THREAT_CLIP, THREAT_CLIP)
+        elif self.states > 1:
             # Each combined weight within the clip, in every bucket.
             w = self.ft_w[: self.n_inputs].view(self.n_buckets, 768, self.hidden)
             w = w + self.ft_shared if self.shared else w
@@ -342,18 +353,30 @@ class Net(torch.nn.Module):
 
     def quantised(self):
         """Integer weights as the engine uses them, the output scale QB, and
-        the threat weights (None without threat inputs)."""
+        the 8-bit weights (threat rows, or with input set 5 the state rows;
+        None without them). With set 5 the input rows are given combined,
+        each the sum of its two integer parts, as the engine adds them."""
         # Two limits on the output scale: the weights must fit in 8 bits, and
         # the engine's 32-bit sum over both accumulators must not overflow
         # even with every activation at its maximum.
         w = self.out_w.detach().abs()
         qb = int(min(MAX_QB, 127 / w.max().item(), 0.99 * 2 ** 31 / QA ** 2 / w.sum(1).max().item()))
         q = lambda t, s: torch.round(t.detach().double() * s).cpu().numpy().astype(np.int64)
-        ft_w, ft_b = q(self.input_weights().reshape(self.n_features, self.hidden), QA), q(self.ft_b, QA)
+        ft_t = None
+        if self.state_rows:
+            base = self.ft_w[: self.n_inputs].view(self.n_buckets, 768, self.hidden)
+            base = q(base + self.ft_shared if self.shared else base, QA)
+            ft_t = q(self.ft_st, QA)
+            assert np.abs(ft_t).max() <= 127
+            full = np.pad(ft_t, ((0, 0), (0, 0), (0, self.hidden - ft_t.shape[2])))
+            ft_w = np.concatenate([base[:, None], base[:, None] + full[None]], 1).reshape(self.n_features, self.hidden)
+            ft_t = ft_t.reshape(-1, ft_t.shape[2])
+        else:
+            ft_w = q(self.input_weights().reshape(self.n_features, self.hidden), QA)
+        ft_b = q(self.ft_b, QA)
         out_w, out_b = q(self.out_w, qb), q(self.out_b, QA * qb)
         assert np.abs(ft_w).max() < 32768 and np.abs(ft_b).max() < 32768 and np.abs(out_w).max() <= 127
         assert QA * QA * int(np.abs(out_w).sum(1).max()) < 2 ** 31, "the engine's output sum could overflow"
-        ft_t = None
         if self.pair:
             ft_t = q(self.ft_t[:THREAT_FEATURES], QA)
             assert np.abs(ft_t).max() <= 127
@@ -368,10 +391,14 @@ class Net(torch.nn.Module):
         ).tobytes()
         header[20:52] = bytes(self.king_buckets)
         header[52:56] = np.array([qb], dtype="<u4").tobytes()
-        # Word 13: the extra input sets, 1 and 2 threat pairs, 3 piece states.
+        # Word 13: the extra input sets, 1 and 2 threat pairs, 3-5 piece states.
         header[56:60] = np.array([self.threats], dtype="<u4").tobytes()
-        # Word 14: accumulator values the threats feed, 0 for all.
-        header[60:64] = np.array([self.threat_width if self.pair and self.threat_width != self.hidden else 0], dtype="<u4").tobytes()
+        # Word 14: accumulator values the 8-bit rows feed, 0 for all.
+        eight = self.pair or self.state_rows
+        header[60:64] = np.array([self.threat_width if eight and self.threat_width != self.hidden else 0], dtype="<u4").tobytes()
+        if self.state_rows:
+            # The plain rows only: the engine adds the state rows itself.
+            ft_w = ft_w.reshape(self.n_buckets, self.states, 768, self.hidden)[:, 0].reshape(-1, self.hidden)
         with open(path, "wb") as f:
             f.write(header)
             for part in (ft_w, ft_b, out_w):
@@ -851,7 +878,7 @@ def integer_eval(net, quantised, rec):
             a += ft_w[bucket * 768 * net.states + states.get(sq, 0) * 768
                       + ((code // 6) ^ persp) * 384 + (code % 6) * 64 + (sq ^ (persp * 56) ^ mirror)]
         assert np.abs(a).max() < 32768, "accumulator would overflow 16 bits"
-        if ft_t is not None:
+        if ft_t is not None and net.pair:
             # Kept apart in the engine and added before clamping; the sum
             # is the same.
             board = {sq: code for code, sq in pieces}
@@ -900,7 +927,7 @@ def fit_output_rounding(net, quantised, records, unpack):
     h, device, n = net.hidden, records.device, 2 * net.hidden + 1
     table = torch.cat((torch.from_numpy(ft_w), torch.zeros(1, h, dtype=torch.int64))).to(device)
     ft_bias = torch.from_numpy(ft_b).to(device)
-    threat_table = None if ft_t is None else \
+    threat_table = None if ft_t is None or not net.pair else \
         torch.cat((torch.from_numpy(ft_t), torch.zeros(1, net.threat_width, dtype=torch.int64))).to(device)
 
     def accumulator(idx):
@@ -1068,13 +1095,14 @@ def main():
     ap.add_argument("--king-buckets", type=int, default=1, choices=sorted(king_bucket_layouts()))
     ap.add_argument("--shared-inputs", action="store_true",
                     help="with several king buckets, learn a part common to all of them (see Net)")
-    ap.add_argument("--threats", type=int, nargs="?", const=1, default=0, choices=(0, 1, 2, 3, 4),
+    ap.add_argument("--threats", type=int, nargs="?", const=1, default=0, choices=(0, 1, 2, 3, 4, 5),
                     help="also give the network threat inputs (which piece attacks or defends which; "
                          "src/threats.rs, docs/threat-inputs.md): 1 all, 2 without pawns as targets, "
                          "3 instead each piece's input says whether it is attacked and whether defended, "
-                         "4 also whether a piece worth less attacks it")
+                         "4 also whether a piece worth less attacks it, 5 like 3 with the state "
+                         "differences as 8-bit rows (on the first --threat-width values)")
     ap.add_argument("--threat-width", type=int, default=0,
-                    help="accumulator values the threat inputs feed, from the first (default all)")
+                    help="accumulator values the threat inputs (or with --threats 5 the state rows) feed, from the first (default all)")
     ap.add_argument("--epochs", type=float, default=16, help="passes over the data")
     ap.add_argument("--batch", type=int, default=16384)
     ap.add_argument("--lr", type=float, default=4e-3)

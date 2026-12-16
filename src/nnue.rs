@@ -699,6 +699,20 @@ impl Accumulators {
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
         let weights = &net.out_weights[bucket];
+        #[cfg(target_arch = "x86_64")]
+        {
+            let e = &self.stack[ply];
+            if !e.computed[BLACK] && !e.refresh[BLACK] && self.stack[ply - 1].computed[BLACK] {
+                use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+                let v = view(BLACK, pos.king_sq(BLACK));
+                for &(p, sq) in e.add[..e.n_add as usize].iter().chain(&e.sub[..e.n_sub as usize]) {
+                    let r = row(net, feature(BLACK, v, p as usize, sq as usize)).as_ptr();
+                    for line in (0..HIDDEN).step_by(32) {
+                        unsafe { _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(line).cast()) };
+                    }
+                }
+            }
+        }
         let mut sum = 0;
         for persp in [WHITE, BLACK] {
             // The side to move's view meets the first half of the output weights.

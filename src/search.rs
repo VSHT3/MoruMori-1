@@ -759,7 +759,8 @@ impl Worker {
                         }
                     }
                     self.sh.tt.prefetch(pos.key_after(mv));
-                    if !pos.see_ge(mv, 0) {
+                    // Even exchanges such as bishop for knight stay in.
+                    if !pos.see_ge(mv, -50) {
                         continue;
                     }
                 }

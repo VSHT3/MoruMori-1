@@ -1867,3 +1867,40 @@ them for tested. Sources in `TODO.md` and `COORDINATION.md`.
   T1431), then a node-clock match between them on an ARM machine. Until it
   is decided, keep `-dfrc250-` files out of other trainings (glob them out).
 - Result: pending.
+
+### More deep data (`bigdata`) and 16 mirrored king buckets (`kb16`), 2026-12-16/17
+
+- What and why: `kbdeep-all` (0.2.6) went +28 -> +35 from 774M to 1.84B
+  records without flattening, so (1) the same recipe on all deep data now
+  on Nimue, and (2) the top engines' input layout: 16 king buckets over
+  the half-board with horizontal mirroring (king on e-h mirrored), 8
+  output buckets by piece count. Runs: `data/runs/20261217-bignet/` on
+  Nimue (`chain.log` is the summary).
+- Code (`ae13e28`): only `train.py --king-buckets 16` (map: one bucket per
+  square of ranks 1-2, file pairs on ranks 3 and 4, file pairs over ranks
+  5-6 and over 7-8). The engine needed nothing: `build.rs` takes the bucket
+  map from the net (up to 32 buckets), output buckets were already 8 by
+  piece count, and `nnue.rs` refreshes from the orientation cache whenever a
+  king move changes a view's bucket or mirror. Default build and bench
+  unchanged.
+- Exactness, kb16 (768, shared part, a 1-pass net on `exp/plain.bin`): an
+  engine of `ae13e28` built for its shape reproduces the trainer on 200
+  positions exactly (`kb16-tiny2.log`); `network_updates_are_exact`
+  (incremental vs fresh over 300 random games with frequent king moves)
+  passes with that build.
+- `bigdata`: 0.2.6's recipe (768, 4 buckets + shared part) on kbdeep-all's
+  files plus every finished 1250-node file as of 20:47 CET (`all.list`,
+  140 files: 6.07B training records, 44M held out), 8 passes (2.96M steps
+  of 16384, about 1.6x kbdeep-all's steps). Started 21:03 at 6.1M
+  positions/s. Then 600 games at 5+0.05 against v0.2.6 (EvalFile in the
+  v0.2.6 binary), Nimue fast cores. `bigkb16`: the same with 16 buckets,
+  after bigdata on the card, its match in an engine of v0.2.6's source
+  built for the shape (`engines/v0.2.6-kb16`).
+- Medium comparisons off the 4090 (same data for all: the three vivien
+  1250-node files, ~840M records, 8 passes): Kaggle `med-a` (alex) kb4
+  and kb16 768; Kaggle `med-b` (damian) kb8 and kb16 without the shared
+  part; Modal (Damián's workspace, H100) kb16 and kb4 at 1024. Every net is
+  checked for exactness on Nimue after download. Head-to-head clock
+  matches (600 games, 5+0.05, v0.2.6 source built per shape): kb16-768 vs
+  kb4-768, kb16-1024 vs kb16-768, kb4-1024 vs kb4-768 (`medmatch.sh`).
+- Result: pending (held-out losses and Elo go here).

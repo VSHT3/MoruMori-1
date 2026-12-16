@@ -1168,17 +1168,20 @@ impl Worker {
             // Late move reductions: later moves get a shallower look first.
             let full_window = pv_node && tried == 1;
             if depth >= 2 && tried > 1 + root as usize {
-                let mut r = lmr(quiet, depth, tried);
-                r += !improving as i32;
-                r += 2 * cut_node as i32;
-                r -= pv_node as i32;
-                r -= tt_pv as i32;
-                r -= next.in_check() as i32;
-                r += (quiet && tt_noisy) as i32;
+                // In 1/1024 ply, so each term can be weighed finely by tuning;
+                // the default weights are whole plies, as before.
+                let mut r = lmr(quiet, depth, tried) * 1024;
+                r += lmr_w_improving() * !improving as i32;
+                r += lmr_w_cut() * cut_node as i32;
+                r -= lmr_w_pv() * pv_node as i32;
+                r -= lmr_w_ttpv() * tt_pv as i32;
+                r -= lmr_w_check() * next.in_check() as i32;
+                r += lmr_w_tt_noisy() * (quiet && tt_noisy) as i32;
                 // The ply below has failed high more than three times since
                 // the node above this one began: this move is likely refuted too.
-                r += (self.stack[s + 1].cutoffs > 3) as i32;
-                r -= hist / if quiet { lmr_hist_quiet() } else { lmr_hist_noisy() };
+                r += lmr_w_cutoffs() * (self.stack[s + 1].cutoffs > 3) as i32;
+                r -= (hist / if quiet { lmr_hist_quiet() } else { lmr_hist_noisy() }) * 1024;
+                let r = r / 1024;
                 let d = (new_depth - r).clamp(1, new_depth.max(1));
                 self.stack[s].reduction = new_depth - d;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);

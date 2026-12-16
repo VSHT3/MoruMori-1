@@ -91,6 +91,14 @@ params! {
     lmr_noisy_div = 335, 200, 550, 16.0;
     lmr_hist_quiet = 8518, 3000, 16000, 600.0;
     lmr_hist_noisy = 6398, 2500, 14000, 550.0;
+    // Weight of each reduction term, in 1/1024 ply.
+    lmr_w_improving = 1024, 0, 3072, 128.0;
+    lmr_w_cut = 2048, 0, 4096, 160.0;
+    lmr_w_pv = 1024, 0, 3072, 128.0;
+    lmr_w_ttpv = 1024, 0, 3072, 128.0;
+    lmr_w_check = 1024, 0, 3072, 128.0;
+    lmr_w_tt_noisy = 1024, 0, 3072, 128.0;
+    lmr_w_cutoffs = 1024, 0, 3072, 128.0;
     // After a reduced search beats alpha: search deeper / shallower margins.
     lmr_deeper = 42, 10, 120, 5.0;
     lmr_shallower = 8, 0, 40, 2.0;

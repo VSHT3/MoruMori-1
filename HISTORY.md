@@ -35,6 +35,31 @@ a public list.
 
 ## Versions
 
+### 0.2.6 (candidate, not released)
+
+New network: 768 wide with four king buckets (a common part plus one
+difference per bucket during training, added together in the file), trained
+on 1.84B positions: 0.2.4's 377M plus every finished 1250-node file of
+2026-12-15/16. Search as in `main` (0.2.5's SPSA values; the static eval is
+stored in the hash table; Move Overhead default 30 ms).
+
+- Network `kbdeep-all-768`: 0.2.4's recipe (batch 16384, 16 passes, cosine
+  from 4e-3, result weight 0.1), `--king-buckets 4 --shared-inputs`, held-out
+  loss 0.003029. SHA-256 9175234b8f98e8a55eabd01c29ea6286379b98c4aa934b514a8fe88acdd6d52b.
+  Bench 1083340.
+- Against 0.2.5 on the clock: **+35.5 +/- 14.5 Elo** (156 wins, 95 losses,
+  349 draws; 600 games at 5+0.05, one thread, 64 MB hash, `openings` v1,
+  eight games at a time on Nimue's fast cores; network given as EvalFile to
+  a build of `main` 4b54801).
+- Controls with the same command, same build: with 0.2.5's network -11.0 +/-
+  11.7 (96, 115, 389); with that network and Move Overhead 10 -3.5 +/- 13.8
+  (109, 115, 376). The gain is the network's.
+- The same recipe on 773.6M positions (0.2.4's 377M plus the 1250-node data
+  up to the night of 2026-12-15, `kbdeep-768`): +28.4 +/- 14.1 (154, 105,
+  341), held-out loss 0.003102. One bucket on those positions (`deep1`):
+  +11.0 +/- 14.7; four buckets on 0.2.4's 377M only (`kb4`): +13.3 +/- 15.7.
+- No gauntlet against rated engines yet.
+
 ### 0.2.5 (2026-12-15)
 
 Same network as 0.2.4 (768 wide, trained on 377M positions). The search

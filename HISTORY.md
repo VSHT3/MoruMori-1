@@ -67,7 +67,17 @@ stored in the hash table; Move Overhead default 30 ms).
   timer tick.
 - Against engines with a CCRL rating at full strength (`scripts/gauntlet.sh`,
   60+0.6, one thread, 64 MB hash, own openings, eight games at a time on
-  Nimue's fast cores, 120 games each against Stockfish 10 and 11): running.
+  Nimue's fast cores):
+
+  | Opponent | Clock | Games | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|---|---|
+  | Stockfish 11 (3564, 3491) | 60+0.6 | 120 | 48, 16, 56 | 63.3% | 3659 | 3586 |
+  | Stockfish 10 (3512, 3442) | 60+0.6 | 120 | 65, 8, 47 | 73.8% | 3691 | 3621 |
+
+  Together: **3674 +/- 33 on the scale of the CCRL Blitz list and 3602 +/- 33
+  on that of the 40/15 list** (240 games; a local estimate, not a list
+  rating). 23 above 0.2.5's 3651 +/- 33, inside the margins, about two
+  thirds of the direct +35.5.
 - What we learned:
   - King buckets pay only with enough data. Four buckets on 0.2.4's 377M
     (`kb4`): +13.3 +/- 15.7; one bucket on 692M with the 1250-node data

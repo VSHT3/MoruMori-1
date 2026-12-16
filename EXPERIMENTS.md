@@ -498,6 +498,7 @@ Architecture and size, output size, quantisation.
 | Threat inputs without pawn targets (`--threats 2`), 256 wide | +36.6 +/- 11.4 at 25k nodes; about -52 node clock (783 games, ARM rates) | rejected in this form |
 | Lazy threat changes (worked out at evaluation, walking back) | same tree: 2.06M against 2.04M nps (63% of plain either way) | rejected |
 | Piece states (`--threats 3`: attacked / defended per piece), 256 wide | +52.5 +/- 11.1 at 25k nodes; +14.3 +/- 11.4 node clock (1000 games, x86 rates); 80% of plain nps | open: positive, next 768 |
+| Piece states with attacks by lesser pieces (`--threats 4`), 256 wide | vs set 3: -2.1 +/- 10.6 at 25k nodes, +1.7 +/- 10.8 node clock | rejected |
 
 ### Width at small data (held-out loss only)
 
@@ -638,12 +639,34 @@ Architecture and size, output size, quantisation.
 - Result: the first threat encoding that wins on the node clock: two
   thirds of set 1's fixed-node gain at 20% speed cost instead of 47-53%.
   (Inference: pairs would need far more at fixed nodes to pay for theirs.)
-- Verdict: open, positive at 256 wide. Next: 768 wide on the production
-  data against the 768 plain network, then the real clock. Cheaper still:
-  the attacked/defended maps could be updated from the move instead of
-  computed per node (`piece_states` plus `complete_states` are about 6%
-  of cycles), and richer states (attacked by a lesser piece, several
-  attackers) cost the same per move.
+- Verdict: open, positive at 256 wide. Next: 768 wide (`s768t3` against
+  `p768`, same small data, oci2) and 768 with 4 king buckets on
+  kbdeep-all's data (`st768kb4`, nimue, queued behind NetFormat's runs),
+  then the real clock against v0.2.5.
+- Not done: updating the attacked/defended maps from the move instead of
+  per node. They are unions, so an exact update needs per-square attack
+  counts or per-piece attack sets kept per ply, about what the dozen
+  table lookups cost now; `piece_states` plus `complete_states` are about
+  6% of cycles, so at most about 3% to gain.
+
+### Piece states with attacks by lesser pieces (`--threats 4`)
+
+- Date: 2026-12-16. Branch `experiment/threat-states` (b78d617).
+- What and why: a third state bit, attacked by a piece of the opponent
+  worth less (pawn < knight = bishop < rook < queen), 8 x 768 inputs per
+  bucket, at the same cost per move (the maps come from the same attack
+  loop).
+- Measured: same tree, nimue P-core 2: 3.99M against 4.03M for set 3
+  (plain 5.03M). In the training positions the new bit is rare: about
+  0.4% of pieces (most such positions have a capture as best move and are
+  not used). `s256t4`, same recipe on Modal: held-out 0.003159 against
+  0.003189 for `s256t3`; engine reproduces it exactly. Against `s256t3`
+  on oci3 (44 at a time): 25,000 nodes, 2,000 games -2.08 +/- 10.63
+  (nElo -3.0 +/- 15.2), W 583 L 595 D 822; node clock 10+0.1, NodeTime
+  1796 against 1770 (x86 ratio from nimue), 1,000 games +1.74 +/- 10.83
+  (nElo +3.5 +/- 21.5), W 212 L 207 D 581.
+- Verdict: rejected; no measurable gain over set 3, twice the table.
+  Code stays on the branch (input set 4).
 
 ### Width 512 / 256 / 128 at 18.2M positions, old recipe
 

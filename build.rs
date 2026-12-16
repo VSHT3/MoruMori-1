@@ -28,16 +28,17 @@ fn main() {
     }
 
     // (hidden, input buckets, output buckets, king bucket per queenside square, threat inputs)
-    let mut shape = (256usize, 1usize, 8usize, [0u8; 32], false);
+    let mut shape = (256usize, 1usize, 8usize, [0u8; 32], 0usize);
     if path.exists() {
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.len() >= 64 && &bytes[0..4] == b"MGNA", "{} is not a network file", path.display());
         let word = |i: usize| u32::from_le_bytes(bytes[4 + 4 * i..8 + 4 * i].try_into().unwrap()) as usize;
         assert!(word(0) == 2, "{} has format version {}, this source reads version 2", path.display(), word(0));
         // Header bytes 56-59: the extra input sets, 0 for none (every
-        // network before them), 1 for the threat inputs of src/threats.rs.
-        assert!(word(13) <= 1, "{} uses input set {}, which this source does not know", path.display(), word(13));
-        shape = (word(1), word(2), word(3), bytes[20..52].try_into().unwrap(), word(13) == 1);
+        // network before them), 1 for the threat inputs of src/threats.rs,
+        // 2 for those without pawns as targets.
+        assert!(word(13) <= 2, "{} uses input set {}, which this source does not know", path.display(), word(13));
+        shape = (word(1), word(2), word(3), bytes[20..52].try_into().unwrap(), word(13));
         let (hidden, inputs, outputs, king, _) = shape;
         assert!(hidden >= 16 && hidden % 16 == 0 && hidden <= 4096, "hidden size {hidden} must be a multiple of 16");
         assert!((1..=32).contains(&inputs) && (1..=64).contains(&outputs), "unreasonable bucket counts");
@@ -57,8 +58,9 @@ fn main() {
          pub const OUTPUT_BUCKETS: usize = {outputs};\n\
          /// King bucket for each square of the queenside half (a1, b1, c1, d1, a2, ...).\n\
          pub const KING_BUCKETS: [u8; 32] = {king:?};\n\
-         /// Whether the network also has threat inputs (src/threats.rs).\n\
-         pub const THREATS: bool = {threats};\n"
+         /// Extra input set: 0 none, 1 threat inputs (src/threats.rs), 2 threats without pawn targets.\n\
+         pub const THREAT_SET: u32 = {threats};\n\
+         pub const THREATS: bool = THREAT_SET != 0;\n"
     );
     std::fs::write(out, text).unwrap();
 }

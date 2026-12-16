@@ -113,12 +113,8 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
             "network shape {shape:?} does not match this build ({HIDDEN}, {INPUT_BUCKETS}, {OUTPUT_BUCKETS}) or its king buckets"
         ));
     }
-    if word(13) != THREATS as u32 {
-        return Err(format!(
-            "network input set {} does not match this build ({})",
-            word(13),
-            if THREATS { "1, threats" } else { "0, pieces only" }
-        ));
+    if word(13) != THREAT_SET {
+        return Err(format!("network input set {} does not match this build ({THREAT_SET})", word(13)));
     }
     let qb = word(12) as i32;
     if !(1..=1024).contains(&qb) {
@@ -1017,7 +1013,7 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     }
     bytes[20..52].copy_from_slice(&KING_BUCKETS);
     bytes[52..56].copy_from_slice(&64u32.to_le_bytes());
-    bytes[56..60].copy_from_slice(&(THREATS as u32).to_le_bytes());
+    bytes[56..60].copy_from_slice(&THREAT_SET.to_le_bytes());
     // Output weights are kept small enough for any hidden size to pass the
     // overflow checks in `parse`.
     let inputs = INPUT_BUCKETS * 768 * HIDDEN + HIDDEN;

@@ -119,7 +119,7 @@ class ThreatTables:
         assert base == THREAT_FEATURES
         self.index = idx
 
-    def features(self, board, persp, flip):
+    def features(self, board, persp, flip, pawn_targets=True):
         """Plain-Python list of the threat features of a board {square: piece code}."""
         out = []
         for frm, code in board.items():
@@ -137,7 +137,7 @@ class ThreatTables:
                 for to in line:
                     if to in board:
                         target = board[to]
-                        if target % 6 != KING:
+                        if target % 6 != KING and (pawn_targets or target % 6 != 0):
                             a = ((code // 6) ^ persp) * 6 + t
                             v = ((target // 6) ^ persp) * 5 + target % 6
                             i = self.index[a, v, frm ^ flip, to ^ flip]
@@ -317,7 +317,7 @@ class Net(torch.nn.Module):
         header[20:52] = bytes(self.king_buckets)
         header[52:56] = np.array([qb], dtype="<u4").tobytes()
         # Word 13: the extra input sets, 1 for threats.
-        header[56:60] = np.array([1 if self.threats else 0], dtype="<u4").tobytes()
+        header[56:60] = np.array([self.threats], dtype="<u4").tobytes()
         with open(path, "wb") as f:
             f.write(header)
             for part in (ft_w, ft_b, out_w):
@@ -338,7 +338,7 @@ def load_teacher(path, device):
         saved = saved["net"]
     hidden = saved["ft_w"].shape[1]
     layout = king_bucket_layouts()[(saved["ft_w"].shape[0] - 1) // 768]
-    teacher = Net(hidden, layout, "ft_shared" in saved, "ft_t" in saved)
+    teacher = Net(hidden, layout, "ft_shared" in saved, int("ft_t" in saved))
     teacher.load_state_dict(saved)
     return teacher.to(device).requires_grad_(False)
 
@@ -372,6 +372,7 @@ class Unpacker:
         self.shifts = torch.arange(8, device=device).view(1, 1, 8)
         self.squares = torch.arange(64, device=device).view(1, 64)
         self.threats = threat_tables().gpu(device) if threats else None
+        self.pawn_targets = threats != 2
         # A few dozen elementwise steps over [positions, 32, 28] tables:
         # compiled, they become a few kernels instead of many passes.
         self.threat_views = torch.compile(self.threat_views, dynamic=False) if threats else None
@@ -397,6 +398,8 @@ class Unpacker:
         target_sq = torch.cat((nearest, leaps[sq]), 2)  # [n, 32, 28]
         target = board.gather(1, target_sq.reshape(n, -1)).reshape(target_sq.shape)
         real = slots[code] & (target != 12) & (target % 6 != KING)
+        if not self.pawn_targets:
+            real &= target % 6 != 0
         target_sq = target_sq.clamp(max=63)
         out = []
         for persp, flip in enumerate(flips):
@@ -761,7 +764,7 @@ def integer_eval(net, quantised, rec):
             # Kept apart in the engine and added before clamping; the sum
             # is the same.
             board = {sq: code for code, sq in pieces}
-            for f in threat_tables().features(board, persp, persp * 56 ^ mirror):
+            for f in threat_tables().features(board, persp, persp * 56 ^ mirror, net.threats != 2):
                 a = a + ft_t[f]
         acc.append(np.clip(a, 0, QA))
     ob = min((len(pieces) - 2) // 4, OUTPUT_BUCKETS - 1)
@@ -868,7 +871,7 @@ def check_threat_features(unpack, records):
         stm = int(rec[27]) & 1
         k = int(rec[28 + stm]) ^ (stm * 56)
         flip = stm * 56 ^ (7 if (k & 7) >= 4 else 0)
-        expected = sorted(threat_tables().features(board, stm, flip))
+        expected = sorted(threat_tables().features(board, stm, flip, unpack.pawn_targets))
         got = sorted(int(x) for x in row if x < THREAT_FEATURES)
         if got != expected:
             raise SystemExit(f"threat features of {record_fen(rec)} differ: GPU {got}, Python {expected}")
@@ -958,9 +961,9 @@ def main():
     ap.add_argument("--king-buckets", type=int, default=1, choices=sorted(king_bucket_layouts()))
     ap.add_argument("--shared-inputs", action="store_true",
                     help="with several king buckets, learn a part common to all of them (see Net)")
-    ap.add_argument("--threats", action="store_true",
+    ap.add_argument("--threats", type=int, nargs="?", const=1, default=0, choices=(0, 1, 2),
                     help="also give the network threat inputs (which piece attacks or defends which; "
-                         "src/threats.rs, docs/threat-inputs.md)")
+                         "src/threats.rs, docs/threat-inputs.md): 1 all, 2 without pawns as targets")
     ap.add_argument("--epochs", type=float, default=16, help="passes over the data")
     ap.add_argument("--batch", type=int, default=16384)
     ap.add_argument("--lr", type=float, default=4e-3)

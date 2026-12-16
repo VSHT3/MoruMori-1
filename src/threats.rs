@@ -29,6 +29,10 @@ use crate::types::*;
 /// for a knight or king) and 32 pieces.
 pub const MAX_THREATS: usize = 256;
 
+/// Input set 2 leaves out threats on pawns, the most frequently changing
+/// half of them.
+const PAWN_TARGETS: bool = crate::nnue::THREAT_SET != 2;
+
 /// Which empty-board attack pattern an attacker uses, as the viewer sees it:
 /// 0 own pawn (attacks up the board), 1 opponent pawn (down), 2-6 knight,
 /// bishop, rook, queen, king of either side.
@@ -145,7 +149,7 @@ const fn key(from: usize, to: usize, attacker: usize, target: usize) -> u32 {
 #[inline]
 pub fn list(pos: &Position, out: &mut [u32; MAX_THREATS]) -> usize {
     let occ = pos.occ();
-    let targets = occ & !pos.pieces[KING];
+    let targets = occ & !pos.pieces[KING] & if PAWN_TARGETS { !0 } else { !pos.pieces[PAWN] };
     let mut n = 0;
     let mut pieces = occ;
     while pieces != 0 {
@@ -256,7 +260,7 @@ impl Board {
         }
         // From here on the board is the one without the piece.
         let occ = self.occ;
-        let targets = occ & !self.kings;
+        let targets = occ & !self.kings & if PAWN_TARGETS { !0 } else { !(self.pawns[WHITE] | self.pawns[BLACK]) };
         let sign = if added { ADDED } else { 0 };
         let mut push = |k: u32| {
             debug_assert!(*n < MAX_DELTAS);
@@ -273,7 +277,7 @@ impl Board {
         let diagonal_lines = bishop_attacks(sq, occ);
         let straight = straight_lines & self.straight;
         let diagonal = diagonal_lines & self.diagonal;
-        if pt != KING {
+        if pt != KING && (PAWN_TARGETS || pt != PAWN) {
             let mut on = (pawn_attacks(BLACK, sq) & self.pawns[WHITE])
                 | (pawn_attacks(WHITE, sq) & self.pawns[BLACK])
                 | (knight_attacks(sq) & self.knights)
@@ -314,7 +318,8 @@ impl Board {
             *n += 1;
         };
         // Kings are never captured, so `old` is not one.
-        let targets = occ & !self.kings;
+        let no_pawns = if PAWN_TARGETS { !0 } else { !(self.pawns[WHITE] | self.pawns[BLACK]) };
+        let targets = occ & !self.kings & no_pawns;
         let mut own = if old % 6 == PAWN { pawn_attacks(old / 6, sq) } else { piece_attacks(old % 6, sq, occ) } & targets;
         while own != 0 {
             let to = pop_lsb(&mut own);
@@ -329,15 +334,18 @@ impl Board {
         while on != 0 {
             let from = pop_lsb(&mut on);
             let attacker = self.board[from] as usize;
-            push(key(from, sq, attacker, old));
-            if new % 6 != KING {
+            if PAWN_TARGETS || old % 6 != PAWN {
+                push(key(from, sq, attacker, old));
+            }
+            if new % 6 != KING && (PAWN_TARGETS || new % 6 != PAWN) {
                 push(key(from, sq, attacker, new) | ADDED);
             }
         }
         self.toggle_bits(old, sq);
         self.toggle_bits(new, sq);
         self.board[sq] = new as u8;
-        let targets = self.occ & !self.kings;
+        let no_pawns = if PAWN_TARGETS { !0 } else { !(self.pawns[WHITE] | self.pawns[BLACK]) };
+        let targets = self.occ & !self.kings & no_pawns;
         let mut own = if new % 6 == PAWN { pawn_attacks(new / 6, sq) } else { piece_attacks(new % 6, sq, occ) } & targets;
         while own != 0 {
             let to = pop_lsb(&mut own);

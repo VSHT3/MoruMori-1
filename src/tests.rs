@@ -320,3 +320,40 @@ fn network_updates_are_exact() {
     }
     assert!(checked > 5000);
 }
+
+/// The head picker against its definition, piece by piece.
+#[test]
+fn winnable_piece_matches_definition() {
+    init();
+    let value = [1, 3, 3, 5, 9, 100];
+    let level = [1u8, 2, 2, 3, 4];
+    let mut seen = [0usize; 5];
+    for pos in random_positions(4000, 77) {
+        let (us, occ) = (pos.stm, pos.occ());
+        let mut best = 0;
+        for sq in 0..64 {
+            let Some(target) = (0..KING).find(|&pt| pos.pieces[pt] & pos.colors[us ^ 1] & (1 << sq) != 0) else { continue };
+            let mut attacked = false;
+            let mut cheaper = false;
+            let mut defended = false;
+            for from in 0..64 {
+                let Some(pt) = (0..6).find(|&pt| pos.pieces[pt] & (1 << from) != 0) else { continue };
+                let side = if pos.colors[WHITE] & (1 << from) != 0 { WHITE } else { BLACK };
+                let hits = if pt == PAWN { attacks::pawn_attacks(side, from) } else { attacks::piece_attacks(pt, from, occ) };
+                if hits & (1 << sq) == 0 { continue }
+                if side == us {
+                    attacked = true;
+                    cheaper |= value[pt] < value[target];
+                } else {
+                    defended = true;
+                }
+            }
+            if cheaper || (attacked && !defended) {
+                best = best.max(level[target]);
+            }
+        }
+        assert_eq!(crate::hang::mine(&pos), best, "{}", pos.fen());
+        seen[best as usize] += 1;
+    }
+    assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
+}

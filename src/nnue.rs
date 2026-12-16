@@ -697,7 +697,9 @@ impl Accumulators {
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
-        let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
+        // Eight piece-count phases, each with five heads: what the side to move can win.
+        let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS / 5 - 1) * 5
+            + crate::hang::mine(pos) as usize;
         let weights = &net.out_weights[bucket];
         let mut sum = 0;
         for persp in [WHITE, BLACK] {

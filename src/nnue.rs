@@ -25,6 +25,7 @@ include!(concat!(env!("OUT_DIR"), "/arch.rs"));
 
 /// Accumulator values are stored in 255ths.
 const QA: i32 = 255;
+const PF_STEP: usize = 32;
 const SCALE: i64 = 400;
 
 const MAGIC: &[u8; 4] = b"MGNA";
@@ -651,6 +652,23 @@ impl Accumulators {
         }
         if piece % 6 == KING {
             e.refresh[us] = view(us, from) != view(us, to);
+        }
+        #[cfg(target_arch = "x86_64")]
+        if let Some(net) = network() {
+            use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+            for persp in [WHITE, BLACK] {
+                if e.refresh[persp] {
+                    continue;
+                }
+                let v = view(persp, prev.king_sq(persp));
+                let rows = e.add[..e.n_add as usize].iter().chain(&e.sub[..e.n_sub as usize]);
+                for &(p, sq) in rows {
+                    let r = row(net, feature(persp, v, p as usize, sq as usize)).as_ptr();
+                    for line in (0..HIDDEN).step_by(PF_STEP) {
+                        unsafe { _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(line).cast()) };
+                    }
+                }
+            }
         }
     }
 

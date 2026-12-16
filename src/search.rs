@@ -766,6 +766,17 @@ impl Worker {
             }
             let mut next = *pos;
             next.make(mv);
+            // Two captures tried already: a later one that neither recaptures
+            // nor gives check is unlikely to change the result.
+            if !in_check
+                && tried >= 2
+                && best > -MATE_IN_MAX
+                && !mv.is_promo()
+                && mv.to() != self.stack[ply + SS - 1].mv.to()
+                && !next.in_check()
+            {
+                continue;
+            }
             self.sh.tt.prefetch(next.hash);
             self.prefetch_corr(&next);
             self.nnue.push(ply + 1, pos, mv);

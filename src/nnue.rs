@@ -14,8 +14,15 @@
 //! updated step by step; it is rebuilt from a cache holding, for every
 //! orientation, the last accumulator computed and the board it belongs to,
 //! so that only the pieces that differ have to be added or removed.
+//!
+//! A network may also have threat inputs (`src/threats.rs`, header word 13).
+//! Their sum is kept in a second accumulator per view, which does not
+//! depend on the king bucket: it is brought up to date from the nearest
+//! computed ancestor by the threats that differ between the two boards, and
+//! added to the first, with saturation, just before the output layer.
 
 use crate::position::Position;
+use crate::threats::{self, MAX_THREATS};
 use crate::types::*;
 use std::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 
@@ -31,6 +38,9 @@ const MAGIC: &[u8; 4] = b"MGNA";
 const VERSION: u32 = 2;
 const HEADER: usize = 64;
 
+/// Rows of threat weights: none when the network has no threat inputs.
+const THREAT_ROWS: usize = if THREATS { threats::FEATURES } else { 0 };
+
 #[repr(C, align(64))]
 pub struct Network {
     ft_weights: [[i16; HIDDEN]; INPUT_BUCKETS * 768],
@@ -42,6 +52,10 @@ pub struct Network {
     qb: i32,
     /// For dividing by `QA * qb` with a multiplication (see `Divisor`).
     unscale: Divisor,
+    /// One row of 8-bit weights per threat feature, in 255ths. At most 127
+    /// in magnitude, so that the at most 256 threats of a position cannot
+    /// overflow their 16-bit accumulator.
+    threat_weights: [[i8; HIDDEN]; THREAT_ROWS],
 }
 
 /// Division of a 64-bit value by a fixed positive number, done as a
@@ -68,9 +82,11 @@ impl Divisor {
     }
 }
 
-/// Bytes of weights in a network file.
-const BODY: usize =
-    2 * (INPUT_BUCKETS * 768 * HIDDEN + HIDDEN + OUTPUT_BUCKETS * 2 * HIDDEN) + 4 * OUTPUT_BUCKETS;
+/// Bytes of weights in a network file: the 16-bit and 32-bit numbers, then
+/// the 8-bit threat weights.
+const BODY: usize = 2 * (INPUT_BUCKETS * 768 * HIDDEN + HIDDEN + OUTPUT_BUCKETS * 2 * HIDDEN)
+    + 4 * OUTPUT_BUCKETS
+    + THREAT_ROWS * HIDDEN;
 
 static NETWORK: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
 
@@ -97,6 +113,13 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
             "network shape {shape:?} does not match this build ({HIDDEN}, {INPUT_BUCKETS}, {OUTPUT_BUCKETS}) or its king buckets"
         ));
     }
+    if word(13) != THREATS as u32 {
+        return Err(format!(
+            "network input set {} does not match this build ({})",
+            word(13),
+            if THREATS { "1, threats" } else { "0, pieces only" }
+        ));
+    }
     let qb = word(12) as i32;
     if !(1..=1024).contains(&qb) {
         return Err(format!("network output scale {qb} out of range"));
@@ -114,7 +137,8 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
         }
         Box::from_raw(p)
     };
-    let (words, biases) = body.split_at(BODY - 4 * OUTPUT_BUCKETS);
+    let (words, rest) = body.split_at(BODY - 4 * OUTPUT_BUCKETS - THREAT_ROWS * HIDDEN);
+    let (biases, threat_bytes) = rest.split_at(4 * OUTPUT_BUCKETS);
     let mut values = words.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]));
     let mut fill = |dst: &mut [i16]| dst.iter_mut().for_each(|d| *d = values.next().unwrap());
     net.ft_weights.iter_mut().for_each(|row| fill(row));
@@ -122,6 +146,12 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     net.out_weights.iter_mut().for_each(|row| fill(row));
     for (dst, b) in net.out_bias.iter_mut().zip(biases.chunks_exact(4)) {
         *dst = i32::from_le_bytes(b.try_into().unwrap());
+    }
+    for (dst, src) in net.threat_weights.iter_mut().zip(threat_bytes.chunks_exact(HIDDEN)) {
+        dst.iter_mut().zip(src).for_each(|(d, &s)| *d = s as i8);
+    }
+    if net.threat_weights.iter().flatten().any(|&w| w == i8::MIN) {
+        return Err("network threat weight out of range".into());
     }
     net.qb = qb;
     net.unscale = Divisor::new((QA * qb) as u64);
@@ -259,11 +289,96 @@ struct Cached {
     colors: [u64; 2],
 }
 
+/// The threat part of one ply: the threats on its board and, for each view,
+/// their accumulator and the orientation it was computed in. Only used by
+/// networks with threat inputs.
+#[derive(Clone, Copy)]
+#[repr(C, align(64))]
+struct ThreatEntry {
+    vals: [[i16; HIDDEN]; 2],
+    keys: [u32; MAX_THREATS],
+    n_keys: u16,
+    listed: bool,
+    computed: [bool; 2],
+    flip: [u8; 2],
+}
+
+/// Threat rows are added a slice of the accumulator at a time, as in `refresh`.
+const THREAT_TILE: usize = if HIDDEN % 128 == 0 {
+    128
+} else if HIDDEN % 64 == 0 {
+    64
+} else if HIDDEN % 32 == 0 {
+    32
+} else {
+    16
+};
+
+/// `out = src + Σ rows(add) - Σ rows(sub)` over 8-bit threat rows, starting
+/// from zero without `src`. Wrapping is harmless: the result fits (see
+/// `Network::threat_weights`).
+#[inline]
+fn apply_threats(net: &Network, out: &mut [i16; HIDDEN], src: Option<&[i16; HIDDEN]>, add: &[u32], sub: &[u32]) {
+    let mut t = 0;
+    while t < HIDDEN {
+        let mut tile: [i16; THREAT_TILE] = match src {
+            Some(s) => s[t..t + THREAT_TILE].try_into().unwrap(),
+            None => [0; THREAT_TILE],
+        };
+        for &f in add {
+            debug_assert!((f as usize) < THREAT_ROWS);
+            let w = unsafe { &net.threat_weights.get_unchecked(f as usize)[t..t + THREAT_TILE] };
+            for i in 0..THREAT_TILE {
+                tile[i] = tile[i].wrapping_add(w[i] as i16);
+            }
+        }
+        for &f in sub {
+            debug_assert!((f as usize) < THREAT_ROWS);
+            let w = unsafe { &net.threat_weights.get_unchecked(f as usize)[t..t + THREAT_TILE] };
+            for i in 0..THREAT_TILE {
+                tile[i] = tile[i].wrapping_sub(w[i] as i16);
+            }
+        }
+        out[t..t + THREAT_TILE].copy_from_slice(&tile);
+        t += THREAT_TILE;
+    }
+}
+
+/// The threats of `keys` as features of the view `persp` oriented by `flip`,
+/// written over the front of `keys`; returns how many there are.
+#[inline(always)]
+fn to_features(keys: &mut [u32], persp: usize, flip: usize) -> usize {
+    let mut n = 0;
+    for i in 0..keys.len() {
+        if let Some(f) = threats::feature(persp, flip, keys[i]) {
+            keys[n] = f as u32;
+            n += 1;
+        }
+    }
+    n
+}
+
+/// `activate` over the sum of the piece and threat accumulators. Each is
+/// exact, so the saturating sum clamps to 0..=QA as the true sum would.
+#[inline(always)]
+fn activate_sum(pieces: &[i16; HIDDEN], threats: &[i16; HIDDEN], weights: &[i16]) -> i32 {
+    let mut x = [0i16; HIDDEN];
+    for i in 0..HIDDEN {
+        x[i] = pieces[i].saturating_add(threats[i]);
+    }
+    activate(&x, weights)
+}
+
 pub struct Accumulators {
     stack: Box<[Entry]>,
     cache: Box<[Cached]>,
     /// The network the cache was filled from.
     cache_net: *const Network,
+    /// One entry per ply when the network has threat inputs, else none.
+    threat: Box<[ThreatEntry]>,
+    /// Scratch lists of threats that appeared and disappeared.
+    added: [u32; MAX_THREATS],
+    removed: [u32; MAX_THREATS],
 }
 
 // The raw pointer is only compared, never dereferenced.
@@ -572,10 +687,15 @@ impl Accumulators {
             sub: [(0, 0); 2],
         };
         let blank = Cached { vals: [0; HIDDEN], pieces: [0; 6], colors: [0; 2] };
+        let no_threats =
+            ThreatEntry { vals: [[0; HIDDEN]; 2], keys: [0; MAX_THREATS], n_keys: 0, listed: false, computed: [false; 2], flip: [0; 2] };
         Accumulators {
             stack: vec![empty; MAX_PLY + 8].into_boxed_slice(),
             cache: vec![blank; 4 * INPUT_BUCKETS].into_boxed_slice(),
             cache_net: std::ptr::null(),
+            threat: vec![no_threats; if THREATS { MAX_PLY + 8 } else { 0 }].into_boxed_slice(),
+            added: [0; MAX_THREATS],
+            removed: [0; MAX_THREATS],
         }
     }
 
@@ -594,6 +714,14 @@ impl Accumulators {
         }
         e.computed = [true; 2];
         e.refresh = [false; 2];
+        if THREATS {
+            let t = &mut self.threat[0];
+            t.listed = false;
+            t.computed = [false; 2];
+            for persp in [WHITE, BLACK] {
+                self.threats_at(net, pos, 0, persp);
+            }
+        }
     }
 
     /// Record how `mv`, played in `prev`, changes the features. `ply` is the
@@ -628,6 +756,11 @@ impl Accumulators {
         if piece % 6 == KING {
             e.refresh[us] = view(us, from) != view(us, to);
         }
+        if THREATS {
+            let t = &mut self.threat[ply];
+            t.listed = false;
+            t.computed = [false; 2];
+        }
     }
 
     /// A null move changes no features.
@@ -638,6 +771,11 @@ impl Accumulators {
         e.refresh = [false; 2];
         e.n_add = 0;
         e.n_sub = 0;
+        if THREATS {
+            let t = &mut self.threat[ply];
+            t.listed = false;
+            t.computed = [false; 2];
+        }
     }
 
     fn update(&mut self, net: &Network, ply: usize, persp: usize, v: View) {
@@ -671,8 +809,85 @@ impl Accumulators {
         sum
     }
 
+    /// Bring the piece accumulator of `persp` at `ply` up to date.
+    fn pieces_at(&mut self, net: &Network, pos: &Position, ply: usize, persp: usize) {
+        let mut j = ply;
+        let incremental = loop {
+            if self.stack[j].refresh[persp] {
+                break false;
+            }
+            j -= 1;
+            if self.stack[j].computed[persp] {
+                break true;
+            }
+        };
+        if incremental {
+            let v = view(persp, pos.king_sq(persp));
+            for i in j + 1..=ply {
+                self.update(net, i, persp, v);
+            }
+        } else {
+            let e = &mut self.stack[ply];
+            refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
+            e.computed[persp] = true;
+        }
+    }
+
+    /// Bring the threat accumulator of `persp` at `ply` up to date: from the
+    /// nearest ancestor that has one, by the threats that differ between the
+    /// two boards, if it was computed in the same orientation; else from
+    /// nothing. The root (ply 0) always has both.
+    fn threats_at(&mut self, net: &Network, pos: &Position, ply: usize, persp: usize) {
+        let flip = view(persp, pos.king_sq(persp)).flip;
+        let (before, after) = self.threat.split_at_mut(ply);
+        let e = &mut after[0];
+        if !e.listed {
+            e.n_keys = threats::list(pos, &mut e.keys) as u16;
+            e.listed = true;
+        }
+        let now = &e.keys[..e.n_keys as usize];
+        let ancestor = before.iter().rev().find(|a| a.computed[persp]).filter(|a| a.flip[persp] as usize == flip);
+        match ancestor {
+            Some(a) => {
+                let (na, nr) = threats::diff(&a.keys[..a.n_keys as usize], now, &mut self.added, &mut self.removed);
+                let na = to_features(&mut self.added[..na], persp, flip);
+                let nr = to_features(&mut self.removed[..nr], persp, flip);
+                apply_threats(net, &mut e.vals[persp], Some(&a.vals[persp]), &self.added[..na], &self.removed[..nr]);
+            }
+            None => {
+                self.added[..now.len()].copy_from_slice(now);
+                let na = to_features(&mut self.added[..now.len()], persp, flip);
+                apply_threats(net, &mut e.vals[persp], None, &self.added[..na], &[]);
+            }
+        }
+        e.flip[persp] = flip as u8;
+        e.computed[persp] = true;
+    }
+
+    /// `evaluate` for a network with threat inputs.
+    fn evaluate_with_threats(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
+        let weights = &net.out_weights[bucket];
+        let mut sum = 0;
+        for persp in [WHITE, BLACK] {
+            let half = if persp == pos.stm { &weights[..HIDDEN] } else { &weights[HIDDEN..] };
+            if !self.stack[ply].computed[persp] {
+                self.pieces_at(net, pos, ply, persp);
+            }
+            if !self.threat[ply].computed[persp] {
+                self.threats_at(net, pos, ply, persp);
+            }
+            sum += activate_sum(&self.stack[ply].vals[persp], &self.threat[ply].vals[persp], half);
+        }
+        let cp = net.unscale.divide((sum / QA + net.out_bias[bucket]) as i64 * SCALE);
+        cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
+    }
+
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        if THREATS {
+            return self.evaluate_with_threats(net, pos, ply);
+        }
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
         let weights = &net.out_weights[bucket];
         let mut sum = 0;
@@ -731,6 +946,7 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     }
     bytes[20..52].copy_from_slice(&KING_BUCKETS);
     bytes[52..56].copy_from_slice(&64u32.to_le_bytes());
+    bytes[56..60].copy_from_slice(&(THREATS as u32).to_le_bytes());
     // Output weights are kept small enough for any hidden size to pass the
     // overflow checks in `parse`.
     let inputs = INPUT_BUCKETS * 768 * HIDDEN + HIDDEN;

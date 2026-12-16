@@ -12,6 +12,7 @@ mod review;
 mod search;
 #[cfg(test)]
 mod tests;
+mod threats;
 mod tt;
 mod types;
 mod uci;

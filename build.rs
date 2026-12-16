@@ -27,15 +27,18 @@ fn main() {
         assert!(path.exists(), "MORUMORI_BUNDLE names {}, which does not exist", path.display());
     }
 
-    // (hidden, input buckets, output buckets, king bucket per queenside square)
-    let mut shape = (256usize, 1usize, 8usize, [0u8; 32]);
+    // (hidden, input buckets, output buckets, king bucket per queenside square, threat inputs)
+    let mut shape = (256usize, 1usize, 8usize, [0u8; 32], false);
     if path.exists() {
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.len() >= 64 && &bytes[0..4] == b"MGNA", "{} is not a network file", path.display());
         let word = |i: usize| u32::from_le_bytes(bytes[4 + 4 * i..8 + 4 * i].try_into().unwrap()) as usize;
         assert!(word(0) == 2, "{} has format version {}, this source reads version 2", path.display(), word(0));
-        shape = (word(1), word(2), word(3), bytes[20..52].try_into().unwrap());
-        let (hidden, inputs, outputs, king) = shape;
+        // Header bytes 56-59: the extra input sets, 0 for none (every
+        // network before them), 1 for the threat inputs of src/threats.rs.
+        assert!(word(13) <= 1, "{} uses input set {}, which this source does not know", path.display(), word(13));
+        shape = (word(1), word(2), word(3), bytes[20..52].try_into().unwrap(), word(13) == 1);
+        let (hidden, inputs, outputs, king, _) = shape;
         assert!(hidden >= 16 && hidden % 16 == 0 && hidden <= 4096, "hidden size {hidden} must be a multiple of 16");
         assert!((1..=32).contains(&inputs) && (1..=64).contains(&outputs), "unreasonable bucket counts");
         assert!(king.iter().all(|&b| (b as usize) < inputs), "king bucket map names a missing bucket");
@@ -43,7 +46,7 @@ fn main() {
         println!("cargo::rustc-env=MORUMORI_BUNDLED_NET={}", path.display());
     }
 
-    let (hidden, inputs, outputs, king) = shape;
+    let (hidden, inputs, outputs, king, threats) = shape;
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("arch.rs");
     let text = format!(
         "/// Width of each side's accumulator.\n\
@@ -53,7 +56,9 @@ fn main() {
          /// Number of output layers, chosen between by piece count.\n\
          pub const OUTPUT_BUCKETS: usize = {outputs};\n\
          /// King bucket for each square of the queenside half (a1, b1, c1, d1, a2, ...).\n\
-         pub const KING_BUCKETS: [u8; 32] = {king:?};\n"
+         pub const KING_BUCKETS: [u8; 32] = {king:?};\n\
+         /// Whether the network also has threat inputs (src/threats.rs).\n\
+         pub const THREATS: bool = {threats};\n"
     );
     std::fs::write(out, text).unwrap();
 }

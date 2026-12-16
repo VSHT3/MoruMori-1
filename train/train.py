@@ -51,9 +51,144 @@ def king_bucket_layouts():
         8: [0, 1, 2, 3] + [4, 4, 5, 5] + [6] * 8 + [7] * 16,
     }
 
+# Threat inputs (src/threats.rs): one feature per (attacker, its square,
+# target, its square) seen from each side, kings never targets. 8-bit weights
+# of at most 127 in 255ths, so that the at most 256 threats of a position
+# cannot overflow the engine's 16-bit sum.
+THREAT_FEATURES = 75_040
+THREAT_CLIP = 127 / QA
+KING = 5
+
+
+def _line(sq, df, dr, slide):
+    """Squares from `sq` in one direction, nearest first."""
+    f, r, out = (sq & 7) + df, (sq >> 3) + dr, []
+    while 0 <= f < 8 and 0 <= r < 8:
+        out.append(r * 8 + f)
+        if not slide:
+            break
+        f, r = f + df, r + dr
+    return out
+
+
+KNIGHT_STEPS = [(1, 2), (2, 1), (2, -1), (1, -2), (-1, -2), (-2, -1), (-2, 1), (-1, 2)]
+ORTHO = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+DIAG = [(1, 1), (1, -1), (-1, 1), (-1, -1)]
+
+
+class ThreatTables:
+    """The numbering of threat features, as in src/threats.rs, and the tables
+    the GPU needs to find a position's threats.
+
+    Kinds of attack pattern as the viewer sees them: 0 own pawn (up the
+    board), 1 opponent pawn (down), 2-6 knight, bishop, rook, queen, king.
+    A feature is PAIR_BASE[attacker, target] + the pattern squares of earlier
+    squares + the place of the target square in the attacker's pattern.
+    """
+
+    def __init__(self):
+        def bits(squares):
+            return sum(1 << s for s in squares)
+        pattern = [[0] * 64 for _ in range(7)]
+        for sq in range(64):
+            if 8 <= sq < 56:
+                pattern[0][sq] = bits(s for d in [(-1, 1), (1, 1)] for s in _line(sq, *d, False))
+                pattern[1][sq] = bits(s for d in [(-1, -1), (1, -1)] for s in _line(sq, *d, False))
+            pattern[2][sq] = bits(s for d in KNIGHT_STEPS for s in _line(sq, *d, False))
+            pattern[3][sq] = bits(s for d in DIAG for s in _line(sq, *d, True))
+            pattern[4][sq] = bits(s for d in ORTHO for s in _line(sq, *d, True))
+            pattern[5][sq] = pattern[3][sq] | pattern[4][sq]
+            pattern[6][sq] = bits(s for d in ORTHO + DIAG for s in _line(sq, *d, False))
+        before = [[0] * 65 for _ in range(7)]
+        for k in range(7):
+            for sq in range(64):
+                before[k][sq + 1] = before[k][sq] + bin(pattern[k][sq]).count("1")
+        kind = lambda a: a // 6 if a % 6 == 0 else a % 6 + 1
+        idx = np.full((12, 10, 64, 64), -1, dtype=np.int64)
+        base = 0
+        for a in range(12):
+            k = kind(a)
+            for v in range(10):
+                mutual = a % 6 == v % 5 and (a // 6 != v // 5 or a % 6 != 0)
+                for frm in range(64):
+                    pat = pattern[k][frm]
+                    for to in range(64):
+                        if pat >> to & 1 and not (mutual and frm > to):
+                            idx[a, v, frm, to] = base + before[k][frm] + bin(pat & ((1 << to) - 1)).count("1")
+                base += before[k][64]
+        assert base == THREAT_FEATURES
+        self.index = idx
+
+    def features(self, board, persp, flip):
+        """Plain-Python list of the threat features of a board {square: piece code}."""
+        out = []
+        for frm, code in board.items():
+            t = code % 6
+            if t == 0:
+                lines = [_line(frm, df, 1 if code < 6 else -1, False) for df in (-1, 1)]
+            elif t == 1:
+                lines = [_line(frm, *d, False) for d in KNIGHT_STEPS]
+            elif t == KING:
+                lines = [_line(frm, *d, False) for d in ORTHO + DIAG]
+            else:
+                dirs = {2: DIAG, 3: ORTHO, 4: ORTHO + DIAG}[t]
+                lines = [_line(frm, *d, True) for d in dirs]
+            for line in lines:
+                for to in line:
+                    if to in board:
+                        target = board[to]
+                        if target % 6 != KING:
+                            a = ((code // 6) ^ persp) * 6 + t
+                            v = ((target // 6) ^ persp) * 5 + target % 6
+                            i = self.index[a, v, frm ^ flip, to ^ flip]
+                            if i >= 0:
+                                out.append(int(i))
+                        break
+        return out
+
+    def gpu(self, device):
+        """Tables for Unpacker: rays nearest square first (64 beyond the edge),
+        leaper targets, which of those slots each piece code uses, and the
+        feature index flattened."""
+        rays = torch.full((64, 8, 7), 64, dtype=torch.long)
+        leaps = torch.full((64, 20), 64, dtype=torch.long)
+        for sq in range(64):
+            for d, step in enumerate(ORTHO + DIAG):
+                line = _line(sq, *step, True)
+                rays[sq, d, :len(line)] = torch.tensor(line, dtype=torch.long)
+            targets = ([s for d in KNIGHT_STEPS for s in _line(sq, *d, False)],
+                       [s for d in ORTHO + DIAG for s in _line(sq, *d, False)],
+                       [s for d in [(-1, 1), (1, 1)] for s in _line(sq, *d, False)],
+                       [s for d in [(-1, -1), (1, -1)] for s in _line(sq, *d, False)])
+            for start, squares in zip((0, 8, 16, 18), targets):
+                leaps[sq, start: start + len(squares)] = torch.tensor(squares, dtype=torch.long)
+        # Slots: 0-3 straight lines, 4-7 diagonals, 8-15 knight, 16-23 king,
+        # 24-25 white pawn, 26-27 black pawn. Code 12 is no piece.
+        slots = torch.zeros(13, 28, dtype=torch.bool)
+        for code in range(12):
+            t = code % 6
+            slots[code, 0:4] = t in (3, 4)
+            slots[code, 4:8] = t in (2, 4)
+            slots[code, 8:16] = t == 1
+            slots[code, 16:24] = t == KING
+            slots[code, 24:26] = code == 0
+            slots[code, 26:28] = code == 6
+        return (rays.to(device), leaps.to(device), slots.to(device),
+                torch.from_numpy(self.index.reshape(-1)).to(device))
+
+
+_threat_tables = None
+
+
+def threat_tables():
+    global _threat_tables
+    if _threat_tables is None:
+        _threat_tables = ThreatTables()
+    return _threat_tables
+
 
 class Net(torch.nn.Module):
-    def __init__(self, hidden, king_buckets, shared=False):
+    def __init__(self, hidden, king_buckets, shared=False, threats=False):
         super().__init__()
         self.hidden = hidden
         self.king_buckets = king_buckets
@@ -76,6 +211,11 @@ class Net(torch.nn.Module):
         bound = 1 / math.sqrt(2 * hidden)
         self.out_w = torch.nn.Parameter(torch.empty(OUTPUT_BUCKETS, 2 * hidden).uniform_(-bound, bound))
         self.out_b = torch.nn.Parameter(torch.zeros(OUTPUT_BUCKETS))
+        # Threat weights start at zero: the untrained network is the one
+        # without them. One extra row for padding.
+        self.threats = threats
+        if threats:
+            self.ft_t = torch.nn.Parameter(torch.zeros(THREAT_FEATURES + 1, hidden))
 
     def input_weights(self):
         """First-layer weights as the engine will have them: [bucket, input, hidden]."""
@@ -89,8 +229,13 @@ class Net(torch.nn.Module):
         product of a 0/1 matrix (positions x 768) with that bucket's weights.
         On a GPU that is several times faster than summing looked-up rows,
         whose gradient is a scatter in which thousands of positions collide
-        on the same few rows.
+        on the same few rows. With threat inputs `idx` is a pair (piece
+        features, threat features); the threats, 75,040 rows of which a
+        position uses a few dozen, are looked up.
         """
+        if isinstance(idx, tuple):
+            pieces, threats = idx
+            return self.accumulate(pieces) + F.embedding_bag(threats, self.ft_t, padding_idx=THREAT_FEATURES, mode="sum")
         n = idx.shape[0]
         king = idx[:, 0] // 768  # the first entry is always a real piece
         local = torch.where(idx < self.n_inputs, idx - king[:, None] * 768, 768)
@@ -121,8 +266,12 @@ class Net(torch.nn.Module):
         """The same function written the obvious way, to check `forward` against."""
         pad = self.n_inputs
         table = torch.cat((self.input_weights().reshape(pad, self.hidden), self.ft_w[pad:]))
-        a = F.embedding_bag(us, table, padding_idx=pad, mode="sum") + self.ft_b
-        b = F.embedding_bag(them, table, padding_idx=pad, mode="sum") + self.ft_b
+
+        def side(idx):
+            if isinstance(idx, tuple):
+                return side(idx[0]) + F.embedding_bag(idx[1], self.ft_t, padding_idx=THREAT_FEATURES, mode="sum")
+            return F.embedding_bag(idx, table, padding_idx=pad, mode="sum")
+        a, b = side(us) + self.ft_b, side(them) + self.ft_b
         x = torch.cat((a.clamp(0, 1) ** 2, b.clamp(0, 1) ** 2), dim=1)
         return (x * self.out_w[bucket]).sum(1) + self.out_b[bucket]
 
@@ -135,9 +284,12 @@ class Net(torch.nn.Module):
         else:
             self.ft_w.clamp_(-FT_CLIP, FT_CLIP)
         self.out_w.clamp_(-OUT_CLIP, OUT_CLIP)
+        if self.threats:
+            self.ft_t.clamp_(-THREAT_CLIP, THREAT_CLIP)
 
     def quantised(self):
-        """Integer weights as the engine uses them, and the output scale QB."""
+        """Integer weights as the engine uses them, the output scale QB, and
+        the threat weights (None without threat inputs)."""
         # Two limits on the output scale: the weights must fit in 8 bits, and
         # the engine's 32-bit sum over both accumulators must not overflow
         # even with every activation at its maximum.
@@ -148,10 +300,14 @@ class Net(torch.nn.Module):
         out_w, out_b = q(self.out_w, qb), q(self.out_b, QA * qb)
         assert np.abs(ft_w).max() < 32768 and np.abs(ft_b).max() < 32768 and np.abs(out_w).max() <= 127
         assert QA * QA * int(np.abs(out_w).sum(1).max()) < 2 ** 31, "the engine's output sum could overflow"
-        return ft_w, ft_b, out_w, out_b, qb
+        ft_t = None
+        if self.threats:
+            ft_t = q(self.ft_t[:THREAT_FEATURES], QA)
+            assert np.abs(ft_t).max() <= 127
+        return ft_w, ft_b, out_w, out_b, qb, ft_t
 
     def export(self, path, quantised=None):
-        ft_w, ft_b, out_w, out_b, qb = quantised or self.quantised()
+        ft_w, ft_b, out_w, out_b, qb, ft_t = quantised or self.quantised()
         header = bytearray(HEADER)
         header[0:4] = MAGIC
         header[4:20] = np.array(
@@ -159,11 +315,15 @@ class Net(torch.nn.Module):
         ).tobytes()
         header[20:52] = bytes(self.king_buckets)
         header[52:56] = np.array([qb], dtype="<u4").tobytes()
+        # Word 13: the extra input sets, 1 for threats.
+        header[56:60] = np.array([1 if self.threats else 0], dtype="<u4").tobytes()
         with open(path, "wb") as f:
             f.write(header)
             for part in (ft_w, ft_b, out_w):
                 f.write(part.astype("<i2").tobytes())
             f.write(out_b.astype("<i4").tobytes())
+            if ft_t is not None:
+                f.write(ft_t.astype("<i1").tobytes())
 
 
 def load_teacher(path, device):
@@ -177,7 +337,7 @@ def load_teacher(path, device):
         saved = saved["net"]
     hidden = saved["ft_w"].shape[1]
     layout = king_bucket_layouts()[(saved["ft_w"].shape[0] - 1) // 768]
-    teacher = Net(hidden, layout, "ft_shared" in saved)
+    teacher = Net(hidden, layout, "ft_shared" in saved, "ft_t" in saved)
     teacher.load_state_dict(saved)
     return teacher.to(device).requires_grad_(False)
 
@@ -205,11 +365,50 @@ def fit_teacher_scale(evals, score, k):
 class Unpacker:
     """Turns raw records into feature indices and training targets, on the GPU."""
 
-    def __init__(self, king_buckets, device):
+    def __init__(self, king_buckets, device, threats=False):
         self.kb = torch.tensor(king_buckets, device=device)
         self.pad = (max(king_buckets) + 1) * 768
         self.shifts = torch.arange(8, device=device).view(1, 1, 8)
         self.squares = torch.arange(64, device=device).view(1, 64)
+        self.threats = threat_tables().gpu(device) if threats else None
+
+    def threat_views(self, sq, valid, code, flips):
+        """Threat features of each position for each view (flip per position),
+        as [n, 896] with THREAT_FEATURES where there is none.
+
+        Each piece has 28 candidate targets: the first piece on each of the
+        eight lines from it, and the squares a knight, king or pawn of either
+        colour would attack. Which of them count depends on its type.
+        """
+        rays, leaps, slots, index = self.threats
+        n = sq.shape[0]
+        code = torch.where(valid, code, 12)
+        board = torch.full((n, 65), 12, dtype=torch.long, device=sq.device)
+        board.scatter_(1, torch.where(valid, sq, 64), code)
+        board[:, 64] = 12
+        line = rays[sq]  # [n, 32, 8, 7]
+        hits = (board != 12).gather(1, line.reshape(n, -1)).reshape(line.shape)
+        first = hits.int().argmax(-1, keepdim=True)
+        nearest = torch.where(hits.any(-1), line.gather(-1, first).squeeze(-1), 64)
+        target_sq = torch.cat((nearest, leaps[sq]), 2)  # [n, 32, 28]
+        target = board.gather(1, target_sq.reshape(n, -1)).reshape(target_sq.shape)
+        real = slots[code] & (target != 12) & (target % 6 != KING)
+        target_sq = target_sq.clamp(max=63)
+        out = []
+        for persp, flip in enumerate(flips):
+            a = (((code // 6) ^ persp) * 6 + code % 6).clamp(max=11)
+            v = (((target // 6) ^ persp) * 5 + target % 6).clamp(max=9)
+            frm = sq ^ flip[:, None]
+            to = target_sq ^ flip[:, None, None]
+            i = index[((a[:, :, None] * 10 + v) * 64 + frm[:, :, None]) * 64 + to]
+            out.append(torch.where(real & (i >= 0), i, THREAT_FEATURES).reshape(n, -1))
+        return out
+
+    @staticmethod
+    def compact(idx):
+        """The real features of each row first, and only as many columns as the fullest row needs."""
+        idx = idx.sort(dim=1).values
+        return idx[:, : max(int((idx < THREAT_FEATURES).sum(1).max()), 1)]
 
     def __call__(self, rec):
         n = rec.shape[0]
@@ -238,12 +437,16 @@ class Unpacker:
             bucket = self.kb[(k >> 3) * 4 + (k & 7)]
             side = colour if own == 0 else 1 - colour
             idx = bucket[:, None] * 768 + side * 384 + kind * 64 + (sq ^ flip ^ mirror[:, None])
-            return torch.where(valid, idx, self.pad)
+            return torch.where(valid, idx, self.pad), flip ^ mirror
 
-        white, black = view(kw, 0, 0), view(kb, 56, 1)
+        (white, w_flip), (black, b_flip) = view(kw, 0, 0), view(kb, 56, 1)
         white_to_move = (stm == 0)[:, None]
         us = torch.where(white_to_move, white, black)
         them = torch.where(white_to_move, black, white)
+        if self.threats is not None:
+            w_threats, b_threats = self.threat_views(sq, valid, code, (w_flip, b_flip))
+            us = (us, self.compact(torch.where(white_to_move, w_threats, b_threats)))
+            them = (them, self.compact(torch.where(white_to_move, b_threats, w_threats)))
         bucket = ((valid.sum(1) - 2) // 4).clamp(0, OUTPUT_BUCKETS - 1)
         flip = stm == 1
         score = torch.where(flip, -score, score)
@@ -532,7 +735,7 @@ def trunc_div(a, b):
 
 def integer_eval(net, quantised, rec):
     """The engine's exact integer arithmetic for one record, in plain Python."""
-    ft_w, ft_b, out_w, out_b, qb = quantised
+    ft_w, ft_b, out_w, out_b, qb, ft_t = quantised
     occ = int.from_bytes(bytes(rec[0:8]), "little")
     nibbles = [n for b in rec[8:24] for n in (int(b) & 15, int(b) >> 4)]
     pieces = [(nibbles[i], sq) for i, sq in enumerate(s for s in range(64) if occ >> s & 1)]
@@ -547,6 +750,12 @@ def integer_eval(net, quantised, rec):
         for code, sq in pieces:
             a += ft_w[bucket * 768 + ((code // 6) ^ persp) * 384 + (code % 6) * 64 + (sq ^ (persp * 56) ^ mirror)]
         assert np.abs(a).max() < 32768, "accumulator would overflow 16 bits"
+        if ft_t is not None:
+            # Kept apart in the engine and added before clamping; the sum
+            # is the same.
+            board = {sq: code for code, sq in pieces}
+            for f in threat_tables().features(board, persp, persp * 56 ^ mirror):
+                a = a + ft_t[f]
         acc.append(np.clip(a, 0, QA))
     ob = min((len(pieces) - 2) // 4, OUTPUT_BUCKETS - 1)
     h = net.hidden
@@ -586,18 +795,27 @@ def fit_output_rounding(net, quantised, records, unpack):
     float network, so the fit also takes up the systematic part of the
     feature weights' rounding. The file format and the engine are unchanged.
     """
-    ft_w, ft_b, out_w, out_b, qb = quantised
+    ft_w, ft_b, out_w, out_b, qb, ft_t = quantised
     h, device, n = net.hidden, records.device, 2 * net.hidden + 1
     table = torch.cat((torch.from_numpy(ft_w), torch.zeros(1, h, dtype=torch.int64))).to(device)
     ft_bias = torch.from_numpy(ft_b).to(device)
+    threat_table = None if ft_t is None else \
+        torch.cat((torch.from_numpy(ft_t), torch.zeros(1, h, dtype=torch.int64))).to(device)
+
+    def accumulator(idx):
+        if isinstance(idx, tuple):
+            return table[idx[0]].sum(1) + threat_table[idx[1]].sum(1) + ft_bias
+        return table[idx].sum(1) + ft_bias
+    # A few dozen threat rows per position: smaller pieces at a time.
+    chunk = 2048 if ft_t is None else 256
     # In the engine's units the output is (sum a^2 w / QA + b) / (QA qb), so
     # with x = (a^2 / QA for both sides, 1) it is x . (w, b) / (QA qb).
     gram = torch.zeros(OUTPUT_BUCKETS, n, n, dtype=torch.float64, device=device)
     cross = torch.zeros(OUTPUT_BUCKETS, n, dtype=torch.float64, device=device)
-    for i in range(0, len(records), 2048):
-        us, them, bucket = unpack(records[i: i + 2048])[:3]
-        sides = [(table[idx].sum(1) + ft_bias).clamp(0, QA).double() ** 2 / QA for idx in (us, them)]
-        x = torch.cat(sides + [torch.ones(len(us), 1, dtype=torch.float64, device=device)], 1)
+    for i in range(0, len(records), chunk):
+        us, them, bucket = unpack(records[i: i + chunk])[:3]
+        sides = [accumulator(idx).clamp(0, QA).double() ** 2 / QA for idx in (us, them)]
+        x = torch.cat(sides + [torch.ones(len(bucket), 1, dtype=torch.float64, device=device)], 1)
         target = net(us, them, bucket).double() * (QA * qb)
         for k in range(OUTPUT_BUCKETS):
             m = bucket == k
@@ -627,7 +845,24 @@ def fit_output_rounding(net, quantised, records, unpack):
         return quantised
     print(f"output weights fitted on {len(records):,} training positions: "
           f"{int((out_w != quantised[2]).sum()):,} of {out_w.size:,} rounded the other way")
-    return ft_w, ft_b, out_w, out_b, qb
+    return ft_w, ft_b, out_w, out_b, qb, ft_t
+
+
+def check_threat_features(unpack, records):
+    """The GPU's threat features must be those of the plain-Python enumeration."""
+    us = unpack(records)[0][1].cpu().numpy()
+    for rec, row in zip(records.cpu().numpy(), us):
+        occ = int.from_bytes(bytes(rec[0:8]), "little")
+        nibbles = [n for b in rec[8:24] for n in (int(b) & 15, int(b) >> 4)]
+        board = {sq: nibbles[i] for i, sq in enumerate(s for s in range(64) if occ >> s & 1)}
+        stm = int(rec[27]) & 1
+        k = int(rec[28 + stm]) ^ (stm * 56)
+        flip = stm * 56 ^ (7 if (k & 7) >= 4 else 0)
+        expected = sorted(threat_tables().features(board, stm, flip))
+        got = sorted(int(x) for x in row if x < THREAT_FEATURES)
+        if got != expected:
+            raise SystemExit(f"threat features of {record_fen(rec)} differ: GPU {got}, Python {expected}")
+    print(f"threat features found on the GPU match the plain enumeration on {len(us)} positions")
 
 
 def record_fen(rec):
@@ -713,6 +948,9 @@ def main():
     ap.add_argument("--king-buckets", type=int, default=1, choices=sorted(king_bucket_layouts()))
     ap.add_argument("--shared-inputs", action="store_true",
                     help="with several king buckets, learn a part common to all of them (see Net)")
+    ap.add_argument("--threats", action="store_true",
+                    help="also give the network threat inputs (which piece attacks or defends which; "
+                         "src/threats.rs, docs/threat-inputs.md)")
     ap.add_argument("--epochs", type=float, default=16, help="passes over the data")
     ap.add_argument("--batch", type=int, default=16384)
     ap.add_argument("--lr", type=float, default=4e-3)
@@ -857,12 +1095,14 @@ def main():
           f"{noisy:,} with a capture pending" + (f", {skipped:,} before ply {args.min_ply}" if args.min_ply else "") + ")")
 
     layout = king_bucket_layouts()[args.king_buckets]
-    net = Net(args.hidden, layout, args.shared_inputs).to(device)
+    net = Net(args.hidden, layout, args.shared_inputs, args.threats).to(device)
     if resumed:
         net.load_state_dict(resumed["net"])
     elif weights is not None:
         net.load_state_dict(weights)
-    unpack = Unpacker(layout, device)
+    unpack = Unpacker(layout, device, args.threats)
+    if args.threats and n_val:
+        check_threat_features(unpack, val[:512])
     if n_val:
         with torch.no_grad():
             sample = unpack(val[:4096])[:3]
@@ -872,10 +1112,12 @@ def main():
     teacher_c = 1.0
     if args.teacher:
         teacher = load_teacher(args.teacher, device)
-        if teacher.king_buckets != layout:
-            teacher_unpack = Unpacker(teacher.king_buckets, device)
+        if teacher.king_buckets != layout or teacher.threats != net.threats:
+            teacher_unpack = Unpacker(teacher.king_buckets, device, teacher.threats)
     # Whether the training step is compiled and recorded as a CUDA graph (below).
-    capture = not args.eager and net.n_buckets == 1 and (teacher is None or teacher.n_buckets == 1)
+    # Not with threat inputs: how many a batch needs depends on the data.
+    capture = (not args.eager and net.n_buckets == 1 and not net.threats
+               and (teacher is None or (teacher.n_buckets == 1 and not teacher.threats)))
     if capture:
         # The learning rate lives on the card, so that a recorded step reads
         # the current one.

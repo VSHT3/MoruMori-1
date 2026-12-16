@@ -428,7 +428,7 @@ mod avx2 {
     /// Σ clamp(x, 0, QA)^2 * w over the accumulator whose 16 values at `i`
     /// are `acc(i)`, called once for each `i` in increasing order.
     #[inline(always)]
-    pub unsafe fn output_sum(w: *const i16, mut acc: impl FnMut(usize) -> __m256i) -> i32 {
+    pub unsafe fn output_sum(w: *const i16, mut acc: impl FnMut(usize) -> __m256i) -> __m256i {
         unsafe {
             let mut s = [_mm256_setzero_si256(); 4];
             let mut i = 0;
@@ -451,7 +451,14 @@ mod avx2 {
                 let x = _mm256_min_epi16(_mm256_max_epi16(acc(i), _mm256_setzero_si256()), _mm256_set1_epi16(QA as i16));
                 s[2] = term(s[2], x, w.add(i));
             }
-            let sum = _mm256_add_epi32(_mm256_add_epi32(s[0], s[1]), _mm256_add_epi32(s[2], s[3]));
+            _mm256_add_epi32(_mm256_add_epi32(s[0], s[1]), _mm256_add_epi32(s[2], s[3]))
+        }
+    }
+
+    /// The total of the eight sums in `sum`.
+    #[inline(always)]
+    pub fn reduce(sum: __m256i) -> i32 {
+        unsafe {
             let s = _mm_add_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256::<1>(sum));
             let s = _mm_add_epi32(s, _mm_shuffle_epi32::<0b01_00_11_10>(s));
             let s = _mm_add_epi32(s, _mm_shuffle_epi32::<0b00_00_00_01>(s));
@@ -460,11 +467,42 @@ mod avx2 {
     }
 }
 
+/// A sum of the output layer not yet added up across vector lanes, so that
+/// the two views pay for one horizontal addition instead of two.
+#[cfg(target_feature = "avx2")]
+type Partial = core::arch::x86_64::__m256i;
+#[cfg(not(target_feature = "avx2"))]
+type Partial = i32;
+
+#[inline(always)]
+fn join(a: Partial, b: Partial) -> Partial {
+    #[cfg(target_feature = "avx2")]
+    unsafe {
+        core::arch::x86_64::_mm256_add_epi32(a, b)
+    }
+    #[cfg(not(target_feature = "avx2"))]
+    {
+        a + b
+    }
+}
+
+#[inline(always)]
+fn total(sum: Partial) -> i32 {
+    #[cfg(target_feature = "avx2")]
+    {
+        avx2::reduce(sum)
+    }
+    #[cfg(not(target_feature = "avx2"))]
+    {
+        sum
+    }
+}
+
 /// Sum over one accumulator of clamp(x, 0, QA)^2 * weight. Every version
 /// computes exactly the same integer, so the bench node count is the same
 /// on every machine.
 #[inline(always)]
-fn activate(acc: &[i16; HIDDEN], weights: &[i16]) -> i32 {
+fn activate(acc: &[i16; HIDDEN], weights: &[i16]) -> Partial {
     debug_assert!(weights.len() == HIDDEN);
     const { assert!(HIDDEN % 16 == 0) };
     #[cfg(target_feature = "avx2")]
@@ -515,7 +553,7 @@ fn update_and_activate<const A: usize, const S: usize>(
     add: [&[i16; HIDDEN]; A],
     sub: [&[i16; HIDDEN]; S],
     weights: &[i16],
-) -> i32 {
+) -> Partial {
     debug_assert!(weights.len() == HIDDEN);
     const { assert!(HIDDEN % 16 == 0) };
     #[cfg(target_feature = "avx2")]
@@ -680,7 +718,7 @@ impl Accumulators {
 
     /// The last step of `update`, fused with the output layer's sum over the
     /// result for `weights`.
-    fn update_activate(&mut self, net: &Network, ply: usize, persp: usize, v: View, weights: &[i16]) -> i32 {
+    fn update_activate(&mut self, net: &Network, ply: usize, persp: usize, v: View, weights: &[i16]) -> Partial {
         let (before, after) = self.stack.split_at_mut(ply);
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
         let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
@@ -699,12 +737,13 @@ impl Accumulators {
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
         let weights = &net.out_weights[bucket];
-        let mut sum = 0;
+        // Every view writes its part below before the two are joined.
+        let mut parts: [Partial; 2] = unsafe { core::mem::zeroed() };
         for persp in [WHITE, BLACK] {
             // The side to move's view meets the first half of the output weights.
             let half = if persp == pos.stm { &weights[..HIDDEN] } else { &weights[HIDDEN..] };
             if self.stack[ply].computed[persp] {
-                sum += activate(&self.stack[ply].vals[persp], half);
+                parts[persp] = activate(&self.stack[ply].vals[persp], half);
                 continue;
             }
             // Walk back to the nearest computed ancestor; a refresh on the
@@ -724,14 +763,15 @@ impl Accumulators {
                 for i in j + 1..ply {
                     self.update(net, i, persp, v);
                 }
-                sum += self.update_activate(net, ply, persp, v, half);
+                parts[persp] = self.update_activate(net, ply, persp, v, half);
             } else {
                 let e = &mut self.stack[ply];
                 refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
                 e.computed[persp] = true;
-                sum += activate(&e.vals[persp], half);
+                parts[persp] = activate(&e.vals[persp], half);
             }
         }
+        let sum = total(join(parts[0], parts[1]));
         let cp = net.unscale.divide((sum / QA + net.out_bias[bucket]) as i64 * SCALE);
         // Never a score the search could mistake for a forced mate.
         cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
@@ -806,7 +846,7 @@ mod activate_tests {
                     x * x * weights[i] as i64
                 })
                 .sum();
-            assert_eq!(activate(&acc.0, &weights) as i64, expected, "round {round}");
+            assert_eq!(total(activate(&acc.0, &weights)) as i64, expected, "round {round}");
         }
     }
 
@@ -834,7 +874,7 @@ mod activate_tests {
                 plain[i] += adds.iter().map(|a| a[i]).sum::<i16>() - subs.iter().map(|s| s[i]).sum::<i16>();
             }
             assert!(out == &plain);
-            assert_eq!(sum, activate(&plain, &weights));
+            assert_eq!(total(sum), total(activate(&plain, &weights)));
         };
         let mut out = [0i16; HIDDEN];
         let sum = update_and_activate(&mut out, &src, [&*a1], [&*s1], &weights);

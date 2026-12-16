@@ -21,9 +21,10 @@ pub const NODE: &[&str] = &[
 pub const MOVE: &[&str] = &[
     "check", "pawn", "king", "queen", "advanced", "into", "escape", "recapture", "again", "back", "badcapt",
     "capture", "killer", "near", "histgood", "histbad", "early", "late",
+    "sibdown", "sibup", "busy", "narrow", "loses", "fresh", "firstbig",
 ];
 #[cfg(feature = "tune")]
-pub const DECISIONS: &[&str] = &["lmr", "rfp", "nmp", "fut", "lmp", "se", "ev"];
+pub const DECISIONS: &[&str] = &["lmr", "rfp", "nmp", "fut", "lmp", "se", "ev", "hb", "pc", "qf", "dp"];
 pub const LMR: usize = 0;
 pub const RFP: usize = 1;
 pub const NMP: usize = 2;
@@ -31,16 +32,20 @@ pub const FUT: usize = 3;
 pub const LMP: usize = 4;
 pub const SE: usize = 5;
 pub const EV: usize = 6;
+pub const HB: usize = 7;
+pub const PC: usize = 8;
+pub const QF: usize = 9;
+pub const DP: usize = 10;
 /// Facts known before the evaluation: those `EV` may use.
 pub const EARLY: u64 = 1 | 1 << 3 | 1 << 4 | 1 << 7 | 0x3FF << 15;
 
 #[cfg(feature = "tune")]
 mod store {
     use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64};
-    pub static WEIGHT: [[AtomicI32; 64]; 7] = [const { [const { AtomicI32::new(0) }; 64] }; 7];
+    pub static WEIGHT: [[AtomicI32; 64]; 11] = [const { [const { AtomicI32::new(0) }; 64] }; 11];
     pub static ON: AtomicBool = AtomicBool::new(false);
     /// How often each fact held when each decision was taken (`bank` command).
-    pub static SEEN: [[AtomicU64; 64]; 7] = [const { [const { AtomicU64::new(0) }; 64] }; 7];
+    pub static SEEN: [[AtomicU64; 64]; 11] = [const { [const { AtomicU64::new(0) }; 64] }; 11];
     pub static COUNT: AtomicBool = AtomicBool::new(false);
 }
 

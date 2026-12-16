@@ -203,6 +203,10 @@ pub struct Worker {
     root_changes: f64,
     /// What each side adds to its evaluation per full board (`f_optimism`).
     optimism: [i32; 2],
+    /// Feature bank: usual number of nodes below a node of each depth, as a
+    /// moving average of its logarithm, and the width of the root window.
+    usual: [f32; 64],
+    root_delta: i32,
 }
 
 #[inline(always)]
@@ -658,6 +662,8 @@ impl Worker {
             prev_score: NO_SCORE,
             root_changes: 0.0,
             optimism: [0; 2],
+            usual: std::array::from_fn(|d| d as f32 * 0.6 + 1.0),
+            root_delta: 1,
         }
     }
 
@@ -843,69 +849,73 @@ impl Worker {
         }
     }
 
-    /// Facts about a node for the feature bank, in the order of `bank::NODE`.
+    /// Facts about a node known before its evaluation (`bank::EARLY`), with
+    /// the bits of `bank::NODE`.
+    fn early_facts(&mut self, pos: &Position, ply: usize, cut_node: bool, tt_pv: bool, tt_move: Move) -> u64 {
+        let s = ply + SS;
+        let hit = threatened(pos, pos.stm);
+        self.stack[s].hit = hit;
+        let prev = self.stack[s - 1];
+        let pieces = pos.occ().count_ones();
+        1 | (tt_pv as u64) << 3
+            | (cut_node as u64) << 4
+            | (tt_move.is_none() as u64) << 7
+            | (prev.mv.is_noisy() as u64) << 15
+            | ((prev.move_count > 8) as u64) << 16
+            | ((prev.reduction >= 2) as u64) << 17
+            | (prev.mv.is_none() as u64) << 18
+            | ((pieces <= 12) as u64) << 19
+            | ((pieces >= 26) as u64) << 20
+            | ((pos.pieces[QUEEN] == 0) as u64) << 21
+            | ((hit != 0) as u64) << 22
+            | ((threatened(pos, pos.stm ^ 1) != 0) as u64) << 23
+            | ((ply & 1 == 0) as u64) << 24
+    }
+
+    /// The other facts about a node.
     #[allow(clippy::too_many_arguments)]
-    fn facts(
-        &mut self,
+    fn late_facts(
+        &self,
         pos: &Position,
         ply: usize,
         depth: i32,
         alpha: i32,
         beta: i32,
-        cut_node: bool,
-        tt_pv: bool,
         improving: bool,
         static_eval: i32,
         raw_eval: i32,
         entry: Option<TTEntry>,
     ) -> u64 {
         let s = ply + SS;
-        self.stack[s].hit = threatened(pos, pos.stm);
         let quiet = !pos.in_check();
-        let prev = self.stack[s - 1];
+        let prev = &self.stack[s - 1];
         let known = quiet && prev.static_eval != NO_SCORE;
         let swing = if known { static_eval + prev.static_eval } else { 0 };
-        let pieces = pos.occ().count_ones();
-        let tt_move = entry.map_or(Move::NONE, |e| e.mv);
-        let scored = entry.filter(|e| e.bound != BOUND_NONE);
         let four = self.stack[s - 4].static_eval;
-        [
-            true,
-            improving,
-            known && swing > 0,
-            tt_pv,
-            cut_node,
-            beta - alpha > 1,
-            !quiet,
-            tt_move.is_none(),
-            tt_move.is_noisy(),
-            scored.is_some_and(|e| e.depth >= depth),
-            scored.is_some_and(|e| e.score >= beta),
-            scored.is_some_and(|e| e.score <= alpha),
-            swing.abs() > 130,
-            quiet && (static_eval - raw_eval).abs() > 12,
-            quiet && static_eval > raw_eval,
-            prev.mv.is_noisy(),
-            prev.move_count > 8,
-            prev.reduction >= 2,
-            prev.mv.is_none(),
-            pieces <= 12,
-            pieces >= 26,
-            pos.pieces[QUEEN] == 0,
-            self.stack[s].hit != 0,
-            threatened(pos, pos.stm ^ 1) != 0,
-            ply & 1 == 0,
-            ply as i32 >= self.root_depth,
-            pos.halfmove >= 12,
-            prev.double_exts > 0,
-            quiet && four != NO_SCORE && static_eval > four,
-            quiet && static_eval < -150,
-            quiet && static_eval > 150,
-            quiet && static_eval >= beta,
-        ]
-        .iter()
-        .enumerate()
-        .fold(0, |bits, (k, &fact)| bits | (fact as u64) << k)
+        let mut bits = (improving as u64) << 1
+            | ((known && swing > 0) as u64) << 2
+            | ((beta - alpha > 1) as u64) << 5
+            | (!quiet as u64) << 6
+            | ((swing.abs() > 130) as u64) << 12
+            | ((ply as i32 >= self.root_depth) as u64) << 25
+            | ((pos.halfmove >= 12) as u64) << 26
+            | ((prev.double_exts > 0) as u64) << 27;
+        if let Some(e) = entry {
+            let scored = e.bound != BOUND_NONE;
+            bits |= (e.mv.is_noisy() as u64) << 8
+                | ((scored && e.depth >= depth) as u64) << 9
+                | ((scored && e.score >= beta) as u64) << 10
+                | ((scored && e.score <= alpha) as u64) << 11;
+        }
+        if quiet {
+            bits |= (((static_eval - raw_eval).abs() > 12) as u64) << 13
+                | ((static_eval > raw_eval) as u64) << 14
+                | ((four != NO_SCORE && static_eval > four) as u64) << 28
+                | ((static_eval < -150) as u64) << 29
+                | ((static_eval > 150) as u64) << 30
+                | ((static_eval >= beta) as u64) << 31;
+        }
+        bits
     }
 
     /// Facts about a move, in the order of `bank::MOVE`; whether it gives
@@ -918,29 +928,24 @@ impl Worker {
         let again = !before.is_none() && before.to() == from;
         let king = pos.king_sq(us ^ 1);
         let distance = (file_of(to).abs_diff(file_of(king))).max(rank_of(to).abs_diff(rank_of(king)));
-        [
-            false,
-            pt == PAWN,
-            pt == KING,
-            pt == QUEEN,
-            pt == PAWN && relative_rank(us, to) >= 5,
-            pt != PAWN && pawn_attacks(us, to) & pos.pieces[PAWN] & pos.colors[us ^ 1] != 0,
-            self.stack[s].hit & bit(from) != 0,
-            !self.stack[s - 1].mv.is_none() && to == self.stack[s - 1].mv.to(),
-            again,
-            again && to == before.from(),
-            bad_capture,
-            mv.is_noisy(),
-            mv == self.stack[s].killer,
-            distance <= 2,
-            hist > 8000,
-            hist < -4000,
-            tried < 4,
-            tried >= 14,
-        ]
-        .iter()
-        .enumerate()
-        .fold(0, |bits, (k, &fact)| bits | (fact as u64) << (k + 32))
+        let pawn = pt == PAWN;
+        ((pawn as u64) << 33)
+            | ((pt == KING) as u64) << 34
+            | ((pt == QUEEN) as u64) << 35
+            | ((pawn && relative_rank(us, to) >= 5) as u64) << 36
+            | ((!pawn && pawn_attacks(us, to) & pos.pieces[PAWN] & pos.colors[us ^ 1] != 0) as u64) << 37
+            | ((self.stack[s].hit & bit(from) != 0) as u64) << 38
+            | ((!self.stack[s - 1].mv.is_none() && to == self.stack[s - 1].mv.to()) as u64) << 39
+            | (again as u64) << 40
+            | ((again && to == before.from()) as u64) << 41
+            | (bad_capture as u64) << 42
+            | (mv.is_noisy() as u64) << 43
+            | ((mv == self.stack[s].killer) as u64) << 44
+            | ((distance <= 2) as u64) << 45
+            | ((hist > 8000) as u64) << 46
+            | ((hist < -4000) as u64) << 47
+            | ((tried < 4) as u64) << 48
+            | ((tried >= 14) as u64) << 49
     }
 
     /// Is a piece of the side to move attacked by something cheaper, and
@@ -1088,7 +1093,11 @@ impl Worker {
         picker.unsorted_exchanges = !in_check && f_qs_see() != 0;
         let mut best_move = Move::NONE;
         let mut tried = 0;
-        let futility = static_eval + qs_fut();
+        let mut futility = static_eval + qs_fut();
+        if bank::on() && !in_check {
+            let early = self.early_facts(pos, ply, false, false, entry.map_or(Move::NONE, |e| e.mv));
+            futility += bank::term(bank::QF, early);
+        }
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self) {
             if !pos.is_legal(mv) {
@@ -1237,6 +1246,7 @@ impl Worker {
 
         let cell = if f_threat_corr() != 0 && !in_check { threat_cell(pos) } else { NO_CELL };
         // Static evaluation, and a sharper estimate when the table has one.
+        let mut early = 0;
         let (raw_eval, static_eval, mut eval);
         if in_check {
             raw_eval = NO_SCORE;
@@ -1256,7 +1266,7 @@ impl Worker {
                 }
             };
             static_eval = self.corrected(pos, raw_eval, ply, cell) + if bank::on() {
-                let early = self.facts(pos, ply, depth, alpha, beta, cut_node, tt_pv, false, 0, 0, entry) & bank::EARLY;
+                early = self.early_facts(pos, ply, cut_node, tt_pv, tt_move);
                 bank::term(bank::EV, early)
             } else {
                 0
@@ -1310,7 +1320,10 @@ impl Worker {
 
         // Facts for the feature bank (bank.rs); none in a normal build.
         let facts = if bank::on() {
-            self.facts(pos, ply, depth, alpha, beta, cut_node, tt_pv, improving, static_eval, raw_eval, entry)
+            if early == 0 {
+                early = self.early_facts(pos, ply, cut_node, tt_pv, tt_move);
+            }
+            early | self.late_facts(pos, ply, depth, alpha, beta, improving, static_eval, raw_eval, entry)
         } else {
             0
         };
@@ -1396,7 +1409,8 @@ impl Worker {
 
             // ProbCut: a capture that beats beta by a margin at reduced depth
             // almost always beats beta at full depth.
-            let pc_beta = beta + probcut_margin() - 55 * (f_probcut_imp() != 0 && improving) as i32;
+            let pc_beta = beta + probcut_margin() - 55 * (f_probcut_imp() != 0 && improving) as i32
+                + bank::term(bank::PC, facts);
             if depth >= probcut_depth()
                 && beta.abs() < MATE_IN_MAX
                 && !entry.is_some_and(|e| e.depth >= depth - 3 && e.score < pc_beta)
@@ -1464,6 +1478,9 @@ impl Worker {
             picker.ply = ply;
         }
         let mut futile = false;
+        let entered = self.nodes;
+        // Nodes the first move took against the usual for its depth (log).
+        let mut first_effort = 0f32;
         // Percent added to the number of quiets tried before the rest are skipped.
         let lmp_more = bank::term(bank::LMP, facts);
         let mut best_score = -INF;
@@ -1489,7 +1506,17 @@ impl Worker {
             };
 
             let move_facts = if facts != 0 {
-                facts | self.move_facts(pos, mv, ply, tried, hist, picker.stage == ST_BAD_NOISY)
+                let effort = ((self.nodes - entered + 1) as f32).ln() - self.usual[depth.clamp(0, 63) as usize];
+                let gap = if in_check || best_score.abs() >= MATE_IN_MAX { 0 } else { best_score - static_eval };
+                facts
+                    | self.move_facts(pos, mv, ply, tried, hist, picker.stage == ST_BAD_NOISY)
+                    | ((gap < -60) as u64) << 50
+                    | ((gap > 60) as u64) << 51
+                    | ((effort > 0.7) as u64) << 52
+                    | ((pv_node && (beta - alpha) * 4 < self.root_delta) as u64) << 53
+                    | ((quiet && !pos.see_ge(mv, 0)) as u64) << 54
+                    | ((pos.halfmove == 0) as u64) << 55
+                    | ((first_effort > 0.0) as u64) << 56
             } else {
                 0
             };
@@ -1689,7 +1716,8 @@ impl Worker {
                 self.stack[s].reduction = 0;
                 if score > alpha && d < new_depth {
                     // The reduced search surprised us; decide how deep to verify.
-                    new_depth += (score > best_score + lmr_deeper() + 2 * new_depth) as i32;
+                    let deeper = lmr_deeper() + bank::term(bank::DP, move_facts);
+                    new_depth += (score > best_score + deeper + 2 * new_depth) as i32;
                     new_depth -= (score < best_score + lmr_shallower()) as i32;
                     if d < new_depth {
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
@@ -1711,6 +1739,10 @@ impl Worker {
             }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
+            }
+            if facts != 0 && tried == 1 {
+                first_effort =
+                    ((self.nodes - nodes_before + 1) as f32).ln() - self.usual[(depth - 1).clamp(0, 63) as usize];
             }
 
             if score > best_score {
@@ -1765,11 +1797,16 @@ impl Worker {
                 self.update_quiet(pos, q, &rows, -bonus, threats);
             }
         }
+        if facts != 0 && excluded.is_none() {
+            let usual = &mut self.usual[depth.clamp(0, 63) as usize];
+            *usual += (((self.nodes - entered + 1) as f32).ln() - *usual) / 256.0;
+        }
+        let bonus_pct = 100 + bank::term(bank::HB, facts);
         if best_score >= beta {
             self.stack[s].cutoffs += 1;
             // Reward the move that refuted this node; penalise those tried before it.
             let clear = f_hist_margin() != 0 && best_score > beta + 60;
-            let bonus = (hist_mult() * (depth + clear as i32) - hist_sub()).min(hist_max());
+            let bonus = (hist_mult() * (depth + clear as i32) - hist_sub()).min(hist_max()) * bonus_pct / 100;
             if !best_move.is_noisy() {
                 self.stack[s].killer = best_move;
                 self.update_quiet(pos, best_move, &rows, bonus, threats);
@@ -1930,6 +1967,7 @@ impl Worker {
                     let o = 60 * about / (about.abs() + 60);
                     self.optimism = if pos.stm == WHITE { [o, -o] } else { [-o, o] };
                 }
+                self.root_delta = 2 * delta;
                 alpha = (about - delta).max(-INF);
                 beta = (about + delta).min(INF);
             }

@@ -794,6 +794,7 @@ volume.
 | Adaptive budget (`adaptive MIN K T`) | +12.0 +/- 15.7 over fixed 625, equal time | inconclusive |
 | Error-focused selection (`focus K T`) | 57.7 against 55.7 random and 52.1 all | rejected |
 | Label calibration to the 20,000-node scale | +7.1 against +1.1 for the recipe | inconclusive |
+| Rescore 0.2.5's 377M with 0.2.5 at 2500 nodes | -5.8 +/- 14.1 against 0.2.5 (clock, 600 games) | inconclusive, not repeated on more data |
 
 ### More data
 
@@ -1029,6 +1030,55 @@ volume.
 - Code: `99f0355`.
 - To extend: at 156 nodes the compression is larger, and it can now be
   corrected directly.
+
+### Rescoring 0.2.5's 377M with 0.2.5 itself (`MoruMori-1 relabel ... nodes 2500`)
+
+- Date: 2026-12-16.
+- What and why: the biggest lever in
+  `docs/research/2026-12-15-perplexity-top-engines.md` (Viridithas: +50
+  from rescoring the corpus with a newer, stronger net, -10 to -24 with an
+  equal or weaker one). 0.2.5's 15 files (437.7M records) were labelled by
+  older networks (and gen0 by the hand-written evaluation) at 625 to 5000
+  nodes; every record was searched again by the 0.2.5 engine and network
+  (`v0.2.5`, bench 1233796) with the state kept through each game, the
+  original files untouched (`data/rescore/` on Nimue, same names).
+- Budget: soft 2500 (about 4,000 nodes spent per record). Measured on
+  oci2 (46 Ampere cores): 2500 / 5000 / 10000 soft spent 4.0k / 7.8k /
+  14.9k nodes per record, about 1M nodes/s per thread. Soft 5000 would
+  have needed about 7 hours of the whole fleet; 2500 fit the night and is
+  2 to 4 times the budget of most of the corpus.
+- Cost: 1.77e12 nodes, 3 h 11 min wall (22:33 to 01:44 UTC), about 290
+  thread-hours: oci2 46 threads (82M nodes/s with its OpenBench worker
+  idle), vivien 16 (37M), caelestia 14 beside OpenBench (21M), oci1 46
+  for 70 minutes (81M) until it was wanted for SPRTs. Chunks of 6M
+  records were streamed from Nimue to the machines (zstd) and back.
+- Labels: no byte other than the score changed in any record. On quiet
+  records the new score correlates 0.982 with the old, mean absolute
+  change 56 cp, spread 454 -> 471 cp, 1.8% identical. By file:
+  gen0 0.947 (118 cp), gen1 0.962 (186 cp, spread 680 -> 457), gen2
+  0.975 (123 cp, 623 -> 477), gen3 / gen3x / gen3n 0.976-0.981 (51-58
+  cp), the 2500-node loop segments 0.987 (41 cp), the 1250-node ones
+  0.983-0.985 (44-51 cp), night-a 0.988 (40 cp), night-b 0.984 (51 cp).
+  The old networks' differing scales (what `--normalise` tried to fix)
+  are gone. The trainer dropped 2.4M records for extreme scores instead
+  of 5,367 (more mates and won positions found), leaving 374.9M.
+- Measured: 768 wide, 0.2.4's recipe (train.py defaults, as d15-all768),
+  Nimue's card in quiet mode, 33 minutes: held-out loss 0.003259 (error
+  against the score 0.002822, against the result 0.084159), d15-all768
+  0.003292 (0.002881, 0.084574); the score parts are against different
+  labels. Clock 5+0.05, 600 games, engines/v0.2.5 with the new network
+  as EvalFile against v0.2.5, fast cores: **-5.79 +/- 14.08**, nElo
+  -11.44 +/- 27.80 (122 / 132 / 346), pentanomial [5, 64, 170, 58, 3].
+- Verdict: inconclusive, and no sign of the Viridithas gain: rescoring
+  with the network trained on these very labels is the "equal network"
+  case, and its result matches it. Not repeated on the 1.69B set.
+- Code: no change (`relabel` from `99f0355`); scripts in
+  `data/runs/20261216-rescore/` on Nimue.
+- To extend: rescore only with a network clearly stronger than the one
+  the data trained, e.g. one that beats 0.2.5 by 30 or more on the clock
+  (d15-big1024 at equal nodes, or a distilled or deep student once one
+  is measured that far ahead), and test the half-and-half mix of old and
+  new label before a bigger budget.
 
 ## Testing method
 

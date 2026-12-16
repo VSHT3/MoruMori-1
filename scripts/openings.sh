@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
+# Prints the path of the opening book for the match scripts, making it first
+# if needed. OPENINGS picks it: v1 (default), v2, v3, or the path of an EPD
+# file we generated (absolute, or relative to the repository root), so that
+# every test can play one fixed book.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p data
 case "${OPENINGS:-v1}" in
   v1)
     book="$PWD/data/MoruMori-v1.epd"
@@ -26,8 +29,18 @@ case "${OPENINGS:-v1}" in
       generate+=(min 90 margin 130 nodes 10000)
     fi
     ;;
-  *) echo "OPENINGS must be v1, v2 or v3" >&2; exit 2 ;;
+  *)
+    book=$OPENINGS
+    [[ -f $book && -r $book && -s $book ]] || {
+      echo "OPENINGS must be v1, v2, v3 or a readable nonempty EPD file: $book" >&2
+      exit 2
+    }
+    [[ $book == /* ]] || book="$PWD/$book"
+    printf '%s\n' "$book"
+    exit 0
+    ;;
 esac
+mkdir -p data
 if [[ ! -s $book ]]; then
   trap 'rm -f "$book.$$"' EXIT
   "${generate[@]}" > "$book.$$"

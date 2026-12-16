@@ -238,8 +238,10 @@ has to prove itself on the clock (`scripts/sprt.sh`).
 SPRT, SPSA and baseline matches. `OPENINGS=v3` keeps only positions one
 side leads by 90 to 130 cp (10,000-node search), so fewer paired games end
 drawn. `OPENING_COUNT` defaults to 8192 for both. The cache key includes
-the generator build and network. Keep the default v1 set for comparisons
-with previous v1 matches.
+the generator build and network, so each new binary makes its own v2/v3
+book; to reuse a book we generated, set `OPENINGS` to its EPD file
+(absolute, or relative to the repository root). Keep the default v1 set
+for comparisons with previous v1 matches.
 
 For reproducible search tuning on a busy machine, build with `--features
 tune` as below, then run e.g. `scripts/spsa.py --nodes 5000 --seed 17

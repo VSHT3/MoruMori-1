@@ -1332,6 +1332,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | `netlab`: ranking networks without games | about 20 to 45 Elo per unit, right within one data set | adopted as screen |
 | `relabel` and `labellab`: label quality offline | reproduces the budget results, not look-ahead | adopted as instrument |
 | SPSA checked against known answers | placebos stayed; shallow runs mislead | adopted (tune on the node clock) |
+| Reduction weights between whole plies (rounding by the child's hash) | fractional `lmr_w_*` can change rounding frequency; default bench unchanged | adopted |
 
 ### Fixed-node gains on the clock
 
@@ -1508,6 +1509,30 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   applied.
 - Verdict: adopted: the real tune ran on the node clock at 3+0.03.
 - Code: `2ab35fd`.
+
+### Reduction weights between whole plies (rounding by the child's hash)
+
+- Date: 2026-12-16.
+- What and why: `8761c4b` gave each late-move-reduction term a weight in
+  1/1024 ply for SPSA, but the sum went back to plies by plain division
+  while the table and history terms are whole plies. Each weight was a
+  step function, and the defaults sit on a step: a perturbation upwards
+  changed nothing, one downwards took a whole ply off, and a little away
+  from the step neither side changed anything. The tuner saw no slope.
+- Measured: tune build, `bench 9`, `lmr_w_cut` 2048, 2176, 2560 and 3071:
+  189,963 nodes each (one search); 1024, 1536, 1920 and 2047: 170,449 each.
+- Change: `r = (r + (child hash & 1023)) >> 10`: a leftover fraction f of
+  a ply counts as one more with chance f. With whole-ply weights this is
+  the old division: bench 1113152 unchanged in the release and tune
+  builds. Intermediate values now affect the search (`lmr_w_cut` 2100:
+  185,717; 2304: 183,628; 2560: 181,759; 3071: 172,002; whole plies 1024,
+  2048 and 3072 as before).
+- Verdict: adopted. An SPSA started before this change tuned the old
+  rounding. Test those weights on their original build; do not carry
+  them over as if the same values meant the same thing on the new build.
+- Code: `5eda3aa`.
+- To extend: the table and the history term in 1/1024 ply too (a bench
+  change, needs its SPRT); with this rounding both become smooth.
 
 ## Infrastructure
 

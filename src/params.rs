@@ -201,6 +201,77 @@ params! {
     // Root and time.
     f_asp_avg = 0, 0, 1;        // aspiration window around a running average
     f_tm_instab = 0, 0, 1;      // more time while the best move keeps changing
+
+    // Second wave.
+    f_optimism = 0, 0, 1;       // the side ahead at the root sees material on the board as worth more
+    f_hist_exact = 0, 0, 1;     // a new best move below beta at a PV node teaches the histories too
+    f_prior_capt = 0, 0, 1;     // a capture after which every reply fails low gains history
+    f_no_killer = 0, 0, 1;      // order without the killer move
+    f_hist_init = 0, 0, 1;      // continuation history starts below zero
+    f_lmr_root = 0, 0, 1;       // a ply less reduction at the root
+    f_lmr_all = 0, 0, 1;        // half a ply more at expected all-nodes
+    f_qs_fut_see = 0, 0, 1;     // quiescence: below alpha only captures that win material
+    f_qs_fork = 0, 0, 1;        // quiescence: standing pat with two pieces attacked is worth less
+    f_rfp_ttq = 0, 0, 1;        // no reverse futility when the hash move is quiet
+    f_recap_ext = 0, 0, 1;      // PV: extend a recapturing hash move
+    f_root_nodes = 0, 0, 1;     // root quiets ordered by the nodes they took before
+    f_corr_lmr = 0, 0, 1;       // reduce a little less where the evaluation needed correcting
+    f_volatile = 0, 0, 1;       // half a ply less after a move that swung the evaluation
+    f_tempo_hist = 0, 0, 1;     // evaluation-swing history measured from the usual tempo swing
+
+    // Literals of search.rs, now in reach of a tuner.
+    rfp_depth = 8, 4, 14;
+    razor_depth = 3, 1, 8;
+    nmp_slope = 340, 150, 600;          // depth * nmp_slope / 1020 (a third)
+    nmp_eval_cap = 3, 0, 8;
+    nmp_verify = 14, 8, 30;
+    probcut_depth = 5, 3, 9;
+    probcut_red = 4, 2, 6;
+    iir_depth = 4, 2, 9;
+    lmp_base = 3, 0, 12;
+    lmp_mul = 100, 40, 250;
+    hist_prune_depth = 4, 1, 10;
+    fut_depth = 8, 3, 14;
+    see_quiet_depth = 8, 3, 14;
+    see_noisy_depth = 8, 3, 14;
+    se_depth = 8, 5, 12;
+    se_tt_depth = 3, 1, 6;
+    se_frac = 512, 300, 800;            // (depth - 1) * se_frac / 1024
+    se_neg_beta = 2, 0, 4;
+    se_neg_cut = 2, 0, 4;
+    cutoffs_min = 3, 0, 8;
+    evhist_mul = 8, 0, 20;
+    evhist_max = 1200, 200, 4000;
+    asp_div = 16000, 4000, 60000;
+    asp_red = 3, 0, 6;
+    corr_rate = 16, 4, 64;
+    corr_cap = 32, 8, 120;
+    prior_depth = 6, 2, 14;
+    prior_moves = 10, 2, 30;
+    prior_pct = 100, 0, 300;
+    qs_evasions = 2, 1, 6;
+    malus_pct = 100, 30, 250;
+    capt_bonus_pct = 100, 30, 250;
+    capt_malus_pct = 100, 30, 250;
+    hist_w_main = 16, 0, 48;
+    hist_w_one = 16, 0, 48;
+    hist_w_two = 16, 0, 48;
+    hist_w_four = 16, 0, 48;
+    mvv_mul = 16, 4, 48;
+    good_see_div = 64, 16, 250;
+    tm_div = 22, 12, 40;
+    tm_inc = 75, 30, 110;
+    tm_hard = 40, 15, 90;               // tenths of the budget
+    tm_cap = 60, 20, 80;
+    // Scale of the evaluation by pieces left (2-5, 6-9, ... 30-32), in 1/1024.
+    ev_scale0 = 1024, 500, 2000;
+    ev_scale1 = 1024, 500, 2000;
+    ev_scale2 = 1024, 500, 2000;
+    ev_scale3 = 1024, 500, 2000;
+    ev_scale4 = 1024, 500, 2000;
+    ev_scale5 = 1024, 500, 2000;
+    ev_scale6 = 1024, 500, 2000;
+    ev_scale7 = 1024, 500, 2000;
 }
 
 #[cfg(feature = "tune")]

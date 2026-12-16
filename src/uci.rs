@@ -244,7 +244,10 @@ pub fn run() {
                 println!("option name EvalFile type string default <built-in>");
                 println!("option name NodeTime type spin default 0 min 0 max 100000");
                 #[cfg(feature = "tune")]
-                crate::params::print_uci_options();
+                {
+                    crate::params::print_uci_options();
+                    crate::bank::print_uci_options();
+                }
                 println!("uciok");
             }
             "isready" => println!("readyok"),
@@ -275,6 +278,9 @@ pub fn run() {
                 if let Ok(v) = value.parse::<i32>() {
                     if crate::params::set(&name, v) {
                         search::init_tables();
+                        continue;
+                    }
+                    if crate::bank::set(&name, v) {
                         continue;
                     }
                 }
@@ -337,6 +343,11 @@ pub fn run() {
             "bench" => {
                 engine.halt();
                 crate::bench::run(tokens.get(1).and_then(|s| s.parse().ok()));
+            }
+            #[cfg(feature = "tune")]
+            "bank" => {
+                engine.halt();
+                crate::bank::count(|| crate::bench::run(tokens.get(1).and_then(|s| s.parse().ok())));
             }
             "wait" => engine.wait(),
             _ => println!("info string unknown command: {cmd}"),

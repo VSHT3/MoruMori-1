@@ -21,9 +21,14 @@ both reduce more, say) that is not the effect on top of `main`. So the screen
 ranks and prunes a field; the winners are then played together against
 `main` in an ordinary match, which is what decides.
 
+Constants take part the same way (`--levels`, a JSON of {name: [low, high]}):
+one side plays with the high value and the other with the low one, and the
+effect is high against low.
+
 Speed: the games run on the node clock, and each side's rate is the common
 rate times the speed factor of each switch it has on (`--speed`, a JSON of
-{switch: {"speed": factor}}), so a switch that slows the engine pays for it.
+{switch: {"speed": factor}}; for a constant the factor of high over low), so
+a switch that slows the engine pays for it.
 
 The state is one line per pair and can be appended to with other sets of
 switches or fixed options; `report` fits all lines given to it together. A
@@ -58,8 +63,17 @@ def switches_of(engine):
 class Runner:
     def __init__(self, args):
         self.args, self.lock = args, threading.Lock()
+        self.levels = json.loads(Path(args.levels).read_text()) if args.levels else {}
         self.names = args.only or [n for n in switches_of(args.engine) if n not in args.exclude]
+        self.names += [n for n in self.levels if n not in self.names]
         self.speed = {k: v["speed"] for k, v in json.loads(Path(args.speed).read_text()).items()} if args.speed else {}
+        # How often each fact of the feature bank holds (`bank` command): the
+        # bank's bias cancels the average of the weights, so a weight moves
+        # effort between nodes and not the overall amount.
+        self.often = {}
+        for line in open(args.facts) if args.facts else []:
+            _, name, share, *_ = line.split()
+            self.often[name] = float(share)
         self.fixed = dict(kv.split("=", 1) for kv in args.option)
         self.book_lines = sum(1 for line in open(args.book) if line.strip())
         self.state = Path(args.state)
@@ -78,10 +92,20 @@ class Runner:
             return self.k - 1
 
     def side(self, on):
-        rate = self.args.node_time
-        for name in on:
-            rate *= self.speed.get(name, 1.0)
-        options = dict(self.fixed, NodeTime=round(rate), **{n: 1 for n in on})
+        rate, options = self.args.node_time, dict(self.fixed)
+        for name in self.names:
+            low, high = self.levels.get(name, (0, 1))
+            options[name] = high if name in on else low
+            # A constant's factor is split between its two levels.
+            factor = self.speed.get(name, 1.0)
+            rate *= math.sqrt(factor) ** (1 if name in on else -1) if name in self.levels else factor ** (name in on)
+        bias = {}
+        for name, value in options.items():
+            if name in self.often:
+                decision = name.split("_")[1]
+                bias[decision] = bias.get(decision, 0.0) - float(value) * self.often[name]
+        options.update({f"b_{d}_bias": round(v) for d, v in bias.items()})
+        options["NodeTime"] = round(rate)
         return [f"option.{k}={v}" for k, v in options.items()]
 
     def worker(self, slot):
@@ -206,6 +230,8 @@ def main():
     r.add_argument("--book", required=True)
     r.add_argument("--state", required=True, help="results, one line per pair, appended to")
     r.add_argument("--only", nargs="*", help="just these switches")
+    r.add_argument("--levels", help="JSON of constants to vary: {name: [low, high]}")
+    r.add_argument("--facts", help="output of the engine's `bank` command (lines `fact NAME SHARE ...`)")
     r.add_argument("--exclude", nargs="*", default=["f_smp_vote"])
     r.add_argument("--option", action="append", default=[], metavar="NAME=VALUE", help="fixed for both sides")
     r.add_argument("--speed", help="JSON of speed factors")

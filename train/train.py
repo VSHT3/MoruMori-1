@@ -9,6 +9,8 @@ inputs, runs on the GPU. The network shape must match src/nnue.rs:
 
     (768 inputs x king buckets, mirrored) -> hidden, twice (one per side)
     -> squared clipped ReLU -> one output per piece-count bucket
+
+or, with --arch sparse, src/nnue_sparse.rs (file format 3, see SparseNet).
 """
 
 import argparse
@@ -43,6 +45,17 @@ FT_CLIP = 1.98
 # chosen at export to use that range fully. Bounding them keeps QB >= 128.
 OUT_CLIP = 127 / 128
 MAX_QB = 512
+# --arch sparse (SparseNet, file format 3): input weights in 8 bits at the
+# same scale, a first layer of L1 outputs and a second of L2, both with
+# weights in 64ths; the last layer's weights are in 1024ths.
+SPARSE_VERSION = 3
+L1, L2 = 16, 32
+FT_CLIP_8 = 127 / QA
+HEAD_CLIP = 127 / 64
+L3_CLIP = 32767 / 1024
+# The engine squares a first-layer output y (in 8128ths) as (y^2 + 2^18) >> 19:
+# y^2 times this in 127ths.
+SQUARE_SCALE = 8128 ** 2 / 2 ** 19 / 127
 
 
 def king_bucket_layouts():
@@ -60,6 +73,8 @@ def king_bucket_layouts():
 
 
 class Net(torch.nn.Module):
+    ft_clip = FT_CLIP
+
     def __init__(self, hidden, king_buckets, shared=False):
         super().__init__()
         self.hidden = hidden
@@ -146,14 +161,23 @@ class Net(torch.nn.Module):
         return (x * self.out_w[bucket]).sum(1) + self.out_b[bucket]
 
     @torch.no_grad()
-    def clip(self):
+    def clip_inputs(self):
         if self.shared:
-            self.ft_shared.clamp_(-FT_CLIP, FT_CLIP)
+            self.ft_shared.clamp_(-self.ft_clip, self.ft_clip)
             own = self.ft_w[: self.n_inputs].view(self.n_buckets, 768, self.hidden)
-            own.copy_(torch.minimum(torch.maximum(own, -FT_CLIP - self.ft_shared), FT_CLIP - self.ft_shared))
+            own.copy_(torch.minimum(torch.maximum(own, -self.ft_clip - self.ft_shared), self.ft_clip - self.ft_shared))
         else:
-            self.ft_w.clamp_(-FT_CLIP, FT_CLIP)
+            self.ft_w.clamp_(-self.ft_clip, self.ft_clip)
+
+    @torch.no_grad()
+    def clip(self):
+        self.clip_inputs()
         self.out_w.clamp_(-OUT_CLIP, OUT_CLIP)
+
+    @torch.no_grad()
+    def scale_output(self, factor):
+        self.out_w.mul_(factor)
+        self.out_b.mul_(factor)
 
     def quantised(self):
         """Integer weights as the engine uses them, and the output scale QB."""
@@ -185,6 +209,162 @@ class Net(torch.nn.Module):
             f.write(out_b.astype("<i4").tobytes())
 
 
+class SparseNet(Net):
+    """File format 3 (src/nnue_sparse.rs), --arch sparse.
+
+    The same first layer with weights that fit in 8 bits. Each side's
+    accumulator, clamped to 0..1, is cut in halves multiplied pairwise, the
+    side to move's first: hidden numbers in 0..1, most of them zero. Then per
+    piece-count bucket a layer to L1, whose outputs go on squared and clamped
+    and clamped (2 L1), a layer to L2, clamped, and one output, to which the
+    first layer's last output is added directly. The engine computes all of
+    it in integers (integer_eval_sparse); the scales are chosen so that each
+    of those integers stands for exactly the float here, up to rounding.
+    """
+    ft_clip = FT_CLIP_8
+
+    def __init__(self, hidden, king_buckets, shared=False):
+        assert hidden % 64 == 0, "--arch sparse needs a hidden size that is a multiple of 64"
+        super().__init__(hidden, king_buckets, shared)
+        del self.out_w, self.out_b
+
+        def layer(outputs, inputs):
+            bound = 1 / math.sqrt(inputs)
+            return (torch.nn.Parameter(torch.empty(OUTPUT_BUCKETS * outputs, inputs).uniform_(-bound, bound)),
+                    torch.nn.Parameter(torch.zeros(OUTPUT_BUCKETS * outputs)))
+
+        self.l1_w, self.l1_b = layer(L1, hidden)
+        self.l2_w, self.l2_b = layer(L2, 2 * L1)
+        self.l3_w, self.l3_b = layer(1, L2)
+        # What the output is multiplied by (--pin-scale): in the file, the
+        # number of centipawns per unit.
+        self.register_buffer("factor", torch.ones(()))
+        # 1 from the step --qat switches it on: the layers after the inputs
+        # compute with their weights and activations rounded as the engine
+        # rounds them, while the gradient passes as if they were not.
+        self.register_buffer("qat", torch.zeros(()), persistent=False)
+
+    def rounded(self, t, scale):
+        return t + self.qat * (torch.round(t * scale) / scale - t).detach()
+
+    def head(self, a, b, bucket, activity=False):
+        h = self.hidden // 2
+        a, b = a.clamp(0, 1), b.clamp(0, 1)
+        x = self.rounded(torch.cat((a[:, :h] * a[:, h:], b[:, :h] * b[:, h:]), dim=1), 127)
+        rows = torch.arange(len(x), device=x.device)
+        # Every bucket's layer at once, then each position's own.
+        w1, b1 = self.rounded(self.l1_w, 64), self.rounded(self.l1_b, 127 * 64)
+        y1 = torch.addmm(b1, x, w1.t()).view(-1, OUTPUT_BUCKETS, L1)[rows, bucket]
+        x2 = self.rounded(torch.cat(((y1 * y1 * SQUARE_SCALE).clamp(max=1), y1.clamp(0, 1)), dim=1), 127)
+        w2, b2 = self.rounded(self.l2_w, 64), self.rounded(self.l2_b, 127 * 64)
+        y2 = torch.addmm(b2, x2, w2.t()).view(-1, OUTPUT_BUCKETS, L2)[rows, bucket]
+        w3 = self.rounded(self.l3_w, 1024).view(OUTPUT_BUCKETS, L2)[bucket]
+        out = (self.rounded(y2.clamp(0, 1), 127) * w3).sum(1) + self.l3_b[bucket] + y1[:, L1 - 1]
+        if activity:
+            # The mean product: the engine's first layer costs in proportion
+            # to the products that are not zero (--sparsity).
+            return out * self.factor, x.mean()
+        return out * self.factor
+
+    def forward(self, us, them, bucket, activity=False):
+        return self.head(self.accumulate(us), self.accumulate(them), bucket, activity)
+
+    def forward_by_lookup(self, us, them, bucket):
+        pad = self.n_inputs
+        table = self.weight_table()
+        a = F.embedding_bag(us, table, padding_idx=pad, mode="sum") + self.ft_b
+        b = F.embedding_bag(them, table, padding_idx=pad, mode="sum") + self.ft_b
+        return self.head(a, b, bucket)
+
+    @torch.no_grad()
+    def permute_for_sparsity(self, records, unpack):
+        """Reorders the hidden numbers so that those that are zero together share a block.
+
+        The engine's first layer skips the blocks of four products that are
+        all zero, and how many there are depends on which products share a
+        block. The network computes the same function in any order (each
+        number moves with its partner in the other half and with its column
+        of the first layer), so the order is chosen greedily on `records`:
+        each block is filled with the product most often zero together with
+        those already in it. Returns the share of blocks not zero, before
+        and after.
+        """
+        h = self.hidden // 2
+        parts = []
+        for i in range(0, len(records), 8192):
+            for idx in unpack(records[i: i + 8192])[:2]:
+                a = self.accumulate(idx).clamp(0, 1)
+                # The engine's product round(a * b / 512) in 255ths is zero below this.
+                parts.append(a[:, :h] * a[:, h:] * (QA * QA) < 256)
+        zero = torch.cat(parts).float()
+        dense = lambda z: (z.view(len(z), -1, 4).amin(2) == 0).float().mean().item()
+        before = dense(zero)
+        left, order = list(range(h)), []
+        while left:
+            block = torch.ones(len(zero), device=zero.device)
+            for _ in range(4):
+                pick = left[int((block @ zero[:, left]).argmax())]
+                block *= zero[:, pick]
+                order.append(pick)
+                left.remove(pick)
+        perm = torch.tensor(order, device=zero.device)
+        cols = torch.cat((perm, perm + h))
+        self.ft_w.data = self.ft_w.data[:, cols].contiguous()
+        if self.shared:
+            self.ft_shared.data = self.ft_shared.data[:, cols].contiguous()
+        self.ft_b.data = self.ft_b.data[cols].contiguous()
+        self.l1_w.data = self.l1_w.data[:, cols].contiguous()
+        return before, dense(zero[:, perm])
+
+    @torch.no_grad()
+    def clip(self):
+        self.clip_inputs()
+        self.l1_w.clamp_(-HEAD_CLIP, HEAD_CLIP)
+        self.l2_w.clamp_(-HEAD_CLIP, HEAD_CLIP)
+        self.l3_w.clamp_(-L3_CLIP, L3_CLIP)
+
+    @torch.no_grad()
+    def scale_output(self, factor):
+        self.factor.mul_(factor)
+
+    def quantised(self):
+        """Integer weights as the engine uses them, and its output scale."""
+        q = lambda t, s: torch.round(t.detach().double() * s).cpu().numpy().astype(np.int64)
+        n, h = OUTPUT_BUCKETS, self.hidden
+        p = dict(
+            ft_w=q(self.input_weights().reshape(self.n_inputs, h), QA), ft_b=q(self.ft_b, QA),
+            l1_w=q(self.l1_w, 64).reshape(n, L1, h), l1_b=q(self.l1_b, 127 * 64).reshape(n, L1),
+            l2_w=q(self.l2_w, 64).reshape(n, L2, 2 * L1), l2_b=q(self.l2_b, 127 * 64).reshape(n, L2),
+            l3_w=q(self.l3_w, 1024).reshape(n, L2), l3_b=q(self.l3_b, 127 * 1024),
+            scale=int(round(SCALE * self.factor.item() * 1024)))
+        assert np.abs(p["ft_w"]).max() <= 127 and 32 * 127 + np.abs(p["ft_b"]).max() <= 32767
+        assert max(np.abs(p[k]).max() for k in ("l1_w", "l2_w")) <= 127 and np.abs(p["l3_w"]).max() <= 32767
+        assert max(np.abs(p[k]).max() for k in ("l1_b", "l2_b", "l3_b")) < 2 ** 28
+        assert 1 <= p["scale"] <= 1 << 22
+        return p
+
+    def export(self, path, quantised=None):
+        p = quantised or self.quantised()
+        header = bytearray(HEADER)
+        header[0:4] = MAGIC
+        header[4:20] = np.array(
+            [SPARSE_VERSION, self.hidden, max(self.king_buckets) + 1, OUTPUT_BUCKETS], dtype="<u4"
+        ).tobytes()
+        header[20:52] = bytes(self.king_buckets)
+        header[52:56] = np.array([p["scale"]], dtype="<u4").tobytes()
+        with open(path, "wb") as f:
+            f.write(header)
+            f.write(p["ft_w"].astype("i1").tobytes())
+            f.write(p["ft_b"].astype("<i2").tobytes())
+            for k in range(OUTPUT_BUCKETS):
+                for name, kind in (("l1_w", "i1"), ("l1_b", "<i4"), ("l2_w", "i1"), ("l2_b", "<i4"),
+                                   ("l3_w", "<i2"), ("l3_b", "<i4")):
+                    f.write(p[name][k].astype(kind).tobytes())
+
+
+ARCHS = {"single": Net, "sparse": SparseNet}
+
+
 def load_teacher(path, device):
     """A finished network of ours (a .pt of weights or a checkpoint) to learn from, frozen.
 
@@ -196,7 +376,7 @@ def load_teacher(path, device):
         saved = saved["net"]
     hidden = saved["ft_w"].shape[1]
     layout = king_bucket_layouts()[(saved["ft_w"].shape[0] - 1) // 768]
-    teacher = Net(hidden, layout, "ft_shared" in saved)
+    teacher = (SparseNet if "l1_w" in saved else Net)(hidden, layout, "ft_shared" in saved)
     teacher.load_state_dict(saved)
     return teacher.to(device).requires_grad_(False)
 
@@ -549,9 +729,8 @@ def trunc_div(a, b):
     return q if (a >= 0) == (b >= 0) else -q
 
 
-def integer_eval(net, quantised, rec):
-    """The engine's exact integer arithmetic for one record, in plain Python."""
-    ft_w, ft_b, out_w, out_b, qb = quantised
+def integer_accumulators(net, ft_w, ft_b, rec):
+    """Both sides' accumulators as the engine has them, the side to move and the piece count."""
     occ = int.from_bytes(bytes(rec[0:8]), "little")
     nibbles = [n for b in rec[8:24] for n in (int(b) & 15, int(b) >> 4)]
     pieces = [(nibbles[i], sq) for i, sq in enumerate(s for s in range(64) if occ >> s & 1)]
@@ -566,11 +745,39 @@ def integer_eval(net, quantised, rec):
         for code, sq in pieces:
             a += ft_w[bucket * 768 + ((code // 6) ^ persp) * 384 + (code % 6) * 64 + (sq ^ (persp * 56) ^ mirror)]
         assert np.abs(a).max() < 32768, "accumulator would overflow 16 bits"
-        acc.append(np.clip(a, 0, QA))
-    ob = min((len(pieces) - 2) // 4, OUTPUT_BUCKETS - 1)
+        acc.append(a)
+    return acc, stm, len(pieces)
+
+
+def integer_eval(net, quantised, rec):
+    """The engine's exact integer arithmetic for one record, in plain Python."""
+    if isinstance(net, SparseNet):
+        return integer_eval_sparse(net, quantised, rec)
+    ft_w, ft_b, out_w, out_b, qb = quantised
+    acc, stm, n = integer_accumulators(net, ft_w, ft_b, rec)
+    acc = [np.clip(a, 0, QA) for a in acc]
+    ob = min((n - 2) // 4, OUTPUT_BUCKETS - 1)
     h = net.hidden
     total = int((acc[stm] ** 2 * out_w[ob, :h]).sum() + (acc[stm ^ 1] ** 2 * out_w[ob, h:]).sum())
     return trunc_div((trunc_div(total, QA) + int(out_b[ob])) * SCALE, QA * qb)
+
+
+def integer_eval_sparse(net, p, rec):
+    """src/nnue_sparse.rs for one record, in plain Python."""
+    acc, stm, n = integer_accumulators(net, p["ft_w"], p["ft_b"], rec)
+    h = net.hidden // 2
+    x = []
+    for a in (acc[stm], acc[stm ^ 1]):
+        a = np.clip(a, 0, QA)
+        x.append((a[:h] * a[h:] + 256) >> 9)
+    x = np.concatenate(x)
+    ob = min((n - 2) // 4, OUTPUT_BUCKETS - 1)
+    y1 = p["l1_w"][ob] @ x + p["l1_b"][ob]
+    square = (np.clip(y1, -16383, 16383) ** 2 + (1 << 18)) >> 19
+    x2 = np.concatenate((np.minimum(square, 127), np.clip((y1 + 32) >> 6, 0, 127)))
+    y2 = p["l2_w"][ob] @ x2 + p["l2_b"][ob]
+    total = int(np.clip((y2 + 32) >> 6, 0, 127) @ p["l3_w"][ob]) + int(p["l3_b"][ob]) + 16 * int(y1[L1 - 1])
+    return trunc_div(total * p["scale"], 127 * 1024 * 1024)
 
 
 def calibration_records(files, count, seed, device):
@@ -729,6 +936,17 @@ def main():
     ap.add_argument("--data", nargs="+", required=True, help="record files")
     ap.add_argument("--out", required=True, help="network file to write")
     ap.add_argument("--hidden", type=int, default=256)
+    ap.add_argument("--arch", choices=sorted(ARCHS), default="single",
+                    help="single: one output layer on squared accumulators (file format 2); sparse: 8-bit "
+                         "input weights, pairwise products and a three-layer head (format 3, SparseNet); "
+                         "the engine must be built with a network of the same format to check the export")
+    ap.add_argument("--sparsity", type=float, default=0.0, metavar="W",
+                    help="with --arch sparse, add W x the mean pairwise product to the training loss, "
+                         "so that more of them are zero and the engine's first layer has less to do")
+    ap.add_argument("--qat", type=float, default=0.0, metavar="FRACTION",
+                    help="with --arch sparse, train the last FRACTION of the steps with the layers after "
+                         "the inputs rounded as the engine rounds them (quantisation-aware training), so "
+                         "that the exported network loses less to rounding")
     ap.add_argument("--king-buckets", type=int, default=1, choices=sorted(king_bucket_layouts()))
     ap.add_argument("--shared-inputs", action="store_true",
                     help="with several king buckets, learn a part common to all of them (see Net)")
@@ -876,7 +1094,7 @@ def main():
           f"{noisy:,} with a capture pending" + (f", {skipped:,} before ply {args.min_ply}" if args.min_ply else "") + ")")
 
     layout = king_bucket_layouts()[args.king_buckets]
-    net = Net(args.hidden, layout, args.shared_inputs).to(device)
+    net = ARCHS[args.arch](args.hidden, layout, args.shared_inputs).to(device)
     if resumed:
         net.load_state_dict(resumed["net"])
     elif weights is not None:
@@ -948,7 +1166,7 @@ def main():
             inputs = teacher_unpack(rec)[:3]
         return teacher(*inputs) * (teacher_c * SCALE)
 
-    def loss_on(rec, power=2.0, teach=False):
+    def loss_on(rec, power=2.0, teach=False, train=False):
         us, them, bucket, score, result, trusted = unpack(rec)
         k = args.sigmoid_scale
         weight = args.wdl * trusted
@@ -957,8 +1175,14 @@ def main():
             w = args.teacher_weight
             aim = (1 - w) * aim + w * torch.sigmoid(teacher_eval(rec, (us, them, bucket)) / k)
         target = (1 - weight) * aim + weight * result
-        error = torch.sigmoid(net(us, them, bucket) * (SCALE / k)) - target
-        return (error ** 2).mean() if power == 2.0 else (error.abs() ** power).mean()
+        penalty = 0.0
+        if train and args.sparsity:
+            out, activity = net(us, them, bucket, activity=True)
+            penalty = args.sparsity * activity
+        else:
+            out = net(us, them, bucket)
+        error = torch.sigmoid(out * (SCALE / k)) - target
+        return ((error ** 2).mean() if power == 2.0 else (error.abs() ** power).mean()) + penalty
 
     if teacher is not None:
         with torch.no_grad():
@@ -1031,7 +1255,7 @@ def main():
     side = torch.cuda.Stream() if capture else None
 
     def train_step():
-        loss = step_loss(batch, args.loss_power, teacher is not None)
+        loss = step_loss(batch, args.loss_power, teacher is not None, True)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
@@ -1084,7 +1308,7 @@ def main():
     if loader:
         print(f"more than --chunk {args.chunk:,}: read from disk in {len(loader.pieces)} pieces, "
               f"{Loader.MIX} at a time")
-    print(f"{steps:,} steps of {args.batch:,} ({per_epoch:,} per pass), hidden {args.hidden}, "
+    print(f"{steps:,} steps of {args.batch:,} ({per_epoch:,} per pass), {args.arch} hidden {args.hidden}, "
           f"{args.king_buckets} king bucket(s){' with a shared part' if net.shared else ''}, result weight {args.wdl}")
     for data, idx in batches(*(resumed["position"]["rng"], resumed["position"]["done"]) if resumed else ()):
         if step >= steps:
@@ -1092,6 +1316,8 @@ def main():
         pace[step % len(pace)].synchronize()
         torch.index_select(data, 0, idx, out=batch)
         set_lr(step)
+        if isinstance(net, SparseNet) and args.qat and step >= (1 - args.qat) * steps:
+            net.qat.fill_(1.0)
         loss = step_on_card(step - first)
         pace[step % len(pace)].record()
         if step % 50 == 0:
@@ -1161,14 +1387,17 @@ def main():
     print(f"on {where} the network's evaluation predicts results best at k = {own_k:.0f}"
           + (f"; output multiplied by {factor:.3f}" if factor != 1.0 else ""))
     if factor != 1.0:
-        with torch.no_grad():
-            net.out_w.mul_(factor)
-            net.out_b.mul_(factor)
+        net.scale_output(factor)
+    if isinstance(net, SparseNet) and n_val:
+        before, after = net.permute_for_sparsity(val[:65536], unpack)
+        print(f"hidden numbers reordered for the engine's sparse first layer: blocks not zero {before:.3f} -> {after:.3f}")
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     torch.save(net.state_dict(), out.with_suffix(".pt"))
     quantised = net.quantised()
-    if args.output_rounding == "fit":
+    if args.output_rounding == "fit" and isinstance(net, SparseNet):
+        print("--output-rounding fit is only for --arch single: rounded to nearest")
+    elif args.output_rounding == "fit":
         calibration = calibration_records(files, args.fit_positions, args.seed, device)
         quantised = fit_output_rounding(net, quantised, calibration, unpack)
         del calibration
@@ -1186,7 +1415,7 @@ def main():
     records = sample.cpu().numpy()
     rounded = np.array([integer_eval(net, quantised, r) for r in records])
     print(f"rounding error: mean {np.abs(exact - rounded).mean():.2f} cp, worst {np.abs(exact - rounded).max():.1f} cp "
-          f"(output scale {quantised[4]})")
+          f"(output scale {quantised['scale'] if isinstance(net, SparseNet) else quantised[4]})")
     if Path(args.engine).exists():
         verify_against_engine(net, quantised, out, records[:200], args.engine)
     else:

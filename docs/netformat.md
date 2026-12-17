@@ -1,0 +1,118 @@
+# Network file format 3: sparse multi-layer network
+
+Branch `experiment/netformat`. Engine: `src/nnue.rs` (accumulators, shared
+with format 2) and `src/nnue_sparse.rs` (everything after them). Trainer:
+`train/train.py --arch sparse` (`SparseNet`).
+
+## Why
+
+Format 2 is `768 x king buckets -> HIDDEN` per side, squared clipped ReLU,
+one output per piece-count bucket. At 768 wide its evaluation is mostly the
+L2 traffic of the 16-bit input-weight rows plus the arithmetic over the
+accumulator (EvalSpeed2, `EXPERIMENTS.md`). Width bought strength until 768
+(+18.6 at equal nodes over 512) and then stopped paying on the clock: 1024
+was +18 at equal nodes and about 11% slower. A deeper head in the old format
+(`ArchHead`, December 15) cost about as much as the whole evaluation and lost
+at equal compute. Every strong engine of the last two years changed the
+format and the trainer together instead; this is our version of that.
+
+## What the others do (read December 16, 2026)
+
+| Engine | Inputs (per side) | FT out | FT weights | After the FT | Head | Out buckets |
+|---|---|---|---|---|---|---|
+| Stockfish (`nnue_architecture.h`, SFNNv10-ish) | king buckets + threats + pairs | 1024 | i16 (threats i8) | pairwise clipped product, `>> 9`, u8 | sparse L1 -> 32 (`find_nnz`), sqr-CReLU + CReLU, 64 -> 32, (64+64) -> 1, skip from L1 | 192 layer stacks |
+| nnue-pytorch | as Stockfish | L1 | i16, scale 127 | pairwise | L1 -> L2 -> 32 -> 1, i8 weights scale 64 | 8 (piece count) |
+| bullet `4_multi_layer` | 768 x 10 king buckets, mirrored, factoriser | 1024 | i16, QA 255 | CReLU, pairwise | 16 -> 32 -> 1, L1 i8 QB 64, rest float | 8 |
+| Reckless | 768 x 10 king buckets + threats (i8) | 768 | i16 | pairwise, shift 9 | sparse L1 i8 -> 16, float 16 -> 32 -> 1 | 8 |
+| Viridithas | 768 + threats + pawn tuples | 1024 | i16 | pairwise | 32 (sparse, i8), float 32x2 -> 32 -> 1 | 8 |
+| PlentyChess | 768 x 12 king buckets + threats | 1024 | i16 | pairwise, shift 9 | sparse L1 i8 -> 16, float 16 -> 32 -> 1 | 8 |
+| Obsidian | 768 x 13 king buckets | 1536 | i16 | pairwise | sparse L1 i8 (`nnzTable`) -> 16 -> 32 -> 1 | 8 |
+
+Common to all of them: QA 255 for the accumulator, a pairwise product of
+the two halves of each side's accumulator (half as many numbers, and a
+product is zero whenever either factor is), a first layer of 16 or 32
+outputs with 8-bit weights in 64ths that only visits the 4-byte blocks of
+its input that are not zero, and a small head. Stockfish keeps every layer
+in integers; the Rust engines run the layers after the first in floats.
+
+## Design
+
+```
+768 x king buckets (mirrored) --i8 rows, QA 255--> HIDDEN i16 accumulator per side
+  -> clamp 0..255 -> a[i] * a[i + HIDDEN/2], rounded / 512 -> HIDDEN/2 bytes, 0..127
+  side to move's HIDDEN/2, then the other side's  (HIDDEN bytes)
+  -> L1: HIDDEN -> 16, i8 weights in 64ths, only the non-zero 4-byte blocks
+  -> [min(127, round(y^2 / 520192)), clamp(round(y / 64), 0, 127)]   (32 bytes)
+  -> L2: 32 -> 32, i8 weights in 64ths -> clamp(round(y / 64), 0, 127)
+  -> L3: 32 -> 1, i16 weights in 1024ths, + 16 x L1 output 15 (skip)
+  -> x out_scale / 2^20 / 127 = centipawns
+one L1/L2/L3 per piece-count bucket (8, as in format 2)
+```
+
+Choices and reasons:
+
+- **8-bit input weights at the old scale (QA 255).** Halves the bytes per
+  row, the L2 traffic that bounds the update. At 255ths, 0.34% of the 768
+  network's weights exceeded 127 (EvalSpeed2), so training clips them to
+  127/255 (`FT_CLIP_8`) instead of quantising coarser. The accumulator stays
+  16 bits and the update, refresh cache and lazy bookkeeping are the same
+  code as format 2 (`Weight` is `i8` instead of `i16`). The others keep
+  16-bit rows; we can afford 8 because our weights were already that small.
+- **Pairwise CReLU product** (every engine above). Rounded (`mulhrs` on
+  AVX2, `vrshr` on NEON) rather than truncated, so the integer value is
+  unbiased against the float the trainer uses.
+- **Sparse L1 over non-zero 4-byte blocks.** A block's index goes into a
+  list while the products are made (AVX2: `cmpgt` + `movemask` + a 256-entry
+  table, as Stockfish's `find_nnz` and Obsidian's `nnzTable`; NEON: `vtst`
+  and a 4-bit mask). L1 then does one broadcast and two `vpdpbusd` per
+  listed block (AVX-VNNI on Nimue; `maddubs` + `madd` without VNNI, safe
+  because every input byte is at most 127; NEON `sdot` with dotprod, else
+  `smull` + pairwise adds), four blocks at a time into eight sums because a
+  multiply-add waits five cycles for its sum. The trainer reorders the
+  hidden numbers at export so that numbers that are zero together share a
+  block (`permute_for_sparsity`, the idea of Stockfish's `ftperm.py`): the
+  function is unchanged, the share of blocks to visit falls.
+- **Head 16 -> 32 -> 1 with squared and plain clipped activations, and a
+  skip from L1 to the output** (Stockfish's shape at our size). All integer,
+  so every machine and every code path computes the same number and the
+  bench node count does not depend on the CPU, as in format 2. Integer
+  units: activations in 127ths, L1/L2 weights in 64ths (sums in 8128ths),
+  L3 weights in 1024ths (output in 127 x 1024ths); the skip term is L1's
+  last output times 16. The squared activation divides by 520192 = 8128 x
+  64 exactly, so the float model's scales are all exactly 1.
+- **Output size** (`--pin-scale`) is a multiplier in the header (word 12:
+  centipawns per unit in 1024ths) rather than folded into weights, so pinning
+  does not touch the 8-bit layers.
+- **Quantisation-aware training** (`--qat FRACTION`): for the last part of
+  the run the head computes with its weights and activations rounded as the
+  engine rounds them (straight-through gradient). The input weights are
+  already clipped to their range and their rounding is small.
+- **Width.** See the measurements: the first layer's cost is the number of
+  non-zero blocks, and the accumulator's is the width.
+
+## Plugging in king buckets and threats
+
+- King buckets: unchanged from format 2 (header bytes 20..52, `Unpacker`,
+  `sparse_rows.py` in the trainer); only the row type is 8 bits.
+- Threat inputs (`experiment/threats`): their own 8-bit rows of width
+  `HIDDEN` summed into a separate 16-bit accumulator per view, added to the
+  piece accumulator before the pairwise product. The format-3 product reads
+  the accumulator through a closure (`avx2::transform(l1, base, acc)`), so
+  the threat accumulator enters as `sat_add(piece(i), threat(i))` in that
+  closure without touching the layers. Header word 13 is left to the threat
+  flag; threat rows go after the format-3 body.
+
+## File format 3
+
+64-byte header as format 2 (`MGNA`, version 3, `HIDDEN`, input buckets,
+output buckets, king bucket map, word 12 = output scale in 1024ths of a
+centipawn per unit), then: input weights `i8 [buckets x 768][HIDDEN]`,
+biases `i16 [HIDDEN]`, and for each output bucket: L1 weights `i8
+[16][HIDDEN]`, L1 biases `i32 [16]`, L2 weights `i8 [32][32]`, L2 biases
+`i32 [32]`, L3 weights `i16 [32]`, L3 bias `i32`. The engine rearranges L1
+and L2 into blocks of four inputs at load. `build.rs` compiles for the
+format of the bundled network (cfg `sparse_net`); format 2 is untouched.
+
+## Measurements
+
+See `EXPERIMENTS.md` ("Network file format 3").

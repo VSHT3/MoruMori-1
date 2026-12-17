@@ -1126,6 +1126,80 @@ Architecture and size, output size, quantisation.
 - Verdict: open; not measured on the clock.
 - To extend: `TODO.md` ("1024 hidden near a billion positions").
 
+### Network file format 3 (`train.py --arch sparse`, `docs/netformat.md`)
+
+- Date: 2026-12-16.
+- What and why: the format of the strong engines (pairwise CReLU product,
+  sparse first layer over non-zero 4-byte blocks, 16 -> 32 -> 1 head with a
+  skip, one head per piece-count bucket), with 8-bit input weights at our
+  old scale. Width 1024 to 1536 without the cost that sank 1024 and the
+  `ArchHead` head in format 2.
+- Exactness: every exported network (smoke, s1024, s1536, s768q, q1024,
+  qs1024, qs768, qs1024kb4) reproduced exactly by the engine on 200
+  positions; the same bench node count on AVX2+VNNI, AVX2, plain x86-64,
+  M3 NEON with and without dotprod and oci2. Default bench (format 2)
+  unchanged, 1233796.
+- Measured, all on the same 151M vivien positions (ThreatInputs' set), 8
+  epochs, 0.2.4's recipe; held-out loss / blocks not zero after reordering
+  / bench nps on a Nimue P-core (busy cores, medians of 3-5; p768 4.55M to
+  4.83M):
+
+  | Network | Held-out | Blocks | nps vs p768 |
+  |---|---|---|---|
+  | p768 (format 2, 768) | 0.003143 | | 1.00 |
+  | s1024 | 0.002994 | 0.414 | 0.75 |
+  | s1536 | 0.002981 | 0.339 | 0.66 |
+  | s768q (QAT 0.1) | 0.003037 | 0.494 | 0.80 |
+  | q1024 (QAT 0.1) | 0.003018 | 0.424 | 0.78 |
+  | qs1024 (QAT 0.1, `--sparsity 0.01`) | 0.003041 | 0.241 | 0.81 |
+  | qs768 (QAT 0.1, `--sparsity 0.01`) | 0.003059 | 0.278 | 0.86 |
+  | qs1024kb4 (+4 king buckets, shared) | 0.003194 | 0.229 | 0.77 |
+
+  Reordering the hidden numbers at export (`permute_for_sparsity`) cut the
+  blocks to visit from 0.55 to 0.41 (s1024) and gave +3% nps; the sparsity
+  penalty halves them for under 1% of loss. QAT cut the mean rounding error
+  from 8.6 to 4.6 cp (1024). oci2 (NEON) pays more: s1024 0.61 of p768.
+- Matches, s1024 (reordered) against p768, oci2: 30k nodes **+55.86 +/-
+  28.25**, nElo +82.6, 276 games (110 / 66 / 100), SPRT [0, 20] H1. Node
+  clock 10+0.1 at the x86 rate ratio (1339 vs 1773 nodes/ms): -8.7 (321
+  games, 66 / 74 / 181, stopped when oci2 was overloaded); at the oci
+  ratio (1089): -23.1 (346 games). Running: qs1024 against p768, node clock
+  at the x86 ratio (1431 vs 1773), oci2, `~/nf/nc86-qs1024-p768.log`.
+- Verdict: open. The format is right and exact; at 151M positions its
+  fixed-node lead is spent on speed. Deciding test: a production-size run
+  on the deep data, then the clock against v0.2.5.
+- Code: `experiment/netformat`.
+- To extend: production run (1024, `--qat 0.1 --sparsity 0.01`, 4 king
+  buckets once the data is large); threat inputs through the accumulator
+  closure; engine speed (update of the 1024 accumulator is now the largest
+  part, then the first layer, then the block list).
+- Engine speed, later the same day (user P-core cycles per bench node,
+  `perf stat -e cpu_core/cycles/u`, median of 3-5, CPU 2; same node counts):
+  p768 1234, qs1024 1533 (0.804 of p768's speed), q1024 1567, qs768 1425
+  (0.866). Non-zero blocks as a bit set walked by trailing zeros instead of
+  a list built by table: 1525 (+0.6%; +5% on an E-core, noisier), adopted
+  (`f685986`). Rejected: prefetching the next block's L1 weights (-2.6% nps
+  on the P-core); fusing two or more steps of the accumulator update into
+  one pass (general chain: -17% nps; two quiet moves specialised: 1528
+  against 1517 cycles, no gain), because the intermediate accumulator is in
+  L1 anyway; dropping the byte reordering after packing (no gain); 16-bit
+  input rows (+1.3%). What is left is arithmetic over the 1024-wide
+  accumulator and the first layer, so the lever is the number of non-zero
+  blocks (`--sparsity`) and the width.
+- Sparsity penalty sweep, 1024, QAT 0.1, same data (0.003 and 0.03 on
+  Kaggle T4s by KaggleRunner, both reproduced exactly by the engine):
+
+  | `--sparsity` | Held-out | Blocks not zero | cycles/node | Speed vs p768 (1149) |
+  |---|---|---|---|---|
+  | 0 | 0.003018 | 0.424 | 1476 | 0.779 |
+  | 0.003 | 0.003011 | 0.329 | 1457 | 0.789 |
+  | 0.01 | 0.003041 (+0.8%) | 0.241 | 1433 | 0.802 |
+  | 0.03 | 0.003101 (+2.7%) | 0.170 | 1396 | 0.823 |
+
+  0.01 is the last step under 1% of loss and is what the production runs
+  use; 0.03 buys 2.6% more speed for 2% more loss, to be judged by a match
+  only if speed decides.
+
 ### King buckets
 
 - Date: 2026-12-14.

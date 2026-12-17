@@ -292,22 +292,18 @@ html.in-room{overflow:hidden}
 .units{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .units.big{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
 .units.mid{grid-template-columns:repeat(auto-fit,minmax(118px,1fr))}.units.mid .unit{padding-inline:10px}.units.loose{align-items:start}
-.unit{position:relative;display:flex;flex-direction:column;gap:8px;min-width:0;grid-column:span var(--w,4);padding:10px 12px 9px;border:1px solid var(--rline);border-radius:10px;background:linear-gradient(#211E1B,var(--unit) 40%);color:var(--rink2);transition:border-color .2s,opacity .5s}
+.unit{position:relative;display:flex;flex-direction:column;gap:8px;min-width:0;grid-column:span var(--w,4);padding:10px 12px 9px;border:1px solid var(--rline);border-radius:10px;background:var(--unit);color:var(--rink2);transition:border-color .2s,opacity .5s}
 .units.big .unit,.units.mid .unit{grid-column:auto}
 .zone .none{font-size:.76rem;color:var(--rmuted)}
 .units .unit.span{grid-column:1/-1}
-/* The strongest machines (a training GPU, or more than 64 threads) take a whole row, lit in the colour of their job */
-.units .unit.hero{grid-column:1/-1;gap:12px;padding:14px 16px 13px;border-color:color-mix(in oklab,var(--k) 38%,var(--rline));
- background:radial-gradient(420px 190px at 52px 64px,color-mix(in oklab,var(--k) 20%,transparent),transparent 75%),radial-gradient(520px 240px at 100% 100%,color-mix(in oklab,var(--k) 8%,transparent),transparent 75%),linear-gradient(#211E1B,var(--unit) 40%);transition:border-color .5s}
-.units .unit.hero:hover,.units .unit.hero:focus-visible{border-color:color-mix(in oklab,var(--k) 70%,var(--rline2))}
-.hero .uhead{font-size:1rem}.hero .uhead span{font-size:.82rem}.hero .uhead .led{width:8px;height:8px}
+/* The strongest machines (a training GPU, or more than 64 threads) take a whole row */
+.units .unit.hero{grid-column:1/-1;gap:12px;padding:14px 16px 13px}
+.hero .uhead{font-size:.92rem}.hero .uhead span{font-size:.78rem}
 .hero .ubody{gap:16px}.hero .cores.wide{max-width:none}
 .hero .cores.many{--cols:64 !important}
 @media(max-width:1380px){.hero .cores.many{--cols:32 !important}.hero .cores.many i{aspect-ratio:1.5}}
-.hero .fan{color:#6E6963}.hero .ubody .fan .ring{stroke:color-mix(in oklab,var(--k) 55%,var(--rline))}
 .hero .gpus{grid-template-columns:repeat(auto-fit,minmax(min(100%,178px),1fr));gap:10px}
 .hero .gpu{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 11px;padding:10px 12px}
-.hero .gpu.busy{background:linear-gradient(color-mix(in oklab,var(--train) 13%,#151311),#151311 70%)}
 .hero .gpu p b{font-size:.86rem}
 .gbars{grid-column:1/-1;display:grid;gap:6px;font-size:.7rem;color:var(--rmuted)}
 .gbars div{display:grid;grid-template-columns:46px minmax(0,1fr) auto;align-items:center;gap:8px;white-space:nowrap}
@@ -318,8 +314,7 @@ html.in-room{overflow:hidden}
 .uhead b{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .uhead span{margin-left:auto;padding-left:4px;font-weight:450;color:var(--rmuted)}
 .led{flex:none;width:6px;height:6px;border-radius:50%;background:var(--wait);transition:background .5s,box-shadow .5s}
-.unit.on .led{background:var(--k);box-shadow:0 0 6px var(--k)}
-.unit.on[data-k=idle] .led,.unit.on[data-k=wait] .led{box-shadow:none}
+.unit.on .led{background:var(--k)}
 @media(prefers-reduced-motion:no-preference){.unit.on[data-k=down] .led{animation:blink 1.6s steps(2,jump-none) infinite}}
 @keyframes blink{50%{opacity:.25}}
 .ubody{display:flex;align-items:center;gap:12px}
@@ -330,7 +325,6 @@ html.in-room{overflow:hidden}
 .unit:not(.on) .cores{opacity:.55}
 .cores i{width:8px;height:8px;border-radius:2px;background:var(--k);opacity:.2;transition:opacity .9s linear,background .6s}
 .cores i[data-k=match]{background:var(--match)}.cores i[data-k=self]{background:var(--self)}
-.cores i.hot{box-shadow:0 0 5px color-mix(in oklab,var(--k) 70%,transparent)}.cores i[data-k=match].hot{box-shadow:0 0 5px color-mix(in oklab,var(--match) 70%,transparent)}
 .fan{flex:none;width:var(--s);height:var(--s);color:#55524F}
 .fan svg{display:block;width:100%;height:100%;overflow:visible}
 .fan .ring{fill:#141210;stroke:var(--rline);stroke-width:3}
@@ -348,7 +342,6 @@ html.in-room{overflow:hidden}
 .gauge{display:grid;grid-template-columns:auto 64px auto;align-items:center;gap:8px;font-size:.74rem;color:var(--rmuted);white-space:nowrap}
 .gauge b{font:500 .78rem var(--mono);color:var(--rink)}
 .gpu{display:flex;align-items:center;gap:9px;min-width:0;padding:6px 9px 6px 6px;border-radius:7px;background:#151311;border:1px solid var(--rline);transition:border-color .5s,box-shadow .5s}
-.gpu.busy{border-color:color-mix(in oklab,var(--train) 60%,var(--rline))}
 .gpu .pair{display:flex;gap:3px}
 .gpus{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;container-type:inline-size}
 @container (max-width:215px){.gpu .pair .fan+.fan{display:none}}
@@ -381,8 +374,8 @@ html.in-room{overflow:hidden}
 .who:empty{display:none}
 .who>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .unit.small .who>span{display:none}
-.chip{flex:none;display:inline-block;white-space:nowrap;padding:0 5px;border-radius:4px;font:650 .66rem/1.45 var(--mono);color:#151311;background:var(--rmuted)}
-.chip.damian{background:#7DD3C0}.chip.alex{background:#EBA3C6}.chip.all{background:#8E8A85}
+.chip{flex:none;display:inline-block;white-space:nowrap;padding:0 5px;border-radius:4px;font:650 .66rem/1.45 var(--mono);--p:#B5B1AB;color:var(--p);background:color-mix(in oklab,var(--p) 14%,transparent)}
+.chip.damian{--p:#8CCFC0}.chip.alex{--p:#DDA6C2}
 #budget{display:grid;gap:10px;margin:4px var(--edge) 22px;padding:16px 18px 12px;border:1px solid var(--rline);border-radius:12px;background:rgb(255 255 255/.018)}
 #budget[hidden]{display:none}
 #budget .zone-head small{font-family:var(--mono);font-size:.72rem}
@@ -1899,7 +1892,7 @@ const room = (() => {
         u.className = 'unit' + (small ? ' small' : hero ? ' hero' : ''); u.tabIndex = 0; u.dataset.host = h.name
         const acct = byHost.get(h.name)
         u.innerHTML = `<div class="uhead"><i class="led"></i><b>${escape(h.local ? h.title || 'this computer' : h.name)}</b><span>${h.local ? escape(h.chip || '') : h.threads + (hero ? ' threads' : '')}</span></div><p class="who">${h.owner ? chip(h.owner) + '<span>this computer</span>' : ''}</p>
-          <div class="ubody">${h.fanless ? '' : fanHTML(small ? 28 : hero ? 60 : 42)}<div class="cores${tiny(h) ? '' : h.threads > 64 ? ' wide many' : ' wide'}" style="--cols:${small ? 2 : tiny(h) ? 4 : hero ? 32 : 16}">${'<i></i>'.repeat(h.threads)}</div></div>
+          <div class="ubody">${h.fanless ? '' : fanHTML(small ? 28 : hero ? 48 : 42)}<div class="cores${tiny(h) ? '' : h.threads > 64 ? ' wide many' : ' wide'}" style="--cols:${small ? 2 : tiny(h) ? 4 : hero ? 32 : 16}">${'<i></i>'.repeat(h.threads)}</div></div>
           <div class="gpus"></div><div class="trains"></div><div class="ufoot"><span class="job"></span><b class="val"></b></div><div class="acct"></div>`
         const entry = {name: h.name, el: u, local: !!h.local, threads: h.threads, cells: [...u.querySelectorAll('.cores i')], fans: [], gpus: 0,
           account: acct && acct.hosts.length === 1 ? d.accounts.indexOf(acct) : -1, wired: !h.local, grow: 0, bootAt: Infinity, emit: 0, flash: 0, parts: [], kind: 'wait', util: 0, pps: 0}
@@ -1989,11 +1982,10 @@ const room = (() => {
       if (h.ok != null && u.bootAt === Infinity) u.bootAt = performance.now() + bootDelay(u)
       u.cells.forEach((cell, i) => {
         const value = h.ok && h.cpu ? Math.max(0, Math.min(1, h.cpu[i] ?? 0)) : 0
-        const opacity = (0.2 + 0.8 * value).toFixed(2), ck = cellKind(h, i, kind)
+        const opacity = (0.2 + 0.65 * value).toFixed(2), ck = cellKind(h, i, kind)
         if (cell.style.opacity !== opacity) cell.style.opacity = opacity
         if (cell.dataset.k !== ck) cell.dataset.k = ck
-        cell.classList.toggle('hot', value > .7)
-      })
+        })
       const footer = u.el.querySelector('.ufoot'), job = footer.firstChild, val = footer.lastChild
       let text = ''
       if (kind === 'self') text = compact(h.datagen.rate) + '/s'
@@ -2110,7 +2102,7 @@ const room = (() => {
       if (u.bootAt === Infinity) u.bootAt = performance.now() + bootDelay(u)
       card.querySelector('.uhead b').textContent = b ? b.displayName : a.box || 'codespace'
       card.querySelector('.who span').textContent = 'test screens'
-      u.cells.forEach(cell => { cell.style.opacity = on ? 1 : .35; cell.classList.toggle('hot', on) })
+      u.cells.forEach(cell => { cell.style.opacity = on ? .85 : .35 })
       u.fans[0].target = on ? 1.6 : 0
       card.querySelector('.big').innerHTML = left != null ? `${Math.round(left)} h<small>core-hours left</small>` : a.core_hours ? `${a.core_hours} h<small>core-hours a month</small>` : `${u.threads} cores<small>test box</small>`
       const fill = card.querySelector('.tank')
@@ -2508,7 +2500,7 @@ const room = (() => {
     const s = document.createElement('canvas'), size = 24
     s.width = s.height = size * 2
     const c = s.getContext('2d'), g = c.createRadialGradient(size, size, 0, size, size, size)
-    g.addColorStop(0, '#ffffff'); g.addColorStop(0.18, color); g.addColorStop(0.45, color + '55'); g.addColorStop(1, color + '00')
+    g.addColorStop(0, color + 'cc'); g.addColorStop(0.55, color + '99'); g.addColorStop(1, color + '00')
     c.fillStyle = g; c.fillRect(0, 0, size * 2, size * 2)
     return sprites[color] = s
   }
@@ -2528,8 +2520,8 @@ const room = (() => {
       ctx.moveTo(u.path[0][0], u.path[0][1])
       for (const p of u.path) { if (p[2] > end) break; ctx.lineTo(p[0], p[1]) }
       ctx.setLineDash(u.kind === 'down' ? [3, 5] : [])
-      ctx.strokeStyle = COLOR[u.kind] + (active ? '55' : u.kind === 'down' ? '80' : '26')
-      ctx.lineWidth = active ? 1.4 : 1
+      ctx.strokeStyle = COLOR[u.kind] + (active ? '30' : u.kind === 'down' ? '70' : '18')
+      ctx.lineWidth = 1
       ctx.stroke()
     }
     ctx.setLineDash([])
@@ -2540,13 +2532,13 @@ const room = (() => {
         ctx.beginPath()
         ctx.moveTo(outflow.path[0][0], outflow.path[0][1])
         for (const p of outflow.path) { if (p[2] > end) break; ctx.lineTo(p[0], p[1]) }
-        ctx.strokeStyle = COLOR.self + (outflow.pps ? '60' : '26')
-        ctx.lineWidth = outflow.pps ? 2 : 1
+        ctx.strokeStyle = COLOR.self + (outflow.pps ? '40' : '18')
+        ctx.lineWidth = outflow.pps ? 1.5 : 1
         ctx.stroke()
       }
     }
     // the ring: each machine's slice, lit as far as its threads are busy
-    ctx.lineWidth = 7
+    ctx.lineWidth = 5
     for (const u of list) {
       const on = now >= u.bootAt
       ctx.strokeStyle = COLOR[u.kind] + '2e'
@@ -2557,7 +2549,7 @@ const room = (() => {
         ctx.beginPath(); ctx.arc(hub.x, hub.y, hub.r, u.a0, u.a0 + (u.a1 - u.a0) * Math.min(1, u.lit)); ctx.stroke()
       }
       if (u.flash > 0.01) {
-        ctx.save(); ctx.globalAlpha = u.flash * 0.35; ctx.lineWidth = 15; ctx.strokeStyle = COLOR[u.kind]
+        ctx.save(); ctx.globalAlpha = u.flash * 0.12; ctx.lineWidth = 9; ctx.strokeStyle = COLOR[u.kind]
         ctx.beginPath(); ctx.arc(hub.x, hub.y, hub.r, u.a0, u.a1); ctx.stroke(); ctx.restore()
         u.flash *= Math.exp(-dt / 0.35)
       }
@@ -2566,7 +2558,7 @@ const room = (() => {
     ctx.globalCompositeOperation = 'lighter'
     for (const u of list) {
       if (u.grow >= 1 && u.pps > 0) {
-        u.emit += u.pps * dt
+        u.emit += u.pps * 0.45 * dt
         while (u.emit >= 1) { u.emit -= 1; u.parts.push(Math.random() * 6) }
       }
       const img = sprite(COLOR[u.kind])
@@ -2575,12 +2567,12 @@ const room = (() => {
         u.parts[i] += 230 * dt
         if (u.parts[i] >= u.length) { u.flash = Math.min(1, u.flash + 0.3); continue }
         const [x, y] = pointAt(u, u.parts[i])
-        ctx.drawImage(img, x - 9, y - 9, 18, 18)
+        ctx.drawImage(img, x - 2.5, y - 2.5, 5, 5)
       }
     }
     if (outflow.path) {
       if (outflow.grow >= 1 && outflow.pps > 0) {
-        outflow.emit += outflow.pps * dt
+        outflow.emit += outflow.pps * 0.45 * dt
         while (outflow.emit >= 1) { outflow.emit -= 1; outflow.parts.push(Math.random() * 6) }
       }
       const img = sprite(COLOR.self)
@@ -2589,13 +2581,13 @@ const room = (() => {
         outflow.parts[i] += 260 * dt
         if (outflow.parts[i] >= outflow.length) { outflow.flash = Math.min(1, outflow.flash + 0.25); continue }
         const [x, y] = pointAt(outflow, outflow.parts[i])
-        ctx.drawImage(img, x - 10, y - 10, 20, 20)
+        ctx.drawImage(img, x - 3, y - 3, 6, 6)
       }
       // where it lands: a glow on the edge of the bar
       if (outflow.flash > 0.01) {
         const [x, y] = outflow.path.at(-1)
-        ctx.globalAlpha = Math.min(1, outflow.flash)
-        ctx.drawImage(img, x - 22, y - 22, 44, 44)
+        ctx.globalAlpha = Math.min(0.5, outflow.flash)
+        ctx.drawImage(img, x - 7, y - 7, 14, 14)
         ctx.globalAlpha = 1
         outflow.flash *= Math.exp(-dt / 0.45)
       }

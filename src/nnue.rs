@@ -42,6 +42,8 @@ const VERSION: u32 = 2;
 #[cfg(sparse_net)]
 const VERSION: u32 = 3;
 const HEADER: usize = 64;
+/// Header word 13 of a file with the threat inputs of docs/threats-v2.md.
+const THREAT_SET: u32 = 2;
 
 /// One input weight: 16 bits in format 2, 8 in format 3.
 #[cfg(not(sparse_net))]
@@ -53,16 +55,16 @@ type Weight = i8;
 #[path = "nnue_sparse.rs"]
 mod sparse;
 
-#[cfg(all(feature = "threats", not(sparse_net)))]
+#[cfg(all(threats, not(sparse_net)))]
 compile_error!("--features threats needs a format 3 network: build with MORUMORI_BUNDLE=<format 3 .nnue>");
 
 /// Threat inputs (docs/threats-v2.md): the accumulator stack's threat parts.
-#[cfg(feature = "threats")]
+#[cfg(threats)]
 #[path = "nnue_threats.rs"]
 mod threat_acc;
 #[cfg(feature = "threat-stats")]
 pub use threat_acc::print_stats;
-#[cfg(feature = "threats")]
+#[cfg(threats)]
 use threat_acc::refresh;
 
 #[cfg(not(sparse_net))]
@@ -89,7 +91,7 @@ pub struct Network {
     heads: [sparse::Head; OUTPUT_BUCKETS],
     /// One row of 8-bit weights per threat feature, added into the same
     /// accumulator as the piece rows.
-    #[cfg(feature = "threats")]
+    #[cfg(threats)]
     threat_weights: [[i8; HIDDEN]; crate::threats::FEATURES],
     /// Centipawns per unit of the network's output, in 1024ths.
     out_scale: i64,
@@ -154,8 +156,20 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
         ));
     }
     let body = &bytes[HEADER..];
-    if body.len() != BODY {
-        return Err(format!("network file holds {} bytes of weights, expected {BODY}", body.len()));
+    // Header word 13: the threat inputs whose rows follow the rest (format 3).
+    let threat_set = word(13);
+    let threat_bytes = match threat_set {
+        0 => 0,
+        #[cfg(threats)]
+        THREAT_SET => crate::threats::FEATURES * HIDDEN,
+        #[cfg(not(threats))]
+        THREAT_SET => {
+            return Err("the network has threat inputs: build the engine with it bundled (MORUMORI_BUNDLE=<file>)".into());
+        }
+        n => return Err(format!("network threat input set {n} is unknown (this source reads 0 and {THREAT_SET})")),
+    };
+    if body.len() != BODY + threat_bytes {
+        return Err(format!("network file holds {} bytes of weights, expected {}", body.len(), BODY + threat_bytes));
     }
     // The struct is plain arrays; any padding stays zero.
     let layout = std::alloc::Layout::new::<Network>();
@@ -167,9 +181,9 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
         Box::from_raw(p)
     };
     #[cfg(sparse_net)]
-    sparse::fill(&mut net, body, word(12))?;
-    #[cfg(feature = "threats")]
-    threat_acc::fill_rows(&mut net);
+    sparse::fill(&mut net, &body[..BODY], word(12))?;
+    #[cfg(threats)]
+    threat_acc::fill_rows(&mut net, (threat_set != 0).then(|| &body[BODY..]))?;
     #[cfg(not(sparse_net))]
     fill(&mut net, body, word(12) as i32)?;
     Ok(net)
@@ -339,7 +353,7 @@ struct Entry {
     n_sub: u8,
     add: [(u8, u8); 2],
     sub: [(u8, u8); 2],
-    #[cfg(feature = "threats")]
+    #[cfg(threats)]
     th: threat_acc::Ply,
 }
 
@@ -362,7 +376,7 @@ pub struct Accumulators {
 // The raw pointer is only compared, never dereferenced.
 unsafe impl Send for Accumulators {}
 
-#[cfg_attr(feature = "threats", allow(dead_code))]
+#[cfg_attr(threats, allow(dead_code))]
 #[inline(always)]
 fn add_sub(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], a: &[Weight; HIDDEN], s: &[Weight; HIDDEN]) {
     for i in 0..HIDDEN {
@@ -370,7 +384,7 @@ fn add_sub(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], a: &[Weight; HIDDEN], s
     }
 }
 
-#[cfg_attr(feature = "threats", allow(dead_code))]
+#[cfg_attr(threats, allow(dead_code))]
 #[inline(always)]
 fn add_sub2(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], a: &[Weight; HIDDEN], s1: &[Weight; HIDDEN], s2: &[Weight; HIDDEN]) {
     for i in 0..HIDDEN {
@@ -378,7 +392,7 @@ fn add_sub2(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], a: &[Weight; HIDDEN], 
     }
 }
 
-#[cfg_attr(feature = "threats", allow(dead_code))]
+#[cfg_attr(threats, allow(dead_code))]
 #[inline(always)]
 fn add2_sub2(
     out: &mut [i16; HIDDEN],
@@ -395,7 +409,7 @@ fn add2_sub2(
 
 /// Bring the cached accumulator for this view's orientation in line with
 /// `pos` and copy it out.
-#[cfg(not(feature = "threats"))]
+#[cfg(not(threats))]
 fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
     let v = view(persp, pos.king_sq(persp));
     let c = &mut cache[v.slot(persp)];
@@ -669,7 +683,7 @@ impl Accumulators {
             n_sub: 0,
             add: [(0, 0); 2],
             sub: [(0, 0); 2],
-            #[cfg(feature = "threats")]
+            #[cfg(threats)]
             th: threat_acc::Ply::new(),
         };
         let blank = Cached { vals: [0; HIDDEN], pieces: [0; 6], colors: [0; 2] };
@@ -695,7 +709,7 @@ impl Accumulators {
         }
         e.computed = [true; 2];
         e.refresh = [false; 2];
-        #[cfg(feature = "threats")]
+        #[cfg(threats)]
         e.th.reset(pos);
     }
 
@@ -731,7 +745,7 @@ impl Accumulators {
         if piece % 6 == KING {
             e.refresh[us] = view(us, from) != view(us, to);
         }
-        #[cfg(feature = "threats")]
+        #[cfg(threats)]
         self.push_threats(ply, prev, mv);
     }
 
@@ -743,11 +757,11 @@ impl Accumulators {
         e.refresh = [false; 2];
         e.n_add = 0;
         e.n_sub = 0;
-        #[cfg(feature = "threats")]
+        #[cfg(threats)]
         self.push_null_threats(ply);
     }
 
-    #[cfg(not(feature = "threats"))]
+    #[cfg(not(threats))]
     fn update(&mut self, net: &Network, ply: usize, persp: usize, v: View) {
         let (before, after) = self.stack.split_at_mut(ply);
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
@@ -782,7 +796,7 @@ impl Accumulators {
 
     /// The last step of `update`, fused with the pairwise products of the
     /// result, which go to `l1` from `base` on (format 3).
-    #[cfg(all(sparse_net, not(feature = "threats")))]
+    #[cfg(all(sparse_net, not(threats)))]
     fn update_transform(&mut self, net: &Network, ply: usize, persp: usize, v: View, l1: &mut sparse::Input, base: usize) {
         let (before, after) = self.stack.split_at_mut(ply);
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
@@ -799,7 +813,7 @@ impl Accumulators {
 
     /// Score of `pos`, which is the position at `ply`, for the side to move
     /// (format 3).
-    #[cfg(all(sparse_net, not(feature = "threats")))]
+    #[cfg(all(sparse_net, not(threats)))]
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
         let mut l1 = sparse::Input::new();

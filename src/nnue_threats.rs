@@ -49,31 +49,54 @@ fn board_of(pos: &Position) -> [u64; 8] {
     b
 }
 
-/// No network with threat rows has been trained yet. Until one is, the rows
-/// are filled from a fixed pseudo-random sequence with small values (-6..=6),
-/// so that the arithmetic and the memory traffic of a real network are what
-/// is measured; the evaluations themselves mean nothing beyond the piece
-/// part. `MORUMORI_THREAT_ROWS=zero` writes zeros instead (still touching
-/// every page), which leaves every evaluation, and so the bench node count,
-/// exactly those of the plain network: a check of the bookkeeping and a
-/// speed comparison on the same search tree.
+/// The threat rows: from the file (`rows`, one row of HIDDEN bytes per
+/// feature), or, for a file without them in a build with `--features
+/// threats`, made up for speed tests: a fixed pseudo-random sequence of small
+/// values (-6..=6), so that the arithmetic and the memory traffic of a real
+/// network are what is measured while the evaluations mean nothing beyond the
+/// piece part. With `MORUMORI_THREAT_ROWS=zero` they are zeros instead (still
+/// written, so every page is real): every evaluation, and so the bench node
+/// count, is then exactly that of the plain network, a check of the
+/// bookkeeping and a speed comparison on the same search tree.
 ///
-/// Then, on AVX2, every row of input weights (piece and threat) is put in
-/// the order `sparse::stored` gives.
-pub(super) fn fill_rows(net: &mut Network) {
-    let keep: u64 = if std::env::var("MORUMORI_THREAT_ROWS").is_ok_and(|v| v == "zero") { 0 } else { !0 };
-    let mut s = 0x9E37_79B9_7F4A_7C15u64;
-    for row in net.threat_weights.iter_mut() {
-        for chunk in row.chunks_exact_mut(8) {
-            s ^= s << 13;
-            s ^= s >> 7;
-            s ^= s << 17;
-            let mut x = s & keep;
-            for w in chunk {
-                // 0..=255 -> -6..=6, nearly uniform; zero stays zero.
-                *w = if keep == 0 { 0 } else { ((x & 0xFF) % 13) as i8 - 6 };
-                x >>= 8;
+/// A file is accepted only if no accumulator can leave 16 bits: per hidden
+/// number its bias, its 32 largest piece weights and its 256 largest threat
+/// weights (a view has at most 240 threats) must fit. Then, on AVX2, every row
+/// of input weights (piece and threat) is put in the order `sparse::stored`
+/// gives.
+pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>) -> Result<(), String> {
+    match rows {
+        Some(rows) => {
+            for (row, chunk) in net.threat_weights.iter_mut().zip(rows.chunks_exact(HIDDEN)) {
+                row.iter_mut().zip(chunk).for_each(|(d, &b)| *d = b as i8);
             }
+        }
+        #[cfg(not(feature = "threats"))]
+        None => return Err("this engine is built for a network with threat inputs; the file has none".into()),
+        #[cfg(feature = "threats")]
+        None => {
+            let keep: u64 = if std::env::var("MORUMORI_THREAT_ROWS").is_ok_and(|v| v == "zero") { 0 } else { !0 };
+            let mut s = 0x9E37_79B9_7F4A_7C15u64;
+            for row in net.threat_weights.iter_mut() {
+                for chunk in row.chunks_exact_mut(8) {
+                    s ^= s << 13;
+                    s ^= s >> 7;
+                    s ^= s << 17;
+                    let mut x = s & keep;
+                    for w in chunk {
+                        // 0..=255 -> -6..=6, nearly uniform; zero stays zero.
+                        *w = if keep == 0 { 0 } else { ((x & 0xFF) % 13) as i8 - 6 };
+                        x >>= 8;
+                    }
+                }
+            }
+        }
+    }
+    let pieces = top_sums(&net.ft_weights, 32);
+    let threats = top_sums(&net.threat_weights, 256);
+    for i in 0..HIDDEN {
+        if net.ft_bias[i].unsigned_abs() as u64 + pieces[i] + threats[i] > i16::MAX as u64 {
+            return Err(format!("network threat rows could overflow accumulator value {i}"));
         }
     }
     if sparse::stored(8) != 8 {
@@ -84,6 +107,29 @@ pub(super) fn fill_rows(net: &mut Network) {
             }
         }
     }
+    Ok(())
+}
+
+/// Per column of `rows`, the sum of its `k` largest magnitudes.
+fn top_sums(rows: &[[i8; HIDDEN]], k: u64) -> Vec<u64> {
+    let mut count = vec![[0u32; 129]; HIDDEN];
+    for row in rows {
+        for (c, &w) in count.iter_mut().zip(row) {
+            c[w.unsigned_abs() as usize] += 1;
+        }
+    }
+    count
+        .iter()
+        .map(|c| {
+            let (mut left, mut sum) = (k, 0);
+            for v in (0..129).rev() {
+                let take = left.min(c[v] as u64);
+                sum += take * v as u64;
+                left -= take;
+            }
+            sum
+        })
+        .collect()
 }
 
 /// Counters for `bench` (`--features threat-stats`).

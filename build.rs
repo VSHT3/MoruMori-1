@@ -19,6 +19,7 @@ fn main() {
     println!("cargo::rerun-if-env-changed=MORUMORI_BUNDLE");
     println!("cargo::rustc-check-cfg=cfg(embedded_net)");
     println!("cargo::rustc-check-cfg=cfg(sparse_net)");
+    println!("cargo::rustc-check-cfg=cfg(threats)");
 
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let chosen = std::env::var("MORUMORI_BUNDLE").ok().filter(|s| !s.is_empty());
@@ -34,6 +35,10 @@ fn main() {
     // network (src/nnue_sparse.rs). The bundled file decides which one this
     // binary is built for.
     let mut version = 2;
+    // Threat inputs (docs/threats-v2.md): header word 13 of a format 3 file
+    // says whether its threat rows follow; such a network, or --features
+    // threats (speed tests with made-up rows), builds the threat engine.
+    let mut threat_set = 0;
     if path.exists() {
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.len() >= 64 && &bytes[0..4] == b"MGNA", "{} is not a network file", path.display());
@@ -41,6 +46,8 @@ fn main() {
         version = word(0);
         assert!(version == 2 || version == 3, "{} has format version {version}, this source reads versions 2 and 3", path.display());
         shape = (word(1), word(2), word(3), bytes[20..52].try_into().unwrap());
+        threat_set = word(13);
+        assert!(threat_set == 0 || (version == 3 && threat_set == 2), "{} has threat input set {threat_set}, this source reads set 2 in format 3", path.display());
         let (hidden, inputs, outputs, king) = shape;
         assert!(hidden >= 16 && hidden % 16 == 0 && hidden <= 4096, "hidden size {hidden} must be a multiple of 16");
         assert!(version == 2 || hidden % 64 == 0, "a version 3 network needs a hidden size that is a multiple of 64");
@@ -51,6 +58,9 @@ fn main() {
     }
     if version == 3 {
         println!("cargo::rustc-cfg=sparse_net");
+    }
+    if threat_set == 2 || std::env::var_os("CARGO_FEATURE_THREATS").is_some() {
+        println!("cargo::rustc-cfg=threats");
     }
 
     let (hidden, inputs, outputs, king) = shape;

@@ -30,6 +30,7 @@ import torch
 import torch.nn.functional as F
 
 from sparse_rows import BH as SPARSE_BH, gather_sum
+import threats as TH
 
 RECORD = 32
 NOISY_FLAG = 2  # in byte 27, see src/datagen.rs
@@ -56,14 +57,16 @@ L3_CLIP = 32767 / 1024
 # The engine squares a first-layer output y (in 8128ths) as (y^2 + 2^18) >> 19:
 # y^2 times this in 127ths.
 SQUARE_SCALE = 8128 ** 2 / 2 ** 19 / 127
+# Header word 13 of a format 3 file: which threat inputs it has (0 none, 2 the
+# set of docs/threats-v2.md, whose rows follow the head).
+THREAT_SET = 2
 
 
 def king_bucket_layouts():
     """King bucket per square of the queenside half-board (a1, b1, c1, d1, a2, ...).
 
     16: one bucket per square of the first two ranks, pairs of files on ranks
-    3 and 4, then pairs of files over ranks 5-6 and over ranks 7-8; with the
-    mirroring the 64 king squares share 16 buckets."""
+    3 and 4, then pairs of files over ranks 5-6 and over ranks 7-8."""
     return {
         1: [0] * 32,
         4: [0, 0, 1, 1] + [2, 2, 2, 2] + [3] * 24,
@@ -112,7 +115,24 @@ class Net(torch.nn.Module):
         return torch.cat((self.input_weights().reshape(self.n_inputs, self.hidden), self.ft_w[self.n_inputs:]))
 
     def accumulate(self, idx):
-        """One side's accumulator from its feature indices (padded to 32).
+        """One side's accumulator: piece features, and threat features if the network has them.
+
+        With --threats a side's inputs are (piece indices, threat indices);
+        a network without threat rows (a teacher, say) reads only the first.
+        """
+        threats = None
+        if isinstance(idx, tuple):
+            idx, threats = idx
+        a = self.accumulate_pieces(idx)
+        if threats is not None and getattr(self, "th_w", None) is not None:
+            if self.hidden % SPARSE_BH == 0:
+                a = a + gather_sum(self.th_w, threats.contiguous(), TH.FEATURES)
+            else:
+                a = a + F.embedding_bag(threats, self.th_w, padding_idx=TH.FEATURES, mode="sum")
+        return a
+
+    def accumulate_pieces(self, idx):
+        """One side's accumulator from its piece feature indices (padded to 32).
 
         All of a position's inputs lie in one king bucket, so the layer is the
         product of a 0/1 matrix (positions x 768) with that bucket's weights.
@@ -223,10 +243,14 @@ class SparseNet(Net):
     """
     ft_clip = FT_CLIP_8
 
-    def __init__(self, hidden, king_buckets, shared=False):
+    def __init__(self, hidden, king_buckets, shared=False, threats=False):
         assert hidden % 64 == 0, "--arch sparse needs a hidden size that is a multiple of 64"
         super().__init__(hidden, king_buckets, shared)
         del self.out_w, self.out_b
+        # --threats: one row per threat feature (threats.py), summed into the
+        # same accumulator as the piece rows, plus a padding row. They start
+        # at zero, so the network starts as the piece network it would be.
+        self.th_w = torch.nn.Parameter(torch.zeros(TH.FEATURES + 1, hidden)) if threats else None
 
         def layer(outputs, inputs):
             bound = 1 / math.sqrt(inputs)
@@ -272,9 +296,17 @@ class SparseNet(Net):
     def forward_by_lookup(self, us, them, bucket):
         pad = self.n_inputs
         table = self.weight_table()
-        a = F.embedding_bag(us, table, padding_idx=pad, mode="sum") + self.ft_b
-        b = F.embedding_bag(them, table, padding_idx=pad, mode="sum") + self.ft_b
-        return self.head(a, b, bucket)
+
+        def side(idx):
+            threats = None
+            if isinstance(idx, tuple):
+                idx, threats = idx
+            a = F.embedding_bag(idx, table, padding_idx=pad, mode="sum") + self.ft_b
+            if threats is not None and getattr(self, "th_w", None) is not None:
+                a = a + F.embedding_bag(threats, self.th_w, padding_idx=TH.FEATURES, mode="sum")
+            return a
+
+        return self.head(side(us), side(them), bucket)
 
     @torch.no_grad()
     def permute_for_sparsity(self, records, unpack):
@@ -314,11 +346,15 @@ class SparseNet(Net):
             self.ft_shared.data = self.ft_shared.data[:, cols].contiguous()
         self.ft_b.data = self.ft_b.data[cols].contiguous()
         self.l1_w.data = self.l1_w.data[:, cols].contiguous()
+        if self.th_w is not None:
+            self.th_w.data = self.th_w.data[:, cols].contiguous()
         return before, dense(zero[:, perm])
 
     @torch.no_grad()
     def clip(self):
         self.clip_inputs()
+        if self.th_w is not None:
+            self.th_w.clamp_(-self.ft_clip, self.ft_clip)
         self.l1_w.clamp_(-HEAD_CLIP, HEAD_CLIP)
         self.l2_w.clamp_(-HEAD_CLIP, HEAD_CLIP)
         self.l3_w.clamp_(-L3_CLIP, L3_CLIP)
@@ -341,6 +377,15 @@ class SparseNet(Net):
         assert max(np.abs(p[k]).max() for k in ("l1_w", "l2_w")) <= 127 and np.abs(p["l3_w"]).max() <= 32767
         assert max(np.abs(p[k]).max() for k in ("l1_b", "l2_b", "l3_b")) < 2 ** 28
         assert 1 <= p["scale"] <= 1 << 22
+        if self.th_w is not None:
+            p["th_w"] = q(self.th_w[: TH.FEATURES], QA)
+            assert np.abs(p["th_w"]).max() <= 127
+            # No accumulator may leave 16 bits: per hidden number, its bias,
+            # its 32 largest piece weights and its MAX_ACTIVE largest threat
+            # weights (a view has at most 240 threats) must fit. The engine
+            # checks the same when it loads the file.
+            worst = (np.abs(p["ft_b"]) + top_sum(p["ft_w"], 32) + top_sum(p["th_w"], TH.MAX_ACTIVE)).max()
+            assert worst <= 32767, f"threat rows could overflow an accumulator (worst case {worst})"
         return p
 
     def export(self, path, quantised=None):
@@ -352,6 +397,8 @@ class SparseNet(Net):
         ).tobytes()
         header[20:52] = bytes(self.king_buckets)
         header[52:56] = np.array([p["scale"]], dtype="<u4").tobytes()
+        if "th_w" in p:
+            header[56:60] = np.array([THREAT_SET], dtype="<u4").tobytes()
         with open(path, "wb") as f:
             f.write(header)
             f.write(p["ft_w"].astype("i1").tobytes())
@@ -360,6 +407,15 @@ class SparseNet(Net):
                 for name, kind in (("l1_w", "i1"), ("l1_b", "<i4"), ("l2_w", "i1"), ("l2_b", "<i4"),
                                    ("l3_w", "<i2"), ("l3_b", "<i4")):
                     f.write(p[name][k].astype(kind).tobytes())
+            if "th_w" in p:
+                f.write(p["th_w"].astype("i1").tobytes())
+
+
+def top_sum(w, k):
+    """Per column, the sum of the k largest magnitudes of the integer table w."""
+    a = np.abs(w)
+    k = min(k, len(a))
+    return np.partition(a, len(a) - k, axis=0)[len(a) - k:].sum(0)
 
 
 ARCHS = {"single": Net, "sparse": SparseNet}
@@ -376,9 +432,32 @@ def load_teacher(path, device):
         saved = saved["net"]
     hidden = saved["ft_w"].shape[1]
     layout = king_bucket_layouts()[(saved["ft_w"].shape[0] - 1) // 768]
-    teacher = (SparseNet if "l1_w" in saved else Net)(hidden, layout, "ft_shared" in saved)
+    if "l1_w" in saved:
+        teacher = SparseNet(hidden, layout, "ft_shared" in saved, saved.get("th_w") is not None)
+    else:
+        teacher = Net(hidden, layout, "ft_shared" in saved)
+    if "score_w" in saved:
+        # A labeller (--score-input): it also reads the record's score.
+        teacher.score_w = torch.nn.Parameter(torch.zeros(OUTPUT_BUCKETS))
     teacher.load_state_dict(saved)
     return teacher.to(device).requires_grad_(False)
+
+
+def predict(model, us, them, bucket, score, **kw):
+    """The model's output; for a labeller, plus its learned multiple of the record's score.
+
+    A labeller (--score-input) is a network that never plays: it is trained
+    to say how the game ended from the position and from what the search said
+    about it, so that another network can learn from its answer (--teacher).
+    The search knows the tactics, the network learns where the search's score
+    is worth more or less than it says, and the result's noise averages out
+    over the positions it has seen.
+    """
+    out = model(us, them, bucket, **kw)
+    if getattr(model, "score_w", None) is None:
+        return out
+    extra = model.score_w[bucket] * (score / SCALE)
+    return (out[0] + extra, out[1]) if isinstance(out, tuple) else out + extra
 
 
 def fit_teacher_scale(evals, score, k):
@@ -404,7 +483,9 @@ def fit_teacher_scale(evals, score, k):
 class Unpacker:
     """Turns raw records into feature indices and training targets, on the GPU."""
 
-    def __init__(self, king_buckets, device):
+    def __init__(self, king_buckets, device, threats=None):
+        # threats: a threats.Finder; then each side's inputs are (pieces, threats).
+        self.threats = threats
         self.kb = torch.tensor(king_buckets, device=device)
         self.pad = (max(king_buckets) + 1) * 768
         self.shifts = torch.arange(8, device=device).view(1, 1, 8)
@@ -440,9 +521,15 @@ class Unpacker:
             return torch.where(valid, idx, self.pad)
 
         white, black = view(kw, 0, 0), view(kb, 56, 1)
+        if self.threats is not None:
+            tw, tb, _ = self.threats(sq, code, valid, torch.stack((kw, r[:, 29]), 1))
+            white, black = (white, tw), (black, tb)
+            pick = lambda c, x, y: tuple(torch.where(c, p, q) for p, q in zip(x, y))
+        else:
+            pick = torch.where
         white_to_move = (stm == 0)[:, None]
-        us = torch.where(white_to_move, white, black)
-        them = torch.where(white_to_move, black, white)
+        us = pick(white_to_move, white, black)
+        them = pick(white_to_move, black, white)
         bucket = ((valid.sum(1) - 2) // 4).clamp(0, OUTPUT_BUCKETS - 1)
         flip = stm == 1
         score = torch.where(flip, -score, score)
@@ -729,7 +816,7 @@ def trunc_div(a, b):
     return q if (a >= 0) == (b >= 0) else -q
 
 
-def integer_accumulators(net, ft_w, ft_b, rec):
+def integer_accumulators(net, ft_w, ft_b, rec, th_w=None):
     """Both sides' accumulators as the engine has them, the side to move and the piece count."""
     occ = int.from_bytes(bytes(rec[0:8]), "little")
     nibbles = [n for b in rec[8:24] for n in (int(b) & 15, int(b) >> 4)]
@@ -744,6 +831,9 @@ def integer_accumulators(net, ft_w, ft_b, rec):
         a = ft_b.copy()
         for code, sq in pieces:
             a += ft_w[bucket * 768 + ((code // 6) ^ persp) * 384 + (code % 6) * 64 + (sq ^ (persp * 56) ^ mirror)]
+        if th_w is not None:
+            for f in TH.features({sq: code for code, sq in pieces}, persp, kings[persp]):
+                a += th_w[f]
         assert np.abs(a).max() < 32768, "accumulator would overflow 16 bits"
         acc.append(a)
     return acc, stm, len(pieces)
@@ -764,7 +854,7 @@ def integer_eval(net, quantised, rec):
 
 def integer_eval_sparse(net, p, rec):
     """src/nnue_sparse.rs for one record, in plain Python."""
-    acc, stm, n = integer_accumulators(net, p["ft_w"], p["ft_b"], rec)
+    acc, stm, n = integer_accumulators(net, p["ft_w"], p["ft_b"], rec, p.get("th_w"))
     h = net.hidden // 2
     x = []
     for a in (acc[stm], acc[stm ^ 1]):
@@ -778,6 +868,37 @@ def integer_eval_sparse(net, p, rec):
     y2 = p["l2_w"][ob] @ x2 + p["l2_b"][ob]
     total = int(np.clip((y2 + 32) >> 6, 0, 127) @ p["l3_w"][ob]) + int(p["l3_b"][ob]) + 16 * int(y1[L1 - 1])
     return trunc_div(total * p["scale"], 127 * 1024 * 1024)
+
+
+def record_pieces(rec):
+    """Unpacked like Unpacker: squares [n, 32] (64 where none), codes, which are real, king squares [n, 2]."""
+    n = rec.shape[0]
+    r = rec.long()
+    bits = ((r[:, 0:8].unsqueeze(2) >> torch.arange(8, device=rec.device).view(1, 1, 8)) & 1).reshape(n, 64)
+    sq = torch.where(bits.bool(), torch.arange(64, device=rec.device).view(1, 64), 64).sort(dim=1).values[:, :32]
+    pcs = r[:, 8:24]
+    code = torch.stack((pcs & 15, pcs >> 4), dim=2).reshape(n, 32)
+    return sq, code, sq < 64, torch.stack((r[:, 28], r[:, 29]), 1)
+
+
+def threat_overflow(finder, rec):
+    return finder(*record_pieces(rec))[2]
+
+
+def check_threats(finder, rec, device):
+    """The GPU's threat features equal the plain enumeration (threats.features) on these records."""
+    sq, code, valid, kings = record_pieces(rec)
+    white, black, _ = finder(sq, code, valid, kings)
+    for i, r in enumerate(rec.cpu().numpy()):
+        occ = int.from_bytes(bytes(r[0:8]), "little")
+        nibbles = [x for b in r[8:24] for x in (int(b) & 15, int(b) >> 4)]
+        board = {s: nibbles[j] for j, s in enumerate(s for s in range(64) if occ >> s & 1)}
+        for persp, got in ((0, white[i]), (1, black[i])):
+            want = sorted(TH.features(board, persp, int(r[28 + persp])))
+            have = sorted(x for x in got.tolist() if x != TH.FEATURES)
+            if want != have and len(want) <= finder.width:
+                raise SystemExit(f"threat features differ from the plain enumeration on {record_fen(r)}, side {persp}")
+    print(f"threat features found on the card equal the plain enumeration on {len(rec):,} positions")
 
 
 def calibration_records(files, count, seed, device):
@@ -947,6 +1068,11 @@ def main():
                     help="with --arch sparse, train the last FRACTION of the steps with the layers after "
                          "the inputs rounded as the engine rounds them (quantisation-aware training), so "
                          "that the exported network loses less to rounding")
+    ap.add_argument("--threats", action="store_true",
+                    help="with --arch sparse, threat inputs (docs/threats-v2.md): rows summed into the same "
+                         "accumulator, starting at zero; the engine must be built with a threat network")
+    ap.add_argument("--threat-width", type=int, default=96, metavar="N",
+                    help="threat features per side kept for a position (the trainer reports how many have more)")
     ap.add_argument("--king-buckets", type=int, default=1, choices=sorted(king_bucket_layouts()))
     ap.add_argument("--shared-inputs", action="store_true",
                     help="with several king buckets, learn a part common to all of them (see Net)")
@@ -964,6 +1090,10 @@ def main():
                     help="do not train on positions before this ply of their game; "
                          "the held-out positions are not affected")
     ap.add_argument("--wdl", type=float, default=0.1, help="weight of the game result against the search score")
+    ap.add_argument("--score-input", action="store_true",
+                    help="train a labeller: the network's output plus a learned multiple (one per piece-count "
+                         "bucket) of the record's score. It is not exported and cannot play; its .pt is for "
+                         "--teacher. Meant with --wdl 1.0, so that it learns the result")
     ap.add_argument("--teacher", metavar="FILE",
                     help="a network of our own (the .pt beside a .nnue, or a checkpoint) whose "
                          "evaluation, computed on each batch, is mixed into the search score as the "
@@ -973,6 +1103,11 @@ def main():
     ap.add_argument("--teacher-weight", type=float, default=0.5, metavar="W",
                     help="with --teacher, the score part of the target is (1 - W) x the search score "
                          "and W x the teacher; the result keeps its --wdl weight")
+    ap.add_argument("--teacher-bucket-scale", metavar="S0,...,S7",
+                    help="with --teacher: multiply the teacher's output by these, one per piece-count group "
+                         "from 2-5 to 30-32 pieces, after it has been fitted to the scores. For targets as "
+                         "stronger play would make them: what a score is worth in results moves with the "
+                         "phase as the play gets stronger (EXPERIMENTS.md)")
     ap.add_argument("--max-score", type=int, default=4000, help="drop positions with a larger |score|")
     ap.add_argument("--no-siblings", action="store_true",
                     help="leave out the positions beside the games (datagen `siblings`), "
@@ -998,6 +1133,12 @@ def main():
     ap.add_argument("--weight-decay", type=float, default=0.1,
                     help="AdamW weight decay: 0.1 gave the lowest held-out loss and the best play "
                          "of 0 to 1.0 (HISTORY.md)")
+    ap.add_argument("--beta1", type=float, default=0.9,
+                    help="AdamW's first-moment decay (Motor measured +4 Elo from 0.95; not tried here before)")
+    ap.add_argument("--over-weight", type=float, default=1.0, metavar="W",
+                    help="weight, in the training loss, of the positions the network rates above their target "
+                         "(1.0: none). Stockfish's trainer weighs those more (its qp_asymmetry); the held-out "
+                         "loss stays plain squared error")
     ap.add_argument("--pin-scale", type=float, default=170.0, metavar="K",
                     help="multiply the finished network's output so that sigmoid(evaluation / K) "
                          "best predicts the results of the games in --pin-data: gives every network "
@@ -1094,12 +1235,27 @@ def main():
           f"{noisy:,} with a capture pending" + (f", {skipped:,} before ply {args.min_ply}" if args.min_ply else "") + ")")
 
     layout = king_bucket_layouts()[args.king_buckets]
-    net = ARCHS[args.arch](args.hidden, layout, args.shared_inputs).to(device)
+    if args.threats and args.arch != "sparse":
+        sys.exit("--threats needs --arch sparse")
+    net = (SparseNet(args.hidden, layout, args.shared_inputs, True) if args.threats
+           else ARCHS[args.arch](args.hidden, layout, args.shared_inputs)).to(device)
+    if args.score_input:
+        # sigmoid(score / 170) predicts results about best, so start near SCALE / 170.
+        net.score_w = torch.nn.Parameter(torch.full((OUTPUT_BUCKETS,), 2.0, device=device))
     if resumed:
         net.load_state_dict(resumed["net"])
     elif weights is not None:
         net.load_state_dict(weights)
-    unpack = Unpacker(layout, device)
+    finder = TH.Finder(device, args.threat_width) if args.threats else None
+    unpack = Unpacker(layout, device, finder)
+    if finder is not None and n_val:
+        check_threats(finder, val[:2000], device)
+        over = 0
+        with torch.no_grad():
+            for i in range(0, n_val, 65536):
+                over += int(threat_overflow(finder, val[i: i + 65536]).sum())
+        print(f"threat inputs: {TH.FEATURES:,} per side; {over:,} held-out positions have more than "
+              f"--threat-width {args.threat_width} for a side (their lists are cut)")
     if n_val:
         with torch.no_grad():
             sample = unpack(val[:4096])[:3]
@@ -1109,8 +1265,12 @@ def main():
     teacher_c = 1.0
     if args.teacher:
         teacher = load_teacher(args.teacher, device)
-        if teacher.king_buckets != layout:
-            teacher_unpack = Unpacker(teacher.king_buckets, device)
+        # A teacher without threat inputs reads only the piece part of the
+        # student's inputs; one with them needs its own when the student has none.
+        teacher_threats = getattr(teacher, "th_w", None) is not None
+        if teacher.king_buckets != layout or (teacher_threats and not args.threats):
+            teacher_unpack = Unpacker(teacher.king_buckets, device,
+                                      (finder or TH.Finder(device, args.threat_width)) if teacher_threats else None)
     # Whether the training step is compiled and recorded as a CUDA graph (below).
     if args.eager:
         # As before 2026-12-16: bucketed first layers by the bucket split.
@@ -1124,22 +1284,15 @@ def main():
         # the current one.
         lr = torch.tensor(args.lr, device=device)
         opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=args.weight_decay,
-                                fused=True, capturable=True)
+                                betas=(args.beta1, 0.999), fused=True, capturable=True)
     else:
         lr = None
         opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=args.weight_decay,
-                                fused=None if args.eager else True)
+                                betas=(args.beta1, 0.999), fused=None if args.eager else True)
     if resumed:
         opt.load_state_dict(resumed["opt"])
-        # Loading also replaced the optimizer's settings with those of the
-        # interrupted run, which may have stepped otherwise (a run with king
-        # buckets before 2026-12-16 was not recorded).
-        for group in opt.param_groups:
-            group["capturable"], group["fused"] = lr is not None, None if args.eager else True
-        for state in opt.state.values():
-            state["step"] = state["step"].to(device, torch.float32)
         if lr is not None:
-            # The learning rate the recorded step must read.
+            # Loading replaced the learning rate the recorded step must read.
             opt.param_groups[0]["lr"] = lr
         torch.set_rng_state(resumed["cpu_rng"])
     steps = int(args.epochs * n / args.batch)
@@ -1160,11 +1313,14 @@ def main():
         else:
             lr.fill_(args.lr * lr_factor(s))
 
-    def teacher_eval(rec, inputs):
+    teacher_bucket = None  # --teacher-bucket-scale, set once the teacher's own scale is fitted
+
+    def teacher_eval(rec, inputs, score):
         """The teacher's evaluation in the units of the data's scores."""
         if teacher_unpack is not None:
             inputs = teacher_unpack(rec)[:3]
-        return teacher(*inputs) * (teacher_c * SCALE)
+        out = predict(teacher, *inputs, score) * (teacher_c * SCALE)
+        return out if teacher_bucket is None else out * teacher_bucket[inputs[2]]
 
     def loss_on(rec, power=2.0, teach=False, train=False):
         us, them, bucket, score, result, trusted = unpack(rec)
@@ -1173,16 +1329,19 @@ def main():
         aim = torch.sigmoid(score / k)
         if teach:
             w = args.teacher_weight
-            aim = (1 - w) * aim + w * torch.sigmoid(teacher_eval(rec, (us, them, bucket)) / k)
+            aim = (1 - w) * aim + w * torch.sigmoid(teacher_eval(rec, (us, them, bucket), score) / k)
         target = (1 - weight) * aim + weight * result
         penalty = 0.0
         if train and args.sparsity:
-            out, activity = net(us, them, bucket, activity=True)
+            out, activity = predict(net, us, them, bucket, score, activity=True)
             penalty = args.sparsity * activity
         else:
-            out = net(us, them, bucket)
+            out = predict(net, us, them, bucket, score)
         error = torch.sigmoid(out * (SCALE / k)) - target
-        return ((error ** 2).mean() if power == 2.0 else (error.abs() ** power).mean()) + penalty
+        loss = error ** 2 if power == 2.0 else error.abs() ** power
+        if train and args.over_weight != 1.0:
+            loss = loss * torch.where(error > 0, args.over_weight, 1.0)
+        return loss.mean() + penalty
 
     if teacher is not None:
         with torch.no_grad():
@@ -1190,10 +1349,15 @@ def main():
             for i in range(0, n_val, 65536):
                 chunk = val[i: i + 65536]
                 us, them, bucket, score = unpack(chunk)[:4]
-                parts.append(teacher_eval(chunk, (us, them, bucket)).cpu().numpy())
+                parts.append(teacher_eval(chunk, (us, them, bucket), score).cpu().numpy())
                 scores.append(score.cpu().numpy())
         teacher_c = fit_teacher_scale(np.concatenate(parts), np.concatenate(scores), args.sigmoid_scale)
         del parts, scores
+        if args.teacher_bucket_scale:
+            factors = [float(x) for x in args.teacher_bucket_scale.split(",")]
+            if len(factors) != OUTPUT_BUCKETS:
+                raise SystemExit(f"--teacher-bucket-scale needs {OUTPUT_BUCKETS} numbers")
+            teacher_bucket = torch.tensor(factors, device=device)
         # How well the teacher itself does on this run's held-out positions:
         # the loss the network being trained would have if it matched it.
         with torch.no_grad():
@@ -1203,7 +1367,7 @@ def main():
                 us, them, bucket, score, result, trusted = unpack(chunk)
                 weight = args.wdl * trusted
                 target = (1 - weight) * torch.sigmoid(score / args.sigmoid_scale) + weight * result
-                p = torch.sigmoid(teacher_eval(chunk, (us, them, bucket)) / args.sigmoid_scale)
+                p = torch.sigmoid(teacher_eval(chunk, (us, them, bucket), score) / args.sigmoid_scale)
                 total += ((p - target) ** 2).sum().item()
         print(f"teacher {args.teacher}: hidden {teacher.hidden}, {teacher.n_buckets} king bucket(s), "
               f"weight {args.teacher_weight}; output x {teacher_c:.3f} matches the scores best; "
@@ -1332,7 +1496,7 @@ def main():
             rate = (step - timed) * args.batch / (time.time() - start)
             # A pass over the held-out positions costs about a third of a step per
             # position: with tens of millions of them (billions of records),
-            # measuring every 2,000 steps took half of the run. Then it is
+            # measuring every 2,000 steps took a third of the run. Then it is
             # measured every 20,000 steps; reading the loss changes no weight.
             held = f"{validate():.6f}" if n_val <= 16_000_000 or step % 20000 == 0 or step == steps else "-"
             print(f"step {step:>7,}/{steps:,}  train {running.item() / max(sampled, 1):.6f}  held-out {held}  "
@@ -1352,11 +1516,33 @@ def main():
         for i in range(0, n_val, 65536):
             chunk = val[i: i + 65536]
             us, them, bucket, score, result, _ = unpack(chunk)
-            p = torch.sigmoid(net(us, them, bucket))
+            p = torch.sigmoid(predict(net, us, them, bucket, score))
             against_score += ((p - torch.sigmoid(score / SCALE)) ** 2).sum().item()
             against_result += ((p - result) ** 2).sum().item()
             if teacher is not None:
-                against_teacher += ((p - torch.sigmoid(teacher_eval(chunk, (us, them, bucket)) / SCALE)) ** 2).sum().item()
+                against_teacher += ((p - torch.sigmoid(teacher_eval(chunk, (us, them, bucket), score) / SCALE)) ** 2).sum().item()
+
+    if args.score_input:
+        # A labeller is judged by how well it tells the result, against what
+        # the score says by itself at the scale that suits it best. It is not
+        # exported: only its weights are kept, for --teacher.
+        with torch.no_grad():
+            scores, results = [], []
+            for i in range(0, n_val, 65536):
+                _, _, _, score, result, _ = unpack(val[i: i + 65536])
+                scores.append(score.cpu().numpy())
+                results.append(result.cpu().numpy())
+        scores, results = np.concatenate(scores), np.concatenate(results)
+        k0 = fit_scale(scores, results)
+        alone = float(np.mean((1 / (1 + np.exp(-scores.astype(np.float64) / k0)) - results) ** 2))
+        out = Path(args.out).with_suffix(".pt")
+        torch.save(net.state_dict(), out)
+        print(f"wrote {out} (a labeller: not exported), held-out loss {final_loss:.6f}")
+        print(f"held-out error against the result {against_result / max(n_val, 1):.6f}; "
+              f"the score alone at its best scale (k = {k0:.0f}) {alone:.6f}; "
+              f"score weights {' '.join(f'{w:.2f}' for w in net.score_w.tolist())}")
+        checkpoint_path.unlink(missing_ok=True)
+        return
 
     # The size of the network's numbers. The search compares the evaluation
     # with margins in centipawns, so the same network plays differently when

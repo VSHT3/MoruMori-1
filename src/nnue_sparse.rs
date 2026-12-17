@@ -190,7 +190,7 @@ pub fn transform(acc: &[i16; HIDDEN], l1: &mut Input, base: usize) {
 
 /// `out = src + Σadd - Σsub`, and `transform` of the result: one pass over
 /// the accumulator instead of two.
-#[cfg_attr(feature = "threats", allow(dead_code))]
+#[cfg_attr(threats, allow(dead_code))]
 #[inline(always)]
 pub fn update_transform<const A: usize, const S: usize>(
     out: &mut [i16; HIDDEN],
@@ -257,7 +257,7 @@ pub fn update_transform<const A: usize, const S: usize>(
 /// `out = src + Σadd - Σsub` over any number of rows of 8-bit weights
 /// (threat build: piece and threat rows of one ply together), a tile of the
 /// accumulator at a time held in registers while every row is added.
-#[cfg(feature = "threats")]
+#[cfg(threats)]
 #[inline(always)]
 pub fn apply_rows(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], add: &[*const i8], sub: &[*const i8]) {
     #[cfg(target_feature = "avx2")]
@@ -282,7 +282,7 @@ pub fn apply_rows(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], add: &[*const i8
 }
 
 /// `apply_rows` fused with `transform` of the result.
-#[cfg(feature = "threats")]
+#[cfg(threats)]
 #[inline(always)]
 pub fn update_transform_rows(
     out: &mut [i16; HIDDEN],
@@ -310,7 +310,7 @@ pub fn update_transform_rows(
 /// Where byte `i` of a row of input weights is stored (threat build): on
 /// AVX2 the middle quarters of every 32 bytes are swapped, so that rows
 /// can be added in interleaved pairs (`avx2::rows_into`).
-#[cfg(feature = "threats")]
+#[cfg(threats)]
 pub const fn stored(i: usize) -> usize {
     if cfg!(target_feature = "avx2") { slot(i) } else { i }
 }
@@ -431,7 +431,7 @@ mod avx2 {
     /// on x86. Interleaving works within 128-bit halves, so rows are stored
     /// with the middle quarters of every 32 bytes swapped (`stored`). A row
     /// left alone is paired with a row of zeros.
-    #[cfg(feature = "threats")]
+    #[cfg(threats)]
     #[inline(always)]
     unsafe fn rows_into<const R: usize>(acc: &mut [__m256i; R], o1: usize, o2: usize, add: &[*const i8], sub: &[*const i8]) {
         unsafe {
@@ -465,7 +465,7 @@ mod avx2 {
 
     /// `out = src + Σadd - Σsub`, a tile of 128 values held in registers
     /// while every row is added (threat build).
-    #[cfg(feature = "threats")]
+    #[cfg(threats)]
     #[inline(always)]
     pub unsafe fn apply_tiled(out: *mut i16, src: *const i16, add: &[*const i8], sub: &[*const i8]) {
         const T: usize = if HIDDEN % 128 == 0 { 128 } else { 64 };
@@ -483,7 +483,7 @@ mod avx2 {
     /// `out = src + Σadd - Σsub` and the pairwise products of the result to
     /// `l1` from `base` on, 64 values of each half at a time held in
     /// registers while every row is added (threat build).
-    #[cfg(feature = "threats")]
+    #[cfg(threats)]
     #[inline(always)]
     pub unsafe fn update_transform_tiled(
         out: *mut i16,
@@ -645,7 +645,7 @@ mod neon {
     /// `out = src + Σadd - Σsub`, a tile of 128 values held in registers
     /// while every row is added: the loops over the rows run once per tile
     /// instead of once per 16 values (threat build).
-    #[cfg(feature = "threats")]
+    #[cfg(threats)]
     #[inline(always)]
     pub unsafe fn apply_tiled(out: *mut i16, src: *const i16, add: &[*const i8], sub: &[*const i8]) {
         const T: usize = if HIDDEN % 128 == 0 { 128 } else { 64 };
@@ -666,7 +666,7 @@ mod neon {
     /// subtract (or add) of two rows of bytes gives their exact 16-bit
     /// difference (sum), so a pair costs one widening and one add instead of
     /// two widening adds.
-    #[cfg(feature = "threats")]
+    #[cfg(threats)]
     #[inline(always)]
     unsafe fn rows_into<const R: usize>(acc: &mut [int16x8_t; R], o1: usize, o2: usize, add: &[*const i8], sub: &[*const i8]) {
         unsafe {
@@ -721,7 +721,7 @@ mod neon {
     /// `out = src + Σadd - Σsub` and the pairwise products of the result to
     /// `l1` from `base` on, a tile of 64 values of each half at a time held
     /// in registers while every row is added (threat build).
-    #[cfg(feature = "threats")]
+    #[cfg(threats)]
     #[inline(always)]
     pub unsafe fn update_transform_tiled(
         out: *mut i16,
@@ -896,6 +896,8 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     }
     bytes.extend_from_slice(&KING_BUCKETS);
     bytes.extend_from_slice(&(400u32 * 1024).to_le_bytes());
+    #[cfg(threats)]
+    bytes.extend_from_slice(&super::THREAT_SET.to_le_bytes());
     bytes.resize(HEADER, 0);
     for _ in 0..INPUT_BUCKETS * 768 * HIDDEN {
         bytes.push(uniform(60) as i8 as u8);
@@ -910,6 +912,10 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
         (0..L2).for_each(|_| bytes.extend_from_slice(&(uniform(5_000) as i32).to_le_bytes()));
         (0..L2).for_each(|_| bytes.extend_from_slice(&(uniform(3_000) as i16).to_le_bytes()));
         bytes.extend_from_slice(&(uniform(50_000) as i32).to_le_bytes());
+    }
+    #[cfg(threats)]
+    for _ in 0..crate::threats::FEATURES * HIDDEN {
+        bytes.push(uniform(20) as i8 as u8);
     }
     super::parse(&bytes).unwrap()
 }

@@ -67,6 +67,9 @@ params! {
     nmp_eval_div = 196, 80, 400, 16.0;
     nmp_margin_base = 146, 0, 400, 20.0;
     nmp_margin_depth = 23, 0, 50, 2.5;
+    // A null-move search that failed low by less than this: the rest of the
+    // node one ply shallower (with `f_nmp_fl`).
+    nmp_fl_margin = 20, 0, 80, 4.0;
 
     probcut_margin = 189, 80, 400, 16.0;
 
@@ -142,6 +145,9 @@ params! {
     f_fh_damp = 0, 0, 1;
     // Null move only at expected cut nodes.
     f_nmp_cut = 0, 0, 1;
+    // A null move that only just failed low: search the node one ply
+    // shallower (Stockfish 96b1f64e: +3.7 STC, +2.9 LTC).
+    f_nmp_fl = 0, 0, 1;
     // No reverse futility pruning at nodes that were once on a PV.
     f_rfp_ttpv = 0, 0, 1;
     // Quiescence stores exact bounds at PV nodes.

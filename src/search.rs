@@ -1093,6 +1093,10 @@ impl Worker {
                     if verified >= beta {
                         return score;
                     }
+                } else if f_nmp_fl() != 0 && score >= beta - nmp_fl_margin() && depth >= 2 {
+                    // Passing only just failed: a real move very likely holds
+                    // beta, so the rest of the node is searched one ply shallower.
+                    depth -= 1;
                 }
             }
 

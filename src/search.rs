@@ -41,9 +41,47 @@ static LMR: [[[AtomicI32; 64]; 64]; 2] = [const { [const { [const { AtomicI32::n
 /// whole plies above, which are rounded down (`f_lmr_frac`).
 static LMR_FINE: [[[AtomicI32; 64]; 64]; 2] = [const { [const { [const { AtomicI32::new(0) }; 64] }; 64] }; 2];
 
+/// The quiet gate (`f_quiet_gate`), in 1/1024 of a log-odds unit: how likely
+/// a quiet move is to beat alpha, against the least likely one worth its
+/// nodes at that depth. Fitted to sampled searches (train/probe/).
+static GATE: [[AtomicI32; 64]; 15] = [const { [const { AtomicI32::new(0) }; 64] }; 15];
+const GATE_DEPTH: i32 = 14;
+const GATE_BIAS: [f64; 14] = [0.116, 0.917, 1.641, 2.900, 3.825, 4.278, 4.090, 3.926, 3.957, 3.664, 3.426, 3.123, 3.047, 2.768];
+
+fn init_gate() {
+    for d in 1..=GATE_DEPTH as usize {
+        for k in 0..101 {
+            GATE_GAP[d][k].store(gate_gap_at(k as i32 * 8 - 400, d as i32), Relaxed);
+        }
+        for m in 0..64 {
+            let (ld, lt) = ((d as f64).ln(), (m.max(1) as f64).ln());
+            let v = GATE_BIAS[d - 1] + lt * gate_num() as f64 / 100.0 * (-0.750 + -0.148 * lt + 0.144 * ld);
+            GATE[d][m].store((v * 1024.0) as i32, Relaxed);
+        }
+    }
+}
+
+/// The same for the evaluation's distance from alpha, in steps of 8 cp.
+static GATE_GAP: [[AtomicI32; 101]; 15] = [const { [const { AtomicI32::new(0) }; 101] }; 15];
+
+#[inline(always)]
+fn gate_gap(gap: i32, depth: i32) -> i32 {
+    GATE_GAP[depth as usize][((gap.clamp(-400, 400) + 404) >> 3) as usize].load(Relaxed)
+}
+
+/// What the evaluation's distance from alpha says about a quiet move.
+fn gate_gap_at(gap: i32, depth: i32) -> i32 {
+    let g = gap.clamp(-400, 400) as f32 / 100.0;
+    let ld = (depth as f32).ln();
+    let v = g * (3.025 + -0.769 * ld) + g.min(0.0) * (0.837 + -0.067 * ld) + -1.516 * (g - 1.0).max(0.0)
+        + -2.388 * (g + 2.0).min(0.0);
+    (v * 1024.0) as i32 * gate_gap_pct() / 100
+}
+
 /// Fill the reduction table. Must run once at startup, and again whenever
 /// a tuning parameter changes.
 pub fn init_tables() {
+    init_gate();
     let (noisy_base, noisy_div) = (lmr_noisy_base() as f64 / 100.0, lmr_noisy_div() as f64 / 100.0);
     let (quiet_base, quiet_div) = (lmr_quiet_base() as f64 / 100.0, lmr_quiet_div() as f64 / 100.0);
     for d in 1..64 {
@@ -66,6 +104,11 @@ fn lmr(quiet: bool, depth: i32, moves: usize) -> i32 {
 #[inline(always)]
 fn lmr_fine(quiet: bool, depth: i32, moves: usize) -> i32 {
     LMR_FINE[quiet as usize][depth.min(63) as usize][moves.min(63)].load(Relaxed)
+}
+
+#[inline(always)]
+fn tt_noisy_move(mv: Move) -> bool {
+    !mv.is_none() && mv.is_noisy()
 }
 
 /// State shared by all search threads.
@@ -417,6 +460,8 @@ struct Picker {
     counter: Move,
     /// Moves of the piece on this square come first (64: none).
     rescue: usize,
+    /// Ordering score of the last quiet handed out; no later one has more.
+    last: i32,
     /// Ordering score of the last quiet handed out beyond its history.
     bonus: i32,
     /// Hand out every capture in order, leaving exchange evaluation to the caller.
@@ -441,6 +486,7 @@ impl Picker {
             ply: LOW_PLY,
             counter: Move::NONE,
             rescue: 64,
+            last: INF * 64,
             bonus: 0,
             unsorted_exchanges: false,
         }
@@ -646,6 +692,7 @@ impl Picker {
                     }
                     let (m, score) = self.pick_best();
                     if m != self.tt && m != self.killer {
+                        self.last = score;
                         if f_threat_lmr() != 0 {
                             self.bonus = score - w.quiet_history(pos, m, &self.cont, self.threats);
                         }
@@ -1525,7 +1572,7 @@ impl Worker {
                 let before = self.stack[s - 1].static_eval;
                 margin -= 20 * (before != NO_SCORE && static_eval + before > 0) as i32;
             }
-            margin += bank::term(bank::RFP, facts);
+            margin = margin.max(rfp_floor()) + bank::term(bank::RFP, facts);
             if f_corr_margin() != 0 {
                 margin += (static_eval - raw_eval).abs() / 2;
             }
@@ -1548,7 +1595,28 @@ impl Worker {
             if f_rfp_deep() != 0 && depth > 8 {
                 margin += 8 * (depth - 8) * (depth - 8);
             }
+            if f_rfp_fit() != 0 {
+                // What sampled searches say: the odds that the node falls
+                // below beta after all hang on the lead in centipawns and on
+                // these facts, and not on the depth.
+                let before = self.stack[s - 1];
+                let scored = entry.filter(|e| e.bound != BOUND_NONE);
+                let mut need = rfp_fit_base();
+                need += 69 * scored.is_some_and(|e| e.score <= alpha) as i32;
+                need += 24 * scored.is_some_and(|e| e.score >= beta) as i32;
+                need += 20 * scored.is_some_and(|e| e.depth >= depth) as i32;
+                need += 48 * tt_move.is_none() as i32 - 26 * tt_noisy_move(tt_move) as i32;
+                need += 22 * tt_pv as i32 + 21 * (before.double_exts > 0) as i32;
+                need += 15 * ((static_eval - raw_eval).abs() > 12) as i32 - 31 * (static_eval > raw_eval) as i32;
+                need -= 58 * cut_node as i32 + 30 * improving as i32;
+                need -= 48 * (before.move_count > 8) as i32 + 30 * (before.reduction >= 2) as i32;
+                need -= 17 * (pos.occ().count_ones() >= 26) as i32;
+                if !no_rfp && depth <= 12 && eval - beta >= need.max(8) && eval < MATE_IN_MAX && beta > -MATE_IN_MAX {
+                    return (eval + beta) / 2;
+                }
+            }
             if !no_rfp
+                && f_rfp_fit() == 0
                 && depth <= if f_rfp_deep() != 0 { 12 } else { rfp_depth() }
                 && (f_rfp_ttq() == 0 || tt_move.is_none() || tt_move.is_noisy())
                 && (f_rfp_ttpv() == 0 || !tt_pv)
@@ -1724,6 +1792,10 @@ impl Worker {
         let mut first_effort = 0f32;
         // Percent added to the number of quiets tried before the rest are skipped.
         let lmp_more = bank::term(bank::LMP, facts);
+        let gate = f_quiet_gate() != 0 && depth <= GATE_DEPTH && alpha.abs() < MATE_IN_MAX;
+        let mut gate_at = (INF, 0);
+        // Our pieces that something cheaper attacks, once a reduction asks.
+        let mut hit = None;
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
         let mut tried = 0usize;
@@ -1801,7 +1873,36 @@ impl Worker {
                 if f_lmrd_hist() != 0 && quiet {
                     lmr_depth = (lmr_depth + hist / lmr_hist_quiet()).max(0);
                 }
-                if quiet {
+                if quiet && gate {
+                    if gate_at.0 != alpha {
+                        let gap = if in_check { gate_check() } else { gate_gap(static_eval - alpha, depth) };
+                        let node = gate_pv() * pv_node as i32 + gate_cut() * cut_node as i32 + gate_imp() * improving as i32;
+                        gate_at = (alpha, gap + node + gate_shift() + gate_tilt() * (depth - 5));
+                    }
+                    let place = GATE[depth as usize][tried.min(63)].load(Relaxed) + gate_at.1;
+                    let h = hist.clamp(-24_000, 24_000);
+                    let mut chance = place + h * gate_hist() / 8192 + h.min(0) * gate_hist_neg() / 8192;
+                    if f_gate_hit() != 0 {
+                        let hit = *hit.get_or_insert_with(|| threatened(pos, pos.stm));
+                        if hit != 0 {
+                            chance += if hit & bit(mv.from()) != 0 { 700 } else { -1500 };
+                        }
+                    }
+                    if chance < 0 {
+                        // Later quiets are ordered by history, with a little
+                        // for checks and attacked pieces: none has more.
+                        let h = picker.last.min(24_000);
+                        let best_left = place + h * gate_hist() / 8192 + h.min(0) * gate_hist_neg() / 8192;
+                        picker.skip_quiets = best_left < 0 && f_gate_hit() == 0 && !visit_all;
+                        continue;
+                    }
+                    if chance < gate_see()
+                        && lmr_depth <= see_quiet_depth()
+                        && !pos.see_ge(mv, -see_quiet() * lmr_depth * lmr_depth)
+                    {
+                        continue;
+                    }
+                } else if quiet {
                     let lmp_more = lmp_more + 50 * (f_lmp_pv() != 0 && pv_node) as i32;
                     if tried as i32 >= (lmp_base() + depth * depth) * (lmp_mul() + lmp_more).max(20) / 100 / (2 - improving as i32) {
                         picker.skip_quiets = !visit_all;
@@ -2002,6 +2103,24 @@ impl Worker {
                     }
                 }
                 r -= 768 * (f_tt_failed() != 0 && tt_failed) as i32;
+                if f_lmr_fit() != 0 && quiet {
+                    let (from, to) = (mv.from(), mv.to());
+                    let hit = *hit.get_or_insert_with(|| threatened(pos, pos.stm));
+                    let before = self.stack[s - 2].mv;
+                    let mut x = -500;
+                    x += 1090 * !pos.see_ge(mv, 0) as i32;
+                    x += if hit & bit(from) != 0 { -210 } else { 960 * (hit != 0) as i32 };
+                    x += 660 * (pos.piece_on(from) % 6 != PAWN
+                        && pawn_attacks(pos.stm, to) & pos.pieces[PAWN] & pos.colors[pos.stm ^ 1] != 0) as i32;
+                    x += 370 * (!before.is_none() && before.to() == from && before.from() == to) as i32;
+                    x -= 550 * (!self.stack[s - 1].mv.is_none() && to == self.stack[s - 1].mv.to()) as i32;
+                    x += 490 * (hist > 8000) as i32;
+                    if !in_check && best_score.abs() < MATE_IN_MAX {
+                        let gap = best_score - static_eval;
+                        x += 880 * (gap > 60) as i32 + 540 * (gap < -60) as i32;
+                    }
+                    r += x * lmr_fit_pct() / 100;
+                }
                 if f_capt_victim() != 0 && mv.is_capture() && !mv.is_en_passant() {
                     r -= SEE_VALUE[pos.piece_on(mv.to()) % 6];
                 }

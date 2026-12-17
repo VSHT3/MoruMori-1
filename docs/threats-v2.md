@@ -214,39 +214,43 @@ against ones (one shuffle per pair per 32 bytes instead of one per row per
 16 bytes; the shuffle port limits this loop on x86), a lone row paired
 with a row of zeros.
 
-## Trainer (next stage; nothing written yet)
+## Trainer (`train.py --threats`, stage 2)
 
-The 32-byte records hold the whole board, so no data change is needed.
-Per position and view the trainer needs the list of active threat features
-(at most 8 per piece, 256 in all; about 15-30 in practice):
+`train/train.py` is the one of `experiment/labeller` (dd912b6: score
+input, teachers, up to 16 king buckets) plus `--threats` for `--arch
+sparse`. No data change: the 32-byte records hold the whole board.
 
-1. Decode the board to a 64-square piece map (as `Unpacker` does now).
-2. Reach of every piece on the GPU, batched: pawn and knight reach from
-   two fixed 64 x 64 tables; sliders from the 8 directions, stepping up to
-   7 squares with a running "not yet blocked" mask (the first occupied
-   square on each line is reached, later ones are not). 28 candidate
-   squares per piece, as the old trainer did, but with the v2 eligibility
-   table applied (target type allowed for attacker type, no kings).
-3. For each view: flip and mirror from that side's king, relative colours,
-   the index formula above with the same `base`, `before` and `reach`
-   tables (export them from Rust or rebuild them in Python and compare),
-   and drop the duplicate of a mutual pair (`from' > to'`).
-4. Rows: an `embedding_bag` (sum) over the flat per-view lists into the
-   same first-layer pre-activation as the piece features, before the
-   pairwise product. Quantised like the piece rows (int8 in 255ths), with
-   QAT clipping.
-5. Range: an int16 accumulator holds `bias + 32 piece rows + n threat
-   rows`. With 127 per row that is not safe for n = 256, so either clip the
-   threat rows harder (the old branch measured at most 60 active per view
-   in a batch of 16,384) or check the worst case on the data and assert it
-   in `fill`. The engine checks only the piece rows today.
-6. File: version 3 with a threat flag in a header word (the old branch used
-   word 13 for its set number), threat rows after the piece rows, in plain
-   order (the engine permutes them for AVX2 at load). `build.rs` and
-   `parse` must agree; `integer_eval_sparse` adds the threat rows before the
-   pairwise product, and the engine-equals-trainer check covers them.
-7. Initialise threat rows at zero, so a threat network starts as its piece
-   network.
+- `train/threats.py` has the tables and index formula of the engine,
+  written again in Python, a plain enumeration (`features`, used by
+  `integer_eval_sparse`) and `Finder`, the batched search on the GPU with
+  fixed shapes (it compiles and records with the step): per piece the
+  first piece on each of the 8 lines (a cumulative sum over 7 squares
+  along each), the 8 knight squares and the 2 pawn squares, 18 candidates;
+  which are threats follows from the attacker's and the target's types.
+  Each view's features are packed into `--threat-width` (96) slots padded
+  with an index that has a zero row; positions with more would be cut (the
+  trainer reports how many held-out ones have more; on random boards the
+  most seen was 79). The first 2,000 held-out positions are checked
+  against the plain enumeration at every start; the plain enumeration was
+  checked against the engine's `threats::active` on 1,356 random views.
+- `Unpacker` gives each side's inputs as (piece indices, threat indices);
+  `accumulate` adds `gather_sum(th_w, threats)` to the piece sum before
+  the pairwise product. A network without threat rows (a teacher such as
+  `v-lab2048.pt`) reads only the piece part of the same inputs, so the
+  teacher path is unchanged.
+- Threat rows start at zero, are int8 in 255ths like the piece rows,
+  take part in the sparsity permutation, and are clipped to 100/255: a
+  view has at most 240 threats (30 pieces that are not kings, 8 each), so
+  bias + 32 x 127 + 256 x 100 stays inside int16. The export asserts the
+  exact worst case per hidden number (bias + its 32 largest piece weights
+  + its 256 largest threat weights), and the engine checks the same when
+  it loads a file.
+- File: format 3, header word 13 = 2, the threat rows (59,808 x HIDDEN
+  bytes, plain order) after the heads. `build.rs` reads the word and sets
+  `cfg(threats)`; a plain build refuses such a file, a threat build a
+  file without them (unless built with `--features threats`, where a file
+  without rows gets made-up ones for speed tests, as in stage 1).
+
 
 ## Deliberately left out
 

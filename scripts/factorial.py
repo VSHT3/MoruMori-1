@@ -31,10 +31,12 @@ rate times the speed factor of each switch it has on (`--speed`, a JSON of
 a switch that slows the engine pays for it.
 
 The state is one line per pair and can be appended to with other sets of
-switches or fixed options; `report` fits all lines given to it together. A
-switch that a line does not name counts as absent from it.
+switches or fixed options; `report` fits all lines given to it together and
+shrinks the effects. A switch that a line does not name counts as absent from
+it. `--print-every` refits as often while running; with hundreds of factors
+leave that to a separate `report`.
 
-Needs fastchess (on the PATH or --fastchess). Python standard library only.
+Needs fastchess (on the PATH or --fastchess); the report needs numpy.
 """
 
 import argparse
@@ -164,61 +166,51 @@ class Runner:
             t.join()
 
 
-def solve(a, b):
-    """Inverse of `a` and the solution of a x = b (Gauss-Jordan)."""
-    n = len(a)
-    m = [row[:] + [float(i == j) for j in range(n)] + [b[i]] for i, row in enumerate(a)]
-    for c in range(n):
-        p = max(range(c, n), key=lambda r: abs(m[r][c]))
-        m[c], m[p] = m[p], m[c]
-        d = m[c][c]
-        m[c] = [v / d for v in m[c]]
-        for r in range(n):
-            if r != c and m[r][c]:
-                f = m[r][c]
-                m[r] = [x - f * y for x, y in zip(m[r], m[c])]
-    return [row[n:2 * n] for row in m], [row[-1] for row in m]
+def kind(name):
+    return "switch" if name.startswith("f_") else "weight" if name.startswith("b_") else "constant"
 
 
-def fit(rows, names=None):
-    names = names or sorted({n for r in rows for n in r["plus"] + r["minus"]})
+def fit(rows):
+    """Every effect at once, each shrunk towards zero by how widely effects of
+    its kind really spread (empirical Bayes: the best of many noisy numbers is
+    too good on average). Returns {name: (Elo, standard error)}, the spreads
+    and the residual deviation of a pair."""
+    import numpy as np
+
+    names = sorted({n for r in rows for n in r["plus"] + r["minus"]})
     at = {n: i for i, n in enumerate(names)}
-    p = len(names)
-    xx, xy, yy, data = [[0.0] * p for _ in range(p)], [0.0] * p, 0.0, []
-    for r in rows:
-        x = [0] * p
-        for n in r["plus"]:
-            x[at[n]] = 1
-        for n in r["minus"]:
-            x[at[n]] = -1
-        y = r["w"] - r["l"]
-        data.append((x, y))
-        yy += y * y
-        for i in range(p):
-            if x[i]:
-                xy[i] += x[i] * y
-                row = xx[i]
-                for j in range(p):
-                    row[j] += x[i] * x[j]
-    inv, beta = solve(xx, xy)
-    sse = sum((y - sum(b * v for b, v in zip(beta, x))) ** 2 for x, y in data)
-    var = sse / max(len(rows) - p, 1)
-    return {n: (beta[i] * ELO, math.sqrt(var * inv[i][i]) * ELO) for n, i in at.items()}, var
+    x, y = np.zeros((len(rows), len(names))), np.zeros(len(rows))
+    for j, r in enumerate(rows):
+        x[j, [at[n] for n in r["plus"]]] = 1
+        x[j, [at[n] for n in r["minus"]]] = -1
+        y[j] = (r["w"] - r["l"]) * ELO
+    kinds = np.array([kind(n) for n in names])
+    spread = {k: 3.0 for k in sorted(set(kinds))}
+    xx, xy, var = x.T @ x, x.T @ y, y.var()
+    for _ in range(200):
+        prior = np.array([spread[k] ** -2 for k in kinds])
+        cov = np.linalg.inv(xx / var + np.diag(prior))
+        mean = cov @ xy / var
+        for k in spread:
+            q = kinds == k
+            spread[k] = max(0.05, float(np.sqrt(np.mean(mean[q] ** 2 + np.diag(cov)[q]))))
+        left = y - x @ mean
+        var = float(left @ left + np.trace(xx @ cov)) / len(y)
+    error = np.sqrt(np.diag(cov))
+    return {n: (float(mean[i]), float(error[i])) for n, i in at.items()}, spread, math.sqrt(var)
 
 
 def report(args):
     rows = [json.loads(line) for path in args.state for line in open(path)]
-    effects, var = fit(rows)
-    games = 2 * len(rows)
+    effects, spread, sd = fit(rows)
+    games = sum(r["w"] + r["l"] + r["d"] for r in rows)
     draws = sum(r["d"] for r in rows) / games
-    print(f"{games} games, {draws:.0%} drawn, variance of a pair {var:.3f}, {sum(r['odd'] for r in rows)} odd endings")
-    # Shrink towards zero by the spread the effects really have (empirical Bayes):
-    # the best of many noisy numbers is too good on average.
-    spread = max(sum(e * e - s * s for e, s in effects.values()) / len(effects), 0.0)
-    print(f"spread of the true effects: {math.sqrt(spread):.1f} Elo\n")
-    print(f"{'switch':<18}{'Elo':>7}{'+/-95%':>8}{'z':>6}{'shrunk':>8}")
-    for n, (e, s) in sorted(effects.items(), key=lambda kv: -kv[1][0]):
-        print(f"{n:<18}{e:>+7.1f}{1.96 * s:>8.1f}{e / s:>+6.1f}{e * spread / (spread + s * s):>+8.1f}")
+    print(f"{games} games, {draws:.0%} drawn, {sum(r['odd'] for r in rows)} odd endings, {sd:.0f} Elo deviation per pair")
+    for k, t in spread.items():
+        print(f"\n{k:<18}{'Elo':>7}{'+/-95%':>8}   (true effects spread by {t:.1f})")
+        for n, (e, s) in sorted(effects.items(), key=lambda kv: -kv[1][0]):
+            if kind(n) == k and (k != "weight" or abs(e) > s):
+                print(f"{n:<18}{e:>+7.1f}{1.96 * s:>8.1f}")
 
 
 def main():

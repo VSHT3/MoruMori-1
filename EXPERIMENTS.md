@@ -655,7 +655,9 @@ Architecture and size, output size, quantisation.
 | Uncertainty head on tree nodes against 20k-node scores | rank correlation 0.50 (\|eval\| 0.27); no safer reverse futility | rejected (offline) |
 | Output weights at a per-network scale | rounding loss 0.6% -> under 0.2% | adopted |
 | Least-squares rounding at export (`--output-rounding fit`) | -0.5 +/- 10.0 and -0.7 +/- 10.2; 6 -> 2.6 cp | adopted |
-| Tactical output heads: weights picked by what can be won now | +21.9 +/- 10.1 against the same retraining without them, -20.7 +/- 10.3 against 0.2.6 (25k nodes) | open: train them properly |
+| Tactical output heads: weights picked by what can be won now | +21.9 +/- 10.1 against the same retraining without them, -20.7 +/- 10.3 against 0.2.6 (25k nodes) | rejected with the next row |
+| Additive tactical heads on an untouched 0.2.6 | -3.7 +/- 8.5 and -2.6 +/- 9.2 against `main` (25k nodes) | rejected |
+| Attack facts beside the network | training loss -4%, independent truth set unchanged | rejected (offline) |
 | A wide network cut down to each root | worse than a network trained narrow | rejected (offline) |
 | Learning the output layer during the search | no better than a larger correction history | rejected (offline) |
 | Skipping evaluations far from the window (learned table, or a small network) | table: 29% skipped, 1.1% of those on the wrong side of beta | open, no games |
@@ -941,7 +943,7 @@ Architecture and size, output size, quantisation.
   played; the two results together imply about -40. Part of the +22 may be
   the heads repairing that damage, so it need not carry over to 0.2.6.
 - Cost: 2.7% of nodes per second on the M2 (median of 11 benches).
-- Verdict: open. This network is rejected; the idea is not decided.
+- Verdict: rejected, decided by the next entry. This network is rejected too.
 - Code: branch `experiment/tactical-heads` (`src/hang.rs`, bench 1033301;
   control `nets/heads-ctrl.nnue`, bench 1198330).
 - To extend: keep 0.2.6's output weights and train only an addition per
@@ -950,6 +952,49 @@ Architecture and size, output size, quantisation.
   positions with a capture pending lowers the capture error to 120 but
   raises the game error from 21 to 27: only with heads, and as a second
   step.
+
+### Additive tactical heads on an untouched 0.2.6
+
+- Date: 2026-12-17. Damián's agent.
+- What and why: the step the entry above asked for. 0.2.6's output layer is
+  kept as it is and each tactical head adds a correction of its own, zero
+  where nothing can be won, so nothing is retrained and nothing is damaged.
+- Built: the corrections are a closed-form ridge fit of what 0.2.6 gets
+  wrong (4.8M of our own positions, 1250 nodes). With nothing to win the
+  engine gives 0.2.6's number exactly; engine and numpy integer arithmetic
+  agree on all of 1,500 positions. Q is fitted on quiet positions, N also
+  on positions with a capture pending at weight 0.3.
+- Offline (the tree lab's loss):
+
+  | | game | beside | tree, quiet | tree, capture best |
+  |---|---|---|---|---|
+  | 0.2.6 | 20.6 | 40.0 | 66.8 | 480.1 |
+  | Q | 21.0 | 37.0 | 60.9 | 302.7 |
+  | N | 21.6 | 36.2 | 60.7 | 186.3 |
+
+- Measured: 25,000 nodes, Hash 32, M2, book v3, 2000 games each against
+  `main` (bench 1066889). **Q -3.65 +/- 8.48**, Ptnml [35, 182, 586, 163,
+  34]; **N -2.61 +/- 9.22**, Ptnml [48, 184, 549, 173, 46]. They also cost
+  about 4% of the speed.
+- Verdict: rejected. The +22 of the entry above was the heads repairing an
+  output layer the retraining had damaged.
+- Learned: cutting the error on positions with a capture pending by 37% or
+  61% showed nothing in games. The likely reason, not tested: quiescence
+  plays the capture out, so the search rarely leans on that evaluation.
+- Code: branch `experiment/additive-heads` (`src/hang.rs`, 40 outputs in
+  `src/nnue.rs`, `train/addheads/`).
+
+### Attack facts beside the network (offline only)
+
+- Date: 2026-12-17. Damián's agent.
+- What and why: 32 yes/no and count facts per side that a 768-input network
+  cannot see directly (sole defender, fork squares, safe queen and rook
+  checks, loose pawns, stoppable passers), fitted on the network's error.
+- Result: held-out training loss 28.49 -> 27.3 on top of the heads, but the
+  independent truth set did not move (tree 61.4 -> 61.5), and it would cost
+  about 10% of the speed. No games played.
+- Verdict: rejected (offline).
+- Code: branch `experiment/additive-heads` (`src/feat.rs`).
 
 ### A wide network cut down to each root
 

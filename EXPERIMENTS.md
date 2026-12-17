@@ -2693,8 +2693,14 @@ them for tested. Sources in `TODO.md`, `docs/search-audit.md` and
     10+0.1 real clock, 600 games, book v1, oci6: **+8.1 +/- 13.2** (nElo
     +17.1 +/- 27.8), W 124 L 110 D 366. Same direction as against 0.2.6,
     still not significant.
-- Verdict: `bigdata` is the best network so far but not yet significant
-  (+11.0 and +8.1, each about +/- 14); an SPRT `0 20` decides it. 16 buckets
+  - The deciding SPRT (2026-12-17): `bigdata` against `main`'s own net, both
+    through `EvalFile` in `main` (`4495ed2`), real clock 10+0.1, Hash 64,
+    book v3, 12 at a time, oci6, bounds `0 20`: **+1.8 +/- 3.6** (nElo +5.5
+    +/- 10.8), 3,984 games, W 1741 D 523 L 1720, Ptnml 8, 185, 1580, 216, 3,
+    LLR -2.98, H0 accepted.
+- Verdict: `bigdata` rejected for `main`: 3.3 times the data at 1,250 nodes
+  bought at most a few Elo in format 2 at 768 wide (the first 600-game
+  results, +11.0 and +8.1, were within their margins of this). 16 buckets
   rejected for now: no gain at the board on 6B records, and worse than 8
   buckets in the small screen.
 - To extend: 8 buckets with the shared part on all data (the small

@@ -21,10 +21,12 @@ both reduce more, say) that is not the effect on top of `main`. So the screen
 ranks and prunes a field; the winners are then played together against
 `main` in an ordinary match, which is what decides.
 
-Do not add the effects up. Because the two sides are mirror images, effects of
-pairs of switches cancel out of the result and cannot be seen, and all winners
-at once lie far from the settings that were played. In the first use (2026-12-17)
-34 winners summed to about +150 and added nothing visible in a match. `scripts/climb.py` continues from here, near the defaults.
+Do not add the effects up. The two sides are mirror images, so half of every
+pair effect is added to each of its two switches: the figures compare a set of
+changes with its complement, not with `main`. In the first use (2026-12-17) 34
+winners summed to about +150 and added nothing visible in a match, and six that
+made +7.7 +/- 4.9 here scored -7.0 +/- 7.4 directly against `main`.
+`scripts/climb.py` continues from here, near the defaults.
 
 Constants take part the same way (`--levels`, a JSON of {name: [low, high]}):
 one side plays with the high value and the other with the low one, and the

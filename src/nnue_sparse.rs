@@ -18,7 +18,7 @@
 //! `integer_eval_sparse` in train/train.py reproduces.
 
 use super::{HIDDEN, INPUT_BUCKETS, Network, Weight};
-#[cfg(test)]
+#[cfg(any(test, feature = "tune"))]
 use super::OUTPUT_BUCKETS;
 use std::mem::MaybeUninit;
 
@@ -253,9 +253,71 @@ pub fn update_transform<const A: usize, const S: usize>(
     }
 }
 
+/// The tuner's changes to the last layer (`--features tune`), set through
+/// UCI options by scripts/spsa.py and added when the output is computed:
+/// `l3w_<bucket>_<input>` to a weight (in its own 1024ths) and
+/// `l3b_<bucket>`, times `BIAS_UNIT`, to the bias. Tuned by games, these
+/// are judged by results and not by a loss; `scripts/bake_head.py` writes
+/// a tuned set into a network file.
+#[cfg(feature = "tune")]
+pub mod tune {
+    use super::{L2, OUTPUT_BUCKETS};
+    use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+
+    pub const BIAS_UNIT: i32 = 256;
+    const LIMIT: i32 = 8000;
+    pub static W: [[AtomicI32; L2]; OUTPUT_BUCKETS] = [const { [const { AtomicI32::new(0) }; L2] }; OUTPUT_BUCKETS];
+    pub static B: [AtomicI32; OUTPUT_BUCKETS] = [const { AtomicI32::new(0) }; OUTPUT_BUCKETS];
+
+    /// Sets the option `name` if it is one of the last layer's.
+    pub fn set(name: &str, value: i32) -> bool {
+        let name = name.to_ascii_lowercase();
+        let mut parts = name.split('_');
+        let slot = match (parts.next(), parts.next().and_then(|b| b.parse::<usize>().ok())) {
+            (Some("l3b"), Some(b)) if b < OUTPUT_BUCKETS => &B[b],
+            (Some("l3w"), Some(b)) if b < OUTPUT_BUCKETS => match parts.next().and_then(|i| i.parse::<usize>().ok()) {
+                Some(i) if i < L2 => &W[b][i],
+                _ => return false,
+            },
+            _ => return false,
+        };
+        if parts.next().is_some() {
+            return false;
+        }
+        slot.store(value.clamp(-LIMIT, LIMIT), Relaxed);
+        true
+    }
+
+    /// The options and their steps, in the form scripts/spsa.py reads.
+    pub fn print_uci_options() {
+        let mut names = Vec::new();
+        for b in 0..OUTPUT_BUCKETS {
+            names.push((format!("l3b_{b}"), 8));
+            names.extend((0..L2).map(|i| (format!("l3w_{b}_{i}"), 32)));
+        }
+        for (name, _) in &names {
+            println!("option name {name} type spin default 0 min {} max {LIMIT}", -LIMIT);
+        }
+        for (name, step) in &names {
+            println!("info string spsa {name} step {step}");
+        }
+    }
+
+    #[inline(always)]
+    pub fn weight(bucket: usize, i: usize) -> i32 {
+        W[bucket][i].load(Relaxed)
+    }
+
+    #[inline(always)]
+    pub fn bias(bucket: usize) -> i64 {
+        (B[bucket].load(Relaxed) * BIAS_UNIT) as i64
+    }
+}
+
 /// The network's output for the first layer's input `l1`, in `UNIT`s.
+/// `bucket` is the head's number, which only the tune build uses.
 #[inline(always)]
-pub fn output(head: &Head, l1: &Input) -> i64 {
+pub fn output(head: &Head, l1: &Input, bucket: usize) -> i64 {
     let y1 = layer1(head, l1);
     #[repr(align(32))]
     struct Hidden([u8; 2 * L1]);
@@ -268,10 +330,23 @@ pub fn output(head: &Head, l1: &Input) -> i64 {
     }
     let y2 = layer2(head, &x.0);
     let mut sum = 0i32;
-    for i in 0..L2 {
-        sum += ((y2[i] + 32) >> 6).clamp(0, 127) * head.l3_w[i];
+    #[cfg(not(feature = "tune"))]
+    {
+        let _ = bucket;
+        for i in 0..L2 {
+            sum += ((y2[i] + 32) >> 6).clamp(0, 127) * head.l3_w[i];
+        }
     }
-    sum as i64 + head.l3_b as i64 + 16 * y1[L1 - 1] as i64
+    #[cfg(feature = "tune")]
+    let tuned_bias = {
+        for i in 0..L2 {
+            sum += ((y2[i] + 32) >> 6).clamp(0, 127) * (head.l3_w[i] + tune::weight(bucket, i));
+        }
+        tune::bias(bucket)
+    };
+    #[cfg(not(feature = "tune"))]
+    let tuned_bias = 0i64;
+    sum as i64 + head.l3_b as i64 + tuned_bias + 16 * y1[L1 - 1] as i64
 }
 
 /// The first layer over the blocks of `l1` that are not zero, with its bias.

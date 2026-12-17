@@ -51,7 +51,7 @@ type Weight = i8;
 
 #[cfg(sparse_net)]
 #[path = "nnue_sparse.rs"]
-mod sparse;
+pub(crate) mod sparse;
 
 #[cfg(not(sparse_net))]
 #[repr(C, align(64))]
@@ -800,7 +800,7 @@ impl Accumulators {
                 sparse::transform(&e.vals[persp], &mut l1, base);
             }
         }
-        let cp = sparse::output(&net.heads[bucket], &l1) * net.out_scale / (sparse::UNIT << 10);
+        let cp = sparse::output(&net.heads[bucket], &l1, bucket) * net.out_scale / (sparse::UNIT << 10);
         // Never a score the search could mistake for a forced mate.
         cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
     }

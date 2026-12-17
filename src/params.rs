@@ -181,6 +181,9 @@ pub fn set(name: &str, value: i32) -> bool {
             p.value.store(value.clamp(p.min, p.max), Relaxed);
             true
         }
+        #[cfg(sparse_net)]
+        None => crate::nnue::sparse::tune::set(name, value),
+        #[cfg(not(sparse_net))]
         None => false,
     }
 }
@@ -194,4 +197,7 @@ pub fn print_uci_options() {
     for p in LIST.iter().filter(|p| p.step > 0.0) {
         println!("info string spsa {} step {}", p.name, p.step);
     }
+    // A format-3 network's last layer, for the same tuner.
+    #[cfg(sparse_net)]
+    crate::nnue::sparse::tune::print_uci_options();
 }

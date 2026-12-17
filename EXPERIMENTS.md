@@ -925,6 +925,23 @@ To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
 - Code: merge `bfe412a` (branch `search/prior-bonus`, `8592d55`); the
   merged `search.rs` is byte for byte the tested one. Bench 1066889.
 
+### `f_se_alt`: the singular search's alternative move tried second
+
+- Date: 2026-12-17 (Damián's agent).
+- What and why: when the singular search (the hash move excluded) finds a
+  quiet move that also beats the bound, try that move right after the hash
+  move. At depth 18 on 250 positions, whenever a move other than the hash
+  move turned out best at such a node, it was that one in 61% of cases
+  (the killer we try there: 3%); nodes to depth 17 x1.02 +/- 0.03.
+- Measured: SPRT `0 10`, node clock 10+0.1, `f_se_alt=1` against off in
+  the tune build of `search/singular-alt` `5bdda72` (bench 1066889), book
+  v4, oci6, 24 at a time.
+- Result: **H0, -2.77 +/- 5.71** (nElo -5.7 +/- 11.7), 3,384 games, W 837
+  L 864 D 1683, Ptnml [8, 382, 941, 351, 10], LLR -2.99.
+- Verdict: rejected. Better ordering at those nodes did not show in
+  games; at a long clock it was not tried.
+- Code: branch `search/singular-alt` `5bdda72`, not in `main`.
+
 ### Singular extension from depth 6 instead of 8 (audit G13, first step)
 
 - Date: 2026-12-16.

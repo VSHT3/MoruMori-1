@@ -22,6 +22,10 @@ pub const LMR: u8 = 1;
 pub const RFP: u8 = 2;
 /// A quiet move at the pruning rules, searched whatever they say.
 pub const QUIET: u8 = 3;
+/// A capture in quiescence, searched whatever the rules say. `facts` holds
+/// its own bits here (see `qsearch`), `spare` the victim's value, the plies
+/// since the main search ended and the number of pieces.
+pub const QS: u8 = 4;
 
 /// 48 bytes, little endian.
 #[derive(Clone, Copy, Default)]

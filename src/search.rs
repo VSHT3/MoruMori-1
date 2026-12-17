@@ -230,6 +230,8 @@ pub struct Worker {
     counter: Vec<Move>,     // [previous piece-to]: what last refuted it
     /// The next quiescence node is the first below the main search.
     qs_first: bool,
+    /// Ply at which the main search handed over to quiescence.
+    qs_root: usize,
     stack: [Stack; MAX_PLY + SS + 4],
     nnue: Accumulators,
     pv: Vec<Move>,
@@ -734,6 +736,7 @@ impl Worker {
             low_hist: optional(f_low_ply() != 0, LOW_PLY * 4096),
             counter: vec![Move::NONE; 769],
             qs_first: false,
+            qs_root: 0,
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
             nnue: Accumulators::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
@@ -1251,7 +1254,43 @@ impl Worker {
             if !pos.is_legal(mv) {
                 continue;
             }
-            if best > -MATE_IN_MAX {
+            let mut sample = None;
+            let alpha_before = alpha;
+            if cfg!(feature = "tune") && self.probe_kinds >> probe::QS & 1 != 0 && !in_check && mv.is_noisy() && !self.probing && alpha.abs() < MATE_IN_MAX && self.roll() % 24 == 0 {
+                let victim = if mv.is_en_passant() { PAWN } else { pos.piece_on(mv.to()) % 6 };
+                let worth = if mv.is_capture() { SEE_VALUE[victim] } else { 0 };
+                let prev = self.stack[ply + SS - 1].mv;
+                let see = pos.see_ge(mv, 0);
+                let attacker = pos.piece_on(mv.from()) % 6;
+                let bits = see as u64
+                    | (pos.see_ge(mv, 100) as u64) << 1
+                    | (mv.is_promo() as u64) << 2
+                    | ((!prev.is_none() && prev.to() == mv.to()) as u64) << 3
+                    | (pv_node as u64) << 4
+                    | (prev.is_noisy() as u64) << 5
+                    | ((mv == tt_move) as u64) << 6
+                    | (entry.is_some() as u64) << 7
+                    | (pos.see_ge(mv, 300) as u64) << 8
+                    | ((threatened(pos, pos.stm) != 0) as u64) << 9
+                    | ((pos.attacks_by(pos.stm ^ 1) & bit(mv.to()) == 0) as u64) << 10
+                    | (attacker as u64) << 16
+                    | (if mv.is_capture() { victim as u64 } else { 6 }) << 20;
+                self.probing = true;
+                let gain = static_eval + qs_fut() + worth;
+                sample = Some((self.nodes, probe::Record {
+                    kind: probe::QS,
+                    depth: 0,
+                    tried: tried.min(255) as u8,
+                    flags: ((!mv.is_promo() && gain <= alpha) as u8) << 2 | (!see as u8) << 3,
+                    margin: (static_eval - alpha).clamp(-30_000, 30_000) as i16,
+                    facts: bits,
+                    hist: hist_entry(&self.capt_hist, capt_index(pos, mv)),
+                    extra: best - alpha,
+                    spare: [worth, (ply - self.qs_root) as i32, pos.occ().count_ones() as i32],
+                    ..Default::default()
+                }));
+            }
+            if sample.is_none() && best > -MATE_IN_MAX {
                 if in_check {
                     // One sound evasion found: quiet alternatives rarely matter.
                     if !mv.is_noisy() && tried >= qs_evasions() {
@@ -1301,6 +1340,13 @@ impl Worker {
             if self.stopped {
                 self.keys.pop();
                 return 0;
+            }
+            if let Some((start, mut record)) = sample {
+                self.probing = false;
+                record.flags |= 2 * (score > alpha_before) as u8;
+                record.nodes_full = (self.nodes - start) as u32;
+                record.facts |= (next.in_check() as u64) << 11;
+                self.probes.push(record);
             }
             if score > best {
                 best = score;
@@ -1388,6 +1434,7 @@ impl Worker {
     ) -> i32 {
         if depth <= 0 {
             self.qs_first = f_qs_checks() != 0;
+            self.qs_root = ply;
             return self.qsearch(pos, alpha, beta, ply);
         }
         self.pv_len[ply] = 0;

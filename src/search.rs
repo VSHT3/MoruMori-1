@@ -174,6 +174,41 @@ pub struct Worker {
     prev_score: i32,
 }
 
+/// The piece-count group of `pos`, as the network's output groups count it:
+/// 0 for 2-5 pieces, 1 for 6-9, ..., 7 for 30-32.
+#[inline(always)]
+fn phase(pos: &Position) -> u32 {
+    (pos.occ().count_ones().saturating_sub(2) / 4).min(7)
+}
+
+/// `v` at `pct` percent. With the default 100 it is `v` itself, at no cost.
+#[inline(always)]
+fn scaled(v: i32, pct: i32) -> i32 {
+    if pct == 100 { v } else { v * pct / 100 }
+}
+
+/// What the search's centipawn margins are multiplied by in this phase.
+/// What a centipawn is worth in results differs by phase (measured on our
+/// own games: the scale that fits results is 87 with 26-32 pieces and 212
+/// with 2-9), and so does the size of the evaluation's errors, so the
+/// margins that suit one phase need not suit another: `margin_mul_*` let
+/// the tuner decide by playing. The evaluation itself is scaled apart
+/// (`eval_mul_*`), which also moves how positions of different phases
+/// compare.
+#[inline(always)]
+fn margin_pct(pos: &Position) -> i32 {
+    match phase(pos) {
+        0 => margin_mul_0(),
+        1 => margin_mul_1(),
+        2 => margin_mul_2(),
+        3 => margin_mul_3(),
+        4 => margin_mul_4(),
+        5 => margin_mul_5(),
+        6 => margin_mul_6(),
+        _ => margin_mul_7(),
+    }
+}
+
 #[inline(always)]
 fn gravity(entry: &mut i16, bonus: i32) {
     let b = bonus.clamp(-HIST_MAX, HIST_MAX);
@@ -587,8 +622,7 @@ impl Worker {
     fn evaluate(&mut self, pos: &Position, ply: usize) -> i32 {
         match nnue::network() {
             Some(net) => {
-                let v = self.nnue.evaluate(net, pos, ply);
-                let mul = match (pos.occ().count_ones().saturating_sub(2) / 4).min(7) {
+                let pct = match phase(pos) {
                     0 => eval_mul_0(),
                     1 => eval_mul_1(),
                     2 => eval_mul_2(),
@@ -598,7 +632,7 @@ impl Worker {
                     6 => eval_mul_6(),
                     _ => eval_mul_7(),
                 };
-                if mul == 100 { v } else { v * mul / 100 }
+                scaled(self.nnue.evaluate(net, pos, ply), pct)
             }
             None => eval::evaluate(pos),
         }
@@ -1047,11 +1081,13 @@ impl Worker {
             }
         }
 
+        // Margins in centipawns, at this phase's percentage (`margin_mul_*`).
+        let ms = margin_pct(pos);
         if !pv_node && !in_check && excluded.is_none() {
             // Reverse futility: so far ahead that a shallow search will not change it.
             if depth <= 8
                 && (f_rfp_ttpv() == 0 || !tt_pv)
-                && eval - rfp_margin() * (depth - improving as i32) >= beta
+                && eval - scaled(rfp_margin() * (depth - improving as i32), ms) >= beta
                 && eval < MATE_IN_MAX
                 && beta > -MATE_IN_MAX
             {
@@ -1059,7 +1095,7 @@ impl Worker {
             }
 
             // Razoring: so far behind that only tactics could help.
-            if depth <= 3 && eval + razor_margin() * depth < alpha && alpha < MATE_IN_MAX {
+            if depth <= 3 && eval + scaled(razor_margin() * depth, ms) < alpha && alpha < MATE_IN_MAX {
                 let score = self.qsearch(pos, alpha, alpha + 1, ply);
                 if score <= alpha {
                     return score;
@@ -1070,13 +1106,13 @@ impl Worker {
             if depth >= 3
                 && (f_nmp_cut() == 0 || cut_node)
                 && eval >= beta
-                && static_eval >= beta - nmp_margin_depth() * depth + nmp_margin_base()
+                && static_eval >= beta - scaled(nmp_margin_depth() * depth - nmp_margin_base(), ms)
                 && !self.stack[s - 1].mv.is_none()
                 && pos.has_non_pawn_material(pos.stm)
                 && ply >= self.nmp_min_ply
                 && beta > -MATE_IN_MAX
             {
-                let r = nmp_base() + depth / 3 + ((eval - beta) / nmp_eval_div()).min(3);
+                let r = nmp_base() + depth / 3 + ((eval - beta) / scaled(nmp_eval_div(), ms).max(1)).min(3);
                 let mut next = *pos;
                 next.make_null();
                 self.sh.tt.prefetch(next.hash);
@@ -1112,7 +1148,7 @@ impl Worker {
 
             // ProbCut: a capture that beats beta by a margin at reduced depth
             // almost always beats beta at full depth.
-            let pc_beta = beta + probcut_margin();
+            let pc_beta = beta + scaled(probcut_margin(), ms);
             if depth >= 5
                 && beta.abs() < MATE_IN_MAX
                 && !entry.is_some_and(|e| e.depth >= depth - 3 && e.score < pc_beta)
@@ -1189,7 +1225,7 @@ impl Worker {
                     }
                     if !in_check
                         && lmr_depth <= 8
-                        && static_eval + fut_base() + fut_mult() * lmr_depth <= alpha
+                        && static_eval + scaled(fut_base() + fut_mult() * lmr_depth, ms) <= alpha
                         && alpha < MATE_IN_MAX
                     {
                         picker.skip_quiets = true;
@@ -1226,7 +1262,7 @@ impl Worker {
             {
                 let e = entry.unwrap();
                 if e.depth >= depth - 3 && e.bound != BOUND_UPPER && e.score.abs() < MATE_IN_MAX {
-                    let s_beta = e.score - depth * se_margin() / 16;
+                    let s_beta = e.score - scaled(depth * se_margin() / 16, ms);
                     self.stack[s].excluded = mv;
                     self.keys.pop();
                     let score = self.search(pos, s_beta - 1, s_beta, (depth - 1) / 2, ply, cut_node);
@@ -1238,8 +1274,8 @@ impl Worker {
                     }
                     if score < s_beta {
                         ext = 1;
-                        if !pv_node && score < s_beta - se_double() && self.stack[s].double_exts <= 8 {
-                            ext = 2 + (quiet && score < s_beta - se_triple()) as i32;
+                        if !pv_node && score < s_beta - scaled(se_double(), ms) && self.stack[s].double_exts <= 8 {
+                            ext = 2 + (quiet && score < s_beta - scaled(se_triple(), ms)) as i32;
                             self.stack[s].double_exts += 1;
                         }
                     } else if s_beta >= beta {
@@ -1489,7 +1525,7 @@ impl Worker {
         for depth in 1..=max_depth {
             self.root_depth = depth;
             self.seldepth = 0;
-            let mut delta = asp_delta();
+            let mut delta = scaled(asp_delta(), margin_pct(pos));
             let (mut alpha, mut beta) = (-INF, INF);
             if depth >= 4 {
                 delta += result.score * result.score / 16000;

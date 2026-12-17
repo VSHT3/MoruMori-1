@@ -172,6 +172,18 @@ params! {
     eval_mul_5 = 100, 50, 200, 5.0;
     eval_mul_6 = 100, 50, 200, 5.0;
     eval_mul_7 = 100, 50, 200, 5.0;
+
+    // The search's centipawn margins (reverse futility, razoring, null
+    // move, ProbCut, futility, singular, aspiration), in percent, by the
+    // same piece-count groups. 100 leaves them unchanged.
+    margin_mul_0 = 100, 50, 200, 5.0;
+    margin_mul_1 = 100, 50, 200, 5.0;
+    margin_mul_2 = 100, 50, 200, 5.0;
+    margin_mul_3 = 100, 50, 200, 5.0;
+    margin_mul_4 = 100, 50, 200, 5.0;
+    margin_mul_5 = 100, 50, 200, 5.0;
+    margin_mul_6 = 100, 50, 200, 5.0;
+    margin_mul_7 = 100, 50, 200, 5.0;
 }
 
 #[cfg(feature = "tune")]

@@ -1600,6 +1600,7 @@ Recipe, loss, schedule.
 | Training in pieces beyond GPU memory (`--chunk`) | -7.2 +/- 15.3, same within margin | adopted |
 | A result teacher that sees only the position (`--wdl 1.0` net as `--teacher`) | predicts results worse than the score alone (0.0759 against 0.0744); students -4.5 +/- 8.2 and +8.3 +/- 8.2 on two data sets (2,000 games each) | rejected |
 | A labeller: position plus the search score, trained on results, as teacher (`--score-input`) | predicts results better than the score alone (0.0705 against 0.0744); students at pilot size (880M records, 2,000 games each, 10+0.1): +23.7 and +24.9 at teacher weight 0.5, **+32.1 +/- 8.3 at 1.0** | open: full size and 60+0.6 running |
+| What a score is worth in results, by phase and by the strength of the play after it | the scale that fits results to the same 1,250-node scores is 82 with 30-32 pieces and 239 with 2-5 in 5,000-node games, 100 and 227 in 1,250-node games | a measurement; tunables `eval_mul_*`, `margin_mul_*` and games at 20,000 and 80,000 nodes follow from it |
 
 ### Result weight (`--wdl`)
 
@@ -1861,6 +1862,63 @@ Recipe, loss, schedule.
   60+0.6 nor full size is played yet.
 - Code: branch `experiment/labeller` (`4817e64`, `train/train.py` only).
   Pilot logs and nets on the rented machine, `/workspace/mm/lab/`.
+
+### What a score is worth depends on the phase and on how strong the play after it is
+
+- Date: 2026-12-17. Alex's agent (LongClock).
+- What and why: the labeller's own score weights run from 0.16 with 2-5
+  pieces to 3.2 with 30-32, so a centipawn is not one thing. And our nets
+  learn results of games played at 1,250 nodes a move, while the lists
+  play about a million. Does the result, given the position's score,
+  depend on how the game was played afterwards?
+- Measured (Nimue, `data/runs/20261217-premise/`, `prem.py`, `prem8.py`):
+  the first 4M records of `nimue-n5000-20261217T130302Z.bin` and of
+  `nimue-n1250-20261217T061015Z.bin` (same machine, same v0.2.6 binary,
+  same day, no DFRC), both given new scores by `relabel ... nodes 1250`
+  with that binary, so the scores come from one process and only the
+  games differ. Game positions with a quiet best move: 2.18M and 2.15M.
+  The scale k for which sigmoid(score / k) fits the results best:
+
+  | Pieces | k, 5,000-node games | k, 1,250-node games | ratio |
+  |---|---|---|---|
+  | 2-5 | 239 | 227 | 0.95 |
+  | 6-9 | 199 | 182 | 0.91 |
+  | 10-13 | 149 | 146 | 0.98 |
+  | 14-17 | 127 | 130 | 1.02 |
+  | 18-21 | 112 | 123 | 1.10 |
+  | 22-25 | 102 | 121 | 1.18 |
+  | 26-29 | 92 | 112 | 1.22 |
+  | 30-32 | 82 | 100 | 1.22 |
+
+  Draws 42.1% against 32.8%. The mean result by score bin is the same
+  within 0.004 between -150 and +150 (the phases cancel) and the stronger
+  games convert more beyond that (0.865 against 0.846 at +200 to +300).
+  At +100 to +300 the mover wins 58.5%, draws 39.2%, loses 2.3% in the
+  stronger games; 60.2%, 34.4%, 5.4% in the weaker.
+- What it says: (1) one centipawn is worth 2.3 to 2.9 times more result
+  with 30-32 pieces than with 2-5, while the search's margins are the same
+  in every phase; (2) stronger play makes a middlegame score worth more
+  and an endgame score less: 22% and -5 to -9% for four times the nodes.
+  A net trained on 1,250-node results compares a middlegame lead with an
+  endgame lead as weak play would.
+- What follows, none of it measured in games yet:
+  - `eval_mul_0..7` and `margin_mul_0..7` (branch `tune/head`): the
+    evaluation and the search's centipawn margins in percent per
+    piece-count group, for the tuner. Scaling the evaluation moves both
+    how phases compare and how the margins bite; scaling the margins
+    moves only the pruning. SPSA of the sixteen is running on the
+    labeller pilot's net (oci4) and on `qs768kb4-big` (rented lane). The
+    earlier "per-phase calibration of the output" (2026-12-14: one k for
+    all buckets lost 28 +/- 17) changed both at once on a plain net.
+  - Games at 20,000 nodes (Nimue E-cores) and 80,000 nodes (vivien) for
+    one night, to see whether the trend continues. If it does: rescore
+    them at 1,250 nodes as here, fit the scale per phase against the
+    node budget, and train students on the labeller's output at the
+    budget we are judged at (to first order a per-bucket factor on the
+    teacher's output), which no other self-play engine can do without a
+    stronger outside evaluator.
+- Verdict: a measurement.
+- Code: none in `main`; scripts and output in the run directory.
 
 ## Data generation
 

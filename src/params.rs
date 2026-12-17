@@ -126,6 +126,10 @@ params! {
     tm_soft = 79, 30, 120, 4.0;
     tm_stability = 5, 0, 10, 0.5;
     tm_nodes = 146, 80, 220, 7.0;
+    // With `movestogo`: the per-move budget as a percentage of an even share
+    // of the time to the control. Not tuned by the tuner until a match at a
+    // moves-per-period control has decided it (no step).
+    tm_mtg = 100, 50, 300;
 
     // Strength of the minor-piece and major-piece correction histories, in
     // 1/256ths.

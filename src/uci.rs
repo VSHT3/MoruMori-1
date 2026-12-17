@@ -40,6 +40,11 @@ pub struct Engine {
     clock: Arc<AtomicI64>,
     /// Plies played before the last `go`; fewer means a new game.
     clock_plies: usize,
+    /// For a clock with periods (`movestogo`): the time one period adds,
+    /// taken from the GUI's clock at the first `go`, and the moves to go at
+    /// the last `go`, to notice when a new period begins.
+    clock_period: i64,
+    clock_mtg: u64,
     running: Option<JoinHandle<()>>,
 }
 
@@ -58,6 +63,8 @@ impl Engine {
             node_time: 0,
             clock: Arc::new(AtomicI64::new(i64::MIN)),
             clock_plies: 0,
+            clock_period: 0,
+            clock_mtg: 0,
             running: None,
         }
     }
@@ -143,8 +150,9 @@ impl Engine {
     /// rate, and the engine keeps the game's clock itself, starting from the
     /// GUI's time at the first `go` and adding the increment after each
     /// move, so a match is immune to machine load; the GUI's clock is only a
-    /// safety net (give it room, e.g. fastchess `timemargin`). For clocks
-    /// with an increment; a `movestogo` period is not refilled. Returns the
+    /// safety net (give it room, e.g. fastchess `timemargin`). With
+    /// `movestogo`, each new period (the moves to go rise again) adds the
+    /// time the game began with, as a repeating control does. Returns the
     /// clock, increment and rate for charging the search afterwards.
     fn node_clock(&mut self, limits: &mut Limits) -> Option<(Arc<AtomicI64>, u64, u64)> {
         if self.node_time == 0 {
@@ -159,10 +167,16 @@ impl Engine {
             self.clock.store(i64::MIN, Relaxed);
         }
         self.clock_plies = plies;
+        let mtg = limits.movestogo.unwrap_or(0);
         let left = match self.clock.load(Relaxed) {
-            i64::MIN => gui_time as i64,
+            i64::MIN => {
+                self.clock_period = gui_time as i64;
+                gui_time as i64
+            }
+            left if mtg > self.clock_mtg => left + self.clock_period,
             left => left,
         };
+        self.clock_mtg = mtg;
         self.clock.store(left, Relaxed);
         limits.time[stm] = Some(left.max(1) as u64);
         Some((self.clock.clone(), limits.inc[stm], self.node_time))

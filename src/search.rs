@@ -1443,7 +1443,11 @@ impl Worker {
                 let t = t.saturating_sub(limits.overhead).max(1);
                 let inc = limits.inc[pos.stm];
                 let base = match limits.movestogo {
-                    Some(mtg) => t / mtg.clamp(1, 40) + inc * 3 / 4,
+                    // An even share of the period, times `tm_mtg` percent: the
+                    // soft limit and its scaling spend less than `base` on an
+                    // ordinary move, so 100 leaves time over that piles up on
+                    // the last moves before the control.
+                    Some(mtg) => t * tm_mtg() as u64 / (100 * mtg.clamp(1, 40)) + inc * 3 / 4,
                     None => t / 22 + inc * 3 / 4,
                 };
                 soft_ms = (base * tm_soft() as u64 / 100).min(t);

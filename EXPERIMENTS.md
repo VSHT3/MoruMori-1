@@ -48,6 +48,7 @@ marked *uncertain*.
 | Idea | Result | Verdict |
 |---|---|---|
 | SPSA tune of all search constants | +15 +/- 7 node clock; +23 +/- 14 clock vs 0.2.4 | adopted |
+| Second SPSA tune, for 0.2.6's network (42 constants, 60,000 games) | +9.2 +/- 6.6 and +15.2 +/- 9.1 node clock 10+0.1, v4 (both H1) | adopted |
 | `f_eval_hist` + `f_cutoff_cnt` as a pair | +40.4 at 30k nodes, +22.5 at 300k, -1.7 +/- 14.3 clock | adopted (level on the clock) |
 | `f_eval_hist` | +29.8 +/- 15.3 at 30k (H1) | adopted |
 | `f_cutoff_cnt` | +35.9 +/- 17.4 at 30k (H1) | adopted |
@@ -126,7 +127,24 @@ marked *uncertain*.
   2026-12-16 because one ssh connection was reset and `spsa.py` stopped
   the whole run. Since `4495ed2` it retries a point when ssh fails (exit
   255); other failures still stop it. Restarted 2026-12-17 with 42
-  constants on `main` `4495ed2`; result pending.
+  constants on `main` `4495ed2`, 30,000 pairs (60,000 games) at 3+0.03 on
+  the node clock.
+  - Check: tuned values against the defaults, the same tune binary on
+    both sides, node clock 10+0.1, `NodeTime` the host's idle median for
+    both, Hash 32, 44 at a time, book v4, SPRT `0 10`: oci3 **+9.19 +/-
+    6.58** (nElo +18.5 +/- 13.2, 2,648 games, H1); oci1 **+15.17 +/- 9.13**
+    (nElo +29.4 +/- 17.6, 1,490 games, H1). Both H1, about +11 together.
+  - Largest moves: `lmr_w_improving` 1024 -> 1085, `lmr_w_tt_noisy` 1024 ->
+    963, `lmr_w_cut` 2048 -> 1989, `order_check` 8192 -> 8542,
+    `hist_mult` 321 -> 340, `lmr_quiet_div` 242 -> 252, `razor_margin`
+    261 -> 275, `qs_fut` 136 -> 146. 39 of 42 constants moved. Bench
+    1066889 -> 1142237.
+  - Caveat: tuned at 3+0.03 and checked at 10+0.1, both short against
+    CCRL's depth ("The price of speed at three clocks"); a real-clock check
+    at 60+0.6 belongs to the next release. The next SPSA tunes at a longer
+    node clock and includes `search/tunables`' six constants.
+  - Verdict: adopted. Logs: Nimue `~/checkouts/spsa-026/data/spsa-026-nc3.*`,
+    `~/checkouts/spsa-026-sprt.log`; `oci{1,3}:~/spsa-026/sprt-tuned.{log,pgn}`.
 
 ### `f_eval_hist` and `f_cutoff_cnt` as a pair
 

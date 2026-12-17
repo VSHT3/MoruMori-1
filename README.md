@@ -73,6 +73,19 @@ provider made, the rescored copies, earlier runs, the rest of the disk and
 the free space, and how long until the disk guard stops the copies at the
 fleet's current rate. Hover a box or a part of the bar for its details.
 
+Every box also says **who uses it and for what**: the owner of its claim
+(`scripts/fleet.sh claim`) and the rows of `COORDINATION.md`'s "In flight"
+table whose "Where" names it, as pushed to `origin/main` (the page fetches
+it at most every 5 minutes). **What we are doing** lists those rows by
+owner, and **Budgets and hours** lists every account in
+`dashboard/fleet.json`: what it gives (threads, GPUs, Kaggle GPU, CPU and
+TPU sessions), what is left, what runs on it now, and when it renews or
+ends. Rented machines that `fleet.sh` does not manage are listed under
+`"extra"` there. To let the rest of the tailnet read the page, start the
+server with `MORUMORI_DASHBOARD_BIND` set to the machine's Tailscale
+address (and `MORUMORI_DASHBOARD_NAMES` to the names people use for it);
+games can then still be started only from that machine itself.
+
 The room asks the machines only while it is open and stops 10 seconds
 after it closes. It goes through one ssh session to Nimue
 (`MORUMORI_FLEET_VIA`, default `nimue`). The probe only reads, runs

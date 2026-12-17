@@ -342,6 +342,34 @@ html.in-room{overflow:hidden}
 .unit.cloud p{font-size:.72rem;color:var(--rmuted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .unit.cloud .tank{margin:2px 0}
 .unit.cloud .last:empty{display:none}
+/* Who uses a machine and for what: its claim and the "In flight" rows that name it */
+.who{display:flex;align-items:baseline;gap:5px;min-width:0;margin:-3px 0 0;font-size:.72rem;line-height:1.35;color:var(--rink2)}
+.who:empty{display:none}
+.who>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.unit.small .who>span{display:none}
+.chip{flex:none;display:inline-block;white-space:nowrap;padding:0 5px;border-radius:4px;font:650 .66rem/1.45 var(--mono);color:#151311;background:var(--rmuted)}
+.chip.damian{background:#7DD3C0}.chip.alex{background:#EBA3C6}.chip.all{background:#8E8A85}
+#budget{display:grid;gap:10px;margin:4px var(--edge) 22px;padding:16px 18px 12px;border:1px solid var(--rline);border-radius:12px;background:rgb(255 255 255/.018)}
+#budget[hidden]{display:none}
+#budget .zone-head small{font-family:var(--mono);font-size:.72rem}
+.btable{overflow-x:auto}
+#budgetTable{width:100%;border-collapse:collapse;text-align:left;font-size:.75rem;color:var(--rink2)}
+#budgetTable th{padding:0 10px 6px 0;text-align:left;font-weight:500;color:var(--rmuted);white-space:nowrap;border-bottom:none}
+#budgetTable td{padding:6px 10px 6px 0;text-align:left;border-top:1px solid var(--rline);border-bottom:none;vertical-align:top}
+#budgetTable td:first-child{white-space:nowrap;color:var(--rink)}
+#budgetTable td b{font:500 .78rem var(--mono);color:var(--rink)}
+#budgetTable td small{display:block;color:var(--rmuted)}
+#budgetTable .tank{width:70px;margin-top:4px}
+#doing{display:grid;gap:12px;margin:4px var(--edge) 22px;padding:16px 18px 16px;border:1px solid var(--rline);border-radius:12px;background:rgb(255 255 255/.018)}
+#doing[hidden]{display:none}
+#doing .zone-head small{font-family:var(--mono);font-size:.72rem}
+#doingCols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px 28px}
+.dcol h4{display:flex;align-items:center;gap:8px;margin:0 0 6px;font:600 .8rem var(--sans);color:var(--rmuted)}
+.dcol ul{display:grid;gap:5px;margin:0;padding:0;list-style:none}
+.dcol li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:6px 9px;border-radius:7px;background:#1B1916;border:1px solid var(--rline);font-size:.74rem;color:var(--rmuted)}
+.dcol li b{grid-column:1/-1;font-weight:500;color:var(--rink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dcol li span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dcol li span+span{text-align:right;color:var(--rink2)}
 /* Storage: where every machine's self-play ends up, and how full that disk is */
 /* translucent, so the hub's outflow stays visible down to the bar */
 #store{display:grid;gap:14px;margin:4px var(--edge) 48px;padding:16px 18px 18px;border:1px solid var(--rline);border-radius:12px;background:rgb(255 255 255/.018)}
@@ -507,6 +535,14 @@ html.in-room{overflow:hidden}
    <div class="diskwrap"><div id="disk" role="img"></div><i class="guard" hidden></i></div>
    <ul class="legend" id="storeLegend"></ul>
    <dl id="storeFigures"></dl>
+  </section>
+  <section id="doing" aria-label="What we are doing" hidden>
+   <div class="zone-head"><h3>What we are doing</h3><small id="doingFrom"></small></div>
+   <div id="doingCols"></div>
+  </section>
+  <section id="budget" aria-label="Budgets and hours" hidden>
+   <div class="zone-head"><h3>Budgets and hours</h3><small id="budgetNote"></small></div>
+   <div class="btable"><table id="budgetTable"></table></div>
   </section>
  </div>
  <div id="inspect" aria-hidden="true"></div>
@@ -1706,6 +1742,24 @@ const room = (() => {
   const trainLeft = t => t.step != null && t.step < t.steps && t.batch && t.rate ? (t.steps - t.step) * t.batch / t.rate * 1000 : null
   const trainPhase = t => t.stopped ? 'paused' : reading(t) ? 'reading its data' : t.step != null && t.step >= t.steps ? 'writing the net' : 'training'
   const runName = r => r.name.replace(/^morumori-/, '')
+  // Kaggle CPU sessions that make self-play data are named morumori-dg<n> (COORDINATION, 2026-12-17)
+  const selfPlay = r => /^dg\d+$/.test(runName(r))
+  const runLabel = r => selfPlay(r) ? `${runName(r)} self-play` : runName(r)
+  // Who: claims say alex or damian, "In flight" owners say Alex or Damián
+  const PERSON = [['Damián', 'damian', /dami/i], ['Alex', 'alex', /alex|vsht/i]]
+  const chip = name => { const p = PERSON.find(p => p[2].test(name)); return `<i class="chip ${p ? p[1] : 'all'}">${escape(name)}</i>` }
+  const unmark = text => (text || '').replace(/\*\*|`/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+  const clip = (text, n) => { const t = unmark(text).replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t }
+  function whoOf(d, h, a) {
+    const rows = (d.doing || []).filter(r => a ? r.clouds?.includes(`${a.provider}:${a.owner}`) : r.hosts.includes(h.name))
+    const claim = !a && h.claim?.owner ? h.claim : null
+    const names = [...new Set([...(claim ? (claim.people.length ? claim.people : [claim.owner]) : []), ...rows.flatMap(r => r.people)])]
+    // the plan rows are newer than a claim's text, which is written once when the host is taken
+    const text = rows.length ? rows[0].short + (rows.length > 1 ? ` · +${rows.length - 1} more` : '') : claim ? claim.what : ''
+    if (!names.length && !text) return a || !h.datagen?.threads ? null : {names: [], text: 'self-play for the nets', rows, claim}
+    return {names, text, rows, claim}
+  }
+  const whoHTML = w => w ? `${w.names.map(chip).join('')}<span>${escape(unmark(w.text))}</span>` : ''
   const ago = ms => ms >= 864e5 ? span(ms) : ms >= 36e5 ? Math.floor(ms / 36e5) + ' h' : span(ms)
   const active = a => (a.runs || []).filter(r => r.state === 'running' || r.state === 'queued')
   const SLOT = 8  // the ring slice of a cloud GPU account, in threads
@@ -1728,7 +1782,7 @@ const room = (() => {
       return {value: '≈ ' + money(left, a.currency), frac: left / a.credit, note: `≈ ${(left / a.rate / 24).toFixed(1)} d at ${money(a.rate, a.currency)}/h`}
     }
     if (a.kaggle) {
-      if (!live) return {value: `${a.hours} h`, note: ''}
+      if (!live || live.left == null) return {value: `${a.hours} h`, note: ''}
       return {value: `${live.left.toFixed(1)} h`, frac: live.left / live.total, note: `of ${Math.round(live.total)} · new in ${span(Date.parse(live.resets) - now)}`}
     }
     if (a.monthly) {
@@ -1793,7 +1847,7 @@ const room = (() => {
         const u = element('article', '', box)
         u.className = 'unit' + (small ? ' small' : ''); u.tabIndex = 0; u.dataset.host = h.name
         const acct = byHost.get(h.name)
-        u.innerHTML = `<div class="uhead"><i class="led"></i><b>${escape(h.local ? 'this computer' : h.name)}</b><span>${h.local ? escape(h.chip || '') : h.threads}</span></div>
+        u.innerHTML = `<div class="uhead"><i class="led"></i><b>${escape(h.local ? 'this computer' : h.name)}</b><span>${h.local ? escape(h.chip || '') : h.threads}</span></div><p class="who"></p>
           <div class="ubody">${h.fanless ? '' : fanHTML(small ? 28 : 42)}<div class="cores" style="--cols:${small ? 2 : Math.min(8, h.threads)}">${'<i></i>'.repeat(h.threads)}</div></div>
           <div class="gpus"></div><div class="trains"></div><div class="ufoot"><span class="job"></span><b class="val"></b></div><div class="acct"></div>`
         const entry = {name: h.name, el: u, local: !!h.local, threads: h.threads, cells: [...u.querySelectorAll('.cores i')], fans: [], gpus: 0,
@@ -1808,7 +1862,7 @@ const room = (() => {
       for (const a of z.accounts.filter(a => !a.hosts)) {
         const index = d.accounts.indexOf(a), u = element('article', '', box)
         u.className = 'unit cloud'; u.tabIndex = 0
-        u.innerHTML = `<div class="uhead"><i class="led"></i><b>${escape(a.provider)}</b><span>${escape(a.owner)}</span></div><div class="big"></div><i class="tank"><i></i></i><p class="cnote"></p>
+        u.innerHTML = `<div class="uhead"><i class="led"></i><b>${escape(a.provider)}</b><span>${escape(a.owner)}</span></div><p class="who"></p><div class="big"></div><i class="tank"><i></i></i><p class="cnote"></p>
           <div class="ufoot"><span class="job"></span><b class="val">${escape(a.gpu || '')}</b></div><p class="last"></p>`
         const entry = {name: `cloud:${index}`, el: u, cloud: true, index, threads: SLOT, cells: [], fans: [], gpus: 0,
           account: -1, wired: true, grow: 0, bootAt: Infinity, emit: 0, flash: 0, parts: [], kind: 'wait', util: 0, pps: 0}
@@ -1838,6 +1892,10 @@ const room = (() => {
       const kind = h.local ? 'idle' : kindOf(h), busy = busyOf(h)
       u.kind = kind; u.util = h.ok ? busy / h.threads : 0; u.host = h
       u.el.dataset.k = kind
+      if (!h.local) {
+        const who = u.el.querySelector('.who'), html = whoHTML(whoOf(d, h))
+        if (who.innerHTML !== html) { who.innerHTML = html; layoutDirty = true }
+      }
       u.el.style.setProperty('--k', COLOR[kind])
       if (h.ok != null && u.bootAt === Infinity) u.bootAt = performance.now() + bootDelay(u)
       u.cells.forEach((cell, i) => {
@@ -1925,11 +1983,15 @@ const room = (() => {
       fill.classList.toggle('low', m.frac < .2)
       fill.firstChild.style.width = ((m.frac ?? 0) * 100).toFixed(1) + '%'
       card.querySelector('.cnote').textContent = m.note
-      card.querySelector('.ufoot .job').textContent = a.runs == null ? 'asking' : running.length ? 'training' : going.length ? 'queued' : 'idle'
+      const plays = running.filter(selfPlay).length, trains = running.length - plays
+      card.querySelector('.ufoot .job').textContent = a.runs == null ? 'asking'
+        : running.length ? [trains && 'training', plays && 'self-play'].filter(Boolean).join(' + ') : going.length ? 'queued' : 'idle'
       const latest = a.runs?.[0]
       card.querySelector('.last').textContent = going.length
-        ? going.map(r => `${runName(r)} · ${span(now - r.started * 1000)}`).join(', ')
-        : latest ? `last ${runName(latest)} · ${ago(now - (latest.stopped || latest.started) * 1000)} ago` : ''
+        ? going.map(r => `${runLabel(r)} · ${span(now - r.started * 1000)}`).join(', ')
+        : latest ? `last ${runLabel(latest)} · ${ago(now - (latest.stopped || latest.started) * 1000)} ago` : ''
+      const who = card.querySelector('.who'), html = whoHTML(whoOf(d, null, a))
+      if (who.innerHTML !== html) { who.innerHTML = html; layoutDirty = true }
     }
     // The hub: the fleet's self-play rate, threads at work, games in play
     const live = d.hosts.filter(h => h.ok)
@@ -1938,15 +2000,21 @@ const room = (() => {
     const rescore = sum(live.map(h => h.relabel?.rate || 0)), games = sum(live.map(h => sum((h.matches || []).map(m => m.concurrency))))
     // a GPU is busy while it computes, or while its trainer still reads the data it will train on
     const gpus = live.flatMap(h => (h.gpus || []).map((g, i) => g.util >= 10 || (i === 0 && h.train?.length > 0)))
-    const cloud = d.accounts.filter(a => active(a).some(r => r.state === 'running')).length
+    const cloud = d.accounts.filter(a => active(a).some(r => r.state === 'running' && !selfPlay(r))).length
+    const kaggleCPU = sum(d.accounts.filter(a => a.kaggle).map(a => (a.runs || []).filter(r => r.state === 'running' && selfPlay(r)).length))
+    const gpuHours = hoursLeft(d, now)
     const rows = [
-      ['Threads busy', `${number(Math.round(sum(live.map(busyOf))))} of ${number(sum(d.hosts.map(h => h.threads)))}`],
+      ['Threads busy', `${number(Math.round(sum(live.map(busyOf))))} of ${number(sum(d.hosts.map(h => h.threads)))}${kaggleCPU ? ` + ${kaggleCPU * 4} Kaggle` : ''}`],
       ['Games in play', games ? number(games) : '—'],
       ['Rescoring', rescore ? compact(rescore) + '/s' : '—'],
       ['GPUs busy', gpus.length ? `${gpus.filter(Boolean).length} of ${gpus.length}${cloud ? ` + ${cloud} cloud` : ''}` : '—'],
+      ['GPU hours left', gpuHours.total ? `≈ ${Math.round(gpuHours.total)} h` : '—'],
+      ['Kaggle CPU', `${kaggleCPU} of ${sum(d.accounts.filter(a => a.kaggle).map(a => a.cpu || 0))} sessions`],
     ]
     $('tally').innerHTML = rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')
     storage(d, now)
+    budget(d, now)
+    doingList(d, now)
     spark(d.history)
     const signal = $('signal'), age = d.finished ? Math.round(d.now - d.finished) : null
     signal.className = d.state === 'live' ? 'live' : d.state === 'offline' ? 'offline' : ''
@@ -1954,6 +2022,88 @@ const room = (() => {
       : d.state === 'live' ? `Live${d.via ? ' through ' + d.via[0].toUpperCase() + d.via.slice(1) : ''}${age > 12 ? ` · ${age} s old` : ''}`
       : `Asking ${d.via ? d.via[0].toUpperCase() + d.via.slice(1) : 'the machines'}…`
     if (inspect.classList.contains('show') && inspect.entry) show(inspect.entry)
+    layoutDirty = true
+  }
+
+  // GPU hours still to be had: Kaggle's weekly hours, Modal's credit at its H100 price, the rented
+  // machine's credit at its own rate (2 GPUs per hour paid)
+  function hoursLeft(d, now) {
+    const parts = []
+    for (const a of d.accounts) {
+      if (a.kaggle && a.live?.left != null) parts.push([`Kaggle ${a.owner}`, a.live.left, 'T4 pair'])
+      else if (a.monthly && a.per_hour) {
+        const left = Math.max(0, a.monthly - (a.live?.spent || 0))
+        parts.push([`Modal ${a.owner}`, left / a.per_hour, a.unit || 'GPU'])
+      } else if (a.credit && a.rate && a.hosts?.some(n => d.hosts.find(h => h.name === n)?.gpus?.length)) {
+        const m = meter(a, now), left = Math.max(0, a.credit - a.rate * (now - Date.parse(a.asof)) / 36e5)
+        if (m) parts.push([`${a.provider} ${a.owner}`, left / a.rate, 'machine'])
+      }
+    }
+    return {parts, total: sum(parts.map(p => p[1]))}
+  }
+
+  // Budgets and hours: every account, what it gives, what is left, what runs on it now
+  let budgetSig = ''
+  function budget(d, now) {
+    const box = $('budget')
+    box.hidden = !d.accounts.length
+    if (!d.accounts.length) return
+    const hostsOf = a => (a.hosts || []).map(n => d.hosts.find(h => h.name === n)).filter(Boolean)
+    const rows = d.accounts.map(a => {
+      const m = meter(a, now), hs = hostsOf(a), going = active(a), running = going.filter(r => r.state === 'running')
+      let gives = '', using = '', left = m ? `<b>${escape(m.value)}</b>${m.frac != null ? tank(m.frac) : ''}${m.note ? `<small>${escape(m.note)}</small>` : ''}` : '—'
+      if (hs.length) {
+        const threads = sum(hs.map(h => h.threads)), cards = hs.flatMap(h => (h.gpus || []).map(g => g.name.replace(/^NVIDIA GeForce /, '')))
+        gives = `${number(threads)} threads${cards.length ? ' · ' + cards.join(', ') : ''} <small>${escape(hs.map(h => h.name).join(', '))}</small>`
+        const busy = sum(hs.map(busyOf)), up = hs.filter(h => h.ok).length
+        using = `<b>${Math.round(busy)}</b> of ${number(threads)} threads busy${up < hs.length ? ` · ${hs.length - up} not answering` : ''}`
+        const jobs = hs.flatMap(h => [...(h.train || []).map(t => t.name), ...(h.matches || []).map(() => 'match'), ...(h.datagen?.threads ? ['self-play'] : [])])
+        if (jobs.length) using += `<small>${escape([...new Set(jobs)].join(', '))}</small>`
+      } else if (a.kaggle) {
+        gives = `${escape(a.gpu)} GPU sessions, ${a.hours} h a week · ${a.cpu || 0} CPU sessions (4 vCPU) at once${a.tpu ? ` · ${a.tpu} TPU h a week` : ''}`
+        const cpu = running.filter(selfPlay).length, gpu = running.length - cpu
+        using = a.runs == null ? 'asking' : `<b>${gpu}</b> GPU · <b>${cpu}</b> of ${a.cpu || 0} CPU sessions${going.length > running.length ? ` · ${going.length - running.length} queued` : ''}`
+        if (running.length) using += `<small>${escape(running.map(runLabel).join(', '))}</small>`
+        if (a.live?.tpu_left != null) left += `<small>TPU ${a.live.tpu_left.toFixed(1)} h of ${Math.round(a.live.tpu_total)} (our trainer needs CUDA)</small>`
+      } else if (a.monthly) {
+        gives = `${escape(a.gpu)}, per second${a.per_hour ? ` · ${money(a.monthly, a.currency)} ≈ ${(a.monthly / a.per_hour).toFixed(1)} ${escape(a.unit || 'GPU')} h a month` : ''}`
+        using = a.runs == null ? 'asking' : running.length ? `<b>${running.length}</b> app${running.length > 1 ? 's' : ''}<small>${escape(running.map(runName).join(', '))}</small>` : 'nothing running'
+        if (a.per_hour && a.live?.spent != null) left += `<small>≈ ${(Math.max(0, a.monthly - a.live.spent) / a.per_hour).toFixed(1)} ${escape(a.unit || 'GPU')} h</small>`
+      }
+      const ends = a.ends ? `ends about ${new Date(a.ends).toLocaleDateString('en-GB', {day: 'numeric', month: 'short'})}`
+        : a.kaggle && a.live?.resets ? `new ${new Date(a.live.resets).toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short'})}`
+        : a.monthly ? 'new each month' : a.note || ''
+      return `<tr><td>${escape(a.provider)}</td><td>${chip(a.owner)}</td><td>${gives}</td><td>${left}</td><td>${using}</td><td><small>${escape(ends)}</small></td></tr>`
+    })
+    const head = '<tr><th>Account</th><th>Whose</th><th>Gives</th><th>Left</th><th>Using now</th><th>Renews or ends</th></tr>'
+    const html = head + rows.join('')
+    const h = hoursLeft(d, now)
+    $('budgetNote').textContent = h.total ? `GPU hours left ≈ ${h.parts.map(p => `${p[0]} ${p[1].toFixed(1)} (${p[2]})`).join(' · ')}` : ''
+    if (html === budgetSig) return
+    budgetSig = html
+    $('budgetTable').innerHTML = html
+    layoutDirty = true
+  }
+
+  // What we are doing: COORDINATION.md's "In flight" rows by owner, as pushed to origin/main
+  let doingSig = ''
+  function doingList(d, now) {
+    const rows = d.doing || [], box = $('doing')
+    box.hidden = !rows.length
+    if (!rows.length) return
+    const from = d.doing_from
+    $('doingFrom').textContent = from ? `COORDINATION.md "In flight" · ${from.source} · read ${span(now - from.at * 1000)} ago` : ''
+    const sig = JSON.stringify(rows)
+    if (sig === doingSig) return
+    doingSig = sig
+    const groups = [['Damián', r => r.people.length === 1 && r.people[0] === 'Damián'], ['Alex', r => r.people.length === 1 && r.people[0] === 'Alex'],
+      ['Both', r => r.people.length !== 1]]
+    $('doingCols').innerHTML = groups.map(([name, test]) => {
+      const list = rows.filter(test)
+      if (!list.length) return ''
+      const items = list.map(r => `<li title="${escape(clip(r.what, 900))}"><b>${escape(r.short)}</b><span>${escape(clip(r.where, 70))}</span><span>${escape(clip(r.eta, 48))}</span></li>`).join('')
+      return `<div class="dcol"><h4>${name === 'Both' ? chip('Both') : chip(name)}<span>${list.length} ${list.length === 1 ? 'row' : 'rows'}</span></h4><ul>${items}</ul></div>`
+    }).join('')
     layoutDirty = true
   }
 
@@ -2073,7 +2223,8 @@ const room = (() => {
       const when = r.stopped ? `${span((r.stopped - r.started) * 1000)} long, ended ${span(now - r.stopped * 1000)} ago` : `started ${span(now - r.started * 1000)} ago`
       add(label, `${escape(runName(r))} · ${when}${r.tasks ? ` · ${r.tasks} container${r.tasks > 1 ? 's' : ''}` : ''}`)
     }
-    const what = a.kaggle ? `${a.gpu} per session, ${a.hours} GPU hours a week, sessions of up to 12 h`
+    for (const r of whoOf(snap, null, a)?.rows || []) add('Plan', `${chip(r.people.join(', ') || '—')} ${escape(clip(r.what, 240))}${r.eta ? ` · <i>${escape(clip(r.eta, 60))}</i>` : ''}`)
+    const what = a.kaggle ? `${a.gpu} per session (CPU sessions: 4 vCPU), ${a.hours} GPU hours a week, sessions of up to 12 h`
       : a.monthly ? `GPUs ${a.gpu}, billed per second from ${money(a.monthly, a.currency)} a month` : a.gpu || ''
     inspect.innerHTML = `<h4>${escape(a.provider)} · ${escape(a.owner)}</h4><p>${escape(what)}</p><dl>${rows.join('')}</dl>`
     place(u.el)
@@ -2087,6 +2238,9 @@ const room = (() => {
     const rows = []
     const add = (k, v) => v && rows.push(`<dt>${k}</dt><dd>${v}</dd>`)
     const a = snap.accounts.find(a => a.hosts?.includes(h.name))
+    const w = !h.local && whoOf(snap, h)
+    if (w?.claim) add('Claim', `${chip(w.claim.people[0] || w.claim.owner)} until ${escape(w.claim.until.replace('T', ' '))} · ${escape(clip(w.claim.what, 200))}`)
+    for (const r of w?.rows || []) add('Plan', `${chip(r.people.join(', ') || '—')} ${escape(clip(r.what, 240))}${r.eta ? ` · <i>${escape(clip(r.eta, 60))}</i>` : ''}`)
     if (h.local) {
       add('Load', `${h.load.toFixed(2)} over ${h.threads} threads`)
       add('Role', 'where this page runs; not part of the fleet')

@@ -20,6 +20,12 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 PORT = int(os.environ.get('MORUMORI_DASHBOARD_PORT', 8765))
 HOSTS = (f'127.0.0.1:{PORT}', f'localhost:{PORT}')
+# MORUMORI_DASHBOARD_BIND (an address, e.g. the machine's Tailscale one) lets the other people of the
+# tailnet read the page; MORUMORI_DASHBOARD_NAMES lists the names they reach it by (nimue,
+# nimue.tail1234.ts.net). Only this computer itself may start or move a game (POST).
+BIND = os.environ.get('MORUMORI_DASHBOARD_BIND', '127.0.0.1')
+VIEWERS = HOSTS + tuple(f'{name}:{PORT}' for name in [BIND, *os.environ.get('MORUMORI_DASHBOARD_NAMES', '').split(',')]
+                        if name and name != '127.0.0.1')
 # Lines of the self-play journal further apart than this count as a pause, not generation time.
 PAUSE = 600
 lock = Lock()
@@ -145,7 +151,7 @@ def stats_tag():
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.headers.get('Host') not in HOSTS:
+        if self.headers.get('Host') not in VIEWERS:
             return self.send_error(403)
         tag = None
         if self.path == '/':
@@ -228,10 +234,11 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     os.chdir(ROOT)
-    with ThreadingHTTPServer(('127.0.0.1', PORT), Handler) as server:
-        url = f'http://127.0.0.1:{PORT}/'
+    with ThreadingHTTPServer((BIND, PORT), Handler) as server:
+        url = f'http://{BIND}:{PORT}/'
         print(url, flush=True)
-        webbrowser.open(url)
+        if BIND == '127.0.0.1':
+            webbrowser.open(url)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

@@ -2597,7 +2597,19 @@ them for tested. Sources in `TODO.md`, `docs/search-audit.md` and
   the same bench-1113152 build (oci4 from 20261216T161206Z on, aws1-8 from
   T1431), then a node-clock match between them on an ARM machine. Until it
   is decided, keep `-dfrc250-` files out of other trainings (glob them out).
-- Result: pending.
+- Result (2026-12-17, Alex's agent, run in Nimue `data/runs/20261217-dfrc/`):
+  two 768 nets of 0.2.6's recipe, 4 passes: `ab-std-768` on 50 `-n1250-`
+  files (798M records), `ab-dfrc-768` on 10 `-dfrc250-` files (687M of
+  6.4B; the counts were not equal, dfrc has 14% fewer). Both reproduced
+  exactly by the engine on 200 positions. Held-out loss 0.002998 against
+  0.003084, on different held-out sets, so not comparable. Then 600 games
+  `dfrc` against `std` at 5+0.05 real clock, book v1, Nimue fast cores
+  (not the planned ARM node clock): **+1.2 +/- 14.7** (nElo +2.2 +/- 27.8),
+  W 127 L 125 D 348.
+- Verdict: inconclusive. No sign of harm with 14% fewer records, no sign
+  of a gain either; 600 games cannot see the few Elo that diversity could
+  bring. The rule to keep `-dfrc250-` files out of trainings stands until
+  Alex decides otherwise.
 
 ### More deep data (`bigdata`) and 16 mirrored king buckets (`kb16`), 2026-12-16/17
 

@@ -1828,6 +1828,7 @@ const room = (() => {
     const byHost = new Map(), zones = new Map()
     const zone = name => zones.get(name) || zones.set(name, {name, accounts: [], hosts: []}).get(name)
     for (const a of d.accounts) {
+      if (a.codespaces) continue  // Owner-only CPU boxes are listed in the budgets table, not the live fleet.
       for (const h of a.hosts || []) byHost.set(h, a)
       zone(a.hosts ? a.provider : 'Cloud GPUs').accounts.push(a)
     }
@@ -2068,6 +2069,16 @@ const room = (() => {
         using = `<b>${Math.round(busy)}</b> of ${number(threads)} threads busy${up < hs.length ? ` · ${hs.length - up} not answering` : ''}`
         const jobs = hs.flatMap(h => [...(h.train || []).map(t => t.name), ...(h.matches || []).map(() => 'match'), ...(h.datagen?.threads ? ['self-play'] : [])])
         if (jobs.length) using += `<small>${escape([...new Set(jobs)].join(', '))}</small>`
+      } else if (a.codespaces) {
+        gives = a.core_hours ? `${a.cores} vCPU · ${a.core_hours} core-hours/month` : 'Allowance not confirmed'
+        if (a.core_hours && a.live?.used != null) {
+          left = `<b>${Math.max(0, a.core_hours - a.live.used).toFixed(1)} core-hours</b><small>Based on reported usage</small>`
+        }
+        const boxes = a.live?.boxes
+        const state = {Available: 'Running', Shutdown: 'Stopped', ShuttingDown: 'Stopping', Archived: 'Archived'}
+        using = boxes == null ? (a.cores ? 'Status visible to owner only' : 'Setup not confirmed')
+          : boxes.length ? boxes.map(b => `<small>${escape(b.displayName)} · ${escape(state[b.state] || b.state)}</small>`).join('')
+          : 'No Codespace for this repo'
       } else if (a.kaggle) {
         gives = `${escape(a.gpu)} GPU sessions, ${a.hours} h a week · ${a.cpu || 0} CPU sessions (4 vCPU) at once${a.tpu ? ` · ${a.tpu} TPU h a week` : ''}`
         const cpu = running.filter(selfPlay).length, gpu = running.length - cpu

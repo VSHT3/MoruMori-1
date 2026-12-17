@@ -57,7 +57,7 @@ pub struct Head {
 pub struct Input {
     bytes: MaybeUninit<[u8; HIDDEN]>,
     /// Bit b of the set: block b (bytes 4b..4b+4) is not zero.
-    bits: [u64; WORDS],
+    bits: [u8; WORDS * 8],
 }
 
 const WORDS: usize = (HIDDEN / 4).div_ceil(64);
@@ -66,7 +66,7 @@ impl Input {
     #[inline(always)]
     pub fn new() -> Input {
         const { assert!(HIDDEN % 64 == 0) };
-        Input { bytes: MaybeUninit::uninit(), bits: [0; WORDS] }
+        Input { bytes: MaybeUninit::uninit(), bits: [0; WORDS * 8] }
     }
 
     #[inline(always)]
@@ -74,18 +74,21 @@ impl Input {
         self.bytes.as_mut_ptr().cast()
     }
 
-    /// Marks the blocks `block + k` for the bits k set in `mask`; `block` is
-    /// a multiple of 4 and the mask at most 8 bits, so it stays in one word.
-    #[allow(dead_code)]
+    /// Overwrite the eight bits for 32 consecutive input bytes.
     #[inline(always)]
-    fn mark(&mut self, mask: u32, block: usize) {
-        self.bits[block / 64] |= (mask as u64) << (block % 64);
+    fn mark(&mut self, mask: u8, byte: usize) {
+        self.bits[byte / 32] = mask;
+    }
+
+    #[inline(always)]
+    fn words(&self) -> impl Iterator<Item = u64> + '_ {
+        self.bits.chunks_exact(8).map(|w| u64::from_le_bytes(w.try_into().unwrap()))
     }
 
     /// The blocks that are not zero, in increasing order.
     #[allow(dead_code)]
     fn blocks(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..WORDS * 64).filter(|&b| self.bits[b / 64] >> (b % 64) & 1 != 0)
+        (0..WORDS * 64).filter(|&b| self.bits[b / 8] >> (b % 8) & 1 != 0)
     }
 }
 
@@ -286,9 +289,13 @@ mod scalar {
             let b = acc[j + h].clamp(0, 255) as u32;
             unsafe { *out.add(base + j) = ((a * b + 256) >> 9) as u8 };
         }
-        for block in (base..base + h).step_by(4) {
-            let word = unsafe { out.add(block).cast::<u32>().read_unaligned() };
-            l1.mark((word != 0) as u32, block / 4);
+        for byte in (base..base + h).step_by(32) {
+            let mut mask = 0;
+            for k in 0..8 {
+                let word = unsafe { out.add(byte + 4 * k).cast::<u32>().read_unaligned() };
+                mask |= ((word != 0) as u8) << k;
+            }
+            l1.mark(mask, byte);
         }
     }
 
@@ -347,8 +354,8 @@ mod avx2 {
                 _mm256_storeu_si256(out.add(j).cast(), v);
                 // Every byte is at most 127, so a block is not zero exactly
                 // when it is positive as a 32-bit number.
-                let mask = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(v, zero))) as u32;
-                l1.mark(mask, (base + j) / 4);
+                let mask = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(v, zero))) as u8;
+                l1.mark(mask, base + j);
                 j += 32;
             }
         }
@@ -382,8 +389,7 @@ mod avx2 {
             // multiply-add takes five cycles before its sum can take the
             // next one, and two can start every cycle.
             let mut s = [_mm256_setzero_si256(); 8];
-            for (word, &bits) in l1.bits.iter().enumerate() {
-                let mut bits = bits;
+            for (word, mut bits) in l1.words().enumerate() {
                 macro_rules! next {
                     ($k:expr) => {{
                         if bits == 0 {
@@ -445,23 +451,26 @@ mod neon {
     #[inline(always)]
     pub unsafe fn transform(l1: &mut Input, base: usize, mut acc: impl FnMut(usize) -> int16x8_t) {
         unsafe {
-            static BITS: [u32; 4] = [1, 2, 4, 8];
-            let bits = vld1q_u32(BITS.as_ptr());
+            static BITS: [u16; 8] = [1, 2, 4, 8, 16, 32, 64, 128];
+            let bits = vld1q_u16(BITS.as_ptr());
             let out = l1.bytes().add(base);
             let h = HIDDEN / 2;
-            let mut j = 0;
-            while j < h {
+            let mut product = |j| {
                 // Saturating to bytes clamps to 0..=255.
                 let a = vcombine_u8(vqmovun_s16(acc(j)), vqmovun_s16(acc(j + 8)));
                 let b = vcombine_u8(vqmovun_s16(acc(h + j)), vqmovun_s16(acc(h + j + 8)));
                 let lo = vrshrq_n_u16::<9>(vmull_u8(vget_low_u8(a), vget_low_u8(b)));
                 let hi = vrshrq_n_u16::<9>(vmull_high_u8(a, b));
-                let v = vuzp1q_u8(vreinterpretq_u8_u16(lo), vreinterpretq_u8_u16(hi));
-                vst1q_u8(out.add(j), v);
-                let w = vreinterpretq_u32_u8(v);
-                let mask = vaddvq_u32(vandq_u32(vtstq_u32(w, w), bits));
-                l1.mark(mask, (base + j) / 4);
-                j += 16;
+                vuzp1q_u8(vreinterpretq_u8_u16(lo), vreinterpretq_u8_u16(hi))
+            };
+            for j in (0..h).step_by(32) {
+                let lo = product(j);
+                let hi = product(j + 16);
+                vst1q_u8_x2(out.add(j), uint8x16x2_t(lo, hi));
+                let lo = vreinterpretq_u32_u8(lo);
+                let hi = vreinterpretq_u32_u8(hi);
+                let nonzero = vmovn_high_u32(vmovn_u32(vtstq_u32(lo, lo)), vtstq_u32(hi, hi));
+                l1.mark(vaddvq_u16(vandq_u16(nonzero, bits)) as u8, base + j);
             }
         }
     }
@@ -491,8 +500,7 @@ mod neon {
             let w = head.l1_w.as_ptr().cast::<i8>();
             let x = l1.bytes.as_ptr().cast::<i32>();
             let mut s = [vdupq_n_s32(0); 8];
-            for (word, &bits) in l1.bits.iter().enumerate() {
-                let mut bits = bits;
+            for (word, mut bits) in l1.words().enumerate() {
                 macro_rules! next {
                     ($k:expr) => {{
                         if bits == 0 {

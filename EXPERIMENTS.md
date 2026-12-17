@@ -92,6 +92,8 @@ marked *uncertain*.
 | One fitted gate for quiet moves | +16.3 +/- 11.9 (25k nodes), -0.9 +/- 3.8 node clock 3+0.03 | rejected |
 | Three pairs of small changes (`search/small-changes`) | +7.7 +/- 4.9 node clock 3+0.03 (mirrored design), -7.0 +/- 7.4 direct on the clock 3+0.03 | not confirmed |
 | Search near the defaults (`scripts/climb.py`) | +18.2 +/- 11.0 (25k nodes), +6.4 +/- 13.5 (100k) | method kept |
+| `lmp_mul` 130 (late-move pruning counts up 30%) | -1.23 +/- 4.86 node clock 10+0.1, 4,820 games (H0) | rejected |
+| `f_nmp_fl`: a null move that only just failed low searches one ply shallower | -20.02 +/- 11.85 node clock 10+0.1, 782 games (H0) | rejected |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
 
 ### SPSA tune of all search constants (`scripts/spsa.py`)
@@ -938,6 +940,33 @@ To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
 - Verdict: adopted.
 - Code: merge `bfe412a` (branch `search/prior-bonus`, `8592d55`); the
   merged `search.rs` is byte for byte the tested one. Bench 1066889.
+
+### `f_nmp_fl`: one ply less after a null move that only just failed low
+
+- Date: 2026-12-17.
+- What and why: the idea of Stockfish 96b1f64e, our own code: when the null
+  move fails low by less than `nmp_fl_margin` (20 cp), search the node one
+  ply shallower. Damián's agent.
+- Measured: SPRT `0 10`, node clock 10+0.1 at rate 2900, `f_nmp_fl=1`
+  against off in the tune build of `search/nmp-fl` `be2320a` (bench 1142237
+  off, 1103295 on), book v4, oci5, 24 at a time.
+- Result: **H0, -20.02 +/- 11.85** (nElo -41.2 +/- 24.4), 782 games, W 175
+  L 220 D 387, Ptnml [3, 107, 214, 66, 1], LLR -2.96.
+- Verdict: rejected. A clear loss, so the 60+0.6 run was not played; other
+  margins were not tried.
+- Code: branch `search/nmp-fl` `be2320a`, not in `main`.
+
+### `lmp_mul` 130: later late-move pruning
+
+- Date: 2026-12-17.
+- What and why: the largest effect of the factorial screen nobody had
+  followed up: 30% more quiet moves before late-move pruning stops them.
+- Measured: SPRT `0 10`, node clock 10+0.1, `lmp_mul=130` against 100 in
+  the tune build of `search/tunables` `505949e`, book v4, oci5, 24 at a time.
+- Result: **H0, -1.23 +/- 4.86** (nElo -2.5 +/- 9.8), 4,820 games, W 1182
+  L 1199 D 2439, Ptnml [15, 536, 1328, 513, 18], LLR -2.99.
+- Verdict: rejected. The screen's gain did not repeat.
+- Code: an option of branch `search/tunables` `505949e`; nothing in `main`.
 
 ### `f_se_alt`: the singular search's alternative move tried second
 

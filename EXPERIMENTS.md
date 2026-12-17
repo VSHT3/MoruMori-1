@@ -2644,26 +2644,36 @@ node count unchanged unless noted.
   `update_transform` is 27% of the search thread's samples (after captures
   13%, after quiet moves 12%, null moves 1%), the first layer 12%, the
   rest of `evaluate` 6%, `refresh` 2%, `output` and the second layer 3%:
-  the network about 51%. With `qs768kb4-big`: 24%, 11%, 5%, 2%, 3%.
+  the network about 51%. With `qs768kb4-big`: 24%, 11%, 5%, 2%, 3%. On
+  x86 (`perf`, a Raptor Lake E-core, `bench 14`, 1024): `evaluate` with
+  everything inlined 47%, `refresh` 4.6%.
 - Measured: node counts unchanged on the M2 and under Rosetta at
   x86-64-v3 (default 1142237, `qs768kb4-big` 986285, `qs1024kb4` 1333800),
-  tests pass on both; speed from interleaved `bench` runs on the M2 (7 to
-  12 rounds; noise about +/-1%). x86 is not timed yet: Rosetta checks
-  exactness only.
+  tests pass on both. Speed on the M2 from interleaved `bench` runs (7 to
+  12 rounds, noise about +/-1%); on x86 from ten paired rounds of `bench
+  15` on one idle core of a rented EPYC 7W83 (Zen 3, x86-64-v3 builds).
 
-  | Change | 768 | 1024 | Verdict |
-  |---|---|---|---|
-  | one mask byte per 32 products, stored directly (NEON reduces eight blocks at once; AVX2 stores its 8-bit movemask) | +3.8% | +4.7% | kept, `59b59b0` |
-  | NEON: 16 weights per load, widened inside the adds and subtracts (`vaddw`/`vsubw`), as AVX2 does | +1.0% | +2.1% | kept, `b91d009` |
-  | first layer's loop counted by the number of set bits instead of a test per block | -0.05% | -0.25% | not kept |
-  | SIMD for the updates of plies on the way (not evaluated themselves) | +0.3% | +0.5% | not kept: noise; such updates are a small share |
+  | Change | M2 768 | M2 1024 | Zen 3 768 | Zen 3 1024 | Verdict |
+  |---|---|---|---|---|---|
+  | one mask byte per 32 products, stored directly (NEON reduces eight blocks at once; AVX2 stores its 8-bit movemask) | +3.8% | +4.7% | +0.7% (both together) | +0.4% (both together) | kept, `59b59b0` |
+  | NEON: 16 weights per load, widened inside the adds and subtracts (`vaddw`/`vsubw`), as AVX2 does | +1.0% | +2.1% | (NEON only) | (NEON only) | kept, `b91d009` |
+  | AVX2: products left in `packus` order, first-layer weights stored to match (`slot`), no lane permute | (AVX2 only) | (AVX2 only) | +1.7% | +1.8% | kept, `c5813bb` |
+  | first layer's loop counted by the number of set bits instead of a test per block | -0.05% | -0.25% | | | not kept |
+  | SIMD for the updates of plies on the way (not evaluated themselves) | +0.3% | +0.5% | | | not kept: noise; such updates are a small share |
 
-- Not tried yet, for x86: storing the products in the order `packus`
-  leaves them, with the first-layer weights permuted to match (saves the
-  lane permute per 32 products, Stockfish's arrangement); on Intel the
-  8-to-16-bit widening and the packing share one shuffle port.
-- Verdict: the two kept changes go to `main` once a timing on an x86 lane
-  (Zen 4) shows no loss there.
+  Format 2 is unchanged by all of them (its code is not touched).
+- Build option, not a code change: an AVX-VNNI build (`-C
+  target-feature=+avxvnni`, Intel from Alder Lake on) is +3.1% (768) and
+  +3.8% (1024) over plain x86-64-v3 on a Raptor Lake P-core (eight paired
+  rounds of `bench 14`). Worth a second binary in the CCRL package. Zen 4
+  has VNNI only in its AVX-512 form, which our code does not use yet.
+- Not done: a cheaper first layer without VNNI (two blocks' `maddubs`
+  summed in 16 bits) is exact only if every first-layer weight is within
+  +/-64; trained nets have a few above (12 of 98,304 in `qs768kb4-big`, up
+  to 113; 3 of 131,072 in `qs1024kb4`). Clipping them in training (QAT)
+  would allow it.
+- Verdict: the three kept changes go to `main` (exact, node counts
+  unchanged).
 
 ### Network inference speed (huge pages, prefetch, reductions), 2026-12-16
 

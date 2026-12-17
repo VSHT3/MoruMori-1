@@ -57,6 +57,23 @@ as a reference. Supported Macs report estimated whole-process power,
 not neural-network-only power or training energy. The statistics never
 start a search, poll a running engine or change its settings.
 
+**Compute room** (top right) shows every machine in `scripts/hosts.conf`
+as a box with one light per thread. Each light shows what that thread is
+doing: self-play, a match, a rescore or training. Fans turn with the load,
+and GPU fans turn at the card's own fan speed. Every box is wired to the
+fleet's self-play rate in the middle. Each account shows how much it has
+left: Oracle spend and Kaggle hours are read live, and the rest is worked
+out from the figures in `dashboard/fleet.json`. Hover a box for its
+details.
+
+The room asks the machines only while it is open and stops 10 seconds
+after it closes. It goes through one ssh session to Nimue
+(`MORUMORI_FLEET_VIA`, default `nimue`). The probe only reads, runs
+at the lowest priority and stays off Nimue's match cores. oci5 and oci6,
+and any machine playing a real-clock match, are asked at most once every
+5 minutes.
+Without access to Nimue the room shows the machines without live numbers.
+
 **Models** lists each `v*` tag with the results its HISTORY entry reports.
 **Play** opens a board: play any released version, or pick two versions
 to watch them play each other. While two versions play, a bar beside the

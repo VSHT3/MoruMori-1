@@ -243,10 +243,105 @@ dialog::backdrop{background:rgb(31 30 28/.42)}
 #gnav{justify-content:center;gap:6px}#gnav button{background:var(--wash);color:var(--ink);min-width:54px;font-size:1.05rem}
 #close{position:absolute;right:12px;top:8px;font-size:1.3rem}
 @media(max-width:820px){#game{grid-template-columns:1fr}#board{--sq:min(calc(10vw - 5px),60px)}dialog{padding:18px}}
+
+/* Compute room */
+#door{display:inline-flex;align-items:center;gap:9px;padding:6px 12px 6px 10px;border-radius:7px;background:#1B1916;color:#F0EEEB;font-weight:550;box-shadow:inset 0 0 0 1px #34312E;transition:background .2s,box-shadow .2s}
+#door:hover{background:#26231F;color:#fff;box-shadow:inset 0 0 0 1px #4A4642}
+#door[hidden]{display:none}
+#door .rack{display:flex;align-items:flex-end;gap:2px;height:16px}
+#door .rack i{position:relative;width:3px;border-radius:1px;background:#3A3632;overflow:hidden}
+#door .rack i:after{content:'';position:absolute;inset:auto 0 0;height:calc(var(--u,0) * 100%);background:var(--c,#66635E);transition:height .8s var(--ease),background .8s}
+@media(prefers-reduced-motion:no-preference){#door:hover .rack i{animation:wake .7s var(--ease) both;animation-delay:calc(var(--i) * 22ms)}}
+@keyframes wake{40%{background:#8C8780}}
+html.in-room{overflow:hidden}
+#room{--bg:#110F0D;--unit:#1B1916;--rline:#34312E;--rline2:#4A4642;--rink:#F0EEEB;--rink2:#C9C7C3;--rmuted:#9B9893;--rfaint:#6B6864;
+ --self:#61BCF0;--match:#F2BA53;--rescore:#6FD395;--train:#C78AEB;--idle:#66635E;--down:#EB6459;--paused:#EF8F51;--wait:#3A3632;--hub:clamp(250px,24vw,330px);
+ position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border-radius:0;box-shadow:none;
+ background:radial-gradient(1100px 760px at 50% 46%,#1B1814,var(--bg) 72%) fixed;color:var(--rink2);overflow:auto;overscroll-behavior:contain;color-scheme:dark}
+#room[open]{animation:none}
+#room::backdrop{background:transparent}
+#room :focus-visible{outline-color:var(--self)}
+#wire{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+.room-in{position:relative;min-height:100%;display:flex;flex-direction:column}
+.room-bar{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:18px 28px 4px}
+#leave{color:var(--rmuted);margin-left:-10px;font-size:.86rem}#leave:hover{color:var(--rink)}
+#signal{font-size:.8rem;color:var(--rmuted);text-align:right}
+#signal:before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--rfaint);margin-right:8px;vertical-align:1px}
+#signal.live:before{background:var(--rescore)}#signal.offline:before{background:var(--down)}
+#floor{flex:1;display:grid;grid-template-columns:minmax(0,1fr) var(--hub) minmax(0,1fr);gap:28px 72px;align-items:start;padding:22px 40px 56px}
+.wing{display:flex;flex-direction:column;gap:34px;min-width:0}
+#core{position:sticky;top:max(16px,calc(50vh - var(--hub) / 2 - 64px));display:flex;flex-direction:column;align-items:center}
+#hub{width:var(--hub);height:var(--hub);border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+#flow{font:600 clamp(2.1rem,3.2vw,2.9rem)/1 var(--display);letter-spacing:-.03em;color:var(--rink);font-variant-numeric:tabular-nums}
+#hub .unitname{font-size:.8rem;color:var(--rmuted);margin-top:7px}
+#spark{width:56%;height:30px;margin:14px 0 6px;overflow:visible}
+#haul{font:500 .74rem var(--mono);color:var(--rmuted);min-height:1.2em}
+#tally{display:grid;grid-template-columns:1fr 1fr;gap:14px 26px;margin-top:20px;width:100%}
+#tally dt{color:var(--rmuted);font-size:.74rem}#tally dd{font:500 1.02rem var(--display);color:var(--rink);margin-top:1px;white-space:nowrap}
+.zone{display:flex;flex-direction:column;gap:10px}
+.zone-head{display:flex;align-items:baseline;gap:6px 12px;flex-wrap:wrap}
+.zone-head h3{margin:0;font:620 .92rem var(--sans);color:var(--rink)}
+.zone-head small{color:var(--rmuted);font-size:.76rem}
+.wing.left .zone-head{justify-content:flex-end}
+.meters{display:flex;flex-wrap:wrap;gap:6px 18px;width:100%}.wing.left .meters{justify-content:flex-end}
+.units{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start}.wing.left .units{justify-content:flex-end}
+.unit{position:relative;display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px 12px 9px;border:1px solid var(--rline);border-radius:10px;background:linear-gradient(#211E1B,var(--unit) 40%);color:var(--rink2);transition:border-color .2s,opacity .5s}
+.unit:hover,.unit:focus-visible{border-color:var(--rline2)}
+.uhead{display:flex;align-items:center;gap:7px;font:600 .78rem var(--mono);color:var(--rink)}
+.uhead span{margin-left:auto;padding-left:10px;font-weight:450;color:var(--rmuted)}
+.led{flex:none;width:6px;height:6px;border-radius:50%;background:var(--wait);transition:background .5s,box-shadow .5s}
+.unit.on .led{background:var(--k);box-shadow:0 0 6px var(--k)}
+.unit.on[data-k=idle] .led,.unit.on[data-k=wait] .led{box-shadow:none}
+@media(prefers-reduced-motion:no-preference){.unit.on[data-k=down] .led{animation:blink 1.6s steps(2,jump-none) infinite}}
+@keyframes blink{50%{opacity:.25}}
+.ubody{display:flex;align-items:center;gap:12px}
+.cores{display:grid;grid-template-columns:repeat(var(--cols),8px);gap:3px;transition:opacity .6s}
+.unit:not(.on) .cores{opacity:.55}
+.cores i{width:8px;height:8px;border-radius:2px;background:var(--k);opacity:.2;transition:opacity .9s linear,background .6s}
+.cores i[data-k=match]{background:var(--match)}.cores i[data-k=self]{background:var(--self)}
+.cores i.hot{box-shadow:0 0 5px color-mix(in oklab,var(--k) 70%,transparent)}.cores i[data-k=match].hot{box-shadow:0 0 5px color-mix(in oklab,var(--match) 70%,transparent)}
+.fan{flex:none;width:var(--s);height:var(--s);color:#55524F}
+.fan svg{display:block;width:100%;height:100%;overflow:visible}
+.fan .ring{fill:#141210;stroke:var(--rline);stroke-width:3}
+.fan .rotor path{fill:currentColor}.fan .hub{fill:#2A2724;stroke:#4A4642;stroke-width:2}.fan .cap{fill:#6B6864}
+.fan .blur{fill:currentColor;opacity:0}
+.ufoot{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:.74rem;color:var(--rmuted);white-space:nowrap}
+.ufoot b{font:500 .78rem var(--mono);color:var(--rink)}
+.job:before{content:'';display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--k);margin-right:6px;vertical-align:1px}
+.acct{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;font-size:.72rem;color:var(--rmuted);white-space:nowrap}
+.acct:empty{display:none}.acct b{font:500 .74rem var(--mono);color:var(--rink2)}
+.tank{height:3px;border-radius:2px;background:#2A2724;overflow:hidden;min-width:28px}
+.tank i{display:block;height:100%;background:var(--rink2);border-radius:inherit;transition:width .8s var(--ease)}
+.tank.low i{background:var(--paused)}
+.gauge{display:grid;grid-template-columns:auto 64px auto;align-items:center;gap:8px;font-size:.74rem;color:var(--rmuted);white-space:nowrap}
+.gauge b{font:500 .78rem var(--mono);color:var(--rink)}
+.gpu{display:flex;align-items:center;gap:9px;padding:6px 9px 6px 6px;border-radius:7px;background:#151311;border:1px solid var(--rline);transition:border-color .5s,box-shadow .5s}
+.gpu.busy{border-color:color-mix(in oklab,var(--train) 60%,var(--rline))}
+.gpu .pair{display:flex;gap:3px}
+.gpu p{display:flex;flex-direction:column;gap:1px;font-size:.7rem;color:var(--rmuted);line-height:1.3;white-space:nowrap}
+.gpu p b{font:600 .72rem var(--mono);color:var(--rink)}
+.unit.small{padding:8px 10px 7px;gap:6px}.unit.small .ubody{gap:8px}.unit.small .ufoot{justify-content:flex-end}
+.unit.cloud{width:178px;gap:6px}
+.unit.cloud .big{font:600 1.35rem/1.1 var(--display);color:var(--rink);letter-spacing:-.02em}
+.unit.cloud .big small{font:500 .74rem var(--sans);color:var(--rmuted);margin-left:5px;letter-spacing:0}
+.unit.cloud p{font-size:.72rem;color:var(--rmuted)}
+.unit.cloud .tank{margin:2px 0}
+#inspect{position:fixed;z-index:3;width:300px;padding:12px 14px;border-radius:10px;background:#26231F;border:1px solid var(--rline2);font-size:.76rem;line-height:1.45;color:var(--rink2);pointer-events:none;opacity:0;transition:opacity .14s}
+#inspect.show{opacity:1}
+#inspect h4{margin:0 0 2px;font:600 .86rem var(--mono);color:var(--rink)}
+#inspect>p{margin:0 0 8px;color:var(--rmuted)}
+#inspect dl{display:grid;grid-template-columns:62px 1fr;gap:3px 10px;margin:0}
+#inspect dt{color:var(--rmuted)}#inspect dd{margin:0;color:var(--rink2)}
+@media(max-width:1060px){
+ #floor{grid-template-columns:1fr;padding:12px 20px 48px}
+ #core{position:static;order:-1;margin-bottom:12px}
+ .wing.left .units,.wing.left .zone-head,.wing.left .meters{justify-content:flex-start}
+}
+@media(max-width:600px){#door .label{display:none}.room-bar{padding:14px 16px 4px}}
 </style>
 <header>
  <div class="brand"><svg width="26" height="28" viewBox="0 0 32 34" aria-hidden="true"><path fill="currentColor" d="M3 32v-3h26v3zM5 26c0-6 10-9 10-15l-7 7-6-3L12 3V0l5 3c10 2 11 14 11 23h-5c0-8-1-14-5-17 3 6 2 10-5 17z"/><circle cx="11.5" cy="9.5" r="1.3" fill="var(--paper)"/></svg><h1 id="name">MoruMori-1</h1><span class="pill" id="version">—</span></div>
- <div class="row"><span id="status" role="status">Connecting</span><button id="open" class="solid">Play</button></div>
+ <div class="row"><span id="status" role="status">Connecting</span><button id="door" aria-label="Open the compute room" hidden><span class="rack" aria-hidden="true"></span><span class="label">Compute room</span></button><button id="open" class="solid">Play</button></div>
 </header>
 <main>
 <div id="hero">
@@ -352,6 +447,21 @@ dialog::backdrop{background:rgb(31 30 28/.42)}
    <table id="review" hidden></table>
   </div>
  </div>
+</dialog>
+<dialog id="room" aria-label="Compute room">
+ <canvas id="wire" aria-hidden="true"></canvas>
+ <div class="room-in">
+  <div class="room-bar"><button id="leave">← Statistics</button><span id="signal" role="status"></span></div>
+  <div id="floor">
+   <div class="wing left" id="wingL"></div>
+   <div id="core">
+    <div id="hub"><strong id="flow">—</strong><span class="unitname">positions a second</span><svg id="spark" aria-hidden="true"></svg><span id="haul"></span></div>
+    <dl id="tally"></dl>
+   </div>
+   <div class="wing right" id="wingR"></div>
+  </div>
+ </div>
+ <div id="inspect" aria-hidden="true"></div>
 </dialog>
 <footer><span id="since"></span><span>Sources: data/, results/, HISTORY.md, git tags, dashboard/target.json</span></footer>
 <script>
@@ -1515,6 +1625,501 @@ $('gsound').onclick = () => {
 }
 drawSound()
 new ResizeObserver(() => { if (game) drawReview(game) }).observe($('graph'))
+
+// The compute room: every machine of scripts/hosts.conf as a box of its threads, wired into a ring
+// around the fleet's self-play rate. Only /fleet?room makes the server ask the machines, and it
+// stops asking soon after the room closes (dashboard/fleet.py); the door shows the last answer.
+const room = (() => {
+  const dialog = $('room'), canvas = $('wire'), ctx = canvas.getContext('2d'), inspect = $('inspect')
+  const COLOR = {self: '#61BCF0', match: '#F2BA53', rescore: '#6FD395', train: '#C78AEB', idle: '#66635E', down: '#EB6459', paused: '#EF8F51', wait: '#5A5650'}
+  const JOB = {self: 'self-play', match: 'match', rescore: 'rescore', train: 'training', idle: 'idle', down: 'no answer', paused: 'paused', wait: 'waiting'}
+  const SIDE = {Home: 'left', 'Google Cloud': 'left', 'Cloud GPUs': 'left', Oracle: 'right', AWS: 'right'}
+  const BLADES = Array.from({length: 7}, (_, i) => `<path transform="rotate(${(i * 360 / 7).toFixed(1)})" d="M2-12C10-16 16-27 13-40C7-45-3-44-8-39C-11-31-6-19 2-12Z"/>`).join('')
+  const fanHTML = size => `<div class="fan" style="--s:${size}px"><svg viewBox="-50 -50 100 100"><circle class="ring" r="47"/><g class="rotor">${BLADES}</g><circle class="blur" r="41"/><circle class="hub" r="11"/><circle class="cap" r="4"/></svg></div>`
+  let snap = null, units = new Map(), fans = [], signature = '', poller = 0, frame = 0, last = 0, openedAt = 0
+  let shown = null, target = 0, haul = 0, haulText = 0, layoutDirty = true, hub = null, wide = true, dpr = 1, pushed = false, leaving = false
+  const sprites = {}
+
+  const sum = list => list.reduce((a, b) => a + b, 0)
+  const compact = n => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1) + 'k' : n >= 1e3 ? (n / 1e3).toFixed(2) + 'k' : String(Math.round(n))
+  const gb = kb => kb / 1048576
+  const span = ms => {
+    const m = Math.max(0, Math.round(ms / 60000)), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60)
+    return d ? `${d} d ${h} h` : h ? `${h} h ${m % 60} min` : `${m} min`
+  }
+  const money = (n, currency) => (currency === 'EUR' ? '€' : '$') + (n >= 100 || Number.isInteger(n) ? Math.round(n) : n.toFixed(2))
+  const busyOf = h => h.ok && h.cpu ? sum(h.cpu) : 0
+  const kindOf = h => h.ok === false ? 'down' : h.ok == null ? 'wait'
+    : h.matches?.length ? 'match' : h.relabel?.threads ? 'rescore'
+    : h.datagen?.threads && !h.datagen.stopped ? 'self' : h.train?.length ? 'train' : h.flag ? 'paused' : 'idle'
+  // Nimue plays matches on its fast cores 0-15 and makes data on 16-31 (MACHINES.md).
+  const cellKind = (h, i, kind) => h.role === 'gpu' && kind === 'match' && i >= h.threads / 2 && h.datagen?.threads ? 'self' : kind
+
+  function meter(a, now) {
+    const live = a.live
+    if (a.ends) {
+      const end = Date.parse(a.ends + 'T00:00:00Z'), left = end - now, days = left / 864e5
+      const spent = live?.spent != null ? `${money(live.spent, live.currency)} spent` : a.credit ? `${money(a.credit, a.currency)} credit` : ''
+      return {value: `${days >= 2 ? Math.floor(days) + ' d' : span(left)}`, frac: left / ((a.days || 30) * 864e5), note: spent, approx: true}
+    }
+    if (a.credit && a.rate) {
+      const left = Math.max(0, a.credit - a.rate * (now - Date.parse(a.asof)) / 36e5)
+      return {value: '≈ ' + money(left, a.currency), frac: left / a.credit, note: `≈ ${(left / a.rate / 24).toFixed(1)} d at ${money(a.rate, a.currency)}/h`}
+    }
+    if (a.kaggle) {
+      if (!live) return {value: `${a.hours} h`, note: ''}
+      return {value: `${live.left.toFixed(1)} h`, frac: live.left / live.total, note: `of ${Math.round(live.total)} · new in ${span(Date.parse(live.resets) - now)}`}
+    }
+    if (a.monthly) return {value: money(a.monthly, a.currency), note: 'a month'}
+    return null
+  }
+  const tank = frac => `<i class="tank${frac < .2 ? ' low' : ''}"><i style="width:${(Math.max(0, Math.min(1, frac)) * 100).toFixed(1)}%"></i></i>`
+
+  // Door: one bar per machine, as tall as its threads, filled to its last known use.
+  function door(d) {
+    const rack = $('door').querySelector('.rack')
+    const most = Math.max(...d.hosts.map(h => h.threads), 1)
+    if (rack.children.length !== d.hosts.length) rack.innerHTML = d.hosts.map((h, i) => `<i style="--i:${i}"></i>`).join('')
+    d.hosts.forEach((h, i) => {
+      const bar = rack.children[i], kind = kindOf(h)
+      bar.style.height = Math.max(5, Math.round(16 * Math.sqrt(h.threads / most))) + 'px'
+      bar.style.setProperty('--u', h.ok ? Math.min(1, busyOf(h) / h.threads).toFixed(2) : 0)
+      bar.style.setProperty('--c', COLOR[kind])
+    })
+    $('door').hidden = false
+  }
+  async function peek() {
+    try {
+      const response = await fetch('/fleet', {cache: 'no-store'})
+      if (!response.ok) return
+      snap = await response.json()
+      door(snap)
+      if (location.hash === '#room') enter(true)
+    } catch {}
+  }
+
+  function build(d) {
+    const byHost = new Map(), zones = new Map()
+    const zone = name => zones.get(name) || zones.set(name, {name, accounts: [], hosts: []}).get(name)
+    for (const a of d.accounts) {
+      for (const h of a.hosts || []) byHost.set(h, a)
+      zone(a.hosts ? a.provider : 'Cloud GPUs').accounts.push(a)
+    }
+    for (const h of d.hosts) zone(byHost.get(h.name)?.provider || 'Other').hosts.push(h)
+    if (d.local) zone('Home').hosts.push({...d.local, local: true})
+    const wings = {left: $('wingL'), right: $('wingR')}
+    for (const w of Object.values(wings)) w.replaceChildren()
+    units = new Map(); fans = []
+    for (const z of zones.values()) {
+      const weight = w => sum([...w.querySelectorAll('.cores i, .unit')].map(() => 1))
+      const side = SIDE[z.name] || (weight(wings.left) <= weight(wings.right) ? 'left' : 'right')
+      const el = element('div', '', wings[side]); el.className = 'zone'
+      const head = element('div', '', el); head.className = 'zone-head'
+      element('h3', z.name, head)
+      const owners = [...new Set(z.accounts.map(a => a.owner))]
+      const sub = z.name === 'Oracle' ? `${z.accounts.length} trials` : z.name === 'Cloud GPUs' ? 'Kaggle and Modal' : owners.join(' and ')
+      if (sub) element('small', sub, head)
+      const shared = z.accounts.filter(a => a.hosts?.length > 1)
+      if (shared.length) { const m = element('div', '', head); m.className = 'meters'; m.dataset.accounts = shared.map(a => d.accounts.indexOf(a)).join(' ') }
+      const box = element('div', '', el); box.className = 'units'
+      for (const h of z.hosts) {
+        const small = h.threads <= 4 && !h.local
+        const u = element('article', '', box)
+        u.className = 'unit' + (small ? ' small' : ''); u.tabIndex = 0; u.dataset.host = h.name
+        const acct = byHost.get(h.name)
+        u.innerHTML = `<div class="uhead"><i class="led"></i><b>${escape(h.local ? 'this computer' : h.name)}</b><span>${h.local ? escape(h.chip || '') : h.threads}</span></div>
+          <div class="ubody">${h.fanless ? '' : fanHTML(small ? 28 : 42)}<div class="cores" style="--cols:${Math.min(8, h.threads)}">${'<i></i>'.repeat(h.threads)}</div></div>
+          <div class="gpus"></div><div class="ufoot"><span class="job"></span><b class="val"></b></div><div class="acct"></div>`
+        const entry = {name: h.name, el: u, local: !!h.local, threads: h.threads, cells: [...u.querySelectorAll('.cores i')], fans: [], gpus: 0,
+          account: acct && acct.hosts.length === 1 ? d.accounts.indexOf(acct) : -1, wired: !h.local, grow: 0, bootAt: Infinity, emit: 0, flash: 0, parts: [], kind: 'wait', util: 0, pps: 0}
+        const fan = u.querySelector('.fan')
+        if (fan) entry.fans.push(addFan(fan, 'cpu', entry))
+        u.onpointerenter = u.onfocus = () => show(entry)
+        u.onpointerleave = u.onblur = () => inspect.classList.remove('show')
+        units.set(h.name, entry)
+      }
+      for (const a of z.accounts.filter(a => !a.hosts)) {
+        const u = element('article', '', box); u.className = 'unit cloud on'; u.dataset.k = 'idle'; u.dataset.account = d.accounts.indexOf(a)
+        u.innerHTML = `<div class="uhead"><i class="led"></i><b>${escape(a.provider)}</b><span>${escape(a.owner)}</span></div><div class="big"></div><i class="tank"><i></i></i><p class="cnote"></p><p>${escape(a.gpu || '')}</p>`
+      }
+    }
+    layoutDirty = true
+  }
+  function addFan(node, kind, unit) {
+    const f = {node, unit, rotor: node.querySelector('.rotor'), blur: node.querySelector('.blur'), a: Math.random() * 360, v: 0, target: 0, kind, shownBlur: -1}
+    fans.push(f)
+    return f
+  }
+
+  function update(d) {
+    snap = d
+    door(d)
+    const sig = JSON.stringify([d.hosts.map(h => [h.name, h.threads, h.role]), d.accounts.map(a => [a.provider, a.owner, a.hosts]), d.local?.name])
+    if (sig !== signature) { signature = sig; build(d) }
+    const now = Date.now()
+    const hosts = d.local ? [...d.hosts, {...d.local, ok: true, local: true, cpu: Array(d.local.threads).fill(Math.min(1, d.local.load / d.local.threads))}] : d.hosts
+    for (const h of hosts) {
+      const u = units.get(h.name)
+      if (!u) continue
+      const kind = h.local ? 'idle' : kindOf(h), busy = busyOf(h)
+      u.kind = kind; u.util = h.ok ? busy / h.threads : 0; u.host = h
+      u.el.dataset.k = kind
+      u.el.style.setProperty('--k', COLOR[kind])
+      if (h.ok != null && u.bootAt === Infinity) u.bootAt = performance.now() + bootDelay(u)
+      u.cells.forEach((cell, i) => {
+        const value = h.ok && h.cpu ? Math.max(0, Math.min(1, h.cpu[i] ?? 0)) : 0
+        const opacity = (0.2 + 0.8 * value).toFixed(2), ck = cellKind(h, i, kind)
+        if (cell.style.opacity !== opacity) cell.style.opacity = opacity
+        if (cell.dataset.k !== ck) cell.dataset.k = ck
+        cell.classList.toggle('hot', value > .7)
+      })
+      const footer = u.el.querySelector('.ufoot'), job = footer.firstChild, val = footer.lastChild
+      let text = ''
+      if (kind === 'self') text = compact(h.datagen.rate) + '/s'
+      else if (kind === 'rescore') text = compact(h.relabel.rate) + '/s'
+      else if (kind === 'match') {
+        const logged = h.matches.find(m => m.game)
+        text = logged ? `${number(logged.game)} / ${number(logged.of)}` : `${sum(h.matches.map(m => m.concurrency))} games`
+      } else if (kind === 'train') text = h.train[0]
+      else if (h.ok) text = Math.round(u.util * 100) + '%'
+      job.textContent = u.el.classList.contains('small') ? '' : h.local ? `load ${h.load.toFixed(1)}` : JOB[kind]
+      val.textContent = text
+      // GPUs: a small card with two fans at the card's own fan speed
+      const gpus = h.ok ? h.gpus || [] : []
+      const box = u.el.querySelector('.gpus')
+      if (gpus.length !== u.gpus) {
+        u.gpus = gpus.length
+        box.innerHTML = gpus.map(() => `<div class="gpu"><div class="pair">${fanHTML(26)}${fanHTML(26)}</div><p><b></b><span></span><span></span></p></div>`).join('')
+        fans = fans.filter(f => f.kind === 'cpu' || document.contains(f.node))
+        u.fans = u.fans.filter(f => f.kind === 'cpu')
+        box.querySelectorAll('.gpu').forEach((card, i) => card.querySelectorAll('.fan').forEach(node => { const f = addFan(node, 'gpu', u); f.gpu = i; u.fans.push(f) }))
+        layoutDirty = true
+      }
+      gpus.forEach((g, i) => {
+        const card = box.children[i], lines = card.querySelectorAll('p > *')
+        card.classList.toggle('busy', g.util >= 10)
+        lines[0].textContent = g.name.replace(/^NVIDIA GeForce /, '')
+        lines[1].textContent = `${Math.round(g.util ?? 0)}% · ${(g.mem[0] / 1024).toFixed(1)} of ${Math.round(g.mem[1] / 1024)} GB`
+        lines[2].textContent = [g.temp != null && `${Math.round(g.temp)} °C`, g.power != null && `${Math.round(g.power)} W`, g.fan != null && `fan ${Math.round(g.fan)}%`].filter(Boolean).join(' · ')
+      })
+      for (const f of u.fans) {
+        if (f.kind === 'cpu') f.target = h.ok ? 0.12 + 2.5 * u.util : 0
+        else { const g = gpus[f.gpu]; f.target = !g ? 0 : g.fan != null ? (g.fan ? 0.08 + 2.7 * g.fan / 100 : 0) : 0.1 + 2.4 * (g.util ?? 0) / 100 }
+      }
+      const acct = u.el.querySelector('.acct')
+      const m = u.account >= 0 && meter(d.accounts[u.account], now)
+      acct.innerHTML = m ? `<b>${escape(m.value)}</b>${m.frac != null ? tank(m.frac) : '<span></span>'}<span>${escape(m.note)}</span>` : ''
+      u.pps = !u.wired || !h.ok ? 0
+        : kind === 'self' ? 0.3 + 5 * Math.sqrt(h.datagen.rate / 40000)
+        : kind === 'rescore' ? 0.3 + 5 * Math.sqrt(h.relabel.rate / 40000)
+        : kind === 'match' ? Math.min(6, 0.3 + 0.12 * sum(h.matches.map(m => m.concurrency)))
+        : kind === 'train' ? 0.5 + 3 * Math.max(...(h.gpus || []).map(g => g.util || 0), 0) / 100 : 0
+    }
+    document.querySelectorAll('#room .meters').forEach(box => {
+      box.innerHTML = box.dataset.accounts.split(' ').map(i => {
+        const a = d.accounts[+i], m = meter(a, now)
+        return m ? `<span class="gauge"><span>${escape(a.owner)} <b>${escape(m.value)}</b></span>${m.frac != null ? tank(m.frac) : '<span></span>'}<span>${escape(m.note)}</span></span>` : ''
+      }).join('')
+    })
+    document.querySelectorAll('#room .unit.cloud').forEach(card => {
+      const a = d.accounts[+card.dataset.account], m = meter(a, now)
+      card.querySelector('.big').innerHTML = `${escape(m.value)}<small>${a.kaggle ? (a.live ? 'GPU hours left' : 'GPU hours a week') : ''}</small>`
+      const fill = card.querySelector('.tank')
+      fill.hidden = m.frac == null
+      fill.classList.toggle('low', m.frac < .2)
+      fill.firstChild.style.width = ((m.frac ?? 0) * 100).toFixed(1) + '%'
+      card.querySelector('.cnote').textContent = m.note
+      card.style.setProperty('--k', a.live ? COLOR.rescore : COLOR.idle)
+    })
+    // The hub: the fleet's self-play rate, threads at work, games in play
+    const live = d.hosts.filter(h => h.ok)
+    target = sum(live.map(h => h.datagen?.threads ? h.datagen.rate : 0))
+    if (shown == null || still.matches) shown = target
+    const rescore = sum(live.map(h => h.relabel?.rate || 0)), games = sum(live.map(h => sum((h.matches || []).map(m => m.concurrency))))
+    const gpus = live.flatMap(h => h.gpus || [])
+    const rows = [
+      ['Threads busy', `${number(Math.round(sum(live.map(busyOf))))} of ${number(sum(d.hosts.map(h => h.threads)))}`],
+      ['Games in play', games ? number(games) : '—'],
+      ['Rescoring', rescore ? compact(rescore) + '/s' : '—'],
+      ['GPUs busy', gpus.length ? `${gpus.filter(g => g.util >= 10).length} of ${gpus.length}` : '—'],
+    ]
+    $('tally').innerHTML = rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')
+    spark(d.history)
+    const signal = $('signal'), age = d.finished ? Math.round(d.now - d.finished) : null
+    signal.className = d.state === 'live' ? 'live' : d.state === 'offline' ? 'offline' : ''
+    signal.textContent = d.state === 'offline' ? `No answer from ${d.via || 'the machines'}${d.error ? ': ' + d.error : ''}`
+      : d.state === 'live' ? `Live${d.via ? ' through ' + d.via[0].toUpperCase() + d.via.slice(1) : ''}${age > 12 ? ` · ${age} s old` : ''}`
+      : `Asking ${d.via ? d.via[0].toUpperCase() + d.via.slice(1) : 'the machines'}…`
+    if (inspect.classList.contains('show') && inspect.entry) show(inspect.entry)
+    layoutDirty = true
+  }
+
+  function spark(history) {
+    // the stretch since the room last went unwatched: rounds come every few seconds while it is open
+    let first = history.length - 1
+    while (first > 0 && history[first][0] - history[first - 1][0] < 30) first--
+    const svg = $('spark'), points = history.slice(first)
+    if (points.length < 4) { svg.innerHTML = ''; return }
+    const W = Math.round(svg.getBoundingClientRect().width) || 160, H = 30, t0 = points[0][0], t1 = points.at(-1)[0], top = Math.max(...points.map(p => p[1]), 1)
+    const xy = points.map(p => `${((p[0] - t0) / Math.max(1, t1 - t0) * W).toFixed(1)},${(H - p[1] / top * (H - 2) - 1).toFixed(1)}`)
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`)
+    svg.innerHTML = `<polyline points="${xy.join(' ')}" fill="none" stroke="${COLOR.self}" stroke-width="1.5" stroke-linejoin="round" stroke-opacity=".8"/><circle cx="${xy.at(-1).split(',')[0]}" cy="${xy.at(-1).split(',')[1]}" r="2.2" fill="${COLOR.self}"/>`
+  }
+
+  function show(u) {
+    const h = u.host
+    if (!h) return
+    inspect.entry = u
+    const rows = []
+    const add = (k, v) => v && rows.push(`<dt>${k}</dt><dd>${v}</dd>`)
+    const a = snap.accounts.find(a => a.hosts?.includes(h.name))
+    if (h.local) {
+      add('Load', `${h.load.toFixed(2)} over ${h.threads} threads`)
+      add('Role', 'where this page runs; not part of the fleet')
+    } else if (h.ok === false) add('State', 'no answer to the last round')
+    else if (h.ok) {
+      add('CPU', `${Math.round(u.util * 100)}% · ${busyOf(h).toFixed(1)} of ${h.threads} threads · load ${h.load?.toFixed(1)}`)
+      if (h.mem) add('Memory', `${gb(h.mem[0] - h.mem[1]).toFixed(1)} of ${gb(h.mem[0]).toFixed(1)} GB used`)
+      if (h.disk) add('Disk', `${Math.round(gb(h.disk[1]))} GB free of ${Math.round(gb(h.disk[0]))}`)
+      if (h.temp) add('CPU temp', `${Math.round(h.temp)} °C`)
+      if (h.up) add('Up', span(h.up * 1000))
+      if (h.datagen?.threads || h.datagen?.stopped) add('Self-play', h.datagen.stopped ? 'paused by the rescore' : `${number(Math.round(h.datagen.rate))} positions/s on ${h.datagen.threads} threads`)
+      if (h.relabel?.threads) add('Rescore', `${number(Math.round(h.relabel.rate))} positions/s on ${h.relabel.threads} threads`)
+      for (const m of (h.matches || []).filter(m => m.game).slice(0, 2)) {
+        const score = m.games != null ? ` · +${m.wins} −${m.losses} =${m.draws}` : ''
+        const elo = m.elo != null ? ` · Elo ${m.elo >= 0 ? '+' : '−'}${Math.abs(m.elo).toFixed(1)} ± ${m.margin?.toFixed(1)}` : ''
+        const sprt = m.llr != null ? ` · LLR ${m.llr.toFixed(2)} (${m.lbound}, ${m.ubound})${m.elo1 != null ? ` for [${m.elo0}, ${m.elo1}]` : ''}` : ''
+        add('Match', `${escape(m.names.join(' vs '))}: game ${number(m.game)} of ${number(m.of)}${score}${elo}${sprt}`)
+      }
+      const unlogged = (h.matches || []).filter(m => !m.game)
+      if (unlogged.length) add(h.matches.some(m => m.game) ? 'Also' : 'Matches', `${unlogged.length} fastchess, ${sum(unlogged.map(m => m.concurrency))} games at once`)
+      if (h.train?.length) add('Training', escape(h.train.join(', ')))
+      for (const g of h.gpus || []) add('GPU', `${escape(g.name.replace(/^NVIDIA GeForce /, ''))} · ${Math.round(g.util ?? 0)}% · ${(g.mem[0] / 1024).toFixed(1)} of ${(g.mem[1] / 1024).toFixed(0)} GB${g.power != null ? ` · ${Math.round(g.power)} of ${Math.round(g.limit)} W` : ''}`)
+      const ago = span(Math.max(0, Date.now() - h.seen * 1000))
+      const clocked = h.role === 'x86-lane' || (h.matches || []).some(m => m.clock)
+      if (h.seen) add('Asked', `${ago === '0 min' ? 'just now' : ago + ' ago'}${clocked ? ' · at most every 5 min while it plays on the clock' : ''}`)
+    } else add('State', 'waiting for the first answer')
+    if (a) {
+      const m = meter(a, Date.now())
+      const basis = a.ends ? `ends about ${new Date(a.ends).toLocaleDateString('en-GB', {day: 'numeric', month: 'short'})}${a.rate ? ` · $${a.rate}/h` : ''}`
+        : a.asof ? `from ${money(a.credit, a.currency)} on ${new Date(a.asof).toLocaleDateString('en-GB', {day: 'numeric', month: 'short'})} at ${money(a.rate, a.currency)}/h` : ''
+      if (m) add('Left', `${escape(m.value)}${m.note ? ' · ' + escape(m.note) : ''}${basis ? '<br>' + escape(basis) : ''}${a.note ? '<br>' + escape(a.note) : ''}`)
+    }
+    const role = h.local ? h.chip : `${h.threads} threads · ${h.arch} · ${{gpu: 'training and clock matches', 'x86-lane': 'real-clock lane', datagen: 'self-play data'}[h.role] || h.role}`
+    inspect.innerHTML = `<h4>${escape(h.local ? 'this computer' : h.name)}</h4><p>${escape([a && `${a.provider} · ${a.owner}`, role].filter(Boolean).join(' · '))}</p><dl>${rows.join('')}</dl>`
+    const r = u.el.getBoundingClientRect(), w = 300, hgt = inspect.offsetHeight
+    const x = r.right + 12 + w < innerWidth ? r.right + 12 : Math.max(8, r.left - 12 - w)
+    inspect.style.left = x + 'px'
+    inspect.style.top = Math.max(8, Math.min(innerHeight - hgt - 8, r.top)) + 'px'
+    inspect.classList.add('show')
+  }
+
+  function bootDelay(u) {
+    const r = u.el.getBoundingClientRect(), d = $('door').getBoundingClientRect()
+    return still.matches ? 0 : Math.min(900, Math.hypot(r.left + r.width / 2 - d.left, r.top - d.top) * 0.45)
+  }
+
+  // Wires: from each box to its slice of the ring; slices go round in the boxes' own order.
+  function layout() {
+    dpr = devicePixelRatio || 1
+    const W = innerWidth, H = innerHeight
+    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) { canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr) }
+    const hr = $('hub').getBoundingClientRect()
+    hub = {x: hr.left + hr.width / 2, y: hr.top + hr.height / 2, r: hr.width / 2 - 6}
+    wide = innerWidth > 1060
+    const list = [...units.values()].filter(u => u.wired)
+    for (const u of list) {
+      const r = u.el.getBoundingClientRect(), left = r.left + r.width / 2 < hub.x
+      u.ax = left ? r.right : r.left; u.ay = r.top + Math.min(r.height / 2, 24); u.left = left
+      u.angle = (Math.atan2(u.ay - hub.y, u.ax - hub.x) + Math.PI * 2.5) % (Math.PI * 2)
+    }
+    // Slices keep the boxes' order round the ring, each as wide as its share of the threads,
+    // and the whole ring turns so that slices sit as near their boxes as they can.
+    list.sort((a, b) => a.angle - b.angle)
+    const total = sum(list.map(u => u.threads)), gap = 0.022, room = Math.PI * 2 - gap * list.length
+    let at = 0, sx = 0, sy = 0
+    for (const u of list) {
+      u.c = at + gap / 2 + room * u.threads / total / 2; at += gap + room * u.threads / total
+      sx += u.threads * Math.cos(u.angle - u.c); sy += u.threads * Math.sin(u.angle - u.c)
+    }
+    const turn = Math.atan2(sy, sx) - Math.PI / 2
+    for (const u of list) {
+      const half = room * u.threads / total / 2
+      u.a0 = u.c + turn - half; u.a1 = u.c + turn + half
+      // the wire lands where the box is, straight in toward the centre
+      const mid = u.angle - Math.PI / 2, ex = hub.x + Math.cos(mid) * (hub.r + 9), ey = hub.y + Math.sin(mid) * (hub.r + 9)
+      const pull = Math.max(30, Math.abs(ex - u.ax) * 0.5)
+      const c1x = u.ax + (u.left ? pull : -pull), c1y = u.ay, c2x = ex + Math.cos(mid) * pull * 0.8, c2y = ey + Math.sin(mid) * pull * 0.8
+      const pts = [], N = 40
+      let length = 0
+      for (let i = 0; i <= N; i++) {
+        const t = i / N, s = 1 - t
+        const x = s * s * s * u.ax + 3 * s * s * t * c1x + 3 * s * t * t * c2x + t * t * t * ex
+        const y = s * s * s * u.ay + 3 * s * s * t * c1y + 3 * s * t * t * c2y + t * t * t * ey
+        if (i) length += Math.hypot(x - pts.at(-1)[0], y - pts.at(-1)[1])
+        pts.push([x, y, length])
+      }
+      u.path = pts; u.length = length
+    }
+  }
+  const pointAt = (u, d) => {
+    const pts = u.path
+    let lo = 0, hi = pts.length - 1
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (pts[mid][2] < d) lo = mid; else hi = mid }
+    const a = pts[lo], b = pts[hi], k = b[2] > a[2] ? (d - a[2]) / (b[2] - a[2]) : 0
+    return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]
+  }
+  function sprite(color) {
+    if (sprites[color]) return sprites[color]
+    const s = document.createElement('canvas'), size = 24
+    s.width = s.height = size * 2
+    const c = s.getContext('2d'), g = c.createRadialGradient(size, size, 0, size, size, size)
+    g.addColorStop(0, '#ffffff'); g.addColorStop(0.18, color); g.addColorStop(0.45, color + '55'); g.addColorStop(1, color + '00')
+    c.fillStyle = g; c.fillRect(0, 0, size * 2, size * 2)
+    return sprites[color] = s
+  }
+
+  function draw(now, dt) {
+    const W = innerWidth, H = innerHeight
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.clearRect(0, 0, W, H)
+    if (!hub) return
+    const list = [...units.values()].filter(u => u.wired && u.path)
+    ctx.lineCap = 'round'
+    if (wide) for (const u of list) {
+      if (now >= u.bootAt) u.grow = Math.min(1, u.grow + dt / 0.6)
+      if (!u.grow) continue
+      const end = u.length * (still.matches ? 1 : 1 - (1 - u.grow) ** 3), active = u.pps > 0
+      ctx.beginPath()
+      ctx.moveTo(u.path[0][0], u.path[0][1])
+      for (const p of u.path) { if (p[2] > end) break; ctx.lineTo(p[0], p[1]) }
+      ctx.setLineDash(u.kind === 'down' ? [3, 5] : [])
+      ctx.strokeStyle = COLOR[u.kind] + (active ? '55' : u.kind === 'down' ? '80' : '26')
+      ctx.lineWidth = active ? 1.4 : 1
+      ctx.stroke()
+    }
+    ctx.setLineDash([])
+    // the ring: each machine's slice, lit as far as its threads are busy
+    ctx.lineWidth = 7
+    for (const u of list) {
+      const on = now >= u.bootAt
+      ctx.strokeStyle = COLOR[u.kind] + '2e'
+      ctx.beginPath(); ctx.arc(hub.x, hub.y, hub.r, u.a0, u.a1); ctx.stroke()
+      u.lit = (u.lit ?? 0) + ((on ? u.util : 0) - (u.lit ?? 0)) * (1 - Math.exp(-dt / 0.5))
+      if (u.lit > 0.005) {
+        ctx.strokeStyle = COLOR[u.kind]
+        ctx.beginPath(); ctx.arc(hub.x, hub.y, hub.r, u.a0, u.a0 + (u.a1 - u.a0) * Math.min(1, u.lit)); ctx.stroke()
+      }
+      if (u.flash > 0.01) {
+        ctx.save(); ctx.globalAlpha = u.flash * 0.35; ctx.lineWidth = 15; ctx.strokeStyle = COLOR[u.kind]
+        ctx.beginPath(); ctx.arc(hub.x, hub.y, hub.r, u.a0, u.a1); ctx.stroke(); ctx.restore()
+        u.flash *= Math.exp(-dt / 0.35)
+      }
+    }
+    if (still.matches || !wide) return
+    ctx.globalCompositeOperation = 'lighter'
+    for (const u of list) {
+      if (u.grow >= 1 && u.pps > 0) {
+        u.emit += u.pps * dt
+        while (u.emit >= 1) { u.emit -= 1; u.parts.push(Math.random() * 6) }
+      }
+      const img = sprite(COLOR[u.kind])
+      u.parts = u.parts.filter(d => d < u.length)
+      for (let i = 0; i < u.parts.length; i++) {
+        u.parts[i] += 230 * dt
+        if (u.parts[i] >= u.length) { u.flash = Math.min(1, u.flash + 0.3); continue }
+        const [x, y] = pointAt(u, u.parts[i])
+        ctx.drawImage(img, x - 9, y - 9, 18, 18)
+      }
+    }
+    ctx.globalCompositeOperation = 'source-over'
+  }
+
+  function tick(now) {
+    frame = requestAnimationFrame(tick)
+    const dt = Math.min(0.05, last ? (now - last) / 1000 : 0)
+    last = now
+    if (layoutDirty) { layout(); layoutDirty = false }
+    for (const u of units.values()) if (now >= u.bootAt && !u.el.classList.contains('on')) u.el.classList.add('on')
+    for (const f of fans) {
+      const on = now >= f.unit.bootAt
+      f.v += ((on ? f.target : 0) - f.v) * (1 - Math.exp(-dt / 1.4))
+      if (!still.matches) { f.a = (f.a + f.v * 360 * dt) % 360; f.rotor.setAttribute('transform', `rotate(${f.a.toFixed(1)})`) }
+      const blur = Math.max(0, Math.min(0.5, (f.v - 1.1) * 0.4))
+      if (Math.abs(blur - f.shownBlur) > 0.02) { f.shownBlur = blur; f.blur.style.opacity = blur.toFixed(2); f.rotor.style.opacity = (1 - blur * 1.1).toFixed(2) }
+    }
+    if (shown != null) {
+      shown += (target - shown) * (1 - Math.exp(-dt / 0.7))
+      const text = target || shown > 0.5 ? number(Math.round(shown)) : snap?.state === 'live' ? '0' : '—'
+      if ($('flow').textContent !== text) $('flow').textContent = text
+      if (snap?.state === 'live') haul += shown * dt
+      if (now - haulText > 120 && haul > 0) { haulText = now; $('haul').textContent = `${number(Math.round(haul))} since you came in` }
+    }
+    draw(now, dt)
+  }
+
+  async function poll() {
+    clearTimeout(poller)
+    if (!dialog.open || document.hidden) return
+    try {
+      const response = await fetch('/fleet?room', {cache: 'no-store'})
+      if (response.ok) update(await response.json())
+      else $('signal').textContent = 'This dashboard server is older than the room: restart dashboard/server.py'
+    } catch { $('signal').className = 'offline'; $('signal').textContent = 'The dashboard server does not answer' }
+    if (dialog.open) poller = setTimeout(poll, 2000)
+  }
+
+  function enter(fromLoad = false) {
+    if (dialog.open) return
+    const r = $('door').getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2
+    document.documentElement.classList.add('in-room')
+    dialog.showModal()
+    if (!fromLoad && location.hash !== '#room') { history.pushState({room: true}, '', '#room'); pushed = true }
+    openedAt = performance.now(); haul = 0; shown = null; last = 0
+    $('haul').textContent = ''
+    for (const u of units.values()) { u.bootAt = Infinity; u.grow = 0; u.parts = []; u.lit = 0; u.el.classList.remove('on') }
+    for (const f of fans) f.v = 0
+    if (snap) update(snap)
+    if (!still.matches && !fromLoad) {
+      const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))
+      dialog.animate([{clipPath: `circle(0px at ${x}px ${y}px)`}, {clipPath: `circle(${radius}px at ${x}px ${y}px)`}], {duration: 760, easing: 'cubic-bezier(.16,1,.3,1)'})
+    }
+    layoutDirty = true
+    cancelAnimationFrame(frame); frame = requestAnimationFrame(tick)
+    poll()
+    $('leave').focus()
+  }
+  async function leave(fromHistory = false) {
+    if (!dialog.open || leaving) return
+    leaving = true
+    inspect.classList.remove('show')
+    if (!still.matches) {
+      const r = $('door').getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2
+      const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))
+      await dialog.animate([{clipPath: `circle(${radius}px at ${x}px ${y}px)`}, {clipPath: `circle(0px at ${x}px ${y}px)`}], {duration: 420, easing: 'cubic-bezier(.7,0,.84,0)'}).finished.catch(() => {})
+    }
+    poppedOut = fromHistory
+    dialog.close()
+    leaving = false
+  }
+  let poppedOut = false
+  dialog.addEventListener('close', () => {
+    cancelAnimationFrame(frame); clearTimeout(poller)
+    document.documentElement.classList.remove('in-room')
+    if (!poppedOut && location.hash === '#room') { if (pushed) history.back(); else history.replaceState(null, '', location.pathname + location.search) }
+    pushed = poppedOut = false
+    $('door').focus()
+  })
+  dialog.addEventListener('cancel', e => { e.preventDefault(); leave() })
+  dialog.addEventListener('scroll', () => { layoutDirty = true; inspect.classList.remove('show') }, {passive: true})
+  addEventListener('resize', () => { layoutDirty = true })
+  addEventListener('popstate', () => { if (dialog.open && location.hash !== '#room') leave(true); else if (!dialog.open && location.hash === '#room' && snap) enter(true) })
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && dialog.open) { last = 0; poll() } })
+  $('door').onclick = () => enter()
+  $('leave').onclick = () => leave()
+  return {peek}
+})()
+room.peek()
 
 refresh(); ranks(); hardware().catch(()=>{$('profile').textContent='Benchmark unavailable.'})
 // Sections below the first screen fade in as they reach the viewport.

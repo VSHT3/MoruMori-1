@@ -14,6 +14,7 @@ from arena import arena, models
 from progress import against, rounds
 from measure import network
 from rankings import rankings
+from fleet import fleet
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -178,6 +179,10 @@ class Handler(BaseHTTPRequestHandler):
             mime = 'application/json'
         elif self.path == '/game':
             body = json.dumps(arena.snapshot()).encode()
+            mime = 'application/json'
+        elif urlsplit(self.path).path == '/fleet':
+            # ?room keeps the read-only prober going; without it the last answer is returned as it is.
+            body = json.dumps(fleet.snapshot(room=urlsplit(self.path).query == 'room')).encode()
             mime = 'application/json'
         else:
             return self.send_error(404)

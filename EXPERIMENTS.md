@@ -988,7 +988,8 @@ To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
 
 | Idea | Result | Verdict |
 |---|---|---|
-| `f_tm_fall` (soft limit scaled by the score's fall) | +6.1 +/- 4.6 in the factorial screen; with `tm_hard` 55 +2.8 +/- 3.8 node clock 3+0.03; +2.9 +/- 11.4 real clock 10+0.1, 600 games | open |
+| `f_tm_fall` (soft limit scaled by the score's fall) | +6.1 +/- 4.6 in the factorial screen; with `tm_hard` 55 +2.8 +/- 3.8 node clock 3+0.03; +2.9 +/- 11.4 real clock 10+0.1, 600 games; **SPRT node clock 10+0.1 H1, +6.60 +/- 5.11, 4,106 games** | passed the node clock; real clock with the next release candidate |
+| `tm_mtg` 65 (with `movestogo`, more of each period early) | +1.12 +/- 4.75, 4,960 games, real clock 40 moves in 10 s | rejected, not in `main` |
 | `tm_drop` 50 (time extension after a falling score) | +8.69 +/- 37.58 in 200 games | inconclusive, not in `main` |
 | `Move Overhead` 10 against 60 at 1+0.01 | 71 of 500 games lost on time at 10, none at 60 | adopted: default 30 |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
@@ -1008,11 +1009,38 @@ To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
   `f_tm_fall=1` against off, 600 games, book v1, oci5 (12 at a time):
   **+2.9 +/- 11.4** (nElo +7.1 +/- 27.8), W 109 L 104 D 387. Too few
   games to see a gain of this size; an SPRT is next.
-- Verdict: open.
+- 2026-12-17 (Damián's agent, row C): SPRT `0 10`, node clock 10+0.1,
+  `f_tm_fall=1` against off in the tune build of `search/tunables`
+  `505949e` (0.2.6's net, the defaults before the SPSA of 44ce9e5), book
+  v4, oci6, 24 at a time: **H1, +6.60 +/- 5.11** (nElo +13.7 +/- 10.6),
+  4,106 games, W 1095 L 1017 D 1994, Ptnml [10, 394, 1170, 466, 13], LLR
+  2.96, no time losses.
+- Verdict: passed the node clock. Still a switch, off, until the real
+  clock: it goes on in the next release candidate, whose real-clock check
+  decides it (standing agreement of 2026-12-16), then becomes
+  unconditional or is deleted.
 - Code: added `c78ab98`, in `main`, off.
 - To extend: the rest of item 2 (the fall from the previous search's
   score, a best-move-change count that halves each iteration instead of
   resetting, much less time on mate scores) is not built.
+
+### `tm_mtg` 65: more of each `movestogo` period early
+
+- Date: 2026-12-17 (Damián's agent).
+- What and why: CCRL 40/15 repeats 15 minutes per 40 moves. With
+  `movestogo` the budget is `t / movestogo`; `tm_mtg` counts `movestogo`
+  as that percentage of itself, so at 65 the first ten moves of a period
+  get 37% of it instead of about 28%, the last ten 14%.
+- Measured: SPRT `0 10`, real clock 40 moves in 10 s (repeating),
+  `tm_mtg` 65 against 100 in the tune build of `search/tunables`
+  `505949e`, book v4, oci5, 12 at a time.
+- Result: stopped at its 4 h limit, **+1.12 +/- 4.75** (nElo +2.3 +/-
+  9.7), 4,960 games, W 1228 L 1212 D 2520, Ptnml [18, 515, 1402, 523, 22],
+  LLR -1.12, no time losses.
+- Verdict: rejected. A gain above about 6 Elo is excluded; the period
+  was not back-loaded to begin with (0.94 of the budget spent per move on
+  average over 1,200 games).
+- Code: `search/tunables` `505949e` only (default 100, play unchanged).
 
 ### `tm_drop` 50: time extension after a falling score
 

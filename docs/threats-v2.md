@@ -252,6 +252,62 @@ sparse`. No data change: the 32-byte records hold the whole board.
   without rows gets made-up ones for speed tests, as in stage 1).
 
 
+## Stage 2 results (2026-12-17)
+
+**Exactness.** On vivien (RTX 3070 Ti), a tiny run (one file, `--epochs 0.1`,
+768 wide, 4 king buckets with a shared part, `v-lab2048` teacher at weight 1.0,
+QAT, sparsity) and the pilot both end with "engine reproduces the network
+exactly on 200 positions"; the GPU's threat features equal the plain
+enumeration on the first 2,000 held-out positions at each start; no held-out
+position had more than 96 threats for a side.
+
+**Pilot `v-thr-lab100`**: v-lab100's recipe exactly (`--arch sparse --hidden
+768 --king-buckets 4 --shared-inputs --qat 0.1 --sparsity 0.01 --epochs 8
+--wdl 0.1 --teacher v-lab2048.pt --teacher-weight 1.0`, the three
+vivien-n1250 files, `--chunk 40000000 --checkpoint-minutes 10 --seed 1`, the
+same pin file) plus `--threats`. Nothing else changed; chunk 40M fitted (7.4
+of 8 GB).
+
+| | v-lab100 | v-thr-lab100 |
+|---|---|---|
+| held-out loss | 0.003875 | 0.003780 (-2.5%) |
+| error against the score | 0.003620 | 0.003560 (-1.7%) |
+| error against the result | 0.074496 | 0.074406 |
+| error against the teacher | 0.003294 | 0.003103 (-5.8%) |
+| last training loss (against the teacher's target) | 0.005581 | 0.004943 |
+| rounding error, mean / worst | 6.91 / 35.1 cp | 6.12 / 30.1 cp |
+| blocks not zero after permutation | 0.312 | 0.273 |
+| file | 2.5 MB | 48.4 MB |
+| bench nodes | 1,137,055 | 1,019,208 |
+
+**Trainer speed** (vivien, `taskset -c 15`, compiled and recorded step):
+plain 1.71-1.78M positions/s, threats 0.70M at the start and 0.56-0.57M for
+most of the run (2 h 57 min against 57 min for v-lab100). The threat
+search (18 candidates x 32 pieces x 2 views per position, in int64) and the
+59,808-row scatter of the gradient are the new cost; neither was optimised.
+
+**Engine speed with the real networks**, bench, 7 alternating runs, medians:
+
+| Machine | v-lab100 | v-thr-lab100 | Ratio |
+|---|---|---|---|
+| Mac (ARM) | 3.854M (3.59-3.91M) | 2.338M (1.90-2.42M) | 0.606 |
+| nimue (`taskset -c 15 nice`, load average 35) | 1.358M (1.23-1.39M) | 0.873M (0.77-0.89M) | 0.642 |
+
+(The tiny pair on nimue at load 25: 2.048M against 1.307M, 0.638.) Not
+yet measured: strength. The decision belongs to games at 60+0.6, or the
+node clock at each build's own rate, against v-lab100.
+
+Build an engine for the network:
+
+    MORUMORI_BUNDLE=nets/v-thr-lab100.nnue cargo build --release --target-dir target/thr
+    target/thr/release/MoruMori-1 bench    # 1019208 nodes
+
+Files: nimue `~/Documents/dev/chess-engine/nets/v-thr-lab100.{nnue,pt}`;
+vivien `/root/thr2/runs/`, logs `/root/thr2/v-thr-lab100.log`,
+`/root/thr2/stage.log`, script `/root/thr2/stage.sh`. vivien cannot ssh to
+nimue (nimue's sshd listens on 2222, its firewall admits only 22, vivien has
+no key); copy by pulling from nimue (`scp vivien:...`).
+
 ## Deliberately left out
 
 - **King buckets for threats, king attackers / targets, x-rays**: as every
@@ -360,13 +416,9 @@ Built and checked:
   pass on ARM (NEON) and on nimue (AVX2).
 
 Unfinished:
-- **No trained network.** Threat rows are pseudo-random (-6..6) or zero;
-  nothing is known yet about strength. The trainer side is described
-  above, not written.
-- File format: the threat rows are made at load, not read from a file;
-  header word, `build.rs` shape check and the trainer's integer check for a
-  threat network do not exist yet.
-- The accumulator range check (piece rows only) does not cover threat rows.
+- Strength of `v-thr-lab100`: no games played yet (stage 2 above).
+- Trainer speed: 0.56M positions/s against 1.71M; the GPU threat search is
+  unoptimised (int64 everywhere, one pass per view).
 - Speed 0.61 of plain. Next candidates: SIMD change finding (byte-permute
   gather around the changed square), indexing both views in one pass,
   fixed-count kernels for the common row counts, AVX-512.

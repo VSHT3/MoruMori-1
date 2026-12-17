@@ -137,6 +137,10 @@ params! {
     tm_div = 22, 12, 40, 1.0;
     tm_inc = 75, 30, 110, 4.0;
     tm_hard = 40, 15, 90, 3.0;
+    // With a fixed number of moves to the next time control: that number
+    // counts as this percentage of itself, so below 100 the early moves of a
+    // period get more and the last ones less.
+    tm_mtg = 100, 40, 120, 5.0;
 
     // Strength of the minor-piece and major-piece correction histories, in
     // 1/256ths.

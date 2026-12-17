@@ -1444,7 +1444,7 @@ impl Worker {
                 let t = t.saturating_sub(limits.overhead).max(1);
                 let inc = limits.inc[pos.stm];
                 let base = match limits.movestogo {
-                    Some(mtg) => t / mtg.clamp(1, 40) + inc * tm_inc() as u64 / 100,
+                    Some(mtg) => t * 100 / (mtg.clamp(1, 40) * tm_mtg() as u64).max(100) + inc * tm_inc() as u64 / 100,
                     None => t / tm_div() as u64 + inc * tm_inc() as u64 / 100,
                 };
                 soft_ms = (base * tm_soft() as u64 / 100).min(t);

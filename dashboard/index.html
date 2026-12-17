@@ -2071,7 +2071,7 @@ const room = (() => {
         if (a.per_hour && a.live?.spent != null) left += `<small>≈ ${(Math.max(0, a.monthly - a.live.spent) / a.per_hour).toFixed(1)} ${escape(a.unit || 'GPU')} h</small>`
       }
       const ends = a.ends ? `ends about ${new Date(a.ends).toLocaleDateString('en-GB', {day: 'numeric', month: 'short'})}`
-        : a.kaggle && a.live?.resets ? `new ${new Date(a.live.resets).toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short'})}`
+        : a.kaggle && a.live?.resets ? `new ${new Date(a.live.resets).toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short'})}${a.note ? ' · ' + a.note : ''}`
         : a.monthly ? 'new each month' : a.note || ''
       return `<tr><td>${escape(a.provider)}</td><td>${chip(a.owner)}</td><td>${gives}</td><td>${left}</td><td>${using}</td><td><small>${escape(ends)}</small></td></tr>`
     })

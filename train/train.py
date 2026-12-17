@@ -1318,7 +1318,12 @@ def main():
             start, timed = time.time(), step
         if step % 2000 == 0 or step == steps:
             rate = (step - timed) * args.batch / (time.time() - start)
-            print(f"step {step:>7,}/{steps:,}  train {running.item() / max(sampled, 1):.6f}  held-out {validate():.6f}  "
+            # A pass over the held-out positions costs about a third of a step per
+            # position: with tens of millions of them (billions of records),
+            # measuring every 2,000 steps took a third of the run. Then it is
+            # measured every 20,000 steps; reading the loss changes no weight.
+            held = f"{validate():.6f}" if n_val <= 16_000_000 or step % 20000 == 0 or step == steps else "-"
+            print(f"step {step:>7,}/{steps:,}  train {running.item() / max(sampled, 1):.6f}  held-out {held}  "
                   f"lr {args.lr * lr_factor(step):.2e}  {rate / 1e6:.2f}M positions/s", flush=True)
             running.zero_()
             sampled = 0

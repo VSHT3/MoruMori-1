@@ -258,7 +258,10 @@ drawn. `OPENING_COUNT` defaults to 8192 for both. The cache key includes
 the generator build and network, so each new binary makes its own v2/v3
 book; to reuse a book we generated, set `OPENINGS` to its EPD file
 (absolute, or relative to the repository root). Keep the default v1 set
-for comparisons with previous v1 matches.
+for comparisons with previous v1 matches. `scripts/sprt.sh` defaults to
+`OPENINGS=v4`: one fixed file, `books/MoruMori-v4.epd`, whose positions one
+side leads by 40 to 75 cp (30,000-node search), the range where a game tells
+two builds apart best.
 
 For reproducible search tuning on a busy machine, build with `--features
 tune` as below, then run e.g. `scripts/spsa.py --nodes 5000 --seed 17

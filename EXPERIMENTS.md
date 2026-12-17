@@ -348,6 +348,9 @@ To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
 - Measured: not run on 2026-12-15 (the M2 stopped running matches).
 - 2026-12-17: +6.2 +/- 4.6 at node clock 1+0.01 in the factorial screen
   (3,695 pairs), +3.1 +/- 4.7 at 3+0.03 in the match of the small changes.
+- 2026-12-17: real clock 10+0.1 on oci5, book v3, SPRT `0 10`: -6.1 +/- 8.2
+  after 682 games (289 W, 92 D, 301 L), LLR -1.38; stopped undecided to free
+  the machine. Queued again on v4.
 - Verdict: open.
 - Code: added `c9e4cf4`, in `main`, off.
 
@@ -1988,6 +1991,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 
 | Idea | Result | Verdict |
 |---|---|---|
+| Opening book v4: one side leads by 40-75 cp | the same gap measured nElo 234 on v4, 204 on v1, 167 on v3 | adopted (`sprt.sh` default) |
 | Fixed-node gains on the clock | search gains vanish with depth; network gains keep about two thirds | adopted as a rule |
 | Node clock (`NodeTime`) | deterministic under load; charges a slower build | adopted |
 | Error by kind of position (tree lab) | 0.2.6: game 25, beside 50, tree quiet 80, tree capture 479 | a diagnosis; does not predict Elo |
@@ -2004,6 +2008,38 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | `relabel` and `labellab`: label quality offline | reproduces the budget results, not look-ahead | adopted as instrument |
 | SPSA checked against known answers | placebos stayed; shallow runs mislead | adopted (tune on the node clock) |
 | Reduction weights between whole plies (rounding by the child's hash) | fractional `lmr_w_*` can change rounding frequency; default bench unchanged | adopted |
+
+### Opening book v4: one side leads by 40 to 75 cp
+
+- Date: 2026-12-17.
+- What and why: v3 (90 to 130 cp) was chosen at 5,000 nodes. At 10+0.1 the
+  better side converts far more: over 44,700 finished games at that clock,
+  positions near 118 cp (v3's mean) were won by the better side 84% of the
+  time, so most pairs end 1-1 whoever plays (276 of 341 in one match).
+  Half of the leads are won at 63 cp. A logistic curve through those results
+  put the most information per game near 60 cp: 2.0 times v3's, 1.3 times v1's.
+- Measured: a known gap, `main` (`4495ed2`) at half its node rate against
+  itself (`NodeTime` 812 against 1624), node clock 10+0.1, Hash 32. v4 and v1
+  on oci5, v3 on oci2 (Alex's test D).
+
+  | Book | Games | Elo | nElo | Ptnml |
+  |---|---|---|---|---|
+  | v4 | 1,000 | -114.8 +/- 11.3 | -234.5 +/- 21.5 | 34, 271, 175, 20, 0 |
+  | v1 | 1,000 | -97.3 +/- 10.8 | -204.1 +/- 21.5 | 33, 219, 237, 10, 1 |
+  | v3 | 600 | -68.0 +/- 11.6 | -166.9 +/- 27.8 | 7, 108, 179, 6, 0 |
+
+- Result: information goes with the square of nElo: v4 gives 1.97 times v3's
+  (95% about 1.3 to 2.9) and 1.32 times v1's (about 1.0 to 1.75). The gain over
+  v3 is clear, the one over v1 only just.
+- What it changes: with the same nElo bounds a test takes about as many games
+  as before but resolves a change 0.7 times the size it did on v3. For the
+  old resolution in half the games, widen the bounds by 1.4. Elo figures from
+  different books do not compare: the same gap is 115 on v4 and 68 on v3.
+- Verdict: adopted: `books/MoruMori-v4.epd` (md5 `b61d43f4...`), the default of
+  `scripts/sprt.sh`. `gauntlet.sh`, `strength.sh` and `nets.sh` stay on v1:
+  their history is on it, and at low fixed nodes leads are converted less often.
+- To extend: at longer clocks leads are converted more, so the best range
+  probably lies lower there [inference, not measured].
 
 ### Fixed-node gains on the clock
 

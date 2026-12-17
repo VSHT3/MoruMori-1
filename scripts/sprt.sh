@@ -7,8 +7,10 @@
 #   NEW_OPTS="option.f_pawn_hist=1" scripts/sprt.sh target/tune/release/MoruMori-1{,}
 # NEW_OPTS, BASE_OPTS apply to one side, EACH_OPTS to both.
 #
-# Bounds are normalised Elo (fastchess model=normalized; one normalised Elo
-# is about 1.7 ordinary Elo at our draw rate): 0 10 for a search change (the
+# The book is v4 unless OPENINGS says otherwise (scripts/openings.sh).
+#
+# Bounds are normalised Elo (fastchess model=normalized; on v4 two normalised
+# Elo are about one ordinary Elo): 0 10 for a search change (the
 # default, about 6,000 to 10,000 games), 0 20 for a network, -10 0 for a
 # simplification. 0 5 needs 25,000 games or more.
 #
@@ -55,6 +57,7 @@ if [ -n "$deterministic" ] && [ -z "$AFFINITY" ]; then
 fi
 
 mkdir -p data/matches
+export OPENINGS=${OPENINGS:-v4}
 BOOK=$(bash scripts/openings.sh "$NEW")
 if [ -n "$deterministic" ]; then
   lines=$(grep -c . "$BOOK")
@@ -77,6 +80,6 @@ exec fastchess \
   -games 2 -rounds "$MAXROUNDS" -repeat \
   -sprt "elo0=$ELO0" "elo1=$ELO1" alpha=0.05 beta=0.05 model=normalized \
   ${extra[@]+"${extra[@]}"} \
-  -event "MoruMori-1 SPRT checkout=$COMMIT $LIMIT openings=${OPENINGS:-v1} new=${NEW_OPTS:-} base=${BASE_OPTS:-}" \
+  -event "MoruMori-1 SPRT checkout=$COMMIT $LIMIT openings=$OPENINGS new=${NEW_OPTS:-} base=${BASE_OPTS:-}" \
   -pgnout "file=$PGN" append=true \
   -concurrency "$CONC" -recover -ratinginterval 0

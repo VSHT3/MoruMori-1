@@ -2635,6 +2635,36 @@ node count unchanged unless noted.
   measured; transparent huge pages were already `always` on Nimue. Open
   (`87a4006`).
 
+### Format-3 evaluation speed, 2026-12-17 (branch `speed/f3-eval`)
+
+- What: exact speed-ups of the format-3 path (`src/nnue_sparse.rs`), so
+  that wider format-3 nets cost less per node.
+- Profile (M2, `sample` over a 60M-node search from a Ruy Lopez position,
+  the helpers kept out of line in a scratch build): with `qs1024kb4`,
+  `update_transform` is 27% of the search thread's samples (after captures
+  13%, after quiet moves 12%, null moves 1%), the first layer 12%, the
+  rest of `evaluate` 6%, `refresh` 2%, `output` and the second layer 3%:
+  the network about 51%. With `qs768kb4-big`: 24%, 11%, 5%, 2%, 3%.
+- Measured: node counts unchanged on the M2 and under Rosetta at
+  x86-64-v3 (default 1142237, `qs768kb4-big` 986285, `qs1024kb4` 1333800),
+  tests pass on both; speed from interleaved `bench` runs on the M2 (7 to
+  12 rounds; noise about +/-1%). x86 is not timed yet: Rosetta checks
+  exactness only.
+
+  | Change | 768 | 1024 | Verdict |
+  |---|---|---|---|
+  | one mask byte per 32 products, stored directly (NEON reduces eight blocks at once; AVX2 stores its 8-bit movemask) | +3.8% | +4.7% | kept, `59b59b0` |
+  | NEON: 16 weights per load, widened inside the adds and subtracts (`vaddw`/`vsubw`), as AVX2 does | +1.0% | +2.1% | kept, `b91d009` |
+  | first layer's loop counted by the number of set bits instead of a test per block | -0.05% | -0.25% | not kept |
+  | SIMD for the updates of plies on the way (not evaluated themselves) | +0.3% | +0.5% | not kept: noise; such updates are a small share |
+
+- Not tried yet, for x86: storing the products in the order `packus`
+  leaves them, with the first-layer weights permuted to match (saves the
+  lane permute per 32 products, Stockfish's arrangement); on Intel the
+  8-to-16-bit widening and the packing share one shuffle port.
+- Verdict: the two kept changes go to `main` once a timing on an x86 lane
+  (Zen 4) shows no loss there.
+
 ### Network inference speed (huge pages, prefetch, reductions), 2026-12-16
 
 - What: make the network evaluation faster without changing a single

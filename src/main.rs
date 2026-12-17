@@ -3,6 +3,9 @@ mod bank;
 mod bench;
 mod datagen;
 mod eval;
+#[cfg(feature = "tune")]
+mod feat;
+mod hang;
 mod journal;
 mod nnue;
 mod params;
@@ -56,6 +59,8 @@ fn main() {
     match args.first().map(String::as_str) {
         None => uci::run(),
         Some("bench") => bench::run(args.get(1).and_then(|s| s.parse().ok())),
+        #[cfg(feature = "tune")]
+        Some("attackfacts") => feat::run(&args[1..]),
         Some("perft") => {
             if !perft_suite() {
                 std::process::exit(1);

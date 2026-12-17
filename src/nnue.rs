@@ -137,8 +137,10 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     if 32 * input + largest(&net.ft_bias) > i16::MAX as u64 {
         return Err("network input weights could overflow an accumulator".into());
     }
-    let heaviest =
-        net.out_weights.iter().map(|row| row.iter().map(|w| w.unsigned_abs() as u64).sum::<u64>()).max().unwrap_or(0);
+    // Each side's half of the output layer is summed in 32 bits, the two
+    // halves are added in 64.
+    let halves = net.out_weights.iter().flat_map(|row| row.chunks_exact(HIDDEN));
+    let heaviest = halves.map(|half| half.iter().map(|w| w.unsigned_abs() as u64).sum::<u64>()).max().unwrap_or(0);
     if (QA as u64 * QA as u64) * heaviest > i32::MAX as u64 {
         return Err("network output weights could overflow the output sum".into());
     }
@@ -697,14 +699,18 @@ impl Accumulators {
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
-        let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
+        // A network with forty outputs has five heads in each of the eight
+        // piece-count phases, picked by what the side to move can win.
+        const HEADS: usize = if OUTPUT_BUCKETS == 40 { 5 } else { 1 };
+        let phase = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS / HEADS - 1);
+        let bucket = phase * HEADS + if HEADS > 1 { crate::hang::mine(pos) as usize } else { 0 };
         let weights = &net.out_weights[bucket];
-        let mut sum = 0;
+        let mut sum = 0i64;
         for persp in [WHITE, BLACK] {
             // The side to move's view meets the first half of the output weights.
             let half = if persp == pos.stm { &weights[..HIDDEN] } else { &weights[HIDDEN..] };
             if self.stack[ply].computed[persp] {
-                sum += activate(&self.stack[ply].vals[persp], half);
+                sum += activate(&self.stack[ply].vals[persp], half) as i64;
                 continue;
             }
             // Walk back to the nearest computed ancestor; a refresh on the
@@ -724,15 +730,15 @@ impl Accumulators {
                 for i in j + 1..ply {
                     self.update(net, i, persp, v);
                 }
-                sum += self.update_activate(net, ply, persp, v, half);
+                sum += self.update_activate(net, ply, persp, v, half) as i64;
             } else {
                 let e = &mut self.stack[ply];
                 refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
                 e.computed[persp] = true;
-                sum += activate(&e.vals[persp], half);
+                sum += activate(&e.vals[persp], half) as i64;
             }
         }
-        let cp = net.unscale.divide((sum / QA + net.out_bias[bucket]) as i64 * SCALE);
+        let cp = net.unscale.divide((sum / QA as i64 + net.out_bias[bucket] as i64) * SCALE);
         // Never a score the search could mistake for a forced mate.
         cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
     }

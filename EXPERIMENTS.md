@@ -1154,6 +1154,7 @@ Architecture and size, output size, quantisation.
 | Learning the output layer during the search | no better than a larger correction history | rejected (offline) |
 | Skipping evaluations far from the window (learned table, or a small network) | table: 29% skipped, 1.1% of those on the wrong side of beta | open, no games |
 | Format 3 (sparse, 8-bit inputs) with 4 king buckets on 0.2.6's 1.84B | 768: +7.92 +/- 6.31 against 0.2.6's net, node clock 60+0.6, book v4, 2,368 games (H1); +11.8 +/- 8.1 at 10+0.1. 1024: +8.97 +/- 7.13 at 60+0.6, 2,054 games (H1); +4.5 +/- 8.2 at 10+0.1 | both passed; the format is in `main` |
+| The same 768 net on `bigdata`'s 6.07B (`qs768kb4-big`) | +7.5 +/- 7.8 over `qs768kb4` at 10+0.1 (2,000 games); **+13.14 +/- 10.25** over 0.2.6's net at 60+0.6 (1,058 games, H1); gauntlet at 120+1 **3634** against `main`'s 3615 on the Blitz scale (960 games each) | passed; the plain net to beat |
 | Threat inputs and piece states (`train.py --threats 1-4`), 256 and 768 wide | best: piece states at 256, +52.5 +/- 11.1 at 25k nodes, +14.3 +/- 11.4 node clock; at 768 -37.3 +/- 11.8 node clock | open; records on branch `experiment/threat-states` (its `EXPERIMENTS.md`) |
 | Format 3 at small data (sparse 1024 against plain 768, 151M positions) | +55.9 +/- 28.3 at 30k nodes; -8.7 (x86 speed ratio 0.76) and -23.1 (ARM ratio 0.61) on the node clock; SPRT `0 20` on the node clock at the x86 ratio (oci2): -1.46 +/- 9.38, 1,430 games (H0) | H0 at small data; records on branch `experiment/netformat` (its `EXPERIMENTS.md`, `docs/netformat.md`) |
 
@@ -1405,9 +1406,32 @@ Architecture and size, output size, quantisation.
   that directly: 0.2.6's net against 0.2.5's at one node rate and three
   clocks, on the rented machine's spare cores (+37.7 +/- 11.1 at 10+0.1
   over 1,000 games; 60+0.6 and 180+1.8 running).
-- Next: `qs768kb4-big`, the same recipe on `bigdata`'s 6.07B (8 passes,
-  held-out loss 0.002798, exact on 200 positions, trained 2026-12-17 in
-  2.8 h), plays `qs768kb4` and 0.2.6's net; `qs2048kb4-big` trains.
+- 2026-12-17, `qs768kb4-big`: the same recipe on `bigdata`'s 6.07B (8
+  passes, held-out loss 0.002798, exact on 200 positions, 2.8 h on the
+  4090). Node clock on oci4, book v4, no time losses:
+
+  | Match | Clock, Hash | Games | W / L / D | Elo | nElo | Ptnml | |
+  |---|---|---|---|---|---|---|---|
+  | `qs768kb4-big` against `qs768kb4` (same build, same rate) | 10+0.1, 32 | 2000 | 558 / 515 / 927 | +7.47 +/- 7.81 | +14.6 +/- 15.2 | [9, 203, 536, 240, 12] | fixed length |
+  | `qs768kb4-big` against 0.2.6's net (each at its own rate) | 60+0.6, 256 | 1058 | 305 / 265 / 488 | **+13.14 +/- 10.25** | +26.9 +/- 20.9 | [1, 100, 291, 132, 5] | SPRT `0 20`, LLR 2.95, **H1** |
+
+  At 180+1.8 on Nimue's fast cores against `main` (0.2.6's net, each at its
+  own rate, SPRT `0 20`, at most 600 games): +27.9 +/- 21.6 after 200
+  games, LLR 1.68, running. Against outside engines: "Gauntlet at 120+1 on
+  a rented EPYC" under Testing method.
+- Width at the long clock (`w-180`, oci2): `qs1024kb4` against `qs768kb4`,
+  both on 1.84B, each at its own rate, 180+1.8: +11.8 +/- 10.9 after 798
+  games, LLR 2.10 of 2.94, when the Oracle machines stopped answering
+  (2026-12-17 19:18 UTC). Unfinished; the direction is that 1024 gains
+  with the clock (+4.5 at 10+0.1, +9.0 at 60+0.6 against 0.2.6's net,
+  where 768 has +11.8 and +7.9).
+- P, what a better evaluation is worth at three clocks: 0.2.6's net
+  against 0.2.5's, one build, one node rate, book v4 (oci3): **+31.18 +/-
+  8.17** at 10+0.1 (2,000 games), **+28.03 +/- 7.50** at 60+0.6 (2,000
+  games), +36.9 +/- 17.7 at 180+1.8 after 350 of 1,000 games when the
+  machine stopped answering. So an evaluation gain keeps its worth from
+  10+0.1 to 60+0.6 (nine tenths) and shows no loss at 180+1.8, where half
+  the speed keeps 30% of its worth ("The price of speed at three clocks").
 
 ### Output size sweep on the 0.2.0 network
 
@@ -1659,8 +1683,9 @@ Recipe, loss, schedule.
 | Data files rescaled to common units (`--normalise`) | no effect on mixed data | rejected |
 | Training in pieces beyond GPU memory (`--chunk`) | -7.2 +/- 15.3, same within margin | adopted |
 | A result teacher that sees only the position (`--wdl 1.0` net as `--teacher`) | predicts results worse than the score alone (0.0759 against 0.0744); students -4.5 +/- 8.2 and +8.3 +/- 8.2 on two data sets (2,000 games each) | rejected |
-| A labeller: position plus the search score, trained on results, as teacher (`--score-input`) | predicts results better than the score alone (0.0705 against 0.0744); students at pilot size (880M records, 2,000 games each, 10+0.1): +23.7 and +24.9 at teacher weight 0.5, **+32.1 +/- 8.3 at 1.0** | open: full size and 60+0.6 running |
+| A labeller: position plus the search score, trained on results, as teacher (`--score-input`) | predicts results better than the score alone (0.0705 against 0.0744); students at pilot size (2,000 games each, 10+0.1): +23.7 and +24.9 at teacher weight 0.5, **+32.1 +/- 8.3 at 1.0** on 880M records; +15.3 and +12.5 on another 844M with twice the passes; at 60+0.6 **+31.1 +/- 18.1** (0.5) and **+33.7 +/- 18.5** (1.0), both H1 | pilot passed at both clocks; full size plays tonight |
 | What a score is worth in results, by phase and by the strength of the play after it | the scale that fits results to the same 1,250-node scores is 82 with 30-32 pieces and 239 with 2-5 in 5,000-node games, 100 and 227 in 1,250-node games | a measurement; tunables `eval_mul_*`, `margin_mul_*` and games at 20,000 and 80,000 nodes follow from it |
+| The evaluation scaled by phase half-way to one result scale (`eval_mul` 75 82 95 103 110 115 121 128, fewest pieces first) | plain net `qs768kb4-big`: **+11.5 +/- 7.6** (2,000 games, 10+0.1); the margins scaled instead: -0.9 +/- 7.5 in full, +4.9 +/- 7.6 half-way; labeller pilot net: one step that way +3.0 +/- 7.7, the other way -12.0 +/- 7.7 | open: 60+0.6, all the way, a one-factor control and the labeller's net running |
 
 ### Result weight (`--wdl`)
 
@@ -1887,10 +1912,21 @@ Recipe, loss, schedule.
   | `s-teach50`: position-only teacher at 0.5 | `s-plain` | +8.34 +/- 8.19 | +15.5 +/- 15.2 | 567 / 519 / 914 | [16, 202, 516, 250, 16] |
   | `v-t50`: position-only teacher at 0.5 (G2: vivien's 844M records, 8 passes) | `v-wdl10` | -4.52 +/- 8.16 | -8.4 +/- 15.2 | 514 / 540 / 946 | [18, 233, 519, 217, 13] |
   | `v-wdl30`: no teacher, result weight 0.3 instead of 0.1 (G) | `v-wdl10` | +1.39 +/- 7.90 | +2.7 +/- 15.2 | 527 / 519 / 954 | [14, 214, 531, 232, 9] |
+  | `v-lab50`: labeller at 0.5 (G3: vivien's 844M records, 8 passes, its own labeller `v-lab2048`) | `v-wdl10` | **+15.30 +/- 7.90** | +29.5 +/- 15.2 | 600 / 512 / 888 | [10, 180, 540, 252, 18] |
+  | `v-lab100`: labeller at 1.0 (G3) | `v-wdl10` | **+12.51 +/- 8.30** | +23.0 +/- 15.2 | 583 / 511 / 906 | [17, 196, 501, 270, 16] |
 
-  The weight curve points to 1.0: the student learns the labeller's
-  output and nothing else. Running: `s-lab50` against `s-plain` at 60+0.6
-  (oci1, SPRT `0 20`).
+  At 60+0.6 (oci1, Hash 256, SPRT `0 20`, same rate both sides):
+
+  | Student | Against | Games | W / L / D | Elo | nElo | Ptnml | |
+  |---|---|---|---|---|---|---|---|
+  | `s-lab50` | `s-plain` | 370 | 118 / 85 / 167 | **+31.07 +/- 18.11** | +61.1 +/- 35.4 | [1, 30, 90, 63, 1] | LLR 2.97, **H1** |
+  | `s-lab100` | `s-plain` | 290 | 85 / 57 / 148 | **+33.65 +/- 18.47** | +73.4 +/- 40.0 | [0, 18, 82, 44, 1] | LLR 2.95, **H1** |
+
+  On the first data set the weight curve points to 1.0 (+32 against +24);
+  on the second, with twice the passes for every net, 0.5 and 1.0 are level
+  and both about half as large (+15, +13). So part of the first pilot's
+  gain was a short training repaired, and the weight is undecided. At the
+  long clock both pilots gain at least as much as at the short one.
 - Why it works, as far as the results say. The labeller's output has the
   same expectation as the game result given the position (any estimate of
   the result from the position and more has), and far less noise than the
@@ -1916,10 +1952,11 @@ Recipe, loss, schedule.
   `qs768kb4-lab100-big` (they play `qs768kb4-big`, which differs only by
   the teacher), `qs1024kb4-lab100-big`, `qs1536kb4-lab100-big`,
   `qs768kb8-lab100-big`, `qs1024kb8-lab100-big`.
-- Verdict: position only rejected. The labeller is open: a clear win at
-  pilot size and a short clock, on two labellers and three students;
-  a pilot can also win by repairing an undertrained net, and neither
-  60+0.6 nor full size is played yet.
+- Verdict: position only rejected. The labeller passes at pilot size at
+  10+0.1 (five students on three labellers and two data sets, +12.5 to
+  +32.1) and at 60+0.6 (two students). Full size is not played yet: its
+  students play `qs768kb4-big` at 60+0.6 and the outside gauntlet on the
+  rented lane in the night of 2026-12-17.
 - Code: branch `experiment/labeller` (`4817e64`, `train/train.py` only).
   Pilot logs and nets on the rented machine, `/workspace/mm/lab/`.
 
@@ -1961,15 +1998,38 @@ Recipe, loss, schedule.
   and an endgame score less: 22% and -5 to -9% for four times the nodes.
   A net trained on 1,250-node results compares a middlegame lead with an
   endgame lead as weak play would.
-- What follows, none of it measured in games yet:
-  - `eval_mul_0..7` and `margin_mul_0..7` (branch `tune/head`): the
-    evaluation and the search's centipawn margins in percent per
-    piece-count group, for the tuner. Scaling the evaluation moves both
-    how phases compare and how the margins bite; scaling the margins
-    moves only the pruning. SPSA of the sixteen is running on the
-    labeller pilot's net (oci4) and on `qs768kb4-big` (rented lane). The
-    earlier "per-phase calibration of the output" (2026-12-14: one k for
-    all buckets lost 28 +/- 17) changed both at once on a plain net.
+- Played, 2026-12-17: `eval_mul_0..7` and `margin_mul_0..7` (branch
+  `tune/head`, `882d6ae`), the evaluation and the search's centipawn
+  margins in percent per piece-count group, fewest pieces first. Scaling
+  the evaluation moves both how phases compare and how the margins bite;
+  scaling the margins moves only the pruning. SPSA of the sixteen was too
+  slow to say anything in an evening, so the hypotheses were played
+  directly: the tune build against itself with and without the options,
+  node clock 10+0.1 at 1,500 nodes/ms, Hash 32, book v4, 2,000 games each,
+  no time losses.
+
+  | Net | Options of the new side | Elo | nElo | W / L / D |
+  |---|---|---|---|---|
+  | `qs768kb4-big` (rented EPYC) | `ek-half`: evaluation x square root of (mean k / k): 75 82 95 103 110 115 121 128 | **+11.47 +/- 7.59** | +23.0 +/- 15.2 | 528 / 462 / 1010 |
+  | `qs768kb4-big` | `mk-full`: margins x k / mean k: 177 147 110 94 83 76 68 61 | -0.87 +/- 7.53 | -1.8 +/- 15.2 | 491 / 496 / 1013 |
+  | `qs768kb4-big` | `mk-half`: margins half-way: 133 121 105 97 91 87 83 78 | +4.86 +/- 7.61 | +9.7 +/- 15.2 | 528 / 500 / 972 |
+  | labeller pilot `s-lab100` (oci4) | `ls-one`: evaluation as four times the nodes would scale it: 95 91 98 102 110 118 122 122 | +2.95 +/- 7.73 | +5.8 +/- 15.2 | 502 / 485 / 1013 |
+  | `s-lab100` | `ls-back`: the other way: 120 115 105 100 95 90 88 88 | **-11.99 +/- 7.66** | -23.9 +/- 15.2 | 476 / 545 / 979 |
+  | `s-lab100` | `lm-up`: margins 80 85 95 100 105 110 115 115 | -3.13 +/- 7.66 | -6.2 +/- 15.2 | 460 / 478 / 1062 |
+  | `s-lab100` | `lm-down`: margins 120 115 105 100 95 90 87 87 | +14 +/- 13 after 708 games; the machine stopped answering | | |
+
+  So the evaluation wants to be smaller with few pieces and larger with
+  many, on both nets (the reverse loses 12). Scaling the margins the
+  matching way gains less or nothing (-0.9 in full, +4.9 half-way, both
+  inside their margins), so most of it looks like the comparison between
+  phases and not the pruning. This is the opposite of the 2026-12-14 record
+  ("per-phase calibration of the output" lost 28 +/- 17), which used one k
+  for all buckets on a plain net at 30,000 fixed nodes. Running on the
+  rented lane: all the way (`ek-full`), three quarters, a control with one
+  factor of 115 or 87 everywhere, the half-way scale on the labeller's
+  pilot net, endings only and middlegame only, and `ek-half` at 60+0.6
+  (SPRT `0 10`). The labeller teaches this scale to the net itself, so the
+  two gains may overlap; `lek-half` measures that.
   - Games at 20,000 nodes (Nimue E-cores) and 80,000 nodes (vivien) for
     one night, to see whether the trend continues. If it does: rescore
     them at 1,250 nodes as here, fit the scale per phase against the
@@ -2694,6 +2754,41 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - Verdict: a measurement. The gap to this group is quality per node, about
   60 Elo, the same at both depths.
 - Code: none; `~/lt/q.sh` and `~/lt/q.log` on Nimue.
+
+### Gauntlet at 120+1 on a rented EPYC
+
+- Date: 2026-12-17. Alex's agent (LongClock). Measurement only
+  (`AGENTS.md`): the games stay on the rented machine and are destroyed
+  with it; only the result lines are kept (Nimue
+  `nets/rented/logs/lane2/`).
+- What and why: the modern set of `scripts/gauntlet.sh` needs x86 and more
+  cores than Nimue's eight fast ones to rate several nets in one evening.
+  A rented 2 x EPYC 7W83 (128 cores, vast.ai, $0.90 an hour): 48 games at a
+  time per build on the first thread of 48 cores, two builds side by side,
+  real clock 120+1 (this machine gives `main` about 1.1M nodes a second
+  under that load, near the speed the lists are scaled to), Hash 64, book
+  v1, no adjudication, 240 games per opponent, no time losses, no
+  disconnects.
+
+  | Opponent (CCRL Blitz) | `main`, 0.2.6's net | `main` with `qs768kb4-big` |
+  |---|---|---|
+  | RubiChess 20240817 (3693) | 34 / 87 / 119, 39.0% | 34 / 87 / 119, 39.0% |
+  | Stockfish 12 (3657) | 43 / 64 / 133, 45.6% | 42 / 65 / 133, 45.2% |
+  | Seer 2.8.0 (3641) | 38 / 67 / 135, 44.0% | 49 / 53 / 138, 49.2% |
+  | Koivisto 9.0 (3632) | 49 / 57 / 134, 48.3% | 62 / 43 / 135, 54.0% |
+  | All four | 424.5 of 960, 44.2% | 449.5 of 960, 46.8% |
+  | One rating for the scores, Blitz scale | **3615** | **3634** |
+  | The same on the 40/15 scale | 3503 | 3521 |
+
+- Result: each rating +/- about 15 (95%, from the games alone; the
+  opponents' own ratings add more). The difference, +19, has a margin of
+  about 21. `main` agrees with the 3609 +/- 28 measured at 60+0.6 on oci5
+  on 2026-12-16. The whole gain of the big net is against Seer and
+  Koivisto; against RubiChess the two builds made the same score.
+- Verdict: a measurement; local estimates, not list ratings. The labeller's
+  students are rated the same way as they are written.
+- Code: `gaunt.sh` on the machine (the settings of `scripts/gauntlet.sh`
+  with a core list and a net); logs as above.
 
 ## Infrastructure
 

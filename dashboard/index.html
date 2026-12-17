@@ -365,7 +365,17 @@ html.in-room{overflow:hidden}
 .lines li{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;align-items:baseline;gap:8px;padding:6px 0;font-size:.74rem;color:var(--rmuted);white-space:nowrap}
 .lines li+li{border-top:1px solid var(--rline)}
 .lines li:last-child{padding-bottom:2px}
-.lines .led{align-self:center}.lines li.on .led{background:var(--k)}
+.lines li{align-items:center}
+/* A session's four vCPUs: lit and at work while it runs, dark when it does not */
+.cpu{width:20px;height:20px;display:block}
+.cpu path{stroke:#5A5650;stroke-width:1.3;stroke-linecap:round}
+.cpu .die{fill:#141210;stroke:#5A5650;stroke-width:1.2}
+.cpu .core{fill:var(--k,var(--wait));opacity:.25;transition:opacity .5s}
+.chips{display:flex;gap:5px;align-items:center;font-size:.72rem;color:var(--rmuted)}.chips .cpu{--k:var(--self)}.chips span{margin-left:auto}
+.busy>.cpu .core{opacity:.85}
+@media(prefers-reduced-motion:no-preference){
+.busy>.cpu .core{animation:core 1.7s ease-in-out infinite;animation-delay:calc(var(--i) * -.53s - var(--n,0) * .31s)}}
+@keyframes core{0%,100%{opacity:.9}50%{opacity:.35}}
 .lines b{font:500 .76rem var(--mono);color:var(--rink);overflow:hidden;text-overflow:ellipsis}
 .lines span{text-align:right;overflow:hidden;text-overflow:ellipsis}
 .unit.off .uhead b{color:var(--rink2)}
@@ -1745,6 +1755,7 @@ const room = (() => {
   const SIDE = {Home: 'left', 'Google Cloud': 'left', 'Lightning AI': 'left', 'vast.ai': 'left', Oracle: 'right', AWS: 'right', 'GitHub Codespaces': 'right', 'Cloud GPUs': 'right'}
   const BLADES = Array.from({length: 7}, (_, i) => `<path transform="rotate(${(i * 360 / 7).toFixed(1)})" d="M2-12C10-16 16-27 13-40C7-45-3-44-8-39C-11-31-6-19 2-12Z"/>`).join('')
   const fanHTML = size => `<div class="fan" style="--s:${size}px"><svg viewBox="-50 -50 100 100"><circle class="ring" r="47"/><g class="rotor">${BLADES}</g><circle class="blur" r="41"/><circle class="hub" r="11"/><circle class="cap" r="4"/></svg></div>`
+  const cpuHTML = `<svg class="cpu" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 1v2M10 1v2M13 1v2M7 17v2M10 17v2M13 17v2M1 7h2M1 10h2M1 13h2M17 7h2M17 10h2M17 13h2"/><rect class="die" x="3.5" y="3.5" width="13" height="13" rx="2"/>${[[6, 6], [10.5, 6], [10.5, 10.5], [6, 10.5]].map(([x, y], i) => `<rect class="core" style="--i:${i}" x="${x}" y="${y}" width="3.5" height="3.5" rx=".7"/>`).join('')}</svg>`
   let snap = null, units = new Map(), fans = [], signature = '', poller = 0, frame = 0, last = 0, openedAt = 0
   let shown = null, target = 0, haul = 0, haulText = 0, layoutDirty = true, hub = null, wide = true, dpr = 1, pushed = false, leaving = false, texts = []
   const sprites = {}
@@ -1929,7 +1940,7 @@ const room = (() => {
       for (const a of z.accounts.filter(full)) {
         const index = d.accounts.indexOf(a), u = element('article', '', box)
         u.className = 'unit cloud'; u.tabIndex = 0
-        u.innerHTML = `<div class="uhead"><i class="led"></i><b>${escape(a.provider)}</b><span>${escape(a.owner)}</span></div><p class="who"></p><div class="big"></div><i class="tank"><i></i></i><p class="cnote"></p>
+        u.innerHTML = `<div class="uhead"><i class="led"></i><b>${escape(a.provider)}</b><span>${escape(a.owner)}</span></div><p class="who"></p><div class="big"></div><i class="tank"><i></i></i><p class="cnote"></p>${a.kaggle ? `<div class="chips">${Array.from({length: a.cpu || 0}, (_, i) => `<i style="--n:${i}">${cpuHTML}</i>`).join('')}<span></span></div>` : ''}
           <div class="ufoot"><span class="job"></span><b class="val">${escape(a.gpu || '')}</b></div><p class="last"></p>`
         const entry = {name: `cloud:${index}`, el: u, cloud: true, index, threads: SLOT, cells: [], fans: [], gpus: 0,
           account: -1, wired: true, grow: 0, bootAt: Infinity, emit: 0, flash: 0, parts: [], kind: 'wait', util: 0, pps: 0}
@@ -1944,7 +1955,8 @@ const room = (() => {
         for (const a of waiting) {
           const index = d.accounts.indexOf(a), [who, name] = named(a.owner), u = element('li', '', card.lastChild)
           u.tabIndex = 0
-          u.innerHTML = `<i class="led"></i>${chip(who)}<b>${escape(name)}</b><span class="state"></span>`
+          u.style.setProperty('--n', index % 7)
+          u.innerHTML = `${cpuHTML}${chip(who)}<b>${escape(name)}</b><span class="state"></span>`
           const entry = {name: `cloud:${index}`, el: u, cloud: true, line: true, index, threads: SLOT / 2, cells: [], fans: [], gpus: 0,
             account: -1, wired: true, grow: 0, bootAt: Infinity, emit: 0, flash: 0, parts: [], kind: 'wait', util: 0, pps: 0}
           u.onpointerenter = u.onfocus = () => show(entry)
@@ -2067,6 +2079,8 @@ const room = (() => {
       card.style.setProperty('--k', COLOR[kind])
       if (u.bootAt === Infinity) u.bootAt = performance.now() + bootDelay(u)
       if (u.line) {
+        // Kaggle tells that a session runs, not its load; self-play keeps all four vCPUs busy
+        card.classList.toggle('busy', running.length > 0)
         card.querySelector('.state').textContent = a.runs == null ? 'asking'
           : running.length ? running.map(r => `${selfPlay(r) ? 'self-play on CPU' : runName(r)} · ${span(now - r.started * 1000)}`).join(', ')
           : going.length ? 'queued' : 'idle'
@@ -2081,6 +2095,11 @@ const room = (() => {
       const plays = running.filter(selfPlay).length, trains = running.length - plays
       card.querySelector('.ufoot .job').textContent = a.runs == null ? 'asking'
         : running.length ? [trains && 'training', plays && 'self-play'].filter(Boolean).join(' + ') : going.length ? 'queued' : 'idle'
+      const chips = card.querySelector('.chips')
+      if (chips) {
+        chips.querySelectorAll('i').forEach((c, i) => c.classList.toggle('busy', i < plays))
+        chips.lastChild.textContent = `${plays} of ${a.cpu || 0} CPU`
+      }
       const latest = a.runs?.[0]
       card.querySelector('.last').textContent = going.length
         ? going.map(r => `${runLabel(r)} · ${span(now - r.started * 1000)}`).join(', ')

@@ -303,6 +303,8 @@ html.in-room{overflow:hidden}
 @keyframes blink{50%{opacity:.25}}
 .ubody{display:flex;align-items:center;gap:12px}
 .cores{display:grid;grid-template-columns:repeat(var(--cols),8px);gap:3px;transition:opacity .6s}
+/* A big server's threads are smaller and take as many columns as its box has room for. */
+.cores.many{flex:1;min-width:0;grid-template-columns:repeat(auto-fill,5px);gap:2px}.cores.many i{width:5px;height:5px;border-radius:1px}
 .unit:not(.on) .cores{opacity:.55}
 .cores i{width:8px;height:8px;border-radius:2px;background:var(--k);opacity:.2;transition:opacity .9s linear,background .6s}
 .cores i[data-k=match]{background:var(--match)}.cores i[data-k=self]{background:var(--self)}
@@ -325,7 +327,7 @@ html.in-room{overflow:hidden}
 .gpu{display:flex;align-items:center;gap:9px;min-width:0;padding:6px 9px 6px 6px;border-radius:7px;background:#151311;border:1px solid var(--rline);transition:border-color .5s,box-shadow .5s}
 .gpu.busy{border-color:color-mix(in oklab,var(--train) 60%,var(--rline))}
 .gpu .pair{display:flex;gap:3px}
-.gpus{container-type:inline-size}
+.gpus{display:grid;gap:6px;container-type:inline-size}
 @container (max-width:215px){.gpu .pair .fan+.fan{display:none}}
 .gpu p{display:flex;flex-direction:column;gap:1px;min-width:0;font-size:.7rem;color:var(--rmuted);line-height:1.3;white-space:nowrap}
 .gpu p>*{overflow:hidden;text-overflow:ellipsis}
@@ -1845,7 +1847,7 @@ const room = (() => {
       if (sub) element('small', sub, head)
       const shared = z.accounts.filter(a => a.hosts?.length > 1)
       if (shared.length) { const m = element('div', '', head); m.className = 'meters'; m.dataset.accounts = shared.map(a => d.accounts.indexOf(a)).join(' ') }
-      const isSmall = h => h.threads <= 4 && !h.local
+      const isSmall = h => h.threads <= 4 && !h.local && h.name.length <= 8  // a longer name needs a wide box
       const box = element('div', '', el); box.className = 'units' + (z.hosts.some(isSmall) ? '' : ' big')
       for (const h of z.hosts) {
         const small = isSmall(h)
@@ -1853,7 +1855,7 @@ const room = (() => {
         u.className = 'unit' + (small ? ' small' : ''); u.tabIndex = 0; u.dataset.host = h.name
         const acct = byHost.get(h.name)
         u.innerHTML = `<div class="uhead"><i class="led"></i><b>${escape(h.local ? 'this computer' : h.name)}</b><span>${h.local ? escape(h.chip || '') : h.threads}</span></div><p class="who"></p>
-          <div class="ubody">${h.fanless ? '' : fanHTML(small ? 28 : 42)}<div class="cores" style="--cols:${small ? 2 : h.threads > 64 ? 32 : Math.min(8, h.threads)}">${'<i></i>'.repeat(h.threads)}</div></div>
+          <div class="ubody">${h.fanless ? '' : fanHTML(small ? 28 : 42)}<div class="cores${h.threads > 64 ? ' many' : ''}" style="--cols:${small ? 2 : Math.min(8, h.threads)}">${'<i></i>'.repeat(h.threads)}</div></div>
           <div class="gpus"></div><div class="trains"></div><div class="ufoot"><span class="job"></span><b class="val"></b></div><div class="acct"></div>`
         const entry = {name: h.name, el: u, local: !!h.local, threads: h.threads, cells: [...u.querySelectorAll('.cores i')], fans: [], gpus: 0,
           account: acct && acct.hosts.length === 1 ? d.accounts.indexOf(acct) : -1, wired: !h.local, grow: 0, bootAt: Infinity, emit: 0, flash: 0, parts: [], kind: 'wait', util: 0, pps: 0}

@@ -1,0 +1,375 @@
+# Threat inputs, version 2
+
+Branch `inputs/threats-v2`. Stage 1 of threat inputs done the way the engines
+where they paid do them: the design, and the engine side built behind
+`--features threats` with its speed measured. No network has been trained
+for it; the threat rows are pseudo-random (see "Status" at the end).
+
+Background: `docs/research/2026-12-17-architecture-gaps.md` (table in
+section 0, "What our threat attempts did differently" in section 1); our
+earlier attempts are on `origin/experiment/threat-states`
+(`docs/threat-inputs.md`, `EXPERIMENTS.md`: Threat inputs, Lazy threat
+changes, Piece states).
+
+## Against our earlier attempts
+
+| | Set 1 (`--threats`, 2026-12-16) | Set 2 | Piece states (set 3) | v2 (this) |
+|---|---|---|---|---|
+| Inputs | 75,040 pairs: every attacker incl. king, every non-king target, pawns on everything | set 1 without pawn targets | 4 x 768 per bucket (attacked / defended per piece) | 59,808 pairs, pruned set (below) |
+| Accumulator | second accumulator, int8 rows | same | one, int16 rows | one, int8 rows in the int16 piece accumulator |
+| Work at a move | every change and its features for both views, rows prefetched | same | attack maps per node | raw changes only (4 bytes each); features per view only when that view is evaluated |
+| King move | rebuild of the threat part on a mirror change | same | refresh on any bucket change | refresh only on a mirror change; inside a half, old - old piece part + new piece part + changes |
+| Width | 256 (768 estimated) | 256 | 256 and 768 | 768 measured, 512 and 384 measured for speed |
+| Speed, plain = 1 | 0.47-0.51 at 256; about 0.37 (nimue E-core) and 0.44 (M2) at 768 | 0.61 at 256 | 0.75-0.80 at 256, 0.667 at 768 | 0.61 at 768 (ARM and x86) |
+| Judged at | 10+0.1 node clock | same | same | not yet; to be judged at 60+0.6 |
+
+What the earlier attempts taught and v2 keeps: pawn targets carry much of
+the value (set 2 halved the fixed-node gain), so v2 keeps pawns as targets
+but through the narrow pruned set; the lazy walk-back version of set 1 lost
+its prefetch and gained nothing, so v2 records changes at the move, cheaply,
+and indexes lazily (the part Reckless does that we did not).
+
+## Feature set
+
+A threat is (attacker, its square, target, its square) where the target
+stands on a square the attacker reaches; a slider reaches up to and
+including the first piece on each line (no x-rays). Kings are neither
+attackers nor targets. Which target types each attacker type may have:
+
+| Attacker | Targets (either colour) | Per colour of target |
+|---|---|---|
+| pawn | knight, rook | 2 |
+| knight | pawn, knight, bishop, rook, queen | 5 |
+| bishop | pawn, knight, bishop, rook | 4 |
+| rook | pawn, knight, bishop, rook | 4 |
+| queen | pawn, knight, bishop, rook, queen | 5 |
+
+Pawn against pawn is left to the pawn-pair family (below). Bishops and rooks
+do not target queens.
+
+**Seen from a side.** Each side has its own view, as for the piece inputs:
+squares are flipped vertically for Black (`sq ^ 56`) and mirrored
+horizontally when that side's king stands on files e-h in its own view
+(`sq ^ 7`). Pieces are "own" or "the opponent's". Threats have no king
+buckets: only the mirror matters. Combined, `flip = 56 * side ^ (7 if
+mirrored)` and every square of a feature is `sq ^ flip`.
+
+**Numbering (ours).** Let `a` be the attacker as the view sees it, 0-9 (own
+pawn, knight, bishop, rook, queen, then the opponent's), `t` the target the
+same way, `kind(a)` its reach on an empty board in the view's orientation:
+own pawn (two diagonal steps up, from ranks 2-7 only), opponent's pawn
+(down), knight, bishop, rook, queen. `reach[k][sq]` is that set of squares
+and `before[k][sq]` the total size of `reach[k]` over all squares below
+`sq`. The pairs `(a, t)` that are features are numbered in order (attacker
+first, then target), each pair owning a block of `before[kind(a)][64]`
+slots starting at `base[a][t]`. Then
+
+    index = base[a][t] + before[kind(a)][from'] + |reach[kind(a)][from'] ∩ {squares < to'}|
+
+with `from' = from ^ flip`, `to' = to ^ flip`. Block sizes: pawn 84, knight
+336, bishop 560, rook 896, queen 1,456. Count per view, own and
+opponent's attackers alike (2 attacker colours x target kinds of both colours x block): pawns 2 x 4
+x 84 = 672, knights 2 x 10 x 336 = 6,720, bishops 2 x 8 x 560 = 8,960,
+rooks 2 x 8 x 896 = 14,336, queens 2 x 10 x 1,456 = 29,120: **59,808 features** (`threats::FEATURES`, checked at
+compile time; the numbering is dense and one-to-one,
+`threats::tests::numbering_is_dense_and_unique`).
+
+**Pairs that always fire together.** Two pieces of one type attack each
+other or neither (knight-knight, bishop-bishop, rook-rook, queen-queen,
+either colours). Of the two features only the one whose attacker stands on
+the lower square of the view (`from' < to'`) counts. The other slot of
+each such pair never fires: 6,496 slots, so 53,312 features can fire per
+view (the test counts them). Keeping the dense numbering costs 6,496 unused
+rows (5 MB at 768 wide) and keeps the formula one lookup shorter; a
+compacted numbering is possible later if table size matters.
+
+**Pawn pairs (designed, not built).** A separate family: two pawns (any
+colours) on squares `a' < b'` of the view, ranks 2-7, at most one file
+apart. 372 square pairs x 4 colour combinations = 1,488 features per view,
+with their own int8 rows in the same accumulator. They change only when a
+pawn appears, disappears or moves (pawn moves, captures of pawns,
+promotions, en passant), so the change list of a move is the pairs of each
+such pawn with the pawns on its file and the two next to it: a scan of
+three file masks. The delta format below has room for them (a pair is an
+"attacker" pawn and a "target" pawn), and the per-view indexing can tell
+them apart by the piece codes.
+
+## Change records
+
+`threats::Delta`, 4 bytes, the same for both views:
+
+| Bits | Field |
+|---|---|
+| 0-5 | attacker's square (absolute) |
+| 8-13 | target's square |
+| 16-19 | target piece code (colour x 6 + type, as `Position::board`) |
+| 20-23 | attacker piece code |
+| 31 | 1 = the threat appeared, 0 = it disappeared |
+
+A ply's list holds at most 108 changes (`MAX_DELTAS` = 112): a step that
+puts or takes one piece changes at most 8 of its own threats, 20 on it (4
+pawns, 8 knights, 8 sliders) and 8 seen through its square; en passant is
+three such steps. Only pairs that are features in some view are recorded
+(the eligibility above does not depend on the view); the mutual-pair rule
+does, so it is applied when indexing.
+
+## Finding the changes of a move
+
+`threats::record(prev, mv)` runs at every `Accumulators::push` (the search
+already calls it for every move made, null moves excepted). It copies the
+board (pieces, colours, mailbox) and takes the move apart into steps, each
+reading the board as it is at that moment:
+
+- **put / take a piece on an empty square** (`Board::step`): with the
+  slider reach from the square (`r`, `b`, one rook and one bishop lookup
+  for the current occupancy):
+  - the piece's own threats: its reach (pawn diagonals, knight jumps, `b`,
+    `r` or both) on pieces of the types it may target;
+  - threats on it: knights a knight's jump away, pawns of either colour on
+    the squares that attack it (only if it is a knight or rook), bishops
+    and queens in `b`, rooks and queens in `r` (bishops and rooks only if
+    it is not a queen);
+  - lines through the square: every slider in `b` / `r` of the right type
+    sees, beyond the square, the first piece of `reach(sq) ∩ line(slider,
+    sq)`; that threat exists exactly when the square is empty, so putting
+    the piece removes it and taking it away adds it (if eligible).
+  - a king has no threats of its own and none on it; only the lines through
+    its square are scanned.
+- **replace a piece** (`Board::replace`, captures): the occupancy does not
+  change, so no line opens or closes: the old piece's own threats and the
+  threats on it go, the new piece's come.
+
+Per move: quiet `take(from)`, `put(to)`; capture `take(from)`,
+`replace(captured -> piece, to)`; promotion the same with the promoted
+piece; en passant `take(from)`, `take(captured pawn)`, `put(to)`; castling
+`take(king)`, `take(rook)`, `put(king)`, `put(rook)`. Discovered attacks
+through the vacated square come from the `take` step, blocked ones through
+the occupied square from the `put` step. A threat may appear and disappear
+within one move (a capture by a piece with a slider behind it: the slider
+first sees the captured piece, then the capturer replaces it); about 4% of
+the changes cancel that way in random play and are left in.
+
+Tested against full lists (`threats::tests::deltas_match_lists`: 57,408
+moves of random play from ten positions with castling, en passant,
+promotions and king moves favoured; the set kept from the changes equals
+the set listed from scratch after every move, never a double addition or
+removal). Bench: 6.8 changes per move.
+
+Tried and dropped: finding everything from the four lines through the
+square (nearest piece each way from 8 direction masks, both directions
+paired for the discovered threats), the form the research calls "all
+threats through a changed square from the rays through it". Plain bitboard
+code with branches per neighbour was slower than two slider lookups:
+-5% nps on ARM, -11% on x86. The vector form PlentyChess, Stormphrax and
+Caissa use (gather the 64 squares around the changed square into one byte
+vector ordered by line and distance with a byte permute, then mask) is the
+remaining candidate for this part.
+
+## When a view is brought up to date
+
+The per-ply entry (`nnue::Entry`) keeps, in the threat build, the change
+list, both kings' squares after the move, a "bucket changed" flag per side
+and, for such a move, the board before and after it.
+
+- **At evaluation**, for each view that is not computed at this ply, walk
+  back to the nearest computed ancestor. If a mirror change of that side
+  lies on the way, rebuild (below). Otherwise compute every ply on the way
+  from its parent (siblings reuse them): turn the ply's changes into this
+  view's features (`threats::index`, without branches: a duplicate of a
+  mutual pair gets a valid but skipped slot), add the ply's 1-2 added and
+  1-2 removed piece rows, and apply all of them in one pass. The last ply
+  is fused with the pairwise products the first layer reads.
+- **Bucket change inside a half** (the king moves between king buckets but
+  not across the d/e line): the threat part stays valid. new = old - (piece
+  part of the old board in the old bucket) + (piece part of the new board in
+  the new bucket) + the move's threat changes, both piece parts from the
+  refresh cache. Bench: 48k such steps against 15k refreshes. Turning them
+  into refreshes instead cost 1.5% nps.
+- **Mirror change** (or the root): rebuild = the refresh cache's piece part
+  for this orientation (as before: only the pieces that differ from the
+  cached board) plus every active threat of the board (15-17 rows on
+  average). 1% of evaluated views.
+- Null move: no changes; kings' squares copied.
+
+**One accumulator.** The threat rows are added into the piece
+accumulator. The refresh cache keeps piece-only sums (it holds a board, and
+a threat part cannot be brought in line with a board cheaply); everything
+on the stack is piece + threat. Integer sums wrap (int16); the trained
+network must keep `bias + 32 piece rows + active threat rows` inside int16
+(see Trainer).
+
+**Rows in memory.** 59,808 x HIDDEN int8 = 46 MB at 768 wide, after the
+format-3 head in the `Network` struct (on Linux on 2 MiB pages like the
+rest). On AVX2 every input row is stored with the middle 8-byte quarters of
+every 32 bytes swapped (`sparse::stored`, the same order as `slot` gives
+the first layer), so two rows can be added as one interleaved pair.
+
+**The arithmetic of a ply** (`nnue_sparse.rs`, threat build): the
+accumulator is processed a tile at a time (128 values, or 64 from each half
+when fused with the products) held in registers while every row is added,
+so the loops over rows run once per tile. Rows go in pairs: NEON widens the
+sum or difference of two byte rows in one instruction (`vaddl`/`vsubl`);
+AVX2 interleaves the bytes of two rows and sums them with a multiply-add
+against ones (one shuffle per pair per 32 bytes instead of one per row per
+16 bytes; the shuffle port limits this loop on x86), a lone row paired
+with a row of zeros.
+
+## Trainer (next stage; nothing written yet)
+
+The 32-byte records hold the whole board, so no data change is needed.
+Per position and view the trainer needs the list of active threat features
+(at most 8 per piece, 256 in all; about 15-30 in practice):
+
+1. Decode the board to a 64-square piece map (as `Unpacker` does now).
+2. Reach of every piece on the GPU, batched: pawn and knight reach from
+   two fixed 64 x 64 tables; sliders from the 8 directions, stepping up to
+   7 squares with a running "not yet blocked" mask (the first occupied
+   square on each line is reached, later ones are not). 28 candidate
+   squares per piece, as the old trainer did, but with the v2 eligibility
+   table applied (target type allowed for attacker type, no kings).
+3. For each view: flip and mirror from that side's king, relative colours,
+   the index formula above with the same `base`, `before` and `reach`
+   tables (export them from Rust or rebuild them in Python and compare),
+   and drop the duplicate of a mutual pair (`from' > to'`).
+4. Rows: an `embedding_bag` (sum) over the flat per-view lists into the
+   same first-layer pre-activation as the piece features, before the
+   pairwise product. Quantised like the piece rows (int8 in 255ths), with
+   QAT clipping.
+5. Range: an int16 accumulator holds `bias + 32 piece rows + n threat
+   rows`. With 127 per row that is not safe for n = 256, so either clip the
+   threat rows harder (the old branch measured at most 60 active per view
+   in a batch of 16,384) or check the worst case on the data and assert it
+   in `fill`. The engine checks only the piece rows today.
+6. File: version 3 with a threat flag in a header word (the old branch used
+   word 13 for its set number), threat rows after the piece rows, in plain
+   order (the engine permutes them for AVX2 at load). `build.rs` and
+   `parse` must agree; `integer_eval_sparse` adds the threat rows before the
+   pairwise product, and the engine-equals-trainer check covers them.
+7. Initialise threat rows at zero, so a threat network starts as its piece
+   network.
+
+## Deliberately left out
+
+- **King buckets for threats, king attackers / targets, x-rays**: as every
+  engine above; Reckless measured the king removal as neutral, Monty found
+  x-rays a loss.
+- **Pawn pairs**: designed above, not built (the task allows it; they cost
+  SF 3.5% nps and paid +1 to +2 at LTC only on top of threats).
+- **Prefetching threat rows**: on the M-series a table squeezed to 1,024
+  rows (all in cache) was only 1-3% faster; on nimue 3.6%. Memory is not
+  where the time goes yet. Indices exist only at evaluation, so a prefetch
+  would have to come from the index pass itself.
+- **Both views in one pass**, **SIMD change finding**, **AVX-512**: later.
+- **Compacting the 6,496 never-firing slots**: table size only.
+
+## Speed
+
+`bench` (depth 13, 24 positions), format-3 bundle `qs768kb4.nnue` for the
+piece part in both builds. "Zero rows" (`MORUMORI_THREAT_ROWS=zero`)
+writes zeros into every threat row: the threat build then searches exactly
+the plain tree (1,085,982 nodes, a check of the bookkeeping) with the same
+memory traffic, which is the fairest speed comparison; with the
+pseudo-random rows the tree differs (1,524,584 nodes). Runs alternate
+between the binaries; medians of 7.
+
+| Machine | Build | Median nps | Min - max | Ratio |
+|---|---|---|---|---|
+| Mac (ARM, M-series), 768 | plain format 3 | 3.963M | 3.572 - 4.083M | 1 |
+| | threats, random rows | 2.409M | 2.367 - 2.447M | **0.608** |
+| | threats, zero rows | 2.424M | 2.239 - 2.446M | 0.612 |
+| nimue (i9-13900K, `taskset -c 15 nice`, load average 26), 768 | plain format 3 | 2.088M | 2.022 - 2.109M | 1 |
+| | threats, random rows | 1.268M | 1.228 - 1.274M | **0.607** |
+| | threats, zero rows | 1.270M | 1.261 - 1.282M | 0.608 |
+
+Narrower first layers (the 768 network cut to its first 256 / 192 pairs
+of neurons, so the trees differ by width; zero threat rows, ratios to plain
+768). The Mac was noisy during this run (spread up to 40%).
+
+| Width | Plain, ARM | Threats, ARM | Plain, x86 | Threats, x86 |
+|---|---|---|---|---|
+| 768 | 1 | 0.63 | 1 | 0.61 |
+| 512 | 0.99 | 0.63 | 1.00 | 0.63 |
+| 384 | 1.01 | 0.69 | 1.03 | 0.67 |
+
+Cutting the width buys little here: our plain evaluation is a small part of
+a node (the plain build barely gets faster when narrowed), and most of the
+threat cost is per row and per change, not per accumulator value.
+
+Counts (bench, `--features threat-stats`, zero rows / random rows):
+
+| | zero rows | random rows |
+|---|---|---|
+| threat changes recorded per move | 6.74 | 6.80 |
+| plies brought up per updated view | 1.26 | 1.24 |
+| threat rows per updated view | 8.15 | 8.04 |
+| piece rows per updated view | 2.93 | 2.87 |
+| evaluated views needing a refresh | 1.39% (17.2 threat rows each) | 0.95% (14.7) |
+| bucket changes kept (no refresh) | 36,162 | 47,978 |
+
+So an evaluation applies about 2 x 11 rows where the plain build applies
+about 2 x 3.
+
+**Where the time goes** (diagnostic builds, zero rows, same tree, before
+the last two speed-ups; ns per node). Mac: plain 253; threat build with no
+changes recorded and no threat rows 285; with changes and indices but no
+rows 320; complete 415. nimue: 476 / 522 / 624 / 818. On nimue `perf`
+(threat build with the hot functions kept out of line): row application
+35%, change finding 7.6%, indexing and row lists 8.3%, output layers 7%.
+
+### Attempts (each against the build before it, same tree, medians)
+
+| Attempt | Mac | nimue | Kept |
+|---|---|---|---|
+| First complete version | 1.67-1.74M (0.42-0.44) | | |
+| Do not zero a 1.5 KB scratch accumulator per ply (only the bucket-change path needs it) | without threat work 2.85 -> 3.15M | | yes |
+| Rows added 16 values at a time with SIMD instead of a scalar tile copy | 1.83 -> 1.95M (+6%) | | yes |
+| NEON: rows in pairs (`vsubl`/`vaddl`) | 1.95 -> 2.04M (+4.5%) | | yes |
+| Register tiles (rows loop once per tile), fused with the products | 2.18 -> 2.43M (+11.6%) | 1.03 -> 1.22M (+19%) | yes |
+| Feature lists without branches | 2.40 -> 2.47M (+2.7%) | | yes |
+| AVX2: interleaved row pairs with multiply-add | | 1.223 -> 1.272M (+4%) | yes |
+| Changes from the four lines through the square (8 direction masks) | 2.07 -> 1.96M (-5%) | 1.258 -> 1.125M (-11%) | no |
+| Refresh on every bucket change instead of keeping the threat part | 2.06 -> 2.03M (-1.5%) | | no (kept the SF form) |
+| Diagnostic: all threat rows folded into 1,024 (cache-resident) | +1-3% | +3.6% | diagnostic only |
+
+The target of 0.80 is not reached: 0.61 on both machines. What is left, by
+size: the rows themselves (about 2 x 8 threat rows per evaluation; at
+768 x 1 byte each that is now near the load throughput of both cores), the
+change finding at every move (7-8%), the indexing (8%), and about 5-9% of
+bookkeeping that exists even with no threats (row lists of variable length
+where the plain build has fixed ones, the threat enumeration at refreshes,
+the two cache syncs of a kept bucket change).
+
+## Status and what is unfinished
+
+Built and checked:
+- `--features threats` (needs a format-3 bundle; `--features threat-stats`
+  adds the counters to `bench`). Default builds untouched: bench 1,142,237
+  and 1,085,982 with the format-3 bundle, `cargo test --release` passes in
+  both.
+- Tests (threat build): numbering dense and one-to-one, 59,808 features;
+  changes equal full lists after every move; active features in range and
+  equal to the indexed full list for both views and both mirrors;
+  accumulators kept move by move (lazy, multi-ply, null moves, 1,888
+  castling / en passant / promotions, 6,724 mirror changes, 29,206 bucket
+  changes in 52,352 checks) equal plain sums of bias, piece rows and
+  threat rows for both views, and the evaluation equals a fresh one. They
+  pass on ARM (NEON) and on nimue (AVX2).
+
+Unfinished:
+- **No trained network.** Threat rows are pseudo-random (-6..6) or zero;
+  nothing is known yet about strength. The trainer side is described
+  above, not written.
+- File format: the threat rows are made at load, not read from a file;
+  header word, `build.rs` shape check and the trainer's integer check for a
+  threat network do not exist yet.
+- The accumulator range check (piece rows only) does not cover threat rows.
+- Speed 0.61 of plain. Next candidates: SIMD change finding (byte-permute
+  gather around the changed square), indexing both views in one pass,
+  fixed-count kernels for the common row counts, AVX-512.
+- Pawn pairs: designed only.
+- Clock: the decision belongs at 60+0.6 (or the node clock at each
+  build's own measured rate), after a network exists.
+- Measurement caveats: the Mac is shared with other work and was noisy;
+  nimue ran at load average 26 on the core-15 hyperthread. nimue's
+  `~/.cargo/bin/cargo` does not exist there; the system `cargo` 1.100.1
+  was used.

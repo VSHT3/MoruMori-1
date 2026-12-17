@@ -177,6 +177,18 @@ impl Position {
             if (p.pieces[KING] & p.colors[c]).count_ones() != 1 {
                 return Err("each side needs exactly one king".into());
             }
+            // Only material a game can reach: at most eight pawns, and a
+            // piece beyond the starting set for each pawn gone. Move lists
+            // hold MAX_MOVES and are filled unchecked, which such material
+            // stays far below (218 legal moves at most); ten queens need not.
+            let count = |pt: usize| (p.pieces[pt] & p.colors[c]).count_ones() as i32;
+            let promoted = (count(KNIGHT) - 2).max(0)
+                + (count(BISHOP) - 2).max(0)
+                + (count(ROOK) - 2).max(0)
+                + (count(QUEEN) - 1).max(0);
+            if count(PAWN) > 8 || promoted > 8 - count(PAWN) {
+                return Err("more pieces than a game can reach".into());
+            }
         }
         p.stm = match parts.next() {
             Some("w") | None => WHITE,

@@ -85,6 +85,25 @@ fn fen_round_trip() {
     }
 }
 
+/// FENs with material no game can reach are refused (they could overflow a
+/// move list); the most moves a reachable position has still fit.
+#[test]
+fn fen_material_limits() {
+    init();
+    // Nine queens, two rooks, bishops and knights: 218 legal moves, the most
+    // any position has.
+    let most = Position::from_fen("R6R/3Q4/1Q4Q1/4Q3/2Q4Q/Q4Q2/pp1Q4/kBNN1KB1 w - - 0 1").unwrap();
+    assert_eq!(most.legal_moves().len, 218);
+    for (fen, refused) in [
+        ("QQQQQQQQ/QQ6/8/8/8/8/8/k6K b - - 0 1", true),   // ten queens
+        ("k7/8/8/8/8/P7/PPPPPPPP/7K w - - 0 1", true),    // nine pawns
+        ("k7/8/8/8/8/8/PPPPPPPP/QQ5K b - - 0 1", true),   // a second queen, no pawn gone
+        ("k7/8/8/8/8/8/1PPPPPPP/NNN4K b - - 0 1", false), // a third knight, one pawn gone
+    ] {
+        assert_eq!(Position::from_fen(fen).is_err(), refused, "{fen}");
+    }
+}
+
 /// The all-at-once attack map must agree with asking square by square.
 #[test]
 fn attack_map_matches_attackers() {

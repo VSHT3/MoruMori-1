@@ -815,7 +815,7 @@ impl Worker {
         if !in_check && !tt_move.is_noisy() {
             tt_move = Move::NONE;
         }
-        let threats = if in_check && f_threat_hist() != 0 { pos.attacks_by(pos.stm ^ 1) } else { 0 };
+        let threats = if in_check { pos.attacks_by(pos.stm ^ 1) } else { 0 };
         let mut picker = Picker::new(tt_move, Move::NONE, true, self.cont_rows(ply), threats);
         // Out of check every capture is judged by exchange evaluation below,
         // so the picker need not do it as well.
@@ -1135,7 +1135,7 @@ impl Worker {
         }
 
         let rows = self.cont_rows(ply);
-        let threats = if f_threat_hist() != 0 { pos.attacks_by(pos.stm ^ 1) } else { 0 };
+        let threats = pos.attacks_by(pos.stm ^ 1);
         self.stack[s].threats = threats;
         let mut picker = Picker::new(tt_move, self.stack[s].killer, false, rows, threats);
         let mut best_score = -INF;
@@ -1353,8 +1353,9 @@ impl Worker {
             if !best_move.is_noisy() {
                 self.stack[s].killer = best_move;
                 self.update_quiet(pos, best_move, &rows, bonus, threats);
+                let malus = bonus * hist_malus() / 100;
                 for &q in &quiets[..n_quiets] {
-                    self.update_quiet(pos, q, &rows, -bonus, threats);
+                    self.update_quiet(pos, q, &rows, -malus, threats);
                 }
             } else {
                 gravity(&mut self.capt_hist[capt_index(pos, best_move)], bonus);

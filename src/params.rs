@@ -107,6 +107,8 @@ params! {
     hist_mult = 321, 100, 900, 25.0;
     hist_sub = 239, 0, 700, 30.0;
     hist_max = 2347, 1000, 4500, 160.0;
+    // Percent of it that the quiet moves tried before the cutoff lose.
+    hist_malus = 140, 30, 300, 8.0;
 
     // Quiet move ordering: bonus for a direct check, and for taking a piece
     // out of reach of a cheaper attacker (malus for moving into one), as
@@ -133,7 +135,6 @@ params! {
 
     // Experimental switches (0 = off, 1 = on), to be settled by matches.
     f_halfmove = 0, 0, 1;
-    f_threat_hist = 0, 0, 1;
     f_pawn_hist = 0, 0, 1;
     f_qs_see = 0, 0, 1;
     f_capt_fut = 0, 0, 1;

@@ -1952,11 +1952,19 @@ Recipe, loss, schedule.
   `qs768kb4-lab100-big` (they play `qs768kb4-big`, which differs only by
   the teacher), `qs1024kb4-lab100-big`, `qs1536kb4-lab100-big`,
   `qs768kb8-lab100-big`, `qs1024kb8-lab100-big`.
+- Full size, first result (2026-12-17 20:26 UTC): `qs768kb4-lab50-big`
+  against `qs768kb4-big`, which differs only by the teacher. One build,
+  one rate (1,724 nodes/ms), node clock 60+0.6, Hash 256, book v4, rented
+  EPYC, 32 at a time, SPRT `0 20`: **+35.37 +/- 18.73** (nElo +78.0 +/-
+  41.0), 276 games, 89 / 61 / 126, Ptnml [0, 15, 82, 39, 2], LLR 3.04,
+  **H1**, no time losses. The pilots' gain holds on 6.07B records and 8
+  passes, so it was not a short training repaired.
 - Verdict: position only rejected. The labeller passes at pilot size at
   10+0.1 (five students on three labellers and two data sets, +12.5 to
-  +32.1) and at 60+0.6 (two students). Full size is not played yet: its
-  students play `qs768kb4-big` at 60+0.6 and the outside gauntlet on the
-  rented lane in the night of 2026-12-17.
+  +32.1) and at 60+0.6 (two students), and at full size at 60+0.6 with
+  teacher weight 0.5. Weight 1.0, the wider and 8-bucket students and the
+  outside gauntlets follow in the night of 2026-12-17 (`lane.log`,
+  `gaunt.log`).
 - Code: branch `experiment/labeller` (`4817e64`, `train/train.py` only).
   Pilot logs and nets on the rented machine, `/workspace/mm/lab/`.
 

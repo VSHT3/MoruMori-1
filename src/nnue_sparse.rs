@@ -57,16 +57,32 @@ pub struct Head {
 pub struct Input {
     bytes: MaybeUninit<[u8; HIDDEN]>,
     /// Bit b of the set: block b (bytes 4b..4b+4) is not zero.
-    bits: [u64; WORDS],
+    bits: [u8; WORDS * 8],
 }
 
 const WORDS: usize = (HIDDEN / 4).div_ceil(64);
+
+/// Where the product of input `byte` is stored. AVX2 packs two vectors of
+/// 16 products lane by lane, which leaves the middle two quarters of every
+/// 32 bytes swapped; the first layer's weights are stored in that same order
+/// instead of the products being put back in theirs. Elsewhere the order is
+/// the input's own.
+#[inline(always)]
+const fn slot(byte: usize) -> usize {
+    if cfg!(target_feature = "avx2") {
+        let quarter = (byte % 32) / 8;
+        let moved = [0, 2, 1, 3][quarter];
+        byte - 8 * quarter + 8 * moved
+    } else {
+        byte
+    }
+}
 
 impl Input {
     #[inline(always)]
     pub fn new() -> Input {
         const { assert!(HIDDEN % 64 == 0) };
-        Input { bytes: MaybeUninit::uninit(), bits: [0; WORDS] }
+        Input { bytes: MaybeUninit::uninit(), bits: [0; WORDS * 8] }
     }
 
     #[inline(always)]
@@ -74,18 +90,21 @@ impl Input {
         self.bytes.as_mut_ptr().cast()
     }
 
-    /// Marks the blocks `block + k` for the bits k set in `mask`; `block` is
-    /// a multiple of 4 and the mask at most 8 bits, so it stays in one word.
-    #[allow(dead_code)]
+    /// Overwrite the eight bits for 32 consecutive input bytes.
     #[inline(always)]
-    fn mark(&mut self, mask: u32, block: usize) {
-        self.bits[block / 64] |= (mask as u64) << (block % 64);
+    fn mark(&mut self, mask: u8, byte: usize) {
+        self.bits[byte / 32] = mask;
+    }
+
+    #[inline(always)]
+    fn words(&self) -> impl Iterator<Item = u64> + '_ {
+        self.bits.chunks_exact(8).map(|w| u64::from_le_bytes(w.try_into().unwrap()))
     }
 
     /// The blocks that are not zero, in increasing order.
     #[allow(dead_code)]
     fn blocks(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..WORDS * 64).filter(|&b| self.bits[b / 64] >> (b % 64) & 1 != 0)
+        (0..WORDS * 64).filter(|&b| self.bits[b / 8] >> (b % 8) & 1 != 0)
     }
 }
 
@@ -100,7 +119,8 @@ fn read_head(head: &mut Head, body: &[u8], at: &mut usize) {
     let w = take(L1 * HIDDEN);
     for o in 0..L1 {
         for i in 0..HIDDEN {
-            head.l1_w[i / 4][o * 4 + i % 4] = w[o * HIDDEN + i] as i8;
+            let s = slot(i);
+            head.l1_w[s / 4][o * 4 + s % 4] = w[o * HIDDEN + i] as i8;
         }
     }
     head.l1_b.iter_mut().zip(take(4 * L1).chunks_exact(4)).for_each(|(d, b)| *d = int(b));
@@ -161,7 +181,8 @@ pub fn transform(acc: &[i16; HIDDEN], l1: &mut Input, base: usize) {
     }
     #[cfg(target_arch = "aarch64")]
     unsafe {
-        neon::transform(l1, base, |i| core::arch::aarch64::vld1q_s16(acc.as_ptr().add(i)))
+        use core::arch::aarch64::*;
+        neon::transform(l1, base, |i| (vld1q_s16(acc.as_ptr().add(i)), vld1q_s16(acc.as_ptr().add(i + 8))))
     }
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
     scalar::transform(acc, l1, base)
@@ -196,16 +217,24 @@ pub fn update_transform<const A: usize, const S: usize>(
     #[cfg(target_arch = "aarch64")]
     unsafe {
         use core::arch::aarch64::*;
+        // Like AVX2, consume 16 weights per load. NEON widens their
+        // two halves directly in the adds and subtracts.
         neon::transform(l1, base, |i| {
-            let mut v = vld1q_s16(src.as_ptr().add(i));
+            let mut lo = vld1q_s16(src.as_ptr().add(i));
+            let mut hi = vld1q_s16(src.as_ptr().add(i + 8));
             for a in add {
-                v = vaddq_s16(v, vmovl_s8(vld1_s8(a.as_ptr().add(i))));
+                let w = vld1q_s8(a.as_ptr().add(i));
+                lo = vaddw_s8(lo, vget_low_s8(w));
+                hi = vaddw_high_s8(hi, w);
             }
             for s in sub {
-                v = vsubq_s16(v, vmovl_s8(vld1_s8(s.as_ptr().add(i))));
+                let w = vld1q_s8(s.as_ptr().add(i));
+                lo = vsubw_s8(lo, vget_low_s8(w));
+                hi = vsubw_high_s8(hi, w);
             }
-            vst1q_s16(out.as_mut_ptr().add(i), v);
-            v
+            vst1q_s16(out.as_mut_ptr().add(i), lo);
+            vst1q_s16(out.as_mut_ptr().add(i + 8), hi);
+            (lo, hi)
         })
     }
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
@@ -286,9 +315,13 @@ mod scalar {
             let b = acc[j + h].clamp(0, 255) as u32;
             unsafe { *out.add(base + j) = ((a * b + 256) >> 9) as u8 };
         }
-        for block in (base..base + h).step_by(4) {
-            let word = unsafe { out.add(block).cast::<u32>().read_unaligned() };
-            l1.mark((word != 0) as u32, block / 4);
+        for byte in (base..base + h).step_by(32) {
+            let mut mask = 0;
+            for k in 0..8 {
+                let word = unsafe { out.add(byte + 4 * k).cast::<u32>().read_unaligned() };
+                mask |= ((word != 0) as u8) << k;
+            }
+            l1.mark(mask, byte);
         }
     }
 
@@ -342,13 +375,14 @@ mod avx2 {
                 let a1 = _mm256_slli_epi16::<6>(_mm256_min_epi16(_mm256_max_epi16(acc(j + 16), zero), top));
                 let p0 = _mm256_mulhrs_epi16(a0, _mm256_min_epi16(acc(h + j), top));
                 let p1 = _mm256_mulhrs_epi16(a1, _mm256_min_epi16(acc(h + j + 16), top));
-                // Packing works within each 128-bit half; put them in order.
-                let v = _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_packus_epi16(p0, p1));
+                // Packing works within each 128-bit half: the products stay
+                // in the order `slot` gives, which the weights follow.
+                let v = _mm256_packus_epi16(p0, p1);
                 _mm256_storeu_si256(out.add(j).cast(), v);
                 // Every byte is at most 127, so a block is not zero exactly
                 // when it is positive as a 32-bit number.
-                let mask = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(v, zero))) as u32;
-                l1.mark(mask, (base + j) / 4);
+                let mask = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(v, zero))) as u8;
+                l1.mark(mask, base + j);
                 j += 32;
             }
         }
@@ -382,8 +416,7 @@ mod avx2 {
             // multiply-add takes five cycles before its sum can take the
             // next one, and two can start every cycle.
             let mut s = [_mm256_setzero_si256(); 8];
-            for (word, &bits) in l1.bits.iter().enumerate() {
-                let mut bits = bits;
+            for (word, mut bits) in l1.words().enumerate() {
                 macro_rules! next {
                     ($k:expr) => {{
                         if bits == 0 {
@@ -440,28 +473,33 @@ mod neon {
     use super::*;
     use core::arch::aarch64::*;
 
-    /// The products of one view, whose 8 accumulator values at `i` are
+    /// The products of one view, whose 16 accumulator values at `i` are
     /// `acc(i)`, called once for each `i`.
     #[inline(always)]
-    pub unsafe fn transform(l1: &mut Input, base: usize, mut acc: impl FnMut(usize) -> int16x8_t) {
+    pub unsafe fn transform(l1: &mut Input, base: usize, mut acc: impl FnMut(usize) -> (int16x8_t, int16x8_t)) {
         unsafe {
-            static BITS: [u32; 4] = [1, 2, 4, 8];
-            let bits = vld1q_u32(BITS.as_ptr());
+            static BITS: [u16; 8] = [1, 2, 4, 8, 16, 32, 64, 128];
+            let bits = vld1q_u16(BITS.as_ptr());
             let out = l1.bytes().add(base);
             let h = HIDDEN / 2;
-            let mut j = 0;
-            while j < h {
+            let mut product = |j| {
                 // Saturating to bytes clamps to 0..=255.
-                let a = vcombine_u8(vqmovun_s16(acc(j)), vqmovun_s16(acc(j + 8)));
-                let b = vcombine_u8(vqmovun_s16(acc(h + j)), vqmovun_s16(acc(h + j + 8)));
+                let (a0, a1) = acc(j);
+                let (b0, b1) = acc(h + j);
+                let a = vqmovun_high_s16(vqmovun_s16(a0), a1);
+                let b = vqmovun_high_s16(vqmovun_s16(b0), b1);
                 let lo = vrshrq_n_u16::<9>(vmull_u8(vget_low_u8(a), vget_low_u8(b)));
                 let hi = vrshrq_n_u16::<9>(vmull_high_u8(a, b));
-                let v = vuzp1q_u8(vreinterpretq_u8_u16(lo), vreinterpretq_u8_u16(hi));
-                vst1q_u8(out.add(j), v);
-                let w = vreinterpretq_u32_u8(v);
-                let mask = vaddvq_u32(vandq_u32(vtstq_u32(w, w), bits));
-                l1.mark(mask, (base + j) / 4);
-                j += 16;
+                vuzp1q_u8(vreinterpretq_u8_u16(lo), vreinterpretq_u8_u16(hi))
+            };
+            for j in (0..h).step_by(32) {
+                let lo = product(j);
+                let hi = product(j + 16);
+                vst1q_u8_x2(out.add(j), uint8x16x2_t(lo, hi));
+                let lo = vreinterpretq_u32_u8(lo);
+                let hi = vreinterpretq_u32_u8(hi);
+                let nonzero = vmovn_high_u32(vmovn_u32(vtstq_u32(lo, lo)), vtstq_u32(hi, hi));
+                l1.mark(vaddvq_u16(vandq_u16(nonzero, bits)) as u8, base + j);
             }
         }
     }
@@ -491,8 +529,7 @@ mod neon {
             let w = head.l1_w.as_ptr().cast::<i8>();
             let x = l1.bytes.as_ptr().cast::<i32>();
             let mut s = [vdupq_n_s32(0); 8];
-            for (word, &bits) in l1.bits.iter().enumerate() {
-                let mut bits = bits;
+            for (word, mut bits) in l1.words().enumerate() {
                 macro_rules! next {
                     ($k:expr) => {{
                         if bits == 0 {
@@ -609,18 +646,30 @@ mod tests {
         acc
     }
 
-    /// The bytes of `l1` from `base` on, and its set of blocks there, against the formula.
+    /// The bytes of `l1` from `base` on, each where `slot` puts it, and its
+    /// set of blocks there, against the formula.
     fn check(acc: &[i16; HIDDEN], l1: &mut Input, base: usize) {
         let h = HIDDEN / 2;
         let bytes = unsafe { std::slice::from_raw_parts(l1.bytes(), HIDDEN) };
         for j in 0..h {
             let (a, b) = (acc[j].clamp(0, 255) as u32, acc[j + h].clamp(0, 255) as u32);
-            assert_eq!(bytes[base + j] as u32, (a * b + 256) >> 9, "product {j}");
+            assert_eq!(bytes[slot(base + j)] as u32, (a * b + 256) >> 9, "product {j}");
         }
         let range = base / 4..(base + h) / 4;
         let expected: Vec<usize> = range.clone().filter(|&b| bytes[4 * b..4 * b + 4] != [0; 4]).collect();
         let marked: Vec<usize> = l1.blocks().filter(|b| range.contains(b)).collect();
         assert_eq!(marked, expected);
+    }
+
+    /// `slot` only reorders bytes within their 32, keeping blocks of four whole.
+    #[test]
+    fn slot_is_a_permutation_of_whole_blocks() {
+        let mut seen = vec![false; HIDDEN];
+        for i in 0..HIDDEN {
+            let s = slot(i);
+            assert!(s / 32 == i / 32 && s % 4 == i % 4 && !seen[s]);
+            seen[s] = true;
+        }
     }
 
     /// Every vector version of the products and their block list agrees with

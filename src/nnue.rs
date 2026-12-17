@@ -53,6 +53,18 @@ type Weight = i8;
 #[path = "nnue_sparse.rs"]
 mod sparse;
 
+#[cfg(all(feature = "threats", not(sparse_net)))]
+compile_error!("--features threats needs a format 3 network: build with MORUMORI_BUNDLE=<format 3 .nnue>");
+
+/// Threat inputs (docs/threats-v2.md): the accumulator stack's threat parts.
+#[cfg(feature = "threats")]
+#[path = "nnue_threats.rs"]
+mod threat_acc;
+#[cfg(feature = "threat-stats")]
+pub use threat_acc::print_stats;
+#[cfg(feature = "threats")]
+use threat_acc::refresh;
+
 #[cfg(not(sparse_net))]
 #[repr(C, align(64))]
 pub struct Network {
@@ -75,6 +87,10 @@ pub struct Network {
     ft_weights: [[i8; HIDDEN]; INPUT_BUCKETS * 768],
     ft_bias: [i16; HIDDEN],
     heads: [sparse::Head; OUTPUT_BUCKETS],
+    /// One row of 8-bit weights per threat feature, added into the same
+    /// accumulator as the piece rows.
+    #[cfg(feature = "threats")]
+    threat_weights: [[i8; HIDDEN]; crate::threats::FEATURES],
     /// Centipawns per unit of the network's output, in 1024ths.
     out_scale: i64,
 }
@@ -152,6 +168,8 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     };
     #[cfg(sparse_net)]
     sparse::fill(&mut net, body, word(12))?;
+    #[cfg(feature = "threats")]
+    threat_acc::fill_rows(&mut net);
     #[cfg(not(sparse_net))]
     fill(&mut net, body, word(12) as i32)?;
     Ok(net)
@@ -321,6 +339,8 @@ struct Entry {
     n_sub: u8,
     add: [(u8, u8); 2],
     sub: [(u8, u8); 2],
+    #[cfg(feature = "threats")]
+    th: threat_acc::Ply,
 }
 
 /// The accumulator of one view orientation and the board it was built for.
@@ -342,6 +362,7 @@ pub struct Accumulators {
 // The raw pointer is only compared, never dereferenced.
 unsafe impl Send for Accumulators {}
 
+#[cfg_attr(feature = "threats", allow(dead_code))]
 #[inline(always)]
 fn add_sub(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], a: &[Weight; HIDDEN], s: &[Weight; HIDDEN]) {
     for i in 0..HIDDEN {
@@ -349,6 +370,7 @@ fn add_sub(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], a: &[Weight; HIDDEN], s
     }
 }
 
+#[cfg_attr(feature = "threats", allow(dead_code))]
 #[inline(always)]
 fn add_sub2(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], a: &[Weight; HIDDEN], s1: &[Weight; HIDDEN], s2: &[Weight; HIDDEN]) {
     for i in 0..HIDDEN {
@@ -356,6 +378,7 @@ fn add_sub2(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], a: &[Weight; HIDDEN], 
     }
 }
 
+#[cfg_attr(feature = "threats", allow(dead_code))]
 #[inline(always)]
 fn add2_sub2(
     out: &mut [i16; HIDDEN],
@@ -372,6 +395,7 @@ fn add2_sub2(
 
 /// Bring the cached accumulator for this view's orientation in line with
 /// `pos` and copy it out.
+#[cfg(not(feature = "threats"))]
 fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
     let v = view(persp, pos.king_sq(persp));
     let c = &mut cache[v.slot(persp)];
@@ -645,6 +669,8 @@ impl Accumulators {
             n_sub: 0,
             add: [(0, 0); 2],
             sub: [(0, 0); 2],
+            #[cfg(feature = "threats")]
+            th: threat_acc::Ply::new(),
         };
         let blank = Cached { vals: [0; HIDDEN], pieces: [0; 6], colors: [0; 2] };
         Accumulators {
@@ -669,6 +695,8 @@ impl Accumulators {
         }
         e.computed = [true; 2];
         e.refresh = [false; 2];
+        #[cfg(feature = "threats")]
+        e.th.reset(pos);
     }
 
     /// Record how `mv`, played in `prev`, changes the features. `ply` is the
@@ -703,6 +731,8 @@ impl Accumulators {
         if piece % 6 == KING {
             e.refresh[us] = view(us, from) != view(us, to);
         }
+        #[cfg(feature = "threats")]
+        self.push_threats(ply, prev, mv);
     }
 
     /// A null move changes no features.
@@ -713,8 +743,11 @@ impl Accumulators {
         e.refresh = [false; 2];
         e.n_add = 0;
         e.n_sub = 0;
+        #[cfg(feature = "threats")]
+        self.push_null_threats(ply);
     }
 
+    #[cfg(not(feature = "threats"))]
     fn update(&mut self, net: &Network, ply: usize, persp: usize, v: View) {
         let (before, after) = self.stack.split_at_mut(ply);
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
@@ -749,7 +782,7 @@ impl Accumulators {
 
     /// The last step of `update`, fused with the pairwise products of the
     /// result, which go to `l1` from `base` on (format 3).
-    #[cfg(sparse_net)]
+    #[cfg(all(sparse_net, not(feature = "threats")))]
     fn update_transform(&mut self, net: &Network, ply: usize, persp: usize, v: View, l1: &mut sparse::Input, base: usize) {
         let (before, after) = self.stack.split_at_mut(ply);
         let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
@@ -766,7 +799,7 @@ impl Accumulators {
 
     /// Score of `pos`, which is the position at `ply`, for the side to move
     /// (format 3).
-    #[cfg(sparse_net)]
+    #[cfg(all(sparse_net, not(feature = "threats")))]
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
         let mut l1 = sparse::Input::new();

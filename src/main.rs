@@ -12,6 +12,8 @@ mod review;
 mod search;
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "threats")]
+mod threats;
 mod tt;
 mod types;
 mod uci;

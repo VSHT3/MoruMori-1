@@ -190,6 +190,7 @@ pub fn transform(acc: &[i16; HIDDEN], l1: &mut Input, base: usize) {
 
 /// `out = src + Σadd - Σsub`, and `transform` of the result: one pass over
 /// the accumulator instead of two.
+#[cfg_attr(feature = "threats", allow(dead_code))]
 #[inline(always)]
 pub fn update_transform<const A: usize, const S: usize>(
     out: &mut [i16; HIDDEN],
@@ -249,6 +250,85 @@ pub fn update_transform<const A: usize, const S: usize>(
             }
             out[i] = v;
         }
+        scalar::transform(out, l1, base)
+    }
+}
+
+/// `out = src + Σadd - Σsub` over any number of rows of 8-bit weights
+/// (threat build: piece and threat rows of one ply together), a tile of the
+/// accumulator at a time so that each value is read and written once.
+#[cfg(feature = "threats")]
+#[inline(always)]
+pub fn apply_rows(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], add: &[*const i8], sub: &[*const i8]) {
+    const TILE: usize = if HIDDEN % 128 == 0 { 128 } else { 64 };
+    for t in (0..HIDDEN).step_by(TILE) {
+        let mut tile: [i16; TILE] = src[t..t + TILE].try_into().unwrap();
+        for &a in add {
+            let w = unsafe { std::slice::from_raw_parts(a.add(t), TILE) };
+            for i in 0..TILE {
+                tile[i] = tile[i].wrapping_add(w[i] as i16);
+            }
+        }
+        for &s in sub {
+            let w = unsafe { std::slice::from_raw_parts(s.add(t), TILE) };
+            for i in 0..TILE {
+                tile[i] = tile[i].wrapping_sub(w[i] as i16);
+            }
+        }
+        out[t..t + TILE].copy_from_slice(&tile);
+    }
+}
+
+/// `apply_rows` fused with `transform` of the result.
+#[cfg(feature = "threats")]
+#[inline(always)]
+pub fn update_transform_rows(
+    out: &mut [i16; HIDDEN],
+    src: &[i16; HIDDEN],
+    add: &[*const i8],
+    sub: &[*const i8],
+    l1: &mut Input,
+    base: usize,
+) {
+    #[cfg(target_feature = "avx2")]
+    unsafe {
+        use core::arch::x86_64::*;
+        avx2::transform(l1, base, |i| {
+            let mut v = avx2::load(src.as_ptr().add(i));
+            for &a in add {
+                v = _mm256_add_epi16(v, _mm256_cvtepi8_epi16(_mm_loadu_si128(a.add(i).cast())));
+            }
+            for &s in sub {
+                v = _mm256_sub_epi16(v, _mm256_cvtepi8_epi16(_mm_loadu_si128(s.add(i).cast())));
+            }
+            _mm256_storeu_si256(out.as_mut_ptr().add(i).cast(), v);
+            v
+        })
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        use core::arch::aarch64::*;
+        neon::transform(l1, base, |i| {
+            let mut lo = vld1q_s16(src.as_ptr().add(i));
+            let mut hi = vld1q_s16(src.as_ptr().add(i + 8));
+            for &a in add {
+                let w = vld1q_s8(a.add(i));
+                lo = vaddw_s8(lo, vget_low_s8(w));
+                hi = vaddw_high_s8(hi, w);
+            }
+            for &s in sub {
+                let w = vld1q_s8(s.add(i));
+                lo = vsubw_s8(lo, vget_low_s8(w));
+                hi = vsubw_high_s8(hi, w);
+            }
+            vst1q_s16(out.as_mut_ptr().add(i), lo);
+            vst1q_s16(out.as_mut_ptr().add(i + 8), hi);
+            (lo, hi)
+        })
+    }
+    #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
+    {
+        apply_rows(out, src, add, sub);
         scalar::transform(out, l1, base)
     }
 }

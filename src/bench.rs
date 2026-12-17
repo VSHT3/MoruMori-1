@@ -54,4 +54,6 @@ pub fn run(depth: Option<i32>) {
     }
     let ms = start.elapsed().as_millis().max(1) as u64;
     println!("{nodes} nodes {} nps", nodes * 1000 / ms);
+    #[cfg(feature = "threat-stats")]
+    crate::nnue::print_stats();
 }

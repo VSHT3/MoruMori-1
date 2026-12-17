@@ -255,7 +255,8 @@ dialog::backdrop{background:rgb(31 30 28/.42)}
 @keyframes wake{40%{background:#8C8780}}
 html.in-room{overflow:hidden}
 #room{--bg:#110F0D;--unit:#1B1916;--rline:#34312E;--rline2:#4A4642;--rink:#F0EEEB;--rink2:#C9C7C3;--rmuted:#9B9893;--rfaint:#6B6864;
- --self:#61BCF0;--match:#F2BA53;--rescore:#6FD395;--train:#C78AEB;--idle:#66635E;--down:#EB6459;--paused:#EF8F51;--wait:#3A3632;--hub:clamp(250px,24vw,330px);
+ --self:#61BCF0;--match:#F2BA53;--rescore:#6FD395;--train:#C78AEB;--idle:#66635E;--down:#EB6459;--paused:#EF8F51;--wait:#3A3632;--hub:clamp(240px,21vw,330px);
+ --edge:clamp(14px,2vw,32px);
  position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border-radius:0;box-shadow:none;
  background:radial-gradient(1100px 760px at 50% 46%,#1B1814,var(--bg) 72%) fixed;color:var(--rink2);overflow:auto;overscroll-behavior:contain;color-scheme:dark}
 #room[open]{animation:none}
@@ -268,7 +269,7 @@ html.in-room{overflow:hidden}
 #signal{font-size:.8rem;color:var(--rmuted);text-align:right}
 #signal:before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--rfaint);margin-right:8px;vertical-align:1px}
 #signal.live:before{background:var(--rescore)}#signal.offline:before{background:var(--down)}
-#floor{flex:1;display:grid;grid-template-columns:minmax(0,1fr) var(--hub) minmax(0,1fr);gap:28px 72px;align-items:start;padding:22px 40px 56px}
+#floor{flex:1;display:grid;grid-template-columns:minmax(0,1fr) var(--hub) minmax(0,1fr);gap:28px clamp(32px,3.6vw,64px);align-items:start;padding:18px var(--edge) 44px}
 .wing{display:flex;flex-direction:column;gap:34px;min-width:0}
 #core{position:sticky;top:max(16px,calc(50vh - var(--hub) / 2 - 64px));display:flex;flex-direction:column;align-items:center}
 #hub{width:var(--hub);height:var(--hub);border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
@@ -284,8 +285,14 @@ html.in-room{overflow:hidden}
 .zone-head small{color:var(--rmuted);font-size:.76rem}
 .wing.left .zone-head{justify-content:flex-end}
 .meters{display:flex;flex-wrap:wrap;gap:6px 18px;width:100%}.wing.left .meters{justify-content:flex-end}
-.units{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start}.wing.left .units{justify-content:flex-end}
-.unit{position:relative;display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px 12px 9px;border:1px solid var(--rline);border-radius:10px;background:linear-gradient(#211E1B,var(--unit) 40%);color:var(--rink2);transition:border-color .2s,opacity .5s}
+/* Boxes fill their wing. Where 2-4 thread machines sit among bigger ones, the grid has narrow
+   cells: a machine takes two, a small one one. A zone of big boxes only has wide columns.
+   The left wing fills from the hub outwards, so a short row stays near the wires' end. */
+.units{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));grid-auto-flow:row dense;gap:10px;align-items:start}
+.units.big{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
+.wing.left .units{direction:rtl}.wing.left .units>*{direction:ltr}
+.unit{position:relative;display:flex;flex-direction:column;gap:8px;min-width:0;grid-column:span 2;padding:10px 12px 9px;border:1px solid var(--rline);border-radius:10px;background:linear-gradient(#211E1B,var(--unit) 40%);color:var(--rink2);transition:border-color .2s,opacity .5s}
+.units.big .unit{grid-column:auto}
 .unit:hover,.unit:focus-visible{border-color:var(--rline2)}
 .uhead{display:flex;align-items:center;gap:7px;font:600 .78rem var(--mono);color:var(--rink)}
 .uhead span{margin-left:auto;padding-left:10px;font-weight:450;color:var(--rmuted)}
@@ -315,17 +322,48 @@ html.in-room{overflow:hidden}
 .tank.low i{background:var(--paused)}
 .gauge{display:grid;grid-template-columns:auto 64px auto;align-items:center;gap:8px;font-size:.74rem;color:var(--rmuted);white-space:nowrap}
 .gauge b{font:500 .78rem var(--mono);color:var(--rink)}
-.gpu{display:flex;align-items:center;gap:9px;padding:6px 9px 6px 6px;border-radius:7px;background:#151311;border:1px solid var(--rline);transition:border-color .5s,box-shadow .5s}
+.gpu{display:flex;align-items:center;gap:9px;min-width:0;padding:6px 9px 6px 6px;border-radius:7px;background:#151311;border:1px solid var(--rline);transition:border-color .5s,box-shadow .5s}
 .gpu.busy{border-color:color-mix(in oklab,var(--train) 60%,var(--rline))}
 .gpu .pair{display:flex;gap:3px}
-.gpu p{display:flex;flex-direction:column;gap:1px;font-size:.7rem;color:var(--rmuted);line-height:1.3;white-space:nowrap}
+.gpus{container-type:inline-size}
+@container (max-width:215px){.gpu .pair .fan+.fan{display:none}}
+.gpu p{display:flex;flex-direction:column;gap:1px;min-width:0;font-size:.7rem;color:var(--rmuted);line-height:1.3;white-space:nowrap}
+.gpu p>*{overflow:hidden;text-overflow:ellipsis}
 .gpu p b{font:600 .72rem var(--mono);color:var(--rink)}
-.unit.small{padding:8px 10px 7px;gap:6px}.unit.small .ubody{gap:8px}.unit.small .ufoot{justify-content:flex-end}
-.unit.cloud{width:178px;gap:6px}
+.trains{display:grid;gap:4px}.trains:empty{display:none}
+.trow{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:.72rem;color:var(--rmuted);white-space:nowrap}
+.trow .job{--k:var(--train);min-width:0;overflow:hidden;text-overflow:ellipsis;font:500 .74rem var(--mono);color:var(--rink2)}
+.tbar{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;font-size:.72rem;color:var(--rmuted);white-space:nowrap}
+.tbar b{font:500 .74rem var(--mono);color:var(--rink)}.tbar .tank i{background:var(--train)}
+.unit.small{grid-column:span 1;padding:8px 10px 7px;gap:6px}.unit.small .ubody{gap:8px}.unit.small .ufoot{justify-content:flex-end}
+.unit.cloud{gap:6px}
 .unit.cloud .big{font:600 1.35rem/1.1 var(--display);color:var(--rink);letter-spacing:-.02em}
 .unit.cloud .big small{font:500 .74rem var(--sans);color:var(--rmuted);margin-left:5px;letter-spacing:0}
-.unit.cloud p{font-size:.72rem;color:var(--rmuted)}
+.unit.cloud p{font-size:.72rem;color:var(--rmuted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .unit.cloud .tank{margin:2px 0}
+.unit.cloud .last:empty{display:none}
+/* Storage: where every machine's self-play ends up, and how full that disk is */
+/* translucent, so the hub's outflow stays visible down to the bar */
+#store{display:grid;gap:14px;margin:4px var(--edge) 48px;padding:16px 18px 18px;border:1px solid var(--rline);border-radius:12px;background:rgb(255 255 255/.018)}
+#store[hidden]{display:none}
+.store-top{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 40px}
+.store-top .zone-head small{font-family:var(--mono);font-size:.72rem}
+#storeFull{margin:0;font-size:.76rem;color:var(--rmuted);white-space:nowrap}
+#storeFull b{font:500 1.3rem var(--display);letter-spacing:-.01em;color:var(--rink);margin-right:10px}
+#storeFigures{display:flex;flex-wrap:wrap;gap:10px clamp(24px,4vw,56px);margin:2px 0 0;padding-top:12px;border-top:1px solid var(--rline)}
+#storeFigures dt{color:var(--rmuted);font-size:.74rem}
+#storeFigures dd{margin:2px 0 0;font:500 1.3rem/1.15 var(--display);letter-spacing:-.01em;color:var(--rink);white-space:nowrap}
+#storeFigures dd small{display:block;margin-top:2px;font:500 .72rem var(--sans);letter-spacing:0;color:var(--rmuted)}
+.diskwrap{position:relative}
+#disk{display:flex;height:46px;border-radius:9px;background:rgb(255 255 255/.03);box-shadow:inset 0 0 0 1px var(--rline);overflow:hidden}
+#disk i{flex:none;height:100%;background:var(--c);box-shadow:inset -1px 0 rgb(0 0 0/.4);transition:width .8s var(--ease)}
+#disk i[data-g=free]{background:none;box-shadow:none}
+.diskwrap .guard{position:absolute;top:-5px;bottom:-5px;width:0;border-left:1px dashed var(--paused);pointer-events:none}
+.legend{display:flex;flex-wrap:wrap;gap:6px 20px;margin:0;padding:0;list-style:none;font-size:.74rem;color:var(--rmuted)}
+.legend li{display:flex;align-items:center;gap:7px;cursor:default;border-radius:4px}
+.legend li:before{content:'';width:9px;height:9px;border-radius:2px;background:var(--c);box-shadow:inset 0 0 0 1px rgb(255 255 255/.08)}
+.legend li[data-g=free]:before{background:#121110;box-shadow:inset 0 0 0 1px var(--rline2)}
+.legend b{font:500 .76rem var(--mono);color:var(--rink2)}
 #inspect{position:fixed;z-index:3;width:300px;padding:12px 14px;border-radius:10px;background:#26231F;border:1px solid var(--rline2);font-size:.76rem;line-height:1.45;color:var(--rink2);pointer-events:none;opacity:0;transition:opacity .14s}
 #inspect.show{opacity:1}
 #inspect h4{margin:0 0 2px;font:600 .86rem var(--mono);color:var(--rink)}
@@ -335,7 +373,8 @@ html.in-room{overflow:hidden}
 @media(max-width:1060px){
  #floor{grid-template-columns:1fr;padding:12px 20px 48px}
  #core{position:static;order:-1;margin-bottom:12px}
- .wing.left .units,.wing.left .zone-head,.wing.left .meters{justify-content:flex-start}
+ .wing.left .zone-head,.wing.left .meters{justify-content:flex-start}
+ .wing.left .units{direction:ltr}
 }
 @media(max-width:600px){#door .label{display:none}.room-bar{padding:14px 16px 4px}}
 </style>
@@ -460,6 +499,15 @@ html.in-room{overflow:hidden}
    </div>
    <div class="wing right" id="wingR"></div>
   </div>
+  <section id="store" aria-label="Storage" hidden>
+   <div class="store-top">
+    <div class="zone-head"><h3>Storage</h3><small id="storeWhere"></small></div>
+    <p id="storeFull"></p>
+   </div>
+   <div class="diskwrap"><div id="disk" role="img"></div><i class="guard" hidden></i></div>
+   <ul class="legend" id="storeLegend"></ul>
+   <dl id="storeFigures"></dl>
+  </section>
  </div>
  <div id="inspect" aria-hidden="true"></div>
 </dialog>
@@ -1648,6 +1696,19 @@ const room = (() => {
     return d ? `${d} d ${h} h` : h ? `${h} h ${m % 60} min` : `${m} min`
   }
   const money = (n, currency) => (currency === 'EUR' ? '€' : '$') + (n >= 100 || Number.isInteger(n) ? Math.round(n) : n.toFixed(2))
+  // bytes in the binary units the rest of the room uses (gb), named GB and TB
+  const size = b => b >= 2 ** 40 ? (b / 2 ** 40).toFixed(2) + ' TB' : b >= 10 * 2 ** 30 ? Math.round(b / 2 ** 30) + ' GB' : (b / 2 ** 30).toFixed(1) + ' GB'
+  const count = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' billion' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' million' : number(Math.round(n))
+  // A trainer reads all of its data once before its first step (dashboard/fleet.py), then steps.
+  // Without a log to read, a trainer that has read more than its data is past that first pass.
+  const reading = t => t.step == null && t.read != null && t.data > t.read
+  const trainDone = t => t.step != null ? t.step / t.steps : reading(t) ? t.read / t.data : null
+  const trainLeft = t => t.step != null && t.step < t.steps && t.batch && t.rate ? (t.steps - t.step) * t.batch / t.rate * 1000 : null
+  const trainPhase = t => t.stopped ? 'paused' : reading(t) ? 'reading its data' : t.step != null && t.step >= t.steps ? 'writing the net' : 'training'
+  const runName = r => r.name.replace(/^morumori-/, '')
+  const ago = ms => ms >= 864e5 ? span(ms) : ms >= 36e5 ? Math.floor(ms / 36e5) + ' h' : span(ms)
+  const active = a => (a.runs || []).filter(r => r.state === 'running' || r.state === 'queued')
+  const SLOT = 8  // the ring slice of a cloud GPU account, in threads
   const busyOf = h => h.ok && h.cpu ? sum(h.cpu) : 0
   const kindOf = h => h.ok === false ? 'down' : h.ok == null ? 'wait'
     : h.matches?.length ? 'match' : h.relabel?.threads ? 'rescore'
@@ -1670,7 +1731,11 @@ const room = (() => {
       if (!live) return {value: `${a.hours} h`, note: ''}
       return {value: `${live.left.toFixed(1)} h`, frac: live.left / live.total, note: `of ${Math.round(live.total)} · new in ${span(Date.parse(live.resets) - now)}`}
     }
-    if (a.monthly) return {value: money(a.monthly, a.currency), note: 'a month'}
+    if (a.monthly) {
+      if (!live) return {value: money(a.monthly, a.currency), note: 'a month'}
+      const left = Math.max(0, a.monthly - live.spent), d = new Date(now), next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)
+      return {value: money(left, a.currency), frac: left / a.monthly, note: `of ${money(a.monthly, a.currency)} · new in ${span(next - now)}`}
+    }
     return null
   }
   const tank = frac => `<i class="tank${frac < .2 ? ' low' : ''}"><i style="width:${(Math.max(0, Math.min(1, frac)) * 100).toFixed(1)}%"></i></i>`
@@ -1721,15 +1786,16 @@ const room = (() => {
       if (sub) element('small', sub, head)
       const shared = z.accounts.filter(a => a.hosts?.length > 1)
       if (shared.length) { const m = element('div', '', head); m.className = 'meters'; m.dataset.accounts = shared.map(a => d.accounts.indexOf(a)).join(' ') }
-      const box = element('div', '', el); box.className = 'units'
+      const isSmall = h => h.threads <= 4 && !h.local
+      const box = element('div', '', el); box.className = 'units' + (z.hosts.some(isSmall) ? '' : ' big')
       for (const h of z.hosts) {
-        const small = h.threads <= 4 && !h.local
+        const small = isSmall(h)
         const u = element('article', '', box)
         u.className = 'unit' + (small ? ' small' : ''); u.tabIndex = 0; u.dataset.host = h.name
         const acct = byHost.get(h.name)
         u.innerHTML = `<div class="uhead"><i class="led"></i><b>${escape(h.local ? 'this computer' : h.name)}</b><span>${h.local ? escape(h.chip || '') : h.threads}</span></div>
-          <div class="ubody">${h.fanless ? '' : fanHTML(small ? 28 : 42)}<div class="cores" style="--cols:${Math.min(8, h.threads)}">${'<i></i>'.repeat(h.threads)}</div></div>
-          <div class="gpus"></div><div class="ufoot"><span class="job"></span><b class="val"></b></div><div class="acct"></div>`
+          <div class="ubody">${h.fanless ? '' : fanHTML(small ? 28 : 42)}<div class="cores" style="--cols:${small ? 2 : Math.min(8, h.threads)}">${'<i></i>'.repeat(h.threads)}</div></div>
+          <div class="gpus"></div><div class="trains"></div><div class="ufoot"><span class="job"></span><b class="val"></b></div><div class="acct"></div>`
         const entry = {name: h.name, el: u, local: !!h.local, threads: h.threads, cells: [...u.querySelectorAll('.cores i')], fans: [], gpus: 0,
           account: acct && acct.hosts.length === 1 ? d.accounts.indexOf(acct) : -1, wired: !h.local, grow: 0, bootAt: Infinity, emit: 0, flash: 0, parts: [], kind: 'wait', util: 0, pps: 0}
         const fan = u.querySelector('.fan')
@@ -1738,9 +1804,17 @@ const room = (() => {
         u.onpointerleave = u.onblur = () => inspect.classList.remove('show')
         units.set(h.name, entry)
       }
+      // GPU services: wired like a machine, their slice lit while a session or app runs
       for (const a of z.accounts.filter(a => !a.hosts)) {
-        const u = element('article', '', box); u.className = 'unit cloud on'; u.dataset.k = 'idle'; u.dataset.account = d.accounts.indexOf(a)
-        u.innerHTML = `<div class="uhead"><i class="led"></i><b>${escape(a.provider)}</b><span>${escape(a.owner)}</span></div><div class="big"></div><i class="tank"><i></i></i><p class="cnote"></p><p>${escape(a.gpu || '')}</p>`
+        const index = d.accounts.indexOf(a), u = element('article', '', box)
+        u.className = 'unit cloud'; u.tabIndex = 0
+        u.innerHTML = `<div class="uhead"><i class="led"></i><b>${escape(a.provider)}</b><span>${escape(a.owner)}</span></div><div class="big"></div><i class="tank"><i></i></i><p class="cnote"></p>
+          <div class="ufoot"><span class="job"></span><b class="val">${escape(a.gpu || '')}</b></div><p class="last"></p>`
+        const entry = {name: `cloud:${index}`, el: u, cloud: true, index, threads: SLOT, cells: [], fans: [], gpus: 0,
+          account: -1, wired: true, grow: 0, bootAt: Infinity, emit: 0, flash: 0, parts: [], kind: 'wait', util: 0, pps: 0}
+        u.onpointerenter = u.onfocus = () => show(entry)
+        u.onpointerleave = u.onblur = () => inspect.classList.remove('show')
+        units.set(entry.name, entry)
       }
     }
     layoutDirty = true
@@ -1780,8 +1854,7 @@ const room = (() => {
       else if (kind === 'match') {
         const logged = h.matches.find(m => m.game)
         text = logged ? `${number(logged.game)} / ${number(logged.of)}` : `${sum(h.matches.map(m => m.concurrency))} games`
-      } else if (kind === 'train') text = h.train[0]
-      else if (h.ok) text = Math.round(u.util * 100) + '%'
+      } else if (kind !== 'train' && h.ok) text = Math.round(u.util * 100) + '%'
       job.textContent = u.el.classList.contains('small') ? '' : h.local ? `load ${h.load.toFixed(1)}` : JOB[kind]
       val.textContent = text
       // GPUs: a small card with two fans at the card's own fan speed
@@ -1795,10 +1868,25 @@ const room = (() => {
         box.querySelectorAll('.gpu').forEach((card, i) => card.querySelectorAll('.fan').forEach(node => { const f = addFan(node, 'gpu', u); f.gpu = i; u.fans.push(f) }))
         layoutDirty = true
       }
+      // Trainers: a host here has one GPU, and every trainer on it uses that one
+      const trains = h.ok ? h.train || [] : []
+      const tbox = u.el.querySelector('.trains')
+      if (tbox.children.length !== trains.length * 2) {
+        tbox.innerHTML = trains.map(() => `<div class="trow"><span class="job"></span><span></span></div><div class="tbar"><b></b><i class="tank"><i></i></i><span></span></div>`).join('')
+        layoutDirty = true
+      }
+      trains.forEach((t, i) => {
+        const row = tbox.children[2 * i], bar = tbox.children[2 * i + 1], done = trainDone(t), left = trainLeft(t)
+        row.firstChild.textContent = t.name
+        row.lastChild.textContent = trainPhase(t)
+        bar.firstChild.textContent = done == null ? '—' : Math.floor(done * 100) + '%'
+        bar.children[1].firstChild.style.width = ((done ?? 0) * 100).toFixed(1) + '%'
+        bar.lastChild.textContent = left != null ? span(left) + ' left' : reading(t) ? 'of ' + size(t.data) : ''
+      })
       gpus.forEach((g, i) => {
         const card = box.children[i], lines = card.querySelectorAll('p > *')
-        card.classList.toggle('busy', g.util >= 10)
-        lines[0].textContent = g.name.replace(/^NVIDIA GeForce /, '')
+        card.classList.toggle('busy', g.util >= 10 || (i === 0 && trains.length > 0))
+        lines[0].textContent = g.name.replace(/^NVIDIA GeForce /, '').replace(/ GPU$/, '')
         lines[1].textContent = `${Math.round(g.util ?? 0)}% · ${(g.mem[0] / 1024).toFixed(1)} of ${Math.round(g.mem[1] / 1024)} GB`
         lines[2].textContent = [g.temp != null && `${Math.round(g.temp)} °C`, g.power != null && `${Math.round(g.power)} W`, g.fan != null && `fan ${Math.round(g.fan)}%`].filter(Boolean).join(' · ')
       })
@@ -1821,29 +1909,44 @@ const room = (() => {
         return m ? `<span class="gauge"><span>${escape(a.owner)} <b>${escape(m.value)}</b></span>${m.frac != null ? tank(m.frac) : '<span></span>'}<span>${escape(m.note)}</span></span>` : ''
       }).join('')
     })
-    document.querySelectorAll('#room .unit.cloud').forEach(card => {
-      const a = d.accounts[+card.dataset.account], m = meter(a, now)
-      card.querySelector('.big').innerHTML = `${escape(m.value)}<small>${a.kaggle ? (a.live ? 'GPU hours left' : 'GPU hours a week') : ''}</small>`
+    for (const u of units.values()) {
+      if (!u.cloud) continue
+      const a = d.accounts[u.index], m = meter(a, now), card = u.el, going = active(a)
+      const running = going.filter(r => r.state === 'running')
+      // runs is null until the gateway has answered for this account
+      const kind = a.runs == null ? 'wait' : running.length ? 'train' : going.length ? 'wait' : 'idle'
+      u.kind = kind; u.util = running.length ? 1 : 0; u.pps = running.length ? 0.6 + 0.4 * running.length : 0
+      card.dataset.k = kind
+      card.style.setProperty('--k', COLOR[kind])
+      if (u.bootAt === Infinity) u.bootAt = performance.now() + bootDelay(u)
+      card.querySelector('.big').innerHTML = `${escape(m.value)}<small>${a.kaggle ? (a.live ? 'GPU hours left' : 'GPU hours a week') : a.live ? 'left this month' : ''}</small>`
       const fill = card.querySelector('.tank')
       fill.hidden = m.frac == null
       fill.classList.toggle('low', m.frac < .2)
       fill.firstChild.style.width = ((m.frac ?? 0) * 100).toFixed(1) + '%'
       card.querySelector('.cnote').textContent = m.note
-      card.style.setProperty('--k', a.live ? COLOR.rescore : COLOR.idle)
-    })
+      card.querySelector('.ufoot .job').textContent = a.runs == null ? 'asking' : running.length ? 'training' : going.length ? 'queued' : 'idle'
+      const latest = a.runs?.[0]
+      card.querySelector('.last').textContent = going.length
+        ? going.map(r => `${runName(r)} · ${span(now - r.started * 1000)}`).join(', ')
+        : latest ? `last ${runName(latest)} · ${ago(now - (latest.stopped || latest.started) * 1000)} ago` : ''
+    }
     // The hub: the fleet's self-play rate, threads at work, games in play
     const live = d.hosts.filter(h => h.ok)
     target = sum(live.map(h => h.datagen?.threads ? h.datagen.rate : 0))
     if (shown == null || still.matches) shown = target
     const rescore = sum(live.map(h => h.relabel?.rate || 0)), games = sum(live.map(h => sum((h.matches || []).map(m => m.concurrency))))
-    const gpus = live.flatMap(h => h.gpus || [])
+    // a GPU is busy while it computes, or while its trainer still reads the data it will train on
+    const gpus = live.flatMap(h => (h.gpus || []).map((g, i) => g.util >= 10 || (i === 0 && h.train?.length > 0)))
+    const cloud = d.accounts.filter(a => active(a).some(r => r.state === 'running')).length
     const rows = [
       ['Threads busy', `${number(Math.round(sum(live.map(busyOf))))} of ${number(sum(d.hosts.map(h => h.threads)))}`],
       ['Games in play', games ? number(games) : '—'],
       ['Rescoring', rescore ? compact(rescore) + '/s' : '—'],
-      ['GPUs busy', gpus.length ? `${gpus.filter(g => g.util >= 10).length} of ${gpus.length}` : '—'],
+      ['GPUs busy', gpus.length ? `${gpus.filter(Boolean).length} of ${gpus.length}${cloud ? ` + ${cloud} cloud` : ''}` : '—'],
     ]
     $('tally').innerHTML = rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')
+    storage(d, now)
     spark(d.history)
     const signal = $('signal'), age = d.finished ? Math.round(d.now - d.finished) : null
     signal.className = d.state === 'live' ? 'live' : d.state === 'offline' ? 'offline' : ''
@@ -1852,6 +1955,97 @@ const room = (() => {
       : `Asking ${d.via ? d.via[0].toUpperCase() + d.via.slice(1) : 'the machines'}…`
     if (inspect.classList.contains('show') && inspect.entry) show(inspect.entry)
     layoutDirty = true
+  }
+
+  // Storage: the store host's data directory by who made it, on the disk it fills. New self-play
+  // lands where the used part of the bar ends; the room's hub pours into that point.
+  const SHADES = ['#A9DCF8', '#61BCF0', '#3C90C9', '#2A6C9B', '#7FC8F2', '#4FA3DA']
+  const outflow = {path: null, length: 0, parts: [], emit: 0, flash: 0, grow: 0, bootAt: Infinity, pps: 0, at: null}
+  let groups = []
+  function storage(d, now) {
+    const s = d.store, box = $('store')
+    box.hidden = !s
+    outflow.at = null
+    if (!s) return
+    const bins = s.bins || [], old = s.seen && d.now - s.seen > 300
+    $('storeWhere').textContent = [s.host, s.path.replace(/^~\//, ''), bins.length && `${number(sum(bins.map(b => b.files)))} files`,
+      old && `as of ${span((d.now - s.seen) * 1000)} ago`].filter(Boolean).join(' · ')
+    if (!s.disk) {
+      $('storeFull').textContent = `waiting for ${s.host}`
+      $('storeFigures').replaceChildren(); $('disk').replaceChildren(); $('storeLegend').replaceChildren(); groups = []
+      return
+    }
+    const [, used, avail] = s.disk.map(kb => kb * 1024), whole = used + avail
+    const providers = new Map(d.accounts.filter(a => a.hosts).flatMap(a => a.hosts.map(h => [h, a.provider])))
+    const by = new Map()
+    for (const b of bins) {
+      const key = b.kind === 'made' ? providers.get(b.host) || 'Other machines' : b.kind
+      const g = by.get(key) || by.set(key, {key, bytes: 0, parts: new Map(), label: {rescored: 'Rescored copies', earlier: 'Earlier runs and tests'}[key] || key}).get(key)
+      g.bytes += b.bytes
+      const part = b.kind === 'made' ? b.host : b.folder === '.' ? 'data/' : b.folder + '/'
+      g.parts.set(part, (g.parts.get(part) || 0) + b.bytes)
+    }
+    const data = sum(bins.map(b => b.bytes)), copies = by.get('rescored')?.bytes || 0
+    // the machines' own self-play in the room's order of accounts, then the rest
+    const order = [...new Set(d.accounts.filter(a => a.hosts).map(a => a.provider)), 'Other machines']
+    groups = order.filter(k => by.get(k)?.bytes).map((k, i) => Object.assign(by.get(k), {color: SHADES[i % SHADES.length]}))
+    if (by.get('rescored')) groups.push(Object.assign(by.get('rescored'), {color: '#5DBE84'}))
+    if (by.get('earlier')) groups.push(Object.assign(by.get('earlier'), {color: '#4D6578'}))
+    groups.push({key: 'other', label: 'Other files', color: '#3E3A36', bytes: Math.max(0, used - data), parts: new Map()})
+    groups.push({key: 'free', label: 'Free', color: 'transparent', bytes: avail, parts: new Map()})
+    const bar = $('disk'), legend = $('storeLegend')
+    if ([...bar.children].map(el => el.dataset.g).join() !== groups.map(g => g.key).join()) {
+      bar.innerHTML = groups.map(g => `<i data-g="${escape(g.key)}"></i>`).join('')
+      legend.innerHTML = groups.map(g => `<li data-g="${escape(g.key)}" tabindex="0"><span></span><b></b></li>`).join('')
+      for (const el of [...bar.children, ...legend.children]) {
+        el.onpointerenter = el.onfocus = () => showGroup(el.dataset.g, el)
+        el.onpointerleave = el.onblur = () => inspect.classList.remove('show')
+      }
+    }
+    groups.forEach((g, i) => {
+      const seg = bar.children[i], item = legend.children[i]
+      seg.style.width = (g.bytes / whole * 100).toFixed(3) + '%'
+      seg.style.setProperty('--c', g.color); item.style.setProperty('--c', g.color)
+      item.firstChild.textContent = g.label; item.lastChild.textContent = size(g.bytes)
+    })
+    bar.setAttribute('aria-label', groups.map(g => `${g.label} ${size(g.bytes)}`).join(', '))
+    const guard = (s.guard || 0) * 2 ** 30, mark = box.querySelector('.guard')
+    mark.hidden = !guard
+    mark.style.left = ((whole - guard) / whole * 100).toFixed(2) + '%'
+    // every self-play position is one 32-byte record (datagen::pack), so the fleet's rate fills the disk
+    const rate = target * 32, room = avail - guard
+    $('storeFull').innerHTML = `<b>${Math.round(used / whole * 100)}% full</b>${size(avail)} free of ${size(whole)}`
+    const figures = [
+      ['Training data', size(data), `${count((data - copies) / 32)} positions`],
+      ['Filling at', rate ? `${(rate / 2 ** 20).toFixed(1)} MB/s` : '—', rate ? `${size(rate * 86400)} a day of self-play` : 'no self-play running'],
+      ['Copies stop', room <= 0 ? 'now' : rate ? `in ≈ ${span(room / rate * 1000)}` : '—', guard ? `at ${s.guard} GB free (dashed line)` : 'when the disk is full'],
+    ]
+    $('storeFigures').innerHTML = figures.map(([k, v, note]) => `<div><dt>${k}</dt><dd>${v}<small>${escape(note)}</small></dd></div>`).join('')
+    outflow.at = used / whole
+    outflow.pps = target > 0 ? 0.6 + 5 * Math.sqrt(target / 120000) : 0
+    if (outflow.bootAt === Infinity && d.state === 'live') outflow.bootAt = performance.now() + (still.matches ? 0 : 900)
+  }
+  function showGroup(key, el) {
+    const g = groups.find(g => g.key === key), s = snap?.store
+    if (!g || !s?.disk) return
+    inspect.entry = null
+    const whole = (s.disk[1] + s.disk[2]) * 1024
+    const rows = [...g.parts].sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, v]) => `<dt>${escape(k)}</dt><dd>${size(v)}</dd>`)
+    const about = {
+      rescored: 'Self-play positions scored again by a later net: the same positions with new labels.',
+      earlier: 'Self-play of earlier generations, loop runs and experiments, by folder.',
+      other: `Everything else on ${s.host}'s disk: data/ files that are not training records (moves, games, logs) and all outside data/.`,
+      free: `The copy loops stop below ${s.guard} GB free.`,
+    }[key] || `Self-play from the ${key} machines, by machine.`
+    inspect.innerHTML = `<h4>${escape(g.label)} · ${size(g.bytes)}</h4><p>${(g.bytes / whole * 100).toFixed(1)}% of the disk. ${escape(about)}</p>${rows.length ? `<dl>${rows.join('')}</dl>` : ''}`
+    place(el)
+  }
+  function place(el) {
+    const r = el.getBoundingClientRect(), w = 300, hgt = inspect.offsetHeight
+    const x = r.right + 12 + w < innerWidth ? r.right + 12 : Math.max(8, r.left - 12 - w)
+    inspect.style.left = x + 'px'
+    inspect.style.top = Math.max(8, Math.min(innerHeight - hgt - 8, r.top)) + 'px'
+    inspect.classList.add('show')
   }
 
   function spark(history) {
@@ -1866,7 +2060,27 @@ const room = (() => {
     svg.innerHTML = `<polyline points="${xy.join(' ')}" fill="none" stroke="${COLOR.self}" stroke-width="1.5" stroke-linejoin="round" stroke-opacity=".8"/><circle cx="${xy.at(-1).split(',')[0]}" cy="${xy.at(-1).split(',')[1]}" r="2.2" fill="${COLOR.self}"/>`
   }
 
+  function showCloud(u) {
+    const a = snap.accounts[u.index], now = Date.now(), m = meter(a, now)
+    inspect.entry = u
+    const rows = []
+    const add = (k, v) => v && rows.push(`<dt>${k}</dt><dd>${v}</dd>`)
+    if (m) add('Left', `${escape(m.value)}${m.note ? ' · ' + escape(m.note) : ''}`)
+    if (a.runs == null) add('Sessions', 'no answer from the gateway yet')
+    else if (!a.runs.length) add('Sessions', a.modal ? 'no app running or stopped lately' : 'none so far')
+    for (const r of a.runs || []) {
+      const label = {running: 'Running', queued: 'Queued', error: 'Failed', cancelled: 'Stopped', deployed: 'Deployed'}[r.state] || 'Ran'
+      const when = r.stopped ? `${span((r.stopped - r.started) * 1000)} long, ended ${span(now - r.stopped * 1000)} ago` : `started ${span(now - r.started * 1000)} ago`
+      add(label, `${escape(runName(r))} · ${when}${r.tasks ? ` · ${r.tasks} container${r.tasks > 1 ? 's' : ''}` : ''}`)
+    }
+    const what = a.kaggle ? `${a.gpu} per session, ${a.hours} GPU hours a week, sessions of up to 12 h`
+      : a.monthly ? `GPUs ${a.gpu}, billed per second from ${money(a.monthly, a.currency)} a month` : a.gpu || ''
+    inspect.innerHTML = `<h4>${escape(a.provider)} · ${escape(a.owner)}</h4><p>${escape(what)}</p><dl>${rows.join('')}</dl>`
+    place(u.el)
+  }
+
   function show(u) {
+    if (u.cloud) return showCloud(u)
     const h = u.host
     if (!h) return
     inspect.entry = u
@@ -1893,7 +2107,13 @@ const room = (() => {
       }
       const unlogged = (h.matches || []).filter(m => !m.game)
       if (unlogged.length) add(h.matches.some(m => m.game) ? 'Also' : 'Matches', `${unlogged.length} fastchess, ${sum(unlogged.map(m => m.concurrency))} games at once`)
-      if (h.train?.length) add('Training', escape(h.train.join(', ')))
+      for (const t of h.train || []) {
+        const done = trainDone(t), left = trainLeft(t)
+        const detail = reading(t) ? `${size(t.read)} of ${size(t.data)} read before the first step`
+          : t.step == null ? 'no log to read its steps from'
+          : `step ${number(t.step)} of ${number(t.steps)} · ${(t.rate / 1e6).toFixed(2)}M positions/s${left != null ? ` · ${span(left)} left` : ''}`
+        add('Training', `${escape(t.name)}: ${trainPhase(t)}${done != null ? ` ${Math.floor(done * 100)}%` : ''} · ${detail}${t.age ? ` · running ${span(t.age * 1000)}` : ''}`)
+      }
       for (const g of h.gpus || []) add('GPU', `${escape(g.name.replace(/^NVIDIA GeForce /, ''))} · ${Math.round(g.util ?? 0)}% · ${(g.mem[0] / 1024).toFixed(1)} of ${(g.mem[1] / 1024).toFixed(0)} GB${g.power != null ? ` · ${Math.round(g.power)} of ${Math.round(g.limit)} W` : ''}`)
       const ago = span(Math.max(0, Date.now() - h.seen * 1000))
       const clocked = h.role === 'x86-lane' || (h.matches || []).some(m => m.clock)
@@ -1907,11 +2127,7 @@ const room = (() => {
     }
     const role = h.local ? h.chip : `${h.threads} threads · ${h.arch} · ${{gpu: 'training and clock matches', 'x86-lane': 'real-clock lane', datagen: 'self-play data'}[h.role] || h.role}`
     inspect.innerHTML = `<h4>${escape(h.local ? 'this computer' : h.name)}</h4><p>${escape([a && `${a.provider} · ${a.owner}`, role].filter(Boolean).join(' · '))}</p><dl>${rows.join('')}</dl>`
-    const r = u.el.getBoundingClientRect(), w = 300, hgt = inspect.offsetHeight
-    const x = r.right + 12 + w < innerWidth ? r.right + 12 : Math.max(8, r.left - 12 - w)
-    inspect.style.left = x + 'px'
-    inspect.style.top = Math.max(8, Math.min(innerHeight - hgt - 8, r.top)) + 'px'
-    inspect.classList.add('show')
+    place(u.el)
   }
 
   function bootDelay(u) {
@@ -1949,18 +2165,27 @@ const room = (() => {
       // the wire lands where the box is, straight in toward the centre
       const mid = u.angle - Math.PI / 2, ex = hub.x + Math.cos(mid) * (hub.r + 9), ey = hub.y + Math.sin(mid) * (hub.r + 9)
       const pull = Math.max(30, Math.abs(ex - u.ax) * 0.5)
-      const c1x = u.ax + (u.left ? pull : -pull), c1y = u.ay, c2x = ex + Math.cos(mid) * pull * 0.8, c2y = ey + Math.sin(mid) * pull * 0.8
-      const pts = [], N = 40
-      let length = 0
-      for (let i = 0; i <= N; i++) {
-        const t = i / N, s = 1 - t
-        const x = s * s * s * u.ax + 3 * s * s * t * c1x + 3 * s * t * t * c2x + t * t * t * ex
-        const y = s * s * s * u.ay + 3 * s * s * t * c1y + 3 * s * t * t * c2y + t * t * t * ey
-        if (i) length += Math.hypot(x - pts.at(-1)[0], y - pts.at(-1)[1])
-        pts.push([x, y, length])
-      }
-      u.path = pts; u.length = length
+      Object.assign(u, curve(u.ax, u.ay, u.ax + (u.left ? pull : -pull), u.ay, ex + Math.cos(mid) * pull * 0.8, ey + Math.sin(mid) * pull * 0.8, ex, ey))
     }
+    // the outflow: from the bottom of the ring down to where the next data lands on the storage bar
+    const bar = outflow.at != null && $('disk').getBoundingClientRect()
+    if (bar && bar.width) {
+      const sy = hub.y + hub.r + 9, ex = bar.left + bar.width * outflow.at, ey = bar.top, pull = Math.max(40, (ey - sy) * 0.5)
+      Object.assign(outflow, curve(hub.x, sy, hub.x, sy + pull, ex, ey - pull, ex, ey))
+    } else { outflow.path = null; outflow.parts = [] }
+  }
+  // a cubic from (ax, ay) to (ex, ey), as points with the length run so far, for pointAt
+  function curve(ax, ay, c1x, c1y, c2x, c2y, ex, ey) {
+    const path = [], N = 40
+    let length = 0
+    for (let i = 0; i <= N; i++) {
+      const t = i / N, s = 1 - t
+      const x = s * s * s * ax + 3 * s * s * t * c1x + 3 * s * t * t * c2x + t * t * t * ex
+      const y = s * s * s * ay + 3 * s * s * t * c1y + 3 * s * t * t * c2y + t * t * t * ey
+      if (i) length += Math.hypot(x - path.at(-1)[0], y - path.at(-1)[1])
+      path.push([x, y, length])
+    }
+    return {path, length}
   }
   const pointAt = (u, d) => {
     const pts = u.path
@@ -1999,6 +2224,18 @@ const room = (() => {
       ctx.stroke()
     }
     ctx.setLineDash([])
+    if (wide && outflow.path) {
+      if (now >= outflow.bootAt) outflow.grow = Math.min(1, outflow.grow + dt / 0.9)
+      if (outflow.grow) {
+        const end = outflow.length * (still.matches ? 1 : 1 - (1 - outflow.grow) ** 3)
+        ctx.beginPath()
+        ctx.moveTo(outflow.path[0][0], outflow.path[0][1])
+        for (const p of outflow.path) { if (p[2] > end) break; ctx.lineTo(p[0], p[1]) }
+        ctx.strokeStyle = COLOR.self + (outflow.pps ? '60' : '26')
+        ctx.lineWidth = outflow.pps ? 2 : 1
+        ctx.stroke()
+      }
+    }
     // the ring: each machine's slice, lit as far as its threads are busy
     ctx.lineWidth = 7
     for (const u of list) {
@@ -2030,6 +2267,28 @@ const room = (() => {
         if (u.parts[i] >= u.length) { u.flash = Math.min(1, u.flash + 0.3); continue }
         const [x, y] = pointAt(u, u.parts[i])
         ctx.drawImage(img, x - 9, y - 9, 18, 18)
+      }
+    }
+    if (outflow.path) {
+      if (outflow.grow >= 1 && outflow.pps > 0) {
+        outflow.emit += outflow.pps * dt
+        while (outflow.emit >= 1) { outflow.emit -= 1; outflow.parts.push(Math.random() * 6) }
+      }
+      const img = sprite(COLOR.self)
+      outflow.parts = outflow.parts.filter(d => d < outflow.length)
+      for (let i = 0; i < outflow.parts.length; i++) {
+        outflow.parts[i] += 260 * dt
+        if (outflow.parts[i] >= outflow.length) { outflow.flash = Math.min(1, outflow.flash + 0.25); continue }
+        const [x, y] = pointAt(outflow, outflow.parts[i])
+        ctx.drawImage(img, x - 10, y - 10, 20, 20)
+      }
+      // where it lands: a glow on the edge of the bar
+      if (outflow.flash > 0.01) {
+        const [x, y] = outflow.path.at(-1)
+        ctx.globalAlpha = Math.min(1, outflow.flash)
+        ctx.drawImage(img, x - 22, y - 22, 44, 44)
+        ctx.globalAlpha = 1
+        outflow.flash *= Math.exp(-dt / 0.45)
       }
     }
     ctx.globalCompositeOperation = 'source-over'
@@ -2078,6 +2337,7 @@ const room = (() => {
     openedAt = performance.now(); haul = 0; shown = null; last = 0
     $('haul').textContent = ''
     for (const u of units.values()) { u.bootAt = Infinity; u.grow = 0; u.parts = []; u.lit = 0; u.el.classList.remove('on') }
+    Object.assign(outflow, {bootAt: Infinity, grow: 0, parts: [], emit: 0, flash: 0})
     for (const f of fans) f.v = 0
     if (snap) update(snap)
     if (!still.matches && !fromLoad) {

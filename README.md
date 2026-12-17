@@ -60,18 +60,26 @@ start a search, poll a running engine or change its settings.
 **Compute room** (top right) shows every machine in `scripts/hosts.conf`
 as a box with one light per thread. Each light shows what that thread is
 doing: self-play, a match, a rescore or training. Fans turn with the load,
-and GPU fans turn at the card's own fan speed. Every box is wired to the
-fleet's self-play rate in the middle. Each account shows how much it has
-left: Oracle spend and Kaggle hours are read live, and the rest is worked
-out from the figures in `dashboard/fleet.json`. Hover a box for its
-details.
+and GPU fans turn at the card's own fan speed. A trainer shows under its
+GPU: how much of its data it has read before the first step (the GPU waits
+until then), then how far it is and the time left. Every box is wired to the
+fleet's self-play rate in the middle, and so are the Kaggle and Modal
+accounts, lit while one of their sessions or apps runs. Each account shows
+how much it has left: Oracle and Modal spend and Kaggle hours are read
+live, and the rest is worked out from the figures in
+`dashboard/fleet.json`. **Storage**, at the bottom, is Nimue's `data/`,
+where the copy loops gather every machine's self-play: how much each
+provider made, the rescored copies, earlier runs, the rest of the disk and
+the free space, and how long until the disk guard stops the copies at the
+fleet's current rate. Hover a box or a part of the bar for its details.
 
 The room asks the machines only while it is open and stops 10 seconds
 after it closes. It goes through one ssh session to Nimue
 (`MORUMORI_FLEET_VIA`, default `nimue`). The probe only reads, runs
 at the lowest priority and stays off Nimue's match cores. oci5 and oci6,
 and any machine playing a real-clock match, are asked at most once every
-5 minutes.
+5 minutes. Kaggle sessions and Modal apps are asked at most every
+2 minutes, Nimue's `data/` every minute, spend and quotas every 30.
 Without access to Nimue the room shows the machines without live numbers.
 
 **Models** lists each `v*` tag with the results its HISTORY entry reports.

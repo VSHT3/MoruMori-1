@@ -83,7 +83,7 @@ marked *uncertain*.
 | Prior-move bonus after a fail low, weighted (G4) | +4.48 +/- 3.54 node clock, v3 book (H1) | adopted |
 | Singular extension from depth 6 instead of 8 (G13, first step) | +0.81 +/- 2.21 node clock, v3 book (H0) | rejected |
 | Continuation history 3 and 6 plies back at half weight (G11, first step) | +0.64 +/- 2.38 node clock, v3 book (H0) | rejected |
-| One ply less after each new best at a PV node (G18) | node clock SPRT running (oci1) | open |
+| One ply less after each new best at a PV node (G18) | -3.52 +/- 5.03 node clock, v3 book, 2,468 games (H0) | rejected |
 | `main` with G4 and G5 together against 0.2.6 | +20.9 +/- 12.4 clock 10+0.1; modern gauntlet 3609 +/- 28 Blitz scale against 0.2.6's 3590 | adopted (in `main`) |
 | `f_rfp_fit`: reverse-futility margins fitted to sampled searches | -116.0 +/- 14.6 (25k nodes) | rejected |
 | `f_lmr_fit`: reductions shifted by fact, fitted the same way | -20.9 +/- 12.2 (25k nodes) | rejected as a bundle |
@@ -942,8 +942,9 @@ To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
 - Measured: as G4 but on oci1 (ARM, 46 cores), base `9693ae4`, NodeTime
   1539 against 1561 (ratio 0.9860); started 19:55 UTC, log
   `oci1:~/dsprt/alpha.log`, result line in nimue `~/dsprt/results.txt`.
-- Result: running.
-- Verdict: open.
+- Result: **-3.52 +/- 5.03** (nElo -9.59 +/- 13.71), 2,468 games, W 1030
+  L 1055 D 383, LLR -2.98: H0.
+- Verdict: rejected; not merged.
 - Code: branch `search/alpha-raised` (`0f8831d`).
 
 ### `main` with G4 and G5 against 0.2.6 (real clock and gauntlet)
@@ -966,7 +967,7 @@ To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
 
 | Idea | Result | Verdict |
 |---|---|---|
-| `f_tm_fall` (soft limit scaled by the score's fall) | +6.1 +/- 4.6 in the factorial screen; with `tm_hard` 55 +2.8 +/- 3.8 node clock 3+0.03 | open |
+| `f_tm_fall` (soft limit scaled by the score's fall) | +6.1 +/- 4.6 in the factorial screen; with `tm_hard` 55 +2.8 +/- 3.8 node clock 3+0.03; +2.9 +/- 11.4 real clock 10+0.1, 600 games | open |
 | `tm_drop` 50 (time extension after a falling score) | +8.69 +/- 37.58 in 200 games | inconclusive, not in `main` |
 | `Move Overhead` 10 against 60 at 1+0.01 | 71 of 500 games lost on time at 10, none at 60 | adopted: default 30 |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
@@ -982,6 +983,10 @@ To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
 - 2026-12-17: +6.1 +/- 4.6 at node clock 1+0.01 in the factorial screen
   (3,695 pairs); together with `tm_hard` 55, +2.8 +/- 3.8 at 3+0.03 (2,526
   pairs).
+- 2026-12-17 (Alex's agent): real clock 10+0.1, `main`'s tune build with
+  `f_tm_fall=1` against off, 600 games, book v1, oci5 (12 at a time):
+  **+2.9 +/- 11.4** (nElo +7.1 +/- 27.8), W 109 L 104 D 387. Too few
+  games to see a gain of this size; an SPRT is next.
 - Verdict: open.
 - Code: added `c78ab98`, in `main`, off.
 - To extend: the rest of item 2 (the fall from the previous search's
@@ -1041,7 +1046,7 @@ Architecture and size, output size, quantisation.
 | Skipping evaluations far from the window (learned table, or a small network) | table: 29% skipped, 1.1% of those on the wrong side of beta | open, no games |
 | Format 3 (sparse, 8-bit inputs) with 4 king buckets on 0.2.6's 1.84B | 1024: -3.5 +/- 13.5, 768: +6.4 +/- 13.9 against 0.2.6 (clock, 600 games) | inconclusive |
 | Threat inputs and piece states (`train.py --threats 1-4`), 256 and 768 wide | best: piece states at 256, +52.5 +/- 11.1 at 25k nodes, +14.3 +/- 11.4 node clock; at 768 -37.3 +/- 11.8 node clock | open; records on branch `experiment/threat-states` (its `EXPERIMENTS.md`) |
-| Format 3 at small data (sparse 1024 against plain 768, 151M positions) | +55.9 +/- 28.3 at 30k nodes; -8.7 (x86 speed ratio 0.76) and -23.1 (ARM ratio 0.61) on the node clock | open; records on branch `experiment/netformat` (its `EXPERIMENTS.md`, `docs/netformat.md`) |
+| Format 3 at small data (sparse 1024 against plain 768, 151M positions) | +55.9 +/- 28.3 at 30k nodes; -8.7 (x86 speed ratio 0.76) and -23.1 (ARM ratio 0.61) on the node clock; SPRT `0 20` on the node clock at the x86 ratio (oci2): -1.46 +/- 9.38, 1,430 games (H0) | H0 at small data; records on branch `experiment/netformat` (its `EXPERIMENTS.md`, `docs/netformat.md`) |
 
 ### Width at small data (held-out loss only)
 
@@ -2613,8 +2618,12 @@ them for tested. Sources in `TODO.md`, `docs/search-audit.md` and
     nets exact on 200 positions), held-out loss: 8 buckets shared 768
     **0.003236**, 16 shared 768 0.003273, 16 shared 1024 0.003305, 16
     without the shared part 768 0.003519. No games played.
-- Verdict: `bigdata` is the best network so far but not yet significant;
-  it is being played inside `main` (oci6, 2026-12-17). 16 buckets
+  - `bigdata` inside `main` (EvalFile) against `main` with its own net,
+    10+0.1 real clock, 600 games, book v1, oci6: **+8.1 +/- 13.2** (nElo
+    +17.1 +/- 27.8), W 124 L 110 D 366. Same direction as against 0.2.6,
+    still not significant.
+- Verdict: `bigdata` is the best network so far but not yet significant
+  (+11.0 and +8.1, each about +/- 14); an SPRT `0 20` decides it. 16 buckets
   rejected for now: no gain at the board on 6B records, and worse than 8
   buckets in the small screen.
 - To extend: 8 buckets with the shared part on all data (the small

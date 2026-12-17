@@ -1047,7 +1047,7 @@ Architecture and size, output size, quantisation.
 | A wide network cut down to each root | worse than a network trained narrow | rejected (offline) |
 | Learning the output layer during the search | no better than a larger correction history | rejected (offline) |
 | Skipping evaluations far from the window (learned table, or a small network) | table: 29% skipped, 1.1% of those on the wrong side of beta | open, no games |
-| Format 3 (sparse, 8-bit inputs) with 4 king buckets on 0.2.6's 1.84B | 1024: -3.5 +/- 13.5, 768: +6.4 +/- 13.9 against 0.2.6 (clock, 600 games) | inconclusive |
+| Format 3 (sparse, 8-bit inputs) with 4 king buckets on 0.2.6's 1.84B | 768: +7.92 +/- 6.31 against 0.2.6's net, node clock 60+0.6, book v4, 2,368 games (H1); +11.8 +/- 8.1 at 10+0.1. 1024: +4.5 +/- 8.2 at 10+0.1, its 60+0.6 SPRT running | 768 passed; the format goes into `main` |
 | Threat inputs and piece states (`train.py --threats 1-4`), 256 and 768 wide | best: piece states at 256, +52.5 +/- 11.1 at 25k nodes, +14.3 +/- 11.4 node clock; at 768 -37.3 +/- 11.8 node clock | open; records on branch `experiment/threat-states` (its `EXPERIMENTS.md`) |
 | Format 3 at small data (sparse 1024 against plain 768, 151M positions) | +55.9 +/- 28.3 at 30k nodes; -8.7 (x86 speed ratio 0.76) and -23.1 (ARM ratio 0.61) on the node clock; SPRT `0 20` on the node clock at the x86 ratio (oci2): -1.46 +/- 9.38, 1,430 games (H0) | H0 at small data; records on branch `experiment/netformat` (its `EXPERIMENTS.md`, `docs/netformat.md`) |
 
@@ -1198,7 +1198,36 @@ Architecture and size, output size, quantisation.
 - Code: branch `experiment/netformat`; runs and logs in
   `data/runs/20261216-netformat/` on Nimue.
 - To extend: `qs768kb4` against v0.2.6 for more games (an SPRT) before
-  anything else is built on format 3.
+  anything else is built on format 3. Done on 2026-12-17, below.
+- 2026-12-17, the SPRT (E; Alex's agent, LongClock). One source for all
+  three engines, `experiment/netformat` plus `8c6a18d` (the picker speed-up
+  v0.2.6 has and the branch lacked, so the match above cost the format-3
+  engines about 2.8% of speed): branch `experiment/netformat-8c6a18d`,
+  benches 1083340 with 0.2.6's net, 1063466, 1223327. Node clock on oci4 and
+  oci2 (Ampere, 44 at a time), base at the host's idle median rate, the
+  candidate at the x86 speed ratio measured on caelestia's P-core (0.916 for
+  768, 0.820 for 1024; the ARM ratios are 0.886 to 0.910 and 0.775 to
+  0.804), book v4, Fishtest adjudication, no time losses.
+
+  | Match | Clock, Hash | Games | W / L / D | Elo | nElo | Ptnml | |
+  |---|---|---|---|---|---|---|---|
+  | `qs768kb4` against 0.2.6's net | 10+0.1, 32 | 2000 | 562 / 494 / 944 | +11.82 +/- 8.06 | +22.3 +/- 15.2 | [13, 192, 526, 252, 17] | fixed length |
+  | `qs768kb4` against 0.2.6's net | 60+0.6, 256 | 2368 | 662 / 608 / 1098 | **+7.92 +/- 6.31** | +17.6 +/- 14.0 | [2, 209, 706, 267, 0] | SPRT `0 20`, LLR 2.95, **H1** |
+  | `qs1024kb4` against 0.2.6's net | 10+0.1, 32 | 2000 | 543 / 517 / 940 | +4.52 +/- 8.18 | +8.4 +/- 15.2 | [14, 216, 518, 234, 18] | fixed length |
+  | `qs1024kb4` against 0.2.6's net | 60+0.6, 256 | running | | +10.3 +/- 10.0 after 1,042 | | | SPRT `0 20`, LLR 2.03 |
+
+  The first 28 games of the 768 match were played on book v3 and thrown
+  away: all 14 pairs ended 1-1.
+- Verdict, 2026-12-17: format 3 at 768 passes at the depth of CCRL Blitz.
+  The 768 net's lead is no larger at 60+0.6 than at 10+0.1 although its
+  speed costs less there (see "The price of speed at three clocks"), so
+  the gain of a better evaluation shrinks with depth as well. P measures
+  that directly: 0.2.6's net against 0.2.5's at one node rate and three
+  clocks, on the rented machine's spare cores (+37.7 +/- 11.1 at 10+0.1
+  over 1,000 games; 60+0.6 and 180+1.8 running).
+- Next: `qs768kb4-big`, the same recipe on `bigdata`'s 6.07B (8 passes,
+  held-out loss 0.002798, exact on 200 positions, trained 2026-12-17 in
+  2.8 h), plays `qs768kb4` and 0.2.6's net; `qs2048kb4-big` trains.
 
 ### Output size sweep on the 0.2.0 network
 
@@ -2009,7 +2038,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | SPSA checked against known answers | placebos stayed; shallow runs mislead | adopted (tune on the node clock) |
 | Reduction weights between whole plies (rounding by the child's hash) | fractional `lmr_w_*` can change rounding frequency; default bench unchanged | adopted |
 | The price of speed at three clocks (`main` at half its node rate) | half speed costs 68.0 +/- 11.6 at 10+0.1, 47.2 +/- 9.9 at 60+0.6, 20.3 +/- 7.6 at 180+1.8 (v3) | adopted as the yardstick for anything that trades speed |
-| Strength at equal nodes against the modern four | 41.5% over 240 games at 1M nodes (about -60); we are 1.1 to 1.9 times their speed | measurement; 4M round running |
+| Strength at equal nodes against the modern four | 41.5% over 240 games at 1M nodes and again at 4M (about -60 both); we are 1.1 to 1.9 times their speed | measurement |
 
 ### Opening book v4: one side leads by 40 to 75 cp
 
@@ -2324,14 +2353,19 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   | Seer 2.8.0 | 8 / 18 / 34 | 41.7% | -58 +/- 42 | 2.18M | 4.07M |
   | Koivisto 9.0 | 13 / 13 / 34 | 50.0% | 0 +/- 39 | 3.68M | 4.15M |
 
-- Result: 99.5 of 240 points, 41.5%, about -60 at equal nodes. On the
+- Result at 1M: 99.5 of 240 points, 41.5%, about -60 at equal nodes. On the
   clock at 60+0.6 against the same four, 0.2.6 scored 40.6% and `main`
   about 19 Elo more (`HISTORY.md`, 0.2.6; "`main` with G4 and G5"). So
   the deficit at equal nodes is about the deficit on the clock: we are 1.1
   to 1.9 times as fast as these engines, not several times, and that
   speed shows as little or nothing here (within these margins).
-- Verdict: a measurement. The gap to this group is quality per node. The
-  4M-node round (running) says whether it grows with depth.
+- At 4,000,000 nodes per move, same conditions: RubiChess 7 / 26 / 27
+  (34.2%, -114 +/- 52), Stockfish 12 11 / 16 / 33 (45.8%, -29 +/- 46), Seer
+  5 / 14 / 41 (42.5%, -53 +/- 53), Koivisto 6 / 14 / 40 (43.3%, -47 +/- 43):
+  again 99.5 of 240, 41.5%. The gap per node does not move between 1M and
+  4M nodes.
+- Verdict: a measurement. The gap to this group is quality per node, about
+  60 Elo, the same at both depths.
 - Code: none; `~/lt/q.sh` and `~/lt/q.log` on Nimue.
 
 ## Infrastructure

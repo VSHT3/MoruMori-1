@@ -1093,7 +1093,7 @@ Architecture and size, output size, quantisation.
 | A wide network cut down to each root | worse than a network trained narrow | rejected (offline) |
 | Learning the output layer during the search | no better than a larger correction history | rejected (offline) |
 | Skipping evaluations far from the window (learned table, or a small network) | table: 29% skipped, 1.1% of those on the wrong side of beta | open, no games |
-| Format 3 (sparse, 8-bit inputs) with 4 king buckets on 0.2.6's 1.84B | 768: +7.92 +/- 6.31 against 0.2.6's net, node clock 60+0.6, book v4, 2,368 games (H1); +11.8 +/- 8.1 at 10+0.1. 1024: +4.5 +/- 8.2 at 10+0.1, its 60+0.6 SPRT running | 768 passed; the format goes into `main` |
+| Format 3 (sparse, 8-bit inputs) with 4 king buckets on 0.2.6's 1.84B | 768: +7.92 +/- 6.31 against 0.2.6's net, node clock 60+0.6, book v4, 2,368 games (H1); +11.8 +/- 8.1 at 10+0.1. 1024: +8.97 +/- 7.13 at 60+0.6, 2,054 games (H1); +4.5 +/- 8.2 at 10+0.1 | both passed; the format is in `main` |
 | Threat inputs and piece states (`train.py --threats 1-4`), 256 and 768 wide | best: piece states at 256, +52.5 +/- 11.1 at 25k nodes, +14.3 +/- 11.4 node clock; at 768 -37.3 +/- 11.8 node clock | open; records on branch `experiment/threat-states` (its `EXPERIMENTS.md`) |
 | Format 3 at small data (sparse 1024 against plain 768, 151M positions) | +55.9 +/- 28.3 at 30k nodes; -8.7 (x86 speed ratio 0.76) and -23.1 (ARM ratio 0.61) on the node clock; SPRT `0 20` on the node clock at the x86 ratio (oci2): -1.46 +/- 9.38, 1,430 games (H0) | H0 at small data; records on branch `experiment/netformat` (its `EXPERIMENTS.md`, `docs/netformat.md`) |
 
@@ -1334,7 +1334,7 @@ Architecture and size, output size, quantisation.
   | `qs768kb4` against 0.2.6's net | 10+0.1, 32 | 2000 | 562 / 494 / 944 | +11.82 +/- 8.06 | +22.3 +/- 15.2 | [13, 192, 526, 252, 17] | fixed length |
   | `qs768kb4` against 0.2.6's net | 60+0.6, 256 | 2368 | 662 / 608 / 1098 | **+7.92 +/- 6.31** | +17.6 +/- 14.0 | [2, 209, 706, 267, 0] | SPRT `0 20`, LLR 2.95, **H1** |
   | `qs1024kb4` against 0.2.6's net | 10+0.1, 32 | 2000 | 543 / 517 / 940 | +4.52 +/- 8.18 | +8.4 +/- 15.2 | [14, 216, 518, 234, 18] | fixed length |
-  | `qs1024kb4` against 0.2.6's net | 60+0.6, 256 | running | | +10.3 +/- 10.0 after 1,042 | | | SPRT `0 20`, LLR 2.03 |
+  | `qs1024kb4` against 0.2.6's net | 60+0.6, 256 | 2054 | 582 / 529 / 943 | **+8.97 +/- 7.13** | +18.9 +/- 15.0 | | SPRT `0 20`, LLR 3.02, **H1** |
 
   The first 28 games of the 768 match were played on book v3 and thrown
   away: all 14 pairs ended 1-1.
@@ -1598,8 +1598,8 @@ Recipe, loss, schedule.
 | Sweep recipe (batch 32768 at 8e-3, power 1.8, decay 0.03) | +47/+38/+30 at 512; 0.0 and -7 on the clock at 768 | rejected |
 | Data files rescaled to common units (`--normalise`) | no effect on mixed data | rejected |
 | Training in pieces beyond GPU memory (`--chunk`) | -7.2 +/- 15.3, same within margin | adopted |
-| A result teacher that sees only the position (`--wdl 1.0` net as `--teacher`) | predicts results worse than the score alone (0.0759 against 0.0744); student -4.5 +/- 8.2 (2,000 games) | rejected |
-| A labeller: position plus the search score, trained on results, as teacher (`--score-input`) | predicts results better than the score alone (0.0705 against 0.0744); student +23.7 +/- 8.3 at pilot size (880M records, 2,000 games, 10+0.1) | open: full size and 60+0.6 running |
+| A result teacher that sees only the position (`--wdl 1.0` net as `--teacher`) | predicts results worse than the score alone (0.0759 against 0.0744); students -4.5 +/- 8.2 and +8.3 +/- 8.2 on two data sets (2,000 games each) | rejected |
+| A labeller: position plus the search score, trained on results, as teacher (`--score-input`) | predicts results better than the score alone (0.0705 against 0.0744); students at pilot size (880M records, 2,000 games each, 10+0.1): +23.7 and +24.9 at teacher weight 0.5, **+32.1 +/- 8.3 at 1.0** | open: full size and 60+0.6 running |
 
 ### Result weight (`--wdl`)
 
@@ -1821,20 +1821,44 @@ Recipe, loss, schedule.
   | Student | Against | Elo | nElo | W / L / D | Ptnml |
   |---|---|---|---|---|---|
   | `s-lab50`: labeller at 0.5 | `s-plain` | **+23.66 +/- 8.29** | +43.6 +/- 15.2 | 605 / 469 / 926 | [14, 173, 496, 297, 20] |
+  | `s-look50`: a second labeller (one pass, reads the look-ahead score: the full-size recipe) at 0.5 | `s-plain` | **+24.88 +/- 8.23** | +46.2 +/- 15.2 | 613 / 470 / 917 | [9, 176, 503, 287, 25] |
+  | `s-lab100`: labeller at 1.0 | `s-plain` | **+32.05 +/- 8.33** | +58.9 +/- 15.2 | 623 / 439 / 938 | [7, 169, 486, 309, 29] |
+  | `s-teach50`: position-only teacher at 0.5 | `s-plain` | +8.34 +/- 8.19 | +15.5 +/- 15.2 | 567 / 519 / 914 | [16, 202, 516, 250, 16] |
   | `v-t50`: position-only teacher at 0.5 (G2: vivien's 844M records, 8 passes) | `v-wdl10` | -4.52 +/- 8.16 | -8.4 +/- 15.2 | 514 / 540 / 946 | [18, 233, 519, 217, 13] |
+  | `v-wdl30`: no teacher, result weight 0.3 instead of 0.1 (G) | `v-wdl10` | +1.39 +/- 7.90 | +2.7 +/- 15.2 | 527 / 519 / 954 | [14, 214, 531, 232, 9] |
 
-  Still to play: labeller at 1.0, position-only teacher on the pilot's
-  data, the labeller's student at 60+0.6, a student of the one-pass
-  labeller that reads the look-ahead score.
+  The weight curve points to 1.0: the student learns the labeller's
+  output and nothing else. Running: `s-lab50` against `s-plain` at 60+0.6
+  (oci1, SPRT `0 20`).
+- Why it works, as far as the results say. The labeller's output has the
+  same expectation as the game result given the position (any estimate of
+  the result from the position and more has), and far less noise than the
+  result, because the search score explains most of the result. So the
+  student is trained towards results, which are what the search is
+  supposed to predict, at the noise of scores. A teacher that sees only
+  the position has nothing the student lacks except size, and adds its own
+  error; raising the weight of the raw result adds the noise back. With
+  weight 1.0 the side positions, which have no result of their own, get a
+  result-like target too.
+- Others' results that fit (read in their sources, 2026-12-17,
+  `docs/research/2026-12-17-training-gaps.md`): targets built from results
+  or from an outcome-trained teacher gain more the longer the clock
+  (Viridithas' rising result weight: -3.5 at 25k nodes, +4.8 at 8+0.08,
+  +9.3 at 40+0.4; Stockfish relabelling with an outcome-trained net: +0.5
+  STC, +3.9 LTC, +5.0 VLTC). No engine found whose teacher reads the search
+  score.
 - Full size, running: the labeller on the first 4.5B records of
   `bigdata`'s list, one pass, reading the look-ahead score the students
   see (held-out error against the result 0.06727, the score alone 0.06932;
   the held-out positions carry raw scores, so this understates it). Its
-  students `qs768kb4-lab50-big` and `-lab100-big` train on all 6.07B and
-  play `qs768kb4-big`, which differs from them only by the teacher.
+  students, all on 6.07B, 8 passes: `qs768kb4-lab50-big`,
+  `qs768kb4-lab100-big` (they play `qs768kb4-big`, which differs only by
+  the teacher), `qs1024kb4-lab100-big`, `qs1536kb4-lab100-big`,
+  `qs768kb8-lab100-big`, `qs1024kb8-lab100-big`.
 - Verdict: position only rejected. The labeller is open: a clear win at
-  pilot size and a short clock, where a method can also win by repairing
-  an undertrained net.
+  pilot size and a short clock, on two labellers and three students;
+  a pilot can also win by repairing an undertrained net, and neither
+  60+0.6 nor full size is played yet.
 - Code: branch `experiment/labeller` (`4817e64`, `train/train.py` only).
   Pilot logs and nets on the rented machine, `/workspace/mm/lab/`.
 
@@ -2177,6 +2201,10 @@ volume.
 - Code: no change; scripts and logs in `data/runs/20261216-rescore026/`
   on Nimue.
 - To extend: `rs026h` against v0.2.6 in an SPRT before rescoring more.
+- 2026-12-17 (Alex's agent, LongClock): `rs026h` against 0.2.6's net, node
+  clock 10+0.1 at one rate, book v4, 2,000 games: **+1.04 +/- 7.78** (nElo
+  +2.0 +/- 15.2), W 535 L 529 D 936. The +9.3 above was 600 games. Verdict:
+  rejected; the 60+0.6 SPRT was not played.
 
 ### Side positions from the search tree, and with captures pending
 

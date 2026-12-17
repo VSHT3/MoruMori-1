@@ -1972,10 +1972,18 @@ Recipe, loss, schedule.
   of their `.pt` and the engine reproduces them exactly on 200 positions
   (Nimue `~/lt/check_export.py`).
 - Against outside engines (gauntlet at 120+1 on the rented EPYC, 240 games
-  an opponent, as under Testing method), as far as played: RubiChess
-  `main` 39.0%, plain big 39.0%, lab50 43.3%, lab100 44.4%; Stockfish 12
-  45.6%, 45.2%, 48.1%, 50.6%; Seer 44.0%, 49.2%, 49.4%, lab100 running;
-  Koivisto 48.3%, 54.0%, running.
+  an opponent; table under "Gauntlet at 120+1 on a rented EPYC"): `main`
+  **3615**, plain big 3634, lab50-big **3644**, lab100-big **3654** on the
+  Blitz scale, each +/- about 15. About half of the +75 at node clock
+  60+0.6 (plain big +13, lab50 +35, lab100 +26) shows against the outside
+  set, as with earlier releases.
+- Width (23:31 UTC): `qs1024kb4-lab100-big` at its own rate (1,571 nodes/ms
+  against 1,724) against `qs768kb4-lab50-big`, node clock 60+0.6, SPRT
+  `0 20`: **+25.81 +/- 15.93** (nElo +54.2 +/- 33.3), 418 games, 130 / 99 /
+  189, Ptnml [0, 34, 110, 65, 0], LLR 2.98, H1. That is the 768 student's
+  margin over the same net (+25.5), and against RubiChess the 1024 student
+  made 44.2% where the 768 one made 44.4%: on the labeller's target 1024
+  buys nothing at this clock. The release net stays 768.
 - Verdict: position only rejected. The labeller passes at pilot size at
   10+0.1 (five students on three labellers and two data sets, +12.5 to
   +32.1) and at 60+0.6 (two students), and at full size at 60+0.6 with
@@ -2817,23 +2825,26 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   v1, no adjudication, 240 games per opponent, no time losses, no
   disconnects.
 
-  | Opponent (CCRL Blitz) | `main`, 0.2.6's net | `main` with `qs768kb4-big` |
-  |---|---|---|
-  | RubiChess 20240817 (3693) | 34 / 87 / 119, 39.0% | 34 / 87 / 119, 39.0% |
-  | Stockfish 12 (3657) | 43 / 64 / 133, 45.6% | 42 / 65 / 133, 45.2% |
-  | Seer 2.8.0 (3641) | 38 / 67 / 135, 44.0% | 49 / 53 / 138, 49.2% |
-  | Koivisto 9.0 (3632) | 49 / 57 / 134, 48.3% | 62 / 43 / 135, 54.0% |
-  | All four | 424.5 of 960, 44.2% | 449.5 of 960, 46.8% |
-  | One rating for the scores, Blitz scale | **3615** | **3634** |
-  | The same on the 40/15 scale | 3503 | 3521 |
+  | Opponent (CCRL Blitz) | `main`, 0.2.6's net | `qs768kb4-big` | `qs768kb4-lab50-big` | `qs768kb4-lab100-big` |
+  |---|---|---|---|---|
+  | RubiChess 20240817 (3693) | 34 / 87 / 119, 39.0% | 34 / 87 / 119, 39.0% | 45 / 77 / 118, 43.3% | 38 / 65 / 137, 44.4% |
+  | Stockfish 12 (3657) | 43 / 64 / 133, 45.6% | 42 / 65 / 133, 45.2% | 48 / 57 / 135, 48.1% | 54 / 51 / 135, 50.6% |
+  | Seer 2.8.0 (3641) | 38 / 67 / 135, 44.0% | 49 / 53 / 138, 49.2% | 53 / 56 / 131, 49.4% | 61 / 55 / 124, 51.3% |
+  | Koivisto 9.0 (3632) | 49 / 57 / 134, 48.3% | 62 / 43 / 135, 54.0% | 56 / 43 / 141, 52.7% | 57 / 45 / 138, 52.5% |
+  | All four | 424.5 of 960, 44.2% | 449.5 of 960, 46.8% | 464.5 of 960, 48.4% | 477.0 of 960, 49.7% |
+  | One rating for the scores, Blitz scale | **3615** | **3634** | **3644** | **3654** |
+  | The same on the 40/15 scale | 3503 | 3521 | 3532 | 3541 |
 
 - Result: each rating +/- about 15 (95%, from the games alone; the
   opponents' own ratings add more). The difference, +19, has a margin of
   about 21. `main` agrees with the 3609 +/- 28 measured at 60+0.6 on oci5
   on 2026-12-16. The whole gain of the big net is against Seer and
   Koivisto; against RubiChess the two builds made the same score.
-- Verdict: a measurement; local estimates, not list ratings. The labeller's
-  students are rated the same way as they are written.
+- The labeller's students (lab50-big from 19:48 UTC, lab100-big from 21:01
+  UTC, the same cores and load): +29 and **+38** over `main`. lab100-big
+  is level with Stockfish 12 and Seer and ahead of Koivisto; RubiChess
+  stays 39 Elo ahead.
+- Verdict: a measurement; local estimates, not list ratings.
 - Code: `gaunt.sh` on the machine (the settings of `scripts/gauntlet.sh`
   with a core list and a net); logs as above.
 

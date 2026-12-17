@@ -148,6 +148,10 @@ params! {
     f_qs_exact = 0, 0, 1;
     // Time: more time when the root score falls (iteration and search).
     f_tm_fall = 0, 0, 1;
+    // Time: a hard limit of up to 0.74 of the clock (and 7 per-move budgets),
+    // so that an iteration begun inside the soft budget can finish (Reckless,
+    // Stockfish); the soft budget still decides when to stop.
+    f_tm_cap = 0, 0, 1;
     // More than one thread: play the move the threads vote for.
     f_smp_vote = 0, 0, 1;
     // Hindsight: a node reached through a deep reduction searches one ply

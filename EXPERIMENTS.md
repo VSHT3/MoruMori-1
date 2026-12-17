@@ -1961,6 +1961,21 @@ Recipe, loss, schedule.
   41.0), 276 games, 89 / 61 / 126, Ptnml [0, 15, 82, 39, 2], LLR 3.04,
   **H1**, no time losses. The pilots' gain holds on 6.07B records and 8
   passes, so it was not a short training repaired.
+- Full size, the weight (22:24 UTC): `qs768kb4-lab100-big` (teacher weight
+  1.0) against `qs768kb4-lab50-big` (0.5), the same build, rate and
+  conditions, SPRT `0 20`: **+25.50 +/- 15.70** (nElo +51.6 +/- 31.6), 464
+  games, 137 / 103 / 224, Ptnml [3, 32, 126, 70, 1], LLR 2.99, **H1**, no
+  time losses. So at full size the student learns the labeller's answer
+  and nothing else, and the two steps chain: plain big net -> 0.5 (+35) ->
+  1.0 (+26) at 60+0.6. `qs768kb4-lab100-big` is the bundled net of the
+  0.2.7 candidate (`fa7892a`); both exports are byte for byte fresh exports
+  of their `.pt` and the engine reproduces them exactly on 200 positions
+  (Nimue `~/lt/check_export.py`).
+- Against outside engines (gauntlet at 120+1 on the rented EPYC, 240 games
+  an opponent, as under Testing method), as far as played: RubiChess
+  `main` 39.0%, plain big 39.0%, lab50 43.3%, lab100 44.4%; Stockfish 12
+  45.6%, 45.2%, 48.1%, 50.6%; Seer 44.0%, 49.2%, 49.4%, lab100 running;
+  Koivisto 48.3%, 54.0%, running.
 - Verdict: position only rejected. The labeller passes at pilot size at
   10+0.1 (five students on three labellers and two data sets, +12.5 to
   +32.1) and at 60+0.6 (two students), and at full size at 60+0.6 with

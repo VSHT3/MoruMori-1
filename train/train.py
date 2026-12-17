@@ -57,6 +57,11 @@ L3_CLIP = 32767 / 1024
 # The engine squares a first-layer output y (in 8128ths) as (y^2 + 2^18) >> 19:
 # y^2 times this in 127ths.
 SQUARE_SCALE = 8128 ** 2 / 2 ** 19 / 127
+# Threat rows are clipped harder than piece rows, so that no accumulator can
+# leave 16 bits however many threats a position has: a view has at most 240
+# (30 pieces that are not kings, 8 each), and 256 x 100 + 32 x 127 leaves room
+# for any bias the engine accepts in practice (the export checks it exactly).
+TH_CLIP = 100 / QA
 # Header word 13 of a format 3 file: which threat inputs it has (0 none, 2 the
 # set of docs/threats-v2.md, whose rows follow the head).
 THREAT_SET = 2
@@ -354,7 +359,7 @@ class SparseNet(Net):
     def clip(self):
         self.clip_inputs()
         if self.th_w is not None:
-            self.th_w.clamp_(-self.ft_clip, self.ft_clip)
+            self.th_w.clamp_(-TH_CLIP, TH_CLIP)
         self.l1_w.clamp_(-HEAD_CLIP, HEAD_CLIP)
         self.l2_w.clamp_(-HEAD_CLIP, HEAD_CLIP)
         self.l3_w.clamp_(-L3_CLIP, L3_CLIP)

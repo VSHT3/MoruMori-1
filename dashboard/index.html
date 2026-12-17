@@ -1772,6 +1772,11 @@ const room = (() => {
 
   function meter(a, now) {
     const live = a.live
+    if (a.vastai && live?.credit != null) {
+      const rate = live.rate || 0
+      return {value: money(live.credit, a.currency), frac: live.credit / a.credit,
+        note: rate ? `≈ ${span(live.credit / rate * 36e5)} at ${money(rate, a.currency)}/h` : 'no box rented'}
+    }
     if (a.ends) {
       const end = Date.parse(a.ends + 'T00:00:00Z'), left = end - now, days = left / 864e5
       const spent = live?.spent != null ? `${money(live.spent, live.currency)} spent` : a.credit ? `${money(a.credit, a.currency)} credit` : ''
@@ -1848,7 +1853,7 @@ const room = (() => {
         u.className = 'unit' + (small ? ' small' : ''); u.tabIndex = 0; u.dataset.host = h.name
         const acct = byHost.get(h.name)
         u.innerHTML = `<div class="uhead"><i class="led"></i><b>${escape(h.local ? 'this computer' : h.name)}</b><span>${h.local ? escape(h.chip || '') : h.threads}</span></div><p class="who"></p>
-          <div class="ubody">${h.fanless ? '' : fanHTML(small ? 28 : 42)}<div class="cores" style="--cols:${small ? 2 : Math.min(8, h.threads)}">${'<i></i>'.repeat(h.threads)}</div></div>
+          <div class="ubody">${h.fanless ? '' : fanHTML(small ? 28 : 42)}<div class="cores" style="--cols:${small ? 2 : h.threads > 64 ? 32 : Math.min(8, h.threads)}">${'<i></i>'.repeat(h.threads)}</div></div>
           <div class="gpus"></div><div class="trains"></div><div class="ufoot"><span class="job"></span><b class="val"></b></div><div class="acct"></div>`
         const entry = {name: h.name, el: u, local: !!h.local, threads: h.threads, cells: [...u.querySelectorAll('.cores i')], fans: [], gpus: 0,
           account: acct && acct.hosts.length === 1 ? d.accounts.indexOf(acct) : -1, wired: !h.local, grow: 0, bootAt: Infinity, emit: 0, flash: 0, parts: [], kind: 'wait', util: 0, pps: 0}
@@ -2034,9 +2039,11 @@ const room = (() => {
       else if (a.monthly && a.per_hour) {
         const left = Math.max(0, a.monthly - (a.live?.spent || 0))
         parts.push([`Modal ${a.owner}`, left / a.per_hour, a.unit || 'GPU'])
+      } else if (a.vastai && a.live?.credit != null && a.live.rate) {
+        parts.push([`${a.provider} ${a.owner}`, a.live.credit / a.live.rate, 'rented boxes'])
       } else if (a.credit && a.rate && a.hosts?.some(n => d.hosts.find(h => h.name === n)?.gpus?.length)) {
-        const m = meter(a, now), left = Math.max(0, a.credit - a.rate * (now - Date.parse(a.asof)) / 36e5)
-        if (m) parts.push([`${a.provider} ${a.owner}`, left / a.rate, 'machine'])
+        const left = Math.max(0, a.credit - a.rate * (now - Date.parse(a.asof)) / 36e5)
+        parts.push([`${a.provider} ${a.owner}`, left / a.rate, 'machine'])
       }
     }
     return {parts, total: sum(parts.map(p => p[1]))}

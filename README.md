@@ -80,8 +80,9 @@ it at most every 5 minutes). **What we are doing** lists those rows by
 owner, and **Budgets and hours** lists every account in
 `dashboard/fleet.json`: what it gives (threads, GPUs, Kaggle GPU, CPU and
 TPU sessions), what is left, what runs on it now, and when it renews or
-ends. Rented machines that `fleet.sh` does not manage are listed under
-`"extra"` there. To let the rest of the tailnet read the page, start the
+ends. Rented vast.ai boxes are found live (the `vastai` CLI on Nimue) and
+shown and asked like the other machines; `fleet.sh` does not manage them.
+To let the rest of the tailnet read the page, start the
 server with `MORUMORI_DASHBOARD_BIND` set to the machine's Tailscale
 address (and `MORUMORI_DASHBOARD_NAMES` to the names people use for it);
 games can then still be started only from that machine itself.

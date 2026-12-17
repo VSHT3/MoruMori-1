@@ -34,6 +34,7 @@ Needs fastchess on the PATH (and on each remote host).
 
 import argparse
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -247,15 +248,27 @@ class Tuner:
                 return
             cmd = play(host, cpu, self.args, point, pgn, config)
             try:
-                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                        stdin=subprocess.DEVNULL, preexec_fn=die_with_parent)
-                with self.lock:
-                    self.procs.add(proc)
-                out, _ = proc.communicate()
-                with self.lock:
-                    self.procs.discard(proc)
-                if self.stop.is_set():
-                    return
+                # ssh exits with 255 when the connection fails (a changed home IP, a dropped link):
+                # retry the same point every minute instead of ending the whole run.
+                for attempt in itertools.count(1):
+                    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                            stdin=subprocess.DEVNULL, preexec_fn=die_with_parent)
+                    with self.lock:
+                        self.procs.add(proc)
+                    out, _ = proc.communicate()
+                    with self.lock:
+                        self.procs.discard(proc)
+                    if self.stop.is_set():
+                        return
+                    if proc.returncode == 255 and host.ssh:
+                        if attempt == 1 or attempt % 30 == 0:
+                            last = out.strip().splitlines()[-1][:200] if out.strip() else ""
+                            print(f"warning: {host.name} cpu {cpu}: ssh failed (attempt {attempt}), retrying: {last}",
+                                  file=sys.stderr, flush=True)
+                        if self.stop.wait(60):
+                            return
+                        continue
+                    break
                 if proc.returncode:
                     raise RuntimeError(f"fastchess exited with {proc.returncode}:\n" + out[-2000:])
                 self.apply(point, *parse_result(out, self.args.pairs))

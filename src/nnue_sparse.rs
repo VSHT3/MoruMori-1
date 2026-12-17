@@ -62,6 +62,22 @@ pub struct Input {
 
 const WORDS: usize = (HIDDEN / 4).div_ceil(64);
 
+/// Where the product of input `byte` is stored. AVX2 packs two vectors of
+/// 16 products lane by lane, which leaves the middle two quarters of every
+/// 32 bytes swapped; the first layer's weights are stored in that same order
+/// instead of the products being put back in theirs. Elsewhere the order is
+/// the input's own.
+#[inline(always)]
+const fn slot(byte: usize) -> usize {
+    if cfg!(target_feature = "avx2") {
+        let quarter = (byte % 32) / 8;
+        let moved = [0, 2, 1, 3][quarter];
+        byte - 8 * quarter + 8 * moved
+    } else {
+        byte
+    }
+}
+
 impl Input {
     #[inline(always)]
     pub fn new() -> Input {
@@ -103,7 +119,8 @@ fn read_head(head: &mut Head, body: &[u8], at: &mut usize) {
     let w = take(L1 * HIDDEN);
     for o in 0..L1 {
         for i in 0..HIDDEN {
-            head.l1_w[i / 4][o * 4 + i % 4] = w[o * HIDDEN + i] as i8;
+            let s = slot(i);
+            head.l1_w[s / 4][o * 4 + s % 4] = w[o * HIDDEN + i] as i8;
         }
     }
     head.l1_b.iter_mut().zip(take(4 * L1).chunks_exact(4)).for_each(|(d, b)| *d = int(b));
@@ -358,8 +375,9 @@ mod avx2 {
                 let a1 = _mm256_slli_epi16::<6>(_mm256_min_epi16(_mm256_max_epi16(acc(j + 16), zero), top));
                 let p0 = _mm256_mulhrs_epi16(a0, _mm256_min_epi16(acc(h + j), top));
                 let p1 = _mm256_mulhrs_epi16(a1, _mm256_min_epi16(acc(h + j + 16), top));
-                // Packing works within each 128-bit half; put them in order.
-                let v = _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_packus_epi16(p0, p1));
+                // Packing works within each 128-bit half: the products stay
+                // in the order `slot` gives, which the weights follow.
+                let v = _mm256_packus_epi16(p0, p1);
                 _mm256_storeu_si256(out.add(j).cast(), v);
                 // Every byte is at most 127, so a block is not zero exactly
                 // when it is positive as a 32-bit number.
@@ -628,18 +646,30 @@ mod tests {
         acc
     }
 
-    /// The bytes of `l1` from `base` on, and its set of blocks there, against the formula.
+    /// The bytes of `l1` from `base` on, each where `slot` puts it, and its
+    /// set of blocks there, against the formula.
     fn check(acc: &[i16; HIDDEN], l1: &mut Input, base: usize) {
         let h = HIDDEN / 2;
         let bytes = unsafe { std::slice::from_raw_parts(l1.bytes(), HIDDEN) };
         for j in 0..h {
             let (a, b) = (acc[j].clamp(0, 255) as u32, acc[j + h].clamp(0, 255) as u32);
-            assert_eq!(bytes[base + j] as u32, (a * b + 256) >> 9, "product {j}");
+            assert_eq!(bytes[slot(base + j)] as u32, (a * b + 256) >> 9, "product {j}");
         }
         let range = base / 4..(base + h) / 4;
         let expected: Vec<usize> = range.clone().filter(|&b| bytes[4 * b..4 * b + 4] != [0; 4]).collect();
         let marked: Vec<usize> = l1.blocks().filter(|b| range.contains(b)).collect();
         assert_eq!(marked, expected);
+    }
+
+    /// `slot` only reorders bytes within their 32, keeping blocks of four whole.
+    #[test]
+    fn slot_is_a_permutation_of_whole_blocks() {
+        let mut seen = vec![false; HIDDEN];
+        for i in 0..HIDDEN {
+            let s = slot(i);
+            assert!(s / 32 == i / 32 && s % 4 == i % 4 && !seen[s]);
+            seen[s] = true;
+        }
     }
 
     /// Every vector version of the products and their block list agrees with

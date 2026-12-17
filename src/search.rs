@@ -1258,8 +1258,12 @@ impl Worker {
                 r += lmr_w_cut() * cut_node as i32;
                 r -= lmr_w_pv() * pv_node as i32;
                 r -= lmr_w_ttpv() * tt_pv as i32;
-                r -= lmr_w_check() * next.in_check() as i32;
                 r += lmr_w_tt_noisy() * (quiet && tt_noisy) as i32;
+                if quiet {
+                    // Quiets that lose material rarely beat alpha. The second
+                    // term keeps the average reduction where it was.
+                    r += lmr_w_loses() * !pos.see_ge(mv, 0) as i32 - lmr_w_loses() * 89 / 1000;
+                }
                 // The ply below has failed high more than three times since
                 // the node above this one began: this move is likely refuted too.
                 r += lmr_w_cutoffs() * (self.stack[s + 1].cutoffs > 3) as i32;

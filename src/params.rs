@@ -96,7 +96,7 @@ params! {
     lmr_w_cut = 2048, 0, 4096, 160.0;
     lmr_w_pv = 1024, 0, 3072, 128.0;
     lmr_w_ttpv = 1024, 0, 3072, 128.0;
-    lmr_w_check = 1024, 0, 3072, 128.0;
+    lmr_w_loses = 1000, 0, 3072, 128.0;
     lmr_w_tt_noisy = 1024, 0, 3072, 128.0;
     lmr_w_cutoffs = 1024, 0, 3072, 128.0;
     // After a reduced search beats alpha: search deeper / shallower margins.

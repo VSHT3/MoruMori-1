@@ -142,6 +142,8 @@ struct Stack {
     captured: usize,
     /// The node at this ply is or was on a principal variation.
     tt_pv: bool,
+    /// The move that made the node at this ply fail high, if it did.
+    refuter: Move,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -158,6 +160,7 @@ const EMPTY_STACK: Stack = Stack {
     hit: 0,
     captured: 6,
     tt_pv: false,
+    refuter: Move::NONE,
 };
 
 pub struct SearchResult {
@@ -180,6 +183,9 @@ pub struct Worker {
     cont_corr: Vec<i16>,    // [previous piece-to][the one before]
     threat_corr: Vec<i16>,  // [threat cell]
     low_hist: Vec<i16>,     // [ply][from-to], this search only
+    counter: Vec<Move>,     // [previous piece-to]: what last refuted it
+    /// The next quiescence node is the first below the main search.
+    qs_first: bool,
     stack: [Stack; MAX_PLY + SS + 4],
     nnue: Accumulators,
     pv: Vec<Move>,
@@ -303,14 +309,14 @@ impl Danger {
     /// or, for a piece not under such attack, a malus for walking into it.
     #[inline(always)]
     fn score(&self, pt: usize, from: usize, to: usize) -> i32 {
-        let mut s = if self.checks[pt] & bit(to) != 0 { order_check() } else { 0 };
+        let mut s = if self.checks[pt] & bit(to) != 0 { order_check() * danger_pct() / 100 } else { 0 };
         let cheaper = match pt {
             QUEEN => self.by_rook,
             ROOK => self.by_minor,
             KNIGHT | BISHOP => self.by_pawn,
             _ => return s,
         };
-        let stake = SEE_VALUE[pt] * order_threat() / 32;
+        let stake = SEE_VALUE[pt] * order_threat() / 32 * danger_pct() / 100;
         if self.threatened & bit(from) != 0 {
             if cheaper & bit(to) == 0 {
                 s += stake;
@@ -400,6 +406,9 @@ struct Picker {
     cont: [usize; 3],
     threats: u64,
     ply: usize,
+    counter: Move,
+    /// Moves of the piece on this square come first (64: none).
+    rescue: usize,
     /// Ordering score of the last quiet handed out beyond its history.
     bonus: i32,
     /// Hand out every capture in order, leaving exchange evaluation to the caller.
@@ -422,6 +431,8 @@ impl Picker {
             cont,
             threats,
             ply: LOW_PLY,
+            counter: Move::NONE,
+            rescue: 64,
             bonus: 0,
             unsorted_exchanges: false,
         }
@@ -510,6 +521,19 @@ impl Picker {
         (self.list.get(self.cur - 1), best_score)
     }
 
+    /// Bring the quiet moves of the piece on `sq` forward.
+    fn boost(&mut self, sq: usize) {
+        self.rescue = sq;
+        if self.stage == ST_QUIET {
+            for i in self.cur..self.end {
+                if self.list.get(i).from() == sq {
+                    let s = self.score(i);
+                    self.set_score(i, s + 12_000);
+                }
+            }
+        }
+    }
+
     fn next(&mut self, pos: &Position, w: &Worker) -> Option<Move> {
         loop {
             match self.stage {
@@ -595,6 +619,16 @@ impl Picker {
                     self.cur = start;
                     self.end = self.list.len;
                     self.stage = ST_QUIET;
+                    if f_counter() != 0 && !self.counter.is_none() {
+                        for i in start..self.end {
+                            if self.list.get(i) == self.counter {
+                                self.set_score(i, 100_000);
+                            }
+                        }
+                    }
+                    if self.rescue < 64 {
+                        self.boost(self.rescue);
+                    }
                 }
                 ST_QUIET => {
                     if self.skip_quiets || self.cur == self.end {
@@ -643,6 +677,8 @@ impl Worker {
             cont_corr: optional(f_cont_corr() != 0, 769 * 769),
             threat_corr: optional(f_threat_corr() != 0, THREAT_CELLS),
             low_hist: optional(f_low_ply() != 0, LOW_PLY * 4096),
+            counter: vec![Move::NONE; 769],
+            qs_first: false,
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
             nnue: Accumulators::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
@@ -678,6 +714,7 @@ impl Worker {
         self.piece_corr.fill(0);
         self.cont_corr.fill(0);
         self.threat_corr.fill(0);
+        self.counter.fill(Move::NONE);
         self.prev_score = NO_SCORE;
     }
 
@@ -956,6 +993,26 @@ impl Worker {
         worth.is_some_and(|&pt| SEE_VALUE[pt] > 2 * lead)
     }
 
+    /// Score of a draw.
+    #[inline(always)]
+    fn draw(&self) -> i32 {
+        if f_draw_jitter() != 0 { (self.nodes % 3) as i32 - 1 } else { 0 }
+    }
+
+    /// The quiet move that led here, one of the first tried, was refuted at once.
+    fn blame_prior(&mut self, pos: &Position, ply: usize, bonus: i32) {
+        let prev = self.stack[ply + SS - 1];
+        if ply == 0 || prev.mv.is_none() || prev.mv.is_noisy() || prev.move_count == 0 || prev.move_count > 3 {
+            return;
+        }
+        let pt = pos.piece_on(prev.mv.to()) * 64 + prev.mv.to();
+        for row in self.cont_rows(ply - 1) {
+            if row != CONT_NONE * 768 {
+                gravity(&mut self.cont_hist[row + pt], -bonus);
+            }
+        }
+    }
+
     fn check_stop(&mut self) {
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         if self.sh.stop.load(Relaxed) {
@@ -1024,8 +1081,10 @@ impl Worker {
             return 0;
         }
         self.seldepth = self.seldepth.max(ply);
+        let first = std::mem::take(&mut self.qs_first);
+        self.stack[ply + SS].refuter = Move::NONE;
         if self.is_draw(pos, ply) {
-            return 0;
+            return self.draw();
         }
         if ply >= MAX_PLY - 1 {
             return if pos.in_check() { 0 } else { self.evaluate(pos, ply) };
@@ -1043,6 +1102,9 @@ impl Worker {
                     || (e.bound == BOUND_LOWER && e.score >= beta)
                     || (e.bound == BOUND_UPPER && e.score <= alpha))
             {
+                if e.score >= beta {
+                    self.stack[ply + SS].refuter = e.mv;
+                }
                 return e.score;
             }
         }
@@ -1083,7 +1145,10 @@ impl Worker {
             alpha = alpha.max(best);
         }
 
-        if !in_check && !tt_move.is_noisy() {
+        if !in_check
+            && !tt_move.is_noisy()
+            && (f_qs_ttquiet() == 0 || entry.is_none_or(|e| e.bound != BOUND_LOWER || e.score <= best))
+        {
             tt_move = Move::NONE;
         }
         let threats = if in_check && f_threat_hist() != 0 { pos.attacks_by(pos.stm ^ 1) } else { 0 };
@@ -1109,7 +1174,10 @@ impl Worker {
                     if !mv.is_noisy() && tried >= qs_evasions() {
                         break;
                     }
-                } else {
+                } else if mv.is_noisy() {
+                    if tried >= qs_caps() {
+                        break;
+                    }
                     if picker.unsorted_exchanges && mv.is_promo() && mv.promo_type() != QUEEN {
                         continue;
                     }
@@ -1133,7 +1201,7 @@ impl Worker {
                         }
                     }
                     self.sh.tt.prefetch(pos.key_after(mv));
-                    if !pos.see_ge(mv, 0) {
+                    if !pos.see_ge(mv, qs_see_thr()) {
                         continue;
                     }
                 }
@@ -1160,8 +1228,49 @@ impl Worker {
                         self.update_pv(ply, mv);
                     }
                     if score >= beta {
+                        self.stack[ply + SS].refuter = mv;
                         break;
                     }
+                }
+            }
+        }
+        if f_qs_checks() != 0 && first && !in_check && best < beta && best > -MATE_IN_MAX {
+            let checks = Danger::new(pos).checks;
+            let mut list = MoveList::new();
+            pos.gen_moves(&mut list, false, true);
+            let mut given = 0;
+            for &mv in list.as_slice() {
+                let pt = pos.piece_on(mv.from()) % 6;
+                if checks[pt] & bit(mv.to()) == 0 || !pos.is_legal(mv) || !pos.see_ge(mv, 0) {
+                    continue;
+                }
+                let mut next = *pos;
+                next.make(mv);
+                self.sh.tt.prefetch(next.hash);
+                self.nnue.push(ply + 1, pos, mv);
+                self.stack[ply + SS].mv = mv;
+                self.stack[ply + SS].cont = pos.piece_on(mv.from()) * 64 + mv.to();
+                let score = -self.qsearch(&next, -beta, -alpha, ply + 1);
+                if self.stopped {
+                    self.keys.pop();
+                    return 0;
+                }
+                if score > best {
+                    best = score;
+                    if score > alpha {
+                        best_move = mv;
+                        alpha = score;
+                        if pv_node {
+                            self.update_pv(ply, mv);
+                        }
+                        if score >= beta {
+                            break;
+                        }
+                    }
+                }
+                given += 1;
+                if given >= 3 {
+                    break;
                 }
             }
         }
@@ -1195,6 +1304,7 @@ impl Worker {
         cut_node: bool,
     ) -> i32 {
         if depth <= 0 {
+            self.qs_first = f_qs_checks() != 0;
             return self.qsearch(pos, alpha, beta, ply);
         }
         self.pv_len[ply] = 0;
@@ -1211,9 +1321,12 @@ impl Worker {
         let in_check = pos.in_check();
         let s = ply + SS;
 
+        if self.stack[s].excluded.is_none() {
+            self.stack[s].refuter = Move::NONE;
+        }
         if !root {
             if self.is_draw(pos, ply) {
-                return 0;
+                return self.draw();
             }
             if ply >= MAX_PLY - 1 {
                 return if in_check { 0 } else { self.evaluate(pos, ply) };
@@ -1235,11 +1348,23 @@ impl Worker {
             if !pv_node
                 && e.depth >= depth
                 && (f_tt_cutnode() == 0 || depth > 5 || cut_node == (e.score >= beta))
-                && pos.halfmove < 90
+                && (pos.halfmove as i32) < cut_hm()
                 && (e.bound == BOUND_EXACT
                     || (e.bound == BOUND_LOWER && e.score >= beta)
                     || (e.bound == BOUND_UPPER && e.score <= alpha))
             {
+                if e.score >= beta {
+                    self.stack[s].refuter = e.mv;
+                    let bonus = (hist_mult() * depth - hist_sub()).min(hist_max());
+                    if f_ttcut_hist() != 0 && !e.mv.is_none() && !e.mv.is_noisy() && pos.is_pseudo_legal(e.mv) {
+                        let threats = if f_threat_hist() != 0 { pos.attacks_by(pos.stm ^ 1) } else { 0 };
+                        let rows = self.cont_rows(ply);
+                        self.update_quiet(pos, e.mv, &rows, bonus / 2, threats);
+                    }
+                    if f_ttcut_prior() != 0 {
+                        self.blame_prior(pos, ply, bonus / 2);
+                    }
+                }
                 return e.score;
             }
         }
@@ -1300,9 +1425,11 @@ impl Worker {
             } else {
                 self.stack[s - 4].static_eval
             };
-            prev == NO_SCORE || static_eval > prev
+            prev == NO_SCORE || (if f_improving_tt() != 0 { eval } else { static_eval }) > prev
         };
-        self.stack[s + 1].killer = Move::NONE;
+        if f_killer_keep() == 0 {
+            self.stack[s + 1].killer = Move::NONE;
+        }
         self.stack[s + 1].excluded = Move::NONE;
         self.stack[s].double_exts = if root { 0 } else { self.stack[s - 1].double_exts };
         self.stack[s + 2].cutoffs = 0;
@@ -1328,6 +1455,8 @@ impl Worker {
             0
         };
 
+        // Our piece that the last refutation seen here would take (64: none).
+        let mut aimed = 64usize;
         if !pv_node && !in_check && excluded.is_none() {
             // Reverse futility: so far ahead that a shallow search will not change it.
             let mut margin = rfp_margin() * (depth - improving as i32);
@@ -1338,6 +1467,25 @@ impl Worker {
                 margin -= 20 * (before != NO_SCORE && static_eval + before > 0) as i32;
             }
             margin += bank::term(bank::RFP, facts);
+            if f_corr_margin() != 0 {
+                margin += (static_eval - raw_eval).abs() / 2;
+            }
+            if f_rfp_verify() != 0
+                && depth > rfp_depth()
+                && depth <= rfp_depth() + 4
+                && !tt_pv
+                && eval - margin >= beta
+                && eval < MATE_IN_MAX
+                && beta > -MATE_IN_MAX
+            {
+                let score = self.qsearch(pos, beta - 1, beta, ply);
+                if self.stopped {
+                    return 0;
+                }
+                if score >= beta {
+                    return (score + beta) / 2;
+                }
+            }
             if f_rfp_deep() != 0 && depth > 8 {
                 margin += 8 * (depth - 8) * (depth - 8);
             }
@@ -1351,7 +1499,14 @@ impl Worker {
                     || eval - margin - rfp_margin() >= beta
                     || threatened(pos, pos.stm).count_ones() < 2)
             {
-                return (eval + beta) / 2;
+                return if rfp_ret() == 50 { (eval + beta) / 2 } else { beta + (eval - beta) * rfp_ret() / 100 };
+            }
+            if f_razor_deep() != 0
+                && depth > razor_depth()
+                && eval < alpha - 400 - 220 * depth * depth
+                && alpha < MATE_IN_MAX
+            {
+                return self.qsearch(pos, alpha, beta, ply);
             }
 
             // Razoring: so far behind that only tactics could help.
@@ -1373,7 +1528,8 @@ impl Worker {
                 && beta > -MATE_IN_MAX
                 && (f_nmp_hang() == 0 || !self.hangs(pos, eval - beta))
             {
-                let r = nmp_base() + depth * nmp_slope() / 1020 + ((eval - beta) / nmp_eval_div()).min(nmp_eval_cap());
+                let r = nmp_base() + depth * nmp_slope() / 1020 + ((eval - beta) / nmp_eval_div()).min(nmp_eval_cap())
+                    + (f_nmp_improve() != 0 && improving) as i32;
                 let mut next = *pos;
                 next.make_null();
                 self.sh.tt.prefetch(next.hash);
@@ -1385,6 +1541,12 @@ impl Worker {
                 self.keys.pop();
                 if self.stopped {
                     return 0;
+                }
+                if score < beta && f_null_threat() != 0 {
+                    let threat = self.stack[s + 1].refuter;
+                    if threat.is_capture() && !threat.is_en_passant() {
+                        aimed = threat.to();
+                    }
                 }
                 if score >= beta {
                     if score >= MATE_IN_MAX {
@@ -1454,7 +1616,7 @@ impl Worker {
             && (pv_node || cut_node)
             && excluded.is_none()
         {
-            depth -= 1;
+            depth -= 1 + (f_iir_pv2() != 0 && pv_node && depth >= 8) as i32;
         }
 
         // The table already proved, at almost this depth, a score far above beta.
@@ -1469,6 +1631,17 @@ impl Worker {
                 return far;
             }
         }
+        if f_small_probfail() != 0 && !pv_node && excluded.is_none() && alpha.abs() < MATE_IN_MAX {
+            let far = alpha - 300;
+            if entry.is_some_and(|e| {
+                (e.bound == BOUND_UPPER || e.bound == BOUND_EXACT)
+                    && e.depth >= depth - 4
+                    && e.score <= far
+                    && e.score > -MATE_IN_MAX
+            }) {
+                return far;
+            }
+        }
 
         let rows = self.cont_rows(ply);
         let threats = if f_threat_hist() != 0 { pos.attacks_by(pos.stm ^ 1) } else { 0 };
@@ -1477,6 +1650,14 @@ impl Worker {
         if f_low_ply() != 0 || f_root_nodes() != 0 {
             picker.ply = ply;
         }
+        if f_counter() != 0 && self.stack[s - 1].cont != CONT_NONE {
+            picker.counter = self.counter[self.stack[s - 1].cont];
+        }
+        if f_refute_order() != 0 {
+            picker.rescue = aimed;
+        }
+        let first_alpha = alpha;
+        let mut tt_failed = false;
         let mut futile = false;
         let entered = self.nodes;
         // Nodes the first move took against the usual for its depth (log).
@@ -1528,14 +1709,24 @@ impl Worker {
                     lmr_depth = (lmr_depth + hist / lmr_hist_quiet()).max(0);
                 }
                 if quiet {
+                    let lmp_more = lmp_more + 50 * (f_lmp_pv() != 0 && pv_node) as i32;
                     if tried as i32 >= (lmp_base() + depth * depth) * (lmp_mul() + lmp_more).max(20) / 100 / (2 - improving as i32) {
                         picker.skip_quiets = true;
                         continue;
                     }
-                    let estimate = static_eval + fut_base() + fut_mult() * lmr_depth + bank::term(bank::FUT, move_facts);
+                    let mut estimate = static_eval + fut_base() + fut_mult() * lmr_depth + bank::term(bank::FUT, move_facts);
+                    if f_fut_hist() != 0 {
+                        estimate += (hist / 128).clamp(-100, 100);
+                    }
+                    if f_corr_margin() != 0 && !in_check {
+                        estimate += (static_eval - raw_eval).abs() / 2;
+                    }
                     if !in_check && lmr_depth <= fut_depth() && (futile || estimate <= alpha) && alpha < MATE_IN_MAX {
                         if f_fut_best() != 0 && estimate <= alpha {
                             best_score = best_score.max(estimate);
+                        }
+                        if f_fut_skip() != 0 {
+                            continue;
                         }
                         if f_fut_check() == 0 {
                             picker.skip_quiets = true;
@@ -1618,7 +1809,7 @@ impl Worker {
                     } else if s_beta >= beta {
                         // Even without the hash move something beats beta.
                         self.keys.pop();
-                        return s_beta;
+                        return if f_se_mc_ret() != 0 { (s_beta + beta) / 2 } else { s_beta };
                     } else if e.score >= beta {
                         ext = -se_neg_beta();
                     } else if cut_node {
@@ -1654,8 +1845,29 @@ impl Worker {
                 ext = 1;
             }
 
+            if ext == 0 && !root && (ply as i32) < self.root_depth * 2 {
+                if f_one_reply() != 0 && in_check && tried == 0 && pos.legal_moves().len == 1 {
+                    ext = 1;
+                } else if f_pawn7_ext() != 0
+                    && pos.piece_on(mv.from()) % 6 == PAWN
+                    && relative_rank(pos.stm, mv.to()) == 6
+                    && pos.see_ge(mv, 0)
+                {
+                    ext = 1;
+                }
+            }
             let mut next = *pos;
             next.make(mv);
+            if f_check_ext() != 0
+                && ext == 0
+                && !root
+                && depth <= 5
+                && next.in_check()
+                && (ply as i32) < self.root_depth * 2
+                && pos.see_ge(mv, 0)
+            {
+                ext = 1;
+            }
             self.prefetch_corr(&next);
             self.nnue.push(ply + 1, pos, mv);
             self.stack[s].mv = mv;
@@ -1671,7 +1883,7 @@ impl Worker {
 
             // Late move reductions: later moves get a shallower look first.
             let full_window = pv_node && tried == 1;
-            if depth >= 2 && tried > 1 + root as usize {
+            if depth >= lmr_min_depth() && tried > 1 + (root || f_lmr_one_more() != 0) as usize {
                 // In 1/1024 ply, so each term can be weighed finely by tuning;
                 // the default weights are whole plies, as before.
                 let mut r = if f_lmr_frac() != 0 { lmr_fine(quiet, depth, tried) } else { lmr(quiet, depth, tried) * 1024 };
@@ -1689,6 +1901,17 @@ impl Worker {
                 r += 1024 * (f_lmr_nott() != 0 && cut_node && tt_move.is_none()) as i32;
                 r += bank::term(bank::LMR, move_facts | (facts != 0 && next.in_check()) as u64 * bit(32));
                 r -= 1024 * (f_lmr_root() != 0 && root) as i32;
+                if f_refute_lmr() != 0 && aimed < 64 {
+                    if mv.from() == aimed {
+                        r -= 1024;
+                    } else if quiet && !next.in_check() {
+                        r += 700;
+                    }
+                }
+                r -= 768 * (f_tt_failed() != 0 && tt_failed) as i32;
+                if f_capt_victim() != 0 && mv.is_capture() && !mv.is_en_passant() {
+                    r -= SEE_VALUE[pos.piece_on(mv.to()) % 6];
+                }
                 r += 512 * (f_lmr_all() != 0 && !pv_node && !cut_node) as i32;
                 if f_corr_lmr() != 0 && !in_check {
                     r -= (static_eval - raw_eval).abs().min(128) * 16;
@@ -1740,6 +1963,20 @@ impl Worker {
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
             }
+            if tried == 1 && mv == tt_move && cut_node && score <= alpha {
+                tt_failed = true;
+            }
+            if (f_refute_lmr() != 0 || f_refute_order() != 0) && score <= alpha {
+                // The reply that refuted this move takes another piece: what
+                // it takes hangs after most other moves as well.
+                let reply = self.stack[s + 1].refuter;
+                if reply.is_capture() && !reply.is_en_passant() && reply.to() != mv.to() && aimed != reply.to() {
+                    aimed = reply.to();
+                    if f_refute_order() != 0 {
+                        picker.boost(aimed);
+                    }
+                }
+            }
             if facts != 0 && tried == 1 {
                 first_effort =
                     ((self.nodes - nodes_before + 1) as f32).ln() - self.usual[(depth - 1).clamp(0, 63) as usize];
@@ -1758,6 +1995,7 @@ impl Worker {
                         self.root_changes += (tried > 1) as i32 as f64;
                     }
                     if score >= beta {
+                        self.stack[s].refuter = mv;
                         break;
                     }
                 }
@@ -1789,6 +2027,9 @@ impl Worker {
         if f_fh_damp() != 0 && best_score >= beta && best_score.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
             best_score = (best_score * depth + beta) / (depth + 1);
         }
+        if f_fl_damp() != 0 && best_score <= first_alpha && best_score.abs() < MATE_IN_MAX && first_alpha.abs() < MATE_IN_MAX {
+            best_score = (best_score * depth + first_alpha) / (depth + 1);
+        }
 
         if f_hist_exact() != 0 && pv_node && best_score < beta && !best_move.is_none() && !best_move.is_noisy() {
             let bonus = (hist_mult() * depth - hist_sub()).min(hist_max());
@@ -1807,6 +2048,17 @@ impl Worker {
             // Reward the move that refuted this node; penalise those tried before it.
             let clear = f_hist_margin() != 0 && best_score > beta + 60;
             let bonus = (hist_mult() * (depth + clear as i32) - hist_sub()).min(hist_max()) * bonus_pct / 100;
+            let bonus = if f_hist_stat() != 0 && !in_check {
+                bonus * (100 + (beta - static_eval).clamp(-100, 200) / 4) / 100
+            } else {
+                bonus
+            };
+            if f_cut_prior() != 0 && tried == 1 && excluded.is_none() {
+                self.blame_prior(pos, ply, bonus);
+            }
+            if f_counter() != 0 && !best_move.is_noisy() && self.stack[s - 1].cont != CONT_NONE {
+                self.counter[self.stack[s - 1].cont] = best_move;
+            }
             if !best_move.is_noisy() {
                 self.stack[s].killer = best_move;
                 self.update_quiet(pos, best_move, &rows, bonus, threats);
@@ -1818,6 +2070,7 @@ impl Worker {
                 }
                 for (i, &q) in quiets[..n_quiets].iter().enumerate() {
                     let malus = if f_hist_malus() != 0 { bonus * 8 / (8 + i as i32) } else { bonus };
+                    let malus = if f_malus_first() != 0 && q == tt_move { 2 * malus } else { malus };
                     self.update_quiet(pos, q, &rows, -malus * malus_pct() / 100, threats);
                 }
             } else {
@@ -1882,7 +2135,8 @@ impl Worker {
                 && !(bound == BOUND_UPPER && best_score >= static_eval)
                 && best_score.abs() < MATE_IN_MAX
             {
-                self.update_correction(pos, best_score - static_eval, depth, ply);
+                let known = if f_corr_raw() != 0 { raw_eval } else { static_eval };
+                self.update_correction(pos, best_score - known, depth, ply);
             }
         }
         best_score
@@ -1941,6 +2195,9 @@ impl Worker {
                     None => t / tm_div() as u64 + inc * tm_inc() as u64 / 100,
                 };
                 soft_ms = (base * tm_soft() as u64 / 100).min(t);
+                if f_tm_early() != 0 {
+                    soft_ms = (soft_ms * if game_len < 60 { 115 } else { 92 } / 100).min(t);
+                }
                 self.hard_ms = (base * tm_hard() as u64 / 10).min(t * tm_cap() as u64 / 100).max(1);
                 managed = true;
                 if legal.len == 1 {
@@ -2023,6 +2280,10 @@ impl Worker {
                         // last iteration and against the previous search.
                         let fall = |before: i32| if before.abs() < MATE_IN_MAX { (before - score) as f64 } else { 0.0 };
                         scale *= (0.86 + 0.010 * fall(last_score) + 0.025 * fall(self.prev_score)).clamp(0.81, 1.5);
+                    }
+                    if f_tm_complex() != 0 && !pos.in_check() && score.abs() < MATE_IN_MAX {
+                        let apart = (score - self.stack[SS].static_eval).abs().min(150) as f64;
+                        scale *= 0.9 + apart / 300.0;
                     }
                     if f_tm_instab() != 0 {
                         scale *= 0.9 + 0.45 * self.root_changes.min(2.5);

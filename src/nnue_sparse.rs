@@ -164,7 +164,8 @@ pub fn transform(acc: &[i16; HIDDEN], l1: &mut Input, base: usize) {
     }
     #[cfg(target_arch = "aarch64")]
     unsafe {
-        neon::transform(l1, base, |i| core::arch::aarch64::vld1q_s16(acc.as_ptr().add(i)))
+        use core::arch::aarch64::*;
+        neon::transform(l1, base, |i| (vld1q_s16(acc.as_ptr().add(i)), vld1q_s16(acc.as_ptr().add(i + 8))))
     }
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
     scalar::transform(acc, l1, base)
@@ -199,16 +200,24 @@ pub fn update_transform<const A: usize, const S: usize>(
     #[cfg(target_arch = "aarch64")]
     unsafe {
         use core::arch::aarch64::*;
+        // Like AVX2, consume 16 weights per load. NEON widens their
+        // two halves directly in the adds and subtracts.
         neon::transform(l1, base, |i| {
-            let mut v = vld1q_s16(src.as_ptr().add(i));
+            let mut lo = vld1q_s16(src.as_ptr().add(i));
+            let mut hi = vld1q_s16(src.as_ptr().add(i + 8));
             for a in add {
-                v = vaddq_s16(v, vmovl_s8(vld1_s8(a.as_ptr().add(i))));
+                let w = vld1q_s8(a.as_ptr().add(i));
+                lo = vaddw_s8(lo, vget_low_s8(w));
+                hi = vaddw_high_s8(hi, w);
             }
             for s in sub {
-                v = vsubq_s16(v, vmovl_s8(vld1_s8(s.as_ptr().add(i))));
+                let w = vld1q_s8(s.as_ptr().add(i));
+                lo = vsubw_s8(lo, vget_low_s8(w));
+                hi = vsubw_high_s8(hi, w);
             }
-            vst1q_s16(out.as_mut_ptr().add(i), v);
-            v
+            vst1q_s16(out.as_mut_ptr().add(i), lo);
+            vst1q_s16(out.as_mut_ptr().add(i + 8), hi);
+            (lo, hi)
         })
     }
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
@@ -446,10 +455,10 @@ mod neon {
     use super::*;
     use core::arch::aarch64::*;
 
-    /// The products of one view, whose 8 accumulator values at `i` are
+    /// The products of one view, whose 16 accumulator values at `i` are
     /// `acc(i)`, called once for each `i`.
     #[inline(always)]
-    pub unsafe fn transform(l1: &mut Input, base: usize, mut acc: impl FnMut(usize) -> int16x8_t) {
+    pub unsafe fn transform(l1: &mut Input, base: usize, mut acc: impl FnMut(usize) -> (int16x8_t, int16x8_t)) {
         unsafe {
             static BITS: [u16; 8] = [1, 2, 4, 8, 16, 32, 64, 128];
             let bits = vld1q_u16(BITS.as_ptr());
@@ -457,8 +466,10 @@ mod neon {
             let h = HIDDEN / 2;
             let mut product = |j| {
                 // Saturating to bytes clamps to 0..=255.
-                let a = vcombine_u8(vqmovun_s16(acc(j)), vqmovun_s16(acc(j + 8)));
-                let b = vcombine_u8(vqmovun_s16(acc(h + j)), vqmovun_s16(acc(h + j + 8)));
+                let (a0, a1) = acc(j);
+                let (b0, b1) = acc(h + j);
+                let a = vqmovun_high_s16(vqmovun_s16(a0), a1);
+                let b = vqmovun_high_s16(vqmovun_s16(b0), b1);
                 let lo = vrshrq_n_u16::<9>(vmull_u8(vget_low_u8(a), vget_low_u8(b)));
                 let hi = vrshrq_n_u16::<9>(vmull_high_u8(a, b));
                 vuzp1q_u8(vreinterpretq_u8_u16(lo), vreinterpretq_u8_u16(hi))

@@ -256,26 +256,28 @@ pub fn update_transform<const A: usize, const S: usize>(
 
 /// `out = src + Σadd - Σsub` over any number of rows of 8-bit weights
 /// (threat build: piece and threat rows of one ply together), a tile of the
-/// accumulator at a time so that each value is read and written once.
+/// accumulator at a time held in registers while every row is added.
 #[cfg(feature = "threats")]
 #[inline(always)]
 pub fn apply_rows(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], add: &[*const i8], sub: &[*const i8]) {
-    const TILE: usize = if HIDDEN % 128 == 0 { 128 } else { 64 };
-    for t in (0..HIDDEN).step_by(TILE) {
-        let mut tile: [i16; TILE] = src[t..t + TILE].try_into().unwrap();
+    #[cfg(target_feature = "avx2")]
+    unsafe {
+        avx2::apply_tiled(out.as_mut_ptr(), src.as_ptr(), add, sub);
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        neon::apply_tiled(out.as_mut_ptr(), src.as_ptr(), add, sub);
+    }
+    #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
+    for i in 0..HIDDEN {
+        let mut v = src[i];
         for &a in add {
-            let w = unsafe { std::slice::from_raw_parts(a.add(t), TILE) };
-            for i in 0..TILE {
-                tile[i] = tile[i].wrapping_add(w[i] as i16);
-            }
+            v = v.wrapping_add(unsafe { *a.add(i) } as i16);
         }
         for &s in sub {
-            let w = unsafe { std::slice::from_raw_parts(s.add(t), TILE) };
-            for i in 0..TILE {
-                tile[i] = tile[i].wrapping_sub(w[i] as i16);
-            }
+            v = v.wrapping_sub(unsafe { *s.add(i) } as i16);
         }
-        out[t..t + TILE].copy_from_slice(&tile);
+        out[i] = v;
     }
 }
 
@@ -292,45 +294,25 @@ pub fn update_transform_rows(
 ) {
     #[cfg(target_feature = "avx2")]
     unsafe {
-        use core::arch::x86_64::*;
-        avx2::transform(l1, base, |i| {
-            let mut v = avx2::load(src.as_ptr().add(i));
-            for &a in add {
-                v = _mm256_add_epi16(v, _mm256_cvtepi8_epi16(_mm_loadu_si128(a.add(i).cast())));
-            }
-            for &s in sub {
-                v = _mm256_sub_epi16(v, _mm256_cvtepi8_epi16(_mm_loadu_si128(s.add(i).cast())));
-            }
-            _mm256_storeu_si256(out.as_mut_ptr().add(i).cast(), v);
-            v
-        })
+        avx2::update_transform_tiled(out.as_mut_ptr(), src.as_ptr(), add, sub, l1, base);
     }
     #[cfg(target_arch = "aarch64")]
     unsafe {
-        use core::arch::aarch64::*;
-        neon::transform(l1, base, |i| {
-            let mut lo = vld1q_s16(src.as_ptr().add(i));
-            let mut hi = vld1q_s16(src.as_ptr().add(i + 8));
-            for &a in add {
-                let w = vld1q_s8(a.add(i));
-                lo = vaddw_s8(lo, vget_low_s8(w));
-                hi = vaddw_high_s8(hi, w);
-            }
-            for &s in sub {
-                let w = vld1q_s8(s.add(i));
-                lo = vsubw_s8(lo, vget_low_s8(w));
-                hi = vsubw_high_s8(hi, w);
-            }
-            vst1q_s16(out.as_mut_ptr().add(i), lo);
-            vst1q_s16(out.as_mut_ptr().add(i + 8), hi);
-            (lo, hi)
-        })
+        neon::update_transform_tiled(out.as_mut_ptr(), src.as_ptr(), add, sub, l1, base);
     }
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
     {
         apply_rows(out, src, add, sub);
         scalar::transform(out, l1, base)
     }
+}
+
+/// Where byte `i` of a row of input weights is stored (threat build): on
+/// AVX2 the middle quarters of every 32 bytes are swapped, so that rows
+/// can be added in interleaved pairs (`avx2::rows_into`).
+#[cfg(feature = "threats")]
+pub const fn stored(i: usize) -> usize {
+    if cfg!(target_feature = "avx2") { slot(i) } else { i }
 }
 
 /// The network's output for the first layer's input `l1`, in `UNIT`s.
@@ -435,6 +417,113 @@ mod avx2 {
     #[inline(always)]
     pub unsafe fn load(p: *const i16) -> __m256i {
         unsafe { _mm256_loadu_si256(p.cast()) }
+    }
+
+
+    /// Add every row to the registers `acc`: the first half of them hold
+    /// the 16 x R/2 accumulator values at `o1`, the second half those at
+    /// `o2` (threat build).
+    ///
+    /// Rows go in pairs: the bytes of two rows are interleaved (one shuffle
+    /// per 32 bytes of each pair) and summed to 16 bits by a multiply-add
+    /// against ones, instead of widening every row on its own (one shuffle
+    /// per 16 bytes of each row); the shuffle port is what limits this loop
+    /// on x86. Interleaving works within 128-bit halves, so rows are stored
+    /// with the middle quarters of every 32 bytes swapped (`stored`). A row
+    /// left alone is paired with a row of zeros.
+    #[cfg(feature = "threats")]
+    #[inline(always)]
+    unsafe fn rows_into<const R: usize>(acc: &mut [__m256i; R], o1: usize, o2: usize, add: &[*const i8], sub: &[*const i8]) {
+        unsafe {
+            static ZERO: [i8; HIDDEN] = [0; HIDDEN];
+            let ones = _mm256_set1_epi8(1);
+            // Registers 2m and 2m + 1 take the 32 bytes at `m`'s offset.
+            let off = |m: usize| if m < R / 4 { o1 + 32 * m } else { o2 + 32 * (m - R / 4) };
+            for (rows, plus) in [(add, true), (sub, false)] {
+                let mut k = 0;
+                while k < rows.len() {
+                    let x = *rows.get_unchecked(k);
+                    let y = if k + 1 < rows.len() { *rows.get_unchecked(k + 1) } else { ZERO.as_ptr() };
+                    for m in 0..R / 2 {
+                        let a = _mm256_loadu_si256(x.add(off(m)).cast());
+                        let b = _mm256_loadu_si256(y.add(off(m)).cast());
+                        let lo = _mm256_maddubs_epi16(ones, _mm256_unpacklo_epi8(a, b));
+                        let hi = _mm256_maddubs_epi16(ones, _mm256_unpackhi_epi8(a, b));
+                        if plus {
+                            acc[2 * m] = _mm256_add_epi16(acc[2 * m], lo);
+                            acc[2 * m + 1] = _mm256_add_epi16(acc[2 * m + 1], hi);
+                        } else {
+                            acc[2 * m] = _mm256_sub_epi16(acc[2 * m], lo);
+                            acc[2 * m + 1] = _mm256_sub_epi16(acc[2 * m + 1], hi);
+                        }
+                    }
+                    k += 2;
+                }
+            }
+        }
+    }
+
+    /// `out = src + Σadd - Σsub`, a tile of 128 values held in registers
+    /// while every row is added (threat build).
+    #[cfg(feature = "threats")]
+    #[inline(always)]
+    pub unsafe fn apply_tiled(out: *mut i16, src: *const i16, add: &[*const i8], sub: &[*const i8]) {
+        const T: usize = if HIDDEN % 128 == 0 { 128 } else { 64 };
+        unsafe {
+            for t in (0..HIDDEN).step_by(T) {
+                let mut acc: [__m256i; T / 16] = std::array::from_fn(|r| load(src.add(t + 16 * r)));
+                rows_into(&mut acc, t, t + T / 2, add, sub);
+                for r in 0..T / 16 {
+                    _mm256_storeu_si256(out.add(t + 16 * r).cast(), acc[r]);
+                }
+            }
+        }
+    }
+
+    /// `out = src + Σadd - Σsub` and the pairwise products of the result to
+    /// `l1` from `base` on, 64 values of each half at a time held in
+    /// registers while every row is added (threat build).
+    #[cfg(feature = "threats")]
+    #[inline(always)]
+    pub unsafe fn update_transform_tiled(
+        out: *mut i16,
+        src: *const i16,
+        add: &[*const i8],
+        sub: &[*const i8],
+        l1: &mut Input,
+        base: usize,
+    ) {
+        const H: usize = HIDDEN / 2;
+        const T: usize = if H % 64 == 0 { 64 } else { 32 };
+        const R: usize = 2 * T / 16;
+        unsafe {
+            let zero = _mm256_setzero_si256();
+            let top = _mm256_set1_epi16(255);
+            let bytes = l1.bytes().add(base);
+            for jt in (0..H).step_by(T) {
+                let mut acc: [__m256i; R] = std::array::from_fn(|r| {
+                    if r < R / 2 { load(src.add(jt + 16 * r)) } else { load(src.add(H + jt + 16 * (r - R / 2))) }
+                });
+                rows_into(&mut acc, jt, H + jt, add, sub);
+                for r in 0..R / 2 {
+                    _mm256_storeu_si256(out.add(jt + 16 * r).cast(), acc[r]);
+                    _mm256_storeu_si256(out.add(H + jt + 16 * r).cast(), acc[R / 2 + r]);
+                }
+                // As in `transform`.
+                for g in 0..T / 32 {
+                    let (a, b) = (2 * g, R / 2 + 2 * g);
+                    let a0 = _mm256_slli_epi16::<6>(_mm256_min_epi16(_mm256_max_epi16(acc[a], zero), top));
+                    let a1 = _mm256_slli_epi16::<6>(_mm256_min_epi16(_mm256_max_epi16(acc[a + 1], zero), top));
+                    let p0 = _mm256_mulhrs_epi16(a0, _mm256_min_epi16(acc[b], top));
+                    let p1 = _mm256_mulhrs_epi16(a1, _mm256_min_epi16(acc[b + 1], top));
+                    let v = _mm256_packus_epi16(p0, p1);
+                    let j = jt + 32 * g;
+                    _mm256_storeu_si256(bytes.add(j).cast(), v);
+                    let mask = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(v, zero))) as u8;
+                    l1.mark(mask, base + j);
+                }
+            }
+        }
     }
 
     /// The products of one view, whose 16 accumulator values at `i` are
@@ -552,6 +641,132 @@ mod avx2 {
 mod neon {
     use super::*;
     use core::arch::aarch64::*;
+
+    /// `out = src + Σadd - Σsub`, a tile of 128 values held in registers
+    /// while every row is added: the loops over the rows run once per tile
+    /// instead of once per 16 values (threat build).
+    #[cfg(feature = "threats")]
+    #[inline(always)]
+    pub unsafe fn apply_tiled(out: *mut i16, src: *const i16, add: &[*const i8], sub: &[*const i8]) {
+        const T: usize = if HIDDEN % 128 == 0 { 128 } else { 64 };
+        unsafe {
+            for t in (0..HIDDEN).step_by(T) {
+                let mut acc: [int16x8_t; T / 8] = std::array::from_fn(|r| vld1q_s16(src.add(t + 8 * r)));
+                rows_into(&mut acc, t, t + T / 2, add, sub);
+                for r in 0..T / 8 {
+                    vst1q_s16(out.add(t + 8 * r), acc[r]);
+                }
+            }
+        }
+    }
+
+    /// Add every row to the registers `acc`: the first half of them hold
+    /// the 8 x R/2 accumulator values at `o1`, the second half those at
+    /// `o2` (threat build). Rows go in pairs where they can: one widening
+    /// subtract (or add) of two rows of bytes gives their exact 16-bit
+    /// difference (sum), so a pair costs one widening and one add instead of
+    /// two widening adds.
+    #[cfg(feature = "threats")]
+    #[inline(always)]
+    unsafe fn rows_into<const R: usize>(acc: &mut [int16x8_t; R], o1: usize, o2: usize, add: &[*const i8], sub: &[*const i8]) {
+        unsafe {
+            // The 16 bytes of row `r` that meet registers 2q and 2q + 1.
+            let at = |r: *const i8, q: usize| {
+                let o = if 2 * q < R / 2 { o1 + 16 * q } else { o2 + 16 * q - 8 * (R / 2) };
+                vld1q_s8(r.add(o))
+            };
+            let n = add.len().min(sub.len());
+            for k in 0..n {
+                let (a, s) = (*add.get_unchecked(k), *sub.get_unchecked(k));
+                for q in 0..R / 2 {
+                    let (x, y) = (at(a, q), at(s, q));
+                    acc[2 * q] = vaddq_s16(acc[2 * q], vsubl_s8(vget_low_s8(x), vget_low_s8(y)));
+                    acc[2 * q + 1] = vaddq_s16(acc[2 * q + 1], vsubl_high_s8(x, y));
+                }
+            }
+            for (rows, plus) in [(add, true), (sub, false)] {
+                let mut k = n;
+                while k + 1 < rows.len() {
+                    let (a, b) = (*rows.get_unchecked(k), *rows.get_unchecked(k + 1));
+                    for q in 0..R / 2 {
+                        let (x, y) = (at(a, q), at(b, q));
+                        let (lo, hi) = (vaddl_s8(vget_low_s8(x), vget_low_s8(y)), vaddl_high_s8(x, y));
+                        if plus {
+                            acc[2 * q] = vaddq_s16(acc[2 * q], lo);
+                            acc[2 * q + 1] = vaddq_s16(acc[2 * q + 1], hi);
+                        } else {
+                            acc[2 * q] = vsubq_s16(acc[2 * q], lo);
+                            acc[2 * q + 1] = vsubq_s16(acc[2 * q + 1], hi);
+                        }
+                    }
+                    k += 2;
+                }
+                if k < rows.len() {
+                    let a = *rows.get_unchecked(k);
+                    for q in 0..R / 2 {
+                        let x = at(a, q);
+                        if plus {
+                            acc[2 * q] = vaddw_s8(acc[2 * q], vget_low_s8(x));
+                            acc[2 * q + 1] = vaddw_high_s8(acc[2 * q + 1], x);
+                        } else {
+                            acc[2 * q] = vsubw_s8(acc[2 * q], vget_low_s8(x));
+                            acc[2 * q + 1] = vsubw_high_s8(acc[2 * q + 1], x);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// `out = src + Σadd - Σsub` and the pairwise products of the result to
+    /// `l1` from `base` on, a tile of 64 values of each half at a time held
+    /// in registers while every row is added (threat build).
+    #[cfg(feature = "threats")]
+    #[inline(always)]
+    pub unsafe fn update_transform_tiled(
+        out: *mut i16,
+        src: *const i16,
+        add: &[*const i8],
+        sub: &[*const i8],
+        l1: &mut Input,
+        base: usize,
+    ) {
+        const H: usize = HIDDEN / 2;
+        const T: usize = if H % 64 == 0 { 64 } else { 32 };
+        unsafe {
+            static BITS: [u16; 8] = [1, 2, 4, 8, 16, 32, 64, 128];
+            let bits = vld1q_u16(BITS.as_ptr());
+            let bytes = l1.bytes().add(base);
+            let product = |a0: int16x8_t, a1: int16x8_t, b0: int16x8_t, b1: int16x8_t| {
+                let a = vqmovun_high_s16(vqmovun_s16(a0), a1);
+                let b = vqmovun_high_s16(vqmovun_s16(b0), b1);
+                let lo = vrshrq_n_u16::<9>(vmull_u8(vget_low_u8(a), vget_low_u8(b)));
+                let hi = vrshrq_n_u16::<9>(vmull_high_u8(a, b));
+                vuzp1q_u8(vreinterpretq_u8_u16(lo), vreinterpretq_u8_u16(hi))
+            };
+            for jt in (0..H).step_by(T) {
+                let mut acc: [int16x8_t; 2 * T / 8] = std::array::from_fn(|r| {
+                    if r < T / 8 { vld1q_s16(src.add(jt + 8 * r)) } else { vld1q_s16(src.add(H + jt + 8 * r - T)) }
+                });
+                rows_into(&mut acc, jt, H + jt, add, sub);
+                for r in 0..T / 8 {
+                    vst1q_s16(out.add(jt + 8 * r), acc[r]);
+                    vst1q_s16(out.add(H + jt + 8 * r), acc[T / 8 + r]);
+                }
+                for g in 0..T / 32 {
+                    let (a, b) = (4 * g, T / 8 + 4 * g);
+                    let lo = product(acc[a], acc[a + 1], acc[b], acc[b + 1]);
+                    let hi = product(acc[a + 2], acc[a + 3], acc[b + 2], acc[b + 3]);
+                    let j = jt + 32 * g;
+                    vst1q_u8_x2(bytes.add(j), uint8x16x2_t(lo, hi));
+                    let lo = vreinterpretq_u32_u8(lo);
+                    let hi = vreinterpretq_u32_u8(hi);
+                    let nonzero = vmovn_high_u32(vmovn_u32(vtstq_u32(lo, lo)), vtstq_u32(hi, hi));
+                    l1.mark(vaddvq_u16(vandq_u16(nonzero, bits)) as u8, base + j);
+                }
+            }
+        }
+    }
 
     /// The products of one view, whose 16 accumulator values at `i` are
     /// `acc(i)`, called once for each `i`.

@@ -197,22 +197,22 @@ impl Delta {
 }
 
 /// Feature of a threat for the side `persp` with view orientation `flip`
-/// (square XOR, as in `nnue::View`), or `None` when the threat is the
-/// duplicate of a mutual pair in this orientation.
+/// (square XOR, as in `nnue::View`), and whether it counts: `false` for the
+/// duplicate of a mutual pair in this orientation, whose index is a slot
+/// that never fires (still in range, so a caller may skip it without a
+/// branch).
 #[inline(always)]
-pub fn index(persp: usize, flip: usize, d: Delta) -> Option<usize> {
+pub fn index(persp: usize, flip: usize, d: Delta) -> (usize, bool) {
     let raw = d.0 as usize;
     let pair = unsafe { *PAIRS.get_unchecked(persp).get_unchecked(raw >> 16 & 0xFF) };
     debug_assert!(pair >> 30 & 1 != 0, "not a feature: {d:?}");
     let (f, s) = ((raw & 63) ^ flip, (raw >> 8 & 63) ^ flip);
-    if pair >> 31 != 0 && f > s {
-        return None;
-    }
+    let keep = pair >> 31 == 0 || f < s;
     let k = (pair >> 24 & 7) as usize;
     let before = unsafe { *BEFORE.get_unchecked(k).get_unchecked(f) } as usize;
     let pattern = unsafe { *PATTERN.get_unchecked(k).get_unchecked(f) };
     debug_assert!(pattern >> s & 1 != 0);
-    Some((pair & 0xFF_FFFF) as usize + before + (pattern & ((1u64 << s) - 1)).count_ones() as usize)
+    ((pair & 0xFF_FFFF) as usize + before + (pattern & ((1u64 << s) - 1)).count_ones() as usize, keep)
 }
 
 /// Every threat of a board, as `f(attacker, from, target, to)`.
@@ -243,7 +243,7 @@ fn for_each(pieces: &[u64; 6], colors: &[u64; 2], board: &[u8; 64], mut f: impl 
 pub fn active(pos: &Position, persp: usize, flip: usize, out: &mut [u32; MAX_ACTIVE]) -> usize {
     let mut n = 0;
     for_each(&pos.pieces, &pos.colors, &pos.board, |a, from, t, to| {
-        if let Some(i) = index(persp, flip, Delta::new(a, from, t, to, true)) {
+        if let (i, true) = index(persp, flip, Delta::new(a, from, t, to, true)) {
             // At most 8 per piece and 32 pieces.
             unsafe { *out.get_unchecked_mut(n) = i as u32 };
             n += 1;
@@ -479,13 +479,13 @@ pub(crate) mod tests {
                             // Squares as the view sees them, flip 0 or 56 for the side.
                             let flip = persp * 56;
                             let d = Delta::new(attacker, from ^ flip, target, to ^ flip, true);
-                            let i = index(persp, flip, d).unwrap_or_else(|| {
-                                assert!(at == tt && from > to);
-                                usize::MAX
-                            });
-                            if i != usize::MAX {
-                                assert!(i < FEATURES && !seen[i], "{attacker} {from} {target} {to}");
+                            let (i, keep) = index(persp, flip, d);
+                            assert!(i < FEATURES);
+                            if keep {
+                                assert!(!seen[i], "{attacker} {from} {target} {to}");
                                 seen[i] = true;
+                            } else {
+                                assert!(at == tt && from > to);
                             }
                         }
                     }
@@ -571,7 +571,7 @@ pub(crate) mod tests {
     #[test]
     fn deltas_match_lists() {
         init();
-        let (mut moves, mut total, mut most) = (0usize, 0usize, 0usize);
+        let (mut moves, mut total, mut most, mut cancelled) = (0usize, 0usize, 0usize, 0usize);
         for (g, start) in STARTS.iter().enumerate() {
             for round in 0..40 {
                 let mut set = raw(&Position::from_fen(start).unwrap());
@@ -582,7 +582,7 @@ pub(crate) mod tests {
                     }
                     for (k, c) in count {
                         match c {
-                            0 => {}
+                            0 => cancelled += 2,
                             1 => assert!(set.insert(k), "added twice {k:x} {} {}", before.fen(), mv.to_uci()),
                             -1 => assert!(set.remove(&k), "removed missing {k:x} {} {}", before.fen(), mv.to_uci()),
                             _ => panic!("count {c} for {k:x} after {} in {}", mv.to_uci(), before.fen()),
@@ -597,7 +597,7 @@ pub(crate) mod tests {
         }
         assert!(moves > 20_000, "{moves}");
         assert!(most <= MAX_DELTAS);
-        eprintln!("{moves} moves, {:.2} changes per move, at most {most}", total as f64 / moves as f64);
+        eprintln!("{moves} moves, {:.2} changes per move, at most {most}, {:.2} per move cancel within the move", total as f64 / moves as f64, cancelled as f64 / moves as f64);
     }
 
     /// Features listed from scratch are in range, distinct, and the ones the
@@ -617,7 +617,10 @@ pub(crate) mod tests {
                         assert!(set.iter().all(|&i| (i as usize) < FEATURES));
                         let from_raw: HashSet<u32> = raw(after)
                             .into_iter()
-                            .filter_map(|k| index(persp, flip, Delta(k)).map(|i| i as u32))
+                            .filter_map(|k| match index(persp, flip, Delta(k)) {
+                                (i, true) => Some(i as u32),
+                                _ => None,
+                            })
                             .collect();
                         assert_eq!(set, from_raw);
                     }

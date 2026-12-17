@@ -57,6 +57,9 @@ fn board_of(pos: &Position) -> [u64; 8] {
 /// every page), which leaves every evaluation, and so the bench node count,
 /// exactly those of the plain network: a check of the bookkeeping and a
 /// speed comparison on the same search tree.
+///
+/// Then, on AVX2, every row of input weights (piece and threat) is put in
+/// the order `sparse::stored` gives.
 pub(super) fn fill_rows(net: &mut Network) {
     let keep: u64 = if std::env::var("MORUMORI_THREAT_ROWS").is_ok_and(|v| v == "zero") { 0 } else { !0 };
     let mut s = 0x9E37_79B9_7F4A_7C15u64;
@@ -70,6 +73,14 @@ pub(super) fn fill_rows(net: &mut Network) {
                 // 0..=255 -> -6..=6, nearly uniform; zero stays zero.
                 *w = if keep == 0 { 0 } else { ((x & 0xFF) % 13) as i8 - 6 };
                 x >>= 8;
+            }
+        }
+    }
+    if sparse::stored(8) != 8 {
+        for row in net.ft_weights.iter_mut().chain(net.threat_weights.iter_mut()) {
+            let natural = *row;
+            for i in 0..HIDDEN {
+                row[sparse::stored(i)] = natural[i];
             }
         }
     }
@@ -232,20 +243,18 @@ impl Accumulators {
         let mut sub = [MaybeUninit::<*const i8>::uninit(); MAX_DELTAS + 2];
         let (mut na, mut ns) = (0, 0);
         for &d in e.th.deltas.as_slice() {
-            if let Some(f) = threats::index(persp, v.flip, d) {
-                let r = threat_row(net, f);
-                if d.add() {
-                    add[na].write(r);
-                    na += 1;
-                } else {
-                    sub[ns].write(r);
-                    ns += 1;
-                }
-            }
+            // Without branches: whether a change is an addition is random.
+            let (f, keep) = threats::index(persp, v.flip, d);
+            let r = threat_row(net, f);
+            let plus = d.add() as usize;
+            add[na].write(r);
+            sub[ns].write(r);
+            na += plus & keep as usize;
+            ns += (plus ^ 1) & keep as usize;
         }
         count!(THREAT_ROWS, na + ns);
         count!(PLIES, 1);
-        let mut moved = [0i16; HIDDEN];
+        let moved: [i16; HIDDEN];
         let src = if e.th.rebucket[persp] {
             // new = old - old piece part + new piece part (+ threat changes below).
             count!(REBUCKETS, 1);
@@ -253,9 +262,7 @@ impl Accumulators {
             let old = cache[old].vals;
             let new = sync(net, cache, &e.th.boards[1], persp);
             let new = &cache[new].vals;
-            for i in 0..HIDDEN {
-                moved[i] = src[i].wrapping_sub(old[i]).wrapping_add(new[i]);
-            }
+            moved = std::array::from_fn(|i| src[i].wrapping_sub(old[i]).wrapping_add(new[i]));
             &moved
         } else {
             let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize)).as_ptr();
@@ -342,13 +349,14 @@ mod tests {
         while occ != 0 {
             let sq = pop_lsb(&mut occ);
             let r = row(net, feature(persp, v, pos.board[sq] as usize, sq));
-            acc.iter_mut().zip(r).for_each(|(a, &w)| *a = a.wrapping_add(w as i16));
+            acc.iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add(r[sparse::stored(i)] as i16));
         }
         let mut active = [0u32; MAX_ACTIVE];
         let n = threats::active(pos, persp, v.flip, &mut active);
         for &f in &active[..n] {
             assert!((f as usize) < threats::FEATURES);
-            acc.iter_mut().zip(&net.threat_weights[f as usize]).for_each(|(a, &w)| *a = a.wrapping_add(w as i16));
+            let r = &net.threat_weights[f as usize];
+            acc.iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add(r[sparse::stored(i)] as i16));
         }
         acc
     }

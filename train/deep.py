@@ -266,7 +266,7 @@ def main():
         saved = torch.load(path, map_location="cpu")
         if isinstance(saved, dict) and saved.get("format") == FORMAT:
             other = load_deep(path, device)
-            with torch.autocast(device, dtype=torch.bfloat16):
+            with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
                 errors, _ = measure(lambda chunk, board, bucket, score: other(board, bucket, score))
         else:
             other = T.load_teacher(path, device)
@@ -321,7 +321,7 @@ def main():
 
     def validate():
         net.eval()
-        with torch.autocast(device, dtype=torch.bfloat16):
+        with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
             errors, _ = measure(lambda chunk, board, bucket, score: model(board, bucket, score))
         net.train()
         return errors
@@ -338,7 +338,7 @@ def main():
         board, bucket, score, result, trusted, _ = squares(next(stream))
         weight = args.wdl * trusted
         target = (1 - weight) * torch.sigmoid(score / k) + weight * result
-        with torch.autocast(device, dtype=torch.bfloat16):
+        with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
             out = model(board, bucket, score)
         loss = ((torch.sigmoid(out) - target) ** 2).mean()
         opt.zero_grad(set_to_none=True)

@@ -83,6 +83,8 @@ marked *uncertain*.
 | Singular extension from depth 6 instead of 8 (G13, first step) | +0.81 +/- 2.21 node clock, v3 book (H0) | rejected |
 | Continuation history 3 and 6 plies back at half weight (G11, first step) | +0.64 +/- 2.38 node clock, v3 book (H0) | rejected |
 | One ply less after each new best at a PV node (G18) | node clock SPRT running (oci1) | open |
+| `f_rfp_fit`: reverse-futility margins fitted to sampled searches | -116.0 +/- 14.6 (25k nodes) | rejected |
+| `f_lmr_fit`: reductions shifted by fact, fitted the same way | -20.9 +/- 12.2 (25k nodes) | rejected as a bundle |
 
 ### SPSA tune of all search constants (`scripts/spsa.py`)
 
@@ -476,6 +478,43 @@ To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
   data generation.
 - Verdict: inconclusive, no sign of a gain; not merged.
 - Code: branch `search/qs-see` (`38e27a5`).
+
+### Margins and reductions fitted to sampled searches (decision probes)
+
+- Date: 2026-12-17. Damián's agent.
+- What and why: on a random sample of its shortcuts the search also does the
+  full search, and records whether the shortcut was wrong and what both ways
+  cost. 6,000 positions of our own games; 4.30M reductions, 1.03M
+  reverse-futility cuts, 7.7M quiet moves at the pruning rules, 0.61M
+  captures in quiescence. Logistic and Poisson fits then give the rule that
+  makes the fewest mistakes for its nodes (`train/probe/README.md`).
+- What the samples say about 0.2.6:
+  - Reverse futility: the odds of a wrong cut follow the lead in centipawns,
+    not the depth: at 0-5 cp about 30% are wrong, at 45-60 about 3.5%, at
+    110-150 about 0.7%, nearly the same at every depth from 1 to 12. Today's
+    margin of 71 per ply is wrong in 3.5% of its cuts at depth 1 and in
+    about 0.25% from depth 3 up.
+  - Quiets at depth 9, move 6: those that lose material beat alpha in 0.24%
+    of cases, the others in 2.54%, for the same reduction.
+  - Move-count pruning drops moves that cost 70 nodes per success, the ones
+    kept cost 182: the four quiet rules spend their nodes unevenly.
+  - Quiescence drops the right captures: 27 to 34 nodes per success against
+    4.5 for those it tries.
+- Measured: 25,000 nodes, Hash 32, M2, book v3, against `main`.
+  `f_rfp_fit` (flat margin of 100 cp shifted by 14 facts, to depth 12):
+  **-116.0 +/- 14.6**, 1000 games, Ptnml [92, 170, 210, 24, 4].
+  `f_lmr_fit` (nine facts about the move and its siblings):
+  **-20.9 +/- 12.2**, 1000 games, Ptnml [25, 106, 285, 72, 12].
+- Why reverse futility failed: offline it made 41% fewer wrong cuts while
+  saving 1.6 times the nodes, but at depths 3 to 8 it made about five times
+  as many as today. Those seem to cost far more than their number. A flat
+  margin also repeats the same mistake at each iteration, where today's
+  grows with depth and corrects it. With each depth held to the nodes it
+  saves today, the 14 facts remove only 12% of the wrong cuts, nearly all at
+  depth 1: the tuned rule has little left to give.
+- Verdict: both rejected. The method is kept for ranking moves within a
+  depth; `f_quiet_gate`, fitted under that constraint, is its own entry.
+- Code: branch `experiment/factorial` (`src/probe.rs`, `train/probe/`).
 
 ### Upcoming repetition by cuckoo tables (audit G1)
 

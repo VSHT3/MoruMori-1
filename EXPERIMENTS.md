@@ -1416,9 +1416,11 @@ Architecture and size, output size, quantisation.
   | `qs768kb4-big` against 0.2.6's net (each at its own rate) | 60+0.6, 256 | 1058 | 305 / 265 / 488 | **+13.14 +/- 10.25** | +26.9 +/- 20.9 | [1, 100, 291, 132, 5] | SPRT `0 20`, LLR 2.95, **H1** |
 
   At 180+1.8 on Nimue's fast cores against `main` (0.2.6's net, each at its
-  own rate, SPRT `0 20`, at most 600 games): +27.9 +/- 21.6 after 200
-  games, LLR 1.68, running. Against outside engines: "Gauntlet at 120+1 on
-  a rented EPYC" under Testing method.
+  own rate, SPRT `0 20`, at most 600 games): +27.6 +/- 19.4 after 240
+  games, LLR 2.03 of 2.94, when the match was stopped (2026-12-17, about
+  20:40 UTC) to give its cores to the search retune. Unfinished; the gain
+  is no smaller at this clock than at 60+0.6. Against outside engines:
+  "Gauntlet at 120+1 on a rented EPYC" under Testing method.
 - Width at the long clock (`w-180`, oci2): `qs1024kb4` against `qs768kb4`,
   both on 1.84B, each at its own rate, 180+1.8: +11.8 +/- 10.9 after 798
   games, LLR 2.10 of 2.94, when the Oracle machines stopped answering

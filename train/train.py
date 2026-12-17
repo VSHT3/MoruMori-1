@@ -372,8 +372,28 @@ def load_teacher(path, device):
     hidden = saved["ft_w"].shape[1]
     layout = king_bucket_layouts()[(saved["ft_w"].shape[0] - 1) // 768]
     teacher = (SparseNet if "l1_w" in saved else Net)(hidden, layout, "ft_shared" in saved)
+    if "score_w" in saved:
+        # A labeller (--score-input): it also reads the record's score.
+        teacher.score_w = torch.nn.Parameter(torch.zeros(OUTPUT_BUCKETS))
     teacher.load_state_dict(saved)
     return teacher.to(device).requires_grad_(False)
+
+
+def predict(model, us, them, bucket, score, **kw):
+    """The model's output; for a labeller, plus its learned multiple of the record's score.
+
+    A labeller (--score-input) is a network that never plays: it is trained
+    to say how the game ended from the position and from what the search said
+    about it, so that another network can learn from its answer (--teacher).
+    The search knows the tactics, the network learns where the search's score
+    is worth more or less than it says, and the result's noise averages out
+    over the positions it has seen.
+    """
+    out = model(us, them, bucket, **kw)
+    if getattr(model, "score_w", None) is None:
+        return out
+    extra = model.score_w[bucket] * (score / SCALE)
+    return (out[0] + extra, out[1]) if isinstance(out, tuple) else out + extra
 
 
 def fit_teacher_scale(evals, score, k):
@@ -959,6 +979,10 @@ def main():
                     help="do not train on positions before this ply of their game; "
                          "the held-out positions are not affected")
     ap.add_argument("--wdl", type=float, default=0.1, help="weight of the game result against the search score")
+    ap.add_argument("--score-input", action="store_true",
+                    help="train a labeller: the network's output plus a learned multiple (one per piece-count "
+                         "bucket) of the record's score. It is not exported and cannot play; its .pt is for "
+                         "--teacher. Meant with --wdl 1.0, so that it learns the result")
     ap.add_argument("--teacher", metavar="FILE",
                     help="a network of our own (the .pt beside a .nnue, or a checkpoint) whose "
                          "evaluation, computed on each batch, is mixed into the search score as the "
@@ -1090,6 +1114,9 @@ def main():
 
     layout = king_bucket_layouts()[args.king_buckets]
     net = ARCHS[args.arch](args.hidden, layout, args.shared_inputs).to(device)
+    if args.score_input:
+        # sigmoid(score / 170) predicts results about best, so start near SCALE / 170.
+        net.score_w = torch.nn.Parameter(torch.full((OUTPUT_BUCKETS,), 2.0, device=device))
     if resumed:
         net.load_state_dict(resumed["net"])
     elif weights is not None:
@@ -1148,11 +1175,11 @@ def main():
         else:
             lr.fill_(args.lr * lr_factor(s))
 
-    def teacher_eval(rec, inputs):
+    def teacher_eval(rec, inputs, score):
         """The teacher's evaluation in the units of the data's scores."""
         if teacher_unpack is not None:
             inputs = teacher_unpack(rec)[:3]
-        return teacher(*inputs) * (teacher_c * SCALE)
+        return predict(teacher, *inputs, score) * (teacher_c * SCALE)
 
     def loss_on(rec, power=2.0, teach=False, train=False):
         us, them, bucket, score, result, trusted = unpack(rec)
@@ -1161,14 +1188,14 @@ def main():
         aim = torch.sigmoid(score / k)
         if teach:
             w = args.teacher_weight
-            aim = (1 - w) * aim + w * torch.sigmoid(teacher_eval(rec, (us, them, bucket)) / k)
+            aim = (1 - w) * aim + w * torch.sigmoid(teacher_eval(rec, (us, them, bucket), score) / k)
         target = (1 - weight) * aim + weight * result
         penalty = 0.0
         if train and args.sparsity:
-            out, activity = net(us, them, bucket, activity=True)
+            out, activity = predict(net, us, them, bucket, score, activity=True)
             penalty = args.sparsity * activity
         else:
-            out = net(us, them, bucket)
+            out = predict(net, us, them, bucket, score)
         error = torch.sigmoid(out * (SCALE / k)) - target
         return ((error ** 2).mean() if power == 2.0 else (error.abs() ** power).mean()) + penalty
 
@@ -1178,7 +1205,7 @@ def main():
             for i in range(0, n_val, 65536):
                 chunk = val[i: i + 65536]
                 us, them, bucket, score = unpack(chunk)[:4]
-                parts.append(teacher_eval(chunk, (us, them, bucket)).cpu().numpy())
+                parts.append(teacher_eval(chunk, (us, them, bucket), score).cpu().numpy())
                 scores.append(score.cpu().numpy())
         teacher_c = fit_teacher_scale(np.concatenate(parts), np.concatenate(scores), args.sigmoid_scale)
         del parts, scores
@@ -1191,7 +1218,7 @@ def main():
                 us, them, bucket, score, result, trusted = unpack(chunk)
                 weight = args.wdl * trusted
                 target = (1 - weight) * torch.sigmoid(score / args.sigmoid_scale) + weight * result
-                p = torch.sigmoid(teacher_eval(chunk, (us, them, bucket)) / args.sigmoid_scale)
+                p = torch.sigmoid(teacher_eval(chunk, (us, them, bucket), score) / args.sigmoid_scale)
                 total += ((p - target) ** 2).sum().item()
         print(f"teacher {args.teacher}: hidden {teacher.hidden}, {teacher.n_buckets} king bucket(s), "
               f"weight {args.teacher_weight}; output x {teacher_c:.3f} matches the scores best; "
@@ -1340,11 +1367,33 @@ def main():
         for i in range(0, n_val, 65536):
             chunk = val[i: i + 65536]
             us, them, bucket, score, result, _ = unpack(chunk)
-            p = torch.sigmoid(net(us, them, bucket))
+            p = torch.sigmoid(predict(net, us, them, bucket, score))
             against_score += ((p - torch.sigmoid(score / SCALE)) ** 2).sum().item()
             against_result += ((p - result) ** 2).sum().item()
             if teacher is not None:
-                against_teacher += ((p - torch.sigmoid(teacher_eval(chunk, (us, them, bucket)) / SCALE)) ** 2).sum().item()
+                against_teacher += ((p - torch.sigmoid(teacher_eval(chunk, (us, them, bucket), score) / SCALE)) ** 2).sum().item()
+
+    if args.score_input:
+        # A labeller is judged by how well it tells the result, against what
+        # the score says by itself at the scale that suits it best. It is not
+        # exported: only its weights are kept, for --teacher.
+        with torch.no_grad():
+            scores, results = [], []
+            for i in range(0, n_val, 65536):
+                _, _, _, score, result, _ = unpack(val[i: i + 65536])
+                scores.append(score.cpu().numpy())
+                results.append(result.cpu().numpy())
+        scores, results = np.concatenate(scores), np.concatenate(results)
+        k0 = fit_scale(scores, results)
+        alone = float(np.mean((1 / (1 + np.exp(-scores.astype(np.float64) / k0)) - results) ** 2))
+        out = Path(args.out).with_suffix(".pt")
+        torch.save(net.state_dict(), out)
+        print(f"wrote {out} (a labeller: not exported), held-out loss {final_loss:.6f}")
+        print(f"held-out error against the result {against_result / max(n_val, 1):.6f}; "
+              f"the score alone at its best scale (k = {k0:.0f}) {alone:.6f}; "
+              f"score weights {' '.join(f'{w:.2f}' for w in net.score_w.tolist())}")
+        checkpoint_path.unlink(missing_ok=True)
+        return
 
     # The size of the network's numbers. The search compares the evaluation
     # with margins in centipawns, so the same network plays differently when

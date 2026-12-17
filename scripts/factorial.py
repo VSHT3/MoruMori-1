@@ -24,12 +24,14 @@ ranks and prunes a field; the winners are then played together against
 Do not add the effects up. Because the two sides are mirror images, effects of
 pairs of switches cancel out of the result and cannot be seen, and all winners
 at once lie far from the settings that were played. In the first use (2026-12-17)
-the winners summed to about +100 and played about level with the best of them
-alone. `scripts/climb.py` continues from here, near the defaults.
+34 winners summed to about +150 and added nothing visible in a match. `scripts/climb.py` continues from here, near the defaults.
 
 Constants take part the same way (`--levels`, a JSON of {name: [low, high]}):
 one side plays with the high value and the other with the low one, and the
 effect is high against low.
+
+A few groups of changes (`--groups`) can share a longer match the same way:
+with three groups a quarter of the pairs is all of them against none.
 
 Speed: the games run on the node clock, and each side's rate is the common
 rate times the speed factor of each switch it has on (`--speed`, a JSON of
@@ -72,9 +74,14 @@ class Runner:
     def __init__(self, args):
         self.args, self.lock = args, threading.Lock()
         self.levels = json.loads(Path(args.levels).read_text()) if args.levels else {}
+        # Changes that go on and off together: {name: {"set": ["f_x=1", ...], "speed": factor}}.
+        self.groups = json.loads(Path(args.groups).read_text()) if args.groups else {}
         self.names = args.only or [n for n in switches_of(args.engine) if n not in args.exclude]
+        if self.groups:
+            self.names = list(self.groups)
         self.names += [n for n in self.levels if n not in self.names]
         self.speed = {k: v["speed"] for k, v in json.loads(Path(args.speed).read_text()).items()} if args.speed else {}
+        self.speed.update({k: g.get("speed", 1.0) for k, g in self.groups.items()})
         # How often each fact of the feature bank holds (`bank` command): the
         # bank's bias cancels the average of the weights, so a weight moves
         # effort between nodes and not the overall amount.
@@ -102,6 +109,11 @@ class Runner:
     def side(self, on):
         rate, options = self.args.node_time, dict(self.fixed)
         for name in self.names:
+            if name in self.groups:
+                if name in on:
+                    options.update(o.split("=", 1) for o in self.groups[name]["set"])
+                    rate *= self.speed[name]
+                continue
             low, high = self.levels.get(name, (0, 1))
             options[name] = high if name in on else low
             # A constant's factor is split between its two levels.
@@ -229,6 +241,7 @@ def main():
     r.add_argument("--state", required=True, help="results, one line per pair, appended to")
     r.add_argument("--only", nargs="*", help="just these switches")
     r.add_argument("--levels", help="JSON of constants to vary: {name: [low, high]}")
+    r.add_argument("--groups", help="JSON of changes to switch together, instead of single switches")
     r.add_argument("--facts", help="output of the engine's `bank` command (lines `fact NAME SHARE ...`)")
     r.add_argument("--exclude", nargs="*", default=["f_smp_vote"])
     r.add_argument("--option", action="append", default=[], metavar="NAME=VALUE", help="fixed for both sides")

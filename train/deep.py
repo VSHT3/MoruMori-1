@@ -147,6 +147,80 @@ def load_deep(path, device):
     return net.to(device).requires_grad_(False).eval()
 
 
+def held_looked_ahead(f):
+    """A file's held-out records with the looked-ahead score in place of the stored one.
+
+    train.py keeps the held-out positions' own scores, so that their error
+    stays comparable between runs; a labeller is taught on, and later asked
+    about, looked-ahead scores. These are the same records in the same order.
+    """
+    want, out, got = len(f.held), [], 0
+    for first in range(0, f.rows, T.SCAN):
+        if got >= want:
+            break
+        last = min(first + T.SCAN, f.rows)
+        data = T.read_records(f.path, first, last)
+        keep = f.classify(data)[3]
+        sel = np.flatnonzero(keep)[: want - got]
+        if len(sel):
+            rows = data[sel]
+            target = np.frombuffer(os.pread(f.targets.fileno(), (last - first) * 2, first * 2), dtype="<i2")[sel]
+            rows[:, 24:26] = target.copy().view(np.uint8).reshape(-1, 2)
+            out.append(rows)
+            got += len(sel)
+    rows = np.concatenate(out) if out else np.empty((0, T.RECORD), np.uint8)
+    assert len(rows) == want and (rows[:, :24] == f.held[:, :24]).all(), f"{f.path}: held-out records do not line up"
+    return rows
+
+
+def label(args):
+    """Copies of the data files with every record's score replaced by a deep.py network's answer.
+
+    The network is asked as it was taught: the position and the looked-ahead
+    score. The copy is ordinary data for train.py (--lookahead 0: the answer
+    already looks ahead), so a student of this teacher is a plain run on the
+    copies, result weight as usual.
+    """
+    device = args.device
+    net = load_deep(args.net, device)
+    model = net if args.no_compile or device != "cuda" else torch.compile(net)
+    squares = Squares(device)
+    out_dir = Path(args.label)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for path in args.data:
+        rows = Path(path).stat().st_size // T.RECORD
+        dest = out_dir / Path(path).name
+        start, done = time.time(), 0
+        with open(str(dest) + ".part", "wb") as out:
+            for first in range(0, rows, T.SCAN):
+                last = min(first + T.SCAN, rows)
+                data = T.read_records(path, first, min(last + T.LOOK_TERMS, rows) if args.lookahead else last)
+                if args.lookahead:
+                    score = data[:, 24:26].copy().view("<i2")[:, 0]
+                    flags = data[:, 27]
+                    target = T.look_ahead(score, T.plies(data), (flags & T.EXPLORED_FLAG) != 0, args.lookahead,
+                                          args.sigmoid_scale, beside=(flags & T.SIBLING_FLAG) != 0)[: last - first]
+                    data = data[: last - first].copy()
+                    data[:, 24:26] = target.view(np.uint8).reshape(-1, 2)
+                card = torch.from_numpy(data).to(device)
+                answers = []
+                with torch.no_grad(), torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
+                    for i in range(0, len(card), args.batch):
+                        board, bucket, sc, _, _, _ = squares(card[i: i + args.batch])
+                        logit = model(board, bucket, sc)
+                        # back to White's point of view, in the units of the stored scores
+                        white = torch.where((card[i: i + args.batch, 27] & 1) == 1, -logit, logit) * T.SCALE
+                        answers.append(white.round().clamp(-32767, 32767).to(torch.int16).cpu().numpy())
+                data[:, 24:26] = np.concatenate(answers).astype("<i2").view(np.uint8).reshape(-1, 2)
+                out.write(data.tobytes())
+                done += len(data)
+        os.replace(str(dest) + ".part", dest)
+        moves = Path(str(path) + ".moves")
+        if moves.exists() and not Path(str(dest) + ".moves").exists():
+            os.symlink(moves.resolve(), str(dest) + ".moves")
+        print(f"{dest}: {done:,} records in {time.time() - start:.0f} s ({done / max(time.time() - start, 1e-9) / 1e3:.0f}k a second)", flush=True)
+
+
 def selftest(path):
     """The squares this file reads from a record are those of train.py's FEN of it."""
     data = T.read_records(path, 0, 2000)
@@ -204,9 +278,14 @@ def main():
     ap.add_argument("--no-compile", action="store_true")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--device", default="cuda", help="cpu only to try the code on a few positions")
+    ap.add_argument("--label", metavar="DIR", help="train nothing: write copies of --data into DIR with every score replaced "
+                    "by the answer of the network --net (see label)")
+    ap.add_argument("--net", metavar="PT", help="a network of this file, for --label")
     args = ap.parse_args()
     if args.selftest:
         return selftest(args.selftest)
+    if args.label:
+        return label(args)
     # What train.py's RecordFile reads from its own arguments.
     args.normalise, args.keep_noisy, args.min_ply, args.no_siblings = 0.0, False, 0, not args.siblings
 
@@ -219,6 +298,8 @@ def main():
     n = sum(f.train for f in files)
     val = torch.from_numpy(np.concatenate([f.held for f in files])).to(device)
     n_val = val.shape[0]
+    # The same positions as a student's teacher is asked about them (looked-ahead score); `val` keeps the stored one.
+    val_ahead = torch.from_numpy(np.concatenate([held_looked_ahead(f) for f in files])).to(device) if args.lookahead else val
     print(f"{n:,} training positions, {n_val:,} held out", flush=True)
     squares = Squares(device)
 
@@ -230,13 +311,19 @@ def main():
                 "|score| <= 50": quiet, "|score| > 50": ~quiet}
 
     @torch.no_grad()
-    def measure(predict_logit):
-        """Squared error against the result over the held-out positions, by kind."""
+    def measure(predict_logit, asked=None):
+        """Squared error against the result over the held-out positions, by kind (of the stored score).
+
+        `asked`: the records the predictor is given (default the stored scores;
+        `val_ahead` for the looked-ahead ones).
+        """
         sums, counts = {}, {}
+        asked = val if asked is None else asked
         for i in range(0, n_val, 16384):
-            chunk = val[i: i + 16384]
-            board, bucket, score, result, trusted, count = squares(chunk)
-            err = (torch.sigmoid(predict_logit(chunk, board, bucket, score)) - result) ** 2
+            chunk = asked[i: i + 16384]
+            board, bucket, given, result, trusted, count = squares(chunk)
+            score = given if asked is val else squares(val[i: i + 16384])[2]
+            err = (torch.sigmoid(predict_logit(chunk, board, bucket, given)) - result) ** 2
             for name, mask in groups(count, score).items():
                 sums[name] = sums.get(name, 0.0) + err[mask].sum().item()
                 counts[name] = counts.get(name, 0) + int(mask.sum().item())
@@ -261,13 +348,19 @@ def main():
         k = T.fit_scale(s, r) if len(s) > 1000 else k0
         own[name] = float(np.mean((1 / (1 + np.exp(-s.astype(np.float64) / k)) - r) ** 2)) if len(s) else 0.0
     show("score, own scale per kind", own)
+    if args.lookahead:
+        ahead = torch.cat([squares(val_ahead[i: i + 65536])[2] for i in range(0, n_val, 65536)])
+        k1 = T.fit_scale(ahead.cpu().numpy(), v_result.cpu().numpy())
+        show(f"looked-ahead score (k = {k1:.0f})", measure(lambda chunk, board, bucket, score: score / k1, val_ahead)[0])
 
     for path in args.compare:
         saved = torch.load(path, map_location="cpu")
         if isinstance(saved, dict) and saved.get("format") == FORMAT:
             other = load_deep(path, device)
-            with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
-                errors, _ = measure(lambda chunk, board, bucket, score: other(board, bucket, score))
+
+            def logit(chunk, board, bucket, score):
+                with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
+                    return other(board, bucket, score)
         else:
             other = T.load_teacher(path, device)
             unpack = T.Unpacker(other.king_buckets, device)
@@ -276,8 +369,9 @@ def main():
                 us, them, b, s = unpack(chunk)[:4]
                 return T.predict(other, us, them, b, s)
 
-            errors, _ = measure(logit)
-        show(Path(path).name, errors)
+        show(Path(path).name, measure(logit)[0])
+        if args.lookahead:
+            show(Path(path).name + ", looked ahead", measure(logit, val_ahead)[0])
         del other, saved
     if args.only_compare:
         return
@@ -319,10 +413,10 @@ def main():
             for i in range(len(data) // args.batch):
                 yield data[perm[i * args.batch: (i + 1) * args.batch]]
 
-    def validate():
+    def validate(asked=None):
         net.eval()
         with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
-            errors, _ = measure(lambda chunk, board, bucket, score: model(board, bucket, score))
+            errors, _ = measure(lambda chunk, board, bucket, score: model(board, bucket, score), asked)
         net.train()
         return errors
 
@@ -357,10 +451,14 @@ def main():
             if (step + 1) % 10000 == 0 or step + 1 == steps:
                 errors = validate()
                 line += "  held-out " + "  ".join(f"{errors[name]:.5f}" for name in errors)
+                if args.lookahead:
+                    errors = validate(val_ahead)
+                    line += "  | looked ahead " + "  ".join(f"{errors[name]:.5f}" for name in errors)
                 save()
             print(line, flush=True)
-    errors = validate()
-    show(Path(args.out).name, errors)
+    show(Path(args.out).name, validate())
+    if args.lookahead:
+        show(Path(args.out).name + ", looked ahead", validate(val_ahead))
     save()
     print(f"wrote {args.out}")
 

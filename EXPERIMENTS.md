@@ -2285,6 +2285,7 @@ node count unchanged unless noted.
 | Generator fixed costs | -2.3% cycles per record | adopted |
 | Trainer: dense products; compiled CUDA-graph step | 2.9x; 1.8 to 3x | adopted |
 | Trainer: king buckets as row sums (Triton), compiled | 2.2x for 4 buckets at 768 | adopted |
+| Trainer: held-out loss every 20,000 steps when the held-out set is large | 2.92M -> 5.7M positions/s on 6.07B records | adopted |
 | Start-up time and worker memory | launch 435 -> 5.1 ms; bench within noise | adopted |
 | Thread start and cache-line changes (unfinished branch) | speed within noise; no strength test | not taken |
 
@@ -2511,6 +2512,28 @@ node count unchanged unless noted.
   engine reproduces them exactly. One bucket keeps its dense path, and
   `--eager` keeps the split, so earlier networks still reproduce bit for bit.
 - Verdict: adopted.
+
+### Trainer: held-out loss measured less often on large data
+
+- Date: 2026-12-17.
+- What and why: every 2,000 steps (32.8M positions) the trainer ran the
+  whole held-out set through the network to print its loss. The held-out set
+  is 2% of the data, so on 6.07B records it is 44.3M positions: more
+  positions read than trained between two prints. `bigdata` (same data,
+  format 2) took 4.9 h that way. With more than 16M held-out positions the
+  loss is now measured every 20,000 steps (and at the end); the lines in
+  between print `-`. Reading the loss changes no weight.
+- Measured: `qs768kb4-big` (format 3, 768, 4 buckets, 6.07B records) on
+  Nimue's 4090 beside datagen, the same run started twice. Before: 2.92M
+  positions/s at step 34,000. After: 6.1M at step 20,000, 5.76M at step
+  40,000. Training loss at the same steps, before / after: step 2,000
+  0.007431 / 0.007423, step 10,000 0.005739 / 0.005736, step 20,000
+  0.005717 / 0.005727, step 30,000 0.005727 / 0.005732: the difference two
+  runs of one seed show anyway (the bucket sums are not bit-reproducible).
+  Held-out at step 20,000: 0.004101 / 0.004105.
+- Verdict: adopted. A run on all data takes about 2.4 h instead of 4.5 h.
+- Code: this commit (`train/train.py`); the same change in the trainer copy
+  that trains format 3 (Nimue `~/checkouts/netformat-fv`).
 
 ### Start-up time and worker memory
 

@@ -161,6 +161,10 @@ pub struct Worker {
     root_depth: i32,
     nmp_min_ply: usize,
     root_best: Move,
+    /// The score and line of `root_best` when it was found, for reporting a
+    /// best move that an unfinished iteration found.
+    root_score: i32,
+    root_pv: Vec<Move>,
     start: Instant,
     hard_ms: u64,
     node_limit: u64,
@@ -552,6 +556,8 @@ impl Worker {
             root_depth: 0,
             nmp_min_ply: 0,
             root_best: Move::NONE,
+            root_score: 0,
+            root_pv: Vec::with_capacity(PV_W),
             start: Instant::now(),
             hard_ms: u64::MAX,
             node_limit: u64::MAX,
@@ -1312,6 +1318,9 @@ impl Worker {
                     }
                     if root {
                         self.root_best = mv;
+                        self.root_score = score;
+                        self.root_pv.clear();
+                        self.root_pv.extend_from_slice(&self.pv[..self.pv_len[0]]);
                     }
                     if score >= beta {
                         break;
@@ -1460,6 +1469,8 @@ impl Worker {
         let mut last_score = NO_SCORE;
         // Scores of the last iterations, for `limits.settle`.
         let mut recent = [0i32; 16];
+        // The first move of the last line printed.
+        let mut printed = Move::NONE;
 
         for depth in 1..=max_depth {
             self.root_depth = depth;
@@ -1497,6 +1508,12 @@ impl Worker {
             // A partly searched iteration still counts if it found a new best move.
             result.best = self.root_best;
             if self.stopped {
+                // Then its line is the last one reported, so that the move
+                // played and the score a GUI adjudicates on belong together.
+                if main && !limits.silent && result.depth > 0 && result.best != printed {
+                    let line: &[Move] = if self.root_pv.first() == Some(&result.best) { &self.root_pv } else { &[] };
+                    self.print_info(depth, self.root_score, " lowerbound", line);
+                }
                 break;
             }
             result.score = score;
@@ -1504,7 +1521,8 @@ impl Worker {
 
             if main {
                 if !limits.silent {
-                    self.print_info(depth, score);
+                    self.print_info(depth, score, "", &self.pv[..self.pv_len[0]]);
+                    printed = self.pv[..self.pv_len[0]].first().copied().unwrap_or(self.root_best);
                 }
                 if result.best == prev_best {
                     stability += 1;
@@ -1552,7 +1570,9 @@ impl Worker {
         result
     }
 
-    fn print_info(&self, depth: i32, score: i32) {
+    /// One `info` line: `line` is the principal variation (the best root
+    /// move alone if empty), `bound` is "" or " lowerbound".
+    fn print_info(&self, depth: i32, score: i32, bound: &str, line: &[Move]) {
         let ms = self.start.elapsed().as_millis().max(1) as u64;
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         let nodes = self.sh.total_nodes();
@@ -1564,7 +1584,7 @@ impl Worker {
             format!("cp {score}")
         };
         let mut pv = String::new();
-        for m in &self.pv[..self.pv_len[0]] {
+        for m in line {
             pv.push(' ');
             pv.push_str(&m.to_uci());
         }
@@ -1572,7 +1592,7 @@ impl Worker {
             pv = format!(" {}", self.root_best.to_uci());
         }
         println!(
-            "info depth {depth} seldepth {} score {score_str} nodes {nodes} nps {} hashfull {} time {ms} pv{pv}",
+            "info depth {depth} seldepth {} score {score_str}{bound} nodes {nodes} nps {} hashfull {} time {ms} pv{pv}",
             self.seldepth,
             nodes * 1000 / ms,
             self.sh.tt.hashfull(),

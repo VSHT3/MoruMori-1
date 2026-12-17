@@ -2027,19 +2027,38 @@ Recipe, loss, schedule.
   | `s-lab100` | `ls-back`: the other way: 120 115 105 100 95 90 88 88 | **-11.99 +/- 7.66** | -23.9 +/- 15.2 | 476 / 545 / 979 |
   | `s-lab100` | `lm-up`: margins 80 85 95 100 105 110 115 115 | -3.13 +/- 7.66 | -6.2 +/- 15.2 | 460 / 478 / 1062 |
   | `s-lab100` | `lm-down`: margins 120 115 105 100 95 90 87 87 | +14 +/- 13 after 708 games; the machine stopped answering | | |
+  | `qs768kb4-big` | `ek-3q`: three quarters of the way: 65 75 93 104 115 123 133 145 | **+21.39 +/- 7.63** | +42.8 +/- 15.2 | 561 / 438 / 1001 |
+  | `qs768kb4-big` | `ek-full`: all the way, mean k / k: 56 68 91 106 121 132 147 165 | +8.34 +/- 7.78 | +16.3 +/- 15.2 | 516 / 468 / 1016 |
+  | `qs768kb4-big` | `ek-uni115`: one factor, 115 in every phase | **-9.21 +/- 7.21** | -19.5 +/- 15.2 | 460 / 513 / 1027 |
+  | `qs768kb4-big` | `ek-uni87`: one factor, 87 in every phase | +7.99 +/- 7.68 | +15.9 +/- 15.2 | 528 / 482 / 990 |
+  | `qs768kb4-big` | `ek-endonly`: only the three groups with fewest pieces: 75 82 95 | +8.17 +/- 6.85 | +18.2 +/- 15.2 | 510 / 463 / 1027 |
+  | labeller pilot `s-lab100` (rented EPYC) | `lek-half`: the half-way scale: 75 82 95 103 110 115 121 128 | +2.78 +/- 7.94 | +5.3 +/- 15.2 | 506 / 490 / 1004 |
 
-  So the evaluation wants to be smaller with few pieces and larger with
-  many, on both nets (the reverse loses 12). Scaling the margins the
-  matching way gains less or nothing (-0.9 in full, +4.9 half-way, both
-  inside their margins), so most of it looks like the comparison between
-  phases and not the pruning. This is the opposite of the 2026-12-14 record
-  ("per-phase calibration of the output" lost 28 +/- 17), which used one k
-  for all buckets on a plain net at 30,000 fixed nodes. Running on the
-  rented lane: all the way (`ek-full`), three quarters, a control with one
-  factor of 115 or 87 everywhere, the half-way scale on the labeller's
-  pilot net, endings only and middlegame only, and `ek-half` at 60+0.6
-  (SPRT `0 10`). The labeller teaches this scale to the net itself, so the
-  two gains may overlap; `lek-half` measures that.
+  What the eleven matches say together:
+  - On the plain net the evaluation wants to be smaller with few pieces
+    and larger with many: half-way +11.5, three quarters +21.4, all the
+    way +8.3 (one curve with its top somewhere past half-way, about +14 on
+    average). The reverse loses 12 on the labeller's pilot net.
+  - Part of it is size alone: a plain net's numbers are a little too
+    large (87 everywhere +8.0, 115 everywhere -9.2; the 2026-12-14 sweep on
+    0.2.0's net found the same direction). The endings alone give +8.2.
+    The middlegame alone (`ek-midonly`) is not played yet.
+  - Scaling the margins instead gains less or nothing (-0.9 in full, +4.9
+    half-way), so it is the comparison between phases and the size, not
+    the pruning.
+  - **On a labeller student it adds nothing** (+2.8 +/- 7.9 half-way,
+    +3.0 one step): the labeller teaches the net this scale. The gain of
+    the labeller and of the phase scale are largely the same gain, so
+    `eval_mul` stays out of a release whose net is a student.
+  - At 60+0.6 (SPRT `0 10`) the half-way scale on the plain net stood at
+    0.0 +/- 20.7 after 208 games when its cores went to the labeller's
+    match; it says nothing.
+  - This is the opposite of the 2026-12-14 record ("per-phase calibration
+    of the output" lost 28 +/- 17), which used one k for all buckets on a
+    plain net at 30,000 fixed nodes.
+  `eval_mul_0..7` are among the 55 constants of the long-clock retune on
+  the labeller's net (branch `tune/long-clock`, started 2026-12-17 20:38
+  UTC by Alex's second session), which will say whether anything is left.
   - Games at 20,000 nodes (Nimue E-cores) and 80,000 nodes (vivien) for
     one night, to see whether the trend continues. If it does: rescore
     them at 1,250 nodes as here, fit the scale per phase against the

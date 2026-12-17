@@ -2560,4 +2560,29 @@ them for tested. Sources in `TODO.md` and `COORDINATION.md`.
   checked for exactness on Nimue after download. Head-to-head clock
   matches (600 games, 5+0.05, v0.2.6 source built per shape): kb16-768 vs
   kb4-768, kb16-1024 vs kb16-768, kb4-1024 vs kb4-768 (`medmatch.sh`).
-- Result: pending (held-out losses and Elo go here).
+- Result:
+  - `bigdata` (6.07B records, 8 passes): held-out loss 0.002924 (error
+    against the score 0.002571), exact on 200 positions. Against 0.2.6,
+    5+0.05, 600 games, Nimue fast cores: **+11.0 +/- 14.4** (nElo +21.3
+    +/- 27.8).
+  - `bigkb16` (same data and passes, 16 buckets): held-out loss 0.002914
+    (error 0.002559), exact on 200 positions, a 18.9 MB net against 4.7
+    MB. Against 0.2.6, same conditions: **-14.5 +/- 13.1** (nElo -30.8 +/-
+    27.8). The lower loss did not pay at the board; the larger net is the
+    likely cost (its engine was benched in night mode, so no speed ratio
+    is quoted).
+  - Medium comparisons: none produced a net. Both Modal runs failed at
+    startup (the third vivien file's upload was reset, `IndexError: 3`);
+    Kaggle `med-a` and `med-b` exited after about 10 s (`med-a`: its data
+    path was not in the dataset, `FileNotFoundError`).
+  - Instead, a Kaggle screen (Alex's agent, 2026-12-16 night, both
+    accounts' T4s, `morumori-train-small`: 151M records, 8 passes, all
+    nets exact on 200 positions), held-out loss: 8 buckets shared 768
+    **0.003236**, 16 shared 768 0.003273, 16 shared 1024 0.003305, 16
+    without the shared part 768 0.003519. No games played.
+- Verdict: `bigdata` is the best network so far but not yet significant;
+  it is being played inside `main` (oci6, 2026-12-17). 16 buckets
+  rejected for now: no gain at the board on 6B records, and worse than 8
+  buckets in the small screen.
+- To extend: 8 buckets with the shared part on all data (the small
+  screen's best), played against `bigdata`.

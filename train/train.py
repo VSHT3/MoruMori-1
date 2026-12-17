@@ -59,11 +59,15 @@ SQUARE_SCALE = 8128 ** 2 / 2 ** 19 / 127
 
 
 def king_bucket_layouts():
-    """King bucket per square of the queenside half-board (a1, b1, c1, d1, a2, ...)."""
+    """King bucket per square of the queenside half-board (a1, b1, c1, d1, a2, ...).
+
+    16: one bucket per square of the first two ranks, pairs of files on ranks
+    3 and 4, then pairs of files over ranks 5-6 and over ranks 7-8."""
     return {
         1: [0] * 32,
         4: [0, 0, 1, 1] + [2, 2, 2, 2] + [3] * 24,
         8: [0, 1, 2, 3] + [4, 4, 5, 5] + [6] * 8 + [7] * 16,
+        16: list(range(8)) + [8, 8, 9, 9, 10, 10, 11, 11] + [12, 12, 13, 13] * 2 + [14, 14, 15, 15] * 2,
     }
 
 
@@ -992,6 +996,11 @@ def main():
     ap.add_argument("--teacher-weight", type=float, default=0.5, metavar="W",
                     help="with --teacher, the score part of the target is (1 - W) x the search score "
                          "and W x the teacher; the result keeps its --wdl weight")
+    ap.add_argument("--teacher-bucket-scale", metavar="S0,...,S7",
+                    help="with --teacher: multiply the teacher's output by these, one per piece-count group "
+                         "from 2-5 to 30-32 pieces, after it has been fitted to the scores. For targets as "
+                         "stronger play would make them: what a score is worth in results moves with the "
+                         "phase as the play gets stronger (EXPERIMENTS.md)")
     ap.add_argument("--max-score", type=int, default=4000, help="drop positions with a larger |score|")
     ap.add_argument("--no-siblings", action="store_true",
                     help="leave out the positions beside the games (datagen `siblings`), "
@@ -1175,11 +1184,14 @@ def main():
         else:
             lr.fill_(args.lr * lr_factor(s))
 
+    teacher_bucket = None  # --teacher-bucket-scale, set once the teacher's own scale is fitted
+
     def teacher_eval(rec, inputs, score):
         """The teacher's evaluation in the units of the data's scores."""
         if teacher_unpack is not None:
             inputs = teacher_unpack(rec)[:3]
-        return predict(teacher, *inputs, score) * (teacher_c * SCALE)
+        out = predict(teacher, *inputs, score) * (teacher_c * SCALE)
+        return out if teacher_bucket is None else out * teacher_bucket[inputs[2]]
 
     def loss_on(rec, power=2.0, teach=False, train=False):
         us, them, bucket, score, result, trusted = unpack(rec)
@@ -1209,6 +1221,11 @@ def main():
                 scores.append(score.cpu().numpy())
         teacher_c = fit_teacher_scale(np.concatenate(parts), np.concatenate(scores), args.sigmoid_scale)
         del parts, scores
+        if args.teacher_bucket_scale:
+            factors = [float(x) for x in args.teacher_bucket_scale.split(",")]
+            if len(factors) != OUTPUT_BUCKETS:
+                raise SystemExit(f"--teacher-bucket-scale needs {OUTPUT_BUCKETS} numbers")
+            teacher_bucket = torch.tensor(factors, device=device)
         # How well the teacher itself does on this run's held-out positions:
         # the loss the network being trained would have if it matched it.
         with torch.no_grad():

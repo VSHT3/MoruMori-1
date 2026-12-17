@@ -135,6 +135,11 @@ params! {
     tm_hard = 40, 20, 120, 6.0;
     tm_cap = 60, 30, 85, 4.0;
     tm_stab_base = 130, 100, 260, 8.0;
+    // Time by phase and by lead: percent of the budget with 26 or more
+    // pieces, with 10 or fewer, and after a score beyond 400.
+    tm_full = 100, 60, 220, 8.0;
+    tm_few = 100, 40, 180, 8.0;
+    tm_decided = 100, 30, 140, 7.0;
 
     // Strength of the minor-piece and major-piece correction histories, in
     // 1/256ths.

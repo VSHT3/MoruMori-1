@@ -1506,7 +1506,17 @@ impl Worker {
                     Some(mtg) => t / mtg.clamp(1, 40) + add,
                     None => t / tm_div() as u64 + add,
                 };
-                soft_ms = (base * tm_soft() as u64 / 100).min(t);
+                // Time where the games are decided: tm_full percent of the
+                // budget with 26 or more pieces on the board, tm_few percent
+                // with 10 or fewer, a straight line between; and tm_decided
+                // percent once the last search's score was beyond 400 (a
+                // straight line from 100 at a score of 100).
+                let pieces = pos.occ().count_ones() as i64;
+                let by_phase = tm_few() as i64 + (tm_full() - tm_few()) as i64 * (pieces - 10).clamp(0, 16) / 16;
+                let lead = if self.prev_score == NO_SCORE { 0 } else { self.prev_score.abs() as i64 };
+                let by_score = 100 + (tm_decided() - 100) as i64 * (lead - 100).clamp(0, 300) / 300;
+                let soft = base * tm_soft() as u64 / 100 * by_phase as u64 / 100 * by_score as u64 / 100;
+                soft_ms = soft.min(t);
                 self.hard_ms = (base * tm_hard() as u64 / 10).min(t * tm_cap() as u64 / 100).max(1);
                 managed = true;
                 if legal.len == 1 {

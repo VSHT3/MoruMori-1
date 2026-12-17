@@ -6,6 +6,7 @@
 
 use crate::attacks::{bishop_attacks, knight_attacks, pawn_attacks, piece_attacks, rook_attacks};
 use crate::bank;
+use crate::probe;
 use crate::eval;
 use crate::nnue::{self, Accumulators};
 use crate::params::*;
@@ -213,6 +214,13 @@ pub struct Worker {
     /// moving average of its logarithm, and the width of the root window.
     usual: [f32; 64],
     root_delta: i32,
+    /// Decisions to sample (probe.rs), one bit per kind, and what was found.
+    pub probe_kinds: u32,
+    pub probes: Vec<probe::Record>,
+    probing: bool,
+    /// The node at this ply is being searched without reverse futility.
+    no_rfp: usize,
+    dice: u64,
 }
 
 #[inline(always)]
@@ -700,6 +708,11 @@ impl Worker {
             optimism: [0; 2],
             usual: std::array::from_fn(|d| d as f32 * 0.6 + 1.0),
             root_delta: 1,
+            probe_kinds: 0,
+            probes: Vec::new(),
+            probing: false,
+            no_rfp: usize::MAX,
+            dice: 0x9E37_79B9_7F4A_7C15,
         }
     }
 
@@ -991,6 +1004,29 @@ impl Worker {
         let hit = threatened(pos, pos.stm);
         let worth = [QUEEN, ROOK, BISHOP, KNIGHT].iter().find(|&&pt| hit & pos.pieces[pt] != 0);
         worth.is_some_and(|&pt| SEE_VALUE[pt] > 2 * lead)
+    }
+
+    #[inline(always)]
+    fn roll(&mut self) -> u64 {
+        self.dice ^= self.dice << 13;
+        self.dice ^= self.dice >> 7;
+        self.dice ^= self.dice << 17;
+        self.dice.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 32
+    }
+
+    /// Take a sample of this decision? More often where the tree is thin.
+    #[inline(always)]
+    fn sampled(&mut self, kind: u8, depth: i32) -> bool {
+        if !cfg!(feature = "tune") || self.probe_kinds >> kind & 1 == 0 || self.probing {
+            return false;
+        }
+        let every = match depth {
+            ..=3 => 64,
+            4..=6 => 16,
+            7..=9 => 6,
+            _ => 2,
+        };
+        self.roll() % every == 0
     }
 
     /// Score of a draw.
@@ -1459,6 +1495,29 @@ impl Worker {
         let mut aimed = 64usize;
         if !pv_node && !in_check && excluded.is_none() {
             // Reverse futility: so far ahead that a shallow search will not change it.
+            if depth <= 14 && eval > beta && eval < MATE_IN_MAX && beta > -MATE_IN_MAX && self.sampled(probe::RFP, depth) {
+                self.probing = true;
+                self.no_rfp = ply;
+                let before = self.nodes;
+                let v = self.search(pos, beta - 1, beta, depth, ply, cut_node);
+                self.no_rfp = usize::MAX;
+                self.probing = false;
+                if self.stopped {
+                    return 0;
+                }
+                self.probes.push(probe::Record {
+                    kind: probe::RFP,
+                    depth: depth as u8,
+                    flags: 2 * (v >= beta) as u8,
+                    margin: (eval - beta).min(30_000) as i16,
+                    facts,
+                    nodes_full: (self.nodes - before) as u32,
+                    extra: static_eval - beta,
+                    spare: [v - beta, 0, 0],
+                    ..Default::default()
+                });
+            }
+            let no_rfp = std::mem::replace(&mut self.no_rfp, usize::MAX) == ply;
             let mut margin = rfp_margin() * (depth - improving as i32);
             if f_rfp_worse() != 0 {
                 // Both sides' evaluations add up to what the opponent's last
@@ -1489,7 +1548,8 @@ impl Worker {
             if f_rfp_deep() != 0 && depth > 8 {
                 margin += 8 * (depth - 8) * (depth - 8);
             }
-            if depth <= if f_rfp_deep() != 0 { 12 } else { rfp_depth() }
+            if !no_rfp
+                && depth <= if f_rfp_deep() != 0 { 12 } else { rfp_depth() }
                 && (f_rfp_ttq() == 0 || tt_move.is_none() || tt_move.is_noisy())
                 && (f_rfp_ttpv() == 0 || !tt_pv)
                 && eval - margin >= beta
@@ -1703,7 +1763,40 @@ impl Worker {
             };
 
             // Shallow pruning of moves that are unlikely to matter.
-            if !root && best_score > -MATE_IN_MAX && pos.has_non_pawn_material(pos.stm) {
+            let mut sample = None;
+            let alpha_before = alpha;
+            if quiet
+                && !root
+                && depth <= 14
+                && best_score > -MATE_IN_MAX
+                && alpha.abs() < MATE_IN_MAX
+                && pos.has_non_pawn_material(pos.stm)
+                && self.sampled(probe::QUIET, depth)
+            {
+                let lmr_depth = (depth - lmr(true, depth, tried)).max(0);
+                let limit = (lmp_base() + depth * depth) * lmp_mul() / 100 / (2 - improving as i32);
+                let gap = if in_check { 0 } else { static_eval - alpha };
+                let estimate = gap + fut_base() + fut_mult() * lmr_depth;
+                let flags = ((tried as i32 >= limit) as u8) << 2
+                    | ((!in_check && lmr_depth <= fut_depth() && estimate <= 0) as u8) << 3
+                    | ((lmr_depth <= hist_prune_depth() && hist < -hist_prune() * depth) as u8) << 4
+                    | ((lmr_depth <= see_quiet_depth() && !pos.see_ge(mv, -see_quiet() * lmr_depth * lmr_depth)) as u8) << 5;
+                self.probing = true;
+                sample = Some((self.nodes, probe::Record {
+                    kind: probe::QUIET,
+                    depth: depth as u8,
+                    tried: tried.min(255) as u8,
+                    flags,
+                    short: lmr_depth as u8,
+                    full: limit.min(255) as u8,
+                    margin: gap.clamp(-30_000, 30_000) as i16,
+                    facts: move_facts,
+                    hist,
+                    ..Default::default()
+                }));
+            }
+            let visit_all = cfg!(feature = "tune") && self.probe_kinds >> probe::QUIET & 1 != 0;
+            if sample.is_none() && !root && best_score > -MATE_IN_MAX && pos.has_non_pawn_material(pos.stm) {
                 let mut lmr_depth = (depth - lmr(true, depth, tried)).max(0);
                 if f_lmrd_hist() != 0 && quiet {
                     lmr_depth = (lmr_depth + hist / lmr_hist_quiet()).max(0);
@@ -1711,7 +1804,7 @@ impl Worker {
                 if quiet {
                     let lmp_more = lmp_more + 50 * (f_lmp_pv() != 0 && pv_node) as i32;
                     if tried as i32 >= (lmp_base() + depth * depth) * (lmp_mul() + lmp_more).max(20) / 100 / (2 - improving as i32) {
-                        picker.skip_quiets = true;
+                        picker.skip_quiets = !visit_all;
                         continue;
                     }
                     let mut estimate = static_eval + fut_base() + fut_mult() * lmr_depth + bank::term(bank::FUT, move_facts);
@@ -1729,7 +1822,7 @@ impl Worker {
                             continue;
                         }
                         if f_fut_check() == 0 {
-                            picker.skip_quiets = true;
+                            picker.skip_quiets = !visit_all;
                             continue;
                         }
                         // Direct checks stay in; the rest of the quiets go.
@@ -1932,6 +2025,41 @@ impl Worker {
                 // `lmr_w_cut` from 2048 to 3071 gave one search, 1024 to 2047
                 // another), on which the tuner sees no slope. With whole-ply
                 // weights, the defaults, the result is that of plain division.
+                if self.sampled(probe::LMR, depth) {
+                    let plies = ((r + (next.hash & 1023) as i32) >> 10) + (self.roll() % 5) as i32 - 2;
+                    let short = (new_depth - plies).clamp(1, new_depth.max(1));
+                    self.probing = true;
+                    let start = self.nodes;
+                    self.stack[s].reduction = new_depth - short;
+                    let low = -self.search(&next, -alpha - 1, -alpha, short, ply + 1, true);
+                    self.stack[s].reduction = 0;
+                    let middle = self.nodes;
+                    let high = if new_depth > short && !self.stopped {
+                        -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node)
+                    } else {
+                        low
+                    };
+                    self.probing = false;
+                    if self.stopped {
+                        self.keys.pop();
+                        return 0;
+                    }
+                    self.probes.push(probe::Record {
+                        kind: probe::LMR,
+                        depth: depth as u8,
+                        tried: tried.min(255) as u8,
+                        flags: (low > alpha) as u8 | 2 * (high > alpha) as u8,
+                        short: short as u8,
+                        full: new_depth as u8,
+                        margin: if in_check { 0 } else { (static_eval - alpha).clamp(-30_000, 30_000) as i16 },
+                        facts: move_facts | (next.in_check() as u64) << 32,
+                        hist,
+                        nodes_short: (middle - start) as u32,
+                        nodes_full: (self.nodes - middle) as u32,
+                        extra: r,
+                        spare: [lmr(quiet, depth, tried), self.stack[s + 1].cutoffs, ext],
+                    });
+                }
                 let r = (r + (next.hash & 1023) as i32) >> 10;
                 let d = (new_depth - r).clamp(1, new_depth.max(1) + (f_lmr_ext() != 0 && r < 0) as i32);
                 self.stack[s].reduction = new_depth - d;
@@ -1962,6 +2090,13 @@ impl Worker {
             }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
+            }
+            if let Some((start, mut record)) = sample {
+                self.probing = false;
+                record.flags |= 2 * (score > alpha_before) as u8;
+                record.nodes_full = (self.nodes - start) as u32;
+                record.spare[0] = (next.in_check()) as i32;
+                self.probes.push(record);
             }
             if tried == 1 && mv == tt_move && cut_node && score <= alpha {
                 tt_failed = true;
@@ -2151,6 +2286,8 @@ impl Worker {
         self.nodes = 0;
         self.stopped = false;
         self.nmp_min_ply = 0;
+        self.probing = false;
+        self.no_rfp = usize::MAX;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
         if let Some(net) = nnue::network() {
             self.nnue.reset(net, pos);

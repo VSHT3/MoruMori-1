@@ -111,6 +111,12 @@ pub fn print_uci_options() {
     }
 }
 
+/// Gather the facts although every weight is zero.
+#[cfg(feature = "tune")]
+pub fn force() {
+    store::ON.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Run `search` with counting on and print how often each fact held.
 #[cfg(feature = "tune")]
 pub fn count(search: impl FnOnce()) {

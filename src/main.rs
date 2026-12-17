@@ -8,6 +8,8 @@ mod nnue;
 mod params;
 mod play;
 mod position;
+#[cfg_attr(not(feature = "tune"), allow(dead_code))]
+mod probe;
 mod relabel;
 mod review;
 mod search;
@@ -56,6 +58,8 @@ fn main() {
     match args.first().map(String::as_str) {
         None => uci::run(),
         Some("bench") => bench::run(args.get(1).and_then(|s| s.parse().ok())),
+        #[cfg(feature = "tune")]
+        Some("probe") => probe::run(&args[1..]),
         Some("perft") => {
             if !perft_suite() {
                 std::process::exit(1);

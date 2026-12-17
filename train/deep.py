@@ -203,6 +203,7 @@ def main():
     ap.add_argument("--only-compare", action="store_true", help="train nothing: measure --compare and stop")
     ap.add_argument("--no-compile", action="store_true")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--device", default="cuda", help="cpu only to try the code on a few positions")
     args = ap.parse_args()
     if args.selftest:
         return selftest(args.selftest)
@@ -210,7 +211,7 @@ def main():
     args.normalise, args.keep_noisy, args.min_ply, args.no_siblings = 0.0, False, 0, not args.siblings
 
     torch.manual_seed(args.seed)
-    device = "cuda"
+    device = args.device
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
@@ -265,7 +266,7 @@ def main():
         saved = torch.load(path, map_location="cpu")
         if isinstance(saved, dict) and saved.get("format") == FORMAT:
             other = load_deep(path, device)
-            with torch.autocast("cuda", dtype=torch.bfloat16):
+            with torch.autocast(device, dtype=torch.bfloat16):
                 errors, _ = measure(lambda chunk, board, bucket, score: other(board, bucket, score))
         else:
             other = T.load_teacher(path, device)
@@ -289,8 +290,8 @@ def main():
     decay = [p for name, p in net.named_parameters() if p.ndim >= 2 and "geometry" not in name and "place" not in name]
     rest = [p for name, p in net.named_parameters() if not (p.ndim >= 2 and "geometry" not in name and "place" not in name)]
     opt = torch.optim.AdamW([{"params": decay, "weight_decay": args.weight_decay}, {"params": rest, "weight_decay": 0.0}],
-                            lr=args.lr, betas=(0.9, 0.98), fused=True)
-    model = net if args.no_compile else torch.compile(net)
+                            lr=args.lr, betas=(0.9, 0.98), fused=device == "cuda")
+    model = net if args.no_compile or device != "cuda" else torch.compile(net)
 
     def lr_at(s):
         if s < args.warmup:
@@ -320,7 +321,7 @@ def main():
 
     def validate():
         net.eval()
-        with torch.autocast("cuda", dtype=torch.bfloat16):
+        with torch.autocast(device, dtype=torch.bfloat16):
             errors, _ = measure(lambda chunk, board, bucket, score: model(board, bucket, score))
         net.train()
         return errors
@@ -337,7 +338,7 @@ def main():
         board, bucket, score, result, trusted, _ = squares(next(stream))
         weight = args.wdl * trusted
         target = (1 - weight) * torch.sigmoid(score / k) + weight * result
-        with torch.autocast("cuda", dtype=torch.bfloat16):
+        with torch.autocast(device, dtype=torch.bfloat16):
             out = model(board, bucket, score)
         loss = ((torch.sigmoid(out) - target) ** 2).mean()
         opt.zero_grad(set_to_none=True)

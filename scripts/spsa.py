@@ -33,6 +33,7 @@ Needs fastchess on the PATH (and on each remote host).
 """
 
 import argparse
+import fnmatch
 import hashlib
 import itertools
 import json
@@ -348,7 +349,7 @@ def main():
     ap.add_argument("--hash", type=int, default=16)
     ap.add_argument("--option", action="append", default=[], metavar="NAME=VALUE",
                     help="fixed UCI option for both sides, e.g. f_piece_corr=1 (repeatable)")
-    ap.add_argument("--only", nargs="*", help="tune just these constants")
+    ap.add_argument("--only", nargs="*", help="tune just these constants (shell patterns: 'l3*' is the last layer)")
     ap.add_argument("--exclude", nargs="*", default=[], help="leave these constants at their values")
     ap.add_argument("--start", action="append", default=[], metavar="NAME=VALUE",
                     help="start a constant elsewhere than its default (validation)")
@@ -390,8 +391,8 @@ def main():
              if (n not in GATED or GATED[n] in on or n in (args.only or []))
              and not (args.nodes and n.startswith("tm_"))     # time management only on a clock
              and n not in args.fixed and n not in args.exclude
-             and (not args.only or n in args.only)]
-    invalid = set(args.only or []) - set(names)
+             and (not args.only or any(fnmatch.fnmatchcase(n, pat) for pat in args.only))]
+    invalid = {pat for pat in args.only or [] if not any(fnmatch.fnmatchcase(n, pat) for n in names)}
     if invalid or not names:
         ap.error(f"unknown or inactive constants: {sorted(invalid)}")
     starts = {n: options[n]["default"] for n in names}

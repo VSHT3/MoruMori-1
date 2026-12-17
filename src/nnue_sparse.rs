@@ -288,12 +288,33 @@ pub mod tune {
         true
     }
 
+    /// A bucket's tuning steps: for a weight 10% of the bucket's mean
+    /// |weight|, for the bias (in `BIAS_UNIT`s) what a weight step does at
+    /// an activation of 30 of 127. The buckets' weights differ about 4x in
+    /// size, so one step for all would hardly move some of them: on
+    /// `qs768kb4-big` a step of 32 moved the evaluation by 0.12 cp in bucket
+    /// 0 and 0.96 cp in bucket 4; these steps move it 0.3 to 1.2 cp in every
+    /// bucket (`scripts/head_probe.py`, 2026-12-17). Without a network, the
+    /// old fixed steps.
+    fn steps(bucket: usize) -> (i32, i32) {
+        match super::super::network() {
+            Some(net) => {
+                let w = &net.heads[bucket].l3_w;
+                let mean = w.iter().map(|v| v.unsigned_abs() as f64).sum::<f64>() / L2 as f64;
+                let step = (mean * 0.1).round().max(1.0);
+                (step as i32, (step * 30.0 / BIAS_UNIT as f64).round().max(1.0) as i32)
+            }
+            None => (32, 8),
+        }
+    }
+
     /// The options and their steps, in the form scripts/spsa.py reads.
     pub fn print_uci_options() {
         let mut names = Vec::new();
         for b in 0..OUTPUT_BUCKETS {
-            names.push((format!("l3b_{b}"), 8));
-            names.extend((0..L2).map(|i| (format!("l3w_{b}_{i}"), 32)));
+            let (weight, bias) = steps(b);
+            names.push((format!("l3b_{b}"), bias));
+            names.extend((0..L2).map(|i| (format!("l3w_{b}_{i}"), weight)));
         }
         for (name, _) in &names {
             println!("option name {name} type spin default 0 min {} max {LIMIT}", -LIMIT);

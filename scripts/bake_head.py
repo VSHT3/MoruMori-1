@@ -26,7 +26,7 @@ def read_values(path):
     text = Path(path).read_text()
     try:
         state = json.loads(text)
-        return {p["name"]: p["theta"] for p in state["params"]}
+        return {name: p["theta"] for name, p in state["params"].items()}
     except (ValueError, KeyError, TypeError):
         pairs = (item.split("=", 1) for item in text.split() if "=" in item)
         return {name.removeprefix("option."): float(value) for name, value in pairs}

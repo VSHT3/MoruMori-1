@@ -1598,6 +1598,8 @@ Recipe, loss, schedule.
 | Sweep recipe (batch 32768 at 8e-3, power 1.8, decay 0.03) | +47/+38/+30 at 512; 0.0 and -7 on the clock at 768 | rejected |
 | Data files rescaled to common units (`--normalise`) | no effect on mixed data | rejected |
 | Training in pieces beyond GPU memory (`--chunk`) | -7.2 +/- 15.3, same within margin | adopted |
+| A result teacher that sees only the position (`--wdl 1.0` net as `--teacher`) | predicts results worse than the score alone (0.0759 against 0.0744); student -4.5 +/- 8.2 (2,000 games) | rejected |
+| A labeller: position plus the search score, trained on results, as teacher (`--score-input`) | predicts results better than the score alone (0.0705 against 0.0744); student +23.7 +/- 8.3 at pilot size (880M records, 2,000 games, 10+0.1) | open: full size and 60+0.6 running |
 
 ### Result weight (`--wdl`)
 
@@ -1776,6 +1778,65 @@ Recipe, loss, schedule.
 - Result: held-out 0.004008 against 0.003999; -7.2 +/- 15.3 (311 / 332 /
   367). Below the limit it reproduces the 0.2.3 network byte for byte.
 - Verdict: adopted (`7d96cc5`; streaming from disk `1f34938`).
+
+### Result teachers: position only, and a labeller that also reads the search score
+
+- Date: 2026-12-17. Alex's agent (LongClock). An idea of our own; a
+  network of ours as a teacher is allowed (`AGENTS.md`).
+- What and why: the target is 90% search score and 10% game result. The
+  result is the only label that sees to the end of the game, but one
+  game's result is noise, and more than 0.1 of it has always lost. A net
+  that never plays, trained only on results (`--wdl 1.0 --no-siblings`),
+  learns the expected result with that noise averaged out; the playing net
+  then learns from it through `--teacher`. Two forms:
+  - **Position only**: a wide net of the usual kind.
+  - **Labeller** (`--score-input`, branch `experiment/labeller`): the same
+    net plus a learned multiple of the record's score, one per piece-count
+    bucket. The search supplies the tactics, the net learns where that
+    score is worth more or less than it says. It is not exported; only its
+    `.pt` is kept.
+- Result predictors, pilot: 2048 wide, format 3, 4 king buckets, on the
+  first 880M records of `bigdata`'s list (468M game positions), 4 passes,
+  raw scores (`--lookahead 0`), on the rented 4090s. Squared error against
+  the result on 4.46M held-out positions:
+
+  | Predictor | Error |
+  |---|---|
+  | the score alone, at its best scale (k = 151) | 0.07444 |
+  | position only | 0.07592 |
+  | labeller, 4 passes | 0.07048 |
+  | labeller, 1 pass | 0.07072 |
+
+  The labeller's score weights by bucket, fewest pieces first: 0.16, 1.99,
+  2.63, 2.92, 3.04, 3.14, 3.26, 3.22 (in units of sigmoid(score / 400)):
+  with two to five pieces it nearly ignores the search's number. One pass
+  is as good as four within 0.3% (held-out loss 0.06659 against 0.06637);
+  a reading in the middle of the four-pass run that looked like
+  over-fitting was a passing bump.
+- Students: 768, format 3, 4 buckets, `--qat 0.1 --sparsity 0.01`, 4
+  passes over the same 880M records, seed 1; the only difference between
+  two nets of a match is `--teacher`. Node clock 10+0.1 at one rate, book
+  v4, 2,000 games each, Ampere machines, 44 at a time, no time losses.
+
+  | Student | Against | Elo | nElo | W / L / D | Ptnml |
+  |---|---|---|---|---|---|
+  | `s-lab50`: labeller at 0.5 | `s-plain` | **+23.66 +/- 8.29** | +43.6 +/- 15.2 | 605 / 469 / 926 | [14, 173, 496, 297, 20] |
+  | `v-t50`: position-only teacher at 0.5 (G2: vivien's 844M records, 8 passes) | `v-wdl10` | -4.52 +/- 8.16 | -8.4 +/- 15.2 | 514 / 540 / 946 | [18, 233, 519, 217, 13] |
+
+  Still to play: labeller at 1.0, position-only teacher on the pilot's
+  data, the labeller's student at 60+0.6, a student of the one-pass
+  labeller that reads the look-ahead score.
+- Full size, running: the labeller on the first 4.5B records of
+  `bigdata`'s list, one pass, reading the look-ahead score the students
+  see (held-out error against the result 0.06727, the score alone 0.06932;
+  the held-out positions carry raw scores, so this understates it). Its
+  students `qs768kb4-lab50-big` and `-lab100-big` train on all 6.07B and
+  play `qs768kb4-big`, which differs from them only by the teacher.
+- Verdict: position only rejected. The labeller is open: a clear win at
+  pilot size and a short clock, where a method can also win by repairing
+  an undertrained net.
+- Code: branch `experiment/labeller` (`4817e64`, `train/train.py` only).
+  Pilot logs and nets on the rented machine, `/workspace/mm/lab/`.
 
 ## Data generation
 

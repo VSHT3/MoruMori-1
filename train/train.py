@@ -1026,6 +1026,12 @@ def main():
     ap.add_argument("--weight-decay", type=float, default=0.1,
                     help="AdamW weight decay: 0.1 gave the lowest held-out loss and the best play "
                          "of 0 to 1.0 (HISTORY.md)")
+    ap.add_argument("--beta1", type=float, default=0.9,
+                    help="AdamW's first-moment decay (Motor measured +4 Elo from 0.95; not tried here before)")
+    ap.add_argument("--over-weight", type=float, default=1.0, metavar="W",
+                    help="weight, in the training loss, of the positions the network rates above their target "
+                         "(1.0: none). Stockfish's trainer weighs those more (its qp_asymmetry); the held-out "
+                         "loss stays plain squared error")
     ap.add_argument("--pin-scale", type=float, default=170.0, metavar="K",
                     help="multiply the finished network's output so that sigmoid(evaluation / K) "
                          "best predicts the results of the games in --pin-data: gives every network "
@@ -1155,11 +1161,11 @@ def main():
         # the current one.
         lr = torch.tensor(args.lr, device=device)
         opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=args.weight_decay,
-                                fused=True, capturable=True)
+                                betas=(args.beta1, 0.999), fused=True, capturable=True)
     else:
         lr = None
         opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=args.weight_decay,
-                                fused=None if args.eager else True)
+                                betas=(args.beta1, 0.999), fused=None if args.eager else True)
     if resumed:
         opt.load_state_dict(resumed["opt"])
         if lr is not None:
@@ -1209,7 +1215,10 @@ def main():
         else:
             out = predict(net, us, them, bucket, score)
         error = torch.sigmoid(out * (SCALE / k)) - target
-        return ((error ** 2).mean() if power == 2.0 else (error.abs() ** power).mean()) + penalty
+        loss = error ** 2 if power == 2.0 else error.abs() ** power
+        if train and args.over_weight != 1.0:
+            loss = loss * torch.where(error > 0, args.over_weight, 1.0)
+        return loss.mean() + penalty
 
     if teacher is not None:
         with torch.no_grad():

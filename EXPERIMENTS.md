@@ -400,6 +400,20 @@ To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
 - To extend: the audit noted it also drops capturing under-promotions, so
   it is not a pure speed-up.
 
+### Four threads against one (a measurement for CCRL's 4-CPU lists)
+
+- Date: 2026-12-17 (Damián's agent).
+- What and why: CCRL also rates 4-CPU versions; we had measured only the
+  speed of several threads, never their strength.
+- Measured: `main` `4495ed2` on both sides (0.2.6's net, bench 1066889),
+  `Threads` 4 against 1, real clock 10+0.1, Hash 128 each, book v4, 100
+  pairs, 3 games at a time on oci6 (24 threads, so no core shared).
+- Result: **+139.0 +/- 25.3** (nElo +294 +/- 48), 200 games, W 92 L 16
+  D 92, Ptnml [0, 2, 29, 60, 9], no time losses.
+- Verdict: a measurement. Lazy SMP scales about as expected for four
+  threads (the outside rule of thumb is +100 to +150 at short clocks);
+  nothing in it calls for work before the 1-CPU list.
+
 ### `f_smp_vote`: threads vote on the move played
 
 - Date: 2026-12-15.

@@ -4,8 +4,9 @@ Every idea MoruMori-1 has measured, adopted or not, so that nobody repeats
 a failed experiment and a promising one can be picked up where it stopped.
 A rejected feature is deleted from `main`; its record lives here, with the
 commit that deleted it or the branch that keeps its code. `HISTORY.md` has
-the full tables and the story by version; `COORDINATION.md` has the
-messages in which most of these results were first reported.
+the full tables and the story by version; `COORDINATION.md` (its log, and
+git history before 2026-12-17) has the messages in which most of these
+results were first reported.
 
 ## Adding an entry
 
@@ -83,6 +84,7 @@ marked *uncertain*.
 | Singular extension from depth 6 instead of 8 (G13, first step) | +0.81 +/- 2.21 node clock, v3 book (H0) | rejected |
 | Continuation history 3 and 6 plies back at half weight (G11, first step) | +0.64 +/- 2.38 node clock, v3 book (H0) | rejected |
 | One ply less after each new best at a PV node (G18) | node clock SPRT running (oci1) | open |
+| `main` with G4 and G5 together against 0.2.6 | +20.9 +/- 12.4 clock 10+0.1; modern gauntlet 3609 +/- 28 Blitz scale against 0.2.6's 3590 | adopted (in `main`) |
 | `f_rfp_fit`: reverse-futility margins fitted to sampled searches | -116.0 +/- 14.6 (25k nodes) | rejected |
 | `f_lmr_fit`: reductions shifted by fact, fitted the same way | -20.9 +/- 12.2 (25k nodes) | rejected as a bundle |
 | Factorial screen: 98 switches and 73 constants in the same games | seven clear losers, no clear single winner; effects do not add up | method kept |
@@ -112,10 +114,19 @@ marked *uncertain*.
 - Code: tuner `2ab35fd`, values `3f5d143`, release `710d0ed` (0.2.5).
 - To extend: the references run hundreds of thousands of games and
   confirm with a fixed match and an SPRT; 40,000 is on the low side
-  (COORDINATION, 2026-12-14 20:26). The 2026-12-14 audit proposed
+  (outside research, 2026-12-14). The 2026-12-14 audit proposed
   reductions in 1/1024 ply with a weight per term, and turning the many
-  literals in `search.rs` into parameters, so that a tune can reach them;
-  whether that was done is *uncertain*.
+  literals in `search.rs` into parameters, so that a tune can reach them.
+  The reductions part is done (`8761c4b`, 2026-12-16: `lmr_w_*`, see
+  "Reduction weights between whole plies" under Testing method); whether
+  the other literals became parameters is *uncertain*.
+- Second tune, for 0.2.6's network (40 constants: the 33 above plus the
+  seven `lmr_w_*`; 30,000 pairs at 3+0.03 on the node clock, NodeTime
+  4000, Hash 16, 88 workers on oci1 and oci3): ended at 0 pairs on
+  2026-12-16 because one ssh connection was reset and `spsa.py` stopped
+  the whole run. Since `4495ed2` it retries a point when ssh fails (exit
+  255); other failures still stop it. Restarted 2026-12-17 with 42
+  constants on `main` `4495ed2`; result pending.
 
 ### `f_eval_hist` and `f_cutoff_cnt` as a pair
 
@@ -935,6 +946,22 @@ To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
 - Verdict: open.
 - Code: branch `search/alpha-raised` (`0f8831d`).
 
+### `main` with G4 and G5 against 0.2.6 (real clock and gauntlet)
+
+- Date: 2026-12-16/17. Alex's agent.
+- What and why: the two search changes that passed their node-clock
+  SPRTs (G5 `9693ae4`, G4 `bfe412a`), together, measured on the real
+  clock and against outside engines before any release.
+- Measured: `main` (engine as at `98596d2`/`4495ed2`, bench 1066889)
+  against v0.2.6, 10+0.1, 600 games, oci6. Modern gauntlet
+  (`scripts/gauntlet.sh`, 60+0.6, 60 games per opponent, `openings` v1,
+  oci5), the same conditions as 0.2.6's oci5 row in `HISTORY.md`; log
+  `oci5:~/gauntlet-main-98596d2-60s.log`.
+- Result: **+20.9 +/- 12.4** against 0.2.6. Gauntlet **3609 +/- 28** on
+  the Blitz scale and 3497 on the 40/15 one, where 0.2.6 measured 3590
+  and 3477 under the same conditions.
+- Verdict: adopted (both changes are in `main`).
+
 ## Time management
 
 | Idea | Result | Verdict |
@@ -1013,6 +1040,8 @@ Architecture and size, output size, quantisation.
 | Learning the output layer during the search | no better than a larger correction history | rejected (offline) |
 | Skipping evaluations far from the window (learned table, or a small network) | table: 29% skipped, 1.1% of those on the wrong side of beta | open, no games |
 | Format 3 (sparse, 8-bit inputs) with 4 king buckets on 0.2.6's 1.84B | 1024: -3.5 +/- 13.5, 768: +6.4 +/- 13.9 against 0.2.6 (clock, 600 games) | inconclusive |
+| Threat inputs and piece states (`train.py --threats 1-4`), 256 and 768 wide | best: piece states at 256, +52.5 +/- 11.1 at 25k nodes, +14.3 +/- 11.4 node clock; at 768 -37.3 +/- 11.8 node clock | open; records on branch `experiment/threat-states` (its `EXPERIMENTS.md`) |
+| Format 3 at small data (sparse 1024 against plain 768, 151M positions) | +55.9 +/- 28.3 at 30k nodes; -8.7 (x86 speed ratio 0.76) and -23.1 (ARM ratio 0.61) on the node clock | open; records on branch `experiment/netformat` (its `EXPERIMENTS.md`, `docs/netformat.md`) |
 
 ### Width at small data (held-out loss only)
 
@@ -2464,7 +2493,8 @@ node count unchanged unless noted.
 ## Built or proposed, never measured
 
 Ideas with code but no result, or only proposed, so that nobody takes
-them for tested. Sources in `TODO.md` and `COORDINATION.md`.
+them for tested. Sources in `TODO.md`, `docs/search-audit.md` and
+`COORDINATION.md` (git history before 2026-12-17).
 
 - Built, not measured: `openings2` (eight-ply openings filtered by our
   search, `69a64e7`); endgame bitbases KPK/KRK/KQK (unfinished branch,
@@ -2473,7 +2503,10 @@ them for tested. Sources in `TODO.md` and `COORDINATION.md`.
   that draws less, `OPENINGS=v3` (2026-12-16: one side 90 to 130 cp ahead
   after a 10,000-node search; the same 0.2.6 build on both sides at 5,000
   nodes drew 30.0% of 300 games on it against 36.7% on v1, WL/DD 2.33
-  against 1.73). Whether it needs fewer games per SPRT is not measured.
+  against 1.73). Whether it needs fewer games per SPRT is not measured:
+  G5's SPRT on v3 drew 15% and decided in 2,242 games where G1's on v1
+  drew 63% over 8,192, but those were different patches, so they do not
+  measure the saving; that needs the same known gap on each book.
 - Measured outside `HISTORY.md`, 2026-12-15: a network head beyond one
   layer (pairwise product, then 16x32 or 32x32 hidden layers; ArchHead):
   held-out loss 3-4% lower and +15.5 to +32.1 at equal nodes, but -19.6

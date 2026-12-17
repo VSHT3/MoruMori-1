@@ -208,7 +208,7 @@ one thread.
 ## 3. Earlier rejections that deserve a retest
 
 Each of these was decided at fixed nodes only, on too few games, or with an
-implementation flaw that the audit of 2026-12-14 15:15 (`COORDINATION.md`)
+implementation flaw that the audit of 2026-12-14 15:15 (`COORDINATION.md` at `40fe1b2`)
 had already pointed out.
 
 | Experiment | Recorded result | Why it is not settled | Retest |
@@ -275,4 +275,4 @@ follows it, and every earlier item adds terms the tune should see.
   linked from SF 6b782211.
 - Chess Programming Wiki, "Static Evaluation Correction History".
 - Our `EXPERIMENTS.md`, `HISTORY.md`, `TODO.md` and the audit and research
-  entries of 2026-12-14 15:15 and 20:26 in `COORDINATION.md`.
+  entries of 2026-12-14 15:15 and 20:26 in `COORDINATION.md` (`git show 40fe1b2:COORDINATION.md`).

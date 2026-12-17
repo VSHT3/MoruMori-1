@@ -139,6 +139,21 @@ constants are re-tuned (SPSA).
   on that of the 40/15 list** (240 games; a local estimate, not a list
   rating). That is 0.2.4's 3647 +/- 35 within the margins: the +23 of the
   direct match does not show against these two opponents.
+- CCRL: Graham Banks asked in the 0.2.3 topic (2026-12-15) for the
+  source by email. Damián sent 0.2.5's (only what builds the binary:
+  `src/`, `build.rs`, `Cargo.toml`, `Cargo.lock`, the bundled net,
+  `BUILD.txt`; commit `2b7b0c7`, bench 1233796) on 2026-12-15 at 21:29
+  UTC, and the AVX2 Windows package from `scripts/ccrl.py prepare`
+  (SHA-256 `da9ab9de...dc0d`) as a Google Drive file shared with Graham
+  only, since Gmail blocks .exe files. His source reviewers: "not a clone
+  of any rust engine I'm aware of". Asked whether the engine is LLM coded,
+  we answered on 2026-12-16 (11:05 UTC, text agreed by both sides): yes,
+  AI coding agents wrote most of the code with the two of us directing;
+  every change is kept or dropped on matches between our own builds; no
+  code or weights from other engines. Most CCRL testers prefer engines
+  with little LLM help, so testing may take longer. Nothing of 0.2.5 is
+  public: the forum post links 0.2.3, and a public link needs "publish for
+  CCRL". The exe Graham has still defaults to Move Overhead 10.
 - Measured the same day, not in this version:
   - 768 wide on 1.69B positions (half of them at 312 or 156 nodes) with the
     sweep recipe (batch 32768 at lr 8e-3, loss power 1.8, weight decay
@@ -271,6 +286,16 @@ positions made at half the node budget.
 - The match used the 512-wide test binary loading this network; the
   release build gives the same node count with it, so it is the same
   player.
+- CCRL request (Damián, 2026-12-14 22:44 UTC): one post as a new CCRL
+  Public topic for 40/15 and Blitz, approved within minutes:
+  https://kirill-kryukov.com/chess/discussion-board/viewtopic.php?t=19604.
+  It gives the gauntlet figure above as a local estimate. The Windows
+  build is profile-guided, `x86-64-v3` without BMI2 (the earlier `+avx2`
+  alone had a software popcount), and offers only Hash, Threads, Move
+  Overhead and EvalFile. The CCRL author sticky asks for AVX2 .exe files,
+  says 256 MB / 1 core defaults help (the default Hash is 256 MB since
+  0.2.4), and the 128th Amateur Series starts between Christmas and New
+  Year, so expect a wait. Read that topic before opening another.
 - Not in this version: a 768-wide network on the same data, +22 over this
   one at equal nodes but 8% slower, so about level on the clock for now.
 
@@ -1267,6 +1292,17 @@ of the way back in 4,400 games at 5,000 nodes (140 against 75 is only
 searches want, not to be applied. The real run is on the node clock at
 3+0.03 (`NodeTime=4000`), 33 constants including the three of time
 management, 768 on everything, started 2026-12-15 12:00 UTC.
+
+**Reviewing positions where our evaluation dropped (2026-12-14, Damián's
+agent, 0.1.0).** `review` on the 60-game match of 0.1.0 against the
+frozen hand evaluation (1+0.01) flagged 8 leads at 150k nodes per search
+and 12 at 450k; five had the same alternative at both budgets, four of
+them quiet moves. The selection is biased towards evaluation drops, so
+these are neither labels nor proof of a quiet-move weakness. Kept for
+diagnostics only, never for training:
+`1k1rr3/1pp4p/2n5/pNPP1p2/8/P3q3/1PQ3P1/K2R1B2 w - - 2 27`, played d5c6
+where both reviews preferred d5d6 (child scores from White's side at
+450k: -645 against -132 cp).
 
 **Measurements made before the project-only rule** (kept as history; since
 2026-12-14 outside engines are allowed again for strength estimates only,

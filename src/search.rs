@@ -1163,7 +1163,7 @@ impl Worker {
             if !root && best_score > -MATE_IN_MAX && pos.has_non_pawn_material(pos.stm) {
                 let lmr_depth = (depth - lmr(true, depth, tried)).max(0);
                 if quiet {
-                    if tried as i32 >= (3 + depth * depth) / (2 - improving as i32) {
+                    if tried as i32 >= (lmp_base() + depth * depth) * lmp_mul() / 100 / (2 - improving as i32) {
                         picker.skip_quiets = true;
                         continue;
                     }
@@ -1353,8 +1353,9 @@ impl Worker {
             if !best_move.is_noisy() {
                 self.stack[s].killer = best_move;
                 self.update_quiet(pos, best_move, &rows, bonus, threats);
+                let malus = bonus * hist_malus() / 100;
                 for &q in &quiets[..n_quiets] {
-                    self.update_quiet(pos, q, &rows, -bonus, threats);
+                    self.update_quiet(pos, q, &rows, -malus, threats);
                 }
             } else {
                 gravity(&mut self.capt_hist[capt_index(pos, best_move)], bonus);
@@ -1443,11 +1444,11 @@ impl Worker {
                 let t = t.saturating_sub(limits.overhead).max(1);
                 let inc = limits.inc[pos.stm];
                 let base = match limits.movestogo {
-                    Some(mtg) => t / mtg.clamp(1, 40) + inc * 3 / 4,
-                    None => t / 22 + inc * 3 / 4,
+                    Some(mtg) => t / mtg.clamp(1, 40) + inc * tm_inc() as u64 / 100,
+                    None => t / tm_div() as u64 + inc * tm_inc() as u64 / 100,
                 };
                 soft_ms = (base * tm_soft() as u64 / 100).min(t);
-                self.hard_ms = (base * 4).min(t * 6 / 10).max(1);
+                self.hard_ms = (base * tm_hard() as u64 / 10).min(t * 6 / 10).max(1);
                 managed = true;
                 if legal.len == 1 {
                     soft_ms = soft_ms.min(1);

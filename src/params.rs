@@ -73,6 +73,10 @@ params! {
     // Futility pruning of quiet moves: base + mult * reduced depth.
     fut_base = 96, 20, 250, 12.0;
     fut_mult = 85, 40, 180, 7.0;
+    // Late move pruning: quiets tried before the rest are skipped,
+    // (base + depth^2) * mul / 100, half of it when not improving.
+    lmp_base = 3, 0, 12, 0.7;
+    lmp_mul = 100, 40, 250, 8.0;
     // History pruning threshold per ply (negated).
     hist_prune = 4179, 1500, 8000, 300.0;
     // Exchange pruning: quiets lose see_quiet * d^2, captures see_noisy * d.
@@ -107,6 +111,8 @@ params! {
     hist_mult = 321, 100, 900, 25.0;
     hist_sub = 239, 0, 700, 30.0;
     hist_max = 2347, 1000, 4500, 160.0;
+    // Percent of it that the quiets tried before the cutoff lose.
+    hist_malus = 100, 30, 250, 8.0;
 
     // Quiet move ordering: bonus for a direct check, and for taking a piece
     // out of reach of a cheaper attacker (malus for moving into one), as
@@ -126,6 +132,11 @@ params! {
     tm_soft = 79, 30, 120, 4.0;
     tm_stability = 5, 0, 10, 0.5;
     tm_nodes = 146, 80, 220, 7.0;
+    // The per-move budget is time / tm_div + tm_inc percent of the increment;
+    // a move never takes more than tm_hard tenths of that budget.
+    tm_div = 22, 12, 40, 1.0;
+    tm_inc = 75, 30, 110, 4.0;
+    tm_hard = 40, 15, 90, 3.0;
 
     // Strength of the minor-piece and major-piece correction histories, in
     // 1/256ths.

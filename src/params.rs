@@ -158,6 +158,9 @@ params! {
     // A reduced search that beat alpha and was searched again teaches the
     // continuation histories whether the move held at full depth.
     f_post_lmr = 0, 0, 1;
+    // A hash move that proves not to be singular: the quiet move that beat the
+    // singular bound is tried as the killer, ahead of the other quiets.
+    f_se_alt = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

@@ -1216,6 +1216,13 @@ impl Worker {
                         self.keys.pop();
                         return 0;
                     }
+                    // The search without the hash move left the quiet move
+                    // that beat the bound, if any, in this ply's killer slot.
+                    // The picker took its killer before that and has not
+                    // reached it yet.
+                    if f_se_alt() != 0 && score >= s_beta {
+                        picker.killer = self.stack[s].killer;
+                    }
                     if score < s_beta {
                         ext = 1;
                         if !pv_node && score < s_beta - se_double() && self.stack[s].double_exts <= 8 {

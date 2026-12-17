@@ -254,7 +254,10 @@ params! {
     f_hist_stat = 0, 0, 1; // histories are rewarded with the surprise, not the depth alone
     f_rfp_fit = 0, 0, 1; // reverse futility with the margins the probes ask for, the same at every depth
     f_quiet_gate = 0, 0, 1; // one fitted rule instead of the four that prune quiets
-    f_lmr_fit = 0, 0, 1; // reductions moved between the moves of a node as the probes ask
+    f_fit_loses = 0, 0, 1; // quiets that lose material are reduced a ply more than the rest
+    f_fit_hit = 0, 0, 1; // with a piece attacked: saving it is reduced less, anything else more
+    f_fit_back = 0, 0, 1; // moves straight back and into pawn attacks more, recaptures less
+    f_fit_sib = 0, 0, 1; // more once a move has landed far from the static evaluation
     rfp_fit_base = 100, 0, 300;
     gate_shift = 0, -4096, 4096;
     gate_tilt = 0, -1000, 1000;
@@ -269,7 +272,6 @@ params! {
     gate_check = -80, -4000, 4000;
     f_gate_hit = 0, 0, 1; // the gate knows which pieces stand attacked
     rfp_floor = 0, 0, 200;
-    lmr_fit_pct = 100, 0, 200;
     qs_see_thr = 0, -200, 200;
     qs_caps = 64, 1, 64;
     lmr_min_depth = 2, 1, 6;

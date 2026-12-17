@@ -462,6 +462,8 @@ struct Picker {
     counter: Move,
     /// Moves of the piece on this square come first (64: none).
     rescue: usize,
+    /// Our pieces that something cheaper attacks, once quiets are generated.
+    hit: u64,
     /// Ordering score of the last quiet handed out; no later one has more.
     last: i32,
     /// Ordering score of the last quiet handed out beyond its history.
@@ -488,6 +490,7 @@ impl Picker {
             ply: LOW_PLY,
             counter: Move::NONE,
             rescue: 64,
+            hit: 0,
             last: INF * 64,
             bonus: 0,
             unsorted_exchanges: false,
@@ -659,6 +662,7 @@ impl Picker {
                     let start = self.list.len;
                     pos.gen_moves(&mut self.list, false, true);
                     let danger = Danger::new(pos);
+                    self.hit = danger.threatened;
                     for i in start..self.list.len {
                         let m = self.list.get(i);
                         let piece = pos.piece_on(m.from());
@@ -1841,8 +1845,6 @@ impl Worker {
         let lmp_more = bank::term(bank::LMP, facts);
         let gate = f_quiet_gate() != 0 && depth <= GATE_DEPTH && alpha.abs() < MATE_IN_MAX;
         let mut gate_at = (INF, 0);
-        // Our pieces that something cheaper attacks, once a reduction asks.
-        let mut hit = None;
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
         let mut tried = 0usize;
@@ -1929,18 +1931,16 @@ impl Worker {
                     let place = GATE[depth as usize][tried.min(63)].load(Relaxed) + gate_at.1;
                     let h = hist.clamp(-24_000, 24_000);
                     let mut chance = place + h * gate_hist() / 8192 + h.min(0) * gate_hist_neg() / 8192;
-                    if f_gate_hit() != 0 {
-                        let hit = *hit.get_or_insert_with(|| threatened(pos, pos.stm));
-                        if hit != 0 {
-                            chance += if hit & bit(mv.from()) != 0 { 700 } else { -1500 };
-                        }
+                    let known = f_gate_hit() != 0 && picker.hit != 0;
+                    if known {
+                        chance += if picker.hit & bit(mv.from()) != 0 { 700 } else { -1500 };
                     }
                     if chance < 0 {
                         // Later quiets are ordered by history, with a little
                         // for checks and attacked pieces: none has more.
                         let h = picker.last.min(24_000);
                         let best_left = place + h * gate_hist() / 8192 + h.min(0) * gate_hist_neg() / 8192;
-                        picker.skip_quiets = best_left < 0 && f_gate_hit() == 0 && !visit_all;
+                        picker.skip_quiets = best_left + 700 * (known as i32) < 0 && !visit_all;
                         continue;
                     }
                     if chance < gate_see()
@@ -2150,23 +2150,27 @@ impl Worker {
                     }
                 }
                 r -= 768 * (f_tt_failed() != 0 && tt_failed) as i32;
-                if f_lmr_fit() != 0 && quiet {
-                    let (from, to) = (mv.from(), mv.to());
-                    let hit = *hit.get_or_insert_with(|| threatened(pos, pos.stm));
+                // Each of these four is centred on zero by how often it applies.
+                if f_fit_loses() != 0 && quiet {
+                    r += 1000 * !pos.see_ge(mv, 0) as i32 - 89;
+                }
+                if f_fit_hit() != 0 && quiet {
+                    let saves = picker.hit & bit(mv.from()) != 0;
+                    r += if saves { -200 } else { 900 * (picker.hit != 0) as i32 } - 133;
+                }
+                if f_fit_back() != 0 && quiet {
                     let before = self.stack[s - 2].mv;
-                    let mut x = -500;
-                    x += 1090 * !pos.see_ge(mv, 0) as i32;
-                    x += if hit & bit(from) != 0 { -210 } else { 960 * (hit != 0) as i32 };
-                    x += 660 * (pos.piece_on(from) % 6 != PAWN
-                        && pawn_attacks(pos.stm, to) & pos.pieces[PAWN] & pos.colors[pos.stm ^ 1] != 0) as i32;
-                    x += 370 * (!before.is_none() && before.to() == from && before.from() == to) as i32;
-                    x -= 550 * (!self.stack[s - 1].mv.is_none() && to == self.stack[s - 1].mv.to()) as i32;
-                    x += 490 * (hist > 8000) as i32;
-                    if !in_check && best_score.abs() < MATE_IN_MAX {
-                        let gap = best_score - static_eval;
-                        x += 880 * (gap > 60) as i32 + 540 * (gap < -60) as i32;
-                    }
-                    r += x * lmr_fit_pct() / 100;
+                    let last = self.stack[s - 1].mv;
+                    r += 370 * (!before.is_none() && before.to() == mv.from() && before.from() == mv.to()) as i32;
+                    r += 500
+                        * (pos.piece_on(mv.from()) % 6 != PAWN
+                            && pawn_attacks(pos.stm, mv.to()) & pos.pieces[PAWN] & pos.colors[pos.stm ^ 1] != 0)
+                            as i32;
+                    r -= 550 * (!last.is_none() && mv.to() == last.to()) as i32 + 29;
+                }
+                if f_fit_sib() != 0 && quiet && !in_check && best_score.abs() < MATE_IN_MAX {
+                    let gap = best_score - static_eval;
+                    r += 880 * (gap > 60) as i32 + 540 * (gap < -60) as i32 - 295;
                 }
                 if f_capt_victim() != 0 && mv.is_capture() && !mv.is_en_passant() {
                     r -= SEE_VALUE[pos.piece_on(mv.to()) % 6];

@@ -126,6 +126,15 @@ params! {
     tm_soft = 82, 30, 120, 4.0;
     tm_stability = 5, 0, 10, 0.5;
     tm_nodes = 148, 80, 220, 7.0;
+    // Time: the per-move budget is clock / tm_div + tm_inc percent of the
+    // increment; the hard stop is tm_hard tenths of that budget, at most
+    // tm_cap percent of the clock; tm_stab_base is the stability factor (in
+    // percent) before the best move has repeated.
+    tm_div = 22, 12, 40, 1.5;
+    tm_inc = 75, 30, 100, 5.0;
+    tm_hard = 40, 20, 120, 6.0;
+    tm_cap = 60, 30, 85, 4.0;
+    tm_stab_base = 130, 100, 260, 8.0;
 
     // Strength of the minor-piece and major-piece correction histories, in
     // 1/256ths.

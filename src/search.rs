@@ -1501,12 +1501,13 @@ impl Worker {
             } else if let Some(t) = limits.time[pos.stm] {
                 let t = t.saturating_sub(limits.overhead).max(1);
                 let inc = limits.inc[pos.stm];
+                let add = inc * tm_inc() as u64 / 100;
                 let base = match limits.movestogo {
-                    Some(mtg) => t / mtg.clamp(1, 40) + inc * 3 / 4,
-                    None => t / 22 + inc * 3 / 4,
+                    Some(mtg) => t / mtg.clamp(1, 40) + add,
+                    None => t / tm_div() as u64 + add,
                 };
                 soft_ms = (base * tm_soft() as u64 / 100).min(t);
-                self.hard_ms = (base * 4).min(t * 6 / 10).max(1);
+                self.hard_ms = (base * tm_hard() as u64 / 10).min(t * tm_cap() as u64 / 100).max(1);
                 managed = true;
                 if legal.len == 1 {
                     soft_ms = soft_ms.min(1);
@@ -1584,7 +1585,7 @@ impl Worker {
                     let frac = self.root_nodes[result.best.from_to()] as f64 / self.nodes.max(1) as f64;
                     let mut scale = (1.5 - frac)
                         * (tm_nodes() as f64 / 100.0)
-                        * (1.3 - tm_stability() as f64 / 100.0 * stability.min(10) as f64);
+                        * (tm_stab_base() as f64 / 100.0 - tm_stability() as f64 / 100.0 * stability.min(10) as f64);
                     if f_tm_fall() != 0 && score.abs() < MATE_IN_MAX {
                         // More time while the score falls, measured against the
                         // last iteration and against the previous search.

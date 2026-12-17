@@ -2008,6 +2008,8 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | `relabel` and `labellab`: label quality offline | reproduces the budget results, not look-ahead | adopted as instrument |
 | SPSA checked against known answers | placebos stayed; shallow runs mislead | adopted (tune on the node clock) |
 | Reduction weights between whole plies (rounding by the child's hash) | fractional `lmr_w_*` can change rounding frequency; default bench unchanged | adopted |
+| The price of speed at three clocks (`main` at half its node rate) | half speed costs 68.0 +/- 11.6 at 10+0.1, 47.2 +/- 9.9 at 60+0.6, 20.3 +/- 7.6 at 180+1.8 (v3) | adopted as the yardstick for anything that trades speed |
+| Strength at equal nodes against the modern four | 41.5% over 240 games at 1M nodes (about -60); we are 1.1 to 1.9 times their speed | measurement; 4M round running |
 
 ### Opening book v4: one side leads by 40 to 75 cp
 
@@ -2260,6 +2262,77 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   find weaknesses and to compare networks trained the same way.
 - Verdict: kept as a diagnosis.
 - Code: branch `experiment/tree-lab`, `train/treelab/README.md`.
+
+### The price of speed at three clocks
+
+- Date: 2026-12-17. Alex's agent (LongClock).
+- What and why: every change that buys evaluation with speed had lost at
+  our short clocks (format 3, piece states at 768, 1024 wide, 16 buckets),
+  and CCRL searches 10 to 40 times more nodes per move than those tests. If
+  speed is worth less the longer the game, we were rejecting networks at
+  the wrong depth. Measured directly: `main` (bench 1066889) against
+  itself with half the node rate.
+- Measured: oci2 (Ampere, 44 games at a time, datagen paused), node clock,
+  `NodeTime` 812 against 1624 (the host's idle median of nine benches),
+  book v3 with the same 300 opening pairs at every clock (`-srand
+  20261217`), 600 games each, Fishtest adjudication, no time losses. Nodes
+  per move at the full rate, early in the game: about 0.9M, 5.4M and 16M.
+
+  | Clock | Hash | Elo of the half-speed side | nElo | W / L / D | Ptnml |
+  |---|---|---|---|---|---|
+  | 10+0.1 | 32 | -68.0 +/- 11.6 | -167 +/- 28 | 177 / 293 / 130 | [7, 108, 179, 6, 0] |
+  | 60+0.6 | 256 | -47.2 +/- 9.9 | -134 +/- 28 | 213 / 294 / 93 | [2, 82, 211, 5, 0] |
+  | 180+1.8 | 256 | -20.3 +/- 7.6 | -74 +/- 28 | 252 / 287 / 61 | [0, 42, 251, 7, 0] |
+
+- Result: a doubling of speed is worth less than a third as much at
+  180+1.8 as at 10+0.1 (in Elo; 0.44 in normalised Elo). The numbers are on
+  v3 and compare with each other only: the same gap at 10+0.1 measured
+  nElo -234 on v4 and -204 on v1 (K, "Opening book v4").
+- What follows:
+  - A network that is s doublings slower pays about 68 s at 10+0.1, 47 s at
+    60+0.6 and 20 s at 180+1.8 (v3 scale). `qs768kb4` (x86 ratio 0.916,
+    0.13 doublings) pays about 9, 6 and 3; a net at half the speed pays 68,
+    47 and 20. Judge such networks at 60+0.6 or longer, with the candidate
+    at its own rate.
+  - Constants tuned at 3+0.03 are tuned for a search in which speed is
+    worth three times what it is worth at CCRL's depth. The next SPSA runs
+    at a longer node clock.
+- Verdict: adopted as the yardstick.
+- Code: none. Logs and games: `oci2:~/lt/d-10`, `d-60`, `d-180` (`.log`,
+  `.pgn`), `chain.log`.
+- To extend: the same three clocks for a pure evaluation gap (two nets of
+  equal speed) would say whether evaluation gains keep their size with
+  depth; `e768-10` against `e768-60` is the first pair.
+
+### Strength at equal nodes against outside engines (Q)
+
+- Date: 2026-12-17. Alex's agent (LongClock). Measurement only
+  (`AGENTS.md`): games in Nimue `data/strength/*-q1m-*`, used for nothing
+  else.
+- What and why: how much of our standing against the modern set of
+  `scripts/gauntlet.sh` is speed, which long games discount, and how much is
+  quality per node, which a larger evaluation and a better search buy.
+  Every engine searches the same fixed number of nodes per move.
+- Measured: `main` (bench 1066889), Nimue's fast cores, 8 at a time, book
+  v1, Hash 64, 60 games per opponent at 1,000,000 nodes per move. Speed
+  from the games' own move times (median, 1M nodes).
+
+  | Opponent | W / L / D | Score | Elo | Their speed | Ours |
+  |---|---|---|---|---|---|
+  | RubiChess 20240817 | 4 / 23 / 33 | 34.2% | -114 +/- 52 | 2.16M nps | 3.81M |
+  | Stockfish 12 | 11 / 23 / 26 | 40.0% | -70 +/- 65 | 2.73M | 4.00M |
+  | Seer 2.8.0 | 8 / 18 / 34 | 41.7% | -58 +/- 42 | 2.18M | 4.07M |
+  | Koivisto 9.0 | 13 / 13 / 34 | 50.0% | 0 +/- 39 | 3.68M | 4.15M |
+
+- Result: 99.5 of 240 points, 41.5%, about -60 at equal nodes. On the
+  clock at 60+0.6 against the same four, 0.2.6 scored 40.6% and `main`
+  about 19 Elo more (`HISTORY.md`, 0.2.6; "`main` with G4 and G5"). So
+  the deficit at equal nodes is about the deficit on the clock: we are 1.1
+  to 1.9 times as fast as these engines, not several times, and that
+  speed shows as little or nothing here (within these margins).
+- Verdict: a measurement. The gap to this group is quality per node. The
+  4M-node round (running) says whether it grows with depth.
+- Code: none; `~/lt/q.sh` and `~/lt/q.log` on Nimue.
 
 ## Infrastructure
 

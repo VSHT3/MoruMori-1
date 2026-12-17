@@ -67,7 +67,10 @@ fleet's self-play rate in the middle, and so are the Kaggle and Modal
 accounts, lit while one of their sessions or apps runs. Each account shows
 how much it has left: Oracle and Modal spend and Kaggle hours are read
 live, and the rest is worked out from the figures in
-`dashboard/fleet.json`. **Storage**, at the bottom, is Nimue's `data/`,
+`dashboard/fleet.json`. Training machines and those with more than 64
+threads get a full-width box. Kaggle accounts marked `no_gpu` there share
+one box and stay out of the GPU hours. A Codespace's state shows only on a
+dashboard run under its owner's `gh` login. **Storage**, at the bottom, is Nimue's `data/`,
 where the copy loops gather every machine's self-play: how much each
 provider made, the rescored copies, earlier runs, the rest of the disk and
 the free space, and how long until the disk guard stops the copies at the

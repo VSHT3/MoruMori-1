@@ -2470,6 +2470,9 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | Reduction weights between whole plies (rounding by the child's hash) | fractional `lmr_w_*` can change rounding frequency; default bench unchanged | adopted |
 | The price of speed at three clocks (`main` at half its node rate) | half speed costs 68.0 +/- 11.6 at 10+0.1, 47.2 +/- 9.9 at 60+0.6, 20.3 +/- 7.6 at 180+1.8 (v3) | adopted as the yardstick for anything that trades speed |
 | Strength at equal nodes against the modern four | 41.5% over 240 games at 1M nodes and again at 4M (about -60 both); we are 1.1 to 1.9 times their speed | measurement |
+| A ruler: our scores and moves against a deep outside search, beside the four gauntlet engines | at depth 1 our moves are the best of the five and our scores rank positions worst but one; at 1M nodes our scores are still the least accurate (0.895 against 0.907 to 0.934), most of all in balanced positions (0.775 against 0.80 to 0.86) | a diagnosis: the evaluation's level between unlike positions, not its choice between like ones |
+| Where the gauntlet games are lost (both engines' scores in the games) | 80 to 85% of the decisive turns come with 25 to 32 pieces on the board, 1 to 4% with 14 or fewer; one loss in ten shows a sudden drop; the labeller's net sees turns as early as its opponents, 0.2.6's did not | a diagnosis: slow outplaying in full positions |
+| Gain from four times the nodes, ours against RubiChess's (each against itself, 4M v 1M) | ours +142 +/- 48 (80 games), RubiChess +86 +/- 37 (62); stopped for the data | measurement: our search does not stop paying with nodes |
 
 ### Opening book v4: one side leads by 40 to 75 cp
 
@@ -2833,6 +2836,154 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   students are rated the same way as they are written.
 - Code: `gaunt.sh` on the machine (the settings of `scripts/gauntlet.sh`
   with a core list and a net); logs as above.
+
+### A ruler: our scores and moves against a deep outside search
+
+- Date: 2026-12-17. Alex's agent (second session). Measurement only
+  (`AGENTS.md`): Stockfish 17.1 (its release binary, Nimue `~/lt/oracle/`)
+  is the reference and is used for nothing else; nothing from it reaches
+  training, tuning or test positions.
+- What and why: at equal nodes we stand about 60 Elo behind the four
+  gauntlet engines ("Strength at equal nodes"). Is that the evaluation or
+  the search, and in which positions? Every engine is asked the same
+  positions at the same node budgets; the reference at many more nodes says
+  what each position and each chosen move is worth.
+- Measured: 591 positions of the equal-node games (`probe.py`; 3,000 were
+  planned, the rest gave way to the data generation), reference at 3M
+  nodes; our build with three nets (`main` = 0.2.6's, the plain big net,
+  `qs768kb4-lab50-big`) and the four engines at depth 1 (evaluation after
+  quiescence), 10k, 100k and 1M nodes. Rank correlation of the engine's
+  score with the reference's (Spearman; free of each engine's scale), and
+  what the engine's move loses by the reference. `d1.py` puts any net on
+  it at depth 1 in seconds; `rep2.py`, `rep3.py` split by kind of position;
+  `probe_s.py` (320 positions, reference at 10M) asks 1M and 8M.
+
+  | Rank correlation | depth 1 | 10k | 100k | 1M | balanced only (reference within 100 cp, 373 positions): depth 1 | 100k | 1M |
+  |---|---|---|---|---|---|---|---|
+  | ours, 0.2.6's net | 0.669 | 0.757 | 0.807 | 0.865 | 0.453 | 0.637 | 0.736 |
+  | ours, plain big net | 0.701 | 0.794 | 0.838 | 0.882 | 0.489 | 0.689 | 0.763 |
+  | ours, `lab50-big` | 0.708 | 0.798 | 0.847 | 0.895 | 0.506 | 0.690 | 0.775 |
+  | Stockfish 12 | 0.696 | 0.812 | 0.891 | 0.934 | 0.466 | 0.768 | 0.863 |
+  | Koivisto 9.0 | 0.736 | 0.797 | 0.875 | 0.907 | 0.519 | 0.739 | 0.802 |
+  | Seer 2.8.0 | 0.761 | 0.823 | 0.913 | 0.933 | 0.549 | 0.807 | 0.850 |
+  | RubiChess 20240817 | 0.770 | 0.805 | 0.915 | 0.934 | 0.574 | 0.809 | 0.850 |
+
+  | Centipawns lost by the move played | depth 1 | 10k | 100k | 1M |
+  |---|---|---|---|---|
+  | ours, 0.2.6's net / big / `lab50-big` | 29.4 / 30.6 / 33.4 | 14.7 / 14.0 / 12.7 | 9.1 / 10.1 / 9.4 | 7.7 / 7.5 / 7.5 |
+  | Stockfish 12 | 40.5 | 18.0 | 9.6 | 7.0 |
+  | Koivisto 9.0 | 39.4 | 18.0 | 9.6 | 8.6 |
+  | Seer 2.8.0 | 39.1 | 19.9 | 10.2 | 6.7 |
+  | RubiChess 20240817 | 36.2 | 22.7 | 8.8 | 5.4 |
+
+  Winning chances lost per move at 1M nodes, in balanced positions with 13
+  or more pieces whose best move is quiet (161 positions, so about +/-
+  0.15): ours 0.71 (0.2.6's net), 0.73 (big), 0.88 (`lab50-big`);
+  Stockfish 12 0.60, Koivisto 0.69, Seer 0.53, RubiChess 0.35.
+- Result:
+  - Without search our moves are the best of the five (29 to 33 cp lost
+    against 36 to 40), and our scores rank positions worst but one (0.67
+    to 0.71 against 0.74 to 0.77; Stockfish 12 0.70). So the evaluation
+    tells like positions apart (the children of one position) better than
+    theirs, and unlike positions worse: its level drifts from one kind of
+    position to another. Positions beside the game teach the first; only
+    results teach the second, which fits the labeller's gain.
+  - With search the others' scores come closer to the reference faster
+    than ours: at 1M nodes ours are where theirs are at about 100k (0.895
+    against 0.891 to 0.915), and in balanced positions the gap is widest
+    (0.775 against 0.80 to 0.86). Our moves at 1M lose about what theirs
+    do overall, and about twice RubiChess's in balanced positions with
+    many pieces. The net ladder is in the order of the games (0.2.6's <
+    big < labeller).
+  - Cautions. The reference is a Stockfish: Stockfish 12 and RubiChess
+    share a line of training data with it and may rank like it for that
+    reason; Seer and Koivisto do not, and are ahead of us too. 591
+    positions give a rank correlation about +/- 0.03 and the per-kind
+    move losses far more. The 320-position table at 1M and 8M (ours 4.65
+    -> 4.53 cp lost, the others 5.0 to 6.7 -> 4.1 to 4.9) ends every
+    engine near 4.5, which is most likely the reference's own floor at
+    10M nodes; "our search stops improving past 1M" was read out of it
+    and the games below say otherwise.
+- Verdict: a diagnosis, not a result. It names the evaluation's level
+  between unlike, balanced, full positions as the deficit, and it is a
+  screen for nets (seconds a net); matches decide. LongClock's larger set
+  on our own node-clock games (the rented lane, `/workspace/lane/ruler/`)
+  continues it: depth sweeps and targets, recorded by that session.
+- Code: none in the repository; Nimue `~/lt/oracle/` (scripts, `q591.jsonl`,
+  `s.jsonl`, `s.report`).
+
+### Where the gauntlet games are lost
+
+- Date: 2026-12-17. Alex's agent (second session). Measurement only: the
+  games of "Gauntlet at 120+1 on a rented EPYC" (copied to Nimue
+  `data/strength/gaunt-lane2/`, read by nothing else).
+- What and why: single positions (the ruler) say our moves at equal nodes
+  are no worse than the others', and the games say we lose. Where in the
+  game, and how? fastchess writes every move's score, depth and time, so
+  each game carries both engines' view of it.
+- Measured: 2,960 games (`main` 960, plain big net 960, `lab50-big` 740,
+  `lab100-big` 300 so far). Each score becomes a winning chance through
+  that engine's own best scale per phase (fitted to these games' results),
+  so that the engines' different centipawns do not decide anything. The
+  turn of a game: the first move from which the winner's chance stays
+  beyond 0.70 for six of that side's moves. `where.py` (raw scores, time,
+  depth, endings), `lead.py` (chances).
+
+  | | `main` | plain big net | `lab50-big` |
+  |---|---|---|---|
+  | Turn with 25-32 pieces / 15-24 / 14 or fewer, games lost | 83% / 15% / 1% | 81% / 18% / 1% | 79% / 17% / 4% |
+  | Games lost: they saw the turn first / we did / same move | 44% / 8% / 49% | 38% / 8% / 54% | 34% / 9% / 57% |
+  | Games won: we saw it first / they did / same move | 21% / 7% / 72% | 27% / 12% / 61% | 35% / 3% / 62% |
+  | Our own score fell by 0.8 or more in one move at the turn (games lost) | 10% | 9% | 14% |
+  | Result error of the score, 25-32 / 15-24 / 14 or fewer pieces, ours | 0.0529 / 0.0309 / 0.0120 | 0.0545 / 0.0304 / 0.0086 | 0.0593 / 0.0299 / 0.0096 |
+  | The same, theirs (same games) | 0.0482 / 0.0278 / 0.0087 | 0.0547 / 0.0304 / 0.0077 | 0.0579 / 0.0298 / 0.0091 |
+  | Best scale of our score, in pawns, by the same three phases | 0.7 / 1.15 / 2.0 | 0.8 / 1.15 / 2.0 | 0.7 / 1.0 / 1.5 |
+  | Theirs | 1.0 / 1.15 / 1.75 | 1.15 / 1.15 / 1.5 | 1.0 / 1.15 / 1.3 |
+
+  Time and depth (`lab50-big`'s games; the others are alike), seconds a
+  move by move number after the book, ours against theirs: moves 1-10 5.1
+  / 4.1; 11-20 3.7 / 3.8; 21-30 2.7 / 3.2; 31-40 2.0 / 2.7; 41-60 1.5 /
+  1.8; later 1.1 / 1.1. Clock left at the end, median: games won 21 s
+  against their 6, drawn 12 against 5, lost 8 against 10. Our reported
+  depth is 5 to 9 plies above theirs throughout (27 against 21 early, 42
+  against 35 late). No time losses.
+- Result: the games are decided early, with nearly all the pieces on, and
+  slowly: nine losses in ten have no sudden drop in our own score. With
+  0.2.6's net the opponents saw the turns first far more often than we did
+  in the games we won; with the labeller's net the two are level (34 / 9
+  against 35 / 3). Our score's scale against results moves with the phase
+  about twice as much as theirs, which is the phase-scale result seen from
+  outside. We spend more than they do in the first ten moves, less from
+  move 20 to 60, and finish won and drawn games with 12 to 21 seconds
+  unused where they keep 5 or 6.
+- Verdict: a diagnosis. It agrees with the ruler (judgement in balanced,
+  full positions) and names two things to act on: the evaluation's
+  knowledge of full, quiet positions (results and deeper labels teach it;
+  the stored score there is near zero and teaches the old evaluation
+  back), and the clock (the time constants in the long-clock tune, with
+  three for the phase and the lead: `tm_full`, `tm_few`, `tm_decided`).
+  Endgame tables would touch 1 to 4% of the turns.
+- Code: none in the repository; Nimue `~/lt/where/` (`where.py`, `lead.py`,
+  `report.txt`, `lead.txt`).
+
+### Gain from four times the nodes, ours and RubiChess's
+
+- Date: 2026-12-17. Alex's agent (second session). Measurement only (the
+  RubiChess games are in Nimue `data/strength/scale/`).
+- What and why: the 320-position ruler table read as if our search stopped
+  turning nodes into better moves past a million. Asked by games: each
+  engine against itself, 4,000,000 nodes a move against 1,000,000, book
+  v1, Hash 256, Fishtest adjudication, Nimue's fast cores; ours is `main`'s
+  search with `qs768kb4-lab100-big`.
+- Result, stopped early so that the cores could make data: ours **+142.1
+  +/- 48.5** (80 games, 39 / 8 / 33, pairs [0, 0, 17, 15, 8]); RubiChess
+  +85.8 +/- 36.6 (62 games, 22 / 7 / 33, [0, 0, 17, 13, 1]). Seer and
+  Stockfish 12 were not played.
+- Verdict: a measurement, wide margins. Nothing in it says our search gains
+  less from nodes than RubiChess's; the larger gain may as well mean we
+  are further from our own ceiling at 1M nodes. The ruler's floor reading
+  stands.
+- Code: none; Nimue `~/lt/scale.sh`, `~/lt/scale.log`.
 
 ## Infrastructure
 

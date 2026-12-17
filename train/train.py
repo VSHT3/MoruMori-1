@@ -522,7 +522,13 @@ class Unpacker:
 
         white, black = view(kw, 0, 0), view(kb, 56, 1)
         if self.threats is not None:
-            tw, tb, _ = self.threats(sq, code, valid, torch.stack((kw, r[:, 29]), 1))
+            # In slices: the search for threats holds a few hundred bytes per
+            # position and candidate square, too much for the held-out passes
+            # of 65,536 positions at once on an 8 GB card.
+            kings = torch.stack((kw, r[:, 29]), 1)
+            parts = [self.threats(sq[i: i + 16384], code[i: i + 16384], valid[i: i + 16384], kings[i: i + 16384])
+                     for i in range(0, n, 16384)]
+            tw, tb = (torch.cat([p[j] for p in parts]) if len(parts) > 1 else parts[0][j] for j in (0, 1))
             white, black = (white, tw), (black, tb)
             pick = lambda c, x, y: tuple(torch.where(c, p, q) for p, q in zip(x, y))
         else:

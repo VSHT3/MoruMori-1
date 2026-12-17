@@ -1035,7 +1035,7 @@ impl Worker {
                 && eval < MATE_IN_MAX
                 && beta > -MATE_IN_MAX
             {
-                return (eval + beta) / 2;
+                return beta + (eval - beta) * 3 / 4;
             }
 
             // Razoring: so far behind that only tactics could help.
@@ -1225,7 +1225,7 @@ impl Worker {
                     } else if s_beta >= beta {
                         // Even without the hash move something beats beta.
                         self.keys.pop();
-                        return s_beta;
+                        return (s_beta + beta) / 2;
                     } else if e.score >= beta {
                         ext = -2;
                     } else if cut_node {

@@ -158,6 +158,20 @@ params! {
     // A reduced search that beat alpha and was searched again teaches the
     // continuation histories whether the move held at full depth.
     f_post_lmr = 0, 0, 1;
+
+    // The network's evaluation, in percent, by the number of pieces on the
+    // board (the network's own output groups: 2-5, 6-9, ..., 30-32). The
+    // margins of the search are in centipawns, and what a centipawn is worth
+    // in results differs by phase and from one network to the next, so these
+    // are for the tuner to set by playing games. 100 leaves it unchanged.
+    eval_mul_0 = 100, 50, 200, 5.0;
+    eval_mul_1 = 100, 50, 200, 5.0;
+    eval_mul_2 = 100, 50, 200, 5.0;
+    eval_mul_3 = 100, 50, 200, 5.0;
+    eval_mul_4 = 100, 50, 200, 5.0;
+    eval_mul_5 = 100, 50, 200, 5.0;
+    eval_mul_6 = 100, 50, 200, 5.0;
+    eval_mul_7 = 100, 50, 200, 5.0;
 }
 
 #[cfg(feature = "tune")]

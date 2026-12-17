@@ -581,11 +581,25 @@ impl Worker {
 
     /// Static evaluation of `pos` (the position at `ply`) for the side to
     /// move: the neural network if one is loaded, otherwise the hand-written
-    /// evaluation.
+    /// evaluation. The network's number is scaled by a tunable percentage
+    /// per piece-count group (`eval_mul_*`, all 100 by default).
     #[inline(always)]
     fn evaluate(&mut self, pos: &Position, ply: usize) -> i32 {
         match nnue::network() {
-            Some(net) => self.nnue.evaluate(net, pos, ply),
+            Some(net) => {
+                let v = self.nnue.evaluate(net, pos, ply);
+                let mul = match (pos.occ().count_ones().saturating_sub(2) / 4).min(7) {
+                    0 => eval_mul_0(),
+                    1 => eval_mul_1(),
+                    2 => eval_mul_2(),
+                    3 => eval_mul_3(),
+                    4 => eval_mul_4(),
+                    5 => eval_mul_5(),
+                    6 => eval_mul_6(),
+                    _ => eval_mul_7(),
+                };
+                if mul == 100 { v } else { v * mul / 100 }
+            }
             None => eval::evaluate(pos),
         }
     }

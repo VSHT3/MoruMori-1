@@ -35,6 +35,78 @@ a public list.
 
 ## Versions
 
+### 0.2.7 (2026-12-18)
+
+New network, `qs768kb4-lab100-big`: the first in network file format 3, the
+first on 6 billion positions, and the first taught by a labeller, a teacher
+of our own that reads the position and the search's score and has learned
+how the games ended. Search as `main` had it on 2026-12-17: 0.2.6's plus
+the threat-aware quiet ordering with a check bonus, the weighted prior-move
+bonus, reduction terms in 1/1024 ply, and the second SPSA tune (42
+constants, on 0.2.6's network).
+
+- Network: format 3 (`docs/netformat.md`: 768 per side with pairwise
+  products, a sparse first layer, a 16 -> 32 -> 1 head, eight piece-count
+  outputs, all integer), four king buckets with a shared part; 6.07B
+  positions (every generation up to 2026-12-17, mostly 1,250-node
+  self-play), 8 passes, batch 16,384, `--qat 0.1 --sparsity 0.01 --wdl
+  0.1`, taught at weight 1.0 by the labeller `lab2048-big` (2048 wide, the
+  looked-ahead score as an input, one pass on results; `EXPERIMENTS.md`,
+  "Result teachers ..."). SHA-256
+  f99573ad2c3512838f5e5ec36562c5df93144a25ebcf56381a2ad7fdcb7a65b8. Bench
+  1094977. The file is byte for byte a fresh export of its weights and the
+  engine reproduces the trainer's integer arithmetic on 200 positions.
+- Against the networks before it, each step with one build on both sides,
+  node clock 60+0.6 at one rate, Hash 256, book v4, SPRT `0 20`: the plain
+  big net (the same data and recipe without the teacher) over 0.2.6's net
+  +28.0 +/- 7.5 (2,000 games); the labeller's student at weight 0.5 over
+  the plain big net +35.4 +/- 18.7 (276 games, H1); this network (weight
+  1.0) over that student **+25.5 +/- 15.7** (464 games, 137 / 103 / 224,
+  H1). It was not played against 0.2.6 directly, and the steps do not add.
+- Against engines with a CCRL rating at full strength (the modern set of
+  `scripts/gauntlet.sh`; real clock 120+1 on a rented 2 x EPYC 7W83, 48
+  games at a time on 48 cores, about 1.1M nodes a second, one thread, 64
+  MB hash, own openings v1, no adjudication; no time losses, no
+  disconnects):
+
+  | Opponent | Clock | Games | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|---|---|
+  | RubiChess 20240817 (3693, 3567) | 120+1 | 240 | 38, 65, 137 | 44.4% | 3654 | 3528 |
+  | Stockfish 12 (3657, 3542) | 120+1 | 240 | 54, 51, 135 | 50.6% | 3661 | 3546 |
+  | Seer 2.8.0 (3641, 3542) | 120+1 | 240 | 61, 55, 124 | 51.2% | 3650 | 3551 |
+  | Koivisto 9.0 (3632, 3522) | 120+1 | 240 | 57, 45, 138 | 52.5% | 3649 | 3539 |
+
+  Together: **3654 +/- 15 on the scale of the CCRL Blitz list and 3541 +/- 15
+  on that of the 40/15 list** (960 games; a local estimate, not a list
+  rating). The same search with 0.2.6's network, measured the same day on
+  the same machine: 3615 +/- 15 and 3503 +/- 15 (424.5 of 960); with the
+  plain big net 3634; with the weight-0.5 student 3644. So about +39 on
+  that scale from the network, inside which the labeller is about +20.
+- What we learned:
+  - A target's meaning matters more than its closeness. The labeller's
+    answer is further from a deep reference, position by position, than
+    the stored score it corrects, and its students are our best networks:
+    it says "the expected result" where the score says "what a shallow
+    search of the old evaluation saw". Weight 1.0 beat 0.5 at full size.
+  - A wider first layer bought nothing at this clock: the 1024-wide
+    student, at its own lower speed, made +25.8 +/- 15.9 against the
+    weight-0.5 student where this 768 one made +25.5. The evaluation
+    scaled by phase, worth +11 to +21 on a plain net, adds nothing to a
+    labeller's student and is not in this release.
+  - Measured against a deep outside search (measurement only), this
+    network without any search is as close as the 1,250-node labels it
+    was trained on: the labels are now the ceiling. Its own search is
+    22% closer at 5,000 nodes and 31% at 20,000. Every machine has been
+    making data with this build at 5,000 nodes since the evening of the
+    17th (generation v027).
+  - Our own gains shrink on the outside scale: +35 and +25 in our long
+    games became +10 each against the four engines. Part of that is the
+    book: in a third of v1's opening pairs one side is already a pawn
+    ahead, and those pairs split. Against the same engines we lose
+    positions 0.6 to 1.0 down twice as often as they do.
+  - Not found: a fault. Three audits (search, data pipeline, incremental
+    evaluation) came back clean.
+
 ### 0.2.6 (2026-12-16)
 
 New network: 768 wide with four king buckets (a common part plus one

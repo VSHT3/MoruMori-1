@@ -6,6 +6,7 @@
 
 use crate::attacks::{bishop_attacks, knight_attacks, pawn_attacks, rook_attacks};
 use crate::eval;
+use crate::gate;
 use crate::nnue::{self, Accumulators};
 use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
@@ -32,6 +33,7 @@ static LMR: [[[AtomicI32; 64]; 64]; 2] = [const { [const { [const { AtomicI32::n
 /// Fill the reduction table. Must run once at startup, and again whenever
 /// a tuning parameter changes.
 pub fn init_tables() {
+    gate::init();
     let (noisy_base, noisy_div) = (lmr_noisy_base() as f64 / 100.0, lmr_noisy_div() as f64 / 100.0);
     let (quiet_base, quiet_div) = (lmr_quiet_base() as f64 / 100.0, lmr_quiet_div() as f64 / 100.0);
     for d in 1..64 {
@@ -310,6 +312,8 @@ struct Picker {
     skip_quiets: bool,
     cont: [usize; 3],
     threats: u64,
+    /// Ordering score of the last quiet handed out; no later one has more.
+    last: i32,
     /// Hand out every capture in order, leaving exchange evaluation to the caller.
     unsorted_exchanges: bool,
 }
@@ -329,6 +333,7 @@ impl Picker {
             skip_quiets: false,
             cont,
             threats,
+            last: i32::MAX,
             unsorted_exchanges: false,
         }
     }
@@ -506,8 +511,9 @@ impl Picker {
                         self.cur = 0;
                         continue;
                     }
-                    let (m, _) = self.pick_best();
+                    let (m, score) = self.pick_best();
                     if m != self.tt && m != self.killer {
+                        self.last = score;
                         return Some(m);
                     }
                 }
@@ -1141,6 +1147,8 @@ impl Worker {
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
         let mut tried = 0usize;
+        // The gate's view of the node, and the alpha it was taken at.
+        let mut lead = (INF, 0);
         let mut quiets = [Move::NONE; 64];
         let mut noisies = [Move::NONE; 32];
         let (mut n_quiets, mut n_noisies) = (0, 0);
@@ -1163,22 +1171,24 @@ impl Worker {
             if !root && best_score > -MATE_IN_MAX && pos.has_non_pawn_material(pos.stm) {
                 let lmr_depth = (depth - lmr(true, depth, tried)).max(0);
                 if quiet {
-                    if tried as i32 >= (3 + depth * depth) / (2 - improving as i32) {
-                        picker.skip_quiets = true;
+                    if lead.0 != alpha {
+                        // The evaluation says nothing about a node in check, nor
+                        // about how far off a mate is.
+                        let known = !in_check && alpha < MATE_IN_MAX;
+                        let gap = if known { gate::lead(depth, static_eval - alpha) } else { gate_check() };
+                        lead = (alpha, gap + gate_pv() * pv_node as i32);
+                    }
+                    let chance = gate::place(depth, tried) + lead.1;
+                    if chance + gate::history(hist) < 0 {
+                        // Quiets come in the order of their history, with a
+                        // little for checks and attacked pieces on top.
+                        picker.skip_quiets = chance + gate::history(picker.last) < 0;
                         continue;
                     }
-                    if !in_check
+                    if chance + gate::history(hist) < gate_see()
                         && lmr_depth <= 8
-                        && static_eval + fut_base() + fut_mult() * lmr_depth <= alpha
-                        && alpha < MATE_IN_MAX
+                        && !pos.see_ge(mv, -see_quiet() * lmr_depth * lmr_depth)
                     {
-                        picker.skip_quiets = true;
-                        continue;
-                    }
-                    if lmr_depth <= 4 && hist < -hist_prune() * depth {
-                        continue;
-                    }
-                    if lmr_depth <= 8 && !pos.see_ge(mv, -see_quiet() * lmr_depth * lmr_depth) {
                         continue;
                     }
                 } else {

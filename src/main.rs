@@ -2,6 +2,7 @@ mod attacks;
 mod bench;
 mod datagen;
 mod eval;
+mod gate;
 mod journal;
 mod nnue;
 mod params;

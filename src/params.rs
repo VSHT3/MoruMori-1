@@ -70,11 +70,19 @@ params! {
 
     probcut_margin = 192, 80, 400, 16.0;
 
-    // Futility pruning of quiet moves: base + mult * reduced depth.
-    fut_base = 96, 20, 250, 12.0;
-    fut_mult = 85, 40, 180, 7.0;
-    // History pruning threshold per ply (negated).
-    hist_prune = 4179, 1500, 8000, 300.0;
+    // The quiet gate (src/gate.rs), in 1/1024 of log-odds: the weight of the
+    // evaluation's lead over alpha (percent of the fit), a shift of the whole
+    // gate, a tilt per ply of depth, what a PV node or a check adds, and the
+    // weights of good and (on top) bad history. Below gate_see a move must
+    // also pass the exchange test.
+    gate_gap = 75, 0, 300, 6.0;
+    gate_shift = 0, -4096, 4096, 120.0;
+    gate_tilt = 0, -1000, 1000, 40.0;
+    gate_pv = 800, -4000, 4000, 160.0;
+    gate_check = -80, -4000, 4000, 200.0;
+    gate_hist = 437, 0, 2000, 40.0;
+    gate_hist_neg = 139, -500, 2000, 40.0;
+    gate_see = 2927, 0, 20000, 300.0;
     // Exchange pruning: quiets lose see_quiet * d^2, captures see_noisy * d.
     see_quiet = 24, 8, 60, 2.5;
     see_noisy = 96, 40, 200, 8.0;

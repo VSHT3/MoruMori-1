@@ -48,6 +48,10 @@ static GATE: [[AtomicI32; 64]; 15] = [const { [const { AtomicI32::new(0) }; 64] 
 const GATE_DEPTH: i32 = 14;
 const GATE_BIAS: [f64; 14] = [0.116, 0.917, 1.641, 2.900, 3.825, 4.278, 4.090, 3.926, 3.957, 3.664, 3.426, 3.123, 3.047, 2.768];
 
+/// What each depth's threshold would give up to spend as many nodes on quiets
+/// as the four rules did, against nine tenths of them.
+const GATE_DEEP: [f64; 14] = [0.08, 0.12, 0.24, 0.35, 0.71, 1.29, 2.12, 2.7, 3.0, 3.44, 3.98, 4.68, 5.22, 5.39];
+
 fn init_gate() {
     for d in 1..=GATE_DEPTH as usize {
         for k in 0..101 {
@@ -55,7 +59,7 @@ fn init_gate() {
         }
         for m in 0..64 {
             let (ld, lt) = ((d as f64).ln(), (m.max(1) as f64).ln());
-            let v = GATE_BIAS[d - 1] + lt * gate_num() as f64 / 100.0 * (-0.750 + -0.148 * lt + 0.144 * ld);
+            let v = GATE_BIAS[d - 1] + GATE_DEEP[d - 1] * gate_deep() as f64 / 100.0 + lt * gate_num() as f64 / 100.0 * (-0.750 + -0.148 * lt + 0.144 * ld);
             GATE[d][m].store((v * 1024.0) as i32, Relaxed);
         }
     }
@@ -66,7 +70,7 @@ static GATE_GAP: [[AtomicI32; 101]; 15] = [const { [const { AtomicI32::new(0) };
 
 #[inline(always)]
 fn gate_gap(gap: i32, depth: i32) -> i32 {
-    GATE_GAP[depth as usize][((gap.clamp(-400, 400) + 404) >> 3) as usize].load(Relaxed)
+    GATE_GAP[depth.min(GATE_DEPTH) as usize][((gap.clamp(-400, 400) + 404) >> 3) as usize].load(Relaxed)
 }
 
 /// What the evaluation's distance from alpha says about a quiet move.
@@ -930,7 +934,7 @@ impl Worker {
         let [p, w, b] = Self::corr_indices(pos);
         let weight = (depth + 1).min(corr_rate());
         let cap = corr_cap() * CORR_GRAIN;
-        let target = diff.clamp(-corr_cap() * 4, corr_cap() * 4) * CORR_GRAIN;
+        let target = diff.clamp(-corr_clip(), corr_clip()) * CORR_GRAIN;
         let upd = |e: &mut i16| {
             if f_corr_grav() != 0 {
                 let b = (diff * depth).clamp(-cap / 4, cap / 4);
@@ -1843,7 +1847,7 @@ impl Worker {
         let mut first_effort = 0f32;
         // Percent added to the number of quiets tried before the rest are skipped.
         let lmp_more = bank::term(bank::LMP, facts);
-        let gate = f_quiet_gate() != 0 && depth <= GATE_DEPTH && alpha.abs() < MATE_IN_MAX;
+        let gate = f_quiet_gate() != 0;
         let mut gate_at = (INF, 0);
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
@@ -1928,7 +1932,7 @@ impl Worker {
                         let node = gate_pv() * pv_node as i32 + gate_cut() * cut_node as i32 + gate_imp() * improving as i32;
                         gate_at = (alpha, gap + node + gate_shift() + gate_tilt() * (depth - 5));
                     }
-                    let place = GATE[depth as usize][tried.min(63)].load(Relaxed) + gate_at.1;
+                    let place = GATE[depth.min(GATE_DEPTH) as usize][tried.min(63)].load(Relaxed) + gate_at.1;
                     let h = hist.clamp(-24_000, 24_000);
                     let mut chance = place + h * gate_hist() / 8192 + h.min(0) * gate_hist_neg() / 8192;
                     let known = f_gate_hit() != 0 && picker.hit != 0;

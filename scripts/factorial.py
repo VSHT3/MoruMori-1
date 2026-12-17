@@ -21,6 +21,12 @@ both reduce more, say) that is not the effect on top of `main`. So the screen
 ranks and prunes a field; the winners are then played together against
 `main` in an ordinary match, which is what decides.
 
+Do not add the effects up. Because the two sides are mirror images, effects of
+pairs of switches cancel out of the result and cannot be seen, and all winners
+at once lie far from the settings that were played. In the first use (2026-12-17)
+the winners summed to about +100 and played about level with the best of them
+alone. `scripts/climb.py` continues from here, near the defaults.
+
 Constants take part the same way (`--levels`, a JSON of {name: [low, high]}):
 one side plays with the high value and the other with the low one, and the
 effect is high against low.
@@ -185,7 +191,7 @@ def fit(rows):
         x[j, [at[n] for n in r["minus"]]] = -1
         y[j] = (r["w"] - r["l"]) * ELO
     kinds = np.array([kind(n) for n in names])
-    spread = {k: 3.0 for k in sorted(set(kinds))}
+    spread = {str(k): 3.0 for k in set(kinds)}
     xx, xy, var = x.T @ x, x.T @ y, y.var()
     for _ in range(200):
         prior = np.array([spread[k] ** -2 for k in kinds])
@@ -206,7 +212,7 @@ def report(args):
     games = sum(r["w"] + r["l"] + r["d"] for r in rows)
     draws = sum(r["d"] for r in rows) / games
     print(f"{games} games, {draws:.0%} drawn, {sum(r['odd'] for r in rows)} odd endings, {sd:.0f} Elo deviation per pair")
-    for k, t in spread.items():
+    for k, t in sorted(spread.items()):
         print(f"\n{k:<18}{'Elo':>7}{'+/-95%':>8}   (true effects spread by {t:.1f})")
         for n, (e, s) in sorted(effects.items(), key=lambda kv: -kv[1][0]):
             if kind(n) == k and (k != "weight" or abs(e) > s):

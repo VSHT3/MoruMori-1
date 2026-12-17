@@ -261,6 +261,7 @@ params! {
     rfp_fit_base = 100, 0, 300;
     gate_shift = 0, -4096, 4096;
     gate_tilt = 0, -1000, 1000;
+    gate_deep = 0, 0, 200; // percent of the way back to as many nodes as the old rules, mostly from depth 6 up
     gate_num = 100, 0, 300;
     gate_gap_pct = 100, 0, 300;
     gate_hist = 437, 0, 2000;
@@ -306,7 +307,8 @@ params! {
     asp_div = 16000, 4000, 60000;
     asp_red = 3, 0, 6;
     corr_rate = 16, 4, 64;
-    corr_cap = 32, 8, 120;
+    corr_cap = 32, 4, 120;
+    corr_clip = 128, 8, 1000; // the largest error one result may teach
     prior_depth = 6, 2, 14;
     prior_moves = 10, 2, 30;
     prior_pct = 100, 0, 300;

@@ -300,6 +300,34 @@ against recomputation, exchange evaluation, and forced-mate and draw
 recognition. Search changes are accepted on match results (sequential
 probability ratio test), not on intuition.
 
+### Matches on GitHub Actions
+
+`.github/workflows/match.yml` plays one node-clock match between two of our
+builds on many free runners at once: each shard (one job) builds both refs,
+checks their bench node counts, sets each side's `NodeTime` from the median
+of seven interleaved `bench` runs, and plays `pairs` game pairs on its own
+slice of `books/MoruMori-v4.epd` (shuffled by the seed, `start=` per shard)
+with Fishtest adjudication. Start it and add the shards up with
+`scripts/gha_match.py` (needs `gh` signed in with write access):
+
+```
+scripts/gha_match.py dispatch --name fall-tm --new my-branch --base main \
+    --new-bench 1101234 --base-bench 1094977 [--new-net nets/x.nnue] \
+    [--tc 60+0.6] [--shards 20] [--pairs 50]     # prints the run id
+gh run watch RUN_ID
+scripts/gha_match.py combine RUN_ID [RUN_ID ...] --elo0 0 --elo1 10
+scripts/gha_match.py stats 9 157 549 206 10      # Elo, nElo, LLR of a Ptnml(0-2)
+```
+
+A net is `-` (the one bundled at that ref), an https URL, or a local file,
+which `dispatch` uploads to the `nets-test` prerelease. `combine` prints the
+summed pentanomial, Elo and normalised Elo with 95% intervals and the SPRT
+LLR exactly as fastchess's `model=normalized` computes them. Each shard's
+artifact holds its PGN, the fastchess log and a `summary.json` (results,
+rates, CPU, time losses). Shards play disjoint openings while
+`shards x pairs` is at most 8192; run more matches with other seeds to go
+further. Until the workflow is on `main`, add `--ref tools/gha-lane`.
+
 ## Contributing
 
 1. `cargo test --release` must pass, and `MoruMori-1 perft` must print `ok` for

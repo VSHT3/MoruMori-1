@@ -117,18 +117,18 @@ jobs:
       OUT: ${{ github.workspace }}/out
     steps:
       - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: lane
           sparse-checkout: scripts/gha_match.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.new_ref }}
           path: new
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.base_ref }}
           path: base
@@ -141,7 +141,7 @@ jobs:
           echo "$CPU, $(nproc) CPUs"; free -m; rustc -V; cargo -V
           mkdir -p "$OUT"
       - id: fastchess-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/fastchess
           key: fastchess-${{ env.FASTCHESS_TAG }}-linux-x86-64
@@ -167,9 +167,12 @@ jobs:
       - name: Build
         run: |
           # Each build in its own checkout and target dir, native CPU: both
-          # run on this runner only.
-          MORUMORI_BUNDLE=${NEW_BUNDLE:-} cargo build --release --locked --manifest-path new/Cargo.toml
-          MORUMORI_BUNDLE=${BASE_BUNDLE:-} cargo build --release --locked --manifest-path base/Cargo.toml
+          # run on this runner only. Build from inside the checkout: cargo
+          # reads .cargo/config.toml (target-cpu=native) from the working
+          # directory, not from --manifest-path.
+          rustc --print cfg -C target-cpu=native | grep -E 'feature="(avx2|bmi2|avx512f|avxvnni)"' || true
+          (cd new && MORUMORI_BUNDLE=${NEW_BUNDLE:-} cargo build --release --locked)
+          (cd base && MORUMORI_BUNDLE=${BASE_BUNDLE:-} cargo build --release --locked)
           echo "T2=$(date +%s)" >> "$GITHUB_ENV"
       - name: Bench and speed
         run: |
@@ -219,7 +222,7 @@ jobs:
             --new-bench "$NEW_BENCH" --new-nps "$NEW_NPS" --new-rate "$NEW_RATE" \
             --base-ref "$BASE_REF" --base-sha "$(git -C base rev-parse HEAD)" --base-net "$BASE_NET" \
             --base-bench "$BASE_BENCH" --base-nps "$BASE_NPS" --base-rate "$BASE_RATE"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: shard-${{ matrix.shard }}

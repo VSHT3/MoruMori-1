@@ -44,6 +44,8 @@ NELO_SCALE = 800.0 / math.log(10)
 
 
 def score_to_elo(score):
+    if not 0 < score < 1:
+        return math.copysign(math.inf, score - 0.5)
     return -400.0 * math.log10(1.0 / score - 1.0)
 
 
@@ -58,7 +60,8 @@ def elo_pentanomial(ptnml):
     hi, lo = score + half, score - half
 
     def nelo(s):
-        return (s - 0.5) / math.sqrt(2 * var) * NELO_SCALE
+        # fastchess prints nan when every pair scored the same.
+        return (s - 0.5) / math.sqrt(2 * var) * NELO_SCALE if var else math.nan
 
     return (score_to_elo(score), (score_to_elo(hi) - score_to_elo(lo)) / 2.0,
             nelo(score), (nelo(hi) - nelo(lo)) / 2.0)

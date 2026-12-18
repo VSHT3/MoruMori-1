@@ -9,6 +9,14 @@
 //
 // With no network file the engine is built for the default shape and plays
 // with the hand-written evaluation until one is loaded.
+//
+// Threat networks (docs/threats-v2.md) also fix THREAT_HIDDEN, the width of
+// their threat rows (header word 14). A --features threats build for a file
+// without threat rows makes rows up, MORUMORI_THREAT_HIDDEN wide (default
+// HIDDEN):
+//
+//   MORUMORI_BUNDLE=nets/plain3.nnue MORUMORI_THREAT_HIDDEN=384 \
+//       cargo build --release --features threats --target-dir target/thr384
 use std::path::PathBuf;
 
 const DEFAULT: &str = "nets/MoruMori-1.nnue";
@@ -17,6 +25,7 @@ fn main() {
     println!("cargo::rerun-if-changed={DEFAULT}");
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-env-changed=MORUMORI_BUNDLE");
+    println!("cargo::rerun-if-env-changed=MORUMORI_THREAT_HIDDEN");
     println!("cargo::rustc-check-cfg=cfg(embedded_net)");
     println!("cargo::rustc-check-cfg=cfg(sparse_net)");
     println!("cargo::rustc-check-cfg=cfg(threats)");
@@ -39,6 +48,10 @@ fn main() {
     // says whether its threat rows follow; such a network, or --features
     // threats (speed tests with made-up rows), builds the threat engine.
     let mut threat_set = 0;
+    // Header word 14: the width K of the threat rows, which reach the first K
+    // numbers of each side's accumulator; 0 means all of them (HIDDEN), as in
+    // every file written before the word existed.
+    let mut threat_hidden = 0;
     if path.exists() {
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.len() >= 64 && &bytes[0..4] == b"MGNA", "{} is not a network file", path.display());
@@ -48,6 +61,8 @@ fn main() {
         shape = (word(1), word(2), word(3), bytes[20..52].try_into().unwrap());
         threat_set = word(13);
         assert!(threat_set == 0 || (version == 3 && threat_set == 2), "{} has threat input set {threat_set}, this source reads set 2 in format 3", path.display());
+        threat_hidden = word(14);
+        assert!(threat_hidden == 0 || threat_set != 0, "{} has a threat row width but no threat rows", path.display());
         let (hidden, inputs, outputs, king) = shape;
         assert!(hidden >= 16 && hidden % 16 == 0 && hidden <= 4096, "hidden size {hidden} must be a multiple of 16");
         assert!(version == 2 || hidden % 64 == 0, "a version 3 network needs a hidden size that is a multiple of 64");
@@ -59,11 +74,33 @@ fn main() {
     if version == 3 {
         println!("cargo::rustc-cfg=sparse_net");
     }
-    if threat_set == 2 || std::env::var_os("CARGO_FEATURE_THREATS").is_some() {
+    let threat_build = threat_set == 2 || std::env::var_os("CARGO_FEATURE_THREATS").is_some();
+    if threat_build {
         println!("cargo::rustc-cfg=threats");
     }
 
     let (hidden, inputs, outputs, king) = shape;
+    // A file without threat rows in a --features threats build gets made-up
+    // rows (speed tests); MORUMORI_THREAT_HIDDEN sets their width.
+    let asked = std::env::var("MORUMORI_THREAT_HIDDEN").ok().filter(|s| !s.is_empty()).map(|s| {
+        s.parse::<usize>().unwrap_or_else(|_| panic!("MORUMORI_THREAT_HIDDEN={s} is not a number"))
+    });
+    let threat_hidden = match (threat_hidden, asked) {
+        (0, None) => hidden,
+        (0, Some(k)) if threat_set == 0 => k,
+        (0, Some(k)) => {
+            assert!(k == hidden, "the bundled network's threat rows are {hidden} wide, MORUMORI_THREAT_HIDDEN asks for {k}");
+            k
+        }
+        (k, asked) => {
+            assert!(asked.is_none_or(|a| a == k), "the bundled network's threat rows are {k} wide, MORUMORI_THREAT_HIDDEN asks for {asked:?}");
+            k
+        }
+    };
+    assert!(
+        !threat_build || (threat_hidden >= 64 && threat_hidden % 64 == 0 && threat_hidden <= hidden),
+        "threat row width {threat_hidden} must be a multiple of 64 and at most the hidden size {hidden}"
+    );
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("arch.rs");
     let text = format!(
         "/// Width of each side's accumulator.\n\
@@ -73,7 +110,11 @@ fn main() {
          /// Number of output layers, chosen between by piece count.\n\
          pub const OUTPUT_BUCKETS: usize = {outputs};\n\
          /// King bucket for each square of the queenside half (a1, b1, c1, d1, a2, ...).\n\
-         pub const KING_BUCKETS: [u8; 32] = {king:?};\n"
+         pub const KING_BUCKETS: [u8; 32] = {king:?};\n\
+         /// Width of the threat rows: they add to the first THREAT_HIDDEN numbers\n\
+         /// of each side's accumulator (header word 14; 0 there means HIDDEN).\n\
+         #[cfg_attr(not(threats), allow(dead_code))]\n\
+         pub const THREAT_HIDDEN: usize = {threat_hidden};\n"
     );
     std::fs::write(out, text).unwrap();
 }

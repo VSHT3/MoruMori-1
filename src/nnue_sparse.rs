@@ -18,6 +18,8 @@
 //! `integer_eval_sparse` in train/train.py reproduces.
 
 use super::{HIDDEN, INPUT_BUCKETS, Network, Weight};
+#[cfg(threats)]
+use super::THREAT_HIDDEN;
 #[cfg(test)]
 use super::OUTPUT_BUCKETS;
 use std::mem::MaybeUninit;
@@ -257,19 +259,29 @@ pub fn update_transform<const A: usize, const S: usize>(
 /// `out = src + Σadd - Σsub` over any number of rows of 8-bit weights
 /// (threat build: piece and threat rows of one ply together), a tile of the
 /// accumulator at a time held in registers while every row is added.
+///
+/// The first `threat.0` rows of `add` and the first `threat.1` of `sub` are
+/// threat rows, `THREAT_HIDDEN` bytes long, which reach only the first
+/// `THREAT_HIDDEN` values; the rest are piece rows, `HIDDEN` long. Each half
+/// of a tile lies wholly below or wholly above `THREAT_HIDDEN` (the tile
+/// sizes are chosen so), and gets either every row or only the piece rows.
+/// With `THREAT_HIDDEN == HIDDEN` every row reaches every tile, as before
+/// the width existed.
 #[cfg(threats)]
 #[inline(always)]
-pub fn apply_rows(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], add: &[*const i8], sub: &[*const i8]) {
+pub fn apply_rows(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], add: &[*const i8], sub: &[*const i8], threat: (usize, usize)) {
+    debug_assert!(threat.0 <= add.len() && threat.1 <= sub.len());
     #[cfg(target_feature = "avx2")]
     unsafe {
-        avx2::apply_tiled(out.as_mut_ptr(), src.as_ptr(), add, sub);
+        avx2::apply_tiled(out.as_mut_ptr(), src.as_ptr(), add, sub, threat);
     }
     #[cfg(target_arch = "aarch64")]
     unsafe {
-        neon::apply_tiled(out.as_mut_ptr(), src.as_ptr(), add, sub);
+        neon::apply_tiled(out.as_mut_ptr(), src.as_ptr(), add, sub, threat);
     }
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
     for i in 0..HIDDEN {
+        let (add, sub) = if i < THREAT_HIDDEN { (add, sub) } else { (&add[threat.0..], &sub[threat.1..]) };
         let mut v = src[i];
         for &a in add {
             v = v.wrapping_add(unsafe { *a.add(i) } as i16);
@@ -293,11 +305,21 @@ pub fn prefetch_row(r: *const i8) {
     unsafe {
         use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
         _mm_prefetch::<_MM_HINT_T0>(r);
-        _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(HIDDEN / 2));
+        _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(THREAT_HIDDEN / 2));
     }
     #[cfg(not(target_arch = "x86_64"))]
     let _ = r;
 }
+
+/// Whether `update_transform_rows` takes the halves one after the other:
+/// threat rows no wider than half the accumulator reach only its first
+/// half, which is then brought up to date in the large tiles of
+/// `apply_rows` (fewer passes over the threat rows), and the second half,
+/// which only piece rows reach, fused with the products, their first factors
+/// read back from `out`. AVX2 only: at 384 of 768 it measured +4.1% there
+/// against the fused tiles, and -2.7% on NEON (docs/threats-v2.md).
+#[cfg(all(threats, target_feature = "avx2"))]
+const SPLIT: bool = THREAT_HIDDEN <= HIDDEN / 2 && HIDDEN % 128 == 0;
 
 /// `apply_rows` fused with `transform` of the result.
 #[cfg(threats)]
@@ -307,20 +329,26 @@ pub fn update_transform_rows(
     src: &[i16; HIDDEN],
     add: &[*const i8],
     sub: &[*const i8],
+    threat: (usize, usize),
     l1: &mut Input,
     base: usize,
 ) {
+    debug_assert!(threat.0 <= add.len() && threat.1 <= sub.len());
     #[cfg(target_feature = "avx2")]
     unsafe {
-        avx2::update_transform_tiled(out.as_mut_ptr(), src.as_ptr(), add, sub, l1, base);
+        if SPLIT {
+            avx2::update_transform_split(out.as_mut_ptr(), src.as_ptr(), add, sub, threat, l1, base);
+        } else {
+            avx2::update_transform_tiled(out.as_mut_ptr(), src.as_ptr(), add, sub, threat, l1, base);
+        }
     }
     #[cfg(target_arch = "aarch64")]
     unsafe {
-        neon::update_transform_tiled(out.as_mut_ptr(), src.as_ptr(), add, sub, l1, base);
+        neon::update_transform_tiled(out.as_mut_ptr(), src.as_ptr(), add, sub, threat, l1, base);
     }
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
     {
-        apply_rows(out, src, add, sub);
+        apply_rows(out, src, add, sub, threat);
         scalar::transform(out, l1, base)
     }
 }
@@ -476,6 +504,41 @@ mod avx2 {
         }
     }
 
+    /// `rows_into` for a tile whose first `HALF` registers hold the values
+    /// at `o1` and the other `HALF` those at `o2`, the threat rows
+    /// (`add[..threat.0]`, `sub[..threat.1]`) only into a half that lies
+    /// below `THREAT_HIDDEN` (`apply_rows`).
+    #[cfg(threats)]
+    #[inline(always)]
+    unsafe fn tile_rows<const R: usize, const HALF: usize>(
+        acc: &mut [__m256i; R],
+        o1: usize,
+        o2: usize,
+        add: &[*const i8],
+        sub: &[*const i8],
+        threat: (usize, usize),
+    ) {
+        const { assert!(2 * HALF == R) };
+        unsafe {
+            if THREAT_HIDDEN == HIDDEN || o2 < THREAT_HIDDEN || threat.0 + threat.1 == 0 {
+                rows_into(acc, o1, o2, add, sub);
+                return;
+            }
+            let (pa, ps) = (add.get_unchecked(threat.0..), sub.get_unchecked(threat.1..));
+            if o1 >= THREAT_HIDDEN {
+                rows_into(acc, o1, o2, pa, ps);
+            } else {
+                // Each half as a tile of its own: its registers hold
+                // consecutive values, so its own halves (for `at`) are
+                // 32 x (HALF / 4) bytes apart.
+                let lo = &mut *acc.as_mut_ptr().cast::<[__m256i; HALF]>();
+                let hi = &mut *acc.as_mut_ptr().add(HALF).cast::<[__m256i; HALF]>();
+                rows_into(lo, o1, o1 + 32 * (HALF / 4), add, sub);
+                rows_into(hi, o2, o2 + 32 * (HALF / 4), pa, ps);
+            }
+        }
+    }
+
     /// The 32 bytes of row `r` that meet registers 2m and 2m + 1 of `R`
     /// (`rows_into`).
     #[cfg(threats)]
@@ -524,17 +587,95 @@ mod avx2 {
 
     /// `out = src + Σadd - Σsub`, a tile of 192 values held in twelve
     /// registers while every row is added (threat build): fewer passes over
-    /// the row list than with eight.
+    /// the row list than with eight. Each half of a tile lies on one side of
+    /// `THREAT_HIDDEN`.
     #[cfg(threats)]
     #[inline(always)]
-    pub unsafe fn apply_tiled(out: *mut i16, src: *const i16, add: &[*const i8], sub: &[*const i8]) {
-        const T: usize = if HIDDEN % 192 == 0 { 192 } else if HIDDEN % 128 == 0 { 128 } else { 64 };
+    pub unsafe fn apply_tiled(out: *mut i16, src: *const i16, add: &[*const i8], sub: &[*const i8], threat: (usize, usize)) {
+        unsafe { apply_span::<HIDDEN>(out, src, add, sub, threat) }
+    }
+
+    /// `apply_tiled` over the first `N` values (`HIDDEN`, or its first half).
+    #[cfg(threats)]
+    #[inline(always)]
+    unsafe fn apply_span<const N: usize>(out: *mut i16, src: *const i16, add: &[*const i8], sub: &[*const i8], threat: (usize, usize)) {
+        const { assert!(N % 64 == 0) };
+        let t192 = const { N % 192 == 0 && THREAT_HIDDEN % 96 == 0 };
+        let t128 = const { N % 128 == 0 && THREAT_HIDDEN % 64 == 0 };
         unsafe {
-            for t in (0..HIDDEN).step_by(T) {
-                let mut acc: [__m256i; T / 16] = std::array::from_fn(|r| load(src.add(t + 16 * r)));
-                rows_into(&mut acc, t, t + T / 2, add, sub);
-                for r in 0..T / 16 {
+            if t192 {
+                span::<192, 12, 6>(out, src, N, add, sub, threat)
+            } else if t128 {
+                span::<128, 8, 4>(out, src, N, add, sub, threat)
+            } else {
+                span::<64, 4, 2>(out, src, N, add, sub, threat)
+            }
+        }
+    }
+
+    /// `apply_span` in tiles of `T` values (`R` = T / 16 registers).
+    #[cfg(threats)]
+    #[inline(always)]
+    unsafe fn span<const T: usize, const R: usize, const HALF: usize>(
+        out: *mut i16,
+        src: *const i16,
+        n: usize,
+        add: &[*const i8],
+        sub: &[*const i8],
+        threat: (usize, usize),
+    ) {
+        const { assert!(R == T / 16 && HALF == R / 2) };
+        unsafe {
+            for t in (0..n).step_by(T) {
+                let mut acc: [__m256i; R] = std::array::from_fn(|r| load(src.add(t + 16 * r)));
+                tile_rows::<R, HALF>(&mut acc, t, t + T / 2, add, sub, threat);
+                for r in 0..R {
                     _mm256_storeu_si256(out.add(t + 16 * r).cast(), acc[r]);
+                }
+            }
+        }
+    }
+
+    /// `update_transform_tiled` when the threat rows reach only the first
+    /// half (`SPLIT`): that half in the tiles of `apply_span`, then the
+    /// second half, which only piece rows reach, fused with the products.
+    #[cfg(threats)]
+    #[inline(always)]
+    pub unsafe fn update_transform_split(
+        out: *mut i16,
+        src: *const i16,
+        add: &[*const i8],
+        sub: &[*const i8],
+        threat: (usize, usize),
+        l1: &mut Input,
+        base: usize,
+    ) {
+        const H: usize = HIDDEN / 2;
+        const T: usize = if H % 192 == 0 { 192 } else { 64 };
+        const R: usize = T / 16;
+        unsafe {
+            apply_span::<H>(out, src, add, sub, threat);
+            let (add, sub) = (add.get_unchecked(threat.0..), sub.get_unchecked(threat.1..));
+            let zero = _mm256_setzero_si256();
+            let top = _mm256_set1_epi16(255);
+            let bytes = l1.bytes().add(base);
+            for jt in (0..H).step_by(T) {
+                let mut acc: [__m256i; R] = std::array::from_fn(|r| load(src.add(H + jt + 16 * r)));
+                rows_into(&mut acc, H + jt, H + jt + T / 2, add, sub);
+                for r in 0..R {
+                    _mm256_storeu_si256(out.add(H + jt + 16 * r).cast(), acc[r]);
+                }
+                // As in `transform`.
+                for g in 0..T / 32 {
+                    let j = jt + 32 * g;
+                    let a0 = _mm256_slli_epi16::<6>(_mm256_min_epi16(_mm256_max_epi16(load(out.add(j)), zero), top));
+                    let a1 = _mm256_slli_epi16::<6>(_mm256_min_epi16(_mm256_max_epi16(load(out.add(j + 16)), zero), top));
+                    let p0 = _mm256_mulhrs_epi16(a0, _mm256_min_epi16(acc[2 * g], top));
+                    let p1 = _mm256_mulhrs_epi16(a1, _mm256_min_epi16(acc[2 * g + 1], top));
+                    let v = _mm256_packus_epi16(p0, p1);
+                    _mm256_storeu_si256(bytes.add(j).cast(), v);
+                    let mask = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(v, zero))) as u8;
+                    l1.mark(mask, base + j);
                 }
             }
         }
@@ -542,7 +683,8 @@ mod avx2 {
 
     /// `out = src + Σadd - Σsub` and the pairwise products of the result to
     /// `l1` from `base` on, 96 values of each half at a time held in
-    /// registers while every row is added (threat build).
+    /// registers while every row is added (threat build). `THREAT_HIDDEN`
+    /// falls between tiles of the half it lies in.
     #[cfg(threats)]
     #[inline(always)]
     pub unsafe fn update_transform_tiled(
@@ -550,11 +692,19 @@ mod avx2 {
         src: *const i16,
         add: &[*const i8],
         sub: &[*const i8],
+        threat: (usize, usize),
         l1: &mut Input,
         base: usize,
     ) {
         const H: usize = HIDDEN / 2;
-        const T: usize = if H % 96 == 0 { 96 } else if H % 64 == 0 { 64 } else { 32 };
+        const C: usize = THREAT_HIDDEN % H;
+        const T: usize = if H % 96 == 0 && C % 96 == 0 {
+            96
+        } else if H % 64 == 0 && C % 64 == 0 {
+            64
+        } else {
+            32
+        };
         const R: usize = 2 * T / 16;
         unsafe {
             let zero = _mm256_setzero_si256();
@@ -564,7 +714,7 @@ mod avx2 {
                 let mut acc: [__m256i; R] = std::array::from_fn(|r| {
                     if r < R / 2 { load(src.add(jt + 16 * r)) } else { load(src.add(H + jt + 16 * (r - R / 2))) }
                 });
-                rows_into(&mut acc, jt, H + jt, add, sub);
+                tile_rows::<R, { R / 2 }>(&mut acc, jt, H + jt, add, sub, threat);
                 for r in 0..R / 2 {
                     _mm256_storeu_si256(out.add(jt + 16 * r).cast(), acc[r]);
                     _mm256_storeu_si256(out.add(H + jt + 16 * r).cast(), acc[R / 2 + r]);
@@ -704,15 +854,16 @@ mod neon {
 
     /// `out = src + Σadd - Σsub`, a tile of 128 values held in registers
     /// while every row is added: the loops over the rows run once per tile
-    /// instead of once per 16 values (threat build).
+    /// instead of once per 16 values (threat build). Each half of a tile
+    /// lies on one side of `THREAT_HIDDEN`.
     #[cfg(threats)]
     #[inline(always)]
-    pub unsafe fn apply_tiled(out: *mut i16, src: *const i16, add: &[*const i8], sub: &[*const i8]) {
-        const T: usize = if HIDDEN % 128 == 0 { 128 } else { 64 };
+    pub unsafe fn apply_tiled(out: *mut i16, src: *const i16, add: &[*const i8], sub: &[*const i8], threat: (usize, usize)) {
+        const T: usize = if HIDDEN % 128 == 0 && THREAT_HIDDEN % 64 == 0 { 128 } else { 64 };
         unsafe {
             for t in (0..HIDDEN).step_by(T) {
                 let mut acc: [int16x8_t; T / 8] = std::array::from_fn(|r| vld1q_s16(src.add(t + 8 * r)));
-                rows_into(&mut acc, t, t + T / 2, add, sub);
+                tile_rows::<{ T / 8 }, { T / 16 }>(&mut acc, t, t + T / 2, add, sub, threat);
                 for r in 0..T / 8 {
                     vst1q_s16(out.add(t + 8 * r), acc[r]);
                 }
@@ -741,6 +892,41 @@ mod neon {
             }
             same_sign::<R, true>(acc, o1, o2, add, n);
             same_sign::<R, false>(acc, o1, o2, sub, n);
+        }
+    }
+
+    /// `rows_into` for a tile whose first `HALF` registers hold the values
+    /// at `o1` and the other `HALF` those at `o2`, the threat rows
+    /// (`add[..threat.0]`, `sub[..threat.1]`) only into a half that lies
+    /// below `THREAT_HIDDEN` (`apply_rows`).
+    #[cfg(threats)]
+    #[inline(always)]
+    unsafe fn tile_rows<const R: usize, const HALF: usize>(
+        acc: &mut [int16x8_t; R],
+        o1: usize,
+        o2: usize,
+        add: &[*const i8],
+        sub: &[*const i8],
+        threat: (usize, usize),
+    ) {
+        const { assert!(2 * HALF == R) };
+        unsafe {
+            if THREAT_HIDDEN == HIDDEN || o2 < THREAT_HIDDEN || threat.0 + threat.1 == 0 {
+                rows_into(acc, o1, o2, add, sub);
+                return;
+            }
+            let (pa, ps) = (add.get_unchecked(threat.0..), sub.get_unchecked(threat.1..));
+            if o1 >= THREAT_HIDDEN {
+                rows_into(acc, o1, o2, pa, ps);
+            } else {
+                // Each half as a tile of its own: its registers hold
+                // consecutive values, so its own halves (for `at`) are
+                // 8 x HALF / 2 values apart.
+                let lo = &mut *acc.as_mut_ptr().cast::<[int16x8_t; HALF]>();
+                let hi = &mut *acc.as_mut_ptr().add(HALF).cast::<[int16x8_t; HALF]>();
+                rows_into(lo, o1, o1 + 4 * HALF, add, sub);
+                rows_into(hi, o2, o2 + 4 * HALF, pa, ps);
+            }
         }
     }
 
@@ -791,7 +977,8 @@ mod neon {
 
     /// `out = src + Σadd - Σsub` and the pairwise products of the result to
     /// `l1` from `base` on, a tile of 64 values of each half at a time held
-    /// in registers while every row is added (threat build).
+    /// in registers while every row is added (threat build). `THREAT_HIDDEN`
+    /// falls between tiles of the half it lies in.
     #[cfg(threats)]
     #[inline(always)]
     pub unsafe fn update_transform_tiled(
@@ -799,11 +986,12 @@ mod neon {
         src: *const i16,
         add: &[*const i8],
         sub: &[*const i8],
+        threat: (usize, usize),
         l1: &mut Input,
         base: usize,
     ) {
         const H: usize = HIDDEN / 2;
-        const T: usize = if H % 64 == 0 { 64 } else { 32 };
+        const T: usize = if H % 64 == 0 && (THREAT_HIDDEN % H) % 64 == 0 { 64 } else { 32 };
         unsafe {
             static BITS: [u16; 8] = [1, 2, 4, 8, 16, 32, 64, 128];
             let bits = vld1q_u16(BITS.as_ptr());
@@ -819,7 +1007,7 @@ mod neon {
                 let mut acc: [int16x8_t; 2 * T / 8] = std::array::from_fn(|r| {
                     if r < T / 8 { vld1q_s16(src.add(jt + 8 * r)) } else { vld1q_s16(src.add(H + jt + 8 * r - T)) }
                 });
-                rows_into(&mut acc, jt, H + jt, add, sub);
+                tile_rows::<{ 2 * T / 8 }, { T / 8 }>(&mut acc, jt, H + jt, add, sub, threat);
                 for r in 0..T / 8 {
                     vst1q_s16(out.add(jt + 8 * r), acc[r]);
                     vst1q_s16(out.add(H + jt + 8 * r), acc[T / 8 + r]);
@@ -968,7 +1156,11 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     bytes.extend_from_slice(&KING_BUCKETS);
     bytes.extend_from_slice(&(400u32 * 1024).to_le_bytes());
     #[cfg(threats)]
-    bytes.extend_from_slice(&super::THREAT_SET.to_le_bytes());
+    {
+        bytes.extend_from_slice(&super::THREAT_SET.to_le_bytes());
+        let width = if THREAT_HIDDEN == HIDDEN { 0 } else { THREAT_HIDDEN as u32 };
+        bytes.extend_from_slice(&width.to_le_bytes());
+    }
     bytes.resize(HEADER, 0);
     for _ in 0..INPUT_BUCKETS * 768 * HIDDEN {
         bytes.push(uniform(60) as i8 as u8);
@@ -985,7 +1177,7 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
         bytes.extend_from_slice(&(uniform(50_000) as i32).to_le_bytes());
     }
     #[cfg(threats)]
-    for _ in 0..crate::threats::FEATURES * HIDDEN {
+    for _ in 0..crate::threats::FEATURES * THREAT_HIDDEN {
         bytes.push(uniform(20) as i8 as u8);
     }
     super::parse(&bytes).unwrap()
@@ -1081,6 +1273,57 @@ mod tests {
         }
         assert!(out == plain);
         check(&plain, &mut l1, HIDDEN / 2);
+    }
+
+    /// The row kernels of the threat build add threat rows to the first
+    /// THREAT_HIDDEN values only and piece rows to all of them, for any
+    /// number of each, fused with the products or not. Past THREAT_HIDDEN
+    /// the threat rows here hold 127s that a kernel must never read.
+    #[cfg(threats)]
+    #[test]
+    fn row_kernels_keep_threat_rows_to_their_width() {
+        let mut next = rng(0xC0FF_EE11_2233_4455);
+        // 0..4 threat rows to add, 4..8 to remove, 8..11 piece rows to add, 11..14 to remove.
+        let natural: Vec<[i8; HIDDEN]> = (0..14)
+            .map(|k| std::array::from_fn(|i| if k < 8 && i >= THREAT_HIDDEN { 127 } else { ((next() % 255) as i16 - 127) as i8 }))
+            .collect();
+        let rows: Vec<[i8; HIDDEN]> = natural
+            .iter()
+            .map(|n| {
+                let mut r = [0i8; HIDDEN];
+                (0..HIDDEN).for_each(|i| r[stored(i)] = n[i]);
+                r
+            })
+            .collect();
+        let src = random_acc(&mut next).map(|v| v.clamp(-20_000, 20_000));
+        for ta in 0..5 {
+            for ts in 0..5 {
+                for pa in 0..4 {
+                    for ps in 0..4 {
+                        let add: Vec<*const i8> = (0..ta).chain(8..8 + pa).map(|k| rows[k].as_ptr()).collect();
+                        let sub: Vec<*const i8> = (4..4 + ts).chain(11..11 + ps).map(|k| rows[k].as_ptr()).collect();
+                        let mut want = src;
+                        for i in 0..HIDDEN {
+                            let reach = |k: usize| k >= 8 || i < THREAT_HIDDEN;
+                            for k in (0..ta).chain(8..8 + pa).filter(|&k| reach(k)) {
+                                want[i] = want[i].wrapping_add(natural[k][i] as i16);
+                            }
+                            for k in (4..4 + ts).chain(11..11 + ps).filter(|&k| reach(k)) {
+                                want[i] = want[i].wrapping_sub(natural[k][i] as i16);
+                            }
+                        }
+                        let mut out = [0i16; HIDDEN];
+                        apply_rows(&mut out, &src, &add, &sub, (ta, ts));
+                        assert!(out == want, "apply_rows, {ta} + {pa} added, {ts} + {ps} removed");
+                        let mut out = [0i16; HIDDEN];
+                        let mut l1 = Input::new();
+                        update_transform_rows(&mut out, &src, &add, &sub, (ta, ts), &mut l1, HIDDEN / 2);
+                        assert!(out == want, "update_transform_rows, {ta} + {pa} added, {ts} + {ps} removed");
+                        check(&want, &mut l1, HIDDEN / 2);
+                    }
+                }
+            }
+        }
     }
 
     /// The layers in vector form give the integers of the plain loops.

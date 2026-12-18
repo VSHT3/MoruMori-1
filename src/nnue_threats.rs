@@ -49,7 +49,7 @@ fn board_of(pos: &Position) -> [u64; 8] {
     b
 }
 
-/// The threat rows: from the file (`rows`, one row of HIDDEN bytes per
+/// The threat rows: from the file (`rows`, one row of THREAT_HIDDEN bytes per
 /// feature), or, for a file without them in a build with `--features
 /// threats`, made up for speed tests: a fixed pseudo-random sequence of small
 /// values (-6..=6), so that the arithmetic and the memory traffic of a real
@@ -61,14 +61,15 @@ fn board_of(pos: &Position) -> [u64; 8] {
 ///
 /// A file is accepted only if no accumulator can leave 16 bits: per hidden
 /// number its bias, its 32 largest piece weights and its 256 largest threat
-/// weights (a view has at most 240 threats) must fit, and no input weight may
+/// weights (a view has at most 240 threats; none past THREAT_HIDDEN) must
+/// fit, and no input weight may
 /// be -128 (the trainer never writes it). Then, on AVX2, every row
 /// of input weights (piece and threat) is put in the order `sparse::stored`
 /// gives.
 pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>) -> Result<(), String> {
     match rows {
         Some(rows) => {
-            for (row, chunk) in net.threat_weights.iter_mut().zip(rows.chunks_exact(HIDDEN)) {
+            for (row, chunk) in net.threat_weights.iter_mut().zip(rows.chunks_exact(THREAT_HIDDEN)) {
                 row.iter_mut().zip(chunk).for_each(|(d, &b)| *d = b as i8);
             }
         }
@@ -95,20 +96,28 @@ pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>) -> Result<(), St
     }
     // The trainer writes no weight below -127, and the AVX2 row pairs negate
     // rows (`sparse::avx2::rows_into`).
-    if net.ft_weights.iter().chain(net.threat_weights.iter()).flatten().any(|&w| w == i8::MIN) {
+    if net.ft_weights.iter().flatten().chain(net.threat_weights.iter().flatten()).any(|&w| w == i8::MIN) {
         return Err("network input weight -128 (the trainer writes -127..=127)".into());
     }
     let pieces = top_sums(&net.ft_weights, 32);
     let threats = top_sums(&net.threat_weights, 256);
     for i in 0..HIDDEN {
-        if net.ft_bias[i].unsigned_abs() as u64 + pieces[i] + threats[i] > i16::MAX as u64 {
+        let threats = threats.get(i).copied().unwrap_or(0);
+        if net.ft_bias[i].unsigned_abs() as u64 + pieces[i] + threats > i16::MAX as u64 {
             return Err(format!("network threat rows could overflow accumulator value {i}"));
         }
     }
     if sparse::stored(8) != 8 {
-        for row in net.ft_weights.iter_mut().chain(net.threat_weights.iter_mut()) {
+        // Within each 32 bytes, so a row of THREAT_HIDDEN keeps its own bytes.
+        for row in net.ft_weights.iter_mut() {
             let natural = *row;
             for i in 0..HIDDEN {
+                row[sparse::stored(i)] = natural[i];
+            }
+        }
+        for row in net.threat_weights.iter_mut() {
+            let natural = *row;
+            for i in 0..THREAT_HIDDEN {
                 row[sparse::stored(i)] = natural[i];
             }
         }
@@ -117,8 +126,8 @@ pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>) -> Result<(), St
 }
 
 /// Per column of `rows`, the sum of its `k` largest magnitudes.
-fn top_sums(rows: &[[i8; HIDDEN]], k: u64) -> Vec<u64> {
-    let mut count = vec![[0u32; 129]; HIDDEN];
+fn top_sums<const W: usize>(rows: &[[i8; W]], k: u64) -> Vec<u64> {
+    let mut count = vec![[0u32; 129]; W];
     for row in rows {
         for (c, &w) in count.iter_mut().zip(row) {
             c[w.unsigned_abs() as usize] += 1;
@@ -223,7 +232,7 @@ fn sync(net: &Network, cache: &mut [Cached], b: &[u64; 8], persp: usize) -> usiz
     c.colors = *colors;
     let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
     let vals = c.vals;
-    sparse::apply_rows(&mut c.vals, &vals, add, sub);
+    sparse::apply_rows(&mut c.vals, &vals, add, sub, (0, 0));
     slot
 }
 
@@ -239,7 +248,7 @@ pub(super) fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDE
     }
     count!(REFRESH_ROWS, n);
     let add = unsafe { add[..n].assume_init_ref() };
-    sparse::apply_rows(out, &cache[slot].vals, add, &[]);
+    sparse::apply_rows(out, &cache[slot].vals, add, &[], (n, 0));
 }
 
 #[inline(always)]
@@ -308,6 +317,8 @@ impl Accumulators {
         }
         count!(THREAT_ROWS, na + ns);
         count!(PLIES, 1);
+        // The threat rows lead both lists; piece rows (if any) follow.
+        let threat = (na, ns);
         let moved: [i16; HIDDEN];
         let src = if e.th.rebucket[persp] {
             // new = old - old piece part + new piece part (+ threat changes below).
@@ -334,8 +345,8 @@ impl Accumulators {
         let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
         let out = &mut e.vals[persp];
         match fuse {
-            Some((l1, base)) => sparse::update_transform_rows(out, src, add, sub, l1, base),
-            None => sparse::apply_rows(out, src, add, sub),
+            Some((l1, base)) => sparse::update_transform_rows(out, src, add, sub, threat, l1, base),
+            None => sparse::apply_rows(out, src, add, sub, threat),
         }
         e.computed[persp] = true;
     }
@@ -395,7 +406,8 @@ mod tests {
     use super::*;
 
     /// A view's accumulator as plain sums: bias, the piece rows of its
-    /// bucket and every threat row, with no cache or bookkeeping.
+    /// bucket and every threat row (into the first THREAT_HIDDEN values),
+    /// with no cache or bookkeeping.
     fn scratch(net: &Network, pos: &Position, persp: usize) -> Vec<i16> {
         let v = view(persp, pos.king_sq(persp));
         let mut acc = net.ft_bias.to_vec();
@@ -410,7 +422,7 @@ mod tests {
         for &f in &active[..n] {
             assert!((f as usize) < threats::FEATURES);
             let r = &net.threat_weights[f as usize];
-            acc.iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add(r[sparse::stored(i)] as i16));
+            acc[..THREAT_HIDDEN].iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add(r[sparse::stored(i)] as i16));
         }
         acc
     }

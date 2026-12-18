@@ -14,12 +14,15 @@ counts the games it does not lose.
         our own search decides, so the set may be used in any match.
 
     scripts/hold.py play OUT --new NEW --base BASE --opponent OPP
-            [--nodes 100000] [--opponent-nodes N] [--side worse|better]
-            [--conc 8] [--hash 64] [--limit N] [--no-adjudication]
+            [--nodes 100000] [--opponent-nodes N] [--tc 60+0.6] [--side worse|better]
+            [--conc 8] [--hash 64] [--start N] [--limit N] [--no-adjudication]
         For every position, NEW and then BASE take the worse side (or the
         better one, to test converting) against OPP at a fixed number of
         nodes a move. Fixed nodes repeat exactly, so each position is played
         once per build and the two are compared position by position.
+        With --tc both sides play on that clock instead (idle cores only):
+        a build's defence at 50,000 nodes need not be its defence at a
+        million, so confirm on the clock what the nodes suggest.
 
 OPP may be a fixed build of ours (then this is a match between our own
 builds: take a stronger one, or give it more nodes) or an outside engine.
@@ -125,12 +128,12 @@ def results(pgn):
 
 def match(tested, opponent, epd, tested_white, a, pgn, count):
     """One build against the opponent over the first `count` positions of `epd`, the build always on one colour."""
-    us = [f"cmd={tested}", "name=tested", f"nodes={a.nodes}"]
-    them = [f"cmd={opponent}", "name=opponent", f"nodes={a.opponent_nodes or a.nodes}"]
+    us = [f"cmd={tested}", "name=tested", f"tc={a.tc}" if a.tc else f"nodes={a.nodes}"]
+    them = [f"cmd={opponent}", "name=opponent", f"tc={a.tc}" if a.tc else f"nodes={a.opponent_nodes or a.nodes}"]
     first, second = (us, them) if tested_white else (them, us)
     cmd = ["fastchess", "-engine", *first, "-engine", *second,
            "-each", f"option.Hash={a.hash}", "option.Threads=1",
-           "-openings", f"file={epd}", "format=epd", "order=sequential",
+           "-openings", f"file={epd}", "format=epd", "order=sequential", f"start={a.start}",
            "-games", "1", "-rounds", str(count), "-noswap",
            "-pgnout", f"file={pgn}", "-concurrency", str(a.conc), "-recover", "-ratinginterval", "0"]
     if not a.no_adjudication:
@@ -170,10 +173,10 @@ def play(a):
         epd = f"{a.set}-{colour}.epd"
         if not os.path.exists(epd):
             continue
-        count = sum(1 for line in open(epd) if line.strip())
+        count = sum(1 for line in open(epd) if line.strip()) - (a.start - 1)
         if a.limit:
             count = min(count, a.limit)
-        if not count:
+        if count <= 0:
             continue
         # The file names the side that is behind; the build under test takes it, or the other one.
         tested_white = (colour == "w") == (a.side == "worse")
@@ -191,8 +194,8 @@ def play(a):
     def ok(r):
         return r > 0 if a.side == "worse" else r == 1
 
-    print(f"{n} positions, the tested build on the {a.side} side, {a.nodes} nodes a move against "
-          f"{os.path.basename(a.opponent)} at {a.opponent_nodes or a.nodes}")
+    limit = f"clock {a.tc}" if a.tc else f"{a.nodes} nodes a move against {a.opponent_nodes or a.nodes}"
+    print(f"{n} positions, the tested build on the {a.side} side against {os.path.basename(a.opponent)}, {limit}")
     for name, engine in (("new", a.new), ("base", a.base)):
         r = [got[name][k] for k in keys]
         print(f"  {name:4s} {engine}: won {sum(x == 1 for x in r)}, drawn {sum(x == 0.5 for x in r)}, "
@@ -225,10 +228,12 @@ def main():
     g.add_argument("--opponent", required=True)
     g.add_argument("--nodes", type=int, default=100000)
     g.add_argument("--opponent-nodes", type=int, default=0)
+    g.add_argument("--tc", default="", help="play on this clock (fastchess tc=) instead of fixed nodes")
     g.add_argument("--side", choices=("worse", "better"), default="worse")
     g.add_argument("--conc", type=int, default=8)
     g.add_argument("--hash", type=int, default=64)
-    g.add_argument("--limit", type=int, default=0)
+    g.add_argument("--start", type=int, default=1, help="first position of each file to play (1 = the first)")
+    g.add_argument("--limit", type=int, default=0, help="positions to play from each file (0 = all from --start)")
     g.add_argument("--no-adjudication", action="store_true")
     g.set_defaults(run=play)
     a = p.parse_args()

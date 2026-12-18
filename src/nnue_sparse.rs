@@ -429,36 +429,77 @@ mod avx2 {
     /// against ones, instead of widening every row on its own (one shuffle
     /// per 16 bytes of each row); the shuffle port is what limits this loop
     /// on x86. Interleaving works within 128-bit halves, so rows are stored
-    /// with the middle quarters of every 32 bytes swapped (`stored`). A row
-    /// left alone is paired with a row of zeros.
+    /// with the middle quarters of every 32 bytes swapped (`stored`). The
+    /// rows left over when both lists are odd go as one pair, the removed
+    /// row negated (no weight is -128, `fill_rows`); a single row left over
+    /// is paired with zeros.
     #[cfg(threats)]
     #[inline(always)]
     unsafe fn rows_into<const R: usize>(acc: &mut [__m256i; R], o1: usize, o2: usize, add: &[*const i8], sub: &[*const i8]) {
         unsafe {
-            static ZERO: [i8; HIDDEN] = [0; HIDDEN];
-            let ones = _mm256_set1_epi8(1);
-            // Registers 2m and 2m + 1 take the 32 bytes at `m`'s offset.
-            let off = |m: usize| if m < R / 4 { o1 + 32 * m } else { o2 + 32 * (m - R / 4) };
-            for (rows, plus) in [(add, true), (sub, false)] {
-                let mut k = 0;
-                while k < rows.len() {
-                    let x = *rows.get_unchecked(k);
-                    let y = if k + 1 < rows.len() { *rows.get_unchecked(k + 1) } else { ZERO.as_ptr() };
-                    for m in 0..R / 2 {
-                        let a = _mm256_loadu_si256(x.add(off(m)).cast());
-                        let b = _mm256_loadu_si256(y.add(off(m)).cast());
-                        let lo = _mm256_maddubs_epi16(ones, _mm256_unpacklo_epi8(a, b));
-                        let hi = _mm256_maddubs_epi16(ones, _mm256_unpackhi_epi8(a, b));
-                        if plus {
-                            acc[2 * m] = _mm256_add_epi16(acc[2 * m], lo);
-                            acc[2 * m + 1] = _mm256_add_epi16(acc[2 * m + 1], hi);
-                        } else {
-                            acc[2 * m] = _mm256_sub_epi16(acc[2 * m], lo);
-                            acc[2 * m + 1] = _mm256_sub_epi16(acc[2 * m + 1], hi);
-                        }
-                    }
-                    k += 2;
+            same_sign::<R, true>(acc, o1, o2, add);
+            same_sign::<R, false>(acc, o1, o2, sub);
+            let zero = _mm256_setzero_si256();
+            match (add.len() & 1 != 0, sub.len() & 1 != 0) {
+                (true, true) => {
+                    let (x, y) = (*add.get_unchecked(add.len() - 1), *sub.get_unchecked(sub.len() - 1));
+                    pair::<R, true>(acc, |m| (at::<R>(x, m, o1, o2), _mm256_sub_epi8(zero, at::<R>(y, m, o1, o2))));
                 }
+                (true, false) => {
+                    let x = *add.get_unchecked(add.len() - 1);
+                    pair::<R, true>(acc, |m| (at::<R>(x, m, o1, o2), zero));
+                }
+                (false, true) => {
+                    let y = *sub.get_unchecked(sub.len() - 1);
+                    pair::<R, false>(acc, |m| (at::<R>(y, m, o1, o2), zero));
+                }
+                (false, false) => {}
+            }
+        }
+    }
+
+    /// The 32 bytes of row `r` that meet registers 2m and 2m + 1 of `R`
+    /// (`rows_into`).
+    #[cfg(threats)]
+    #[inline(always)]
+    unsafe fn at<const R: usize>(r: *const i8, m: usize, o1: usize, o2: usize) -> __m256i {
+        let o = if m < R / 4 { o1 + 32 * m } else { o2 + 32 * (m - R / 4) };
+        unsafe { _mm256_loadu_si256(r.add(o).cast()) }
+    }
+
+    /// Add (`PLUS`) or subtract the sum of the two rows of bytes `rows(m)`
+    /// gives for each `m` (`rows_into`).
+    #[cfg(threats)]
+    #[inline(always)]
+    unsafe fn pair<const R: usize, const PLUS: bool>(acc: &mut [__m256i; R], rows: impl Fn(usize) -> (__m256i, __m256i)) {
+        unsafe {
+            let ones = _mm256_set1_epi8(1);
+            for m in 0..R / 2 {
+                let (a, b) = rows(m);
+                let lo = _mm256_maddubs_epi16(ones, _mm256_unpacklo_epi8(a, b));
+                let hi = _mm256_maddubs_epi16(ones, _mm256_unpackhi_epi8(a, b));
+                if PLUS {
+                    acc[2 * m] = _mm256_add_epi16(acc[2 * m], lo);
+                    acc[2 * m + 1] = _mm256_add_epi16(acc[2 * m + 1], hi);
+                } else {
+                    acc[2 * m] = _mm256_sub_epi16(acc[2 * m], lo);
+                    acc[2 * m + 1] = _mm256_sub_epi16(acc[2 * m + 1], hi);
+                }
+            }
+        }
+    }
+
+    /// Add (`PLUS`) or subtract the rows of `rows` in pairs, the last one
+    /// left out if their number is odd (`rows_into`).
+    #[cfg(threats)]
+    #[inline(always)]
+    unsafe fn same_sign<const R: usize, const PLUS: bool>(acc: &mut [__m256i; R], o1: usize, o2: usize, rows: &[*const i8]) {
+        unsafe {
+            let mut k = 0;
+            while k + 1 < rows.len() {
+                let (x, y) = (*rows.get_unchecked(k), *rows.get_unchecked(k + 1));
+                pair::<R, PLUS>(acc, |m| (at::<R>(x, m, o1, o2), at::<R>(y, m, o1, o2)));
+                k += 2;
             }
         }
     }
@@ -670,48 +711,59 @@ mod neon {
     #[inline(always)]
     unsafe fn rows_into<const R: usize>(acc: &mut [int16x8_t; R], o1: usize, o2: usize, add: &[*const i8], sub: &[*const i8]) {
         unsafe {
-            // The 16 bytes of row `r` that meet registers 2q and 2q + 1.
-            let at = |r: *const i8, q: usize| {
-                let o = if 2 * q < R / 2 { o1 + 16 * q } else { o2 + 16 * q - 8 * (R / 2) };
-                vld1q_s8(r.add(o))
-            };
             let n = add.len().min(sub.len());
             for k in 0..n {
                 let (a, s) = (*add.get_unchecked(k), *sub.get_unchecked(k));
                 for q in 0..R / 2 {
-                    let (x, y) = (at(a, q), at(s, q));
+                    let (x, y) = (at::<R>(a, q, o1, o2), at::<R>(s, q, o1, o2));
                     acc[2 * q] = vaddq_s16(acc[2 * q], vsubl_s8(vget_low_s8(x), vget_low_s8(y)));
                     acc[2 * q + 1] = vaddq_s16(acc[2 * q + 1], vsubl_high_s8(x, y));
                 }
             }
-            for (rows, plus) in [(add, true), (sub, false)] {
-                let mut k = n;
-                while k + 1 < rows.len() {
-                    let (a, b) = (*rows.get_unchecked(k), *rows.get_unchecked(k + 1));
-                    for q in 0..R / 2 {
-                        let (x, y) = (at(a, q), at(b, q));
-                        let (lo, hi) = (vaddl_s8(vget_low_s8(x), vget_low_s8(y)), vaddl_high_s8(x, y));
-                        if plus {
-                            acc[2 * q] = vaddq_s16(acc[2 * q], lo);
-                            acc[2 * q + 1] = vaddq_s16(acc[2 * q + 1], hi);
-                        } else {
-                            acc[2 * q] = vsubq_s16(acc[2 * q], lo);
-                            acc[2 * q + 1] = vsubq_s16(acc[2 * q + 1], hi);
-                        }
+            same_sign::<R, true>(acc, o1, o2, add, n);
+            same_sign::<R, false>(acc, o1, o2, sub, n);
+        }
+    }
+
+    /// The 16 bytes of row `r` that meet registers 2q and 2q + 1 of `R`
+    /// (`rows_into`).
+    #[cfg(threats)]
+    #[inline(always)]
+    unsafe fn at<const R: usize>(r: *const i8, q: usize, o1: usize, o2: usize) -> int8x16_t {
+        let o = if 2 * q < R / 2 { o1 + 16 * q } else { o2 + 16 * q - 8 * (R / 2) };
+        unsafe { vld1q_s8(r.add(o)) }
+    }
+
+    /// Add (`PLUS`) or subtract `rows[k..]`, in pairs (`rows_into`).
+    #[cfg(threats)]
+    #[inline(always)]
+    unsafe fn same_sign<const R: usize, const PLUS: bool>(acc: &mut [int16x8_t; R], o1: usize, o2: usize, rows: &[*const i8], mut k: usize) {
+        unsafe {
+            while k + 1 < rows.len() {
+                let (a, b) = (*rows.get_unchecked(k), *rows.get_unchecked(k + 1));
+                for q in 0..R / 2 {
+                    let (x, y) = (at::<R>(a, q, o1, o2), at::<R>(b, q, o1, o2));
+                    let (lo, hi) = (vaddl_s8(vget_low_s8(x), vget_low_s8(y)), vaddl_high_s8(x, y));
+                    if PLUS {
+                        acc[2 * q] = vaddq_s16(acc[2 * q], lo);
+                        acc[2 * q + 1] = vaddq_s16(acc[2 * q + 1], hi);
+                    } else {
+                        acc[2 * q] = vsubq_s16(acc[2 * q], lo);
+                        acc[2 * q + 1] = vsubq_s16(acc[2 * q + 1], hi);
                     }
-                    k += 2;
                 }
-                if k < rows.len() {
-                    let a = *rows.get_unchecked(k);
-                    for q in 0..R / 2 {
-                        let x = at(a, q);
-                        if plus {
-                            acc[2 * q] = vaddw_s8(acc[2 * q], vget_low_s8(x));
-                            acc[2 * q + 1] = vaddw_high_s8(acc[2 * q + 1], x);
-                        } else {
-                            acc[2 * q] = vsubw_s8(acc[2 * q], vget_low_s8(x));
-                            acc[2 * q + 1] = vsubw_high_s8(acc[2 * q + 1], x);
-                        }
+                k += 2;
+            }
+            if k < rows.len() {
+                let a = *rows.get_unchecked(k);
+                for q in 0..R / 2 {
+                    let x = at::<R>(a, q, o1, o2);
+                    if PLUS {
+                        acc[2 * q] = vaddw_s8(acc[2 * q], vget_low_s8(x));
+                        acc[2 * q + 1] = vaddw_high_s8(acc[2 * q + 1], x);
+                    } else {
+                        acc[2 * q] = vsubw_s8(acc[2 * q], vget_low_s8(x));
+                        acc[2 * q + 1] = vsubw_high_s8(acc[2 * q + 1], x);
                     }
                 }
             }

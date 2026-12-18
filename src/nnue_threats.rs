@@ -61,7 +61,8 @@ fn board_of(pos: &Position) -> [u64; 8] {
 ///
 /// A file is accepted only if no accumulator can leave 16 bits: per hidden
 /// number its bias, its 32 largest piece weights and its 256 largest threat
-/// weights (a view has at most 240 threats) must fit. Then, on AVX2, every row
+/// weights (a view has at most 240 threats) must fit, and no input weight may
+/// be -128 (the trainer never writes it). Then, on AVX2, every row
 /// of input weights (piece and threat) is put in the order `sparse::stored`
 /// gives.
 pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>) -> Result<(), String> {
@@ -91,6 +92,11 @@ pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>) -> Result<(), St
                 }
             }
         }
+    }
+    // The trainer writes no weight below -127, and the AVX2 row pairs negate
+    // rows (`sparse::avx2::rows_into`).
+    if net.ft_weights.iter().chain(net.threat_weights.iter()).flatten().any(|&w| w == i8::MIN) {
+        return Err("network input weight -128 (the trainer writes -127..=127)".into());
     }
     let pieces = top_sums(&net.ft_weights, 32);
     let threats = top_sums(&net.threat_weights, 256);

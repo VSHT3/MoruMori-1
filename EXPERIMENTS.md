@@ -2340,6 +2340,26 @@ Recipe, loss, schedule.
   in the engine is worth about as much again.
 - Code: `inputs/threats-v2` (`d415482`), `speed/thr-trainer` (`763e8ca`).
 
+### A labeller with threat inputs, and its student (Damián's agent)
+
+- Date: 2026-12-18.
+- What and why: if threat inputs help the student, they might help the
+  labeller that teaches it. `v-lab2048thr`: the pilot labeller
+  `v-lab2048`'s recipe (2048 wide, the looked-ahead score as an input, one
+  pass on results) plus `--threats`, on vivien's pilot data. Its student
+  `v-thr-labthr`: `v-thr-lab100`'s recipe with this labeller as teacher.
+- Measured: the labeller's held-out error against the result 0.067861,
+  worse than `v-lab2048`'s 0.067527. The student: held-out loss 0.003905
+  against 0.003780 (error to the result 0.074366 against 0.074406, to its
+  own teacher 0.003065). Games: node clock 60+0.6, free GitHub lane, same
+  threat build and rate, Hash 256, v4 book, SPRT `0 10`: **-9.56 +/-
+  7.05**, 2,000 games (492-547-961), Ptnml [5, 224, 596, 171, 4], LLR
+  -4.23, **H0**.
+- Verdict: rejected. A labeller that reads threats predicts results no
+  better, and a student taught by it is weaker; the plain labeller stays.
+- Code: nothing new (the trainer's `--threats` on a labeller); nets on
+  Nimue `nets/v-thr-labthr.*`, vivien `/root/dlab/runs/v-lab2048thr.pt`.
+
 ### What a score is worth depends on the phase and on how strong the play after it is
 
 - Date: 2026-12-17. Alex's agent (LongClock).

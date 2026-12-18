@@ -59,9 +59,11 @@ def source(repo, tag, commit):
 
 
 # name: (blitz, 40/15, bench, how it comes, recipe). Ratings and benches as
-# scripts/gauntlet.sh and EXPERIMENTS.md ("Second gauntlet set") record them.
+# scripts/gauntlet.sh and EXPERIMENTS.md ("Second gauntlet set") record
+# them, except RubiChess: `bench` prints the 5273886 of the authors' release
+# commit ("Bench: 5273886"), not the 8774718 noted for our build.
 ENGINES = {
-    "RubiChess-20240817": (3693, 3567, 8774718, "official release zip, linux x86-64-avx2 binary and its net", GET + """
+    "RubiChess-20240817": (3693, 3567, 5273886, "official release zip, linux x86-64-avx2 binary and its net", GET + """
 get https://github.com/Matthies/RubiChess/releases/download/20240817/RubiChess-20240817.zip 03f613173cdd34998d8a01e972d8348791d11369c1506e96cc33467a1666bf86 r.zip
 unzip -q r.zip
 mv RubiChess-20240817/linux/RubiChess-20240817_x86-64-avx2 engine

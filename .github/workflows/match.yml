@@ -1,0 +1,227 @@
+# A node-clock match between two of our own builds, split over many runners:
+# each shard plays `pairs` game pairs on its own slice of the v4 book, and
+# `scripts/gha_match.py combine RUN_ID` adds the shards up. Start it with
+# `scripts/gha_match.py dispatch` (README, "Matches on GitHub Actions").
+name: Match
+run-name: "match ${{ inputs.name }}: ${{ inputs.new_ref }} vs ${{ inputs.base_ref }} ${{ inputs.tc }} ${{ inputs.shards }}x${{ inputs.pairs }}"
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Short name for the match
+        required: true
+      new_ref:
+        description: Git ref (branch, tag or commit) of the candidate
+        required: true
+      base_ref:
+        description: Git ref of the baseline
+        required: true
+        default: main
+      new_net:
+        description: https URL of the candidate's .nnue, or - for the net bundled at new_ref
+        required: true
+        default: "-"
+      base_net:
+        description: https URL of the baseline's .nnue, or - for the net bundled at base_ref
+        required: true
+        default: "-"
+      new_bench:
+        description: Expected bench node count of the candidate build
+        required: true
+      base_bench:
+        description: Expected bench node count of the baseline build
+        required: true
+      tc:
+        description: Node clock (seconds+increment; each side at its own measured NodeTime)
+        required: true
+        default: "60+0.6"
+      hash:
+        description: Hash in MB per engine
+        required: true
+        default: "256"
+      shards:
+        description: Number of runners (jobs)
+        required: true
+        default: "20"
+      pairs:
+        description: Game pairs per shard
+        required: true
+        default: "50"
+      seed:
+        description: Opening shuffle seed (empty = the run id)
+        required: false
+        default: ""
+permissions:
+  contents: read
+defaults:
+  run:
+    # Explicit bash runs with -o pipefail, so `fastchess | tee` fails as it should.
+    shell: bash
+env:
+  FASTCHESS_TAG: v1.8.3-alpha
+  FASTCHESS_SHA256: 7ab4879eda78de88f210d87c04c65f9ea274d20e18d4f1745c6a3ddd8ef35d7e
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - id: plan
+        env:
+          SHARDS: ${{ inputs.shards }}
+          PAIRS: ${{ inputs.pairs }}
+          TC: ${{ inputs.tc }}
+          HASH_MB: ${{ inputs.hash }}
+          NEW_NET: ${{ inputs.new_net }}
+          BASE_NET: ${{ inputs.base_net }}
+          NEW_BENCH: ${{ inputs.new_bench }}
+          BASE_BENCH: ${{ inputs.base_bench }}
+        run: |
+          [[ $SHARDS =~ ^[1-9][0-9]*$ && $SHARDS -le 256 ]] || { echo "shards must be 1..256"; exit 1; }
+          [[ $PAIRS =~ ^[1-9][0-9]*$ ]] || { echo "pairs must be a positive integer"; exit 1; }
+          [[ $HASH_MB =~ ^[1-9][0-9]*$ ]] || { echo "hash must be a positive integer"; exit 1; }
+          [[ $NEW_BENCH =~ ^[0-9]+$ && $BASE_BENCH =~ ^[0-9]+$ ]] || { echo "benches must be node counts"; exit 1; }
+          # The node clock needs an increment (src/uci.rs, node_clock).
+          [[ $TC =~ ^[0-9.]+\+[0-9.]*[1-9][0-9.]*$ ]] || { echo "tc must be seconds+increment, increment > 0"; exit 1; }
+          for net in "$NEW_NET" "$BASE_NET"; do
+            [[ $net == - || $net == https://* ]] || { echo "nets must be - or an https URL: $net"; exit 1; }
+          done
+          if (( SHARDS * PAIRS > 8192 )); then
+            echo "::warning::$((SHARDS * PAIRS)) pairs > 8192 lines of the v4 book: openings repeat"
+          fi
+          echo "shards=$(seq -s, 0 $((SHARDS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
+
+  shard:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    env:
+      SHARD: ${{ matrix.shard }}
+      SHARDS: ${{ inputs.shards }}
+      PAIRS: ${{ inputs.pairs }}
+      TC: ${{ inputs.tc }}
+      HASH_MB: ${{ inputs.hash }}
+      SEED: ${{ inputs.seed || github.run_id }}
+      NAME: ${{ inputs.name }}
+      NEW_REF: ${{ inputs.new_ref }}
+      BASE_REF: ${{ inputs.base_ref }}
+      NEW_NET: ${{ inputs.new_net }}
+      BASE_NET: ${{ inputs.base_net }}
+      NEW_BENCH: ${{ inputs.new_bench }}
+      BASE_BENCH: ${{ inputs.base_bench }}
+      OUT: ${{ github.workspace }}/out
+    steps:
+      - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          path: lane
+          sparse-checkout: scripts/gha_match.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.new_ref }}
+          path: new
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.base_ref }}
+          path: base
+          persist-credentials: false
+      - name: Runner
+        run: |
+          CPU=$(sed -n 's/^model name\s*: //p' /proc/cpuinfo | head -1)
+          echo "CPU=$CPU" >> "$GITHUB_ENV"
+          echo "NPROC=$(nproc)" >> "$GITHUB_ENV"
+          echo "$CPU, $(nproc) CPUs"; free -m; rustc -V; cargo -V
+          mkdir -p "$OUT"
+      - id: fastchess-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/fastchess
+          key: fastchess-${{ env.FASTCHESS_TAG }}-linux-x86-64
+      - name: Get fastchess
+        if: steps.fastchess-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/fastchess.tar" \
+            "https://github.com/Disservin/fastchess/releases/download/$FASTCHESS_TAG/fastchess-linux-x86-64.tar"
+          echo "$FASTCHESS_SHA256  $RUNNER_TEMP/fastchess.tar" | sha256sum -c -
+          mkdir -p ~/fastchess
+          tar -xf "$RUNNER_TEMP/fastchess.tar" -C ~/fastchess --strip-components=1 fastchess-linux-x86-64/fastchess
+      - name: Get networks
+        run: |
+          for side in new base; do
+            var=${side^^}_NET; url=${!var}
+            if [[ $url != - ]]; then
+              curl -fL --retry 3 -o "$RUNNER_TEMP/$side.nnue" "$url"
+              sha256sum "$RUNNER_TEMP/$side.nnue"
+              echo "${side^^}_BUNDLE=$RUNNER_TEMP/$side.nnue" >> "$GITHUB_ENV"
+            fi
+          done
+          echo "T1=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          # Each build in its own checkout and target dir, native CPU: both
+          # run on this runner only.
+          MORUMORI_BUNDLE=${NEW_BUNDLE:-} cargo build --release --locked --manifest-path new/Cargo.toml
+          MORUMORI_BUNDLE=${BASE_BUNDLE:-} cargo build --release --locked --manifest-path base/Cargo.toml
+          echo "T2=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Bench and speed
+        run: |
+          for side in new base; do
+            got=$("$side/target/release/MoruMori-1" bench 2>&1 | tail -1 | cut -d' ' -f1)
+            var=${side^^}_BENCH
+            echo "$side bench $got (expected ${!var})"
+            [[ $got == "${!var}" ]] || { echo "::error::$side bench $got, expected ${!var}"; exit 1; }
+          done
+          # Seven interleaved runs each; NodeTime = median nps / 1000.
+          for i in 1 2 3 4 5 6 7; do
+            for side in new base; do "$side/target/release/MoruMori-1" bench 2>&1 | tail -1 >> "$RUNNER_TEMP/$side.nps"; done
+          done
+          for side in new base; do
+            nps=$(python3 lane/scripts/gha_match.py median-nps < "$RUNNER_TEMP/$side.nps")
+            echo "${side^^}_NPS=$nps" >> "$GITHUB_ENV"
+            echo "${side^^}_RATE=$(( (nps + 500) / 1000 ))" >> "$GITHUB_ENV"
+            echo "$side:"; cat "$RUNNER_TEMP/$side.nps"
+          done
+          echo "T3=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Games
+        run: |
+          START=$(( SHARD * PAIRS + 1 ))
+          echo "START=$START" >> "$GITHUB_ENV"
+          echo "NodeTime new $NEW_RATE base $BASE_RATE; openings $START..$(( START + PAIRS - 1 )) of seed $SEED"
+          # The seed shuffles the book the same way in every shard; start=
+          # gives each shard its own slice of it.
+          ~/fastchess/fastchess \
+            -engine cmd=new/target/release/MoruMori-1 name=new option.NodeTime=$NEW_RATE \
+            -engine cmd=base/target/release/MoruMori-1 name=base option.NodeTime=$BASE_RATE \
+            -each tc=$TC timemargin=60000 option.Hash=$HASH_MB option.Threads=1 \
+            -openings file=new/books/MoruMori-v4.epd format=epd order=random start=$START -srand $SEED \
+            -games 2 -rounds $PAIRS -repeat \
+            -resign movecount=3 score=600 -draw movenumber=34 movecount=8 score=20 \
+            -event "MoruMori-1 $NAME node clock $TC shard $SHARD/$SHARDS new=$NEW_REF@$NEW_RATE base=$BASE_REF@$BASE_RATE" \
+            -pgnout file=$OUT/games.pgn \
+            -concurrency $NPROC -recover -ratinginterval 0 2>&1 | tee "$OUT/fastchess.log"
+          echo "T4=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Summary
+        run: |
+          python3 lane/scripts/gha_match.py summarize --log "$OUT/fastchess.log" --pgn "$OUT/games.pgn" \
+            --out "$OUT/summary.json" --name "$NAME" --run-id "$GITHUB_RUN_ID" --tc "$TC" --seed "$SEED" \
+            --cpu "$CPU" --nproc "$NPROC" --concurrency "$NPROC" \
+            --seconds "{\"setup\": $((T1 - T0)), \"build\": $((T2 - T1)), \"bench\": $((T3 - T2)), \"games\": $((T4 - T3))}" \
+            --shard "$SHARD" --shards "$SHARDS" --pairs "$PAIRS" --start "$START" --hash "$HASH_MB" \
+            --new-ref "$NEW_REF" --new-sha "$(git -C new rev-parse HEAD)" --new-net "$NEW_NET" \
+            --new-bench "$NEW_BENCH" --new-nps "$NEW_NPS" --new-rate "$NEW_RATE" \
+            --base-ref "$BASE_REF" --base-sha "$(git -C base rev-parse HEAD)" --base-net "$BASE_NET" \
+            --base-bench "$BASE_BENCH" --base-nps "$BASE_NPS" --base-rate "$BASE_RATE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shard-${{ matrix.shard }}
+          path: out/
+          if-no-files-found: warn

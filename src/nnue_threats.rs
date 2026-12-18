@@ -607,6 +607,6 @@ mod tests {
         }
         eprintln!("{checked} checks, {specials} castling/en passant/promotions, {mirrors} mirror changes, {buckets} bucket changes, {pairs} pawn-pair changes");
         assert!(checked > 40_000 && specials > 1_000 && mirrors > 2_000 && buckets > 2_000, "{checked} {specials} {mirrors} {buckets}");
-        assert!(cfg!(not(pawn_pairs)) || pairs > 100_000, "{pairs}");
+        assert!(cfg!(not(pawn_pairs)) || pairs > 50_000, "{pairs}");
     }
 }

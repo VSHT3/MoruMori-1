@@ -1,13 +1,14 @@
 //! Pawn-pair inputs (`--features pawn-pairs`, or a network with them bundled;
 //! `docs/threats-v2.md`, "Pawn pairs"), on top of the threat inputs.
 //!
-//! A pawn pair is two pawns, of any colours, at most one file apart. Seen
-//! from a side as the threats are (flipped for Black, mirrored when that
-//! side's king is on files e-h; no king buckets), its feature is the pair of
-//! squares `a' < b'` in the view and the two pawns' colours as the viewer
-//! sees them (own or the opponent's): 372 pairs of squares on ranks 2-7, 4
-//! colour combinations, 1,488 features. Their rows, THREAT_HIDDEN wide like
-//! the threat rows, are added into the same accumulator.
+//! A pawn pair is two pawns, of any colours, at most one file and at most
+//! `PAIR_RANKS` (R, 1-5) ranks apart. Seen from a side as the threats are
+//! (flipped for Black, mirrored when that side's king is on files e-h; no
+//! king buckets), its feature is the pair of squares `a' < b'` in the view
+//! and the two pawns' colours as the viewer sees them (own or the
+//! opponent's): with R = 5 (any two ranks of 2-7) 372 pairs of squares and
+//! 1,488 features, with R = 2 240 and 960. Their rows, THREAT_HIDDEN wide
+//! like the threat rows, are added into the same accumulator.
 //!
 //! The set changes only when a pawn appears, disappears or moves. The search
 //! records the changes at every move (`record`, nothing for a move that
@@ -15,22 +16,35 @@
 //! view turns them into features (`index`) when its accumulator is brought up
 //! to date, as for the threats.
 
+use crate::nnue::PAIR_RANKS;
 use crate::position::Position;
 use crate::types::*;
 
 /// Ranks 2-7, the only ones pawns stand on.
 const MID: u64 = !(RANK_1 | RANK_8);
 
-/// Pairs of squares on ranks 2-7 at most one file apart: per file 15 (6
-/// squares), per two neighbouring files 36.
-const SQUARE_PAIRS: usize = 8 * 15 + 7 * 36;
+/// Pairs of squares on ranks 2-7 at most one file and at most `r` ranks
+/// apart: per file the pairs at rank distance 1..=r (6 - d each), per two
+/// neighbouring files twice that plus the 6 side by side.
+pub const fn square_pairs(r: usize) -> usize {
+    let mut same = 0;
+    let mut d = 1;
+    while d <= r {
+        same += 6 - d;
+        d += 1;
+    }
+    8 * same + 7 * (6 + 2 * same)
+}
 
-/// Number of pawn-pair features per view.
-pub const FEATURES: usize = 4 * SQUARE_PAIRS;
-const _: () = assert!(FEATURES == 1_488);
+const _: () = assert!(square_pairs(5) == 372 && square_pairs(2) == 240 && square_pairs(1) == 152);
+const _: () = assert!(PAIR_RANKS >= 1 && PAIR_RANKS <= 5);
+
+/// Number of pawn-pair features per view: 1,488 for R = 5, 960 for R = 2.
+pub const FEATURES: usize = 4 * square_pairs(PAIR_RANKS);
 
 /// Pairs in one view at most: 16 pawns, at most 6 on a file, give at most 96
-/// (6, 6 and 4 pawns on three neighbouring files; `tests::most_pairs`).
+/// (6, 6 and 4 pawns on three neighbouring files; `tests::most_pairs`), and
+/// a smaller R only fewer.
 /// Threats and pawn pairs together are at most 240 in a view: with p pawns
 /// a view has at most 240 - 6p threats (8 per piece that is neither king
 /// nor pawn, 2 per pawn) and at most 6p pairs.
@@ -42,8 +56,8 @@ pub const MAX_ACTIVE: usize = 96;
 pub const MAX_CHANGES: usize = 48;
 
 /// For each square of ranks 2-7, the squares of ranks 2-7 at most one file
-/// away, the square itself excepted.
-const NEAR: [u64; 64] = {
+/// and at most `r` ranks away, the square itself excepted.
+const fn near(r: usize) -> [u64; 64] {
     let mut t = [0u64; 64];
     let mut sq = 8;
     while sq < 56 {
@@ -55,23 +69,32 @@ const NEAR: [u64; 64] = {
         if f < 7 {
             files |= FILE_A << (f + 1);
         }
-        t[sq] = files & MID & !(1u64 << sq);
+        let mut ranks = 0u64;
+        let mut rank = 1;
+        while rank < 7 {
+            if (rank as i32 - (sq >> 3) as i32).abs() <= r as i32 {
+                ranks |= RANK_1 << (8 * rank);
+            }
+            rank += 1;
+        }
+        t[sq] = files & ranks & MID & !(1u64 << sq);
         sq += 1;
     }
     t
-};
+}
 
 /// For each pair of squares of a view, both ways round: 4 x the number of
 /// the pair (in the order of the lower square, then the higher), the first
 /// of its four features. `u16::MAX` where the squares are not a pair.
-const NUMBER: [[u16; 64]; 64] = {
+const fn number(r: usize) -> [[u16; 64]; 64] {
+    let near = near(r);
     let mut t = [[u16::MAX; 64]; 64];
     let mut next = 0;
     let mut a = 0;
     while a < 64 {
         let mut b = a + 1;
         while b < 64 {
-            if NEAR[a] >> b & 1 != 0 {
+            if near[a] >> b & 1 != 0 {
                 t[a][b] = 4 * next as u16;
                 t[b][a] = 4 * next as u16;
                 next += 1;
@@ -80,9 +103,12 @@ const NUMBER: [[u16; 64]; 64] = {
         }
         a += 1;
     }
-    assert!(next == SQUARE_PAIRS);
+    assert!(next == square_pairs(r));
     t
-};
+}
+
+const NEAR: [u64; 64] = near(PAIR_RANKS);
+const NUMBER: [[u16; 64]; 64] = number(PAIR_RANKS);
 
 /// One change of the pawn-pair set, the same for both views: the squares of
 /// the two pawns (bits 0-5 and 6-11, absolute, either order), their colours
@@ -118,12 +144,17 @@ impl Change {
 /// times 2, plus that of the other.
 #[inline(always)]
 pub fn index(persp: usize, flip: usize, c: Change) -> usize {
+    index_in(&NUMBER, persp, flip, c)
+}
+
+#[inline(always)]
+fn index_in(number: &[[u16; 64]; 64], persp: usize, flip: usize, c: Change) -> usize {
     let x = c.0 as usize;
     let (a, b) = ((x & 63) ^ flip, (x >> 6 & 63) ^ flip);
     let (ca, cb) = ((x >> 12 & 1) ^ persp, (x >> 13 & 1) ^ persp);
     let colours = if a < b { ca << 1 | cb } else { cb << 1 | ca };
-    let base = unsafe { *NUMBER.get_unchecked(a).get_unchecked(b) } as usize;
-    debug_assert!(base < FEATURES, "not a pawn pair: {c:?}");
+    let base = unsafe { *number.get_unchecked(a).get_unchecked(b) } as usize;
+    debug_assert!(base != u16::MAX as usize, "not a pawn pair: {c:?}");
     base + colours
 }
 
@@ -226,33 +257,43 @@ mod tests {
 
     /// Every pair of squares of a view with every two colours maps to its
     /// own feature, whichever pawn the change names first, and the features
-    /// are exactly 0..FEATURES; in all four orientations of both sides.
+    /// are exactly 0..4 x square_pairs(r); in all four orientations of both
+    /// sides, for every rank distance R (1-5), the build's own included.
     #[test]
     fn numbering_is_dense_and_unique() {
-        for persp in [WHITE, BLACK] {
-            for mirror in [0, 7] {
-                let flip = persp * 56 ^ mirror;
-                let mut seen = vec![false; FEATURES];
-                for a in 0..64usize {
-                    for b in a + 1..64 {
-                        let pair = (8..56).contains(&a) && (8..56).contains(&b) && (a & 7).abs_diff(b & 7) <= 1;
-                        assert_eq!(pair, NEAR[a] >> b & 1 != 0);
-                        if !pair {
-                            continue;
-                        }
-                        for colours in 0..4 {
-                            // Colours as the view sees them: lower square, then higher.
-                            let (ca, cb) = ((colours >> 1) ^ persp, (colours & 1) ^ persp);
-                            let (sa, sb) = (a ^ flip, b ^ flip);
-                            let i = index(persp, flip, Change::new(sa, ca, sb, cb, true));
-                            assert_eq!(i, index(persp, flip, Change::new(sb, cb, sa, ca, false)));
-                            assert_eq!(i % 4, colours);
-                            assert!(!seen[i], "{a} {b} {colours}");
-                            seen[i] = true;
+        assert_eq!(NUMBER, number(PAIR_RANKS));
+        let features: Vec<usize> = (1..=5).map(|r| 4 * square_pairs(r)).collect();
+        assert_eq!(features, [608, 960, 1224, 1400, 1488]);
+        for r in 1..=5 {
+            let (near, number) = (near(r), number(r));
+            for persp in [WHITE, BLACK] {
+                for mirror in [0, 7] {
+                    let flip = persp * 56 ^ mirror;
+                    let mut seen = vec![false; 4 * square_pairs(r)];
+                    for a in 0..64usize {
+                        for b in a + 1..64 {
+                            let pair = (8..56).contains(&a)
+                                && (8..56).contains(&b)
+                                && (a & 7).abs_diff(b & 7) <= 1
+                                && (a >> 3).abs_diff(b >> 3) <= r;
+                            assert_eq!(pair, near[a] >> b & 1 != 0);
+                            if !pair {
+                                continue;
+                            }
+                            for colours in 0..4 {
+                                // Colours as the view sees them: lower square, then higher.
+                                let (ca, cb) = ((colours >> 1) ^ persp, (colours & 1) ^ persp);
+                                let (sa, sb) = (a ^ flip, b ^ flip);
+                                let i = index_in(&number, persp, flip, Change::new(sa, ca, sb, cb, true));
+                                assert_eq!(i, index_in(&number, persp, flip, Change::new(sb, cb, sa, ca, false)));
+                                assert_eq!(i % 4, colours);
+                                assert!(!seen[i], "{a} {b} {colours}");
+                                seen[i] = true;
+                            }
                         }
                     }
+                    assert!(seen.iter().all(|&s| s));
                 }
-                assert!(seen.iter().all(|&s| s));
             }
         }
     }
@@ -387,7 +428,8 @@ mod tests {
             });
         }
         let start = Position::from_fen(crate::position::START_FEN).unwrap();
-        assert_eq!(active(&start, WHITE, 0, &mut [0; MAX_ACTIVE]), 36);
+        // 14 pairs side by side, and with R = 5 the 22 between ranks 2 and 7.
+        assert_eq!(active(&start, WHITE, 0, &mut [0; MAX_ACTIVE]), if PAIR_RANKS == 5 { 36 } else { 14 });
         eprintln!("at most {most} pairs in a view");
     }
 }

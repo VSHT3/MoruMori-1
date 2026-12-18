@@ -44,9 +44,13 @@ const VERSION: u32 = 3;
 const HEADER: usize = 64;
 /// Header word 13 of a file with the threat inputs of docs/threats-v2.md.
 const THREAT_SET: u32 = 2;
-/// Bit 8 of header word 13: pawn-pair rows follow the threat rows.
+/// Bit 8 of header word 13: pawn-pair rows follow the threat rows. Bits
+/// 9-11: their rank distance (1-5; 0 means 5, any two ranks of 2-7).
 #[cfg_attr(not(pawn_pairs), allow(dead_code))]
 const PAWN_PAIRS: u32 = 1 << 8;
+/// Header word 13 with this build's pawn pairs.
+#[cfg(pawn_pairs)]
+const PAIR_WORD: u32 = THREAT_SET | PAWN_PAIRS | if PAIR_RANKS == 5 { 0 } else { (PAIR_RANKS as u32) << 9 };
 
 /// One input weight: 16 bits in format 2, 8 in format 3.
 #[cfg(not(sparse_net))]
@@ -165,10 +169,15 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     }
     let body = &bytes[HEADER..];
     // Header word 13: the threat inputs whose rows follow the rest (format 3),
-    // and in bit 8 whether pawn-pair rows follow those.
-    let (threat_set, pairs) = (word(13) & !PAWN_PAIRS, word(13) & PAWN_PAIRS != 0);
-    if pairs && threat_set != THREAT_SET {
-        return Err(format!("network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x})", word(13), THREAT_SET | PAWN_PAIRS));
+    // in bit 8 whether pawn-pair rows follow those, in bits 9-11 their rank
+    // distance.
+    let (threat_set, pairs, ranks) = (word(13) & 0xFF, word(13) & PAWN_PAIRS != 0, word(13) >> 9 & 7);
+    if word(13) >> 12 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
+        return Err(format!(
+            "network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x} with a rank distance 0-5 in bits 9-11)",
+            word(13),
+            THREAT_SET | PAWN_PAIRS
+        ));
     }
     let threat_bytes = match threat_set {
         0 => 0,
@@ -192,7 +201,15 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     };
     // Pawn-pair rows, as wide as the threat rows.
     #[cfg(pawn_pairs)]
-    let pair_bytes = if pairs { crate::pawn_pairs::FEATURES * THREAT_HIDDEN } else { 0 };
+    let pair_bytes = if pairs {
+        let ranks = if ranks == 0 { 5 } else { ranks as usize };
+        if ranks != PAIR_RANKS {
+            return Err(format!("network pawn pairs reach {ranks} ranks, this build reads {PAIR_RANKS}"));
+        }
+        crate::pawn_pairs::FEATURES * THREAT_HIDDEN
+    } else {
+        0
+    };
     #[cfg(not(pawn_pairs))]
     let pair_bytes = if pairs {
         return Err("the network has pawn-pair inputs: build the engine with it bundled (MORUMORI_BUNDLE=<file>)".into());

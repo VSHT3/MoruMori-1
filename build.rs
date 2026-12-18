@@ -20,6 +20,9 @@
 //
 // Pawn pairs (bit 8 of header word 13) build the pawn-pair engine, as does
 // --features pawn-pairs, whose rows are made up for a file without them.
+// Bits 9-11 of word 13 are their rank distance R (1-5; 0 means 5, any two
+// ranks), which fixes PAIR_RANKS; MORUMORI_PAIR_RANKS sets it for made-up
+// rows (default 5).
 use std::path::PathBuf;
 
 const DEFAULT: &str = "nets/MoruMori-1.nnue";
@@ -29,6 +32,7 @@ fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-env-changed=MORUMORI_BUNDLE");
     println!("cargo::rerun-if-env-changed=MORUMORI_THREAT_HIDDEN");
+    println!("cargo::rerun-if-env-changed=MORUMORI_PAIR_RANKS");
     println!("cargo::rustc-check-cfg=cfg(embedded_net)");
     println!("cargo::rustc-check-cfg=cfg(sparse_net)");
     println!("cargo::rustc-check-cfg=cfg(threats)");
@@ -54,6 +58,8 @@ fn main() {
     let mut threat_set = 0;
     // Bit 8 of word 13: pawn-pair rows follow the threat rows.
     let mut pawn_pairs = false;
+    // Bits 9-11: their rank distance, 0 for 5 (all).
+    let mut pair_ranks = 0;
     // Header word 14: the width K of the threat rows, which reach the first K
     // numbers of each side's accumulator; 0 means all of them (HIDDEN), as in
     // every file written before the word existed.
@@ -66,9 +72,15 @@ fn main() {
         assert!(version == 2 || version == 3, "{} has format version {version}, this source reads versions 2 and 3", path.display());
         shape = (word(1), word(2), word(3), bytes[20..52].try_into().unwrap());
         threat_set = word(13) & 0xFF;
-        pawn_pairs = word(13) >> 8 == 1;
+        pawn_pairs = word(13) >> 8 & 1 == 1;
+        pair_ranks = word(13) >> 9 & 7;
         assert!(threat_set == 0 || (version == 3 && threat_set == 2), "{} has threat input set {threat_set}, this source reads set 2 in format 3", path.display());
-        assert!(word(13) >> 8 <= 1 && (!pawn_pairs || threat_set == 2), "{} has header word 13 = {:#x}, this source reads 0, 2 and 0x102", path.display(), word(13));
+        assert!(
+            word(13) >> 12 == 0 && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
+            "{} has header word 13 = {:#x}, this source reads 0, 2 and 0x102 with a rank distance 0-5 in bits 9-11",
+            path.display(),
+            word(13)
+        );
         threat_hidden = word(14);
         assert!(threat_hidden == 0 || threat_set != 0, "{} has a threat row width but no threat rows", path.display());
         let (hidden, inputs, outputs, king) = shape;
@@ -108,6 +120,21 @@ fn main() {
             k
         }
     };
+    // Rank distance of the pawn pairs: the bundled network's, or for made-up
+    // rows MORUMORI_PAIR_RANKS (default 5, every pair of ranks 2-7).
+    let asked = std::env::var("MORUMORI_PAIR_RANKS").ok().filter(|s| !s.is_empty()).map(|s| {
+        s.parse::<usize>().unwrap_or_else(|_| panic!("MORUMORI_PAIR_RANKS={s} is not a number"))
+    });
+    let bundled = if pair_ranks == 0 { 5 } else { pair_ranks };
+    let pair_ranks = match asked {
+        Some(a) if pawn_pairs => {
+            assert!(a == bundled, "the bundled network's pawn pairs reach {bundled} ranks, MORUMORI_PAIR_RANKS asks for {a}");
+            a
+        }
+        Some(a) => a,
+        None => bundled,
+    };
+    assert!((1..=5).contains(&pair_ranks), "pawn-pair rank distance {pair_ranks} must be 1-5");
     assert!(
         !threat_build || (threat_hidden >= 64 && threat_hidden % 64 == 0 && threat_hidden <= hidden),
         "threat row width {threat_hidden} must be a multiple of 64 and at most the hidden size {hidden}"
@@ -125,7 +152,11 @@ fn main() {
          /// Width of the threat rows: they add to the first THREAT_HIDDEN numbers\n\
          /// of each side's accumulator (header word 14; 0 there means HIDDEN).\n\
          #[cfg_attr(not(threats), allow(dead_code))]\n\
-         pub const THREAT_HIDDEN: usize = {threat_hidden};\n"
+         pub const THREAT_HIDDEN: usize = {threat_hidden};\n\
+         /// Pawn pairs are at most PAIR_RANKS ranks apart (header word 13 bits\n\
+         /// 9-11; 0 there means 5, any two ranks of 2-7).\n\
+         #[cfg_attr(not(pawn_pairs), allow(dead_code))]\n\
+         pub const PAIR_RANKS: usize = {pair_ranks};\n"
     );
     std::fs::write(out, text).unwrap();
 }

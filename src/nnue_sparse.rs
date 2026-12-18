@@ -1158,7 +1158,7 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     #[cfg(threats)]
     {
         #[cfg(pawn_pairs)]
-        bytes.extend_from_slice(&(super::THREAT_SET | super::PAWN_PAIRS).to_le_bytes());
+        bytes.extend_from_slice(&super::PAIR_WORD.to_le_bytes());
         #[cfg(not(pawn_pairs))]
         bytes.extend_from_slice(&super::THREAT_SET.to_le_bytes());
         let width = if THREAT_HIDDEN == HIDDEN { 0 } else { THREAT_HIDDEN as u32 };

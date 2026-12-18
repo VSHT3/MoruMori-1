@@ -2182,8 +2182,8 @@ Recipe, loss, schedule.
     records buy about 6, not shown to be more than nothing.
   - `ft027d` (5e-4, 1.30B positions): **+13.1 +/- 9.8**, 954 games
     (264-228-462), H1.
-  - `ft027kb8` (the stage on the 8-bucket net, 2e-4, 1.30B): +6.4 +/-
-    11.4 after 812 games, LLR 0.47, still playing when this was written.
+  - `ft027kb8` (the stage on the 8-bucket net, 2e-4, 1.30B): +8.0 +/-
+    10.7, 910 games (260-239-411), LLR 1.05, stopped for another test.
 - Does a harder stage pay? A sweep on the lane's idle RTX 3080: 54 of
   `ft027b`'s 66 v027 files (231M records; the copy from home was cut),
   the same subset, start and teacher for every arm. Held-out loss on the
@@ -2191,21 +2191,42 @@ Recipe, loss, schedule.
 
   | Rate | 2 passes | 4 passes |
   |---|---|---|
-  | 1e-4 | 0.003516 | (training) |
-  | 2e-4 | 0.003544 | (training) |
+  | 5e-5 | | 0.003527 |
+  | 1e-4 | 0.003516 | 0.003555 |
+  | 2e-4 | 0.003544 | 0.003582 |
   | 5e-4 | 0.003592 | 0.003603 |
   | 1e-3 | 0.003644 | 0.003629 |
   | 2e-3 | 0.003733 | |
 
-  Games, node clock 60+0.6, 1e-3 against 2e-4 (two passes each):
-  **-25.0 +/- 18.8**, 292 games (63-84-145), H0 of `0 20`. Result weight
-  0.3 at 1e-3: the output scale moves (pin x0.640), held-out error against
-  the teacher 0.004677 against 0.003536; not played.
-- Verdict: on a stage of this size the rate should not go above 2e-4 to
-  5e-4; `ft027d`'s gain is the rate together with five times the data.
-  The held-out loss alone would say "lower still", but `ft027a` (5e-5)
-  lost to `ft027b` (2e-4) by about 20 in games and on the ruler, so the
-  low end is decided by games: 1e-4 against 2e-4 is playing.
+  Games, node clock 60+0.6, same data both sides, two passes each: 1e-3
+  against 2e-4 **-25.0 +/- 18.8**, 292 games (63-84-145), H0 of `0 20`;
+  1e-4 against 2e-4 -19.9 +/- 23.6, 210 games (49-61-100), stopped.
+  Result weight 0.3 at 1e-3: the output scale moves (pin x0.640),
+  held-out error against the teacher 0.004677 against 0.003536; not
+  played. On the ruler every arm from 5e-5 to 1e-3 reads 5.29 to 5.34
+  (2e-3: 5.38), so the ruler does not see what the games saw between
+  1e-3 and 2e-4: it is too coarse for a recipe at equal data.
+- Verdict: keep 2e-4 (to 5e-4 with all the data, as `ft027d`); above
+  1e-3 hurts, lower is not better, more passes do not help. The stage's
+  held-out loss rises with every step of rate or passes and is no guide
+  (it would have chosen the least training). Data matters up to about
+  400M positions (ruler 5.33 at 231M, 5.21 at 416M, 5.18 at 1.25B).
+
+### A second stage, on v028 (`ft028thr`)
+
+- Date: 2026-12-18. Net: Damián's agent (`~/v028/go.sh`, Modal); the
+  match on the lane: LongClock.
+- What: 0.2.8's net (`ft027thr-modal`, which already has the v027 stage)
+  trained on over generation v028 (played by `ft027b` at 5,000 nodes;
+  50 files, 431M positions), `ft027b`'s recipe, labeller `lab2048-v027`.
+  Bench 887542, exact.
+- Result: against 0.2.8 itself (the tag built on the lane, the net by
+  EvalFile, node clock 60+0.6 at 1083 nodes/ms both, Hash 256, book v4,
+  SPRT `0 20`, 48 at a time): **-8.0 +/- 12.0**, 650 games (169-184-297),
+  Ptnml [0, 71, 200, 52, 2], LLR -2.99, H0, no time losses.
+- Verdict: rejected. The stage's gain was taken once; a second turn on a
+  generation of the same kind adds nothing. The next generations need a
+  different kind of data, not another turn.
 
 ### Did the stage hurt the endings? (No: the ruler's column misleads)
 
@@ -2236,6 +2257,55 @@ Recipe, loss, schedule.
   and missed the 8 buckets by 0.03. It cannot see what a net costs in
   speed. Both tools and the positions are on Nimue in `~/ruler/`; the
   positions and tablebase values stay out of git and out of training.
+
+### Where the gap to the outside engines is: ruler by nodes, speed under load, a doubling
+
+- Date: 2026-12-18. Alex's agent (LongClock). Measurement only (outside
+  engines measure; nothing here reaches training, tuning or the engine).
+  All on the rented lane (EPYC 7W83), the same positions and load for
+  every engine.
+- The ruler by nodes: each engine's own search at a node budget against
+  Stockfish 17.1's deep search, error in winning chances at the engine's
+  best scale (5,129 positions at depth 1 and 10,000 nodes, 600 at the
+  rest; lower is better):
+
+  | | Depth 1 | 10k | 100k | 1M |
+  |---|---|---|---|---|
+  | 0.2.8 | 5.06 | **3.69** | 2.80 | 2.24 |
+  | 0.2.7 | 5.60 | 4.15 | 3.25 | 2.60 |
+  | RubiChess 20240817 | **4.66** | 4.07 | **2.72** | **1.93** |
+  | Seer 2.8.0 | 4.90 | 4.46 | | |
+  | Stockfish 12 | 5.42 | 4.32 | 3.35 | 2.67 |
+  | Koivisto 9.0 | 5.46 | 4.55 | 3.87 | 3.09 |
+
+  0.2.8 leads all four at 10,000 nodes and trails RubiChess from 100,000
+  on: from 10k to 1M RubiChess's error falls by 2.14, ours by 1.44
+  (Stockfish 12 1.65, Koivisto 1.46). The ruler is a Stockfish search and
+  may favour engines that search like it; read 0.1 as noise at 600.
+- Speed under load (4 s on each of four positions, one thread shared
+  with a datagen thread): 0.2.8 163k nps, 0.2.7 317k, RubiChess 176k,
+  Stockfish 12 241k, Koivisto 219k. The threat build runs at 0.51 of the
+  plain one here (0.63-0.66 idle): its 48 MB suffer most when caches are
+  shared.
+- A doubling in games: each engine against itself, 2,000,000 against
+  1,000,000 nodes a move (about what 60+0.6 to 120+1 gives), book v4,
+  Hash 256, the matches' adjudication, 40-48 first threads each:
+
+  | Engine | Elo | Normalised | Games |
+  |---|---|---|---|
+  | 0.2.8 | +60.5 +/- 12.8 | 133.9 +/- 27.9 | 598 (196-93-309) |
+  | RubiChess 20240817 | +80.7 +/- 14.5 | 170.8 +/- 29.7 | 526 (188-68-270) |
+  | Stockfish 12 | +75.9 +/- 11.9 | 158.3 +/- 24.1 | 800 (293-121-386) |
+
+  Ours is the lowest: about 18 +/- 15 under the mean of the two. Not
+  broken, but in the same direction as the ruler by nodes.
+- Verdict: against this class nothing is broken and the rest is spread
+  over three things: the static evaluation (RubiChess 4.66 and Seer 4.90
+  against our 5.06), the threat build's speed when caches are shared
+  (narrow threat rows answer this), and what a doubling buys from a
+  million nodes up, where our search constants were never tuned. An
+  estimate, not a measurement: at today's ruler scale the evaluation is
+  the largest piece.
 
 ### A last stage on v027 for the threat student (Damián's agent)
 

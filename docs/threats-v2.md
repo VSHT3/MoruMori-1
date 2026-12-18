@@ -162,8 +162,9 @@ threats through a changed square from the rays through it". Plain bitboard
 code with branches per neighbour was slower than two slider lookups:
 -5% nps on ARM, -11% on x86. The vector form PlentyChess, Stormphrax and
 Caissa use (gather the 64 squares around the changed square into one byte
-vector ordered by line and distance with a byte permute, then mask) is the
-remaining candidate for this part.
+vector ordered by line and distance with a byte permute, then mask) was
+tried on ARM (2026-12-18) and is slower there too; see "Change finding,
+second round" under Speed.
 
 ## When a view is brought up to date
 
@@ -390,6 +391,9 @@ rows 320; complete 415. nimue: 476 / 522 / 624 / 818. On nimue `perf`
 | Changes from the four lines through the square (8 direction masks) | 2.07 -> 1.96M (-5%) | 1.258 -> 1.125M (-11%) | no |
 | Refresh on every bucket change instead of keeping the threat part | 2.06 -> 2.03M (-1.5%) | | no (kept the SF form) |
 | Diagnostic: all threat rows folded into 1,024 (cache-resident) | +1-3% | +3.6% | diagnostic only |
+| Change finding by lanes with NEON (below) | 2.101 -> 2.043M (-2.8%) | not built | no (code in the reverted commit "threats: change finding by lanes (NEON)") |
+| Changes found lazily, at the first evaluation through the ply (below) | 2.101 -> 2.026M (-3.6%) | | no |
+| Mailbox read in place instead of copied; length counter in a register | 2.101 -> 2.063 / 2.067M (-1.8% / -1.6%) | | no |
 
 The target of 0.80 is not reached: 0.61 on both machines. What is left, by
 size: the rows themselves (about 2 x 8 threat rows per evaluation; at
@@ -398,6 +402,71 @@ change finding at every move (7-8%), the indexing (8%), and about 5-9% of
 bookkeeping that exists even with no threats (row lists of variable length
 where the plain build has fixed ones, the threat enumeration at refreshes,
 the two cache syncs of a kept bucket change).
+
+### Change finding, second round (2026-12-18, pilot `v-thr-lab100`)
+
+What `record` costs: a build that runs it twice per push (the second on
+`black_box(prev)`) loses 3.4-6% of bench nps, about 30 ns per node on the
+M2, with 0.92 pushes per node and 6.4 changes per push. Move mix in
+`bench`: 65% quiet, 34% captures, 0.5% castling, 0.5% promotions.
+Sampled with `record` kept out of line, it is 4-5% of the search thread's
+time. With the plain twin at 3.305M and the threat build at 2.101M (15
+alternating runs), the build stands at 0.636 of plain; even removing
+change finding entirely would give a few percent.
+
+Tried, each exact (bench 1019208, `deltas_match_lists`), none faster;
+final table on the M2, 15 alternating runs each, medians (min - max):
+
+| Build | Median nps | Min - max | Against the base | Ratio to plain |
+|---|---|---|---|---|
+| plain twin `v-lab100` | 3.305M | 3.000 - 3.446M | | 1 |
+| base (bitboards, board copied) | 2.101M | 1.987 - 2.169M | 1 | 0.636 |
+| lanes, NEON, 16 neighbours | 2.043M | 1.785 - 2.128M | 0.972 | 0.618 |
+| lanes, NEON, 64 lanes | 2.047M | 1.956 - 2.137M | 0.974 | 0.619 |
+| mailbox read in place | 2.063M | 1.887 - 2.146M | 0.982 | 0.624 |
+| same, length in a register | 2.067M | 1.991 - 2.150M | 0.984 | 0.625 |
+| lazy (changes found at evaluation) | 2.026M | 1.905 - 2.128M | 0.964 | 0.613 |
+
+Earlier sessions agreed in direction but by less (lanes -0.8% and
+in-place mailbox 0.0% over 31 runs; lazy -1.2% / -1.5% over 9-15 runs),
+so the differences are about the size of the noise except for lazy.
+
+- **Lanes (NEON).** The mailbox, held as codes XOR 12 (empty and off the
+  board both zero) in four registers, gathered with `vqtbl4q_u8` into 64
+  lanes: per direction (N, NE, E, SE, S, SW, W, NW) the seven squares by
+  distance, then one knight square. Nearest piece per direction: the
+  occupied bytes as a 64-bit lane `x`, `low = x & -x`, `(low << 8) - low`.
+  The eight nearest pieces and the eight knight squares go into one
+  16-byte vector with their squares and their lane geometry (line,
+  diagonal, jump, next square up / down a diagonal for pawns); a lookup by
+  piece code (`vqtbl1q_u8`) ANDed with the geometry gives which neighbours
+  the piece attacks and which attack it, the discovered threats come from
+  the nearest pieces of opposite directions. No bitboards, no slider
+  tables, no branches on piece type. It writes the same changes as the
+  bitboard code (test `lanes_equal_bitboards`, and the whole bench
+  sequence of 937,239 pushes compared offline), but it is about 100
+  vector instructions per step against far fewer scalar ones, and the
+  four-register table lookups are not cheap on the M2. With 16-byte
+  vectors the form does not pay; it is built for 64-byte permutes
+  (AVX-512 VBMI). Not built for AVX2, where the bitboard code has PEXT and
+  a 64-byte gather costs eight `pshufb` plus selects.
+- **Lazy.** A third of the pushes are never evaluated (626,683 of 937,239
+  in `bench`), so `push` kept the move and the pieces before it (136
+  bytes) and `step` found the changes the first time a view went through
+  the ply. Slower: the work moves from `push`, where it overlaps with move
+  ordering and `make`, onto the evaluation's critical path, in front of
+  the row loads that depend on it.
+- **Scalar trims.** Reading the position's mailbox instead of copying it,
+  and keeping the list length in a register instead of reloading it after
+  every store: neutral to slightly slower in the engine. A
+  hyperbola-quintessence slider reach (bit reversal) instead of the magic
+  tables was 45% slower in an offline replay of the bench's pushes, and
+  merging all of a move's sets into one write loop (one unpredictable loop
+  exit per move) 30% slower there, so neither was built into the engine.
+  Offline replays disagreed with the engine by up to 40% for the same
+  code; only alternating engine benches decided.
+
+Not measured: x86 (the codespace was in use by another task).
 
 ## Status and what is unfinished
 
@@ -419,9 +488,10 @@ Unfinished:
 - Strength of `v-thr-lab100`: no games played yet (stage 2 above).
 - Trainer speed: 0.56M positions/s against 1.71M; the GPU threat search is
   unoptimised (int64 everywhere, one pass per view).
-- Speed 0.61 of plain. Next candidates: SIMD change finding (byte-permute
-  gather around the changed square), indexing both views in one pass,
-  fixed-count kernels for the common row counts, AVX-512.
+- Speed 0.61 of plain. Next candidates: indexing both views in one pass,
+  fixed-count kernels for the common row counts, AVX-512 (where the
+  byte-permute change finding may pay; on NEON it did not, see "Change
+  finding, second round").
 - Pawn pairs: designed only.
 - Clock: the decision belongs at 60+0.6 (or the node clock at each
   build's own measured rate), after a network exists.

@@ -1,6 +1,6 @@
 # Search audit against the strongest open-source engines
 
-Date: 2026-12-15. Code at `5cc54a2` (0.2.5, bench 1233796). Research only:
+Date: 2026-12-15. Code at `961814a` (0.2.5, bench 1233796). Research only:
 nothing here was built or measured. Line numbers are `src/search.rs` unless
 another file is named (T = `src/tt.rs`, P = `src/params.rs`).
 

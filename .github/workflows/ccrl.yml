@@ -1,4 +1,4 @@
-name: Private CCRL package
+name: CCRL package
 on: workflow_dispatch
 permissions:
   contents: read

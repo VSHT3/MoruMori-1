@@ -28,12 +28,84 @@ a public list.
    `engines/`.
 5. Commit, `git tag v<version>`, push with `--tags`.
 6. `gh release create v<version> --verify-tag --title "MoruMori-1 <version>"
-   --notes-file <the entry>`: a release page in this private repository, so
+   --notes-file <the entry>`: a release page in this repository, so
    the versions can be read on GitHub. It carries no binary (builds are for
    the machine that plays; the tester's Windows build is `scripts/ccrl.py`,
    which publishes to a separate repository and only on request).
 
 ## Versions
+
+### 0.2.7 (2026-12-18)
+
+New network, `qs768kb4-lab100-big`: the first in network file format 3, the
+first on 6 billion positions, and the first taught by a labeller, a teacher
+of our own that reads the position and the search's score and has learned
+how the games ended. Search as `main` had it on 2026-12-17: 0.2.6's plus
+the threat-aware quiet ordering with a check bonus, the weighted prior-move
+bonus, reduction terms in 1/1024 ply, and the second SPSA tune (42
+constants, on 0.2.6's network).
+
+- Network: format 3 (`docs/netformat.md`: 768 per side with pairwise
+  products, a sparse first layer, a 16 -> 32 -> 1 head, eight piece-count
+  outputs, all integer), four king buckets with a shared part; 6.07B
+  positions (every generation up to 2026-12-17, mostly 1,250-node
+  self-play), 8 passes, batch 16,384, `--qat 0.1 --sparsity 0.01 --wdl
+  0.1`, taught at weight 1.0 by the labeller `lab2048-big` (2048 wide, the
+  looked-ahead score as an input, one pass on results; `EXPERIMENTS.md`,
+  "Result teachers ..."). SHA-256
+  f99573ad2c3512838f5e5ec36562c5df93144a25ebcf56381a2ad7fdcb7a65b8. Bench
+  1094977. The file is byte for byte a fresh export of its weights and the
+  engine reproduces the trainer's integer arithmetic on 200 positions.
+- Against the networks before it, each step with one build on both sides,
+  node clock 60+0.6 at one rate, Hash 256, book v4, SPRT `0 20`: the plain
+  big net (the same data and recipe without the teacher) over 0.2.6's net
+  +28.0 +/- 7.5 (2,000 games); the labeller's student at weight 0.5 over
+  the plain big net +35.4 +/- 18.7 (276 games, H1); this network (weight
+  1.0) over that student **+25.5 +/- 15.7** (464 games, 137 / 103 / 224,
+  H1). It was not played against 0.2.6 directly, and the steps do not add.
+- Against engines with a CCRL rating at full strength (the modern set of
+  `scripts/gauntlet.sh`; real clock 120+1 on a rented 2 x EPYC 7W83, 48
+  games at a time on 48 cores, about 1.1M nodes a second, one thread, 64
+  MB hash, own openings v1, no adjudication; no time losses, no
+  disconnects):
+
+  | Opponent | Clock | Games | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|---|---|
+  | RubiChess 20240817 (3693, 3567) | 120+1 | 240 | 38, 65, 137 | 44.4% | 3654 | 3528 |
+  | Stockfish 12 (3657, 3542) | 120+1 | 240 | 54, 51, 135 | 50.6% | 3661 | 3546 |
+  | Seer 2.8.0 (3641, 3542) | 120+1 | 240 | 61, 55, 124 | 51.2% | 3650 | 3551 |
+  | Koivisto 9.0 (3632, 3522) | 120+1 | 240 | 57, 45, 138 | 52.5% | 3649 | 3539 |
+
+  Together: **3654 +/- 15 on the scale of the CCRL Blitz list and 3541 +/- 15
+  on that of the 40/15 list** (960 games; a local estimate, not a list
+  rating). The same search with 0.2.6's network, measured the same day on
+  the same machine: 3615 +/- 15 and 3503 +/- 15 (424.5 of 960); with the
+  plain big net 3634; with the weight-0.5 student 3644. So about +39 on
+  that scale from the network, inside which the labeller is about +20.
+- What we learned:
+  - A target's meaning matters more than its closeness. The labeller's
+    answer is further from a deep reference, position by position, than
+    the stored score it corrects, and its students are our best networks:
+    it says "the expected result" where the score says "what a shallow
+    search of the old evaluation saw". Weight 1.0 beat 0.5 at full size.
+  - A wider first layer bought nothing at this clock: the 1024-wide
+    student, at its own lower speed, made +25.8 +/- 15.9 against the
+    weight-0.5 student where this 768 one made +25.5. The evaluation
+    scaled by phase, worth +11 to +21 on a plain net, adds nothing to a
+    labeller's student and is not in this release.
+  - Measured against a deep outside search (measurement only), this
+    network without any search is as close as the 1,250-node labels it
+    was trained on: the labels are now the ceiling. Its own search is
+    22% closer at 5,000 nodes and 31% at 20,000. Every machine has been
+    making data with this build at 5,000 nodes since the evening of the
+    17th (generation v027).
+  - Our own gains shrink on the outside scale: +35 and +25 in our long
+    games became +10 each against the four engines. Part of that is the
+    book: in a third of v1's opening pairs one side is already a pawn
+    ahead, and those pairs split. Against the same engines we lose
+    positions 0.6 to 1.0 down twice as often as they do.
+  - Not found: a fault. Three audits (search, data pipeline, incremental
+    evaluation) came back clean.
 
 ### 0.2.6 (2026-12-16)
 
@@ -58,7 +130,7 @@ stored in the hash table; Move Overhead default 30 ms).
 - Against 0.2.5 on the clock: **+35.5 +/- 14.5 Elo** (156 wins, 95 losses,
   349 draws; 600 games at 5+0.05, one thread, 64 MB hash, `openings` v1,
   eight games at a time on Nimue's fast cores; network given as EvalFile to
-  a build of `main` 4b54801).
+  a build of `main` b9c1639).
 - Controls with the same command, same build: with 0.2.5's network -11.0 +/-
   11.7 (96, 115, 389); with that network and Move Overhead 10 -3.5 +/- 13.8
   (109, 115, 376). The gain is the network's. Move Overhead stays 30: it
@@ -142,7 +214,7 @@ constants are re-tuned (SPSA).
 - CCRL: Graham Banks asked in the 0.2.3 topic (2026-12-15) for the
   source by email. Damián sent 0.2.5's (only what builds the binary:
   `src/`, `build.rs`, `Cargo.toml`, `Cargo.lock`, the bundled net,
-  `BUILD.txt`; commit `2b7b0c7`, bench 1233796) on 2026-12-15 at 21:29
+  `BUILD.txt`; commit `8e956bb`, bench 1233796) on 2026-12-15 at 21:29
   UTC, and the AVX2 Windows package from `scripts/ccrl.py prepare`
   (SHA-256 `da9ab9de...dc0d`) as a Google Drive file shared with Graham
   only, since Gmail blocks .exe files. His source reviewers: "not a clone
@@ -190,13 +262,13 @@ level on the clock.
   output scale 126, SHA-256
   `e611e25cc16f9c6a6ec3740b43ca42ffe9c2cb44d11f6576bd0649dedcd559a9`.
   Bench 1325511.
-- Search: `9241204` (`f_eval_hist` and `f_cutoff_cnt` always on), the hash
+- Search: `051eaad` (`f_eval_hist` and `f_cutoff_cnt` always on), the hash
   table on huge pages, Hash 256 MB by default, and speed work that leaves
-  the bench unchanged (NNUE output layer 1-2%, `dc9afa5` about 5%).
+  the bench unchanged (NNUE output layer 1-2%, `1c9b2b5` about 5%).
 - Against 0.2.3 on the clock: **+72 +/- 16 Elo** (196 wins, 73 losses, 331
   draws; 600 games at 5+0.05, one thread, 64 MB hash, `openings` v1, eight
   games at a time on Nimue's fast cores, other work on the slow ones).
-  Played by the `9241204` test binary with this network, before the speed
+  Played by the `051eaad` test binary with this network, before the speed
   commits.
 - Against engines with a CCRL rating at full strength (`scripts/gauntlet.sh`
   conditions as in 0.2.3, 60+0.6 on Nimue's fast cores; Stockfish 10 was
@@ -408,7 +480,7 @@ Same search, same network shape, much better network.
 - At 30000 nodes per move, in a round robin of five networks: this one +61,
   the 0.1.0 network -221 (margins about +/- 70, see the correction under
   "Experiments and lessons").
-- The matches used a build of `e095721` with this network. The tagged commit
+- The matches used a build of `25b8127` with this network. The tagged commit
   also contains later changes that leave the node count unchanged (faster
   start-up, smaller workers, the trainer rewrite), so it is the same player.
 - Not in this version: the eleven search ideas behind `f_*` switches are
@@ -418,9 +490,9 @@ Same search, same network shape, much better network.
 
 First complete engine, then the first network.
 
-- Search and hand-written evaluation only (commit `88d640c` and following).
+- Search and hand-written evaluation only (commit `c5a2c38` and following).
   Bench 2904830.
-- First network built in at `a3b3603`: (768 -> 256) x 2 -> 1 x 8, trained on
+- First network built in at `6fad4fa`: (768 -> 256) x 2 -> 1 x 8, trained on
   10.5M positions from self-play of the hand-written evaluation at 5000
   nodes per move, result weight 0.5, 16 passes. Bench 2676690.
 - Measured: a network trained the same way on the first 8.8M positions
@@ -818,11 +890,11 @@ of per-position lookups made the trainer 2.9 times faster on the RTX 4090
 A 16-pass run over 18M positions takes 35 seconds, so the GPU is nowhere
 near being the bottleneck: generating games and playing test matches are.
 
-**Held-out losses changed meaning at commit `96aec59`.** Before it the
+**Held-out losses changed meaning at commit `d9d637c`.** Before it the
 held-out set was the tail of the last data file, afterwards the last 2% of
 every file. The same network scores 0.006515 on the old set and 0.004898 on
 the new one. Compare losses only within one of the two. From the commit after
-`d0e0ef6` the held-out games are the first 2% of every file instead of the
+`c8da9e8` the held-out games are the first 2% of every file instead of the
 last, so that the set stays the same while a file is still being written;
 that changes the numbers once more, slightly.
 
@@ -973,7 +1045,7 @@ that 1010 games can see.
 
 **Search switches at fixed nodes, first screens (2026-12-14/15, M2): two
 leads, one rejected.** Each switch against the same tune build without it
-(`392e33b` and `c78ab98`, which play identically with the new switches off;
+(`5c0bac5` and `2afc8bc`, which play identically with the new switches off;
 the 0.2.3 network), 20,000 nodes per move, own v1 openings, adjudicated,
 SPRT `0 10` (normalised) capped at 2,000 or 4,000 games. Fixed-node games
 play the same on the M2 as on Nimue, but at these sizes the margins are
@@ -1002,7 +1074,7 @@ here is not known.
 
 **The same switches on Nimue at 30,000 nodes (2026-12-15): three pass
 alone, and together they are worth no more than one.** Each switch against
-the same tune build without it (`ea64d04`, bench 2461426, the 0.2.3
+the same tune build without it (`babf164`, bench 2461426, the 0.2.3
 network), 30,000 nodes per move, own v1 openings, adjudicated, SPRT `0 10`
 (normalised) capped at 2,000 games, 32 games at a time
 (`scripts/screen.sh`). The whole list took 22 minutes: about 900 games a
@@ -1110,8 +1182,8 @@ recipe: 512 wide held-out loss 0.003381, 768 wide 0.003292.
 | Match | Clock | Games | W / L / D | Elo |
 |---|---|---|---|---|
 | r004 network, 0.2.3 binary, against 0.2.3 | 5+0.05 | 600 | 195 / 98 / 307 | +56.7 +/- 16.0 |
-| 512 on everything against r004, both `9241204` | 30000 nodes | 1010 | 326 / 260 / 424 | +22.7 +/- 15.5 |
-| `9241204` (f_eval_hist, f_cutoff_cnt on) with the 512 on everything, against 0.2.3 | 5+0.05 | 600 | 191 / 96 / 313 | +55.5 +/- 15.4 |
+| 512 on everything against r004, both `051eaad` | 30000 nodes | 1010 | 326 / 260 / 424 | +22.7 +/- 15.5 |
+| `051eaad` (f_eval_hist, f_cutoff_cnt on) with the 512 on everything, against 0.2.3 | 5+0.05 | 600 | 191 / 96 / 313 | +55.5 +/- 15.4 |
 
 All on Nimue's fast cores (0,2,..,14), one thread, 64 MB, `openings` v1,
 data generation on the slow cores only. The last row is about 40 below
@@ -1119,7 +1191,7 @@ what the parts predicted (r004's +57, two thirds of +23 for the network,
 two thirds of the pair's +40 for the search). Checked and ruled out:
 both binaries load the given network (identical `eval`); the new search
 is not slower per node; transparent huge pages were already `always` on
-Nimue; every other switch in `9241204` is off by default. A clock match of
+Nimue; every other switch in `051eaad` is off by default. A clock match of
 the same r004 network with the new search against the old one is
 running to settle it (after 80 games: -26 +/- 45).
 
@@ -1132,7 +1204,7 @@ draws, 63.3%, +94.9 +/- 35.2, so about 3660 on the CCRL Blitz scale
 
 **The search pair that won at 30,000 nodes is worth nothing on the clock
 (2026-12-15).** `f_eval_hist` and `f_cutoff_cnt`, made permanent in
-`9241204`, same r004 network on both sides:
+`051eaad`, same r004 network on both sides:
 
 | Condition | Games | W / L / D | Elo |
 |---|---|---|---|
@@ -1149,7 +1221,7 @@ a search change must also win on the node clock and then on the real one.
 everything): +3.4 after 507 games (+102 -97 =308), stopped undecided.
 
 **Wider pays on the clock now; more data at 768 wide does not (2026-12-15).**
-`9241204`, one thread, 64 MB, fast cores for the clock rows:
+`051eaad`, one thread, 64 MB, fast cores for the clock rows:
 
 | Match | Clock | Games | W / L / D | Elo |
 |---|---|---|---|---|

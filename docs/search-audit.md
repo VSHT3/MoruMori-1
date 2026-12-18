@@ -1,6 +1,6 @@
 # Search audit against the strongest open-source engines
 
-Date: 2026-12-15. Code at `5cc54a2` (0.2.5, bench 1233796). Research only:
+Date: 2026-12-15. Code at `961814a` (0.2.5, bench 1233796). Research only:
 nothing here was built or measured. Line numbers are `src/search.rs` unless
 another file is named (T = `src/tt.rs`, P = `src/params.rs`).
 
@@ -208,8 +208,7 @@ one thread.
 ## 3. Earlier rejections that deserve a retest
 
 Each of these was decided at fixed nodes only, on too few games, or with an
-implementation flaw that the audit of 2026-12-14 15:15 (`COORDINATION.md` at `40fe1b2`)
-had already pointed out.
+implementation flaw that our audit of 2026-12-14 15:15 had already pointed out.
 
 | Experiment | Recorded result | Why it is not settled | Retest |
 |---|---|---|---|
@@ -274,5 +273,5 @@ follows it, and every earlier item adds terms the tune should see.
 - Marcel van Kervink, "Detecting upcoming repetitions" (the cuckoo method),
   linked from SF 6b782211.
 - Chess Programming Wiki, "Static Evaluation Correction History".
-- Our `EXPERIMENTS.md`, `HISTORY.md`, `TODO.md` and the audit and research
-  entries of 2026-12-14 15:15 and 20:26 in `COORDINATION.md` (`git show 40fe1b2:COORDINATION.md`).
+- Our `EXPERIMENTS.md`, `HISTORY.md` and our private research notes of
+  2026-12-14.

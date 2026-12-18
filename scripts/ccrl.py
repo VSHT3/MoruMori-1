@@ -1,4 +1,4 @@
-"""Prepare privately by default. Only `publish` makes the tested ZIP public."""
+"""Prepare by default. Only `publish` puts the tested ZIP in the public releases repository."""
 import argparse
 import hashlib
 import json
@@ -11,7 +11,7 @@ from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
-PROJECT = 'VSHT3/morgana'
+PROJECT = 'VSHT3/MoruMori-1'
 WORKFLOW = 'ccrl.yml'
 ARTIFACT = 'ccrl-windows-avx2'
 OUT = ROOT / 'data/ccrl'
@@ -109,7 +109,7 @@ def get_package(sha):
         dispatched = run('gh', 'workflow', 'run', WORKFLOW, '-R', PROJECT, '--ref', 'main')
         print(dispatched, flush=True)
         match = re.search(r'/actions/runs/(\d+)', dispatched)
-        check(match, 'No run URL returned. Use current GitHub CLI and rerun after the private build completes.')
+        check(match, 'No run URL returned. Use current GitHub CLI and rerun after the build completes.')
         run_id = match[1]
         subprocess.run(['gh', 'run', 'watch', run_id, '-R', PROJECT, '--compact', '--exit-status'], check=True)
     actual = run('gh', 'run', 'view', run_id, '-R', PROJECT, '--json', 'headSha', '-q', '.headSha')
@@ -123,7 +123,7 @@ def get_package(sha):
             verify_binary(archive.read(EXE))
             check(archive.testzip() is None, 'Corrupt ZIP')
         asset.replace(OUT / ZIP)
-    print(f'Private build: https://github.com/{PROJECT}/actions/runs/{run_id}')
+    print(f'Build: https://github.com/{PROJECT}/actions/runs/{run_id}')
     return hashlib.sha256((OUT / ZIP).read_bytes()).hexdigest()
 
 
@@ -192,7 +192,7 @@ def main():
     if args.action == 'publish':
         publish(repo, digest, url)
     else:
-        print('Private preview only. The proposed public link is not live. Files:', OUT)
+        print('Preview only. The proposed public link is not live. Files:', OUT)
 
 
 if __name__ == '__main__':

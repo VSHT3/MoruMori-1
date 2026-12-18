@@ -5,6 +5,8 @@
 #   scripts/gauntlet.sh [engine]
 #   TC=10+0.1  GAMES=60 (per opponent)  CONC=8  NET=other.nnue
 #   AFFINITY=0,2,4,6   CPUs to bind the games to: one kind of core only
+#   SET=top            the second set, rated near the top of the lists
+#                      (default: the modern four)
 #   OPPONENTS=file     lines of: name  binary  blitz-rating  40/15-rating
 #   REFERENCE=1        add Stockfish 11 to the default set, as the line
 #                      that links today's numbers to the earlier ones
@@ -25,6 +27,25 @@
 #   Seer 2.8.0                 3641         3542   (net q0x35ddef41)
 #   Koivisto 9.0               3632         3522
 #   Stockfish 11               3564         3491   (REFERENCE=1 only)
+#
+# SET=top measures the distance to the top of the lists, and takes over once
+# a version scores more than about 75% against the four: open-source
+# engines rated 3745-3775 Blitz, each built at its rated tag
+# with its official network and its bench checked against the authors'
+# (Blitz list of 2026-12-12, 40/15 list of 2026-12-14, read 2026-12-18,
+# "all versions", one CPU). They take Hash and Threads as the others do and
+# carry their networks inside the binary. They play with their own default
+# move overhead, as on the lists: 100 ms for PlentyChess and Reckless, 10
+# ms for Obsidian and Stormphrax, none to set for Viridithas; the 100 ms
+# cost the first two some time at 10+0.1.
+# Static x86-64-v3 copies for rented machines are kept beside the match
+# kit's other binaries on the main machine, with the same benches.
+#
+#   PlentyChess 8.0.0    Blitz 3773   40/15 3617
+#   Reckless 0.9.0             3769         3621
+#   Viridithas 20.0.0          3751         3610   (net sandhi)
+#   Obsidian 16.0              3749         3605
+#   Stormphrax 8.0.0           3747         3607
 #
 # Ethereal 14.25 would have fit, but its NNUE network is commercial and not
 # in the public source; built without it, Ethereal is a much weaker engine
@@ -56,6 +77,16 @@ command -v fastchess >/dev/null || { echo "fastchess not found on PATH" >&2; exi
 
 if [[ -n ${OPPONENTS:-} ]]; then
   mapfile -t opponents < <(grep -v '^ *#' "$OPPONENTS" | grep .)
+elif [[ ${SET:-} == top ]]; then
+  opponents=(
+    "PlentyChess-8.0.0 engines/opponents/plentychess-8.0.0 3773 3617"
+    "Reckless-0.9.0 engines/opponents/reckless-0.9.0 3769 3621"
+    "Viridithas-20.0.0 engines/opponents/viridithas-20.0.0 3751 3610"
+    "Obsidian-16.0 engines/opponents/obsidian-16.0 3749 3605"
+    "Stormphrax-8.0.0 engines/opponents/stormphrax-8.0.0 3747 3607"
+  )
+elif [[ -n ${SET:-} ]]; then
+  echo "unknown SET=$SET (top, or leave it unset for the modern four)" >&2; exit 1
 else
   opponents=(
     "RubiChess-20240817 engines/opponents/rubichess-20240817 3693 3567"

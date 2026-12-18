@@ -29,7 +29,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from sparse_rows import BH as SPARSE_BH, gather_sum
+from sparse_rows import BH as SPARSE_BH, ClippedAdamW, add_rows, gather_sum
 import threats as TH
 
 RECORD = 32
@@ -125,16 +125,24 @@ class Net(torch.nn.Module):
         With --threats a side's inputs are (piece indices, threat indices);
         a network without threat rows (a teacher, say) reads only the first.
         """
-        threats = None
-        if isinstance(idx, tuple):
-            idx, threats = idx
+        if not isinstance(idx, tuple):
+            return self.accumulate_pieces(idx)
+        idx, threats = idx
         a = self.accumulate_pieces(idx)
-        if threats is not None and getattr(self, "th_w", None) is not None:
-            if self.hidden % SPARSE_BH == 0:
-                a = a + gather_sum(self.th_w, threats.contiguous(), TH.FEATURES)
-            else:
-                a = a + F.embedding_bag(threats, self.th_w, padding_idx=TH.FEATURES, mode="sum")
-        return a
+        if getattr(self, "th_w", None) is None:
+            return a
+        if self.hidden % SPARSE_BH:
+            return a + F.embedding_bag(threats, self.th_w, padding_idx=TH.FEATURES, mode="sum")
+        return add_rows(a, a[:0], self.th_w, threats.contiguous(), threats[:0], TH.FEATURES)[0]
+
+    def accumulate_pair(self, us, them):
+        """accumulate(us), accumulate(them). The threat rows of both sides are
+        added in one call (sparse_rows.add_rows), so that their gradient is one
+        table and not two added together."""
+        if not isinstance(us, tuple) or getattr(self, "th_w", None) is None or self.hidden % SPARSE_BH:
+            return self.accumulate(us), self.accumulate(them)
+        a, b = self.accumulate_pieces(us[0]), self.accumulate_pieces(them[0])
+        return add_rows(a, b, self.th_w, us[1].contiguous(), them[1].contiguous(), TH.FEATURES)
 
     def accumulate_pieces(self, idx):
         """One side's accumulator from its piece feature indices (padded to 32).
@@ -296,7 +304,7 @@ class SparseNet(Net):
         return out * self.factor
 
     def forward(self, us, them, bucket, activity=False):
-        return self.head(self.accumulate(us), self.accumulate(them), bucket, activity)
+        return self.head(*self.accumulate_pair(us, them), bucket, activity)
 
     def forward_by_lookup(self, us, them, bucket):
         pad = self.n_inputs
@@ -356,9 +364,10 @@ class SparseNet(Net):
         return before, dense(zero[:, perm])
 
     @torch.no_grad()
-    def clip(self):
+    def clip(self, threat_rows=True):
+        """threat_rows=False: the optimizer clips them (sparse_rows.ClippedAdamW)."""
         self.clip_inputs()
-        if self.th_w is not None:
+        if self.th_w is not None and threat_rows:
             self.th_w.clamp_(-TH_CLIP, TH_CLIP)
         self.l1_w.clamp_(-HEAD_CLIP, HEAD_CLIP)
         self.l2_w.clamp_(-HEAD_CLIP, HEAD_CLIP)
@@ -527,13 +536,7 @@ class Unpacker:
 
         white, black = view(kw, 0, 0), view(kb, 56, 1)
         if self.threats is not None:
-            # In slices: the search for threats holds a few hundred bytes per
-            # position and candidate square, too much for the held-out passes
-            # of 65,536 positions at once on an 8 GB card.
-            kings = torch.stack((kw, r[:, 29]), 1)
-            parts = [self.threats(sq[i: i + 16384], code[i: i + 16384], valid[i: i + 16384], kings[i: i + 16384])
-                     for i in range(0, n, 16384)]
-            tw, tb = (torch.cat([p[j] for p in parts]) if len(parts) > 1 else parts[0][j] for j in (0, 1))
+            tw, tb, _ = self.threats(sq, code, valid, torch.stack((kw, r[:, 29]), 1))
             white, black = (white, tw), (black, tb)
             pick = lambda c, x, y: tuple(torch.where(c, p, q) for p, q in zip(x, y))
         else:
@@ -1294,8 +1297,10 @@ def main():
         # The learning rate lives on the card, so that a recorded step reads
         # the current one.
         lr = torch.tensor(args.lr, device=device)
-        opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=args.weight_decay,
-                                betas=(args.beta1, 0.999), fused=True, capturable=True)
+        kw = dict(lr=lr, weight_decay=args.weight_decay, betas=(args.beta1, 0.999), fused=True, capturable=True)
+        # The threat table is most of the weights: its update and clip in one kernel.
+        opt = (ClippedAdamW(net.parameters(), net.th_w, TH_CLIP, **kw) if args.threats
+               else torch.optim.AdamW(net.parameters(), **kw))
     else:
         lr = None
         opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=args.weight_decay,
@@ -1304,7 +1309,8 @@ def main():
         opt.load_state_dict(resumed["opt"])
         if lr is not None:
             # Loading replaced the learning rate the recorded step must read.
-            opt.param_groups[0]["lr"] = lr
+            for group in opt.param_groups:
+                group["lr"] = lr
         torch.set_rng_state(resumed["cpu_rng"])
     steps = int(args.epochs * n / args.batch)
     floor = args.final_lr / args.lr
@@ -1434,7 +1440,7 @@ def main():
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
-        net.clip()
+        net.clip(threat_rows=False) if isinstance(opt, ClippedAdamW) else net.clip()
         # Without its graph, which would otherwise live on into the next step.
         return loss.detach()
 

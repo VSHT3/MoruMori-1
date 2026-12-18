@@ -50,6 +50,7 @@ const TARGETS: [u8; 6] = [
     0,                                                             // king
 ];
 
+#[cfg(any(not(target_arch = "aarch64"), test))]
 #[inline(always)]
 fn eligible(attacker_type: usize, target_type: usize) -> bool {
     TARGETS[attacker_type] >> target_type & 1 != 0
@@ -269,6 +270,7 @@ impl Deltas {
         unsafe { self.list.get_unchecked(..self.n) }
     }
 
+    #[cfg(any(not(target_arch = "aarch64"), test))]
     #[inline(always)]
     fn push(&mut self, attacker: usize, from: usize, target: usize, to: usize, add: bool) {
         debug_assert!(self.n < MAX_DELTAS);
@@ -277,14 +279,324 @@ impl Deltas {
     }
 }
 
-/// The board as it changes step by step while a move is taken apart.
-struct Board {
-    pieces: [u64; 6],
-    colors: [u64; 2],
-    board: [u8; 64],
+/// Change finding with NEON. The squares around a changed square are
+/// gathered from the mailbox into one 64-byte vector with a byte table
+/// lookup, eight bytes per direction (N, NE, E, SE, S, SW, W, NW): the seven
+/// squares along it by distance, then one of the eight knight squares. The
+/// nearest piece of each direction comes from 64-bit arithmetic on the
+/// occupied bytes; the eight nearest pieces and the eight knight squares
+/// make one 16-byte vector, and which of them the piece attacks or is
+/// attacked by is a lookup by piece code ANDed with each lane's geometry.
+/// No bitboards and no slider tables; two loops over set bits per step.
+#[cfg(target_arch = "aarch64")]
+mod lanes {
+    use super::*;
+    use core::arch::aarch64::*;
+
+    const DIRS: [(i32, i32); 8] = [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)];
+    const JUMPS: [(i32, i32); 8] = [(1, 2), (2, 1), (2, -1), (1, -2), (-1, -2), (-2, -1), (-2, 1), (-1, 2)];
+
+    /// Lane geometry: along a line (rook), a diagonal (bishop), a knight's
+    /// jump, the next square up a diagonal (where a white pawn on the
+    /// changed square attacks, or a black pawn attacks it from), the next
+    /// square down a diagonal.
+    const LINE: u8 = 1;
+    const DIAG: u8 = 2;
+    const JUMP: u8 = 4;
+    const UP: u8 = 8;
+    const DOWN: u8 = 16;
+
+    #[repr(C, align(64))]
+    struct Table<const N: usize>([[u8; 64]; N]);
+
+    /// Per square, the square in each lane (255 off the board), then (rows
+    /// 64-127, first 8 bytes) the knight squares alone.
+    static SQUARES: Table<128> = {
+        let mut t = [[255u8; 64]; 128];
+        let mut sq = 0;
+        while sq < 64 {
+            let (f, r) = ((sq & 7) as i32, (sq >> 3) as i32);
+            let mut d = 0;
+            while d < 8 {
+                let mut k = 1;
+                while k < 8 {
+                    let (nf, nr) = (f + DIRS[d].0 * k, r + DIRS[d].1 * k);
+                    if nf >= 0 && nf < 8 && nr >= 0 && nr < 8 {
+                        t[sq][d * 8 + k as usize - 1] = (nr * 8 + nf) as u8;
+                    }
+                    k += 1;
+                }
+                let (nf, nr) = (f + JUMPS[d].0, r + JUMPS[d].1);
+                if nf >= 0 && nf < 8 && nr >= 0 && nr < 8 {
+                    t[sq][d * 8 + 7] = (nr * 8 + nf) as u8;
+                }
+                t[64 + sq][d] = t[sq][d * 8 + 7];
+                d += 1;
+            }
+            sq += 1;
+        }
+        Table(t)
+    };
+
+    /// Row 0: each lane's geometry along its direction (the same for every
+    /// square; knight bytes 0). Row 1: each lane's number. Row 2: the knight
+    /// byte of each direction (bytes 0-7).
+    static CONST: Table<3> = {
+        let mut t = [[0u8; 64]; 3];
+        let mut i = 0;
+        while i < 64 {
+            let (d, k) = (i / 8, i % 8);
+            t[0][i] = if k == 7 {
+                0
+            } else if d % 2 == 0 {
+                LINE
+            } else {
+                DIAG | if k == 0 && (d == 1 || d == 7) { UP } else if k == 0 { DOWN } else { 0 }
+            };
+            t[1][i] = i as u8;
+            i += 1;
+        }
+        let mut d = 0;
+        while d < 8 {
+            t[2][d] = (d * 8 + 7) as u8;
+            d += 1;
+        }
+        Table(t)
+    };
+
+    /// The geometry over which a piece of type `pt` and colour `c` attacks.
+    const fn reach(pt: usize, c: usize) -> u8 {
+        match pt {
+            PAWN => if c == WHITE { UP } else { DOWN },
+            KNIGHT => JUMP,
+            BISHOP => DIAG,
+            ROOK => LINE,
+            QUEEN => LINE | DIAG,
+            _ => 0,
+        }
+    }
+
+    /// Lanes hold piece codes XOR 12, so that an empty or off-board square
+    /// is zero. Per piece code (rows 0-11) and lane value: the geometry over
+    /// which the piece's threat on the lane's piece is a feature (its own),
+    /// and (rows 16-27) over which the lane's piece's threat on it is. Row
+    /// 32: what slides along a line (1) or diagonal (2), with 4 for a queen;
+    /// row 33: what a bishop or rook may target (1), a queen (2).
+    static LUTS: [[u8; 16]; 34] = {
+        let mut t = [[0u8; 16]; 34];
+        let mut code = 0;
+        while code < 12 {
+            let (pt, c) = (code % 6, code / 6);
+            let mut e = 4;
+            while e < 16 {
+                let other = e ^ 12;
+                let (ot, oc) = (other % 6, other / 6);
+                if pt != KING && ot != KING {
+                    if TARGETS[pt] >> ot & 1 != 0 {
+                        t[code][e] = reach(pt, c);
+                    }
+                    // A white pawn attacks up, so it stands down from its target.
+                    if TARGETS[ot] >> pt & 1 != 0 {
+                        t[16 + code][e] = if ot == PAWN { reach(PAWN, oc ^ 1) } else { reach(ot, oc) };
+                    }
+                }
+                e += 1;
+            }
+            code += 1;
+        }
+        let mut e = 4;
+        while e < 16 {
+            let pt = (e ^ 12) % 6;
+            t[32][e] = match pt {
+                BISHOP => 2,
+                ROOK => 1,
+                QUEEN => 7,
+                _ => 0,
+            };
+            t[33][e] = match pt {
+                QUEEN => 2,
+                KING => 0,
+                _ => 1,
+            };
+            e += 1;
+        }
+        t
+    };
+
+    /// The mailbox (codes XOR 12) while a move is taken apart, and the list.
+    pub(super) struct Finder<'a> {
+        m: uint8x16x4_t,
+        list: &'a mut [Delta; MAX_DELTAS],
+        n: usize,
+    }
+
+    /// The 16 neighbours of a square that matter: the nearest piece of each
+    /// direction (lanes 0-7), the knight squares (8-15): their values, their
+    /// squares and their geometry (zero where nothing stands).
+    struct Around {
+        v: uint8x16_t,
+        sq: uint8x16_t,
+        geo: uint8x16_t,
+    }
+
+    impl<'a> Finder<'a> {
+        #[inline(always)]
+        pub(super) fn new(board: &[u8; 64], list: &'a mut [Delta; MAX_DELTAS]) -> Finder<'a> {
+            unsafe {
+                let m = vld1q_u8_x4(board.as_ptr());
+                let x = vdupq_n_u8(12);
+                Finder { m: uint8x16x4_t(veorq_u8(m.0, x), veorq_u8(m.1, x), veorq_u8(m.2, x), veorq_u8(m.3, x)), list, n: 0 }
+            }
+        }
+
+        #[inline(always)]
+        pub(super) fn len(&self) -> usize {
+            self.n
+        }
+
+        #[inline(always)]
+        fn write(&mut self, d: u32) {
+            debug_assert!(self.n < MAX_DELTAS);
+            unsafe { *self.list.get_unchecked_mut(self.n) = Delta(d) };
+            self.n += 1;
+        }
+
+        /// Set the lane value of `sq` (0: empty, else code XOR 12).
+        #[inline(always)]
+        fn set(&mut self, sq: usize, value: u8) {
+            unsafe {
+                let num = CONST.0[1].as_ptr();
+                let (s, v) = (vdupq_n_u8(sq as u8), vdupq_n_u8(value));
+                let lane = |k: usize, m: uint8x16_t| vbslq_u8(vceqq_u8(vld1q_u8(num.add(16 * k)), s), v, m);
+                self.m = uint8x16x4_t(lane(0, self.m.0), lane(1, self.m.1), lane(2, self.m.2), lane(3, self.m.3));
+            }
+        }
+
+        #[inline(always)]
+        fn around(&self, sq: usize) -> Around {
+            unsafe {
+                let idx = SQUARES.0.get_unchecked(sq).as_ptr();
+                let geo = CONST.0[0].as_ptr();
+                let ray = vreinterpretq_u8_u64(vdupq_n_u64(0x00FF_FFFF_FFFF_FFFF));
+                // Per 16 lanes: values, and value, square and geometry of the
+                // nearest piece of each direction (zero elsewhere).
+                let one = |k: usize| {
+                    let i = vld1q_u8(idx.add(16 * k));
+                    let g = vqtbl4q_u8(self.m, i);
+                    let x = vreinterpretq_u64_u8(vandq_u8(vtstq_u8(g, g), ray));
+                    let low = vandq_u64(x, vreinterpretq_u64_s64(vnegq_s64(vreinterpretq_s64_u64(x))));
+                    let first = vreinterpretq_u8_u64(vsubq_u64(vshlq_n_u64::<8>(low), low));
+                    (g, vandq_u8(g, first), vandq_u8(i, first), vandq_u8(vld1q_u8(geo.add(16 * k)), first))
+                };
+                let (a, b, c, d) = (one(0), one(1), one(2), one(3));
+                let v = vpmaxq_u8(vpmaxq_u8(a.1, b.1), vpmaxq_u8(c.1, d.1));
+                let s = vpmaxq_u8(vpmaxq_u8(a.2, b.2), vpmaxq_u8(c.2, d.2));
+                let e = vpmaxq_u8(vpmaxq_u8(a.3, b.3), vpmaxq_u8(c.3, d.3));
+                let vs = vpmaxq_u8(v, s);
+                let knights = vqtbl4_u8(uint8x16x4_t(a.0, b.0, c.0, d.0), vld1_u8(CONST.0[2].as_ptr()));
+                let jumps = vld1_u8(SQUARES.0.get_unchecked(64 + sq).as_ptr());
+                Around {
+                    v: vcombine_u8(vget_low_u8(vs), knights),
+                    sq: vcombine_u8(vget_high_u8(vs), jumps),
+                    geo: vcombine_u8(vget_low_u8(vpmaxq_u8(e, e)), vdup_n_u8(JUMP)),
+                }
+            }
+        }
+
+        /// The lanes whose piece `code` attacks (own) and that attack it, one
+        /// nibble per lane.
+        #[inline(always)]
+        fn pairs(&self, a: &Around, code: usize) -> (u64, u64) {
+            unsafe {
+                let (own, by) = (vld1q_u8(LUTS.get_unchecked(code).as_ptr()), vld1q_u8(LUTS.get_unchecked(16 + code).as_ptr()));
+                let own = vtstq_u8(vqtbl1q_u8(own, a.v), a.geo);
+                let by = vtstq_u8(vqtbl1q_u8(by, a.v), a.geo);
+                let nibbles = |x: uint8x16_t| vget_lane_u64::<0>(vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(x))));
+                (nibbles(own) & 0x8888_8888_8888_8888, nibbles(by) & 0x8888_8888_8888_8888)
+            }
+        }
+
+        /// Write the changes of `code` on `sq` attacking the lanes of `own`
+        /// and attacked by those of `by`.
+        #[inline(always)]
+        fn emit(&mut self, v: &[u8; 32], code: usize, sq: usize, mut own: u64, mut by: u64, sign: u32) {
+            let (own_base, by_base) = ((sq | code << 20) as u32 | sign, (sq << 8 | code << 16) as u32 | sign);
+            while own != 0 {
+                let i = own.trailing_zeros() as usize >> 2;
+                own &= own - 1;
+                let (c, s) = unsafe { ((*v.get_unchecked(i) ^ 12) as u32, *v.get_unchecked(16 + i) as u32) };
+                self.write(own_base | s << 8 | c << 16);
+            }
+            while by != 0 {
+                let i = by.trailing_zeros() as usize >> 2;
+                by &= by - 1;
+                let (c, s) = unsafe { ((*v.get_unchecked(i) ^ 12) as u32, *v.get_unchecked(16 + i) as u32) };
+                self.write(by_base | s | c << 20);
+            }
+        }
+
+        #[inline(always)]
+        fn store(a: &Around) -> [u8; 32] {
+            let mut v = std::mem::MaybeUninit::<[u8; 32]>::uninit();
+            unsafe {
+                vst1q_u8(v.as_mut_ptr().cast(), a.v);
+                vst1q_u8(v.as_mut_ptr().cast::<u8>().add(16), a.sq);
+                v.assume_init()
+            }
+        }
+
+        /// Put `code` on the empty square `sq` (`add`), or take it off.
+        #[inline(always)]
+        pub(super) fn step(&mut self, code: usize, sq: usize, add: bool) {
+            let a = self.around(sq);
+            let (own, by) = self.pairs(&a, code);
+            // The nearest pieces of opposite directions see each other
+            // through `sq` exactly when it is empty.
+            let mut through = unsafe {
+                let n = vget_low_u8(a.v);
+                let slide = vqtbl1_u8(vld1q_u8(LUTS[32].as_ptr()), n);
+                let target = vqtbl1_u8(vld1q_u8(LUTS[33].as_ptr()), vext_u8::<4>(n, n));
+                let along = vtst_u8(slide, vreinterpret_u8_u64(vdup_n_u64(0x0201_0201_0201_0201)));
+                let may = vtst_u8(target, vorr_u8(vdup_n_u8(1), vand_u8(vshr_n_u8::<1>(slide), vdup_n_u8(2))));
+                vget_lane_u64::<0>(vreinterpret_u64_u8(vand_u8(along, may))) & 0x8080_8080_8080_8080
+            };
+            let v = Self::store(&a);
+            self.emit(&v, code, sq, own, by, (add as u32) << 31);
+            let sign = (!add as u32) << 31;
+            while through != 0 {
+                let d = through.trailing_zeros() as usize >> 3;
+                through &= through - 1;
+                let o = d ^ 4;
+                let (c, t) = ((v[d] ^ 12) as u32, (v[o] ^ 12) as u32);
+                self.write(v[16 + d] as u32 | (v[16 + o] as u32) << 8 | (c << 4 | t) << 16 | sign);
+            }
+            self.set(sq, if add { code as u8 ^ 12 } else { 0 });
+        }
+
+        /// Replace `old` on `sq` by `new` (a capture): no line through `sq`
+        /// opens or closes.
+        #[inline(always)]
+        pub(super) fn replace(&mut self, old: usize, new: usize, sq: usize) {
+            let a = self.around(sq);
+            let (old_own, old_by) = self.pairs(&a, old);
+            let (new_own, new_by) = self.pairs(&a, new);
+            let v = Self::store(&a);
+            self.emit(&v, old, sq, old_own, old_by, 0);
+            self.emit(&v, new, sq, new_own, new_by, 1 << 31);
+        }
+    }
 }
 
-impl Board {
+/// The board as it changes step by step while a move is taken apart.
+#[cfg(any(not(target_arch = "aarch64"), test))]
+struct Board<'a> {
+    pieces: [u64; 6],
+    colors: [u64; 2],
+    board: &'a [u8; 64],
+}
+
+#[cfg(any(not(target_arch = "aarch64"), test))]
+impl Board<'_> {
     #[inline(always)]
     fn occ(&self) -> u64 {
         self.colors[0] | self.colors[1]
@@ -294,14 +606,12 @@ impl Board {
     fn set(&mut self, piece: usize, sq: usize) {
         self.pieces[piece % 6] |= bit(sq);
         self.colors[piece / 6] |= bit(sq);
-        self.board[sq] = piece as u8;
     }
 
     #[inline(always)]
     fn clear(&mut self, piece: usize, sq: usize) {
         self.pieces[piece % 6] &= !bit(sq);
         self.colors[piece / 6] &= !bit(sq);
-        self.board[sq] = NO_PIECE;
     }
 
     /// Squares of the board's pieces that may be targets of `pt`.
@@ -415,17 +725,61 @@ impl Board {
 /// The changes of the threat set made by `mv` in `prev`, written to `out`.
 #[inline]
 pub fn record(prev: &Position, mv: Move, out: &mut Deltas) {
-    out.n = 0;
-    let mut b = Board { pieces: prev.pieces, colors: prev.colors, board: prev.board };
-    let us = prev.stm;
+    #[cfg(target_arch = "aarch64")]
+    record_lanes(prev, mv, out);
+    #[cfg(not(target_arch = "aarch64"))]
+    record_bitboards(prev, mv, out);
+}
+
+/// `record` by lanes (NEON).
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn record_lanes(prev: &Position, mv: Move, out: &mut Deltas) {
+    let mut f = lanes::Finder::new(&prev.board, &mut out.list);
     let (from, to) = (mv.from(), mv.to());
     let piece = prev.board[from] as usize;
+    let us = piece / 6;
+    let placed = if mv.is_promo() { us * 6 + mv.promo_type() } else { piece };
+    if mv.is_castle() {
+        let (rook_from, rook_to) = if mv.flag() == KING_CASTLE { (to + 1, to - 1) } else { (to - 2, to + 1) };
+        let rook = us * 6 + ROOK;
+        f.step(piece, from, false);
+        f.step(rook, rook_from, false);
+        f.step(piece, to, true);
+        f.step(rook, rook_to, true);
+    } else {
+        f.step(piece, from, false);
+        if mv.is_en_passant() {
+            f.step((us ^ 1) * 6 + PAWN, to ^ 8, false);
+            f.step(placed, to, true);
+        } else if mv.is_capture() {
+            f.replace(prev.board[to] as usize, placed, to);
+        } else {
+            f.step(placed, to, true);
+        }
+    }
+    out.n = f.len();
+}
+
+/// `record` by bitboards and slider lookups.
+#[cfg(any(not(target_arch = "aarch64"), test))]
+#[inline(always)]
+fn record_bitboards(prev: &Position, mv: Move, out: &mut Deltas) {
+    out.n = 0;
+    let mut mail: [u8; 64];
+    let mut b = Board { pieces: prev.pieces, colors: prev.colors, board: &prev.board };
+    let (from, to) = (mv.from(), mv.to());
+    let piece = prev.board[from] as usize;
+    let us = piece / 6;
     let placed = if mv.is_promo() { us * 6 + mv.promo_type() } else { piece };
     if mv.is_castle() {
         let (rook_from, rook_to) = if mv.flag() == KING_CASTLE { (to + 1, to - 1) } else { (to - 2, to + 1) };
         let rook = us * 6 + ROOK;
         b.step(out, piece, from, false);
         b.step(out, rook, rook_from, false);
+        mail = prev.board;
+        mail[to] = piece as u8;
+        b.board = &mail;
         b.step(out, piece, to, true);
         b.step(out, rook, rook_to, true);
         return;
@@ -600,6 +954,25 @@ pub(crate) mod tests {
         eprintln!("{moves} moves, {:.2} changes per move, at most {most}, {:.2} per move cancel within the move", total as f64 / moves as f64, cancelled as f64 / moves as f64);
     }
 
+    /// The lane finder writes the same changes as the bitboard one.
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn lanes_equal_bitboards() {
+        init();
+        for (g, start) in STARTS.iter().enumerate() {
+            play(99 + g as u64, start, 300, |before, mv, _, d| {
+                let mut b = Deltas::new();
+                record_bitboards(before, mv, &mut b);
+                let sorted = |d: &Deltas| {
+                    let mut v: Vec<u32> = d.as_slice().iter().map(|x| x.0).collect();
+                    v.sort();
+                    v
+                };
+                assert_eq!(sorted(d), sorted(&b), "{} {}", before.fen(), mv.to_uci());
+            });
+        }
+    }
+
     /// Features listed from scratch are in range, distinct, and the ones the
     /// raw threats give in that orientation.
     #[test]
@@ -629,3 +1002,4 @@ pub(crate) mod tests {
         }
     }
 }
+

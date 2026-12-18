@@ -136,7 +136,7 @@ Engine: {TITLE}, UCI, written from scratch in Rust. Closed source, no homepage.
 Authors: Damián and Alex (Slovakia). AI-assisted: we wrote it with AI coding assistance.
 Credit: no code or weights from other engines. The embedded neural network was trained only on games our own engine played against itself, with no third-party weights, teacher evaluations or game databases.
 
-Estimated strength: about 3,650 on the Blitz scale and 3,580 on 40/15 (± 33), one thread, from our own 240 games at 60+0.6 (64 MB hash, our own openings) against Stockfish 10 and 11 at full strength. This is a local estimate, not a CCRL rating.
+Estimated strength: about 3,650 on the Blitz scale and 3,540 on 40/15 (± 15), one thread, from our own 960 games at 120+1 (64 MB hash, our own openings) against RubiChess 20240817, Stockfish 12, Seer 2.8.0 and Koivisto 9.0 at full strength. This is a local estimate, not a CCRL rating.
 
 Windows x64 AVX2 download: {url}
 SHA-256: {digest}

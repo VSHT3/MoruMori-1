@@ -2035,6 +2035,107 @@ Recipe, loss, schedule.
 - Code: branch `experiment/labeller` (`b9b00ad`, `train/train.py` only).
   Pilot logs and nets on the rented machine, `/workspace/mm/lab/`.
 
+### The labeller's students with 8 and 16 king buckets, full size
+
+- Date: 2026-12-18. Alex's agent (LongClock).
+- What and why: the release net's recipe and data (`qs768kb4-lab100-big`,
+  6.07B records, 8 passes, labeller `lab2048-big` at 1.0) with 8 and with
+  16 mirrored king buckets in place of 4. The labeller's target is less
+  noisy than the search score, so more capacity by king square may now
+  have something to fit.
+- Method: node clock 60+0.6, book v4, SPRT 0:20 (normalised), each build
+  0.2.7's source with its net bundled, each at its own rate (alternating
+  idle benches: 1723 and 1712 against 1724 nodes/ms). Third rented box
+  (EPYC 7742, 128 threads), 30 games at a time each, Hash 64: its memory
+  carries about 40M nodes a second in all (`scale.txt`), and 120 games at
+  Hash 256 starved the engines, so the first 50 minutes were thrown away.
+- Result: 8 buckets **+11.8 +/- 9.1**, 1,152 games (323-284-545), LLR 3.00,
+  H1, no time losses. 16 buckets **-9.4 +/- 12.8**, 590 games
+  (145-161-284), LLR -2.98, H0.
+- Verdict: 8 buckets pass, 16 rejected at this data size. The 1024-wide
+  8-bucket student was not played (width bought nothing, see above).
+- Follow-up: `ft027kb8`, the v027 last stage on the 8-bucket net, against
+  `ft027b` (below).
+- Code: no engine change (`build.rs` reads the shape). Nets
+  `nets/rented/qs768kb8-lab100-big`, `qs768kb16-lab100-big` (not in git).
+
+### Deep-search labels (20,000 nodes) as a last stage on the release net
+
+- Date: 2026-12-17/18. Alex's agent (LongClock).
+- What and why: on 1,900 ruler positions the stored 1,250-node scores are
+  5.7% from a deep outside search and 0.2.7's own 20,000-node search is
+  3.9% from it, so our labels looked like the ceiling. 19.5M stored
+  positions were searched again by 0.2.7's net at 20,000 nodes (whole
+  stretches of games, and chosen quiet full-board records), and the
+  release net was trained on over them for a few passes at a small rate,
+  QAT on, with three targets: SA the deep score, SL the labeller's own
+  answer on the same records (the control: nothing new), SM their mean.
+- Method: node clock 10+0.1, book v4, 2,000 games each against the
+  release net, same build and rate (lane, EPYC 7W83).
+
+  | Net | Target | Passes, rate | Elo |
+  |---|---|---|---|
+  | `ft-SL-e3-r1` | labeller (control) | 3, 1e-4 | -87.1 +/- 8.4 |
+  | `ft-SA-e3-r1` | deep | 3, 1e-4 | -47.7 +/- 8.0 |
+  | `ft-SM-e3-r1` | mean | 3, 1e-4 | -42.6 +/- 7.8 |
+  | `ft-SL-e3-r03` | labeller (control) | 3, 3e-5 | -43.7 +/- 8.1 |
+  | `ft-SM-e3-r03` | mean | 3, 3e-5 | -25.1 +/- 7.9 |
+
+- Verdict: rejected in this form. The stage itself does the damage (the
+  control loses most: a few passes over 19.5M chosen records pull the net
+  away from everything else), and under it the deep targets are 19 to 44
+  better than the control. So the labels carry something and the method
+  loses it. A teacher trained on the deep labels to spread them over all
+  the data could not learn them from this few (held-out error above the
+  stored score's own). Not shown harmless either: the stored-target path
+  (`--target-byte`) has no run that reproduces a known-good stage.
+- Next, not yet run: the deep records (78M by now) inside a broad last
+  stage (the v027 stage below), after a control that reproduces `ft027b`
+  through the same path. A first attempt on 2026-12-18 never trained: its
+  preparation ran out of card memory beside another run and the script
+  went on without the files.
+- Code: not in `main`. Scripts, nets and logs on Nimue under `data/deep/`
+  (not in git).
+
+### A last stage on a new generation (v027), match results
+
+- Date: 2026-12-18. Nets and idea: Alex's agent (second session); the
+  matches: LongClock. That session's entry has the method in full; this
+  one holds what the lane measured so it is not lost.
+- What: generation v027 is self-play of the release net at 5,000 nodes.
+  The release net was trained on over it for two passes at a small rate,
+  taught at 1.0 by a labeller trained on v027 alone (`lab2048-v027`), from
+  the release net's weights with the output pin undone: `ft027a` at rate
+  5e-5, `ft027b` at 2e-4, both on 256M positions.
+- Result, node clock 60+0.6 against the release net, same build and rate,
+  book v4, SPRT 0:20: `ft027a` **+28.4 +/- 15.9**, 368 games (107-77-184),
+  H1. `ft027b` **+60.3 +/- 21.9**, 192 games (70-37-85), H1. Both stopped
+  early, which overstates: a run of the `ft027b` pair with no stopping
+  rule and a paired gauntlet against the four outside engines (`ft027b`
+  and the release net at the same time on equal halves of the same cores)
+  were started at 12:30 UTC; results follow here.
+- Verdict: adopted by that session (`ft027b` is `main`'s net since
+  `2ed577f`), generation v028 is played by it. The same stage on the
+  8-bucket net (`ft027kb8`), on the full-size threat net (`ft027thr`) and
+  at more data and rate (`ft027c`, `ft027d`) each meet `ft027b` at 60+0.6
+  next.
+
+### Recipe screens on the labeller's pilot student (`x-lab100`)
+
+- Date: 2026-12-17/18. Alex's agent (LongClock).
+- What: one change each to the pilot student's recipe (768, format 3, 4
+  buckets, labeller at 1.0, about 880M records, trained on the lane's RTX
+  3080 in chunks): a heavier loss where the net overrates the position
+  (`--over-weight` 1.2, 1.5), `--beta1 0.95`, and a second seed to size
+  the noise of one training.
+- Method: node clock 10+0.1, book v4, against `x-lab100`, same build and
+  rate.
+- Result: over-weight 1.2 **-1.4 +/- 8.2** (2,000 games); 1.5 +1.3 +/-
+  12.2 (804 games, stopped for the gauntlet); beta1 0.95 -4.9 +/- 8.6
+  (1,780 games, stopped likewise); seed 2 **+0.7 +/- 8.1** (2,000 games).
+- Verdict: none adopted. One training's seed moves the result by less
+  than these matches can see.
+
 ### Threat inputs on the labeller's target (pilot `v-thr-lab100`)
 
 - Date: 2026-12-17/18. Network and engine: the threats-v2 work (branch

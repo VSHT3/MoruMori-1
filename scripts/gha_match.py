@@ -311,6 +311,9 @@ def main():
     z.set_defaults(func=summarize)
 
     a = p.parse_args()
+    if a.cmd in ("dispatch", "combine"):
+        # gh finds the repository from the checkout this script is in.
+        os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     a.func(a)
 
 

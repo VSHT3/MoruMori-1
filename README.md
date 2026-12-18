@@ -8,9 +8,32 @@ itself.
 Written by Damián and Alex (VSHT3), with AI coding assistance.
 Licensed under the GNU GPL v3 (`LICENSE`).
 
-Training and tuning use only our own self-play games, generated openings
-and networks: no downloaded games, books, tablebases or outside weights.
-Outside engines are used only as measurement opponents.
+## Project rules
+
+- **Our own work.** No code or network weights from other engines, and no
+  engine crates. Public ideas are studied, then implemented from scratch.
+- **Our own data.** The network, its training and the search tuning use
+  only MoruMori-1's own self-play games, openings it generates itself and
+  networks of our own: no downloaded games or game databases, books,
+  tablebases, outside weights or scores from other engines. A network of
+  ours may teach another of ours (distillation), since its knowledge comes
+  from the same self-play.
+- **Outside tools measure only.** Other engines, tablebases and analysis
+  programs may be used as opponents or to test and diagnose. What they
+  produce (games, scores, logs) stays under `data/strength/` or a run
+  directory of its own and never reaches the engine, the training data,
+  tuning or the openings our matches play. A strength figure against them
+  is a local estimate, stated with the opponent, its version, the clock and
+  the number of games.
+- **Changes are accepted on matches** between our own builds with paired
+  openings, never on how a few positions look. A new search idea goes in
+  behind an `f_<name>` switch (default 0) in `src/params.rs`, so the tune
+  build plays the same binary with and without it. A fixed-node screen is
+  only a first filter: a search change must also win on the node clock
+  (`NodeTime`, each build at its own measured rate) and then on the real
+  clock, because gains that help only shallow searches vanish on the clock.
+  Decided switches are made unconditional or deleted; every measured idea
+  goes into `EXPERIMENTS.md`, adopted or not.
 
 ## CCRL release
 

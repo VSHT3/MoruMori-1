@@ -1535,7 +1535,7 @@ impl Worker {
                     let mut scale = (1.5 - frac)
                         * (tm_nodes() as f64 / 100.0)
                         * (1.3 - tm_stability() as f64 / 100.0 * stability.min(10) as f64);
-                    if f_tm_fall() != 0 && score.abs() < MATE_IN_MAX {
+                    if score.abs() < MATE_IN_MAX {
                         // More time while the score falls, measured against the
                         // last iteration and against the previous search.
                         let fall = |before: i32| if before.abs() < MATE_IN_MAX { (before - score) as f64 } else { 0.0 };

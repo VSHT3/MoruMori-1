@@ -339,7 +339,7 @@ cannot rule out +/- 5. All are still in `main` behind their switches.
 - **`f_nmp_cut`** (null move only at cut nodes; `2afc8bc`), M2: +0.3 +/-
   17.1 (1014, stopped). Inconclusive.
 
-To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
+To extend: more games, or delete (our to-do list, Search and speed, item 3).
 
 ### `f_hindsight`: depth adjusted after the fact
 
@@ -1082,6 +1082,12 @@ To extend: more games, or delete (`TODO.md`, Search and speed, item 3).
   score, a best-move-change count that halves each iteration instead of
   resetting, much less time on mate scores) is not built.
 
+- 2026-12-18, the long-clock check: `f_tm_fall=1` against off in one build
+  (`tune/long-clock` with 0.2.7's net), node clock 60+0.6 at one rate, Hash
+  256, book v4, SPRT `0 10` on the rented lane: **+6.17 +/- 4.76** after
+  3,996 games, LLR 2.97 (H1), no time losses. Verdict: adopted, made
+  unconditional and the switch deleted (bench unchanged, 1094977).
+
 ### `tm_mtg` 65: more of each `movestogo` period early
 
 - Date: 2026-12-17 (Damián's agent).
@@ -1229,7 +1235,7 @@ Architecture and size, output size, quantisation.
 - Measured: fixed nodes, same data.
 - Result: +18 +/- 15, about 11% slower.
 - Verdict: open; not measured on the clock.
-- To extend: `TODO.md` ("1024 hidden near a billion positions").
+- To extend: our to-do list ("1024 hidden near a billion positions").
 
 ### Network file format 3 (`train.py --arch sparse`, `docs/netformat.md`)
 
@@ -1481,7 +1487,7 @@ Architecture and size, output size, quantisation.
   where it should be strongest.
 - Verdict: open, parked until the data includes those positions. Code not
   in the repository (*uncertain*).
-- To extend: `TODO.md` ("A second output: how sure the network is").
+- To extend: our to-do list ("A second output: how sure the network is").
   The search-side cousin, `f_corr_unc`, lost. Measured again on search
   tree nodes on 2026-12-16, next entry.
 
@@ -1713,7 +1719,7 @@ Recipe, loss, schedule.
     34** (300 games, 5+0.05).
 - Verdict: adopted 0.1 (0.2.0, `17ff304`; trainer default `aaa52a5`).
 - To extend: engines trained on a billion positions report 0.3 to 0.5;
-  sweep 0.1 to 0.4 and a rising schedule past 300M (`TODO.md`).
+  sweep 0.1 to 0.4 and a rising schedule past 300M (our to-do list).
 
 ### Learning rate and schedule
 
@@ -1816,7 +1822,7 @@ Recipe, loss, schedule.
   9.0.
 - Verdict: inconclusive; option kept, off.
 - Code: `93c70bc`.
-- To extend: `TODO.md` ("A short warm-up and a second look at the peak
+- To extend: our to-do list ("A short warm-up and a second look at the peak
   learning rate") for runs of a million steps.
 
 ### Skip plies before 16 (`--min-ply 16`)
@@ -1868,7 +1874,7 @@ Recipe, loss, schedule.
 ### Result teachers: position only, and a labeller that also reads the search score
 
 - Date: 2026-12-17. Alex's agent (LongClock). An idea of our own; a
-  network of ours as a teacher is allowed (`AGENTS.md`).
+  network of ours as a teacher is allowed (project rules, `README.md`).
 - What and why: the target is 90% search score and 10% game result. The
   result is the only label that sees to the end of the game, but one
   game's result is noise, and more than 0.1 of it has always lost. A net
@@ -2149,6 +2155,29 @@ volume.
 | Label calibration to the 20,000-node scale | +7.1 against +1.1 for the recipe | inconclusive |
 | Rescore 0.2.5's 377M with 0.2.5 at 2500 nodes | -5.8 +/- 14.1 against 0.2.5 (clock, 600 games) | inconclusive, not repeated on more data |
 | Rescore 0.2.4's 377M with 0.2.6, in 0.2.6's 1.84B recipe | new label +1.2 +/- 13.4, half-and-half +9.3 +/- 13.3 against 0.2.6 (clock, 600 games) | inconclusive |
+| 5000 against 1250 nodes, equal positions (depth pilot, 421M each) | +9.28 +/- 6.33 (nElo +13.06 +/- 8.91), 30k nodes, 5,842 games, SPRT 0/20 H1 | adopted (v027 generation at 5000) |
+
+### Depth pilot: 5,000 against 1,250 nodes at equal positions
+
+- Date: 2026-12-17 (training) to 2026-12-18 (match).
+- What and why: the ruler put the 6B set's 1,250-node labels level with
+  0.2.7's net without search, so the labels looked like the ceiling. Does
+  the same number of records labelled at 5,000 nodes make a better net?
+- Measured: `dp-a` (421M records at `nodes 5000 siblings 500 sibnodes
+  2500`) and `dp-b` (421M at 1,250, same hosts, same v0.2.6 binary), both
+  `--arch sparse --hidden 768 --king-buckets 4 --shared-inputs --qat 0.1
+  --sparsity 0.01 --epochs 8 --wdl 0.1`, seed 1, on an RTX 4060. Match at
+  fixed 30,000 nodes, book v4, SPRT 0/20 normalised, 16 at a time on a
+  rented lane's idle threads (both nets bench at the same speed, so fixed
+  nodes is fair here).
+- Result: +9.28 +/- 6.33, nElo +13.06 +/- 8.91, 5,842 games (+1965 -1809
+  =2068), H1. Held-out error against the result 0.0627 (5,000) against
+  0.0742 (1,250); a second seed of each arm gave 0.0628 and 0.0742, so
+  the gap is the data, not the seed.
+- Verdict: adopted. The v027 generation runs at 5,000 nodes.
+- To extend: 5,000 against four times as many 1,250 records (equal CPU),
+  not measured; the earlier step from 1.84B to 6.07B at 1,250 bought only
+  +1.8 +/- 3.6.
 
 ### More data
 
@@ -2293,7 +2322,7 @@ volume.
 - To extend: more than one side position per game position, other
   temperatures, a quarter of the budget; walks of two to six steps
   ("further from the game"); 625 with side positions against without
-  (`TODO.md`, HISTORY).
+  (our to-do list, HISTORY).
 
 ### Random moves in the game (`datagen ... explore N`)
 
@@ -2366,7 +2395,7 @@ volume.
 - Code: branch `experiment/focus`, commit `75b67e0`.
 - To extend: spend more search where the error is large instead of
   dropping positions; "start games where the network is wrong" and "learn
-  where the search overrules the evaluation" (`TODO.md`).
+  where the search overrules the evaluation" (our to-do list).
 
 ### Label calibration to the 20,000-node scale (`labellab.py calibrate`)
 
@@ -2811,7 +2840,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 ### Strength at equal nodes against outside engines (Q)
 
 - Date: 2026-12-17. Alex's agent (LongClock). Measurement only
-  (`AGENTS.md`): games in Nimue `data/strength/*-q1m-*`, used for nothing
+  (project rules, `README.md`): games in Nimue `data/strength/*-q1m-*`, used for nothing
   else.
 - What and why: how much of our standing against the modern set of
   `scripts/gauntlet.sh` is speed, which long games discount, and how much is
@@ -2846,7 +2875,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 ### Gauntlet at 120+1 on a rented EPYC
 
 - Date: 2026-12-17. Alex's agent (LongClock). Measurement only
-  (`AGENTS.md`): the games stay on the rented machine and are destroyed
+  (project rules, `README.md`): the games stay on the rented machine and are destroyed
   with it; only the result lines are kept (Nimue
   `nets/rented/logs/lane2/`).
 - What and why: the modern set of `scripts/gauntlet.sh` needs x86 and more
@@ -2888,7 +2917,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 ### A ruler: our scores and moves against a deep outside search
 
 - Date: 2026-12-17. Alex's agent (second session). Measurement only
-  (`AGENTS.md`): Stockfish 17.1 (its release binary, Nimue `~/lt/oracle/`)
+  (project rules, `README.md`): Stockfish 17.1 (its release binary, Nimue `~/lt/oracle/`)
   is the reference and is used for nothing else; nothing from it reaches
   training, tuning or test positions.
 - What and why: at equal nodes we stand about 60 Elo behind the four
@@ -3035,7 +3064,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 
 ### Second gauntlet set near the top of the lists (`SET=top`)
 
-- Date: 2026-12-18. Damián's agent. Measurement only (`AGENTS.md`): the
+- Date: 2026-12-18. Damián's agent. Measurement only (project rules, `README.md`): the
   outside engines are opponents; their games stay in `data/strength/`.
 - What and why: 0.2.7 scores about 50% against the modern four (3654 on
   the Blitz scale), while the top of CCRL Blitz one CPU is about 3770. A
@@ -3120,7 +3149,7 @@ node count unchanged unless noted.
 - Verdict: inconclusive; not used for our release builds. The CCRL
   Windows build is profile-guided (`c88620b`).
 - Code: `5a991c9`.
-- To extend: measure on idle Nimue, then a clock match (`TODO.md`).
+- To extend: measure on idle Nimue, then a clock match (our to-do list).
 
 ### NEON output layer and hash prefetch on ARM
 

@@ -146,8 +146,6 @@ params! {
     f_rfp_ttpv = 0, 0, 1;
     // Quiescence stores exact bounds at PV nodes.
     f_qs_exact = 0, 0, 1;
-    // Time: more time when the root score falls (iteration and search).
-    f_tm_fall = 0, 0, 1;
     // More than one thread: play the move the threads vote for.
     f_smp_vote = 0, 0, 1;
     // Hindsight: a node reached through a deep reduction searches one ply

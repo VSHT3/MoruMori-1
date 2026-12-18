@@ -30,3 +30,4 @@ scripts/openbench.py
 scripts/qlane.sh
 dashboard/fleet.py
 dashboard/fleet.json
+dashboard/room.html

@@ -74,7 +74,9 @@ def models():
         paragraphs = [p for p in text.split('\n\n')[1:] if p.strip() and not p.lstrip().startswith('-')]
         previous = re.search(r'Against (\d+\.\d+\.\d+) on the clock: \*\*([^*]+)\*\* \((\d+) wins, (\d+) losses, (\d+) draws; (\d+) games at ([\d.+]+)', flat)
         baseline = re.search(r'hand-written evaluation \(`scripts/elo.sh`\): \*\*([^*]+)\*\*', flat)
-        trained = re.findall(r'trained on ([\d.]+[MB]) positions', flat)
+        # "trained on N positions", or since 0.2.7 the count in the entry's "- Network:" item.
+        trained = re.findall(r'trained on ([\d.]+[MB]) positions', flat) or \
+            re.findall(r'- Network: (?:(?! - ).)*?\b([\d.]+[MB]) positions', flat)
         bench = re.findall(r'Bench (\d+)', flat)
         stockfish = None
         if version in estimates:

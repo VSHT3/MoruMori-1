@@ -994,7 +994,7 @@ async function hardware() {
   if(n) {
     stat('net','Parameters',number(n.parameters))
     stat('net','Inputs per view',number(n.inputs))
-    stat('net','Hidden units',`2 × ${n.hidden}`)
+    stat('net','Hidden units',`2 × ${n.hidden}`+(n.layers?.length?` → ${n.layers.join(' → ')} → 1`:''))
     stat('net','Output buckets',n.outputs)
   }
   $('profile').textContent=`${local?'Local':'Reference'} benchmark · ${b.date.slice(0,10)} · depth ${b.depth} · ${b.positions} positions · ${b.threads} thread · ${b.elapsed} s elapsed. `+

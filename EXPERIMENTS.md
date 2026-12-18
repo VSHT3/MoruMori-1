@@ -1161,6 +1161,41 @@ Architecture and size, output size, quantisation.
 | The same 768 net on `bigdata`'s 6.07B (`qs768kb4-big`) | +7.5 +/- 7.8 over `qs768kb4` at 10+0.1 (2,000 games); **+13.14 +/- 10.25** over 0.2.6's net at 60+0.6 (1,058 games, H1); gauntlet at 120+1 **3634** against `main`'s 3615 on the Blitz scale (960 games each) | passed; the plain net to beat |
 | Threat inputs and piece states (`train.py --threats 1-4`), 256 and 768 wide | best: piece states at 256, +52.5 +/- 11.1 at 25k nodes, +14.3 +/- 11.4 node clock; at 768 -37.3 +/- 11.8 node clock | open; records on branch `experiment/threat-states` (its `EXPERIMENTS.md`) |
 | Format 3 at small data (sparse 1024 against plain 768, 151M positions) | +55.9 +/- 28.3 at 30k nodes; -8.7 (x86 speed ratio 0.76) and -23.1 (ARM ratio 0.61) on the node clock; SPRT `0 20` on the node clock at the x86 ratio (oci2): -1.46 +/- 9.38, 1,430 games (H0) | H0 at small data; records on branch `experiment/netformat` (its `EXPERIMENTS.md`, `docs/netformat.md`) |
+| Threat inputs v2 (59,808 pruned attacker-target features, int8 rows in the one accumulator), pilot `v-thr-lab100` on 844M | **+9.52 +/- 7.65** over its plain twin `v-lab100`, node clock 60+0.6 with the threat build charged its 0.642 speed, book v4, 1,862 games (H1) | passed at pilot size |
+| The same at full size (`qs768kb4thr-lab100-big`: 0.2.7's recipe plus `--threats`) | **+26.29 +/- 15.83** over `qs768kb4-lab100-big` (0.2.7's net), node clock 60+0.6, each build at its own rate (0.628), 384 games (H1); held-out loss -5.6% | passed |
+
+### Threat inputs v2, pilot and full size
+
+- Date: 2026-12-17 (pilot match), 2026-12-18 (full size).
+- What and why: the threat inputs of `docs/threats-v2.md` (branch
+  `inputs/threats-v2`, engine and trainer speed on `speed/threats-all`):
+  every (attacker, square, target, square) of a pruned set, no kings, no
+  x-rays, summed into the format-3 accumulator. The strongest engines all
+  have them; our three earlier attempts lost on speed.
+- Measured, pilot: `v-thr-lab100` against `v-lab100` (the same recipe
+  without threats; vivien's 844M records, 8 passes, labeller at 1.0), node
+  clock 60+0.6, Hash 256, book v4, SPRT `0 20`, NodeTime 1107 against 1724
+  (the threat build's 0.642 of the speed): **+9.52 +/- 7.65**, nElo +19.66
+  +/- 15.78, 1,862 games, W 528 L 477 D 857, Ptnml [9, 157, 549, 206, 10],
+  LLR 2.96 (H1). Run by LongClock on the rented lane.
+- Measured, full size: `qs768kb4thr-lab100-big`, exactly 0.2.7's recipe
+  (6.07B records, 8 passes, `--qat 0.1 --sparsity 0.01 --wdl 0.1`,
+  labeller `lab2048-big` at 1.0, seed 1) plus `--threats`, trainer of
+  `speed/thr-trainer`, one H100, 3.59M positions/s, 3 h 58 min. Held-out
+  loss 0.003568 against 0.003781 for `qs768kb4-lab100-big`; error against
+  the teacher 0.003056 against 0.003363, against the result 0.074487
+  against 0.074785. Its held-out loss runs about 2% above the plain run's
+  while the learning rate is high and crosses below it near step
+  1,300,000 of 2,961,440 (the pilot did the same). Rounding error mean
+  8.67 cp (plain 11.52). Bench 1011531. A fresh export of the `.pt` is the
+  same bytes; the engine reproduces the trainer's integer evaluation on
+  200 positions. Speed against the plain build on the match machine (Zen
+  3): 1183 against 1885 nodes per ms, 0.628.
+- Result: pilot passed; full size open (SPRT against
+  `qs768kb4-lab100-big` at node clock 60+0.6 and a paired gauntlet with
+  0.2.7 are running).
+- Code: `speed/threats-all` (engine `--features threats` is set by the
+  network's header; trainer `--threats`).
 
 ### Width at small data (held-out loss only)
 
@@ -1999,6 +2034,141 @@ Recipe, loss, schedule.
   `gaunt.log`).
 - Code: branch `experiment/labeller` (`b9b00ad`, `train/train.py` only).
   Pilot logs and nets on the rented machine, `/workspace/mm/lab/`.
+
+### The labeller's students with 8 and 16 king buckets, full size
+
+- Date: 2026-12-18. Alex's agent (LongClock).
+- What and why: the release net's recipe and data (`qs768kb4-lab100-big`,
+  6.07B records, 8 passes, labeller `lab2048-big` at 1.0) with 8 and with
+  16 mirrored king buckets in place of 4. The labeller's target is less
+  noisy than the search score, so more capacity by king square may now
+  have something to fit.
+- Method: node clock 60+0.6, book v4, SPRT 0:20 (normalised), each build
+  0.2.7's source with its net bundled, each at its own rate (alternating
+  idle benches: 1723 and 1712 against 1724 nodes/ms). Third rented box
+  (EPYC 7742, 128 threads), 30 games at a time each, Hash 64: its memory
+  carries about 40M nodes a second in all (`scale.txt`), and 120 games at
+  Hash 256 starved the engines, so the first 50 minutes were thrown away.
+- Result: 8 buckets **+11.8 +/- 9.1**, 1,152 games (323-284-545), LLR 3.00,
+  H1, no time losses. 16 buckets **-9.4 +/- 12.8**, 590 games
+  (145-161-284), LLR -2.98, H0.
+- Verdict: 8 buckets pass, 16 rejected at this data size. The 1024-wide
+  8-bucket student was not played (width bought nothing, see above).
+- Follow-up: `ft027kb8`, the v027 last stage on the 8-bucket net, against
+  `ft027b` (below).
+- Code: no engine change (`build.rs` reads the shape). Nets
+  `nets/rented/qs768kb8-lab100-big`, `qs768kb16-lab100-big` (not in git).
+
+### Deep-search labels (20,000 nodes) as a last stage on the release net
+
+- Date: 2026-12-17/18. Alex's agent (LongClock).
+- What and why: on 1,900 ruler positions the stored 1,250-node scores are
+  5.7% from a deep outside search and 0.2.7's own 20,000-node search is
+  3.9% from it, so our labels looked like the ceiling. 19.5M stored
+  positions were searched again by 0.2.7's net at 20,000 nodes (whole
+  stretches of games, and chosen quiet full-board records), and the
+  release net was trained on over them for a few passes at a small rate,
+  QAT on, with three targets: SA the deep score, SL the labeller's own
+  answer on the same records (the control: nothing new), SM their mean.
+- Method: node clock 10+0.1, book v4, 2,000 games each against the
+  release net, same build and rate (lane, EPYC 7W83).
+
+  | Net | Target | Passes, rate | Elo |
+  |---|---|---|---|
+  | `ft-SL-e3-r1` | labeller (control) | 3, 1e-4 | -87.1 +/- 8.4 |
+  | `ft-SA-e3-r1` | deep | 3, 1e-4 | -47.7 +/- 8.0 |
+  | `ft-SM-e3-r1` | mean | 3, 1e-4 | -42.6 +/- 7.8 |
+  | `ft-SL-e3-r03` | labeller (control) | 3, 3e-5 | -43.7 +/- 8.1 |
+  | `ft-SM-e3-r03` | mean | 3, 3e-5 | -25.1 +/- 7.9 |
+
+- Verdict: rejected in this form. The stage itself does the damage (the
+  control loses most: a few passes over 19.5M chosen records pull the net
+  away from everything else), and under it the deep targets are 19 to 44
+  better than the control. So the labels carry something and the method
+  loses it. A teacher trained on the deep labels to spread them over all
+  the data could not learn them from this few (held-out error above the
+  stored score's own). Not shown harmless either: the stored-target path
+  (`--target-byte`) has no run that reproduces a known-good stage.
+- Next, not yet run: the deep records (78M by now) inside a broad last
+  stage (the v027 stage below), after a control that reproduces `ft027b`
+  through the same path. A first attempt on 2026-12-18 never trained: its
+  preparation ran out of card memory beside another run and the script
+  went on without the files.
+- Code: not in `main`. Scripts, nets and logs on Nimue under `data/deep/`
+  (not in git).
+
+### A last stage on a new generation (v027), match results
+
+- Date: 2026-12-18. Nets and idea: Alex's agent (second session); the
+  matches: LongClock. That session's entry has the method in full; this
+  one holds what the lane measured so it is not lost.
+- What: generation v027 is self-play of the release net at 5,000 nodes.
+  The release net was trained on over it for two passes at a small rate,
+  taught at 1.0 by a labeller trained on v027 alone (`lab2048-v027`), from
+  the release net's weights with the output pin undone: `ft027a` at rate
+  5e-5, `ft027b` at 2e-4, both on 256M positions.
+- Result, node clock 60+0.6 against the release net, same build and rate,
+  book v4, SPRT 0:20: `ft027a` **+28.4 +/- 15.9**, 368 games (107-77-184),
+  H1. `ft027b` **+60.3 +/- 21.9**, 192 games (70-37-85), H1. Both stopped
+  early, which overstates: a run of the `ft027b` pair with no stopping
+  rule and a paired gauntlet against the four outside engines (`ft027b`
+  and the release net at the same time on equal halves of the same cores)
+  were started at 12:30 UTC; results follow here.
+- Verdict: adopted by that session (`ft027b` is `main`'s net since
+  `2ed577f`), generation v028 is played by it. The same stage on the
+  8-bucket net (`ft027kb8`), on the full-size threat net (`ft027thr`) and
+  at more data and rate (`ft027c`, `ft027d`) each meet `ft027b` at 60+0.6
+  next.
+
+### A last stage on v027 for the threat student (Damián's agent)
+
+- Date: 2026-12-18.
+- What: the full-size threat student `qs768kb4thr-lab100-big` trained on
+  over generation v027 (1.01B records, 868M training positions, all on a
+  Modal volume), threat build of `speed/threats-all`, each arm from the
+  student's weights.
+  - `ftT`: one pass, rate 2.5e-5 -> 3e-6, QAT throughout, the old
+    labeller `lab2048-big` at 1.0, result 0.1, pin kept.
+  - `ftR`: the same without a teacher, result weight 0.75.
+  - `ft027thr-modal`: LongClock's `ft027b` recipe on it (weights with the
+    pin undone, rate 2e-4 -> 3e-6, two passes, QAT 1.0, `lab2048-v027` at
+    1.0, result 0.1). Held-out loss 0.003248, error against the result
+    0.063252, pin k = 231 (x0.738), bench 907833; exact (fresh export
+    byte-equal, engine equal on 200 positions).
+- Measured: node clock 60+0.6, Hash 256, book v4, each build at its own
+  rate, against the threat student, Modal (Zen 3, 30 at a time):
+  `ftT` **+25.66 +/- 11.79**, nElo +54.48 +/- 24.93, SPRT `0 10` H1;
+  `ftR` nElo +27.0 +/- 24.7 after 762 games (W 213 L 187 D 362, LLR 1.38),
+  stopped once `ft027thr` was written. `ft027thr-modal` against `ft027b`:
+  running.
+- Speed under load, for reading real-clock results of threat nets
+  (static x86-64-v3 builds of `ft027thr-modal` and `ft027b`, Modal Zen 3,
+  three rounds each): one process 1.125M against 1.716M nps (0.656); 8,
+  14 and 16 processes at once 0.596, 0.608, 0.623. A crowded machine
+  charges the threat build 5-9% more than the idle benches that set
+  NodeTime.
+- Eight king buckets with threats: a tiny 8-bucket threat net (Modal,
+  50.8 MB) is exact in the engine (threat tests pass with it bundled;
+  fresh export byte-equal; `eval` equal on 200 positions), so the two can
+  be combined.
+- Verdict: a last stage pays on the threat net as on the plain one; the
+  v027 labeller at 2e-4 is the recipe to follow.
+
+### Recipe screens on the labeller's pilot student (`x-lab100`)
+
+- Date: 2026-12-17/18. Alex's agent (LongClock).
+- What: one change each to the pilot student's recipe (768, format 3, 4
+  buckets, labeller at 1.0, about 880M records, trained on the lane's RTX
+  3080 in chunks): a heavier loss where the net overrates the position
+  (`--over-weight` 1.2, 1.5), `--beta1 0.95`, and a second seed to size
+  the noise of one training.
+- Method: node clock 10+0.1, book v4, against `x-lab100`, same build and
+  rate.
+- Result: over-weight 1.2 **-1.4 +/- 8.2** (2,000 games); 1.5 +1.3 +/-
+  12.2 (804 games, stopped for the gauntlet); beta1 0.95 -4.9 +/- 8.6
+  (1,780 games, stopped likewise); seed 2 **+0.7 +/- 8.1** (2,000 games).
+- Verdict: none adopted. One training's seed moves the result by less
+  than these matches can see.
 
 ### Threat inputs on the labeller's target (pilot `v-thr-lab100`)
 
@@ -3131,6 +3301,11 @@ node count unchanged unless noted.
 | Trainer: held-out loss every 20,000 steps when the held-out set is large | 2.92M -> 5.7M positions/s on 6.07B records | adopted |
 | Start-up time and worker memory | launch 435 -> 5.1 ms; bench within noise | adopted |
 | Thread start and cache-line changes (unfinished branch) | speed within noise; no strength test | not taken |
+| Threat build: row kernels without a (rows, sign) list, 12-register AVX2 tiles, x86 row prefetch | 0.614 -> 0.644 of the plain build on x86 (+4.9%), +1.7% on ARM; exact | adopted on `speed/threats-all` |
+| Threat build: change finding by NEON lanes, lazily at evaluation, or in place | -2.7%, -3.6%, -1.8% | rejected (`speed/thr-find`) |
+| Threat build: the 46 MB threat table on small pages (as on Windows) | -1.3% against huge pages (x86, 9 runs) | measurement: nothing to fix |
+| Threat trainer: one Triton kernel finds both views' threats; both sides' threat rows in one call; AdamW and clip fused for the threat rows | 0.76M -> 1.10M positions/s without a teacher, 0.54M -> 0.74M with one (A10); same features and bit-equal optimiser | adopted on `speed/threats-all` |
+| Sharded node-clock matches on GitHub Actions (`scripts/gha_match.py`, `.github/workflows/match.yml`) | free on the public repository; about 1,000 games an hour at 60+0.6 over 20 runners (estimate); combiner reproduces fastchess's normalised SPRT exactly | adopted |
 
 ### Move picking and feature indexing
 
@@ -3436,6 +3611,56 @@ node count unchanged unless noted.
 - Verdict: not taken into `main` (superseded or unverified).
 - Code: branch `unfinished-search-review-20261214` (`3eaa716`, deleted on
   GitHub).
+
+### Threat inputs v2: engine and trainer speed, second round
+
+- Date: 2026-12-18.
+- Engine (`speed/thr-apply`, all exact: threat bench 1019208 with
+  `v-thr-lab100`, plain 1137055; `cargo test --release --features threats`
+  on NEON and AVX2): row kernels without the per-call list of (rows,
+  sign), +1.7% ARM, +1.4% x86; AVX2 tiles of twelve registers, +3.6% x86;
+  x86 prefetch of each threat row once its index is known, +1.5% x86.
+  Together on an idle EPYC 7763 (9 alternating runs): 1.302M -> 1.366M
+  nps, 0.614 -> 0.644 of the plain build. What is left is loading the
+  rows; with all threat rows folded into 64 (L1) the build still runs at
+  0.656, so memory is about a tenth of the cost.
+- Change finding (`speed/thr-find`): it costs 4-5% of a node. A NEON
+  gather of the squares around the changed one (lanes) -2.7%, finding the
+  changes lazily at evaluation -3.6%, reading the board in place -1.8%;
+  none kept. The byte-permute form probably needs 64-byte permutes
+  (AVX-512 VBMI).
+- Small pages: the 46 MB threat table without transparent huge pages
+  (as a Windows tester runs it) costs 1.3% (1.354M -> 1.336M, x86, 9
+  runs each); the plain build is unchanged.
+- Trainer (`speed/thr-trainer`): threat search as one Triton kernel for
+  both views in int32 (3.38 -> 0.67 ms a step), both sides' threat rows
+  added in one call (8.17 -> 4.89 ms), AdamW with the 100/255 clip fused
+  for the threat rows (5.21 -> 3.78 ms). 0.76M -> 1.10M positions/s
+  without a teacher (A10G), 0.54M -> 0.74M with the labeller (A10); 3.9M
+  on an H100 with the labeller (plain 5.95M). Old and new finder identical
+  on 300,000 records at widths 96 and 16; optimiser bit-equal to torch's
+  fused AdamW plus clamp over 30 steps; held-out loss within the old
+  run-to-run spread.
+- Code: all three on `speed/threats-all`; details in its
+  `docs/threats-v2.md`.
+
+### Matches on GitHub Actions
+
+- Date: 2026-12-18.
+- What and why: the repository is public, so Actions on standard runners
+  cost nothing (20 jobs at once, 4 CPUs each, 6 hours a job). Each job
+  builds both sides, checks their benches, measures each side's speed
+  (7 interleaved benches, NodeTime = median nps / 1000) and plays its own
+  slice of book v4 at a node clock; `scripts/gha_match.py combine` adds
+  the shards' pentanomials and prints Elo, nElo and the normalised SPRT's
+  LLR.
+- Measured: runners differ per job (EPYC 9V45 3.16M nps, Xeon Platinum
+  8573C 2.02M, EPYC 9V74 2.71M, Xeon 6975P-C 2.67M on the plain build);
+  each shard charges both sides on its own CPU. At 10+0.1 about 290
+  games an hour per runner; about 50 an hour at 60+0.6 (estimate). The
+  combiner reproduces fastchess 1.8.3's numbers on Ptnml [9, 157, 549,
+  206, 10] (Elo 9.52 +/- 7.65, nElo 19.66 +/- 15.78, LLR 2.96).
+- Verdict: adopted. Code `a2ab501`; README, "Matches on GitHub Actions".
 
 ## Built or proposed, never measured
 

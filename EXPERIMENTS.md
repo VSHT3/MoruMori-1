@@ -2170,6 +2170,73 @@ Recipe, loss, schedule.
   than the deep records, and 8% of a stage is too little to see in the
   games the lane had left.
 
+### The last stage's recipe: data, rate, passes
+
+- Date: 2026-12-18. Alex's agent (LongClock). Stages of 0.2.7's net on
+  v027 as `ft027b` (labeller `lab2048-v027` at 1.0, result 0.1, QAT
+  throughout, final rate 3e-6, pin undone first), one thing changed.
+- More data and rate, against `ft027b` (2e-4, 416M positions), node clock
+  60+0.6, same build and rate, book v4, SPRT `0 20`, lane:
+  - `ft027c` (2e-4, 1.25B positions): **+5.7 +/- 8.3**, 1,396 games
+    (367-344-685), LLR 0.58, stopped to free its cores. Three times the
+    records buy about 6, not shown to be more than nothing.
+  - `ft027d` (5e-4, 1.30B positions): **+13.1 +/- 9.8**, 954 games
+    (264-228-462), H1.
+  - `ft027kb8` (the stage on the 8-bucket net, 2e-4, 1.30B): +6.4 +/-
+    11.4 after 812 games, LLR 0.47, still playing when this was written.
+- Does a harder stage pay? A sweep on the lane's idle RTX 3080: 54 of
+  `ft027b`'s 66 v027 files (231M records; the copy from home was cut),
+  the same subset, start and teacher for every arm. Held-out loss on the
+  stage's own held-out set:
+
+  | Rate | 2 passes | 4 passes |
+  |---|---|---|
+  | 1e-4 | 0.003516 | (training) |
+  | 2e-4 | 0.003544 | (training) |
+  | 5e-4 | 0.003592 | 0.003603 |
+  | 1e-3 | 0.003644 | 0.003629 |
+  | 2e-3 | 0.003733 | |
+
+  Games, node clock 60+0.6, 1e-3 against 2e-4 (two passes each):
+  **-25.0 +/- 18.8**, 292 games (63-84-145), H0 of `0 20`. Result weight
+  0.3 at 1e-3: the output scale moves (pin x0.640), held-out error against
+  the teacher 0.004677 against 0.003536; not played.
+- Verdict: on a stage of this size the rate should not go above 2e-4 to
+  5e-4; `ft027d`'s gain is the rate together with five times the data.
+  The held-out loss alone would say "lower still", but `ft027a` (5e-5)
+  lost to `ft027b` (2e-4) by about 20 in games and on the ruler, so the
+  low end is decided by games: 1e-4 against 2e-4 is playing.
+
+### Did the stage hurt the endings? (No: the ruler's column misleads)
+
+- Date: 2026-12-18. Alex's agent (LongClock). Measurement only.
+- Why: on the ruler (`scripts/ruler_grade.py`: depth-1 scores against a
+  deep Stockfish 17.1 search) the rank agreement in positions with 12 or
+  fewer pieces fell with every stage: 0.837 for 0.2.7's net, 0.816
+  `ft027b`, 0.808 0.2.8's net.
+- Method: `scripts/tbnet.py`: 5,999 game positions with 3 to 5 pieces
+  from a v028 file of our own, the Syzygy WDL value for the side to move
+  (fifty-move draws as draws), each net's depth-1 score against it.
+
+  | Net | Error in winning chances | Won above drawn | Won scored under +100 |
+  |---|---|---|---|
+  | 0.2.7's | 10.65% | 0.987 | 3.6% |
+  | threat student (before its stage) | 10.45% | 0.988 | 3.6% |
+  | `ft027b` | 7.88% | 0.995 | 1.2% |
+  | `ft027d` | 7.87% | 0.995 | 0.8% |
+  | 0.2.8's (`ft027thr-modal`) | 8.05% | 0.995 | 1.0% |
+  | `ft028thr` | 7.99% | 0.994 | 0.9% |
+
+- Verdict: the stage on 5,000-node games made the endings much truer; a
+  good part of its gain may be just that. Stockfish's score is not the
+  truth in endings, so the ruler's "<=12" column is not endgame strength.
+- The ruler as a screen, for the record: it put `ft027a`, `b`, `c`, `d`
+  and 0.2.8's net in the order of their games (5.280, 5.214, 5.182,
+  5.171, 5.062 against 5.597 for 0.2.7's net; about 15-25 Elo per 0.1)
+  and missed the 8 buckets by 0.03. It cannot see what a net costs in
+  speed. Both tools and the positions are on Nimue in `~/ruler/`; the
+  positions and tablebase values stay out of git and out of training.
+
 ### A last stage on v027 for the threat student (Damián's agent)
 
 - Date: 2026-12-18.

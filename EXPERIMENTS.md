@@ -2141,6 +2141,16 @@ Recipe, loss, schedule.
   `ftR` nElo +27.0 +/- 24.7 after 762 games (W 213 L 187 D 362, LLR 1.38),
   stopped once `ft027thr` was written. `ft027thr-modal` against `ft027b`:
   running.
+- Paired gauntlet of the threat student itself (`thrbig-g60b`: the
+  student with `main`'s search including the new time rule, against
+  0.2.7's net with the same search, same Modal container, same v1
+  openings, real clock 60+0.6 on a Zen 4 EPYC, 56 games at a time, Hash
+  64, no adjudication, 240 games per build and opponent): student
+  **3672 +/- 14**, 0.2.7's net 3658 +/- 14 on the Blitz scale (RubiChess
+  46.7% / 44.2%, Stockfish 12 52.9% / 52.5%, Seer 51.9% / 49.4%,
+  Koivisto 57.7% / 55.2%): **+14 +/- 20**, about half of its +26 at the
+  node clock, as for every net this week. 0.2.7's own net reads 3658
+  here against 3654 on the lane at 120+1, so the two setups agree.
 - Speed under load, for reading real-clock results of threat nets
   (static x86-64-v3 builds of `ft027thr-modal` and `ft027b`, Modal Zen 3,
   three rounds each): one process 1.125M against 1.716M nps (0.656); 8,

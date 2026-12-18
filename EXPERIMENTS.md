@@ -1161,6 +1161,41 @@ Architecture and size, output size, quantisation.
 | The same 768 net on `bigdata`'s 6.07B (`qs768kb4-big`) | +7.5 +/- 7.8 over `qs768kb4` at 10+0.1 (2,000 games); **+13.14 +/- 10.25** over 0.2.6's net at 60+0.6 (1,058 games, H1); gauntlet at 120+1 **3634** against `main`'s 3615 on the Blitz scale (960 games each) | passed; the plain net to beat |
 | Threat inputs and piece states (`train.py --threats 1-4`), 256 and 768 wide | best: piece states at 256, +52.5 +/- 11.1 at 25k nodes, +14.3 +/- 11.4 node clock; at 768 -37.3 +/- 11.8 node clock | open; records on branch `experiment/threat-states` (its `EXPERIMENTS.md`) |
 | Format 3 at small data (sparse 1024 against plain 768, 151M positions) | +55.9 +/- 28.3 at 30k nodes; -8.7 (x86 speed ratio 0.76) and -23.1 (ARM ratio 0.61) on the node clock; SPRT `0 20` on the node clock at the x86 ratio (oci2): -1.46 +/- 9.38, 1,430 games (H0) | H0 at small data; records on branch `experiment/netformat` (its `EXPERIMENTS.md`, `docs/netformat.md`) |
+| Threat inputs v2 (59,808 pruned attacker-target features, int8 rows in the one accumulator), pilot `v-thr-lab100` on 844M | **+9.52 +/- 7.65** over its plain twin `v-lab100`, node clock 60+0.6 with the threat build charged its 0.642 speed, book v4, 1,862 games (H1) | passed at pilot size |
+| The same at full size (`qs768kb4thr-lab100-big`: 0.2.7's recipe plus `--threats`) | held-out loss 0.003568 against 0.003781 for `qs768kb4-lab100-big` (-5.6%); SPRT and paired gauntlet running | open |
+
+### Threat inputs v2, pilot and full size
+
+- Date: 2026-12-17 (pilot match), 2026-12-18 (full size).
+- What and why: the threat inputs of `docs/threats-v2.md` (branch
+  `inputs/threats-v2`, engine and trainer speed on `speed/threats-all`):
+  every (attacker, square, target, square) of a pruned set, no kings, no
+  x-rays, summed into the format-3 accumulator. The strongest engines all
+  have them; our three earlier attempts lost on speed.
+- Measured, pilot: `v-thr-lab100` against `v-lab100` (the same recipe
+  without threats; vivien's 844M records, 8 passes, labeller at 1.0), node
+  clock 60+0.6, Hash 256, book v4, SPRT `0 20`, NodeTime 1107 against 1724
+  (the threat build's 0.642 of the speed): **+9.52 +/- 7.65**, nElo +19.66
+  +/- 15.78, 1,862 games, W 528 L 477 D 857, Ptnml [9, 157, 549, 206, 10],
+  LLR 2.96 (H1). Run by LongClock on the rented lane.
+- Measured, full size: `qs768kb4thr-lab100-big`, exactly 0.2.7's recipe
+  (6.07B records, 8 passes, `--qat 0.1 --sparsity 0.01 --wdl 0.1`,
+  labeller `lab2048-big` at 1.0, seed 1) plus `--threats`, trainer of
+  `speed/thr-trainer`, one H100, 3.59M positions/s, 3 h 58 min. Held-out
+  loss 0.003568 against 0.003781 for `qs768kb4-lab100-big`; error against
+  the teacher 0.003056 against 0.003363, against the result 0.074487
+  against 0.074785. Its held-out loss runs about 2% above the plain run's
+  while the learning rate is high and crosses below it near step
+  1,300,000 of 2,961,440 (the pilot did the same). Rounding error mean
+  8.67 cp (plain 11.52). Bench 1011531. A fresh export of the `.pt` is the
+  same bytes; the engine reproduces the trainer's integer evaluation on
+  200 positions. Speed against the plain build on the match machine (Zen
+  3): 1183 against 1885 nodes per ms, 0.628.
+- Result: pilot passed; full size open (SPRT against
+  `qs768kb4-lab100-big` at node clock 60+0.6 and a paired gauntlet with
+  0.2.7 are running).
+- Code: `speed/threats-all` (engine `--features threats` is set by the
+  network's header; trainer `--threats`).
 
 ### Width at small data (held-out loss only)
 
@@ -3131,6 +3166,11 @@ node count unchanged unless noted.
 | Trainer: held-out loss every 20,000 steps when the held-out set is large | 2.92M -> 5.7M positions/s on 6.07B records | adopted |
 | Start-up time and worker memory | launch 435 -> 5.1 ms; bench within noise | adopted |
 | Thread start and cache-line changes (unfinished branch) | speed within noise; no strength test | not taken |
+| Threat build: row kernels without a (rows, sign) list, 12-register AVX2 tiles, x86 row prefetch | 0.614 -> 0.644 of the plain build on x86 (+4.9%), +1.7% on ARM; exact | adopted on `speed/threats-all` |
+| Threat build: change finding by NEON lanes, lazily at evaluation, or in place | -2.7%, -3.6%, -1.8% | rejected (`speed/thr-find`) |
+| Threat build: the 46 MB threat table on small pages (as on Windows) | -1.3% against huge pages (x86, 9 runs) | measurement: nothing to fix |
+| Threat trainer: one Triton kernel finds both views' threats; both sides' threat rows in one call; AdamW and clip fused for the threat rows | 0.76M -> 1.10M positions/s without a teacher, 0.54M -> 0.74M with one (A10); same features and bit-equal optimiser | adopted on `speed/threats-all` |
+| Sharded node-clock matches on GitHub Actions (`scripts/gha_match.py`, `.github/workflows/match.yml`) | free on the public repository; about 1,000 games an hour at 60+0.6 over 20 runners (estimate); combiner reproduces fastchess's normalised SPRT exactly | adopted |
 
 ### Move picking and feature indexing
 
@@ -3436,6 +3476,56 @@ node count unchanged unless noted.
 - Verdict: not taken into `main` (superseded or unverified).
 - Code: branch `unfinished-search-review-20261214` (`3eaa716`, deleted on
   GitHub).
+
+### Threat inputs v2: engine and trainer speed, second round
+
+- Date: 2026-12-18.
+- Engine (`speed/thr-apply`, all exact: threat bench 1019208 with
+  `v-thr-lab100`, plain 1137055; `cargo test --release --features threats`
+  on NEON and AVX2): row kernels without the per-call list of (rows,
+  sign), +1.7% ARM, +1.4% x86; AVX2 tiles of twelve registers, +3.6% x86;
+  x86 prefetch of each threat row once its index is known, +1.5% x86.
+  Together on an idle EPYC 7763 (9 alternating runs): 1.302M -> 1.366M
+  nps, 0.614 -> 0.644 of the plain build. What is left is loading the
+  rows; with all threat rows folded into 64 (L1) the build still runs at
+  0.656, so memory is about a tenth of the cost.
+- Change finding (`speed/thr-find`): it costs 4-5% of a node. A NEON
+  gather of the squares around the changed one (lanes) -2.7%, finding the
+  changes lazily at evaluation -3.6%, reading the board in place -1.8%;
+  none kept. The byte-permute form probably needs 64-byte permutes
+  (AVX-512 VBMI).
+- Small pages: the 46 MB threat table without transparent huge pages
+  (as a Windows tester runs it) costs 1.3% (1.354M -> 1.336M, x86, 9
+  runs each); the plain build is unchanged.
+- Trainer (`speed/thr-trainer`): threat search as one Triton kernel for
+  both views in int32 (3.38 -> 0.67 ms a step), both sides' threat rows
+  added in one call (8.17 -> 4.89 ms), AdamW with the 100/255 clip fused
+  for the threat rows (5.21 -> 3.78 ms). 0.76M -> 1.10M positions/s
+  without a teacher (A10G), 0.54M -> 0.74M with the labeller (A10); 3.9M
+  on an H100 with the labeller (plain 5.95M). Old and new finder identical
+  on 300,000 records at widths 96 and 16; optimiser bit-equal to torch's
+  fused AdamW plus clamp over 30 steps; held-out loss within the old
+  run-to-run spread.
+- Code: all three on `speed/threats-all`; details in its
+  `docs/threats-v2.md`.
+
+### Matches on GitHub Actions
+
+- Date: 2026-12-18.
+- What and why: the repository is public, so Actions on standard runners
+  cost nothing (20 jobs at once, 4 CPUs each, 6 hours a job). Each job
+  builds both sides, checks their benches, measures each side's speed
+  (7 interleaved benches, NodeTime = median nps / 1000) and plays its own
+  slice of book v4 at a node clock; `scripts/gha_match.py combine` adds
+  the shards' pentanomials and prints Elo, nElo and the normalised SPRT's
+  LLR.
+- Measured: runners differ per job (EPYC 9V45 3.16M nps, Xeon Platinum
+  8573C 2.02M, EPYC 9V74 2.71M, Xeon 6975P-C 2.67M on the plain build);
+  each shard charges both sides on its own CPU. At 10+0.1 about 290
+  games an hour per runner; about 50 an hour at 60+0.6 (estimate). The
+  combiner reproduces fastchess 1.8.3's numbers on Ptnml [9, 157, 549,
+  206, 10] (Elo 9.52 +/- 7.65, nElo 19.66 +/- 15.78, LLR 2.96).
+- Verdict: adopted. Code `a2ab501`; README, "Matches on GitHub Actions".
 
 ## Built or proposed, never measured
 

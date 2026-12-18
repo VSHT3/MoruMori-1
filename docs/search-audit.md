@@ -15,7 +15,7 @@ the OpenBench engines (Weiss, Berserk, Alexandria, Obsidian, Ethereal) were
 roughly at our level or a little above. "Expected for us" is my own guess
 from those numbers and is marked as such.
 
-How each idea would be tested follows `AGENTS.md`: an `f_<name>` switch,
+How each idea would be tested follows the project rules in `README.md`: an `f_<name>` switch,
 default 0, in the tune build; bounds `0 10` (normalised); and on the node
 clock, each side at its own nodes-per-ms rate measured with `bench` on an
 idle machine (median of five), because the tune build and a switch that

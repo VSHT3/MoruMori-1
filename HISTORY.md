@@ -286,8 +286,8 @@ level on the clock.
 - Measured the same day, for what comes next:
   - Damián's search change, same network, new against old search: +40 at
     30,000 nodes, +22 at 300,000, **-1.7 +/- 14 on the clock** (600 games).
-    A gain that shrinks with depth does not survive the clock; `AGENTS.md`
-    now asks for node-clock and clock tests before a search change merges.
+    A gain that shrinks with depth does not survive the clock; the project rules
+    (`README.md`) now ask for node-clock and clock tests before a search change merges.
   - The same recipe at 512 wide on the same data: +55.5 +/- 15 against
     0.2.3 on the clock. Width pays now that there is data for it.
   - 768 wide on 634M positions instead of 377M: +65.6 +/- 16 against 0.2.3,
@@ -439,7 +439,7 @@ data, and its output has the size the search plays best with.
   67 Elo** (368 wins, 8 losses, 24 draws; 400 games at 1+0.01). At 95% this
   yardstick is nearly used up.
 - First strength estimate against an outside engine since the rule allowing
-  it (`AGENTS.md`): Stockfish 19 with `UCI_LimitStrength` and `UCI_Elo` set,
+  it (project rules, `README.md`): Stockfish 19 with `UCI_LimitStrength` and `UCI_Elo` set,
   200 games per cell at 5+0.05, one thread, 64 MB hash, own openings, eight
   games at a time, nothing else running. Score, then the rating it implies:
 
@@ -1050,7 +1050,7 @@ the 0.2.3 network), 20,000 nodes per move, own v1 openings, adjudicated,
 SPRT `0 10` (normalised) capped at 2,000 or 4,000 games. Fixed-node games
 play the same on the M2 as on Nimue, but at these sizes the margins are
 wide, so only a large effect shows. Damián stopped the queue after two
-hours: the M2 is too slow for this; the rest is listed in `TODO.md`.
+hours: the M2 is too slow for this; the rest went to our to-do list.
 
 | Switch | Games | Elo | Reading |
 |---|---|---|---|
@@ -1195,7 +1195,7 @@ Nimue; every other switch in `051eaad` is off by default. A clock match of
 the same r004 network with the new search against the old one is
 running to settle it (after 80 games: -26 +/- 45).
 
-Outside engines, measurement only (`AGENTS.md`), games kept out of
+Outside engines, measurement only (project rules, `README.md`), games kept out of
 training: r004 on the 0.2.3 binary against Stockfish 11 at 60+0.6,
 eight at a time on the fast cores: 120 games, 43 wins, 11 losses, 66
 draws, 63.3%, +94.9 +/- 35.2, so about 3660 on the CCRL Blitz scale
@@ -1215,7 +1215,7 @@ draws, 63.3%, +94.9 +/- 35.2, so about 3660 on the CCRL Blitz scale
 Per node the new search costs 0.6% more instructions and 2% more cycles
 over the whole bench (a first figure of 25% came from one position and
 was wrong). The gain shrinks with depth and the small cost takes the rest.
-Hence the rule now in `AGENTS.md`: a fixed-node screen is a first filter;
+Hence the rule now in the project rules (`README.md`): a fixed-node screen is a first filter;
 a search change must also win on the node clock and then on the real one.
 `f_tm_fall` on the node clock (10+0.1, `NodeTime=4000`, 512 on
 everything): +3.4 after 507 games (+102 -97 =308), stopped undecided.

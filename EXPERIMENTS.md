@@ -1162,7 +1162,7 @@ Architecture and size, output size, quantisation.
 | Threat inputs and piece states (`train.py --threats 1-4`), 256 and 768 wide | best: piece states at 256, +52.5 +/- 11.1 at 25k nodes, +14.3 +/- 11.4 node clock; at 768 -37.3 +/- 11.8 node clock | open; records on branch `experiment/threat-states` (its `EXPERIMENTS.md`) |
 | Format 3 at small data (sparse 1024 against plain 768, 151M positions) | +55.9 +/- 28.3 at 30k nodes; -8.7 (x86 speed ratio 0.76) and -23.1 (ARM ratio 0.61) on the node clock; SPRT `0 20` on the node clock at the x86 ratio (oci2): -1.46 +/- 9.38, 1,430 games (H0) | H0 at small data; records on branch `experiment/netformat` (its `EXPERIMENTS.md`, `docs/netformat.md`) |
 | Threat inputs v2 (59,808 pruned attacker-target features, int8 rows in the one accumulator), pilot `v-thr-lab100` on 844M | **+9.52 +/- 7.65** over its plain twin `v-lab100`, node clock 60+0.6 with the threat build charged its 0.642 speed, book v4, 1,862 games (H1) | passed at pilot size |
-| The same at full size (`qs768kb4thr-lab100-big`: 0.2.7's recipe plus `--threats`) | held-out loss 0.003568 against 0.003781 for `qs768kb4-lab100-big` (-5.6%); SPRT and paired gauntlet running | open |
+| The same at full size (`qs768kb4thr-lab100-big`: 0.2.7's recipe plus `--threats`) | **+26.29 +/- 15.83** over `qs768kb4-lab100-big` (0.2.7's net), node clock 60+0.6, each build at its own rate (0.628), 384 games (H1); held-out loss -5.6% | passed |
 
 ### Threat inputs v2, pilot and full size
 
@@ -2119,6 +2119,40 @@ Recipe, loss, schedule.
   8-bucket net (`ft027kb8`), on the full-size threat net (`ft027thr`) and
   at more data and rate (`ft027c`, `ft027d`) each meet `ft027b` at 60+0.6
   next.
+
+### A last stage on v027 for the threat student (Damián's agent)
+
+- Date: 2026-12-18.
+- What: the full-size threat student `qs768kb4thr-lab100-big` trained on
+  over generation v027 (1.01B records, 868M training positions, all on a
+  Modal volume), threat build of `speed/threats-all`, each arm from the
+  student's weights.
+  - `ftT`: one pass, rate 2.5e-5 -> 3e-6, QAT throughout, the old
+    labeller `lab2048-big` at 1.0, result 0.1, pin kept.
+  - `ftR`: the same without a teacher, result weight 0.75.
+  - `ft027thr-modal`: LongClock's `ft027b` recipe on it (weights with the
+    pin undone, rate 2e-4 -> 3e-6, two passes, QAT 1.0, `lab2048-v027` at
+    1.0, result 0.1). Held-out loss 0.003248, error against the result
+    0.063252, pin k = 231 (x0.738), bench 907833; exact (fresh export
+    byte-equal, engine equal on 200 positions).
+- Measured: node clock 60+0.6, Hash 256, book v4, each build at its own
+  rate, against the threat student, Modal (Zen 3, 30 at a time):
+  `ftT` **+25.66 +/- 11.79**, nElo +54.48 +/- 24.93, SPRT `0 10` H1;
+  `ftR` nElo +27.0 +/- 24.7 after 762 games (W 213 L 187 D 362, LLR 1.38),
+  stopped once `ft027thr` was written. `ft027thr-modal` against `ft027b`:
+  running.
+- Speed under load, for reading real-clock results of threat nets
+  (static x86-64-v3 builds of `ft027thr-modal` and `ft027b`, Modal Zen 3,
+  three rounds each): one process 1.125M against 1.716M nps (0.656); 8,
+  14 and 16 processes at once 0.596, 0.608, 0.623. A crowded machine
+  charges the threat build 5-9% more than the idle benches that set
+  NodeTime.
+- Eight king buckets with threats: a tiny 8-bucket threat net (Modal,
+  50.8 MB) is exact in the engine (threat tests pass with it bundled;
+  fresh export byte-equal; `eval` equal on 200 positions), so the two can
+  be combined.
+- Verdict: a last stage pays on the threat net as on the plain one; the
+  v027 labeller at 2e-4 is the recipe to follow.
 
 ### Recipe screens on the labeller's pilot student (`x-lab100`)
 

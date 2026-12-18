@@ -324,9 +324,11 @@ which `dispatch` uploads to the `nets-test` prerelease. `combine` prints the
 summed pentanomial, Elo and normalised Elo with 95% intervals and the SPRT
 LLR exactly as fastchess's `model=normalized` computes them. Each shard's
 artifact holds its PGN, the fastchess log and a `summary.json` (results,
-rates, CPU, time losses). Shards play disjoint openings while
-`shards x pairs` is at most 8192; run more matches with other seeds to go
-further. Until the workflow is on `main`, add `--ref tools/gha-lane`.
+rates, CPU, time losses). Shards of one run play disjoint openings while
+`shards x pairs` is at most 8192; each run shuffles the book by its own
+seed (the run id, unless `--seed` is given), so `combine` can add runs.
+Runners differ (several AMD EPYC and Intel Xeon models, 4 CPUs each); each
+shard measures its own rates, so both sides of every game share one CPU.
 
 ## Contributing
 

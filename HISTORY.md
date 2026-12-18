@@ -35,6 +35,82 @@ a public list.
 
 ## Versions
 
+### 0.2.8 (2026-12-18)
+
+New network with threat inputs and a last stage on the newest generation,
+`ft027thr-modal`: 0.2.7's network and recipe plus an input for every threat
+on the board (an attacker, its square, a target, its square;
+`docs/threats-v2.md`), then trained on over generation v027 (0.2.7's own
+self-play at 5,000 nodes) the way `ft027b` was. Search as `main` had it on
+2026-12-18: 0.2.7's plus the time rule that gives more time while the root
+score falls (`f_tm_fall`, now unconditional: +6.2 +/- 4.8 at node clock
+60+0.6, 3,996 games, H1).
+
+- Network: format 3 with threat inputs (header word 13 = 2): the piece
+  inputs of 0.2.7 (768 per side, four king buckets with a shared part)
+  plus 59,808 threat features per side (no kings, no x-rays; pawns hit
+  knights and rooks; bishops and rooks do not hit queens), whose 8-bit
+  rows are summed into the same 16-bit accumulator; the rest as 0.2.7.
+  - Student `qs768kb4thr-lab100-big`: 6.07B positions, 8 passes, batch
+    16,384, `--qat 0.1 --sparsity 0.01 --wdl 0.1 --threats`, taught at
+    1.0 by the labeller `lab2048-big`, seed 1. Held-out loss 0.003568
+    against 0.003781 for 0.2.7's network.
+  - Last stage: its weights with the output pin undone, two passes over
+    868M v027 positions (1.01B records), rate 2e-4 -> 3e-6, QAT
+    throughout, taught at 1.0 by `lab2048-v027` (a labeller trained on
+    v027 alone), result weight 0.1, pinned again.
+  - SHA-256 677caa5ae9fdf6fb98982013cf36051a0103fff30e9a16bf62dc3be4ecd61fbd
+    (48.4 MB). Bench 907833. The file is byte for byte a fresh export of
+    its weights and the engine reproduces the trainer's integer
+    arithmetic on 200 positions.
+- Speed: the threat build searches at 0.62-0.66 of 0.2.7's nodes a second
+  on x86 with AVX2 (0.60-0.62 with many games on one machine); the 46 MB
+  of threat rows on small pages (as on Windows) cost 1.3%. The Windows
+  build of the CCRL workflow passes its tests and benches 907833.
+- Against the networks before it, node clock 60+0.6, each build at its
+  own measured rate, Hash 256, book v4, SPRT `0 20`:
+  - the threat student over 0.2.7's network: +26.3 +/- 15.8 (384 games,
+    124 / 95 / 165, H1);
+  - `ft027b` (the same stage without threats) over 0.2.7's network: +50.0
+    +/- 14.9 (476 games, no stopping rule);
+  - this network over `ft027b`: **+24.7 +/- 15.0** (380 games, 110 / 83 /
+    187, H1).
+- Against engines with a CCRL rating at full strength (the modern set of
+  `scripts/gauntlet.sh`; real clock 60+0.6 on a Zen 3 EPYC (Modal), 56
+  games at a time on 64 cores, one thread, 64 MB hash, own openings v1, no
+  adjudication; 0.2.7 as tagged played the same openings against the same
+  opponents in the same container; no time losses, no disconnects):
+
+  | Opponent | Clock | Games | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|---|---|
+  | RubiChess 20240817 (3693, 3567) | 60+0.6 | 240 | 56, 49, 135 | 51.5% | 3703 | 3577 |
+  | Stockfish 12 (3657, 3542) | 60+0.6 | 240 | 68, 28, 144 | 58.3% | 3715 | 3600 |
+  | Seer 2.8.0 (3641, 3542) | 60+0.6 | 240 | 65, 35, 140 | 56.2% | 3685 | 3586 |
+  | Koivisto 9.0 (3632, 3522) | 60+0.6 | 240 | 79, 27, 134 | 60.8% | 3708 | 3598 |
+
+  Together: **3703 +/- 14 on the scale of the CCRL Blitz list and 3590 +/- 14
+  on that of the 40/15 list** (960 games; a local estimate, not a list
+  rating). 0.2.7 in the same run: 3650 +/- 15 and 3537 +/- 15 (472 of
+  960, against 544.5 for 0.2.8), so **+53 +/- 20**; anchored on 0.2.7's
+  3654 at 120+1, 3707.
+- What we learned:
+  - Threat inputs, our fourth try, paid once three things were done the
+    way the strongest engines do them: a pruned feature set summed into
+    the one accumulator, changes recorded at the move and indexed only
+    when a view is evaluated, and the test at 60+0.6 with each build
+    charged its own speed. At full data the gain was larger than at
+    pilot size (+26 against +9.5), as was the fall in held-out loss
+    (-5.6% against -3.6%).
+  - A last stage on the newest data pays on the threat network as on the
+    plain one (+50 there); a labeller trained on the new generation at
+    rate 2e-4 beat the old labeller at 2.5e-5.
+  - This time our gain held on the outside scale: +75 at the node clock
+    (+50, then +25), +53 against the four. The threat student alone made
+    +26 at the node clock and +14 against them.
+  - The faster trainer (1.4x with threats) and the engine work (+5% on
+    x86) are what made a full-size threat run fit in four hours of one
+    GPU.
+
 ### 0.2.7 (2026-12-18)
 
 New network, `qs768kb4-lab100-big`: the first in network file format 3, the

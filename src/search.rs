@@ -1456,7 +1456,7 @@ impl Worker {
                     None => t / 22 + inc * 3 / 4,
                 };
                 soft_ms = (base * tm_soft() as u64 / 100).min(t);
-                self.hard_ms = (base * 4).min(t * 6 / 10).max(1);
+                self.hard_ms = (base * 6).min(t * 6 / 10).max(1);
                 managed = true;
                 if legal.len == 1 {
                     soft_ms = soft_ms.min(1);

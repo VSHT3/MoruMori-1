@@ -2139,8 +2139,12 @@ Recipe, loss, schedule.
   rate, against the threat student, Modal (Zen 3, 30 at a time):
   `ftT` **+25.66 +/- 11.79**, nElo +54.48 +/- 24.93, SPRT `0 10` H1;
   `ftR` nElo +27.0 +/- 24.7 after 762 games (W 213 L 187 D 362, LLR 1.38),
-  stopped once `ft027thr` was written. `ft027thr-modal` against `ft027b`:
-  running.
+  stopped once `ft027thr` was written. `ft027thr-modal` against `ft027b`
+  (main's net, the same stage without threats), each at its own rate
+  (Zen 4): **+24.73 +/- 14.99**, nElo +57.86 +/- 34.93, 380 games, W 110
+  L 83 D 187, SPRT `0 20` H1. With `ft027b` +50.0 +/- 14.9 over 0.2.7's
+  net (LongClock, 476 games, no stopping rule), 0.2.8's net is about +75
+  over 0.2.7's at the node clock.
 - Paired gauntlet of the threat student itself (`thrbig-g60b`: the
   student with `main`'s search including the new time rule, against
   0.2.7's net with the same search, same Modal container, same v1

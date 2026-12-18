@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""Paired gauntlets on GitHub Actions (.github/workflows/gauntlet.yml).
+
+  scripts/gha_gauntlet.py dispatch --name NAME --cand REF --cand-bench N \
+      [--cand-net URL|FILE|-] [--ctrl v0.2.7] [--ctrl-bench 1094977] \
+      [--ctrl-net -] [--set a|top] [--tc 60+0.6] [--games 18] [--shards 20]
+  scripts/gha_gauntlet.py combine RUN_ID [RUN_ID ...]
+
+Two of our builds, the candidate and a control, play the same openings
+against the same outside engines on the same runner, on the real clock, so
+that cand - ctrl is measured against engines rated near the top of CCRL.
+Measurement only (README.md, project rules): the games stay in the run's
+artifacts and never reach training, tuning or our test positions.
+
+Each shard plays, for every opponent, one fastchess gauntlet in which the
+opponent meets cand and ctrl in turn (`-tournament gauntlet -seeds 1`),
+`games` games each, at most nproc - 1 at a time. fastchess gives every
+pairing its own opening from the first `games / 2` lines of the shuffled
+book; with that number odd, cand and ctrl each play every one of them once
+with both colours. The book is v1 (`scripts/openings.sh` from the ctrl
+build), shuffled by the run's seed, and each shard starts at its own offset.
+
+The opponents are the authors' official linux x86-64 release binaries
+(the AVX2 / x86-64-v3 asset), or, where a release has none, a build at the
+tag from the authors' source with their official network; each one's
+bench node count is checked against the number in scripts/gauntlet.sh's
+records before it plays. `fetch` and `check` run those steps in the
+workflow; `engines` prints the set as the workflow's matrix.
+"""
+import argparse
+import datetime
+import glob
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+WORKFLOW = "gauntlet.yml"
+NET_RELEASE = "nets-test"
+
+# get URL SHA256 FILE: download and check.
+GET = """get() { curl -fsSL --retry 3 -o "$3" "$1"; echo "$2  $3" | sha256sum -c - >/dev/null; }
+"""
+
+
+def release(url, sha):
+    return f'get {url} {sha} engine\nchmod +x engine\n'
+
+
+def source(repo, tag, commit):
+    return (f"git clone -q --depth 1 --branch {tag} https://github.com/{repo}.git src\n"
+            f'test "$(git -C src rev-parse HEAD)" = {commit}\n')
+
+
+# name: (blitz, 40/15, bench, how it comes, recipe). Ratings and benches as
+# scripts/gauntlet.sh and EXPERIMENTS.md ("Second gauntlet set") record
+# them, except RubiChess: `bench` prints the 5273886 of the authors' release
+# commit ("Bench: 5273886"), not the 8774718 noted for our build.
+ENGINES = {
+    "RubiChess-20240817": (3693, 3567, 5273886, "official release zip, linux x86-64-avx2 binary and its net", GET + """
+get https://github.com/Matthies/RubiChess/releases/download/20240817/RubiChess-20240817.zip 03f613173cdd34998d8a01e972d8348791d11369c1506e96cc33467a1666bf86 r.zip
+unzip -q r.zip
+mv RubiChess-20240817/linux/RubiChess-20240817_x86-64-avx2 engine
+mv RubiChess-20240817/nn-bc638d5ec9-20240730.nnue .
+rm -rf r.zip RubiChess-20240817
+chmod +x engine
+"""),
+    "Stockfish-12": (3657, 3542, 3624569, "built from official-stockfish/Stockfish sf_12 (no release binary on GitHub), profile-build x86-64-avx2, net nn-82215d0fd0df from tests.stockfishchess.org", GET + source("official-stockfish/Stockfish", "sf_12", "c306d838697011da0a960758dde3f7ede6849060") + """
+get https://tests.stockfishchess.org/api/nn/nn-82215d0fd0df.nnue 82215d0fd0df3cde17fc47ac024c5b5736823ec390200abdd705c44660c69ee4 src/src/nn-82215d0fd0df.nnue
+make -C src/src -j"$(nproc)" profile-build ARCH=x86-64-avx2 COMP=gcc >build.log 2>&1 || { tail -50 build.log; exit 1; }
+mv src/src/stockfish engine
+rm -rf src build.log
+"""),
+    "Seer-2.8.0": (3641, 3542, 4148985, "built from connormcmonigle/seer-nnue v2.8.0 (release has Windows binaries only), make pgo for x86-64-v3, net q0x35ddef41 from seer-training", GET + source("connormcmonigle/seer-nnue", "v2.8.0", "f9b341ea1ffc79fde5acf7e6f382c3a4e29a8e19") + """
+get https://github.com/connormcmonigle/seer-training/releases/download/0x35ddef41/q0x35ddef41.bin f2a63c40d58bc74e630fc40be9385fb5789d129f30aa2b98b024a0f8f78ec185 src/build/eval.bin
+sed -i 's/-march=native -mtune=native/-march=x86-64-v3/' src/build/makefile
+make -C src/build pgo EVALFILE=eval.bin >build.log 2>&1 || { tail -50 build.log; exit 1; }
+mv src/build/seer engine
+rm -rf src build.log
+"""),
+    "Koivisto-9.0": (3632, 3522, 4380745, "official release binary Koivisto_9.0-linux-avx2-pgo", GET + release(
+        "https://github.com/Luecx/Koivisto/releases/download/v9.0/Koivisto_9.0-linux-avx2-pgo",
+        "1c28f937c0dae37e7f3834f8d0ce318d77da33bf2d392b23597c4b4b67e99b36")),
+    "PlentyChess-8.0.0": (3773, 3617, 3939470, "official release binary PlentyChess-8.0.0-linux-avx2", GET + release(
+        "https://github.com/Yoshie2000/PlentyChess/releases/download/b-v8.0.0/PlentyChess-8.0.0-linux-avx2",
+        "bd3e811ee696cb602d716c48601b3298dd1944624d71ed6f1e1db86c0f0980ee")),
+    "Reckless-0.9.0": (3769, 3621, 3652336, "official release binary reckless-linux-avx2", GET + release(
+        "https://github.com/codedeliveryservice/Reckless/releases/download/v0.9.0/reckless-linux-avx2",
+        "09ba1634faaffec55d237a7efecfb27d5152f6f1400f24dd63af9bde00a054f6")),
+    "Viridithas-20.0.0": (3751, 3610, 3749873, "official release binary viridithas-20-linux-x86-64-v3", GET + release(
+        "https://github.com/cosmobobak/viridithas/releases/download/v20.0.0/viridithas-20-linux-x86-64-v3",
+        "eb53de2fde546f3ba294407e3e8986dc3859bb1818f2ef4cf2fd85d077779973")),
+    "Obsidian-16.0": (3749, 3605, 3125283, "built from gab8192/Obsidian v16.0 (release has Windows binaries only), its PGO build=avx2, net net87perm from Obsidian-nets", GET + source("gab8192/Obsidian", "v16.0", "2838ce52c1a3f997cb1175b360cd8c6b2ae6791c") + """
+get https://github.com/gab8192/Obsidian-nets/releases/download/nets/net87perm.bin 26cc34cc2f8df06d2c0c0cc0c2fade6cd354326c5c73e363fa6284d3e3362b16 src/net87perm.bin
+make -C src build=avx2 EVALFILE=net87perm.bin >build.log 2>&1 || { tail -50 build.log; exit 1; }
+mv src/Obsidian engine
+rm -rf src build.log
+"""),
+    "Stormphrax-8.0.0": (3747, 3607, 5933306, "official release binary stormphrax-8.0.0-avx2-bmi2", GET + release(
+        "https://github.com/Ciekce/Stormphrax/releases/download/v8.0.0/stormphrax-8.0.0-avx2-bmi2",
+        "01aa7cfa6135a5ddd24ad80a85945b0b1c310d7f1f3fb41e3bea4951f38ef8f7")),
+}
+SETS = {
+    "a": ["RubiChess-20240817", "Stockfish-12", "Seer-2.8.0", "Koivisto-9.0"],
+    "top": ["PlentyChess-8.0.0", "Reckless-0.9.0", "Viridithas-20.0.0", "Obsidian-16.0", "Stormphrax-8.0.0"],
+}
+# What 0.2.7 measured against set a on the Blitz scale (scripts/gauntlet.sh).
+ANCHOR = {"a": 3654}
+
+
+def cache_key(name):
+    return f"{name}-{hashlib.sha256(ENGINES[name][4].encode()).hexdigest()[:16]}"
+
+
+# Workflow side.
+
+def engines(a):
+    print(json.dumps([{"name": n, "key": cache_key(n)} for n in SETS[a.set]]))
+
+
+def fetch(a):
+    os.makedirs(a.dir, exist_ok=True)
+    subprocess.run(["bash", "-euo", "pipefail", "-c", ENGINES[a.name][4]], cwd=a.dir, check=True)
+
+
+def check(a):
+    """Run the engine's bench in its directory; its node count must match."""
+    blitz, long, bench, how, _ = ENGINES[a.name]
+    out = subprocess.run(["./engine", "bench"], cwd=a.dir, capture_output=True, text=True, timeout=600)
+    text = out.stdout + out.stderr
+    found = re.search(rf"\b{bench}\b", text) is not None
+    digest = hashlib.sha256(open(os.path.join(a.dir, "engine"), "rb").read()).hexdigest()
+    info = {"name": a.name, "bench": bench, "bench_ok": found, "how": how, "sha256": digest}
+    with open(os.path.join(a.dir, "engine.json"), "w") as f:
+        json.dump(info, f, indent=1)
+    print(json.dumps(info, indent=1))
+    if not found:
+        print(text[-3000:])
+        sys.exit(f"{a.name}: bench {bench} not found in its output")
+
+
+def summarize(a):
+    """Per (build, opponent) results and terminations from the shard's PGNs."""
+    stats = {}
+    for pgn in sorted(glob.glob(os.path.join(a.dir, "*.pgn"))):
+        for game in re.split(r"\n(?=\[Event )", open(pgn, encoding="utf-8", errors="replace").read()):
+            tag = dict(re.findall(r'^\[(\w+) "([^"]*)"\]', game, re.M))
+            white, black, result = tag.get("White"), tag.get("Black"), tag.get("Result")
+            if result not in ("1-0", "0-1", "1/2-1/2"):
+                continue
+            build = white if white in ("cand", "ctrl") else black
+            opp = black if build == white else white
+            s = stats.setdefault(build, {}).setdefault(opp, {"w": 0, "l": 0, "d": 0, "time_losses": 0,
+                                                              "opp_time_losses": 0, "terminations": {}})
+            if result == "1/2-1/2":
+                s["d"] += 1
+            elif (result == "1-0") == (white == build):
+                s["w"] += 1
+            else:
+                s["l"] += 1
+            term = tag.get("Termination", "")
+            s["terminations"][term] = s["terminations"].get(term, 0) + 1
+            if term == "time forfeit":
+                loser = white if result == "0-1" else black
+                s["time_losses" if loser == build else "opp_time_losses"] += 1
+    out = json.load(open(a.meta))
+    out["results"] = stats
+    out["engines"] = {}
+    for path in sorted(glob.glob(os.path.join(a.engines, "*", "engine.json"))):
+        info = json.load(open(path))
+        out["engines"][info["name"]] = info
+    with open(a.out, "w") as f:
+        json.dump(out, f, indent=1)
+    print(json.dumps(out, indent=1))
+
+
+# Ratings: the Python block of scripts/gauntlet.sh, unchanged but for taking
+# its rows as an argument.
+
+def expected(diff):
+    return 1 / (1 + 10 ** (-diff / 400))
+
+
+def estimate(rows, column):
+    """The one rating under which the expected points equal the points made."""
+    played = [(r[column], r[3], r[4], r[5]) for r in rows if r[3] + r[4] + r[5]]
+    points = sum(w + d / 2 for _, w, l, d in played)
+    games = sum(w + l + d for _, w, l, d in played)
+    if not games or points in (0, games):
+        return None
+    low, high = 0.0, 6000.0
+    for _ in range(60):
+        mid = (low + high) / 2
+        if sum((w + l + d) * expected(mid - a) for a, w, l, d in played) < points:
+            low = mid
+        else:
+            high = mid
+    rating = (low + high) / 2
+    # Margin: the spread of the points actually made, turned into rating by
+    # how fast the expected points move with it.
+    variance = slope = 0.0
+    for a, w, l, d in played:
+        n = w + l + d
+        s = (w + d / 2) / n
+        variance += w * (1 - s) ** 2 + d * (0.5 - s) ** 2 + l * s ** 2
+        e = expected(rating - a)
+        slope += n * math.log(10) / 400 * e * (1 - e)
+    return rating, 1.96 * math.sqrt(variance) / slope
+
+
+def print_table(rows):
+    print(f"  {'opponent':18s} {'score':>7s}  {'on the Blitz list':>19s}  {'on the 40/15 list':>19s}")
+    for name, blitz, long, w, l, d in rows:
+        n = w + l + d
+        if not n:
+            continue
+        s = (w + d / 2) / n
+        if 0 < s < 1:
+            diff = -400 * math.log10(1 / s - 1)
+            print(f"  {name:18s} {100 * s:6.1f}%  {blitz:5d} -> {blitz + diff:5.0f}        {long:5d} -> {long + diff:5.0f}")
+        else:
+            print(f"  {name:18s} {100 * s:6.1f}%  (all one way: no estimate from this opponent)")
+    total = sum(w + l + d for _, _, _, w, l, d in rows)
+    for label, column in (("Blitz", 1), ("40/15", 2)):
+        e = estimate(rows, column)
+        if e:
+            print(f"about {e[0]:.0f} +/- {e[1]:.0f} on the scale of the CCRL {label} list ({total} games, local estimate)")
+
+
+# Local side.
+
+def gh(*args):
+    return subprocess.run(["gh", *args], check=True, text=True, capture_output=True).stdout.strip()
+
+
+def publish_net(path):
+    """Upload a local net to the nets-test prerelease; return its URL."""
+    repo = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner")
+    digest = hashlib.sha256(open(path, "rb").read()).hexdigest()[:12]
+    stem, ext = os.path.splitext(os.path.basename(path))
+    name = f"{stem}-{digest}{ext or '.nnue'}"
+    if subprocess.run(["gh", "release", "view", NET_RELEASE], capture_output=True).returncode != 0:
+        gh("release", "create", NET_RELEASE, "--prerelease", "--title", NET_RELEASE,
+           "--notes", "Candidate networks for matches on GitHub Actions. Not releases.")
+    with tempfile.TemporaryDirectory() as tmp:
+        staged = os.path.join(tmp, name)
+        shutil.copyfile(path, staged)
+        gh("release", "upload", NET_RELEASE, staged, "--clobber")
+    url = f"https://github.com/{repo}/releases/download/{NET_RELEASE}/{name}"
+    print(f"{path} -> {url}", file=sys.stderr)
+    return url
+
+
+def dispatch(a):
+    nets = {}
+    for side in ("cand", "ctrl"):
+        net = getattr(a, f"{side}_net")
+        if net != "-" and not net.startswith("https://"):
+            if not os.path.isfile(net):
+                sys.exit(f"--{side}-net: {net} is neither -, an https URL nor a file")
+            net = publish_net(net)
+        nets[side] = net
+    if a.games % 4 != 2:
+        sys.exit("--games must be 2 more than a multiple of 4 (an odd number of openings per shard)")
+    fields = {
+        "name": a.name, "cand_ref": a.cand, "cand_net": nets["cand"], "cand_bench": a.cand_bench,
+        "ctrl_ref": a.ctrl, "ctrl_net": nets["ctrl"], "ctrl_bench": a.ctrl_bench,
+        "set": a.set, "tc": a.tc, "games": a.games, "shards": a.shards, "seed": a.seed,
+    }
+    started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
+    cmd = ["workflow", "run", WORKFLOW]
+    if a.ref:
+        cmd += ["--ref", a.ref]
+    for k, v in fields.items():
+        cmd += ["-f", f"{k}={v}"]
+    gh(*cmd)
+    # The dispatch API returns no id; find the run by its title.
+    for _ in range(30):
+        time.sleep(3)
+        runs = json.loads(gh("run", "list", "--workflow", WORKFLOW, "--event", "workflow_dispatch", "--limit", "20",
+                             "--json", "databaseId,displayTitle,createdAt,url"))
+        for r in runs:
+            created = datetime.datetime.fromisoformat(r["createdAt"].replace("Z", "+00:00"))
+            if created >= started and r["displayTitle"].startswith(f"gauntlet {a.name}:"):
+                print(r["url"], file=sys.stderr)
+                print(r["databaseId"])
+                return
+    sys.exit("dispatched, but the run did not show up; see `gh run list --workflow gauntlet.yml`")
+
+
+def combine(a):
+    shards = []
+    for run in a.run_ids:
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["gh", "run", "download", str(run), "--pattern", "shard-*", "--dir", tmp], check=True)
+            for path in sorted(glob.glob(os.path.join(tmp, "shard-*", "summary.json"))):
+                shards.append(json.load(open(path)))
+    if not shards:
+        sys.exit("no shard summaries found")
+    engines_info = {}
+    for s in shards:
+        engines_info.update(s["engines"])
+    first = shards[0]
+    sets = {s["set"] for s in shards}
+    if len(sets) > 1:
+        sys.exit(f"runs of different sets: {sorted(sets)}")
+    expected_shards = sum({s["run_id"]: s["shards"] for s in shards}.values())
+    books = {(s["run_id"], s["book_sha256"]) for s in shards}
+    print(f"{first['name']}: cand {first['cand']['ref']} ({first['cand']['sha'][:10]}, net {first['cand']['net']}) vs "
+          f"ctrl {first['ctrl']['ref']} ({first['ctrl']['sha'][:10]}, net {first['ctrl']['net']}), "
+          f"set {first['set']}, real clock {first['tc']}, Hash 64, one thread")
+    print(f"shards: {len(shards)} of {expected_shards}" +
+          ("" if len(shards) == expected_shards else "  (some failed or missing)"))
+    if len({run for run, _ in books}) != len(books):
+        print("warning: shards of one run used different books")
+    cpus = sorted({s["cpu"] for s in shards})
+    print(f"CPUs: {'; '.join(cpus)}; {first['concurrency']} games at a time")
+    for name in SETS[first["set"]]:
+        if name in engines_info:
+            info = engines_info[name]
+            print(f"  {name}: {info['how']}, bench {info['bench']} {'ok' if info['bench_ok'] else 'MISMATCH'}")
+    ratings = {}
+    for build in ("cand", "ctrl"):
+        rows = []
+        tl = otl = 0
+        for name in SETS[first["set"]]:
+            blitz, long = ENGINES[name][:2]
+            w = l = d = 0
+            for s in shards:
+                r = s["results"].get(build, {}).get(name)
+                if r:
+                    w, l, d = w + r["w"], l + r["l"], d + r["d"]
+                    tl, otl = tl + r["time_losses"], otl + r["opp_time_losses"]
+            rows.append((name, blitz, long, w, l, d))
+        print(f"\n{build} ({first[build]['ref']}): time losses {tl}, opponents' time losses {otl}")
+        for name, _, _, w, l, d in rows:
+            print(f"  against {name}: {w} wins, {l} losses, {d} draws")
+        print()
+        print_table(rows)
+        ratings[build] = {label: estimate(rows, column) for label, column in (("Blitz", 1), ("40/15", 2))}
+    print()
+    for label in ("Blitz", "40/15"):
+        c, k = ratings["cand"][label], ratings["ctrl"][label]
+        if c and k:
+            diff = c[0] - k[0]
+            # Each margin alone; the shared openings and opponents make the
+            # true margin of the difference smaller than this.
+            margin = math.hypot(c[1], k[1])
+            print(f"cand - ctrl on the {label} scale: {diff:+.0f} +/- {margin:.0f} (unpaired margin)")
+            if label == "Blitz" and first["set"] in ANCHOR:
+                print(f"anchored: {ANCHOR[first['set']]} + ({diff:+.0f}) = {ANCHOR[first['set']] + diff:.0f} "
+                      f"on the Blitz scale (0.2.7 measured {ANCHOR[first['set']]} against set a)")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    d = sub.add_parser("dispatch", help="start a gauntlet on Actions")
+    d.add_argument("--name", required=True)
+    d.add_argument("--cand", required=True, help="git ref of the candidate")
+    d.add_argument("--cand-net", default="-", help="https URL, local .nnue file, or - for the bundled net")
+    d.add_argument("--cand-bench", required=True, type=int)
+    d.add_argument("--ctrl", default="v0.2.7", help="git ref of the control")
+    d.add_argument("--ctrl-net", default="-")
+    d.add_argument("--ctrl-bench", default=1094977, type=int)
+    d.add_argument("--set", default="top", choices=sorted(SETS))
+    d.add_argument("--tc", default="60+0.6")
+    d.add_argument("--games", default=18, type=int, help="games per (build, opponent) per shard, 2 mod 4")
+    d.add_argument("--shards", default=20, type=int)
+    d.add_argument("--seed", default="", help="opening shuffle seed (default: the run id)")
+    d.add_argument("--ref", default="", help="branch holding the workflow to run (default: the default branch)")
+    d.set_defaults(func=dispatch)
+
+    c = sub.add_parser("combine", help="add up the shards of one or more runs")
+    c.add_argument("run_ids", nargs="+")
+    c.set_defaults(func=combine)
+
+    e = sub.add_parser("engines", help="(workflow) the set's engines as a matrix")
+    e.add_argument("--set", required=True, choices=sorted(SETS))
+    e.set_defaults(func=engines)
+
+    f = sub.add_parser("fetch", help="(workflow) download or build one engine into DIR")
+    f.add_argument("name", choices=sorted(ENGINES))
+    f.add_argument("dir")
+    f.set_defaults(func=fetch)
+
+    k = sub.add_parser("check", help="(workflow) check one engine's bench")
+    k.add_argument("name", choices=sorted(ENGINES))
+    k.add_argument("dir")
+    k.set_defaults(func=check)
+
+    z = sub.add_parser("summarize", help="(workflow) one shard's summary.json")
+    z.add_argument("--dir", required=True, help="directory with the shard's PGNs")
+    z.add_argument("--engines", required=True, help="directory of the opponents' directories")
+    z.add_argument("--meta", required=True, help="JSON with the shard's settings")
+    z.add_argument("--out", required=True)
+    z.set_defaults(func=summarize)
+
+    a = p.parse_args()
+    if a.cmd in ("dispatch", "combine"):
+        # gh finds the repository from the checkout this script is in.
+        os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    a.func(a)
+
+
+if __name__ == "__main__":
+    main()

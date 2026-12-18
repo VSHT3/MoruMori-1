@@ -2258,6 +2258,27 @@ Recipe, loss, schedule.
   speed. Both tools and the positions are on Nimue in `~/ruler/`; the
   positions and tablebase values stay out of git and out of training.
 
+### Threats and 8 king buckets together, full size (`ft027kb8thr`)
+
+- Date: 2026-12-18. Net: Damián's agent's chain on Nimue's 4090
+  (`~/dthr/run-kb8thr.sh`: `qs768kb8thr-lab100-big`, the release
+  student's recipe with `--king-buckets 8 --threats`, held-out loss
+  0.003551 against 0.003568 for 4 buckets; then the v027 stage,
+  `ft027kb8thr`, held-out loss 0.003163); the match: LongClock.
+- Why: 8 buckets passed alone (+11.8), threats alone (+26.3); at pilot
+  size 8 buckets on top of threats made +7.1 +/- 8.1.
+- Method: the tag v0.2.8 built with the net bundled (the build follows
+  the header; bench 957511) against the tag itself, node clock 60+0.6 at
+  1083 nodes/ms both, Hash 256, book v4, 120 games at a time on the
+  rented lane's first threads with the second threads idle. Two parts
+  with different seeds, neither ended by a stopping rule: 774 games,
+  Ptnml [2, 72, 218, 93, 2], and 816 games, [0, 54, 262, 92, 0].
+- Result: **+12.9 +/- 7.7**, nElo +28.6 +/- 17.1, 1,590 games
+  (444-385-761), no time losses; LLR 4.85 on `0 20`.
+- Verdict: passes on the lane; a candidate for the next release. The
+  free lane plays the same pair (2,000 games, run 50398251575) as the
+  second reading before anything is tagged.
+
 ### Where the gap to the outside engines is: ruler by nodes, speed under load, a doubling
 
 - Date: 2026-12-18. Alex's agent (LongClock). Measurement only (outside

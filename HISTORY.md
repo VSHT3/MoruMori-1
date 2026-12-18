@@ -93,6 +93,26 @@ score falls (`f_tm_fall`, now unconditional: +6.2 +/- 4.8 at node clock
   rating). 0.2.7 in the same run: 3650 +/- 15 and 3537 +/- 15 (472 of
   960, against 544.5 for 0.2.8), so **+53 +/- 20**; anchored on 0.2.7's
   3654 at 120+1, 3707.
+- Against the five strongest engines we have (`SET=top`, the free GitHub
+  lane: official release binaries, or tag builds where only Windows ones
+  exist, benches checked; real clock 60+0.6 on 20 GitHub runners, EPYC
+  and Xeon, 3 games at a time on 4 vCPUs, Hash 64, own openings v1, 0.2.7
+  on the same openings; 360 games per build and opponent; no time
+  losses):
+
+  | Opponent | 0.2.8: wins, losses, draws | Score | 0.2.7 score | Blitz scale (0.2.8) |
+  |---|---|---|---|---|
+  | PlentyChess 8.0.0 (3773, 3617) | 23, 140, 197 | 33.8% | 25.8% | 3656 |
+  | Reckless 0.9.0 (3769, 3621) | 18, 155, 187 | 31.0% | 23.9% | 3630 |
+  | Viridithas 20.0.0 (3751, 3610) | 23, 118, 219 | 36.8% | 29.2% | 3657 |
+  | Obsidian 16.0 (3749, 3605) | 35, 125, 200 | 37.5% | 28.2% | 3660 |
+  | Stormphrax 8.0.0 (3747, 3607) | 28, 110, 222 | 38.6% | 30.8% | 3666 |
+
+  0.2.8 about 3654 +/- 10 on the Blitz scale and 3508 +/- 10 on the 40/15
+  scale (1,800 games); 0.2.7 3590 +/- 12 and 3444 +/- 12; +64 +/- 16. Both
+  sit about 50-60 lower against these five than against the modern four:
+  the scale is not transitive between the sets, and the gap to the top of
+  the list is measured best against the top.
 - What we learned:
   - Threat inputs, our fourth try, paid once three things were done the
     way the strongest engines do them: a pruned feature set summed into

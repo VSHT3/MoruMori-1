@@ -17,6 +17,10 @@ check of the first against the second).
 
 import numpy as np
 import torch
+import triton
+import triton.language as tl
+from torch.library import triton_op, wrap_triton
+from triton.language.extra import libdevice
 
 PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING = range(6)
 EMPTY = 12
@@ -128,22 +132,23 @@ def features(board, persp, king):
     return [i for i in (index(persp, flip, *t) for t in threats(board)) if i is not None]
 
 
+def _signed(bits):
+    """A 64-bit set as int64 (the square 63 is the sign bit)."""
+    return bits - (1 << 64) if bits >> 63 else bits
+
+
 def _ray_table():
-    """Per square and direction the squares along it, nearest first, 64 past the edge."""
-    t = np.full((65, 8, 7), 64, dtype=np.int64)
+    """Per square and direction (DIRS) the squares along it, as a bit set."""
+    t = np.zeros((64, 8), dtype=np.int64)
     for sq in range(64):
-        for d, (df, dr) in enumerate(DIRS):
-            f, r = (sq & 7) + df, (sq >> 3) + dr
-            i = 0
-            while 0 <= f < 8 and 0 <= r < 8:
-                t[sq, d, i] = r * 8 + f
-                f, r, i = f + df, r + dr, i + 1
+        for d, step in enumerate(DIRS):
+            t[sq, d] = _signed(_steps(sq, [step], True))
     return t
 
 
 def _leaper_table():
     """Per square 8 knight squares, then 2 squares a white pawn hits, 2 a black pawn hits; 64 where none."""
-    t = np.full((65, 12), 64, dtype=np.int64)
+    t = np.full((64, 12), 64, dtype=np.int32)
     for sq in range(64):
         for i, (df, dr) in enumerate(KNIGHT_STEPS + [(-1, 1), (1, 1), (-1, -1), (1, -1)]):
             f, r = (sq & 7) + df, (sq >> 3) + dr
@@ -152,82 +157,110 @@ def _leaper_table():
     return t
 
 
+@triton.jit
+def _find(SQ, CODE, VALID, KINGS, BOARD, RAY, LEAP, PATTERNS, BEFORES, PAIRS, OUT, OVER, n, width,
+          W: tl.constexpr, NONE: tl.constexpr):
+    """One position: its 32 pieces x 32 lanes (18 candidates used), both views."""
+    p = tl.program_id(0).to(tl.int64)
+    one = tl.full([32], 1, tl.int64)
+    piece = tl.arange(0, 32)
+    psq = tl.minimum(tl.load(SQ + p * 32 + piece).to(tl.int64), 63)
+    occ = tl.sum(tl.where(tl.load(VALID + p * 32 + piece) != 0, one << psq, 0), 0)
+    lane = tl.arange(0, 1024)
+    j = lane // 32
+    c = lane % 32
+    sq = tl.minimum(tl.load(SQ + p * 32 + j).to(tl.int32), 63)  # 64 or 63 where no piece
+    valid = tl.load(VALID + p * 32 + j) != 0
+    code = tl.load(CODE + p * 32 + j).to(tl.int32)
+    # Candidates 0-7: the first piece along each line, from the occupancy as
+    # a bit set (lowest set bit going up the board, highest going down).
+    d = c & 7
+    x = occ & tl.load(RAY + sq * 8 + d)
+    up = (d == 0) | (d == 1) | (d == 4) | (d == 7)
+    line = tl.where(up, libdevice.ffs(x) - 1, 63 - libdevice.clz(x))
+    line = tl.where(x == 0, 64, line)
+    # 8-15 the knight squares, 16-17 the pawn squares of the piece's colour.
+    col = tl.where(c >= 16, c - 8 + 2 * (code >= 6).to(tl.int32), c - 8)
+    leap = tl.load(LEAP + sq * 12 + col, mask=(c >= 8) & (c < 18), other=64)
+    to = tl.where(c < 8, line, leap)
+    target = tl.load(BOARD + p * 65 + to).to(tl.int32)
+    atype = tl.where(valid, code % 6, 6)
+    ttype = tl.where(target == 12, 6, target % 6)
+    use = (((atype == 3) & (c < 4)) | ((atype == 2) & (c >= 4) & (c < 8)) | ((atype == 4) & (c < 8))
+           | ((atype == 1) & (c >= 8) & (c < 16)) | ((atype == 0) & (c >= 16) & (c < 18)))
+    # TARGETS: pawn 0b01010, knight and queen 0b11111, bishop and rook 0b01111.
+    hits = tl.where(atype == 0, 10, tl.where((atype == 1) | (atype == 4), 31, tl.where(atype <= 3, 15, 0)))
+    ok = use & valid & (ttype < 5) & (((hits >> ttype) & 1) != 0)
+    to = tl.minimum(to, 63)
+    over = False
+    w = tl.arange(0, W)
+    for persp in tl.static_range(2):
+        k = tl.load(KINGS + p * 2 + persp).to(tl.int32) ^ (persp * 56)
+        flip = (persp * 56) ^ tl.where((k & 7) >= 4, 7, 0)
+        ac = (code // 6) ^ persp
+        a = ac * 5 + tl.minimum(atype, 4)
+        v = ((target // 6) ^ persp) * 5 + tl.minimum(ttype, 4)
+        f = sq ^ flip
+        s = to ^ flip
+        kd = tl.where(atype == 0, ac, atype + 1)
+        keep = ok & ((atype != ttype) | (f < s))
+        base = tl.load(PAIRS + a * 10 + v, mask=keep, other=0)
+        before = tl.load(BEFORES + kd * 65 + f, mask=keep, other=0)
+        reach = tl.load(PATTERNS + kd * 64 + f, mask=keep, other=0)
+        idx = base + before + libdevice.popc(reach & ((tl.full([1024], 1, tl.int64) << s.to(tl.int64)) - 1))
+        kept = keep.to(tl.int32)
+        slot = tl.cumsum(kept, 0) - 1
+        total = tl.sum(kept, 0)
+        out = OUT + (persp * n + p) * width
+        tl.store(out + slot, idx, mask=keep & (slot < width))
+        tl.store(out + w, NONE, mask=(w >= total) & (w < width))
+        over = over | (total > width)
+    tl.store(OVER + p, over)
+
+
+@triton_op("morumori::find_threats", mutates_args=())
+def find_threats(sq: torch.Tensor, code: torch.Tensor, valid: torch.Tensor, kings: torch.Tensor,
+                 board: torch.Tensor, ray: torch.Tensor, leap: torch.Tensor, patterns: torch.Tensor,
+                 befores: torch.Tensor, pairs: torch.Tensor, width: int) -> tuple[torch.Tensor, torch.Tensor]:
+    n = sq.shape[0]
+    out = torch.empty((2, n, width), dtype=torch.int32, device=sq.device)
+    over = torch.empty(n, dtype=torch.bool, device=sq.device)
+    if n:
+        wrap_triton(_find)[(n,)](sq, code, valid, kings, board, ray, leap, patterns, befores, pairs, out, over,
+                                 n, width, W=triton.next_power_of_2(width), NONE=FEATURES)
+    return out, over
+
+
 class Finder:
     """The threat features of a batch of positions for both views, on the GPU.
 
-    Fixed shapes, so that it compiles and records with the training step: per
-    piece the first piece on each of 8 lines, 8 knight squares and 2 pawn
-    squares (18 candidates); which of them are threats follows from the
-    attacker's type and the target's. The features of a view are packed into
-    `width` slots per position, padded with FEATURES; `overflow` marks a
-    position with more (its list is cut, so the trainer leaves it out).
+    One Triton kernel (`_find`), a program per position and a lane per piece
+    and candidate: per piece the first piece on each of 8 lines (from the
+    occupancy as a bit set), 8 knight squares and 2 pawn squares (18
+    candidates); which of them are threats follows from the attacker's type
+    and the target's. Both views come from the same candidates; only the
+    flip of the squares and the colours differ. The features of a view are
+    packed in the order of the pieces and candidates into `width` int32
+    slots per position, padded at the end with FEATURES; `overflow` marks a
+    position with more (its list is cut). Fixed shapes, no host round trip:
+    it compiles and records with the training step.
     """
 
     def __init__(self, device, width=64):
         self.width = width
-        self.rays = torch.from_numpy(_ray_table()).to(device)
+        self.ray = torch.from_numpy(_ray_table()).to(device)
         self.leap = torch.from_numpy(_leaper_table()).to(device)
-        # Which candidate an attacker type uses: lines 0-3 rook/queen, 4-7
-        # bishop/queen, 8-15 knight, 16-17 pawn (of the right colour, below).
-        use = np.zeros((6, 18), dtype=bool)
-        use[ROOK, :4] = use[BISHOP, 4:8] = use[QUEEN, :8] = True
-        use[KNIGHT, 8:16] = use[PAWN, 16:18] = True
-        self.use = torch.from_numpy(use).to(device)
-        elig = np.array([[a < 6 and t < KING and bool(TARGETS[a] >> t & 1) for t in range(7)] for a in range(7)])
-        self.elig = torch.from_numpy(elig).to(device)  # type 6 = empty
-        self.pair_base = torch.tensor(PAIR_BASE, device=device)
-        self.kind = torch.tensor([kind(a) for a in range(10)], device=device)
-        self.before = torch.tensor(BEFORE, device=device)
-        rank = np.zeros((6, 64, 64), dtype=np.int64)
-        for k in range(6):
-            for f in range(64):
-                for s in range(64):
-                    rank[k, f, s] = bin(PATTERN[k][f] & ((1 << s) - 1)).count("1")
-        self.rank = torch.from_numpy(rank).to(device)
+        self.patterns = torch.tensor([[_signed(b) for b in row] for row in PATTERN], dtype=torch.int64, device=device)
+        self.befores = torch.tensor(BEFORE, dtype=torch.int32, device=device)
+        self.pairs = torch.tensor(PAIR_BASE, dtype=torch.int32, device=device)
 
     def __call__(self, sq, code, valid, kings):
         """sq, code, valid: [n, 32] piece squares (absolute), codes, which are real; kings [n, 2].
 
         Returns ([n, width] features of White's view, the same of Black's, overflow [n])."""
         n = sq.shape[0]
-        sq = torch.where(valid, sq, 64)
-        code = torch.where(valid, code, EMPTY)
-        board = torch.full((n, 65), EMPTY, dtype=code.dtype, device=sq.device)
-        board.scatter_(1, sq, code)
-        board[:, 64] = EMPTY
-        # Lines: the first occupied square on each.
-        line = self.rays[sq]  # [n, 32, 8, 7]
-        occ = board.gather(1, line.view(n, -1)).view(line.shape) != EMPTY
-        first = occ & (occ.long().cumsum(3) == 1)
-        to_line = torch.where(first, line, 0).sum(3) + torch.where(first.any(3), 0, 64)
-        leap = self.leap[sq]  # [n, 32, 12]
-        white = code < 6
-        pawn = torch.where(white[..., None], leap[..., 8:10], leap[..., 10:12])
-        to = torch.cat((to_line, leap[..., :8], pawn), 2)  # [n, 32, 18]
-        target = board.gather(1, to.view(n, -1)).view(to.shape)
-        atype = torch.where(valid, code % 6, 6)
-        ttype = torch.where(target == EMPTY, 6, target % 6)
-        ok = self.use[atype.clamp(max=5)] & valid[..., None] & self.elig[atype[..., None], ttype]
-        frm = sq.clamp(max=63)[..., None].expand_as(to)
-        to = to.clamp(max=63)
-        mutual = atype[..., None] == ttype
-        outs = []
-        for persp in (0, 1):
-            k = kings[:, persp] ^ (persp * 56)
-            flip = (persp * 56 ^ torch.where((k & 7) >= 4, 7, 0))[:, None, None]
-            a = ((code // 6) ^ persp).clamp(max=1)[..., None] * 5 + atype.clamp(max=4)[..., None]
-            v = ((target // 6) ^ persp).clamp(max=1) * 5 + ttype.clamp(max=4)
-            f, s = frm ^ flip, to ^ flip
-            kd = self.kind[a]
-            idx = self.pair_base[a, v] + self.before[kd, f] + self.rank[kd, f, s]
-            keep = (ok & (~mutual | (f < s))).view(n, -1)
-            outs.append((idx.view(n, -1), keep))
-        packed, over = [], torch.zeros(n, dtype=torch.bool, device=sq.device)
-        for idx, keep in outs:
-            slot = keep.long().cumsum(1) - 1
-            over |= keep.sum(1) > self.width
-            dest = torch.where(keep & (slot < self.width), slot, self.width)
-            out = torch.full((n, self.width + 1), FEATURES, dtype=torch.long, device=sq.device)
-            out.scatter_(1, dest, torch.where(keep, idx, FEATURES))
-            packed.append(out[:, : self.width])
-        return packed[0], packed[1], over
+        board = torch.full((n, 65), EMPTY, dtype=torch.uint8, device=sq.device)
+        board.scatter_(1, torch.where(valid, sq, 64), torch.where(valid, code, EMPTY).to(torch.uint8))
+        out, over = find_threats(sq.contiguous(), code.contiguous(), valid.contiguous(), kings.contiguous(), board,
+                                 self.ray, self.leap, self.patterns, self.befores, self.pairs, self.width)
+        return out[0], out[1], over

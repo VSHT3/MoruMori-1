@@ -429,3 +429,86 @@ Unfinished:
   nimue ran at load average 26 on the core-15 hyperthread. nimue's
   `~/.cargo/bin/cargo` does not exist there; the system `cargo` 1.100.1
   was used.
+
+## Trainer speed (2026-12-18, branch `speed/thr-trainer`)
+
+Measured on Modal (A10 / A10G 24 GB, torch 2.9.1, Triton 3.5.1), 20M
+records of `vivien-n1250-20261216T014445Z.bin`, batch 16,384, `--arch sparse
+--hidden 768 --king-buckets 4 --shared-inputs --threats`. The old and the
+new tree ran in the same container with the same arguments.
+
+**Where the time went** (one compiled, graph-recorded step, ms; the plain
+step without threats is 7.8 ms, 2.09M positions/s):
+
+| Part | Before | After |
+|---|---|---|
+| threat search (`Finder`) | 3.38 | 0.67 |
+| threat rows, forward and backward, both sides | 8.17 | 4.89 |
+| AdamW and clip of `th_w` (46M weights) | 5.21 | 3.78 |
+| whole step | 24.0 (0.68M positions/s) | 16.6 (0.99M positions/s) |
+
+**The trainer itself** (`train.py`, its own positions/s, steps 2,000 to the
+end):
+
+| Run | Before | After |
+|---|---|---|
+| no teacher, 2,594 steps (A10G) | 0.75-0.77M | 1.10M (+44%) |
+| `--teacher v-lab2048.pt --teacher-weight 1.0 --qat 0.1 --sparsity 0.01` (the pilot's recipe), 4,151 steps, two rounds alternating (A10) | 0.53-0.56M | 0.73-0.74M (+34%) |
+
+The old tree's 0.54M with the teacher is what vivien's RTX 3070 Ti gave the
+pilot (0.56-0.57M); the two cards have about the same memory bandwidth.
+
+What changed:
+
+- `threats.Finder` is one Triton kernel (`_find`): a program per position,
+  a lane per (piece, candidate), the first piece on each line from the
+  occupancy as a 64-bit set (lowest or highest set bit of `occupancy &
+  ray`), both views from the same candidates (only the flip and the colours
+  differ), int32 throughout, no intermediate tensors; the output is the old
+  layout in int32. The Unpacker no longer cuts the held-out passes into
+  slices of 16,384.
+- `sparse_rows.add_rows`: both sides' threat rows added to their piece
+  accumulators in one call. It stops at a row's first pad (the Finder packs
+  the real indices first) instead of masking all 96 slots, writes no sum to
+  be added afterwards, and the gradient is one table for both sides instead
+  of two zeroed tables added together. The forward gives the same bits as
+  `a + gather_sum(...)`.
+- `sparse_rows.ClippedAdamW`: torch's fused AdamW for every parameter but
+  `th_w`, whose update is a Triton kernel that computes exactly what torch's
+  fused kernel computes (double where it uses double; the multiply-adds
+  fused as nvcc fuses them, found by test: the other order differed in 0.4%
+  of the first moments after one step) with the clip to 100/255 folded in.
+  It is dense like before: weight decay and the moments' decay on every
+  row, every step. It loads an optimizer state written by the old trainer,
+  so a checkpoint of a run started before this change resumes.
+
+**Equivalence.** Old and new `Finder` give identical tensors (both views,
+order and padding, overflow flags) on 500,000 records, at width 96 (no
+overflow) and at width 16 (185,741 positions cut); the start-up check
+against the plain enumeration passes on 2,000 positions in every run.
+`add_rows` forward equals the old sums bit for bit; the table gradient
+differs only by the order of the atomic additions (max 5e-4 on entries up
+to 280), as the old scatter's did from run to run. `ClippedAdamW` against
+`torch.optim.AdamW(fused=True, capturable=True)` followed by `clamp_`: 30
+steps with changing learning rates, a third of the rows without gradient,
+weight decay 0.1 and 0: every parameter, first and second moment
+identical. Training curves: the held-out loss of old and new runs differ
+no more than two old runs do (0.005592 / 0.005600 old, 0.005592 / 0.005590
+new; no teacher 0.004302 against 0.004301).
+
+What is left, per step after the change: the `th_w` AdamW (3.8-4.0 ms, bound
+by its double arithmetic, which a GeForce or A10 runs at 1/64 of the float
+rate), the atomic additions of the row gradient (2.8 ms, 2 x 16,384 x 12.6
+rows x 768), the row sums (1.2 ms), zeroing the 184 MB gradient (0.37 ms),
+the search (0.57 ms).
+
+Not done, as they change the training:
+- A row-wise (lazy) AdamW for `th_w`, updating only the rows a batch
+  touches, would save most of the 4 ms optimizer and the zeroing (about
+  +25-30%), but skips the weight decay and the moments' decay of untouched
+  rows: a different optimizer, to be judged by a trained network first.
+- Float instead of double arithmetic in the update: about 2.2 ms instead of
+  3.8 (memory bound), same formula, different last bits.
+- A sorted, atomic-free gradient (deterministic) was considered: the most
+  frequent features have thousands of positions a batch, so one program per
+  row would be latency bound on them.

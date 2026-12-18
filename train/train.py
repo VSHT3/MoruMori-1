@@ -63,7 +63,10 @@ SQUARE_SCALE = 8128 ** 2 / 2 ** 19 / 127
 # for any bias the engine accepts in practice (the export checks it exactly).
 TH_CLIP = 100 / QA
 # Header word 13 of a format 3 file: which threat inputs it has (0 none, 2 the
-# set of docs/threats-v2.md, whose rows follow the head).
+# set of docs/threats-v2.md, whose rows follow the head). Word 14: the width K
+# of the threat rows, which add to the first K numbers of each side's
+# accumulator (--threat-hidden); 0 means all of them, and is written for K =
+# hidden so that such files stay as they were.
 THREAT_SET = 2
 
 
@@ -132,8 +135,14 @@ class Net(torch.nn.Module):
         if getattr(self, "th_w", None) is None:
             return a
         if self.hidden % SPARSE_BH:
-            return a + F.embedding_bag(threats, self.th_w, padding_idx=TH.FEATURES, mode="sum")
+            return self.add_threat_sum(a, threats)
         return add_rows(a, a[:0], self.th_w, threats.contiguous(), threats[:0], TH.FEATURES)[0]
+
+    def add_threat_sum(self, a, threats):
+        """a with the sum of the threat rows `threats` picks added to its first K columns (the rows' width)."""
+        t = F.embedding_bag(threats, self.th_w, padding_idx=TH.FEATURES, mode="sum")
+        k = t.shape[1]
+        return a + t if k == a.shape[1] else torch.cat((a[:, :k] + t, a[:, k:]), dim=1)
 
     def accumulate_pair(self, us, them):
         """accumulate(us), accumulate(them). The threat rows of both sides are
@@ -256,14 +265,21 @@ class SparseNet(Net):
     """
     ft_clip = FT_CLIP_8
 
-    def __init__(self, hidden, king_buckets, shared=False, threats=False):
+    def __init__(self, hidden, king_buckets, shared=False, threats=False, threat_hidden=0):
         assert hidden % 64 == 0, "--arch sparse needs a hidden size that is a multiple of 64"
         super().__init__(hidden, king_buckets, shared)
         del self.out_w, self.out_b
         # --threats: one row per threat feature (threats.py), summed into the
         # same accumulator as the piece rows, plus a padding row. They start
         # at zero, so the network starts as the piece network it would be.
-        self.th_w = torch.nn.Parameter(torch.zeros(TH.FEATURES + 1, hidden)) if threats else None
+        # --threat-hidden K: the rows are K wide and reach the accumulator's
+        # first K numbers only (0: all of them). The head multiplies number j
+        # of the first half by number j of the second, so with K = hidden / 2
+        # every product still has one factor that sees the threats.
+        self.threat_hidden = threat_hidden or hidden
+        k = self.threat_hidden
+        assert 0 < k <= hidden and k % 64 == 0, "--threat-hidden must be a multiple of 64, at most --hidden"
+        self.th_w = torch.nn.Parameter(torch.zeros(TH.FEATURES + 1, k)) if threats else None
 
         def layer(outputs, inputs):
             bound = 1 / math.sqrt(inputs)
@@ -316,7 +332,7 @@ class SparseNet(Net):
                 idx, threats = idx
             a = F.embedding_bag(idx, table, padding_idx=pad, mode="sum") + self.ft_b
             if threats is not None and getattr(self, "th_w", None) is not None:
-                a = a + F.embedding_bag(threats, self.th_w, padding_idx=TH.FEATURES, mode="sum")
+                a = self.add_threat_sum(a, threats)
             return a
 
         return self.head(side(us), side(them), bucket)
@@ -333,6 +349,14 @@ class SparseNet(Net):
         each block is filled with the product most often zero together with
         those already in it. Returns the share of blocks not zero, before
         and after.
+
+        Threat rows narrower than the accumulator (--threat-hidden K) reach
+        its first K numbers, in the order the engine has them: the products
+        j < c = K mod (hidden / 2) are then reordered among themselves and
+        those from c on among themselves, so that the numbers the threat
+        rows reach stay the first K (c is a multiple of 64, so no block of
+        four straddles it). With K = hidden / 2 or hidden, c = 0: one
+        order for all, as before.
         """
         h = self.hidden // 2
         parts = []
@@ -344,14 +368,16 @@ class SparseNet(Net):
         zero = torch.cat(parts).float()
         dense = lambda z: (z.view(len(z), -1, 4).amin(2) == 0).float().mean().item()
         before = dense(zero)
-        left, order = list(range(h)), []
-        while left:
-            block = torch.ones(len(zero), device=zero.device)
-            for _ in range(4):
-                pick = left[int((block @ zero[:, left]).argmax())]
-                block *= zero[:, pick]
-                order.append(pick)
-                left.remove(pick)
+        cut = self.threat_hidden % h if self.th_w is not None else 0
+        order = []
+        for left in (list(range(cut)), list(range(cut, h))):
+            while left:
+                block = torch.ones(len(zero), device=zero.device)
+                for _ in range(4):
+                    pick = left[int((block @ zero[:, left]).argmax())]
+                    block *= zero[:, pick]
+                    order.append(pick)
+                    left.remove(pick)
         perm = torch.tensor(order, device=zero.device)
         cols = torch.cat((perm, perm + h))
         self.ft_w.data = self.ft_w.data[:, cols].contiguous()
@@ -360,7 +386,9 @@ class SparseNet(Net):
         self.ft_b.data = self.ft_b.data[cols].contiguous()
         self.l1_w.data = self.l1_w.data[:, cols].contiguous()
         if self.th_w is not None:
-            self.th_w.data = self.th_w.data[:, cols].contiguous()
+            k = self.threat_hidden
+            assert sorted(cols[:k].tolist()) == list(range(k)), "the permutation moved threat columns"
+            self.th_w.data = self.th_w.data[:, cols[:k]].contiguous()
         return before, dense(zero[:, perm])
 
     @torch.no_grad()
@@ -398,7 +426,9 @@ class SparseNet(Net):
             # its 32 largest piece weights and its MAX_ACTIVE largest threat
             # weights (a view has at most 240 threats) must fit. The engine
             # checks the same when it loads the file.
-            worst = (np.abs(p["ft_b"]) + top_sum(p["ft_w"], 32) + top_sum(p["th_w"], TH.MAX_ACTIVE)).max()
+            threat = np.zeros(h, dtype=np.int64)
+            threat[: self.threat_hidden] = top_sum(p["th_w"], TH.MAX_ACTIVE)
+            worst = (np.abs(p["ft_b"]) + top_sum(p["ft_w"], 32) + threat).max()
             assert worst <= 32767, f"threat rows could overflow an accumulator (worst case {worst})"
         return p
 
@@ -412,7 +442,8 @@ class SparseNet(Net):
         header[20:52] = bytes(self.king_buckets)
         header[52:56] = np.array([p["scale"]], dtype="<u4").tobytes()
         if "th_w" in p:
-            header[56:60] = np.array([THREAT_SET], dtype="<u4").tobytes()
+            width = 0 if self.threat_hidden == self.hidden else self.threat_hidden
+            header[56:64] = np.array([THREAT_SET, width], dtype="<u4").tobytes()
         with open(path, "wb") as f:
             f.write(header)
             f.write(p["ft_w"].astype("i1").tobytes())
@@ -447,7 +478,9 @@ def load_teacher(path, device):
     hidden = saved["ft_w"].shape[1]
     layout = king_bucket_layouts()[(saved["ft_w"].shape[0] - 1) // 768]
     if "l1_w" in saved:
-        teacher = SparseNet(hidden, layout, "ft_shared" in saved, saved.get("th_w") is not None)
+        th_w = saved.get("th_w")
+        teacher = SparseNet(hidden, layout, "ft_shared" in saved, th_w is not None,
+                            th_w.shape[1] if th_w is not None else 0)
     else:
         teacher = Net(hidden, layout, "ft_shared" in saved)
     if "score_w" in saved:
@@ -846,8 +879,9 @@ def integer_accumulators(net, ft_w, ft_b, rec, th_w=None):
         for code, sq in pieces:
             a += ft_w[bucket * 768 + ((code // 6) ^ persp) * 384 + (code % 6) * 64 + (sq ^ (persp * 56) ^ mirror)]
         if th_w is not None:
+            # Rows of width K reach the first K numbers (--threat-hidden).
             for f in TH.features({sq: code for code, sq in pieces}, persp, kings[persp]):
-                a += th_w[f]
+                a[: th_w.shape[1]] += th_w[f]
         assert np.abs(a).max() < 32768, "accumulator would overflow 16 bits"
         acc.append(a)
     return acc, stm, len(pieces)
@@ -913,6 +947,31 @@ def check_threats(finder, rec, device):
             if want != have and len(want) <= finder.width:
                 raise SystemExit(f"threat features differ from the plain enumeration on {record_fen(r)}, side {persp}")
     print(f"threat features found on the card equal the plain enumeration on {len(rec):,} positions")
+
+
+def check_add_rows(net, us, them):
+    """sparse_rows.add_rows, forward and table gradient, against embedding_bag on these inputs.
+
+    The threat rows start at zero, so the comparison of the two forward
+    paths at start-up says nothing about them: here the table is random and
+    as wide as the network's (--threat-hidden K: its rows reach the first K
+    columns only).
+    """
+    gen = torch.Generator(device=net.th_w.device).manual_seed(1)
+    rand = lambda *shape: torch.randn(*shape, device=net.th_w.device, generator=gen)
+    table = (rand(*net.th_w.shape) * 0.05).index_fill_(0, torch.tensor([TH.FEATURES], device=net.th_w.device), 0)
+    table.requires_grad_(True)
+    a, b = rand(len(us[1]), net.hidden), rand(len(them[1]), net.hidden)
+    ga, gb = rand(*a.shape), rand(*b.shape)
+    oa, ob = add_rows(a, b, table, us[1].contiguous(), them[1].contiguous(), TH.FEATURES)
+    k = table.shape[1]
+    ref = [torch.cat((x[:, :k] + F.embedding_bag(i, table, padding_idx=TH.FEATURES, mode="sum"), x[:, k:]), 1)
+           for x, i in ((a, us[1]), (b, them[1]))]
+    forward = max((oa - ref[0]).abs().max().item(), (ob - ref[1]).abs().max().item())
+    grad, = torch.autograd.grad((oa * ga).sum() + (ob * gb).sum(), table)
+    want, = torch.autograd.grad((ref[0] * ga).sum() + (ref[1] * gb).sum(), table)
+    backward = (grad - want).abs().max().item()
+    assert forward < 1e-4 and backward < 1e-2, f"add_rows differs from embedding_bag by {forward} (sums), {backward} (gradient)"
 
 
 def calibration_records(files, count, seed, device):
@@ -1087,6 +1146,11 @@ def main():
                          "accumulator, starting at zero; the engine must be built with a threat network")
     ap.add_argument("--threat-width", type=int, default=96, metavar="N",
                     help="threat features per side kept for a position (the trainer reports how many have more)")
+    ap.add_argument("--threat-hidden", type=int, default=0, metavar="K",
+                    help="with --threats, threat rows K wide that reach only the first K numbers of each side's "
+                         "accumulator (a multiple of 64; 0: all of them). The head multiplies number j by number "
+                         "j + hidden/2, so K = hidden/2 still reaches every product, with half the engine's "
+                         "row loads (docs/threats-v2.md)")
     ap.add_argument("--king-buckets", type=int, default=1, choices=sorted(king_bucket_layouts()))
     ap.add_argument("--shared-inputs", action="store_true",
                     help="with several king buckets, learn a part common to all of them (see Net)")
@@ -1251,7 +1315,9 @@ def main():
     layout = king_bucket_layouts()[args.king_buckets]
     if args.threats and args.arch != "sparse":
         sys.exit("--threats needs --arch sparse")
-    net = (SparseNet(args.hidden, layout, args.shared_inputs, True) if args.threats
+    if args.threat_hidden and not (args.threats and 0 < args.threat_hidden <= args.hidden and args.threat_hidden % 64 == 0):
+        sys.exit("--threat-hidden needs --threats and a multiple of 64 no larger than --hidden")
+    net = (SparseNet(args.hidden, layout, args.shared_inputs, True, args.threat_hidden) if args.threats
            else ARCHS[args.arch](args.hidden, layout, args.shared_inputs)).to(device)
     if args.score_input:
         # sigmoid(score / 170) predicts results about best, so start near SCALE / 170.
@@ -1275,6 +1341,8 @@ def main():
             sample = unpack(val[:4096])[:3]
             gap = (net(*sample) - net.forward_by_lookup(*sample)).abs().max().item()
             assert gap < 1e-4, f"the two ways of computing the network disagree by {gap}"
+        if args.threats and not args.hidden % SPARSE_BH:
+            check_add_rows(net, *sample[:2])
     teacher = teacher_unpack = None
     teacher_c = 1.0
     if args.teacher:

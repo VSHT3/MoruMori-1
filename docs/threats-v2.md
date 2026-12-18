@@ -247,7 +247,8 @@ sparse`. No data change: the 32-byte records hold the whole board.
   + its 256 largest threat weights), and the engine checks the same when
   it loads a file.
 - File: format 3, header word 13 = 2, the threat rows (59,808 x HIDDEN
-  bytes, plain order) after the heads. `build.rs` reads the word and sets
+  bytes, plain order; 59,808 x K with header word 14 = K, see "Narrow
+  threat rows") after the heads. `build.rs` reads the word and sets
   `cfg(threats)`; a plain build refuses such a file, a threat build a
   file without them (unless built with `--features threats`, where a file
   without rows gets made-up ones for speed tests, as in stage 1).
@@ -633,3 +634,127 @@ Not done, as they change the training:
 - A sorted, atomic-free gradient (deterministic) was considered: the most
   frequent features have thousands of positions a batch, so one program per
   row would be latency bound on them.
+
+## Narrow threat rows (2026-12-18, branch `inputs/threats-half`)
+
+What is left of the threat build's cost is loading the threat rows (about
+2 x 8 a evaluation, 768 bytes each). The option here: threat rows K bytes
+wide that add only to the first K numbers of each side's accumulator. The
+head multiplies number j of a half by number j + HIDDEN/2, so with K =
+HIDDEN/2 every product still has one factor that sees the threats, while
+each threat row costs half the loads. Whether the network keeps its
+accuracy is for a trained pilot to say (command below); this section is
+the format, the exactness and the speed.
+
+**Format.** Header word 14 (bytes 60-63) is K; 0 means HIDDEN, which is
+what every file written before had there, and what the trainer still
+writes for K = HIDDEN (such files stay byte for byte as they were). The
+rows are 59,808 x K bytes. K must be a multiple of 64 and at most HIDDEN
+(the engine's tiles then never straddle K). `build.rs` reads the word and
+generates `THREAT_HIDDEN`; an engine loads only files of its own K. For a
+`--features threats` build whose bundle has no threat rows (the made-up
+rows of the speed tests), `MORUMORI_THREAT_HIDDEN=K` at build time sets
+the width.
+
+**Which numbers K counts.** The accumulator's own order, the one the
+engine has, after `permute_for_sparsity`. That permutation moves number j
+of the first half together with number j of the second, so the rows reach
+the right numbers exactly when the permutation keeps {0..K} in place as a
+set. It does for K = HIDDEN/2 and K = HIDDEN; for any other K the trainer
+orders the pairs below c = K mod (HIDDEN/2) among themselves and those
+from c on among themselves (c is a multiple of 64, so no block of four
+products straddles it), and asserts the first K columns are still the
+threat columns before it permutes `th_w`'s K columns with them.
+
+**Engine.** `threat_weights` is `[[i8; THREAT_HIDDEN]; 59,808]`. The row
+lists of a ply put the threat rows first, so the kernels get `(threat
+rows added, threat rows removed)` and give the threat rows only to the
+part of a tile below K: a half of a tile lies wholly on one side of K (the
+tile sizes are chosen so), and a half above K takes only the piece rows.
+At K = HIDDEN that test is a constant and the code is the old one. On AVX2
+with K <= HIDDEN/2 the fused update takes the halves one after the other
+(`SPLIT`): the first half in the 192-value tiles of `apply_rows` (two
+passes over the threat rows instead of four), the second, which only
+piece rows reach, fused with the products, the first factors read back.
+On NEON that order measured 2.7% slower than the fused tiles (15
+alternating runs), so NEON keeps them. The overflow check sums threat
+weights only below K. Scalar, NEON and AVX2 all take K.
+
+**Exactness.** Existing networks: `v-thr-lab100` bench 1,019,208 and
+`ft027thr` 907,833 (ARM; the first also on x86), unchanged; plain
+`v-lab100` 1,137,055; `cargo test --release` passes plain (default bundle)
+and with `v-thr-lab100` bundled, on ARM, under Rosetta (AVX2, `-C
+target-cpu=x86-64-v3`) and natively on nimue. With made-up networks of K
+= 384 (HIDDEN/2), 192, 320 and 576 (`v-lab100`'s shape, `random_network`
+writes K-wide rows), every test passes on NEON and on AVX2 under Rosetta,
+K = 384 also natively on nimue: `threat_accumulators_are_exact` (52,352
+checks; lazy and incremental accumulators equal plain sums of bias, piece
+rows and threat rows into the first K numbers, evaluation equal to a
+fresh one, across 6,724 mirror and 29,206 bucket changes) and the new
+`row_kernels_keep_threat_rows_to_their_width` (both kernels, fused or
+not, 0-4 threat and 0-3 piece rows each way, threat rows holding 127 past
+K, which a kernel must never read). Three deliberate breaks of the
+kernels (threat rows given to the upper half on NEON, piece rows dropped
+from the second half of a split, a wrong product factor in the AVX2
+split) each failed three tests. Run them with
+
+    MORUMORI_BUNDLE=nets/v-lab100.nnue MORUMORI_THREAT_HIDDEN=384 \
+        cargo test --release --features threats --target-dir target/k384
+    # AVX2 on an ARM Mac (correctness only, not speed):
+    MORUMORI_BUNDLE=nets/v-lab100.nnue MORUMORI_THREAT_HIDDEN=384 RUSTFLAGS="-C target-cpu=x86-64-v3" \
+        cargo test --release --features threats --target x86_64-apple-darwin --target-dir target/x86k384 --no-run
+    # then run the printed executable under arch -x86_64
+
+Trainer side, checked on the CPU (no GPU here; Triton stubbed, `add_rows`
+replaced by its reference sum, positions from a short `datagen`): for K =
+384, 320, 576 and 768 with random weights the two forward paths agree,
+threat rows change only the first K numbers, `permute_for_sparsity`
+leaves the function as it was (under 1e-4), the export writes word 14 (0
+for 768), and the K-built engine reproduces `integer_eval` exactly on 300
+positions each; an engine of another K refuses the file ("network threat
+rows are 384 wide, this build reads 768"). Not run: the Triton kernels.
+`add_rows` takes the table's width from the table (programs past it only
+copy, a mask cuts the one that straddles it; the gradient table is K
+wide). The trainer now checks at start-up, with a random K-wide table,
+that `add_rows` and its gradient equal `embedding_bag` on 4,096 held-out
+positions (the network's own rows start at zero, so the old start-up
+check says nothing about them).
+
+**Speed** (`bench`, zero threat rows, so all three builds search the plain
+tree, 1,137,055 nodes; `v-lab100`'s piece part; alternating runs, medians):
+
+| Machine | Plain | K = 768 | K = 384 | 384 against 768 |
+|---|---|---|---|---|
+| Mac M2 (ARM), 9 runs, load average 9-10 | 1.606M | 0.946M (0.589) | 1.064M (**0.662**) | +12.4% |
+| nimue i9-13900K (x86, `taskset -c 15 nice`, load average 35), 9 runs | 2.067M | 1.311M (0.634) | 1.393M (**0.674**) | +6.3% |
+
+Other sessions the same day: ARM +11.9% and +13.7% (0.584 -> 0.654, 0.581
+-> 0.660), with pseudo-random rows instead of zeros +14.8% (0.586 ->
+0.673, but then the trees differ); x86 +7.9% (15 runs, 0.620 -> 0.669).
+x86 gains less, probably because its loop is limited by the shuffle port
+and the per-row work as much as by the loads (the split order alone was
++4.1% there). K = 768 against the build
+before this branch (same tree): x86 -0.3%, ARM -0.6% to -3.0% over three
+sets of 9-15 runs, within the Mac's noise. Rosetta numbers are not speed
+measurements and none are given.
+
+**Training the pilot.** `v-thr-lab100`'s recipe plus `--threat-hidden 384`.
+Build the checking engine first (any 768-wide format-3 network with 4 king
+buckets as the bundle; the threat rows are made up and only the width
+matters):
+
+    MORUMORI_THREAT_HIDDEN=384 cargo build --release --features threats --target-dir target/thr384
+    .venv/bin/python train/train.py --arch sparse --hidden 768 --king-buckets 4 --shared-inputs \
+        --threats --threat-hidden 384 --qat 0.1 --sparsity 0.01 --epochs 8 --wdl 0.1 \
+        --teacher nets/v-lab2048.pt --teacher-weight 1.0 \
+        --data data/vivien/vivien-n1250-20261215T185621Z.bin data/vivien/vivien-n1250-20261215T204812Z.bin \
+               data/vivien/vivien-n1250-20261216T014445Z.bin \
+        --chunk 40000000 --checkpoint-minutes 10 --seed 1 --pin-data data/pin-reference.bin \
+        --engine target/thr384/release/MoruMori-1 --out nets/v-thr384-lab100.nnue
+
+It should end with "engine reproduces the network exactly on 200
+positions"; then `MORUMORI_BUNDLE=nets/v-thr384-lab100.nnue cargo build
+--release --target-dir target/thr384` builds its engine. Compare held-out
+losses with `v-thr-lab100` (0.003780) and `v-lab100` (0.003875). Expected
+trainer cost: the `th_w` table and its AdamW halve (the optimizer was 3.8
+of 16.6 ms a step at 768), so the step should be faster too.

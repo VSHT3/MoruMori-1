@@ -2110,15 +2110,43 @@ Recipe, loss, schedule.
 - Result, node clock 60+0.6 against the release net, same build and rate,
   book v4, SPRT 0:20: `ft027a` **+28.4 +/- 15.9**, 368 games (107-77-184),
   H1. `ft027b` **+60.3 +/- 21.9**, 192 games (70-37-85), H1. Both stopped
-  early, which overstates: a run of the `ft027b` pair with no stopping
-  rule and a paired gauntlet against the four outside engines (`ft027b`
-  and the release net at the same time on equal halves of the same cores)
-  were started at 12:30 UTC; results follow here.
+  early, which overstates.
+- `ft027b` with no stopping rule (third rented box, the same pair and
+  clock, 60 at a time, Hash 64, another seed, ended with the box):
+  **+50.0 +/- 14.9**, 476 games (161-93-222), Ptnml [0, 26, 120, 90, 2],
+  no time losses. Read the stage as about +50.
+- Paired gauntlet (lane, EPYC 7W83: `ft027b` and the release net at the
+  same time, 40 first threads each taken alternately from the same 80
+  cores, the v028 datagen on every second thread; modern four, 120+1,
+  Hash 64, book v1, 240 games per net and opponent, `gaunt.sh`):
+
+  | Opponent | `ft027b` | 0.2.7's net |
+  |---|---|---|
+  | RubiChess 20240817 | 52.7% (61-48-131) | 46.9% (54-69-117) |
+  | Stockfish 12 | 57.5% (76-40-124) | 52.3% (66-55-119) |
+  | Seer 2.8.0 | 59.0% (80-37-123) | 55.6% (69-42-129) |
+  | Koivisto 9.0 | 58.5% (76-35-129) | 56.9% (69-36-135) |
+  | All, 960 games | **56.9%** | **52.9%** |
+
+  `ft027b` minus the release net: **+28.2 +/- 21.4**, so about 3682 on
+  the Blitz scale with the release net at its 3654. Both arms score
+  higher than on the idle lane (the release net had 50.3% there): the
+  loaded box halves every engine's speed, which suits us against these
+  four, so only the difference is to be read. Two of `ft027b`'s wins are
+  RubiChess losing on time by 20 and 43 ms.
 - Verdict: adopted by that session (`ft027b` is `main`'s net since
-  `2ed577f`), generation v028 is played by it. The same stage on the
-  8-bucket net (`ft027kb8`), on the full-size threat net (`ft027thr`) and
-  at more data and rate (`ft027c`, `ft027d`) each meet `ft027b` at 60+0.6
-  next.
+  `2ed577f`), generation v028 is played by it. About half of the
+  node-clock gain shows against the outside four, as for every net this
+  week. The same stage on the threat student (`ft027thr-modal`, next
+  entry) beat `ft027b` and is 0.2.8's net; on the 8-bucket net
+  (`ft027kb8`) and at more data and rate (`ft027c`, `ft027d`) it meets
+  `ft027b` at 60+0.6 on the lane (results below when whole).
+- Trained, not played: `ft027bD`, the stage with the 50.55M whole-game
+  deep records added through the ordinary path (the labeller reads the
+  20,000-node score). The 66 v027 files had grown since `ft027b` was
+  trained (642M positions against 416M), so the pair differs in more
+  than the deep records, and 8% of a stage is too little to see in the
+  games the lane had left.
 
 ### A last stage on v027 for the threat student (Damián's agent)
 
@@ -2180,9 +2208,17 @@ Recipe, loss, schedule.
   rate.
 - Result: over-weight 1.2 **-1.4 +/- 8.2** (2,000 games); 1.5 +1.3 +/-
   12.2 (804 games, stopped for the gauntlet); beta1 0.95 -4.9 +/- 8.6
-  (1,780 games, stopped likewise); seed 2 **+0.7 +/- 8.1** (2,000 games).
+  (1,780 games, stopped likewise); seed 2 **+0.7 +/- 8.1** (2,000 games);
+  `--no-siblings` (the records beside the game left out, a third of the
+  set) **-37.8 +/- 16.3** (572 games, stopped: clearly worse); `bw2`
+  +3.0 +/- 16.0 (468 games, stopped for a match that mattered more).
+- Eight buckets on top of threats, pilot size (`x-thr-kb8-lab100` against
+  `x-thr-lab100`, same data, teacher and recipe, both threat builds at
+  1235 nodes/ms): **+7.1 +/- 8.1**, 2,000 games (556-515-929). Against
+  the teacher the two were level (0.002443 and 0.002456). Positive, not
+  decided; the full-size pair (`qs768kb8thr-lab100-big`) is training.
 - Verdict: none adopted. One training's seed moves the result by less
-  than these matches can see.
+  than these matches can see; the side positions earn their place.
 
 ### Threat inputs on the labeller's target (pilot `v-thr-lab100`)
 

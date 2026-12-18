@@ -1982,6 +1982,9 @@ Recipe, loss, schedule.
   margin over the same net (+25.5), and against RubiChess the 1024 student
   made 44.2% where the 768 one made 44.4%: on the labeller's target 1024
   buys nothing at this clock. The release net stays 768.
+  Its gauntlet, whole (2026-12-18 00:53 UTC, the same cores and settings):
+  44.2 / 49.4 / 52.3 / 55.4%, 483.0 of 960 (50.3%), about **3658** on the
+  Blitz scale against the 768 student's 3654, each +/- about 15. Level.
 - Verdict: position only rejected. The labeller passes at pilot size at
   10+0.1 (five students on three labellers and two data sets, +12.5 to
   +32.1) and at 60+0.6 (two students), and at full size at 60+0.6 with
@@ -1990,6 +1993,37 @@ Recipe, loss, schedule.
   `gaunt.log`).
 - Code: branch `experiment/labeller` (`b9b00ad`, `train/train.py` only).
   Pilot logs and nets on the rented machine, `/workspace/mm/lab/`.
+
+### Threat inputs on the labeller's target (pilot `v-thr-lab100`)
+
+- Date: 2026-12-17/18. Network and engine: the threats-v2 work (branch
+  `inputs/threats-v2`, its `docs/threats-v2.md`); the match: Alex's agent
+  (LongClock).
+- What and why: every engine above us on the lists that publishes its
+  network has threat inputs; ours lost with them at 768 wide on scores
+  (-37.3 +/- 11.8, table above). The labeller's target is the first where
+  a dearer network has something to learn that a plain one misses.
+- Nets: `v-thr-lab100` (768, 4 king buckets with a shared part, 59,808
+  threat inputs a side, 48.4 MB) and its twin `v-lab100` without them.
+  Both on vivien's 730.7M positions, 8 passes, the labeller `v-lab2048` as
+  the only teacher (weight 1.0). The engine reproduces both exactly on 200
+  positions.
+- Speed: the threat build makes 0.642 of the twin's nodes a second on
+  Nimue (7 alternating benches), 0.606 on ARM. A bench beside 128 busy
+  cores gave 0.470 and was not used.
+- How measured: node clock 60+0.6, the threat build at 1,107 nodes/ms
+  against 1,724 (0.642), Hash 256, book v4, SPRT `0 20`, 32 at a time on
+  the rented EPYC 7W83, 2026-12-17 23:31 to 2026-12-18 07:00 UTC.
+- Result: **+9.52 +/- 7.65** (nElo +19.7 +/- 15.8), 1,862 games, 528 / 477
+  / 857, Ptnml [9, 157, 549, 206, 10], LLR 2.96, **H1**, no time losses.
+- Verdict: passes at pilot size after paying for its speed. Open at full
+  size: `qs768kb4-thr-lab100-big` (the release net's recipe and 6.07B
+  records with threat inputs) trains on Nimue from 2026-12-18 07:25 UTC,
+  with the faster trainer of `speed/thr-trainer` (`763e8ca`; checked end
+  to end first: one pass on one file, exported, reproduced exactly by the
+  engine, 2.08M positions/s on the 4090). Every tenth of speed won back
+  in the engine is worth about as much again.
+- Code: `inputs/threats-v2` (`d415482`), `speed/thr-trainer` (`763e8ca`).
 
 ### What a score is worth depends on the phase and on how strong the play after it is
 
@@ -2843,6 +2877,10 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   UTC, the same cores and load): +29 and **+38** over `main`. lab100-big
   is level with Stockfish 12 and Seer and ahead of Koivisto; RubiChess
   stays 39 Elo ahead.
+- The 1024 student (`qs1024kb4-lab100-big`, from 22:25 UTC): 44 / 72 /
+  124 (44.2%), 52 / 55 / 133 (49.4%), 60 / 49 / 131 (52.3%), 66 / 40 / 134
+  (55.4%); 483.0 of 960, 50.3%, about **3658**. Level with the 768
+  student.
 - Verdict: a measurement; local estimates, not list ratings.
 - Code: `gaunt.sh` on the machine (the settings of `scripts/gauntlet.sh`
   with a core list and a net); logs as above.

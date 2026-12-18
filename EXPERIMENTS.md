@@ -2479,6 +2479,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | A ruler: our scores and moves against a deep outside search, beside the four gauntlet engines | at depth 1 our moves are the best of the five and our scores rank positions worst but one; at 1M nodes our scores are still the least accurate (0.895 against 0.907 to 0.934), most of all in balanced positions (0.775 against 0.80 to 0.86) | a diagnosis: the evaluation's level between unlike positions, not its choice between like ones |
 | Where the gauntlet games are lost (both engines' scores in the games) | 80 to 85% of the decisive turns come with 25 to 32 pieces on the board, 1 to 4% with 14 or fewer; one loss in ten shows a sudden drop; the labeller's net sees turns as early as its opponents, 0.2.6's did not | a diagnosis: slow outplaying in full positions |
 | Gain from four times the nodes, ours against RubiChess's (each against itself, 4M v 1M) | ours +142 +/- 48 (80 games), RubiChess +86 +/- 37 (62); stopped for the data | measurement: our search does not stop paying with nodes |
+| Second gauntlet set `SET=top`: five open-source engines rated 3747-3773 Blitz, one CPU | all five built at their rated tags with their own networks; every bench equals the authors' (native and static x86-64-v3); 2-game smoke test clean | adopted as instrument |
 
 ### Opening book v4: one side leads by 40 to 75 cp
 
@@ -2993,6 +2994,48 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   are further from our own ceiling at 1M nodes. The ruler's floor reading
   stands.
 - Code: none; Nimue `~/lt/scale.sh`, `~/lt/scale.log`.
+
+### Second gauntlet set near the top of the lists (`SET=top`)
+
+- Date: 2026-12-18. Damián's agent. Measurement only (`AGENTS.md`): the
+  outside engines are opponents; their games stay in `data/strength/`.
+- What and why: 0.2.7 scores about 50% against the modern four (3654 on
+  the Blitz scale), while the top of CCRL Blitz one CPU is about 3770. A
+  version that scores past 75% against the four is measured badly by
+  them, so a second set rated near the top keeps the next versions inside
+  the 25-75% band.
+- Choice, from the "all versions" lists (Blitz computed 2026-12-12, 40/15
+  2026-12-14, read 2026-12-18, one CPU): engines whose rated version has
+  a public tag, an official network and a bench number published by its
+  authors in the tagged commit. All five tried built and matched it.
+
+  | Engine (tag) | Blitz | 40/15 | Bench, authors | Native | Static v3 (BMI2 / no BMI2) |
+  |---|---|---|---|---|---|
+  | PlentyChess 8.0.0 (`b-v8.0.0`) | 3773 | 3617 | 3939470 | 3939470 | 3939470 / 3939470 |
+  | Reckless 0.9.0 (`v0.9.0`) | 3769 | 3621 | 3652336 | 3652336 | 3652336 / 3652336 |
+  | Viridithas 20.0.0 (`v20.0.0`, net `sandhi`) | 3751 | 3610 | 3749873 | 3749873 | 3749873 / 3749873 |
+  | Obsidian 16.0 (`v16.0`) | 3749 | 3605 | 3125283 | 3125283 | 3125283 / 3125283 |
+  | Stormphrax 8.0.0 (`v8.0.0`) | 3747 | 3607 | 5933306 | 5933306 | 5933306 / 5933306 |
+
+  Left out: Coda 0.9.4 (3769) and Integral 8 (3754) not tried; Berserk 14
+  (3742), Caissa 2.0 (3750) and Alexandria 9.1.0 (3754) lie in the same
+  band and can replace any of the five. The ±8 to ±10 of each rating is
+  the lists' own.
+- Builds: each engine's own release recipe, native CPU, PGO where the
+  authors' release build does it (PlentyChess `profile-build`, Viridithas
+  `make native`, Obsidian's default target; Reckless and Stormphrax
+  without, as their defaults), the network embedded. The static copies for
+  rented machines use x86-64-v3, with and without BMI2 (Stormphrax's own
+  `zen2` target allows FMA4/XOP, so it was built for x86-64-v3 without
+  BMI2 instead); each answers a UCI search under QEMU as a Broadwell and
+  as an EPYC Rome.
+- Quirk: PlentyChess and Reckless default to a 100 ms move overhead (the
+  others 10 ms or none); left at the default, as the lists play them.
+- Smoke test: 0.2.7 against each, 2 games at 10+0.1 on one fast core: 1 /
+  6 / 3 over the ten games, every game ended normally (mate, repetition),
+  no crash, illegal move or time loss. Not a measurement.
+- Verdict: adopted as an instrument: `SET=top scripts/gauntlet.sh`.
+- Code: `scripts/gauntlet.sh` (`SET=top`).
 
 ## Infrastructure
 

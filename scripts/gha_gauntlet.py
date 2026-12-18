@@ -35,7 +35,6 @@ import json
 import math
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -235,29 +234,9 @@ def print_table(rows):
 
 # Local side.
 
-def gh(*args):
-    return subprocess.run(["gh", *args], check=True, text=True, capture_output=True).stdout.strip()
-
-
-def publish_net(path):
-    """Upload a local net to the nets-test prerelease; return its URL."""
-    repo = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner")
-    digest = hashlib.sha256(open(path, "rb").read()).hexdigest()[:12]
-    stem, ext = os.path.splitext(os.path.basename(path))
-    name = f"{stem}-{digest}{ext or '.nnue'}"
-    if subprocess.run(["gh", "release", "view", NET_RELEASE], capture_output=True).returncode != 0:
-        gh("release", "create", NET_RELEASE, "--prerelease", "--title", NET_RELEASE,
-           "--notes", "Candidate networks for matches on GitHub Actions. Not releases.")
-    with tempfile.TemporaryDirectory() as tmp:
-        staged = os.path.join(tmp, name)
-        shutil.copyfile(path, staged)
-        gh("release", "upload", NET_RELEASE, staged, "--clobber")
-    url = f"https://github.com/{repo}/releases/download/{NET_RELEASE}/{name}"
-    print(f"{path} -> {url}", file=sys.stderr)
-    return url
-
-
 def dispatch(a):
+    # Local side only: the shards check out this file alone.
+    from gha_match import gh, pin, publish_net
     nets = {}
     for side in ("cand", "ctrl"):
         net = getattr(a, f"{side}_net")
@@ -269,8 +248,8 @@ def dispatch(a):
     if a.games % 4 != 2:
         sys.exit("--games must be 2 more than a multiple of 4 (an odd number of openings per shard)")
     fields = {
-        "name": a.name, "cand_ref": a.cand, "cand_net": nets["cand"], "cand_bench": a.cand_bench,
-        "ctrl_ref": a.ctrl, "ctrl_net": nets["ctrl"], "ctrl_bench": a.ctrl_bench,
+        "name": a.name, "cand_ref": pin(a.cand), "cand_net": nets["cand"], "cand_bench": a.cand_bench,
+        "ctrl_ref": pin(a.ctrl), "ctrl_net": nets["ctrl"], "ctrl_bench": a.ctrl_bench,
         "set": a.set, "tc": a.tc, "games": a.games, "shards": a.shards, "seed": a.seed,
     }
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)

@@ -185,6 +185,15 @@ def gh(*args, capture=True):
     return r.stdout.strip() if capture else ""
 
 
+def pin(ref):
+    """The commit a ref names now. Shards start over hours as runners free up;
+    a branch name would let a later shard build a later commit."""
+    sha = gh("api", f"repos/{{owner}}/{{repo}}/commits/{ref}", "-q", ".sha")
+    if sha != ref:
+        print(f"{ref} -> {sha}", file=sys.stderr)
+    return sha
+
+
 def publish_net(path):
     """Upload a local net to the nets-test prerelease; return its URL."""
     repo = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner")
@@ -192,13 +201,17 @@ def publish_net(path):
     base = os.path.basename(path)
     stem, ext = os.path.splitext(base)
     name = f"{stem}-{digest}{ext or '.nnue'}"
-    if subprocess.run(["gh", "release", "view", NET_RELEASE], capture_output=True).returncode != 0:
+    view = subprocess.run(["gh", "release", "view", NET_RELEASE, "--json", "assets", "-q", ".assets[].name"],
+                          capture_output=True, text=True)
+    if view.returncode != 0:
         gh("release", "create", NET_RELEASE, "--prerelease", "--title", NET_RELEASE,
            "--notes", "Candidate networks for matches on GitHub Actions (scripts/gha_match.py). Not releases.")
-    with tempfile.TemporaryDirectory() as tmp:
-        staged = os.path.join(tmp, name)
-        shutil.copyfile(path, staged)
-        gh("release", "upload", NET_RELEASE, staged, "--clobber")
+    # The name carries the file's digest, so an asset of that name is this file.
+    if name not in view.stdout.split():
+        with tempfile.TemporaryDirectory() as tmp:
+            staged = os.path.join(tmp, name)
+            shutil.copyfile(path, staged)
+            gh("release", "upload", NET_RELEASE, staged, "--clobber")
     url = f"https://github.com/{repo}/releases/download/{NET_RELEASE}/{name}"
     print(f"{path} -> {url}", file=sys.stderr)
     return url
@@ -216,7 +229,7 @@ def dispatch(a):
     if a.shards * a.pairs > 8192:
         print(f"warning: {a.shards * a.pairs} pairs > 8192 book lines; openings will repeat", file=sys.stderr)
     fields = {
-        "name": a.name, "new_ref": a.new, "base_ref": a.base, "new_net": nets["new"], "base_net": nets["base"],
+        "name": a.name, "new_ref": pin(a.new), "base_ref": pin(a.base), "new_net": nets["new"], "base_net": nets["base"],
         "new_bench": a.new_bench, "base_bench": a.base_bench, "tc": a.tc, "hash": a.hash,
         "shards": a.shards, "pairs": a.pairs, "seed": a.seed,
     }

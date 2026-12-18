@@ -132,9 +132,9 @@ def draft(repo, digest):
     subject = f'{TITLE} — CCRL 40/15 and Blitz testing request'
     body = f'''Hi, we’re Damián and Alex, both from Slovakia. Could you test {TITLE} for CCRL 40/15 and Blitz?
 
-Engine: {TITLE}, UCI, written from scratch in Rust. Closed source, no homepage.
+Engine: {TITLE}, UCI, written from scratch in Rust. Open source (GPL-3.0): https://github.com/{PROJECT}
 Authors: Damián and Alex (Slovakia). AI-assisted: we wrote it with AI coding assistance.
-Credit: no code or weights from other engines. The embedded neural network was trained only on games our own engine played against itself, with no third-party weights, teacher evaluations or game databases.
+Credit: no code or weights from other engines. The embedded neural network was trained only on games our own engine played against itself, with no third-party weights, no evaluations from other engines and no game databases (a larger network of our own, trained on the same self-play, served as its teacher).
 
 Estimated strength: about 3,650 on the Blitz scale and 3,540 on 40/15 (± 15), one thread, from our own 960 games at 120+1 (64 MB hash, our own openings) against RubiChess 20240817, Stockfish 12, Seer 2.8.0 and Koivisto 9.0 at full strength. This is a local estimate, not a CCRL rating.
 

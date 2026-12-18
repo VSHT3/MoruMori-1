@@ -14,6 +14,10 @@ from arena import arena, models
 from progress import against, rounds
 from measure import network
 from rankings import rankings
+try:
+    from fleet import fleet  # private (dashboard/fleet.py, not in the public repository)
+except ImportError:
+    fleet = None
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -150,6 +154,9 @@ class Handler(BaseHTTPRequestHandler):
         tag = None
         if self.path == '/':
             body = (HERE / 'index.html').read_bytes()
+            room = HERE / 'room.html'  # private, with fleet.py: the compute room
+            if fleet and room.is_file():
+                body = body.replace(b'</html>', room.read_bytes() + b'</html>')
             mime = 'text/html'
         elif self.path in ('/stats', '/rankings', '/hardware', '/people', '/stockfish'):
             try:
@@ -179,6 +186,10 @@ class Handler(BaseHTTPRequestHandler):
             mime = 'application/json'
         elif self.path == '/game':
             body = json.dumps(arena.snapshot()).encode()
+            mime = 'application/json'
+        elif fleet and urlsplit(self.path).path == '/fleet':
+            # ?room keeps the read-only prober going; without it the last answer is returned as it is.
+            body = json.dumps(fleet.snapshot(room=urlsplit(self.path).query == 'room')).encode()
             mime = 'application/json'
         else:
             return self.send_error(404)

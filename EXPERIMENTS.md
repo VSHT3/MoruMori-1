@@ -1082,6 +1082,12 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   score, a best-move-change count that halves each iteration instead of
   resetting, much less time on mate scores) is not built.
 
+- 2026-12-18, the long-clock check: `f_tm_fall=1` against off in one build
+  (`tune/long-clock` with 0.2.7's net), node clock 60+0.6 at one rate, Hash
+  256, book v4, SPRT `0 10` on the rented lane: **+6.17 +/- 4.76** after
+  3,996 games, LLR 2.97 (H1), no time losses. Verdict: adopted, made
+  unconditional and the switch deleted (bench unchanged, 1094977).
+
 ### `tm_mtg` 65: more of each `movestogo` period early
 
 - Date: 2026-12-17 (Damián's agent).

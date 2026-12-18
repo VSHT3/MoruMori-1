@@ -12,7 +12,7 @@
 # Fixed-node games play identically on every machine, so results from rented
 # machines, Nimue and the laptops can be put side by side; the bench line at
 # the top of the results file proves the build was the same. Switches that
-# change speed (f_threat_hist, f_qs_see), time (f_tm_fall) or only matter
+# change speed (f_threat_hist, f_qs_see), time or only matter
 # with several threads (f_smp_vote) are left out of the default list: test
 # those on the node clock (see scripts/sprt.sh).
 # Results: data/screens/<UTC time>.txt; games: data/matches/. Both stay local.
@@ -50,7 +50,7 @@ bench=$("$bin" bench | tail -1)
 if [ $# -eq 0 ]; then
   set -- $(printf 'uci\nquit\n' | "$bin" |
     sed -n 's/^option name \(f_[a-z_]*\) type spin default 0 .*/\1/p' |
-    grep -v -x -E 'f_threat_hist|f_qs_see|f_tm_fall|f_smp_vote')
+    grep -v -x -E 'f_threat_hist|f_qs_see|f_smp_vote')
 fi
 
 out=data/screens/$(date -u +%Y%m%dT%H%M%SZ).txt

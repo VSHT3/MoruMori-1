@@ -1,12 +1,277 @@
-# Placeholder so `gh workflow run gauntlet.yml --ref tools/gha-gauntlet` can
-# find the workflow: GitHub dispatches only workflows that exist on the
-# default branch. The real one is on tools/gha-gauntlet until its test passes.
+# A paired gauntlet on the real clock: a candidate build and a control
+# build play the same openings against outside engines rated near the top
+# of CCRL, split over many runners. Measurement only (README.md, project
+# rules): the games stay in this run's artifacts. Start it with
+# `scripts/gha_gauntlet.py dispatch` and add the shards up with
+# `scripts/gha_gauntlet.py combine RUN_ID`.
 name: Gauntlet
-on: workflow_dispatch
+run-name: "gauntlet ${{ inputs.name }}: ${{ inputs.cand_ref }} and ${{ inputs.ctrl_ref }} vs set ${{ inputs.set }} ${{ inputs.tc }} ${{ inputs.shards }}x${{ inputs.games }}"
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Short name for the gauntlet
+        required: true
+      cand_ref:
+        description: Git ref (branch, tag or commit) of the candidate
+        required: true
+      cand_net:
+        description: https URL of the candidate's .nnue, or - for the net bundled at cand_ref
+        required: true
+        default: "-"
+      cand_bench:
+        description: Expected bench node count of the candidate build
+        required: true
+      ctrl_ref:
+        description: Git ref of the control
+        required: true
+        default: v0.2.7
+      ctrl_net:
+        description: https URL of the control's .nnue, or - for the net bundled at ctrl_ref
+        required: true
+        default: "-"
+      ctrl_bench:
+        description: Expected bench node count of the control build
+        required: true
+        default: "1094977"
+      set:
+        description: "Opponents: a (RubiChess, Stockfish 12, Seer, Koivisto) or top (PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax)"
+        required: true
+        default: top
+        type: choice
+        options: [top, a]
+      tc:
+        description: Real clock, seconds+increment
+        required: true
+        default: "60+0.6"
+      games:
+        description: Games per (build, opponent) per shard; 2 more than a multiple of 4
+        required: true
+        default: "18"
+      shards:
+        description: Number of runners (jobs)
+        required: true
+        default: "20"
+      seed:
+        description: Opening shuffle seed (empty = the run id)
+        required: false
+        default: ""
 permissions:
   contents: read
+defaults:
+  run:
+    # Explicit bash runs with -o pipefail, so `fastchess | tee` fails as it should.
+    shell: bash
+env:
+  FASTCHESS_TAG: v1.8.3-alpha
+  FASTCHESS_SHA256: 7ab4879eda78de88f210d87c04c65f9ea274d20e18d4f1745c6a3ddd8ef35d7e
 jobs:
-  stub:
+  plan:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      engines: ${{ steps.plan.outputs.engines }}
     steps:
-      - run: echo "Dispatch with --ref tools/gha-gauntlet"
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/gha_gauntlet.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - id: plan
+        env:
+          SHARDS: ${{ inputs.shards }}
+          GAMES: ${{ inputs.games }}
+          TC: ${{ inputs.tc }}
+          SET: ${{ inputs.set }}
+          CAND_NET: ${{ inputs.cand_net }}
+          CTRL_NET: ${{ inputs.ctrl_net }}
+          CAND_BENCH: ${{ inputs.cand_bench }}
+          CTRL_BENCH: ${{ inputs.ctrl_bench }}
+        run: |
+          [[ $SHARDS =~ ^[1-9][0-9]*$ && $SHARDS -le 256 ]] || { echo "shards must be 1..256"; exit 1; }
+          # fastchess gives each pairing the next of the first games/2
+          # openings; an odd number of them lets cand and ctrl each play
+          # every one once (scripts/gha_gauntlet.py).
+          [[ $GAMES =~ ^[1-9][0-9]*$ ]] && (( GAMES % 4 == 2 )) || { echo "games must be 2, 6, 10, 14, ..."; exit 1; }
+          [[ $CAND_BENCH =~ ^[0-9]+$ && $CTRL_BENCH =~ ^[0-9]+$ ]] || { echo "benches must be node counts"; exit 1; }
+          [[ $TC =~ ^[0-9.]+\+[0-9.]+$ ]] || { echo "tc must be seconds+increment"; exit 1; }
+          for net in "$CAND_NET" "$CTRL_NET"; do
+            [[ $net == - || $net == https://* ]] || { echo "nets must be - or an https URL: $net"; exit 1; }
+          done
+          if (( SHARDS * GAMES / 2 > 4096 )); then
+            echo "::warning::$((SHARDS * GAMES / 2)) openings > 4096 lines of the v1 book: openings repeat"
+          fi
+          echo "shards=$(seq -s, 0 $((SHARDS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
+          echo "engines=$(python3 scripts/gha_gauntlet.py engines --set "$SET")" >> "$GITHUB_OUTPUT"
+
+  engines:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      # Let every opponent report, so one failure does not hide another.
+      fail-fast: false
+      matrix:
+        engine: ${{ fromJSON(needs.plan.outputs.engines) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/gha_gauntlet.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - id: cache
+        uses: actions/cache@v5
+        with:
+          path: ~/opp
+          key: opponent-${{ matrix.engine.key }}
+      - name: Download or build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: python3 scripts/gha_gauntlet.py fetch "${{ matrix.engine.name }}" ~/opp
+      - name: Check bench
+        run: |
+          sed -n 's/^model name\s*: //p' /proc/cpuinfo | head -1
+          python3 scripts/gha_gauntlet.py check "${{ matrix.engine.name }}" ~/opp
+      - uses: actions/upload-artifact@v7
+        with:
+          name: engine-${{ matrix.engine.name }}
+          path: ~/opp/
+          if-no-files-found: error
+          retention-days: 7
+
+  shard:
+    needs: [plan, engines]
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    env:
+      SHARD: ${{ matrix.shard }}
+      SHARDS: ${{ inputs.shards }}
+      GAMES: ${{ inputs.games }}
+      TC: ${{ inputs.tc }}
+      SET: ${{ inputs.set }}
+      SEED: ${{ inputs.seed || github.run_id }}
+      NAME: ${{ inputs.name }}
+      CAND_REF: ${{ inputs.cand_ref }}
+      CTRL_REF: ${{ inputs.ctrl_ref }}
+      CAND_NET: ${{ inputs.cand_net }}
+      CTRL_NET: ${{ inputs.ctrl_net }}
+      CAND_BENCH: ${{ inputs.cand_bench }}
+      CTRL_BENCH: ${{ inputs.ctrl_bench }}
+      ENGINES: ${{ needs.plan.outputs.engines }}
+      OUT: ${{ github.workspace }}/out
+    steps:
+      - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          path: lane
+          sparse-checkout: scripts/gha_gauntlet.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.cand_ref }}
+          path: cand
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ctrl_ref }}
+          path: ctrl
+          persist-credentials: false
+      - name: Runner
+        run: |
+          CPU=$(sed -n 's/^model name\s*: //p' /proc/cpuinfo | head -1)
+          echo "CPU=$CPU" >> "$GITHUB_ENV"
+          echo "NPROC=$(nproc)" >> "$GITHUB_ENV"
+          echo "$CPU, $(nproc) CPUs"; free -m; rustc -V
+          mkdir -p "$OUT"
+      - id: fastchess-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/fastchess
+          key: fastchess-${{ env.FASTCHESS_TAG }}-linux-x86-64
+      - name: Get fastchess
+        if: steps.fastchess-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/fastchess.tar" \
+            "https://github.com/Disservin/fastchess/releases/download/$FASTCHESS_TAG/fastchess-linux-x86-64.tar"
+          echo "$FASTCHESS_SHA256  $RUNNER_TEMP/fastchess.tar" | sha256sum -c -
+          mkdir -p ~/fastchess
+          tar -xf "$RUNNER_TEMP/fastchess.tar" -C ~/fastchess --strip-components=1 fastchess-linux-x86-64/fastchess
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: engine-*
+          path: opp
+      - name: Opponents and networks
+        run: |
+          chmod +x opp/*/engine
+          for side in cand ctrl; do
+            var=${side^^}_NET; url=${!var}
+            if [[ $url != - ]]; then
+              curl -fL --retry 3 -o "$RUNNER_TEMP/$side.nnue" "$url"
+              sha256sum "$RUNNER_TEMP/$side.nnue"
+              echo "${side^^}_BUNDLE=$RUNNER_TEMP/$side.nnue" >> "$GITHUB_ENV"
+            fi
+          done
+          echo "T1=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          # Native CPU: the builds run on this runner only. From inside each
+          # checkout, so that cargo reads its .cargo/config.toml.
+          (cd cand && MORUMORI_BUNDLE=${CAND_BUNDLE:-} cargo build --release --locked)
+          (cd ctrl && MORUMORI_BUNDLE=${CTRL_BUNDLE:-} cargo build --release --locked)
+          for side in cand ctrl; do
+            out=$("$side/target/release/MoruMori-1" bench 2>&1 | tail -1)
+            var=${side^^}_BENCH
+            echo "$side: $out (expected ${!var})"
+            [[ ${out%% *} == "${!var}" ]] || { echo "::error::$side bench ${out%% *}, expected ${!var}"; exit 1; }
+          done
+          echo "T2=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Games
+        run: |
+          # The v1 book from the control build: the same file in every shard.
+          BOOK=$(cd ctrl && OPENINGS=v1 bash scripts/openings.sh "$PWD/target/release/MoruMori-1")
+          ROUNDS=$(( GAMES / 2 ))
+          START=$(( SHARD * ROUNDS + 1 ))
+          CONC=$(( NPROC > 1 ? NPROC - 1 : 1 ))
+          echo "book $BOOK ($(grep -c . "$BOOK") lines), openings $START..$(( START + ROUNDS - 1 )) of seed $SEED, $CONC at a time"
+          per_opp='{}'
+          for name in $(jq -r '.[].name' <<<"$ENGINES"); do
+            t=$(date +%s)
+            # One gauntlet per opponent: it meets cand and ctrl in turn, each
+            # pairing two games on one opening with colours reversed.
+            ~/fastchess/fastchess -tournament gauntlet -seeds 1 \
+              -engine cmd=$PWD/opp/engine-$name/engine dir=$PWD/opp/engine-$name name=$name \
+              -engine cmd=$PWD/cand/target/release/MoruMori-1 name=cand \
+              -engine cmd=$PWD/ctrl/target/release/MoruMori-1 name=ctrl \
+              -each tc=$TC option.Hash=64 option.Threads=1 \
+              -openings file=$BOOK format=epd order=random start=$START -srand $SEED \
+              -games 2 -rounds $ROUNDS -repeat \
+              -event "MoruMori-1 gauntlet $NAME $TC shard $SHARD/$SHARDS cand=$CAND_REF ctrl=$CTRL_REF" \
+              -pgnout file=$OUT/$name.pgn \
+              -concurrency $CONC -recover -ratinginterval 0 2>&1 | tee "$OUT/$name.log"
+            per_opp=$(jq -c --arg k "$name" --argjson v $(( $(date +%s) - t )) '.[$k] = $v' <<<"$per_opp")
+          done
+          T3=$(date +%s)
+          jq -n --arg name "$NAME" --argjson run_id "$GITHUB_RUN_ID" --argjson shard "$SHARD" --argjson shards "$SHARDS" \
+            --arg set "$SET" --arg tc "$TC" --argjson games "$GAMES" --arg seed "$SEED" --argjson start "$START" \
+            --arg book "$(basename "$BOOK")" --arg book_sha256 "$(sha256sum "$BOOK" | cut -d' ' -f1)" \
+            --arg cpu "$CPU" --argjson nproc "$NPROC" --argjson concurrency "$CONC" \
+            --arg cand_ref "$CAND_REF" --arg cand_sha "$(git -C cand rev-parse HEAD)" --arg cand_net "$CAND_NET" --argjson cand_bench "$CAND_BENCH" \
+            --arg ctrl_ref "$CTRL_REF" --arg ctrl_sha "$(git -C ctrl rev-parse HEAD)" --arg ctrl_net "$CTRL_NET" --argjson ctrl_bench "$CTRL_BENCH" \
+            --argjson setup $((T1 - T0)) --argjson build $((T2 - T1)) --argjson games_s $((T3 - T2)) --argjson per_opp "$per_opp" \
+            '{name: $name, run_id: $run_id, shard: $shard, shards: $shards, set: $set, tc: $tc, games: $games, seed: $seed,
+              opening_start: $start, book: $book, book_sha256: $book_sha256, cpu: $cpu, nproc: $nproc, concurrency: $concurrency,
+              cand: {ref: $cand_ref, sha: $cand_sha, net: $cand_net, bench: $cand_bench},
+              ctrl: {ref: $ctrl_ref, sha: $ctrl_sha, net: $ctrl_net, bench: $ctrl_bench},
+              seconds: {setup: $setup, build: $build, games: $games_s, per_opponent: $per_opp}}' > "$RUNNER_TEMP/meta.json"
+          python3 lane/scripts/gha_gauntlet.py summarize --dir "$OUT" --engines opp --meta "$RUNNER_TEMP/meta.json" --out "$OUT/summary.json"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shard-${{ matrix.shard }}
+          path: out/
+          if-no-files-found: warn

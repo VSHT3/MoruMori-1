@@ -325,6 +325,9 @@ no key); copy by pulling from nimue (`scp vivien:...`).
 
 ## Speed
 
+Stage 1 measurements; later rounds below ("Change finding, second round",
+"Row application, second round").
+
 `bench` (depth 13, 24 positions), format-3 bundle `qs768kb4.nnue` for the
 piece part in both builds. "Zero rows" (`MORUMORI_THREAT_ROWS=zero`)
 writes zeros into every threat row: the threat build then searches exactly
@@ -485,13 +488,19 @@ Built and checked:
   pass on ARM (NEON) and on nimue (AVX2).
 
 Unfinished:
-- Strength of `v-thr-lab100`: no games played yet (stage 2 above).
-- Trainer speed: 0.56M positions/s against 1.71M; the GPU threat search is
-  unoptimised (int64 everywhere, one pass per view).
-- Speed 0.61 of plain. Next candidates: indexing both views in one pass,
-  fixed-count kernels for the common row counts, AVX-512 (where the
+- Strength at full size: `v-thr-lab100` (844M records) against `v-lab100`
+  at node clock 60+0.6, the threat build charged 1107 against 1724 nodes
+  per ms: 521 wins, 472 losses, 834 draws after 1,827 games (+9.3, LLR
+  2.68 of 2.94 at 2026-12-18 05:50 UTC). A full-size student on 0.2.7's
+  recipe is training.
+- Trainer speed: 1.10M positions/s without a teacher, 0.74M with one, on
+  an A10 (see "Trainer speed"); 3.9M on an H100 with the teacher, plain
+  5.95M.
+- Speed 0.644 of plain on x86, about 0.63-0.65 on ARM (see "Row
+  application, second round"). What is left is mostly loading the rows
+  (memory about 9-11%, the rest load-bound). AVX-512 (where the
   byte-permute change finding may pay; on NEON it did not, see "Change
-  finding, second round").
+  finding, second round") and fewer rows per evaluation are what remains.
 - Pawn pairs: designed only.
 - Clock: the decision belongs at 60+0.6 (or the node clock at each
   build's own measured rate), after a network exists.
@@ -499,6 +508,48 @@ Unfinished:
   nimue ran at load average 26 on the core-15 hyperthread. nimue's
   `~/.cargo/bin/cargo` does not exist there; the system `cargo` 1.100.1
   was used.
+
+## Row application, second round (2026-12-18, branch `speed/thr-apply`)
+
+Three exact changes (threat bench 1,019,208 and plain 1,137,055 after
+each; `cargo test --release --features threats` passes on NEON and AVX2):
+
+- Row kernels without the per-call list of (rows, sign): a const-generic
+  `same_sign` called once for the added and once for the removed rows
+  (the list was read back from the stack every tile, 2.1% of samples).
+  On AVX2 the last odd added row and the last odd removed row go as one
+  pair, the removed one negated; that is exact only without -128 in a
+  row, so loading now refuses -128 in piece and threat rows (the trainer
+  writes -127..127).
+- AVX2 tiles of twelve registers (192 values; 96 of each half when fused
+  with the products): four passes over the row lists instead of six.
+  NEON with 24 registers measured level and keeps 16.
+- x86: two prefetches per threat row as soon as its index is known. On
+  ARM level, so off there.
+
+| Machine | Before | After | Plain | Ratio |
+|---|---|---|---|---|
+| x86 EPYC 7763 (idle codespace), 9 alternating runs, medians | 1.302M | 1.366M | 2.121M | 0.614 -> 0.644 |
+| ARM M2, 9 runs, load average 11-13 (indicative) | 1.894M | 2.018M | 3.107M | 0.610 -> 0.650 |
+
+Per change: kernels +1.7% ARM / +1.4% x86; tiles +3.6% x86 (9.0 -> 7.5 ns
+a row in a microbenchmark); prefetch +1.5% x86.
+
+Where the rest goes (zero threat rows, so the plain tree; ratio to plain,
+ARM / x86): no changes recorded and no rows 0.90-0.94 / 0.956; changes
+recorded 0.83 / 0.846; recorded and indexed 0.78 / 0.788; all threat rows
+folded into 64 (L1) 0.656 / 0.656; complete about 0.60 / 0.591. A kernel
+that only loads and adds bytes takes 65% of the real one's time on x86.
+
+Tried and dropped (all exact): byte sums of rows before widening (ARM
+-10% in the engine; x86 -2.4%, the sorting alone cost as much as the
+kernel saved); skipping all-zero rows (none in bench); cancelling
+add/remove pairs within a ply (0.09 per push); prefetching all lines,
+or the other view's rows, or indexing both views first (ARM -4% to +0.6%,
+x86 -0.8% to level); NEON `ld1 x4` loads (-8%); one loop padded to the
+longer list (-3 to -20%); `cvtepi8` widening per row on x86 (-8%); a
+49 KB index-offset table (-0.8%); one pass over the changes for both
+views (ARM +0.9% / +1.1% then unreadable under load, x86 level).
 
 ## Trainer speed (2026-12-18, branch `speed/thr-trainer`)
 

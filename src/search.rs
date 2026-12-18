@@ -605,15 +605,6 @@ impl Worker {
             + hist_entry(&self.cont_hist, rows[2] + pt)
     }
 
-    fn update_cont(&mut self, pos: &Position, mv: Move, rows: &[usize; 3], bonus: i32) {
-        let pt = pos.piece_on(mv.from()) * 64 + mv.to();
-        for &row in rows {
-            if row != CONT_NONE * 768 {
-                gravity(&mut self.cont_hist[row + pt], bonus);
-            }
-        }
-    }
-
     fn update_quiet(&mut self, pos: &Position, mv: Move, rows: &[usize; 3], bonus: i32, threats: u64) {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
         gravity(&mut self.main_hist[main_index(pos.stm, threats, mv)], bonus);
@@ -1288,10 +1279,6 @@ impl Worker {
                     new_depth -= (score < best_score + lmr_shallower()) as i32;
                     if d < new_depth {
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
-                        if f_post_lmr() != 0 && quiet {
-                            let bonus = (hist_mult() * new_depth - hist_sub()).min(hist_max());
-                            self.update_cont(pos, mv, &rows, if score > alpha { bonus } else { -bonus });
-                        }
                     }
                 }
             } else if !full_window {

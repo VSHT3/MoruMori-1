@@ -66,7 +66,7 @@ marked *uncertain*.
 | `f_fh_damp` | -0.8 +/- 11.4 | inconclusive |
 | `f_nmp_cut` | +0.3 +/- 17.1 | inconclusive |
 | `f_hindsight` | +11.3 +/- 21.7, stopped; -0.7 +/- 4.6 in the factorial screen | inconclusive |
-| `f_post_lmr` | +6.2 +/- 4.6 in the factorial screen, +3.1 +/- 4.7 node clock 3+0.03 | open |
+| `f_post_lmr` | +6.2 +/- 4.6 in the factorial screen, +3.1 +/- 4.7 node clock 3+0.03; -0.2 +/- 6.9 node clock 60+0.6 (2,000 games) | rejected |
 | `f_threat_hist` | +6.7 +/- 4.6 in the factorial screen; with a larger malus +4.0 +/- 4.2 node clock 3+0.03; the branch with both lost on the clock | open |
 | `f_qs_see` | +5.1 +/- 4.6 in the factorial screen | open |
 | `f_smp_vote` | smoke test only | open |
@@ -369,8 +369,30 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - 2026-12-17: real clock 10+0.1 on oci5, book v3, SPRT `0 10`: -6.1 +/- 8.2
   after 682 games (289 W, 92 D, 301 L), LLR -1.38; stopped undecided to free
   the machine. Queued again on v4.
-- Verdict: open.
-- Code: added `50f5879`, in `main`, off.
+- 2026-12-18: node clock 60+0.6 on the free GitHub lane (10 runners, each
+  build at its own rate, Hash 256, v4 book, SPRT `0 10`, branch
+  `try/post-lmr` with the switch on): **-0.17 +/- 6.85**, 2,000 games
+  (510-511-979), Ptnml [2, 197, 601, 200, 0], LLR -0.89. Nothing at the
+  clock that matters; the screen's +6 was the short clock's.
+- Verdict: rejected.
+- Code: added `50f5879`; deleted from `main` on 2026-12-18 (see the
+  commit that records this); `try/post-lmr` keeps it switched on.
+
+### Hard time stop at 6 per-move budgets instead of 4
+
+- Date: 2026-12-18.
+- What and why: the search stops at 4 times its per-move budget (and never
+  past 0.6 of the clock). The gauntlet games ended with 12-21 s unused
+  against 5-6 s for the opponents, so a later hard stop might let the
+  search finish iterations it now abandons.
+- Measured: node clock 60+0.6 on the free GitHub lane (10 runners, each
+  build at its own rate, Hash 256, v4 book, SPRT `0 10`): **-1.74 +/-
+  3.70**, 2,000 games (480-490-1,030), Ptnml [1, 61, 885, 53, 0], LLR
+  -2.02. 885 of the 1,000 pairs repeated the same two results: at this
+  clock the hard stop almost never binds, so it is not where the unused
+  time comes from.
+- Verdict: rejected.
+- Code: branch `try/tm-hard6` (`6e7262a`), not merged.
 
 ### `f_threat_hist`: history split by attacked squares
 

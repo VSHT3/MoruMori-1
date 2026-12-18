@@ -1,0 +1,12 @@
+# Placeholder so `gh workflow run match.yml --ref tools/gha-lane` can find the
+# workflow: GitHub dispatches only workflows that exist on the default branch.
+# The real one is on tools/gha-lane until its test runs pass.
+name: Match
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  stub:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Dispatch with --ref tools/gha-lane"

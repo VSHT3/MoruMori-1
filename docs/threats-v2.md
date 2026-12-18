@@ -399,6 +399,96 @@ bookkeeping that exists even with no threats (row lists of variable length
 where the plain build has fixed ones, the threat enumeration at refreshes,
 the two cache syncs of a kept bucket change).
 
+## Speed work, 2026-12-18 (branch `speed/thr-infer`)
+
+Network `v-thr-lab100` against `v-lab100`; every build searched bench
+1,019,208 nodes and gave the same `eval` on 8,238 positions. One change
+held: rows read as one stream (below). Everything else tried was neutral or
+slower, and the reason is in the two tables that follow.
+
+**Where the time goes.** `scripts/profsplit.py` (samply + atos, by chain of
+inlined functions; Mac, bench 16): search and the rest 37%, row add/sub
+25%, accumulator load/store and products 10%, change finding 7.5%, output
+layers 7%, indexing and row lists 6%, refresh and bucket changes 4%, rest
+of evaluate 2%, push 1%. A profile overstates what removing a part gains,
+so the parts were also switched off one at a time in a build whose threat
+rows are zeros (`--features threats`, `MORUMORI_THREAT_ROWS=zero`, plain
+network: the same tree, 1,137,055 nodes, whatever is switched off):
+
+| Per node | Mac M3, ns | nimue E-core, cycles (instructions) |
+|---|---|---|
+| plain build | 251 | 1942 (3150) |
+| threat build with no change finding, no indexing, no threat rows, bucket changes as plain refreshes | 274 (+24) | 2173 (+231; 3755) |
+| + bucket changes kept through the cache | 280 (+6) | 2252 (+79) |
+| + change finding at every move | 309 (+24) | 2464 (+212; +318) |
+| + indexing for both views | 325 (+17) | 2686 (+222; +496) |
+| + the threat rows themselves | 409-412 (+86) | 3728 (+1042; +980) |
+
+So of the 158 ns (1786 cycles) a node costs more than in the plain build,
+the rows are 54% (58%), change finding 15% (12%), indexing 11% (12%), and
+20% (17%) is machinery that the plain build does with fixed-shape code.
+With no threat rows at all the ratio to plain would be 0.76 on the Mac.
+Threat rows that touched only part of the accumulator (same tree, Mac):
+512 of 768 columns 0.62, 384 0.64, 256 0.68, 128 0.70, none 0.76: a row's
+cost is far from proportional to its width (its first cache lines cost
+most).
+
+**What a row costs.** A stand-alone copy of the NEON kernel on rows that
+sit in the first-level cache: 6.2 ns a row for a fixed shape, which is the
+throughput of four vector units (two operations per row per 16 bytes), and
+84 ns for a ply of the bench's mix (8.35 rows, accumulator in and out
+included); 106 ns when the rows come from the second-level cache. The
+engine is within a quarter of that. In bench 33,480 of the 59,808 rows are
+used, 4,000 of them (3 MB) for 83% of the uses and 8,000 for 94%. With all
+rows folded into 1,024 the Mac is 5% faster, into 128 7%: that is all
+memory has to give there. On the E-core the row loads were the hottest
+instructions of the whole program, which the one change that held
+addresses.
+
+| Change (each against the build before it) | Mac nps | nimue E-core, cycles per node | Kept |
+|---|---|---|---|
+| Rows stored so that each is read as one stream (the two 64-value stretches of a step next to each other) instead of two streams 384 bytes apart | 2.510M -> 2.523M (+0.5%) | 3555 -> 3383 and 3534 -> 3385 (-4.5%), quartiles apart | yes (9ac58ea) |
+| Change finding without branches on piece types, one loop per step with every change written and kept by a flag | -1% | -2.5 mispredictions and +271 instructions per node, cycles equal | no |
+| Change finding only when a view at or below the ply is evaluated (67% of pushes), from a board kept at the push | 0.0% | -115 instructions per node, cycles +0.2% to +1.4% | no |
+| The same with a pointer to the parent position instead of a copy | -1.2% | +0.2% | no |
+| Indexing both views at the push (rows known early) | -0.5% | +2.1% | no |
+| The same with the rows asked for from memory at the push: all 12 lines / 2 lines | -7% / -0.7% | +5.1% / +1.6% | no |
+| Rows asked for when their indices are worked out, all lines / first line of each half | -2.7% / -0.2% | -0.9% / -0.3% | no |
+| Both views' last ply listed and asked for before either is computed, none / all / 2 / 4 lines | -0.5 / -2.4 / +0.2 / 0.0% | +1.5 / +1.1 / -0.1 / +0.8% | no |
+| The next step's lines of every row asked for inside the loop (after the one-stream layout) | -2.4% to -6.3% | +3% to +7% | no |
+| Rows 64 bytes off a 128-byte boundary | | +0.4% | no |
+| Rows in order of how often bench uses them (fewer pages), zero rows | 0.0% | | no |
+| AVX2: small rows (no weight above 63) summed in pairs as bytes before the interleaving, four rows per interleaving | | +7.9% cycles, +590 instructions per node as written (the sign of a list stayed a branch per 32 bytes); not taken further | no |
+| NEON kernel variants in the stand-alone copy: rows summed as bytes in groups bounded by their largest weights (5 groups for 8.35 rows) 96 ns against 84; one kernel per shape, 81 of them, chosen once 85.6; lists padded to equal length with a row of zeros 94-100 | | | no |
+
+Why moving work does not pay (an inference from the rows above, not
+measured directly): the search asks memory for the child's hash entry, then
+pushes; whatever the push does runs while that entry is on its way, so
+change finding at the push is nearly free and deferring it gains nothing.
+Asking for rows early costs more than it saves on both machines: most rows
+are in the second-level cache already, and a third of the pushes are never
+evaluated.
+
+**Ratio to plain**, before -> after this branch: Mac 0.636 -> 0.639 (3.948M
+plain, 2.510M -> 2.523M); nimue E-core 28 by cycles per node 0.551 -> 0.575
+(plain 1948, threats 3534 -> 3385; bench nps there 0.988M -> 1.042M against
+1.53M-1.84M for plain, the core being shared with data generation). The
+0.64 measured earlier on nimue was on a large core's second thread; on an
+efficiency core the threat build was at 0.55.
+
+**What would move it.** Not the inference code: the row arithmetic is at
+the throughput of the vector units on the Mac, and the bookkeeping is 26%
+of the extra cost with nothing in it that gave a measurable gain when
+removed or moved. A design change is needed, and the tables say which:
+fewer rows per evaluation (a smaller change list: 6.4 changes a move now),
+or rows that feed a part of the accumulator only (256 columns: 0.68 on the
+Mac, before any gain from smaller tables), or a narrower accumulator paid
+for by the threat inputs (the plain cost falls too, so the ratio alone
+does not show it). Still open in the code: the AVX2 byte sums done with the
+sign fixed at compile time; the accumulator itself stored in the order it
+is worked on (two streams fewer per step); the same one-stream layout for
+the plain build's rows, which read two streams as well.
+
 ## Status and what is unfinished
 
 Built and checked:

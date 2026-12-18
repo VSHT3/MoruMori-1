@@ -1598,6 +1598,35 @@ Architecture and size, output size, quantisation.
 - Code: branch `experiment/tree-lab` (`oracle` in `src/nnue.rs`,
   `train/treelab/gate.py`).
 
+### Threat inputs v2: speed of the inference path
+
+- Date: 2026-12-18. Branch `speed/thr-infer`; details and tables in
+  `docs/threats-v2.md`, "Speed work, 2026-12-18".
+- What and why: `v-thr-lab100` won at a long node clock at 0.64 of the
+  plain engine's speed, so the threat build's evaluation was profiled and
+  its largest parts attacked, results unchanged (bench 1,019,208, `eval`
+  identical on 8,238 positions, tests green on NEON and AVX2).
+- Measured: bench nps on the Mac (M3), medians of 15-21 alternating runs;
+  on nimue an efficiency core (`taskset -c 28`, nice, load 35), user cycles
+  per node from `perf stat` with start-up taken off, 9-15 alternating runs
+  (the wall clock there is noisy).
+- Result: one change held. Rows stored so that each is read as one stream:
+  nimue 3534 -> 3385 cycles per node (-4.5%, ratio to plain 0.551 ->
+  0.575), Mac +0.5% (0.636 -> 0.639). Neutral or slower: change finding
+  without branches, change finding only for evaluated plies (with a copy
+  or a pointer), indexing at the push, asking memory for rows at four
+  different moments, rows in order of use, AVX2 byte sums of small rows as
+  written (+7.9% cycles), and three variants of the NEON kernel.
+- Learned: switched off one at a time on the same tree, the extra cost of a
+  node is rows 54-58%, change finding 12-15%, indexing 11-12%, fixed
+  machinery 17-20%; without any threat rows the ratio would be 0.76 on the
+  Mac. The row kernel runs at the throughput of the vector units. Deferring
+  work from the push gains nothing (probably because it runs while the
+  child's hash entry is fetched). The ratio needs a design change:
+  fewer changes per move, or threat rows that feed part of the accumulator.
+- Verdict: layout adopted on the branch (9ac58ea); the rest rejected.
+- Code: `speed/thr-infer`; `scripts/profsplit.py` for the profile.
+
 ## Training
 
 Recipe, loss, schedule.

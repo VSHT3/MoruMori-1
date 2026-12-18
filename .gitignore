@@ -9,3 +9,24 @@ __pycache__/
 nets/*
 !nets/MoruMori-1.nnue
 config.json
+# Private to the developers, kept out of the public repository.
+results/
+AGENTS.md
+CLAUDE.md
+COORDINATION.md
+MOTIVATION.md
+MACHINES.md
+TODO.md
+PRODUCT.md
+docs/research/
+docs/inventor.md
+docs/openbench.md
+scripts/hosts.conf
+scripts/fleet.sh
+scripts/farm.sh
+scripts/kaggle/
+scripts/kaggle_*.sh
+scripts/openbench.py
+scripts/qlane.sh
+dashboard/fleet.py
+dashboard/fleet.json

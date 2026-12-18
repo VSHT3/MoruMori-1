@@ -4,9 +4,7 @@ Every idea MoruMori-1 has measured, adopted or not, so that nobody repeats
 a failed experiment and a promising one can be picked up where it stopped.
 A rejected feature is deleted from `main`; its record lives here, with the
 commit that deleted it or the branch that keeps its code. `HISTORY.md` has
-the full tables and the story by version; `COORDINATION.md` (its log, and
-git history before 2026-12-17) has the messages in which most of these
-results were first reported.
+the full tables and the story by version.
 
 ## Adding an entry
 
@@ -3332,8 +3330,7 @@ node count unchanged unless noted.
 ## Built or proposed, never measured
 
 Ideas with code but no result, or only proposed, so that nobody takes
-them for tested. Sources in `TODO.md`, `docs/search-audit.md` and
-`COORDINATION.md` (git history before 2026-12-17).
+them for tested. Sources in `docs/search-audit.md` and our private notes.
 
 - Built, not measured: `openings2` (eight-ply openings filtered by our
   search, `69a64e7`); endgame bitbases KPK/KRK/KQK (unfinished branch,

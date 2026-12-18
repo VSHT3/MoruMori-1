@@ -14,18 +14,12 @@ from arena import arena, models
 from progress import against, rounds
 from measure import network
 from rankings import rankings
-from fleet import fleet
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+BIND = '127.0.0.1'
 PORT = int(os.environ.get('MORUMORI_DASHBOARD_PORT', 8765))
-HOSTS = (f'127.0.0.1:{PORT}', f'localhost:{PORT}')
-# MORUMORI_DASHBOARD_BIND (an address, e.g. the machine's Tailscale one) lets the other people of the
-# tailnet read the page; MORUMORI_DASHBOARD_NAMES lists the names they reach it by (nimue,
-# nimue.tail1234.ts.net). Only this computer itself may start or move a game (POST).
-BIND = os.environ.get('MORUMORI_DASHBOARD_BIND', '127.0.0.1')
-VIEWERS = HOSTS + tuple(f'{name}:{PORT}' for name in [BIND, *os.environ.get('MORUMORI_DASHBOARD_NAMES', '').split(',')]
-                        if name and name != '127.0.0.1')
+HOSTS = (f'{BIND}:{PORT}', f'localhost:{PORT}')
 # Lines of the self-play journal further apart than this count as a pause, not generation time.
 PAUSE = 600
 lock = Lock()
@@ -151,7 +145,7 @@ def stats_tag():
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.headers.get('Host') not in VIEWERS:
+        if self.headers.get('Host') not in HOSTS:
             return self.send_error(403)
         tag = None
         if self.path == '/':
@@ -185,10 +179,6 @@ class Handler(BaseHTTPRequestHandler):
             mime = 'application/json'
         elif self.path == '/game':
             body = json.dumps(arena.snapshot()).encode()
-            mime = 'application/json'
-        elif urlsplit(self.path).path == '/fleet':
-            # ?room keeps the read-only prober going; without it the last answer is returned as it is.
-            body = json.dumps(fleet.snapshot(room=urlsplit(self.path).query == 'room')).encode()
             mime = 'application/json'
         else:
             return self.send_error(404)
@@ -237,8 +227,7 @@ if __name__ == '__main__':
     with ThreadingHTTPServer((BIND, PORT), Handler) as server:
         url = f'http://{BIND}:{PORT}/'
         print(url, flush=True)
-        if BIND == '127.0.0.1':
-            webbrowser.open(url)
+        webbrowser.open(url)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

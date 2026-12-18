@@ -12,8 +12,8 @@
 #   position alternates through BUDGETS from one segment to the next, so the
 #   data of one run can also answer which budget is worth more.
 #
-#   The trainer takes the BASE files, every finished segment and whatever
-#   scripts/farm.sh has pulled from other machines, trains a network on all
+#   The trainer takes the BASE files, every finished segment and any .bin
+#   files placed in data/farm/ (self-play from other machines), trains a network on all
 #   of it, and plays it at fixed nodes against the best network (to decide)
 #   and against the network the run started from (to draw the curve). Fixed
 #   nodes do not care that the generator is using every core. A network that
@@ -35,7 +35,6 @@
 #   THREADS   generator threads                    (30)
 #   GEN_OPTS  more options for the generator       ("", for instance "siblings 1000";
 #             the binary in GEN_BIN must know them)
-#   FARM      other machines to pull data from     ("", see scripts/farm.sh)
 #   PROMOTE   Elo over the best network to promote (7)
 #   MIN_FREE_GB  stop generating below this much free disk (15)
 set -euo pipefail
@@ -54,7 +53,6 @@ SEGMENT=${SEGMENT:-20000000}
 BUDGETS=(${BUDGETS:-2500 1250})
 GEN_OPTS=${GEN_OPTS:-}
 THREADS=${THREADS:-30}
-FARM=${FARM:-}
 PROMOTE=${PROMOTE:-7}
 MIN_FREE_GB=${MIN_FREE_GB:-15}
 PYTHON=${PYTHON:-.venv/bin/python}
@@ -104,7 +102,6 @@ train() {
       continue
     fi
     seen=${#segs[@]}
-    for host in $FARM; do scripts/farm.sh pull "$host" >> "$LOOP/log.txt" 2>&1 || true; done
     nets=("$NETS"/r[0-9]*.nnue)
     name=r$(printf %03d $(( ${#nets[@]} + 1 )))
     # shellcheck disable=SC2086
@@ -176,7 +173,7 @@ case ${1:-} in
       echo "start ($START)" > "$LOOP/best.txt"
     fi
     say "loop started: until $(date -d "@$until" '+%m-%d %H:%M'), segments of $SEGMENT at ${BUDGETS[*]} nodes," \
-        "generator $GEN_BIN, start network $START, farm '${FARM}'"
+        "generator $GEN_BIN, start network $START"
     setsid nohup "$0" _generate > "$LOOP/gen.out" 2>&1 < /dev/null &
     setsid nohup "$0" _train > "$LOOP/train.out" 2>&1 < /dev/null &
     ;;

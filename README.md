@@ -5,29 +5,28 @@ evaluation network and network trainer, with no code or weights taken from
 other engines. The network learns only from games MoruMori-1 plays against
 itself.
 
-**Damián, Alex and coding agents: read [AGENTS.md](AGENTS.md) first.**
-Only our own model, games, generated openings and evaluation data. No
-downloaded games or models, including for tuning or testing. The bundled
-network comes from [our own 10.5M self-play positions](https://github.com/VSHT3/morgana/commit/a3b3603).
-That commit reports +72 ±44 Elo over 200 games for the earlier 8.8M
-checkpoint, not the bundled one. Historical self-play game counts are unknown.
+Written by Damián and Alex (VSHT3), with AI coding assistance.
+Licensed under the GNU GPL v3 (`LICENSE`).
+
+Training and tuning use only our own self-play games, generated openings
+and networks: no downloaded games, books, tablebases or outside weights.
+Outside engines are used only as measurement opponents.
 
 ## CCRL release
 
 `python3 scripts/ccrl.py prepare` on a clean current `main` builds or retrieves
-a **private** GitHub Actions artifact and writes the Windows x64 AVX2 ZIP,
+a GitHub Actions artifact and writes the Windows x64 AVX2 ZIP,
 `subject.txt` and `post.txt` under `data/ccrl/`. Requires Python 3.11+ and
 a current `gh` signed in with Actions access. The workflow is manual,
 read-only and runs release tests, full perft, UCI clock/NNUE checks and
-the benchmark on Windows. The private download and preview link are not
-for testers. If the artifact expires, prepare builds it again.
+the benchmark on Windows. The artifact and preview link are not for
+testers. If the artifact expires, prepare builds it again.
 
-Only on explicit publication approval, `python3 scripts/ccrl.py publish`
-uploads the tested ZIP to the signed-in publisher's separate public
-`MoruMori-1-releases` repository. It creates that binary-only repository
-if needed and verifies the anonymous download against the local SHA-256.
-Never make this source repository public. Coordinate one publisher per
-version. Never replace a released asset; bump the version for a new build.
+`python3 scripts/ccrl.py publish` uploads the tested ZIP to the signed-in
+publisher's separate `MoruMori-1-releases` repository. It creates that
+binary-only repository if needed and verifies the anonymous download
+against the local SHA-256. One publisher per version. Never replace a
+released asset; bump the version for a new build.
 
 The script does **not** post to CCRL. After verifying the release, use
 the generated title and body in a [new CCRL Public topic](https://kirill-kryukov.com/chess/discussion-board/posting.php?mode=post&f=7).
@@ -56,48 +55,6 @@ This runs a separate single-thread depth-13 benchmark and stores
 as a reference. Supported Macs report estimated whole-process power,
 not neural-network-only power or training energy. The statistics never
 start a search, poll a running engine or change its settings.
-
-**Compute room** (top right) shows every machine in `scripts/hosts.conf`
-as a box with one light per thread. Each light shows what that thread is
-doing: self-play, a match, a rescore or training. Fans turn with the load,
-and GPU fans turn at the card's own fan speed. A trainer shows under its
-GPU: how much of its data it has read before the first step (the GPU waits
-until then), then how far it is and the time left. Every box is wired to the
-fleet's self-play rate in the middle, and so are the Kaggle and Modal
-accounts, lit while one of their sessions or apps runs. Each account shows
-how much it has left: Oracle and Modal spend and Kaggle hours are read
-live, and the rest is worked out from the figures in
-`dashboard/fleet.json`. Training machines and those with more than 64
-threads get a full-width box. Kaggle accounts marked `no_gpu` there share
-one box and stay out of the GPU hours. A Codespace's state shows only on a
-dashboard run under its owner's `gh` login. **Storage**, at the bottom, is Nimue's `data/`,
-where the copy loops gather every machine's self-play: how much each
-provider made, the rescored copies, earlier runs, the rest of the disk and
-the free space, and how long until the disk guard stops the copies at the
-fleet's current rate. Hover a box or a part of the bar for its details.
-
-Every box also says **who uses it and for what**: the owner of its claim
-(`scripts/fleet.sh claim`) and the rows of `COORDINATION.md`'s "In flight"
-table whose "Where" names it, as pushed to `origin/main` (the page fetches
-it at most every 5 minutes). **What we are doing** lists those rows by
-owner, and **Budgets and hours** lists every account in
-`dashboard/fleet.json`: what it gives (threads, GPUs, Kaggle GPU, CPU and
-TPU sessions), what is left, what runs on it now, and when it renews or
-ends. Rented vast.ai boxes are found live (the `vastai` CLI on Nimue) and
-shown and asked like the other machines; `fleet.sh` does not manage them.
-To let the rest of the tailnet read the page, start the
-server with `MORUMORI_DASHBOARD_BIND` set to the machine's Tailscale
-address (and `MORUMORI_DASHBOARD_NAMES` to the names people use for it);
-games can then still be started only from that machine itself.
-
-The room asks the machines only while it is open and stops 10 seconds
-after it closes. It goes through one ssh session to Nimue
-(`MORUMORI_FLEET_VIA`, default `nimue`). The probe only reads, runs
-at the lowest priority and stays off Nimue's match cores. oci5 and oci6,
-and any machine playing a real-clock match, are asked at most once every
-5 minutes. Kaggle sessions and Modal apps are asked at most every
-2 minutes, Nimue's `data/` every minute, spend and quotas every 30.
-Without access to Nimue the room shows the machines without live numbers.
 
 **Models** lists each `v*` tag with the results its HISTORY entry reports.
 **Play** opens a board: play any released version, or pick two versions
@@ -145,12 +102,12 @@ separately. Training positions are not games. Old training binaries have
 no reliable game boundaries. External UCI clients must supply match PGNs;
 the engine cannot see a GUI's final result. Keep original logs in `data/`.
 
-To share runs, each developer runs `python3 dashboard/snapshot.py` and
-commits their summary in `results/`. Pull each other's summaries. Each
-computer replaces its own snapshot; the dashboard uses live logs instead
-of that computer's snapshot. Keep `data/source` with its logs. Don't copy
-games already shared by another machine. The training curve joins sources
-in order of their first recorded game, not by elapsed time.
+`python3 dashboard/snapshot.py` writes this computer's totals to
+`results/<id>.json` (not tracked in git); copy other machines' snapshots
+there to combine runs. Each computer replaces its own snapshot; the
+dashboard uses live logs instead of that computer's snapshot. Keep
+`data/source` with its logs. The training curve joins sources in order of
+their first recorded game, not by elapsed time.
 
 Run `scripts/elo.sh target/release/MoruMori-1 1+0.01 100` with fastchess
 on PATH and a full Git checkout. On the first run it builds and caches

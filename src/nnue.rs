@@ -44,6 +44,9 @@ const VERSION: u32 = 3;
 const HEADER: usize = 64;
 /// Header word 13 of a file with the threat inputs of docs/threats-v2.md.
 const THREAT_SET: u32 = 2;
+/// Bit 8 of header word 13: pawn-pair rows follow the threat rows.
+#[cfg_attr(not(pawn_pairs), allow(dead_code))]
+const PAWN_PAIRS: u32 = 1 << 8;
 
 /// One input weight: 16 bits in format 2, 8 in format 3.
 #[cfg(not(sparse_net))]
@@ -57,6 +60,8 @@ mod sparse;
 
 #[cfg(all(threats, not(sparse_net)))]
 compile_error!("--features threats needs a format 3 network: build with MORUMORI_BUNDLE=<format 3 .nnue>");
+#[cfg(all(pawn_pairs, not(threats)))]
+compile_error!("pawn pairs need the threat build");
 
 /// Threat inputs (docs/threats-v2.md): the accumulator stack's threat parts.
 #[cfg(threats)]
@@ -93,6 +98,9 @@ pub struct Network {
     /// `THREAT_HIDDEN` numbers of the same accumulator as the piece rows.
     #[cfg(threats)]
     threat_weights: [[i8; THREAT_HIDDEN]; crate::threats::FEATURES],
+    /// The same for each pawn-pair feature.
+    #[cfg(pawn_pairs)]
+    pair_weights: [[i8; THREAT_HIDDEN]; crate::pawn_pairs::FEATURES],
     /// Centipawns per unit of the network's output, in 1024ths.
     out_scale: i64,
 }
@@ -156,8 +164,12 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
         ));
     }
     let body = &bytes[HEADER..];
-    // Header word 13: the threat inputs whose rows follow the rest (format 3).
-    let threat_set = word(13);
+    // Header word 13: the threat inputs whose rows follow the rest (format 3),
+    // and in bit 8 whether pawn-pair rows follow those.
+    let (threat_set, pairs) = (word(13) & !PAWN_PAIRS, word(13) & PAWN_PAIRS != 0);
+    if pairs && threat_set != THREAT_SET {
+        return Err(format!("network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x})", word(13), THREAT_SET | PAWN_PAIRS));
+    }
     let threat_bytes = match threat_set {
         0 => 0,
         #[cfg(threats)]
@@ -178,8 +190,17 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
         }
         n => return Err(format!("network threat input set {n} is unknown (this source reads 0 and {THREAT_SET})")),
     };
-    if body.len() != BODY + threat_bytes {
-        return Err(format!("network file holds {} bytes of weights, expected {}", body.len(), BODY + threat_bytes));
+    // Pawn-pair rows, as wide as the threat rows.
+    #[cfg(pawn_pairs)]
+    let pair_bytes = if pairs { crate::pawn_pairs::FEATURES * THREAT_HIDDEN } else { 0 };
+    #[cfg(not(pawn_pairs))]
+    let pair_bytes = if pairs {
+        return Err("the network has pawn-pair inputs: build the engine with it bundled (MORUMORI_BUNDLE=<file>)".into());
+    } else {
+        0
+    };
+    if body.len() != BODY + threat_bytes + pair_bytes {
+        return Err(format!("network file holds {} bytes of weights, expected {}", body.len(), BODY + threat_bytes + pair_bytes));
     }
     // The struct is plain arrays; any padding stays zero.
     let layout = std::alloc::Layout::new::<Network>();
@@ -192,8 +213,10 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     };
     #[cfg(sparse_net)]
     sparse::fill(&mut net, &body[..BODY], word(12))?;
-    #[cfg(threats)]
+    #[cfg(all(threats, not(pawn_pairs)))]
     threat_acc::fill_rows(&mut net, (threat_set != 0).then(|| &body[BODY..]))?;
+    #[cfg(pawn_pairs)]
+    threat_acc::fill_rows(&mut net, (threat_set != 0).then(|| &body[BODY..BODY + threat_bytes]), pairs.then(|| &body[BODY + threat_bytes..]))?;
     #[cfg(not(sparse_net))]
     fill(&mut net, body, word(12) as i32)?;
     Ok(net)

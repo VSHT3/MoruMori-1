@@ -17,6 +17,9 @@
 //
 //   MORUMORI_BUNDLE=nets/plain3.nnue MORUMORI_THREAT_HIDDEN=384 \
 //       cargo build --release --features threats --target-dir target/thr384
+//
+// Pawn pairs (bit 8 of header word 13) build the pawn-pair engine, as does
+// --features pawn-pairs, whose rows are made up for a file without them.
 use std::path::PathBuf;
 
 const DEFAULT: &str = "nets/MoruMori-1.nnue";
@@ -29,6 +32,7 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(embedded_net)");
     println!("cargo::rustc-check-cfg=cfg(sparse_net)");
     println!("cargo::rustc-check-cfg=cfg(threats)");
+    println!("cargo::rustc-check-cfg=cfg(pawn_pairs)");
 
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let chosen = std::env::var("MORUMORI_BUNDLE").ok().filter(|s| !s.is_empty());
@@ -48,6 +52,8 @@ fn main() {
     // says whether its threat rows follow; such a network, or --features
     // threats (speed tests with made-up rows), builds the threat engine.
     let mut threat_set = 0;
+    // Bit 8 of word 13: pawn-pair rows follow the threat rows.
+    let mut pawn_pairs = false;
     // Header word 14: the width K of the threat rows, which reach the first K
     // numbers of each side's accumulator; 0 means all of them (HIDDEN), as in
     // every file written before the word existed.
@@ -59,8 +65,10 @@ fn main() {
         version = word(0);
         assert!(version == 2 || version == 3, "{} has format version {version}, this source reads versions 2 and 3", path.display());
         shape = (word(1), word(2), word(3), bytes[20..52].try_into().unwrap());
-        threat_set = word(13);
+        threat_set = word(13) & 0xFF;
+        pawn_pairs = word(13) >> 8 == 1;
         assert!(threat_set == 0 || (version == 3 && threat_set == 2), "{} has threat input set {threat_set}, this source reads set 2 in format 3", path.display());
+        assert!(word(13) >> 8 <= 1 && (!pawn_pairs || threat_set == 2), "{} has header word 13 = {:#x}, this source reads 0, 2 and 0x102", path.display(), word(13));
         threat_hidden = word(14);
         assert!(threat_hidden == 0 || threat_set != 0, "{} has a threat row width but no threat rows", path.display());
         let (hidden, inputs, outputs, king) = shape;
@@ -77,6 +85,9 @@ fn main() {
     let threat_build = threat_set == 2 || std::env::var_os("CARGO_FEATURE_THREATS").is_some();
     if threat_build {
         println!("cargo::rustc-cfg=threats");
+    }
+    if pawn_pairs || std::env::var_os("CARGO_FEATURE_PAWN_PAIRS").is_some() {
+        println!("cargo::rustc-cfg=pawn_pairs");
     }
 
     let (hidden, inputs, outputs, king) = shape;

@@ -30,6 +30,7 @@ import torch
 import torch.nn.functional as F
 
 from sparse_rows import BH as SPARSE_BH, ClippedAdamW, add_rows, gather_sum
+import pawn_pairs as PP
 import threats as TH
 
 RECORD = 32
@@ -66,8 +67,11 @@ TH_CLIP = 100 / QA
 # set of docs/threats-v2.md, whose rows follow the head). Word 14: the width K
 # of the threat rows, which add to the first K numbers of each side's
 # accumulator (--threat-hidden); 0 means all of them, and is written for K =
-# hidden so that such files stay as they were.
+# hidden so that such files stay as they were. Bit 8 of word 13
+# (--pawn-pairs): the pawn-pair rows (pawn_pairs.py), as wide as the threat
+# rows, follow those.
 THREAT_SET = 2
+PAWN_PAIRS = 1 << 8
 
 
 def king_bucket_layouts():
@@ -265,7 +269,7 @@ class SparseNet(Net):
     """
     ft_clip = FT_CLIP_8
 
-    def __init__(self, hidden, king_buckets, shared=False, threats=False, threat_hidden=0):
+    def __init__(self, hidden, king_buckets, shared=False, threats=False, threat_hidden=0, pawn_pairs=False):
         assert hidden % 64 == 0, "--arch sparse needs a hidden size that is a multiple of 64"
         super().__init__(hidden, king_buckets, shared)
         del self.out_w, self.out_b
@@ -279,7 +283,13 @@ class SparseNet(Net):
         self.threat_hidden = threat_hidden or hidden
         k = self.threat_hidden
         assert 0 < k <= hidden and k % 64 == 0, "--threat-hidden must be a multiple of 64, at most --hidden"
-        self.th_w = torch.nn.Parameter(torch.zeros(TH.FEATURES + 1, k)) if threats else None
+        # --pawn-pairs: the pawn-pair rows follow the padding row in the same
+        # table (rows FEATURES + 1 + i), so that they take the same row sums,
+        # clip and optimizer kernel; they also start at zero.
+        assert threats or not pawn_pairs, "pawn pairs need the threat inputs"
+        self.pawn_pairs = pawn_pairs
+        rows = TH.FEATURES + 1 + (PP.FEATURES if pawn_pairs else 0)
+        self.th_w = torch.nn.Parameter(torch.zeros(rows, k)) if threats else None
 
         def layer(outputs, inputs):
             bound = 1 / math.sqrt(inputs)
@@ -421,13 +431,18 @@ class SparseNet(Net):
         assert 1 <= p["scale"] <= 1 << 22
         if self.th_w is not None:
             p["th_w"] = q(self.th_w[: TH.FEATURES], QA)
-            assert np.abs(p["th_w"]).max() <= 127
+            rows = p["th_w"]
+            if self.pawn_pairs:
+                p["pp_w"] = q(self.th_w[TH.FEATURES + 1:], QA)
+                rows = np.concatenate((rows, p["pp_w"]))
+            assert np.abs(rows).max() <= 127
             # No accumulator may leave 16 bits: per hidden number, its bias,
             # its 32 largest piece weights and its MAX_ACTIVE largest threat
-            # weights (a view has at most 240 threats) must fit. The engine
-            # checks the same when it loads the file.
+            # and pawn-pair weights (a view has at most 240 threats and pawn
+            # pairs together) must fit. The engine checks the same when it
+            # loads the file.
             threat = np.zeros(h, dtype=np.int64)
-            threat[: self.threat_hidden] = top_sum(p["th_w"], TH.MAX_ACTIVE)
+            threat[: self.threat_hidden] = top_sum(rows, TH.MAX_ACTIVE)
             worst = (np.abs(p["ft_b"]) + top_sum(p["ft_w"], 32) + threat).max()
             assert worst <= 32767, f"threat rows could overflow an accumulator (worst case {worst})"
         return p
@@ -443,7 +458,8 @@ class SparseNet(Net):
         header[52:56] = np.array([p["scale"]], dtype="<u4").tobytes()
         if "th_w" in p:
             width = 0 if self.threat_hidden == self.hidden else self.threat_hidden
-            header[56:64] = np.array([THREAT_SET, width], dtype="<u4").tobytes()
+            word13 = THREAT_SET | (PAWN_PAIRS if "pp_w" in p else 0)
+            header[56:64] = np.array([word13, width], dtype="<u4").tobytes()
         with open(path, "wb") as f:
             f.write(header)
             f.write(p["ft_w"].astype("i1").tobytes())
@@ -454,6 +470,8 @@ class SparseNet(Net):
                     f.write(p[name][k].astype(kind).tobytes())
             if "th_w" in p:
                 f.write(p["th_w"].astype("i1").tobytes())
+            if "pp_w" in p:
+                f.write(p["pp_w"].astype("i1").tobytes())
 
 
 def top_sum(w, k):
@@ -480,7 +498,8 @@ def load_teacher(path, device):
     if "l1_w" in saved:
         th_w = saved.get("th_w")
         teacher = SparseNet(hidden, layout, "ft_shared" in saved, th_w is not None,
-                            th_w.shape[1] if th_w is not None else 0)
+                            th_w.shape[1] if th_w is not None else 0,
+                            th_w is not None and th_w.shape[0] > TH.FEATURES + 1)
     else:
         teacher = Net(hidden, layout, "ft_shared" in saved)
     if "score_w" in saved:
@@ -863,7 +882,7 @@ def trunc_div(a, b):
     return q if (a >= 0) == (b >= 0) else -q
 
 
-def integer_accumulators(net, ft_w, ft_b, rec, th_w=None):
+def integer_accumulators(net, ft_w, ft_b, rec, th_w=None, pp_w=None):
     """Both sides' accumulators as the engine has them, the side to move and the piece count."""
     occ = int.from_bytes(bytes(rec[0:8]), "little")
     nibbles = [n for b in rec[8:24] for n in (int(b) & 15, int(b) >> 4)]
@@ -882,6 +901,10 @@ def integer_accumulators(net, ft_w, ft_b, rec, th_w=None):
             # Rows of width K reach the first K numbers (--threat-hidden).
             for f in TH.features({sq: code for code, sq in pieces}, persp, kings[persp]):
                 a[: th_w.shape[1]] += th_w[f]
+        if pp_w is not None:
+            # Pawn-pair rows, as wide as the threat rows.
+            for f in PP.features({sq: code for code, sq in pieces}, persp, kings[persp]):
+                a[: pp_w.shape[1]] += pp_w[f]
         assert np.abs(a).max() < 32768, "accumulator would overflow 16 bits"
         acc.append(a)
     return acc, stm, len(pieces)
@@ -902,7 +925,7 @@ def integer_eval(net, quantised, rec):
 
 def integer_eval_sparse(net, p, rec):
     """src/nnue_sparse.rs for one record, in plain Python."""
-    acc, stm, n = integer_accumulators(net, p["ft_w"], p["ft_b"], rec, p.get("th_w"))
+    acc, stm, n = integer_accumulators(net, p["ft_w"], p["ft_b"], rec, p.get("th_w"), p.get("pp_w"))
     h = net.hidden // 2
     x = []
     for a in (acc[stm], acc[stm ^ 1]):
@@ -942,11 +965,12 @@ def check_threats(finder, rec, device):
         nibbles = [x for b in r[8:24] for x in (int(b) & 15, int(b) >> 4)]
         board = {s: nibbles[j] for j, s in enumerate(s for s in range(64) if occ >> s & 1)}
         for persp, got in ((0, white[i]), (1, black[i])):
-            want = sorted(TH.features(board, persp, int(r[28 + persp])))
+            want = sorted(TH.features(board, persp, int(r[28 + persp]), finder.pawn_pairs))
             have = sorted(x for x in got.tolist() if x != TH.FEATURES)
             if want != have and len(want) <= finder.width:
                 raise SystemExit(f"threat features differ from the plain enumeration on {record_fen(r)}, side {persp}")
-    print(f"threat features found on the card equal the plain enumeration on {len(rec):,} positions")
+    print(f"threat{' and pawn-pair' if finder.pawn_pairs else ''} features found on the card equal the plain "
+          f"enumeration on {len(rec):,} positions")
 
 
 def check_add_rows(net, us, them):
@@ -1146,6 +1170,12 @@ def main():
                          "accumulator, starting at zero; the engine must be built with a threat network")
     ap.add_argument("--threat-width", type=int, default=96, metavar="N",
                     help="threat features per side kept for a position (the trainer reports how many have more)")
+    ap.add_argument("--pawn-pairs", action="store_true",
+                    help="with --threats, pawn-pair inputs (docs/threats-v2.md): two pawns at most a file apart, "
+                         "1,488 rows per side as wide as the threat rows, in the same table and accumulator")
+    ap.add_argument("--pair-width", type=int, default=64, metavar="N",
+                    help="with --pawn-pairs, slots per side added to --threat-width for the pawn pairs (they "
+                         "share the slots: what does not fit in the sum is cut and reported)")
     ap.add_argument("--threat-hidden", type=int, default=0, metavar="K",
                     help="with --threats, threat rows K wide that reach only the first K numbers of each side's "
                          "accumulator (a multiple of 64; 0: all of them). The head multiplies number j by number "
@@ -1317,7 +1347,9 @@ def main():
         sys.exit("--threats needs --arch sparse")
     if args.threat_hidden and not (args.threats and 0 < args.threat_hidden <= args.hidden and args.threat_hidden % 64 == 0):
         sys.exit("--threat-hidden needs --threats and a multiple of 64 no larger than --hidden")
-    net = (SparseNet(args.hidden, layout, args.shared_inputs, True, args.threat_hidden) if args.threats
+    if args.pawn_pairs and not args.threats:
+        sys.exit("--pawn-pairs needs --threats")
+    net = (SparseNet(args.hidden, layout, args.shared_inputs, True, args.threat_hidden, args.pawn_pairs) if args.threats
            else ARCHS[args.arch](args.hidden, layout, args.shared_inputs)).to(device)
     if args.score_input:
         # sigmoid(score / 170) predicts results about best, so start near SCALE / 170.
@@ -1326,7 +1358,9 @@ def main():
         net.load_state_dict(resumed["net"])
     elif weights is not None:
         net.load_state_dict(weights)
-    finder = TH.Finder(device, args.threat_width) if args.threats else None
+    # Slots per side for the threats, and with --pawn-pairs for the pawn pairs after them.
+    find_width = args.threat_width + (args.pair_width if args.pawn_pairs else 0)
+    finder = TH.Finder(device, find_width, args.pawn_pairs) if args.threats else None
     unpack = Unpacker(layout, device, finder)
     if finder is not None and n_val:
         check_threats(finder, val[:2000], device)
@@ -1334,8 +1368,8 @@ def main():
         with torch.no_grad():
             for i in range(0, n_val, 65536):
                 over += int(threat_overflow(finder, val[i: i + 65536]).sum())
-        print(f"threat inputs: {TH.FEATURES:,} per side; {over:,} held-out positions have more than "
-              f"--threat-width {args.threat_width} for a side (their lists are cut)")
+        print(f"threat inputs: {TH.FEATURES:,} per side" + (f" and {PP.FEATURES:,} pawn pairs" if args.pawn_pairs else "")
+              + f"; {over:,} held-out positions have more than {find_width} for a side (their lists are cut)")
     if n_val:
         with torch.no_grad():
             sample = unpack(val[:4096])[:3]
@@ -1348,11 +1382,15 @@ def main():
     if args.teacher:
         teacher = load_teacher(args.teacher, device)
         # A teacher without threat inputs reads only the piece part of the
-        # student's inputs; one with them needs its own when the student has none.
+        # student's inputs; one with them needs its own when the student has
+        # none, or when one of the two has pawn pairs and the other not.
         teacher_threats = getattr(teacher, "th_w", None) is not None
-        if teacher.king_buckets != layout or (teacher_threats and not args.threats):
+        teacher_pairs = teacher_threats and teacher.pawn_pairs
+        if teacher.king_buckets != layout or (teacher_threats and (not args.threats or teacher_pairs != args.pawn_pairs)):
+            same = finder is not None and finder.pawn_pairs == teacher_pairs
+            width = args.threat_width + (args.pair_width if teacher_pairs else 0)
             teacher_unpack = Unpacker(teacher.king_buckets, device,
-                                      (finder or TH.Finder(device, args.threat_width)) if teacher_threats else None)
+                                      (finder if same else TH.Finder(device, width, teacher_pairs)) if teacher_threats else None)
     # Whether the training step is compiled and recorded as a CUDA graph (below).
     if args.eager:
         # As before 2026-12-16: bucketed first layers by the bucket split.

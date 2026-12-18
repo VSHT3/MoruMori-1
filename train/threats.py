@@ -13,6 +13,9 @@ attack each other only the threat from the lower square of the view counts.
 Two implementations: `Finder`, batched on the GPU from the 32-byte records,
 and `features`, plain Python for one position (integer_eval_sparse, and the
 check of the first against the second).
+
+With --pawn-pairs the Finder also lists each view's pawn pairs
+(pawn_pairs.py) after its threats, as rows FEATURES + 1 + i of the same table.
 """
 
 import numpy as np
@@ -21,6 +24,8 @@ import triton
 import triton.language as tl
 from torch.library import triton_op, wrap_triton
 from triton.language.extra import libdevice
+
+import pawn_pairs as PP
 
 PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING = range(6)
 EMPTY = 12
@@ -126,10 +131,14 @@ def view_flip(persp, king):
     return persp * 56 ^ (7 if (k & 7) >= 4 else 0)
 
 
-def features(board, persp, king):
-    """The active threat features of one view, plain Python."""
+def features(board, persp, king, pawn_pairs=False):
+    """The active threat features of one view, plain Python; with pawn_pairs
+    also its pawn pairs, as rows FEATURES + 1 + i of the table."""
     flip = view_flip(persp, king)
-    return [i for i in (index(persp, flip, *t) for t in threats(board)) if i is not None]
+    out = [i for i in (index(persp, flip, *t) for t in threats(board)) if i is not None]
+    if pawn_pairs:
+        out += [FEATURES + 1 + i for i in PP.features(board, persp, king)]
+    return out
 
 
 def _signed(bits):
@@ -158,9 +167,12 @@ def _leaper_table():
 
 
 @triton.jit
-def _find(SQ, CODE, VALID, KINGS, BOARD, RAY, LEAP, PATTERNS, BEFORES, PAIRS, OUT, OVER, n, width,
-          W: tl.constexpr, NONE: tl.constexpr):
-    """One position: its 32 pieces x 32 lanes (18 candidates used), both views."""
+def _find(SQ, CODE, VALID, KINGS, BOARD, RAY, LEAP, PATTERNS, BEFORES, PAIRS, PNUM, OUT, OVER, n, width,
+          W: tl.constexpr, NONE: tl.constexpr, PAWN_PAIRS: tl.constexpr, PBASE: tl.constexpr):
+    """One position: its 32 pieces x 32 lanes (18 candidates used), both views.
+
+    With PAWN_PAIRS also every pair of pawns (lane: lower piece j, other
+    piece c), listed after the threats as PBASE + its pawn-pair feature."""
     p = tl.program_id(0).to(tl.int64)
     one = tl.full([32], 1, tl.int64)
     piece = tl.arange(0, 32)
@@ -192,6 +204,13 @@ def _find(SQ, CODE, VALID, KINGS, BOARD, RAY, LEAP, PATTERNS, BEFORES, PAIRS, OU
     hits = tl.where(atype == 0, 10, tl.where((atype == 1) | (atype == 4), 31, tl.where(atype <= 3, 15, 0)))
     ok = use & valid & (ttype < 5) & (((hits >> ttype) & 1) != 0)
     to = tl.minimum(to, 63)
+    if PAWN_PAIRS:
+        # Pieces are in ascending order of squares: the pair (j, c) once, j < c.
+        sq2 = tl.minimum(tl.load(SQ + p * 32 + c).to(tl.int32), 63)
+        code2 = tl.load(CODE + p * 32 + c).to(tl.int32)
+        df = (sq & 7) - (sq2 & 7)
+        pawns = (valid & (tl.load(VALID + p * 32 + c) != 0) & (code % 6 == 0) & (code2 % 6 == 0) & (sq < sq2)
+                 & (sq >= 8) & (sq2 < 56) & (df <= 1) & (df >= -1))
     over = False
     w = tl.arange(0, W)
     for persp in tl.static_range(2):
@@ -213,6 +232,15 @@ def _find(SQ, CODE, VALID, KINGS, BOARD, RAY, LEAP, PATTERNS, BEFORES, PAIRS, OU
         total = tl.sum(kept, 0)
         out = OUT + (persp * n + p) * width
         tl.store(out + slot, idx, mask=keep & (slot < width))
+        if PAWN_PAIRS:
+            a2, b2 = sq ^ flip, sq2 ^ flip
+            c2 = ((code2 // 6) ^ persp)
+            colours = tl.where(a2 < b2, ac * 2 + c2, c2 * 2 + ac)
+            num = tl.load(PNUM + tl.minimum(a2, b2) * 64 + tl.maximum(a2, b2), mask=pawns, other=0)
+            listed = pawns.to(tl.int32)
+            pslot = total + tl.cumsum(listed, 0) - 1
+            tl.store(out + pslot, PBASE + num + colours, mask=pawns & (pslot < width))
+            total += tl.sum(listed, 0)
         tl.store(out + w, NONE, mask=(w >= total) & (w < width))
         over = over | (total > width)
     tl.store(OVER + p, over)
@@ -221,13 +249,15 @@ def _find(SQ, CODE, VALID, KINGS, BOARD, RAY, LEAP, PATTERNS, BEFORES, PAIRS, OU
 @triton_op("morumori::find_threats", mutates_args=())
 def find_threats(sq: torch.Tensor, code: torch.Tensor, valid: torch.Tensor, kings: torch.Tensor,
                  board: torch.Tensor, ray: torch.Tensor, leap: torch.Tensor, patterns: torch.Tensor,
-                 befores: torch.Tensor, pairs: torch.Tensor, width: int) -> tuple[torch.Tensor, torch.Tensor]:
+                 befores: torch.Tensor, pairs: torch.Tensor, pnum: torch.Tensor, width: int,
+                 pawn_pairs: int) -> tuple[torch.Tensor, torch.Tensor]:
     n = sq.shape[0]
     out = torch.empty((2, n, width), dtype=torch.int32, device=sq.device)
     over = torch.empty(n, dtype=torch.bool, device=sq.device)
     if n:
-        wrap_triton(_find)[(n,)](sq, code, valid, kings, board, ray, leap, patterns, befores, pairs, out, over,
-                                 n, width, W=triton.next_power_of_2(width), NONE=FEATURES)
+        wrap_triton(_find)[(n,)](sq, code, valid, kings, board, ray, leap, patterns, befores, pairs, pnum, out, over,
+                                 n, width, W=triton.next_power_of_2(width), NONE=FEATURES,
+                                 PAWN_PAIRS=bool(pawn_pairs), PBASE=FEATURES + 1)
     return out, over
 
 
@@ -244,10 +274,15 @@ class Finder:
     slots per position, padded at the end with FEATURES; `overflow` marks a
     position with more (its list is cut). Fixed shapes, no host round trip:
     it compiles and records with the training step.
+
+    pawn_pairs: each view's pawn pairs follow its threats in the same slots,
+    pawn-pair feature i as FEATURES + 1 + i (a lane per pair of pieces).
     """
 
-    def __init__(self, device, width=64):
+    def __init__(self, device, width=64, pawn_pairs=False):
         self.width = width
+        self.pawn_pairs = pawn_pairs
+        self.pnum = torch.tensor(PP.NUMBER, dtype=torch.int32, device=device)
         self.ray = torch.from_numpy(_ray_table()).to(device)
         self.leap = torch.from_numpy(_leaper_table()).to(device)
         self.patterns = torch.tensor([[_signed(b) for b in row] for row in PATTERN], dtype=torch.int64, device=device)
@@ -262,5 +297,6 @@ class Finder:
         board = torch.full((n, 65), EMPTY, dtype=torch.uint8, device=sq.device)
         board.scatter_(1, torch.where(valid, sq, 64), torch.where(valid, code, EMPTY).to(torch.uint8))
         out, over = find_threats(sq.contiguous(), code.contiguous(), valid.contiguous(), kings.contiguous(), board,
-                                 self.ray, self.leap, self.patterns, self.befores, self.pairs, self.width)
+                                 self.ray, self.leap, self.patterns, self.befores, self.pairs, self.pnum,
+                                 self.width, int(self.pawn_pairs))
         return out[0], out[1], over

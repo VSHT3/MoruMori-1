@@ -504,12 +504,13 @@ mod avx2 {
         }
     }
 
-    /// `out = src + Σadd - Σsub`, a tile of 128 values held in registers
-    /// while every row is added (threat build).
+    /// `out = src + Σadd - Σsub`, a tile of 192 values held in twelve
+    /// registers while every row is added (threat build): fewer passes over
+    /// the row list than with eight.
     #[cfg(threats)]
     #[inline(always)]
     pub unsafe fn apply_tiled(out: *mut i16, src: *const i16, add: &[*const i8], sub: &[*const i8]) {
-        const T: usize = if HIDDEN % 128 == 0 { 128 } else { 64 };
+        const T: usize = if HIDDEN % 192 == 0 { 192 } else if HIDDEN % 128 == 0 { 128 } else { 64 };
         unsafe {
             for t in (0..HIDDEN).step_by(T) {
                 let mut acc: [__m256i; T / 16] = std::array::from_fn(|r| load(src.add(t + 16 * r)));
@@ -522,7 +523,7 @@ mod avx2 {
     }
 
     /// `out = src + Σadd - Σsub` and the pairwise products of the result to
-    /// `l1` from `base` on, 64 values of each half at a time held in
+    /// `l1` from `base` on, 96 values of each half at a time held in
     /// registers while every row is added (threat build).
     #[cfg(threats)]
     #[inline(always)]
@@ -535,7 +536,7 @@ mod avx2 {
         base: usize,
     ) {
         const H: usize = HIDDEN / 2;
-        const T: usize = if H % 64 == 0 { 64 } else { 32 };
+        const T: usize = if H % 96 == 0 { 96 } else if H % 64 == 0 { 64 } else { 32 };
         const R: usize = 2 * T / 16;
         unsafe {
             let zero = _mm256_setzero_si256();

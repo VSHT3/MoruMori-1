@@ -281,6 +281,24 @@ pub fn apply_rows(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], add: &[*const i8
     }
 }
 
+/// Ask for the two cache lines of a row of 8-bit weights where the row
+/// passes (`apply_rows`, `update_transform_rows`) start reading it, one in
+/// each half; the hardware fetches on from there. A hint only: it can make
+/// the reads faster, never different. x86 only: on ARM (M2) it measured
+/// level.
+#[cfg(threats)]
+#[inline(always)]
+pub fn prefetch_row(r: *const i8) {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+        _mm_prefetch::<_MM_HINT_T0>(r);
+        _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(HIDDEN / 2));
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = r;
+}
+
 /// `apply_rows` fused with `transform` of the result.
 #[cfg(threats)]
 #[inline(always)]

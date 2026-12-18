@@ -298,6 +298,8 @@ impl Accumulators {
             // Without branches: whether a change is an addition is random.
             let (f, keep) = threats::index(persp, v.flip, d);
             let r = threat_row(net, f);
+            // The row is on its way while the rest of the list is made.
+            sparse::prefetch_row(r);
             let plus = d.add() as usize;
             add[na].write(r);
             sub[ns].write(r);

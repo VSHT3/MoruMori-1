@@ -84,6 +84,8 @@ gather_sum.register_autograd(_backward, setup_context=_setup)
 # through every slot, writes no separate sum to be added afterwards, and its
 # gradient is one table for both sides instead of two added together. Each
 # result is a + (the rows' sum, in slot order), as a + gather_sum(...).
+# The table may be narrower than the accumulators (train.py --threat-hidden K):
+# its rows add to their first K columns, the rest pass through unchanged.
 
 
 @triton.jit
@@ -94,25 +96,27 @@ def _count(IDX, r, pad, M: tl.constexpr, BM: tl.constexpr):
 
 
 @triton.jit
-def _add_rows(A, B, W, IA, IB, OA, OB, na, pad, H: tl.constexpr, M: tl.constexpr, BM: tl.constexpr,
-              BH: tl.constexpr):
+def _add_rows(A, B, W, IA, IB, OA, OB, na, pad, H: tl.constexpr, K: tl.constexpr, M: tl.constexpr,
+              BM: tl.constexpr, BH: tl.constexpr):
     r = tl.program_id(0).to(tl.int64)
-    h = tl.program_id(1) * BH + tl.arange(0, BH)
+    first = tl.program_id(1) * BH
+    h = first + tl.arange(0, BH)
     if r < na:
         x, idx, out = A, IA, OA
     else:
         r -= na
         x, idx, out = B, IB, OB
     acc = tl.zeros((BH,), dtype=tl.float32)
-    for j in range(_count(idx, r, pad, M, BM)):
-        i = tl.load(idx + r * M + j)
-        acc += tl.load(W + i.to(tl.int64) * H + h)
+    if first < K:
+        for j in range(_count(idx, r, pad, M, BM)):
+            i = tl.load(idx + r * M + j)
+            acc += tl.load(W + i.to(tl.int64) * K + h, mask=h < K, other=0.0)
     tl.store(out + r * H + h, tl.load(x + r * H + h) + acc)
 
 
 @triton.jit
-def _add_rows_grad(GA, GB, IA, IB, DW, na, pad, H: tl.constexpr, M: tl.constexpr, BM: tl.constexpr,
-                   BH: tl.constexpr):
+def _add_rows_grad(GA, GB, IA, IB, DW, na, pad, H: tl.constexpr, K: tl.constexpr, M: tl.constexpr,
+                   BM: tl.constexpr, BH: tl.constexpr):
     r = tl.program_id(0).to(tl.int64)
     h = tl.program_id(1) * BH + tl.arange(0, BH)
     if r < na:
@@ -120,10 +124,10 @@ def _add_rows_grad(GA, GB, IA, IB, DW, na, pad, H: tl.constexpr, M: tl.constexpr
     else:
         r -= na
         g, idx = GB, IB
-    gr = tl.load(g + r * H + h)
+    gr = tl.load(g + r * H + h, mask=h < K, other=0.0)
     for j in range(_count(idx, r, pad, M, BM)):
         i = tl.load(idx + r * M + j)
-        tl.atomic_add(DW + i.to(tl.int64) * H + h, gr, sem="relaxed")
+        tl.atomic_add(DW + i.to(tl.int64) * K + h, gr, mask=h < K, sem="relaxed")
 
 
 @triton_op("morumori::add_rows", mutates_args=())
@@ -131,35 +135,36 @@ def add_rows(a: torch.Tensor, b: torch.Tensor, table: torch.Tensor, ia: torch.Te
              pad: int) -> tuple[torch.Tensor, torch.Tensor]:
     """(a + the rows ia picks, b + the rows ib picks); index `pad` ends a row's list."""
     (na, m), nb = ia.shape, ib.shape[0]
-    hidden = table.shape[1]
+    hidden, k = a.shape[1], table.shape[1]
     oa, ob = torch.empty_like(a), torch.empty_like(b)
     if na + nb:
-        wrap_triton(_add_rows)[(na + nb, hidden // BH)](a, b, table, ia, ib, oa, ob, na, pad, hidden, m,
+        wrap_triton(_add_rows)[(na + nb, hidden // BH)](a, b, table, ia, ib, oa, ob, na, pad, hidden, k, m,
                                                        triton.next_power_of_2(m), BH)
     return oa, ob
 
 
 @triton_op("morumori::add_rows_grad", mutates_args=())
-def add_rows_grad(ga: torch.Tensor, gb: torch.Tensor, ia: torch.Tensor, ib: torch.Tensor, rows: int,
+def add_rows_grad(ga: torch.Tensor, gb: torch.Tensor, ia: torch.Tensor, ib: torch.Tensor, rows: int, width: int,
                   pad: int) -> torch.Tensor:
     (na, m), nb = ia.shape, ib.shape[0]
     hidden = ga.shape[1]
-    dw = torch.zeros(rows, hidden, device=ga.device, dtype=ga.dtype)
+    dw = torch.zeros(rows, width, device=ga.device, dtype=ga.dtype)
     if na + nb:
-        wrap_triton(_add_rows_grad)[(na + nb, hidden // BH)](ga, gb, ia, ib, dw, na, pad, hidden, m,
-                                                            triton.next_power_of_2(m), BH)
+        # Programs past the table's width would add nothing.
+        wrap_triton(_add_rows_grad)[(na + nb, triton.cdiv(width, BH))](ga, gb, ia, ib, dw, na, pad, hidden, width, m,
+                                                                      triton.next_power_of_2(m), BH)
     return dw
 
 
 def _add_rows_setup(ctx, inputs, output):
     _, _, table, ia, ib, pad = inputs
     ctx.save_for_backward(ia, ib)
-    ctx.rows, ctx.pad = table.shape[0], pad
+    ctx.rows, ctx.width, ctx.pad = table.shape[0], table.shape[1], pad
 
 
 def _add_rows_backward(ctx, ga, gb):
     ia, ib = ctx.saved_tensors
-    return ga, gb, add_rows_grad(ga.contiguous(), gb.contiguous(), ia, ib, ctx.rows, ctx.pad), None, None, None
+    return ga, gb, add_rows_grad(ga.contiguous(), gb.contiguous(), ia, ib, ctx.rows, ctx.width, ctx.pad), None, None, None
 
 
 add_rows.register_autograd(_add_rows_backward, setup_context=_add_rows_setup)

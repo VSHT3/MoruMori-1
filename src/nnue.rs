@@ -89,10 +89,10 @@ pub struct Network {
     ft_weights: [[i8; HIDDEN]; INPUT_BUCKETS * 768],
     ft_bias: [i16; HIDDEN],
     heads: [sparse::Head; OUTPUT_BUCKETS],
-    /// One row of 8-bit weights per threat feature, added into the same
-    /// accumulator as the piece rows.
+    /// One row of 8-bit weights per threat feature, added into the first
+    /// `THREAT_HIDDEN` numbers of the same accumulator as the piece rows.
     #[cfg(threats)]
-    threat_weights: [[i8; HIDDEN]; crate::threats::FEATURES],
+    threat_weights: [[i8; THREAT_HIDDEN]; crate::threats::FEATURES],
     /// Centipawns per unit of the network's output, in 1024ths.
     out_scale: i64,
 }
@@ -161,7 +161,17 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     let threat_bytes = match threat_set {
         0 => 0,
         #[cfg(threats)]
-        THREAT_SET => crate::threats::FEATURES * HIDDEN,
+        THREAT_SET => {
+            // Header word 14: the width of the threat rows, 0 for HIDDEN.
+            let width = match word(14) as usize {
+                0 => HIDDEN,
+                k => k,
+            };
+            if width != THREAT_HIDDEN {
+                return Err(format!("network threat rows are {width} wide, this build reads {THREAT_HIDDEN}"));
+            }
+            crate::threats::FEATURES * THREAT_HIDDEN
+        }
         #[cfg(not(threats))]
         THREAT_SET => {
             return Err("the network has threat inputs: build the engine with it bundled (MORUMORI_BUNDLE=<file>)".into());

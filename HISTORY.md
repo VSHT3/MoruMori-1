@@ -35,6 +35,64 @@ a public list.
 
 ## Versions
 
+### 0.2.9 (2026-12-20)
+
+New network, `ft028kb8thr192`: 0.2.8's threat inputs made narrow (each
+threat row reaches only the first 192 of the accumulator's 768 numbers,
+`train.py --threat-hidden 192`, header word 14), eight king buckets
+instead of four, and the last stage over generations v027 and v028
+together. Search unchanged from 0.2.8 (`f_post_lmr` was measured and
+deleted, -0.2 +/- 6.9).
+
+- Network: format 3 with threat inputs, 768 wide, 8 mirrored king
+  buckets with a shared part, threat rows 192 wide; 16.3 MB against 48.4
+  MB for 0.2.8's.
+  - Student `qs768kb8thr192-lab100-big`: the 0.2.8 student's recipe
+    (6.07B positions, 8 passes, labeller `lab2048-big` at 1.0) with
+    `--king-buckets 8 --threat-hidden 192`. Held-out loss 0.003579.
+  - Last stage: its weights with the pin undone, two passes over 2.67B
+    positions of v027 and v028 (420 files), rate 2e-4 -> 3e-6, QAT 1.0,
+    `lab2048-v027` at 1.0, result weight 0.1, pinned again. Held-out
+    loss 0.003179.
+  - SHA-256 3166d61a59286113c587092e68abeaf3f363ef6e92dc4bf62ab0a2056921b86b.
+    Bench 992849. A fresh export of its weights is byte-equal, and the
+    engine reproduces the trainer's integer arithmetic on 200 positions.
+- Speed: the narrow rows give back part of what the threats cost. The
+  GitHub runners measured 1,978 nodes/ms for it against 1,759 for 0.2.8
+  (1.12x); the K = 192 pilot ran at 1.18x the K = 768 one.
+- Against 0.2.8, node clock 60+0.6, each build at its own rate, Hash 256,
+  book v4, free GitHub lane, 2,000 games (run 50535441558): **+22.4 +/-
+  6.8**, Ptnml [1, 131, 611, 252, 5], no time losses, all ten shards
+  positive or level.
+- Against the five strongest engines we have (`SET=top`, free GitHub
+  lane, real clock 60+0.6, Hash 64, own openings v1, 0.2.8 on the same
+  openings and runners, 360 games per build and opponent, no time losses;
+  run 50614725646):
+
+  | Opponent | 0.2.9: wins, losses, draws | Score | 0.2.8 score | Blitz scale (0.2.9) |
+  |---|---|---|---|---|
+  | PlentyChess 8.0.0 (3773, 3617) | 22, 127, 211 | 35.4% | 32.5% | 3669 |
+  | Reckless 0.9.0 (3769, 3621) | 15, 129, 216 | 34.2% | 32.9% | 3655 |
+  | Viridithas 20.0.0 (3751, 3610) | 26, 110, 224 | 38.3% | 36.0% | 3668 |
+  | Obsidian 16.0 (3749, 3605) | 26, 111, 223 | 38.2% | 36.4% | 3665 |
+  | Stormphrax 8.0.0 (3747, 3607) | 28, 90, 242 | 41.4% | 41.2% | 3687 |
+
+  **3669 +/- 10 on the scale of the CCRL Blitz list and 3523 +/- 10 on
+  that of the 40/15 list** (1,800 games; a local estimate, not a list
+  rating). 0.2.8 in the same run: 3656 +/- 10 and 3511 +/- 10, so +13 +/-
+  14 (unpaired margin).
+- What we learned:
+  - Narrowing the threat rows to a quarter lost nothing in the net and
+    won in speed: at pilot size K = 192 beat K = 768 by +12.7 +/- 7.1
+    (2,000 games, H1); K = 384 was level (+1.7 +/- 6.8).
+  - Eight king buckets add to threats (+12.9 +/- 7.7 on the rented lane,
+    +7.5 +/- 6.9 on the free one at K = 768).
+  - The gain on the outside scale was again about half the node-clock
+    gain (+13 against +22), as for every net this month.
+  - Did not work: a second stage on v028 alone on top of 0.2.8's net
+    (-8.0 +/- 12.0, H0), pawn-pair inputs (-0.9 +/- 7.9), a labeller with
+    threat inputs (-9.6 +/- 7.1, H0), a harder stage rate (1e-3: -25.0).
+
 ### 0.2.8 (2026-12-18)
 
 New network with threat inputs and a last stage on the newest generation,

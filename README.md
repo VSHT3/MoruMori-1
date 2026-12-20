@@ -206,10 +206,12 @@ pawn structure and each side's non-pawn pieces.
 fallback used to bootstrap the first network). An efficiently updatable
 neural network: each side's view of the board is a set of piece-square
 features, mirrored so the viewer's king is on the queenside half and chosen
-by one of four king buckets, plus a feature for every threat on the board
+by one of eight king buckets, plus a feature for every threat on the board
 (an attacker, its square, a target, its square; `docs/threats-v2.md`). The
 features are summed into an accumulator that changes by a few additions per
-move; the two halves of each side's accumulator are multiplied pairwise and
+move (the threat features reach only its first 192 of 768 numbers, which
+keeps them small and fast); the two halves of each side's accumulator are
+multiplied pairwise and
 a small sparse head (16 -> 32 -> 1, one per piece-count group) produces the
 score (`docs/netformat.md`). Accumulators sit on a per-ply stack and are
 updated lazily, so nodes that are cut off before evaluating cost nothing.

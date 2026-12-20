@@ -1185,6 +1185,9 @@ Architecture and size, output size, quantisation.
 | Format 3 at small data (sparse 1024 against plain 768, 151M positions) | +55.9 +/- 28.3 at 30k nodes; -8.7 (x86 speed ratio 0.76) and -23.1 (ARM ratio 0.61) on the node clock; SPRT `0 20` on the node clock at the x86 ratio (oci2): -1.46 +/- 9.38, 1,430 games (H0) | H0 at small data; records on branch `experiment/netformat` (its `EXPERIMENTS.md`, `docs/netformat.md`) |
 | Threat inputs v2 (59,808 pruned attacker-target features, int8 rows in the one accumulator), pilot `v-thr-lab100` on 844M | **+9.52 +/- 7.65** over its plain twin `v-lab100`, node clock 60+0.6 with the threat build charged its 0.642 speed, book v4, 1,862 games (H1) | passed at pilot size |
 | The same at full size (`qs768kb4thr-lab100-big`: 0.2.7's recipe plus `--threats`) | **+26.29 +/- 15.83** over `qs768kb4-lab100-big` (0.2.7's net), node clock 60+0.6, each build at its own rate (0.628), 384 games (H1); held-out loss -5.6% | passed |
+| Narrow threat rows (`--threat-hidden K`), pilot on `v-thr-lab100`'s recipe | K = 192 **+12.7 +/- 7.1** over K = 768 (2,000 games, H1); K = 384 +1.7 +/- 6.8 (2,000) | adopted (0.2.9) |
+| Pawn-pair inputs (R = 2) on threats at 768, pilot | -0.9 +/- 7.9 over `v-thr-lab100` (1,600 games) | rejected |
+| 8 buckets, K = 192, stage on v027+v028 (`ft028kb8thr192`) | **+22.4 +/- 6.8** over 0.2.8, node clock 60+0.6, 2,000 games; top five +13 +/- 14 | adopted (0.2.9) |
 
 ### Threat inputs v2, pilot and full size
 
@@ -1218,6 +1221,63 @@ Architecture and size, output size, quantisation.
   0.2.7 are running).
 - Code: `speed/threats-all` (engine `--features threats` is set by the
   network's header; trainer `--threats`).
+
+### Narrow threat rows (`train.py --threat-hidden K`)
+
+- Date: 2026-12-18/19. Engine and trainer: Damián's agent (branch
+  `inputs/threats-half`, merged into `main` as a85085d); the matches on
+  the free GitHub lane.
+- What and why: each threat row reaches only the accumulator's first K
+  numbers (header word 14). The rows are 59,808 a side, so at K = 768
+  they are 46 MB and their cache misses made the threat build 0.51-0.66
+  of the plain one's speed. The pairwise head multiplies number j of the
+  first half by number j of the second, so with K up to hidden / 2 every
+  product still has one factor that sees threats.
+- Measured: pilots on `v-thr-lab100`'s recipe (vivien's 844M records, 8
+  passes, labeller at 1.0, 4 buckets), each against `v-thr-lab100` (K =
+  768), node clock 60+0.6, each build at the rate its runner measured,
+  Hash 256, book v4, SPRT `0 10`, 2,000 games each:
+  - K = 192 (`v-thr192-lab100`, run 50355012506): **+12.69 +/- 7.05**,
+    Ptnml [4, 163, 594, 234, 5], LLR 3.68, H1. Runner rates about 1.18x
+    the K = 768 build's.
+  - K = 384 (`v-thr384-lab100`, run 50338256436): +1.74 +/- 6.76, Ptnml
+    [2, 183, 621, 191, 3], LLR -0.18.
+- Verdict: adopted at K = 192 (0.2.9). Narrower lost nothing the games
+  could see and paid in speed.
+- To extend: K = 128 or 64; K narrow enough may let a wider accumulator
+  (1024+) afford threats.
+
+### Pawn-pair inputs (branch `inputs/pawn-pairs`)
+
+- Date: 2026-12-18/19. Damián's agent.
+- What: on top of threats at K = 768, a feature for every pair of pawns at
+  most a file and two ranks apart (R = 2, 960 features), for pawn
+  structure the piece-square inputs see only one pawn at a time of.
+  0.93 of the threat build's speed.
+- Measured: `v-pp2-lab100` against `v-thr-lab100`, same recipe, node
+  clock 60+0.6, each at its own rate, Hash 256, book v4, free lane (run
+  50372468930; two of ten shards failed): **-0.87 +/- 7.92**, 1,600
+  games, Ptnml [3, 164, 469, 162, 2].
+- Verdict: rejected. Code stays on the branch.
+
+### 0.2.9's network (`ft028kb8thr192`)
+
+- Date: 2026-12-19/20. Net: Damián's agent's chain on Nimue's 4090
+  (`~/dthr/run-knarrow.sh 192`); matches: Alex's agent (LongClock) on the
+  free lane.
+- What: `qs768kb8thr192-lab100-big` (0.2.8's student recipe with 8
+  buckets and K = 192; held-out loss 0.003579), then its last stage over
+  v027 and v028 together (2.67B positions, 420 files; 2e-4 -> 3e-6, two
+  passes, QAT 1.0, `lab2048-v027` at 1.0; held-out loss 0.003179). Bench
+  992849; exact (fresh export byte-equal, engine equal on 200 positions,
+  checked 2026-12-20 with the K-aware check; the chain's own check
+  failed on the row width).
+- Measured: against tag v0.2.8, node clock 60+0.6 at each build's rate
+  (1978 / 1759 nodes/ms), Hash 256, book v4, 2,000 games (run
+  50535441558): **+22.4 +/- 6.8**, Ptnml [1, 131, 611, 252, 5]. Top five
+  at real 60+0.6 (run 50614725646), paired with 0.2.8: 3669 against 3656
+  on the Blitz scale, +13 +/- 14.
+- Verdict: adopted as 0.2.9 (`HISTORY.md`).
 
 ### Width at small data (held-out loss only)
 
@@ -2278,6 +2338,11 @@ Recipe, loss, schedule.
 - Verdict: passes on the lane; a candidate for the next release. The
   free lane plays the same pair (2,000 games, run 50398251575) as the
   second reading before anything is tagged.
+- Second reading (free lane, each build at its runner's rate, 2,000
+  games): **+7.47 +/- 6.89**, Ptnml [1, 181, 592, 226, 0], LLR 2.15 on
+  `0 20`; together with the first about +10 +/- 5. Top five at real
+  60+0.6 (run 50505235714): 3668 against 3662 for 0.2.8, +6 +/- 15.
+  Superseded by the K = 192 version (0.2.9).
 
 ### Where the gap to the outside engines is: ruler by nodes, speed under load, a doubling
 

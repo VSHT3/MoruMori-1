@@ -74,9 +74,9 @@ def combine(a):
     if len(chains) < 2:
         sys.exit(f"{len(chains)} chains with games; need at least two")
     names = chains[0]["settings"]["names"]
-    if any(c["settings"]["names"] != names or c["settings"]["engine"] != chains[0]["settings"]["engine"]
-           for c in chains):
-        print("warning: chains differ in constants or engine build", file=sys.stderr)
+    # Each runner builds for its own CPU, so the binaries differ; the constants must not.
+    if any(c["settings"]["names"] != names for c in chains):
+        sys.exit("chains tuned different constants")
     n = len(chains)
     games = [c["games"] for c in chains]
     w, l, d = (sum(c[k] for c in chains) for k in ("wins", "losses", "draws"))

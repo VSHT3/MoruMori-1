@@ -2108,6 +2108,18 @@ Recipe, loss, schedule.
   Its gauntlet, whole (2026-12-18 00:53 UTC, the same cores and settings):
   44.2 / 49.4 / 52.3 / 55.4%, 483.0 of 960 (50.3%), about **3658** on the
   Blitz scale against the 768 student's 3654, each +/- about 15. Level.
+- Width at a longer clock (2026-12-20, Damián's agent, free GitHub lane,
+  run 50661508128): `qs1024kb4-lab100-big` against 0.2.7's net
+  (`qs768kb4-lab100-big`) directly, v0.2.7 source on both sides, node
+  clock **180+1.8**, each build at its runner's rate (1024: 1,895-3,441
+  nodes/ms; 768: 2,024-3,602; the wider build at about 0.94 of the
+  other's rate), Hash 256, book v4, 1,600
+  games: **+5.65 +/- 7.56** (nElo +12.7 +/- 17.0), 437 / 411 / 752,
+  Ptnml [1, 140, 493, 164, 2], LLR 1.02 of `0 10`, no time losses. Where
+  60+0.6 gave about 0, three times the clock gives a lean to the wider
+  net that 1,600 games cannot separate from nothing. The 0.3.0 width
+  question stays open at this size of test; a second 1,600 games (run
+  50695447254, another opening shuffle) were dispatched to settle it.
 - Verdict: position only rejected. The labeller passes at pilot size at
   10+0.1 (five students on three labellers and two data sets, +12.5 to
   +32.1) and at 60+0.6 (two students), and at full size at 60+0.6 with

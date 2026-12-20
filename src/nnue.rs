@@ -149,10 +149,16 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     if word(0) != VERSION {
         return Err(format!("network file version {} (this build reads {VERSION})", word(0)));
     }
-    let shape = (word(1) as usize, word(2) as usize, word(3) as usize);
-    if shape != (HIDDEN, INPUT_BUCKETS, OUTPUT_BUCKETS) || bytes[20..52] != KING_BUCKETS {
+    // The high half of word 3: the first layer's width after the products
+    // (format 3), 0 for 16.
+    let l1 = match word(3) >> 16 {
+        0 => 16,
+        n => n as usize,
+    };
+    let shape = (word(1) as usize, word(2) as usize, (word(3) & 0xffff) as usize, l1);
+    if shape != (HIDDEN, INPUT_BUCKETS, OUTPUT_BUCKETS, L1) || bytes[20..52] != KING_BUCKETS {
         return Err(format!(
-            "network shape {shape:?} does not match this build ({HIDDEN}, {INPUT_BUCKETS}, {OUTPUT_BUCKETS}) or its king buckets"
+            "network shape {shape:?} does not match this build ({HIDDEN}, {INPUT_BUCKETS}, {OUTPUT_BUCKETS}, {L1}) or its king buckets"
         ));
     }
     let body = &bytes[HEADER..];

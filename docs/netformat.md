@@ -106,9 +106,11 @@ Choices and reasons:
 
 64-byte header as format 2 (`MGNA`, version 3, `HIDDEN`, input buckets,
 output buckets, king bucket map, word 12 = output scale in 1024ths of a
-centipawn per unit), then: input weights `i8 [buckets x 768][HIDDEN]`,
-biases `i16 [HIDDEN]`, and for each output bucket: L1 weights `i8
-[16][HIDDEN]`, L1 biases `i32 [16]`, L2 weights `i8 [32][32]`, L2 biases
+centipawn per unit; the high 16 bits of word 3 hold the first layer's
+width L1, 16 or 32, 0 meaning 16; `train.py --l1`), then: input weights
+`i8 [buckets x 768][HIDDEN]`, biases `i16 [HIDDEN]`, and for each output
+bucket: L1 weights `i8 [L1][HIDDEN]`, L1 biases `i32 [L1]`, L2 weights
+`i8 [32][2 L1]`, L2 biases
 `i32 [32]`, L3 weights `i16 [32]`, L3 bias `i32`. The engine rearranges L1
 and L2 into blocks of four inputs at load. `build.rs` compiles for the
 format of the bundled network (cfg `sparse_net`); format 2 is untouched.

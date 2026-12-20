@@ -265,10 +265,13 @@ class SparseNet(Net):
     """
     ft_clip = FT_CLIP_8
 
-    def __init__(self, hidden, king_buckets, shared=False, threats=False, threat_hidden=0):
+    def __init__(self, hidden, king_buckets, shared=False, threats=False, threat_hidden=0, l1=L1):
         assert hidden % 64 == 0, "--arch sparse needs a hidden size that is a multiple of 64"
+        assert l1 in (16, 32), "--l1 must be 16 or 32"
         super().__init__(hidden, king_buckets, shared)
         del self.out_w, self.out_b
+        # --l1: the first layer's width after the products (header word 3, high half).
+        self.n1 = l1
         # --threats: one row per threat feature (threats.py), summed into the
         # same accumulator as the piece rows, plus a padding row. They start
         # at zero, so the network starts as the piece network it would be.
@@ -286,8 +289,8 @@ class SparseNet(Net):
             return (torch.nn.Parameter(torch.empty(OUTPUT_BUCKETS * outputs, inputs).uniform_(-bound, bound)),
                     torch.nn.Parameter(torch.zeros(OUTPUT_BUCKETS * outputs)))
 
-        self.l1_w, self.l1_b = layer(L1, hidden)
-        self.l2_w, self.l2_b = layer(L2, 2 * L1)
+        self.l1_w, self.l1_b = layer(l1, hidden)
+        self.l2_w, self.l2_b = layer(L2, 2 * l1)
         self.l3_w, self.l3_b = layer(1, L2)
         # What the output is multiplied by (--pin-scale): in the file, the
         # number of centipawns per unit.
@@ -307,12 +310,12 @@ class SparseNet(Net):
         rows = torch.arange(len(x), device=x.device)
         # Every bucket's layer at once, then each position's own.
         w1, b1 = self.rounded(self.l1_w, 64), self.rounded(self.l1_b, 127 * 64)
-        y1 = torch.addmm(b1, x, w1.t()).view(-1, OUTPUT_BUCKETS, L1)[rows, bucket]
+        y1 = torch.addmm(b1, x, w1.t()).view(-1, OUTPUT_BUCKETS, self.n1)[rows, bucket]
         x2 = self.rounded(torch.cat(((y1 * y1 * SQUARE_SCALE).clamp(max=1), y1.clamp(0, 1)), dim=1), 127)
         w2, b2 = self.rounded(self.l2_w, 64), self.rounded(self.l2_b, 127 * 64)
         y2 = torch.addmm(b2, x2, w2.t()).view(-1, OUTPUT_BUCKETS, L2)[rows, bucket]
         w3 = self.rounded(self.l3_w, 1024).view(OUTPUT_BUCKETS, L2)[bucket]
-        out = (self.rounded(y2.clamp(0, 1), 127) * w3).sum(1) + self.l3_b[bucket] + y1[:, L1 - 1]
+        out = (self.rounded(y2.clamp(0, 1), 127) * w3).sum(1) + self.l3_b[bucket] + y1[:, -1]
         if activity:
             # The mean product: the engine's first layer costs in proportion
             # to the products that are not zero (--sparsity).
@@ -411,8 +414,8 @@ class SparseNet(Net):
         n, h = OUTPUT_BUCKETS, self.hidden
         p = dict(
             ft_w=q(self.input_weights().reshape(self.n_inputs, h), QA), ft_b=q(self.ft_b, QA),
-            l1_w=q(self.l1_w, 64).reshape(n, L1, h), l1_b=q(self.l1_b, 127 * 64).reshape(n, L1),
-            l2_w=q(self.l2_w, 64).reshape(n, L2, 2 * L1), l2_b=q(self.l2_b, 127 * 64).reshape(n, L2),
+            l1_w=q(self.l1_w, 64).reshape(n, self.n1, h), l1_b=q(self.l1_b, 127 * 64).reshape(n, self.n1),
+            l2_w=q(self.l2_w, 64).reshape(n, L2, 2 * self.n1), l2_b=q(self.l2_b, 127 * 64).reshape(n, L2),
             l3_w=q(self.l3_w, 1024).reshape(n, L2), l3_b=q(self.l3_b, 127 * 1024),
             scale=int(round(SCALE * self.factor.item() * 1024)))
         assert np.abs(p["ft_w"]).max() <= 127 and 32 * 127 + np.abs(p["ft_b"]).max() <= 32767
@@ -437,7 +440,8 @@ class SparseNet(Net):
         header = bytearray(HEADER)
         header[0:4] = MAGIC
         header[4:20] = np.array(
-            [SPARSE_VERSION, self.hidden, max(self.king_buckets) + 1, OUTPUT_BUCKETS], dtype="<u4"
+            [SPARSE_VERSION, self.hidden, max(self.king_buckets) + 1,
+             OUTPUT_BUCKETS | (0 if self.n1 == 16 else self.n1 << 16)], dtype="<u4"
         ).tobytes()
         header[20:52] = bytes(self.king_buckets)
         header[52:56] = np.array([p["scale"]], dtype="<u4").tobytes()
@@ -480,7 +484,7 @@ def load_teacher(path, device):
     if "l1_w" in saved:
         th_w = saved.get("th_w")
         teacher = SparseNet(hidden, layout, "ft_shared" in saved, th_w is not None,
-                            th_w.shape[1] if th_w is not None else 0)
+                            th_w.shape[1] if th_w is not None else 0, saved["l1_w"].shape[0] // OUTPUT_BUCKETS)
     else:
         teacher = Net(hidden, layout, "ft_shared" in saved)
     if "score_w" in saved:
@@ -914,7 +918,7 @@ def integer_eval_sparse(net, p, rec):
     square = (np.clip(y1, -16383, 16383) ** 2 + (1 << 18)) >> 19
     x2 = np.concatenate((np.minimum(square, 127), np.clip((y1 + 32) >> 6, 0, 127)))
     y2 = p["l2_w"][ob] @ x2 + p["l2_b"][ob]
-    total = int(np.clip((y2 + 32) >> 6, 0, 127) @ p["l3_w"][ob]) + int(p["l3_b"][ob]) + 16 * int(y1[L1 - 1])
+    total = int(np.clip((y2 + 32) >> 6, 0, 127) @ p["l3_w"][ob]) + int(p["l3_b"][ob]) + 16 * int(y1[-1])
     return trunc_div(total * p["scale"], 127 * 1024 * 1024)
 
 
@@ -1151,6 +1155,9 @@ def main():
                          "accumulator (a multiple of 64; 0: all of them). The head multiplies number j by number "
                          "j + hidden/2, so K = hidden/2 still reaches every product, with half the engine's "
                          "row loads (docs/threats-v2.md)")
+    ap.add_argument("--l1", type=int, default=L1, choices=(16, 32),
+                    help="with --arch sparse, the width of the first layer after the products (the engine "
+                         "reads it from the header)")
     ap.add_argument("--king-buckets", type=int, default=1, choices=sorted(king_bucket_layouts()))
     ap.add_argument("--shared-inputs", action="store_true",
                     help="with several king buckets, learn a part common to all of them (see Net)")
@@ -1317,8 +1324,10 @@ def main():
         sys.exit("--threats needs --arch sparse")
     if args.threat_hidden and not (args.threats and 0 < args.threat_hidden <= args.hidden and args.threat_hidden % 64 == 0):
         sys.exit("--threat-hidden needs --threats and a multiple of 64 no larger than --hidden")
-    net = (SparseNet(args.hidden, layout, args.shared_inputs, True, args.threat_hidden) if args.threats
-           else ARCHS[args.arch](args.hidden, layout, args.shared_inputs)).to(device)
+    if args.l1 != L1 and args.arch != "sparse":
+        sys.exit("--l1 needs --arch sparse")
+    net = (SparseNet(args.hidden, layout, args.shared_inputs, args.threats, args.threat_hidden, args.l1)
+           if args.arch == "sparse" else ARCHS[args.arch](args.hidden, layout, args.shared_inputs)).to(device)
     if args.score_input:
         # sigmoid(score / 170) predicts results about best, so start near SCALE / 170.
         net.score_w = torch.nn.Parameter(torch.full((OUTPUT_BUCKETS,), 2.0, device=device))

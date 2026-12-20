@@ -17,6 +17,7 @@
 //! without VNNI, NEON, plain Rust) computes exactly alike, and that
 //! `integer_eval_sparse` in train/train.py reproduces.
 
+pub use super::L1;
 use super::{HIDDEN, INPUT_BUCKETS, Network, Weight};
 #[cfg(threats)]
 use super::THREAT_HIDDEN;
@@ -24,7 +25,6 @@ use super::THREAT_HIDDEN;
 use super::OUTPUT_BUCKETS;
 use std::mem::MaybeUninit;
 
-pub const L1: usize = 16;
 pub const L2: usize = 32;
 /// One unit of the network's output: 127 (an activation of 1) times 1024 (a
 /// last-layer weight of 1).
@@ -787,14 +787,19 @@ mod avx2 {
 
     #[inline(always)]
     pub unsafe fn layer1(head: &Head, l1: &Input) -> [i32; L1] {
-        const { assert!(L1 == 16) };
+        // V vectors of eight sums cover the outputs of one block; eight
+        // registers of sums in all, so U blocks go into separate sums: a
+        // multiply-add takes five cycles before its sum can take the next
+        // one, and two can start every cycle (U = 4 at L1 = 16, 2 at 32).
+        const V: usize = L1 / 8;
+        const U: usize = 8 / V;
+        const { assert!(L1 == 16 || L1 == 32) };
         unsafe {
             let w = head.l1_w.as_ptr().cast::<i8>();
             let x = l1.bytes.as_ptr().cast::<i32>();
-            // The set blocks, four at a time into separate sums: a
-            // multiply-add takes five cycles before its sum can take the
-            // next one, and two can start every cycle.
-            let mut s = [_mm256_setzero_si256(); 8];
+            // Sized for four blocks so that next!(2) and next!(3) index
+            // within it even where U = 2 leaves them out.
+            let mut s = [_mm256_setzero_si256(); 4 * V];
             for (word, mut bits) in l1.words().enumerate() {
                 macro_rules! next {
                     ($k:expr) => {{
@@ -804,22 +809,29 @@ mod avx2 {
                         let i = word * 64 + bits.trailing_zeros() as usize;
                         bits &= bits - 1;
                         let xi = _mm256_set1_epi32(x.add(i).read_unaligned());
-                        s[2 * $k] = dot(s[2 * $k], xi, w.add(i * 4 * L1));
-                        s[2 * $k + 1] = dot(s[2 * $k + 1], xi, w.add(i * 4 * L1 + 32));
+                        for v in 0..V {
+                            s[V * $k + v] = dot(s[V * $k + v], xi, w.add(i * 4 * L1 + 32 * v));
+                        }
                     }};
                 }
                 loop {
                     next!(0);
                     next!(1);
-                    next!(2);
-                    next!(3);
+                    if U > 2 {
+                        next!(2);
+                        next!(3);
+                    }
                 }
             }
             let b = head.l1_b.as_ptr().cast::<__m256i>();
             let mut y = [0i32; L1];
-            let sum = |a: usize| _mm256_add_epi32(_mm256_add_epi32(s[a], s[a + 2]), _mm256_add_epi32(s[a + 4], s[a + 6]));
-            _mm256_storeu_si256(y.as_mut_ptr().cast(), _mm256_add_epi32(sum(0), _mm256_loadu_si256(b)));
-            _mm256_storeu_si256(y.as_mut_ptr().add(8).cast(), _mm256_add_epi32(sum(1), _mm256_loadu_si256(b.add(1))));
+            for v in 0..V {
+                let mut t = _mm256_loadu_si256(b.add(v));
+                for k in 0..U {
+                    t = _mm256_add_epi32(t, s[V * k + v]);
+                }
+                _mm256_storeu_si256(y.as_mut_ptr().add(8 * v).cast(), t);
+            }
             y
         }
     }
@@ -1078,11 +1090,15 @@ mod neon {
 
     #[inline(always)]
     pub unsafe fn layer1(head: &Head, l1: &Input) -> [i32; L1] {
-        const { assert!(L1 == 16) };
+        // V vectors of four sums cover the outputs of one block; two blocks
+        // go into separate sums (8 registers at L1 = 16, 16 at 32, of 32).
+        const V: usize = L1 / 4;
+        const U: usize = 2;
+        const { assert!(L1 == 16 || L1 == 32) };
         unsafe {
             let w = head.l1_w.as_ptr().cast::<i8>();
             let x = l1.bytes.as_ptr().cast::<i32>();
-            let mut s = [vdupq_n_s32(0); 8];
+            let mut s = [vdupq_n_s32(0); 2 * V];
             for (word, mut bits) in l1.words().enumerate() {
                 macro_rules! next {
                     ($k:expr) => {{
@@ -1092,8 +1108,8 @@ mod neon {
                         let i = word * 64 + bits.trailing_zeros() as usize;
                         bits &= bits - 1;
                         let xi = vreinterpretq_s8_s32(vdupq_n_s32(x.add(i).read_unaligned()));
-                        for r in 0..4 {
-                            s[4 * $k + r] = dot(s[4 * $k + r], xi, w.add(i * 4 * L1 + 16 * r));
+                        for r in 0..V {
+                            s[V * $k + r] = dot(s[V * $k + r], xi, w.add(i * 4 * L1 + 16 * r));
                         }
                     }};
                 }
@@ -1103,9 +1119,13 @@ mod neon {
                 }
             }
             let mut y = [0i32; L1];
-            for r in 0..4 {
+            for r in 0..V {
                 let b = vld1q_s32(head.l1_b.as_ptr().add(4 * r));
-                vst1q_s32(y.as_mut_ptr().add(4 * r), vaddq_s32(vaddq_s32(s[r], s[4 + r]), b));
+                let mut t = b;
+                for k in 0..U {
+                    t = vaddq_s32(t, s[V * k + r]);
+                }
+                vst1q_s32(y.as_mut_ptr().add(4 * r), t);
             }
             y
         }
@@ -1150,7 +1170,8 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     let mut uniform = |reach: i64| (next() % (2 * reach as u64 + 1)) as i64 - reach;
     let mut bytes = Vec::with_capacity(HEADER + super::BODY);
     bytes.extend_from_slice(MAGIC);
-    for word in [VERSION, HIDDEN as u32, INPUT_BUCKETS as u32, OUTPUT_BUCKETS as u32] {
+    let l1 = if L1 == 16 { 0 } else { (L1 as u32) << 16 };
+    for word in [VERSION, HIDDEN as u32, INPUT_BUCKETS as u32, OUTPUT_BUCKETS as u32 | l1] {
         bytes.extend_from_slice(&word.to_le_bytes());
     }
     bytes.extend_from_slice(&KING_BUCKETS);

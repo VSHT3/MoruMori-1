@@ -139,7 +139,7 @@ params! {
 
     // Experimental switches (0 = off, 1 = on), to be settled by matches.
     f_halfmove = 0, 0, 1;
-    f_threat_hist = 0, 0, 1;
+    f_threat_hist = 1, 0, 1;
     f_pawn_hist = 0, 0, 1;
     f_qs_see = 0, 0, 1;
     f_capt_fut = 0, 0, 1;

@@ -1,0 +1,153 @@
+# SPSA of the search constants spread over many runners: each job runs its own
+# chain of scripts/spsa.py (own seed, every constant from its default) for a
+# fixed time, and `scripts/gha_spsa.py combine RUN_ID` averages where the
+# chains ended. With the learning rate multiplied by the number of chains, the
+# mean of N chains of G games moves as far as one chain of N x G games, with
+# the noise of one such chain (scripts/gha_spsa.py explains). Start it with
+# `scripts/gha_spsa.py dispatch`.
+name: SPSA
+run-name: "spsa ${{ inputs.name }}: ${{ inputs.ref }} ${{ inputs.tc }} ${{ inputs.chains }}x${{ inputs.games }} r ${{ inputs.r_end }}"
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Short name for the tune
+        required: true
+      ref:
+        description: Git ref to tune (its bundled net)
+        required: true
+        default: main
+      chains:
+        description: Number of runners, one chain each
+        required: true
+        default: "20"
+      games:
+        description: Games per chain (sets each chain's schedule)
+        required: true
+        default: "2400"
+      tc:
+        description: Node clock (seconds+increment), the runner's measured NodeTime for both sides
+        required: true
+        default: "10+0.1"
+      r_end:
+        description: Final learning rate of each chain (spsa.py --r-end)
+        required: true
+        default: "0.04"
+      hash:
+        description: Hash in MB per engine
+        required: true
+        default: "32"
+      minutes:
+        description: Minutes each chain plays before it stops and reports
+        required: true
+        default: "320"
+      exclude:
+        description: Constants left at their values (space-separated)
+        required: false
+        default: "tm_soft tm_stability tm_nodes"
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  FASTCHESS_TAG: v1.8.3-alpha
+  FASTCHESS_SHA256: 7ab4879eda78de88f210d87c04c65f9ea274d20e18d4f1745c6a3ddd8ef35d7e
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      chains: ${{ steps.plan.outputs.chains }}
+    steps:
+      - id: plan
+        env:
+          CHAINS: ${{ inputs.chains }}
+          GAMES: ${{ inputs.games }}
+          TC: ${{ inputs.tc }}
+          R_END: ${{ inputs.r_end }}
+          HASH_MB: ${{ inputs.hash }}
+          MINUTES: ${{ inputs.minutes }}
+          EXCLUDE: ${{ inputs.exclude }}
+        run: |
+          [[ $CHAINS =~ ^[1-9][0-9]*$ && $CHAINS -le 256 ]] || { echo "chains must be 1..256"; exit 1; }
+          [[ $GAMES =~ ^[1-9][0-9]*$ ]] || { echo "games must be a positive integer"; exit 1; }
+          [[ $TC =~ ^[0-9.]+\+[0-9.]*[1-9][0-9.]*$ ]] || { echo "tc must be seconds+increment, increment > 0"; exit 1; }
+          [[ $R_END =~ ^[0-9]*\.?[0-9]+$ ]] || { echo "r_end must be a number"; exit 1; }
+          [[ $HASH_MB =~ ^[1-9][0-9]*$ ]] || { echo "hash must be a positive integer"; exit 1; }
+          [[ $MINUTES =~ ^[1-9][0-9]*$ && $MINUTES -le 340 ]] || { echo "minutes must be 1..340"; exit 1; }
+          [[ $EXCLUDE =~ ^[a-z0-9_\ ]*$ ]] || { echo "exclude: names of constants only"; exit 1; }
+          echo "chains=$(seq -s, 0 $((CHAINS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
+
+  chain:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        chain: ${{ fromJSON(needs.plan.outputs.chains) }}
+    env:
+      CHAIN: ${{ matrix.chain }}
+      GAMES: ${{ inputs.games }}
+      TC: ${{ inputs.tc }}
+      R_END: ${{ inputs.r_end }}
+      HASH_MB: ${{ inputs.hash }}
+      MINUTES: ${{ inputs.minutes }}
+      EXCLUDE: ${{ inputs.exclude }}
+      OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          path: src
+          persist-credentials: false
+      - name: Runner
+        run: |
+          CPU=$(sed -n 's/^model name\s*: //p' /proc/cpuinfo | head -1)
+          echo "NPROC=$(nproc)" >> "$GITHUB_ENV"
+          echo "$CPU, $(nproc) CPUs"; free -m; rustc -V
+          mkdir -p "$OUT"; echo "$CPU" > "$OUT/cpu.txt"
+      - id: fastchess-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/fastchess
+          key: fastchess-${{ env.FASTCHESS_TAG }}-linux-x86-64
+      - name: Get fastchess
+        if: steps.fastchess-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/fastchess.tar" \
+            "https://github.com/Disservin/fastchess/releases/download/$FASTCHESS_TAG/fastchess-linux-x86-64.tar"
+          echo "$FASTCHESS_SHA256  $RUNNER_TEMP/fastchess.tar" | sha256sum -c -
+          mkdir -p ~/fastchess
+          tar -xf "$RUNNER_TEMP/fastchess.tar" -C ~/fastchess --strip-components=1 fastchess-linux-x86-64/fastchess
+      - name: Build
+        run: |
+          cd src
+          cargo build --release --locked --features tune --target-dir target/tune
+          target/tune/release/MoruMori-1 bench 2>&1 | tail -1 | tee "$OUT/bench.txt"
+      - name: Rate
+        run: |
+          # NodeTime for both sides = median nps of seven benches / 1000.
+          for i in 1 2 3 4 5 6 7; do src/target/tune/release/MoruMori-1 bench 2>&1 | tail -1; done > "$RUNNER_TEMP/nps"
+          nps=$(sed -n 's/.* \([0-9]*\) nps.*/\1/p' "$RUNNER_TEMP/nps" | sort -n | sed -n 4p)
+          echo "RATE=$(( (nps + 500) / 1000 ))" >> "$GITHUB_ENV"
+          cat "$RUNNER_TEMP/nps"
+      - name: Chain
+        run: |
+          export PATH="$HOME/fastchess:$PATH" OPENINGS=v4
+          cd src
+          # spsa.py saves after every point and stops cleanly on TERM, so the
+          # time limit only ends the chain; its state is the result.
+          timeout -s TERM "${MINUTES}m" python3 scripts/spsa.py --engine target/tune/release/MoruMori-1 \
+            --games "$GAMES" --tc "$TC" --node-time "$RATE" --hash "$HASH_MB" --r-end "$R_END" \
+            --seed $(( ${{ github.run_id }} % 100000 * 1000 + CHAIN + 1 )) --cpus "0-$((NPROC - 1))" --nice 0 \
+            --state "$OUT/spsa.json" --pgn none --print-every 100 ${EXCLUDE:+--exclude $EXCLUDE} \
+            2>&1 | tee "$OUT/spsa.log" || true
+          python3 scripts/spsa.py --state "$OUT/spsa.json" --report | tee "$OUT/report.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: chain-${{ matrix.chain }}
+          path: out/
+          if-no-files-found: warn

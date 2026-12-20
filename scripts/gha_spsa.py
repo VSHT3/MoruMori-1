@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""SPSA of the search constants on GitHub Actions (.github/workflows/spsa.yml).
+
+  scripts/gha_spsa.py dispatch --name NAME [--ref main] [--chains 20] [--games 2400]
+      [--tc 10+0.1] [--r-end 0.04] [--hash 32] [--minutes 320] [--exclude "tm_soft ..."]
+  scripts/gha_spsa.py combine RUN_ID [--write]
+
+Each runner plays its own chain of scripts/spsa.py from the defaults (own
+seed, four workers, the runner's own node rate) until the time is up. In the
+linear regime a chain's movement is its learning rate times the sum of its
+results, so the mean of N chains of G games, each at N times a single chain's
+rate, moves as far as one chain of N x G games at that rate and carries the
+same noise; each chain alone wanders sqrt(N) times as far. Run `spsa.py
+--games G --r-end R` with no workers to see a chain's forecast.
+
+combine downloads every chain's state, prints per constant where the chains
+ended on average, the spread between chains, and z = mean move / its standard
+error: the spread between independent chains is a direct measure of the
+noise, so |z| < 2 is indistinguishable from it. --write puts the rounded
+means into src/params.rs as the new defaults.
+"""
+
+import argparse
+import datetime
+import glob
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gha_match import gh, pin  # noqa: E402
+
+WORKFLOW = "spsa.yml"
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def dispatch(a):
+    fields = {"name": a.name, "ref": pin(a.ref), "chains": a.chains, "games": a.games, "tc": a.tc,
+              "r_end": a.r_end, "hash": a.hash, "minutes": a.minutes, "exclude": a.exclude}
+    started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
+    cmd = ["workflow", "run", WORKFLOW]
+    for k, v in fields.items():
+        cmd += ["-f", f"{k}={v}"]
+    gh(*cmd)
+    # The dispatch API returns no id; find the run by its title.
+    for _ in range(30):
+        time.sleep(3)
+        runs = json.loads(gh("run", "list", "--workflow", WORKFLOW, "--event", "workflow_dispatch", "--limit", "20",
+                             "--json", "databaseId,displayTitle,createdAt,url"))
+        for r in runs:
+            created = datetime.datetime.fromisoformat(r["createdAt"].replace("Z", "+00:00"))
+            if created >= started and r["displayTitle"].startswith(f"spsa {a.name}:"):
+                print(r["url"], file=sys.stderr)
+                print(r["databaseId"])
+                return
+    sys.exit(f"dispatched, but the run did not show up; see `gh run list --workflow {WORKFLOW}`")
+
+
+def combine(a):
+    chains = []
+    for run in a.run_ids:
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["gh", "run", "download", str(run), "--pattern", "chain-*", "--dir", tmp], check=True)
+            for path in sorted(glob.glob(os.path.join(tmp, "chain-*", "spsa.json"))):
+                state = json.load(open(path))
+                if state["pairs"]:
+                    chains.append(state)
+    if len(chains) < 2:
+        sys.exit(f"{len(chains)} chains with games; need at least two")
+    names = chains[0]["settings"]["names"]
+    if any(c["settings"]["names"] != names or c["settings"]["engine"] != chains[0]["settings"]["engine"]
+           for c in chains):
+        print("warning: chains differ in constants or engine build", file=sys.stderr)
+    n = len(chains)
+    games = [c["games"] for c in chains]
+    w, l, d = (sum(c[k] for c in chains) for k in ("wins", "losses", "draws"))
+    s = chains[0]["settings"]
+    print(f"{n} chains, {sum(games)} games ({min(games)}-{max(games)} per chain, of {s['games']} scheduled), "
+          f"+{w} -{l} ={d}; {s['tc']} node clock, r_end {s['r_end']}, Hash {s['hash']}")
+    print(f"\n{'name':<18}{'start':>8}{'mean':>9}{'steps':>7}{'sd':>7}{'z':>6}")
+    new = {}
+    for name in names:
+        p0 = chains[0]["params"][name]
+        moves = [(c["params"][name]["theta"] - c["params"][name]["start"]) / p0["c_end"] for c in chains]
+        mean = sum(moves) / n
+        sd = math.sqrt(sum((m - mean) ** 2 for m in moves) / (n - 1))
+        z = mean / (sd / math.sqrt(n)) if sd > 0 else 0.0
+        value = min(p0["max"], max(p0["min"], round(p0["start"] + mean * p0["c_end"])))
+        new[name] = value
+        flag = " *" if abs(z) >= 2.5 else ""
+        print(f"{name:<18}{p0['start']:>8}{p0['start'] + mean * p0['c_end']:>9.1f}{mean:>+7.1f}{sd:>7.1f}{z:>+6.1f}{flag}")
+    changed = {k: v for k, v in new.items() if v != chains[0]["params"][k]["start"]}
+    print(f"\n{len(changed)} of {len(names)} constants change when rounded:")
+    print(" ".join(f"{k}={v}" for k, v in changed.items()))
+    if a.write:
+        path = ROOT / "src" / "params.rs"
+        text = path.read_text()
+        for k, v in changed.items():
+            text, count = re.subn(rf"(\n\s*{k} = )-?\d+,", rf"\g<1>{v},", text)
+            if count != 1:
+                sys.exit(f"{k}: found {count} definitions in src/params.rs")
+        path.write_text(text)
+        print(f"wrote {len(changed)} defaults into {path}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    d = sub.add_parser("dispatch")
+    d.add_argument("--name", required=True)
+    d.add_argument("--ref", default="main")
+    d.add_argument("--chains", type=int, default=20)
+    d.add_argument("--games", type=int, default=2400, help="games per chain (its schedule)")
+    d.add_argument("--tc", default="10+0.1")
+    d.add_argument("--r-end", default="0.04", help="each chain's final learning rate")
+    d.add_argument("--hash", type=int, default=32)
+    d.add_argument("--minutes", type=int, default=320)
+    d.add_argument("--exclude", default="tm_soft tm_stability tm_nodes")
+    c = sub.add_parser("combine")
+    c.add_argument("run_ids", nargs="+")
+    c.add_argument("--write", action="store_true", help="put the rounded means into src/params.rs")
+    a = ap.parse_args()
+    {"dispatch": dispatch, "combine": combine}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()

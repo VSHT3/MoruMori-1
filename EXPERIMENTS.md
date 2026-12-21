@@ -411,8 +411,8 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   book v4, 2,000 games: **+3.30 +/- 6.56** (nElo +7.7 +/- 15.2), 515 / 496
   / 989, Ptnml [0, 173, 638, 186, 3], LLR 0.44 of `0 10`, no time losses.
   The three readings at three clocks (+6.7, +4.0, +3.3) all lean the same
-  way; a second 2,000 games (run 50705320099, another shuffle): -0.39 +/-
-  6.6 (Ptnml [0, 172, 633, 193, 2] for 1,000 pairs). Both runs, 4,000
+  way; a second 2,000 games (run 50705320099, another shuffle): -0.52 +/-
+  6.38, Ptnml [0, 176, 652, 171, 1]. Both runs, 4,000
   games: **+1.39 +/- 4.57** (nElo +3.3 +/- 10.8), Ptnml [0, 349, 1290,
   357, 4], LLR -0.57 of `0 10`. At the clock that decides, a gain above
   about 6 is excluded; what is left is too small to settle on the lane's

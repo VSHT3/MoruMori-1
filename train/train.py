@@ -1096,6 +1096,18 @@ CHECKPOINT = "morumori-train-1"  # format of the checkpoint files
 RESUME_FREE = ("resume", "checkpoint_minutes", "engine")
 
 
+def result_weight(step, steps, start, end, begin):
+    """The weight of the game result at `step` of `steps`: `start`, and with
+    `end` set, rising linearly from `start` at step `begin` x `steps` to `end`
+    at the last step (steps - 1)."""
+    if end is None:
+        return start
+    first = int(begin * steps)
+    if step < first:
+        return start
+    return start + (end - start) * min(1.0, (step - first) / max(steps - 1 - first, 1))
+
+
 def data_fingerprint(paths):
     """The record files as [path, size] pairs: a run resumes only on the same data."""
     return [[str(p), Path(p).stat().st_size] for p in paths]
@@ -1175,6 +1187,12 @@ def main():
                     help="do not train on positions before this ply of their game; "
                          "the held-out positions are not affected")
     ap.add_argument("--wdl", type=float, default=0.1, help="weight of the game result against the search score")
+    ap.add_argument("--wdl-end", type=float, metavar="W",
+                    help="raise the result weight linearly from --wdl to W over the last part of the run "
+                         "(from --wdl-from on). The held-out loss stays against the --wdl target, so it "
+                         "remains comparable with other runs")
+    ap.add_argument("--wdl-from", type=float, default=0.75, metavar="FRACTION",
+                    help="with --wdl-end, the share of the steps after which the result weight starts to rise")
     ap.add_argument("--score-input", action="store_true",
                     help="train a labeller: the network's output plus a learned multiple (one per piece-count "
                          "bucket) of the record's score. It is not exported and cannot play; its .pt is for "
@@ -1264,6 +1282,8 @@ def main():
                          "(\"none\" skips the check)")
     ap.add_argument("--seed", type=int, default=1)
     args = ap.parse_args()
+    if not 0 <= args.wdl_from < 1:
+        ap.error("--wdl-from is a share of the steps, from 0 up to (not including) 1")
 
     # A checkpoint holds everything a run needs to go on exactly as if it had
     # not stopped: the network, the optimizer, the step (the learning rate
@@ -1392,6 +1412,13 @@ def main():
     steps = int(args.epochs * n / args.batch)
     floor = args.final_lr / args.lr
 
+    # With --wdl-end the result weight changes every step, so it lives on the
+    # card like the learning rate, for the recorded step to read.
+    wdl = torch.tensor(args.wdl, device=device) if args.wdl_end is not None else None
+
+    def wdl_at(s):
+        return result_weight(s, steps, args.wdl, args.wdl_end, args.wdl_from)
+
     warm = int(args.warmup * steps)
 
     def lr_factor(s):
@@ -1416,10 +1443,10 @@ def main():
         out = predict(teacher, *inputs, score) * (teacher_c * SCALE)
         return out if teacher_bucket is None else out * teacher_bucket[inputs[2]]
 
-    def loss_on(rec, power=2.0, teach=False, train=False):
+    def loss_on(rec, power=2.0, teach=False, train=False, wdl=None):
         us, them, bucket, score, result, trusted = unpack(rec)
         k = args.sigmoid_scale
-        weight = args.wdl * trusted
+        weight = (args.wdl if wdl is None else wdl) * trusted
         aim = torch.sigmoid(score / k)
         if teach:
             w = args.teacher_weight
@@ -1513,7 +1540,7 @@ def main():
     side = torch.cuda.Stream() if capture else None
 
     def train_step():
-        loss = step_loss(batch, args.loss_power, teacher is not None, True)
+        loss = step_loss(batch, args.loss_power, teacher is not None, True, wdl)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
@@ -1567,13 +1594,16 @@ def main():
         print(f"more than --chunk {args.chunk:,}: read from disk in {len(loader.pieces)} pieces, "
               f"{Loader.MIX} at a time")
     print(f"{steps:,} steps of {args.batch:,} ({per_epoch:,} per pass), {args.arch} hidden {args.hidden}, "
-          f"{args.king_buckets} king bucket(s){' with a shared part' if net.shared else ''}, result weight {args.wdl}")
+          f"{args.king_buckets} king bucket(s){' with a shared part' if net.shared else ''}, result weight {args.wdl}"
+          + (f" -> {args.wdl_end} from step {int(args.wdl_from * steps):,}" if wdl is not None else ""))
     for data, idx in batches(*(resumed["position"]["rng"], resumed["position"]["done"]) if resumed else ()):
         if step >= steps:
             break
         pace[step % len(pace)].synchronize()
         torch.index_select(data, 0, idx, out=batch)
         set_lr(step)
+        if wdl is not None:
+            wdl.fill_(wdl_at(step))
         if isinstance(net, SparseNet) and args.qat and step >= (1 - args.qat) * steps:
             net.qat.fill_(1.0)
         loss = step_on_card(step - first)
@@ -1594,7 +1624,9 @@ def main():
             # measured every 20,000 steps; reading the loss changes no weight.
             held = f"{validate():.6f}" if n_val <= 16_000_000 or step % 20000 == 0 or step == steps else "-"
             print(f"step {step:>7,}/{steps:,}  train {running.item() / max(sampled, 1):.6f}  held-out {held}  "
-                  f"lr {args.lr * lr_factor(step):.2e}  {rate / 1e6:.2f}M positions/s", flush=True)
+                  f"lr {args.lr * lr_factor(step):.2e}"
+                  + (f"  result weight {wdl_at(step):.3f}" if wdl is not None else "")
+                  + f"  {rate / 1e6:.2f}M positions/s", flush=True)
             running.zero_()
             sampled = 0
         if every and (step == steps or time.time() - saved_at >= every):

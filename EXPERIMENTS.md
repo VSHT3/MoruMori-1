@@ -67,8 +67,8 @@ marked *uncertain*.
 | `f_nmp_cut` | +0.3 +/- 17.1 | inconclusive |
 | `f_hindsight` | +11.3 +/- 21.7, stopped; -0.7 +/- 4.6 in the factorial screen | inconclusive |
 | `f_post_lmr` | +6.2 +/- 4.6 in the factorial screen, +3.1 +/- 4.7 node clock 3+0.03; -0.2 +/- 6.9 node clock 60+0.6 (2,000 games) | rejected |
-| `f_threat_hist` | +6.7 +/- 4.6 in the factorial screen; with a larger malus +4.0 +/- 4.2 node clock 3+0.03; the branch with both lost on the clock | open |
-| `f_qs_see` | +5.1 +/- 4.6 in the factorial screen | open |
+| `f_threat_hist` | +6.7 +/- 4.6 in the factorial screen; with a larger malus +4.0 +/- 4.2 node clock 3+0.03; the branch with both lost on the clock; +3.3 +/- 6.6 node clock 60+0.6 (2,000 games) | open |
+| `f_qs_see` | +5.1 +/- 4.6 in the factorial screen; -2.1 +/- 6.7 node clock 60+0.6 (2,000 games) | rejected |
 | `f_smp_vote` | smoke test only | open |
 | `rfp_margin` 90 instead of 75 (0.1.0) | +41.9, +19.1, +10.8 as nodes grew | inconclusive, superseded by SPSA |
 | `lmr_quiet_div` 270 (0.1.0) | -25.5 +/- 33.1 | inconclusive, superseded by SPSA |
@@ -405,6 +405,13 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   +4.0 +/- 4.2. Unconditional in `search/small-changes`. Building the map
   only when a quiet move is scored is exact but saves 0.7% of the
   instructions and no cycles we could see.
+- 2026-12-21 (Damián's agent, free GitHub lane, run 50677568402): on by
+  default (`test/threat-hist`, bench 1144853) against `main` (0.2.9, bench
+  992849), node clock 60+0.6, each build at its runner's rate, Hash 256,
+  book v4, 2,000 games: **+3.30 +/- 6.56** (nElo +7.7 +/- 15.2), 515 / 496
+  / 989, Ptnml [0, 173, 638, 186, 3], LLR 0.44 of `0 10`, no time losses.
+  The three readings at three clocks (+6.7, +4.0, +3.3) all lean the same
+  way; a second 2,000 games (run 50705320099) continue the SPRT.
 - Verdict: open. It builds a full attack map at every node, so it costs
   speed and needs the node clock.
 - Code: added `cd874a7`, in `main`, off.
@@ -417,8 +424,15 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - Measured: 0.1.0 network, 3,000 nodes, 300 games: -8.1 +/- 35.1.
 - 2026-12-17: +5.1 +/- 4.6 at node clock 1+0.01 in the factorial screen
   (3,695 pairs).
-- Verdict: open (a speed change, so it needs the node clock).
-- Code: added `cd874a7`, in `main`, off.
+- 2026-12-21 (Damián's agent, free GitHub lane, run 50677580342): on by
+  default (`test/qs-see`, bench 1034904) against `main` (0.2.9, bench
+  992849), node clock 60+0.6, each build at its runner's rate, Hash 256,
+  book v4, 2,000 games: **-2.08 +/- 6.72** (nElo -4.7 +/- 15.2), 526 / 538
+  / 936, Ptnml [1, 197, 616, 185, 1], LLR -1.61 of `0 10`, no time losses.
+  A gain above about 5 is excluded at the clock that decides.
+- Verdict: rejected; the switch is deleted from `main`.
+- Code: added `cd874a7`, deleted from `main` 2026-12-21; the switch on by
+  default is branch `test/qs-see` (`f4aa2e4`).
 - To extend: the audit noted it also drops capturing under-promotions, so
   it is not a pure speed-up.
 

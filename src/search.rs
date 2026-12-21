@@ -314,8 +314,6 @@ struct Picker {
     skip_quiets: bool,
     cont: [usize; 3],
     threats: u64,
-    /// Hand out every capture in order, leaving exchange evaluation to the caller.
-    unsorted_exchanges: bool,
 }
 
 impl Picker {
@@ -333,7 +331,6 @@ impl Picker {
             skip_quiets: false,
             cont,
             threats,
-            unsorted_exchanges: false,
         }
     }
 
@@ -461,7 +458,7 @@ impl Picker {
                         continue;
                     }
                     // Captures that lose material wait until after the quiets.
-                    if !self.unsorted_exchanges && !pos.see_ge(m, -score / 64) {
+                    if !pos.see_ge(m, -score / 64) {
                         self.list.set(self.bad_end, m);
                         self.bad_end += 1;
                         continue;
@@ -814,9 +811,6 @@ impl Worker {
         }
         let threats = if in_check && f_threat_hist() != 0 { pos.attacks_by(pos.stm ^ 1) } else { 0 };
         let mut picker = Picker::new(tt_move, Move::NONE, true, self.cont_rows(ply), threats);
-        // Out of check every capture is judged by exchange evaluation below,
-        // so the picker need not do it as well.
-        picker.unsorted_exchanges = !in_check && f_qs_see() != 0;
         let mut best_move = Move::NONE;
         let mut tried = 0;
         let futility = static_eval + qs_fut();
@@ -832,9 +826,6 @@ impl Worker {
                         break;
                     }
                 } else {
-                    if picker.unsorted_exchanges && mv.is_promo() && mv.promo_type() != QUEEN {
-                        continue;
-                    }
                     // The capture cannot lift us to alpha even if it is free.
                     if !mv.is_promo() {
                         let gain = futility

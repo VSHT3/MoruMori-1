@@ -141,7 +141,6 @@ params! {
     f_halfmove = 0, 0, 1;
     f_threat_hist = 0, 0, 1;
     f_pawn_hist = 0, 0, 1;
-    f_qs_see = 0, 0, 1;
     f_capt_fut = 0, 0, 1;
     f_piece_corr = 0, 0, 1;
     // Fail-high damping: pull scores above beta towards beta.

@@ -1454,7 +1454,8 @@ impl Worker {
         for depth in 1..=max_depth {
             self.root_depth = depth;
             self.seldepth = 0;
-            let mut delta = asp_delta();
+            // A narrower first window while the best move has stayed the same.
+            let mut delta = asp_delta() - stability.min(5);
             let (mut alpha, mut beta) = (-INF, INF);
             if depth >= 4 {
                 delta += result.score * result.score / 16000;

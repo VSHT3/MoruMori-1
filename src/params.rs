@@ -57,75 +57,75 @@ params! {
     asp_delta = 9, 6, 40, 1.5;
 
     // Reverse futility: margin per remaining ply.
-    rfp_margin = 67, 30, 150, 6.0;
+    rfp_margin = 65, 30, 150, 6.0;
     // Razoring: margin per remaining ply.
-    razor_margin = 275, 100, 500, 20.0;
+    razor_margin = 281, 100, 500, 20.0;
 
     // Null move: reduction = base + depth / 3 + min((eval - beta) / eval_div, 3),
     // allowed when static eval >= beta - margin_depth * depth + margin_base.
     nmp_base = 5, 2, 7, 0.5;
-    nmp_eval_div = 196, 80, 400, 16.0;
-    nmp_margin_base = 146, 0, 400, 20.0;
+    nmp_eval_div = 192, 80, 400, 16.0;
+    nmp_margin_base = 149, 0, 400, 20.0;
     nmp_margin_depth = 23, 0, 50, 2.5;
 
     probcut_margin = 189, 80, 400, 16.0;
 
     // Futility pruning of quiet moves: base + mult * reduced depth.
-    fut_base = 94, 20, 250, 12.0;
-    fut_mult = 81, 40, 180, 7.0;
+    fut_base = 90, 20, 250, 12.0;
+    fut_mult = 78, 40, 180, 7.0;
     // Late move pruning: quiets tried before the rest are skipped,
     // (base + depth^2) * mul / 100, half of it when not improving.
     lmp_base = 3, 0, 12, 0.7;
-    lmp_mul = 100, 40, 250, 8.0;
+    lmp_mul = 99, 40, 250, 8.0;
     // History pruning threshold per ply (negated).
-    hist_prune = 4165, 1500, 8000, 300.0;
+    hist_prune = 4534, 1500, 8000, 300.0;
     // Exchange pruning: quiets lose see_quiet * d^2, captures see_noisy * d.
-    see_quiet = 22, 8, 60, 2.5;
-    see_noisy = 93, 40, 200, 8.0;
+    see_quiet = 20, 8, 60, 2.5;
+    see_noisy = 92, 40, 200, 8.0;
 
     // Singular extensions: margin = depth * se_margin / 16.
-    se_margin = 13, 6, 48, 2.0;
-    se_double = 14, 0, 60, 3.0;
+    se_margin = 14, 6, 48, 2.0;
+    se_double = 11, 0, 60, 3.0;
     se_triple = 110, 30, 300, 12.0;
 
     // Late move reductions: (base + ln(depth) * ln(moves) / div), in hundredths.
-    lmr_quiet_base = 75, 0, 250, 9.0;
-    lmr_quiet_div = 252, 150, 400, 12.0;
-    lmr_noisy_base = 31, -60, 120, 9.0;
-    lmr_noisy_div = 336, 200, 550, 16.0;
-    lmr_hist_quiet = 8501, 3000, 16000, 600.0;
-    lmr_hist_noisy = 6471, 2500, 14000, 550.0;
+    lmr_quiet_base = 73, 0, 250, 9.0;
+    lmr_quiet_div = 256, 150, 400, 12.0;
+    lmr_noisy_base = 36, -60, 120, 9.0;
+    lmr_noisy_div = 331, 200, 550, 16.0;
+    lmr_hist_quiet = 8704, 3000, 16000, 600.0;
+    lmr_hist_noisy = 6335, 2500, 14000, 550.0;
     // Weight of each reduction term, in 1/1024 ply.
-    lmr_w_improving = 1085, 0, 3072, 128.0;
-    lmr_w_cut = 1989, 0, 4096, 160.0;
-    lmr_w_pv = 1061, 0, 3072, 128.0;
-    lmr_w_ttpv = 1010, 0, 3072, 128.0;
-    lmr_w_check = 1023, 0, 3072, 128.0;
-    lmr_w_tt_noisy = 963, 0, 3072, 128.0;
-    lmr_w_cutoffs = 1016, 0, 3072, 128.0;
+    lmr_w_improving = 1086, 0, 3072, 128.0;
+    lmr_w_cut = 2003, 0, 4096, 160.0;
+    lmr_w_pv = 1119, 0, 3072, 128.0;
+    lmr_w_ttpv = 1127, 0, 3072, 128.0;
+    lmr_w_check = 1017, 0, 3072, 128.0;
+    lmr_w_tt_noisy = 1002, 0, 3072, 128.0;
+    lmr_w_cutoffs = 1005, 0, 3072, 128.0;
     // After a reduced search beats alpha: search deeper / shallower margins.
     lmr_deeper = 41, 10, 120, 5.0;
     lmr_shallower = 8, 0, 40, 2.0;
 
     // History bonus for a cutoff: min(mult * depth - sub, max).
-    hist_mult = 340, 100, 900, 25.0;
-    hist_sub = 229, 0, 700, 30.0;
-    hist_max = 2421, 1000, 4500, 160.0;
+    hist_mult = 359, 100, 900, 25.0;
+    hist_sub = 214, 0, 700, 30.0;
+    hist_max = 2423, 1000, 4500, 160.0;
     // Percent of it that the quiets tried before the cutoff lose.
-    hist_malus = 100, 30, 250, 8.0;
+    hist_malus = 97, 30, 250, 8.0;
 
     // Quiet move ordering: bonus for a direct check, and for taking a piece
     // out of reach of a cheaper attacker (malus for moving into one), as
     // piece value * order_threat / 32.
-    order_check = 8542, 0, 24000, 800.0;
-    order_threat = 942, 0, 2400, 90.0;
+    order_check = 8369, 0, 24000, 800.0;
+    order_threat = 946, 0, 2400, 90.0;
 
     // Quiescence: a capture must reach alpha with this much to spare.
-    qs_fut = 146, 30, 450, 12.0;
+    qs_fut = 150, 30, 450, 12.0;
 
     // Correction history strength, in 1/256ths, per table.
-    corr_pawn = 253, 64, 600, 24.0;
-    corr_nonpawn = 266, 64, 600, 24.0;
+    corr_pawn = 242, 64, 600, 24.0;
+    corr_nonpawn = 271, 64, 600, 24.0;
 
     // Time: soft limit as a percentage of the per-move budget, and how the
     // budget shrinks as the best move stays the same.

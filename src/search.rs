@@ -1441,7 +1441,7 @@ impl Worker {
                 let inc = limits.inc[pos.stm];
                 let base = match limits.movestogo {
                     Some(mtg) => t / mtg.clamp(1, 40) + inc * 3 / 4,
-                    None => t / 22 + inc * 3 / 4,
+                    None => t / 18 + inc * 3 / 4,
                 };
                 soft_ms = (base * tm_soft() as u64 / 100).min(t);
                 self.hard_ms = (base * 4).min(t * 6 / 10).max(1);

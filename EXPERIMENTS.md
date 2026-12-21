@@ -67,7 +67,7 @@ marked *uncertain*.
 | `f_nmp_cut` | +0.3 +/- 17.1 | inconclusive |
 | `f_hindsight` | +11.3 +/- 21.7, stopped; -0.7 +/- 4.6 in the factorial screen | inconclusive |
 | `f_post_lmr` | +6.2 +/- 4.6 in the factorial screen, +3.1 +/- 4.7 node clock 3+0.03; -0.2 +/- 6.9 node clock 60+0.6 (2,000 games) | rejected |
-| `f_threat_hist` | +6.7 +/- 4.6 in the factorial screen; with a larger malus +4.0 +/- 4.2 node clock 3+0.03; the branch with both lost on the clock; +3.3 +/- 6.6 node clock 60+0.6 (2,000 games) | open |
+| `f_threat_hist` | +6.7 +/- 4.6 in the factorial screen; with a larger malus +4.0 +/- 4.2 node clock 3+0.03; the branch with both lost on the clock; +1.4 +/- 4.6 node clock 60+0.6 (4,000 games) | open, not adopted |
 | `f_qs_see` | +5.1 +/- 4.6 in the factorial screen; -2.1 +/- 6.7 node clock 60+0.6 (2,000 games) | rejected |
 | `f_smp_vote` | smoke test only | open |
 | `rfp_margin` 90 instead of 75 (0.1.0) | +41.9, +19.1, +10.8 as nodes grew | inconclusive, superseded by SPSA |
@@ -411,7 +411,12 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   book v4, 2,000 games: **+3.30 +/- 6.56** (nElo +7.7 +/- 15.2), 515 / 496
   / 989, Ptnml [0, 173, 638, 186, 3], LLR 0.44 of `0 10`, no time losses.
   The three readings at three clocks (+6.7, +4.0, +3.3) all lean the same
-  way; a second 2,000 games (run 50705320099) continue the SPRT.
+  way; a second 2,000 games (run 50705320099, another shuffle): -0.39 +/-
+  6.6 (Ptnml [0, 172, 633, 193, 2] for 1,000 pairs). Both runs, 4,000
+  games: **+1.39 +/- 4.57** (nElo +3.3 +/- 10.8), Ptnml [0, 349, 1290,
+  357, 4], LLR -0.57 of `0 10`. At the clock that decides, a gain above
+  about 6 is excluded; what is left is too small to settle on the lane's
+  budget. Not adopted; no further games planned.
 - Verdict: open. It builds a full attack map at every node, so it costs
   speed and needs the node clock.
 - Code: added `cd874a7`, in `main`, off.
@@ -1085,6 +1090,7 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 | `f_tm_fall` (soft limit scaled by the score's fall) | +6.1 +/- 4.6 in the factorial screen; with `tm_hard` 55 +2.8 +/- 3.8 node clock 3+0.03; +2.9 +/- 11.4 real clock 10+0.1, 600 games; **SPRT node clock 10+0.1 H1, +6.60 +/- 5.11, 4,106 games** | passed the node clock; real clock with the next release candidate |
 | `tm_mtg` 65 (with `movestogo`, more of each period early) | +1.12 +/- 4.75, 4,960 games, real clock 40 moves in 10 s | rejected, not in `main` |
 | `tm_drop` 50 (time extension after a falling score) | +8.69 +/- 37.58 in 200 games | inconclusive, not in `main` |
+| Per-move budget `t / 18` instead of `t / 22` (no `movestogo`) | +2.61 +/- 6.61 node clock 60+0.6, 2,000 games | inconclusive, not in `main` |
 | `Move Overhead` 10 against 60 at 1+0.01 | 71 of 500 games lost on time at 10, none at 60 | adopted: default 30 |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
 
@@ -1141,6 +1147,24 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   was not back-loaded to begin with (0.94 of the budget spent per move on
   average over 1,200 games).
 - Code: `search/tunables` `e9fe673` only (default 100, play unchanged).
+
+### Per-move budget `t / 18` instead of `t / 22`
+
+- Date: 2026-12-21 (Damián's agent).
+- What and why: in the top-five gauntlet at 60+0.6 (run 50614725646,
+  3,600 games) we ended drawn games with a median 11.6 s on the clock
+  against the opponents' 4.6 s, and spent 2.5 s a move in the first ten
+  moves against their 3.0 (from the PGNs' move times). Without
+  `movestogo` the budget is `t / 22 + 3/4 inc`; at `t / 18` the early
+  moves get about 20% more and the reserve the clock settles at drops.
+- Measured: branch `test/tm-div18` (`a47e906`, bench 992849 unchanged)
+  against `main`, node clock 60+0.6, each build at its runner's rate,
+  Hash 256, book v4, free lane run 50704420802, 2,000 games: **+2.61 +/-
+  6.61** (nElo +6.0 +/- 15.2), 510 / 495 / 995, Ptnml [0, 180, 626, 193,
+  1], LLR 0.17 of `0 10`, no time losses.
+- Verdict: inconclusive; not in `main`. A gain above about 9 is excluded
+  at 60+0.6; CCRL's longer clocks were not measured.
+- Code: branch `test/tm-div18`.
 
 ### `tm_drop` 50: time extension after a falling score
 

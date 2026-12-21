@@ -998,7 +998,7 @@ impl Worker {
             } else {
                 self.stack[s - 4].static_eval
             };
-            prev == NO_SCORE || static_eval > prev
+            prev == NO_SCORE || static_eval > prev || static_eval >= beta
         };
         self.stack[s + 1].killer = Move::NONE;
         self.stack[s + 1].excluded = Move::NONE;

@@ -92,7 +92,21 @@ marked *uncertain*.
 | Search near the defaults (`scripts/climb.py`) | +18.2 +/- 11.0 (25k nodes), +6.4 +/- 13.5 (100k) | method kept |
 | `lmp_mul` 130 (late-move pruning counts up 30%) | -1.23 +/- 4.86 node clock 10+0.1, 4,820 games (H0) | rejected |
 | `f_nmp_fl`: a null move that only just failed low searches one ply shallower | -20.02 +/- 11.85 node clock 10+0.1, 782 games (H0) | rejected |
+| `improving` also when the static evaluation reaches beta (Stockfish ecf5646f) | -3.82 +/- 5.13 node clock 10+0.1, 4,000 games (H0) | rejected |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
+
+### `improving` also when the static evaluation reaches beta
+
+- Date: 2026-12-21 (Damián's agent).
+- What and why: Stockfish counts a node as improving when its static
+  evaluation is at least beta as well (ecf5646f: +3.13 +/- 1.87 STC,
+  +1.30 +/- 0.85 LTC). Here `improving` loosens reverse futility, late-move
+  pruning and late-move reductions.
+- Measured: branch `test/improving-beta` (bench 926286) against `main`
+  (992849), node clock 10+0.1, each build at its runner's rate, Hash 64,
+  book v4, free lane run 50762723369, 4,000 games: **-3.82 +/- 5.13**
+  (nElo -8.0 +/- 10.8), Ptnml [6, 448, 1141, 394, 11], LLR -4.31: H0.
+- Verdict: rejected. Code: branch `test/improving-beta` only.
 
 ### SPSA tune of all search constants (`scripts/spsa.py`)
 

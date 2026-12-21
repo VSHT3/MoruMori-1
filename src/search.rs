@@ -1472,6 +1472,7 @@ impl Worker {
                     alpha = (v - delta).max(-INF);
                     reduction = 0;
                 } else if v >= beta {
+                    alpha = alpha.max(beta - delta);
                     beta = (v + delta).min(INF);
                     reduction = (reduction + 1).min(3);
                 } else {

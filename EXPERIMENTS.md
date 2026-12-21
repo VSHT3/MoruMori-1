@@ -2132,8 +2132,12 @@ Recipe, loss, schedule.
   Ptnml [1, 140, 493, 164, 2], LLR 1.02 of `0 10`, no time losses. Where
   60+0.6 gave about 0, three times the clock gives a lean to the wider
   net that 1,600 games cannot separate from nothing. The 0.3.0 width
-  question stays open at this size of test; a second 1,600 games (run
-  50695447254, another opening shuffle) were dispatched to settle it.
+  question stays open at this size of test. A second 1,600 games (run
+  50695447254, another opening shuffle): +3.69 +/- 7.43, Ptnml [1, 140,
+  501, 157, 1]. Both runs, 3,200 games: **+4.67 +/- 5.30** (nElo +10.6
+  +/- 12.0), Ptnml [2, 280, 994, 321, 3], LLR 1.49 of `0 10`. Width that
+  was worth nothing at 60+0.6 is worth about +5 at three times the clock,
+  with the speed already charged: the 0.3.0 net is trained 1024 wide.
 - Verdict: position only rejected. The labeller passes at pilot size at
   10+0.1 (five students on three labellers and two data sets, +12.5 to
   +32.1) and at 60+0.6 (two students), and at full size at 60+0.6 with

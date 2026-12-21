@@ -358,3 +358,18 @@ shard measures its own rates, so both sides of every game share one CPU.
    ```
 4. `MORUMORI_NET=<file>` (or `none`) picks the network for `bench`, `datagen`
    and `play`; under UCI use the `EvalFile` option.
+
+### Lending a computer
+
+The network learns from the engine's own games, so spare CPU time helps. On
+macOS, Linux or Windows (inside WSL):
+
+```
+curl -fsSLO https://raw.githubusercontent.com/VSHT3/MoruMori-1/main/scripts/volunteer.sh
+bash volunteer.sh setup yourname                  # builds the engine for your machine
+bash ~/morumori-volunteer/volunteer.sh start 8h    # status, stop, pack
+```
+
+It plays at the lowest priority, pauses on battery and sends nothing by
+itself: `pack` makes one file to hand to the authors. The script's header
+explains the rest.

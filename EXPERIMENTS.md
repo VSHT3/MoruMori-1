@@ -47,6 +47,7 @@ marked *uncertain*.
 |---|---|---|
 | SPSA tune of all search constants | +15 +/- 7 node clock; +23 +/- 14 clock vs 0.2.4 | adopted |
 | Second SPSA tune, for 0.2.6's network (42 constants, 60,000 games) | +9.2 +/- 6.6 and +15.2 +/- 9.1 node clock 10+0.1, v4 (both H1) | adopted |
+| Third SPSA tune, for 0.2.9's network, 20 chains on the free lane (42 constants, 32,348 games at 10+0.1) | +0.6 +/- 5.0 node clock 10+0.1 (4,000 games), -0.7 +/- 6.7 node clock 60+0.6 (2,000) | rejected |
 | `f_eval_hist` + `f_cutoff_cnt` as a pair | +40.4 at 30k nodes, +22.5 at 300k, -1.7 +/- 14.3 clock | adopted (level on the clock) |
 | `f_eval_hist` | +29.8 +/- 15.3 at 30k (H1) | adopted |
 | `f_cutoff_cnt` | +35.9 +/- 17.4 at 30k (H1) | adopted |
@@ -159,6 +160,30 @@ marked *uncertain*.
     node clock and includes `search/tunables`' six constants.
   - Verdict: adopted. Logs: Nimue `~/checkouts/spsa-026/data/spsa-026-nc3.*`,
     `~/checkouts/spsa-026-sprt.log`; `oci{1,3}:~/spsa-026/sprt-tuned.{log,pgn}`.
+
+- Third tune, for 0.2.9's network (2026-12-20/21, Damián's agent): on
+  the free GitHub lane with `.github/workflows/spsa.yml` and
+  `scripts/gha_spsa.py`, new for it: 20 runners each ran an independent
+  `spsa.py` chain from the defaults for 320 minutes (node clock 10+0.1 at
+  the runner's own rate, Hash 32, book v4, `r_end` 0.04 = 20 x 0.002, 2,400
+  games scheduled, 1,508-1,884 played), and the tuned values are the mean
+  of where the chains ended; the spread between chains gives each
+  constant's z. 42 constants (the second tune's 39 without `tm_*`, plus
+  `lmp_base`, `lmp_mul`, `hist_malus`, made constants at their old
+  literals for it, bench unchanged). Run 50677824431, 32,348 games.
+  - Clearest moves: `hist_prune` 4165 -> 4534 (z +5.3), `hist_mult` 340
+    -> 359 (+3.8), `se_double` 14 -> 11 (-3.5), `lmr_w_ttpv` 1010 -> 1127
+    (+3.4), `lmp_base` (+2.6), `see_quiet` 22 -> 20 (-2.5); 34 of 42 moved
+    when rounded. Branch `tune/s029` (`0892bcd`, bench 1072614).
+  - Check against `main`, each build at its runner's rate, book v4:
+    node clock 10+0.1, 4,000 games (run 50731262827): **+0.61 +/- 4.99**,
+    Ptnml [8, 397, 1180, 410, 5]; 60+0.6, 2,000 games (run 50731285444):
+    **-0.69 +/- 6.69**, Ptnml [0, 195, 614, 191, 0].
+  - Verdict: rejected, nothing to see at either clock. With the long-clock
+    tune of 2026-12-18 (stopped at 12,600 games, W-L level, values within
+    a few percent) this says the second tune's constants still suit the
+    threat network: the search's constants are not where the next Elo is.
+    The lane SPSA itself works and is kept.
 
 ### `f_eval_hist` and `f_cutoff_cnt` as a pair
 

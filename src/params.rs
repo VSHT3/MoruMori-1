@@ -68,7 +68,13 @@ params! {
     nmp_margin_base = 146, 0, 400, 20.0;
     nmp_margin_depth = 23, 0, 50, 2.5;
 
-    probcut_margin = 189, 80, 400, 16.0;
+    // ProbCut: from this depth, with this margin over beta; the confirming
+    // search is a ply shallower for every `probcut_step` centipawns by which
+    // quiescence passed it, `probcut_less` plies at most.
+    probcut_min = 3, 2, 8, 0.5;
+    probcut_margin = 110, 40, 400, 16.0;
+    probcut_step = 150, 60, 600, 20.0;
+    probcut_less = 3, 0, 6, 0.5;
 
     // Futility pruning of quiet moves: base + mult * reduced depth.
     fut_base = 94, 20, 250, 12.0;

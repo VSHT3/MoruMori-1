@@ -1074,9 +1074,11 @@ impl Worker {
             }
 
             // ProbCut: a capture that beats beta by a margin at reduced depth
-            // almost always beats beta at full depth.
+            // almost always beats beta at full depth. The further quiescence
+            // already lies above the bound, the shallower the search that has
+            // to confirm it; at the lowest depths quiescence is that search.
             let pc_beta = beta + probcut_margin();
-            if depth >= 5
+            if depth >= probcut_min()
                 && beta.abs() < MATE_IN_MAX
                 && !entry.is_some_and(|e| e.depth >= depth - 3 && e.score < pc_beta)
             {
@@ -1095,8 +1097,12 @@ impl Worker {
                     self.stack[s].cont = pos.piece_on(mv.from()) * 64 + mv.to();
                     self.stack[s].move_count = 0;
                     let mut score = -self.qsearch(&next, -pc_beta, -pc_beta + 1, ply + 1);
+                    let mut d = depth - 4;
                     if score >= pc_beta {
-                        score = -self.search(&next, -pc_beta, -pc_beta + 1, depth - 4, ply + 1, !cut_node);
+                        d = (d - ((score - pc_beta) / probcut_step()).min(probcut_less())).max(0);
+                        if d > 0 {
+                            score = -self.search(&next, -pc_beta, -pc_beta + 1, d, ply + 1, !cut_node);
+                        }
                     }
                     if self.stopped {
                         self.keys.pop();
@@ -1104,7 +1110,7 @@ impl Worker {
                     }
                     if score >= pc_beta {
                         self.keys.pop();
-                        self.sh.tt.store(pos.hash, mv, score, raw_eval, depth - 3, BOUND_LOWER, tt_pv, ply);
+                        self.sh.tt.store(pos.hash, mv, score, raw_eval, d + 1, BOUND_LOWER, tt_pv, ply);
                         return score;
                     }
                 }

@@ -133,11 +133,14 @@ params! {
     eff_cut_blind = 500, 0, 3072, 110.0;
     eff_all = 0, -1024, 2048, 100.0;
     eff_in_check = 400, -1000, 2048, 100.0;
-    eff_pv = 1000, 0, 3072, 110.0;
-    eff_ttpv = 800, 0, 3072, 110.0;
-    eff_ttpv_score = 350, -500, 2048, 90.0;
-    eff_ttpv_depth = 300, -500, 2048, 90.0;
+    eff_pv = 1000, 0, 6000, 160.0;
+    eff_ttpv = 800, 0, 5000, 140.0;
+    eff_ttpv_score = 350, -500, 4000, 100.0;
+    eff_ttpv_depth = 300, -500, 4000, 100.0;
     eff_worse = 1200, 0, 3072, 110.0;
+    // A node that fails low takes the mark of its parent once more moves than
+    // this were tried.
+    mark_spread = 2, 0, 8;
     // Trend of the evaluation over two plies, per 128 centipawns.
     eff_trend = 200, -300, 1500, 70.0;
     // Size of the correction, per 32 centipawns.
@@ -170,7 +173,15 @@ params! {
     eff_raised = 300, -500, 2048, 90.0;
     // Most depth a move may gain over the plain one.
     eff_over = 200, 0, 2048, 100.0;
-    // Added to the first look at a PV node after all limits.
+    // Given back for each move past the twelfth.
+    eff_many = 0, 0, 256, 10.0;
+    // Share (1/128) of the effort spared that late moves get back at a node of
+    // the principal variation, and at one that once was.
+    eff_pv_share = 0, 0, 128, 8.0;
+    eff_ttpv_share = 0, 0, 128, 8.0;
+    // Added to the first look at a PV node after all limits: to every move,
+    // and to the second to fifth once more.
+    eff_pv_first = 0, 0, 3072, 110.0;
     eff_pv_after = 512, 0, 3072, 110.0;
     // A move with this much to lose and no reduced search still loses a ply.
     eff_first = 3400, 1500, 6000, 200.0;
@@ -187,6 +198,11 @@ params! {
     prune_depth = 60, 5, 60, 1.0;
     // Share of the node's facts (1/1024) in the effort used for pruning.
     prune_node = 420, 0, 1200, 60.0;
+    // How much the variation marks count there on top, against the move: at
+    // prune_node they do not count, above it they leave more out.
+    prune_mark = 0, -500, 2000, 60.0;
+    // Percent of the late moves a marked node tries.
+    lmp_mark = 100, 40, 150, 5.0;
     // Quiets whose evaluation plus base + mult per ply of effort stays below alpha.
     fut_base = 94, 0, 250, 12.0;
     fut_mult = 75, 15, 200, 6.0;

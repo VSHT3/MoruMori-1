@@ -460,6 +460,7 @@ impl Accumulators {
             let plus = c.add() as usize;
             for k in 0..N {
                 let r = pair_row(net, pawn_pairs::index(persps[k], views[k].flip, c));
+                #[cfg(not(avx512))]
                 sparse::prefetch_row(r);
                 adds[k][na[k]].write(r);
                 subs[k][ns[k]].write(r);

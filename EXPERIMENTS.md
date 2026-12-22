@@ -3430,6 +3430,46 @@ volume.
   4,480 nodes a record against 8,770.
 - Verdict: a diagnosis; the new records are open.
 
+### Does the result still depend on structure once the score is known? (2026-12-22)
+
+- What and why: three losses of 0.2.7 in an outside tournament looked
+  alike, a slow squeeze by the side with more space while our score stayed
+  near half of the opponent's. If the score misses such structure, our own
+  games should show it: results better than the score says for the side
+  that squeezes.
+- Measured: 19.7M game positions of v029 (0.2.9, 5,000 nodes; 173,583
+  games; side positions, lone-king draws and scores beyond 1,000 left
+  out). Expected result per piece-count group and score bin, then what is
+  left over against 67 structural features and 5 random controls, errors
+  by resampling whole games (95%), in centipawns the score leaves out.
+- Result, quiet positions with 22 men or more:
+
+  | Feature | cp left out | Share |
+  |---|---|---|
+  | more space, closed centre | +10.4 +/- 4.5 | 1.8% |
+  | more space, two or more locked pairs, half-closed, material even | +5.7 +/- 2.5 | 5.4% |
+  | more space, any structure | +3.0 +/- 1.2 | 23.5% |
+  | pawn storm at the king | +1.6 +/- 1.8 | 7.1% |
+  | space squeeze held for 20 plies | +7.2 +/- 9.8 | 0.5% |
+  | control: space and closed centre, random sign per game | +1.6 +/- 4.5 | 1.8% |
+
+  It does not grow with the size of the squeeze. On a random split of the
+  games one half carries most of it; on a split by time both halves agree.
+  0.2.9 at 300,000 nodes moves 3,500 squeezes by +2.8 +/- 2.0 cp towards
+  the squeezer, compared with partners of equal score. All squeeze
+  features together remove 0.022% +/- 0.010 of the error of the result on
+  unseen games; all single features and the score's scale 0.25%, a
+  labeller 2 to 3%.
+- Larger, same in both halves, still small: a passed pawn on the sixth or
+  seventh rank is worth 7.8 +/- 1.1 cp less than the score says, a rook
+  8.5 +/- 1.7 more, scores with queens on are about 7% too high.
+- Verdict: a measurement; no term built. A leak of 5 to 10 cp cannot
+  explain losses where the score was 100 cp off. What this cannot see:
+  both sides are 0.2.9, so if neither knows how to carry a squeeze out,
+  the results do not show what it is worth to a stronger opponent.
+- To extend: the same positions with eight times the nodes for the
+  squeezer, then for the defender, against level positions.
+
 ## Testing method
 
 Fixed nodes, node clock, clock; yardsticks; instruments.

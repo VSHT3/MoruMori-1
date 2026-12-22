@@ -84,6 +84,9 @@ params! {
     // history, and costs the early quiet move that led into it.
     hash_main = 0, 0, 100, 5.0;
     hash_blame = 0, 0, 100, 5.0;
+    // Plies of depth added to a cutoff's lesson when the evaluation stood at
+    // or below alpha.
+    hist_surprise = 0, 0, 4, 0.4;
     // Past the caps above each further ply of depth from the eighth adds this.
     learn_deep = 60, 0, 400, 20.0;
     // Percent of the from-to history kept from one search to the next.
@@ -124,6 +127,10 @@ params! {
     // With a limit (centipawns) an entry adds up the error left instead of
     // following it, and leaks only in proportion to each step.
     corr_limit = 0, 0, 127, 5.0;
+    // Its steps: (depth + 1) * gain / 16, at most rate, in 1/256ths of the
+    // error left.
+    corr_sum_gain = 53, 8, 160, 5.0;
+    corr_sum_rate = 64, 8, 128, 5.0;
     // Slots a side of each table, as a power of two.
     corr_bits = 14, 12, 16;
     corr_gain = 16, 4, 160, 6.0;
@@ -186,6 +193,9 @@ params! {
     // Most depth a move may gain over the plain one. Nothing limits the sum
     // along a line: from 1024 a child can be searched deeper than its parent.
     eff_over = 200, 0, 512, 100.0;
+    // Quiets after this many moves are spared no more for what is known of
+    // themselves than the most spared before.
+    eff_last = 255, 6, 255;
     // Given back for each move past the twelfth.
     eff_many = 0, 0, 256, 10.0;
     // Share (1/128) of the effort spared that late moves get back at a node of

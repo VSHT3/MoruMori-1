@@ -209,7 +209,8 @@ pub struct Worker {
 #[inline(always)]
 fn learn(entry: &mut i16, bonus: i32) {
     let b = bonus.clamp(-HIST_MAX, HIST_MAX);
-    *entry += (b - *entry as i32 * b.abs() / HIST_MAX) as i16;
+    let v = *entry as i32;
+    *entry = (v + b - v * b.abs() / HIST_MAX) as i16;
 }
 
 /// What a result of this depth teaches: linear, then slowly growing, and
@@ -781,6 +782,7 @@ impl Worker {
             // only leaks with the size of the step, the more the nearer it
             // is to its limit, so what was learned stays while nothing
             // speaks against it.
+            let share = ((depth + 1) * corr_sum_gain() / 16).min(corr_sum_rate());
             let step = error * share / 256;
             let limit = corr_limit() * CORR_GRAIN;
             for slot in self.corr_slots(pos, ply) {
@@ -1416,11 +1418,15 @@ impl Worker {
         let mut seen = 0usize;
         let mut tried = 0usize;
         let mut raised = 0;
+        // The most a quiet among the first `eff_last` moves was spared for
+        // what is known of itself: later ones are spared no more than that.
+        let mut most_own = i32::MIN;
         let mut looks = 0;
         let mut quiets = [Move::NONE; 64];
         let mut noisies = [Move::NONE; 32];
         let (mut n_quiets, mut n_noisies) = (0, 0);
         let tt_noisy = tt_move.is_noisy();
+        let alpha_before = alpha;
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
         self.keys.push(pos.hash);
@@ -1447,6 +1453,15 @@ impl Worker {
                 own -= hist * PLY / eff_hist_noisy();
                 own -= eff_recapture() * (previous.mv.is_noisy() && previous.mv.to() == mv.to()) as i32;
             }
+
+            let own_look = if !quiet {
+                own
+            } else if seen as i32 <= eff_last() {
+                most_own = most_own.max(own);
+                own
+            } else {
+                own.min(most_own.max(0))
+            };
 
             // ----- Is it worth a search at all? -----
             if prunable && best_score > -MATE_IN_MAX {
@@ -1510,7 +1525,7 @@ impl Worker {
             looks = 0;
 
             // ----- How deep is the first look? -----
-            let spared = own + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
+            let spared = own_look + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
             if depth >= 2 && seen > 1 + root as usize {
                 let mut spared = spared + eff_cutoffs() * (self.stack[s + 1].cutoffs - 1).clamp(0, 4);
                 if !in_check && !next.in_check() {
@@ -1627,11 +1642,14 @@ impl Worker {
         // ----- What the tables learn from it -----
         if best_score >= beta {
             self.stack[s].cutoffs += 1;
-            // Reward the move that refuted this node; penalise those tried before it.
+            // Reward the move that refuted this node; penalise those tried
+            // before it. A cutoff the evaluation did not foresee says more.
+            let unforeseen = !in_check && static_eval <= alpha_before;
+            let lesson = |mult, sub, max| lesson(depth + unforeseen as i32 * hist_surprise(), mult, sub, max);
             if !best_move.is_noisy() {
                 self.stack[s].killer = best_move;
-                let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max());
-                let malus = lesson(depth, malus_mult(), malus_sub(), malus_max());
+                let bonus = lesson(hist_mult(), hist_sub(), hist_max());
+                let malus = lesson(malus_mult(), malus_sub(), malus_max());
                 self.learn_quiet(pos, best_move, &at, bonus);
                 for &q in &quiets[..n_quiets] {
                     self.learn_quiet(pos, q, &at, -malus);
@@ -1641,10 +1659,10 @@ impl Worker {
                     self.learn_cont(pt, &at.rows, bonus * hist_again() / 100);
                 }
             } else {
-                let bonus = lesson(depth, capt_mult(), capt_sub(), capt_max());
+                let bonus = lesson(capt_mult(), capt_sub(), capt_max());
                 learn(&mut self.capt_hist[capt_index(pos, at.danger.by_any, best_move)], bonus);
             }
-            let malus = lesson(depth, capt_mult(), capt_sub(), capt_max());
+            let malus = lesson(capt_mult(), capt_sub(), capt_max());
             for &n in &noisies[..n_noisies] {
                 learn(&mut self.capt_hist[capt_index(pos, at.danger.by_any, n)], -malus);
             }

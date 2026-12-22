@@ -267,13 +267,14 @@ fn cont_row(pos: &Position, mv: Move) -> usize {
 /// pieces standing where something cheaper hits them; and, per piece type,
 /// the squares from which it would give check.
 struct Danger {
-    by_pawn: u64,
-    by_minor: u64,
-    by_rook: u64,
     by_any: u64,
     threatened: u64,
+    /// Per piece type, the squares hit by something cheaper, where such a
+    /// piece has something to lose (never for pawns and kings).
+    cheaper: [u64; 6],
     checks: [u64; 6],
-    /// Per piece type, the squares from which it would attack a dearer piece.
+    /// Per piece type, the squares from which it would attack a dearer piece
+    /// and where nothing cheaper attacks it.
     attacks: [u64; 6],
 }
 
@@ -298,16 +299,26 @@ impl Danger {
         while bb != 0 {
             by_minor |= bishop_attacks(pop_lsb(&mut bb), occ);
         }
+        // Where our pieces would attack a rook or a queen is where those
+        // reach, in the attacking piece's way of moving.
+        let mut attacks = [0; 6];
         let mut by_rook = by_minor;
         bb = pos.pieces[ROOK] & theirs;
         while bb != 0 {
-            by_rook |= rook_attacks(pop_lsb(&mut bb), occ);
+            let sq = pop_lsb(&mut bb);
+            by_rook |= rook_attacks(sq, occ);
+            attacks[KNIGHT] |= knight_attacks(sq);
+            attacks[BISHOP] |= bishop_attacks(sq, occ);
         }
         let mut by_any = by_rook | king_attacks(pos.king_sq(them));
         bb = pos.pieces[QUEEN] & theirs;
         while bb != 0 {
             let sq = pop_lsb(&mut bb);
-            by_any |= bishop_attacks(sq, occ) | rook_attacks(sq, occ);
+            let (diagonal, straight) = (bishop_attacks(sq, occ), rook_attacks(sq, occ));
+            by_any |= diagonal | straight;
+            attacks[KNIGHT] |= knight_attacks(sq);
+            attacks[BISHOP] |= diagonal;
+            attacks[ROOK] |= straight;
         }
         let ours = pos.colors[us];
         let threatened = (pos.pieces[QUEEN] & by_rook
@@ -317,36 +328,32 @@ impl Danger {
         let ksq = pos.king_sq(them);
         let (diagonal, straight) = (bishop_attacks(ksq, occ), rook_attacks(ksq, occ));
         let checks = [pawn_attacks(them, ksq), knight_attacks(ksq), diagonal, straight, diagonal | straight, 0];
-        let mut attacks = [0; 6];
-        bb = (pos.pieces[ROOK] | pos.pieces[QUEEN]) & theirs;
-        while bb != 0 {
-            let sq = pop_lsb(&mut bb);
-            attacks[KNIGHT] |= knight_attacks(sq);
-            attacks[BISHOP] |= bishop_attacks(sq, occ);
-            if pos.pieces[QUEEN] & bit(sq) != 0 {
-                attacks[ROOK] |= rook_attacks(sq, occ);
-            }
-        }
         let dear = theirs & !(pos.pieces[PAWN] | pos.pieces[KING]);
         attacks[PAWN] = if us == WHITE {
             ((dear & !FILE_A) >> 9) | ((dear & !FILE_H) >> 7)
         } else {
             ((dear & !FILE_A) << 7) | ((dear & !FILE_H) << 9)
         };
-        Danger { by_pawn, by_minor, by_rook, by_any, threatened, checks, attacks }
+        attacks[PAWN] &= !by_pawn;
+        attacks[KNIGHT] &= !by_pawn;
+        attacks[BISHOP] &= !by_pawn;
+        attacks[ROOK] &= !by_minor;
+        Danger { by_any, threatened, cheaper: [0, by_pawn, by_pawn, by_minor, by_rook, 0], checks, attacks }
     }
+
+    // The three questions below are asked of every quiet move, and their
+    // answers follow no pattern: no branches.
 
     /// A piece of type `pt` on `to` attacks a dearer one and nothing cheaper
     /// than itself attacks it there.
     #[inline(always)]
     fn attacks_dearer(&self, pt: usize, to: usize) -> bool {
-        let cheaper = [self.by_pawn, self.by_pawn, self.by_pawn, self.by_minor, 0, 0][pt];
-        self.attacks[pt] & !cheaper & bit(to) != 0
+        self.attacks[pt] >> to & 1 != 0
     }
 
     #[inline(always)]
     fn gives_check(&self, pt: usize, to: usize) -> bool {
-        self.checks[pt] & bit(to) != 0
+        self.checks[pt] >> to & 1 != 0
     }
 
     /// Value at stake in a quiet move of a piece of type `pt`: won by taking
@@ -354,19 +361,7 @@ impl Danger {
     /// piece not under such attack, by walking into it.
     #[inline(always)]
     fn stake(&self, pt: usize, from: usize, to: usize) -> i32 {
-        let cheaper = match pt {
-            QUEEN => self.by_rook,
-            ROOK => self.by_minor,
-            KNIGHT | BISHOP => self.by_pawn,
-            _ => return 0,
-        };
-        if self.threatened & bit(from) != 0 {
-            if cheaper & bit(to) == 0 { SEE_VALUE[pt] } else { 0 }
-        } else if cheaper & bit(to) != 0 {
-            -SEE_VALUE[pt]
-        } else {
-            0
-        }
+        SEE_VALUE[pt] * ((self.threatened >> from & 1) as i32 - (self.cheaper[pt] >> to & 1) as i32)
     }
 }
 
@@ -566,12 +561,8 @@ impl Picker {
                             let pt = piece % 6;
                             let mut s = w.quiet_history(pos, m, at)
                                 + at.danger.stake(pt, from, to) * order_threat() / 32;
-                            if at.danger.gives_check(pt, to) {
-                                s += order_check();
-                            }
-                            if at.danger.attacks_dearer(pt, to) {
-                                s += order_attack();
-                            }
+                            s += order_check() * at.danger.gives_check(pt, to) as i32;
+                            s += order_attack() * at.danger.attacks_dearer(pt, to) as i32;
                             if let Some(low) = at.low {
                                 s += hist_entry(&w.low_hist, low + m.from_to()) * hist_w_low() / 128;
                             }

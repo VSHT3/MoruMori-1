@@ -887,31 +887,18 @@ impl Worker {
         (faded + correction).clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1)
     }
 
-    /// Move every table towards what was left of the error, `diff`, by a
-    /// share that grows with the depth of the result. The part of an entry
-    /// that leaks away in the same step keeps old results from staying on.
+    /// Teach every table a share of what was left of the error, `diff`, that
+    /// grows with the depth of the result.
     fn learn_correction(&mut self, pos: &Position, ply: usize, diff: i32, depth: i32) {
-        let share = ((depth + 1) * corr_gain() / 16).min(corr_rate());
-        let error = diff.clamp(-128, 128) * CORR_GRAIN;
-        if corr_limit() != 0 {
-            // Add up what is left of the error until it is gone. An entry
-            // only leaks with the size of the step, the more the nearer it
-            // is to its limit, so what was learned stays while nothing
-            // speaks against it.
-            let share = ((depth + 1) * corr_sum_gain() / 16).min(corr_sum_rate());
-            let step = error * share / 256;
-            let limit = corr_limit() * CORR_GRAIN;
-            for slot in self.corr_slots(pos, ply) {
-                let e = &mut self.corr[slot];
-                *e = (*e as i32 + step - *e as i32 * step.abs() / limit).clamp(-limit, limit) as i16;
-            }
-            return;
-        }
-        let cap = corr_cap() * CORR_GRAIN;
+        // Add up what is left of the error until it is gone. An entry only
+        // leaks with the size of the step, the more the nearer it is to its
+        // limit, so what was learned stays while nothing speaks against it.
+        let share = ((depth + 1) * corr_sum_gain() / 16).min(corr_sum_rate());
+        let step = diff.clamp(-128, 128) * CORR_GRAIN * share / 256;
+        let limit = corr_limit() * CORR_GRAIN;
         for slot in self.corr_slots(pos, ply) {
             let e = &mut self.corr[slot];
-            let v = *e as i32;
-            *e = (v + (error - v * corr_leak() / 256) * share / 256).clamp(-cap, cap) as i16;
+            *e = (*e as i32 + step - *e as i32 * step.abs() / limit).clamp(-limit, limit) as i16;
         }
     }
 
@@ -1543,6 +1530,10 @@ impl Worker {
         let (mut n_quiets, mut n_noisies) = (0, 0);
         let tt_noisy = tt_move.is_noisy();
         let alpha_before = alpha;
+        // Quiets after this many moves are left out.
+        let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
+        let few = if former_pv { few * lmp_mark() / 100 } else { few };
+        let few = if improving { few } else { few * lmp_worse() / 100 };
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
         self.keys.push(pos.hash);
@@ -1552,6 +1543,10 @@ impl Worker {
             }
             seen += 1;
             let quiet = !mv.is_noisy();
+            if quiet && seen as i32 > few && prunable && best_score > -MATE_IN_MAX {
+                picker.skip_quiets = true;
+                continue;
+            }
             let pt = pos.piece_on(mv.from()) % 6;
 
             // ----- The facts of the move -----
@@ -1586,12 +1581,6 @@ impl Worker {
                 let checks = at.danger.gives_check(pt, mv.to());
                 let near = reach <= prune_depth() * PLY;
                 if quiet {
-                    let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
-                    let few = if former_pv { few * lmp_mark() / 100 } else { few };
-                    if seen as i32 > if improving { few } else { few * lmp_worse() / 100 } {
-                        picker.skip_quiets = true;
-                        continue;
-                    }
                     if !in_check && !checks && near && alpha < MATE_IN_MAX {
                         let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt / 64;
                         if hope <= alpha {

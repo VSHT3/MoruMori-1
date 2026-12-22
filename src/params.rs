@@ -122,21 +122,13 @@ params! {
     corr_moves = 170, 0, 400, 20.0;
     corr_moves4 = 80, 0, 400, 20.0;
     // One result moves a table by (depth + 1) * gain / 16, at most rate, in
-    // 1/256ths of the error left; leak (1/256ths) of the entry goes in the
-    // same step; no entry grows past cap centipawns.
-    // With a limit (centipawns) an entry adds up the error left instead of
-    // following it, and leaks only in proportion to each step.
-    corr_limit = 48, 0, 127, 5.0;
-    // Its steps: (depth + 1) * gain / 16, at most rate, in 1/256ths of the
-    // error left.
+    // 1/256ths of the error left. No entry passes limit centipawns, and it
+    // leaks in proportion to each step.
     corr_sum_gain = 53, 8, 160, 5.0;
     corr_sum_rate = 64, 8, 128, 5.0;
+    corr_limit = 48, 12, 127, 4.0;
     // Slots a side of each table, as a power of two.
     corr_bits = 16, 12, 16;
-    corr_gain = 16, 4, 160, 6.0;
-    corr_rate = 16, 6, 160, 6.0;
-    corr_leak = 256, 0, 400, 20.0;
-    corr_cap = 32, 10, 120, 5.0;
     // Fifty-move counter: the evaluation loses w / 2048 of itself by move fifty.
     fade = 512, 0, 2048, 90.0;
 
@@ -195,7 +187,7 @@ params! {
     eff_over = 200, 0, 512, 100.0;
     // Quiets after this many moves are spared no more for what is known of
     // themselves than the most spared before.
-    eff_last = 16, 6, 255;
+    eff_last = 16, 6, 255, 1.5;
     // Given back for each move past the twelfth.
     eff_many = 0, 0, 256, 10.0;
     // Share (1/128) of the effort spared that late moves get back at a node of

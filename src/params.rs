@@ -132,7 +132,7 @@ params! {
     prune_hist = 60, 0, 200, 9.0;
     // Exchange pruning: quiets lose see_quiet * d^2, captures see_noisy * d.
     see_quiet = 22, 8, 60, 2.5;
-    see_deep = 3000, 60, 3000, 15.0;
+    see_deep = 150, 60, 3000, 15.0;
     see_noisy = 93, 40, 200, 8.0;
     see_noisy_hist = 8, 0, 48, 2.5;
 

@@ -717,17 +717,20 @@ impl Worker {
     /// Slots of the correction tables for `pos`, the position at `ply`.
     #[inline(always)]
     fn corr_slots(&self, pos: &Position, ply: usize) -> [usize; CORR_TABLES] {
-        let back = |n: usize| self.stack[ply + SS - n].cont;
-        let pair = |n: usize| ((back(1) * (CONT_NONE + 1) + back(n)) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 50;
-        let keys = [
-            pos.pawn_hash as usize,
-            pos.nonpawn_hash[WHITE] as usize,
-            pos.nonpawn_hash[BLACK] as usize,
-            pos.minor_hash as usize,
-            pair(2) as usize,
-            pair(4) as usize,
-        ];
-        std::array::from_fn(|t| (t * 2 + pos.stm) * CORR_SIZE + keys[t] % CORR_SIZE)
+        let last = self.stack[ply + SS - 1].cont * (CONT_NONE + 1);
+        let pair = |n: usize| {
+            let moves = (last + self.stack[ply + SS - n].cont) as u64;
+            (moves.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 50) as usize
+        };
+        let slot = |table: usize, key: usize| (table * 2 + pos.stm) * CORR_SIZE + key % CORR_SIZE;
+        [
+            slot(0, pos.pawn_hash as usize),
+            slot(1, pos.nonpawn_hash[WHITE] as usize),
+            slot(2, pos.nonpawn_hash[BLACK] as usize),
+            slot(3, pos.minor_hash as usize),
+            slot(4, pair(2)),
+            slot(5, pair(4)),
+        ]
     }
 
     /// Ask for the correction-history entries `correction` will read at `pos`.
@@ -954,7 +957,8 @@ impl Worker {
                     }
                 } else {
                     // The capture cannot lift us to alpha even if it is free.
-                    if !mv.is_promo() {
+                    let recapture = previous.is_noisy() && mv.to() == previous.to();
+                    if !mv.is_promo() && !(recapture && f_qs_recapture() != 0) {
                         let gain = futility + SEE_VALUE[victim(pos, mv)] * qs_victim() / 100;
                         if gain <= alpha {
                             best = best.max(gain);
@@ -1169,14 +1173,17 @@ impl Worker {
 
         // ----- Leaving early -----
         if !pv_node && !testing {
-            // Reverse futility: so far ahead that the remaining depth will not change it.
+            // Reverse futility: so far ahead that the remaining depth will not
+            // change it. The margin has to go on growing with depth: a wrong
+            // cut below a flat one is repeated in every iteration.
             if !in_check
                 && !former_pv
+                && depth <= prune_depth() + 1
                 && eval < MATE_IN_MAX
                 && beta > -MATE_IN_MAX
                 && eval
                     >= beta
-                        + ((rfp_margin() * depth + rfp_curve() * depth * depth / 16).min(rfp_cap())
+                        + (rfp_margin() * depth + rfp_curve() * depth * depth / 16
                             - rfp_better() * improving as i32
                             - rfp_swing() * (swing > 0) as i32
                             + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
@@ -1262,7 +1269,7 @@ impl Worker {
             // ProbCut: a capture that beats beta by a margin at reduced depth
             // almost always beats beta at full depth.
             let bar = beta + (probcut_margin() - probcut_better() * improving as i32).max(20);
-            if depth >= 4
+            if depth >= probcut_depth()
                 && cut_node
                 && beta.abs() < MATE_IN_MAX
                 && !entry.is_some_and(|e| e.bound != BOUND_NONE && e.score < bar)
@@ -1298,7 +1305,7 @@ impl Worker {
         }
 
         // No hash move at a node expected to matter: search shallower first.
-        if depth >= 4 && tt_move.is_none() && (pv_node || cut_node) && !testing {
+        if depth >= 4 && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing {
             depth -= 1;
         }
 
@@ -1352,11 +1359,11 @@ impl Worker {
         if !in_check && alpha.abs() < MATE_IN_MAX {
             node += eff_behind() * (alpha - static_eval).clamp(-256, 512) / 256;
         }
-        node += eff_gap() * gap.min(384) / 128;
+        node += eff_gap() * gap.min(384) / 128 - eff_alone() * (gap > 0) as i32;
 
         let at = at.unwrap_or_else(|| self.lookup(pos, ply));
         self.stack[s].threats = at.danger.by_any;
-        let killer = self.stack[s].killer;
+        let killer = if f_killer() != 0 { self.stack[s].killer } else { Move::NONE };
         let mut picker = Picker::new(tt_move, killer, false);
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
@@ -1376,7 +1383,6 @@ impl Worker {
                 continue;
             }
             seen += 1;
-            self.sh.tt.prefetch(pos.table_key_after(mv));
             let quiet = !mv.is_noisy();
             let pt = pos.piece_on(mv.from()) % 6;
 
@@ -1401,14 +1407,15 @@ impl Worker {
                 // The depth the move would get, in 1/1024 ply.
                 let reach = (depth * PLY - own - node * prune_node() / 1024).max(0);
                 let checks = at.danger.gives_check(pt, mv.to());
+                let near = reach <= prune_depth() * PLY;
                 if quiet {
-                    let few = ((lmp_base() + depth * depth) * lmp_mul() / 100).min(lmp_cap());
+                    let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
                     if seen as i32 > if improving { few } else { few * lmp_worse() / 100 } {
                         picker.skip_quiets = true;
                         continue;
                     }
-                    if !in_check && !checks && alpha < MATE_IN_MAX {
-                        let hope = static_eval + (fut_base() + fut_mult() * reach / PLY).min(fut_cap()) + fut_doubt() * doubt / 64;
+                    if !in_check && !checks && near && alpha < MATE_IN_MAX {
+                        let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt / 64;
                         if hope <= alpha {
                             // The moves still to come have less history,
                             // unless this one was put before them for
@@ -1417,22 +1424,25 @@ impl Worker {
                             continue;
                         }
                     }
-                    if hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() {
+                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() {
                         continue;
                     }
+                    // Likely to be searched: ask for its hash entry.
+                    self.sh.tt.prefetch(pos.table_key_after(mv));
                     let loss = see_quiet() * (reach / 32) * (reach / 32) / 1024;
-                    if !pos.see_ge(mv, -if seen > 4 { loss.min(see_cap()) } else { loss }) {
+                    if near && !pos.see_ge(mv, -loss) {
                         continue;
                     }
                 } else {
                     // A capture that cannot come near alpha even if it wins the piece.
-                    if !in_check && !checks && !mv.is_promo() && alpha < MATE_IN_MAX {
+                    if !in_check && !checks && near && !mv.is_promo() && alpha < MATE_IN_MAX {
                         let hope = static_eval + cfut_base() + cfut_mult() * reach / PLY + SEE_VALUE[victim(pos, mv)] + hist / 8;
                         if hope <= alpha {
                             continue;
                         }
                     }
-                    if !pos.see_ge(mv, -see_noisy() * depth - hist * see_hist() / 1024) {
+                    self.sh.tt.prefetch(pos.table_key_after(mv));
+                    if near && !pos.see_ge(mv, -see_noisy() * depth - hist * see_hist() / 1024) {
                         continue;
                     }
                 }

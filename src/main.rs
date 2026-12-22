@@ -5,6 +5,8 @@ mod eval;
 mod journal;
 mod nnue;
 mod params;
+#[cfg(pawn_pairs)]
+mod pawn_pairs;
 mod play;
 mod position;
 mod relabel;

@@ -299,13 +299,13 @@ params! {
 
     // Capture futility: a capture's bad history never takes off more than the
     // allowance itself.
-    f_cfut_floor = 0, 0, 1;
+    f_cfut_floor = 1, 0, 1;
     // Captures: bad history never asks for more than an even exchange.
-    f_see_floor = 0, 0, 1;
+    f_see_floor = 1, 0, 1;
     // A quiet that attacks a dearer piece does not end the quiets behind it.
-    f_fut_attack = 0, 0, 1;
+    f_fut_attack = 1, 0, 1;
     // A node that can force a draw returns no less than one.
-    f_draw_floor = 0, 0, 1;
+    f_draw_floor = 1, 0, 1;
     // More than one thread: play the move the threads vote for.
     f_smp_vote = 0, 0, 1;
     // A hash score cuts high only from a ply more than asked, and near the

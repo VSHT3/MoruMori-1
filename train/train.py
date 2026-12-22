@@ -538,6 +538,38 @@ def fit_teacher_scale(evals, score, k):
     return float(best)
 
 
+MAP_KNOTS, MAP_STEP = 1025, 8.0  # --teacher-map: teacher evaluations of -4096 to 4096, 8 apart
+
+
+def fit_teacher_map(theirs, ours, buckets):
+    """Per bucket the monotone map that gives `theirs` the distribution of `ours`, at the knots of `mapped`.
+
+    Equal quantiles are matched. A bucket with too few positions keeps the
+    map of all of them. Beyond the outermost quantiles the map goes on with
+    slope 1."""
+    knots = (np.arange(MAP_KNOTS) - MAP_KNOTS // 2) * MAP_STEP
+
+    def fit(x, y):
+        q = np.linspace(0, 1, 1002)[1:-1]
+        x, y = np.quantile(x.astype(np.float64), q), np.quantile(y.astype(np.float64), q)
+        x = np.maximum.accumulate(x + np.arange(len(x)) * 1e-7)
+        out = np.interp(knots, x, y)
+        out = np.where(knots < x[0], y[0] + knots - x[0], out)
+        return np.where(knots > x[-1], y[-1] + knots - x[-1], out)
+
+    return np.stack([fit(theirs[m], ours[m]) if (m := buckets == b).sum() >= 5000 else fit(theirs, ours)
+                     for b in range(OUTPUT_BUCKETS)])
+
+
+def mapped(table, bucket, out):
+    """Each evaluation through its bucket's row of `table`, linearly between the knots."""
+    x = (out / MAP_STEP + MAP_KNOTS // 2).clamp(0, MAP_KNOTS - 1.001)
+    i = x.floor().long()
+    low = bucket * MAP_KNOTS + i
+    flat = table.view(-1)
+    return torch.lerp(flat[low], flat[low + 1], x - i)
+
+
 class Unpacker:
     """Turns raw records into feature indices and training targets, on the GPU."""
 
@@ -1267,12 +1299,14 @@ def main():
                     help="train a labeller: the network's output plus a learned multiple (one per piece-count "
                          "bucket) of the record's score. It is not exported and cannot play; its .pt is for "
                          "--teacher. Meant with --wdl 1.0, so that it learns the result")
-    ap.add_argument("--teacher", metavar="FILE",
+    ap.add_argument("--teacher", metavar="FILE[,FILE...]",
                     help="a network of our own (the .pt beside a .nnue, or a checkpoint) whose "
                          "evaluation, computed on each batch, is mixed into the search score as the "
                          "target: knowledge distillation from a wider network into a faster one. Its "
                          "output is first rescaled to the data's units on the held-out positions "
-                         "(fit_teacher_scale). The held-out loss stays against the usual targets")
+                         "(fit_teacher_scale). Several, separated by commas: the target is their mean, "
+                         "each at its own scale, in which the noise of their separate trainings averages "
+                         "out. The held-out loss stays against the usual targets")
     ap.add_argument("--teacher-weight", type=float, default=0.5, metavar="W",
                     help="with --teacher, the score part of the target is (1 - W) x the search score "
                          "and W x the teacher; the result keeps its --wdl weight")
@@ -1281,6 +1315,11 @@ def main():
                          "from 2-5 to 30-32 pieces, after it has been fitted to the scores. For targets as "
                          "stronger play would make them: what a score is worth in results moves with the "
                          "phase as the play gets stronger (EXPERIMENTS.md)")
+    ap.add_argument("--teacher-map", metavar="FILE",
+                    help="with --teacher: map the teacher's evaluations, per piece-count group and without "
+                         "changing their order, onto the distribution of this network of ours (a .pt; the net "
+                         "the search is tuned on). The student then learns the teacher's order in the sizes the "
+                         "search's margins know. Measured on the held-out positions before the first step")
     ap.add_argument("--max-score", type=int, default=4000, help="drop positions with a larger |score|")
     ap.add_argument("--no-siblings", action="store_true",
                     help="leave out the positions beside the games (datagen `siblings`), "
@@ -1288,6 +1327,20 @@ def main():
     ap.add_argument("--keep-noisy", action="store_true",
                     help="also train on positions whose best move was a capture or promotion, "
                          "which are normally left out because their score is not a static one")
+    ap.add_argument("--noisy-share", type=float, default=1.0, metavar="W",
+                    help="with --keep-noisy and --noisy-static: where the best move was a capture or promotion, the "
+                         "target is W x the usual one and 1 - W x the static network's evaluation. The search uses "
+                         "the evaluation of such a node twice: as standing pat, beside captures it searches itself, "
+                         "and in the pruning before them. A network trained on the whole gain counts it twice in "
+                         "the first, one never shown captures misses it in the second")
+    ap.add_argument("--noisy-under", type=float, default=1.0, metavar="W",
+                    help="with --keep-noisy: where the best move was a capture or promotion, an evaluation below the "
+                         "target costs only W times what one above it costs. Quiescence searches the capture itself, "
+                         "so standing pat too low there does no harm, too high does; the pruning in the main search "
+                         "wants the gain. The network then adds as much of a capture as it is sure of")
+    ap.add_argument("--noisy-static", metavar="FILE",
+                    help="with --noisy-share: the network of ours (a .pt) trained without such positions whose "
+                         "evaluation stands for the value without the capture")
     ap.add_argument("--normalise", type=float, default=0.0, metavar="K",
                     help="rescale every file's scores so that sigmoid(score / K) best predicts that "
                          "file's game results, putting data labelled by different evaluations into "
@@ -1305,6 +1358,13 @@ def main():
                          "Results fit the scores at K about 110; at 400 a won position's target is about 0.8 "
                          "and a fifth of the loss lies in positions that are decided. The look-ahead mix keeps "
                          "--sigmoid-scale. The loss grows, so --sparsity must grow with it")
+    ap.add_argument("--loss", choices=("square", "ce"), default="square",
+                    help="square: squared error of the squashed evaluation (--loss-power). ce: cross-entropy of "
+                         "the target and sigmoid(evaluation / K), for --loss-scale 110. An evaluation compared "
+                         "with a bound errs when the bound lies between it and the truth, and pays the chance "
+                         "between truth and bound: summed over even bounds that is the cross-entropy. It "
+                         "keeps a gradient where both are decided. Its gradient is larger, so --sparsity must "
+                         "grow with it. The held-out loss stays squared error")
     ap.add_argument("--trust-results", action="store_true",
                     help="use every recorded result, also those of drawn games that ended with a lone king "
                          "against mating material (false_draws); without it their results are not used, and a "
@@ -1423,6 +1483,12 @@ def main():
     layout = king_bucket_layouts()[args.king_buckets]
     if args.threats and args.arch != "sparse":
         sys.exit("--threats needs --arch sparse")
+    if args.noisy_under != 1.0 and not args.keep_noisy:
+        sys.exit("--noisy-under needs --keep-noisy")
+    if (args.noisy_share != 1.0) != bool(args.noisy_static) or (args.noisy_static and not args.keep_noisy):
+        sys.exit("--noisy-share W below 1 and --noisy-static FILE go together, with --keep-noisy")
+    if args.teacher_map and not args.teacher:
+        sys.exit("--teacher-map needs --teacher")
     if args.threat_hidden and not (args.threats and 0 < args.threat_hidden <= args.hidden and args.threat_hidden % 64 == 0):
         sys.exit("--threat-hidden needs --threats and a multiple of 64 no larger than --hidden")
     if args.l1 != L1 and args.arch != "sparse":
@@ -1458,24 +1524,25 @@ def main():
             assert gap < 1e-4, f"the two ways of computing the network disagree by {gap}"
         if args.threats and not args.hidden % SPARSE_BH:
             check_add_rows(net, *sample[:2])
-    teacher = teacher_unpack = None
-    teacher_c = 1.0
-    if args.teacher:
-        teacher = load_teacher(args.teacher, device)
+    teachers = [load_teacher(f, device) for f in args.teacher.split(",")] if args.teacher else []
+    teacher_unpack = []  # one per teacher; None: it reads the student's inputs
+    teacher_c = [1.0] * len(teachers)
+    for teacher in teachers:
         # A teacher without threat inputs reads only the piece part of the
         # student's inputs; one with them needs its own when the student has none.
         teacher_threats = getattr(teacher, "th_w", None) is not None
-        if teacher.king_buckets != layout or (teacher_threats and not args.threats):
-            teacher_unpack = Unpacker(teacher.king_buckets, device,
-                                      (finder or TH.Finder(device, args.threat_width)) if teacher_threats else None)
+        own = teacher.king_buckets != layout or (teacher_threats and not args.threats)
+        teacher_unpack.append(Unpacker(teacher.king_buckets, device,
+                                       (finder or TH.Finder(device, args.threat_width)) if teacher_threats else None)
+                              if own else None)
     # Whether the training step is compiled and recorded as a CUDA graph (below).
     if args.eager:
         # As before 2026-12-16: bucketed first layers by the bucket split.
         net.sparse = False
-        if teacher is not None:
+        for teacher in teachers:
             teacher.sparse = False
     # A bucket split (a width the row sums do not take) cannot be recorded.
-    capture = not args.eager and all(m.n_buckets == 1 or m.sparse for m in (net, teacher) if m is not None)
+    capture = not args.eager and all(m.n_buckets == 1 or m.sparse for m in (net, *teachers))
     if capture:
         # The learning rate lives on the card, so that a recorded step reads
         # the current one.
@@ -1523,14 +1590,29 @@ def main():
         else:
             lr.fill_(args.lr * lr_factor(s))
 
+    static = static_unpack = None  # --noisy-static
+    if args.noisy_static:
+        static = load_teacher(args.noisy_static, device)
+        threat_net = getattr(static, "th_w", None) is not None
+        if static.king_buckets != layout or (threat_net and not args.threats):
+            static_unpack = Unpacker(static.king_buckets, device,
+                                     (finder or TH.Finder(device, args.threat_width)) if threat_net else None)
+        if args.eager:
+            static.sparse = False
+        print(f"captures: target {args.noisy_share} x the usual one, the rest {args.noisy_static}")
     teacher_bucket = None  # --teacher-bucket-scale, set once the teacher's own scale is fitted
+    teacher_map = None  # --teacher-map: [bucket, MAP_KNOTS] evaluations for teacher evaluations MAP_STEP apart
+
+    def one_teacher(i, rec, inputs, score):
+        own = teacher_unpack[i]
+        return predict(teachers[i], *(inputs if own is None else own(rec)[:3]), score) * (teacher_c[i] * SCALE)
 
     def teacher_eval(rec, inputs, score):
-        """The teacher's evaluation in the units of the data's scores."""
-        if teacher_unpack is not None:
-            inputs = teacher_unpack(rec)[:3]
-        out = predict(teacher, *inputs, score) * (teacher_c * SCALE)
-        return out if teacher_bucket is None else out * teacher_bucket[inputs[2]]
+        """The teacher's evaluation in the units of the data's scores; of several, their mean."""
+        out = sum(one_teacher(i, rec, inputs, score) for i in range(len(teachers))) / len(teachers)
+        if teacher_bucket is not None:
+            out = out * teacher_bucket[inputs[2]]
+        return out if teacher_map is None else mapped(teacher_map, inputs[2], out)
 
     def loss_on(rec, power=2.0, teach=False, train=False, wdl=None):
         us, them, bucket, score, result, trusted = unpack(rec)
@@ -1540,6 +1622,10 @@ def main():
         if teach:
             w = args.teacher_weight
             aim = (1 - w) * aim + w * torch.sigmoid(teacher_eval(rec, (us, them, bucket), score) / k)
+        if static is not None:
+            still = predict(static, *((us, them, bucket) if static_unpack is None else static_unpack(rec)[:3]), score) * SCALE
+            share = torch.where((rec[:, 27] & NOISY_FLAG) != 0, args.noisy_share, 1.0)
+            aim = share * aim + (1 - share) * torch.sigmoid(still / k)
         target = (1 - weight) * aim + weight * result
         penalty = 0.0
         if train and args.sparsity:
@@ -1548,26 +1634,54 @@ def main():
         else:
             out = predict(net, us, them, bucket, score)
         error = torch.sigmoid(out * (SCALE / k)) - target
-        loss = error ** 2 if power == 2.0 else error.abs() ** power
+        if train and args.loss == "ce":
+            loss = F.binary_cross_entropy_with_logits(out * (SCALE / k), target, reduction="none")
+        else:
+            loss = error ** 2 if power == 2.0 else error.abs() ** power
+        if train and args.noisy_under != 1.0:
+            noisy = (rec[:, 27] & NOISY_FLAG) != 0
+            loss = loss * torch.where(noisy & (error < 0), args.noisy_under, 1.0)
         if train and args.over_weight != 1.0:
             loss = loss * torch.where(error > 0, args.over_weight, 1.0)
         return loss.mean() + penalty
 
-    if teacher is not None:
+    if teachers:
         with torch.no_grad():
-            parts, scores = [], []
+            parts, scores = [[] for _ in teachers], []
             for i in range(0, n_val, 65536):
                 chunk = val[i: i + 65536]
                 us, them, bucket, score = unpack(chunk)[:4]
-                parts.append(teacher_eval(chunk, (us, them, bucket), score).cpu().numpy())
+                for t in range(len(teachers)):
+                    parts[t].append(one_teacher(t, chunk, (us, them, bucket), score).cpu().numpy())
                 scores.append(score.cpu().numpy())
-        teacher_c = fit_teacher_scale(np.concatenate(parts), np.concatenate(scores), args.sigmoid_scale)
+        scores = np.concatenate(scores)
+        teacher_c = [fit_teacher_scale(np.concatenate(part), scores, args.sigmoid_scale) for part in parts]
         del parts, scores
         if args.teacher_bucket_scale:
             factors = [float(x) for x in args.teacher_bucket_scale.split(",")]
             if len(factors) != OUTPUT_BUCKETS:
                 raise SystemExit(f"--teacher-bucket-scale needs {OUTPUT_BUCKETS} numbers")
             teacher_bucket = torch.tensor(factors, device=device)
+        if args.teacher_map:
+            ref = load_teacher(args.teacher_map, device)
+            ref_unpack = Unpacker(ref.king_buckets, device, (finder or TH.Finder(device, args.threat_width))
+                                  if getattr(ref, "th_w", None) is not None else None)
+            with torch.no_grad():
+                theirs, ours, buckets = [], [], []
+                for i in range(0, n_val, 65536):
+                    chunk = val[i: i + 65536]
+                    us, them, bucket, score = unpack(chunk)[:4]
+                    theirs.append(teacher_eval(chunk, (us, them, bucket), score).cpu().numpy())
+                    ours.append((predict(ref, *ref_unpack(chunk)[:3], score) * SCALE).cpu().numpy())
+                    buckets.append(bucket.cpu().numpy())
+            theirs, ours, buckets = (np.concatenate(x) for x in (theirs, ours, buckets))
+            table = fit_teacher_map(theirs, ours, buckets)
+            teacher_map = torch.tensor(table, device=device, dtype=torch.float32)
+            size = lambda x: " ".join(f"{np.abs(x[buckets == b]).mean() if (buckets == b).any() else 0:.0f}" for b in range(OUTPUT_BUCKETS))
+            print(f"teacher mapped onto {args.teacher_map}, mean |evaluation| per piece-count group: teacher "
+                  f"{size(theirs)}; mapped {size(mapped(teacher_map, torch.tensor(buckets, device=device).long(), torch.tensor(theirs, device=device)).cpu().numpy())}; "
+                  f"network {size(ours)}")
+            del ref, ref_unpack, theirs, ours, buckets
         # How well the teacher itself does on this run's held-out positions:
         # the loss the network being trained would have if it matched it.
         with torch.no_grad():
@@ -1579,9 +1693,10 @@ def main():
                 target = (1 - weight) * torch.sigmoid(score / args.sigmoid_scale) + weight * result
                 p = torch.sigmoid(teacher_eval(chunk, (us, them, bucket), score) / args.sigmoid_scale)
                 total += ((p - target) ** 2).sum().item()
-        print(f"teacher {args.teacher}: hidden {teacher.hidden}, {teacher.n_buckets} king bucket(s), "
-              f"weight {args.teacher_weight}; output x {teacher_c:.3f} matches the scores best; "
-              f"held-out loss {total / max(n_val, 1):.6f}")
+        for f, teacher, c in zip(args.teacher.split(","), teachers, teacher_c):
+            print(f"teacher {f}: hidden {teacher.hidden}, {teacher.n_buckets} king bucket(s); "
+                  f"output x {c:.3f} matches the scores best")
+        print(f"{len(teachers)} teacher(s), weight {args.teacher_weight}; held-out loss {total / max(n_val, 1):.6f}")
 
     @torch.no_grad()
     def validate():
@@ -1629,7 +1744,7 @@ def main():
     side = torch.cuda.Stream() if capture else None
 
     def train_step():
-        loss = step_loss(batch, args.loss_power, teacher is not None, True, wdl)
+        loss = step_loss(batch, args.loss_power, bool(teachers), True, wdl)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
@@ -1792,7 +1907,7 @@ def main():
             p = torch.sigmoid(predict(net, us, them, bucket, score))
             against_score += ((p - torch.sigmoid(score / SCALE)) ** 2).sum().item()
             against_result += ((p - result) ** 2).sum().item()
-            if teacher is not None:
+            if teachers:
                 against_teacher += ((p - torch.sigmoid(teacher_eval(chunk, (us, them, bucket), score) / SCALE)) ** 2).sum().item()
 
     if args.score_input:
@@ -1864,7 +1979,7 @@ def main():
     print(f"wrote {out} ({out.stat().st_size:,} bytes), held-out loss {final_loss:.6f}")
     print(f"held-out error against the score {against_score / max(n_val, 1):.6f}, "
           f"against the result {against_result / max(n_val, 1):.6f}"
-          + (f", against the teacher {against_teacher / max(n_val, 1):.6f}" if teacher is not None else ""))
+          + (f", against the teacher {against_teacher / max(n_val, 1):.6f}" if teachers else ""))
 
     # How much does rounding to integers cost, and does the engine agree?
     sample = val[:: max(n_val // 400, 1)][:400]  # spread over every file's held-out games

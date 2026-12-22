@@ -265,9 +265,9 @@ params! {
 
     // Time: soft limit as a percentage of the per-move budget, and how the
     // budget shrinks as the best move stays the same.
-    tm_soft = 82, 30, 120, 4.0;
+    tm_soft = 90, 30, 120, 4.0;
     tm_stability = 5, 0, 10, 0.5;
-    tm_nodes = 148, 80, 220, 7.0;
+    tm_nodes = 158, 80, 220, 7.0;
 
     // More than one thread: play the move the threads vote for.
     f_smp_vote = 0, 0, 1;

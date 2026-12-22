@@ -103,6 +103,7 @@ marked *uncertain*.
 | A new search written as a whole, second author (`search/v2b` `96f4552`) | +86.0 +/- 16.4 at 20,000 nodes, +56.8 +/- 16.1 at 100,000, **+7.4 +/- 5.0** node clock 10+0.1 at 0.849 of main's speed (4,000 games, H1) | superseded by the next row |
 | The same search, second structure (`search/v2b-next` `85449bd`): reverse futility repaired, no margin with a flat ceiling | +66.8 +/- 17.0 at 100,000 nodes (500 games), **+19.8 +/- 5.0** node clock 10+0.1 at 0.84 of main's speed (4,000 games, H1) | to be tuned, then main's search |
 | In the old search: the singular question before the null move, multi-cut on the measured score (`test/sing-first`) | +19.3 [+3.8, +34.9] at 400,000 nodes (243 pairs), +2.1 +/- 5.1 node clock 10+0.1 (4,000 games, H0) | rejected |
+| What the new search carries from move to move (`tune/v2b-base` `61261ce`), one thing emptied before every search: hash table, continuation histories, corrections | hash -30.0 +/- 9.7, continuation -9.0 +/- 9.8, corrections -13.2 +/- 9.1, node clock 10+0.1 (1,000 games each) | diagnosis: hash and corrections help, none of them is a fault |
 | `search/v2a` without depth limits on pruning (`test/v2a-uncapped`), four changes at once | -50.8 [-79.5, -22.8] at 400,000 nodes (93 pairs) | rejected as a package; the parts not known |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
 
@@ -2982,10 +2983,14 @@ Recipe, loss, schedule.
 - Result: **-30.04 +/- 5.29**, 4,000 games, Ptnml [19, 610, 1078, 283, 10],
   no time losses (run 51149263457). An older pair with look-ahead scores had
   pointed the same way (the labeller +61 over plain scores).
-- Not known yet: which of the four it was, and how much is the size of the
-  numbers: against 0.2.9 its evaluations are 1.38 times as large with 2 to 5
-  pieces and 0.87 times with 30 to 32, and the search's margins know the old
-  sizes. A twin with the sizes put back (`o768s`) is queued.
+- Not the size of the numbers: against 0.2.9 its evaluations are 1.38 times as
+  large with 2 to 5 pieces and 0.87 times with 30 to 32, but a twin with
+  `rv768-q`'s mean size put back in every phase (`o768s`: one factor per output
+  head, nothing trained) lost as much: -29.95 +/- 7.60, 2,000 games, Ptnml [9,
+  316, 516, 156, 3].
+- Not known yet: which of the four changes it was. Results are the first
+  suspect: they were taken out of the target altogether. Stages with a rising
+  result weight are in training.
 - Lesson: a net is chosen by games. Offline numbers find broken nets.
 
 ### Hindsight teachers (2026-12-22)

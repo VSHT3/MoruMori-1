@@ -1650,6 +1650,16 @@ impl Worker {
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
         self.low_hist.fill(0);
         self.null_floor = 0;
+        // Experiment: what is forgotten before each search.
+        let wipe = x_wipe();
+        if wipe & 1 != 0 && main {
+            self.sh.tt.clear();
+        }
+        for (bit, table) in [(2, &mut self.main_hist), (4, &mut self.cont_hist), (8, &mut self.pawn_hist), (16, &mut self.capt_hist), (32, &mut self.corr)] {
+            if wipe & bit != 0 {
+                table.fill(0);
+            }
+        }
         if hist_keep() < 100 {
             for e in &mut self.main_hist {
                 *e = (*e as i32 * hist_keep() / 100) as i16;

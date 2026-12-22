@@ -189,8 +189,9 @@ params! {
     // Effort spared beyond full counts rest / 128 of itself.
     eff_full = 5120, 2048, 12288, 350.0;
     eff_rest = 128, 0, 128, 6.0;
-    // Most depth a move may gain over the plain one.
-    eff_over = 200, 0, 2048, 100.0;
+    // Most depth a move may gain over the plain one. Nothing limits the sum
+    // along a line: from 1024 a child can be searched deeper than its parent.
+    eff_over = 200, 0, 512, 100.0;
     // Added to the first look at a PV node after all limits.
     eff_pv_after = 512, 0, 3072, 110.0;
     // A move with this much to lose and no reduced search still loses a ply.

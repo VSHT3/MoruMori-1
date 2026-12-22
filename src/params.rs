@@ -79,6 +79,8 @@ params! {
     capt_max = 2421, 800, 5000, 160.0;
     // Past the caps above each further ply of depth from the eighth adds this.
     learn_deep = 60, 0, 400, 20.0;
+    // Percent of a lesson the from-to history's other three cases get.
+    hist_share = 0, 0, 100, 5.0;
     // Percent of the from-to history kept from one search to the next.
     hist_keep = 90, 40, 100, 3.0;
     // A cutoff from the hash table teaches this percentage of a searched one.
@@ -137,6 +139,8 @@ params! {
     eff_ttpv = 800, 0, 3072, 110.0;
     eff_ttpv_score = 350, -500, 2048, 90.0;
     eff_ttpv_depth = 300, -500, 2048, 90.0;
+    // The hash score lies below alpha; the evaluation did not improve.
+    eff_low = 0, -500, 2048, 90.0;
     eff_worse = 1200, 0, 3072, 110.0;
     // Trend of the evaluation over two plies, per 128 centipawns.
     eff_trend = 200, -300, 1500, 70.0;
@@ -271,6 +275,8 @@ params! {
 
     // More than one thread: play the move the threads vote for.
     f_smp_vote = 0, 0, 1;
+    // ProbCut also while the hash move is tested against the others.
+    f_probcut_test = 0, 0, 1;
     f_killer = 1, 0, 1;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;

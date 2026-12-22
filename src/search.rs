@@ -704,9 +704,21 @@ impl Worker {
         }
     }
 
+    /// From-to history of the case at hand (squares attacked or not), and a
+    /// share of the lesson for the other three, which come up more rarely.
+    fn learn_main(&mut self, stm: usize, threats: u64, mv: Move, bonus: i32) {
+        let here = main_index(stm, threats, mv);
+        learn(&mut self.main_hist[here], bonus);
+        if hist_share() != 0 {
+            for case in 1..4 {
+                learn(&mut self.main_hist[here ^ case * 4096], bonus * hist_share() / 100);
+            }
+        }
+    }
+
     fn learn_quiet(&mut self, pos: &Position, mv: Move, at: &Lookup, bonus: i32) {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
-        learn(&mut self.main_hist[main_index(pos.stm, at.danger.by_any, mv)], bonus);
+        self.learn_main(pos.stm, at.danger.by_any, mv, bonus);
         learn(&mut self.pawn_hist[at.pawns + pt], bonus);
         if let Some(low) = at.low {
             learn(&mut self.low_hist[low + mv.from_to()], bonus);
@@ -1147,7 +1159,7 @@ impl Worker {
             // was probably a good one, whatever the search later says.
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
                 let bonus = (-hist_swing() * swing).clamp(-1200, 1200);
-                learn(&mut self.main_hist[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+                self.learn_main(pos.stm ^ 1, previous.threats, previous.mv, bonus);
             }
             // A move spared much effort that did not hurt its side deserves
             // some of it back; one that did hurt deserves less still.
@@ -1266,6 +1278,8 @@ impl Worker {
                 }
             }
 
+        }
+        if !pv_node && !in_check && (!testing || f_probcut_test() != 0) {
             // ProbCut: a capture that beats beta by a margin at reduced depth
             // almost always beats beta at full depth.
             let bar = beta + (probcut_margin() - probcut_better() * improving as i32).max(20);
@@ -1280,7 +1294,7 @@ impl Worker {
                 let here = &*at.insert(self.lookup(pos, ply));
                 self.keys.push(pos.hash);
                 while let Some(mv) = picker.next(pos, self, Some(here)) {
-                    if !pos.is_legal(mv) || !pos.see_ge(mv, bar - static_eval) {
+                    if mv == excluded || !pos.is_legal(mv) || !pos.see_ge(mv, bar - static_eval) {
                         continue;
                     }
                     let next = self.play(pos, mv, ply);
@@ -1296,7 +1310,9 @@ impl Worker {
                     }
                     if score >= bar {
                         self.keys.pop();
-                        self.sh.tt.store(pos.table_key(), mv, score, raw_eval, d + 1, BOUND_LOWER, former_pv, ply);
+                        if !testing {
+                            self.sh.tt.store(pos.table_key(), mv, score, raw_eval, d + 1, BOUND_LOWER, former_pv, ply);
+                        }
                         return if score < MATE_IN_MAX { score - (bar - beta) } else { score };
                     }
                 }
@@ -1353,6 +1369,7 @@ impl Worker {
                 node -= eff_ttpv_depth() * (e.depth >= depth) as i32;
             }
         }
+        node += eff_low() * entry.is_some_and(|e| e.bound != BOUND_NONE && e.score < alpha) as i32;
         node += eff_worse() * !improving as i32;
         node -= eff_trend() * trend.clamp(-256, 256) / 128;
         node -= eff_doubt() * doubt / 32;
@@ -1606,7 +1623,7 @@ impl Worker {
                 let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
                 let rows = self.cont_rows(ply - 1);
                 self.learn_cont(pt, &rows, bonus);
-                learn(&mut self.main_hist[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus / 2);
+                self.learn_main(pos.stm ^ 1, previous.threats, previous.mv, bonus / 2);
             }
         }
 

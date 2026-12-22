@@ -113,6 +113,50 @@ fn ring(sq: usize) -> i32 {
     f.min(7 - f).min(r.min(7 - r))
 }
 
+/// The value of a position without pawns in which one side has nothing but
+/// its king and the other can force mate, for the side to move; None for
+/// every other position. The network cannot be trusted here: these endings
+/// are rare in its games, and at few nodes many of them were shuffled into
+/// the fifty-move rule and learned as draws. So the value is a plain gradient
+/// that leads to the mate: the lone king to the edge (with bishop and knight
+/// to a corner of the bishop's colour), the other king close to it.
+#[inline(always)]
+pub fn mating_a_lone_king(pos: &Position) -> Option<i32> {
+    let lone = |c: usize| pos.colors[c] & (pos.colors[c] - 1) == 0;
+    if pos.pieces[PAWN] != 0 || !(lone(WHITE) || lone(BLACK)) {
+        return None;
+    }
+    lone_king(pos, if lone(WHITE) { BLACK } else { WHITE })
+}
+
+#[cold]
+fn lone_king(pos: &Position, strong: usize) -> Option<i32> {
+    const DARK: u64 = 0xAA55_AA55_AA55_AA55;
+    let bishops = pos.piece_bb(strong, BISHOP);
+    let heavy = pos.pieces[ROOK] | pos.pieces[QUEEN] != 0;
+    let both_colours = bishops & DARK != 0 && bishops & !DARK != 0;
+    let by_corner = !heavy && !both_colours;
+    if by_corner && (bishops == 0 || pos.piece_bb(strong, KNIGHT) == 0) {
+        return None;
+    }
+    let king = pos.king_sq(strong ^ 1);
+    let steps = |corner: usize| {
+        (file_of(king) as i32 - file_of(corner) as i32).abs() + (rank_of(king) as i32 - rank_of(corner) as i32).abs()
+    };
+    let driven = if by_corner {
+        let corners = if bishops & DARK != 0 { [0, 63] } else { [7, 56] };
+        // On the edge as well: the king is driven along it, not across the board.
+        40 * (7 - steps(corners[0]).min(steps(corners[1]))) + 20 * (3 - ring(king))
+    } else {
+        let from_edge = |x: i32| x.min(7 - x);
+        40 * (6 - from_edge(file_of(king) as i32) - from_edge(rank_of(king) as i32))
+    };
+    let material: i32 =
+        (KNIGHT..=QUEEN).map(|pt| pos.piece_bb(strong, pt).count_ones() as i32 * MATERIAL[pt].1).sum();
+    let value = 600 + material / 2 + driven + 20 * (7 - distance(king, pos.king_sq(strong)));
+    Some(if pos.stm == strong { value } else { -value })
+}
+
 pub fn evaluate(pos: &Position) -> i32 {
     let occ = pos.occ();
     let pawns = [pos.piece_bb(WHITE, PAWN), pos.piece_bb(BLACK, PAWN)];

@@ -291,6 +291,41 @@ fn recognises_draws() {
     assert!(score >= MATE_IN_MAX && best != "f1f7", "{best} {score}");
 }
 
+/// Every basic mate against a lone king is found before the fifty-move rule,
+/// also at the few nodes the data generator spends: a win shuffled into a
+/// draw would be learned as a draw.
+#[test]
+fn mates_a_lone_king() {
+    init();
+    let mut engine = Engine::new(8, 1);
+    for fen in [
+        "8/8/8/4k3/8/8/8/K6R w - - 0 1",
+        "8/8/3k4/8/8/8/1R6/K7 w - - 0 1",
+        "K7/8/8/3k4/8/8/8/7r w - - 0 1",
+        "8/8/8/3k4/8/8/8/KQ6 w - - 0 1",
+        "8/8/8/4k3/8/8/8/KBB5 w - - 0 1",
+        "8/8/8/4k3/8/8/8/KBN5 w - - 0 1",
+        "k7/8/8/8/8/8/5N2/5B1K w - - 0 1",
+    ] {
+        let mut moves: Vec<String> = Vec::new();
+        loop {
+            engine.set_position(fen, &moves.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
+            let r = engine.go_sync(Limits { nodes: Some(5000), silent: true, ..Limits::default() });
+            moves.push(r.best.to_uci());
+            let mut pos = Position::from_fen(fen).unwrap();
+            for m in &moves {
+                let mv = pos.parse_move(m).unwrap();
+                pos.make(mv);
+            }
+            if pos.legal_moves().len == 0 {
+                assert!(pos.in_check(), "stalemate: {fen} {}", moves.join(" "));
+                break;
+            }
+            assert!(pos.halfmove < 100 && !pos.is_insufficient_material(), "drawn: {fen} {}", moves.join(" "));
+        }
+    }
+}
+
 #[test]
 fn search_is_deterministic() {
     let fen = "r1bqk2r/pp2bppp/2n1pn2/3p4/2PP4/2N2N2/PP2BPPP/R1BQ1RK1 b kq - 0 8";

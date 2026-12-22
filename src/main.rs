@@ -51,6 +51,7 @@ fn perft_suite() -> bool {
 
 fn main() {
     attacks::init();
+    position::init_cuckoo();
     search::init_tables();
     nnue::init();
     let args: Vec<String> = std::env::args().skip(1).collect();

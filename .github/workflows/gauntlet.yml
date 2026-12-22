@@ -207,6 +207,10 @@ jobs:
           path: opp
       - name: Opponents and networks
         run: |
+          # A single matching artifact is unpacked into opp/ itself.
+          if [[ -e opp/engine ]]; then
+            mv opp one; mkdir opp; mv one "opp/engine-$(jq -r '.[0].name' <<<"$ENGINES")"
+          fi
           chmod +x opp/*/engine
           for side in cand ctrl; do
             var=${side^^}_NET; url=${!var}

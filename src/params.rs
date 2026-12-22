@@ -140,7 +140,7 @@ params! {
     eff_worse = 1200, 0, 3072, 110.0;
     // A node that fails low takes the mark of its parent once more moves than
     // this were tried.
-    mark_spread = 2, 0, 8;
+    mark_spread = 0, 0, 8;
     // Trend of the evaluation over two plies, per 128 centipawns.
     eff_trend = 200, -300, 1500, 70.0;
     // Size of the correction, per 32 centipawns.
@@ -177,11 +177,11 @@ params! {
     eff_many = 0, 0, 256, 10.0;
     // Share (1/128) of the effort spared that late moves get back at a node of
     // the principal variation, and at one that once was.
-    eff_pv_share = 0, 0, 128, 8.0;
-    eff_ttpv_share = 0, 0, 128, 8.0;
+    eff_pv_share = 64, 0, 128, 8.0;
+    eff_ttpv_share = 40, 0, 128, 8.0;
     // Added to the first look at a PV node after all limits: to every move,
     // and to the second to fifth once more.
-    eff_pv_first = 0, 0, 3072, 110.0;
+    eff_pv_first = 1500, 0, 3072, 110.0;
     eff_pv_after = 512, 0, 3072, 110.0;
     // A move with this much to lose and no reduced search still loses a ply.
     eff_first = 3400, 1500, 6000, 200.0;
@@ -200,7 +200,7 @@ params! {
     prune_node = 420, 0, 1200, 60.0;
     // How much the variation marks count there on top, against the move: at
     // prune_node they do not count, above it they leave more out.
-    prune_mark = 0, -500, 2000, 60.0;
+    prune_mark = 420, -500, 2000, 60.0;
     // Percent of the late moves a marked node tries.
     lmp_mark = 100, 40, 150, 5.0;
     // Quiets whose evaluation plus base + mult per ply of effort stays below alpha.

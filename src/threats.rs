@@ -230,6 +230,7 @@ impl Delta {
     fn new(attacker: usize, from: usize, target: usize, to: usize, add: bool) -> Delta {
         Delta((from | to << 8 | (attacker << 4 | target) << 16) as u32 | (add as u32) << 31)
     }
+    #[cfg_attr(avx512, allow(dead_code))]
     #[inline(always)]
     pub fn add(self) -> bool {
         self.0 >> 31 != 0
@@ -261,6 +262,208 @@ pub fn index(persp: usize, flip: usize, d: Delta) -> (usize, bool) {
     ((pair & 0xFF_FFFF) as usize + before + (pattern & ((1u64 << s) - 1)).count_ones() as usize, keep)
 }
 
+/// Number of rows the threat weights take in memory, and the row of a threat
+/// (arguments and second result as for `index`): the features in their own
+/// order, but on AVX-512 in one that `places::rows` can compute in registers.
+#[cfg(not(avx512))]
+pub const ROWS: usize = FEATURES;
+#[cfg(not(avx512))]
+#[inline(always)]
+pub fn row(persp: usize, flip: usize, d: Delta) -> (usize, bool) {
+    index(persp, flip, d)
+}
+#[cfg(avx512)]
+pub use places::{ROWS, row, rows};
+
+/// The order of the threat rows in memory for AVX-512.
+///
+/// Each attacker (as the viewer sees it, 0-9) has a block for each of the ten
+/// targets, whether that is a feature or not; a block has 64 attacker's
+/// squares of 2, 8, 16 or 32 rows each (pawn, knight, bishop and rook,
+/// queen), one per target's square. Which one follows from the difference of
+/// the two squares alone. That is 94,720 rows for 59,808 features, the rest
+/// never touched: in return the place is a few shifts and lookups in tables
+/// that fit in a register, where the feature's number needs the attacker's
+/// reach and a count of its bits.
+#[cfg(avx512)]
+mod places {
+    use super::*;
+    use core::arch::x86_64::*;
+
+    /// Rows per attacker's square, as a power of two.
+    const SPAN: [u32; 5] = [1, 3, 4, 4, 5];
+
+    /// First row of each attacker as the viewer sees it.
+    const START: [u32; 11] = {
+        let mut t = [0; 11];
+        let mut a = 0;
+        while a < 10 {
+            t[a + 1] = t[a] + ((10 * 64) << SPAN[a % 5]);
+            a += 1;
+        }
+        t
+    };
+    pub const ROWS: usize = START[10] as usize;
+
+    /// Place of the target's square by its distance from the attacker's
+    /// (`to - from`, modulo 128), to be cut to the attacker's `SPAN`. No two
+    /// squares that a piece reaches from one square share a place:
+    /// - along a rank 1-7, along a file 9-15, along the diagonals 17-23 and
+    ///   25-31, each the number of steps modulo 8, by which two squares of
+    ///   one line always differ; the upper half is a bishop's when cut to 16;
+    /// - a difference of 7 is one step on a diagonal or seven on a rank, and
+    ///   so gets a place of its own, 0 (8 for -7), free in both halves;
+    /// - a knight's eight differ modulo 8 (6 and -6 are also on a rank);
+    /// - a pawn's two (7 and 9, or -7 and -9) differ modulo 2.
+    const PLACE: [u8; 128] = {
+        let mut t = [0u8; 128];
+        let mut k = -7i32;
+        while k <= 7 {
+            if k != 0 {
+                let step = (k & 7) as u8;
+                t[(k & 127) as usize] = step;
+                t[(8 * k & 127) as usize] = 8 + step;
+                t[(9 * k & 127) as usize] = 16 + step;
+                t[(7 * k & 127) as usize] = 24 + step;
+            }
+            k += 1;
+        }
+        t[7] = 0;
+        t[128 - 7] = 8;
+        let jumps = [(10, 0), (-10, 1), (15, 3), (-15, 4), (17, 5), (-17, 7)];
+        let mut i = 0;
+        while i < 6 {
+            t[(jumps[i].0 & 127) as usize] = jumps[i].1;
+            i += 1;
+        }
+        t
+    };
+
+    /// A piece code as the side `persp` sees it, 0-9; 0 for kings.
+    const fn seen(persp: usize, code: usize) -> usize {
+        if code >= 12 || code % 6 == KING { 0 } else { ((code / 6) ^ persp) * 5 + code % 6 }
+    }
+
+    #[inline(always)]
+    pub fn row(persp: usize, flip: usize, d: Delta) -> (usize, bool) {
+        let raw = d.0 as usize;
+        let (attacker, target) = (raw >> 20 & 15, raw >> 16 & 15);
+        let (f, s) = ((raw & 63) ^ flip, (raw >> 8 & 63) ^ flip);
+        let a = seen(persp, attacker);
+        let span = SPAN[a % 5];
+        let place = PLACE[s.wrapping_sub(f) & 127] as usize & ((1 << span) - 1);
+        (START[a] as usize + ((seen(persp, target) << 6 | f) << span) + place, attacker % 6 != target % 6 || f < s)
+    }
+
+    /// The tables of `rows` for one side, by piece code: `START` for an
+    /// attacker, `seen` times 64 for a target, both with a bit for the type of
+    /// piece in the top five.
+    #[repr(align(64))]
+    struct Tables {
+        start: [u32; 16],
+        target: [u32; 16],
+    }
+    static TABLES: [Tables; 2] = {
+        let mut t = [const { Tables { start: [0; 16], target: [0; 16] } }; 2];
+        let mut i = 0;
+        while i < 24 {
+            let (persp, code) = (i / 12, i % 12);
+            let kind = if code % 6 == KING { 0 } else { 1 << (27 + code % 6) };
+            t[persp].start[code] = START[seen(persp, code)] | kind;
+            t[persp].target[code] = (seen(persp, code) as u32) << 6 | kind;
+            i += 1;
+        }
+        t
+    };
+    /// `SPAN` by piece code, and the mask that cuts `PLACE` to it.
+    static CUT: ([u32; 16], [u32; 16]) = {
+        let mut t = ([0; 16], [0; 16]);
+        let mut code = 0;
+        while code < 12 {
+            if code % 6 != KING {
+                t.0[code] = SPAN[code % 6];
+                t.1[code] = (1 << SPAN[code % 6]) - 1;
+            }
+            code += 1;
+        }
+        t
+    };
+
+    /// The rows of `deltas` for one side, as addresses in the weights that
+    /// start at `weights` with `WIDTH` bytes a row: appeared to `add`, gone
+    /// to `sub`, the number of each returned. Eight at a time, the places of
+    /// `row` in one register.
+    ///
+    /// # Safety
+    /// `add` and `sub` must have room for all of them and seven more.
+    #[inline(always)]
+    pub unsafe fn rows<const WIDTH: usize>(
+        deltas: &Deltas,
+        persp: usize,
+        flip: usize,
+        weights: *const i8,
+        add: *mut *const i8,
+        sub: *mut *const i8,
+    ) -> (usize, usize) {
+        const { assert!(WIDTH % 64 == 0) };
+        unsafe {
+            let table = |t: &[u32; 16], i: __m256i| {
+                let t = t.as_ptr().cast::<__m256i>();
+                _mm256_permutex2var_epi32(_mm256_loadu_si256(t), i, _mm256_loadu_si256(t.add(1)))
+            };
+            let t = TABLES.get_unchecked(persp);
+            let flip = _mm256_set1_epi32((flip * 0x0101) as i32);
+            let square = _mm256_set1_epi32(63);
+            let (mut na, mut ns) = (0, 0);
+            let mut k = 0;
+            while k < deltas.n {
+                let d = _mm256_loadu_si256(deltas.list.as_ptr().add(k).cast());
+                let live = _bzhi_u32(0xFF, (deltas.n - k) as u32) as u8;
+                // The lookups read only the lowest bits of their indices.
+                let attacker = _mm256_srli_epi32::<20>(d);
+                let start = table(&t.start, attacker);
+                let target = table(&t.target, _mm256_srli_epi32::<16>(d));
+                let x = _mm256_xor_si256(d, flip);
+                let f = _mm256_and_si256(x, square);
+                let s = _mm256_and_si256(_mm256_srli_epi32::<8>(x), square);
+                let place = _mm512_castsi512_si256(_mm512_permutex2var_epi8(
+                    _mm512_loadu_si512(PLACE_TABLE.0.as_ptr().cast()),
+                    _mm512_castsi256_si512(_mm256_sub_epi32(s, f)),
+                    _mm512_loadu_si512(PLACE_TABLE.0.as_ptr().add(64).cast()),
+                ));
+                let place = _mm256_and_si256(place, table(&CUT.1, attacker));
+                let row = _mm256_sllv_epi32(_mm256_or_si256(target, f), table(&CUT.0, attacker));
+                let row = _mm256_add_epi32(_mm256_add_epi32(row, start), place);
+                // In units of 64 bytes, so that it stays within 32 bits; the
+                // type bits go here.
+                let row = _mm256_and_si256(row, _mm256_set1_epi32((1 << 20) - 1));
+                let row = match WIDTH / 64 {
+                    1 => row,
+                    3 => _mm256_add_epi32(row, _mm256_add_epi32(row, row)),
+                    w => _mm256_mullo_epi32(row, _mm256_set1_epi32(w as i32)),
+                };
+                let at = _mm512_add_epi64(_mm512_slli_epi64::<6>(_mm512_cvtepu32_epi64(row)), _mm512_set1_epi64(weights as i64));
+                // Of two pieces of one type that hit each other, only the
+                // threat from the lower square is a feature.
+                let types = _mm256_set1_epi32(0x1F << 27);
+                let mutual = _mm256_test_epi32_mask(_mm256_and_si256(start, target), types);
+                let keep = live & !_mm256_mask_cmpge_epi32_mask(mutual, f, s);
+                let plus = _mm256_movepi32_mask(d);
+                _mm512_storeu_si512(add.add(na).cast(), _mm512_maskz_compress_epi64(keep & plus, at));
+                _mm512_storeu_si512(sub.add(ns).cast(), _mm512_maskz_compress_epi64(keep & !plus, at));
+                na += (keep & plus).count_ones() as usize;
+                ns += (keep & !plus).count_ones() as usize;
+                k += 8;
+            }
+            (na, ns)
+        }
+    }
+
+    #[repr(align(64))]
+    struct PlaceTable([u8; 128]);
+    static PLACE_TABLE: PlaceTable = PlaceTable(PLACE);
+}
+
 /// Every threat of a board, as `f(attacker, from, target, to)`.
 #[inline(always)]
 fn for_each(pieces: &[u64; 6], colors: &[u64; 2], board: &[u8; 64], mut f: impl FnMut(usize, usize, usize, usize)) {
@@ -283,19 +486,36 @@ fn for_each(pieces: &[u64; 6], colors: &[u64; 2], board: &[u8; 64], mut f: impl 
     }
 }
 
-/// The active features of `pos` for the side `persp` with orientation
-/// `flip`. Returns how many were written to `out`.
+/// The rows of the active features of `pos` for the side `persp` with
+/// orientation `flip`. Returns how many were written to `out`.
 #[inline]
 pub fn active(pos: &Position, persp: usize, flip: usize, out: &mut [u32; MAX_ACTIVE]) -> usize {
     let mut n = 0;
     for_each(&pos.pieces, &pos.colors, &pos.board, |a, from, t, to| {
-        if let (i, true) = index(persp, flip, Delta::new(a, from, t, to, true)) {
+        if let (i, true) = row(persp, flip, Delta::new(a, from, t, to, true)) {
             // At most 8 per piece and 32 pieces.
             unsafe { *out.get_unchecked_mut(n) = i as u32 };
             n += 1;
         }
     });
     n
+}
+
+/// Every threat that is a feature, those of mutual pairs both ways.
+#[cfg(avx512)]
+pub fn every(mut f: impl FnMut(Delta)) {
+    for pair in 0..12 * 12 {
+        let (attacker, target) = (pair / 12, pair % 12);
+        if attacker % 6 == KING || TARGETS[attacker % 6] >> (target % 6) & 1 == 0 {
+            continue;
+        }
+        for from in 0..64 {
+            let mut reach = PATTERN[(PAIRS[WHITE][attacker << 4 | target] >> 24 & 7) as usize][from];
+            while reach != 0 {
+                f(Delta::new(attacker, from, target, pop_lsb(&mut reach), true));
+            }
+        }
+    }
 }
 
 /// The changes of the threat set made by one move.
@@ -307,13 +527,14 @@ pub struct Deltas {
 }
 
 /// Changes are written this many at a time, however few there are.
-const GROUP: usize = 4;
+const GROUP: usize = if cfg!(avx512) { 16 } else { 4 };
 
 impl Deltas {
     pub const fn new() -> Deltas {
         Deltas { n: 0, list: [Delta(0); MAX_DELTAS + GROUP] }
     }
 
+    #[cfg_attr(avx512, allow(dead_code))]
     #[inline(always)]
     pub fn as_slice(&self) -> &[Delta] {
         unsafe { self.list.get_unchecked(..self.n) }
@@ -431,6 +652,18 @@ impl Board<'_> {
 /// The changes of the threat set made by `mv` in `prev`, written to `out`.
 #[inline]
 pub fn record(prev: &Position, mv: Move, out: &mut Deltas) {
+    #[cfg(avx512)]
+    unsafe {
+        rays::record(prev, mv, out)
+    }
+    #[cfg(not(avx512))]
+    record_by_sets(prev, mv, out)
+}
+
+/// `record` with sets of squares.
+#[cfg_attr(avx512, allow(dead_code))]
+#[inline]
+fn record_by_sets(prev: &Position, mv: Move, out: &mut Deltas) {
     let us = prev.stm;
     let (from, to) = (mv.from(), mv.to());
     let piece = prev.board[from] as usize;
@@ -457,6 +690,268 @@ pub fn record(prev: &Position, mv: Move, out: &mut Deltas) {
         n = b.step(list, n, placed, to, true);
     }
     *len = n;
+}
+
+/// `record` for AVX-512 with byte permutes (VBMI): the 64 squares around the
+/// one that changes are fetched into one register in the order of the rays
+/// that leave it, so that every threat on it, from it and through it falls
+/// out of comparisons by byte, without a slider table or a loop over pieces.
+///
+/// The order: eight lanes of eight bytes, one per direction, clockwise from
+/// north, so that opposite directions are four lanes apart. In a lane the
+/// squares by distance, one to seven, then one of the knight's squares.
+#[cfg(avx512)]
+mod rays {
+    use super::*;
+    use core::arch::x86_64::*;
+
+    #[repr(align(64))]
+    struct Bytes([u8; 64]);
+
+    const STEPS: [(i32, i32); 8] = [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)];
+    const JUMPS: [(i32, i32); 8] = [(1, 2), (2, 1), (2, -1), (1, -2), (-1, -2), (-2, -1), (-2, 1), (-1, 2)];
+
+    /// For each square the squares in ray order, and which of them are on
+    /// the board (0 is written for the others).
+    static AROUND: ([Bytes; 64], [u64; 64]) = {
+        let mut t = ([const { Bytes([0; 64]) }; 64], [0u64; 64]);
+        let mut p = 0;
+        while p < 64 * 64 {
+            let (sq, lane, i) = (p / 64, p / 8 % 8, p % 8);
+            let (df, dr) = if i < 7 { STEPS[lane] } else { JUMPS[lane] };
+            let far = if i < 7 { i as i32 + 1 } else { 1 };
+            let (f, r) = ((sq % 8) as i32 + far * df, (sq / 8) as i32 + far * dr);
+            if f >= 0 && f < 8 && r >= 0 && r < 8 {
+                t.0[sq].0[p % 64] = (r * 8 + f) as u8;
+                t.1[sq] |= 1 << (p % 64);
+            }
+            p += 1;
+        }
+        t
+    };
+
+    /// One bit per kind of piece: pawns by colour, then knight to queen.
+    /// Kings and empty squares have none: they are in no threat.
+    const fn kind_bit(code: usize) -> u8 {
+        match code % 6 {
+            _ if code >= 12 => 0,
+            PAWN => 1 << (code / 6),
+            KING => 0,
+            pt => 2 << pt,
+        }
+    }
+    static KIND_BIT: Bytes = {
+        let mut t = Bytes([0; 64]);
+        let mut i = 0;
+        while i < 64 {
+            t.0[i] = kind_bit(i % 16);
+            i += 1;
+        }
+        t
+    };
+    const QUEEN_BIT: u8 = kind_bit(QUEEN);
+
+    /// Whether a piece of code `code` attacks along lane `lane` the square at
+    /// place `i` of it.
+    const fn attacks(code: usize, lane: usize, i: usize) -> bool {
+        match code % 6 {
+            PAWN => i == 0 && (if code < 6 { lane == 1 || lane == 7 } else { lane == 3 || lane == 5 }),
+            KNIGHT => i == 7,
+            BISHOP => i < 7 && lane % 2 == 1,
+            ROOK => i < 7 && lane % 2 == 0,
+            QUEEN => i < 7,
+            _ => false,
+        }
+    }
+
+    /// Per piece code and place, the kinds a piece in the middle hits there
+    /// (`.0`), and the kinds there that hit it (`.1`): features only.
+    static HITS: [(Bytes, Bytes); 12] = {
+        let mut t = [const { (Bytes([0; 64]), Bytes([0; 64])) }; 12];
+        let mut n = 0;
+        while n < 12 * 12 * 64 {
+            let (piece, other, p) = (n / (12 * 64), n / 64 % 12, n % 64);
+            let (lane, i) = (p / 8, p % 8);
+            if attacks(piece, lane, i) && TARGETS[piece % 6] >> (other % 6) & 1 != 0 {
+                t[piece].0.0[p] |= kind_bit(other);
+            }
+            // Seen from the other piece the direction is the opposite one.
+            if attacks(other, (lane + 4) % 8, i) && TARGETS[other % 6] >> (piece % 6) & 1 != 0 {
+                t[piece].1.0[p] |= kind_bit(other);
+            }
+            n += 1;
+        }
+        t
+    };
+
+    /// Per place, the sliders that see the middle from there.
+    static SLIDERS: Bytes = {
+        let mut t = Bytes([0; 64]);
+        let mut p = 0;
+        while p < 64 {
+            if p % 8 < 7 {
+                t.0[p] = QUEEN_BIT | kind_bit(if p / 8 % 2 == 1 { BISHOP } else { ROOK });
+            }
+            p += 1;
+        }
+        t
+    };
+
+    /// Where the bytes of up to 16 changes come from: in each group of four,
+    /// one from the first register and byte 2 from the second (`LEFT`: byte
+    /// 0, the attacker's square; `RIGHT`: byte 1, the target's).
+    const fn places(first: usize) -> Bytes {
+        let mut t = Bytes([0; 64]);
+        let mut k = 0;
+        while k < 16 {
+            t.0[4 * k + first] = k as u8;
+            t.0[4 * k + 2] = 64 + k as u8;
+            k += 1;
+        }
+        t
+    }
+    static LEFT: Bytes = places(0);
+    static RIGHT: Bytes = places(1);
+
+    #[inline(always)]
+    unsafe fn load(b: &Bytes) -> __m512i {
+        unsafe { _mm512_load_si512(b.0.as_ptr().cast()) }
+    }
+
+    /// A lane of ones for every lane of `x` that is not zero, given that no
+    /// lane of `x` has its top bit set.
+    #[inline(always)]
+    fn lanes(x: u64) -> u64 {
+        let high = (x + 0x7F7F_7F7F_7F7F_7F7F) & 0x8080_8080_8080_8080;
+        (high >> 7) * 0xFF
+    }
+
+    /// What is seen from one square.
+    #[derive(Clone, Copy)]
+    struct View {
+        board: __m512i,
+        sq: usize,
+        /// The squares in ray order and the kinds of the pieces on them.
+        squares: __m512i,
+        kinds: __m512i,
+        /// The first piece of each lane, and with the knight's squares.
+        first: u64,
+        seen: u64,
+    }
+
+    impl View {
+        #[inline(always)]
+        unsafe fn new(board: __m512i, occ: u64, sq: usize) -> View {
+            const TOP: u64 = 0x8080_8080_8080_8080;
+            unsafe {
+                let squares = load(AROUND.0.get_unchecked(sq));
+                let on_board = *AROUND.1.get_unchecked(sq);
+                let taken = _mm512_mask_bitshuffle_epi64_mask(on_board, _mm512_set1_epi64(occ as i64), squares);
+                let kinds = _mm512_shuffle_epi8(load(&KIND_BIT), _mm512_permutexvar_epi8(squares, board));
+                // The lowest bit of each lane: subtracting one from a lane
+                // whose top bit is set borrows from no other lane.
+                let slides = taken & !TOP;
+                let first = slides & !((slides | TOP) - (TOP >> 7));
+                View { board, sq, squares, kinds, first, seen: first | taken & TOP }
+            }
+        }
+
+        /// The squares in `set`, closed up, and the pieces on them.
+        #[inline(always)]
+        unsafe fn pick(self, set: u64, squares: __m512i) -> (__m512i, __m512i) {
+            unsafe {
+                let squares = _mm512_maskz_compress_epi8(set, squares);
+                (squares, _mm512_permutexvar_epi8(squares, self.board))
+            }
+        }
+
+        /// Threats from and on `piece` in the middle, to `list` from `n` on.
+        #[inline(always)]
+        unsafe fn around(self, list: *mut Delta, n: usize, piece: usize, add: bool) -> usize {
+            const { assert!(GROUP == 16) };
+            unsafe {
+                let (hit, hit_by) = HITS.get_unchecked(piece);
+                let sign = (add as u32) << 31;
+                let own = _mm512_mask_test_epi8_mask(self.seen, self.kinds, load(hit));
+                let (squares, codes) = self.pick(own, self.squares);
+                let changes = _mm512_maskz_permutex2var_epi8(0x6666_6666_6666_6666, squares, load(&RIGHT), codes);
+                let same = _mm512_set1_epi32((sign | (piece << 20 | self.sq) as u32) as i32);
+                _mm512_storeu_si512(list.add(n).cast(), _mm512_or_si512(changes, same));
+                let n = n + own.count_ones() as usize;
+
+                let on = _mm512_mask_test_epi8_mask(self.seen, self.kinds, load(hit_by));
+                let (squares, codes) = self.pick(on, self.squares);
+                let codes = _mm512_slli_epi16::<4>(codes);
+                let changes = _mm512_maskz_permutex2var_epi8(0x5555_5555_5555_5555, squares, load(&LEFT), codes);
+                let same = _mm512_set1_epi32((sign | (piece << 16 | self.sq << 8) as u32) as i32);
+                _mm512_storeu_si512(list.add(n).cast(), _mm512_or_si512(changes, same));
+                debug_assert!(n + on.count_ones() as usize <= MAX_DELTAS);
+                n + on.count_ones() as usize
+            }
+        }
+
+        /// Threats through the middle, which come when it empties and go when
+        /// it is taken: a slider that sees it, and the first piece in the
+        /// opposite lane.
+        #[inline(always)]
+        unsafe fn through(self, list: *mut Delta, n: usize, add: bool) -> usize {
+            unsafe {
+                let queen = _mm512_set1_epi8(QUEEN_BIT as i8);
+                let sliders = _mm512_mask_test_epi8_mask(self.first, self.kinds, load(&SLIDERS));
+                let queens = _mm512_mask_test_epi8_mask(self.first, self.kinds, queen);
+                let others = _mm512_mask_test_epi8_mask(self.first, self.kinds, _mm512_set1_epi8(!QUEEN_BIT as i8));
+                // Only a queen's threat on a queen is a feature.
+                let from = sliders & (lanes(others.rotate_left(32)) | queens & lanes(queens.rotate_left(32)));
+                let to = self.first.rotate_left(32) & lanes(from);
+                let opposite = _mm512_shuffle_i64x2::<0b01_00_11_10>(self.squares, self.squares);
+                let (squares, codes) = self.pick(from, self.squares);
+                let left = _mm512_maskz_permutex2var_epi8(0x5555_5555_5555_5555, squares, load(&LEFT), _mm512_slli_epi16::<4>(codes));
+                let (squares, codes) = self.pick(to, opposite);
+                let right = _mm512_maskz_permutex2var_epi8(0x6666_6666_6666_6666, squares, load(&RIGHT), codes);
+                let sign = _mm512_set1_epi32((!add as i32) << 31);
+                _mm512_storeu_si512(list.add(n).cast(), _mm512_ternarylogic_epi32::<0xFE>(left, right, sign));
+                n + from.count_ones() as usize
+            }
+        }
+
+        /// `piece` put in the middle or taken off (`Board::step`).
+        #[inline(always)]
+        unsafe fn step(self, list: *mut Delta, n: usize, piece: usize, add: bool) -> usize {
+            unsafe {
+                let n = self.around(list, n, piece, add);
+                self.through(list, n, add)
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub unsafe fn record(prev: &Position, mv: Move, out: &mut Deltas) {
+        unsafe {
+            let board = _mm512_loadu_si512(prev.board.as_ptr().cast());
+            let list = out.list.as_mut_ptr();
+            let (from, to) = (mv.from(), mv.to());
+            let piece = prev.board[from] as usize;
+            if mv.is_castle() || mv.is_en_passant() {
+                return rare(prev, mv, out);
+            }
+            let placed = if mv.is_promo() { prev.stm * 6 + mv.promo_type() } else { piece };
+            let occ = prev.occ();
+            let n = View::new(board, occ, from).step(list, 0, piece, false);
+            let there = View::new(board, occ ^ bit(from), to);
+            out.n = if mv.is_capture() {
+                let n = there.around(list, n, prev.board[to] as usize, false);
+                there.around(list, n, placed, true)
+            } else {
+                there.step(list, n, placed, true)
+            };
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn rare(prev: &Position, mv: Move, out: &mut Deltas) {
+        record_by_sets(prev, mv, out);
+    }
 }
 
 #[cfg(test)]
@@ -563,6 +1058,17 @@ pub(crate) mod tests {
                 legal.get(next() as usize % legal.len)
             };
             record(&pos, mv, &mut d);
+            #[cfg(avx512)]
+            {
+                let mut sets = Deltas::new();
+                record_by_sets(&pos, mv, &mut sets);
+                let sorted = |d: &Deltas| {
+                    let mut l: Vec<u32> = d.as_slice().iter().map(|x| x.0).collect();
+                    l.sort_unstable();
+                    l
+                };
+                assert_eq!(sorted(&d), sorted(&sets), "{} in {}", mv.to_uci(), pos.fen());
+            }
             let mut after = pos;
             after.make(mv);
             each(&pos, mv, &after, &d);
@@ -632,10 +1138,10 @@ pub(crate) mod tests {
                         let n = active(after, persp, flip, &mut out);
                         let set: HashSet<u32> = out[..n].iter().copied().collect();
                         assert_eq!(set.len(), n);
-                        assert!(set.iter().all(|&i| (i as usize) < FEATURES));
+                        assert!(set.iter().all(|&i| (i as usize) < ROWS));
                         let from_raw: HashSet<u32> = raw(after)
                             .into_iter()
-                            .filter_map(|k| match index(persp, flip, Delta(k)) {
+                            .filter_map(|k| match row(persp, flip, Delta(k)) {
                                 (i, true) => Some(i as u32),
                                 _ => None,
                             })

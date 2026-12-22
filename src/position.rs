@@ -83,10 +83,10 @@ fn piece_moves(
         let from = pop_lsb(&mut from_bb);
         let att = attacks(from) & mask;
         if noisy {
-            list.extend(att & theirs, |to| Move::new(from, to, CAPTURE));
+            list.extend_to(att & theirs, from, CAPTURE);
         }
         if quiet {
-            list.extend(att & empty, |to| Move::new(from, to, QUIET));
+            list.extend_to(att & empty, from, QUIET);
         }
     }
 }
@@ -506,10 +506,10 @@ impl Position {
 
         let king_targets = king_attacks(ksq) & !ours;
         if noisy {
-            list.extend(king_targets & theirs, |to| Move::new(ksq, to, CAPTURE));
+            list.extend_to(king_targets & theirs, ksq, CAPTURE);
         }
         if quiet {
-            list.extend(king_targets & empty, |to| Move::new(ksq, to, QUIET));
+            list.extend_to(king_targets & empty, ksq, QUIET);
         }
 
         let checkers = self.checkers;

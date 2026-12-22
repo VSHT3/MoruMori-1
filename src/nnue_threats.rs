@@ -58,35 +58,44 @@ impl Ply {
 /// fit, and no input weight may
 /// be -128 (the trainer never writes it). Then, on AVX2, every row
 /// of input weights (piece and threat) is put in the order `sparse::stored`
-/// gives.
+/// gives, its bytes changed by `sparse::OFFSET`.
 pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>) -> Result<(), String> {
-    match rows {
-        Some(rows) => {
-            for (row, chunk) in net.threat_weights.iter_mut().zip(rows.chunks_exact(THREAT_HIDDEN)) {
-                row.iter_mut().zip(chunk).for_each(|(d, &b)| *d = b as i8);
-            }
-        }
+    #[cfg(feature = "threats")]
+    let made_up;
+    let rows = match rows {
+        Some(rows) => rows,
         #[cfg(not(feature = "threats"))]
         None => return Err("this engine is built for a network with threat inputs; the file has none".into()),
         #[cfg(feature = "threats")]
         None => {
             let keep: u64 = if std::env::var("MORUMORI_THREAT_ROWS").is_ok_and(|v| v == "zero") { 0 } else { !0 };
             let mut s = 0x9E37_79B9_7F4A_7C15u64;
-            for row in net.threat_weights.iter_mut() {
-                for chunk in row.chunks_exact_mut(8) {
-                    s ^= s << 13;
-                    s ^= s >> 7;
-                    s ^= s << 17;
-                    let mut x = s & keep;
-                    for w in chunk {
-                        // 0..=255 -> -6..=6, nearly uniform; zero stays zero.
-                        *w = if keep == 0 { 0 } else { ((x & 0xFF) % 13) as i8 - 6 };
-                        x >>= 8;
-                    }
+            let mut bytes = vec![0u8; threats::FEATURES * THREAT_HIDDEN];
+            for chunk in bytes.chunks_exact_mut(8) {
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                let mut x = s & keep;
+                for w in chunk {
+                    // 0..=255 -> -6..=6, nearly uniform; zero stays zero.
+                    *w = if keep == 0 { 0 } else { ((x & 0xFF) % 13) as i8 - 6 } as u8;
+                    x >>= 8;
                 }
             }
+            made_up = bytes;
+            &made_up[..]
         }
+    };
+    #[cfg(not(avx512))]
+    for (row, chunk) in net.threat_weights.iter_mut().zip(rows.chunks_exact(THREAT_HIDDEN)) {
+        row.iter_mut().zip(chunk).for_each(|(d, &b)| *d = b as i8);
     }
+    #[cfg(avx512)]
+    threats::every(|d| {
+        let (f, _) = threats::index(WHITE, 0, d);
+        let row = &mut net.threat_weights[threats::row(WHITE, 0, d).0];
+        row.iter_mut().zip(&rows[f * THREAT_HIDDEN..]).for_each(|(d, &b)| *d = b as i8);
+    });
     // The trainer writes no weight below -127, and the AVX2 row pairs negate
     // rows (`sparse::avx2::rows_into`).
     if net.ft_weights.iter().flatten().chain(net.threat_weights.iter().flatten()).any(|&w| w == i8::MIN) {
@@ -105,13 +114,13 @@ pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>) -> Result<(), St
         for row in net.ft_weights.iter_mut() {
             let natural = *row;
             for i in 0..HIDDEN {
-                row[sparse::stored(i)] = natural[i];
+                row[sparse::stored(i)] = natural[i] ^ sparse::OFFSET;
             }
         }
         for row in net.threat_weights.iter_mut() {
             let natural = *row;
             for i in 0..THREAT_HIDDEN {
-                row[sparse::stored(i)] = natural[i];
+                row[sparse::stored(i)] = natural[i] ^ sparse::OFFSET;
             }
         }
     }
@@ -257,7 +266,7 @@ pub(super) fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDE
 
 #[inline(always)]
 fn threat_row(net: &Network, f: usize) -> *const i8 {
-    debug_assert!(f < threats::FEATURES);
+    debug_assert!(f < threats::ROWS);
     unsafe { net.threat_weights.get_unchecked(f).as_ptr() }
 }
 
@@ -314,14 +323,29 @@ impl Accumulators {
         // Lists of rows to add and to take away, and their lengths, which
         // stay in registers.
         const { assert!(N <= 2) };
-        let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + 3]; N];
-        let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + 3]; N];
+        let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + 10]; N];
+        let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + 10]; N];
         let (mut na, mut ns) = ([0usize; N], [0usize; N]);
+        #[cfg(avx512)]
+        for k in 0..N {
+            // Room as `rows` asks for: a move has at most MAX_DELTAS changes.
+            (na[k], ns[k]) = unsafe {
+                threats::rows::<THREAT_HIDDEN>(
+                    &e.th.deltas,
+                    persps[k],
+                    views[k].flip,
+                    net.threat_weights.as_ptr().cast(),
+                    adds[k].as_mut_ptr().cast(),
+                    subs[k].as_mut_ptr().cast(),
+                )
+            };
+        }
+        #[cfg(not(avx512))]
         for &d in e.th.deltas.as_slice() {
             let plus = d.add() as usize;
             for k in 0..N {
                 // Without branches: whether a change is an addition is random.
-                let (f, keep) = threats::index(persps[k], views[k].flip, d);
+                let (f, keep) = threats::row(persps[k], views[k].flip, d);
                 let r = threat_row(net, f);
                 // The row is on its way while the rest of the list is made.
                 sparse::prefetch_row(r);
@@ -472,14 +496,14 @@ mod tests {
         while occ != 0 {
             let sq = pop_lsb(&mut occ);
             let r = row(net, feature(persp, v, pos.board[sq] as usize, sq));
-            acc.iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add(r[sparse::stored(i)] as i16));
+            acc.iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add((r[sparse::stored(i)] ^ sparse::OFFSET) as i16));
         }
         let mut active = [0u32; MAX_ACTIVE];
         let n = threats::active(pos, persp, v.flip, &mut active);
         for &f in &active[..n] {
-            assert!((f as usize) < threats::FEATURES);
+            assert!((f as usize) < threats::ROWS);
             let r = &net.threat_weights[f as usize];
-            acc[..THREAT_HIDDEN].iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add(r[sparse::stored(i)] as i16));
+            acc[..THREAT_HIDDEN].iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add((r[sparse::stored(i)] ^ sparse::OFFSET) as i16));
         }
         acc
     }

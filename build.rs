@@ -33,6 +33,7 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(embedded_net)");
     println!("cargo::rustc-check-cfg=cfg(sparse_net)");
     println!("cargo::rustc-check-cfg=cfg(threats)");
+    println!("cargo::rustc-check-cfg=cfg(avx512)");
 
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let chosen = std::env::var("MORUMORI_BUNDLE").ok().filter(|s| !s.is_empty());
@@ -111,6 +112,15 @@ fn main() {
         !threat_build || (threat_hidden >= 64 && threat_hidden % 64 == 0 && threat_hidden <= hidden),
         "threat row width {threat_hidden} must be a multiple of 64 and at most the hidden size {hidden}"
     );
+    // The AVX-512 kernels (threat networks only) for a processor with every
+    // extension they use: Intel from Ice Lake, AMD from Zen 4. Others stay
+    // with AVX2.
+    let features = std::env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default();
+    let has = |f: &str| features.split(',').any(|x| x == f);
+    let wide = ["avx512f", "avx512bw", "avx512vl", "avx512vnni", "avx512vbmi", "avx512vbmi2", "avx512bitalg"].into_iter().all(has);
+    if wide && threat_build && hidden % 128 == 0 {
+        println!("cargo::rustc-cfg=avx512");
+    }
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("arch.rs");
     let text = format!(
         "/// Width of each side's accumulator.\n\

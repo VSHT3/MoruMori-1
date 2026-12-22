@@ -1208,7 +1208,7 @@ impl Worker {
             // A hash score from nearly this depth, far above beta.
             if let Some(e) = entry {
                 if e.bound & BOUND_LOWER != 0
-                    && e.depth >= depth - 4
+                    && e.depth >= depth - hash_short()
                     && e.score >= beta + hash_far()
                     && e.score < MATE_IN_MAX
                     && beta.abs() < MATE_IN_MAX
@@ -1500,10 +1500,14 @@ impl Worker {
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
                     }
                     if let Some(e) = child {
+                        // An entry from a much shallower search than this one
+                        // says less.
+                        let short = (new_depth - 1 - e.depth).max(0);
+                        let word = 128 - eff_child_known() * short / new_depth.max(1);
                         if e.bound & BOUND_UPPER != 0 && -e.score > alpha {
-                            spared -= eff_child_good();
+                            spared -= eff_child_good() * word / 128;
                         } else if e.bound & BOUND_LOWER != 0 && -e.score <= alpha {
-                            spared += eff_child_bad();
+                            spared += eff_child_bad() * word / 128;
                         }
                     }
                 }

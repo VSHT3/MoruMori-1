@@ -173,6 +173,9 @@ params! {
     eff_after = 500, -300, 1500, 70.0;
     eff_child_good = 900, -500, 3072, 110.0;
     eff_child_bad = 800, -500, 3072, 110.0;
+    // How much of that an entry loses, in 1/128ths, when its depth is nothing
+    // beside the depth of this move.
+    eff_child_known = 0, 0, 128, 7.0;
     // How far the others fell short when the hash move was tested alone, per
     // 128 centipawns, and moves that already raised alpha.
     eff_gap = 250, -300, 2000, 80.0;
@@ -274,6 +277,8 @@ params! {
     probcut_step = 300, 80, 1000, 40.0;
     // A nearly deep enough hash score this far above beta is believed.
     hash_far = 280, 60, 900, 25.0;
+    // By so many plies it may fall short.
+    hash_short = 4, 0, 6, 0.4;
 
     // ----- Quiescence -----
     // A capture must reach alpha with this much to spare.

@@ -3,7 +3,8 @@
 //!   MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]
 //!                      [random N] [explore N] [opening N] [win N] [dfrc N]
 //!                      [siblings N] [sibnodes N] [sibtemp N]
-//!                      [adaptive MIN K T] [moves]
+//!                      [adaptive MIN K T] [moves] [games N]
+//!                      [partner PATH partnernodes N]
 //!
 //! Every thread plays games against itself from randomised openings, with a
 //! small node budget per move. Quiet positions are appended to `<file>` as
@@ -19,7 +20,20 @@
 //! With `dfrc N`, N games in a thousand start not from the standard
 //! position but from a double Fischer-random one (see `dfrc_start`), and
 //! then take their random plies as usual.
+//!
+//! With `partner PATH`, one side of every game, alternating from game to
+//! game, is played by another build of MoruMori-1, with `partnernodes` nodes
+//! a move (scripts/partner_nodes.py finds the number that makes the two
+//! level). Its moves lead the game to positions that this build playing
+//! itself would avoid or never punish. It only moves: every position, also
+//! where the partner is to move, is searched by this build as usual, and
+//! its score, move, flags and side positions are recorded. So all labels
+//! come from one engine on one scale, and a record costs one search of ours
+//! and half a search of the partner's; leaving out the positions where the
+//! partner is to move would cost a whole one of each. Where the partner
+//! moves, `.moves` holds the move this build would have played.
 
+use crate::partner::{Line, Partner};
 use crate::position::Position;
 use crate::search::{Limits, Settle, Shared, Worker};
 use crate::types::*;
@@ -39,6 +53,9 @@ pub const EXPLORED_FLAG: u8 = 4;
 /// step to the side of it (`siblings`), searched on its own. No game was
 /// played from it, so it always carries EXPLORED_FLAG as well.
 pub const SIBLING_FLAG: u8 = 8;
+/// Set in byte 27 of a position of the game in which the partner, another
+/// build, was to move (`partner`). The score is still this build's own.
+pub const PARTNER_FLAG: u8 = 16;
 
 /// Layout (little-endian):
 ///   0..8    occupancy bitboard
@@ -53,6 +70,8 @@ pub const SIBLING_FLAG: u8 = 8;
 ///           only the score is a training target, not the result
 ///           bit 3: a position beside the game, not of it (see `sibling`);
 ///           the records of a game come first, then its side positions
+///           bit 4: the partner was to move here (`partner`), so of a game's
+///           two sides the one with this bit was played by another build
 ///   28, 29  White king square, Black king square
 ///   30..32  game ply
 pub fn pack(pos: &Position, white_score: i32, ply: usize) -> [u8; RECORD_SIZE] {
@@ -281,6 +300,12 @@ struct Totals {
     results: [AtomicU64; 3],
     stop: AtomicBool,
     spent: Mutex<Spent>,
+    /// Games against a partner: this build's losses, draws and wins, those
+    /// given up because the partner failed, and the nanoseconds spent
+    /// waiting for its moves.
+    against: [AtomicU64; 3],
+    failed: AtomicU64,
+    waited: AtomicU64,
 }
 
 /// Buckets of the node histogram: exact below 16, then 16 per power of two
@@ -498,7 +523,8 @@ fn sibling(
 /// Plays one game; returns its records with the result filled in, or
 /// nothing if the opening was unusable. `moves` gets the chosen move of
 /// every record, two bytes each. The positions beside the game, if
-/// any were asked for, follow the game's own.
+/// any were asked for, follow the game's own. `partner` plays the side
+/// given with it; the error is what it did wrong, and the game is void.
 fn play_game(
     worker: &mut Worker,
     rng: &mut Rng,
@@ -506,7 +532,8 @@ fn play_game(
     records: &mut Vec<u8>,
     moves: &mut Vec<u8>,
     spent: &mut Spent,
-) -> Option<u8> {
+    mut partner: Option<(&mut Partner, usize)>,
+) -> Result<Option<u8>, String> {
     records.clear();
     moves.clear();
     worker.sh.tt.clear();
@@ -520,17 +547,23 @@ fn play_game(
     for _ in 0..plies {
         let legal = pos.legal_moves();
         if legal.len == 0 {
-            return None;
+            return Ok(None);
         }
         history.push(pos.hash);
         pos.make(legal.get(rng.below(legal.len)));
     }
     if pos.legal_moves().len == 0 || pos.is_insufficient_material() {
-        return None;
+        return Ok(None);
     }
     let (_, opening_score) = search(worker, &pos, &history, cfg.nodes, cfg.settle, Some(&mut spent.game));
     if opening_score.abs() > cfg.max_opening_score {
-        return None;
+        return Ok(None);
+    }
+    // No position before this one can come back in a way that matters: the
+    // game starts here for the partner, as an opening does in a match.
+    let mut line = Line::new(&pos);
+    if let Some((partner, _)) = &mut partner {
+        partner.new_game()?;
     }
 
     let (mut win_run, mut draw_run) = (0u32, 0u32);
@@ -586,6 +619,9 @@ fn play_game(
             if best.is_noisy() {
                 record[27] |= NOISY_FLAG;
             }
+            if partner.as_ref().is_some_and(|&(_, side)| side == pos.stm) {
+                record[27] |= PARTNER_FLAG;
+            }
             records.extend_from_slice(&record);
             moves.extend_from_slice(&best.0.to_le_bytes());
         }
@@ -596,14 +632,21 @@ fn play_game(
                 beside_moves.extend_from_slice(&reply.0.to_le_bytes());
             }
         }
-        if cfg.explore > 0 && rng.below(1000) < cfg.explore {
+        let played = if cfg.explore > 0 && rng.below(1000) < cfg.explore {
             let legal = pos.legal_moves();
-            pos.make(legal.get(rng.below(legal.len)));
             explored = true;
             // The scores that made the game look decided or dead no longer apply.
             (win_run, draw_run) = (0, 0);
+            legal.get(rng.below(legal.len))
         } else {
-            pos.make(best);
+            match &mut partner {
+                Some((partner, side)) if *side == pos.stm => partner.choose(&pos, &line)?,
+                _ => best,
+            }
+        };
+        pos.make(played);
+        if partner.is_some() {
+            line.push(played, &pos);
         }
     };
     for r in records.chunks_exact_mut(RECORD_SIZE) {
@@ -616,7 +659,7 @@ fn play_game(
     // ply counter no longer rising, and these keep their own scores.
     records.extend_from_slice(&beside);
     moves.extend_from_slice(&beside_moves);
-    Some(result)
+    Ok(Some(result))
 }
 
 /// Opens `<file>.moves` with exactly one entry per record already in
@@ -668,12 +711,19 @@ pub fn run(args: &[String]) {
              \x20      [adaptive MIN K T] after MIN nodes, end a search once its best move has held\n\
              \x20                   for K iterations and its score moved at most T over them;\n\
              \x20                   nodes stays the most (side positions: MIN scaled to sibnodes)\n\
-             \x20      [moves]      also write <file>.moves: the chosen move of every record"
+             \x20      [moves]      also write <file>.moves: the chosen move of every record\n\
+             \x20      [games N]    end after N games (and those in progress)\n\
+             \x20      [partner PATH partnernodes N]  the binary at PATH, another build of this engine,\n\
+             \x20                   plays one side of every game with N nodes a move; every position is\n\
+             \x20                   still searched, and labelled, by this build"
         );
         return;
     };
     let mut threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let mut target = u64::MAX;
+    let mut target_games = u64::MAX;
+    let mut partner_path: Option<String> = None;
+    let mut partner_nodes = 0u64;
     let mut seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(1, |d| d.as_nanos() as u64);
@@ -725,10 +775,17 @@ pub fn run(args: &[String]) {
             eprintln!("option '{}' needs a value", args[i]);
             return;
         };
+        if args[i] == "partner" {
+            partner_path = Some(value.clone());
+            i += 2;
+            continue;
+        }
         let value = value.parse::<u64>();
         match (args[i].as_str(), value) {
             ("threads", Ok(v)) => threads = (v as usize).max(1),
             ("positions", Ok(v)) => target = v,
+            ("games", Ok(v)) => target_games = v,
+            ("partnernodes", Ok(v)) => partner_nodes = v,
             ("nodes", Ok(v)) => cfg.nodes = v.max(1),
             ("seed", Ok(v)) => seed = v,
             ("random", Ok(v)) => cfg.random_plies = v as usize,
@@ -755,6 +812,19 @@ pub fn run(args: &[String]) {
         ..s
     });
 
+    if partner_path.is_some() != (partner_nodes > 0) {
+        eprintln!("partner PATH and partnernodes N (at least 1) go together");
+        std::process::exit(2);
+    }
+    // A partner that cannot play at all is found out before any file is made.
+    let partner_name = partner_path.as_ref().map(|path| match Partner::start(path, partner_nodes) {
+        Ok(partner) => partner.name.clone(),
+        Err(e) => {
+            eprintln!("datagen: {e}");
+            std::process::exit(1);
+        }
+    });
+
     let file = OpenOptions::new().create(true).append(true).open(path).unwrap_or_else(|e| {
         eprintln!("cannot open {path}: {e}");
         std::process::exit(1);
@@ -769,6 +839,9 @@ pub fn run(args: &[String]) {
         results: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
         stop: AtomicBool::new(false),
         spent: Mutex::new(Spent::new()),
+        against: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
+        failed: AtomicU64::new(0),
+        waited: AtomicU64::new(0),
     };
     println!(
         "datagen: {threads} threads, {} nodes per move, {} random opening plies (kept within {}), explore {}/1000, won at {}, seed {seed}, writing {path}",
@@ -787,6 +860,9 @@ pub fn run(args: &[String]) {
             cfg.siblings, cfg.sibling_nodes, cfg.sibling_temp
         );
     }
+    if let (Some(path), Some(name)) = (&partner_path, &partner_name) {
+        println!("datagen: one side of every game is {name} ({path}), {partner_nodes} nodes per move");
+    }
     if let (Some(s), Some(side)) = (cfg.settle, cfg.sibling_settle) {
         println!(
             "datagen: adaptive, a search ends after {} nodes (side positions {}) once its best move held for {} iterations within {} cp",
@@ -797,7 +873,7 @@ pub fn run(args: &[String]) {
 
     std::thread::scope(|scope| {
         for t in 0..threads {
-            let (file, totals) = (&file, &totals);
+            let (file, totals, partner_path) = (&file, &totals, &partner_path);
             std::thread::Builder::new()
                 .stack_size(32 << 20)
                 .spawn_scoped(scope, move || {
@@ -806,17 +882,52 @@ pub fn run(args: &[String]) {
                     let mut records = Vec::with_capacity(RECORD_SIZE * 512);
                     let mut moves = Vec::with_capacity(2 * 512);
                     let mut spent = Spent::new();
+                    let mut partner: Option<Partner> = None;
+                    // The partner's colour, turned after every game kept.
+                    let mut partner_side = t & 1;
+                    let mut failures = 0;
                     while !totals.stop.load(Relaxed) {
-                        let result = play_game(&mut worker, &mut rng, &cfg, &mut records, &mut moves, &mut spent);
+                        let started = match partner_path {
+                            Some(path) if partner.is_none() => {
+                                Partner::start(path, partner_nodes).map(|p| partner = Some(p))
+                            }
+                            _ => Ok(()),
+                        };
+                        let result = started.and_then(|()| {
+                            let opponent = partner.as_mut().map(|p| (p, partner_side));
+                            play_game(&mut worker, &mut rng, &cfg, &mut records, &mut moves, &mut spent, opponent)
+                        });
                         {
                             // Searches of unusable openings cost time too.
                             let mut all = totals.spent.lock().unwrap();
                             all.game.take(&mut spent.game);
                             all.side.take(&mut spent.side);
                         }
-                        let Some(result) = result else {
-                            continue;
+                        if let Some(p) = partner.as_mut() {
+                            totals.waited.fetch_add(std::mem::take(&mut p.waited).as_nanos() as u64, Relaxed);
+                        }
+                        let result = match result {
+                            Ok(Some(result)) => result,
+                            Ok(None) => continue,
+                            Err(e) => {
+                                // The game is void; the next has a fresh partner.
+                                partner = None;
+                                totals.failed.fetch_add(1, Relaxed);
+                                println!("datagen: game given up, {e}");
+                                failures += 1;
+                                if failures == 10 {
+                                    eprintln!("datagen: ten games given up in a row, ending the run");
+                                    totals.stop.store(true, Relaxed);
+                                }
+                                continue;
+                            }
                         };
+                        failures = 0;
+                        if partner.is_some() {
+                            let ours = if partner_side == BLACK { result } else { 2 - result };
+                            totals.against[ours as usize].fetch_add(1, Relaxed);
+                            partner_side ^= 1;
+                        }
                         let count = records.len() / RECORD_SIZE;
                         let beside =
                             records.chunks_exact(RECORD_SIZE).filter(|r| r[27] & SIBLING_FLAG != 0).count();
@@ -844,21 +955,25 @@ pub fn run(args: &[String]) {
         loop {
             std::thread::sleep(std::time::Duration::from_millis(200));
             let positions = totals.positions.load(Relaxed);
-            if positions >= target || std::path::Path::new(&stop_file).exists() {
+            if positions >= target
+                || totals.games.load(Relaxed) >= target_games
+                || totals.stop.load(Relaxed)
+                || std::path::Path::new(&stop_file).exists()
+            {
                 totals.stop.store(true, Relaxed);
                 break;
             }
             if last_report.elapsed().as_secs() >= 30 {
                 last_report = std::time::Instant::now();
-                report(&totals, start);
+                report(&totals, start, threads);
             }
         }
     });
     let _ = std::fs::remove_file(&stop_file);
-    report(&totals, start);
+    report(&totals, start, threads);
 }
 
-fn report(totals: &Totals, start: std::time::Instant) {
+fn report(totals: &Totals, start: std::time::Instant, threads: usize) {
     let positions = totals.positions.load(Relaxed);
     let games = totals.games.load(Relaxed).max(1);
     let secs = start.elapsed().as_secs_f64().max(1e-9);
@@ -878,4 +993,13 @@ fn report(totals: &Totals, start: std::time::Instant) {
         spent.game.summary(),
         if spent.side.count > 0 { format!("; side {}", spent.side.summary()) } else { String::new() }
     );
+    let [l, d, w] = [0, 1, 2].map(|i| totals.against[i].load(Relaxed));
+    let (n, failed) = (w + d + l, totals.failed.load(Relaxed));
+    if n + failed > 0 {
+        println!(
+            "partner: this build scores {:.2}% (+{w} ={d} -{l}), {failed} games given up, {:.0}% of the time spent on its moves",
+            (w as f64 + d as f64 / 2.0) * 100.0 / n.max(1) as f64,
+            totals.waited.load(Relaxed) as f64 / 1e7 / secs / threads as f64
+        );
+    }
 }

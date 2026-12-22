@@ -5,6 +5,7 @@ mod eval;
 mod journal;
 mod nnue;
 mod params;
+mod partner;
 mod play;
 mod position;
 mod relabel;

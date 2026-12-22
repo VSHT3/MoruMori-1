@@ -237,6 +237,16 @@ and `explore N` (off by default) plays a random move now and then so that
 the games reach more unusual positions; such games are marked too and only
 their scores are used.
 
+With `partner PATH partnernodes N`, one side of every game is played by
+another build of MoruMori-1 (only its moves are used; every score is this
+build's own), so that the games also go where this build playing itself
+would not:
+
+```
+scripts/partner_nodes.py target/release/MoruMori-1 engines/other    # the N at which the two are level
+MoruMori-1 datagen data/gen.bin nodes 5000 positions 40000000 partner engines/other partnernodes N
+```
+
 `train/train.py` fits the network on a GPU (several million positions a
 second), writes it in the engine's integer format and then checks that the
 engine reproduces the trainer's integer arithmetic exactly on sample

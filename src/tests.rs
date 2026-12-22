@@ -111,7 +111,9 @@ fn attack_map_matches_attackers() {
         let attackers = pos.attackers_to(pos.king_sq(pos.stm), pos.occ());
         assert_eq!(pos.checkers, attackers & pos.colors[pos.stm ^ 1], "{}", pos.fen());
         for c in [WHITE, BLACK] {
-            let map = pos.attacks_by(c);
+            let mut other = pos;
+            other.stm = c ^ 1;
+            let map = crate::search::Danger::new(&other).all;
             for sq in 0..64 {
                 let attacked = pos.attackers_to(sq, pos.occ()) & pos.colors[c] != 0;
                 assert_eq!(map >> sq & 1 != 0, attacked, "{} square {sq} side {c}", pos.fen());

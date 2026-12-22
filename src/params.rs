@@ -58,10 +58,17 @@ params! {
 
     // Reverse futility: margin per remaining ply.
     rfp_margin = 67, 30, 150, 6.0;
-    rfp_square = 0, -8, 64, 4.0;
+    // ... and per square of the depth, in 1/16: a wrong cut costs more the
+    // deeper the search it replaces. Never less than `rfp_least`.
+    rfp_square = 0, -8, 200, 8.0;
+    rfp_least = 0, 0, 60, 4.0;
+    // The margin stops growing here: a lead this large holds at any depth.
+    rfp_flat = 2000, 120, 2000, 20.0;
+    // Reverse futility also at nodes that once were on a principal variation.
+    rfp_pv = 1, 0, 1;
     // Reverse futility also when the hash move is quiet.
     rfp_quiet = 0, 0, 1;
-    rfp_max = 8, 4, 14, 0.7;
+    rfp_max = 8, 4, 30, 0.8;
     // More margin for a doubtful evaluation (per 64 cp of correction), and per
     // ply when a piece of ours hangs; percent of the lead that is returned.
     rfp_doubt = 32, 0, 192, 12.0;
@@ -86,9 +93,16 @@ params! {
     probcut_step = 200, 60, 600, 25.0;
     probcut_keep = 60, 0, 100, 7.0;
     // A hash score this far above beta from almost this depth cuts.
-    tt_probcut = 300, 120, 700, 25.0;
+    tt_probcut = 300, 120, 2000, 25.0;
+    // Hash cutoffs: a fail high needs a search one ply deeper than this one.
+    tt_strict = 0, 0, 1;
+    // An expected cut node whose hash entry, from almost this depth, says the
+    // score stays below beta is treated as an all-node (0: never).
+    tt_recast = 0, 0, 8;
+    // A PV node stores each new best move at once.
+    tt_raise = 0, 0, 1;
     // Hash moves from searches this much shallower do not count at cut nodes.
-    iir_gap = 4, 2, 10, 0.6;
+    iir_gap = 4, 2, 99, 0.6;
     // A node reached by a reduced move that hurt the mover by more than this
     // is searched a ply shallower (0: no adjustment in either direction).
     hindsight = 120, 0, 400, 14.0;
@@ -96,6 +110,11 @@ params! {
     // Futility pruning of quiet moves: base + mult * reduced depth.
     fut_base = 94, 20, 250, 12.0;
     fut_mult = 81, 40, 180, 7.0;
+    fut_max = 8, 4, 30, 0.8;
+    // The margin stops growing here.
+    fut_flat = 2000, 150, 2000, 20.0;
+    // A node whose quiet moves are skipped scores at least their estimate.
+    fut_best = 0, 0, 1;
     fut_doubt = 32, 0, 192, 12.0;
     // Futility pruning of captures, on top of the captured piece.
     capt_fut_base = 200, 50, 500, 20.0;
@@ -104,6 +123,8 @@ params! {
     // (base + depth^2) * mul / 100, half of it when not improving.
     lmp_base = 3, 0, 12, 0.7;
     lmp_mul = 100, 40, 250, 8.0;
+    // ... and never more than this many, however deep.
+    lmp_top = 400, 20, 400, 6.0;
     // History pruning threshold per ply (negated).
     hist_prune = 4165, 1500, 8000, 300.0;
     // How strongly history moves the depth the pruning rules see, in 1/1024 ply
@@ -111,14 +132,23 @@ params! {
     prune_hist = 60, 0, 200, 9.0;
     // Exchange pruning: quiets lose see_quiet * d^2, captures see_noisy * d.
     see_quiet = 22, 8, 60, 2.5;
+    see_deep = 3000, 60, 3000, 15.0;
     see_noisy = 93, 40, 200, 8.0;
     see_noisy_hist = 8, 0, 48, 2.5;
 
     // Singular extensions: margin = depth * se_margin / 16.
     se_margin = 13, 6, 48, 2.0;
-    se_double = 14, 0, 60, 3.0;
-    se_triple = 110, 30, 300, 12.0;
-    se_depth = 7, 5, 10, 0.5;
+    se_double = 14, -20, 60, 3.0;
+    se_triple = 110, 0, 300, 12.0;
+    se_depth = 7, 4, 10, 0.5;
+    // Captures too are extended by three plies at PV nodes.
+    se_pv_noisy = 0, 0, 1;
+    // Double extensions allowed on one path, and plies taken off a hash move
+    // that proved to be one of several good ones.
+    se_cap = 8, 2, 30, 1.5;
+    se_back = 2, 0, 4, 0.4;
+    // How much shallower than the node its hash move's search may be.
+    se_tt_gap = 3, 1, 6, 0.4;
     // Wider at nodes that once were on a principal variation; how much further
     // short the others must fall for a double extension at a PV node; how much
     // less where the evaluation is doubtful.
@@ -138,10 +168,10 @@ params! {
     gap_max = 1024, 0, 3072, 128.0;
 
     // Late move reductions: (base + ln(depth) * ln(moves) / div), in hundredths.
-    lmr_quiet_base = 75, 0, 250, 9.0;
-    lmr_quiet_div = 252, 150, 400, 12.0;
-    lmr_noisy_base = 31, -60, 120, 9.0;
-    lmr_noisy_div = 336, 200, 550, 16.0;
+    lmr_quiet_base = 75, 0, 400, 9.0;
+    lmr_quiet_div = 252, 150, 900, 12.0;
+    lmr_noisy_base = 31, -60, 300, 9.0;
+    lmr_noisy_div = 336, 200, 1100, 16.0;
     lmr_hist_quiet = 8501, 3000, 16000, 600.0;
     lmr_hist_noisy = 6471, 2500, 14000, 550.0;
     // Taken off every reduction: keeps the tree's size while terms are added.
@@ -222,6 +252,7 @@ params! {
     qs_victim = 85, 0, 130, 6.0;
     qs_see = 20, -50, 200, 9.0;
     qs_moves = 3, 1, 8, 0.5;
+    qs_stop = 0, 0, 1;
     qs_stand_keep = 60, 0, 100, 7.0;
     qs_high_keep = 60, 0, 100, 7.0;
 
@@ -231,6 +262,15 @@ params! {
     corr_nonpawn = 200, 0, 600, 20.0;
     corr_minor = 110, 0, 600, 20.0;
     corr_cont = 110, 0, 600, 20.0;
+    // How fast each table moves to the error just seen: 1/4096 of the way per
+    // ply of depth, at most `corr_rate_max`/256. With all tables reading the
+    // same error, five times that share is corrected at once, so it should
+    // stay well below a fifth. An error counts up to `corr_clip` centipawns,
+    // a table holds up to `corr_cap`.
+    corr_rate = 16, 4, 160, 6.0;
+    corr_rate_max = 16, 4, 90, 4.0;
+    corr_clip = 128, 40, 400, 16.0;
+    corr_cap = 32, 12, 120, 5.0;
     // How much the evaluation grows with each pawn's worth of material above
     // 40 and shrinks below, in 1/4096.
     material_scale = 0, 0, 60, 4.0;

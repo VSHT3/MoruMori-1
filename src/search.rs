@@ -32,7 +32,8 @@ const HIST_MAX: i32 = 16384;
 const CONT_CLASSES: usize = 2;
 /// Continuation-history row used when there is no previous move.
 const CONT_NONE: usize = CONT_CLASSES * 768;
-const CORR_SIZE: usize = 16384;
+/// Slots a side of a correction table; `corr_bits` says how many are used.
+const CORR_SIZE: usize = 65536;
 /// Correction tables: pawns, White's pieces, Black's pieces, the last two moves.
 const CORR_TABLES: usize = 4;
 const CORR_GRAIN: i32 = 256;
@@ -740,12 +741,13 @@ impl Worker {
     #[inline(always)]
     fn corr_slots(&self, pos: &Position, ply: usize) -> [usize; CORR_TABLES] {
         let moves = self.stack[ply + SS - 1].cont * (CONT_NONE + 1) + self.stack[ply + SS - 2].cont;
-        let slot = |table: usize, key: usize| (table * 2 + pos.stm) * CORR_SIZE + key % CORR_SIZE;
+        let mask = (1 << corr_bits()) - 1;
+        let slot = |table: usize, key: usize| (table * 2 + pos.stm) * CORR_SIZE + (key & mask);
         [
             slot(0, pos.pawn_hash as usize),
             slot(1, pos.nonpawn_hash[WHITE] as usize),
             slot(2, pos.nonpawn_hash[BLACK] as usize),
-            slot(3, ((moves as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 50) as usize),
+            slot(3, ((moves as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 48) as usize),
         ]
     }
 
@@ -951,7 +953,7 @@ impl Worker {
             alpha = alpha.max(best);
         }
 
-        if !in_check && !tt_move.is_noisy() {
+        if !in_check && !tt_move.is_noisy() && !(f_qs_quiet() != 0 && entry.is_some_and(|e| e.bound & BOUND_LOWER != 0)) {
             tt_move = Move::NONE;
         }
         let at = in_check.then(|| self.lookup(pos, ply));
@@ -1098,7 +1100,9 @@ impl Worker {
         }
         let former_pv = self.stack[s].former_pv;
         if let Some(e) = entry {
-            if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
+            let enough = e.depth >= depth + (e.score >= beta) as i32 * f_tt_high();
+            let agrees = f_tt_agree() == 0 || depth > 5 || cut_node == (e.score >= beta);
+            if !pv_node && enough && agrees && pos.halfmove < 90 && e.settles(alpha, beta) {
                 if e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
                     let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hist_hash() / 100;
                     let pt = pos.piece_on(tt_move.from()) * 64 + tt_move.to();
@@ -1349,6 +1353,9 @@ impl Worker {
                 }
             } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
                 // Even without the hash move something beats beta.
+                if f_corr_multi() != 0 && !in_check && score > static_eval {
+                    self.learn_correction(pos, ply, score - static_eval, depth / 2);
+                }
                 return beta + (score - beta) * se_multi() / 100;
             } else if e.score >= beta {
                 extension = -se_neg_beta();
@@ -1507,6 +1514,12 @@ impl Worker {
                             spared += eff_child_bad();
                         }
                     }
+                }
+                // Nodes that carry the principal variation, or once did, keep
+                // a share of what their late moves would be spared.
+                if spared > 0 {
+                    let share = if pv_node { eff_pv_share() } else { eff_ttpv_share() * former_pv as i32 };
+                    spared -= spared / 128 * share;
                 }
                 let look = (new_depth * PLY - settle(spared)).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32;

@@ -122,6 +122,7 @@ params! {
     // One result moves a table by (depth + 1) * gain / 16, at most rate, in
     // 1/256ths of the error left; leak (1/256ths) of the entry goes in the
     // same step; no entry grows past cap centipawns.
+    corr_bits = 14, 12, 16;
     corr_gain = 16, 4, 160, 6.0;
     corr_rate = 16, 6, 160, 6.0;
     corr_leak = 256, 0, 400, 20.0;
@@ -178,6 +179,10 @@ params! {
     // Taken off for the moves beside a hash move that proved to be alone.
     eff_alone = 0, -1024, 2048, 100.0;
     eff_raised = 300, -500, 2048, 90.0;
+    // Share (1/128) of the effort spared that late moves get back at a node of
+    // the principal variation, and at one that once was.
+    eff_pv_share = 0, 0, 128, 7.0;
+    eff_ttpv_share = 0, 0, 128, 7.0;
     // Effort spared beyond full counts rest / 128 of itself.
     eff_full = 5120, 2048, 12288, 350.0;
     eff_rest = 128, 0, 128, 6.0;
@@ -288,6 +293,14 @@ params! {
 
     // More than one thread: play the move the threads vote for.
     f_smp_vote = 0, 0, 1;
+    // A hash score cuts high only from a ply more than asked, and near the
+    // leaves only where the node was expected to go that way.
+    f_tt_high = 0, 0, 1;
+    f_tt_agree = 0, 0, 1;
+    // Quiescence tries a quiet hash move that once beat beta.
+    f_qs_quiet = 0, 0, 1;
+    // A singular test that cuts teaches the corrections.
+    f_corr_multi = 0, 0, 1;
     // ProbCut also while the hash move is tested against the others.
     f_probcut_test = 0, 0, 1;
     f_killer = 1, 0, 1;

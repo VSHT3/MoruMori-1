@@ -26,6 +26,48 @@ const PAWN_HIST: usize = 1024;
 const SS: usize = 4;
 const PV_W: usize = MAX_PLY + 1;
 
+// Test build only ("slow brain" ceiling test, not for main). At nodes with
+// at least BRAIN_DEPTH plies left, a stand-in for a large slow network
+// scores the position, and its difference from the static evaluation shifts
+// every static evaluation below that node. The stand-in is our own search of
+// BRAIN_NODES nodes from an empty table; its nodes are not charged.
+const BRAIN_DEPTH: i32 = 13;
+const BRAIN_NODES: u64 = 2000;
+const BRAIN_MAX: i32 = 400;
+/// false: the control, where only the anchor node itself is shifted.
+const BRAIN_INHERIT: bool = true;
+
+/// The stand-in for the slow network, and its answers in this game.
+pub struct Brain {
+    worker: Worker,
+    known: std::collections::HashMap<u64, i32>,
+    asked: u64,
+    main_nodes: u64,
+}
+
+impl Brain {
+    pub fn new() -> Brain {
+        Brain { worker: Worker::new(0, Shared::new(1, 1)), known: Default::default(), asked: 0, main_nodes: 0 }
+    }
+
+    /// The score of `pos` for the side to move. Depends on the position only.
+    fn score(&mut self, pos: &Position) -> i32 {
+        if let Some(&v) = self.known.get(&pos.hash) {
+            return v;
+        }
+        let w = &mut self.worker;
+        w.sh.tt.clear();
+        w.sh.stop.store(false, Relaxed);
+        w.clear();
+        w.keys.clear();
+        let limits = Limits { nodes: Some(BRAIN_NODES), silent: true, ..Limits::default() };
+        let v = w.iterate(pos, &limits).score;
+        self.asked += 1;
+        self.known.insert(pos.hash, v);
+        v
+    }
+}
+
 /// Late-move reduction amounts, [is_quiet][depth][move number].
 static LMR: [[[AtomicI32; 64]; 64]; 2] = [const { [const { [const { AtomicI32::new(0) }; 64] }; 64] }; 2];
 
@@ -117,6 +159,8 @@ struct Stack {
     /// Number of the move at this ply in its node's move loop (1 for the
     /// first; 0 when ProbCut made it).
     move_count: i32,
+    /// The slow brain's correction in force here, from White's side.
+    shift: i32,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -130,6 +174,7 @@ const EMPTY_STACK: Stack = Stack {
     cutoffs: 0,
     reduction: 0,
     move_count: 0,
+    shift: 0,
 };
 
 pub struct SearchResult {
@@ -172,6 +217,8 @@ pub struct Worker {
     node_time: u64,
     /// Root score of the previous search, for the time manager.
     prev_score: i32,
+    /// Set by the UCI front end only, so that `bench` measures the plain search.
+    pub brain: Option<Box<Brain>>,
 }
 
 #[inline(always)]
@@ -561,7 +608,15 @@ impl Worker {
             stopped: false,
             node_time: 0,
             prev_score: NO_SCORE,
+            brain: None,
         }
+    }
+
+    /// `eval` moved by a correction given from White's side.
+    #[inline(always)]
+    fn shifted(pos: &Position, eval: i32, shift: i32) -> i32 {
+        let own = if pos.stm == WHITE { shift } else { -shift };
+        (eval + own).clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1)
     }
 
     /// Forget everything learned (new game).
@@ -574,6 +629,9 @@ impl Worker {
         self.nonpawn_corr.fill(0);
         self.piece_corr.fill(0);
         self.prev_score = NO_SCORE;
+        if let Some(b) = &mut self.brain {
+            b.known.clear();
+        }
     }
 
     /// Static evaluation of `pos` (the position at `ply`) for the side to
@@ -759,6 +817,8 @@ impl Worker {
         }
         let pv_node = beta - alpha > 1;
         let in_check = pos.in_check();
+        let shift = self.stack[ply + SS - 1].shift;
+        self.stack[ply + SS].shift = shift;
 
         let entry = self.sh.tt.probe(pos.hash, ply);
         let mut tt_move = Move::NONE;
@@ -784,7 +844,7 @@ impl Worker {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => self.evaluate(pos, ply),
             };
-            static_eval = self.corrected(pos, raw_eval);
+            static_eval = Self::shifted(pos, self.corrected(pos, raw_eval), shift);
             best = static_eval;
             if let Some(e) = entry {
                 if e.bound == BOUND_EXACT
@@ -949,6 +1009,9 @@ impl Worker {
             }
         }
 
+        // The correction inherited from the last anchor above; the singular
+        // search, at the same ply, keeps the one its node has.
+        let mut shift = if excluded.is_none() { self.stack[s - 1].shift } else { self.stack[s].shift };
         // Static evaluation, and a sharper estimate when the table has one.
         let (raw_eval, static_eval, mut eval);
         if in_check {
@@ -968,7 +1031,17 @@ impl Worker {
                     raw
                 }
             };
-            static_eval = self.corrected(pos, raw_eval);
+            let plain = self.corrected(pos, raw_eval);
+            if depth >= BRAIN_DEPTH && excluded.is_none() {
+                if let Some(b) = &mut self.brain {
+                    let v = b.score(pos);
+                    if v.abs() < MATE_IN_MAX {
+                        let d = (v - plain).clamp(-BRAIN_MAX, BRAIN_MAX);
+                        shift = if pos.stm == WHITE { d } else { -d };
+                    }
+                }
+            }
+            static_eval = Self::shifted(pos, plain, shift);
             eval = static_eval;
             if let Some(e) = entry {
                 if e.bound == BOUND_EXACT
@@ -980,6 +1053,7 @@ impl Worker {
             }
         }
         self.stack[s].static_eval = static_eval;
+        self.stack[s].shift = if BRAIN_INHERIT { shift } else { 0 };
         if f_hindsight() != 0 && !in_check && excluded.is_none() && self.stack[s - 1].static_eval != NO_SCORE {
             // Our evaluation plus the mover's own before its move: above zero,
             // the move into this node made things worse for the mover.
@@ -1069,6 +1143,7 @@ impl Worker {
                     self.nmp_min_ply = ply + 3 * (depth - r) as usize / 4;
                     let verified = self.search(pos, beta - 1, beta, depth - r, ply, false);
                     self.nmp_min_ply = 0;
+                    self.stack[s].shift = if BRAIN_INHERIT { shift } else { 0 };
                     if self.stopped {
                         return 0;
                     }
@@ -1546,6 +1621,12 @@ impl Worker {
             self.prev_score = result.score;
         }
         result.nodes = self.nodes;
+        if let Some(b) = &mut self.brain {
+            b.main_nodes += self.nodes;
+            if !limits.silent {
+                println!("info string brain asked {} times in {} nodes", b.asked, b.main_nodes);
+            }
+        }
         result
     }
 

@@ -127,6 +127,7 @@ impl Engine {
             .spawn(move || {
                 let mut workers = workers.lock().unwrap();
                 workers[0].keys = history;
+                workers[0].brain.get_or_insert_with(|| Box::new(search::Brain::new()));
                 let result = search::go(&mut workers, &pos, &limits);
                 // Charge the search to the node clock before the GUI can send
                 // the next `go`.

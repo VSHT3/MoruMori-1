@@ -267,11 +267,13 @@ struct Danger {
     threatened: u64,
     /// Per piece type, the squares hit by something cheaper, where such a
     /// piece has something to lose (never for pawns and kings).
-    cheaper: [u64; 6],
-    checks: [u64; 6],
+    /// (The maps have room for eight types, so that `score_quiets` can read
+    /// each into two registers.)
+    cheaper: [u64; 8],
+    checks: [u64; 8],
     /// Per piece type, the squares from which it would attack a dearer piece
     /// and where nothing cheaper attacks it.
-    attacks: [u64; 6],
+    attacks: [u64; 8],
 }
 
 impl Danger {
@@ -297,7 +299,7 @@ impl Danger {
         }
         // Where our pieces would attack a rook or a queen is where those
         // reach, in the attacking piece's way of moving.
-        let mut attacks = [0; 6];
+        let mut attacks = [0; 8];
         let mut by_rook = by_minor;
         bb = pos.pieces[ROOK] & theirs;
         while bb != 0 {
@@ -323,7 +325,7 @@ impl Danger {
             & ours;
         let ksq = pos.king_sq(them);
         let (diagonal, straight) = (bishop_attacks(ksq, occ), rook_attacks(ksq, occ));
-        let checks = [pawn_attacks(them, ksq), knight_attacks(ksq), diagonal, straight, diagonal | straight, 0];
+        let checks = [pawn_attacks(them, ksq), knight_attacks(ksq), diagonal, straight, diagonal | straight, 0, 0, 0];
         let dear = theirs & !(pos.pieces[PAWN] | pos.pieces[KING]);
         attacks[PAWN] = if us == WHITE {
             ((dear & !FILE_A) >> 9) | ((dear & !FILE_H) >> 7)
@@ -334,7 +336,7 @@ impl Danger {
         attacks[KNIGHT] &= !by_pawn;
         attacks[BISHOP] &= !by_pawn;
         attacks[ROOK] &= !by_minor;
-        Danger { by_any, threatened, cheaper: [0, by_pawn, by_pawn, by_minor, by_rook, 0], checks, attacks }
+        Danger { by_any, threatened, cheaper: [0, by_pawn, by_pawn, by_minor, by_rook, 0, 0, 0], checks, attacks }
     }
 
     // The three questions below are asked of every quiet move, and their
@@ -484,6 +486,142 @@ impl Picker {
         (self.list.get(self.cur - 1), key >> 8)
     }
 
+    /// Order the quiet moves from `start` on by what the histories say of
+    /// them and what they risk or threaten.
+    #[inline(always)]
+    fn score_quiets(&mut self, pos: &Position, w: &Worker, at: &Lookup, start: usize) {
+        #[cfg(target_feature = "avx2")]
+        if at.low.is_none() {
+            return unsafe { self.score_quiets_avx2(pos, w, at, start) };
+        }
+        self.score_quiets_plain(pos, w, at, start);
+    }
+
+    /// The rule. `score_quiets_avx2` must be changed with it (a test holds
+    /// them together).
+    #[inline(always)]
+    fn score_quiets_plain(&mut self, pos: &Position, w: &Worker, at: &Lookup, start: usize) {
+        for i in start..self.list.len {
+            let m = self.list.get(i);
+            let (from, to) = (m.from(), m.to());
+            let piece = pos.piece_on(from);
+            let pt = piece % 6;
+            let mut s = w.quiet_history(pos, m, at)
+                + at.danger.stake(pt, from, to) * order_threat() / 32;
+            s += order_check() * at.danger.gives_check(pt, to) as i32;
+            s += order_attack() * at.danger.attacks_dearer(pt, to) as i32;
+            if let Some(low) = at.low {
+                s += hist_entry(&w.low_hist, low + m.from_to()) * hist_w_low() / 128;
+            }
+            self.set_score(i, s);
+        }
+    }
+
+    /// `score_quiets` away from the root: the table entries of every move
+    /// first, one by one (a gather is slow on many processors), then the sums
+    /// for eight moves at a time.
+    #[cfg(target_feature = "avx2")]
+    #[inline(always)]
+    unsafe fn score_quiets_avx2(&mut self, pos: &Position, w: &Worker, at: &Lookup, start: usize) {
+        use core::arch::x86_64::*;
+        use std::mem::MaybeUninit;
+        const N: usize = MAX_MOVES + GROUP;
+        const { assert!(GROUP == 8) };
+        /// Type of each piece code, by byte; the last entry is never asked for.
+        const TYPES: [i8; 16] = [0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 0, 0, 0];
+        let len = self.list.len;
+        // Main, pawn, and the three continuation histories; piece codes.
+        let mut hist = [const { MaybeUninit::<[i16; N]>::uninit() }; 5];
+        let hist = hist.each_mut().map(|h| h.as_mut_ptr().cast::<i16>());
+        let mut pieces = MaybeUninit::<[u8; N]>::uninit();
+        let pieces = pieces.as_mut_ptr().cast::<u8>();
+        unsafe {
+            for i in start..len {
+                let m = self.list.get(i);
+                let piece = pos.piece_on(m.from());
+                let pt = piece * 64 + m.to();
+                pieces.add(i).write(piece as u8);
+                hist[0].add(i).write(hist_entry(&w.main_hist, main_index(pos.stm, at.danger.by_any, m)) as i16);
+                hist[1].add(i).write(hist_entry(&w.pawn_hist, at.pawns + pt) as i16);
+                hist[2].add(i).write(hist_entry(&w.cont_hist, at.rows[0] + pt) as i16);
+                hist[3].add(i).write(hist_entry(&w.cont_hist, at.rows[1] + pt) as i16);
+                hist[4].add(i).write(hist_entry(&w.cont_hist, at.rows[2] + pt) as i16);
+            }
+            // What the last group reads past the last move.
+            pieces.add(len).cast::<[u8; GROUP]>().write([0; GROUP]);
+            for h in hist {
+                h.add(len).cast::<[i16; GROUP]>().write([0; GROUP]);
+            }
+            let moves = self.list.padded();
+
+            let set = |x: i32| _mm256_set1_epi32(x);
+            let (one, zero) = (set(1), _mm256_setzero_si256());
+            let types = _mm256_broadcastsi128_si256(_mm_loadu_si128(TYPES.as_ptr().cast()));
+            // As in the plain version: value * order_threat() / 32, rounded
+            // towards zero, so that the sign can be put on afterwards.
+            let mut values = [0i32; 8];
+            for pt in 0..6 {
+                values[pt] = SEE_VALUE[pt] * order_threat() / 32;
+            }
+            let values = _mm256_loadu_si256(values.as_ptr().cast());
+            let threatened = _mm256_set1_epi64x(at.danger.threatened as i64);
+            let halves = |map: &[u64; 8]| {
+                let p = map.as_ptr().cast::<__m256i>();
+                (_mm256_loadu_si256(p), _mm256_loadu_si256(p.add(1)))
+            };
+            let (cheaper, checks, attacks) =
+                (halves(&at.danger.cheaper), halves(&at.danger.checks), halves(&at.danger.attacks));
+            // Weights in pairs, for a multiply-add of 16-bit halves.
+            let pair = |a: i32, b: i32| set(a | b << 16);
+            let weights =
+                [pair(hist_w_main(), hist_w_pawn()), pair(hist_w_one(), hist_w_two()), pair(hist_w_four(), 0)];
+            let entries = |h: *mut i16, i: usize| _mm256_cvtepu16_epi32(_mm_loadu_si128(h.add(i).cast()));
+
+            let mut number = _mm256_sub_epi32(set((MAX_MOVES - 1 - start) as i32), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
+            let mut i = start;
+            while i < len {
+                let two = |a: usize, b: usize, w: __m256i| {
+                    let both = _mm256_or_si256(entries(hist[a], i), _mm256_slli_epi32::<16>(entries(hist[b], i)));
+                    _mm256_madd_epi16(both, w)
+                };
+                let sum = _mm256_add_epi32(two(0, 1, weights[0]), two(2, 3, weights[1]));
+                let sum = _mm256_add_epi32(sum, _mm256_madd_epi16(entries(hist[4], i), weights[2]));
+                // / 128, rounded towards zero.
+                let below = _mm256_srli_epi32::<25>(_mm256_srai_epi32::<31>(sum));
+                let mut s = _mm256_srai_epi32::<7>(_mm256_add_epi32(sum, below));
+
+                let m = _mm256_cvtepu16_epi32(_mm_loadu_si128(moves.add(i).cast()));
+                let from = _mm256_and_si256(m, set(63));
+                let to = _mm256_and_si256(_mm256_srli_epi32::<6>(m), set(63));
+                let piece = _mm256_cvtepu8_epi32(_mm_loadl_epi64(pieces.add(i).cast()));
+                let kind = _mm256_shuffle_epi8(types, _mm256_or_si256(piece, set(0x8080_8000u32 as i32)));
+                // Bit `to` of a map's entry for `kind`: of its twelve 32-bit
+                // halves the right one, then the bit.
+                let half = _mm256_add_epi32(_mm256_add_epi32(kind, kind), _mm256_srli_epi32::<5>(to));
+                let upper = _mm256_castsi256_ps(_mm256_cmpgt_epi32(half, set(7)));
+                let at_to = _mm256_and_si256(to, set(31));
+                let look = |(low, high): (__m256i, __m256i)| {
+                    let low = _mm256_castsi256_ps(_mm256_permutevar8x32_epi32(low, half));
+                    let high = _mm256_castsi256_ps(_mm256_permutevar8x32_epi32(high, half));
+                    let word = _mm256_castps_si256(_mm256_blendv_ps(low, high, upper));
+                    _mm256_and_si256(_mm256_srlv_epi32(word, at_to), one)
+                };
+                let word = _mm256_permutevar8x32_epi32(threatened, _mm256_srli_epi32::<5>(from));
+                let leaves = _mm256_and_si256(_mm256_srlv_epi32(word, _mm256_and_si256(from, set(31))), one);
+                let stake = _mm256_sign_epi32(_mm256_permutevar8x32_epi32(values, kind), _mm256_sub_epi32(leaves, look(cheaper)));
+                s = _mm256_add_epi32(s, stake);
+                s = _mm256_add_epi32(s, _mm256_and_si256(_mm256_sub_epi32(zero, look(checks)), set(order_check())));
+                s = _mm256_add_epi32(s, _mm256_and_si256(_mm256_sub_epi32(zero, look(attacks)), set(order_attack())));
+
+                // The key, as `set_score` writes it.
+                let key = _mm256_or_si256(_mm256_slli_epi32::<8>(s), number);
+                _mm256_storeu_si256(self.keys.as_mut_ptr().add(i).cast(), key);
+                number = _mm256_sub_epi32(number, set(8));
+                i += GROUP;
+            }
+        }
+    }
+
     fn next(&mut self, pos: &Position, w: &Worker, at: Option<&Lookup>) -> Option<Move> {
         loop {
             match self.stage {
@@ -550,20 +688,7 @@ impl Picker {
                     let start = self.list.len;
                     if let (false, Some(at)) = (self.skip_quiets, at) {
                         pos.gen_moves(&mut self.list, false, true);
-                        for i in start..self.list.len {
-                            let m = self.list.get(i);
-                            let (from, to) = (m.from(), m.to());
-                            let piece = pos.piece_on(from);
-                            let pt = piece % 6;
-                            let mut s = w.quiet_history(pos, m, at)
-                                + at.danger.stake(pt, from, to) * order_threat() / 32;
-                            s += order_check() * at.danger.gives_check(pt, to) as i32;
-                            s += order_attack() * at.danger.attacks_dearer(pt, to) as i32;
-                            if let Some(low) = at.low {
-                                s += hist_entry(&w.low_hist, low + m.from_to()) * hist_w_low() / 128;
-                            }
-                            self.set_score(i, s);
-                        }
+                        self.score_quiets(pos, w, at, start);
                     }
                     self.cur = start;
                     self.late = start;
@@ -1961,4 +2086,60 @@ fn vote(results: &[SearchResult]) -> usize {
         }
     }
     pick
+}
+
+#[cfg(all(test, target_feature = "avx2"))]
+mod tests {
+    use super::*;
+
+    /// Eight at a time or one by one, a quiet move gets the same key.
+    #[test]
+    fn quiet_scores_agree() {
+        crate::attacks::init();
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        for table in [&mut w.main_hist, &mut w.pawn_hist, &mut w.cont_hist] {
+            table.iter_mut().for_each(|e| *e = (next() % (2 * HIST_MAX as u64 + 1)) as i16 - HIST_MAX as i16);
+        }
+        let mut scored = 0;
+        for _ in 0..200 {
+            let mut pos = Position::startpos();
+            for _ in 0..80 {
+                let legal = pos.legal_moves();
+                if legal.len == 0 {
+                    break;
+                }
+                pos.make(legal.get(next() as usize % legal.len));
+                let row = |n: u64| (n as usize % (CONT_NONE + 1)) * 768;
+                let at = Lookup {
+                    danger: Danger::new(&pos),
+                    rows: [row(next()), row(next()), row(next())],
+                    pawns: (next() as usize % PAWN_HIST) * 768,
+                    low: None,
+                };
+                let mut both = [const { Vec::new() }; 2];
+                for (plain, keys) in both.iter_mut().enumerate() {
+                    let mut picker = Picker::new(Move::NONE, Move::NONE, false);
+                    pos.gen_moves(&mut picker.list, true, false);
+                    let start = picker.list.len;
+                    pos.gen_moves(&mut picker.list, false, true);
+                    if plain == 1 {
+                        picker.score_quiets_plain(&pos, &w, &at, start);
+                    } else {
+                        picker.score_quiets(&pos, &w, &at, start);
+                    }
+                    keys.extend((start..picker.list.len).map(|i| unsafe { picker.keys[i].assume_init() }));
+                }
+                assert_eq!(both[0], both[1], "{}", pos.fen());
+                scored += both[0].len();
+            }
+        }
+        assert!(scored > 100_000, "{scored}");
+    }
 }

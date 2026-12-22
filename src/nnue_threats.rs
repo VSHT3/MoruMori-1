@@ -368,7 +368,9 @@ impl Accumulators {
         count!(PUSHES, 1);
         count!(DELTAS, e.th.deltas.n);
         #[cfg(all(pawn_pairs, feature = "threat-stats"))]
-        e.th.pawns.changes(|_| count!(PAIRS, 1));
+        e.th.pawns.changes(|_| {
+            count!(PAIRS, 1);
+        });
         let us = prev.stm;
         let from = mv.from();
         e.th.ksq = [prev.king_sq(WHITE) as u8, prev.king_sq(BLACK) as u8];

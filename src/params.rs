@@ -63,12 +63,12 @@ params! {
     rfp_square = 0, -8, 200, 8.0;
     rfp_least = 0, 0, 60, 4.0;
     // The margin stops growing here: a lead this large holds at any depth.
-    rfp_flat = 2000, 120, 2000, 20.0;
+    rfp_flat = 240, 120, 2000, 20.0;
     // Reverse futility also at nodes that once were on a principal variation.
     rfp_pv = 1, 0, 1;
     // Reverse futility also when the hash move is quiet.
     rfp_quiet = 0, 0, 1;
-    rfp_max = 8, 4, 30, 0.8;
+    rfp_max = 16, 4, 30, 0.8;
     // More margin for a doubtful evaluation (per 64 cp of correction), and per
     // ply when a piece of ours hangs; percent of the lead that is returned.
     rfp_doubt = 32, 0, 192, 12.0;

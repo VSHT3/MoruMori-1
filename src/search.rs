@@ -563,10 +563,15 @@ impl Worker {
     /// evaluation.
     #[inline(always)]
     fn evaluate(&mut self, pos: &Position, ply: usize) -> i32 {
-        match nnue::network() {
+        let e = match nnue::network() {
             Some(net) => self.nnue.evaluate(net, pos, ply),
             None => eval::evaluate(pos),
-        }
+        };
+        // Beyond the knee a centipawn counts for less: the margins of the
+        // search are fitted to balanced positions, and a lead twice as large
+        // is not twice as safe.
+        let over = e.abs() - eval_knee();
+        if over > 0 { e.signum() * (eval_knee() + over * eval_tail() / 100) } else { e }
     }
 
     #[inline(always)]

@@ -122,7 +122,7 @@ params! {
 
     // The evaluation beyond eval_knee grows at eval_tail percent.
     eval_knee = 300, 100, 1000, 40.0;
-    eval_tail = 60, 20, 120, 5.0;
+    eval_tail = 80, 20, 120, 5.0;
 
     // Quiescence: a capture must reach alpha with this much to spare.
     qs_fut = 146, 30, 450, 12.0;

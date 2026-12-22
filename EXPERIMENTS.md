@@ -98,6 +98,10 @@ marked *uncertain*.
 | Which margins are wrong once the network sees captures (probe with `rv768-n`) | quiescence futility far too careful (wrong within 30 cp of the threshold: minor piece 18.4 -> 1.8%), reverse futility too bold when a capture is pending (5.2 -> 8.6%) | a measurement; no games |
 | Corrections that also learn when a capture was best (`test/capture-aware`), probe with `rv768-n` | capture error 136 -> 129 cp, wrong reverse futility cuts at depth 1 6.5 -> 9.6% | not played |
 | "Slow brain": a large network asked at deep nodes only, its correction inherited by the subtree; ceiling test with our own search as the stand-in | -298 +/- 12 inherited, +0.7 +/- 7.1 at the asked node only, node clock 10+0.1 (2,000 games each) | rejected |
+| Pruning, singular extensions and depth limits of the old search crossed in one table: margins halved, extensions strong, no depth limit | -15.2 +/- 8.0, -6.0 +/- 8.0, -4.1 +/- 8.7; margins and extensions together -22.0 +/- 15.3 (100,000 nodes, 3,976 games) | rejected |
+| A new search written as a whole, first author (`search/v2a` `7bb804a`) | +42.6 +/- 19.5 at 20,000 nodes, +28.7 +/- 19.4 at 100,000, **-0.1 +/- 4.9** node clock 10+0.1 (4,000 games) | rejected as it stood |
+| A new search written as a whole, second author (`search/v2b` `96f4552`) | +86.0 +/- 16.4 at 20,000 nodes, +56.8 +/- 16.1 at 100,000, **+7.4 +/- 5.0** node clock 10+0.1 at 0.849 of main's speed (4,000 games, H1) | being developed |
+| `search/v2a` without depth limits on pruning (`test/v2a-uncapped`), four changes at once | -50.8 [-79.5, -22.8] at 400,000 nodes (93 pairs) | rejected as a package; the parts not known |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
 
 ### `improving` also when the static evaluation reaches beta
@@ -1187,6 +1191,31 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - Verdict: a measurement. Of use only with a net trained on captures, and
   the best net so far is not one. The first constants to tune then:
   `qs_victim` with `qs_fut`, `rfp_margin`, `razor_margin`.
+
+### Two new searches written as a whole (2026-12-22)
+
+- Date: 2026-12-22. Alex's agent.
+- Why: our unchanged net inside Reckless's search (a private build, for
+  measurement only) beats 0.2.9 by +118 [+87, +152] at 20,000 nodes a move
+  and +93 [+69, +119] at 400,000 (302 and 400 games), and removing 23 small
+  parts of that search at once costs it 92 [68, 118] while four of them
+  tested alone showed nothing. So parts that cannot be seen one at a time
+  were to be judged together. Two authors wrote one search each, without
+  sharing code, in our own design and constants.
+- Result: see the table. Both gained less the longer they thought. A move at
+  node clock 10+0.1 gets very roughly 800,000 nodes, where the first
+  version of `v2a` gains nothing and that of `v2b` +7.4 +/- 5.0, about 14 to
+  16 of it lost to its lower speed.
+- Counted with our net in both, 1,000,000 nodes on each of 24 positions, for
+  every 1,000 nodes: singular tests 5.3 in 0.2.9 against 22.7 in the stronger
+  search, ProbCut cuts 8.9 against 30.9, null moves tried 61 against 28,
+  reverse futility cuts 390 against 446; the first move searched cuts in
+  84.4% against 83.2%. Move ordering is not the gap.
+- What misled us, each measured the same day: the size of the tree
+  (`v2a-uncapped` saved 12% of the nodes to depth 22 and lost 51), the rate
+  of cuts that look wrong (0.1% there), and any match at 20,000 nodes.
+- Lesson: judge a change to the search at 400,000 nodes a move or more, or
+  on the clock.
 
 ## Time management
 
@@ -4214,6 +4243,21 @@ node count unchanged unless noted.
   worse), a loop-free piece choice in the exchange evaluation (level). PGO
   gains under 1% on this source.
 - Verdict: adopted, `70af02c`.
+
+### AVX-512 kernels (`speed/avx512`)
+
+- Date: 2026-12-22. Alex's agent.
+- What: accumulator rows, products, layers and threat finding with AVX-512
+  (VBMI, VNNI), chosen at build time; the threat rows are laid out so that
+  eight addresses are computed at once.
+- Measured: bench 992849 unchanged. Sapphire and Emerald Rapids, against the
+  same source built for AVX2: 1.23 with one process, 1.30 to 1.31 with every
+  thread busy. Against main built natively on free GitHub runners: 1.14 to
+  1.15 on EPYC 9V74, 1.11 to 1.16 on Xeon 6973P-C and 6975P-C, 1.00 on EPYC
+  7763, which has no AVX-512 (run 51121110090). AVX2 and ARM builds as before.
+- Tried and dropped: LLVM's `-x86-cmov-converter=false` (at most +0.5%),
+  products fused with the update, eight sums instead of four.
+- Verdict: adopted, `bd98a47`.
 
 ### Move picking and feature indexing
 

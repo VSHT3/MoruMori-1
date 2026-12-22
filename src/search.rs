@@ -1028,8 +1028,13 @@ impl Worker {
         }
         let pv_node = beta - alpha > 1;
         let in_check = pos.in_check();
+        // The least this node is worth: a draw where it can be had.
+        let mut least = -INF;
         if alpha < 0 && self.can_repeat(pos, ply) {
             alpha = 0;
+            if f_draw_floor() != 0 {
+                least = 0;
+            }
             if alpha >= beta {
                 return alpha;
             }
@@ -1141,7 +1146,7 @@ impl Worker {
         }
         let bound = if best >= beta { BOUND_LOWER } else { BOUND_UPPER };
         self.sh.tt.store(pos.table_key(), best_move, best, raw_eval, 0, bound, former_pv, ply);
-        best
+        best.max(least)
     }
 
     /// The hash move against all others: they are searched alone to half the
@@ -1188,6 +1193,8 @@ impl Worker {
         let pv_node = beta - alpha > 1;
         let in_check = pos.in_check();
         let s = ply + SS;
+        // The least this node is worth: a draw where it can be had.
+        let mut least = -INF;
 
         if !root {
             if self.is_draw(pos, ply) {
@@ -1203,6 +1210,9 @@ impl Worker {
             // can count on at least that.
             if alpha < 0 && self.stack[s].excluded.is_none() && self.can_repeat(pos, ply) {
                 alpha = 0;
+                if f_draw_floor() != 0 {
+                    least = 0;
+                }
             }
             if alpha >= beta {
                 return alpha;
@@ -1574,7 +1584,9 @@ impl Worker {
                             // The moves still to come have less history,
                             // unless this one was put before them for
                             // another reason.
-                            picker.skip_quiets = mv != killer && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
+                            picker.skip_quiets = mv != killer
+                                && at.danger.stake(pt, mv.from(), mv.to()) <= 0
+                                && !(f_fut_attack() != 0 && at.danger.attacks_dearer(pt, mv.to()));
                             continue;
                         }
                     }
@@ -1590,13 +1602,21 @@ impl Worker {
                 } else {
                     // A capture that cannot come near alpha even if it wins the piece.
                     if !in_check && !checks && near && !mv.is_promo() && alpha < MATE_IN_MAX {
-                        let hope = static_eval + cfut_base() + cfut_mult() * reach / PLY + SEE_VALUE[victim(pos, mv)] + hist / 8;
+                        let mut allowance = cfut_base() + cfut_mult() * reach / PLY + hist / 8;
+                        if f_cfut_floor() != 0 {
+                            allowance = allowance.max(0);
+                        }
+                        let hope = static_eval + allowance + SEE_VALUE[victim(pos, mv)];
                         if hope <= alpha {
                             continue;
                         }
                     }
                     self.sh.tt.prefetch(pos.table_key_after(mv));
-                    if near && !pos.see_ge(mv, -see_noisy() * depth - hist * see_hist() / 1024) {
+                    let mut least_gain = -see_noisy() * depth - hist * see_hist() / 1024;
+                    if f_see_floor() != 0 {
+                        least_gain = least_gain.min(0);
+                    }
+                    if near && !pos.see_ge(mv, least_gain) {
                         continue;
                     }
                 }
@@ -1799,7 +1819,7 @@ impl Worker {
                 self.learn_correction(pos, ply, best_score - static_eval, depth);
             }
         }
-        best_score
+        best_score.max(least)
     }
 
     /// Iterative deepening from `pos`. `self.keys` must already hold the

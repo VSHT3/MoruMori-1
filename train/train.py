@@ -693,6 +693,7 @@ def false_draws(data):
     return np.repeat(false & won, np.diff(np.r_[-1, last]))
 
 
+DRAW = 1 << 16  # records whose random numbers for --piece-mix are drawn together
 SCAN = 1 << 22  # records read at a time when a file is gone through
 
 
@@ -703,6 +704,33 @@ def read_records(path, first, last):
 
 def plies(data):
     return data[:, 30:32].copy().view("<u2")[:, 0].astype(np.int32)
+
+
+def piece_counts(data):
+    """How many pieces each record holds."""
+    return np.bitwise_count(data[:, :8].copy().view("<u8")[:, 0])
+
+
+def parse_piece_mix(text):
+    """The 31 weights of --piece-mix, for 2 to 32 pieces: a list, or a file holding one."""
+    if Path(text).is_file():
+        text = " ".join(line.split("#")[0] for line in Path(text).read_text().splitlines())
+    try:
+        mix = [float(x) for x in text.replace(",", " ").split()]
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"neither a file nor numbers: {text[:60]}")
+    if len(mix) != 31 or not all(0 <= x < float("inf") for x in mix) or not sum(mix):
+        raise argparse.ArgumentTypeError(f"needs 31 weights of 0 or more, for 2 to 32 pieces, not {len(mix)}")
+    return mix
+
+
+def piece_chances(have, mix):
+    """The chance with which a record of each piece count (0 to 32) is kept, so
+    that of `have` records those kept follow `mix`: 1 where the data has least
+    for what is wanted, and less everywhere else."""
+    want = np.r_[0.0, 0.0, mix]
+    ratio = np.divide(want, have, out=np.zeros(33), where=have > 0)
+    return ratio / ratio.max()
 
 
 class RecordFile:
@@ -717,8 +745,10 @@ class RecordFile:
     read.
     """
 
-    def __init__(self, path, args, scratch=None):
-        self.path, self.args = path, args
+    def __init__(self, path, args, scratch=None, index=0):
+        self.path, self.args, self.index = path, args, index
+        self.mix = getattr(args, "piece_mix", None)
+        self.limit = None  # set by keep_pieces
         self.rows = Path(path).stat().st_size // RECORD
         self.factor = None
         slices = [(first, min(first + SCAN, self.rows)) for first in range(0, self.rows, SCAN)]
@@ -742,13 +772,14 @@ class RecordFile:
         self.targets = tempfile.TemporaryFile(dir=scratch) if args.lookahead else None
         self.wrong = tempfile.TemporaryFile(dir=scratch) if not args.trust_results else None
         self.extreme = self.noisy = self.unusable = 0
-        counts, early = [], []
+        counts, early, have = [], [], []
         with ThreadPoolExecutor(Loader.THREADS) as pool:
-            for extreme, noisy, kept, young, target, wrong in pool.map(lambda s: self.scan(*s), slices):
+            for extreme, noisy, kept, young, target, wrong, pieces in pool.map(lambda s: self.scan(*s), slices):
                 self.extreme += extreme
                 self.noisy += noisy
                 counts.append(kept)
                 early.append(young)
+                have.append(pieces)
                 if target is not None:
                     self.targets.write(target.tobytes())
                 if wrong is not None:
@@ -784,9 +815,42 @@ class RecordFile:
                 self.start = first + int(sel[rank])
                 if args.min_ply:
                     early_before += int((plies(data[:rank]) < args.min_ply).sum())
+                if self.mix:
+                    # Of this slice only the part behind the held-out one is trained on.
+                    rest = data[rank:]
+                    have[i] = self.count_pieces(rest[plies(rest) >= args.min_ply])
         self.held = np.concatenate(held)[:head] if held else np.empty((0, RECORD), np.uint8)
         self.skipped = sum(early) - early_before
         self.train = kept - head - self.skipped
+        # How many of the training records have each piece count.
+        self.have = sum(have[where:], np.zeros(33, np.int64)) if self.mix else None
+
+    @staticmethod
+    def count_pieces(data):
+        return np.bincount(piece_counts(data), minlength=33)
+
+    def keep_pieces(self, chances, passes):
+        """From now on keep a training record with the chance of its piece count.
+
+        Each record has a fixed random number, the same however often it is
+        read; every pass shifts them all by 1 / `passes` of the range. So a
+        pass keeps other records than the one before, the passes together use
+        every record about equally often, and a resumed run keeps the same.
+        """
+        self.limit = np.ceil(np.asarray(chances) * 2.0 ** 32).astype(np.uint64)
+        self.shift = int(2 ** 32 / max(passes, 1))
+
+    def drawn(self, data, first, turn):
+        """Which of the records from `first` on --piece-mix keeps in pass `turn`."""
+        number = np.empty(len(data), np.uint32)
+        # A generator per block of the file, so that it does not matter in
+        # which pieces the file is read.
+        for block in range(first // DRAW, (first + len(data) - 1) // DRAW + 1):
+            a, b = max(first, block * DRAW), min(first + len(data), (block + 1) * DRAW)
+            numbers = np.random.default_rng((self.args.seed, self.index, block)).integers(0, 2 ** 32, DRAW, np.uint32)
+            number[a - first: b - first] = numbers[a - block * DRAW: b - block * DRAW]
+        number += np.uint32(turn * self.shift % 2 ** 32)
+        return number < self.limit[piece_counts(data)]
 
     def scan(self, first, last):
         """Counts over records first..last, and their targets if looking ahead."""
@@ -807,7 +871,8 @@ class RecordFile:
             data[wrong, 27] |= EXPLORED_FLAG
             quiet, _, steady, keep = self.classify(data)
         early = int((keep & (plies(data) < args.min_ply)).sum()) if args.min_ply else 0
-        return int((quiet & ~steady).sum()), int((~quiet).sum()), int(keep.sum()), early, target, wrong
+        pieces = self.count_pieces(data[keep & (plies(data) >= args.min_ply)]) if self.mix else None
+        return int((quiet & ~steady).sum()), int((~quiet).sum()), int(keep.sum()), early, target, wrong, pieces
 
     def marked(self, data, first):
         """`data`, records from `first` on, with false draws marked as games whose result says nothing."""
@@ -838,8 +903,10 @@ class RecordFile:
         """The trained part of the file as (file, first record, end) pieces."""
         return [(self, first, min(first + size, self.rows)) for first in range(self.start, self.rows, size)]
 
-    def prepare(self, first, last):
-        """The training records among records first..last, scores replaced by targets."""
+    def prepare(self, first, last, turn=0):
+        """The training records among records first..last, scores replaced by targets.
+
+        `turn` is the number of the pass, which only matters with --piece-mix."""
         args = self.args
         data = self.marked(read_records(self.path, first, last), first)
         _, target, _, keep = self.classify(data)
@@ -847,6 +914,8 @@ class RecordFile:
             target = np.frombuffer(os.pread(self.targets.fileno(), (last - first) * 2, first * 2), dtype="<i2")
         if args.min_ply:
             keep &= plies(data) >= args.min_ply
+        if self.limit is not None:
+            keep = keep & self.drawn(data, first, turn)
         # Whole records at a time, which is faster than selecting rows.
         out = data.view(f"V{RECORD}").reshape(-1)[keep].view(np.uint8).reshape(-1, RECORD)
         out[:, 24:26] = target[keep].view(np.uint8).reshape(-1, 2)
@@ -874,10 +943,11 @@ class Loader:
         # The stream starts at the beginning, or at a load an earlier Loader
         # gave as `where`: the order's state at the start of that load's
         # pass and the load's place in the pass (for a resumed run).
-        self.skip = 0
+        self.skip = self.turn = 0
         if start is not None:
             self.order.set_state(start[0])
             self.skip = start[1]
+            self.turn = start[2] if len(start) > 2 else 0  # the number of the pass
         self.where = None
         self.host = torch.empty((rows, RECORD), dtype=torch.uint8, pin_memory=True)
         self.card = torch.empty((rows, RECORD), dtype=torch.uint8, device=device)
@@ -897,12 +967,13 @@ class Loader:
                     for g in range(self.skip * self.MIX, len(order), self.MIX):
                         at = 0
                         group = [self.pieces[i] for i in order[g: g + self.MIX]]
-                        for part in pool.map(lambda p: p[0].prepare(p[1], p[2]), group):
+                        for part in pool.map(lambda p: p[0].prepare(p[1], p[2], self.turn), group):
                             host[at: at + len(part)] = part
                             at += len(part)
-                        self.ready.put((at, (state, g // self.MIX)))
+                        self.ready.put((at, (state, g // self.MIX, self.turn)))
                         self.free.get().synchronize()
                     self.skip = 0
+                    self.turn += 1
         except BaseException as e:
             self.ready.put((e, None))
 
@@ -1267,12 +1338,14 @@ def main():
                     help="train a labeller: the network's output plus a learned multiple (one per piece-count "
                          "bucket) of the record's score. It is not exported and cannot play; its .pt is for "
                          "--teacher. Meant with --wdl 1.0, so that it learns the result")
-    ap.add_argument("--teacher", metavar="FILE",
+    ap.add_argument("--teacher", metavar="FILE[,FILE...]",
                     help="a network of our own (the .pt beside a .nnue, or a checkpoint) whose "
                          "evaluation, computed on each batch, is mixed into the search score as the "
                          "target: knowledge distillation from a wider network into a faster one. Its "
                          "output is first rescaled to the data's units on the held-out positions "
-                         "(fit_teacher_scale). The held-out loss stays against the usual targets")
+                         "(fit_teacher_scale). Several, separated by commas: the target is their mean, "
+                         "each at its own scale, in which the noise of their separate trainings averages "
+                         "out. The held-out loss stays against the usual targets")
     ap.add_argument("--teacher-weight", type=float, default=0.5, metavar="W",
                     help="with --teacher, the score part of the target is (1 - W) x the search score "
                          "and W x the teacher; the result keeps its --wdl weight")
@@ -1282,6 +1355,11 @@ def main():
                          "stronger play would make them: what a score is worth in results moves with the "
                          "phase as the play gets stronger (EXPERIMENTS.md)")
     ap.add_argument("--max-score", type=int, default=4000, help="drop positions with a larger |score|")
+    ap.add_argument("--piece-mix", type=parse_piece_mix, metavar="W2,...,W32",
+                    help="train on positions in these proportions by their number of pieces, 2 to 32: 31 numbers, or "
+                         "a file of them. Records are dropped at random where there are too many, others in each "
+                         "pass; --epochs then counts passes of what is kept, so for as many steps as without it, "
+                         "divide by the share kept that is printed. The held-out positions are not affected")
     ap.add_argument("--no-siblings", action="store_true",
                     help="leave out the positions beside the games (datagen `siblings`), "
                          "to compare a data set with and without them")
@@ -1305,6 +1383,13 @@ def main():
                          "Results fit the scores at K about 110; at 400 a won position's target is about 0.8 "
                          "and a fifth of the loss lies in positions that are decided. The look-ahead mix keeps "
                          "--sigmoid-scale. The loss grows, so --sparsity must grow with it")
+    ap.add_argument("--loss", choices=("square", "ce"), default="square",
+                    help="square: squared error of the squashed evaluation (--loss-power). ce: cross-entropy of "
+                         "the target and sigmoid(evaluation / K), for --loss-scale 110. An evaluation compared "
+                         "with a bound errs when the bound lies between it and the truth, and pays the chance "
+                         "between truth and bound: summed over even bounds that is the cross-entropy. It "
+                         "keeps a gradient where both are decided. Its gradient is larger, so --sparsity must "
+                         "grow with it. The held-out loss stays squared error")
     ap.add_argument("--trust-results", action="store_true",
                     help="use every recorded result, also those of drawn games that ended with a lone king "
                          "against mating material (false_draws); without it their results are not used, and a "
@@ -1393,8 +1478,23 @@ def main():
     # Scratch files for the targets go beside the network, not to /tmp,
     # which may be memory.
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    files = [RecordFile(path, args, Path(args.out).parent) for path in args.data]
+    files = [RecordFile(path, args, Path(args.out).parent, i) for i, path in enumerate(args.data)]
     n = sum(f.train for f in files)
+    # The chunk holds what is read, before --piece-mix drops any of it.
+    from_disk = n > args.chunk
+    if args.piece_mix:
+        have = sum(f.have for f in files)
+        assert have.sum() == n, f"counted {n} training positions, {have.sum()} by pieces"
+        chances = piece_chances(have, args.piece_mix)
+        for f in files:
+            f.keep_pieces(chances, args.epochs if from_disk else 1)
+        kept = have * chances
+        print(f"--piece-mix keeps {kept.sum() / n:.4f} of {n:,} training positions in each pass"
+              + (f", other ones each time: {args.epochs * kept.sum() / n:.2f} looks at each on average" if from_disk else ""))
+        print("pieces: share of the data -> share kept (chance)")
+        for c in range(2, 33):
+            print(f"  {c:2d}: {100 * have[c] / n:6.3f}% -> {100 * kept[c] / kept.sum():6.3f}% ({chances[c]:.3f})")
+        n = int(kept.sum())
     val = torch.from_numpy(np.concatenate([f.held for f in files])).to(device)
     for f in files:
         del f.held
@@ -1403,15 +1503,16 @@ def main():
     # Up to --chunk positions the whole set lives on the card and every pass
     # draws its batches from all of it. Beyond that it stays on disk, and the
     # passes go through it a load at a time (Loader).
-    if n <= args.chunk:
-        host, at = np.empty((n, RECORD), dtype=np.uint8), 0
+    if not from_disk:
+        host, at = np.empty((sum(f.train for f in files), RECORD), dtype=np.uint8), 0
         for f in files:
             for _, first, last in f.pieces(SCAN):
                 part = f.prepare(first, last)
                 host[at: at + len(part)] = part
                 at += len(part)
-        assert at == n, f"counted {n} training positions, found {at}"
-        train, loader = torch.from_numpy(host).to(device), None
+        assert args.piece_mix or at == n, f"counted {n} training positions, found {at}"
+        n = at
+        train, loader = torch.from_numpy(host[:n]).to(device), None
         del host
     else:
         pieces = [p for f in files for p in f.pieces(max(args.chunk // Loader.MIX, 1))]
@@ -1458,24 +1559,25 @@ def main():
             assert gap < 1e-4, f"the two ways of computing the network disagree by {gap}"
         if args.threats and not args.hidden % SPARSE_BH:
             check_add_rows(net, *sample[:2])
-    teacher = teacher_unpack = None
-    teacher_c = 1.0
-    if args.teacher:
-        teacher = load_teacher(args.teacher, device)
+    teachers = [load_teacher(f, device) for f in args.teacher.split(",")] if args.teacher else []
+    teacher_unpack = []  # one per teacher; None: it reads the student's inputs
+    teacher_c = [1.0] * len(teachers)
+    for teacher in teachers:
         # A teacher without threat inputs reads only the piece part of the
         # student's inputs; one with them needs its own when the student has none.
         teacher_threats = getattr(teacher, "th_w", None) is not None
-        if teacher.king_buckets != layout or (teacher_threats and not args.threats):
-            teacher_unpack = Unpacker(teacher.king_buckets, device,
-                                      (finder or TH.Finder(device, args.threat_width)) if teacher_threats else None)
+        own = teacher.king_buckets != layout or (teacher_threats and not args.threats)
+        teacher_unpack.append(Unpacker(teacher.king_buckets, device,
+                                       (finder or TH.Finder(device, args.threat_width)) if teacher_threats else None)
+                              if own else None)
     # Whether the training step is compiled and recorded as a CUDA graph (below).
     if args.eager:
         # As before 2026-12-16: bucketed first layers by the bucket split.
         net.sparse = False
-        if teacher is not None:
+        for teacher in teachers:
             teacher.sparse = False
     # A bucket split (a width the row sums do not take) cannot be recorded.
-    capture = not args.eager and all(m.n_buckets == 1 or m.sparse for m in (net, teacher) if m is not None)
+    capture = not args.eager and all(m.n_buckets == 1 or m.sparse for m in (net, *teachers))
     if capture:
         # The learning rate lives on the card, so that a recorded step reads
         # the current one.
@@ -1525,11 +1627,13 @@ def main():
 
     teacher_bucket = None  # --teacher-bucket-scale, set once the teacher's own scale is fitted
 
+    def one_teacher(i, rec, inputs, score):
+        own = teacher_unpack[i]
+        return predict(teachers[i], *(inputs if own is None else own(rec)[:3]), score) * (teacher_c[i] * SCALE)
+
     def teacher_eval(rec, inputs, score):
-        """The teacher's evaluation in the units of the data's scores."""
-        if teacher_unpack is not None:
-            inputs = teacher_unpack(rec)[:3]
-        out = predict(teacher, *inputs, score) * (teacher_c * SCALE)
+        """The teacher's evaluation in the units of the data's scores; of several, their mean."""
+        out = sum(one_teacher(i, rec, inputs, score) for i in range(len(teachers))) / len(teachers)
         return out if teacher_bucket is None else out * teacher_bucket[inputs[2]]
 
     def loss_on(rec, power=2.0, teach=False, train=False, wdl=None):
@@ -1548,20 +1652,25 @@ def main():
         else:
             out = predict(net, us, them, bucket, score)
         error = torch.sigmoid(out * (SCALE / k)) - target
-        loss = error ** 2 if power == 2.0 else error.abs() ** power
+        if train and args.loss == "ce":
+            loss = F.binary_cross_entropy_with_logits(out * (SCALE / k), target, reduction="none")
+        else:
+            loss = error ** 2 if power == 2.0 else error.abs() ** power
         if train and args.over_weight != 1.0:
             loss = loss * torch.where(error > 0, args.over_weight, 1.0)
         return loss.mean() + penalty
 
-    if teacher is not None:
+    if teachers:
         with torch.no_grad():
-            parts, scores = [], []
+            parts, scores = [[] for _ in teachers], []
             for i in range(0, n_val, 65536):
                 chunk = val[i: i + 65536]
                 us, them, bucket, score = unpack(chunk)[:4]
-                parts.append(teacher_eval(chunk, (us, them, bucket), score).cpu().numpy())
+                for t in range(len(teachers)):
+                    parts[t].append(one_teacher(t, chunk, (us, them, bucket), score).cpu().numpy())
                 scores.append(score.cpu().numpy())
-        teacher_c = fit_teacher_scale(np.concatenate(parts), np.concatenate(scores), args.sigmoid_scale)
+        scores = np.concatenate(scores)
+        teacher_c = [fit_teacher_scale(np.concatenate(part), scores, args.sigmoid_scale) for part in parts]
         del parts, scores
         if args.teacher_bucket_scale:
             factors = [float(x) for x in args.teacher_bucket_scale.split(",")]
@@ -1579,9 +1688,10 @@ def main():
                 target = (1 - weight) * torch.sigmoid(score / args.sigmoid_scale) + weight * result
                 p = torch.sigmoid(teacher_eval(chunk, (us, them, bucket), score) / args.sigmoid_scale)
                 total += ((p - target) ** 2).sum().item()
-        print(f"teacher {args.teacher}: hidden {teacher.hidden}, {teacher.n_buckets} king bucket(s), "
-              f"weight {args.teacher_weight}; output x {teacher_c:.3f} matches the scores best; "
-              f"held-out loss {total / max(n_val, 1):.6f}")
+        for f, teacher, c in zip(args.teacher.split(","), teachers, teacher_c):
+            print(f"teacher {f}: hidden {teacher.hidden}, {teacher.n_buckets} king bucket(s); "
+                  f"output x {c:.3f} matches the scores best")
+        print(f"{len(teachers)} teacher(s), weight {args.teacher_weight}; held-out loss {total / max(n_val, 1):.6f}")
 
     @torch.no_grad()
     def validate():
@@ -1629,7 +1739,7 @@ def main():
     side = torch.cuda.Stream() if capture else None
 
     def train_step():
-        loss = step_loss(batch, args.loss_power, teacher is not None, True, wdl)
+        loss = step_loss(batch, args.loss_power, bool(teachers), True, wdl)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
@@ -1792,7 +1902,7 @@ def main():
             p = torch.sigmoid(predict(net, us, them, bucket, score))
             against_score += ((p - torch.sigmoid(score / SCALE)) ** 2).sum().item()
             against_result += ((p - result) ** 2).sum().item()
-            if teacher is not None:
+            if teachers:
                 against_teacher += ((p - torch.sigmoid(teacher_eval(chunk, (us, them, bucket), score) / SCALE)) ** 2).sum().item()
 
     if args.score_input:
@@ -1864,7 +1974,7 @@ def main():
     print(f"wrote {out} ({out.stat().st_size:,} bytes), held-out loss {final_loss:.6f}")
     print(f"held-out error against the score {against_score / max(n_val, 1):.6f}, "
           f"against the result {against_result / max(n_val, 1):.6f}"
-          + (f", against the teacher {against_teacher / max(n_val, 1):.6f}" if teacher is not None else ""))
+          + (f", against the teacher {against_teacher / max(n_val, 1):.6f}" if teachers else ""))
 
     # How much does rounding to integers cost, and does the engine agree?
     sample = val[:: max(n_val // 400, 1)][:400]  # spread over every file's held-out games

@@ -59,6 +59,8 @@ params! {
     // Reverse futility: margin per remaining ply.
     rfp_margin = 67, 30, 150, 6.0;
     rfp_square = 0, -8, 64, 4.0;
+    // Reverse futility also when the hash move is quiet.
+    rfp_quiet = 0, 0, 1;
     rfp_max = 8, 4, 14, 0.7;
     // More margin for a doubtful evaluation (per 64 cp of correction), and per
     // ply when a piece of ours hangs; percent of the lead that is returned.
@@ -75,6 +77,8 @@ params! {
     nmp_margin_base = 146, 0, 400, 20.0;
     nmp_margin_depth = 23, 0, 50, 2.5;
 
+    // Null move also at expected all-nodes (0: only at expected cut nodes).
+    nmp_all = 1, 0, 1;
     probcut_margin = 189, 80, 400, 16.0;
     probcut_improving = 40, 0, 150, 8.0;
     // Every so many centipawns quiescence lies above the bound, the search
@@ -121,6 +125,9 @@ params! {
     se_ttpv = 8, 0, 32, 2.0;
     se_pv = 110, 0, 300, 15.0;
     se_doubt = 24, 0, 128, 8.0;
+    // At shallow cut nodes the hash move is extended when the evaluation is
+    // this far below alpha (2000: never).
+    lone_margin = 2000, 0, 2000;
     // Multi-cut on the singular search's score: percent of its lead over beta
     // that is returned.
     mc_keep = 50, 0, 100, 7.0;
@@ -157,6 +164,13 @@ params! {
     lmr_w_stray = 100, 0, 512, 32.0;
     lmr_w_raised = 200, 0, 1024, 60.0;
     lmr_w_behind = 32, 0, 160, 9.0;
+    // From this depth the first move of a cut node without a hash move is
+    // searched a ply shallower.
+    first_guess = 99, 4, 99;
+    // Plies a reduction below zero may add, and plies every reduced search at a
+    // PV node gets back.
+    lmr_extend = 0, 0, 2, 0.4;
+    lmr_pv_deeper = 0, 0, 2, 0.4;
     // After a reduced search beats alpha: search deeper / shallower margins.
     lmr_deeper = 41, 10, 120, 5.0;
     lmr_shallower = 8, 0, 40, 2.0;
@@ -169,6 +183,9 @@ params! {
     hist_malus = 100, 30, 250, 8.0;
     // The later a quiet was tried before the cutoff, the less it loses.
     malus_fade = 4, 0, 24, 1.5;
+    // History from the evaluation swing over a quiet move: per centipawn, cap.
+    swing_mult = 8, 0, 32, 1.5;
+    swing_max = 1200, 200, 4000, 120.0;
     // Share of the bonus, in 1/128: for the pawn-structure and continuation
     // tables, for the move six plies back, for a hash cutoff, and for a move
     // searched again after its reduced search beat alpha.
@@ -214,6 +231,9 @@ params! {
     corr_nonpawn = 200, 0, 600, 20.0;
     corr_minor = 110, 0, 600, 20.0;
     corr_cont = 110, 0, 600, 20.0;
+    // How much the evaluation grows with each pawn's worth of material above
+    // 40 and shrinks below, in 1/4096.
+    material_scale = 0, 0, 60, 4.0;
     // The evaluation would fade to nothing after this many half-moves without
     // progress.
     fade_plies = 240, 120, 1000, 30.0;

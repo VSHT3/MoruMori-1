@@ -721,9 +721,18 @@ impl Worker {
             / (256 * CORR_GRAIN)
     }
 
-    /// The network's number, faded as the fifty-move counter runs, corrected.
+    /// Material on the board, both sides, in pawns (at most 78 + 16 at the start).
+    #[inline(always)]
+    fn material(pos: &Position) -> i32 {
+        let n = |pt: usize| pos.pieces[pt].count_ones() as i32;
+        n(PAWN) + 3 * (n(KNIGHT) + n(BISHOP)) + 5 * n(ROOK) + 9 * n(QUEEN)
+    }
+
+    /// The network's number, scaled by the material left, faded as the fifty-move counter runs, corrected.
     #[inline(always)]
     fn corrected(pos: &Position, raw: i32, correction: i32) -> i32 {
+        // Winning chances per centipawn shrink as pieces leave the board.
+        let raw = raw + raw * (Self::material(pos) - 40) * material_scale() / 4096;
         let faded = raw - raw * (pos.halfmove as i32).min(100) / fade_plies();
         (faded + correction).clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1)
     }
@@ -1092,7 +1101,7 @@ impl Worker {
             // A quiet move after which the evaluation swung towards the mover
             // was probably a good one, whatever the search later says.
             if prev_quiet {
-                let bonus = (-8 * gift).clamp(-1200, 1200);
+                let bonus = (-swing_mult() * gift).clamp(-swing_max(), swing_max());
                 gravity(&mut self.main_hist[main_index(pos.stm ^ 1, prev.threats, prev.mv)], bonus);
             }
         }
@@ -1107,7 +1116,7 @@ impl Worker {
             // change it. More is asked for where the network is often wrong
             // and, looked up only when it decides, where a piece of ours hangs.
             // A quiet hash move means that a search once had to look for it.
-            if depth <= rfp_max() && eval < MATE_IN_MAX && beta > -MATE_IN_MAX && (tt_move.is_none() || tt_noisy) {
+            if depth <= rfp_max() && eval < MATE_IN_MAX && beta > -MATE_IN_MAX && (tt_move.is_none() || tt_noisy || rfp_quiet() != 0) {
                 let margin = rfp_margin() * (depth - improving as i32)
                     + rfp_square() * depth * depth / 16
                     + doubt * rfp_doubt() / 64;
@@ -1129,6 +1138,7 @@ impl Worker {
 
             // Null move: if passing still beats beta, the position is too good.
             if depth >= 3
+                && (cut_node || nmp_all() != 0)
                 && eval >= beta
                 && static_eval >= beta - nmp_margin_depth() * depth + nmp_margin_base()
                 && !prev.mv.is_none()
@@ -1370,6 +1380,20 @@ impl Worker {
                 }
             }
 
+            // Too shallow to test, at a node expected to fail high although the
+            // evaluation lies below alpha: all hope rests on the hash move.
+            if ext == 0
+                && mv == tt_move
+                && cut_node
+                && !testing
+                && !in_check
+                && depth < se_depth()
+                && static_eval <= alpha - lone_margin()
+                && entry.is_some_and(|e| matches!(e.bound, BOUND_LOWER | BOUND_EXACT))
+            {
+                ext = 1;
+            }
+
             let mut next = *pos;
             next.make(mv);
             self.prefetch_corr(&next);
@@ -1405,8 +1429,11 @@ impl Worker {
                 // as one more with chance f, drawn from the child's hash, so
                 // a weight between whole plies has the effect its value says.
                 let r = (r + (next.hash & 1023) as i32) >> 10;
-                let d = (new_depth - r).clamp(1, new_depth.max(1));
-                self.stack[s].reduction = new_depth - d;
+                // A move all signals speak for may even be searched deeper than
+                // the first; at a PV node every scout looks a little further,
+                // since overlooking something there costs most.
+                let d = (new_depth - r).clamp(1, (new_depth + lmr_extend()).max(1)) + lmr_pv_deeper() * pv_node as i32;
+                self.stack[s].reduction = (new_depth - d).max(0);
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].reduction = 0;
                 if score > alpha && d < new_depth {
@@ -1423,7 +1450,10 @@ impl Worker {
                     }
                 }
             } else if !full_window {
-                score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
+                // The first move of an expected cut node that no search has
+                // recommended is only a guess: do not spend full depth on it.
+                let guess = (cut_node && tt_move.is_none() && depth >= first_guess()) as i32;
+                score = -self.search(&next, -alpha - 1, -alpha, new_depth - guess, ply + 1, !cut_node);
             }
             if pv_node && (tried == 1 || score > alpha) {
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);

@@ -2050,6 +2050,7 @@ Recipe, loss, schedule.
 | The mean of two finished nets as only target of a stage (`mean2`, `--teacher A,B`) | the mean itself has 5.7 points less error than `rv768-q`, its student 1.0% +/- 1.5 | rejected before games |
 | Less weight decay (0.003) for one pass over the base data (`wdA`) | weights four to nine times larger, no dead units, 7.9% +/- 3.0 more error than its parent | rejected (one arm, no partner run) |
 | Loss scale 110 or 200 from scratch, 198M positions, 6 passes (one seed each) | better on results of held-out games (-0.7%, -0.6%), not better against deep searches, 110 worse inside the tree (+3.4% +/- 2.5) | not adopted |
+| The position's own search score as only target of the last stage: no labeller, no look-ahead, no result, cross-entropy at K = 110 (`o768`) | three offline rulers predicted +15 to +34; **-30.0 +/- 5.3** against `rv768-q`, node clock 10+0.1 (4,000 games, H0) | rejected |
 | Hindsight: a teacher that also reads the scores of the next 8 or 24 records | students worse at 6M and 25M positions, level at 100M and 212M | rejected (offline) |
 | Look-ahead targets (`--lookahead`) | 0.9 with decay about +22 | adopted 0.9 |
 | Loss shape (squash scale, cut-off, power) | nothing | rejected |
@@ -2957,11 +2958,35 @@ Recipe, loss, schedule.
   are 2 to 4% better on positions of games and worse inside the search tree
   (15.5% and 13.4%; 5.9 +/- 1.5% and 3.9 +/- 1.4% after a free map per piece
   count, so more than half of it is the size of the numbers).
-- Lesson: no single held-out error follows games. Read a net on three kinds
-  of positions against deep searches of our own: positions of games, one
-  move beside the game, and quiet positions drawn from inside the search.
-  As a gate against clear faults this has also ordered older nets as their
-  matches did; it cannot separate nets closer than about 25 Elo.
+- Lesson: no held-out error follows games. For some hours we took the error
+  against deep searches of our own on three kinds of positions (positions of
+  games, one move beside the game, quiet ones from inside the search) for a
+  better ruler, because it ordered older nets as their matches had. The next
+  net refuted it, see below.
+
+### A net taught by our own search scores alone (`o768`, 2026-12-22)
+
+- Date: 2026-12-22. Alex's agent.
+- Why: more than half of the distance between a student and the labeller's
+  look-ahead target is the course of one single game, which no net can know.
+  In small trials (128 and 256 wide) and in one from scratch at full shape,
+  students of the position's own 5,000-node score were better on results and
+  against deep searches than students of the labeller.
+- What: `rv768-q`'s stage from the same parent on the same data with
+  `--lookahead 0 --wdl 0`, no `--teacher`, `--loss ce --loss-scale 110`
+  (branch `exp/train-evening`). Four things change at once: labeller, look-
+  ahead, result, loss. The loss alone, on the last layers, had played level.
+- Predictions written before the match: +20 +/- 23 (error against our 50,000-
+  node searches), +34 +/- 25 (results and a deep outside reference), +15
+  (value between the best and the best quiet move).
+- Result: **-30.04 +/- 5.29**, 4,000 games, Ptnml [19, 610, 1078, 283, 10],
+  no time losses (run 51149263457). An older pair with look-ahead scores had
+  pointed the same way (the labeller +61 over plain scores).
+- Not known yet: which of the four it was, and how much is the size of the
+  numbers: against 0.2.9 its evaluations are 1.38 times as large with 2 to 5
+  pieces and 0.87 times with 30 to 32, and the search's margins know the old
+  sizes. A twin with the sizes put back (`o768s`) is queued.
+- Lesson: a net is chosen by games. Offline numbers find broken nets.
 
 ### Hindsight teachers (2026-12-22)
 

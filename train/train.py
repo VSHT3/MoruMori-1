@@ -595,6 +595,14 @@ class Unpacker:
         return us, them, bucket, score, result, trusted
 
 
+def own_score(rec):
+    """The position's own search score for the side to move, as kept in the ply's bytes (RecordFile.prepare)."""
+    r = rec.long()
+    score = r[:, 30] | (r[:, 31] << 8)
+    score = torch.where(score >= 32768, score - 65536, score).float()
+    return torch.where((r[:, 27] & 1) == 1, -score, score)
+
+
 def subsample(n, limit=2_000_000):
     """Which of n positions fit_scale looks at: all, or a fixed sample of `limit`."""
     return np.random.default_rng(0).choice(n, limit, replace=False) if n > limit else slice(None)
@@ -785,6 +793,7 @@ class RecordFile:
                 if args.min_ply:
                     early_before += int((plies(data[:rank]) < args.min_ply).sum())
         self.held = np.concatenate(held)[:head] if held else np.empty((0, RECORD), np.uint8)
+        self.held[:, 30:32] = self.held[:, 24:26]
         self.skipped = sum(early) - early_before
         self.train = kept - head - self.skipped
 
@@ -843,12 +852,15 @@ class RecordFile:
         args = self.args
         data = self.marked(read_records(self.path, first, last), first)
         _, target, _, keep = self.classify(data)
+        own = target
         if self.targets is not None:
             target = np.frombuffer(os.pread(self.targets.fileno(), (last - first) * 2, first * 2), dtype="<i2")
         if args.min_ply:
             keep &= plies(data) >= args.min_ply
         # Whole records at a time, which is faster than selecting rows.
         out = data.view(f"V{RECORD}").reshape(-1)[keep].view(np.uint8).reshape(-1, RECORD)
+        # The ply is not used on the card: its bytes carry the position's own score (--own-score).
+        out[:, 30:32] = own[keep].view(np.uint8).reshape(-1, 2)
         out[:, 24:26] = target[keep].view(np.uint8).reshape(-1, 2)
         return out
 
@@ -1276,6 +1288,15 @@ def main():
     ap.add_argument("--teacher-weight", type=float, default=0.5, metavar="W",
                     help="with --teacher, the score part of the target is (1 - W) x the search score "
                          "and W x the teacher; the result keeps its --wdl weight")
+    ap.add_argument("--own-score", action="store_true",
+                    help="the labeller (the one trained with --score-input, else the --teacher) reads the position's own search "
+                         "score instead of the look-ahead mix. With --score-input --teacher FILE --wdl 0 the labeller learns "
+                         "what FILE, which does read the mix, answers on average: the results with one game's luck taken out")
+    ap.add_argument("--choir", nargs="+", metavar="FILE", default=[],
+                    help="finished playing networks of ours (.pt) whose mean is a second teacher: it reads the position "
+                         "only, so its answer carries no noise of the game, and the errors its members do not share cancel")
+    ap.add_argument("--choir-weight", type=float, default=0.5, metavar="W",
+                    help="with --choir, the target before the result is W x the choir and (1 - W) x what it would be without")
     ap.add_argument("--teacher-bucket-scale", metavar="S0,...,S7",
                     help="with --teacher: multiply the teacher's output by these, one per piece-count group "
                          "from 2-5 to 30-32 pieces, after it has been fitted to the scores. For targets as "
@@ -1468,14 +1489,27 @@ def main():
         if teacher.king_buckets != layout or (teacher_threats and not args.threats):
             teacher_unpack = Unpacker(teacher.king_buckets, device,
                                       (finder or TH.Finder(device, args.threat_width)) if teacher_threats else None)
+    # --choir: each member with its scale and the unpacker of its inputs (None: the student's own).
+    choir, unpackers = [], {}
+    for path in args.choir:
+        member = load_teacher(path, device)
+        member_threats = getattr(member, "th_w", None) is not None
+        own = member.king_buckets == layout and (args.threats or not member_threats)
+        key = (tuple(member.king_buckets), member_threats)
+        if not own and key not in unpackers:
+            unpackers[key] = Unpacker(member.king_buckets, device,
+                                      (finder or TH.Finder(device, args.threat_width)) if member_threats else None)
+        choir.append([member, 1.0, None if own else unpackers[key]])
     # Whether the training step is compiled and recorded as a CUDA graph (below).
     if args.eager:
         # As before 2026-12-16: bucketed first layers by the bucket split.
         net.sparse = False
         if teacher is not None:
             teacher.sparse = False
+        for member, _, _ in choir:
+            member.sparse = False
     # A bucket split (a width the row sums do not take) cannot be recorded.
-    capture = not args.eager and all(m.n_buckets == 1 or m.sparse for m in (net, teacher) if m is not None)
+    capture = not args.eager and all(m.n_buckets == 1 or m.sparse for m in (net, teacher, *(c[0] for c in choir)) if m is not None)
     if capture:
         # The learning rate lives on the card, so that a recorded step reads
         # the current one.
@@ -1527,26 +1561,41 @@ def main():
 
     def teacher_eval(rec, inputs, score):
         """The teacher's evaluation in the units of the data's scores."""
+        if args.own_score and not args.score_input:
+            score = own_score(rec)
         if teacher_unpack is not None:
             inputs = teacher_unpack(rec)[:3]
         out = predict(teacher, *inputs, score) * (teacher_c * SCALE)
         return out if teacher_bucket is None else out * teacher_bucket[inputs[2]]
+
+    def choir_eval(rec, inputs):
+        """The mean of the members' evaluations, each in the units of the data's scores."""
+        ready = {}
+        total = 0.0
+        for member, c, own in choir:
+            if own is not None and id(own) not in ready:
+                ready[id(own)] = own(rec)[:3]
+            total = total + member(*(inputs if own is None else ready[id(own)])) * (c * SCALE)
+        return total / len(choir)
 
     def loss_on(rec, power=2.0, teach=False, train=False, wdl=None):
         us, them, bucket, score, result, trusted = unpack(rec)
         k = args.loss_scale or args.sigmoid_scale
         weight = (args.wdl if wdl is None else wdl) * trusted
         aim = torch.sigmoid(score / k)
-        if teach:
+        if teach and teacher is not None:
             w = args.teacher_weight
             aim = (1 - w) * aim + w * torch.sigmoid(teacher_eval(rec, (us, them, bucket), score) / k)
+        if teach and choir:
+            aim = (1 - args.choir_weight) * aim + args.choir_weight * torch.sigmoid(choir_eval(rec, (us, them, bucket)) / k)
         target = (1 - weight) * aim + weight * result
         penalty = 0.0
+        reads = own_score(rec) if args.own_score and args.score_input else score
         if train and args.sparsity:
-            out, activity = predict(net, us, them, bucket, score, activity=True)
+            out, activity = predict(net, us, them, bucket, reads, activity=True)
             penalty = args.sparsity * activity
         else:
-            out = predict(net, us, them, bucket, score)
+            out = predict(net, us, them, bucket, reads)
         error = torch.sigmoid(out * (SCALE / k)) - target
         loss = error ** 2 if power == 2.0 else error.abs() ** power
         if train and args.over_weight != 1.0:
@@ -1561,7 +1610,8 @@ def main():
                 us, them, bucket, score = unpack(chunk)[:4]
                 parts.append(teacher_eval(chunk, (us, them, bucket), score).cpu().numpy())
                 scores.append(score.cpu().numpy())
-        teacher_c = fit_teacher_scale(np.concatenate(parts), np.concatenate(scores), args.sigmoid_scale)
+        # A labeller taught by a labeller learns its answer as it is, a chance of winning.
+        teacher_c = 1.0 if args.score_input else fit_teacher_scale(np.concatenate(parts), np.concatenate(scores), args.sigmoid_scale)
         del parts, scores
         if args.teacher_bucket_scale:
             factors = [float(x) for x in args.teacher_bucket_scale.split(",")]
@@ -1582,6 +1632,19 @@ def main():
         print(f"teacher {args.teacher}: hidden {teacher.hidden}, {teacher.n_buckets} king bucket(s), "
               f"weight {args.teacher_weight}; output x {teacher_c:.3f} matches the scores best; "
               f"held-out loss {total / max(n_val, 1):.6f}")
+
+    for part in choir:
+        with torch.no_grad():
+            evals, scores = [], []
+            for i in range(0, n_val, 65536):
+                chunk = val[i: i + 65536]
+                us, them, bucket, score = unpack(chunk)[:4]
+                inputs = (us, them, bucket) if part[2] is None else part[2](chunk)[:3]
+                evals.append((part[0](*inputs) * SCALE).cpu().numpy())
+                # In the units the first teacher is in: the student's target must be one scale.
+                scores.append((score if teacher is None else teacher_eval(chunk, (us, them, bucket), score)).cpu().numpy())
+        part[1] = fit_teacher_scale(np.concatenate(evals), np.concatenate(scores), args.sigmoid_scale)
+        print(f"choir member: hidden {part[0].hidden}, {part[0].n_buckets} king bucket(s), output x {part[1]:.3f}")
 
     @torch.no_grad()
     def validate():
@@ -1629,7 +1692,7 @@ def main():
     side = torch.cuda.Stream() if capture else None
 
     def train_step():
-        loss = step_loss(batch, args.loss_power, teacher is not None, True, wdl)
+        loss = step_loss(batch, args.loss_power, teacher is not None or bool(choir), True, wdl)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()

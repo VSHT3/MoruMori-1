@@ -269,6 +269,8 @@ params! {
     tm_stability = 5, 0, 10, 0.5;
     tm_nodes = 148, 80, 220, 7.0;
 
+    // Experiment: tables wiped before each search (1 hash, 2 from-to, 4 continuation, 8 pawn, 16 capture, 32 corrections).
+    x_wipe = 2, 0, 63;
     // More than one thread: play the move the threads vote for.
     f_smp_vote = 0, 0, 1;
     f_killer = 1, 0, 1;

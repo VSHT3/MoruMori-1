@@ -790,7 +790,7 @@ class RecordFile:
         # The held-out positions keep their own scores, so that their error
         # stays comparable between runs.
         kept = sum(counts)
-        head = min(kept // 50, 500_000)
+        head = min(kept // 50, args.held_out)
         cum = np.cumsum(counts)
         # The slice in which the first trained position lies, and the record
         # where training starts: that of the kept position numbered `head`.
@@ -1327,6 +1327,9 @@ def main():
     ap.add_argument("--keep-noisy", action="store_true",
                     help="also train on positions whose best move was a capture or promotion, "
                          "which are normally left out because their score is not a static one")
+    ap.add_argument("--held-out", type=int, default=500_000, metavar="N",
+                    help="positions held out of a file at most (a fiftieth of it if that is less). They stay on the "
+                         "graphics card, so a list of many files needs a smaller N")
     ap.add_argument("--normalise", type=float, default=0.0, metavar="K",
                     help="rescale every file's scores so that sigmoid(score / K) best predicts that "
                          "file's game results, putting data labelled by different evaluations into "

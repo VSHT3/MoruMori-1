@@ -35,7 +35,7 @@ const BRAIN_DEPTH: i32 = 13;
 const BRAIN_NODES: u64 = 2000;
 const BRAIN_MAX: i32 = 400;
 /// false: the control, where only the anchor node itself is shifted.
-const BRAIN_INHERIT: bool = true;
+const BRAIN_INHERIT: bool = false;
 
 /// The stand-in for the slow network, and its answers in this game.
 pub struct Brain {

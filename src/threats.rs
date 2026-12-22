@@ -29,6 +29,52 @@ use crate::types::*;
 pub const FEATURES: usize = PAIR_BASE[10][10] as usize;
 const _: () = assert!(FEATURES == 59_808);
 
+/// Bit `target` of entry `attacker` (piece codes; `NO_PIECE` hits and is hit
+/// by nothing): whether the pair is a feature.
+const ELIGIBLE: [u16; 16] = {
+    let mut t = [0u16; 16];
+    let mut a = 0;
+    while a < 12 {
+        t[a] = (TARGETS[a % 6] as u16) * 0x41;
+        a += 1;
+    }
+    t
+};
+
+/// For a piece type, all ones or zero per kind of reach and of piece, so that
+/// `Board` needs no branch on the type: its own reach (pawn, knight, bishop,
+/// rook, in this order; the queen has the last two), and which pieces beyond
+/// knights and rooks it may hit (pawns and bishops, queens).
+#[derive(Clone, Copy)]
+#[repr(align(64))]
+struct Masks {
+    reach: [u64; 4],
+    minor: u64,
+    queen: u64,
+    /// Pawns, and bishops and rooks, may hit this type.
+    by_pawn: u64,
+    by_slider: u64,
+}
+
+const MASKS: [Masks; 6] = {
+    const fn on(b: bool) -> u64 {
+        if b { !0 } else { 0 }
+    }
+    let mut t = [Masks { reach: [0; 4], minor: 0, queen: 0, by_pawn: 0, by_slider: 0 }; 6];
+    let mut pt = 0;
+    while pt < KING {
+        t[pt] = Masks {
+            reach: [on(pt == PAWN), on(pt == KNIGHT), on(pt == BISHOP || pt == QUEEN), on(pt == ROOK || pt == QUEEN)],
+            minor: on(TARGETS[pt] >> BISHOP & 1 != 0),
+            queen: on(TARGETS[pt] >> QUEEN & 1 != 0),
+            by_pawn: on(TARGETS[PAWN] >> pt & 1 != 0),
+            by_slider: on(TARGETS[BISHOP] >> pt & 1 != 0),
+        };
+        pt += 1;
+    }
+    t
+};
+
 /// More changes than one move can make. A step that adds or removes one
 /// piece changes at most 8 of its own threats, 20 on it (4 pawns, 8 knights,
 /// 8 sliders) and 8 seen through its square: 36. A capture in place changes
@@ -50,7 +96,7 @@ const TARGETS: [u8; 6] = [
     0,                                                             // king
 ];
 
-#[inline(always)]
+#[cfg(test)]
 fn eligible(attacker_type: usize, target_type: usize) -> bool {
     TARGETS[attacker_type] >> target_type & 1 != 0
 }
@@ -256,189 +302,161 @@ pub fn active(pos: &Position, persp: usize, flip: usize, out: &mut [u32; MAX_ACT
 #[derive(Clone, Copy)]
 pub struct Deltas {
     pub n: usize,
-    pub list: [Delta; MAX_DELTAS],
+    /// With room for what `extend` writes past the last change.
+    pub list: [Delta; MAX_DELTAS + GROUP],
 }
+
+/// Changes are written this many at a time, however few there are.
+const GROUP: usize = 4;
 
 impl Deltas {
     pub const fn new() -> Deltas {
-        Deltas { n: 0, list: [Delta(0); MAX_DELTAS] }
+        Deltas { n: 0, list: [Delta(0); MAX_DELTAS + GROUP] }
     }
 
     #[inline(always)]
     pub fn as_slice(&self) -> &[Delta] {
         unsafe { self.list.get_unchecked(..self.n) }
     }
+}
 
-    #[inline(always)]
-    fn push(&mut self, attacker: usize, from: usize, target: usize, to: usize, add: bool) {
-        debug_assert!(self.n < MAX_DELTAS);
-        unsafe { *self.list.get_unchecked_mut(self.n) = Delta::new(attacker, from, target, to, add) };
-        self.n += 1;
+/// Write `f(sq)` for every square of `set`, lowest first, to `list` from `n`
+/// on; returns the new length. Most sets have up to four squares, in no
+/// pattern a processor could learn: writing four whatever their number costs
+/// less than a mispredicted loop.
+#[inline(always)]
+fn extend(list: &mut [Delta; MAX_DELTAS + GROUP], n: usize, mut set: u64, f: impl Fn(usize) -> u32) -> usize {
+    let end = n + set.count_ones() as usize;
+    debug_assert!(end <= MAX_DELTAS);
+    let mut at = n;
+    loop {
+        for k in 0..GROUP {
+            let sq = (set.trailing_zeros() & 63) as usize;
+            set &= set.wrapping_sub(1);
+            unsafe { *list.get_unchecked_mut(at + k) = Delta(f(sq)) };
+        }
+        at += GROUP;
+        if at >= end {
+            return end;
+        }
     }
 }
 
-/// The board as it changes step by step while a move is taken apart.
-struct Board {
-    pieces: [u64; 6],
-    colors: [u64; 2],
-    board: [u8; 64],
+/// The board in the middle of a move: the one before it, `prev`, of which
+/// only the pieces on squares of `occ` are still there. A piece already on
+/// its new square is in `occ` alone, enough to block a line. (One step looks
+/// at another's new square only in castling, at the king's, which is in no
+/// threat; the board before the move has nothing there, which is in none
+/// either.) Nothing here looks at the step's own square.
+#[derive(Clone, Copy)]
+struct Board<'a> {
+    prev: &'a Position,
+    occ: u64,
 }
 
-impl Board {
+impl Board<'_> {
+    /// The threats of and on `piece` standing on `sq`, given the slider
+    /// reach `r` (rook) and `b` (bishop) from `sq`.
     #[inline(always)]
-    fn occ(&self) -> u64 {
-        self.colors[0] | self.colors[1]
-    }
-
-    #[inline(always)]
-    fn set(&mut self, piece: usize, sq: usize) {
-        self.pieces[piece % 6] |= bit(sq);
-        self.colors[piece / 6] |= bit(sq);
-        self.board[sq] = piece as u8;
-    }
-
-    #[inline(always)]
-    fn clear(&mut self, piece: usize, sq: usize) {
-        self.pieces[piece % 6] &= !bit(sq);
-        self.colors[piece / 6] &= !bit(sq);
-        self.board[sq] = NO_PIECE;
-    }
-
-    /// Squares of the board's pieces that may be targets of `pt`.
-    #[inline(always)]
-    fn targets(&self, pt: usize) -> u64 {
-        let p = &self.pieces;
-        match pt {
-            PAWN => p[KNIGHT] | p[ROOK],
-            KNIGHT | QUEEN => p[PAWN] | p[KNIGHT] | p[BISHOP] | p[ROOK] | p[QUEEN],
-            _ => p[PAWN] | p[KNIGHT] | p[BISHOP] | p[ROOK],
-        }
-    }
-
-    /// Squares of the pieces whose threat on a piece of type `pt` at `sq`
-    /// is a feature, given the slider reach `r` (rook) and `b` (bishop)
-    /// from `sq`.
-    #[inline(always)]
-    fn attackers(&self, pt: usize, sq: usize, r: u64, b: u64) -> u64 {
-        let p = &self.pieces;
-        let mut set = knight_attacks(sq) & p[KNIGHT] | (r | b) & p[QUEEN];
-        if pt != QUEEN {
-            set |= b & p[BISHOP] | r & p[ROOK];
-        }
-        if pt == KNIGHT || pt == ROOK {
-            set |= pawn_attacks(BLACK, sq) & p[PAWN] & self.colors[WHITE] | pawn_attacks(WHITE, sq) & p[PAWN] & self.colors[BLACK];
-        }
-        set
-    }
-
-    /// The threats of `piece` standing on `sq`, given the reach from `sq`.
-    #[inline(always)]
-    fn own(&self, out: &mut Deltas, piece: usize, sq: usize, r: u64, b: u64, add: bool) {
+    fn around(self, list: &mut [Delta; MAX_DELTAS + GROUP], n: usize, piece: usize, sq: usize, r: u64, b: u64, add: bool) -> usize {
+        let Board { prev, occ } = self;
+        let p = &prev.pieces;
         let pt = piece % 6;
-        let reach = match pt {
-            PAWN => pawn_attacks(piece / 6, sq),
-            KNIGHT => knight_attacks(sq),
-            BISHOP => b,
-            ROOK => r,
-            QUEEN => r | b,
-            _ => 0,
-        };
-        let mut att = reach & self.targets(pt);
-        while att != 0 {
-            let to = pop_lsb(&mut att);
-            out.push(piece, sq, self.board[to] as usize, to, add);
-        }
+        let m = &MASKS[pt];
+        let sign = (add as u32) << 31;
+        let knight = knight_attacks(sq);
+
+        let reach = pawn_attacks(piece / 6, sq) & m.reach[0] | knight & m.reach[1] | b & m.reach[2] | r & m.reach[3];
+        let targets = p[KNIGHT] | p[ROOK] | (p[PAWN] | p[BISHOP]) & m.minor | p[QUEEN] & m.queen;
+        let own = sign | (piece << 20 | sq) as u32;
+        let n = extend(list, n, reach & targets & occ, |to| own | (prev.board[to] as u32) << 16 | (to as u32) << 8);
+
+        let pawns = pawn_attacks(BLACK, sq) & prev.colors[WHITE] | pawn_attacks(WHITE, sq) & prev.colors[BLACK];
+        let from = knight & p[KNIGHT]
+            | (r | b) & p[QUEEN]
+            | (b & p[BISHOP] | r & p[ROOK]) & m.by_slider
+            | pawns & p[PAWN] & m.by_pawn;
+        let on = sign | (piece << 16 | sq << 8) as u32;
+        extend(list, n, from & occ, |from| on | (prev.board[from] as u32) << 20 | from as u32)
     }
 
-    /// Put `piece` on the empty square `sq` (`add`), or take it off.
-    #[inline(always)]
-    fn step(&mut self, out: &mut Deltas, piece: usize, sq: usize, add: bool) {
-        if add {
-            self.set(piece, sq);
-        }
-        let occ = self.occ();
+    /// Put `piece` on `sq` (`add`), or take it off. Not inlined: `record`
+    /// has seven calls, and this much code in each crowds the instruction
+    /// cache.
+    #[inline(never)]
+    fn step(self, list: &mut [Delta; MAX_DELTAS + GROUP], mut n: usize, piece: usize, sq: usize, add: bool) -> usize {
+        let Board { prev, occ } = self;
         let (r, b) = (rook_attacks(sq, occ), bishop_attacks(sq, occ));
-        let pt = piece % 6;
-        if pt != KING {
-            self.own(out, piece, sq, r, b, add);
-            let mut att = self.attackers(pt, sq, r, b);
-            while att != 0 {
-                let from = pop_lsb(&mut att);
-                out.push(self.board[from] as usize, from, piece, sq, add);
-            }
+        if piece % 6 != KING {
+            n = self.around(list, n, piece, sq, r, b, add);
         }
         // Lines through `sq`: a slider that sees `sq` sees the first piece
         // beyond it exactly when `sq` is empty.
-        let p = &self.pieces;
-        let mut sliders = b & (p[BISHOP] | p[QUEEN]) | r & (p[ROOK] | p[QUEEN]);
-        while sliders != 0 {
-            let s = pop_lsb(&mut sliders);
-            let beyond = (r | b) & line(s, sq) & occ & !bit(s);
-            if beyond != 0 {
-                let to = lsb(beyond);
-                let (attacker, target) = (self.board[s] as usize, self.board[to] as usize);
-                if eligible(attacker % 6, target % 6) {
-                    out.push(attacker, s, target, to, !add);
-                }
+        let p = &prev.pieces;
+        let mut sliders = (b & (p[BISHOP] | p[QUEEN]) | r & (p[ROOK] | p[QUEEN])) & occ;
+        // Two at a time, there or not, as in `extend`.
+        loop {
+            for _ in 0..2 {
+                let s = (sliders.trailing_zeros() & 63) as usize;
+                let beyond = (r | b) & line(s, sq) & occ & !bit(s);
+                let to = (beyond.trailing_zeros() & 63) as usize;
+                let (attacker, target) = (prev.board[s] as usize, prev.board[to] as usize);
+                let threat = ELIGIBLE[attacker & 15] >> (target & 15) & 1 != 0;
+                let keep = (sliders != 0) & (beyond != 0) & threat;
+                // Written either way, counted only if it is a threat.
+                debug_assert!(n < MAX_DELTAS);
+                unsafe { *list.get_unchecked_mut(n) = Delta::new(attacker, s, target, to, !add) };
+                n += keep as usize;
+                sliders &= sliders.wrapping_sub(1);
             }
-        }
-        if !add {
-            self.clear(piece, sq);
+            if sliders == 0 {
+                return n;
+            }
         }
     }
 
     /// Replace `old` on `sq` by `new` (a capture): no line through `sq`
     /// opens or closes.
     #[inline(always)]
-    fn replace(&mut self, out: &mut Deltas, old: usize, new: usize, sq: usize) {
-        let occ = self.occ();
-        let (r, b) = (rook_attacks(sq, occ), bishop_attacks(sq, occ));
-        self.own(out, old, sq, r, b, false);
-        let mut att = self.attackers(old % 6, sq, r, b);
-        while att != 0 {
-            let from = pop_lsb(&mut att);
-            out.push(self.board[from] as usize, from, old, sq, false);
+    fn replace(self, list: &mut [Delta; MAX_DELTAS + GROUP], n: usize, old: usize, new: usize, sq: usize) -> usize {
+        let (r, b) = (rook_attacks(sq, self.occ), bishop_attacks(sq, self.occ));
+        let n = self.around(list, n, old, sq, r, b, false);
+        if new % 6 == KING {
+            return n;
         }
-        self.clear(old, sq);
-        self.set(new, sq);
-        if new % 6 != KING {
-            self.own(out, new, sq, r, b, true);
-            let mut att = self.attackers(new % 6, sq, r, b);
-            while att != 0 {
-                let from = pop_lsb(&mut att);
-                out.push(self.board[from] as usize, from, new, sq, true);
-            }
-        }
+        self.around(list, n, new, sq, r, b, true)
     }
 }
 
 /// The changes of the threat set made by `mv` in `prev`, written to `out`.
 #[inline]
 pub fn record(prev: &Position, mv: Move, out: &mut Deltas) {
-    out.n = 0;
-    let mut b = Board { pieces: prev.pieces, colors: prev.colors, board: prev.board };
     let us = prev.stm;
     let (from, to) = (mv.from(), mv.to());
     let piece = prev.board[from] as usize;
     let placed = if mv.is_promo() { us * 6 + mv.promo_type() } else { piece };
+    let Deltas { n: len, list } = out;
+    let mut b = Board { prev, occ: prev.occ() };
+    let mut n = b.step(list, 0, piece, from, false);
+    b.occ ^= bit(from);
     if mv.is_castle() {
         let (rook_from, rook_to) = if mv.flag() == KING_CASTLE { (to + 1, to - 1) } else { (to - 2, to + 1) };
         let rook = us * 6 + ROOK;
-        b.step(out, piece, from, false);
-        b.step(out, rook, rook_from, false);
-        b.step(out, piece, to, true);
-        b.step(out, rook, rook_to, true);
-        return;
-    }
-    b.step(out, piece, from, false);
-    if mv.is_en_passant() {
-        b.step(out, (us ^ 1) * 6 + PAWN, to ^ 8, false);
-        b.step(out, placed, to, true);
-    } else if mv.is_capture() {
-        b.replace(out, prev.board[to] as usize, placed, to);
+        n = b.step(list, n, rook, rook_from, false);
+        b.occ ^= bit(rook_from);
+        n = b.step(list, n, piece, to, true);
+        b.occ ^= bit(to);
+        n = b.step(list, n, rook, rook_to, true);
+    } else if mv.is_capture() && !mv.is_en_passant() {
+        n = b.replace(list, n, prev.board[to] as usize, placed, to);
     } else {
-        b.step(out, placed, to, true);
+        if mv.is_en_passant() {
+            n = b.step(list, n, (us ^ 1) * 6 + PAWN, to ^ 8, false);
+            b.occ ^= bit(to ^ 8);
+        }
+        n = b.step(list, n, placed, to, true);
     }
+    *len = n;
 }
 
 #[cfg(test)]

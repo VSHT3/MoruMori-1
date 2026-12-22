@@ -296,13 +296,17 @@ const ST_QUIET: u8 = 5;
 const ST_BAD_NOISY: u8 = 6;
 const ST_DONE: u8 = 7;
 
+/// The picker compares this many keys at a time.
+const GROUP: usize = 8;
+
 /// Hands out moves one at a time, most promising first, generating each
 /// class only when it is reached: hash move, winning captures, killer,
 /// quiet moves by history, losing captures.
 struct Picker {
     list: MoveList,
-    /// Ordering score of each generated move; slots are written before use.
-    scores: [std::mem::MaybeUninit<i32>; MAX_MOVES],
+    /// Ordering key of each generated move (`set_score`); slots are written
+    /// before use.
+    keys: [std::mem::MaybeUninit<i32>; MAX_MOVES + GROUP],
     cur: usize,
     end: usize,
     bad_end: usize,
@@ -320,7 +324,7 @@ impl Picker {
     fn new(tt: Move, killer: Move, noisy_only: bool, cont: [usize; 3], threats: u64) -> Picker {
         Picker {
             list: MoveList::new(),
-            scores: [std::mem::MaybeUninit::uninit(); MAX_MOVES],
+            keys: [std::mem::MaybeUninit::uninit(); MAX_MOVES + GROUP],
             cur: 0,
             end: 0,
             bad_end: 0,
@@ -334,71 +338,45 @@ impl Picker {
         }
     }
 
-    #[inline(always)]
-    fn score(&self, i: usize) -> i32 {
-        debug_assert!(i < self.list.len);
-        unsafe { self.scores.get_unchecked(i).assume_init() }
-    }
-
+    /// Give move `i` its ordering score. The slot holds the score above the
+    /// slot's own number, counted down, so that the largest slot value alone
+    /// says which move is best, and of equal ones names the earliest.
     #[inline(always)]
     fn set_score(&mut self, i: usize, score: i32) {
-        debug_assert!(i < self.list.len);
-        unsafe { self.scores.get_unchecked_mut(i).write(score) };
+        debug_assert!(i < self.list.len && score.abs() < 1 << 23);
+        unsafe { self.keys.get_unchecked_mut(i).write(score << 8 | (MAX_MOVES - 1 - i) as i32) };
     }
 
-    /// Index of the first highest score in `cur..end`. Requires `cur < end`.
+    /// End the scored moves `cur..end` with a group of the lowest value, so
+    /// that `pick_best` may read whole groups.
     #[inline(always)]
-    fn best_index(&self) -> usize {
-        // Eight scores at a time pay off only for longer lists.
+    fn seal(&mut self) {
+        const { assert!(MAX_MOVES == 256) };
+        unsafe { self.keys.as_mut_ptr().add(self.end).cast::<[i32; GROUP]>().write([i32::MIN; GROUP]) };
+    }
+
+    /// The largest key in `cur..end`. Requires `cur < end`.
+    #[inline(always)]
+    fn best_key(&self) -> i32 {
         #[cfg(target_feature = "avx2")]
-        if self.end - self.cur > 8 {
-            return unsafe { self.best_index_avx2() };
-        }
-        let mut best = self.cur;
-        let mut best_score = self.score(best);
-        for i in self.cur + 1..self.end {
-            let s = self.score(i);
-            if s > best_score {
-                best = i;
-                best_score = s;
-            }
-        }
-        best
-    }
-
-    #[cfg(target_feature = "avx2")]
-    #[inline(always)]
-    unsafe fn best_index_avx2(&self) -> usize {
         unsafe {
             use core::arch::x86_64::*;
-            // Eight scores at a time: the largest value first, then the first
-            // slot holding it, so ties go to the earliest move as in `best_index`.
-            let p = self.scores.as_ptr().cast::<i32>();
-            let lanes = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
-            let low = _mm256_set1_epi32(i32::MIN);
-            // Slots at and past `end` may be uninitialised: masked loads skip them.
-            let chunk = |i: usize| {
-                let live = _mm256_cmpgt_epi32(_mm256_set1_epi32((self.end - i) as i32), lanes);
-                (_mm256_blendv_epi8(low, _mm256_maskload_epi32(p.add(i), live), live), live)
-            };
-            let mut top = low;
-            let mut i = self.cur;
+            let load = |i: usize| _mm256_loadu_si256(self.keys.as_ptr().add(i).cast());
+            let mut top = load(self.cur);
+            let mut i = self.cur + GROUP;
             while i < self.end {
-                top = _mm256_max_epi32(top, chunk(i).0);
-                i += 8;
+                top = _mm256_max_epi32(top, load(i));
+                i += GROUP;
             }
-            let top = _mm256_max_epi32(top, _mm256_permute2x128_si256::<1>(top, top));
-            let top = _mm256_max_epi32(top, _mm256_shuffle_epi32::<0b01_00_11_10>(top));
-            let top = _mm256_max_epi32(top, _mm256_shuffle_epi32::<0b10_11_00_01>(top));
-            let mut i = self.cur;
-            loop {
-                let (v, live) = chunk(i);
-                let hit = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_and_si256(_mm256_cmpeq_epi32(v, top), live)));
-                if hit != 0 {
-                    return i + hit.trailing_zeros() as usize;
-                }
-                i += 8;
-            }
+            let top = _mm_max_epi32(_mm256_castsi256_si128(top), _mm256_extracti128_si256::<1>(top));
+            let top = _mm_max_epi32(top, _mm_shuffle_epi32::<0b01_00_11_10>(top));
+            let top = _mm_max_epi32(top, _mm_shuffle_epi32::<0b10_11_00_01>(top));
+            _mm_cvtsi128_si32(top)
+        }
+        #[cfg(not(target_feature = "avx2"))]
+        {
+            let keys = unsafe { self.keys.get_unchecked(self.cur..self.end).assume_init_ref() };
+            keys.iter().fold(i32::MIN, |a, &b| a.max(b))
         }
     }
 
@@ -406,15 +384,17 @@ impl Picker {
     /// with its score. Requires `cur < end`.
     #[inline(always)]
     fn pick_best(&mut self) -> (Move, i32) {
-        let best = self.best_index();
-        let best_score = self.score(best);
+        let key = self.best_key();
+        let best = MAX_MOVES - 1 - (key & 255) as usize;
+        debug_assert!(self.cur <= best && best < self.end);
         self.list.swap(self.cur, best);
         unsafe {
-            let p = self.scores.as_mut_ptr();
-            std::ptr::swap(p.add(self.cur), p.add(best));
+            // The move at `cur` goes to `best`; the best one's key is spent.
+            let moved = self.keys.get_unchecked(self.cur).assume_init();
+            self.keys.get_unchecked_mut(best).write(moved & !255 | (MAX_MOVES - 1 - best) as i32);
         }
         self.cur += 1;
-        (self.list.get(self.cur - 1), best_score)
+        (self.list.get(self.cur - 1), key >> 8)
     }
 
     fn next(&mut self, pos: &Position, w: &Worker) -> Option<Move> {
@@ -446,6 +426,7 @@ impl Picker {
                     }
                     self.cur = 0;
                     self.end = self.list.len;
+                    self.seal();
                     self.stage = ST_GOOD_NOISY;
                 }
                 ST_GOOD_NOISY => {
@@ -499,6 +480,7 @@ impl Picker {
                     }
                     self.cur = start;
                     self.end = self.list.len;
+                    self.seal();
                     self.stage = ST_QUIET;
                 }
                 ST_QUIET => {

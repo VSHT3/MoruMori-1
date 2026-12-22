@@ -408,9 +408,6 @@ struct Picker {
     /// Only captures and promotions (unless in check).
     noisy_only: bool,
     skip_quiets: bool,
-    /// Stop once the quiets have their scores: `next` answers with no move
-    /// (`Move::NONE`), and the caller may change them.
-    pause: bool,
 }
 
 impl Picker {
@@ -427,7 +424,6 @@ impl Picker {
             killer,
             noisy_only,
             skip_quiets: false,
-            pause: false,
         }
     }
 
@@ -580,9 +576,6 @@ impl Picker {
                     self.end = self.list.len;
                     self.seal();
                     self.stage = ST_QUIET;
-                    if self.pause && self.cur != self.end {
-                        return Some(Move::NONE);
-                    }
                 }
                 ST_QUIET | ST_LATE_QUIET => {
                     if self.skip_quiets || self.cur == self.end {
@@ -862,38 +855,6 @@ impl Worker {
             }
         };
         (-self.adjusted(next, raw, self.correction(next, ply + 1)), entry)
-    }
-
-    /// At a deep node a few evaluations are cheap beside the search below:
-    /// look at the position after each of the first quiet moves, and let that
-    /// correct the order history gave them. If the hash table already knows
-    /// one of them to beat beta at full depth, that move is the answer.
-    fn preview(&mut self, pos: &Position, picker: &mut Picker, static_eval: i32, beta: i32, depth: i32, ply: usize) -> Option<(Move, i32)> {
-        let start = picker.cur;
-        let count = (picker.end - start).min(preview_moves() as usize);
-        let mut scores = [0; 32];
-        for score in &mut scores[..count] {
-            *score = picker.pick_best().1;
-        }
-        for (i, &score) in scores[..count].iter().enumerate() {
-            let mv = picker.list.get(start + i);
-            let mut gain = 0;
-            if mv != picker.tt && mv != picker.killer && pos.is_legal(mv) {
-                let next = self.play(pos, mv, ply);
-                if !next.in_check() {
-                    let (after, entry) = self.evaluate_after(&next, ply);
-                    if let Some(e) = entry {
-                        if e.bound & BOUND_UPPER != 0 && e.depth >= depth - 1 && -e.score >= beta && next.halfmove < 90 && e.score.abs() < MATE_IN_MAX {
-                            return Some((mv, -e.score));
-                        }
-                    }
-                    gain = -entry.map_or(-after, |e| e.sharpen(-after)) - static_eval;
-                }
-            }
-            picker.set_score(start + i, score + gain.clamp(-400, 400) * preview_weight() / 4);
-        }
-        picker.cur = start;
-        None
     }
 
     /// Make `mv` at `ply`: the position after it, with the network, the stack
@@ -1410,17 +1371,7 @@ impl Worker {
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
         self.keys.push(pos.hash);
-        picker.pause = depth >= preview_depth() && !in_check && preview_moves() > 0;
         while let Some(mv) = picker.next(pos, self, Some(&at)) {
-            if mv.is_none() {
-                let known = self.preview(pos, &mut picker, static_eval, beta, depth, ply);
-                if let (Some((mv, score)), false, false) = (known, pv_node, testing) {
-                    self.keys.pop();
-                    self.sh.tt.store(pos.table_key(), mv, score, raw_eval, depth, BOUND_LOWER, former_pv, ply);
-                    return score;
-                }
-                continue;
-            }
             if mv == excluded || !pos.is_legal(mv) {
                 continue;
             }

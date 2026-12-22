@@ -99,11 +99,6 @@ params! {
     order_attack = 3000, 0, 16000, 600.0;
     // Quiets below this wait until after the losing captures.
     order_late = 14000, 2000, 40000, 1500.0;
-    // From this depth on the first few quiets are ordered with a look at the
-    // evaluation after each, weighed by w / 4 per centipawn.
-    preview_depth = 8, 4, 20, 0.7;
-    preview_moves = 8, 0, 32, 1.0;
-    preview_weight = 120, 0, 1000, 40.0;
     // Captures: victim value * w / 16 beside the capture history; exchanges
     // may lose this share of the score (1/1024) and still count as good.
     order_victim = 256, 100, 600, 22.0;

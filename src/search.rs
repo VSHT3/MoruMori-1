@@ -665,9 +665,12 @@ impl Worker {
 
     /// Static evaluation of `pos` (the position at `ply`) for the side to
     /// move: the neural network if one is loaded, otherwise the hand-written
-    /// evaluation.
+    /// evaluation; a lone king that can be mated has a rule of its own.
     #[inline(always)]
     fn evaluate(&mut self, pos: &Position, ply: usize) -> i32 {
+        if let Some(value) = eval::mating_a_lone_king(pos) {
+            return value;
+        }
         match nnue::network() {
             Some(net) => self.nnue.evaluate(net, pos, ply),
             None => eval::evaluate(pos),

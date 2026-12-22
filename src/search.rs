@@ -1683,12 +1683,22 @@ impl Worker {
                 let t = t.saturating_sub(limits.overhead).max(1);
                 // The increment comes back after the move, so all of it is spent.
                 let inc = limits.inc[pos.stm];
-                let base = match limits.movestogo {
-                    Some(mtg) => t / mtg.clamp(1, 40) + inc,
-                    None => t / 25 + inc,
+                let (base, hard) = match limits.movestogo {
+                    // Moves take a little over their share on average, so
+                    // the clock is shared among two more than are left. And
+                    // a run of long searches must not starve the last moves
+                    // before the control: a tighter hard stop.
+                    Some(mtg) => {
+                        let base = t / (mtg.clamp(1, 40) + 2) + inc;
+                        (base, (base * 3).min(t / 2))
+                    }
+                    None => {
+                        let base = t / 25 + inc;
+                        (base, (base * 5).min(t * 7 / 10))
+                    }
                 };
                 soft_ms = (base * tm_soft() as u64 / 100).min(t);
-                self.hard_ms = (base * 5).min(t * 7 / 10).max(1);
+                self.hard_ms = hard.max(1);
                 managed = true;
                 if legal.len == 1 {
                     soft_ms = soft_ms.min(1);

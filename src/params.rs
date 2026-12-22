@@ -68,7 +68,7 @@ params! {
     rfp_pv = 1, 0, 1;
     // Reverse futility also when the hash move is quiet.
     rfp_quiet = 0, 0, 1;
-    rfp_max = 8, 4, 30, 0.8;
+    rfp_max = 16, 4, 30, 0.8;
     // More margin for a doubtful evaluation (per 64 cp of correction), and per
     // ply when a piece of ours hangs; percent of the lead that is returned.
     rfp_doubt = 32, 0, 192, 12.0;
@@ -110,7 +110,7 @@ params! {
     // Futility pruning of quiet moves: base + mult * reduced depth.
     fut_base = 94, 20, 250, 12.0;
     fut_mult = 81, 40, 180, 7.0;
-    fut_max = 8, 4, 30, 0.8;
+    fut_max = 30, 4, 30, 0.8;
     // The margin stops growing here.
     fut_flat = 2000, 150, 2000, 20.0;
     // A node whose quiet moves are skipped scores at least their estimate.

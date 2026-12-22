@@ -139,6 +139,53 @@ pub struct SearchResult {
     pub nodes: u64,
 }
 
+/// Draws positions at random from those the search evaluates (`datagen
+/// treenodes`). Off, it costs one test per evaluation.
+#[derive(Default)]
+pub struct TreeSampler {
+    /// Evaluations until one is taken; 0 while off.
+    left: u64,
+    every: u64,
+    rng: u64,
+    /// Each position taken, with the hashes of all positions before it.
+    found: Vec<(Position, Vec<u64>)>,
+}
+
+impl TreeSampler {
+    /// From now on take one evaluated position in `every`, at random.
+    pub fn start(&mut self, every: u64, seed: u64) {
+        (self.every, self.rng) = (every, seed | 1);
+        self.found.clear();
+        self.draw();
+    }
+
+    /// Stop, and hand over what was taken.
+    pub fn stop(&mut self) -> Vec<(Position, Vec<u64>)> {
+        self.left = 0;
+        std::mem::take(&mut self.found)
+    }
+
+    /// The gap to the next position: geometric, so that every evaluation has
+    /// the same chance whatever came before it.
+    fn draw(&mut self) {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        let u = ((self.rng >> 11) + 1) as f64 / (1u64 << 53) as f64;
+        self.left = 1 + (u.ln() / (-1.0 / self.every as f64).ln_1p()) as u64;
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn visit(&mut self, pos: &Position, before: &[u64]) {
+        self.left -= 1;
+        if self.left == 0 {
+            self.found.push((*pos, before.to_vec()));
+            self.draw();
+        }
+    }
+}
+
 pub struct Worker {
     pub id: usize,
     pub sh: Arc<Shared>,
@@ -172,6 +219,7 @@ pub struct Worker {
     node_time: u64,
     /// Root score of the previous search, for the time manager.
     prev_score: i32,
+    pub tree: TreeSampler,
 }
 
 #[inline(always)]
@@ -561,6 +609,7 @@ impl Worker {
             stopped: false,
             node_time: 0,
             prev_score: NO_SCORE,
+            tree: TreeSampler::default(),
         }
     }
 
@@ -581,6 +630,9 @@ impl Worker {
     /// evaluation.
     #[inline(always)]
     fn evaluate(&mut self, pos: &Position, ply: usize) -> i32 {
+        if self.tree.left != 0 {
+            self.tree.visit(pos, &self.keys);
+        }
         match nnue::network() {
             Some(net) => self.nnue.evaluate(net, pos, ply),
             None => eval::evaluate(pos),

@@ -2,7 +2,7 @@
 //!
 //!   MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]
 //!                      [random N] [explore N] [opening N] [win N] [dfrc N]
-//!                      [siblings N] [sibnodes N] [sibtemp N]
+//!                      [siblings N] [sibnodes N] [sibtemp N] [treenodes N]
 //!                      [adaptive MIN K T] [moves]
 //!
 //! Every thread plays games against itself from randomised openings, with a
@@ -36,8 +36,9 @@ pub const NOISY_FLAG: u8 = 2;
 /// of its positions.
 pub const EXPLORED_FLAG: u8 = 4;
 /// Set in byte 27 of a record that is not a position of the game but one
-/// step to the side of it (`siblings`), searched on its own. No game was
-/// played from it, so it always carries EXPLORED_FLAG as well.
+/// step to the side of it (`siblings`) or a position its searches evaluated
+/// (`treenodes`), searched on its own. No game was played from it, so it
+/// always carries EXPLORED_FLAG as well.
 pub const SIBLING_FLAG: u8 = 8;
 
 /// Layout (little-endian):
@@ -51,7 +52,8 @@ pub const SIBLING_FLAG: u8 = 8;
 ///           so the score is not one a static evaluation should match
 ///           bit 2: the game contained random moves after the opening, so
 ///           only the score is a training target, not the result
-///           bit 3: a position beside the game, not of it (see `sibling`);
+///           bit 3: a position beside the game, not of it (see `sibling`
+///           and `tree_node`);
 ///           the records of a game come first, then its side positions
 ///   28, 29  White king square, Black king square
 ///   30..32  game ply
@@ -261,6 +263,9 @@ struct Config {
     siblings: usize,
     sibling_nodes: u64,
     sibling_temp: i32,
+    /// Of the positions the game's searches evaluate, one in this many is
+    /// labelled too, with `sibling_nodes` (see `tree_node`); 0 for none.
+    tree_nodes: u64,
     /// `adaptive`: searches past their minimum end as soon as the root is
     /// settled (see `Settle`), for the game's searches and, with the
     /// minimum scaled to their budget, for the side positions'.
@@ -353,16 +358,18 @@ impl Searches {
 }
 
 /// Searches of the game (its positions and the opening check) and of the
-/// side positions (with the replies followed to reach them).
+/// side positions (with the replies followed to reach them), and of the
+/// positions taken from inside the game's searches.
 #[derive(Clone)]
 struct Spent {
     game: Searches,
     side: Searches,
+    tree: Searches,
 }
 
 impl Spent {
     fn new() -> Spent {
-        Spent { game: Searches::new(), side: Searches::new() }
+        Spent { game: Searches::new(), side: Searches::new(), tree: Searches::new() }
     }
 }
 
@@ -495,6 +502,41 @@ fn sibling(
     found
 }
 
+/// Labels a position that a search of the game evaluated on its way.
+///
+/// These are the positions the evaluation is really asked about. In two of
+/// five a capture is best, twice the share of a game's own positions, and
+/// `sibling` writes none of those. So nothing is resolved first: the position
+/// is written as it stands, with the score of its own search, and marked as
+/// noisy when that search's best move is a capture or promotion. The table
+/// still holds what the game's search found around it. Positions without a
+/// legal move and mate scores are left out.
+///
+/// `before` holds the hashes of all positions before `pos`, the game's and
+/// then those of the line that led to it.
+fn tree_node(
+    worker: &mut Worker,
+    cfg: &Config,
+    pos: &Position,
+    before: &[u64],
+    spent: &mut Spent,
+) -> Option<([u8; RECORD_SIZE], Move)> {
+    if pos.legal_moves().len == 0 {
+        return None;
+    }
+    let (best, score) =
+        search(worker, pos, before, cfg.sibling_nodes, cfg.sibling_settle, Some(&mut spent.tree));
+    if score.abs() >= MATE_IN_MAX {
+        return None;
+    }
+    let mut record = pack(pos, if pos.stm == WHITE { score } else { -score }, before.len());
+    record[27] |= EXPLORED_FLAG | SIBLING_FLAG;
+    if best.is_noisy() {
+        record[27] |= NOISY_FLAG;
+    }
+    Some((record, best))
+}
+
 /// Plays one game; returns its records with the result filled in, or
 /// nothing if the opening was unusable. `moves` gets the chosen move of
 /// every record, two bytes each. The positions beside the game, if
@@ -556,7 +598,11 @@ fn play_game(
             break 1;
         }
 
+        if cfg.tree_nodes > 0 {
+            worker.tree.start(cfg.tree_nodes, rng.next());
+        }
         let (best, score) = search(worker, &pos, &history, cfg.nodes, cfg.settle, Some(&mut spent.game));
+        let inside = worker.tree.stop();
         let white_score = if pos.stm == WHITE { score } else { -score };
 
         // Decisive or dead-drawn games are stopped early.
@@ -588,6 +634,12 @@ fn play_game(
             }
             records.extend_from_slice(&record);
             moves.extend_from_slice(&best.0.to_le_bytes());
+        }
+        for (node, before) in &inside {
+            if let Some((record, reply)) = tree_node(worker, cfg, node, before, spent) {
+                beside.extend_from_slice(&record);
+                beside_moves.extend_from_slice(&reply.0.to_le_bytes());
+            }
         }
         history.push(pos.hash);
         if cfg.siblings > 0 && rng.below(1000) < cfg.siblings {
@@ -665,6 +717,8 @@ pub fn run(args: &[String]) {
              \x20      [sibnodes N] node budget of those searches (default: half of nodes)\n\
              \x20      [sibtemp N]  how far below the best move, in centipawns, makes a side step\n\
              \x20                   e times less likely; 0 draws uniformly (default 100)\n\
+             \x20      [treenodes N] also label one in N of the positions the game's searches\n\
+             \x20                   evaluate, as they stand, with sibnodes nodes (default 0: none)\n\
              \x20      [adaptive MIN K T] after MIN nodes, end a search once its best move has held\n\
              \x20                   for K iterations and its score moved at most T over them;\n\
              \x20                   nodes stays the most (side positions: MIN scaled to sibnodes)\n\
@@ -694,6 +748,7 @@ pub fn run(args: &[String]) {
         siblings: 0,
         sibling_nodes: 0,
         sibling_temp: 100,
+        tree_nodes: 0,
         settle: None,
         sibling_settle: None,
         win_score: 1200,
@@ -736,6 +791,7 @@ pub fn run(args: &[String]) {
             ("siblings", Ok(v)) => cfg.siblings = (v as usize).min(1000),
             ("sibnodes", Ok(v)) => cfg.sibling_nodes = v.max(1),
             ("sibtemp", Ok(v)) => cfg.sibling_temp = v as i32,
+            ("treenodes", Ok(v)) => cfg.tree_nodes = v,
             ("opening", Ok(v)) => cfg.max_opening_score = v as i32,
             ("dfrc", Ok(v)) => cfg.dfrc = (v as usize).min(1000),
             ("win", Ok(v)) => cfg.win_score = (v as i32).max(1),
@@ -787,6 +843,12 @@ pub fn run(args: &[String]) {
             cfg.siblings, cfg.sibling_nodes, cfg.sibling_temp
         );
     }
+    if cfg.tree_nodes > 0 {
+        println!(
+            "datagen: one in {} of the positions the game's searches evaluate, {} nodes each",
+            cfg.tree_nodes, cfg.sibling_nodes
+        );
+    }
     if let (Some(s), Some(side)) = (cfg.settle, cfg.sibling_settle) {
         println!(
             "datagen: adaptive, a search ends after {} nodes (side positions {}) once its best move held for {} iterations within {} cp",
@@ -813,6 +875,7 @@ pub fn run(args: &[String]) {
                             let mut all = totals.spent.lock().unwrap();
                             all.game.take(&mut spent.game);
                             all.side.take(&mut spent.side);
+                            all.tree.take(&mut spent.tree);
                         }
                         let Some(result) = result else {
                             continue;
@@ -871,11 +934,12 @@ fn report(totals: &Totals, start: std::time::Instant) {
         positions as f64 / games as f64
     );
     let spent = totals.spent.lock().unwrap().clone();
-    let all = spent.game.nodes + spent.side.nodes;
+    let all = spent.game.nodes + spent.side.nodes + spent.tree.nodes;
     println!(
-        "nodes: {:.0} per record; game {}{}",
+        "nodes: {:.0} per record; game {}{}{}",
         all as f64 / positions.max(1) as f64,
         spent.game.summary(),
-        if spent.side.count > 0 { format!("; side {}", spent.side.summary()) } else { String::new() }
+        if spent.side.count > 0 { format!("; side {}", spent.side.summary()) } else { String::new() },
+        if spent.tree.count > 0 { format!("; tree {}", spent.tree.summary()) } else { String::new() }
     );
 }

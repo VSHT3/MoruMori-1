@@ -168,6 +168,10 @@ params! {
     // Taken off for the moves beside a hash move that proved to be alone.
     eff_alone = 0, -1024, 2048, 100.0;
     eff_raised = 300, -500, 2048, 90.0;
+    // Share (1/128) of the effort a late move would be spared that it keeps
+    // at PV nodes, and at nodes that once were on a principal variation.
+    eff_pv_share = 64, 0, 128, 8.0;
+    eff_ttpv_share = 0, 0, 128, 8.0;
     // Most depth a move may gain over the plain one.
     eff_over = 200, 0, 2048, 100.0;
     // Added to the first look at a PV node after all limits.

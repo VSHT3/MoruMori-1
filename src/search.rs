@@ -1484,6 +1484,13 @@ impl Worker {
                         }
                     }
                 }
+                // On a principal variation, now or before, a late move refutes
+                // or improves the line we play: only a share of what speaks
+                // against it counts.
+                if spared > 0 {
+                    let kept = eff_pv_share() * pv_node as i32 + eff_ttpv_share() * (former_pv && !pv_node) as i32;
+                    spared -= spared * kept / 128;
+                }
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32;
                 let d = plies(look, next.hash).max(1);

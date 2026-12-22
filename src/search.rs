@@ -1350,15 +1350,19 @@ impl Worker {
         node += eff_cut() * cut_node as i32;
         node += eff_cut_blind() * (cut_node && tt_move.is_none()) as i32;
         node += eff_all() * !(cut_node || pv_node) as i32;
-        node -= eff_pv() * pv_node as i32;
         node -= eff_in_check() * in_check as i32;
+        // How much the node matters: it is, or was, on a principal variation.
+        // That says how deep its moves deserve to be searched, not how many
+        // of them: `prune_mark` weighs it apart where moves are left out.
+        let mut mark = eff_pv() * pv_node as i32;
         if former_pv {
-            node -= eff_ttpv();
+            mark += eff_ttpv();
             if let Some(e) = entry {
-                node -= eff_ttpv_score() * (e.bound != BOUND_NONE && e.score > alpha) as i32;
-                node -= eff_ttpv_depth() * (e.depth >= depth) as i32;
+                mark += eff_ttpv_score() * (e.bound != BOUND_NONE && e.score > alpha) as i32;
+                mark += eff_ttpv_depth() * (e.depth >= depth) as i32;
             }
         }
+        node -= mark;
         node += eff_worse() * !improving as i32;
         node -= eff_trend() * trend.clamp(-256, 256) / 128;
         node -= eff_doubt() * doubt / 32;
@@ -1411,11 +1415,12 @@ impl Worker {
             // ----- Is it worth a search at all? -----
             if prunable && best_score > -MATE_IN_MAX {
                 // The depth the move would get, in 1/1024 ply.
-                let reach = (depth * PLY - own - node * prune_node() / 1024).max(0);
+                let reach = (depth * PLY - own - (node * prune_node() + mark * prune_mark()) / 1024).max(0);
                 let checks = at.danger.gives_check(pt, mv.to());
                 let near = reach <= prune_depth() * PLY;
                 if quiet {
                     let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
+                    let few = if former_pv { few * lmp_mark() / 100 } else { few };
                     if seen as i32 > if improving { few } else { few * lmp_worse() / 100 } {
                         picker.skip_quiets = true;
                         continue;
@@ -1487,8 +1492,18 @@ impl Worker {
                         }
                     }
                 }
+                // Late moves are all about equally unlikely: past the first
+                // dozen the number says little more.
+                spared -= eff_many() * (seen as i32 - 12).clamp(0, 32);
+                // On a principal variation, now or before, only a share of
+                // what speaks against a move counts.
+                if spared > 0 {
+                    let kept = eff_pv_share() * pv_node as i32 + eff_ttpv_share() * (former_pv && !pv_node) as i32;
+                    spared -= spared * kept / 128;
+                }
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
-                    + eff_pv_after() * pv_node as i32;
+                    + eff_pv_after() * pv_node as i32
+                    + eff_pv_first() * (pv_node && seen <= 5) as i32;
                 let d = plies(look, next.hash).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
@@ -1625,7 +1640,7 @@ impl Worker {
                 BOUND_UPPER
             };
             // A refuted move of a principal-variation node belongs to it.
-            let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried > 2 && previous.former_pv);
+            let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
             self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, depth, bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.

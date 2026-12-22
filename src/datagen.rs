@@ -303,7 +303,7 @@ fn bucket_floor(b: usize) -> u64 {
 /// Nodes spent by one kind of search: count, sum, how many ended before
 /// their budget, and the distribution.
 #[derive(Clone)]
-struct Searches {
+pub(crate) struct Searches {
     count: u64,
     nodes: u64,
     early: u64,
@@ -366,7 +366,7 @@ impl Spent {
     }
 }
 
-fn search(
+pub(crate) fn search(
     worker: &mut Worker,
     pos: &Position,
     history: &[u64],
@@ -478,6 +478,8 @@ fn sibling(
         }
         let (reply, score) =
             search(worker, &side, history, cfg.sibling_nodes, cfg.sibling_settle, Some(&mut spent.side));
+        let which = if score.abs() >= MATE_IN_MAX { 0 } else if side.in_check() { 1 } else if reply.is_noisy() { 2 } else { 3 };
+        SIDE_FATE[which].fetch_add(1, Relaxed);
         if score.abs() >= MATE_IN_MAX {
             break;
         }
@@ -529,6 +531,7 @@ fn play_game(
         return None;
     }
     let (_, opening_score) = search(worker, &pos, &history, cfg.nodes, cfg.settle, Some(&mut spent.game));
+    OPENINGS[(opening_score.abs() > cfg.max_opening_score) as usize].fetch_add(1, Relaxed);
     if opening_score.abs() > cfg.max_opening_score {
         return None;
     }
@@ -537,9 +540,13 @@ fn play_game(
     let mut explored = false;
     let mut beside: Vec<u8> = Vec::new();
     let mut beside_moves: Vec<u8> = Vec::new();
+    let mut reason = "";
+    let mut end_fen = String::new();
+    let mut tail_scores: Vec<i32> = Vec::new();
     let result: u8 = loop {
         let ply = history.len();
         if pos.legal_moves().len == 0 {
+            reason = if pos.in_check() { "mate" } else { "stalemate" };
             break if !pos.in_check() {
                 1
             } else if pos.stm == WHITE {
@@ -553,16 +560,28 @@ fn play_game(
             || history.iter().rev().take(pos.halfmove as usize).filter(|&&h| h == pos.hash).count() >= 2
             || ply >= cfg.max_plies
         {
+            reason = if pos.halfmove >= 100 {
+                "fifty"
+            } else if pos.is_insufficient_material() {
+                "material"
+            } else if ply >= cfg.max_plies {
+                "maxply"
+            } else {
+                "repetition"
+            };
             break 1;
         }
 
         let (best, score) = search(worker, &pos, &history, cfg.nodes, cfg.settle, Some(&mut spent.game));
         let white_score = if pos.stm == WHITE { score } else { -score };
+        tail_scores.push(white_score);
 
         // Decisive or dead-drawn games are stopped early.
         if score.abs() >= cfg.win_score {
             win_run += 1;
             if win_run >= cfg.win_plies || score.abs() >= MATE_IN_MAX {
+                reason = if score.abs() >= MATE_IN_MAX { "matescore" } else { "winadj" };
+                end_fen = pos.fen();
                 break if white_score > 0 { 2 } else { 0 };
             }
         } else {
@@ -571,6 +590,8 @@ fn play_game(
         if ply >= cfg.draw_from_ply && score.abs() <= cfg.draw_score {
             draw_run += 1;
             if draw_run >= cfg.draw_plies {
+                reason = "drawadj";
+                end_fen = pos.fen();
                 break 1;
             }
         } else {
@@ -616,7 +637,77 @@ fn play_game(
     // ply counter no longer rising, and these keep their own scores.
     records.extend_from_slice(&beside);
     moves.extend_from_slice(&beside_moves);
+    if let Some(log) = END_LOG.get() {
+        if end_fen.is_empty() {
+            end_fen = pos.fen();
+        }
+        let tail: Vec<String> = tail_scores.iter().rev().take(12).map(|s| s.to_string()).collect();
+        let line = format!(
+            "{reason}\t{result}\t{}\t{}\t{}\t{end_fen}\t{}\n",
+            history.len(),
+            (records.len() - beside.len()) / RECORD_SIZE,
+            beside.len() / RECORD_SIZE,
+            tail.join(",")
+        );
+        log.lock().unwrap().write_all(line.as_bytes()).unwrap();
+    }
     Some(result)
+}
+
+/// Autopsy logs: one line per game (`DA_ENDS=path`), and a sample of the
+/// positions the search evaluates (`DA_NODES=path:rate`, one in `rate`).
+pub static END_LOG: std::sync::OnceLock<Mutex<std::fs::File>> = std::sync::OnceLock::new();
+static NODE_LOG: std::sync::OnceLock<Mutex<std::io::BufWriter<std::fs::File>>> = std::sync::OnceLock::new();
+static SIDE_FATE: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static OPENINGS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+static NODE_RATE: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    static NODE_RNG: std::cell::Cell<u64> = const { std::cell::Cell::new(0x1234_5678_9abc_def1) };
+}
+
+pub fn open_autopsy_logs() {
+    if let Ok(path) = std::env::var("DA_ENDS") {
+        let f = OpenOptions::new().create(true).append(true).open(path).unwrap();
+        let _ = END_LOG.set(Mutex::new(f));
+    }
+    if let Ok(spec) = std::env::var("DA_NODES") {
+        let (path, rate) = spec.rsplit_once(':').unwrap();
+        let f = OpenOptions::new().create(true).append(true).open(path).unwrap();
+        let _ = NODE_LOG.set(Mutex::new(std::io::BufWriter::new(f)));
+        NODE_RATE.store(rate.parse().unwrap(), Relaxed);
+    }
+}
+
+pub fn flush_autopsy_logs() {
+    if let Some(l) = NODE_LOG.get() {
+        l.lock().unwrap().flush().unwrap();
+    }
+}
+
+/// `kind` 0: a node of the main search, 1: of quiescence. Byte 26 gets the
+/// kind, bytes 24..26 the raw evaluation from White's point of view.
+#[inline(always)]
+pub fn sample_node(pos: &Position, eval: i32, ply: usize, kind: u8) {
+    let rate = NODE_RATE.load(Relaxed);
+    if rate == 0 {
+        return;
+    }
+    let x = NODE_RNG.with(|c| {
+        let mut x = c.get();
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        c.set(x);
+        x
+    });
+    if x % rate != 0 {
+        return;
+    }
+    let white = if pos.stm == WHITE { eval } else { -eval };
+    let mut r = pack(pos, white, ply);
+    r[26] = kind;
+    NODE_LOG.get().unwrap().lock().unwrap().write_all(&r).unwrap();
 }
 
 /// Opens `<file>.moves` with exactly one entry per record already in
@@ -793,6 +884,7 @@ pub fn run(args: &[String]) {
             s.min_nodes, side.min_nodes, s.iterations, s.margin
         );
     }
+    open_autopsy_logs();
     let start = std::time::Instant::now();
 
     std::thread::scope(|scope| {
@@ -854,6 +946,10 @@ pub fn run(args: &[String]) {
             }
         }
     });
+    flush_autopsy_logs();
+    println!("side searches: mate {}, in check {}, capture pending {}, kept {}; openings kept {}, rejected {}",
+        SIDE_FATE[0].load(Relaxed), SIDE_FATE[1].load(Relaxed), SIDE_FATE[2].load(Relaxed), SIDE_FATE[3].load(Relaxed),
+        OPENINGS[0].load(Relaxed), OPENINGS[1].load(Relaxed));
     let _ = std::fs::remove_file(&stop_file);
     report(&totals, start);
 }

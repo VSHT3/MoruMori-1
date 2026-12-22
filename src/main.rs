@@ -1,8 +1,10 @@
 mod attacks;
+mod autopsy;
 mod bench;
 mod datagen;
 mod eval;
 mod journal;
+mod leaf;
 mod nnue;
 mod params;
 mod play;
@@ -67,6 +69,8 @@ fn main() {
         Some("openings") => datagen::openings(),
         Some("openings2") => datagen::openings2(&args[1..]),
         Some("relabel") => relabel::run(&args[1..]),
+        Some("replay") => autopsy::run(&args[1..]),
+        Some("leaves") => leaf::run(&args[1..]),
         Some("review") => {
             if let Err(e) = review::run(&args[1..]) {
                 eprintln!("{e}");

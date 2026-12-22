@@ -10,6 +10,7 @@ use crate::nnue::{self, Accumulators};
 use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
+use crate::leaf::{self, Leaf, Ret};
 use crate::types::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
@@ -172,6 +173,9 @@ pub struct Worker {
     node_time: u64,
     /// Root score of the previous search, for the time manager.
     prev_score: i32,
+    /// The leaf the last finished call's value rests on.
+    ret: Ret,
+    pub track: leaf::Tracker,
 }
 
 #[inline(always)]
@@ -564,6 +568,8 @@ impl Worker {
             stopped: false,
             node_time: 0,
             prev_score: NO_SCORE,
+            ret: Err(leaf::NO_OTHER),
+            track: leaf::Tracker::default(),
         }
     }
 
@@ -584,6 +590,7 @@ impl Worker {
     /// evaluation.
     #[inline(always)]
     fn evaluate(&mut self, pos: &Position, ply: usize) -> i32 {
+        self.track.evaluated(pos, ply);
         match nnue::network() {
             Some(net) => self.nnue.evaluate(net, pos, ply),
             None => eval::evaluate(pos),
@@ -744,7 +751,44 @@ impl Worker {
         self.pv_len[ply] = child + 1;
     }
 
-    fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
+    /// Stores a score and, if the table took it, its leaf.
+    #[allow(clippy::too_many_arguments)]
+    fn store(&mut self, hash: u64, mv: Move, score: i32, raw: i32, depth: i32, bound: u8, pv: bool, ply: usize, ret: Ret) {
+        self.sh.tt.store(hash, mv, score, raw, depth, bound, pv, ply);
+        if self.sh.tt.probe(hash, ply).is_some_and(|e| e.score == score && e.bound == bound && e.depth == depth) {
+            self.track.keep(hash, score, ret);
+        }
+    }
+
+    fn here(pos: &Position, raw: i32, corrected: i32, value: i32, how: u8) -> Ret {
+        Ok(Leaf { pos: *pos, raw, corrected, value, how, dist: 0, null: false, mixed: false })
+    }
+
+    fn qsearch(&mut self, pos: &Position, alpha: i32, beta: i32, ply: usize) -> i32 {
+        let value = self.qsearch_inner(pos, alpha, beta, ply);
+        if !self.stopped {
+            let ret = self.ret;
+            self.track.finished(pos.stm, value, 0, ply, &ret);
+        }
+        value
+    }
+
+    fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
+        if depth <= 0 {
+            return self.qsearch(pos, alpha, beta, ply);
+        }
+        let test = !self.stack[ply + SS].excluded.is_none();
+        self.track.singular += test as u32;
+        let value = self.search_inner(pos, alpha, beta, depth, ply, cut_node);
+        if !self.stopped {
+            let ret = self.ret;
+            self.track.finished(pos.stm, value, depth, ply, &ret);
+        }
+        self.track.singular -= test as u32;
+        value
+    }
+
+    fn qsearch_inner(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
         if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
@@ -755,9 +799,11 @@ impl Worker {
         }
         self.seldepth = self.seldepth.max(ply);
         if self.is_draw(pos, ply) {
+            self.ret = Err(leaf::NO_DRAW);
             return 0;
         }
         if ply >= MAX_PLY - 1 {
+            self.ret = Err(leaf::NO_OTHER);
             return if pos.in_check() { 0 } else { self.evaluate(pos, ply) };
         }
         let pv_node = beta - alpha > 1;
@@ -772,12 +818,14 @@ impl Worker {
                     || (e.bound == BOUND_LOWER && e.score >= beta)
                     || (e.bound == BOUND_UPPER && e.score <= alpha))
             {
+                self.ret = self.track.find(pos.hash, e.score);
                 return e.score;
             }
         }
 
         let (raw_eval, static_eval);
         let mut best;
+        let mut best_ret: Ret = Err(leaf::NO_MATE);
         if in_check {
             raw_eval = NO_SCORE;
             static_eval = NO_SCORE;
@@ -789,12 +837,14 @@ impl Worker {
             };
             static_eval = self.corrected(pos, raw_eval);
             best = static_eval;
+            best_ret = Self::here(pos, raw_eval, static_eval, static_eval, 0);
             if let Some(e) = entry {
                 if e.bound == BOUND_EXACT
                     || (e.bound == BOUND_LOWER && e.score > best)
                     || (e.bound == BOUND_UPPER && e.score < best)
                 {
                     best = e.score;
+                    best_ret = self.track.find(pos.hash, e.score);
                 }
             }
             if best >= beta {
@@ -802,8 +852,9 @@ impl Worker {
                     best = (best + beta) / 2;
                 }
                 if entry.is_none_or(|e| e.bound == BOUND_NONE) {
-                    self.sh.tt.store(pos.hash, Move::NONE, best, raw_eval, 0, BOUND_LOWER, false, ply);
+                    self.store(pos.hash, Move::NONE, best, raw_eval, 0, BOUND_LOWER, false, ply, best_ret);
                 }
+                self.ret = best_ret;
                 return best;
             }
             alpha = alpha.max(best);
@@ -844,7 +895,10 @@ impl Worker {
                                 SEE_VALUE[pos.piece_on(mv.to()) % 6]
                             };
                         if gain <= alpha {
-                            best = best.max(gain);
+                            if gain > best {
+                                best = gain;
+                                best_ret = Err(leaf::NO_FUTILITY);
+                            }
                             continue;
                         }
                     }
@@ -869,6 +923,7 @@ impl Worker {
             }
             if score > best {
                 best = score;
+                best_ret = leaf::step(self.ret, false);
                 if score > alpha {
                     best_move = mv;
                     alpha = score;
@@ -884,6 +939,7 @@ impl Worker {
         self.keys.pop();
 
         if in_check && tried == 0 {
+            self.ret = Err(leaf::NO_MATE);
             return -MATE + ply as i32;
         }
         if f_fh_damp() != 0 && best >= beta && best.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
@@ -896,12 +952,13 @@ impl Worker {
         } else {
             BOUND_UPPER
         };
-        self.sh.tt.store(pos.hash, best_move, best, raw_eval, 0, bound, false, ply);
+        self.store(pos.hash, best_move, best, raw_eval, 0, bound, false, ply, best_ret);
+        self.ret = best_ret;
         best
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn search(
+    fn search_inner(
         &mut self,
         pos: &Position,
         mut alpha: i32,
@@ -910,9 +967,6 @@ impl Worker {
         ply: usize,
         cut_node: bool,
     ) -> i32 {
-        if depth <= 0 {
-            return self.qsearch(pos, alpha, beta, ply);
-        }
         self.pv_len[ply] = 0;
         self.nodes += 1;
         if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
@@ -929,15 +983,18 @@ impl Worker {
 
         if !root {
             if self.is_draw(pos, ply) {
+                self.ret = Err(leaf::NO_DRAW);
                 return 0;
             }
             if ply >= MAX_PLY - 1 {
+                self.ret = Err(leaf::NO_OTHER);
                 return if in_check { 0 } else { self.evaluate(pos, ply) };
             }
             // No line from here can beat a mate already found closer to the root.
             alpha = alpha.max(-MATE + ply as i32);
             beta = beta.min(MATE - ply as i32 - 1);
             if alpha >= beta {
+                self.ret = Err(leaf::NO_MATE);
                 return alpha;
             }
         }
@@ -954,12 +1011,14 @@ impl Worker {
                     || (e.bound == BOUND_LOWER && e.score >= beta)
                     || (e.bound == BOUND_UPPER && e.score <= alpha))
             {
+                self.ret = self.track.find(pos.hash, e.score);
                 return e.score;
             }
         }
 
         // Static evaluation, and a sharper estimate when the table has one.
         let (raw_eval, static_eval, mut eval);
+        let mut from_table = false;
         if in_check {
             raw_eval = NO_SCORE;
             static_eval = NO_SCORE;
@@ -985,6 +1044,7 @@ impl Worker {
                     || (e.bound == BOUND_UPPER && e.score < eval)
                 {
                     eval = e.score;
+                    from_table = true;
                 }
             }
         }
@@ -1032,7 +1092,13 @@ impl Worker {
                 && eval < MATE_IN_MAX
                 && beta > -MATE_IN_MAX
             {
-                return (eval + beta) / 2;
+                let value = (eval + beta) / 2;
+                self.ret = if from_table {
+                    leaf::mixed(self.track.find(pos.hash, eval))
+                } else {
+                    Self::here(pos, raw_eval, static_eval, value, 1)
+                };
+                return value;
             }
 
             // Razoring: so far behind that only tactics could help.
@@ -1063,6 +1129,7 @@ impl Worker {
                 self.keys.push(pos.hash);
                 let mut score = -self.search(&next, -beta, -beta + 1, depth - r, ply + 1, !cut_node);
                 self.keys.pop();
+                let null_ret = leaf::step(self.ret, true);
                 if self.stopped {
                     return 0;
                 }
@@ -1071,6 +1138,7 @@ impl Worker {
                         score = beta;
                     }
                     if depth < 14 || self.nmp_min_ply != 0 {
+                        self.ret = null_ret;
                         return score;
                     }
                     // Deep nodes: confirm with a real search, null move disabled,
@@ -1082,6 +1150,7 @@ impl Worker {
                         return 0;
                     }
                     if verified >= beta {
+                        self.ret = null_ret;
                         return score;
                     }
                 }
@@ -1118,7 +1187,9 @@ impl Worker {
                     }
                     if score >= pc_beta {
                         self.keys.pop();
-                        self.sh.tt.store(pos.hash, mv, score, raw_eval, depth - 3, BOUND_LOWER, tt_pv, ply);
+                        let ret = leaf::step(self.ret, false);
+                        self.store(pos.hash, mv, score, raw_eval, depth - 3, BOUND_LOWER, tt_pv, ply, ret);
+                        self.ret = ret;
                         return score;
                     }
                 }
@@ -1136,6 +1207,7 @@ impl Worker {
         self.stack[s].threats = threats;
         let mut picker = Picker::new(tt_move, self.stack[s].killer, false, rows, threats);
         let mut best_score = -INF;
+        let mut best_ret: Ret = Err(leaf::NO_OTHER);
         let mut best_move = Move::NONE;
         let mut tried = 0usize;
         let mut quiets = [Move::NONE; 64];
@@ -1222,6 +1294,7 @@ impl Worker {
                     } else if s_beta >= beta {
                         // Even without the hash move something beats beta.
                         self.keys.pop();
+                        self.ret = leaf::mixed(self.ret);
                         return s_beta;
                     } else if e.score >= beta {
                         ext = -2;
@@ -1297,6 +1370,7 @@ impl Worker {
 
             if score > best_score {
                 best_score = score;
+                best_ret = leaf::step(self.ret, false);
                 if score > alpha {
                     best_move = mv;
                     alpha = score;
@@ -1327,6 +1401,7 @@ impl Worker {
         self.keys.pop();
 
         if tried == 0 {
+            self.ret = Err(if in_check { leaf::NO_MATE } else { leaf::NO_DRAW });
             return if !excluded.is_none() {
                 alpha
             } else if in_check {
@@ -1386,7 +1461,7 @@ impl Worker {
             } else {
                 BOUND_UPPER
             };
-            self.sh.tt.store(pos.hash, best_move, best_score, raw_eval, depth, bound, tt_pv, ply);
+            self.store(pos.hash, best_move, best_score, raw_eval, depth, bound, tt_pv, ply, best_ret);
 
             // Teach the correction tables how far off the static evaluation was.
             if !in_check
@@ -1398,6 +1473,7 @@ impl Worker {
                 self.update_correction(pos, best_score - static_eval, depth);
             }
         }
+        self.ret = best_ret;
         best_score
     }
 

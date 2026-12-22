@@ -42,7 +42,7 @@ use std::sync::Mutex;
 
 pub const SIDE_SIZE: usize = 8;
 
-fn record_position(r: &[u8]) -> Position {
+pub(crate) fn record_position(r: &[u8]) -> Position {
     let occ = u64::from_le_bytes(r[0..8].try_into().unwrap());
     let mut board = [b'.'; 64];
     let (mut bits, mut i) = (occ, 0);
@@ -81,13 +81,13 @@ fn ply(r: &[u8]) -> u16 {
     u16::from_le_bytes([r[30], r[31]])
 }
 
-fn beside(r: &[u8]) -> bool {
+pub(crate) fn beside(r: &[u8]) -> bool {
     r[27] & SIBLING_FLAG != 0
 }
 
 /// Start of every game in `data` (records), as the trainer's `look_ahead`
 /// sees them, plus the end.
-fn games(data: &[u8]) -> Vec<usize> {
+pub(crate) fn games(data: &[u8]) -> Vec<usize> {
     let n = data.len() / RECORD_SIZE;
     let rec = |i: usize| &data[i * RECORD_SIZE..(i + 1) * RECORD_SIZE];
     let mut starts = vec![0];

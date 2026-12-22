@@ -1026,11 +1026,12 @@ impl Worker {
             }
 
             // Null move: if passing still beats beta, the position is too good.
-            // Not where the hash move is about to be tested: whether it is the
-            // only good move, or one of several that beat beta, says more
-            // about this node than whether it could afford to pass.
+            // Except when the hash move can still be tested for being the only
+            // good one but, its search being three plies shallower, not in the
+            // next iteration: a null move cut leaves no entry behind, so on a
+            // line that keeps failing high the question would never come up.
             if depth >= 3
-                && !test_singular
+                && !(test_singular && entry.is_some_and(|e| e.depth == depth - 3))
                 && (f_nmp_cut() == 0 || cut_node)
                 && eval >= beta
                 && static_eval >= beta - nmp_margin_depth() * depth + nmp_margin_base()

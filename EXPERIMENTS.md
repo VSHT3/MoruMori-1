@@ -94,6 +94,7 @@ marked *uncertain*.
 | `lmp_mul` 130 (late-move pruning counts up 30%) | -1.23 +/- 4.86 node clock 10+0.1, 4,820 games (H0) | rejected |
 | `f_nmp_fl`: a null move that only just failed low searches one ply shallower | -20.02 +/- 11.85 node clock 10+0.1, 782 games (H0) | rejected |
 | `improving` also when the static evaluation reaches beta (Stockfish ecf5646f) | -3.82 +/- 5.13 node clock 10+0.1, 4,000 games (H0) | rejected |
+| Quiescence futility counts 60% of the victim (`test/capture-aware-a`), both sides with `rv768-n` | +5.6 +/- 5.1 node clock 10+0.1 (4,000 games), LLR 1.17 of `0 20` | open; only of use with a net trained on captures |
 | "Slow brain": a large network asked at deep nodes only, its correction inherited by the subtree; ceiling test with our own search as the stand-in | -298 +/- 12 inherited, +0.7 +/- 7.1 at the asked node only, node clock 10+0.1 (2,000 games each) | rejected |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
 
@@ -1929,7 +1930,9 @@ Recipe, loss, schedule.
 | Passes: 16, 24, 32 | more passes helped only at too low a rate | adopted 16 |
 | Weight decay (`--weight-decay`) | 0.1 about +15; 0.3 -75 | adopted 0.1 |
 | Reviving dead products (`grow.py`, `--revive`): 0.2.9's last stage repeated with its 105 dead products filled | **+10.3 +/- 5.0** node clock 10+0.1 (4,000 games, H1) | adopted for the next net |
-| A labeller on all 5,000-node data (2.06B positions instead of 256M, captures included) | error against results 5.70% under the look-ahead score's, the old one 1.88% (9.0M held-out positions) | its students are in training |
+| A labeller on all 5,000-node data (2.06B positions instead of 256M) as teacher of the revived net's last stage (`rv768-q`) | **+17.9 +/- 5.3** over 0.2.9, node clock 10+0.1 (4,000 games, H1); the revived net with the old labeller +10.3 +/- 5.0 | best net so far |
+| The same stage with positions whose best move is a capture kept (`rv768-n`, `--keep-noisy`) | +8.2 +/- 5.2 over 0.2.9 (4,000 games): about 10 less than without them | rejected for now |
+| Results of false draws left out (default since `a08f015`) | a labeller on clean results: 2.84% under the look-ahead score's error against 2.06% | adopted; its students are in training |
 | Hindsight: a teacher that also reads the scores of the next 8 or 24 records | students worse at 6M and 25M positions, level at 100M and 212M | rejected (offline) |
 | Look-ahead targets (`--lookahead`) | 0.9 with decay about +22 | adopted 0.9 |
 | Loss shape (squash scale, cut-off, power) | nothing | rejected |
@@ -2785,12 +2788,41 @@ Recipe, loss, schedule.
   against 0.003179, 0 dead at the end, exact, bench 1020995. Against 0.2.9,
   each at its runner's rate, node clock 10+0.1, Hash 64, book v4, free lane
   run 51070480528, 4,000 games: **+10.34 +/- 5.04**, Ptnml [7, 347, 1180,
-  452, 14], LLR 7.99 of `0 20`, no time losses. Not played at 60+0.6: nets
-  that build on it are.
+  452, 14], LLR 7.99 of `0 20`, no time losses. Not played at 60+0.6.
 - Verdict: adopted for the next net. Code: `e2e0968`.
 - To extend: the cause. Decay 0.1 at rate 4e-3 was chosen on 32M positions
   (31,000 steps); over the 2.9M steps of a full run it shrinks a weight
   without gradient by e^-586. A smaller decay is not tested at this length.
+
+### A labeller on all 5,000-node data, captures in training, false draws
+
+- Date: 2026-12-22. Alex's agent.
+- `lab2048-v027`, teacher of 0.2.8's and 0.2.9's last stage, had seen 256M
+  positions. `lab2048-v028n` is the same labeller on v027 and v028 (2.06B
+  positions, one pass, positions with a capture best included).
+- Students, both from 0.2.9's revived parent with 0.2.9's stage recipe and
+  this teacher, against 0.2.9, each at its runner's rate, node clock 10+0.1,
+  Hash 64, book v4, free lane, 4,000 games each, no time losses:
+  - `rv768-q`, quiet positions as always (run 51097649174): **+17.91 +/-
+    5.27**, Ptnml [6, 350, 1093, 534, 17], H1.
+  - `rv768-n`, `--keep-noisy` (run 51087121465): **+8.17 +/- 5.16**, Ptnml
+    [7, 379, 1141, 459, 14], H1. Its error on positions with a capture best
+    fell from 140 to 40 (x1e-4 against the score), and the search did not
+    turn that into Elo: quiescence resolves captures anyway, and what the
+    net spends on them it lacks elsewhere. A search change made for it
+    (`test/capture-aware-a`) gave +5.6 +/- 5.1.
+- False draws. Generation v028 often failed to mate with rook against king
+  at its node budget: in one file 1,170 of 93,359 games shuffled on to the
+  fifty-move rule. Drawn games that ended with a lone king against mating
+  material carry 3.4% of v028's quiet positions, 26% of those with five
+  pieces or fewer (v027 0.9%, v029 0.5%). `rv768-n` scored rook against king
+  78 where 0.2.9 says 211, and mated in 50 of 64 starts at 5,000 nodes where
+  0.2.9 mates in all. `train.py` now treats those results as unusable.
+- Correction to a number quoted the same day: on held-out games WITH the
+  false draws `lab2048-v028n` had 5.70% less error than the look-ahead score
+  and the old labeller 1.88%. Without them (8.8M positions, 97,469 games) it
+  is 2.06% against 1.13%, and a labeller trained without them (`labc`)
+  2.84%. Most of the first figure was the false draws, learned.
 
 ### Hindsight teachers (2026-12-22)
 
@@ -3813,6 +3845,23 @@ node count unchanged unless noted.
 | Threat build: the 46 MB threat table on small pages (as on Windows) | -1.3% against huge pages (x86, 9 runs) | measurement: nothing to fix |
 | Threat trainer: one Triton kernel finds both views' threats; both sides' threat rows in one call; AdamW and clip fused for the threat rows | 0.76M -> 1.10M positions/s without a teacher, 0.54M -> 0.74M with one (A10); same features and bit-equal optimiser | adopted on `speed/threats-all` |
 | Sharded node-clock matches on GitHub Actions (`scripts/gha_match.py`, `.github/workflows/match.yml`) | free on the public repository; about 1,000 games an hour at 60+0.6 over 20 runners (estimate); combiner reproduces fastchess's normalised SPRT exactly | adopted |
+
+### Fewer mispredicted branches (`speed/branchless`)
+
+- Date: 2026-12-22. Alex's agent.
+- What: three exact changes. The first layer lists its non-zero blocks
+  without branches; threat changes are found without branches and indexed
+  for both views in one pass; the picker keeps score and slot in one key and
+  moves are written four at a time.
+- Measured: bench 992849 unchanged. i7-12700H: 10.7% fewer cycles a node with
+  one process a core, 5.8% with two, mispredicted branches down 39%. Ten
+  GitHub runners (EPYC 7763, 9V45, 9V74, Xeon 6975P-C): 1.074 to 1.093 times
+  the nodes a second, median **1.089** (run 51105601636). M3: 1.02.
+- Tried and dropped: threat changes found only when needed (level), several
+  plies merged into one update (8% worse), hash probes without branches (1%
+  worse), a loop-free piece choice in the exchange evaluation (level). PGO
+  gains under 1% on this source.
+- Verdict: adopted, `70af02c`.
 
 ### Move picking and feature indexing
 

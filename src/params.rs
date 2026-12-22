@@ -77,6 +77,13 @@ params! {
     capt_mult = 340, 100, 900, 25.0;
     capt_sub = 229, -200, 700, 30.0;
     capt_max = 2421, 800, 5000, 160.0;
+    // Share (1/128) of a lesson the continuation and pawn histories take.
+    cont_rate = 128, 12, 128, 7.0;
+    pawn_rate = 128, 12, 128, 7.0;
+    // Percent of a cutoff's lesson a cut from the hash table gives the from-to
+    // history, and costs the early quiet move that led into it.
+    hash_main = 0, 0, 100, 5.0;
+    hash_blame = 0, 0, 100, 5.0;
     // Past the caps above each further ply of depth from the eighth adds this.
     learn_deep = 60, 0, 400, 20.0;
     // Percent of the from-to history kept from one search to the next.
@@ -114,6 +121,11 @@ params! {
     // One result moves a table by (depth + 1) * gain / 16, at most rate, in
     // 1/256ths of the error left; leak (1/256ths) of the entry goes in the
     // same step; no entry grows past cap centipawns.
+    // With a limit (centipawns) an entry adds up the error left instead of
+    // following it, and leaks only in proportion to each step.
+    corr_limit = 0, 0, 127, 5.0;
+    // Slots a side of each table, as a power of two.
+    corr_bits = 14, 12, 16;
     corr_gain = 16, 4, 160, 6.0;
     corr_rate = 16, 6, 160, 6.0;
     corr_leak = 256, 0, 400, 20.0;

@@ -174,7 +174,9 @@ params! {
     eff_child_bad = 800, -500, 3072, 110.0;
     // How far the others fell short when the hash move was tested alone, per
     // 128 centipawns, and moves that already raised alpha.
-    eff_gap = 250, -300, 2000, 80.0;
+    eff_gap = 750, -300, 2000, 80.0;
+    // ... counted up to this shortfall.
+    eff_gap_most = 175, 40, 500, 20.0;
     // Taken off for the moves beside a hash move that proved to be alone.
     eff_alone = 0, -1024, 2048, 100.0;
     eff_raised = 300, -500, 2048, 90.0;

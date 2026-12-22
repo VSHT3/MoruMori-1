@@ -1384,7 +1384,7 @@ impl Worker {
         if !in_check && alpha.abs() < MATE_IN_MAX {
             node += eff_behind() * (alpha - static_eval).clamp(-256, 512) / 256;
         }
-        node += eff_gap() * gap.min(384) / 128 - eff_alone() * (gap > 0) as i32;
+        node += eff_gap() * gap.min(eff_gap_most()) / 128 - eff_alone() * (gap > 0) as i32;
 
         let at = at.unwrap_or_else(|| self.lookup(pos, ply));
         self.stack[s].threats = at.danger.by_any;

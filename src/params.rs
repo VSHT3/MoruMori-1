@@ -124,7 +124,7 @@ params! {
     lmp_base = 3, 0, 12, 0.7;
     lmp_mul = 100, 40, 250, 8.0;
     // ... and never more than this many, however deep.
-    lmp_top = 400, 20, 400, 6.0;
+    lmp_top = 40, 20, 400, 6.0;
     // History pruning threshold per ply (negated).
     hist_prune = 4165, 1500, 8000, 300.0;
     // How strongly history moves the depth the pruning rules see, in 1/1024 ply

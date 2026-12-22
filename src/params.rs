@@ -173,9 +173,9 @@ params! {
     // the evaluation after it against alpha (per 128 centipawns), and what
     // the hash table knows of the position it leads to.
     eff_cutoffs = 280, 0, 900, 40.0;
-    eff_after = 500, -300, 1500, 70.0;
-    eff_child_good = 900, -500, 3072, 110.0;
-    eff_child_bad = 800, -500, 3072, 110.0;
+    eff_after = 0, -300, 1500, 70.0;
+    eff_child_good = 0, -500, 3072, 110.0;
+    eff_child_bad = 0, -500, 3072, 110.0;
     // How far the others fell short when the hash move was tested alone, per
     // 128 centipawns, and moves that already raised alpha.
     eff_gap = 250, -300, 2000, 80.0;
@@ -192,8 +192,8 @@ params! {
     eff_many = 0, 0, 256, 10.0;
     // Share (1/128) of the effort spared that late moves get back at a node of
     // the principal variation, and at one that once was.
-    eff_pv_share = 44, 0, 128, 8.0;
-    eff_ttpv_share = 30, 0, 128, 8.0;
+    eff_pv_share = 12, 0, 128, 8.0;
+    eff_ttpv_share = 6, 0, 128, 8.0;
     // Added to the first look at a PV node after all limits: to every move,
     // and to the second to fifth once more.
     eff_pv_first = 0, 0, 3072, 110.0;
@@ -304,10 +304,10 @@ params! {
     f_smp_vote = 0, 0, 1;
     // Hash cuts: a fail high asks a ply more depth; near the leaves the score
     // has to agree with the expected node type.
-    f_tt_high = 0, 0, 1;
-    f_tt_agree = 0, 0, 1;
+    f_tt_high = 1, 0, 1;
+    f_tt_agree = 1, 0, 1;
     // Part plies of a first look are rounded up, not by chance.
-    f_part_plies = 0, 0, 1;
+    f_part_plies = 1, 0, 1;
     f_killer = 1, 0, 1;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;

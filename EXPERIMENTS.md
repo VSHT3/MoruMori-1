@@ -100,7 +100,9 @@ marked *uncertain*.
 | "Slow brain": a large network asked at deep nodes only, its correction inherited by the subtree; ceiling test with our own search as the stand-in | -298 +/- 12 inherited, +0.7 +/- 7.1 at the asked node only, node clock 10+0.1 (2,000 games each) | rejected |
 | Pruning, singular extensions and depth limits of the old search crossed in one table: margins halved, extensions strong, no depth limit | -15.2 +/- 8.0, -6.0 +/- 8.0, -4.1 +/- 8.7; margins and extensions together -22.0 +/- 15.3 (100,000 nodes, 3,976 games) | rejected |
 | A new search written as a whole, first author (`search/v2a` `7bb804a`) | +42.6 +/- 19.5 at 20,000 nodes, +28.7 +/- 19.4 at 100,000, **-0.1 +/- 4.9** node clock 10+0.1 (4,000 games) | rejected as it stood |
-| A new search written as a whole, second author (`search/v2b` `96f4552`) | +86.0 +/- 16.4 at 20,000 nodes, +56.8 +/- 16.1 at 100,000, **+7.4 +/- 5.0** node clock 10+0.1 at 0.849 of main's speed (4,000 games, H1) | being developed |
+| A new search written as a whole, second author (`search/v2b` `96f4552`) | +86.0 +/- 16.4 at 20,000 nodes, +56.8 +/- 16.1 at 100,000, **+7.4 +/- 5.0** node clock 10+0.1 at 0.849 of main's speed (4,000 games, H1) | superseded by the next row |
+| The same search, second structure (`search/v2b-next` `85449bd`): reverse futility repaired, no margin with a flat ceiling | +66.8 +/- 17.0 at 100,000 nodes (500 games), **+19.8 +/- 5.0** node clock 10+0.1 at 0.84 of main's speed (4,000 games, H1) | to be tuned, then main's search |
+| In the old search: the singular question before the null move, multi-cut on the measured score (`test/sing-first`) | +19.3 [+3.8, +34.9] at 400,000 nodes (243 pairs), +2.1 +/- 5.1 node clock 10+0.1 (4,000 games, H0) | rejected |
 | `search/v2a` without depth limits on pruning (`test/v2a-uncapped`), four changes at once | -50.8 [-79.5, -22.8] at 400,000 nodes (93 pairs) | rejected as a package; the parts not known |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
 
@@ -1214,6 +1216,17 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - What misled us, each measured the same day: the size of the tree
   (`v2a-uncapped` saved 12% of the nodes to depth 22 and lost 51), the rate
   of cuts that look wrong (0.1% there), and any match at 20,000 nodes.
+- The second structure of `v2b` (`85449bd`): Ptnml [6, 309, 1144, 533, 8],
+  no time losses. What changed from the first: main's faster picker and
+  network code; a reverse-futility margin that could turn negative at depth
+  1 repaired (+12.6 +/- 12.0 alone at 100,000 nodes); pruning margins grow
+  with depth without a ceiling. With flat ceilings the same search was only
+  +27.9 +/- 19.9 at 100,000 nodes. A tracer that walks our tree from a wrong
+  move down to the rule that removed the right one had found the reason: a
+  cap on what a quiet move may lose by exchange hid a sacrifice that mates,
+  whatever the depth.
+- Two of its ideas put alone into the old search (`test/sing-first`) gave
+  nothing on the clock: they pay inside the whole.
 - Lesson: judge a change to the search at 400,000 nodes a move or more, or
   on the clock.
 
@@ -2030,9 +2043,13 @@ Recipe, loss, schedule.
 | Passes: 16, 24, 32 | more passes helped only at too low a rate | adopted 16 |
 | Weight decay (`--weight-decay`) | 0.1 about +15; 0.3 -75 | adopted 0.1 |
 | Reviving dead products (`grow.py`, `--revive`): 0.2.9's last stage repeated with its 105 dead products filled | **+10.3 +/- 5.0** node clock 10+0.1 (4,000 games, H1) | adopted for the next net |
-| A labeller on all 5,000-node data (2.06B positions instead of 256M) as teacher of the revived net's last stage (`rv768-q`) | **+17.9 +/- 5.3** over 0.2.9, node clock 10+0.1 (4,000 games, H1); the revived net with the old labeller +10.3 +/- 5.0 | best net so far |
+| A labeller on all 5,000-node data (2.06B positions instead of 256M) as teacher of the revived net's last stage (`rv768-q`) | **+17.9 +/- 5.3** over 0.2.9, node clock 10+0.1 (4,000 games, H1); the revived net with the old labeller +10.3 +/- 5.0 | adopted (`ca20641`) |
 | The same stage with positions whose best move is a capture kept (`rv768-n`, `--keep-noisy`) | +8.2 +/- 5.2 over 0.2.9 (4,000 games): about 10 less than without them | rejected for now |
 | Results of false draws left out (default since `a08f015`) | a labeller on clean results: 2.84% under the look-ahead score's error against 2.06% | adopted; its students are in training |
+| Only the layers after the products of `rv768-q` tuned again, with the loss in winning chances (`headk110`: squared, K = 110; `headce`: cross-entropy) | 1.7 to 1.8% less error on results of held-out games; +0.6 +/- 5.1 and -1.0 +/- 5.1 against `rv768-q`, node clock 10+0.1 (4,000 games each, H0) | rejected |
+| The mean of two finished nets as only target of a stage (`mean2`, `--teacher A,B`) | the mean itself has 5.7 points less error than `rv768-q`, its student 1.0% +/- 1.5 | rejected before games |
+| Less weight decay (0.003) for one pass over the base data (`wdA`) | weights four to nine times larger, no dead units, 7.9% +/- 3.0 more error than its parent | rejected (one arm, no partner run) |
+| Loss scale 110 or 200 from scratch, 198M positions, 6 passes (one seed each) | better on results of held-out games (-0.7%, -0.6%), not better against deep searches, 110 worse inside the tree (+3.4% +/- 2.5) | not adopted |
 | Hindsight: a teacher that also reads the scores of the next 8 or 24 records | students worse at 6M and 25M positions, level at 100M and 212M | rejected (offline) |
 | Look-ahead targets (`--lookahead`) | 0.9 with decay about +22 | adopted 0.9 |
 | Loss shape (squash scale, cut-off, power) | nothing | rejected |
@@ -2923,6 +2940,28 @@ Recipe, loss, schedule.
   and the old labeller 1.88%. Without them (8.8M positions, 97,469 games) it
   is 2.06% against 1.13%, and a labeller trained without them (`labc`)
   2.84%. Most of the first figure was the false draws, learned.
+
+### Better on results, level in games: heads tuned with another loss (2026-12-22)
+
+- Date: 2026-12-22. Alex's agent.
+- Why: the trainer squashes scores at K = 400, results follow them at about
+  K = 110. So a squared centipawn error counts about 5 times too much at
+  +2.5 pawns and 28 times at +5 for what the search asks of the evaluation
+  (measured on the bounds of 11,998 evaluated nodes).
+- What: the layers after the products of `rv768-q`, tuned again towards the
+  labeller `labc` on 10M positions, everything before them frozen.
+- Result: better than `rv768-q` on every held-out ruler we then had, results
+  of games included, and level in games: `headk110` Ptnml [4, 418, 1154, 415,
+  9], `headce` [5, 431, 1140, 419, 5].
+- Why, as far as measured: against our own 50,000-node searches the heads
+  are 2 to 4% better on positions of games and worse inside the search tree
+  (15.5% and 13.4%; 5.9 +/- 1.5% and 3.9 +/- 1.4% after a free map per piece
+  count, so more than half of it is the size of the numbers).
+- Lesson: no single held-out error follows games. Read a net on three kinds
+  of positions against deep searches of our own: positions of games, one
+  move beside the game, and quiet positions drawn from inside the search.
+  As a gate against clear faults this has also ordered older nets as their
+  matches did; it cannot separate nets closer than about 25 Elo.
 
 ### Hindsight teachers (2026-12-22)
 

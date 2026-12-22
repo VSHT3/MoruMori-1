@@ -87,6 +87,9 @@ params! {
     se_margin = 13, 6, 48, 2.0;
     se_double = 14, 0, 60, 3.0;
     se_triple = 110, 30, 300, 12.0;
+    // Multi-cut on the singular search's score: percent of its lead over beta
+    // that is returned.
+    mc_keep = 50, 0, 100, 8.0;
 
     // Late move reductions: (base + ln(depth) * ln(moves) / div), in hundredths.
     lmr_quiet_base = 75, 0, 250, 9.0;

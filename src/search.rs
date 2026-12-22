@@ -117,6 +117,8 @@ struct Stack {
     /// Number of the move at this ply in its node's move loop (1 for the
     /// first; 0 when ProbCut made it).
     move_count: i32,
+    /// This node is, or once was, on a principal variation.
+    tt_pv: bool,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -130,6 +132,7 @@ const EMPTY_STACK: Stack = Stack {
     cutoffs: 0,
     reduction: 0,
     move_count: 0,
+    tt_pv: false,
 };
 
 pub struct SearchResult {
@@ -155,6 +158,9 @@ pub struct Worker {
     pv_len: [usize; PV_W + 1],
     /// Hashes of every position before the current one (game, then search path).
     pub keys: Vec<u64>,
+    /// Length of `keys` at the last null move on the path: no repetition
+    /// reaches back across it.
+    null_floor: usize,
     root_nodes: Vec<u64>,
     pub nodes: u64,
     seldepth: usize,
@@ -547,6 +553,7 @@ impl Worker {
             pv: vec![Move::NONE; PV_W * PV_W],
             pv_len: [0; PV_W + 1],
             keys: Vec::with_capacity(1024),
+            null_floor: 0,
             root_nodes: vec![0; 4096],
             nodes: 0,
             seldepth: 0,
@@ -708,7 +715,8 @@ impl Worker {
 
     /// Fifty-move rule, bare material, or a repeated position. A repetition
     /// inside the search tree counts at once; one from the game history must
-    /// have occurred twice.
+    /// have occurred twice. Positions from before a null move do not count: no
+    /// game reaches the current one from them.
     fn is_draw(&self, pos: &Position, ply: usize) -> bool {
         if pos.halfmove >= 100 {
             // Checkmate delivered by the hundredth half-move still counts.
@@ -718,7 +726,7 @@ impl Worker {
             return true;
         }
         let n = self.keys.len();
-        let limit = (pos.halfmove as usize).min(n);
+        let limit = (pos.halfmove as usize).min(n - self.null_floor);
         let mut seen = 0;
         let mut d = 4;
         while d <= limit {
@@ -936,7 +944,10 @@ impl Worker {
         let excluded = self.stack[s].excluded;
         let entry = if excluded.is_none() { self.sh.tt.probe(pos.hash, ply) } else { None };
         let tt_move = entry.map_or(Move::NONE, |e| e.mv);
-        let tt_pv = pv_node || entry.is_some_and(|e| e.pv);
+        // A singular search stands for the node it runs in: it reads no hash
+        // entry, but keeps that node's PV flag and static evaluation.
+        let tt_pv = if excluded.is_none() { pv_node || entry.is_some_and(|e| e.pv) } else { self.stack[s].tt_pv };
+        self.stack[s].tt_pv = tt_pv;
         if let Some(e) = entry {
             if !pv_node
                 && e.depth >= depth
@@ -955,6 +966,10 @@ impl Worker {
             raw_eval = NO_SCORE;
             static_eval = NO_SCORE;
             eval = NO_SCORE;
+        } else if !excluded.is_none() {
+            raw_eval = NO_SCORE;
+            static_eval = self.stack[s].static_eval;
+            eval = static_eval;
         } else {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
@@ -962,9 +977,7 @@ impl Worker {
                     let raw = self.evaluate(pos, ply);
                     // Keep it at once: a node cut before its end and visited
                     // again then skips the network.
-                    if excluded.is_none() {
-                        self.sh.tt.store(pos.hash, Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, tt_pv, ply);
-                    }
+                    self.sh.tt.store(pos.hash, Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, tt_pv, ply);
                     raw
                 }
             };
@@ -1052,7 +1065,9 @@ impl Worker {
                 self.stack[s].mv = Move::NONE;
                 self.stack[s].cont = CONT_NONE;
                 self.keys.push(pos.hash);
+                let floor = std::mem::replace(&mut self.null_floor, self.keys.len());
                 let mut score = -self.search(&next, -beta, -beta + 1, depth - r, ply + 1, !cut_node);
+                self.null_floor = floor;
                 self.keys.pop();
                 if self.stopped {
                     return 0;
@@ -1195,11 +1210,16 @@ impl Worker {
                 let e = entry.unwrap();
                 if e.depth >= depth - 3 && e.bound != BOUND_UPPER && e.score.abs() < MATE_IN_MAX {
                     let s_beta = e.score - depth * se_margin() / 16;
+                    // The test's own cutoffs say nothing about this node's moves.
+                    let cutoffs = [0, 1, 2].map(|i| self.stack[s + i].cutoffs);
                     self.stack[s].excluded = mv;
                     self.keys.pop();
                     let score = self.search(pos, s_beta - 1, s_beta, (depth - 1) / 2, ply, cut_node);
                     self.keys.push(pos.hash);
                     self.stack[s].excluded = Move::NONE;
+                    for (i, c) in cutoffs.into_iter().enumerate() {
+                        self.stack[s + i].cutoffs = c;
+                    }
                     if self.stopped {
                         self.keys.pop();
                         return 0;
@@ -1214,6 +1234,11 @@ impl Worker {
                         // Even without the hash move something beats beta.
                         self.keys.pop();
                         return s_beta;
+                    } else if !pv_node && score >= beta && score.abs() < MATE_IN_MAX {
+                        // The bound was below beta, yet the other moves beat
+                        // beta itself: as good a sign of several refutations.
+                        self.keys.pop();
+                        return beta + (score - beta) * mc_keep() / 100;
                     } else if e.score >= beta {
                         ext = -2;
                     } else if cut_node {

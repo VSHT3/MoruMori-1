@@ -63,12 +63,12 @@ params! {
     rfp_square = 0, -8, 200, 8.0;
     rfp_least = 0, 0, 60, 4.0;
     // The margin stops growing here: a lead this large holds at any depth.
-    rfp_flat = 2000, 120, 2000, 20.0;
+    rfp_flat = 240, 120, 2000, 20.0;
     // Reverse futility also at nodes that once were on a principal variation.
     rfp_pv = 1, 0, 1;
     // Reverse futility also when the hash move is quiet.
     rfp_quiet = 0, 0, 1;
-    rfp_max = 8, 4, 30, 0.8;
+    rfp_max = 16, 4, 30, 0.8;
     // More margin for a doubtful evaluation (per 64 cp of correction), and per
     // ply when a piece of ours hangs; percent of the lead that is returned.
     rfp_doubt = 32, 0, 192, 12.0;
@@ -110,9 +110,9 @@ params! {
     // Futility pruning of quiet moves: base + mult * reduced depth.
     fut_base = 94, 20, 250, 12.0;
     fut_mult = 81, 40, 180, 7.0;
-    fut_max = 8, 4, 30, 0.8;
+    fut_max = 30, 4, 30, 0.8;
     // The margin stops growing here.
-    fut_flat = 2000, 150, 2000, 20.0;
+    fut_flat = 300, 150, 2000, 20.0;
     // A node whose quiet moves are skipped scores at least their estimate.
     fut_best = 0, 0, 1;
     fut_doubt = 32, 0, 192, 12.0;
@@ -124,7 +124,7 @@ params! {
     lmp_base = 3, 0, 12, 0.7;
     lmp_mul = 100, 40, 250, 8.0;
     // ... and never more than this many, however deep.
-    lmp_top = 400, 20, 400, 6.0;
+    lmp_top = 40, 20, 400, 6.0;
     // History pruning threshold per ply (negated).
     hist_prune = 4165, 1500, 8000, 300.0;
     // How strongly history moves the depth the pruning rules see, in 1/1024 ply
@@ -132,7 +132,7 @@ params! {
     prune_hist = 60, 0, 200, 9.0;
     // Exchange pruning: quiets lose see_quiet * d^2, captures see_noisy * d.
     see_quiet = 22, 8, 60, 2.5;
-    see_deep = 3000, 60, 3000, 15.0;
+    see_deep = 150, 60, 3000, 15.0;
     see_noisy = 93, 40, 200, 8.0;
     see_noisy_hist = 8, 0, 48, 2.5;
 

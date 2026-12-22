@@ -3,7 +3,7 @@
 
   scripts/gha_match.py dispatch --name NAME --new REF --base REF \
       --new-bench N --base-bench N [--new-net URL|FILE|-] [--base-net ...] \
-      [--tc 60+0.6] [--hash 256] [--shards 20] [--pairs 50] [--seed S]
+      [--tc 60+0.6] [--hash 256] [--shards 20] [--pairs 50] [--seed S] [--equal-nodes]
   scripts/gha_match.py combine RUN_ID [RUN_ID ...] [--elo0 0 --elo1 20]
   scripts/gha_match.py stats LL LD DD+WL WD WW [--elo0 0 --elo1 20]
   scripts/gha_match.py summarize ...     (run by the workflow in each shard)
@@ -12,7 +12,9 @@ dispatch starts the workflow (one job per shard, each playing `pairs` game
 pairs on its own slice of books/MoruMori-v4.epd) and prints the run's id. A
 net given as a local file is uploaded as an asset of the prerelease
 `nets-test` of this repository (made if missing) and passed by its URL; `-`
-plays the net bundled at that ref. combine downloads every shard's summary,
+plays the net bundled at that ref. --equal-nodes gives both sides the
+baseline's node rate, so that a slower candidate is not charged for its
+speed: for experiments, never to accept a change. combine downloads every shard's summary,
 adds the pentanomials and prints Elo, normalised Elo and the SPRT LLR as
 fastchess computes them (model=normalized, alpha = beta = 0.05). stats does
 the same for counts given on the command line, in fastchess's Ptnml(0-2)
@@ -231,7 +233,7 @@ def dispatch(a):
     fields = {
         "name": a.name, "new_ref": pin(a.new), "base_ref": pin(a.base), "new_net": nets["new"], "base_net": nets["base"],
         "new_bench": a.new_bench, "base_bench": a.base_bench, "tc": a.tc, "hash": a.hash,
-        "shards": a.shards, "pairs": a.pairs, "seed": a.seed,
+        "shards": a.shards, "pairs": a.pairs, "seed": a.seed, "equal_nodes": str(a.equal_nodes).lower(),
     }
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
     cmd = ["workflow", "run", WORKFLOW]
@@ -297,6 +299,7 @@ def main():
     d.add_argument("--pairs", default=50, type=int)
     d.add_argument("--seed", default="", help="opening shuffle seed (default: the run id)")
     d.add_argument("--ref", default="", help="branch holding the workflow to run (default: the default branch)")
+    d.add_argument("--equal-nodes", action="store_true", help="both sides at the baseline's node rate")
     d.set_defaults(func=dispatch)
 
     c = sub.add_parser("combine", help="combine the shards of one or more runs")

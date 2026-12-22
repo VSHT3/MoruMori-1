@@ -51,6 +51,10 @@ on:
         description: Opening shuffle seed (empty = the run id)
         required: false
         default: ""
+      equal_nodes:
+        description: "true: both sides at the baseline's NodeTime, so equal clock means equal nodes (speed not charged; experiments only)"
+        required: false
+        default: "false"
 permissions:
   contents: read
 defaults:
@@ -192,6 +196,9 @@ jobs:
             echo "${side^^}_RATE=$(( (nps + 500) / 1000 ))" >> "$GITHUB_ENV"
             echo "$side:"; cat "$RUNNER_TEMP/$side.nps"
           done
+          if [[ ${{ inputs.equal_nodes }} == true ]]; then
+            echo "NEW_RATE=$(( ($(python3 lane/scripts/gha_match.py median-nps < "$RUNNER_TEMP/base.nps") + 500) / 1000 ))" >> "$GITHUB_ENV"
+          fi
           echo "T3=$(date +%s)" >> "$GITHUB_ENV"
       - name: Games
         run: |

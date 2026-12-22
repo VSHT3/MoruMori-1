@@ -181,6 +181,7 @@ fn legality_matches_make() {
             let king_safe = !next.attacked_by(next.king_sq(pos.stm), next.stm, next.occ());
             assert_eq!(pos.is_legal(m), king_safe, "{} in {}", m.to_uci(), pos.fen());
             assert_eq!(pos.key_after(m), next.hash, "{} in {}", m.to_uci(), pos.fen());
+            assert_eq!(pos.table_key_after(m), next.table_key(), "{} in {}", m.to_uci(), pos.fen());
         }
     }
 }

@@ -77,6 +77,8 @@ params! {
     capt_mult = 340, 100, 900, 25.0;
     capt_sub = 229, -200, 700, 30.0;
     capt_max = 2421, 800, 5000, 160.0;
+    // Past the caps above each further ply of depth from the eighth adds this.
+    learn_deep = 60, 0, 400, 20.0;
     // Percent of the from-to history kept from one search to the next.
     hist_keep = 90, 40, 100, 3.0;
     // A cutoff from the hash table teaches this percentage of a searched one.
@@ -93,6 +95,8 @@ params! {
     // cheaper attacker (malus for moving into one), piece value * w / 32.
     order_check = 8542, 0, 24000, 800.0;
     order_threat = 942, 0, 2400, 90.0;
+    // Bonus for attacking a dearer piece from a square no cheaper one attacks.
+    order_attack = 3000, 0, 16000, 600.0;
     // Quiets below this wait until after the losing captures.
     order_late = 14000, 2000, 40000, 1500.0;
     // From this depth on the first few quiets are ordered with a look at the
@@ -111,6 +115,7 @@ params! {
     corr_nonpawn = 230, 0, 600, 24.0;
     corr_minor = 50, 0, 400, 20.0;
     corr_moves = 170, 0, 400, 20.0;
+    corr_moves4 = 80, 0, 400, 20.0;
     // One result moves a table by (depth + 1) * gain / 16, at most rate, in
     // 1/256ths of the error left; leak (1/256ths) of the entry goes in the
     // same step; no entry grows past cap centipawns.
@@ -131,6 +136,8 @@ params! {
     // Facts about the node. Positive terms take depth away.
     eff_cut = 2000, 0, 4096, 130.0;
     eff_cut_blind = 500, 0, 3072, 110.0;
+    eff_all = 0, -1024, 2048, 100.0;
+    eff_in_check = 400, -1000, 2048, 100.0;
     eff_pv = 1000, 0, 3072, 110.0;
     eff_ttpv = 800, 0, 3072, 110.0;
     eff_ttpv_score = 350, -500, 2048, 90.0;
@@ -151,6 +158,7 @@ params! {
     eff_check = 1000, 0, 3072, 110.0;
     // (per 64 centipawns at stake); and for a capture that it takes back.
     eff_danger = 64, -100, 400, 20.0;
+    eff_attack = 300, -500, 2048, 90.0;
     eff_recapture = 600, -500, 2500, 100.0;
     // Facts seen once it is made: cutoffs below (per cutoff past the first),
     // the evaluation after it against alpha (per 128 centipawns), and what

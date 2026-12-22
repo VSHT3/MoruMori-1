@@ -65,6 +65,26 @@ static ZOBRIST: Zobrist = {
     z
 };
 
+/// Keys that set the hash table's entries apart by how far the fifty-move
+/// counter has run: the same placement is worth less, and in the end nothing,
+/// as the draw comes near. One step for every ten half-moves from the
+/// twentieth on, so that ordinary transpositions still meet.
+static COUNTER_KEYS: [u64; 10] = {
+    let mut s = 0x4D6F_7275_4D6F_7269u64;
+    let mut k = [0; 10];
+    let mut i = 1;
+    while i < 10 {
+        k[i] = splitmix(&mut s);
+        i += 1;
+    }
+    k
+};
+
+#[inline(always)]
+fn counter_key(halfmove: usize) -> u64 {
+    COUNTER_KEYS[(halfmove / 10).clamp(1, 10) - 1]
+}
+
 /// Cuckoo tables of reversible moves (after Marcel van Kervinck): for every
 /// non-pawn piece and pair of squares it can move between on an empty board,
 /// the hash change of that move, `piece[a] ^ piece[b] ^ side`, and the two
@@ -594,6 +614,19 @@ impl Position {
             }
         }
         false
+    }
+
+    /// Key of this position in the hash table.
+    #[inline(always)]
+    pub fn table_key(&self) -> u64 {
+        self.hash ^ counter_key(self.halfmove as usize)
+    }
+
+    /// `table_key` of the position `mv` leads to.
+    #[inline(always)]
+    pub fn table_key_after(&self, mv: Move) -> u64 {
+        let resets = mv.is_capture() || self.pieces[PAWN] & bit(mv.from()) != 0;
+        self.key_after(mv) ^ counter_key(if resets { 0 } else { self.halfmove as usize + 1 })
     }
 
     /// Pass the turn. Only valid when not in check.

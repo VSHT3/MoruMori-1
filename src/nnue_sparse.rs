@@ -18,7 +18,9 @@
 //! `integer_eval_sparse` in train/train.py reproduces.
 
 pub use super::L1;
-use super::{HIDDEN, INPUT_BUCKETS, Network, Weight};
+use super::{HIDDEN, INPUT_BUCKETS, Network};
+#[cfg(not(avx512))]
+use super::Weight;
 #[cfg(threats)]
 use super::THREAT_HIDDEN;
 #[cfg(test)]
@@ -71,11 +73,16 @@ const WORDS: usize = (HIDDEN / 4).div_ceil(64);
 /// Where the product of input `byte` is stored. AVX2 packs two vectors of
 /// 16 products lane by lane, which leaves the middle two quarters of every
 /// 32 bytes swapped; the first layer's weights are stored in that same order
-/// instead of the products being put back in theirs. Elsewhere the order is
-/// the input's own.
+/// instead of the products being put back in theirs. AVX-512 does the same
+/// with 64 bytes: of their eighths, the first four go to the first half of
+/// each lane, the others to the second. Elsewhere the order is the input's
+/// own.
 #[inline(always)]
 const fn slot(byte: usize) -> usize {
-    if cfg!(target_feature = "avx2") {
+    if cfg!(avx512) {
+        let eighth = (byte % 64) / 8;
+        byte - 8 * eighth + 8 * [0, 2, 4, 6, 1, 3, 5, 7][eighth]
+    } else if cfg!(target_feature = "avx2") {
         let quarter = (byte % 32) / 8;
         let moved = [0, 2, 1, 3][quarter];
         byte - 8 * quarter + 8 * moved
@@ -187,7 +194,11 @@ pub fn fill(net: &mut Network, body: &[u8], out_scale: u32) -> Result<(), String
 /// The pairwise products of one view's accumulator, to `l1` from `base` on.
 #[inline(always)]
 pub fn transform(acc: &[i16; HIDDEN], l1: &mut Input, base: usize) {
-    #[cfg(target_feature = "avx2")]
+    #[cfg(avx512)]
+    unsafe {
+        avx512::transform(acc.as_ptr(), l1, base)
+    }
+    #[cfg(all(target_feature = "avx2", not(avx512)))]
     unsafe {
         avx2::transform(l1, base, |i| avx2::load(acc.as_ptr().add(i)))
     }
@@ -203,6 +214,7 @@ pub fn transform(acc: &[i16; HIDDEN], l1: &mut Input, base: usize) {
 /// `out = src + Σadd - Σsub`, and `transform` of the result: one pass over
 /// the accumulator instead of two.
 #[cfg_attr(threats, allow(dead_code))]
+#[cfg(not(avx512))]
 #[inline(always)]
 pub fn update_transform<const A: usize, const S: usize>(
     out: &mut [i16; HIDDEN],
@@ -281,7 +293,11 @@ pub fn update_transform<const A: usize, const S: usize>(
 #[inline(always)]
 pub fn apply_rows(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], add: &[*const i8], sub: &[*const i8], threat: (usize, usize)) {
     debug_assert!(threat.0 <= add.len() && threat.1 <= sub.len());
-    #[cfg(target_feature = "avx2")]
+    #[cfg(avx512)]
+    unsafe {
+        avx512::apply(out.as_mut_ptr(), src.as_ptr(), add, sub, threat);
+    }
+    #[cfg(all(target_feature = "avx2", not(avx512)))]
     unsafe {
         avx2::apply_tiled(out.as_mut_ptr(), src.as_ptr(), add, sub, threat);
     }
@@ -311,6 +327,9 @@ pub fn add_rows(vals: &mut [i16; HIDDEN], add: &[*const i8], sub: &[*const i8]) 
     unsafe {
         // Every tile is read before it is written.
         let p = vals.as_mut_ptr();
+        #[cfg(avx512)]
+        avx512::apply(p, p, add, sub, (0, 0));
+        #[cfg(not(avx512))]
         avx2::apply_tiled(p, p, add, sub, (0, 0));
     }
     #[cfg(not(target_feature = "avx2"))]
@@ -323,9 +342,9 @@ pub fn add_rows(vals: &mut [i16; HIDDEN], add: &[*const i8], sub: &[*const i8]) 
 /// Ask for the two cache lines of a row of 8-bit weights where the row
 /// passes (`apply_rows`, `update_transform_rows`) start reading it, one in
 /// each half; the hardware fetches on from there. A hint only: it can make
-/// the reads faster, never different. x86 only: on ARM (M2) it measured
-/// level.
-#[cfg(threats)]
+/// the reads faster, never different. AVX2 only: on ARM (M2) it measured
+/// level, and on AVX-512, where the reads follow sooner, 2% slower.
+#[cfg(all(threats, not(avx512)))]
 #[inline(always)]
 pub fn prefetch_row(r: *const i8) {
     #[cfg(target_arch = "x86_64")]
@@ -345,7 +364,7 @@ pub fn prefetch_row(r: *const i8) {
 /// which only piece rows reach, fused with the products, their first factors
 /// read back from `out`. AVX2 only: at 384 of 768 it measured +4.1% there
 /// against the fused tiles, and -2.7% on NEON (docs/threats-v2.md).
-#[cfg(all(threats, target_feature = "avx2"))]
+#[cfg(all(threats, target_feature = "avx2", not(avx512)))]
 const SPLIT: bool = THREAT_HIDDEN <= HIDDEN / 2 && HIDDEN % 128 == 0;
 
 /// `apply_rows` fused with `transform` of the result.
@@ -361,7 +380,12 @@ pub fn update_transform_rows(
     base: usize,
 ) {
     debug_assert!(threat.0 <= add.len() && threat.1 <= sub.len());
-    #[cfg(target_feature = "avx2")]
+    #[cfg(avx512)]
+    unsafe {
+        avx512::apply(out.as_mut_ptr(), src.as_ptr(), add, sub, threat);
+        avx512::transform(out.as_ptr(), l1, base);
+    }
+    #[cfg(all(target_feature = "avx2", not(avx512)))]
     unsafe {
         if SPLIT {
             avx2::update_transform_split(out.as_mut_ptr(), src.as_ptr(), add, sub, threat, l1, base);
@@ -382,15 +406,34 @@ pub fn update_transform_rows(
 
 /// Where byte `i` of a row of input weights is stored (threat build): on
 /// AVX2 the middle quarters of every 32 bytes are swapped, so that rows
-/// can be added in interleaved pairs (`avx2::rows_into`).
+/// can be added in interleaved pairs (`avx2::rows_into`), on AVX-512 the
+/// eighths of every 64 bytes likewise.
 #[cfg(threats)]
 pub const fn stored(i: usize) -> usize {
     if cfg!(target_feature = "avx2") { slot(i) } else { i }
 }
 
+/// What every stored byte of a row of input weights is XORed with (threat
+/// build): on AVX-512 its top bit, which makes it an unsigned number 128 too
+/// high (`avx512::tile`).
+#[cfg(threats)]
+pub const OFFSET: i8 = if cfg!(avx512) { i8::MIN } else { 0 };
+
 /// The network's output for the first layer's input `l1`, in `UNIT`s.
 #[inline(always)]
 pub fn output(head: &Head, l1: &Input) -> i64 {
+    #[cfg(avx512)]
+    unsafe {
+        avx512::output(head, l1)
+    }
+    #[cfg(not(avx512))]
+    output_by_layers(head, l1)
+}
+
+/// `output`, except on AVX-512, whose layers hand over in registers.
+#[cfg_attr(avx512, allow(dead_code))]
+#[inline(always)]
+fn output_by_layers(head: &Head, l1: &Input) -> i64 {
     let y1 = layer1(head, l1);
     #[repr(align(32))]
     struct Hidden([u8; 2 * L1]);
@@ -483,6 +526,7 @@ mod scalar {
 }
 
 #[cfg(target_feature = "avx2")]
+#[cfg_attr(avx512, allow(dead_code))]
 mod avx2 {
     use super::*;
     use core::arch::x86_64::*;
@@ -917,6 +961,224 @@ mod avx2 {
     }
 }
 
+/// The kernels for AVX-512 with VNNI and VBMI2 (`build.rs` names them all).
+/// They take the place of the ones in `avx2`, with registers twice as wide
+/// and twice as many of them.
+#[cfg(avx512)]
+mod avx512 {
+    use super::*;
+    use core::arch::x86_64::*;
+
+    /// `out = src + Σadd - Σsub` (`apply_rows`). The values below
+    /// `THREAT_HIDDEN`, which every row reaches, and those above it, which
+    /// only piece rows reach, each go in tiles as large as the registers
+    /// allow: at 768 with threat rows of 192, one tile of 6 registers and one
+    /// of 18, so each row is passed over once.
+    #[inline(always)]
+    pub unsafe fn apply(out: *mut i16, src: *const i16, add: &[*const i8], sub: &[*const i8], threat: (usize, usize)) {
+        unsafe {
+            span::<0, THREAT_HIDDEN>(out, src, add, sub);
+            span::<THREAT_HIDDEN, HIDDEN>(out, src, add.get_unchecked(threat.0..), sub.get_unchecked(threat.1..));
+        }
+    }
+
+    /// The values `FROM..TO` of `apply`.
+    #[inline(always)]
+    unsafe fn span<const FROM: usize, const TO: usize>(out: *mut i16, src: *const i16, add: &[*const i8], sub: &[*const i8]) {
+        const { assert!(FROM % 64 == 0 && TO % 64 == 0) };
+        let mut o = FROM;
+        unsafe {
+            while o + 576 <= TO {
+                tile::<18>(out, src, o, add, sub);
+                o += 576;
+            }
+            while o + 192 <= TO {
+                tile::<6>(out, src, o, add, sub);
+                o += 192;
+            }
+            while o < TO {
+                tile::<2>(out, src, o, add, sub);
+                o += 64;
+            }
+        }
+    }
+
+    /// The signs of a pair of rows: bit 0 of the index for the first, bit 1
+    /// for the second, set for a row to take away.
+    #[repr(align(64))]
+    struct Signs([i8; 64]);
+    static SIGNS: [Signs; 4] = {
+        let mut t = [const { Signs([1; 64]) }; 4];
+        let mut i = 0;
+        while i < 4 * 64 {
+            if i / 64 >> (i % 2) & 1 != 0 {
+                t[i / 64].0[i % 64] = -1;
+            }
+            i += 1;
+        }
+        t
+    };
+
+    /// What fills the last pair when the number of rows is odd: zeros, as
+    /// stored.
+    #[repr(align(64))]
+    struct Zeros([i8; HIDDEN]);
+    static ZEROS: Zeros = Zeros([OFFSET; HIDDEN]);
+
+    /// The 32 x `R` values from `o` on, held in registers while every row is
+    /// added.
+    ///
+    /// Rows go in interleaved pairs as in `avx2::rows_into`, but in one loop,
+    /// those to add before those to take away, with the signs in the
+    /// multiply-add: loops of their own for each kind have random lengths,
+    /// which the processor mispredicts. The multiply-add wants the rows
+    /// unsigned, so they are stored 128 too high (`OFFSET`), and what that
+    /// adds in all is taken back at the start.
+    #[inline(always)]
+    unsafe fn tile<const R: usize>(out: *mut i16, src: *const i16, o: usize, add: &[*const i8], sub: &[*const i8]) {
+        unsafe {
+            let (plus, n) = (add.len(), add.len() + sub.len());
+            let pairs = n.div_ceil(2);
+            let raised = 128 * (2 * pairs as i32 - 2 * sub.len() as i32);
+            let back = _mm512_set1_epi16(-raised as i16);
+            let mut acc: [__m512i; R] =
+                std::array::from_fn(|r| _mm512_add_epi16(back, _mm512_loadu_si512(src.add(o + 32 * r).cast())));
+            let zeros = ZEROS.0.as_ptr();
+            // Row k and whether it is taken away, by selection, not branches.
+            let rest = sub.as_ptr().wrapping_sub(plus);
+            let row = |k: usize| {
+                let minus = k >= plus;
+                let list = std::hint::select_unpredictable(minus, rest, add.as_ptr());
+                (*list.wrapping_add(k), minus as usize)
+            };
+            for p in 0..pairs {
+                let (x, minus_x) = row(2 * p);
+                let last = 2 * p + 1 == n;
+                let (y, minus_y) = if last { (zeros, 0) } else { row(2 * p + 1) };
+                let signs = _mm512_load_si512(SIGNS.get_unchecked(minus_x | minus_y << 1).0.as_ptr().cast());
+                for m in 0..R / 2 {
+                    let a = _mm512_loadu_si512(x.add(o + 64 * m).cast());
+                    let b = _mm512_loadu_si512(y.add(o + 64 * m).cast());
+                    acc[2 * m] = _mm512_add_epi16(acc[2 * m], _mm512_maddubs_epi16(_mm512_unpacklo_epi8(a, b), signs));
+                    acc[2 * m + 1] = _mm512_add_epi16(acc[2 * m + 1], _mm512_maddubs_epi16(_mm512_unpackhi_epi8(a, b), signs));
+                }
+            }
+            for r in 0..R {
+                _mm512_storeu_si512(out.add(o + 32 * r).cast(), acc[r]);
+            }
+        }
+    }
+
+    /// The pairwise products of one view (`avx2::transform`).
+    #[inline(always)]
+    pub unsafe fn transform(acc: *const i16, l1: &mut Input, base: usize) {
+        unsafe {
+            let zero = _mm512_setzero_si512();
+            let top = _mm512_set1_epi16(255);
+            let load = |i: usize| _mm512_loadu_si512(acc.add(i).cast());
+            let h = HIDDEN / 2;
+            for j in (0..h).step_by(64) {
+                let half = |i: usize| {
+                    let a = _mm512_slli_epi16::<6>(_mm512_min_epi16(_mm512_max_epi16(load(i), zero), top));
+                    _mm512_mulhrs_epi16(a, _mm512_min_epi16(load(h + i), top))
+                };
+                let v = _mm512_packus_epi16(half(j), half(j + 32));
+                _mm512_storeu_si512(l1.bytes().add(base + j).cast(), v);
+                let mask = _mm512_test_epi32_mask(v, v);
+                l1.bits.as_mut_ptr().add((base + j) / 32).cast::<u16>().write_unaligned(mask);
+            }
+        }
+    }
+
+    /// `avx2::list_blocks`, 16 blocks at a time.
+    #[inline(always)]
+    unsafe fn list_blocks(l1: &Input, list: *mut u16) -> usize {
+        unsafe {
+            let first = _mm256_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+            let mut n = 0;
+            for i in 0..HIDDEN / 64 {
+                let mask = l1.bits.as_ptr().add(2 * i).cast::<u16>().read_unaligned();
+                let blocks = _mm256_add_epi16(first, _mm256_set1_epi16(16 * i as i16));
+                _mm256_storeu_si256(list.add(n).cast(), _mm256_maskz_compress_epi16(mask, blocks));
+                n += mask.count_ones() as usize;
+            }
+            n
+        }
+    }
+
+    /// `super::output`: the first layer as `avx2::layer1` has it, a block
+    /// into one register (two at L1 = 32), then the rest without leaving the
+    /// registers.
+    #[inline(always)]
+    pub unsafe fn output(head: &Head, l1: &Input) -> i64 {
+        const V: usize = L1 / 16;
+        const U: usize = 4;
+        const { assert!((L1 == 16 || L1 == 32) && L2 == 32) };
+        unsafe {
+            let mut list = MaybeUninit::<[u16; HIDDEN / 4 + 16]>::uninit();
+            let list = list.as_mut_ptr().cast::<u16>();
+            let n = list_blocks(l1, list);
+            _mm_storel_epi64(list.add(n).cast(), _mm_set1_epi16((HIDDEN / 4) as i16));
+            let w = (head as *const Head).cast::<i8>();
+            const { assert!(std::mem::offset_of!(Head, l1_w) == 0 && std::mem::offset_of!(Input, bytes) == 0) };
+            const { assert!(std::mem::offset_of!(Input, zero) == HIDDEN) };
+            let x = (l1 as *const Input).cast::<i32>();
+            let load = |p: *const i8| _mm512_loadu_si512(p.cast());
+            let mut s = [[_mm512_setzero_si512(); V]; U];
+            let mut at = 0;
+            while at < n {
+                for k in 0..U {
+                    let i = *list.add(at + k) as usize;
+                    let xi = _mm512_set1_epi32(x.add(i).read_unaligned());
+                    for v in 0..V {
+                        s[k][v] = _mm512_dpbusd_epi32(s[k][v], xi, load(w.add(i * 4 * L1 + 64 * v)));
+                    }
+                }
+                at += U;
+            }
+            let round = _mm512_set1_epi32(32);
+            let top = _mm512_set1_epi32(127);
+            let zero = _mm512_setzero_si512();
+            // A sum in 8128ths, or in the second layer's units, to 0..=127.
+            let clip = |y: __m512i| {
+                _mm512_min_epi32(_mm512_max_epi32(_mm512_srai_epi32::<6>(_mm512_add_epi32(y, round)), zero), top)
+            };
+            #[repr(align(64))]
+            struct Lanes<T>(T);
+            let mut hidden = Lanes([0u8; 2 * L1]);
+            let mut y1 = Lanes([0i32; L1]);
+            for v in 0..V {
+                let mut y = load(head.l1_b.as_ptr().add(16 * v).cast());
+                y = _mm512_add_epi32(y, _mm512_add_epi32(_mm512_add_epi32(s[0][v], s[1][v]), _mm512_add_epi32(s[2][v], s[3][v])));
+                _mm512_store_si512(y1.0.as_mut_ptr().add(16 * v).cast(), y);
+                // At most 16383, so its square is one 16-bit multiply-add.
+                let m = _mm512_min_epi32(_mm512_abs_epi32(y), _mm512_set1_epi32(16383));
+                let square = _mm512_add_epi32(_mm512_madd_epi16(m, m), _mm512_set1_epi32(1 << (SQUARE_SHIFT - 1)));
+                let square = _mm512_min_epi32(_mm512_srli_epi32::<SQUARE_SHIFT>(square), top);
+                let p = hidden.0.as_mut_ptr();
+                _mm_store_si128(p.add(16 * v).cast(), _mm512_cvtepi32_epi8(square));
+                _mm_store_si128(p.add(L1 + 16 * v).cast(), _mm512_cvtepi32_epi8(clip(y)));
+            }
+            let w = head.l2_w.as_ptr().cast::<i8>();
+            let b = head.l2_b.as_ptr().cast::<i8>();
+            let mut t = [[load(b), load(b.add(64))], [zero; 2]];
+            for j in 0..2 * L1 / 4 {
+                let xj = _mm512_set1_epi32(hidden.0.as_ptr().cast::<i32>().add(j).read());
+                for r in 0..2 {
+                    t[j % 2][r] = _mm512_dpbusd_epi32(t[j % 2][r], xj, load(w.add(j * 4 * L2 + 64 * r)));
+                }
+            }
+            // Activations of 0..=127 times weights of 16 bits (held in 32).
+            let out = |r: usize| {
+                let weights = load(head.l3_w.as_ptr().add(16 * r).cast());
+                _mm512_madd_epi16(clip(_mm512_add_epi32(t[0][r], t[1][r])), weights)
+            };
+            let sum = _mm512_reduce_add_epi32(_mm512_add_epi32(out(0), out(1)));
+            sum as i64 + head.l3_b as i64 + 16 * y1.0[L1 - 1] as i64
+        }
+    }
+}
+
 #[cfg(target_arch = "aarch64")]
 mod neon {
     use super::*;
@@ -1310,7 +1572,8 @@ mod tests {
         let mut seen = vec![false; HIDDEN];
         for i in 0..HIDDEN {
             let s = slot(i);
-            assert!(s / 32 == i / 32 && s % 4 == i % 4 && !seen[s]);
+            let group = if cfg!(avx512) { 64 } else { 32 };
+            assert!(s / group == i / group && s % 4 == i % 4 && !seen[s]);
             seen[s] = true;
         }
     }
@@ -1333,6 +1596,7 @@ mod tests {
 
     /// The fused update leaves the accumulator of the plain update and the
     /// products of `transform` over it.
+    #[cfg(not(avx512))]
     #[test]
     fn update_transform_matches_update_then_transform() {
         let mut next = rng(0x9E37_79B9_7F4A_7C15);
@@ -1370,7 +1634,7 @@ mod tests {
             .iter()
             .map(|n| {
                 let mut r = [0i8; HIDDEN];
-                (0..HIDDEN).for_each(|i| r[stored(i)] = n[i]);
+                (0..HIDDEN).for_each(|i| r[stored(i)] = n[i] ^ OFFSET);
                 r
             })
             .collect();

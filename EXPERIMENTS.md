@@ -95,6 +95,8 @@ marked *uncertain*.
 | `f_nmp_fl`: a null move that only just failed low searches one ply shallower | -20.02 +/- 11.85 node clock 10+0.1, 782 games (H0) | rejected |
 | `improving` also when the static evaluation reaches beta (Stockfish ecf5646f) | -3.82 +/- 5.13 node clock 10+0.1, 4,000 games (H0) | rejected |
 | Quiescence futility counts 60% of the victim (`test/capture-aware-a`), both sides with `rv768-n` | +5.6 +/- 5.1 node clock 10+0.1 (4,000 games), LLR 1.17 of `0 20` | open; only of use with a net trained on captures |
+| Which margins are wrong once the network sees captures (probe with `rv768-n`) | quiescence futility far too careful (wrong within 30 cp of the threshold: minor piece 18.4 -> 1.8%), reverse futility too bold when a capture is pending (5.2 -> 8.6%) | a measurement; no games |
+| Corrections that also learn when a capture was best (`test/capture-aware`), probe with `rv768-n` | capture error 136 -> 129 cp, wrong reverse futility cuts at depth 1 6.5 -> 9.6% | not played |
 | "Slow brain": a large network asked at deep nodes only, its correction inherited by the subtree; ceiling test with our own search as the stand-in | -298 +/- 12 inherited, +0.7 +/- 7.1 at the asked node only, node clock 10+0.1 (2,000 games each) | rejected |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
 
@@ -1148,6 +1150,44 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   positional network's would not. Not separated.
 - Verdict: rejected. Code: the three `test/brain-*` branches.
 
+### Which margins are wrong with a network trained on captures (2026-12-22)
+
+- Date: 2026-12-22. Alex's agent.
+- What and why: the search was tuned around networks that never saw a
+  position with a capture pending. `rv768-n` did (see Training). Which
+  shortcuts are wrong with it?
+- Measured: 40 gauntlet positions, 3M nodes each, 128 MB hash, once with
+  0.2.9's net and once with `rv768-n`, search of `e2e0968`. One decision in
+  16 near a threshold was searched in full instead. Share of wrong shortcuts
+  0 to 30 cp past today's threshold:
+
+  | Rule | 0.2.9's net | `rv768-n` |
+  |---|---|---|
+  | Quiescence futility, pawn | 6.7% | 3.8% |
+  | Quiescence futility, minor piece | 18.4% | 1.8% |
+  | Quiescence futility, rook or queen | 26.7% | 2.0% |
+  | Razoring | 2.9% | 1.3% |
+  | Reverse futility, winning capture pending | 5.2% | 8.6% |
+  | Reverse futility, nothing pending | 16.6% | 16.8% |
+  | Reverse futility, own piece hanging | 25.6% | 27.5% |
+  | Null move | 2.2% | 2.7% |
+  | Quiet futility | 1.2% | 1.5% |
+
+- Before that, 30 positions at 2M nodes: where a capture fails high the
+  evaluation is wrong by 193 cp with 0.2.9's net and 133 with `rv768-n`.
+  Letting the correction tables learn from those nodes too
+  (`test/capture-aware`, `440ecea`) brought it from 136 to 129 after
+  correction, but the wrong cuts of reverse futility rose from 6.50 to 9.56%
+  at depth 1 and from 1.77 to 2.50% at depth 2. That part was not played.
+- Cautions: the samples cluster in 40 positions, each net searched its own
+  tree, and a difference in output size between the nets was not removed.
+- Correction: from reading the code we had expected `rfp_margin` and
+  `fut_base` to shrink with such a net. Reverse futility should widen, and
+  quiet futility gives no reason to move.
+- Verdict: a measurement. Of use only with a net trained on captures, and
+  the best net so far is not one. The first constants to tune then:
+  `qs_victim` with `qs_fut`, `rfp_margin`, `razor_margin`.
+
 ## Time management
 
 | Idea | Result | Verdict |
@@ -1294,6 +1334,7 @@ Architecture and size, output size, quantisation.
 | Narrow threat rows (`--threat-hidden K`), pilot on `v-thr-lab100`'s recipe | K = 192 **+12.7 +/- 7.1** over K = 768 (2,000 games, H1); K = 384 +1.7 +/- 6.8 (2,000) | adopted (0.2.9) |
 | Pawn-pair inputs (R = 2) on threats at 768, pilot | -0.9 +/- 7.9 over `v-thr-lab100` (1,600 games) | rejected |
 | 8 buckets, K = 192, stage on v027+v028 (`ft028kb8thr192`) | **+22.4 +/- 6.8** over 0.2.8, node clock 60+0.6, 2,000 games; top five +13 +/- 14 | adopted (0.2.9) |
+| Four finished nets looked through for silent faults (weights, saturation, dead and double units, error by kind of position) | dead products and dead second-layer neurons (85 of 256); nothing in clipping, saturation, symmetry or side to move | a diagnosis |
 
 ### Threat inputs v2, pilot and full size
 
@@ -1918,6 +1959,36 @@ Architecture and size, output size, quantisation.
   0.05721, 0.05688, **0.05670**, 0.05706, 0.05800, 0.06343. (The stage may
   have trained on those games, which favours 1.) No games played.
 - Verdict: rejected (offline).
+
+### Autopsy of four finished nets (2026-12-22)
+
+- Date: 2026-12-22. Alex's agent.
+- What and why: 105 dead products had gone unseen for a week. What else is
+  silently wrong? 0.2.9's net, the revived one, `rv768-n` and the student
+  before its last stage; 230,000 positions of a v028 file; error is squared,
+  against the search score, x1e-4.
+- Found:
+  - In the 32-wide second layer 85 of 256 neurons have only zero weights, the
+    same ones in all four nets (10, 4, 10, 10, 14, 11, 11, 15 per output
+    bucket), and 169 of 256 in the labeller `lab2048-v028n`. `a08f015` revives
+    them too. No games on that part alone.
+  - `rv768-n` had learned the false draws (see "A labeller on all 5,000-node
+    data"). At 100,000 nodes it still mates from all 64 rook against king
+    starts.
+  - The loss is measured on the flattened scale of the score (400): 20.5% of
+    it falls on positions the teacher calls 99% decided, 2.6% if it is
+    measured in expected results.
+  - Error by pieces on the board: 6.8 with 30 to 32, largest, 26.4, with 18
+    to 21. King in the corner 29.9 against 18.9 overall; equal material with
+    unequal pieces 30.9 against 12.4 with the same pieces.
+  - Bishop and knight against king: 0.2.9 mates in 41 of 64 even at 100,000
+    nodes. Rare (34 fifty-move draws in 70,663 v029 games).
+- Nothing found: weights at their clip limits (at most 0.03% of the input
+  weights), threat rows that matter but were never trained, accumulator
+  values stuck at 0 or 1, double products (none above 0.9 correlation in
+  0.2.9), colour and mirror symmetry, side to move, opposite bishops, blocked
+  pawns, large scores.
+- Verdict: a diagnosis. No games.
 
 ## Training
 
@@ -2865,6 +2936,8 @@ volume.
 | Rescore 0.2.5's 377M with 0.2.5 at 2500 nodes | -5.8 +/- 14.1 against 0.2.5 (clock, 600 games) | inconclusive, not repeated on more data |
 | Rescore 0.2.4's 377M with 0.2.6, in 0.2.6's 1.84B recipe | new label +1.2 +/- 13.4, half-and-half +9.3 +/- 13.3 against 0.2.6 (clock, 600 games) | inconclusive |
 | 5000 against 1250 nodes, equal positions (depth pilot, 421M each) | +9.28 +/- 6.33 (nElo +13.06 +/- 8.91), 30k nodes, 5,842 games, SPRT 0/20 H1 | adopted (v027 generation at 5000) |
+| 0.2.9's self-play data looked through: duplicates, seeds, openings, adjudication, look-ahead, label error | sound apart from v028's false draws; a quarter of what is searched is left out because a capture is pending | a diagnosis |
+| Records drawn from the nodes the search evaluates (`datagen ... treenodes N`, branch `data/tree-nodes`) | 1,816 records/s against 926 with today's side positions, same machine and load; 40.8% have a capture best | open: no net trained on them |
 
 ### Depth pilot: 5,000 against 1,250 nodes at equal positions
 
@@ -3223,6 +3296,42 @@ volume.
 - Code: branch `experiment/tree-lab` (`datagen ... sibtemp 7777` and
   `8888`), `train/treelab/t1.py`, `t2.py`.
 
+### Autopsy of the self-play data (2026-12-22)
+
+- Date: 2026-12-22. Alex's agent.
+- What and why: the same question as for the nets. 57 files of the v027,
+  v028 and v029 generations (344M records, 1.98M games) and 3,141 fresh games
+  with a build that logs what the generator does.
+- What the nodes buy, in the fresh games: 287,279 quiet game records and
+  176,548 side records are trained on; 69,999 game records (19.6%) are stored
+  but skipped because the best move is a capture, and about 95,000 side
+  searches ran into a capture and were never written. (Training on captures
+  lost about 10 Elo the same day, so this is a count, not a gain.)
+- Trained records against the nodes a search evaluates: material imbalance
+  of 3 or more 20.1% against 30.6%, score under 75 cp 34.0% against 24.4%,
+  26 to 32 pieces 25.1% against 21.6%.
+- Label error against 500,000 nodes of our own (winning chances x1000, 800
+  records a kind), 5,000-node label and then the net alone: quiet game
+  positions 54 +/- 8 and 76 +/- 8, capture pending 47 +/- 6 and 132 +/- 10,
+  side positions 61 +/- 7 and 95 +/- 8. Outside endings and decided
+  positions, nine times the nodes take the label error from 38 to 25; the
+  net's own error there is 64, so deeper labels for everything are poor
+  value.
+- Nothing found: one identical pair of games in 1.98M; 4.3% extra copies of
+  positions in v027 and v028 and 2.1% in v029, mostly endings; at ply 10, 16
+  and 20 at least 99.8% of the sampled positions are distinct; no wrong win
+  adjudication in 711 fresh games, 6 of 974 draws wrong at 10,000 nodes; 3.9%
+  of the held-out positions also occur in training, mostly late in the game.
+- Not settled: here 3.8% of the results with 3 to 5 pieces differ from the
+  tablebases, while the false draws alone are 26% of v028's quiet positions
+  with five pieces or fewer ("A labeller on all 5,000-node data"). The two
+  counts are of different files and nobody has made both on one.
+- Records from the search's own nodes: branch `data/tree-nodes` (`e542d15`,
+  bench unchanged, off by default and then byte-identical data). With
+  `siblings 0 sibnodes 1250 treenodes 1700`: 2.03 of them per game record,
+  4,480 nodes a record against 8,770.
+- Verdict: a diagnosis; the new records are open.
+
 ## Testing method
 
 Fixed nodes, node clock, clock; yardsticks; instruments.
@@ -3252,6 +3361,13 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | Where the gauntlet games are lost (both engines' scores in the games) | 80 to 85% of the decisive turns come with 25 to 32 pieces on the board, 1 to 4% with 14 or fewer; one loss in ten shows a sudden drop; the labeller's net sees turns as early as its opponents, 0.2.6's did not | a diagnosis: slow outplaying in full positions |
 | Gain from four times the nodes, ours against RubiChess's (each against itself, 4M v 1M) | ours +142 +/- 48 (80 games), RubiChess +86 +/- 37 (62); stopped for the data | measurement: our search does not stop paying with nodes |
 | Second gauntlet set `SET=top`: five open-source engines rated 3747-3773 Blitz, one CPU | all five built at their rated tags with their own networks; every bench equals the authors' (native and static x86-64-v3); 2-game smoke test clean | adopted as instrument |
+| 0.2.9 against four of the top five at equal nodes (20,000 a move) | Obsidian -48, PlentyChess -189, Viridithas -223, Reckless -248 (about 130 games each) | measurement: speed hides how far we are behind per node |
+| Search and network swapped with Reckless, in games at equal nodes | our net in its search +118 [+87, +152] over 0.2.9, its net in ours +114 [+83, +148] (302 games each); at 200,000 nodes the first +98 [+37, +167] (58 games) | measurement: both halves, about equal |
+| Mixed evaluation: an outside net asked only in one kind of position | Reckless's net wins +77 +/- 26 with 13 to 23 pieces, +11 +/- 25 with more; no map of our output's size reaches the gain (-2 +/- 23) | adopted as instrument |
+| Parts of Reckless's search taken out, alone and together, our net on both sides | singular search alone +112; four other parts alone +1, 0, -4, -17; 23 parts together +92 [+68, +118] (500 games) | rule: judge a search as a whole, take parts out in groups |
+| The ruler beside the top five, and its limits | behind all five from 3,000 nodes on; blind between nets of ours up to 18 Elo apart; half of one gap was the way we report a score | for large gaps only |
+| Screens without games: results of neutral games, distance to our labeller's target, siblings, quiet positions | the first two order our nets, but only in clusters; the other two do not | coarse screens |
+| Why 0.2.9 loses to the top five (3,600 gauntlet games) | about 2.5 medium mistakes a game against 1.5, with many pieces on the board; no single hole | a diagnosis |
 
 ### Opening book v4: one side leads by 40 to 75 cp
 
@@ -3813,6 +3929,242 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - Verdict: adopted as an instrument: `SET=top scripts/gauntlet.sh`.
 - Code: `scripts/gauntlet.sh` (`SET=top`).
 
+### 0.2.9 and the top five at equal nodes; search and network swapped (2026-12-22)
+
+- Date: 2026-12-22. Alex's agent. Measurement only (project rules,
+  `README.md`): the outside engines and the mixed builds exist for these
+  games alone, in private builds on Nimue; nothing of them reaches the
+  engine, its training, its tuning or the choice of data.
+- What and why: on the clock 0.2.9 is about 90 behind the top five. How much
+  of the true gap does our speed hide, and is it the search or the network?
+- Method: fixed nodes a move, one thread, Hash 16 or 32, book v4, both
+  colours, resign and draw rules. Elo with 95% margins. The outside net's
+  output is brought to our size by one factor.
+
+  | 20,000 nodes a move | Games | Elo |
+  |---|---|---|
+  | 0.2.9 against Obsidian 16.0 | 130 | -48 [-91, -8] |
+  | 0.2.9 against PlentyChess 8.0.0 | 131 | -189 [-249, -138] |
+  | 0.2.9 against Viridithas 20.0.0 | 129 | -223 [-286, -170] |
+  | 0.2.9 against Reckless 0.9.0 | 129 | -248 [-317, -192] |
+  | 0.2.9's net in Reckless's search against 0.2.9 | 302 | **+118** [+87, +152] |
+  | the same against Reckless | 302 | -134 [-170, -100] |
+  | Reckless's net in 0.2.9's search against 0.2.9 | 302 | **+114** [+83, +148] |
+  | Obsidian's net in 0.2.9's search against 0.2.9 | 500 | +13 +/- 20 |
+
+  | 200,000 nodes a move | Games | Elo |
+  |---|---|---|
+  | 0.2.9's net in Reckless's search against 0.2.9 | 58 | +98 [+37, +167] |
+  | the same against Reckless | 54 | -135 [-219, -64] |
+
+- Nodes: Reckless uses 10,001 of 10,000, Stormphrax 10,000, Viridithas
+  10,226, Obsidian 11,966, so Obsidian's line flatters it. Moves made a
+  counted node are 1.00 in Reckless and 0.92 in ours, evaluations 0.50 and
+  0.51: worth 10 Elo at most. In the ruler's runs the five searched 0.40 to
+  0.77 times our nodes a second.
+- Result: the gap to Reckless is about half search and half network, and the
+  two halves add up from both sides. The search half does not shrink from
+  20,000 to 200,000 nodes; the network half was not played there.
+- Changed the same day: from Obsidian's net alone, which has no threat
+  inputs, we had first read that the gap was all search. The first counts
+  (65 games) put our net in Reckless's search at +167; it came down to +118.
+- Verdict: a measurement.
+
+### Where an outside net is better: a mixed evaluation in games (2026-12-22)
+
+- Date: 2026-12-22. Alex's agent. Measurement only, as above.
+- What and why: static errors did not show where Reckless's net earns its
+  +114. So 0.2.9's search asks it only in one kind of position and our own
+  net everywhere else. 20,000 nodes a move, against 0.2.9, book v4.
+
+  | Reckless's net is asked | Games | Elo |
+  |---|---|---|
+  | with 24 pieces or more | 320 | +11 +/- 25 |
+  | with 13 to 23 pieces | 320 | **+77 +/- 26** |
+  | with 12 or fewer | 320 | +22 +/- 17 |
+  | where a capture wins material | 325 | +51 [+21, +81] |
+  | with 23 pieces or fewer, mapped as below | 500 | +63 +/- 21 |
+  | everywhere, its output mapped to the distribution of ours | 400 | +105 +/- 23 |
+  | nowhere; our output mapped to the distribution of its | 400 | -2 +/- 23 |
+
+- The maps are monotone, one for each output bucket, fitted on 47,382
+  evaluated positions. So the gain is not in the size of the numbers, by
+  phase or in the tail; it is in which position gets which number.
+- Obsidian's net asked only with 23 pieces or fewer: -22 +/- 17, only with
+  24 or more: -20 +/- 22 (500 games each, mapped), though the whole net made
+  +13 +/- 20. Either the map or the change of evaluator inside one tree costs
+  something, so small numbers in this kind of match are not to be trusted.
+- After the trades the two outside nets predict results about equally well
+  (see the screens below) and are 85 Elo apart in these games. What makes the
+  difference is not known.
+- Verdict: the mixed evaluation is adopted as an instrument.
+
+### Parts of a search taken out alone and together (2026-12-22)
+
+- Date: 2026-12-22. Alex's agent. Measurement only, as above.
+- What and why: with our own net Reckless's search is worth +118 over ours,
+  yet no single rule of ours is broken. Which of its parts carry that? The
+  private build with 0.2.9's net on both sides, parts switched off, 20,000
+  nodes a move, Hash 16, book v4. Plus means that the part helps.
+
+  | Taken out | First round, about 36 games | Replayed, fresh openings | Games |
+  |---|---|---|---|
+  | Singular search | +81 [-8, +182] | **+112** [+87, +138] | 500 |
+  | The shape of its reverse futility | +110 [+18, +219] | +1 [-27, +29] | 363 |
+  | Correction tables by minor pieces and last moves | +86 [-3, +189] | 0 [-23, +23] | 500 |
+  | Singular tests from depth 5 instead of 8 | +79 [-8, +176] | -4 [-33, +25] | 346 |
+  | The limit of three moves in quiescence | +68 [-16, +162] | -17 [-40, +7] | 500 |
+  | 23 parts at once, all but singular search | | **+92** [+68, +118] | 500 |
+  | Of these: histories split by threats, check and capture, ordering terms, the correction tables | | **+46** [+23, +70] | 500 |
+  | pruning: reverse futility, null move, ProbCut and hash cutoffs by node type, correction size as doubt | | **+43** [+18, +67] | 500 |
+  | reductions, re-search depth, hindsight | | +12 [-13, +36] | 500 |
+  | quiescence, repetition, optimism, singular tests from low depth | | +8 [-16, +31] | 500 |
+
+- With the 23 parts out it still beats 0.2.9 by +53 [+28, +77] (500 games).
+- Result: four of the five leaders of the first round were luck; among 24
+  comparisons at +/- 100 there are always some. And most of the search's
+  worth sits in parts that show nothing when tested alone at +/- 25. Our own
+  habit of testing one part at a time, on a search tuned without the others,
+  could only reject such parts.
+- Verdict: adopted as a rule: a small first round only chooses what to
+  replay; a new search is judged as a whole, and parts are removed in groups.
+
+### The ruler beside the top five, and what it cannot see (2026-12-22)
+
+- Date: 2026-12-22. Alex's agent. Measurement only: reference Stockfish 17.1.
+- Two sets: the 5,129 positions of "A ruler", and 1,293 new ones from our own
+  clock games (reference 5M nodes; 1M after each chosen move). Error of the
+  score in winning chances (%), each engine at its own best scale, new set,
+  1,119 positions within 400 cp; and winning chances lost by the move:
+
+  | | Score, depth 1 | 1k | 10k | 100k | 1M | Move, 10k | 100k | 1M |
+  |---|---|---|---|---|---|---|---|---|
+  | 0.2.9 | 5.04 | 4.39 | 3.53 | 2.76 | 2.02 | 1.16 | 0.71 | 0.49 |
+  | PlentyChess | 5.11 | 3.39 | 2.66 | 1.99 | 1.46 | 1.08 | 0.54 | 0.31 |
+  | Reckless | 5.58 | 4.04 | 2.53 | 1.81 | 1.29 | 1.01 | 0.55 | 0.34 |
+  | Viridithas | 3.82 | 3.22 | 2.57 | 1.93 | 1.47 | 0.93 | 0.48 | 0.36 |
+  | Obsidian | 5.16 | 3.94 | 2.91 | 2.12 | 1.52 | 1.04 | 0.58 | 0.34 |
+  | Stormphrax | 5.73 | 3.42 | 2.65 | 2.21 | 1.81 | 1.05 | 0.63 | 0.39 |
+
+  Paired margins to 0.2.9 are about 0.2 at 10k and 0.1 at 1M.
+  To choose moves as good as theirs at 10,000 nodes 0.2.9 needs 1.6 to 3.0
+  times the nodes. At 1M nodes the five gain 0.20 +/- 0.10 on us where the
+  best move is quiet and 0.07 +/- 0.06 where it is a capture.
+- What it cannot see, or shows wrongly:
+  - **Between nets of ours it does not follow strength.** 0.2.9, the revived
+    net (+10.3), `rv768-n` (+8.2) and `rv768-q` (+17.9) read 4.924, 4.911,
+    4.925 and 4.900 at depth 1, 4.533, 4.630, 4.634 and 4.634 at 1,000 nodes,
+    3.667, 3.624, 3.730 and 3.562 at 10,000. On 2026-12-18 it had ordered five
+    nets that lay further apart.
+  - Obsidian's net in our search reads 0.45 +/- 0.10 better at 10,000 nodes
+    and wins 13 +/- 20 in games.
+  - **Last finished against running score.** At a node limit we print the
+    last finished iteration, on average 74% of the nodes; Reckless and
+    Stormphrax often print the running one. By its running score 0.2.9 reads
+    3.42 instead of 3.67 at 10,000 nodes. PlentyChess prints as we do, and
+    against it the gap stays (0.73 +/- 0.11, first set).
+  - The reference has a taste of its own: with 0.2.9's own 3M-node score as
+    reference the gaps at 10,000 nodes shrink to 0.12 to 0.49.
+  - About 45 switches and constants of our search, one at a time at 10,000
+    nodes: nothing lowers the error by more than 0.15, and any small change
+    moves it by 0.075.
+- Verdict: for large gaps between engines, not for choosing between builds of
+  ours. Scripts and tables: Nimue `~/ruler/`, `~/top5ruler/`.
+
+### Screens without games: which of them order our own nets (2026-12-22)
+
+- Date: 2026-12-22. Alex's agent. The outside games and nets are measurement
+  only; no result or position of them reaches training.
+- What and why: a match of 4,000 games decides between nets, but says nothing
+  about why. Each screen was first asked to put nets of ours with known
+  matches in order. Differences to 0.2.9; squared error x1e-5 unless noted.
+- **Results of neutral games**: static error against the result of 1,496
+  games among PlentyChess, Viridithas and Stormphrax (40,000 nodes a move, 12
+  quiet positions each). Over 14 of our nets the rank correlation with their
+  matches is -0.94, but three clusters make it: without threats +310 to +390,
+  those with their last stage +245 to +260, threats and stage about 0. Inside
+  a cluster it is blind (0.2.8 -9, 0.2.9 0). Reckless's net -527 +/- 120 (7.5%
+  less error; 24 or more pieces -220 +/- 205, 13 to 23 -825 +/- 204, 12 or
+  fewer -622 +/- 153). Our labellers read -1136 to -1205 and our 7,000-node
+  search -1186 (first 721 games).
+  On the gauntlet's own games it ranks an older net above its stronger
+  successor: a net looks bad on games it steered itself.
+- **Distance to our labeller's target**: 126,045 held-out records of our own
+  v027 and v028 games, against the labeller `labc`, each net at its own best
+  scale per output bucket. 0.2.9's level is 1596; pilot +200, `ft027b` +121,
+  0.2.9's parent +117, 0.2.8 +15, `rv768-q` -23 +/- 18, Obsidian -10 +/- 30,
+  **Reckless -147 +/- 28** (24 or more pieces -41 +/- 47, 13 to 23 -236 +/- 46,
+  12 or fewer -191 +/- 50). It needs no outside data and is in the order of
+  the matches; under about 25 it resolves nothing.
+  - So a net of our width that never saw our games is 9% nearer to our own
+    target than the student trained on it. On records the student was
+    trained on the lead is 74 +/- 37, so about half may be a matter of
+    fitting and half of carrying over to new positions; that split is not
+    certain.
+  - Not the reason: width (without threats 768 +223, 1024 +193), king buckets
+    (16 instead of 8: +1), wider threat rows (-13 +/- 18).
+  - Not shown: that closing this distance wins games. Obsidian's net is
+    better than ours after the trades on both screens and lost there in a
+    mixed evaluation (previous entry but one).
+- **Sibling moves**: 544 families of positions from inside our search tree, up
+  to 12 quiet children each that lose nothing, a deep score for each. Reckless's
+  net ranks inside a family 4.3 +/- 3.8% worse than ours and misjudges the
+  family's level 11.5 +/- 9.7% more. A first look had shown our evaluation
+  scattering more over one quiet move (90 against 64); that was hanging pieces
+  and large scores (4.92 against 4.69 without them). The yardstick fails its
+  own check: 0.2.9 and its parent, about 50 Elo apart, differ by 0.2%. A loss
+  on differences between neighbours has no support from this.
+- **Quiet positions against a deep score** (6,800, squared error): `rv768-q`
+  -1.3 +/- 2.1%, revived net -2.3 +/- 2.0, `rv768-n` -3.0 +/- 3.8, Reckless -7.7
+  +/- 4.3. Not the order of the games; it sees 5%, not 2%.
+- **Wrong side of the bound**: 12,000 decisions from inside our search, driven
+  in thirds by our net, Reckless's and Obsidian's. Against our own
+  100,000-node search 0.2.9's net puts the node on the wrong side of the bound
+  it was asked against in 25.4% (quiescence), 16.3% (depth 1 to 3) and 18.5%
+  (deeper). Reckless's is +0.1 +/- 1.4, +1.2 +/- 0.9 and +3.1 +/- 2.4 points
+  worse, Obsidian's +1.8 +/- 1.3, +3.4 +/- 0.9 and +5.3 +/- 2.4; with an
+  outside search as the truth Reckless's is level with ours. So this does not
+  explain its gain in games either.
+- Verdict: the first two are kept as coarse screens; matches decide. Scripts:
+  Nimue `~/jackpot/oracle/`.
+
+### Why 0.2.9 loses to the top five: 3,600 gauntlet games (2026-12-22)
+
+- Date: 2026-12-22. Alex's agent. Measurement only: the games of the
+  `SET=top` gauntlets of 0.2.9 (117 / 1116 / 567 in 1,800 games, -89) and, as
+  the repeat, of 0.2.8 (1,800 more).
+- Method: Stockfish 17.1 on every position at 25,000 to 50,000 nodes, and on
+  5,000 moves picked at random at 1M nodes, since the first is noisy: of 240
+  mistakes it showed, 31 held at 2M nodes. E is the expected score; margins
+  resampled by opening.
+- Result:
+  - Random moves, 15 or more men, game open: we play the reference's move in
+    68.6%, they in 74.4%. We lose 0.03 to 0.12 E on 7.4% of moves, they on
+    4.5%: about 2.5 against 1.5 a game. Larger mistakes 0.40% against 0.28%,
+    not significant. Together 0.069 [0.028, 0.110] of the 0.125 points a game
+    we lose, about 50 Elo [20, 78].
+  - The excess is clear with 25 or more men (+0.0030 a move [0.0014,
+    0.0047]), unproven with 15 to 24 (+0.0009 [-0.0006, 0.0026]), and with 14
+    or fewer there is none.
+  - Our score, each side's scale fitted, predicts the results worse: squared
+    error +0.0019 [0.0010, 0.0030] with 25 or more men, +0.0037 [0.0028,
+    0.0045] with 15 to 24.
+  - More nodes alone do not repair it: of the 31 confirmed mistakes 0.2.9 is
+    still wrong on 65% at 2M nodes and 45% at 16M.
+  - Conversion: from +1.5 we keep 0.840 of the points, they 0.980, but a model
+    with one constant difference in strength leaves 2.4 Elo for it (0.2.8:
+    3.8).
+  - Clock: 45 s on moves 1 to 20 against their 51 s; drawn games end with
+    11.3 s left against 4.0 s.
+- Nothing found: closed centres, pawn storms, opposite castling, bishop
+  against knight, bishop pair, opposite bishops, passed pawns, captures as the
+  best move (margins 10 to 25%).
+- Not settled: these losses come with full boards, while the mixed evaluation
+  puts the network's deficit at 13 to 23 pieces. One is whole engines on the
+  clock, the other the network alone at 20,000 nodes.
+- Verdict: a diagnosis: no single hole. Scripts and tables:
+  `data/strength/20261222-top5/` (local).
+
 ## Infrastructure
 
 Only changes that moved a measured result: speed at equal search, and
@@ -4223,6 +4575,15 @@ node count unchanged unless noted.
 Ideas with code but no result, or only proposed, so that nobody takes
 them for tested. Sources in `docs/search-audit.md` and our private notes.
 
+- Built 2026-12-22 from a reading of our search against six others, not
+  measured (each one commit on `e2e0968`, tests pass): `test/sing-clean` (the
+  singular search no longer loses the PV flag or fills the node's cutoff
+  counters, multi-cut on the measured score, no repetition across a null
+  move: 2.5% of repetition draws had one), `test/sing-long` (more singular
+  extension, for long clocks), `test/lmr-smooth` (reductions in 1/1024 ply
+  shifted to an equal tree; the earlier `f_lmr_frac` had also shrunk the tree
+  by a quarter), `test/key50` (fifty-move steps in the hash key),
+  `test/sib-gap`.
 - Built, not measured: `openings2` (eight-ply openings filtered by our
   search, `bdf2bd0`); endgame bitbases KPK/KRK/KQK (unfinished branch,
   never verified); CCRL build flags `x86-64-v3` without BMI2 (`c88620b`;

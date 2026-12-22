@@ -35,11 +35,11 @@ on:
         required: true
         default: "1094977"
       set:
-        description: "Opponents: a (RubiChess, Stockfish 12, Seer, Koivisto) or top (PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax)"
+        description: "Opponents: a (RubiChess, Stockfish 12, Seer, Koivisto), top (PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax) or quanticade (Phoenix 4.0)"
         required: true
         default: top
         type: choice
-        options: [top, a]
+        options: [top, a, quanticade]
       tc:
         description: Real clock, seconds+increment
         required: true
@@ -207,6 +207,10 @@ jobs:
           path: opp
       - name: Opponents and networks
         run: |
+          # A single matching artifact is unpacked into opp/ itself.
+          if [[ -e opp/engine ]]; then
+            mv opp one; mkdir opp; mv one "opp/engine-$(jq -r '.[0].name' <<<"$ENGINES")"
+          fi
           chmod +x opp/*/engine
           for side in cand ctrl; do
             var=${side^^}_NET; url=${!var}

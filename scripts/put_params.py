@@ -60,6 +60,10 @@ def main():
         if new[f"{kind}_sub"] > new[f"{kind}_mult"]:
             move(f"{kind}_sub", new[f"{kind}_mult"], "a lesson at depth 1 must not teach the opposite")
 
+    weight = sum(new[k] for k in ("corr_pawn", "corr_nonpawn", "corr_nonpawn", "corr_minor", "corr_moves", "corr_moves4"))
+    if weight * new["corr_sum_rate"] > 81920:
+        move("corr_sum_rate", 81920 // weight, "corrections would overshoot the error they answer")
+
     changed = {k: v for k, v in new.items() if v != known[k][0]}
     for k, v in changed.items():
         print(f"{k:<18}{known[k][0]:>8} -> {v}")

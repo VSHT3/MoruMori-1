@@ -125,6 +125,10 @@ params! {
     // 1/256ths of the error left. No entry passes limit centipawns, and it
     // leaks in proportion to each step.
     corr_sum_gain = 53, 8, 160, 5.0;
+    // The corrections add up, so they are a loop: its gain is
+    // (corr_pawn + 2 corr_nonpawn + corr_minor + corr_moves + corr_moves4)
+    // * corr_sum_rate / 65536, and must stay at or below 1.25, or an update
+    // overshoots the error it answers (scripts/put_params.py holds it).
     corr_sum_rate = 64, 8, 128, 5.0;
     corr_limit = 48, 12, 127, 4.0;
     // Slots a side of each table, as a power of two.
@@ -189,15 +193,15 @@ params! {
     // themselves than the most spared before.
     eff_last = 16, 6, 255, 1.5;
     // Given back for each move past the twelfth.
-    eff_many = 0, 0, 256, 10.0;
+    eff_many = 0, 0, 24, 2.0;
     // Share (1/128) of the effort spared that late moves get back at a node of
     // the principal variation, and at one that once was.
     eff_pv_share = 44, 0, 128, 8.0;
     eff_ttpv_share = 30, 0, 128, 8.0;
     // Added to the first look at a PV node after all limits: to every move,
     // and to the second to fifth once more.
-    eff_pv_first = 0, 0, 3072, 110.0;
-    eff_pv_after = 512, 0, 3072, 110.0;
+    eff_pv_first = 0, 0, 512, 40.0;
+    eff_pv_after = 512, 0, 1024, 60.0;
     // A move with this much to lose and no reduced search still loses a ply.
     eff_first = 3400, 1500, 6000, 200.0;
     // After a reduced search beats alpha: margins for a ply more or less.

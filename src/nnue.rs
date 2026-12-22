@@ -721,7 +721,8 @@ fn update_and_activate<const A: usize, const S: usize>(
 /// much of its evaluation goes into the search's, in 256ths: in the main
 /// search and in quiescence.
 static SECOND: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
-pub static MIX: [std::sync::atomic::AtomicI32; 2] = [const { std::sync::atomic::AtomicI32::new(0) }; 2];
+pub static MIX: [std::sync::atomic::AtomicI32; 2] =
+    [const { std::sync::atomic::AtomicI32::new(256) }, const { std::sync::atomic::AtomicI32::new(0) }];
 
 /// Percent of `Position::pending_gain` the main search's pruning adds.
 pub static CAPT_SHARE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);

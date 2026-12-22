@@ -32,7 +32,8 @@ const HIST_MAX: i32 = 16384;
 const CONT_CLASSES: usize = 2;
 /// Continuation-history row used when there is no previous move.
 const CONT_NONE: usize = CONT_CLASSES * 768;
-const CORR_SIZE: usize = 16384;
+/// Slots a side of a correction table; `corr_bits` says how many are used.
+const CORR_SIZE: usize = 65536;
 /// Correction tables: pawns, White's pieces, Black's pieces, minor pieces and
 /// kings, the last two moves, the last move and the one three plies before it.
 const CORR_TABLES: usize = 6;
@@ -700,7 +701,10 @@ impl Worker {
             / 128
     }
 
+    /// Continuation histories remember longer than the from-to table: they
+    /// take only a share of each lesson.
     fn learn_cont(&mut self, pt: usize, rows: &Rows, bonus: i32) {
+        let bonus = bonus * cont_rate() / 128;
         for &row in rows {
             if row != CONT_NONE * 768 {
                 learn(&mut self.cont_hist[row + pt], bonus);
@@ -711,7 +715,7 @@ impl Worker {
     fn learn_quiet(&mut self, pos: &Position, mv: Move, at: &Lookup, bonus: i32) {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
         learn(&mut self.main_hist[main_index(pos.stm, at.danger.by_any, mv)], bonus);
-        learn(&mut self.pawn_hist[at.pawns + pt], bonus);
+        learn(&mut self.pawn_hist[at.pawns + pt], bonus * pawn_rate() / 128);
         if let Some(low) = at.low {
             learn(&mut self.low_hist[low + mv.from_to()], bonus);
         }
@@ -724,9 +728,9 @@ impl Worker {
         let last = self.stack[ply + SS - 1].cont * (CONT_NONE + 1);
         let pair = |n: usize| {
             let moves = (last + self.stack[ply + SS - n].cont) as u64;
-            (moves.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 50) as usize
+            (moves.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - corr_bits())) as usize
         };
-        let slot = |table: usize, key: usize| (table * 2 + pos.stm) * CORR_SIZE + key % CORR_SIZE;
+        let slot = |table: usize, key: usize| (table * 2 + pos.stm) * CORR_SIZE + (key & ((1 << corr_bits()) - 1));
         [
             slot(0, pos.pawn_hash as usize),
             slot(1, pos.nonpawn_hash[WHITE] as usize),
@@ -772,6 +776,19 @@ impl Worker {
     fn learn_correction(&mut self, pos: &Position, ply: usize, diff: i32, depth: i32) {
         let share = ((depth + 1) * corr_gain() / 16).min(corr_rate());
         let error = diff.clamp(-128, 128) * CORR_GRAIN;
+        if corr_limit() != 0 {
+            // Add up what is left of the error until it is gone. An entry
+            // only leaks with the size of the step, the more the nearer it
+            // is to its limit, so what was learned stays while nothing
+            // speaks against it.
+            let step = error * share / 256;
+            let limit = corr_limit() * CORR_GRAIN;
+            for slot in self.corr_slots(pos, ply) {
+                let e = &mut self.corr[slot];
+                *e = (*e as i32 + step - *e as i32 * step.abs() / limit).clamp(-limit, limit) as i16;
+            }
+            return;
+        }
         let cap = corr_cap() * CORR_GRAIN;
         for slot in self.corr_slots(pos, ply) {
             let e = &mut self.corr[slot];
@@ -1094,6 +1111,25 @@ impl Worker {
                     let pt = pos.piece_on(tt_move.from()) * 64 + tt_move.to();
                     let rows = self.cont_rows(ply);
                     self.learn_cont(pt, &rows, bonus);
+                    if hash_main() != 0 {
+                        let threats = Danger::new(pos).by_any;
+                        let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hash_main() / 100;
+                        learn(&mut self.main_hist[main_index(pos.stm, threats, tt_move)], bonus);
+                    }
+                }
+                // The opponent's quiet move that allowed the cut was a poor
+                // one, if it was among the first it tried.
+                if hash_blame() != 0
+                    && e.score >= beta
+                    && !root
+                    && !previous.mv.is_none()
+                    && !previous.mv.is_noisy()
+                    && (1..=2).contains(&previous.number)
+                {
+                    let malus = lesson(depth, malus_mult(), malus_sub(), malus_max()) * hash_blame() / 100;
+                    let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
+                    let rows = self.cont_rows(ply - 1);
+                    self.learn_cont(pt, &rows, -malus);
                 }
                 return e.score;
             }

@@ -53,7 +53,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ALPHA, GAMMA, A_RATIO = 0.602, 0.101, 0.1
 # Constants whose idea is behind a switch: tuned only with the switch on.
-GATED = {"corr_piece": "f_piece_corr"}
+GATED = {}
 ADJUDICATION = ["-resign", "movecount=3", "score=600", "-draw", "movenumber=34", "movecount=8", "score=20"]
 
 

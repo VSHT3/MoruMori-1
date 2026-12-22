@@ -242,6 +242,11 @@ pub fn run() {
                 println!("option name Threads type spin default 1 min 1 max 512");
                 println!("option name Move Overhead type spin default {DEFAULT_OVERHEAD} min 0 max 5000");
                 println!("option name EvalFile type string default <built-in>");
+                println!("option name CaptShare type spin default 0 min -200 max 200");
+                println!("option name QuietRoot type check default false");
+                println!("option name EvalFile2 type string default <none>");
+                println!("option name MixMain type spin default 0 min -256 max 512");
+                println!("option name MixQs type spin default 0 min -256 max 512");
                 println!("option name NodeTime type spin default 0 min 0 max 100000");
                 #[cfg(feature = "tune")]
                 crate::params::print_uci_options();
@@ -258,6 +263,32 @@ pub fn run() {
                 }
                 let name = tokens[n + 1..v].join(" ").to_ascii_lowercase();
                 let value = tokens[v + 1..].join(" ");
+                if name == "captshare" {
+                    engine.new_game();
+                    if let Ok(w) = value.parse::<i32>() {
+                        nnue::CAPT_SHARE.store(w, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    continue;
+                }
+                if name == "quietroot" {
+                    engine.new_game();
+                    nnue::QUIET_ROOT.store(value == "true", std::sync::atomic::Ordering::Relaxed);
+                    continue;
+                }
+                if name == "evalfile2" {
+                    engine.new_game();
+                    if let Err(e) = nnue::load_second(&value) {
+                        println!("info string {e}");
+                    }
+                    continue;
+                }
+                if name == "mixmain" || name == "mixqs" {
+                    engine.new_game();
+                    if let Ok(w) = value.parse::<i32>() {
+                        nnue::MIX[(name == "mixqs") as usize].store(w, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    continue;
+                }
                 if name == "evalfile" {
                     engine.new_game();
                     match value.as_str() {

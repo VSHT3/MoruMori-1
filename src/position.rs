@@ -736,6 +736,27 @@ impl Position {
         legal
     }
 
+    /// What the side to move wins at once by its best capture, by exchange
+    /// value: the whole victim where that holds, else victim minus capturer.
+    pub fn pending_gain(&self) -> i32 {
+        let mut list = MoveList::new();
+        self.gen_moves(&mut list, true, false);
+        let mut best = 0;
+        for &mv in list.as_slice() {
+            if !mv.is_capture() || mv.is_en_passant() {
+                continue;
+            }
+            let victim = SEE_VALUE[self.board[mv.to()] as usize % 6];
+            let after = victim - SEE_VALUE[self.board[mv.from()] as usize % 6];
+            if victim > best && self.see_ge(mv, victim) {
+                best = victim;
+            } else if after > best && self.see_ge(mv, after) {
+                best = after;
+            }
+        }
+        best
+    }
+
     /// Static exchange evaluation: does the capture sequence started by `mv`
     /// on its target square net at least `threshold` for the mover?
     pub fn see_ge(&self, mv: Move, threshold: i32) -> bool {

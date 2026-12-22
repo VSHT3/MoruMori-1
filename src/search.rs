@@ -6,7 +6,7 @@
 
 use crate::attacks::{bishop_attacks, knight_attacks, pawn_attacks, rook_attacks};
 use crate::eval;
-use crate::nnue::{self, Accumulators};
+use crate::nnue;
 use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
@@ -150,7 +150,7 @@ pub struct Worker {
     nonpawn_corr: Vec<i16>, // [colour][side][non-pawn hash]
     piece_corr: Vec<i16>,   // [minor, major][side][piece hash]
     stack: [Stack; MAX_PLY + SS + 4],
-    nnue: Accumulators,
+    nnue: nnue::Two,
     pv: Vec<Move>,
     pv_len: [usize; PV_W + 1],
     /// Hashes of every position before the current one (game, then search path).
@@ -525,7 +525,7 @@ impl Worker {
             nonpawn_corr: vec![0; 4 * CORR_SIZE],
             piece_corr: optional(f_piece_corr() != 0, 4 * CORR_SIZE),
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
-            nnue: Accumulators::new(),
+            nnue: nnue::Two::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
             pv_len: [0; PV_W + 1],
             keys: Vec::with_capacity(1024),
@@ -562,9 +562,9 @@ impl Worker {
     /// move: the neural network if one is loaded, otherwise the hand-written
     /// evaluation.
     #[inline(always)]
-    fn evaluate(&mut self, pos: &Position, ply: usize) -> i32 {
+    fn evaluate(&mut self, pos: &Position, ply: usize, quiescence: bool) -> i32 {
         match nnue::network() {
-            Some(net) => self.nnue.evaluate(net, pos, ply),
+            Some(net) => self.nnue.evaluate(net, pos, ply, quiescence),
             None => eval::evaluate(pos),
         }
     }
@@ -737,7 +737,7 @@ impl Worker {
             return 0;
         }
         if ply >= MAX_PLY - 1 {
-            return if pos.in_check() { 0 } else { self.evaluate(pos, ply) };
+            return if pos.in_check() { 0 } else { self.evaluate(pos, ply, true) };
         }
         let pv_node = beta - alpha > 1;
         let in_check = pos.in_check();
@@ -763,8 +763,8 @@ impl Worker {
             best = -INF;
         } else {
             raw_eval = match entry {
-                Some(e) if e.eval != NO_SCORE => e.eval,
-                _ => self.evaluate(pos, ply),
+                Some(e) if e.eval != NO_SCORE && !nnue::split_use() => e.eval,
+                _ => self.evaluate(pos, ply, true),
             };
             static_eval = self.corrected(pos, raw_eval);
             best = static_eval;
@@ -905,7 +905,7 @@ impl Worker {
                 return 0;
             }
             if ply >= MAX_PLY - 1 {
-                return if in_check { 0 } else { self.evaluate(pos, ply) };
+                return if in_check { 0 } else { self.evaluate(pos, ply, false) };
             }
             // No line from here can beat a mate already found closer to the root.
             alpha = alpha.max(-MATE + ply as i32);
@@ -939,9 +939,9 @@ impl Worker {
             eval = NO_SCORE;
         } else {
             raw_eval = match entry {
-                Some(e) if e.eval != NO_SCORE => e.eval,
+                Some(e) if e.eval != NO_SCORE && !nnue::split_use() => e.eval,
                 _ => {
-                    let raw = self.evaluate(pos, ply);
+                    let raw = self.evaluate(pos, ply, false);
                     // Keep it at once: a node cut before its end and visited
                     // again then skips the network.
                     if excluded.is_none() {
@@ -960,6 +960,13 @@ impl Worker {
                     eval = e.score;
                 }
             }
+        }
+        // Experiment: the pruning below counts a share of what a capture wins
+        // now; standing pat in quiescence and everything that compares
+        // evaluations does not.
+        let share = nnue::CAPT_SHARE.load(Relaxed);
+        if share != 0 && !pv_node && !in_check && excluded.is_none() && eval == static_eval {
+            eval += share * pos.pending_gain() / 100;
         }
         self.stack[s].static_eval = static_eval;
         if f_hindsight() != 0 && !in_check && excluded.is_none() && self.stack[s - 1].static_eval != NO_SCORE {
@@ -1119,6 +1126,10 @@ impl Worker {
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self) {
             if mv == excluded || !pos.is_legal(mv) {
+                continue;
+            }
+            // Measurement: the value of the best quiet move at the root.
+            if root && mv.is_noisy() && nnue::QUIET_ROOT.load(Relaxed) {
                 continue;
             }
             self.sh.tt.prefetch(pos.key_after(mv));

@@ -276,6 +276,12 @@ fn install(net: Box<Network>) {
 /// ("none" for the hand-written evaluation), or else the one built into
 /// the binary, if there is one.
 pub fn init() {
+    if SECOND.load(Relaxed).is_null() {
+        match parse(EMBEDDED_SECOND) {
+            Ok(net) => SECOND.store(Box::into_raw(net), Relaxed),
+            Err(e) => eprintln!("second network rejected: {e}"),
+        }
+    }
     match std::env::var("MORUMORI_NET") {
         Ok(path) if path == "none" => return unload(),
         Ok(path) => match load_file(&path) {
@@ -708,6 +714,76 @@ fn update_and_activate<const A: usize, const S: usize>(
             sum += x * weights[i] as i32 * x;
         }
         sum
+    }
+}
+
+/// Experiment `exp/two-nets`: a second network of the same shape, and how
+/// much of its evaluation goes into the search's, in 256ths: in the main
+/// search and in quiescence.
+static SECOND: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
+pub static MIX: [std::sync::atomic::AtomicI32; 2] = [const { std::sync::atomic::AtomicI32::new(0) }; 2];
+
+/// Percent of `Position::pending_gain` the main search's pruning adds.
+pub static CAPT_SHARE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+pub static QUIET_ROOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn load_second(path: &str) -> Result<(), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    SECOND.store(Box::into_raw(parse(&bytes)?), Relaxed);
+    Ok(())
+}
+
+/// The second network of the experiment, compiled in.
+static EMBEDDED_SECOND: &[u8] = include_bytes!("../nets/second.nnue");
+
+#[inline(always)]
+fn second() -> Option<&'static Network> {
+    unsafe { SECOND.load(Relaxed).as_ref() }
+}
+
+/// Whether the main search and quiescence evaluate differently, so that
+/// neither may take the other's evaluation from the hash table.
+#[inline(always)]
+pub fn split_use() -> bool {
+    MIX[0].load(Relaxed) != MIX[1].load(Relaxed)
+}
+
+/// The accumulators of both networks, kept side by side.
+pub struct Two {
+    a: Accumulators,
+    b: Accumulators,
+}
+
+impl Two {
+    pub fn new() -> Two {
+        Two { a: Accumulators::new(), b: Accumulators::new() }
+    }
+
+    pub fn reset(&mut self, net: &Network, pos: &Position) {
+        self.a.reset(net, pos);
+        if let Some(n) = second() {
+            self.b.reset(n, pos);
+        }
+    }
+
+    pub fn push(&mut self, ply: usize, prev: &Position, mv: Move) {
+        self.a.push(ply, prev, mv);
+        self.b.push(ply, prev, mv);
+    }
+
+    pub fn push_null(&mut self, ply: usize) {
+        self.a.push_null(ply);
+        self.b.push_null(ply);
+    }
+
+    pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize, quiescence: bool) -> i32 {
+        let w = MIX[quiescence as usize].load(Relaxed);
+        let a = if w == 256 { 0 } else { self.a.evaluate(net, pos, ply) };
+        let b = match second() {
+            Some(n) if w != 0 => self.b.evaluate(n, pos, ply),
+            _ => a,
+        };
+        a + (b - a) * w / 256
     }
 }
 

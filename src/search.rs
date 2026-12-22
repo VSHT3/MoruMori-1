@@ -360,7 +360,7 @@ const GROUP: usize = 8;
 /// Hands out moves one at a time, most promising first, generating each
 /// class only when it is reached: hash move, winning captures, killer,
 /// quiet moves by history, losing captures.
-struct Picker {
+struct Picker<'a> {
     list: MoveList,
     /// Ordering key of each generated move (`set_score`); slots are written
     /// before use.
@@ -377,7 +377,7 @@ struct Picker {
     /// A capture must win at least this much not to be put off as losing;
     /// `None`: less, the better its score.
     floor: Option<i32>,
-    rows: Rows,
+    rows: &'a Rows,
     ply: usize,
 }
 
@@ -390,8 +390,8 @@ struct Rows {
     danger: Danger,
 }
 
-impl Picker {
-    fn new(tt: Move, killer: Move, noisy_only: bool, floor: Option<i32>, rows: Rows, ply: usize) -> Picker {
+impl<'a> Picker<'a> {
+    fn new(tt: Move, killer: Move, noisy_only: bool, floor: Option<i32>, rows: &'a Rows, ply: usize) -> Picker<'a> {
         Picker {
             list: MoveList::new(),
             keys: [std::mem::MaybeUninit::uninit(); MAX_MOVES + GROUP],
@@ -533,7 +533,7 @@ impl Picker {
                     let low = if self.ply < LOW_PLIES { low_weight() / (self.ply as i32 + 1) } else { 0 };
                     for i in start..self.list.len {
                         let m = self.list.get(i);
-                        let mut s = w.quiet_history(pos, m, &self.rows)
+                        let mut s = w.quiet_history(pos, m, self.rows)
                             + self.rows.danger.score(&checks, pos.piece_on(m.from()) % 6, m.from(), m.to());
                         if low != 0 {
                             s += hist_entry(&w.low_hist, self.ply * 4096 + m.from_to()) * low / 128;
@@ -692,19 +692,19 @@ impl Worker {
 
     /// Ask for the correction-history entries `correction` will read at `pos`.
     #[inline(always)]
-    fn prefetch_corr(&self, pos: &Position) {
+    fn prefetch_corr(&self, pos: &Position, ply: usize) {
         #[cfg(target_arch = "x86_64")]
         unsafe {
             use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
-            let slot = |key: u64| pos.stm * CORR_SIZE + key as usize % CORR_SIZE;
-            let black = 2 * CORR_SIZE + slot(pos.nonpawn_hash[BLACK]);
-            _mm_prefetch::<_MM_HINT_T0>(self.pawn_corr.as_ptr().wrapping_add(slot(pos.pawn_hash)).cast());
-            _mm_prefetch::<_MM_HINT_T0>(self.nonpawn_corr.as_ptr().wrapping_add(slot(pos.nonpawn_hash[WHITE])).cast());
-            _mm_prefetch::<_MM_HINT_T0>(self.nonpawn_corr.as_ptr().wrapping_add(black).cast());
-            _mm_prefetch::<_MM_HINT_T0>(self.minor_corr.as_ptr().wrapping_add(slot(pos.minor_hash)).cast());
+            let [p, w, b, m, c] = self.corr_indices(pos, ply);
+            _mm_prefetch::<_MM_HINT_T0>(self.pawn_corr.as_ptr().wrapping_add(p).cast());
+            _mm_prefetch::<_MM_HINT_T0>(self.nonpawn_corr.as_ptr().wrapping_add(w).cast());
+            _mm_prefetch::<_MM_HINT_T0>(self.nonpawn_corr.as_ptr().wrapping_add(b).cast());
+            _mm_prefetch::<_MM_HINT_T0>(self.minor_corr.as_ptr().wrapping_add(m).cast());
+            _mm_prefetch::<_MM_HINT_T0>(self.cont_corr.as_ptr().wrapping_add(c).cast());
         }
         #[cfg(not(target_arch = "x86_64"))]
-        let _ = pos;
+        let _ = (pos, ply);
     }
 
     /// How wrong the network has recently been in positions like this one, in
@@ -891,7 +891,7 @@ impl Worker {
             danger: if in_check { Danger::new(pos) } else { Danger::NONE },
         };
         let floor = if in_check { None } else { Some(-qs_see()) };
-        let mut picker = Picker::new(tt_move, Move::NONE, true, floor, rows, MAX_PLY);
+        let mut picker = Picker::new(tt_move, Move::NONE, true, floor, &rows, MAX_PLY);
         let came_to = self.stack[s - 1].mv;
         let mut best_move = Move::NONE;
         let mut tried = 0;
@@ -929,10 +929,10 @@ impl Worker {
             self.sh.tt.prefetch(pos.tt_key_after(mv));
             let mut next = *pos;
             next.make(mv);
-            self.prefetch_corr(&next);
             self.nnue.push(ply + 1, pos, mv);
             self.stack[s].mv = mv;
             self.stack[s].cont = cont_row(pos, mv);
+            self.prefetch_corr(&next, ply + 1);
             tried += 1;
             let score = -self.qsearch(&next, -beta, -alpha, ply + 1);
             if self.stopped {
@@ -1217,7 +1217,7 @@ impl Worker {
             if !entry.is_some_and(|e| e.bound != BOUND_NONE && e.depth >= depth - 3 && e.score < pc_beta) {
                 let tt_noisy = if tt_noisy { tt_move } else { Move::NONE };
                 let mut picker =
-                    Picker::new(tt_noisy, Move::NONE, true, Some(pc_beta - static_eval), rows, MAX_PLY);
+                    Picker::new(tt_noisy, Move::NONE, true, Some(pc_beta - static_eval), &rows, MAX_PLY);
                 self.keys.push(pos.hash);
                 while let Some(mv) = picker.next(pos, self) {
                     if !pos.is_legal(mv) || (mv == tt_move && !pos.see_ge(mv, pc_beta - static_eval)) {
@@ -1260,7 +1260,7 @@ impl Worker {
             depth -= 1;
         }
 
-        let mut picker = Picker::new(tt_move, self.stack[s].killer, false, None, rows, ply);
+        let mut picker = Picker::new(tt_move, self.stack[s].killer, false, None, &rows, ply);
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
         let mut tried = 0usize;
@@ -1420,10 +1420,10 @@ impl Worker {
 
             let mut next = *pos;
             next.make(mv);
-            self.prefetch_corr(&next);
             self.nnue.push(ply + 1, pos, mv);
             self.stack[s].mv = mv;
             self.stack[s].cont = cont_row(pos, mv);
+            self.prefetch_corr(&next, ply + 1);
             tried += 1;
             self.stack[s].move_count = tried as i32;
             if tried == 2 && !root {

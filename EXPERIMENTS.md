@@ -3994,9 +3994,9 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   24 or more: -20 +/- 22 (500 games each, mapped), though the whole net made
   +13 +/- 20. Either the map or the change of evaluator inside one tree costs
   something, so small numbers in this kind of match are not to be trusted.
-- After the trades the two outside nets are equally good on every static
-  measure we have (see the screens below) and 85 Elo apart in these games.
-  What makes the difference is not known.
+- After the trades the two outside nets predict results about equally well
+  (see the screens below) and are 85 Elo apart in these games. What makes the
+  difference is not known.
 - Verdict: the mixed evaluation is adopted as an instrument.
 
 ### Parts of a search taken out alone and together (2026-12-22)
@@ -4117,6 +4117,14 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - **Quiet positions against a deep score** (6,800, squared error): `rv768-q`
   -1.3 +/- 2.1%, revived net -2.3 +/- 2.0, `rv768-n` -3.0 +/- 3.8, Reckless -7.7
   +/- 4.3. Not the order of the games; it sees 5%, not 2%.
+- **Wrong side of the bound**: 12,000 decisions from inside our search, driven
+  in thirds by our net, Reckless's and Obsidian's. Against our own
+  100,000-node search 0.2.9's net puts the node on the wrong side of the bound
+  it was asked against in 25.4% (quiescence), 16.3% (depth 1 to 3) and 18.5%
+  (deeper). Reckless's is +0.1 +/- 1.4, +1.2 +/- 0.9 and +3.1 +/- 2.4 points
+  worse, Obsidian's +1.8 +/- 1.3, +3.4 +/- 0.9 and +5.3 +/- 2.4; with an
+  outside search as the truth Reckless's is level with ours. So this does not
+  explain its gain in games either.
 - Verdict: the first two are kept as coarse screens; matches decide. Scripts:
   Nimue `~/jackpot/oracle/`.
 

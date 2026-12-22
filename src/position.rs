@@ -354,6 +354,7 @@ impl Position {
     }
 
     /// Every square attacked by side `c`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn attacks_by(&self, c: usize) -> u64 {
         let occ = self.occ();
         let pawns = self.pieces[PAWN] & self.colors[c];

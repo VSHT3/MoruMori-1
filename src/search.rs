@@ -547,7 +547,9 @@ impl Picker {
                         continue;
                     }
                     if self.stage == ST_QUIET && score < -order_late() {
+                        // `pick_best` spent the key of the move it chose.
                         self.late = self.cur - 1;
+                        self.set_score(self.late, score);
                         self.stage = ST_BAD_NOISY;
                         self.cur = 0;
                         continue;

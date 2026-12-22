@@ -330,8 +330,10 @@ fn view(persp: usize, ksq: usize) -> View {
 
 /// Feature offset of each piece code as seen by each side: own pieces
 /// first, then the opponent's, 64 squares per piece type.
-const PIECE_OFFSET: [[usize; 12]; 2] = {
-    let mut t = [[0; 12]; 2];
+/// (Sixteen entries, so that the code for an empty square may be looked up
+/// before it is thrown away.)
+const PIECE_OFFSET: [[usize; 16]; 2] = {
+    let mut t = [[0; 16]; 2];
     let mut persp = 0;
     while persp < 2 {
         let mut piece = 0;
@@ -346,7 +348,7 @@ const PIECE_OFFSET: [[usize; 12]; 2] = {
 
 #[inline(always)]
 fn feature(persp: usize, v: View, piece: usize, sq: usize) -> usize {
-    debug_assert!(persp < 2 && piece < 12 && sq < 64);
+    debug_assert!(persp < 2 && piece < 16 && sq < 64);
     v.bucket * 768 + unsafe { *PIECE_OFFSET.get_unchecked(persp).get_unchecked(piece) } + (sq ^ v.flip)
 }
 
@@ -378,8 +380,27 @@ struct Entry {
 #[repr(C, align(64))]
 struct Cached {
     vals: [i16; HIDDEN],
+    #[cfg(not(threats))]
     pieces: [u64; 6],
+    #[cfg(not(threats))]
     colors: [u64; 2],
+    #[cfg(threats)]
+    board: [u8; 64],
+}
+
+impl Cached {
+    /// An empty board, whose accumulator is just the biases.
+    fn empty(bias: [i16; HIDDEN]) -> Cached {
+        Cached {
+            vals: bias,
+            #[cfg(not(threats))]
+            pieces: [0; 6],
+            #[cfg(not(threats))]
+            colors: [0; 2],
+            #[cfg(threats)]
+            board: [NO_PIECE; 64],
+        }
+    }
 }
 
 pub struct Accumulators {
@@ -702,7 +723,7 @@ impl Accumulators {
             #[cfg(threats)]
             th: threat_acc::Ply::new(),
         };
-        let blank = Cached { vals: [0; HIDDEN], pieces: [0; 6], colors: [0; 2] };
+        let blank = Cached::empty([0; HIDDEN]);
         Accumulators {
             stack: vec![empty; MAX_PLY + 8].into_boxed_slice(),
             cache: vec![blank; 4 * INPUT_BUCKETS].into_boxed_slice(),
@@ -713,10 +734,7 @@ impl Accumulators {
     /// Start a search: compute both views of the root position.
     pub fn reset(&mut self, net: &Network, pos: &Position) {
         if !std::ptr::eq(self.cache_net, net) {
-            // An empty board has just the biases.
-            for c in self.cache.iter_mut() {
-                *c = Cached { vals: net.ft_bias, pieces: [0; 6], colors: [0; 2] };
-            }
+            self.cache.fill(Cached::empty(net.ft_bias));
             self.cache_net = net;
         }
         let e = &mut self.stack[0];

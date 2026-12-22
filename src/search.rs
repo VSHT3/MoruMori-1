@@ -827,13 +827,10 @@ impl Worker {
                     }
                 } else {
                     // The capture cannot lift us to alpha even if it is free.
+                    // The evaluation already counts part of what can be taken.
                     if !mv.is_promo() {
-                        let gain = futility
-                            + if mv.is_en_passant() {
-                                SEE_VALUE[PAWN]
-                            } else {
-                                SEE_VALUE[pos.piece_on(mv.to()) % 6]
-                            };
+                        let victim = if mv.is_en_passant() { PAWN } else { pos.piece_on(mv.to()) % 6 };
+                        let gain = futility + SEE_VALUE[victim] * qs_victim() / 100;
                         if gain <= alpha {
                             best = best.max(gain);
                             continue;

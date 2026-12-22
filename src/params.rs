@@ -181,7 +181,7 @@ params! {
     eff_ttpv_share = 40, 0, 128, 8.0;
     // Added to the first look at a PV node after all limits: to every move,
     // and to the second to fifth once more.
-    eff_pv_first = 1500, 0, 3072, 110.0;
+    eff_pv_first = 0, 0, 3072, 110.0;
     eff_pv_after = 512, 0, 3072, 110.0;
     // A move with this much to lose and no reduced search still loses a ply.
     eff_first = 3400, 1500, 6000, 200.0;

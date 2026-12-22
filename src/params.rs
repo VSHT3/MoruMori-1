@@ -123,9 +123,9 @@ params! {
     // same step; no entry grows past cap centipawns.
     // With a limit (centipawns) an entry adds up the error left instead of
     // following it, and leaks only in proportion to each step.
-    corr_limit = 0, 0, 127, 5.0;
+    corr_limit = 48, 0, 127, 5.0;
     // Slots a side of each table, as a power of two.
-    corr_bits = 14, 12, 16;
+    corr_bits = 16, 12, 16;
     corr_gain = 16, 4, 160, 6.0;
     corr_rate = 16, 6, 160, 6.0;
     corr_leak = 256, 0, 400, 20.0;

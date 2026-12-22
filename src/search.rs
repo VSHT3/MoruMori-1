@@ -997,6 +997,15 @@ impl Worker {
             }
         }
 
+        // Is the hash move trusted enough to ask whether it is the only good
+        // one (see "Singular extension" below)?
+        let test_singular = !root
+            && depth >= 8
+            && excluded.is_none()
+            && !tt_move.is_none()
+            && (ply as i32) < self.root_depth * 2
+            && entry.is_some_and(|e| e.depth >= depth - 3 && e.bound != BOUND_UPPER && e.score.abs() < MATE_IN_MAX);
+
         if !pv_node && !in_check && excluded.is_none() {
             // Reverse futility: so far ahead that a shallow search will not change it.
             if depth <= 8
@@ -1017,7 +1026,11 @@ impl Worker {
             }
 
             // Null move: if passing still beats beta, the position is too good.
+            // Not where the hash move is about to be tested: whether it is the
+            // only good move, or one of several that beat beta, says more
+            // about this node than whether it could afford to pass.
             if depth >= 3
+                && !test_singular
                 && (f_nmp_cut() == 0 || cut_node)
                 && eval >= beta
                 && static_eval >= beta - nmp_margin_depth() * depth + nmp_margin_base()
@@ -1168,41 +1181,39 @@ impl Worker {
             // Singular extension: if the hash move is much better than every
             // alternative, search it deeper.
             let mut ext = 0;
-            if !root
-                && depth >= 8
-                && mv == tt_move
-                && excluded.is_none()
-                && (ply as i32) < self.root_depth * 2
-            {
+            if test_singular && mv == tt_move {
                 let e = entry.unwrap();
-                if e.depth >= depth - 3 && e.bound != BOUND_UPPER && e.score.abs() < MATE_IN_MAX {
-                    let s_beta = e.score - depth * se_margin() / 16;
-                    self.stack[s].excluded = mv;
+                let s_beta = e.score - depth * se_margin() / 16;
+                self.stack[s].excluded = mv;
+                self.keys.pop();
+                let score = self.search(pos, s_beta - 1, s_beta, (depth - 1) / 2, ply, cut_node);
+                self.keys.push(pos.hash);
+                self.stack[s].excluded = Move::NONE;
+                if self.stopped {
                     self.keys.pop();
-                    let score = self.search(pos, s_beta - 1, s_beta, (depth - 1) / 2, ply, cut_node);
-                    self.keys.push(pos.hash);
-                    self.stack[s].excluded = Move::NONE;
-                    if self.stopped {
-                        self.keys.pop();
-                        return 0;
+                    return 0;
+                }
+                if score < s_beta {
+                    ext = 1;
+                    if !pv_node && score < s_beta - se_double() && self.stack[s].double_exts <= 8 {
+                        ext = 2 + (quiet && score < s_beta - se_triple()) as i32;
+                        self.stack[s].double_exts += 1;
                     }
-                    if score < s_beta {
-                        ext = 1;
-                        if !pv_node && score < s_beta - se_double() && self.stack[s].double_exts <= 8 {
-                            ext = 2 + (quiet && score < s_beta - se_triple()) as i32;
-                            self.stack[s].double_exts += 1;
-                        }
-                    } else if s_beta >= beta {
-                        // Even without the hash move something beats beta.
-                        self.keys.pop();
-                        return s_beta;
-                    } else if e.score >= beta {
-                        ext = -2;
-                    } else if cut_node {
-                        ext = -2;
-                    } else if e.score <= alpha {
-                        ext = -1;
-                    }
+                } else if s_beta >= beta {
+                    // Even without the hash move something beats beta.
+                    self.keys.pop();
+                    return s_beta;
+                } else if !pv_node && score >= beta && score.abs() < MATE_IN_MAX {
+                    // The bound was below beta, yet the other moves beat
+                    // beta itself: as good a sign of several refutations.
+                    self.keys.pop();
+                    return beta + (score - beta) * mc_keep() / 100;
+                } else if e.score >= beta {
+                    ext = -2;
+                } else if cut_node {
+                    ext = -2;
+                } else if e.score <= alpha {
+                    ext = -1;
                 }
             }
 

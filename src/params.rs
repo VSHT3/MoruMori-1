@@ -110,9 +110,9 @@ params! {
     // Futility pruning of quiet moves: base + mult * reduced depth.
     fut_base = 94, 20, 250, 12.0;
     fut_mult = 81, 40, 180, 7.0;
-    fut_max = 8, 4, 30, 0.8;
+    fut_max = 30, 4, 30, 0.8;
     // The margin stops growing here.
-    fut_flat = 2000, 150, 2000, 20.0;
+    fut_flat = 300, 150, 2000, 20.0;
     // A node whose quiet moves are skipped scores at least their estimate.
     fut_best = 0, 0, 1;
     fut_doubt = 32, 0, 192, 12.0;

@@ -1210,7 +1210,11 @@ impl Worker {
         }
         let former_pv = self.stack[s].former_pv;
         if let Some(e) = entry {
-            if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
+            // A cut high has to come from a ply more than asked, and near the
+            // leaves a score has to point the way the node was expected to go.
+            let enough = e.depth >= depth + (e.score >= beta) as i32 * f_tt_high();
+            let agrees = f_tt_agree() == 0 || depth > 5 || cut_node == (e.score >= beta);
+            if !pv_node && enough && agrees && pos.halfmove < 90 && e.settles(alpha, beta) {
                 if e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
                     let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hist_hash() / 100;
                     let pt = pos.piece_on(tt_move.from()) * 64 + tt_move.to();
@@ -1622,7 +1626,7 @@ impl Worker {
             let first = mv == tt_move && test_hash;
             let mut new_depth = depth - 1;
             if first {
-                new_depth += plies(extension, next.hash);
+                new_depth += if f_part_plies() != 0 { (extension + PLY / 2) >> 10 } else { plies(extension, next.hash) };
             }
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
@@ -1633,7 +1637,8 @@ impl Worker {
             let spared = own_look + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
             if depth >= 2 && seen > 1 + root as usize {
                 let mut spared = spared + eff_cutoffs() * (self.stack[s + 1].cutoffs - 1).clamp(0, 4);
-                if !in_check && !next.in_check() {
+                let ask = eff_after() != 0 || eff_child_good() != 0 || eff_child_bad() != 0;
+                if ask && !in_check && !next.in_check() {
                     // The evaluation of the position after the move: the
                     // child needs it anyway, so it is only asked for early.
                     let (after, child) = self.evaluate_after(&next, ply);
@@ -1660,7 +1665,8 @@ impl Worker {
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
-                let d = plies(look, next.hash).max(1);
+                // Part plies: by chance, or always in favour of the move.
+                let d = if f_part_plies() != 0 { (look + PLY - 1) >> 10 } else { plies(look, next.hash) }.max(1);
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;

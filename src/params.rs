@@ -302,6 +302,12 @@ params! {
 
     // More than one thread: play the move the threads vote for.
     f_smp_vote = 0, 0, 1;
+    // Hash cuts: a fail high asks a ply more depth; near the leaves the score
+    // has to agree with the expected node type.
+    f_tt_high = 0, 0, 1;
+    f_tt_agree = 0, 0, 1;
+    // Part plies of a first look are rounded up, not by chance.
+    f_part_plies = 0, 0, 1;
     f_killer = 1, 0, 1;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;

@@ -211,10 +211,11 @@ fn learn(entry: &mut i16, bonus: i32) {
     *entry += (b - *entry as i32 * b.abs() / HIST_MAX) as i16;
 }
 
-/// What a result of this depth teaches: linear, then slowly growing.
+/// What a result of this depth teaches: linear, then slowly growing, and
+/// never the opposite of what happened.
 #[inline(always)]
 fn lesson(depth: i32, mult: i32, sub: i32, max: i32) -> i32 {
-    (mult * depth - sub).min(max) + (depth - 8).max(0) * learn_deep()
+    (mult * depth - sub).min(max).max(0) + (depth - 8).max(0) * learn_deep()
 }
 
 /// Butterfly history slot; `threats` are the squares the opponent attacks.
@@ -1022,7 +1023,9 @@ impl Worker {
         let bar = e.score - depth * (se_margin() + se_former() * former as i32) / 16;
         let kept = (self.stack[s], self.stack[s + 1]);
         self.stack[s].excluded = e.mv;
-        let score = self.search(pos, bar - 1, bar, (depth - 1) * se_share() / 100, ply, cut_node);
+        // At depth 0 quiescence would answer, which knows no excluded move.
+        let look = ((depth - 1) * se_share() / 100).max(1);
+        let score = self.search(pos, bar - 1, bar, look, ply, cut_node);
         (self.stack[s], self.stack[s + 1]) = kept;
         (bar - score, score)
     }

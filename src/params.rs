@@ -168,8 +168,9 @@ params! {
     // Taken off for the moves beside a hash move that proved to be alone.
     eff_alone = 0, -1024, 2048, 100.0;
     eff_raised = 300, -500, 2048, 90.0;
-    // Most depth a move may gain over the plain one.
-    eff_over = 200, 0, 2048, 100.0;
+    // Most depth a move may gain over the plain one. Nothing limits the sum
+    // along a line: from 1024 a child can be searched deeper than its parent.
+    eff_over = 200, 0, 512, 100.0;
     // Added to the first look at a PV node after all limits.
     eff_pv_after = 512, 0, 3072, 110.0;
     // A move with this much to lose and no reduced search still loses a ply.

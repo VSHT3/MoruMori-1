@@ -1209,6 +1209,9 @@ impl Worker {
                         if !pv_node && score < s_beta - se_double() && self.stack[s].double_exts <= 8 {
                             ext = 2 + (quiet && score < s_beta - se_triple()) as i32;
                             self.stack[s].double_exts += 1;
+                        } else if pv_node && score < s_beta - se_double_pv() && self.stack[s].double_exts <= 8 {
+                            ext = 2;
+                            self.stack[s].double_exts += 1;
                         }
                     } else if s_beta >= beta {
                         // Even without the hash move something beats beta.

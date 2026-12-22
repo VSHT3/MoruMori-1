@@ -84,9 +84,11 @@ params! {
     see_noisy = 93, 40, 200, 8.0;
 
     // Singular extensions: margin = depth * se_margin / 16.
-    se_margin = 13, 6, 48, 2.0;
+    se_margin = 10, 6, 48, 2.0;
     se_double = 14, 0, 60, 3.0;
     se_triple = 110, 30, 300, 12.0;
+    // The double extension's margin at PV nodes.
+    se_double_pv = 120, 20, 300, 15.0;
 
     // Late move reductions: (base + ln(depth) * ln(moves) / div), in hundredths.
     lmr_quiet_base = 75, 0, 250, 9.0;

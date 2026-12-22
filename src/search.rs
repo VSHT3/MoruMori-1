@@ -117,6 +117,9 @@ struct Stack {
     /// Number of the move at this ply in its node's move loop (1 for the
     /// first; 0 when ProbCut made it).
     move_count: i32,
+    /// How many of the side to move's earlier moves on this path came late in
+    /// their nodes (after the sixth), up to 4.
+    strays: i32,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -130,6 +133,7 @@ const EMPTY_STACK: Stack = Stack {
     cutoffs: 0,
     reduction: 0,
     move_count: 0,
+    strays: 0,
 };
 
 pub struct SearchResult {
@@ -1051,6 +1055,7 @@ impl Worker {
                 self.nnue.push_null(ply + 1);
                 self.stack[s].mv = Move::NONE;
                 self.stack[s].cont = CONT_NONE;
+                self.stack[s + 2].strays = self.stack[s].strays;
                 self.keys.push(pos.hash);
                 let mut score = -self.search(&next, -beta, -beta + 1, depth - r, ply + 1, !cut_node);
                 self.keys.pop();
@@ -1099,6 +1104,7 @@ impl Worker {
                     self.stack[s].mv = mv;
                     self.stack[s].cont = pos.piece_on(mv.from()) * 64 + mv.to();
                     self.stack[s].move_count = 0;
+                    self.stack[s + 2].strays = self.stack[s].strays;
                     let mut score = -self.qsearch(&next, -pc_beta, -pc_beta + 1, ply + 1);
                     if score >= pc_beta {
                         score = -self.search(&next, -pc_beta, -pc_beta + 1, depth - 4, ply + 1, !cut_node);
@@ -1133,6 +1139,9 @@ impl Worker {
         let mut noisies = [Move::NONE; 32];
         let (mut n_quiets, mut n_noisies) = (0, 0);
         let tt_noisy = tt_move.is_noisy();
+        // Extra reduction, in 1/1024 ply, for the moves after a hash move that
+        // the singular search found far better than all of them.
+        let mut gap = 0;
 
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self) {
@@ -1206,6 +1215,7 @@ impl Worker {
                     }
                     if score < s_beta {
                         ext = 1;
+                        gap = ((s_beta - score - gap_free()) * 1024 / gap_ply()).clamp(0, gap_max());
                         if !pv_node && score < s_beta - se_double() && self.stack[s].double_exts <= 8 {
                             ext = 2 + (quiet && score < s_beta - se_triple()) as i32;
                             self.stack[s].double_exts += 1;
@@ -1232,6 +1242,7 @@ impl Worker {
             self.stack[s].cont = pos.piece_on(mv.from()) * 64 + mv.to();
             tried += 1;
             self.stack[s].move_count = tried as i32;
+            self.stack[s + 2].strays = (self.stack[s].strays + (tried > 6) as i32).min(4);
             let nodes_before = self.nodes;
             let mut new_depth = depth - 1 + ext;
             let mut score = 0;
@@ -1242,6 +1253,8 @@ impl Worker {
                 // In 1/1024 ply, so each term can be weighed finely by tuning;
                 // the default weights are whole plies, as before.
                 let mut r = lmr(quiet, depth, tried) * 1024;
+                r += gap;
+                r += late_w() * self.stack[s].strays;
                 r += lmr_w_improving() * !improving as i32;
                 r += lmr_w_cut() * cut_node as i32;
                 r -= lmr_w_pv() * pv_node as i32;

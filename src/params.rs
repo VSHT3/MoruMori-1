@@ -103,6 +103,13 @@ params! {
     lmr_w_check = 1023, 0, 3072, 128.0;
     lmr_w_tt_noisy = 963, 0, 3072, 128.0;
     lmr_w_cutoffs = 1016, 0, 3072, 128.0;
+    // How far the other moves fell short in the singular search reduces them:
+    // one ply per `gap_ply` centipawns past `gap_free`, `gap_max`/1024 at most.
+    gap_free = 20, 0, 100, 6.0;
+    gap_ply = 128, 40, 400, 20.0;
+    gap_max = 1536, 512, 3072, 128.0;
+    // Per earlier move of the side to move that came late in its node.
+    late_w = 256, 0, 768, 40.0;
     // After a reduced search beats alpha: search deeper / shallower margins.
     lmr_deeper = 41, 10, 120, 5.0;
     lmr_shallower = 8, 0, 40, 2.0;

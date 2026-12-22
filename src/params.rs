@@ -77,6 +77,11 @@ params! {
     capt_mult = 340, 100, 900, 25.0;
     capt_sub = 229, -200, 700, 30.0;
     capt_max = 2421, 800, 5000, 160.0;
+    // Continuation histories take this share (1/128) of each lesson.
+    cont_rate = 128, 16, 256, 9.0;
+    // Plies of depth added to a cutoff's lesson when the evaluation was not
+    // above alpha.
+    hist_surprise = 0, 0, 4, 0.4;
     // Past the caps above each further ply of depth from the eighth adds this.
     learn_deep = 60, 0, 400, 20.0;
     // Percent of a lesson the from-to history's other three cases get.
@@ -91,6 +96,7 @@ params! {
     // low earns, and the swing of the evaluation at which it earns by itself.
     hist_prior = 50, 0, 120, 6.0;
     hist_swing = 8, 0, 24, 1.0;
+    swing_max = 1200, 100, 3000, 100.0;
 
     // ----- Order of moves -----
     // Bonus for a direct check, and for taking a piece out of reach of a

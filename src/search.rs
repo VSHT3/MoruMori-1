@@ -704,6 +704,7 @@ impl Worker {
     }
 
     fn learn_cont(&mut self, pt: usize, rows: &Rows, bonus: i32) {
+        let bonus = bonus * cont_rate() / 128;
         for &row in rows {
             if row != CONT_NONE * 768 {
                 learn(&mut self.cont_hist[row + pt], bonus);
@@ -1165,7 +1166,7 @@ impl Worker {
             // A quiet move after which the evaluation swung towards the mover
             // was probably a good one, whatever the search later says.
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
-                let bonus = (-hist_swing() * swing).clamp(-1200, 1200);
+                let bonus = (-hist_swing() * swing).clamp(-swing_max(), swing_max());
                 self.learn_main(pos.stm ^ 1, previous.threats, previous.mv, bonus);
             }
             // A move spared much effort that did not hurt its side deserves
@@ -1399,6 +1400,7 @@ impl Worker {
         let mut noisies = [Move::NONE; 32];
         let (mut n_quiets, mut n_noisies) = (0, 0);
         let tt_noisy = tt_move.is_noisy();
+        let alpha_before = alpha;
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
         self.keys.push(pos.hash);
@@ -1597,11 +1599,13 @@ impl Worker {
         // ----- What the tables learn from it -----
         if best_score >= beta {
             self.stack[s].cutoffs += 1;
-            // Reward the move that refuted this node; penalise those tried before it.
+            // Reward the move that refuted this node; penalise those tried
+            // before it. A cutoff the evaluation did not promise says more.
+            let lesson = |mult, sub, max| lesson(depth + (!in_check && static_eval <= alpha_before) as i32 * hist_surprise(), mult, sub, max);
             if !best_move.is_noisy() {
                 self.stack[s].killer = best_move;
-                let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max());
-                let malus = lesson(depth, malus_mult(), malus_sub(), malus_max());
+                let bonus = lesson(hist_mult(), hist_sub(), hist_max());
+                let malus = lesson(malus_mult(), malus_sub(), malus_max());
                 self.learn_quiet(pos, best_move, &at, bonus);
                 for &q in &quiets[..n_quiets] {
                     self.learn_quiet(pos, q, &at, -malus);
@@ -1611,10 +1615,10 @@ impl Worker {
                     self.learn_cont(pt, &at.rows, bonus * hist_again() / 100);
                 }
             } else {
-                let bonus = lesson(depth, capt_mult(), capt_sub(), capt_max());
+                let bonus = lesson(capt_mult(), capt_sub(), capt_max());
                 learn(&mut self.capt_hist[capt_index(pos, at.danger.by_any, best_move)], bonus);
             }
-            let malus = lesson(depth, capt_mult(), capt_sub(), capt_max());
+            let malus = lesson(capt_mult(), capt_sub(), capt_max());
             for &n in &noisies[..n_noisies] {
                 learn(&mut self.capt_hist[capt_index(pos, at.danger.by_any, n)], -malus);
             }

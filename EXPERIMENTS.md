@@ -104,6 +104,9 @@ marked *uncertain*.
 | The same search, second structure (`search/v2b-next` `85449bd`): reverse futility repaired, no margin with a flat ceiling | +66.8 +/- 17.0 at 100,000 nodes (500 games), **+19.8 +/- 5.0** node clock 10+0.1 at 0.84 of main's speed (4,000 games, H1) | to be tuned, then main's search |
 | In the old search: the singular question before the null move, multi-cut on the measured score (`test/sing-first`) | +19.3 [+3.8, +34.9] at 400,000 nodes (243 pairs), +2.1 +/- 5.1 node clock 10+0.1 (4,000 games, H0) | rejected |
 | What the new search carries from move to move (`tune/v2b-base` `61261ce`), one thing emptied before every search: hash table, continuation histories, corrections | hash -30.0 +/- 9.7, continuation -9.0 +/- 9.8, corrections -13.2 +/- 9.1, node clock 10+0.1 (1,000 games each) | diagnosis: hash and corrections help, none of them is a fault |
+| **Depth where it counts** (`test/depth-counts-on` `0c83c19`), five parts as one bundle in the new search | **+11.6 +/- 4.9** over `d81123d`, node clock 10+0.1 (4,000 games, H1); +11.4 [-0.1, +22.9] at 400,000 nodes (443 pairs) | adopted as the base of the next search (`tune/v3-base`) |
+| A first form of it: only more depth for late moves on or once on the principal variation, and first moves deeper (`exp/pv-bundle`, arm 2) | +1.4 [-12.8, +15.6] at 400,000 nodes (500 games), -7.8 +/- 7.0 node clock 10+0.1 (2,000 games, H0) | rejected |
+| Four rules of the new search that looked unsound, repaired together (`test/v2b-sound`): capture futility below alpha, exchange limit above zero, quiets skipped after one that attacks, a forced repetition below a draw | -4.4 +/- 4.9, node clock 10+0.1 (4,000 games, H0) | rejected; try again after the next tune |
 | `search/v2a` without depth limits on pruning (`test/v2a-uncapped`), four changes at once | -50.8 [-79.5, -22.8] at 400,000 nodes (93 pairs) | rejected as a package; the parts not known |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
 
@@ -1228,6 +1231,20 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   whatever the depth.
 - Two of its ideas put alone into the old search (`test/sing-first`) gave
   nothing on the clock: they pay inside the whole.
+- "Depth where it counts" came from counting sixteen top engines beside ours
+  (24 positions, 1,000,000 nodes): at depth 8 to 11, moves 16 to 31, ours lost
+  4.2 plies at nodes of the principal variation, the median of the others 2.2;
+  6.1 against 4.3 at nodes once on it; and one result at depth 8 removed 13%
+  of an evaluation error where theirs remove 28 to 70%. The bundle: late moves
+  get back a share of their loss there until our counts stand at the medians;
+  no further loss after move 16; the marks act on depth and no longer protect
+  from pruning; corrections add up instead of leaking; a cutoff the evaluation
+  did not foresee teaches one ply deeper. Not tuned. Ptnml [2, 343, 1176, 477,
+  2]. The part of it tried first on its own lost.
+- The added corrections are a loop. Its gain, (corr_pawn + 2 corr_nonpawn +
+  corr_minor + corr_moves + corr_moves4) * corr_sum_rate / 65536, is 0.96;
+  above about 1.25 an update overshoots the error it answers (at 1.91 in 40%
+  of the updates). `scripts/put_params.py` holds the limit.
 - Lesson: judge a change to the search at 400,000 nodes a move or more, or
   on the clock.
 
@@ -2048,6 +2065,7 @@ Recipe, loss, schedule.
 | The same stage with positions whose best move is a capture kept (`rv768-n`, `--keep-noisy`) | +8.2 +/- 5.2 over 0.2.9 (4,000 games): about 10 less than without them | rejected for now |
 | Results of false draws left out (default since `a08f015`) | a labeller on clean results: 2.84% under the look-ahead score's error against 2.06% | adopted; its students are in training |
 | Only the layers after the products of `rv768-q` tuned again, with the loss in winning chances (`headk110`: squared, K = 110; `headce`: cross-entropy) | 1.7 to 1.8% less error on results of held-out games; +0.6 +/- 5.1 and -1.0 +/- 5.1 against `rv768-q`, node clock 10+0.1 (4,000 games each, H0) | rejected |
+| The same with the sizes of the numbers mapped back to `rv768-q`'s (`rv768-q-headmap2`) | +4.6 +/- 5.0, node clock 10+0.1 (4,000 games, undecided) | not adopted; all three were tuned without any position beside the game (a filter dropped them), a repaired head is being played |
 | The mean of two finished nets as only target of a stage (`mean2`, `--teacher A,B`) | the mean itself has 5.7 points less error than `rv768-q`, its student 1.0% +/- 1.5 | rejected before games |
 | Less weight decay (0.003) for one pass over the base data (`wdA`) | weights four to nine times larger, no dead units, 7.9% +/- 3.0 more error than its parent | rejected (one arm, no partner run) |
 | Loss scale 110 or 200 from scratch, 198M positions, 6 passes (one seed each) | better on results of held-out games (-0.7%, -0.6%), not better against deep searches, 110 worse inside the tree (+3.4% +/- 2.5) | not adopted |

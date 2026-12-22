@@ -94,6 +94,7 @@ marked *uncertain*.
 | `lmp_mul` 130 (late-move pruning counts up 30%) | -1.23 +/- 4.86 node clock 10+0.1, 4,820 games (H0) | rejected |
 | `f_nmp_fl`: a null move that only just failed low searches one ply shallower | -20.02 +/- 11.85 node clock 10+0.1, 782 games (H0) | rejected |
 | `improving` also when the static evaluation reaches beta (Stockfish ecf5646f) | -3.82 +/- 5.13 node clock 10+0.1, 4,000 games (H0) | rejected |
+| "Slow brain": a large network asked at deep nodes only, its correction inherited by the subtree; ceiling test with our own search as the stand-in | -298 +/- 12 inherited, +0.7 +/- 7.1 at the asked node only, node clock 10+0.1 (2,000 games each) | rejected |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
 
 ### `improving` also when the static evaluation reaches beta
@@ -1122,6 +1123,30 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   and 3477 under the same conditions.
 - Verdict: adopted (both changes are in `main`).
 
+### "Slow brain": a second, far heavier network at one node in 1,600 (ceiling test)
+
+- Date: 2026-12-22. Alex's agent.
+- What and why: a network of ours too slow for every node, asked only at
+  nodes with 13 or more plies left; its difference from the static
+  evaluation would shift every static evaluation below that node. Before
+  training one, its place was taken by our own search of 2,000 nodes from an
+  empty table, whose nodes were not charged, so the test was meant as a
+  ceiling. Limit set beforehand: under +40 the idea is dead.
+- Measured: against `main` (bench 992849 both, the UCI front end switches
+  it on), node clock 10+0.1, Hash 64, book v4, free lane, 2,000 games each,
+  no time losses:
+  - `test/brain-flow2k`, correction inherited: **-297.95 +/- 12.44**, Ptnml
+    [447, 498, 53, 2, 0] (run 51045347761).
+  - `test/brain-local2k`, only the asked node shifted: **+0.69 +/- 7.09**,
+    Ptnml [1, 210, 575, 212, 2] (run 51045369629).
+  - `test/brain-flow20k` (20,000 nodes) was cancelled unfinished once the
+    control had answered.
+- Reading: free knowledge at the deep nodes is worth nothing by itself, and
+  handing it down does great harm. The harm may be the stand-in's: a
+  search's score holds tactics that are gone one move later, which a
+  positional network's would not. Not separated.
+- Verdict: rejected. Code: the three `test/brain-*` branches.
+
 ## Time management
 
 | Idea | Result | Verdict |
@@ -1261,6 +1286,9 @@ Architecture and size, output size, quantisation.
 | Threat inputs and piece states (`train.py --threats 1-4`), 256 and 768 wide | best: piece states at 256, +52.5 +/- 11.1 at 25k nodes, +14.3 +/- 11.4 node clock; at 768 -37.3 +/- 11.8 node clock | open; records on branch `experiment/threat-states` (its `EXPERIMENTS.md`) |
 | Format 3 at small data (sparse 1024 against plain 768, 151M positions) | +55.9 +/- 28.3 at 30k nodes; -8.7 (x86 speed ratio 0.76) and -23.1 (ARM ratio 0.61) on the node clock; SPRT `0 20` on the node clock at the x86 ratio (oci2): -1.46 +/- 9.38, 1,430 games (H0) | H0 at small data; records on branch `experiment/netformat` (its `EXPERIMENTS.md`, `docs/netformat.md`) |
 | Threat inputs v2 (59,808 pruned attacker-target features, int8 rows in the one accumulator), pilot `v-thr-lab100` on 844M | **+9.52 +/- 7.65** over its plain twin `v-lab100`, node clock 60+0.6 with the threat build charged its 0.642 speed, book v4, 1,862 games (H1) | passed at pilot size |
+| Rounding the first layer to the engine's 1/255 steps: twice the noise | +1.7 +/- 5.1 node clock 10+0.1 (4,000 games): costs nothing | a measurement; `--qat-inputs` not used |
+| Weights along the line from 0.2.9's parent to 0.2.9 | results predicted best at 0.2.9 itself, worse on both sides | rejected (offline) |
+| Cutting out 0.2.9's dead products (hidden 768 -> 576) | same bench, about +1% nps on the M3; does not build on AVX2 | not pursued |
 | The same at full size (`qs768kb4thr-lab100-big`: 0.2.7's recipe plus `--threats`) | **+26.29 +/- 15.83** over `qs768kb4-lab100-big` (0.2.7's net), node clock 60+0.6, each build at its own rate (0.628), 384 games (H1); held-out loss -5.6% | passed |
 | Narrow threat rows (`--threat-hidden K`), pilot on `v-thr-lab100`'s recipe | K = 192 **+12.7 +/- 7.1** over K = 768 (2,000 games, H1); K = 384 +1.7 +/- 6.8 (2,000) | adopted (0.2.9) |
 | Pawn-pair inputs (R = 2) on threats at 768, pilot | -0.9 +/- 7.9 over `v-thr-lab100` (1,600 games) | rejected |
@@ -1865,6 +1893,31 @@ Architecture and size, output size, quantisation.
 - Code: branch `experiment/tree-lab` (`oracle` in `src/nnue.rs`,
   `train/treelab/gate.py`).
 
+### What the first layer's rounding costs (2026-12-22)
+
+- What and why: exporting a net moves its evaluation by 10 cp on average
+  (`rounding error` in the training log), although the layers after the
+  products train with rounding (`--qat`). Would training the first layer
+  that way too (`--qat-inputs`, which cuts it to 6 cp) be worth a run?
+- Measured: 0.2.9's float weights rounded up or down at random instead of to
+  the nearest step, which doubles the variance of the error and moves the
+  evaluation by 12 cp on average, against 0.2.9, node clock 10+0.1, book v4,
+  free lane run 51061056476, 4,000 games: **+1.74 +/- 5.09**, Ptnml [9, 402,
+  1157, 424, 8].
+- Verdict: rounding noise of this size costs nothing the games can see, so
+  there is nothing to win back. The option stays in the trainer, off.
+
+### Weights along the line from a stage's start to its end (2026-12-22)
+
+- What and why: 0.2.9 is its parent `kb8thr192-unpinned` plus one last
+  stage. Averages of such pairs, or a step beyond, are free.
+- Measured: products matched first (the export reorders them), then nets at
+  0, 0.5, 0.75, 0.9, 1, 1.15, 1.3 and 1.6 of the way, output pinned; squared
+  error against the result on 150,000 v028 positions: 0.05933, 0.05769,
+  0.05721, 0.05688, **0.05670**, 0.05706, 0.05800, 0.06343. (The stage may
+  have trained on those games, which favours 1.) No games played.
+- Verdict: rejected (offline).
+
 ## Training
 
 Recipe, loss, schedule.
@@ -1875,6 +1928,9 @@ Recipe, loss, schedule.
 | Learning rate 4e-3 with cosine schedule | about +100 over 1e-3 exponential | adopted |
 | Passes: 16, 24, 32 | more passes helped only at too low a rate | adopted 16 |
 | Weight decay (`--weight-decay`) | 0.1 about +15; 0.3 -75 | adopted 0.1 |
+| Reviving dead products (`grow.py`, `--revive`): 0.2.9's last stage repeated with its 105 dead products filled | **+10.3 +/- 5.0** node clock 10+0.1 (4,000 games, H1) | adopted for the next net |
+| A labeller on all 5,000-node data (2.06B positions instead of 256M, captures included) | error against results 5.70% under the look-ahead score's, the old one 1.88% (9.0M held-out positions) | its students are in training |
+| Hindsight: a teacher that also reads the scores of the next 8 or 24 records | students worse at 6M and 25M positions, level at 100M and 212M | rejected (offline) |
 | Look-ahead targets (`--lookahead`) | 0.9 with decay about +22 | adopted 0.9 |
 | Loss shape (squash scale, cut-off, power) | nothing | rejected |
 | Warm-up and lower peak rate (`--warmup`) | +1, +4; +4.4 against +9.7 | inconclusive |
@@ -2707,6 +2763,49 @@ Recipe, loss, schedule.
     stronger outside evaluator.
 - Verdict: a measurement.
 - Code: none in `main`; scripts and output in the run directory.
+
+### Dead products, and reviving them (`train/grow.py`, `train.py --revive N`)
+
+- Date: 2026-12-22. Alex's agent.
+- What and why: in 0.2.9's net 105 of the 384 products (hidden number j times
+  its partner j + 384) are always 0: all piece rows, threat rows and biases
+  of both partners are exactly 0. Once both are quiet no gradient reaches
+  them, and weight decay takes the weights to 1e-42; they never come back.
+  It grows with the length of the run: pilots 2 and 7 of 384,
+  `qs768kb4-lab100-big` 30, `qs768kb8-lab100-big` 54, 0.2.9 105;
+  `qs1024kb4-lab100-big` 114 of 512, `qs1024kb8-lab100-big` 145. So the
+  width tests of 2026-12-17 to 21 compared 398 living products with 354.
+  The labellers, trained without `--sparsity` and for one pass, have none.
+- `grow.py` fills a dead product by splitting a living one: opposite small
+  nudges on the input weights, the readers shared unevenly between the two.
+  On 0.2.9's parent the evaluation keeps a correlation of 0.998. It also
+  widens a net that way; `--revive N` does it during a run.
+- Measured: `ft028kb8thr192rv`, 0.2.9's last stage (same files, trainer,
+  teacher and settings) from the revived parent. Held-out loss 0.003107
+  against 0.003179, 0 dead at the end, exact, bench 1020995. Against 0.2.9,
+  each at its runner's rate, node clock 10+0.1, Hash 64, book v4, free lane
+  run 51070480528, 4,000 games: **+10.34 +/- 5.04**, Ptnml [7, 347, 1180,
+  452, 14], LLR 7.99 of `0 20`, no time losses. Not played at 60+0.6: nets
+  that build on it are.
+- Verdict: adopted for the next net. Code: `e2e0968`.
+- To extend: the cause. Decay 0.1 at rate 4e-3 was chosen on 32M positions
+  (31,000 steps); over the 2.9M steps of a full run it shrinks a weight
+  without gradient by e^-586. A smaller decay is not tested at this length.
+
+### Hindsight teachers (2026-12-22)
+
+- What and why: a labeller may read anything known after the game. Reading
+  the scores of the following positions lowers its error (0.0359 -> 0.0329
+  with 8 records ahead, 0.0305 with 24) and, on average over positions, asks
+  the student for the same thing, with less bias and more noise.
+- Measured on caelestia: teachers 512 wide on 46M positions, students 256
+  wide, three passes, 6.7M held-out positions of other games; error against
+  the result, difference to the teacher without hindsight, x1e-5: 6M
+  positions +26 (8 ahead) and +34 (24); 25M +11 and +26; 100M +4 +/- 7 and
+  +6 +/- 9; 212M -5 +/- 7 and -2 +/- 8 (two seeds). On level, full positions
+  -10 to -13 at best, inside the margin.
+- Verdict: rejected (offline): the trend is as expected, the size is 0.1% of
+  the error. Scripts and logs: caelestia `~/hindsight/`.
 
 ## Data generation
 

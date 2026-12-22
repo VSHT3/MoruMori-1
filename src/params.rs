@@ -122,6 +122,8 @@ params! {
 
     // Quiescence: a capture must reach alpha with this much to spare.
     qs_fut = 146, 30, 450, 12.0;
+    // Percent of the captured piece's value added on top of the evaluation.
+    qs_victim = 60, 0, 120, 6.0;
 
     // Correction history strength, in 1/256ths, per table.
     corr_pawn = 253, 64, 600, 24.0;

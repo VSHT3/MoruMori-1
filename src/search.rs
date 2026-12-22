@@ -827,13 +827,10 @@ impl Worker {
                     }
                 } else {
                     // The capture cannot lift us to alpha even if it is free.
+                    // The evaluation already counts part of what can be taken.
                     if !mv.is_promo() {
-                        let gain = futility
-                            + if mv.is_en_passant() {
-                                SEE_VALUE[PAWN]
-                            } else {
-                                SEE_VALUE[pos.piece_on(mv.to()) % 6]
-                            };
+                        let victim = if mv.is_en_passant() { PAWN } else { pos.piece_on(mv.to()) % 6 };
+                        let gain = futility + SEE_VALUE[victim] * qs_victim() / 100;
                         if gain <= alpha {
                             best = best.max(gain);
                             continue;
@@ -1380,9 +1377,9 @@ impl Worker {
             };
             self.sh.tt.store(pos.hash, best_move, best_score, raw_eval, depth, bound, tt_pv, ply);
 
-            // Teach the correction tables how far off the static evaluation was.
+            // Teach the correction tables how far off the static evaluation
+            // was, also when a capture was best: the network judges those too.
             if !in_check
-                && !best_move.is_noisy()
                 && !(bound == BOUND_LOWER && best_score <= static_eval)
                 && !(bound == BOUND_UPPER && best_score >= static_eval)
                 && best_score.abs() < MATE_IN_MAX

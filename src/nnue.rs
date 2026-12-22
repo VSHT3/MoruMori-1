@@ -90,9 +90,10 @@ pub struct Network {
     ft_bias: [i16; HIDDEN],
     heads: [sparse::Head; OUTPUT_BUCKETS],
     /// One row of 8-bit weights per threat feature, added into the first
-    /// `THREAT_HIDDEN` numbers of the same accumulator as the piece rows.
+    /// `THREAT_HIDDEN` numbers of the same accumulator as the piece rows, in
+    /// the order `threats::row` gives.
     #[cfg(threats)]
-    threat_weights: [[i8; THREAT_HIDDEN]; crate::threats::FEATURES],
+    threat_weights: [[i8; THREAT_HIDDEN]; crate::threats::ROWS],
     /// Centipawns per unit of the network's output, in 1024ths.
     out_scale: i64,
 }

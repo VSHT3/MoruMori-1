@@ -157,18 +157,32 @@ impl Move {
 
 pub const MAX_MOVES: usize = 256;
 
+/// How many moves `MoveList` may write past the last one.
+const SPARE: usize = if cfg!(avx512) { 32 } else { 4 };
+
+#[cfg(avx512)]
+static SQUARES: [u8; 64] = {
+    let mut t = [0; 64];
+    let mut i = 0;
+    while i < 64 {
+        t[i] = i as u8;
+        i += 1;
+    }
+    t
+};
+
 /// Fixed-capacity move list (no position has more than 218 legal moves).
 /// Slots at and beyond `len` are uninitialised and never read.
 pub struct MoveList {
-    /// With room for what `extend` writes past the last move.
-    moves: [std::mem::MaybeUninit<Move>; MAX_MOVES + 4],
+    /// With room for what `extend_to` writes past the last move.
+    moves: [std::mem::MaybeUninit<Move>; MAX_MOVES + SPARE],
     pub len: usize,
 }
 
 impl MoveList {
     #[inline(always)]
     pub fn new() -> Self {
-        MoveList { moves: [std::mem::MaybeUninit::uninit(); MAX_MOVES + 4], len: 0 }
+        MoveList { moves: [std::mem::MaybeUninit::uninit(); MAX_MOVES + SPARE], len: 0 }
     }
     #[inline(always)]
     pub fn push(&mut self, m: Move) {
@@ -176,11 +190,32 @@ impl MoveList {
         unsafe { self.moves.get_unchecked_mut(self.len).write(m) };
         self.len += 1;
     }
+    /// Append the moves from `from` with flag `flag` to every square of
+    /// `set` (a piece's reach, at most 27), lowest first.
+    #[inline(always)]
+    pub fn extend_to(&mut self, set: u64, from: usize, flag: u16) {
+        #[cfg(not(avx512))]
+        self.extend(set, |to| Move::new(from, to, flag));
+        // All at once: the numbers of the squares in the set, closed up, and
+        // 32 moves in a register.
+        #[cfg(avx512)]
+        unsafe {
+            use core::arch::x86_64::*;
+            const { assert!(SPARE >= 32 && std::mem::size_of::<Move>() == 2) };
+            debug_assert!(set.count_ones() <= 32 && self.len + set.count_ones() as usize <= MAX_MOVES);
+            let squares = _mm512_maskz_compress_epi8(set, _mm512_loadu_si512(SQUARES.as_ptr().cast()));
+            let to = _mm512_slli_epi16::<6>(_mm512_cvtepu8_epi16(_mm512_castsi512_si256(squares)));
+            let moves = _mm512_or_si512(to, _mm512_set1_epi16(Move::new(from, 0, flag).0 as i16));
+            _mm512_storeu_si512(self.moves.as_mut_ptr().add(self.len).cast(), moves);
+            self.len += set.count_ones() as usize;
+        }
+    }
     /// Append `f(sq)` for every square of `set`, lowest first, written four
     /// at a time whatever their number: how many there are is random, and a
     /// loop that has to guess its end costs more than the writes.
+    #[cfg(not(avx512))]
     #[inline(always)]
-    pub fn extend(&mut self, mut set: u64, f: impl Fn(usize) -> Move) {
+    fn extend(&mut self, mut set: u64, f: impl Fn(usize) -> Move) {
         let end = self.len + set.count_ones() as usize;
         debug_assert!(end <= MAX_MOVES);
         let mut at = self.len;

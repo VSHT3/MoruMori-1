@@ -55,6 +55,11 @@ type Weight = i8;
 #[path = "nnue_sparse.rs"]
 mod sparse;
 
+/// The last layer as UCI options (`--features tune`).
+#[cfg(all(feature = "tune", sparse_net))]
+#[path = "nnue_tune.rs"]
+pub mod tune;
+
 #[cfg(all(threats, not(sparse_net)))]
 compile_error!("--features threats needs a format 3 network: build with MORUMORI_BUNDLE=<format 3 .nnue>");
 
@@ -249,6 +254,8 @@ unsafe extern "C" {
 }
 
 fn install(net: Box<Network>) {
+    #[cfg(all(feature = "tune", sparse_net))]
+    let net = tune::adopt(net);
     // On Linux the weights move to memory aligned to 2 MiB and marked for
     // transparent huge pages, so that the input weights, read at random
     // rows, cost far fewer page-table misses.

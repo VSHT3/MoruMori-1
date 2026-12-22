@@ -245,6 +245,8 @@ pub fn run() {
                 println!("option name NodeTime type spin default 0 min 0 max 100000");
                 #[cfg(feature = "tune")]
                 crate::params::print_uci_options();
+                #[cfg(all(feature = "tune", sparse_net))]
+                nnue::tune::print_uci_options();
                 println!("uciok");
             }
             "isready" => println!("readyok"),
@@ -276,6 +278,13 @@ pub fn run() {
                     if crate::params::set(&name, v) {
                         search::init_tables();
                         continue;
+                    }
+                    #[cfg(sparse_net)]
+                    if name.starts_with("head_") {
+                        engine.halt();
+                        if nnue::tune::set(&name, v) {
+                            continue;
+                        }
                     }
                 }
                 match (name.as_str(), value.parse::<usize>()) {
@@ -332,6 +341,15 @@ pub fn run() {
                         ),
                         None => println!("network evaluation: no network loaded"),
                     }
+                }
+            }
+            // What the network's last layer sees here (for scripts/head.py).
+            #[cfg(all(feature = "tune", sparse_net))]
+            "activations" => {
+                engine.halt();
+                if let Some(net) = nnue::network() {
+                    let (bucket, x, direct) = nnue::tune::activations(net, &engine.pos);
+                    println!("activations {bucket} {direct} {}", x.map(|a| a.to_string()).join(" "));
                 }
             }
             "bench" => {

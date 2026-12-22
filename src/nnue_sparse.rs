@@ -40,6 +40,7 @@ const SQUARE_SHIFT: u32 = 19;
 /// Bytes of one bucket's layers in a network file.
 pub const HEAD_BYTES: usize = L1 * HIDDEN + 4 * L1 + L2 * 2 * L1 + 4 * L2 + 2 * L2 + 4;
 
+#[cfg_attr(feature = "tune", derive(Clone))]
 #[repr(C, align(64))]
 pub struct Head {
     /// First layer by blocks of four inputs: block j holds, for each output
@@ -50,8 +51,8 @@ pub struct Head {
     /// Second layer, by blocks the same way.
     l2_w: [[i8; 4 * L2]; 2 * L1 / 4],
     l2_b: [i32; L2],
-    l3_w: [i32; L2],
-    l3_b: i32,
+    pub l3_w: [i32; L2],
+    pub l3_b: i32,
 }
 
 /// The first layer's input, and which of its blocks of four bytes are not

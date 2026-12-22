@@ -29,6 +29,10 @@ signs are independent of the results for a constant that does not matter, so
 under that hypothesis the movement is a sum of known terms with random
 signs). |z| < 2 is indistinguishable from noise.
 
+`--basis FILE` (made by `scripts/head.py basis`) tunes directions of the
+network's last layer instead of the search constants: each number tuned
+moves many `head_*` options of the tune build at once.
+
 Needs fastchess on the PATH (and on each remote host).
 """
 
@@ -74,6 +78,15 @@ def engine_params(engine):
     if not steps:
         raise SystemExit(f"{engine} reports no tunable constants; build it with --features tune")
     return options, steps
+
+
+def expand(basis, values):
+    """The engine's own options for values of a basis's directions (scripts/head.py)."""
+    total = {}
+    for name, value in values.items():
+        for option, per_unit in basis["directions"][name]["offsets"].items():
+            total[option] = total.get(option, 0.0) + value * per_unit
+    return {option: round(t) for option, t in total.items() if round(t)}
 
 
 def fingerprint(path):
@@ -201,6 +214,9 @@ class Tuner:
                     v = min(p["max"], max(p["min"], p["theta"] + sign * flip * c_k))
                     # Stochastic rounding (fishtest): unbiased for any c_k.
                     point[side][name] = min(p["max"], math.floor(v + rng.random()))
+            if args.basis:
+                for side in ("plus", "minus"):
+                    point[side] = expand(args.basis, point[side])
             return point
 
     def apply(self, point, wins, losses, draws, odd):
@@ -305,8 +321,10 @@ def spark(values, width=24):
 
 def report(state, path, opts_only=False):
     params, names = state["params"], state["settings"]["names"]
+    basis = state["settings"].get("basis")
     if opts_only:
-        print(" ".join(f"option.{n}={round(params[n]['theta'])}" for n in names))
+        values = {n: round(params[n]["theta"]) for n in names}
+        print(" ".join(f"option.{n}={v}" for n, v in (expand(basis, values) if basis else values).items()))
         return
     rows = []
     csv = path.with_suffix(".csv")
@@ -328,6 +346,9 @@ def report(state, path, opts_only=False):
         traj = spark([float(r[n]) for r in rows if n in r]) if rows else ""
         flag = " *" if abs(z) >= 2.5 else ""
         print(f"{n:<18}{p['start']:>8}{p['theta']:>9.1f}{moved:>+7.1f}{z:>+6.1f}  {traj}{flag}")
+    if basis:
+        print("\nmake the network with: scripts/head.py export")
+        return
     print("\nsrc/params.rs values (rounded):")
     for n in names:
         print(f"    {n} = {round(params[n]['theta'])}")
@@ -349,6 +370,7 @@ def main():
     ap.add_argument("--option", action="append", default=[], metavar="NAME=VALUE",
                     help="fixed UCI option for both sides, e.g. f_piece_corr=1 (repeatable)")
     ap.add_argument("--only", nargs="*", help="tune just these constants")
+    ap.add_argument("--basis", help="tune the directions of the network's last layer in this file (scripts/head.py)")
     ap.add_argument("--exclude", nargs="*", default=[], help="leave these constants at their values")
     ap.add_argument("--start", action="append", default=[], metavar="NAME=VALUE",
                     help="start a constant elsewhere than its default (validation)")
@@ -384,6 +406,12 @@ def main():
     args.engine = str(Path(args.engine).resolve())
 
     options, steps = engine_params(args.engine)
+    if args.basis:
+        args.basis = json.loads(Path(args.basis).read_text())
+        if args.basis["engine"] != fingerprint(args.engine):
+            ap.error("the basis was measured with another engine build: make it again (scripts/head.py basis)")
+        options = {n: dict(default=0, min=-d["max"], max=d["max"]) for n, d in args.basis["directions"].items()}
+        steps = {n: d["step"] for n, d in args.basis["directions"].items()}
     on = {k for k, v in args.fixed.items() if v not in ("0", "")}
     names = [n for n in steps
              # A gated constant named in --only with its switch off changes nothing: a placebo.
@@ -414,6 +442,8 @@ def main():
                     fixed=args.fixed, hash=args.hash, seed=args.seed, names=names, starts=starts,
                     steps={n: steps[n] * args.c_scale for n in names}, games=args.games, pairs=args.pairs,
                     r_end=args.r_end)
+    if args.basis:
+        settings["basis"] = args.basis
     if state_path.exists():
         state = json.loads(state_path.read_text())
         if state.get("settings") != settings:
@@ -442,7 +472,7 @@ def main():
             local_bench = bench_nodes(subprocess.run([args.engine, "bench"], capture_output=True, text=True).stdout)
         host, out = remote_host(spec, book, book_lines, local_bench)
         remote_steps = {m.group(1): float(m.group(2)) for m in re.finditer(r"info string spsa (\S+) step ([\d.]+)", out)}
-        if remote_steps != steps:
+        if not args.basis and remote_steps != steps:
             raise SystemExit(f"{host.name}: its engine has other tunable constants than {args.engine}")
         slots += [(host, cpu) for cpu in host.cpus]
 

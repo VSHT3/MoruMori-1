@@ -29,7 +29,11 @@ const PV_W: usize = MAX_PLY + 1;
 /// Late-move reduction amounts, [is_quiet][depth][move number].
 static LMR: [[[AtomicI32; 64]; 64]; 2] = [const { [const { [const { AtomicI32::new(0) }; 64] }; 64] }; 2];
 
-/// Fill the reduction table. Must run once at startup, and again whenever
+/// The same amounts in 1/1024 ply, not rounded: what the reductions use, while
+/// the pruning rules read whole plies.
+static LMR_FINE: [[[AtomicI32; 64]; 64]; 2] = [const { [const { [const { AtomicI32::new(0) }; 64] }; 64] }; 2];
+
+/// Fill the reduction tables. Must run once at startup, and again whenever
 /// a tuning parameter changes.
 pub fn init_tables() {
     let (noisy_base, noisy_div) = (lmr_noisy_base() as f64 / 100.0, lmr_noisy_div() as f64 / 100.0);
@@ -39,6 +43,8 @@ pub fn init_tables() {
             let x = (d as f64).ln() * (m as f64).ln();
             LMR[0][d][m].store((noisy_base + x / noisy_div) as i32, Relaxed);
             LMR[1][d][m].store((quiet_base + x / quiet_div) as i32, Relaxed);
+            LMR_FINE[0][d][m].store(((noisy_base + x / noisy_div) * 1024.0) as i32, Relaxed);
+            LMR_FINE[1][d][m].store(((quiet_base + x / quiet_div) * 1024.0) as i32, Relaxed);
         }
     }
 }
@@ -46,6 +52,11 @@ pub fn init_tables() {
 #[inline(always)]
 fn lmr(quiet: bool, depth: i32, moves: usize) -> i32 {
     LMR[quiet as usize][depth.min(63) as usize][moves.min(63)].load(Relaxed)
+}
+
+#[inline(always)]
+fn lmr_fine(quiet: bool, depth: i32, moves: usize) -> i32 {
+    LMR_FINE[quiet as usize][depth.min(63) as usize][moves.min(63)].load(Relaxed)
 }
 
 /// State shared by all search threads.
@@ -1239,9 +1250,10 @@ impl Worker {
             // Late move reductions: later moves get a shallower look first.
             let full_window = pv_node && tried == 1;
             if depth >= 2 && tried > 1 + root as usize {
-                // In 1/1024 ply, so each term can be weighed finely by tuning;
-                // the default weights are whole plies, as before.
-                let mut r = lmr(quiet, depth, tried) * 1024;
+                // In 1/1024 ply, so each term can be weighed finely by tuning.
+                // `lmr_shift` makes up for what rounding the table and the
+                // history term to whole plies used to take off.
+                let mut r = lmr_fine(quiet, depth, tried) - lmr_shift();
                 r += lmr_w_improving() * !improving as i32;
                 r += lmr_w_cut() * cut_node as i32;
                 r -= lmr_w_pv() * pv_node as i32;
@@ -1251,14 +1263,13 @@ impl Worker {
                 // The ply below has failed high more than three times since
                 // the node above this one began: this move is likely refuted too.
                 r += lmr_w_cutoffs() * (self.stack[s + 1].cutoffs > 3) as i32;
-                r -= (hist / if quiet { lmr_hist_quiet() } else { lmr_hist_noisy() }) * 1024;
+                r -= hist * 1024 / if quiet { lmr_hist_quiet() } else { lmr_hist_noisy() };
                 // Back to whole plies: a leftover fraction f of a ply counts
                 // as one more with chance f, drawn from the child's hash, so
                 // a weight between whole plies has the effect its value says.
                 // Plain division made each weight a step function (any
                 // `lmr_w_cut` from 2048 to 3071 gave one search, 1024 to 2047
-                // another), on which the tuner sees no slope. With whole-ply
-                // weights, the defaults, the result is that of plain division.
+                // another), on which the tuner sees no slope.
                 let r = (r + (next.hash & 1023) as i32) >> 10;
                 let d = (new_depth - r).clamp(1, new_depth.max(1));
                 self.stack[s].reduction = new_depth - d;

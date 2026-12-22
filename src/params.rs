@@ -95,6 +95,8 @@ params! {
     lmr_noisy_div = 336, 200, 550, 16.0;
     lmr_hist_quiet = 8501, 3000, 16000, 600.0;
     lmr_hist_noisy = 6471, 2500, 14000, 550.0;
+    // Taken off every reduction, in 1/1024 ply.
+    lmr_shift = 896, 400, 1400, 60.0;
     // Weight of each reduction term, in 1/1024 ply.
     lmr_w_improving = 1085, 0, 3072, 128.0;
     lmr_w_cut = 1989, 0, 4096, 160.0;

@@ -191,6 +191,7 @@ params! {
     // Quiets whose evaluation plus base + mult per ply of effort stays below alpha.
     fut_base = 94, 0, 250, 12.0;
     fut_mult = 75, 15, 200, 6.0;
+    fut_cap = 450, 150, 1500, 35.0;
     fut_doubt = 40, 0, 512, 24.0;
     // Captures: the same with the victim added.
     cfut_base = 250, 0, 600, 24.0;
@@ -198,12 +199,16 @@ params! {
     // Late moves: (base + depth^2) * mul / 100, less when not improving.
     lmp_base = 3, 0, 12, 0.7;
     lmp_mul = 140, 40, 250, 8.0;
+    // At most this many moves at any depth.
+    lmp_cap = 60, 20, 200, 5.0;
     lmp_worse = 50, 25, 100, 4.0;
     // History below -(w per ply of effort + spare).
     hist_prune = 4400, 500, 10000, 350.0;
     hist_spare = 4000, 0, 20000, 700.0;
     // Exchanges: quiets may lose w * effort^2, captures w * depth.
     see_quiet = 22, 3, 60, 2.2;
+    // After the fourth move a quiet may lose this much at any depth.
+    see_cap = 250, 50, 1000, 25.0;
     see_noisy = 93, 15, 220, 8.0;
     see_hist = 16, 0, 64, 3.0;
 
@@ -232,6 +237,8 @@ params! {
     // Evaluation above beta by mult * depth + curve * depth^2 / 16.
     rfp_margin = 42, 8, 150, 5.0;
     rfp_curve = 10, 0, 80, 4.0;
+    // A lead this large is safe at any depth.
+    rfp_cap = 320, 120, 1500, 30.0;
     rfp_better = 62, 0, 150, 7.0;
     rfp_swing = 20, 0, 100, 5.0;
     rfp_doubt = 40, 0, 512, 24.0;

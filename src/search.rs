@@ -1214,11 +1214,13 @@ impl Worker {
                 && eval < MATE_IN_MAX
                 && beta > -MATE_IN_MAX
                 && eval
-                    >= beta + rfp_margin() * depth + rfp_curve() * depth * depth / 16
-                        - rfp_better() * improving as i32
-                        - rfp_swing() * (swing > 0) as i32
-                        + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
-                        + rfp_doubt() * doubt / 64
+                    >= beta
+                        + ((rfp_margin() * depth + rfp_curve() * depth * depth / 16).min(rfp_cap())
+                            - rfp_better() * improving as i32
+                            - rfp_swing() * (swing > 0) as i32
+                            + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
+                            + rfp_doubt() * doubt / 64)
+                            .max(depth * 4)
             {
                 return beta + (eval - beta) * rfp_keep() / 100;
             }
@@ -1298,7 +1300,7 @@ impl Worker {
 
             // ProbCut: a capture that beats beta by a margin at reduced depth
             // almost always beats beta at full depth.
-            let bar = beta + probcut_margin() - probcut_better() * improving as i32;
+            let bar = beta + (probcut_margin() - probcut_better() * improving as i32).max(20);
             if depth >= 4
                 && cut_node
                 && beta.abs() < MATE_IN_MAX
@@ -1449,13 +1451,13 @@ impl Worker {
                 let reach = (depth * PLY - own - node * prune_node() / 1024).max(0);
                 let checks = at.danger.gives_check(pt, mv.to());
                 if quiet {
-                    let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
+                    let few = ((lmp_base() + depth * depth) * lmp_mul() / 100).min(lmp_cap());
                     if seen as i32 > if improving { few } else { few * lmp_worse() / 100 } {
                         picker.skip_quiets = true;
                         continue;
                     }
                     if !in_check && !checks && alpha < MATE_IN_MAX {
-                        let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt / 64;
+                        let hope = static_eval + (fut_base() + fut_mult() * reach / PLY).min(fut_cap()) + fut_doubt() * doubt / 64;
                         if hope <= alpha {
                             // The moves still to come have less history,
                             // unless this one was put before them for
@@ -1467,7 +1469,8 @@ impl Worker {
                     if hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() {
                         continue;
                     }
-                    if !pos.see_ge(mv, -(see_quiet() * (reach / 32) * (reach / 32) / 1024)) {
+                    let loss = see_quiet() * (reach / 32) * (reach / 32) / 1024;
+                    if !pos.see_ge(mv, -if seen > 4 { loss.min(see_cap()) } else { loss }) {
                         continue;
                     }
                 } else {

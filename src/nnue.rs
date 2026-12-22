@@ -723,6 +723,9 @@ fn update_and_activate<const A: usize, const S: usize>(
 static SECOND: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
 pub static MIX: [std::sync::atomic::AtomicI32; 2] = [const { std::sync::atomic::AtomicI32::new(0) }; 2];
 
+/// Share, in 256ths, of (second - first network) that the main search's
+/// pruning adds to the first network's evaluation.
+pub static MIX_PRUNE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(256);
 /// Percent of `Position::pending_gain` the main search's pruning adds.
 pub static CAPT_SHARE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 pub static QUIET_ROOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -769,6 +772,11 @@ impl Two {
     pub fn push(&mut self, ply: usize, prev: &Position, mv: Move) {
         self.a.push(ply, prev, mv);
         self.b.push(ply, prev, mv);
+    }
+
+    /// The second network's evaluation less the first's.
+    pub fn difference(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        second().map_or(0, |n| self.b.evaluate(n, pos, ply) - self.a.evaluate(net, pos, ply))
     }
 
     pub fn push_null(&mut self, ply: usize) {

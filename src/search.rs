@@ -968,6 +968,12 @@ impl Worker {
         if share != 0 && !pv_node && !in_check && excluded.is_none() && eval == static_eval {
             eval += share * pos.pending_gain() / 100;
         }
+        let share = nnue::MIX_PRUNE.load(Relaxed);
+        if share != 0 && !pv_node && !in_check && excluded.is_none() && eval == static_eval {
+            if let Some(net) = nnue::network() {
+                eval += share * self.nnue.difference(net, pos, ply) / 256;
+            }
+        }
         self.stack[s].static_eval = static_eval;
         if f_hindsight() != 0 && !in_check && excluded.is_none() && self.stack[s - 1].static_eval != NO_SCORE {
             // Our evaluation plus the mover's own before its move: above zero,

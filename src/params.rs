@@ -264,8 +264,10 @@ params! {
     qs_keep = 75, 0, 100, 6.0;
 
     // Time: soft limit as a percentage of the per-move budget, and how the
-    // budget shrinks as the best move stays the same.
-    tm_soft = 82, 30, 120, 4.0;
+    // budget shrinks as the best move stays the same. tm_soft is set so that
+    // the factors multiply to about 1 on average in this search: measure it
+    // again when the search changes.
+    tm_soft = 98, 30, 120, 4.0;
     tm_stability = 5, 0, 10, 0.5;
     tm_nodes = 148, 80, 220, 7.0;
 

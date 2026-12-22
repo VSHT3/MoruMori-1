@@ -1681,13 +1681,14 @@ impl Worker {
                 self.hard_ms = mt.saturating_sub(limits.overhead).max(1);
             } else if let Some(t) = limits.time[pos.stm] {
                 let t = t.saturating_sub(limits.overhead).max(1);
+                // The increment comes back after the move, so all of it is spent.
                 let inc = limits.inc[pos.stm];
                 let base = match limits.movestogo {
-                    Some(mtg) => t / mtg.clamp(1, 40) + inc * 3 / 4,
-                    None => t / 22 + inc * 3 / 4,
+                    Some(mtg) => t / mtg.clamp(1, 40) + inc,
+                    None => t / 25 + inc,
                 };
                 soft_ms = (base * tm_soft() as u64 / 100).min(t);
-                self.hard_ms = (base * 4).min(t * 6 / 10).max(1);
+                self.hard_ms = (base * 5).min(t * 7 / 10).max(1);
                 managed = true;
                 if legal.len == 1 {
                     soft_ms = soft_ms.min(1);

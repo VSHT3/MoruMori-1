@@ -1,2 +1,4 @@
 [build]
-rustflags = ["-C", "target-cpu=native"]
+# The second flag keeps LLVM from turning selections it was given without
+# branches back into branches (x86 only; ignored elsewhere).
+rustflags = ["-C", "target-cpu=native", "-C", "llvm-args=-x86-cmov-converter=false"]

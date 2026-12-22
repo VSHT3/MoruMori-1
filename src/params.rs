@@ -229,8 +229,8 @@ params! {
     se_margin = 13, 2, 48, 1.5;
     se_former = 10, 0, 48, 2.5;
     // Extension: one ply, and up to two more as the gap grows to these.
-    se_second = 34, 0, 120, 5.0;
-    se_third = 150, 0, 600, 12.0;
+    se_second = 16, 0, 120, 5.0;
+    se_third = 70, 0, 600, 12.0;
     // The gap a PV node asks before the second ply, and what doubt takes off it.
     se_pv = 110, 0, 400, 16.0;
     se_doubt = 32, 0, 256, 12.0;

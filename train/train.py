@@ -29,6 +29,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+import grow
 from sparse_rows import BH as SPARSE_BH, ClippedAdamW, add_rows, gather_sum
 import threats as TH
 
@@ -85,6 +86,7 @@ def king_bucket_layouts():
 
 class Net(torch.nn.Module):
     ft_clip = FT_CLIP
+    qat_inputs = False  # --qat-inputs, SparseNet only
 
     def __init__(self, hidden, king_buckets, shared=False):
         super().__init__()
@@ -120,7 +122,12 @@ class Net(torch.nn.Module):
 
     def weight_table(self):
         """input_weights as one table of rows, with the padding row after them."""
-        return torch.cat((self.input_weights().reshape(self.n_inputs, self.hidden), self.ft_w[self.n_inputs:]))
+        w = self.input_weights().reshape(self.n_inputs, self.hidden)
+        return torch.cat((self.rounded(w, QA) if self.qat_inputs else w, self.ft_w[self.n_inputs:]))
+
+    def threat_rows(self):
+        """The threat table as the forward pass uses it (--qat-inputs)."""
+        return self.rounded(self.th_w, QA) if self.qat_inputs else self.th_w
 
     def accumulate(self, idx):
         """One side's accumulator: piece features, and threat features if the network has them.
@@ -136,11 +143,11 @@ class Net(torch.nn.Module):
             return a
         if self.hidden % SPARSE_BH:
             return self.add_threat_sum(a, threats)
-        return add_rows(a, a[:0], self.th_w, threats.contiguous(), threats[:0], TH.FEATURES)[0]
+        return add_rows(a, a[:0], self.threat_rows(), threats.contiguous(), threats[:0], TH.FEATURES)[0]
 
     def add_threat_sum(self, a, threats):
         """a with the sum of the threat rows `threats` picks added to its first K columns (the rows' width)."""
-        t = F.embedding_bag(threats, self.th_w, padding_idx=TH.FEATURES, mode="sum")
+        t = F.embedding_bag(threats, self.threat_rows(), padding_idx=TH.FEATURES, mode="sum")
         k = t.shape[1]
         return a + t if k == a.shape[1] else torch.cat((a[:, :k] + t, a[:, k:]), dim=1)
 
@@ -151,7 +158,7 @@ class Net(torch.nn.Module):
         if not isinstance(us, tuple) or getattr(self, "th_w", None) is None or self.hidden % SPARSE_BH:
             return self.accumulate(us), self.accumulate(them)
         a, b = self.accumulate_pieces(us[0]), self.accumulate_pieces(them[0])
-        return add_rows(a, b, self.th_w, us[1].contiguous(), them[1].contiguous(), TH.FEATURES)
+        return add_rows(a, b, self.threat_rows(), us[1].contiguous(), them[1].contiguous(), TH.FEATURES)
 
     def accumulate_pieces(self, idx):
         """One side's accumulator from its piece feature indices (padded to 32).
@@ -1170,6 +1177,18 @@ def main():
     ap.add_argument("--l1", type=int, default=L1, choices=(16, 32),
                     help="with --arch sparse, the width of the first layer after the products (the engine "
                          "reads it from the header)")
+    ap.add_argument("--qat-inputs", action="store_true",
+                    help="with --qat, the first layer (piece and threat rows) computes with weights rounded to "
+                         "the engine's 1/255 steps as well. Rounding them only at export moves the evaluation "
+                         "by about 10 cp on average")
+    ap.add_argument("--revive", type=int, default=0, metavar="N",
+                    help="with --arch sparse, N times over the steps before --revive-until, fill the dead pairs "
+                         "of hidden numbers (j and j + hidden/2, multiplied in the head) by splitting living "
+                         "ones (grow.py). A pair dies when both its numbers stay at zero: it gets no gradient, "
+                         "weight decay shrinks its weights to nothing and it never comes back. 0: never")
+    ap.add_argument("--revive-until", type=float, default=0.6, metavar="FRACTION",
+                    help="with --revive, the share of the steps over which the revivals are spread, so that "
+                         "the revived pairs have the rest of the run to settle")
     ap.add_argument("--king-buckets", type=int, default=1, choices=sorted(king_bucket_layouts()))
     ap.add_argument("--shared-inputs", action="store_true",
                     help="with several king buckets, learn a part common to all of them (see Net)")
@@ -1284,6 +1303,8 @@ def main():
     args = ap.parse_args()
     if not 0 <= args.wdl_from < 1:
         ap.error("--wdl-from is a share of the steps, from 0 up to (not including) 1")
+    if args.revive < 0 or not 0 < args.revive_until <= 1:
+        ap.error("--revive is a count (0: off) and --revive-until a share of the steps, above 0 and at most 1")
 
     # A checkpoint holds everything a run needs to go on exactly as if it had
     # not stopped: the network, the optimizer, the step (the learning rate
@@ -1346,8 +1367,13 @@ def main():
         sys.exit("--threat-hidden needs --threats and a multiple of 64 no larger than --hidden")
     if args.l1 != L1 and args.arch != "sparse":
         sys.exit("--l1 needs --arch sparse")
+    if args.qat_inputs and (args.arch != "sparse" or not args.qat):
+        sys.exit("--qat-inputs needs --arch sparse and --qat")
+    if args.revive and args.arch != "sparse":
+        sys.exit("--revive needs --arch sparse: only its pairwise products can die")
     net = (SparseNet(args.hidden, layout, args.shared_inputs, args.threats, args.threat_hidden, args.l1)
            if args.arch == "sparse" else ARCHS[args.arch](args.hidden, layout, args.shared_inputs)).to(device)
+    net.qat_inputs = args.qat_inputs
     if args.score_input:
         # sigmoid(score / 170) predicts results about best, so start near SCALE / 170.
         net.score_w = torch.nn.Parameter(torch.full((OUTPUT_BUCKETS,), 2.0, device=device))
@@ -1410,6 +1436,9 @@ def main():
                 group["lr"] = lr
         torch.set_rng_state(resumed["cpu_rng"])
     steps = int(args.epochs * n / args.batch)
+    # --revive: the steps before which dead pairs are filled, the k-th at
+    # int(until * steps * k / N).
+    revive_at = {int(args.revive_until * steps * k / args.revive) for k in range(1, args.revive + 1)}
     floor = args.final_lr / args.lr
 
     # With --wdl-end the result weight changes every step, so it lives on the
@@ -1566,6 +1595,44 @@ def main():
         graph.replay()
         return graph_loss
 
+    def grow_state():
+        """The live tensors of the SparseNet by name, as grow.py takes them."""
+        return {**dict(net.named_parameters()), "factor": net.factor}
+
+    def dead_count():
+        """Dead pairs, and all pairs: a read, which changes no weight."""
+        dead = grow.dead_pairs(grow_state())
+        return int(dead.sum()), len(dead)
+
+    @torch.no_grad()
+    def revive(s):
+        """Fills the dead pairs before step s, in place on the live tensors, for the recorded step to read."""
+        # The steps queued ahead (pace, the side stream) finish first.
+        torch.cuda.synchronize()
+        state = grow_state()
+        # Seeded from the step, so that a resumed run splits the same pairs.
+        pairs = grow.fill_dead(state, torch.Generator().manual_seed(args.seed * 1_000_003 + s))
+        h = args.hidden // 2
+        # The moments of the new columns: no momentum, and the source's
+        # second moment so that their first steps are of its size; the
+        # source's momentum goes too, as its function is now shared. Before
+        # the first optimizer step there are none.
+        for _, t in grow.split_columns(state):
+            moments = opt.state.get(t)
+            if not moments:
+                continue
+            m1, m2, width = moments["exp_avg"], moments["exp_avg_sq"], t.shape[-1]
+            for slot, source in pairs:
+                for a, b in ((slot, source), (slot + h, source + h)):
+                    # Threat rows reach the first K hidden numbers only.
+                    if a < width:
+                        m1[..., a] = 0
+                        m2[..., a] = m2[..., b]
+                    if b < width:
+                        m1[..., b] = 0
+        net.clip()
+        print(f"step {s:,}: {len(pairs)} dead pairs of {h} filled", flush=True)
+
     start, step, sampled = time.time(), 0, 0
     running = torch.zeros((), dtype=torch.float64, device=device)
     if resumed:
@@ -1595,10 +1662,16 @@ def main():
               f"{Loader.MIX} at a time")
     print(f"{steps:,} steps of {args.batch:,} ({per_epoch:,} per pass), {args.arch} hidden {args.hidden}, "
           f"{args.king_buckets} king bucket(s){' with a shared part' if net.shared else ''}, result weight {args.wdl}"
-          + (f" -> {args.wdl_end} from step {int(args.wdl_from * steps):,}" if wdl is not None else ""))
+          + (f" -> {args.wdl_end} from step {int(args.wdl_from * steps):,}" if wdl is not None else "")
+          + (f", dead pairs filled before step(s) {', '.join(f'{s:,}' for s in sorted(revive_at))}" if revive_at else ""))
     for data, idx in batches(*(resumed["position"]["rng"], resumed["position"]["done"]) if resumed else ()):
         if step >= steps:
             break
+        # Before step `step` is trained, so that a checkpoint written at that
+        # step (after the step before it) is from before the revival, and
+        # a run resumed there revives once, as the interrupted one did.
+        if step in revive_at:
+            revive(step)
         pace[step % len(pace)].synchronize()
         torch.index_select(data, 0, idx, out=batch)
         set_lr(step)
@@ -1626,12 +1699,16 @@ def main():
             print(f"step {step:>7,}/{steps:,}  train {running.item() / max(sampled, 1):.6f}  held-out {held}  "
                   f"lr {args.lr * lr_factor(step):.2e}"
                   + (f"  result weight {wdl_at(step):.3f}" if wdl is not None else "")
-                  + f"  {rate / 1e6:.2f}M positions/s", flush=True)
+                  + f"  {rate / 1e6:.2f}M positions/s"
+                  + ("  dead {}/{}".format(*dead_count()) if isinstance(net, SparseNet) else ""), flush=True)
             running.zero_()
             sampled = 0
         if every and (step == steps or time.time() - saved_at >= every):
             checkpoint()
             saved_at = time.time()
+
+    if isinstance(net, SparseNet):
+        print("dead pairs at the end: {}/{}".format(*dead_count()))
 
     # Measured before any rescaling of the output: the loss of this run, and
     # two measures that mean the same whatever the settings of the run, squared

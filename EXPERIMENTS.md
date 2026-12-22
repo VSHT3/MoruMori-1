@@ -103,6 +103,87 @@ marked *uncertain*.
 | A new search written as a whole, second author (`search/v2b` `96f4552`) | +86.0 +/- 16.4 at 20,000 nodes, +56.8 +/- 16.1 at 100,000, **+7.4 +/- 5.0** node clock 10+0.1 at 0.849 of main's speed (4,000 games, H1) | being developed |
 | `search/v2a` without depth limits on pruning (`test/v2a-uncapped`), four changes at once | -50.8 [-79.5, -22.8] at 400,000 nodes (93 pairs) | rejected as a package; the parts not known |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
+| A new search as a whole (`search/v2b`): one count of effort for every decision | +86 at 20k nodes, +67 at 100k; +19.8 +/- 5.0 node clock 10+0.1, 4,000 games, at 0.84 of the speed | passed (H1); constants in tuning |
+| Margins with a flat ceiling at depth (four rules) | +27.9 +/- 19.9 with them, +66.8 +/- 17.0 without, both against 0.2.9 at 100k | rejected |
+| Deep nodes' first quiets ordered by the evaluation after each | tree 1.54 times as large at depth 22 | rejected |
+
+### A new search as a whole (`search/v2b`)
+
+- Date: 2026-12-22. Alex's agent.
+- What and why: single changes to the old search had stopped paying, while
+  the stronger engines' searches hold many parts that show nothing alone. So
+  the search was written anew as one design: what is known about a node (type,
+  hash score, evaluation against the window, its trend, the size of its
+  correction) and about a move (number, history, danger, check, and once made
+  the evaluation after it and what the hash table knows of it) is summed in
+  1/1024 ply, and that one sum decides whether the move is searched, how deep
+  its first look goes and how deep the second. Also new: the hash move is
+  tested against the others before the null move, with extensions in fine
+  steps up to three plies and a cut on the measured score; null move and
+  ProbCut only at expected cut nodes; histories split by attacked squares and
+  by whether the earlier move was a capture; pawn and first-plies histories;
+  correction by the last two moves; repetitions seen a move ahead; steps of
+  the fifty-move counter in the hash key.
+- Measured against 0.2.9, one thread, Hash 32, book v4, caelestia:
+
+  | Version | 20,000 or 25,000 nodes | 100,000 nodes |
+  |---|---|---|
+  | first whole, untuned (`96f4552`) | +86.0 +/- 16.4 (800) | +56.8 +/- 16.1 (500) |
+  | after two designs, caps on (w7) | | +61.1 +/- 16.3 (500) |
+  | pruning at every depth (w8) | +92.5 +/- 21.3 (400) | |
+  | `85449bd` | | +66.8 +/- 17.0 (500) |
+
+  Node clock 10+0.1 against `main`, free lane, 4,000 games: `96f4552`
+  +7.38 +/- 5.04, `85449bd` **+19.83 +/- 5.04**, no time losses.
+- Speed: `85449bd` ran at 0.836 of `main` on the lane (2,450 cycles a node
+  against 2,050 on caelestia in searches of 800,000 nodes).
+- What the tree says: from depth 14 on it needs 1.75 to 1.9 times fewer nodes
+  than 0.2.9 to the same depth, and both grow by the same 1.30 a ply: a fixed
+  factor, so the lead has to shrink as a doubling of nodes is worth less.
+- Method: two-level designs (every pair of games plays a random half of the
+  options against the other half) at 25,000 nodes, 5,000 games each, +/- 6.6.
+  Gained there: singular tests from depth 5 (+22 against 8), later move-count
+  pruning (+24), narrower reverse futility (+18), more reduction of quiets
+  (+13), the evaluation after the move (+9), the child's hash entry (+9),
+  last-moves correction (+8), a ply less at cut nodes without a hash move
+  (+9). Lost: learning from best moves that did not cut (-13), continuation
+  history six plies back (-8), stricter depth for hash cuts that fail high
+  (-9), hash cuts only where the node type agrees (-6), ProbCut after a quiet
+  hash move (-6). At 200,000 nodes (1,080 games, +/- 10) nearly everything was
+  flat: singular margin 8 against 20 +14, history divisor 13,500 against 8,000
+  +14, the rest within +/- 8.
+- A screen at 25,000 nodes misled twice: it chose a hindsight rule that took a
+  ply off 12% of the nodes at remaining depth 8 to 12 there and 23% at
+  1.5 million nodes, and it could not see the two faults below.
+- A fault worth remembering: the narrowed reverse-futility margin went
+  negative at depth 1 when improving, so that nodes up to 40 below beta failed
+  low unsearched. The fix gave +12.6 +/- 12.0 (100,000 nodes, 800 games).
+
+### Margins with a flat ceiling at depth
+
+- Date: 2026-12-22. Alex's agents (SearchV2b, OpponentSearch, DepthDetective).
+- What and why: counted, a node 160 to 240 cp above beta fails below it in
+  0.1% of cases at every depth, and quiets after the sixteenth beat alpha in
+  0.02 to 0.09%. So reverse futility was capped at 320, quiet futility at 450,
+  the quiets of a node at 60, and what a late quiet may lose at 250.
+- Result: +27.9 +/- 19.9 against 0.2.9 at 100,000 nodes (400 games) where the
+  same search without the ceilings had +66.8 +/- 17.0 (500 games). The other
+  author's version with flat margins lost 50.8 [22.8, 79.5] at 400,000 nodes.
+  Traced: 5 of 32 wrong moves came from the exchange ceiling alone, which left
+  a mating sacrifice out with 16 plies to go.
+- Verdict: rejected. A cut that is wrong once in a thousand is repeated in
+  every iteration if its margin does not grow, so no depth ever finds the
+  move. Every rule that leaves something out must run out with depth.
+
+### Deep nodes' first quiets ordered by the evaluation after each
+
+- Date: 2026-12-22. Alex's agent.
+- What and why: the evaluation after a move is a good signal for reductions,
+  and at a node of depth 8 or more eight evaluations cost nothing beside the
+  search below.
+- Result: 56 positions to depth 22: the tree with it is 1.01 times as large at
+  depth 14, 1.37 at 20 and 1.54 at 22. History orders deep nodes better.
+- Verdict: rejected without games.
 
 ### `improving` also when the static evaluation reaches beta
 

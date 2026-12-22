@@ -29,6 +29,8 @@ struct Zobrist {
     castle: [u64; 16],
     ep: [u64; 8],
     side: u64,
+    /// One word per eight half-moves of the fifty-move counter from 8 on.
+    fifty: [u64; 12],
 }
 
 const fn splitmix(state: &mut u64) -> u64 {
@@ -41,7 +43,7 @@ const fn splitmix(state: &mut u64) -> u64 {
 
 static ZOBRIST: Zobrist = {
     let mut s = 0x4D6F_7267_616E_6121u64;
-    let mut z = Zobrist { piece: [[0; 64]; 12], castle: [0; 16], ep: [0; 8], side: 0 };
+    let mut z = Zobrist { piece: [[0; 64]; 12], castle: [0; 16], ep: [0; 8], side: 0, fifty: [0; 12] };
     let mut p = 0;
     while p < 12 {
         let mut sq = 0;
@@ -62,8 +64,20 @@ static ZOBRIST: Zobrist = {
         i += 1;
     }
     z.side = splitmix(&mut s);
+    i = 0;
+    while i < 12 {
+        z.fifty[i] = splitmix(&mut s);
+        i += 1;
+    }
     z
 };
+
+/// What a fifty-move counter adds to the hash-table key: nothing below 8,
+/// then one word for every eight half-moves.
+#[inline(always)]
+fn fifty_key(halfmove: u8) -> u64 {
+    if halfmove < 8 { 0 } else { ZOBRIST.fifty[(halfmove as usize / 8 - 1).min(11)] }
+}
 
 /// Moves of the pieces in `from_bb`, whose attacks are given by `attacks`:
 /// for each piece in square order, captures then quiet moves.
@@ -484,6 +498,21 @@ impl Position {
         }
         let rights = self.castling & CASTLE_MASK[from] & CASTLE_MASK[to];
         h ^ ZOBRIST.castle[self.castling as usize] ^ ZOBRIST.castle[rights as usize]
+    }
+
+    /// Key of this position in the hash table: its hash and roughly how near
+    /// the fifty-move rule is, so that a score found with the counter low is
+    /// not taken for one near the draw. Repetitions go by `hash` alone.
+    #[inline(always)]
+    pub fn tt_key(&self) -> u64 {
+        self.hash ^ fifty_key(self.halfmove)
+    }
+
+    /// The `tt_key` of the position `make(mv)` would produce.
+    #[inline]
+    pub fn tt_key_after(&self, mv: Move) -> u64 {
+        let resets = mv.is_capture() || self.board[mv.from()] as usize % 6 == PAWN;
+        self.key_after(mv) ^ if resets { 0 } else { fifty_key(self.halfmove.saturating_add(1)) }
     }
 
     /// Pass the turn. Only valid when not in check.

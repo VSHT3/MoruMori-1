@@ -180,6 +180,13 @@ fn legality_matches_make() {
             let king_safe = !next.attacked_by(next.king_sq(pos.stm), next.stm, next.occ());
             assert_eq!(pos.is_legal(m), king_safe, "{} in {}", m.to_uci(), pos.fen());
             assert_eq!(pos.key_after(m), next.hash, "{} in {}", m.to_uci(), pos.fen());
+            for halfmove in [0, 6, 7, 8, 15, 98, 255] {
+                let mut from = pos;
+                from.halfmove = halfmove;
+                let mut to = from;
+                to.make(m);
+                assert_eq!(from.tt_key_after(m), to.tt_key(), "{} in {}", m.to_uci(), from.fen());
+            }
         }
     }
 }

@@ -760,7 +760,8 @@ impl Worker {
         let pv_node = beta - alpha > 1;
         let in_check = pos.in_check();
 
-        let entry = self.sh.tt.probe(pos.hash, ply);
+        let key = pos.tt_key();
+        let entry = self.sh.tt.probe(key, ply);
         let mut tt_move = Move::NONE;
         if let Some(e) = entry {
             tt_move = e.mv;
@@ -799,7 +800,7 @@ impl Worker {
                     best = (best + beta) / 2;
                 }
                 if entry.is_none_or(|e| e.bound == BOUND_NONE) {
-                    self.sh.tt.store(pos.hash, Move::NONE, best, raw_eval, 0, BOUND_LOWER, false, ply);
+                    self.sh.tt.store(key, Move::NONE, best, raw_eval, 0, BOUND_LOWER, false, ply);
                 }
                 return best;
             }
@@ -839,7 +840,7 @@ impl Worker {
                             continue;
                         }
                     }
-                    self.sh.tt.prefetch(pos.key_after(mv));
+                    self.sh.tt.prefetch(pos.tt_key_after(mv));
                     if !pos.see_ge(mv, 0) {
                         continue;
                     }
@@ -847,7 +848,7 @@ impl Worker {
             }
             let mut next = *pos;
             next.make(mv);
-            self.sh.tt.prefetch(next.hash);
+            self.sh.tt.prefetch(next.tt_key());
             self.prefetch_corr(&next);
             self.nnue.push(ply + 1, pos, mv);
             self.stack[ply + SS].mv = mv;
@@ -887,7 +888,7 @@ impl Worker {
         } else {
             BOUND_UPPER
         };
-        self.sh.tt.store(pos.hash, best_move, best, raw_eval, 0, bound, false, ply);
+        self.sh.tt.store(key, best_move, best, raw_eval, 0, bound, false, ply);
         best
     }
 
@@ -934,7 +935,8 @@ impl Worker {
         }
 
         let excluded = self.stack[s].excluded;
-        let entry = if excluded.is_none() { self.sh.tt.probe(pos.hash, ply) } else { None };
+        let key = pos.tt_key();
+        let entry = if excluded.is_none() { self.sh.tt.probe(key, ply) } else { None };
         let tt_move = entry.map_or(Move::NONE, |e| e.mv);
         let tt_pv = pv_node || entry.is_some_and(|e| e.pv);
         if let Some(e) = entry {
@@ -963,7 +965,7 @@ impl Worker {
                     // Keep it at once: a node cut before its end and visited
                     // again then skips the network.
                     if excluded.is_none() {
-                        self.sh.tt.store(pos.hash, Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, tt_pv, ply);
+                        self.sh.tt.store(key, Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, tt_pv, ply);
                     }
                     raw
                 }
@@ -1047,7 +1049,7 @@ impl Worker {
                 let r = nmp_base() + depth / 3 + ((eval - beta) / nmp_eval_div()).min(3);
                 let mut next = *pos;
                 next.make_null();
-                self.sh.tt.prefetch(next.hash);
+                self.sh.tt.prefetch(next.tt_key());
                 self.nnue.push_null(ply + 1);
                 self.stack[s].mv = Move::NONE;
                 self.stack[s].cont = CONT_NONE;
@@ -1094,7 +1096,7 @@ impl Worker {
                     }
                     let mut next = *pos;
                     next.make(mv);
-                    self.sh.tt.prefetch(next.hash);
+                    self.sh.tt.prefetch(next.tt_key());
                     self.nnue.push(ply + 1, pos, mv);
                     self.stack[s].mv = mv;
                     self.stack[s].cont = pos.piece_on(mv.from()) * 64 + mv.to();
@@ -1109,7 +1111,7 @@ impl Worker {
                     }
                     if score >= pc_beta {
                         self.keys.pop();
-                        self.sh.tt.store(pos.hash, mv, score, raw_eval, depth - 3, BOUND_LOWER, tt_pv, ply);
+                        self.sh.tt.store(key, mv, score, raw_eval, depth - 3, BOUND_LOWER, tt_pv, ply);
                         return score;
                     }
                 }
@@ -1139,7 +1141,7 @@ impl Worker {
             if mv == excluded || !pos.is_legal(mv) {
                 continue;
             }
-            self.sh.tt.prefetch(pos.key_after(mv));
+            self.sh.tt.prefetch(pos.tt_key_after(mv));
             let quiet = !mv.is_noisy();
             let hist = if quiet {
                 self.quiet_history(pos, mv, &rows, threats)
@@ -1378,7 +1380,7 @@ impl Worker {
             } else {
                 BOUND_UPPER
             };
-            self.sh.tt.store(pos.hash, best_move, best_score, raw_eval, depth, bound, tt_pv, ply);
+            self.sh.tt.store(key, best_move, best_score, raw_eval, depth, bound, tt_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.
             if !in_check

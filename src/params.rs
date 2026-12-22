@@ -93,7 +93,7 @@ params! {
     probcut_step = 200, 60, 600, 25.0;
     probcut_keep = 60, 0, 100, 7.0;
     // A hash score this far above beta from almost this depth cuts.
-    tt_probcut = 300, 120, 2000, 25.0;
+    tt_probcut = 2000, 120, 2000, 25.0;
     // Hash cutoffs: a fail high needs a search one ply deeper than this one.
     tt_strict = 0, 0, 1;
     // An expected cut node whose hash entry, from almost this depth, says the
@@ -102,10 +102,10 @@ params! {
     // A PV node stores each new best move at once.
     tt_raise = 0, 0, 1;
     // Hash moves from searches this much shallower do not count at cut nodes.
-    iir_gap = 4, 2, 99, 0.6;
+    iir_gap = 99, 2, 99, 0.6;
     // A node reached by a reduced move that hurt the mover by more than this
     // is searched a ply shallower (0: no adjustment in either direction).
-    hindsight = 120, 0, 400, 14.0;
+    hindsight = 0, 0, 400, 14.0;
 
     // Futility pruning of quiet moves: base + mult * reduced depth.
     fut_base = 94, 20, 250, 12.0;

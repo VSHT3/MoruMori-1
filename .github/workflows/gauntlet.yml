@@ -35,11 +35,11 @@ on:
         required: true
         default: "1094977"
       set:
-        description: "Opponents: a (RubiChess, Stockfish 12, Seer, Koivisto) or top (PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax)"
+        description: "Opponents: a (RubiChess, Stockfish 12, Seer, Koivisto), top (PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax) or quanticade (Phoenix 4.0)"
         required: true
         default: top
         type: choice
-        options: [top, a]
+        options: [top, a, quanticade]
       tc:
         description: Real clock, seconds+increment
         required: true

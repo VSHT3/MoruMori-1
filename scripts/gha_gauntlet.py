@@ -3,7 +3,7 @@
 
   scripts/gha_gauntlet.py dispatch --name NAME --cand REF --cand-bench N \
       [--cand-net URL|FILE|-] [--ctrl v0.2.7] [--ctrl-bench 1094977] \
-      [--ctrl-net -] [--set a|top] [--tc 60+0.6] [--games 18] [--shards 20]
+      [--ctrl-net -] [--set a|top|quanticade] [--tc 60+0.6] [--games 18] [--shards 20]
   scripts/gha_gauntlet.py combine RUN_ID [RUN_ID ...]
 
 Two of our builds, the candidate and a control, play the same openings
@@ -60,7 +60,8 @@ def source(repo, tag, commit):
 # name: (blitz, 40/15, bench, how it comes, recipe). Ratings and benches as
 # scripts/gauntlet.sh and EXPERIMENTS.md ("Second gauntlet set") record
 # them, except RubiChess: `bench` prints the 5273886 of the authors' release
-# commit ("Bench: 5273886"), not the 8774718 noted for our build.
+# commit ("Bench: 5273886"), not the 8774718 noted for our build, and
+# Quanticade, which is recorded here only.
 ENGINES = {
     "RubiChess-20240817": (3693, 3567, 5273886, "official release zip, linux x86-64-avx2 binary and its net", GET + """
 get https://github.com/Matthies/RubiChess/releases/download/20240817/RubiChess-20240817.zip 03f613173cdd34998d8a01e972d8348791d11369c1506e96cc33467a1666bf86 r.zip
@@ -104,10 +105,22 @@ rm -rf src build.log
     "Stormphrax-8.0.0": (3747, 3607, 5933306, "official release binary stormphrax-8.0.0-avx2-bmi2", GET + release(
         "https://github.com/Ciekce/Stormphrax/releases/download/v8.0.0/stormphrax-8.0.0-avx2-bmi2",
         "01aa7cfa6135a5ddd24ad80a85945b0b1c310d7f1f3fb41e3bea4951f38ef8f7")),
+    # Blitz list of 2026-12-22 (+/- 15, 1,000 games). On the 40/15 list of
+    # 2026-12-18 it has 6 games (+/- 154): read nothing into that column.
+    # The bench depends on the compiler: clang gives 9250715, as the authors'
+    # release binary (Windows, bmi2) does; gcc fuses multiply-adds across
+    # statements and gives the 9776079 of the tagged commit.
+    "Quanticade-Phoenix-4.0": (3761, 3641, 9250715, "built from Quanticade/Quanticade Phoenix-4.0 (release has Windows binaries only), its release build with clang x86-64-bmi2, net net64 from Quanticade/Networks; its 40/15 rating rests on 6 games", GET + source("Quanticade/Quanticade", "Phoenix-4.0", "2cb3f06fef57428730f67b65b3b71e0f7927c9de") + """
+get https://github.com/Quanticade/Networks/raw/5dfd71301f92fc9f825bda8027fba84f1151a6c4/net64.nnue b725829cf57689b8bb2373714a35fb8c60e637f4035711f34477e5e647ff0c8d src/net64.nnue
+make -C src -j"$(nproc)" CC=clang build=x86-64-bmi2 >build.log 2>&1 || { tail -50 build.log; exit 1; }
+mv src/Quanticade engine
+rm -rf src build.log
+"""),
 }
 SETS = {
     "a": ["RubiChess-20240817", "Stockfish-12", "Seer-2.8.0", "Koivisto-9.0"],
     "top": ["PlentyChess-8.0.0", "Reckless-0.9.0", "Viridithas-20.0.0", "Obsidian-16.0", "Stormphrax-8.0.0"],
+    "quanticade": ["Quanticade-Phoenix-4.0"],
 }
 # What 0.2.7 measured against set a on the Blitz scale (scripts/gauntlet.sh).
 ANCHOR = {"a": 3654}

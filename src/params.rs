@@ -86,7 +86,7 @@ params! {
     hash_blame = 0, 0, 100, 5.0;
     // Plies of depth added to a cutoff's lesson when the evaluation stood at
     // or below alpha.
-    hist_surprise = 0, 0, 4, 0.4;
+    hist_surprise = 1, 0, 4, 0.4;
     // Past the caps above each further ply of depth from the eighth adds this.
     learn_deep = 60, 0, 400, 20.0;
     // Percent of the from-to history kept from one search to the next.
@@ -126,13 +126,13 @@ params! {
     // same step; no entry grows past cap centipawns.
     // With a limit (centipawns) an entry adds up the error left instead of
     // following it, and leaks only in proportion to each step.
-    corr_limit = 0, 0, 127, 5.0;
+    corr_limit = 48, 0, 127, 5.0;
     // Its steps: (depth + 1) * gain / 16, at most rate, in 1/256ths of the
     // error left.
     corr_sum_gain = 53, 8, 160, 5.0;
     corr_sum_rate = 64, 8, 128, 5.0;
     // Slots a side of each table, as a power of two.
-    corr_bits = 14, 12, 16;
+    corr_bits = 16, 12, 16;
     corr_gain = 16, 4, 160, 6.0;
     corr_rate = 16, 6, 160, 6.0;
     corr_leak = 256, 0, 400, 20.0;
@@ -159,7 +159,7 @@ params! {
     eff_worse = 1200, 0, 3072, 110.0;
     // A node that fails low takes the mark of its parent once more moves than
     // this were tried.
-    mark_spread = 2, 0, 8;
+    mark_spread = 0, 0, 8;
     // Trend of the evaluation over two plies, per 128 centipawns.
     eff_trend = 200, -300, 1500, 70.0;
     // Size of the correction, per 32 centipawns.
@@ -195,13 +195,13 @@ params! {
     eff_over = 200, 0, 512, 100.0;
     // Quiets after this many moves are spared no more for what is known of
     // themselves than the most spared before.
-    eff_last = 255, 6, 255;
+    eff_last = 16, 6, 255;
     // Given back for each move past the twelfth.
     eff_many = 0, 0, 256, 10.0;
     // Share (1/128) of the effort spared that late moves get back at a node of
     // the principal variation, and at one that once was.
-    eff_pv_share = 0, 0, 128, 8.0;
-    eff_ttpv_share = 0, 0, 128, 8.0;
+    eff_pv_share = 44, 0, 128, 8.0;
+    eff_ttpv_share = 30, 0, 128, 8.0;
     // Added to the first look at a PV node after all limits: to every move,
     // and to the second to fifth once more.
     eff_pv_first = 0, 0, 3072, 110.0;
@@ -223,7 +223,7 @@ params! {
     prune_node = 420, 0, 1200, 60.0;
     // How much the variation marks count there on top, against the move: at
     // prune_node they do not count, above it they leave more out.
-    prune_mark = 0, -500, 2000, 60.0;
+    prune_mark = 420, -500, 2000, 60.0;
     // Percent of the late moves a marked node tries.
     lmp_mark = 100, 40, 150, 5.0;
     // Quiets whose evaluation plus base + mult per ply of effort stays below alpha.

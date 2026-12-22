@@ -204,6 +204,20 @@ pub struct Worker {
     prev_score: i32,
 }
 
+/// The network's score, larger the more material is left: a lead counts for
+/// more while there is something to press it with.
+#[inline(always)]
+fn by_material(pos: &Position, score: i32) -> i32 {
+    if eval_bare() == 1024 && eval_full() == 1024 {
+        return score;
+    }
+    // Pawns 1, knights and bishops 3, rooks 5, queens 9: 78 at the start.
+    let count = |piece: usize| pos.pieces[piece].count_ones() as i32;
+    let material = count(PAWN) + 3 * (count(KNIGHT) + count(BISHOP)) + 5 * count(ROOK) + 9 * count(QUEEN);
+    let share = eval_bare() + (eval_full() - eval_bare()) * material.min(78) / 78;
+    (score * share / 1024).clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1)
+}
+
 /// Move a history entry towards `bonus`: steps shrink as it nears its limit.
 #[inline(always)]
 fn learn(entry: &mut i16, bonus: i32) {
@@ -667,7 +681,7 @@ impl Worker {
             return value;
         }
         match nnue::network() {
-            Some(net) => self.nnue.evaluate(net, pos, ply),
+            Some(net) => by_material(pos, self.nnue.evaluate(net, pos, ply)),
             None => eval::evaluate(pos),
         }
     }

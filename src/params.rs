@@ -270,6 +270,10 @@ params! {
     tm_stability = 5, 0, 10, 0.5;
     tm_nodes = 148, 80, 220, 7.0;
 
+    // The network's score in 1/1024ths: with bare kings, and with every piece
+    // on the board; between them it follows the material. Equal: switched off.
+    eval_bare = 1024, 600, 1400, 25.0;
+    eval_full = 1024, 600, 1400, 25.0;
     // More than one thread: play the move the threads vote for.
     f_smp_vote = 0, 0, 1;
     f_killer = 1, 0, 1;

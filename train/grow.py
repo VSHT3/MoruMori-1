@@ -186,6 +186,41 @@ def fill_dead(state, generator, noise=0.1):
 
 
 @torch.no_grad()
+def dead_neurons(state):
+    """bool [buckets * 32]: second-layer neurons with no weight of DEAD or more.
+
+    They are clamped at 0 from below, so they die the way pairs do."""
+    return torch.maximum(state["l2_w"].abs().amax(1), state["l2_b"].abs()) < DEAD
+
+
+@torch.no_grad()
+def fill_dead_neurons(state, generator, noise=0.1):
+    """Fills dead second-layer neurons by splitting living ones of the same output bucket.
+
+    In place; returns (slot, source) rows of l2_w in order."""
+    w, b, out = state["l2_w"], state["l2_b"], state["l3_w"]
+    buckets, n = out.shape
+    dead = dead_neurons(state).cpu()
+    imp = (w.float().norm(dim=1).cpu() * out.float().abs().reshape(-1).cpu())
+    flat, done = out.view(-1), []
+    for k in range(buckets):
+        ids = range(k * n, k * n + n)
+        slots, living = [i for i in ids if dead[i]], sorted((i for i in ids if not dead[i]), key=lambda i: -imp[i])
+        if not living:
+            continue
+        for q, d in enumerate(slots):
+            s = living[q % len(living)]
+            x = w[s].float().clone()
+            e = randn(x.shape, generator, x) * x.std() * noise * (x != 0)
+            w[d], w[s] = (x - e).to(w.dtype), (x + e).to(w.dtype)
+            b[d] = b[s]
+            u, y = 0.3 + 0.4 * torch.rand((), generator=generator).item(), flat[s].item()
+            flat[d], flat[s] = y * u, y * (1 - u)
+            done.append((d, s))
+    return done
+
+
+@torch.no_grad()
 def widen(state, hidden, generator, noise=0.1):
     """A new state of width `hidden`: the old pairs as they were, the new ones split from them.
 
@@ -310,7 +345,8 @@ def main():
     if args.count:
         for path in args.files:
             s, _ = load(path)
-            print(f"{path}: {int(dead_pairs(s).sum())} dead pairs of {s['ft_b'].shape[0] // 2}")
+            print(f"{path}: {int(dead_pairs(s).sum())} dead pairs of {s['ft_b'].shape[0] // 2}, "
+                  f"{int(dead_neurons(s).sum())} second-layer neurons of {len(s['l2_b'])}")
         return
     if len(args.files) != 2:
         ap.error("expected IN.pt OUT.pt")
@@ -321,6 +357,7 @@ def main():
     g = torch.Generator().manual_seed(args.seed)
     before = int(dead_pairs(s).sum())
     filled = len(fill_dead(s, g, args.noise))
+    neurons = len(fill_dead_neurons(s, g, args.noise))
     if args.hidden:
         added = args.hidden // 2 - s["ft_b"].shape[0] // 2
         s = widen(s, args.hidden, g, args.noise)
@@ -329,7 +366,8 @@ def main():
         s["factor"] = torch.ones_like(s["factor"])
     after = int(dead_pairs(s).sum())
     torch.save({k: v.to(raw[k].dtype) for k, v in s.items()}, args.files[1])
-    print(f"width {s['ft_b'].shape[0]}, dead before {before}, filled {filled}, dead after {after}")
+    print(f"width {s['ft_b'].shape[0]}, dead before {before}, filled {filled}, dead after {after}; "
+          f"second-layer neurons filled {neurons}")
 
 
 if __name__ == "__main__":

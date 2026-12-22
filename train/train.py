@@ -664,6 +664,35 @@ def look_ahead(score, ply, own_only, decay, k, terms=LOOK_TERMS, beside=None):
     return np.clip(np.rint(k * np.log(mixed / (1 - mixed))), -32767, 32767).astype("<i2")
 
 
+GAME_RECORDS = 600  # more than a game writes (datagen's max_plies is 500)
+
+
+def false_draws(data):
+    """Positions of drawn games that ended with a lone king against pieces that force mate.
+
+    Generation v028 often failed to mate with rook against king at its node
+    budget: 1.3% of its games shuffled on to the fifty-move rule, 142,000
+    positions of one file at a winning score with a drawn result. Forced
+    means a rook or queen, or two minor pieces of which one is a bishop. The
+    answer for a position needs the rest of its game in `data`.
+    """
+    n, beside = len(data), (data[:, 27] & SIBLING_FLAG) != 0
+    ply = plies(data)
+    rising = (ply[1:] > ply[:-1]) & (beside[1:] == beside[:-1])
+    last = np.flatnonzero(np.r_[~rising, True])
+    end = data[last]
+    false = (end[:, 26] == 1) & ~beside[last]
+    codes = np.stack((end[:, 8:24] & 15, end[:, 8:24] >> 4), axis=2).reshape(-1, 32)
+    there = np.arange(32) < np.unpackbits(end[:, :8], axis=1).sum(1)[:, None]
+    count = lambda code: ((codes == code) & there).sum(1)
+    won = np.zeros(len(end), dtype=bool)
+    for us, them in ((0, 6), (6, 0)):
+        bare = ((codes // 6 == them // 6) & there).sum(1) == 1
+        knights, bishops, majors = count(us + 1), count(us + 2), count(us + 3) + count(us + 4)
+        won |= bare & ((majors > 0) | ((bishops > 0) & (bishops + knights > 1)))
+    return np.repeat(false & won, np.diff(np.r_[-1, last]))
+
+
 SCAN = 1 << 22  # records read at a time when a file is gone through
 
 
@@ -711,18 +740,24 @@ class RecordFile:
             print(f"{path}: scores predict results best at k = {k:.0f}, multiplied by {self.factor:.3f}")
         # Count what is kept, to know how much of the start is held out.
         self.targets = tempfile.TemporaryFile(dir=scratch) if args.lookahead else None
-        self.extreme = self.noisy = 0
+        self.wrong = tempfile.TemporaryFile(dir=scratch) if not args.trust_results else None
+        self.extreme = self.noisy = self.unusable = 0
         counts, early = [], []
         with ThreadPoolExecutor(Loader.THREADS) as pool:
-            for extreme, noisy, kept, young, target in pool.map(lambda s: self.scan(*s), slices):
+            for extreme, noisy, kept, young, target, wrong in pool.map(lambda s: self.scan(*s), slices):
                 self.extreme += extreme
                 self.noisy += noisy
                 counts.append(kept)
                 early.append(young)
                 if target is not None:
                     self.targets.write(target.tobytes())
+                if wrong is not None:
+                    self.unusable += int(wrong.sum())
+                    self.wrong.write(wrong.tobytes())
         if self.targets is not None:
             self.targets.flush()
+        if self.wrong is not None:
+            self.wrong.flush()
         # Games are stored whole, so the start of a file is a set of games
         # the training never sees. Holding out part of every file keeps the
         # held-out set the same mixture as the training set, and taking it
@@ -738,7 +773,7 @@ class RecordFile:
         self.start, held, early_before = self.rows, [], sum(early[:where])
         for i in range(min(where + 1, len(slices))):
             first, last = slices[i]
-            data = read_records(path, first, last)
+            data = self.marked(read_records(path, first, last), first)
             _, score, _, keep = self.classify(data)
             sel = np.flatnonzero(keep)
             data = data[sel]
@@ -756,17 +791,30 @@ class RecordFile:
     def scan(self, first, last):
         """Counts over records first..last, and their targets if looking ahead."""
         args, m = self.args, last - first
-        data = read_records(self.path, first, min(last + LOOK_TERMS, self.rows) if args.lookahead else last)
+        beyond = GAME_RECORDS if self.wrong is not None else LOOK_TERMS if args.lookahead else 0
+        data = read_records(self.path, first, min(last + beyond, self.rows))
         quiet, score, steady, keep = self.classify(data)
-        target = None
+        target = wrong = None
         if args.lookahead:
             # The whole game is needed to look ahead, so this is done before
             # any position is dropped.
             target = look_ahead(score, plies(data), (data[:, 27] & EXPLORED_FLAG) != 0, args.lookahead,
                                 args.sigmoid_scale, beside=(data[:, 27] & SIBLING_FLAG) != 0)[:m]
+        if self.wrong is not None:
+            wrong = false_draws(data)[:m]
         data, quiet, steady, keep = data[:m], quiet[:m], steady[:m], keep[:m]
+        if wrong is not None:
+            data[wrong, 27] |= EXPLORED_FLAG
+            quiet, _, steady, keep = self.classify(data)
         early = int((keep & (plies(data) < args.min_ply)).sum()) if args.min_ply else 0
-        return int((quiet & ~steady).sum()), int((~quiet).sum()), int(keep.sum()), early, target
+        return int((quiet & ~steady).sum()), int((~quiet).sum()), int(keep.sum()), early, target, wrong
+
+    def marked(self, data, first):
+        """`data`, records from `first` on, with false draws marked as games whose result says nothing."""
+        if self.wrong is not None:
+            wrong = np.frombuffer(os.pread(self.wrong.fileno(), len(data), first), dtype=bool)
+            data[wrong, 27] |= EXPLORED_FLAG
+        return data
 
     def classify(self, data):
         """Each record's score in this file's units, and which records are used."""
@@ -781,6 +829,9 @@ class RecordFile:
             score = np.clip(np.rint(score * self.factor), -32767, 32767).astype("<i2")
         steady = quiet & (np.abs(score.astype(np.int32)) <= args.max_score)
         keep = steady & ((flags & SIBLING_FLAG) == 0) if args.no_siblings else steady
+        if args.score_input:
+            # A labeller learns results: a position without one teaches it nothing.
+            keep = keep & ((flags & EXPLORED_FLAG) == 0)
         return quiet, score, steady, keep
 
     def pieces(self, size):
@@ -790,7 +841,7 @@ class RecordFile:
     def prepare(self, first, last):
         """The training records among records first..last, scores replaced by targets."""
         args = self.args
-        data = read_records(self.path, first, last)
+        data = self.marked(read_records(self.path, first, last), first)
         _, target, _, keep = self.classify(data)
         if self.targets is not None:
             target = np.frombuffer(os.pread(self.targets.fileno(), (last - first) * 2, first * 2), dtype="<i2")
@@ -1249,6 +1300,15 @@ def main():
     ap.add_argument("--sigmoid-scale", type=float, default=SCALE,
                     help="centipawns per unit when scores are squashed for the loss; larger values "
                          "put more weight on getting big advantages right")
+    ap.add_argument("--loss-scale", type=float, default=0.0, metavar="K",
+                    help="compare evaluations and targets as sigmoid(x / K) in the loss (0: --sigmoid-scale). "
+                         "Results fit the scores at K about 110; at 400 a won position's target is about 0.8 "
+                         "and a fifth of the loss lies in positions that are decided. The look-ahead mix keeps "
+                         "--sigmoid-scale. The loss grows, so --sparsity must grow with it")
+    ap.add_argument("--trust-results", action="store_true",
+                    help="use every recorded result, also those of drawn games that ended with a lone king "
+                         "against mating material (false_draws); without it their results are not used, and a "
+                         "labeller leaves their positions out")
     ap.add_argument("--loss-power", type=float, default=2.0,
                     help="exponent of the error in the training loss; above 2 concentrates on the "
                          "positions the network gets most wrong (held-out loss is always squared error)")
@@ -1358,7 +1418,7 @@ def main():
         train, loader = None, Loader(pieces, args.chunk, args.seed, device,
                                      resumed["position"]["load"] if resumed else None)
     print(f"{n:,} training positions, {n_val:,} held out ({extreme:,} dropped for extreme scores, "
-          f"{noisy:,} with a capture pending" + (f", {skipped:,} before ply {args.min_ply}" if args.min_ply else "") + ")")
+          f"{noisy:,} with a capture pending, {sum(f.unusable for f in files):,} records of false draws" + (f", {skipped:,} before ply {args.min_ply}" if args.min_ply else "") + ")")
 
     layout = king_bucket_layouts()[args.king_buckets]
     if args.threats and args.arch != "sparse":
@@ -1474,7 +1534,7 @@ def main():
 
     def loss_on(rec, power=2.0, teach=False, train=False, wdl=None):
         us, them, bucket, score, result, trusted = unpack(rec)
-        k = args.sigmoid_scale
+        k = args.loss_scale or args.sigmoid_scale
         weight = (args.wdl if wdl is None else wdl) * trusted
         aim = torch.sigmoid(score / k)
         if teach:
@@ -1601,8 +1661,8 @@ def main():
 
     def dead_count():
         """Dead pairs, and all pairs: a read, which changes no weight."""
-        dead = grow.dead_pairs(grow_state())
-        return int(dead.sum()), len(dead)
+        dead, deep = grow.dead_pairs(grow_state()), grow.dead_neurons(grow_state())
+        return int(dead.sum()), len(dead), int(deep.sum()), len(deep)
 
     @torch.no_grad()
     def revive(s):
@@ -1630,8 +1690,18 @@ def main():
                         m2[..., a] = m2[..., b]
                     if b < width:
                         m1[..., b] = 0
+        neurons = grow.fill_dead_neurons(state, torch.Generator().manual_seed(args.seed * 1_000_003 + s))
+        for t in (state["l2_w"], state["l2_b"], state["l3_w"]):
+            moments = opt.state.get(t)
+            if not moments:
+                continue
+            # One row (or number) per second-layer neuron of every bucket.
+            m1, m2 = (moments[k].view(len(state["l2_b"]), -1) for k in ("exp_avg", "exp_avg_sq"))
+            for a, b in neurons:
+                m1[a], m1[b] = 0, 0
+                m2[a] = m2[b]
         net.clip()
-        print(f"step {s:,}: {len(pairs)} dead pairs of {h} filled", flush=True)
+        print(f"step {s:,}: {len(pairs)} dead pairs of {h} and {len(neurons)} second-layer neurons filled", flush=True)
 
     start, step, sampled = time.time(), 0, 0
     running = torch.zeros((), dtype=torch.float64, device=device)
@@ -1700,7 +1770,7 @@ def main():
                   f"lr {args.lr * lr_factor(step):.2e}"
                   + (f"  result weight {wdl_at(step):.3f}" if wdl is not None else "")
                   + f"  {rate / 1e6:.2f}M positions/s"
-                  + ("  dead {}/{}".format(*dead_count()) if isinstance(net, SparseNet) else ""), flush=True)
+                  + ("  dead {}/{} {}/{}".format(*dead_count()) if isinstance(net, SparseNet) else ""), flush=True)
             running.zero_()
             sampled = 0
         if every and (step == steps or time.time() - saved_at >= every):
@@ -1708,7 +1778,7 @@ def main():
             saved_at = time.time()
 
     if isinstance(net, SparseNet):
-        print("dead pairs at the end: {}/{}".format(*dead_count()))
+        print("dead pairs at the end: {}/{}, second-layer neurons {}/{}".format(*dead_count()))
 
     # Measured before any rescaling of the output: the loss of this run, and
     # two measures that mean the same whatever the settings of the run, squared

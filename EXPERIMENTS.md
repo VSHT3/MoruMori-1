@@ -4118,18 +4118,27 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   search -1186 (first 721 games).
   On the gauntlet's own games it ranks an older net above its stronger
   successor: a net looks bad on games it steered itself.
-- **Distance to our labeller's target**: 126,045 held-out records of our own
-  v027 and v028 games, against the labeller `labc`, each net at its own best
-  scale per output bucket. 0.2.9's level is 1596; pilot +200, `ft027b` +121,
+- **Distance to our labeller's target**: squared distance in winning chances
+  on 126,045 held-out records of our own v027 and v028 games, against the
+  labeller `labc`, each net at its own best scale per output bucket. 0.2.9's
+  level is 1596; pilot +200, `ft027b` +121,
   0.2.9's parent +117, 0.2.8 +15, `rv768-q` -23 +/- 18, Obsidian -10 +/- 30,
   **Reckless -147 +/- 28** (24 or more pieces -41 +/- 47, 13 to 23 -236 +/- 46,
   12 or fewer -191 +/- 50). It needs no outside data and is in the order of
   the matches; under about 25 it resolves nothing.
-  - So a net of our width that never saw our games is 9% nearer to our own
-    target than the student trained on it. On records the student was
-    trained on the lead is 74 +/- 37, so about half may be a matter of
-    fitting and half of carrying over to new positions; that split is not
-    certain.
+  - So in winning chances a net of our width that never saw our games is 9%
+    nearer to our own target than the student trained on it. On records the
+    student was trained on the lead is 74 +/- 37 instead of 147 +/- 28.
+  - **The conclusion changed the same day.** We first read this as a student
+    that takes up its target badly. But the trainer does not minimise that
+    distance: it compares on a flattened scale (the teacher's log-odds times
+    0.271), where decided positions count for much more. Measured on 129,996
+    held-out records in both units, Reckless's net against `rv768-q`: 6.2
+    +/- 1.3% nearer in winning chances, **17.8 +/- 1.8% farther in the
+    trainer's own units**. So our student fits what it is asked for better
+    than the outside net does, and the difference lies in the scale of the
+    loss, not in a failure to learn. Give the unit with any distance between
+    nets.
   - Not the reason: width (without threats 768 +223, 1024 +193), king buckets
     (16 instead of 8: +1), wider threat rows (-13 +/- 18).
   - Not shown: that closing this distance wins games. Obsidian's net is

@@ -172,6 +172,9 @@ params! {
     // Taken off for the moves beside a hash move that proved to be alone.
     eff_alone = 0, -1024, 2048, 100.0;
     eff_raised = 300, -500, 2048, 90.0;
+    // Effort spared beyond full counts rest / 128 of itself.
+    eff_full = 5120, 2048, 12288, 350.0;
+    eff_rest = 128, 0, 128, 6.0;
     // Most depth a move may gain over the plain one.
     eff_over = 200, 0, 2048, 100.0;
     // Added to the first look at a PV node after all limits.
@@ -207,6 +210,8 @@ params! {
     hist_spare = 4000, 0, 20000, 700.0;
     // Exchanges: quiets may lose w * effort^2, captures w * depth.
     see_quiet = 22, 3, 60, 2.2;
+    // Quiet checks may lose this many percent more.
+    see_check = 100, 0, 400, 20.0;
     see_noisy = 93, 15, 220, 8.0;
     see_hist = 16, 0, 64, 3.0;
 

@@ -67,6 +67,13 @@ fn spare(quiet: bool, depth: i32, number: usize) -> i32 {
     SPARE[quiet as usize][depth.min(63) as usize][number.min(63)].load(Relaxed)
 }
 
+/// The signals against a move overlap: many of them together do not say as
+/// much as their sum. What they spare beyond `eff_full` counts in part.
+#[inline(always)]
+fn settle(spared: i32) -> i32 {
+    spared - (spared - eff_full()).max(0) / 128 * (128 - eff_rest())
+}
+
 /// Whole plies of an effort: a leftover fraction f of a ply counts as one
 /// more with chance f, drawn from the position's hash, so that every weight
 /// has the effect its value says instead of acting in steps.
@@ -1420,6 +1427,9 @@ impl Worker {
             }
 
             // ----- Is it worth a search at all? -----
+            // Every allowance below grows with the depth left, without a
+            // ceiling: what a rule hides near the leaves, a deeper iteration
+            // must be able to find.
             if prunable && best_score > -MATE_IN_MAX {
                 // The depth the move would get, in 1/1024 ply.
                 let reach = (depth * PLY - own - node * prune_node() / 1024).max(0);
@@ -1446,7 +1456,7 @@ impl Worker {
                     }
                     // Likely to be searched: ask for its hash entry.
                     self.sh.tt.prefetch(pos.table_key_after(mv));
-                    let loss = see_quiet() * (reach / 32) * (reach / 32) / 1024;
+                    let loss = see_quiet() * (reach / 32) * (reach / 32) / 1024 * (100 + see_check() * checks as i32) / 100;
                     if near && !pos.see_ge(mv, -loss) {
                         continue;
                     }
@@ -1498,7 +1508,7 @@ impl Worker {
                         }
                     }
                 }
-                let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
+                let look = (new_depth * PLY - settle(spared)).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32;
                 let d = plies(look, next.hash).max(1);
                 self.stack[s].spared = new_depth * PLY - look;

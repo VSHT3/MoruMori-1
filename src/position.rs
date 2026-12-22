@@ -199,18 +199,11 @@ pub struct Position {
     /// evaluation-correction tables.
     pub pawn_hash: u64,
     pub nonpawn_hash: [u64; 2],
-    /// Hash of knights, bishops and kings, and of rooks, queens and kings.
-    pub minor_hash: u64,
-    pub major_hash: u64,
     /// Enemy pieces giving check to the side to move.
     pub checkers: u64,
     /// Side-to-move pieces pinned to their own king.
     pub pinned: u64,
 }
-
-/// All-ones for the piece types that belong to each of the two piece hashes.
-const IN_MINOR_HASH: [u64; 6] = [0, !0, !0, 0, 0, !0];
-const IN_MAJOR_HASH: [u64; 6] = [0, 0, 0, !0, !0, !0];
 
 impl Position {
     pub fn startpos() -> Self {
@@ -230,8 +223,6 @@ impl Position {
             hash: 0,
             pawn_hash: 0,
             nonpawn_hash: [0; 2],
-            minor_hash: 0,
-            major_hash: 0,
             checkers: 0,
             pinned: 0,
         };
@@ -401,8 +392,6 @@ impl Position {
             self.pawn_hash ^= key;
         } else {
             self.nonpawn_hash[c] ^= key;
-            self.minor_hash ^= key & IN_MINOR_HASH[pt];
-            self.major_hash ^= key & IN_MAJOR_HASH[pt];
         }
     }
 
@@ -418,8 +407,6 @@ impl Position {
             self.pawn_hash ^= key;
         } else {
             self.nonpawn_hash[c] ^= key;
-            self.minor_hash ^= key & IN_MINOR_HASH[pt];
-            self.major_hash ^= key & IN_MAJOR_HASH[pt];
         }
     }
 

@@ -129,8 +129,6 @@ fn hashes_are_incremental() {
         assert_eq!(pos.hash, fresh.hash, "{}", pos.fen());
         assert_eq!(pos.pawn_hash, fresh.pawn_hash, "{}", pos.fen());
         assert_eq!(pos.nonpawn_hash, fresh.nonpawn_hash, "{}", pos.fen());
-        assert_eq!(pos.minor_hash, fresh.minor_hash, "{}", pos.fen());
-        assert_eq!(pos.major_hash, fresh.major_hash, "{}", pos.fen());
         assert_eq!(pos.checkers, fresh.checkers, "{}", pos.fen());
         assert_eq!(pos.pinned, fresh.pinned, "{}", pos.fen());
     }

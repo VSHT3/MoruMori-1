@@ -74,6 +74,8 @@ params! {
     malus_mult = 430, 100, 900, 25.0;
     malus_sub = 200, -200, 700, 30.0;
     malus_max = 2200, 800, 5000, 160.0;
+    // The n-th quiet of a node loses n * fade / 128 less, at least a quarter.
+    malus_fade = 6, 0, 32, 1.5;
     capt_mult = 340, 100, 900, 25.0;
     capt_sub = 229, -200, 700, 30.0;
     capt_max = 2421, 800, 5000, 160.0;
@@ -116,9 +118,7 @@ params! {
     // Weight of each correction table, in 1/256ths.
     corr_pawn = 220, 0, 600, 24.0;
     corr_nonpawn = 230, 0, 600, 24.0;
-    corr_minor = 50, 0, 400, 20.0;
     corr_moves = 170, 0, 400, 20.0;
-    corr_moves4 = 80, 0, 400, 20.0;
     // One result moves a table by (depth + 1) * gain / 16, at most rate, in
     // 1/256ths of the error left; leak (1/256ths) of the entry goes in the
     // same step; no entry grows past cap centipawns.
@@ -194,6 +194,8 @@ params! {
     // the loss of evaluation from which one loses another.
     again_back = 2800, 1024, 8000, 300.0;
     again_drop = 130, 20, 500, 25.0;
+    // Effort spared from which one that hurt loses another ply.
+    again_from = 2048, 1024, 8000, 300.0;
 
     // ----- Leaving moves out -----
     // The pruning rules act up to this many plies of effort from the leaves.

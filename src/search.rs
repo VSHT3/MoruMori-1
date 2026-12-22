@@ -33,9 +33,8 @@ const CONT_CLASSES: usize = 2;
 /// Continuation-history row used when there is no previous move.
 const CONT_NONE: usize = CONT_CLASSES * 768;
 const CORR_SIZE: usize = 16384;
-/// Correction tables: pawns, White's pieces, Black's pieces, minor pieces and
-/// kings, the last two moves, the last move and the one three plies before it.
-const CORR_TABLES: usize = 6;
+/// Correction tables: pawns, White's pieces, Black's pieces, the last two moves.
+const CORR_TABLES: usize = 4;
 const CORR_GRAIN: i32 = 256;
 const PAWN_HIST: usize = 512;
 /// Plies from the root with a quiet history of their own.
@@ -737,19 +736,13 @@ impl Worker {
     /// Slots of the correction tables for `pos`, the position at `ply`.
     #[inline(always)]
     fn corr_slots(&self, pos: &Position, ply: usize) -> [usize; CORR_TABLES] {
-        let last = self.stack[ply + SS - 1].cont * (CONT_NONE + 1);
-        let pair = |n: usize| {
-            let moves = (last + self.stack[ply + SS - n].cont) as u64;
-            (moves.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 50) as usize
-        };
+        let moves = self.stack[ply + SS - 1].cont * (CONT_NONE + 1) + self.stack[ply + SS - 2].cont;
         let slot = |table: usize, key: usize| (table * 2 + pos.stm) * CORR_SIZE + key % CORR_SIZE;
         [
             slot(0, pos.pawn_hash as usize),
             slot(1, pos.nonpawn_hash[WHITE] as usize),
             slot(2, pos.nonpawn_hash[BLACK] as usize),
-            slot(3, pos.minor_hash as usize),
-            slot(4, pair(2)),
-            slot(5, pair(4)),
+            slot(3, ((moves as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 50) as usize),
         ]
     }
 
@@ -770,8 +763,8 @@ impl Worker {
     /// size also says how little the evaluation is to be trusted here.
     #[inline(always)]
     fn correction(&self, pos: &Position, ply: usize) -> i32 {
-        let [p, w, b, m, l, f] = self.corr_slots(pos, ply).map(|i| hist_entry(&self.corr, i));
-        (p * corr_pawn() + (w + b) * corr_nonpawn() + m * corr_minor() + l * corr_moves() + f * corr_moves4()) / 256 / CORR_GRAIN
+        let [p, w, b, m] = self.corr_slots(pos, ply).map(|i| hist_entry(&self.corr, i));
+        (p * corr_pawn() + (w + b) * corr_nonpawn() + m * corr_moves()) / 256 / CORR_GRAIN
     }
 
     /// Static evaluation as the search uses it: faded as the fifty-move
@@ -1162,7 +1155,7 @@ impl Worker {
         self.stack[s].extended = if root { 0 } else { previous.extended };
         self.stack[s + 2].cutoffs = 0;
 
-        if !root && !testing && !in_check && previous.static_eval != NO_SCORE {
+        if !root && !testing && !in_check && previous.static_eval != NO_SCORE && ply >= self.nmp_min_ply {
             // A quiet move after which the evaluation swung towards the mover
             // was probably a good one, whatever the search later says.
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
@@ -1173,7 +1166,7 @@ impl Worker {
             // some of it back; one that did hurt deserves less still.
             if previous.spared >= again_back() && swing <= 0 {
                 depth += 1;
-            } else if previous.spared >= PLY && depth >= 2 && !former_pv && swing > again_drop() {
+            } else if previous.spared >= again_from() && depth >= 2 && !former_pv && swing > again_drop() {
                 depth -= 1;
             }
         }
@@ -1401,6 +1394,9 @@ impl Worker {
         let (mut n_quiets, mut n_noisies) = (0, 0);
         let tt_noisy = tt_move.is_noisy();
         let alpha_before = alpha;
+        // Quiets after this many moves are left out.
+        let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
+        let few = if improving { few } else { few * lmp_worse() / 100 } as usize;
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
         self.keys.push(pos.hash);
@@ -1410,6 +1406,10 @@ impl Worker {
             }
             seen += 1;
             let quiet = !mv.is_noisy();
+            if quiet && seen > few && prunable && best_score > -MATE_IN_MAX {
+                picker.skip_quiets = true;
+                continue;
+            }
             let pt = pos.piece_on(mv.from()) % 6;
 
             // ----- The facts of the move -----
@@ -1438,11 +1438,6 @@ impl Worker {
                 let checks = at.danger.gives_check(pt, mv.to());
                 let near = reach <= prune_depth() * PLY;
                 if quiet {
-                    let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
-                    if seen as i32 > if improving { few } else { few * lmp_worse() / 100 } {
-                        picker.skip_quiets = true;
-                        continue;
-                    }
                     if !in_check && !checks && near && alpha < MATE_IN_MAX {
                         let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt / 64;
                         if hope <= alpha {
@@ -1607,8 +1602,9 @@ impl Worker {
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
                 let malus = lesson(malus_mult(), malus_sub(), malus_max());
                 self.learn_quiet(pos, best_move, &at, bonus);
-                for &q in &quiets[..n_quiets] {
-                    self.learn_quiet(pos, q, &at, -malus);
+                for (i, &q) in quiets[..n_quiets].iter().enumerate() {
+                    // Late moves are searched little: their failure says less.
+                    self.learn_quiet(pos, q, &at, -malus * (128 - malus_fade() * i as i32).max(32) / 128);
                 }
                 if looks > 1 {
                     let pt = pos.piece_on(best_move.from()) * 64 + best_move.to();

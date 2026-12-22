@@ -215,7 +215,8 @@ pub struct Worker {
 #[inline(always)]
 fn learn(entry: &mut i16, bonus: i32) {
     let b = bonus.clamp(-HIST_MAX, HIST_MAX);
-    *entry += (b - *entry as i32 * b.abs() / HIST_MAX) as i16;
+    let v = *entry as i32;
+    *entry = (v + b - v * b.abs() / HIST_MAX) as i16;
 }
 
 /// What a result of this depth teaches: linear, then slowly growing.

@@ -26,13 +26,13 @@ pub(super) struct Ply {
     ksq: [u8; 2],
     /// A king move changed this side's bucket but not its mirror.
     rebucket: [bool; 2],
-    /// For such a move, the board before and after it: pieces, then colours.
-    boards: [[u64; 8]; 2],
+    /// For such a move, the board before and after it.
+    boards: [[u8; 64]; 2],
 }
 
 impl Ply {
     pub(super) const fn new() -> Ply {
-        Ply { deltas: Deltas::new(), ksq: [0; 2], rebucket: [false; 2], boards: [[0; 8]; 2] }
+        Ply { deltas: Deltas::new(), ksq: [0; 2], rebucket: [false; 2], boards: [[NO_PIECE; 64]; 2] }
     }
 
     pub(super) fn reset(&mut self, pos: &Position) {
@@ -40,13 +40,6 @@ impl Ply {
         self.ksq = [pos.king_sq(WHITE) as u8, pos.king_sq(BLACK) as u8];
         self.rebucket = [false; 2];
     }
-}
-
-fn board_of(pos: &Position) -> [u64; 8] {
-    let mut b = [0u64; 8];
-    b[..6].copy_from_slice(&pos.pieces);
-    b[6..].copy_from_slice(&pos.colors);
-    b
 }
 
 /// The threat rows: from the file (`rows`, one row of THREAT_HIDDEN bytes per
@@ -200,48 +193,59 @@ macro_rules! count {
     };
 }
 
-/// Bring the cached piece-only accumulator of `persp`'s orientation for the
-/// board `b` (pieces, then colours) in line with it; returns its slot.
-fn sync(net: &Network, cache: &mut [Cached], b: &[u64; 8], persp: usize) -> usize {
-    let pieces: &[u64; 6] = b[..6].try_into().unwrap();
-    let colors: &[u64; 2] = b[6..].try_into().unwrap();
-    let v = view(persp, lsb(pieces[KING] & colors[persp]));
+/// The squares on which two boards differ.
+#[inline(always)]
+fn changed(a: &[u8; 64], b: &[u8; 64]) -> u64 {
+    #[cfg(target_feature = "avx2")]
+    unsafe {
+        use core::arch::x86_64::*;
+        let same = |i: usize| {
+            let (x, y) = (_mm256_loadu_si256(a.as_ptr().add(i).cast()), _mm256_loadu_si256(b.as_ptr().add(i).cast()));
+            _mm256_movemask_epi8(_mm256_cmpeq_epi8(x, y)) as u32 as u64
+        };
+        !(same(0) | same(32) << 32)
+    }
+    #[cfg(not(target_feature = "avx2"))]
+    a.iter().zip(b).enumerate().fold(0, |set, (sq, (x, y))| set | ((x != y) as u64) << sq)
+}
+
+/// Bring the cached piece-only accumulator of the view `v` of `persp` in
+/// line with `board`; returns its slot.
+#[inline(always)]
+fn sync(net: &Network, cache: &mut [Cached], board: &[u8; 64], persp: usize, v: View) -> usize {
     let slot = v.slot(persp);
     let c = &mut cache[slot];
-    let mut add = [MaybeUninit::<*const i8>::uninit(); 32];
-    let mut sub = [MaybeUninit::<*const i8>::uninit(); 32];
-    let (mut na, mut ns) = (0, 0);
-    for colour in [WHITE, BLACK] {
-        for pt in PAWN..=KING {
-            let now = pieces[pt] & colors[colour];
-            let was = c.pieces[pt] & c.colors[colour];
-            let piece = colour * 6 + pt;
-            let mut bits = now & !was;
-            while bits != 0 {
-                add[na].write(row(net, feature(persp, v, piece, pop_lsb(&mut bits))).as_ptr());
-                na += 1;
-            }
-            let mut bits = was & !now;
-            while bits != 0 {
-                sub[ns].write(row(net, feature(persp, v, piece, pop_lsb(&mut bits))).as_ptr());
-                ns += 1;
-            }
-        }
+    let mut diff = changed(&c.board, board);
+    if diff == 0 {
+        return slot;
     }
-    c.pieces = *pieces;
-    c.colors = *colors;
+    // Room for a write past the 32 pieces a board has at most.
+    let mut add = [MaybeUninit::<*const i8>::uninit(); 33];
+    let mut sub = [MaybeUninit::<*const i8>::uninit(); 33];
+    let (mut na, mut ns) = (0, 0);
+    let w = |piece: u8, sq: usize| net.ft_weights.as_ptr().wrapping_add(feature(persp, v, piece as usize, sq)).cast::<i8>();
+    while diff != 0 {
+        let sq = pop_lsb(&mut diff);
+        // Both rows without asking which there is: an empty square's is
+        // overwritten by the next.
+        let (was, now) = (c.board[sq], board[sq]);
+        sub[ns].write(w(was, sq));
+        ns += (was != NO_PIECE) as usize;
+        add[na].write(w(now, sq));
+        na += (now != NO_PIECE) as usize;
+    }
+    c.board = *board;
     let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
-    let vals = c.vals;
-    sparse::apply_rows(&mut c.vals, &vals, add, sub, (0, 0));
+    sparse::add_rows(&mut c.vals, add, sub);
     slot
 }
 
 /// Rebuild one view of `pos`: the cached piece part plus every threat.
 pub(super) fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
-    let slot = sync(net, cache, &board_of(pos), persp);
-    let flip = view(persp, pos.king_sq(persp)).flip;
+    let v = view(persp, pos.king_sq(persp));
+    let slot = sync(net, cache, &pos.board, persp, v);
     let mut active = [0u32; MAX_ACTIVE];
-    let n = threats::active(pos, persp, flip, &mut active);
+    let n = threats::active(pos, persp, v.flip, &mut active);
     let mut add = [MaybeUninit::<*const i8>::uninit(); MAX_ACTIVE];
     for i in 0..n {
         add[i].write(threat_row(net, active[i] as usize));
@@ -276,9 +280,14 @@ impl Accumulators {
             e.refresh[us] = a.flip != b.flip;
             if a != b && a.flip == b.flip {
                 e.th.rebucket[us] = true;
-                let mut after = *prev;
-                after.make(mv);
-                e.th.boards = [board_of(prev), board_of(&after)];
+                let mut after = prev.board;
+                for &(_, sq) in &e.sub[..e.n_sub as usize] {
+                    after[sq as usize] = NO_PIECE;
+                }
+                for &(piece, sq) in &e.add[..e.n_add as usize] {
+                    after[sq as usize] = piece;
+                }
+                e.th.boards = [prev.board, after];
             }
         }
     }
@@ -292,106 +301,154 @@ impl Accumulators {
         e.th.rebucket = [false; 2];
     }
 
-    /// Compute ply `ply` of `persp` from ply `ply - 1`; with `fuse`, also the
-    /// pairwise products of the result.
+    /// Compute ply `ply` of the views `persps` from ply `ply - 1`; with
+    /// `fuse` (the products and the side to move), also the pairwise products
+    /// of the result. Both views together turn the move's changes into rows
+    /// in one pass.
     #[inline(always)]
-    fn step(&mut self, net: &Network, ply: usize, persp: usize, fuse: Option<(&mut sparse::Input, usize)>) {
+    fn step<const N: usize>(&mut self, net: &Network, ply: usize, persps: [usize; N], mut fuse: Option<(&mut sparse::Input, usize)>) {
         let Accumulators { stack, cache, .. } = self;
         let (before, after) = stack.split_at_mut(ply);
-        let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
-        let v = view(persp, e.th.ksq[persp] as usize);
-        let mut add = [MaybeUninit::<*const i8>::uninit(); MAX_DELTAS + 2];
-        let mut sub = [MaybeUninit::<*const i8>::uninit(); MAX_DELTAS + 2];
-        let (mut na, mut ns) = (0, 0);
+        let (before, e) = (&before[ply - 1], &mut after[0]);
+        let views = persps.map(|p| view(p, e.th.ksq[p] as usize));
+        // Lists of rows to add and to take away, and their lengths, which
+        // stay in registers.
+        const { assert!(N <= 2) };
+        let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + 3]; N];
+        let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + 3]; N];
+        let (mut na, mut ns) = ([0usize; N], [0usize; N]);
         for &d in e.th.deltas.as_slice() {
-            // Without branches: whether a change is an addition is random.
-            let (f, keep) = threats::index(persp, v.flip, d);
-            let r = threat_row(net, f);
-            // The row is on its way while the rest of the list is made.
-            sparse::prefetch_row(r);
             let plus = d.add() as usize;
-            add[na].write(r);
-            sub[ns].write(r);
-            na += plus & keep as usize;
-            ns += (plus ^ 1) & keep as usize;
-        }
-        count!(THREAT_ROWS, na + ns);
-        count!(PLIES, 1);
-        // The threat rows lead both lists; piece rows (if any) follow.
-        let threat = (na, ns);
-        let moved: [i16; HIDDEN];
-        let src = if e.th.rebucket[persp] {
-            // new = old - old piece part + new piece part (+ threat changes below).
-            count!(REBUCKETS, 1);
-            let old = sync(net, cache, &e.th.boards[0], persp);
-            let old = cache[old].vals;
-            let new = sync(net, cache, &e.th.boards[1], persp);
-            let new = &cache[new].vals;
-            moved = std::array::from_fn(|i| src[i].wrapping_sub(old[i]).wrapping_add(new[i]));
-            &moved
-        } else {
-            let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize)).as_ptr();
-            for k in 0..e.n_add as usize {
-                add[na].write(w(e.add[k]));
-                na += 1;
+            for k in 0..N {
+                // Without branches: whether a change is an addition is random.
+                let (f, keep) = threats::index(persps[k], views[k].flip, d);
+                let r = threat_row(net, f);
+                // The row is on its way while the rest of the list is made.
+                sparse::prefetch_row(r);
+                // Both lists hold every change of the move (`MAX_DELTAS`).
+                unsafe {
+                    adds.get_unchecked_mut(k).get_unchecked_mut(na[k]).write(r);
+                    subs.get_unchecked_mut(k).get_unchecked_mut(ns[k]).write(r);
+                }
+                na[k] += plus & keep as usize;
+                ns[k] += (plus ^ 1) & keep as usize;
             }
-            for k in 0..e.n_sub as usize {
-                sub[ns].write(w(e.sub[k]));
-                ns += 1;
-            }
-            count!(PIECE_ROWS, e.n_add + e.n_sub);
-            src
-        };
-        let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
-        let out = &mut e.vals[persp];
-        match fuse {
-            Some((l1, base)) => sparse::update_transform_rows(out, src, add, sub, threat, l1, base),
-            None => sparse::apply_rows(out, src, add, sub, threat),
         }
-        e.computed[persp] = true;
+        for k in 0..N {
+            let (persp, v) = (persps[k], views[k]);
+            let (add, sub, mut na, mut ns) = (&mut adds[k], &mut subs[k], na[k], ns[k]);
+            count!(THREAT_ROWS, na + ns);
+            count!(PLIES, 1);
+            // The threat rows lead both lists; piece rows (if any) follow.
+            let threat = (na, ns);
+            let src = &before.vals[persp];
+            let mut moved = [const { MaybeUninit::<i16>::uninit() }; HIDDEN];
+            let src = if e.th.rebucket[persp] {
+                // new = old - old piece part + new piece part (+ threat changes below).
+                count!(REBUCKETS, 1);
+                let was = view(persp, before.th.ksq[persp] as usize);
+                let old = sync(net, cache, &e.th.boards[0], persp, was);
+                let new = sync(net, cache, &e.th.boards[1], persp, v);
+                let (old, new) = (&cache[old].vals, &cache[new].vals);
+                // In a loop, not `from_fn`, whose result is copied once more.
+                for (i, m) in moved.iter_mut().enumerate() {
+                    m.write(src[i].wrapping_sub(old[i]).wrapping_add(new[i]));
+                }
+                unsafe { &*(&raw const moved).cast::<[i16; HIDDEN]>() }
+            } else {
+                let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize)).as_ptr();
+                for i in 0..e.n_add as usize {
+                    add[na].write(w(e.add[i]));
+                    na += 1;
+                }
+                for i in 0..e.n_sub as usize {
+                    sub[ns].write(w(e.sub[i]));
+                    ns += 1;
+                }
+                count!(PIECE_ROWS, e.n_add + e.n_sub);
+                src
+            };
+            let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
+            let out = &mut e.vals[persp];
+            match &mut fuse {
+                // The side to move's products come first.
+                Some((l1, stm)) => {
+                    sparse::update_transform_rows(out, src, add, sub, threat, l1, (persp ^ *stm) * (HIDDEN / 2))
+                }
+                None => sparse::apply_rows(out, src, add, sub, threat),
+            }
+            e.computed[persp] = true;
+        }
+    }
+
+    /// The nearest ply at or above `ply` where the view is computed, or
+    /// `None` if a mirror change on the way there means a rebuild.
+    #[inline(always)]
+    fn computed_from(&self, ply: usize, persp: usize) -> Option<usize> {
+        let mut j = ply;
+        loop {
+            let e = &self.stack[j];
+            if e.computed[persp] {
+                return Some(j);
+            }
+            if e.refresh[persp] {
+                return None;
+            }
+            j -= 1;
+        }
     }
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
         let mut l1 = sparse::Input::new();
-        for persp in [WHITE, BLACK] {
-            // The side to move's products come first.
-            let base = if persp == pos.stm { 0 } else { HIDDEN / 2 };
-            if self.stack[ply].computed[persp] {
-                count!(READY, 1);
-                sparse::transform(&self.stack[ply].vals[persp], &mut l1, base);
-                continue;
-            }
-            count!(VIEWS, 1);
-            // Walk back to the nearest computed ancestor; a mirror change on
-            // the way means a rebuild.
-            let mut j = ply;
-            let incremental = loop {
-                if self.stack[j].refresh[persp] {
-                    break false;
-                }
-                j -= 1;
-                if self.stack[j].computed[persp] {
-                    break true;
-                }
-            };
-            if incremental {
+        let from = [WHITE, BLACK].map(|persp| self.computed_from(ply, persp));
+        match from {
+            [Some(j), Some(k)] if j == k && j < ply => {
+                count!(VIEWS, 2);
                 for i in j + 1..ply {
-                    self.step(net, i, persp, None);
+                    self.step(net, i, [WHITE, BLACK], None);
                 }
-                self.step(net, ply, persp, Some((&mut l1, base)));
-            } else {
-                count!(REFRESHES, 1);
-                let e = &mut self.stack[ply];
-                refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
-                e.computed[persp] = true;
-                sparse::transform(&e.vals[persp], &mut l1, base);
+                self.step(net, ply, [WHITE, BLACK], Some((&mut l1, pos.stm)));
+            }
+            _ => {
+                for persp in [WHITE, BLACK] {
+                    self.evaluate_view(net, pos, ply, persp, from[persp], &mut l1);
+                }
             }
         }
         let cp = sparse::output(&net.heads[bucket], &l1) * net.out_scale / (sparse::UNIT << 10);
         // Never a score the search could mistake for a forced mate.
         cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
+    }
+
+    /// One view's half of `evaluate`, when the two do not go together (one
+    /// ply in a hundred).
+    #[cold]
+    #[inline(never)]
+    fn evaluate_view(&mut self, net: &Network, pos: &Position, ply: usize, persp: usize, from: Option<usize>, l1: &mut sparse::Input) {
+        let base = (persp ^ pos.stm) * (HIDDEN / 2);
+        match from {
+            Some(j) if j < ply => {
+                count!(VIEWS, 1);
+                for i in j + 1..ply {
+                    self.step(net, i, [persp], None);
+                }
+                self.step(net, ply, [persp], Some((l1, pos.stm)));
+            }
+            Some(_) => {
+                count!(READY, 1);
+                sparse::transform(&self.stack[ply].vals[persp], l1, base);
+            }
+            None => {
+                count!(VIEWS, 1);
+                count!(REFRESHES, 1);
+                let e = &mut self.stack[ply];
+                refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
+                e.computed[persp] = true;
+                sparse::transform(&e.vals[persp], l1, base);
+            }
+        }
     }
 
     /// The accumulator of one view at `ply`, for tests.

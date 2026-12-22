@@ -160,20 +160,42 @@ pub const MAX_MOVES: usize = 256;
 /// Fixed-capacity move list (no position has more than 218 legal moves).
 /// Slots at and beyond `len` are uninitialised and never read.
 pub struct MoveList {
-    moves: [std::mem::MaybeUninit<Move>; MAX_MOVES],
+    /// With room for what `extend` writes past the last move.
+    moves: [std::mem::MaybeUninit<Move>; MAX_MOVES + 4],
     pub len: usize,
 }
 
 impl MoveList {
     #[inline(always)]
     pub fn new() -> Self {
-        MoveList { moves: [std::mem::MaybeUninit::uninit(); MAX_MOVES], len: 0 }
+        MoveList { moves: [std::mem::MaybeUninit::uninit(); MAX_MOVES + 4], len: 0 }
     }
     #[inline(always)]
     pub fn push(&mut self, m: Move) {
         debug_assert!(self.len < MAX_MOVES);
         unsafe { self.moves.get_unchecked_mut(self.len).write(m) };
         self.len += 1;
+    }
+    /// Append `f(sq)` for every square of `set`, lowest first, written four
+    /// at a time whatever their number: how many there are is random, and a
+    /// loop that has to guess its end costs more than the writes.
+    #[inline(always)]
+    pub fn extend(&mut self, mut set: u64, f: impl Fn(usize) -> Move) {
+        let end = self.len + set.count_ones() as usize;
+        debug_assert!(end <= MAX_MOVES);
+        let mut at = self.len;
+        loop {
+            for k in 0..4 {
+                let sq = (set.trailing_zeros() & 63) as usize;
+                set &= set.wrapping_sub(1);
+                unsafe { self.moves.get_unchecked_mut(at + k).write(f(sq)) };
+            }
+            at += 4;
+            if at >= end {
+                break;
+            }
+        }
+        self.len = end;
     }
     #[inline(always)]
     pub fn get(&self, i: usize) -> Move {

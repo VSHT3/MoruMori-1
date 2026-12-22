@@ -58,6 +58,10 @@ pub struct Head {
 #[repr(C, align(64))]
 pub struct Input {
     bytes: MaybeUninit<[u8; HIDDEN]>,
+    /// One more block, always zero: what `avx2::layer1` fills its last group
+    /// of blocks with.
+    #[cfg(target_feature = "avx2")]
+    zero: [u8; 4],
     /// Bit b of the set: block b (bytes 4b..4b+4) is not zero.
     bits: [u8; WORDS * 8],
 }
@@ -84,7 +88,12 @@ impl Input {
     #[inline(always)]
     pub fn new() -> Input {
         const { assert!(HIDDEN % 64 == 0) };
-        Input { bytes: MaybeUninit::uninit(), bits: [0; WORDS * 8] }
+        Input {
+            bytes: MaybeUninit::uninit(),
+            #[cfg(target_feature = "avx2")]
+            zero: [0; 4],
+            bits: [0; WORDS * 8],
+        }
     }
 
     #[inline(always)]
@@ -98,6 +107,7 @@ impl Input {
         self.bits[byte / 32] = mask;
     }
 
+    #[cfg_attr(target_feature = "avx2", allow(dead_code))]
     #[inline(always)]
     fn words(&self) -> impl Iterator<Item = u64> + '_ {
         self.bits.chunks_exact(8).map(|w| u64::from_le_bytes(w.try_into().unwrap()))
@@ -290,6 +300,23 @@ pub fn apply_rows(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], add: &[*const i8
             v = v.wrapping_sub(unsafe { *s.add(i) } as i16);
         }
         out[i] = v;
+    }
+}
+
+/// `apply_rows` in place, with piece rows only.
+#[cfg(threats)]
+#[inline(always)]
+pub fn add_rows(vals: &mut [i16; HIDDEN], add: &[*const i8], sub: &[*const i8]) {
+    #[cfg(target_feature = "avx2")]
+    unsafe {
+        // Every tile is read before it is written.
+        let p = vals.as_mut_ptr();
+        avx2::apply_tiled(p, p, add, sub, (0, 0));
+    }
+    #[cfg(not(target_feature = "avx2"))]
+    {
+        let src = *vals;
+        apply_rows(vals, &src, add, sub, (0, 0));
     }
 }
 
@@ -785,6 +812,42 @@ mod avx2 {
         }
     }
 
+    /// The positions of the set bits of each byte, lowest first.
+    static SET_BITS: [[u8; 8]; 256] = {
+        let mut t = [[0; 8]; 256];
+        let mut m = 0;
+        while m < 256 {
+            let (mut n, mut b) = (0, 0);
+            while b < 8 {
+                if m >> b & 1 != 0 {
+                    t[m][n] = b;
+                    n += 1;
+                }
+                b += 1;
+            }
+            m += 1;
+        }
+        t
+    };
+
+    /// The blocks of `l1` that are not zero to `list`, and their number.
+    /// Every byte of the bit set costs the same steps, whatever its bits, so
+    /// there is no branch to mispredict. Up to eight entries past the last
+    /// one are overwritten.
+    #[inline(always)]
+    unsafe fn list_blocks(l1: &Input, list: *mut u16) -> usize {
+        unsafe {
+            let mut n = 0;
+            for (i, &m) in l1.bits[..HIDDEN / 32].iter().enumerate() {
+                let set = _mm_loadl_epi64(SET_BITS.as_ptr().add(m as usize).cast());
+                let blocks = _mm_add_epi16(_mm_cvtepu8_epi16(set), _mm_set1_epi16(8 * i as i16));
+                _mm_storeu_si128(list.add(n).cast(), blocks);
+                n += m.count_ones() as usize;
+            }
+            n
+        }
+    }
+
     #[inline(always)]
     pub unsafe fn layer1(head: &Head, l1: &Input) -> [i32; L1] {
         // V vectors of eight sums cover the outputs of one block; eight
@@ -795,33 +858,28 @@ mod avx2 {
         const U: usize = 8 / V;
         const { assert!(L1 == 16 || L1 == 32) };
         unsafe {
-            let w = head.l1_w.as_ptr().cast::<i8>();
-            let x = l1.bytes.as_ptr().cast::<i32>();
-            // Sized for four blocks so that next!(2) and next!(3) index
-            // within it even where U = 2 leaves them out.
-            let mut s = [_mm256_setzero_si256(); 4 * V];
-            for (word, mut bits) in l1.words().enumerate() {
-                macro_rules! next {
-                    ($k:expr) => {{
-                        if bits == 0 {
-                            break;
-                        }
-                        let i = word * 64 + bits.trailing_zeros() as usize;
-                        bits &= bits - 1;
-                        let xi = _mm256_set1_epi32(x.add(i).read_unaligned());
-                        for v in 0..V {
-                            s[V * $k + v] = dot(s[V * $k + v], xi, w.add(i * 4 * L1 + 32 * v));
-                        }
-                    }};
-                }
-                loop {
-                    next!(0);
-                    next!(1);
-                    if U > 2 {
-                        next!(2);
-                        next!(3);
+            let mut list = MaybeUninit::<[u16; HIDDEN / 4 + 8]>::uninit();
+            let list = list.as_mut_ptr().cast::<u16>();
+            let n = list_blocks(l1, list);
+            // The last group is filled with the block of zeros after the
+            // input. It meets the bytes after the weights (the bias), which
+            // it multiplies by zero.
+            _mm_storel_epi64(list.add(n).cast(), _mm_set1_epi16((HIDDEN / 4) as i16));
+            let w = (head as *const Head).cast::<i8>();
+            const { assert!(std::mem::offset_of!(Head, l1_w) == 0 && std::mem::offset_of!(Input, bytes) == 0) };
+            const { assert!(std::mem::offset_of!(Input, zero) == HIDDEN) };
+            let x = (l1 as *const Input).cast::<i32>();
+            let mut s = [_mm256_setzero_si256(); U * V];
+            let mut at = 0;
+            while at < n {
+                for k in 0..U {
+                    let i = *list.add(at + k) as usize;
+                    let xi = _mm256_set1_epi32(x.add(i).read_unaligned());
+                    for v in 0..V {
+                        s[V * k + v] = dot(s[V * k + v], xi, w.add(i * 4 * L1 + 32 * v));
                     }
                 }
+                at += U;
             }
             let b = head.l1_b.as_ptr().cast::<__m256i>();
             let mut y = [0i32; L1];

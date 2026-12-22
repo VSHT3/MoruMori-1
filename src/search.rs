@@ -32,7 +32,7 @@ const PV_W: usize = MAX_PLY + 1;
 // every static evaluation below that node. The stand-in is our own search of
 // BRAIN_NODES nodes from an empty table; its nodes are not charged.
 const BRAIN_DEPTH: i32 = 13;
-const BRAIN_NODES: u64 = 2000;
+const BRAIN_NODES: u64 = 20000;
 const BRAIN_MAX: i32 = 400;
 /// false: the control, where only the anchor node itself is shifted.
 const BRAIN_INHERIT: bool = true;

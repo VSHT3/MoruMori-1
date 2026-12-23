@@ -319,10 +319,8 @@ impl Position {
             p.hash ^= ZOBRIST.side;
         }
         p.hash ^= ZOBRIST.castle[p.castling as usize];
-        if p.ep != NO_SQ {
-            p.hash ^= ZOBRIST.ep[file_of(p.ep as usize)];
-        }
         p.update_check_info();
+        p.settle_en_passant();
         if p.attacked_by(p.king_sq(p.stm ^ 1), p.stm, p.occ()) {
             return Err("side not to move is in check".into());
         }
@@ -525,7 +523,6 @@ impl Position {
                 let ep = to ^ 8;
                 if pawn_attacks(us, ep) & self.pieces[PAWN] & self.colors[them] != 0 {
                     self.ep = ep as u8;
-                    self.hash ^= ZOBRIST.ep[file_of(ep)];
                 }
             }
             KING_CASTLE => {
@@ -549,6 +546,29 @@ impl Position {
             self.fullmove += 1;
         }
         self.update_check_info();
+        if self.ep != NO_SQ {
+            self.settle_en_passant();
+        }
+    }
+
+    /// Put the en passant square into the hash, or take it off the board if
+    /// every pawn that could capture there is pinned or leaves its king in
+    /// check: such a position is the same as one without the square, and has
+    /// to count as its repetition.
+    #[cold]
+    fn settle_en_passant(&mut self) {
+        if self.ep == NO_SQ {
+            return;
+        }
+        let ep = self.ep as usize;
+        let mut pawns = pawn_attacks(self.stm ^ 1, ep) & self.pieces[PAWN] & self.colors[self.stm];
+        while pawns != 0 {
+            if self.is_legal(Move::new(pop_lsb(&mut pawns), ep, EN_PASSANT)) {
+                self.hash ^= ZOBRIST.ep[file_of(ep)];
+                return;
+            }
+        }
+        self.ep = NO_SQ;
     }
 
     /// The hash `make(mv)` would produce, without making the move: lets the
@@ -568,7 +588,10 @@ impl Position {
             EN_PASSANT => h ^= ZOBRIST.piece[(us ^ 1) * 6 + PAWN][to ^ 8],
             DOUBLE_PUSH => {
                 if pawn_attacks(us, to ^ 8) & self.pieces[PAWN] & self.colors[us ^ 1] != 0 {
-                    h ^= ZOBRIST.ep[file_of(to)];
+                    // Whether the square counts takes the whole position.
+                    let mut next = *self;
+                    next.make(mv);
+                    return next.hash;
                 }
             }
             KING_CASTLE => h ^= ZOBRIST.piece[us * 6 + ROOK][to + 1] ^ ZOBRIST.piece[us * 6 + ROOK][to - 1],

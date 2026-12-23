@@ -201,8 +201,6 @@ pub struct Worker {
     node_limit: u64,
     stopped: bool,
     node_time: u64,
-    /// Root score of the previous search, for the time manager.
-    prev_score: i32,
 }
 
 /// Move a history entry towards `bonus`: steps shrink as it nears its limit.
@@ -762,7 +760,6 @@ impl Worker {
             node_limit: u64::MAX,
             stopped: false,
             node_time: 0,
-            prev_score: NO_SCORE,
         }
     }
 
@@ -773,7 +770,6 @@ impl Worker {
         self.capt_hist.fill(0);
         self.cont_hist.fill(0);
         self.corr.fill(0);
-        self.prev_score = NO_SCORE;
     }
 
     /// Static evaluation of `pos` (the position at `ply`) for the side to
@@ -1885,7 +1881,6 @@ impl Worker {
         let max_depth = limits.depth.unwrap_or(MAX_PLY as i32 - 2).min(MAX_PLY as i32 - 2);
         let mut stability = 0;
         let mut prev_best = Move::NONE;
-        let mut last_score = NO_SCORE;
         // Scores of the last iterations, for `limits.settle`.
         let mut recent = [0i32; 16];
         // The first move of the last line printed.
@@ -1951,20 +1946,13 @@ impl Worker {
                 }
                 if managed {
                     let frac = self.root_nodes[result.best.from_to()] as f64 / self.nodes.max(1) as f64;
-                    let mut scale = (1.5 - frac)
+                    let scale = (1.5 - frac)
                         * (tm_nodes() as f64 / 100.0)
                         * (1.3 - tm_stability() as f64 / 100.0 * stability.min(10) as f64);
-                    if score.abs() < MATE_IN_MAX {
-                        // More time while the score falls, measured against the
-                        // last iteration and against the previous search.
-                        let fall = |before: i32| if before.abs() < MATE_IN_MAX { (before - score) as f64 } else { 0.0 };
-                        scale *= (0.86 + 0.010 * fall(last_score) + 0.025 * fall(self.prev_score)).clamp(0.81, 1.5);
-                    }
                     if self.spent_ms() as f64 >= soft_ms as f64 * scale {
                         break;
                     }
                 }
-                last_score = score;
                 if limits.soft_nodes.is_some_and(|n| self.nodes >= n) {
                     break;
                 }
@@ -1982,9 +1970,6 @@ impl Worker {
             }
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
-        if main && result.depth > 0 {
-            self.prev_score = result.score;
-        }
         result.nodes = self.nodes;
         result
     }

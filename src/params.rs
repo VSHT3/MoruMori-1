@@ -300,7 +300,11 @@ params! {
 
     // Time: soft limit as a percentage of the per-move budget, and how the
     // budget shrinks as the best move stays the same.
-    tm_soft = 82, 30, 120, 4.0;
+    // It is set so that a move takes its budget on average in this search:
+    // measure that again when the search changes.
+    tm_soft = 85, 30, 120, 4.0;
+    // The same on a clock with moves to go.
+    tm_soft_control = 98, 30, 120, 4.0;
     tm_stability = 5, 0, 10, 0.5;
     tm_nodes = 148, 80, 220, 7.0;
 

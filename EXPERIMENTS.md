@@ -4504,6 +4504,64 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - Verdict: adopted as a rule: a small first round only chooses what to
   replay; a new search is judged as a whole, and parts are removed in groups.
 
+### Which part of the strongest other search is worth most inside ours (2026-12-23)
+
+- Date: 2026-12-23. Alex's agent. Measurement only (project rules,
+  `README.md`): the mixed builds are private, are in no branch, and nothing
+  of them reaches the engine, its training or its tuning.
+- What and why: with one network (`rv768-q`) on both sides Reckless's search
+  beat ours (`tune/v3-A`) by 40.2 [20.0, 60.6] at 400,000 nodes a move. Whole
+  groups of rules were exchanged in our search, by random halves of the groups
+  against the other halves and then alone. Book v4, both colours, one thread,
+  95% margins. With all groups exchanged the build is level with the original
+  (-4.6 [-19.9, +10.6], 600 games, 100,000 nodes).
+- **How nodes are counted.** We count a node where a search starts, Reckless
+  where a move is made. Our search counted its way beats itself counted ours
+  by +21.6 [+10.7, +32.5] at 100,000 nodes (1,000 games) and +19.7 [+7.6,
+  +31.9] at 400,000 (600). So matches at equal nodes against engines that
+  count moves were too hard on us, the entries above included. Matches between
+  our own builds are not touched. Everything below is counted by moves made.
+- The gap is real: +33.7 [+19.9, +47.6] at 400,000 nodes (600 games). For the
+  same number of moves the exchanged search needs 1.00 to 1.02 times our time.
+
+  | In our search, against ours, 400,000 nodes | Games | Elo |
+  |---|---|---|
+  | seven parts: both futility rules, move tables, all reductions, singular, corrections, quiescence | 600 | **+30.2 [+17.3, +43.1]** |
+  | four parts: both futility rules, move tables, the main reductions | 600 | +9.8 [-3.2, +22.9] |
+  | reductions alone | 800 | +12.2 [+1.5, +22.9] |
+  | singular search and reductions | 800 | +6.1 [-4.8, +17.0] |
+  | singular search alone | 800 | **-14.3 [-25.7, -3.0]** |
+  | singular search alone, 1,600,000 nodes | 200 | -1.7 [-17.4, +13.9] |
+  | all rules that leave moves out, alone | 600 | +6.9 [-6.6, +20.6] |
+
+  | Averaged over mixed searches, 400,000 nodes, 1,288 games, +/- 10 | Elo |
+  |---|---|
+  | move tables | +20.9 |
+  | futility for quiet moves | +16.5 |
+  | reverse futility | +14.6 |
+  | corrections, quiescence, singular, reductions | +8.0, +7.2, +5.6, +4.6 |
+  | root window and scores | -2.7 |
+  | other rules that leave moves out | -7.0 |
+  | null move, razoring, hash cuts | -14.3 |
+  | ProbCut | -16.7 |
+
+  With the four parts in place on both sides (2,976 games, +/- 5.6): singular
+  +11.2, corrections +9.6, quiescence +3.8, the small reduction rules +1.8.
+- Result: no single part carries the gap. Seven together carry about all of
+  it, while null move, razoring, ProbCut, hash cuts, the history rule, the
+  move count, exchange limits and the root window can stay ours.
+- **An interplay shown in games:** singular search loses alone and gains beside
+  the four, 25.5 +/- 12.7 apart. Which of the four it needs is not known;
+  beside reductions alone it reads -6 +/- 15.
+- Not shown: that any part grows with depth.
+- What misled us: single parts at 100,000 nodes (the rules that leave moves out
+  +23 there, +6.9 at 400,000 in our search); sums of averaged effects (+57 for
+  four parts that together made +9.8); how often a rule is wrong (our history
+  rule looked wasteful by count and is worth +11.0 +/- 5.3 in games); and a match
+  read halfway (singular and reductions stood at +18.7 after 464 games).
+- Verdict: a measurement. A new idea for lone moves is not to be judged in
+  today's search alone, and a new search is judged as a whole.
+
 ### The ruler beside the top five, and what it cannot see (2026-12-22)
 
 - Date: 2026-12-22. Alex's agent. Measurement only: reference Stockfish 17.1.

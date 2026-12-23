@@ -138,6 +138,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | `exp/unanswered` | adopted |
 | ... with 1,080 more at depth 1 and 2 | `f_upset` | rejected |
 | `f_hands`: several threads play the move most of them stand by | `exp/hands` | open |
+| The first candidate for 0.3.1 as a whole (2026-12-23) |  | inconclusive |
 | Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`) | `exp/v4-own-AB`, `exp/v4-own-AB2`, `exp/v4-own-A2` | rejected |
 | How good our move ordering is, and what each history adds |  | rejected |
 | Moves left out by the hope of the node, not by the look of the move | `tune/v3-AB-wide`, `exp/worth-looking`, `f_look` | rejected |
@@ -579,6 +580,23 @@ marked *uncertain*.
 | `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | **+7.2 +/- 5.5**, node clock 10+0.1 (3,390 games, stopped early at H1; about +6.2 without the lean); +19.8 [+12.1, +27.6] at 25,000 nodes (2,756 games), 3.8% slower | adopted for 0.3.1 (`exp/unanswered` `e6a45c2`) |
 | ... with 1,080 more at depth 1 and 2 | +0.7 [-5.6, +7.0] against `f_upset` at 25,000 nodes (4,000 games) | rejected |
 | `f_hands`: several threads play the move most of them stand by | +0.10 [0.00, +0.19] percent of winning chances a disagreement at 4 threads, by long searches | open: plays with 4 threads (`exp/hands`) |
+
+### The first candidate for 0.3.1 as a whole (2026-12-23)
+
+- Date: 2026-12-23. Both sides' work, `next/0.3.1-clock` `22b96bd`: the seven
+  rules out (-15.3 +/- 4.9), the quiet move that nothing answers (+7.2 +/-
+  5.5), the new clock rule (+5.4 +/- 4.8), the network `pp1024g8s` (+16.5 +/-
+  5.0) and four repairs that were not matched. The parts, each measured alone
+  at 10+0.1, add up to about +14 +/- 10.
+- Games against 0.3.0, node clock 60+0.6, Hash 256, v4: **+4.9 +/- 6.5**, 2,000
+  games played in full, Ptnml [1, 162, 647, 188, 2], no time losses.
+- Speed: 6.0% to 7.7% fewer nodes a second than 0.3.0 on five kinds of x86
+  processor; the node clock charges for it. By cycles per node on an M2 about
+  5% of that comes with the rows for pawn pairs and 2% with the repairs.
+- Verdict: inconclusive. It is not shown to be stronger than 0.3.0, and the
+  sum of the parts is no substitute: both figures fit one another only because
+  both are wide.
+- Code: `next/0.3.1-clock`.
 
 ### Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`)
 
@@ -2071,7 +2089,7 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 | Without moves to go: `t / 25` and the whole increment, hard stop five times the base and 70% of the clock, `tm_soft` 98 (`2007404`) | **+11.4 +/- 4.8**, node clock 10+0.1 (4,000 games, H1), on the search of `61261ce` | open: 60+0.6 and the time left in the tuned search are being measured (`time/increment`) |
 | The same at `tm_soft` 85 (`time/increment-85`), on the search of 0.3.0 before its tuned constants | +0.7 +/- 4.2, node clock 10+0.1 (4,000 games) | level, as it should be: at 85 it plans 0.98 to 1.03 times the old rule's time down to half the clock; at 98 it was 1.13 to 1.19. `test/tm-form98` and `test/tm-main94` ask whether more time a move is what won |
 | `f_stop_rule` (more time after changes of the best move and with many legal moves) | offline worth 4.3 +/- 2.1 (one standard error) percent more time; -16.1 +/- 19.2 in 218 games, node clock 10+0.1 | not taken; branch `exp/stop-rule` |
-| **The best move's share of the nodes and how far the score travels** decide when to stop (`time/share-and-range`) | **+5.4 +/- 4.8**, node clock 10+0.1 (3,962 games, H1); offline worth 30% [22, 37] more time | adopted for 0.3.1 |
+| **The best move's share of the nodes and how far the score travels** decide when to stop (`time/share-and-range`) | **+5.4 +/- 4.8**, node clock 10+0.1 (3,962 games, H1); **+7.3 +/- 4.9** at 40 moves in 12 s (3,754 games, H1); offline worth 30% [22, 37] more time | adopted for 0.3.1 |
 | The share alone, used more steeply (`exp/steep-share`) | +3.3 +/- 4.8, node clock 10+0.1 (4,000 games); offline 11.5% [7.5, 16.2] more time | superseded by the rule above |
 | `Move Overhead` taken off for every move left up to the control, not once (`fix/overhead`) | 40 moves in 12 s with 100 ms lost on every move: 15 of 15 periods lost on time before, 0 of 15 after | adopted for 0.3.1 |
 | Moves to go: shared among five more moves (two), one move up to five shares (three) but no more than 30% of the clock (half) (`time/period`) | **-2.2 +/- 5.0**, node clock 40 moves in 12 s, repeating (3,648 games, H0); offline +4% to +7% more time | rejected |
@@ -2120,7 +2138,10 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   range and its root were found in no engine read.
 - Games, node clock 10+0.1, Hash 32, v4, with 0.70 in place of 0.74: **+5.4
   +/- 4.8** against `b28f9a2` (3,962 games, Ptnml [4, 345, 1221, 407, 4],
-  decided for H1 at 3,592; about +4.8 without the lean), no time losses
+  decided for H1 at 3,592; about +4.8 without the lean), no time losses. At
+  **40 moves in 12 seconds**, repeating, with 0.74: **+7.3 +/- 4.9** (3,754
+  games, Ptnml [3, 309, 1175, 386, 4], decided for H1 at 3,408; about +6.3
+  without the lean), no time losses.
 - Verdict: adopted for 0.3.1, whose match at 60+0.6 includes it. A gain of
   30% in time offline was worth about 5 Elo, not the 20 that so much more
   time would bring: positions one by one are not a game.

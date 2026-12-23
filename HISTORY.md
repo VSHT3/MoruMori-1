@@ -35,6 +35,104 @@ a public list.
 
 ## Versions
 
+### 0.3.0 (2026-12-23)
+
+A new search, written as a whole, a wider network with no dead units, and
+a clock that no longer runs dry before a time control.
+
+- **Search:** what is known about a node and about a move is counted in
+  1/1024 of a ply and added up; the sum says how deep the first look at a
+  move goes and how deep a second one, and with less weight on the node
+  whether the move is looked at. New are the graded size of singular
+  extensions and singular tests on the principal variation and from depth
+  5, late moves that keep more depth on and once on the principal
+  variation, corrections that add up over six tables, histories for the
+  first plies and by pawn structure, and a hash key that knows how near the
+  fifty-move rule is.
+  - Against the old search with the same network, node clock 60+0.6, Hash
+    256, book v4, 2,000 games: **+31.0 +/- 6.5**, Ptnml [0, 104, 615, 280,
+    1], at 0.85 of its nodes a second.
+  - Its constants were then tuned by two runs of SPSA (48 constants, 32,048
+    games on an earlier form; 53 others on this one). Together against the
+    untuned search: +7.0 +/- 5.0, node clock 10+0.1, 4,000 games, and with
+    the wider network +3.1 +/- 6.3 at 60+0.6, 2,000 games: above zero at
+    both clocks, no more than that.
+- Network: `n1024`, trained on 6.07B positions (8 passes) and a last stage
+  of two passes over 2.69B of v027 and v028: 1,024 wide instead of 768,
+  eight king buckets and threat rows 192 wide as in 0.2.9, 17.9 MB. It is
+  the first of this width with every unit alive: earlier ones had lost up
+  to 145 of their 512 products in training (`train.py --revive`). The
+  teacher of its last stage has seen 2.06B positions instead of 256M.
+  - Two steps. The 768 net `rv768-q` with the same repairs: +17.9 +/- 5.3
+    over 0.2.9's, node clock 10+0.1, 4,000 games. `n1024` against that
+    one: +4.8 +/- 5.0 at 10+0.1 (4,000 games), **+9.6 +/- 6.3** at 60+0.6
+    (2,000 games, H1).
+  - SHA-256 b9712262721a674ea7a99111f005bea39bf632c1fdf0817191e1e0c4367178f4.
+- Bench 1493920.
+- **Clock:** with moves to go (40 moves in 15 minutes) the time is shared
+  among two moves more, and one move takes at most three times its share
+  and half the clock. With this search 6 of 104 periods had less than a
+  second left before move 40 under the old rule, 0 of 100 now. Strength is
+  level (-3.2 +/- 5.9, 3,000 games).
+  Clocks without moves to go are as in 0.2.9; a rule that spends more time
+  a move won at 10+0.1 on an older search and is still being tested with
+  this one.
+- Speed of the same moves on x86, measured with 0.2.9's search and network:
+  1.09 times on ten GitHub runners, and 1.11 to 1.16 times more on
+  processors with AVX-512. For the wider network the AVX2 code cuts the
+  accumulator in tiles that fit it (3.2 +/- 0.5% fewer cycles).
+- A lone king without pawns on the board is mated by a short rule: the new
+  networks alone need not know how (`rv768-q` mated with a rook in 41 of 64
+  starts at 5,000 nodes, with the rule 64 of 64; 0.2.9 could).
+- Fixed: three things that ended the engine, none of them in a normal game:
+  a FEN with an en passant square behind no pawn, a line of input that is
+  not UTF-8, and a `Hash` the system has no memory for (now 64 MB instead,
+  with a message).
+- Against 0.2.9 on the clock: **+64.5 +/- 9.7 Elo** (360 wins, 175 losses,
+  473 draws; 1008 games at 60+0.6, node clock, each at its own rate, Hash
+  256, book v4, free GitHub lane, run 51331947829), Ptnml [0, 34, 255, 211,
+  4], no time losses. That is self-play; against other engines expect
+  less, as below.
+  - On the real clock, 40 moves in 12 s repeating, Hash 64, on an M3,
+    before the tuned constants went in: 80 wins, 44 losses, 116 draws, +53
+    +/- 22, no loss on time, 223 of 240 games past move 40.
+- Against the five strongest engines we have (`SET=top`, free GitHub lane,
+  real clock 60+0.6, Hash 64, own openings, 0.2.9 on the same openings and
+  runners, 360 games per build and opponent, no time losses; run
+  51230942885). Played by `b0d0150`: this search before the wider net, the
+  tuned constants and the new clock, so not yet this version:
+
+  | Opponent | 0.3.0: wins, losses, draws | Score | 0.2.9 score | Blitz scale (0.3.0) |
+  |---|---|---|---|---|
+  | PlentyChess 8.0.0 (3773, 3617) | 29, 100, 231 | 40.1% | 34.7% | 3704 |
+  | Reckless 0.9.0 (3769, 3621) | 21, 109, 230 | 37.8% | 35.3% | 3682 |
+  | Viridithas 20.0.0 (3751, 3610) | 34, 85, 241 | 42.9% | 38.6% | 3701 |
+  | Obsidian 16.0 (3749, 3605) | 51, 85, 224 | 45.3% | 38.2% | 3716 |
+  | Stormphrax 8.0.0 (3747, 3607) | 47, 59, 254 | 48.3% | 40.8% | 3735 |
+
+  **3708 +/- 9 on the scale of the CCRL Blitz list and 3562 +/- 9 on that
+  of the 40/15 list** (1,800 games; a local estimate, not a list rating).
+  0.2.9 in the same run: 3669 +/- 10 and 3523 +/- 10, so +39 +/- 14
+  (unpaired margin).
+- The same `b0d0150` and 0.2.9 against four engines nearer their level,
+  same lane and settings, 1,440 games each (wins, losses, draws): RubiChess
+  88, 38, 234; Stockfish 12 123, 28, 209; Seer 127, 24, 209; Koivisto 156,
+  21, 183. About 3751 +/- 11 on the Blitz scale against 3720 +/- 11 for
+  0.2.9, +31 +/- 16. This set reads higher for both versions; the figures
+  above, from the stronger one, are the ones we quote.
+- What we learned:
+  - A good search is many small parts fitted to each other: tested one at
+    a time most of them showed nothing here, written as a whole they won.
+  - Gains at 20,000 nodes a move often vanish on the clock (+43 became 0).
+    Searches are now judged at 400,000 nodes or on the clock.
+  - 27% of the products of 0.2.9's network were dead. Networks are chosen
+    by games only: three offline measures had promised +15 to +34 for one
+    that lost 30.
+  - Did not work: a search of our own standing in for a second, far heavier
+    network at deep nodes (-298), our own search score as the only target
+    (-30.0 +/- 5.3), the last layer tuned by games (-4.2 +/- 4.9), four
+    rules repaired on paper (-4.4 +/- 4.9).
+
 ### 0.2.9 (2026-12-20)
 
 New network, `ft028kb8thr192`: 0.2.8's threat inputs made narrow (each

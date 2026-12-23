@@ -107,6 +107,7 @@ marked *uncertain*.
 | **Depth where it counts** (`test/depth-counts-on` `0c83c19`), five parts as one bundle in the new search | **+11.6 +/- 4.9** over `d81123d`, node clock 10+0.1 (4,000 games, H1); +11.4 [-0.1, +22.9] at 400,000 nodes (443 pairs) | adopted as the base of the next search (`tune/v3-base`) |
 | **The new search with that bundle** (`tune/v3-base` `b0c4bb3`) against the old search, same network | **+31.0 +/- 6.5**, node clock 60+0.6, Hash 256 (2,000 games, H1), Ptnml [0, 104, 615, 280, 1], no time losses, at 0.85 of the old one's speed | adopted: main's search, not tuned yet |
 | A first form of it: only more depth for late moves on or once on the principal variation, and first moves deeper (`exp/pv-bundle`, arm 2) | +1.4 [-12.8, +15.6] at 400,000 nodes (500 games), -7.8 +/- 7.0 node clock 10+0.1 (2,000 games, H0) | rejected |
+| Less depth taken off late moves everywhere, to the median of fifteen engines, and three signals nobody else has removed (`test/plain-evidence-1`) | -9.0 +/- 5.0, node clock 10+0.1 (4,000 games, H0); -8.3 [-19.7, +3.2] at 400,000 nodes | rejected: off the principal variation the others' median is not a goal |
 | Four rules of the new search that looked unsound, repaired together (`test/v2b-sound`): capture futility below alpha, exchange limit above zero, quiets skipped after one that attacks, a forced repetition below a draw | -4.4 +/- 4.9, node clock 10+0.1 (4,000 games, H0) | rejected; try again after the next tune |
 | `search/v2a` without depth limits on pruning (`test/v2a-uncapped`), four changes at once | -50.8 [-79.5, -22.8] at 400,000 nodes (93 pairs) | rejected as a package; the parts not known |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
@@ -1246,6 +1247,17 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   corr_minor + corr_moves + corr_moves4) * corr_sum_rate / 65536, is 0.96;
   above about 1.25 an update overshoots the error it answers (at 1.91 in 40%
   of the updates). `scripts/put_params.py` holds the limit.
+- **Against the top five** (PlentyChess 8.0.0, Reckless 0.9.0, Viridithas
+  20.0.0, Obsidian 16.0, Stormphrax 8.0.0; official builds), real clock
+  60+0.6, Hash 64, one thread, our openings, paired with v0.2.9 on the same
+  runners, 1,800 games each (run 51230942885): main `b0d0150` (this search,
+  network `rv768-q`) scores 40.1, 37.8, 42.9, 45.3 and 48.3%, v0.2.9 34.7,
+  35.3, 38.6, 38.2 and 40.8%. **About 3708 +/- 9 on the scale of the CCRL
+  Blitz list, v0.2.9 3669 +/- 10; difference +39 +/- 14.** Local estimates;
+  no time losses.
+- The first SPSA of it (48 constants tuned on `61261ce`, 32,048 games, put
+  into this version by name: `tune/v3-A`) is level: +2.7 +/- 5.0, node clock
+  10+0.1 (4,000 games).
 - Lesson: judge a change to the search at 400,000 nodes a move or more, or
   on the clock.
 

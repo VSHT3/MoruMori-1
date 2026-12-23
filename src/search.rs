@@ -1867,7 +1867,7 @@ impl Worker {
                     // before the control: a tighter hard stop.
                     Some(mtg) => {
                         let base = t / (mtg.clamp(1, 40) + 2) + inc;
-                        (base, soft * 6 / 5, (base * 3).min(t / 2))
+                        (base, soft * 26 / 25, (base * 3).min(t / 2))
                     }
                     None => {
                         let base = t / 22 + inc * 3 / 4;

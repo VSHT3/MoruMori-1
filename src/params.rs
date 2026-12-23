@@ -297,7 +297,7 @@ params! {
     tm_nodes = 139, 80, 220, 7.0;
     // The time falls more steeply with the best move's share of the nodes:
     // in proportion to (tm_share_top - share), all in percent.
-    f_steep_share = 0, 0, 1;
+    f_steep_share = 1, 0, 1;
     tm_share_top = 115, 102, 200, 4.0;
     tm_share_scale = 277, 150, 450, 11.0;
 

@@ -280,7 +280,7 @@ params! {
     // Depth of the search that confirms the capture (0: four plies less than
     // the node); none is asked for once quiescence stands this far above the
     // bar.
-    probcut_look = 0, 0, 8;
+    probcut_look = 2, 0, 8;
     probcut_sure = 200, 0, 30000;
     // A nearly deep enough hash score this far above beta is believed.
     hash_far = 271, 60, 900, 25.0;

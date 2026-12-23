@@ -89,6 +89,9 @@ params! {
     hist_surprise = 1, 0, 4, 0.4;
     // Past the caps above each further ply of depth from the eighth adds this.
     learn_deep = 61, 0, 400, 20.0;
+    // The swing of the evaluation, in centipawns, of a quiet move that is
+    // neither good nor bad: half of those tried lose more, half less.
+    hist_middle = 60, 0, 150, 8.0;
     // Percent of the from-to history kept from one search to the next.
     hist_keep = 91, 40, 100, 3.0;
     // A cutoff from the hash table teaches this percentage of a searched one.

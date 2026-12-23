@@ -1276,9 +1276,12 @@ impl Worker {
 
         if !root && !testing && !in_check && previous.static_eval != NO_SCORE {
             // A quiet move after which the evaluation swung towards the mover
-            // was probably a good one, whatever the search later says.
+            // was probably a good one, whatever the search later says. Most
+            // moves lose some of it, since the turn is worth something: the
+            // lesson is measured from the middling move, so that an entry says
+            // better or worse than most, and a move never tried stands between.
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
-                let bonus = (-hist_swing() * swing).clamp(-1200, 1200);
+                let bonus = (hist_swing() * (hist_middle() - swing)).clamp(-1200, 1200);
                 learn(&mut self.main_hist[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             }
             // A move spared much effort that did not hurt its side deserves
@@ -2048,5 +2051,41 @@ mod tests {
             }
         }
         assert!(scored > 100_000, "{scored}");
+    }
+}
+
+#[cfg(test)]
+mod lesson_tests {
+    use super::*;
+
+    /// What the from-to history holds of 1. e4 once the position after it has
+    /// been looked at, when White's evaluation before it was such that the
+    /// move made the evaluation swing by `swing`.
+    fn after_swing(swing: i32) -> i16 {
+        crate::tests::init();
+        let start = Position::startpos();
+        let mv = start.parse_move("e2e4").unwrap();
+        let mut pos = start;
+        pos.make(mv);
+        let eval = eval::evaluate(&pos);
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        w.root_depth = 1;
+        w.stack[SS].mv = mv;
+        w.stack[SS].static_eval = swing - eval;
+        w.keys.push(start.hash);
+        // So far above beta that the node is left at once.
+        w.search(&pos, eval - 2001, eval - 2000, 1, 1, true);
+        w.main_hist[main_index(WHITE, 0, mv)]
+    }
+
+    /// The middling move is not punished for having been tried; better and
+    /// worse ones are told apart.
+    #[test]
+    fn a_middling_move_is_taught_nothing() {
+        let middle = hist_middle();
+        assert_eq!(after_swing(middle), 0);
+        assert!(after_swing(middle - 20) > 0);
+        assert!(after_swing(middle + 20) < 0);
+        assert!(after_swing(0) > 0, "a move that lost nothing is a good one");
     }
 }

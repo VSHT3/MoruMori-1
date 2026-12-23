@@ -41,6 +41,8 @@ const CORR_GRAIN: i32 = 256;
 const PAWN_HIST: usize = 512;
 /// Plies from the root with a quiet history of their own.
 const LOW_PLIES: usize = 4;
+/// Iterations whose scores tell the time management how far the score travels.
+const TRAVEL: usize = 6;
 /// Stack slots before ply 0, so look-backs never go out of bounds.
 const SS: usize = 5;
 const PV_W: usize = MAX_PLY + 1;
@@ -1886,6 +1888,8 @@ impl Worker {
         let mut prev_best = Move::NONE;
         // Scores of the last iterations, for `limits.settle`.
         let mut recent = [0i32; 16];
+        // Expected score, in thousandths, after each of the last iterations.
+        let mut expected = [0f64; TRAVEL];
         // The first move of the last line printed.
         let mut printed = Move::NONE;
 
@@ -1949,9 +1953,22 @@ impl Worker {
                 }
                 if managed {
                     let frac = self.root_nodes[result.best.from_to()] as f64 / self.nodes.max(1) as f64;
-                    let scale = (1.5 - frac)
-                        * (tm_nodes() as f64 / 100.0)
-                        * (1.3 - tm_stability() as f64 / 100.0 * stability.min(10) as f64);
+                    // More search wins the more, the less of the effort the best
+                    // move already has and the further the expected score still
+                    // travels. One that stands wins next to nothing: 3 is a
+                    // centipawn near level, the least that can be told apart.
+                    // (Both facts are in common use, the second as a count of
+                    // calm iterations or the size of the last change; the
+                    // range, its root and the numbers are from our own games.)
+                    let now = 1000.0 / (1.0 + (-score as f64 / 85.0).exp());
+                    if depth == 1 {
+                        expected.fill(now);
+                    }
+                    expected[depth as usize % TRAVEL] = now;
+                    let (lo, hi) = expected.iter().fold((now, now), |(lo, hi), &e| (lo.min(e), hi.max(e)));
+                    let scale = (tm_share() as f64 / 100.0 - frac)
+                        * (tm_travel() as f64 / 1000.0)
+                        * (hi - lo).max(3.0).sqrt();
                     if self.spent_ms() as f64 >= soft_ms as f64 * scale {
                         break;
                     }

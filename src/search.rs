@@ -1634,6 +1634,9 @@ impl Worker {
                     let (after, child) = self.evaluate_after(&next, ply);
                     if alpha.abs() < MATE_IN_MAX {
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
+                        // Where the evaluation lands near alpha or above it
+                        // the look has to be a proper one.
+                        spared -= eff_near() * (after - alpha + near_from()).clamp(0, near_from()) / near_from();
                     }
                     if let Some(e) = child {
                         if e.bound & BOUND_UPPER != 0 && -e.score > alpha {

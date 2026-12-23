@@ -172,6 +172,10 @@ params! {
     // the hash table knows of the position it leads to.
     eff_cutoffs = 288, 0, 900, 40.0;
     eff_after = 477, -300, 1500, 70.0;
+    // Given back in full where that evaluation reaches alpha, in part from
+    // near_from below it.
+    eff_near = 1024, 0, 4096, 120.0;
+    near_from = 40, 10, 300, 8.0;
     eff_child_good = 932, -500, 3072, 110.0;
     eff_child_bad = 781, -500, 3072, 110.0;
     // How far the others fell short when the hash move was tested alone, per

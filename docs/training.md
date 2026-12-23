@@ -5,11 +5,11 @@ mkdir -p data nets
 MoruMori-1 datagen data/gen.bin threads 30 nodes 5000 positions 40000000   # self-play games
 uv venv .venv && uv pip install --python .venv/bin/python torch numpy
 .venv/bin/python train/train.py --data data/gen.bin --out nets/new.nnue --arch sparse --hidden 1024 \
-    --king-buckets 8 --shared-inputs --threats --threat-hidden 192 --sparsity 0.01 --qat 0.1 --revive 3
+    --king-buckets 8 --shared-inputs --threats --threat-hidden 192 --pawn-pairs --sparsity 0.01 --qat 0.1 --revive 3
 scripts/nets.sh old=nets/MoruMori-1.nnue new=nets/new.nnue                  # which is stronger?
 ```
 
-The options up to `--threat-hidden` give the bundled network's shape
+The options up to `--pawn-pairs` give the bundled network's shape
 (`docs/netformat.md`). Without them the trainer writes the older, smaller
 format 2, which needs an engine built for it (below).
 

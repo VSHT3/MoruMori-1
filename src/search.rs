@@ -1633,7 +1633,13 @@ impl Worker {
                     // child needs it anyway, so it is only asked for early.
                     let (after, child) = self.evaluate_after(&next, ply);
                     if alpha.abs() < MATE_IN_MAX {
-                        spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
+                        let ahead = after - alpha;
+                        spared -= eff_after() * ahead.clamp(-384, 384) / 128;
+                        // Near the leaves a move whose evaluation lands about
+                        // alpha is the one a shallow look misses most often.
+                        if depth <= near_depth() && ahead <= near_to() {
+                            spared -= eff_near() * (ahead + near_from()).clamp(0, near_from()) / near_from();
+                        }
                     }
                     if let Some(e) = child {
                         if e.bound & BOUND_UPPER != 0 && -e.score > alpha {

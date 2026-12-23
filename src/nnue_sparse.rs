@@ -426,15 +426,32 @@ pub fn output(head: &Head, l1: &Input) -> i64 {
     unsafe {
         avx512::output(head, l1)
     }
+    #[cfg(all(target_feature = "avx2", not(avx512)))]
+    if std::arch::is_x86_feature_detected!("avxvnni") {
+        return unsafe { output_vnni(head, l1) };
+    }
     #[cfg(not(avx512))]
-    output_by_layers(head, l1)
+    output_by_layers::<false>(head, l1)
 }
 
-/// `output`, except on AVX-512, whose layers hand over in registers.
+/// `output` where the processor has AVX-VNNI (Intel from the 12th
+/// generation, AMD from Zen 5). An AVX2 build asks for it as it runs, so one
+/// executable serves both kinds.
+///
+/// # Safety
+/// The processor must have AVX-VNNI.
+#[cfg(all(target_feature = "avx2", not(avx512)))]
+#[target_feature(enable = "avxvnni")]
+unsafe fn output_vnni(head: &Head, l1: &Input) -> i64 {
+    output_by_layers::<true>(head, l1)
+}
+
+/// `output`, except on AVX-512, whose layers hand over in registers. `VNNI`:
+/// within `output_vnni`.
 #[cfg_attr(avx512, allow(dead_code))]
 #[inline(always)]
-fn output_by_layers(head: &Head, l1: &Input) -> i64 {
-    let y1 = layer1(head, l1);
+fn output_by_layers<const VNNI: bool>(head: &Head, l1: &Input) -> i64 {
+    let y1 = layer1::<VNNI>(head, l1);
     #[repr(align(32))]
     struct Hidden([u8; 2 * L1]);
     let mut x = Hidden([0; 2 * L1]);
@@ -444,7 +461,7 @@ fn output_by_layers(head: &Head, l1: &Input) -> i64 {
         x.0[i] = ((y * y + (1 << (SQUARE_SHIFT - 1))) >> SQUARE_SHIFT).min(127) as u8;
         x.0[L1 + i] = ((y1[i] + 32) >> 6).clamp(0, 127) as u8;
     }
-    let y2 = layer2(head, &x.0);
+    let y2 = layer2::<VNNI>(head, &x.0);
     let mut sum = 0i32;
     for i in 0..L2 {
         sum += ((y2[i] + 32) >> 6).clamp(0, 127) * head.l3_w[i];
@@ -454,10 +471,10 @@ fn output_by_layers(head: &Head, l1: &Input) -> i64 {
 
 /// The first layer over the blocks of `l1` that are not zero, with its bias.
 #[inline(always)]
-fn layer1(head: &Head, l1: &Input) -> [i32; L1] {
+fn layer1<const VNNI: bool>(head: &Head, l1: &Input) -> [i32; L1] {
     #[cfg(target_feature = "avx2")]
     unsafe {
-        avx2::layer1(head, l1)
+        avx2::layer1::<VNNI>(head, l1)
     }
     #[cfg(target_arch = "aarch64")]
     unsafe {
@@ -468,10 +485,10 @@ fn layer1(head: &Head, l1: &Input) -> [i32; L1] {
 }
 
 #[inline(always)]
-fn layer2(head: &Head, x: &[u8; 2 * L1]) -> [i32; L2] {
+fn layer2<const VNNI: bool>(head: &Head, x: &[u8; 2 * L1]) -> [i32; L2] {
     #[cfg(target_feature = "avx2")]
     unsafe {
-        avx2::layer2(head, x)
+        avx2::layer2::<VNNI>(head, x)
     }
     #[cfg(target_arch = "aarch64")]
     unsafe {
@@ -846,15 +863,12 @@ mod avx2 {
     /// those of `w`. Without VNNI the pairs of products fit in 16 bits
     /// because x <= 127.
     #[inline(always)]
-    unsafe fn dot(sum: __m256i, x: __m256i, w: *const i8) -> __m256i {
+    unsafe fn dot<const VNNI: bool>(sum: __m256i, x: __m256i, w: *const i8) -> __m256i {
         unsafe {
             let w = _mm256_loadu_si256(w.cast());
-            #[cfg(target_feature = "avxvnni")]
-            {
+            if VNNI {
                 _mm256_dpbusd_avx_epi32(sum, x, w)
-            }
-            #[cfg(not(target_feature = "avxvnni"))]
-            {
+            } else {
                 _mm256_add_epi32(sum, _mm256_madd_epi16(_mm256_maddubs_epi16(x, w), _mm256_set1_epi16(1)))
             }
         }
@@ -897,7 +911,7 @@ mod avx2 {
     }
 
     #[inline(always)]
-    pub unsafe fn layer1(head: &Head, l1: &Input) -> [i32; L1] {
+    pub unsafe fn layer1<const VNNI: bool>(head: &Head, l1: &Input) -> [i32; L1] {
         // V vectors of eight sums cover the outputs of one block; eight
         // registers of sums in all, so U blocks go into separate sums: a
         // multiply-add takes five cycles before its sum can take the next
@@ -924,7 +938,7 @@ mod avx2 {
                     let i = *list.add(at + k) as usize;
                     let xi = _mm256_set1_epi32(x.add(i).read_unaligned());
                     for v in 0..V {
-                        s[V * k + v] = dot(s[V * k + v], xi, w.add(i * 4 * L1 + 32 * v));
+                        s[V * k + v] = dot::<VNNI>(s[V * k + v], xi, w.add(i * 4 * L1 + 32 * v));
                     }
                 }
                 at += U;
@@ -943,7 +957,7 @@ mod avx2 {
     }
 
     #[inline(always)]
-    pub unsafe fn layer2(head: &Head, x: &[u8; 2 * L1]) -> [i32; L2] {
+    pub unsafe fn layer2<const VNNI: bool>(head: &Head, x: &[u8; 2 * L1]) -> [i32; L2] {
         const { assert!(L2 == 32) };
         unsafe {
             let w = head.l2_w.as_ptr().cast::<i8>();
@@ -953,7 +967,7 @@ mod avx2 {
             for j in 0..2 * L1 / 4 {
                 let xj = _mm256_set1_epi32(x.add(j).read_unaligned());
                 for r in 0..4 {
-                    s[r] = dot(s[r], xj, w.add(j * 4 * L2 + 32 * r));
+                    s[r] = dot::<VNNI>(s[r], xj, w.add(j * 4 * L2 + 32 * r));
                 }
             }
             let mut y = [0i32; L2];
@@ -1684,9 +1698,11 @@ mod tests {
             transform(&a, &mut l1, 0);
             transform(&b, &mut l1, HIDDEN / 2);
             let head = &net.heads[round % OUTPUT_BUCKETS];
-            assert_eq!(layer1(head, &l1), scalar::layer1(head, &l1));
+            assert_eq!(layer1::<false>(head, &l1), scalar::layer1(head, &l1));
+            // With AVX-VNNI where the processor has it, and with AVX-512.
+            assert_eq!(output(head, &l1), output_by_layers::<false>(head, &l1));
             let x: [u8; 2 * L1] = std::array::from_fn(|_| (next() % 128) as u8);
-            assert_eq!(layer2(head, &x), scalar::layer2(head, &x));
+            assert_eq!(layer2::<false>(head, &x), scalar::layer2(head, &x));
         }
     }
 }

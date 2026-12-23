@@ -1,46 +1,115 @@
 name: CCRL package
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      speed:
+        description: Also measure the builds against each other (rounds per runner, 0 = not)
+        default: "0"
 permissions:
   contents: read
 jobs:
+  # Every executable of BUILDS in scripts/ccrl.py passes the same steps, on a
+  # runner whose processor has its instructions. Which processor a runner has
+  # is chance, so the rarer builds are tried on several; one without the
+  # instructions checks the refusal and ends there. Only the AVX2 build
+  # decides whether the run is good: another without an artifact is left out.
   windows:
+    name: ${{ matrix.build }} ${{ matrix.try }}
     runs-on: windows-2022
     timeout-minutes: 30
+    continue-on-error: ${{ matrix.build != 'avx2' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [avx2, avx2-bmi2]
+        include:
+          - { build: avxvnni, try: 1 }
+          - { build: avxvnni, try: 2 }
+          - { build: avxvnni, try: 3 }
+          - { build: avxvnni, try: 4 }
+          - { build: avxvnni, try: 5 }
+          - { build: avxvnni, try: 6 }
+          - { build: avx512, try: 1 }
+          - { build: avx512, try: 2 }
+          - { build: avx512, try: 3 }
+          - { build: avx512, try: 4 }
+          - { build: avx512, try: 5 }
+          - { build: avx512, try: 6 }
     defaults:
       run:
         shell: bash
     env:
-      # Override target-cpu=native: do not inherit runner-specific instructions.
-      # x86-64-v3 = AVX2 plus popcnt, lzcnt, bmi1, fma (every AVX2 CPU has them).
-      # bmi2 stays off so the magic lookup is used, not PEXT, which is
-      # microcoded and slow on AMD Zen 1 and 2.
-      FLAGS: -C target-cpu=x86-64-v3 -C target-feature=-bmi2,+crt-static
       TARGET: x86_64-pc-windows-msvc
+      EXE: target/x86_64-pc-windows-msvc/release/MoruMori-1.exe
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Processor and flags
+        run: |
+          powershell -Command "(Get-CimInstance Win32_Processor).Name"
+          # Override target-cpu=native: do not inherit runner-specific instructions.
+          echo "FLAGS=$(python scripts/ccrl.py flags ${{ matrix.build }})" | tee -a "$GITHUB_ENV"
+      - name: Runs here, or refuses politely
+        run: |
+          RUSTFLAGS="$FLAGS" cargo build --release --locked --target $TARGET
+          code=0; python scripts/ccrl.py runs "$EXE" || code=$?
+          case $code in
+            0) echo "RUNS=1" >> "$GITHUB_ENV" ;;
+            3) echo "::notice::${{ matrix.build }}: this runner lacks the instructions; the refusal is right" ;;
+            *) exit 1 ;;
+          esac
       - name: Test release and full perft
+        if: env.RUNS
         run: RUSTFLAGS="$FLAGS" cargo test --release --locked --target $TARGET -- --include-ignored
       - name: Profile-guided build (as scripts/pgo.sh)
+        if: env.RUNS
         run: |
           rustup component add llvm-tools
           PROFDATA="$(rustc --print sysroot)/lib/rustlib/$TARGET/bin/llvm-profdata.exe"
           RAW="$RUNNER_TEMP/pgo-raw"
           RUSTFLAGS="$FLAGS -C profile-generate=$RAW" cargo build --release --locked --target $TARGET --target-dir target/pgo-gen
           GEN=target/pgo-gen/$TARGET/release/MoruMori-1.exe
-          "$GEN" bench 13 | tail -1 | tee gen.txt
+          "$GEN" bench 13 | tail -1
           "$GEN" bench 15 > /dev/null
           "$PROFDATA" merge -o "$RUNNER_TEMP/merged.profdata" "$RAW"
           RUSTFLAGS="$FLAGS -C profile-use=$RUNNER_TEMP/merged.profdata" cargo build --release --locked --target $TARGET
-          target/$TARGET/release/MoruMori-1.exe bench 13 | tail -1 | tee use.txt
-          # PGO must not change search behaviour: same node count.
-          test "$(cut -d' ' -f1 gen.txt)" = "$(cut -d' ' -f1 use.txt)"
-      - name: Verify embedded network, UCI, clocks and package
-        run: python scripts/ccrl.py package
+      - name: Verify embedded network, UCI, clocks, bench and package
+        if: env.RUNS
+        run: python scripts/ccrl.py package ${{ matrix.build }}
+      - name: Refusal on an emulated old processor (Intel SDE)
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/sde.tar.xz" https://downloadmirror.intel.com/934942/sde-external-10.17.0-2026-12-02-win.tar.xz
+          mkdir -p "$RUNNER_TEMP/sde"; tar -xf "$RUNNER_TEMP/sde.tar.xz" -C "$RUNNER_TEMP/sde" --strip-components=1 --force-local || 7z x -so "$RUNNER_TEMP/sde.tar.xz" | 7z x -si -ttar -o"$RUNNER_TEMP/sde7"
+          SDE=$(find "$RUNNER_TEMP" -name sde.exe | head -1); "$SDE" -nhm -- "$EXE" --version; echo "exit $?"
+          "$SDE" -hsw -- "$EXE" --version; echo "exit $?"
+        continue-on-error: true
       - uses: actions/upload-artifact@v4
+        if: env.RUNS
         with:
-          name: ccrl-windows-avx2
+          name: ccrl-windows-${{ matrix.build }}${{ matrix.try && '-' }}${{ matrix.try }}
           path: data/ccrl/*.zip
           if-no-files-found: error
           compression-level: 0
+  speed:
+    needs: windows
+    if: inputs.speed != '0'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: zips
+      - name: Every build this processor runs, in turns
+        shell: bash
+        run: |
+          powershell -Command "'CPU ' + (Get-CimInstance Win32_Processor).Name"
+          for z in $(find zips -name '*.zip'); do unzip -qn "$z" -d exes; done
+          python scripts/ccrl.py speed exes ${{ inputs.speed }}

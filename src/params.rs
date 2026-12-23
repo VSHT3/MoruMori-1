@@ -153,7 +153,7 @@ params! {
     // Trend of the evaluation over two plies, per 128 centipawns.
     eff_trend = 187, -300, 1500, 70.0;
     // Size of the correction, per 32 centipawns.
-    eff_doubt = 235, -500, 2000, 90.0;
+    eff_doubt = 0, -500, 2000, 90.0;
     // How far the evaluation lies below alpha, per 256 centipawns.
     eff_behind = 169, -500, 1500, 80.0;
     // Facts about the move: its history (divisor), a hash move that is a
@@ -219,7 +219,7 @@ params! {
     // Quiets whose evaluation plus base + mult per ply of effort stays below alpha.
     fut_base = 88, 0, 250, 12.0;
     fut_mult = 74, 15, 200, 6.0;
-    fut_doubt = 40, 0, 512, 24.0;
+    fut_doubt = 0, 0, 512, 24.0;
     // Captures: the same with the victim added.
     cfut_base = 251, 0, 600, 24.0;
     cfut_mult = 200, 30, 500, 18.0;
@@ -246,7 +246,7 @@ params! {
     se_third = 148, 0, 600, 12.0;
     // The gap a PV node asks before the second ply, and what doubt takes off it.
     se_pv = 110, 0, 400, 16.0;
-    se_doubt = 32, 0, 256, 12.0;
+    se_doubt = 0, 0, 256, 12.0;
     // Longer extensions allowed on one path.
     se_most = 10, 4, 40, 2.0;
     // Taken off when the others hold as well.
@@ -262,7 +262,7 @@ params! {
     rfp_curve = 13, 0, 80, 4.0;
     rfp_better = 59, 0, 150, 7.0;
     rfp_swing = 20, 0, 100, 5.0;
-    rfp_doubt = 40, 0, 512, 24.0;
+    rfp_doubt = 0, 0, 512, 24.0;
     rfp_quiet = 20, 0, 120, 6.0;
     rfp_keep = 58, 0, 100, 6.0;
     razor_margin = 234, 30, 600, 20.0;

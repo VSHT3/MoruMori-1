@@ -88,9 +88,14 @@ impl Engine {
         self.halt();
         self.hash_mb = hash_mb;
         self.threads = threads;
+        let mut workers = self.workers.lock().unwrap();
+        // The old table goes before the new one is asked for: with a large
+        // hash there may be no room for both, and `Threads` after `Hash`
+        // would leave the engine with the small table of `TT::new`.
+        workers.clear();
+        self.shared = Shared::new(1, 1);
         self.shared = Shared::new(hash_mb, threads);
-        *self.workers.lock().unwrap() =
-            (0..threads).map(|i| Worker::new(i, self.shared.clone())).collect();
+        workers.extend((0..threads).map(|i| Worker::new(i, self.shared.clone())));
     }
 
     pub fn new_game(&mut self) {

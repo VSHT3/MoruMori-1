@@ -115,7 +115,47 @@ marked *uncertain*.
 | Four rules of the new search that looked unsound, repaired together (`test/v2b-sound`): capture futility below alpha, exchange limit above zero, quiets skipped after one that attacks, a forced repetition below a draw | -4.4 +/- 4.9, node clock 10+0.1 (4,000 games, H0) | rejected; try again after the next tune |
 | `search/v2a` without depth limits on pruning (`test/v2a-uncapped`), four changes at once | -50.8 [-79.5, -22.8] at 400,000 nodes (93 pairs) | rejected as a package; the parts not known |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
+| How good our move ordering is, and what each history adds (counted, no games) | the first quiet tried is a good one in 57.6% of nodes, random order 12.8%; the best weights fitted to the same tables save 0.08 of 1.79 bad moves; slower tables save nothing | nothing to gain (offline) |
 | Moves left out by the hope of the node instead of the look of the move (`test/look` `858b5dd`), all rules for skipping moves rebuilt as one group, untuned | **-3.2 +/- 5.8** node clock 10+0.1 (3,087 games, H0), with 7% more nodes a second credited to it | rejected |
+
+### How good our move ordering is, and what each history adds
+
+- Date: 2026-12-23. Alex's agent.
+- What and why: other engines keep fast and slow histories and more of them,
+  ours have one speed. Before building, every move of sampled nodes was
+  searched to full depth and compared with what each table said of it. The
+  move that cut would be a biased witness: moves ranked low are pruned and can
+  never show that they were good.
+- Counted: `fb6cf55`, our engine against itself, 24 plies a game, 400,000
+  nodes a move, tables warm, sampled from the fifth ply on; 12,000 non-PV nodes
+  at depth 3 to 7, 5,196 of them with good and bad quiets. Hash move left out.
+
+  | Order of the quiets | First one good | Bad ones before the first good |
+  |---|---|---|
+  | random | 12.8% | 9.44 |
+  | ours | 57.6% | 1.95 |
+  | without from-to history | 53.4% | +0.34 +/- 0.06 |
+  | without checks and danger | 54.4% | +0.64 +/- 0.06 |
+  | without the one-ply table | 55.4% | +0.19 +/- 0.05 |
+  | without pawn, two-ply or four-ply table | 56.4 to 56.6% | +0.02 to +0.04, each within its error |
+  | continuation tables four times slower | 56.7% | -0.04 +/- 0.05 |
+  | all tables slower | 54.6% | +0.03 +/- 0.06 |
+  | fast and slow, half each | 56.6% | -0.05 +/- 0.03 |
+  | three or six plies back added | 57.2 to 57.4% | 0.00 to +0.01 |
+  | weights fitted to our tables, judged on the other half | 56.9% (ours there 57.5%) | -0.08 +/- 0.05 of 1.79 |
+  | the same with slow, far and unsplit tables as well | 56.1% | -0.05 +/- 0.07 |
+
+- Captures: the first is a good one in 86.2% of nodes with ours, 81.6% without
+  their history, 38.9% at random; a slower or heavier history changes nothing.
+- State of the entries read: from-to 94% had more than 40 lessons (median
+  2,597) and 52% stand at 15,000 or more of 16,384, nearly all at the lower
+  end; pawn and one-ply entries had none in 47% and 42% of cases.
+- Reading: no table is worth a new form. The saturated from-to table is still
+  the best single one, and the fast and slow twins say the same things. The
+  fitted weights only wanted checks and danger to count about 2.7 times more.
+- Limits: ordering only. The same histories also steer reductions and pruning,
+  where their size counts and not just their order; depth 8 and more and
+  nodes of the principal variation were not sampled.
 
 ### Moves left out by the hope of the node, not by the look of the move
 

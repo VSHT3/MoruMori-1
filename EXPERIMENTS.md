@@ -48,7 +48,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 
 | Subject | Why | What would reopen it |
 |---|---|---|
-| Reverse futility whose margin hardly grows with depth | `f_rfp_fit` -116.0 +/- 14.6 (25,000 nodes); `exp/v4-own-A` -76.5 +/- 5.5 † (10+0.1, 4,000 games). A margin on the hash score was withdrawn before games † | A count by node depth that would have foretold the loss of `exp/v4-own-A` |
+| Reverse futility whose margin hardly grows with depth | `f_rfp_fit` -116.0 +/- 14.6 (25,000 nodes); `exp/v4-own-A` -76.5 +/- 5.5 (10+0.1, 4,000 games). A margin on the hash score was withdrawn before games † | A form with no more mistakes per visited node than today's rule at every depth the games reach. Such a count now exists; it fits this loss, but was made after it and has not been tried on a rule that won |
 | Rules for late moves fitted to sampled decisions | `f_lmr_table` -24.9 +/- 13.1 (10+0.1), quiet gate -0.9 +/- 3.8 (3+0.03), `f_look` -3.2 +/- 5.8 (10+0.1) | Labels that measure the effect on the root, or constants tuned by games on a clock |
 | Single repairs of quiescence | Losing captures in check -8.1 +/- 8.1, move count -3.4 +/- 5.9, an exchange limit of -50 instead of 0 +0.3 +/- 5.5 (10+0.1) | A group of changes, judged inside a whole search |
 | More or slower tables for the order of quiet moves | Counted: the best weights save 0.08 +/- 0.05 of 1.79 bad moves tried before the first good one | Their use in reductions and pruning, which was not counted |
@@ -69,7 +69,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 - **Gains at few nodes fade.** `search/v2a`: +42.6 +/- 19.5 at 20,000 nodes, +28.7 +/- 19.4 at 100,000, -0.1 +/- 4.9 on the node clock 10+0.1. Judge a search change on the clock or at 400,000 nodes or more.
 - **Offline measures do not choose networks.** Three of them promised +15 to +34 for `o768`; it lost 30.0 +/- 5.3. They find broken networks and large gaps.
 - **One part alone may lose what the whole gains.** Another engine's singular search in ours: -14.3 [-25.7, -3.0] alone, +11.2 +/- 5.6 beside four other parts (400,000 nodes). Judge groups.
-- **Count mistakes by node depth, up to the depths of real games.** `exp/v4-own-A` looked cheap on average, but per node visited it was wrong roughly 13 to 16 times as often as today's rule at depth 8 to 14, and deeper nodes had not been counted †. It lost 76.5 +/- 5.5 †.
+- **Count mistakes by node depth, up to the depths of real games.** `exp/v4-own-A` looked cheap on average, but per node visited it was wrong about 24 times as often as today's rule at depth 8 to 10 and 27 times at 11 to 13 (wide ranges, see its record), and nobody had counted that before the match. It lost 76.5 +/- 5.5.
 - **Early-stopped matches lean towards their verdict.** In simulation a true -5 reads -6.2. `ft027b` read +60.3 +/- 21.9 when stopped and +50.0 +/- 14.9 without a stopping rule. A match read at 464 games said +18.7 [+3.9, +33.7] † and ended at +6.1 [-4.8, +17.0].
 - **Two seeds of one recipe** differed by 0.7 +/- 8.1 at 10+0.1 (`x-lab100`, 2,000 games) and by about 10 at 30,000 nodes, where each had a margin of about 9. For a full-size run nobody has measured it.
 - **Summed effects of a screen are no forecast.** 34 changes summed to about +150; with the quiet gate they made +13.6 +/- 12.4, the gate alone +16.3 +/- 11.9.
@@ -137,6 +137,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | `exp/unanswered` | open |
 | ... with 1,080 more at depth 1 and 2 | `f_upset` | rejected |
 | `f_hands`: several threads play the move most of them stand by | `exp/hands` | open |
+| Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`) | `exp/v4-own-AB`, `exp/v4-own-AB2`, `exp/v4-own-A2` | rejected |
 | How good our move ordering is, and what each history adds |  | rejected |
 | Moves left out by the hope of the node, not by the look of the move | `tune/v3-AB-wide`, `exp/worth-looking`, `f_look` | rejected |
 | Three questions behind deleted rules, asked anew (2026-12-23) | `exp/unanswered`, `exp/hands` | open |
@@ -556,9 +557,78 @@ marked *uncertain*.
 | How good our move ordering is, and what each history adds (counted, no games) | the first quiet tried is a good one in 57.6% of nodes, random order 12.8%; the best weights fitted to the same tables save 0.08 of 1.79 bad moves; slower tables save nothing | nothing to gain (offline) |
 | Moves left out by the hope of the node instead of the look of the move (`test/look` `858b5dd`), all rules for skipping moves rebuilt as one group, untuned | **-3.2 +/- 5.8** node clock 10+0.1 (3,087 games, H0), with 7% more nodes a second credited to it | rejected |
 | Losing captures before the worst quiets, asked anew (3.4M drawn lots) | no split saves nodes; +0.9 [-9.6, +11.5] at 25,000 nodes (1,476 games) | no rule |
+| Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`) | **-76.5 +/- 5.5** node clock 10+0.1 (4,000 games) | rejected |
 | `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | **+19.8 [+12.1, +27.6]** at 25,000 nodes (2,756 games), 3.8% slower | open: plays on the clock (`exp/unanswered`) |
 | ... with 1,080 more at depth 1 and 2 | +0.7 [-5.6, +7.0] against `f_upset` at 25,000 nodes (4,000 games) | rejected |
 | `f_hands`: several threads play the move most of them stand by | +0.10 [0.00, +0.19] percent of winning chances a disagreement at 4 threads, by long searches | open: plays with 4 threads (`exp/hands`) |
+
+### Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`)
+
+- Date: 2026-12-23. Alex's agents.
+- What and why: a node is left when its evaluation leads beta by a margin.
+  Counted in our own search, a late move that its parent had already reduced by
+  several plies needed far less lead to be just as safe. So the margin was
+  limited to 90 + 90 ln(depth) and divided by 1 + the plies spared.
+- First count: 50 games of 0.3.0 against itself at 100,000 to 1,600,000 nodes
+  a move, a copy of the process answering what a full search would say.
+  About 0.2 to 1.1% of the new cuts were wrong at depth 4 to 10, and per node
+  saved that looked 8 to 9 times cheaper than a ply more on late moves. Nodes
+  to depth 22: 0.57 of the base. Predicted: +5 +/- 6.
+- Result: `3c51b6b` against `b28f9a2`, node clock 10+0.1: **-76.52 +/- 5.49**,
+  4,000 games (602 won, 1,469 lost, 1,929 drawn).
+- Why, counted after the match: the effort spared grows with depth and eats the
+  growth of the margin. For a typical twelfth move at parent depth 10 / 15 / 21
+  / 28 today's rule asks a lead of 299 / 593 / 928 / 1464, this one 65 / 72 / 74
+  / 76. 3,000,000 nodes a move, 29 games of today's rule and 17 of this one:
+
+  | Depth | Nodes cut, today | This rule | Wrong per 100 cuts, today | This rule | Mistakes per visited node, times today's (90% range) |
+  |---|---|---|---|---|---|
+  | 4-5 | 31% | 52% | 0.25 | 0.67 | 4.5 (3 to 7) |
+  | 6-7 | 19% | 47% | 0.19 | 0.47 | 6 (3 to 10) |
+  | 8-10 | 11% | 46% | 0.05 | 0.29 | 24 (15 to 54) |
+  | 11-13 | 5% | 46% | 0.04 | 0.12 | 27 (9 to 112) |
+  | 14-16 | 2% | 44% | 0.07 | 0.26 | 68 (19 and more) |
+  | 17-26 | about 1% | 35 to 40% | - | - | not known: 18 and 6 mistakes seen |
+
+- Limits of the table: the ratios lean on the weights of the records. Without
+  them they are 8, 7 and 32 at depth 8-10, 11-13 and 14-16. The direction holds
+  in both halves of the games and without this rule's worst game. "Wrong" means
+  that a search two plies deeper disagrees.
+- What was wrong with the first count:
+  - It gave the share of wrong cuts. What counts is mistakes per node visited,
+    and the rule cut nearly half of the nodes at every depth.
+  - It did not go beyond depth 14, and the rule acted at all depths.
+  - The judge was too kind: it searched with the running hash table and, in the
+    count of real searches, with the rule it was judging, and saw a third of the
+    mistakes at the same depth. A judge with an empty table and today's rule
+    sees about as many there as two plies deeper. Likely, not proven: the two
+    counts also differ in nodes a move.
+  - The price was taken from plies on late moves and never checked against
+    games. At about 68 Elo a doubling the nodes saved were worth about +55, so
+    the mistakes cost about 130.
+  - The tree shrank far more than the count had promised, and that was read as
+    good news.
+- Tried as a gate without games, and failed: the moves two builds choose at
+  400,000 nodes on 1,999 positions, judged by the base at 4,000,000. This rule
+  lost 1.24 +/- 0.96 cp a move, the base at half its nodes 0.85 +/- 0.73, two
+  meaningless changes -0.05 +/- 0.82 and 0.39 +/- 0.76. The line written before
+  the run was three standard errors; it reached 2.5. A loss of 15 Elo would not
+  be seen. About 120 games at 400,000 nodes a move cost the same and say more
+  (about +/- 33, estimated): enough to stop another -77, and nothing else.
+- On the same positions the rule lost 1.32 +/- 0.98 cp more than its form
+  confined to depth 7. That supports the deep cuts as the cause; it is one of
+  three comparisons, and the confined form has not played.
+- Also tried: searching one such cut in four all the same, others in each
+  iteration. It did not shorten the life of a wrong cut and was left out.
+- Its relatives were withdrawn unplayed: `exp/v4-own-AB` and `exp/v4-own-AB2`
+  (with more depth for late moves near alpha) and `exp/v4-own-A2` (without the
+  logarithm).
+- Verdict: rejected.
+- What would reopen it: a form that makes no more mistakes per visited node than
+  today's rule at every depth the games reach, counted by an independent judge.
+  First that line has to be tried on a rule that won: so far it has only been
+  held against this loser, and it may turn good rules away as well.
+- Code: `exp/v4-own-A`. The counting code is not published yet.
 
 ### How good our move ordering is, and what each history adds
 

@@ -1335,6 +1335,21 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   35.3, 38.6, 38.2 and 40.8%. **About 3708 +/- 9 on the scale of the CCRL
   Blitz list, v0.2.9 3669 +/- 10; difference +39 +/- 14.** Local estimates;
   no time losses.
+- **Against engines nearer our level** (RubiChess 20240817, Stockfish 12,
+  Seer 2.8.0, Koivisto 9.0), same conditions, 1,440 games each (run
+  51279601656): the same version scores 56.9, 63.2, 64.3 and 68.8% (88-38-234,
+  123-28-209, 127-24-209, 156-21-183, wins-losses-draws), v0.2.9 53.1, 61.0,
+  59.2 and 63.2%. **About 3751 +/- 11, v0.2.9 3720 +/- 11; difference +31
+  +/- 16.** The two sets agree on the gain and differ by about 45 on the
+  level, as they did for 0.2.8: the truth on a list with many opponents is
+  probably between them.
+- One group rebuilt from our own counts, which moves to leave out ("by the
+  hope of the node, not by the look of the move", `exp/worth-looking`
+  `858b5dd`): 0.6 of a ply deeper at 400,000 nodes, and -3.2 +/- 5.8 on the
+  node clock at 10+0.1 (3,076 games, stopped early, H0). Rejected.
+- The second SPSA (list B on top of A, `tune/v3-AB`): +7.0 +/- 5.0, node
+  clock 10+0.1 (4,000 games, H1 of `0 10`); 60+0.6 with the 1,024 wide net
+  is being played.
 - The first SPSA of it (48 constants tuned on `61261ce`, 32,048 games, put
   into this version by name: `tune/v3-A`) is level: +2.7 +/- 5.0, node clock
   10+0.1 (4,000 games).

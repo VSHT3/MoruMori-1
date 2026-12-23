@@ -296,6 +296,8 @@ params! {
     qs_moves = 3, 1, 12, 0.6;
     // Percent of a stand-pat lead over beta that is kept.
     qs_keep = 75, 0, 100, 6.0;
+    // Plies from the first in which quiet checks are tried as well.
+    qs_checks = 2, 1, 8;
 
     // Time: soft limit as a percentage of the per-move budget. It is scaled by
     // tm_share percent less the best move's share of the nodes, and by the
@@ -312,6 +314,13 @@ params! {
     f_blind_ply = 1, 0, 1;
     // Quiescence never drops a recapture for futility.
     f_qs_recapture = 0, 0, 1;
+    // Quiescence tries quiet checks in its first plies.
+    f_qs_checks = 0, 0, 1;
+    // Quiescence leaves out only the captures its picker drops: no margin
+    // against alpha, no limit on their number, no second exchange count.
+    f_qs_plain = 0, 0, 1;
+    // Quiescence in check: no quiet evasion after the first one that holds.
+    f_qs_evasion = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

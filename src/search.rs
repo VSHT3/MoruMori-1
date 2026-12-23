@@ -388,14 +388,16 @@ const ST_KILLER: u8 = 3;
 const ST_GEN_QUIET: u8 = 4;
 const ST_QUIET: u8 = 5;
 const ST_BAD_NOISY: u8 = 6;
-const ST_DONE: u8 = 7;
+const ST_CHECK: u8 = 7;
+const ST_DONE: u8 = 8;
 
 /// The picker compares this many keys at a time.
 const GROUP: usize = 8;
 
 /// Hands out moves one at a time, most promising first, generating each
 /// class only when it is reached: hash move, captures that keep material,
-/// killer, quiet moves by history, losing captures.
+/// killer, quiet moves by history, losing captures. In quiescence: hash move,
+/// captures that keep material and, where asked for, quiet checks.
 struct Picker {
     list: MoveList,
     /// Ordering key of each generated move (`set_score`); slots are written
@@ -409,6 +411,8 @@ struct Picker {
     killer: Move,
     /// Only captures and promotions (unless in check).
     noisy_only: bool,
+    /// After them the quiet checks.
+    checks: bool,
     skip_quiets: bool,
 }
 
@@ -424,6 +428,7 @@ impl Picker {
             tt,
             killer,
             noisy_only,
+            checks: false,
             skip_quiets: false,
         }
     }
@@ -659,7 +664,15 @@ impl Picker {
                 }
                 ST_GOOD_NOISY => {
                     if self.cur == self.end {
-                        self.stage = if self.noisy_only && !pos.in_check() { ST_DONE } else { ST_KILLER };
+                        self.stage = if !self.noisy_only || pos.in_check() {
+                            ST_KILLER
+                        } else if self.checks {
+                            self.cur = self.list.len;
+                            pos.gen_checks(&mut self.list);
+                            ST_CHECK
+                        } else {
+                            ST_DONE
+                        };
                         continue;
                     }
                     let (m, score) = self.pick_best();
@@ -715,6 +728,17 @@ impl Picker {
                     }
                     self.cur += 1;
                     return Some(self.list.get(self.cur - 1));
+                }
+                ST_CHECK => {
+                    if self.cur == self.list.len {
+                        self.stage = ST_DONE;
+                        continue;
+                    }
+                    self.cur += 1;
+                    let m = self.list.get(self.cur - 1);
+                    if pos.see_ge(m, 0) {
+                        return Some(m);
+                    }
                 }
                 _ => return None,
             }
@@ -991,7 +1015,10 @@ impl Worker {
         next
     }
 
-    fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
+    /// Captures and promotions until neither side gains by them, and in the
+    /// first `checks` plies quiet checks: what a stop here overlooks at the
+    /// greatest cost (all moves when in check).
+    fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize, checks: i32) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
         if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
@@ -1061,6 +1088,7 @@ impl Worker {
         let at = in_check.then(|| self.lookup(pos, ply));
         let previous = self.stack[ply + SS - 1].mv;
         let mut picker = Picker::new(tt_move, Move::NONE, true);
+        picker.checks = checks > 0;
         let mut best_move = Move::NONE;
         let mut tried = 0;
         let futility = static_eval + qs_fut();
@@ -1072,10 +1100,10 @@ impl Worker {
             if best > -MATE_IN_MAX {
                 if in_check {
                     // One sound evasion found: quiet alternatives rarely matter.
-                    if !mv.is_noisy() && tried >= 2 {
+                    if !mv.is_noisy() && tried >= 2 - f_qs_evasion() {
                         break;
                     }
-                } else {
+                } else if mv.is_noisy() && f_qs_plain() == 0 {
                     // The capture cannot lift us to alpha even if it is free.
                     let recapture = previous.is_noisy() && mv.to() == previous.to();
                     if !mv.is_promo() && !(recapture && f_qs_recapture() != 0) {
@@ -1096,7 +1124,7 @@ impl Worker {
             }
             let next = self.play(pos, mv, ply);
             tried += 1;
-            let score = -self.qsearch(&next, -beta, -alpha, ply + 1);
+            let score = -self.qsearch(&next, -beta, -alpha, ply + 1, checks - 1);
             if self.stopped {
                 self.keys.pop();
                 return 0;
@@ -1157,7 +1185,7 @@ impl Worker {
         cut_node: bool,
     ) -> i32 {
         if depth <= 0 {
-            return self.qsearch(pos, alpha, beta, ply);
+            return self.qsearch(pos, alpha, beta, ply, f_qs_checks() * qs_checks());
         }
         self.pv_len[ply] = 0;
         self.nodes += 1;
@@ -1359,7 +1387,7 @@ impl Worker {
         if !pv_node && !in_check && !testing {
             // Razoring: so far behind that only tactics could help.
             if eval + razor_margin() * depth + razor_curve() * depth * depth < alpha && alpha < MATE_IN_MAX {
-                let score = self.qsearch(pos, alpha, alpha + 1, ply);
+                let score = self.qsearch(pos, alpha, alpha + 1, ply, f_qs_checks() * qs_checks());
                 if score <= alpha {
                     return score;
                 }
@@ -1434,7 +1462,7 @@ impl Worker {
                     }
                     let next = self.play(pos, mv, ply);
                     self.stack[s].number = 0;
-                    let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
+                    let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1, f_qs_checks() * qs_checks());
                     let d = (depth - 4).max(0);
                     if score >= bar && d > 0 {
                         score = -self.search(&next, -bar, -bar + 1, d, ply + 1, false);

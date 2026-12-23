@@ -748,6 +748,24 @@ impl Position {
         }
     }
 
+    /// Quiet moves of knights, bishops, rooks and queens that attack the
+    /// enemy king from where they land; only when not in check.
+    pub fn gen_checks(&self, list: &mut MoveList) {
+        let us = self.stm;
+        let occ = self.occ();
+        let ksq = self.king_sq(us ^ 1);
+        let (diagonal, straight) = (bishop_attacks(ksq, occ) & !occ, rook_attacks(ksq, occ) & !occ);
+        for (pt, squares) in
+            [(KNIGHT, knight_attacks(ksq) & !occ), (BISHOP, diagonal), (ROOK, straight), (QUEEN, diagonal | straight)]
+        {
+            let mut b = self.piece_bb(us, pt);
+            while b != 0 {
+                let from = pop_lsb(&mut b);
+                list.extend_to(piece_attacks(pt, from, occ) & squares, from, QUIET);
+            }
+        }
+    }
+
     /// Castling is fully legal when this returns true (assuming no check).
     fn can_castle(&self, flag: u16) -> bool {
         let us = self.stm;

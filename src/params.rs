@@ -218,7 +218,7 @@ params! {
     near_malus = 100, 0, 100, 7.0;
     // Where all moves fail, the closest is kept in the hash table as the move
     // to try first if it failed by less than this.
-    near_hint = 0, 0, 100, 4.0;
+    near_hint = 30, 0, 100, 4.0;
     // Effort spared from which a move that did not hurt gets a ply back, and
     // the loss of evaluation from which one loses another.
     again_back = 2880, 1024, 8000, 300.0;

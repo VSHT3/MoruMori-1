@@ -290,11 +290,12 @@ params! {
     // Percent of a stand-pat lead over beta that is kept.
     qs_keep = 75, 0, 100, 6.0;
 
-    // Time: soft limit as a percentage of the per-move budget, and how the
-    // budget shrinks as the best move stays the same.
+    // Time: soft limit as a percentage of the per-move budget. It is spent in
+    // proportion to (tm_share_top - the best move's share of the nodes), all
+    // in percent; tm_share_scale keeps the average where it was.
     tm_soft = 82, 30, 120, 4.0;
-    tm_stability = 5, 0, 10, 0.5;
-    tm_nodes = 139, 80, 220, 7.0;
+    tm_share_top = 105, 101, 200, 2.0;
+    tm_share_scale = 390, 100, 600, 11.0;
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;

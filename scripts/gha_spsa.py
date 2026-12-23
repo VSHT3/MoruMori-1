@@ -121,7 +121,7 @@ def main():
     d.add_argument("--r-end", default="0.04", help="each chain's final learning rate")
     d.add_argument("--hash", type=int, default=32)
     d.add_argument("--minutes", type=int, default=320)
-    d.add_argument("--exclude", default="tm_soft tm_stability tm_nodes")
+    d.add_argument("--exclude", default="tm_soft tm_share_top tm_share_scale")
     c = sub.add_parser("combine")
     c.add_argument("run_ids", nargs="+")
     c.add_argument("--write", action="store_true", help="put the rounded means into src/params.rs")

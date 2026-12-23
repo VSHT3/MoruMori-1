@@ -113,6 +113,7 @@ marked *uncertain*.
 | Doubtful evidence takes no depth (`exp/plain-evidence`): no evaluation after the move and no child's hash bound in the reductions, part plies rounded for the move, stricter hash cuts | arm 1 -9.6 +/- 5.1 node clock 10+0.1 (3,800 games), -8.3 [-19.7, +3.2] at 400,000 nodes; arm 2 (keeps the two signals) -5.6 [-16.6, +5.3] | rejected |
 | A near miss is evidence (`exp/near-miss`): a second look at moves that only just failed, less malus for them, the closest kept in the hash table | the group -27.9 [-53.6, -2.4] at 400,000 nodes (100 pairs); the hash hint alone 0.0 [-10.7, +10.7] (450 pairs) | rejected |
 | The new search (`tune/v3-A`) against the strongest other search with our network | -40.2 [-60.6, -20.0] at 400,000 nodes (139 pairs); before depth-counts -58.9 [-78.3, -39.8] on the same openings; difference +18.7 +/- 27.3 | measurement |
+| Eighteen structural switches of the new search in one two-level design | 2,040 games at 300,000 nodes, +/- 7.6 each: spread of the effects 4.0, noise 3.9 | nothing to choose |
 | Tracing single wrong moves of two good searches | meaningless changes repair 41 to 56 of 112 errors | only finds gross faults |
 
 ### A near miss is evidence, and what tracing single moves can tell
@@ -147,6 +148,30 @@ marked *uncertain*.
   both sides (540 moves, no difference between them seen).
 - A trap on the way: the first 70 pairs of the match said -78, the next 69 -3.
 - Verdict: rejected. Code: `exp/near-miss` (all off), `test/near-hint`.
+
+### Eighteen structural switches of the new search in one design
+
+- Date: 2026-12-23. Alex's agent.
+- What and why: after tracing had failed to choose a next structure, the
+  switches neither SPSA list touches were played against each other on
+  `tune/v3-A`'s constants, a random half of them on against the other half.
+- Measured: 2,040 games at 300,000 nodes a move, Hash 16, book v4, caelestia,
+  +/- 7.6 for each effect. High against low: a ply off at cut nodes without a
+  hash move +6.8, longest extensions on a path 24 against 6 +5.4, the three
+  small terms of reverse futility +5.4, continuation history after a second
+  look +5.4, razoring curve +4.1, recaptures +3.7, hash cuts that teach +3.4,
+  looser quiescence +1.7, hash cuts teaching continuation +1.4, late quiets'
+  place +0.3, killer -1.0, ProbCut from depth 2 -2.0, first-plies history
+  -2.0, 65,536 against 16,384 correction slots -3.1, spread of the variation
+  mark -4.1, the near-miss hint -4.4, the two small correction tables -5.4,
+  pawn history learning at full speed -5.4.
+- Reading: the effects spread by 4.0 (rms), their noise is 3.9: nothing here
+  is known to differ from zero. After 990 games the extremes were +11.6 and
+  -13.7; both shrank to +5.4 and -3.1.
+- The two small correction tables, taken out: 2,349 cycles a node with and
+  without them (caelestia, 12 positions of 800,000 nodes), so not even speed
+  speaks for removing them.
+- Verdict: nothing adopted, nothing removed.
 
 ### `improving` also when the static evaluation reaches beta
 

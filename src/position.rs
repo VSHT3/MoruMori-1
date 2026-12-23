@@ -275,6 +275,9 @@ impl Position {
                 return Err("more pieces than a game can reach".into());
             }
         }
+        if p.pieces[PAWN] & (RANK_1 | RANK_8) != 0 {
+            return Err("pawn on the first or last rank".into());
+        }
         p.stm = match parts.next() {
             Some("w") | None => WHITE,
             Some("b") => BLACK,
@@ -298,8 +301,13 @@ impl Position {
             if b.len() == 2 && (b'a'..=b'h').contains(&b[0]) && (b[1] == b'3' || b[1] == b'6') {
                 let sq = ((b[1] - b'1') * 8 + (b[0] - b'a')) as usize;
                 // Keep the square only if a capture is really available, so
-                // identical positions always hash identically.
-                if pawn_attacks(p.stm ^ 1, sq) & p.pieces[PAWN] & p.colors[p.stm] != 0 {
+                // identical positions always hash identically, and only if a
+                // pawn has just passed it: taking one that is not there
+                // corrupts the board.
+                let passed = relative_rank(p.stm, sq) == 5
+                    && p.board[sq] == NO_PIECE
+                    && p.board[sq ^ 8] == make_piece(p.stm ^ 1, PAWN);
+                if passed && pawn_attacks(p.stm ^ 1, sq) & p.pieces[PAWN] & p.colors[p.stm] != 0 {
                     p.ep = sq as u8;
                 }
             }

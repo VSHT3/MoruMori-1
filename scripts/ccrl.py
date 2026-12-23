@@ -30,16 +30,13 @@ BENCH = 1493920
 
 # Name, compiler flags, processors, and the number of runners that try the
 # build (which processor a runner has is chance); with 0 the build is switched
-# off. BMI2 and AVX-VNNI gained 1-3% over AVX2 (2026-12-23), too little for
-# another file to choose from. The first is the one to use when in doubt:
-# x86-64-v3 = AVX2 plus popcnt, lzcnt, bmi1, fma (every AVX2 processor has
-# them). BMI2 stays off there so that the magic lookup is used, not PEXT,
-# which is microcoded and slow on AMD Zen 1 and 2.
+# off. The first is the one to use when in doubt:
+# x86-64-v3 = AVX2 plus popcnt, lzcnt, bmi1, bmi2, fma, which every AVX2
+# processor has. PEXT, slow on AMD before Zen 3, and AVX-VNNI are chosen as
+# the engine runs (src/attacks.rs, src/nnue_sparse.rs).
 V3, V4 = '-C target-cpu=x86-64-v3 -C target-feature=+crt-static', '-C target-cpu=x86-64-v4 -C target-feature=+crt-static'
 BUILDS = {
-    'avx2': (V3 + ',-bmi2', 'any processor with AVX2 (Intel from 2013, AMD from 2015)', 1),
-    'avx2-bmi2': (V3, 'Intel from Haswell (2013), AMD from Zen 3 (2020)', 0),
-    'avxvnni': (V3 + ',+avxvnni', 'Intel Core from the 12th generation (2021), AMD from Zen 5 (2024)', 0),
+    'avx2': (V3, 'any processor with AVX2 (Intel from 2013, AMD from 2015)', 1),
     'avx512': (V4 + ',+avx512vnni,+avx512vbmi,+avx512vbmi2,+avx512bitalg',
                'AMD from Zen 4 (2022), Intel Ice Lake, Tiger Lake, Rocket Lake (2019-2021) and Xeon from 2021', 6),
 }

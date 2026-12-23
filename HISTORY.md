@@ -69,6 +69,21 @@ a clock that no longer runs dry before a time control.
     (2,000 games, H1).
   - SHA-256 b9712262721a674ea7a99111f005bea39bf632c1fdf0817191e1e0c4367178f4.
 - Bench 1493920.
+- **Correction, written on the day of the release:** this version's search
+  is not free of other engines' work, as we had said. We compared it with
+  public engines rule by rule after the release. The code as a whole is ours,
+  but seven rules had another engine's form or numbers: more time for a
+  falling score (the formula and all five numbers of Obsidian and
+  Alexandria), the bonus for a quiet move that nothing answers and the place
+  of the worst quiets (Stockfish), the depth of ProbCut and a second lesson
+  after a second look (Reckless), one ply kept for the hash move (Reckless,
+  PlentyChess, Pawnocchio), and the vote of several threads (Stockfish; off).
+  The first two came in on 14 and 16 December and are in 0.2.7 to 0.2.9 as
+  well. Several other rules, among them reverse futility and parts of the
+  reductions, are common to many engines, but the author of this search had
+  read Reckless's shortly before writing it, and they show that. The seven
+  are deleted for 0.3.1; the others are worked out anew from our own
+  measurements. The network, its training and its data are not concerned.
 - **Clock:** with moves to go (40 moves in 15 minutes) the time is shared
   among two moves more, and one move takes at most three times its share
   and half the clock. With this search 6 of 104 periods had less than a

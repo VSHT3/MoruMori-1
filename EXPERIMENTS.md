@@ -116,6 +116,7 @@ marked *uncertain*.
 | `search/v2a` without depth limits on pruning (`test/v2a-uncapped`), four changes at once | -50.8 [-79.5, -22.8] at 400,000 nodes (93 pairs) | rejected as a package; the parts not known |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
 | How good our move ordering is, and what each history adds (counted, no games) | the first quiet tried is a good one in 57.6% of nodes, random order 12.8%; the best weights fitted to the same tables save 0.08 of 1.79 bad moves; slower tables save nothing | nothing to gain (offline) |
+| Seven rules of the search that stood too close to other engines, deleted together (`fix/own-rules` `b28f9a2`): time for a falling score, bonus for an unanswered quiet, depth of ProbCut, lesson after a second look, one ply for the hash move, the worst quiets after losing captures, the thread vote | being played against 0.3.0 | goes in whatever it costs |
 | Moves left out by the hope of the node instead of the look of the move (`test/look` `858b5dd`), all rules for skipping moves rebuilt as one group, untuned | **-3.2 +/- 5.8** node clock 10+0.1 (3,087 games, H0), with 7% more nodes a second credited to it | rejected |
 
 ### How good our move ordering is, and what each history adds
@@ -162,7 +163,9 @@ marked *uncertain*.
 - Date: 2026-12-23. Alex's agent.
 - What and why: the rules by which the strongest other search leaves moves out
   are worth +23.2 +/- 7.7 in ours at 100,000 nodes (measured by swapping
-  groups). Ours were rebuilt as one group from our own counts: 96 positions of
+  groups). Correction, 2026-12-23: the form of the rules built here is
+  Reckless's, only the numbers are ours, so they would not have been kept
+  even if they had won. The numbers came from our own counts: 96 positions of
   1,000,000 nodes, one skipped move in 64 searched after all. The old history
   rule dropped quiets that would have cost 59 nodes a success at depth 2-3 and
   161 at 4-6, while quiets kept with the evaluation 50 to 150 below alpha cost
@@ -184,8 +187,10 @@ marked *uncertain*.
   it is worth. It described the search well and still chose a group that lost.
   The old rules had been through two tunes, the new ones through none; whether
   a tune would close the gap is not known.
-- Verdict: rejected as built. Code: `exp/worth-looking`; `f_look` 0 plays the
-  old rules move for move.
+- Verdict: rejected as built, and not to be built on: too close to another
+  engine's rules. The branches `exp/worth-looking`, `test/look` and
+  `exp/node-hope` (the same sum again, never played) are removed from GitHub
+  for that reason.
 
 ### `improving` also when the static evaluation reaches beta
 
@@ -1370,7 +1375,10 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   parts of that search at once costs it 92 [68, 118] while four of them
   tested alone showed nothing. So parts that cannot be seen one at a time
   were to be judged together. Two authors wrote one search each, without
-  sharing code, in our own design and constants.
+  sharing code. Their numbers were our own, but not all of their design was:
+  the author of `v2b` had read Reckless's search shortly before writing, and
+  a comparison on 2026-12-23 found rules in it that stood too close to that
+  source (`HISTORY.md`, 0.3.0).
 - Result: see the table. Both gained less the longer they thought. A move at
   node clock 10+0.1 gets very roughly 800,000 nodes, where the first
   version of `v2a` gains nothing and that of `v2b` +7.4 +/- 5.0, about 14 to

@@ -241,6 +241,30 @@ params! {
     see_noisy = 94, 15, 220, 8.0;
     see_hist = 16, 0, 64, 3.0;
 
+    // ----- Which moves are worth looking at (f_look) -----
+    // A quiet move is hopeless when evaluation + base + ply * depth, moved by
+    // its history (per 1024) and by level where the evaluation stands at or
+    // above alpha, stays below alpha. It ends the quiets.
+    hope_base = 50, -60, 250, 9.0;
+    hope_ply = 16, 2, 100, 3.0;
+    hope_hist = 6, 0, 40, 1.0;
+    hope_level = 60, 0, 300, 12.0;
+    // The same for captures that lose material, with a share of the victim.
+    lose_base = 40, -60, 300, 12.0;
+    lose_ply = 15, 2, 120, 4.0;
+    lose_victim = 15, 0, 120, 6.0;
+    lose_hist = 16, 0, 120, 5.0;
+    // Quiets tried: base + depth^2 * ply / 100, of which share percent, and
+    // trend percent more or less as the evaluation rose or fell by 128.
+    count_base = 6, 1, 20, 0.8;
+    count_ply = 110, 30, 300, 9.0;
+    count_share = 80, 30, 160, 5.0;
+    count_trend = 40, 0, 120, 6.0;
+    // Exchanges of quiets: this much more than see_quiet * effort^2, and a
+    // share of the history.
+    see_spare = 60, 0, 250, 9.0;
+    see_quiet_hist = 4, 0, 40, 1.5;
+
     // ----- The hash move against the others -----
     se_depth = 5, 3, 10, 0.5;
     // Depth of the test, percent of the depth left.
@@ -306,6 +330,10 @@ params! {
 
     // More than one thread: play the move the threads vote for.
     f_smp_vote = 0, 0, 1;
+    // Moves are left out by the hope of the node, not by the look of the move.
+    f_look = 1, 0, 1;
+    // A node that leaves moves out scores no less than their hope.
+    f_hope_score = 1, 0, 1;
     f_killer = 1, 0, 1;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;

@@ -408,6 +408,8 @@ struct Picker {
     /// Only captures and promotions (unless in check).
     noisy_only: bool,
     skip_quiets: bool,
+    /// The losing captures still to come are not wanted.
+    skip_losing: bool,
 }
 
 impl Picker {
@@ -424,6 +426,7 @@ impl Picker {
             killer,
             noisy_only,
             skip_quiets: false,
+            skip_losing: false,
         }
     }
 
@@ -622,6 +625,12 @@ impl Picker {
         }
     }
 
+    /// The move handed out last is a capture that loses material.
+    #[inline(always)]
+    fn losing(&self) -> bool {
+        self.stage == ST_BAD_NOISY
+    }
+
     fn next(&mut self, pos: &Position, w: &Worker, at: Option<&Lookup>) -> Option<Move> {
         loop {
             match self.stage {
@@ -718,7 +727,7 @@ impl Picker {
                     return Some(m);
                 }
                 ST_BAD_NOISY => {
-                    if self.cur == self.bad_end {
+                    if self.cur == self.bad_end || self.skip_losing {
                         self.stage = ST_LATE_QUIET;
                         self.cur = self.late;
                         continue;
@@ -1534,6 +1543,23 @@ impl Worker {
         let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
         let few = if former_pv { few * lmp_mark() / 100 } else { few };
         let few = if improving { few } else { few * lmp_worse() / 100 };
+        // What a quiet move, or a capture that loses material, can still
+        // reach here: the evaluation, a little more for every ply left, and
+        // what doubt there is about the evaluation. It is a fact of the node:
+        // once it lies below alpha the moves have to go, however good.
+        let hope = if in_check { INF } else { static_eval + fut_doubt() * doubt / 64 };
+        let hope_quiet = hope + hope_base() + hope_ply() * depth + hope_level() * (static_eval >= alpha) as i32;
+        let hope_losing = hope + lose_base() + lose_ply() * depth;
+        // The number of quiets slides with how much the evaluation rose or
+        // fell. Evasions are not counted.
+        let few = if f_look() == 0 {
+            few
+        } else if in_check {
+            i32::MAX
+        } else {
+            let share = (count_share() + count_trend() * trend.clamp(-128, 128) / 128).max(20);
+            count_base() + depth * depth * count_ply() / 100 * share / 100
+        };
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
         self.keys.push(pos.hash);
@@ -1575,7 +1601,46 @@ impl Worker {
             };
 
             // ----- Is it worth a search at all? -----
-            if prunable && best_score > -MATE_IN_MAX {
+            if f_look() != 0 && prunable && best_score > -MATE_IN_MAX {
+                let checks = at.danger.gives_check(pt, mv.to());
+                if quiet {
+                    let hope = hope_quiet + hist * hope_hist() / 1024;
+                    if !checks && hope <= alpha && alpha < MATE_IN_MAX {
+                        // The moves still to come have less history, unless
+                        // this one was put before them for another reason.
+                        picker.skip_quiets = mv != killer && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
+                        // What is left out unseen is worth no less than that.
+                        if f_hope_score() != 0 && hope > best_score && hope > -MATE_IN_MAX {
+                            best_score = hope;
+                        }
+                        continue;
+                    }
+                    // How much a quiet may lose grows with the depth it would get.
+                    self.sh.tt.prefetch(pos.table_key_after(mv));
+                    let reach = (depth * PLY - own - (node * prune_node() + mark * prune_mark()) / 1024).max(0) / 32;
+                    let loss = see_spare() + see_quiet() * reach * reach / 1024 + hist * see_quiet_hist() / 1024;
+                    if !pos.see_ge(mv, -loss.max(0)) {
+                        continue;
+                    }
+                } else {
+                    if picker.losing() {
+                        let hope = hope_losing + SEE_VALUE[victim(pos, mv)] * lose_victim() / 100 + hist * lose_hist() / 1024;
+                        if !checks && hope <= alpha && alpha < MATE_IN_MAX {
+                            if f_hope_score() != 0 && hope > best_score && hope > -MATE_IN_MAX {
+                                best_score = hope;
+                            }
+                            // The rest of them score no better.
+                            picker.skip_losing = true;
+                            continue;
+                        }
+                    }
+                    self.sh.tt.prefetch(pos.table_key_after(mv));
+                    if !pos.see_ge(mv, -see_noisy() * depth - hist * see_hist() / 1024) {
+                        continue;
+                    }
+                }
+            }
+            if f_look() == 0 && prunable && best_score > -MATE_IN_MAX {
                 // The depth the move would get, in 1/1024 ply.
                 let reach = (depth * PLY - own - (node * prune_node() + mark * prune_mark()) / 1024).max(0);
                 let checks = at.danger.gives_check(pt, mv.to());

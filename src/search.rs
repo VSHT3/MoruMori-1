@@ -144,8 +144,6 @@ struct Stack {
     cutoffs: i32,
     /// Effort the move at this ply was spared, while its reduced search runs.
     spared: i32,
-    /// Number of the move at this ply in its node (0 when ProbCut made it).
-    number: i32,
     /// The node is or was on a principal variation.
     former_pv: bool,
 }
@@ -160,7 +158,6 @@ const EMPTY_STACK: Stack = Stack {
     threats: 0,
     cutoffs: 0,
     spared: 0,
-    number: 0,
     former_pv: false,
 };
 
@@ -1068,8 +1065,7 @@ impl Worker {
                     }
                 } else {
                     // The capture cannot lift us to alpha even if it is free.
-                    let recapture = previous.is_noisy() && mv.to() == previous.to();
-                    if !mv.is_promo() && !(recapture && f_qs_recapture() != 0) {
+                    if !mv.is_promo() {
                         let gain = futility + SEE_VALUE[victim(pos, mv)] * qs_victim() / 100;
                         if gain <= alpha {
                             best = best.max(gain);
@@ -1201,25 +1197,6 @@ impl Worker {
                     let pt = pos.piece_on(tt_move.from()) * 64 + tt_move.to();
                     let rows = self.cont_rows(ply);
                     self.learn_cont(pt, &rows, bonus);
-                    if hash_main() != 0 {
-                        let threats = Danger::new(pos).by_any;
-                        let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hash_main() / 100;
-                        learn(&mut self.main_hist[main_index(pos.stm, threats, tt_move)], bonus);
-                    }
-                }
-                // The opponent's quiet move that allowed the cut was a poor
-                // one, if it was among the first it tried.
-                if hash_blame() != 0
-                    && e.score >= beta
-                    && !root
-                    && !previous.mv.is_none()
-                    && !previous.mv.is_noisy()
-                    && (1..=2).contains(&previous.number)
-                {
-                    let malus = lesson(depth, malus_mult(), malus_sub(), malus_max()) * hash_blame() / 100;
-                    let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
-                    let rows = self.cont_rows(ply - 1);
-                    self.learn_cont(pt, &rows, -malus);
                 }
                 return e.score;
             }
@@ -1367,7 +1344,6 @@ impl Worker {
                 self.nnue.push_null(ply + 1);
                 self.stack[s].mv = Move::NONE;
                 self.stack[s].cont = CONT_NONE;
-                self.stack[s].number = 0;
                 self.keys.push(pos.hash);
                 let floor = std::mem::replace(&mut self.null_floor, self.keys.len());
                 let mut score = -self.search(&next, -beta, -beta + 1, left, ply + 1, false);
@@ -1416,7 +1392,6 @@ impl Worker {
                         continue;
                     }
                     let next = self.play(pos, mv, ply);
-                    self.stack[s].number = 0;
                     let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
                     let d = (depth - 4).max(0);
                     if score >= bar && d > 0 {
@@ -1475,7 +1450,6 @@ impl Worker {
         let mut node = 0;
         node += eff_cut() * cut_node as i32;
         node += eff_cut_blind() * (cut_node && tt_move.is_none()) as i32;
-        node += eff_all() * !(cut_node || pv_node) as i32;
         node -= eff_in_check() * in_check as i32;
         // How much the node matters: it is, or was, on a principal variation.
         // That says how deep its moves deserve to be searched, not how many
@@ -1516,7 +1490,6 @@ impl Worker {
         let alpha_before = alpha;
         // Quiets after this many moves are left out.
         let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
-        let few = if former_pv { few * lmp_mark() / 100 } else { few };
         let few = if improving { few } else { few * lmp_worse() / 100 };
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
@@ -1601,7 +1574,6 @@ impl Worker {
 
             let next = self.play(pos, mv, ply);
             tried += 1;
-            self.stack[s].number = seen as i32;
             let nodes_before = self.nodes;
             let first = mv == tt_move && test_hash;
             let mut new_depth = depth - 1;
@@ -1631,9 +1603,6 @@ impl Worker {
                         }
                     }
                 }
-                // Late moves are all about equally unlikely: past the first
-                // dozen the number says little more.
-                spared -= eff_many() * (seen as i32 - 12).clamp(0, 32);
                 // On a principal variation, now or before, only a share of
                 // what speaks against a move counts.
                 if spared > 0 {
@@ -1754,7 +1723,7 @@ impl Worker {
                 BOUND_UPPER
             };
             // A refuted move of a principal-variation node belongs to it.
-            let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
+            let keep_pv = former_pv || (!root && bound == BOUND_UPPER && previous.former_pv);
             self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, depth, bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.

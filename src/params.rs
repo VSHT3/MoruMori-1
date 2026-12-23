@@ -80,10 +80,6 @@ params! {
     // Share (1/128) of a lesson the continuation and pawn histories take.
     cont_rate = 123, 12, 128, 7.0;
     pawn_rate = 128, 12, 128, 7.0;
-    // Percent of a cutoff's lesson a cut from the hash table gives the from-to
-    // history, and costs the early quiet move that led into it.
-    hash_main = 0, 0, 100, 5.0;
-    hash_blame = 0, 0, 100, 5.0;
     // Plies of depth added to a cutoff's lesson when the evaluation stood at
     // or below alpha.
     hist_surprise = 1, 0, 4, 0.4;
@@ -93,7 +89,7 @@ params! {
     hist_keep = 91, 40, 100, 3.0;
     // A cutoff from the hash table teaches this percentage of a searched one.
     hist_hash = 40, 0, 120, 6.0;
-    // The swing of the evaluation at which a quiet move earns by itself.
+    // What a quiet move earns for each centipawn of the evaluation's swing.
     hist_swing = 8, 0, 24, 1.0;
 
     // ----- Order of moves -----
@@ -140,16 +136,12 @@ params! {
     // Facts about the node. Positive terms take depth away.
     eff_cut = 2056, 0, 4096, 130.0;
     eff_cut_blind = 483, 0, 3072, 110.0;
-    eff_all = 0, -1024, 2048, 100.0;
     eff_in_check = 426, -1000, 2048, 100.0;
     eff_pv = 994, 0, 6000, 160.0;
     eff_ttpv = 826, 0, 5000, 140.0;
     eff_ttpv_score = 376, -500, 4000, 100.0;
     eff_ttpv_depth = 327, -500, 4000, 100.0;
     eff_worse = 1202, 0, 3072, 110.0;
-    // A node that fails low takes the mark of its parent once more moves than
-    // this were tried.
-    mark_spread = 0, 0, 8;
     // Trend of the evaluation over two plies, per 128 centipawns.
     eff_trend = 187, -300, 1500, 70.0;
     // Size of the correction, per 32 centipawns.
@@ -186,8 +178,6 @@ params! {
     // Quiets after this many moves are spared no more for what is known of
     // themselves than the most spared before.
     eff_last = 16, 6, 255, 1.5;
-    // Given back for each move past the twelfth.
-    eff_many = 0, 0, 24, 2.0;
     // Share (1/128) of the effort spared that late moves get back at a node of
     // the principal variation, and at one that once was.
     eff_pv_share = 43, 0, 128, 8.0;
@@ -214,8 +204,6 @@ params! {
     // How much the variation marks count there on top, against the move: at
     // prune_node they do not count, above it they leave more out.
     prune_mark = 427, -500, 2000, 60.0;
-    // Percent of the late moves a marked node tries.
-    lmp_mark = 100, 40, 150, 5.0;
     // Quiets whose evaluation plus base + mult per ply of effort stays below alpha.
     fut_base = 88, 0, 250, 12.0;
     fut_mult = 74, 15, 200, 6.0;
@@ -301,8 +289,6 @@ params! {
     f_killer = 1, 0, 1;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
-    // Quiescence never drops a recapture for futility.
-    f_qs_recapture = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

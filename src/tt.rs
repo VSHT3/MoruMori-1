@@ -88,6 +88,30 @@ pub struct TTEntry {
     pub pv: bool,
 }
 
+impl TTEntry {
+    /// The stored score answers a search of the window (alpha, beta).
+    #[inline(always)]
+    pub fn settles(&self, alpha: i32, beta: i32) -> bool {
+        match self.bound {
+            BOUND_EXACT => true,
+            BOUND_LOWER => self.score >= beta,
+            BOUND_UPPER => self.score <= alpha,
+            _ => false,
+        }
+    }
+
+    /// `eval`, or the stored score where that is known to be nearer the truth.
+    #[inline(always)]
+    pub fn sharpen(&self, eval: i32) -> i32 {
+        match self.bound {
+            BOUND_EXACT => self.score,
+            BOUND_LOWER => eval.max(self.score),
+            BOUND_UPPER => eval.min(self.score),
+            _ => eval,
+        }
+    }
+}
+
 #[inline(always)]
 fn pack(mv: Move, score: i32, eval: i32, depth: i32, bound: u8, pv: bool, age: u8) -> u64 {
     mv.0 as u64

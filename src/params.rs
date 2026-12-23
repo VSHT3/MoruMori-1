@@ -136,7 +136,7 @@ params! {
     // ----- Effort: how much less than a full ply-by-ply search a move gets -----
     // Everything here is in 1/1024 ply. Base: (base + ln(depth) * ln(moves) / div),
     // in hundredths.
-    eff_quiet_base = 59, -120, 250, 9.0;
+    eff_quiet_base = 114, -120, 250, 9.0;
     eff_quiet_div = 251, 150, 400, 12.0;
     eff_noisy_base = -22, -150, 120, 9.0;
     eff_noisy_div = 336, 200, 550, 16.0;
@@ -230,9 +230,10 @@ params! {
     lmp_base = 3, 0, 12, 0.7;
     lmp_mul = 137, 40, 250, 8.0;
     lmp_worse = 51, 25, 100, 4.0;
-    // History below -(w per ply of effort + spare).
+    // History below -(w per ply of effort + spare). The spare is below zero
+    // since the histories are measured from the middling move.
     hist_prune = 4456, 500, 10000, 350.0;
-    hist_spare = 4390, 0, 20000, 700.0;
+    hist_spare = -1110, -10000, 20000, 700.0;
     // Exchanges: quiets may lose w * effort^2, captures w * depth.
     see_quiet = 21, 3, 60, 2.2;
     see_noisy = 94, 15, 220, 8.0;

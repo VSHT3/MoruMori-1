@@ -1623,6 +1623,12 @@ impl Worker {
             let mut new_depth = depth - 1;
             if first {
                 new_depth += plies(extension, next.hash);
+            } else if gap > 0 {
+                // The hash move stands alone: the line hangs on this node, so
+                // what is searched beside that move is searched deeper too. It
+                // cannot run on: beyond twice the iteration's depth no move
+                // is tested any more.
+                new_depth += plies(se_node(), next.hash);
             }
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;

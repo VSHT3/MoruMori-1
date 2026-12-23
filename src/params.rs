@@ -250,6 +250,8 @@ params! {
     // Extension: one ply, and up to two more as the gap grows to these.
     se_second = 35, 0, 120, 5.0;
     se_third = 148, 0, 600, 12.0;
+    // Added to the other moves of a node whose hash move stands alone.
+    se_node = 0, 0, 2048, 100.0;
     // The gap a PV node asks before the second ply, and what doubt takes off it.
     se_pv = 110, 0, 400, 16.0;
     se_doubt = 32, 0, 256, 12.0;

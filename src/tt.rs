@@ -2,6 +2,7 @@
 //! share between search threads without locks. Each entry stores `key ^ data`
 //! beside `data`, so a torn write simply fails verification.
 
+use crate::pages::Pages;
 use crate::types::*;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 
@@ -18,58 +19,24 @@ const AGE_MASK: u8 = 31;
 #[repr(align(64))]
 struct Bucket([[AtomicU64; 2]; BUCKET_ENTRIES]);
 
-/// The bucket array, all zero bytes (a valid empty table). On Linux a table
-/// of 2 MiB or more is aligned to 2 MiB and marked for transparent huge pages
-/// before its first touch, which removes most of the processor's page-table
-/// misses on a large table; it cannot change what a search does.
+/// The bucket array, all zero bytes (a valid empty table), in large pages
+/// where the system gives them.
 struct Table {
-    ptr: std::ptr::NonNull<Bucket>,
+    memory: Pages,
     len: usize,
-    layout: std::alloc::Layout,
-}
-
-// Only atomics live behind the pointer, so the table is shared like a slice of them.
-unsafe impl Send for Table {}
-unsafe impl Sync for Table {}
-
-#[cfg(target_os = "linux")]
-unsafe extern "C" {
-    fn madvise(addr: *mut core::ffi::c_void, len: usize, advice: i32) -> i32;
 }
 
 impl Table {
     fn new(len: usize) -> Table {
-        const HUGE: usize = 2 << 20;
-        let bytes = len * std::mem::size_of::<Bucket>();
-        let huge = cfg!(target_os = "linux") && bytes >= HUGE;
-        let align = if huge { HUGE } else { std::mem::align_of::<Bucket>() };
-        let layout = std::alloc::Layout::from_size_align(bytes, align).unwrap();
-        unsafe {
-            let p = if huge { std::alloc::alloc(layout) } else { std::alloc::alloc_zeroed(layout) };
-            if p.is_null() {
-                std::alloc::handle_alloc_error(layout);
-            }
-            if huge {
-                // MADV_HUGEPAGE; a refusal only costs the speed-up.
-                #[cfg(target_os = "linux")]
-                madvise(p.cast(), bytes, 14);
-                std::ptr::write_bytes(p, 0, bytes);
-            }
-            Table { ptr: std::ptr::NonNull::new_unchecked(p.cast()), len, layout }
-        }
+        const { assert!(std::mem::align_of::<Bucket>() == 64) };
+        Table { memory: Pages::zeroed(len * std::mem::size_of::<Bucket>()), len }
     }
 }
 
 impl std::ops::Deref for Table {
     type Target = [Bucket];
     fn deref(&self) -> &[Bucket] {
-        unsafe { std::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
-    }
-}
-
-impl Drop for Table {
-    fn drop(&mut self) {
-        unsafe { std::alloc::dealloc(self.ptr.as_ptr().cast(), self.layout) }
+        unsafe { std::slice::from_raw_parts(self.memory.as_ptr().cast(), self.len) }
     }
 }
 
@@ -164,10 +131,14 @@ impl TT {
         TT { buckets: Table::new(n), age: AtomicU8::new(0) }
     }
 
+    pub fn in_large_pages(&self) -> bool {
+        self.buckets.memory.large_on_windows()
+    }
+
     /// Empties the table. Must not run while a search uses it.
     pub fn clear(&self) {
         let bytes = self.buckets.len() * std::mem::size_of::<Bucket>();
-        let p = self.buckets.ptr.as_ptr().cast::<u8>();
+        let p = self.buckets.memory.as_ptr();
         // SAFETY: the table owns `bytes` bytes of atomics, for which all
         // zero is a valid value, and no other thread accesses them now.
         // Data generation clears its table for every game, a few percent of

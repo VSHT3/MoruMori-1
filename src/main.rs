@@ -6,6 +6,7 @@ mod datagen;
 mod eval;
 mod journal;
 mod nnue;
+mod pages;
 mod params;
 mod play;
 mod position;

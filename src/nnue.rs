@@ -243,33 +243,15 @@ fn fill(net: &mut Network, body: &[u8], qb: i32) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-unsafe extern "C" {
-    fn madvise(addr: *mut core::ffi::c_void, len: usize, advice: i32) -> i32;
-}
-
 fn install(net: Box<Network>) {
-    // On Linux the weights move to memory aligned to 2 MiB and marked for
-    // transparent huge pages, so that the input weights, read at random
-    // rows, cost far fewer page-table misses.
-    #[cfg(target_os = "linux")]
-    let net = unsafe {
-        const HUGE: usize = 2 << 20;
-        let bytes = std::mem::size_of::<Network>().next_multiple_of(HUGE);
-        let layout = std::alloc::Layout::from_size_align(bytes, HUGE).unwrap();
-        let p = std::alloc::alloc(layout);
-        if p.is_null() {
-            std::alloc::handle_alloc_error(layout);
-        }
-        // MADV_HUGEPAGE before the first touch; a refusal only costs the speed-up.
-        madvise(p.cast(), bytes, 14);
-        std::ptr::copy_nonoverlapping(&*net as *const Network, p.cast::<Network>(), 1);
-        p.cast::<Network>()
-    };
-    #[cfg(not(target_os = "linux"))]
-    let net = Box::into_raw(net);
-    // Earlier networks are leaked on purpose: a search may still hold one.
-    NETWORK.store(net, Relaxed);
+    // The input weights are read at random rows: large pages where the
+    // system gives them. Earlier networks are leaked on purpose: a search
+    // may still hold one.
+    const { assert!(std::mem::align_of::<Network>() <= 64) };
+    let memory = std::mem::ManuallyDrop::new(crate::pages::Pages::zeroed(std::mem::size_of::<Network>()));
+    let place = memory.as_ptr().cast::<Network>();
+    unsafe { std::ptr::copy_nonoverlapping(&*net as *const Network, place, 1) };
+    NETWORK.store(place, Relaxed);
 }
 
 /// Load the network named by the MORUMORI_NET environment variable

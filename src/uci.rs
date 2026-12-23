@@ -244,6 +244,8 @@ fn perft_divide(pos: &Position, depth: u32) {
 
 pub fn run() {
     let mut engine = Engine::new(DEFAULT_HASH, 1);
+    // The hash size last reported as being in large pages.
+    let mut told_mb = 0;
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         let tokens: Vec<&str> = line.split_whitespace().collect();
@@ -261,7 +263,12 @@ pub fn run() {
                 crate::params::print_uci_options();
                 println!("uciok");
             }
-            "isready" => println!("readyok"),
+            "isready" => {
+                if engine.shared.tt.in_large_pages() && std::mem::replace(&mut told_mb, engine.hash_mb) != engine.hash_mb {
+                    println!("info string {} MB of hash in large pages", engine.hash_mb);
+                }
+                println!("readyok");
+            }
             "ucinewgame" => engine.new_game(),
             "setoption" => {
                 let name_at = tokens.iter().position(|&t| t == "name");

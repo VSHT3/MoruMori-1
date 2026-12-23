@@ -71,6 +71,8 @@ params! {
     hist_mult = 416, 100, 900, 25.0;
     hist_sub = 229, -200, 700, 30.0;
     hist_max = 2348, 1000, 5000, 160.0;
+    // Percent added to the lesson of a quiet that cut after a second look.
+    again_lesson = 0, 0, 400;
     malus_mult = 433, 100, 900, 25.0;
     malus_sub = 200, -200, 700, 30.0;
     malus_max = 2230, 800, 5000, 160.0;
@@ -247,6 +249,9 @@ params! {
     // The gap a PV node asks before the second ply, and what doubt takes off it.
     se_pv = 110, 0, 400, 16.0;
     se_doubt = 32, 0, 256, 12.0;
+    // Least depth the hash move of a principal-variation node is searched to,
+    // within the iteration's depth.
+    line_least = 0, 0, 8;
     // Longer extensions allowed on one path.
     se_most = 10, 4, 40, 2.0;
     // Taken off when the others hold as well.
@@ -277,6 +282,10 @@ params! {
     probcut_depth = 4, 1, 8, 0.5;
     probcut_margin = 168, 40, 400, 14.0;
     probcut_better = 30, 0, 150, 8.0;
+    // Plies the confirming search is shallower than the node; none is asked
+    // for once quiescence stands this far above the bar.
+    probcut_back = 4, 2, 100;
+    probcut_sure = 30000, 0, 30000;
     // A nearly deep enough hash score this far above beta is believed.
     hash_far = 271, 60, 900, 25.0;
 

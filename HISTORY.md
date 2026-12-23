@@ -69,6 +69,13 @@ a clock that no longer runs dry before a time control.
     (2,000 games, H1).
   - SHA-256 b9712262721a674ea7a99111f005bea39bf632c1fdf0817191e1e0c4367178f4.
 - Bench 1493920.
+- **Correction (same day):** a check of our own found seven small rules in
+  this search that were too close to other engines: extra time for a falling
+  score (Obsidian, Alexandria), the bonus for an unanswered quiet move, the
+  place of the worst quiets and the thread vote, which was off (Stockfish),
+  the depth of ProbCut, a lesson after a second look and one ply for the hash
+  move (Reckless). The first two are also in 0.2.8 and 0.2.9, the second in
+  0.2.7. They are removed in 0.3.1 and redone from our own measurements.
 - **Clock:** with moves to go (40 moves in 15 minutes) the time is shared
   among two moves more, and one move takes at most three times its share
   and half the clock. With this search 6 of 104 periods had less than a
@@ -479,7 +486,9 @@ constants are re-tuned (SPSA).
   we answered on 2026-12-16 (11:05 UTC, text agreed by both sides): yes,
   AI coding agents wrote most of the code with the two of us directing;
   every change is kept or dropped on matches between our own builds; no
-  code or weights from other engines. Most CCRL testers prefer engines
+  code or weights from other engines. (The last was not right: the source
+  already held a time rule with another engine's formula and numbers,
+  switched off, and the weight of its thread vote; see 0.3.0.) Most CCRL testers prefer engines
   with little LLM help, so testing may take longer. Nothing of 0.2.5 is
   public: the forum post links 0.2.3, and a public link needs "publish for
   CCRL". The exe Graham has still defaults to Move Overhead 10.

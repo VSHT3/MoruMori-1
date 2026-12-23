@@ -41,8 +41,8 @@ SIBLING_FLAG = 8    # a position beside a game, not of it (datagen `siblings`)
 QA, SCALE = 255, 400
 OUTPUT_BUCKETS = 8
 MAGIC, VERSION, HEADER = b"MGNA", 2, 64
-# Feature weights are stored in 255ths as 16-bit integers; this bound keeps
-# the sum of 32 of them from overflowing.
+# Feature weights are stored in 255ths as 16-bit integers; the sum of 32 of
+# them could not overflow up to 4.0. 1.98 is the default of the trainer bullet.
 FT_CLIP = 1.98
 # Output weights are stored as integers of at most 127 in QB-ths, where QB is
 # chosen at export to use that range fully. Bounding them keeps QB >= 128.

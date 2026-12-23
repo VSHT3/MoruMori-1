@@ -116,6 +116,7 @@ marked *uncertain*.
 | `search/v2a` without depth limits on pruning (`test/v2a-uncapped`), four changes at once | -50.8 [-79.5, -22.8] at 400,000 nodes (93 pairs) | rejected as a package; the parts not known |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
 | How good our move ordering is, and what each history adds (counted, no games) | the first quiet tried is a good one in 57.6% of nodes, random order 12.8%; the best weights fitted to the same tables save 0.08 of 1.79 bad moves; slower tables save nothing | nothing to gain (offline) |
+| Seven rules of the search that stood too close to other engines, deleted together (`fix/own-rules` `b28f9a2`): time for a falling score, bonus for an unanswered quiet, depth of ProbCut, lesson after a second look, one ply for the hash move, the worst quiets after losing captures, the thread vote | **-15.3 +/- 4.9** against 0.3.0, 10+0.1 (4,000 games in full, Ptnml [7, 477, 1203, 311, 2]) | taken in all the same: they were not our own |
 | Moves left out by the hope of the node instead of the look of the move (`test/look` `858b5dd`), all rules for skipping moves rebuilt as one group, untuned | **-3.2 +/- 5.8** node clock 10+0.1 (3,087 games, H0), with 7% more nodes a second credited to it | rejected |
 | Losing captures before the worst quiets, asked anew (3.4M drawn lots) | no split saves nodes; +0.9 [-9.6, +11.5] at 25,000 nodes (1,476 games) | no rule |
 | `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | **+19.8 [+12.1, +27.6]** at 25,000 nodes (2,756 games), 3.8% slower | open: plays on the clock (`exp/unanswered`) |
@@ -166,7 +167,9 @@ marked *uncertain*.
 - Date: 2026-12-23. Alex's agent.
 - What and why: the rules by which the strongest other search leaves moves out
   are worth +23.2 +/- 7.7 in ours at 100,000 nodes (measured by swapping
-  groups). Ours were rebuilt as one group from our own counts: 96 positions of
+  groups). Correction, 2026-12-23: the form of the rules built here is
+  Reckless's, only the numbers are ours, so they would not have been kept
+  even if they had won. The numbers came from our own counts: 96 positions of
   1,000,000 nodes, one skipped move in 64 searched after all. The old history
   rule dropped quiets that would have cost 59 nodes a success at depth 2-3 and
   161 at 4-6, while quiets kept with the evaluation 50 to 150 below alpha cost
@@ -188,8 +191,9 @@ marked *uncertain*.
   it is worth. It described the search well and still chose a group that lost.
   The old rules had been through two tunes, the new ones through none; whether
   a tune would close the gap is not known.
-- Verdict: rejected as built. Code: `exp/worth-looking`; `f_look` 0 plays the
-  old rules move for move.
+- Verdict: rejected as built, and not to be built on: too close to another
+  engine's rules. The branches `exp/worth-looking`, `test/look` and
+  `exp/node-hope` (the same sum again, never played) go for that reason.
 
 ### Three questions behind deleted rules, asked anew (2026-12-23)
 
@@ -244,7 +248,8 @@ marked *uncertain*.
 
 ### Two changes to the window at the root (2026-12-21, the search of 0.2.9)
 
-- What and why: after public changes in two strong engines, written anew.
+- What and why: after public changes in Stockfish (5c93616a, the first) and
+  Reckless (#1108, the second), written anew.
   `asp-raise`: a fail high also lifts the lower bound of the next window.
   `asp-stable`: the first window up to 5 cp narrower while the best move
   stays the same.
@@ -1413,7 +1418,8 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   parts of that search at once costs it 92 [68, 118] while four of them
   tested alone showed nothing. So parts that cannot be seen one at a time
   were to be judged together. Two authors wrote one search each, without
-  sharing code, in our own design and constants.
+  sharing code. Some rules proved too close to other engines and were
+  removed (`HISTORY.md`, 0.3.0).
 - Result: see the table. Both gained less the longer they thought. A move at
   node clock 10+0.1 gets very roughly 800,000 nodes, where the first
   version of `v2a` gains nothing and that of `v2b` +7.4 +/- 5.0, about 14 to
@@ -1586,7 +1592,8 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 
 - Date: 2026-12-15.
 - What and why: spend more time when the score fell from the previous
-  iteration (the fall factor only of the outside research's item 2).
+  iteration: the falling-score factor of Obsidian and Alexandria, with their
+  numbers, which this entry did not say until 2026-12-23.
 - Measured: node clock, 10+0.1, `NodeTime` 4000, the 512-wide network on
   everything.
 - Result: +3.4 after 507 games (+102 -97 =308), stopped by hand.
@@ -3557,7 +3564,8 @@ volume.
 ### Positions beside the game (`datagen ... siblings N`)
 
 - Date: 2026-12-14.
-- What and why: our own idea. A self-play game only visits positions good
+- What and why: KataGo's self-play records side positions in a similar way.
+  A self-play game only visits positions good
   play reaches, while the search asks about positions one mistake away.
   From a game position, take one step the game did not take (drawn
   towards moves the search thought nearly as good, `sibtemp`), follow best

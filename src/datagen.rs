@@ -40,7 +40,9 @@ pub const EXPLORED_FLAG: u8 = 4;
 /// played from it, so it always carries EXPLORED_FLAG as well.
 pub const SIBLING_FLAG: u8 = 8;
 
-/// Layout (little-endian):
+/// Layout (little-endian). Bytes 0 to 26 have the fields of bulletformat's
+/// `ChessBoard` (Jamie Whiting, MIT) in the same order, with our own piece
+/// codes and seen from White:
 ///   0..8    occupancy bitboard
 ///   8..24   one 4-bit piece code (colour * 6 + type) per occupied square,
 ///           in ascending square order, low nibble first

@@ -221,7 +221,8 @@ const PAIRS: [[u32; 256]; 2] = {
 /// One change of the threat set, the same for both views: attacker's square
 /// (bits 0-5), target's square (bits 8-13), attacker and target piece codes
 /// (bits 16-23, attacker << 4 | target), and in bit 31 whether the threat
-/// appeared (1) or disappeared (0).
+/// appeared (1) or disappeared (0). The bit positions are those of
+/// Stockfish's `DirtyThreat`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Delta(pub u32);
 

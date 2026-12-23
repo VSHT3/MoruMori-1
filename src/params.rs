@@ -226,7 +226,13 @@ params! {
     fut_base = 88, 0, 250, 12.0;
     fut_mult = 74, 15, 200, 6.0;
     fut_doubt = 40, 0, 512, 24.0;
-    // Captures: the same with the victim added.
+    // The other form (f_node_hope): evaluation + base + ply * depth, more by
+    // level where the evaluation stands at alpha, moved by history per 1024.
+    hope_base = 50, -60, 250, 9.0;
+    hope_ply = 16, 2, 100, 3.0;
+    hope_hist = 10, 0, 40, 1.0;
+    hope_level = 60, 0, 300, 12.0;
+    // Captures: the old form with the victim added.
     cfut_base = 251, 0, 600, 24.0;
     cfut_mult = 200, 30, 500, 18.0;
     // Late moves: (base + depth^2) * mul / 100, less when not improving.
@@ -308,6 +314,8 @@ params! {
 
     // More than one thread: play the move the threads vote for.
     f_smp_vote = 0, 0, 1;
+    // Quiet futility asks what the node can hope for, not the depth of the move.
+    f_node_hope = 1, 0, 1;
     f_killer = 1, 0, 1;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;

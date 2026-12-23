@@ -1,5 +1,7 @@
 mod attacks;
 mod bench;
+#[cfg(target_arch = "x86_64")]
+mod cpu;
 mod datagen;
 mod eval;
 mod journal;

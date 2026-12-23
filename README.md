@@ -45,6 +45,14 @@ read-only and runs release tests, full perft, UCI clock/NNUE checks and
 the benchmark on Windows. The artifact and preview link are not for
 testers. If the artifact expires, prepare builds it again.
 
+Besides the AVX2 executable, the one to hand in and to use when in doubt,
+the workflow makes the same engine for processors with AVX-512, in a ZIP of
+its own. Both pass the same steps on a runner that has the instructions; if
+none could test the AVX-512 one, it is left out. Recipes for two more builds
+stand in the script (`BUILDS`), switched off. On a processor without its
+instructions an executable prints one line on its error output and exits
+with code 1 (`src/cpu.rs`). A new network needs its size and bench in the script.
+
 `python3 scripts/ccrl.py publish` uploads the tested ZIP to the signed-in
 publisher's separate `MoruMori-1-releases` repository. It creates that
 binary-only repository if needed and verifies the anonymous download

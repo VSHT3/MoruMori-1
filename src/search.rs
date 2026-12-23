@@ -1521,11 +1521,16 @@ impl Worker {
         let mut seen = 0usize;
         let mut tried = 0usize;
         let mut raised = 0;
+        // Moves looked at again because they only just failed, and the move
+        // that came closest of all.
+        let mut nears = 0;
+        let mut nearest = (alpha - near_hint(), Move::NONE);
         // The most a quiet among the first `eff_last` moves was spared for
         // what is known of itself: later ones are spared no more than that.
         let mut most_own = i32::MIN;
         let mut looks = 0;
         let mut quiets = [Move::NONE; 64];
+        let mut just_failed = [false; 64];
         let mut noisies = [Move::NONE; 32];
         let (mut n_quiets, mut n_noisies) = (0, 0);
         let tt_noisy = tt_move.is_noisy();
@@ -1675,6 +1680,25 @@ impl Worker {
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
                         looks += 1;
                     }
+                } else if near_margin() > 0
+                    && score > alpha - near_margin()
+                    && d < new_depth
+                    && depth >= near_depth()
+                    && nears < near_most()
+                    && alpha.abs() < MATE_IN_MAX
+                    && !self.stopped
+                {
+                    // It only just failed, and at less than its full depth:
+                    // of the moves of a node those are the likeliest to turn
+                    // out good. Give back a share of what it was spared.
+                    nears += 1;
+                    let deeper = (d + ((new_depth - d) * near_share() + 99) / 100).min(new_depth);
+                    score = -self.search(&next, -alpha - 1, -alpha, deeper, ply + 1, true);
+                    looks += 1;
+                    if score > alpha && deeper < new_depth && !self.stopped {
+                        score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
+                        looks += 1;
+                    }
                 }
             } else if !pv_node || seen > 1 {
                 let d = new_depth - (mv != tt_move && spared > eff_first()) as i32;
@@ -1716,9 +1740,13 @@ impl Worker {
                     }
                 }
             }
+            if best_move.is_none() && score > nearest.0 {
+                nearest = (score, mv);
+            }
             if mv != best_move {
                 if quiet && n_quiets < quiets.len() {
                     quiets[n_quiets] = mv;
+                    just_failed[n_quiets] = score > alpha - near_margin();
                     n_quiets += 1;
                 } else if !quiet && n_noisies < noisies.len() {
                     noisies[n_noisies] = mv;
@@ -1756,8 +1784,10 @@ impl Worker {
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
                 let malus = lesson(malus_mult(), malus_sub(), malus_max());
                 self.learn_quiet(pos, best_move, &at, bonus);
-                for &q in &quiets[..n_quiets] {
-                    self.learn_quiet(pos, q, &at, -malus);
+                for (&q, &near) in quiets[..n_quiets].iter().zip(&just_failed) {
+                    // A move that only just failed was not a bad one.
+                    let share = if near { near_malus() } else { 100 };
+                    self.learn_quiet(pos, q, &at, -malus * share / 100);
                 }
                 if looks > 1 {
                     let pt = pos.piece_on(best_move.from()) * 64 + best_move.to();
@@ -1800,7 +1830,10 @@ impl Worker {
             };
             // A refuted move of a principal-variation node belongs to it.
             let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
-            self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, depth, bound, keep_pv, ply);
+            // Where every move failed, the one that came closest is the first
+            // to try next time.
+            let kept = if best_move.is_none() && near_hint() > 0 { nearest.1 } else { best_move };
+            self.sh.tt.store(pos.table_key(), kept, best_score, raw_eval, depth, bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.
             if !in_check

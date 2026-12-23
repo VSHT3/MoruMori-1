@@ -207,6 +207,18 @@ params! {
     // After a reduced search beats alpha: margins for a ply more or less.
     again_deeper = 41, 5, 150, 6.0;
     again_shallower = 8, 0, 60, 3.0;
+    // A first look that fails by less than margin is followed by another with
+    // share percent of the plies it was spared, from this depth on and for at
+    // most so many moves of a node.
+    near_margin = 0, 0, 60, 2.5;
+    near_share = 50, 20, 100, 6.0;
+    near_depth = 6, 3, 14, 0.7;
+    near_most = 4, 1, 16, 0.6;
+    // Percent of the malus such a quiet gets when another move cuts.
+    near_malus = 100, 0, 100, 7.0;
+    // Where all moves fail, the closest is kept in the hash table as the move
+    // to try first if it failed by less than this.
+    near_hint = 0, 0, 100, 4.0;
     // Effort spared from which a move that did not hurt gets a ply back, and
     // the loss of evaluation from which one loses another.
     again_back = 2880, 1024, 8000, 300.0;

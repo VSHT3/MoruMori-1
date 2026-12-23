@@ -809,7 +809,7 @@ class RecordFile:
                 self.start = first + int(sel[rank])
                 if args.min_ply:
                     early_before += int((plies(data[:rank]) < args.min_ply).sum())
-        self.held = np.concatenate(held)[:head] if held else np.empty((0, RECORD), np.uint8)
+        self.held = np.concatenate(held)[:head].copy() if held else np.empty((0, RECORD), np.uint8)
         self.skipped = sum(early) - early_before
         self.train = kept - head - self.skipped
 

@@ -315,7 +315,7 @@ params! {
     // More than one thread: play the move the threads vote for.
     f_smp_vote = 0, 0, 1;
     // Quiet futility asks what the node can hope for, not the depth of the move.
-    f_node_hope = 1, 0, 1;
+    f_node_hope = 0, 0, 1;
     f_killer = 1, 0, 1;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;

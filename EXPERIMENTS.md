@@ -116,7 +116,7 @@ marked *uncertain*.
 | `search/v2a` without depth limits on pruning (`test/v2a-uncapped`), four changes at once | -50.8 [-79.5, -22.8] at 400,000 nodes (93 pairs) | rejected as a package; the parts not known |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
 | How good our move ordering is, and what each history adds (counted, no games) | the first quiet tried is a good one in 57.6% of nodes, random order 12.8%; the best weights fitted to the same tables save 0.08 of 1.79 bad moves; slower tables save nothing | nothing to gain (offline) |
-| Seven rules of the search that stood too close to other engines, deleted together (`fix/own-rules` `b28f9a2`): time for a falling score, bonus for an unanswered quiet, depth of ProbCut, lesson after a second look, one ply for the hash move, the worst quiets after losing captures, the thread vote | being played against 0.3.0 | goes in whatever it costs |
+| Seven rules of the search that stood too close to other engines, deleted together (`fix/own-rules` `b28f9a2`): time for a falling score, bonus for an unanswered quiet, depth of ProbCut, lesson after a second look, one ply for the hash move, the worst quiets after losing captures, the thread vote | **-15.3 +/- 4.9** against 0.3.0, 10+0.1 (4,000 games in full, Ptnml [7, 477, 1203, 311, 2]) | taken in all the same: they were not our own |
 | Moves left out by the hope of the node instead of the look of the move (`test/look` `858b5dd`), all rules for skipping moves rebuilt as one group, untuned | **-3.2 +/- 5.8** node clock 10+0.1 (3,087 games, H0), with 7% more nodes a second credited to it | rejected |
 
 ### How good our move ordering is, and what each history adds

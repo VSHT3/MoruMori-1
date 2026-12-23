@@ -5,7 +5,9 @@
       --new-bench N --base-bench N [--new-net URL|FILE|-] [--base-net ...] \
       [--tc 60+0.6] [--hash 256] [--shards 20] [--pairs 50] [--seed S] [--equal-nodes]
   scripts/gha_match.py combine RUN_ID [RUN_ID ...] [--elo0 0 --elo1 20]
+  scripts/gha_match.py watch RUN_ID [--elo0 0 --elo1 20] [--dry-run]
   scripts/gha_match.py stats LL LD DD+WL WD WW [--elo0 0 --elo1 20]
+  scripts/gha_match.py tally [--elo0 0 --elo1 20] LOG ...
   scripts/gha_match.py summarize ...     (run by the workflow in each shard)
 
 dispatch starts the workflow (one job per shard, each playing `pairs` game
@@ -19,6 +21,14 @@ adds the pentanomials and prints Elo, normalised Elo and the SPRT LLR as
 fastchess computes them (model=normalized, alpha = beta = 0.05). stats does
 the same for counts given on the command line, in fastchess's Ptnml(0-2)
 order: from the first engine's view, pairs scoring 0, 0.5, 1, 1.5, 2.
+
+watch is the sequential test over a running match: the shards publish their
+log at every tenth of their games, watch adds the finished pairs up, and as
+soon as the LLR leaves (-2.94, 2.94) it cancels the run and combines what is
+there. If the bounds are never reached the match plays to its end, which is
+the cap. tally does the sums for any set of fastchess logs, finished or not
+(the second lane stops itself with it). The Elo of a match that stopped early
+leans towards the verdict: use it for the decision, never publish it.
 """
 import argparse
 import datetime
@@ -27,6 +37,7 @@ import hashlib
 import json
 import math
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -128,15 +139,92 @@ def llr_pentanomial(ptnml, elo0, elo1):
     return _llr_normalized(total, (0.0, 0.25, 0.5, 0.75, 1.0), probs, t0, t1)
 
 
-def report(ptnml, elo0, elo1, alpha=0.05, beta=0.05):
+LLR_BOUND = math.log(0.95 / 0.05)  # alpha = beta = 0.05, both sides
+MIN_PAIRS = 400  # no stop before this: an estimate from fewer pairs is no use to anyone later
+
+
+def decided(ptnml, elo0, elo1):
+    """1 (H1), -1 (H0) or 0 (play on) for a match looked at while it runs."""
+    if sum(ptnml) < MIN_PAIRS:
+        return 0
+    llr = llr_pentanomial(ptnml, elo0, elo1)
+    return 1 if llr >= LLR_BOUND else -1 if llr <= -LLR_BOUND else 0
+
+
+def less_bias(ptnml, elo0, elo1, cap, looks=30, walks=4000):
+    """Elo of a match the test stopped, with the pull of stopping taken out:
+    the true value at which matches under the same bounds and cap would show
+    the measured one on average (Whitehead 1986), by simulated walks."""
+    elo, elo_err, nelo, nelo_err = elo_pentanomial(ptnml)
+    sd, mid = NELO_SCALE / math.sqrt(2), (elo0 + elo1) / 2
+    edge = LLR_BOUND * sd * sd / (elo1 - elo0)
+    ns = sorted({max(MIN_PAIRS, round(cap * (i + 1) / looks)) for i in range(looks)})
+    rng = random.Random(1)
+    noise = [[rng.gauss(0, 1) for _ in ns] for _ in range(walks)]
+    steps = [(n, sd * math.sqrt(n - m)) for m, n in zip([0] + ns, ns)]
+
+    def shown(true):
+        total = 0.0
+        for walk in noise:
+            s = 0.0
+            for (n, scale), z in zip(steps, walk):
+                s += z * scale
+                if abs(s + n * (true - mid)) >= edge:
+                    break
+            total += s / n
+        return true + total / walks
+
+    lo, hi = nelo - 60, nelo + 60
+    for _ in range(12):
+        x = (lo + hi) / 2
+        lo, hi = (x, hi) if shown(x) < nelo else (lo, x)
+    return elo + (lo - nelo) * elo_err / nelo_err
+
+
+def report(ptnml, elo0, elo1, cap=0):
+    """Print the result; cap = the planned pairs of a match stopped early."""
     pairs = sum(ptnml)
     elo, elo_err, nelo, nelo_err = elo_pentanomial(ptnml)
     llr = llr_pentanomial(ptnml, elo0, elo1)
-    lower, upper = math.log(beta / (1 - alpha)), math.log((1 - beta) / alpha)
+    lower, upper = -LLR_BOUND, LLR_BOUND
     verdict = "H1 (accept)" if llr >= upper else "H0 (reject)" if llr <= lower else "continue"
     print(f"Ptnml(0-2): {list(ptnml)}, {pairs} pairs, {2 * pairs} games")
     print(f"Elo: {elo:.2f} +/- {elo_err:.2f}, nElo: {nelo:.2f} +/- {nelo_err:.2f}")
     print(f"LLR: {llr:.2f} ({lower:.2f}, {upper:.2f}) [{elo0:g}, {elo1:g}] normalized: {verdict}")
+    if cap:
+        print(f"STOPPED EARLY after {pairs} of {cap} pairs. A test stops on a lucky (or unlucky) stretch, so the Elo "
+              f"above leans towards the verdict; without that about {less_bias(ptnml, elo0, elo1, cap):+.1f}. "
+              "For the decision only, not to be published.")
+
+
+def tally(paths):
+    """Games finished so far in fastchess logs, one log per shard, from new's
+    view: (ptnml of the complete pairs, wins, losses, draws, time forfeits).
+    fastchess -repeat plays opening k as games 2k-1 and 2k."""
+    ptnml, wld, forfeits = [0] * 5, [0] * 3, 0
+    for path in paths:
+        half = {}
+        for no, white, result, why in re.findall(
+                r"^Finished game (\d+) \((\w+) vs \w+\): (1-0|0-1|1/2-1/2) \{(.*)\}",
+                open(path, encoding="utf-8", errors="replace").read(), re.M):
+            points = 1 if "/" in result else 2 * ((result == "1-0") == (white == "new"))
+            wld[(1, 2, 0)[points]] += 1
+            forfeits += "loses on time" in why
+            k = (int(no) - 1) // 2
+            if k in half:
+                ptnml[half.pop(k) + points] += 1
+            else:
+                half[k] = points
+    return ptnml, *wld, forfeits
+
+
+def tally_cmd(a):
+    ptnml, w, l, d, forfeits = tally(a.logs)
+    if a.short:  # for lane2.sh: decision, wins, losses, draws, forfeits, ptnml
+        print(decided(ptnml, a.elo0, a.elo1), w, l, d, forfeits, *ptnml)
+        return
+    print(f"Games: {w + l + d}, Wins: {w}, Losses: {l}, Draws: {d}, time forfeits {forfeits}")
+    report(ptnml, a.elo0, a.elo1, a.cap)
 
 
 # Workflow side: one shard's summary.
@@ -256,29 +344,89 @@ def dispatch(a):
     sys.exit("dispatched, but the run did not show up; see `gh run list --workflow match.yml`")
 
 
+def watch(a):
+    """Poll the shards' published logs; cancel and combine once decided."""
+    run, cap, seen = str(a.run_id), 0, {}
+    with tempfile.TemporaryDirectory() as tmp:
+        while True:
+            try:
+                state = json.loads(gh("run", "view", run, "--json", "status,displayTitle"))
+                names = gh("api", "--paginate", f"repos/{{owner}}/{{repo}}/actions/runs/{run}/artifacts?per_page=100",
+                           "-q", ".artifacts[].name").split()
+                new = {}
+                for name in names:
+                    m = re.fullmatch(r"look-(\d+)-shard-(\d+)", name)
+                    if m and int(m[1]) > max(seen.get(m[2], 0), new.get(m[2], 0)):
+                        new[m[2]] = int(m[1])
+                for shard, look in new.items():
+                    dest = os.path.join(tmp, shard, str(look))
+                    gh("run", "download", run, "--name", f"look-{look}-shard-{shard}", "--dir", dest)
+                    seen[shard] = look
+            except subprocess.CalledProcessError as e:  # the network, or GitHub: the match goes on, so do we
+                print(f"gh: {(e.stderr or '').strip()[:200]}", file=sys.stderr)
+                time.sleep(a.every)
+                continue
+            if state["status"] == "completed":
+                print(f"{run}: played to its end, no early stop")
+                break
+            if new:
+                m = re.search(r" (\d+)x(\d+)$", state["displayTitle"])
+                cap = int(m[1]) * int(m[2])
+                ptnml = tally([os.path.join(tmp, s, str(k), "fastchess.log") for s, k in seen.items()])[0]
+                verdict, n = decided(ptnml, a.elo0, a.elo1), sum(ptnml)
+                llr = llr_pentanomial(ptnml, a.elo0, a.elo1) if n else 0.0
+                print(f"{datetime.datetime.now():%H:%M} {n} of {cap} pairs {ptnml} LLR {llr:.2f}", flush=True)
+                if verdict:
+                    print(f"decided: {'H1 (accept)' if verdict > 0 else 'H0 (reject)'}", flush=True)
+                    if a.dry_run:
+                        return
+                    gh("run", "cancel", run)
+                    while json.loads(gh("run", "view", run, "--json", "status"))["status"] != "completed":
+                        time.sleep(10)
+                    break
+            time.sleep(a.every)
+    a.run_ids = [run]
+    combine(a)
+
+
 def combine(a):
-    shards = []
+    shards, cap, cancelled = [], 0, False
     for run in a.run_ids:
+        info = json.loads(gh("run", "view", str(run), "--json", "displayTitle,conclusion"))
+        planned, pairs = map(int, re.search(r" (\d+)x(\d+)$", info["displayTitle"]).groups())
+        cap += planned * pairs
+        cancelled |= info["conclusion"] == "cancelled"
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(["gh", "run", "download", str(run), "--pattern", "shard-*", "--dir", tmp], check=True)
-            for path in sorted(glob.glob(os.path.join(tmp, "shard-*", "summary.json"))):
-                shards.append(json.load(open(path)))
+            for log in sorted(glob.glob(os.path.join(tmp, "shard-*", "fastchess.log"))):
+                summary = os.path.join(os.path.dirname(log), "summary.json")
+                if os.path.exists(summary):
+                    shards.append(json.load(open(summary)))
+                    continue
+                ptnml, w, l, d, _ = tally([log])  # cancelled while it played
+                if w + l + d:
+                    shards.append({"ptnml": ptnml, "wins": w, "losses": l, "draws": d, "games": w + l + d})
     if not shards:
-        sys.exit("no shard summaries found")
-    first = shards[0]
-    expected = sum({s["run_id"]: s["shards"] for s in shards}.values())
-    print(f"{first['name']}: new {first['new']['ref']} ({first['new']['sha'][:10]}, net {first['new']['net']}) vs "
-          f"base {first['base']['ref']} ({first['base']['sha'][:10]}, net {first['base']['net']}), "
-          f"node clock {first['tc']}, Hash {first['hash']}")
-    print(f"shards: {len(shards)} of {expected}" + ("" if len(shards) == expected else "  (some failed or missing)"))
+        sys.exit("no games found")
+    whole = [s for s in shards if "new" in s]
+    if whole:
+        first = whole[0]
+        print(f"{first['name']}: new {first['new']['ref']} ({first['new']['sha'][:10]}, net {first['new']['net']}) vs "
+              f"base {first['base']['ref']} ({first['base']['sha'][:10]}, net {first['base']['net']}), "
+              f"node clock {first['tc']}, Hash {first['hash']}")
+    else:
+        print(info["displayTitle"])
     ptnml = [sum(s["ptnml"][i] for s in shards) for i in range(5)]
     w, l, d, n = (sum(s[k] for s in shards) for k in ("wins", "losses", "draws", "games"))
-    tl = {k: sum(s["time_losses"][k] for s in shards) for k in ("new", "base")}
-    rates = {k: sorted({s[k]["node_time"] for s in shards}) for k in ("new", "base")}
-    cpus = sorted({s["cpu"] for s in shards})
-    print(f"Games: {n}, Wins: {w}, Losses: {l}, Draws: {d}, time losses new {tl['new']} base {tl['base']}")
-    print(f"NodeTime new {rates['new']} base {rates['base']}; CPUs: {'; '.join(cpus)}")
-    report(ptnml, a.elo0, a.elo1)
+    print(f"shards: {len(whole)} finished, {len(shards) - len(whole)} cut off; {sum(ptnml)} of {cap} pairs")
+    print(f"Games: {n}, Wins: {w}, Losses: {l}, Draws: {d}")
+    if whole:
+        tl = {k: sum(s["time_losses"][k] for s in whole) for k in ("new", "base")}
+        rates = {k: sorted({s[k]["node_time"] for s in whole}) for k in ("new", "base")}
+        cpus = sorted({s["cpu"] for s in whole})
+        print(f"Finished shards: time losses new {tl['new']} base {tl['base']}; "
+              f"NodeTime new {rates['new']} base {rates['base']}; CPUs: {'; '.join(cpus)}")
+    report(ptnml, a.elo0, a.elo1, cap if cancelled else 0)
 
 
 def main():
@@ -308,11 +456,28 @@ def main():
     c.add_argument("--elo1", type=float, default=20.0)
     c.set_defaults(func=combine)
 
+    v = sub.add_parser("watch", help="stop a running match as soon as the test has decided")
+    v.add_argument("run_id")
+    v.add_argument("--elo0", type=float, default=0.0)
+    v.add_argument("--elo1", type=float, default=20.0)
+    v.add_argument("--every", type=int, default=60, help="seconds between looks")
+    v.add_argument("--dry-run", action="store_true", help="say when it would stop, cancel nothing")
+    v.set_defaults(func=watch)
+
+    y = sub.add_parser("tally", help="result so far of fastchess logs, one per shard")
+    y.add_argument("logs", nargs="+")
+    y.add_argument("--elo0", type=float, default=0.0)
+    y.add_argument("--elo1", type=float, default=20.0)
+    y.add_argument("--cap", type=int, default=0, help="planned pairs, if the match was stopped early")
+    y.add_argument("--short", action="store_true", help="one line of numbers, for lane2.sh")
+    y.set_defaults(func=tally_cmd)
+
     s = sub.add_parser("stats", help="Elo and LLR of a pentanomial")
     s.add_argument("ptnml", nargs=5, type=int, metavar="N")
     s.add_argument("--elo0", type=float, default=0.0)
     s.add_argument("--elo1", type=float, default=20.0)
-    s.set_defaults(func=lambda a: report(a.ptnml, a.elo0, a.elo1))
+    s.add_argument("--cap", type=int, default=0, help="planned pairs, if the match was stopped early")
+    s.set_defaults(func=lambda a: report(a.ptnml, a.elo0, a.elo1, a.cap))
 
     m = sub.add_parser("median-nps", help="median nps of bench outputs on stdin")
     m.set_defaults(func=lambda a: print(median_nps(sys.stdin.read())))
@@ -327,7 +492,7 @@ def main():
     z.set_defaults(func=summarize)
 
     a = p.parse_args()
-    if a.cmd in ("dispatch", "combine"):
+    if a.cmd in ("dispatch", "combine", "watch"):
         # gh finds the repository from the checkout this script is in.
         os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     a.func(a)

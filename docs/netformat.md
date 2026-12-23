@@ -11,7 +11,9 @@ one output per piece-count bucket. At 768 wide its evaluation is mostly the
 L2 traffic of the 16-bit input-weight rows plus the arithmetic over the
 accumulator (EvalSpeed2, `EXPERIMENTS.md`). Width bought strength until 768
 (+18.6 at equal nodes over 512) and then stopped paying on the clock: 1024
-was +18 at equal nodes and about 11% slower. A deeper head in the old format
+was +18 at equal nodes and about 11% slower. (Those wide nets had many dead
+units; the first in this format with all of them alive won on the clock,
+`n1024` in `EXPERIMENTS.md`.) A deeper head in the old format
 (`ArchHead`, December 15) cost about as much as the whole evaluation and lost
 at equal compute. Every strong engine of the last two years changed the
 format and the trainer together instead; this is our version of that.

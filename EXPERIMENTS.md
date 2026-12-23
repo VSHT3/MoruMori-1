@@ -2148,7 +2148,8 @@ Recipe, loss, schedule.
 | ... as target of a stage of `rv768-q` at 2e-3, 1.2B rows (`res-h1`) | -5.9 +/- 5.1, node clock 10+0.1 (4,000 games, H0) | rejected: a finished net does not take it up |
 | ... from scratch, 768 wide, three passes over 1.2B rows (`res-h3`, 3.7B samples) | -12.1 +/- 5.2 against `rv768-q`, whose line saw over 50B samples; -2.9 +/- 5.2 against the same run on the labeller (`res-h5`), node clock 10+0.1 (4,000 games each) | the mean is no better target than the labeller at full shape; the next large net learns from the labeller |
 | Rate 2e-3 instead of 4e-3 from scratch, small (`hl-rate2`) | +3.0 +/- 5.6 over the same run at 4e-3 (4,000 games) | not adopted; whether it saves units in long runs is not tested |
-| 1,024 wide with every unit alive (`--revive 3`), base recipe of 0.2.9 and the last stage of `rv768-q` (`n1024`) | +4.8 +/- 5.0 against `rv768-q` in main, node clock 10+0.1 (4,000 games); 60+0.6 is being played | open |
+| **1,024 wide with every unit alive** (`--revive 3`), base recipe of 0.2.9 and the last stage of `rv768-q` (`n1024`) | +4.8 +/- 5.0 against `rv768-q` in main, node clock 10+0.1 (4,000 games); **+9.6 +/- 6.3**, node clock 60+0.6, Hash 256 (2,000 games, H1), Ptnml [0, 144, 658, 197, 1], both without the wider tiles | adopted: main's network |
+| Pawn pairs as inputs (`net/next`), 768 wide, from scratch on 1.2B rows (`res-h7`) | +10.7 +/- 7.4 over the same run without them (`res-h5`), their cost charged, node clock 10+0.1 (1,820 games, stopped early at H1: about +9 without the lean) | promising; a second seed is training, and the next large net has them |
 | Less weight decay (0.003) for one pass over the base data (`wdA`) | weights four to nine times larger, no dead units, 7.9% +/- 3.0 more error than its parent | rejected (one arm, no partner run) |
 | Loss scale 110 or 200 from scratch, 198M positions, 6 passes (one seed each) | better on results of held-out games (-0.7%, -0.6%), not better against deep searches, 110 worse inside the tree (+3.4% +/- 2.5) | not adopted |
 | The position's own search score as only target of the last stage: no labeller, no look-ahead, no result, cross-entropy at K = 110 (`o768`) | three offline rulers predicted +15 to +34; **-30.0 +/- 5.3** against `rv768-q`, node clock 10+0.1 (4,000 games, H0) | rejected |
@@ -3630,6 +3631,9 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | The ruler beside the top five, and its limits | behind all five from 3,000 nodes on; blind between nets of ours up to 18 Elo apart; half of one gap was the way we report a score | for large gaps only |
 | Screens without games: results of neutral games, distance to our labeller's target, siblings, quiet positions | the first two order our nets, but only in clusters; the other two do not | coarse screens |
 | Why 0.2.9 loses to the top five (3,600 gauntlet games) | about 2.5 medium mistakes a game against 1.5, with many pieces on the board; no single hole | a diagnosis |
+| Stopping a match once it is decided (SPRT over all shards, from 400 pairs on) | on our 62 finished matches `0 20` needs 93,643 of 181,090 games, two verdicts differ; false accepts 4.3% against 2.5% | adopted for deciding matches, never for published numbers |
+| Which clock separates two of our builds best | a gap in nElo is as large at 60+0.6 as at 10+0.1 (0.92 [0.78, 1.09]) and costs 6.1 times the time | 10+0.1 decides, 60+0.6 confirms |
+| Cheaper pairs: narrower book, earlier resignation | about 8% (leads 45 to 105 cp) and about 6% (resign at 300 for four moves) | noted, not changed |
 
 ### Opening book v4: one side leads by 40 to 75 cp
 
@@ -4435,6 +4439,102 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   clock, the other the network alone at 20,000 nodes.
 - Verdict: a diagnosis: no single hole. Scripts and tables:
   `data/strength/20261222-top5/` (local).
+
+### Stopping a match once it is decided
+
+- Date: 2026-12-23.
+- What and why: every match played its fixed 2,000 or 4,000 games although
+  most were decided long before. The finished pairs of all shards are added
+  up while the match runs; it ends when the normalised pentanomial LLR leaves
+  (-2.94, 2.94), not before 400 pairs, and its planned length is the cap. At
+  the cap the old rule holds: accepted if the 95% margin clears zero.
+- Measured, our own history: 62 matches, 181,090 games, replayed with the
+  games' own end times and a look every two minutes, games under way counted
+  as played.
+
+  | Bounds | Games needed | Saved | Verdicts that differ from the full match |
+  |---|---|---|---|
+  | `0 20` | 93,643 | 48% | 2 (`two-q50`, `w1024-180`: accepted, full match +5.6 with zero just inside its margin) |
+  | `0 15` | 120,371 | 34% | 1 (`two-q50`) |
+  | `0 10` | 140,739 | 22% | 0 |
+
+- Measured, simulation: 10,000 matches for each true value, pairs drawn from
+  our own pentanomials; share accepted and mean games.
+
+  | True Elo | 4,000 games, no stop | `0 20`, at most 4,000 | `0 10`, at most 8,000 |
+  |---|---|---|---|
+  | -5 | 0.0%, 4,000 | 0.1%, 1,099 | 0.0%, 2,447 |
+  | 0 | 2.5%, 4,000 | 4.3%, 1,834 | 3.9%, 5,473 |
+  | +2.5 | 16.1%, 4,000 | 18.9%, 2,366 | 31.8%, 6,514 |
+  | +5 | 48.3%, 4,000 | 50.4%, 2,571 | 79.3%, 5,259 |
+  | +7.5 | 82.5%, 4,000 | 81.8%, 2,257 | 98.6%, 3,430 |
+  | +10 | 96.8%, 4,000 | 96.1%, 1,724 | 100.0%, 2,367 |
+
+  With 60 of our matches as the truth, `0 20` takes 1,657 games a match and
+  misses as many gains of 3 to 8 Elo as 4,000 games do (48.0 against 49.8%);
+  `0 10` with twice the cap takes 3,713 and misses 23.5%. Five planned looks
+  (O'Brien and Fleming's bounds, with a stop for hopeless matches) took 2,204.
+- The estimate of a stopped match leans towards its verdict: a true -5 reads
+  -6.2 on average, without the 400 pairs -7.5. `gha_match.py` prints a second
+  value with the lean taken out (-5.0 in the same matches).
+- Verdict: adopted: `0 20` for networks, `0 10` with up to 8,000 games for
+  search changes. A change accepted this way plays 60+0.6 in full before it
+  enters `main`. Not for release matches, gauntlets, SPSA, or any number we
+  publish.
+- Code: `scripts/gha_match.py watch` and `tally`, `.github/workflows/match.yml`.
+
+### Which clock separates two of our builds best
+
+- Date: 2026-12-23.
+- What and why: information in a game goes with the square of nElo, so a
+  longer clock pays only if it raises nElo by more than the root of its cost.
+- Measured: a game at 60+0.6 takes 6.1 times one at 10+0.1 (297 against 49
+  seconds on the free runners), so nElo would have to be 2.47 times as large.
+  Nine changes measured at both clocks:
+
+  | Change | nElo at 10+0.1 | nElo at 60+0.6 |
+  |---|---|---|
+  | half the speed (book v3) | -167 +/- 28 | -134 +/- 28 |
+  | 0.2.6's network over 0.2.5's | +58 +/- 15 | +57 +/- 15 |
+  | `qs768kb4` | +22 +/- 15 | +18 +/- 14 |
+  | `qs1024kb4` | +8 +/- 15 | +19 +/- 15 |
+  | `rv` (dead products revived) | +22 +/- 11 | +3 +/- 20 |
+  | `v2b`, first version | +16 +/- 11 | +26 +/- 18 |
+  | the new search (at 10+0.1 the sum of two matches) | +68 +/- 15 | +73 +/- 15 |
+  | `asp-raise` | +8 +/- 11 | -2 +/- 9 |
+  | `s029` constants | +1 +/- 11 | -2 +/- 15 |
+
+- Result: ratio 0.92 [0.78, 1.09] over all, nets 0.93 [0.66, 1.29], search
+  1.10 [0.82, 1.50]. An hour of processor time says 5 to 10 times as much at
+  10+0.1 as at 60+0.6.
+- What cannot be concluded: nothing on 20+0.2, which we have never played (it
+  would need 1.4 times the nElo); whether a single small change turns its sign
+  with the clock (margins of 10 to 20 nElo hide that); hash size, never varied
+  alone. Speed is worth less at long clocks, so a slower, better network still
+  needs the long one.
+- Verdict: 10+0.1 decides, 60+0.6 confirms what is about to enter `main`.
+
+### Cheaper pairs: book, adjudication, a pool of bases
+
+- Date: 2026-12-23.
+- Measured on 62,129 pairs at 10+0.1 between builds less than 20 Elo apart:
+  42.1% are decided, in 28.7% both games are drawn, in 29.2% each side wins
+  once, so the opening decided. 17,283 pairs at 60+0.6: 36.4, 30.7 and 32.9%.
+- Book: by the first score of the game, leads of 75 to 90 cp decide the most
+  pairs (48.6%), under 30 cp or over 135 cp less than 30%. Keeping leads of
+  45 to 105 cp (72% of the pairs) would raise the decided share to 45.4%
+  (about 8% fewer games) and at 60+0.6 to 41.0% (about 13%) [inference from
+  the share, not played]. What single openings do hardly repeats (split-half
+  correlation 0.15), so choosing them one by one gains nothing more.
+- Adjudication, replayed from the scores in the games: resigning at 300 cp for
+  four moves instead of 600 for three saves 5% of the time and changes 0.1% more
+  results; 400 for three saves 3%. Earlier draws save 1.5% or less.
+- Several bases: measured through a third build, one change takes four times
+  the games of a direct match for the same margin, and with the base's own
+  match already known still as many as a direct one [arithmetic].
+- Verdict: nothing changed: both gains together are a seventh, and a new book
+  breaks the comparison with every earlier match. For the next book: leads of
+  45 to 105 cp.
 
 ## Infrastructure
 

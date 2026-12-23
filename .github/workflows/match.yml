@@ -238,6 +238,14 @@ jobs:
             # one, so the clock runs as if every thread had a core to itself.
             NEW_RATE=$(( NEW_RATE * THREADS )) BASE_RATE=$(( BASE_RATE * THREADS ))
             NEW_CLOCK=(option.NodeTime=$NEW_RATE) BASE_CLOCK=(option.NodeTime=$BASE_RATE) MARGIN=60000 WORDS="node clock"
+            if [[ $TC == */* ]]; then
+              # Without an increment fastchess ends a game when its own clock
+              # is empty, whatever the margin, and on a busy runner that clock
+              # runs ahead of the nodes. So it gets ten times the seconds and
+              # the engines a tenth of the nodes for each: the same nodes.
+              GUI_TC=${TC%/*}/$(awk "BEGIN { print ${TC#*/} * 10 }")
+              NEW_CLOCK=(option.NodeTime=$(( (NEW_RATE + 5) / 10 ))) BASE_CLOCK=(option.NodeTime=$(( (BASE_RATE + 5) / 10 )))
+            fi
           fi
           echo "NEW_RATE=$NEW_RATE" >> "$GITHUB_ENV"
           echo "BASE_RATE=$BASE_RATE" >> "$GITHUB_ENV"
@@ -274,7 +282,7 @@ jobs:
           "${PLAY[@]}" ~/fastchess/fastchess \
             -engine cmd=new/target/release/MoruMori-1 name=new "${NEW_CLOCK[@]}" \
             -engine cmd=base/target/release/MoruMori-1 name=base "${BASE_CLOCK[@]}" \
-            -each tc=$TC timemargin=$MARGIN option.Hash=$HASH_MB option.Threads=$THREADS \
+            -each tc=${GUI_TC:-$TC} timemargin=$MARGIN option.Hash=$HASH_MB option.Threads=$THREADS \
             -resign movecount=3 score=600 -draw movenumber=34 movecount=8 score=20 \
             -event "MoruMori-1 $NAME $WORDS $TC shard $SHARD/$SHARDS new=$NEW_REF@$NEW_RATE base=$BASE_REF@$BASE_RATE" \
             -pgnout file=$OUT/games.pgn append=true \

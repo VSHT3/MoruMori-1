@@ -83,7 +83,9 @@ is published in full.
 
 `--tc 40/12` plays 40 moves in 12 seconds, repeating, as the rating lists do
 with 40 moves in 15 minutes. A node clock that has run out is not reported as
-a loss on time: the debt is carried over into the next period.
+a loss on time: the debt is carried over into the next period. (On the
+node clock fastchess itself is told 40 moves in 120 seconds, with a tenth of
+the nodes a millisecond.)
 
 `--threads N` gives both sides N search threads and plays CPUs / N games at a
 time (one with 4 threads). Use `--real-clock` with it: the node clock adds up

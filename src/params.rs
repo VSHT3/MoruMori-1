@@ -296,6 +296,9 @@ params! {
     tm_stability = 5, 0, 10, 0.5;
     tm_nodes = 139, 80, 220, 7.0;
 
+    // Several threads: play the move most of them stand by.
+    f_hands = 0, 0, 1;
+
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     f_killer = 1, 0, 1;

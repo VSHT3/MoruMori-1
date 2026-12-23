@@ -81,6 +81,38 @@ pub struct Shared {
     pub tt: TT,
     pub stop: AtomicBool,
     pub nodes: Vec<AtomicU64>,
+    /// What each thread would play now (`Stand`), so that the main thread can
+    /// read it without waiting for anyone.
+    stands: Vec<AtomicU64>,
+}
+
+/// A thread's best move so far, its score and the last depth finished, in one
+/// word. Zero: no move yet.
+#[derive(Clone, Copy)]
+struct Stand {
+    mv: Move,
+    score: i32,
+    depth: i32,
+}
+
+impl Stand {
+    fn pack(self) -> u64 {
+        self.mv.0 as u64 | (self.score as i16 as u16 as u64) << 16 | (self.depth as u64) << 32
+    }
+    fn unpack(word: u64) -> Stand {
+        Stand { mv: Move(word as u16), score: (word >> 16) as i16 as i32, depth: (word >> 32) as i32 }
+    }
+}
+
+/// The thread whose move is played: the move most threads stand by, among
+/// equals the one a thread searched deepest, and in doubt the main thread's.
+fn most_hands(stands: &[Stand]) -> usize {
+    let rank = |i: usize| {
+        let of = stands[i];
+        let hands = stands.iter().filter(|s| s.mv == of.mv).count();
+        (!of.mv.is_none(), hands, of.depth, i == 0)
+    };
+    (0..stands.len()).max_by_key(|&i| rank(i)).unwrap_or(0)
 }
 
 impl Shared {
@@ -89,6 +121,7 @@ impl Shared {
             tt: TT::new(hash_mb),
             stop: AtomicBool::new(false),
             nodes: (0..threads).map(|_| AtomicU64::new(0)).collect(),
+            stands: (0..threads).map(|_| AtomicU64::new(0)).collect(),
         })
     }
     pub fn total_nodes(&self) -> u64 {
@@ -1686,6 +1719,7 @@ impl Worker {
                         self.root_score = score;
                         self.root_pv.clear();
                         self.root_pv.extend_from_slice(&self.pv[..self.pv_len[0]]);
+                        self.take_stand(score, self.root_depth - 1);
                     }
                     if score >= beta {
                         break;
@@ -1891,6 +1925,7 @@ impl Worker {
             }
             result.score = score;
             result.depth = depth;
+            self.take_stand(score, depth);
 
             if main {
                 if !limits.silent {
@@ -1933,6 +1968,14 @@ impl Worker {
         result
     }
 
+    /// Let the other threads know what this one would play.
+    fn take_stand(&self, score: i32, depth: i32) {
+        if f_hands() != 0 {
+            let stand = Stand { mv: self.root_best, score, depth };
+            self.sh.stands[self.id].store(stand.pack(), Relaxed);
+        }
+    }
+
     /// One `info` line: `line` is the principal variation (the best root
     /// move alone if empty), `bound` is "" or " lowerbound".
     fn print_info(&self, depth: i32, score: i32, bound: &str, line: &[Move]) {
@@ -1970,7 +2013,7 @@ impl Worker {
 pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     let sh = workers[0].sh.clone();
     sh.tt.new_search();
-    for n in &sh.nodes {
+    for n in sh.nodes.iter().chain(&sh.stands) {
         n.store(0, Relaxed);
     }
     let (main, helpers) = workers.split_first_mut().unwrap();
@@ -1983,12 +2026,22 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
                 .spawn_scoped(scope, move || h.iterate(pos, &helper_limits))
                 .unwrap();
         }
-        let result = main.iterate(pos, limits);
+        let mut result = main.iterate(pos, limits);
         // "go infinite" must not answer until told to stop.
         while limits.infinite && !sh.stop.load(Relaxed) {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         sh.stop.store(true, Relaxed);
+        if f_hands() != 0 && sh.stands.len() > 1 {
+            let stands: Vec<Stand> = sh.stands.iter().map(|s| Stand::unpack(s.load(Relaxed))).collect();
+            let chosen = stands[most_hands(&stands)];
+            if !chosen.mv.is_none() && chosen.mv != result.best {
+                result = SearchResult { best: chosen.mv, score: chosen.score, depth: chosen.depth, ..result };
+                if !limits.silent {
+                    main.print_info(chosen.depth, chosen.score, "", &[chosen.mv]);
+                }
+            }
+        }
         answer(&SearchResult { nodes: sh.total_nodes(), ..result });
         result
     });

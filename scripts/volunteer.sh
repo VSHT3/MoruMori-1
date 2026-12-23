@@ -20,7 +20,7 @@
 # folder removes all of it. The games run at the lowest priority, so anything
 # you do comes first. They pause while a laptop runs on battery and stop when
 # less than 5 GB of disk is left. Nothing is sent anywhere by itself: `pack`
-# makes one file and you send it to Damián or Alex however you like.
+# makes one file and you send it to Damián or Alexander however you like.
 set -euo pipefail
 
 # The generation everybody plays: the engine of this release with its own
@@ -116,13 +116,13 @@ setup() {
     cp "$src/target/release/MoruMori-1" "$bin.new"
   else
     tail -15 "$log"
-    die "the build failed; send $log to Damián or Alex"
+    die "the build failed; send $log to Damián or Alexander"
   fi
   # The node count of `bench` is the engine's fingerprint: any other number
   # means another engine or network, and its games would be no use.
   local line
   line=$("$bin.new" bench | tail -1)
-  [[ ${line%% *} == "$BENCH" ]] || die "the engine benches '$line', not $BENCH: send $log to Damián or Alex"
+  [[ ${line%% *} == "$BENCH" ]] || die "the engine benches '$line', not $BENCH: send $log to Damián or Alexander"
   mv "$bin.new" "$bin"
   rm -rf "$src"
   for old in "$dir"/MoruMori-1-v*; do [[ $old == "$bin" ]] || rm -f "$old"; done
@@ -259,7 +259,7 @@ pack() {
     die "packing failed; your data is untouched in $dir/data/done"
   fi
   echo "$records positions in $out ($(du -h "$out" | cut -f1 | tr -d ' '))"
-  echo "send that file to Damián or Alex (Google Drive, WeTransfer, ...); after that you can delete it."
+  echo "send that file to Damián or Alexander (Google Drive, WeTransfer, ...); after that you can delete it."
 }
 
 # Developers: a pack comes from outside, so check every byte before it gets

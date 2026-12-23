@@ -45,7 +45,7 @@ BUILDS = {
 }
 SHIPPED = [build for build, (*_, runners) in BUILDS.items() if runners]
 SAFE = 'avx2'
-CREDIT = 'Damián and Alex (Slovakia)'
+CREDIT = 'Damián and Alexander (Slovakia)'
 DESCRIPTION = 'Official MoruMori-1 Windows binaries for chess engine testing'
 FORUM = 'https://kirill-kryukov.com/chess/discussion-board/posting.php?mode=post&f=7'
 
@@ -217,10 +217,10 @@ def get_package(sha):
 def draft(repo, digest):
     url = f'https://github.com/{repo}/releases/download/v{VERSION}/{ZIP}'
     subject = f'{TITLE} — CCRL 40/15 and Blitz testing request'
-    body = f'''Hi, we’re Damián and Alex, both from Slovakia. Could you test {TITLE} for CCRL 40/15 and Blitz?
+    body = f'''Hi, we’re Damián and Alexander, both from Slovakia. Could you test {TITLE} for CCRL 40/15 and Blitz?
 
 Engine: {TITLE}, UCI, written from scratch in Rust. Open source (GPL-3.0): https://github.com/{PROJECT}
-Authors: Damián and Alex (Slovakia). AI-assisted: we wrote it with AI coding assistance.
+Authors: Damián and Alexander (Slovakia). AI-assisted: we wrote it with AI coding assistance.
 Credit: no code or weights from other engines. The embedded neural network was trained only on games our own engine played against itself, with no third-party weights, no evaluations from other engines and no game databases (a larger network of our own, trained on the same self-play, served as its teacher).
 
 Estimated strength: about 3,710 on the Blitz scale and 3,560 on 40/15 (± 10), one thread, from our own 1,800 games of a release candidate (the same search with an earlier network) at 60+0.6 (64 MB hash, our own openings) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0 at full strength; 0.2.9 came out 39 points lower on the same openings in the same run. Against these five our versions read about 50 points lower than against older engines rated 3,630-3,690. This is a local estimate, not a CCRL rating.
@@ -231,7 +231,7 @@ SHA-256: {digest}
 Extract the ZIP and load the .exe in a UCI GUI. The network is embedded; no external files, opening book or tablebases are used. UCI options: Hash, Threads, Move Overhead, EvalFile (leave it built-in), NodeTime (for our own tests, leave it at 0). Defaults: 1 thread, 256 MB hash; pondering is not supported.
 
 Thanks for your time!
-Damián and Alex'''
+Damián and Alexander'''
     (OUT / 'subject.txt').write_text(subject, encoding='utf-8')
     (OUT / 'post.txt').write_text(body, encoding='utf-8')
     print(subject, body, sep='\n\n')

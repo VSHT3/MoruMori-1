@@ -2,7 +2,7 @@
 # the wall clock, with `threads` search threads each, split over many runners:
 # each shard plays `pairs` game pairs on its own slice of the v4 book, and
 # `scripts/gha_match.py combine RUN_ID` adds the shards up. Start it with
-# `scripts/gha_match.py dispatch` (README, "Matches on GitHub Actions").
+# `scripts/gha_match.py dispatch` (docs/testing.md).
 name: Match
 run-name: "match ${{ inputs.name }}: ${{ inputs.new_ref }} vs ${{ inputs.base_ref }} ${{ inputs.tc }}${{ inputs.threads != '1' && format(' {0}T', inputs.threads) || '' }}${{ inputs.clock == 'real' && ' real' || '' }} ${{ inputs.shards }}x${{ inputs.pairs }}"
 on:

@@ -1,6 +1,6 @@
 # A paired gauntlet on the real clock: a candidate build and a control
 # build play the same openings against outside engines rated near the top
-# of CCRL, split over many runners. Measurement only (README.md, project
+# of CCRL, split over many runners. Measurement only (CONTRIBUTING.md, project
 # rules): the games stay in this run's artifacts. Start it with
 # `scripts/gha_gauntlet.py dispatch` and add the shards up with
 # `scripts/gha_gauntlet.py combine RUN_ID`.

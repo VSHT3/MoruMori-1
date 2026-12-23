@@ -264,6 +264,9 @@ params! {
     rfp_swing = 20, 0, 100, 5.0;
     rfp_doubt = 40, 0, 512, 24.0;
     rfp_quiet = 20, 0, 120, 6.0;
+    // It is divided by 1 + trust / 128 for each ply the parent spared the move
+    // into the node.
+    rfp_trust = 128, 0, 400, 16.0;
     rfp_keep = 58, 0, 100, 6.0;
     razor_margin = 234, 30, 600, 20.0;
     razor_curve = 60, 0, 300, 12.0;

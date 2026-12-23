@@ -1307,22 +1307,27 @@ impl Worker {
         if !pv_node && !testing {
             // Reverse futility: so far ahead that the remaining depth will not
             // change it. The margin has to go on growing with depth: a wrong
-            // cut below a flat one is repeated in every iteration.
+            // cut below a flat one is repeated in every iteration. The more its
+            // parent spared the move into this node, the less lead is asked: a
+            // late move that looks this bad is hardly ever good. At the last
+            // ply that says only half as much, and is left out.
             if !in_check
                 && !former_pv
                 && depth <= prune_depth() + 1
+                && eval >= beta
                 && eval < MATE_IN_MAX
                 && beta > -MATE_IN_MAX
-                && eval
-                    >= beta
-                        + (rfp_margin() * depth + rfp_curve() * depth * depth / 16
-                            - rfp_better() * improving as i32
-                            - rfp_swing() * (swing > 0) as i32
-                            + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
-                            + rfp_doubt() * doubt / 64)
-                            .max(depth * 4)
             {
-                return beta + (eval - beta) * rfp_keep() / 100;
+                let lead = eval - beta;
+                let margin = rfp_margin() * depth + rfp_curve() * depth * depth / 16
+                    - rfp_better() * improving as i32
+                    - rfp_swing() * (swing > 0) as i32
+                    + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
+                    + rfp_doubt() * doubt / 64;
+                let spared = if depth > 1 { previous.spared.max(0) } else { 0 };
+                if lead >= margin.max(depth * 4) * 128 / (128 + rfp_trust() * spared / PLY) {
+                    return beta + lead * rfp_keep() / 100;
+                }
             }
 
             // A hash score from nearly this depth, far above beta.

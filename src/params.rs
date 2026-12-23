@@ -198,9 +198,6 @@ params! {
     eff_pv_after = 516, 0, 1024, 60.0;
     // A move with this much to lose and no reduced search still loses a ply.
     eff_first = 3400, 1500, 6000, 200.0;
-    // After a reduced search beats alpha: margins for a ply more or less.
-    again_deeper = 42, 5, 150, 6.0;
-    again_shallower = 8, 0, 60, 3.0;
     // Effort spared from which a move that did not hurt gets a ply back, and
     // the loss of evaluation from which one loses another.
     again_back = 2880, 1024, 8000, 300.0;

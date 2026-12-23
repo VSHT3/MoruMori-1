@@ -1648,11 +1648,8 @@ impl Worker {
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
                 if score > alpha && !self.stopped {
-                    // The first look surprised us; decide how deep the second goes.
-                    if !root {
-                        new_depth += (score > best_score + again_deeper() + 2 * new_depth) as i32;
-                        new_depth -= (score < best_score + again_shallower()) as i32;
-                    }
+                    // The first look surprised us: look again without the
+                    // reduction, if there was one.
                     if d < new_depth {
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
                     }

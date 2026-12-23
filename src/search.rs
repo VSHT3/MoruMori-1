@@ -1905,6 +1905,10 @@ impl Worker {
                 }
                 if managed {
                     let frac = self.root_nodes[result.best.from_to()] as f64 / self.nodes.max(1) as f64;
+                    // Time that falls in a line with the best move's share of the
+                    // nodes is common (Ethereal, Berserk, Reckless and others).
+                    // Where the line ends is fitted on positions of our own
+                    // games; the scale only keeps the average time.
                     let share = if f_steep_share() != 0 {
                         (tm_share_top() as f64 / 100.0 - frac) * (tm_share_scale() as f64 / 100.0)
                     } else {

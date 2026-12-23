@@ -129,6 +129,25 @@ marked *uncertain*.
   (nElo -8.0 +/- 10.8), Ptnml [6, 448, 1141, 394, 11], LLR -4.31: H0.
 - Verdict: rejected. Code: branch `test/improving-beta` only.
 
+### Two changes to the window at the root (2026-12-21, the search of 0.2.9)
+
+- What and why: after public changes in two strong engines, written anew.
+  `asp-raise`: a fail high also lifts the lower bound of the next window.
+  `asp-stable`: the first window up to 5 cp narrower while the best move
+  stays the same.
+- Measured on the node clock, book v4, free GitHub lane, against `main` of
+  that day:
+
+  | Change | 10+0.1 | 60+0.6 |
+  |---|---|---|
+  | `asp-raise` (`96121aa`, bench 1128309) | +3.7 +/- 5.1 (4,000 games) | +3.3 +/- 6.7 (2,000), then -2.8 +/- 4.7 (4,000); together **-0.8 +/- 3.9**, Ptnml [3, 573, 1861, 560, 3], LLR -3.34 of `0 10` |
+  | `asp-stable` (`42e6fba`, bench 1042082) | **+0.1 +/- 5.0** (4,000 games) | not played |
+
+- Verdict: both rejected. The first two matches of `asp-raise` agreed on
+  +3.5 and the third, as large as both, took it back: three points above
+  zero with a margin of five is nothing yet.
+- Code: branches `test/asp-raise` and `test/asp-stable` only.
+
 ### SPSA tune of all search constants (`scripts/spsa.py`)
 
 - Date: 2026-12-15.

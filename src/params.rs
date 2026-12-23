@@ -307,7 +307,7 @@ params! {
     // ----- More than one thread -----
     // None of these does anything to a search with one.
     // Play the move the threads vote for.
-    f_smp_vote = 0, 0, 1;
+    f_smp_vote = 1, 0, 1;
     // One set of correction tables for all threads (1); and each lesson
     // answers the error left when it is taught, not when it was met (2).
     f_smp_corr = 0, 0, 2;

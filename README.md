@@ -9,7 +9,7 @@ A chess engine written from scratch in Rust. It learned chess by playing
 millions of games against itself, and those are the only games it has ever
 been trained on.
 
-We are Damián and Alex, from Slovakia. We started it on 14 December 2026 and
+We are Damián and Alexander, from Slovakia. We started it on 14 December 2026 and
 build it with a lot of help from AI coding assistants.
 
 ## How strong is it?

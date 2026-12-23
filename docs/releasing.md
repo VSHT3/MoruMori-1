@@ -26,5 +26,5 @@ The script does **not** post to CCRL. After verifying the release, use
 the generated title and body in a [new CCRL Public topic](https://kirill-kryukov.com/chess/discussion-board/posting.php?mode=post&f=7).
 [Author checklist](https://kirill-kryukov.com/chess/discussion-board/viewtopic.php?t=11975)
 · [Registration instructions](https://kirill-kryukov.com/chess/discussion-board/viewtopic.php?t=19069).
-The authors are Damián and Alex, both Slovak. Disclose AI coding assistance.
+The authors are Damián and Alexander, both Slovak. Disclose AI coding assistance.
 Review the strength estimate and authorship before each submission.

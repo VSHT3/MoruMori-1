@@ -124,7 +124,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: lane
-          sparse-checkout: scripts/gha_match.py
+          sparse-checkout: |
+            scripts/gha_match.py
+            .github/actions/look
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/checkout@v7
@@ -206,7 +208,9 @@ jobs:
           echo "START=$START" >> "$GITHUB_ENV"
           echo "NodeTime new $NEW_RATE base $BASE_RATE; openings $START..$(( START + PAIRS - 1 )) of seed $SEED"
           # The seed shuffles the book the same way in every shard; start=
-          # gives each shard its own slice of it.
+          # gives each shard its own slice of it. In the background, so that
+          # the steps below can publish the log while the games go on.
+          setsid nohup bash -c '"$@" > "$OUT/fastchess.log" 2>&1; echo $? > "$RUNNER_TEMP/exit"' games \
           ~/fastchess/fastchess \
             -engine cmd=new/target/release/MoruMori-1 name=new option.NodeTime=$NEW_RATE \
             -engine cmd=base/target/release/MoruMori-1 name=base option.NodeTime=$BASE_RATE \
@@ -216,8 +220,36 @@ jobs:
             -resign movecount=3 score=600 -draw movenumber=34 movecount=8 score=20 \
             -event "MoruMori-1 $NAME node clock $TC shard $SHARD/$SHARDS new=$NEW_REF@$NEW_RATE base=$BASE_REF@$BASE_RATE" \
             -pgnout file=$OUT/games.pgn \
-            -concurrency $NPROC -recover -ratinginterval 0 2>&1 | tee "$OUT/fastchess.log"
+            -concurrency $NPROC -recover -ratinginterval 0 > /dev/null 2>&1 < /dev/null &
+      # What `gha_match.py watch` reads: the log after each tenth of the games.
+      - uses: ./lane/.github/actions/look
+        with: {look: 1}
+      - uses: ./lane/.github/actions/look
+        with: {look: 2}
+      - uses: ./lane/.github/actions/look
+        with: {look: 3}
+      - uses: ./lane/.github/actions/look
+        with: {look: 4}
+      - uses: ./lane/.github/actions/look
+        with: {look: 5}
+      - uses: ./lane/.github/actions/look
+        with: {look: 6}
+      - uses: ./lane/.github/actions/look
+        with: {look: 7}
+      - uses: ./lane/.github/actions/look
+        with: {look: 8}
+      - uses: ./lane/.github/actions/look
+        with: {look: 9}
+      - name: Games to the end
+        run: |
+          until [[ -s $RUNNER_TEMP/exit ]]; do sleep 5; done
+          cat "$OUT/fastchess.log"
           echo "T4=$(date +%s)" >> "$GITHUB_ENV"
+          exit "$(cat "$RUNNER_TEMP/exit")"
+      - name: Cancelled, stop the games
+        if: cancelled()
+        # Killed outright: a polite stop could log unplayed games as losses.
+        run: pkill -9 -x fastchess || true
       - name: Summary
         run: |
           python3 lane/scripts/gha_match.py summarize --log "$OUT/fastchess.log" --pgn "$OUT/games.pgn" \

@@ -1,0 +1,23 @@
+# One look at a shard of match.yml while it plays: waits until look/10 of its
+# games are finished, then publishes the log so far for `gha_match.py watch`.
+name: Look
+description: Publish a running shard's fastchess log after look/10 of its games
+inputs:
+  look:
+    description: 1 to 9
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        LOOK: ${{ inputs.look }}
+      run: |
+        until [[ -s $RUNNER_TEMP/exit ]] || (( $(grep -c '^Finished game' "$OUT/fastchess.log") * 10 >= 2 * PAIRS * LOOK )); do sleep 5; done
+        mkdir -p "$RUNNER_TEMP/look"
+        grep '^Finished game' "$OUT/fastchess.log" > "$RUNNER_TEMP/look/fastchess.log" || true
+    - uses: actions/upload-artifact@v7
+      with:
+        name: look-${{ inputs.look }}-shard-${{ env.SHARD }}
+        path: ${{ runner.temp }}/look/fastchess.log
+        retention-days: 2

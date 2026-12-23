@@ -15,8 +15,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 NET = ROOT / 'nets/MoruMori-1.nnue'
-# Layer widths after the accumulator in a format 3 network: L1 and L2 in src/nnue_sparse.rs.
-L1, L2 = 16, 32
+# Second layer of a format 3 network (L2 in src/nnue_sparse.rs) and threat features per view (src/threats.rs).
+L2 = 32
+THREATS = 59808
 
 
 def network():
@@ -26,21 +27,27 @@ def network():
     magic, version, hidden, inputs, outputs = struct.unpack_from('<4s4I', raw)
     if magic != b'MGNA' or version not in (2, 3):
         raise ValueError('Unknown network format')
+    features = 0
     if version == 2:
         # 16-bit input weights and biases, one 16-bit output layer per bucket, 32-bit output biases.
         weights = (768 * inputs + 1) * hidden + 2 * hidden * outputs
         size = 64 + weights * 2 + outputs * 4
         parameters, layers = weights + outputs, []
     else:
-        # src/nnue_sparse.rs: 8-bit input weights, 16-bit biases, then per bucket
-        # HIDDEN -> L1 -> L2 -> 1 (8-bit weights, 32-bit biases, 16-bit last layer).
+        # docs/netformat.md: 8-bit input weights, 16-bit biases, then per bucket
+        # HIDDEN -> L1 -> L2 -> 1 (8-bit weights, 32-bit biases, 16-bit last layer),
+        # then the 8-bit threat rows if header word 13 says so, word 14 wide.
+        L1, outputs = outputs >> 16 or 16, outputs & 0xffff
+        threats, width = struct.unpack_from('<2I', raw, 56)
+        features = THREATS if threats else 0
+        rows = features * (width or hidden)
         head = L1 * hidden + L1 + L2 * 2 * L1 + L2 + L2 + 1
         head_bytes = L1 * hidden + 4 * L1 + L2 * 2 * L1 + 4 * L2 + 2 * L2 + 4
-        size = 64 + 768 * inputs * hidden + 2 * hidden + outputs * head_bytes
-        parameters, layers = 768 * inputs * hidden + hidden + outputs * head, [L1, L2]
+        size = 64 + 768 * inputs * hidden + 2 * hidden + outputs * head_bytes + rows
+        parameters, layers = 768 * inputs * hidden + hidden + outputs * head + rows, [L1, L2]
     if len(raw) != size:
         raise ValueError('Network size does not match its header')
-    return dict(format=version, hidden=hidden, inputs=inputs * 768, outputs=outputs, layers=layers,
+    return dict(format=version, hidden=hidden, inputs=inputs * 768 + features, outputs=outputs, layers=layers,
                 parameters=parameters, bytes=len(raw), sha=hashlib.sha256(raw).hexdigest()[:12])
 
 

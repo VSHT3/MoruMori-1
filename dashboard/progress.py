@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 _ELO = re.compile(r'^\**([+-]?\d+(?:\.\d+)?) \+/- (\d+(?:\.\d+)?)\**$')
 _CLOCK = re.compile(r'Against (\d+\.\d+\.\d+) on the clock: \*\*([+-]?\d+(?:\.\d+)?) \+/- (\d+(?:\.\d+)?) Elo\*\* '
-                    r'\((\d+) wins, (\d+) losses, (\d+) draws; (\d+) games at ([\d.+]+)')
+                    r'\((\d+) wins, (\d+) losses, (\d+) draws; (\d+) games at (\d[\d.+/]*\d)')
 
 
 def _sections(history):

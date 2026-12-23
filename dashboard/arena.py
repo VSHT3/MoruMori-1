@@ -36,7 +36,9 @@ def _gauntlet(entry):
 
     The figures are the bold "NNNN +/- M on the scale of the CCRL Blitz list and NNNN +/- M
     on that of the 40/15 list". The opponents, clock and games are those of the table rows
-    whose scale columns are not in brackets: the matches the figures count.
+    whose scale columns are not in brackets: the matches the figures count. Since 0.2.9 the
+    table pairs the version with the one before on the same openings (wins, losses, draws,
+    both scores, one scale column), and the clock stands in the text above it.
     """
     for bold in re.findall(r'\*\*(.+?)\*\*', ' '.join(entry.split())):
         blitz = re.search(r'(\d{4}) \+/- (\d+) on the scale of the CCRL Blitz list', bold)
@@ -47,10 +49,15 @@ def _gauntlet(entry):
         return None
     rows = re.findall(r'^\s*\| (.+?) \(\d{4}, \d{4}\) \| (\S+) \| (\d+) \| \d+, \d+, \d+ \| [\d.]+% \| \d{4} \| \d{4} \|\s*$',
                       entry, re.M)
+    if not rows:
+        clock = re.search(r'real\s+clock\s+(\d[\d.+/]*\d)', entry)
+        paired = re.findall(r'^\s*\| (.+?) \(\d{4}, \d{4}\) \| (\d+), (\d+), (\d+) \| [\d.]+% \| [\d.]+% \| \d{4} \|\s*$',
+                            entry, re.M)
+        rows = [(name, clock and clock[1], sum(map(int, results))) for name, *results in paired]
     return dict(blitz=dict(elo=int(blitz[1]), margin=int(blitz[2])),
                 standard=dict(elo=int(standard[1]), margin=int(standard[2])),
                 opponents=[name for name, _, _ in rows],
-                tc=', '.join(dict.fromkeys(tc for _, tc, _ in rows)) or None,
+                tc=', '.join(dict.fromkeys(tc for _, tc, _ in rows if tc)) or None,
                 games=sum(int(games) for _, _, games in rows) or None)
 
 
@@ -72,7 +79,7 @@ def models():
         text = match[0] if match else ''
         flat = ' '.join(text.split())
         paragraphs = [p for p in text.split('\n\n')[1:] if p.strip() and not p.lstrip().startswith('-')]
-        previous = re.search(r'Against (\d+\.\d+\.\d+) on the clock: \*\*([^*]+)\*\* \((\d+) wins, (\d+) losses, (\d+) draws; (\d+) games at ([\d.+]+)', flat)
+        previous = re.search(r'Against (\d+\.\d+\.\d+) on the clock: \*\*([^*]+)\*\* \((\d+) wins, (\d+) losses, (\d+) draws; (\d+) games at (\d[\d.+/]*\d)', flat)
         baseline = re.search(r'hand-written evaluation \(`scripts/elo.sh`\): \*\*([^*]+)\*\*', flat)
         # "trained on N positions", or since 0.2.7 the count in the entry's "- Network:" item.
         trained = re.findall(r'trained on ([\d.]+[MB]) positions', flat) or \

@@ -136,12 +136,12 @@ Engine: {TITLE}, UCI, written from scratch in Rust. Open source (GPL-3.0): https
 Authors: Damián and Alex (Slovakia). AI-assisted: we wrote it with AI coding assistance.
 Credit: no code or weights from other engines. The embedded neural network was trained only on games our own engine played against itself, with no third-party weights, no evaluations from other engines and no game databases (a larger network of our own, trained on the same self-play, served as its teacher).
 
-Estimated strength: about 3,670 on the Blitz scale and 3,520 on 40/15 (± 10), one thread, from our own 1,800 games at 60+0.6 (64 MB hash, our own openings) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0 at full strength; 0.2.8 scored 13 points lower on the same openings in the same run. Against these five our versions read about 50 points lower than against older engines rated 3,630-3,690. This is a local estimate, not a CCRL rating.
+Estimated strength: about 3,710 on the Blitz scale and 3,560 on 40/15 (± 10), one thread, from our own 1,800 games of a release candidate (the same search with an earlier network) at 60+0.6 (64 MB hash, our own openings) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0 at full strength; 0.2.9 came out 39 points lower on the same openings in the same run. Against these five our versions read about 50 points lower than against older engines rated 3,630-3,690. This is a local estimate, not a CCRL rating.
 
 Windows x64 AVX2 download: {url}
 SHA-256: {digest}
 
-Extract the ZIP and load the .exe in a UCI GUI. The network is embedded; no external files, opening book or tablebases are used. UCI options: Hash, Threads, Move Overhead, EvalFile (leave it built-in). Defaults: 1 thread, 256 MB hash; pondering is not supported.
+Extract the ZIP and load the .exe in a UCI GUI. The network is embedded; no external files, opening book or tablebases are used. UCI options: Hash, Threads, Move Overhead, EvalFile (leave it built-in), NodeTime (for our own tests, leave it at 0). Defaults: 1 thread, 256 MB hash; pondering is not supported.
 
 Thanks for your time!
 Damián and Alex'''

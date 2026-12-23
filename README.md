@@ -198,8 +198,9 @@ Threads cooperate only through that table (Lazy SMP). The search counts
 effort in 1/1024 of a ply: what is known about a node (its type, what the
 hash table says, how its evaluation stands and has moved) and about a move
 (its number, its history, the danger it enters or leaves, the position after
-it) is added up, and the one sum decides whether the move is searched, how
-deep the first look goes and how deep a second one. The hash move is instead
+it) is added up. The sum decides how deep the first look goes and how deep a
+second one; whether the move is searched at all follows from the same facts,
+with those about the node counting less. The hash move is instead
 measured against all others (singular extensions of up to three plies,
 multi-cut, negative extensions). Whole nodes are cut by null move with
 verification, reverse futility, razoring and ProbCut; single moves are left
@@ -208,19 +209,20 @@ ordered by the hash move, exchange evaluation, a killer move, and butterfly,
 pawn-structure, capture and continuation histories, with a table of its own
 for the first plies. Static evaluations are adjusted by correction history
 keyed on pawn structure, each side's pieces, minor pieces and kings, and the
-last moves.
+last moves. On a clock with moves to go, the time is shared among two moves
+more than are left, and one move takes at most three times its share and half
+the clock.
 
-**Evaluation** (`src/nnue.rs`, with `src/eval.rs` as the hand-written
-fallback used to bootstrap the first network). An efficiently updatable
-neural network: each side's view of the board is a set of piece-square
-features, mirrored so the viewer's king is on the queenside half and chosen
-by one of eight king buckets, plus a feature for every threat on the board
-(an attacker, its square, a target, its square; `docs/threats-v2.md`). The
-features are summed into an accumulator that changes by a few additions per
-move (the threat features reach only its first 192 of 1,024 numbers, which
-keeps them small and fast); the two halves of each side's accumulator are
-multiplied pairwise and
-a small sparse head (16 -> 32 -> 1, one per piece-count group) produces the
+**Evaluation** (`src/nnue.rs`, `src/nnue_sparse.rs` and `src/threats.rs`, with
+`src/eval.rs` as the hand-written fallback used to bootstrap the first
+network). An efficiently updatable neural network: each side's view of the
+board is a set of piece-square features, mirrored so the viewer's king is on
+the queenside half and chosen by one of eight king buckets, plus a feature
+for every threat on the board (an attacker, its square, a target, its square;
+`docs/threats-v2.md`). The features are summed into an accumulator that
+changes by a few additions per move (the threat features reach only its first
+192 of 1,024 numbers, which keeps them small and fast); the two halves of
+each side's accumulator are multiplied pairwise and a small sparse head (16 -> 32 -> 1, one per piece-count group) produces the
 score (`docs/netformat.md`). Accumulators sit on a per-ply stack and are
 updated lazily, so nodes that are cut off before evaluating cost nothing.
 The network's file header says whether it has threat inputs, and the build
@@ -233,9 +235,14 @@ a short rule instead (`src/eval.rs`).
 mkdir -p data nets
 MoruMori-1 datagen data/gen.bin threads 30 nodes 5000 positions 40000000   # self-play games
 uv venv .venv && uv pip install --python .venv/bin/python torch numpy
-.venv/bin/python train/train.py --data data/gen.bin --out nets/new.nnue
+.venv/bin/python train/train.py --data data/gen.bin --out nets/new.nnue --arch sparse --hidden 1024 \
+    --king-buckets 8 --shared-inputs --threats --threat-hidden 192 --sparsity 0.01 --qat 0.1 --revive 3
 scripts/nets.sh old=nets/MoruMori-1.nnue new=nets/new.nnue                  # which is stronger?
 ```
+
+The options up to `--threat-hidden` give the bundled network's shape
+(`docs/netformat.md`). Without them the trainer writes the older, smaller
+format 2, which needs an engine built for it (below).
 
 `datagen` starts each game with a few random moves, then plays with a fixed
 node budget per move and records every position where the side to move is
@@ -254,8 +261,9 @@ held out to measure the loss on games the training never saw. `HISTORY.md`
 records which settings have been tried and how they did.
 
 A network placed at `nets/MoruMori-1.nnue` is built into the binary, and
-the binary takes its shape (hidden size, king buckets) from that file. To
-try a network of another shape without replacing the bundled one:
+the binary takes its format and shape (hidden size, king buckets, threat
+rows) from that file. To try a network of another shape without replacing the
+bundled one, here a small one of format 2:
 
 ```
 .venv/bin/python train/train.py --data data/gen.bin --out nets/wide.nnue --hidden 512 --engine none
@@ -328,8 +336,8 @@ with Fishtest adjudication. Start it and add the shards up with
 
 ```
 scripts/gha_match.py dispatch --name fall-tm --new my-branch --base main \
-    --new-bench 1101234 --base-bench 1094977 [--new-net nets/x.nnue] \
-    [--tc 60+0.6] [--shards 20] [--pairs 50]     # prints the run id
+    --new-bench NODES --base-bench NODES [--new-net nets/x.nnue] \
+    [--tc 60+0.6] [--shards 20] [--pairs 50]     # prints the run id; NODES: what each ref's `bench` prints
 scripts/gha_match.py watch RUN_ID --elo0 0 --elo1 10   # stops the run once the test has decided
 scripts/gha_match.py combine RUN_ID [RUN_ID ...] --elo0 0 --elo1 10
 scripts/gha_match.py stats 9 157 549 206 10      # Elo, nElo, LLR of a Ptnml(0-2)

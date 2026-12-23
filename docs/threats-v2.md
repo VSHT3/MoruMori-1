@@ -1,13 +1,17 @@
 # Threat inputs, version 2
 
-Branch `inputs/threats-v2`. Stage 1 of threat inputs done the way the engines
-where they paid do them: the design, and the engine side built behind
-`--features threats` with its speed measured. No network has been trained
-for it; the threat rows are pseudo-random (see "Status" at the end).
+Threat inputs done the way the engines where they paid do them. Every release
+since 0.2.8 has them, since 0.2.9 with narrow rows (192 of the accumulator's
+numbers, "Narrow threat rows" below); the bundled network is 1,024 wide, and
+its 59,808 rows take 11.5 MB. `build.rs` builds the threat engine when the
+bundled network has threat rows. `--features threats` is for speed tests
+with a network without them: its rows are then made up.
 
-Background: `docs/research/2026-12-17-architecture-gaps.md` (table in
-section 0, "What our threat attempts did differently" in section 1); our
-earlier attempts are on `origin/experiment/threat-states`
+The first sections are the design. The measurements after them are dated: they
+were made on the 768 wide networks of that time, with rows 768 wide unless a
+width is given. Results in games are in `EXPERIMENTS.md`.
+
+Our earlier attempts are on `origin/experiment/threat-states`
 (`docs/threat-inputs.md`, `EXPERIMENTS.md`: Threat inputs, Lazy threat
 changes, Piece states).
 
@@ -20,8 +24,8 @@ changes, Piece states).
 | Work at a move | every change and its features for both views, rows prefetched | same | attack maps per node | raw changes only (4 bytes each); features per view only when that view is evaluated |
 | King move | rebuild of the threat part on a mirror change | same | refresh on any bucket change | refresh only on a mirror change; inside a half, old - old piece part + new piece part + changes |
 | Width | 256 (768 estimated) | 256 | 256 and 768 | 768 measured, 512 and 384 measured for speed |
-| Speed, plain = 1 | 0.47-0.51 at 256; about 0.37 (nimue E-core) and 0.44 (M2) at 768 | 0.61 at 256 | 0.75-0.80 at 256, 0.667 at 768 | 0.61 at 768 (ARM and x86) |
-| Judged at | 10+0.1 node clock | same | same | not yet; to be judged at 60+0.6 |
+| Speed, plain = 1 | 0.47-0.51 at 256; about 0.37 (i9-13900K, E-core) and 0.44 (M2) at 768 | 0.61 at 256 | 0.75-0.80 at 256, 0.667 at 768 | 0.61 at 768 (ARM and x86) |
+| Judged at | 10+0.1 node clock | same | same | 60+0.6 node clock: +9.5 +/- 7.7 in the pilot, +26.3 +/- 15.8 at full size |
 
 What the earlier attempts taught and v2 keeps: pawn targets carry much of
 the value (set 2 halved the fixed-node gain), so v2 keeps pawns as targets
@@ -80,10 +84,12 @@ either colours). Of the two features only the one whose attacker stands on
 the lower square of the view (`from' < to'`) counts. The other slot of
 each such pair never fires: 6,496 slots, so 53,312 features can fire per
 view (the test counts them). Keeping the dense numbering costs 6,496 unused
-rows (5 MB at 768 wide) and keeps the formula one lookup shorter; a
-compacted numbering is possible later if table size matters.
+rows (1.2 MB at 192 wide) and keeps the formula one lookup shorter. The
+AVX-512 build puts the rows in an order of its own when it loads a file, so
+that eight addresses are computed at once; the file does not change.
 
-**Pawn pairs (designed, not built).** A separate family: two pawns (any
+**Pawn pairs (not in the engine; tried on a branch, see `EXPERIMENTS.md`).** A
+separate family: two pawns (any
 colours) on squares `a' < b'` of the view, ranks 2-7, at most one file
 apart. 372 square pairs x 4 colour combinations = 1,488 features per view,
 with their own int8 rows in the same accumulator. They change only when a
@@ -139,6 +145,9 @@ reading the board as it is at that moment:
   change, so no line opens or closes: the old piece's own threats and the
   threats on it go, the new piece's come.
 
+The AVX-512 build finds the same changes from the board as one byte vector
+ordered by line and distance (`threats::rays`).
+
 Per move: quiet `take(from)`, `put(to)`; capture `take(from)`,
 `replace(captured -> piece, to)`; promotion the same with the promoted
 piece; en passant `take(from)`, `take(captured pawn)`, `put(to)`; castling
@@ -177,7 +186,8 @@ and, for such a move, the board before and after it.
   lies on the way, rebuild (below). Otherwise compute every ply on the way
   from its parent (siblings reuse them): turn the ply's changes into this
   view's features (`threats::index`, without branches: a duplicate of a
-  mutual pair gets a valid but skipped slot), add the ply's 1-2 added and
+  mutual pair gets a valid but skipped slot; when both views need the ply,
+  both in one pass over the changes), add the ply's 1-2 added and
   1-2 removed piece rows, and apply all of them in one pass. The last ply
   is fused with the pairwise products the first layer reads.
 - **Bucket change inside a half** (the king moves between king buckets but
@@ -199,16 +209,18 @@ on the stack is piece + threat. Integer sums wrap (int16); the trained
 network must keep `bias + 32 piece rows + active threat rows` inside int16
 (see Trainer).
 
-**Rows in memory.** 59,808 x HIDDEN int8 = 46 MB at 768 wide, after the
-format-3 head in the `Network` struct (on Linux on 2 MiB pages like the
+**Rows in memory.** 59,808 x K int8 for rows K wide (11.5 MB at 192, 46 MB at
+768), after the format-3 head in the `Network` struct (on Linux on 2 MiB
+pages like the
 rest). On AVX2 every input row is stored with the middle 8-byte quarters of
 every 32 bytes swapped (`sparse::stored`, the same order as `slot` gives
 the first layer), so two rows can be added as one interleaved pair.
 
 **The arithmetic of a ply** (`nnue_sparse.rs`, threat build): the
-accumulator is processed a tile at a time (128 values, or 64 from each half
-when fused with the products) held in registers while every row is added,
-so the loops over rows run once per tile. Rows go in pairs: NEON widens the
+accumulator is processed a tile at a time (on AVX2 192 values, or 128 or 64
+where that fits) held in registers while every row is added,
+so the loops over rows run once per tile. The numbers below K and those above
+it, which only piece rows reach, are cut into tiles apart. Rows go in pairs: NEON widens the
 sum or difference of two byte rows in one instruction (`vaddl`/`vsubl`);
 AVX2 interleaves the bytes of two rows and sums them with a multiply-add
 against ones (one shuffle per pair per 32 bytes instead of one per row per
@@ -256,7 +268,7 @@ sparse`. No data change: the 32-byte records hold the whole board.
 
 ## Stage 2 results (2026-12-17)
 
-**Exactness.** On vivien (RTX 3070 Ti), a tiny run (one file, `--epochs 0.1`,
+**Exactness.** On an RTX 3070 Ti, a tiny run (one file, `--epochs 0.1`,
 768 wide, 4 king buckets with a shared part, `v-lab2048` teacher at weight 1.0,
 QAT, sparsity) and the pilot both end with "engine reproduces the network
 exactly on 200 positions"; the GPU's threat features equal the plain
@@ -265,8 +277,8 @@ position had more than 96 threats for a side.
 
 **Pilot `v-thr-lab100`**: v-lab100's recipe exactly (`--arch sparse --hidden
 768 --king-buckets 4 --shared-inputs --qat 0.1 --sparsity 0.01 --epochs 8
---wdl 0.1 --teacher v-lab2048.pt --teacher-weight 1.0`, the three
-vivien-n1250 files, `--chunk 40000000 --checkpoint-minutes 10 --seed 1`, the
+--wdl 0.1 --teacher v-lab2048.pt --teacher-weight 1.0`, the same three
+1,250-node files, `--chunk 40000000 --checkpoint-minutes 10 --seed 1`, the
 same pin file) plus `--threats`. Nothing else changed; chunk 40M fitted (7.4
 of 8 GB).
 
@@ -282,7 +294,7 @@ of 8 GB).
 | file | 2.5 MB | 48.4 MB |
 | bench nodes | 1,137,055 | 1,019,208 |
 
-**Trainer speed** (vivien, `taskset -c 15`, compiled and recorded step):
+**Trainer speed** (the same card, one CPU core, compiled and recorded step):
 plain 1.71-1.78M positions/s, threats 0.70M at the start and 0.56-0.57M for
 most of the run (2 h 57 min against 57 min for v-lab100). The threat
 search (18 candidates x 32 pieces x 2 views per position, in int64) and the
@@ -293,36 +305,28 @@ search (18 candidates x 32 pieces x 2 views per position, in int64) and the
 | Machine | v-lab100 | v-thr-lab100 | Ratio |
 |---|---|---|---|
 | Mac (ARM) | 3.854M (3.59-3.91M) | 2.338M (1.90-2.42M) | 0.606 |
-| nimue (`taskset -c 15 nice`, load average 35) | 1.358M (1.23-1.39M) | 0.873M (0.77-0.89M) | 0.642 |
+| i9-13900K (one busy core, load average 35) | 1.358M (1.23-1.39M) | 0.873M (0.77-0.89M) | 0.642 |
 
-(The tiny pair on nimue at load 25: 2.048M against 1.307M, 0.638.) Not
-yet measured: strength. The decision belongs to games at 60+0.6, or the
-node clock at each build's own rate, against v-lab100.
+(The tiny pair on the i9 at load 25: 2.048M against 1.307M, 0.638.) In games
+the pilot won: +9.52 +/- 7.65 against v-lab100, node clock 60+0.6, each build
+at its own rate.
 
 Build an engine for the network:
 
     MORUMORI_BUNDLE=nets/v-thr-lab100.nnue cargo build --release --target-dir target/thr
-    target/thr/release/MoruMori-1 bench    # 1019208 nodes
-
-Files: nimue `~/Documents/dev/chess-engine/nets/v-thr-lab100.{nnue,pt}`;
-vivien `/root/thr2/runs/`, logs `/root/thr2/v-thr-lab100.log`,
-`/root/thr2/stage.log`, script `/root/thr2/stage.sh`. vivien cannot ssh to
-nimue (nimue's sshd listens on 2222, its firewall admits only 22, vivien has
-no key); copy by pulling from nimue (`scp vivien:...`).
+    target/thr/release/MoruMori-1 bench    # 1019208 nodes with the search of that day
 
 ## Deliberately left out
 
 - **King buckets for threats, king attackers / targets, x-rays**: as every
   engine above; Reckless measured the king removal as neutral, Monty found
   x-rays a loss.
-- **Pawn pairs**: designed above, not built (the task allows it; they cost
-  SF 3.5% nps and paid +1 to +2 at LTC only on top of threats).
-- **Prefetching threat rows**: on the M-series a table squeezed to 1,024
-  rows (all in cache) was only 1-3% faster; on nimue 3.6%. Memory is not
-  where the time goes yet. Indices exist only at evaluation, so a prefetch
-  would have to come from the index pass itself.
-- **Both views in one pass**, **SIMD change finding**, **AVX-512**: later.
+- **Pawn pairs**: designed above, tried later on a branch.
 - **Compacting the 6,496 never-firing slots**: table size only.
+
+Left out at first and built since: a prefetch of the rows from the index pass
+(AVX2 only), both views in one pass over the changes, and change finding,
+rows and layers with AVX-512.
 
 ## Speed
 
@@ -342,7 +346,7 @@ between the binaries; medians of 7.
 | Mac (ARM, M-series), 768 | plain format 3 | 3.963M | 3.572 - 4.083M | 1 |
 | | threats, random rows | 2.409M | 2.367 - 2.447M | **0.608** |
 | | threats, zero rows | 2.424M | 2.239 - 2.446M | 0.612 |
-| nimue (i9-13900K, `taskset -c 15 nice`, load average 26), 768 | plain format 3 | 2.088M | 2.022 - 2.109M | 1 |
+| i9-13900K (one busy core, load average 26), 768 | plain format 3 | 2.088M | 2.022 - 2.109M | 1 |
 | | threats, random rows | 1.268M | 1.228 - 1.274M | **0.607** |
 | | threats, zero rows | 1.270M | 1.261 - 1.282M | 0.608 |
 
@@ -377,13 +381,13 @@ about 2 x 3.
 **Where the time goes** (diagnostic builds, zero rows, same tree, before
 the last two speed-ups; ns per node). Mac: plain 253; threat build with no
 changes recorded and no threat rows 285; with changes and indices but no
-rows 320; complete 415. nimue: 476 / 522 / 624 / 818. On nimue `perf`
+rows 320; complete 415. i9: 476 / 522 / 624 / 818. On the i9 `perf`
 (threat build with the hot functions kept out of line): row application
 35%, change finding 7.6%, indexing and row lists 8.3%, output layers 7%.
 
 ### Attempts (each against the build before it, same tree, medians)
 
-| Attempt | Mac | nimue | Kept |
+| Attempt | Mac | i9 | Kept |
 |---|---|---|---|
 | First complete version | 1.67-1.74M (0.42-0.44) | | |
 | Do not zero a 1.5 KB scratch accumulator per ply (only the bucket-change path needs it) | without threat work 2.85 -> 3.15M | | yes |
@@ -472,13 +476,9 @@ so the differences are about the size of the noise except for lazy.
 
 Not measured: x86 (the codespace was in use by another task).
 
-## Status and what is unfinished
+## What is checked, and what is open
 
-Built and checked:
-- `--features threats` (needs a format-3 bundle; `--features threat-stats`
-  adds the counters to `bench`). Default builds untouched: bench 1,142,237
-  and 1,085,982 with the format-3 bundle, `cargo test --release` passes in
-  both.
+- `--features threat-stats` adds the counters to `bench`.
 - Tests (threat build): numbering dense and one-to-one, 59,808 features;
   changes equal full lists after every move; active features in range and
   equal to the indexed full list for both views and both mirrors;
@@ -486,29 +486,19 @@ Built and checked:
   castling / en passant / promotions, 6,724 mirror changes, 29,206 bucket
   changes in 52,352 checks) equal plain sums of bias, piece rows and
   threat rows for both views, and the evaluation equals a fresh one. They
-  pass on ARM (NEON) and on nimue (AVX2).
-
-Unfinished:
-- Strength at full size: `v-thr-lab100` (844M records) against `v-lab100`
-  at node clock 60+0.6, the threat build charged 1107 against 1724 nodes
-  per ms: 521 wins, 472 losses, 834 draws after 1,827 games (+9.3, LLR
-  2.68 of 2.94 at 2026-12-18 05:50 UTC). A full-size student on 0.2.7's
-  recipe is training.
+  pass on ARM (NEON) and on x86 (AVX2).
+- Strength: the pilot `v-thr-lab100` won +9.52 +/- 7.65 over `v-lab100`
+  (1,862 games) and the full-size student +26.29 +/- 15.83 over 0.2.7's
+  network (384 games), node clock 60+0.6, each build at its own rate.
 - Trainer speed: 1.10M positions/s without a teacher, 0.74M with one, on
   an A10 (see "Trainer speed"); 3.9M on an H100 with the teacher, plain
   5.95M.
-- Speed 0.644 of plain on x86, about 0.63-0.65 on ARM (see "Row
-  application, second round"). What is left is mostly loading the rows
-  (memory about 9-11%, the rest load-bound). AVX-512 (where the
-  byte-permute change finding may pay; on NEON it did not, see "Change
-  finding, second round") and fewer rows per evaluation are what remains.
-- Pawn pairs: designed only.
-- Clock: the decision belongs at 60+0.6 (or the node clock at each
-  build's own measured rate), after a network exists.
+- Speed with rows 768 wide: 0.644 of plain on x86, about 0.63-0.65 on ARM
+  (see "Row application, second round"). What was left was mostly loading the
+  rows; narrow rows and the AVX-512 kernels came after that.
+- Open: fewer rows per evaluation.
 - Measurement caveats: the Mac is shared with other work and was noisy;
-  nimue ran at load average 26 on the core-15 hyperthread. nimue's
-  `~/.cargo/bin/cargo` does not exist there; the system `cargo` 1.100.1
-  was used.
+  the i9 ran at load average 26.
 
 ## Row application, second round (2026-12-18, branch `speed/thr-apply`)
 
@@ -554,8 +544,8 @@ views (ARM +0.9% / +1.1% then unreadable under load, x86 level).
 
 ## Trainer speed (2026-12-18, branch `speed/thr-trainer`)
 
-Measured on Modal (A10 / A10G 24 GB, torch 2.9.1, Triton 3.5.1), 20M
-records of `vivien-n1250-20261216T014445Z.bin`, batch 16,384, `--arch sparse
+Measured on an A10 / A10G (24 GB, torch 2.9.1, Triton 3.5.1), 20M
+records of 1,250-node self-play, batch 16,384, `--arch sparse
 --hidden 768 --king-buckets 4 --shared-inputs --threats`. The old and the
 new tree ran in the same container with the same arguments.
 
@@ -577,7 +567,7 @@ end):
 | no teacher, 2,594 steps (A10G) | 0.75-0.77M | 1.10M (+44%) |
 | `--teacher v-lab2048.pt --teacher-weight 1.0 --qat 0.1 --sparsity 0.01` (the pilot's recipe), 4,151 steps, two rounds alternating (A10) | 0.53-0.56M | 0.73-0.74M (+34%) |
 
-The old tree's 0.54M with the teacher is what vivien's RTX 3070 Ti gave the
+The old tree's 0.54M with the teacher is what the RTX 3070 Ti gave the
 pilot (0.56-0.57M); the two cards have about the same memory bandwidth.
 
 What changed:
@@ -684,10 +674,10 @@ weights only below K. Scalar, NEON and AVX2 all take K.
 `ft027thr` 907,833 (ARM; the first also on x86), unchanged; plain
 `v-lab100` 1,137,055; `cargo test --release` passes plain (default bundle)
 and with `v-thr-lab100` bundled, on ARM, under Rosetta (AVX2, `-C
-target-cpu=x86-64-v3`) and natively on nimue. With made-up networks of K
+target-cpu=x86-64-v3`) and natively on x86. With made-up networks of K
 = 384 (HIDDEN/2), 192, 320 and 576 (`v-lab100`'s shape, `random_network`
 writes K-wide rows), every test passes on NEON and on AVX2 under Rosetta,
-K = 384 also natively on nimue: `threat_accumulators_are_exact` (52,352
+K = 384 also natively on x86: `threat_accumulators_are_exact` (52,352
 checks; lazy and incremental accumulators equal plain sums of bias, piece
 rows and threat rows into the first K numbers, evaluation equal to a
 fresh one, across 6,724 mirror and 29,206 bucket changes) and the new
@@ -726,7 +716,7 @@ tree, 1,137,055 nodes; `v-lab100`'s piece part; alternating runs, medians):
 | Machine | Plain | K = 768 | K = 384 | 384 against 768 |
 |---|---|---|---|---|
 | Mac M2 (ARM), 9 runs, load average 9-10 | 1.606M | 0.946M (0.589) | 1.064M (**0.662**) | +12.4% |
-| nimue i9-13900K (x86, `taskset -c 15 nice`, load average 35), 9 runs | 2.067M | 1.311M (0.634) | 1.393M (**0.674**) | +6.3% |
+| i9-13900K (x86, one busy core, load average 35), 9 runs | 2.067M | 1.311M (0.634) | 1.393M (**0.674**) | +6.3% |
 
 Other sessions the same day: ARM +11.9% and +13.7% (0.584 -> 0.654, 0.581
 -> 0.660), with pseudo-random rows instead of zeros +14.8% (0.586 ->
@@ -738,6 +728,10 @@ before this branch (same tree): x86 -0.3%, ARM -0.6% to -3.0% over three
 sets of 9-15 runs, within the Mac's noise. Rosetta numbers are not speed
 measurements and none are given.
 
+In games K = 192 won: +12.69 +/- 7.05 over K = 768 (2,000 games, node clock
+60+0.6, each build at its own rate); K = 384 was level (+1.74 +/- 6.76). 0.2.9
+and the bundled network use 192.
+
 **Training the pilot.** `v-thr-lab100`'s recipe plus `--threat-hidden 384`.
 Build the checking engine first (any 768-wide format-3 network with 4 king
 buckets as the bundle; the threat rows are made up and only the width
@@ -747,8 +741,7 @@ matters):
     .venv/bin/python train/train.py --arch sparse --hidden 768 --king-buckets 4 --shared-inputs \
         --threats --threat-hidden 384 --qat 0.1 --sparsity 0.01 --epochs 8 --wdl 0.1 \
         --teacher nets/v-lab2048.pt --teacher-weight 1.0 \
-        --data data/vivien/vivien-n1250-20261215T185621Z.bin data/vivien/vivien-n1250-20261215T204812Z.bin \
-               data/vivien/vivien-n1250-20261216T014445Z.bin \
+        --data data/a.bin data/b.bin data/c.bin \
         --chunk 40000000 --checkpoint-minutes 10 --seed 1 --pin-data data/pin-reference.bin \
         --engine target/thr384/release/MoruMori-1 --out nets/v-thr384-lab100.nnue
 

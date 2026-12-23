@@ -1,8 +1,11 @@
 # Network file format 3: sparse multi-layer network
 
-Branch `experiment/netformat`. Engine: `src/nnue.rs` (accumulators, shared
-with format 2) and `src/nnue_sparse.rs` (everything after them). Trainer:
-`train/train.py --arch sparse` (`SparseNet`).
+The format of every release since 0.2.7. Engine: `src/nnue.rs` (accumulators,
+shared with format 2) and `src/nnue_sparse.rs` (everything after them).
+Trainer: `train/train.py --arch sparse` (`SparseNet`). The bundled network is
+1,024 wide with eight king buckets and threat rows 192 wide
+(`docs/threats-v2.md`): 17,918,048 bytes, of which the threat rows are 11.5 MB
+and the piece rows 6.3 MB.
 
 ## Why
 
@@ -51,6 +54,9 @@ in integers; the Rust engines run the layers after the first in floats.
 one L1/L2/L3 per piece-count bucket (8, as in format 2)
 ```
 
+Threat rows, where a network has them, add to the first numbers of the same
+accumulators before the clamp.
+
 Choices and reasons:
 
 - **8-bit input weights at the old scale (QA 255).** Halves the bytes per
@@ -67,10 +73,12 @@ Choices and reasons:
   list while the products are made (AVX2: `cmpgt` + `movemask` + a 256-entry
   table, as Stockfish's `find_nnz` and Obsidian's `nnzTable`; NEON: `vtst`
   and a 4-bit mask). L1 then does one broadcast and two `vpdpbusd` per
-  listed block (AVX-VNNI on Nimue; `maddubs` + `madd` without VNNI, safe
+  listed block (with AVX-VNNI; `maddubs` + `madd` without VNNI, safe
   because every input byte is at most 127; NEON `sdot` with dotprod, else
   `smull` + pairwise adds), four blocks at a time into eight sums because a
-  multiply-add waits five cycles for its sum. The trainer reorders the
+  multiply-add waits five cycles for its sum. Processors with AVX-512
+  (VBMI, VBMI2, VNNI, BITALG; `build.rs` names them) have kernels of their
+  own when a network with threat rows is bundled. The trainer reorders the
   hidden numbers at export so that numbers that are zero together share a
   block (`permute_for_sparsity`, the idea of Stockfish's `ftperm.py`): the
   function is unchanged, the share of blocks to visit falls.
@@ -92,30 +100,32 @@ Choices and reasons:
 - **Width.** See the measurements: the first layer's cost is the number of
   non-zero blocks, and the accumulator's is the width.
 
-## Plugging in king buckets and threats
+## King buckets and threats
 
 - King buckets: unchanged from format 2 (header bytes 20..52, `Unpacker`,
   `sparse_rows.py` in the trainer); only the row type is 8 bits.
-- Threat inputs (`experiment/threats`): their own 8-bit rows of width
-  `HIDDEN` summed into a separate 16-bit accumulator per view, added to the
-  piece accumulator before the pairwise product. The format-3 product reads
-  the accumulator through a closure (`avx2::transform(l1, base, acc)`), so
-  the threat accumulator enters as `sat_add(piece(i), threat(i))` in that
-  closure without touching the layers. Header word 13 is left to the threat
-  flag; threat rows go after the format-3 body.
+- Threat inputs (`docs/threats-v2.md`): 59,808 features per view, each with a
+  row of 8-bit weights that is summed into the same 16-bit accumulator as the
+  piece rows. A row reaches only the first K numbers of the accumulator (192
+  of 1,024 in the bundled network), so the layers after it do not change.
+  Header word 13 says that a file has threat rows, word 14 how wide they are;
+  they follow the format-3 body.
 
 ## File format 3
 
 64-byte header as format 2 (`MGNA`, version 3, `HIDDEN`, input buckets,
 output buckets, king bucket map, word 12 = output scale in 1024ths of a
 centipawn per unit; the high 16 bits of word 3 hold the first layer's
-width L1, 16 or 32, 0 meaning 16; `train.py --l1`), then: input weights
+width L1, 16 or 32, 0 meaning 16; `train.py --l1`; word 13 = 2 if threat rows
+follow, else 0; word 14 = their width K, a multiple of 64, 0 meaning
+`HIDDEN`), then: input weights
 `i8 [buckets x 768][HIDDEN]`, biases `i16 [HIDDEN]`, and for each output
 bucket: L1 weights `i8 [L1][HIDDEN]`, L1 biases `i32 [L1]`, L2 weights
 `i8 [32][2 L1]`, L2 biases
-`i32 [32]`, L3 weights `i16 [32]`, L3 bias `i32`. The engine rearranges L1
-and L2 into blocks of four inputs at load. `build.rs` compiles for the
-format of the bundled network (cfg `sparse_net`); format 2 is untouched.
+`i32 [32]`, L3 weights `i16 [32]`, L3 bias `i32`; last, the threat rows
+`i8 [59,808][K]`. The engine rearranges L1 and L2 into blocks of four inputs
+at load. `build.rs` compiles for the format of the bundled network (cfg
+`sparse_net`, and `threats` with threat rows); format 2 is untouched.
 
 ## Measurements
 

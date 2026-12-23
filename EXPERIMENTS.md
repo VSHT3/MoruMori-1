@@ -611,7 +611,17 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   for, weight (score - lowest + 14) x depth, a forced win first.
 - Measured: smoke test at 4 threads (legal moves, mate in one found); no
   strength test.
-- Verdict: open. Needs 8-thread games on the node clock.
+- 2026-12-23, rewritten on `exp/smp` (each thread votes with its newest move
+  and that move's own score, a thread far behind or seeing a forced loss
+  has no say). Screen with 4 threads taking turns of 128 nodes, 5,000 nodes
+  of the main thread a move: with five other switches in one design +21 +/-
+  14 (1,090 games), alone on new openings **+16.5 +/- 14.9** (800 games).
+  The other five, all +/- 14: rounding that differs by thread +7, shared
+  pawn history 0, helpers that skip depths -4, shared corrections -5, wider
+  windows for helpers -10. Four threads reach depth 14 with 1.34 +/- 0.08
+  times fewer nodes of the main thread than one; none of the switches adds
+  to that.
+- Verdict: open. The deciding match has 4 threads on the real clock.
 - Code: added `a34f92d`, in `main`, off.
 
 ### `rfp_margin` 90 instead of 75 (0.1.0 network)
@@ -1436,7 +1446,68 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 | `Move Overhead` 10 against 60 at 1+0.01 | 71 of 500 games lost on time at 10, none at 60 | adopted: default 30 |
 | **A tighter clock with moves to go** (40 moves in 15 minutes): shared among two moves more, one move at most three times its share and half the clock (`fix/v2b-clock`, `rc/0.3.0`) | under a second left before move 40 in 0 of 100 periods against 6 of 104; strength -3.2 +/- 5.9, node clock, 40 moves in the nodes of 10 s (3,000 games) | adopted for 0.3.0 |
 | Without moves to go: `t / 25` and the whole increment, hard stop five times the base and 70% of the clock, `tm_soft` 98 (`2007404`) | **+11.4 +/- 4.8**, node clock 10+0.1 (4,000 games, H1), on the search of `61261ce` | open: 60+0.6 and the time left in the tuned search are being measured (`time/increment`) |
+| The same at `tm_soft` 85 (`time/increment-85`), on the search of 0.3.0 before its tuned constants | +0.7 +/- 4.2, node clock 10+0.1 (4,000 games) | level, as it should be: at 85 it plans 0.98 to 1.03 times the old rule's time down to half the clock; at 98 it was 1.13 to 1.19. `test/tm-form98` and `test/tm-main94` ask whether more time a move is what won |
+| `f_stop_rule` (more time after changes of the best move and with many legal moves) | offline worth 4.3 +/- 2.1 (one standard error) percent more time; -16.1 +/- 19.2 in 218 games, node clock 10+0.1 | not taken; branch `exp/stop-rule` |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
+
+### `f_stop_rule`: when to stop, measured move by move
+
+- Date: 2026-12-23 (Damián's agent).
+- What and why: the factors on the soft limit were made by hand. When does
+  another iteration change the move, what is that worth, and what tells?
+- Measured: 11,478 positions of our own games, one or two a game, up to
+  400 centipawns from level (`scripts/stop_rule.py`). Each after one move
+  pair played by the engine, so with the hash table and last score of a
+  game; then one search of 1,600,000 nodes with every iteration logged, 16
+  times a budget of 100,000. At 1,300 nodes a millisecond that is about four
+  average moves at 10+0.1 and less than one at 60+0.6, so nothing here was
+  seen at long clocks. Every move held after 15,000 nodes was judged by its
+  own search of 800,000 nodes with empty tables, in expected score
+  (a logistic curve of 85 centipawns, from our own games). A rule's loss is
+  the expected score a move costs against the long search's move, at equal
+  average nodes within three bands of the score.
+- Result, percent of expected score a move, mean of ten budgets from 40,000
+  to 320,000 nodes (+/- is one standard error in this entry):
+  - 62% of the positions hold one move from 15,000 nodes to the end.
+  - Loss at 100,000 nodes: no rule (stop at the first iteration past a fixed
+    budget) 0.445, today's rule 0.325, the new one 0.312, a rule that knows
+    the last move 0.013. At 254,000: 0.239, 0.157, 0.140, 0.002.
+  - Today's rule against none: +0.101 +/- 0.007, as much as 70% more time.
+    Its two parts, the share of nodes and the stability, are the best signals
+    alone. The fall of the score tells little by itself.
+  - Twenty signals tried on top of it. The most any adds is +0.007 +/- 0.002
+    (nodes on the second move) and +0.006 +/- 0.003 (legal moves; the best
+    move's share, weighted more). Correction size, distance from the
+    evaluation, an expected reply, check and recapture add nothing.
+  - The new rule: today's factor times (1 + changes / 2) times
+    sqrt(legal moves / 38), where changes counts the changes of the best move
+    and fades by 0.7 an iteration. On the 6,500 positions it was chosen on
+    +0.018 +/- 0.004; on 4,952 fresh ones **+0.0077 +/- 0.0041**, worth 4.3%
+    +/- 2.1% more time, or about 7 +/- 3.5 Elo by our own match at half
+    the node rate (10+0.1, v4) [inference]. With the tighter hard stop of
+    `movestogo` nothing is left: +0.001 +/- 0.003.
+  - Bias: the judge shares its evaluation with the player. 0.2.9, with
+    another network and search, judged 3,965 of the positions again: all
+    losses are about a quarter smaller, today's rule against none is the same
+    (+0.093), the new rule keeps two thirds of its gain (+0.0095 +/- 0.0050
+    against +0.0144).
+  - Average use of the same budget: 1.01 to 1.03 of today's from 100,000
+    nodes in the simulation, but 2 to 3% less of the clock in the games
+    below: it saves late in the game, where nothing is left to buy with it.
+  - Games, the switch on against off in one build, node clock 10+0.1,
+    `NodeTime` 1300, Hash 32, v4: **-16.1 +/- 19.2** (95%), 218 games,
+    49 / 58 / 111, Ptnml [0, 24, 70, 14, 0], no time losses. (155 of them
+    with 40 in place of 38.) Far too few to see a gain of this size, but
+    they do not support one.
+- Learned: a simulation that let a stopped search see the move of a later
+  iteration made the bolder rules look two to eight times as good. And the
+  grid was twice as kind to its winner as fresh positions were.
+- Verdict: not taken into `main`, no match asked for: a gain of 4% more time
+  would need 6,000 games or more to be seen, and the first games do not
+  support it. The largest part of the loss is not told by anything the
+  search knows. How much time is planned matters more than this rule.
+- Code: `exp/stop-rule`, `f_stop_rule`, `tm_changes`; `tm_log` prints the
+  iterations.
 
 ### 40 moves in 15 minutes ran dry before the control (2026-12-22)
 

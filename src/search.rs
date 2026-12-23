@@ -1812,7 +1812,11 @@ impl Worker {
             if let Some(mt) = limits.movetime {
                 self.hard_ms = mt.saturating_sub(limits.overhead).max(1);
             } else if let Some(t) = limits.time[pos.stm] {
-                let t = t.saturating_sub(limits.overhead).max(1);
+                // Every move up to the control loses the overhead, not only
+                // this one. A quarter of the clock is left to think with.
+                let moves = limits.movestogo.map_or(1, |m| m.clamp(1, 40));
+                let lost = (limits.overhead * moves).min(limits.overhead.max(t * 3 / 4));
+                let t = t.saturating_sub(lost).max(1);
                 let inc = limits.inc[pos.stm];
                 let soft = tm_soft() as u64;
                 let (base, soft, hard) = match limits.movestogo {

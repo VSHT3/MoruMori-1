@@ -1682,9 +1682,6 @@ impl Worker {
                 looks += 1;
             }
             if pv_node && (seen == 1 || score > alpha) {
-                if mv == tt_move && self.root_depth > 8 && entry.is_some_and(|e| e.depth > 1) {
-                    new_depth = new_depth.max(1);
-                }
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
                 looks += 1;
             }

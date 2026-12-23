@@ -84,7 +84,6 @@ The old verdict no longer binds. The Elo figures are guesses. Each test is 4,000
 | What | Why again | Next step | Guess |
 |---|---|---|---|
 | Skipping evaluations far from the window | Never played, to wait for a dearer network. Evaluation now takes about half the time, and 34% of evaluations end more than 200 cp from their bound † | `exp/skip-eval` is being built. First the wrong sides of the bound by node depth, against the search without it | +4 (-4 to +11) |
-| One factor per piece-count group on the evaluation | +21.4 +/- 7.6 on a plain network, +2.8 +/- 7.9 on a labeller's student, both 768 wide with the old search | Fit the factors for the present network on our own games | +2 (-3 to +7) |
 | Captures in training together with outputs chosen by what can be won | Each was judged without the other, the outputs only on finished networks | `experiment/tactical-heads` with `--keep-noisy`, three small networks: both, outputs only, captures only | +3 (-8 to +12) |
 | Data searches that end when settled (`adaptive`) | +12.0 +/- 15.7 from 1,010 games at 30,000 nodes, against a budget of 625 nodes; we now spend 3,600 † | At the same mean nodes, compare the labels first; train only if they are better | +1.5 (0 to +4) |
 | Three of the four repairs of `test/v2b-sound`, one by one | -4.4 +/- 4.9 as a package, before two tunes | `test/four-cfut_floor`, `test/four-see_floor` and `test/four-fut_attack` are in the queue | +1 (-4 to +5) |
@@ -109,6 +108,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `f_fh_damp` |  | inconclusive |
 | `f_nmp_cut` |  | inconclusive |
 | Static eval into the hash table at once |  | adopted |
+| One factor per piece-count group on the evaluation of `pp1024g8s` |  | rejected |
 | Quiet checks in the first two plies of quiescence, from counts (`f_qs_checks`) |  | rejected |
 | Quiescence without its futility, its move count and its second exchange test (`f_qs_plain`) |  | rejected |
 | One quiet evasion in quiescence instead of two (`f_qs_evasion`) |  | rejected |
@@ -323,6 +323,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Recipe screens on the labeller's pilot student (`x-lab100`) | `--over-weight`, `--no-siblings` | rejected |
 | Threat inputs on the labeller's target (pilot `v-thr-lab100`) | `inputs/threats-v2`, `speed/thr-trainer` | adopted |
 | A labeller with threat inputs, and its student (Damián's agent) | `--threats` | rejected |
+| One factor per piece-count group on the network of 0.3.1 (2026-12-23) |  | rejected |
 | What a score is worth depends on the phase and on how strong the play after it is | `tune/head`, `tune/long-clock` | measured |
 | Dead products, and reviving them (`train/grow.py`, `train.py --revive N`) |  | adopted |
 | A labeller on all 5,000-node data, captures in training, false draws | `test/capture-aware-a`, `--keep-noisy` | adopted |
@@ -530,6 +531,7 @@ marked *uncertain*.
 | Quiescence in check keeps losing captures | -8.11 +/- 8.08 node clock (H0) | rejected |
 | Quiescence move-count pruning | -3.39 +/- 5.89 node clock (H0) | rejected |
 | Quiescence exchange threshold -50 | +0.30 +/- 5.51 node clock, stopped at 5736 games | inconclusive |
+| One factor per piece-count group on the evaluation of `pp1024g8s` | +1.9 +/- 9.4 full, +3.0 +/- 9.0 half-way, 25,000 nodes, 2,000 games each | rejected |
 | Quiet checks in the first two plies of quiescence, from counts (`f_qs_checks`) | -17.4 +/- 16.4 at 25,000 nodes (600 games), though they mend the largest gap counted | rejected |
 | Quiescence without its futility, its move count and its second exchange test (`f_qs_plain`) | -8.4 +/- 14.1 at 25,000 nodes (826 games); nodes to depth 14 +0.9% +/- 4.3 | rejected |
 | One quiet evasion in quiescence instead of two (`f_qs_evasion`) | -0.3 +/- 11.8 at 25,000 nodes (1,234 games) | nothing to choose |
@@ -3841,6 +3843,27 @@ Recipe, loss, schedule.
   better, and a student taught by it is weaker; the plain labeller stays.
 - Code: nothing new (the trainer's `--threats` on a labeller); nets on
   Nimue `nets/v-thr-labthr.*`, vivien `/root/dlab/runs/v-lab2048thr.pt`.
+
+### One factor per piece-count group on the network of 0.3.1 (2026-12-23)
+
+- Date: 2026-12-23. Damián's agent, on the candidate for 0.3.1 (`22b96bd`,
+  network `pp1024g8s`).
+- Why: a factor per group won +21.4 +/- 7.6 on a plain network and +2.8 +/-
+  7.9 on a labeller's student, both 768 wide. Does the present network still
+  mean different chances by the same score in different phases?
+- Measured: k in sigmoid(score / k) against the results of our own games, set
+  A 5,641 games of 0.3.0 at 3,600 nodes a move, set B 70,984 games of 0.2.9 at
+  5,000. Raw evaluation, both sets, fewest pieces first: 94 93 98 100 101 102
+  100 94, each +/- 3 to 5. The older plain network ranged over a factor of 2.3
+  to 2.9. The network of 0.3.0 reads the same within 1.
+- That the two sets may be put together was decided after A had been seen and
+  before B; they agree only just (p 0.034). A alone spans 84 to 105.
+- Games at 25,000 nodes a move, 2,000 each, against the network as it is: the
+  full factors (0.95 to 1.04) +1.9 +/- 9.4, half of the way +3.0 +/- 9.0. The
+  factors were applied after the network, exactly; format 3 holds them only
+  with a rounding noise of 1 to 3 centipawns.
+- Verdict: rejected, nothing to correct: training the output size group by
+  group has done it already.
 
 ### What a score is worth depends on the phase and on how strong the play after it is
 

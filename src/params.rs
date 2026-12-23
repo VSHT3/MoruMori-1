@@ -298,7 +298,7 @@ params! {
 
     // Capture futility: a capture's bad history never takes off more than the
     // allowance itself.
-    f_cfut_floor = 0, 0, 1;
+    f_cfut_floor = 1, 0, 1;
     // Captures: bad history never asks for more than an even exchange.
     f_see_floor = 0, 0, 1;
     // A quiet that attacks a dearer piece does not end the quiets behind it.

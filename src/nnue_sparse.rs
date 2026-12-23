@@ -1502,6 +1502,9 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     bytes.extend_from_slice(&(400u32 * 1024).to_le_bytes());
     #[cfg(threats)]
     {
+        #[cfg(pawn_pairs)]
+        bytes.extend_from_slice(&super::PAIR_WORD.to_le_bytes());
+        #[cfg(not(pawn_pairs))]
         bytes.extend_from_slice(&super::THREAT_SET.to_le_bytes());
         let width = if THREAT_HIDDEN == HIDDEN { 0 } else { THREAT_HIDDEN as u32 };
         bytes.extend_from_slice(&width.to_le_bytes());
@@ -1523,6 +1526,10 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     }
     #[cfg(threats)]
     for _ in 0..crate::threats::FEATURES * THREAT_HIDDEN {
+        bytes.push(uniform(20) as i8 as u8);
+    }
+    #[cfg(pawn_pairs)]
+    for _ in 0..crate::pawn_pairs::FEATURES * THREAT_HIDDEN {
         bytes.push(uniform(20) as i8 as u8);
     }
     super::parse(&bytes).unwrap()

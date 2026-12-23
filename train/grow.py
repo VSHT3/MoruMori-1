@@ -27,8 +27,11 @@ DEAD = 1e-4
 
 # Tensors whose last dimension is indexed by hidden number.
 COLUMNS = ("ft_w", "ft_shared", "ft_b", "th_w", "l1_w")
-# Of those, the ones with a padding row at the end that no input uses.
+# Of those, the ones with a padding row that no input uses: ft_w's is its last
+# row, th_w's the one after the threat rows, which pawn-pair rows may follow
+# (train.py --pawn-pairs).
 PADDED = ("ft_w", "th_w")
+THREATS = 59_808
 
 
 def split_columns(state):
@@ -39,8 +42,10 @@ def split_columns(state):
 
 
 def rows(state, name):
-    """The tensor without its padding row, as a view."""
+    """The tensor without its padding row, as a view (th_w with pawn-pair rows: with it, all zeros)."""
     t = state[name]
+    if name == "th_w" and len(t) > THREATS + 1:
+        return t
     return t[:-1] if name in PADDED else t
 
 

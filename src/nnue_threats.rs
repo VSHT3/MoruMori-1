@@ -13,15 +13,32 @@
 //!   A king move that changes only the bucket keeps the threat part:
 //!   new = old - old piece part + new piece part + threat changes, the piece
 //!   parts from the refresh cache.
+//! - Pawn pairs (`cfg(pawn_pairs)`): `push` keeps the pawns before and after
+//!   the move, a view finds and indexes the pair changes with the threat
+//!   changes, and their rows join the threat rows (same width, same lists).
 
 use super::*;
+#[cfg(pawn_pairs)]
+use crate::pawn_pairs::{self, Skeletons};
 use crate::threats::{self, Deltas, MAX_ACTIVE, MAX_DELTAS};
 use std::mem::MaybeUninit;
+
+/// Rows a ply's pawn-pair changes and a rebuild's active pawn pairs add at most.
+#[cfg(pawn_pairs)]
+const PAIR_CHANGES: usize = pawn_pairs::MAX_CHANGES;
+#[cfg(pawn_pairs)]
+const PAIR_ACTIVE: usize = pawn_pairs::MAX_ACTIVE;
+#[cfg(not(pawn_pairs))]
+const PAIR_CHANGES: usize = 0;
+#[cfg(not(pawn_pairs))]
+const PAIR_ACTIVE: usize = 0;
 
 /// The threat bookkeeping of one ply.
 #[derive(Clone, Copy)]
 pub(super) struct Ply {
     deltas: Deltas,
+    #[cfg(pawn_pairs)]
+    pawns: Skeletons,
     /// Both kings' squares after the move.
     ksq: [u8; 2],
     /// A king move changed this side's bucket but not its mirror.
@@ -32,11 +49,22 @@ pub(super) struct Ply {
 
 impl Ply {
     pub(super) const fn new() -> Ply {
-        Ply { deltas: Deltas::new(), ksq: [0; 2], rebucket: [false; 2], boards: [[NO_PIECE; 64]; 2] }
+        Ply {
+            deltas: Deltas::new(),
+            #[cfg(pawn_pairs)]
+            pawns: Skeletons::new(),
+            ksq: [0; 2],
+            rebucket: [false; 2],
+            boards: [[NO_PIECE; 64]; 2],
+        }
     }
 
     pub(super) fn reset(&mut self, pos: &Position) {
         self.deltas.n = 0;
+        #[cfg(pawn_pairs)]
+        {
+            self.pawns = Skeletons::new();
+        }
         self.ksq = [pos.king_sq(WHITE) as u8, pos.king_sq(BLACK) as u8];
         self.rebucket = [false; 2];
     }
@@ -54,12 +82,17 @@ impl Ply {
 ///
 /// A file is accepted only if no accumulator can leave 16 bits: per hidden
 /// number its bias, its 32 largest piece weights and its 256 largest threat
-/// weights (a view has at most 240 threats; none past THREAT_HIDDEN) must
+/// and pawn-pair weights (a view has at most 240 threats and pawn pairs
+/// together, `pawn_pairs::MAX_ACTIVE`; none past THREAT_HIDDEN) must
 /// fit, and no input weight may
 /// be -128 (the trainer never writes it). Then, on AVX2, every row
-/// of input weights (piece and threat) is put in the order `sparse::stored`
-/// gives, its bytes changed by `sparse::OFFSET`.
-pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>) -> Result<(), String> {
+/// of input weights (piece, threat and pawn pair) is put in the order
+/// `sparse::stored` gives, its bytes changed by `sparse::OFFSET`.
+///
+/// Pawn-pair rows (`pairs`) are made up the same way when the file has none
+/// in a build with `--features pawn-pairs` (`MORUMORI_PAIR_ROWS=zero` for
+/// zeros), whether or not the threat rows are.
+pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>, #[cfg(pawn_pairs)] pairs: Option<&[u8]>) -> Result<(), String> {
     #[cfg(feature = "threats")]
     let made_up;
     let rows = match rows {
@@ -68,21 +101,7 @@ pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>) -> Result<(), St
         None => return Err("this engine is built for a network with threat inputs; the file has none".into()),
         #[cfg(feature = "threats")]
         None => {
-            let keep: u64 = if std::env::var("MORUMORI_THREAT_ROWS").is_ok_and(|v| v == "zero") { 0 } else { !0 };
-            let mut s = 0x9E37_79B9_7F4A_7C15u64;
-            let mut bytes = vec![0u8; threats::FEATURES * THREAT_HIDDEN];
-            for chunk in bytes.chunks_exact_mut(8) {
-                s ^= s << 13;
-                s ^= s >> 7;
-                s ^= s << 17;
-                let mut x = s & keep;
-                for w in chunk {
-                    // 0..=255 -> -6..=6, nearly uniform; zero stays zero.
-                    *w = if keep == 0 { 0 } else { ((x & 0xFF) % 13) as i8 - 6 } as u8;
-                    x >>= 8;
-                }
-            }
-            made_up = bytes;
+            made_up = random_rows(threats::FEATURES, "MORUMORI_THREAT_ROWS", 0x9E37_79B9_7F4A_7C15);
             &made_up[..]
         }
     };
@@ -96,13 +115,35 @@ pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>) -> Result<(), St
         let row = &mut net.threat_weights[threats::row(WHITE, 0, d).0];
         row.iter_mut().zip(&rows[f * THREAT_HIDDEN..]).for_each(|(d, &b)| *d = b as i8);
     });
+    #[cfg(pawn_pairs)]
+    {
+        #[cfg(feature = "pawn-pairs")]
+        let made_up;
+        let pairs = match pairs {
+            Some(pairs) => pairs,
+            #[cfg(not(feature = "pawn-pairs"))]
+            None => return Err("this engine is built for a network with pawn-pair inputs; the file has none".into()),
+            #[cfg(feature = "pawn-pairs")]
+            None => {
+                made_up = random_rows(pawn_pairs::FEATURES, "MORUMORI_PAIR_ROWS", 0x2545_F491_4F6C_DD1D);
+                &made_up[..]
+            }
+        };
+        for (row, chunk) in net.pair_weights.iter_mut().zip(pairs.chunks_exact(THREAT_HIDDEN)) {
+            row.iter_mut().zip(chunk).for_each(|(d, &b)| *d = b as i8);
+        }
+    }
+    #[cfg(pawn_pairs)]
+    let all_rows = || net.threat_weights.iter().chain(net.pair_weights.iter());
+    #[cfg(not(pawn_pairs))]
+    let all_rows = || net.threat_weights.iter();
     // The trainer writes no weight below -127, and the AVX2 row pairs negate
     // rows (`sparse::avx2::rows_into`).
-    if net.ft_weights.iter().flatten().chain(net.threat_weights.iter().flatten()).any(|&w| w == i8::MIN) {
+    if net.ft_weights.iter().flatten().chain(all_rows().flatten()).any(|&w| w == i8::MIN) {
         return Err("network input weight -128 (the trainer writes -127..=127)".into());
     }
     let pieces = top_sums(&net.ft_weights, 32);
-    let threats = top_sums(&net.threat_weights, 256);
+    let threats = top_sums(all_rows(), 256);
     for i in 0..HIDDEN {
         let threats = threats.get(i).copied().unwrap_or(0);
         if net.ft_bias[i].unsigned_abs() as u64 + pieces[i] + threats > i16::MAX as u64 {
@@ -117,7 +158,11 @@ pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>) -> Result<(), St
                 row[sparse::stored(i)] = natural[i] ^ sparse::OFFSET;
             }
         }
-        for row in net.threat_weights.iter_mut() {
+        #[cfg(pawn_pairs)]
+        let rows = net.threat_weights.iter_mut().chain(net.pair_weights.iter_mut());
+        #[cfg(not(pawn_pairs))]
+        let rows = net.threat_weights.iter_mut();
+        for row in rows {
             let natural = *row;
             for i in 0..THREAT_HIDDEN {
                 row[sparse::stored(i)] = natural[i] ^ sparse::OFFSET;
@@ -127,8 +172,29 @@ pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>) -> Result<(), St
     Ok(())
 }
 
+/// `n` made-up rows for speed tests: a fixed pseudo-random sequence from
+/// `seed` of small values (-6..=6), or zeros when the environment variable
+/// `zero` names says so.
+#[cfg(feature = "threats")]
+fn random_rows(n: usize, zero: &str, mut s: u64) -> Vec<u8> {
+    let keep: u64 = if std::env::var(zero).is_ok_and(|v| v == "zero") { 0 } else { !0 };
+    let mut bytes = vec![0u8; n * THREAT_HIDDEN];
+    for chunk in bytes.chunks_exact_mut(8) {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        let mut x = s & keep;
+        for w in chunk {
+            // 0..=255 -> -6..=6, nearly uniform; zero stays zero.
+            *w = if keep == 0 { 0 } else { ((x & 0xFF) % 13) as i8 - 6 } as u8;
+            x >>= 8;
+        }
+    }
+    bytes
+}
+
 /// Per column of `rows`, the sum of its `k` largest magnitudes.
-fn top_sums<const W: usize>(rows: &[[i8; W]], k: u64) -> Vec<u64> {
+fn top_sums<'a, const W: usize>(rows: impl IntoIterator<Item = &'a [i8; W]>, k: u64) -> Vec<u64> {
     let mut count = vec![[0u32; 129]; W];
     for row in rows {
         for (c, &w) in count.iter_mut().zip(row) {
@@ -155,6 +221,8 @@ pub(super) mod stats {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     pub static PUSHES: AtomicU64 = AtomicU64::new(0);
     pub static DELTAS: AtomicU64 = AtomicU64::new(0);
+    #[cfg(pawn_pairs)]
+    pub static PAIRS: AtomicU64 = AtomicU64::new(0);
     /// Views that needed work at an evaluation (not already computed).
     pub static VIEWS: AtomicU64 = AtomicU64::new(0);
     /// Views already computed when evaluated.
@@ -193,6 +261,8 @@ pub fn print_stats() {
         g(&REFRESH_ROWS) / g(&REFRESHES).max(1.0),
         g(&REBUCKETS),
     );
+    #[cfg(pawn_pairs)]
+    println!("pawn pairs: {:.2} changes per push (in the threat rows above)", g(&PAIRS) / g(&PUSHES));
 }
 
 macro_rules! count {
@@ -255,10 +325,19 @@ pub(super) fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDE
     let slot = sync(net, cache, &pos.board, persp, v);
     let mut active = [0u32; MAX_ACTIVE];
     let n = threats::active(pos, persp, v.flip, &mut active);
-    let mut add = [MaybeUninit::<*const i8>::uninit(); MAX_ACTIVE];
+    let mut add = [MaybeUninit::<*const i8>::uninit(); MAX_ACTIVE + PAIR_ACTIVE];
     for i in 0..n {
         add[i].write(threat_row(net, active[i] as usize));
     }
+    #[cfg(pawn_pairs)]
+    let n = {
+        let mut pairs = [0u32; PAIR_ACTIVE];
+        let m = pawn_pairs::active(pos, persp, v.flip, &mut pairs);
+        for i in 0..m {
+            add[n + i].write(pair_row(net, pairs[i] as usize));
+        }
+        n + m
+    };
     count!(REFRESH_ROWS, n);
     let add = unsafe { add[..n].assume_init_ref() };
     sparse::apply_rows(out, &cache[slot].vals, add, &[], (n, 0));
@@ -270,13 +349,28 @@ fn threat_row(net: &Network, f: usize) -> *const i8 {
     unsafe { net.threat_weights.get_unchecked(f).as_ptr() }
 }
 
+#[cfg(pawn_pairs)]
+#[inline(always)]
+fn pair_row(net: &Network, f: usize) -> *const i8 {
+    debug_assert!(f < pawn_pairs::FEATURES);
+    unsafe { net.pair_weights.get_unchecked(f).as_ptr() }
+}
+
 impl Accumulators {
     #[inline(always)]
     pub(super) fn push_threats(&mut self, ply: usize, prev: &Position, mv: Move) {
         let e = &mut self.stack[ply];
         threats::record(prev, mv, &mut e.th.deltas);
+        #[cfg(pawn_pairs)]
+        {
+            e.th.pawns = Skeletons::of(prev, mv);
+        }
         count!(PUSHES, 1);
         count!(DELTAS, e.th.deltas.n);
+        #[cfg(all(pawn_pairs, feature = "threat-stats"))]
+        e.th.pawns.changes(|_| {
+            count!(PAIRS, 1);
+        });
         let us = prev.stm;
         let from = mv.from();
         e.th.ksq = [prev.king_sq(WHITE) as u8, prev.king_sq(BLACK) as u8];
@@ -306,6 +400,10 @@ impl Accumulators {
         let ksq = self.stack[ply - 1].th.ksq;
         let e = &mut self.stack[ply];
         e.th.deltas.n = 0;
+        #[cfg(pawn_pairs)]
+        {
+            e.th.pawns = Skeletons::new();
+        }
         e.th.ksq = ksq;
         e.th.rebucket = [false; 2];
     }
@@ -323,8 +421,8 @@ impl Accumulators {
         // Lists of rows to add and to take away, and their lengths, which
         // stay in registers.
         const { assert!(N <= 2) };
-        let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + 10]; N];
-        let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + 10]; N];
+        let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + 10]; N];
+        let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + 10]; N];
         let (mut na, mut ns) = ([0usize; N], [0usize; N]);
         #[cfg(avx512)]
         for k in 0..N {
@@ -358,6 +456,20 @@ impl Accumulators {
                 ns[k] += (plus ^ 1) & keep as usize;
             }
         }
+        // Pawn-pair rows join the threat rows: same width, same kernels.
+        #[cfg(pawn_pairs)]
+        e.th.pawns.changes(|c| {
+            let plus = c.add() as usize;
+            for k in 0..N {
+                let r = pair_row(net, pawn_pairs::index(persps[k], views[k].flip, c));
+                #[cfg(not(avx512))]
+                sparse::prefetch_row(r);
+                adds[k][na[k]].write(r);
+                subs[k][ns[k]].write(r);
+                na[k] += plus;
+                ns[k] += plus ^ 1;
+            }
+        });
         for k in 0..N {
             let (persp, v) = (persps[k], views[k]);
             let (add, sub, mut na, mut ns) = (&mut adds[k], &mut subs[k], na[k], ns[k]);
@@ -505,6 +617,16 @@ mod tests {
             let r = &net.threat_weights[f as usize];
             acc[..THREAT_HIDDEN].iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add((r[sparse::stored(i)] ^ sparse::OFFSET) as i16));
         }
+        #[cfg(pawn_pairs)]
+        {
+            let mut active = [0u32; pawn_pairs::MAX_ACTIVE];
+            let n = pawn_pairs::active(pos, persp, v.flip, &mut active);
+            for &f in &active[..n] {
+                assert!((f as usize) < pawn_pairs::FEATURES);
+                let r = &net.pair_weights[f as usize];
+                acc[..THREAT_HIDDEN].iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add((r[sparse::stored(i)] ^ sparse::OFFSET) as i16));
+            }
+        }
         acc
     }
 
@@ -528,6 +650,9 @@ mod tests {
         let mut rng = Rng(4242);
         let mut acc = Accumulators::new();
         let (mut checked, mut specials, mut mirrors, mut buckets) = (0, 0, 0, 0);
+        // Pawn-pair changes recorded (pawn-pair builds).
+        #[cfg_attr(not(pawn_pairs), allow(unused_mut))]
+        let mut pairs = 0usize;
         for game in 0..1500 {
             let start = crate::threats::tests::STARTS[game % crate::threats::tests::STARTS.len()];
             let mut pos = Position::from_fen(start).unwrap();
@@ -559,6 +684,10 @@ mod tests {
                     }
                     specials += (mv.is_castle() || mv.is_en_passant() || mv.is_promo()) as usize;
                     acc.push(ply, &pos, mv);
+                    #[cfg(pawn_pairs)]
+                    {
+                        acc.stack[ply].th.pawns.changes(|_| pairs += 1);
+                    }
                     pos.make(mv);
                 }
                 // Evaluating only sometimes leaves chains of pending updates.
@@ -572,7 +701,8 @@ mod tests {
                 }
             }
         }
-        eprintln!("{checked} checks, {specials} castling/en passant/promotions, {mirrors} mirror changes, {buckets} bucket changes");
+        eprintln!("{checked} checks, {specials} castling/en passant/promotions, {mirrors} mirror changes, {buckets} bucket changes, {pairs} pawn-pair changes");
         assert!(checked > 40_000 && specials > 1_000 && mirrors > 2_000 && buckets > 2_000, "{checked} {specials} {mirrors} {buckets}");
+        assert!(cfg!(not(pawn_pairs)) || pairs > 50_000, "{pairs}");
     }
 }

@@ -88,17 +88,11 @@ rows (1.2 MB at 192 wide) and keeps the formula one lookup shorter. The
 AVX-512 build puts the rows in an order of its own when it loads a file, so
 that eight addresses are computed at once; the file does not change.
 
-**Pawn pairs (not in the engine; tried on a branch, see `EXPERIMENTS.md`).** A
-separate family: two pawns (any
-colours) on squares `a' < b'` of the view, ranks 2-7, at most one file
+**Pawn pairs** (see "Pawn pairs" at the end): a separate family, two pawns
+(any colours) on squares `a' < b'` of the view, ranks 2-7, at most one file
 apart. 372 square pairs x 4 colour combinations = 1,488 features per view,
-with their own int8 rows in the same accumulator. They change only when a
-pawn appears, disappears or moves (pawn moves, captures of pawns,
-promotions, en passant), so the change list of a move is the pairs of each
-such pawn with the pawns on its file and the two next to it: a scan of
-three file masks. The delta format below has room for them (a pair is an
-"attacker" pawn and a "target" pawn), and the per-view indexing can tell
-them apart by the piece codes.
+with their own int8 rows in the same accumulator. A network that has them
+says so in its header, and `build.rs` then builds the engine for them.
 
 ## Change records
 
@@ -321,7 +315,6 @@ Build an engine for the network:
 - **King buckets for threats, king attackers / targets, x-rays**: as every
   engine above; Reckless measured the king removal as neutral, Monty found
   x-rays a loss.
-- **Pawn pairs**: designed above, tried later on a branch.
 - **Compacting the 6,496 never-firing slots**: table size only.
 
 Left out at first and built since: a prefetch of the rows from the index pass
@@ -731,23 +724,3 @@ measurements and none are given.
 In games K = 192 won: +12.69 +/- 7.05 over K = 768 (2,000 games, node clock
 60+0.6, each build at its own rate); K = 384 was level (+1.74 +/- 6.76). 0.2.9
 and the bundled network use 192.
-
-**Training the pilot.** `v-thr-lab100`'s recipe plus `--threat-hidden 384`.
-Build the checking engine first (any 768-wide format-3 network with 4 king
-buckets as the bundle; the threat rows are made up and only the width
-matters):
-
-    MORUMORI_THREAT_HIDDEN=384 cargo build --release --features threats --target-dir target/thr384
-    .venv/bin/python train/train.py --arch sparse --hidden 768 --king-buckets 4 --shared-inputs \
-        --threats --threat-hidden 384 --qat 0.1 --sparsity 0.01 --epochs 8 --wdl 0.1 \
-        --teacher nets/v-lab2048.pt --teacher-weight 1.0 \
-        --data data/a.bin data/b.bin data/c.bin \
-        --chunk 40000000 --checkpoint-minutes 10 --seed 1 --pin-data data/pin-reference.bin \
-        --engine target/thr384/release/MoruMori-1 --out nets/v-thr384-lab100.nnue
-
-It should end with "engine reproduces the network exactly on 200
-positions"; then `MORUMORI_BUNDLE=nets/v-thr384-lab100.nnue cargo build
---release --target-dir target/thr384` builds its engine. Compare held-out
-losses with `v-thr-lab100` (0.003780) and `v-lab100` (0.003875). Expected
-trainer cost: the `th_w` table and its AdamW halve (the optimizer was 3.8
-of 16.6 ms a step at 768), so the step should be faster too.

@@ -68,12 +68,12 @@ params! {
     hist_w_low = 128, 0, 512, 20.0;
     // Learning from a cutoff: min(mult * depth - sub, max), for the quiet
     // that cut, for the quiets tried before it, and for captures.
-    hist_mult = 430, 100, 900, 25.0;
+    hist_mult = 416, 100, 900, 25.0;
     hist_sub = 229, -200, 700, 30.0;
-    hist_max = 2421, 1000, 5000, 160.0;
+    hist_max = 2348, 1000, 5000, 160.0;
     malus_mult = 430, 100, 900, 25.0;
     malus_sub = 200, -200, 700, 30.0;
-    malus_max = 2200, 800, 5000, 160.0;
+    malus_max = 2230, 800, 5000, 160.0;
     capt_mult = 340, 100, 900, 25.0;
     capt_sub = 229, -200, 700, 30.0;
     capt_max = 2421, 800, 5000, 160.0;
@@ -116,10 +116,10 @@ params! {
 
     // ----- Static evaluation -----
     // Weight of each correction table, in 1/256ths.
-    corr_pawn = 220, 0, 600, 24.0;
-    corr_nonpawn = 230, 0, 600, 24.0;
+    corr_pawn = 228, 0, 600, 24.0;
+    corr_nonpawn = 248, 0, 600, 24.0;
     corr_minor = 50, 0, 400, 20.0;
-    corr_moves = 170, 0, 400, 20.0;
+    corr_moves = 178, 0, 400, 20.0;
     corr_moves4 = 80, 0, 400, 20.0;
     // One result moves a table by (depth + 1) * gain / 16, at most rate, in
     // 1/256ths of the error left. No entry passes limit centipawns, and it
@@ -139,20 +139,20 @@ params! {
     // ----- Effort: how much less than a full ply-by-ply search a move gets -----
     // Everything here is in 1/1024 ply. Base: (base + ln(depth) * ln(moves) / div),
     // in hundredths.
-    eff_quiet_base = 55, -120, 250, 9.0;
-    eff_quiet_div = 252, 150, 400, 12.0;
-    eff_noisy_base = -20, -150, 120, 9.0;
+    eff_quiet_base = 59, -120, 250, 9.0;
+    eff_quiet_div = 251, 150, 400, 12.0;
+    eff_noisy_base = -22, -150, 120, 9.0;
     eff_noisy_div = 336, 200, 550, 16.0;
     // Facts about the node. Positive terms take depth away.
-    eff_cut = 2000, 0, 4096, 130.0;
-    eff_cut_blind = 500, 0, 3072, 110.0;
+    eff_cut = 2056, 0, 4096, 130.0;
+    eff_cut_blind = 483, 0, 3072, 110.0;
     eff_all = 0, -1024, 2048, 100.0;
     eff_in_check = 400, -1000, 2048, 100.0;
-    eff_pv = 1000, 0, 6000, 160.0;
-    eff_ttpv = 800, 0, 5000, 140.0;
+    eff_pv = 1010, 0, 6000, 160.0;
+    eff_ttpv = 847, 0, 5000, 140.0;
     eff_ttpv_score = 350, -500, 4000, 100.0;
     eff_ttpv_depth = 300, -500, 4000, 100.0;
-    eff_worse = 1200, 0, 3072, 110.0;
+    eff_worse = 1202, 0, 3072, 110.0;
     // A node that fails low takes the mark of its parent once more moves than
     // this were tried.
     mark_spread = 0, 0, 8;
@@ -164,8 +164,8 @@ params! {
     eff_behind = 150, -500, 1500, 80.0;
     // Facts about the move: its history (divisor), a hash move that is a
     // capture, the killer, a direct check, danger and its relief.
-    eff_hist_quiet = 10500, 3000, 20000, 600.0;
-    eff_hist_noisy = 6471, 2500, 14000, 550.0;
+    eff_hist_quiet = 10856, 3000, 20000, 600.0;
+    eff_hist_noisy = 6478, 2500, 14000, 550.0;
     eff_tt_noisy = 900, 0, 3072, 110.0;
     eff_killer = 500, -500, 3072, 110.0;
     eff_check = 1000, 0, 3072, 110.0;
@@ -176,10 +176,10 @@ params! {
     // Facts seen once it is made: cutoffs below (per cutoff past the first),
     // the evaluation after it against alpha (per 128 centipawns), and what
     // the hash table knows of the position it leads to.
-    eff_cutoffs = 280, 0, 900, 40.0;
-    eff_after = 500, -300, 1500, 70.0;
-    eff_child_good = 900, -500, 3072, 110.0;
-    eff_child_bad = 800, -500, 3072, 110.0;
+    eff_cutoffs = 288, 0, 900, 40.0;
+    eff_after = 477, -300, 1500, 70.0;
+    eff_child_good = 932, -500, 3072, 110.0;
+    eff_child_bad = 781, -500, 3072, 110.0;
     // How far the others fell short when the hash move was tested alone, per
     // 128 centipawns, and moves that already raised alpha.
     eff_gap = 250, -300, 2000, 80.0;
@@ -209,36 +209,36 @@ params! {
     again_shallower = 8, 0, 60, 3.0;
     // Effort spared from which a move that did not hurt gets a ply back, and
     // the loss of evaluation from which one loses another.
-    again_back = 2800, 1024, 8000, 300.0;
-    again_drop = 130, 20, 500, 25.0;
+    again_back = 2880, 1024, 8000, 300.0;
+    again_drop = 122, 20, 500, 25.0;
 
     // ----- Leaving moves out -----
     // The pruning rules act up to this many plies of effort from the leaves.
     prune_depth = 60, 5, 60, 1.0;
     // Share of the node's facts (1/1024) in the effort used for pruning.
-    prune_node = 420, 0, 1200, 60.0;
+    prune_node = 454, 0, 1200, 60.0;
     // How much the variation marks count there on top, against the move: at
     // prune_node they do not count, above it they leave more out.
     prune_mark = 420, -500, 2000, 60.0;
     // Percent of the late moves a marked node tries.
     lmp_mark = 100, 40, 150, 5.0;
     // Quiets whose evaluation plus base + mult per ply of effort stays below alpha.
-    fut_base = 94, 0, 250, 12.0;
-    fut_mult = 75, 15, 200, 6.0;
+    fut_base = 88, 0, 250, 12.0;
+    fut_mult = 74, 15, 200, 6.0;
     fut_doubt = 40, 0, 512, 24.0;
     // Captures: the same with the victim added.
     cfut_base = 250, 0, 600, 24.0;
     cfut_mult = 200, 30, 500, 18.0;
     // Late moves: (base + depth^2) * mul / 100, less when not improving.
     lmp_base = 3, 0, 12, 0.7;
-    lmp_mul = 140, 40, 250, 8.0;
+    lmp_mul = 137, 40, 250, 8.0;
     lmp_worse = 50, 25, 100, 4.0;
     // History below -(w per ply of effort + spare).
-    hist_prune = 4400, 500, 10000, 350.0;
-    hist_spare = 4000, 0, 20000, 700.0;
+    hist_prune = 4456, 500, 10000, 350.0;
+    hist_spare = 4390, 0, 20000, 700.0;
     // Exchanges: quiets may lose w * effort^2, captures w * depth.
-    see_quiet = 22, 3, 60, 2.2;
-    see_noisy = 93, 15, 220, 8.0;
+    see_quiet = 21, 3, 60, 2.2;
+    see_noisy = 94, 15, 220, 8.0;
     see_hist = 16, 0, 64, 3.0;
 
     // ----- The hash move against the others -----
@@ -246,10 +246,10 @@ params! {
     // Depth of the test, percent of the depth left.
     se_share = 50, 30, 75, 2.5;
     se_margin = 13, 2, 48, 1.5;
-    se_former = 10, 0, 48, 2.5;
+    se_former = 8, 0, 48, 2.5;
     // Extension: one ply, and up to two more as the gap grows to these.
-    se_second = 34, 0, 120, 5.0;
-    se_third = 150, 0, 600, 12.0;
+    se_second = 35, 0, 120, 5.0;
+    se_third = 148, 0, 600, 12.0;
     // The gap a PV node asks before the second ply, and what doubt takes off it.
     se_pv = 110, 0, 400, 16.0;
     se_doubt = 32, 0, 256, 12.0;
@@ -257,40 +257,40 @@ params! {
     se_most = 10, 4, 40, 2.0;
     // Taken off when the others hold as well.
     se_neg_beta = 2048, 0, 4096, 150.0;
-    se_neg_cut = 2048, 0, 4096, 150.0;
+    se_neg_cut = 2073, 0, 4096, 150.0;
     se_neg_alpha = 1024, 0, 3072, 120.0;
     // Share of the measured lead over beta several cutting moves return.
     se_multi = 50, 0, 100, 6.0;
 
     // ----- Leaving nodes early -----
     // Evaluation above beta by mult * depth + curve * depth^2 / 16.
-    rfp_margin = 42, 8, 150, 5.0;
-    rfp_curve = 10, 0, 80, 4.0;
-    rfp_better = 62, 0, 150, 7.0;
+    rfp_margin = 45, 8, 150, 5.0;
+    rfp_curve = 13, 0, 80, 4.0;
+    rfp_better = 59, 0, 150, 7.0;
     rfp_swing = 20, 0, 100, 5.0;
     rfp_doubt = 40, 0, 512, 24.0;
     rfp_quiet = 20, 0, 120, 6.0;
     rfp_keep = 60, 0, 100, 6.0;
-    razor_margin = 240, 30, 600, 20.0;
+    razor_margin = 234, 30, 600, 20.0;
     razor_curve = 60, 0, 300, 12.0;
     // Null move: base + depth * slope + lead / div plies, in 1/1024 ply.
-    nmp_base = 5120, 2048, 8192, 250.0;
-    nmp_slope = 341, 100, 700, 25.0;
+    nmp_base = 5094, 2048, 8192, 250.0;
+    nmp_slope = 335, 100, 700, 25.0;
     nmp_eval_div = 196, 80, 500, 16.0;
-    nmp_margin_base = 146, 0, 400, 20.0;
+    nmp_margin_base = 137, 0, 400, 20.0;
     nmp_margin_depth = 23, 0, 60, 2.5;
     // ProbCut: a capture that beats beta by this much at reduced depth.
     probcut_depth = 4, 1, 8, 0.5;
-    probcut_margin = 165, 40, 400, 14.0;
+    probcut_margin = 168, 40, 400, 14.0;
     probcut_better = 30, 0, 150, 8.0;
     // Its search is a ply shallower for every so much quiescence found on top.
     probcut_step = 300, 80, 1000, 40.0;
     // A nearly deep enough hash score this far above beta is believed.
-    hash_far = 280, 60, 900, 25.0;
+    hash_far = 271, 60, 900, 25.0;
 
     // ----- Quiescence -----
     // A capture must reach alpha with this much to spare.
-    qs_fut = 146, 30, 450, 12.0;
+    qs_fut = 148, 30, 450, 12.0;
     qs_victim = 100, 30, 140, 5.0;
     qs_see = 0, -150, 100, 9.0;
     // Captures tried before the rest, except recaptures, are left out.

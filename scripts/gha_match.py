@@ -140,7 +140,7 @@ def llr_pentanomial(ptnml, elo0, elo1):
 
 
 LLR_BOUND = math.log(0.95 / 0.05)  # alpha = beta = 0.05, both sides
-MIN_PAIRS = 150  # before this the variance in the LLR is itself a guess
+MIN_PAIRS = 400  # no stop before this: an estimate from fewer pairs is no use to anyone later
 
 
 def decided(ptnml, elo0, elo1):

@@ -1534,15 +1534,6 @@ impl Worker {
         let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
         let few = if former_pv { few * lmp_mark() / 100 } else { few };
         let few = if improving { few } else { few * lmp_worse() / 100 };
-        // What a quiet move can still reach here: the evaluation, a little
-        // more for every ply left, the doubt about the evaluation, and more
-        // where it already stands at alpha. A fact of the node, not of how
-        // deep the move would be searched.
-        let hope = static_eval
-            + hope_base()
-            + hope_ply() * depth
-            + hope_level() * (static_eval >= alpha) as i32
-            + fut_doubt() * doubt / 64;
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
         self.keys.push(pos.hash);
@@ -1590,14 +1581,7 @@ impl Worker {
                 let checks = at.danger.gives_check(pt, mv.to());
                 let near = reach <= prune_depth() * PLY;
                 if quiet {
-                    // The first quiet without hope ends the quiets: those
-                    // still to come have less history.
-                    if f_node_hope() != 0 {
-                        if !in_check && !checks && alpha < MATE_IN_MAX && hope + hist * hope_hist() / 1024 <= alpha {
-                            picker.skip_quiets = true;
-                            continue;
-                        }
-                    } else if !in_check && !checks && near && alpha < MATE_IN_MAX {
+                    if !in_check && !checks && near && alpha < MATE_IN_MAX {
                         let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt / 64;
                         if hope <= alpha {
                             // The moves still to come have less history,

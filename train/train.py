@@ -719,6 +719,7 @@ def false_draws(data):
     return np.repeat(false & won, np.diff(np.r_[-1, last]))
 
 
+SCANS = 6  # files gone through at once
 SCAN = 1 << 22  # records read at a time when a file is gone through
 
 
@@ -1436,7 +1437,10 @@ def main():
     # Scratch files for the targets go beside the network, not to /tmp,
     # which may be memory.
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    files = [RecordFile(path, args, Path(args.out).parent) for path in args.data]
+    # Every file is gone through once here (RecordFile), several at a time: one after the
+    # other, a list of 1,600 files kept the card waiting for 20 minutes.
+    with ThreadPoolExecutor(SCANS) as pool:
+        files = list(pool.map(lambda path: RecordFile(path, args, Path(args.out).parent), args.data))
     n = sum(f.train for f in files)
     val = torch.from_numpy(np.concatenate([f.held for f in files])).to(device)
     for f in files:

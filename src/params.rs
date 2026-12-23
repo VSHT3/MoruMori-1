@@ -93,11 +93,7 @@ params! {
     hist_keep = 91, 40, 100, 3.0;
     // A cutoff from the hash table teaches this percentage of a searched one.
     hist_hash = 40, 0, 120, 6.0;
-    // A reduced move searched again teaches continuation history, percent.
-    hist_again = 40, 0, 150, 7.0;
-    // Percent of the bonus the opponent's quiet move into a node that failed
-    // low earns, and the swing of the evaluation at which it earns by itself.
-    hist_prior = 52, 0, 120, 6.0;
+    // The swing of the evaluation at which a quiet move earns by itself.
     hist_swing = 8, 0, 24, 1.0;
 
     // ----- Order of moves -----
@@ -107,8 +103,6 @@ params! {
     order_threat = 971, 0, 2400, 90.0;
     // Bonus for attacking a dearer piece from a square no cheaper one attacks.
     order_attack = 2883, 0, 16000, 600.0;
-    // Quiets below this wait until after the losing captures.
-    order_late = 14000, 2000, 40000, 1500.0;
     // Captures: victim value * w / 16 beside the capture history; exchanges
     // may lose this share of the score (1/1024) and still count as good.
     order_victim = 256, 100, 600, 22.0;
@@ -283,8 +277,6 @@ params! {
     probcut_depth = 4, 1, 8, 0.5;
     probcut_margin = 168, 40, 400, 14.0;
     probcut_better = 30, 0, 150, 8.0;
-    // Its search is a ply shallower for every so much quiescence found on top.
-    probcut_step = 298, 80, 1000, 40.0;
     // A nearly deep enough hash score this far above beta is believed.
     hash_far = 271, 60, 900, 25.0;
 
@@ -302,10 +294,8 @@ params! {
     // budget shrinks as the best move stays the same.
     tm_soft = 82, 30, 120, 4.0;
     tm_stability = 5, 0, 10, 0.5;
-    tm_nodes = 148, 80, 220, 7.0;
+    tm_nodes = 139, 80, 220, 7.0;
 
-    // More than one thread: play the move the threads vote for.
-    f_smp_vote = 0, 0, 1;
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     f_killer = 1, 0, 1;

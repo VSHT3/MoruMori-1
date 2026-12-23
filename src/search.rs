@@ -203,8 +203,6 @@ pub struct Worker {
     node_limit: u64,
     stopped: bool,
     node_time: u64,
-    /// Root score of the previous search, for the time manager.
-    prev_score: i32,
 }
 
 /// Move a history entry towards `bonus`: steps shrink as it nears its limit.
@@ -384,16 +382,14 @@ const ST_KILLER: u8 = 3;
 const ST_GEN_QUIET: u8 = 4;
 const ST_QUIET: u8 = 5;
 const ST_BAD_NOISY: u8 = 6;
-const ST_LATE_QUIET: u8 = 7;
-const ST_DONE: u8 = 8;
+const ST_DONE: u8 = 7;
 
 /// The picker compares this many keys at a time.
 const GROUP: usize = 8;
 
 /// Hands out moves one at a time, most promising first, generating each
 /// class only when it is reached: hash move, captures that keep material,
-/// killer, quiet moves by history, losing captures, then the quiets that
-/// history speaks against.
+/// killer, quiet moves by history, losing captures.
 struct Picker {
     list: MoveList,
     /// Ordering key of each generated move (`set_score`); slots are written
@@ -402,8 +398,6 @@ struct Picker {
     cur: usize,
     end: usize,
     bad_end: usize,
-    /// First quiet left for the last stage.
-    late: usize,
     stage: u8,
     tt: Move,
     killer: Move,
@@ -420,7 +414,6 @@ impl Picker {
             cur: 0,
             end: 0,
             bad_end: 0,
-            late: 0,
             stage: ST_HASH,
             tt,
             killer,
@@ -693,36 +686,25 @@ impl Picker {
                         self.score_quiets(pos, w, at, start);
                     }
                     self.cur = start;
-                    self.late = start;
                     self.end = self.list.len;
                     self.seal();
                     self.stage = ST_QUIET;
                 }
-                ST_QUIET | ST_LATE_QUIET => {
+                ST_QUIET => {
                     if self.skip_quiets || self.cur == self.end {
-                        self.late = self.end;
-                        self.stage = if self.stage == ST_QUIET { ST_BAD_NOISY } else { ST_DONE };
-                        self.cur = 0;
-                        continue;
-                    }
-                    let (m, score) = self.pick_best();
-                    if m == self.tt || m == self.killer {
-                        continue;
-                    }
-                    if self.stage == ST_QUIET && score < -order_late() {
-                        // `pick_best` spent the key of the move it chose.
-                        self.late = self.cur - 1;
-                        self.set_score(self.late, score);
                         self.stage = ST_BAD_NOISY;
                         self.cur = 0;
+                        continue;
+                    }
+                    let (m, _) = self.pick_best();
+                    if m == self.tt || m == self.killer {
                         continue;
                     }
                     return Some(m);
                 }
                 ST_BAD_NOISY => {
                     if self.cur == self.bad_end {
-                        self.stage = ST_LATE_QUIET;
-                        self.cur = self.late;
+                        self.stage = ST_DONE;
                         continue;
                     }
                     self.cur += 1;
@@ -764,7 +746,6 @@ impl Worker {
             node_limit: u64::MAX,
             stopped: false,
             node_time: 0,
-            prev_score: NO_SCORE,
         }
     }
 
@@ -775,7 +756,6 @@ impl Worker {
         self.capt_hist.fill(0);
         self.cont_hist.fill(0);
         self.corr.fill(0);
-        self.prev_score = NO_SCORE;
     }
 
     /// Static evaluation of `pos` (the position at `ply`) for the side to
@@ -1438,7 +1418,7 @@ impl Worker {
                     let next = self.play(pos, mv, ply);
                     self.stack[s].number = 0;
                     let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
-                    let d = (depth - 4 - (score - bar).max(0) / probcut_step()).max(0);
+                    let d = (depth - 4).max(0);
                     if score >= bar && d > 0 {
                         score = -self.search(&next, -bar, -bar + 1, d, ply + 1, false);
                     }
@@ -1529,7 +1509,6 @@ impl Worker {
         // The most a quiet among the first `eff_last` moves was spared for
         // what is known of itself: later ones are spared no more than that.
         let mut most_own = i32::MIN;
-        let mut looks = 0;
         let mut quiets = [Move::NONE; 64];
         let mut noisies = [Move::NONE; 32];
         let (mut n_quiets, mut n_noisies) = (0, 0);
@@ -1632,7 +1611,6 @@ impl Worker {
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
             let mut score = 0;
-            looks = 0;
 
             // ----- How deep is the first look? -----
             let spared = own_look + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
@@ -1669,7 +1647,6 @@ impl Worker {
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
-                looks += 1;
                 if score > alpha && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
                     if !root {
@@ -1678,20 +1655,14 @@ impl Worker {
                     }
                     if d < new_depth {
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
-                        looks += 1;
                     }
                 }
             } else if !pv_node || seen > 1 {
                 let d = new_depth - (mv != tt_move && spared > eff_first()) as i32;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
-                looks += 1;
             }
             if pv_node && (seen == 1 || score > alpha) {
-                if mv == tt_move && self.root_depth > 8 && entry.is_some_and(|e| e.depth > 1) {
-                    new_depth = new_depth.max(1);
-                }
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
-                looks += 1;
             }
             if self.stopped {
                 self.keys.pop();
@@ -1764,10 +1735,6 @@ impl Worker {
                 for &q in &quiets[..n_quiets] {
                     self.learn_quiet(pos, q, &at, -malus);
                 }
-                if looks > 1 {
-                    let pt = pos.piece_on(best_move.from()) * 64 + best_move.to();
-                    self.learn_cont(pt, &at.rows, bonus * hist_again() / 100);
-                }
             } else {
                 let bonus = lesson(capt_mult(), capt_sub(), capt_max());
                 learn(&mut self.capt_hist[capt_index(pos, at.danger.by_any, best_move)], bonus);
@@ -1775,23 +1742,6 @@ impl Worker {
             let malus = lesson(capt_mult(), capt_sub(), capt_max());
             for &n in &noisies[..n_noisies] {
                 learn(&mut self.capt_hist[capt_index(pos, at.danger.by_any, n)], -malus);
-            }
-        } else if best_move.is_none() && !root && !testing && !previous.mv.is_none() && !previous.mv.is_noisy() {
-            // Every move here failed low, so the opponent's quiet move into
-            // this node was better than its history says: reward it, more
-            // for a deep or expected-to-matter node, for a late move, and for
-            // a result well below what the evaluations promised.
-            let weight = (depth > 6) as i32
-                + (pv_node || cut_node) as i32
-                + (previous.number > 10) as i32
-                + (!in_check && best_score <= static_eval - 100) as i32
-                + (previous.static_eval != NO_SCORE && best_score <= -previous.static_eval - 100) as i32;
-            if weight > 0 {
-                let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * weight * hist_prior() / 100;
-                let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
-                let rows = self.cont_rows(ply - 1);
-                self.learn_cont(pt, &rows, bonus);
-                learn(&mut self.main_hist[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus / 2);
             }
         }
 
@@ -1890,7 +1840,6 @@ impl Worker {
         let max_depth = limits.depth.unwrap_or(MAX_PLY as i32 - 2).min(MAX_PLY as i32 - 2);
         let mut stability = 0;
         let mut prev_best = Move::NONE;
-        let mut last_score = NO_SCORE;
         // Scores of the last iterations, for `limits.settle`.
         let mut recent = [0i32; 16];
         // The first move of the last line printed.
@@ -1956,20 +1905,13 @@ impl Worker {
                 }
                 if managed {
                     let frac = self.root_nodes[result.best.from_to()] as f64 / self.nodes.max(1) as f64;
-                    let mut scale = (1.5 - frac)
+                    let scale = (1.5 - frac)
                         * (tm_nodes() as f64 / 100.0)
                         * (1.3 - tm_stability() as f64 / 100.0 * stability.min(10) as f64);
-                    if score.abs() < MATE_IN_MAX {
-                        // More time while the score falls, measured against the
-                        // last iteration and against the previous search.
-                        let fall = |before: i32| if before.abs() < MATE_IN_MAX { (before - score) as f64 } else { 0.0 };
-                        scale *= (0.86 + 0.010 * fall(last_score) + 0.025 * fall(self.prev_score)).clamp(0.81, 1.5);
-                    }
                     if self.spent_ms() as f64 >= soft_ms as f64 * scale {
                         break;
                     }
                 }
-                last_score = score;
                 if limits.soft_nodes.is_some_and(|n| self.nodes >= n) {
                     break;
                 }
@@ -1987,9 +1929,6 @@ impl Worker {
             }
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
-        if main && result.depth > 0 {
-            self.prev_score = result.score;
-        }
         result.nodes = self.nodes;
         result
     }
@@ -2036,66 +1975,24 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
     }
     let (main, helpers) = workers.split_first_mut().unwrap();
     let result = std::thread::scope(|scope| {
-        let handles: Vec<_> = helpers
-            .iter_mut()
-            .map(|h| {
-                h.keys.clone_from(&main.keys);
-                let helper_limits = Limits { silent: true, ..Limits::default() };
-                std::thread::Builder::new()
-                    .stack_size(16 << 20)
-                    .spawn_scoped(scope, move || h.iterate(pos, &helper_limits))
-                    .unwrap()
-            })
-            .collect();
+        for h in helpers {
+            h.keys.clone_from(&main.keys);
+            let helper_limits = Limits { silent: true, ..Limits::default() };
+            std::thread::Builder::new()
+                .stack_size(16 << 20)
+                .spawn_scoped(scope, move || h.iterate(pos, &helper_limits))
+                .unwrap();
+        }
         let result = main.iterate(pos, limits);
         // "go infinite" must not answer until told to stop.
         while limits.infinite && !sh.stop.load(Relaxed) {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         sh.stop.store(true, Relaxed);
-        if f_smp_vote() == 0 || handles.is_empty() {
-            answer(&SearchResult { nodes: sh.total_nodes(), ..result });
-            return result;
-        }
-        let mut all = vec![result];
-        all.extend(handles.into_iter().map(|h| h.join().expect("search thread panicked")));
-        let pick = vote(&all);
-        let result = all.swap_remove(pick);
         answer(&SearchResult { nodes: sh.total_nodes(), ..result });
         result
     });
     SearchResult { nodes: sh.total_nodes(), ..result }
-}
-
-/// Which thread's result to play (`f_smp_vote`). Every thread that finished
-/// an iteration votes for its move with weight (score - lowest + 14) *
-/// depth; a forced win is taken as soon as one is seen, the shortest first.
-fn vote(results: &[SearchResult]) -> usize {
-    let done = |r: &SearchResult| r.depth > 0;
-    let lowest = results.iter().filter(|r| done(r)).map(|r| r.score).min().unwrap_or(0);
-    let votes = |mv: Move| -> i64 {
-        results
-            .iter()
-            .filter(|r| done(r) && r.best == mv)
-            .map(|r| (r.score - lowest + 14) as i64 * r.depth as i64)
-            .sum()
-    };
-    let mut pick = 0;
-    for (i, r) in results.iter().enumerate().skip(1) {
-        if !done(r) || r.score <= -MATE_IN_MAX {
-            continue;
-        }
-        let b = &results[pick];
-        let better = if b.score >= MATE_IN_MAX {
-            r.score > b.score
-        } else {
-            r.score >= MATE_IN_MAX || votes(r.best) > votes(b.best)
-        };
-        if better {
-            pick = i;
-        }
-    }
-    pick
 }
 
 #[cfg(all(test, target_feature = "avx2"))]

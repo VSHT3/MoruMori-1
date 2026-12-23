@@ -296,7 +296,7 @@ params! {
     // tm_travel / 1000 brings the average back to one.
     tm_soft = 82, 30, 120, 4.0;
     tm_share = 110, 101, 160, 3.0;
-    tm_travel = 700, 150, 1500, 25.0;
+    tm_travel = 740, 150, 1500, 25.0;
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;

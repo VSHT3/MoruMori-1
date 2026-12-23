@@ -756,6 +756,17 @@ gained +1 to +13 Elo on top of theirs (Stockfish: 3.5% nps, +1 to +2 at
 LTC). The first network with them, R = 2 on rows 768 wide, was no gain; from
 0.2.9 on the rows are 192 wide, and there R = 5 paid (`EXPERIMENTS.md`).
 
+**The bundled network** (`pp1024g8s`) is one network, not an average of
+several. Trained from scratch (seed 1): 1,024 wide, eight king buckets, threat
+and pawn-pair rows 192 wide, R = 5. Seven passes over all our clean games,
+about 7.6 billion records; the target is 0.9 our labeller and 0.1 the game's
+result, weight decay 0.1, dead units refilled until 0.6 of the run (0 of 512
+dead at the end). Then a last stage of one pass at rate 2e-4. The `s` in the
+name: the size of its output was matched to that of `n1024`, the network of
+0.3.0, in each piece-count group (factors 0.972 to 1.009), which changes no
+order of moves inside a group. The engine reproduces it exactly on 200
+positions.
+
 **Feature set** (as designed, plus a rank limit). Two pawns, any colours,
 both on ranks 2-7, at most one file apart and at most R ranks apart (R =
 1-5; R = 5 is any two ranks of 2-7, the set as designed; R = 2 keeps pawns

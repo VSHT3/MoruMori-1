@@ -37,7 +37,7 @@ Matches on a clock without a stopping rule, largest gain first. The last column 
 | First SPSA of all search constants (0.2.5 over 0.2.4) | +23 +/- 14 | 5+0.05, 600 | SPSA tune of all search constants | no |
 | Eight king buckets, threat rows 192 wide, last stage on two generations (0.2.9 over 0.2.8) | +22.4 +/- 6.8 | 60+0.6 node clock, 2,000 | 0.2.9's network | yes |
 | A labeller that saw 2.06B positions, and dead products revived (`rv768-q` over 0.2.9) | +17.9 +/- 5.3 | 10+0.1 node clock, 4,000 | A labeller on all 5,000-node data | **not yet** |
-| 1,024 wide with pawn pairs as inputs, trained on more data (`pp1024g8s` over 0.3.0's network) | +16.5 +/- 5.0 † | 10+0.1 node clock, 4,000 | only the pilot: Pawn pairs as inputs | **not yet** |
+| 1,024 wide with pawn pairs as inputs, trained on more data (`pp1024g8s` over 0.3.0's network) | +16.5 +/- 5.0 | 10+0.1 node clock, 4,000 | 1,024 wide with pawn pairs, on all our clean games | **not yet** |
 | Threat rows that reach 192 of the 768 numbers | +12.7 +/- 7.1 | 60+0.6 node clock, 2,000 | Narrow threat rows | yes |
 | 1,024 wide with every unit alive (`n1024` over `rv768-q`) | +9.6 +/- 6.3 | 60+0.6 node clock, 2,000 | 1,024 wide with every unit alive | yes |
 | Weights of two last stages of `n1024` averaged; the averaging and the second stage's data are not separated | +9.4 +/- 4.9 † | 10+0.1 node clock, 4,000 | none yet | **not yet** |
@@ -132,13 +132,16 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Tracing single wrong moves of two good searches |  | measured |
 | Four rules of the new search that looked unsound, repaired together (`test/v2b-sound`): capture futility |  | rejected |
 | `search/v2a` without depth limits on pruning (`test/v2a-uncapped`), four changes at once |  | rejected |
+| Seven rules of the search that stood too close to other engines, deleted together (`fix/own-rules` |  | adopted |
 | Moves left out by the hope of the node instead of the look of the move (`test/look` `858b5dd`), all rules for |  | rejected |
 | Losing captures before the worst quiets, asked anew (3.4M drawn lots) |  | rejected |
+| A node that can repeat is worth at least the draw, and leaves no false bound in the hash table | `fix/reading-2`, `test/drawfloor2` | open |
+| The count of cutoffs that reduces late moves starts anew at the root (`fix/reading-2` `2fa7388`) |  | open |
 | `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | `exp/unanswered` | open |
 | ... with 1,080 more at depth 1 and 2 | `f_upset` | rejected |
 | `f_hands`: several threads play the move most of them stand by | `exp/hands` | open |
 | How good our move ordering is, and what each history adds |  | rejected |
-| Moves left out by the hope of the node, not by the look of the move | `tune/v3-AB-wide`, `exp/worth-looking`, `f_look` | rejected |
+| Moves left out by the hope of the node, not by the look of the move | `tune/v3-AB-wide`, `exp/worth-looking`, `test/look`, `exp/node-hope`, `f_look` | rejected |
 | Three questions behind deleted rules, asked anew (2026-12-23) | `exp/unanswered`, `exp/hands` | open |
 | `improving` also when the static evaluation reaches beta | `test/improving-beta` | rejected |
 | Two changes to the window at the root (2026-12-21, the search of 0.2.9) | `test/asp-raise`, `test/asp-stable` | rejected |
@@ -195,6 +198,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Record | Other names | Verdict |
 |---|---|---|
 | `Move Overhead` 10 against 60 at 1+0.01 |  | adopted |
+| `Move Overhead` kept back for every move up to the control, before for the next one only (`fix/overhead` |  | adopted |
 | A tighter clock with moves to go | `fix/v2b-clock`, `rc/0.3.0` | adopted |
 | Without moves to go: `t / 25` and the whole increment, hard stop five times the base and 70% of the clock, | `time/increment` | open |
 | The same at `tm_soft` 85 (`time/increment-85`), on the search of 0.3.0 before its tuned constants | `test/tm-form98`, `test/tm-main94` | inconclusive |
@@ -274,6 +278,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Rate 2e-3 instead of 4e-3 from scratch, small (`hl-rate2`) |  | inconclusive |
 | 1,024 wide with every unit alive |  | adopted |
 | Pawn pairs as inputs (`net/next`), 768 wide, from scratch on 1.2B rows (`res-h7`) |  | open |
+| 1,024 wide with pawn pairs, on all our clean games | `net/next` | open |
 | 1,536 wide, twice the width of its partner, all else equal: with pawn pairs on 1.2B rows (`res-h7w` against |  | rejected |
 | Twice the passes, small (12 instead of 6 over 198M rows, `hl-long`) |  | inconclusive |
 | Weight decay 0.01 instead of 0.1, small (`hl-wd01`) |  | rejected |
@@ -401,6 +406,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 
 | Record | Other names | Verdict |
 |---|---|---|
+| The old hash table goes before a new one is made (`fix/reading-2` `998af68`) |  | adopted |
 | Network weights on huge pages |  | adopted |
 | Prefetching input weight rows (at the move, or the second view) |  | rejected |
 | One horizontal sum for both views |  | rejected |
@@ -557,6 +563,8 @@ marked *uncertain*.
 | Seven rules of the search that stood too close to other engines, deleted together (`fix/own-rules` `b28f9a2`): time for a falling score, bonus for an unanswered quiet, depth of ProbCut, lesson after a second look, one ply for the hash move, the worst quiets after losing captures, the thread vote | **-15.3 +/- 4.9** against 0.3.0, 10+0.1 (4,000 games in full, Ptnml [7, 477, 1203, 311, 2]) | taken in all the same: they were not our own |
 | Moves left out by the hope of the node instead of the look of the move (`test/look` `858b5dd`), all rules for skipping moves rebuilt as one group, untuned | **-3.2 +/- 5.8** node clock 10+0.1 (3,087 games, H0), with 7% more nodes a second credited to it | rejected |
 | Losing captures before the worst quiets, asked anew (3.4M drawn lots) | no split saves nodes; +0.9 [-9.6, +11.5] at 25,000 nodes (1,476 games) | no rule |
+| A node that can repeat is worth at least the draw, and leaves no false bound in the hash table (`fix/reading-2` `2e9ffb5`, `f15f395`) | counted in positions from games that ended by repetition, depth 11: the score was wrong at 66 of 1,306 such nodes of the search and 168 of 474 of quiescence, by 83 and 34 centipawns on average; of 89 stored bounds 11% were more than 100 centipawns too low, of 30 controls none | open: its match is queued (`test/drawfloor2`); in `next/0.3.1` |
+| The count of cutoffs that reduces late moves starts anew at the root (`fix/reading-2` `2fa7388`) | on the bench positions it stood above four at 86% of the reduced root moves, against 12% in the tree | open: its match is queued; in `next/0.3.1` |
 | `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | **+19.8 [+12.1, +27.6]** at 25,000 nodes (2,756 games), 3.8% slower | open: plays on the clock (`exp/unanswered`) |
 | ... with 1,080 more at depth 1 and 2 | +0.7 [-5.6, +7.0] against `f_upset` at 25,000 nodes (4,000 games) | rejected |
 | `f_hands`: several threads play the move most of them stand by | +0.10 [0.00, +0.19] percent of winning chances a disagreement at 4 threads, by long searches | open: plays with 4 threads (`exp/hands`) |
@@ -1931,6 +1939,7 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 | `tm_drop` 50 (time extension after a falling score) | +8.69 +/- 37.58 in 200 games | inconclusive, not in `main` |
 | Per-move budget `t / 18` instead of `t / 22` (no `movestogo`) | +2.61 +/- 6.61 node clock 60+0.6, 2,000 games | inconclusive, not in `main` |
 | `Move Overhead` 10 against 60 at 1+0.01 | 71 of 500 games lost on time at 10, none at 60 | adopted: default 30 |
+| `Move Overhead` kept back for every move up to the control, before for the next one only (`fix/overhead` `43a3da0`) | 40 moves in 12 s, 100 ms lost on every move, `Move Overhead` 130: 15 of 15 periods ran out of time before, none of 15 after; clocks without moves to go as before | fixed in `next/0.3.1`, no match: no strength expected |
 | **A tighter clock with moves to go** (40 moves in 15 minutes): shared among two moves more, one move at most three times its share and half the clock (`fix/v2b-clock`, `rc/0.3.0`) | under a second left before move 40 in 0 of 100 periods against 6 of 104; strength -3.2 +/- 5.9, node clock, 40 moves in the nodes of 10 s (3,000 games) | adopted for 0.3.0 |
 | Without moves to go: `t / 25` and the whole increment, hard stop five times the base and 70% of the clock, `tm_soft` 98 (`2007404`) | **+11.4 +/- 4.8**, node clock 10+0.1 (4,000 games, H1), on the search of `61261ce` | open: 60+0.6 and the time left in the tuned search are being measured (`time/increment`) |
 | The same at `tm_soft` 85 (`time/increment-85`), on the search of 0.3.0 before its tuned constants | +0.7 +/- 4.2, node clock 10+0.1 (4,000 games) | level, as it should be: at 85 it plans 0.98 to 1.03 times the old rule's time down to half the clock; at 98 it was 1.13 to 1.19. `test/tm-form98` and `test/tm-main94` ask whether more time a move is what won |
@@ -2844,6 +2853,7 @@ Recipe, loss, schedule.
 | Rate 2e-3 instead of 4e-3 from scratch, small (`hl-rate2`) | +3.0 +/- 5.6 over the same run at 4e-3 (4,000 games) | not adopted; whether it saves units in long runs is not tested |
 | **1,024 wide with every unit alive** (`--revive 3`), base recipe of 0.2.9 and the last stage of `rv768-q` (`n1024`) | +4.8 +/- 5.0 against `rv768-q` in main, node clock 10+0.1 (4,000 games); **+9.6 +/- 6.3**, node clock 60+0.6, Hash 256 (2,000 games, H1), Ptnml [0, 144, 658, 197, 1], both without the wider tiles | adopted: main's network |
 | Pawn pairs as inputs (`net/next`), 768 wide, from scratch on 1.2B rows (`res-h7`) | +10.7 +/- 7.4 over the same run without them (`res-h5`), their cost charged, node clock 10+0.1 (1,820 games, stopped early at H1: about +9 without the lean) | promising; a second seed is training, and the next large net has them |
+| **1,024 wide with pawn pairs, on all our clean games** (`pp1024g8s`, `net/next` `31280db`): one network from scratch, seven passes over about 7.6B records and a last stage of one pass, output size per piece-count group matched to `n1024` (`docs/threats-v2.md`, "Pawn pairs") | **+16.5 +/- 5.0** over `n1024`, the network of 0.3.0, node clock 10+0.1, each at its own rate (4,000 games in full, Ptnml [8, 318, 1156, 512, 6]); 0.93 of its nodes a second in the search of 0.3.1 (bench, one efficiency core, 7 runs in turns) | open: 60+0.6 is queued; in `next/0.3.1` |
 | 1,536 wide, twice the width of its partner, all else equal: with pawn pairs on 1.2B rows (`res-h7w` against `res-h7`), and small without them (198M rows, `hl-w1536` against `hl-base`) | **-23.4 +/- 11.1** (908 games) and **-20.2 +/- 11.3** (912 games), node clock 10+0.1, both stopped early at H0; 0.79 to 0.83 of the partner's nodes a second | rejected for now: at equal nodes about level, so the width was not used; 213 of its 768 products had died by the first refill |
 | Twice the passes, small (12 instead of 6 over 198M rows, `hl-long`) | +3.3 +/- 7.8 (2,000 games, undecided) | not adopted |
 | Weight decay 0.01 instead of 0.1, small (`hl-wd01`) | -59.5 +/- 11.9 (926 games, stopped early at H0) | rejected |
@@ -5306,6 +5316,7 @@ node count unchanged unless noted.
 | Fused accumulator update and output layer | M2 +5.2% nps | adopted |
 | x86 output layer (VNNI, four sums) | cycles -1.71% (512), -1.08% (768) | adopted |
 | Child hash prefetch and other search speed work | cycles -5.35% (512), -4.79% (768) | adopted |
+| The old hash table goes before a new one is made (`fix/reading-2` `998af68`) | most memory held with Hash 400 and then Threads 2: 1,139 MB before, 719 MB after; same bench | fixed in `next/0.3.1` |
 | Hash table on huge pages | not measured | open |
 | Network weights on huge pages | +1.4% nps Nimue P-core, +2.2% oci1; node clock SPRT [-10, 0] passed | adopted |
 | Prefetching input weight rows (at the move, or the second view) | -1.3% to -9.5% nps, +1.4% to +5.3% cycles | rejected |

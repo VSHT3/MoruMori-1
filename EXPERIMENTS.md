@@ -201,8 +201,10 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The best move's share of the nodes and how far the score travels | `time/share-and-range` | adopted |
 | The share alone, used more steeply (`exp/steep-share`) |  | superseded |
 | `Move Overhead` taken off for every move left up to the control, not once (`fix/overhead`) |  | adopted |
+| How much time at which point of a game, clocks with an increment |  | rejected |
 | Time constants in the SPSA tune |  | adopted |
 | When to stop thinking: the share of the nodes and how far the score travels (2026-12-23) | `exp/steep-share`, `time/share-and-range` | adopted |
+| How much time at which point of a game (2026-12-23) | `time/share-and-range`, `test/tm-form98`, `test/tm-main94` | rejected |
 | `f_stop_rule`: when to stop, measured move by move | `exp/stop-rule` | rejected |
 | 40 moves in 15 minutes ran dry before the control (2026-12-22) | `rc/0.3.0` | adopted |
 | `f_tm_fall`: scale the soft limit by the fall of the score | `search/tunables`, `tune/long-clock` | adopted |
@@ -2108,7 +2110,8 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - The plan that won +11.4 +/- 4.8 on an older search (`t / 25`, the whole
   increment, soft factor 0.98) would now overspend: -3.5% [-6.5, -0.7], and
   8.5% of the games end nearly dry.
-- Verdict: nothing changes; `test/tm-form98` and `test/tm-main94` need no match.
+- Verdict: rejected (offline): nothing to gain, the plan stays. `test/tm-form98`
+  and `test/tm-main94` need no match.
 - Not covered: searches above 1,600,000 nodes.
 
 ### `f_stop_rule`: when to stop, measured move by move

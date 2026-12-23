@@ -115,6 +115,37 @@ marked *uncertain*.
 | Four rules of the new search that looked unsound, repaired together (`test/v2b-sound`): capture futility below alpha, exchange limit above zero, quiets skipped after one that attacks, a forced repetition below a draw | -4.4 +/- 4.9, node clock 10+0.1 (4,000 games, H0) | rejected; try again after the next tune |
 | `search/v2a` without depth limits on pruning (`test/v2a-uncapped`), four changes at once | -50.8 [-79.5, -22.8] at 400,000 nodes (93 pairs) | rejected as a package; the parts not known |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
+| Moves left out by the hope of the node instead of the look of the move (`test/look` `858b5dd`), all rules for skipping moves rebuilt as one group, untuned | **-3.2 +/- 5.8** node clock 10+0.1 (3,087 games, H0), with 7% more nodes a second credited to it | rejected |
+
+### Moves left out by the hope of the node, not by the look of the move
+
+- Date: 2026-12-23. Alex's agent.
+- What and why: the rules by which the strongest other search leaves moves out
+  are worth +23.2 +/- 7.7 in ours at 100,000 nodes (measured by swapping
+  groups). Ours were rebuilt as one group from our own counts: 96 positions of
+  1,000,000 nodes, one skipped move in 64 searched after all. The old history
+  rule dropped quiets that would have cost 59 nodes a success at depth 2-3 and
+  161 at 4-6, while quiets kept with the evaluation 50 to 150 below alpha cost
+  290 to 660.
+- Built (`f_look`): hope = evaluation + a little per ply of full depth + doubt
+  + a small share of history; the first quiet below alpha ends the quiets, the
+  first such losing capture ends those; captures that hold are never called
+  hopeless; no history rule; the move count slides with the change of the
+  evaluation and does not count evasions; a node that leaves moves out scores
+  no less than their hope. No margin has a ceiling.
+- Result: against `tune/v3-AB-wide` `fb6cf55` at node clock 10+0.1 **-3.16 +/-
+  5.75**, 3,087 games, Ptnml [7, 328, 892, 308, 3], LLR -2.99 of `0 10`, H0.
+  Each build ran at its own rate, the new one about 7% faster, so per node it
+  is worse than that. Predicted: +8 +/- 10.
+- After the change the prices were more even (move count 67 and 233 nodes a
+  success at depth 1 and 2-3, before 22 and 79), but late quiets kept at depth
+  4-6 rose from 26 to 97 per 1,000 nodes, at 504 nodes a success.
+- Reading: a price per success counts every success alike and does not say what
+  it is worth. It described the search well and still chose a group that lost.
+  The old rules had been through two tunes, the new ones through none; whether
+  a tune would close the gap is not known.
+- Verdict: rejected as built. Code: `exp/worth-looking`; `f_look` 0 plays the
+  old rules move for move.
 
 ### `improving` also when the static evaluation reaches beta
 

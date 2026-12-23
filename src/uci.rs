@@ -95,6 +95,7 @@ impl Engine {
 
     pub fn cuts_print(&self) {
         let w = self.workers.lock().unwrap();
+        let a = w[0].asked; eprintln!("ASK {} {} {}", a[0], a[1], a[2]);
         for k in 0..3 { for d in 0..32 { let c = w[0].cuts[k][d]; if c[0] > 0 { eprintln!("CUT {k} {d} {} {} {}", c[0], c[1], c[2]); } } }
     }
     pub fn new_game(&mut self) {

@@ -220,6 +220,8 @@ pub struct Worker {
     in_check_search: bool,
     draw: u64,
     pub cuts: [[[u64; 3]; 32]; 3],
+    /// Lab: network asked, nodes cut on a guess, of these below beta by the network.
+    pub asked: [u64; 3],
     pv: Vec<Move>,
     pv_len: [usize; PV_W + 1],
     /// Hashes of every position before the current one (game, then search path).
@@ -772,6 +774,7 @@ impl Worker {
             in_check_search: false,
             draw: 1,
             cuts: [[[0; 3]; 32]; 3],
+            asked: [0; 3],
             pv: vec![Move::NONE; PV_W * PV_W],
             pv_len: [0; PV_W + 1],
             keys: Vec::with_capacity(1024),
@@ -810,6 +813,7 @@ impl Worker {
         if let Some(value) = eval::mating_a_lone_king(pos) {
             return value;
         }
+        self.asked[0] += !self.in_check_search as u64;
         match nnue::network() {
             Some(net) => self.nnue.evaluate(net, pos, ply),
             None => eval::evaluate(pos),
@@ -1377,6 +1381,9 @@ impl Worker {
                                 let raw = self.evaluate(pos, ply);
                                 let c = self.correction(pos, ply);
                                 let e = self.adjusted(pos, raw, c);
+                                self.asked[0] -= 1;
+                                self.asked[1] += 1;
+                                self.asked[2] += (e < beta) as u64;
                                 let two = self.stack[s - 2].static_eval;
                                 let before = if two != NO_SCORE { two } else { self.stack[s - 4].static_eval };
                                 let sw = if previous.static_eval == NO_SCORE { 0 } else { e + previous.static_eval };

@@ -1433,7 +1433,7 @@ impl Worker {
                     let next = self.play(pos, mv, ply);
                     self.stack[s].number = 0;
                     let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
-                    let d = (depth - 4 - (score - bar).max(0) / probcut_step()).max(0);
+                    let d = (depth - 4).max(0);
                     if score >= bar && d > 0 {
                         score = -self.search(&next, -bar, -bar + 1, d, ply + 1, false);
                     }

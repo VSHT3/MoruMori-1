@@ -13,7 +13,11 @@ runs:
       env:
         LOOK: ${{ inputs.look }}
       run: |
-        until [[ -s $RUNNER_TEMP/exit ]] || (( $(grep -c '^Finished game' "$OUT/fastchess.log") * 10 >= 2 * PAIRS * LOOK )); do sleep 5; done
+        if [[ $CLOCK == real ]]; then # match.yml plays this tenth and then waits for the last step below
+          until [[ -s $RUNNER_TEMP/exit || -e $RUNNER_TEMP/played-$LOOK ]]; do sleep 5; done
+        else
+          until [[ -s $RUNNER_TEMP/exit ]] || (( $(grep -c '^Finished game' "$OUT/fastchess.log") * 10 >= 2 * PAIRS * LOOK )); do sleep 5; done
+        fi
         mkdir -p "$RUNNER_TEMP/look"
         grep '^Finished game' "$OUT/fastchess.log" > "$RUNNER_TEMP/look/fastchess.log" || true
     - uses: actions/upload-artifact@v7
@@ -21,3 +25,6 @@ runs:
         name: look-${{ inputs.look }}-shard-${{ env.SHARD }}
         path: ${{ runner.temp }}/look/fastchess.log
         retention-days: 2
+    # Under the real clock the games were waiting for this (match.yml, "Games").
+    - shell: bash
+      run: touch "$RUNNER_TEMP/looked-${{ inputs.look }}"

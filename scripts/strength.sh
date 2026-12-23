@@ -8,7 +8,7 @@
 #   ADJUDICATE=0       play every game out (default: Fishtest's resign and
 #                      draw rule, as in scripts/nets.sh)
 #
-# Measurement only (project rules, README.md): nothing from these games may reach
+# Measurement only (project rules, CONTRIBUTING.md): nothing from these games may reach
 # training, tuning or test positions. The games go to data/strength/, which
 # no other script reads. Run it on an otherwise idle machine.
 #

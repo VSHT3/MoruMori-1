@@ -70,7 +70,7 @@ marked *uncertain*.
 | `f_post_lmr` | +6.2 +/- 4.6 in the factorial screen, +3.1 +/- 4.7 node clock 3+0.03; -0.2 +/- 6.9 node clock 60+0.6 (2,000 games) | rejected |
 | `f_threat_hist` | +6.7 +/- 4.6 in the factorial screen; with a larger malus +4.0 +/- 4.2 node clock 3+0.03; the branch with both lost on the clock; +1.4 +/- 4.6 node clock 60+0.6 (4,000 games) | open, not adopted |
 | `f_qs_see` | +5.1 +/- 4.6 in the factorial screen; -2.1 +/- 6.7 node clock 60+0.6 (2,000 games) | rejected |
-| `f_smp_vote` | smoke test only | open |
+| `f_smp_vote` | +16.5 +/- 14.9 in a screen with 4 threads in turns (5,000 nodes, 800 games) | removed: its weight was Stockfish's; `f_hands` asks the question anew |
 | `rfp_margin` 90 instead of 75 (0.1.0) | +41.9, +19.1, +10.8 as nodes grew | inconclusive, superseded by SPSA |
 | `lmr_quiet_div` 270 (0.1.0) | -25.5 +/- 33.1 | inconclusive, superseded by SPSA |
 | Static eval into the hash table at once | +9.35 +/- 6.52 node clock (H1), same bench | adopted |
@@ -118,6 +118,10 @@ marked *uncertain*.
 | How good our move ordering is, and what each history adds (counted, no games) | the first quiet tried is a good one in 57.6% of nodes, random order 12.8%; the best weights fitted to the same tables save 0.08 of 1.79 bad moves; slower tables save nothing | nothing to gain (offline) |
 | Seven rules of the search that stood too close to other engines, deleted together (`fix/own-rules` `b28f9a2`): time for a falling score, bonus for an unanswered quiet, depth of ProbCut, lesson after a second look, one ply for the hash move, the worst quiets after losing captures, the thread vote | **-15.3 +/- 4.9** against 0.3.0, 10+0.1 (4,000 games in full, Ptnml [7, 477, 1203, 311, 2]) | taken in all the same: they were not our own |
 | Moves left out by the hope of the node instead of the look of the move (`test/look` `858b5dd`), all rules for skipping moves rebuilt as one group, untuned | **-3.2 +/- 5.8** node clock 10+0.1 (3,087 games, H0), with 7% more nodes a second credited to it | rejected |
+| Losing captures before the worst quiets, asked anew (3.4M drawn lots) | no split saves nodes; +0.9 [-9.6, +11.5] at 25,000 nodes (1,476 games) | no rule |
+| `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | **+19.8 [+12.1, +27.6]** at 25,000 nodes (2,756 games), 3.8% slower | open: plays on the clock (`exp/unanswered`) |
+| ... with 1,080 more at depth 1 and 2 | +0.7 [-5.6, +7.0] against `f_upset` at 25,000 nodes (4,000 games) | rejected |
+| `f_hands`: several threads play the move most of them stand by | +0.10 [0.00, +0.19] percent of winning chances a disagreement at 4 threads, by long searches | open: plays with 4 threads (`exp/hands`) |
 
 ### How good our move ordering is, and what each history adds
 
@@ -190,6 +194,44 @@ marked *uncertain*.
 - Verdict: rejected as built, and not to be built on: too close to another
   engine's rules. The branches `exp/worth-looking`, `test/look` and
   `exp/node-hope` (the same sum again, never played) go for that reason.
+
+### Three questions behind deleted rules, asked anew (2026-12-23)
+
+- Date: 2026-12-23. Damián's agent; the author of the counts had seen no
+  engine source, no history of ours and none of the rules deleted from the
+  search that day, only the questions. Base `b28f9a2`.
+- Positions: two sets of 400 self-play games at 5,000 nodes a move, no book
+  line in common, one to fit and one to check; counts in searches of 60,000
+  nodes. Intervals 95%.
+- **Do losing captures belong before the worst quiets?** At a random moment
+  while quiets are handed out a coin decides whether the waiting captures go
+  first. All 3,393,471 trials together seem to say yes below a history of
+  -10,000; within one depth and kind of node it is never so, the crossing
+  comes from mixing depths. No split by score, exchange loss, capture
+  history or check gains anything that can be told from zero. No rule.
+- **What does a quiet move deserve when every reply fails?** At drawn nodes
+  every quiet was asked by a short search whether it beats alpha, and shadow
+  tables showed what history lacks. It lacks a lesson where a reply had been
+  expected to cut and the move stood late in its list: 356 +/- 31 at places
+  3 to 5, 781 +/- 51 at 6 to 10, 1,573 +/- 79 at 11 to 20, 1,963 +/- 199
+  after. Rule: 100 a place from the third on, at most 2,000, in every table
+  that learns from quiets. On the check set 0.313 +/- 0.019 fewer of 3.67 bad
+  quiets come before the first good one. Twice the lesson orders better
+  still, and so does more at depth 1 and 2, which then won nothing in games;
+  that the lesson has to grow with the place is not shown (a flat 800 does
+  nearly as well).
+  Other engines reward this move too, most by depth; Reckless's current
+  version has the place in its sum as well.
+- **Whose move, when threads disagree?** 5,519 positions, threads run in step
+  so that all are equally fast, 6,472 moves judged by 500,000 nodes each. At
+  4 threads they disagree in 25% of the searches. More heads hold the better
+  move, depth helps a little, the score not at all. Rule: the move most
+  threads stand by, among equals the deepest, then the main thread's; no
+  constants. 2 threads +0.07 [-0.01, +0.15], 4 threads +0.10 [0.00, +0.19], 8
+  threads +0.13 [+0.04, +0.22] percent of winning chances; with four times
+  the nodes +0.21 [+0.06, +0.42] at 4 and +0.06 [-0.08, +0.21] at 8. The
+  answer waits for no helper.
+- Code: `exp/unanswered`, `exp/hands`.
 
 ### `improving` also when the static evaluation reaches beta
 
@@ -626,8 +668,9 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   windows for helpers -10. Four threads reach depth 14 with 1.34 +/- 0.08
   times fewer nodes of the main thread than one; none of the switches adds
   to that.
-- Verdict: open. The deciding match has 4 threads on the real clock.
-- Code: added `a34f92d`, in `main`, off.
+- Verdict: removed unplayed. The weight, + 14 included, was Stockfish's, and
+  the rewritten one had kept the 14.
+- Code: added `a34f92d`; rewritten on `exp/smp`.
 
 ### `rfp_margin` 90 instead of 75 (0.1.0 network)
 
@@ -2363,6 +2406,9 @@ Recipe, loss, schedule.
 | Rate 2e-3 instead of 4e-3 from scratch, small (`hl-rate2`) | +3.0 +/- 5.6 over the same run at 4e-3 (4,000 games) | not adopted; whether it saves units in long runs is not tested |
 | **1,024 wide with every unit alive** (`--revive 3`), base recipe of 0.2.9 and the last stage of `rv768-q` (`n1024`) | +4.8 +/- 5.0 against `rv768-q` in main, node clock 10+0.1 (4,000 games); **+9.6 +/- 6.3**, node clock 60+0.6, Hash 256 (2,000 games, H1), Ptnml [0, 144, 658, 197, 1], both without the wider tiles | adopted: main's network |
 | Pawn pairs as inputs (`net/next`), 768 wide, from scratch on 1.2B rows (`res-h7`) | +10.7 +/- 7.4 over the same run without them (`res-h5`), their cost charged, node clock 10+0.1 (1,820 games, stopped early at H1: about +9 without the lean) | promising; a second seed is training, and the next large net has them |
+| 1,536 wide, twice the width of its partner, all else equal: with pawn pairs on 1.2B rows (`res-h7w` against `res-h7`), and small without them (198M rows, `hl-w1536` against `hl-base`) | **-23.4 +/- 11.1** (908 games) and **-20.2 +/- 11.3** (912 games), node clock 10+0.1, both stopped early at H0; 0.79 to 0.83 of the partner's nodes a second | rejected for now: at equal nodes about level, so the width was not used; 213 of its 768 products had died by the first refill |
+| Twice the passes, small (12 instead of 6 over 198M rows, `hl-long`) | +3.3 +/- 7.8 (2,000 games, undecided) | not adopted |
+| Weight decay 0.01 instead of 0.1, small (`hl-wd01`) | -59.5 +/- 11.9 (926 games, stopped early at H0) | rejected |
 | Less weight decay (0.003) for one pass over the base data (`wdA`) | weights four to nine times larger, no dead units, 7.9% +/- 3.0 more error than its parent | rejected (one arm, no partner run) |
 | Loss scale 110 or 200 from scratch, 198M positions, 6 passes (one seed each) | better on results of held-out games (-0.7%, -0.6%), not better against deep searches, 110 worse inside the tree (+3.4% +/- 2.5) | not adopted |
 | The position's own search score as only target of the last stage: no labeller, no look-ahead, no result, cross-entropy at K = 110 (`o768`) | three offline rulers predicted +15 to +34; **-30.0 +/- 5.3** against `rv768-q`, node clock 10+0.1 (4,000 games, H0) | rejected |
@@ -4508,6 +4554,64 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   could only reject such parts.
 - Verdict: adopted as a rule: a small first round only chooses what to
   replay; a new search is judged as a whole, and parts are removed in groups.
+
+### Which part of the strongest other search is worth most inside ours (2026-12-23)
+
+- Date: 2026-12-23. Alex's agent. Measurement only (project rules,
+  `README.md`): the mixed builds are private, are in no branch, and nothing
+  of them reaches the engine, its training or its tuning.
+- What and why: with one network (`rv768-q`) on both sides Reckless's search
+  beat ours (`tune/v3-A`) by 40.2 [20.0, 60.6] at 400,000 nodes a move. Whole
+  groups of rules were exchanged in our search, by random halves of the groups
+  against the other halves and then alone. Book v4, both colours, one thread,
+  95% margins. With all groups exchanged the build is level with the original
+  (-4.6 [-19.9, +10.6], 600 games, 100,000 nodes).
+- **How nodes are counted.** We count a node where a search starts, Reckless
+  where a move is made. Our search counted its way beats itself counted ours
+  by +21.6 [+10.7, +32.5] at 100,000 nodes (1,000 games) and +19.7 [+7.6,
+  +31.9] at 400,000 (600). So matches at equal nodes against engines that
+  count moves were too hard on us, the entries above included. Matches between
+  our own builds are not touched. Everything below is counted by moves made.
+- The gap is real: +33.7 [+19.9, +47.6] at 400,000 nodes (600 games). For the
+  same number of moves the exchanged search needs 1.00 to 1.02 times our time.
+
+  | In our search, against ours, 400,000 nodes | Games | Elo |
+  |---|---|---|
+  | seven parts: both futility rules, move tables, all reductions, singular, corrections, quiescence | 600 | **+30.2 [+17.3, +43.1]** |
+  | four parts: both futility rules, move tables, the main reductions | 600 | +9.8 [-3.2, +22.9] |
+  | reductions alone | 800 | +12.2 [+1.5, +22.9] |
+  | singular search and reductions | 800 | +6.1 [-4.8, +17.0] |
+  | singular search alone | 800 | **-14.3 [-25.7, -3.0]** |
+  | singular search alone, 1,600,000 nodes | 200 | -1.7 [-17.4, +13.9] |
+  | all rules that leave moves out, alone | 600 | +6.9 [-6.6, +20.6] |
+
+  | Averaged over mixed searches, 400,000 nodes, 1,288 games, +/- 10 | Elo |
+  |---|---|
+  | move tables | +20.9 |
+  | futility for quiet moves | +16.5 |
+  | reverse futility | +14.6 |
+  | corrections, quiescence, singular, reductions | +8.0, +7.2, +5.6, +4.6 |
+  | root window and scores | -2.7 |
+  | other rules that leave moves out | -7.0 |
+  | null move, razoring, hash cuts | -14.3 |
+  | ProbCut | -16.7 |
+
+  With the four parts in place on both sides (2,976 games, +/- 5.6): singular
+  +11.2, corrections +9.6, quiescence +3.8, the small reduction rules +1.8.
+- Result: no single part carries the gap. Seven together carry about all of
+  it, while null move, razoring, ProbCut, hash cuts, the history rule, the
+  move count, exchange limits and the root window can stay ours.
+- **An interplay shown in games:** singular search loses alone and gains beside
+  the four, 25.5 +/- 12.7 apart. Which of the four it needs is not known;
+  beside reductions alone it reads -6 +/- 15.
+- Not shown: that any part grows with depth.
+- What misled us: single parts at 100,000 nodes (the rules that leave moves out
+  +23 there, +6.9 at 400,000 in our search); sums of averaged effects (+57 for
+  four parts that together made +9.8); how often a rule is wrong (our history
+  rule looked wasteful by count and is worth +11.0 +/- 5.3 in games); and a match
+  read halfway (singular and reductions stood at +18.7 after 464 games).
+- Verdict: a measurement. A new idea for lone moves is not to be judged in
+  today's search alone, and a new search is judged as a whole.
 
 ### The ruler beside the top five, and what it cannot see (2026-12-22)
 

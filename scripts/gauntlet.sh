@@ -11,7 +11,7 @@
 #   REFERENCE=1        add Stockfish 11 to the default set, as the line
 #                      that links today's numbers to the earlier ones
 #
-# Measurement only (project rules, README.md): nothing from these games may reach
+# Measurement only (project rules, CONTRIBUTING.md): nothing from these games may reach
 # training, tuning or test positions. The games go to data/strength/, which
 # no other script reads. Run it on an otherwise idle machine, or on cores
 # nothing else may use.

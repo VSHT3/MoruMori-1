@@ -116,7 +116,80 @@ fn refuse(name: &'static str) -> ! {
     for part in &line {
         unsafe { write(2, part.as_ptr().cast(), part.len() as Count) };
     }
+    #[cfg(windows)]
+    window::hold();
     unsafe { _exit(1) }
+}
+
+/// A double click opens a console window for this program alone, and it
+/// closes with the program, before anybody can read the line.
+#[cfg(windows)]
+mod window {
+    use std::ffi::c_void;
+    use std::mem::MaybeUninit;
+
+    /// INPUT_RECORD, as far as it is read: of a key event whether the key
+    /// went down, and the character in the upper half of `scan_char`.
+    #[repr(C)]
+    struct Input {
+        kind: u16,
+        down: i32,
+        repeat_key: u32,
+        scan_char: u32,
+        control: u32,
+    }
+    const KEY_EVENT: u16 = 1;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(which: u32) -> *mut c_void;
+        fn GetConsoleMode(handle: *mut c_void, mode: *mut u32) -> i32;
+        fn GetConsoleWindow() -> *mut c_void;
+        fn GetConsoleProcessList(list: *mut u32, room: u32) -> u32;
+        fn GetTickCount64() -> u64;
+        fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
+        fn ReadConsoleInputW(handle: *mut c_void, to: *mut Input, room: u32, read: *mut u32) -> i32;
+    }
+
+    /// In such a window, waits for a key, but no longer than 30 seconds.
+    /// Nowhere else: with a pipe or a file at any of the three standard
+    /// handles, in a console without a window or in one shared with a shell,
+    /// a program or a person has the line already and wants the end.
+    pub fn hold() {
+        unsafe {
+            let mut unused = 0;
+            // Standard input, output and error are -10, -11 and -12.
+            for which in 10..=12u32 {
+                if GetConsoleMode(GetStdHandle(which.wrapping_neg()), &mut unused) == 0 {
+                    return;
+                }
+            }
+            if GetConsoleWindow().is_null() || GetConsoleProcessList(&mut unused, 1) != 1 {
+                return;
+            }
+            let text = "Press any key to close\n";
+            super::write(2, text.as_ptr().cast(), text.len() as super::Count);
+            let input = GetStdHandle(10u32.wrapping_neg());
+            let end = GetTickCount64() + 30_000;
+            loop {
+                let left = end.saturating_sub(GetTickCount64());
+                // Not zero: the time is over.
+                if WaitForSingleObject(input, left as u32) != 0 {
+                    return;
+                }
+                let mut event = MaybeUninit::<Input>::uninit();
+                if ReadConsoleInputW(input, event.as_mut_ptr(), 1, &mut unused) == 0 {
+                    return;
+                }
+                // The mouse, the window's focus, a key let go and Shift or
+                // Alt alone come as events too.
+                let event = event.assume_init_ref();
+                if event.kind == KEY_EVENT && event.down != 0 && event.scan_char >> 16 != 0 {
+                    return;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

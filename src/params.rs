@@ -78,7 +78,7 @@ params! {
     capt_sub = 229, -200, 700, 30.0;
     capt_max = 2421, 800, 5000, 160.0;
     // Share (1/128) of a lesson the continuation and pawn histories take.
-    cont_rate = 123, 12, 128, 7.0;
+    cont_rate = 123, 12, 200, 7.0;
     pawn_rate = 128, 12, 128, 7.0;
     // Percent of a cutoff's lesson a cut from the hash table gives the from-to
     // history, and costs the early quiet move that led into it.
@@ -200,7 +200,7 @@ params! {
     eff_ttpv_share = 31, 0, 128, 8.0;
     // Added to the first look at a PV node after all limits: to every move,
     // and to the second to fifth once more.
-    eff_pv_first = 34, 0, 512, 40.0;
+    eff_pv_first = 34, -512, 512, 40.0;
     eff_pv_after = 516, 0, 1024, 60.0;
     // A move with this much to lose and no reduced search still loses a ply.
     eff_first = 3400, 1500, 6000, 200.0;

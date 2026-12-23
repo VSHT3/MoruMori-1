@@ -1046,9 +1046,8 @@ impl Worker {
             alpha = alpha.max(best);
         }
 
-        if !in_check && !tt_move.is_noisy() {
-            tt_move = Move::NONE;
-        }
+        // Captures first of all, but where the hash table remembers that a quiet
+        // move was best here, that one is tried before them.
         let at = in_check.then(|| self.lookup(pos, ply));
         let previous = self.stack[ply + SS - 1].mv;
         let mut picker = Picker::new(tt_move, Move::NONE, true);
@@ -1060,7 +1059,7 @@ impl Worker {
             if !pos.is_legal(mv) {
                 continue;
             }
-            if best > -MATE_IN_MAX {
+            if best > -MATE_IN_MAX && (in_check || mv.is_noisy()) {
                 if in_check {
                     // One sound evasion found: quiet alternatives rarely matter.
                     if !mv.is_noisy() && tried >= 2 {

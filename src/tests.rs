@@ -10,7 +10,7 @@ use crate::tt::*;
 use crate::types::*;
 use crate::uci::Engine;
 
-fn init() {
+pub(crate) fn init() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         attacks::init();

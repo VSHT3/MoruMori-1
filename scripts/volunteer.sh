@@ -26,9 +26,9 @@ set -euo pipefail
 # The generation everybody plays: the engine of this release with its own
 # network, at the settings of our own machines. A new generation changes these
 # four lines; volunteers then run `setup` again.
-TAG=v0.2.9
-GEN=v029
-BENCH=992849
+TAG=v0.3.0
+GEN=v030
+BENCH=1493920
 DATAGEN="nodes 5000 siblings 500 sibnodes 2500 moves"
 CHUNK=2000000          # positions per file: about 64 MB
 MIN_FREE_GB=5

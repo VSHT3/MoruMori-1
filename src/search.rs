@@ -1818,13 +1818,14 @@ impl Worker {
                 let inc = limits.inc[pos.stm];
                 let soft = tm_soft() as u64;
                 let (base, soft, hard) = match limits.movestogo {
-                    // Moves take a little over their share on average, so
-                    // the clock is shared among two more than are left. And
-                    // a run of long searches must not starve the last moves
-                    // before the control: a tighter hard stop.
+                    // The clock is shared among five more moves than are left:
+                    // moves take over their share on average, and the last ones
+                    // before the control must not starve. What is left over
+                    // is there after the control. One move may take five shares,
+                    // but no more than 30% of the clock: hard moves come in runs.
                     Some(mtg) => {
-                        let base = t / (mtg.clamp(1, 40) + 2) + inc;
-                        (base, soft * 6 / 5, (base * 3).min(t / 2))
+                        let base = t / (mtg.clamp(1, 40) + 5) + inc;
+                        (base, soft * 6 / 5, (base * 5).min(t * 3 / 10))
                     }
                     None => {
                         let base = t / 22 + inc * 3 / 4;

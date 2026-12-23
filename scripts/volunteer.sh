@@ -133,13 +133,12 @@ start() {
   [ -x "$bin" ] && [ -f "$dir/name" ] || die "run setup first (bash volunteer.sh setup NAME)"
   running && die "already running; see status"
   local time=${1:-8h} threads=${2:-} seconds
+  [[ $time =~ ^(0|[0-9]+[hm])$ ]] || die "TIME is like 8h, 45m or 0 (until stop), not '$time'"
   case $time in
     0) seconds=0 ;;
-    *[0-9]h) seconds=$(( ${time%h} * 3600 )) ;;
-    *[0-9]m) seconds=$(( ${time%m} * 60 )) ;;
-    *) die "TIME is like 8h, 45m or 0 (until stop), not '$time'" ;;
+    *h) seconds=$(( ${time%h} * 3600 )) ;;
+    *m) seconds=$(( ${time%m} * 60 )) ;;
   esac
-  [[ ${time%[hm]} =~ ^[0-9]+$ ]] || die "TIME is like 8h, 45m or 0, not '$time'"
   if [ -z "$threads" ]; then threads=$(cores); (( threads > 4 )) && threads=$(( threads - 2 )); fi
   [[ $threads =~ ^[1-9][0-9]*$ ]] || die "THREADS is a number, not '$threads'"
   rm -f "$dir/STOP"

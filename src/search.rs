@@ -264,6 +264,8 @@ pub struct Worker {
     node_time: u64,
     /// Root score of the previous search, for the time manager.
     prev_score: i32,
+    #[cfg(feature = "smp-stats")]
+    pub log: crate::smp_stats::Log,
 }
 
 /// A learned table that several threads may read and write. An entry is
@@ -885,6 +887,8 @@ impl Worker {
             stopped: false,
             node_time: 0,
             prev_score: NO_SCORE,
+            #[cfg(feature = "smp-stats")]
+            log: Default::default(),
         }
     }
 
@@ -1394,6 +1398,11 @@ impl Worker {
                 }
                 return e.score;
             }
+        }
+
+        #[cfg(feature = "smp-stats")]
+        if !testing {
+            self.log.visits.push((pos.table_key(), depth.min(255) as u8));
         }
 
         // ----- Where the node stands -----
@@ -2111,6 +2120,8 @@ impl Worker {
             }
             result.score = score;
             result.depth = depth;
+            #[cfg(feature = "smp-stats")]
+            self.log.finished.push((depth, self.nodes));
 
             if main {
                 if !limits.silent {
@@ -2154,6 +2165,10 @@ impl Worker {
                     }
                 }
             }
+        }
+        #[cfg(feature = "smp-stats")]
+        {
+            self.log.depth = self.root_depth;
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         if main && result.depth > 0 {

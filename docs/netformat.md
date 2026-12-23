@@ -4,8 +4,9 @@ The format of every release since 0.2.7. Engine: `src/nnue.rs` (accumulators,
 shared with format 2) and `src/nnue_sparse.rs` (everything after them).
 Trainer: `train/train.py --arch sparse` (`SparseNet`). The bundled network is
 1,024 wide with eight king buckets and threat rows 192 wide
-(`docs/threats-v2.md`): 17,918,048 bytes, of which the threat rows are 11.5 MB
-and the piece rows 6.3 MB.
+(`docs/threats-v2.md`), with pawn-pair rows of the same width: 18,203,744
+bytes, of which the threat rows are 11.5 MB, the pawn-pair rows 0.3 MB and
+the piece rows 6.3 MB.
 
 ## Why
 

@@ -230,7 +230,7 @@ impl Delta {
     fn new(attacker: usize, from: usize, target: usize, to: usize, add: bool) -> Delta {
         Delta((from | to << 8 | (attacker << 4 | target) << 16) as u32 | (add as u32) << 31)
     }
-    #[cfg_attr(avx512, allow(dead_code))]
+    #[cfg_attr(target_feature = "avx2", allow(dead_code))]
     #[inline(always)]
     pub fn add(self) -> bool {
         self.0 >> 31 != 0
@@ -264,18 +264,18 @@ pub fn index(persp: usize, flip: usize, d: Delta) -> (usize, bool) {
 
 /// Number of rows the threat weights take in memory, and the row of a threat
 /// (arguments and second result as for `index`): the features in their own
-/// order, but on AVX-512 in one that `places::rows` can compute in registers.
-#[cfg(not(avx512))]
+/// order, but with AVX2 in one that `places::rows` can compute in registers.
+#[cfg(not(target_feature = "avx2"))]
 pub const ROWS: usize = FEATURES;
-#[cfg(not(avx512))]
+#[cfg(not(target_feature = "avx2"))]
 #[inline(always)]
 pub fn row(persp: usize, flip: usize, d: Delta) -> (usize, bool) {
     index(persp, flip, d)
 }
-#[cfg(avx512)]
+#[cfg(target_feature = "avx2")]
 pub use places::{ROWS, row, rows};
 
-/// The order of the threat rows in memory for AVX-512.
+/// The order of the threat rows in memory with AVX2 or AVX-512.
 ///
 /// Each attacker (as the viewer sees it, 0-9) has a block for each of the ten
 /// targets, whether that is a feature or not; a block has 64 attacker's
@@ -285,7 +285,7 @@ pub use places::{ROWS, row, rows};
 /// never touched: in return the place is a few shifts and lookups in tables
 /// that fit in a register, where the feature's number needs the attacker's
 /// reach and a count of its bits.
-#[cfg(avx512)]
+#[cfg(target_feature = "avx2")]
 mod places {
     use super::*;
     use core::arch::x86_64::*;
@@ -396,6 +396,7 @@ mod places {
     ///
     /// # Safety
     /// `add` and `sub` must have room for all of them and seven more.
+    #[cfg(avx512)]
     #[inline(always)]
     pub unsafe fn rows<const WIDTH: usize>(
         deltas: &Deltas,
@@ -459,6 +460,122 @@ mod places {
         }
     }
 
+    /// `rows` with AVX2: the lookups are made of permutes within registers
+    /// (gathers are slow on many processors), and a table of permutations
+    /// closes up the addresses that stay.
+    ///
+    /// # Safety
+    /// `add` and `sub` must have room for all of them and seven more.
+    #[cfg(not(avx512))]
+    #[inline(always)]
+    pub unsafe fn rows<const WIDTH: usize>(
+        deltas: &Deltas,
+        persp: usize,
+        flip: usize,
+        weights: *const i8,
+        add: *mut *const i8,
+        sub: *mut *const i8,
+    ) -> (usize, usize) {
+        const { assert!(WIDTH % 64 == 0) };
+        unsafe {
+            let load = |t: *const u8, i: usize| _mm256_loadu_si256(t.cast::<__m256i>().add(i));
+            // One of the 16 numbers of `t`, by the lowest four bits of `i`.
+            let table = |t: &[u32; 16], i: __m256i| {
+                let (low, high) = (load(t.as_ptr().cast(), 0), load(t.as_ptr().cast(), 1));
+                let low = _mm256_castsi256_ps(_mm256_permutevar8x32_epi32(low, i));
+                let high = _mm256_castsi256_ps(_mm256_permutevar8x32_epi32(high, i));
+                _mm256_castps_si256(_mm256_blendv_ps(low, high, _mm256_castsi256_ps(_mm256_slli_epi32::<28>(i))))
+            };
+            let place_table: [__m256i; 4] = std::array::from_fn(|k| load(PLACE_TABLE.0.as_ptr(), k));
+            let t = TABLES.get_unchecked(persp);
+            let flip = _mm256_set1_epi32((flip * 0x0101) as i32);
+            let square = _mm256_set1_epi32(63);
+            let one = _mm256_set1_epi32(1);
+            let (mut na, mut ns) = (0, 0);
+            let mut k = 0;
+            while k < deltas.n {
+                let d = _mm256_loadu_si256(deltas.list.as_ptr().add(k).cast());
+                let left = deltas.n - k;
+                let live = if left >= 8 { 0xFF } else { (1u32 << left) - 1 };
+                let attacker = _mm256_srli_epi32::<20>(d);
+                let start = table(&t.start, attacker);
+                let target = table(&t.target, _mm256_srli_epi32::<16>(d));
+                let span = table(&CUT.0, attacker);
+                let x = _mm256_xor_si256(d, flip);
+                let f = _mm256_and_si256(x, square);
+                let s = _mm256_and_si256(_mm256_srli_epi32::<8>(x), square);
+                // PLACE[(s - f) & 127]: the right one of 32 groups of four
+                // bytes, then the byte.
+                let apart = _mm256_sub_epi32(s, f);
+                let group = _mm256_srli_epi32::<2>(apart);
+                let four: [__m256; 4] =
+                    std::array::from_fn(|k| _mm256_castsi256_ps(_mm256_permutevar8x32_epi32(place_table[k], group)));
+                let bit3 = _mm256_castsi256_ps(_mm256_slli_epi32::<26>(apart));
+                let bit4 = _mm256_castsi256_ps(_mm256_slli_epi32::<25>(apart));
+                let four = _mm256_blendv_ps(
+                    _mm256_blendv_ps(four[0], four[1], bit3),
+                    _mm256_blendv_ps(four[2], four[3], bit3),
+                    bit4,
+                );
+                let byte = _mm256_slli_epi32::<3>(_mm256_and_si256(apart, _mm256_set1_epi32(3)));
+                let place = _mm256_srlv_epi32(_mm256_castps_si256(four), byte);
+                let place = _mm256_and_si256(place, _mm256_sub_epi32(_mm256_sllv_epi32(one, span), one));
+                let row = _mm256_sllv_epi32(_mm256_or_si256(target, f), span);
+                let row = _mm256_add_epi32(_mm256_add_epi32(row, start), place);
+                // As in the AVX-512 version from here on.
+                let row = _mm256_and_si256(row, _mm256_set1_epi32((1 << 20) - 1));
+                let row = match WIDTH / 64 {
+                    1 => row,
+                    3 => _mm256_add_epi32(row, _mm256_add_epi32(row, row)),
+                    w => _mm256_mullo_epi32(row, _mm256_set1_epi32(w as i32)),
+                };
+                let types = _mm256_and_si256(_mm256_and_si256(start, target), _mm256_set1_epi32(0x1F << 27));
+                let single = _mm256_cmpeq_epi32(types, _mm256_setzero_si256());
+                let mask = |x: __m256i| _mm256_movemask_ps(_mm256_castsi256_ps(x)) as u32;
+                let keep = live & mask(_mm256_or_si256(single, _mm256_cmpgt_epi32(s, f)));
+                let plus = mask(d);
+                let mut half = |rows: __m128i, keep: u32, plus: u32| {
+                    let at = _mm256_slli_epi64::<6>(_mm256_cvtepu32_epi64(rows));
+                    let at = _mm256_add_epi64(at, _mm256_set1_epi64x(weights as i64));
+                    let (a, b) = (keep & plus & 15, keep & !plus & 15);
+                    let close = |m: u32| _mm256_permutevar8x32_epi32(at, _mm256_load_si256((&raw const CLOSE_UP[m as usize]).cast()));
+                    _mm256_storeu_si256(add.add(na).cast(), close(a));
+                    _mm256_storeu_si256(sub.add(ns).cast(), close(b));
+                    na += a.count_ones() as usize;
+                    ns += b.count_ones() as usize;
+                };
+                half(_mm256_castsi256_si128(row), keep, plus);
+                half(_mm256_extracti128_si256::<1>(row), keep >> 4, plus >> 4);
+                k += 8;
+            }
+            (na, ns)
+        }
+    }
+
+    /// For each set of four 64-bit numbers the permutation (of their 32-bit
+    /// halves) that brings its members to the front.
+    #[cfg(not(avx512))]
+    static CLOSE_UP: [Halves; 16] = {
+        let mut t = [const { Halves([0; 8]) }; 16];
+        let mut m = 0;
+        while m < 16 {
+            let (mut n, mut i) = (0, 0);
+            while i < 4 {
+                if m >> i & 1 != 0 {
+                    t[m].0[2 * n] = 2 * i as u32;
+                    t[m].0[2 * n + 1] = 2 * i as u32 + 1;
+                    n += 1;
+                }
+                i += 1;
+            }
+            m += 1;
+        }
+        t
+    };
+    #[cfg(not(avx512))]
+    #[repr(align(32))]
+    struct Halves([u32; 8]);
+
     #[repr(align(64))]
     struct PlaceTable([u8; 128]);
     static PLACE_TABLE: PlaceTable = PlaceTable(PLACE);
@@ -502,7 +619,7 @@ pub fn active(pos: &Position, persp: usize, flip: usize, out: &mut [u32; MAX_ACT
 }
 
 /// Every threat that is a feature, those of mutual pairs both ways.
-#[cfg(avx512)]
+#[cfg(target_feature = "avx2")]
 pub fn every(mut f: impl FnMut(Delta)) {
     for pair in 0..12 * 12 {
         let (attacker, target) = (pair / 12, pair % 12);
@@ -534,7 +651,7 @@ impl Deltas {
         Deltas { n: 0, list: [Delta(0); MAX_DELTAS + GROUP] }
     }
 
-    #[cfg_attr(avx512, allow(dead_code))]
+    #[cfg_attr(target_feature = "avx2", allow(dead_code))]
     #[inline(always)]
     pub fn as_slice(&self) -> &[Delta] {
         unsafe { self.list.get_unchecked(..self.n) }

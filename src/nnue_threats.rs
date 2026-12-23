@@ -86,11 +86,11 @@ pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>) -> Result<(), St
             &made_up[..]
         }
     };
-    #[cfg(not(avx512))]
+    #[cfg(not(target_feature = "avx2"))]
     for (row, chunk) in net.threat_weights.iter_mut().zip(rows.chunks_exact(THREAT_HIDDEN)) {
         row.iter_mut().zip(chunk).for_each(|(d, &b)| *d = b as i8);
     }
-    #[cfg(avx512)]
+    #[cfg(target_feature = "avx2")]
     threats::every(|d| {
         let (f, _) = threats::index(WHITE, 0, d);
         let row = &mut net.threat_weights[threats::row(WHITE, 0, d).0];
@@ -326,7 +326,7 @@ impl Accumulators {
         let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + 10]; N];
         let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + 10]; N];
         let (mut na, mut ns) = ([0usize; N], [0usize; N]);
-        #[cfg(avx512)]
+        #[cfg(target_feature = "avx2")]
         for k in 0..N {
             // Room as `rows` asks for: a move has at most MAX_DELTAS changes.
             (na[k], ns[k]) = unsafe {
@@ -340,15 +340,13 @@ impl Accumulators {
                 )
             };
         }
-        #[cfg(not(avx512))]
+        #[cfg(not(target_feature = "avx2"))]
         for &d in e.th.deltas.as_slice() {
             let plus = d.add() as usize;
             for k in 0..N {
                 // Without branches: whether a change is an addition is random.
                 let (f, keep) = threats::row(persps[k], views[k].flip, d);
                 let r = threat_row(net, f);
-                // The row is on its way while the rest of the list is made.
-                sparse::prefetch_row(r);
                 // Both lists hold every change of the move (`MAX_DELTAS`).
                 unsafe {
                     adds.get_unchecked_mut(k).get_unchecked_mut(na[k]).write(r);

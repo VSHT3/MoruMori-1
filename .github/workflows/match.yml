@@ -33,7 +33,7 @@ on:
         description: Expected bench node count of the baseline build
         required: true
       tc:
-        description: Node clock (seconds+increment; each side at its own measured NodeTime)
+        description: Node clock (seconds+increment, or 40/12 for 40 moves in 12 seconds; each side at its own measured NodeTime)
         required: true
         default: "60+0.6"
       hash:
@@ -103,8 +103,9 @@ jobs:
           [[ $THREADS =~ ^[1-9][0-9]*$ && $THREADS -le 512 ]] || { echo "threads must be 1..512"; exit 1; }
           [[ $CLOCK == node || $CLOCK == real ]] || { echo "clock must be node or real"; exit 1; }
           [[ $CLOCK == node || $EQUAL_NODES != true ]] || { echo "equal_nodes needs the node clock"; exit 1; }
-          # The node clock needs an increment (src/uci.rs, node_clock).
-          [[ $TC =~ ^[0-9.]+\+[0-9.]*[1-9][0-9.]*$ ]] || { echo "tc must be seconds+increment, increment > 0"; exit 1; }
+          # The node clock needs an increment or a period that is refilled
+          # (src/uci.rs, node_clock).
+          [[ $TC =~ ^[0-9.]+\+[0-9.]*[1-9][0-9.]*$ || $TC =~ ^[1-9][0-9]*/[1-9][0-9.]*$ ]] || { echo "tc must be seconds+increment, increment > 0, or moves/seconds"; exit 1; }
           for net in "$NEW_NET" "$BASE_NET"; do
             [[ $net == - || $net == https://* ]] || { echo "nets must be - or an https URL: $net"; exit 1; }
           done

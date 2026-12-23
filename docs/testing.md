@@ -81,6 +81,10 @@ plays to its end. The Elo of a match stopped early leans towards its verdict
 and is marked so: stop tests that decide something, play a match whose number
 is published in full.
 
+`--tc 40/12` plays 40 moves in 12 seconds, repeating, as the rating lists do
+with 40 moves in 15 minutes. A node clock that has run out is not reported as
+a loss on time: the debt is carried over into the next period.
+
 `--threads N` gives both sides N search threads and plays CPUs / N games at a
 time (one with 4 threads). Use `--real-clock` with it: the node clock adds up
 the nodes of all threads, so it does not notice when the main thread gets less

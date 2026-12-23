@@ -7,7 +7,7 @@ another file is named (T = `src/tt.rs`, P = `src/params.rs`).
 The references were read to learn which techniques exist and what they were
 measured to be worth; every description below is in our own words, and no
 constant from another engine is meant to be copied (our values come from
-SPSA; exceptions found later were removed, see `HISTORY.md`, 0.3.0). Measured gains are quoted as Elo from the engine's own commit message:
+SPSA; most exceptions found later were removed, see `HISTORY.md`, 0.3.0). Measured gains are quoted as Elo from the engine's own commit message:
 Stockfish (SF) on fishtest (STC 10+0.1 / LTC 60+0.6, one thread), the
 others on OpenBench (usually 8+0.08 / 40+0.4). Stockfish was 150 to 300
 Elo above us when most of these landed, so its figures are a floor for us;

@@ -75,7 +75,8 @@ a clock that no longer runs dry before a time control.
   place of the worst quiets and the thread vote, which was off (Stockfish),
   the depth of ProbCut, a lesson after a second look and one ply for the hash
   move (Reckless). The first two are also in 0.2.8 and 0.2.9, the second in
-  0.2.7. They are removed in 0.3.1 and redone from our own measurements.
+  0.2.7. They are removed in 0.3.1; what takes the place of one comes from
+  our own measurements.
 - **Clock:** with moves to go (40 moves in 15 minutes) the time is shared
   among two moves more, and one move takes at most three times its share
   and half the clock. With this search 6 of 104 periods had less than a

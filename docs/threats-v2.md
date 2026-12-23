@@ -751,6 +751,9 @@ of 16.6 ms a step at 768), so the step should be faster too.
 
 ## Pawn pairs (2026-12-18, branch `inputs/pawn-pairs`)
 
+The set is Pawnocchio's idea, as Stockfish and others use it; the numbering
+is ours.
+
 A second input family on top of the threats, the way some other engines
 gained +1 to +13 Elo on top of theirs (Stockfish: 3.5% nps, +1 to +2 at
 LTC). The first network with them, R = 2 on rows 768 wide, was no gain; from

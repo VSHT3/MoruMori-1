@@ -51,9 +51,9 @@ On one core of a laptop it looks at about a million positions a second and
 spends most of them on the moves that look best so far. A small neural network
 tells it who stands better in each position and by how much.
 
-Many ideas in its search and network come from other open-source engines, among
-them Stockfish, Reckless, Obsidian, Alexandria, PlentyChess, Viridithas and
-Stormphrax.
+We did not invent all of this ourselves. Many of its ideas come from other
+open-source engines, among them Stockfish, Reckless, Obsidian, Alexandria,
+PlentyChess, Viridithas, Stormphrax and Pawnocchio.
 
 We wrote a simple evaluation by hand for its very first games. The network
 learned from those, played better games, and has been learning from its own

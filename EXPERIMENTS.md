@@ -189,8 +189,7 @@ marked *uncertain*.
   a tune would close the gap is not known.
 - Verdict: rejected as built, and not to be built on: too close to another
   engine's rules. The branches `exp/worth-looking`, `test/look` and
-  `exp/node-hope` (the same sum again, never played) are removed from GitHub
-  for that reason.
+  `exp/node-hope` (the same sum again, never played) go for that reason.
 
 ### `improving` also when the static evaluation reaches beta
 

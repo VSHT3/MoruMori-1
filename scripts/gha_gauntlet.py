@@ -9,7 +9,7 @@
 Two of our builds, the candidate and a control, play the same openings
 against the same outside engines on the same runner, on the real clock, so
 that cand - ctrl is measured against engines rated near the top of CCRL.
-Measurement only (README.md, project rules): the games stay in the run's
+Measurement only (CONTRIBUTING.md, project rules): the games stay in the run's
 artifacts and never reach training, tuning or our test positions.
 
 Each shard plays, for every opponent, one fastchess gauntlet in which the

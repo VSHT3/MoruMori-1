@@ -1003,11 +1003,14 @@ impl Worker {
         }
         let pv_node = beta - alpha > 1;
         let in_check = pos.in_check();
+        // Where a repetition is at hand, no score below the draw is true.
+        let mut least = -INF;
         if alpha < 0 && self.can_repeat(pos, ply) {
             alpha = 0;
             if alpha >= beta {
                 return alpha;
             }
+            least = 0;
         }
 
         let entry = self.sh.tt.probe(pos.table_key(), ply);
@@ -1116,7 +1119,7 @@ impl Worker {
         }
         let bound = if best >= beta { BOUND_LOWER } else { BOUND_UPPER };
         self.sh.tt.store(pos.table_key(), best_move, best, raw_eval, 0, bound, former_pv, ply);
-        best
+        best.max(least)
     }
 
     /// The hash move against all others: they are searched alone to half the
@@ -1163,6 +1166,8 @@ impl Worker {
         let pv_node = beta - alpha > 1;
         let in_check = pos.in_check();
         let s = ply + SS;
+        // What the node is worth at least, whatever its searched moves give.
+        let mut least = -INF;
 
         if !root {
             if self.is_draw(pos, ply) {
@@ -1175,9 +1180,11 @@ impl Worker {
             alpha = alpha.max(-MATE + ply as i32);
             beta = beta.min(MATE - ply as i32 - 1);
             // A move back to an earlier position draws, so the side to move
-            // can count on at least that.
+            // can count on at least that. The move that does it may be left
+            // out below, as hopeless against the raised alpha.
             if alpha < 0 && self.stack[s].excluded.is_none() && self.can_repeat(pos, ply) {
                 alpha = 0;
+                least = 0;
             }
             if alpha >= beta {
                 return alpha;
@@ -1767,7 +1774,7 @@ impl Worker {
                 self.learn_correction(pos, ply, best_score - static_eval, depth);
             }
         }
-        best_score
+        best_score.max(least)
     }
 
     /// Iterative deepening from `pos`. `self.keys` must already hold the
@@ -2048,5 +2055,32 @@ mod tests {
             }
         }
         assert!(scored > 100_000, "{scored}");
+    }
+}
+
+#[cfg(test)]
+mod count_tests {
+    use super::*;
+
+    /// A side that can go back to an earlier position never scores below the
+    /// draw, however far behind it is and however wide the window.
+    #[test]
+    fn a_draw_at_hand_is_the_least() {
+        crate::tests::init();
+        // Black is a queen down; Nf6-g8 brings the first position back.
+        let mut pos = Position::from_fen("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
+        let mut keys = Vec::new();
+        for m in ["g1f3", "g8f6", "f3g1"] {
+            let mv = pos.parse_move(m).unwrap();
+            keys.push(pos.hash);
+            pos.make(mv);
+        }
+        for depth in 0..=4 {
+            let mut w = Worker::new(0, Shared::new(1, 1));
+            w.keys.clone_from(&keys);
+            w.root_depth = depth.max(1);
+            let score = w.search(&pos, -3000, 3000, depth, 3, false);
+            assert!(score >= 0, "depth {depth}: {score}");
+        }
     }
 }

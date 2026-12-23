@@ -99,7 +99,7 @@ params! {
     // A quiet move that no reply answers, where one was expected to, earns
     // this much for each place it stood back in its list, from the given
     // place on and up to a limit.
-    f_upset = 0, 0, 1;
+    f_upset = 1, 0, 1;
     upset_step = 100, 0, 400, 15.0;
     upset_max = 2000, 0, 8000, 200.0;
     upset_from = 3, 1, 20, 1.0;

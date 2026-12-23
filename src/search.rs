@@ -47,6 +47,8 @@ const PV_W: usize = MAX_PLY + 1;
 /// Kinds of moves `Leap` tells apart; as an index, no such move.
 const LEAPS: usize = 12 * 64 * 8;
 const LEAP_GRAIN: i32 = 16;
+/// No correction makes a guess this much better.
+const SKIP_REACH: i32 = 64;
 
 /// How the network's evaluation changes with one kind of move, for its mover,
 /// and how far a guess made from that misses on average (1/16 centipawn).
@@ -1029,11 +1031,16 @@ impl Worker {
     #[inline(always)]
     fn surely_ahead(&self, pos: &Position, beta: i32, depth: i32, ply: usize) -> Option<i32> {
         let (raw, room) = self.guess(pos, ply)?;
+        // Without the correction first, whose tables cost more to read: it
+        // takes back at most 1 - rfp_doubt / 64 of what it adds.
+        let margin = rfp_margin() * depth + rfp_curve() * depth * depth / 16;
+        if raw - room + SKIP_REACH < beta + margin || depth > prune_depth() + 1 || beta.abs() >= MATE_IN_MAX {
+            return None;
+        }
         let correction = self.correction(pos, ply);
         let eval = self.adjusted(pos, raw, correction);
-        let margin = rfp_margin() * depth + rfp_curve() * depth * depth / 16 + rfp_doubt() * correction.abs() / 64;
-        (depth <= prune_depth() + 1 && beta.abs() < MATE_IN_MAX && eval < MATE_IN_MAX && eval - room >= beta + margin.max(depth * 4))
-            .then_some(eval)
+        let margin = margin + rfp_doubt() * correction.abs() / 64;
+        (eval < MATE_IN_MAX && eval - room >= beta + margin.max(depth * 4)).then_some(eval)
     }
 
     /// Static evaluation of `next`, reached by the move just played at `ply`

@@ -1,5 +1,6 @@
 //! Attack tables. Leapers are compile-time constants; sliders use a table per
-//! square indexed by PEXT (BMI2) or our precomputed magic multipliers.
+//! square indexed by PEXT (BMI2, where it is fast) or our precomputed magic
+//! multipliers.
 
 mod factors;
 
@@ -104,11 +105,30 @@ fn ray_attacks(sq: usize, occ: u64, dirs: &[(i32, i32); 4]) -> u64 {
     att
 }
 
+/// Whether the sliders are looked up by PEXT, decided once by `init`.
+#[cfg(target_feature = "bmi2")]
+static mut FAST_PEXT: bool = true;
+
+/// AMD's processors before Zen 3 (family 0x19) and Hygon's copies of them
+/// have PEXT, but take up to hundreds of cycles for it: magic multiplication
+/// is far faster there. `leaf0` and `leaf1` are what CPUID says of the maker
+/// (ebx) and the family (eax).
+#[cfg(target_feature = "bmi2")]
+fn fast_pext(leaf0: u32, leaf1: u32) -> bool {
+    let amd = [*b"Auth", *b"Hygo"].map(u32::from_le_bytes).contains(&leaf0);
+    let family = (leaf1 >> 8 & 15) + (leaf1 >> 20 & 0xFF);
+    !amd || family >= 0x19
+}
+
 #[inline(always)]
 fn index(m: &Magic, occ: u64) -> usize {
     #[cfg(target_feature = "bmi2")]
     {
-        m.offset + unsafe { core::arch::x86_64::_pext_u64(occ, m.mask) } as usize
+        if unsafe { FAST_PEXT } {
+            m.offset + unsafe { core::arch::x86_64::_pext_u64(occ, m.mask) } as usize
+        } else {
+            m.offset + ((occ & m.mask).wrapping_mul(m.magic) >> m.shift) as usize
+        }
     }
     #[cfg(not(target_feature = "bmi2"))]
     {
@@ -146,6 +166,11 @@ unsafe fn init_slider(table: *mut u64, magics: *mut Magic, dirs: &[(i32, i32); 4
 /// Must run once before any slider lookup. Not thread-safe; call from main.
 pub fn init() {
     unsafe {
+        #[cfg(target_feature = "bmi2")]
+        {
+            use core::arch::x86_64::__cpuid;
+            FAST_PEXT = fast_pext(__cpuid(0).ebx, __cpuid(1).eax);
+        }
         init_slider((&raw mut ROOK_TABLE).cast(), (&raw mut ROOK_MAGICS).cast(), &ROOK_DIRS, &factors::ROOK_FACTORS);
         init_slider((&raw mut BISHOP_TABLE).cast(), (&raw mut BISHOP_MAGICS).cast(), &BISHOP_DIRS, &factors::BISHOP_FACTORS);
         let between: *mut [u64; 64] = (&raw mut BETWEEN).cast();

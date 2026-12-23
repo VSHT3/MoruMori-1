@@ -360,6 +360,29 @@ impl Danger {
         self.checks[pt] >> to & 1 != 0
     }
 
+    /// `Position::see_ge` with what is known here: many exchanges need not be
+    /// played out.
+    #[inline]
+    fn see_ge(&self, pos: &Position, mv: Move, threshold: i32) -> bool {
+        let pt = pos.piece_on(mv.from()) % 6;
+        if mv.flag() & !CAPTURE == 0 {
+            let won = if mv.is_capture() { SEE_VALUE[pos.piece_on(mv.to()) % 6] } else { 0 };
+            if won < threshold {
+                return false;
+            }
+            // Nothing hits the target, nor does the move open a line to it.
+            if self.by_any & (bit(mv.from()) | bit(mv.to())) == 0 {
+                return true;
+            }
+            // Something cheaper takes back, and what it takes is too much.
+            const DEAREST_CHEAPER: [i32; 6] = [0, 100, 100, 330, 500, 0];
+            if self.cheaper[pt] >> mv.to() & 1 != 0 && won - threshold - SEE_VALUE[pt] + DEAREST_CHEAPER[pt] < 0 {
+                return false;
+            }
+        }
+        pos.see_ge(mv, threshold)
+    }
+
     /// Value at stake in a quiet move of a piece of type `pt`: won by taking
     /// an attacked piece out of reach of the cheaper attackers, lost, for a
     /// piece not under such attack, by walking into it.
@@ -667,7 +690,12 @@ impl Picker {
                         continue;
                     }
                     // Captures that lose material wait until after the quiets.
-                    if !pos.see_ge(m, -score * order_good() / 1024) {
+                    let least = -score * order_good() / 1024;
+                    let keeps = match at {
+                        Some(at) => at.danger.see_ge(pos, m, least),
+                        None => pos.see_ge(m, least),
+                    };
+                    if !keeps {
                         self.list.set(self.bad_end, m);
                         self.bad_end += 1;
                         continue;
@@ -1425,7 +1453,7 @@ impl Worker {
                 let here = &*at.insert(self.lookup(pos, ply));
                 self.keys.push(pos.hash);
                 while let Some(mv) = picker.next(pos, self, Some(here)) {
-                    if !pos.is_legal(mv) || !pos.see_ge(mv, bar - static_eval) {
+                    if !pos.is_legal(mv) || !here.danger.see_ge(pos, mv, bar - static_eval) {
                         continue;
                     }
                     let next = self.play(pos, mv, ply);
@@ -1595,7 +1623,7 @@ impl Worker {
                     // Likely to be searched: ask for its hash entry.
                     self.sh.tt.prefetch(pos.table_key_after(mv));
                     let loss = see_quiet() * (reach / 32) * (reach / 32) / 1024;
-                    if near && !pos.see_ge(mv, -loss) {
+                    if near && !at.danger.see_ge(pos, mv, -loss) {
                         continue;
                     }
                 } else {
@@ -1607,7 +1635,7 @@ impl Worker {
                         }
                     }
                     self.sh.tt.prefetch(pos.table_key_after(mv));
-                    if near && !pos.see_ge(mv, -see_noisy() * depth - hist * see_hist() / 1024) {
+                    if near && !at.danger.see_ge(pos, mv, -see_noisy() * depth - hist * see_hist() / 1024) {
                         continue;
                     }
                 }
@@ -2111,6 +2139,33 @@ mod tests {
 #[cfg(test)]
 mod count_tests {
     use super::*;
+
+    /// What `Danger` answers without playing the exchange out is what the
+    /// exchange gives.
+    #[test]
+    fn quick_exchange_answers_agree() {
+        crate::tests::init();
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        for _ in 0..200 {
+            let mut pos = Position::startpos();
+            for _ in 0..100 {
+                let legal = pos.legal_moves();
+                if legal.len == 0 {
+                    break;
+                }
+                let danger = Danger::new(&pos);
+                for &m in legal.as_slice() {
+                    for t in (-1000..=1000).step_by(40).chain([-1, 0, 1]) {
+                        assert_eq!(danger.see_ge(&pos, m, t), pos.see_ge(m, t), "{} {t} in {}", m.to_uci(), pos.fen());
+                    }
+                }
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                pos.make(legal.get(seed as usize % legal.len));
+            }
+        }
+    }
 
     /// A side that can go back to an earlier position never scores below the
     /// draw, however far behind it is and however wide the window.

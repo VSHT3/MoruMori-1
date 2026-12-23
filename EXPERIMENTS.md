@@ -134,7 +134,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `search/v2a` without depth limits on pruning (`test/v2a-uncapped`), four changes at once |  | rejected |
 | Moves left out by the hope of the node instead of the look of the move (`test/look` `858b5dd`), all rules for |  | rejected |
 | Losing captures before the worst quiets, asked anew (3.4M drawn lots) |  | rejected |
-| `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | `exp/unanswered` | open |
+| `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | `exp/unanswered` | adopted |
 | ... with 1,080 more at depth 1 and 2 | `f_upset` | rejected |
 | `f_hands`: several threads play the move most of them stand by | `exp/hands` | open |
 | How good our move ordering is, and what each history adds |  | rejected |
@@ -556,7 +556,7 @@ marked *uncertain*.
 | How good our move ordering is, and what each history adds (counted, no games) | the first quiet tried is a good one in 57.6% of nodes, random order 12.8%; the best weights fitted to the same tables save 0.08 of 1.79 bad moves; slower tables save nothing | nothing to gain (offline) |
 | Moves left out by the hope of the node instead of the look of the move (`test/look` `858b5dd`), all rules for skipping moves rebuilt as one group, untuned | **-3.2 +/- 5.8** node clock 10+0.1 (3,087 games, H0), with 7% more nodes a second credited to it | rejected |
 | Losing captures before the worst quiets, asked anew (3.4M drawn lots) | no split saves nodes; +0.9 [-9.6, +11.5] at 25,000 nodes (1,476 games) | no rule |
-| `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | **+19.8 [+12.1, +27.6]** at 25,000 nodes (2,756 games), 3.8% slower | open: plays on the clock (`exp/unanswered`) |
+| `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | **+7.2 +/- 5.5**, node clock 10+0.1 (3,390 games, stopped early at H1; about +6.2 without the lean); +19.8 [+12.1, +27.6] at 25,000 nodes (2,756 games), 3.8% slower | adopted for 0.3.1 (`exp/unanswered` `e6a45c2`) |
 | ... with 1,080 more at depth 1 and 2 | +0.7 [-5.6, +7.0] against `f_upset` at 25,000 nodes (4,000 games) | rejected |
 | `f_hands`: several threads play the move most of them stand by | +0.10 [0.00, +0.19] percent of winning chances a disagreement at 4 threads, by long searches | open: plays with 4 threads (`exp/hands`) |
 
@@ -654,6 +654,8 @@ marked *uncertain*.
   still, and so does more at depth 1 and 2, which then won nothing in games;
   that the lesson has to grow with the place is not shown (a flat 800 does
   nearly as well).
+  On the node clock at 10+0.1: +7.2 +/- 5.5, 3,390 games, stopped early at
+  H1; adopted for 0.3.1.
   Other engines reward this move too, most by depth; Reckless's current
   version has the place in its sum as well.
 - **Whose move, when threads disagree?** 5,519 positions, threads run in step

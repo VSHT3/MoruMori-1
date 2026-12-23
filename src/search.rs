@@ -1524,7 +1524,6 @@ impl Worker {
         // The most a quiet among the first `eff_last` moves was spared for
         // what is known of itself: later ones are spared no more than that.
         let mut most_own = i32::MIN;
-        let mut looks = 0;
         let mut quiets = [Move::NONE; 64];
         let mut noisies = [Move::NONE; 32];
         let (mut n_quiets, mut n_noisies) = (0, 0);
@@ -1627,7 +1626,6 @@ impl Worker {
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
             let mut score = 0;
-            looks = 0;
 
             // ----- How deep is the first look? -----
             let spared = own_look + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
@@ -1664,7 +1662,6 @@ impl Worker {
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
-                looks += 1;
                 if score > alpha && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
                     if !root {
@@ -1673,20 +1670,17 @@ impl Worker {
                     }
                     if d < new_depth {
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
-                        looks += 1;
                     }
                 }
             } else if !pv_node || seen > 1 {
                 let d = new_depth - (mv != tt_move && spared > eff_first()) as i32;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
-                looks += 1;
             }
             if pv_node && (seen == 1 || score > alpha) {
                 if mv == tt_move && self.root_depth > 8 && entry.is_some_and(|e| e.depth > 1) {
                     new_depth = new_depth.max(1);
                 }
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
-                looks += 1;
             }
             if self.stopped {
                 self.keys.pop();
@@ -1758,10 +1752,6 @@ impl Worker {
                 self.learn_quiet(pos, best_move, &at, bonus);
                 for &q in &quiets[..n_quiets] {
                     self.learn_quiet(pos, q, &at, -malus);
-                }
-                if looks > 1 {
-                    let pt = pos.piece_on(best_move.from()) * 64 + best_move.to();
-                    self.learn_cont(pt, &at.rows, bonus * hist_again() / 100);
                 }
             } else {
                 let bonus = lesson(capt_mult(), capt_sub(), capt_max());

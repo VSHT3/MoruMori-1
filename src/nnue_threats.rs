@@ -446,6 +446,20 @@ impl Accumulators {
         cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
     }
 
+    /// Bucket, evaluation, and the outputs of the second and the first layer
+    /// for `pos` at `ply` (online-layer log).
+    pub fn hidden(&mut self, net: &Network, pos: &Position, ply: usize) -> (usize, i32, [u8; sparse::L2], [u8; 2 * L1]) {
+        let cp = self.evaluate(net, pos, ply);
+        let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
+        let mut l1 = sparse::Input::new();
+        for persp in [WHITE, BLACK] {
+            sparse::transform(&self.stack[ply].vals[persp], &mut l1, (persp ^ pos.stm) * (HIDDEN / 2));
+        }
+        let (y, x, sum) = sparse::hidden(&net.heads[bucket], &l1);
+        assert_eq!(cp as i64, sum * net.out_scale / (sparse::UNIT << 10));
+        (bucket, cp, y, x)
+    }
+
     /// One view's half of `evaluate`, when the two do not go together (one
     /// ply in a hundred).
     #[cold]

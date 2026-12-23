@@ -203,6 +203,7 @@ pub struct Worker {
     node_limit: u64,
     stopped: bool,
     node_time: u64,
+    olog: Option<crate::olog::Log>,
 }
 
 /// Move a history entry towards `bonus`: steps shrink as it nears its limit.
@@ -746,6 +747,7 @@ impl Worker {
             node_limit: u64::MAX,
             stopped: false,
             node_time: 0,
+            olog: if id == 0 { crate::olog::Log::open() } else { None },
         }
     }
 
@@ -882,6 +884,35 @@ impl Worker {
             let e = &mut self.corr[slot];
             *e = (*e as i32 + step - *e as i32 * step.abs() / limit).clamp(-limit, limit) as i16;
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn log_node(&mut self, pos: &Position, ply: usize, raw: i32, stat: i32, score: i32, depth: i32, bound: u8, known: bool, pv: bool, asked: u32) {
+        let Some(net) = nnue::network() else { return };
+        let (bucket, cp, y, x) = self.nnue.hidden(net, pos, ply);
+        let taught = !(bound == BOUND_LOWER && score <= stat) && !(bound == BOUND_UPPER && score >= stat);
+        let flags = taught as u8 | (known as u8) << 1 | ((cp != raw) as u8) << 2 | (pv as u8) << 3;
+        let slots = self.corr_slots(pos, ply);
+        let faded = self.adjusted(pos, raw, 0);
+        let mut r = [0u8; 128];
+        r[0..8].copy_from_slice(&pos.hash.to_le_bytes());
+        r[8..12].copy_from_slice(&asked.to_le_bytes());
+        for (i, s) in slots.iter().enumerate() {
+            r[12 + 4 * i..16 + 4 * i].copy_from_slice(&(*s as u32).to_le_bytes());
+        }
+        for (i, v) in [raw, faded, stat, score].into_iter().enumerate() {
+            r[36 + 2 * i..38 + 2 * i].copy_from_slice(&(v as i16).to_le_bytes());
+        }
+        r[44..52].copy_from_slice(&[depth.min(127) as u8, bound, bucket as u8, ply as u8, pos.stm as u8, flags, pos.halfmove as u8, 0]);
+        let nodes = self.nodes as u32;
+        let log = self.olog.as_mut().unwrap();
+        r[52..56].copy_from_slice(&log.search.to_le_bytes());
+        r[56..60].copy_from_slice(&nodes.to_le_bytes());
+        r[64..96].copy_from_slice(&y);
+        r[96..128].copy_from_slice(&x);
+        log.write(&r, || pos.fen());
     }
 
     fn check_stop(&mut self) {
@@ -1255,6 +1286,7 @@ impl Worker {
             static_eval = self.adjusted(pos, raw_eval, correction);
             eval = entry.map_or(static_eval, |e| e.sharpen(static_eval));
         }
+        let asked = self.olog.as_ref().map_or(0, |l| l.count);
         self.stack[s].static_eval = static_eval;
         // Our evaluation against the mover's own before its move: above zero,
         // the move into this node made things worse for the mover.
@@ -1757,6 +1789,11 @@ impl Worker {
             let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
             self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, depth, bound, keep_pv, ply);
 
+            if self.olog.is_some() && !in_check && !best_move.is_noisy() && best_score.abs() < MATE_IN_MAX {
+                let known = entry.is_some_and(|e| e.bound != BOUND_NONE);
+                self.log_node(pos, ply, raw_eval, static_eval, best_score, depth, bound, known, pv_node, asked);
+            }
+
             // Teach the correction tables how far off the static evaluation was.
             if !in_check
                 && !best_move.is_noisy()
@@ -1789,6 +1826,9 @@ impl Worker {
         }
         if let Some(net) = nnue::network() {
             self.nnue.reset(net, pos);
+        }
+        if let Some(l) = &mut self.olog {
+            l.new_search();
         }
         let game_len = self.keys.len();
 
@@ -1927,6 +1967,9 @@ impl Worker {
                     }
                 }
             }
+        }
+        if let Some(l) = &mut self.olog {
+            l.flush();
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;

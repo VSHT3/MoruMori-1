@@ -6,6 +6,7 @@ mod datagen;
 mod eval;
 mod journal;
 mod nnue;
+mod olog;
 mod params;
 mod play;
 mod position;
@@ -69,6 +70,7 @@ fn main() {
         Some("datagen") => datagen::run(&args[1..]),
         Some("openings") => datagen::openings(),
         Some("openings2") => datagen::openings2(&args[1..]),
+        Some("olabel") => olog::label(&args[1..]),
         Some("relabel") => relabel::run(&args[1..]),
         Some("review") => {
             if let Err(e) = review::run(&args[1..]) {

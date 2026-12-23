@@ -304,8 +304,25 @@ params! {
     tm_stability = 5, 0, 10, 0.5;
     tm_nodes = 148, 80, 220, 7.0;
 
-    // More than one thread: play the move the threads vote for.
+    // ----- More than one thread -----
+    // None of these does anything to a search with one.
+    // Play the move the threads vote for.
     f_smp_vote = 0, 0, 1;
+    // One set of correction tables for all threads (1); and each lesson
+    // answers the error left when it is taught, not when it was met (2).
+    f_smp_corr = 0, 0, 2;
+    // One pawn history for all threads.
+    f_smp_pawn = 0, 0, 1;
+    // Helpers leave out this percentage of the iterations.
+    f_smp_depth = 0, 0, 1;
+    smp_skip = 33, 0, 90;
+    // Each thread rounds fractions of a ply by a draw of its own.
+    f_smp_dither = 0, 0, 1;
+    // Helpers open the window at the root wider on one side.
+    f_smp_window = 0, 0, 1;
+    // Tests only: threads take turns of this many nodes (0: they run freely).
+    smp_turns = 0, 0, 65536;
+
     f_killer = 1, 0, 1;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;

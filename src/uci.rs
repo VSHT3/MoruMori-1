@@ -50,7 +50,7 @@ pub struct Engine {
 impl Engine {
     pub fn new(hash_mb: usize, threads: usize) -> Engine {
         let shared = Shared::new(hash_mb, threads);
-        let workers = (0..threads).map(|i| Worker::new(i, shared.clone())).collect();
+        let workers = Worker::team(&shared);
         Engine {
             pos: Position::startpos(),
             history: Vec::new(),
@@ -88,8 +88,7 @@ impl Engine {
         self.hash_mb = hash_mb;
         self.threads = threads;
         self.shared = Shared::new(hash_mb, threads);
-        *self.workers.lock().unwrap() =
-            (0..threads).map(|i| Worker::new(i, self.shared.clone())).collect();
+        *self.workers.lock().unwrap() = Worker::team(&self.shared);
     }
 
     pub fn new_game(&mut self) {
@@ -97,9 +96,7 @@ impl Engine {
         self.clock.store(i64::MIN, Relaxed);
         self.clock_plies = 0;
         self.shared.tt.clear();
-        for w in self.workers.lock().unwrap().iter_mut() {
-            w.clear();
-        }
+        Worker::clear_team(&mut self.workers.lock().unwrap());
     }
 
     pub fn set_position(&mut self, fen: &str, moves: &[&str]) -> Result<(), String> {
@@ -291,6 +288,10 @@ pub fn run() {
                 if let Ok(v) = value.parse::<i32>() {
                     if crate::params::set(&name, v) {
                         search::init_tables();
+                        if name.starts_with("f_smp") {
+                            // What the threads share is laid out with them.
+                            engine.resize(engine.hash_mb, engine.threads);
+                        }
                         continue;
                     }
                 }

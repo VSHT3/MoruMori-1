@@ -354,6 +354,43 @@ fn search_is_deterministic() {
     assert_eq!(search(fen, 9), search(fen, 9));
 }
 
+/// Any number of threads, changed between searches, on the smallest hash
+/// table: a legal move, the only move, the mate; also when told to stop at
+/// once. Under `--features tune` with every `f_smp_*` switch on.
+#[test]
+fn several_threads() {
+    init();
+    #[cfg(feature = "tune")]
+    for p in crate::params::LIST.iter().filter(|p| p.name.starts_with("f_smp")) {
+        crate::params::set(p.name, p.max);
+    }
+    let mut engine = Engine::new(1, 1);
+    for threads in [2, 1, 8, 3] {
+        engine.resize(1, threads);
+        for (fen, only) in [
+            (START_FEN, None),
+            ("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", Some("d1d8")),
+            ("k7/8/8/8/8/8/6q1/7K w - - 0 1", Some("h1g2")),
+        ] {
+            engine.set_position(fen, &[]).unwrap();
+            for limits in [
+                Limits { depth: Some(9), ..Limits::default() },
+                Limits { nodes: Some(20_000), ..Limits::default() },
+                Limits { nodes: Some(1), ..Limits::default() },
+                Limits { movetime: Some(5), ..Limits::default() },
+            ] {
+                let first_iteration = limits.nodes == Some(1);
+                let r = engine.go_sync(Limits { silent: true, ..limits });
+                assert!(engine.pos.legal_moves().as_slice().contains(&r.best), "{threads} {fen}");
+                if let (Some(mv), false) = (only, first_iteration) {
+                    assert_eq!(r.best.to_uci(), mv, "{threads} {fen}");
+                }
+            }
+            engine.new_game();
+        }
+    }
+}
+
 /// Accumulators updated move by move, lazily and across king moves that
 /// change a view's orientation, must equal ones computed from scratch.
 #[test]

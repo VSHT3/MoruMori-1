@@ -1350,7 +1350,39 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 | `tm_drop` 50 (time extension after a falling score) | +8.69 +/- 37.58 in 200 games | inconclusive, not in `main` |
 | Per-move budget `t / 18` instead of `t / 22` (no `movestogo`) | +2.61 +/- 6.61 node clock 60+0.6, 2,000 games | inconclusive, not in `main` |
 | `Move Overhead` 10 against 60 at 1+0.01 | 71 of 500 games lost on time at 10, none at 60 | adopted: default 30 |
+| **A tighter clock with moves to go** (40 moves in 15 minutes): shared among two moves more, one move at most three times its share and half the clock (`fix/v2b-clock`, `rc/0.3.0`) | under a second left before move 40 in 0 of 100 periods against 6 of 104; strength -3.2 +/- 5.9, node clock, 40 moves in the nodes of 10 s (3,000 games) | adopted for 0.3.0 |
+| Without moves to go: `t / 25` and the whole increment, hard stop five times the base and 70% of the clock, `tm_soft` 98 (`2007404`) | **+11.4 +/- 4.8**, node clock 10+0.1 (4,000 games, H1), on the search of `61261ce` | open: 60+0.6 and the time left in the tuned search are being measured (`time/increment`) |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
+
+### 40 moves in 15 minutes ran dry before the control (2026-12-22)
+
+- What and why: a review of the clock found side-periods in which almost
+  nothing was left for the last moves before move 40. Matches with an
+  increment cannot show it, and the 40/15 list is played that way.
+- Cause: a move uses 1.2 to 1.3 times its share on average, and a hard stop
+  at 60 or 70% of what is left, several times in a row, takes the rest: the
+  worst tenth of the periods had 6.3 hard stops against 1.8 on average.
+- Measured on the node clock, 40 moves in 900 s repeating, 4.5M nodes a side
+  and period; side-periods with less than a second left before move 40:
+
+  | Rule | On `61261ce` (44 games each) | On the new search (30 games each) |
+  |---|---|---|
+  | as in 0.2.9 | 9 of 145 | 6 of 104 |
+  | `2007404`, more time early | 21 of 153 | |
+  | share among two moves more, nothing else | 9 of 154 | |
+  | **and a hard stop at three shares and half the clock** | **0 of 151** | **0 of 100** |
+
+  The least time left after move 40 rose from 26 ms to about a second.
+- Strength: `clock40b`, node clock, 40 moves in the nodes of 10 s with six
+  times the wall clock, 3,000 games: -3.24 +/- 5.86, Ptnml [6, 323, 870,
+  295, 6]. (A first match was void: fastchess forfeits on its own wall
+  clock when there is no increment.)
+- On the real clock, 40 moves in 12 s on an M3, `rc/0.3.0` against v0.2.9,
+  240 games each: with the 768 net +39 +/- 23, with the 1,024 net +52.5 +/-
+  21.6; no loss on time by either side in 480 games.
+- Verdict: adopted for 0.3.0.
+- To extend: 3.0 to 5.5% of the period is left over at the control in the
+  median; that carries into the next one, so little is lost.
 
 ### `f_tm_fall`: scale the soft limit by the fall of the score
 

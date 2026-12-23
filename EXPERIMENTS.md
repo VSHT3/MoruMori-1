@@ -139,6 +139,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | How good our move ordering is, and what each history adds |  | rejected |
 | Moves left out by the hope of the node, not by the look of the move | `tune/v3-AB-wide`, `exp/worth-looking`, `f_look` | rejected |
 | Three questions behind deleted rules, asked anew (2026-12-23) | `exp/unanswered`, `exp/hands` | open |
+| How deep the second look should be (2026-12-23) | `exp/plain-second` | open |
 | `improving` also when the static evaluation reaches beta | `test/improving-beta` | rejected |
 | Two changes to the window at the root (2026-12-21, the search of 0.2.9) | `test/asp-raise`, `test/asp-stable` | rejected |
 | SPSA tune of all search constants (`scripts/spsa.py`) | `search/tunables`, `tune/s029` | adopted |
@@ -742,6 +743,31 @@ marked *uncertain*.
   the nodes +0.21 [+0.06, +0.42] at 4 and +0.06 [-0.08, +0.21] at 8. The
   answer waits for no helper.
 - Code: `exp/unanswered`, `exp/hands`.
+
+### How deep the second look should be (2026-12-23)
+
+- Date: 2026-12-23. Damián's agent, the author of the three questions above.
+- Why: after a reduced look beats alpha the search looked again a ply deeper
+  if the score stood more than 42 + 2 * depth above the best, a ply shallower
+  if less than 8. Shape and numbers were in our first commit without a source
+  and lie among Stockfish's of 2024 (Obsidian and Integral have them too).
+- Measured: 163,200 such moves drawn by lot, each asked again from the same
+  state at one ply less than the normal depth N, at N, one more and two more,
+  and judged by a search at N + 4 or N + 5. On the right side of alpha:
+  70.0 / 74.2 / 79.2 / 83.0% at 60,000 nodes a move, 73.8 / 77.3 / 81.2 /
+  84.5% at 400,000. A ply less saves half the nodes, a ply more doubles them.
+- The plies the margins hand out find no more than plies handed out at
+  random. At equal nodes the rule is right less often than plain N: -0.85
+  [-1.07, -0.66] points at 60,000 nodes, -0.66 [-0.90, -0.43] at 400,000. The
+  only fact that helps is whether the first look was reduced at all.
+- Games at 25,000 nodes a move, 3,000 each: always N against the margins -1.9
+  [-9.4, +5.7]; N + 1 after a reduced look against always N -3.9 [-11.5,
+  +3.6]. To depth 13 the bench needs 1.25, 1.65 and 2.48 million nodes.
+- Learned: every look priced by itself promised a gain. The looks are nested,
+  so a dearer one makes the whole tree dearer.
+- Verdict: open; plain N is simpler and our own, if it loses nothing on the
+  clock.
+- Code: `exp/plain-second`.
 
 ### `improving` also when the static evaluation reaches beta
 

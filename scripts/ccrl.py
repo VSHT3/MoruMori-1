@@ -1,8 +1,8 @@
 """Prepare by default. Only `publish` puts the tested ZIPs in the public releases repository.
 
 The AVX2 executable is the one to give to testers (a list wants one build per
-entry). The others in BUILDS are the same engine for newer processors, each in
-a ZIP of its own; one that no runner of the workflow could test is left out."""
+entry). The AVX-512 one is the same engine for newer processors, in a ZIP of
+its own; if no runner of the workflow could test it, it is left out."""
 import argparse
 import hashlib
 import json
@@ -17,27 +17,33 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = 'VSHT3/MoruMori-1'
 WORKFLOW = 'ccrl.yml'
-ARTIFACT = 'ccrl-windows-avx2'
+ARTIFACT = 'ccrl-windows-avx2-1'
 OUT = ROOT / 'data/ccrl'
 PACKAGE = tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']
 NAME, VERSION = PACKAGE['name'], PACKAGE['version']
 TITLE = f'{NAME} {VERSION}'
 NETWORK = ROOT / 'nets' / f'{NAME}.nnue'
-# What the network decides; a new one changes both.
-NETWORK_BYTES, BENCH = 16311904, 1431252
+# Size of the network file, and the node count of `bench 13` (the `Bench:` line
+# of the commit being released): every package is checked against both.
+NETWORK_BYTES = 17918048
+BENCH = 1548788
 
-# Name, compiler flags, processors. The first is the one to use when in doubt:
+# Name, compiler flags, processors, and the number of runners that try the
+# build (which processor a runner has is chance); with 0 the build is switched
+# off. BMI2 and AVX-VNNI gained 1-3% over AVX2 (2026-12-23), too little for
+# another file to choose from. The first is the one to use when in doubt:
 # x86-64-v3 = AVX2 plus popcnt, lzcnt, bmi1, fma (every AVX2 processor has
 # them). BMI2 stays off there so that the magic lookup is used, not PEXT,
 # which is microcoded and slow on AMD Zen 1 and 2.
 V3, V4 = '-C target-cpu=x86-64-v3 -C target-feature=+crt-static', '-C target-cpu=x86-64-v4 -C target-feature=+crt-static'
 BUILDS = {
-    'avx2': (V3 + ',-bmi2', 'any processor with AVX2 (Intel from 2013, AMD from 2015)'),
-    'avx2-bmi2': (V3, 'Intel from Haswell (2013), AMD from Zen 3 (2020)'),
-    'avxvnni': (V3 + ',+avxvnni', 'Intel Core from the 12th generation (2021), AMD from Zen 5 (2024)'),
+    'avx2': (V3 + ',-bmi2', 'any processor with AVX2 (Intel from 2013, AMD from 2015)', 1),
+    'avx2-bmi2': (V3, 'Intel from Haswell (2013), AMD from Zen 3 (2020)', 0),
+    'avxvnni': (V3 + ',+avxvnni', 'Intel Core from the 12th generation (2021), AMD from Zen 5 (2024)', 0),
     'avx512': (V4 + ',+avx512vnni,+avx512vbmi,+avx512vbmi2,+avx512bitalg',
-               'AMD from Zen 4 (2022), Intel Ice Lake, Tiger Lake, Rocket Lake (2019-2021) and Xeon from 2021'),
+               'AMD from Zen 4 (2022), Intel Ice Lake, Tiger Lake, Rocket Lake (2019-2021) and Xeon from 2021', 6),
 }
+SHIPPED = [build for build, (*_, runners) in BUILDS.items() if runners]
 SAFE = 'avx2'
 CREDIT = 'Damián and Alex (Slovakia)'
 DESCRIPTION = 'Official MoruMori-1 Windows binaries for chess engine testing'
@@ -61,7 +67,7 @@ def check(condition, message):
 
 
 def verify_binary(binary):
-    check(NETWORK.stat().st_size == NETWORK_BYTES, 'Another network: update NETWORK_BYTES and BENCH')
+    check(NETWORK.stat().st_size == NETWORK_BYTES, 'Another network: update NETWORK_BYTES (and BENCH)')
     check(binary[:2] == b'MZ', 'Not a Windows executable')
     pe = int.from_bytes(binary[60:64], 'little')
     check(binary[pe:pe+6] == b'PE\x00\x00\x64\x86', 'Expected Windows x86-64')
@@ -99,10 +105,11 @@ quit
     check(not result.stderr and 'info string' not in output, result.stderr or output)
 
 
-def runs_here(executable, *emulator):
-    """Whether this processor has what the build needs. One that lacks it must
-    get a refusal: one line on the error output, no UCI answer, exit code 1."""
-    result = subprocess.run([*emulator, executable], input='uci\nquit\n', capture_output=True, encoding='utf-8', timeout=120)
+def runs_here(executable, sde=None):
+    """Whether this processor has what the build needs, or, given Intel's SDE,
+    a Nehalem of 2008. One that lacks it must get a refusal: one line on the
+    error output, no UCI answer, exit code 1."""
+    result = subprocess.run([*([sde, '-nhm', '--'] if sde else []), executable], input='uci\nquit\n', capture_output=True, encoding='utf-8', timeout=120)
     if result.returncode == 0:
         check('uciok' in result.stdout.splitlines(), result.stdout + result.stderr)
         return True
@@ -124,7 +131,7 @@ def speed(folder, rounds):
     for file in sorted(Path(folder).rglob('*.zip')):
         with ZipFile(file) as archive:
             archive.extractall(folder)
-    found = {b: exe for b in BUILDS for exe in [Path(folder).resolve() / (stem(b) + '.exe')]
+    found = {b: exe for b in SHIPPED for exe in [Path(folder).resolve() / (stem(b) + '.exe')]
              if exe.exists() and runs_here(exe)}
     nps = {b: [] for b in found}
     for i in range(int(rounds) + 1):
@@ -183,13 +190,13 @@ def get_package(sha):
     check(actual == sha, 'main changed during preparation. Pull and prepare again.')
     OUT.mkdir(parents=True, exist_ok=True)
     digests = {}
-    for build in BUILDS:
+    for build in SHIPPED:
         name = stem(build) + '.zip'
         (OUT / name).unlink(missing_ok=True)
         with tempfile.TemporaryDirectory(dir=OUT) as tmp:
             # Several runners may have tested the same build: any will do.
-            subprocess.run(['gh', 'run', 'download', run_id, '-R', PROJECT, '-p', f'ccrl-windows-{build}',
-                            '-p', f'ccrl-windows-{build}-[0-9]', '-D', tmp], capture_output=build != SAFE)
+            subprocess.run(['gh', 'run', 'download', run_id, '-R', PROJECT, '-p', f'ccrl-windows-{build}-[0-9]',
+                            '-D', tmp], capture_output=build != SAFE)
             assets = sorted(Path(tmp).rglob(name))
             if not assets:
                 check(build != SAFE, 'The run has no AVX2 package')
@@ -258,12 +265,15 @@ def publish(repo, digests, url):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    # The workflow's own steps: flags BUILD, runs EXE, package BUILD, speed FOLDER ROUNDS.
+    # The workflow's own steps: plan, flags BUILD, runs EXE [SDE], package BUILD, speed FOLDER ROUNDS.
     parser.add_argument('action', nargs='?', default='prepare',
-                        choices=['prepare', 'publish', 'flags', 'runs', 'package', 'speed'])
+                        choices=['prepare', 'publish', 'plan', 'flags', 'runs', 'package', 'speed'])
     parser.add_argument('values', nargs='*')
     args = parser.parse_args()
     os.chdir(ROOT)
+    if args.action == 'plan':
+        print(json.dumps([{'build': b, 'try': i + 1} for b in SHIPPED for i in range(BUILDS[b][2])]))
+        return
     if args.action == 'flags':
         print(BUILDS[args.values[0]][0])
         return

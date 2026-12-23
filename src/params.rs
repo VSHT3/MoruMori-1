@@ -307,7 +307,7 @@ params! {
     // its parent's and what such moves changed before, without the network.
     // Surely: by this many mean errors of such guesses (1/16) and centipawns.
     f_skip = 0, 0, 1;
-    skip_errors = 24, 0, 96, 3.0;
+    skip_errors = 16, 0, 96, 3.0;
     skip_room = 10, 0, 100, 5.0;
     // Percent of what the swing teaches that a guessed one teaches.
     skip_teach = 100, 0, 100;

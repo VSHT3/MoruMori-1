@@ -215,6 +215,11 @@ pub struct Worker {
     leaps: Vec<Leap>,    // [piece][to][captured type]
     stack: [Stack; MAX_PLY + SS + 4],
     nnue: Accumulators,
+    /// Lab: node whose cut is being checked (ply + 1), and cuts by [kind][depth]: seen, checked, wrong.
+    checking: usize,
+    in_check_search: bool,
+    draw: u64,
+    pub cuts: [[[u64; 3]; 32]; 3],
     pv: Vec<Move>,
     pv_len: [usize; PV_W + 1],
     /// Hashes of every position before the current one (game, then search path).
@@ -763,6 +768,10 @@ impl Worker {
             leaps: new_leaps(),
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
             nnue: Accumulators::new(),
+            checking: 0,
+            in_check_search: false,
+            draw: 1,
+            cuts: [[[0; 3]; 32]; 3],
             pv: vec![Move::NONE; PV_W * PV_W],
             pv_len: [0; PV_W + 1],
             keys: Vec::with_capacity(1024),
@@ -1022,6 +1031,31 @@ impl Worker {
         before.shared = (sum + own, n + 1);
     }
 
+    /// Lab: count a cut of `kind` (0 both, 1 only the guess, 2 only today's rule)
+    /// and search a sample of them to the full depth without it.
+    #[inline(never)]
+    fn check_cut(&mut self, kind: usize, pos: &Position, beta: i32, depth: i32, ply: usize, cut_node: bool) {
+        if self.in_check_search { return; }
+        let d = depth.min(31) as usize;
+        self.cuts[kind][d][0] += 1;
+        self.draw ^= self.draw << 13; self.draw ^= self.draw >> 7; self.draw ^= self.draw << 17;
+        let often = match (kind, d) { (1, 0..=3) => 16, (1, _) => 1, (_, 0..=3) => 512, (_, 4..=6) => 64, _ => 4 };
+        if self.draw % often != 0 { return; }
+        let (nodes, limit) = (self.nodes, std::mem::replace(&mut self.node_limit, u64::MAX));
+        let stack = self.stack;
+        self.in_check_search = true;
+        self.checking = ply + 1;
+        let score = self.search(pos, beta - 1, beta, depth, ply, cut_node);
+        self.in_check_search = false;
+        self.checking = 0;
+        self.stack = stack;
+        (self.nodes, self.node_limit) = (nodes, limit);
+        if !self.stopped {
+            self.cuts[kind][d][1] += 1;
+            self.cuts[kind][d][2] += (score < beta) as u64;
+        }
+    }
+
     /// Whether `pos`, at `ply` and to be searched to `depth`, will be cut by
     /// reverse futility whatever the network says, and its guessed evaluation
     /// as `adjusted` gives it. The hash table must hold nothing on it. All
@@ -1240,6 +1274,8 @@ impl Worker {
         if depth <= 0 {
             return self.qsearch(pos, alpha, beta, ply);
         }
+        let checking = self.checking == ply + 1;
+        if checking { self.checking = 0; }
         self.pv_len[ply] = 0;
         self.nodes += 1;
         if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
@@ -1333,9 +1369,26 @@ impl Worker {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => {
-                    if f_skip() != 0 && !root && !pv_node && entry.is_none() {
+                    if f_skip() != 0 && !root && !pv_node && entry.is_none() && !checking {
                         let after_again = depth + (previous.spared >= again_back()) as i32;
                         if let Some(eval) = self.surely_ahead(pos, beta, after_again, ply) {
+                            if !self.in_check_search {
+                                // What today's rule would have done.
+                                let raw = self.evaluate(pos, ply);
+                                let c = self.correction(pos, ply);
+                                let e = self.adjusted(pos, raw, c);
+                                let two = self.stack[s - 2].static_eval;
+                                let before = if two != NO_SCORE { two } else { self.stack[s - 4].static_eval };
+                                let sw = if previous.static_eval == NO_SCORE { 0 } else { e + previous.static_eval };
+                                let mut d = depth;
+                                if previous.static_eval != NO_SCORE {
+                                    if previous.spared >= again_back() && sw <= 0 { d += 1; } else if previous.spared >= PLY && d >= 2 && sw > again_drop() { d -= 1; }
+                                }
+                                let bar = beta + (rfp_margin() * d + rfp_curve() * d * d / 16 - rfp_better() * (before == NO_SCORE || e > before) as i32
+                                    - rfp_swing() * (sw > 0) as i32 + rfp_doubt() * c.abs() / 64).max(d * 4);
+                                self.check_cut((e < bar) as usize, pos, beta, d, ply, cut_node);
+                                if self.stopped { return 0; }
+                            }
                             if skip_teach() != 0 && previous.static_eval != NO_SCORE && !previous.mv.is_none() && !previous.mv.is_noisy() {
                                 let bonus = (-hist_swing() * (eval + previous.static_eval)).clamp(-1200, 1200) * skip_teach() / 100;
                                 learn(&mut self.main_hist[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
@@ -1413,7 +1466,7 @@ impl Worker {
             // Reverse futility: so far ahead that the remaining depth will not
             // change it. The margin has to go on growing with depth: a wrong
             // cut below a flat one is repeated in every iteration.
-            if !in_check
+            if !checking && !in_check
                 && !former_pv
                 && depth <= prune_depth() + 1
                 && eval < MATE_IN_MAX
@@ -1427,6 +1480,8 @@ impl Worker {
                             + rfp_doubt() * doubt / 64)
                             .max(depth * 4)
             {
+                self.check_cut(2, pos, beta, depth, ply, cut_node);
+                if self.stopped { return 0; }
                 return beta + (eval - beta) * rfp_keep() / 100;
             }
 

@@ -93,6 +93,10 @@ impl Engine {
             (0..threads).map(|i| Worker::new(i, self.shared.clone())).collect();
     }
 
+    pub fn cuts_print(&self) {
+        let w = self.workers.lock().unwrap();
+        for k in 0..3 { for d in 0..32 { let c = w[0].cuts[k][d]; if c[0] > 0 { eprintln!("CUT {k} {d} {} {} {}", c[0], c[1], c[2]); } } }
+    }
     pub fn new_game(&mut self) {
         self.halt();
         self.clock.store(i64::MIN, Relaxed);
@@ -333,7 +337,7 @@ pub fn run() {
                 }
             }
             "stop" => engine.halt(),
-            "quit" => break,
+            "quit" => { engine.cuts_print(); break }
             // Conveniences beyond the protocol.
             "d" => {
                 engine.halt();

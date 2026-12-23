@@ -1730,6 +1730,9 @@ impl Worker {
         // A reply was expected to refute the opponent's quiet move and none
         // did. The further back in its list that move stood, the more its
         // history was wrong about it.
+        // Other engines reward this move too, and Reckless's current version
+        // counts its place in the list as well; form and numbers here come
+        // from our own counts (EXPERIMENTS.md).
         if f_upset() != 0
             && cut_node
             && !testing

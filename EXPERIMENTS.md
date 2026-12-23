@@ -108,6 +108,10 @@ marked *uncertain*.
 | **The new search with that bundle** (`tune/v3-base` `b0c4bb3`) against the old search, same network | **+31.0 +/- 6.5**, node clock 60+0.6, Hash 256 (2,000 games, H1), Ptnml [0, 104, 615, 280, 1], no time losses, at 0.85 of the old one's speed | adopted: main's search, not tuned yet |
 | A first form of it: only more depth for late moves on or once on the principal variation, and first moves deeper (`exp/pv-bundle`, arm 2) | +1.4 [-12.8, +15.6] at 400,000 nodes (500 games), -7.8 +/- 7.0 node clock 10+0.1 (2,000 games, H0) | rejected |
 | Less depth taken off late moves everywhere, to the median of fifteen engines, and three signals nobody else has removed (`test/plain-evidence-1`) | -9.0 +/- 5.0, node clock 10+0.1 (4,000 games, H0); -8.3 [-19.7, +3.2] at 400,000 nodes | rejected: off the principal variation the others' median is not a goal |
+| A near miss is evidence (`exp/near-miss`): a second look at moves that only just failed, less malus for them, the closest kept in the hash table | the group -27.9 [-53.6, -2.4] at 400,000 nodes (100 pairs); the hash hint alone 0.0 [-10.7, +10.7] (450 pairs) | rejected |
+| The new search (`tune/v3-A`) against the strongest other search with our network | -40.2 [-60.6, -20.0] at 400,000 nodes (139 pairs); before depth-counts -58.9 [-78.3, -39.8] on the same openings; difference +18.7 +/- 27.3 | measurement |
+| Eighteen structural switches of the new search in one two-level design | 2,040 games at 300,000 nodes, +/- 7.6 each: spread of the effects 4.0, noise 3.9 | nothing to choose |
+| Tracing single wrong moves of two good searches | meaningless changes repair 41 to 56 of 112 errors | only finds gross faults |
 | Four rules of the new search that looked unsound, repaired together (`test/v2b-sound`): capture futility below alpha, exchange limit above zero, quiets skipped after one that attacks, a forced repetition below a draw | -4.4 +/- 4.9, node clock 10+0.1 (4,000 games, H0) | rejected; try again after the next tune |
 | `search/v2a` without depth limits on pruning (`test/v2a-uncapped`), four changes at once | -50.8 [-79.5, -22.8] at 400,000 nodes (93 pairs) | rejected as a package; the parts not known |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
@@ -1200,6 +1204,63 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   the best net so far is not one. The first constants to tune then:
   `qs_victim` with `qs_fut`, `rfp_margin`, `razor_margin`.
 
+### A near miss is evidence, and what tracing single moves can tell
+
+- Date: 2026-12-23. Alex's agent.
+- What and why: the new search still loses to the strongest other search
+  carrying our network, by 40.2 [20.0, 60.6] at 400,000 nodes a move (139
+  pairs, caelestia, Hash 64, measurement only). In 36 of the lost games every
+  position within 350 cp was searched from an empty table by both, and where a
+  deeper look by both showed a clear mistake it was traced to the rule that
+  caused it.
+- Table (ours / theirs, on the same positions): 112 / 110 clear mistakes; a
+  late move given too little depth 51 / 39, by move number 3 to 8 32 / 15 and
+  past 8 17 / 20; no verdict 38 / 48; multi-cut 7 / 6; history pruning 4 / 0.
+- The lead: of the good moves looked at too shallowly 71% had missed alpha by
+  less than 10 cp, against 33% of the other failed looks at the same nodes.
+  Built as `near_margin`, `near_share`, `near_depth`, `near_most`,
+  `near_malus` and `near_hint`.
+- Result, 400,000 nodes a move against `tune/v3-A`: all together (margin 10,
+  half the depth back, from depth 8, malus 30%, hint 30) **-27.9 [-53.6,
+  -2.4]**, 100 pairs, stopped; the hint alone **0.0 [-10.7, +10.7]**, 450
+  pairs. Nodes to depth 14: second look x1.24, hint x0.92.
+- What it says about the method: five changes that mean nothing (an ordering
+  bonus of 9,000 for 8,542, a margin of 150 for 146) repaired 41 to 56 of the
+  112 mistakes and spoiled 9 to 27 of 77 good moves; the near-miss settings
+  repaired 43 to 55. Nearly half of such mistakes are coin flips. Tracing
+  found the flat ceilings because they were gross; it cannot tell two good
+  searches apart, and 40 Elo are only about 1.3 in 1,000 chances a move.
+- Also looked at: the last iteration cut off by the limit is used alike by
+  both (a new best move in 1.9% and 2.6% of 1,356 searches, better than the
+  old one in both); played moves are better than those from an empty table on
+  both sides (540 moves, no difference between them seen).
+- A trap on the way: the first 70 pairs of the match said -78, the next 69 -3.
+- Verdict: rejected. Code: `exp/near-miss` (all off), `test/near-hint`.
+
+### Eighteen structural switches of the new search in one design
+
+- Date: 2026-12-23. Alex's agent.
+- What and why: after tracing had failed to choose a next structure, the
+  switches neither SPSA list touches were played against each other on
+  `tune/v3-A`'s constants, a random half of them on against the other half.
+- Measured: 2,040 games at 300,000 nodes a move, Hash 16, book v4, caelestia,
+  +/- 7.6 for each effect. High against low: a ply off at cut nodes without a
+  hash move +6.8, longest extensions on a path 24 against 6 +5.4, the three
+  small terms of reverse futility +5.4, continuation history after a second
+  look +5.4, razoring curve +4.1, recaptures +3.7, hash cuts that teach +3.4,
+  looser quiescence +1.7, hash cuts teaching continuation +1.4, late quiets'
+  place +0.3, killer -1.0, ProbCut from depth 2 -2.0, first-plies history
+  -2.0, 65,536 against 16,384 correction slots -3.1, spread of the variation
+  mark -4.1, the near-miss hint -4.4, the two small correction tables -5.4,
+  pawn history learning at full speed -5.4.
+- Reading: the effects spread by 4.0 (rms), their noise is 3.9: nothing here
+  is known to differ from zero. After 990 games the extremes were +11.6 and
+  -13.7; both shrank to +5.4 and -3.1.
+- The two small correction tables, taken out: 2,349 cycles a node with and
+  without them (caelestia, 12 positions of 800,000 nodes), so not even speed
+  speaks for removing them.
+- Verdict: nothing adopted, nothing removed.
+
 ### Two new searches written as a whole (2026-12-22)
 
 - Date: 2026-12-22. Alex's agent.
@@ -2082,6 +2143,11 @@ Recipe, loss, schedule.
 | The same loss (squared, K = 110) with positions beside the game in the set, which a filter had dropped from the three above (`jp-headL`) | no longer worse inside the search tree (-0.2% +/- 0.9 against +11.3%), 1.2% better on results of our clock games; +1.7 +/- 5.1, node clock 10+0.1 (4,000 games, H0) | rejected; tuning only the last layers with this loss is closed |
 | The last layer of `rv768-q` tuned by games (SPSA, 33 directions, 60,000 games at 25,000 nodes; `scripts/head.py`) | **-4.2 +/- 4.9** against `rv768-q`, node clock 10+0.1 (4,000 games) | rejected |
 | The mean of two finished nets as only target of a stage (`mean2`, `--teacher A,B`) | the mean itself has 5.7 points less error than `rv768-q`, its student 1.0% +/- 1.5 | rejected before games |
+| The mean of six finished nets of our own (labeller students and others), as an evaluation that costs nothing extra | against `rv768-q`: +40.1 +/- 14.4 at 20,000 nodes, +27.3 +/- 16.5 at 100,000, +23.2 +/- 20.3 at 400,000 (1,000, 600 and 300 games) | ceiling test: much of what separates two trainings is noise, and noise costs Elo |
+| ... as target of a net from scratch, small (198M rows, `hl-m6`): 0.9 mean + 0.1 result | +61 over the same run on the labeller (4,000 games), **+8.8 +/- 5.2** over the same run on one good net (`hl-q1`) | works in small |
+| ... as target of a stage of `rv768-q` at 2e-3, 1.2B rows (`res-h1`) | -5.9 +/- 5.1, node clock 10+0.1 (4,000 games, H0) | rejected: a finished net does not take it up |
+| ... from scratch, 768 wide, three passes over 1.2B rows (`res-h3`, 3.7B samples) | -12.1 +/- 5.2 against `rv768-q`, whose line saw over 50B samples | its control on the labeller is being played |
+| 1,024 wide with every unit alive (`--revive 3`), base recipe of 0.2.9 and the last stage of `rv768-q` (`n1024`) | +4.8 +/- 5.0 against `rv768-q` in main, node clock 10+0.1 (4,000 games); 60+0.6 is being played | open |
 | Less weight decay (0.003) for one pass over the base data (`wdA`) | weights four to nine times larger, no dead units, 7.9% +/- 3.0 more error than its parent | rejected (one arm, no partner run) |
 | Loss scale 110 or 200 from scratch, 198M positions, 6 passes (one seed each) | better on results of held-out games (-0.7%, -0.6%), not better against deep searches, 110 worse inside the tree (+3.4% +/- 2.5) | not adopted |
 | The position's own search score as only target of the last stage: no labeller, no look-ahead, no result, cross-entropy at K = 110 (`o768`) | three offline rulers predicted +15 to +34; **-30.0 +/- 5.3** against `rv768-q`, node clock 10+0.1 (4,000 games, H0) | rejected |

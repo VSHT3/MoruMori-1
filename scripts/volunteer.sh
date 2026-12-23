@@ -29,11 +29,12 @@ set -euo pipefail
 TAG=v0.3.0
 GEN=v030b
 BENCH=1493920
-DATAGEN="nodes 5000 siblings 500 sibnodes 2500 moves"
+DATAGEN="nodes 3600 siblings 500 sibnodes 1800 moves"
 CHUNK=2000000          # positions per file: about 64 MB
 MIN_FREE_GB=5
 REPO=https://github.com/VSHT3/MoruMori-1.git
-FILE_RE="vol-[a-z0-9-]+-n5000-v[0-9]{3}[a-z]?-[0-9]{8}T[0-9]{6}Z\.bin(\.moves)?"
+NODES=${DATAGEN#nodes }; NODES=${NODES%% *}   # they are in the files' names
+FILE_RE="vol-[a-z0-9-]+-n$NODES-v[0-9]{3}[a-z]?-[0-9]{8}T[0-9]{6}Z\.bin(\.moves)?"
 
 dir=${VOLUNTEER_DIR:-$HOME/morumori-volunteer}
 bin=$dir/MoruMori-1-$GEN
@@ -168,7 +169,7 @@ run() {
       [[ $(tail -1 run.log) == *paused* ]] || say "on battery: paused"
       sleep 60; continue
     fi
-    f=data/current/vol-$name-n5000-$GEN-$(date -u +%Y%m%dT%H%M%SZ).bin
+    f=data/current/vol-$name-n$NODES-$GEN-$(date -u +%Y%m%dT%H%M%SZ).bin
     nice -n 19 "$bin" datagen "$f" threads "$threads" $DATAGEN positions "$CHUNK" >> datagen.log 2>&1 &
     pid=$!; paused=0; halt=0
     say "file $f$([[ $(tail -1 run.log) == *paused* ]] && echo ", on power again")"
@@ -289,7 +290,7 @@ check() {
         bench) [[ $a == "$BENCH" ]] || die "${pack##*/}: bench $a, not $BENCH (another engine or network)"; seen=b$seen ;;
         datagen) [[ "$a $b $c $d $e" == "$DATAGEN" ]] || die "${pack##*/}: datagen settings '$a $b $c $d $e'"; seen=d$seen ;;
         file)
-          [[ $a == vol-$name-n5000-$GEN-* ]] || die "${pack##*/}: $a is not $name's $GEN file"
+          [[ $a == vol-$name-n$NODES-$GEN-* ]] || die "${pack##*/}: $a is not $name's $GEN file"
           [[ $b =~ ^[0-9]{1,12}$ && $c =~ ^[0-9a-f]{64}$ && $d =~ ^[0-9a-f]{64}$ ]] || die "${pack##*/}: bad line for $a"
           for f in "$tmp/$a" "$tmp/$a.moves"; do
             [ -f "$f" ] && [ ! -L "$f" ] || die "${pack##*/}: ${f##*/} missing"

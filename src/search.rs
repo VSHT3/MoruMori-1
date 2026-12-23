@@ -1675,11 +1675,6 @@ impl Worker {
                 let d = new_depth - (mv != tt_move && spared > eff_first()) as i32;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
             }
-            // The line of the hash move is not left to quiescence while the
-            // iteration still has plies for it.
-            if pv_node && seen == 1 && mv == tt_move && !root && new_depth < line_least() {
-                new_depth = new_depth.max(line_least().min(self.root_depth - ply as i32 - 1));
-            }
             if pv_node && (seen == 1 || score > alpha) {
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
             }

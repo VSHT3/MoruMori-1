@@ -247,9 +247,6 @@ params! {
     // The gap a PV node asks before the second ply, and what doubt takes off it.
     se_pv = 110, 0, 400, 16.0;
     se_doubt = 32, 0, 256, 12.0;
-    // Least depth the hash move of a principal-variation node is searched to,
-    // within the iteration's depth.
-    line_least = 0, 0, 8;
     // Longer extensions allowed on one path.
     se_most = 10, 4, 40, 2.0;
     // Taken off when the others hold as well.

@@ -38,7 +38,8 @@ unsafe extern "C" {
 }
 
 impl Table {
-    fn new(len: usize) -> Table {
+    /// None if the system has no room for it.
+    fn new(len: usize) -> Option<Table> {
         const HUGE: usize = 2 << 20;
         let bytes = len * std::mem::size_of::<Bucket>();
         let huge = cfg!(target_os = "linux") && bytes >= HUGE;
@@ -47,7 +48,7 @@ impl Table {
         unsafe {
             let p = if huge { std::alloc::alloc(layout) } else { std::alloc::alloc_zeroed(layout) };
             if p.is_null() {
-                std::alloc::handle_alloc_error(layout);
+                return None;
             }
             if huge {
                 // MADV_HUGEPAGE; a refusal only costs the speed-up.
@@ -55,7 +56,7 @@ impl Table {
                 madvise(p.cast(), bytes, 14);
                 std::ptr::write_bytes(p, 0, bytes);
             }
-            Table { ptr: std::ptr::NonNull::new_unchecked(p.cast()), len, layout }
+            Some(Table { ptr: std::ptr::NonNull::new_unchecked(p.cast()), len, layout })
         }
     }
 }
@@ -161,7 +162,14 @@ pub fn score_from_tt(score: i32, ply: usize) -> i32 {
 impl TT {
     pub fn new(megabytes: usize) -> TT {
         let n = (megabytes.max(1) * 1024 * 1024 / std::mem::size_of::<Bucket>()).max(1);
-        TT { buckets: Table::new(n), age: AtomicU8::new(0) }
+        // A table the system refuses must not end the engine: a small one
+        // that costs nobody else's memory takes its place.
+        let buckets = Table::new(n).unwrap_or_else(|| {
+            println!("info string no memory for a hash of {megabytes} MB, using 64 MB");
+            let small = 64 * 1024 * 1024 / std::mem::size_of::<Bucket>();
+            Table::new(small).expect("no memory for the hash table")
+        });
+        TT { buckets, age: AtomicU8::new(0) }
     }
 
     /// Empties the table. Must not run while a search uses it.

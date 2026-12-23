@@ -1415,8 +1415,10 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   level, as they did for 0.2.8: the truth on a list with many opponents is
   probably between them.
 - The second SPSA (list B on top of A, `tune/v3-AB`): +7.0 +/- 5.0, node
-  clock 10+0.1 (4,000 games, H1 of `0 10`); 60+0.6 with the 1,024 wide net
-  is being played.
+  clock 10+0.1 (4,000 games, H1 of `0 10`). With the 1,024 wide net on both
+  sides (`tune/v3-AB-wide` `fb6cf55`), node clock 60+0.6, Hash 256: +3.13
+  +/- 6.31, 2,000 games, Ptnml [0, 163, 656, 181, 0], run 51302618753.
+  Above zero at both clocks, so in 0.3.0; not proven at the long one.
 - The first SPSA of it (48 constants tuned on `61261ce`, 32,048 games, put
   into this version by name: `tune/v3-A`) is level: +2.7 +/- 5.0, node clock
   10+0.1 (4,000 games).

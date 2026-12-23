@@ -9,12 +9,19 @@
 //! searched past the hash table, different ones (position and depth) among
 //! them, the helpers' share, and how many of the helpers' the main thread
 //! searched as well. Then the main thread's nodes at the end of each
-//! iteration.
+//! iteration, and the processor time of all threads in the C library's ticks.
+//! With `smp_turns=0` the threads run freely: nodes for each tick then show
+//! what sharing a table costs in speed.
 
 use crate::params;
 use crate::position::Position;
 use crate::search::{self, Limits, Shared, Worker};
 use std::collections::HashSet;
+
+unsafe extern "C" {
+    /// Processor time of the process.
+    fn clock() -> std::ffi::c_long;
+}
 
 /// What a thread notes down as it searches.
 #[derive(Default)]
@@ -65,7 +72,9 @@ pub fn run(args: &[String]) {
                 w.keys.clear();
             }
             sh.stop.store(false, std::sync::atomic::Ordering::Relaxed);
+            let before = unsafe { clock() };
             let result = search::go(&mut workers, &pos, &limits);
+            let spent = unsafe { clock() } - before;
             print!("{i} {} {} {} {}", result.best.to_uci(), result.score, workers[0].nodes, result.nodes);
             let ahead: Vec<_> = workers[1..].iter().map(|w| (w.log.depth - workers[0].log.depth).to_string()).collect();
             print!(" ahead {}", if ahead.is_empty() { "-".into() } else { ahead.join(",") });
@@ -84,7 +93,7 @@ pub fn run(args: &[String]) {
                 print!(" visits{least} {total} {} {helpers} {twice}", all.len());
             }
             let ends: Vec<_> = workers[0].log.finished.iter().map(|(d, n)| format!("{d}:{n}")).collect();
-            println!(" ends {}", ends.join(","));
+            println!(" ends {} cpu {spent}", ends.join(","));
         }
     };
     std::thread::scope(|scope| {

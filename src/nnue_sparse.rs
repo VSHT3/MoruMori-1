@@ -656,53 +656,57 @@ mod avx2 {
         }
     }
 
-    /// `out = src + Σadd - Σsub`, a tile of 192 values held in twelve
-    /// registers while every row is added (threat build): fewer passes over
-    /// the row list than with eight. Each half of a tile lies on one side of
-    /// `THREAT_HIDDEN`.
+    /// `out = src + Σadd - Σsub` (`apply_rows`).
     #[cfg(threats)]
     #[inline(always)]
     pub unsafe fn apply_tiled(out: *mut i16, src: *const i16, add: &[*const i8], sub: &[*const i8], threat: (usize, usize)) {
-        unsafe { apply_span::<HIDDEN>(out, src, add, sub, threat) }
+        unsafe { apply_span(out, src, HIDDEN, add, sub, threat) }
     }
 
-    /// `apply_tiled` over the first `N` values (`HIDDEN`, or its first half).
+    /// `apply_tiled` over the first `n` values (`HIDDEN`, or its first half):
+    /// those below `THREAT_HIDDEN`, which every row reaches, then the others,
+    /// which only piece rows reach.
     #[cfg(threats)]
     #[inline(always)]
-    unsafe fn apply_span<const N: usize>(out: *mut i16, src: *const i16, add: &[*const i8], sub: &[*const i8], threat: (usize, usize)) {
-        const { assert!(N % 64 == 0) };
-        let t192 = const { N % 192 == 0 && THREAT_HIDDEN % 96 == 0 };
-        let t128 = const { N % 128 == 0 && THREAT_HIDDEN % 64 == 0 };
+    unsafe fn apply_span(out: *mut i16, src: *const i16, n: usize, add: &[*const i8], sub: &[*const i8], threat: (usize, usize)) {
+        let reach = n.min(THREAT_HIDDEN);
         unsafe {
-            if t192 {
-                span::<192, 12, 6>(out, src, N, add, sub, threat)
-            } else if t128 {
-                span::<128, 8, 4>(out, src, N, add, sub, threat)
-            } else {
-                span::<64, 4, 2>(out, src, N, add, sub, threat)
+            span(out, src, 0, reach, add, sub);
+            span(out, src, reach, n, add.get_unchecked(threat.0..), sub.get_unchecked(threat.1..));
+        }
+    }
+
+    /// The values `from..to` (multiples of 64), in tiles as large as fit: 192
+    /// values held in twelve registers while every row is added, 128 in
+    /// eight, 64 in four. The larger, the fewer passes over the rows.
+    #[cfg(threats)]
+    #[inline(always)]
+    unsafe fn span(out: *mut i16, src: *const i16, from: usize, to: usize, add: &[*const i8], sub: &[*const i8]) {
+        let mut o = from;
+        unsafe {
+            while o + 192 <= to {
+                tile::<12>(out, src, o, add, sub);
+                o += 192;
+            }
+            if o + 128 <= to {
+                tile::<8>(out, src, o, add, sub);
+                o += 128;
+            }
+            if o < to {
+                tile::<4>(out, src, o, add, sub);
             }
         }
     }
 
-    /// `apply_span` in tiles of `T` values (`R` = T / 16 registers).
+    /// The 16 x `R` values from `o` on.
     #[cfg(threats)]
     #[inline(always)]
-    unsafe fn span<const T: usize, const R: usize, const HALF: usize>(
-        out: *mut i16,
-        src: *const i16,
-        n: usize,
-        add: &[*const i8],
-        sub: &[*const i8],
-        threat: (usize, usize),
-    ) {
-        const { assert!(R == T / 16 && HALF == R / 2) };
+    unsafe fn tile<const R: usize>(out: *mut i16, src: *const i16, o: usize, add: &[*const i8], sub: &[*const i8]) {
         unsafe {
-            for t in (0..n).step_by(T) {
-                let mut acc: [__m256i; R] = std::array::from_fn(|r| load(src.add(t + 16 * r)));
-                tile_rows::<R, HALF>(&mut acc, t, t + T / 2, add, sub, threat);
-                for r in 0..R {
-                    _mm256_storeu_si256(out.add(t + 16 * r).cast(), acc[r]);
-                }
+            let mut acc: [__m256i; R] = std::array::from_fn(|r| load(src.add(o + 16 * r)));
+            rows_into(&mut acc, o, o + 8 * R, add, sub);
+            for r in 0..R {
+                _mm256_storeu_si256(out.add(o + 16 * r).cast(), acc[r]);
             }
         }
     }
@@ -722,10 +726,10 @@ mod avx2 {
         base: usize,
     ) {
         const H: usize = HIDDEN / 2;
-        const T: usize = if H % 192 == 0 { 192 } else { 64 };
+        const T: usize = if H % 192 == 0 { 192 } else if H % 128 == 0 { 128 } else { 64 };
         const R: usize = T / 16;
         unsafe {
-            apply_span::<H>(out, src, add, sub, threat);
+            apply_span(out, src, H, add, sub, threat);
             let (add, sub) = (add.get_unchecked(threat.0..), sub.get_unchecked(threat.1..));
             let zero = _mm256_setzero_si256();
             let top = _mm256_set1_epi16(255);

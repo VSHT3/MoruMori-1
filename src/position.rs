@@ -65,6 +65,97 @@ static ZOBRIST: Zobrist = {
     z
 };
 
+/// Keys that set the hash table's entries apart by how far the fifty-move
+/// counter has run: the same placement is worth less, and in the end nothing,
+/// as the draw comes near. One step for every ten half-moves from the
+/// twentieth on, so that ordinary transpositions still meet.
+static COUNTER_KEYS: [u64; 10] = {
+    let mut s = 0x4D6F_7275_4D6F_7269u64;
+    let mut k = [0; 10];
+    let mut i = 1;
+    while i < 10 {
+        k[i] = splitmix(&mut s);
+        i += 1;
+    }
+    k
+};
+
+#[inline(always)]
+fn counter_key(halfmove: usize) -> u64 {
+    COUNTER_KEYS[(halfmove / 10).clamp(1, 10) - 1]
+}
+
+/// Cuckoo tables of reversible moves (after Marcel van Kervinck): for every
+/// non-pawn piece and pair of squares it can move between on an empty board,
+/// the hash change of that move, `piece[a] ^ piece[b] ^ side`, and the two
+/// squares. 3668 entries in 8192 slots; each key sits in one of its two slots.
+const CUCKOO_SLOTS: usize = 8192;
+static mut CUCKOO_KEYS: [u64; CUCKOO_SLOTS] = [0; CUCKOO_SLOTS];
+/// `a | b << 6` for the entry's two squares; 0 marks an empty slot.
+static mut CUCKOO_SQUARES: [u16; CUCKOO_SLOTS] = [0; CUCKOO_SLOTS];
+
+#[inline(always)]
+fn cuckoo_h1(key: u64) -> usize {
+    (key & 0x1FFF) as usize
+}
+
+#[inline(always)]
+fn cuckoo_h2(key: u64) -> usize {
+    ((key >> 16) & 0x1FFF) as usize
+}
+
+#[inline(always)]
+fn cuckoo_key(slot: usize) -> u64 {
+    unsafe { *(&raw const CUCKOO_KEYS).cast::<u64>().add(slot) }
+}
+
+#[inline(always)]
+fn cuckoo_squares(slot: usize) -> usize {
+    unsafe { *(&raw const CUCKOO_SQUARES).cast::<u16>().add(slot) as usize }
+}
+
+/// Fills the cuckoo tables and returns the number of entries. Must run after
+/// `attacks::init` and before any search. Not thread-safe; call from main.
+pub fn init_cuckoo() -> usize {
+    let keys: *mut u64 = (&raw mut CUCKOO_KEYS).cast();
+    let squares: *mut u16 = (&raw mut CUCKOO_SQUARES).cast();
+    let mut count = 0;
+    unsafe {
+        for slot in 0..CUCKOO_SLOTS {
+            *keys.add(slot) = 0;
+            *squares.add(slot) = 0;
+        }
+        for piece in 0..12 {
+            let pt = piece % 6;
+            if pt == PAWN {
+                continue;
+            }
+            for a in 0..64 {
+                for b in a + 1..64 {
+                    if piece_attacks(pt, a, 0) & bit(b) == 0 {
+                        continue;
+                    }
+                    let mut key = ZOBRIST.piece[piece][a] ^ ZOBRIST.piece[piece][b] ^ ZOBRIST.side;
+                    let mut sq = (a | b << 6) as u16;
+                    let mut slot = cuckoo_h1(key);
+                    // Take the slot; whatever held it moves to its other slot.
+                    for _ in 0..CUCKOO_SLOTS {
+                        std::mem::swap(&mut *keys.add(slot), &mut key);
+                        std::mem::swap(&mut *squares.add(slot), &mut sq);
+                        if sq == 0 {
+                            break;
+                        }
+                        slot = if slot == cuckoo_h1(key) { cuckoo_h2(key) } else { cuckoo_h1(key) };
+                    }
+                    assert!(sq == 0, "cuckoo tables full");
+                    count += 1;
+                }
+            }
+        }
+    }
+    count
+}
+
 /// Moves of the pieces in `from_bb`, whose attacks are given by `attacks`:
 /// for each piece in square order, captures then quiet moves.
 #[allow(clippy::too_many_arguments)]
@@ -354,6 +445,7 @@ impl Position {
     }
 
     /// Every square attacked by side `c`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn attacks_by(&self, c: usize) -> u64 {
         let occ = self.occ();
         let pawns = self.pieces[PAWN] & self.colors[c];
@@ -478,6 +570,63 @@ impl Position {
         }
         let rights = self.castling & CASTLE_MASK[from] & CASTLE_MASK[to];
         h ^ ZOBRIST.castle[self.castling as usize] ^ ZOBRIST.castle[rights as usize]
+    }
+
+    /// Whether the side to move has a move to a position the search scores
+    /// as a repetition draw: one earlier on the path at or after the root
+    /// (`i <= ply`), or one that has already occurred twice. `keys` are the
+    /// hashes of the positions before this one, oldest first, as in the
+    /// search. Inside the fifty-move window only single reversible moves
+    /// repeat a position, so the opponent's pieces must be back where they
+    /// were, the hash difference must be a cuckoo entry, and the way between
+    /// its two squares must be free. The move it finds is legal: the position
+    /// it leads to has occurred with the same side to move.
+    pub fn upcoming_repetition(&self, keys: &[u64], ply: usize) -> bool {
+        let n = keys.len();
+        let end = (self.halfmove as usize).min(n);
+        if end < 3 {
+            return false;
+        }
+        let occ = self.occ();
+        // Hash change made by the opponent's moves, side to move left out.
+        let mut other = self.hash ^ keys[n - 1] ^ ZOBRIST.side;
+        for i in (3..=end).step_by(2) {
+            other ^= keys[n - i + 1] ^ keys[n - i] ^ ZOBRIST.side;
+            if other != 0 {
+                continue;
+            }
+            let earlier = keys[n - i];
+            let diff = self.hash ^ earlier;
+            let (h1, h2) = (cuckoo_h1(diff), cuckoo_h2(diff));
+            let slot = if cuckoo_key(h1) == diff {
+                h1
+            } else if cuckoo_key(h2) == diff {
+                h2
+            } else {
+                continue;
+            };
+            let sq = cuckoo_squares(slot);
+            if between(sq & 63, sq >> 6) & occ != 0 {
+                continue;
+            }
+            if i <= ply || (i + 2..=end).step_by(2).any(|j| keys[n - j] == earlier) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Key of this position in the hash table.
+    #[inline(always)]
+    pub fn table_key(&self) -> u64 {
+        self.hash ^ counter_key(self.halfmove as usize)
+    }
+
+    /// `table_key` of the position `mv` leads to.
+    #[inline(always)]
+    pub fn table_key_after(&self, mv: Move) -> u64 {
+        let resets = mv.is_capture() || self.pieces[PAWN] & bit(mv.from()) != 0;
+        self.key_after(mv) ^ counter_key(if resets { 0 } else { self.halfmove as usize + 1 })
     }
 
     /// Pass the turn. Only valid when not in check.

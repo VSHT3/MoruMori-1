@@ -40,6 +40,10 @@ pub struct Engine {
     clock: Arc<AtomicI64>,
     /// Plies played before the last `go`; fewer means a new game.
     clock_plies: usize,
+    /// The node clock's time for one `movestogo` period, and the moves that
+    /// were left in it at the last `go`: more now means a new period.
+    clock_period: u64,
+    clock_to_go: u64,
     running: Option<JoinHandle<()>>,
 }
 
@@ -58,6 +62,8 @@ impl Engine {
             node_time: 0,
             clock: Arc::new(AtomicI64::new(i64::MIN)),
             clock_plies: 0,
+            clock_period: 0,
+            clock_to_go: 0,
             running: None,
         }
     }
@@ -143,9 +149,11 @@ impl Engine {
     /// rate, and the engine keeps the game's clock itself, starting from the
     /// GUI's time at the first `go` and adding the increment after each
     /// move, so a match is immune to machine load; the GUI's clock is only a
-    /// safety net (give it room, e.g. fastchess `timemargin`). For clocks
-    /// with an increment; a `movestogo` period is not refilled. Returns the
-    /// clock, increment and rate for charging the search afterwards.
+    /// safety net (give it room, e.g. fastchess `timemargin`). A clock such
+    /// as 40 moves in 10 seconds is refilled when the GUI's `movestogo` goes
+    /// up again. A node clock that has run out is not reported: the debt is
+    /// carried over, so look at the time left in the games as well. Returns
+    /// the clock, increment and rate for charging the search afterwards.
     fn node_clock(&mut self, limits: &mut Limits) -> Option<(Arc<AtomicI64>, u64, u64)> {
         if self.node_time == 0 {
             return None;
@@ -155,14 +163,20 @@ impl Engine {
         let stm = self.pos.stm;
         let gui_time = limits.time[stm]?;
         let plies = self.history.len();
+        let to_go = limits.movestogo.unwrap_or(0);
         if plies <= self.clock_plies {
             self.clock.store(i64::MIN, Relaxed);
         }
-        self.clock_plies = plies;
         let left = match self.clock.load(Relaxed) {
-            i64::MIN => gui_time as i64,
+            i64::MIN => {
+                self.clock_period = gui_time;
+                gui_time as i64
+            }
+            left if to_go > self.clock_to_go => left + self.clock_period as i64,
             left => left,
         };
+        self.clock_plies = plies;
+        self.clock_to_go = to_go;
         self.clock.store(left, Relaxed);
         limits.time[stm] = Some(left.max(1) as u64);
         Some((self.clock.clone(), limits.inc[stm], self.node_time))

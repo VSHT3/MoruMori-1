@@ -448,7 +448,7 @@ fn sibling(
             // best score add up to what the move gives away. For a move the
             // search turned down that is a bound: it loses at least this.
             let loss =
-                worker.sh.tt.probe(pos.key_after(mv), 1).map_or(SIBLING_UNKNOWN_LOSS, |e| best_score + e.score);
+                worker.sh.tt.probe(pos.table_key_after(mv), 1).map_or(SIBLING_UNKNOWN_LOSS, |e| best_score + e.score);
             (-(loss.clamp(0, 3000) as f64) / cfg.sibling_temp as f64).exp()
         };
         total += weights[i];

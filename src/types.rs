@@ -158,7 +158,7 @@ impl Move {
 pub const MAX_MOVES: usize = 256;
 
 /// How many moves `MoveList` may write past the last one.
-const SPARE: usize = if cfg!(avx512) { 32 } else { 4 };
+const SPARE: usize = if cfg!(avx512) { 32 } else { 8 };
 
 #[cfg(avx512)]
 static SQUARES: [u8; 64] = {
@@ -251,6 +251,15 @@ impl MoveList {
             let p = self.moves.as_mut_ptr();
             std::ptr::swap(p.add(a), p.add(b));
         }
+    }
+    /// The moves from `i` on, eight of them readable whatever `len` is: those
+    /// past the last one are made to be `Move::NONE`.
+    #[cfg(target_feature = "avx2")]
+    #[inline(always)]
+    pub fn padded(&mut self) -> *const Move {
+        const { assert!(SPARE >= 8) };
+        unsafe { self.moves.as_mut_ptr().add(self.len).cast::<[Move; 8]>().write([Move::NONE; 8]) };
+        self.moves.as_ptr().cast()
     }
     #[inline(always)]
     pub fn as_slice(&self) -> &[Move] {

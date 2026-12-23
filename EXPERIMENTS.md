@@ -206,7 +206,8 @@ marked *uncertain*.
 
 ### Two changes to the window at the root (2026-12-21, the search of 0.2.9)
 
-- What and why: after public changes in two strong engines, written anew.
+- What and why: after public changes in Stockfish (5c93616a, the first) and
+  Reckless (#1108, the second), written anew.
   `asp-raise`: a fail high also lifts the lower bound of the next window.
   `asp-stable`: the first window up to 5 cp narrower while the best move
   stays the same.

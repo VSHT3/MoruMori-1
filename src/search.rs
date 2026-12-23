@@ -1571,7 +1571,9 @@ impl Worker {
                             // The moves still to come have less history,
                             // unless this one was put before them for
                             // another reason.
-                            picker.skip_quiets = mv != killer && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
+                            picker.skip_quiets = mv != killer
+                                && at.danger.stake(pt, mv.from(), mv.to()) <= 0
+                                && !(f_fut_attack() != 0 && at.danger.attacks_dearer(pt, mv.to()));
                             continue;
                         }
                     }
@@ -1587,13 +1589,21 @@ impl Worker {
                 } else {
                     // A capture that cannot come near alpha even if it wins the piece.
                     if !in_check && !checks && near && !mv.is_promo() && alpha < MATE_IN_MAX {
-                        let hope = static_eval + cfut_base() + cfut_mult() * reach / PLY + SEE_VALUE[victim(pos, mv)] + hist / 8;
+                        let mut allowance = cfut_base() + cfut_mult() * reach / PLY + hist / 8;
+                        if f_cfut_floor() != 0 {
+                            allowance = allowance.max(0);
+                        }
+                        let hope = static_eval + allowance + SEE_VALUE[victim(pos, mv)];
                         if hope <= alpha {
                             continue;
                         }
                     }
                     self.sh.tt.prefetch(pos.table_key_after(mv));
-                    if near && !pos.see_ge(mv, -see_noisy() * depth - hist * see_hist() / 1024) {
+                    let mut least_gain = -see_noisy() * depth - hist * see_hist() / 1024;
+                    if f_see_floor() != 0 {
+                        least_gain = least_gain.min(0);
+                    }
+                    if near && !pos.see_ge(mv, least_gain) {
                         continue;
                     }
                 }

@@ -296,6 +296,13 @@ params! {
     tm_stability = 5, 0, 10, 0.5;
     tm_nodes = 139, 80, 220, 7.0;
 
+    // Capture futility: a capture's bad history never takes off more than the
+    // allowance itself.
+    f_cfut_floor = 0, 0, 1;
+    // Captures: bad history never asks for more than an even exchange.
+    f_see_floor = 0, 0, 1;
+    // A quiet that attacks a dearer piece does not end the quiets behind it.
+    f_fut_attack = 0, 0, 1;
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     f_killer = 1, 0, 1;

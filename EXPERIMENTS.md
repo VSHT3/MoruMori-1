@@ -1361,6 +1361,28 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   speaks for removing them.
 - Verdict: nothing adopted, nothing removed.
 
+### Three rules counted before they are built (2026-12-23)
+
+- Date: 2026-12-23. Alex's agent. Base `b28f9a2`.
+- What and why: three rules had been taken out because their form or numbers
+  were another engine's. Whether anything belongs there was counted anew, by
+  forked copies of the search in our own self-play: 60 games to derive, 45
+  others to confirm, lines written first. Tables in `notes-origin.md`.
+- ProbCut's confirming search: two plies do, and none once quiescence stands
+  200 above the bar. Saves 59.0 +/- 1.2% of the nodes of these searches,
+  wrong in 0.051% against 0.037% (+0.014 +/- 0.017); whole iterations -0.7 +/-
+  0.4% nodes, agreement with long searches +0.2 +/- 0.2%.
+  Open: built as `probcut_look` (0 = off), not yet played.
+- A larger lesson for a quiet that cut after a second look: at equal history
+  its lead over late moves that held at once was +0.112 +/- 0.066 log odds in
+  the first games, below the line, and the size derived there did not hold
+  on the others. Rejected (offline).
+- A least depth for the hash move on a principal variation: 1, 2 or 3 plies
+  change the agreement of 1,825 iterations with long searches by -0.05, +0.05
+  and -0.05%, +/- 0.2. Rejected (offline).
+- Code: `own/three-rules`; the counting tool and the two rejected switches on
+  `own/three-count`.
+
 ### Two new searches written as a whole (2026-12-22)
 
 - Date: 2026-12-22. Alex's agent.

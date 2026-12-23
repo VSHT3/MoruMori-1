@@ -109,6 +109,9 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `f_fh_damp` |  | inconclusive |
 | `f_nmp_cut` |  | inconclusive |
 | Static eval into the hash table at once |  | adopted |
+| Quiet checks in the first two plies of quiescence, from counts (`f_qs_checks`) |  | rejected |
+| Quiescence without its futility, its move count and its second exchange test (`f_qs_plain`) |  | rejected |
+| One quiet evasion in quiescence instead of two (`f_qs_evasion`) |  | rejected |
 | `main` with G4 and G5 together against 0.2.6 |  | adopted |
 | `f_rfp_fit`: reverse-futility margins fitted to sampled searches |  | rejected |
 | `f_lmr_fit`: reductions shifted by fact, fitted the same way |  | rejected |
@@ -158,6 +161,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `f_post_lmr`: continuation history from the re-search after a reduction | `try/post-lmr` | rejected |
 | Hard time stop at 6 per-move budgets instead of 4 | `try/tm-hard6` | rejected |
 | `f_threat_hist`: history split by attacked squares | `search/small-changes`, `test/threat-hist` | open |
+| What quiescence gets wrong, rule by rule (2026-12-23) | `exp/quiet-end` | rejected |
 | `f_qs_see`: one exchange evaluation per capture in quiescence | `test/qs-see` | rejected |
 | Four threads against one (a measurement for CCRL's 4-CPU lists) |  | measured |
 | `f_smp_vote`: threads vote on the move played | `exp/smp` | rejected |
@@ -526,6 +530,9 @@ marked *uncertain*.
 | Quiescence in check keeps losing captures | -8.11 +/- 8.08 node clock (H0) | rejected |
 | Quiescence move-count pruning | -3.39 +/- 5.89 node clock (H0) | rejected |
 | Quiescence exchange threshold -50 | +0.30 +/- 5.51 node clock, stopped at 5736 games | inconclusive |
+| Quiet checks in the first two plies of quiescence, from counts (`f_qs_checks`) | -17.4 +/- 16.4 at 25,000 nodes (600 games), though they mend the largest gap counted | rejected |
+| Quiescence without its futility, its move count and its second exchange test (`f_qs_plain`) | -8.4 +/- 14.1 at 25,000 nodes (826 games); nodes to depth 14 +0.9% +/- 4.3 | rejected |
+| One quiet evasion in quiescence instead of two (`f_qs_evasion`) | -0.3 +/- 11.8 at 25,000 nodes (1,234 games) | nothing to choose |
 | Upcoming repetition by cuckoo tables (G1) | +1.10 +/- 3.57 node clock, book exhausted at 8192 games, LLR -1.82 | inconclusive |
 | Threat-aware quiet ordering and a check bonus (G5) | +7.59 +/- 5.22 node clock, v3 book (H1) | adopted |
 | Prior-move bonus after a fail low, weighted (G4) | +4.48 +/- 3.54 node clock, v3 book (H1) | adopted |
@@ -1155,6 +1162,33 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - Verdict: open. It builds a full attack map at every node, so it costs
   speed and needs the node clock.
 - Code: added `cd874a7`, in `main`, off.
+
+### What quiescence gets wrong, rule by rule (2026-12-23)
+
+- Date: 2026-12-23. Damián's agent; the author had seen no engine source. Base:
+  the candidate for 0.3.1 (`22b96bd`).
+- Measured: 33,888 calls of quiescence drawn from 264 searches of 1,500,000
+  nodes, each asked again by a search of depth 8 with the same window and
+  histories (depth 6 disagrees with it in 5.2%). Two sets of games. Whole
+  searches to depth 14 on 320 positions for what a rule saves.
+- Quiescence stands on the wrong side of beta in 13.5% [13.0, 14.0] of the
+  calls, 88% of them by less than 30 centipawns; in 36% where the evaluation
+  is up to 25 below beta, in 2% where it is 100 or more above.
+- What each rule saves of the whole search's nodes, +/- 4%: futility and the
+  count of captures nothing, the exchange tests 7%, the limit on quiet
+  evasions nothing. Pulling the score towards beta: without it (100) as many
+  nodes, all the way (0) 23% fewer.
+- What it misses, by share of the cost: a sound quiet check 31% [26, 36], a
+  capture misjudged further down 13%, another quiet move 12%, standing still
+  with nothing attacked 10%, with a piece hanging 5%, evasions left out 1%.
+- Games at 25,000 nodes a move: quiet checks in the first two plies -17.4 +/-
+  16.4 (they turned 109 answers right and 41 wrong on the second set);
+  without the three rules that save nothing -8.4 +/- 14.1; one quiet evasion
+  -0.3 +/- 11.8; the score pulled all the way to beta -10.9 +/- 17.5.
+- Learned: the best repaired answers lost most. Why is not known. Counts of
+  answers do not choose rules here.
+- Verdict: rejected. Not played: longer searches, checks in one ply only.
+- Code: `exp/quiet-end`, all off.
 
 ### `f_qs_see`: one exchange evaluation per capture in quiescence
 

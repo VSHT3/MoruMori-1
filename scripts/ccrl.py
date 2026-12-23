@@ -120,8 +120,12 @@ def bench(executable):
 
 
 def speed(folder, rounds):
-    """Speed of every build in `folder` that runs here against the safe one, in turns."""
-    found = {b: exe for b in BUILDS for exe in sorted(Path(folder).rglob(stem(b) + '.exe'))[:1] if runs_here(exe)}
+    """Speed of every build in the ZIPs under `folder` that runs here against the safe one, in turns."""
+    for file in sorted(Path(folder).rglob('*.zip')):
+        with ZipFile(file) as archive:
+            archive.extractall(folder)
+    found = {b: exe for b in BUILDS for exe in [Path(folder).resolve() / (stem(b) + '.exe')]
+             if exe.exists() and runs_here(exe)}
     nps = {b: [] for b in found}
     for i in range(int(rounds) + 1):
         order = list(found) if i % 2 else list(found)[::-1]

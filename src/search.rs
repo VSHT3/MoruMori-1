@@ -1726,6 +1726,10 @@ impl Worker {
             };
         }
 
+        // Moves were left out for not beating the draw at hand, so that is all
+        // the table may be told of them: another path here may have no draw.
+        best_score = best_score.max(least);
+
         // A score far above beta from a shallow search is less certain than
         // its size suggests: pull it towards beta.
         if best_score >= beta && best_score.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
@@ -1779,7 +1783,7 @@ impl Worker {
                 self.learn_correction(pos, ply, best_score - static_eval, depth);
             }
         }
-        best_score.max(least)
+        best_score
     }
 
     /// Iterative deepening from `pos`. `self.keys` must already hold the
@@ -2086,6 +2090,57 @@ mod count_tests {
             w.root_depth = depth.max(1);
             let score = w.search(&pos, -3000, 3000, depth, 3, false);
             assert!(score >= 0, "depth {depth}: {score}");
+        }
+    }
+
+    /// `pos` as it stands after a piece of the side to move went out by the
+    /// reverse of `back` and the other side marked time, with the hashes of
+    /// the positions before it: `back` repeats the first of them.
+    fn after_a_shuffle(pos: &Position, back: Move) -> Option<(Position, Vec<u64>)> {
+        let quiet = |p: &Position, from: usize, to: usize| {
+            p.legal_moves().as_slice().iter().copied().find(|m| *m == Move::new(from, to, QUIET))
+        };
+        let mut first = *pos;
+        first.make(back);
+        for wait in first.legal_moves().as_slice().iter().filter(|m| m.flag() == QUIET) {
+            let line = [(wait.from(), wait.to()), (back.to(), back.from()), (wait.to(), wait.from())];
+            let (mut p, mut keys) = (first, Vec::new());
+            let played = line.iter().all(|&(from, to)| {
+                keys.push(p.hash);
+                quiet(&p, from, to).inspect(|&m| p.make(m)).is_some()
+            });
+            if played && p.hash == pos.hash && p.upcoming_repetition(&keys, 3) {
+                return Some((p, keys));
+            }
+        }
+        None
+    }
+
+    /// The table keeps no bound that is true only of the path: a node that can
+    /// repeat leaves moves out as no better than the draw, which says nothing
+    /// about how far below it they are.
+    #[test]
+    fn a_draw_at_hand_leaves_a_true_bound() {
+        crate::tests::init();
+        for (fen, back, depth) in [
+            ("8/8/1P2k3/8/1R4K1/6P1/8/2r5 b - - 0 43", "e6d5", 1),
+            ("4kr1r/8/4p1p1/p5P1/3R4/1P6/1P4Rb/1K6 w - - 0 57", "b1a1", 1),
+            ("2r2b1r/3kpp2/1P2q2p/2B2p1P/3P1P2/4P3/4R2R/1b2K2B w - - 0 47", "e1d1", 2),
+            ("1r6/8/2p5/K2p4/8/5p2/7k/4R3 w - - 0 17", "a5a4", 2),
+            ("2r5/1K4k1/1P6/3R4/8/6P1/8/8 b - - 0 19", "g7f6", 3),
+        ] {
+            let start = Position::from_fen(fen).unwrap();
+            let (pos, keys) = after_a_shuffle(&start, start.parse_move(back).unwrap()).unwrap();
+            let look = |keys: &[u64]| {
+                let mut w = Worker::new(0, Shared::new(1, 1));
+                w.keys.extend_from_slice(keys);
+                w.root_depth = depth;
+                let score = w.search(&pos, -3000, 3000, depth, 3, false);
+                (score, w.sh.tt.probe(pos.table_key(), 3).unwrap())
+            };
+            let (worth, _) = look(&[]);
+            let (_, left) = look(&keys);
+            assert!(left.bound != BOUND_UPPER || left.score >= worth, "{fen}: at most {}, worth {worth}", left.score);
         }
     }
 

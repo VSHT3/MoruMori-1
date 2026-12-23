@@ -1517,8 +1517,6 @@ impl Worker {
         let mut picker = Picker::new(tt_move, killer, false);
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
-        // The move being searched has had a second, deeper look.
-        let mut twice = false;
         let mut seen = 0usize;
         let mut tried = 0usize;
         let mut raised = 0;
@@ -1627,7 +1625,6 @@ impl Worker {
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
             let mut score = 0;
-            twice = false;
 
             // ----- How deep is the first look? -----
             let spared = own_look + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
@@ -1671,7 +1668,6 @@ impl Worker {
                         new_depth -= (score < best_score + again_shallower()) as i32;
                     }
                     if d < new_depth {
-                        twice = true;
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
                     }
                 }
@@ -1753,9 +1749,6 @@ impl Worker {
             if !best_move.is_noisy() {
                 self.stack[s].killer = best_move;
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
-                // Of two moves the tables rate alike, the one that cut only
-                // after a second look cuts more often again.
-                let bonus = bonus + bonus * again_lesson() * twice as i32 / 100;
                 let malus = lesson(malus_mult(), malus_sub(), malus_max());
                 self.learn_quiet(pos, best_move, &at, bonus);
                 for &q in &quiets[..n_quiets] {

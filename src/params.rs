@@ -71,8 +71,6 @@ params! {
     hist_mult = 416, 100, 900, 25.0;
     hist_sub = 229, -200, 700, 30.0;
     hist_max = 2348, 1000, 5000, 160.0;
-    // Percent added to the lesson of a quiet that cut after a second look.
-    again_lesson = 0, 0, 400;
     malus_mult = 433, 100, 900, 25.0;
     malus_sub = 200, -200, 700, 30.0;
     malus_max = 2230, 800, 5000, 160.0;

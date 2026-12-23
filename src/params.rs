@@ -303,6 +303,14 @@ params! {
     tm_soft = 98, 30, 120, 4.0;
     tm_stability = 5, 0, 10, 0.5;
     tm_nodes = 148, 80, 220, 7.0;
+    // More time the more often the best move has changed of late (percent of
+    // the budget for each change, fading by 0.7 an iteration) and the more
+    // legal moves there are.
+    f_stop_rule = 0, 0, 1;
+    tm_changes = 50, 0, 200, 12.0;
+    // Print what the time manager could know after every iteration, for
+    // scripts/stop_rule.py.
+    tm_log = 0, 0, 1;
 
     // More than one thread: play the move the threads vote for.
     f_smp_vote = 0, 0, 1;

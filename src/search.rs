@@ -1706,6 +1706,9 @@ impl Worker {
                         self.update_pv(ply, mv);
                     }
                     if root {
+                        if tm_log() != 0 && mv != self.root_best {
+                            println!("info string change {} {}", self.nodes, mv.to_uci());
+                        }
                         self.root_best = mv;
                         self.root_score = score;
                         self.root_pv.clear();
@@ -1885,6 +1888,8 @@ impl Worker {
         }
         let max_depth = limits.depth.unwrap_or(MAX_PLY as i32 - 2).min(MAX_PLY as i32 - 2);
         let mut stability = 0;
+        // How often the best move has changed, fading with every iteration.
+        let mut changes = 0.0;
         let mut prev_best = Move::NONE;
         let mut last_score = NO_SCORE;
         // Scores of the last iterations, for `limits.settle`.
@@ -1903,6 +1908,8 @@ impl Worker {
                 beta = (result.score + delta).min(INF);
             }
             let mut reduction = 0;
+            let before = if tm_log() != 0 { self.root_nodes.clone() } else { Vec::new() };
+            let (mut lows, mut highs) = (0, 0);
             let score = loop {
                 let v = self.search(pos, alpha, beta, (depth - reduction).max(1), 0, false);
                 if self.stopped {
@@ -1912,9 +1919,11 @@ impl Worker {
                     beta = (alpha + beta) / 2;
                     alpha = (v - delta).max(-INF);
                     reduction = 0;
+                    lows += 1;
                 } else if v >= beta {
                     beta = (v + delta).min(INF);
                     reduction = (reduction + 1).min(3);
+                    highs += 1;
                 } else {
                     break v;
                 }
@@ -1944,11 +1953,30 @@ impl Worker {
                     self.print_info(depth, score, "", &self.pv[..self.pv_len[0]]);
                     printed = self.pv[..self.pv_len[0]].first().copied().unwrap_or(self.root_best);
                 }
+                changes *= 0.7;
                 if result.best == prev_best {
                     stability += 1;
                 } else {
                     stability = 0;
+                    changes += 1.0;
                     prev_best = result.best;
+                }
+                if tm_log() != 0 {
+                    let spent = |m: Move| self.root_nodes[m.from_to()];
+                    let other = legal.as_slice().iter().copied().filter(|&m| m != result.best).max_by_key(|&m| spent(m));
+                    let other = other.unwrap_or(result.best);
+                    println!(
+                        "info string iter {depth} {} {score} {} {} {} {} {} {lows} {highs} {} {} {}",
+                        self.nodes,
+                        result.best.to_uci(),
+                        spent(result.best),
+                        spent(result.best) - before[result.best.from_to()],
+                        other.to_uci(),
+                        spent(other),
+                        self.stack[SS].static_eval,
+                        self.correction(pos, 0),
+                        legal.len,
+                    );
                 }
                 if managed {
                     let frac = self.root_nodes[result.best.from_to()] as f64 / self.nodes.max(1) as f64;
@@ -1960,6 +1988,10 @@ impl Worker {
                         // last iteration and against the previous search.
                         let fall = |before: i32| if before.abs() < MATE_IN_MAX { (before - score) as f64 } else { 0.0 };
                         scale *= (0.86 + 0.010 * fall(last_score) + 0.025 * fall(self.prev_score)).clamp(0.81, 1.5);
+                    }
+                    if f_stop_rule() != 0 {
+                        // 38 keeps the average use of the budget as it was.
+                        scale *= (1.0 + tm_changes() as f64 / 100.0 * changes) * (legal.len as f64 / 38.0).sqrt();
                     }
                     if self.spent_ms() as f64 >= soft_ms as f64 * scale {
                         break;

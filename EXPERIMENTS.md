@@ -1332,6 +1332,64 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 | Per-move budget `t / 18` instead of `t / 22` (no `movestogo`) | +2.61 +/- 6.61 node clock 60+0.6, 2,000 games | inconclusive, not in `main` |
 | `Move Overhead` 10 against 60 at 1+0.01 | 71 of 500 games lost on time at 10, none at 60 | adopted: default 30 |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
+| `f_stop_rule` (more time after changes of the best move and with many legal moves) | offline, on fresh positions, worth 4.3 +/- 2.1 (one standard error) percent more time; -16.1 +/- 19.2 in 218 games, node clock 10+0.1 | open: needs a match |
+
+### `f_stop_rule`: when to stop, measured move by move
+
+- Date: 2026-12-23 (Damián's agent).
+- What and why: the factors on the soft limit were made by hand. When does
+  another iteration change the move, what is that worth, and what tells?
+- Measured: 11,478 positions of our own games, one or two a game, up to
+  400 centipawns from level (`scripts/stop_rule.py`). Each after one move
+  pair played by the engine, so with the hash table and last score of a
+  game; then one search of 1,600,000 nodes with every iteration logged, 16
+  times a budget of 100,000. At 1,300 nodes a millisecond that is about four
+  average moves at 10+0.1 and less than one at 60+0.6, so nothing here was
+  seen at long clocks. Every move held after 15,000 nodes was judged by its
+  own search of 800,000 nodes with empty tables, in expected score
+  (a logistic curve of 85 centipawns, from our own games). A rule's loss is
+  the expected score a move costs against the long search's move, at equal
+  average nodes within three bands of the score.
+- Result, percent of expected score a move, mean of ten budgets from 40,000
+  to 320,000 nodes (+/- is one standard error in this entry):
+  - 62% of the positions hold one move from 15,000 nodes to the end.
+  - Loss at 100,000 nodes: no rule (stop at the first iteration past a fixed
+    budget) 0.445, today's rule 0.325, the new one 0.312, a rule that knows
+    the last move 0.013. At 254,000: 0.239, 0.157, 0.140, 0.002.
+  - Today's rule against none: +0.101 +/- 0.007, as much as 70% more time.
+    Its two parts, the share of nodes and the stability, are the best signals
+    alone. The fall of the score tells little by itself.
+  - Twenty signals tried on top of it. The most any adds is +0.007 +/- 0.002
+    (nodes on the second move) and +0.006 +/- 0.003 (legal moves; the best
+    move's share, weighted more). Correction size, distance from the
+    evaluation, an expected reply, check and recapture add nothing.
+  - The new rule: today's factor times (1 + changes / 2) times
+    sqrt(legal moves / 38), where changes counts the changes of the best move
+    and fades by 0.7 an iteration. On the 6,500 positions it was chosen on
+    +0.018 +/- 0.004; on 4,952 fresh ones **+0.0077 +/- 0.0041**, worth 4.3%
+    +/- 2.1% more time, or about 7 +/- 3.5 Elo by our own match at half
+    the node rate (10+0.1, v4) [inference]. With the tighter hard stop of
+    `movestogo` nothing is left: +0.001 +/- 0.003.
+  - Bias: the judge shares its evaluation with the player. 0.2.9, with
+    another network and search, judged 3,965 of the positions again: all
+    losses are about a quarter smaller, today's rule against none is the same
+    (+0.093), the new rule keeps two thirds of its gain (+0.0095 +/- 0.0050
+    against +0.0144).
+  - Average use of the same budget: 1.01 to 1.03 of today's from 100,000
+    nodes in the simulation, but 2 to 3% less of the clock in the games
+    below: it saves late in the game, where nothing is left to buy with it.
+  - Games, the switch on against off in one build, node clock 10+0.1,
+    `NodeTime` 1300, Hash 32, v4: **-16.1 +/- 19.2** (95%), 218 games,
+    49 / 58 / 111, Ptnml [0, 24, 70, 14, 0], no time losses. (155 of them
+    with 40 in place of 38.) Far too few to see a gain of this size, but
+    they do not support one.
+- Learned: a simulation that let a stopped search see the move of a later
+  iteration made the bolder rules look two to eight times as good. And the
+  grid was twice as kind to its winner as fresh positions were.
+- Verdict: open. Off, bench unchanged. What it can still give is small; the
+  largest part of the loss is not told by anything the search knows.
+- Code: `exp/stop-rule`, `f_stop_rule`, `tm_changes`; `tm_log` prints the
+  iterations.
 
 ### `f_tm_fall`: scale the soft limit by the fall of the score
 

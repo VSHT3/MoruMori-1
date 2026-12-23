@@ -112,6 +112,8 @@ pub struct Limits {
     /// Node clock: count this many nodes, summed over all threads, as one
     /// millisecond (0: the wall clock).
     pub node_time: u64,
+    /// When the clock began to run, if that was before the search did.
+    pub start: Option<Instant>,
     /// Data generation only: end the search early once the root is settled.
     pub settle: Option<Settle>,
 }
@@ -905,6 +907,9 @@ impl Worker {
     fn check_stop(&mut self) {
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         if self.sh.stop.load(Relaxed) {
+            if smp_late() != 0 && self.id == 1 {
+                std::thread::sleep(std::time::Duration::from_millis(smp_late() as u64));
+            }
             self.stopped = true;
         } else if self.id == 0
             && (self.nodes >= self.node_limit
@@ -1819,7 +1824,7 @@ impl Worker {
     /// hashes of the earlier game positions.
     pub fn iterate(&mut self, pos: &Position, limits: &Limits) -> SearchResult {
         let main = self.id == 0;
-        self.start = Instant::now();
+        self.start = limits.start.unwrap_or_else(Instant::now);
         self.node_time = limits.node_time;
         self.nodes = 0;
         self.stopped = false;
@@ -2020,8 +2025,10 @@ impl Worker {
 }
 
 /// Run a search on all workers; the first is the main thread and decides
-/// when to stop. Returns its result.
-pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits) -> SearchResult {
+/// when to stop. Its result goes to `answer` at once: a helper that the
+/// operating system keeps from running must not cost time on the clock. The
+/// function returns the result when the helpers have ended too.
+pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     let sh = workers[0].sh.clone();
     sh.tt.new_search();
     for n in &sh.nodes {
@@ -2047,12 +2054,15 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits) -> SearchResu
         }
         sh.stop.store(true, Relaxed);
         if f_smp_vote() == 0 || handles.is_empty() {
+            answer(&SearchResult { nodes: sh.total_nodes(), ..result });
             return result;
         }
         let mut all = vec![result];
         all.extend(handles.into_iter().map(|h| h.join().expect("search thread panicked")));
         let pick = vote(&all);
-        all.swap_remove(pick)
+        let result = all.swap_remove(pick);
+        answer(&SearchResult { nodes: sh.total_nodes(), ..result });
+        result
     });
     SearchResult { nodes: sh.total_nodes(), ..result }
 }

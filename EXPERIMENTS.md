@@ -110,6 +110,43 @@ marked *uncertain*.
 | Four rules of the new search that looked unsound, repaired together (`test/v2b-sound`): capture futility below alpha, exchange limit above zero, quiets skipped after one that attacks, a forced repetition below a draw | -4.4 +/- 4.9, node clock 10+0.1 (4,000 games, H0) | rejected; try again after the next tune |
 | `search/v2a` without depth limits on pruning (`test/v2a-uncapped`), four changes at once | -50.8 [-79.5, -22.8] at 400,000 nodes (93 pairs) | rejected as a package; the parts not known |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
+| Doubtful evidence takes no depth (`exp/plain-evidence`): no evaluation after the move and no child's hash bound in the reductions, part plies rounded for the move, stricter hash cuts | arm 1 -9.6 +/- 5.1 node clock 10+0.1 (3,800 games), -8.3 [-19.7, +3.2] at 400,000 nodes; arm 2 (keeps the two signals) -5.6 [-16.6, +5.3] | rejected |
+| A near miss is evidence (`exp/near-miss`): a second look at moves that only just failed, less malus for them, the closest kept in the hash table | the group -27.9 [-53.6, -2.4] at 400,000 nodes (100 pairs); the hash hint alone 0.0 [-10.7, +10.7] (450 pairs) | rejected |
+| The new search (`tune/v3-A`) against the strongest other search with our network | -40.2 [-60.6, -20.0] at 400,000 nodes (139 pairs); before depth-counts -58.9 [-78.3, -39.8] on the same openings; difference +18.7 +/- 27.3 | measurement |
+| Tracing single wrong moves of two good searches | meaningless changes repair 41 to 56 of 112 errors | only finds gross faults |
+
+### A near miss is evidence, and what tracing single moves can tell
+
+- Date: 2026-12-23. Alex's agent.
+- What and why: the new search still loses to the strongest other search
+  carrying our network, by 40.2 [20.0, 60.6] at 400,000 nodes a move (139
+  pairs, caelestia, Hash 64, measurement only). In 36 of the lost games every
+  position within 350 cp was searched from an empty table by both, and where a
+  deeper look by both showed a clear mistake it was traced to the rule that
+  caused it.
+- Table (ours / theirs, on the same positions): 112 / 110 clear mistakes; a
+  late move given too little depth 51 / 39, by move number 3 to 8 32 / 15 and
+  past 8 17 / 20; no verdict 38 / 48; multi-cut 7 / 6; history pruning 4 / 0.
+- The lead: of the good moves looked at too shallowly 71% had missed alpha by
+  less than 10 cp, against 33% of the other failed looks at the same nodes.
+  Built as `near_margin`, `near_share`, `near_depth`, `near_most`,
+  `near_malus` and `near_hint`.
+- Result, 400,000 nodes a move against `tune/v3-A`: all together (margin 10,
+  half the depth back, from depth 8, malus 30%, hint 30) **-27.9 [-53.6,
+  -2.4]**, 100 pairs, stopped; the hint alone **0.0 [-10.7, +10.7]**, 450
+  pairs. Nodes to depth 14: second look x1.24, hint x0.92.
+- What it says about the method: five changes that mean nothing (an ordering
+  bonus of 9,000 for 8,542, a margin of 150 for 146) repaired 41 to 56 of the
+  112 mistakes and spoiled 9 to 27 of 77 good moves; the near-miss settings
+  repaired 43 to 55. Nearly half of such mistakes are coin flips. Tracing
+  found the flat ceilings because they were gross; it cannot tell two good
+  searches apart, and 40 Elo are only about 1.3 in 1,000 chances a move.
+- Also looked at: the last iteration cut off by the limit is used alike by
+  both (a new best move in 1.9% and 2.6% of 1,356 searches, better than the
+  old one in both); played moves are better than those from an empty table on
+  both sides (540 moves, no difference between them seen).
+- A trap on the way: the first 70 pairs of the match said -78, the next 69 -3.
+- Verdict: rejected. Code: `exp/near-miss` (all off), `test/near-hint`.
 
 ### `improving` also when the static evaluation reaches beta
 

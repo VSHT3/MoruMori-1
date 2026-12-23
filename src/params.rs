@@ -296,6 +296,11 @@ params! {
     tm_stability = 5, 0, 10, 0.5;
     tm_nodes = 139, 80, 220, 7.0;
 
+    // The last layer's weights are corrected during the search (src/online.rs),
+    // and this percentage of what they learn is added to the evaluation.
+    f_online = 0, 0, 1;
+    online_share = 100, 0, 200, 10.0;
+
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     f_killer = 1, 0, 1;

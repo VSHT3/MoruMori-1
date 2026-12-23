@@ -17,6 +17,8 @@
 use crate::attacks::{bishop_attacks, king_attacks, knight_attacks, pawn_attacks, rook_attacks};
 use crate::eval;
 use crate::nnue::{self, Accumulators};
+#[cfg(sparse_net)]
+use crate::online::{Online, Seen, UNSEEN};
 use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
@@ -203,7 +205,11 @@ pub struct Worker {
     node_limit: u64,
     stopped: bool,
     node_time: u64,
-    olog: Option<crate::olog::Log>,
+    #[cfg(sparse_net)]
+    online: Online,
+    /// What the last evaluation at each ply saw, for `online` to learn from.
+    #[cfg(sparse_net)]
+    seen: Box<[Seen]>,
 }
 
 /// Move a history entry towards `bonus`: steps shrink as it nears its limit.
@@ -747,7 +753,10 @@ impl Worker {
             node_limit: u64::MAX,
             stopped: false,
             node_time: 0,
-            olog: if id == 0 { crate::olog::Log::open() } else { None },
+            #[cfg(sparse_net)]
+            online: Online::new(),
+            #[cfg(sparse_net)]
+            seen: vec![UNSEEN; MAX_PLY + 8].into_boxed_slice(),
         }
     }
 
@@ -758,6 +767,8 @@ impl Worker {
         self.capt_hist.fill(0);
         self.cont_hist.fill(0);
         self.corr.fill(0);
+        #[cfg(sparse_net)]
+        self.online.clear();
     }
 
     /// Static evaluation of `pos` (the position at `ply`) for the side to
@@ -769,6 +780,14 @@ impl Worker {
             return value;
         }
         match nnue::network() {
+            #[cfg(sparse_net)]
+            Some(net) if f_online() != 0 => {
+                let (cp, bucket, out) = self.nnue.evaluate_open(net, pos, ply);
+                let full = self.online.correction(bucket, &out);
+                self.seen[ply] = Seen { key: pos.hash, bucket, out, full };
+                let added = (full * online_share() as f32 / 100.0) as i32;
+                (cp + added).clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1)
+            }
             Some(net) => self.nnue.evaluate(net, pos, ply),
             None => eval::evaluate(pos),
         }
@@ -886,33 +905,17 @@ impl Worker {
         }
     }
 
-    #[cold]
-    #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
-    fn log_node(&mut self, pos: &Position, ply: usize, raw: i32, stat: i32, score: i32, depth: i32, bound: u8, known: bool, pv: bool, asked: u32) {
-        let Some(net) = nnue::network() else { return };
-        let (bucket, cp, y, x) = self.nnue.hidden(net, pos, ply);
-        let taught = !(bound == BOUND_LOWER && score <= stat) && !(bound == BOUND_UPPER && score >= stat);
-        let flags = taught as u8 | (known as u8) << 1 | ((cp != raw) as u8) << 2 | (pv as u8) << 3;
-        let slots = self.corr_slots(pos, ply);
-        let faded = self.adjusted(pos, raw, 0);
-        let mut r = [0u8; 128];
-        r[0..8].copy_from_slice(&pos.hash.to_le_bytes());
-        r[8..12].copy_from_slice(&asked.to_le_bytes());
-        for (i, s) in slots.iter().enumerate() {
-            r[12 + 4 * i..16 + 4 * i].copy_from_slice(&(*s as u32).to_le_bytes());
+    /// Teach the last layer the same error, if the network was asked for this
+    /// visit to `pos`. An evaluation from the hash table leaves nothing to
+    /// learn from here, and its position has mostly been a lesson already.
+    #[cfg(sparse_net)]
+    fn learn_online(&mut self, pos: &Position, ply: usize, diff: i32) {
+        let seen = self.seen[ply];
+        if seen.key == pos.hash {
+            // What `online_share` kept back is not an error of the weights.
+            let kept_back = (seen.full * (100 - online_share()) as f32 / 100.0) as i32;
+            self.online.learn(seen.bucket, &seen.out, diff - kept_back);
         }
-        for (i, v) in [raw, faded, stat, score].into_iter().enumerate() {
-            r[36 + 2 * i..38 + 2 * i].copy_from_slice(&(v as i16).to_le_bytes());
-        }
-        r[44..52].copy_from_slice(&[depth.min(127) as u8, bound, bucket as u8, ply as u8, pos.stm as u8, flags, pos.halfmove as u8, 0]);
-        let nodes = self.nodes as u32;
-        let log = self.olog.as_mut().unwrap();
-        r[52..56].copy_from_slice(&log.search.to_le_bytes());
-        r[56..60].copy_from_slice(&nodes.to_le_bytes());
-        r[64..96].copy_from_slice(&y);
-        r[96..128].copy_from_slice(&x);
-        log.write(&r, || pos.fen());
     }
 
     fn check_stop(&mut self) {
@@ -1286,7 +1289,6 @@ impl Worker {
             static_eval = self.adjusted(pos, raw_eval, correction);
             eval = entry.map_or(static_eval, |e| e.sharpen(static_eval));
         }
-        let asked = self.olog.as_ref().map_or(0, |l| l.count);
         self.stack[s].static_eval = static_eval;
         // Our evaluation against the mover's own before its move: above zero,
         // the move into this node made things worse for the mover.
@@ -1789,11 +1791,6 @@ impl Worker {
             let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
             self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, depth, bound, keep_pv, ply);
 
-            if self.olog.is_some() && !in_check && !best_move.is_noisy() && best_score.abs() < MATE_IN_MAX {
-                let known = entry.is_some_and(|e| e.bound != BOUND_NONE);
-                self.log_node(pos, ply, raw_eval, static_eval, best_score, depth, bound, known, pv_node, asked);
-            }
-
             // Teach the correction tables how far off the static evaluation was.
             if !in_check
                 && !best_move.is_noisy()
@@ -1802,6 +1799,10 @@ impl Worker {
                 && best_score.abs() < MATE_IN_MAX
             {
                 self.learn_correction(pos, ply, best_score - static_eval, depth);
+                #[cfg(sparse_net)]
+                if f_online() != 0 {
+                    self.learn_online(pos, ply, best_score - static_eval);
+                }
             }
         }
         best_score
@@ -1826,9 +1827,6 @@ impl Worker {
         }
         if let Some(net) = nnue::network() {
             self.nnue.reset(net, pos);
-        }
-        if let Some(l) = &mut self.olog {
-            l.new_search();
         }
         let game_len = self.keys.len();
 
@@ -1967,9 +1965,6 @@ impl Worker {
                     }
                 }
             }
-        }
-        if let Some(l) = &mut self.olog {
-            l.flush();
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;

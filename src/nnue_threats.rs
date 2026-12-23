@@ -424,6 +424,20 @@ impl Accumulators {
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        self.with_input(net, pos, ply, |bucket, l1| net.centipawns(sparse::output(&net.heads[bucket], l1)))
+    }
+
+    /// `evaluate`, with the bucket and the second layer's outputs.
+    pub fn evaluate_open(&mut self, net: &Network, pos: &Position, ply: usize) -> (i32, usize, [u8; L2]) {
+        self.with_input(net, pos, ply, |bucket, l1| {
+            let (sum, out) = sparse::output_open(&net.heads[bucket], l1);
+            (net.centipawns(sum), bucket, out)
+        })
+    }
+
+    /// Hands `then` the bucket and the first layer's input of `pos` at `ply`.
+    #[inline(always)]
+    fn with_input<T>(&mut self, net: &Network, pos: &Position, ply: usize, then: impl FnOnce(usize, &sparse::Input) -> T) -> T {
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
         let mut l1 = sparse::Input::new();
         let from = [WHITE, BLACK].map(|persp| self.computed_from(ply, persp));
@@ -441,23 +455,7 @@ impl Accumulators {
                 }
             }
         }
-        let cp = sparse::output(&net.heads[bucket], &l1) * net.out_scale / (sparse::UNIT << 10);
-        // Never a score the search could mistake for a forced mate.
-        cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
-    }
-
-    /// Bucket, evaluation, and the outputs of the second and the first layer
-    /// for `pos` at `ply` (online-layer log).
-    pub fn hidden(&mut self, net: &Network, pos: &Position, ply: usize) -> (usize, i32, [u8; sparse::L2], [u8; 2 * L1]) {
-        let cp = self.evaluate(net, pos, ply);
-        let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
-        let mut l1 = sparse::Input::new();
-        for persp in [WHITE, BLACK] {
-            sparse::transform(&self.stack[ply].vals[persp], &mut l1, (persp ^ pos.stm) * (HIDDEN / 2));
-        }
-        let (y, x, sum) = sparse::hidden(&net.heads[bucket], &l1);
-        assert_eq!(cp as i64, sum * net.out_scale / (sparse::UNIT << 10));
-        (bucket, cp, y, x)
+        then(bucket, &l1)
     }
 
     /// One view's half of `evaluate`, when the two do not go together (one

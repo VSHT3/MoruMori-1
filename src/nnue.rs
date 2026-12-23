@@ -54,6 +54,8 @@ type Weight = i8;
 #[cfg(sparse_net)]
 #[path = "nnue_sparse.rs"]
 mod sparse;
+#[cfg(sparse_net)]
+pub use sparse::L2;
 
 #[cfg(all(threats, not(sparse_net)))]
 compile_error!("--features threats needs a format 3 network: build with MORUMORI_BUNDLE=<format 3 .nnue>");
@@ -96,6 +98,17 @@ pub struct Network {
     threat_weights: [[i8; THREAT_HIDDEN]; crate::threats::ROWS],
     /// Centipawns per unit of the network's output, in 1024ths.
     out_scale: i64,
+}
+
+#[cfg(sparse_net)]
+impl Network {
+    /// The last layer's sum in centipawns, never a score the search could
+    /// mistake for a forced mate.
+    #[inline(always)]
+    fn centipawns(&self, sum: i64) -> i32 {
+        let cp = sum * self.out_scale / (sparse::UNIT << 10);
+        cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
+    }
 }
 
 /// Division of a 64-bit value by a fixed positive number, done as a
@@ -850,6 +863,22 @@ impl Accumulators {
     /// (format 3).
     #[cfg(all(sparse_net, not(threats)))]
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        self.with_input(net, pos, ply, |bucket, l1| net.centipawns(sparse::output(&net.heads[bucket], l1)))
+    }
+
+    /// `evaluate`, with the bucket and the second layer's outputs.
+    #[cfg(all(sparse_net, not(threats)))]
+    pub fn evaluate_open(&mut self, net: &Network, pos: &Position, ply: usize) -> (i32, usize, [u8; L2]) {
+        self.with_input(net, pos, ply, |bucket, l1| {
+            let (sum, out) = sparse::output_open(&net.heads[bucket], l1);
+            (net.centipawns(sum), bucket, out)
+        })
+    }
+
+    /// Hands `then` the bucket and the first layer's input of `pos` at `ply`.
+    #[cfg(all(sparse_net, not(threats)))]
+    #[inline(always)]
+    fn with_input<T>(&mut self, net: &Network, pos: &Position, ply: usize, then: impl FnOnce(usize, &sparse::Input) -> T) -> T {
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
         let mut l1 = sparse::Input::new();
         for persp in [WHITE, BLACK] {
@@ -882,9 +911,7 @@ impl Accumulators {
                 sparse::transform(&e.vals[persp], &mut l1, base);
             }
         }
-        let cp = sparse::output(&net.heads[bucket], &l1) * net.out_scale / (sparse::UNIT << 10);
-        // Never a score the search could mistake for a forced mate.
-        cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
+        then(bucket, &l1)
     }
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.

@@ -434,6 +434,12 @@ pub fn output(head: &Head, l1: &Input) -> i64 {
 #[cfg_attr(avx512, allow(dead_code))]
 #[inline(always)]
 fn output_by_layers(head: &Head, l1: &Input) -> i64 {
+    output_open(head, l1).0
+}
+
+/// `output`, and the second layer's outputs it is the weighted sum of.
+#[inline(always)]
+pub fn output_open(head: &Head, l1: &Input) -> (i64, [u8; L2]) {
     let y1 = layer1(head, l1);
     #[repr(align(32))]
     struct Hidden([u8; 2 * L1]);
@@ -445,28 +451,14 @@ fn output_by_layers(head: &Head, l1: &Input) -> i64 {
         x.0[L1 + i] = ((y1[i] + 32) >> 6).clamp(0, 127) as u8;
     }
     let y2 = layer2(head, &x.0);
+    let mut out = [0; L2];
     let mut sum = 0i32;
     for i in 0..L2 {
-        sum += ((y2[i] + 32) >> 6).clamp(0, 127) * head.l3_w[i];
+        let y = ((y2[i] + 32) >> 6).clamp(0, 127);
+        out[i] = y as u8;
+        sum += y * head.l3_w[i];
     }
-    sum as i64 + head.l3_b as i64 + 16 * y1[L1 - 1] as i64
-}
-
-/// What `output` computes on the way, for the online-layer log: the second
-/// layer's outputs and the first layer's.
-pub fn hidden(head: &Head, l1: &Input) -> ([u8; L2], [u8; 2 * L1], i64) {
-    #[repr(align(32))]
-    struct Hidden([u8; 2 * L1]);
-    let y1 = layer1(head, l1);
-    let mut x = Hidden([0; 2 * L1]);
-    for i in 0..L1 {
-        let y = y1[i].clamp(-16383, 16383);
-        x.0[i] = ((y * y + (1 << (SQUARE_SHIFT - 1))) >> SQUARE_SHIFT).min(127) as u8;
-        x.0[L1 + i] = ((y1[i] + 32) >> 6).clamp(0, 127) as u8;
-    }
-    let y2 = layer2(head, &x.0).map(|y| ((y + 32) >> 6).clamp(0, 127) as u8);
-    let sum: i32 = y2.iter().zip(&head.l3_w).map(|(&y, w)| y as i32 * w).sum();
-    (y2, x.0, sum as i64 + head.l3_b as i64 + 16 * y1[L1 - 1] as i64)
+    (sum as i64 + head.l3_b as i64 + 16 * y1[L1 - 1] as i64, out)
 }
 
 /// The first layer over the blocks of `l1` that are not zero, with its bias.

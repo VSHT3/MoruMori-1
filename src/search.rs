@@ -140,7 +140,8 @@ struct Stack {
     extended: i32,
     /// Squares the opponent attacked when the move at this ply was chosen.
     threats: u64,
-    /// Beta cutoffs seen at this ply since the grandparent node was entered.
+    /// Beta cutoffs seen at this ply since the grandparent node was entered
+    /// (at the first ply: since the root was).
     cutoffs: i32,
     /// Effort the move at this ply was spared, while its reduced search runs.
     spared: i32,
@@ -1280,6 +1281,10 @@ impl Worker {
         self.stack[s + 1].excluded = Move::NONE;
         self.stack[s].extended = if root { 0 } else { previous.extended };
         self.stack[s + 2].cutoffs = 0;
+        if root {
+            // Nothing above the root starts the count for its children.
+            self.stack[s + 1].cutoffs = 0;
+        }
 
         if !root && !testing && !in_check && previous.static_eval != NO_SCORE {
             // A quiet move after which the evaluation swung towards the mover
@@ -2082,5 +2087,17 @@ mod count_tests {
             let score = w.search(&pos, -3000, 3000, depth, 3, false);
             assert!(score >= 0, "depth {depth}: {score}");
         }
+    }
+
+    /// The cutoffs that reduce later root moves are those of this look at the
+    /// root: what earlier ones left behind does not count.
+    #[test]
+    fn root_counts_its_own_cutoffs() {
+        crate::tests::init();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        w.root_depth = 3;
+        w.stack[SS + 1].cutoffs = 1000;
+        w.search(&Position::startpos(), -INF, INF, 3, 0, false);
+        assert!(w.stack[SS + 1].cutoffs < 1000);
     }
 }

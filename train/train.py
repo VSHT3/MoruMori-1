@@ -646,6 +646,7 @@ def fit_scale(score, result):
     return float(best)
 
 
+SLICE = 16384  # held-out positions evaluated at a time: no more than a batch, or they decide how much of the card a run needs
 LOOK_TERMS = 24  # positions look_ahead looks at after each one
 
 
@@ -1495,8 +1496,8 @@ def main():
         check_threats(finder, val[:2000], device)
         over = 0
         with torch.no_grad():
-            for i in range(0, n_val, 65536):
-                over += int(threat_overflow(finder, val[i: i + 65536]).sum())
+            for i in range(0, n_val, SLICE):
+                over += int(threat_overflow(finder, val[i: i + SLICE]).sum())
         print(f"threat inputs: {TH.FEATURES:,} per side"
               + (f" and {PP.features_count(pair_ranks):,} pawn pairs (at most {pair_ranks} ranks apart)" if pair_ranks else "")
               + f"; {over:,} held-out positions have more than {find_width} for a side (their lists are cut)")
@@ -1609,8 +1610,8 @@ def main():
     if teacher is not None:
         with torch.no_grad():
             parts, scores = [], []
-            for i in range(0, n_val, 65536):
-                chunk = val[i: i + 65536]
+            for i in range(0, n_val, SLICE):
+                chunk = val[i: i + SLICE]
                 us, them, bucket, score = unpack(chunk)[:4]
                 parts.append(teacher_eval(chunk, (us, them, bucket), score).cpu().numpy())
                 scores.append(score.cpu().numpy())
@@ -1625,8 +1626,8 @@ def main():
         # the loss the network being trained would have if it matched it.
         with torch.no_grad():
             total = 0.0
-            for i in range(0, n_val, 65536):
-                chunk = val[i: i + 65536]
+            for i in range(0, n_val, SLICE):
+                chunk = val[i: i + SLICE]
                 us, them, bucket, score, result, trusted = unpack(chunk)
                 weight = args.wdl * trusted
                 target = (1 - weight) * torch.sigmoid(score / args.sigmoid_scale) + weight * result
@@ -1639,8 +1640,8 @@ def main():
     @torch.no_grad()
     def validate():
         total = torch.zeros((), dtype=torch.float64, device=device)
-        for i in range(0, n_val, 65536):
-            chunk = val[i: i + 65536]
+        for i in range(0, n_val, SLICE):
+            chunk = val[i: i + SLICE]
             total += loss_on(chunk).double() * len(chunk)
         return total.item() / max(n_val, 1)
 
@@ -1839,8 +1840,8 @@ def main():
     final_loss = validate()
     with torch.no_grad():
         against_score = against_result = against_teacher = 0.0
-        for i in range(0, n_val, 65536):
-            chunk = val[i: i + 65536]
+        for i in range(0, n_val, SLICE):
+            chunk = val[i: i + SLICE]
             us, them, bucket, score, result, _ = unpack(chunk)
             p = torch.sigmoid(predict(net, us, them, bucket, score))
             against_score += ((p - torch.sigmoid(score / SCALE)) ** 2).sum().item()
@@ -1854,8 +1855,8 @@ def main():
         # exported: only its weights are kept, for --teacher.
         with torch.no_grad():
             scores, results = [], []
-            for i in range(0, n_val, 65536):
-                _, _, _, score, result, _ = unpack(val[i: i + 65536])
+            for i in range(0, n_val, SLICE):
+                _, _, _, score, result, _ = unpack(val[i: i + SLICE])
                 scores.append(score.cpu().numpy())
                 results.append(result.cpu().numpy())
         scores, results = np.concatenate(scores), np.concatenate(results)
@@ -1890,8 +1891,8 @@ def main():
         print(f"warning: {args.pin_data} not found, so the output size is set on {where}")
     with torch.no_grad():
         evals, results = [], []
-        for i in range(0, reference.shape[0], 65536):
-            us, them, bucket, _, result, trusted = unpack(reference[i: i + 65536])
+        for i in range(0, reference.shape[0], SLICE):
+            us, them, bucket, _, result, trusted = unpack(reference[i: i + SLICE])
             evals.append((net(us, them, bucket) * SCALE)[trusted > 0].cpu().numpy())
             results.append(result[trusted > 0].cpu().numpy())
     own_k = fit_scale(np.concatenate(evals), np.concatenate(results)) if evals else SCALE

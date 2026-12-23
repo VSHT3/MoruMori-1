@@ -1548,7 +1548,8 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 
 - Date: 2026-12-15.
 - What and why: spend more time when the score fell from the previous
-  iteration (the fall factor only of the outside research's item 2).
+  iteration: the falling-score factor of Obsidian and Alexandria, with their
+  numbers, which this entry did not say until 2026-12-23.
 - Measured: node clock, 10+0.1, `NodeTime` 4000, the 512-wide network on
   everything.
 - Result: +3.4 after 507 games (+102 -97 =308), stopped by hand.
@@ -3516,7 +3517,8 @@ volume.
 ### Positions beside the game (`datagen ... siblings N`)
 
 - Date: 2026-12-14.
-- What and why: our own idea. A self-play game only visits positions good
+- What and why: KataGo's self-play records side positions in a similar way.
+  A self-play game only visits positions good
   play reaches, while the search asks about positions one mistake away.
   From a game position, take one step the game did not take (drawn
   towards moves the search thought nearly as good, `sibtemp`), follow best

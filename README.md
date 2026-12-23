@@ -3,7 +3,9 @@
 A chess engine written from scratch in Rust: its own move generator, search,
 evaluation network and network trainer, with no code or weights taken from
 other engines. The network learns only from games MoruMori-1 plays against
-itself.
+itself. Many ideas in its search and network come from other open-source
+engines, among them Stockfish, Reckless, Obsidian, Alexandria, PlentyChess,
+Viridithas and Stormphrax.
 
 Written by Damián and Alex (VSHT3), with AI coding assistance.
 Licensed under the GNU GPL v3 (`LICENSE`).

@@ -1,6 +1,6 @@
 # Threat inputs, version 2
 
-Threat inputs done the way the engines where they paid do them. Every release
+Threat inputs as Stockfish, Reckless, PlentyChess and others have them. Every release
 since 0.2.8 has them, since 0.2.9 with narrow rows (192 of the accumulator's
 numbers, "Narrow threat rows" below); the bundled network is 1,024 wide, and
 its 59,808 rows take 11.5 MB. `build.rs` builds the threat engine when the
@@ -58,7 +58,8 @@ horizontally when that side's king stands on files e-h in its own view
 buckets: only the mirror matters. Combined, `flip = 56 * side ^ (7 if
 mirrored)` and every square of a feature is `sq ^ flip`.
 
-**Numbering (ours).** Let `a` be the attacker as the view sees it, 0-9 (own
+**Numbering** (the same as Stockfish's for the same view squares; how squares
+are mirrored into the view and which of a mutual pair counts are ours). Let `a` be the attacker as the view sees it, 0-9 (own
 pawn, knight, bishop, rook, queen, then the opponent's), `t` the target the
 same way, `kind(a)` its reach on an empty board in the view's orientation:
 own pawn (two diagonal steps up, from ranks 2-7 only), opponent's pawn
@@ -102,7 +103,8 @@ them apart by the piece codes.
 
 ## Change records
 
-`threats::Delta`, 4 bytes, the same for both views:
+`threats::Delta`, 4 bytes, the same for both views. The bit positions are
+those of Stockfish's `DirtyThreat`:
 
 | Bits | Field |
 |---|---|
@@ -146,7 +148,8 @@ reading the board as it is at that moment:
   threats on it go, the new piece's come.
 
 The AVX-512 build finds the same changes from the board as one byte vector
-ordered by line and distance (`threats::rays`).
+ordered by line and distance (`threats::rays`), a published technique
+(87flowers.com) that Stockfish, Reckless, Viridithas and PlentyChess use too.
 
 Per move: quiet `take(from)`, `put(to)`; capture `take(from)`,
 `replace(captured -> piece, to)`; promotion the same with the promoted
@@ -220,7 +223,8 @@ the first layer), so two rows can be added as one interleaved pair.
 accumulator is processed a tile at a time (on AVX2 192 values, or 128 or 64
 where that fits) held in registers while every row is added,
 so the loops over rows run once per tile. The numbers below K and those above
-it, which only piece rows reach, are cut into tiles apart. Rows go in pairs: NEON widens the
+it, which only piece rows reach, are cut into tiles apart. Rows go in pairs,
+as in Stockfish since October 2026: NEON widens the
 sum or difference of two byte rows in one instruction (`vaddl`/`vsubl`);
 AVX2 interleaves the bytes of two rows and sums them with a multiply-add
 against ones (one shuffle per pair per 32 bytes instead of one per row per
@@ -318,8 +322,8 @@ Build an engine for the network:
 
 ## Deliberately left out
 
-- **King buckets for threats, king attackers / targets, x-rays**: as every
-  engine above; Reckless measured the king removal as neutral, Monty found
+- **King buckets for threats, king attackers / targets, x-rays**: as in
+  Stockfish and PlentyChess; Reckless measured the king removal as neutral, Monty found
   x-rays a loss.
 - **Pawn pairs**: designed above, tried later on a branch.
 - **Compacting the 6,496 never-firing slots**: table size only.

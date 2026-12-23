@@ -161,7 +161,7 @@ Extract the ZIP and select {exe} in your chess GUI.
 The neural network is embedded. No other downloads or opening book required.
 Use Threads=1, Hash=256 MB, pondering off, EvalFile=<built-in>.
 Remove any MORUMORI_NET environment override before starting.
-AI-assisted development. Original engine and weights trained only on our self-play.
+AI-assisted development. Our own engine; many ideas come from other open-source engines (README). Weights trained only on our self-play.
 '''
     OUT.mkdir(parents=True, exist_ok=True)
     with ZipFile(OUT / (stem(build) + '.zip'), 'w', compression=ZIP_DEFLATED) as archive:
@@ -221,7 +221,7 @@ def draft(repo, digest):
 
 Engine: {TITLE}, UCI, written from scratch in Rust. Open source (GPL-3.0): https://github.com/{PROJECT}
 Authors: Damián and Alex (Slovakia). AI-assisted: we wrote it with AI coding assistance.
-Credit: no code or weights from other engines. The embedded neural network was trained only on games our own engine played against itself, with no third-party weights, no evaluations from other engines and no game databases (a larger network of our own, trained on the same self-play, served as its teacher).
+Credit: many search and network ideas come from other open-source engines, among them Stockfish, Reckless, Obsidian, Alexandria, PlentyChess, Viridithas and Stormphrax. No code or weights from them. The embedded neural network was trained only on games our own engine played against itself, with no third-party weights, no evaluations from other engines and no game databases (a larger network of our own, trained on the same self-play, served as its teacher).
 
 Estimated strength: about 3,710 on the Blitz scale and 3,560 on 40/15 (± 10), one thread, from our own 1,800 games of a release candidate (the same search with an earlier network) at 60+0.6 (64 MB hash, our own openings) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0 at full strength; 0.2.9 came out 39 points lower on the same openings in the same run. Against these five our versions read about 50 points lower than against older engines rated 3,630-3,690. This is a local estimate, not a CCRL rating.
 

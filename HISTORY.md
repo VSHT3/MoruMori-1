@@ -98,28 +98,33 @@ a clock that no longer runs dry before a time control.
     +/- 22, no loss on time, 223 of 240 games past move 40.
 - Against the five strongest engines we have (`SET=top`, free GitHub lane,
   real clock 60+0.6, Hash 64, own openings, 0.2.9 on the same openings and
-  runners, 360 games per build and opponent, no time losses; run
-  51230942885). Played by `b0d0150`: this search before the wider net, the
-  tuned constants and the new clock, so not yet this version:
+  runners, 324 games per build and opponent, no time losses; run
+  51340354389). Played by `7168d04`, which differs from this version in
+  texts only:
 
   | Opponent | 0.3.0: wins, losses, draws | Score | 0.2.9 score | Blitz scale (0.3.0) |
   |---|---|---|---|---|
-  | PlentyChess 8.0.0 (3773, 3617) | 29, 100, 231 | 40.1% | 34.7% | 3704 |
-  | Reckless 0.9.0 (3769, 3621) | 21, 109, 230 | 37.8% | 35.3% | 3682 |
-  | Viridithas 20.0.0 (3751, 3610) | 34, 85, 241 | 42.9% | 38.6% | 3701 |
-  | Obsidian 16.0 (3749, 3605) | 51, 85, 224 | 45.3% | 38.2% | 3716 |
-  | Stormphrax 8.0.0 (3747, 3607) | 47, 59, 254 | 48.3% | 40.8% | 3735 |
+  | PlentyChess 8.0.0 (3773, 3617) | 31, 75, 218 | 43.2% | 34.9% | 3726 |
+  | Reckless 0.9.0 (3769, 3621) | 22, 105, 197 | 37.2% | 34.0% | 3678 |
+  | Viridithas 20.0.0 (3751, 3610) | 29, 73, 222 | 43.2% | 37.5% | 3704 |
+  | Obsidian 16.0 (3749, 3605) | 37, 78, 209 | 43.7% | 39.7% | 3705 |
+  | Stormphrax 8.0.0 (3747, 3607) | 53, 68, 203 | 47.7% | 41.5% | 3731 |
 
-  **3708 +/- 9 on the scale of the CCRL Blitz list and 3562 +/- 9 on that
-  of the 40/15 list** (1,800 games; a local estimate, not a list rating).
-  0.2.9 in the same run: 3669 +/- 10 and 3523 +/- 10, so +39 +/- 14
+  **3709 +/- 10 on the scale of the CCRL Blitz list and 3563 +/- 10 on that
+  of the 40/15 list** (1,620 games; a local estimate, not a list rating).
+  0.2.9 in the same run: 3669 +/- 10 and 3523 +/- 10, so +40 +/- 14
   (unpaired margin).
-- The same `b0d0150` and 0.2.9 against four engines nearer their level,
-  same lane and settings, 1,440 games each (wins, losses, draws): RubiChess
-  88, 38, 234; Stockfish 12 123, 28, 209; Seer 127, 24, 209; Koivisto 156,
-  21, 183. About 3751 +/- 11 on the Blitz scale against 3720 +/- 11 for
-  0.2.9, +31 +/- 16. This set reads higher for both versions; the figures
-  above, from the stronger one, are the ones we quote.
+- The same two against four engines nearer their level, same settings, 306
+  games per build and opponent (run 51340400777; wins, losses, draws):
+  RubiChess 72, 35, 199; Stockfish 12 99, 19, 188; Seer 114, 18, 174;
+  Koivisto 124, 15, 167. About 3750 +/- 12 on the Blitz scale against 3714
+  +/- 12 for 0.2.9, +36 +/- 17. This set reads higher for both versions; the
+  figures above, from the stronger one, are the ones we quote.
+- This search before the wider net, the tuned constants and the new clock
+  (`b0d0150`) had 3708 +/- 9 and 3751 +/- 11 on the same two sets (runs
+  51230942885 and 51279601656). So what the net and the constants won
+  against our own builds does not show against other engines, within about
+  14 on each set.
 - What we learned:
   - A good search is many small parts fitted to each other: tested one at
     a time most of them showed nothing here, written as a whole they won.

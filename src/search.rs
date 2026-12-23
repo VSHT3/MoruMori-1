@@ -85,6 +85,7 @@ pub struct Shared {
     pub stop: AtomicBool,
     pub nodes: Vec<AtomicU64>,
     turns: Turns,
+    voices: Vec<Voice>,
 }
 
 impl Shared {
@@ -94,6 +95,7 @@ impl Shared {
             stop: AtomicBool::new(false),
             nodes: (0..threads).map(|_| AtomicU64::new(0)).collect(),
             turns: Turns::new(threads),
+            voices: (0..threads).map(|_| Voice::default()).collect(),
         })
     }
     pub fn threads(&self) -> usize {
@@ -165,6 +167,8 @@ pub struct Limits {
     /// Node clock: count this many nodes, summed over all threads, as one
     /// millisecond (0: the wall clock).
     pub node_time: u64,
+    /// When the clock began to run, if that was before the search did.
+    pub start: Option<Instant>,
     /// Data generation only: end the search early once the root is settled.
     pub settle: Option<Settle>,
 }
@@ -257,6 +261,8 @@ pub struct Worker {
     /// best move that an unfinished iteration found.
     root_score: i32,
     root_pv: Vec<Move>,
+    /// The last iteration this search finished.
+    finished: i32,
     start: Instant,
     hard_ms: u64,
     node_limit: u64,
@@ -879,6 +885,7 @@ impl Worker {
             root_best: Move::NONE,
             root_score: 0,
             root_pv: Vec::with_capacity(PV_W),
+            finished: 0,
             start: Instant::now(),
             hard_ms: u64::MAX,
             node_limit: u64::MAX,
@@ -1055,6 +1062,9 @@ impl Worker {
     fn check_stop(&mut self) {
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         if self.sh.stop.load(Relaxed) {
+            if smp_late() != 0 && self.id == 1 {
+                std::thread::sleep(std::time::Duration::from_millis(smp_late() as u64));
+            }
             self.stopped = true;
         } else if self.id == 0
             && (self.nodes >= self.node_limit
@@ -1869,6 +1879,10 @@ impl Worker {
                         self.root_score = score;
                         self.root_pv.clear();
                         self.root_pv.extend_from_slice(&self.pv[..self.pv_len[0]]);
+                        if f_smp_vote() != 0 && self.id != 0 {
+                            self.sh.voices[self.id].line.lock().unwrap().clone_from(&self.root_pv);
+                            self.speak();
+                        }
                     }
                     if score >= beta {
                         break;
@@ -1983,10 +1997,11 @@ impl Worker {
     /// hashes of the earlier game positions.
     pub fn iterate(&mut self, pos: &Position, limits: &Limits) -> SearchResult {
         let main = self.id == 0;
-        self.start = Instant::now();
+        self.start = limits.start.unwrap_or_else(Instant::now);
         self.node_time = limits.node_time;
         self.nodes = 0;
         self.stopped = false;
+        self.finished = 0;
         self.nmp_min_ply = 0;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
         self.low_hist.fill(0);
@@ -2111,6 +2126,10 @@ impl Worker {
             }
             result.score = score;
             result.depth = depth;
+            self.finished = depth;
+            if f_smp_vote() != 0 && !main {
+                self.speak();
+            }
 
             if main {
                 if !limits.silent {
@@ -2163,6 +2182,37 @@ impl Worker {
         result
     }
 
+    /// The newest move with the score that made it the best, also from an
+    /// iteration that is not finished.
+    fn ballot(&self) -> Ballot {
+        Ballot { best: self.root_best, score: self.root_score, depth: self.finished }
+    }
+
+    /// Publish a helper's ballot.
+    fn speak(&self) {
+        self.sh.voices[self.id].ballot.store(self.ballot().pack(), Relaxed);
+    }
+
+    /// Let the helpers vote, with what they have published so far, on the
+    /// main thread's `result`.
+    fn hear(&self, pos: &Position, result: &mut SearchResult, silent: bool) {
+        let mut ballots = vec![self.ballot()];
+        ballots.extend(self.sh.voices[1..].iter().map(|v| Ballot::unpack(v.ballot.load(Relaxed))));
+        let pick = vote(&ballots);
+        let Ballot { best, score, depth } = ballots[pick];
+        if best == result.best || !pos.legal_moves().as_slice().contains(&best) {
+            return;
+        }
+        *result = SearchResult { best, score, depth, ..*result };
+        if !silent {
+            // The move played and the last line reported belong together. The
+            // helper may be writing its line, or have found another move.
+            let line = self.sh.voices[pick].line.try_lock().map(|l| l.clone()).unwrap_or_default();
+            let line = if line.first() == Some(&best) { &line[..] } else { &[best] };
+            self.print_info(depth, score, "", line);
+        }
+    }
+
     /// One `info` line: `line` is the principal variation (the best root
     /// move alone if empty), `bound` is "" or " lowerbound".
     fn print_info(&self, depth: i32, score: i32, bound: &str, line: &[Move]) {
@@ -2206,80 +2256,86 @@ fn skips(id: usize, depth: i32) -> bool {
 }
 
 /// Run a search on all workers; the first is the main thread and decides
-/// when to stop. Returns its result.
-pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits) -> SearchResult {
+/// when to stop. Its result goes to `answer` at once: a helper that the
+/// operating system keeps from running must not cost time on the clock. The
+/// function returns the result when the helpers have ended too.
+pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     let sh = workers[0].sh.clone();
     sh.tt.new_search();
     for n in &sh.nodes {
         n.store(0, Relaxed);
+    }
+    for v in &sh.voices {
+        v.ballot.store(0, Relaxed);
     }
     let turns = smp_turns() != 0 && workers.len() > 1;
     if turns {
         sh.turns.deal();
     }
     let (main, helpers) = workers.split_first_mut().unwrap();
-    let mut results = std::thread::scope(|scope| {
-        let handles: Vec<_> = helpers
-            .iter_mut()
-            .map(|h| {
-                h.keys.clone_from(&main.keys);
-                let helper_limits = Limits { silent: true, ..Limits::default() };
-                std::thread::Builder::new()
-                    .stack_size(16 << 20)
-                    .spawn_scoped(scope, move || {
-                        if turns {
-                            h.sh.turns.wait(h.id);
-                        }
-                        let result = h.iterate(pos, &helper_limits);
-                        if turns {
-                            h.sh.turns.pass(h.id, true);
-                        }
-                        result
-                    })
-                    .unwrap()
-            })
-            .collect();
-        let result = main.iterate(pos, limits);
+    let result = std::thread::scope(|scope| {
+        for h in helpers {
+            h.keys.clone_from(&main.keys);
+            let helper_limits = Limits { silent: true, ..Limits::default() };
+            std::thread::Builder::new()
+                .stack_size(16 << 20)
+                .spawn_scoped(scope, move || {
+                    if turns {
+                        h.sh.turns.wait(h.id);
+                    }
+                    h.iterate(pos, &helper_limits);
+                    if turns {
+                        h.sh.turns.pass(h.id, true);
+                    }
+                })
+                .unwrap();
+        }
+        let mut result = main.iterate(pos, limits);
         // "go infinite" must not answer until told to stop.
         while limits.infinite && !sh.stop.load(Relaxed) {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         sh.stop.store(true, Relaxed);
+        if f_smp_vote() != 0 && sh.threads() > 1 {
+            main.hear(pos, &mut result, limits.silent);
+        }
+        result.nodes = sh.total_nodes();
+        answer(&result);
         if turns {
             sh.turns.pass(0, true);
         }
-        let mut results = vec![result];
-        results.extend(handles.into_iter().map(|h| h.join().expect("search thread panicked")));
-        results
+        result
     });
-    let mut pick = 0;
-    if f_smp_vote() != 0 && workers.len() > 1 {
-        // The newest move of each thread with the score that made it the
-        // best, also from an iteration it could not finish.
-        let ballots: Vec<_> = workers
-            .iter()
-            .zip(&results)
-            .map(|(w, r)| Ballot { best: r.best, score: w.root_score, depth: r.depth })
-            .collect();
-        pick = vote(&ballots);
-        if ballots[pick].best != ballots[0].best {
-            // The move played and the last line reported belong together.
-            let w = &workers[pick];
-            results[pick].score = w.root_score;
-            if !limits.silent {
-                w.print_info(ballots[pick].depth, w.root_score, "", &w.root_pv);
-            }
-        }
-    }
-    SearchResult { nodes: sh.total_nodes(), ..results.swap_remove(pick) }
+    SearchResult { nodes: sh.total_nodes(), ..result }
 }
 
-/// What one thread says at the end of a search.
+/// What a helper has published for the vote. The main thread reads it while
+/// the helper may still be searching, and never waits for it.
+#[derive(Default)]
+struct Voice {
+    /// A `Ballot` in one word, so that it is always read whole; 0: none yet.
+    ballot: AtomicU64,
+    /// The line of its move.
+    line: Mutex<Vec<Move>>,
+}
+
+/// What one thread says when the main thread has finished.
+#[derive(Clone, Copy)]
 struct Ballot {
     best: Move,
     score: i32,
     /// The last iteration it finished; 0: none, and it has no say.
     depth: i32,
+}
+
+impl Ballot {
+    fn pack(self) -> u64 {
+        self.best.0 as u64 | (self.score as i16 as u16 as u64) << 16 | (self.depth as u64) << 32
+    }
+
+    fn unpack(word: u64) -> Ballot {
+        Ballot { best: Move(word as u16), score: (word >> 16) as i16 as i32, depth: (word >> 32) as i32 }
+    }
 }
 
 /// Which thread's move to play (`f_smp_vote`).

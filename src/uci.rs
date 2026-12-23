@@ -9,6 +9,7 @@ use std::io::BufRead;
 use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 pub const NAME: &str = env!("CARGO_PKG_NAME");
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -130,13 +131,16 @@ impl Engine {
             .spawn(move || {
                 let mut workers = workers.lock().unwrap();
                 workers[0].keys = history;
-                let result = search::go(&mut workers, &pos, &limits);
-                // Charge the search to the node clock before the GUI can send
-                // the next `go`.
-                if let Some((clock, inc, rate)) = clock {
-                    clock.fetch_add(inc as i64 - (result.nodes / rate) as i64, Relaxed);
-                }
-                println!("bestmove {}", result.best.to_uci());
+                // This thread ends only when all helpers have, and whatever
+                // could disturb them waits for it (`halt`).
+                search::go(&mut workers, &pos, &limits, |result| {
+                    // Charge the search to the node clock before the GUI can
+                    // send the next `go`.
+                    if let Some((clock, inc, rate)) = clock {
+                        clock.fetch_add(inc as i64 - (result.nodes / rate) as i64, Relaxed);
+                    }
+                    println!("bestmove {}", result.best.to_uci());
+                });
             })
             .expect("failed to start the search thread");
         self.running = Some(handle);
@@ -189,7 +193,7 @@ impl Engine {
             .spawn(move || {
                 let mut workers = workers.lock().unwrap();
                 workers[0].keys = history;
-                search::go(&mut workers, &pos, &limits)
+                search::go(&mut workers, &pos, &limits, |_| ())
             })
             .expect("failed to start the search thread")
             .join()
@@ -198,7 +202,8 @@ impl Engine {
 }
 
 fn parse_go(tokens: &[&str], overhead: u64) -> Limits {
-    let mut limits = Limits { overhead, ..Limits::default() };
+    // The time runs from here, also while helpers of the last search finish.
+    let mut limits = Limits { overhead, start: Some(Instant::now()), ..Limits::default() };
     let mut i = 0;
     while i < tokens.len() {
         let value = tokens.get(i + 1).and_then(|s| s.parse::<i64>().ok());

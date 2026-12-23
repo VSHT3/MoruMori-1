@@ -2080,6 +2080,7 @@ Recipe, loss, schedule.
 | Only the layers after the products of `rv768-q` tuned again, with the loss in winning chances (`headk110`: squared, K = 110; `headce`: cross-entropy) | 1.7 to 1.8% less error on results of held-out games; +0.6 +/- 5.1 and -1.0 +/- 5.1 against `rv768-q`, node clock 10+0.1 (4,000 games each, H0) | rejected |
 | The same with the sizes of the numbers mapped back to `rv768-q`'s (`rv768-q-headmap2`) | +4.6 +/- 5.0, node clock 10+0.1 (4,000 games, undecided) | not adopted |
 | The same loss (squared, K = 110) with positions beside the game in the set, which a filter had dropped from the three above (`jp-headL`) | no longer worse inside the search tree (-0.2% +/- 0.9 against +11.3%), 1.2% better on results of our clock games; +1.7 +/- 5.1, node clock 10+0.1 (4,000 games, H0) | rejected; tuning only the last layers with this loss is closed |
+| The last layer of `rv768-q` tuned by games (SPSA, 33 directions, 60,000 games at 25,000 nodes; `scripts/head.py`) | **-4.2 +/- 4.9** against `rv768-q`, node clock 10+0.1 (4,000 games) | rejected |
 | The mean of two finished nets as only target of a stage (`mean2`, `--teacher A,B`) | the mean itself has 5.7 points less error than `rv768-q`, its student 1.0% +/- 1.5 | rejected before games |
 | Less weight decay (0.003) for one pass over the base data (`wdA`) | weights four to nine times larger, no dead units, 7.9% +/- 3.0 more error than its parent | rejected (one arm, no partner run) |
 | Loss scale 110 or 200 from scratch, 198M positions, 6 passes (one seed each) | better on results of held-out games (-0.7%, -0.6%), not better against deep searches, 110 worse inside the tree (+3.4% +/- 2.5) | not adopted |
@@ -2996,6 +2997,30 @@ Recipe, loss, schedule.
   games, one move beside the game, quiet ones from inside the search) for a
   better ruler, because it ordered older nets as their matches had. The next
   net refuted it, see below.
+
+### The last layer tuned by games (`scripts/head.py`, 2026-12-23)
+
+- What and why: the last layer (32 weights and a bias per piece-count
+  group) is fitted to scores and results, never to games. Tuning it costs
+  no speed, and another engine reported +17.2 +/- 5.2 from it.
+- How: the tune build moves the weights by whole numbers through UCI
+  options. Single weights are the wrong thing to tune (few neurons live,
+  many near copies), so SPSA moved 33 directions: the bias and three or
+  four principal components of the activations for each group but the
+  smallest. 60,000 games at 25,000 nodes, book v4, on the search of
+  `21089c8`. The exported network gives the tune build's evaluations
+  exactly.
+- What could be seen: a simulation finds about half of what is there if at
+  least 6 Elo are; random offsets of two steps in every direction cost 76
+  [55, 97] at 10,000 nodes.
+- Result: two of the 33 directions moved by twice their noise, about what
+  chance gives. Against `rv768-q`, `main` (`b0d0150`) on both sides, node
+  clock 10+0.1, 4,000 games: **-4.17 +/- 4.91**, Ptnml 1, 433, 1184, 377, 5.
+- Verdict: rejected. With the heads tuned offline that makes five attempts
+  on this network's last layers and no gain.
+- Code: branch `exp/head-tune` (`bd6db00`), nothing in `main`.
+- To extend: a network whose last layers nobody has polished, on the search
+  it will play with; more nodes a move before more games.
 
 ### A net taught by our own search scores alone (`o768`, 2026-12-22)
 

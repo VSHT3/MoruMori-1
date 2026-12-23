@@ -85,10 +85,8 @@ The old verdict no longer binds. The Elo figures are guesses. Each test is 4,000
 |---|---|---|---|
 | Skipping evaluations far from the window | Never played, to wait for a dearer network. Evaluation now takes about half the time, and 34% of evaluations end more than 200 cp from their bound † | `exp/skip-eval` is being built. First the wrong sides of the bound by node depth, against the search without it | +4 (-4 to +11) |
 | One factor per piece-count group on the evaluation | +21.4 +/- 7.6 on a plain network, +2.8 +/- 7.9 on a labeller's student, both 768 wide with the old search | Fit the factors for the present network on our own games | +2 (-3 to +7) |
-| When to stop, from the share of nodes and the legal moves | `f_stop_rule` had 218 games, on top of a time factor that is to go | `time/share-alone` and `exp/steep-share` are waiting for games; 60+0.6 after a win | +2 (-3 to +6) |
 | Captures in training together with outputs chosen by what can be won | Each was judged without the other, the outputs only on finished networks | `experiment/tactical-heads` with `--keep-noisy`, three small networks: both, outputs only, captures only | +3 (-8 to +12) |
 | Data searches that end when settled (`adaptive`) | +12.0 +/- 15.7 from 1,010 games at 30,000 nodes, against a budget of 625 nodes; we now spend 3,600 † | At the same mean nodes, compare the labels first; train only if they are better | +1.5 (0 to +4) |
-| The last layer corrected during the search | Rejected offline on a layer 1,536 wide; it is 32 wide now, and the correction tables are new | `experiment/tree-lab`, `online3.py`, on a new log. Dead if it removes under 3 points more error than today's tables | +1.5 (-3 to +6) |
 | Three of the four repairs of `test/v2b-sound`, one by one | -4.4 +/- 4.9 as a package, before two tunes | `test/four-cfut_floor`, `test/four-see_floor` and `test/four-fut_attack` are in the queue | +1 (-4 to +5) |
 
 ## Index
@@ -199,7 +197,11 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A tighter clock with moves to go | `fix/v2b-clock`, `rc/0.3.0` | adopted |
 | Without moves to go: `t / 25` and the whole increment, hard stop five times the base and 70% of the clock, | `time/increment` | open |
 | The same at `tm_soft` 85 (`time/increment-85`), on the search of 0.3.0 before its tuned constants | `test/tm-form98`, `test/tm-main94` | inconclusive |
+| The best move's share of the nodes and how far the score travels | `time/share-and-range` | adopted |
+| The share alone, used more steeply (`exp/steep-share`) |  | superseded |
+| `Move Overhead` taken off for every move left up to the control, not once (`fix/overhead`) |  | adopted |
 | Time constants in the SPSA tune |  | adopted |
+| When to stop thinking: the share of the nodes and how far the score travels (2026-12-23) | `exp/steep-share`, `time/share-and-range` | adopted |
 | `f_stop_rule`: when to stop, measured move by move | `exp/stop-rule` | rejected |
 | 40 moves in 15 minutes ran dry before the control (2026-12-22) | `rc/0.3.0` | adopted |
 | `f_tm_fall`: scale the soft limit by the fall of the score | `search/tunables`, `tune/long-clock` | adopted |
@@ -215,6 +217,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Second output for the network's own uncertainty |  | open |
 | Uncertainty head on tree nodes against 20k-node scores |  | rejected |
 | Least-squares rounding at export (`--output-rounding fit`) |  | adopted |
+| ... again, with a layer 32 wide and six correction tables (`exp/online-layer`) |  | rejected |
 | The same 768 net on `bigdata`'s 6.07B (`qs768kb4-big`) |  | superseded |
 | Threat inputs and piece states (`train.py --threats 1-4`), 256 and 768 wide | `experiment/threat-states` | superseded |
 | Format 3 at small data (sparse 1024 against plain 768, 151M positions) | `experiment/netformat` | rejected |
@@ -250,6 +253,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Attack facts beside the network (offline only) | `experiment/additive-heads` | rejected |
 | A wide network cut down to each root | `experiment/tree-lab` | rejected |
 | Learning the output layer during the search | `experiment/tree-lab` | rejected |
+| Learning the output layer during the search, again (2026-12-23) | `exp/online-layer`, `f_online` | rejected |
 | Skipping evaluations far from the window | `experiment/tree-lab` | open |
 | What the first layer's rounding costs (2026-12-22) | `--qat`, `--qat-inputs` | measured |
 | Weights along the line from a stage's start to its end (2026-12-22) |  | rejected |
@@ -2001,7 +2005,58 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 | Without moves to go: `t / 25` and the whole increment, hard stop five times the base and 70% of the clock, `tm_soft` 98 (`2007404`) | **+11.4 +/- 4.8**, node clock 10+0.1 (4,000 games, H1), on the search of `61261ce` | open: 60+0.6 and the time left in the tuned search are being measured (`time/increment`) |
 | The same at `tm_soft` 85 (`time/increment-85`), on the search of 0.3.0 before its tuned constants | +0.7 +/- 4.2, node clock 10+0.1 (4,000 games) | level, as it should be: at 85 it plans 0.98 to 1.03 times the old rule's time down to half the clock; at 98 it was 1.13 to 1.19. `test/tm-form98` and `test/tm-main94` ask whether more time a move is what won |
 | `f_stop_rule` (more time after changes of the best move and with many legal moves) | offline worth 4.3 +/- 2.1 (one standard error) percent more time; -16.1 +/- 19.2 in 218 games, node clock 10+0.1 | not taken; branch `exp/stop-rule` |
+| **The best move's share of the nodes and how far the score travels** decide when to stop (`time/share-and-range`) | **+5.4 +/- 4.8**, node clock 10+0.1 (3,962 games, H1); offline worth 30% [22, 37] more time | adopted for 0.3.1 |
+| The share alone, used more steeply (`exp/steep-share`) | +3.3 +/- 4.8, node clock 10+0.1 (4,000 games); offline 11.5% [7.5, 16.2] more time | superseded by the rule above |
+| `Move Overhead` taken off for every move left up to the control, not once (`fix/overhead`) | 40 moves in 12 s with 100 ms lost on every move: 15 of 15 periods lost on time before, 0 of 15 after | adopted for 0.3.1 |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
+
+### When to stop thinking: the share of the nodes and how far the score travels (2026-12-23)
+
+- Date: 2026-12-23. Damián's agent; two authors who had seen no engine source
+  and none of our old time rules' records, each with one question.
+- Why: the old factor for a falling score had another engine's formula and
+  numbers and was deleted; so were the numbers of the line in the best move's
+  share of the nodes and of the factor for how long that move has stood, as
+  it turned out ((1.5 - share) * 1.35 of our first commit stands in Reckless
+  0.6 and 0.7, the slope and the cap of the other in Berserk).
+- Measured: 11,010 positions of our own games, one search of 1,600,000 nodes
+  each with every iteration logged, every move held on the way judged by a
+  search of 800,000 nodes with empty tables. Rules compared at equal average
+  nodes, 13 budgets from 40,000 to 320,000, stopped as the engine stops (a
+  search cut inside an iteration has not seen its end); the simulation gave
+  the engine's move and node count in several hundred replays. One half to
+  fit, one held out; then 6,086 positions of new games, read once after the
+  last rule was fixed. Gains as percent more time for the old rule, 95%.
+- Results against the old rule:
+  - The old rule against none: +71% [54, 96].
+  - A steeper line, (1.15 - share): +11.5% [7.5, 16.2] held out. In games
+    (`exp/steep-share`) +3.3 +/- 4.8, node clock 10+0.1, 4,000 games.
+  - (1.05 - share) and no factor for how long the move has stood: +15.6%
+    [10.4, 21.4] on the new positions. Once the share is used in full, how
+    long the move has stood says nothing more.
+  - The old factors times the root of the range the expected score covered
+    over the last six iterations, half as much again when the score had left
+    its window: +19.4% [12.3, 26.3].
+  - **Both together, (1.10 - share) * 0.74 * root of the range** (thousandths
+    of expected score, a logistic curve of 85 centipawns, at least 3):
+    **+30.0% [22.3, 37.4]**, with moves to go +13.5% [7.1, 19.3], since the
+    hard limit is tighter there. The window adds nothing beside the range.
+  - Legal moves, falling against rising scores, nodes since the last change:
+    nothing clear.
+- The average time: 0.74 keeps it over the first 40 moves (+1.6%); over whole
+  games 6.6% less is used, dead endings are no longer thought about. At 40
+  moves in 12 seconds 2.1 s are left before move 40 instead of 0.8.
+- Others: that time falls with the best move's share is common (Ethereal,
+  Berserk, Reckless and more), and so is more time for an unsettled score, as
+  a count of calm iterations, the size of the last change or fail lows; the
+  range and its root were found in no engine read.
+- Games, node clock 10+0.1, Hash 32, v4, with 0.70 in place of 0.74: **+5.4
+  +/- 4.8** against `b28f9a2` (3,962 games, Ptnml [4, 345, 1221, 407, 4],
+  decided for H1 at 3,592; about +4.8 without the lean), no time losses
+- Verdict: adopted for 0.3.1, whose match at 60+0.6 includes it. A gain of
+  30% in time offline was worth about 5 Elo, not the 20 that so much more
+  time would bring: positions one by one are not a game.
+- Code: `time/share-and-range`.
 
 ### `f_stop_rule`: when to stop, measured move by move
 
@@ -2214,6 +2269,7 @@ Architecture and size, output size, quantisation.
 | Attack facts beside the network | training loss -4%, independent truth set unchanged | rejected (offline) |
 | A wide network cut down to each root | worse than a network trained narrow | rejected (offline) |
 | Learning the output layer during the search | no better than a larger correction history | rejected (offline) |
+| ... again, with a layer 32 wide and six correction tables (`exp/online-layer`) | +3.2 [2.8, 3.7] points more of the error removed than the best setting of the tables, and -13.9 +/- 20.3 at 20,000 nodes (500 games), 6% slower | rejected |
 | Skipping evaluations far from the window (learned table, or a small network) | table: 29% skipped, 1.1% of those on the wrong side of beta | open, no games |
 | Format 3 (sparse, 8-bit inputs) with 4 king buckets on 0.2.6's 1.84B | 768: +7.92 +/- 6.31 against 0.2.6's net, node clock 60+0.6, book v4, 2,368 games (H1); +11.8 +/- 8.1 at 10+0.1. 1024: +8.97 +/- 7.13 at 60+0.6, 2,054 games (H1); +4.5 +/- 8.2 at 10+0.1 | both passed; the format is in `main` |
 | The same 768 net on `bigdata`'s 6.07B (`qs768kb4-big`) | +7.5 +/- 7.8 over `qs768kb4` at 10+0.1 (2,000 games); **+13.14 +/- 10.25** over 0.2.6's net at 60+0.6 (1,058 games, H1); gauntlet at 120+1 **3634** against `main`'s 3615 on the Blitz scale (960 games each) | passed; the plain net to beat |
@@ -2808,6 +2864,32 @@ Architecture and size, output size, quantisation.
   by SPSA near where they are, so doubling is not a suggestion either.
 - Verdict: rejected (offline).
 - Code: branch `experiment/tree-lab`, `train/treelab/online3.py`.
+
+### Learning the output layer during the search, again (2026-12-23)
+
+- Date: 2026-12-23. Damián's agent. Base `b28f9a2`.
+- Why again: the last layer has 32 inputs now, not 1,536, and there are six
+  correction tables beside it.
+- Measured: 144 searches of 1 to 3 million nodes in 48 of our own games, 39.9M
+  finished nodes in the order they came, half of the games held out; the
+  replay gives the engine's corrected evaluation for every record. Squared
+  error against the returned score, positions not asked about before in that
+  game, share removed: the present tables 23.3%, the best setting of the
+  tables 27.5%, a plain gradient step on top of them 29.9%, recursive least
+  squares with a matrix per piece-count group 30.8%: +3.2 [2.8, 3.7] points
+  over the best tables, on the present ones +0.9.
+- A part of that is not real: a learner that sees nothing but the evaluation
+  gains 1.6 points there and loses 2.4 on 153,161 positions searched by
+  themselves. It learns where the window stands. On those positions the
+  built form is worth +1.0 [-0.3, +2.1].
+- Games at 20,000 nodes a move, 500 each: learner -13.9 +/- 20.3, at half
+  weight -16.0 +/- 18.6, the tables at their best setting -23.0 +/- 19.1,
+  both -37.0 +/- 21.0. 43% more nodes to the same depth, 6% more time a node.
+- Learned: the error of the evaluation against returned scores does not say
+  which correction plays better. The setting that removed four points more
+  lost.
+- Verdict: rejected. Not tested: long searches, margins tuned around it.
+- Code: `exp/online-layer` (`f_online`, and the log).
 
 ### Skipping evaluations far from the window
 

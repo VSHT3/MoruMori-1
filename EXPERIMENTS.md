@@ -579,7 +579,9 @@ marked *uncertain*.
 | Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`) | **-76.5 +/- 5.5** node clock 10+0.1 (4,000 games) | rejected |
 | `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | **+7.2 +/- 5.5**, node clock 10+0.1 (3,390 games, stopped early at H1; about +6.2 without the lean); +19.8 [+12.1, +27.6] at 25,000 nodes (2,756 games), 3.8% slower | adopted for 0.3.1 (`exp/unanswered` `e6a45c2`) |
 | ... with 1,080 more at depth 1 and 2 | +0.7 [-5.6, +7.0] against `f_upset` at 25,000 nodes (4,000 games) | rejected |
-| `f_hands`: several threads play the move most of them stand by | +0.10 [0.00, +0.19] percent of winning chances a disagreement at 4 threads, by long searches | open: plays with 4 threads (`exp/hands`) |
+| `f_hands`: several threads play the move most of them stand by | +1.4 +/- 4.8 with 4 threads, real clock 10+0.1 (4,000 games); by long searches +0.10 [0.00, +0.19] percent of winning chances a disagreement | rejected: too small to see, the main thread's move stays |
+| The size of the correction no longer read as doubt: `eff_doubt`, `fut_doubt`, `se_doubt`, `rfp_doubt` at 0 (`test/no-doubt`) | -5.2 +/- 4.9, node clock 10+0.1, asked as a simplification (4,000 games) | rejected: the four constants stay |
+| The count of cutoffs starts anew at the root (`2de839d`) | -0.3 +/- 5.0, node clock 10+0.1 (4,000 games) | adopted as a repair, neutral |
 
 ### The first candidate for 0.3.1 as a whole (2026-12-23)
 
@@ -773,6 +775,11 @@ marked *uncertain*.
   threads +0.13 [+0.04, +0.22] percent of winning chances; with four times
   the nodes +0.21 [+0.06, +0.42] at 4 and +0.06 [-0.08, +0.21] at 8. The
   answer waits for no helper.
+  In games with 4 threads, real clock 10+0.1, Hash 128: +1.4 +/- 4.8, 4,000
+  games, Ptnml [5, 363, 1249, 377, 6]. Not taken: a gain that small is not
+  worth a rule, and the main thread's move is the simpler answer.
+- Verdict: the lesson for the quiet move adopted; the losing captures and the
+  threads' vote rejected.
 - Code: `exp/unanswered`, `exp/hands`.
 
 ### How deep the second look should be (2026-12-23)

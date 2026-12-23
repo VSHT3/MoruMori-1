@@ -53,6 +53,9 @@ static SPARE: [[[AtomicI32; 64]; 64]; 2] = [const { [const { [const { AtomicI32:
 /// a tuning parameter changes.
 pub fn init_tables() {
     let shape = [(eff_noisy_base(), eff_noisy_div()), (eff_quiet_base(), eff_quiet_div())];
+    for (d, slot) in GROWTH.iter().enumerate().skip(1) {
+        slot.store(((d as f64).ln() * 1024.0) as i32, Relaxed);
+    }
     for (quiet, (base, div)) in shape.into_iter().enumerate() {
         for d in 1..64 {
             for m in 1..64 {
@@ -62,6 +65,10 @@ pub fn init_tables() {
         }
     }
 }
+
+/// ln(depth) in 1/1024: how far a search of `depth` plies still moves the
+/// value away from the evaluation grows no faster than this.
+static GROWTH: [AtomicI32; 64] = [const { AtomicI32::new(0) }; 64];
 
 #[inline(always)]
 fn spare(quiet: bool, depth: i32, number: usize) -> i32 {
@@ -1306,23 +1313,28 @@ impl Worker {
         // ----- Leaving early -----
         if !pv_node && !testing {
             // Reverse futility: so far ahead that the remaining depth will not
-            // change it. The margin has to go on growing with depth: a wrong
-            // cut below a flat one is repeated in every iteration.
+            // change it. What a search can still change grows quickly over the
+            // first plies and slowly after. And the more its parent spared the
+            // move into this node, the less lead is asked: a late move that
+            // looks this bad is hardly ever good.
             if !in_check
                 && !former_pv
                 && depth <= prune_depth() + 1
+                && eval >= beta
                 && eval < MATE_IN_MAX
                 && beta > -MATE_IN_MAX
-                && eval
-                    >= beta
-                        + (rfp_margin() * depth + rfp_curve() * depth * depth / 16
-                            - rfp_better() * improving as i32
-                            - rfp_swing() * (swing > 0) as i32
-                            + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
-                            + rfp_doubt() * doubt / 64)
-                            .max(depth * 4)
             {
-                return beta + (eval - beta) * rfp_keep() / 100;
+                let lead = eval - beta;
+                let steep = rfp_margin() * depth + rfp_curve() * depth * depth / 16;
+                let slow = rfp_far() + rfp_log() * GROWTH[depth.min(63) as usize].load(Relaxed) / 1024;
+                let margin = steep.min(slow)
+                    + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
+                    + rfp_doubt() * doubt / 64
+                    - rfp_better() * improving as i32
+                    - rfp_swing() * (swing > 0) as i32;
+                if lead >= margin.max(depth * 4) * 128 / (128 + rfp_trust() * previous.spared.max(0) / PLY) {
+                    return beta + lead * rfp_keep() / 100;
+                }
             }
 
             // A hash score from nearly this depth, far above beta.

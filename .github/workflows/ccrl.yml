@@ -8,12 +8,23 @@ on:
 permissions:
   contents: read
 jobs:
-  # Every executable of BUILDS in scripts/ccrl.py passes the same steps, on a
-  # runner whose processor has its instructions. Which processor a runner has
-  # is chance, so the rarer builds are tried on several; one without the
-  # instructions checks the refusal and ends there. Only the AVX2 build
-  # decides whether the run is good: another without an artifact is left out.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      builds: ${{ steps.plan.outputs.builds }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: plan
+        run: echo "builds=$(python3 scripts/ccrl.py plan)" | tee -a "$GITHUB_OUTPUT"
+  # Every executable that BUILDS in scripts/ccrl.py switches on passes the
+  # same steps, on a runner whose processor has its instructions. Which
+  # processor a runner has is chance, so the rarer build is tried on several;
+  # one without the instructions checks the refusal and ends there. Only the
+  # AVX2 build decides whether the run is good: another is left out.
   windows:
+    needs: plan
     name: ${{ matrix.build }} ${{ matrix.try }}
     runs-on: windows-2022
     timeout-minutes: 30
@@ -21,20 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: [avx2, avx2-bmi2]
-        include:
-          - { build: avxvnni, try: 1 }
-          - { build: avxvnni, try: 2 }
-          - { build: avxvnni, try: 3 }
-          - { build: avxvnni, try: 4 }
-          - { build: avxvnni, try: 5 }
-          - { build: avxvnni, try: 6 }
-          - { build: avx512, try: 1 }
-          - { build: avx512, try: 2 }
-          - { build: avx512, try: 3 }
-          - { build: avx512, try: 4 }
-          - { build: avx512, try: 5 }
-          - { build: avx512, try: 6 }
+        include: ${{ fromJSON(needs.plan.outputs.builds) }}
     defaults:
       run:
         shell: bash
@@ -85,12 +83,12 @@ jobs:
             echo "::warning::no emulator, the refusal on an old processor was not tried"; exit 0
           fi
           7z x -so sde.tar.xz | 7z x -si -ttar -osde > /dev/null
-          code=0; python scripts/ccrl.py runs "$EXE" "$(find sde -name sde.exe | head -1)" -nhm -- || code=$?
+          code=0; python scripts/ccrl.py runs "$EXE" "$(find sde -name sde.exe | head -1)" || code=$?
           test $code = 3
       - uses: actions/upload-artifact@v4
         if: env.RUNS
         with:
-          name: ccrl-windows-${{ matrix.build }}${{ matrix.try && '-' }}${{ matrix.try }}
+          name: ccrl-windows-${{ matrix.build }}-${{ matrix.try }}
           path: data/ccrl/*.zip
           if-no-files-found: error
           compression-level: 0

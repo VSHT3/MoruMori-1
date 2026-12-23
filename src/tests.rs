@@ -354,6 +354,33 @@ fn search_is_deterministic() {
     assert_eq!(search(fen, 9), search(fen, 9));
 }
 
+/// The answer does not wait for a helper that overlooks the stop, and `go`
+/// does not return before that helper has ended.
+#[cfg(feature = "tune")]
+#[test]
+fn answers_without_the_helpers() {
+    use crate::search::{Shared, Worker, go};
+    use std::time::Instant;
+    init();
+    let sh = Shared::new(1, 2);
+    let mut workers: Vec<_> = (0..2).map(|id| Worker::new(id, sh.clone())).collect();
+    let limits = Limits { movetime: Some(20), silent: true, ..Limits::default() };
+    std::thread::Builder::new()
+        .stack_size(32 << 20)
+        .spawn(move || {
+            crate::params::set("smp_late", 1000);
+            let start = Instant::now();
+            let mut answered = 0;
+            go(&mut workers, &Position::startpos(), &limits, |_| answered = start.elapsed().as_millis());
+            crate::params::set("smp_late", 0);
+            assert!(answered < 1000, "{answered}");
+            assert!(start.elapsed().as_millis() >= 1000);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 /// Accumulators updated move by move, lazily and across king moves that
 /// change a view's orientation, must equal ones computed from scratch.
 #[test]

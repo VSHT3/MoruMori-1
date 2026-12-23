@@ -18,7 +18,7 @@ BEGIN, END = "<!-- index: scripts/experiments_index.py -->", "<!-- end of index 
 
 # What a record may say, and the word the index uses for it.
 WORDS = {
-    "adopted": "adopted", "fixed": "adopted",
+    "adopted": "adopted", "fixed": "adopted", "taken in": "adopted",
     "rejected": "rejected", "removed": "rejected", "not taken": "rejected", "none adopted": "rejected",
     "nothing adopted": "rejected", "nothing to gain": "rejected", "nothing to choose": "rejected",
     "not worth it": "rejected", "not pursued": "rejected", "retired": "rejected", "no rule": "rejected",

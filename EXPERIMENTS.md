@@ -137,12 +137,14 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Losing captures before the worst quiets, asked anew (3.4M drawn lots) |  | rejected |
 | `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | `exp/unanswered` | adopted |
 | ... with 1,080 more at depth 1 and 2 | `f_upset` | rejected |
-| `f_hands`: several threads play the move most of them stand by | `exp/hands` | open |
+| `f_hands`: several threads play the move most of them stand by |  | rejected |
+| The size of the correction no longer read as doubt: `eff_doubt`, `fut_doubt`, `se_doubt`, `rfp_doubt` at 0 | `test/no-doubt` | rejected |
+| The count of cutoffs starts anew at the root (`2de839d`) |  | adopted |
 | The first candidate for 0.3.1 as a whole (2026-12-23) |  | inconclusive |
 | Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`) | `exp/v4-own-AB`, `exp/v4-own-AB2`, `exp/v4-own-A2` | rejected |
 | How good our move ordering is, and what each history adds |  | rejected |
 | Moves left out by the hope of the node, not by the look of the move | `tune/v3-AB-wide`, `exp/worth-looking`, `f_look` | rejected |
-| Three questions behind deleted rules, asked anew (2026-12-23) | `exp/unanswered`, `exp/hands` | open |
+| Three questions behind deleted rules, asked anew (2026-12-23) | `exp/unanswered`, `exp/hands` | adopted |
 | How deep the second look should be (2026-12-23) | `exp/plain-second` | open |
 | `improving` also when the static evaluation reaches beta | `test/improving-beta` | rejected |
 | Two changes to the window at the root (2026-12-21, the search of 0.2.9) | `test/asp-raise`, `test/asp-stable` | rejected |
@@ -778,8 +780,8 @@ marked *uncertain*.
   In games with 4 threads, real clock 10+0.1, Hash 128: +1.4 +/- 4.8, 4,000
   games, Ptnml [5, 363, 1249, 377, 6]. Not taken: a gain that small is not
   worth a rule, and the main thread's move is the simpler answer.
-- Verdict: the lesson for the quiet move adopted; the losing captures and the
-  threads' vote rejected.
+- Verdict: adopted, the lesson for the quiet move alone. No rule came of the
+  other two.
 - Code: `exp/unanswered`, `exp/hands`.
 
 ### How deep the second look should be (2026-12-23)

@@ -79,11 +79,12 @@ a clock that no longer runs dry before a time control.
   after a second look (Reckless), one ply kept for the hash move (Reckless,
   PlentyChess, Pawnocchio), and the vote of several threads (Stockfish; off).
   The first is at work since 0.2.8 (its code, switched off, since 0.2.4),
-  the second, in a shorter form, since 0.2.7. Several other rules, among them reverse futility and parts of the
-  reductions, are common to many engines, but the author of this search had
-  read Reckless's shortly before writing it, and they show that. The seven
-  are deleted for 0.3.1; the others are worked out anew from our own
-  measurements.
+  the second, in a shorter form, since 0.2.7. The seven are deleted for
+  0.3.1, and what takes their place comes from our own measurements.
+  Several other rules, among them reverse futility and parts of the
+  reductions, are ideas many engines share, with our own numbers; they
+  stay. The author of this search had read Reckless's shortly before
+  writing it, and in some of them that shows.
 - **Clock:** with moves to go (40 moves in 15 minutes) the time is shared
   among two moves more, and one move takes at most three times its share
   and half the clock. With this search 6 of 104 periods had less than a

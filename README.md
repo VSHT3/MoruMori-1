@@ -4,7 +4,7 @@ A chess engine written from scratch in Rust: its own move generator, search,
 evaluation network and network trainer. The network learns only from games
 MoruMori-1 plays against itself. The search was written after reading other
 open-source engines, and up to 0.3.0 some of its rules stood too close to
-theirs; they are being replaced by our own (see `HISTORY.md`, 0.3.0).
+theirs; those are being replaced by our own (see `HISTORY.md`, 0.3.0).
 
 Written by Damián and Alex (VSHT3), with AI coding assistance.
 Licensed under the GNU GPL v3 (`LICENSE`).

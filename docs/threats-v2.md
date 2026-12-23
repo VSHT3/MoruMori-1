@@ -724,3 +724,228 @@ measurements and none are given.
 In games K = 192 won: +12.69 +/- 7.05 over K = 768 (2,000 games, node clock
 60+0.6, each build at its own rate); K = 384 was level (+1.74 +/- 6.76). 0.2.9
 and the bundled network use 192.
+
+**Training the pilot.** `v-thr-lab100`'s recipe plus `--threat-hidden 384`.
+Build the checking engine first (any 768-wide format-3 network with 4 king
+buckets as the bundle; the threat rows are made up and only the width
+matters):
+
+    MORUMORI_THREAT_HIDDEN=384 cargo build --release --features threats --target-dir target/thr384
+    .venv/bin/python train/train.py --arch sparse --hidden 768 --king-buckets 4 --shared-inputs \
+        --threats --threat-hidden 384 --qat 0.1 --sparsity 0.01 --epochs 8 --wdl 0.1 \
+        --teacher nets/v-lab2048.pt --teacher-weight 1.0 \
+        --data data/a.bin data/b.bin data/c.bin \
+        --chunk 40000000 --checkpoint-minutes 10 --seed 1 --pin-data data/pin-reference.bin \
+        --engine target/thr384/release/MoruMori-1 --out nets/v-thr384-lab100.nnue
+
+It should end with "engine reproduces the network exactly on 200
+positions"; then `MORUMORI_BUNDLE=nets/v-thr384-lab100.nnue cargo build
+--release --target-dir target/thr384` builds its engine. Compare held-out
+losses with `v-thr-lab100` (0.003780) and `v-lab100` (0.003875). Expected
+trainer cost: the `th_w` table and its AdamW halve (the optimizer was 3.8
+of 16.6 ms a step at 768), so the step should be faster too.
+
+## Pawn pairs (2026-12-18, branch `inputs/pawn-pairs`)
+
+A second input family on top of the threats, the way some other engines
+gained +1 to +13 Elo on top of theirs (Stockfish: 3.5% nps, +1 to +2 at
+LTC). The first network with them, R = 2 on rows 768 wide, was no gain; from
+0.2.9 on the rows are 192 wide, and there R = 5 paid (`EXPERIMENTS.md`).
+
+**Feature set** (as designed, plus a rank limit). Two pawns, any colours,
+both on ranks 2-7, at most one file apart and at most R ranks apart (R =
+1-5; R = 5 is any two ranks of 2-7, the set as designed; R = 2 keeps pawns
+side by side, chains, levers and doubled pawns up to two ranks apart).
+Each side sees them with the
+threats' orientation: flipped for Black, mirrored when its king is on files
+e-h, no king buckets. The mirror costs nothing extra (a mirror change
+rebuilds the threat part anyway); king buckets would end the kept bucket
+change of "When a view is brought up to date" and split 1,488 rows four
+ways. A feature is the pair of squares `a' < b'` of the view and the two
+colours as the viewer sees them (0 own, 1 the opponent's):
+
+    index = 4 x (number of the square pair, in order of a', then b') + 2 x colour on a' + colour on b'
+
+Square pairs: per file the pairs at rank distance 1..R (6 - d each), per
+two neighbouring files twice that plus the 6 side by side
+(`pawn_pairs::square_pairs`):
+
+| R | 1 | 2 | 3 | 4 | 5 (all) |
+|---|---|---|---|---|---|
+| square pairs | 152 | 240 | 306 | 350 | 372 |
+| features | 608 | **960** | 1,224 | 1,400 | **1,488** |
+
+(`pawn_pairs::FEATURES` for the build's R; the table is built at compile
+time and asserts the count.) The numbering is dense and one-to-one for
+every R, in all four orientations of both sides and for either order of
+the two pawns in a change (`pawn_pairs::tests::numbering_is_dense_and_unique`
+checks R = 1-5 in every build). The start position has 36 pairs per view
+at R = 5, 14 at R <= 4; on 4,257 positions of a short `datagen` the mean
+was 12.9 per view at R = 5 (most 36) and 7.3 at R = 2 (most 28), threats
+13.0.
+
+**Bound.** 16 pawns, at most 6 on a file, make at most 96 pairs (6, 6 and 4
+pawns on three neighbouring files; `pawn_pairs::MAX_ACTIVE`). With p pawns
+there are at most 6p pairs and at most 240 - 6p threats (8 per piece that
+is neither king nor pawn, 2 per pawn), so a view never has more than 240
+threats and pawn pairs together (`tests::most_pairs`, all file counts).
+The overflow check keeps its form: bias + the 32 largest piece weights +
+the 256 largest of the threat and pawn-pair weights together, per hidden
+number (engine at load, trainer at export); the trainer clips pawn-pair
+rows to 100/255 like the threat rows.
+
+**File.** Bit 8 of header word 13: pawn pairs; bits 9-11: R, with 0
+meaning 5 (all). So `0x102` = threat set 2 with pawn pairs at R = 5 (the
+files written before R existed), `0x502` at R = 2. The 64-byte header has
+no unused word (0 version, 1-3 shape, 4-11 king buckets, 12 output scale,
+13 threat set, 14 K), so these are bits of word 13; files without them
+are read exactly as before. The rows, FEATURES(R) x K bytes (K = header
+word 14, as for the threat rows; 1.1 MB at 768 for R = 5, 0.7 MB for R =
+2), follow the threat rows. `build.rs` sets `cfg(pawn_pairs)` from the bit,
+or from `--features pawn-pairs` (which implies `threats`), and the
+constant `PAIR_RANKS` from bits 9-11, or for made-up rows from
+`MORUMORI_PAIR_RANKS` (default 5; a bundle with pawn pairs must agree), as
+`MORUMORI_THREAT_HIDDEN` sets K. An engine refuses a file of another R
+("network pawn pairs reach 2 ranks, this build reads 5"). An engine of this source without
+pawn pairs refuses such a file ("the network has pawn-pair inputs: build
+the engine with it bundled"), an older one too ("threat input set 258 is
+unknown"); a pawn-pair engine refuses a file without the rows, except a
+`--features pawn-pairs` build, which makes them up (below).
+
+**Engine** (`src/pawn_pairs.rs`, `nnue_threats.rs`):
+- Changes are recorded at `push`, apart from the threat `Delta`s: 2 bytes
+  each (both squares, both colours, added or removed), at most 48 a move
+  (15 + 14 + 14 pawns). The threat `Delta` indexing (per-code table plus an
+  empty-board reach count) has no place for an order that depends on the
+  view, and a separate list leaves the threat code of builds without pawn
+  pairs as it was. `record` does nothing for a move that neither moves nor
+  takes a pawn; otherwise: the moving pawn taken from its square, a pawn it
+  takes (en passant included) or that another piece takes, then the pawn
+  put on its new square unless it promotes. Each step pairs the pawn with
+  the pawns on its file and the two next to it within R ranks (one mask).
+- At evaluation each ply's pair changes are indexed for the view (`index`:
+  an 8 KB table of square pairs and the colour order) and their rows go
+  into the ply's threat-row lists: same width K, same kernels, no kernel
+  changed. A rebuild adds every active pair (`pawn_pairs::active`); a kept
+  bucket change carries them with the threat changes.
+- `--features pawn-pairs` with a file without pawn-pair rows makes them up
+  (pseudo-random -6..6, other seed than the threat rows);
+  `MORUMORI_PAIR_ROWS=zero` makes them zeros, so that the build searches
+  exactly the tree of the threat build. `--features threat-stats` also
+  prints the pair changes per push.
+
+**Exactness.**
+- Existing networks unchanged: the bundled `nets/MoruMori-1.nnue` of this
+  branch 1,094,977, `v-thr-lab100` 1,019,208, `ft027thr` 907,833, on ARM
+  and under Rosetta (AVX2, `-C target-cpu=x86-64-v3`); `cargo test
+  --release` passes plain, with `v-thr-lab100` and with `ft027thr` bundled,
+  on both. With `--features pawn-pairs` and `v-thr-lab100` bundled: zero
+  pair rows 1,019,208 (the threat tree) at R = 5 and R = 2, made-up rows
+  1,043,565 (R = 5) and 895,304 (R = 2), on both.
+- New tests (pawn-pair builds): `numbering_is_dense_and_unique`,
+  `most_pairs`; `changes_match_lists` (55,046 moves of random play from the
+  ten positions of `deltas_match_lists`, pawn captures, en passant and
+  promotions favoured: the set kept from the changes equals the set listed
+  from scratch after every move, never a pair added twice or removed when
+  missing; at most 16 changes a move, 0.41 a move at R = 5 and 0.22 at
+  R = 2); `active_features_in_range`.
+  `threat_accumulators_are_exact` runs with pawn-pair rows in the made-up
+  network (`random_network` writes them and the bits): 52,352 checks,
+  123,878 pair changes at R = 5 (75,850 at R = 2), plain sums now include
+  the pair rows. Two deliberate breaks (a rebuild missing a pair row; a ply
+  dropping its removed pair rows) each made it fail. All pass for R = 5
+  and R = 2 on NEON (K = 768, 384, and `v-thr-lab100` + made-up pair rows)
+  and on AVX2 under Rosetta (the same six builds).
+
+**Trainer** (`train/pawn_pairs.py`, `train.py --pawn-pairs`, needs
+`--threats`):
+- `--pair-ranks R` (1-5, default 5) sets the family; the export writes R
+  in bits 9-11 (0 for 5), a teacher's R follows from its row count.
+- The pawn-pair rows are rows FEATURES + 1 + i of `th_w`, after its padding
+  row: one table, so they take the same `add_rows` (sums and gradient), the
+  same `ClippedAdamW` kernel and clip and the same sparsity permutation of
+  the first K columns, with no new code path in the step. They start at
+  zero. The export splits them off (`pp_w`), writes them after the threat
+  rows and sets the bit; `integer_eval` adds them.
+- `threats.Finder` takes `pawn_pairs`: the same kernel, with a constexpr
+  that adds a pass over lanes (piece j, piece c), a pair when both are
+  pawns, j's square below c's, ranks 2-7, at most a file and R ranks apart
+  (`pawn_pairs` is R, a constexpr of the kernel); each
+  view's pairs follow its threats in the same slots. `--pair-width` (64)
+  slots are added to `--threat-width` (96) and the overflow report counts
+  the sum. A teacher with threat inputs gets its own `Unpacker` when its
+  pawn pairs (or their R) differ from the student's (a teacher without threats reads
+  only the piece part, as before).
+- Start-up: the existing check of the card's features against the plain
+  enumeration (`threats.features`, now with the pawn pairs) on the first
+  2,000 held-out positions.
+
+**CPU check** (no GPU here). Triton
+replaced by a small numpy interpreter of the `tl` operations `_find` uses,
+so the real kernel ran (64-bit sets as int64 as on the card): threats and
+pawn pairs equal the plain enumeration on 2,000 positions at R = 5 and at
+R = 2 (at most 26 pairs a view there); with pawn pairs
+on, the threats are the same and the pairs follow them; a deliberate break
+(colours swapped) failed it. `sparse_rows` replaced by the reference sum
+as in "Narrow threat rows". With random weights at K = 768 and K = 384
+for R = 2 and R = 5: the
+two forward paths agree, pawn-pair rows change only the first K numbers
+(and change 99-100 of 100 integer evaluations), the permutation leaves the
+function as it was (under 1e-4), the gradient reaches the pair rows and not
+the padding row, the export writes word 13 = 0x502 (R = 2) or 0x102
+(R = 5) and word 14 (0 for 768), and an engine built for the shape (`--features pawn-pairs`, K by
+`MORUMORI_THREAT_HIDDEN`, R by `MORUMORI_PAIR_RANKS`) reproduces
+`integer_eval` exactly on 300 positions each, on NEON and on AVX2 under
+Rosetta; an engine of R = 5 refuses the R = 2 file. Not run: the Triton
+kernels on a card, the trainer's speed.
+
+**Speed** (`bench`, ARM M2 shared with other work; alternating runs,
+medians, min - max). With `v-thr-lab100`'s real threat rows (768), the
+pawn-pair builds with zero pair rows search the same tree (1,019,208
+nodes). First round (R = 5 only, load average 10-14):
+
+| Build | Session 1 (9 runs) | Session 2 (9 runs) |
+|---|---|---|
+| threats | 929,934 (850,048 - 989,522) | 943,711 (871,117 - 966,990) |
+| + pawn pairs R = 5, zero rows | 855,040 (823,269 - 887,811), **0.919** | 848,632 (784,006 - 884,729), **0.899** |
+| + pawn pairs R = 5, made-up rows (1,043,565 nodes) | 863,878 (796,006 - 875,473), 0.929 | |
+
+Second round, the three builds alternating (load average 9-10; session 2
+ran them in the reverse order):
+
+| Build | Session 1 (9 runs) | Session 2 (9 runs) |
+|---|---|---|
+| threats | 990,483 (932,486 - 1,043,201) | 1,009,116 (933,340 - 1,046,414) |
+| + pawn pairs R = 5, zero rows | 894,042 (838,854 - 948,100), **0.903** | 901,953 (863,004 - 936,772), **0.894** |
+| + pawn pairs R = 2, zero rows | 917,378 (888,585 - 945,461), **0.926** | 939,362 (904,354 - 966,990), **0.931** |
+
+K = 384 (`v-lab100`'s piece part, zero threat and pair rows, the plain tree
+of 1,137,055 nodes; 9 runs each): first round threats 1,047,976 (1,025,297
+- 1,080,850), R = 5 986,170 (948,336 - 1,020,695), **0.941**; second round,
+the three alternating: threats 1,061,676 (1,017,954 - 1,133,654), R = 5
+1,004,465 (943,614 - 1,042,213) **0.946**, R = 2 1,008,921 (967,706 -
+1,037,458) **0.950**. x86: not measured (no native x86 machine here;
+Rosetta numbers are not speed).
+
+Counts (`threat-stats`, `v-thr-lab100`, zero pair rows):
+
+| | threats only | R = 5 | R = 2 |
+|---|---|---|---|
+| pair changes per push | | 1.81 | 1.11 |
+| threat + pair rows per updated view | 7.65 | 9.94 (+2.29) | 9.09 (+1.44) |
+| rows per rebuild (1.07% of views) | 12.7 | 27.8 | 20.8 |
+
+So R = 2 removes 37% of the pair rows of a ply but only about a quarter of
+the slowdown at 768 (0.90 -> 0.93; at 384 the two are within noise): pawn
+pairs cost about 7% at 768 even at R = 2, against the 3.5% quoted for
+Stockfish. In proportion to the rows R = 2 would stand near 0.94; the rest
+is presumably work per pawn move and per view whatever R (recording,
+indexing, the longer row lists), not measured separately.
+
+Expected trainer cost, unmeasured: at R = 5 about as many pawn-pair rows
+as threat rows per view, at R = 2 a little over half as many, so the row
+sums and their gradient grow by that much; the pair rows are hot (most
+positions of a batch touch the same few hundred), so the gradient's atomic
+additions may contend. If they do, the pawn-pair part can be a dense
+product instead (batch x FEATURES one-hot times the rows, about 18 GFLOP
+forward at 768 for R = 5).

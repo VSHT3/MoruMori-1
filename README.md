@@ -330,7 +330,7 @@ with Fishtest adjudication. Start it and add the shards up with
 scripts/gha_match.py dispatch --name fall-tm --new my-branch --base main \
     --new-bench 1101234 --base-bench 1094977 [--new-net nets/x.nnue] \
     [--tc 60+0.6] [--shards 20] [--pairs 50]     # prints the run id
-gh run watch RUN_ID
+scripts/gha_match.py watch RUN_ID --elo0 0 --elo1 10   # stops the run once the test has decided
 scripts/gha_match.py combine RUN_ID [RUN_ID ...] --elo0 0 --elo1 10
 scripts/gha_match.py stats 9 157 549 206 10      # Elo, nElo, LLR of a Ptnml(0-2)
 ```
@@ -343,6 +343,13 @@ artifact holds its PGN, the fastchess log and a `summary.json` (results,
 rates, CPU, time losses). Shards of one run play disjoint openings while
 `shards x pairs` is at most 8192; each run shuffles the book by its own
 seed (the run id, unless `--seed` is given), so `combine` can add runs.
+
+`watch` adds up the games of a running match (each shard publishes its log
+after every tenth of its games) and cancels the run as soon as the SPRT has
+decided; `shards x pairs` is then the longest length. Without `watch` a run
+plays to its end. The Elo of a match stopped early leans towards its verdict
+and is marked so: stop tests that decide something, play a match whose number
+is published in full.
 Runners differ (several AMD EPYC and Intel Xeon models, 4 CPUs each); each
 shard measures its own rates, so both sides of every game share one CPU.
 

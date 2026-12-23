@@ -251,7 +251,7 @@ params! {
     se_second = 5, 0, 120, 5.0;
     se_third = 20, 0, 600, 12.0;
     // Added to the other moves of a node whose hash move stands alone.
-    se_node = 1024, 0, 2048, 100.0;
+    se_node = 0, 0, 2048, 100.0;
     // The gap a PV node asks before the second ply, and what doubt takes off it.
     se_pv = 60, 0, 400, 16.0;
     se_doubt = 32, 0, 256, 12.0;

@@ -217,7 +217,7 @@ features, mirrored so the viewer's king is on the queenside half and chosen
 by one of eight king buckets, plus a feature for every threat on the board
 (an attacker, its square, a target, its square; `docs/threats-v2.md`). The
 features are summed into an accumulator that changes by a few additions per
-move (the threat features reach only its first 192 of 768 numbers, which
+move (the threat features reach only its first 192 of 1,024 numbers, which
 keeps them small and fast); the two halves of each side's accumulator are
 multiplied pairwise and
 a small sparse head (16 -> 32 -> 1, one per piece-count group) produces the

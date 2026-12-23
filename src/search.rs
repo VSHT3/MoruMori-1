@@ -182,6 +182,7 @@ pub struct Worker {
     corr: Vec<i16>,      // [table][side][hash]
     stack: [Stack; MAX_PLY + SS + 4],
     nnue: Accumulators,
+    pub lab: crate::guess::Lab,
     pv: Vec<Move>,
     pv_len: [usize; PV_W + 1],
     /// Hashes of every position before the current one (game, then search path).
@@ -729,6 +730,7 @@ impl Worker {
             corr: vec![0; CORR_TABLES * 2 * CORR_SIZE],
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
             nnue: Accumulators::new(),
+            lab: crate::guess::Lab::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
             pv_len: [0; PV_W + 1],
             keys: Vec::with_capacity(1024),
@@ -756,6 +758,7 @@ impl Worker {
         self.capt_hist.fill(0);
         self.cont_hist.fill(0);
         self.corr.fill(0);
+        self.lab.clear();
     }
 
     /// Static evaluation of `pos` (the position at `ply`) for the side to
@@ -964,6 +967,7 @@ impl Worker {
             Some(e) if e.eval != NO_SCORE => e.eval,
             _ => {
                 let raw = self.evaluate(next, ply + 1);
+                self.lab.fresh[ply + 1] = true;
                 self.sh.tt.store(next.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, false, ply + 1);
                 raw
             }
@@ -979,6 +983,7 @@ impl Worker {
         next.make(mv);
         self.sh.tt.prefetch(next.table_key());
         self.nnue.push(ply + 1, pos, mv);
+        self.lab.push(ply + 1, pos, Some(mv));
         self.stack[ply + SS].mv = mv;
         self.stack[ply + SS].cont = cont_row(pos, mv);
         self.prefetch_corr(&next, ply + 1);
@@ -1021,6 +1026,9 @@ impl Worker {
             }
         }
 
+        let mut ev = false;
+        let mut low = [i32::MAX; crate::guess::G];
+        let alpha0 = alpha;
         let (raw_eval, static_eval);
         let mut best;
         if in_check {
@@ -1030,9 +1038,21 @@ impl Worker {
         } else {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
-                _ => self.evaluate(pos, ply),
+                _ => { ev = true; self.evaluate(pos, ply) }
             };
             static_eval = self.adjusted(pos, raw_eval, self.correction(pos, ply));
+            if ev || std::mem::take(&mut self.lab.pend) {
+                if ev { self.lab.evals[0] += 1; }
+                let c = self.correction(pos, ply);
+                for g in 0..crate::guess::G {
+                    if !ev && self.lab.known(g, ply) { continue; }
+                    let (v, m) = self.lab.get(g, ply, pos.stm);
+                    let (lo, hi) = (self.adjusted(pos, v, c) - m, self.adjusted(pos, v, c) + m);
+                    if !pv_node && entry.is_none_or(|e| e.bound == BOUND_NONE) && lo >= beta && ev { self.lab.count(g, 0, 0, static_eval < beta); }
+                    else if !pv_node && entry.is_none_or(|e| e.bound == BOUND_NONE) && hi <= alpha { low[g] = hi; }
+                    else { self.lab.know(g, ply, pos.stm, raw_eval); }
+                }
+            } else { for g in 0..crate::guess::G { self.lab.know(g, ply, pos.stm, raw_eval); } }
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
             if best >= beta {
                 if best.abs() < MATE_IN_MAX {
@@ -1067,6 +1087,14 @@ impl Worker {
                         break;
                     }
                 } else {
+                    if low.iter().any(|&l| l != i32::MAX) && pos.see_ge(mv, qs_see()) {
+                        for g in 0..crate::guess::G {
+                            if low[g] != i32::MAX && (mv.is_promo() || low[g] + qs_fut() + SEE_VALUE[victim(pos, mv)] * qs_victim() / 100 > alpha) {
+                                low[g] = i32::MAX;
+                                self.lab.know(g, ply, pos.stm, raw_eval);
+                            }
+                        }
+                    }
                     // The capture cannot lift us to alpha even if it is free.
                     let recapture = previous.is_noisy() && mv.to() == previous.to();
                     if !mv.is_promo() && !(recapture && f_qs_recapture() != 0) {
@@ -1108,6 +1136,7 @@ impl Worker {
         }
         self.keys.pop();
 
+        for g in 0..crate::guess::G { if low[g] != i32::MAX { self.lab.count(g, !ev as usize, 1, static_eval > alpha0); } }
         if in_check && tried == 0 {
             return -MATE + ply as i32;
         }
@@ -1244,6 +1273,7 @@ impl Worker {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => {
                     let raw = self.evaluate(pos, ply);
+                    self.lab.fresh[ply] = true;
                     // Keep it at once: a node cut before its end and visited
                     // again then skips the network.
                     self.sh.tt.store(pos.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, former_pv, ply);
@@ -1254,6 +1284,19 @@ impl Worker {
             doubt = correction.abs();
             static_eval = self.adjusted(pos, raw_eval, correction);
             eval = entry.map_or(static_eval, |e| e.sharpen(static_eval));
+            let fresh = std::mem::take(&mut self.lab.fresh[ply]);
+            if fresh { self.lab.evals[1] += 1; }
+            let ok = fresh && !root && !pv_node && entry.is_none_or(|e| e.bound == BOUND_NONE) && alpha.abs() < MATE_IN_MAX - 1 && beta.abs() < MATE_IN_MAX - 1;
+            let d = depth + (previous.spared >= again_back()) as i32;
+            let bar = beta + (rfp_margin() * d + rfp_curve() * d * d / 16 + rfp_doubt() * doubt / 64).max(4 * d);
+            let razor = alpha - razor_margin() * d - razor_curve() * d * d;
+            for g in 0..crate::guess::G {
+                let (v, m) = self.lab.get(g, ply, pos.stm);
+                let (lo, hi) = (self.adjusted(pos, v, correction) - m, self.adjusted(pos, v, correction) + m);
+                if ok && !former_pv && d <= prune_depth() + 1 && lo >= bar { self.lab.count(g, 1, 0, static_eval < bar); }
+                else if ok && hi < razor { if static_eval < razor { self.lab.pend = true; } else { self.lab.count(g, 1, 1, true); } }
+                else { self.lab.know(g, ply, pos.stm, raw_eval); }
+            }
         }
         self.stack[s].static_eval = static_eval;
         // Our evaluation against the mover's own before its move: above zero,
@@ -1365,6 +1408,7 @@ impl Worker {
                 next.make_null();
                 self.sh.tt.prefetch(next.table_key());
                 self.nnue.push_null(ply + 1);
+                self.lab.push(ply + 1, pos, None);
                 self.stack[s].mv = Move::NONE;
                 self.stack[s].cont = CONT_NONE;
                 self.stack[s].number = 0;

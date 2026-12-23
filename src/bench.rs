@@ -52,6 +52,7 @@ pub fn run(depth: Option<i32>) {
         );
         nodes += result.nodes;
     }
+    engine.lab_print();
     let ms = start.elapsed().as_millis().max(1) as u64;
     println!("{nodes} nodes {} nps", nodes * 1000 / ms);
     #[cfg(feature = "threat-stats")]

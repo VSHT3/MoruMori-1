@@ -93,6 +93,7 @@ impl Engine {
             (0..threads).map(|i| Worker::new(i, self.shared.clone())).collect();
     }
 
+    pub fn lab_print(&self) { self.workers.lock().unwrap()[0].lab.print(); }
     pub fn new_game(&mut self) {
         self.halt();
         self.clock.store(i64::MIN, Relaxed);

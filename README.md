@@ -334,18 +334,20 @@ probability ratio test), not on intuition.
 
 ### Matches on GitHub Actions
 
-`.github/workflows/match.yml` plays one node-clock match between two of our
-builds on many free runners at once: each shard (one job) builds both refs,
-checks their bench node counts, sets each side's `NodeTime` from the median
-of seven interleaved `bench` runs, and plays `pairs` game pairs on its own
-slice of `books/MoruMori-v4.epd` (shuffled by the seed, `start=` per shard)
-with Fishtest adjudication. Start it and add the shards up with
-`scripts/gha_match.py` (needs `gh` signed in with write access):
+`.github/workflows/match.yml` plays one match between two of our builds, on
+the node clock unless told otherwise, on many free runners at once: each shard
+(one job) builds both refs, checks their bench node counts, sets each side's
+`NodeTime` from the median of seven interleaved `bench` runs, and plays
+`pairs` game pairs on its own slice of `books/MoruMori-v4.epd` (shuffled by
+the seed, `start=` per shard) with Fishtest adjudication. Start it and add the
+shards up with `scripts/gha_match.py` (needs `gh` signed in with write
+access):
 
 ```
 scripts/gha_match.py dispatch --name fall-tm --new my-branch --base main \
     --new-bench NODES --base-bench NODES [--new-net nets/x.nnue] \
-    [--tc 60+0.6] [--shards 20] [--pairs 50]     # prints the run id; NODES: what each ref's `bench` prints
+    [--tc 60+0.6] [--shards 20] [--pairs 50] [--threads 4 --real-clock]
+        # prints the run id; NODES: what each ref's `bench` prints
 scripts/gha_match.py watch RUN_ID --elo0 0 --elo1 10   # stops the run once the test has decided
 scripts/gha_match.py combine RUN_ID [RUN_ID ...] --elo0 0 --elo1 10
 scripts/gha_match.py stats 9 157 549 206 10      # Elo, nElo, LLR of a Ptnml(0-2)
@@ -366,6 +368,24 @@ decided; `shards x pairs` is then the longest length. Without `watch` a run
 plays to its end. The Elo of a match stopped early leans towards its verdict
 and is marked so: stop tests that decide something, play a match whose number
 is published in full.
+
+`--threads N` gives both sides N search threads and plays CPUs / N games at a
+time (one with 4 threads). Use `--real-clock` with it: the node clock adds up
+the nodes of all threads, so it does not notice when the main thread gets less
+of the processor than its helpers. Under the real clock there is no `NodeTime`,
+fastchess allows 100 ms past the end of the clock, time losses are in the
+summary, and a shard plays in tenths, so that its log is published while no
+game is running. `combine` refuses to add runs with different threads or
+clocks. The bench, which uses one thread, still checks both builds. At 10+0.1
+with 4 threads count about 35 seconds a game and at most 250 pairs a shard
+(a job may last six hours):
+
+```
+scripts/gha_match.py dispatch --name vote-4t --new my-branch --base main \
+    --new-bench NODES --base-bench NODES \
+    --tc 10+0.1 --hash 128 --threads 4 --real-clock --shards 20 --pairs 100   # 4,000 games
+```
+
 Runners differ (several AMD EPYC and Intel Xeon models, 4 CPUs each); each
 shard measures its own rates, so both sides of every game share one CPU.
 

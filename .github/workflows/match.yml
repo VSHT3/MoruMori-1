@@ -1,9 +1,10 @@
-# A node-clock match between two of our own builds, split over many runners:
+# A match between two of our own builds, on the node clock or (`clock` real)
+# the wall clock, with `threads` search threads each, split over many runners:
 # each shard plays `pairs` game pairs on its own slice of the v4 book, and
 # `scripts/gha_match.py combine RUN_ID` adds the shards up. Start it with
 # `scripts/gha_match.py dispatch` (README, "Matches on GitHub Actions").
 name: Match
-run-name: "match ${{ inputs.name }}: ${{ inputs.new_ref }} vs ${{ inputs.base_ref }} ${{ inputs.tc }} ${{ inputs.shards }}x${{ inputs.pairs }}"
+run-name: "match ${{ inputs.name }}: ${{ inputs.new_ref }} vs ${{ inputs.base_ref }} ${{ inputs.tc }}${{ inputs.threads != '1' && format(' {0}T', inputs.threads) || '' }}${{ inputs.clock == 'real' && ' real' || '' }} ${{ inputs.shards }}x${{ inputs.pairs }}"
 on:
   workflow_dispatch:
     inputs:
@@ -55,6 +56,16 @@ on:
         description: "true: both sides at the baseline's NodeTime, so equal clock means equal nodes (speed not charged; experiments only)"
         required: false
         default: "false"
+      threads:
+        description: Search threads of each side; games at a time = CPUs / threads
+        required: false
+        default: "1"
+      clock:
+        description: "node, or real: the wall clock, no NodeTime, nothing else running beside the games"
+        type: choice
+        options: [node, real]
+        required: false
+        default: node
 permissions:
   contents: read
 defaults:
@@ -81,11 +92,17 @@ jobs:
           BASE_NET: ${{ inputs.base_net }}
           NEW_BENCH: ${{ inputs.new_bench }}
           BASE_BENCH: ${{ inputs.base_bench }}
+          THREADS: ${{ inputs.threads }}
+          CLOCK: ${{ inputs.clock }}
+          EQUAL_NODES: ${{ inputs.equal_nodes }}
         run: |
           [[ $SHARDS =~ ^[1-9][0-9]*$ && $SHARDS -le 256 ]] || { echo "shards must be 1..256"; exit 1; }
           [[ $PAIRS =~ ^[1-9][0-9]*$ ]] || { echo "pairs must be a positive integer"; exit 1; }
           [[ $HASH_MB =~ ^[1-9][0-9]*$ ]] || { echo "hash must be a positive integer"; exit 1; }
           [[ $NEW_BENCH =~ ^[0-9]+$ && $BASE_BENCH =~ ^[0-9]+$ ]] || { echo "benches must be node counts"; exit 1; }
+          [[ $THREADS =~ ^[1-9][0-9]*$ && $THREADS -le 512 ]] || { echo "threads must be 1..512"; exit 1; }
+          [[ $CLOCK == node || $CLOCK == real ]] || { echo "clock must be node or real"; exit 1; }
+          [[ $CLOCK == node || $EQUAL_NODES != true ]] || { echo "equal_nodes needs the node clock"; exit 1; }
           # The node clock needs an increment (src/uci.rs, node_clock).
           [[ $TC =~ ^[0-9.]+\+[0-9.]*[1-9][0-9.]*$ ]] || { echo "tc must be seconds+increment, increment > 0"; exit 1; }
           for net in "$NEW_NET" "$BASE_NET"; do
@@ -118,6 +135,8 @@ jobs:
       BASE_NET: ${{ inputs.base_net }}
       NEW_BENCH: ${{ inputs.new_bench }}
       BASE_BENCH: ${{ inputs.base_bench }}
+      THREADS: ${{ inputs.threads }}
+      CLOCK: ${{ inputs.clock }}
       OUT: ${{ github.workspace }}/out
     steps:
       - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
@@ -144,6 +163,8 @@ jobs:
           CPU=$(sed -n 's/^model name\s*: //p' /proc/cpuinfo | head -1)
           echo "CPU=$CPU" >> "$GITHUB_ENV"
           echo "NPROC=$(nproc)" >> "$GITHUB_ENV"
+          GAMES_AT_ONCE=$(( $(nproc) / THREADS ))
+          echo "GAMES_AT_ONCE=$(( GAMES_AT_ONCE > 0 ? GAMES_AT_ONCE : 1 ))" >> "$GITHUB_ENV"
           echo "$CPU, $(nproc) CPUs"; free -m; rustc -V; cargo -V
           mkdir -p "$OUT"
       - id: fastchess-cache
@@ -206,21 +227,57 @@ jobs:
         run: |
           START=$(( SHARD * PAIRS + 1 ))
           echo "START=$START" >> "$GITHUB_ENV"
+          if [[ $CLOCK == real ]]; then
+            NEW_RATE=0 BASE_RATE=0
+            # More than the engines keep back (Move Overhead, 30 ms): a hiccup
+            # of the runner decides no game, a side that overruns still loses.
+            NEW_CLOCK=() BASE_CLOCK=() MARGIN=100 WORDS="real clock"
+          else
+            # The node clock adds up the nodes of all threads. Bench measures
+            # one, so the clock runs as if every thread had a core to itself.
+            NEW_RATE=$(( NEW_RATE * THREADS )) BASE_RATE=$(( BASE_RATE * THREADS ))
+            NEW_CLOCK=(option.NodeTime=$NEW_RATE) BASE_CLOCK=(option.NodeTime=$BASE_RATE) MARGIN=60000 WORDS="node clock"
+          fi
+          echo "NEW_RATE=$NEW_RATE" >> "$GITHUB_ENV"
+          echo "BASE_RATE=$BASE_RATE" >> "$GITHUB_ENV"
+          [[ $THREADS == 1 ]] || WORDS="$THREADS threads $WORDS"
           echo "NodeTime new $NEW_RATE base $BASE_RATE; openings $START..$(( START + PAIRS - 1 )) of seed $SEED"
+          # play FIRST COUNT: that many pairs from line FIRST of the shuffled
+          # book, appended to the log and the PGN.
+          cat > "$RUNNER_TEMP/play" <<'END'
+          first=$1 count=$2; shift 2
+          (( count > 0 )) || exit 0
+          exec "$@" -openings file=new/books/MoruMori-v4.epd format=epd order=random start=$first -srand $SEED \
+            -games 2 -rounds $count -repeat >> "$OUT/fastchess.log" 2>&1
+          END
+          # Under the real clock nothing may run beside the games, and
+          # publishing the log would: the games are played in tenths, and the
+          # next tenth waits until the look at the last one is over.
+          cat > "$RUNNER_TEMP/tenths" <<'END'
+          done=0
+          for look in 1 2 3 4 5 6 7 8 9 10; do
+            upto=$(( (PAIRS * look + 9) / 10 ))
+            bash "$RUNNER_TEMP/play" $(( START + done )) $(( upto - done )) "$@" || exit
+            done=$upto
+            touch "$RUNNER_TEMP/played-$look"
+            until [[ $look == 10 || -e $RUNNER_TEMP/looked-$look ]]; do sleep 1; done
+          done
+          END
+          export START
+          if [[ $CLOCK == real ]]; then PLAY=("$RUNNER_TEMP/tenths"); else PLAY=("$RUNNER_TEMP/play" $START $PAIRS); fi
+          : > "$OUT/fastchess.log"
           # The seed shuffles the book the same way in every shard; start=
           # gives each shard its own slice of it. In the background, so that
           # the steps below can publish the log while the games go on.
-          setsid nohup bash -c '"$@" > "$OUT/fastchess.log" 2>&1; echo $? > "$RUNNER_TEMP/exit"' games \
-          ~/fastchess/fastchess \
-            -engine cmd=new/target/release/MoruMori-1 name=new option.NodeTime=$NEW_RATE \
-            -engine cmd=base/target/release/MoruMori-1 name=base option.NodeTime=$BASE_RATE \
-            -each tc=$TC timemargin=60000 option.Hash=$HASH_MB option.Threads=1 \
-            -openings file=new/books/MoruMori-v4.epd format=epd order=random start=$START -srand $SEED \
-            -games 2 -rounds $PAIRS -repeat \
+          setsid nohup bash -c 'bash "$@"; echo $? > "$RUNNER_TEMP/exit"' games \
+          "${PLAY[@]}" ~/fastchess/fastchess \
+            -engine cmd=new/target/release/MoruMori-1 name=new "${NEW_CLOCK[@]}" \
+            -engine cmd=base/target/release/MoruMori-1 name=base "${BASE_CLOCK[@]}" \
+            -each tc=$TC timemargin=$MARGIN option.Hash=$HASH_MB option.Threads=$THREADS \
             -resign movecount=3 score=600 -draw movenumber=34 movecount=8 score=20 \
-            -event "MoruMori-1 $NAME node clock $TC shard $SHARD/$SHARDS new=$NEW_REF@$NEW_RATE base=$BASE_REF@$BASE_RATE" \
-            -pgnout file=$OUT/games.pgn \
-            -concurrency $NPROC -recover -ratinginterval 0 > /dev/null 2>&1 < /dev/null &
+            -event "MoruMori-1 $NAME $WORDS $TC shard $SHARD/$SHARDS new=$NEW_REF@$NEW_RATE base=$BASE_REF@$BASE_RATE" \
+            -pgnout file=$OUT/games.pgn append=true \
+            -concurrency $GAMES_AT_ONCE -recover -ratinginterval 0 > /dev/null 2>&1 < /dev/null &
       # What `gha_match.py watch` reads: the log after each tenth of the games.
       - uses: ./lane/.github/actions/look
         with: {look: 1}
@@ -254,7 +311,7 @@ jobs:
         run: |
           python3 lane/scripts/gha_match.py summarize --log "$OUT/fastchess.log" --pgn "$OUT/games.pgn" \
             --out "$OUT/summary.json" --name "$NAME" --run-id "$GITHUB_RUN_ID" --tc "$TC" --seed "$SEED" \
-            --cpu "$CPU" --nproc "$NPROC" --concurrency "$NPROC" \
+            --cpu "$CPU" --nproc "$NPROC" --concurrency "$GAMES_AT_ONCE" --threads "$THREADS" --clock "$CLOCK" \
             --seconds "{\"setup\": $((T1 - T0)), \"build\": $((T2 - T1)), \"bench\": $((T3 - T2)), \"games\": $((T4 - T3))}" \
             --shard "$SHARD" --shards "$SHARDS" --pairs "$PAIRS" --start "$START" --hash "$HASH_MB" \
             --new-ref "$NEW_REF" --new-sha "$(git -C new rev-parse HEAD)" --new-net "$NEW_NET" \

@@ -88,6 +88,26 @@ fn fen_round_trip() {
 
 /// FENs with material no game can reach are refused (they could overflow a
 /// move list); the most moves a reachable position has still fit.
+/// An en passant square counts only behind a pawn that has just passed it.
+/// Without one the capture took a pawn that was not there, and the search
+/// crashed on the broken board.
+#[test]
+fn fen_en_passant_square() {
+    init();
+    for (fen, kept) in [
+        ("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", true),
+        ("4k3/8/8/8/3pP3/8/8/4K3 b - e3 0 1", true),
+        ("4k3/8/8/3P4/8/8/8/4K3 w - e6 0 1", false),   // nothing to take
+        ("4k3/8/8/8/3p4/8/8/4K3 b - e3 0 1", false),
+        ("4k3/8/8/3Pn3/8/8/8/4K3 w - e6 0 1", false),  // a knight
+        ("4k3/8/4n3/3Pp3/8/8/8/4K3 w - e6 0 1", false), // the square is taken
+        ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq e3 0 1", false), // the wrong side's
+    ] {
+        assert_eq!(Position::from_fen(fen).unwrap().ep != NO_SQ, kept, "{fen}");
+    }
+    assert!(Position::from_fen("P6k/8/8/8/8/8/8/p6K w - - 0 1").is_err());
+}
+
 #[test]
 fn fen_material_limits() {
     init();

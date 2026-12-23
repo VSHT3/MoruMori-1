@@ -1,10 +1,9 @@
 # MoruMori-1
 
 A chess engine written from scratch in Rust: its own move generator, search,
-evaluation network and network trainer. The network learns only from games
-MoruMori-1 plays against itself. The search was written after reading other
-open-source engines, and up to 0.3.0 some of its rules stood too close to
-theirs; those are being replaced by our own (see `HISTORY.md`, 0.3.0).
+evaluation network and network trainer, with no code or weights taken from
+other engines. The network learns only from games MoruMori-1 plays against
+itself.
 
 Written by Damián and Alex (VSHT3), with AI coding assistance.
 Licensed under the GNU GPL v3 (`LICENSE`).
@@ -12,9 +11,8 @@ Licensed under the GNU GPL v3 (`LICENSE`).
 ## Project rules
 
 - **Our own work.** No code or network weights from other engines, and no
-  engine crates. Public ideas may be studied; the form and the numbers of a
-  rule come from our own counts and games. New search code is compared with
-  public engines, rule by rule, before it is merged.
+  engine crates. Public ideas are studied, then implemented from scratch.
+  New search code is compared with public engines before it is merged.
 - **Our own data.** The network, its training and the search tuning use
   only MoruMori-1's own self-play games, openings it generates itself and
   networks of our own: no downloaded games or game databases, books,

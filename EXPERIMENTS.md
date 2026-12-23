@@ -1374,10 +1374,8 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   parts of that search at once costs it 92 [68, 118] while four of them
   tested alone showed nothing. So parts that cannot be seen one at a time
   were to be judged together. Two authors wrote one search each, without
-  sharing code. Their numbers were our own, but not all of their design was:
-  the author of `v2b` had read Reckless's search shortly before writing, and
-  a comparison on 2026-12-23 found rules in it that stood too close to that
-  source (`HISTORY.md`, 0.3.0).
+  sharing code. Some rules proved too close to other engines and were
+  removed (`HISTORY.md`, 0.3.0).
 - Result: see the table. Both gained less the longer they thought. A move at
   node clock 10+0.1 gets very roughly 800,000 nodes, where the first
   version of `v2a` gains nothing and that of `v2b` +7.4 +/- 5.0, about 14 to

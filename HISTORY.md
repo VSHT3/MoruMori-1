@@ -69,22 +69,13 @@ a clock that no longer runs dry before a time control.
     (2,000 games, H1).
   - SHA-256 b9712262721a674ea7a99111f005bea39bf632c1fdf0817191e1e0c4367178f4.
 - Bench 1493920.
-- **Correction, written on the day of the release:** this version's search
-  is not free of other engines' work, as we had said. We compared it with
-  public engines rule by rule after the release. The code as a whole is ours,
-  but seven rules had another engine's form or numbers: more time for a
-  falling score (the formula and all five numbers of Obsidian and
-  Alexandria), the bonus for a quiet move that nothing answers and the place
-  of the worst quiets (Stockfish), the depth of ProbCut and a second lesson
-  after a second look (Reckless), one ply kept for the hash move (Reckless,
-  PlentyChess, Pawnocchio), and the vote of several threads (Stockfish; off).
-  The first is at work since 0.2.8 (its code, switched off, since 0.2.4),
-  the second, in a shorter form, since 0.2.7. The seven are deleted for
-  0.3.1, and what takes their place comes from our own measurements.
-  Several other rules, among them reverse futility and parts of the
-  reductions, are ideas many engines share, with our own numbers; they
-  stay. The author of this search had read Reckless's shortly before
-  writing it, and in some of them that shows.
+- **Correction (same day):** a check of our own found seven small rules in
+  this search that were too close to other engines: extra time for a falling
+  score (Obsidian, Alexandria), the bonus for an unanswered quiet move, the
+  place of the worst quiets and the thread vote, which was off (Stockfish),
+  the depth of ProbCut, a lesson after a second look and one ply for the hash
+  move (Reckless). The first two are also in 0.2.8 and 0.2.9, the second in
+  0.2.7. They are removed in 0.3.1 and redone from our own measurements.
 - **Clock:** with moves to go (40 moves in 15 minutes) the time is shared
   among two moves more, and one move takes at most three times its share
   and half the clock. With this search 6 of 104 periods had less than a

@@ -137,7 +137,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Losing captures before the worst quiets, asked anew (3.4M drawn lots) |  | rejected |
 | A node that can repeat is worth at least the draw, and leaves no false bound in the hash table | `fix/reading-2`, `test/drawfloor2` | open |
 | The count of cutoffs that reduces late moves starts anew at the root (`fix/reading-2` `2fa7388`) |  | open |
-| `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | `exp/unanswered` | open |
+| `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | `exp/unanswered` | adopted |
 | ... with 1,080 more at depth 1 and 2 | `f_upset` | rejected |
 | `f_hands`: several threads play the move most of them stand by | `exp/hands` | open |
 | How good our move ordering is, and what each history adds |  | rejected |
@@ -565,7 +565,7 @@ marked *uncertain*.
 | Losing captures before the worst quiets, asked anew (3.4M drawn lots) | no split saves nodes; +0.9 [-9.6, +11.5] at 25,000 nodes (1,476 games) | no rule |
 | A node that can repeat is worth at least the draw, and leaves no false bound in the hash table (`fix/reading-2` `2e9ffb5`, `f15f395`) | counted in positions from games that ended by repetition, depth 11: the score was wrong at 66 of 1,306 such nodes of the search and 168 of 474 of quiescence, by 83 and 34 centipawns on average; of 89 stored bounds 11% were more than 100 centipawns too low, of 30 controls none | open: its match is queued (`test/drawfloor2`); in `next/0.3.1` |
 | The count of cutoffs that reduces late moves starts anew at the root (`fix/reading-2` `2fa7388`) | on the bench positions it stood above four at 86% of the reduced root moves, against 12% in the tree | open: its match is queued; in `next/0.3.1` |
-| `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | **+19.8 [+12.1, +27.6]** at 25,000 nodes (2,756 games), 3.8% slower | open: plays on the clock (`exp/unanswered`) |
+| `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | **+19.8 [+12.1, +27.6]** at 25,000 nodes (2,756 games), 3.8% slower; **+7.2 +/- 5.5**, node clock 10+0.1, each at its own rate (3,390 games, stopped early at H1, about +6.2 freed of the lean; Ptnml [2, 330, 964, 394, 5]) | adopted: in `next/0.3.1` without its switch (`exp/unanswered` `e6a45c2`); 60+0.6 not played |
 | ... with 1,080 more at depth 1 and 2 | +0.7 [-5.6, +7.0] against `f_upset` at 25,000 nodes (4,000 games) | rejected |
 | `f_hands`: several threads play the move most of them stand by | +0.10 [0.00, +0.19] percent of winning chances a disagreement at 4 threads, by long searches | open: plays with 4 threads (`exp/hands`) |
 

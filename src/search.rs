@@ -149,6 +149,8 @@ struct Stack {
     number: i32,
     /// The node is or was on a principal variation.
     former_pv: bool,
+    /// Row of the pawn history for the moves of this node.
+    pawns: usize,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -163,6 +165,7 @@ const EMPTY_STACK: Stack = Stack {
     spared: 0,
     number: 0,
     former_pv: false,
+    pawns: 0,
 };
 
 pub struct SearchResult {
@@ -1511,6 +1514,7 @@ impl Worker {
 
         let at = at.unwrap_or_else(|| self.lookup(pos, ply));
         self.stack[s].threats = at.danger.by_any;
+        self.stack[s].pawns = at.pawns;
         let killer = if f_killer() != 0 { self.stack[s].killer } else { Move::NONE };
         let mut picker = Picker::new(tt_move, killer, false);
         let mut best_score = -INF;
@@ -1737,6 +1741,26 @@ impl Worker {
         }
 
         // ----- What the tables learn from it -----
+        // A reply was expected to refute the opponent's quiet move and none
+        // did. The further back in its list that move stood, the more its
+        // history was wrong about it.
+        // Other engines reward this move too, and Reckless's current version
+        // counts its place in the list as well; form and numbers here come
+        // from our own counts (EXPERIMENTS.md).
+        if cut_node
+            && !testing
+            && best_score <= alpha_before
+            && previous.number >= upset_from()
+            && !previous.mv.is_none()
+            && !previous.mv.is_noisy()
+        {
+            let bonus = (previous.number * upset_step()).min(upset_max());
+            let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
+            learn(&mut self.main_hist[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+            learn(&mut self.pawn_hist[previous.pawns + pt], bonus * pawn_rate() / 128);
+            let rows = self.cont_rows(ply - 1);
+            self.learn_cont(pt, &rows, bonus);
+        }
         if best_score >= beta {
             self.stack[s].cutoffs += 1;
             // Reward the move that refuted this node; penalise those tried

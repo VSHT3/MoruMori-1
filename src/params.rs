@@ -96,6 +96,13 @@ params! {
     // The swing of the evaluation at which a quiet move earns by itself.
     hist_swing = 8, 0, 24, 1.0;
 
+    // A quiet move that no reply answers, where one was expected to, earns
+    // this much for each place it stood back in its list, from the given
+    // place on and up to a limit.
+    upset_step = 100, 0, 400, 15.0;
+    upset_max = 2000, 0, 8000, 200.0;
+    upset_from = 3, 1, 20, 1.0;
+
     // ----- Order of moves -----
     // Bonus for a direct check, and for taking a piece out of reach of a
     // cheaper attacker (malus for moving into one), piece value * w / 32.

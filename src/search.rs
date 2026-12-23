@@ -1,7 +1,8 @@
 //! Alpha-beta search: iterative deepening with aspiration windows, principal
 //! variation search, a shared transposition table and staged move ordering.
 //! One `Worker` per thread; threads cooperate only through the transposition
-//! table (Lazy SMP).
+//! table (Lazy SMP) and, behind the `f_smp_*` switches, through some of the
+//! tables they learn.
 //!
 //! The search has one currency, effort, counted in 1/1024 of a ply. What is
 //! known about a node (its type, what the hash table says of it, where its
@@ -21,8 +22,8 @@ use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
 use crate::types::*;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
 /// One ply in the units effort is counted in.
@@ -32,12 +33,14 @@ const HIST_MAX: i32 = 16384;
 const CONT_CLASSES: usize = 2;
 /// Continuation-history row used when there is no previous move.
 const CONT_NONE: usize = CONT_CLASSES * 768;
-/// Slots a side of a correction table; `corr_bits` says how many are used.
-const CORR_SIZE: usize = 65536;
+/// Slots a side of one thread's correction table, as a power of two;
+/// `corr_bits` says how many are used.
+const CORR_BITS: u32 = 16;
 /// Correction tables: pawns, White's pieces, Black's pieces, minor pieces and
 /// kings, the last two moves, the last move and the one three plies before it.
 const CORR_TABLES: usize = 6;
 const CORR_GRAIN: i32 = 256;
+/// Rows of one thread's pawn history (a power of two).
 const PAWN_HIST: usize = 512;
 /// Plies from the root with a quiet history of their own.
 const LOW_PLIES: usize = 4;
@@ -81,6 +84,7 @@ pub struct Shared {
     pub tt: TT,
     pub stop: AtomicBool,
     pub nodes: Vec<AtomicU64>,
+    turns: Turns,
 }
 
 impl Shared {
@@ -89,10 +93,59 @@ impl Shared {
             tt: TT::new(hash_mb),
             stop: AtomicBool::new(false),
             nodes: (0..threads).map(|_| AtomicU64::new(0)).collect(),
+            turns: Turns::new(threads),
         })
+    }
+    pub fn threads(&self) -> usize {
+        self.nodes.len()
     }
     pub fn total_nodes(&self) -> u64 {
         self.nodes.iter().map(|n| n.load(Relaxed)).sum()
+    }
+}
+
+/// Threads that search in turns, `smp_turns` nodes each (tests only; 0, the
+/// default, lets them run freely). One thread runs at a time and the order is
+/// fixed, so a search with several threads repeats exactly, does not depend
+/// on the load of the machine, and occupies one processor.
+struct Turns {
+    /// The thread whose turn it is, and which threads are still searching.
+    state: Mutex<(usize, Vec<bool>)>,
+    bell: Vec<Condvar>,
+}
+
+impl Turns {
+    fn new(threads: usize) -> Turns {
+        Turns {
+            state: Mutex::new((0, vec![false; threads])),
+            bell: (0..threads).map(|_| Condvar::new()).collect(),
+        }
+    }
+
+    /// Before the threads start: all of them take part, the first begins.
+    fn deal(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.0 = 0;
+        state.1.fill(true);
+    }
+
+    fn wait(&self, id: usize) {
+        let state = self.state.lock().unwrap();
+        drop(self.bell[id].wait_while(state, |s| s.0 != id).unwrap());
+    }
+
+    /// End the turn of `id`, for good if it is `leaving`; otherwise return
+    /// when its next one begins.
+    fn pass(&self, id: usize, leaving: bool) {
+        let mut state = self.state.lock().unwrap();
+        state.1[id] = !leaving;
+        let n = state.1.len();
+        let Some(next) = (1..=n).map(|k| (id + k) % n).find(|&i| state.1[i]) else { return };
+        state.0 = next;
+        self.bell[next].notify_one();
+        if !leaving {
+            drop(self.bell[id].wait_while(state, |s| s.0 != id).unwrap());
+        }
     }
 }
 
@@ -173,11 +226,19 @@ pub struct Worker {
     pub id: usize,
     pub sh: Arc<Shared>,
     main_hist: Vec<i16>, // [side][from attacked][to attacked][from-to]
-    pawn_hist: Vec<i16>, // [pawn hash][piece-to]
+    /// [pawn hash][piece-to]; shared by all threads under `f_smp_pawn`.
+    pawn_hist: Table,
+    /// Rows of `pawn_hist` less one.
+    pawn_mask: usize,
     capt_hist: Vec<i16>, // [piece][to][captured type][to attacked]
     cont_hist: Vec<i16>, // [previous move's class and piece-to (+1 empty row)][piece-to]
     low_hist: Vec<i16>,  // [ply][from-to]
-    corr: Vec<i16>,      // [table][side][hash]
+    /// [table][side][hash]; shared by all threads under `f_smp_corr`.
+    corr: Table,
+    /// Slots a side of `corr` beyond `CORR_BITS`, as a power of two.
+    corr_extra: u32,
+    /// What this thread's fractions of a ply are drawn with (`f_smp_dither`).
+    salt: u64,
     stack: [Stack; MAX_PLY + SS + 4],
     nnue: Accumulators,
     pv: Vec<Move>,
@@ -205,12 +266,39 @@ pub struct Worker {
     prev_score: i32,
 }
 
-/// Move a history entry towards `bonus`: steps shrink as it nears its limit.
+/// A learned table that several threads may read and write. An entry is
+/// loaded and stored whole, without locks: of two lessons taught at the same
+/// moment one can be lost, which is all that a race can do. For one thread
+/// these are plain loads and stores.
+type Table = Arc<[AtomicI16]>;
+
+fn table(entries: usize) -> Table {
+    (0..entries).map(|_| AtomicI16::new(0)).collect()
+}
+
+fn wipe(table: &Table) {
+    for e in table.iter() {
+        e.store(0, Relaxed);
+    }
+}
+
+/// A shared table has room for what every thread would have kept in its own:
+/// this many times the slots of one thread's, as a power of two.
+fn room(threads: usize) -> u32 {
+    threads.next_power_of_two().trailing_zeros()
+}
+
+/// A history entry moved towards `bonus`: steps shrink as it nears its limit.
+#[inline(always)]
+fn learned(entry: i16, bonus: i32) -> i16 {
+    let b = bonus.clamp(-HIST_MAX, HIST_MAX);
+    let v = entry as i32;
+    (v + b - v * b.abs() / HIST_MAX) as i16
+}
+
 #[inline(always)]
 fn learn(entry: &mut i16, bonus: i32) {
-    let b = bonus.clamp(-HIST_MAX, HIST_MAX);
-    let v = *entry as i32;
-    *entry = (v + b - v * b.abs() / HIST_MAX) as i16;
+    *entry = learned(*entry, bonus);
 }
 
 /// What a result of this depth teaches: linear, then slowly growing, and
@@ -234,6 +322,13 @@ fn main_index(stm: usize, threats: u64, mv: Move) -> usize {
 fn hist_entry(table: &[i16], i: usize) -> i32 {
     debug_assert!(i < table.len());
     unsafe { *table.get_unchecked(i) as i32 }
+}
+
+/// `hist_entry` for a table that threads may share.
+#[inline(always)]
+fn shared_entry(table: &[AtomicI16], i: usize) -> i32 {
+    debug_assert!(i < table.len());
+    unsafe { table.get_unchecked(i).load(Relaxed) as i32 }
 }
 
 #[inline(always)]
@@ -542,7 +637,7 @@ impl Picker {
                 let pt = piece * 64 + m.to();
                 pieces.add(i).write(piece as u8);
                 hist[0].add(i).write(hist_entry(&w.main_hist, main_index(pos.stm, at.danger.by_any, m)) as i16);
-                hist[1].add(i).write(hist_entry(&w.pawn_hist, at.pawns + pt) as i16);
+                hist[1].add(i).write(shared_entry(&w.pawn_hist, at.pawns + pt) as i16);
                 hist[2].add(i).write(hist_entry(&w.cont_hist, at.rows[0] + pt) as i16);
                 hist[3].add(i).write(hist_entry(&w.cont_hist, at.rows[1] + pt) as i16);
                 hist[4].add(i).write(hist_entry(&w.cont_hist, at.rows[2] + pt) as i16);
@@ -734,15 +829,42 @@ impl Picker {
 
 impl Worker {
     pub fn new(id: usize, sh: Arc<Shared>) -> Worker {
+        Worker::with_tables(id, sh, table(PAWN_HIST * 768), table((CORR_TABLES * 2) << CORR_BITS))
+    }
+
+    /// One worker for each thread of `sh`, with the tables they share.
+    pub fn team(sh: &Arc<Shared>) -> Vec<Worker> {
+        let threads = sh.threads();
+        let pawn = (f_smp_pawn() != 0).then(|| table((PAWN_HIST * 768) << room(threads)));
+        let corr = (f_smp_corr() != 0).then(|| table((CORR_TABLES * 2) << (CORR_BITS + room(threads))));
+        let own = |shared: &Option<Table>, entries| shared.clone().unwrap_or_else(|| table(entries));
+        (0..threads)
+            .map(|id| {
+                let (pawn, corr) = (own(&pawn, PAWN_HIST * 768), own(&corr, (CORR_TABLES * 2) << CORR_BITS));
+                Worker::with_tables(id, sh.clone(), pawn, corr)
+            })
+            .collect()
+    }
+
+    fn with_tables(id: usize, sh: Arc<Shared>, pawn_hist: Table, corr: Table) -> Worker {
+        // Four threads split the unit interval evenly among them, whatever
+        // the main thread draws: u, 1 - u, and both moved by a half.
+        let salt = match id {
+            0..4 => [0, 1023, 512, 511][id],
+            _ => (id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 54,
+        };
         Worker {
             id,
             sh,
+            pawn_mask: pawn_hist.len() / 768 - 1,
+            pawn_hist,
+            corr_extra: (corr.len() / (CORR_TABLES * 2)).trailing_zeros() - CORR_BITS,
+            corr,
+            salt,
             main_hist: vec![0; 2 * 4 * 4096],
-            pawn_hist: vec![0; PAWN_HIST * 768],
             capt_hist: vec![0; 12 * 64 * 7 * 2],
             cont_hist: vec![0; (CONT_NONE + 1) * 768],
             low_hist: vec![0; LOW_PLIES * 4096],
-            corr: vec![0; CORR_TABLES * 2 * CORR_SIZE],
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
             nnue: Accumulators::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
@@ -768,11 +890,29 @@ impl Worker {
 
     /// Forget everything learned (new game).
     pub fn clear(&mut self) {
+        self.clear_own();
+        wipe(&self.pawn_hist);
+        wipe(&self.corr);
+    }
+
+    /// The same for all threads; a table they share is emptied once.
+    pub fn clear_team(workers: &mut [Worker]) {
+        for i in 0..workers.len() {
+            let (first, w) = (&workers[0], &workers[i]);
+            if i == 0 || !Arc::ptr_eq(&first.pawn_hist, &w.pawn_hist) {
+                wipe(&w.pawn_hist);
+            }
+            if i == 0 || !Arc::ptr_eq(&first.corr, &w.corr) {
+                wipe(&w.corr);
+            }
+            workers[i].clear_own();
+        }
+    }
+
+    fn clear_own(&mut self) {
         self.main_hist.fill(0);
-        self.pawn_hist.fill(0);
         self.capt_hist.fill(0);
         self.cont_hist.fill(0);
-        self.corr.fill(0);
         self.prev_score = NO_SCORE;
     }
 
@@ -795,7 +935,7 @@ impl Worker {
         Lookup {
             danger: Danger::new(pos),
             rows: self.cont_rows(ply),
-            pawns: (pos.pawn_hash as usize % PAWN_HIST) * 768,
+            pawns: (pos.pawn_hash as usize & self.pawn_mask) * 768,
             low: (ply < LOW_PLIES).then_some(ply * 4096),
         }
     }
@@ -811,7 +951,7 @@ impl Worker {
     fn quiet_history(&self, pos: &Position, mv: Move, at: &Lookup) -> i32 {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
         (hist_entry(&self.main_hist, main_index(pos.stm, at.danger.by_any, mv)) * hist_w_main()
-            + hist_entry(&self.pawn_hist, at.pawns + pt) * hist_w_pawn()
+            + shared_entry(&self.pawn_hist, at.pawns + pt) * hist_w_pawn()
             + hist_entry(&self.cont_hist, at.rows[0] + pt) * hist_w_one()
             + hist_entry(&self.cont_hist, at.rows[1] + pt) * hist_w_two()
             + hist_entry(&self.cont_hist, at.rows[2] + pt) * hist_w_four())
@@ -832,7 +972,8 @@ impl Worker {
     fn learn_quiet(&mut self, pos: &Position, mv: Move, at: &Lookup, bonus: i32) {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
         learn(&mut self.main_hist[main_index(pos.stm, at.danger.by_any, mv)], bonus);
-        learn(&mut self.pawn_hist[at.pawns + pt], bonus * pawn_rate() / 128);
+        let e = &self.pawn_hist[at.pawns + pt];
+        e.store(learned(e.load(Relaxed), bonus * pawn_rate() / 128), Relaxed);
         if let Some(low) = at.low {
             learn(&mut self.low_hist[low + mv.from_to()], bonus);
         }
@@ -842,12 +983,13 @@ impl Worker {
     /// Slots of the correction tables for `pos`, the position at `ply`.
     #[inline(always)]
     fn corr_slots(&self, pos: &Position, ply: usize) -> [usize; CORR_TABLES] {
+        let bits = corr_bits() as u32 + self.corr_extra;
         let last = self.stack[ply + SS - 1].cont * (CONT_NONE + 1);
         let pair = |n: usize| {
             let moves = (last + self.stack[ply + SS - n].cont) as u64;
-            (moves.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - corr_bits())) as usize
+            (moves.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - bits)) as usize
         };
-        let slot = |table: usize, key: usize| (table * 2 + pos.stm) * CORR_SIZE + (key & ((1 << corr_bits()) - 1));
+        let slot = |table: usize, key: usize| ((table * 2 + pos.stm) << (CORR_BITS + self.corr_extra)) + (key & ((1 << bits) - 1));
         [
             slot(0, pos.pawn_hash as usize),
             slot(1, pos.nonpawn_hash[WHITE] as usize),
@@ -875,7 +1017,7 @@ impl Worker {
     /// size also says how little the evaluation is to be trusted here.
     #[inline(always)]
     fn correction(&self, pos: &Position, ply: usize) -> i32 {
-        let [p, w, b, m, l, f] = self.corr_slots(pos, ply).map(|i| hist_entry(&self.corr, i));
+        let [p, w, b, m, l, f] = self.corr_slots(pos, ply).map(|i| shared_entry(&self.corr, i));
         (p * corr_pawn() + (w + b) * corr_nonpawn() + m * corr_minor() + l * corr_moves() + f * corr_moves4()) / 256 / CORR_GRAIN
     }
 
@@ -889,7 +1031,7 @@ impl Worker {
 
     /// Teach every table a share of what was left of the error, `diff`, that
     /// grows with the depth of the result.
-    fn learn_correction(&mut self, pos: &Position, ply: usize, diff: i32, depth: i32) {
+    fn learn_correction(&self, pos: &Position, ply: usize, diff: i32, depth: i32) {
         // Add up what is left of the error until it is gone. An entry only
         // leaks with the size of the step, the more the nearer it is to its
         // limit, so what was learned stays while nothing speaks against it.
@@ -897,9 +1039,17 @@ impl Worker {
         let step = diff.clamp(-128, 128) * CORR_GRAIN * share / 256;
         let limit = corr_limit() * CORR_GRAIN;
         for slot in self.corr_slots(pos, ply) {
-            let e = &mut self.corr[slot];
-            *e = (*e as i32 + step - *e as i32 * step.abs() / limit).clamp(-limit, limit) as i16;
+            let e = &self.corr[slot];
+            let v = e.load(Relaxed) as i32;
+            e.store((v + step - v * step.abs() / limit).clamp(-limit, limit) as i16, Relaxed);
         }
+    }
+
+    /// Let the other threads have their turns (`smp_turns`).
+    #[cold]
+    fn take_turns(&mut self) {
+        self.sh.turns.pass(self.id, false);
+        self.stopped |= self.sh.stop.load(Relaxed);
     }
 
     fn check_stop(&mut self) {
@@ -1005,6 +1155,9 @@ impl Worker {
         self.nodes += 1;
         if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
             self.check_stop();
+        }
+        if smp_turns() != 0 && self.nodes % smp_turns() as u64 == 0 && self.sh.threads() > 1 {
+            self.take_turns();
         }
         if self.stopped {
             return 0;
@@ -1169,6 +1322,9 @@ impl Worker {
         self.nodes += 1;
         if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
             self.check_stop();
+        }
+        if smp_turns() != 0 && self.nodes % smp_turns() as u64 == 0 && self.sh.threads() > 1 {
+            self.take_turns();
         }
         if self.stopped {
             return 0;
@@ -1621,8 +1777,11 @@ impl Worker {
             let nodes_before = self.nodes;
             let first = mv == tt_move && test_hash;
             let mut new_depth = depth - 1;
+            // Threads that round the same effort differently search the same
+            // tree on average, but not the same one.
+            let draw = if f_smp_dither() != 0 { next.hash ^ self.salt } else { next.hash };
             if first {
-                new_depth += plies(extension, next.hash);
+                new_depth += plies(extension, draw);
             }
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
@@ -1660,7 +1819,7 @@ impl Worker {
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
-                let d = plies(look, next.hash).max(1);
+                let d = plies(look, draw).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
@@ -1803,13 +1962,18 @@ impl Worker {
             self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, depth, bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.
-            if !in_check
-                && !best_move.is_noisy()
-                && !(bound == BOUND_LOWER && best_score <= static_eval)
-                && !(bound == BOUND_UPPER && best_score >= static_eval)
-                && best_score.abs() < MATE_IN_MAX
-            {
-                self.learn_correction(pos, ply, best_score - static_eval, depth);
+            if !in_check && !best_move.is_noisy() && best_score.abs() < MATE_IN_MAX {
+                // Threads that share the tables may all have met the same
+                // error: each then answers only what is left of it, or
+                // together they would overshoot (`corr_sum_rate`).
+                let held = if f_smp_corr() == 2 && self.sh.threads() > 1 {
+                    self.adjusted(pos, raw_eval, self.correction(pos, ply))
+                } else {
+                    static_eval
+                };
+                if !(bound == BOUND_LOWER && best_score <= held || bound == BOUND_UPPER && best_score >= held) {
+                    self.learn_correction(pos, ply, best_score - held, depth);
+                }
             }
         }
         best_score
@@ -1892,14 +2056,24 @@ impl Worker {
         let mut printed = Move::NONE;
 
         for depth in 1..=max_depth {
+            if !main && f_smp_depth() != 0 && skips(self.id, depth) {
+                continue;
+            }
             self.root_depth = depth;
             self.seldepth = 0;
             let mut delta = asp_delta();
             let (mut alpha, mut beta) = (-INF, INF);
             if depth >= 4 {
                 delta += result.score * result.score / 16000;
-                alpha = (result.score - delta).max(-INF);
-                beta = (result.score + delta).min(INF);
+                // Every other helper has room below, the rest above: when the
+                // main thread's window fails, one of them has been there.
+                let (below, above) = match self.id {
+                    id if id == 0 || f_smp_window() == 0 => (1, 1),
+                    id if id % 2 == 1 => (1, 3),
+                    _ => (3, 1),
+                };
+                alpha = (result.score - below * delta).max(-INF);
+                beta = (result.score + above * delta).min(INF);
             }
             let mut reduction = 0;
             let score = loop {
@@ -2019,6 +2193,18 @@ impl Worker {
     }
 }
 
+/// Whether a helper leaves out this iteration (`f_smp_depth`). A helper that
+/// leaves one out is ahead of the main thread for a while, and its deeper
+/// entries are waiting in the hash table when the main thread gets there.
+/// Multiples of the golden ratio modulo one are spread evenly without ever
+/// repeating a pattern; each helper walks the same staircase, one iteration
+/// behind the helper before it, so that they do not all leave out the same.
+fn skips(id: usize, depth: i32) -> bool {
+    let step = (depth as u32).wrapping_sub(id as u32).wrapping_mul(0x9E37_79B9);
+    // The first iterations cost nothing and give the window its centre.
+    depth > 5 && (step as u64 * 100 >> 32) < smp_skip() as u64
+}
+
 /// Run a search on all workers; the first is the main thread and decides
 /// when to stop. Returns its result.
 pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits) -> SearchResult {
@@ -2027,8 +2213,12 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits) -> SearchResu
     for n in &sh.nodes {
         n.store(0, Relaxed);
     }
+    let turns = smp_turns() != 0 && workers.len() > 1;
+    if turns {
+        sh.turns.deal();
+    }
     let (main, helpers) = workers.split_first_mut().unwrap();
-    let result = std::thread::scope(|scope| {
+    let mut results = std::thread::scope(|scope| {
         let handles: Vec<_> = helpers
             .iter_mut()
             .map(|h| {
@@ -2036,7 +2226,16 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits) -> SearchResu
                 let helper_limits = Limits { silent: true, ..Limits::default() };
                 std::thread::Builder::new()
                     .stack_size(16 << 20)
-                    .spawn_scoped(scope, move || h.iterate(pos, &helper_limits))
+                    .spawn_scoped(scope, move || {
+                        if turns {
+                            h.sh.turns.wait(h.id);
+                        }
+                        let result = h.iterate(pos, &helper_limits);
+                        if turns {
+                            h.sh.turns.pass(h.id, true);
+                        }
+                        result
+                    })
                     .unwrap()
             })
             .collect();
@@ -2046,46 +2245,83 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits) -> SearchResu
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         sh.stop.store(true, Relaxed);
-        if f_smp_vote() == 0 || handles.is_empty() {
-            return result;
+        if turns {
+            sh.turns.pass(0, true);
         }
-        let mut all = vec![result];
-        all.extend(handles.into_iter().map(|h| h.join().expect("search thread panicked")));
-        let pick = vote(&all);
-        all.swap_remove(pick)
-    });
-    SearchResult { nodes: sh.total_nodes(), ..result }
-}
-
-/// Which thread's result to play (`f_smp_vote`). Every thread that finished
-/// an iteration votes for its move with weight (score - lowest + 14) *
-/// depth; a forced win is taken as soon as one is seen, the shortest first.
-fn vote(results: &[SearchResult]) -> usize {
-    let done = |r: &SearchResult| r.depth > 0;
-    let lowest = results.iter().filter(|r| done(r)).map(|r| r.score).min().unwrap_or(0);
-    let votes = |mv: Move| -> i64 {
+        let mut results = vec![result];
+        results.extend(handles.into_iter().map(|h| h.join().expect("search thread panicked")));
         results
-            .iter()
-            .filter(|r| done(r) && r.best == mv)
-            .map(|r| (r.score - lowest + 14) as i64 * r.depth as i64)
-            .sum()
-    };
+    });
     let mut pick = 0;
-    for (i, r) in results.iter().enumerate().skip(1) {
-        if !done(r) || r.score <= -MATE_IN_MAX {
-            continue;
-        }
-        let b = &results[pick];
-        let better = if b.score >= MATE_IN_MAX {
-            r.score > b.score
-        } else {
-            r.score >= MATE_IN_MAX || votes(r.best) > votes(b.best)
-        };
-        if better {
-            pick = i;
+    if f_smp_vote() != 0 && workers.len() > 1 {
+        // The newest move of each thread with the score that made it the
+        // best, also from an iteration it could not finish.
+        let ballots: Vec<_> = workers
+            .iter()
+            .zip(&results)
+            .map(|(w, r)| Ballot { best: r.best, score: w.root_score, depth: r.depth })
+            .collect();
+        pick = vote(&ballots);
+        if ballots[pick].best != ballots[0].best {
+            // The move played and the last line reported belong together.
+            let w = &workers[pick];
+            results[pick].score = w.root_score;
+            if !limits.silent {
+                w.print_info(ballots[pick].depth, w.root_score, "", &w.root_pv);
+            }
         }
     }
-    pick
+    SearchResult { nodes: sh.total_nodes(), ..results.swap_remove(pick) }
+}
+
+/// What one thread says at the end of a search.
+struct Ballot {
+    best: Move,
+    score: i32,
+    /// The last iteration it finished; 0: none, and it has no say.
+    depth: i32,
+}
+
+/// Which thread's move to play (`f_smp_vote`).
+///
+/// Where one thread sees a forced win, or all see a forced loss, the highest
+/// score is taken: the shortest win, the longest defence. Otherwise a move
+/// has the votes of the threads that chose it, each worth its depth times
+/// its score, counted from `REACH` below the best score of all. Below that a
+/// score is worth no less, so a thread far behind the others neither counts
+/// for much nor makes the differences between the others look small. One that
+/// sees a forced loss has no vote: whatever it chose is lost. Equal votes
+/// keep the main thread's move. Of the threads that chose the move the
+/// deepest one speaks for it, the main thread before others.
+fn vote(ballots: &[Ballot]) -> usize {
+    const REACH: i32 = 50;
+    const FLOOR: i32 = 14;
+    let voters = || (0..ballots.len()).filter(|&i| ballots[i].depth > 0);
+    let Some(top) = voters().map(|i| ballots[i].score).max() else { return 0 };
+    if top.abs() >= MATE_IN_MAX {
+        return voters().find(|&i| ballots[i].score == top).unwrap_or(0);
+    }
+    let votes = |mv: Move| -> i64 {
+        voters()
+            .filter(|&i| ballots[i].best == mv)
+            .filter(|&i| ballots[i].score > -MATE_IN_MAX)
+            .map(|i| ((ballots[i].score - top + REACH).max(0) + FLOOR) as i64 * ballots[i].depth as i64)
+            .sum()
+    };
+    let mut best = (ballots[0].best, votes(ballots[0].best));
+    for i in voters() {
+        let n = votes(ballots[i].best);
+        if n > best.1 {
+            best = (ballots[i].best, n);
+        }
+    }
+    let mut pick = None;
+    for i in voters().filter(|&i| ballots[i].best == best.0) {
+        if pick.is_none_or(|p: usize| p != 0 && ballots[i].depth > ballots[p].depth) {
+            pick = Some(i);
+        }
+    }
+    pick.unwrap_or(0)
 }
 
 #[cfg(all(test, target_feature = "avx2"))]
@@ -2104,9 +2340,10 @@ mod tests {
             seed
         };
         let mut w = Worker::new(0, Shared::new(1, 1));
-        for table in [&mut w.main_hist, &mut w.pawn_hist, &mut w.cont_hist] {
-            table.iter_mut().for_each(|e| *e = (next() % (2 * HIST_MAX as u64 + 1)) as i16 - HIST_MAX as i16);
-        }
+        let mut any = || (next() % (2 * HIST_MAX as u64 + 1)) as i16 - HIST_MAX as i16;
+        w.main_hist.iter_mut().for_each(|e| *e = any());
+        w.pawn_hist.iter().for_each(|e| e.store(any(), Relaxed));
+        w.cont_hist.iter_mut().for_each(|e| *e = any());
         let mut scored = 0;
         for _ in 0..200 {
             let mut pos = Position::startpos();
@@ -2141,5 +2378,67 @@ mod tests {
             }
         }
         assert!(scored > 100_000, "{scored}");
+    }
+}
+
+#[cfg(test)]
+mod team_tests {
+    use super::*;
+
+    /// (move, score, depth) of each thread, the main one first; the thread
+    /// that must be picked.
+    #[test]
+    fn votes() {
+        let win = MATE - 7;
+        for (ballots, expected) in [
+            (vec![(1, 20, 15)], 0),
+            // Two against one.
+            (vec![(1, 20, 15), (2, 22, 15), (2, 18, 14)], 1),
+            // Equal votes keep the main thread's move.
+            (vec![(1, 20, 15), (2, 20, 15)], 0),
+            // The main thread speaks for its own move, also when shallower.
+            (vec![(1, 20, 15), (1, 25, 17), (2, 20, 15)], 0),
+            // The deepest thread speaks for a move the main one did not choose.
+            (vec![(1, 20, 15), (2, 25, 15), (2, 21, 16)], 2),
+            // A thread that finished nothing has no say, the main one included.
+            (vec![(1, 0, 0), (2, 0, 0)], 0),
+            (vec![(1, 20, 15), (2, 900, 0), (2, 900, 0)], 0),
+            (vec![(1, 0, 0), (2, -30, 9)], 1),
+            // One far behind does not hide how much better the main thread's move is.
+            (vec![(1, 60, 15), (2, 0, 15), (2, 0, 14), (3, -900, 15)], 0),
+            // A forced win is taken from whoever saw it, the shortest first.
+            (vec![(1, 300, 20), (1, 310, 21), (2, win - 4, 9), (3, win, 8)], 3),
+            (vec![(1, win, 12), (2, win, 14)], 0),
+            // A thread that sees a loss is outvoted while another sees none ...
+            (vec![(1, -win, 15), (1, -win, 16), (2, -200, 14)], 2),
+            // ... and if all are lost, the longest defence is played.
+            (vec![(1, -win, 15), (2, -win + 6, 14), (1, -win, 16)], 1),
+        ] {
+            let all: Vec<_> = ballots.iter().map(|&(mv, score, depth)| Ballot { best: Move(mv), score, depth }).collect();
+            assert_eq!(vote(&all), expected, "{ballots:?}");
+        }
+    }
+
+    /// Lessons of all threads reach a shared table, `clear_team` empties it
+    /// for all, and it grows with their number.
+    #[test]
+    fn shared_tables() {
+        let sh = Shared::new(1, 3);
+        let slots = (CORR_TABLES * 2) << (CORR_BITS + room(3));
+        let (corr, pawn) = (table(slots), table((PAWN_HIST * 768) << room(3)));
+        let mut team: Vec<_> = (0..3).map(|id| Worker::with_tables(id, sh.clone(), pawn.clone(), corr.clone())).collect();
+        crate::attacks::init();
+        let pos = &Position::startpos();
+        std::thread::scope(|scope| {
+            for w in &mut team {
+                scope.spawn(move || (0..1000).for_each(|_| w.learn_correction(pos, 0, 40, 10)));
+            }
+        });
+        let learned = team[0].correction(pos, 0);
+        assert!(learned > 0 && team.iter().all(|w| w.correction(pos, 0) == learned), "{learned}");
+        assert!(corr.iter().all(|e| (e.load(Relaxed) as i32).abs() <= corr_limit() * CORR_GRAIN));
+        Worker::clear_team(&mut team);
+        assert_eq!(team[2].correction(pos, 0), 0);
+        assert_eq!([1, 2, 3, 4, 8].map(room), [0, 1, 2, 2, 3]);
     }
 }

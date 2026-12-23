@@ -201,10 +201,12 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The best move's share of the nodes and how far the score travels | `time/share-and-range` | adopted |
 | The share alone, used more steeply (`exp/steep-share`) |  | superseded |
 | `Move Overhead` taken off for every move left up to the control, not once (`fix/overhead`) |  | adopted |
+| Moves to go: shared among five more moves (two), one move up to five shares (three) but no more than 30% of | `time/period` | rejected |
 | How much time at which point of a game, clocks with an increment |  | rejected |
 | Time constants in the SPSA tune |  | adopted |
 | When to stop thinking: the share of the nodes and how far the score travels (2026-12-23) | `exp/steep-share`, `time/share-and-range` | adopted |
 | How much time at which point of a game (2026-12-23) | `time/share-and-range`, `test/tm-form98`, `test/tm-main94` | rejected |
+| How a period of 40 moves is shared out (2026-12-23) | `time/share-and-range`, `time/period` | rejected |
 | `f_stop_rule`: when to stop, measured move by move | `exp/stop-rule` | rejected |
 | 40 moves in 15 minutes ran dry before the control (2026-12-22) | `rc/0.3.0` | adopted |
 | `f_tm_fall`: scale the soft limit by the fall of the score | `search/tunables`, `tune/long-clock` | adopted |
@@ -2036,6 +2038,7 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 | **The best move's share of the nodes and how far the score travels** decide when to stop (`time/share-and-range`) | **+5.4 +/- 4.8**, node clock 10+0.1 (3,962 games, H1); offline worth 30% [22, 37] more time | adopted for 0.3.1 |
 | The share alone, used more steeply (`exp/steep-share`) | +3.3 +/- 4.8, node clock 10+0.1 (4,000 games); offline 11.5% [7.5, 16.2] more time | superseded by the rule above |
 | `Move Overhead` taken off for every move left up to the control, not once (`fix/overhead`) | 40 moves in 12 s with 100 ms lost on every move: 15 of 15 periods lost on time before, 0 of 15 after | adopted for 0.3.1 |
+| Moves to go: shared among five more moves (two), one move up to five shares (three) but no more than 30% of the clock (half) (`time/period`) | **-2.2 +/- 5.0**, node clock 40 moves in 12 s, repeating (3,648 games, H0); offline +4% to +7% more time | rejected |
 | How much time at which point of a game, clocks with an increment | the plan is within 1% of the best divisor, soft factor and hard limit; the best single change (30% less for the first 8 moves) +2.2% [+0.2, +4.2] more time, held out | nothing to gain (offline) |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
 
@@ -2113,6 +2116,23 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - Verdict: rejected (offline): nothing to gain, the plan stays. `test/tm-form98`
   and `test/tm-main94` need no match.
 - Not covered: searches above 1,600,000 nodes.
+
+### How a period of 40 moves is shared out (2026-12-23)
+
+- Date: 2026-12-23. Damián's agent, on `time/share-and-range`.
+- Why: the rating lists play 40 moves in 15 minutes, repeating; the hard limit
+  of three shares cuts 9% of the searches there.
+- Measured: two periods of 40 moves with the time carried over, played through
+  on logged searches along the lengths and scores of real games, 40,000 to
+  400,000 nodes a move. Limits of five shares and five extra moves were worth
+  +6.8% [1.7, 12.3] more time on positions read once; a cap of 30% of the
+  clock on one move, added for safety, costs about 2% of it. With the engine
+  less than 2% of the period was left before its last move in 3.8% [1, 13] of
+  53 periods, in 12.9% [9, 19] of 171 with today's limits.
+- Games, node clock 40 moves in 12 seconds, Hash 32, v4: -2.2 +/- 5.0, 3,648
+  games, Ptnml [5, 349, 1140, 324, 6], stopped early at H0.
+- Verdict: rejected. Nobody lost on time under today's limits either.
+- Code: `time/period`.
 
 ### `f_stop_rule`: when to stop, measured move by move
 

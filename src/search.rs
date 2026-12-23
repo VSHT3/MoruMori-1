@@ -1771,23 +1771,6 @@ impl Worker {
             for &n in &noisies[..n_noisies] {
                 learn(&mut self.capt_hist[capt_index(pos, at.danger.by_any, n)], -malus);
             }
-        } else if best_move.is_none() && !root && !testing && !previous.mv.is_none() && !previous.mv.is_noisy() {
-            // Every move here failed low, so the opponent's quiet move into
-            // this node was better than its history says: reward it, more
-            // for a deep or expected-to-matter node, for a late move, and for
-            // a result well below what the evaluations promised.
-            let weight = (depth > 6) as i32
-                + (pv_node || cut_node) as i32
-                + (previous.number > 10) as i32
-                + (!in_check && best_score <= static_eval - 100) as i32
-                + (previous.static_eval != NO_SCORE && best_score <= -previous.static_eval - 100) as i32;
-            if weight > 0 {
-                let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * weight * hist_prior() / 100;
-                let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
-                let rows = self.cont_rows(ply - 1);
-                self.learn_cont(pt, &rows, bonus);
-                learn(&mut self.main_hist[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus / 2);
-            }
         }
 
         if !testing {

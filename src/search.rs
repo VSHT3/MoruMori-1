@@ -707,7 +707,7 @@ impl Picker {
                     if m == self.tt || m == self.killer {
                         continue;
                     }
-                    if self.stage == ST_QUIET && score < -order_late() {
+                    if false && self.stage == ST_QUIET && score < -order_late() {
                         // `pick_best` spent the key of the move it chose.
                         self.late = self.cur - 1;
                         self.set_score(self.late, score);

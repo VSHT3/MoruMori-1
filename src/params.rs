@@ -282,10 +282,11 @@ params! {
     probcut_depth = 4, 1, 8, 0.5;
     probcut_margin = 168, 40, 400, 14.0;
     probcut_better = 30, 0, 150, 8.0;
-    // Plies the confirming search is shallower than the node; none is asked
-    // for once quiescence stands this far above the bar.
-    probcut_back = 4, 2, 100;
-    probcut_sure = 30000, 0, 30000;
+    // Depth of the search that confirms the capture (0: four plies less than
+    // the node); none is asked for once quiescence stands this far above the
+    // bar.
+    probcut_look = 0, 0, 8;
+    probcut_sure = 200, 0, 30000;
     // A nearly deep enough hash score this far above beta is believed.
     hash_far = 271, 60, 900, 25.0;
 

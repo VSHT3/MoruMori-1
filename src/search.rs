@@ -1418,7 +1418,14 @@ impl Worker {
                     let next = self.play(pos, mv, ply);
                     self.stack[s].number = 0;
                     let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
-                    let d = if score - bar >= probcut_sure() { 0 } else { (depth - probcut_back()).max(0) };
+                    // What quiescence promises by a wide enough lead is kept
+                    // at any depth; of the rest two plies unmask as many of
+                    // the false promises as a search nearly as deep.
+                    let d = match probcut_look() {
+                        0 => (depth - 4).max(0),
+                        look if score - bar < probcut_sure() => look,
+                        _ => 0,
+                    };
                     if score >= bar && d > 0 {
                         score = -self.search(&next, -bar, -bar + 1, d, ply + 1, false);
                     }

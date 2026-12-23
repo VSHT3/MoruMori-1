@@ -281,6 +281,17 @@ fn hash_table_round_trip() {
     assert_eq!(e.score, -31_990 + 2);
 }
 
+/// A new hash size or thread count never needs room for two tables.
+#[test]
+fn old_table_goes_before_the_new_one() {
+    let mb = |bytes: usize| bytes >> 20;
+    let mut engine = Engine::new(32, 1);
+    engine.resize(32, 2);
+    engine.resize(32, 2);
+    let (now, most) = HELD.with(|h| h.get());
+    assert!(mb(now) == 32 && mb(most) < 40, "{} MB now, {} at most", mb(now), mb(most));
+}
+
 fn search(fen: &str, depth: i32) -> (String, i32) {
     init();
     let mut engine = Engine::new(8, 1);

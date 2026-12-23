@@ -37,6 +37,13 @@ unsafe extern "C" {
     fn madvise(addr: *mut core::ffi::c_void, len: usize, advice: i32) -> i32;
 }
 
+// Bytes of the tables this thread has made and not dropped, and the most
+// there were at once.
+#[cfg(test)]
+thread_local! {
+    pub static HELD: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
 impl Table {
     /// None if the system has no room for it.
     fn new(len: usize) -> Option<Table> {
@@ -56,6 +63,8 @@ impl Table {
                 madvise(p.cast(), bytes, 14);
                 std::ptr::write_bytes(p, 0, bytes);
             }
+            #[cfg(test)]
+            HELD.with(|h| h.set((h.get().0 + bytes, h.get().1.max(h.get().0 + bytes))));
             Some(Table { ptr: std::ptr::NonNull::new_unchecked(p.cast()), len, layout })
         }
     }
@@ -70,6 +79,8 @@ impl std::ops::Deref for Table {
 
 impl Drop for Table {
     fn drop(&mut self) {
+        #[cfg(test)]
+        HELD.with(|h| h.set((h.get().0.wrapping_sub(self.layout.size()), h.get().1)));
         unsafe { std::alloc::dealloc(self.ptr.as_ptr().cast(), self.layout) }
     }
 }

@@ -849,13 +849,9 @@ impl Worker {
     /// Ask for the correction-history entries `correction` will read at `pos`.
     #[inline(always)]
     fn prefetch_corr(&self, pos: &Position, ply: usize) {
-        #[cfg(target_arch = "x86_64")]
         for slot in self.corr_slots(pos, ply) {
-            use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
-            unsafe { _mm_prefetch::<_MM_HINT_T0>(self.corr.as_ptr().wrapping_add(slot).cast()) };
+            prefetch(self.corr.as_ptr().wrapping_add(slot));
         }
-        #[cfg(not(target_arch = "x86_64"))]
-        let _ = (pos, ply);
     }
 
     /// How far the static evaluation has lately been wrong in positions that

@@ -564,7 +564,7 @@ marked *uncertain*.
 
 ### Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`)
 
-- Date: 2026-12-23. Alex's agents.
+- Date: 2026-12-23. Alexander's agents.
 - What and why: a node is left when its evaluation leads beta by a margin.
   Counted in our own search, a late move that its parent had already reduced by
   several plies needed far less lead to be just as safe. So the margin was

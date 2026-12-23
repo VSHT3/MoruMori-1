@@ -76,6 +76,20 @@ fn plies(effort: i32, hash: u64) -> i32 {
     (effort + (hash & 1023) as i32) >> 10
 }
 
+/// How deep ProbCut searches a capture that quiescence puts `lead` above the
+/// bar (0: quiescence is believed). What it promises by a lead of `sure` is
+/// kept at any depth; of the narrower promises `look` plies unmask as many
+/// false ones as a search nearly as deep as the node. Never as deep as the
+/// search it is to save. `look` 0: four plies less than the node.
+#[inline(always)]
+fn proof_depth(depth: i32, lead: i32, look: i32, sure: i32) -> i32 {
+    match look {
+        0 => (depth - 4).max(0),
+        _ if lead >= sure => 0,
+        _ => look.min(depth - 2).max(0),
+    }
+}
+
 /// State shared by all search threads.
 pub struct Shared {
     pub tt: TT,
@@ -1418,14 +1432,7 @@ impl Worker {
                     let next = self.play(pos, mv, ply);
                     self.stack[s].number = 0;
                     let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
-                    // What quiescence promises by a wide enough lead is kept
-                    // at any depth; of the rest two plies unmask as many of
-                    // the false promises as a search nearly as deep.
-                    let d = match probcut_look() {
-                        0 => (depth - 4).max(0),
-                        look if score - bar < probcut_sure() => look,
-                        _ => 0,
-                    };
+                    let d = proof_depth(depth, score - bar, probcut_look(), probcut_sure());
                     if score >= bar && d > 0 {
                         score = -self.search(&next, -bar, -bar + 1, d, ply + 1, false);
                     }
@@ -2012,6 +2019,27 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
         result
     });
     SearchResult { nodes: sh.total_nodes(), ..result }
+}
+
+#[cfg(test)]
+mod rule_tests {
+    use super::*;
+
+    /// Whatever tuning makes of the numbers, the search that is to save a
+    /// node's full search stays shallower than the capture's own.
+    #[test]
+    fn proof_is_shallower_than_the_node() {
+        for depth in 1..64 {
+            for look in 0..=8 {
+                for lead in [0, 1, 199, 200, 5000] {
+                    let d = proof_depth(depth, lead, look, 200);
+                    assert!(d == 0 || (1..depth - 1).contains(&d), "{depth} {look} {lead}: {d}");
+                }
+            }
+        }
+        assert_eq!(proof_depth(9, 199, 2, 200), 2);
+        assert_eq!(proof_depth(9, 200, 2, 200), 0);
+    }
 }
 
 #[cfg(all(test, target_feature = "avx2"))]

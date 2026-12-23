@@ -3480,7 +3480,7 @@ volume.
   older networks (and gen0 by the hand-written evaluation) at 625 to 5000
   nodes; every record was searched again by the 0.2.5 engine and network
   (`v0.2.5`, bench 1233796) with the state kept through each game, the
-  original files untouched (`data/rescore/` on Nimue, same names).
+  original files untouched (the rescored ones were deleted 2026-12-23).
 - Budget: soft 2500 (about 4,000 nodes spent per record). Measured on
   oci2 (46 Ampere cores): 2500 / 5000 / 10000 soft spent 4.0k / 7.8k /
   14.9k nodes per record, about 1M nodes/s per thread. Soft 5000 would
@@ -5092,8 +5092,8 @@ them for tested. Sources in `docs/search-audit.md` and our private notes.
   W 127 L 125 D 348.
 - Verdict: inconclusive. No sign of harm with 14% fewer records, no sign
   of a gain either; 600 games cannot see the few Elo that diversity could
-  bring. The rule to keep `-dfrc250-` files out of trainings stands until
-  Alex decides otherwise.
+  bring. They stayed out of trainings, and the 1,250-node `-dfrc250-`
+  files were deleted on 2026-12-23: a repeat needs new games.
 
 ### More deep data (`bigdata`) and 16 mirrored king buckets (`kb16`), 2026-12-16/17
 

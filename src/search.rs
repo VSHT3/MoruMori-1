@@ -1042,19 +1042,20 @@ impl Worker {
             };
             static_eval = self.adjusted(pos, raw_eval, self.correction(pos, ply));
             if ev || std::mem::take(&mut self.lab.pend) {
-                if ev { self.lab.evals[0] += 1; }
+                if ev { self.lab.evals[0] += 1; if !pv_node { self.lab.perfect[if static_eval >= beta { 0 } else { 2 }] += 1; } }
                 let c = self.correction(pos, ply);
                 for g in 0..crate::guess::G {
                     if !ev && self.lab.known(g, ply) { continue; }
                     let (v, m) = self.lab.get(g, ply, pos.stm);
                     let (lo, hi) = (self.adjusted(pos, v, c) - m, self.adjusted(pos, v, c) + m);
-                    if !pv_node && entry.is_none_or(|e| e.bound == BOUND_NONE) && lo >= beta && ev { self.lab.count(g, 0, 0, static_eval < beta); }
+                    if !pv_node && entry.is_none_or(|e| e.bound == BOUND_NONE) && lo >= beta && ev { self.lab.count(g, 0, 0, static_eval < beta); self.lab.side(g, static_eval < beta); }
                     else if !pv_node && entry.is_none_or(|e| e.bound == BOUND_NONE) && hi <= alpha { low[g] = hi; }
                     else { self.lab.know(g, ply, pos.stm, raw_eval); }
                 }
             } else { for g in 0..crate::guess::G { self.lab.know(g, ply, pos.stm, raw_eval); } }
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
             if best >= beta {
+                for g in 0..crate::guess::G { if low[g] != i32::MAX { self.lab.count(g, !ev as usize, 1, true); self.lab.side(g, true); } }
                 if best.abs() < MATE_IN_MAX {
                     best = beta + (best - beta) * qs_keep() / 100;
                 }
@@ -1290,11 +1291,20 @@ impl Worker {
             let d = depth + (previous.spared >= again_back()) as i32;
             let bar = beta + (rfp_margin() * d + rfp_curve() * d * d / 16 + rfp_doubt() * doubt / 64).max(4 * d);
             let razor = alpha - razor_margin() * d - razor_curve() * d * d;
+            // As the search itself decides below.
+            let two = self.stack[s - 2].static_eval;
+            let before = if two != NO_SCORE { two } else { self.stack[s - 4].static_eval };
+            let better = before == NO_SCORE || static_eval > before;
+            let sw = previous.static_eval != NO_SCORE && static_eval + previous.static_eval > 0;
+            let cut = eval >= beta + (rfp_margin() * depth + rfp_curve() * depth * depth / 16 - rfp_better() * better as i32 - rfp_swing() * sw as i32
+                + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32 + rfp_doubt() * doubt / 64).max(depth * 4);
+            if ok && !former_pv && cut { self.lab.perfect[1] += 1; }
+            if ok && static_eval < razor { self.lab.perfect[3] += 1; }
             for g in 0..crate::guess::G {
                 let (v, m) = self.lab.get(g, ply, pos.stm);
                 let (lo, hi) = (self.adjusted(pos, v, correction) - m, self.adjusted(pos, v, correction) + m);
-                if ok && !former_pv && d <= prune_depth() + 1 && lo >= bar { self.lab.count(g, 1, 0, static_eval < bar); }
-                else if ok && hi < razor { if static_eval < razor { self.lab.pend = true; } else { self.lab.count(g, 1, 1, true); } }
+                if ok && !former_pv && d <= prune_depth() + 1 && lo >= bar { self.lab.count(g, 1, 0, !cut); self.lab.side(g, static_eval < beta); }
+                else if ok && hi < razor { if static_eval < razor { self.lab.pend = true; } else { self.lab.count(g, 1, 1, true); self.lab.side(g, static_eval > alpha); } }
                 else { self.lab.know(g, ply, pos.stm, raw_eval); }
             }
         }

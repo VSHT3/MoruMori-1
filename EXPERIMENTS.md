@@ -2034,6 +2034,7 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 | **The best move's share of the nodes and how far the score travels** decide when to stop (`time/share-and-range`) | **+5.4 +/- 4.8**, node clock 10+0.1 (3,962 games, H1); offline worth 30% [22, 37] more time | adopted for 0.3.1 |
 | The share alone, used more steeply (`exp/steep-share`) | +3.3 +/- 4.8, node clock 10+0.1 (4,000 games); offline 11.5% [7.5, 16.2] more time | superseded by the rule above |
 | `Move Overhead` taken off for every move left up to the control, not once (`fix/overhead`) | 40 moves in 12 s with 100 ms lost on every move: 15 of 15 periods lost on time before, 0 of 15 after | adopted for 0.3.1 |
+| How much time at which point of a game, clocks with an increment | the plan is within 1% of the best divisor, soft factor and hard limit; the best single change (30% less for the first 8 moves) +2.2% [+0.2, +4.2] more time, held out | nothing to gain (offline) |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
 
 ### When to stop thinking: the share of the nodes and how far the score travels (2026-12-23)
@@ -2083,6 +2084,32 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   30% in time offline was worth about 5 Elo, not the 20 that so much more
   time would bring: positions one by one are not a game.
 - Code: `time/share-and-range`.
+
+### How much time at which point of a game (2026-12-23)
+
+- Date: 2026-12-23. Damián's agent, on the stopping rule of
+  `time/share-and-range`.
+- Why: at moves 31 to 40 we have about 18 of 60 seconds left at 60+0.6, the
+  strongest engines about 10, and 12 are never used.
+- Measured: what a doubling of time is worth, in expected score a move, on
+  17,096 logged positions: 17 of 10,000 at 23 to 30 pieces, 12 to 14 at 15 to
+  22, 8 at 11 to 14, 4 at 7 to 10, 1 below; 11 with all pieces on; most at
+  scores up to 0.15 or 0.85, 8 at dead level, under 1 in decided games. Whole
+  games simulated along the lengths and scores of 232 of ours, half of the
+  openings held out, the use of the budget set to what the engine really uses
+  (67 to 74% of what single positions suggest).
+- Result: a divisor of 20 to 28 (now 22), a soft factor of 0.73 to 0.82 and a
+  hard limit of 4 to 8 budgets all lie within 1% of today's plan. Held out:
+  30% less for the first eight moves +2.2% [+0.2, +4.2] more time, with a
+  hard limit of 5 budgets +3.1% [+1.0, +5.3]. All four changes together +4.7%
+  [+1.7, +7.9], but 1.6% of the games end with less than five increments. At
+  5 Elo for 30% this is under one Elo. The unused seconds come in when little
+  is left to decide.
+- The plan that won +11.4 +/- 4.8 on an older search (`t / 25`, the whole
+  increment, soft factor 0.98) would now overspend: -3.5% [-6.5, -0.7], and
+  8.5% of the games end nearly dry.
+- Verdict: nothing changes; `test/tm-form98` and `test/tm-main94` need no match.
+- Not covered: searches above 1,600,000 nodes.
 
 ### `f_stop_rule`: when to stop, measured move by move
 

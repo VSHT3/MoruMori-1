@@ -1,0 +1,49 @@
+name: Windows start-up
+on:
+  push:
+    branches: [test/windows-startup]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  start:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ["51288474358", "51307031187", "51307037561", "own"]
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Executables
+        run: |
+          mkdir -p exes
+          if [ "${{ matrix.run }}" = own ]; then
+            for b in avx2 avx512; do
+              RUSTFLAGS="$(python scripts/ccrl.py flags $b)" cargo build --release --locked --target x86_64-pc-windows-msvc
+              cp target/x86_64-pc-windows-msvc/release/MoruMori-1.exe exes/own-$b.exe
+            done
+          else
+            for i in $(seq 90); do
+              [ "$(gh run view ${{ matrix.run }} -R $GITHUB_REPOSITORY --json status -q .status)" = completed ] && break; sleep 20
+            done
+            gh run download ${{ matrix.run }} -R $GITHUB_REPOSITORY -D zips
+            for z in zips/*avx2-1/*.zip $(ls zips/*avx512*/*.zip | head -1); do 7z x -y -oexes "$z" > /dev/null; done
+          fi
+          ls -la exes
+      - name: Emulator
+        run: |
+          SHA=5a05e671bee9fbc9fd834078d014ff63f97915e13eab4d42ae8ba2c99dfe6f82
+          curl -fsSL --retry 3 -o sde.tar.xz https://downloadmirror.intel.com/934942/sde-external-10.17.0-2026-12-02-win.tar.xz
+          echo "$SHA  sde.tar.xz" | sha256sum -c -
+          7z x -so sde.tar.xz | 7z x -si -ttar -osde > /dev/null
+      - name: Start-up
+        run: python scripts/winstart.py exes sde nets/MoruMori-1.nnue

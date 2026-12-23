@@ -1905,8 +1905,12 @@ impl Worker {
                 }
                 if managed {
                     let frac = self.root_nodes[result.best.from_to()] as f64 / self.nodes.max(1) as f64;
-                    let scale = (1.5 - frac)
-                        * (tm_nodes() as f64 / 100.0)
+                    let share = if f_steep_share() != 0 {
+                        (tm_share_top() as f64 / 100.0 - frac) * (tm_share_scale() as f64 / 100.0)
+                    } else {
+                        (1.5 - frac) * (tm_nodes() as f64 / 100.0)
+                    };
+                    let scale = share
                         * (1.3 - tm_stability() as f64 / 100.0 * stability.min(10) as f64);
                     if self.spent_ms() as f64 >= soft_ms as f64 * scale {
                         break;

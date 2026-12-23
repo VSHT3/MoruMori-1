@@ -295,6 +295,11 @@ params! {
     tm_soft = 82, 30, 120, 4.0;
     tm_stability = 5, 0, 10, 0.5;
     tm_nodes = 139, 80, 220, 7.0;
+    // The time falls more steeply with the best move's share of the nodes:
+    // in proportion to (tm_share_top - share), all in percent.
+    f_steep_share = 0, 0, 1;
+    tm_share_top = 115, 102, 200, 4.0;
+    tm_share_scale = 277, 150, 450, 11.0;
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;

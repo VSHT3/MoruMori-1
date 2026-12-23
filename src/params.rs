@@ -303,6 +303,14 @@ params! {
     f_blind_ply = 1, 0, 1;
     // Quiescence never drops a recapture for futility.
     f_qs_recapture = 0, 0, 1;
+    // A node surely far above beta is cut on a guess of its evaluation, from
+    // its parent's and what such moves changed before, without the network.
+    // Surely: by this many mean errors of such guesses (1/16) and centipawns.
+    f_skip = 0, 0, 1;
+    skip_errors = 24, 0, 96, 3.0;
+    skip_room = 10, 0, 100, 5.0;
+    // Percent of what the swing teaches that a guessed one teaches.
+    skip_teach = 100, 0, 100;
 }
 
 #[cfg(feature = "tune")]

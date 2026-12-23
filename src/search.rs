@@ -44,6 +44,28 @@ const LOW_PLIES: usize = 4;
 /// Stack slots before ply 0, so look-backs never go out of bounds.
 const SS: usize = 5;
 const PV_W: usize = MAX_PLY + 1;
+/// Kinds of moves `Leap` tells apart; as an index, no such move.
+const LEAPS: usize = 12 * 64 * 8;
+const LEAP_GRAIN: i32 = 16;
+
+/// How the network's evaluation changes with one kind of move, for its mover,
+/// and how far a guess made from that misses on average (1/16 centipawn).
+#[derive(Clone, Copy)]
+struct Leap {
+    change: i16,
+    miss: i16,
+}
+
+fn new_leaps() -> Vec<Leap> {
+    let worth = |victim| if victim < 6 { SEE_VALUE[victim] } else { 0 };
+    (0..LEAPS).map(|i| Leap { change: (worth(i % 8) * LEAP_GRAIN) as i16, miss: (60 * LEAP_GRAIN) as i16 }).collect()
+}
+
+/// Piece, square and what it takes.
+#[inline(always)]
+fn leap_index(pos: &Position, mv: Move) -> usize {
+    (pos.piece_on(mv.from()) * 64 + mv.to()) * 8 + victim(pos, mv)
+}
 
 /// Effort a late move is spared before any fact about it is known,
 /// [is_quiet][depth][move number], in 1/1024 ply.
@@ -148,6 +170,13 @@ struct Stack {
     number: i32,
     /// The node is or was on a principal variation.
     former_pv: bool,
+    /// What the network said here, `NO_SCORE` if it was not asked.
+    raw: i32,
+    /// `leap_index` of the move made at this ply.
+    leap: usize,
+    /// What the evaluated moves of this node changed beyond what such moves
+    /// usually do: the sum, and of how many.
+    shared: (i32, i32),
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -162,6 +191,9 @@ const EMPTY_STACK: Stack = Stack {
     spared: 0,
     number: 0,
     former_pv: false,
+    raw: NO_SCORE,
+    leap: LEAPS,
+    shared: (0, 0),
 };
 
 pub struct SearchResult {
@@ -180,6 +212,7 @@ pub struct Worker {
     cont_hist: Vec<i16>, // [previous move's class and piece-to (+1 empty row)][piece-to]
     low_hist: Vec<i16>,  // [ply][from-to]
     corr: Vec<i16>,      // [table][side][hash]
+    leaps: Vec<Leap>,    // [piece][to][captured type]
     stack: [Stack; MAX_PLY + SS + 4],
     nnue: Accumulators,
     pv: Vec<Move>,
@@ -727,6 +760,7 @@ impl Worker {
             cont_hist: vec![0; (CONT_NONE + 1) * 768],
             low_hist: vec![0; LOW_PLIES * 4096],
             corr: vec![0; CORR_TABLES * 2 * CORR_SIZE],
+            leaps: new_leaps(),
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
             nnue: Accumulators::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
@@ -756,6 +790,7 @@ impl Worker {
         self.capt_hist.fill(0);
         self.cont_hist.fill(0);
         self.corr.fill(0);
+        self.leaps = new_leaps();
     }
 
     /// Static evaluation of `pos` (the position at `ply`) for the side to
@@ -953,17 +988,72 @@ impl Worker {
     }
 
 
+    /// What the network would say of `pos` at `ply`, for the side to move,
+    /// guessed from what it said of the position before, and how far off that
+    /// may be.
+    #[inline(always)]
+    fn guess(&self, pos: &Position, ply: usize) -> Option<(i32, i32)> {
+        let before = &self.stack[ply + SS - 1];
+        if before.raw == NO_SCORE || before.leap >= LEAPS || pos.pieces[PAWN] == 0 {
+            return None;
+        }
+        let leap = self.leaps[before.leap];
+        let (sum, n) = before.shared;
+        let change = (leap.change as i32 + sum / (n + 1)) / LEAP_GRAIN;
+        Some((-(before.raw + change), leap.miss as i32 * skip_errors() / (16 * LEAP_GRAIN) + skip_room()))
+    }
+
+    /// The network was asked at `ply`: learn from it to guess better.
+    #[inline(always)]
+    fn learn_leap(&mut self, ply: usize, raw: i32) {
+        if f_skip() == 0 || ply == 0 {
+            return;
+        }
+        let before = &mut self.stack[ply + SS - 1];
+        if before.raw == NO_SCORE || before.leap >= LEAPS {
+            return;
+        }
+        let leap = &mut self.leaps[before.leap];
+        let (sum, n) = before.shared;
+        let own = ((-raw - before.raw) * LEAP_GRAIN - leap.change as i32).clamp(-300 * LEAP_GRAIN, 300 * LEAP_GRAIN);
+        let miss = (own - sum / (n + 1)).abs();
+        leap.miss += ((miss - leap.miss as i32) / 16) as i16;
+        leap.change += (own / 16) as i16;
+        before.shared = (sum + own, n + 1);
+    }
+
+    /// Whether `pos`, at `ply` and to be searched to `depth`, will be cut by
+    /// reverse futility whatever the network says, and its guessed evaluation
+    /// as `adjusted` gives it. The hash table must hold nothing on it. All
+    /// that could still raise the margin counts as if it did.
+    #[inline(always)]
+    fn surely_ahead(&self, pos: &Position, beta: i32, depth: i32, ply: usize) -> Option<i32> {
+        let (raw, room) = self.guess(pos, ply)?;
+        let correction = self.correction(pos, ply);
+        let eval = self.adjusted(pos, raw, correction);
+        let margin = rfp_margin() * depth + rfp_curve() * depth * depth / 16 + rfp_doubt() * correction.abs() / 64;
+        (depth <= prune_depth() + 1 && beta.abs() < MATE_IN_MAX && eval < MATE_IN_MAX && eval - room >= beta + margin.max(depth * 4))
+            .then_some(eval)
+    }
+
     /// Static evaluation of `next`, reached by the move just played at `ply`
     /// and not in check, for the side that moved, with what the hash table
     /// holds on it. The raw evaluation stays in the table for the search of
-    /// that position to find.
+    /// that position to find. If `depth` and `alpha` make sure that this
+    /// search will not ask for it, it may be a guess, which nothing stores.
     #[inline(always)]
-    fn evaluate_after(&mut self, next: &Position, ply: usize) -> (i32, Option<TTEntry>) {
+    fn evaluate_after(&mut self, next: &Position, ply: usize, alpha: i32, depth: i32) -> (i32, Option<TTEntry>) {
         let entry = self.sh.tt.probe(next.table_key(), ply + 1);
+        if f_skip() != 0 && entry.is_none() {
+            if let Some(eval) = self.surely_ahead(next, -alpha, depth, ply + 1) {
+                return (-eval, None);
+            }
+        }
         let raw = match entry {
             Some(e) if e.eval != NO_SCORE => e.eval,
             _ => {
                 let raw = self.evaluate(next, ply + 1);
+                self.learn_leap(ply + 1, raw);
                 self.sh.tt.store(next.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, false, ply + 1);
                 raw
             }
@@ -1243,7 +1333,18 @@ impl Worker {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => {
+                    if f_skip() != 0 && !root && !pv_node && entry.is_none() {
+                        let after_again = depth + (previous.spared >= again_back()) as i32;
+                        if let Some(eval) = self.surely_ahead(pos, beta, after_again, ply) {
+                            if skip_teach() != 0 && previous.static_eval != NO_SCORE && !previous.mv.is_none() && !previous.mv.is_noisy() {
+                                let bonus = (-hist_swing() * (eval + previous.static_eval)).clamp(-1200, 1200) * skip_teach() / 100;
+                                learn(&mut self.main_hist[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+                            }
+                            return beta + (eval - beta) * rfp_keep() / 100;
+                        }
+                    }
                     let raw = self.evaluate(pos, ply);
+                    self.learn_leap(ply, raw);
                     // Keep it at once: a node cut before its end and visited
                     // again then skips the network.
                     self.sh.tt.store(pos.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, former_pv, ply);
@@ -1256,6 +1357,10 @@ impl Worker {
             eval = entry.map_or(static_eval, |e| e.sharpen(static_eval));
         }
         self.stack[s].static_eval = static_eval;
+        if !testing {
+            self.stack[s].raw = raw_eval;
+            self.stack[s].shared = (0, 0);
+        }
         // Our evaluation against the mover's own before its move: above zero,
         // the move into this node made things worse for the mover.
         let swing = if in_check || previous.static_eval == NO_SCORE { 0 } else { static_eval + previous.static_eval };
@@ -1368,6 +1473,7 @@ impl Worker {
                 self.stack[s].mv = Move::NONE;
                 self.stack[s].cont = CONT_NONE;
                 self.stack[s].number = 0;
+                self.stack[s].leap = LEAPS;
                 self.keys.push(pos.hash);
                 let floor = std::mem::replace(&mut self.null_floor, self.keys.len());
                 let mut score = -self.search(&next, -beta, -beta + 1, left, ply + 1, false);
@@ -1417,6 +1523,7 @@ impl Worker {
                     }
                     let next = self.play(pos, mv, ply);
                     self.stack[s].number = 0;
+                    self.stack[s].leap = leap_index(pos, mv);
                     let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
                     let d = (depth - 4).max(0);
                     if score >= bar && d > 0 {
@@ -1602,6 +1709,7 @@ impl Worker {
             let next = self.play(pos, mv, ply);
             tried += 1;
             self.stack[s].number = seen as i32;
+            self.stack[s].leap = leap_index(pos, mv);
             let nodes_before = self.nodes;
             let first = mv == tt_move && test_hash;
             let mut new_depth = depth - 1;
@@ -1619,7 +1727,9 @@ impl Worker {
                 if !in_check && !next.in_check() {
                     // The evaluation of the position after the move: the
                     // child needs it anyway, so it is only asked for early.
-                    let (after, child) = self.evaluate_after(&next, ply);
+                    // Far below alpha it is spared about this much more.
+                    let likely = new_depth - (spared + 3 * eff_after()) / PLY;
+                    let (after, child) = self.evaluate_after(&next, ply, alpha, likely.clamp(1, new_depth.max(1)));
                     if alpha.abs() < MATE_IN_MAX {
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
                     }

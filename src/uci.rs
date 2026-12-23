@@ -244,8 +244,10 @@ fn perft_divide(pos: &Position, depth: u32) {
 
 pub fn run() {
     let mut engine = Engine::new(DEFAULT_HASH, 1);
-    for line in std::io::stdin().lock().lines() {
+    for line in std::io::stdin().lock().split(b'\n') {
         let Ok(line) = line else { break };
+        // A path in another encoding than UTF-8 is no reason to quit.
+        let line = String::from_utf8_lossy(&line);
         let tokens: Vec<&str> = line.split_whitespace().collect();
         let Some(&cmd) = tokens.first() else { continue };
         match cmd {

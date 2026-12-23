@@ -70,7 +70,7 @@ marked *uncertain*.
 | `f_post_lmr` | +6.2 +/- 4.6 in the factorial screen, +3.1 +/- 4.7 node clock 3+0.03; -0.2 +/- 6.9 node clock 60+0.6 (2,000 games) | rejected |
 | `f_threat_hist` | +6.7 +/- 4.6 in the factorial screen; with a larger malus +4.0 +/- 4.2 node clock 3+0.03; the branch with both lost on the clock; +1.4 +/- 4.6 node clock 60+0.6 (4,000 games) | open, not adopted |
 | `f_qs_see` | +5.1 +/- 4.6 in the factorial screen; -2.1 +/- 6.7 node clock 60+0.6 (2,000 games) | rejected |
-| `f_smp_vote` | smoke test only | open |
+| `f_smp_vote` | +16.5 +/- 14.9 in a screen with 4 threads in turns (5,000 nodes, 800 games) | removed: its weight was Stockfish's; `f_hands` asks the question anew |
 | `rfp_margin` 90 instead of 75 (0.1.0) | +41.9, +19.1, +10.8 as nodes grew | inconclusive, superseded by SPSA |
 | `lmr_quiet_div` 270 (0.1.0) | -25.5 +/- 33.1 | inconclusive, superseded by SPSA |
 | Static eval into the hash table at once | +9.35 +/- 6.52 node clock (H1), same bench | adopted |
@@ -117,6 +117,10 @@ marked *uncertain*.
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
 | How good our move ordering is, and what each history adds (counted, no games) | the first quiet tried is a good one in 57.6% of nodes, random order 12.8%; the best weights fitted to the same tables save 0.08 of 1.79 bad moves; slower tables save nothing | nothing to gain (offline) |
 | Moves left out by the hope of the node instead of the look of the move (`test/look` `858b5dd`), all rules for skipping moves rebuilt as one group, untuned | **-3.2 +/- 5.8** node clock 10+0.1 (3,087 games, H0), with 7% more nodes a second credited to it | rejected |
+| Losing captures before the worst quiets, asked anew (3.4M drawn lots) | no split saves nodes; +0.9 [-9.6, +11.5] at 25,000 nodes (1,476 games) | no rule |
+| `f_upset`: a quiet move that nothing answers, where an answer was expected, earns by its place in the list | **+19.8 [+12.1, +27.6]** at 25,000 nodes (2,756 games), 3.8% slower | open: plays on the clock (`exp/unanswered`) |
+| ... with 1,080 more at depth 1 and 2 | +0.7 [-5.6, +7.0] against `f_upset` at 25,000 nodes (4,000 games) | rejected |
+| `f_hands`: several threads play the move most of them stand by | +0.10 [0.00, +0.19] percent of winning chances a disagreement at 4 threads, by long searches | open: plays with 4 threads (`exp/hands`) |
 
 ### How good our move ordering is, and what each history adds
 
@@ -186,6 +190,44 @@ marked *uncertain*.
   a tune would close the gap is not known.
 - Verdict: rejected as built. Code: `exp/worth-looking`; `f_look` 0 plays the
   old rules move for move.
+
+### Three questions behind deleted rules, asked anew (2026-12-23)
+
+- Date: 2026-12-23. Damián's agent; the author of the counts had seen no
+  engine source, no history of ours and none of the rules deleted from the
+  search that day, only the questions. Base `b28f9a2`.
+- Positions: two sets of 400 self-play games at 5,000 nodes a move, no book
+  line in common, one to fit and one to check; counts in searches of 60,000
+  nodes. Intervals 95%.
+- **Do losing captures belong before the worst quiets?** At a random moment
+  while quiets are handed out a coin decides whether the waiting captures go
+  first. All 3,393,471 trials together seem to say yes below a history of
+  -10,000; within one depth and kind of node it is never so, the crossing
+  comes from mixing depths. No split by score, exchange loss, capture
+  history or check gains anything that can be told from zero. No rule.
+- **What does a quiet move deserve when every reply fails?** At drawn nodes
+  every quiet was asked by a short search whether it beats alpha, and shadow
+  tables showed what history lacks. It lacks a lesson where a reply had been
+  expected to cut and the move stood late in its list: 356 +/- 31 at places
+  3 to 5, 781 +/- 51 at 6 to 10, 1,573 +/- 79 at 11 to 20, 1,963 +/- 199
+  after. Rule: 100 a place from the third on, at most 2,000, in every table
+  that learns from quiets. On the check set 0.313 +/- 0.019 fewer of 3.67 bad
+  quiets come before the first good one. Twice the lesson orders better
+  still, and so does more at depth 1 and 2, which then won nothing in games;
+  that the lesson has to grow with the place is not shown (a flat 800 does
+  nearly as well).
+  Other engines reward this move too, most by depth; Reckless's current
+  version has the place in its sum as well.
+- **Whose move, when threads disagree?** 5,519 positions, threads run in step
+  so that all are equally fast, 6,472 moves judged by 500,000 nodes each. At
+  4 threads they disagree in 25% of the searches. More heads hold the better
+  move, depth helps a little, the score not at all. Rule: the move most
+  threads stand by, among equals the deepest, then the main thread's; no
+  constants. 2 threads +0.07 [-0.01, +0.15], 4 threads +0.10 [0.00, +0.19], 8
+  threads +0.13 [+0.04, +0.22] percent of winning chances; with four times
+  the nodes +0.21 [+0.06, +0.42] at 4 and +0.06 [-0.08, +0.21] at 8. The
+  answer waits for no helper.
+- Code: `exp/unanswered`, `exp/hands`.
 
 ### `improving` also when the static evaluation reaches beta
 
@@ -621,8 +663,9 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   windows for helpers -10. Four threads reach depth 14 with 1.34 +/- 0.08
   times fewer nodes of the main thread than one; none of the switches adds
   to that.
-- Verdict: open. The deciding match has 4 threads on the real clock.
-- Code: added `a34f92d`, in `main`, off.
+- Verdict: removed unplayed. The weight, + 14 included, was Stockfish's, and
+  the rewritten one had kept the 14.
+- Code: added `a34f92d`; rewritten on `exp/smp`.
 
 ### `rfp_margin` 90 instead of 75 (0.1.0 network)
 

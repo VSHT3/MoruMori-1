@@ -142,6 +142,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `f_hands`: several threads play the move most of them stand by |  | rejected |
 | The size of the correction no longer read as doubt: `eff_doubt`, `fut_doubt`, `se_doubt`, `rfp_doubt` at 0 | `test/no-doubt` | rejected |
 | The count of cutoffs starts anew at the root (`2de839d`) |  | adopted |
+| The evaluation of a node leans towards what the network said one and two plies earlier on the path | `exp/path-mean` | inconclusive |
 | The first candidate for 0.3.1 as a whole (2026-12-23) |  | inconclusive |
 | Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`) | `exp/v4-own-AB`, `exp/v4-own-AB2`, `exp/v4-own-A2` | rejected |
 | A quiet hash move tried first in quiescence (`exp/v4-own-C`) |  | rejected |
@@ -244,6 +245,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The same at full size (`qs768kb4thr-lab100-big`: 0.2.7's recipe plus `--threats`) |  | adopted |
 | 8 buckets, K = 192, stage on v027+v028 (`ft028kb8thr192`) |  | adopted |
 | Four finished nets looked through for silent faults (weights, saturation, dead and double units, error by |  | measured |
+| Who holds each square as inputs: per side and square, empty ones too, the cheapest kind of attacker and |  | rejected |
+| The network asked for both sides to move, from the same accumulators (offline, 2026-12-24) |  | rejected |
 | Threat inputs v2, pilot and full size | `inputs/threats-v2`, `speed/threats-all`, `speed/thr-trainer`, `--threats` | adopted |
 | Narrow threat rows (`train.py --threat-hidden K`) | `inputs/threats-half` | adopted |
 | Pawn-pair inputs (branch `inputs/pawn-pairs`) |  | rejected |
@@ -308,6 +311,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A labeller: position plus the search score, trained on results, as teacher (`--score-input`) |  | adopted |
 | What a score is worth in results, by phase and by the strength of the play after it |  | measured |
 | The evaluation scaled by phase half-way to one result scale (`eval_mul` 75 82 95 103 110 115 121 128, fewest |  | open |
+| A last stage of the large net on 221M rows of the new generation that can learn little by heart: threat and |  | rejected |
 | Result weight (`--wdl`) |  | adopted |
 | Learning rate and schedule |  | adopted |
 | Passes over the data |  | adopted |
@@ -356,6 +360,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | 5000 against 1250 nodes, equal positions (depth pilot, 421M each) |  | adopted |
 | 0.2.9's self-play data looked through: duplicates, seeds, openings, adjudication, look-ahead, label error |  | measured |
 | Records drawn from the nodes the search evaluates (`datagen ... treenodes N`, branch `data/tree-nodes`) |  | open |
+| Games that start in the middle (19 to 20 men on average) for a third of the rows (`hl-midB` against |  | rejected |
 | Depth pilot: 5,000 against 1,250 nodes at equal positions |  | adopted |
 | More data |  | adopted |
 | Self-improvement loop (`scripts/loop.sh`) |  | adopted |
@@ -596,6 +601,7 @@ marked *uncertain*.
 | A quiet hash move tried first in quiescence (`exp/v4-own-C`) | **-2.4 +/- 4.9**, node clock 10+0.1 (3,876 games, stopped early at H0; about -1.6 without the lean) | rejected |
 | 0.3.0 without its rule for the worst quiet moves (`test/drop-worst`) | **-0.9 +/- 7.0**, 10+0.1 with the same nodes per millisecond for both (2,000 games) | a measurement: the rule carried nothing we can see |
 | 0.3.0 without its second lesson after a second look (`test/drop-second`) | **-4.0 +/- 6.8**, node clock 10+0.1 (2,000 games) | a measurement: nothing shown |
+| The evaluation of a node leans towards what the network said one and two plies earlier on the path (`path_one` 36, `path_two` 24 in 1/128, each difference capped at 40; `exp/path-mean`, 2026-12-24) | +6.0 +/- 7.3 (3,000 games, 25,000 nodes); leaning away (-36, cap 120) -26 +/- 13 (1,002 games, stopped). On played lines the mean of three looks takes 13.7% off the error, inside our tree 0.5% +/- 0.3: moves in the tree are mostly bad ones | inconclusive: free, so a term for the next tuning |
 
 ### The first candidate for 0.3.1 as a whole (2026-12-23)
 
@@ -2490,6 +2496,8 @@ Architecture and size, output size, quantisation.
 | Pawn-pair inputs (R = 2) on threats at 768, pilot | -0.9 +/- 7.9 over `v-thr-lab100` (1,600 games) | rejected |
 | 8 buckets, K = 192, stage on v027+v028 (`ft028kb8thr192`) | **+22.4 +/- 6.8** over 0.2.8, node clock 60+0.6, 2,000 games; top five +13 +/- 14 | adopted (0.2.9) |
 | Four finished nets looked through for silent faults (weights, saturation, dead and double units, error by kind of position) | dead products and dead second-layer neurons (85 of 256); nothing in clipping, saturation, symmetry or side to move | a diagnosis |
+| Who holds each square as inputs: per side and square, empty ones too, the cheapest kind of attacker and whether there is a second (1,280 rows, 60 active, 14 changing at a move; 2026-12-24) | small form, summed afresh, speed not charged, 25,000 nodes: +11.4 +/- 7.4 (4,000 games), +6.4 +/- 8.6 and +7.0 +/- 8.5 (3,000 each) against three seeds without them. It would cost about 12 to 14% of the speed (estimate) | rejected: less than its cost at 10+0.1 |
+| The network asked for both sides to move, from the same accumulators (offline, 2026-12-24) | as a second opinion it gets a weight of 0.02 and removes 0.0% +/- 0.2 of the error; as a sign of what a tempo is worth it removes 1% of the log loss of early exits once pending captures are known | rejected (offline) |
 
 ### Threat inputs v2, pilot and full size
 
@@ -3219,6 +3227,7 @@ Recipe, loss, schedule.
 | What a score is worth in results, by phase and by the strength of the play after it | the scale that fits results to the same 1,250-node scores is 82 with 30-32 pieces and 239 with 2-5 in 5,000-node games, 100 and 227 in 1,250-node games | a measurement; tunables `eval_mul_*`, `margin_mul_*` and games at 20,000 and 80,000 nodes follow from it |
 | The evaluation scaled by phase half-way to one result scale (`eval_mul` 75 82 95 103 110 115 121 128, fewest pieces first) | plain net `qs768kb4-big`: **+11.5 +/- 7.6** (2,000 games, 10+0.1); the margins scaled instead: -0.9 +/- 7.5 in full, +4.9 +/- 7.6 half-way; labeller pilot net: one step that way +3.0 +/- 7.7, the other way -12.0 +/- 7.7 | open: 60+0.6, all the way, a one-factor control and the labeller's net running |
 | Nets that know the luck of their games by heart: error on rows trained on against rows never seen, for the forms we train in (2026-12-24) | the small form (198M rows, 6 passes) learns 612 +/- 52 of it (squared error against results, x1e-5), the full size (6.7B rows, 8 passes) 27 +/- 33. A stage of the small net on unseen rows of the OLD generation wins +37.8 +/- 7.3 over the same stage on its own rows (25,000 nodes, 4,000 games); two such stages of the large net on 285M new rows lose 25.5 +/- 11.0 and 31.2 +/- 10.6 (10+0.1) | a measurement: verdicts won in the small form need another look before they speak for a large net |
+| A last stage of the large net on 221M rows of the new generation that can learn little by heart: threat and pawn-pair rows frozen (`j3gf`), and the target without look-ahead and result as well (`j3gfn`; 2026-12-24) | -22.7 +/- 7.9 (3,000 games) and -32 +/- 14 (994 games, stopped) against `pp1024g8s`, 25,000 nodes, though they learned 175 +/- 34 and 67 +/- 41 by heart, not 361 | rejected: a short stage undoes the long one before it |
 
 ### Result weight (`--wdl`)
 
@@ -4380,6 +4389,7 @@ volume.
 | 5000 against 1250 nodes, equal positions (depth pilot, 421M each) | +9.28 +/- 6.33 (nElo +13.06 +/- 8.91), 30k nodes, 5,842 games, SPRT 0/20 H1 | adopted (v027 generation at 5000) |
 | 0.2.9's self-play data looked through: duplicates, seeds, openings, adjudication, look-ahead, label error | sound apart from v028's false draws; a quarter of what is searched is left out because a capture is pending | a diagnosis |
 | Records drawn from the nodes the search evaluates (`datagen ... treenodes N`, branch `data/tree-nodes`) | 1,816 records/s against 926 with today's side positions, same machine and load; 40.8% have a capture best | open: no net trained on them |
+| Games that start in the middle (19 to 20 men on average) for a third of the rows (`hl-midB` against `hl-midA`, two seeds, 2026-12-24) | -12.2 +/- 7.4 and -12.3 +/- 7.3 (25,000 nodes, 4,000 games each), at equal rows, small form | rejected |
 
 ### Depth pilot: 5,000 against 1,250 nodes at equal positions
 

@@ -26,6 +26,9 @@ chose for the lists: 10 to 100 ms. That is little at 60+0.6 and the whole
 increment at 10+0.1, so to compare two clocks give the shorter one the same
 share of it: --tc 10+0.1 --overhead 16.7. (Viridithas has no such option.)
 
+--cand-opts sets UCI options of the candidate alone; with the same ref as
+--ctrl it measures the options.
+
 --threads gives every engine that many search threads; as many games run at
 once as the runner has CPUs for beside one, at least one. The hash stays at
 64 MB and the overheads as they are, for all alike. Before the first game each
@@ -340,6 +343,8 @@ def dispatch(a):
     }
     if a.threads != 1:
         fields["threads"] = a.threads
+    if a.cand_opts != "-":
+        fields["cand_opts"] = a.cand_opts
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
     cmd = ["workflow", "run", WORKFLOW]
     if a.ref:
@@ -380,12 +385,16 @@ def combine(a):
     if len({s.get("threads", 1) for s in shards}) > 1:
         sys.exit("runs with different numbers of threads are not added up")
     threads = first.get("threads", 1)
+    if len({s["cand"].get("opts", "-") for s in shards}) > 1:
+        sys.exit("runs with different options of the candidate are not added up")
+    opts = first["cand"].get("opts", "-")
     builds = ["cand", "ctrl"] if first["ctrl"] else ["cand"]
     if len({s["ctrl"] is None for s in shards}) > 1:
         sys.exit("runs with and without a control are not added up")
     expected_shards = sum({s["run_id"]: s["shards"] for s in shards}.values())
     books = {(s["run_id"], s["book_sha256"]) for s in shards}
-    print(f"{first['name']}: cand {first['cand']['ref']} ({first['cand']['sha'][:10]}, net {first['cand']['net']}) " +
+    print(f"{first['name']}: cand {first['cand']['ref']} ({first['cand']['sha'][:10]}, net {first['cand']['net']}" +
+          (f", {opts}" if opts != "-" else "") + ") " +
           (f"vs ctrl {first['ctrl']['ref']} ({first['ctrl']['sha'][:10]}, net {first['ctrl']['net']}), "
            if first["ctrl"] else "without a control, ") +
           f"set {first['set']}, real clock {first['tc']}, Hash 64, " +
@@ -451,6 +460,7 @@ def main():
     d.add_argument("--cand", required=True, help="git ref of the candidate")
     d.add_argument("--cand-net", default="-", help="https URL, local .nnue file, or - for the bundled net")
     d.add_argument("--cand-bench", required=True, type=int)
+    d.add_argument("--cand-opts", default="-", help="UCI options of the candidate alone: 'AvoidDraws=20 KeepPieces=30'")
     d.add_argument("--ctrl", default="v0.2.7", help="git ref of the control, or - for none")
     d.add_argument("--ctrl-net", default="-")
     d.add_argument("--ctrl-bench", default=1094977, type=int)

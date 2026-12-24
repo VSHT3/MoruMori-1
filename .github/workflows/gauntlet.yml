@@ -64,6 +64,10 @@ on:
         description: Opening shuffle seed (empty = the run id)
         required: false
         default: ""
+      cand_opts:
+        description: "UCI options of the candidate alone, as Name=number with a space between (- for none)"
+        required: false
+        default: "-"
 permissions:
   contents: read
 defaults:
@@ -98,7 +102,10 @@ jobs:
           CTRL_NET: ${{ inputs.ctrl_net }}
           CAND_BENCH: ${{ inputs.cand_bench }}
           CTRL_BENCH: ${{ inputs.ctrl_bench }}
+          CAND_OPTS: ${{ inputs.cand_opts }}
         run: |
+          wanted='^(-|[A-Za-z]+=-?[0-9]+( [A-Za-z]+=-?[0-9]+)*)$'
+          [[ $CAND_OPTS =~ $wanted ]] || { echo "cand_opts must be Name=number ..."; exit 1; }
           [[ $SHARDS =~ ^[1-9][0-9]*$ && $SHARDS -le 256 ]] || { echo "shards must be 1..256"; exit 1; }
           # fastchess gives each pairing the next of the first games/2
           # openings; an odd number of them lets cand and ctrl each play
@@ -175,6 +182,7 @@ jobs:
       CTRL_NET: ${{ inputs.ctrl_net }}
       CAND_BENCH: ${{ inputs.cand_bench }}
       CTRL_BENCH: ${{ inputs.ctrl_bench }}
+      CAND_OPTS: ${{ inputs.cand_opts }}
       ENGINES: ${{ needs.plan.outputs.engines }}
       OUT: ${{ github.workspace }}/out
     steps:
@@ -270,6 +278,9 @@ jobs:
           OURS=(); told=""
           for side in $SIDES; do
             mapfile -t OPT < <(reserve $side/target/release/MoruMori-1)
+            if [[ $side == cand && $CAND_OPTS != - ]]; then
+              for o in $CAND_OPTS; do OPT+=("option.$o"); done
+            fi
             OURS+=(-engine cmd=$PWD/$side/target/release/MoruMori-1 name=$side "${OPT[@]}")
             told+=", $side ${OPT[*]:-its own}"
           done
@@ -298,11 +309,11 @@ jobs:
             --arg set "$SET" --arg tc "$TC" --argjson overhead "$OVERHEAD" --argjson games "$GAMES" --arg seed "$SEED" --argjson start "$START" \
             --arg book "$(basename "$BOOK")" --arg book_sha256 "$(sha256sum "$BOOK" | cut -d' ' -f1)" \
             --arg cpu "$CPU" --argjson nproc "$NPROC" --argjson concurrency "$CONC" --argjson threads "$THREADS" --argjson ctrl "$CTRL" \
-            --arg cand_ref "$CAND_REF" --arg cand_sha "$(git -C cand rev-parse HEAD)" --arg cand_net "$CAND_NET" --argjson cand_bench "$CAND_BENCH" \
+            --arg cand_ref "$CAND_REF" --arg cand_sha "$(git -C cand rev-parse HEAD)" --arg cand_net "$CAND_NET" --argjson cand_bench "$CAND_BENCH" --arg cand_opts "$CAND_OPTS" \
             --argjson setup $((T1 - T0)) --argjson build $((T2 - T1)) --argjson games_s $((T3 - T2)) --argjson per_opp "$per_opp" \
             '{name: $name, run_id: $run_id, shard: $shard, shards: $shards, set: $set, tc: $tc, overhead: $overhead, games: $games, seed: $seed,
               opening_start: $start, book: $book, book_sha256: $book_sha256, cpu: $cpu, nproc: $nproc, concurrency: $concurrency, threads: $threads,
-              cand: {ref: $cand_ref, sha: $cand_sha, net: $cand_net, bench: $cand_bench},
+              cand: {ref: $cand_ref, sha: $cand_sha, net: $cand_net, bench: $cand_bench, opts: $cand_opts},
               ctrl: $ctrl,
               seconds: {setup: $setup, build: $build, games: $games_s, per_opponent: $per_opp}}' > "$RUNNER_TEMP/meta.json"
           python3 lane/scripts/gha_gauntlet.py summarize --dir "$OUT" --engines opp --meta "$RUNNER_TEMP/meta.json" --out "$OUT/summary.json"

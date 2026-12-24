@@ -1,16 +1,20 @@
 # Testing
 
-`OPENINGS=v2` selects our own eight-ply, search-filtered opening set for
-SPRT, SPSA and baseline matches. `OPENINGS=v3` keeps only positions one
-side leads by 90 to 130 cp (10,000-node search), so fewer paired games end
-drawn. `OPENING_COUNT` defaults to 8192 for both. The cache key includes
-the generator build and network, so each new binary makes its own v2/v3
-book; to reuse a book we generated, set `OPENINGS` to its EPD file
-(absolute, or relative to the repository root). Keep the default v1 set
-for comparisons with previous v1 matches. `scripts/sprt.sh` defaults to
-`OPENINGS=v4`: one fixed file, `books/MoruMori-v4.epd`, whose positions one
-side leads by 40 to 75 cp (30,000-node search), the range where a game tells
-two builds apart best.
+The match scripts need [fastchess](https://github.com/Disservin/fastchess) on
+`PATH`. All games start from openings the engine made itself; every opening is
+played twice, with colours reversed. `OPENINGS` picks the set:
+
+| `OPENINGS` | Positions |
+|---|---|
+| `v4` | One fixed file, `books/MoruMori-v4.epd`: one side leads by 40 to 75 cp (30,000-node search), the range where a game tells two builds apart best. The default of `scripts/sprt.sh`. |
+| `v1` | 4,096 positions after four random plies, the same from every build. The default of the other scripts. |
+| `v2` | Eight plies, filtered by a search. |
+| `v3` | As v2, but one side leads by 90 to 130 cp (10,000-node search), so fewer games end drawn. |
+| a file | Any EPD file we generated (absolute, or relative to the repository root). |
+
+v2 and v3 hold `OPENING_COUNT` positions (default 8192). They depend on the
+build and its network, so each new binary makes its own; name the file to use
+one again.
 
 For reproducible search tuning on a busy machine, build with `--features
 tune` (see [CONTRIBUTING](../CONTRIBUTING.md)), then run e.g. `scripts/spsa.py --nodes 5000 --seed 17
@@ -118,9 +122,8 @@ each on its own node clock and with the table of its last move, thinking in
 turns, with as many boards at once as the match plays games and the match's
 hash. It takes under two minutes a machine; equal builds read 1.000 within
 about 0.005 on one machine with four games at once, and the machines of a match
-average out. Both the workflow and lane 2 (`lane2.sh`, which also gives
-machines with the same processor one ratio) do this; `--rate bench`
-(`RATE=bench` there) is the old way, each side by its own bench.
+average out. The workflow does this, and so do the matches on our own machines;
+`--rate bench` is the old way, each side by its own bench.
 
 - `bench` searches 24 positions to a fixed depth. Another network or search
   walks another mix of nodes there, and between two builds that run equally
@@ -161,7 +164,8 @@ own build (`MORUMORI_BUNDLE`): name that build, or `BUILD@NET`.
 19, 1,000,000 nodes, one thread, 256 MB of hash, a new game for each position,
 no tablebases). So the positions and what is printed stay under
 `data/strength/`, outside git, or in a folder of their own on another machine:
-no trainer, tuner, opening book or engine file may ever read them.
+no trainer, tuner, opening book or engine file may ever read them. Without them
+the script says so and ends; `--positions FILE` takes judged positions of your own.
 
 The 1,828 positions were drawn once, blindly, from five finished 60+0.6 matches
 between our own builds (0.2.7 to the search after 0.3.0): 400 each with 26-32,

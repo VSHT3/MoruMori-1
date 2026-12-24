@@ -25,8 +25,9 @@ their scores are used.
 `train/train.py` fits the network on a GPU (several million positions a
 second), writes it in the engine's integer format and then checks that the
 engine reproduces the trainer's integer arithmetic exactly on sample
-positions. Several `--data` files are simply combined; the last 2% of each is
-held out to measure the loss on games the training never saw. `HISTORY.md`
+positions. Several `--data` files are simply combined; the first 2% of each, at
+most 500,000 positions (`--held-out`), is kept out of training to measure the
+loss on games the network never saw. `HISTORY.md`
 records which settings have been tried and how they did.
 
 A network placed at `nets/MoruMori-1.nnue` is built into the binary, and

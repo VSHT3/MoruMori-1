@@ -106,6 +106,9 @@ pub struct Network {
     /// The same for each pawn-pair feature.
     #[cfg(pawn_pairs)]
     pair_weights: [[i8; THREAT_HIDDEN]; crate::pawn_pairs::FEATURES],
+    /// Trial: the rows of `holders`.
+    #[cfg(threats)]
+    hold_weights: [[i8; THREAT_HIDDEN]; crate::holders::ROWS],
     /// Centipawns per unit of the network's output, in 1024ths.
     out_scale: i64,
 }
@@ -826,14 +829,14 @@ impl Accumulators {
 
     /// A null move changes no features.
     #[inline]
-    pub fn push_null(&mut self, ply: usize) {
+    pub fn push_null(&mut self, ply: usize, pos: &Position) {
         let e = &mut self.stack[ply];
         e.computed = [false; 2];
         e.refresh = [false; 2];
         e.n_add = 0;
         e.n_sub = 0;
         #[cfg(threats)]
-        self.push_null_threats(ply);
+        self.push_null_threats(ply, pos);
     }
 
     #[cfg(not(threats))]

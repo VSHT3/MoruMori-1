@@ -1,0 +1,270 @@
+//! Who holds a square: inputs of a third kind, a speed trial (2026-12-24).
+//!
+//! For each side and each square it attacks, a row says which kind of piece
+//! holds it (the cheapest attacker) and whether a second one attacks it too.
+//! The rows are as wide as the threat rows and join them. Built with
+//! `MORUMORI_HOLD=<zone><states><way>`, three digits (see the constants);
+//! without it nothing here is used.
+
+use crate::attacks::*;
+use crate::types::*;
+
+const FORM: &[u8] = match option_env!("MORUMORI_HOLD") {
+    Some(s) => s.as_bytes(),
+    None => b"000",
+};
+pub const ON: bool = FORM[0] != b'0';
+/// Squares: 1 all, 2 next to a king, 3 within two of a king, 4 a side's own
+/// only next to the other king, 5 as 4 and the four squares of the centre.
+const ZONE: u8 = FORM[0] - b'0';
+/// What is said of a square: 1 held, 2 held once or more often, 3 the kind,
+/// 4 the kind and whether by more than one, 5 pawn, piece or king.
+const STATES: u8 = FORM[1] - b'0';
+/// How the maps are made: 1 piece by piece, 2 all lines at once.
+const WAY: u8 = FORM[2] - b'0';
+
+pub const CODES: usize = 10;
+pub const ROWS: usize = 2 * 64 * CODES;
+/// Most changes of a move, and most rows of a position, for one view.
+pub const MOST: usize = 128;
+
+/// Pieces by type and by colour.
+pub type Men = ([u64; 6], [u64; 2]);
+
+/// Per side the code of each square, bit by bit: 0 where it holds nothing.
+#[derive(Clone, Copy, Default)]
+pub struct Held([[u64; 4]; 2]);
+
+struct Tally {
+    kind: [u64; 5],
+    twice: u64,
+    once: u64,
+}
+
+impl Tally {
+    #[inline(always)]
+    fn hit(&mut self, kind: usize, set: u64) {
+        self.kind[kind] |= set;
+        self.twice |= self.once & set;
+        self.once |= set;
+    }
+
+    #[inline(always)]
+    fn planes(&self) -> [u64; 4] {
+        // Each square to its first kind.
+        let [a, b, c, d, _] = self.kind;
+        match STATES {
+            1 => [0, self.once, 0, 0],
+            2 => [self.twice, self.once, 0, 0],
+            5 => {
+                let piece = (b | c | d) & !a;
+                let king = self.once & !(a | b | c | d);
+                [0, a | king, piece | king, 0]
+            }
+            _ => {
+                let b = b & !a;
+                let ab = a | b;
+                let c = c & !ab;
+                let d = d & !(ab | c);
+                let e = self.once & !(ab | c | d);
+                [if STATES == 4 { self.twice } else { 0 }, a | c | e, b | c, d | e]
+            }
+        }
+    }
+}
+
+const NOT_A: u64 = !0x0101_0101_0101_0101;
+const NOT_H: u64 = !0x8080_8080_8080_8080;
+
+/// The squares lines from `from` reach, eight lanes at once, each with its
+/// own shift; `guard` keeps them on the board.
+#[inline(always)]
+fn lines<const UP: bool>(from: [u64; 8], empty: u64) -> [u64; 8] {
+    const BY: [u32; 8] = [7, 9, 7, 9, 1, 8, 1, 8];
+    const UP_GUARD: [u64; 8] = [NOT_H, NOT_A, NOT_H, NOT_A, NOT_A, !0, NOT_A, !0];
+    const DOWN_GUARD: [u64; 8] = [NOT_A, NOT_H, NOT_A, NOT_H, NOT_H, !0, NOT_H, !0];
+    let guard = if UP { UP_GUARD } else { DOWN_GUARD };
+    let mut g = from;
+    let mut p = [0u64; 8];
+    for i in 0..8 {
+        p[i] = empty & guard[i];
+    }
+    macro_rules! go {
+        ($x:expr, $n:expr) => {{
+            let x = $x;
+            let mut y = [0u64; 8];
+            for i in 0..8 {
+                y[i] = if UP { x[i] << ($n * BY[i]) } else { x[i] >> ($n * BY[i]) };
+            }
+            y
+        }};
+    }
+    let s = go!(g, 1);
+    for i in 0..8 {
+        g[i] |= p[i] & s[i];
+    }
+    let s = go!(p, 1);
+    for i in 0..8 {
+        p[i] &= s[i];
+    }
+    let s = go!(g, 2);
+    for i in 0..8 {
+        g[i] |= p[i] & s[i];
+    }
+    let s = go!(p, 2);
+    for i in 0..8 {
+        p[i] &= s[i];
+    }
+    let s = go!(g, 4);
+    for i in 0..8 {
+        g[i] |= p[i] & s[i];
+    }
+    let mut out = go!(g, 1);
+    for i in 0..8 {
+        out[i] &= guard[i];
+    }
+    out
+}
+
+impl Held {
+    #[inline(always)]
+    pub fn of((pieces, colors): &Men) -> Held {
+        let occ = colors[0] | colors[1];
+        let mut t = [0, 1].map(|c| {
+            let mut t = Tally { kind: [0; 5], twice: 0, once: 0 };
+            let pawns = pieces[PAWN] & colors[c];
+            let (l, r) = if c == WHITE {
+                ((pawns & NOT_A) << 7, (pawns & NOT_H) << 9)
+            } else {
+                ((pawns & NOT_A) >> 9, (pawns & NOT_H) >> 7)
+            };
+            t.hit(0, l);
+            t.hit(0, r);
+            let mut set = pieces[KNIGHT] & colors[c];
+            while set != 0 {
+                t.hit(1, knight_attacks(pop_lsb(&mut set)));
+            }
+            t.hit(4, king_attacks((pieces[KING] & colors[c]).trailing_zeros() as usize & 63));
+            t
+        });
+        if WAY == 1 {
+            for c in 0..2 {
+                let t = &mut t[c];
+                let mut set = pieces[BISHOP] & colors[c];
+                while set != 0 {
+                    t.hit(1, bishop_attacks(pop_lsb(&mut set), occ));
+                }
+                let mut set = pieces[ROOK] & colors[c];
+                while set != 0 {
+                    t.hit(2, rook_attacks(pop_lsb(&mut set), occ));
+                }
+                let mut set = pieces[QUEEN] & colors[c];
+                while set != 0 {
+                    t.hit(3, queen_attacks(pop_lsb(&mut set), occ));
+                }
+            }
+        } else {
+            let (b, r, q) = (pieces[BISHOP], pieces[ROOK], pieces[QUEEN]);
+            let from = |x: u64, y: u64| {
+                let (xw, xb, yw, yb) = (x & colors[0], x & colors[1], y & colors[0], y & colors[1]);
+                [xw, xw, xb, xb, yw, yw, yb, yb]
+            };
+            let mut take = |a: [u64; 8], diagonal: usize, straight: usize| {
+                for c in 0..2 {
+                    t[c].hit(diagonal, a[2 * c]);
+                    t[c].hit(diagonal, a[2 * c + 1]);
+                    t[c].hit(straight, a[4 + 2 * c]);
+                    t[c].hit(straight, a[5 + 2 * c]);
+                }
+            };
+            let (br, qq) = (from(b, r), from(q, q));
+            take(lines::<true>(br, !occ), 1, 2);
+            take(lines::<false>(br, !occ), 1, 2);
+            if q != 0 {
+                take(lines::<true>(qq, !occ), 3, 3);
+                take(lines::<false>(qq, !occ), 3, 3);
+            }
+        }
+        Held([t[0].planes(), t[1].planes()])
+    }
+
+    /// Only the squares that count, with the kings where they stand.
+    #[inline(always)]
+    fn seen(&self, ksq: [u8; 2]) -> [[u64; 4]; 2] {
+        if ZONE == 1 {
+            return self.0;
+        }
+        let ring = |c: usize| king_attacks(ksq[c] as usize) | 1 << ksq[c];
+        let mask = match ZONE {
+            2 => [ring(0) | ring(1); 2],
+            3 => {
+                let wide = |x: u64| {
+                    let x = x | (x & NOT_H) << 1 | (x & NOT_A) >> 1;
+                    x | x << 8 | x >> 8
+                };
+                [wide(ring(0)) | wide(ring(1)); 2]
+            }
+            4 => [ring(1), ring(0)],
+            _ => [ring(1) | 0x18_1800_0000, ring(0) | 0x18_1800_0000],
+        };
+        [0, 1].map(|c| self.0[c].map(|p| p & mask[c]))
+    }
+}
+
+/// Every change between two positions: side, square, code before and after (0: none).
+#[inline(always)]
+pub fn changes(was: &Held, now: &Held, was_ksq: [u8; 2], ksq: [u8; 2], mut f: impl FnMut(usize, usize, usize, usize)) {
+    let (was, now) = (was.seen(was_ksq), now.seen(ksq));
+    let code = |p: &[u64; 4], sq: usize| {
+        (p[0] >> sq & 1 | (p[1] >> sq & 1) << 1 | (p[2] >> sq & 1) << 2 | (p[3] >> sq & 1) << 3) as usize
+    };
+    for c in 0..2 {
+        let (a, b) = (&was[c], &now[c]);
+        let mut set = (a[0] ^ b[0]) | (a[1] ^ b[1]) | (a[2] ^ b[2]) | (a[3] ^ b[3]);
+        while set != 0 {
+            let sq = pop_lsb(&mut set);
+            f(c, sq, code(a, sq), code(b, sq));
+        }
+    }
+}
+
+/// The row of a code (2 to 11; 0 gives one that is not to be used) as `persp` sees it.
+#[inline(always)]
+pub fn index(persp: usize, flip: usize, c: usize, sq: usize, code: usize) -> usize {
+    ((c ^ persp) * 64 + (sq ^ flip)) * CODES + code.saturating_sub(2)
+}
+
+/// Every active row of a view.
+pub fn active(men: &Men, ksq: [u8; 2], persp: usize, flip: usize, mut f: impl FnMut(usize)) {
+    changes(&Held::default(), &Held::of(men), ksq, ksq, |c, sq, _, now| f(index(persp, flip, c, sq, now)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_ways_agree() {
+        // `lines` against the tables, on random boards.
+        let mut s = 0x9E37_79B9_7F4A_7C15u64;
+        let mut rnd = || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s
+        };
+        for _ in 0..20_000 {
+            let (occ, a) = (rnd() & rnd(), rnd() & rnd() & rnd());
+            let x = a & occ;
+            let (up, down) = (lines::<true>([x; 8], !occ), lines::<false>([x; 8], !occ));
+            let (mut diagonal, mut straight, mut set) = (0, 0, x);
+            while set != 0 {
+                let sq = pop_lsb(&mut set);
+                diagonal |= bishop_attacks(sq, occ);
+                straight |= rook_attacks(sq, occ);
+            }
+            assert_eq!(up[0] | up[1] | down[0] | down[1], diagonal);
+            assert_eq!(up[4] | up[5] | down[4] | down[5], straight);
+        }
+    }
+}

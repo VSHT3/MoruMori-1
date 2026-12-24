@@ -4,6 +4,7 @@ mod bench;
 mod cpu;
 mod datagen;
 mod eval;
+mod holders;
 mod journal;
 mod nnue;
 mod params;

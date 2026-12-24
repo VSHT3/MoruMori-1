@@ -22,8 +22,12 @@
 use super::*;
 #[cfg(pawn_pairs)]
 use crate::pawn_pairs::{self, Skeletons};
+use crate::holders::{self, Held, Men};
 use crate::threats::{self, Deltas, MAX_ACTIVE, MAX_DELTAS};
 use std::mem::MaybeUninit;
+
+/// Rows of `holders` a ply changes, or a rebuild adds, at most.
+const HOLD: usize = if holders::ON { holders::MOST } else { 0 };
 
 /// Rows a ply's pawn-pair changes and a rebuild's active pawn pairs add at most.
 #[cfg(pawn_pairs)]
@@ -43,6 +47,10 @@ pub(super) struct Ply {
     pawns: Skeletons,
     /// Both kings' squares after the move.
     ksq: [u8; 2],
+    /// The men before the move, and who holds which square after it, once asked for.
+    men: Men,
+    held: Held,
+    known: bool,
     /// A king move changed this side's bucket but not its mirror.
     rebucket: [bool; 2],
     /// For such a move, the board before and after it.
@@ -56,6 +64,9 @@ impl Ply {
             #[cfg(pawn_pairs)]
             pawns: Skeletons::new(),
             ksq: [0; 2],
+            men: ([0; 6], [0; 2]),
+            held: Held([[0; 4]; 2]),
+            known: false,
             rebucket: [false; 2],
             boards: [[NO_PIECE; 64]; 2],
         }
@@ -68,6 +79,7 @@ impl Ply {
             self.pawns = Skeletons::new();
         }
         self.ksq = [pos.king_sq(WHITE) as u8, pos.king_sq(BLACK) as u8];
+        self.known = false;
         self.rebucket = [false; 2];
     }
 }
@@ -144,6 +156,16 @@ pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>, #[cfg(pawn_pairs
     if net.ft_weights.iter().flatten().chain(all_rows().flatten()).any(|&w| w == i8::MIN) {
         return Err("network input weight -128 (the trainer writes -127..=127)".into());
     }
+    // Trial rows: zeros (the same search as without them), or with
+    // MORUMORI_HOLD_ROWS=random small made-up numbers.
+    let mut s = 0xD1B5_4A32_D192_ED03u64;
+    let random = std::env::var("MORUMORI_HOLD_ROWS").is_ok_and(|v| v == "random");
+    for w in net.hold_weights.iter_mut().flatten() {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        *w = if random { (s >> 32) as i8 % 7 } else { std::hint::black_box(0) };
+    }
     let pieces = top_sums(&net.ft_weights, 32);
     let threats = top_sums(all_rows(), 256);
     for i in 0..HIDDEN {
@@ -161,7 +183,7 @@ pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>, #[cfg(pawn_pairs
             }
         }
         #[cfg(pawn_pairs)]
-        let rows = net.threat_weights.iter_mut().chain(net.pair_weights.iter_mut());
+        let rows = net.threat_weights.iter_mut().chain(net.pair_weights.iter_mut()).chain(net.hold_weights.iter_mut());
         #[cfg(not(pawn_pairs))]
         let rows = net.threat_weights.iter_mut();
         for row in rows {
@@ -229,6 +251,7 @@ pub(super) mod stats {
     pub static VIEWS: AtomicU64 = AtomicU64::new(0);
     /// Views already computed when evaluated, or just rebuilt at that ply.
     pub static READY: AtomicU64 = AtomicU64::new(0);
+    pub static HOLDS: AtomicU64 = AtomicU64::new(0);
     pub static PLIES: AtomicU64 = AtomicU64::new(0);
     pub static THREAT_ROWS: AtomicU64 = AtomicU64::new(0);
     pub static PIECE_ROWS: AtomicU64 = AtomicU64::new(0);
@@ -263,6 +286,7 @@ pub fn print_stats() {
         g(&REFRESH_ROWS) / g(&REFRESHES).max(1.0),
         g(&REBUCKETS),
     );
+    println!("holders: {:.2} changed squares per updated ply (both sides)", g(&HOLDS) / g(&PLIES) * 2.0);
     #[cfg(pawn_pairs)]
     println!("pawn pairs: {:.2} changes per push (in the threat rows above)", g(&PAIRS) / g(&PUSHES));
 }
@@ -358,7 +382,7 @@ pub(super) fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDE
     sync(net, c, &pos.board, persp, v);
     let mut active = [0u32; MAX_ACTIVE];
     let n = threats::active(pos, persp, v.flip, &mut active);
-    let mut add = [MaybeUninit::<*const i8>::uninit(); MAX_ACTIVE + PAIR_ACTIVE];
+    let mut add = [MaybeUninit::<*const i8>::uninit(); MAX_ACTIVE + PAIR_ACTIVE + HOLD];
     for i in 0..n {
         add[i].write(threat_row(net, active[i] as usize));
     }
@@ -371,6 +395,13 @@ pub(super) fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDE
         }
         n + m
     };
+    let mut n = n;
+    if holders::ON {
+        holders::active(&(pos.pieces, pos.colors), [0, 1].map(|c| pos.king_sq(c) as u8), persp, v.flip, |i| {
+            add[n].write(hold_row(net, i));
+            n += 1;
+        });
+    }
     count!(REFRESH_ROWS, n);
     let add = unsafe { add[..n].assume_init_ref() };
     sparse::apply_rows(out, &c.vals, add, &[], (n, 0));
@@ -426,11 +457,36 @@ fn pair_row(net: &Network, f: usize) -> *const i8 {
     unsafe { net.pair_weights.get_unchecked(f).as_ptr() }
 }
 
+#[inline(always)]
+fn hold_row(net: &Network, f: usize) -> *const i8 {
+    debug_assert!(f < holders::ROWS);
+    unsafe { net.hold_weights.get_unchecked(f).as_ptr() }
+}
+
 impl Accumulators {
+    /// Who holds which square, for every ply from `from` to `ply`, that of `pos`.
+    #[inline(always)]
+    fn hold(&mut self, from: usize, ply: usize, pos: &Position) {
+        if !holders::ON {
+            return;
+        }
+        for i in from..=ply {
+            if !self.stack[i].th.known {
+                let held = if i == ply { Held::of(&(pos.pieces, pos.colors)) } else { Held::of(&self.stack[i + 1].th.men) };
+                self.stack[i].th.held = held;
+                self.stack[i].th.known = true;
+            }
+        }
+    }
+
     #[inline(always)]
     pub(super) fn push_threats(&mut self, ply: usize, prev: &Position, mv: Move) {
         let e = &mut self.stack[ply];
         threats::record(prev, mv, &mut e.th.deltas);
+        if holders::ON {
+            e.th.men = (prev.pieces, prev.colors);
+            e.th.known = false;
+        }
         #[cfg(pawn_pairs)]
         {
             e.th.pawns = Skeletons::of(prev, mv);
@@ -466,9 +522,11 @@ impl Accumulators {
     }
 
     #[inline(always)]
-    pub(super) fn push_null_threats(&mut self, ply: usize) {
+    pub(super) fn push_null_threats(&mut self, ply: usize, pos: &Position) {
         let ksq = self.stack[ply - 1].th.ksq;
         let e = &mut self.stack[ply];
+        e.th.men = (pos.pieces, pos.colors);
+        e.th.known = false;
         e.th.deltas.n = 0;
         #[cfg(pawn_pairs)]
         {
@@ -491,8 +549,8 @@ impl Accumulators {
         // Lists of rows to add and to take away, and their lengths, which
         // stay in registers.
         const { assert!(N <= 2) };
-        let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + PIECES + 1]; N];
-        let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + PIECES + 1]; N];
+        let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + HOLD + PIECES + 1]; N];
+        let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + HOLD + PIECES + 1]; N];
         let (mut na, mut ns) = ([0usize; N], [0usize; N]);
         #[cfg(target_feature = "avx2")]
         for k in 0..N {
@@ -538,6 +596,22 @@ impl Accumulators {
                 ns[k] += plus ^ 1;
             }
         });
+        if holders::ON {
+            holders::changes(&before.th.held, &e.th.held, before.th.ksq, e.th.ksq, |c, sq, was, now| {
+                count!(HOLDS, 1);
+                for k in 0..N {
+                    // Both rows without asking which there is, as in `differences`.
+                    let (a, s) = (
+                        hold_row(net, holders::index(persps[k], views[k].flip, c, sq, now)),
+                        hold_row(net, holders::index(persps[k], views[k].flip, c, sq, was)),
+                    );
+                    adds[k][na[k]].write(a);
+                    subs[k][ns[k]].write(s);
+                    na[k] += (now != 0) as usize;
+                    ns[k] += (was != 0) as usize;
+                }
+            });
+        }
         for k in 0..N {
             let (persp, v) = (persps[k], views[k]);
             count!(PLIES, 1);
@@ -633,6 +707,7 @@ impl Accumulators {
         let from = [WHITE, BLACK].map(|persp| self.computed_from(net, pos, ply, persp));
         if from[0] == from[1] && from[0] < ply {
             count!(VIEWS, 2);
+            self.hold(from[0], ply, pos);
             for i in from[0] + 1..ply {
                 self.step(net, i, [WHITE, BLACK], None);
             }
@@ -657,6 +732,7 @@ impl Accumulators {
             return;
         }
         count!(VIEWS, 1);
+        self.hold(from, ply, pos);
         for i in from + 1..ply {
             self.step(net, i, [persp], None);
         }
@@ -688,6 +764,13 @@ mod tests {
         }
         let mut active = [0u32; MAX_ACTIVE];
         let n = threats::active(pos, persp, v.flip, &mut active);
+        if holders::ON {
+            holders::active(&(pos.pieces, pos.colors), [0, 1].map(|c| pos.king_sq(c) as u8), persp, v.flip, |f| {
+                for i in 0..THREAT_HIDDEN {
+                    acc[i] = acc[i].wrapping_add((net.hold_weights[f][sparse::stored(i)] ^ sparse::OFFSET) as i16);
+                }
+            });
+        }
         for &f in &active[..n] {
             assert!((f as usize) < threats::ROWS);
             let r = &net.threat_weights[f as usize];
@@ -743,7 +826,7 @@ mod tests {
                 let rare = pick(&|m| m.is_castle() || m.is_en_passant() || m.is_promo());
                 let king = pick(&|m| pos.piece_on(m.from()) % 6 == KING);
                 if ply > 1 && !pos.in_check() && rng.next() % 16 == 0 {
-                    acc.push_null(ply);
+                    acc.push_null(ply, &pos);
                     pos.make_null();
                 } else {
                     let mv = if !rare.is_empty() && rng.next() % 2 == 0 {

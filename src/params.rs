@@ -388,6 +388,8 @@ params! {
     // After a fail high at the root the next look is as deep as the
     // iteration (off: a ply shallower each time, up to three).
     f_rroot_deep = 0, 0, 1, 1.0;
+    // The root move that the best one last took the place of is tried second.
+    f_rroot_displaced = 0, 0, 1, 1.0;
 }
 
 #[cfg(feature = "tune")]

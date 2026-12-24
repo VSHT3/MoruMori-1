@@ -301,6 +301,8 @@ pub struct Worker {
     root_depth: i32,
     nmp_min_ply: usize,
     root_best: Move,
+    /// The best root move before `root_best`, if there was another.
+    displaced: Move,
     /// The score and line of `root_best` when it was found, for reporting a
     /// best move that an unfinished iteration found.
     root_score: i32,
@@ -548,6 +550,8 @@ struct Picker {
     stage: u8,
     tt: Move,
     killer: Move,
+    /// To be tried right after the hash move (at the root: `displaced`).
+    second: Move,
     /// Only captures and promotions (unless in check).
     noisy_only: bool,
     skip_quiets: bool,
@@ -564,6 +568,7 @@ impl Picker {
             stage: ST_HASH,
             tt,
             killer,
+            second: Move::NONE,
             noisy_only,
             skip_quiets: false,
         }
@@ -626,6 +631,12 @@ impl Picker {
         }
         self.cur += 1;
         (self.list.get(self.cur - 1), key >> 8)
+    }
+
+    /// The move was handed out right after the hash move.
+    #[inline(always)]
+    fn was_second(&self, m: Move) -> bool {
+        f_rroot_displaced() != 0 && m == self.second
     }
 
     /// The move that comes after the one just handed out, if it is known.
@@ -833,6 +844,9 @@ impl Picker {
                 ST_GEN_NOISY => {
                     self.generate_noisy(pos, w, at);
                     self.stage = ST_GOOD_NOISY;
+                    if f_rroot_displaced() != 0 && self.second != self.tt && !self.second.is_none() {
+                        return Some(self.second);
+                    }
                 }
                 ST_GOOD_NOISY => {
                     if self.cur == self.end {
@@ -840,7 +854,7 @@ impl Picker {
                         continue;
                     }
                     let (m, score) = self.pick_best();
-                    if m == self.tt {
+                    if m == self.tt || self.was_second(m) {
                         continue;
                     }
                     // Likely to be searched: ask for its hash entry.
@@ -857,6 +871,7 @@ impl Picker {
                     self.stage = ST_GEN_QUIET;
                     if !self.skip_quiets
                         && self.killer != self.tt
+                        && !self.was_second(self.killer)
                         && !self.killer.is_noisy()
                         && pos.is_pseudo_legal(self.killer)
                     {
@@ -875,7 +890,7 @@ impl Picker {
                         continue;
                     }
                     let (m, _) = self.pick_best();
-                    if m == self.tt || m == self.killer {
+                    if m == self.tt || m == self.killer || self.was_second(m) {
                         continue;
                     }
                     return Some(m);
@@ -915,6 +930,7 @@ impl Worker {
             root_depth: 0,
             nmp_min_ply: 0,
             root_best: Move::NONE,
+            displaced: Move::NONE,
             root_score: 0,
             root_pv: Vec::with_capacity(PV_W),
             barred: Vec::new(),
@@ -1889,6 +1905,9 @@ impl Worker {
         self.stack[s].pawns = at.pawns;
         let killer = if f_killer() != 0 { self.stack[s].killer } else { Move::NONE };
         let mut picker = Picker::new(tt_move, killer, false);
+        if root && f_rroot_displaced() != 0 {
+            picker.second = self.displaced;
+        }
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
         let mut seen = 0usize;
@@ -2106,6 +2125,9 @@ impl Worker {
                         self.update_pv(ply, mv);
                     }
                     if root {
+                        if mv != self.root_best && !partial {
+                            self.displaced = self.root_best;
+                        }
                         self.root_best = mv;
                         self.root_score = score;
                         self.root_pv.clear();
@@ -2368,6 +2390,7 @@ impl Worker {
         for &mv in legal.as_slice() {
             self.root_nodes[mv.from_to()] = 0;
         }
+        self.displaced = Move::NONE;
         self.root_pv.clear();
         self.held = None;
         self.wdl_men = limits.show_wdl.then(|| pos.occ().count_ones());

@@ -645,7 +645,7 @@ pub struct Deltas {
 }
 
 /// Changes are written this many at a time, however few there are.
-const GROUP: usize = if cfg!(avx512) { 16 } else { 4 };
+const GROUP: usize = if cfg!(avx512) { 16 } else { 2 };
 
 impl Deltas {
     pub const fn new() -> Deltas {
@@ -660,9 +660,9 @@ impl Deltas {
 }
 
 /// Write `f(sq)` for every square of `set`, lowest first, to `list` from `n`
-/// on; returns the new length. Most sets have up to four squares, in no
-/// pattern a processor could learn: writing four whatever their number costs
-/// less than a mispredicted loop.
+/// on; returns the new length. Most sets have up to two squares, in no
+/// pattern a processor could learn: writing two whatever their number costs
+/// less than a mispredicted loop, and less than writing four.
 #[inline(always)]
 fn extend(list: &mut [Delta; MAX_DELTAS + GROUP], n: usize, mut set: u64, f: impl Fn(usize) -> u32) -> usize {
     let end = n + set.count_ones() as usize;
@@ -700,7 +700,7 @@ impl Board<'_> {
     fn around(self, list: &mut [Delta; MAX_DELTAS + GROUP], n: usize, piece: usize, sq: usize, r: u64, b: u64, add: bool) -> usize {
         let Board { prev, occ } = self;
         let p = &prev.pieces;
-        let pt = piece % 6;
+        let pt = type_of(piece);
         let m = &MASKS[pt];
         let sign = (add as u32) << 31;
         let knight = knight_attacks(sq);
@@ -726,28 +726,27 @@ impl Board<'_> {
     fn step(self, list: &mut [Delta; MAX_DELTAS + GROUP], mut n: usize, piece: usize, sq: usize, add: bool) -> usize {
         let Board { prev, occ } = self;
         let (r, b) = (rook_attacks(sq, occ), bishop_attacks(sq, occ));
-        if piece % 6 != KING {
+        if type_of(piece) != KING {
             n = self.around(list, n, piece, sq, r, b, add);
         }
         // Lines through `sq`: a slider that sees `sq` sees the first piece
         // beyond it exactly when `sq` is empty.
         let p = &prev.pieces;
         let mut sliders = (b & (p[BISHOP] | p[QUEEN]) | r & (p[ROOK] | p[QUEEN])) & occ;
-        // Two at a time, there or not, as in `extend`.
+        // Mostly none or one: the first is worked out whether it is there or
+        // not, as in `extend`.
         loop {
-            for _ in 0..2 {
-                let s = (sliders.trailing_zeros() & 63) as usize;
-                let beyond = (r | b) & line(s, sq) & occ & !bit(s);
-                let to = (beyond.trailing_zeros() & 63) as usize;
-                let (attacker, target) = (prev.board[s] as usize, prev.board[to] as usize);
-                let threat = ELIGIBLE[attacker & 15] >> (target & 15) & 1 != 0;
-                let keep = (sliders != 0) & (beyond != 0) & threat;
-                // Written either way, counted only if it is a threat.
-                debug_assert!(n < MAX_DELTAS);
-                unsafe { *list.get_unchecked_mut(n) = Delta::new(attacker, s, target, to, !add) };
-                n += keep as usize;
-                sliders &= sliders.wrapping_sub(1);
-            }
+            let s = (sliders.trailing_zeros() & 63) as usize;
+            let beyond = (r | b) & line(s, sq) & occ & !bit(s);
+            let to = (beyond.trailing_zeros() & 63) as usize;
+            let (attacker, target) = (prev.board[s] as usize, prev.board[to] as usize);
+            let threat = ELIGIBLE[attacker & 15] >> (target & 15) & 1 != 0;
+            let keep = (sliders != 0) & (beyond != 0) & threat;
+            // Written either way, counted only if it is a threat.
+            debug_assert!(n < MAX_DELTAS);
+            unsafe { *list.get_unchecked_mut(n) = Delta::new(attacker, s, target, to, !add) };
+            n += keep as usize;
+            sliders &= sliders.wrapping_sub(1);
             if sliders == 0 {
                 return n;
             }
@@ -760,7 +759,7 @@ impl Board<'_> {
     fn replace(self, list: &mut [Delta; MAX_DELTAS + GROUP], n: usize, old: usize, new: usize, sq: usize) -> usize {
         let (r, b) = (rook_attacks(sq, self.occ), bishop_attacks(sq, self.occ));
         let n = self.around(list, n, old, sq, r, b, false);
-        if new % 6 == KING {
+        if type_of(new) == KING {
             return n;
         }
         self.around(list, n, new, sq, r, b, true)

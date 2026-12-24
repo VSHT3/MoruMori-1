@@ -460,7 +460,7 @@ so the differences are about the size of the noise except for lazy.
   vector instructions per step against far fewer scalar ones, and the
   four-register table lookups are not cheap on the M2. With 16-byte
   vectors the form does not pay; it is built for 64-byte permutes
-  (AVX-512 VBMI). Not built for AVX2, where the bitboard code has PEXT and
+  (AVX-512 VBMI). Not built for AVX2, where
   a 64-byte gather costs eight `pshufb` plus selects.
 - **Lazy.** A third of the pushes are never evaluated (626,683 of 937,239
   in `bench`), so `push` kept the move and the pieces before it (136

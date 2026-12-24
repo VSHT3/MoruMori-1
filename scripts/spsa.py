@@ -354,7 +354,7 @@ def main():
     ap.add_argument("--nodes", type=int, help="fixed nodes per move instead of a clock")
     ap.add_argument("--hash", type=int, default=16)
     ap.add_argument("--option", action="append", default=[], metavar="NAME=VALUE",
-                    help="fixed UCI option for both sides, e.g. f_piece_corr=1 (repeatable)")
+                    help="fixed UCI option for both sides, e.g. f_killer=0 (repeatable)")
     ap.add_argument("--only", nargs="*", help="tune just these constants")
     ap.add_argument("--exclude", nargs="*", default=[], help="leave these constants at their values")
     ap.add_argument("--start", action="append", default=[], metavar="NAME=VALUE",

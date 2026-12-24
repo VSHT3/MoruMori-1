@@ -421,7 +421,7 @@ fn victim(pos: &Position, mv: Move) -> usize {
     if mv.is_en_passant() {
         PAWN
     } else if mv.is_capture() {
-        pos.piece_on(mv.to()) % 6
+        type_of(pos.piece_on(mv.to()))
     } else {
         6 // promotion without capture
     }
@@ -710,7 +710,7 @@ impl Picker {
             let m = self.list.get(i);
             let (from, to) = (m.from(), m.to());
             let piece = pos.piece_on(from);
-            let pt = piece % 6;
+            let pt = type_of(piece);
             let mut s = w.quiet_history(pos, m, at)
                 + at.danger.stake(pt, from, to) * order_threat() / 32;
             s += order_check() * at.danger.gives_check(pt, to) as i32;
@@ -1875,7 +1875,7 @@ impl Worker {
                 picker.skip_quiets = true;
                 continue;
             }
-            let pt = pos.piece_on(mv.from()) % 6;
+            let pt = type_of(pos.piece_on(mv.from()));
 
             // ----- The facts of the move -----
             let mut own = spare(quiet, depth, seen);

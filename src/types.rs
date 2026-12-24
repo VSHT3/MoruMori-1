@@ -67,6 +67,14 @@ pub const fn make_piece(c: usize, pt: usize) -> u8 {
     (c * 6 + pt) as u8
 }
 
+/// The type of a piece from its code (not `NO_PIECE`): the remainder by six
+/// without the multiplications of a division.
+#[inline(always)]
+pub fn type_of(piece: usize) -> usize {
+    debug_assert!(piece < NO_PIECE as usize);
+    piece.min(piece.wrapping_sub(6))
+}
+
 pub fn square_name(sq: usize) -> String {
     let mut s = String::with_capacity(2);
     s.push((b'a' + file_of(sq) as u8) as char);
@@ -194,8 +202,13 @@ impl MoveList {
     /// `set` (a piece's reach, at most 27), lowest first.
     #[inline(always)]
     pub fn extend_to(&mut self, set: u64, from: usize, flag: u16) {
+        // A piece can seldom capture on more than two squares.
         #[cfg(not(avx512))]
-        self.extend(set, |to| Move::new(from, to, flag));
+        if flag == CAPTURE {
+            self.extend::<2>(set, |to| Move::new(from, to, flag));
+        } else {
+            self.extend::<4>(set, |to| Move::new(from, to, flag));
+        }
         // All at once: the numbers of the squares in the set, closed up, and
         // 32 moves in a register.
         #[cfg(avx512)]
@@ -210,22 +223,22 @@ impl MoveList {
             self.len += set.count_ones() as usize;
         }
     }
-    /// Append `f(sq)` for every square of `set`, lowest first, written four
+    /// Append `f(sq)` for every square of `set`, lowest first, written `N`
     /// at a time whatever their number: how many there are is random, and a
     /// loop that has to guess its end costs more than the writes.
     #[cfg(not(avx512))]
     #[inline(always)]
-    fn extend(&mut self, mut set: u64, f: impl Fn(usize) -> Move) {
+    fn extend<const N: usize>(&mut self, mut set: u64, f: impl Fn(usize) -> Move) {
         let end = self.len + set.count_ones() as usize;
         debug_assert!(end <= MAX_MOVES);
         let mut at = self.len;
         loop {
-            for k in 0..4 {
+            for k in 0..N {
                 let sq = (set.trailing_zeros() & 63) as usize;
                 set &= set.wrapping_sub(1);
                 unsafe { self.moves.get_unchecked_mut(at + k).write(f(sq)) };
             }
-            at += 4;
+            at += N;
             if at >= end {
                 break;
             }

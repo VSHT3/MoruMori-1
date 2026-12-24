@@ -315,7 +315,7 @@ fn sync(net: &Network, cache: &mut [Cached], board: &[u8; 64], persp: usize, v: 
     }
     c.board = *board;
     let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
-    sparse::add_rows(&mut c.vals, add, sub);
+    sparse::add_rows::<0, HIDDEN>(&mut c.vals, add, sub);
     slot
 }
 

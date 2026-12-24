@@ -612,6 +612,12 @@ params! {
     f_m_young = 0, 0, 1;
     // ... and an eighth less in those that were.
     f_m_stood = 0, 0, 1;
+    // ----- The square the last man left -----
+    // The histories know where the last man went. This one is kept by its type
+    // and the square it came from: what it guarded there is free now.
+    f_h_origin = 0, 0, 1;
+    // Its weight beside the others, in 1/128ths.
+    hist_w_origin = 128, 0, 256, 10.0;
 }
 
 #[cfg(feature = "tune")]

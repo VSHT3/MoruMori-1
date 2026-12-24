@@ -32,6 +32,8 @@ const HIST_MAX: i32 = 16384;
 const CONT_CLASSES: usize = 2;
 /// Continuation-history row used when there is no previous move.
 const CONT_NONE: usize = CONT_CLASSES * 768;
+/// Behind it: one row for each piece type and square the last man left.
+const CONT_ROWS: usize = CONT_NONE + 1 + 6 * 64;
 /// Slots a side of a correction table; `corr_bits` says how many are used.
 const CORR_SIZE: usize = 65536;
 /// Correction tables: pawns, White's pieces, Black's pieces, minor pieces and
@@ -152,6 +154,8 @@ struct Stack {
     killer: Move,
     /// Row of the continuation-history table for the move made at this ply.
     cont: usize,
+    /// The row that says which man left which square (`f_h_origin`).
+    origin: usize,
     /// Plies the singular test has added on the path to this node.
     extended: i32,
     /// Squares the opponent attacked when the move at this ply was chosen.
@@ -179,6 +183,7 @@ const EMPTY_STACK: Stack = Stack {
     excluded: Move::NONE,
     killer: Move::NONE,
     cont: CONT_NONE,
+    origin: CONT_NONE,
     extended: 0,
     threats: 0,
     cutoffs: 0,
@@ -232,7 +237,7 @@ struct Histories {
     /// [pawn hash][piece-to]
     pawn: [i16; PAWN_HIST * 768],
     /// [previous move's class and piece-to (+1 empty row)][piece-to]
-    cont: [i16; (CONT_NONE + 1) * 768],
+    cont: [i16; CONT_ROWS * 768],
     /// [table][side][hash]
     corr: [i16; CORR_TABLES * 2 * CORR_SIZE],
 }
@@ -600,12 +605,13 @@ fn reach(c: usize, pt: usize, sq: usize, occ: u64) -> u64 {
     if pt == PAWN { pawn_attacks(c, sq) } else { piece_attacks(pt, sq, occ) }
 }
 
-type Rows = [usize; 3];
+type Rows = [usize; 4];
 
 /// Where to read the histories of the moves of one node.
 struct Lookup {
     danger: Danger,
-    /// Continuation rows of the moves one, two and four plies back.
+    /// Continuation rows of the moves one, two and four plies back, and of
+    /// the square that the last move left.
     rows: Rows,
     pawns: usize,
     /// Row of the table for the first plies, if this node is among them.
@@ -806,8 +812,8 @@ impl Picker {
         /// Type of each piece code, by byte; the last entry is never asked for.
         const TYPES: [i8; 16] = [0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 0, 0, 0];
         let len = self.list.len;
-        // Main, pawn, and the three continuation histories; piece codes.
-        let mut hist = [const { MaybeUninit::<[i16; N]>::uninit() }; 5];
+        // Main, pawn, and the four continuation histories; piece codes.
+        let mut hist = [const { MaybeUninit::<[i16; N]>::uninit() }; 6];
         let hist = hist.each_mut().map(|h| h.as_mut_ptr().cast::<i16>());
         let mut pieces = MaybeUninit::<[u8; N]>::uninit();
         let pieces = pieces.as_mut_ptr().cast::<u8>();
@@ -822,10 +828,13 @@ impl Picker {
                 hist[2].add(i).write(hist_entry(&w.hist.cont, at.rows[0] + pt) as i16);
                 hist[3].add(i).write(hist_entry(&w.hist.cont, at.rows[1] + pt) as i16);
                 hist[4].add(i).write(hist_entry(&w.hist.cont, at.rows[2] + pt) as i16);
+                if f_h_origin() != 0 {
+                    hist[5].add(i).write(hist_entry(&w.hist.cont, at.rows[3] + pt) as i16);
+                }
             }
             // What the last group reads past the last move.
             pieces.add(len).cast::<[u8; GROUP]>().write([0; GROUP]);
-            for h in hist {
+            for h in &hist[..5 + f_h_origin() as usize] {
                 h.add(len).cast::<[i16; GROUP]>().write([0; GROUP]);
             }
             let moves = self.list.padded();
@@ -850,7 +859,7 @@ impl Picker {
             // Weights in pairs, for a multiply-add of 16-bit halves.
             let pair = |a: i32, b: i32| set(a | b << 16);
             let weights =
-                [pair(hist_w_main(), hist_w_pawn()), pair(hist_w_one(), hist_w_two()), pair(hist_w_four(), 0)];
+                [pair(hist_w_main(), hist_w_pawn()), pair(hist_w_one(), hist_w_two()), pair(hist_w_four(), hist_w_origin())];
             let entries = |h: *mut i16, i: usize| _mm256_cvtepu16_epi32(_mm_loadu_si128(h.add(i).cast()));
 
             let mut number = _mm256_sub_epi32(set((MAX_MOVES - 1 - start) as i32), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
@@ -861,7 +870,12 @@ impl Picker {
                     _mm256_madd_epi16(both, w)
                 };
                 let sum = _mm256_add_epi32(two(0, 1, weights[0]), two(2, 3, weights[1]));
-                let sum = _mm256_add_epi32(sum, _mm256_madd_epi16(entries(hist[4], i), weights[2]));
+                let last = if f_h_origin() != 0 {
+                    two(4, 5, weights[2])
+                } else {
+                    _mm256_madd_epi16(entries(hist[4], i), weights[2])
+                };
+                let sum = _mm256_add_epi32(sum, last);
                 // / 128, rounded towards zero.
                 let below = _mm256_srli_epi32::<25>(_mm256_srai_epi32::<31>(sum));
                 let mut s = _mm256_srai_epi32::<7>(_mm256_add_epi32(sum, below));
@@ -1226,7 +1240,8 @@ impl Worker {
     #[inline(always)]
     fn cont_rows(&self, ply: usize) -> Rows {
         let s = ply + SS;
-        [1, 2, if f_z_four() != 0 { 2 } else { 4 }].map(|back| self.stack[s - back].cont * 768)
+        let [one, two, four] = [1, 2, if f_z_four() != 0 { 2 } else { 4 }].map(|back| self.stack[s - back].cont * 768);
+        [one, two, four, if f_h_origin() != 0 { self.stack[s - 1].origin * 768 } else { CONT_NONE * 768 }]
     }
 
     /// What all tables together say of a quiet move.
@@ -1237,7 +1252,8 @@ impl Worker {
             + hist_entry(&self.hist.pawn, at.pawns + pt) * hist_w_pawn()
             + hist_entry(&self.hist.cont, at.rows[0] + pt) * hist_w_one()
             + hist_entry(&self.hist.cont, at.rows[1] + pt) * hist_w_two()
-            + hist_entry(&self.hist.cont, at.rows[2] + pt) * hist_w_four())
+            + hist_entry(&self.hist.cont, at.rows[2] + pt) * hist_w_four()
+            + if f_h_origin() != 0 { hist_entry(&self.hist.cont, at.rows[3] + pt) * hist_w_origin() } else { 0 })
             / 128
     }
 
@@ -1258,6 +1274,9 @@ impl Worker {
             if row != CONT_NONE * 768 {
                 learn(&mut self.hist.cont[row + pt], bonus);
             }
+        }
+        if f_h_origin() != 0 && rows[3] != CONT_NONE * 768 {
+            learn(&mut self.hist.cont[rows[3] + pt], bonus);
         }
     }
 
@@ -1508,6 +1527,9 @@ impl Worker {
         self.nnue.push(ply + 1, pos, mv);
         self.stack[ply + SS].mv = mv;
         self.stack[ply + SS].cont = cont_row(pos, mv);
+        if f_h_origin() != 0 {
+            self.stack[ply + SS].origin = CONT_NONE + 1 + pos.piece_on(mv.from()) % 6 * 64 + mv.from();
+        }
         self.prefetch_corr(&next, ply + 1);
         next
     }
@@ -1560,7 +1582,7 @@ impl Worker {
         let (us, occ) = (pos.stm, pos.occ());
         let ksq = pos.king_sq(us ^ 1);
         let open = !occ & !pawn_hits(pos, us ^ 1);
-        let [one, two, _] = self.cont_rows(ply);
+        let [one, two, ..] = self.cont_rows(ply);
         let mut best = None;
         let mut most = i32::MIN;
         for pt in KNIGHT..=QUEEN {
@@ -2152,6 +2174,7 @@ impl Worker {
                 self.nnue.push_null(ply + 1);
                 self.stack[s].mv = Move::NONE;
                 self.stack[s].cont = CONT_NONE;
+                self.stack[s].origin = CONT_NONE;
                 self.stack[s].number = 0;
                 self.keys.push(pos.hash);
                 let floor = std::mem::replace(&mut self.null_floor, self.keys.len());
@@ -3373,10 +3396,10 @@ mod tests {
                     break;
                 }
                 pos.make(legal.get(next() as usize % legal.len));
-                let row = |n: u64| (n as usize % (CONT_NONE + 1)) * 768;
+                let row = |n: u64| (n as usize % CONT_ROWS) * 768;
                 let at = Lookup {
                     danger: Danger::new(&pos),
-                    rows: [row(next()), row(next()), row(next())],
+                    rows: [row(next()), row(next()), row(next()), row(next())],
                     pawns: (next() as usize % PAWN_HIST) * 768,
                     low: None,
                 };

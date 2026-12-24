@@ -686,6 +686,8 @@ impl Picker {
                     if m == self.tt {
                         continue;
                     }
+                    // Likely to be searched: ask for its hash entry.
+                    w.sh.tt.prefetch(pos.table_key_after(m));
                     // Captures that lose material wait until after the quiets.
                     if !pos.see_ge(m, -score * order_good() / 1024) {
                         self.list.set(self.bad_end, m);
@@ -1101,7 +1103,6 @@ impl Worker {
                     if tried >= qs_moves() && !pv_node && mv.to() != previous.to() && !mv.is_promo() {
                         continue;
                     }
-                    self.sh.tt.prefetch(pos.table_key_after(mv));
                     if !pos.see_ge(mv, qs_see()) {
                         continue;
                     }
@@ -1623,7 +1624,6 @@ impl Worker {
                             continue;
                         }
                     }
-                    self.sh.tt.prefetch(pos.table_key_after(mv));
                     if near && !pos.see_ge(mv, -see_noisy() * depth - hist * see_hist() / 1024) {
                         continue;
                     }

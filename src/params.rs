@@ -756,7 +756,9 @@ params! {
     f_rhash_draw = 0, 0, 1;
     // A cut by the null move is told to the table, at the depth it was tested.
     f_rhash_null = 0, 0, 1;
-    // A move to a position known to be good for us is not searched reduced.
+    // A move to a position known to be good for us is not searched reduced,
+    // whatever else speaks against it. (In the first night later rules could
+    // still reduce it; alone it searches the same tree as then.)
     f_rhash_sure = 0, 0, 1;
     // After a fail high at the root the next look is as deep as the
     // iteration (off: a ply shallower each time, up to three).
@@ -816,9 +818,6 @@ params! {
     // A cutoff by a draw score teaches no move, neither when it is searched nor
     // when the hash table gives it.
     f_o_drawn_hash = 0, 0, 1;
-    // A move to a position known to be good for us is not searched reduced,
-    // whatever else speaks against it.
-    f_rhash_sure_full = 0, 0, 1;
     // A late root move is looked at deeper while the reply that refutes it
     // changes from look to look, shallower once the same one has served more than
     // four times running. A reply not known, or seen for the first time, is no

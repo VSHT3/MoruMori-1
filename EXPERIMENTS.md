@@ -417,6 +417,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `netlab`: ranking networks without games |  | adopted |
 | `relabel` and `labellab`: label quality offline |  | adopted |
 | SPSA checked against known answers |  | adopted |
+| Steps and gains of our tunes |  | open |
 | Reduction weights between whole plies (rounding by the child's hash) |  | adopted |
 | Error by kind of position (tree lab) | `experiment/tree-lab` | measured |
 | The price of speed at three clocks |  | adopted |
@@ -4980,6 +4981,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | `netlab`: ranking networks without games | about 20 to 45 Elo per unit, right within one data set | adopted as screen |
 | `relabel` and `labellab`: label quality offline | reproduces the budget results, not look-ahead | adopted as instrument |
 | SPSA checked against known answers | placebos stayed; shallow runs mislead | adopted (tune on the node clock) |
+| Steps and gains of our tunes: 60 finished chains read again | a step costs about 0.03 Elo, a tune moved half of one; replayed with three times the steps it gains at least twice as much | open: the new defaults have not tuned anything yet |
 | Reduction weights between whole plies (rounding by the child's hash) | fractional `lmr_w_*` can change rounding frequency; default bench unchanged | adopted |
 | The price of speed at three clocks (`main` at half its node rate) | half speed costs 68.0 +/- 11.6 at 10+0.1, 47.2 +/- 9.9 at 60+0.6, 20.3 +/- 7.6 at 180+1.8 (v3) | adopted as the yardstick for anything that trades speed |
 | Strength at equal nodes against the modern four | 41.5% over 240 games at 1M nodes and again at 4M (about -60 both); we are 1.1 to 1.9 times their speed | measurement |
@@ -5233,6 +5235,47 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   applied.
 - Verdict: adopted: the real tune ran on the node clock at 3+0.03.
 - Code: `acb4d46`.
+
+
+### Steps and gains of our tunes
+
+- Date: 2026-12-24. Alex's agent.
+- What and why: four tunes of 32,000 games each brought 1 to 7 Elo. Is there
+  nothing left in the constants, or did the tuner not go far enough?
+- Counted, no new games: the 60 chains of the three tunes of the new search
+  (v3A, v3B, v3C; 95,944 games at 10+0.1).
+  - The slopes are real. One tune knows a constant's slope to 0.40 Elo a step;
+    the true ones are 0.23 to 0.41 (rms), and 30 constants tuned twice agree
+    (r 0.4). The slopes promised +5.2, +4.0 and +2.3; the matches read
+    +2.7, +7.0 and +5.2, each +/- 5.0.
+  - A step costs next to nothing. If the best value pulled, chains would
+    wander less than pure chance; they do not. Curvature 0.05 [-0.01, 0.12]
+    Elo a step squared, so one step off the best value costs 0.03 Elo (the old
+    search's last tune gave 0.36 [0.22, 0.52]).
+  - So the best values lie several steps away, and a tune moved 0.3 to 0.6.
+- Replayed in a model with those slopes, the same games and noise. Mean gain
+  over the three tunes in Elo; "together" is an extra cost of constants that
+  pull the same way:
+
+  | Steps, `r_end` | curvature 0.05 | 0.12 | 0.24 | 0.12, together 0.5 | 0.12, together 2 |
+  |---|---|---|---|---|---|
+  | x1, 0.04 (v3A, v3B) | +3.3 | +3.2 | +2.6 | +2.5 | +1.7 |
+  | x1, 0.08 (v3C) | +6.3 | +5.2 | +4.0 | +3.7 | +2.4 |
+  | x1, 0.16 | +10.8 | +7.9 | +5.0 | +4.5 | +2.1 |
+  | **x3, 0.08** | +35.2 | +19.1 | +9.2 | +8.1 | +6.2 |
+  | x4, 0.08 | +45.8 | +19.8 | +8.8 | +8.8 | +6.5 |
+  | x5, 0.16 | +49.4 | +18.1 | -256.9 | +5.5 | -3.4 |
+
+- Result: larger steps pay in every case, a larger gain alone does not. Three
+  times the steps stay clear of the edge where a chain runs away. The figures
+  compare settings; they are no forecast: the model knows no constant that
+  breaks at a certain value, and its first column is hardly to be believed.
+- Holding the values still and jumping once at the end is worse: with
+  constants that pull together it loses up to 170 Elo.
+- Verdict: open. `scripts/gha_spsa.py` now takes `--steps 3 --r-end 0.08` by
+  default; the next tune decides, at the same number of games.
+- Code: `tools/spsa-steps`; the counts and the model on Nimue, `~/longtune`
+  (`an2.py`, `simtune.py`, `sim2.py`, `sim3.py`).
 
 ### Reduction weights between whole plies (rounding by the child's hash)
 

@@ -6,7 +6,7 @@
 # the noise of one such chain (scripts/gha_spsa.py explains). Start it with
 # `scripts/gha_spsa.py dispatch`.
 name: SPSA
-run-name: "spsa ${{ inputs.name }}: ${{ inputs.ref }} ${{ inputs.tc }} ${{ inputs.chains }}x${{ inputs.games }} r ${{ inputs.r_end }}"
+run-name: "spsa ${{ inputs.name }}: ${{ inputs.ref }} ${{ inputs.tc }} ${{ inputs.chains }}x${{ inputs.games }} r ${{ inputs.r_end }} steps x${{ inputs.c_scale }}"
 on:
   workflow_dispatch:
     inputs:
@@ -32,7 +32,11 @@ on:
       r_end:
         description: Final learning rate of each chain (spsa.py --r-end)
         required: true
-        default: "0.04"
+        default: "0.08"
+      c_scale:
+        description: Multiplies every constant's step (spsa.py --c-scale)
+        required: true
+        default: "3"
       hash:
         description: Hash in MB per engine
         required: true
@@ -66,6 +70,7 @@ jobs:
           GAMES: ${{ inputs.games }}
           TC: ${{ inputs.tc }}
           R_END: ${{ inputs.r_end }}
+          C_SCALE: ${{ inputs.c_scale }}
           HASH_MB: ${{ inputs.hash }}
           MINUTES: ${{ inputs.minutes }}
           EXCLUDE: ${{ inputs.exclude }}
@@ -74,6 +79,7 @@ jobs:
           [[ $GAMES =~ ^[1-9][0-9]*$ ]] || { echo "games must be a positive integer"; exit 1; }
           [[ $TC =~ ^[0-9.]+\+[0-9.]*[1-9][0-9.]*$ ]] || { echo "tc must be seconds+increment, increment > 0"; exit 1; }
           [[ $R_END =~ ^[0-9]*\.?[0-9]+$ ]] || { echo "r_end must be a number"; exit 1; }
+          [[ $C_SCALE =~ ^[0-9]*\.?[0-9]+$ ]] || { echo "c_scale must be a number"; exit 1; }
           [[ $HASH_MB =~ ^[1-9][0-9]*$ ]] || { echo "hash must be a positive integer"; exit 1; }
           [[ $MINUTES =~ ^[1-9][0-9]*$ && $MINUTES -le 340 ]] || { echo "minutes must be 1..340"; exit 1; }
           [[ $EXCLUDE =~ ^[a-z0-9_\ ]*$ ]] || { echo "exclude: names of constants only"; exit 1; }
@@ -92,6 +98,7 @@ jobs:
       GAMES: ${{ inputs.games }}
       TC: ${{ inputs.tc }}
       R_END: ${{ inputs.r_end }}
+      C_SCALE: ${{ inputs.c_scale }}
       HASH_MB: ${{ inputs.hash }}
       MINUTES: ${{ inputs.minutes }}
       EXCLUDE: ${{ inputs.exclude }}
@@ -140,7 +147,7 @@ jobs:
           # spsa.py saves after every point and stops cleanly on TERM, so the
           # time limit only ends the chain; its state is the result.
           timeout -s TERM "${MINUTES}m" python3 scripts/spsa.py --engine target/tune/release/MoruMori-1 \
-            --games "$GAMES" --tc "$TC" --node-time "$RATE" --hash "$HASH_MB" --r-end "$R_END" \
+            --games "$GAMES" --tc "$TC" --node-time "$RATE" --hash "$HASH_MB" --r-end "$R_END" --c-scale "$C_SCALE" \
             --seed $(( ${{ github.run_id }} % 100000 * 1000 + CHAIN + 1 )) --cpus "0-$((NPROC - 1))" --nice 0 \
             --state "$OUT/spsa.json" --pgn none --print-every 100 ${EXCLUDE:+--exclude $EXCLUDE} \
             2>&1 | tee "$OUT/spsa.log" || true

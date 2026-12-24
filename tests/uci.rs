@@ -85,3 +85,22 @@ fn node_limit_counts_all_threads() {
     let seen = number(&heard[heard.len() - 2], "nodes");
     assert!(seen < 480_000, "{seen}");
 }
+
+/// Without pawns or captures a mate has to come before the counter is full.
+#[test]
+fn no_mate_after_the_fifty_moves() {
+    let mut app = App::start();
+    for (fen, counter) in [
+        ("2Q5/8/8/1K6/8/8/8/7k b - - 80 80", 80),
+        ("8/8/8/8/5K2/3R4/4k3/8 w - - 86 80", 86),
+        ("8/8/6k1/8/6K1/7R/8/8 b - - 86 80", 86),
+        ("8/5k2/8/Q2K4/8/8/8/8 w - - 90 80", 90),
+        ("8/1k6/5K2/7R/8/8/8/8 b - - 83 80", 83),
+    ] {
+        for line in app.ask(&format!("ucinewgame\nposition fen {fen}\ngo nodes 60000"), "bestmove") {
+            let Some(moves) = field(&line, "mate").and_then(|n| n.parse::<i64>().ok()) else { continue };
+            let plies = if moves > 0 { 2 * moves - 1 } else { -2 * moves };
+            assert!(counter + plies <= 100, "{fen}: {line}");
+        }
+    }
+}

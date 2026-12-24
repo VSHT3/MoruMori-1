@@ -1006,13 +1006,25 @@ impl Worker {
     }
 
 
+    /// What the hash table holds on `pos`, the position at `ply`. Its key
+    /// tells the fifty-move counter only to ten, so a mate found with a lower
+    /// count may come too late for this one: then its score says nothing.
+    #[inline(always)]
+    fn probe(&self, pos: &Position, ply: usize) -> Option<TTEntry> {
+        let mut entry = self.sh.tt.probe(pos.table_key(), ply)?;
+        if entry.score.abs() >= MATE_IN_MAX && MATE - entry.score.abs() - ply as i32 + pos.halfmove as i32 > 100 {
+            entry.bound = BOUND_NONE;
+        }
+        Some(entry)
+    }
+
     /// Static evaluation of `next`, reached by the move just played at `ply`
     /// and not in check, for the side that moved, with what the hash table
     /// holds on it. The raw evaluation stays in the table for the search of
     /// that position to find.
     #[inline(always)]
     fn evaluate_after(&mut self, next: &Position, ply: usize) -> (i32, Option<TTEntry>) {
-        let entry = self.sh.tt.probe(next.table_key(), ply + 1);
+        let entry = self.probe(next, ply + 1);
         let raw = match entry {
             Some(e) if e.eval != NO_SCORE => e.eval,
             _ => {
@@ -1066,7 +1078,7 @@ impl Worker {
             least = 0;
         }
 
-        let entry = self.sh.tt.probe(pos.table_key(), ply);
+        let entry = self.probe(pos, ply);
         let mut tt_move = Move::NONE;
         let mut former_pv = pv_node;
         if let Some(e) = entry {
@@ -1246,7 +1258,7 @@ impl Worker {
         // ----- What the hash table knows -----
         let excluded = self.stack[s].excluded;
         let testing = !excluded.is_none();
-        let entry = if testing { None } else { self.sh.tt.probe(pos.table_key(), ply) };
+        let entry = if testing { None } else { self.probe(pos, ply) };
         let tt_move = entry.map_or(Move::NONE, |e| e.mv);
         let previous = self.stack[s - 1];
         if !testing {

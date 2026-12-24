@@ -2757,8 +2757,9 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   cost, 0.10 s without.
 - Fast GUIs: every limit as before in 36,435 moves of 300 own games
   (5+0.05 and 40/8, fastchess), highest cost measured 3 ms. So no match.
-  Bench stays 1389273, and so does the speed: cycles on AVX2 -0.24% +/- 0.06
-  plain, +0.02% +/- 0.12 with a profile.
+  Bench stays 1389273. Speed: cycles on AVX2 -0.24% +/- 0.06 plain, +0.02%
+  +/- 0.12 with a profile; nodes a second on three AVX-512 machines 0.1 to
+  0.3% lower in the median.
 - For scale: DroidFish on an Android emulator took 7 ms a move in the
   median, 134 at most (175 moves), a tournament app built from it 6 and 79
   (119 moves).

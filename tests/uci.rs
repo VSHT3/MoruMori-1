@@ -104,3 +104,46 @@ fn no_mate_after_the_fifty_moves() {
         }
     }
 }
+
+/// Networks loaded one after the other replace each other: the memory does
+/// not grow, and nothing of the last one is left in the evaluation.
+#[test]
+fn networks_replace_each_other() {
+    let bundled = concat!(env!("CARGO_MANIFEST_DIR"), "/nets/MoruMori-1.nnue");
+    let mut bytes = std::fs::read(bundled).unwrap();
+    let middle = bytes.len() / 4;
+    bytes[middle..middle + 100_000].reverse();
+    let other = std::env::temp_dir().join(format!("MoruMori-1-test-{}.nnue", std::process::id()));
+    std::fs::write(&other, bytes).unwrap();
+    let other = other.to_str().unwrap();
+    let think = "ucinewgame\nposition startpos\ngo depth 8";
+    let bare = |app: &mut App| -> Vec<String> {
+        let heard = app.ask(think, "bestmove");
+        assert!(!heard.iter().any(|l| l.contains("string")), "{heard:?}");
+        heard.iter().filter_map(|l| Some((field(l, "cp")?, number(l, "nodes")))).map(|n| format!("{n:?}")).collect()
+    };
+    let load = |app: &mut App, name: &str| app.send(&format!("setoption name EvalFile value {name}"));
+    let mut app = App::start();
+    let first = bare(&mut app);
+    load(&mut app, other);
+    let second = bare(&mut app);
+    assert_ne!(first, second);
+    let megabytes = |app: &App| {
+        let out = Command::new("ps").args(["-o", "rss=", "-p", &app.child.id().to_string()]).output().ok()?;
+        String::from_utf8(out.stdout).ok()?.trim().parse::<i64>().ok().map(|kb| kb >> 10)
+    };
+    let before = megabytes(&app);
+    for _ in 0..5 {
+        load(&mut app, "<built-in>");
+        assert_eq!(bare(&mut app), first);
+        load(&mut app, other);
+        assert_eq!(bare(&mut app), second);
+    }
+    load(&mut app, "no such file");
+    assert!(app.rest().iter().any(|l| l.contains("cannot read")));
+    assert_eq!(bare(&mut app), second);
+    if let (Some(before), Some(after)) = (before, megabytes(&app)) {
+        assert!(after < before + 40, "{before} MB, then {after}");
+    }
+    let _ = std::fs::remove_file(other);
+}

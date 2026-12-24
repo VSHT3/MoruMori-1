@@ -810,6 +810,10 @@ impl Worker {
         self.hist.corr.fill(0);
     }
 
+    pub fn forget_network(&mut self) {
+        self.nnue.forget_network();
+    }
+
     /// Static evaluation of `pos` (the position at `ply`) for the side to
     /// move: the neural network if one is loaded, otherwise the hand-written
     /// evaluation; a lone king that can be mated has a rule of its own.

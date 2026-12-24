@@ -108,6 +108,30 @@ impl Engine {
         }
     }
 
+    /// The option `EvalFile`: another network, in place of the one before.
+    fn load_network(&mut self, name: &str) {
+        self.new_game();
+        let old = nnue::network();
+        match name {
+            "<built-in>" | "" => nnue::init(),
+            "<none>" => nnue::unload(),
+            path => {
+                if let Err(e) = nnue::load_file(path) {
+                    println!("info string {e}");
+                }
+            }
+        }
+        let now = nnue::network().map(std::ptr::from_ref);
+        if let Some(old) = old && now != Some(std::ptr::from_ref(old)) {
+            for w in self.workers.lock().unwrap().iter_mut() {
+                w.forget_network();
+            }
+            // SAFETY: `new_game` has ended the search, only this thread asks
+            // for the network between searches, and the workers forgot it.
+            unsafe { nnue::free(old) };
+        }
+    }
+
     pub fn set_position(&mut self, fen: &str, moves: &[&str]) -> Result<(), String> {
         self.halt();
         let mut pos = Position::from_fen(fen)?;
@@ -285,16 +309,7 @@ pub fn run() {
                 let name = tokens[n + 1..v].join(" ").to_ascii_lowercase();
                 let value = tokens[v + 1..].join(" ");
                 if name == "evalfile" {
-                    engine.new_game();
-                    match value.as_str() {
-                        "<built-in>" | "" => nnue::init(),
-                        "<none>" => nnue::unload(),
-                        path => {
-                            if let Err(e) = nnue::load_file(path) {
-                                println!("info string {e}");
-                            }
-                        }
-                    }
+                    engine.load_network(&value);
                     continue;
                 }
                 #[cfg(feature = "tune")]

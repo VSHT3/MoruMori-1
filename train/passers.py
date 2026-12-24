@@ -1,23 +1,23 @@
 """Passed-pawn inputs (src/passers.rs), for train.py --passers, on top of the pawn pairs.
 
 A passed pawn has no pawn of the other side in front of it on its own file or
-the two next to it. Each has two features in each view: its square with that
-of the viewer's king, and its square with that of the other king. The view is
-the threats' (flipped for Black, mirrored when its king is on files e-h, no
-king buckets), so the viewer's king has 32 squares: per colour of pawn (the
-viewer's own first) 48 x 32 features with that king, then 48 x 64 with the
-other, 9,216 in all.
+the two next to it. Each has one feature in a view: its square and a code of
+seven bits. The way (0-3): 1 a man of its own side in front of it, 2 one of the
+other side, 3 every square to the last rank empty, 0 otherwise. The guard (0-1):
+a pawn of its side guards it. The rooks on its file (0-15): 1 its side's behind
+it, 2 the other's behind it, 4 and 8 before it. The view is the threats'
+(flipped for Black, mirrored when its king is on files e-h, no king buckets).
 
-In the trainer their rows follow the pawn pairs' in the threat table `th_w`,
-found by threats.Finder after the pawn pairs of the same view; `features` is
-the plain enumeration for one position.
+    feature = ((colour, 0 the viewer's) x 48 + square' - 8) x 128 + (way x 2 + guard) x 16 + rooks
+
+12,288 in all. In the trainer their rows follow the pawn pairs' in the threat
+table `th_w`, found by threats.Finder after the pawn pairs of the same view;
+`features` is the plain enumeration for one position.
 """
 
-PAWN, KING = 0, 5
-SIDE = 48 * (32 + 64)
-FEATURES = 2 * SIDE
-# Two for each of 16 pawns.
-MAX_ACTIVE = 32
+PAWN, ROOK = 0, 3
+CODES = 4 * 2 * 16
+FEATURES = 2 * 48 * CODES
 
 
 def passed(board):
@@ -28,18 +28,24 @@ def passed(board):
             if not any(c != colour and ahead(sq, colour, t) and abs((t & 7) - (sq & 7)) <= 1 for t, c in pawns)]
 
 
-def index(persp, flip, sq, colour, side, king):
-    """Feature of the passed pawn on sq with the king of `side` on `king` (absolute squares) for a view."""
-    base = (colour ^ persp) * SIDE
-    pawn, king = (sq ^ flip) - 8, king ^ flip
-    if side == persp:
-        return base + pawn * 32 + (king >> 3) * 4 + (king & 7)
-    return base + 48 * 32 + pawn * 64 + king
+def code(board, sq, colour):
+    """The seven bits of the passed pawn of `colour` on sq."""
+    up = 1 if colour == 0 else -1
+    file, rank = sq & 7, sq >> 3
+    ahead = [r * 8 + file for r in range(rank + up, 8 if up > 0 else -1, up)]
+    behind = [r * 8 + file for r in range(rank - up, -1 if up > 0 else 8, -up)]
+    if ahead[0] in board:
+        way = 1 if board[ahead[0]] // 6 == colour else 2
+    else:
+        way = 0 if any(s in board for s in ahead) else 3
+    guard = any(0 <= f < 8 and board.get((rank - up) * 8 + f) == colour * 6 + PAWN for f in (file - 1, file + 1))
+    rook = lambda squares, c: any(board.get(s) == c * 6 + ROOK for s in squares)
+    rooks = (rook(behind, colour) + 2 * rook(behind, 1 - colour) + 4 * rook(ahead, colour) + 8 * rook(ahead, 1 - colour))
+    return (way * 2 + guard) * 16 + rooks
 
 
 def features(board, persp, king):
     """The active passed-pawn features of one view, plain Python (0..FEATURES)."""
     k = king ^ (persp * 56)
     flip = persp * 56 ^ (7 if (k & 7) >= 4 else 0)
-    kings = {piece // 6: sq for sq, piece in board.items() if piece % 6 == KING}
-    return [index(persp, flip, sq, colour, side, kings[side]) for sq, colour in passed(board) for side in (0, 1)]
+    return [((colour ^ persp) * 48 + (sq ^ flip) - 8) * CODES + code(board, sq, colour) for sq, colour in passed(board)]

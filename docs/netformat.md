@@ -112,13 +112,12 @@ Choices and reasons:
   Header word 13 says that a file has threat rows, word 14 how wide they are;
   they follow the format-3 body.
 - Passed-pawn inputs (`src/passers.rs`, `train/passers.py`; no network has them
-  yet): two features per view for every passed pawn, its square with that of the
-  viewer's king and its square with that of the other king, in the view of the
-  threats. Per colour of pawn, the viewer's own first: `(pawn' - 8) x 32 +
-  king's rank x 4 + its file` for the viewer's king (it stands on files a-d),
-  then `1,536 + (pawn' - 8) x 64 + king'` for the other: 9,216 rows as wide as
-  the threat rows. They change when a pawn or a king moves or a pawn is taken,
-  0.32 rows a move and view (`bench 10`) against 1.9 for the pawn pairs.
+  yet): one feature a view for every passed pawn, in the view of the threats.
+  `((0 the viewer's pawn, 1 the other's) x 48 + square' - 8) x 128 + (way x 2 +
+  guard) x 16 + rooks`: 12,288 rows as wide as the threat rows. Way: 1 a man of
+  its own side in front of the pawn, 2 one of the other side, 3 every square to
+  its last rank empty, else 0. Guard: a pawn of its side guards it. Rooks on its
+  file: 1 its side's behind it, 2 the other's behind it, 4 and 8 before it.
 
 ## File format 3
 
@@ -135,7 +134,7 @@ bucket: L1 weights `i8 [L1][HIDDEN]`, L1 biases `i32 [L1]`, L2 weights
 `i8 [32][2 L1]`, L2 biases
 `i32 [32]`, L3 weights `i16 [32]`, L3 bias `i32`; then the threat rows
 `i8 [59,808][K]`; last, the pawn-pair rows `i8 [1,488][K]` (fewer for R below
-5, `docs/threats-v2.md`), and after them the passed-pawn rows `i8 [9,216][K]` where
+5, `docs/threats-v2.md`), and after them the passed-pawn rows `i8 [12,288][K]` where
 bit 12 says so. The engine rearranges L1 and L2 into blocks of four inputs
 at load. `build.rs` compiles for the format of the bundled network (cfg
 `sparse_net`, and `threats` with threat rows); format 2 is untouched.

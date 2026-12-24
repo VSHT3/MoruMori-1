@@ -178,13 +178,13 @@ def _leaper_table():
 @triton.jit
 def _find(SQ, CODE, VALID, KINGS, BOARD, RAY, LEAP, PATTERNS, BEFORES, PAIRS, PNUM, OUT, OVER, n, width,
           W: tl.constexpr, NONE: tl.constexpr, PAWN_PAIRS: tl.constexpr, PBASE: tl.constexpr,
-          PASSERS: tl.constexpr, SBASE: tl.constexpr, SIDE: tl.constexpr):
+          PASSERS: tl.constexpr, SBASE: tl.constexpr, CODES: tl.constexpr):
     """One position: its 32 pieces x 32 lanes (18 candidates used), both views.
 
     With PAWN_PAIRS = R (1-5) also every pair of pawns at most R ranks apart
     (lane: lower piece j, other piece c), listed after the threats as PBASE +
-    its pawn-pair feature; 0: none. With PASSERS (needs PAWN_PAIRS) then two
-    features for every passed pawn (lane: the pawn), from SBASE on."""
+    its pawn-pair feature; 0: none. With PASSERS (needs PAWN_PAIRS) then a
+    feature for every passed pawn (lane: the pawn), from SBASE on."""
     p = tl.program_id(0).to(tl.int64)
     one = tl.full([32], 1, tl.int64)
     piece = tl.arange(0, 32)
@@ -233,6 +233,23 @@ def _find(SQ, CODE, VALID, KINGS, BOARD, RAY, LEAP, PATTERNS, BEFORES, PAIRS, PN
         man_sq = tl.minimum(tl.load(SQ + p * 32 + piece).to(tl.int32), 63)
         passed = ((tl.load(VALID + p * 32 + piece) != 0) & (man % 6 == 0) & (man_sq >= 8) & (man_sq < 56)
                   & (stopped == 0))
+        # Its code (passers.py), the same for both views.
+        white = man < 6
+        guards = (valid & (tl.load(VALID + p * 32 + c) != 0) & (code % 6 == 0) & (code2 == code) & ((df == 1) | (df == -1))
+                  & ((sq2 >> 3) == tl.where(code < 6, (sq >> 3) - 1, (sq >> 3) + 1)))
+        guard = tl.max(tl.reshape(guards.to(tl.int32), [32, 32]), 1)
+        there = tl.load(VALID + p * 32 + piece) != 0
+        rooks_w = tl.sum(tl.where(there & (man == 3), one << psq, 0), 0)
+        rooks_b = tl.sum(tl.where(there & (man == 9), one << psq, 0), 0)
+        ahead = tl.load(RAY + man_sq * 8 + tl.where(white, 0, 2))
+        behind = tl.load(RAY + man_sq * 8 + tl.where(white, 2, 0))
+        stop = tl.load(BOARD + p * 65 + tl.where(white, tl.minimum(man_sq + 8, 63), tl.maximum(man_sq - 8, 0))).to(tl.int32)
+        way = tl.where(stop != 12, tl.where((stop < 6) == white, 1, 2), tl.where((occ & ahead) == 0, 3, 0))
+        mine = tl.where(white, rooks_w, rooks_b)
+        theirs = tl.where(white, rooks_b, rooks_w)
+        rooks = (((mine & behind) != 0).to(tl.int32) + 2 * ((theirs & behind) != 0).to(tl.int32)
+                 + 4 * ((mine & ahead) != 0).to(tl.int32) + 8 * ((theirs & ahead) != 0).to(tl.int32))
+        what = (way * 2 + guard) * 16 + rooks
     over = False
     w = tl.arange(0, W)
     for persp in tl.static_range(2):
@@ -264,15 +281,11 @@ def _find(SQ, CODE, VALID, KINGS, BOARD, RAY, LEAP, PATTERNS, BEFORES, PAIRS, PN
             tl.store(out + pslot, PBASE + num + colours, mask=pawns & (pslot < width))
             total += tl.sum(listed, 0)
         if PASSERS:
-            other = tl.load(KINGS + p * 2 + (1 - persp)).to(tl.int32) ^ flip
-            own = tl.load(KINGS + p * 2 + persp).to(tl.int32) ^ flip
-            first = SBASE + ((man // 6) ^ persp) * SIDE
-            at = (man_sq ^ flip) - 8
             count = passed.to(tl.int32)
-            sslot = total + 2 * (tl.cumsum(count, 0) - 1)
-            tl.store(out + sslot, first + at * 32 + (own >> 3) * 4 + (own & 7), mask=passed & (sslot < width))
-            tl.store(out + sslot + 1, first + 48 * 32 + at * 64 + other, mask=passed & (sslot + 1 < width))
-            total += 2 * tl.sum(count, 0)
+            sslot = total + tl.cumsum(count, 0) - 1
+            tl.store(out + sslot, SBASE + (((man // 6) ^ persp) * 48 + (man_sq ^ flip) - 8) * CODES + what,
+                     mask=passed & (sslot < width))
+            total += tl.sum(count, 0)
         tl.store(out + w, NONE, mask=(w >= total) & (w < width))
         over = over | (total > width)
     tl.store(OVER + p, over)
@@ -291,7 +304,7 @@ def find_threats(sq: torch.Tensor, code: torch.Tensor, valid: torch.Tensor, king
                                  n, width, W=triton.next_power_of_2(width), NONE=FEATURES,
                                  PAWN_PAIRS=pawn_pairs, PBASE=FEATURES + 1, PASSERS=passers,
                                  SBASE=FEATURES + 1 + (PP.features_count(pawn_pairs) if pawn_pairs else 0),
-                                 SIDE=PS.SIDE)
+                                 CODES=PS.CODES)
     return out, over
 
 

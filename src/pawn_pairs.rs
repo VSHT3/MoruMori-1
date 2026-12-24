@@ -188,15 +188,6 @@ pub struct Skeletons {
     after: [u64; 2],
 }
 
-#[cfg(passers)]
-impl Skeletons {
-    /// The pawns before the move and after it.
-    #[inline(always)]
-    pub fn both(&self) -> [[u64; 2]; 2] {
-        [self.before, self.after]
-    }
-}
-
 impl Skeletons {
     pub const fn new() -> Skeletons {
         Skeletons { before: [0; 2], after: [0; 2] }
@@ -218,6 +209,13 @@ impl Skeletons {
         let pawn = after[us] >> from & 1;
         after[us] = after[us] & !bit(from) | pawn << to & MID;
         Skeletons { before, after }
+    }
+
+    /// The pawns before the move and after it.
+    #[cfg(passers)]
+    #[inline(always)]
+    pub fn both(&self) -> [[u64; 2]; 2] {
+        [self.before, self.after]
     }
 
     /// The changes of the pawn-pair set, one call of `each` for every pair:

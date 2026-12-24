@@ -19,9 +19,9 @@
 //!   the move, a view finds and indexes the pair changes with the threat
 //!   changes, and their rows join the threat rows (same width, same lists).
 //!
-//! - Passed pawns (`cfg(passers)`): found from the same pawns and the kings'
-//!   squares before and after the move; their rows stand behind the pawn pairs'
-//!   in one table and go the same way.
+//! - Passed pawns (`cfg(passers)`): `push` keeps the men and rooks before the
+//!   move, a view finds what it changed about them; their rows stand behind the pawn pairs' in one
+//!   table and go the same way.
 //!
 //! Ideas that Stockfish has too: both views in one pass (`step`), the refresh
 //! by comparing whole boards (`changed`), and a change of bucket without a
@@ -47,7 +47,7 @@ const PAIR_ACTIVE: usize = 0;
 
 /// The same for passed pawns.
 #[cfg(passers)]
-const PASSER_CHANGES: usize = passers::MAX_CHANGES;
+const PASSER_CHANGES: usize = passers::MAX_ACTIVE;
 #[cfg(passers)]
 const PASSER_ACTIVE: usize = passers::MAX_ACTIVE;
 #[cfg(all(pawn_pairs, not(passers)))]
@@ -61,6 +61,8 @@ pub(super) struct Ply {
     deltas: Deltas,
     #[cfg(pawn_pairs)]
     pawns: Skeletons,
+    #[cfg(passers)]
+    men: passers::Before,
     /// Both kings' squares after the move.
     ksq: [u8; 2],
     /// A king move changed this side's bucket but not its mirror.
@@ -75,6 +77,8 @@ impl Ply {
             deltas: Deltas::new(),
             #[cfg(pawn_pairs)]
             pawns: Skeletons::new(),
+            #[cfg(passers)]
+            men: passers::Before::new(),
             ksq: [0; 2],
             rebucket: [false; 2],
             boards: [[NO_PIECE; 64]; 2],
@@ -86,6 +90,10 @@ impl Ply {
         #[cfg(pawn_pairs)]
         {
             self.pawns = Skeletons::new();
+        }
+        #[cfg(passers)]
+        {
+            self.men = passers::Before::start(pos);
         }
         self.ksq = [pos.king_sq(WHITE) as u8, pos.king_sq(BLACK) as u8];
         self.rebucket = [false; 2];
@@ -178,8 +186,8 @@ pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>, #[cfg(pawn_pairs
         return Err("network input weight -128 (the trainer writes -127..=127)".into());
     }
     let pieces = top_sums(&net.ft_weights, 32);
-    // Two rows more for each of 16 passed pawns.
-    let threats = top_sums(all_rows(), if cfg!(passers) { 272 } else { 256 });
+    // Passed pawns add at most 16 rows to the 240.
+    let threats = top_sums(all_rows(), 256);
     for i in 0..HIDDEN {
         let threats = threats.get(i).copied().unwrap_or(0);
         if net.ft_bias[i].unsigned_abs() as u64 + pieces[i] + threats > i16::MAX as u64 {
@@ -472,11 +480,17 @@ fn pair_row(net: &Network, f: usize) -> *const i8 {
 impl Accumulators {
     #[inline(always)]
     pub(super) fn push_threats(&mut self, ply: usize, prev: &Position, mv: Move) {
-        let e = &mut self.stack[ply];
+        #[cfg_attr(not(passers), allow(unused_variables))]
+        let (before, after) = self.stack.split_at_mut(ply);
+        let e = &mut after[0];
         threats::record(prev, mv, &mut e.th.deltas);
         #[cfg(pawn_pairs)]
         {
             e.th.pawns = Skeletons::of(prev, mv);
+        }
+        #[cfg(passers)]
+        {
+            e.th.men = before[ply - 1].th.men.next(prev, e.th.pawns.both());
         }
         count!(PUSHES, 1);
         count!(DELTAS, e.th.deltas.n);
@@ -510,8 +524,13 @@ impl Accumulators {
 
     #[inline(always)]
     pub(super) fn push_null_threats(&mut self, ply: usize) {
-        let ksq = self.stack[ply - 1].th.ksq;
-        let e = &mut self.stack[ply];
+        let (before, after) = self.stack.split_at_mut(ply);
+        let (before, e) = (&before[ply - 1], &mut after[0]);
+        let ksq = before.th.ksq;
+        #[cfg(passers)]
+        {
+            e.th.men = before.th.men.null();
+        }
         e.th.deltas.n = 0;
         #[cfg(pawn_pairs)]
         {
@@ -582,13 +601,12 @@ impl Accumulators {
             }
         });
         #[cfg(passers)]
-        passers::changes(&e.th.pawns.both(), [before.th.ksq, e.th.ksq], |colour, sq, side, king, plus| {
+        e.th.men.changes(e.th.pawns.both(), &e.sub[..e.n_sub as usize], &e.add[..e.n_add as usize], |c| {
             for k in 0..N {
-                // A view whose king changed its half is rebuilt, never stepped.
-                let r = pair_row(net, pawn_pairs::FEATURES + passers::index(persps[k], views[k].flip, colour, sq, side, king));
+                let r = pair_row(net, pawn_pairs::FEATURES + passers::index(persps[k], views[k].flip, c));
                 #[cfg(not(avx512))]
                 sparse::prefetch_row(r);
-                let (list, n) = if plus { (&mut adds[k], &mut na[k]) } else { (&mut subs[k], &mut ns[k]) };
+                let (list, n) = if c.add() { (&mut adds[k], &mut na[k]) } else { (&mut subs[k], &mut ns[k]) };
                 list[*n].write(r);
                 *n += 1;
             }

@@ -464,7 +464,7 @@ class SparseNet(Net):
             # pairs together) must fit. The engine checks the same when it
             # loads the file.
             threat = np.zeros(h, dtype=np.int64)
-            threat[: self.threat_hidden] = top_sum(rows, TH.MAX_ACTIVE + (PS.MAX_ACTIVE // 2 if self.passers else 0))
+            threat[: self.threat_hidden] = top_sum(rows, TH.MAX_ACTIVE)
             worst = (np.abs(p["ft_b"]) + top_sum(p["ft_w"], 32) + threat).max()
             assert worst <= 32767, f"threat rows could overflow an accumulator (worst case {worst})"
         return p
@@ -1272,8 +1272,8 @@ def main():
                     help="with --pawn-pairs, pairs at most R ranks apart (1-5; 5: any two ranks of 2-7, 1,488 "
                          "features; 2: 960, pawns side by side, chains, levers and close doubled pawns)")
     ap.add_argument("--passers", action="store_true",
-                    help="with --pawn-pairs, passed-pawn inputs (passers.py): each passed pawn's square with either king's, "
-                         "9,216 rows per side behind the pawn pairs, in the same table and accumulator and the same --pair-width slots")
+                    help="with --pawn-pairs, passed-pawn inputs (passers.py): each passed pawn's square, way, "
+                         "guard and rooks, 12,288 rows per side behind the pawn pairs, in the same table and accumulator and the same --pair-width slots")
     ap.add_argument("--pair-width", type=int, default=64, metavar="N",
                     help="with --pawn-pairs, slots per side added to --threat-width for the pawn pairs (they "
                          "share the slots: what does not fit in the sum is cut and reported)")

@@ -7593,6 +7593,53 @@ node count unchanged unless noted.
 - Code: `6e1fc4d`, `d10b4c5`, `d664e14`, `8feee01`, `8522ab7`; the first three
   rejected steps are on `speed/search-031-rejected`.
 
+### The same search tree once more, with pawn pairs and the new search (`speed/two`)
+
+- Date: 2026-12-24. Alex's agent.
+- What: where the time goes in whole games since both came in, and what of it
+  can go without changing a move.
+- Profile (nimue, slow core, 64 MB hash; share of cycles): rows into the
+  accumulators 32%, first layer 9%, bucket changes 4.4%, rebuilds 2.1%,
+  threat changes found 7%, rest of `evaluate` 6%; `search` 12%, scoring quiet
+  moves 5.8%, exchanges 3.1%, picker 3.1%, captures 2.6%, quiescence 2.0%.
+  69% of the L2 misses are weight rows, 11% the quiet histories.
+- Counted (bench): 0.51 evaluations a node, 1.26 plies a view, 9.4 threat and
+  pair rows and 2.7 piece rows a view; 0.09 threat rows a view and ply added
+  and removed by the same move; 84 of 256 first-layer blocks not zero.
+- Predicted: 1 to 3% in all. Measured, nodes a second against `5b2bc43`, every
+  core of the runner busy with alternated `bench`es:
+
+  | Step | EPYC 7763 | EPYC 9V74 | EPYC 9V45 | Xeon | ARM (Neoverse) | nimue, cycles |
+  |---|---|---|---|---|---|---|
+  | sliders line by line from 9 KB, not 840 | +0.9 to +2.5% | | +1.4% | +0.2% | +3.2% | -2.9 +/- 0.2% |
+  | a piece's type without a division | +0.1, +0.4% | +1.0% | +1.9, +1.5% | +0.3 to +0.9% | +0.5% | -0.6 +/- 0.2% |
+  | threat changes and captures two at a time | +1.7, +1.6% | +1.4% | 0.0% | not built | +0.7% | -0.3 +/- 0.5% |
+  | one slider at a time through a square | +2.1% | 0.0 to +0.6% | +0.3% | not built | +0.9% | -0.1 +/- 0.4% |
+  | **all, in whole games** (`speed-ratio`) | **+3.7, +3.9%** | **+2.1%** | **+2.0%** | **+0.6 to +1.0%** | **+1.8%** | -3.2 +/- 0.5% (bench) |
+
+  Mean of the eight runners in whole games +2.0%. The third and fourth steps
+  are not in AVX-512 builds, which have their own code there.
+- Tried and dropped, each exact. First layer without VNNI, four blocks summed
+  in 16 bits before widening: -0.4 +/- 0.3% on runners, though -1.8 +/- 1.0%
+  cycles on nimue. Rows added and removed in one loop with signs on AVX2: 2
+  mispredictions a node fewer, 2.7% more instructions, -0.6 +/- 0.5%. Rows of
+  the second view prefetched: -1.1 +/- 0.3% cycles on nimue's slow cores,
+  -0.2 +/- 0.3% on runners; those of both views, or piece rows too, no better.
+  The parent's hash entry, evaluation and correction handed to the child: -0.5
+  +/- 0.6%, and 2% more cycles on nimue. The list of blocks written with the
+  products: 1.7% fewer instructions, no time. Accumulators on huge pages,
+  quiet histories read one by one, the changed pawns without a store read back
+  too early, a table of rays for what lies behind a square, sliders by PEXT a
+  line at a time: nothing.
+- Not done: units reordered on positions of the search instead of the
+  held-out set, with exchanges after the greedy choice: 83 blocks instead of
+  85.5 on positions not used for it, about 0.3% of the time. Worth it only
+  when a network is written anyway (`permute_for_sparsity`).
+- Learned: measure with every core busy. Alone on its runner a new processor
+  liked the large slider table (EPYC 9V45 -1.2%); in company it did not.
+- Verdict: adopted.
+- Code: `0cfcd27`, `49a164d`, `1807616`, `5e35362`.
+
 ### NEON output layer and hash prefetch on ARM
 
 - Date: 2026-12-14. M2, bench 13, five alternating runs: instructions

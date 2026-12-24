@@ -152,6 +152,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The count of cutoffs starts anew at the root (`2de839d`) |  | adopted |
 | The static evaluation corrected by how the node was reached: place and kind of the last four moves, their |  | rejected |
 | The evaluation of a node leans towards what the network said one and two plies earlier on the path | `exp/path-mean` | inconclusive |
+| Moves are left out only while the evaluation holds what it promises (`search/v5b`) | `exp/leaf-exam`, `f_promise` | open |
+| Care for the opponent's resources (`care_*`, `exp/leaf-exam`) |  | rejected |
 | A second result for each position in the hash table (`exp/long-think-beside`) | `exp/long-think-count` | rejected |
 | Kept results against new searches of the same node | `exp/long-think-count` | measured |
 | The first candidate for 0.3.1 as a whole (2026-12-23) |  | inconclusive |
@@ -658,6 +660,70 @@ marked *uncertain*.
 | The evaluation of a node leans towards what the network said one and two plies earlier on the path (`path_one` 36, `path_two` 24 in 1/128, each difference capped at 40; `exp/path-mean`, 2026-12-24) | +6.0 +/- 7.3 (3,000 games, 25,000 nodes); leaning away (-36, cap 120) -26 +/- 13 (1,002 games, stopped). On played lines the mean of three looks takes 13.7% off the error, inside our tree 0.5% +/- 0.3: moves in the tree are mostly bad ones | inconclusive: free, so a term for the next tuning |
 | A second result for each position in the hash table (`exp/long-think-beside` `7283c44`) | **-4.3 +/- 7.2** at 400,000 nodes a move (2,000 games), 3 to 4% slower, though 0.67 +/- 0.12 ply deeper at equal nodes | rejected |
 | Kept results against new searches of the same node (62,257 lost answers, judged by a third search) | kept wrong 33.0%, new 34.8%, -1.8 +/- 4.1; kept right in 60% of the cases where they differ, whatever their age | a measurement: no reason to trust old entries less |
+
+### Moves are left out only while the evaluation holds what it promises (`search/v5b`)
+
+- Date: 2026-12-24. Alex's agent (SearchV5B).
+- What and why: every rule that leaves a move out does so on the word of the
+  evaluation, and none asked whether that word still held at the node. With a
+  piece hanging, two quiet moves that do not save it were tried, the rest left
+  out as late or for a bad history, and the node reported that nothing works.
+  Seen by a count: on 9,901 leaves of our own searches two plies (127 nodes)
+  were further from a 30,000-node search than one ply (42 nodes), squared error
+  208 against 158 in percent of winning chance, and three plies no better, 163.
+- The rule: the centipawns by which the best move searched so far falls short of
+  the evaluation let more late quiets be tried (as many again for every 25, at
+  most eight times as many) and excuse a bad history (200 a centipawn). Three
+  constants: `unseen_count`, `unseen_most`, `unseen_hist`.
+- Measured, `ed7fbdd` (bench 1328882) against `main` 751c766 (bench 1389273),
+  own network on both sides, book v4:
+
+  | Condition | Games | Elo | Ptnml |
+  |---|---|---|---|
+  | 50,000 nodes a move, caelestia and vivien | 994 | +14.8 +/- 12.3 | [8, 102, 238, 132, 14] |
+  | 100,000 nodes, the same | 961 | +2.2 +/- 11.7 | [9, 100, 250, 114, 5] |
+  | 400,000 nodes, second lane | 1,500 | +10.2 +/- 8.3 | [4, 133, 430, 181, 2] |
+  | node clock 10+0.1, second lane | 4,000 | **+3.8 +/- 4.9** | [4, 379, 1193, 417, 7] |
+
+  Whole games run 1.5% faster than `main`'s. No time losses. The first two were
+  ended by hand, not at a bound.
+- Predicted: +20 at 50,000 nodes.
+- The short exam misled in size: 23 to 29% less squared error at 100 to 3,000
+  nodes, -2 +/- 5% at 131,000 (ExamLab), which agrees with the games.
+- 457 judged mistakes of ours (RuleLosses): the build repeats 175 of them, `main`
+  187, two changes without meaning 172 and 181. It mends none that chance does not.
+- Which rule did the harm, each loosened alone at depth 2: the count of late
+  quiets (-19% error), bad history (-10%), the others 2 to 4%; at depth 5 to 7 bad
+  history (-15 to -18%).
+- What a node writes that failed with moves left out was tried in the same exam:
+  a ply less in the hash table, no lesson for the corrections, none for the move
+  before it, a score nearer the evaluation. All within 3% or worse.
+- Verdict: open. Probably a small gain, not proven on the clock; it plays at
+  60+0.6 as `f_promise` in the second stage of the factorial.
+- Code: `search/v5b` (`d4853eb` adds the same for evasions), `rules/promise`; the
+  exam and the counts `exp/leaf-exam`.
+
+### Care for the opponent's resources (`care_*`, `exp/leaf-exam`)
+
+- Date: 2026-12-24. Alex's agent (SearchV5B).
+- What and why: where a 100,000-node search chose wrongly (62 of 352 positions,
+  judged with 4,000,000 nodes), the move played had been overrated by 4.2% of
+  winning chance and the better one stood where it was expected. So what speaks
+  for the side that thinks was to be proved with more depth and wider margins,
+  what speaks against it believed cheaply.
+- The count shows less than it seems to: the greatest of 25 noisy scores is
+  overrated by as much when the noise has no direction (simulated).
+- Measured: all levers one way against the other way at 50,000 nodes -10.6 +/- 19.3
+  (394 games, stopped by hand). Each by itself in 1,103 pairs of a factorial at
+  50,000 nodes, Elo a step: depth of late moves (400/1024 ply) -1.1 +/- 6.8,
+  reverse futility (20%) -2.2 +/- 6.8, null move (600/1024 ply) -4.4 +/- 6.8,
+  futility (25 cp) +0.5 +/- 7.0, the root's other moves (800/1024) +2.4 +/- 7.0,
+  the line against the rest (300/1024) +2.2 +/- 6.8.
+- Verdict: rejected.
+- Also counted that day and not built: the mean of the last two or three
+  iterations' scores is no nearer the truth (their best weights take off 2 to 4%
+  of the error); what the search knows of a leaf's ancestors takes 1% off its
+  squared error.
 
 ### A second result for each position in the hash table (`exp/long-think-beside`)
 

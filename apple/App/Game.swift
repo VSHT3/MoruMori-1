@@ -100,6 +100,7 @@ struct Piece: Identifiable, Equatable {
     func move(from: Int, to: Int) {
         guard canMove(from: from) else { return }
         let moves = board.moves.filter { $0.from == from && $0.to == to }
+        guard !moves.isEmpty else { return }
         selected = nil
         if moves.count > 1 {
             promotions = moves
@@ -184,7 +185,7 @@ struct Piece: Identifiable, Equatable {
         let better = (score > 0) != isWhite ? "White" : "Black"
         let judgement = switch (words[at + 1], abs(score)) {
         case ("mate", let moves): "\(better) mates in \(moves)"
-        case (_, ..<30): "about even"
+        case (_, ..<30): "About even"
         case (_, ..<100): "\(better) is a little better"
         case (_, ..<300): "\(better) is better"
         default: "\(better) is winning"

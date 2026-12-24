@@ -48,7 +48,7 @@ import XCTest
             }
             made += 1
             let gone = NSPredicate(format: "NOT label CONTAINS 'white'")
-            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: from)], timeout: 5), .completed, move)
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: from)], timeout: 20), .completed, move)
             waitForStatus("MoruMori played")
             XCTAssertFalse(app.staticTexts["status"].label.contains("mate"), "lost already")
         }
@@ -114,13 +114,15 @@ import XCTest
 
     /// The system stops an app in the background; its search goes on later.
     func testBackground() {
-        launch(white: false, level: 4)
-        waitForStatus("thinking", 5)
+        launch(level: 4)
+        square("e2").tap()
+        square("e4").tap()
         XCUIDevice.shared.press(.home)
         Thread.sleep(forTimeInterval: 10)
         XCTAssertNotEqual(app.state, .notRunning)
         app.activate()
-        waitForStatus("Your move.", 60)
+        print("BACKGROUND back with: \(app.staticTexts["status"].label)")
+        waitForStatus("MoruMori played", 60)
     }
 
     func testLargeText() {

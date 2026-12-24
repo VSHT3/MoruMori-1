@@ -16,7 +16,7 @@ struct BoardView: View {
             }
             .frame(width: 8 * size, height: 8 * size)
             #if !os(tvOS)
-            .simultaneousGesture(drag(size))
+            .gesture(touch(size))
             #endif
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -30,18 +30,31 @@ struct BoardView: View {
             ForEach(0..<8) { row in
                 HStack(spacing: 0) {
                     ForEach(0..<8) { column in
-                        let square = square(row: row, column: column)
-                        Button { game.tap(square) } label: {
-                            SquareView(game: game, square: square, size: size, corner: (row == 7, column == 0))
-                        }
-                        .buttonStyle(SquareStyle())
-                        .accessibilityLabel(label(square))
-                        .accessibilityValue(value(square))
-                        .accessibilityIdentifier(squareName(square))
+                        button(square(row: row, column: column), size, corner: (row == 7, column == 0))
                     }
                 }
             }
         }
+    }
+
+    @ViewBuilder private func button(_ square: Int, _ size: CGFloat, corner: (bottom: Bool, left: Bool)) -> some View {
+        let picture = SquareView(game: game, square: square, size: size, corner: corner)
+        #if os(tvOS)
+        Button { game.tap(square) } label: { picture }
+            .buttonStyle(SquareStyle())
+            .accessibilityLabel(label(square))
+            .accessibilityValue(value(square))
+            .accessibilityIdentifier(squareName(square))
+        #else
+        // A button only for VoiceOver: fingers are the board's (`touch`).
+        picture
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { game.tap(square) }
+            .accessibilityLabel(label(square))
+            .accessibilityValue(value(square))
+            .accessibilityIdentifier(squareName(square))
+        #endif
     }
 
     private func pieces(_ size: CGFloat) -> some View {
@@ -62,19 +75,26 @@ struct BoardView: View {
     }
 
     #if !os(tvOS)
-    private func drag(_ size: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 6)
+    /// One gesture for tap and drag. A finger that hardly moves is a tap.
+    private func touch(_ size: CGFloat) -> some Gesture {
+        func isDrag(_ touch: DragGesture.Value) -> Bool {
+            hypot(touch.translation.width, touch.translation.height) > 0.3 * size
+        }
+        return DragGesture(minimumDistance: 0)
             .updating($held) { touch, held, _ in
-                guard let from = square(at: touch.startLocation, size), game.canMove(from: from) else { return }
+                guard held != nil || isDrag(touch), let from = square(at: touch.startLocation, size), game.canMove(from: from) else { return }
                 held = (from, touch.location)
             }
             .onChanged { touch in
-                let from = square(at: touch.startLocation, size)
-                if let from, game.selected != from { game.select(from) }
+                if isDrag(touch), let from = square(at: touch.startLocation, size), game.selected != from { game.select(from) }
             }
             .onEnded { touch in
-                guard let from = square(at: touch.startLocation, size), let to = square(at: touch.location, size), from != to else { return }
-                game.move(from: from, to: to)
+                guard let from = square(at: touch.startLocation, size) else { return }
+                if !isDrag(touch) {
+                    game.tap(from)
+                } else if let to = square(at: touch.location, size) {
+                    game.move(from: from, to: to)
+                }
             }
     }
     #endif
@@ -163,12 +183,13 @@ private struct SquareView: View {
             }
         }
         .font(.system(size: 0.2 * size, weight: .semibold))
-        .foregroundStyle(isLight ? dark : light)
+        .foregroundStyle(isLight || scheme == .light ? Color.black.opacity(0.55) : Color.white.opacity(0.7))
         .padding(0.04 * size)
         #endif
     }
 }
 
+#if os(tvOS)
 /// Nothing of a button but the picture, and a frame where the remote is.
 private struct SquareStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -186,3 +207,4 @@ private struct SquareStyle: ButtonStyle {
         }
     }
 }
+#endif

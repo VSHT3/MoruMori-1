@@ -67,6 +67,7 @@ struct ContentView: View {
         Text(game.status)
             .font(.title2.weight(.medium))
             .fixedSize(horizontal: false, vertical: true)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility3)
             .accessibilityIdentifier("status")
     }
 
@@ -76,7 +77,9 @@ struct ContentView: View {
             .font(.footnote)
             .foregroundStyle(.secondary)
             .lineLimit(2)
-            .accessibilityLabel(game.thought.isEmpty ? "" : "MoruMori thinks: \(game.thought)")
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .accessibilityHidden(game.thought.isEmpty)
+            .accessibilityLabel("MoruMori thinks: \(game.thought)")
             .accessibilityIdentifier("thought")
     }
 
@@ -85,7 +88,10 @@ struct ContentView: View {
             HStack(spacing: 16) { takeBack; newGame }
             VStack(spacing: 12) { takeBack; newGame }
         }
+        // The board needs the room more than the largest letters do.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .buttonStyle(.bordered)
+        .tint(.primary)
         #if !os(tvOS)
         .controlSize(.large)
         #endif

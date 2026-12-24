@@ -21,7 +21,7 @@
 
 use crate::datagen::{Ending, RECORD_SIZE, Rng, search};
 use crate::position::Position;
-use crate::relabel::record_position;
+use crate::relabel::{ply, record_position};
 use crate::search::{Shared, Worker};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -54,9 +54,9 @@ impl Plan {
     }
 }
 
-/// One game from `start` to its end: its result for White (0 loss, 1 draw,
+/// One game from `start`, which stood `ply` plies into its own game, to its end: its result for White (0 loss, 1 draw,
 /// 2 win) and the nodes it took.
-fn play_out(worker: &mut Worker, rng: &mut Rng, start: &Position, nodes: u64, win: i32) -> (u8, u64) {
+fn play_out(worker: &mut Worker, rng: &mut Rng, start: &Position, ply: usize, nodes: u64, win: i32) -> (u8, u64) {
     worker.sh.tt.clear();
     worker.clear();
     let mut pos = *start;
@@ -70,7 +70,7 @@ fn play_out(worker: &mut Worker, rng: &mut Rng, start: &Position, nodes: u64, wi
         let budget = nodes / 2 + rng.below(nodes.max(1) as usize) as u64;
         let found = search(worker, &pos, &history, budget.max(1), None, None);
         spent += found.nodes;
-        if let Some(result) = ending.by_score(&pos, found.score, history.len()) {
+        if let Some(result) = ending.by_score(&pos, found.score, ply + history.len()) {
             return (result, spent);
         }
         history.push(pos.hash);
@@ -84,7 +84,7 @@ fn entry(worker: &mut Worker, record: &[u8], index: u64, plan: &Plan) -> [u8; EN
     let (mut count, mut nodes) = ([0u8; 3], 0);
     for game in 0..plan.games {
         let mut rng = Rng::stream(plan.seed, index, game);
-        let (result, spent) = play_out(worker, &mut rng, &pos, plan.nodes, plan.win);
+        let (result, spent) = play_out(worker, &mut rng, &pos, ply(record) as usize, plan.nodes, plan.win);
         count[2 - result as usize] += 1;
         nodes += spent;
     }

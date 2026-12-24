@@ -77,7 +77,7 @@ pub fn record_position(r: &[u8]) -> Position {
     Position::from_fen(&fen).unwrap_or_else(|e| panic!("bad record ({e}): {fen}"))
 }
 
-fn ply(r: &[u8]) -> u16 {
+pub fn ply(r: &[u8]) -> u16 {
     u16::from_le_bytes([r[30], r[31]])
 }
 

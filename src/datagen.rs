@@ -371,7 +371,7 @@ fn bucket_floor(b: usize) -> u64 {
 /// Nodes spent by one kind of search: count, sum, how many ended before
 /// their budget, and the distribution.
 #[derive(Clone)]
-struct Searches {
+pub struct Searches {
     count: u64,
     nodes: u64,
     early: u64,

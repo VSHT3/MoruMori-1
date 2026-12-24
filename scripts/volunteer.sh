@@ -11,10 +11,10 @@
 #   bash ~/morumori-volunteer/volunteer.sh pack     put the finished data in one file to send us
 #   scripts/volunteer.sh check FILE...   (developers, in the repository) verify packs, unpack into data/volunteer/
 #
-# Runs on macOS and Linux; on Windows inside WSL (`wsl --install` in an admin
-# PowerShell, restart, then run this in the Ubuntu window). Needs git, a C
-# linker (macOS: xcode-select --install; Linux: build-essential) and Rust,
-# which setup offers to install in your home folder, no admin needed.
+# Runs on macOS and Linux; for Windows there is volunteer.ps1, which makes the
+# same packs. Needs git, a C linker (macOS: xcode-select --install; Linux:
+# build-essential) and Rust, which setup offers to install in your home folder,
+# no admin needed.
 #
 # Everything lives in ~/morumori-volunteer (or $VOLUNTEER_DIR); deleting that
 # folder removes all of it. The games run at the lowest priority, so anything
@@ -25,7 +25,7 @@ set -euo pipefail
 
 # The generation everybody plays: the engine of this release with its own
 # network, at the settings of our own machines. A new generation changes these
-# four lines; volunteers then run `setup` again.
+# four lines, here and in volunteer.ps1; volunteers then run `setup` again.
 TAG=v0.3.0
 GEN=v030b
 BENCH=1493920

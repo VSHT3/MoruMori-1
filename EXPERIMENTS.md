@@ -450,6 +450,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Move picking and feature indexing |  | adopted |
 | Profile-guided builds (`scripts/pgo.sh`) |  | inconclusive |
 | The recipe of the Windows file (`scripts/recipes.py`) |  | adopted |
+| Where 0.3.1's evaluation lost its speed (`speed/eval-031`) |  | adopted |
 | Search speed for 0.3.1: waiting for the hash table (`speed/search-031`) | `speed/search-031-rejected` | adopted |
 | NEON output layer and hash prefetch on ARM |  | adopted |
 | Fused accumulator update and output layer |  | adopted |
@@ -5936,6 +5937,43 @@ node count unchanged unless noted.
 - Verdict: adopted: the profile stays and now comes from an emulated Haswell
   and an emulated Alder Lake, whatever the runner is. No compiler flag.
 - Code: `2847238`, `1e531e3`, both on `next/0.3.1-b`.
+
+### Where 0.3.1's evaluation lost its speed (`speed/eval-031`)
+
+- Date: 2026-12-24. Damián's agent.
+- Question: the network with pawn-pair rows cost 5% of all cycles. Finding
+  the pairs, their rows, rebuilds, or work for views never evaluated?
+- Counted (bench, 1,476k nodes): 1.68 pair rows per view and ply; 31% of the
+  plies change a pawn, 5.4 rows each. 52,618 rebuilds after a king crossed
+  the middle files, 77% of them (82% at depth 16) repeating one for the same
+  king move: the plies between had hash scores and were never evaluated, so
+  every line below started afresh. 71,000 bucket changes, each about five
+  times an ordinary step.
+- What (all exact, bench 1475985): the view is rebuilt once, at the king
+  move's own ply, with the later moves taken back (12,345 rebuilds, no more
+  steps). Row kernels compiled for one, two or no pieces taken away, and as
+  functions of their own (`evaluate` was 27 to 38 KB of code). After a
+  bucket change the numbers no threat reaches are the refresh cache's, and
+  the old bucket's entry is not brought in line.
+- Measured: `bench` alternated 40 times a build on each of eight GitHub
+  runners. Steps against 22b96bd: 1.011, 1.007, 1.024, 1.034 (+/- 0.004);
+  the last step 1.003 +/- 0.003 and 1.005 +/- 0.004 on top. All five: median
+  **1.040**, mean 1.044 +/- 0.012 (Xeon 6975P-C 1.039 to 1.043,
+  Neoverse-V3 1.038). Xeon 6975P-C: 4936 -> 4656 instructions a node.
+- Tried and dropped (against the build before each): a pawn's pairs four at
+  a time 0.991; nothing kept for pawn pairs at the move 0.998; pair rows in
+  the refresh cache and the cache in two parts 0.995; two cache entries per
+  view 0.996; prefetching a cache entry's rows 0.998; the step not inlined
+  0.995; both views brought level before a common step 1.001; a rebuild at
+  every bucket change 0.983; plies 8,192 bytes apart 1.000. M2 only, cycles:
+  first layer from a list of blocks +0.8%, the set of blocks written in
+  whole words +0.5%, one signed loop over the narrow rows -0.3%.
+- Not built: a cache of pair sums by pawn structure. 1,024 entries would
+  miss 11.5% of lookups, and a hit still costs about one row per view.
+- Learned: a step worth 2.5% of the M2's cycles gave nothing on x86. The
+  runners resolve about 0.3% when builds alternate; seven runs do not.
+- Verdict: adopted.
+- Code: `ccadaea` to `c8b0c36`.
 
 ### Search speed for 0.3.1: waiting for the hash table (`speed/search-031`)
 

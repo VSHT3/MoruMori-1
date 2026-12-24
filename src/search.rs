@@ -2841,7 +2841,7 @@ mod slow_tests {
             (w.stack[slot].killer, w.stack[slot].cutoffs, w.stack[slot].static_eval) = (killer, 70 + n as i32, 20);
         }
         w.root_depth = 8;
-        w.singular(&pos, &entry, 8, 2, true, false);
+        w.singular(&pos, &entry, 0, 8, 2, true, false);
         for (n, slot) in [s, s + 1].into_iter().enumerate() {
             let left = &w.stack[slot];
             assert!(left.killer == killer && left.excluded.is_none(), "{n}");

@@ -100,6 +100,8 @@ const SS: usize = 5;
 const PV_W: usize = MAX_PLY + 1;
 /// Moves of the game that look-backs from the root can reach.
 pub const PAST: usize = 4;
+/// Tests of the hash move whose answer a thread remembers.
+const TOLD: usize = 1 << 16;
 
 /// Effort a late move is spared before any fact about it is known,
 /// [is_quiet][depth][move number], in 1/1024 ply.
@@ -490,6 +492,9 @@ pub struct Worker {
     /// Quiescence has already tried a quiet check on the path to this node
     /// (`f_t_check`): one is all it gets.
     check_spent: bool,
+    /// Where the hash move did not stand alone: how deep the others were
+    /// looked at last, and the score they reached (`tell`).
+    told: Vec<u64>,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1578,6 +1583,7 @@ impl Worker {
             stopped: false,
             node_time: 0,
             check_spent: false,
+            told: vec![0; TOLD],
         }
     }
 
@@ -1588,6 +1594,7 @@ impl Worker {
         self.hist.capt.fill(0);
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
+        self.told.fill(0);
         self.looks = Looks::new();
         self.plan = [[0; 64]; 2];
         self.last_root = 0;
@@ -2441,13 +2448,53 @@ impl Worker {
         let lead = (e.score - beta).clamp(-128, 128);
         let margin = 16 * (se_margin() + se_former() * former as i32) + se_trust() * f_x_terms() * trust + se_lead() * f_x_terms() * lead / 32;
         let bar = e.score - depth * margin.max(16) / 256;
-        let kept = (self.stack[s], self.stack[s + 1]);
-        self.stack[s].excluded = e.mv;
         // At depth 0 quiescence would answer, which knows no excluded move.
         let look = ((depth - 1) * se_share() / 100).max(1);
+        if let Some(score) = self.told(pos, e.mv, bar, look, if pv_node { INF } else { beta }) {
+            return (bar - score, score);
+        }
+        let kept = (self.stack[s], self.stack[s + 1]);
+        self.stack[s].excluded = e.mv;
         let score = self.search(pos, bar - 1, bar, look, ply, cut_node);
         (self.stack[s], self.stack[s + 1]) = kept;
+        self.tell(pos, e.mv, bar, look, score);
         (bar - score, score)
+    }
+
+    /// The place of a test in `told`, and what marks it as this one's.
+    #[inline(always)]
+    fn told_at(pos: &Position, mv: Move) -> (usize, u64) {
+        let key = pos.table_key() ^ (mv.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        (key as usize % TOLD, key >> 32 << 32)
+    }
+
+    /// The score of the others if their last test here says enough: one of
+    /// them came within the margin, today's too, and the look was at most
+    /// `told_age` plies shallower than one now (`told_cut` if the score ends
+    /// the node). By our counts a new test then finds the hash move alone in 2
+    /// or 3 cases of 100. Since the look grows with the depth, the question is
+    /// asked anew every few iterations. Only "not alone" is remembered:
+    /// "alone" changes in one case of ten.
+    #[inline(always)]
+    fn told(&self, pos: &Position, mv: Move, bar: i32, look: i32, beta: i32) -> Option<i32> {
+        if f_told() == 0 {
+            return None;
+        }
+        let (slot, mark) = Self::told_at(pos, mv);
+        let known = self.told[slot];
+        let (score, then) = ((known >> 8) as i16 as i32, (known & 255) as i32);
+        let age = if score >= beta { told_cut() } else { told_age() };
+        (known >> 32 << 32 == mark && then != 0 && score >= bar && look - then <= age).then_some(score)
+    }
+
+    #[inline(always)]
+    fn tell(&mut self, pos: &Position, mv: Move, bar: i32, look: i32, score: i32) {
+        if f_told() == 0 || self.stopped {
+            return;
+        }
+        let (slot, mark) = Self::told_at(pos, mv);
+        let holds = score >= bar && score.abs() < MATE_IN_MAX;
+        self.told[slot] = if holds { mark | (score as i16 as u16 as u64) << 8 | look.min(255) as u64 } else { 0 };
     }
 
     #[allow(clippy::too_many_arguments)]

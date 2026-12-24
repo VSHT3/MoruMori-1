@@ -171,7 +171,9 @@ def parse_result(out, pairs):
 class Tuner:
     def __init__(self, args, state, state_path, names):
         self.args, self.state, self.path, self.names = args, state, state_path, names
-        self.lock = threading.Lock()
+        # Reentrant: `timeout` signals the process and then its group, so a
+        # second TERM can interrupt `halt` in the thread that holds the lock.
+        self.lock = threading.RLock()
         self.claimed = state["pairs"]
         self.stop = threading.Event()
         self.procs = set()

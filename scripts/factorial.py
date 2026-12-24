@@ -3,7 +3,7 @@
 
   scripts/factorial.py run --engine target/tune/release/MoruMori-1 --out data/f.jsonl [--tc 5+0.05]
       [--node-time 4000 | --real-clock] [--flip 0.75] [--on f_a,f_b] [--out-of-play f_c] [--cpus 0-3] [--seed 1] [--pairs N]
-  scripts/factorial.py analyse RUN_ID|FILE ... [--least 0.5] [--without f_a,f_b] [--exam FILE] [--plan next.json]
+  scripts/factorial.py analyse RUN_ID|FILE ... [--least 0] [--without f_a,f_b] [--exam FILE] [--silences f_c:f_d,f_e] [--plan next.json]
   scripts/factorial.py simulate [--switches 45] [--pairs 27500] [--sd 3] [--mean 0] [--between 0.5] [--flip 0.75]
       [--runs 24] [--jobs 6]
 
@@ -32,8 +32,11 @@ Bayes with spreads that the games themselves choose: b_i ~ N(m, T^2),
 g_ij ~ N(e, U^2), where e below zero means that rules take each other's gain
 away the more of them are on. That pulls noisy effects towards the common mean and is
 what makes the promise of a chosen set honest: the largest of 45 measured
-effects is large partly by luck. The set to switch on is the one with the
-largest expected gain over everything off; its range is that of the model.
+effects is large partly by luck. The set to switch on is every switch that is
+expected to be worth more than it costs; its range is that of the model.
+
+A switch may leave others without effect where it is on (--silences): there
+those count as off, and a set takes either it or them, whichever is worth more.
 
 A forecast made without these games (--exam, lines of name and figure) shifts
 the mean: b_i ~ N(m + h x_i, T^2), x_i the figure in units of its spread, h one
@@ -48,7 +51,7 @@ Both sides of a pair are the same program at one node rate, so the games do not
 charge a switch for the time it takes. The speed of each side is therefore
 noted for every pair, a second regression says what each switch costs in nodes
 per second over whole games, and analyse takes that off (half the speed costs
-68.0 +/- 11.6 Elo at 10+0.1, so 1% costs 1).
+65 +/- 11 Elo at 60+0.6 on book v4, so 1% costs 0.9).
 """
 
 import argparse
@@ -70,8 +73,12 @@ from gha_match import speeds_in  # noqa: E402
 
 # Elo per point of wins - losses of a pair, near level: 400 / ln 10 = 173.7.
 PAIR_ELO = 400 / math.log(10)
-# Elo per unit of log speed (EXPERIMENTS.md, half speed at 10+0.1).
-SPEED_ELO = 68.0 / math.log(2)
+# Elo per unit of log speed at 60+0.6 on book v4, where a set is judged. Half the speed costs
+# 114.8 at 10+0.1 on v4, times v3's fall to 60+0.6 (47.2 / 68.0) = 80 +/- 23, and 60.5 +/- 12.8
+# directly, at 2M against 1M nodes a move (EXPERIMENTS.md): 65 +/- 11 together.
+SPEED_ELO = 65 / math.log(2)
+# More switches than this are not taken at once.
+MOST = 80
 
 
 class Pairs(spsa.Tuner):
@@ -290,7 +297,25 @@ def best_set(mean, cost, share, rng):
     return best
 
 
-def judge(plus, minus, shares, y, earlier, cost, exam=0, seed=1):
+def worth_taking(worth, most):
+    """Every switch expected to be worth more than it costs, the best `most` of them. The g_ij are left
+    out of the choice: a sum of so many, each mostly noise, can run away."""
+    import numpy as np
+    on = worth > 0
+    on[np.argsort(-worth)[most:]] = False
+    return on
+
+
+def either_or(belief, cost, silent):
+    """The cost with the losing side of every --silences priced out."""
+    cost = cost.copy()
+    worth = belief.mean[:len(cost)] - cost
+    for one, others in silent:
+        cost[others if worth[one] > worth[others].clip(0).sum() else one] = 1e6
+    return cost
+
+
+def judge(plus, minus, shares, y, earlier, cost, exam=0, most=MOST, silent=()):
     """`shares`: per pair and switch, or one number. `earlier` marks the pairs of a shorter clock
     or of another company: their b_i may be off by a d_i. Worths are those of the other pairs."""
     import numpy as np
@@ -305,8 +330,9 @@ def judge(plus, minus, shares, y, earlier, cost, exam=0, seed=1):
     x, z, y = x / scale[:, None], z / np.float32(scale[:, None]), y / scale
     b, se, left = least_squares(x, y)
     belief = Belief(x, z, y, earlier, np.broadcast_to(np.float64(exam), len(b)))
-    on = best_set(belief.mean, cost, share, np.random.default_rng(seed))
-    return dict(x=x, y=y, share=share, b=b, se=se, left=left, z=z, belief=belief, on=on)
+    cost = either_or(belief, cost, silent)
+    on = worth_taking(belief.mean[:len(cost)] - cost, most)
+    return dict(x=x, y=y, share=share, b=b, se=se, left=left, z=z, belief=belief, on=on, cost=cost)
 
 
 def read(sources):
@@ -340,9 +366,17 @@ def analyse(a):
     import numpy as np
     names, real, rows, chains = read(a.sources)
     plus, minus = (np.array([[int(c) for c in r[side]] for r in rows]) for side in (3, 4))
+    shares = np.array([r[11] for r in rows], float)
+    silent = []
+    for one, others in (text.split(":") for text in a.silences):
+        i, js = names.index(one), [names.index(n) for n in others.split(",")]
+        for table in (plus, minus, shares):
+            table[:, js] = table[:, js] * (1 - table[:, [i]])
+        silent.append((one, others.split(",")))
     # A switch that was out of play in every pair has nothing to tell.
     played = (plus != minus).any(0)
     names, plus, minus = [n for n, p in zip(names, played) if p], plus[:, played], minus[:, played]
+    silent = [(names.index(one), [names.index(n) for n in others]) for one, others in silent]
     k, n = len(names), len(rows)
     result = np.array([r[5] - r[6] for r in rows], float)
     y = PAIR_ELO * result
@@ -353,7 +387,7 @@ def analyse(a):
     # The real clock has charged it in the games.
     speed = -SPEED_ELO * slower * (not real)
     clock = np.array([r[10] for r in rows])
-    shares = np.array([r[11] for r in rows])[:, played]
+    shares = shares[:, played]
     # Worths are those at the longest clock, in the company of its last run.
     earlier = (clock < clock.max()) | (shares != shares[clock == clock.max()][-1]).any(1)
     exam = np.zeros(k)
@@ -362,7 +396,8 @@ def analyse(a):
         known = np.array([n in said for n in names])
         exam[known] = [float(said[n]) for n, there in zip(names, known) if there]
         exam[known] = (exam[known] - exam[known].mean()) / exam[known].std()
-    found = judge(plus, minus, shares, y, earlier, cost + speed, exam)
+    found = judge(plus, minus, shares, y, earlier, cost + speed, exam, silent=silent)
+    asked = found["cost"] - speed
     share = found["share"]
     b, se, belief, on = found["b"], found["se"], found["belief"], found["on"]
     print("; ".join(f"{(clock == c).sum()} pairs at {c:g} s" for c in sorted(set(clock))))
@@ -429,14 +464,14 @@ def analyse(a):
         print(f"\n{text}: {chosen.sum()} switches, {m - charge:+.1f} Elo over all off, 95% {m - charge - 1.96 * sd:+.1f} to "
               f"{m - charge + 1.96 * sd:+.1f} (measured effects added up: {b @ chosen:+.1f}; speed taken off: {charge:.1f})")
         print("  " + " ".join(f"{n}=1" for n, v in zip(names, chosen) if v))
-    show(f"Best set, each switch asked for {a.least} Elo", on)
-    sure = np.array([t[0] - speed[i] > cost[i] and t[0] > 1.645 * t[1] for i, t in enumerate(table)])
+    show(f"Best set, each switch asked for more than {a.least} Elo", on)
+    sure = np.array([t[0] - speed[i] > asked[i] and t[0] > 1.645 * t[1] for i, t in enumerate(table)])
     show("Only those with P > 0.95", sure)
     if a.plan:
         # For a second run: around this set, without the switches that are worth nothing with a
         # chance of 7 in 10. They would not make the others less exact, but keep worse company.
         lost = [names[i] for i, (m, sd, _) in enumerate(table)
-                if not on[i] and (cost[i] > a.least or m - speed[i] + 0.5 * sd < 0)]
+                if not on[i] and (asked[i] > a.least + 1 or m - speed[i] + 0.5 * sd < 0)]
         gain, sd = belief.of(gain_row(on, share))
         Path(a.plan).write_text(json.dumps(dict(on=[n for n, v in zip(names, on) if v], out_of_play=lost, pairs=n,
                                                 gain=gain - speed @ on, sd=sd), indent=1))
@@ -516,8 +551,9 @@ def main():
     r.add_argument("--pairs", type=int, default=10 ** 9, help="stop after this many (default: when told to)")
     n = sub.add_parser("analyse")
     n.add_argument("sources", nargs="+", help="runs on GitHub or files of `run`")
-    n.add_argument("--least", type=float, default=0.5, help="Elo a switch must be worth to be taken")
+    n.add_argument("--least", type=float, default=0.0, help="Elo a switch must be worth to be taken")
     n.add_argument("--without", default="", help="switches not to take, by commas")
+    n.add_argument("--silences", action="append", default=[], metavar="ONE:OTHERS", help="where ONE is on, the OTHERS do nothing")
     n.add_argument("--exam", help="a forecast for the switches: lines of name and figure, larger is better")
     n.add_argument("--plan", help="write what a second run needs: the set, and the switches to leave out of play")
     s = sub.add_parser("simulate")
@@ -529,7 +565,7 @@ def main():
     s.add_argument("--fade", type=float, default=0, help="mean of what two give beyond their sum")
     s.add_argument("--few", action="store_true", help="most switches worth nothing, a few much")
     s.add_argument("--flip", type=float, default=0.75)
-    s.add_argument("--least", type=float, default=0.5)
+    s.add_argument("--least", type=float, default=0.0)
     s.add_argument("--runs", type=int, default=24)
     s.add_argument("--jobs", type=int, default=6)
     a = ap.parse_args()

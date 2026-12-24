@@ -70,7 +70,7 @@ PlentyChess, Viridithas and Stormphrax.
 ## Lend us a computer
 
 We always need more games. If you have a spare computer, it can play some for
-us, on macOS, Linux or Windows (inside WSL):
+us. On macOS or Linux:
 
 ```
 curl -fsSLO https://raw.githubusercontent.com/VSHT3/MoruMori-1/main/scripts/volunteer.sh
@@ -78,9 +78,17 @@ bash volunteer.sh setup yourname
 bash ~/morumori-volunteer/volunteer.sh start 8h
 ```
 
+On Windows 10 or 11, open PowerShell from the Start menu and copy these two lines
+into it, the first with your name in place of `yourname`:
+
+```
+powershell -ExecutionPolicy Bypass -Command "cd ~; curl.exe -fsSLO https://raw.githubusercontent.com/VSHT3/MoruMori-1/main/scripts/volunteer.ps1; .\volunteer.ps1 setup yourname"
+morumori-volunteer\volunteer.cmd start 8h
+```
+
 The script runs at low priority, pauses on battery and uploads nothing. When you
-are done, `bash ~/morumori-volunteer/volunteer.sh pack` makes one file for you to
-send us. Thank you!
+are done, `pack` in place of `start 8h` makes one file for you to send us, and
+`status` and `stop` do what they say. Thank you!
 
 ## Read more
 

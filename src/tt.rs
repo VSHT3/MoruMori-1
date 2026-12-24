@@ -232,7 +232,15 @@ impl TT {
 
     #[inline(always)]
     fn bucket(&self, hash: u64) -> &Bucket {
+        // The upper half of the product; where a length has 32 bits, in two
+        // steps instead of a 128-bit multiplication, with the same result.
+        #[cfg(target_pointer_width = "64")]
         let i = ((hash as u128 * self.buckets.len() as u128) >> 64) as usize;
+        #[cfg(not(target_pointer_width = "64"))]
+        let i = {
+            let len = self.buckets.len() as u64;
+            (((hash >> 32) * len + ((hash & 0xFFFF_FFFF) * len >> 32)) >> 32) as usize
+        };
         unsafe { self.buckets.get_unchecked(i) }
     }
 

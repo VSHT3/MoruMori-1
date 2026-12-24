@@ -338,16 +338,10 @@ pub fn apply_rows(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], add: &[*const i8
         neon::apply(out.as_mut_ptr(), src.as_ptr(), add, sub, threat);
     }
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
-    for i in 0..HIDDEN {
-        let (add, sub) = if i < THREAT_HIDDEN { (add, sub) } else { (&add[threat.0..], &sub[threat.1..]) };
-        let mut v = src[i];
-        for &a in add {
-            v = v.wrapping_add(unsafe { *a.add(i) } as i16);
-        }
-        for &s in sub {
-            v = v.wrapping_sub(unsafe { *s.add(i) } as i16);
-        }
-        out[i] = v;
+    unsafe {
+        let (o, s) = (out.as_mut_ptr(), src.as_ptr());
+        scalar::span(o, s, 0, THREAT_HIDDEN, add, sub);
+        scalar::span(o, s, THREAT_HIDDEN, HIDDEN, &add[threat.0..], &sub[threat.1..]);
     }
 }
 
@@ -358,7 +352,6 @@ pub fn apply_rows(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], add: &[*const i8
 pub fn add_rows<const FROM: usize, const TO: usize>(vals: &mut [i16; HIDDEN], add: &[*const i8], sub: &[*const i8]) {
     const { assert!(FROM % 64 == 0 && TO % 64 == 0 && FROM <= TO && TO <= HIDDEN) };
     // Every tile is read before it is written.
-    #[cfg(any(target_feature = "avx2", target_arch = "aarch64"))]
     let p = vals.as_mut_ptr();
     #[cfg(avx512)]
     unsafe {
@@ -373,13 +366,8 @@ pub fn add_rows<const FROM: usize, const TO: usize>(vals: &mut [i16; HIDDEN], ad
         neon::span(p, p, FROM, TO, add, sub);
     }
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
-    for i in FROM..TO {
-        for &a in add {
-            vals[i] = vals[i].wrapping_add(unsafe { *a.add(i) } as i16);
-        }
-        for &s in sub {
-            vals[i] = vals[i].wrapping_sub(unsafe { *s.add(i) } as i16);
-        }
+    unsafe {
+        scalar::span(p, p, FROM, TO, add, sub);
     }
 }
 
@@ -558,6 +546,11 @@ fn layer2<const DOT: bool>(head: &Head, x: &[u8; 2 * L1]) -> [i32; L2] {
     scalar::layer2(head, x)
 }
 
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[path = "nnue_wasm.rs"]
+mod scalar;
+
+#[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
 #[cfg_attr(any(target_feature = "avx2", target_arch = "aarch64"), allow(dead_code))]
 mod scalar {
     use super::*;
@@ -577,6 +570,26 @@ mod scalar {
                 mask |= ((word != 0) as u8) << k;
             }
             l1.mark(mask, byte);
+        }
+    }
+
+    /// `out = src + Σadd - Σsub` for the values `from..to`.
+    ///
+    /// # Safety
+    /// All pointers must reach `to` values.
+    #[cfg(threats)]
+    pub unsafe fn span(out: *mut i16, src: *const i16, from: usize, to: usize, add: &[*const i8], sub: &[*const i8]) {
+        for i in from..to {
+            unsafe {
+                let mut v = *src.add(i);
+                for a in add {
+                    v = v.wrapping_add(*a.add(i) as i16);
+                }
+                for s in sub {
+                    v = v.wrapping_sub(*s.add(i) as i16);
+                }
+                *out.add(i) = v;
+            }
         }
     }
 

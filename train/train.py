@@ -919,7 +919,10 @@ class RecordFile:
             keep &= plies(data) >= args.min_ply
         # Whole records at a time, which is faster than selecting rows.
         out = data.view(f"V{RECORD}").reshape(-1)[keep].view(np.uint8).reshape(-1, RECORD)
-        out[:, 24:26] = target[keep].view(np.uint8).reshape(-1, 2)
+        if getattr(args, "both", False):  # shuffle.py --both: the own score stays, the look-ahead goes where the ply was
+            out[:, 30:32] = target[keep].view(np.uint8).reshape(-1, 2)
+        else:
+            out[:, 24:26] = target[keep].view(np.uint8).reshape(-1, 2)
         return out
 
 

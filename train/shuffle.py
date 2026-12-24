@@ -71,6 +71,8 @@ def deal(w, args, reader, turn, results):
                 break
             f = T.RecordFile(args.data[i], reader, args.out)
             held.append(f.held[rng.permutation(len(f.held))[:args.held_sample]])
+            if args.both:
+                held[-1][:, 30:32] = held[-1][:, 24:26]
             before = count
             for _, first, last in f.pieces(T.SCAN):
                 part = f.prepare(first, last)
@@ -111,11 +113,13 @@ def main():
     ap.add_argument("--held-out", type=int, default=25_000, help="as train.py's")
     ap.add_argument("--lookahead", type=float, default=0.9, help="as train.py's; 0 leaves each row its own score, for a "
                     "labeller that was taught on own scores")
+    ap.add_argument("--both", action="store_true", help="each row keeps its own score, and its look-ahead score takes the place "
+                    "of the ply (which the trainer does not read): for train/label_sum.py")
     ap.add_argument("--held-sample", type=int, default=1250, help="held-out rows kept of each file")
     args = ap.parse_args()
     args.out.mkdir(parents=True)
     reader = SimpleNamespace(normalise=0, lookahead=args.lookahead, trust_results=False, sigmoid_scale=float(T.SCALE), held_out=args.held_out,
-                             min_ply=0, keep_noisy=False, no_siblings=False, score_input=False, max_score=4000, labelled=args.labelled)
+                             min_ply=0, keep_noisy=False, no_siblings=False, score_input=False, max_score=4000, labelled=args.labelled, both=args.both)
     args.data.sort(key=lambda p: -os.path.getsize(p))
     began = time.time()
     ctx = mp.get_context("fork")

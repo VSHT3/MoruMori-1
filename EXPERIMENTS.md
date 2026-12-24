@@ -877,6 +877,46 @@ marked *uncertain*.
   where their size counts and not just their order; depth 8 and more and
   nodes of the principal variation were not sampled.
 
+### What the histories are taught, and one reading for three uses
+
+- Date: 2026-12-24. LearnLab and UseLab (Damián's side) counted, HistLab
+  (Alex's side) checked, built and played.
+- What and why: which events should teach the tables of the quiet moves, how
+  large a lesson should be, and whether one weighted sum of them is right for
+  the order, the depth and the leaving out of quiets.
+- Counted, teaching: shadow tables learn beside the real ones by other rules
+  and steer nothing; at nodes drawn by lot every quiet is searched. Bad quiets
+  before the first good one, against today's 2.64 at 1M nodes a move and 2.33
+  at 10M, on games not used to choose (sums stretched to today's spread):
+
+  | Lessons | 1M nodes | 10M nodes |
+  |---|---|---|
+  | rewards or penalties 0.2 to 2 times as large | -0.07 at best | -0.08 at best |
+  | the size follows how wrong the tables together were | -0.23 +/- 0.03 | -0.18 +/- 0.03 |
+  | the same; also praise for near misses, a little blame for quiets tried in vain | -0.31 +/- 0.04 | -0.23 +/- 0.04 (lessons from swing and hash cuts at today's size) |
+
+- Played: all three together, with the level of the sums evened out so that as
+  many quiets were left out and reduced as before (`exp/hist-teach` `891d230`
+  against `tune/v3-C-d` `a48870c`), 400,000 nodes a move: **+0.2 +/- 7.4**,
+  1,952 games without repeated openings, Ptnml [5, 209, 543, 218, 1].
+  Predicted: +4 (-10 to +14), and +3 for a match on the clock. It is also 0.8%
+  slower in games. No clock match.
+- Why the count did not become strength: with the new lessons steering the
+  search, the first move cut as often as before (84.7% against 84.2% at depth 6
+  to 9) and as many moves were tried before a cut. The cause is not known.
+- Counted, reading: 1.5 million late quiets of 116 games searched at every
+  depth, our rules replayed on them, fitted on half of the games and judged on
+  the other, both ways round. Separate weights per table miss as many good
+  moves at equal work as one sum of another size (+0.2 [-1.3, +1.8]% and -1.0
+  [-3.3, +1.3]%). Another size of the one sum, about double, with 3 to 4 plies
+  less reduction from depth 10 on, misses 5.7 [4.0, 7.5]% and 6.0 [4.2, 7.7]%
+  fewer. Moves whose search passed 3M nodes are missing from that count.
+- Built from it (`exp/hist-weights` `ed76196`, bench unchanged, no cost):
+  weights for each use, `prune_hist`, `prune_quiet`, `eff_deep`, all neutral.
+- Verdict: not adopted (the teaching). The weights are for the fifth SPSA.
+- To extend: judge a rule of teaching by tables that steer the search. Learning
+  beside it is not enough.
+
 ### Moves left out by the hope of the node, not by the look of the move
 
 - Date: 2026-12-23. Alex's agent.

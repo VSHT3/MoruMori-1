@@ -50,7 +50,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | Reverse futility whose margin hardly grows with depth | `f_rfp_fit` -116.0 +/- 14.6 (25,000 nodes); `exp/v4-own-A` -76.5 +/- 5.5 (10+0.1, 4,000 games). A margin on the hash score was withdrawn before games † | A form with no more mistakes per visited node than today's rule at every depth the games reach. Such a count now exists; it fits this loss, but was made after it and has not been tried on a rule that won |
 | Rules for late moves fitted to sampled decisions | `f_lmr_table` -24.9 +/- 13.1 (10+0.1), quiet gate -0.9 +/- 3.8 (3+0.03), `f_look` -3.2 +/- 5.8 (10+0.1), one depth for every second look -9.2 +/- 6.1 (10+0.1, stopped early) | Labels that measure the effect on the root, or constants tuned by games on a clock |
 | Single repairs of quiescence | Losing captures in check -8.1 +/- 8.1, move count -3.4 +/- 5.9, an exchange limit of -50 instead of 0 +0.3 +/- 5.5, a quiet hash move first -2.4 +/- 4.9 (10+0.1) | A group of changes, judged inside a whole search |
-| More or slower tables for the order of quiet moves | Counted: the best weights save 0.08 +/- 0.05 of 1.79 bad moves tried before the first good one | Their use in reductions and pruning, which was not counted |
+| More or slower tables for the order of quiet moves | Counted: the best weights save 0.08 +/- 0.05 of 1.79 bad moves tried before the first good one | A new use. For reductions and pruning, separate weights per table save nothing either ("What the histories are taught"); only the size and the slope in depth looked wrong there |
 | Two plies for ProbCut's confirming search; a larger lesson after a second look; a least depth for the hash move on the principal variation | Counted anew †. The first is wrong in 0.058 +/- 0.011% of cases at depth 10 to 13, today's rule in 0.007 +/- 0.003%; the other two show no effect; 0.3.0 without its lesson after a second look read -4.0 +/- 6.8 | For the first, a form that is no worse than today's at those depths (`own/three-rules-on`) |
 | One more SPSA of the same constants | Third tune +0.6 +/- 5.0 (10+0.1) and -0.7 +/- 6.7 (60+0.6); the new search's two together +7.0 +/- 5.0 (10+0.1) and +3.1 +/- 6.3 (60+0.6) | A search or network that has changed since |
 | A second, heavy network at a few deep nodes | -298 +/- 12 with its correction handed down, +0.7 +/- 7.1 without; a search of ours stood in for the network | A stand-in without the tactics of a search score |
@@ -74,6 +74,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 - **Early-stopped matches lean towards their verdict.** In simulation a true -5 reads -6.2. `ft027b` read +60.3 +/- 21.9 when stopped and +50.0 +/- 14.9 without a stopping rule. A match read at 464 games said +18.7 [+3.9, +33.7] † and ended at +6.1 [-4.8, +17.0].
 - **Small training runs learn the luck of their games by heart** (198M rows, 6 passes: 612 units of it; the full size: 27). What wins there may only keep luck out. Test recipes on 1.2B different rows with few passes, and never give a last stage less than about a billion rows (record "Nets that know the luck of their games by heart").
 - **Two seeds of one recipe** differed by 0.7 +/- 8.1 at 10+0.1 (`x-lab100`, 2,000 games) and by about 10 at 30,000 nodes, where each had a margin of about 9. For a full-size run nobody has measured it.
+- **With several threads, depth is not strength.** Threads that agree on one search at the root reached the same depth with 1.48 times fewer nodes and lost 12.3 +/- 8.5 (`exp/team`, 4 threads, 10+0.1, stopped early).
 - **Summed effects of a screen are no forecast.** 34 changes summed to about +150; with the quiet gate they made +13.6 +/- 12.4, the gate alone +16.3 +/- 11.9.
 - **10+0.1 decides, 60+0.6 confirms.** The mean of two networks' weights won 9.4 +/- 4.9 at the first and nothing at the second (-0.9 +/- 6.6). Over nine other changes gaps in nElo are as large at the long clock (ratio 0.92 [0.78, 1.09]) at six times the cost. Speed is worth less there: half speed costs 68.0 +/- 11.6 at 10+0.1, 47.2 +/- 9.9 at 60+0.6, 20.3 +/- 7.6 at 180+1.8.
 - **Against other engines about half of a gain shows:** 0.2.9 made +22.4 +/- 6.8 over 0.2.8 and +13 +/- 14 against the top five.
@@ -153,6 +154,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | 0.3.0 without its rule for the worst quiet moves (`test/drop-worst`) |  | measured |
 | 0.3.0 without its second lesson after a second look (`test/drop-second`) |  | measured |
 | How good our move ordering is, and what each history adds |  | rejected |
+| What the histories are taught, and one reading for three uses | `exp/hist-teach`, `tune/v3-C-d`, `exp/hist-weights` | inconclusive |
 | Moves left out by the hope of the node, not by the look of the move | `tune/v3-AB-wide`, `exp/worth-looking`, `test/look`, `exp/node-hope`, `f_look` | rejected |
 | Three questions behind deleted rules, asked anew (2026-12-23) | `exp/unanswered`, `exp/hands` | adopted |
 | How deep the second look should be (2026-12-23) | `exp/plain-second` | rejected |
@@ -179,6 +181,9 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `f_qs_see`: one exchange evaluation per capture in quiescence | `test/qs-see` | rejected |
 | Four threads against one (a measurement for CCRL's 4-CPU lists) |  | measured |
 | `f_smp_vote`: threads vote on the move played | `exp/smp` | rejected |
+| What several threads are worth, and what is lost |  | measured |
+| All threads on one search at the root (`exp/team`) | `exp/threads` | rejected |
+| Common move histories and a stricter hash table for several threads (`exp/threads`) | `exp/threads-hash` | open |
 | `rfp_margin` 90 instead of 75 (0.1.0 network) |  | inconclusive |
 | `lmr_quiet_div` 270 (0.1.0 network) |  | inconclusive |
 | Static evaluation into the hash table at once (audit G2) | `search/tt-eval` | adopted |
@@ -605,6 +610,7 @@ marked *uncertain*.
 | `search/v2a` without depth limits on pruning (`test/v2a-uncapped`), four changes at once | -50.8 [-79.5, -22.8] at 400,000 nodes (93 pairs) | rejected as a package; the parts not known |
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
 | How good our move ordering is, and what each history adds (counted, no games) | the first quiet tried is a good one in 57.6% of nodes, random order 12.8%; the best weights fitted to the same tables save 0.08 of 1.79 bad moves; slower tables save nothing | nothing to gain (offline) |
+| What the histories are taught, and one reading for three uses (`exp/hist-teach`, `exp/hist-weights`) | lessons that follow the error of the tables: 0.31 +/- 0.04 fewer of 2.64 bad quiets beside the search, in games +0.2 +/- 7.4 at 400,000 nodes (1,952 games) | teaching not adopted; 13 neutral weights open, for the fifth SPSA |
 | Seven rules of the search that stood too close to other engines, deleted together (`fix/own-rules` `b28f9a2`): time for a falling score, bonus for an unanswered quiet, depth of ProbCut, lesson after a second look, one ply for the hash move, the worst quiets after losing captures, the thread vote | **-15.3 +/- 4.9** against 0.3.0, 10+0.1 (4,000 games in full, Ptnml [7, 477, 1203, 311, 2]) | taken in all the same: they were not our own |
 | Moves left out by the hope of the node instead of the look of the move (`test/look` `858b5dd`), all rules for skipping moves rebuilt as one group, untuned | **-3.2 +/- 5.8** node clock 10+0.1 (3,087 games, H0), with 7% more nodes a second credited to it | rejected |
 | Losing captures before the worst quiets, asked anew (3.4M drawn lots) | no split saves nodes; +0.9 [-9.6, +11.5] at 25,000 nodes (1,476 games) | no rule |
@@ -874,6 +880,46 @@ marked *uncertain*.
 - Limits: ordering only. The same histories also steer reductions and pruning,
   where their size counts and not just their order; depth 8 and more and
   nodes of the principal variation were not sampled.
+
+### What the histories are taught, and one reading for three uses
+
+- Date: 2026-12-24. LearnLab and UseLab (Damián's side) counted, HistLab
+  (Alex's side) checked, built and played.
+- What and why: which events should teach the tables of the quiet moves, how
+  large a lesson should be, and whether one weighted sum of them is right for
+  the order, the depth and the leaving out of quiets.
+- Counted, teaching: shadow tables learn beside the real ones by other rules
+  and steer nothing; at nodes drawn by lot every quiet is searched. Bad quiets
+  before the first good one, against today's 2.64 at 1M nodes a move and 2.33
+  at 10M, on games not used to choose (sums stretched to today's spread):
+
+  | Lessons | 1M nodes | 10M nodes |
+  |---|---|---|
+  | rewards or penalties 0.2 to 2 times as large | -0.07 at best | -0.08 at best |
+  | the size follows how wrong the tables together were | -0.23 +/- 0.03 | -0.18 +/- 0.03 |
+  | the same; also praise for near misses, a little blame for quiets tried in vain | -0.31 +/- 0.04 | -0.23 +/- 0.04 (lessons from swing and hash cuts at today's size) |
+
+- Played: all three together, with the level of the sums evened out so that as
+  many quiets were left out and reduced as before (`exp/hist-teach` `891d230`
+  against `tune/v3-C-d` `a48870c`), 400,000 nodes a move: **+0.2 +/- 7.4**,
+  1,952 games without repeated openings, Ptnml [5, 209, 543, 218, 1].
+  Predicted: +4 (-10 to +14), and +3 for a match on the clock. It is also 0.8%
+  slower in games. No clock match.
+- Why the count did not become strength: with the new lessons steering the
+  search, the first move cut as often as before (84.7% against 84.2% at depth 6
+  to 9) and as many moves were tried before a cut. The cause is not known.
+- Counted, reading: 1.5 million late quiets of 116 games searched at every
+  depth, our rules replayed on them, fitted on half of the games and judged on
+  the other, both ways round. Separate weights per table miss as many good
+  moves at equal work as one sum of another size (+0.2 [-1.3, +1.8]% and -1.0
+  [-3.3, +1.3]%). Another size of the one sum, about double, with 3 to 4 plies
+  less reduction from depth 10 on, misses 5.7 [4.0, 7.5]% and 6.0 [4.2, 7.7]%
+  fewer. Moves whose search passed 3M nodes are missing from that count.
+- Built from it (`exp/hist-weights` `ed76196`, bench unchanged, no cost):
+  weights for each use, `prune_hist`, `prune_quiet`, `eff_deep`, all neutral.
+- Verdict: not adopted (the teaching). The weights are for the fifth SPSA.
+- To extend: judge a rule of teaching by tables that steer the search. Learning
+  beside it is not enough.
 
 ### Moves left out by the hope of the node, not by the look of the move
 
@@ -1471,6 +1517,97 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - Verdict: removed unplayed. The weight, + 14 included, was Stockfish's, and
   the rewritten one had kept the 14.
 - Code: added `a34f92d`; rewritten on `exp/smp`.
+
+### What several threads are worth, and what is lost
+
+- Date: 2026-12-24 (ThreadLab, Alex's side).
+- What and why: rating lists show an engine's best entry, often with 4 or 8
+  threads. How our threads share work was as first written. Where does the
+  time go: memory, the same work done twice, or tables each thread learns
+  alone?
+- Measured: `next/0.3.1-b` `766c283`. Work and strength with threads that
+  take turns of 128 nodes (repeats exactly, one processor), 400,000 nodes a
+  thread, empty tables, 1,851 positions from our games, 256 MB. The move of
+  the main thread was judged by 12M nodes, 30 times a thread's own. Speed
+  on the clock: 20 positions, 1.5 s each, configurations taken in turn.
+
+  | | 1 thread | 2 | 4 | 8 |
+  |---|---|---|---|---|
+  | nodes a second for each thread, own cores (EPYC, Xeon; 2 cores) | 1 | 1.02 +/- 0.01 | - | - |
+  | cycles for each instruction (i9-13900K, large cores; 8: small cores) | 1 | 1.01 +/- 0.05 | 1.02 +/- 0.05 | 1.07 +/- 0.05 |
+  | instructions for each node | 1 | 0.94 +/- 0.01 | 0.90 +/- 0.01 | 0.84 +/- 0.01 |
+  | nodes of depth 4 or more that another thread had searched before | 0 | 7.2% | 14.5% | 21.3% |
+  | the same, at that very moment | 0 | 0.2% | 0.5% | 0.8% |
+  | fewer nodes of the main thread to the same depth, times | 1 | 1.20 +/- 0.02 | 1.48 +/- 0.02 | 1.82 +/- 0.03 |
+  | lost by the move played, percent of winning chances | 1.08 | 1.03 | 0.88 | 0.63 |
+
+  One thread with 2, 4 and 8 times the nodes loses 0.93, 0.73 and 0.62 (the
+  last on 600 positions). In 251 pairs each at 25,000 nodes a thread, four
+  threads stand 26 +/- 18 above one thread with twice the nodes and 76 +/-
+  16 below one with four times.
+- Result: **four threads are worth about 2.4 times one thread's nodes**, by
+  the judge and by the games. Of what is missing:
+  - *Memory:* nothing with four threads, up to 7% with eight. The common
+    hash table even saves work for each node. Two threads on one core are
+    another matter: four on the two cores of a match machine make 2.4 to 2.75
+    times the nodes of one.
+  - *Work done twice:* 14.5% of the deeper nodes with four threads, 21% with
+    eight. Hardly ever at the same moment.
+  - *Tables learned alone:* common corrections mend 10.2% instead of 8.6%
+    of the network's error, and yet the time to depth gets 4% worse;
+    common move histories save 2.3 +/- 1.4% of the nodes.
+  - *The rest, by far the most:* the trees differ. 85% of the deeper nodes
+    are positions no other thread had searched before; they widen the search, and
+    the main thread seldom needs them.
+- Verdict: a measurement.
+- Code: `lab/threads-count` (`MoruMori-1 smp`, `judge`), data on Nimue
+  `~/threadlab`.
+
+### All threads on one search at the root (`exp/team`)
+
+- Date: 2026-12-24 (ThreadLab).
+- What and why: make the trees alike. All threads search one window at one
+  depth; whoever has the answer first sets the next goal and the others drop
+  theirs and follow. From depth 4 a move whose position another thread is
+  searching waits until the others are done. One set of move histories.
+- Measured, 4 threads: the main thread reaches the same depth with 1.48 +/-
+  0.04 times fewer nodes than today's threads (300 positions; the common
+  goal alone 1.24, with the waiting moves 1.31). At 25,000 nodes a thread
+  +5.2 +/- 9.0 against `exp/threads` (1,600 games). On the real clock
+  10+0.1, Hash 128, against `766c283`: **-12.3 +/- 8.5**, 1,216 games,
+  Ptnml [0, 137, 377, 94, 0], H0, stopped early. There it was 1.5 plies
+  deeper at every stage of the game and made 7% fewer nodes a second.
+- Verdict: rejected. **Depth is not strength when several threads search:**
+  they reach it by agreeing with each other. What they gave up is probably the
+  width that makes the main thread's move better; 7% of speed is the smaller part.
+- One thread was unchanged (bench 1369810).
+- To anyone who lets the time management count the nodes of all threads: read
+  the part before the whole. Read the other way round the engine sometimes
+  moved at once, -95 +/- 28 in 60 pairs.
+- Code: `exp/team`.
+
+### Common move histories and a stricter hash table for several threads (`exp/threads`)
+
+- Date: 2026-12-24 (ThreadLab).
+- What and why: with more than one thread, all learn one set of move
+  histories (corrections and the first plies stay with each thread), and a
+  result one ply shallower no longer replaces a deeper one of the same
+  position and search; with one thread it takes four plies, as before. Bench
+  unchanged, cycles 0.999 of the base with one thread.
+- Measured, 4 threads: 5.0 +/- 1.8% fewer nodes to the same depth on 1,251
+  positions that took no part in the choice (histories 2.3 +/- 1.4%, hash
+  table 3.0 +/- 1.4%). At 25,000 nodes a thread +10 +/- 17 (384 games).
+  Nodes a second of four threads on two cores with common histories: level on
+  three AMD EPYC (0.993 to 0.999, +/- 0.008), 0.945 +/- 0.007 on a Xeon 6975P.
+  On the real clock 10+0.1, Hash 128: +3.7 +/- 9.4 (1,030 games, Ptnml [0,
+  93, 320, 100, 2]); stopped for the test above, not by its
+  line, and taken up again as `threads-4t-b`.
+- Verdict: open.
+- Also counted and left out, time to depth against today's four threads:
+  common corrections 0.96, everything common 0.98, moves that wait while
+  another thread searches their position 1.00, helpers that take the moves of
+  a node in another order 1.01 (each +/- 0.03).
+- Code: `exp/threads`; the hash table's line alone is `exp/threads-hash`.
 
 ### `rfp_margin` 90 instead of 75 (0.1.0 network)
 

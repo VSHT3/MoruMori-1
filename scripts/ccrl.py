@@ -142,7 +142,7 @@ quit
     for line in (f'id name {TITLE}', f'id author {CREDIT}', 'uciok', 'readyok'):
         check(line in output.splitlines(), f'Missing UCI response: {line}')
     check(re.search(r'network evaluation: -?\d+ cp', output), 'No embedded evaluation')
-    check(len(re.findall(r'^bestmove [a-h][1-8][a-h][1-8]$', output, re.M)) == 2,
+    check(len(re.findall(r'^bestmove [a-h][1-8][a-h][1-8]( ponder [a-h][1-8][a-h][1-8])?$', output, re.M)) == 2,
           'Expected two UCI moves')
     check(not result.stderr and 'info string' not in output, result.stderr or output)
 
@@ -291,7 +291,7 @@ Estimated strength: about 3,710 on the Blitz scale and 3,560 on 40/15 (± 10), o
 Windows x64 AVX2 download: {url}
 SHA-256: {digest}
 
-Extract the ZIP and load the .exe in a UCI GUI. The network is embedded; no external files, opening book or tablebases are used. UCI options: Hash, Threads, Move Overhead, EvalFile (leave it built-in), NodeTime (for our own tests, leave it at 0). Defaults: 1 thread, 256 MB hash; pondering is not supported.
+Extract the ZIP and load the .exe in a UCI GUI. The network is embedded; no external files, opening book or tablebases are used. UCI options: Hash, Threads, Move Overhead, MultiPV, Ponder, Clear Hash, UCI_ShowWDL, EvalFile (leave it built-in), NodeTime (for our own tests, leave it at 0). Defaults: 1 thread, 256 MB hash, ponder off.
 
 Thanks for your time!
 Damián and Alexander'''

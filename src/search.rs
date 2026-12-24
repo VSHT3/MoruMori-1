@@ -2251,7 +2251,8 @@ impl Worker {
             let hist;
             if quiet {
                 // The two switches lift all histories by about so much (counted).
-                hist = self.quiet_history(pos, mv, &at) - 5000 * f_x_swing() - 5500 * f_x_surprise();
+                let lifted = 5000 * f_x_swing() * (1 - f_z_swing()) + 5500 * f_x_surprise();
+                hist = self.quiet_history(pos, mv, &at) - lifted;
                 own -= 75 * f_x_deep() * (depth - 8).max(0);
                 own -= hist * PLY / eff_hist_quiet();
                 own -= at.danger.stake(pt, mv.from(), mv.to()) * eff_danger() / 64;
@@ -2369,7 +2370,7 @@ impl Worker {
             tried += 1;
             self.stack[s].number = seen as i32;
             if f_x_surprise() != 0 {
-                self.stack[s].history = hist + 5000 * f_x_swing() + 5500;
+                self.stack[s].history = hist + 5000 * f_x_swing() * (1 - f_z_swing()) + 5500;
             }
             let nodes_before = self.nodes;
             let first = mv == tt_move && test_hash;

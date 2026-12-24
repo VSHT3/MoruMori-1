@@ -42,6 +42,7 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(threats)");
     println!("cargo::rustc-check-cfg=cfg(avx512)");
     println!("cargo::rustc-check-cfg=cfg(pawn_pairs)");
+    println!("cargo::rustc-check-cfg=cfg(passers)");
 
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let chosen = std::env::var("MORUMORI_BUNDLE").ok().filter(|s| !s.is_empty());
@@ -65,6 +66,8 @@ fn main() {
     let mut pawn_pairs = false;
     // Bits 9-11: their rank distance, 0 for 5 (all).
     let mut pair_ranks = 0;
+    // Bit 12: passed-pawn rows follow the pawn-pair rows.
+    let mut passers = false;
     // Header word 14: the width K of the threat rows, which reach the first K
     // numbers of each side's accumulator; 0 means all of them (HIDDEN), as in
     // every file written before the word existed.
@@ -85,10 +88,11 @@ fn main() {
         threat_set = word(13) & 0xFF;
         pawn_pairs = word(13) >> 8 & 1 == 1;
         pair_ranks = word(13) >> 9 & 7;
+        passers = word(13) >> 12 & 1 == 1;
         assert!(threat_set == 0 || (version == 3 && threat_set == 2), "{} has threat input set {threat_set}, this source reads set 2 in format 3", path.display());
         assert!(
-            word(13) >> 12 == 0 && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
-            "{} has header word 13 = {:#x}, this source reads 0, 2 and 0x102 with a rank distance 0-5 in bits 9-11",
+            word(13) >> 13 == 0 && (!passers || pawn_pairs) && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
+            "{} has header word 13 = {:#x}, this source reads 0, 2 and 0x102 with a rank distance 0-5 in bits 9-11 and passed pawns in bit 12",
             path.display(),
             word(13)
         );
@@ -111,6 +115,9 @@ fn main() {
     }
     if pawn_pairs || std::env::var_os("CARGO_FEATURE_PAWN_PAIRS").is_some() {
         println!("cargo::rustc-cfg=pawn_pairs");
+    }
+    if passers || std::env::var_os("CARGO_FEATURE_PASSERS").is_some() {
+        println!("cargo::rustc-cfg=passers");
     }
 
     let (hidden, inputs, outputs, king) = shape;

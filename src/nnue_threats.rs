@@ -19,6 +19,10 @@
 //!   the move, a view finds and indexes the pair changes with the threat
 //!   changes, and their rows join the threat rows (same width, same lists).
 //!
+//! - Passed pawns (`cfg(passers)`): found from the same pawns and the kings'
+//!   squares before and after the move; their rows stand behind the pawn pairs'
+//!   in one table and go the same way.
+//!
 //! Ideas that Stockfish has too: both views in one pass (`step`), the refresh
 //! by comparing whole boards (`changed`), and a change of bucket without a
 //! rebuild (`rebucket`; Coda as well).
@@ -26,18 +30,30 @@
 use super::*;
 #[cfg(pawn_pairs)]
 use crate::pawn_pairs::{self, Skeletons};
+#[cfg(passers)]
+use crate::passers;
 use crate::threats::{self, Deltas, MAX_ACTIVE, MAX_DELTAS};
 use std::mem::MaybeUninit;
 
 /// Rows a ply's pawn-pair changes and a rebuild's active pawn pairs add at most.
 #[cfg(pawn_pairs)]
-const PAIR_CHANGES: usize = pawn_pairs::MAX_CHANGES;
+const PAIR_CHANGES: usize = pawn_pairs::MAX_CHANGES + PASSER_CHANGES;
 #[cfg(pawn_pairs)]
-const PAIR_ACTIVE: usize = pawn_pairs::MAX_ACTIVE;
+const PAIR_ACTIVE: usize = pawn_pairs::MAX_ACTIVE + PASSER_ACTIVE;
 #[cfg(not(pawn_pairs))]
 const PAIR_CHANGES: usize = 0;
 #[cfg(not(pawn_pairs))]
 const PAIR_ACTIVE: usize = 0;
+
+/// The same for passed pawns.
+#[cfg(passers)]
+const PASSER_CHANGES: usize = passers::MAX_CHANGES;
+#[cfg(passers)]
+const PASSER_ACTIVE: usize = passers::MAX_ACTIVE;
+#[cfg(all(pawn_pairs, not(passers)))]
+const PASSER_CHANGES: usize = 0;
+#[cfg(all(pawn_pairs, not(passers)))]
+const PASSER_ACTIVE: usize = 0;
 
 /// The threat bookkeeping of one ply.
 #[derive(Clone, Copy)]
@@ -97,7 +113,8 @@ impl Ply {
 ///
 /// Pawn-pair rows (`pairs`) are made up the same way when the file has none
 /// in a build with `--features pawn-pairs` (`MORUMORI_PAIR_ROWS=zero` for
-/// zeros), whether or not the threat rows are.
+/// zeros), whether or not the threat rows are. So are passed-pawn rows in a
+/// build with `--features passers` (`MORUMORI_PASSER_ROWS=zero`).
 pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>, #[cfg(pawn_pairs)] pairs: Option<&[u8]>) -> Result<(), String> {
     #[cfg(feature = "threats")]
     let made_up;
@@ -138,6 +155,18 @@ pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>, #[cfg(pawn_pairs
         for (row, chunk) in net.pair_weights.iter_mut().zip(pairs.chunks_exact(THREAT_HIDDEN)) {
             row.iter_mut().zip(chunk).for_each(|(d, &b)| *d = b as i8);
         }
+        #[cfg(passers)]
+        if pairs.len() < net.pair_weights.len() * THREAT_HIDDEN {
+            #[cfg(not(feature = "passers"))]
+            return Err("this engine is built for a network with passed-pawn inputs; the file has none".into());
+            #[cfg(feature = "passers")]
+            for (row, chunk) in net.pair_weights[pawn_pairs::FEATURES..]
+                .iter_mut()
+                .zip(random_rows(passers::FEATURES, "MORUMORI_PASSER_ROWS", 0x94D0_49BB_1331_11EB).chunks_exact(THREAT_HIDDEN))
+            {
+                row.iter_mut().zip(chunk).for_each(|(d, &b)| *d = b as i8);
+            }
+        }
     }
     #[cfg(pawn_pairs)]
     let all_rows = || net.threat_weights.iter().chain(net.pair_weights.iter());
@@ -149,7 +178,8 @@ pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>, #[cfg(pawn_pairs
         return Err("network input weight -128 (the trainer writes -127..=127)".into());
     }
     let pieces = top_sums(&net.ft_weights, 32);
-    let threats = top_sums(all_rows(), 256);
+    // Two rows more for each of 16 passed pawns.
+    let threats = top_sums(all_rows(), if cfg!(passers) { 272 } else { 256 });
     for i in 0..HIDDEN {
         let threats = threats.get(i).copied().unwrap_or(0);
         if net.ft_bias[i].unsigned_abs() as u64 + pieces[i] + threats > i16::MAX as u64 {
@@ -368,10 +398,19 @@ pub(super) fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDE
     }
     #[cfg(pawn_pairs)]
     let n = {
-        let mut pairs = [0u32; PAIR_ACTIVE];
+        let mut pairs = [0u32; pawn_pairs::MAX_ACTIVE];
         let m = pawn_pairs::active(pos, persp, v.flip, &mut pairs);
         for i in 0..m {
             add[n + i].write(pair_row(net, pairs[i] as usize));
+        }
+        n + m
+    };
+    #[cfg(passers)]
+    let n = {
+        let mut rows = [0u32; PASSER_ACTIVE];
+        let m = passers::active(pos, persp, v.flip, &mut rows);
+        for i in 0..m {
+            add[n + i].write(pair_row(net, pawn_pairs::FEATURES + rows[i] as usize));
         }
         n + m
     };
@@ -426,7 +465,7 @@ fn threat_row(net: &Network, f: usize) -> *const i8 {
 #[cfg(pawn_pairs)]
 #[inline(always)]
 fn pair_row(net: &Network, f: usize) -> *const i8 {
-    debug_assert!(f < pawn_pairs::FEATURES);
+    debug_assert!(f < PAIR_ROWS);
     unsafe { net.pair_weights.get_unchecked(f).as_ptr() }
 }
 
@@ -540,6 +579,18 @@ impl Accumulators {
                 subs[k][ns[k]].write(r);
                 na[k] += plus;
                 ns[k] += plus ^ 1;
+            }
+        });
+        #[cfg(passers)]
+        passers::changes(&e.th.pawns.both(), [before.th.ksq, e.th.ksq], |colour, sq, side, king, plus| {
+            for k in 0..N {
+                // A view whose king changed its half is rebuilt, never stepped.
+                let r = pair_row(net, pawn_pairs::FEATURES + passers::index(persps[k], views[k].flip, colour, sq, side, king));
+                #[cfg(not(avx512))]
+                sparse::prefetch_row(r);
+                let (list, n) = if plus { (&mut adds[k], &mut na[k]) } else { (&mut subs[k], &mut ns[k]) };
+                list[*n].write(r);
+                *n += 1;
             }
         });
         for k in 0..N {
@@ -704,6 +755,15 @@ mod tests {
             for &f in &active[..n] {
                 assert!((f as usize) < pawn_pairs::FEATURES);
                 let r = &net.pair_weights[f as usize];
+                acc[..THREAT_HIDDEN].iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add((r[sparse::stored(i)] ^ sparse::OFFSET) as i16));
+            }
+        }
+        #[cfg(passers)]
+        {
+            let mut active = [0u32; passers::MAX_ACTIVE];
+            let n = passers::active(pos, persp, v.flip, &mut active);
+            for &f in &active[..n] {
+                let r = &net.pair_weights[pawn_pairs::FEATURES + f as usize];
                 acc[..THREAT_HIDDEN].iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add((r[sparse::stored(i)] ^ sparse::OFFSET) as i16));
             }
         }

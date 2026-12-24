@@ -1618,7 +1618,7 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
         bytes.push(uniform(20) as i8 as u8);
     }
     #[cfg(pawn_pairs)]
-    for _ in 0..crate::pawn_pairs::FEATURES * THREAT_HIDDEN {
+    for _ in 0..super::PAIR_ROWS * THREAT_HIDDEN {
         bytes.push(uniform(20) as i8 as u8);
     }
     super::parse(&bytes).unwrap()

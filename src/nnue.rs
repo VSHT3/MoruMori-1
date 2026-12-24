@@ -48,9 +48,17 @@ const THREAT_SET: u32 = 2;
 /// 9-11: their rank distance (1-5; 0 means 5, any two ranks of 2-7).
 #[cfg_attr(not(pawn_pairs), allow(dead_code))]
 const PAWN_PAIRS: u32 = 1 << 8;
-/// Header word 13 with this build's pawn pairs.
+/// Bit 12: passed-pawn rows (`passers`) follow the pawn-pair rows.
+const PASSERS: u32 = 1 << 12;
+/// Header word 13 with this build's pawn pairs and passed pawns.
 #[cfg(all(pawn_pairs, test))]
-const PAIR_WORD: u32 = THREAT_SET | PAWN_PAIRS | if PAIR_RANKS == 5 { 0 } else { (PAIR_RANKS as u32) << 9 };
+const PAIR_WORD: u32 =
+    THREAT_SET | PAWN_PAIRS | if PAIR_RANKS == 5 { 0 } else { (PAIR_RANKS as u32) << 9 } | if cfg!(passers) { PASSERS } else { 0 };
+/// Rows of the pawn-pair table: the pairs, then the passed pawns.
+#[cfg(all(pawn_pairs, not(passers)))]
+const PAIR_ROWS: usize = crate::pawn_pairs::FEATURES;
+#[cfg(passers)]
+const PAIR_ROWS: usize = crate::pawn_pairs::FEATURES + crate::passers::FEATURES;
 
 /// One input weight: 16 bits in format 2, 8 in format 3.
 #[cfg(not(sparse_net))]
@@ -103,9 +111,10 @@ pub struct Network {
     /// the order `threats::row` gives.
     #[cfg(threats)]
     threat_weights: [[i8; THREAT_HIDDEN]; crate::threats::ROWS],
-    /// The same for each pawn-pair feature.
+    /// The same for each pawn-pair feature, and after them each passed-pawn
+    /// feature in a build that has those.
     #[cfg(pawn_pairs)]
-    pair_weights: [[i8; THREAT_HIDDEN]; crate::pawn_pairs::FEATURES],
+    pair_weights: [[i8; THREAT_HIDDEN]; PAIR_ROWS],
     /// Centipawns per unit of the network's output, in 1024ths.
     out_scale: i64,
 }
@@ -189,7 +198,8 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     // in bit 8 whether pawn-pair rows follow those, in bits 9-11 their rank
     // distance.
     let (threat_set, pairs, ranks) = (word(13) & 0xFF, word(13) & PAWN_PAIRS != 0, word(13) >> 9 & 7);
-    if word(13) >> 12 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
+    let passers = word(13) & PASSERS != 0;
+    if word(13) >> 13 != 0 || (passers && !pairs) || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
         return Err(format!(
             "network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x} with a rank distance 0-5 in bits 9-11)",
             word(13),
@@ -233,6 +243,13 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     } else {
         0
     };
+    // Passed-pawn rows, the same width again.
+    #[cfg(passers)]
+    let pair_bytes = pair_bytes + if passers { crate::passers::FEATURES * THREAT_HIDDEN } else { 0 };
+    #[cfg(not(passers))]
+    if passers {
+        return Err("the network has passed-pawn inputs: build the engine with it bundled (MORUMORI_BUNDLE=<file>)".into());
+    }
     if body.len() != BODY + threat_bytes + pair_bytes {
         return Err(format!("network file holds {} bytes of weights, expected {}", body.len(), BODY + threat_bytes + pair_bytes));
     }

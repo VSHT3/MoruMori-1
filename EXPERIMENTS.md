@@ -106,6 +106,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Third SPSA tune, for 0.2.9's network, 20 chains on the free lane (42 constants, 32,348 games at 10+0.1) |  | rejected |
 | Three finished tunes, one more step along their measured slopes (101 constants, `tune/v3-step`), and 0.45 of | `tune/v3-half` | rejected |
 | Ten weights that grow with the iterations or the depth, and four for the depth of the first move at an | `tune/fifth` | open |
+| A draw worth less than zero to our side, and pieces kept on the board (`AvoidDraws`, `KeepPieces`, |  | inconclusive |
 | `f_capt_fut` |  | inconclusive |
 | `f_pawn_hist` |  | inconclusive |
 | `f_rfp_ttpv` |  | inconclusive |
@@ -219,6 +220,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A near miss is evidence, and what tracing single moves can tell | `tune/v3-A`, `exp/near-miss`, `test/near-hint` | rejected |
 | Eighteen structural switches of the new search in one design | `tune/v3-A` | rejected |
 | Two new searches written as a whole (2026-12-22) | `test/sing-first`, `tune/v3-AB`, `tune/v3-AB-wide`, `tune/v3-A` | adopted |
+| A will to win: draws below zero, pieces kept (`play/draw-will`), 2026-12-24 | `--cand-opts` | inconclusive |
 
 **Time management**
 
@@ -554,6 +556,7 @@ marked *uncertain*.
 | Third SPSA tune, for 0.2.9's network, 20 chains on the free lane (42 constants, 32,348 games at 10+0.1) | +0.6 +/- 5.0 node clock 10+0.1 (4,000 games), -0.7 +/- 6.7 node clock 60+0.6 (2,000) | rejected |
 | Three finished tunes, one more step along their measured slopes (101 constants, `tune/v3-step`), and 0.45 of that step (`tune/v3-half`) | -3.8 +/- 6.2 (2,482 games, H0) and **+2.1 +/- 4.7** (4,004 games), node clock 10+0.1 | rejected and undecided: neither is in main |
 | Ten weights that grow with the iterations or the depth, and four for the depth of the first move at an expected cut node, all neutral (`tune/fifth`) | bench unchanged | open: the fifth tune, 30+0.3 |
+| A draw worth less than zero to our side, and pieces kept on the board (`AvoidDraws`, `KeepPieces`, `play/draw-will`) | 71.5 to 72.4% against 0.2.8 with it, 73.1% without (400 games each, 12,000 nodes) | inconclusive, set aside |
 | `f_eval_hist` + `f_cutoff_cnt` as a pair | +40.4 at 30k nodes, +22.5 at 300k, -1.7 +/- 14.3 clock | adopted (level on the clock) |
 | `f_eval_hist` | +29.8 +/- 15.3 at 30k (H1) | adopted |
 | `f_cutoff_cnt` | +35.9 +/- 17.4 at 30k (H1) | adopted |
@@ -2537,6 +2540,36 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   10+0.1 (4,000 games).
 - Lesson: judge a change to the search at 400,000 nodes a move or more, or
   on the clock.
+
+### A will to win: draws below zero, pieces kept (`play/draw-will`), 2026-12-24
+
+- **What and why:** the leaders of the 40/15 list almost never lose, so wins
+  over weaker engines decide their order. Two UCI options, 0 by default:
+  `AvoidDraws` makes every draw cost the side that thinks so many centipawns,
+  `KeepPieces` adds to its evaluation in proportion to the men on the board.
+  The root key carries the setting, so no search reads scores of another; the
+  correction tables learn a draw as 0. Written from the idea alone.
+- **Measured:** 12,000 nodes a move, book v4, 400 games a setting against
+  0.2.8, on a Mac. One standard error of a difference is about 3 points of
+  draws and 2.5 of score.
+
+  | `AvoidDraws` / `KeepPieces` | Won, drawn, lost | Score | By repetition | By fifty moves |
+  |---|---|---|---|---|
+  | 0 / 0 | 237, 111, 52 | 73.1% | 87 | 5 |
+  | 20 / 0 | 229, 115, 56 | 71.6% | 52 | 46 |
+  | 20 / 30 | 239, 101, 60 | 72.4% | 41 | 47 |
+  | 60 / 60 | 243, 86, 71 | 71.5% | 21 | 52 |
+
+- **Result:** the engine does what it is told: far fewer repetitions. But most
+  of those games then end by the fifty-move rule, and where the draws fall
+  visibly (60 / 60) there are 19 more losses for 6 more wins. No setting scored
+  better than none. A gain of 5 Elo would need about 15,000 games a build.
+- **Verdict:** inconclusive, set aside; not worth that many games now.
+- **Code:** `play/draw-will` 24c9b14, with `--cand-opts` for the gauntlet.
+  Bench 1389273 with both at 0.
+- **To extend:** a position that is held by force stays held. What may pay is
+  to steer earlier, while the game is open, and only against an opponent known
+  to be weaker.
 
 ## Time management
 
@@ -7222,7 +7255,7 @@ them for tested. Sources in `docs/search-audit.md` and our private notes.
   `c4afe94` on Nimue in `~/checkouts/archhead`, not in `main`. To extend:
   if the evaluation gets slower anyway (wider first layer), the head's
   relative cost falls.
-- Proposed, not built: draw contempt or a varied draw score; low-ply
+- Proposed, not built: low-ply
   history; quiescence move-count pruning; less time on a found mate and a
   best-move-change count that halves;
   16-bit hash keys; starting games where the network is wrong; learning

@@ -3,7 +3,8 @@
 
   scripts/gha_gauntlet.py dispatch --name NAME --cand REF --cand-bench N \
       [--cand-net URL|FILE|-] [--ctrl v0.2.7] [--ctrl-bench 1094977] \
-      [--ctrl-net -] [--set a|top|quanticade] [--tc 60+0.6] [--games 18] [--shards 20]
+      [--ctrl-net -] [--set a|top|quanticade] [--tc 60+0.6] [--overhead 100] [--threads 1] \
+      [--games 18] [--shards 20]
   scripts/gha_gauntlet.py combine RUN_ID [RUN_ID ...]
 
 Two of our builds, the candidate and a control, play the same openings
@@ -19,6 +20,21 @@ pairing its own opening from the first `games / 2` lines of the shuffled
 book; with that number odd, cand and ctrl each play every one of them once
 with both colours. The book is v1 (`scripts/openings.sh` from the ctrl
 build), shuffled by the run's seed, and each shard starts at its own offset.
+
+Every engine keeps back time for the GUI on each move, as much as its authors
+chose for the lists: 10 to 100 ms. That is little at 60+0.6 and the whole
+increment at 10+0.1, so to compare two clocks give the shorter one the same
+share of it: --tc 10+0.1 --overhead 16.7. (Viridithas has no such option.)
+
+--threads gives every engine that many search threads; as many games run at
+once as the runner has CPUs for beside one, at least one. The hash stays at
+64 MB and the overheads as they are, for all alike. Before the first game each
+engine has to show, by its processor time in a short search, that it uses
+them (`cores`).
+
+--ctrl - plays the candidate alone, in half the time. With the --seed of an
+earlier run it plays that run's openings again: so one build at one and at
+four threads.
 
 The opponents are the authors' official linux x86-64 release binaries
 (the AVX2 / x86-64-v3 asset), or, where a release has none, a build at the
@@ -141,20 +157,77 @@ def fetch(a):
     subprocess.run(["bash", "-euo", "pipefail", "-c", ENGINES[a.name][4]], cwd=a.dir, check=True)
 
 
+def cores_used(path, threads, seconds=4):
+    """How many processors a search of the start position keeps busy (Linux)."""
+    path = os.path.abspath(path)
+    p = subprocess.Popen([path], cwd=os.path.dirname(path), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, text=True, bufsize=1)
+
+    def until(word):
+        for line in p.stdout:
+            if line.startswith(word):
+                return
+        sys.exit(f"{path}: ended before its {word}")
+
+    def busy():
+        # utime and stime of all threads, behind the name in brackets.
+        fields = open(f"/proc/{p.pid}/stat").read().rsplit(")", 1)[1].split()
+        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
+    p.stdin.write("uci\n")
+    until("uciok")
+    p.stdin.write(f"setoption name Hash value 64\nsetoption name Threads value {threads}\nucinewgame\nisready\n")
+    until("readyok")
+    cpu, wall = busy(), time.monotonic()
+    p.stdin.write(f"position startpos\ngo movetime {seconds * 1000}\n")
+    until("bestmove")
+    used = (busy() - cpu) / (time.monotonic() - wall)
+    p.stdin.write("quit\n")
+    p.wait(20)
+    return used
+
+
+def cores(a):
+    """Fail unless the engine's search uses the threads it is given."""
+    used = cores_used(a.engine, a.threads)
+    print(f"{a.engine}: Threads {a.threads} keeps {used:.2f} processors busy")
+    if not 0.7 * a.threads <= used <= 1.1 * a.threads:
+        sys.exit(f"{a.engine}: Threads {a.threads} should keep {a.threads} busy")
+
+
 def check(a):
-    """Run the engine's bench in its directory; its node count must match."""
+    """Run the engine's bench in its directory; its node count must match.
+    With several threads, see that it uses them."""
     blitz, long, bench, how, _ = ENGINES[a.name]
     out = subprocess.run(["./engine", "bench"], cwd=a.dir, capture_output=True, text=True, timeout=600)
     text = out.stdout + out.stderr
     found = re.search(rf"\b{bench}\b", text) is not None
     digest = hashlib.sha256(open(os.path.join(a.dir, "engine"), "rb").read()).hexdigest()
     info = {"name": a.name, "bench": bench, "bench_ok": found, "how": how, "sha256": digest}
+    if a.threads > 1:
+        info["cores_used"] = round(cores_used(os.path.join(a.dir, "engine"), a.threads), 2)
     with open(os.path.join(a.dir, "engine.json"), "w") as f:
         json.dump(info, f, indent=1)
     print(json.dumps(info, indent=1))
     if not found:
         print(text[-3000:])
         sys.exit(f"{a.name}: bench {bench} not found in its output")
+    if a.threads > 1 and info["cores_used"] < 0.7 * a.threads:
+        sys.exit(f"{a.name}: Threads {a.threads} keeps only {info['cores_used']} processors busy")
+
+
+def overhead(a):
+    """The fastchess argument that sets an engine's time reserve to a share of its default."""
+    if a.percent == 100:
+        return
+    path = os.path.abspath(a.engine)
+    out = subprocess.run([path], input="uci\nquit\n", cwd=os.path.dirname(path), capture_output=True, text=True,
+                         timeout=60).stdout
+    m = re.search(r"option name (Move ?Overhead) type spin default (\d+) min (\d+)", out)
+    if not m:
+        # Viridithas 20 has no such option: whatever it keeps stays as it is.
+        return
+    print(f"option.{m[1]}={max(int(m[3]), round(int(m[2]) * a.percent / 100))}")
 
 
 def summarize(a):
@@ -262,9 +335,11 @@ def dispatch(a):
         sys.exit("--games must be 2 more than a multiple of 4 (an odd number of openings per shard)")
     fields = {
         "name": a.name, "cand_ref": pin(a.cand), "cand_net": nets["cand"], "cand_bench": a.cand_bench,
-        "ctrl_ref": pin(a.ctrl), "ctrl_net": nets["ctrl"], "ctrl_bench": a.ctrl_bench,
-        "set": a.set, "tc": a.tc, "games": a.games, "shards": a.shards, "seed": a.seed,
+        "ctrl_ref": pin(a.ctrl) if a.ctrl != "-" else "-", "ctrl_net": nets["ctrl"], "ctrl_bench": a.ctrl_bench,
+        "set": a.set, "tc": a.tc, "overhead": f"{a.overhead:g}", "games": a.games, "shards": a.shards, "seed": a.seed,
     }
+    if a.threads != 1:
+        fields["threads"] = a.threads
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
     cmd = ["workflow", "run", WORKFLOW]
     if a.ref:
@@ -302,23 +377,34 @@ def combine(a):
     sets = {s["set"] for s in shards}
     if len(sets) > 1:
         sys.exit(f"runs of different sets: {sorted(sets)}")
+    if len({s.get("threads", 1) for s in shards}) > 1:
+        sys.exit("runs with different numbers of threads are not added up")
+    threads = first.get("threads", 1)
+    builds = ["cand", "ctrl"] if first["ctrl"] else ["cand"]
+    if len({s["ctrl"] is None for s in shards}) > 1:
+        sys.exit("runs with and without a control are not added up")
     expected_shards = sum({s["run_id"]: s["shards"] for s in shards}.values())
     books = {(s["run_id"], s["book_sha256"]) for s in shards}
-    print(f"{first['name']}: cand {first['cand']['ref']} ({first['cand']['sha'][:10]}, net {first['cand']['net']}) vs "
-          f"ctrl {first['ctrl']['ref']} ({first['ctrl']['sha'][:10]}, net {first['ctrl']['net']}), "
-          f"set {first['set']}, real clock {first['tc']}, Hash 64, one thread")
+    print(f"{first['name']}: cand {first['cand']['ref']} ({first['cand']['sha'][:10]}, net {first['cand']['net']}) " +
+          (f"vs ctrl {first['ctrl']['ref']} ({first['ctrl']['sha'][:10]}, net {first['ctrl']['net']}), "
+           if first["ctrl"] else "without a control, ") +
+          f"set {first['set']}, real clock {first['tc']}, Hash 64, " +
+          (f"{threads} threads each" if threads > 1 else "one thread") +
+          (f", move overheads at {first['overhead']}% of each engine's own" if first.get("overhead", 100) != 100 else ""))
     print(f"shards: {len(shards)} of {expected_shards}" +
           ("" if len(shards) == expected_shards else "  (some failed or missing)"))
     if len({run for run, _ in books}) != len(books):
         print("warning: shards of one run used different books")
     cpus = sorted({s["cpu"] for s in shards})
-    print(f"CPUs: {'; '.join(cpus)}; {first['concurrency']} games at a time")
+    print(f"CPUs: {'; '.join(cpus)}; {first['concurrency']} game{'s' if first['concurrency'] > 1 else ''} at a time; "
+          f"opening seed {first['seed']}")
     for name in SETS[first["set"]]:
         if name in engines_info:
             info = engines_info[name]
-            print(f"  {name}: {info['how']}, bench {info['bench']} {'ok' if info['bench_ok'] else 'MISMATCH'}")
+            print(f"  {name}: {info['how']}, bench {info['bench']} {'ok' if info['bench_ok'] else 'MISMATCH'}" +
+                  (f", {info['cores_used']} processors busy" if "cores_used" in info else ""))
     ratings = {}
-    for build in ("cand", "ctrl"):
+    for build in builds:
         rows = []
         tl = otl = 0
         for name in SETS[first["set"]]:
@@ -335,7 +421,13 @@ def combine(a):
             print(f"  against {name}: {w} wins, {l} losses, {d} draws")
         print()
         print_table(rows)
+        games = sum(sum(r[3:]) for r in rows)
+        points = sum(r[3] + r[5] / 2 for r in rows)
+        if games:
+            print(f"score {100 * points / games:.1f}% of {games} games")
         ratings[build] = {label: estimate(rows, column) for label, column in (("Blitz", 1), ("40/15", 2))}
+    if len(builds) == 1:
+        return
     print()
     for label in ("Blitz", "40/15"):
         c, k = ratings["cand"][label], ratings["ctrl"][label]
@@ -359,11 +451,13 @@ def main():
     d.add_argument("--cand", required=True, help="git ref of the candidate")
     d.add_argument("--cand-net", default="-", help="https URL, local .nnue file, or - for the bundled net")
     d.add_argument("--cand-bench", required=True, type=int)
-    d.add_argument("--ctrl", default="v0.2.7", help="git ref of the control")
+    d.add_argument("--ctrl", default="v0.2.7", help="git ref of the control, or - for none")
     d.add_argument("--ctrl-net", default="-")
     d.add_argument("--ctrl-bench", default=1094977, type=int)
     d.add_argument("--set", default="top", choices=sorted(SETS))
     d.add_argument("--tc", default="60+0.6")
+    d.add_argument("--overhead", default=100, type=float, help="percent of its default Move Overhead each engine gets")
+    d.add_argument("--threads", default=1, type=int, help="search threads of every engine")
     d.add_argument("--games", default=18, type=int, help="games per (build, opponent) per shard, 2 mod 4")
     d.add_argument("--shards", default=20, type=int)
     d.add_argument("--seed", default="", help="opening shuffle seed (default: the run id)")
@@ -386,7 +480,18 @@ def main():
     k = sub.add_parser("check", help="(workflow) check one engine's bench")
     k.add_argument("name", choices=sorted(ENGINES))
     k.add_argument("dir")
+    k.add_argument("--threads", default=1, type=int)
     k.set_defaults(func=check)
+
+    b = sub.add_parser("cores", help="(workflow) check that an engine uses its threads")
+    b.add_argument("engine")
+    b.add_argument("threads", type=int)
+    b.set_defaults(func=cores)
+
+    o = sub.add_parser("overhead", help="(workflow) the fastchess option for a share of an engine's Move Overhead")
+    o.add_argument("engine")
+    o.add_argument("percent", type=float)
+    o.set_defaults(func=overhead)
 
     z = sub.add_parser("summarize", help="(workflow) one shard's summary.json")
     z.add_argument("--dir", required=True, help="directory with the shard's PGNs")

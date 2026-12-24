@@ -11,8 +11,12 @@
  --sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue',system-ui,sans-serif;
  --display:-apple-system,BlinkMacSystemFont,'SF Pro Display','Helvetica Neue',system-ui,sans-serif;
  --mono:ui-monospace,'SF Mono','JetBrains Mono',Menlo,monospace;
- --ease:cubic-bezier(.16,1,.3,1)
+ --ease:cubic-bezier(.16,1,.3,1);color-scheme:light dark
 }
+@media(prefers-color-scheme:dark){:root{
+ --paper:#181715;--card:#211F1D;--ink:#F1EFEA;--ink2:#D8D5CE;--muted:#A19D95;--faint:#77736C;--line:#37342F;--wash:#2B2926;
+ --blue:#6FB7E6;--blue-soft:#1D3446;--green:#86BF8A;--green-soft:#223325;--red:#E58E8A;--red-soft:#43241F;--yellow:#DDB45C;--yellow-soft:#3B3018;--draw:#5E5A53
+}}
 *{box-sizing:border-box}
 html{background:var(--paper)}
 body{margin:0 auto;width:min(1180px,92%);color:var(--ink2);font:15px/1.55 var(--sans);font-variant-numeric:tabular-nums;padding-bottom:64px;-webkit-font-smoothing:antialiased}
@@ -30,7 +34,7 @@ button:hover{color:var(--ink)}button:active{transform:scale(.98)}button:disabled
 .tabs{display:inline-flex;gap:2px;padding:3px;background:var(--wash);border-radius:8px;max-width:100%;overflow-x:auto}
 .tabs button{white-space:nowrap}
 .tabs button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
-.solid{background:var(--ink);color:var(--card);font-weight:550;padding:7px 16px}.solid:hover{background:#333;color:var(--card)}
+.solid{background:var(--ink);color:var(--card);font-weight:550;padding:7px 16px}.solid:hover{background:var(--ink2);color:var(--card)}
 .ghost{background:var(--wash);color:var(--ink)}.ghost:hover{background:var(--line)}
 
 header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:28px 0 20px}
@@ -214,7 +218,7 @@ dialog{border:none;border-radius:14px;padding:26px;width:min(1180px,96vw);max-he
 dialog::backdrop{background:rgb(31 30 28/.42)}
 @media(prefers-reduced-motion:no-preference){dialog[open]{animation:rise .32s var(--ease)}@keyframes rise{from{opacity:0;transform:translateY(10px) scale(.99)}}}
 #game{display:grid;grid-template-columns:auto 1fr;gap:30px;align-items:start}
-#board{display:grid;grid-template-columns:repeat(8,var(--sq));grid-template-rows:repeat(8,var(--sq));--sq:min(calc((96vh - 150px) / 8),9vw,84px);border-radius:6px;overflow:hidden;user-select:none;box-shadow:0 0 0 1px rgb(31 30 28/.25)}
+.board{display:grid;grid-template-columns:repeat(8,var(--sq));grid-template-rows:repeat(8,var(--sq));--sq:min(calc((96vh - 150px) / 8),9vw,84px);border-radius:6px;overflow:hidden;user-select:none;box-shadow:0 0 0 1px rgb(31 30 28/.25)}
 #viewer{display:flex;flex-direction:column;gap:12px;min-width:0}
 #stage{display:flex;gap:10px}#board{flex:none}
 #graph{height:72px;border-radius:6px;overflow:hidden;background:#3a3733;cursor:pointer}#graph svg{display:block}
@@ -222,7 +226,7 @@ dialog::backdrop{background:rgb(31 30 28/.42)}
 #review{font-size:.82rem}#review :is(td,th){padding:4px 10px 4px 0;font-size:.82rem}#review td:first-child .tag{margin:0 6px 0 0}
 #evalbar{position:relative;flex:0 0 24px;border-radius:6px;overflow:hidden;background:#3a3733}
 #evalfill{position:absolute;left:0;right:0;bottom:0;height:50%;background:#f4f2ee}#evalbar.flip #evalfill{top:0;bottom:auto}
-#evaltext{position:absolute;left:0;right:0;text-align:center;font:650 10px var(--mono);color:var(--ink)}#evaltext.black{color:#f4f2ee}
+#evaltext{position:absolute;left:0;right:0;text-align:center;font:650 10px var(--mono);color:#1F1E1C}#evaltext.black{color:#f4f2ee}
 @media(prefers-reduced-motion:no-preference){#evalfill{transition:height .35s ease-out}}
 .sq{display:grid;place-items:center;position:relative;font-size:calc(var(--sq)*.74);line-height:1;cursor:default}.sq.go{cursor:pointer}
 .sq.l{background:#ECE3D2}.sq.d{background:#B08D6A}
@@ -236,17 +240,37 @@ dialog::backdrop{background:rgb(31 30 28/.42)}
 #side .controls{flex-wrap:wrap;justify-content:flex-start;gap:6px}#side .controls button{white-space:nowrap;background:var(--wash);color:var(--ink)}#side .controls button:hover{background:var(--line)}
 #side .controls #gnew{background:var(--ink);color:var(--card)}
 #players{display:grid;gap:8px}.player{display:flex;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font-size:.88rem;transition:border-color .2s,box-shadow .2s}.player.turn{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}.player small{font:.76rem var(--mono)}
+.disc{display:inline-block;width:.8em;height:.8em;margin-right:7px;border-radius:50%;border:1px solid #77736C;vertical-align:-1px;background:#fff}.disc.black{background:#1d1b18}
 #gstatus{font-weight:620;font-size:1.02rem;color:var(--ink)}
-#gmoves{height:230px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:13px/1.7 var(--mono);display:grid;grid-template-columns:34px 1fr 1fr;align-content:start}
-#gmoves span:nth-child(3n+1){color:var(--faint)}
-#gmoves span[data-ply]{cursor:pointer;border-radius:4px;padding-left:3px}#gmoves span.at{background:var(--wash);color:var(--blue);font-weight:650}
-#gnav{justify-content:center;gap:6px}#gnav button{background:var(--wash);color:var(--ink);min-width:54px;font-size:1.05rem}
-#close{position:absolute;right:12px;top:8px;font-size:1.3rem}
-@media(max-width:820px){#game{grid-template-columns:1fr}#board{--sq:min(calc(10vw - 5px),60px)}dialog{padding:18px}}
+.moves{height:230px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:13px/1.7 var(--mono);display:grid;grid-template-columns:34px 1fr 1fr;align-content:start}
+.moves span:nth-child(3n+1){color:var(--faint)}
+.moves span[data-ply]{cursor:pointer;border-radius:4px;padding-left:3px}.moves span.at{background:var(--wash);color:var(--blue);font-weight:650}
+.nav{justify-content:center;gap:6px}.nav button{background:var(--wash);color:var(--ink);min-width:54px;font-size:1.05rem}
+.close{position:absolute;right:12px;top:8px;font-size:1.3rem}
+@media(max-width:820px){#game{grid-template-columns:1fr}.board{--sq:min(calc(10vw - 5px),60px)}dialog{padding:18px}}
+
+/* Live */
+#lsay{margin:2px 34px 16px 0;color:var(--ink2)}
+#lpick{margin-bottom:14px}#lpick[hidden]{display:none}
+#lgame{display:grid;grid-template-columns:auto minmax(0,1fr);gap:26px;align-items:start}#lgame[hidden]{display:none}
+#lview{display:grid;gap:8px}
+#lboard{--sq:min(calc((96vh - 250px) / 8),64px)}
+#lview .player{align-items:center;color:var(--ink)}#lview .player b{font:600 1.05rem var(--mono);white-space:nowrap}
+#linfo{display:flex;flex-direction:column;gap:12px;min-width:0}
+#lstate{font-weight:620;color:var(--ink)}
+#lthink{display:grid;gap:10px}#lthink small{display:block}#lthink p{font:.8rem/1.5 var(--mono);overflow-wrap:anywhere;max-height:4.5em;overflow:auto}
+#ltables h3{font-size:.95rem;font-weight:620;color:var(--ink)}#ltables article{border-top:1px solid var(--line);margin-top:24px;padding-top:18px}
+#ltables .split{display:grid;grid-template-columns:1fr 1fr;gap:12px 36px;margin-top:10px}#ltables .split>*{min-width:0}
+#ltables .scroll{max-height:380px;overflow:auto}
+#ltables td,#ltables th{padding:6px 10px 6px 0;vertical-align:baseline}#ltables thead th{position:sticky;top:0;background:var(--card);z-index:1}#ltables table{border-collapse:separate;border-spacing:0}
+#ltables .l{text-align:left}#ltables .ours td{color:var(--blue);font-weight:620;background:var(--blue-soft)}#ltables tr>:first-child{padding-left:8px}#ltables tr>:last-child{padding-right:8px}
+#ltables td button{padding:0;font-size:inherit;color:var(--ink);text-align:left;border-bottom:1px solid var(--line);border-radius:0}#ltables tr.on td{background:var(--wash)}
+#ltables :is(time,.pill){white-space:nowrap}#ltables :focus-visible{outline-offset:-2px}
+@media(max-width:820px){#lgame,#ltables .split{grid-template-columns:minmax(0,1fr)}#lview{justify-self:center;width:100%;max-width:480px;container-type:inline-size}#lboard{--sq:12.5cqw}#lmoves{height:150px}}
 </style>
 <header>
  <div class="brand"><svg width="26" height="28" viewBox="0 0 32 34" aria-hidden="true"><path fill="currentColor" d="M3 32v-3h26v3zM5 26c0-6 10-9 10-15l-7 7-6-3L12 3V0l5 3c10 2 11 14 11 23h-5c0-8-1-14-5-17 3 6 2 10-5 17z"/><circle cx="11.5" cy="9.5" r="1.3" fill="var(--paper)"/></svg><h1 id="name">MoruMori-1</h1><span class="pill" id="version">—</span></div>
- <div class="row"><span id="status" role="status">Connecting</span><button id="open" class="solid">Play</button></div>
+ <div class="row"><span id="status" role="status">Connecting</span><button id="watch" class="ghost">Live</button><button id="open" class="solid">Play</button></div>
 </header>
 <main>
 <div id="hero">
@@ -336,10 +360,10 @@ dialog::backdrop{background:rgb(31 30 28/.42)}
 </section>
 </main>
 <dialog id="arena" aria-label="Board">
- <button id="close" aria-label="Close">×</button>
+ <button id="close" class="close" aria-label="Close">×</button>
  <div id="game">
   <div id="viewer">
-   <div id="stage"><div id="evalbar" role="img" hidden><div id="evalfill"></div><span id="evaltext"></span></div><div id="board"></div></div>
+   <div id="stage"><div id="evalbar" role="img" hidden><div id="evalfill"></div><span id="evaltext"></span></div><div id="board" class="board"></div></div>
    <div id="graph" hidden></div>
   </div>
   <div id="side">
@@ -347,11 +371,29 @@ dialog::backdrop{background:rgb(31 30 28/.42)}
    <div class="row controls" style="justify-content:flex-start;gap:8px"><button id="gnew">New game</button><button id="gstop">Stop</button><button id="gundo">Take back</button><button id="gflip">Flip board</button><button id="gsound"></button></div>
    <div id="gstatus">Pick the players and start a game.</div>
    <div id="players"></div>
-   <div id="gmoves"></div>
-   <div class="row" id="gnav"><button id="gfirst" aria-label="First position" title="First position (Home)">«</button><button id="gprev" aria-label="Previous move" title="Previous move (←)">‹</button><button id="gnext" aria-label="Next move" title="Next move (→)">›</button><button id="glast" aria-label="Current position" title="Current position (End)">»</button></div>
+   <div id="gmoves" class="moves"></div>
+   <div class="row nav" id="gnav"><button id="gfirst" aria-label="First position" title="First position (Home)">«</button><button id="gprev" aria-label="Previous move" title="Previous move (←)">‹</button><button id="gnext" aria-label="Next move" title="Next move (→)">›</button><button id="glast" aria-label="Current position" title="Current position (End)">»</button></div>
    <table id="review" hidden></table>
   </div>
  </div>
+</dialog>
+<dialog id="live" aria-labelledby="ltitle">
+ <button id="lclose" class="close" aria-label="Close">×</button>
+ <h2 id="ltitle">Live from ccrl.live</h2>
+ <p id="lsay" role="status"></p>
+ <div class="tabs" id="lpick" role="group" aria-label="Game on the board" hidden></div>
+ <div id="lgame" hidden>
+  <div id="lview"><div class="player" id="ltop"></div><div id="lboard" class="board" role="img"></div><div class="player" id="lbottom"></div></div>
+  <div id="linfo">
+   <div><p class="eyebrow" id="lsite"></p><p id="lopening"></p></div>
+   <p id="lstate"></p>
+   <div id="lthink"></div>
+   <div id="lmoves" class="moves" tabindex="0" aria-label="Moves"></div>
+   <div class="row nav" id="lnav"><button aria-label="First position" title="First position (Home)">«</button><button aria-label="Previous move" title="Previous move (←)">‹</button><button aria-label="Next move" title="Next move (→)">›</button><button aria-label="Latest position" title="Latest position (End)">»</button></div>
+   <small>Scores are seen from White's side, each in its engine's own units.</small>
+  </div>
+ </div>
+ <div id="ltables"></div>
 </dialog>
 <footer><span id="since"></span><span>Sources: data/, results/, HISTORY.md, git tags, dashboard/target.json</span></footer>
 <script>
@@ -831,7 +873,7 @@ async function refresh() {
     const next = await fetchJSON('/stats')
     if(next) render(next)
     if(!data) throw Error('No results')
-    $('status').className = ''; $('status').textContent = 'Live'
+    $('status').className = ''; $('status').textContent = 'Up to date'
   } catch (error) { if (data) console.warn(error); statsTag=null; $('status').className = 'error'; $('status').textContent = 'Stats offline' }
   waiting=false
   if(!document.hidden) timer=setTimeout(refresh,1000)
@@ -1091,30 +1133,40 @@ function setView(ply) {
 }
 function drawBoard() {
   const s = game, v = at(), past = v < s.moves.length
-  const fen = s.fens[v] ?? s.fen, map = squaresOf(fen), turn = fen.split(' ')[1]
+  const fen = s.fens[v] ?? s.fen
   const legal = past ? [] : s.legal, check = past ? /[+#]$/.test(s.san[v - 1] ?? '') : s.check
   const targets = picked ? legal.filter(m => m.startsWith(picked)).map(m => m.slice(2, 4)) : []
+  paintBoard($('board'), fen, {last: s.moves[v - 1], check, flip: flipped, each(cell, sq) {
+    if (picked === sq) cell.classList.add('sel')
+    if (targets.includes(sq)) cell.classList.add('dot')
+    if (legal.some(m => m.startsWith(sq)) || targets.includes(sq)) cell.classList.add('go')
+    cell.onclick = () => pick(sq)
+  }})
+}
+function disc(side) {
+  const node = document.createElement('i')
+  node.className = 'disc ' + side
+  return node
+}
+function paintBoard(box, fen, {last, check, flip, each}) {
+  const map = squaresOf(fen), turn = fen.split(' ')[1]
   const king = check ? Object.keys(map).find(k => map[k] === (turn === 'w' ? 'K' : 'k')) : null
-  const last = s.moves[v - 1]
   const cells = []
   for (let i = 0; i < 64; i++) {
     const row = i >> 3, col = i & 7
-    const r = flipped ? row : 7 - row, f = flipped ? 7 - col : col
+    const r = flip ? row : 7 - row, f = flip ? 7 - col : col
     const sq = 'abcdefgh'[f] + (r + 1), c = map[sq]
     const cell = document.createElement('div')
     cell.className = 'sq ' + ((f + r) % 2 ? 'l' : 'd')
     if (last && (last.slice(0, 2) === sq || last.slice(2, 4) === sq)) cell.classList.add('last')
-    if (picked === sq) cell.classList.add('sel')
     if (king === sq) cell.classList.add('chk')
-    if (targets.includes(sq)) cell.classList.add('dot')
-    if (legal.some(m => m.startsWith(sq)) || targets.includes(sq)) cell.classList.add('go')
     if (c) element('span', glyph[c.toLowerCase()], cell).className = c === c.toUpperCase() ? 'pw' : 'pb'
     if (col === 0) element('span', r + 1, cell).className = 'rank'
     if (row === 7) element('span', 'abcdefgh'[f], cell).className = 'file'
-    cell.onclick = () => pick(sq)
+    each?.(cell, sq)
     cells.push(cell)
   }
-  $('board').replaceChildren(...cells)
+  box.replaceChildren(...cells)
 }
 function evalText(info, side) {
   if (!info?.score) return ''
@@ -1392,7 +1444,7 @@ function drawGame() {
     if (!s[side]) continue
     const card = element('div', '', $('players'))
     card.className = 'player' + (s.status === 'playing' && !s.result && turn === side ? ' turn' : '')
-    element('span', `${side === 'white' ? '○' : '●'} ${nameOf(s[side])}`, card)
+    element('span', nameOf(s[side]), card).prepend(disc(side))
     element('small', s.thinking === side ? `thinking… ${evalText(s.live, side)}`.trim() : evalText(s.info[side], side), card)
   }
   // Live scores redraw the board several times a second; rebuild the move list only when it changes.
@@ -1515,6 +1567,236 @@ $('gsound').onclick = () => {
 }
 drawSound()
 new ResizeObserver(() => { if (game) drawReview(game) }).observe($('graph'))
+
+// Live: MoruMori-1 on ccrl.live. The server asks the site only while this view polls it.
+let live = null, liveText = '', liveTimer = null, liveClock = null, liveEvents = ''
+let chosen = null, loaded = null, wanted = null, lseek = null  // chosen: the id picked by hand; loaded: a finished game
+const isOurs = name => /morumori/i.test(name)
+const rivalOf = g => isOurs(g.white) ? g.black : g.white
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`
+function outcome(g) {  // for MoruMori-1: 1, 0.5, 0, or null while unknown
+  if (!g.result || g.result === '*') return null
+  return g.result === '1/2-1/2' ? .5 : +((g.result === '1-0') === isOurs(g.white))
+}
+const verb = {1: 'won against', .5: 'drew with', 0: 'lost to'}
+function ago(seconds) {
+  const m = Math.max(0, Math.floor((Date.now() / 1000 - seconds) / 60)), h = Math.floor(m / 60)
+  return m < 1 ? 'less than a minute ago' : m < 60 ? plural(m, 'minute') + ' ago' : h < 48 ? plural(h, 'hour') + ' ago' : plural(Math.floor(h / 24), 'day') + ' ago'
+}
+const moment = seconds => new Date(seconds * 1000).toLocaleString('en-GB', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'})
+const lastGame = () => live?.events.flatMap(e => e.games).reduce((a, b) => !a || b.time > a.time ? b : a, null)
+function shownGame() {
+  const running = live?.running ?? []
+  return running.find(g => g.id === chosen) ?? (chosen ? loaded?.id === chosen && loaded : null) ?? running[0] ?? (loaded || null)
+}
+function liveSentence() {
+  const running = live.running, last = lastGame()
+  if (live.away) return 'ccrl.live does not answer at the moment; this page tries again every ' + live.retry + ' seconds.' + (live.checked ? ' What you see is from before.' : '')
+  if (!live.checked) return 'Asking ccrl.live…'
+  if (running.length) return 'MoruMori-1 ' + names(running.map(g => (outcome(g) == null ? `is playing ${isOurs(g.white) ? 'White' : 'Black'} against ` : `has just ${{1: 'won against', .5: 'drawn with', 0: 'lost to'}[outcome(g)]} `) + rivalOf(g) + ' in ' + g.site)) + '.'
+  const idle = 'MoruMori-1 is not playing at the moment.'
+  if (!last || !live.listed) return idle
+  return `${idle} Its last game ended ${ago(last.time)} (${moment(last.time)})` + (outcome(last) == null ? `, against ${rivalOf(last)}.` : `: it ${verb[outcome(last)]} ${rivalOf(last)}.`)
+}
+function say(text) { if ($('lsay').textContent !== text) $('lsay').textContent = text }
+async function pollLive() {
+  clearTimeout(liveTimer)
+  if (!$('live').open || document.hidden) return
+  try {
+    const response = await fetch('/live', {cache: 'no-store'})
+    if (!response.ok) throw Error(response.status)
+    const text = await response.text()
+    if (text !== liveText) {
+      liveText = text
+      live = JSON.parse(text)
+      if (chosen !== loaded?.id && !live.running.some(g => g.id === chosen)) chosen = null  // that game has left the air
+      drawLive()
+    }
+    say(liveSentence())
+    // No game of ours is on: put the last one on the board.
+    if (!live.running.length && live.listed && !chosen && !live.away) {
+      const last = lastGame()
+      if (last && last.id !== loaded?.id) load(last.id)
+    }
+  } catch { say('The stats page has lost its own server; start python3 dashboard/server.py again.') }
+  clearTimeout(liveTimer)
+  liveTimer = setTimeout(pollLive, 1000)
+}
+async function load(id, byHand = false) {
+  if (wanted === id) return
+  wanted = id
+  try {
+    const response = await fetch('/live/' + encodeURIComponent(id), {cache: 'no-store'})
+    if (!response.ok) throw Error(response.status)
+    const next = await response.json()
+    if (wanted !== id) return
+    loaded = next
+    lseek = null
+    if (byHand) { chosen = id; $('live').scrollTo({top: 0, behavior: still.matches ? 'auto' : 'smooth'}) }
+    drawLive()
+  } catch { if (byHand && wanted === id) say('ccrl.live did not send that game; try again in a moment.') }
+  if (wanted === id) wanted = null
+}
+function drawLive() {
+  drawPicker()
+  drawLiveGame()
+  drawTables()
+}
+function drawPicker() {
+  const games = [...live?.running ?? []], shown = shownGame()
+  if (loaded && games.length && chosen === loaded.id) games.push(loaded)
+  $('lpick').hidden = games.length < 2
+  $('lpick').replaceChildren()
+  for (const g of games) {
+    const button = element('button', (g === loaded ? '' : 'Now: ') + rivalOf(g), $('lpick'))
+    button.setAttribute('aria-pressed', g === shown)
+    button.onclick = () => { chosen = g.id; lseek = null; drawLive() }
+  }
+}
+const liveAt = g => lseek == null ? g.moves.length : Math.min(lseek, g.moves.length)
+function liveView(ply) {
+  const g = shownGame()
+  if (!g?.moves.length) return
+  const next = Math.max(0, Math.min(ply, g.moves.length))
+  lseek = next === g.moves.length ? null : next
+  drawLiveGame()
+}
+function drawLiveGame() {
+  const g = shownGame()
+  $('lgame').hidden = !g
+  if (!g) return
+  const on = g.count != null, v = liveAt(g), latest = lseek == null
+  const known = !on || g.moves.length === g.count  // the score can be one request behind the board
+  const fen = on && latest ? g.fen : g.fens[v], flip = isOurs(g.black)
+  const last = latest && !known ? g.step : g.moves[v - 1], san = latest && !known ? '' : g.san[v - 1] ?? ''
+  paintBoard($('lboard'), fen, {last, check: /[+#]$/.test(san), flip})
+  $('lsite').replaceChildren()
+  if (on) { const link = element('a', g.site, $('lsite')); link.href = g.url; link.target = '_blank'; link.rel = 'noreferrer' }
+  else $('lsite').textContent = `${g.site} · ended ${moment(g.time)}`
+  $('lopening').textContent = g.opening ?? ''
+  const turn = fen.split(' ')[1] === 'w' ? 'white' : 'black', over = g.result && g.result !== '*'
+  const move = san ? moveName(g, v) : last ? `${last.slice(0, 2)}–${last.slice(2, 4)}` : ''
+  $('lstate').textContent = [move && `${latest ? 'Last move' : 'After'} ${move}`,
+    !latest ? '' : over ? {'1-0': 'White won', '0-1': 'Black won'}[g.result] ?? 'Draw' : `${g[turn]} is thinking`].filter(Boolean).join(' · ')
+  $('lboard').setAttribute('aria-label', `${g.white} against ${g.black}. ${$('lstate').textContent}`)
+  for (const [box, side] of [[$('ltop'), flip ? 'white' : 'black'], [$('lbottom'), flip ? 'black' : 'white']]) {
+    box.replaceChildren()
+    box.classList.toggle('turn', on && latest && !over && side === turn)
+    element('span', g[side], box).prepend(disc(side))
+    element('b', '', box).dataset.side = side
+  }
+  drawClocks()
+  $('lthink').replaceChildren()
+  for (const side of ['white', 'black']) {
+    // The last move this side has made at the position on show.
+    const ply = v - ((v % 2 === 1) === (side === 'white') ? 0 : 1), info = g.info[ply - 1]
+    if (!info) continue
+    const block = element('div', '', $('lthink'))
+    element('small', `${g[side]} · ${moveName(g, ply)} · ${evalText(info, side)} · ${info.time} s`, block)
+    if (info.line) element('p', info.line, block)
+  }
+  if (!$('lthink').children.length) element('small', v ? 'Opening moves from the book, without a search.' : '', $('lthink'))
+  const moves = $('lmoves'), key = g.id + '/' + g.san.length
+  if (moves.dataset.key !== key) {
+    moves.dataset.key = key
+    moves.replaceChildren()
+    g.san.forEach((m, i) => {
+      if (i % 2 === 0) element('span', i / 2 + 1 + '.', moves)
+      const cell = element('span', m, moves)
+      cell.dataset.ply = i + 1
+      cell.onclick = () => liveView(i + 1)
+    })
+  }
+  moves.querySelector('.at')?.classList.remove('at')
+  const cell = moves.querySelector(`[data-ply="${v}"]`)
+  cell?.classList.add('at')
+  if (latest) moves.scrollTop = moves.scrollHeight
+  else if (cell) moves.scrollTop = cell.offsetTop - moves.offsetTop - moves.clientHeight / 2
+  else moves.scrollTop = 0
+  const [first, prev, next, end] = $('lnav').children
+  first.disabled = prev.disabled = v === 0
+  next.disabled = end.disabled = latest
+}
+function drawClocks() {
+  const g = shownGame()
+  if (!g) return
+  const turn = g.count != null && g.fen.split(' ')[1] === 'w' ? 'white' : 'black', used = g.moves.length === g.count ? g.info.at(-1)?.time ?? 0 : g.spent
+  for (const node of $('lview').querySelectorAll('b')) {
+    const side = node.dataset.side
+    if (g.count == null || lseek != null || live.away) { node.textContent = ''; continue }
+    // The site states each clock as it stood when that side began to think.
+    if (!g.clock[side]) { node.textContent = '–'; node.title = 'No clock yet: this engine has not begun to think'; continue }
+    const spent = side !== turn ? used * 1000 : g.result ? 0 : Date.now() - g.since * 1000
+    const left = Math.max(0, Math.floor((g.clock[side] - spent) / 1000)), late = side === turn && g.late && !g.result
+    node.textContent = (late ? '≤ ' : '') + `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
+    node.title = late ? 'At most this much: the move had begun before this page looked' : ''
+  }
+}
+function drawTables() {
+  const box = $('ltables'), shown = shownGame()?.id, key = JSON.stringify(live?.events ?? [])
+  if (key !== liveEvents) {
+    liveEvents = key
+    const focus = box.contains(document.activeElement) ? document.activeElement.dataset.id : null
+    const scrolls = [...box.querySelectorAll('.scroll')].map(n => n.scrollTop)
+    box.innerHTML = (live?.events ?? []).map(eventMarkup).join('')
+    box.querySelectorAll('.scroll').forEach((n, i) => { n.scrollTop = scrolls[i] ?? 0 })
+    box.querySelectorAll('button[data-id]').forEach(b => {
+      b.onclick = () => load(b.dataset.id, true)
+      if (b.dataset.id === focus) b.focus({preventScroll: true})
+    })
+  }
+  box.querySelectorAll('button[data-id]').forEach(b => {
+    b.closest('tr').classList.toggle('on', b.dataset.id === shown)
+    b.setAttribute('aria-pressed', b.dataset.id === shown)
+  })
+}
+function eventMarkup(e) {
+  const scores = e.games.map(outcome), count = r => scores.filter(s => s === r).length
+  const [won, drawn, lost, open] = [1, .5, 0, null].map(count), points = won + drawn / 2
+  let table, note = ''
+  if (e.table) {
+    table = `<thead><tr><th class="l">#</th><th class="l">Engine</th><th>Games</th><th>Points</th></tr></thead><tbody>` + e.table.map(r =>
+      `<tr${r.ours ? ' class="ours"' : ''}><td class="l">${escape(r.rank)}</td><td class="l">${escape(r.name)}</td><td>${escape(r.games)}</td><td>${escape(r.points)}</td></tr>`).join('') + '</tbody>'
+  } else {
+    // The site keeps no table for some tournaments: count our own games by opponent.
+    const rivals = new Map()
+    for (const g of e.games) {
+      const r = outcome(g)
+      if (r == null) continue
+      const row = rivals.get(rivalOf(g)) ?? {1: 0, .5: 0, 0: 0}
+      row[r]++
+      rivals.set(rivalOf(g), row)
+    }
+    const line = (name, w, d, l, ours) => `<tr${ours ? ' class="ours"' : ''}><td class="l">${escape(name)}</td><td>${w} / ${d} / ${l}</td><td>${w + d / 2} of ${w + d + l}</td></tr>`
+    table = `<thead><tr><th class="l">Against</th><th>W / D / L</th><th>Our points</th></tr></thead><tbody>` + line('All · MoruMori-1', won, drawn, lost, true) +
+      [...rivals].sort(([, a], [, b]) => (b[1] - b[0]) - (a[1] - a[0])).map(([name, r]) => line(name, r[1], r[.5], r[0])).join('') + '</tbody>'
+    note = `<p class="note">ccrl.live has no table for this tournament; this one counts MoruMori-1's own games.</p>`
+  }
+  const games = e.games.map((g, i) => {
+    const r = scores[i], [text, tone] = r == null ? ['…', 'mute'] : r === 1 ? ['Won', 'pos'] : r ? ['Drew', 'mute'] : ['Lost', 'neg']
+    return `<tr><td class="${tone}">${text}</td><td class="l"><button data-id="${escape(g.id)}">${escape(rivalOf(g))}</button></td><td class="l mute">${isOurs(g.white) ? 'White' : 'Black'}</td><td class="mute"><time>${moment(g.time)}</time></td></tr>`
+  }).join('')
+  return `<article><div class="row"><h3><a href="${escape(e.url)}" target="_blank" rel="noreferrer">${escape(e.site)}</a></h3>${e.on ? '<span class="pill">on now</span>' : ''}</div>
+    <p class="note">MoruMori-1: ${plural(won, 'win')}, ${plural(drawn, 'draw')}, ${plural(lost, 'loss', 'losses')} · ${points} of ${won + drawn + lost} points${open ? ` · still reading ${plural(open, 'result')}` : ''}</p>${note}
+    <div class="split"><div class="scroll" tabindex="0" role="region" aria-label="Table of ${escape(e.site)}"><table>${table}</table></div>
+    <div class="scroll"><table aria-label="Our games in ${escape(e.site)}"><thead><tr><th>Result</th><th class="l">Opponent</th><th class="l">We had</th><th>Ended</th></tr></thead><tbody>${games}</tbody></table></div></div></article>`
+}
+$('watch').onclick = () => {
+  if (!live) say('Asking ccrl.live…')
+  $('live').showModal()
+  pollLive()
+  liveClock = setInterval(drawClocks, 250)
+}
+$('lclose').onclick = () => $('live').close()
+$('live').addEventListener('close', () => { clearTimeout(liveTimer); clearInterval(liveClock); chosen = lseek = null })
+document.addEventListener('visibilitychange', pollLive)
+;[() => 0, () => liveAt(shownGame()) - 1, () => liveAt(shownGame()) + 1, () => Infinity].forEach((to, i) => { $('lnav').children[i].onclick = () => liveView(to()) })
+$('live').addEventListener('keydown', e => {
+  const g = shownGame(), ply = g && {ArrowLeft: liveAt(g) - 1, ArrowRight: liveAt(g) + 1, Home: 0, End: Infinity}[e.key]
+  if (ply == null) return
+  e.preventDefault()
+  liveView(ply)
+})
 
 refresh(); ranks(); hardware().catch(()=>{$('profile').textContent='Benchmark unavailable.'})
 // Sections below the first screen fade in as they reach the viewport.

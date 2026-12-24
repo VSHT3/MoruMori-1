@@ -71,10 +71,10 @@ thread_local! {
 impl Table {
     /// None if the system has no room for it.
     fn new(len: usize) -> Option<Table> {
-        let bytes = len * std::mem::size_of::<Bucket>();
+        let bytes = len.checked_mul(std::mem::size_of::<Bucket>())?;
         let huge = cfg!(target_os = "linux") && bytes >= HUGE;
         let align = if huge { HUGE } else { std::mem::align_of::<Bucket>() };
-        let layout = std::alloc::Layout::from_size_align(bytes, align).unwrap();
+        let layout = std::alloc::Layout::from_size_align(bytes, align).ok()?;
         unsafe {
             let p = zeroed(layout);
             if p.is_null() {
@@ -189,7 +189,9 @@ pub fn score_from_tt(score: i32, ply: usize) -> i32 {
 
 impl TT {
     pub fn new(megabytes: usize) -> TT {
-        let n = (megabytes.max(1) * 1024 * 1024 / std::mem::size_of::<Bucket>()).max(1);
+        // More buckets than any system has room for if the count would not
+        // even fit a number (4 GB and more on 32 bits).
+        let n = megabytes.max(1).saturating_mul(1024 * 1024 / std::mem::size_of::<Bucket>());
         // A table the system refuses must not end the engine: a small one
         // that costs nobody else's memory takes its place.
         let buckets = Table::new(n).unwrap_or_else(|| {
@@ -232,7 +234,15 @@ impl TT {
 
     #[inline(always)]
     fn bucket(&self, hash: u64) -> &Bucket {
+        // The upper half of the product; where a length has 32 bits, in two
+        // steps instead of a 128-bit multiplication, with the same result.
+        #[cfg(target_pointer_width = "64")]
         let i = ((hash as u128 * self.buckets.len() as u128) >> 64) as usize;
+        #[cfg(not(target_pointer_width = "64"))]
+        let i = {
+            let len = self.buckets.len() as u64;
+            (((hash >> 32) * len + ((hash & 0xFFFF_FFFF) * len >> 32)) >> 32) as usize
+        };
         unsafe { self.buckets.get_unchecked(i) }
     }
 

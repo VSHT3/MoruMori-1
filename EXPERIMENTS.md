@@ -312,6 +312,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Learning the output layer during the search, again (2026-12-23) | `exp/online-layer`, `f_online` | rejected |
 | Skipping evaluations far from the window | `experiment/tree-lab` | open |
 | What the first layer's rounding costs (2026-12-22) | `--qat`, `--qat-inputs` | measured |
+| What the integers cost, stage by stage (`exp/quant`, 2026-12-24) | `--fine-head` | open |
 | Weights along the line from a stage's start to its end (2026-12-22) |  | rejected |
 | Autopsy of four finished nets (2026-12-22) |  | measured |
 | Shapes of the layers after the products (`exp/head`, 2026-12-24) | `--revive`, `--squares`, `--shared-heads` | rejected |
@@ -4051,6 +4052,56 @@ Architecture and size, output size, quantisation.
   1157, 424, 8].
 - Verdict: rounding noise of this size costs nothing the games can see, so
   there is nothing to win back. The option stays in the trainer, off.
+
+### What the integers cost, stage by stage (`exp/quant`, 2026-12-24)
+
+- What and why: the record above asks whether the rounding of the input rows
+  costs games. This one asks what every step from the trained floats to the
+  engine's integers costs, and which of them can be made finer for nothing.
+- Measured: `pp1024g8s` against its float weights on quiet positions of
+  self-play games made after its training. Loss is the squared error of
+  sigmoid(evaluation / 400) against the search's score, each variant at its best
+  output size, relative to the engine; centipawns on 24,000 positions, loss on
+  100,000, 95% margins.
+  - The integers are 9.8 cp from the floats on average (rms 13.4, 1% beyond
+    43, worst 96; most with 14 to 19 men). Alone: the products 5.3 cp, the
+    input rows 5.0, the second layer's inputs 4.0, L1's weights 3.9, L2's 1.9,
+    its outputs 1.5, the last division 0.5, L3 nothing.
+  - Floats throughout: -1.68% +/- 0.28 loss. No bias to a colour or to the
+    side to move beyond what training has absorbed (-0.07 cp).
+  - Weights at their clip: 143 of 6.3M piece weights, 3 threat, 3 pair, 8 of
+    8,192 in L2, none elsewhere.
+  - Overflow: the bound checked at load is 9,622 of 32,767. Positions sought
+    to stretch an accumulator reach -1,364 and 1,848, games -597 to 835. The
+    first layer's sums stay within 860,000, far from 2^31.
+- What wins some of it back, on games no fit has seen:
+
+  | Change | Loss, `pp1024g8s` | Loss, `pp1024g8ds` | Cost |
+  |---|---|---|---|
+  | L2's inputs in 16256ths, outputs in 1016ths (bit 12 of header word 13, `--fine-head`) | -0.37% +/- 0.11 | -0.39% +/- 0.11 | an evaluation: +71 instructions on AVX2, +162 with AVX-VNNI, +37 on AVX-512; NEON +0.75% of all in `bench`, cycles +0.3% +/- 1.8 |
+  | Piece rows rounded so that a position's errors cancel (`train/fit_inputs.py`) | -0.40% +/- 0.21 | -0.33% +/- 0.24 | none: same format, same speed |
+  | Both | -0.75% +/- 0.20 | -0.71% +/- 0.23 | as the first |
+  | Products in 254ths as well | another -0.2% +/- 0.2 | | 11% more blocks in the first layer |
+
+  - Not worth it: L1's weights in 128ths (-0.07% +/- 0.22; 256ths clip and
+    lose 6.4%), input rows in 361ths (+0.27% +/- 0.29).
+  - A fit of piece, threat and pair rows position by position learned its
+    80,000 views by heart: squared error 3.4 -> 0.7 there, 3.4 -> 3.0 on other
+    games. Held back until it carried over (2.2), it gave what the simple fit
+    gives.
+- No match has been played, and the loss says little about one. Input rows
+  rounded at random cost +0.39% +/- 0.31 loss and read +1.74 +/- 5.09 in games;
+  "Least-squares rounding of the output layer" won 0.90% and read -0.5 +/- 10.0.
+  The finer steps cost speed as well, up to about 1 Elo at 60+0.6 where the
+  instructions count in full.
+- Checks: with the bit clear `bench` is `main`'s. Trainer and engine agree on
+  2,000 positions, 250 for each output bucket, with and without the bit; NEON
+  and AVX2 give the same `bench`. The AVX-512 and AVX-VNNI kernels are
+  compiled but have not run: `cargo test` on such a machine first.
+- Verdict: open. The fit costs nothing and goes first; both together against
+  the net as it is decide about the bit.
+- Code: branch `exp/quant` (`FINE` in `src/nnue_sparse.rs`,
+  `train/fine_steps.py`, `train/fit_inputs.py`).
 
 ### Weights along the line from a stage's start to its end (2026-12-22)
 

@@ -13,6 +13,10 @@ at a time and deals them out evenly to its own `--buckets` files. A stretch of
 such a file then holds about one row of a game, and train.py shuffles the
 stretches and the rows of a load as ever.
 
+With --fates N the last four bytes of a row say which men are captured in the
+next N records of its game (fates.py, train.py --fate) in place of the kings'
+squares and the ply, and OUT/FATES says so; held.bin stays as ever.
+
 Writes OUT/wWW-bBBB.bin, OUT/held.bin (a sample of the held-out rows) and, when
 all rows have been read back and are the ones that went in, OUT/pieces.json
 (how many rows of each file have each piece count, for --piece-mix) and
@@ -73,15 +77,18 @@ def deal(w, args, reader, turn, results):
             held.append(f.held[rng.permutation(len(f.held))[:args.held_sample]])
             if args.both:
                 held[-1][:, 30:32] = held[-1][:, 24:26]
-            before = count
+            left = 0
             for _, first, last in f.pieces(T.SCAN):
                 part = f.prepare(first, last)
+                left += len(part)
+                if args.share < 1:
+                    part = part[rng.random(len(part)) < args.share]
                 total = (total + fingerprint(part)) % (1 << 64)
                 waiting.append(part)
                 kept, count = kept + len(part), count + len(part)
                 if kept >= FLUSH:
                     flush()
-            assert count - before == f.train, f"{args.data[i]}: counted {f.train} rows, found {count - before}"
+            assert left == f.train, f"{args.data[i]}: counted {f.train} rows, found {left}"
         flush()
         for o in out:
             o.close()
@@ -115,11 +122,21 @@ def main():
                     "labeller that was taught on own scores")
     ap.add_argument("--both", action="store_true", help="each row keeps its own score, and its look-ahead score takes the place "
                     "of the ply (which the trainer does not read): for train/label_sum.py")
+    ap.add_argument("--share", type=float, default=1.0, metavar="S", help="keep each training row with this chance (0.1875 of all "
+                    "files is the draw of the small runs: few rows of a game, from many games)")
+    ap.add_argument("--fates", type=int, default=0, metavar="N", help="for train.py --fate: each row says which of its men are "
+                    "captured within N records of its game (a power of two; 16 is 8 moves each)")
     ap.add_argument("--held-sample", type=int, default=1250, help="held-out rows kept of each file")
     args = ap.parse_args()
+    if args.fates and (args.both or args.fates < 0 or args.fates & (args.fates - 1)):
+        ap.error("--fates is a power of two and does not go with --both")
+    if not 0 < args.share <= 1:
+        ap.error("--share is above 0 and at most 1")
     args.out.mkdir(parents=True)
     reader = SimpleNamespace(normalise=0, lookahead=args.lookahead, trust_results=False, sigmoid_scale=float(T.SCALE), held_out=args.held_out,
-                             min_ply=0, keep_noisy=False, no_siblings=False, score_input=False, max_score=4000, labelled=args.labelled, both=args.both)
+                             min_ply=0, keep_noisy=False, no_siblings=False, score_input=False, max_score=4000, labelled=args.labelled, both=args.both, fates=args.fates)
+    if args.fates:
+        (args.out / "FATES").write_text(f"{args.fates}\n")
     args.data.sort(key=lambda p: -os.path.getsize(p))
     began = time.time()
     ctx = mp.get_context("fork")

@@ -31,6 +31,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+import fates as FT
 import grow
 from sparse_rows import BH as SPARSE_BH, ClippedAdamW, add_rows, gather_sum
 import pawn_pairs as PP
@@ -515,9 +516,11 @@ class Asides(torch.nn.Module):
 
     --inside: the labeller's answer in its parts, one set of outputs per
     piece-count bucket, as the labeller's own last layers are.
+    --fate: for each man, seen from the side to move as the piece inputs are
+    (768 kinds, colours and squares), whether it is captured soon.
     """
 
-    def __init__(self, hidden, parts=0):
+    def __init__(self, hidden, parts=0, fate=False):
         super().__init__()
         # From zero, so that the network starts as it would without them and
         # no random number is drawn for them.
@@ -525,12 +528,22 @@ class Asides(torch.nn.Module):
         self.parts = parts
         if parts:
             self.inside_w, self.inside_b = layer(OUTPUT_BUCKETS * parts)
+        if fate:
+            self.fate_w, self.fate_b = layer(768)
 
     def inside(self, products, bucket, parts):
         """The share of the labeller's parts, scaled to a variance of 1 in all, that the products do not tell."""
         rows = torch.arange(len(products), device=products.device)
         told = torch.addmm(self.inside_b, products, self.inside_w.t()).view(-1, OUTPUT_BUCKETS, self.parts)[rows, bucket]
         return ((told - parts) ** 2).sum(1).mean()
+
+    def fate(self, products, pieces, pad, lost, known):
+        """The cross-entropy of a man's fate, over the men that are not kings of the positions whose game is known."""
+        there = pieces != pad
+        man = torch.where(there, pieces % 768, 0)
+        say = torch.addmm(self.fate_b, products, self.fate_w.t()).gather(1, man)
+        asked = (there & (man // 64 % 6 != TH.KING)).float() * known[:, None]
+        return (F.binary_cross_entropy_with_logits(say, lost, reduction="none") * asked).sum() / asked.sum().clamp(min=1)
 
     @torch.no_grad()
     def split(self, pairs, half, state):
@@ -674,6 +687,30 @@ class Unpacker:
         score = torch.where(flip, -score, score)
         result = torch.where(flip, 1 - result, result)
         return us, them, bucket, score, result, trusted
+
+
+def with_kings(rec):
+    """Rows of train/shuffle.py --fates as plain ones, and which men are lost [n, 32].
+
+    Their last four bytes hold the men's fates; the kings' squares that
+    belong there are read from the piece codes, the ply is left 0."""
+    sq, code, valid, _ = record_pieces(rec)
+    king = lambda c: torch.where(valid & (code == c), sq, 0).sum(1).to(torch.uint8)
+    bits = (rec[:, 28:32].long()[:, :, None] >> torch.arange(8, device=rec.device)) & 1
+    none = torch.zeros_like(rec[:, 0])
+    plain = torch.cat((rec[:, :28], torch.stack((king(TH.KING), king(6 + TH.KING), none, none), 1)), 1)
+    return plain, bits.reshape(len(rec), 32).float()
+
+
+def has_fates(path):
+    """Whether a file's rows carry fates (train/shuffle.py --fates): it is told by its folder's FATES, and its first rows must agree."""
+    said = (Path(path).parent / "FATES").exists()
+    rec = torch.from_numpy(read_records(path, 0, 1000).copy())
+    plain = bool((with_kings(rec)[0][:, 28:30] == rec[:, 28:30]).all())
+    if len(rec) and plain == said:
+        sys.exit(f"{path}: the bytes of the kings' squares {'hold them, though' if said else 'hold something else, and'} "
+                 f"there is {'a' if said else 'no'} file FATES beside it")
+    return said
 
 
 def subsample(n, limit=2_000_000):
@@ -957,6 +994,10 @@ class RecordFile:
         """The training records among records first..last, scores replaced by targets (the same in every pass)."""
         args = self.args
         data = self.marked(read_records(self.path, first, last), first)
+        ahead = getattr(args, "fates", 0)
+        if ahead:  # shuffle.py --fates: the men's fates go where the kings' squares and the ply were
+            game = read_records(self.path, first, min(last + ahead, self.rows))
+            lost = FT.fates(game, plies(game), ahead)[: last - first]
         _, target, _, keep = self.classify(data)
         if self.targets is not None:
             target = np.frombuffer(os.pread(self.targets.fileno(), (last - first) * 2, first * 2), dtype="<i2")
@@ -968,6 +1009,8 @@ class RecordFile:
             out[:, 30:32] = target[keep].view(np.uint8).reshape(-1, 2)
         else:
             out[:, 24:26] = target[keep].view(np.uint8).reshape(-1, 2)
+        if ahead:
+            out[:, 28:32] = lost[keep]
         return out
 
 
@@ -1463,8 +1506,13 @@ def main():
                          "part of its answer. Added to the loss: W x the share of them not told. The labeller says them "
                          "of the position alone, so they are free of the noise of the score that the target carries. "
                          "At 0.01 it pulls at a trained net's products 0.4 times as hard as the evaluation does")
+    ap.add_argument("--fate", type=float, metavar="W",
+                    help="with --prepared rows of train/shuffle.py --fates: the network's products must also tell, through "
+                         "a linear layer of their own that is thrown away at the end, which men are captured in the next "
+                         "plies of the game. Added to the loss: W x the cross-entropy of a man (1 pulls at a trained net's "
+                         "products 0.4 times as hard as the evaluation does). 0: the same rows without it")
     ap.add_argument("--aside-until", type=float, default=0.9, metavar="FRACTION",
-                    help="with --inside, the share of the steps after which it no longer counts")
+                    help="with --inside and --fate, the share of the steps after which they no longer count")
     ap.add_argument("--teacher-bucket-scale", metavar="S0,...,S7",
                     help="with --teacher: multiply the teacher's output by these, one per piece-count group "
                          "from 2-5 to 30-32 pieces, after it has been fitted to the scores. For targets as "
@@ -1638,6 +1686,10 @@ def main():
         if awaited:
             weights = torch.load(args.resume, map_location="cpu")
         print(f"the card is ours at {time.strftime('%H:%M:%S')}", flush=True)
+    if len({has_fates(path) for path in args.data} | {args.fate is not None}) > 1:
+        sys.exit("rows with fates (train/shuffle.py --fates) and --fate W go together; --fate 0 reads them and asks nothing")
+    if args.fate is not None and not args.prepared:
+        sys.exit("--fate needs --prepared")
     n = sum(f.train for f in files)
     epochs, chunk, load = args.epochs, args.chunk, args.chunk
     if args.piece_mix:
@@ -1747,10 +1799,12 @@ def main():
             teacher_unpack = Unpacker(teacher.king_buckets, device,
                                       (finder if same else TH.Finder(device, width, teacher_pairs)) if teacher_threats else None)
     asides = None
-    if args.inside:
-        if args.arch != "sparse" or args.eager or not n_val or teacher is None or not isinstance(teacher, SparseNet):
-            sys.exit("--inside needs --arch sparse, a --teacher of the same kind, held-out positions, and no --eager")
-        asides = Asides(args.hidden, (L2 + 1) * (1 + len(more))).to(device)
+    if args.inside and (not n_val or not isinstance(teacher, SparseNet)):
+        sys.exit("--inside needs a --teacher of --arch sparse and held-out positions")
+    if args.inside or args.fate:
+        if args.arch != "sparse" or args.eager:
+            sys.exit("--inside and --fate need --arch sparse and no --eager")
+        asides = Asides(args.hidden, (L2 + 1) * (1 + len(more)) if args.inside else 0, bool(args.fate)).to(device)
         if resumed:
             asides.load_state_dict(resumed["asides"])
     # Whether the training step is compiled and recorded as a CUDA graph (below).
@@ -1851,8 +1905,11 @@ def main():
         return out
 
     def loss_on(rec, power=2.0, teach=False, train=False, wdl=None):
+        if train and args.fate is not None:
+            rec, lost = with_kings(rec)
         us, them, bucket, score, result, trusted = unpack(rec)
-        seen, taught = ({}, []) if train and asides else (None, None)
+        seen = {} if train and asides else None
+        taught = [] if train and args.inside else None
         k = args.loss_scale or args.sigmoid_scale
         weight = (args.wdl if wdl is None else wdl) * trusted
         aim = torch.sigmoid(score / k)
@@ -1873,10 +1930,17 @@ def main():
         if train and args.over_weight != 1.0:
             loss = loss * torch.where(error > 0, args.over_weight, 1.0)
         if seen is not None:
-            parts = (torch.cat([t["parts"] for t in taught], 1) - inside_mean[bucket]) * inside_size[bucket][:, None]
-            inside = asides.inside(seen["products"], bucket, parts)
             plain = loss.mean() + penalty
-            return plain + aside_on * args.inside * inside, torch.stack((plain, inside)).detach()
+            total, told = plain, [plain]
+            if args.inside:
+                parts = (torch.cat([t["parts"] for t in taught], 1) - inside_mean[bucket]) * inside_size[bucket][:, None]
+                told.append(asides.inside(seen["products"], bucket, parts))
+                total = total + aside_on * args.inside * told[-1]
+            if args.fate:
+                known = trusted * ((rec[:, 27] & SIBLING_FLAG) == 0).float()
+                told.append(asides.fate(seen["products"], us[0] if args.threats else us, unpack.pad, lost, known))
+                total = total + aside_on * args.fate * told[-1]
+            return total, torch.stack(told).detach()
         return loss.mean() + penalty
 
     if teacher is not None:

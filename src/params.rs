@@ -899,6 +899,10 @@ params! {
     // Half the way to one scale for all numbers of men, by the results of our
     // own games: middlegame scores a little larger, endings smaller.
     f_men = 0, 0, 1;
+    // With two and more pairs of pawns locked face to face the evaluation shrinks,
+    // the more so with few pieces: by the results of our own games such a lead is
+    // worth less than its number says, whatever the fifty-move counter shows.
+    f_locked = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

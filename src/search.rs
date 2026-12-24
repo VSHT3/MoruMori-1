@@ -37,6 +37,11 @@ const CONT_NONE: usize = CONT_CLASSES * 768;
 /// average a score of the network is worth in results, counted on 10,264 games
 /// of our 1,024 wide networks at 10+0.1 (logistic fit of result to score).
 const WORTH_BY_MEN: [i32; 8] = [-50, -32, -17, -10, -2, 8, 14, 21];
+/// By pairs of locked pawns (0 to 5 and more), with eight pieces or more, kings
+/// among them, and with fewer: what a score of the network is worth beside one
+/// with open pawns, in 1/1024, by the results of 263,000 self-play positions
+/// (+/- 0.03 to 0.05 for two to four pairs, 0.06 to 0.10 for five).
+const WORTH_WHEN_LOCKED: [[i32; 6]; 2] = [[1024, 1024, 1024, 950, 920, 780], [1024, 1024, 940, 890, 770, 560]];
 /// Slots a side of a correction table; `corr_bits` says how many are used.
 const CORR_SIZE: usize = 65536;
 /// Correction tables: pawns, White's pieces, Black's pieces, minor pieces and
@@ -1499,12 +1504,16 @@ impl Worker {
         }
         match nnue::network() {
             Some(net) => {
-                let value = self.nnue.evaluate(net, pos, ply);
-                if f_men() == 0 {
-                    return value;
+                let mut value = self.nnue.evaluate(net, pos, ply);
+                if f_men() != 0 {
+                    let group = (pos.occ().count_ones() as usize - 2) / 4;
+                    value = value * (200 + WORTH_BY_MEN[group.min(7)]) / 200;
                 }
-                let group = (pos.occ().count_ones() as usize - 2) / 4;
-                value * (200 + WORTH_BY_MEN[group.min(7)]) / 200
+                if f_locked() != 0 {
+                    let few = (pos.occ() & !pos.pieces[PAWN]).count_ones() <= 7;
+                    value = value * WORTH_WHEN_LOCKED[few as usize][locked_pairs(pos).min(5) as usize] / 1024;
+                }
+                value
             }
             None => eval::evaluate(pos),
         }

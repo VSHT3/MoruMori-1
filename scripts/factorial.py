@@ -305,8 +305,11 @@ def read(sources):
 def analyse(a):
     import numpy as np
     names, flip, real, rows, chains = read(a.sources)
-    k, n = len(names), len(rows)
     plus, minus = (np.array([[int(c) for c in r[side]] for r in rows]) for side in (3, 4))
+    # A switch that was out of play in every pair has nothing to tell.
+    played = (plus != minus).any(0)
+    names, plus, minus = [n for n, p in zip(names, played) if p], plus[:, played], minus[:, played]
+    k, n = len(names), len(rows)
     result = np.array([r[5] - r[6] for r in rows], float)
     y = PAIR_ELO * result
     cost = np.where(np.isin(names, a.without.split(",")), 1e6, a.least)

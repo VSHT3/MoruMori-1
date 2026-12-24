@@ -192,7 +192,8 @@ and, for such a move, the board before and after it.
   part of the old board in the old bucket) + (piece part of the new board in
   the new bucket) + the move's threat changes, both piece parts from the
   refresh cache. Past K, where no threat reaches, new is just the second
-  piece part. Bench: 48k such steps against 15k refreshes. Turning them
+  piece part. So the old bucket's cache entry is not brought in line: the
+  few rows it lacks go, K wide, into the list with the threat changes. Bench: 48k such steps against 15k refreshes. Turning them
   into refreshes instead cost 1.5% nps.
 - **Mirror change** (or the root): rebuild = the refresh cache's piece part
   for this orientation (as before: only the pieces that differ from the

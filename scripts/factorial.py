@@ -3,7 +3,7 @@
 
   scripts/factorial.py run --engine target/tune/release/MoruMori-1 --out data/f.jsonl [--tc 5+0.05]
       [--node-time 4000] [--flip 0.75] [--on f_a,f_b] [--out-of-play f_c] [--cpus 0-3] [--seed 1] [--pairs N]
-  scripts/factorial.py analyse RUN_ID|FILE ... [--least 0.5]
+  scripts/factorial.py analyse RUN_ID|FILE ... [--least 0.5] [--without f_a,f_b] [--plan next.json]
   scripts/factorial.py simulate [--switches 45] [--pairs 27500] [--sd 3] [--mean 0] [--between 0.5] [--flip 0.75]
       [--runs 24] [--jobs 6]
 
@@ -293,7 +293,7 @@ def analyse(a):
     plus, minus = (np.array([[int(c) for c in r[side]] for r in rows]) for side in (3, 4))
     result = np.array([r[5] - r[6] for r in rows], float)
     y = PAIR_ELO * result
-    cost = np.full(k, a.least)
+    cost = np.where(np.isin(names, a.without.split(",")), 1e6, a.least)
     timed = np.array([len(r[9]) == 4 for r in rows])
     rate = np.array([math.log(r[9][0] / r[9][1] * r[9][3] / r[9][2]) for r in rows if len(r[9]) == 4])
     slower, slower_se, _ = least_squares((plus - minus)[timed].astype(float), rate)
@@ -362,8 +362,15 @@ def analyse(a):
               f"{m - charge + 1.96 * sd:+.1f} (measured effects added up: {b @ chosen:+.1f}; speed taken off: {charge:.1f})")
         print("  " + " ".join(f"{n}=1" for n, v in zip(names, chosen) if v))
     show(f"Best set, each switch asked for {a.least} Elo", on)
-    sure = np.array([t[0] - speed[i] > a.least and t[0] > 1.645 * t[1] for i, t in enumerate(table)])
+    sure = np.array([t[0] - speed[i] > cost[i] and t[0] > 1.645 * t[1] for i, t in enumerate(table)])
     show("Only those with P > 0.95", sure)
+    if a.plan:
+        # For a second run: around this set, without the switches that hardly can be worth their time.
+        lost = [names[i] for i, (m, sd, _) in enumerate(table)
+                if not on[i] and (cost[i] > a.least or m - speed[i] + 1.28 * sd < 0)]
+        gain, sd = belief.of(gain_row(on, share))
+        Path(a.plan).write_text(json.dumps(dict(on=[n for n, v in zip(names, on) if v], out_of_play=lost, pairs=n,
+                                                gain=gain - speed @ on, sd=sd), indent=1))
 
 
 # ----- The method on made-up switches -----
@@ -440,6 +447,8 @@ def main():
     n = sub.add_parser("analyse")
     n.add_argument("sources", nargs="+", help="runs on GitHub or files of `run`")
     n.add_argument("--least", type=float, default=0.5, help="Elo a switch must be worth to be taken")
+    n.add_argument("--without", default="", help="switches not to take, by commas")
+    n.add_argument("--plan", help="write what a second run needs: the set, and the switches to leave out of play")
     s = sub.add_parser("simulate")
     s.add_argument("--switches", type=int, default=45)
     s.add_argument("--pairs", type=int, default=27500)

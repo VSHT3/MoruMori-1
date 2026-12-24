@@ -43,3 +43,16 @@ What `go` understands: `depth`, `nodes` (of all threads together),
   is no answer and no time limit until `ponderhit` (the opponent played it;
   the clock starts now, and if the thinking so far was enough, the move comes
   at once) or `stop` (the opponent played something else).
+
+## In a browser
+
+`web/build.sh` builds a page to play on into `web/dist`: the engine as
+WebAssembly, on one thread, with its own network. It needs Rust and, once,
+`rustup target add wasm32-wasip1`. Then
+
+```
+cd web/dist && python3 -m http.server
+```
+
+and open <http://localhost:8000>. The browser loads about 10 MB the first time
+and keeps it. Chrome and Firefox from 114 on and Safari from 16.4 on should do.

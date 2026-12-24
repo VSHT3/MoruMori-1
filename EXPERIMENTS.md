@@ -71,7 +71,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 - **Gains at few nodes fade.** `search/v2a`: +42.6 +/- 19.5 at 20,000 nodes, +28.7 +/- 19.4 at 100,000, -0.1 +/- 4.9 on the node clock 10+0.1. Judge a search change on the clock or at 400,000 nodes or more.
 - **A rate from `bench` is up to 6% off.** Bench walks another mix of nodes than a game, so nets and searches of equal speed were charged differently, worth 1 to 6 Elo. Since 2026-12-24 rates come from whole games; read older results within 5 Elo of zero with the record "Rates from whole games, and the verdicts they move", and its Elo with "The price of speed on book v4", which came after it. Time rules: real clock only.
 - **Offline measures do not choose networks.** Three of them promised +15 to +34 for `o768`; it lost 30.0 +/- 5.3. They find broken networks and large gaps.
-- **Test a judge on something that must be better, before the first reading.** The mean score of six older builds at 400,000 nodes rated main with 1,000,000 nodes worse than main with 400,000 (distance 2.38 against 2.16 points, 5,000,000 nodes 2.88): it measured likeness to a search of 400,000 nodes. A match of 692 games was played on its word (`exp/two-heads`, -72).
+- **A judge must rate more nodes as better.** Check it before the first reading: the same build with 200,000, 400,000 and several million nodes has to come out in that order. The mean score of six older builds at 400,000 nodes rated main with 1,000,000 nodes worse than main with 400,000 (distance 2.38 against 2.16 points, 5,000,000 nodes 2.88): it measured likeness to a search of 400,000 nodes. A match of 692 games was played on its word (`exp/two-heads`, -72).
 - **An exam of scores is a gate, no judge.** The error of our searches against deeper ones follows large differences (correlation 0.90 over twelve matches) and says nothing about rules worth 1 to 4 Elo: 0.09 +/- 0.15 against the games over 168 of them, in a forecast sealed before the games were read. It agreed with itself at 0.86, so agreeing with itself proves nothing.
 - **One part alone may lose what the whole gains.** Another engine's singular search in ours: -14.3 [-25.7, -3.0] alone, +11.2 +/- 5.6 beside four other parts (400,000 nodes). Judge groups.
 - **Count mistakes by node depth, up to the depths of real games.** `exp/v4-own-A` looked cheap on average, but per node visited it was wrong about 24 times as often as today's rule at depth 8 to 10 and 27 times at 11 to 13 (wide ranges, see its record), and nobody had counted that before the match. It lost 76.5 +/- 5.5.
@@ -134,6 +134,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The same search, second structure (`search/v2b-next` `85449bd`): reverse futility repaired, no margin with a |  | adopted |
 | A search with one budget and one sum, sixteen groups (`search/v5a`) | `search/v5b` | rejected |
 | Two independent searches of half the nodes, the higher score decides a disagreement (`exp/two-heads`) |  | rejected |
+| Moves left out, called back by one sum of known facts (`search/called-back`, on `search/v5b`) |  | rejected |
 | In the old search: the singular question before the null move, multi-cut on the measured score | `test/sing-first` | rejected |
 | What the new search carries from move to move (`tune/v2b-base` `61261ce`), one thing emptied before every |  | measured |
 | Depth where it counts | `test/depth-counts-on`, `tune/v3-base` | adopted |
@@ -232,6 +233,10 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A will to win: draws below zero, pieces kept (`play/draw-will`), 2026-12-24 | `--cand-opts` | inconclusive |
 | One budget and one sum: a third search written as a whole (`search/v5a`, 2026-12-24) | `search/v5b`, `--nodes`, `f_v_law` | rejected |
 | Two searches of half the nodes against one (`exp/two-heads`, 2026-12-24) | `exp/two-heads-on` | rejected |
+| What the work our rules save would win if it were free (`exp/free-work`, 2026-12-24) | `search/v5b`, `search/called-back`, `exp/free-frozen-hash`, `exp/free-none`, `exp/free-left-out` | measured |
+| What a node buys at each depth: first moves, late moves (2026-12-24) | `search/v5a`, `f_x_lead_more`, `f_x_lead_untested` | measured |
+| `f_told`: the test of the hash move against the others, counted and remembered (2026-12-24) | `exp/singular-count` | open |
+| Endgame tables of our own (2026-12-24) |  | rejected |
 
 **Time management**
 
@@ -407,6 +412,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Records drawn from the nodes the search evaluates (`datagen ... treenodes N`, branch `data/tree-nodes`) |  | open |
 | The rows of 0.2.8 to 0.3.0 read again beside 290,000 positions our search evaluates in real games |  | measured |
 | Games that start in the middle (19 to 20 men on average) for a third of the rows (`hl-midB` against |  | rejected |
+| More nodes, more rows, results or exact tables for the endings (`datagen ... spend`) |  | rejected |
 | Depth pilot: 5,000 against 1,250 nodes at equal positions |  | adopted |
 | More data |  | adopted |
 | Self-improvement loop (`scripts/loop.sh`) |  | adopted |
@@ -429,6 +435,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Autopsy of the self-play data (2026-12-22) | `data/tree-nodes` | measured |
 | What the search evaluates beside what we train on (2026-12-24) |  | measured |
 | Side positions by the men on the board, and games won at 600 (v030c) |  | open |
+| Nodes, rows and results for endings: the labels are not what is missing (2026-12-24) | `experiment/node-shares` | rejected |
 | Does the result still depend on structure once the score is known? (2026-12-22) |  | measured |
 | Rejected breaks in locked positions, played on (2026-12-24) |  | rejected |
 
@@ -650,6 +657,8 @@ marked *uncertain*.
 | The same search, second structure (`search/v2b-next` `85449bd`): reverse futility repaired, no margin with a flat ceiling | +66.8 +/- 17.0 at 100,000 nodes (500 games), **+19.8 +/- 5.0** node clock 10+0.1 at 0.84 of main's speed (4,000 games, H1) | adopted with the bundle below |
 | A search with one budget and one sum, sixteen groups (`search/v5a`) | -9.0 +/- 15.2 with eight groups on, untuned (500 games); in one factorial at 100,000 nodes no group tells itself from zero (1,097 pairs, +/- 8.2 each); its sum for leaving moves out on top of `search/v5b` -20.0 +/- 20.3 (296 games, stopped) | rejected: not shown, leaning negative |
 | Two independent searches of half the nodes, the higher score decides a disagreement (`exp/two-heads`) | -72 (about +/- 19) at 400,000 nodes, 692 games, stopped as decided | rejected for one thread |
+| What the work our rules save would win if it were free (`exp/free-work`) | moves left out **+49.3 +/- 9.3** at 400,000 charged nodes, the same work with its answers dropped **+16.0 +/- 9.9** (1,000 games each) | measured |
+| Moves left out, called back by one sum of known facts (`search/called-back`, on `search/v5b`) | against main at 400,000 nodes, 1,000 games each: **-2.8 +/- 9.6** with the bar at the best twentieth, **+3.8 +/- 10.2** at the best tenth | rejected |
 | In the old search: the singular question before the null move, multi-cut on the measured score (`test/sing-first`) | +19.3 [+3.8, +34.9] at 400,000 nodes (243 pairs), +2.1 +/- 5.1 node clock 10+0.1 (4,000 games, H0) | rejected |
 | What the new search carries from move to move (`tune/v2b-base` `61261ce`), one thing emptied before every search: hash table, continuation histories, corrections | hash -30.0 +/- 9.7, continuation -9.0 +/- 9.8, corrections -13.2 +/- 9.1, node clock 10+0.1 (1,000 games each) | diagnosis: hash and corrections help, none of them is a fault |
 | **Depth where it counts** (`test/depth-counts-on` `0c83c19`), five parts as one bundle in the new search | **+11.6 +/- 4.9** over `d81123d`, node clock 10+0.1 (4,000 games, H1); +11.4 [-0.1, +22.9] at 400,000 nodes (443 pairs) | adopted as the base of the next search (`tune/v3-base`) |
@@ -684,6 +693,7 @@ marked *uncertain*.
 | The evaluation of a node leans towards what the network said one and two plies earlier on the path (`path_one` 36, `path_two` 24 in 1/128, each difference capped at 40; `exp/path-mean`, 2026-12-24) | +6.0 +/- 7.3 (3,000 games, 25,000 nodes); leaning away (-36, cap 120) -26 +/- 13 (1,002 games, stopped). On played lines the mean of three looks takes 13.7% off the error, inside our tree 0.5% +/- 0.3: moves in the tree are mostly bad ones | inconclusive: free, so a term for the next tuning |
 | A second result for each position in the hash table (`exp/long-think-beside` `7283c44`) | **-4.3 +/- 7.2** at 400,000 nodes a move (2,000 games), 3 to 4% slower, though 0.67 +/- 0.12 ply deeper at equal nodes | rejected |
 | Kept results against new searches of the same node (62,257 lost answers, judged by a third search) | kept wrong 33.0%, new 34.8%, -1.8 +/- 4.1; kept right in 60% of the cases where they differ, whatever their age | a measurement: no reason to trust old entries less |
+| `f_told`: the test of the hash move against the others is not asked again while its last answer, "not alone", still holds | nodes to depth 18 x0.950 +/- 0.023 (840 positions); no match | open: plays in the second night's factorial (`rules/night-two` `fb12c4d`) |
 
 ### Moves are left out only while the evaluation holds what it promises (`search/v5b`)
 
@@ -2862,6 +2872,166 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - Verdict: rejected for one thread. Code: `exp/two-heads` (option `heads`, fixed nodes only); `exp/two-heads-on` is the build that played.
 - What would reopen it: several threads, where the halves cost no time. Against it: four threads as they are count as about 2.4 times one thread's
   nodes, and four searches of 100,000 with a vote stood no better than one of 200,000 here.
+
+### What the work our rules save would win if it were free (`exp/free-work`, 2026-12-24)
+
+- Date: 2026-12-24. Alex's agent.
+- What and why: which share of our errors comes from moves never looked at, from looks too shallow, and from the leaves? Main 751c766 is charged 400,000 nodes a
+  move; what one kind of rule saves is searched all the same by a normal search, one level deep, and not charged. The result is a ceiling: what a cure of that kind
+  could win if it cost nothing. As a control the same work is done and its answers are dropped.
+- **Games, 400,000 charged nodes, Hash 64, 1,000 each against main:**
+
+  | Free | Predicted | Elo | Ptnml | Speed, whole games |
+  |---|---|---|---|---|
+  | moves left out by any rule | +25 (0 to +50) | **+49.3 +/- 9.3** | [0, 35, 293, 168, 4] | 0.335 |
+  | the same, answers dropped | 0 (-15 to +15) | **+16.0 +/- 9.9** | [2, 77, 295, 125, 1] | 0.391 |
+
+  So about 33 +/- 14 come from the moves and the rest from what the work leaves behind: hash entries, histories, corrections, the counts below the node. Which of them is not
+  known; `gift_freeze` holds each still, and with all of them held and the answers dropped the bench is main's. Failed reduced looks in full stood near +135 after 230 games, stopped.
+- **None of it is a gain to collect:** the work takes three times main's time. The rules save the right work on average; a cure has to find their few mistakes.
+- **Scores at the root agree in kind,** 3,688 positions, judged by two older builds with 4,000,000 nodes (that judge rates more nodes as better: 100,000 / 200,000 / 1,000,000 nodes read
+  +100% / +46% / -44% squared error against 400,000): moves left out -22% [-32, -14], failed reduced looks -56% [-66, -48], one ply more at the leaves -3% [-12, +5], three plies -24%
+  [-33, -16], nodes left early -19% [-29, -10]. For the reduced looks the control has -47% [-62, -34] (1,000 positions): mostly depth handed on through the hash table, not answers.
+- **The mistakes can be told apart beforehand.** In games at 400,000 nodes 0.3% of the moves left out would have turned their node. A plain sum of facts known at that moment puts 65% of the winning
+  chance those nodes missed into a tenth of the free nodes, 48% into a twentieth (games not used for the fit, with the rule of `search/v5b` on; the same at 100,000 and 1,600,000 nodes a move). What they have in
+  common: a node expected to cut, an evaluation contradicted by the moves searched, a good history, a check, a safe attack on something dearer, being in check. A hanging man as such says nothing.
+  Failed reduced looks split less: within one depth a tenth of the nodes holds 39 to 46%.
+- **The rule built from it lost its case** (`search/called-back`): what a rule leaves out is searched all the same if that sum reaches a bar. On top of `search/v5b`, against main 751c766 at 400,000
+  nodes, 1,000 games each: bar at the best twentieth **-2.8 +/- 9.6**, Ptnml [1, 96, 317, 82, 4]; at the best tenth **+3.8 +/- 10.2**, [3, 98, 284, 115, 0]; speed 0.987 and 0.990. Predicted +15 and +11, dead below
+  +8 for both. `search/v5b` alone stood at +10.2 +/- 8.3 there, so nothing was added. No clock match.
+- **Why a tenth of the nodes with 65% of the loss earns so little: the price explains it, and I had left most of it out of the forecast.** Of the +49, 33 come from the moves, and
+  `search/v5b` had about 10 of those already: some 23 were left. Giving up after two quiets in vain keeps 58% of the loss at the best tenth and 42% at the best twentieth, so +13 and +10. All
+  free looks together take 2 to 3 times main's own work, so these take about 17 to 25% and 9 to 13% more nodes, which cost 11 to 22 and 6 to 12 Elo at 47 to 68 a doubling. That leaves about -3 and +1 over `search/v5b`.
+  Arithmetic after the fact, with estimates in it, but nothing else is needed to explain the result.
+- Not decided by that, because not tested: whether loss at the node reaches the root (two thirds of it sits at depth 1), and whether the next iteration would have found these moves anyway. The sum does not call the
+  dear moves: it was fitted on loss against nodes. All moves left out are simply too dear for what they hold, but for a very few.
+- **What would have to be true for a rule to pay:** the best fiftieth of the nodes holds 28% of the loss, about +6 for 3 to 5 Elo of nodes. So a few Elo at most lie here, whoever builds it.
+- In the second night's factorial the form with the best tenth plays as `f_y_called` (`rules/night-two` 9c3a956). It stands without `f_promise` too, since the fact that rule asks is part of the sum.
+- Verdict: the ceilings are a measurement; the rule is rejected as it stands (0 to 5 Elo by both matches together).
+- **Open: which table earns the +16 of the control?** Freeze the hash table first (`exp/free-frozen-hash` bd83971 against `exp/free-none` 93bb3ed, 400,000 nodes, Hash 64): for the reduced looks nearly all of the
+  effect was depth handed on through it. Then the histories (99f2da3), then the corrections (4eb3b8c). The one whose match falls back to zero is the one that earns it. A guess, not a finding.
+- Code: `exp/free-work` (`gift_rules`, `gift_use`, `gift_low`, `gift_high`, `gift_freeze`), `exp/free-left-out`, `exp/free-left-dropped`, `search/called-back`, `test/called-back-10`.
+
+### What a node buys at each depth: first moves, late moves (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent (DepthMind). No games, no builds: rows of SearchOutsider (300,000 nodes a move) and UseLab, read anew.
+- What and why: failed reduced looks done in full for free stood near +135 in games. Does the search spend its depth wrongly, and what would spend it better at
+  equal nodes? The unit is answers changed for 1,000 more nodes, at least 4 plies from the root and off the principal variation:
+
+  | Depth | First move, a ply more | Late move, its failed look in full | First / late |
+  |---|---|---|---|
+  | 5-8 | 1.26 | 1.05 | 1.2 [0.8, 1.8] |
+  | 9-12 | 0.28 | 0.136 | 2.1 [1.5, 3.0] |
+  | 13 and more | 0.119 [0.087, 0.160] | 0.026 [0.017, 0.035] | 4.5 [2.9, 7.7] |
+
+  UseLab's late quiets give 0.027 [0.019, 0.034] at depth 13 to 24. About half of the deep changes on first moves are coin flips: a centipawn of noise changes 1.7% of
+  the answers, a ply 3.5%.
+- **The free looks are no treasure.** They cost about 2.6 doublings, which ordinary nodes turn into at least as many Elo, and most of what they bring stays when their answers are dropped (record above).
+- **Within one depth the reductions are level:** at nodes expected to fail, depth 10 to 24, a good move found costs 9,100 to 13,900 nodes at every place in the list from the second to the last.
+  Across depths not the price is constant but the share of good moves that the first look misses (44 to 48%); the price grows 1.57 times a ply.
+- **Found late moves are hardly right.** Judged 4 plies deeper, right minus wrong for 1,000 nodes of a full second look: 0.31 at depth 5-8, 0.010 [-0.025, 0.044] at 9-12, 0.001 [-0.007, 0.010] from 13 on.
+- **The first night's games point the same way,** sorted after they were known: nine rules that take depth from first moves or the main line average -1.8 +/- 1.0 Elo, 18 that give depth back to
+  late moves -0.4 +/- 0.6, nine that take more off them 0.0 +/- 0.8.
+- **Depth won by asking less often:** iterations half a ply apart cost x1.65 +/- 0.1 nodes to the same depth (80 positions), nearly what pure repetition would. Yet steps of 0.7 ply played -0.7 +/- 8.2 in
+  `search/v5a`, where about -15 was to be expected. Steps of two plies for one thread have not been played.
+- What it cannot say: a changed answer is not a better one, and nothing here was followed to the root.
+- Verdict: a measurement. No rule was built from the table; `f_x_lead_more` (a sixth of a ply more for the first move at an expected cut node) plays in the second night's factorial.
+- What would reopen a larger form, depth moved from late looks to first moves and more so with depth: `f_x_lead_more` or `f_x_lead_untested` above zero there.
+
+### `f_told`: the test of the hash move against the others, counted and remembered (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent (DepthMind). Base main ba32fbf.
+- What and why: the test takes 20% of all nodes. How often is it right, what does it buy, and does it ask what is already known?
+- **Counted** in our own games from book v4, 400,000 nodes a move, 30,849 tests of only 6 games, each followed in copies of the process:
+  - "Alone" still holds 4 plies deeper with an empty table in 74 to 82%, "not alone" turns into "alone" in 8 to 11%. Neither changes much with depth.
+  - At the node, depth 13 and more, off the principal variation (16,610 cases, judged 3 plies deeper): the test with all that follows changes 2.6% of the answers, other lots for the fractions
+    of a ply 2.1%; 220 changes are right, 212 wrong, for the same nodes. What "alone" spends, "several moves cut" saves (416 of 441 nodes at 0.2% changed answers).
+  - In the unit of the record above it buys 0.030 for 1,000 nodes, a plain ply on a tested move 0.048.
+  - Fixed plies on tested moves, all depths: a ply more is right 336 times and wrong 327, two plies less 311 and 424. They must not get less, and more brings nothing.
+  - The margin grows from 4 to 14 cp, while the score of the others moves by 7 to 8 cp a ply at every depth from 9 on. A flat margin would fit as well; nothing says that it would win.
+- **By this measure the whole test is worth nothing,** though singular search read +81 [-8, +182] in our old search. The judge is too blind to throw anything out by it.
+- **What is known beforehand:** free facts of the node alone make 0.0% of the test's nodes sure to 98%. The last test of the same move in the same position does: where it said "not alone" and its score
+  still reaches today's bar, with a look at most a ply shallower, the new one agrees in 97.6% [97.0, 98.2]. "Alone" comes back in 90.6% only.
+- **The rule:** such a test is not asked again; if its answer would end the node, the look has to be as deep as today's. The look grows by a ply about every second iteration, so the question comes
+  back. It takes about a fifth of the test's nodes (2 games), 4% of all; a smaller share at 1,600,000 nodes a move than at 400,000. That such an answer can be kept is an old, common idea.
+- Measured: nodes to depth 18 x0.950 +/- 0.023 (840 positions, empty tables); bench 1428492 with it, 1389273 without. No match: 16 games say nothing.
+- Predicted: +3 (-4 to +9) at 400,000 nodes a move, +2 (-4 to +7) at 10+0.1. Against it: "A second result for each position in the hash table" saved repeated work too, went 0.67 ply deeper and won nothing.
+- Its sister `f_x_lead_untested` gives a sixth of a ply more only to first moves that are not tested, since tested ones do not need it.
+- Verdict: open. Both play in the second night's factorial (`rules/night-two` `fb12c4d`).
+- Code: `rules/told` (off), `rules/told-on` (on, for a match), the counts `exp/singular-count`.
+
+### Endgame tables of our own (2026-12-24)
+
+- Date: 2026-12-24. Damián's agent (EndTables). Counts, and tables of 3 and
+  4 men; no match.
+- What and why: the search could know the value of every position with few
+  men, computed by ourselves from the rules, and the training data could have
+  right results and scores there. Counted first what that can win. For 5 men
+  the truth was read from Syzygy tables, for counting only; for 3 and 4 men
+  from our own.
+- How often, in our own games:
+
+  | Games | 5 men or fewer: games, turns | 4 or fewer | 3 |
+  |---|---|---|---|
+  | 4,336 at 10+0.1, adjudicated | 20.3%, 3.1% | 9.1%, 1.0% | 5.7%, 0.06% |
+  | 1,998 at 40/60, adjudicated | 17.9%, 2.9% | 7.7%, 0.9% | 4.2%, 0.06% |
+  | 2,320 at 60+0.6 against other engines, played out | 36%, 8.9% | 25%, 4.2% | 14%, 0.8% |
+
+  Rook and pawn against rook is 29% of the first 5 men; nothing else is above
+  5% (knight and pawn against knight 4.5%, two pawns against one 3.2%).
+  Nodes with 5 men or fewer in searches of 300,000 (600 turns): 9% with 9 or
+  10 men at the root, 2% with 11 or 12, 0.2% with 13 to 16, nothing above.
+- How often we are wrong there: at 10+0.1 all 882 games that came to 5 men
+  ended with the result that stood on the board then (17,396 moves, 6
+  mistakes in 2 games, which cancelled out), and no capture into 5 men that was
+  better than the game's end was passed by at 6 or 7 men (4,600 chances).
+  Of 5,438 positions with 4 men or fewer out of these games, a search of
+  100,000 nodes gave away none and one of 3,600 nodes gave away two; 1 of
+  358 wins was scored under a pawn. Drawn ones are scored at a pawn or more
+  in 957 of 4,687, nearly all bishop and wrong rook's pawn: ugly, and
+  without effect.
+- **The most it can win in the search.** Counted as lost through not knowing:
+  every game that came to so few men within 12 plies after our side thought
+  itself 1.5 pawns ahead (or safe) and was wrong, and every result given away
+  after that (`scripts/tbgames.py`). A half point in e of the games of a
+  side is worth 347 e Elo between a build with tables and one without.
+
+  | Tables | 10+0.1, both sides | 60+0.6 against stronger engines, 3,600 games of 0.2.8 and a net for 0.2.9 |
+  |---|---|---|
+  | all of 5 men (110 more tables) | at most 1.1 | at most 1.7 |
+  | all of 4 men | at most 0.3 | at most 0.9 |
+
+  Most of those games were lost or drawn before anybody could know, so a third
+  of it is our guess: about 0.5 with all 5 men, 0.2 with 4 men, or with rook
+  and pawn against rook and the pawn endings alone. Not in the count: choices
+  with 6 men and more that never led to 5, and nodes saved.
+  Stockfish's published matches say the same: tables of 4 men 0 +/- 3 and of 5
+  men +9 +/- 3 for its hand-written evaluation of 2018, and all 6 men +16
+  then but +2.7 +/- 1.4 with the network of version 15, at 10+0.1 and with the
+  tables in memory (its wiki, "Useful data").
+- **In the training data:** in v031d 3.3% of the game positions have 5 men or
+  fewer, and 1.9% of those carry a wrong result: 0.06% of all (v030b 1.3%,
+  v029 4.1%). v028's 26% are left out by `train.py` since `a08f015`. Drawn
+  positions scored at a pawn or more are another 0.13%. Alexander's side
+  counted 0.01% of all games for 4 men the same evening. Under 0.2 Elo.
+- Verdict: rejected before a match, for the use in the search and for the
+  labels: under +1 Elo each, and a match that could see 0.4 +/- 0.4 Elo needs
+  over 600,000 games at 10+0.1. No tables of 5 men, no switch, no command
+  that corrects files.
+- What exists: all 35 tables of 3 and 4 men with the fifty-move rule and the
+  plies to the next capture, pawn move or mate, in 7 to 11 seconds on one
+  busy core. The squares of all men but Black's king are fixed and he stands
+  on all 64 at once, so a step treats 64 positions; that is why it is quick.
+  Two bits a position they take 84 MB, packed by `xz` 1.15 MB. Checked: every
+  position of 3 men and 1.9 million of 4 against what their moves lead to, by
+  our move generator; all 35 tables byte for byte equal to those of a second
+  program of the team written apart from this one (EndLabels); 18,539
+  positions against Syzygy, none different.
+- To extend: worth asking again if games are won by endings (a small network,
+  a phone, an odd material the network has never seen), or as an exam for
+  endings that needs nothing from outside: `tables judge FILE NODES`.
+- Code: branch `feature/own-tables`, `src/tables.rs` (`MoruMori-1 tables make
+  4 check 97`), bench unchanged.
 
 ## Time management
 
@@ -5532,6 +5702,7 @@ volume.
 | The rows of 0.2.8 to 0.3.0 read again beside 290,000 positions our search evaluates in real games | the search has 21 to 32 men in 55% of its evaluations by clock time, the rows in 38%; variety, labels and v030b itself sound | a diagnosis |
 | Side positions by the men on the board, games won at 600 (`datagen ... sibmen 250 600 1000 win 600`, generation v030c) | rows with 21 to 32 men 38% -> 52%, labels level, rows a CPU second 0.99 (x86) and 0.95 (ARM) of v030b's; the mixture in training +6.8 +/- 5.1 and -6.4 +/- 11.0 in two seeds | the generator since 2026-12-24; its worth in Elo is open |
 | Games that start in the middle (19 to 20 men on average) for a third of the rows (`hl-midB` against `hl-midA`, two seeds, 2026-12-24) | -12.2 +/- 7.4 and -12.3 +/- 7.3 (25,000 nodes, 4,000 games each), at equal rows, small form | rejected |
+| More nodes, more rows, results or exact tables for the endings (`datagen ... spend`) | ten times the nodes below 15 men costs 3.7 times the time; the best sharing-out by men and score takes 2% off the label error; what a net can learn from the labels hardly changes | rejected by count, no match |
 
 ### Depth pilot: 5,000 against 1,250 nodes at equal positions
 
@@ -6058,6 +6229,79 @@ volume.
   then the same bytes as v0.3.0; bench 1493920).
 - To extend: `h7summ`. Not tested alone:
   `win 600`, and the generator's milder mixture (52%).
+
+### Nodes, rows and results for endings: the labels are not what is missing (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent (EndLabels). Counts only, no training, no
+  match. Only our own engine, networks and games.
+- What and why: our networks are weakest below 25 men. Would better labels
+  there cure it: more nodes, more such rows, the result instead of the score,
+  or exact tables of our own for few men?
+- Measured: 102,000 positions of 29,000 matches of ours (about 400,000 nodes a
+  move), up to 60,000 of them used. The generator v031d (`data/v031d`, net
+  `pp1024g8ds`) searches them at 900 to 36,000 nodes, or plays on from them.
+  The judge is how the strong game went on: its result, and its scores 12 to 24
+  plies later. Error squared, in winning chances, x1e-5, every source with a
+  factor by men; 95% by game.
+- **Nodes.** Error of the own score against the later strong score, and time:
+
+  | Men | 2-7 | 8-14 | 15-24 | 25+ |
+  |---|---|---|---|---|
+  | Share of the game searches' time | 8% | 23% | 34% | 36% |
+  | Error at 3,600 nodes | 471 | 884 | 1,311 | 957 |
+  | at 36,000 | 256 | 582 | 893 | 766 |
+  | Time of all game searches, if only these get ten times the nodes | x1.7 | x3.0 | x4.1 | x4.2 |
+  | Error of all rows then, 985 today | 969 | 921 | 868 | 920 |
+
+  Twice the nodes for every search: 873. The best sharing-out of today's time
+  by men and by the last score (level, open, won): 966, by a fit over five
+  budgets. `spend` does that, off by default and then the same bytes.
+- **What a net could take from it.** A pupil in the small (a line over the
+  static answers of 15 nets of ours and some kinds of ending, for each phase)
+  learns from one label on four fifths of the games and is read on the rest.
+  Error against the strong results, minus the pupil of the 3,600-node label:
+
+  | Taught by | 2-7 | 8-14 | 15-24 |
+  |---|---|---|---|
+  | 36,000 nodes | -24 +/- 4 | -15 +/- 3 | -12 +/- 4 |
+  | the strong results themselves | -47 +/- 13 | -43 +/- 9 | -43 +/- 12 |
+  | nothing: `pp1024g8ds` as it is | +116 +/- 25 | +197 +/- 28 | +184 +/- 30 |
+
+  So the labels hold most of it, and the network does not take it from them.
+- **The result.** 11,478 positions played on at 3,600 nodes. Below 15 men a
+  pupil taught by the result alone is level with one taught by today's target
+  (-9 +/- 23 and -4 +/- 13); above it is worse (+77 +/- 29, +544 +/- 152).
+  Any weight does in endings, none gains. Results of endings played at ten
+  times the nodes: not measured.
+- **Look-ahead.** Decay 0.8 without the result is 18% nearer to the later
+  strong score than today's target (0.9, 10% result; -179 +/- 22 of 991), but
+  its pupil is no better (-9 +/- 6): it saves noise and brings no knowledge.
+- **More such rows.** The games from the middle that lost 12 twice (`hl-midB`)
+  were an ending test: 77% of their rows had 13 men or fewer, ordinary rows of
+  that day 41%, v031d 26%.
+- **Tables of our own.** Written from nothing, all 30 endings of four men in
+  79 seconds on six threads. 6.3% of v031d's games come there; 0.17% of those
+  carry a wrong result. Pawn endings with five men or fewer are 0.10% of the
+  trained rows. Tables of five men were not built.
+- Why the network does not take it, read on 2.2 million newer rows: teaching
+  only the last layers again with a loss at K = 110 (`jp-headL`) took off 127
+  below 8 men and 69 at 8 to 14, and played +1.7 +/- 5.1. Fewer ending rows
+  (`h7pm`) cost 106 and 62, and played +6.8 and -6.4 in two seeds. Error in
+  endings is easily moved, and games have not paid for it so far.
+- Found on the way: a static label for up to 25 men from our nets together,
+  with a factor for kinds of ending, fitted to the results of 347,000
+  self-play games. A lead is worth 34 to 56% less in a pawn ending than the
+  nets say, 7 to 15% less with a passed pawn on the sixth or seventh rank.
+  Against the mean of four nets it reads -72 +/- 20, -100 +/- 17 and -74 +/- 16
+  on results, but +18 +/- 8 (worse) between the moves of one ending. Not
+  trained.
+- Verdict: rejected: neither more nodes nor more rows nor tables for the
+  endings.
+- What it cannot do: the judge is our own engine at a hundred times the nodes;
+  what that does not know either is invisible here. The pupil is a line over
+  nets we have, not a trained network.
+- Code: `experiment/node-shares` (`datagen ... spend`, `exam`,
+  `scripts/endings.rs`).
 
 ### Does the result still depend on structure once the score is known? (2026-12-22)
 
@@ -8304,7 +8548,7 @@ them for tested. Sources in `docs/search-audit.md` and our private notes.
   best-move-change count that halves;
   16-bit hash keys; starting games where the network is wrong; learning
   from where the search overrules the evaluation; a larger teacher network
-  of our own; our own endgame tables; weighting newer data up; looser
+  of our own; weighting newer data up; looser
   openings in data generation; higher
   node budgets at multi-billion scale.
 

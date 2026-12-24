@@ -297,7 +297,7 @@ params! {
     // not cover it. One entry a position forgets what it is written over with
     // other windows and depths: 12% of the nodes at 100,000 a move, 14% at
     // 400,000, go into questions that were answered before.
-    tt_beside = 0, 0, 1;
+    tt_beside = 1, 0, 1;
     // The rounding of a leftover fraction of a ply is drawn anew in each
     // iteration: else a move with an unlucky draw is short of a ply for ever.
     f_turn = 0, 0, 1;

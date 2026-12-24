@@ -90,6 +90,9 @@ pub struct Shared {
     /// Positions that threads are searching right now (`f_smp_wait`).
     busy: Vec<AtomicU64>,
     turns: Turns,
+    /// What the threads search together (`f_smp_team`), and its number.
+    goal: Mutex<Goal>,
+    round: AtomicU64,
 }
 
 impl Shared {
@@ -101,10 +104,63 @@ impl Shared {
             common: (threads > 1 && f_smp_share() != 0).then(|| Histories::new().into()),
             busy: (0..if threads > 1 { BUSY } else { 0 }).map(|_| AtomicU64::new(0)).collect(),
             turns: Turns::new(threads),
+            goal: Mutex::new(Goal::default()),
+            round: AtomicU64::new(0),
         })
     }
     pub fn total_nodes(&self) -> u64 {
         self.nodes.iter().map(|n| n.load(Relaxed)).sum()
+    }
+}
+
+/// One search at the root that all threads work on: whoever has its answer
+/// first sets the next one, and the others drop theirs and follow.
+#[derive(Default)]
+struct Goal {
+    round: u64,
+    depth: i32,
+    alpha: i32,
+    beta: i32,
+    delta: i32,
+    reduction: i32,
+    best: Move,
+    /// Depth, move and score of each finished iteration.
+    done: Vec<(i32, Move, i32)>,
+}
+
+impl Goal {
+    fn begin(&mut self, depth: i32, score: i32) {
+        self.depth = depth;
+        self.reduction = 0;
+        self.delta = asp_delta();
+        (self.alpha, self.beta) = (-INF, INF);
+        if depth >= 4 {
+            self.delta += score * score / 16000;
+            self.alpha = (score - self.delta).max(-INF);
+            self.beta = (score + self.delta).min(INF);
+        }
+    }
+
+    /// The next search after `v` with best move `best`.
+    fn answer(&mut self, v: i32, best: Move) {
+        self.round += 1;
+        if v <= self.alpha {
+            self.beta = self.alpha;
+            self.alpha = (v - self.delta).max(-INF);
+            self.reduction = 0;
+        } else if v >= self.beta {
+            self.best = best;
+            self.beta = (v + self.delta).min(INF);
+            self.reduction = (self.reduction + 1).min(3);
+        } else {
+            self.best = best;
+            self.done.push((self.depth, best, v));
+            return self.begin(self.depth + 1, v);
+        }
+        self.delta += self.delta / 2;
+        if self.delta > 1500 {
+            (self.alpha, self.beta) = (-INF, INF);
+        }
     }
 }
 
@@ -332,6 +388,8 @@ pub struct Worker {
     node_limit: u64,
     stopped: bool,
     node_time: u64,
+    /// The number of the goal this thread is at (`f_smp_team`).
+    round: u64,
 }
 
 /// Move a history entry towards `bonus`: steps shrink as it nears its limit.
@@ -896,6 +954,7 @@ impl Worker {
             node_limit: u64::MAX,
             stopped: false,
             node_time: 0,
+            round: 0,
         }
     }
 
@@ -1059,6 +1118,9 @@ impl Worker {
                 || (self.hard_ms != u64::MAX && self.spent_ms() >= self.hard_ms))
         {
             self.sh.stop.store(true, Relaxed);
+            self.stopped = true;
+        }
+        if f_smp_team() != 0 && self.sh.nodes.len() > 1 && self.sh.round.load(Relaxed) != self.round {
             self.stopped = true;
         }
     }
@@ -2131,6 +2193,10 @@ impl Worker {
         // The first move of the last line printed.
         let mut printed = Move::NONE;
 
+        if f_smp_team() != 0 && self.sh.nodes.len() > 1 {
+            self.team(pos, max_depth, &mut result);
+            return result;
+        }
         for depth in 1..=max_depth {
             self.root_depth = depth;
             self.seldepth = 0;
@@ -2239,6 +2305,51 @@ impl Worker {
         result
     }
 
+    /// `iterate` where all threads work on one goal at a time.
+    fn team(&mut self, pos: &Position, max_depth: i32, result: &mut SearchResult) {
+        let sh = self.sh.clone();
+        let mut known = 0;
+        loop {
+            let (depth, alpha, beta) = {
+                let g = sh.goal.lock().unwrap();
+                self.round = g.round;
+                for &(depth, best, score) in &g.done[known..] {
+                    (result.depth, result.best, result.score) = (depth, best, score);
+                    #[cfg(feature = "smp-stats")]
+                    self.log.finished.push((depth, self.nodes, self.start.elapsed().as_micros() as u64, best, score));
+                }
+                known = g.done.len();
+                if !g.best.is_none() {
+                    self.root_best = g.best;
+                }
+                self.root_depth = g.depth;
+                (g.depth - g.reduction, g.alpha, g.beta)
+            };
+            if result.depth >= max_depth {
+                break;
+            }
+            let v = self.search(pos, alpha, beta, depth.max(1), 0, false);
+            if sh.stop.load(Relaxed) {
+                break;
+            }
+            if self.stopped {
+                // Another thread had the answer first.
+                self.stopped = false;
+                self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
+                self.nmp_min_ply = 0;
+                continue;
+            }
+            let mut g = sh.goal.lock().unwrap();
+            if g.round == self.round {
+                g.answer(v, self.root_best);
+                sh.round.store(g.round, Relaxed);
+            }
+        }
+        result.best = self.root_best;
+        sh.nodes[self.id].store(self.nodes, Relaxed);
+        result.nodes = self.nodes;
+    }
+
     /// One `info` line: `line` is the principal variation (the best root
     /// move alone if empty), `bound` is "" or " lowerbound".
     fn print_info(&self, depth: i32, score: i32, bound: &str, line: &[Move]) {
@@ -2278,6 +2389,12 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
     sh.tt.new_search();
     for n in &sh.nodes {
         n.store(0, Relaxed);
+    }
+    {
+        let mut g = sh.goal.lock().unwrap();
+        *g = Goal::default();
+        g.begin(1, 0);
+        sh.round.store(0, Relaxed);
     }
     let turns = smp_turns() != 0 && workers.len() > 1;
     if turns {

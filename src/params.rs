@@ -318,6 +318,9 @@ params! {
     // until the others are done.
     f_smp_wait = 0, 0, 2;
     smp_wait_depth = 4, 1, 20;
+    // All threads work on one search at the root at a time, and whoever has
+    // its answer first sets the next one.
+    f_smp_team = 0, 0, 1;
     // With several threads, how much shallower a result must be not to
     // replace a deeper one of the same position and search.
     smp_keep = 4, 0, 8;

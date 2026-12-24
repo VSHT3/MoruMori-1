@@ -76,21 +76,35 @@ function Hint($what) {
     else { "powershell -ExecutionPolicy Bypass -File `"$dir\volunteer.ps1`" $what" }
 }
 
-# A lock is a file held open: Windows lets go of it however its owner ends, so
-# a crash or a restart never leaves the script believing it still runs.
+# A lock is a named object of Windows, gone when its owner ends in whatever
+# way, so a crash or a restart never leaves the script believing it still runs.
+function LockName($name) { "Global\morumori-$name-$($dir.ToLowerInvariant().Replace('\', '/'))" }
 function Lock($name) {
-    try { [IO.File]::Open("$dir\$name.lock", 'OpenOrCreate', 'ReadWrite', 'None') } catch [IO.IOException] { $null }
+    $new = $false
+    try { $lock = [Threading.Mutex]::new($false, (LockName $name), [ref]$new) } catch [UnauthorizedAccessException] { return $null }
+    if ($new) { $lock } else { $lock.Dispose() }
 }
 function Locked($name) {
-    if (-not (Test-Path -LiteralPath "$dir\$name.lock")) { return $false }
-    $lock = Lock $name
-    if ($lock) { $lock.Close(); return $false }
-    $true
+    $lock = $null
+    try { $there = [Threading.Mutex]::TryOpenExisting((LockName $name), [ref]$lock) }
+    catch [UnauthorizedAccessException] { return $true }   # started from an admin window
+    if ($there) { $lock.Dispose() }
+    $there
 }
 
 # What PowerShell cannot do by itself: pause a process, ask about the power,
-# keep the computer awake.
+# keep the computer awake. The compiler behind Add-Type cannot write to a path
+# with letters outside the system's alphabet, as TEMP has for some users.
 function LoadNative {
+    $temp = $env:TEMP, $env:TMP
+    $env:TEMP = $env:TMP = "$env:ProgramData\morumori-$([Guid]::NewGuid())"
+    New-Item -ItemType Directory $env:TEMP | Out-Null
+    try { Compile } finally {
+        Remove-Item -LiteralPath $env:TEMP -Recurse -Force -ErrorAction SilentlyContinue
+        $env:TEMP, $env:TMP = $temp
+    }
+}
+function Compile {
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -190,6 +204,7 @@ function Setup($name) {
         Die 'you have finished data of an older engine: run pack and send it first'
     }
     Set-Location -LiteralPath $dir
+    LoadNative
 
     $cargoHome = $env:CARGO_HOME
     if (-not $cargoHome) { $cargoHome = "$env:USERPROFILE\.cargo" }
@@ -242,9 +257,8 @@ function Setup($name) {
     Remove-Item -LiteralPath $src -Recurse -Force -ErrorAction SilentlyContinue   # a virus scanner may still be reading; the next setup clears it
     Get-ChildItem -LiteralPath $dir -Filter 'MoruMori-1-v*.exe' | Where-Object { $_.FullName -ne $bin } | Remove-Item
     Write-Host "ready: $($line.Split(' ')[2]) nodes/s on one core, bench $BENCH."
-    LoadNative
     if (-not [Native]::IsProcessorFeaturePresent(40)) {
-        Write-Host 'this processor is an older one, without AVX2: the engine plays the same games on it, only slower. Every bit helps.'
+        Write-Host 'this processor is an older one, without AVX2: the engine plays the same games on it, but several times slower.'
     }
     Write-Host "start with: $(Hint 'start')"
 }
@@ -265,8 +279,10 @@ function Start-Games($time, $threads) {
     # A window of its own, hidden: closing this one does not end it.
     $loop = Start-Process "$system\WindowsPowerShell\v1.0\powershell.exe" -WindowStyle Hidden -WorkingDirectory $dir -PassThru `
         -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$dir\volunteer.ps1`" _run $end $threads"
-    while (-not (Locked 'run')) {
-        if ($loop.WaitForExit(200)) { Die "it did not start; send $dir\run.log to $DAMIAN or Alexander" }
+    while (-not (Locked 'run') -or "$(Get-Content -LiteralPath "$dir\run.info" -ErrorAction SilentlyContinue)" -ne "$end $threads") {
+        if (-not $loop.WaitForExit(200)) { continue }
+        if (Locked 'run') { Die 'already running; see status' }
+        Die "it did not start; send $dir\run.log to $DAMIAN or Alexander"
     }
     Write-Host "running on $(Plural $threads), $(Until $end)."
     Write-Host "close this window if you like. status: $(Hint 'status')"
@@ -348,7 +364,7 @@ function Run([long]$end, [int]$threads) {
     }
     Say "end: $reason"
     Remove-Item -LiteralPath "$dir\STOP" -ErrorAction SilentlyContinue
-    $lock.Close()
+    $lock.Dispose()
 }
 
 function Status {

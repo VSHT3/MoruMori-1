@@ -1,9 +1,10 @@
 # Where MoruMori-1 runs
 
-Every line below was really run, not only compiled. The test is always the
-same: `bench` searches 24 positions, and the engine has to look at exactly
-1,389,273 positions on every system. One wrong evaluation is usually enough to
-change that number. After it the engine has to answer over UCI with two threads.
+Every line below was really run, not only compiled, with the engine of 24
+December 2026. The test is always the same: `bench` searches 24 positions, and
+this engine has to look at exactly 1,389,273 positions on every system. One
+wrong evaluation is usually enough to change that number. After it the engine
+has to answer over UCI with two threads (in a browser with its only one).
 
 "Positions a second" is for one thread. The machines are rented by the minute
 and shared, so the same file can be nearly twice as fast an hour later. In an emulator
@@ -116,6 +117,30 @@ right one. The network is in it three times, so it is 57.1 MB.
 | Intel with AVX2 | macOS 15 on an Intel Mac, cloud | 430,000 |
 | Intel, any | the same Intel Mac | 365,000 |
 | Intel, any | Rosetta on an Apple Mac | 607,000 |
+
+## Android
+
+The file for ARM64 Linux runs on Android too: the chess app only has to be able
+to load an engine of its own. A release brings it as a ZIP of its own. It was
+run on emulated phones on an Apple Mac, there also on one that manages its
+memory in pages of 16 KB, as new phones may.
+
+| Android | Pages | How it was run | Positions a second |
+|---|---|---|---|
+| 14 | 4 KB | its shell; whole games in DroidFish 1.90 | 1,125,000 |
+| 15 | 16 KB | its shell | 723,000 |
+
+## In a web browser
+
+`web/build.sh` makes a page to play on (see [using.md](using.md)). The engine is
+WebAssembly there and thinks on one thread; it is 0.4 MB, its network 10 MB
+packed.
+
+| Browser | How it was run | Positions a second |
+|---|---|---|
+| Chrome 159 | Linux on x86-64, cloud | 931,000 |
+| Firefox 162 | Linux on x86-64, cloud | 847,000 |
+| Safari 27.2 | macOS 15 on an Apple Mac, cloud | 495,000 |
 
 ## What does not run
 

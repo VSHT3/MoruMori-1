@@ -3,10 +3,11 @@
 #   sh scripts/anywhere.sh 'name for the table' path/to/MoruMori-1 [emulator ...]
 # The bench must search as many positions as everywhere else, and a game over
 # UCI with two threads must end in a move. Prints a line for the table in
-# docs/platforms.md and keeps it in anywhere/. BENCH: another expected count,
+# docs/platforms.md and keeps it in anywhere/. The expected count is the one in
+# scripts/ccrl.py, which changes with the engine's play. BENCH: another one,
 # DEPTH: a smaller bench, for slow emulators.
 set -eu
-bench=${BENCH:-1389273}
+bench=${BENCH:-$(sed -n 's/^BENCH = \([0-9]*\).*/\1/p' "$(dirname "$0")/ccrl.py")}
 name=$1 exe=$2
 shift 2
 last=$("$@" "$exe" bench ${DEPTH:-} | sed -n '$p')

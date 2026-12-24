@@ -241,6 +241,11 @@ params! {
     unseen_most = 8, 0, 24, 1.0;
     // ... and a bad history excuses less, by this for each centipawn.
     unseen_hist = 200, 0, 800, 25.0;
+    // A move that these rules leave out is called back if the sum of what is
+    // known of it (`called_back`) reaches this. Quiets after the last one that
+    // counts are asked until so many in a row have failed to.
+    call_bar = 13200, -40000, 200000, 2500.0;
+    call_tries = 2, 1, 200;
     // History below -(w per ply of effort + spare).
     hist_prune = 4456, 500, 10000, 350.0;
     hist_spare = 4840, 0, 20000, 700.0;

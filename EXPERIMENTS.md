@@ -3296,7 +3296,7 @@ volume.
 | 5000 against 1250 nodes, equal positions (depth pilot, 421M each) | +9.28 +/- 6.33 (nElo +13.06 +/- 8.91), 30k nodes, 5,842 games, SPRT 0/20 H1 | adopted (v027 generation at 5000) |
 | 0.2.9's self-play data looked through: duplicates, seeds, openings, adjudication, look-ahead, label error | sound apart from v028's false draws; a quarter of what is searched is left out because a capture is pending | a diagnosis |
 | Many quick games from one position, or many quick games, to teach the labeller (`playouts`) | 16 games of 500 nodes foretell a strong game about as well as one strong game; quick games teach 52 to 82% of it; new games are not what the labeller lacks | rejected as a source of data, kept as a tool |
-| The labeller on one row in eight of every game, and on what a labeller says 16 plies later | 40.1 +/- 5.9 off the score's error against 29.6 +/- 5.1, four averaged 43.5 +/- 6.2 | adopted for the labeller; its student is open |
+| The labeller on one row in eight of every game, and on what a labeller says 16 plies later | labeller: 40.1 +/- 5.9 off the score's error against 29.6 +/- 5.1; its student -8.4 +/- 11.3 (919 games, H0) | rejected: three better teachers, no better student |
 | Records drawn from the nodes the search evaluates (`datagen ... treenodes N`, branch `data/tree-nodes`) | 1,816 records/s against 926 with today's side positions, same machine and load; 40.8% have a capture best | open: no net trained on them |
 
 ### Depth pilot: 5,000 against 1,250 nodes at equal positions
@@ -3691,7 +3691,15 @@ volume.
   best single one 25.6 +/- 5.5, four averaged 28.3 +/- 5.8.
 - Rows beside games: tested with one game of 800 nodes from each of 160,000;
   the labellers' knowledge holds there as well as in games.
-- Verdict: no new games for the labeller. Thin the rows, train longer.
+- **The students, each the same 768 wide recipe with another teacher**, node
+  clock 10+0.1, SPRT `0 20`, all stopped early with H0: taught by a labeller
+  on the row's own score -17.7 +/- 10.4 (926 games); by the best labeller
+  above on the look-ahead score -8.4 +/- 11.3 (919); by an attention network
+  that takes 84.7 +/- 9.7 off (its correction added to the look-ahead score
+  in the currency of scores) about -5 +/- 11 (912).
+- Verdict: a labeller that knows our results better does not make a better
+  network. No new games for it either; thin rows and longer training are the
+  better labeller, if one is wanted.
 - Code: branch `data/playouts`, `MoruMori-1 playouts IN.bin OUT nodes N
   [games N]`: plays records out and writes wins, draws, losses and nodes
   beside them; goes on where it was cut short, to the same bytes. `datagen`

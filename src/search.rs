@@ -1,7 +1,7 @@
 //! Alpha-beta search: iterative deepening with aspiration windows, principal
 //! variation search, a shared transposition table and staged move ordering.
-//! One `Worker` per thread; threads cooperate only through the transposition
-//! table (Lazy SMP).
+//! One `Worker` per thread; threads cooperate through the transposition table
+//! (Lazy SMP) and through the move histories, which all of them teach.
 //!
 //! The search has one currency, effort, counted in 1/1024 of a ply. What is
 //! known about a node (its type, what the hash table says of it, where its
@@ -22,7 +22,7 @@ use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
 use crate::types::*;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
 /// One ply in the units effort is counted in.
@@ -83,6 +83,7 @@ pub struct Shared {
     pub tt: TT,
     pub stop: AtomicBool,
     pub nodes: Vec<AtomicU64>,
+    hist: Box<Histories>,
 }
 
 impl Shared {
@@ -91,6 +92,7 @@ impl Shared {
             tt: TT::new(hash_mb),
             stop: AtomicBool::new(false),
             nodes: (0..threads).map(|_| AtomicU64::new(0)).collect(),
+            hist: numbers(),
         })
     }
     pub fn total_nodes(&self) -> u64 {
@@ -177,36 +179,82 @@ pub struct SearchResult {
     pub nodes: u64,
 }
 
-/// What a thread has learned from its searches, in one piece on huge pages
-/// (`zeroed`: the alignment is `HUGE`).
+/// What the searches have taught about moves. All threads read and write the
+/// same tables, without locks: an entry is loaded and stored whole, and of two
+/// lessons at the same moment one may be lost. On huge pages (`zeroed`: the
+/// alignment is `HUGE`), as is `Own`.
 #[cfg_attr(target_os = "linux", repr(C, align(0x20_0000)))]
 #[cfg_attr(not(target_os = "linux"), repr(C, align(64)))]
 struct Histories {
     /// [side][from attacked][to attacked][from-to]
-    main: [i16; 2 * 4 * 4096],
+    main: [AtomicI16; 2 * 4 * 4096],
     /// [piece][to][captured type][to attacked]
-    capt: [i16; 12 * 64 * 7 * 2],
+    capt: [AtomicI16; 12 * 64 * 7 * 2],
+    /// [pawn hash][piece-to]
+    pawn: [AtomicI16; PAWN_HIST * 768],
+    /// [previous move's class and piece-to (+1 empty row)][piece-to]
+    cont: [AtomicI16; (CONT_NONE + 1) * 768],
+}
+
+/// What each thread keeps to itself: the first plies of its own tree, and the
+/// corrections, which add up errors until none is left. Several threads that
+/// met the same error at once would answer it several times.
+#[cfg_attr(target_os = "linux", repr(C, align(0x20_0000)))]
+#[cfg_attr(not(target_os = "linux"), repr(C, align(64)))]
+struct Own {
     /// [ply][from-to]
     low: [i16; LOW_PLIES * 4096],
-    /// [pawn hash][piece-to]
-    pawn: [i16; PAWN_HIST * 768],
-    /// [previous move's class and piece-to (+1 empty row)][piece-to]
-    cont: [i16; (CONT_NONE + 1) * 768],
     /// [table][side][hash]
     corr: [i16; CORR_TABLES * 2 * CORR_SIZE],
 }
 
+/// Tables of nothing but numbers, all zero.
+trait Numbers {}
+impl Numbers for Histories {}
+impl Numbers for Own {}
+
+fn numbers<T: Numbers>() -> Box<T> {
+    let layout = std::alloc::Layout::new::<T>();
+    // SAFETY: all fields are numbers, for which zero bytes are valid, and
+    // the memory is the global allocator's, with the type's own layout.
+    unsafe {
+        let p = zeroed(layout).cast::<T>();
+        if p.is_null() {
+            std::alloc::handle_alloc_error(layout);
+        }
+        Box::from_raw(p)
+    }
+}
+
 impl Histories {
-    fn new() -> Box<Histories> {
-        let layout = std::alloc::Layout::new::<Histories>();
-        // SAFETY: all fields are numbers, for which zero bytes are valid, and
-        // the memory is the global allocator's, with the type's own layout.
+    /// The tables as plain numbers, which the compiler can work through many
+    /// at a time.
+    ///
+    /// # Safety
+    /// No search may be running on them.
+    unsafe fn at_rest<const N: usize>(table: &[AtomicI16; N]) -> &mut [i16; N] {
+        unsafe { &mut *(table as *const [AtomicI16; N]).cast_mut().cast() }
+    }
+
+    /// Forget everything (new game). Not while a search runs.
+    fn clear(&self) {
+        // SAFETY: as above.
         unsafe {
-            let p = zeroed(layout).cast::<Histories>();
-            if p.is_null() {
-                std::alloc::handle_alloc_error(layout);
+            Self::at_rest(&self.main).fill(0);
+            Self::at_rest(&self.capt).fill(0);
+            Self::at_rest(&self.pawn).fill(0);
+            Self::at_rest(&self.cont).fill(0);
+        }
+    }
+
+    /// Before a search: what the last one taught of the from-to table counts
+    /// a little less. Not while a search runs.
+    fn fade(&self) {
+        if hist_keep() < 100 {
+            // SAFETY: as above.
+            for e in unsafe { Self::at_rest(&self.main) } {
+                *e = (*e as i32 * hist_keep() / 100) as i16;
             }
-            Box::from_raw(p)
         }
     }
 }
@@ -214,7 +262,7 @@ impl Histories {
 pub struct Worker {
     pub id: usize,
     pub sh: Arc<Shared>,
-    hist: Box<Histories>,
+    own: Box<Own>,
     stack: [Stack; MAX_PLY + SS + 4],
     nnue: Accumulators,
     pv: Vec<Move>,
@@ -242,10 +290,15 @@ pub struct Worker {
 
 /// Move a history entry towards `bonus`: steps shrink as it nears its limit.
 #[inline(always)]
-fn learn(entry: &mut i16, bonus: i32) {
+fn learned(value: i16, bonus: i32) -> i16 {
     let b = bonus.clamp(-HIST_MAX, HIST_MAX);
-    let v = *entry as i32;
-    *entry = (v + b - v * b.abs() / HIST_MAX) as i16;
+    let v = value as i32;
+    (v + b - v * b.abs() / HIST_MAX) as i16
+}
+
+#[inline(always)]
+fn learn(entry: &AtomicI16, bonus: i32) {
+    entry.store(learned(entry.load(Relaxed), bonus), Relaxed);
 }
 
 /// What a result of this depth teaches: linear, then slowly growing, and
@@ -266,7 +319,14 @@ fn main_index(stm: usize, threats: u64, mv: Move) -> usize {
 /// the continuation and pawn rows plus a piece-square index stay inside their
 /// tables by construction, and these reads are on the move-ordering path.
 #[inline(always)]
-fn hist_entry(table: &[i16], i: usize) -> i32 {
+fn hist_entry(table: &[AtomicI16], i: usize) -> i32 {
+    debug_assert!(i < table.len());
+    unsafe { table.get_unchecked(i).load(Relaxed) as i32 }
+}
+
+/// The same for a table of the thread's own.
+#[inline(always)]
+fn own_entry(table: &[i16], i: usize) -> i32 {
     debug_assert!(i < table.len());
     unsafe { *table.get_unchecked(i) as i32 }
 }
@@ -548,7 +608,7 @@ impl Picker {
             s += order_check() * at.danger.gives_check(pt, to) as i32;
             s += order_attack() * at.danger.attacks_dearer(pt, to) as i32;
             if let Some(low) = at.low {
-                s += hist_entry(&w.hist.low, low + m.from_to()) * hist_w_low() / 128;
+                s += own_entry(&w.own.low, low + m.from_to()) * hist_w_low() / 128;
             }
             self.set_score(i, s);
         }
@@ -578,11 +638,11 @@ impl Picker {
                 let piece = pos.piece_on(m.from());
                 let pt = piece * 64 + m.to();
                 pieces.add(i).write(piece as u8);
-                hist[0].add(i).write(hist_entry(&w.hist.main, main_index(pos.stm, at.danger.by_any, m)) as i16);
-                hist[1].add(i).write(hist_entry(&w.hist.pawn, at.pawns + pt) as i16);
-                hist[2].add(i).write(hist_entry(&w.hist.cont, at.rows[0] + pt) as i16);
-                hist[3].add(i).write(hist_entry(&w.hist.cont, at.rows[1] + pt) as i16);
-                hist[4].add(i).write(hist_entry(&w.hist.cont, at.rows[2] + pt) as i16);
+                hist[0].add(i).write(hist_entry(&w.sh.hist.main, main_index(pos.stm, at.danger.by_any, m)) as i16);
+                hist[1].add(i).write(hist_entry(&w.sh.hist.pawn, at.pawns + pt) as i16);
+                hist[2].add(i).write(hist_entry(&w.sh.hist.cont, at.rows[0] + pt) as i16);
+                hist[3].add(i).write(hist_entry(&w.sh.hist.cont, at.rows[1] + pt) as i16);
+                hist[4].add(i).write(hist_entry(&w.sh.hist.cont, at.rows[2] + pt) as i16);
             }
             // What the last group reads past the last move.
             pieces.add(len).cast::<[u8; GROUP]>().write([0; GROUP]);
@@ -670,10 +730,10 @@ impl Picker {
             // Quiescence does not work out what is attacked: it takes the
             // mean of both answers.
             let history = match at {
-                Some(at) => hist_entry(&w.hist.capt, capt_index(pos, at.danger.by_any, m)),
+                Some(at) => hist_entry(&w.sh.hist.capt, capt_index(pos, at.danger.by_any, m)),
                 None => {
                     let i = capt_index(pos, 0, m);
-                    (hist_entry(&w.hist.capt, i) + hist_entry(&w.hist.capt, i + 1)) / 2
+                    (hist_entry(&w.sh.hist.capt, i) + hist_entry(&w.sh.hist.capt, i + 1)) / 2
                 }
             };
             let mut s = SEE_VALUE[victim(pos, m)] * order_victim() / 16 + history;
@@ -778,7 +838,7 @@ impl Worker {
         Worker {
             id,
             sh,
-            hist: Histories::new(),
+            own: numbers(),
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
             nnue: Accumulators::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
@@ -801,13 +861,13 @@ impl Worker {
         }
     }
 
-    /// Forget everything learned (new game).
+    /// Forget everything learned (new game); the first worker does it for
+    /// what all share.
     pub fn clear(&mut self) {
-        self.hist.main.fill(0);
-        self.hist.pawn.fill(0);
-        self.hist.capt.fill(0);
-        self.hist.cont.fill(0);
-        self.hist.corr.fill(0);
+        if self.id == 0 {
+            self.sh.hist.clear();
+        }
+        self.own.corr.fill(0);
     }
 
     /// Static evaluation of `pos` (the position at `ply`) for the side to
@@ -844,11 +904,11 @@ impl Worker {
     #[inline(always)]
     fn quiet_history(&self, pos: &Position, mv: Move, at: &Lookup) -> i32 {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
-        (hist_entry(&self.hist.main, main_index(pos.stm, at.danger.by_any, mv)) * hist_w_main()
-            + hist_entry(&self.hist.pawn, at.pawns + pt) * hist_w_pawn()
-            + hist_entry(&self.hist.cont, at.rows[0] + pt) * hist_w_one()
-            + hist_entry(&self.hist.cont, at.rows[1] + pt) * hist_w_two()
-            + hist_entry(&self.hist.cont, at.rows[2] + pt) * hist_w_four())
+        (hist_entry(&self.sh.hist.main, main_index(pos.stm, at.danger.by_any, mv)) * hist_w_main()
+            + hist_entry(&self.sh.hist.pawn, at.pawns + pt) * hist_w_pawn()
+            + hist_entry(&self.sh.hist.cont, at.rows[0] + pt) * hist_w_one()
+            + hist_entry(&self.sh.hist.cont, at.rows[1] + pt) * hist_w_two()
+            + hist_entry(&self.sh.hist.cont, at.rows[2] + pt) * hist_w_four())
             / 128
     }
 
@@ -858,17 +918,18 @@ impl Worker {
         let bonus = bonus * cont_rate() / 128;
         for &row in rows {
             if row != CONT_NONE * 768 {
-                learn(&mut self.hist.cont[row + pt], bonus);
+                learn(&self.sh.hist.cont[row + pt], bonus);
             }
         }
     }
 
     fn learn_quiet(&mut self, pos: &Position, mv: Move, at: &Lookup, bonus: i32) {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
-        learn(&mut self.hist.main[main_index(pos.stm, at.danger.by_any, mv)], bonus);
-        learn(&mut self.hist.pawn[at.pawns + pt], bonus * pawn_rate() / 128);
+        learn(&self.sh.hist.main[main_index(pos.stm, at.danger.by_any, mv)], bonus);
+        learn(&self.sh.hist.pawn[at.pawns + pt], bonus * pawn_rate() / 128);
         if let Some(low) = at.low {
-            learn(&mut self.hist.low[low + mv.from_to()], bonus);
+            let e = &mut self.own.low[low + mv.from_to()];
+            *e = learned(*e, bonus);
         }
         self.learn_cont(pt, &at.rows, bonus);
     }
@@ -898,7 +959,7 @@ impl Worker {
         #[cfg(target_arch = "x86_64")]
         for slot in self.corr_slots(pos, ply) {
             use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
-            unsafe { _mm_prefetch::<_MM_HINT_T0>(self.hist.corr.as_ptr().wrapping_add(slot).cast()) };
+            unsafe { _mm_prefetch::<_MM_HINT_T0>(self.own.corr.as_ptr().wrapping_add(slot).cast()) };
         }
         #[cfg(not(target_arch = "x86_64"))]
         let _ = (pos, ply);
@@ -909,7 +970,7 @@ impl Worker {
     /// size also says how little the evaluation is to be trusted here.
     #[inline(always)]
     fn correction(&self, pos: &Position, ply: usize) -> i32 {
-        let [p, w, b, m, l, f] = self.corr_slots(pos, ply).map(|i| hist_entry(&self.hist.corr, i));
+        let [p, w, b, m, l, f] = self.corr_slots(pos, ply).map(|i| own_entry(&self.own.corr, i));
         (p * corr_pawn() + (w + b) * corr_nonpawn() + m * corr_minor() + l * corr_moves() + f * corr_moves4()) / 256 / CORR_GRAIN
     }
 
@@ -931,7 +992,7 @@ impl Worker {
         let step = diff.clamp(-128, 128) * CORR_GRAIN * share / 256;
         let limit = corr_limit() * CORR_GRAIN;
         for slot in self.corr_slots(pos, ply) {
-            let e = &mut self.hist.corr[slot];
+            let e = &mut self.own.corr[slot];
             *e = (*e as i32 + step - *e as i32 * step.abs() / limit).clamp(-limit, limit) as i16;
         }
     }
@@ -1262,7 +1323,7 @@ impl Worker {
                     if hash_main() != 0 {
                         let threats = Danger::new(pos).by_any;
                         let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hash_main() / 100;
-                        learn(&mut self.hist.main[main_index(pos.stm, threats, tt_move)], bonus);
+                        learn(&self.sh.hist.main[main_index(pos.stm, threats, tt_move)], bonus);
                     }
                 }
                 // The opponent's quiet move that allowed the cut was a poor
@@ -1341,7 +1402,7 @@ impl Worker {
             // was probably a good one, whatever the search later says.
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
                 let bonus = (-hist_swing() * swing).clamp(-1200, 1200);
-                learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+                learn(&self.sh.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             }
             // A move spared much effort that did not hurt its side deserves
             // some of it back; one that did hurt deserves less still.
@@ -1607,7 +1668,7 @@ impl Worker {
                 own += eff_tt_noisy() * tt_noisy as i32;
                 own -= eff_killer() * (mv == killer) as i32;
             } else {
-                hist = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
+                hist = hist_entry(&self.sh.hist.capt, capt_index(pos, at.danger.by_any, mv));
                 own -= hist * PLY / eff_hist_noisy();
                 own -= eff_recapture() * (previous.mv.is_noisy() && previous.mv.to() == mv.to()) as i32;
             }
@@ -1807,8 +1868,8 @@ impl Worker {
         {
             let bonus = (previous.number * upset_step()).min(upset_max());
             let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
-            learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
-            learn(&mut self.hist.pawn[previous.pawns + pt], bonus * pawn_rate() / 128);
+            learn(&self.sh.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+            learn(&self.sh.hist.pawn[previous.pawns + pt], bonus * pawn_rate() / 128);
             let rows = self.cont_rows(ply - 1);
             self.learn_cont(pt, &rows, bonus);
         }
@@ -1828,11 +1889,11 @@ impl Worker {
                 }
             } else {
                 let bonus = lesson(capt_mult(), capt_sub(), capt_max());
-                learn(&mut self.hist.capt[capt_index(pos, at.danger.by_any, best_move)], bonus);
+                learn(&self.sh.hist.capt[capt_index(pos, at.danger.by_any, best_move)], bonus);
             }
             let malus = lesson(capt_mult(), capt_sub(), capt_max());
             for &n in &noisies[..n_noisies] {
-                learn(&mut self.hist.capt[capt_index(pos, at.danger.by_any, n)], -malus);
+                learn(&self.sh.hist.capt[capt_index(pos, at.danger.by_any, n)], -malus);
             }
         }
 
@@ -1861,9 +1922,15 @@ impl Worker {
         best_score
     }
 
-    /// Iterative deepening from `pos`. `self.keys` must already hold the
-    /// hashes of the earlier game positions.
+    /// Iterative deepening from `pos` with this worker alone. `self.keys`
+    /// must already hold the hashes of the earlier game positions.
     pub fn iterate(&mut self, pos: &Position, limits: &Limits) -> SearchResult {
+        self.sh.hist.fade();
+        self.deepen(pos, limits)
+    }
+
+    /// `iterate` as one of several workers.
+    fn deepen(&mut self, pos: &Position, limits: &Limits) -> SearchResult {
         let main = self.id == 0;
         self.start = limits.start.unwrap_or_else(Instant::now);
         self.node_time = limits.node_time;
@@ -1871,13 +1938,8 @@ impl Worker {
         self.stopped = false;
         self.nmp_min_ply = 0;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
-        self.hist.low.fill(0);
+        self.own.low.fill(0);
         self.null_floor = 0;
-        if hist_keep() < 100 {
-            for e in &mut self.hist.main {
-                *e = (*e as i32 * hist_keep() / 100) as i16;
-            }
-        }
         if let Some(net) = nnue::network() {
             self.nnue.reset(net, pos);
         }
@@ -2085,6 +2147,7 @@ impl Worker {
 pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     let sh = workers[0].sh.clone();
     sh.tt.new_search();
+    sh.hist.fade();
     for n in &sh.nodes {
         n.store(0, Relaxed);
     }
@@ -2095,10 +2158,10 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
             let helper_limits = Limits { silent: true, ..Limits::default() };
             std::thread::Builder::new()
                 .stack_size(16 << 20)
-                .spawn_scoped(scope, move || h.iterate(pos, &helper_limits))
+                .spawn_scoped(scope, move || h.deepen(pos, &helper_limits))
                 .unwrap();
         }
-        let result = main.iterate(pos, limits);
+        let result = main.deepen(pos, limits);
         // "go infinite" must not answer until told to stop.
         while limits.infinite && !sh.stop.load(Relaxed) {
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -2125,9 +2188,9 @@ mod tests {
             seed ^= seed << 17;
             seed
         };
-        let mut w = Worker::new(0, Shared::new(1, 1));
-        for table in [&mut w.hist.main[..], &mut w.hist.pawn[..], &mut w.hist.cont[..]] {
-            table.iter_mut().for_each(|e| *e = (next() % (2 * HIST_MAX as u64 + 1)) as i16 - HIST_MAX as i16);
+        let w = Worker::new(0, Shared::new(1, 1));
+        for table in [&w.sh.hist.main[..], &w.sh.hist.pawn, &w.sh.hist.cont] {
+            table.iter().for_each(|e| e.store((next() % (2 * HIST_MAX as u64 + 1)) as i16 - HIST_MAX as i16, Relaxed));
         }
         let mut scored = 0;
         for _ in 0..200 {

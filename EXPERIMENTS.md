@@ -231,6 +231,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A will to win: draws below zero, pieces kept (`play/draw-will`), 2026-12-24 | `--cand-opts` | inconclusive |
 | One budget and one sum: a third search written as a whole (`search/v5a`, 2026-12-24) | `search/v5b`, `--nodes`, `f_v_law` | rejected |
 | Two searches of half the nodes against one (`exp/two-heads`, 2026-12-24) | `exp/two-heads-on` | rejected |
+| What the work our rules save would win if it were free (`exp/free-work`, 2026-12-24) | `search/v5b`, `search/called-back`, `test/called-back-10`, `exp/free-left-out`, `exp/free-left-dropped` | measured |
 
 **Time management**
 
@@ -642,6 +643,7 @@ marked *uncertain*.
 | The same search, second structure (`search/v2b-next` `85449bd`): reverse futility repaired, no margin with a flat ceiling | +66.8 +/- 17.0 at 100,000 nodes (500 games), **+19.8 +/- 5.0** node clock 10+0.1 at 0.84 of main's speed (4,000 games, H1) | adopted with the bundle below |
 | A search with one budget and one sum, sixteen groups (`search/v5a`) | -9.0 +/- 15.2 with eight groups on, untuned (500 games); in one factorial at 100,000 nodes no group tells itself from zero (1,097 pairs, +/- 8.2 each); its sum for leaving moves out on top of `search/v5b` -20.0 +/- 20.3 (296 games, stopped) | rejected: not shown, leaning negative |
 | Two independent searches of half the nodes, the higher score decides a disagreement (`exp/two-heads`) | -72 (about +/- 19) at 400,000 nodes, 692 games, stopped as decided | rejected for one thread |
+| What the work our rules save would win if it were free (`exp/free-work`) | moves left out **+49.3 +/- 9.3** at 400,000 charged nodes, the same work with its answers dropped **+16.0 +/- 9.9** (1,000 games each) | measured |
 | In the old search: the singular question before the null move, multi-cut on the measured score (`test/sing-first`) | +19.3 [+3.8, +34.9] at 400,000 nodes (243 pairs), +2.1 +/- 5.1 node clock 10+0.1 (4,000 games, H0) | rejected |
 | What the new search carries from move to move (`tune/v2b-base` `61261ce`), one thing emptied before every search: hash table, continuation histories, corrections | hash -30.0 +/- 9.7, continuation -9.0 +/- 9.8, corrections -13.2 +/- 9.1, node clock 10+0.1 (1,000 games each) | diagnosis: hash and corrections help, none of them is a fault |
 | **Depth where it counts** (`test/depth-counts-on` `0c83c19`), five parts as one bundle in the new search | **+11.6 +/- 4.9** over `d81123d`, node clock 10+0.1 (4,000 games, H1); +11.4 [-0.1, +22.9] at 400,000 nodes (443 pairs) | adopted as the base of the next search (`tune/v3-base`) |
@@ -2854,6 +2856,33 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - Verdict: rejected for one thread. Code: `exp/two-heads` (option `heads`, fixed nodes only); `exp/two-heads-on` is the build that played.
 - What would reopen it: several threads, where the halves cost no time. Against it: four threads as they are count as about 2.4 times one thread's
   nodes, and four searches of 100,000 with a vote stood no better than one of 200,000 here.
+
+### What the work our rules save would win if it were free (`exp/free-work`, 2026-12-24)
+
+- Date: 2026-12-24. Alex's agent.
+- What and why: which share of our errors comes from moves never looked at, from looks too shallow, and from the leaves? Main 751c766 is charged 400,000 nodes a
+  move; what one kind of rule saves is searched all the same by a normal search, one level deep, and not charged. The result is a ceiling: what a cure of that kind
+  could win if it cost nothing. As a control the same work is done and its answers are dropped.
+- **Games, 400,000 charged nodes, Hash 64, 1,000 each against main:**
+
+  | Free | Predicted | Elo | Ptnml | Speed, whole games |
+  |---|---|---|---|---|
+  | moves left out by any rule | +25 (0 to +50) | **+49.3 +/- 9.3** | [0, 35, 293, 168, 4] | 0.335 |
+  | the same, answers dropped | 0 (-15 to +15) | **+16.0 +/- 9.9** | [2, 77, 295, 125, 1] | 0.391 |
+
+  So about 33 +/- 14 come from the moves and the rest from what the work leaves behind: hash entries, histories, corrections, the counts below the node. Which of them is not
+  known; `gift_freeze` holds each still, and with all of them held and the answers dropped the bench is main's. Failed reduced looks in full stood near +135 after 230 games, stopped.
+- **None of it is a gain to collect:** the work takes three times main's time. The rules save the right work on average; a cure has to find their few mistakes.
+- **Scores at the root agree in kind,** 3,688 positions, judged by two older builds with 4,000,000 nodes (that judge rates more nodes as better: 100,000 / 200,000 / 1,000,000 nodes read
+  +100% / +46% / -44% squared error against 400,000): moves left out -22% [-32, -14], failed reduced looks -56% [-66, -48], one ply more at the leaves -3% [-12, +5], three plies -24%
+  [-33, -16], nodes left early -19% [-29, -10]. For the reduced looks the control has -47% [-62, -34] (1,000 positions): mostly depth handed on through the hash table, not answers.
+- **The mistakes can be told apart beforehand.** In games at 400,000 nodes 0.3% of the moves left out would have turned their node. A plain sum of facts known at that moment puts 65% of the winning
+  chance those nodes missed into a tenth of the free nodes, 48% into a twentieth (games not used for the fit, with the rule of `search/v5b` on; the same at 100,000 and 1,600,000 nodes a move). What they have in
+  common: a node expected to cut, an evaluation contradicted by the moves searched, a good history, a check, a safe attack on something dearer, being in check. A hanging man as such says nothing.
+  Failed reduced looks split less: within one depth a tenth of the nodes holds 39 to 46%.
+- Caution: that loss is counted at the node, two thirds of it at depth 1. A gate for quiets fitted in a similar way won nothing on the clock.
+- Verdict: a measurement. The rule built from it is `search/called-back` (bar at the best twentieth) and `test/called-back-10`; their matches were not finished when this was written.
+- Code: `exp/free-work` (`gift_rules`, `gift_use`, `gift_low`, `gift_high`, `gift_freeze`), `exp/free-left-out`, `exp/free-left-dropped`, `exp/free-frozen-hash`, `-histories`, `-corrections`.
 
 ## Time management
 

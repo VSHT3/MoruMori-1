@@ -147,3 +147,99 @@ fn networks_replace_each_other() {
     }
     let _ = std::fs::remove_file(other);
 }
+
+/// The first move of the line in an `info`, or of `bestmove`.
+fn first_move(line: &str) -> &str {
+    field(line, "pv").or(field(line, "bestmove")).unwrap_or_else(|| panic!("no move in '{line}'"))
+}
+
+/// Reported lines of a finished search, a group for every report of `count`
+/// lines: numbered, for different moves, best first, played by `bestmove`.
+fn groups(heard: &[String], count: usize) -> Vec<&[String]> {
+    let (best, lines) = heard.split_last().unwrap();
+    assert!(lines.len() >= count && lines.len() % count == 0, "{heard:#?}");
+    let groups: Vec<_> = lines.chunks(count).collect();
+    for group in &groups {
+        for (i, line) in group.iter().enumerate() {
+            assert_eq!(number(line, "multipv"), i as i64 + 1, "{group:#?}");
+            assert!(group[..i].iter().all(|l| first_move(l) != first_move(line)), "{group:#?}");
+        }
+    }
+    assert_eq!(first_move(best), first_move(&groups.last().unwrap()[0]), "{heard:#?}");
+    groups
+}
+
+/// The value of a score, a mate above everything else.
+fn worth(line: &str) -> i64 {
+    match field(line, "mate") {
+        Some(_) => {
+            let n = number(line, "mate");
+            n.signum() * (100_000 - n.abs())
+        }
+        None => number(line, "cp"),
+    }
+}
+
+#[test]
+fn several_lines() {
+    let mut app = App::start();
+    app.send("setoption name MultiPV value 3");
+    for threads in [1, 3] {
+        let heard = app.ask(&format!("setoption name Threads value {threads}\nposition startpos\ngo depth 9"), "bestmove");
+        let groups = groups(&heard, 3);
+        assert_eq!(groups.len(), 9);
+        for (depth, group) in groups.iter().enumerate() {
+            assert!(group.iter().all(|l| number(l, "depth") == depth as i64 + 1), "{group:#?}");
+            assert!(group.is_sorted_by_key(|l| -worth(l)), "{group:#?}");
+        }
+    }
+    // Both rooks mate at once, and no third move does.
+    let heard = app.ask("position fen 6k1/5ppp/8/8/8/8/5PPP/3RR1K1 w - - 0 1\ngo depth 6", "bestmove");
+    let last = *groups(&heard, 3).last().unwrap();
+    let mut mates = [first_move(&last[0]), first_move(&last[1])];
+    mates.sort();
+    assert_eq!((mates, worth(&last[0]), worth(&last[1])), (["d1d8", "e1e8"], 99_999, 99_999));
+    assert!(worth(&last[2]) < 99_999);
+}
+
+/// More lines than moves, one move, none; and a number that changes from
+/// one search to the next.
+#[test]
+fn as_many_lines_as_there_are_moves() {
+    let mut app = App::start();
+    app.send("setoption name MultiPV value 218");
+    for (fen, moves) in [
+        ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 20),
+        ("R6R/3Q4/1Q4Q1/4Q3/2Q4Q/Q4Q2/pp1Q4/kBNN1KB1 w - - 0 1", 218),
+        // In check, and only one move meets it.
+        ("4k3/8/8/8/8/8/4q3/r3K3 w - - 0 1", 1),
+    ] {
+        groups(&app.ask(&format!("position fen {fen}\ngo depth 3"), "bestmove"), moves);
+    }
+    let mated = app.ask("position fen R5k1/5ppp/8/8/8/8/8/6K1 b - - 0 1\ngo depth 5", "bestmove");
+    assert_eq!(mated, ["info depth 0 score mate 0", "bestmove 0000"]);
+    let stalemate = app.ask("position fen 7k/5Q2/6K1/8/8/8/8/8 b - - 0 1\ngo depth 5", "bestmove");
+    assert_eq!(stalemate, ["info depth 0 score cp 0", "bestmove 0000"]);
+    app.send("position startpos");
+    for count in [2, 5, 3] {
+        groups(&app.ask(&format!("setoption name MultiPV value {count}\ngo depth 5"), "bestmove"), count);
+    }
+    let one = app.ask("setoption name MultiPV value 1\ngo depth 5", "bestmove");
+    assert!(one.iter().all(|l| field(l, "multipv").is_none()), "{one:#?}");
+}
+
+/// Wherever a stop falls, all lines are there and `bestmove` is the first of
+/// them. A number of lines sent meanwhile counts from the next search on.
+#[test]
+fn stop_between_the_lines() {
+    let mut app = App::start();
+    app.send("setoption name Threads value 2\nsetoption name MultiPV value 4\nposition startpos moves e2e4 c7c5");
+    for pause in [20, 33, 51, 78, 94, 120, 151, 187, 222, 260] {
+        app.send("ucinewgame\nposition startpos moves e2e4 c7c5\ngo infinite");
+        std::thread::sleep(Duration::from_millis(pause / 2));
+        app.send("setoption name MultiPV value 2");
+        std::thread::sleep(Duration::from_millis(pause / 2));
+        groups(&app.ask("stop", "bestmove"), 4);
+        app.send("setoption name MultiPV value 4");
+    }
+}

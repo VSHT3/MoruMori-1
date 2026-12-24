@@ -109,6 +109,8 @@ pub struct Limits {
     pub inc: [u64; 2],
     pub movestogo: Option<u64>,
     pub infinite: bool,
+    /// Report this many root moves, each with its line (0 and 1: the best).
+    pub multi_pv: usize,
     pub overhead: u64,
     pub silent: bool,
     /// Node clock: count this many nodes, summed over all threads, as one
@@ -177,6 +179,17 @@ pub struct SearchResult {
     pub nodes: u64,
 }
 
+/// One of the best root moves (`Limits::multi_pv`), as last searched.
+struct Line {
+    depth: i32,
+    seldepth: usize,
+    score: i32,
+    /// "" or " lowerbound".
+    bound: &'static str,
+    /// Begins with the root move.
+    pv: Vec<Move>,
+}
+
 /// What a thread has learned from its searches, in one piece on huge pages
 /// (`zeroed`: the alignment is `HUGE`).
 #[cfg_attr(target_os = "linux", repr(C, align(0x20_0000)))]
@@ -233,6 +246,12 @@ pub struct Worker {
     /// best move that an unfinished iteration found.
     root_score: i32,
     root_pv: Vec<Move>,
+    /// Root moves left out: those of the better lines while a further one is
+    /// searched. The root is then searched as if there were no others, and
+    /// tells the hash table and the correction tables nothing.
+    barred: Vec<Move>,
+    /// The root move to try first while some are barred.
+    first: Move,
     start: Instant,
     hard_ms: u64,
     node_limit: u64,
@@ -793,6 +812,8 @@ impl Worker {
             root_best: Move::NONE,
             root_score: 0,
             root_pv: Vec::with_capacity(PV_W),
+            barred: Vec::new(),
+            first: Move::NONE,
             start: Instant::now(),
             hard_ms: u64::MAX,
             node_limit: u64::MAX,
@@ -1261,9 +1282,10 @@ impl Worker {
 
         // ----- What the hash table knows -----
         let excluded = self.stack[s].excluded;
-        let testing = !excluded.is_none();
+        let partial = root && !self.barred.is_empty();
+        let testing = partial || !excluded.is_none();
         let entry = if testing { None } else { self.probe(pos, ply) };
-        let tt_move = entry.map_or(Move::NONE, |e| e.mv);
+        let tt_move = if partial { self.first } else { entry.map_or(Move::NONE, |e| e.mv) };
         let previous = self.stack[s - 1];
         if !testing {
             self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
@@ -1602,7 +1624,7 @@ impl Worker {
 
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self, Some(&at)) {
-            if mv == excluded || !pos.is_legal(mv) {
+            if mv == excluded || !pos.is_legal(mv) || partial && self.barred.contains(&mv) {
                 continue;
             }
             seen += 1;
@@ -1878,6 +1900,79 @@ impl Worker {
         best_score
     }
 
+    /// One iteration at the root, in a window around `guess` that widens until
+    /// the score is inside. `first` is the best move so far.
+    fn aspire(&mut self, pos: &Position, depth: i32, guess: i32, first: Move) -> i32 {
+        self.seldepth = 0;
+        self.root_best = first;
+        if !self.barred.is_empty() {
+            self.first = first;
+            self.stack[SS].former_pv = true;
+            if !pos.in_check() {
+                let raw = self.evaluate(pos, 0);
+                self.stack[SS].static_eval = self.adjusted(pos, raw, self.correction(pos, 0));
+            }
+        }
+        let mut delta = asp_delta();
+        let (mut alpha, mut beta) = (-INF, INF);
+        if depth >= 4 {
+            delta += guess * guess / 16000;
+            alpha = (guess - delta).max(-INF);
+            beta = (guess + delta).min(INF);
+        }
+        let mut reduction = 0;
+        loop {
+            let v = self.search(pos, alpha, beta, (depth - reduction).max(1), 0, false);
+            if self.stopped {
+                return v;
+            }
+            if v <= alpha {
+                beta = (alpha + beta) / 2;
+                alpha = (v - delta).max(-INF);
+                reduction = 0;
+            } else if v >= beta {
+                beta = (v + delta).min(INF);
+                reduction = (reduction + 1).min(3);
+            } else {
+                return v;
+            }
+            delta += delta / 2;
+            if delta > 1500 {
+                alpha = -INF;
+                beta = INF;
+            }
+        }
+    }
+
+    /// The rest of an iteration whose best move has just been searched: the
+    /// best of the other root moves, the best without those two, and so on,
+    /// until there are `wanted` lines, best first. `lines` holds those of the
+    /// iteration before; the ones a stop leaves unsearched stay as they were.
+    fn further_lines(&mut self, pos: &Position, depth: i32, score: i32, wanted: usize, lines: &mut Vec<Line>) {
+        let mut old = std::mem::replace(lines, Vec::with_capacity(wanted));
+        let always_barred = self.barred.len();
+        let mut score = score;
+        loop {
+            let pv = self.pv[..self.pv_len[0]].to_vec();
+            let mv = pv[0];
+            old.retain(|l| l.pv[0] != mv);
+            self.barred.push(mv);
+            lines.push(Line { depth, seldepth: self.seldepth, score, bound: "", pv });
+            if lines.len() == wanted {
+                break;
+            }
+            let (guess, first) = old.first().map_or((0, Move::NONE), |l| (l.score, l.pv[0]));
+            score = self.aspire(pos, depth, guess, first);
+            if self.stopped {
+                break;
+            }
+        }
+        self.barred.truncate(always_barred);
+        lines.sort_by_key(|l| -l.score);
+        old.truncate(wanted - lines.len());
+        lines.append(&mut old);
+    }
+
     /// Iterative deepening from `pos`. `self.keys` must already hold the
     /// hashes of the earlier game positions.
     pub fn iterate(&mut self, pos: &Position, limits: &Limits) -> SearchResult {
@@ -1908,6 +2003,9 @@ impl Worker {
         self.root_best = legal.as_slice().first().copied().unwrap_or(Move::NONE);
         let mut result = SearchResult { best: self.root_best, score: 0, depth: 0, nodes: 0 };
         if legal.len == 0 {
+            if main && !limits.silent {
+                println!("info depth 0 score {}", if pos.in_check() { "mate 0" } else { "cp 0" });
+            }
             return result;
         }
 
@@ -1949,6 +2047,10 @@ impl Worker {
                 }
             }
         }
+        let wanted = limits.multi_pv.clamp(1, legal.len);
+        let mut lines: Vec<Line> = Vec::new();
+        // With one legal move alone there is still only this one to number.
+        let number = if limits.multi_pv > 1 { " multipv 1" } else { "" };
         let max_depth = limits.depth.unwrap_or(MAX_PLY as i32 - 2).min(MAX_PLY as i32 - 2);
         let mut stability = 0;
         let mut prev_best = Move::NONE;
@@ -1961,36 +2063,7 @@ impl Worker {
 
         for depth in 1..=max_depth {
             self.root_depth = depth;
-            self.seldepth = 0;
-            let mut delta = asp_delta();
-            let (mut alpha, mut beta) = (-INF, INF);
-            if depth >= 4 {
-                delta += result.score * result.score / 16000;
-                alpha = (result.score - delta).max(-INF);
-                beta = (result.score + delta).min(INF);
-            }
-            let mut reduction = 0;
-            let score = loop {
-                let v = self.search(pos, alpha, beta, (depth - reduction).max(1), 0, false);
-                if self.stopped {
-                    break v;
-                }
-                if v <= alpha {
-                    beta = (alpha + beta) / 2;
-                    alpha = (v - delta).max(-INF);
-                    reduction = 0;
-                } else if v >= beta {
-                    beta = (v + delta).min(INF);
-                    reduction = (reduction + 1).min(3);
-                } else {
-                    break v;
-                }
-                delta += delta / 2;
-                if delta > 1500 {
-                    alpha = -INF;
-                    beta = INF;
-                }
-            };
+            let score = self.aspire(pos, depth, result.score, result.best);
             debug_assert_eq!(self.keys.len(), game_len);
             // A partly searched iteration still counts if it found a new best move.
             result.best = self.root_best;
@@ -1999,17 +2072,38 @@ impl Worker {
                 // played and the score a GUI adjudicates on belong together.
                 if main && !limits.silent && result.depth > 0 && result.best != printed {
                     let line: &[Move] = if self.root_pv.first() == Some(&result.best) { &self.root_pv } else { &[] };
-                    self.print_info(depth, self.root_score, " lowerbound", line);
+                    if wanted > 1 {
+                        let pv = if line.is_empty() { vec![result.best] } else { line.to_vec() };
+                        lines.retain(|l| l.pv[0] != result.best);
+                        lines.insert(0, Line { depth, seldepth: self.seldepth, score: self.root_score, bound: " lowerbound", pv });
+                        self.print_lines(&lines[..wanted]);
+                    } else {
+                        self.print_info(depth, self.seldepth, number, self.root_score, " lowerbound", line);
+                    }
                 }
                 break;
             }
             result.score = score;
             result.depth = depth;
+            if wanted > 1 {
+                self.further_lines(pos, depth, score, wanted, &mut lines);
+                (result.best, result.score) = (lines[0].pv[0], lines[0].score);
+            }
+            let score = result.score;
 
             if main {
                 if !limits.silent {
-                    self.print_info(depth, score, "", &self.pv[..self.pv_len[0]]);
-                    printed = self.pv[..self.pv_len[0]].first().copied().unwrap_or(self.root_best);
+                    if wanted > 1 {
+                        self.print_lines(&lines);
+                        printed = result.best;
+                    } else {
+                        self.print_info(depth, self.seldepth, number, score, "", &self.pv[..self.pv_len[0]]);
+                        printed = self.pv[..self.pv_len[0]].first().copied().unwrap_or(self.root_best);
+                    }
+                }
+                // While further lines were searched.
+                if self.stopped {
+                    break;
                 }
                 if result.best == prev_best {
                     stability += 1;
@@ -2060,9 +2154,16 @@ impl Worker {
         result
     }
 
+    fn print_lines(&self, lines: &[Line]) {
+        for (i, l) in lines.iter().enumerate() {
+            self.print_info(l.depth, l.seldepth, &format!(" multipv {}", i + 1), l.score, l.bound, &l.pv);
+        }
+    }
+
     /// One `info` line: `line` is the principal variation (the best root
-    /// move alone if empty), `bound` is "" or " lowerbound".
-    fn print_info(&self, depth: i32, score: i32, bound: &str, line: &[Move]) {
+    /// move alone if empty), `bound` is "" or " lowerbound", `number` is ""
+    /// or says which of several lines it is.
+    fn print_info(&self, depth: i32, seldepth: usize, number: &str, score: i32, bound: &str, line: &[Move]) {
         let ms = self.start.elapsed().as_millis().max(1) as u64;
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         let nodes = self.sh.total_nodes();
@@ -2082,8 +2183,7 @@ impl Worker {
             pv = format!(" {}", self.root_best.to_uci());
         }
         println!(
-            "info depth {depth} seldepth {} score {score_str}{bound} nodes {nodes} nps {} hashfull {} time {ms} pv{pv}",
-            self.seldepth,
+            "info depth {depth} seldepth {seldepth}{number} score {score_str}{bound} nodes {nodes} nps {} hashfull {} time {ms} pv{pv}",
             nodes * 1000 / ms,
             self.sh.tt.hashfull(),
         );
@@ -2104,7 +2204,7 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
     let result = std::thread::scope(|scope| {
         for h in helpers {
             h.keys.clone_from(&main.keys);
-            let helper_limits = Limits { silent: true, ..Limits::default() };
+            let helper_limits = Limits { silent: true, multi_pv: limits.multi_pv, ..Limits::default() };
             std::thread::Builder::new()
                 .stack_size(16 << 20)
                 .spawn_scoped(scope, move || h.iterate(pos, &helper_limits))

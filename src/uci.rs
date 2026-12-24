@@ -25,6 +25,9 @@ const DEFAULT_HASH: usize = 256;
 /// about 16.
 const DEFAULT_OVERHEAD: u64 = 30;
 
+/// The most legal moves a position can have.
+const MOST_LINES: usize = 218;
+
 pub struct Engine {
     pub pos: Position,
     /// Hashes of the game positions before `pos`, for repetition detection.
@@ -46,6 +49,8 @@ pub struct Engine {
     clock_period: u64,
     clock_to_go: u64,
     running: Option<JoinHandle<()>>,
+    /// Lines to report (UCI `MultiPV`).
+    multi_pv: usize,
 }
 
 impl Engine {
@@ -66,6 +71,7 @@ impl Engine {
             clock_period: 0,
             clock_to_go: 0,
             running: None,
+            multi_pv: 1,
         }
     }
 
@@ -156,6 +162,7 @@ impl Engine {
     pub fn go_async(&mut self, mut limits: Limits) {
         self.halt();
         self.shared.stop.store(false, Relaxed);
+        limits.multi_pv = self.multi_pv;
         let clock = self.node_clock(&mut limits);
         let (pos, history, workers) = (self.pos, self.history.clone(), self.workers.clone());
         let handle = std::thread::Builder::new()
@@ -291,6 +298,7 @@ pub fn run() {
                 println!("option name Hash type spin default {DEFAULT_HASH} min 1 max 1048576");
                 println!("option name Threads type spin default 1 min 1 max 512");
                 println!("option name Move Overhead type spin default {DEFAULT_OVERHEAD} min 0 max 5000");
+                println!("option name MultiPV type spin default 1 min 1 max {MOST_LINES}");
                 println!("option name EvalFile type string default <built-in>");
                 println!("option name NodeTime type spin default 0 min 0 max 100000");
                 #[cfg(feature = "tune")]
@@ -323,6 +331,8 @@ pub fn run() {
                     ("hash", Ok(mb)) => engine.resize(mb.clamp(1, 1_048_576), engine.threads),
                     ("threads", Ok(t)) => engine.resize(engine.hash_mb, t.clamp(1, 512)),
                     ("move overhead", Ok(ms)) => engine.overhead = ms.min(5000) as u64,
+                    // For the next search: the one that runs goes on.
+                    ("multipv", Ok(n)) => engine.multi_pv = n.clamp(1, MOST_LINES),
                     ("nodetime", Ok(rate)) => {
                         engine.halt();
                         engine.node_time = rate.min(100_000) as u64;

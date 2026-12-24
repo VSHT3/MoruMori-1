@@ -508,3 +508,37 @@ fn upcoming_repetition_matches_trying_every_move() {
     }
     assert!(checked > 20_000 && found > 1_000, "checked {checked}, found {found}");
 }
+
+/// `playouts`: neither the number of threads nor being cut short in the
+/// middle of an entry changes a byte, and a file made with other settings
+/// is not continued.
+#[test]
+fn playouts_go_on_to_the_same_bytes() {
+    let mut records: Vec<u8> = Vec::new();
+    for pos in random_positions(400, 77).iter().filter(|p| !p.in_check()).step_by(9).take(24) {
+        records.extend_from_slice(&crate::datagen::pack(pos, 0, 0));
+    }
+    let dir = std::env::temp_dir().join(format!("morumori-playouts-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_string();
+    std::fs::write(path("in.bin"), &records).unwrap();
+    let play = |out: &str, more: &[&str]| {
+        let mut args = vec![path("in.bin"), path(out)];
+        args.extend("nodes 60 games 3 seed 5".split(' ').map(String::from));
+        args.extend(more.iter().map(|s| s.to_string()));
+        crate::playouts::play(&args)
+    };
+    play("one", &["threads", "1"]).unwrap();
+    let whole = std::fs::read(path("one")).unwrap();
+    assert_eq!(whole.len(), crate::playouts::HEADER + 24 * crate::playouts::ENTRY);
+    for entry in whole[crate::playouts::HEADER..].chunks_exact(crate::playouts::ENTRY) {
+        assert_eq!(entry[..3].iter().map(|&n| n as u32).sum::<u32>(), 3, "every game has one result");
+    }
+
+    std::fs::write(path("cut"), &whole[..crate::playouts::HEADER + 7 * crate::playouts::ENTRY + 3]).unwrap();
+    play("cut", &["threads", "4"]).unwrap();
+    assert!(std::fs::read(path("cut")).unwrap() == whole, "a run cut short ends in other bytes");
+
+    assert!(play("cut", &["threads", "4", "win", "900"]).is_err(), "other settings, same file");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

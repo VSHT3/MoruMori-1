@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 
 pub const ENTRY: usize = 8;
-const HEADER: usize = 32;
+pub const HEADER: usize = 32;
 /// Records played between two writes of OUT.
 const BATCH: usize = 4096;
 
@@ -101,7 +101,7 @@ pub fn run(args: &[String]) {
     }
 }
 
-fn play(args: &[String]) -> Result<(), String> {
+pub fn play(args: &[String]) -> Result<(), String> {
     let (Some(input), Some(output)) = (args.first(), args.get(1)) else {
         return Err("usage: MoruMori-1 playouts IN.bin OUT nodes N [games N] [threads T] [first A] [count C] [seed S] [win N]".into());
     };

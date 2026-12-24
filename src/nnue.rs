@@ -148,9 +148,19 @@ static NETWORK: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
 #[cfg(embedded_net)]
 static EMBEDDED: &[u8] = include_bytes!(env!("MORUMORI_BUNDLED_NET"));
 
+#[cfg(test)]
+thread_local! {
+    /// A network for the test on this thread alone: the others go on without.
+    pub static TEST_NETWORK: std::cell::Cell<Option<&'static Network>> = const { std::cell::Cell::new(None) };
+}
+
 /// The active network, if one is loaded.
 #[inline(always)]
 pub fn network() -> Option<&'static Network> {
+    #[cfg(test)]
+    if let Some(net) = TEST_NETWORK.get() {
+        return Some(net);
+    }
     unsafe { NETWORK.load(Relaxed).as_ref() }
 }
 
@@ -839,7 +849,7 @@ impl Accumulators {
             e.sub[1] = (prev.piece_on(to) as u8, to as u8);
             e.n_sub = 2;
         } else if mv.is_castle() {
-            let (rook_from, rook_to) = if mv.flag() == KING_CASTLE { (to + 1, to - 1) } else { (to - 2, to + 1) };
+            let (rook_from, rook_to) = prev.castling_rook(mv);
             let rook = make_piece(us, ROOK);
             e.sub[1] = (rook, rook_from as u8);
             e.add[1] = (rook, rook_to as u8);

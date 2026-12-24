@@ -323,6 +323,7 @@ class SparseNet(Net):
         return t + self.qat * (torch.round(t * scale) / scale - t).detach()
 
     def head(self, a, b, bucket, activity=False):
+        # Shape and scales are Stockfish's at our size (docs/netformat.md).
         h = self.hidden // 2
         a, b = a.clamp(0, 1), b.clamp(0, 1)
         x = self.rounded(torch.cat((a[:, :h] * a[:, h:], b[:, :h] * b[:, h:]), dim=1), 127)

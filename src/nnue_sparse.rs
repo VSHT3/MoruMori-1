@@ -14,7 +14,9 @@
 //! piece-count bucket has its own three layers.
 //!
 //! The shape and its scales are Stockfish's at our size (`docs/netformat.md`
-//! compares them); code, training and weights are our own.
+//! compares them); code, training and weights are our own. Two rows in one
+//! instruction (`rows_into` and its AVX-512 form) is an idea that Stockfish,
+//! Berserk and Gaiachess have too.
 //!
 //! Everything is integer arithmetic that every version (AVX2 with or
 //! without VNNI, NEON, plain Rust) computes exactly alike, and that

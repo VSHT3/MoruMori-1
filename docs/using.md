@@ -35,7 +35,8 @@ the computer has cores to spare, and a quarter to half of the free memory.
   off, and play no more games at once than there are cores for all threads.
 - It has no opening book and no endgame tablebases, so there is nothing to
   switch off. Use the openings and the adjudication of your app.
-- It plays standard chess only, not Chess960.
+- It plays standard chess and Chess960 (`UCI_Chess960`), no other variant. Its
+  network has learned from standard chess only.
 - Besides `Hash` it takes about 50 to 100 MB of memory.
 - `Move Overhead` can stay at 30. If it still loses on time, please open an
   issue with the time control and the app.
@@ -76,6 +77,7 @@ UCI options, as a chess app shows them:
 | `MultiPV` | How many of the best moves to show, each with its score and line (default 1, at most 218). More lines cost depth, so leave it at 1 for games. |
 | `Ponder` | Tells the engine that the app may let it think on the opponent's time. Nothing else changes: the app starts and ends that thinking. |
 | `UCI_ShowWDL` | Shows beside every score how many of 1000 such games the side to move wins, draws and loses (`score cp 78 wdl 503 496 1`). The numbers come from 4,000 games of our own versions against each other at 60 seconds and 0.6 a move, by score and number of men; against other opponents or at other speeds more games are decided. For display only: the engine does not play by them. |
+| `UCI_Chess960` | Plays Chess960 (Fischer random chess): the king and rooks castle from wherever they start, castling is written as the king taking its own rook (`f1h1`), and `KQkq` in a position mean the outermost rooks. Chess apps set it themselves (default off). Normal chess is the same with it, but for the way castling is written. |
 | `Move Overhead` | Milliseconds kept back on every move for the app and the system (default 30, at most 5000). What a slow app takes beyond that, the engine measures during the game and plans with, so there is no need to raise it. |
 | `EvalFile` | A network file to use instead of the built-in one; `<none>` switches to the hand-written evaluation. |
 | `NodeTime` | For testing only: when set, the engine counts that many nodes as one millisecond and keeps its own clock for the game, so a match on the clock is immune to machine load. Leave it at 0. |

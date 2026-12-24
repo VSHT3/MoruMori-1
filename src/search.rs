@@ -1294,7 +1294,7 @@ impl Worker {
             if best > -MATE_IN_MAX {
                 if in_check {
                     // One sound evasion found: quiet alternatives rarely matter.
-                    if !mv.is_noisy() && tried >= 2 {
+                    if !mv.is_noisy() && tried >= 2 && !(pv_node && f_l_evade() != 0) {
                         break;
                     }
                 } else {
@@ -1349,6 +1349,18 @@ impl Worker {
         best.max(least)
     }
 
+    /// Whether the quiet move into `pos` threw the evaluation by more than half
+    /// a pawn, at an end of the main line no deeper than the iteration.
+    fn restless(&mut self, pos: &Position, ply: usize) -> bool {
+        let previous = self.stack[ply + SS - 1];
+        if previous.mv.is_noisy() || previous.static_eval == NO_SCORE || ply as i32 > self.root_depth || pos.in_check() {
+            return false;
+        }
+        let raw = self.evaluate(pos, ply);
+        let now = self.adjusted(pos, raw, self.correction(pos, ply));
+        (now + previous.static_eval).abs() > 50
+    }
+
     /// The hash move against all others: they are searched alone to half the
     /// depth, asked only whether one of them comes within a margin of the
     /// hash score. The answer is how far the best of them fell short (above
@@ -1378,7 +1390,10 @@ impl Worker {
         cut_node: bool,
     ) -> i32 {
         if depth <= 0 {
-            return self.qsearch(pos, alpha, beta, ply);
+            if !(f_l_restless() != 0 && beta - alpha > 1 && self.restless(pos, ply)) {
+                return self.qsearch(pos, alpha, beta, ply);
+            }
+            depth = 1;
         }
         self.pv_len[ply] = 0;
         self.nodes += 1;
@@ -1687,7 +1702,9 @@ impl Worker {
 
         // No hash move at a node expected to matter: search shallower first.
         if depth >= 4 && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing {
-            depth -= 1;
+            // Without a move, but not unknown: all of them failed here.
+            let known = pv_node && f_l_confirm() != 0 && entry.is_some_and(|e| e.bound == BOUND_UPPER && e.depth >= depth - 1);
+            depth -= !known as i32;
         }
 
         // ----- The hash move against the others -----
@@ -1777,6 +1794,7 @@ impl Worker {
             }
             seen += 1;
             let quiet = !mv.is_noisy();
+            let prunable = prunable && !(pv_node && seen <= 3 && f_l_rival() != 0);
             if quiet && seen as i32 > few && prunable && best_score > -MATE_IN_MAX {
                 picker.skip_quiets = true;
                 continue;
@@ -1900,6 +1918,9 @@ impl Worker {
                 if spared > 0 {
                     let kept = eff_pv_share() * pv_node as i32 + eff_ttpv_share() * (former_pv && !pv_node) as i32;
                     spared -= spared * kept / 128;
+                }
+                if pv_node && !root && f_l_theirs() != 0 {
+                    spared += if ply & 1 == 1 { -PLY / 4 } else { PLY / 4 };
                 }
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32

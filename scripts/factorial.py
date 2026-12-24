@@ -305,8 +305,8 @@ def judge(plus, minus, shares, y, earlier, cost, seed=1):
 
 
 def read(sources):
-    """Rows of all chains; the switches must be the same."""
-    files, setting, rows = [], None, []
+    """Rows of all chains. A run may know switches that an earlier one did not have yet: those were off."""
+    files, heads, rows = [], [], []
     with tempfile.TemporaryDirectory() as tmp:
         for source in sources:
             if source.isdigit():
@@ -315,16 +315,20 @@ def read(sources):
                 files += sorted(Path(where).glob("chain-*/factorial.jsonl"))
             else:
                 files.append(Path(source))
-        for chain, path in enumerate(files):
-            head, *lines = path.read_text().splitlines()
-            head = json.loads(head)
-            if setting not in (None, (head["names"], head["node_time"] == 0)):
-                sys.exit(f"{path}: other switches or another kind of clock than in {files[0]}")
-            setting = head["names"], head["node_time"] == 0
-            q = head["flip"]
-            company = tuple(0 if n in head["out_of_play"] else q / 2 + (1 - q) * (n in head["on"]) for n in head["names"])
-            rows += [[chain, *json.loads(line), float(head["tc"].split("+")[0]), company] for line in lines]
-    return *setting, rows, len(files)
+        texts = [path.read_text().splitlines() for path in files]
+    heads = [json.loads(text[0]) for text in texts]
+    names = list(dict.fromkeys(n for head in heads for n in head["names"]))
+    if len({head["node_time"] == 0 for head in heads}) > 1:
+        sys.exit("runs on the node clock and on the real clock do not go together")
+    for chain, (head, text) in enumerate(zip(heads, texts)):
+        place = {n: i for i, n in enumerate(head["names"])}
+        q = head["flip"]
+        company = tuple(0 if n in head["out_of_play"] or n not in place else q / 2 + (1 - q) * (n in head["on"]) for n in names)
+        for line in text[1:]:
+            k, opening, plus, minus, *rest = json.loads(line)
+            plus, minus = ("".join(bits[place[n]] if n in place else "0" for n in names) for bits in (plus, minus))
+            rows.append([chain, k, opening, plus, minus, *rest, float(head["tc"].split("+")[0]), company])
+    return names, heads[0]["node_time"] == 0, rows, len(files)
 
 
 def analyse(a):

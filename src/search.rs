@@ -33,7 +33,7 @@ const CONT_CLASSES: usize = 2;
 /// Continuation-history row used when there is no previous move.
 const CONT_NONE: usize = CONT_CLASSES * 768;
 /// Behind it: one row for each piece type and square the last man left.
-const CONT_ROWS: usize = CONT_NONE + 1 + 6 * 64;
+const CONT_ROWS: usize = CONT_NONE + 1 + 6 * 64 + 4096;
 /// Slots a side of a correction table; `corr_bits` says how many are used.
 const CORR_SIZE: usize = 65536;
 /// Correction tables: pawns, White's pieces, Black's pieces, minor pieces and
@@ -301,6 +301,10 @@ pub struct Worker {
     /// Quiescence has already tried a quiet check on the path to this node
     /// (`f_t_check`): one is all it gets.
     check_spent: bool,
+    shadow: Vec<i16>,
+    lab_lot: u64,
+    lab_file: Option<std::fs::File>,
+    pub lab_cuts: [[u64; 6]; 3],
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -605,7 +609,66 @@ fn reach(c: usize, pt: usize, sq: usize, occ: u64) -> u64 {
     if pt == PAWN { pawn_attacks(c, sq) } else { piece_attacks(pt, sq, occ) }
 }
 
-type Rows = [usize; 4];
+/// Lab: what the last move changed.
+#[derive(Default)]
+struct Facts {
+    some: bool,
+    lost: u64,
+    moved: u64,
+    hit: u64,
+    left: u64,
+    opened: u64,
+}
+
+impl Facts {
+    fn new(pos: &Position, last: Move, by_any: u64) -> Facts {
+        if last.is_none() {
+            return Facts::default();
+        }
+        let (them, occ) = (pos.stm ^ 1, pos.occ());
+        let (from, to) = (last.from(), last.to());
+        let pt = pos.piece_on(to) % 6;
+        let old = reach(them, if last.is_promo() { PAWN } else { pt }, from, occ);
+        let new = reach(them, pt, to, occ);
+        let mut opened = 0;
+        for p in [BISHOP, ROOK, QUEEN] {
+            let mut bb = pos.piece_bb(them, p) & !bit(to);
+            while bb != 0 {
+                let sq = pop_lsb(&mut bb);
+                opened |= reach(them, p, sq, occ) & !reach(them, p, sq, occ | bit(from));
+            }
+        }
+        Facts { some: true, lost: old & !by_any, moved: bit(to), hit: new & !old, left: bit(from), opened }
+    }
+    fn of(&self, pos: &Position, mv: Move) -> usize {
+        if !self.some {
+            return 0;
+        }
+        let (us, occ, from, to) = (pos.stm, pos.occ(), bit(mv.from()), bit(mv.to()));
+        let pt = pos.piece_on(mv.from()) % 6;
+        let old = reach(us, pt, mv.from(), occ);
+        let there = reach(us, pt, mv.to(), occ ^ from);
+        let new = there & !old & !from;
+        let theirs = pos.colors[us ^ 1];
+        let b = |x: bool, n: usize| (x as usize) << n;
+        b(self.lost & (to | new & theirs) != 0, 0)
+            | b(self.moved & new != 0, 1)
+            | b(self.hit & from != 0, 2)
+            | b(self.hit & new & pos.colors[us] != 0, 3)
+            | b(self.left & to != 0 || pt != PAWN && old & !reach(us, pt, mv.from(), occ | self.left) & to != 0, 4)
+            | b(self.opened & from != 0, 5)
+            | b(self.lost & to != 0, 6)
+            | b(self.opened & new & pos.colors[us] != 0, 7)
+    }
+}
+
+unsafe extern "C" {
+    fn fork() -> i32;
+    fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+    fn _exit(code: i32) -> !;
+}
+
+type Rows = [usize; 5];
 
 /// Where to read the histories of the moves of one node.
 struct Lookup {
@@ -616,6 +679,7 @@ struct Lookup {
     pawns: usize,
     /// Row of the table for the first plies, if this node is among them.
     low: Option<usize>,
+    facts: Facts,
 }
 
 /// What a node knows that can move a quiet up or down its list (`nudge_quiets`).
@@ -1196,6 +1260,10 @@ impl Worker {
             stopped: false,
             node_time: 0,
             check_spent: false,
+            shadow: vec![0; 16 * 768],
+            lab_lot: std::env::var("LAB_LOT").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
+            lab_file: std::env::var("LAB_FILE").ok().map(|f| std::fs::OpenOptions::new().create(true).append(true).open(f).unwrap()),
+            lab_cuts: [[0; 6]; 3],
         }
     }
 
@@ -1205,6 +1273,7 @@ impl Worker {
         self.hist.pawn.fill(0);
         self.hist.capt.fill(0);
         self.hist.cont.fill(0);
+        self.shadow.fill(0);
         self.hist.corr.fill(0);
     }
 
@@ -1228,8 +1297,11 @@ impl Worker {
 
     #[inline(always)]
     fn lookup(&self, pos: &Position, ply: usize) -> Lookup {
+        let danger = Danger::new(pos);
+        let facts = Facts::new(pos, self.stack[ply + SS - 1].mv, danger.by_any);
         Lookup {
-            danger: Danger::new(pos),
+            danger,
+            facts,
             rows: self.cont_rows(ply),
             // Without the pawn history nothing is ever written to its first row.
             pawns: if f_z_pawn_hist() != 0 { 0 } else { (pos.pawn_hash as usize % PAWN_HIST) * 768 },
@@ -1241,7 +1313,13 @@ impl Worker {
     fn cont_rows(&self, ply: usize) -> Rows {
         let s = ply + SS;
         let [one, two, four] = [1, 2, if f_z_four() != 0 { 2 } else { 4 }].map(|back| self.stack[s - back].cont * 768);
-        [one, two, four, if f_h_origin() != 0 { self.stack[s - 1].origin * 768 } else { CONT_NONE * 768 }]
+        let (o, c) = (self.stack[s - 1].origin, self.stack[s - 1].cont);
+        let exact = if o == CONT_NONE || c == CONT_NONE {
+            CONT_NONE
+        } else {
+            CONT_NONE + 1 + 384 + ((((o - CONT_NONE - 1) * 64 + c % 64) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 52) as usize
+        };
+        [one, two, four, if f_h_origin() != 0 { o * 768 } else { CONT_NONE * 768 }, exact * 768]
     }
 
     /// What all tables together say of a quiet move.
@@ -1277,6 +1355,7 @@ impl Worker {
         }
         if f_h_origin() != 0 && rows[3] != CONT_NONE * 768 {
             learn(&mut self.hist.cont[rows[3] + pt], bonus);
+            learn(&mut self.hist.cont[rows[4] + pt], bonus);
         }
     }
 
@@ -1291,6 +1370,8 @@ impl Worker {
             learn(&mut self.hist.low[low + mv.from_to()], bonus);
         }
         self.learn_cont(pt, &at.rows, bonus);
+        let f = at.facts.of(pos, mv);
+        learn(&mut self.shadow[(f & 15) * 768 + pt], bonus);
     }
 
     #[inline(always)]
@@ -1863,6 +1944,84 @@ impl Worker {
         let score = self.search(pos, bar - 1, bar, look, ply, cut_node);
         (self.stack[s], self.stack[s + 1]) = kept;
         (bar - score, score)
+    }
+
+    /// Lab: a copy of the process asks every quiet move, by a search three
+    /// plies shallower, whether it beats alpha, and writes a row for each.
+    #[allow(clippy::too_many_arguments)]
+    #[cold]
+    #[inline(never)]
+    fn ask(&mut self, pos: &Position, at: &Lookup, alpha: i32, depth: i32, ply: usize, cut_node: bool, tt: Move, killer: Move) {
+        use std::io::Write;
+        unsafe {
+            let pid = fork();
+            if pid != 0 {
+                let mut status = 0;
+                waitpid(pid, &mut status, 0);
+                return;
+            }
+        }
+        (self.node_limit, self.hard_ms, self.lab_lot) = (u64::MAX, u64::MAX, 0);
+        let s = ply + SS;
+        let last = self.stack[s - 1];
+        let start = self.nodes;
+        let id = (pos.hash ^ start) as u32;
+        let clip = |x: i32| x.clamp(-32000, 32000) as i16;
+        let mut rows: Vec<[i16; 24]> = Vec::new();
+        let mut moves = Vec::new();
+        for &m in pos.legal_moves().as_slice() {
+            if m.is_noisy() {
+                continue;
+            }
+            let (from, to) = (m.from(), m.to());
+            let pt = pos.piece_on(from) % 6;
+            let pp = pos.piece_on(from) * 64 + to;
+            let c = |i: usize| self.hist.cont[at.rows[i] + pp];
+            let f = at.facts.of(pos, m);
+            let bonus = at.danger.stake(pt, from, to) * order_threat() / 32
+                + order_check() * at.danger.gives_check(pt, to) as i32
+                + order_attack() * at.danger.attacks_dearer(pt, to) as i32;
+            rows.push([
+                id as i16,
+                (id >> 16) as i16,
+                depth as i16,
+                cut_node as i16,
+                clip(last.number),
+                last.mv.is_noisy() as i16 | (last.static_eval == NO_SCORE) as i16 * 2 | last.mv.is_none() as i16 * 4,
+                clip(self.stack[s].static_eval - alpha),
+                (m == tt) as i16 | (m == killer) as i16 * 2 | tt.is_none() as i16 * 4 | tt.is_noisy() as i16 * 8,
+                self.hist.main[main_index(pos.stm, at.danger.by_any, m)],
+                self.hist.pawn[at.pawns + pp],
+                c(0),
+                c(1),
+                c(2),
+                c(3),
+                c(4),
+                self.shadow[(f & 15) * 768 + pp],
+                f as i16,
+                clip(bonus / 2),
+                pt as i16,
+                0,
+                clip(ply as i32),
+                clip(last.spared),
+                (last.mv.0 >> 12) as i16,
+                (pos.piece_on(last.mv.to()) % 6) as i16,
+            ]);
+            moves.push(m);
+        }
+        for (row, &m) in rows.iter_mut().zip(&moves) {
+            let next = self.play(pos, m, ply);
+            self.stack[s].number = 2;
+            self.stack[s].spared = 0;
+            let score = -self.search(&next, -alpha - 1, -alpha, (depth - 3).max(1), ply + 1, true);
+            row[19] = (score > alpha) as i16;
+            if self.stopped || self.nodes - start > 400_000 {
+                unsafe { _exit(0) };
+            }
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(rows.as_ptr().cast::<u8>(), rows.len() * 48) };
+        let _ = self.lab_file.as_mut().unwrap().write_all(bytes);
+        unsafe { _exit(0) }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2447,6 +2606,17 @@ impl Worker {
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
         self.keys.push(pos.hash);
+        if self.lab_lot != 0
+            && !pv_node
+            && !testing
+            && !in_check
+            && !root
+            && (3..=9).contains(&depth)
+            && alpha.abs() < MATE_IN_MAX
+            && (pos.hash ^ self.nodes).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 20 & 0xFF_FFFF < (1 << 24) / self.lab_lot
+        {
+            self.ask(pos, &at, alpha, depth, ply, cut_node, tt_move, killer);
+        }
         while let Some(mv) = picker.next(pos, self, Some(&at)) {
             if mv == excluded || !pos.is_legal(mv) || partial && self.barred.contains(&mv) {
                 continue;
@@ -2936,6 +3106,16 @@ impl Worker {
             // before it. A cutoff the evaluation did not foresee says more.
             let unforeseen = !in_check && static_eval <= alpha_before;
             let lesson = |mult, sub, max| lesson(depth + unforeseen as i32 * hist_surprise(), mult, sub, max);
+            let band = if depth <= 2 { 0 } else if depth <= 5 { 1 } else { 2 };
+            let c = &mut self.lab_cuts[band];
+            c[0] += 1;
+            c[1] += (tried == 1) as u64;
+            if !best_move.is_noisy() && best_move != tt_move {
+                c[2] += 1;
+                c[3] += (n_quiets == 0) as u64;
+                c[4] += n_quiets as u64;
+            }
+            c[5] += n_quiets as u64;
             if !best_move.is_noisy() {
                 self.stack[s].killer = best_move;
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
@@ -3288,6 +3468,7 @@ impl Worker {
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;
+        println!("info string lab {:?}", self.lab_cuts);
         if main {
             result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));
         }
@@ -3399,7 +3580,8 @@ mod tests {
                 let row = |n: u64| (n as usize % CONT_ROWS) * 768;
                 let at = Lookup {
                     danger: Danger::new(&pos),
-                    rows: [row(next()), row(next()), row(next()), row(next())],
+                    rows: [row(next()), row(next()), row(next()), row(next()), row(next())],
+                    facts: Facts::default(),
                     pawns: (next() as usize % PAWN_HIST) * 768,
                     low: None,
                 };

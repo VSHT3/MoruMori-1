@@ -138,8 +138,8 @@ fn networks_replace_each_other() {
         .filter(|name| !name.is_empty())
         .unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/nets/MoruMori-1.nnue"));
     let mut bytes = std::fs::read(bundled).unwrap();
-    let middle = bytes.len() / 4;
-    bytes[middle..middle + 100_000].reverse();
+    // Rows of pieces for nearly every place of the king.
+    bytes[64..5_000_000].reverse();
     let other = std::env::temp_dir().join(format!("MoruMori-1-test-{}.nnue", std::process::id()));
     std::fs::write(&other, bytes).unwrap();
     let other = other.to_str().unwrap();

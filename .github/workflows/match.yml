@@ -66,6 +66,12 @@ on:
         options: [node, real]
         required: false
         default: node
+      rate:
+        description: "How the candidate's NodeTime is measured: games (its speed beside the baseline in whole games, gha_match.py speed-ratio) or bench"
+        type: choice
+        options: [games, bench]
+        required: false
+        default: games
 permissions:
   contents: read
 defaults:
@@ -138,6 +144,7 @@ jobs:
       BASE_BENCH: ${{ inputs.base_bench }}
       THREADS: ${{ inputs.threads }}
       CLOCK: ${{ inputs.clock }}
+      RATE: ${{ inputs.clock == 'real' && 'none' || inputs.equal_nodes == 'true' && 'equal' || inputs.rate }}
       OUT: ${{ github.workspace }}/out
     steps:
       - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
@@ -146,6 +153,7 @@ jobs:
           path: lane
           sparse-checkout: |
             scripts/gha_match.py
+            scripts/speed_games.txt
             .github/actions/look
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -220,9 +228,20 @@ jobs:
             echo "${side^^}_RATE=$(( (nps + 500) / 1000 ))" >> "$GITHUB_ENV"
             echo "$side:"; cat "$RUNNER_TEMP/$side.nps"
           done
-          if [[ ${{ inputs.equal_nodes }} == true ]]; then
-            echo "NEW_RATE=$(( ($(python3 lane/scripts/gha_match.py median-nps < "$RUNNER_TEMP/base.nps") + 500) / 1000 ))" >> "$GITHUB_ENV"
-          fi
+      - name: The candidate's rate
+        # Bench is another mix of nodes than a game and was up to 3% off
+        # between two networks. The baseline keeps its bench, the candidate
+        # gets that times how fast it is beside the baseline in whole games,
+        # with this match's load and hash: a minute and a half.
+        run: |
+          case $RATE in
+            equal) echo "NEW_RATE=$BASE_RATE" >> "$GITHUB_ENV" ;;
+            games)
+              nps=$(python3 lane/scripts/gha_match.py speed-ratio new/target/release/MoruMori-1 base/target/release/MoruMori-1 \
+                --new-nps "$NEW_NPS" --base-nps "$BASE_NPS" --tc "$TC" --hash "$HASH_MB" --threads "$THREADS" --boards "$GAMES_AT_ONCE" --shard "$SHARD")
+              echo "new: bench $NEW_NPS, in games $nps; base: $BASE_NPS"
+              echo "NEW_RATE=$(( (nps + 500) / 1000 ))" >> "$GITHUB_ENV" ;;
+          esac
           echo "T3=$(date +%s)" >> "$GITHUB_ENV"
       - name: Games
         run: |
@@ -285,7 +304,7 @@ jobs:
             -each tc=${GUI_TC:-$TC} timemargin=$MARGIN option.Hash=$HASH_MB option.Threads=$THREADS \
             -resign movecount=3 score=600 -draw movenumber=34 movecount=8 score=20 \
             -event "MoruMori-1 $NAME $WORDS $TC shard $SHARD/$SHARDS new=$NEW_REF@$NEW_RATE base=$BASE_REF@$BASE_RATE" \
-            -pgnout file=$OUT/games.pgn append=true \
+            -pgnout file=$OUT/games.pgn append=true nodes=true nps=true \
             -concurrency $GAMES_AT_ONCE -recover -ratinginterval 0 > /dev/null 2>&1 < /dev/null &
       # What `gha_match.py watch` reads: the log after each tenth of the games.
       - uses: ./lane/.github/actions/look
@@ -320,7 +339,7 @@ jobs:
         run: |
           python3 lane/scripts/gha_match.py summarize --log "$OUT/fastchess.log" --pgn "$OUT/games.pgn" \
             --out "$OUT/summary.json" --name "$NAME" --run-id "$GITHUB_RUN_ID" --tc "$TC" --seed "$SEED" \
-            --cpu "$CPU" --nproc "$NPROC" --concurrency "$GAMES_AT_ONCE" --threads "$THREADS" --clock "$CLOCK" \
+            --cpu "$CPU" --nproc "$NPROC" --concurrency "$GAMES_AT_ONCE" --threads "$THREADS" --clock "$CLOCK" --rate "$RATE" \
             --seconds "{\"setup\": $((T1 - T0)), \"build\": $((T2 - T1)), \"bench\": $((T3 - T2)), \"games\": $((T4 - T3))}" \
             --shard "$SHARD" --shards "$SHARDS" --pairs "$PAIRS" --start "$START" --hash "$HASH_MB" \
             --new-ref "$NEW_REF" --new-sha "$(git -C new rev-parse HEAD)" --new-net "$NEW_NET" \

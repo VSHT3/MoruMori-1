@@ -4,11 +4,13 @@
   scripts/gha_match.py dispatch --name NAME --new REF --base REF \
       --new-bench N --base-bench N [--new-net URL|FILE|-] [--base-net ...] \
       [--tc 60+0.6] [--hash 256] [--shards 20] [--pairs 50] [--seed S] [--equal-nodes] \
-      [--threads 1] [--real-clock]
+      [--threads 1] [--real-clock] [--rate games|bench]
   scripts/gha_match.py combine RUN_ID [RUN_ID ...] [--elo0 0 --elo1 20]
   scripts/gha_match.py watch RUN_ID [--elo0 0 --elo1 20] [--dry-run]
   scripts/gha_match.py stats LL LD DD+WL WD WW [--elo0 0 --elo1 20]
   scripts/gha_match.py tally [--elo0 0 --elo1 20] LOG ...
+  scripts/gha_match.py speed-ratio NEW BASE ...   (run by each shard and each host of lane 2)
+  scripts/gha_match.py played PGN ...
   scripts/gha_match.py summarize ...     (run by the workflow in each shard)
 
 dispatch starts the workflow (one job per shard, each playing `pairs` game
@@ -21,7 +23,9 @@ speed: for experiments, never to accept a change. --threads gives each side
 that many search threads (games at a time = CPUs / threads). --real-clock
 plays on the wall clock, without NodeTime and with nothing else running
 beside the games: for several threads, because the node clock adds up the
-nodes of all threads and cannot see how they shared the processor. combine downloads every shard's summary,
+nodes of all threads and cannot see how they shared the processor. --rate
+says how the new side's node rate is measured: `games` (the default) by
+speed-ratio, `bench` by its own bench, as before 2026-12-24. combine downloads every shard's summary,
 adds the pentanomials and prints Elo, normalised Elo and the SPRT LLR as
 fastchess computes them (model=normalized, alpha = beta = 0.05). stats does
 the same for counts given on the command line, in fastchess's Ptnml(0-2)
@@ -34,6 +38,12 @@ there. Runs of different threads or clocks are never added up. If the bounds are
 the cap. tally does the sums for any set of fastchess logs, finished or not
 (the second lane stops itself with it). The Elo of a match that stopped early
 leans towards the verdict: use it for the decision, never publish it.
+
+speed-ratio measures how fast NEW is as a share of BASE when they play: in
+seats of whole games, on the node clock, every board busy. bench cannot say
+it: another net walks another mix of nodes there. played says how fast
+the two were in the games themselves, from PGNs with nodes, beside what they
+were charged: the check on speed-ratio, printed for every match.
 """
 import argparse
 import datetime
@@ -48,10 +58,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 WORKFLOW = "match.yml"
 NET_RELEASE = "nets-test"
+CLOCK_MS = 7000  # a side's clock in speed_ratio: three seats a board take under two minutes
+GAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "speed_games.txt")
 
 
 # Statistics, ported from fastchess v1.8.3 (src/matchmaking/sprt/sprt.cpp and
@@ -267,6 +280,7 @@ def summarize(a):
                  "nps": a.base_nps, "node_time": a.base_rate},
         "games": n, "wins": w, "losses": l, "draws": d,
         "ptnml": [int(x) for x in ptnml[-1]], "time_losses": time_losses,
+        "rate": a.rate, "speed_played": played([a.pgn]) if os.path.exists(a.pgn) else None,
         "cpu": a.cpu, "nproc": a.nproc, "concurrency": a.concurrency, "seconds": json.loads(a.seconds),
     }
     with open(a.out, "w") as f:
@@ -278,6 +292,184 @@ def median_nps(text):
     """Median nps of `bench` outputs (one per line: '<nodes> nodes <nps> nps')."""
     v = sorted(int(m) for m in re.findall(r"(\d+) nps", text))
     return v[len(v) // 2]
+
+
+class Player:
+    """An engine under UCI on the node clock, for speed_ratio."""
+
+    def __init__(self, path, rate, a):
+        self.p = subprocess.Popen([path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+        for name, value in (("Hash", a.hash), ("Threads", a.threads), ("NodeTime", rate)):
+            self.say(f"setoption name {name} value {value}")
+
+    def say(self, line):
+        self.p.stdin.write(line + "\n")
+
+    def until(self, word):
+        """Read up to the line that starts with word; nodes and ms of the last info."""
+        nodes = ms = 0
+        for line in self.p.stdout:
+            if line.startswith(word):
+                return nodes, ms
+            if line.startswith("info depth"):
+                words = line.split()
+                nodes, ms = (int(words[words.index(k) + 1]) for k in ("nodes", "time"))
+        raise RuntimeError(f"{self.p.args[0]} ended before it said {word}")
+
+    def think(self, position, clock):
+        """(nodes, seconds) of one move. The engine names its nodes only up to
+        the last finished look, so they are its speed there times the time."""
+        self.say(position)
+        self.say("isready")
+        self.until("readyok")
+        t = time.perf_counter()
+        self.say(clock)
+        nodes, ms = self.until("bestmove")
+        took = time.perf_counter() - t
+        return (nodes / ms * 1000 * took if ms else nodes), took
+
+
+def go_line(tc, ply):
+    """The match's clock made CLOCK_MS long, as fastchess sends it before
+    the ply-th move of a game. The engine takes the time only once a game and
+    keeps the node clock itself."""
+    if "/" in tc:
+        moves = int(tc.split("/")[0])
+        return f"go wtime {CLOCK_MS} btime {CLOCK_MS} movestogo {moves - ply // 2 % moves}"
+    seconds, inc = (float(x) for x in tc.split("+"))
+    inc = round(CLOCK_MS * inc / seconds)
+    return f"go wtime {CLOCK_MS + inc} btime {CLOCK_MS + inc} winc {inc} binc {inc}"
+
+
+def speed_ratio(a):
+    """How fast `new` is, as a share of `base`, when they play: nodes a second
+    over whole games, under the load of the match. Each board has both
+    engines with the match's hash. They take the same seat of a recorded game
+    and think in turns before each of its moves, each on its own node clock
+    (at its bench speed) and with the table of its last move. So the
+    positions are the same, but each spends its time on them as it does in a
+    game; at equal nodes a move the ratio is up to 4% off between builds with
+    different clock rules, because the opening runs slower than the endgame.
+    As many boards as games, all busy until the last is done. A clock is
+    played as one of CLOCK_MS, so that whole games fit: the ratio is the
+    same within 1% at 10+0.1 and 60+0.6. Prints the nodes a second to charge `new`:
+    the base's bench times the ratio."""
+    with open(GAMES) as f:
+        games = [line.split(" moves ") for line in f if not line.startswith("#")]
+    seats = [(fen, moves.split()[:240], side) for side in (0, 1) for fen, moves in games]
+    random.Random(1).shuffle(seats)
+    count = a.seats * a.boards
+    mine = [seats[(a.shard * count + i) % len(seats)] for i in range(count)]
+    todo = [[] for _ in range(a.boards)]
+    for seat in sorted(mine, key=lambda s: -len(s[1])):  # boards of about equal length
+        min((t for t in todo if len(t) < a.seats), key=lambda t: sum(len(s[1]) for s in t)).append(seat)
+    done, failed, open_boards = [], [], [a.boards]
+
+    def board(k):
+        players = []
+        try:
+            players += [Player(path, (nps + 500) // 1000 * a.threads, a)
+                        for path, nps in ((a.new, a.new_nps), (a.base, a.base_nps))]
+            turn = k
+            for i in range(sys.maxsize):
+                fen, moves, side = todo[k][i % a.seats]
+                sums = [[0.0, 0.0], [0.0, 0.0]]
+                for player in players:
+                    player.say("ucinewgame")
+                for ply in range(side, len(moves), 2):
+                    position = f"position fen {fen} moves {' '.join(moves[:ply])}"
+                    for who in (turn % 2, 1 - turn % 2):
+                        nodes, took = players[who].think(position, go_line(a.tc, ply))
+                        sums[who][0] += nodes
+                        sums[who][1] += took
+                    turn += 1
+                    if i >= a.seats and not open_boards[0] or failed:
+                        return
+                if i < a.seats:
+                    done.append(sums)
+                if i == a.seats - 1:
+                    with lock:
+                        open_boards[0] -= 1
+                    if not open_boards[0]:
+                        return
+        except Exception as e:
+            failed.append(e)
+        finally:
+            for player in players:
+                player.p.kill()
+
+    lock = threading.Lock()
+    start = time.monotonic()
+    boards = [threading.Thread(target=board, args=(k,)) for k in range(a.boards)]
+    for b in boards:
+        b.start()
+    for b in boards:
+        b.join()
+    if failed:
+        sys.exit(f"speed-ratio: {failed}")
+    ratio, error = ratio_of(done)
+    print(f"{len(done)} seats in games, {a.boards} boards at once, Hash {a.hash}, {time.monotonic() - start:.0f} s: "
+          f"new / base {ratio:.4f} +/- {error:.4f}", file=sys.stderr)
+    print(round(a.base_nps * ratio))
+
+
+def ratio_of(games):
+    """Nodes a second of the first over those of the second, summed over
+    games [[nodes, seconds], [nodes, seconds]], and the 95% margin (jackknife)."""
+    total = [[sum(g[side][i] for g in games) for i in (0, 1)] for side in (0, 1)]
+
+    def log_ratio(g=((0, 0), (0, 0))):
+        (n, t), (m, u) = ((total[side][0] - g[side][0], total[side][1] - g[side][1]) for side in (0, 1))
+        return math.log(n / t / (m / u))
+
+    without = [log_ratio(g) for g in games]
+    mean = sum(without) / len(without)
+    error = math.sqrt(sum((x - mean) ** 2 for x in without) * (len(without) - 1) / len(without))
+    ratio = math.exp(log_ratio())
+    return ratio, CI95 * error * ratio
+
+
+def played(paths):
+    """How fast new was in the games of these PGNs (written with nodes), as a
+    share of base: (ratio, its 95% margin, the ratio charged by the node
+    clock or None, games). None if they hold no nodes."""
+    games, charged = [], []
+    for path in paths:
+        for game in re.split(r"\n(?=\[Event )", open(path, encoding="utf-8", errors="replace").read()):
+            head, _, body = game.partition("\n\n")
+            moves = re.findall(r"\{[^}]*? ([\d.]+)s, n=(\d+), nps=(\d+)", body.replace("\n", " "))
+            if len(moves) < 20:
+                continue
+            new_first = ('[White "new"]' in head) != bool(re.search(r'\[FEN "\S+ b ', head))
+            # The nodes are those of the last finished look, so speed times time.
+            sides = [[sum(float(t) * int(nps) or int(n) for t, n, nps in moves[k::2]),
+                      sum(float(t) for t, _, _ in moves[k::2])] for k in (0, 1)]
+            if not all(t and n for n, t in sides):
+                continue
+            games.append(sides if new_first else sides[::-1])
+            rates = re.search(r" new=\S+@(\d+) base=\S+@(\d+)", head)
+            if rates and int(rates[1]):
+                charged.append(math.log(int(rates[1]) / int(rates[2])))
+    if len(games) < 2:
+        return None
+    return *ratio_of(games), math.exp(sum(charged) / len(charged)) if charged else None, len(games)
+
+
+def speed_line(speeds):
+    """One line for the results of played(), a match's shards or hosts."""
+    total = sum(s[3] for s in speeds)
+    ratio = math.exp(sum(s[3] * math.log(s[0]) for s in speeds) / total)
+    error = math.sqrt(sum((s[3] * s[1]) ** 2 for s in speeds)) / total
+    line = f"Speed in the games: new / base {ratio:.4f} +/- {error:.4f}"
+    if all(s[2] for s in speeds):
+        charged = math.exp(sum(s[3] * math.log(s[2]) for s in speeds) / total)
+        line += f"; charged {charged:.4f}, {100 * (charged / ratio - 1):+.1f}%"
+    return line
+
+
+def played_cmd(a):
+    speeds = [s for s in (played([p]) for p in a.pgns) if s]
+    print(speed_line(speeds) if speeds else "Speed in the games: no nodes in the PGNs")
 
 
 # Local side.
@@ -354,6 +546,8 @@ def dispatch(a):
         fields["threads"] = a.threads
     if a.real_clock:
         fields["clock"] = "real"
+    if a.rate != "games":
+        fields["rate"] = a.rate
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
     cmd = ["workflow", "run", WORKFLOW]
     if a.ref:
@@ -467,6 +661,9 @@ def combine(a):
         print(f"Finished shards: time losses new {tl['new']} base {tl['base']}; "
               + (f"NodeTime new {rates['new']} base {rates['base']}; " if clock == "node" else "")
               + f"CPUs: {'; '.join(cpus)}")
+        speeds = [s["speed_played"] for s in whole if s.get("speed_played")]
+        if speeds:
+            print(speed_line(speeds) + f" (rate by {first.get('rate', 'bench')})")
     forfeits = sum(s.get("forfeits", 0) for s in shards)
     if forfeits:
         print(f"Shards cut off: {forfeits} time losses")
@@ -494,6 +691,8 @@ def main():
     d.add_argument("--equal-nodes", action="store_true", help="both sides at the baseline's node rate")
     d.add_argument("--threads", default=1, type=int, help="search threads of each side")
     d.add_argument("--real-clock", action="store_true", help="the wall clock instead of the node clock")
+    d.add_argument("--rate", choices=("games", "bench"), default="games",
+                   help="how the new side's NodeTime is measured: speed-ratio on positions from games, or its bench")
     d.set_defaults(func=dispatch)
 
     c = sub.add_parser("combine", help="combine the shards of one or more runs")
@@ -528,6 +727,21 @@ def main():
     m = sub.add_parser("median-nps", help="median nps of bench outputs on stdin")
     m.set_defaults(func=lambda a: print(median_nps(sys.stdin.read())))
 
+    q = sub.add_parser("speed-ratio", help="nodes a second to charge the new build, given the base's")
+    q.add_argument("new")
+    q.add_argument("base")
+    for k in ("new-nps", "base-nps", "hash", "boards"):
+        q.add_argument(f"--{k}", required=True, type=int)
+    q.add_argument("--tc", required=True)
+    q.add_argument("--threads", type=int, default=1)
+    q.add_argument("--shard", type=int, default=0, help="which seats come first")
+    q.add_argument("--seats", type=int, default=3, help="seats a board, 20 to 40 seconds each")
+    q.set_defaults(func=speed_ratio)
+
+    o = sub.add_parser("played", help="how fast the two were in the games of PGNs with nodes")
+    o.add_argument("pgns", nargs="+")
+    o.set_defaults(func=played_cmd)
+
     z = sub.add_parser("summarize", help="(workflow) one shard's summary.json")
     for k in ("log", "pgn", "out", "name", "run-id", "tc", "seed", "cpu", "seconds",
               "new-ref", "new-sha", "new-net", "base-ref", "base-sha", "base-net"):
@@ -537,6 +751,7 @@ def main():
         z.add_argument(f"--{k}", required=True, type=int)
     z.add_argument("--threads", type=int, default=1)
     z.add_argument("--clock", choices=("node", "real"), default="node")
+    z.add_argument("--rate", choices=("games", "bench", "equal", "none"), default="bench")
     z.set_defaults(func=summarize)
 
     a = p.parse_args()

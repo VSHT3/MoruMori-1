@@ -314,6 +314,12 @@ params! {
     f_smp_share = 0, 0, 31;
     // A lesson to shared corrections answers the error left when it is taught.
     f_smp_fresh = 0, 0, 1;
+    // A move whose position another thread is searching just now is put aside
+    // until the others are done.
+    f_smp_wait = 0, 0, 1;
+    smp_wait_depth = 4, 1, 20;
+    // Each thread rounds fractions of a ply by a draw of its own.
+    f_smp_dither = 0, 0, 1;
     f_killer = 1, 0, 1;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;

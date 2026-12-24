@@ -46,6 +46,8 @@ const TRAVEL: usize = 6;
 /// Stack slots before ply 0, so look-backs never go out of bounds.
 const SS: usize = 5;
 const PV_W: usize = MAX_PLY + 1;
+/// Slots of `Shared::busy`.
+const BUSY: usize = 4096;
 
 /// Effort a late move is spared before any fact about it is known,
 /// [is_quiet][depth][move number], in 1/1024 ply.
@@ -85,6 +87,8 @@ pub struct Shared {
     pub nodes: Vec<AtomicU64>,
     /// The tables of `f_smp_share`, if there is more than one thread.
     common: Option<Arc<Histories>>,
+    /// Positions that threads are searching right now (`f_smp_wait`).
+    busy: Vec<AtomicU64>,
     turns: Turns,
 }
 
@@ -95,6 +99,7 @@ impl Shared {
             stop: AtomicBool::new(false),
             nodes: (0..threads).map(|_| AtomicU64::new(0)).collect(),
             common: (threads > 1 && f_smp_share() != 0).then(|| Histories::new().into()),
+            busy: (0..if threads > 1 { BUSY } else { 0 }).map(|_| AtomicU64::new(0)).collect(),
             turns: Turns::new(threads),
         })
     }
@@ -1025,6 +1030,13 @@ impl Worker {
         }
     }
 
+    /// What a thread's fractions of a ply are drawn with (`f_smp_dither`):
+    /// the first four split the unit interval evenly.
+    #[inline(always)]
+    fn salt(&self) -> u64 {
+        [0, 1023, 512, 511, 256, 767, 768, 255][self.id % 8]
+    }
+
     /// Let the other threads have their turns (`smp_turns`).
     #[cold]
     fn take_turns(&mut self) {
@@ -1688,7 +1700,6 @@ impl Worker {
         let mut picker = Picker::new(tt_move, killer, false);
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
-        let mut seen = 0usize;
         let mut tried = 0usize;
         let mut raised = 0;
         // The most a quiet among the first `eff_last` moves was spared for
@@ -1706,11 +1717,29 @@ impl Worker {
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
         self.keys.push(pos.hash);
-        while let Some(mv) = picker.next(pos, self, Some(&at)) {
-            if mv == excluded || !pos.is_legal(mv) {
-                continue;
-            }
-            seen += 1;
+        // Moves another thread was searching when their turn came, with their
+        // numbers in the list: they come back when all others are done.
+        let company = f_smp_wait() != 0 && depth >= smp_wait_depth() && self.sh.nodes.len() > 1 && !testing;
+        let mut later = [(Move::NONE, 0usize); 8];
+        let (mut put_aside, mut taken_up) = (0, 0);
+        let mut last = 0usize;
+        loop {
+            let mut returns = false;
+            let (mv, seen) = match picker.next(pos, self, Some(&at)) {
+                Some(mv) => {
+                    if mv == excluded || !pos.is_legal(mv) {
+                        continue;
+                    }
+                    last += 1;
+                    (mv, last)
+                }
+                None if taken_up < put_aside => {
+                    returns = true;
+                    taken_up += 1;
+                    later[taken_up - 1]
+                }
+                None => break,
+            };
             let quiet = !mv.is_noisy();
             if quiet && seen as i32 > few && prunable && best_score > -MATE_IN_MAX {
                 picker.skip_quiets = true;
@@ -1789,13 +1818,27 @@ impl Worker {
                 self.sh.tt.prefetch(pos.table_key_after(m));
             }
             let next = self.play(pos, mv, ply);
+            let mark = if company {
+                let key = next.table_key();
+                let slot = key as usize % BUSY;
+                if !returns && seen > 1 && put_aside < later.len() && self.sh.busy[slot].load(Relaxed) == key {
+                    later[put_aside] = (mv, seen);
+                    put_aside += 1;
+                    continue;
+                }
+                self.sh.busy[slot].store(key, Relaxed);
+                Some((slot, key))
+            } else {
+                None
+            };
+            let draw = if f_smp_dither() != 0 { next.hash ^ self.salt() } else { next.hash };
             tried += 1;
             self.stack[s].number = seen as i32;
             let nodes_before = self.nodes;
             let first = mv == tt_move && test_hash;
             let mut new_depth = depth - 1;
             if first {
-                new_depth += plies(extension, next.hash);
+                new_depth += plies(extension, draw);
             }
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
@@ -1832,7 +1875,7 @@ impl Worker {
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
-                let d = plies(look, next.hash).max(1);
+                let d = plies(look, draw).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
@@ -1856,6 +1899,11 @@ impl Worker {
             if self.stopped {
                 self.keys.pop();
                 return 0;
+            }
+            if let Some((slot, key)) = mark
+                && self.sh.busy[slot].load(Relaxed) == key
+            {
+                self.sh.busy[slot].store(0, Relaxed);
             }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;

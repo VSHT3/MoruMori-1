@@ -5,8 +5,8 @@
       --new-bench N --base-bench N [--new-net URL|FILE|-] [--base-net ...] \
       [--tc 60+0.6] [--hash 256] [--shards 20] [--pairs 50] [--seed S] [--equal-nodes] \
       [--threads 1] [--real-clock] [--rate games|bench]
-  scripts/gha_match.py combine RUN_ID [RUN_ID ...] [--elo0 0 --elo1 20]
-  scripts/gha_match.py watch RUN_ID [--elo0 0 --elo1 20] [--dry-run]
+  scripts/gha_match.py combine RUN_ID [RUN_ID ...] --elo0 0 --elo1 10
+  scripts/gha_match.py watch RUN_ID --elo0 0 --elo1 10 [--dry-run]
   scripts/gha_match.py stats LL LD DD+WL WD WW [--elo0 0 --elo1 20]
   scripts/gha_match.py tally [--elo0 0 --elo1 20] LOG ...
   scripts/gha_match.py speed-ratio NEW BASE ...   (run by each shard and each host of lane 2)
@@ -35,10 +35,14 @@ order: from the first engine's view, pairs scoring 0, 0.5, 1, 1.5, 2.
 watch is the sequential test over a running match: the shards publish their
 log at every tenth of their games, watch adds the finished pairs up, and as
 soon as the LLR leaves (-2.94, 2.94) it cancels the run and combines what is
-there. Runs of different threads or clocks are never added up. If the bounds are never reached the match plays to its end, which is
-the cap. tally does the sums for any set of fastchess logs, finished or not
-(the second lane stops itself with it). The Elo of a match that stopped early
-leans towards the verdict: use it for the decision, never publish it.
+there. If the bounds are never reached the match plays to its end, which is
+the cap. watch and combine have no default bounds: 0 10 for a search change,
+0 20 for a network, -10 0 for a simplification. combine never adds up runs
+whose builds, networks, clock, threads, hash or way of measuring the rate
+differ, nor one run twice. tally does the sums for any set of fastchess logs,
+finished or not (the second lane stops itself with it). The Elo of a match
+that stopped early leans towards the verdict: use it for the decision, never
+publish it.
 
 speed-ratio measures how fast NEW is as a share of BASE when they play: in
 seats of whole games, on the node clock, every board busy. bench cannot say
@@ -214,6 +218,9 @@ def report(ptnml, elo0, elo1, cap=0):
         print(f"STOPPED EARLY after {pairs} of {cap} pairs. A test stops on a lucky (or unlucky) stretch, so the Elo "
               f"above leans towards the verdict; without that about {less_bias(ptnml, elo0, elo1, cap):+.1f}. "
               "For the decision only, not to be published.")
+
+
+BROKEN = r"disconnects|connection stalls|illegal move"  # with -recover fastchess counts these as lost games
 
 
 def tally(paths):
@@ -622,23 +629,37 @@ def watch(a):
     combine(a)
 
 
+def match_of(s):
+    """What must agree before two shards may be added up."""
+    return {"builds": (s["new"]["sha"], s["base"]["sha"]), "networks": (s["new"]["net"], s["base"]["net"]),
+            "clock": s["tc"], "hash": s["hash"], "rate": s.get("rate", "bench")}
+
+
 def combine(a):
-    shards, cap, cancelled, kinds = [], 0, False, {}
+    if len(set(map(str, a.run_ids))) < len(a.run_ids):
+        sys.exit("a run is named twice")
+    shards, cap, cancelled, kinds, broken = [], 0, False, {}, 0
     for run in a.run_ids:
         info = json.loads(gh("run", "view", str(run), "--json", "displayTitle,conclusion"))
         planned, pairs, threads, clock = plan_of(info["displayTitle"])
-        kinds.setdefault(kind(threads, clock), f"run {run}")
+        # The refs and the clock stand in the title too: a shard cut off has no
+        # summary that would say them.
+        what = re.sub(r"^match [^:]*: |( \d+T)?( real)? \d+x\d+$", "", info["displayTitle"])
+        kinds.setdefault(f"{what}, {kind(threads, clock)}", f"run {run}")
         cap += planned * pairs
         cancelled |= info["conclusion"] == "cancelled"
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(["gh", "run", "download", str(run), "--pattern", "shard-*", "--dir", tmp], check=True)
             for log in sorted(glob.glob(os.path.join(tmp, "shard-*", "fastchess.log"))):
-                summary = os.path.join(os.path.dirname(log), "summary.json")
+                here = os.path.dirname(log)
+                summary = os.path.join(here, "summary.json")
+                broken += len(re.findall(rf"^Finished game .*(?:{BROKEN})",
+                                         open(log, encoding="utf-8", errors="replace").read(), re.M))
                 if os.path.exists(summary):
                     shards.append(json.load(open(summary)))
                     # Shards from before there was a choice do not say.
                     how = kind(shards[-1].get("threads", 1), shards[-1].get("clock", "node"))
-                    kinds.setdefault(how, f"run {run} {os.path.basename(os.path.dirname(log))}")
+                    kinds.setdefault(f"{what}, {how}", f"run {run} {os.path.basename(here)}")
                     continue
                 ptnml, w, l, d, forfeits = tally([log])  # cancelled while it played
                 if w + l + d:
@@ -650,6 +671,11 @@ def combine(a):
     if not shards:
         sys.exit("no games found")
     whole = [s for s in shards if "new" in s]
+    for s in whole[1:]:
+        differ = [k for k, v in match_of(s).items() if v != match_of(whole[0])[k]]
+        if differ:
+            sys.exit(f"not added up, these are different matches: {', '.join(differ)} of run {s['run_id']} shard {s['shard']} "
+                     f"and run {whole[0]['run_id']} shard {whole[0]['shard']}")
     if whole:
         first = whole[0]
         print(f"{first['name']}: new {first['new']['ref']} ({first['new']['sha'][:10]}, net {first['new']['net']}) vs "
@@ -671,6 +697,8 @@ def combine(a):
         speeds = [s["speed_played"] for s in whole if s.get("speed_played")]
         if speeds:
             print(speed_line(speeds) + f" (rate by {first.get('rate', 'bench')})")
+    if broken:
+        print(f"WARNING: {broken} games ended by a crash, a stall or an illegal move and count as lost games")
     forfeits = sum(s.get("forfeits", 0) for s in shards)
     if forfeits:
         print(f"Shards cut off: {forfeits} time losses")
@@ -704,14 +732,14 @@ def main():
 
     c = sub.add_parser("combine", help="combine the shards of one or more runs")
     c.add_argument("run_ids", nargs="+")
-    c.add_argument("--elo0", type=float, default=0.0)
-    c.add_argument("--elo1", type=float, default=20.0)
+    c.add_argument("--elo0", type=float, required=True)
+    c.add_argument("--elo1", type=float, required=True)
     c.set_defaults(func=combine)
 
     v = sub.add_parser("watch", help="stop a running match as soon as the test has decided")
     v.add_argument("run_id")
-    v.add_argument("--elo0", type=float, default=0.0)
-    v.add_argument("--elo1", type=float, default=20.0)
+    v.add_argument("--elo0", type=float, required=True)
+    v.add_argument("--elo1", type=float, required=True)
     v.add_argument("--every", type=int, default=60, help="seconds between looks")
     v.add_argument("--dry-run", action="store_true", help="say when it would stop, cancel nothing")
     v.set_defaults(func=watch)

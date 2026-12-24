@@ -75,7 +75,10 @@ LLR exactly as fastchess's `model=normalized` computes them. Each shard's
 artifact holds its PGN, the fastchess log and a `summary.json` (results,
 rates, CPU, time losses). Shards of one run play disjoint openings while
 `shards x pairs` is at most 8192; each run shuffles the book by its own
-seed (the run id, unless `--seed` is given), so `combine` can add runs.
+seed (the run id, unless `--seed` is given), so `combine` can add runs. It
+refuses runs that are not the same match (builds, networks, clock, threads,
+hash, way of measuring the rate) and a run named twice, and says so when games
+ended by a crash, a stall or an illegal move, which fastchess counts as lost.
 
 `watch` adds up the games of a running match (each shard publishes its log
 after every tenth of its games) and cancels the run as soon as the SPRT has
@@ -96,8 +99,7 @@ the nodes of all threads, so it does not notice when the main thread gets less
 of the processor than its helpers. Under the real clock there is no `NodeTime`,
 fastchess allows 100 ms past the end of the clock, time losses are in the
 summary, and a shard plays in tenths, so that its log is published while no
-game is running. `combine` refuses to add runs with different threads or
-clocks. The bench, which uses one thread, still checks both builds.
+game is running. The bench, which uses one thread, still checks both builds.
 
 Under the real clock no more games are played at once than there are physical
 cores for (two on the free runners, with one thread), so that no two share one.

@@ -1,0 +1,76 @@
+{
+  "nets": [
+    {
+      "id": "0.1.0",
+      "file": "nets/0.1.0.nnue",
+      "layout": "nets/0.1.0.layout.bin",
+      "links": "nets/0.1.0.links.bin",
+      "hidden": 256,
+      "bytes": 402016,
+      "date": "2026-12-14",
+      "title": "First network"
+    },
+    {
+      "id": "0.2.2",
+      "file": "nets/0.2.2.nnue",
+      "layout": "nets/0.2.2.layout.bin",
+      "links": "nets/0.2.2.links.bin",
+      "hidden": 512,
+      "bytes": 803936,
+      "date": "2026-12-14",
+      "title": "Twice as wide"
+    },
+    {
+      "id": "0.2.4",
+      "file": "nets/0.2.4.nnue",
+      "layout": "nets/0.2.4.layout.bin",
+      "links": "nets/0.2.4.links.bin",
+      "hidden": 768,
+      "bytes": 1205856,
+      "date": "2026-12-15",
+      "title": "Wider again"
+    },
+    {
+      "id": "0.2.7",
+      "file": "nets/0.2.7.nnue",
+      "layout": "nets/0.2.7.layout.bin",
+      "links": "nets/0.2.7.links.bin",
+      "hidden": 768,
+      "bytes": 2469472,
+      "date": "2026-12-18",
+      "title": "Two more layers"
+    },
+    {
+      "id": "0.2.9",
+      "file": "nets/0.2.9.nnue",
+      "layout": "nets/0.2.9.layout.bin",
+      "links": "nets/0.2.9.links.bin",
+      "hidden": 768,
+      "bytes": 16311904,
+      "date": "2026-12-20",
+      "title": "Threat inputs"
+    },
+    {
+      "id": "0.3.0",
+      "file": "nets/0.3.0.nnue",
+      "layout": "nets/0.3.0.layout.bin",
+      "links": "nets/0.3.0.links.bin",
+      "hidden": 1024,
+      "bytes": 17918048,
+      "date": "2026-12-23",
+      "title": "Wider still"
+    },
+    {
+      "id": "main",
+      "file": "nets/main.nnue",
+      "layout": "nets/main.layout.bin",
+      "links": "nets/main.links.bin",
+      "hidden": 1024,
+      "bytes": 18203744,
+      "date": "2026-12-23",
+      "title": "Pawn pairs"
+    }
+  ],
+  "current": "main",
+  "game": "game.json"
+}

@@ -117,7 +117,7 @@ def run(a):
     out.flush()
     print(f"{len(names)} switches, {a.tc} at {a.node_time} nodes/ms, {len(cpus)} workers", flush=True)
     pairs = Pairs(args, names, book_lines, out)
-    signal.signal(signal.SIGTERM, pairs.halt)
+    signal.signal(signal.SIGTERM, pairs.told)
     threads = [threading.Thread(target=pairs.worker, args=(host, cpu, i), name=str(i), daemon=True) for i, cpu in enumerate(cpus)]
     for t in threads:
         t.start()

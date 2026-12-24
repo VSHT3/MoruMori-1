@@ -278,7 +278,12 @@ class Tuner:
                 self.halt()
                 return
 
-    def halt(self, *_):
+    def told(self, *_):
+        """SIGTERM. `timeout` sends it twice, and a second halt() inside the first would wait for its locks."""
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        self.halt()
+
+    def halt(self):
         self.stop.set()
         with self.lock:
             for proc in self.procs:
@@ -461,7 +466,7 @@ def main():
           f"{sig:.2f} steps", flush=True)
 
     tuner = Tuner(args, state, state_path, names)
-    signal.signal(signal.SIGTERM, tuner.halt)
+    signal.signal(signal.SIGTERM, tuner.told)
     threads = [threading.Thread(target=tuner.worker, args=(h, cpu, i), daemon=True) for i, (h, cpu) in enumerate(slots)]
     for t in threads:
         t.start()

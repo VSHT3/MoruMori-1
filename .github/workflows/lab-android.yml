@@ -33,10 +33,20 @@ jobs:
         run: |
           qemu-aarch64 -cpu cortex-a76 -d in_asm -D /tmp/code b/one bench 1 | tail -1; head -20 /tmp/code; grep -c . /tmp/code; grep -m5 -E '4e[89][0-9a-f]9[4-7]' /tmp/code || true
           time python3 scripts/ccrl.py phones b/one
+  compare:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 0}
       - name: builds to compare
         run: |
+          rustup target add $TARGET; rustup component add llvm-tools
+          sudo apt-get update -q >/dev/null && sudo apt-get install -qy qemu-user >/dev/null
+          F="$(python3 scripts/ccrl.py flags arm64)"; echo "F=$F" >> $GITHUB_ENV; mkdir -p b
+          RUSTFLAGS="$F" cargo build --release --locked --target $TARGET; cp $E b/one
           RUSTFLAGS="-C target-cpu=native" cargo build --release --locked --target-dir target/n && cp target/n/release/MoruMori-1 b/native
-          git stash list; git show 3253961:src/nnue_sparse.rs > /tmp/old.rs; cp src/nnue_sparse.rs /tmp/new.rs; cp /tmp/old.rs src/nnue_sparse.rs
+          git show 3253961:src/nnue_sparse.rs > /tmp/old.rs; cp src/nnue_sparse.rs /tmp/new.rs; cp /tmp/old.rs src/nnue_sparse.rs
           RUSTFLAGS="$F" cargo build --release --locked --target $TARGET && cp $E b/plain
           RUSTFLAGS="$F -C target-feature=+dotprod" cargo build --release --locked --target $TARGET && cp $E b/dot
           cp /tmp/new.rs src/nnue_sparse.rs

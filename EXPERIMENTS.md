@@ -4850,7 +4850,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | `netlab`: ranking networks without games | about 20 to 45 Elo per unit, right within one data set | adopted as screen |
 | `relabel` and `labellab`: label quality offline | reproduces the budget results, not look-ahead | adopted as instrument |
 | SPSA checked against known answers | placebos stayed; shallow runs mislead | adopted (tune on the node clock) |
-| Steps and gains of our tunes: 60 finished chains read again | a step costs about 0.03 Elo, a tune moved half of one; replayed with three times the steps it gains two to four times as much | open: the new defaults have not tuned anything yet |
+| Steps and gains of our tunes: 60 finished chains read again | a step costs about 0.03 Elo, a tune moved half of one; replayed with three times the steps it gains at least twice as much | open: the new defaults have not tuned anything yet |
 | Reduction weights between whole plies (rounding by the child's hash) | fractional `lmr_w_*` can change rounding frequency; default bench unchanged | adopted |
 | The price of speed at three clocks (`main` at half its node rate) | half speed costs 68.0 +/- 11.6 at 10+0.1, 47.2 +/- 9.9 at 60+0.6, 20.3 +/- 7.6 at 180+1.8 (v3) | adopted as the yardstick for anything that trades speed |
 | Strength at equal nodes against the modern four | 41.5% over 240 games at 1M nodes and again at 4M (about -60 both); we are 1.1 to 1.9 times their speed | measurement |

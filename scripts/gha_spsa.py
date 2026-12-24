@@ -17,7 +17,7 @@ same noise; each chain alone wanders sqrt(N) times as far. Run `spsa.py
 four tunes played single steps and moved half of one: a chain wandered as far
 as if nothing pulled it back, so a step costs only about 0.03 Elo and says
 almost nothing. Their data replayed with steps three times as large and
-r_end 0.08 gain two to four times as much in a model (EXPERIMENTS.md, "Steps and gains of
+r_end 0.08 gain at least twice as much in a model (EXPERIMENTS.md, "Steps and gains of
 our tunes").
 
 combine downloads every chain's state, prints per constant where the chains

@@ -320,7 +320,8 @@ impl GuiCost {
         if cost <= 10 && self.worst <= 100 && coarse == 0 {
             return (0, 0);
         }
-        let reserve = self.worst.max((20 * cost).min(1000)).max(coarse).min(most / 10);
+        // Once more the worst move so far, and a second on top.
+        let reserve = (self.worst.max(0) + (20 * cost).min(1000)).max(coarse).min(most / 5);
         (cost as u64, reserve as u64)
     }
 }

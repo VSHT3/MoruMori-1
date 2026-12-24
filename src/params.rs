@@ -390,6 +390,9 @@ params! {
     f_rroot_deep = 0, 0, 1, 1.0;
     // The root move that the best one last took the place of is tried second.
     f_rroot_displaced = 0, 0, 1, 1.0;
+    // Late root moves are looked at shallower the more iterations the best
+    // one has stood, and deeper when it has stood for less than three.
+    f_rroot_calm = 0, 0, 1, 1.0;
 }
 
 #[cfg(feature = "tune")]

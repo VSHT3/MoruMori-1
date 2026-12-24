@@ -296,6 +296,8 @@ pub struct Worker {
     /// Entries of `keys` before this one lie behind a null move.
     null_floor: usize,
     root_nodes: Vec<u64>,
+    /// Iterations the best root move has stood since it last changed.
+    calm: i32,
     pub nodes: u64,
     seldepth: usize,
     root_depth: i32,
@@ -925,6 +927,7 @@ impl Worker {
             last_root: 0,
             null_floor: 0,
             root_nodes: vec![0; 4096],
+            calm: 0,
             nodes: 0,
             seldepth: 0,
             root_depth: 0,
@@ -1898,6 +1901,9 @@ impl Worker {
         if !in_check && alpha.abs() < MATE_IN_MAX {
             node += eff_behind() * (alpha - static_eval).clamp(-256, 512) / 256;
         }
+        if root && !partial && f_rroot_calm() != 0 {
+            node += 90 * (self.calm.min(8) - 3);
+        }
         node += eff_gap() * gap.min(384) / 128 - eff_alone() * (gap > 0) as i32;
 
         let at = at.unwrap_or_else(|| self.lookup(pos, ply));
@@ -2274,6 +2280,7 @@ impl Worker {
                 beta = (v + delta).min(INF);
                 reduction = (reduction + 1).min(if f_rroot_deep() != 0 { 0 } else { 3 });
             } else {
+                self.calm = if self.root_best == first { self.calm + 1 } else { 0 };
                 return v;
             }
             delta += delta / 2;
@@ -2391,6 +2398,7 @@ impl Worker {
             self.root_nodes[mv.from_to()] = 0;
         }
         self.displaced = Move::NONE;
+        self.calm = 0;
         self.root_pv.clear();
         self.held = None;
         self.wdl_men = limits.show_wdl.then(|| pos.occ().count_ones());

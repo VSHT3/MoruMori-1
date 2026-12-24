@@ -109,10 +109,12 @@ def main():
     ap.add_argument("--workers", type=int, default=12)
     ap.add_argument("--buckets", type=int, default=128, help="files a worker deals to")
     ap.add_argument("--held-out", type=int, default=25_000, help="as train.py's")
+    ap.add_argument("--lookahead", type=float, default=0.9, help="as train.py's; 0 leaves each row its own score, for a "
+                    "labeller that was taught on own scores")
     ap.add_argument("--held-sample", type=int, default=1250, help="held-out rows kept of each file")
     args = ap.parse_args()
     args.out.mkdir(parents=True)
-    reader = SimpleNamespace(normalise=0, lookahead=0.9, trust_results=False, sigmoid_scale=float(T.SCALE), held_out=args.held_out,
+    reader = SimpleNamespace(normalise=0, lookahead=args.lookahead, trust_results=False, sigmoid_scale=float(T.SCALE), held_out=args.held_out,
                              min_ply=0, keep_noisy=False, no_siblings=False, score_input=False, max_score=4000, labelled=args.labelled)
     args.data.sort(key=lambda p: -os.path.getsize(p))
     began = time.time()

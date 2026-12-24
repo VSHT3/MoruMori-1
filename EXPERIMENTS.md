@@ -236,7 +236,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What the work our rules save would win if it were free (`exp/free-work`, 2026-12-24) | `search/v5b`, `search/called-back`, `exp/free-frozen-hash`, `exp/free-none`, `exp/free-left-out` | measured |
 | What a node buys at each depth: first moves, late moves (2026-12-24) | `search/v5a`, `f_x_lead_more`, `f_x_lead_untested` | measured |
 | `f_told`: the test of the hash move against the others, counted and remembered (2026-12-24) | `exp/singular-count` | open |
-| Endgame tables of our own (2026-12-24) |  | rejected |
+| Endgame tables of our own (2026-12-24) | `feature/own-tables` | rejected |
 
 **Time management**
 
@@ -317,12 +317,13 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Learning the output layer during the search | `experiment/tree-lab` | rejected |
 | Learning the output layer during the search, again (2026-12-23) | `exp/online-layer`, `f_online` | rejected |
 | Skipping evaluations far from the window | `experiment/tree-lab` | open |
+| A second, small network beside the large one (2026-12-24) | `feature/small-net`, `exp/skip-eval` | rejected |
 | What the first layer's rounding costs (2026-12-22) | `--qat`, `--qat-inputs` | measured |
 | Weights along the line from a stage's start to its end (2026-12-22) |  | rejected |
 | Autopsy of four finished nets (2026-12-22) |  | measured |
 | Shapes of the layers after the products (`exp/head`, 2026-12-24) | `--revive`, `--squares`, `--shared-heads` | rejected |
 | Locked pawns: our evaluation overrates the side ahead (2026-12-24) | `f_locked` | open |
-| The network in Chess960 (`UCI_Chess960`), 2026-12-24 |  | measured |
+| The network in Chess960 (`UCI_Chess960`), 2026-12-24 | `feature/chess960` | measured |
 
 **Training**
 
@@ -3566,6 +3567,7 @@ Architecture and size, output size, quantisation.
 | Learning the output layer during the search | no better than a larger correction history | rejected (offline) |
 | ... again, with a layer 32 wide and six correction tables (`exp/online-layer`) | +3.2 [2.8, 3.7] points more of the error removed than the best setting of the tables, and -13.9 +/- 20.3 at 20,000 nodes (500 games), 6% slower | rejected |
 | Skipping evaluations far from the window (learned table, or a small network) | table: 29% skipped, 1.1% of those on the wrong side of beta | open, no games |
+| A second, small network beside the large one (`feature/small-net`, 2026-12-24) | asked 200 cp and more from the bound: 3.6% less work, price of its errors 11 Elo (6 to 18); from 12 men downwards 14% less work there, -42.8 +/- 12.4 at 5,000 nodes | rejected, one gate left |
 | Format 3 (sparse, 8-bit inputs) with 4 king buckets on 0.2.6's 1.84B | 768: +7.92 +/- 6.31 against 0.2.6's net, node clock 60+0.6, book v4, 2,368 games (H1); +11.8 +/- 8.1 at 10+0.1. 1024: +8.97 +/- 7.13 at 60+0.6, 2,054 games (H1); +4.5 +/- 8.2 at 10+0.1 | both passed; the format is in `main` |
 | The same 768 net on `bigdata`'s 6.07B (`qs768kb4-big`) | +7.5 +/- 7.8 over `qs768kb4` at 10+0.1 (2,000 games); **+13.14 +/- 10.25** over 0.2.6's net at 60+0.6 (1,058 games, H1); gauntlet at 120+1 **3634** against `main`'s 3615 on the Blitz scale (960 games each) | passed; the plain net to beat |
 | Threat inputs and piece states (`train.py --threats 1-4`), 256 and 768 wide | best: piece states at 256, +52.5 +/- 11.1 at 25k nodes, +14.3 +/- 11.4 node clock; at 768 -37.3 +/- 11.8 node clock | open; records on branch `experiment/threat-states` (its `EXPERIMENTS.md`) |
@@ -4210,6 +4212,59 @@ Architecture and size, output size, quantisation.
   and `improving`, which the recording does not show.
 - Code: branch `experiment/tree-lab` (`oracle` in `src/nnue.rs`,
   `train/treelab/gate.py`).
+
+### A second, small network beside the large one (2026-12-24)
+
+- Agent: SmallNet2, Damián's side. Code: branch `feature/small-net` (`src/nnue_small.rs`, `train/small.py`;
+  measuring mode `src/small_lab.rs`, `--features small-lab`). Not in `main`.
+- What and why: evaluation takes half of the time. Let a plain net 256 wide (8 king buckets, no threats) answer where the exact value should
+  matter less: far from the bound as the last evaluation on the path judges it, or with few men on the board.
+- **1. Price of an evaluation** (Apple M2; 100 positions of our own games, 20,000 nodes each; the same tree searched again with the answers
+  read from a tape, so only the work differs). Large net: 6,450 instructions, 1,530 cycles, 50% of all work. Small nets:
+
+  | Width | Asked everywhere | Asked 200 cp and more from the bound (17% of evaluations) | All work saved there | From 12 men downwards (36% here) |
+  |---|---|---|---|---|
+  | 128 | 1,430 | 2,100 | 5.2% (cycles 4.1%) | 16.3% |
+  | 256 | 2,170 | 3,330 | 3.6% (cycles 2.4 to 3.2%) | 14.3% |
+  | 512 | 3,570 | 5,560 | 0.6% (cycles: a loss) | 10.2% |
+  | no net at all | 0 | 0 | 8.1% | |
+
+  Asked here and there, the small net costs half as much again, because its accumulators are seldom up to date. At 100 cp (32% of
+  evaluations) 256 saves 7.1%, 128 10.0%. Asking the large net after all where the small one says "close" eats the saving (1.1%).
+- **2. How far off it is.** No small net for all men exists, so 0.2.1's (256 wide, one bucket, scaled to today's net) stands in for one; `p256` is
+  trained on 47M rows of 12 men and fewer.
+
+  | Where | Answer from | Median error, cp | Other side of the bound |
+  |---|---|---|---|
+  | path says 200 cp or more away | 0.2.1's net | 109 | 7.2% |
+  | the same | the path itself, no net (what skipping uses) | 136 | 8.0% |
+  | the same, 12 men and fewer | `p256` | 69 | 6.1% |
+  | 12 men and fewer, all | `p256` | 38 | 18.4% |
+
+  "The path says far" is a weak promise: one move changes the evaluation by 136 cp there.
+- **3. Price of the errors**, games at 5,000 nodes, v4 book, the engine whose evaluations carry the small net's difference times a factor
+  against itself (factor 0: 50 games, all pairs equal):
+
+  | Rule | Net | Factor | Games | Elo |
+  |---|---|---|---|---|
+  | 200 cp | 0.2.1 | 1 | 800 | -17.8 +/- 17.8 |
+  | 200 cp | 0.2.1 | 1.4 | 800 | -94.8 +/- 18.5 |
+  | 200 cp | 0.2.1 | 2 | 500 | -238.7 +/- 29.5 |
+  | 100 cp | 0.2.1 | 1 | 400 | -113.3 +/- 28.7 |
+  | 12 men | `p256` | 1 | 800 | -42.8 +/- 12.4 |
+
+  The price grows with the third power of the error (2.98). A new net of this width would stand at about 0.7 of 0.2.1's distance [guess from
+  `p256`, 0.6 to 0.77]: price 11 Elo (6 to 18), against +3.4 to +4.9 for the speed at 60+0.6 (0.94 Elo a percent). **Estimate -7 (-14 to -1);**
+  if long games halve the price, -2.
+- Against skipping (`exp/skip-eval`, -5.1 +/- 7.5 corrected): skipping saves twice as much, and its guess is 1.3 times as far off, so at the third
+  power it costs more than twice as much. Its stricter rule saved it from worse. Neither pays.
+- Few men: the border is the cheap form (no change-over: men only leave the board, and the large net's bookkeeping stops there). Its 28% of the
+  evaluations in these games are worth at most +10 Elo of speed, `p256` costs 43. It needs half of `p256`'s distance to break even.
+- Learned: evaluations far from the bound are not cheap to get wrong; those are the nodes that are cut for good without another look.
+- Verdict: rejected.
+- To extend: one gate, no games needed. `p256` learned from a teacher, not from the large net itself. Teach the same form the large net's own static
+  answers on some 400M rows of 12 men and fewer (two passes, minutes), put it behind the net with `train/small.py` and run `smalllab`: only if the
+  rms distance at 6 to 13 men falls from 96 cp to 45 or less is a match worth it.
 
 ### What the first layer's rounding costs (2026-12-22)
 

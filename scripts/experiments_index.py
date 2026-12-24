@@ -78,7 +78,7 @@ BY_HAND = {
     "Threat inputs v2: engine": ("?", "adopted"),
 }
 
-NAME = re.compile(r"`((?:test|exp|search|experiment|tune|speed|inputs|time|try|tt|fix|rc|net|own|data/tree)[/-][\w./-]+"
+NAME = re.compile(r"`((?:test|exp|search|experiment|feature|tune|speed|inputs|time|try|tt|fix|rc|net|own|data/tree)[/-][\w./-]+"
                   r"|f_\w+|--[\w-]+)`")
 NOT_NAMES = {"--features", "--version", "--eager", "--loss", "exp/plain.bin"}
 FILLER = set("a an and as at by for from in it of on one or per the to with".split())

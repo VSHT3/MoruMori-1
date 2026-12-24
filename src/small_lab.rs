@@ -12,6 +12,9 @@
 //! price of the large network, of the small one and of any mixture of them, in
 //! the order and with the pending updates the search really has.
 
+#[cfg(not(all(small_net, target_os = "macos")))]
+compile_error!("small-lab measures a bundled network with a small one (train/small.py, MORUMORI_BUNDLE), with the counters of macOS");
+
 use crate::position::{Position, SEE_VALUE};
 use crate::search::Limits;
 use crate::types::*;

@@ -126,7 +126,13 @@ bucket: L1 weights `i8 [L1][HIDDEN]`, L1 biases `i32 [L1]`, L2 weights
 `i8 [32][2 L1]`, L2 biases
 `i32 [32]`, L3 weights `i16 [32]`, L3 bias `i32`; then the threat rows
 `i8 [59,808][K]`; last, the pawn-pair rows `i8 [1,488][K]` (fewer for R below
-5, `docs/threats-v2.md`). The engine rearranges L1 and L2 into blocks of four inputs
+5, `docs/threats-v2.md`). Bit 12 of word 13 is set if a small network ends the
+file (branch `feature/small-net`, `train/small.py`): a whole format-3 file of
+its own shape, header included, without threat rows, 128 k wide, then two
+words, its bytes and the border: from so many men downwards it answers instead
+of the large one (`src/nnue_small.rs`). At 128, 256 or 512 wide it adds
+813,416, 1,616,488 or 3,222,632 bytes with eight king buckets, 125,288, 240,232 or
+470,120 with one. The engine rearranges L1 and L2 into blocks of four inputs
 at load. `build.rs` compiles for the format of the bundled network (cfg
 `sparse_net`, and `threats` with threat rows); format 2 is untouched.
 

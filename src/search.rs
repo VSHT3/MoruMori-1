@@ -1410,6 +1410,29 @@ impl Worker {
         (now + previous.static_eval).abs() > 50
     }
 
+    /// The move to the position that the hash table holds, by its deepest
+    /// result, as worth beta or more to us. None if there is no such move.
+    #[inline(never)]
+    fn known_refutation(&self, pos: &Position, beta: i32, ply: usize) -> Move {
+        let mut list = MoveList::new();
+        pos.gen_moves(&mut list, true, true);
+        for &mv in list.as_slice() {
+            self.sh.tt.prefetch(pos.table_key_after(mv));
+        }
+        let (mut best, mut deepest) = (Move::NONE, 0);
+        for &mv in list.as_slice() {
+            if let Some(e) = self.sh.tt.probe(pos.table_key_after(mv), ply + 1)
+                && e.bound & BOUND_UPPER != 0
+                && -e.score >= beta
+                && e.depth > deepest
+                && pos.is_legal(mv)
+            {
+                (best, deepest) = (mv, e.depth);
+            }
+        }
+        best
+    }
+
     /// The hash move against all others: they are searched alone to half the
     /// depth, asked only whether one of them comes within a margin of the
     /// hash score. The answer is how far the best of them fell short (above
@@ -1784,6 +1807,13 @@ impl Worker {
                 self.keys.pop();
             }
         }
+
+        // No hash move, but the position a move leads to may be known.
+        let tt_move = if f_rhash_ask() != 0 && depth >= 4 && cut_node && tt_move.is_none() && !testing {
+            self.known_refutation(pos, beta, ply)
+        } else {
+            tt_move
+        };
 
         // No hash move at a node expected to matter: search shallower first.
         if depth >= 4 && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing {

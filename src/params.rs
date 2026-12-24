@@ -377,6 +377,8 @@ params! {
     f_rqs_evade = 0, 0, 1, 1.0;
     // The last result of a node, not the path to it, says whether it should cut.
     f_rhash_type = 0, 0, 1, 1.0;
+    // A node without a hash move asks the table where its moves lead.
+    f_rhash_ask = 0, 0, 1, 1.0;
 }
 
 #[cfg(feature = "tune")]

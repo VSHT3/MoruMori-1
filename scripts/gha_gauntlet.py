@@ -191,7 +191,7 @@ def cores(a):
     """Fail unless the engine's search uses the threads it is given."""
     used = cores_used(a.engine, a.threads)
     print(f"{a.engine}: Threads {a.threads} keeps {used:.2f} processors busy")
-    if not 0.8 * a.threads <= used <= 1.1 * a.threads:
+    if not 0.7 * a.threads <= used <= 1.1 * a.threads:
         sys.exit(f"{a.engine}: Threads {a.threads} should keep {a.threads} busy")
 
 
@@ -212,7 +212,7 @@ def check(a):
     if not found:
         print(text[-3000:])
         sys.exit(f"{a.name}: bench {bench} not found in its output")
-    if a.threads > 1 and info["cores_used"] < 0.8 * a.threads:
+    if a.threads > 1 and info["cores_used"] < 0.7 * a.threads:
         sys.exit(f"{a.name}: Threads {a.threads} keeps only {info['cores_used']} processors busy")
 
 

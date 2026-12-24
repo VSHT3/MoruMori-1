@@ -1400,7 +1400,7 @@ def main():
                     help="train a labeller: the network's output plus a learned multiple (one per piece-count "
                          "bucket) of the record's score. It is not exported and cannot play; its .pt is for "
                          "--teacher. Meant with --wdl 1.0, so that it learns the result")
-    ap.add_argument("--teacher", metavar="FILE",
+    ap.add_argument("--teacher", metavar="FILE[,FILE...]",
                     help="a network of our own (the .pt beside a .nnue, or a checkpoint) whose "
                          "evaluation, computed on each batch, is mixed into the search score as the "
                          "target: knowledge distillation from a wider network into a faster one. Its "
@@ -1672,9 +1672,14 @@ def main():
         if args.threats and not args.hidden % SPARSE_BH:
             check_add_rows(net, *sample[:2])
     teacher = teacher_unpack = None
+    more = []
     teacher_c = 1.0
     if args.teacher:
-        teacher = load_teacher(args.teacher, device)
+        # Several, separated by commas: the mean of their answers, under one factor.
+        teacher, *more = (load_teacher(path, device) for path in args.teacher.split(","))
+        if any(m.king_buckets != teacher.king_buckets or m.hidden != teacher.hidden or getattr(m, "score_w", None) is None
+               for m in more) or (more and (args.side_aim or getattr(teacher, "th_w", None) is not None)):
+            sys.exit("several --teacher: labellers of one shape, without threat inputs and without --side-aim")
         # A teacher without threat inputs reads only the piece part of the
         # student's inputs; one with them needs its own when the student has
         # none, or when their pawn pairs differ (one without, or another R).
@@ -1690,9 +1695,10 @@ def main():
         # As before 2026-12-16: bucketed first layers by the bucket split.
         net.sparse = False
         if teacher is not None:
-            teacher.sparse = False
+            for m in (teacher, *more):
+                m.sparse = False
     # A bucket split (a width the row sums do not take) cannot be recorded.
-    capture = not args.eager and all(m.n_buckets == 1 or m.sparse for m in (net, teacher) if m is not None)
+    capture = not args.eager and all(m.n_buckets == 1 or m.sparse for m in (net, teacher, *more) if m is not None)
     if capture:
         # The learning rate lives on the card, so that a recorded step reads
         # the current one.
@@ -1759,7 +1765,9 @@ def main():
             inputs = teacher_unpack(rec)[:3]
         part = teacher(*inputs)
         out = part if getattr(teacher, "score_w", None) is None else part + teacher.score_w[inputs[2]] * (score / SCALE)
-        out = out * (teacher_c * SCALE)
+        for m in more:
+            out = out + predict(m, *inputs, score)
+        out = out * (teacher_c * SCALE / (1 + len(more)))
         if teacher_bucket is not None:
             out = out * teacher_bucket[inputs[2]]
         if beside_aim is not None:

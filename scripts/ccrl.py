@@ -26,7 +26,7 @@ NETWORK = ROOT / 'nets' / f'{NAME}.nnue'
 # Size of the network file, and the node count of `bench 13` (the `Bench:` line
 # of the commit being released): every package is checked against both.
 NETWORK_BYTES = 18203744
-BENCH = 1493920
+BENCH = 1475985
 
 # Name, compiler flags, processors, and the number of runners that try the
 # build (which processor a runner has is chance); with 0 the build is switched
@@ -34,6 +34,7 @@ BENCH = 1493920
 # x86-64-v3 = AVX2 plus popcnt, lzcnt, bmi1, bmi2, fma, which every AVX2
 # processor has. PEXT, slow on AMD before Zen 3, and AVX-VNNI are chosen as
 # the engine runs (src/attacks.rs, src/nnue_sparse.rs).
+# Whether other flags or another profile are faster: scripts/recipes.py.
 V3, V4 = '-C target-cpu=x86-64-v3 -C target-feature=+crt-static', '-C target-cpu=x86-64-v4 -C target-feature=+crt-static'
 BUILDS = {
     'avx2': (V3, 'any processor with AVX2 (Intel from 2013, AMD from 2015)', 1),

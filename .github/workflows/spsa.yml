@@ -53,6 +53,10 @@ on:
         description: "Play a factorial of the switches (f_*, 0 or 1, now 0) instead (scripts/factorial.py): chance that a switch differs between the sides"
         required: false
         default: ""
+      switches:
+        description: "Factorial: further options, --on f_a,f_b --out-of-play f_c,f_d"
+        required: false
+        default: ""
 permissions:
   contents: read
 defaults:
@@ -79,6 +83,7 @@ jobs:
           MINUTES: ${{ inputs.minutes }}
           EXCLUDE: ${{ inputs.exclude }}
           FLIP: ${{ inputs.flip }}
+          SWITCHES: ${{ inputs.switches }}
         run: |
           [[ $CHAINS =~ ^[1-9][0-9]*$ && $CHAINS -le 256 ]] || { echo "chains must be 1..256"; exit 1; }
           [[ $GAMES =~ ^[1-9][0-9]*$ ]] || { echo "games must be a positive integer"; exit 1; }
@@ -89,6 +94,7 @@ jobs:
           [[ $MINUTES =~ ^[1-9][0-9]*$ && $MINUTES -le 340 ]] || { echo "minutes must be 1..340"; exit 1; }
           [[ $EXCLUDE =~ ^[a-z0-9_\ ]*$ ]] || { echo "exclude: names of constants only"; exit 1; }
           [[ -z $FLIP || $FLIP =~ ^(1|0?\.[0-9]+)$ ]] || { echo "flip must be above 0 and at most 1"; exit 1; }
+          [[ $SWITCHES =~ ^((--on|--out-of-play)\ [a-z0-9_,]+\ ?)*$ ]] || { echo "switches: --on or --out-of-play and names"; exit 1; }
           echo "chains=$(seq -s, 0 $((CHAINS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
 
   chain:
@@ -109,6 +115,7 @@ jobs:
       MINUTES: ${{ inputs.minutes }}
       EXCLUDE: ${{ inputs.exclude }}
       FLIP: ${{ inputs.flip }}
+      SWITCHES: ${{ inputs.switches }}
       OUT: ${{ github.workspace }}/out
     steps:
       - uses: actions/checkout@v7
@@ -155,7 +162,7 @@ jobs:
           if [[ -n $FLIP ]]; then
             timeout -k 2m -s TERM "${MINUTES}m" python3 scripts/factorial.py run --engine target/tune/release/MoruMori-1 \
               --tc "$TC" --node-time "$RATE" --hash "$HASH_MB" --flip "$FLIP" --seed "$SEED" --cpus "0-$((NPROC - 1))" \
-              --nice 0 --out "$OUT/factorial.jsonl" 2>&1 | tee "$OUT/factorial.log" || true
+              --nice 0 --out "$OUT/factorial.jsonl" $SWITCHES 2>&1 | tee "$OUT/factorial.log" || true
             exit
           fi
           # spsa.py saves after every point and stops cleanly on TERM, so the

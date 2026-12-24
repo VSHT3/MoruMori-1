@@ -2,7 +2,7 @@
 """Many on/off switches of the search in the same games: what each is worth.
 
   scripts/factorial.py run --engine target/tune/release/MoruMori-1 --out data/f.jsonl [--tc 5+0.05]
-      [--node-time 4000] [--flip 0.75] [--cpus 0-3] [--seed 1] [--pairs N]
+      [--node-time 4000] [--flip 0.75] [--on f_a,f_b] [--out-of-play f_c] [--cpus 0-3] [--seed 1] [--pairs N]
   scripts/factorial.py analyse RUN_ID|FILE ... [--least 0.5]
   scripts/factorial.py simulate [--switches 45] [--pairs 27500] [--sd 3] [--mean 0] [--between 0.5] [--flip 0.75]
       [--runs 24] [--jobs 6]
@@ -11,7 +11,9 @@ A switch is an entry `f_<name> = 0, 0, 1;` in src/params.rs. In every game pair
 a switch differs between the two sides with chance q (--flip), on for either
 side alike, and is off for both otherwise. All other constants keep their
 defaults. The workflow of the tuner plays it on many runners:
-`scripts/gha_spsa.py dispatch --flip 0.75`.
+`scripts/gha_spsa.py dispatch --flip 0.75`. A second run can be drawn around a
+first choice: the switches of --on are on for both sides where they do not
+differ, those of --out-of-play are always off.
 
 What a pair tells. Let s_i be 1 where switch i is on and c = q / 2, the share
 that is on. The strength of a build is sum(b_i s_i) + sum(g_ij (s_i - c) (s_j - c)):
@@ -41,6 +43,7 @@ per second over whole games, and analyse takes that off (half the speed costs
 """
 
 import argparse
+import itertools
 import json
 import math
 import os
@@ -77,7 +80,8 @@ class Pairs(spsa.Tuner):
             k = self.claimed
             self.claimed += 1
         rng = random.Random(f"{self.args.seed}:{k}")
-        plus, minus = zip(*(rng.choice(((1, 0), (0, 1))) if rng.random() < self.args.flip else (0, 0) for _ in self.names))
+        plus, minus = zip(*((0, 0) if n in self.args.out else rng.choice(((1, 0), (0, 1))) if rng.random() < self.args.flip
+                            else (int(n in self.args.on),) * 2 for n in self.names))
         return {"k": k, "opening": rng.randrange(self.book_lines) + 1,
                 "plus": dict(zip(self.names, plus)), "minus": dict(zip(self.names, minus))}
 
@@ -104,18 +108,21 @@ def run(a):
     names = [n for n, o in spsa.engine_params(engine)[0].items() if n.startswith("f_") and list(o.values()) == [0, 0, 1]]
     if not names:
         sys.exit(f"{engine}: no switches f_<name> = 0, 0, 1")
+    on, out_of_play = ([n for n in text.split(",") if n] for text in (a.on, a.out_of_play))
+    if not set(on + out_of_play) <= set(names):
+        sys.exit(f"no such switches: {sorted(set(on + out_of_play) - set(names))}")
     book = subprocess.check_output(["bash", str(spsa.ROOT / "scripts" / "openings.sh"), engine], text=True,
                                    env=dict(os.environ, CONC="1")).strip()
     book_lines = sum(1 for line in open(book) if line.strip())
     args = argparse.Namespace(pairs=1, limit=a.pairs, tc=a.tc, timemargin=120000, hash=a.hash, nodes=None, nice=a.nice,
-                              seed=a.seed, flip=a.flip, pgn=a.out, fixed={"NodeTime": str(a.node_time)})
+                              seed=a.seed, flip=a.flip, on=set(on), out=set(out_of_play), pgn=a.out, fixed={"NodeTime": str(a.node_time)})
     cpus = spsa.parse_cpus(a.cpus) or [None] * (os.cpu_count() or 1)
     host = spsa.Host("local", engine, book, cpus)
     out = open(a.out, "x")
-    out.write(json.dumps(dict(names=names, seed=a.seed, flip=a.flip, tc=a.tc, node_time=a.node_time, hash=a.hash,
+    out.write(json.dumps(dict(names=names, seed=a.seed, flip=a.flip, on=on, out_of_play=out_of_play, tc=a.tc, node_time=a.node_time, hash=a.hash,
                               book=spsa.fingerprint(book), engine=spsa.fingerprint(engine))) + "\n")
     out.flush()
-    print(f"{len(names)} switches, {a.tc} at {a.node_time} nodes/ms, {len(cpus)} workers", flush=True)
+    print(f"{len(names) - len(out_of_play)} switches around {len(on)} that are on, {a.tc} at {a.node_time} nodes/ms, {len(cpus)} workers", flush=True)
     pairs = Pairs(args, names, book_lines, out)
     signal.signal(signal.SIGTERM, pairs.told)
     threads = [threading.Thread(target=pairs.worker, args=(host, cpu, i), name=str(i), daemon=True) for i, cpu in enumerate(cpus)]
@@ -154,52 +161,56 @@ class Belief:
     well it foretells the results."""
     MEAN_SD = 2.0
     FADE_SD = 0.1
+    DRIFTS = (0.05, 0.5, 1, 2)
     SPREADS = (0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 7)
     BETWEEN = (0, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.75, 1, 1.5, 2.5)
 
-    def __init__(self, x, z, y, noise):
+    def __init__(self, x, z, y, shorter):
+        """The rows are scaled to noise 1; `shorter` marks those of the shorter clocks."""
         import numpy as np
-        k = x.shape[1]
-        # The common part e of all g_ij is a column of its own.
-        x = np.column_stack([x, z.sum(1)])
+        self.k = k = x.shape[1]
+        # The common part e of all g_ij is a column of its own, and so is every
+        # d_i once there are two clocks.
+        x = np.column_stack([x, z.sum(1)] + [x * shorter[:, None]] * bool(shorter.any()))
+        width = x.shape[1]
         # The g_ij are turned so that their columns do not overlap; their prior stays the same.
-        size, self.turn = np.linalg.eigh(z.T @ z / noise)
+        size, self.turn = np.linalg.eigh(z.T @ z)
         size = size.clip(0)
-        cross, right_z = x.T @ z @ self.turn / noise, self.turn.T @ (z.T @ y) / noise
-        gram, right_x = x.T @ x / noise, x.T @ y / noise
+        cross, right_z = x.T @ z @ self.turn, self.turn.T @ (z.T @ y)
+        gram, right_x = x.T @ x, x.T @ y
         self.cross, parts, logs = cross, [], []
         for between in self.BETWEEN:
             var = between ** 2 / (1 + between ** 2 * size)
             left, h = gram - cross * var @ cross.T, right_x - cross @ (var * right_z)
-            for spread in self.SPREADS:
-                prior = np.diag([spread ** 2] * k + [self.FADE_SD ** 2])
+            base = right_z @ (var * right_z) - np.log1p(between ** 2 * size).sum()
+            for spread, drift in itertools.product(self.SPREADS, self.DRIFTS if width > k + 1 else self.DRIFTS[:1]):
+                prior = np.diag([spread ** 2] * k + [self.FADE_SD ** 2] + [drift ** 2] * (width - k - 1))
                 prior[:k, :k] += self.MEAN_SD ** 2
                 inner = np.linalg.inv(prior) + left
                 cov = np.linalg.inv(inner)
                 b = cov @ h
-                logs.append((right_z @ (var * right_z) + h @ b - np.log1p(between ** 2 * size).sum()
-                             - np.linalg.slogdet(prior @ inner)[1]) / 2)
-                parts.append((spread, between, var, cov, b, var * (right_z - cross.T @ b)))
+                logs.append((base + h @ b - np.linalg.slogdet(prior @ inner)[1]) / 2)
+                parts.append((spread, between, drift, var, cov, b, var * (right_z - cross.T @ b)))
         w = np.exp(np.array(logs) - max(logs))
         w[w < 1e-3 * w.sum()] = 0
         self.parts = [(p, *part) for p, part in zip(w / w.sum(), parts) if p > 0]
-        b, g = (sum(part[0] * part[i] for part in self.parts) for i in (5, 6))
+        b, g = (sum(part[0] * part[i] for part in self.parts) for i in (6, 7))
         self.mean = np.concatenate([b[:k], self.turn @ g + b[k]])
 
     def of(self, c):
         """Mean and standard deviation of the sum of c times the effects."""
         import numpy as np
-        k = len(self.cross) - 1
-        cx, cz = np.append(c[:k], c[k:].sum()), self.turn.T @ c[k:]
+        k, cx = self.k, np.zeros(len(self.cross))
+        cx[:k + 1], cz = np.append(c[:k], c[k:].sum()), self.turn.T @ c[k:]
         mean = square = 0.0
-        for p, _, _, var, cov, b, g in self.parts:
+        for p, _, _, _, var, cov, b, g in self.parts:
             m, v = cx @ b + cz @ g, cx - self.cross @ (var * cz)
             mean += p * m
             square += p * (m ** 2 + cz ** 2 @ var + v @ cov @ v)
         return mean, math.sqrt(max(square - mean ** 2, 0))
 
     def spreads(self, which):
-        """Mean and rough 95% range of T (0) or U (1)."""
+        """Mean and rough 95% range of T (0), U (1) or D (2)."""
         value = sorted((part[1 + which], part[0]) for part in self.parts)
         total, inside = 0.0, []
         for v, p in value:
@@ -239,14 +250,19 @@ def best_set(mean, cost, share, rng):
     return best
 
 
-def judge(plus, minus, share, y, cost, seed=1):
+def judge(plus, minus, share, y, shorter, cost, seed=1):
     import numpy as np
     x, z = columns(plus, minus, share)
+    scale = np.ones(len(y))
+    for part in (shorter, ~shorter):
+        if part.any():
+            _, _, left = least_squares(x[part], y[part])
+            scale[part] = math.sqrt(left @ left / (part.sum() - x.shape[1]))
+    x, z, y = x / scale[:, None], z / scale[:, None], y / scale
     b, se, left = least_squares(x, y)
-    noise = left @ left / (len(y) - x.shape[1])
-    belief = Belief(x, z, y, noise)
+    belief = Belief(x, z, y, shorter)
     on = best_set(belief.mean, cost, share, np.random.default_rng(seed))
-    return dict(x=x, b=b, se=se, left=left, noise=noise, z=z, belief=belief, on=on)
+    return dict(x=x, y=y, b=b, se=se, left=left, z=z, belief=belief, on=on)
 
 
 def read(sources):
@@ -266,7 +282,7 @@ def read(sources):
             if setting not in (None, (head["names"], head["flip"])):
                 sys.exit(f"{path}: other switches or another --flip than in {files[0]}")
             setting = head["names"], head["flip"]
-            rows += [[chain, *json.loads(line)] for line in lines]
+            rows += [[chain, *json.loads(line), float(head["tc"].split("+")[0])] for line in lines]
     return *setting, rows, len(files)
 
 
@@ -283,16 +299,19 @@ def analyse(a):
     slower, slower_se, _ = least_squares((plus - minus)[timed].astype(float), rate)
     speed = -SPEED_ELO * slower
     share = flip / 2
-    found = judge(plus, minus, share, y, cost + speed)
+    clock = np.array([r[10] for r in rows])
+    found = judge(plus, minus, share, y, clock < clock.max(), cost + speed)
     b, se, belief, on = found["b"], found["se"], found["belief"], found["on"]
+    print("; ".join(f"{(clock == c).sum()} pairs at {c:g} s" for c in sorted(set(clock))))
     counts = [int((result == v).sum()) for v in (-2, -1, 0, 1, 2)]
     print(f"{n} pairs of {chains} chains, {k} switches; pairs by wins - losses {counts}, "
           f"variance {result.var():.3f}; first side {y.mean():+.2f} +/- {1.96 * y.std() / math.sqrt(n):.2f} Elo (should be 0)")
-    halves = [least_squares(found["x"][h::2], y[h::2])[0] for h in (0, 1)]
+    halves = [least_squares(found["x"][h::2], found["y"][h::2])[0] for h in (0, 1)]
     print(f"every second pair against the others: correlation of the effects {np.corrcoef(*halves)[0, 1]:+.2f}")
     chi = (b / se) @ (b / se)
     print(f"all effects zero? chi-square {chi:.0f} with {k} degrees of freedom ({(chi - k) / math.sqrt(2 * k):+.1f} sd)")
-    for which, text in ((0, "true effects spread by"), (1, "two switches together, beyond their sum, spread by")):
+    texts = ["true effects spread by", "two switches together, beyond their sum, spread by", "effects at the shorter clock differ by"]
+    for which, text in enumerate(texts[:3 if len(set(clock)) > 1 else 2]):
         print("{} {:.2f} Elo ({} to {})".format(text, *belief.spreads(which)))
     m, sd = belief.of(np.append(np.zeros(k), np.full(k * (k - 1) // 2, 2 / (k * (k - 1)))))
     print(f"any two together, on average {m:+.3f} +/- {1.96 * sd:.3f} Elo beyond their sum")
@@ -372,7 +391,7 @@ def one_run(job):
     p /= p.sum(1, keepdims=True)
     result = (rng.random((n, 1)) > p.cumsum(1)).sum(1) - 2
     cost = np.full(k, a.least)
-    found = judge(plus, minus, share, PAIR_ELO * result, cost)
+    found = judge(plus, minus, share, PAIR_ELO * result, np.zeros(n, bool), cost)
     on, belief = found["on"], found["belief"]
     promised, sd = belief.of(gain_row(on, share))
     ideal = best_set(effects, np.zeros(k), 0, rng)
@@ -411,6 +430,8 @@ def main():
     r.add_argument("--tc", default="5+0.05")
     r.add_argument("--node-time", type=int, default=4000, help="nodes per millisecond, both sides")
     r.add_argument("--flip", type=float, default=0.75, help="chance that a switch differs between the sides")
+    r.add_argument("--on", default="", help="switches that are on where they do not differ, by commas")
+    r.add_argument("--out-of-play", default="", help="switches that stay off")
     r.add_argument("--hash", type=int, default=16)
     r.add_argument("--seed", default="1", help="settings and openings")
     r.add_argument("--cpus", help="as 0-3 (default: every CPU)")

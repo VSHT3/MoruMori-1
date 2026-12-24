@@ -387,17 +387,29 @@ params! {
     // Second look in two steps if three or more plies are to be made up.
     f_r_halfway = 0, 0, 1;
     // ----- Rules on trial: what is left out -----
+    // Reverse futility asks more lead while something cheaper attacks a piece of ours.
     f_c_rfp_hang = 0, 0, 1;
+    // No reverse futility where only the correction lifts the evaluation to beta.
     f_c_rfp_raw = 0, 0, 1;
+    // Near the leaves less lead is asked if a pawn can take the piece that just moved.
     f_c_rfp_pawn = 0, 0, 1;
+    // Near the leaves a hash score far below alpha, a little too shallow, is believed.
     f_c_hash_low = 0, 0, 1;
+    // Near the leaves razoring asks for less where the evaluation is falling.
     f_c_razor_fall = 0, 0, 1;
+    // After a null move that failed half as many late quiets again are tried.
     f_c_null_failed = 0, 0, 1;
+    // ProbCut also where all moves should fail but the evaluation reaches beta.
     f_c_prob_all = 0, 0, 1;
+    // Captures searched before do not use up the count of late quiets.
     f_c_count_quiets = 0, 0, 1;
+    // In check the count is not lowered for a falling evaluation: none is known.
     f_c_count_check = 0, 0, 1;
+    // Near the leaves losing captures with a bad history count as late moves too.
     f_c_late_capture = 0, 0, 1;
+    // Near the leaves less bad history is enough where the three nearest tables agree.
     f_c_hist_agree = 0, 0, 1;
+    // A piece that something cheaper attacks may lose more in a quiet's exchange test.
     f_c_see_lost = 0, 0, 1;
     // ----- Rules under trial: order of moves, lessons of the histories -----
     // A piece attacked and guarded by nothing goes to a square out of reach

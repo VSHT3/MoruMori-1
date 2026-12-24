@@ -52,7 +52,7 @@ def dispatch(a):
     fields = {"name": a.name, "ref": pin(a.ref), "chains": a.chains, "games": a.games, "tc": a.tc,
               "r_end": a.r_end, "c_scale": a.steps, "hash": a.hash, "minutes": a.minutes, "exclude": a.exclude}
     if a.flip:
-        fields["flip"] = a.flip
+        fields |= {"flip": a.flip, "switches": a.switches}
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
     cmd = ["workflow", "run", WORKFLOW]
     for k, v in fields.items():
@@ -135,6 +135,7 @@ def main():
     d.add_argument("--minutes", type=int, default=320)
     d.add_argument("--exclude", default="tm_soft tm_share tm_travel")
     d.add_argument("--flip", help="play the switches of scripts/factorial.py, each differing with this chance")
+    d.add_argument("--switches", default="", help='with --flip: "--on f_a,f_b --out-of-play f_c"')
     c = sub.add_parser("combine")
     c.add_argument("run_ids", nargs="+")
     c.add_argument("--write", action="store_true", help="put the rounded means into src/params.rs")

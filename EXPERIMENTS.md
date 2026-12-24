@@ -7616,7 +7616,7 @@ node count unchanged unless noted.
   | a piece's type without a division | +0.1, +0.4% | +1.0% | +1.9, +1.5% | +0.3 to +0.9% | +0.5% | -0.6 +/- 0.2% |
   | threat changes and captures two at a time | +1.7, +1.6% | +1.4% | 0.0% | not built | +0.7% | -0.3 +/- 0.5% |
   | one slider at a time through a square | +2.1% | 0.0 to +0.6% | +0.3% | not built | +0.9% | -0.1 +/- 0.4% |
-  | **all, in whole games** (`speed-ratio`) | **+3.7, +3.9%** | **+2.1%** | **+2.0%** | **+0.6 to +1.0%** | **+1.8%** | -3.2 +/- 0.5% (bench) |
+  | **all, in whole games** (gha_match.py speed-ratio) | **+3.7, +3.9%** | **+2.1%** | **+2.0%** | **+0.6 to +1.0%** | **+1.8%** | -3.2 +/- 0.5% (bench) |
 
   Mean of the eight runners in whole games +2.0%. The third and fourth steps
   are not in AVX-512 builds, which have their own code there.

@@ -179,8 +179,8 @@ def phones(executable):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / 'code'
             run(*qemu, '-d', 'in_asm', '-D', str(log), executable, 'bench', '1')
-            # SDOT by its encoding: not every disassembler knows its name.
-            used = bool(re.search(r'\b4e[89][0-9a-f]9[4-7][0-9a-f]{2}\b', log.read_text()))
+            # The log has the code as bytes, four to an instruction: look for SDOT's.
+            used = bool(re.search(r'^OBJD-T: (?:[0-9a-f]{8})*?[0-9a-f]{2}9[4-7][89][0-9a-f]4e', log.read_text(), re.M))
             check(used == dots, f'{cpu}: dot products used: {used}')
 
 

@@ -312,6 +312,39 @@ params! {
     f_blind_ply = 1, 0, 1;
     // Quiescence never drops a recapture for futility.
     f_qs_recapture = 0, 0, 1;
+
+    // ----- What a conclusion rests on (switches, all off) -----
+    // Once the hash move of an expected cut node has failed, no cut is
+    // expected any more: the other moves are spared nothing for it.
+    f_b_void = 0, 0, 1;
+    // A cut that rests on a look plies short is remembered and taught with
+    // the depth it had.
+    f_b_short = 0, 0, 1;
+    // A hash move that fails in a shortened look against the word of its hash
+    // entry is looked at again without the shortening.
+    f_b_again = 0, 0, 1;
+    // Futility hopes from the best score searched here, where that lies above
+    // the evaluation.
+    f_b_lift = 0, 0, 1;
+    // A move refuted although the evaluation after it stood this many
+    // centipawns above alpha is asked again a ply deeper (0: never).
+    f_b_refuted = 0, 0, 400;
+    // Razoring asks the evaluation itself, not a hash score below it.
+    f_b_razor = 0, 0, 1;
+    // Late quiets tried again (times as many), and the bad history excused
+    // for each time (5000), before a node fails low although its evaluation
+    // stands above alpha, ...
+    f_b_owed = 0, 0, 16;
+    // ... or, where it does not, although it was expected to cut.
+    f_b_expected = 0, 0, 16;
+    // The same for each of three that speak against failing low: the parent,
+    // which expected a cut, the evaluation, and the hash score.
+    f_b_against = 0, 0, 16;
+    // A cut against which so many of the three speak is asked again a ply
+    // deeper (0: never).
+    f_b_twice = 0, 0, 3;
+    // A hash result against evaluation and parent has to be a ply deeper.
+    f_b_hash = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

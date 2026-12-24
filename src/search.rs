@@ -1266,6 +1266,9 @@ impl Worker {
                 _ => self.evaluate(pos, ply),
             };
             static_eval = self.adjusted(pos, raw_eval, self.correction(pos, ply));
+            if f_b_refuted() != 0 {
+                self.stack[ply + SS].static_eval = static_eval;
+            }
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
             if best >= beta {
                 if best.abs() < MATE_IN_MAX {
@@ -1432,7 +1435,11 @@ impl Worker {
         }
         let former_pv = self.stack[s].former_pv;
         if let Some(e) = entry {
-            if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
+            // A result that speaks against the evaluation and against what the
+            // parent expects has to be a ply deeper.
+            let odd = f_b_hash() != 0 && !in_check && e.eval != NO_SCORE
+                && if e.score >= beta { !cut_node && e.eval < beta } else { cut_node && e.eval > alpha };
+            if !pv_node && e.depth >= depth + odd as i32 && pos.halfmove < 90 && e.settles(alpha, beta) {
                 if e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
                     let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hist_hash() / 100;
                     let pt = pos.piece_on(tt_move.from()) * 64 + tt_move.to();
@@ -1582,7 +1589,8 @@ impl Worker {
         let mut at = None;
         if !pv_node && !in_check && !testing {
             // Razoring: so far behind that only tactics could help.
-            if eval + razor_margin() * depth + razor_curve() * depth * depth < alpha && alpha < MATE_IN_MAX {
+            let behind = if f_b_razor() != 0 { eval.max(static_eval) } else { eval };
+            if behind + razor_margin() * depth + razor_curve() * depth * depth < alpha && alpha < MATE_IN_MAX {
                 let score = self.qsearch(pos, alpha, alpha + 1, ply);
                 if score <= alpha {
                     return score;
@@ -1756,10 +1764,21 @@ impl Worker {
         let (mut n_quiets, mut n_noisies) = (0, 0);
         let tt_noisy = tt_move.is_noisy();
         let alpha_before = alpha;
+        // The depth a cut here can vouch for.
+        let mut vouched = depth;
         // Quiets after this many moves are left out.
         let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
         let few = if former_pv { few * lmp_mark() / 100 } else { few };
         let few = if improving { few } else { few * lmp_worse() / 100 };
+        // A node whose own evaluation beats alpha contradicts itself if it
+        // fails low, one that was expected to cut contradicts its parent: then
+        // "nothing works" takes so many times as many late quiets more.
+        let owed = if !in_check && static_eval > alpha { f_b_owed() } else { f_b_expected() * cut_node as i32 }
+            + f_b_against()
+                * (cut_node as i32
+                    + (!in_check && static_eval > alpha) as i32
+                    + entry.is_some_and(|e| e.bound & BOUND_LOWER != 0 && e.score > alpha) as i32);
+        let few = few * (1 + owed);
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
         self.keys.push(pos.hash);
@@ -1806,9 +1825,10 @@ impl Worker {
                 let reach = (depth * PLY - own - (node * prune_node() + mark * prune_mark()) / 1024).max(0);
                 let checks = at.danger.gives_check(pt, mv.to());
                 let near = reach <= prune_depth() * PLY;
+                let ground = if f_b_lift() != 0 { static_eval.max(best_score) } else { static_eval };
                 if quiet {
                     if !in_check && !checks && near && alpha < MATE_IN_MAX {
-                        let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt / 64;
+                        let hope = ground + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt / 64;
                         if hope <= alpha {
                             // The moves still to come have less history,
                             // unless this one was put before them for
@@ -1817,7 +1837,7 @@ impl Worker {
                             continue;
                         }
                     }
-                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() {
+                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - 5000 * owed {
                         continue;
                     }
                     // Likely to be searched: ask for its hash entry.
@@ -1829,7 +1849,7 @@ impl Worker {
                 } else {
                     // A capture that cannot come near alpha even if it wins the piece.
                     if !in_check && !checks && near && !mv.is_promo() && alpha < MATE_IN_MAX {
-                        let hope = static_eval + cfut_base() + cfut_mult() * reach / PLY + SEE_VALUE[victim(pos, mv)] + hist / 8;
+                        let hope = ground + cfut_base() + cfut_mult() * reach / PLY + SEE_VALUE[victim(pos, mv)] + hist / 8;
                         if hope <= alpha {
                             continue;
                         }
@@ -1857,6 +1877,11 @@ impl Worker {
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
             let mut score = 0;
+            // Plies of the look that decides.
+            let mut looked = new_depth;
+            if f_b_refuted() != 0 {
+                self.stack[s + 1].static_eval = NO_SCORE;
+            }
 
             // ----- How deep is the first look? -----
             let spared = own_look + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
@@ -1891,6 +1916,7 @@ impl Worker {
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
                 let d = plies(look, next.hash).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
+                looked = d;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
                 if score > alpha && !self.stopped {
@@ -1900,12 +1926,35 @@ impl Worker {
                         new_depth -= (score < best_score + again_shallower()) as i32;
                     }
                     if d < new_depth {
+                        looked = new_depth;
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
                     }
                 }
             } else if !pv_node || seen > 1 {
                 let d = new_depth - (mv != tt_move && spared > eff_first()) as i32;
+                looked = d;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
+            }
+            if !root && !pv_node && score <= alpha && !self.stopped {
+                let after = self.stack[s + 1].static_eval;
+                if f_b_again() != 0 && first && looked < depth - 1 && entry.is_some_and(|e| e.score > alpha) {
+                    looked = depth - 1;
+                    score = -self.search(&next, -alpha - 1, -alpha, looked, ply + 1, !cut_node);
+                } else if f_b_refuted() != 0 && after != NO_SCORE && -after >= alpha + f_b_refuted() {
+                    looked += 1;
+                    score = -self.search(&next, -alpha - 1, -alpha, looked, ply + 1, !cut_node);
+                }
+            }
+            // A cut nobody expected, not the parent, nor the evaluation, nor
+            // the hash table (two of them), is asked again a ply deeper.
+            if f_b_twice() != 0 && !root && !pv_node && !testing && score >= beta && score.abs() < MATE_IN_MAX && !self.stopped {
+                let against = !cut_node as i32
+                    + (!in_check && static_eval < beta) as i32
+                    + entry.is_some_and(|e| e.bound == BOUND_UPPER && e.score < beta) as i32;
+                if against >= f_b_twice() {
+                    looked += 1;
+                    score = -self.search(&next, -alpha - 1, -alpha, looked, ply + 1, !cut_node);
+                }
             }
             if pv_node && (seen == 1 || score > alpha) {
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
@@ -1934,9 +1983,15 @@ impl Worker {
                         self.root_pv.extend_from_slice(&self.pv[..self.pv_len[0]]);
                     }
                     if score >= beta {
+                        if f_b_short() != 0 && !root && !pv_node {
+                            vouched = depth.min(looked + 1).max(1);
+                        }
                         break;
                     }
                 }
+            }
+            if f_b_void() != 0 && mv == tt_move && cut_node && score <= alpha {
+                node -= eff_cut() + eff_gap() * gap.min(384) / 128 - eff_alone() * (gap > 0) as i32;
             }
             if mv != best_move {
                 if quiet && n_quiets < quiets.len() {
@@ -1996,7 +2051,7 @@ impl Worker {
             // Reward the move that refuted this node; penalise those tried
             // before it. A cutoff the evaluation did not foresee says more.
             let unforeseen = !in_check && static_eval <= alpha_before;
-            let lesson = |mult, sub, max| lesson(depth + unforeseen as i32 * hist_surprise(), mult, sub, max);
+            let lesson = |mult, sub, max| lesson(vouched + unforeseen as i32 * hist_surprise(), mult, sub, max);
             if !best_move.is_noisy() {
                 self.stack[s].killer = best_move;
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
@@ -2025,7 +2080,7 @@ impl Worker {
             };
             // A refuted move of a principal-variation node belongs to it.
             let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
-            self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, depth, bound, keep_pv, ply);
+            self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, vouched, bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.
             if !in_check

@@ -2,7 +2,7 @@
 # How the ARM file runs on an Android phone, without installing anything on it.
 #   scripts/phone_bench.sh FILE [minutes of load, default 5]
 # The phone, left alone meanwhile: Developer options, USB debugging on, unlocked, screen on. Needs
-# adb. The file goes to /data/local/tmp and is removed at the end.
+# adb. Every bench must give the node count of the release. The file goes to /data/local/tmp and is removed at the end.
 set -euo pipefail
 file=${1:?usage: scripts/phone_bench.sh FILE [minutes]}
 minutes=${2:-5}
@@ -48,7 +48,7 @@ for c in $(ls -d /sys/devices/system/cpu/cpu[0-9]* | sed 's/.*cpu//' | sort -n);
   for i in 1 2; do echo "cpu$c $kind: $(nps taskset $mask ./engine 2>&1)"; done
 done
 
-echo; echo "== one thread, the system chooses the core; expected 1493920 nodes"
+echo; echo "== one thread, the system chooses the core"
 state
 nps ./engine
 

@@ -2,6 +2,7 @@
 //! share between search threads without locks. Each entry stores `key ^ data`
 //! beside `data`, so a torn write simply fails verification.
 
+use crate::machine::Crew;
 use crate::types::*;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 
@@ -68,15 +69,87 @@ thread_local! {
     pub static HELD: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
+/// So much of a table keeps a thread of its own busy making or clearing it.
+const HANDFUL: usize = 32 << 20;
+
+/// How many of the crew's threads share the work on so much memory: at least
+/// one from every place.
+fn hands(crew: &Crew, bytes: usize) -> usize {
+    (bytes / HANDFUL).max(crew.places()).clamp(1, crew.threads())
+}
+
+/// Every `parts`-th huge page of the memory, from page number `part` on.
+fn pages(memory: *mut u8, bytes: usize, part: usize, parts: usize) -> impl Iterator<Item = (*mut u8, usize)> {
+    (part * HUGE..bytes).step_by(parts * HUGE).map(move |at| (memory.wrapping_add(at), HUGE.min(bytes - at)))
+}
+
+/// `zeroed` for a large table: one thread would take long over hundreds of
+/// gigabytes. The crew's threads touch its pages first, each the
+/// next in turn, so that the table lies spread over all their places.
+///
+/// # Safety
+/// As for `std::alloc::alloc`: `layout` must not be empty.
+unsafe fn zeroed_by(crew: &Crew, layout: std::alloc::Layout) -> *mut u8 {
+    let (bytes, parts) = (layout.size(), hands(crew, layout.size()));
+    // Windows hands out zeros, page by page when they are first asked for.
+    // Elsewhere the standard library writes them, for memory aligned like ours.
+    let lazy = cfg!(windows);
+    if parts == 1 || lazy && crew.places() == 0 {
+        return unsafe { zeroed(layout) };
+    }
+    unsafe {
+        let p = if lazy { std::alloc::alloc_zeroed(layout) } else { std::alloc::alloc(layout) };
+        if !p.is_null() {
+            #[cfg(target_os = "linux")]
+            if layout.align() >= HUGE {
+                madvise(p.cast(), bytes, 14);
+            }
+            crew.interleave(p, bytes);
+            let memory = std::sync::atomic::AtomicPtr::new(p);
+            crew.share(parts, |part| {
+                for (page, len) in pages(memory.load(Relaxed), bytes, part, parts) {
+                    std::ptr::write_bytes(page, 0, len);
+                }
+            });
+        }
+        p
+    }
+}
+
+/// Zeros for memory that has been in use.
+///
+/// # Safety
+/// The memory is the caller's alone, begins at a multiple of 16 and has a
+/// multiple of 16 bytes.
+unsafe fn wipe(memory: *mut u8, bytes: usize) {
+    // Data generation clears its table for every game, a few percent of
+    // its time at small node budgets: on x86-64 the zeros are streamed
+    // to memory, which skips reading every line in first.
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        use core::arch::x86_64::*;
+        let z = _mm_setzero_si128();
+        let p = memory.cast::<__m128i>();
+        for i in 0..bytes / 16 {
+            _mm_stream_si128(p.add(i), z);
+        }
+        _mm_sfence();
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    unsafe {
+        std::ptr::write_bytes(memory, 0, bytes)
+    };
+}
+
 impl Table {
     /// None if the system has no room for it.
-    fn new(len: usize) -> Option<Table> {
+    fn new(len: usize, crew: &Crew) -> Option<Table> {
         let bytes = len * std::mem::size_of::<Bucket>();
         let huge = cfg!(target_os = "linux") && bytes >= HUGE;
         let align = if huge { HUGE } else { std::mem::align_of::<Bucket>() };
         let layout = std::alloc::Layout::from_size_align(bytes, align).unwrap();
         unsafe {
-            let p = zeroed(layout);
+            let p = zeroed_by(crew, layout);
             if p.is_null() {
                 return None;
             }
@@ -105,6 +178,15 @@ impl Drop for Table {
 pub struct TT {
     buckets: Table,
     age: AtomicU8,
+    /// The threads that made the table and clear it.
+    crew: Crew,
+}
+
+/// The bucket of a position: its hash as a fraction of the table's length,
+/// for any length.
+#[inline(always)]
+fn place(hash: u64, buckets: usize) -> usize {
+    ((hash as u128 * buckets as u128) >> 64) as usize
 }
 
 #[derive(Clone, Copy)]
@@ -188,41 +270,42 @@ pub fn score_from_tt(score: i32, ply: usize) -> i32 {
 }
 
 impl TT {
+    /// A table for one thread.
+    #[cfg(test)]
     pub fn new(megabytes: usize) -> TT {
-        let n = (megabytes.max(1) * 1024 * 1024 / std::mem::size_of::<Bucket>()).max(1);
+        TT::on(Crew::new(1), megabytes)
+    }
+
+    /// A table for the threads of `crew`.
+    pub fn on(crew: Crew, megabytes: usize) -> TT {
+        // With addresses of 32 bits, no more than a gigabyte.
+        let megabytes = megabytes.clamp(1, usize::MAX >> 22);
+        let n = megabytes * 1024 * 1024 / std::mem::size_of::<Bucket>();
         // A table the system refuses must not end the engine: a small one
         // that costs nobody else's memory takes its place.
-        let buckets = Table::new(n).unwrap_or_else(|| {
+        let buckets = Table::new(n, &crew).unwrap_or_else(|| {
             println!("info string no memory for a hash of {megabytes} MB, using 64 MB");
             let small = 64 * 1024 * 1024 / std::mem::size_of::<Bucket>();
-            Table::new(small).expect("no memory for the hash table")
+            Table::new(small, &crew).expect("no memory for the hash table")
         });
-        TT { buckets, age: AtomicU8::new(0) }
+        TT { buckets, age: AtomicU8::new(0), crew }
     }
 
     /// Empties the table. Must not run while a search uses it.
     pub fn clear(&self) {
         let bytes = self.buckets.len() * std::mem::size_of::<Bucket>();
-        let p = self.buckets.ptr.as_ptr().cast::<u8>();
+        let parts = hands(&self.crew, bytes);
         // SAFETY: the table owns `bytes` bytes of atomics, for which all
         // zero is a valid value, and no other thread accesses them now.
-        // Data generation clears its table for every game, a few percent of
-        // its time at small node budgets: on x86-64 the zeros are streamed
-        // to memory, which skips reading every line in first.
-        #[cfg(target_arch = "x86_64")]
-        unsafe {
-            use core::arch::x86_64::*;
-            let z = _mm_setzero_si128();
-            let p = p.cast::<__m128i>();
-            for i in 0..bytes / 16 {
-                _mm_stream_si128(p.add(i), z);
-            }
-            _mm_sfence();
+        if parts == 1 {
+            unsafe { wipe(self.buckets.ptr.as_ptr().cast(), bytes) };
+        } else {
+            self.crew.share(parts, |part| {
+                for (page, len) in pages(self.buckets.ptr.as_ptr().cast(), bytes, part, parts) {
+                    unsafe { wipe(page, len) };
+                }
+            });
         }
-        #[cfg(not(target_arch = "x86_64"))]
-        unsafe {
-            std::ptr::write_bytes(p, 0, bytes)
-        };
         self.age.store(0, Relaxed);
     }
 
@@ -232,8 +315,7 @@ impl TT {
 
     #[inline(always)]
     fn bucket(&self, hash: u64) -> &Bucket {
-        let i = ((hash as u128 * self.buckets.len() as u128) >> 64) as usize;
-        unsafe { self.buckets.get_unchecked(i) }
+        unsafe { self.buckets.get_unchecked(place(hash, self.buckets.len())) }
     }
 
     #[inline(always)]
@@ -344,5 +426,68 @@ impl TT {
             }
         }
         used * 1000 / (sample * BUCKET_ENTRIES)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::machine::imagined;
+
+    /// Made and cleared by many hands, every bucket is empty, also with a last
+    /// page that is no whole one.
+    #[test]
+    fn shared_work_leaves_nothing_out() {
+        for crew in [Crew::new(1), Crew::new(5), imagined(&[2, 1], 7)] {
+            let tt = TT::on(crew, 161);
+            let used = || tt.buckets.iter().flat_map(|b| &b.0).filter(|e| e[1].load(Relaxed) != 0).count();
+            assert_eq!(used(), 0);
+            for b in tt.buckets.iter() {
+                b.0[3][1].store(u64::MAX, Relaxed);
+            }
+            assert_eq!(used(), tt.buckets.len());
+            tt.clear();
+            assert_eq!(used(), 0);
+        }
+    }
+
+    /// More than 2^32 buckets: a table of 1 TiB that has no memory behind it
+    /// but where it is used. A system that will not promise so much skips it.
+    #[test]
+    #[cfg(all(target_pointer_width = "64", any(target_os = "linux", target_os = "macos")))]
+    fn a_table_beyond_32_bits() {
+        use core::ffi::{c_int, c_void};
+        unsafe extern "C" {
+            fn mmap(at: *mut c_void, bytes: usize, protection: c_int, flags: c_int, file: c_int, from: i64) -> *mut c_void;
+            fn munmap(at: *mut c_void, bytes: usize) -> c_int;
+        }
+        // Private memory of no file, not counted against what there is.
+        const FLAGS: c_int = if cfg!(target_os = "linux") { 0x2 | 0x20 | 0x4000 } else { 0x2 | 0x1000 | 0x40 };
+        assert_eq!(place(u64::MAX, 1 << 34), (1 << 34) - 1);
+        assert_eq!(place(1 << 63, (1 << 34) + 2), (1 << 33) + 1);
+        let len = (1usize << 40) / std::mem::size_of::<Bucket>();
+        let layout = std::alloc::Layout::array::<Bucket>(len).unwrap();
+        // Not `alloc_zeroed`, which may write every zero itself.
+        let memory = unsafe { mmap(std::ptr::null_mut(), layout.size(), 3, FLAGS, -1, 0) };
+        if memory.addr() == usize::MAX {
+            return;
+        }
+        let ptr = std::ptr::NonNull::new(memory.cast()).unwrap();
+        // Given back below, not by the table.
+        let tt = std::mem::ManuallyDrop::new(TT {
+            buckets: Table { ptr, len, layout },
+            age: AtomicU8::new(0),
+            crew: Crew::new(1),
+        });
+        let hash = |i: u64| (i + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        for i in 0..500 {
+            tt.store(hash(i), Move(i as u16 + 1), i as i32, -7, 9, BOUND_EXACT, false, 0);
+        }
+        assert!((0..500).filter(|&i| place(hash(i), len) > u32::MAX as usize).count() > 300);
+        for i in 0..500 {
+            let e = tt.probe(hash(i), 0).unwrap();
+            assert!(e.mv == Move(i as u16 + 1) && e.score == i as i32 && e.eval == -7 && e.depth == 9);
+        }
+        assert_eq!(unsafe { munmap(memory, layout.size()) }, 0);
     }
 }

@@ -26,6 +26,8 @@ const DEFAULT_HASH: usize = 256;
 /// about 16.
 const DEFAULT_OVERHEAD: u64 = 30;
 
+const MOST_THREADS: usize = 1024;
+
 /// The most legal moves a position can have.
 const MOST_LINES: usize = 218;
 
@@ -34,7 +36,7 @@ pub struct Engine {
     /// Hashes of the game positions before `pos`, for repetition detection.
     pub history: Vec<u64>,
     pub shared: Arc<Shared>,
-    workers: Arc<Mutex<Vec<Worker>>>,
+    workers: Arc<Mutex<Vec<Box<Worker>>>>,
     pub hash_mb: usize,
     pub threads: usize,
     /// `hash_mb` and `threads` are asked for but not made yet.
@@ -67,7 +69,7 @@ pub struct Engine {
 impl Engine {
     pub fn new(hash_mb: usize, threads: usize) -> Engine {
         let shared = Shared::new(hash_mb, threads);
-        let workers = (0..threads).map(|i| Worker::new(i, shared.clone())).collect();
+        let workers = search::workers(&shared);
         Engine {
             pos: Position::startpos(),
             history: Vec::new(),
@@ -137,7 +139,11 @@ impl Engine {
         workers.clear();
         self.shared = Shared::new(1, 1);
         self.shared = Shared::new(hash_mb, threads);
-        workers.extend((0..threads).map(|i| Worker::new(i, self.shared.clone())));
+        *workers = search::workers(&self.shared);
+        let places = self.shared.crew.places();
+        if places > 0 {
+            println!("info string {threads} threads on {places} NUMA nodes or processor groups");
+        }
     }
 
     pub fn new_game(&mut self) {
@@ -155,9 +161,7 @@ impl Engine {
             return self.settle();
         }
         self.shared.tt.clear();
-        for w in self.workers.lock().unwrap().iter_mut() {
-            w.clear();
-        }
+        search::clear(&mut self.workers.lock().unwrap());
     }
 
     /// The option `EvalFile`: another network, in place of the one before.
@@ -178,6 +182,7 @@ impl Engine {
             for w in self.workers.lock().unwrap().iter_mut() {
                 w.forget_network();
             }
+            self.shared.forget_networks();
             // SAFETY: `new_game` has ended the search, only this thread asks
             // for the network between searches, and the workers forgot it.
             unsafe { nnue::free(old) };
@@ -535,7 +540,7 @@ pub fn run() {
                 println!("id name {NAME} {VERSION}");
                 println!("id author Damián and Alexander (Slovakia)");
                 println!("option name Hash type spin default {DEFAULT_HASH} min 1 max 1048576");
-                println!("option name Threads type spin default 1 min 1 max 512");
+                println!("option name Threads type spin default 1 min 1 max {MOST_THREADS}");
                 println!("option name Move Overhead type spin default {DEFAULT_OVERHEAD} min 0 max 5000");
                 println!("option name Clear Hash type button");
                 println!("option name MultiPV type spin default 1 min 1 max {MOST_LINES}");
@@ -594,7 +599,7 @@ pub fn run() {
                 }
                 match (name.as_str(), value.parse::<usize>()) {
                     ("hash", Ok(mb)) => engine.ask(mb.clamp(1, 1_048_576), engine.threads),
-                    ("threads", Ok(t)) => engine.ask(engine.hash_mb, t.clamp(1, 512)),
+                    ("threads", Ok(t)) => engine.ask(engine.hash_mb, t.clamp(1, MOST_THREADS)),
                     ("move overhead", Ok(ms)) => engine.overhead = ms.min(5000) as u64,
                     // For the next search: the one that runs goes on.
                     ("multipv", Ok(n)) => engine.multi_pv = n.clamp(1, MOST_LINES),

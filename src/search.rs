@@ -21,6 +21,7 @@ use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
 use crate::types::*;
+use crate::count::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
@@ -88,7 +89,13 @@ pub struct Shared {
 impl Shared {
     pub fn new(hash_mb: usize, threads: usize) -> Arc<Shared> {
         Arc::new(Shared {
-            tt: TT::new(hash_mb),
+            tt: {
+                let mut tt = TT::new(hash_mb);
+                if let Some(mb) = std::env::var("LT_SHADOW").ok().and_then(|v| v.parse().ok()) {
+                    tt.shadow = Some(Box::new(TT::new(mb)));
+                }
+                tt
+            },
             stop: AtomicBool::new(false),
             nodes: (0..threads).map(|_| AtomicU64::new(0)).collect(),
         })
@@ -238,6 +245,7 @@ pub struct Worker {
     node_limit: u64,
     stopped: bool,
     node_time: u64,
+    pub c: Box<Count>,
 }
 
 /// Move a history entry towards `bonus`: steps shrink as it nears its limit.
@@ -826,6 +834,7 @@ impl Worker {
             node_limit: u64::MAX,
             stopped: false,
             node_time: 0,
+            c: Count::new(),
         }
     }
 
@@ -1210,13 +1219,45 @@ impl Worker {
         self.stack[s].excluded = e.mv;
         // At depth 0 quiescence would answer, which knows no excluded move.
         let look = ((depth - 1) * se_share() / 100).max(1);
+        let t = self.c.begin(TEST, self.nodes);
         let score = self.search(pos, bar - 1, bar, look, ply, cut_node);
+        self.c.end(TEST, t, self.nodes, depth, bar - score > 0);
         (self.stack[s], self.stack[s + 1]) = kept;
         (bar - score, score)
     }
 
+    /// Counts around `search_in`.
+    fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
+        if depth <= 0 {
+            self.c.leaves += 1;
+            self.c.leaf_ply += ply as u64;
+            let t = self.c.begin(QS, self.nodes);
+            let v = self.qsearch(pos, alpha, beta, ply);
+            self.c.end(QS, t, self.nodes, 0, v >= beta);
+            return v;
+        }
+        let kind = if beta - alpha > 1 { 0 } else if cut_node { 1 } else { 2 };
+        let d = (depth as usize).min(D - 1);
+        self.c.nodes[kind][d] += 1;
+        self.c.ahead[kind][d] += (ply as i32 + depth - self.root_depth) as i64;
+        if !self.stack[ply + SS].excluded.is_none() {
+            return self.search_in(pos, alpha, beta, depth, ply, cut_node);
+        }
+        let before = std::mem::take(&mut self.c.flag[ply]);
+        let start = self.nodes;
+        let v = self.search_in(pos, alpha, beta, depth, ply, cut_node);
+        let flag = std::mem::replace(&mut self.c.flag[ply], before);
+        if flag & 1 != 0 {
+            self.c.end(LOST, start, self.nodes, depth, true);
+        }
+        if flag & 2 != 0 {
+            self.c.end(MARK, start, self.nodes, depth, v >= beta);
+        }
+        v
+    }
+
     #[allow(clippy::too_many_arguments)]
-    fn search(
+    fn search_in(
         &mut self,
         pos: &Position,
         mut alpha: i32,
@@ -1225,9 +1266,6 @@ impl Worker {
         ply: usize,
         cut_node: bool,
     ) -> i32 {
-        if depth <= 0 {
-            return self.qsearch(pos, alpha, beta, ply);
-        }
         self.pv_len[ply] = 0;
         self.nodes += 1;
         if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
@@ -1276,6 +1314,25 @@ impl Worker {
             self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
         }
         let former_pv = self.stack[s].former_pv;
+        if !testing && !pv_node {
+            let settles = |e: &TTEntry| e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta);
+            let state = match &entry {
+                None => 0,
+                Some(e) if e.bound == BOUND_NONE => 1,
+                Some(e) if settles(e) => 4,
+                Some(e) if e.depth >= depth => 3,
+                _ => 2,
+            };
+            self.c.state[state][(depth as usize).min(D - 1)] += 1;
+            if state != 4 && self.sh.tt.shadow.as_ref().and_then(|t| t.probe(pos.table_key(), ply)).is_some_and(|e| settles(&e)) {
+                self.c.flag[ply] |= 1;
+                self.c.open[LOST] += 1;
+            }
+            if former_pv && state != 4 {
+                self.c.flag[ply] |= 2;
+                self.c.open[MARK] += 1;
+            }
+        }
         if let Some(e) = entry {
             if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
                 if e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
@@ -1337,6 +1394,11 @@ impl Worker {
             static_eval = self.adjusted(pos, raw_eval, correction);
             eval = entry.map_or(static_eval, |e| e.sharpen(static_eval));
         }
+        if !in_check && !testing {
+            self.c.doubt += doubt as i64;
+            self.c.doubt_n += 1;
+            self.c.doubt_big += (doubt >= 64) as u64;
+        }
         self.stack[s].static_eval = static_eval;
         // Our evaluation against the mover's own before its move: above zero,
         // the move into this node made things worse for the mover.
@@ -1369,10 +1431,15 @@ impl Worker {
             }
             // A move spared much effort that did not hurt its side deserves
             // some of it back; one that did hurt deserves less still.
+            let d = (depth as usize).min(D - 1);
             if previous.spared >= again_back() && swing <= 0 {
                 depth += 1;
+                self.c.back[d] += 1;
             } else if previous.spared >= PLY && depth >= 2 && !former_pv && swing > again_drop() {
                 depth -= 1;
+                self.c.drop[d] += 1;
+            } else if previous.spared >= PLY {
+                self.c.kept[d] += 1;
             }
         }
 
@@ -1456,7 +1523,9 @@ impl Worker {
                 self.stack[s].number = 0;
                 self.keys.push(pos.hash);
                 let floor = std::mem::replace(&mut self.null_floor, self.keys.len());
+                let t = self.c.begin(NULL, self.nodes);
                 let mut score = -self.search(&next, -beta, -beta + 1, left, ply + 1, false);
+                self.c.end(NULL, t, self.nodes, depth, score >= beta);
                 self.null_floor = floor;
                 self.keys.pop();
                 if self.stopped {
@@ -1473,7 +1542,9 @@ impl Worker {
                     // to guard against zugzwang.
                     let left = left.max(1);
                     self.nmp_min_ply = ply + 3 * left as usize / 4;
+                    let t = self.c.begin(VERIFY, self.nodes);
                     let verified = self.search(pos, beta - 1, beta, left, ply, false);
+                    self.c.end(VERIFY, t, self.nodes, depth, verified >= beta);
                     self.nmp_min_ply = 0;
                     if self.stopped {
                         return 0;
@@ -1506,7 +1577,9 @@ impl Worker {
                     let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
                     let d = (depth - 4).max(0);
                     if score >= bar && d > 0 {
+                        let t = self.c.begin(PROB, self.nodes);
                         score = -self.search(&next, -bar, -bar + 1, d, ply + 1, false);
+                        self.c.end(PROB, t, self.nodes, depth, score >= bar);
                     }
                     if self.stopped {
                         self.keys.pop();
@@ -1542,8 +1615,14 @@ impl Worker {
                 let slack = if pv_node { se_pv() } else { 0 } - se_doubt() * doubt / 64;
                 let ramp = |at: i32| ((short - slack) * PLY / (at + 1)).clamp(0, PLY);
                 extension = PLY;
+                let more = ramp(se_second()) + ramp(se_third());
+                let d = (depth as usize).min(D - 1);
+                self.c.alone[d] += 1;
+                self.c.more[d] += (more > 0) as u64;
                 if self.stack[s].extended < se_most() {
-                    extension += ramp(se_second()) + ramp(se_third());
+                    extension += more;
+                } else {
+                    self.c.refused[d] += (more > 0) as u64;
                 }
             } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
                 // Even without the hash move something beats beta.
@@ -1614,8 +1693,10 @@ impl Worker {
             }
             seen += 1;
             let quiet = !mv.is_noisy();
+            let dd = (depth as usize).min(D - 1);
             if quiet && seen as i32 > few && prunable && best_score > -MATE_IN_MAX {
                 picker.skip_quiets = true;
+                self.c.by_count[dd] += 1;
                 continue;
             }
             let pt = pos.piece_on(mv.from()) % 6;
@@ -1625,6 +1706,10 @@ impl Worker {
             let hist;
             if quiet {
                 hist = self.quiet_history(pos, mv, &at);
+                self.c.quiets[dd] += 1;
+                self.c.hist[dd] += hist as i64;
+                self.c.hist_abs[dd] += hist.abs() as i64;
+                self.c.full[dd] += (hist_entry(&self.hist.main, main_index(pos.stm, at.danger.by_any, mv)).abs() >= 15000) as u64;
                 own -= hist * PLY / eff_hist_quiet();
                 own -= at.danger.stake(pt, mv.from(), mv.to()) * eff_danger() / 64;
                 own -= eff_attack() * at.danger.attacks_dearer(pt, mv.to()) as i32;
@@ -1659,16 +1744,20 @@ impl Worker {
                             // unless this one was put before them for
                             // another reason.
                             picker.skip_quiets = mv != killer && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
+                            self.c.by_hope[dd] += 1;
                             continue;
                         }
                     }
                     if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() {
+                        self.c.by_hist[dd] += 1;
+                        self.c.hist_reach[((reach / PLY) as usize).min(D - 1)] += 1;
                         continue;
                     }
                     // Likely to be searched: ask for its hash entry.
                     self.sh.tt.prefetch(pos.table_key_after(mv));
                     let loss = see_quiet() * (reach / 32) * (reach / 32) / 1024;
                     if near && !at.danger.see_ge(pos, mv, -loss) {
+                        self.c.by_see[dd] += 1;
                         continue;
                     }
                 } else {
@@ -1736,7 +1825,12 @@ impl Worker {
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
                 let d = plies(look, next.hash).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
+                let t = self.c.begin(LOOK, self.nodes);
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
+                self.c.end(LOOK, t, self.nodes, depth, score > alpha);
+                if quiet && !self.stopped {
+                    self.c.said(depth, hist, score > alpha);
+                }
                 self.stack[s].spared = 0;
                 if score > alpha && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
@@ -1745,7 +1839,9 @@ impl Worker {
                         new_depth -= (score < best_score + again_shallower()) as i32;
                     }
                     if d < new_depth {
+                        let t = self.c.begin(SECOND, self.nodes);
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
+                        self.c.end(SECOND, t, self.nodes, depth, score > alpha);
                     }
                 }
             } else if !pv_node || seen > 1 {
@@ -1753,7 +1849,14 @@ impl Worker {
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
             }
             if pv_node && (seen == 1 || score > alpha) {
+                let again = seen > 1;
+                let t = self.c.begin(PVRE, self.nodes);
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
+                if again {
+                    self.c.end(PVRE, t, self.nodes, depth, score > alpha);
+                } else {
+                    self.c.open[PVRE] -= 1;
+                }
             }
             if self.stopped {
                 self.keys.pop();
@@ -1794,6 +1897,10 @@ impl Worker {
             }
         }
         self.keys.pop();
+        if tried > 0 && best_score >= beta && !testing {
+            self.c.cuts[(depth as usize).min(D - 1)] += 1;
+            self.c.cuts_first[(depth as usize).min(D - 1)] += (tried == 1) as u64;
+        }
 
         if tried == 0 {
             return if testing {
@@ -1871,6 +1978,10 @@ impl Worker {
             // A refuted move of a principal-variation node belongs to it.
             let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
             self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, depth, bound, keep_pv, ply);
+            if !in_check && best_score.abs() < MATE_IN_MAX {
+                let faded = self.adjusted(pos, raw_eval, 0);
+                self.c.judged(depth, bound, best_score, faded, static_eval, doubt, best_move.is_noisy());
+            }
 
             // Teach the correction tables how far off the static evaluation was.
             if !in_check
@@ -1894,6 +2005,7 @@ impl Worker {
         self.nodes = 0;
         self.stopped = false;
         self.nmp_min_ply = 0;
+        self.c = Count::new();
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
         self.hist.low.fill(0);
         self.null_floor = 0;
@@ -2017,6 +2129,7 @@ impl Worker {
             }
             result.score = score;
             result.depth = depth;
+            self.c.iterations.push((depth, self.nodes, result.best, score));
 
             if main {
                 if !limits.silent {

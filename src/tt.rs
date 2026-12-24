@@ -105,6 +105,8 @@ impl Drop for Table {
 pub struct TT {
     buckets: Table,
     age: AtomicU8,
+    /// Measurement only: a much larger table told the same.
+    pub shadow: Option<Box<TT>>,
 }
 
 #[derive(Clone, Copy)]
@@ -214,7 +216,7 @@ impl TT {
             let small = 64 * 1024 * 1024 / std::mem::size_of::<Bucket>();
             Table::new(small).expect("no memory for the hash table")
         });
-        TT { buckets, age: AtomicU8::new(0) }
+        TT { buckets, age: AtomicU8::new(0), shadow: None }
     }
 
     /// Empties the table. Must not run while a search uses it.
@@ -241,10 +243,16 @@ impl TT {
             std::ptr::write_bytes(p, 0, bytes)
         };
         self.age.store(0, Relaxed);
+        if let Some(t) = &self.shadow {
+            t.clear();
+        }
     }
 
     pub fn new_search(&self) {
         self.age.store((self.age.load(Relaxed) + 1) & AGE_MASK, Relaxed);
+        if let Some(t) = &self.shadow {
+            t.new_search();
+        }
     }
 
     #[inline(always)]
@@ -287,6 +295,9 @@ impl TT {
         pv: bool,
         ply: usize,
     ) {
+        if let Some(t) = &self.shadow {
+            t.store(hash, mv, score, eval, depth, bound, pv, ply);
+        }
         let age = self.age.load(Relaxed);
         let bucket = self.bucket(hash);
         let mut slot = &bucket.0[0];

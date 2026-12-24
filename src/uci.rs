@@ -207,6 +207,10 @@ impl Engine {
             .join()
             .expect("search thread panicked")
     }
+
+    pub fn with_worker<T>(&self, f: impl FnOnce(&Worker) -> T) -> T {
+        f(&self.workers.lock().unwrap()[0])
+    }
 }
 
 fn parse_go(tokens: &[&str], overhead: u64) -> Limits {

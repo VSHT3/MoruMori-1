@@ -470,6 +470,23 @@ fn upcoming_repetition_cases() {
     assert!(!pos.upcoming_repetition(&keys, 7), "d1 blocks the rook");
 }
 
+/// An en passant square behind a pawn that nothing may legally take is no part
+/// of the position: the arbiter counts the position after the double step
+/// and the same one later as one and the same.
+#[test]
+fn pinned_en_passant_is_no_right() {
+    // The pawn on d4 is pinned to its king by the rook.
+    let fen = "3k4/8/8/8/3p4/8/4P3/3RK3 w - - 0 1";
+    let shuffle = ["d8e8", "e1f1", "e8d8", "f1e1"];
+    let (pos, keys) = play_line(fen, &[&["e2e4"][..], &shuffle, &shuffle].concat());
+    assert_eq!(keys.iter().filter(|&&k| k == pos.hash).count(), 2);
+    let again = Position::from_fen("3k4/8/8/8/3pP3/8/8/3RK3 b - e3 0 1").unwrap();
+    assert_eq!(again.hash, pos.hash);
+    // With the king aside the pawn may take.
+    let (pos, _) = play_line("2k5/8/8/8/3p4/8/4P3/3RK3 w - - 0 1", &["e2e4"]);
+    assert!(pos.ep != NO_SQ && pos.parse_move("d4e3").is_some());
+}
+
 /// The search's repetition rule (`is_draw` without the fifty-move and
 /// material draws), for a position with `keys` before it at `ply`.
 fn repeats(pos: &Position, keys: &[u64], ply: usize) -> bool {

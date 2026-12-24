@@ -860,6 +860,15 @@ impl Worker {
         if let Some(value) = eval::mating_a_lone_king(pos) {
             return value;
         }
+        self.c.evals += 1;
+        if let Some(t) = &self.sh.tt.shadow {
+            let key = pos.table_key() ^ 0x1212_3434_5656_7878;
+            if t.once_known(key, 1, -1, 0, 0) {
+                self.c.evals_again += 1;
+            } else {
+                t.note(key, 0, 1, BOUND_LOWER, 0);
+            }
+        }
         match nnue::network() {
             Some(net) => self.nnue.evaluate(net, pos, ply),
             None => eval::evaluate(pos),
@@ -1075,7 +1084,21 @@ impl Worker {
         next
     }
 
-    fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
+    /// Counts around `qsearch_in`.
+    fn qsearch(&mut self, pos: &Position, alpha: i32, beta: i32, ply: usize) -> i32 {
+        let known = beta - alpha == 1
+            && self.sh.tt.shadow.as_ref().is_some_and(|t| t.quiescence_known(pos.table_key(), alpha, beta, ply))
+            && !self.sh.tt.probe(pos.table_key(), ply).is_some_and(|e| e.settles(alpha, beta));
+        if !known {
+            return self.qsearch_in(pos, alpha, beta, ply);
+        }
+        let t = self.c.begin(RQS, self.nodes);
+        let v = self.qsearch_in(pos, alpha, beta, ply);
+        self.c.end(RQS, t, self.nodes, 0, v >= beta);
+        v
+    }
+
+    fn qsearch_in(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
         if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
@@ -1224,9 +1247,18 @@ impl Worker {
         self.stack[s].excluded = e.mv;
         // At depth 0 quiescence would answer, which knows no excluded move.
         let look = ((depth - 1) * se_share() / 100).max(1);
+        let key = pos.table_key() ^ (e.mv.0 as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let known = self.sh.tt.shadow.as_ref().is_some_and(|t| t.once_known(key, look, bar - 1, bar, ply));
         let t = self.c.begin(TEST, self.nodes);
+        self.c.open[RTEST] += known as i32;
         let score = self.search(pos, bar - 1, bar, look, ply, cut_node);
         self.c.end(TEST, t, self.nodes, depth, bar - score > 0);
+        if known {
+            self.c.end(RTEST, t, self.nodes, depth, bar - score > 0);
+        }
+        if !self.stopped && let Some(t) = &self.sh.tt.shadow {
+            t.note(key, score, look, if score >= bar { BOUND_LOWER } else { BOUND_UPPER }, ply);
+        }
         (self.stack[s], self.stack[s + 1]) = kept;
         (bar - score, score)
     }
@@ -1675,6 +1707,10 @@ impl Worker {
                 && !entry.is_some_and(|e| e.bound != BOUND_NONE && e.score < bar)
                 && (tt_move.is_none() || tt_move.is_noisy())
             {
+                let prob_key = pos.table_key() ^ 0x9999_2222_4444_8888;
+                let prob_known = self.sh.tt.shadow.as_ref().is_some_and(|t| t.once_known(prob_key, depth, bar - 1, bar, ply));
+                let prob_start = self.nodes;
+                self.c.open[RPROB] += prob_known as i32;
                 let tt_noisy = if tt_move.is_noisy() { tt_move } else { Move::NONE };
                 let mut picker = Picker::new(tt_noisy, Move::NONE, true);
                 let here = &*at.insert(self.lookup(pos, ply));
@@ -1698,12 +1734,24 @@ impl Worker {
                     }
                     if score >= bar {
                         self.keys.pop();
+                        if let Some(t) = &self.sh.tt.shadow {
+                            t.note(prob_key, bar, depth, BOUND_LOWER, ply);
+                        }
+                        if prob_known {
+                            self.c.end(RPROB, prob_start, self.nodes, depth, true);
+                        }
                         self.probe(P_PROB, pos, beta, true, depth, depth, ply, cut_node, Move::NONE, 0, 0);
                         self.sh.tt.store(pos.table_key(), mv, score, raw_eval, d + 1, BOUND_LOWER, former_pv, ply);
                         return if score < MATE_IN_MAX { score - (bar - beta) } else { score };
                     }
                 }
                 self.keys.pop();
+                if let Some(t) = &self.sh.tt.shadow {
+                    t.note(prob_key, bar - 1, depth, BOUND_UPPER, ply);
+                }
+                if prob_known {
+                    self.c.end(RPROB, prob_start, self.nodes, depth, false);
+                }
             }
         }
 

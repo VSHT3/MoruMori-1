@@ -341,6 +341,23 @@ impl TT {
         }
     }
 
+    const QUIESCENCE: u64 = 0x3333_1111_7777_5555;
+
+    /// Measurement only, asked of the large table: write down an answer under
+    /// a key of its own, and see whether one settles a question.
+    pub fn note(&self, key: u64, score: i32, depth: i32, bound: u8, ply: usize) {
+        if bound & BOUND_LOWER != 0 {
+            self.put_side(key ^ TT::LOWER_SIDE, score_to_tt(score, ply), depth, BOUND_LOWER);
+        }
+        if bound & BOUND_UPPER != 0 {
+            self.put_side(key ^ TT::UPPER_SIDE, score_to_tt(score, ply), depth, BOUND_UPPER);
+        }
+    }
+
+    pub fn quiescence_known(&self, hash: u64, alpha: i32, beta: i32, ply: usize) -> bool {
+        self.once_known(hash ^ TT::QUIESCENCE, 0, alpha, beta, ply)
+    }
+
     pub fn cut_known(&self, hash: u64, depth: i32, beta: i32, ply: usize) -> bool {
         self.probe(hash ^ TT::LOWER_SIDE ^ 0x77, ply).is_some_and(|e| e.depth >= depth && e.score >= beta)
     }
@@ -403,6 +420,9 @@ impl TT {
         pv: bool,
         ply: usize,
     ) {
+        if let Some(t) = &self.shadow && depth == 0 && bound != BOUND_NONE {
+            t.note(hash ^ TT::QUIESCENCE, score, 0, bound, ply);
+        }
         if let Some(t) = &self.shadow && depth > 0 {
             if bound & BOUND_LOWER != 0 {
                 t.put_side(hash ^ TT::LOWER_SIDE, score_to_tt(score, ply), depth, BOUND_LOWER);

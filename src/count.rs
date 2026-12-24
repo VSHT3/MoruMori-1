@@ -31,9 +31,13 @@ pub const COLD: usize = 13; // first visit, 7 plies or more left; hit: cut
 pub const WARM: usize = 14; // known but not settled, 7 plies or more left
 pub const AGAIN: usize = 15; // known at the depth it is searched to, not at the depth asked
 pub const UNSAID: usize = 16; // a null move or several moves cut here before, which nobody wrote down
-pub const KINDS: usize = 17;
+pub const RTEST: usize = 17; // singular tests whose answer was known
+pub const RPROB: usize = 18; // ProbCut loops whose outcome was known
+pub const RQS: usize = 19; // quiescence of a position whose answer was known
+pub const KINDS: usize = 20;
 pub const NAMES: [&str; KINDS] = [
     "test", "null", "verify", "prob", "look", "second", "pvre", "qs", "lost", "mark", "lopen", "lshal", "lgone", "cold", "warm", "again", "unsaid",
+    "rtest", "rprob", "rqs",
 ];
 
 unsafe extern "C" {
@@ -183,6 +187,9 @@ pub struct Count {
     /// Lessons by source: swing, hash cut, unanswered, cutoff, its malus:
     /// number and sum.
     pub flow: [[i64; 2]; 5],
+    /// Evaluations by the network, and those of positions it had evaluated.
+    pub evals: u64,
+    pub evals_again: u64,
     pub iterations: Vec<(i32, u64, Move, i32)>,
 }
 
@@ -327,8 +334,8 @@ impl Count {
             }
         }
         o += &format!(
-            "\"leaves\":{},\"leaf_ply\":{},\"doubt\":{},\"doubt_n\":{},\"doubt_big\":{},",
-            self.leaves, self.leaf_ply, self.doubt, self.doubt_n, self.doubt_big
+            "\"evals\":{},\"evals_again\":{},\"leaves\":{},\"leaf_ply\":{},\"doubt\":{},\"doubt_n\":{},\"doubt_big\":{},",
+            self.evals, self.evals_again, self.leaves, self.leaf_ply, self.doubt, self.doubt_n, self.doubt_big
         );
         let it: Vec<String> =
             self.iterations.iter().map(|(d, n, m, s)| format!("[{d},{n},\"{}\",{s}]", m.to_uci())).collect();

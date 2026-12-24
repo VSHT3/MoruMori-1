@@ -59,6 +59,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | The mean of several of our networks as the target, at full shape | -5.9 +/- 5.1 as a stage, -12.1 +/- 5.2 from scratch, both against `rv768-q` | A way to keep the +8.8 +/- 5.2 of the small form (`hl-m6`) |
 | Averaging the weights of sibling last stages | One pair won +9.4 +/- 4.9 at 10+0.1 and was level at 60+0.6 (-0.9 +/- 6.6); the mean of four siblings was level at 10+0.1 (-2.4 +/- 5.0; it got 5.6% too few nodes, corrected about +3 +/- 5, still undecided) | Siblings clearly further apart than these were, and then a gain at 60+0.6 |
 | Another weight decay than 0.1 | 0.01: -59.5 +/- 11.9, small, stopped early. 0.3: +5.5 +/- 5.3 small, -9.2 +/- 11.4 at a larger size, stopped early | Another decay for one group of rows only |
+| Wider or other layers after the products | First layer 32 wide -4.7 +/- 9.7 (10+0.1, stopped early); 14 shapes trained on frozen products are all within about 1% of today's error | Products that carry more: more width in use, new inputs, or far more data |
 | 1,536 wide; 16 king buckets | -23.4 +/- 11.1 and -20.2 +/- 11.3 (stopped early); -9.4 +/- 12.8 (stopped early) and -14.5 +/- 13.1 | Units that stay alive at that width, a faster build, or far more data |
 | Captures kept in training | +8.2 +/- 5.2 with them, +17.9 +/- 5.3 without, both over 0.2.9 | Separate outputs for such positions, see "Worth trying again" |
 | Old data scored anew; more positions at 1,250 nodes | +1.0 +/- 7.8 (`rs026h`, 2,000 games); 3.3 times the data +1.8 +/- 3.6 | Scoring that costs clearly less than new games |
@@ -290,6 +291,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What the first layer's rounding costs (2026-12-22) | `--qat`, `--qat-inputs` | measured |
 | Weights along the line from a stage's start to its end (2026-12-22) |  | rejected |
 | Autopsy of four finished nets (2026-12-22) |  | measured |
+| Shapes of the layers after the products (`exp/head`, 2026-12-24) | `--revive`, `--squares`, `--shared-heads` | rejected |
 
 **Training**
 
@@ -2770,6 +2772,7 @@ Architecture and size, output size, quantisation.
 | Four finished nets looked through for silent faults (weights, saturation, dead and double units, error by kind of position) | dead products and dead second-layer neurons (85 of 256); nothing in clipping, saturation, symmetry or side to move | a diagnosis |
 | Who holds each square as inputs: per side and square, empty ones too, the cheapest kind of attacker and whether there is a second (1,280 rows, 60 active, 14 changing at a move; 2026-12-24) | small form, summed afresh, speed not charged, 25,000 nodes: +11.4 +/- 7.4 (4,000 games), +6.4 +/- 8.6 and +7.0 +/- 8.5 (3,000 each) against three seeds without them. The three figures share one seed of the new net. Kept up move by move it costs 22 to 28% of the cycles a node, 17 to 19% with fewer states (`exp/square-holders`) | rejected: the cost is about 20 Elo at 10+0.1 |
 | The network asked for both sides to move, from the same accumulators (offline, 2026-12-24) | as a second opinion it gets a weight of 0.02 and removes 0.0% +/- 0.2 of the error; as a sign of what a tempo is worth it removes 1% of the log loss of early exits once pending captures are known | rejected (offline) |
+| Shapes of the layers after the products (`exp/head`, 2026-12-24): first layer 32 wide; second layer read squared as well; a part of the weights common to all heads; 14 shapes screened on frozen products | 32 wide **-4.7 +/- 9.7**, node clock 10+0.1 (1,191 games, stopped early, H0), at 0.961 of the speed; the other two not played, held-out loss -0.4% and +0.4% | 32 wide rejected; the other two unproven |
 
 ### Threat inputs v2, pilot and full size
 
@@ -3452,6 +3455,77 @@ Architecture and size, output size, quantisation.
   0.2.9), colour and mirror symmetry, side to move, opposite bishops, blocked
   pawns, large scores.
 - Verdict: a diagnosis. No games.
+
+### Shapes of the layers after the products (`exp/head`, 2026-12-24)
+
+- Date: 2026-12-24. Alex's agent (HeadLab).
+- What and why: 1,024 products (768 in the small form) pass through 16 numbers,
+  then 32, then one output, and nobody had changed that part. Evaluation takes
+  about half the time, most of it in the first layer, so what follows it can
+  grow for little.
+- Counted on `hl-base`: 25.6% of the blocks of products are not zero; the
+  first layer's outputs are negative 31 to 56% of the time and above 1 in 0 to
+  3%; the direct path to the output is 16 to 36% of the output's size; heads
+  for 14 to 21 pieces make the largest errors. In the trainings below up to 102 of the
+  256 neurons of the second layer were dead at a time until `--revive` filled
+  them.
+- Screened on `hl-base`'s frozen products: 14 other shapes and
+  today's twice, trained side by side from scratch, 12,000 steps on the same batches. Error against the labeller on
+  630,089 held-out positions, against today's shape (a second seed of it:
+  +0.08%):
+
+  | Shape | Error |
+  |---|---|
+  | first layer 32 wide | -0.82% |
+  | first layer 24 wide | -0.18% |
+  | a part of the weights common to all heads | -0.87% |
+  | second layer read squared as well | -0.45% |
+  | second layer 64 wide | -0.41% |
+  | the first layer's negative side as inputs too | -0.42% |
+  | the last layer reads the first layer's activations directly | -0.08% |
+  | products of the first layer's outputs as inputs | +0.05% |
+  | smooth activations | +0.26% |
+  | without the direct path | +0.26% |
+  | 16 heads by piece count / 4 heads | +0.30% / +1.02% |
+
+  Two of them together (32 wide or squares, each with the direct reading):
+  -0.94% and -0.62%. All within about 1%: with the products as they are, no
+  head reads much more out of them. The products were trained for today's
+  shape, so this may understate the others.
+- Speed, with networks that compute the same function in the larger shape (same
+  nodes), 40 paired runs a machine:
+
+  | Shape | AVX-512, 768 / 1,024 | AVX2 with VNNI, 768 | AVX2 without, 768 | ARM (Graviton4), 768 / 1,024 |
+  |---|---|---|---|---|
+  | first layer 32 wide | -2.0% / -3.0% | -3.4% | -3.8% | -4.2% / -6.0% |
+  | second layer squared too | -0.3% / 0.0% | -0.7% | -1.5% | -1.0% / -0.5% |
+
+- Trained in the clean small form: 768 wide, one pass, 72,588 steps over 1.19B
+  different rows of v028, v029, v030 and v030b, one seed, control `hl-base1p`:
+
+  | Net | Held-out loss | Error against 50,000-node searches, game positions | Blocks not zero | Match against `hl-base1p` |
+  |---|---|---|---|---|
+  | `hl-base1p` | 0.003491 | | 0.272 | |
+  | `hl-l32-1p` (`--l1 32`) | 0.003466 (-0.7%) | -0.8% +/- 2.2 | 0.277 | **-4.7 +/- 9.7**, node clock 10+0.1, 1,191 games, stopped early at H0 (`0 20`); about -3.1 without the lean |
+  | `hl-sq2-1p` (`--squares`) | 0.003477 (-0.4%) | +0.5% +/- 2.1 | 0.276 | not played |
+  | `hl-shared-1p` (`--shared-heads`) | 0.003506 (+0.4%) | -1.0% +/- 2.3 (inside the tree +2.3% +/- 2.1) | 0.256 | not played |
+
+  Ptnml of the match [5, 131, 334, 117, 4]. The wider net played at 0.961 of
+  its partner's speed, over ARM and x86 machines together.
+- Verdict: 32 wide rejected; the day run kept 16. The other two were not
+  played, because nothing offline spoke for them: they are unproven, not
+  beaten. One seed each.
+- Exact: engine and trainer give the same integers on 1,000 positions for every
+  net, in the AVX2 and the portable build; the vector code equals the plain
+  loops in the tests on AVX2, AVX-512, NEON and the portable build.
+- Code: `exp/head` `888df84` (bench 1475985, unchanged): the squares as a flag in
+  header word 3, bit 24, and `train.py --squares` and `--shared-heads`. Nothing
+  in `main`. `--l1 32` was there before.
+- To extend: `--shared-heads` moves the common and the own part of a weight at
+  every step, so in effect it raises the rate of these layers, which learn too
+  fast already by our own gradients; with a lower rate it has not been tried.
+  A wider first layer is worth another look when the products carry more: more
+  width in use, new inputs, or far more data.
 
 ## Training
 

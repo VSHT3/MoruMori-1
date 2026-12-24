@@ -42,6 +42,19 @@ const WORTH_BY_MEN: [i32; 8] = [-50, -32, -17, -10, -2, 8, 14, 21];
 /// with open pawns, in 1/1024, by the results of 263,000 self-play positions
 /// (+/- 0.03 to 0.05 for two to four pairs, 0.06 to 0.10 for five).
 const WORTH_WHEN_LOCKED: [[i32; 6]; 2] = [[1024, 1024, 1024, 950, 920, 780], [1024, 1024, 940, 890, 770, 560]];
+/// Centipawns the side to move loses with `f_e_tempo` and the side that is the
+/// exchange up gains with `f_e_exchange`, by the results of our own games.
+const TEMPO_LESS: i32 = 6;
+const EXCHANGE_MORE: i32 = 14;
+/// `f_e_lead`, in 1/1024: what a score of the network is worth more with the
+/// queens off and with all pawns on one wing, and less with a passed pawn of
+/// either side.
+const LEAD_QUEENS_OFF: i32 = 107;
+const LEAD_ONE_WING: i32 = 164;
+const LEAD_PASSED: i32 = 36;
+/// 1024 less what these three come to on average, by men on the board (2-5, 6-9,
+/// .. 30-32), so that no number of men is worth more or less as a whole.
+const LEAD_BASE: [i32; 8] = [859, 905, 962, 989, 1003, 1014, 1022, 1024];
 /// Slots a side of a correction table; `corr_bits` says how many are used.
 const CORR_SIZE: usize = 65536;
 /// Correction tables: pawns, White's pieces, Black's pieces, minor pieces and
@@ -588,6 +601,53 @@ fn passed_pawns(pos: &Position, us: usize) -> u64 {
         held |= if us == WHITE { held >> step } else { held << step };
     }
     pos.piece_bb(us, PAWN) & !held
+}
+
+/// 1 if the side to move is the exchange up, -1 if the other side is, else 0: a
+/// rook more, a bishop or knight less and as many queens, whatever the pawns.
+#[inline(always)]
+fn exchange_up(pos: &Position) -> i32 {
+    // One rook more needs an odd number of them: most positions end here.
+    if pos.pieces[ROOK].count_ones() & 1 == 0 { 0 } else { exchange_up_odd(pos) }
+}
+
+/// `exchange_up` with an odd number of rooks on the board.
+#[inline(never)]
+fn exchange_up_odd(pos: &Position) -> i32 {
+    let rooks = pos.pieces[ROOK];
+    let (us, them) = (pos.colors[pos.stm], pos.colors[pos.stm ^ 1]);
+    let more = |men: u64| (men & us).count_ones() as i32 - (men & them).count_ones() as i32;
+    let up = more(rooks);
+    let alone = up.abs() == 1 && more(pos.pieces[KNIGHT] | pos.pieces[BISHOP]) == -up && more(pos.pieces[QUEEN]) == 0;
+    up * alone as i32
+}
+
+/// What a lead is worth in `pos`, in 1/1024 of what the network says (`f_e_lead`).
+#[inline(always)]
+fn lead_worth(pos: &Position) -> i32 {
+    const QUEENSIDE: u64 = 0x0F0F_0F0F_0F0F_0F0F;
+    let pawns = pos.pieces[PAWN];
+    let one_wing = pawns != 0 && (pawns & QUEENSIDE == 0 || pawns & !QUEENSIDE == 0);
+    let passed = (passed_pawns(pos, WHITE) | passed_pawns(pos, BLACK)).count_ones() as i32;
+    let group = (pos.occ().count_ones() as usize - 2) / 4;
+    LEAD_BASE[group.min(7)] + LEAD_QUEENS_OFF * (pos.pieces[QUEEN] == 0) as i32 + LEAD_ONE_WING * one_wing as i32
+        - LEAD_PASSED * passed
+}
+
+/// The network's `value` for the side to move, put right where our own games
+/// say otherwise. Never a score the search could mistake for a forced mate.
+#[inline(always)]
+fn by_results(pos: &Position, mut value: i32, tempo: bool, exchange: bool, lead: bool) -> i32 {
+    if lead {
+        value = value * lead_worth(pos) / 1024;
+    }
+    if exchange {
+        value += EXCHANGE_MORE * exchange_up(pos);
+    }
+    if tempo {
+        value -= TEMPO_LESS;
+    }
+    if tempo || exchange || lead { value.clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1) } else { value }
 }
 
 /// Whether the quiet move `mv` does something about `threat`, a move of the
@@ -1551,7 +1611,7 @@ impl Worker {
                     let few = (pos.occ() & !pos.pieces[PAWN]).count_ones() <= 7;
                     value = value * WORTH_WHEN_LOCKED[few as usize][locked_pairs(pos).min(5) as usize] / 1024;
                 }
-                value
+                by_results(pos, value, f_e_tempo() != 0, f_e_exchange() != 0, f_e_lead() != 0)
             }
             None => eval::evaluate(pos),
         }
@@ -4487,6 +4547,91 @@ mod count_tests {
                 pos.make(legal.get(seed as usize % legal.len));
             }
         }
+    }
+
+    /// What our own games correct in the evaluation is the same with colours
+    /// swapped, turns with the side to move but for the tempo, and stays clear of
+    /// mate scores.
+    #[test]
+    fn results_speak_for_both_sides_alike() {
+        crate::tests::init();
+        // The board upside down, colours and side to move swapped.
+        let swapped = |pos: &Position| {
+            let fen = pos.fen();
+            let part: Vec<&str> = fen.split(' ').collect();
+            let other = |s: &str| -> String {
+                s.chars().map(|c| if c.is_ascii_lowercase() { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() }).collect()
+            };
+            let board = part[0].split('/').rev().map(other).collect::<Vec<_>>().join("/");
+            Position::from_fen(&format!("{board} {} - - 0 1", if part[1] == "w" { "b" } else { "w" })).unwrap()
+        };
+        let top = MATE_IN_MAX - 1;
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let (mut up, mut scaled) = ([0; 3], 0);
+        for _ in 0..400 {
+            let mut pos = Position::startpos();
+            for _ in 0..200 {
+                let legal = pos.legal_moves();
+                if legal.len == 0 {
+                    break;
+                }
+                let twin = swapped(&pos);
+                let mut waits = pos;
+                waits.stm ^= 1;
+                for on in 0..8 {
+                    let (tempo, exchange, lead) = (on & 1 != 0, on & 2 != 0, on & 4 != 0);
+                    for value in [-top, -400, -37, 0, 1, 250, top] {
+                        let now = by_results(&pos, value, tempo, exchange, lead);
+                        assert_eq!(now, by_results(&twin, value, tempo, exchange, lead), "{on} {value} {}", pos.fen());
+                        assert!(now.abs() < MATE_IN_MAX);
+                        if value.abs() < top {
+                            let turned = by_results(&waits, -value, tempo, exchange, lead);
+                            assert_eq!(now + turned, -2 * TEMPO_LESS * tempo as i32, "{on} {value} {}", pos.fen());
+                        }
+                        if on == 0 {
+                            assert_eq!(now, value);
+                        }
+                    }
+                }
+                up[(exchange_up(&pos) + 1) as usize] += 1;
+                scaled += (lead_worth(&pos) != 1024) as usize;
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                pos.make(legal.get(seed as usize % legal.len));
+            }
+        }
+        assert!(up.iter().all(|&n| n > 100) && scaled > 1000, "{up:?} {scaled}");
+    }
+
+    /// The exchange is a rook for one minor piece and nothing else, and a lead is
+    /// weighed by queens, passed pawns and wings.
+    #[test]
+    fn results_know_the_exchange_and_the_lead() {
+        crate::tests::init();
+        let at = |fen: &str| Position::from_fen(fen).unwrap();
+        for (fen, up) in [
+            ("4k3/pp6/8/8/8/8/PP6/R3K1n1 w - - 0 1", 1),
+            ("4k3/pp6/8/8/8/8/PP6/R3K1n1 b - - 0 1", -1),
+            ("r2qk3/8/8/8/8/8/PPPP4/B2QK3 b - - 0 1", 1),
+            ("r3k3/r7/8/8/8/8/8/RN2K3 w - - 0 1", -1),
+            ("4k1b1/8/8/8/8/8/8/R3K1n1 w - - 0 1", 0),
+            ("4k3/8/8/8/8/8/8/R3K3 w - - 0 1", 0),
+            ("q3k3/8/8/8/8/8/8/R3K1n1 w - - 0 1", 0),
+            ("4k1b1/8/8/8/8/8/8/RR2K1n1 w - - 0 1", 0),
+        ] {
+            assert_eq!(exchange_up(&at(fen)), up, "{fen}");
+            assert_eq!(by_results(&at(fen), 100, false, true, false), 100 + EXCHANGE_MORE * up, "{fen}");
+            assert_eq!(by_results(&at(fen), 100, true, false, false), 100 - TEMPO_LESS, "{fen}");
+        }
+        // Eight men, queens off: pawns on both wings, on one, and a passed pawn
+        // of each side there.
+        assert_eq!(lead_worth(&at("4k2r/p6p/8/8/8/8/P6P/4K2R w - - 0 1")), LEAD_BASE[1] + LEAD_QUEENS_OFF);
+        assert_eq!(lead_worth(&at("4k2r/6pp/8/8/8/8/6PP/4K2R w - - 0 1")), LEAD_BASE[1] + LEAD_QUEENS_OFF + LEAD_ONE_WING);
+        assert_eq!(
+            lead_worth(&at("4k2q/5p1p/8/8/8/8/5P1P/4K2Q w - - 0 1")) - lead_worth(&at("4k2q/5p2/8/8/8/8/5P1P/4K2Q w - - 0 1")),
+            LEAD_PASSED
+        );
     }
 
     /// A side that can go back to an earlier position never scores below the

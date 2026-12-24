@@ -4,6 +4,7 @@
 
 use crate::attacks::*;
 use crate::params::f_t_see_pin;
+use crate::params::f_t_see_pin_now;
 use crate::types::*;
 
 pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -955,6 +956,27 @@ impl Position {
         self.pinned & !line(self.king_sq(us), to) | theirs & !line(ksq, to)
     }
 
+    /// The same for `f_t_see_pin_now`, while the pieces of `occ` stand: a piece
+    /// that has captured on `to` pins nothing any more.
+    pub fn held_now(&self, to: usize, occ: u64) -> u64 {
+        let mut held = 0;
+        for side in [WHITE, BLACK] {
+            let ksq = self.king_sq(side);
+            let mut pinners = ((rook_rays(ksq) & (self.pieces[ROOK] | self.pieces[QUEEN]))
+                | (bishop_rays(ksq) & (self.pieces[BISHOP] | self.pieces[QUEEN])))
+                & self.colors[side ^ 1]
+                & occ
+                & !bit(to);
+            while pinners != 0 {
+                let blockers = between(ksq, pop_lsb(&mut pinners)) & occ;
+                if blockers.is_power_of_two() {
+                    held |= blockers & self.colors[side] & !line(ksq, to);
+                }
+            }
+        }
+        held
+    }
+
     /// The pieces of side `c`, pawns left out, that stand pinned to their king.
     pub fn held_by_pins(&self, c: usize) -> u64 {
         let ksq = self.king_sq(c);
@@ -1005,7 +1027,13 @@ impl Position {
         let orth = self.pieces[ROOK] | self.pieces[QUEEN];
         // A pinned piece neither defends nor takes back: counting it in calls
         // good captures bad, and bad ones good.
-        let able = if f_t_see_pin() != 0 { !self.held_back(from, to) } else { !0 };
+        let mut able = if f_t_see_pin_now() != 0 {
+            !self.held_now(to, occ)
+        } else if f_t_see_pin() != 0 {
+            !self.held_back(from, to)
+        } else {
+            !0
+        };
         let mut attackers = self.attackers_to(to, occ) & occ & able;
         let mut side = self.stm ^ 1;
         loop {
@@ -1025,13 +1053,18 @@ impl Position {
             if pt == ROOK || pt == QUEEN {
                 attackers |= rook_attacks(to, occ) & orth;
             }
+            // A slider that captures lets go what it pinned.
+            if f_t_see_pin_now() != 0 && (BISHOP..=QUEEN).contains(&pt) {
+                able = !self.held_now(to, occ);
+                attackers = self.attackers_to(to, occ);
+            }
             attackers &= occ & able;
             side ^= 1;
             balance = -balance - 1 - SEE_VALUE[pt];
             if balance >= 0 {
                 // A king "capture" into remaining attackers is illegal, also
                 // where only a pinned piece guards.
-                let guards = if f_t_see_pin() != 0 { self.attackers_to(to, occ) & occ } else { attackers };
+                let guards = if f_t_see_pin() | f_t_see_pin_now() != 0 { self.attackers_to(to, occ) & occ } else { attackers };
                 if pt == KING && guards & self.colors[side] != 0 {
                     side ^= 1;
                 }

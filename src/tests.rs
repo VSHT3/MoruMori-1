@@ -253,6 +253,17 @@ fn threats_count_the_exchange() {
     }
 }
 
+/// The rook on e5 pins the pawn on e4 until it takes on d5 itself.
+#[test]
+fn a_pin_ends_when_the_pinning_piece_captures() {
+    init();
+    let pos = Position::from_fen("rn2n3/1p1k1pp1/p2b1p2/qp1pr3/PP2P2p/2PP4/BB1N2bP/R3K2N w - - 0 1").unwrap();
+    let (a2, e4, d5, e5) = (1 << 8, 1 << 28, 35, 1 << 36);
+    let occ = pos.occ() & !a2;
+    assert!(pos.held_now(d5, occ) & e4 != 0);
+    assert!(pos.held_now(d5, occ & !e5) & e4 == 0);
+}
+
 #[test]
 fn algebraic_notation() {
     init();

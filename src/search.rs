@@ -711,7 +711,7 @@ impl Danger {
         let pt = pos.piece_on(mv.from()) % 6;
         // (What is known here knows nothing of pins, `f_t_see_pin`, or leaves
         // those pieces out, `f_t_pin_danger`.)
-        if mv.flag() & !CAPTURE == 0 && f_t_see_pin() | f_t_pin_danger() == 0 {
+        if mv.flag() & !CAPTURE == 0 && f_t_see_pin() | f_t_see_pin_now() | f_t_pin_danger() == 0 {
             let won = if mv.is_capture() { SEE_VALUE[pos.piece_on(mv.to()) % 6] } else { 0 };
             if won < threshold {
                 return false;
@@ -776,7 +776,14 @@ impl Answers {
             let back = if last.is_capture() { occ | bit(from) } else { (occ | bit(from)) & !bit(to) };
             came = bit(to);
             hits = reach(them, now, to, occ);
-            let_go = reach(them, before, from, back) & !hits;
+            let old = reach(them, before, from, back);
+            let_go = old & !hits;
+            if f_l_let_go_only() != 0 {
+                let_go &= !came;
+            }
+            if f_l_flee_new() != 0 {
+                hits &= !old;
+            }
         }
         let mut loose = 0;
         if f_l_guard() != 0 {
@@ -801,10 +808,10 @@ impl Answers {
         let there = reach(us, pt, mv.to(), occ ^ from);
         let new = there & !old & !from;
         let mut reasons = 0;
-        if f_l_let_go() != 0 {
+        if f_l_let_go() | f_l_let_go_only() != 0 {
             reasons += (self.let_go & (bit(mv.to()) | new & pos.colors[us ^ 1]) != 0) as i32;
         }
-        if f_l_flee() != 0 {
+        if f_l_flee() | f_l_flee_new() != 0 {
             reasons += (self.hits & from & !danger.threatened != 0) as i32;
         }
         if f_l_chase() != 0 {
@@ -830,7 +837,14 @@ impl Answers {
 /// Whether a rule of `Answers` is on.
 #[inline(always)]
 fn answering() -> bool {
-    f_l_let_go() | f_l_flee() | f_l_chase() | f_l_guard() | f_l_aim() | f_l_storm() | f_l_break() != 0
+    let repaired = f_l_let_go_only() | f_l_flee_new();
+    repaired | f_l_let_go() | f_l_flee() | f_l_chase() | f_l_guard() | f_l_aim() | f_l_storm() | f_l_break() != 0
+}
+
+/// Whether quiescence tries a quiet check (`Worker::late_quiet`).
+#[inline(always)]
+fn checking() -> bool {
+    f_t_check() | f_t_check_quiet() != 0
 }
 
 /// Whether a rule asks for the plan (`Worker::plan`).
@@ -1912,16 +1926,17 @@ impl Worker {
     /// the captures afterwards; `near` says that a quiet move could.
     #[inline(always)]
     fn late_quiet(&self, pos: &Position, ply: usize, near: bool, step: &mut u32) -> Option<Move> {
-        if (f_t_push7() == 0 && f_t_check() == 0) || !near || pos.in_check() {
+        if (f_t_push7() == 0 && !checking()) || !near || pos.in_check() {
             return None;
         }
+        let before = self.stack[ply + SS - 1].mv;
         while *step < 2 {
             *step += 1;
             let mv = if *step == 1 {
                 // A pawn that reaches the seventh rank threatens more than
                 // most captures win, and the evaluation sees it a move late.
                 if f_t_push7() != 0 { Self::push_to_seventh(pos) } else { None }
-            } else if f_t_check() != 0 && !self.check_spent && !self.stack[ply + SS - 1].mv.is_noisy() {
+            } else if checking() && !self.check_spent && !before.is_noisy() && (f_t_check_quiet() == 0 || !before.is_none()) {
                 // One quiet check, after a quiet move and once on a path:
                 // checks are what quiescence misses most, and what costs most.
                 self.quiet_check(pos, ply)
@@ -2166,11 +2181,11 @@ impl Worker {
                 first_tried = mv;
             }
             let spent = self.check_spent;
-            if f_t_check() != 0 && !in_check && !mv.is_noisy() && next.in_check() {
+            if checking() && !in_check && !mv.is_noisy() && next.in_check() {
                 self.check_spent = true;
             }
             let score = -self.qsearch(&next, -beta, -alpha, ply + 1);
-            if f_t_check() != 0 {
+            if checking() {
                 self.check_spent = spent;
             }
             if self.stopped {
@@ -2380,7 +2395,8 @@ impl Worker {
                 && if e.score >= beta { !cut_node && e.eval < beta } else { cut_node && e.eval > alpha };
             if !pv_node && e.depth >= depth + odd as i32 && pos.halfmove < 90 && e.settles(alpha, beta) {
                 let hollow = f_o_drawn_hash() != 0 && e.score == self.drawn(ply);
-                if f_z_hash_lesson() == 0 && !hollow && e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
+                let teaches = f_z_hash_lesson() | f_z_lessons_both() == 0 && !hollow;
+                if teaches && e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
                     let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hist_hash() / 100;
                     let pt = pos.piece_on(tt_move.from()) * 64 + tt_move.to();
                     let rows = self.cont_rows(ply);
@@ -2494,7 +2510,11 @@ impl Worker {
             }
         }
         // How far doubt moves the margins, and how much depth it gives.
-        let doubt_margin = doubt * (1 - f_z_doubt_margin()) * (2 + f_x_doubt_more()) / 2;
+        let mut doubt_margin = doubt * (1 - f_z_doubt_margin());
+        if f_x_doubt_more() != 0 && f_z_doubt_margin() == 0 && !in_check {
+            // The mean stays, so that this is no wider margin on the whole.
+            doubt_margin += (doubt - DOUBT) / 2;
+        }
         let doubt_depth = doubt * (1 - f_z_doubt_depth());
         self.stack[s].static_eval = static_eval;
         // Our evaluation against the mover's own before its move: above zero,
@@ -2919,7 +2939,7 @@ impl Worker {
         // (A move that is only passed over leaves the depth as it was.)
         let blind = tt_move.is_none() && !stale || hint;
         // No hash move at a node expected to matter: search shallower first.
-        let blind_ply = f_blind_ply() != 0 && f_z_blind_ply() == 0;
+        let blind_ply = f_blind_ply() != 0 && f_z_blind_ply() | f_z_blind_both() == 0;
         if depth >= 4 && blind && (pv_node || cut_node && blind_ply) && !testing {
             // Without a move, but not unknown: all of them failed here.
             let known = pv_node && f_v_confirm() != 0 && entry.is_some_and(|e| e.bound == BOUND_UPPER && e.depth >= depth - 1);
@@ -2983,7 +3003,7 @@ impl Worker {
         // ----- The facts of the node, as effort spared to each of its moves -----
         let mut node = 0;
         node += eff_cut() * cut_node as i32;
-        node += eff_cut_blind() * (cut_node && blind && f_z_cut_blind() == 0) as i32;
+        node += eff_cut_blind() * (cut_node && blind && f_z_cut_blind() | f_z_blind_both() == 0) as i32;
         node += eff_all() * !(cut_node || pv_node) as i32;
         node -= eff_in_check() * in_check as i32;
         // How much the node matters: it is, or was, on a principal variation.
@@ -3478,6 +3498,7 @@ impl Worker {
                 // The same by a detour of three moves.
                 let four = self.stack[s - 4].mv;
                 if f_s_circle() != 0
+                    && !in_check
                     && quiet
                     && !two.mv.is_none()
                     && !four.is_none()
@@ -3826,7 +3847,7 @@ impl Worker {
         // Other engines reward this move too, and Reckless's current version
         // counts its place in the list as well; form and numbers here come
         // from our own counts (EXPERIMENTS.md).
-        if f_z_upset() == 0
+        if f_z_upset() | f_z_lessons_both() == 0
             && cut_node
             && !testing
             && !(doubted && f_b_teach() != 0)
@@ -3980,7 +4001,10 @@ impl Worker {
                 beta = (v + delta).min(INF);
                 reduction = (reduction + 1).min(if f_rroot_deep() != 0 { 0 } else { 3 });
             } else {
-                self.calm = if self.root_best == first { self.calm + 1 } else { 0 };
+                // (The windows of further lines, `multi_pv`, are not iterations.)
+                if self.barred.is_empty() {
+                    self.calm = if self.root_best == first { self.calm + 1 } else { 0 };
+                }
                 return v;
             }
             delta += delta / 2;
@@ -4028,13 +4052,15 @@ impl Worker {
         for (i, b) in before.iter_mut().enumerate() {
             // Seen from the other side one ply back.
             b.static_eval = if now == NO_SCORE || i % 2 == 1 { now } else { -now };
+            b.plain_eval = b.static_eval;
         }
         let past = std::mem::take(&mut self.past);
         for (i, (b, (p, mv))) in before.iter_mut().zip(past.iter().rev()).enumerate() {
             if self.keys.iter().rev().nth(i) != Some(&p.hash) {
                 break;
             }
-            *b = Stack { static_eval: self.evaluate_alone(p), mv: *mv, cont: cont_row(p, *mv), ..EMPTY_STACK };
+            let seen = self.evaluate_alone(p);
+            *b = Stack { static_eval: seen, plain_eval: seen, mv: *mv, cont: cont_row(p, *mv), ..EMPTY_STACK };
         }
         self.past = past;
         for (i, b) in before.into_iter().enumerate() {
@@ -4559,6 +4585,25 @@ mod count_tests {
         let (rook, knight) = (bit(27), bit(7));
         assert_eq!(lifted("f_o_answer", rook | knight), [true, true, true]);
         assert_eq!(lifted("f_o_answer_hit", rook | knight), [true, true, false]);
+    }
+
+    /// 1. g4 Nf6: the knight guards e7 no more. Its own square it never guarded.
+    #[cfg(feature = "tune")]
+    #[test]
+    fn a_man_lets_go_what_it_guarded_not_itself() {
+        crate::tests::init();
+        let mut pos = Position::startpos();
+        pos.make(pos.parse_move("g2g4").unwrap());
+        let reply = pos.parse_move("g8f6").unwrap();
+        pos.make(reply);
+        let danger = Danger::new(&pos);
+        let let_go = || Answers::new(&pos, reply, &danger).let_go;
+        let (e7, f6, h6) = (bit(52), bit(45), bit(47));
+        assert_eq!(let_go(), e7 | f6 | h6);
+        crate::params::set("f_l_let_go_only", 1);
+        let only = let_go();
+        crate::params::set("f_l_let_go_only", 0);
+        assert_eq!(only, e7 | h6);
     }
 
     /// A reply that is not known, or known for the first time, is no change of

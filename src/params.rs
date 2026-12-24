@@ -618,8 +618,8 @@ params! {
     // Reverse futility asks a fifth less of a lead where nothing cheaper
     // attacks our pieces, and 70 more where something does.
     f_p_rfp_calm = 0, 0, 1;
-    // The null move is searched a ply shallower; a cut by less than 50 has to
-    // be confirmed at the usual depth.
+    // The null move is searched a ply shallower where three or more are left to it
+    // (from depth 11); a cut by less than 50 is confirmed at the usual depth.
     f_p_null_twice = 0, 0, 1;
     // The capture that refutes the null move names what is threatened: quiets
     // of that piece come earlier, late quiets that leave it get half a ply less.
@@ -632,8 +632,8 @@ params! {
     // Late checks that hold in the exchange get half a ply more, paid for by
     // those that lose material.
     f_p_check_safe = 0, 0, 1;
-    // Quiescence in check: the evasion that cut after another failed teaches
-    // the histories, and they say whether one, two or three quiet ones are tried.
+    // Quiescence in check: the evasion that cut after another failed teaches the
+    // histories, and they say whether quiets end after one, two or three moves.
     f_p_evasion = 0, 0, 1;
     // A quarter fewer late quiets, but those with a good history do not count
     // as late before twice that number.
@@ -953,7 +953,7 @@ params! {
     // ... or a quarter more where the hash result is nearly as deep.
     f_x_lead_near_more = 0, 0, 1;
     // The size of the correction earns its place in the margins
-    // (`f_z_doubt_margin`): half as much again there, ...
+    // (`f_z_doubt_margin`): half as strong again there, the same on average, ...
     f_x_doubt_more = 0, 0, 1;
     // ... and in those of razoring, hopeless captures and quiescence too.
     f_x_doubt_wide = 0, 0, 1;
@@ -969,6 +969,23 @@ params! {
     // Keeping a move of a failed node lost (`f_p_closest`): a move that the table
     // still holds from before is not tried first once the node has failed low.
     f_c_forget = 0, 0, 1;
+    // ----- Damian's readers, second part: repaired forms, and pairs of old rules -----
+    // As `f_l_let_go`, but not for attacking the man that has just moved, which
+    // stands on a square it hit before (`f_l_chase` is about that).
+    f_l_let_go_only = 0, 0, 1;
+    // As `f_l_flee`, but only for a man that the last move has newly attacked.
+    f_l_flee_new = 0, 0, 1;
+    // As `f_t_check`, but only after a quiet move, not after a null move too.
+    f_t_check_quiet = 0, 0, 1;
+    // As `f_t_see_pin`, and a man is free again once the piece that pinned it has
+    // captured in the exchange.
+    f_t_see_pin_now = 0, 0, 1;
+    // OLD RULES OFF, both at once: an expected cut node without a hash move is
+    // neither shallower as a whole nor in its late moves.
+    f_z_blind_both = 0, 0, 1;
+    // OLD RULES OFF, both at once: neither a cutoff from the hash table nor a quiet
+    // that nothing answers teaches anything.
+    f_z_lessons_both = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

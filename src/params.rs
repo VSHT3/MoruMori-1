@@ -968,7 +968,7 @@ params! {
     // read half as strongly again.
     f_x_corr_four_more = 0, 0, 1;
     // Keeping a move of a failed node lost (`f_p_closest`): a move that the table
-    // still holds from before is forgotten once the node has failed low.
+    // still holds from before is not tried first once the node has failed low.
     f_c_forget = 0, 0, 1;
 }
 

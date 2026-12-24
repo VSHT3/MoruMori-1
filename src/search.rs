@@ -2347,8 +2347,14 @@ impl Worker {
         let testing = partial || !excluded.is_none();
         let entry = if testing { None } else { self.probe(pos, ply) };
         // (The table keeps an older move beside a bound that no move reached.)
-        let kept = |e: TTEntry| if f_c_forget() != 0 && e.bound == BOUND_UPPER { Move::NONE } else { e.mv };
-        let tt_move = if partial { self.first } else { entry.map_or(Move::NONE, kept) };
+        let stale = f_c_forget() != 0 && entry.is_some_and(|e| e.bound == BOUND_UPPER && !e.mv.is_none());
+        let tt_move = if partial {
+            self.first
+        } else if stale {
+            Move::NONE
+        } else {
+            entry.map_or(Move::NONE, |e| e.mv)
+        };
         let previous = self.stack[s - 1];
         if !testing {
             self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
@@ -2902,7 +2908,8 @@ impl Worker {
         // The move of a node that failed low is a hint, not a proof: the node
         // counts as one without a hash move (`f_p_closest`).
         let hint = f_p_closest() | f_p_closest_hint() != 0 && !pv_node && !asked && entry.is_some_and(|e| e.bound == BOUND_UPPER);
-        let blind = tt_move.is_none() || hint;
+        // (A move that is only passed over leaves the depth as it was.)
+        let blind = tt_move.is_none() && !stale || hint;
         // No hash move at a node expected to matter: search shallower first.
         let blind_ply = f_blind_ply() != 0 && f_z_blind_ply() == 0;
         if depth >= 4 && blind && (pv_node || cut_node && blind_ply) && !testing {

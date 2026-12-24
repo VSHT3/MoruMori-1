@@ -357,6 +357,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Dead products, and reviving them (`train/grow.py`, `train.py --revive N`) |  | adopted |
 | A labeller on all 5,000-node data, captures in training, false draws | `test/capture-aware-a`, `--keep-noisy` | adopted |
 | Nets that know the luck of their games by heart (2026-12-24) |  | measured |
+| How the network learns: signal, noise and the shape of the optimiser's steps (2026-12-24) | `net/next`, `--qat` | measured |
 | Better on results, level in games: heads tuned with another loss (2026-12-22) |  | rejected |
 | The last layer tuned by games (`scripts/head.py`, 2026-12-23) | `exp/head-tune` | rejected |
 | A net taught by our own search scores alone (`o768`, 2026-12-22) | `exp/train-evening`, `--teacher` | rejected |
@@ -4592,6 +4593,62 @@ Recipe, loss, schedule.
   sign of a fault.
 - Code: `luck.py` and `luck2.py` (nimue `~/jackpot3`, not in git): a list of
   files with a range of rows seen and one unseen, a reference net, the nets.
+
+### How the network learns: signal, noise and the shape of the optimiser's steps (2026-12-24)
+
+- Date: 2026-12-24. Alexander's agents (OptimLab).
+- What and why: data, targets and widths had been tested for ten days, the
+  optimiser hardly at all. Slowing the layers after the inputs had just gained in
+  two seeds (`res-h7lh`). What else do the gradients say? Errors here are
+  squared, in winning chances at 400 cp a unit, x1e-5.
+- Measured, one batch of 16,384 rows against the gradient on 400,000 others:
+  - At the end of a full-size main run (`pp1024g8b`, 1,024 wide) 0 to 0.1% of a
+    batch's gradient on the input rows is signal, in units of the step, and 0.7
+    to 8% on the layers after them. No direction tried takes more than 0.03 off
+    its error of 389 in one step: the net stands at its minimum.
+  - With `--qat` off in the measurement the same net seems to have a large steady
+    gradient in those layers. That is the rounding, nothing left to learn.
+  - 10% of the rows carry 76 to 80% of the squared gradient, half of them 99%. In
+    those 10% the game's result sides with the label, not with the net. (The
+    label sees the game's course, so this leans its way.)
+- Measured, 2,048 steps at a constant rate from two checkpoints of one-pass arms
+  (768 wide, 1.4B rows): at 3.0e-3 and 1.1e-3 the last two layers undo 90 and 70%
+  of their way, the first small layer 67 and 44%, the piece rows 37 and 21%. The
+  mean of the weights over those steps has 9 and 5% less error than the weights
+  themselves, four fifths of it from the piece rows.
+- Measured, whole short runs, one seed each, no games:
+
+  | Change | From scratch, 4,700 steps | The last 25,800 steps in 4,000 |
+  |---|---|---|
+  | none (Adam, peak 4e-3, cosine) | 574.3 | 507.1 |
+  | half the rate | 567.7 | 503.8 |
+  | a quarter of the rate | 574.9 | |
+  | twice the rate | | 519.1 |
+  | Adam in each matrix's own axes, the eigenvectors of the running second moments of its gradient (an idea from the literature on preconditioning) | 581.3 (piece rows only) | 509.2 |
+  | the rate never falls, mean of the weights of the last half | | 511.0 |
+
+- Two arms were trained in full and never played; their questions went into a
+  screen of 13 options at once:
+  - `hl-r2-1p`, peak rate 2e-3 with the layers after the inputs kept at 1.6e-3
+    (`--lr 2e-3 --lr-head 0.8`): held-out loss 0.003385 against `hl-lh1p`'s
+    0.003488; against 50,000-node searches 3.0 to 3.6% less error than
+    `hl-base1p` in six columns, each +/- 2.0 to 2.5. Half the peak rate for
+    every layer, without pawn pairs, won its match (`res-h8` against `res-h5`: +8.35 +/- 6.87, 10+0.1,
+    stopped early at H1).
+  - `hl-k200-1p`, `--loss-scale 200 --sparsity 0.019`: against the labeller 2.3%
+    better at 100 cp a unit and 2.6% worse at 400; against the deep searches level
+    on game rows, worse inside the tree (+3.6 +/- 2.0%, +3.0 +/- 1.8%).
+- Verdict: a measurement. Own axes and averaging the weights in place of the
+  falling rate are not pursued, on short runs of one seed each. A batch that grows and rows weighted by
+  how sure their label is were not run; the counts speak against them. The lower
+  peak rate and the loss scale are open until the screen has played.
+- What we learned about measuring: **judge a short run on games it was not
+  trained on.** The first round was judged on other rows of the same games. A
+  4,000-step finish then read 441.6 where the complete run read 467.9, the gain
+  of half the rate from scratch looked more than twice as large, and in the
+  finish it had the wrong sign.
+- Code: not in git (own axes: 330 lines over `net/next`; it costs 15 to 18% of
+  the steps a second in the short runs, which are not the trainer's own loop).
 
 ### Better on results, level in games: heads tuned with another loss (2026-12-22)
 

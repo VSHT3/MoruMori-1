@@ -1291,11 +1291,17 @@ impl Worker {
         let flag = std::mem::replace(&mut self.c.flag[ply], before);
         if flag & 1 != 0 {
             self.c.end(LOST, start, self.nodes, depth, true);
-            let kind = OPEN_ + (flag >> 2) as usize;
+            let kind = OPEN_ + (flag >> 4) as usize;
             self.c.end(kind, start, self.nodes, depth, true);
         }
         if flag & 2 != 0 {
             self.c.end(MARK, start, self.nodes, depth, v >= beta);
+        }
+        if flag & 4 != 0 {
+            self.c.end(COLD, start, self.nodes, depth, v >= beta);
+        }
+        if flag & 8 != 0 {
+            self.c.end(WARM, start, self.nodes, depth, v >= beta);
         }
         v
     }
@@ -1362,6 +1368,7 @@ impl Worker {
             self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
         }
         let former_pv = self.stack[s].former_pv;
+        let mut cold = false;
         if !testing && !pv_node {
             let settles = |e: &TTEntry| e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta);
             let state = match &entry {
@@ -1377,13 +1384,18 @@ impl Worker {
                 && self.sh.tt.shadow.as_ref().is_some_and(|t| t.once_known(pos.table_key(), depth, alpha, beta, ply))
             {
                 let kind = [2, 2, 1, 0][state];
-                self.c.flag[ply] |= 1 | (kind as u8) << 2;
+                self.c.flag[ply] |= 1 | (kind as u8) << 4;
                 self.c.open[LOST] += 1;
                 self.c.open[OPEN_ + kind] += 1;
             }
             if former_pv && state != 4 {
                 self.c.flag[ply] |= 2;
                 self.c.open[MARK] += 1;
+            }
+            cold = state < 2;
+            if depth >= 7 && state != 4 {
+                self.c.flag[ply] |= if cold { 4 } else { 8 };
+                self.c.open[if cold { COLD } else { WARM }] += 1;
             }
         }
         if let Some(e) = entry {
@@ -1393,6 +1405,7 @@ impl Worker {
                     let pt = pos.piece_on(tt_move.from()) * 64 + tt_move.to();
                     let rows = self.cont_rows(ply);
                     self.learn_cont(pt, &rows, bonus);
+                    self.c.flows(1, bonus);
                     if hash_main() != 0 {
                         let threats = Danger::new(pos).by_any;
                         let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hash_main() / 100;
@@ -1481,6 +1494,7 @@ impl Worker {
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
                 let bonus = (-hist_swing() * swing).clamp(-1200, 1200);
                 learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+                self.c.flows(0, bonus);
             }
             // A move spared much effort that did not hurt its side deserves
             // some of it back; one that did hurt deserves less still.
@@ -1767,8 +1781,17 @@ impl Worker {
             // ----- The facts of the move -----
             let mut own = spare(quiet, depth, seen);
             let hist;
+            let mut parts = [0; 5];
             if quiet {
                 hist = self.quiet_history(pos, mv, &at);
+                let to = pos.piece_on(mv.from()) * 64 + mv.to();
+                parts = [
+                    hist_entry(&self.hist.main, main_index(pos.stm, at.danger.by_any, mv)),
+                    hist_entry(&self.hist.pawn, at.pawns + to),
+                    hist_entry(&self.hist.cont, at.rows[0] + to),
+                    hist_entry(&self.hist.cont, at.rows[1] + to),
+                    hist_entry(&self.hist.cont, at.rows[2] + to),
+                ];
                 self.c.quiets[dd] += 1;
                 self.c.hist[dd] += hist as i64;
                 self.c.hist_abs[dd] += hist.abs() as i64;
@@ -1898,6 +1921,7 @@ impl Worker {
                 self.c.end(LOOK, t, self.nodes, depth, score > alpha);
                 if quiet && !self.stopped {
                     self.c.said(depth, hist, score > alpha);
+                    self.c.parts(depth, &parts, score > alpha);
                 }
                 self.stack[s].spared = 0;
                 if score <= alpha && d < new_depth && !pv_node {
@@ -1971,6 +1995,10 @@ impl Worker {
         if tried > 0 && best_score >= beta && !testing {
             self.c.cuts[(depth as usize).min(D - 1)] += 1;
             self.c.cuts_first[(depth as usize).min(D - 1)] += (tried == 1) as u64;
+            if cold {
+                self.c.cold_cuts[(depth as usize).min(D - 1)] += 1;
+                self.c.cold_first[(depth as usize).min(D - 1)] += (tried == 1) as u64;
+            }
         }
 
         if tried == 0 {
@@ -2013,6 +2041,7 @@ impl Worker {
             learn(&mut self.hist.pawn[previous.pawns + pt], bonus * pawn_rate() / 128);
             let rows = self.cont_rows(ply - 1);
             self.learn_cont(pt, &rows, bonus);
+            self.c.flows(2, bonus);
         }
         if best_score >= beta {
             self.stack[s].cutoffs += 1;
@@ -2025,8 +2054,10 @@ impl Worker {
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
                 let malus = lesson(malus_mult(), malus_sub(), malus_max());
                 self.learn_quiet(pos, best_move, &at, bonus);
+                self.c.flows(3, bonus);
                 for &q in &quiets[..n_quiets] {
                     self.learn_quiet(pos, q, &at, -malus);
+                    self.c.flows(4, -malus);
                 }
             } else {
                 let bonus = lesson(capt_mult(), capt_sub(), capt_max());

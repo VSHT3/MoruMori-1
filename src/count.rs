@@ -27,8 +27,10 @@ pub const OPEN_: usize = 10; // LOST where our entry is deep enough but open,
 pub const SHALLOW_: usize = 11; // too shallow,
 #[allow(dead_code)]
 pub const GONE_: usize = 12; // or not there
-pub const KINDS: usize = 13;
-pub const NAMES: [&str; KINDS] = ["test", "null", "verify", "prob", "look", "second", "pvre", "qs", "lost", "mark", "lopen", "lshal", "lgone"];
+pub const COLD: usize = 13; // first visit, 7 plies or more left; hit: cut
+pub const WARM: usize = 14; // known but not settled, 7 plies or more left
+pub const KINDS: usize = 15;
+pub const NAMES: [&str; KINDS] = ["test", "null", "verify", "prob", "look", "second", "pvre", "qs", "lost", "mark", "lopen", "lshal", "lgone", "cold", "warm"];
 
 unsafe extern "C" {
     pub fn fork() -> i32;
@@ -163,11 +165,20 @@ pub struct Count {
     pub said: [[[f64; D]; 3]; 2],
     pub cuts: [u64; D],
     pub cuts_first: [u64; D],
+    pub cold_cuts: [u64; D],
+    pub cold_first: [u64; D],
     /// Results against the evaluation, by depth: number, how far the plain
     /// evaluation contradicts the bound, the corrected one; and by the size of
     /// the correction at depth 6 and more: number, the same two.
     pub err: [[u64; D]; 3],
     pub err_doubt: [[u64; 8]; 3],
+    /// Reduced quiets by five groups of depth: failed or above alpha: number,
+    /// sums of the five histories (from-to, pawn, one, two and four plies
+    /// back) and of their fifteen products.
+    pub parts: [[[f64; 21]; 2]; 5],
+    /// Lessons by source: swing, hash cut, unanswered, cutoff, its malus:
+    /// number and sum.
+    pub flow: [[i64; 2]; 5],
     pub iterations: Vec<(i32, u64, Move, i32)>,
 }
 
@@ -205,6 +216,31 @@ impl Count {
         row[0][d] += 1.0;
         row[1][d] += h;
         row[2][d] += h * h;
+    }
+
+    pub fn parts(&mut self, depth: i32, h: &[i32; 5], hit: bool) {
+        let group = match depth {
+            ..=3 => 0,
+            4..=6 => 1,
+            7..=9 => 2,
+            10..=13 => 3,
+            _ => 4,
+        };
+        let row = &mut self.parts[group][hit as usize];
+        row[0] += 1.0;
+        let mut at = 6;
+        for i in 0..5 {
+            row[1 + i] += h[i] as f64;
+            for j in i..5 {
+                row[at] += h[i] as f64 * h[j] as f64;
+                at += 1;
+            }
+        }
+    }
+
+    pub fn flows(&mut self, source: usize, bonus: i32) {
+        self.flow[source][0] += 1;
+        self.flow[source][1] += bonus as i64;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -275,6 +311,10 @@ impl Count {
         }
         o += &format!("\"hist\":{},\"hist_abs\":{},", signed(&self.hist), signed(&self.hist_abs));
         o += &format!("\"cuts\":{},\"cuts_first\":{},", row(&self.cuts), row(&self.cuts_first));
+        o += &format!("\"cold_cuts\":{},\"cold_first\":{},", row(&self.cold_cuts), row(&self.cold_first));
+        o += &format!("\"flow\":[{}],", self.flow.iter().map(|f| format!("[{},{}]", f[0], f[1])).collect::<Vec<_>>().join(","));
+        let parts: Vec<String> = self.parts.iter().flatten().map(|r| format!("[{}]", r.iter().map(|x| format!("{x:.0}")).collect::<Vec<_>>().join(","))).collect();
+        o += &format!("\"parts\":[{}],", parts.join(","));
         for (k, n) in ["n", "plain", "corr"].iter().enumerate() {
             o += &format!("\"err_{n}\":{},\"dbt_{n}\":{},", row(&self.err[k]), row(&self.err_doubt[k]));
             for (h, m) in ["miss", "hit"].iter().enumerate() {

@@ -104,6 +104,9 @@ One line for each `###` heading and each table row without a heading, in the ord
 |---|---|---|
 | Second SPSA tune, for 0.2.6's network (42 constants, 60,000 games) |  | adopted |
 | Third SPSA tune, for 0.2.9's network, 20 chains on the free lane (42 constants, 32,348 games at 10+0.1) |  | rejected |
+| Three finished tunes, one more step along their measured slopes (101 constants, `tune/v3-step`), and 0.45 of | `tune/v3-half` | rejected |
+| Ten weights that grow with the iterations or the depth, and four for the depth of the first move at an | `tune/fifth` | open |
+| A draw worth less than zero to our side, and pieces kept on the board (`AvoidDraws`, `KeepPieces`, |  | inconclusive |
 | `f_capt_fut` |  | inconclusive |
 | `f_pawn_hist` |  | inconclusive |
 | `f_rfp_ttpv` |  | inconclusive |
@@ -158,6 +161,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | How good our move ordering is, and what each history adds |  | rejected |
 | What the histories are taught, and one reading for three uses | `exp/hist-teach`, `tune/v3-C-d`, `exp/hist-weights` | inconclusive |
 | The lines that decide: how deep the principal variation is, and where it breaks | `exp/main-line`, `tune/v3-C-d`, `exp/main-line-on`, `tune/v5-line`, `tune/v5-hist` | inconclusive |
+| What the last move left behind (`f_h_origin`, `f_h_answer`) |  | rejected |
 | Moves left out by the hope of the node, not by the look of the move | `tune/v3-AB-wide`, `exp/worth-looking`, `test/look`, `exp/node-hope`, `f_look` | rejected |
 | Three questions behind deleted rules, asked anew (2026-12-23) | `exp/unanswered`, `exp/hands` | adopted |
 | How deep the second look should be (2026-12-23) | `exp/plain-second` | rejected |
@@ -165,6 +169,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | After a fail low at the root, look only below the bound that failed (`exp/root-window`) |  | inconclusive |
 | Two changes to the window at the root (2026-12-21, the search of 0.2.9) | `test/asp-raise`, `test/asp-stable` | rejected |
 | SPSA tune of all search constants (`scripts/spsa.py`) | `search/tunables`, `tune/s029` | adopted |
+| One more step along the slopes of three tunes | `tune/v3-C-d`, `tune/v3-step`, `tune/v3-half` | rejected |
+| Ten weights for long searches, four for the first move | `tune/fifth` | open |
 | `f_eval_hist` and `f_cutoff_cnt` as a pair |  | adopted |
 | `f_eval_hist`: quiet history from the evaluation swing |  | adopted |
 | `f_cutoff_cnt`: more reduction below a node full of cutoffs |  | adopted |
@@ -215,6 +221,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A near miss is evidence, and what tracing single moves can tell | `tune/v3-A`, `exp/near-miss`, `test/near-hint` | rejected |
 | Eighteen structural switches of the new search in one design | `tune/v3-A` | rejected |
 | Two new searches written as a whole (2026-12-22) | `test/sing-first`, `tune/v3-AB`, `tune/v3-AB-wide`, `tune/v3-A` | adopted |
+| A will to win: draws below zero, pieces kept (`play/draw-will`), 2026-12-24 | `--cand-opts` | inconclusive |
 
 **Time management**
 
@@ -232,6 +239,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | How much time at which point of a game, clocks with an increment |  | rejected |
 | Time constants in the SPSA tune |  | adopted |
 | When to stop thinking: the share of the nodes and how far the score travels (2026-12-23) | `exp/steep-share`, `time/share-and-range` | adopted |
+| Twelve switches for the clock, for a factorial on the real clock (2026-12-24) | `time/share-and-range`, `time/slow-gui`, `f_k_more`, `f_k_worth`, `f_k_inc` | open |
 | How much time at which point of a game (2026-12-23) | `time/share-and-range`, `test/tm-form98`, `test/tm-main94` | rejected |
 | How a period of 40 moves is shared out (2026-12-23) | `time/share-and-range`, `time/period` | rejected |
 | `f_stop_rule`: when to stop, measured move by move | `exp/stop-rule` | rejected |
@@ -378,6 +386,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | 5000 against 1250 nodes, equal positions (depth pilot, 421M each) |  | adopted |
 | 0.2.9's self-play data looked through: duplicates, seeds, openings, adjudication, look-ahead, label error |  | measured |
 | Records drawn from the nodes the search evaluates (`datagen ... treenodes N`, branch `data/tree-nodes`) |  | open |
+| The rows of 0.2.8 to 0.3.0 read again beside 290,000 positions our search evaluates in real games |  | measured |
 | Games that start in the middle (19 to 20 men on average) for a third of the rows (`hl-midB` against |  | rejected |
 | Depth pilot: 5,000 against 1,250 nodes at equal positions |  | adopted |
 | More data |  | adopted |
@@ -398,6 +407,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Rescoring 0.2.4's 377M with 0.2.6 inside 0.2.6's data (`rs026`, `rs026h`) |  | rejected |
 | Side positions from the search tree, and with captures pending | `experiment/tree-lab` | rejected |
 | Autopsy of the self-play data (2026-12-22) | `data/tree-nodes` | measured |
+| What the search evaluates beside what we train on (2026-12-24) |  | measured |
+| Side positions by the men on the board, and games won at 600 (v030c) |  | open |
 | Does the result still depend on structure once the score is known? (2026-12-22) |  | measured |
 
 **Testing method**
@@ -412,12 +423,14 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Mixed evaluation: an outside net asked only in one kind of position |  | adopted |
 | Parts of Reckless's search taken out, alone and together, our net on both sides |  | measured |
 | The ruler beside the top five, and its limits |  | measured |
+| A wider network at long clocks, reckoned from what we measured |  | rejected |
 | Is a bench rate fair to a wider or slower build? |  | measured |
 | Rates from whole games, and the verdicts they move | `own-rules`, `--equal-nodes` | adopted |
 | Opening book v4: one side leads by 40 to 75 cp |  | adopted |
 | Fixed-node gains on the clock | `f_eval_hist`, `f_cutoff_cnt`, `f_cont_corr` | adopted |
 | Node clock (UCI `NodeTime`) |  | adopted |
 | Round-robin opening rotation |  | adopted |
+| Does book v4 reward the wrong changes?, 2026-12-24 |  | measured |
 | SPRT bounds, adjudication, core affinity, book size |  | adopted |
 | Rating-limited Stockfish as a scale (`scripts/strength.sh`) |  | rejected |
 | Clock length of strength matches |  | adopted |
@@ -448,6 +461,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Why 0.2.9 loses to the top five: 3,600 gauntlet games (2026-12-22) |  | measured |
 | Stopping a match once it is decided |  | adopted |
 | Which clock separates two of our builds best |  | adopted |
+| The five strongest at two clocks |  | measured |
+| A wider network at long clocks, reckoned |  | rejected |
 | Cheaper pairs: book, adjudication, a pool of bases |  | measured |
 | Nodes until a build settles on the right move, as a measure without games | `exp/long-think-count` | rejected |
 | What more nodes change in our moves | `exp/long-think-count` | measured |
@@ -545,6 +560,9 @@ marked *uncertain*.
 | SPSA tune of all search constants | +15 +/- 7 node clock; +23 +/- 14 clock vs 0.2.4 | adopted |
 | Second SPSA tune, for 0.2.6's network (42 constants, 60,000 games) | +9.2 +/- 6.6 and +15.2 +/- 9.1 node clock 10+0.1, v4 (both H1) | adopted |
 | Third SPSA tune, for 0.2.9's network, 20 chains on the free lane (42 constants, 32,348 games at 10+0.1) | +0.6 +/- 5.0 node clock 10+0.1 (4,000 games), -0.7 +/- 6.7 node clock 60+0.6 (2,000) | rejected |
+| Three finished tunes, one more step along their measured slopes (101 constants, `tune/v3-step`), and 0.45 of that step (`tune/v3-half`) | -3.8 +/- 6.2 (2,482 games, H0) and **+2.1 +/- 4.7** (4,004 games), node clock 10+0.1 | rejected and undecided: neither is in main |
+| Ten weights that grow with the iterations or the depth, and four for the depth of the first move at an expected cut node, all neutral (`tune/fifth`) | bench unchanged | open: the fifth tune, 30+0.3 |
+| A draw worth less than zero to our side, and pieces kept on the board (`AvoidDraws`, `KeepPieces`, `play/draw-will`) | 71.5 to 72.4% against 0.2.8 with it, 73.1% without (400 games each, 12,000 nodes) | inconclusive, set aside |
 | `f_eval_hist` + `f_cutoff_cnt` as a pair | +40.4 at 30k nodes, +22.5 at 300k, -1.7 +/- 14.3 clock | adopted (level on the clock) |
 | `f_eval_hist` | +29.8 +/- 15.3 at 30k (H1) | adopted |
 | `f_cutoff_cnt` | +35.9 +/- 17.4 at 30k (H1) | adopted |
@@ -618,6 +636,7 @@ marked *uncertain*.
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
 | How good our move ordering is, and what each history adds (counted, no games) | the first quiet tried is a good one in 57.6% of nodes, random order 12.8%; the best weights fitted to the same tables save 0.08 of 1.79 bad moves; slower tables save nothing | nothing to gain (offline) |
 | What the histories are taught, and one reading for three uses (`exp/hist-teach`, `exp/hist-weights`) | lessons that follow the error of the tables: 0.31 +/- 0.04 fewer of 2.64 bad quiets beside the search, in games +0.2 +/- 7.4 at 400,000 nodes (1,952 games) | teaching not adopted; 13 neutral weights open, for the fifth SPSA |
+| What the last move left behind: a history by its man and the square it left (`f_h_origin`), and quiets that answer it first (`f_h_answer`) | the history puts 0.02 to 0.04 more bad quiets before the first good one at equal spread, and its own trees are 0.34 +/- 0.27 ply shallower; the answers save 0.07 of 1.93, in games **-3.8 +/- 11.5** at 100,000 nodes (1,000 games) | history rejected without games; answers not shown |
 | The lines that decide: how deep the principal variation is, and where it breaks (`exp/main-line`) | the line is 2.7 plies longer than the printed depth; one or two plies more where the next iteration will leave it show the turn no more often than repeating the iteration; plies moved from settled to shaky places: +0.4 +/- 7.1 at 400,000 nodes (2,000 games) | not adopted; four neutral weights and five switches open |
 | Seven rules of the search that stood too close to other engines, deleted together (`fix/own-rules` `b28f9a2`): time for a falling score, bonus for an unanswered quiet, depth of ProbCut, lesson after a second look, one ply for the hash move, the worst quiets after losing captures, the thread vote | **-15.3 +/- 4.9** against 0.3.0, 10+0.1 (4,000 games in full, Ptnml [7, 477, 1203, 311, 2]) | taken in all the same: they were not our own |
 | Moves left out by the hope of the node instead of the look of the move (`test/look` `858b5dd`), all rules for skipping moves rebuilt as one group, untuned | **-3.2 +/- 5.8** node clock 10+0.1 (3,087 games, H0), with 7% more nodes a second credited to it | rejected |
@@ -986,6 +1005,58 @@ marked *uncertain*.
   `rules/mainline`, `f_m_young` and `f_m_stood` are for the factorial. The four
   weights are in `tune/v5-line` (`tune/v5-hist` with them, bench 1389273).
 
+### What the last move left behind (`f_h_origin`, `f_h_answer`)
+
+- Date: 2026-12-24. Alex's agent (RuleOrder).
+- What and why: of the quiet moves our search missed in lost games, 21 of 81
+  used something the opponent's last move had stopped guarding, twice the
+  chance rate. The histories know where the last man went, not where it came
+  from.
+- Built: `f_h_origin`, one more continuation history, by the last man's type
+  and the square it left, then our piece and target, taught and read like the
+  others (weight 128/128). `f_h_answer`, no table: from depth 3 on, 6,000 more
+  in the order for a quiet that goes to a square the last move stopped
+  guarding or attacks a man on one, attacks the man that moved, or moves or
+  guards a man that it has just hit.
+- Counted: 27 book lines (v4, from line 7,600), the engine against itself,
+  400,000 nodes a move. At nodes drawn by lot (depth 3 to 9, not in check, not
+  on the principal variation) a copy of the process asks every quiet, by a
+  search three plies shallower, whether it beats alpha. Hash move and killer
+  left out. Bad quiets before the first good one, today 1.93 (second column:
+  the trees that `f_h_origin` steered, 2.03 without its share):
+
+  | Order | Today's trees, 56,140 nodes | Its own trees, 50,175 nodes |
+  |---|---|---|
+  | with `f_h_origin` at 128 | +0.080 +/- 0.013 | +0.060 +/- 0.010 |
+  | the same, sum brought back to today's spread | +0.042 +/- 0.014 | +0.023 +/- 0.010 |
+  | in place of the table one ply back | +0.124 +/- 0.019 | +0.105 +/- 0.013 |
+  | a history by the exact last move, at 32 | +0.001 +/- 0.003 | -0.002 +/- 0.005 |
+  | a history by the four ways to answer, at 32 | -0.028 +/- 0.007 | -0.033 +/- 0.007 |
+  | 6,000 for any of the four answers | -0.066 +/- 0.012 | -0.073 +/- 0.010 |
+  | that history at 32 and 5,000 to 8,000 for each answer | -0.076 +/- 0.015 | -0.096 +/- 0.017 |
+  | all histories x 0.6, checks and danger as they are | -0.066 +/- 0.011 | -0.067 +/- 0.008 |
+
+- What good quiets do more often than the bad ones of the same nodes: use what
+  is no longer guarded 14.5% against 8.7%, attack the man that moved 11.5
+  against 7.7, move a man it has just hit 12.9 against 5.4, guard one 5.5
+  against 3.2. Lines the last move opened are too rare to matter (0.8 against
+  0.5). Behind a capture, a check answered or an early move of its list today's
+  order is worse (2.2 to 2.4 bad ones, 1.2 behind moves from the sixteenth
+  place on), but no other weight of the tables mends that.
+- In their own trees (no asking; differences against today on the same lines):
+  `f_h_origin` 0.34 +/- 0.27 ply shallower, 27 lines; `f_h_answer` +0.19 +/-
+  0.23 ply, 30 lines. The first move or first quiet cuts no more often with either.
+- Played: `f_h_answer` on against off, 100,000 nodes a move, vivien: **-3.8 +/-
+  11.5**, 1,000 games, Ptnml [7, 120, 256, 111, 6]. `f_h_origin` was not
+  played: it failed the count that was to come before the games.
+- Speed, instructions a node in the build with options: about +2% for
+  `f_h_origin`, +3% for `f_h_answer`.
+- Verdict: `f_h_origin` rejected. `f_h_answer` inconclusive, no reason to go
+  on: a better order beside the search was once more no gain in it, as with
+  "What the histories are taught".
+- Code: `rules/origin`, `rules/answer`; the counts are on `lab/origin-count`
+  and `lab/answer-count` (`lab/`).
+
 ### Moves left out by the hope of the node, not by the look of the move
 
 - Date: 2026-12-23. Alex's agent.
@@ -1225,6 +1296,49 @@ marked *uncertain*.
     a few percent) this says the second tune's constants still suit the
     threat network: the search's constants are not where the next Elo is.
     The lane SPSA itself works and is kept.
+
+### One more step along the slopes of three tunes
+
+- Date: 2026-12-24. Alex's agent.
+- What and why: the chains of v3A, v3B and v3C say that our tunes stopped after
+  half a step where several were left ("Steps and gains of our tunes"). So each
+  of their 101 constants went on without new tuning games: slope shrunk by its
+  error, divided by a curvature of 0.12 Elo a step squared, at most four steps,
+  1.6 on average.
+- Measured: against `tune/v3-C-d` `a48870c`, node clock 10+0.1, Hash 256.
+  - `tune/v3-step` `0ecd1d3`, bench 2309985: **-3.8 +/- 6.2**, 2,482 games, H0 of
+    `0 10` (stopped early, about -2.7 without the lean). Predicted +6, lowered to
+    +3 (-15 to +15) before the first game because the bench had grown by 66%.
+  - `tune/v3-half` `f53d886`, 0.45 of the way, bench 1669467: **+2.1 +/- 4.7**,
+    4,004 games in full, Ptnml [1, 364, 1248, 388, 1]. Predicted +5 (-3 to +12).
+- Result: the two matches put the slope along this line at 11 [-9, 31] Elo where
+  the chains promised 37. Constants that pull the same way cost more together
+  than one by one, and the slopes of single constants add up to less than their
+  sum. A forecast from chains is to be cut to about a third.
+- Verdict: the whole step rejected, 0.45 of it inconclusive; nothing adopted. The
+  constants with the clearest slopes are in the fifth tune.
+
+### Ten weights for long searches, four for the first move
+
+- Date: 2026-12-24. Alex's agent; the four `lead_*` after SearchOutsider's counts,
+  `se_path` after LongThink's, `eff_deep` after HistLab's.
+- What and why: apart from the root window no constant knew how long the search
+  has been thinking, while our own counts change with it at the same depth. From
+  100,000 to 1,600,000 nodes a move the hash move proves alone at depth 10 to 13
+  in 47.8, then 36.1% of the tests, from-to histories at their limit go from 20 to
+  30%, the mean correction from 19 to 28 centipawns.
+- Built: `se_late`, `eff_late`, `nmp_late`, `rfp_late`, `fut_late`, `hist_late`,
+  `corr_late` (by the iterations past the sixteenth), `se_path` (past the
+  fifteenth), `eff_deep` (by the plies past the eighth), `again_slope` (a 2 that
+  stood in the code); `lead_base`, `lead_near`, `lead_check`, `lead_high` for the
+  depth of the first move at an expected cut node.
+- Verdict: open. All are neutral, bench 1389273 on ARM and x86. The fifth tune
+  plays the seven `_late` ones and `se_path` with 33 others at 30+0.3, 20 chains,
+  `--steps 4 --r-end 0.04`; `eff_deep`, `again_slope` and the four `lead_*` play
+  first as switches in the factorial of the night of 2026-12-24.
+  Prediction +2 (-3 to +7) at 60+0.6. Weights that stay within two errors of
+  their start are deleted.
+- Code: `tune/fifth`.
 
 ### `f_eval_hist` and `f_cutoff_cnt` as a pair
 
@@ -2486,6 +2600,36 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - Lesson: judge a change to the search at 400,000 nodes a move or more, or
   on the clock.
 
+### A will to win: draws below zero, pieces kept (`play/draw-will`), 2026-12-24
+
+- **What and why:** the leaders of the 40/15 list almost never lose, so wins
+  over weaker engines decide their order. Two UCI options, 0 by default:
+  `AvoidDraws` makes every draw cost the side that thinks so many centipawns,
+  `KeepPieces` adds to its evaluation in proportion to the men on the board.
+  The root key carries the setting, so no search reads scores of another; the
+  correction tables learn a draw as 0. Written from the idea alone.
+- **Measured:** 12,000 nodes a move, book v4, 400 games a setting against
+  0.2.8, on a Mac. One standard error of a difference is about 3 points of
+  draws and 2.5 of score.
+
+  | `AvoidDraws` / `KeepPieces` | Won, drawn, lost | Score | By repetition | By fifty moves |
+  |---|---|---|---|---|
+  | 0 / 0 | 237, 111, 52 | 73.1% | 87 | 5 |
+  | 20 / 0 | 229, 115, 56 | 71.6% | 52 | 46 |
+  | 20 / 30 | 239, 101, 60 | 72.4% | 41 | 47 |
+  | 60 / 60 | 243, 86, 71 | 71.5% | 21 | 52 |
+
+- **Result:** the engine does what it is told: far fewer repetitions. But most
+  of those games then end by the fifty-move rule, and where the draws fall
+  visibly (60 / 60) there are 19 more losses for 6 more wins. No setting scored
+  better than none. A gain of 5 Elo would need about 15,000 games a build.
+- **Verdict:** inconclusive, set aside; not worth that many games now.
+- **Code:** `play/draw-will` 24c9b14, with `--cand-opts` for the gauntlet.
+  Bench 1389273 with both at 0.
+- **To extend:** a position that is held by force stays held. What may pay is
+  to steer earlier, while the game is open, and only against an opponent known
+  to be weaker.
+
 ## Time management
 
 | Idea | Result | Verdict |
@@ -2505,6 +2649,7 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 | `Move Overhead` taken off for every move left up to the control, not once (`fix/overhead`) | 40 moves in 12 s with 100 ms lost on every move: 15 of 15 periods lost on time before, 0 of 15 after | adopted for 0.3.1 |
 | Moves to go: shared among five more moves (two), one move up to five shares (three) but no more than 30% of the clock (half) (`time/period`) | **-2.2 +/- 5.0**, node clock 40 moves in 12 s, repeating (3,648 games, H0); offline +4% to +7% more time | rejected |
 | How much time at which point of a game, clocks with an increment | the plan is within 1% of the best divisor, soft factor and hard limit; the best single change (30% less for the first 8 moves) +2.2% [+0.2, +4.2] more time, held out | nothing to gain (offline) |
+| Twelve switches for the clock (`f_k_*`): how much at which stage, what ends a search early or lets it run on | offline within a few percent of today's plan each; no games yet | open: a factorial of their own on the real clock |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
 
 ### When to stop thinking: the share of the nodes and how far the score travels (2026-12-23)
@@ -2559,6 +2704,61 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   30% in time offline was worth about 5 Elo, not the 20 that so much more
   time would bring: positions one by one are not a game.
 - Code: `time/share-and-range`.
+
+### Twelve switches for the clock, for a factorial on the real clock (2026-12-24)
+
+- Date: 2026-12-24. Alexander's agent (ClockRules).
+- What and why: the rule in the record above was worth +12.1 +/- 7.6 on the
+  real clock and little on the node clock, so the clock may hold more, and only
+  the real clock can say so. Twelve on/off rules, all off by default, each
+  one line in `src/params.rs`: `f_k_more`, `f_k_worth`, `f_k_inc`, `f_k_rest`,
+  `f_k_period` (how much), `f_k_nearest`, `f_k_cut`, `f_k_late`, `f_k_trouble`
+  (when to stop), `f_k_rival`, `f_k_alone`, `f_k_foreseen` (what tells).
+- Where the time goes today: 1,729 real-clock games at 10+0.1 (`clock-real`).
+  Against the old rule, today's gives the first five moves 20% more time, moves
+  6 to 20 about 9% more, those after the 40th 25 to 40% less, and ends with
+  2.0 s unused on the median (the old one 1.65).
+- Counted offline before the first game, on the 11,472 logged searches of
+  `f_stop_rule` and `time/share-and-range`; percent more time for today's rule
+  at equal average nodes, 95% by resampling. The forms in the code are near
+  these, not the same; the best of many forms leans high:
+
+  | Rule | Time |
+  |---|---|
+  | hard stop at 6 shares, 8 shares, 3 shares | +3.3 [1.3, 5.3], +4.3 [2.0, 6.6], -6.9 [-9.1, -5.1] |
+  | half the time where the expected score is outside 0.08 to 0.92 | +3.8 [2.3, 5.1] |
+  | 15% less after the reply our line expected | +2.0 [0.4, 3.6] |
+  | more, the more nodes one rival took | +1.5 [0.2, 3.2] |
+  | by the men on the board | -0.8 to +1.1, all within the error |
+  | nearest end of an iteration, its growth guessed, at 1.0 of the time | +3.2 [1.2, 4.9], with 18% less time used |
+  | **more after a fall below the window: 1.3, 1.6, 2 times** | **-1.3 [-3.0, 0.7], -3.5 [-5.6, -0.9], -5.0 [-7.5, -1.1]** |
+  | **more when the score fell since our last move** | **-2.2 [-3.7, -0.5]**; when it rose the same |
+
+  So a falling score has no rule of its own here, except that the hard stop
+  waits while no root move has reached the window (`f_k_trouble`).
+- No loss on time in 357 real-clock games of `rules/clock-gui` against itself
+  (`lab/clock.py`, 100 moves a side, `Move Overhead` 30, on a machine with twice
+  as many jobs as cores), every switch alone, all twelve and 100 random sets:
+
+  | GUI takes | Clock | All off: lost, lowest | Switches: lost, lowest |
+  |---|---|---|---|
+  | 0 ms | 10+0.1 | 0 of 6, 0.11 s | 0 of 113, 0.07 s |
+  | 50 ms | 10+0.1 | 0 of 6, 0.93 s | 0 of 113, 0.83 s |
+  | 200 ms | 10+0.4 | 0 of 6, 1.36 s | 0 of 113, 0.81 s |
+
+  200 ms at 10+0.1 cannot be survived: over 100 moves the GUI alone takes the
+  20 s that the clock gives. With moves to go (40/12 with 0 and 50 ms, 40/30
+  with 200): 18 games, none lost, lowest 0.06 s. `rules/clock` itself, through
+  the runner on the real clock at 10+0.1: 90 games, none lost.
+- Cost: with all twelve off the program executes the same instructions in
+  `bench` (8.33 billion, 0.01% apart), 1389273 nodes. Overflow checks and
+  assertions on: 228 games on a clock counted in nodes, no fault.
+- Verdict: open. The factorial (`gha_spsa.py dispatch --flip 0.75 --switches
+  "--real-clock --out-of-play f_qs_recapture,f_k_period"`), 10+0.1, one thread,
+  two games on two cores, 12,000 games, gives +/- 3.4 Elo a switch for about 47
+  runner hours. `f_k_period` acts only with moves to go and needs 40 moves in 12
+  seconds.
+- Code: `rules/clock`; `rules/clock-gui` is the same on `time/slow-gui`.
 
 ### How much time at which point of a game (2026-12-23)
 
@@ -4891,6 +5091,8 @@ volume.
 | 5000 against 1250 nodes, equal positions (depth pilot, 421M each) | +9.28 +/- 6.33 (nElo +13.06 +/- 8.91), 30k nodes, 5,842 games, SPRT 0/20 H1 | adopted (v027 generation at 5000) |
 | 0.2.9's self-play data looked through: duplicates, seeds, openings, adjudication, look-ahead, label error | sound apart from v028's false draws; a quarter of what is searched is left out because a capture is pending | a diagnosis |
 | Records drawn from the nodes the search evaluates (`datagen ... treenodes N`, branch `data/tree-nodes`) | 1,816 records/s against 926 with today's side positions, same machine and load; 40.8% have a capture best | open: no net trained on them |
+| The rows of 0.2.8 to 0.3.0 read again beside 290,000 positions our search evaluates in real games | the search has 21 to 32 men in 55% of its evaluations by clock time, the rows in 38%; variety, labels and v030b itself sound | a diagnosis |
+| Side positions by the men on the board, games won at 600 (`datagen ... sibmen 250 600 1000 win 600`, generation v030c) | rows with 21 to 32 men 38% -> 52%, labels level, rows a CPU second 0.99 (x86) and 0.95 (ARM) of v030b's; the mixture in training +6.8 +/- 5.1 and -6.4 +/- 11.0 in two seeds | the generator since 2026-12-24; its worth in Elo is open |
 | Games that start in the middle (19 to 20 men on average) for a third of the rows (`hl-midB` against `hl-midA`, two seeds, 2026-12-24) | -12.2 +/- 7.4 and -12.3 +/- 7.3 (25,000 nodes, 4,000 games each), at equal rows, small form | rejected |
 
 ### Depth pilot: 5,000 against 1,250 nodes at equal positions
@@ -5287,6 +5489,89 @@ volume.
   4,480 nodes a record against 8,770.
 - Verdict: a diagnosis; the new records are open.
 
+### What the search evaluates beside what we train on (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent (DatagenReader). Counts and searches, no
+  training.
+- What and why: does our data lack what the search asks about, and why did a
+  last stage on 285M rows of 0.3.0's games lose?
+- Measured: 240 own games (10+0.1) played again at 400,000 nodes a move by the
+  candidate of 0.3.1 (`pp1024g8s`), 289,792 of its evaluations sampled; 840,000
+  quiet rows of v028, v029 and v030b; 13,000 of each searched to 100,000 nodes.
+  Error is squared, in winning chances (K = 100), x1e-4. 100M rows a
+  generation for the other counts.
+- Men on the board, evaluations by clock time against rows:
+
+  | Men | Evaluations | Rows |
+  |---|---|---|
+  | 2 to 7 | 5.8% | 14.9% |
+  | 8 to 13 | 14.5% | 25.7% |
+  | 14 to 20 | 24.3% | 21.2% |
+  | 21 to 26 | 30.1% | 16.6% |
+  | 27 to 32 | 25.3% | 21.7% |
+
+- Captures: where the mover can win a minor piece or more lie 23% of the
+  evaluations, 1.7% of the rows and 60% of the squared error, but only 4% of
+  the cases in which the evaluation stands at or above beta and the truth 20 or
+  more below. That fits the loss of `rv768-n`.
+- On quiet positions the error is 167 +/- 14 inside the search and 92 +/- 5 on
+  rows. Rows weighted to the same men, material, threats and score reach only
+  102, so most of that difference is unexplained.
+- Variety: 98.4% of the evaluated positions never occur in 436M rows of v027 and
+  v028, but neither do 97.5% of new game rows. Pawn structures, king places and
+  material are level or slightly richer in each generation.
+- Short last stages: against `pp1024g8s`, `g8old` (285M old rows) has 3.3 +/- 1.4%
+  more error inside the search and `g8new` (new rows) 3.7 +/- 1.4%. Predicted
+  from that: `g8old` loses about 25. It lost 36.1 +/- 11.7 (905 games, stopped at
+  H0): the stage does the harm, not the new games.
+- Labels: 64 MB of hash instead of 8 and the mean of the last two iterations
+  change nothing; tables emptied before every move add 110 +/- 32 (x1e-5) to an
+  error of 249; twice the nodes take 85 +/- 31 off it.
+- Found on the way: `data/mac/mac-n5000-v029-20261218*` (20M rows) were played by
+  0.2.8's network. Harmless.
+- Verdict: a diagnosis. What it cannot see: the truth is our own search with the
+  network it judges.
+
+### Side positions by the men on the board, and games won at 600 (v030c)
+
+- Date: 2026-12-24. Alex's agent (DatagenReader).
+- What and why: games spend most of their moves in endings, the search spends
+  most of its time with many men on the board (the record above). The chance of a
+  side position now depends on the men of the game position: 250 in 1,000 up to
+  13, 600 for 14 to 20, 1,000 from 21, instead of 500 everywhere; and a game
+  counts as won at 600 for four moves instead of 1,200.
+- The mixture in training (`train.py --piece-mix mix-nodes1.txt`, 56% of the rows
+  with 21 or more men), clean small form, node clock 10+0.1:
+  - seed 1, `h7pm` against `h7`: **+6.8 +/- 5.1**, 3,975 games, H1, stopped early;
+  - seed 2, `h7pms2` against `h7s2`: **-6.4 +/- 11.0**, 926 games, H0, stopped early.
+
+  Together about +4.5 +/- 4.6. `h7summ` against `h7sum` asks once more, on a
+  better base. Predicted for a milder mixture (48%): +3.
+- The generator, v0.3.0 with these settings against v030b's, checked on each kind
+  of processor by lines written before the first count:
+
+  | | AVX2 (nimue) | AVX-512 (gcp2) | ARM (MacBook) |
+  |---|---|---|---|
+  | Rows, games | 5.0M, 29,903 | 5.0M, 29,955 | 2.1M, 12,797 |
+  | Men 2-7 / 8-13 / 14-20 / 21-26 / 27-32, forecast 8.8 / 17.5 / 21.9 / 22.6 / 29.2 | 8.6 / 17.6 / 22.0 / 22.6 / 29.2 | 8.7 / 17.6 / 22.0 / 22.5 / 29.0 | 8.7 / 17.4 / 22.0 / 22.7 / 29.2 |
+  | Label error at equal men and kind, minus v030b's (x1e-5) | -30 +/- 70 | +26 +/- 72 | -29 +/- 71 |
+  | Drawn after a score of 600 (v030b 0.054%) | 0.033% | 0.030% | 0.039% |
+  | Rows a CPU second, v030b = 1 | 0.99 | 0.99 | 0.95 (gcp1, 60,000 rows a side) |
+
+  On v030b's own games 0.039 to 0.052% of those that `win 600` ends would have
+  ended otherwise; 1,500 such endings a kind at 100,000 nodes: none is level or
+  lost.
+- Correction: the check first failed on false draws, because its line took the
+  limit for "drawn after 600" for the trainer's lone-king rule. v030b itself has
+  0.297% by that rule, v030c 0.22 to 0.30%.
+- Verdict: open. It is the generator since 2026-12-24 10:36 UTC, files
+  `-n3600-v030c-`, by Main's order given before seed 2 was known. It
+  costs nothing on x86 and about 5% on ARM; that it wins Elo is not shown.
+- Code: `data/side-by-men` 98212be (v0.3.0 plus `sibmen A B C`; off by default,
+  then the same bytes as v0.3.0; bench 1493920).
+- To extend: `h7summ`. Not tested alone:
+  `win 600`, and the generator's milder mixture (52%).
+
 ### Does the result still depend on structure once the score is known? (2026-12-22)
 
 - What and why: three losses of 0.2.7 in an outside tournament looked
@@ -5334,6 +5619,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | Idea | Result | Verdict |
 |---|---|---|
 | Opening book v4: one side leads by 40-75 cp | the same gap measured nElo 234 on v4, 204 on v1, 167 on v3 | adopted (`sprt.sh` default) |
+| Does book v4 reward the wrong changes? (131 finished matches, 176,246 pairs, by the opening's distance from level) | openings under 50 cp show 0.94 +/- 0.11 of a match's gain, normalised 1.01 +/- 0.11; those over 95 cp tell the least | measurement: v4 stays |
 | Fixed-node gains on the clock | search gains vanish with depth; network gains keep about two thirds | adopted as a rule |
 | Node clock (`NodeTime`) | deterministic under load; charges a slower build | adopted |
 | Error by kind of position (tree lab) | 0.2.6: game 25, beside 50, tree quiet 80, tree capture 479 | a diagnosis; does not predict Elo |
@@ -5366,6 +5652,8 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | Why 0.2.9 loses to the top five (3,600 gauntlet games) | about 2.5 medium mistakes a game against 1.5, with many pieces on the board; no single hole | a diagnosis |
 | Stopping a match once it is decided (SPRT over all shards, from 400 pairs on) | on our 62 finished matches `0 20` needs 93,643 of 181,090 games, two verdicts differ; false accepts 4.3% against 2.5% | adopted for deciding matches, never for published numbers |
 | Which clock separates two of our builds best | a gap in nElo is as large at 60+0.6 as at 10+0.1 (0.92 [0.78, 1.09]) and costs 6.1 times the time | 10+0.1 decides, 60+0.6 confirms |
+| The five strongest at two clocks: do we fall back when both think longer? | yes: 45.8% at 10+0.1, 43.9% at 60+0.6, 13.5 Elo [6.4, 21.1] (3,600 games each) | measured; the falling price of our speed explains it |
+| A wider network at long clocks, reckoned from what we measured | 1,536 against 1,024: -12 at 10+0.1, -7 at 60+0.6, +1 at 180+1.8 | rejected (not trained) |
 | Cheaper pairs: narrower book, earlier resignation | about 8% (leads 45 to 105 cp) and about 6% (resign at 300 for four moves) | noted, not changed |
 | Nodes until a build settles on the right move, as a measure without games | meaningless changes lie 0.4 doublings apart; a build that won nothing in 2,000 games looks +0.23 +/- 0.33 doublings better | rejected as a measure |
 | What more nodes change in our moves (853 positions, 100,000 to 6,400,000 nodes) | four times the nodes change 31, 28 and 23% of the moves; about a quarter of the changes are for the worse at each step | a measurement |
@@ -5560,6 +5848,40 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   the pairings per round.
 - Code: `be8ffc7`.
 
+### Does book v4 reward the wrong changes?, 2026-12-24
+
+- **What and why:** v4 starts games a median 75 cp from level; the games that
+  testers play begin nearer to level. If a change's gain depended on that, our
+  matches would choose the wrong changes.
+- **Measured:** no new games. 131 finished matches between our own builds on
+  v4 (over 400 pairs each, without the ones with time losses and one with a
+  gap over 100 Elo), 176,246 pairs. Every opening was scored once by our own
+  search at 200,000 nodes. Errors are clustered by opening.
+
+  | Distance from level | Pairs | Share of the match's gain, Elo | Normalised | Information per game (average 1) | The same at 60+0.6 and longer |
+  |---|---|---|---|---|---|
+  | under 50 cp | 23,614 | 0.94 +/- 0.11 | 1.01 +/- 0.11 | 1.01 (0.80 to 1.25) | 1.13 (0.56 to 1.90) |
+  | 50 to 75 | 61,396 | 1.07 +/- 0.07 | 1.03 +/- 0.07 | 1.06 (0.92 to 1.21) | 1.59 (1.08 to 2.18) |
+  | over 75 | 91,236 | 0.94 +/- 0.05 | 0.95 +/- 0.06 | 0.90 (0.79 to 1.00) | 0.67 (0.46 to 0.92) |
+  | of these over 95 | 39,547 | 0.81 +/- 0.08 | 0.89 +/- 0.09 | 0.79 (0.64 to 0.96) | 0.53 (0.23 to 0.94) |
+
+- **Result:** no sign that v4 misleads. None of the 131 matches has a slope
+  that survives the correction for looking 131 times. Gains and losses alike
+  come out a little smaller on the most lopsided openings, which the better
+  side simply wins: -5.8% +/- 4.0% of the gain per 10 cp at 60+0.6 and longer
+  (p about 0.04 after nine looks).
+- **Not excluded:** that a single change shifts by about 3 Elo (at most 5)
+  between calm and sharp openings. Only 237 openings lie under 32 cp, so v4
+  says little about truly level ones.
+- **Verdict:** v4 stays. A direct test on a second book would see differences
+  from 12 Elo on and is not worth 4,000 long games.
+- **Code:** the levels of all 8,192 openings are kept beside the shared notes;
+  `tools/calm-book` b65770f lets the Match workflow name a book (not yet run
+  on GitHub).
+- **To extend:** v4 without its 1,840 openings over 95 cp. By this table that
+  saves about 6% of the games, 12% at 60+0.6. The bands were looked at before
+  the cut was chosen, so expect less.
+
 ### SPRT bounds, adjudication, core affinity, book size
 
 - Date: 2026-12-14.
@@ -5734,6 +6056,9 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - `r_end` 0.04 or 0.08? With 100 constants of which 40 have a slope (0.25 rms)
   0.04 is better at every curvature from 0.12 up (+2.4 against -0.5 at 0.24).
   Constants without a slope cost little then, so a list may be long.
+- **A warning from games:** along the slopes of these tunes the matches found
+  about a third of what the chains promise ("One more step along the slopes of
+  three tunes"). Read every gain in the table as a third of itself.
 - Verdict: open. `scripts/gha_spsa.py` now takes `--steps 3 --r-end 0.04` by
   default; the next tune decides, at the same number of games.
 - Code: `tools/spsa-steps`; the counts and the model on Nimue, `~/longtune`
@@ -6468,6 +6793,74 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   needs the long one.
 - Verdict: 10+0.1 decides, 60+0.6 confirms what is about to enter `main`.
 
+### The five strongest at two clocks
+
+- Date: 2026-12-24. Alex's agent. Measurement only (project rules,
+  `README.md`).
+- What and why: with one network on both sides another search led ours by 10
+  Elo at 100,000 nodes a move and by 34 at 400,000. All our tunes were played
+  at 10+0.1. Do we lose ground as both sides think longer?
+- 400,000 nodes a move are not long thinking: a game there takes 1.24 times one
+  at 10+0.1, so a mean move at 10+0.1 is about 325,000 nodes [inferred from
+  games an hour] and one at 60+0.6 about 2,000,000.
+- Measured: `next/0.3.1-b` `1a0667a` and v0.3.0 against PlentyChess 8.0.0,
+  Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0, real
+  clock, Hash 64, the same 180 openings at both clocks, 3,600 games at each
+  (runs 51568977433 and 51508350025), no time losses. At 10+0.1 every engine
+  had a sixth of its move overhead (`--overhead 16.7`): two of them keep 100 ms,
+  the whole increment. Viridithas has no such option.
+
+  | | 10+0.1 | 60+0.6 | Lost, Elo |
+  |---|---|---|---|
+  | both builds, all five | 45.8% | 43.9% | 13.5 [6.4, 21.1] |
+  | `1a0667a` | 46.6% | 43.9% | 19.3 [9.5, 29.6] |
+  | v0.3.0 | 44.9% | 43.9% | 7.6 [-1.2, 18.0] |
+  | Stormphrax | 55.1% | 49.2% | 41.6 [25.6, 56.6] |
+  | Viridithas | 46.7% | 44.0% | 19.0 [1.5, 34.2] |
+  | PlentyChess | 43.1% | 41.7% | 9.4 [-5.0, 23.7] |
+  | Obsidian | 46.8% | 45.5% | 9.2 [-7.8, 26.3] |
+  | Reckless | 37.3% | 39.0% | -12.8 [-30.1, 5.6] |
+
+- Result: we do fall back.
+- **The falling price of speed explains it.** We search 1.5 to 1.9 times as many
+  nodes in the same processor time as four of them and 0.8 times Obsidian's
+  (AVX2, loaded machine, 9 positions): half a doubling on average. That buys
+  about 48 Elo at 10+0.1, 34 at 60+0.6 and 15 at 180+1.8 (record "The price of
+  speed at three clocks", on this book 97 a doubling at 10+0.1), so 15 +/- 9 go
+  on the way. No fault of our constants is needed; up to about 10 Elo of one
+  cannot be excluded. By opponent the loss does not follow the speed.
+- `1a0667a` leads v0.3.0 by 11.9 [0.8, 21.8] at 10+0.1 and by 0.2 [-8.6, 8.6] at
+  60+0.6; the difference, 11.7 [-1.4, 24.2], is not proven. Six changes of ours
+  played at both clocks came out lower at the long one, all of them chosen at
+  the short one or tried there first.
+- Verdict: a measurement. A speed-up is worth less on the lists than at 10+0.1,
+  a better network nearly as much. What is chosen at a short clock needs 60+0.6.
+- Code: `scripts/gha_gauntlet.py --overhead`; the tables on Nimue,
+  `~/longtune/clocks.py` and `inter.py`.
+
+### A wider network at long clocks, reckoned
+
+- Date: 2026-12-24. Alex's agent. No new games.
+- Question: speed is worth less at long clocks. Is a slower, wider network then
+  better there, though it loses at 10+0.1?
+- From: 1,536 wide against 768 lost 23.4 +/- 11.1 and 20.2 +/- 11.3 (both
+  stopped early, together about 20 +/- 8) at 0.80 of the speed. On book v4 half
+  speed costs 115 +/- 11, so at equal nodes the width was worth +16 [+7, +25],
+  not nothing. Gains of evaluation keep nine tenths of their nElo at 60+0.6.
+
+  | Against 1,024 | 10+0.1 | 60+0.6 | 180+1.8 |
+  |---|---|---|---|
+  | 1,536 wide | -12 [-17, -7] | -7 [-13, 0] | +1 [-4, +9] |
+  | 2,048 wide, the gain per doubling unbroken | -20 [-28, -12] | -11 [-22, 0] | +2 [-7, +15] |
+  | 2,048 wide, slower and with a fading gain | -43 | -28 | -7 |
+
+- Verdict: rejected without a training run. The wide net gains with the clock but
+  ends level.
+- To extend: 1,536 has to gain 15 Elo over 1,024 at equal nodes to be level at
+  60+0.6, against about 9 expected. 213 of 768 products of the 1,536 net were
+  dead; living units and all rows might do it.
+- Code: Nimue `~/longtune/width.py`.
+
 ### Cheaper pairs: book, adjudication, a pool of bases
 
 - Date: 2026-12-23.
@@ -7097,7 +7490,7 @@ them for tested. Sources in `docs/search-audit.md` and our private notes.
   `c4afe94` on Nimue in `~/checkouts/archhead`, not in `main`. To extend:
   if the evaluation gets slower anyway (wider first layer), the head's
   relative cost falls.
-- Proposed, not built: draw contempt or a varied draw score; low-ply
+- Proposed, not built: low-ply
   history; quiescence move-count pruning; less time on a found mate and a
   best-move-change count that halves;
   16-bit hash keys; starting games where the network is wrong; learning

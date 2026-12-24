@@ -26,6 +26,9 @@ const DEFAULT_HASH: usize = 256;
 /// about 16.
 const DEFAULT_OVERHEAD: u64 = 30;
 
+/// The most legal moves a position can have.
+const MOST_LINES: usize = 218;
+
 pub struct Engine {
     pub pos: Position,
     /// Hashes of the game positions before `pos`, for repetition detection.
@@ -34,6 +37,8 @@ pub struct Engine {
     workers: Arc<Mutex<Vec<Worker>>>,
     pub hash_mb: usize,
     pub threads: usize,
+    /// `hash_mb` and `threads` are asked for but not made yet.
+    asked: bool,
     pub overhead: u64,
     /// Node clock rate in nodes per millisecond (UCI `NodeTime`, 0 = off).
     pub node_time: u64,
@@ -50,6 +55,10 @@ pub struct Engine {
     /// The search; it ends with its move and the milliseconds from `go` to
     /// `bestmove`.
     running: Option<JoinHandle<(Move, u64)>>,
+    /// Lines to report (UCI `MultiPV`).
+    multi_pv: usize,
+    /// Show the chances to win, draw and lose (UCI `UCI_ShowWDL`).
+    show_wdl: bool,
 }
 
 impl Engine {
@@ -63,6 +72,7 @@ impl Engine {
             workers: Arc::new(Mutex::new(workers)),
             hash_mb,
             threads,
+            asked: false,
             overhead: DEFAULT_OVERHEAD,
             node_time: 0,
             clock: Arc::new(AtomicI64::new(i64::MIN)),
@@ -71,7 +81,14 @@ impl Engine {
             clock_to_go: 0,
             gui: GuiCost::default(),
             running: None,
+            multi_pv: 1,
+            show_wdl: false,
         }
+    }
+
+    /// The opponent played the move that `go ponder` expected.
+    fn ponderhit(&mut self) {
+        self.shared.hit.lock().unwrap().get_or_insert_with(Instant::now);
     }
 
     /// Stop any running search and wait for it to report.
@@ -89,8 +106,24 @@ impl Engine {
         }
     }
 
+    /// Another table or number of threads, made when it is next needed: an app
+    /// that asks for 16 MB never has to find room for the default first.
+    fn ask(&mut self, hash_mb: usize, threads: usize) {
+        self.halt();
+        self.hash_mb = hash_mb;
+        self.threads = threads;
+        self.asked = true;
+    }
+
+    fn settle(&mut self) {
+        if self.asked {
+            self.resize(self.hash_mb, self.threads);
+        }
+    }
+
     pub fn resize(&mut self, hash_mb: usize, threads: usize) {
         self.halt();
+        self.asked = false;
         self.hash_mb = hash_mb;
         self.threads = threads;
         let mut workers = self.workers.lock().unwrap();
@@ -108,9 +141,42 @@ impl Engine {
         self.clock.store(i64::MIN, Relaxed);
         self.clock_plies = 0;
         self.gui = GuiCost::default();
+        self.forget();
+    }
+
+    /// Empty the hash table and all that the threads have learned.
+    fn forget(&mut self) {
+        self.halt();
+        if self.asked {
+            return self.settle();
+        }
         self.shared.tt.clear();
         for w in self.workers.lock().unwrap().iter_mut() {
             w.clear();
+        }
+    }
+
+    /// The option `EvalFile`: another network, in place of the one before.
+    fn load_network(&mut self, name: &str) {
+        self.new_game();
+        let old = nnue::network();
+        match name {
+            "<built-in>" | "" => nnue::init(),
+            "<none>" => nnue::unload(),
+            path => {
+                if let Err(e) = nnue::load_file(path) {
+                    println!("info string {e}");
+                }
+            }
+        }
+        let now = nnue::network().map(std::ptr::from_ref);
+        if let Some(old) = old && now != Some(std::ptr::from_ref(old)) {
+            for w in self.workers.lock().unwrap().iter_mut() {
+                w.forget_network();
+            }
+            // SAFETY: `new_game` has ended the search, only this thread asks
+            // for the network between searches, and the workers forgot it.
+            unsafe { nnue::free(old) };
         }
     }
 
@@ -138,6 +204,9 @@ impl Engine {
     pub fn go_async(&mut self, mut limits: Limits) {
         self.halt();
         self.shared.stop.store(false, Relaxed);
+        *self.shared.hit.lock().unwrap() = None;
+        limits.multi_pv = self.multi_pv;
+        limits.show_wdl = self.show_wdl;
         let clock = self.node_clock(&mut limits);
         if clock.is_none() {
             self.gui.go(&self.pos, &mut limits);
@@ -158,7 +227,11 @@ impl Engine {
                     if let Some((clock, inc, rate)) = clock {
                         clock.fetch_add(inc as i64 - (result.nodes / rate) as i64, Relaxed);
                     }
-                    println!("bestmove {}", result.best.to_uci());
+                    if result.ponder.is_none() {
+                        println!("bestmove {}", result.best.to_uci());
+                    } else {
+                        println!("bestmove {} ponder {}", result.best.to_uci(), result.ponder.to_uci());
+                    }
                     answer = (result.best, start.elapsed().as_millis() as u64);
                 });
                 answer
@@ -177,7 +250,8 @@ impl Engine {
     /// carried over, so look at the time left in the games as well. Returns
     /// the clock, increment and rate for charging the search afterwards.
     fn node_clock(&mut self, limits: &mut Limits) -> Option<(Arc<AtomicI64>, u64, u64)> {
-        if self.node_time == 0 {
+        // Pondering is not for the node clock: that one knows no opponent's time.
+        if self.node_time == 0 || limits.ponder {
             return None;
         }
         limits.node_time = self.node_time;
@@ -231,9 +305,9 @@ const COST_MOVES: usize = 20;
 /// and network boards take 50 to 300 ms a move, and few users know the
 /// number for `Move Overhead`.
 ///
-/// For pondering: call `go` at `go ponder` as for any other, and let the
-/// milliseconds given to `answered` run from the `ponderhit`, when our clock
-/// starts.
+/// Pondering searches use the estimate and add nothing to it: apps differ in
+/// what clock they tell with `go ponder`. The `go` after a wrong guess is
+/// compared with the move before.
 #[derive(Default)]
 struct GuiCost {
     /// Milliseconds lost on each of the last `COST_MOVES` moves.
@@ -243,9 +317,9 @@ struct GuiCost {
     /// The largest step up to a second that all clocks told so far are
     /// multiples of: 1000 from a GUI that rounds to seconds.
     step: i64,
-    /// The last `go` of each side, and the side being searched.
+    /// The last `go` of each side, and the side whose answer is awaited.
     last: [Option<LastGo>; 2],
-    asked: usize,
+    asked: Option<usize>,
 }
 
 struct LastGo {
@@ -263,6 +337,12 @@ impl GuiCost {
     /// `reserve` in `limits`. Both stay 0 while the GUI is fast.
     fn go(&mut self, pos: &Position, limits: &mut Limits) {
         let stm = pos.stm;
+        self.asked = None;
+        if limits.ponder {
+            let most = self.last[stm].as_ref().map_or(0, |last| last.most);
+            (limits.gui_cost, limits.reserve) = self.estimate(most);
+            return;
+        }
         let time = match limits.time[stm] {
             Some(t) if limits.movetime.is_none() && !limits.infinite => t as i64,
             _ => {
@@ -284,7 +364,7 @@ impl GuiCost {
             self.costs.push_back(cost);
         }
         (limits.gui_cost, limits.reserve) = self.estimate(most);
-        self.asked = stm;
+        self.asked = Some(stm);
         self.last[stm] =
             Some(LastGo { pos: *pos, time, inc: limits.inc[stm] as i64, to_go: limits.movestogo, most, answer: None });
     }
@@ -292,7 +372,7 @@ impl GuiCost {
     /// The search asked for last has sent `answer`: its move and the
     /// milliseconds since our clock began to run.
     fn answered(&mut self, answer: Option<(Move, u64)>) {
-        if let Some(last) = &mut self.last[self.asked] {
+        if let Some(last) = self.asked.take().and_then(|stm| self.last[stm].as_mut()) {
             last.answer = answer;
         }
     }
@@ -369,9 +449,14 @@ fn parse_go(tokens: &[&str], overhead: u64) -> Limits {
             "movestogo" => limits.movestogo = ms.filter(|&n| n > 0),
             "movetime" => limits.movetime = ms,
             "depth" => limits.depth = value.map(|v| v.clamp(1, MAX_PLY as i64) as i32),
+            "mate" => limits.mate = value.map(|v| v.clamp(1, MAX_PLY as i64 / 2) as i32),
             "nodes" => limits.nodes = ms.filter(|&n| n > 0),
             "infinite" => {
                 limits.infinite = true;
+                used_value = false;
+            }
+            "ponder" => {
+                limits.ponder = true;
                 used_value = false;
             }
             _ => used_value = false,
@@ -379,6 +464,17 @@ fn parse_go(tokens: &[&str], overhead: u64) -> Limits {
         i += 1 + used_value as usize;
     }
     limits
+}
+
+/// The legal moves that `go ... searchmoves <move> <move> ...` names. Other
+/// words may follow them; none of those looks like a move.
+fn searchmoves(tokens: &[&str], pos: &Position) -> Vec<Move> {
+    let Some(at) = tokens.iter().position(|&t| t == "searchmoves") else { return Vec::new() };
+    let moves: Vec<Move> = tokens[at + 1..].iter().filter_map(|t| pos.parse_move(t)).collect();
+    if moves.is_empty() {
+        println!("info string searchmoves names no legal move: searching all");
+    }
+    moves
 }
 
 fn perft_divide(pos: &Position, depth: u32) {
@@ -396,7 +492,8 @@ fn perft_divide(pos: &Position, depth: u32) {
 }
 
 pub fn run() {
-    let mut engine = Engine::new(DEFAULT_HASH, 1);
+    let mut engine = Engine::new(1, 1);
+    engine.ask(DEFAULT_HASH, 1);
     for line in std::io::stdin().lock().split(b'\n') {
         let Ok(line) = line else { break };
         // A path in another encoding than UTF-8 is no reason to quit.
@@ -410,15 +507,27 @@ pub fn run() {
                 println!("option name Hash type spin default {DEFAULT_HASH} min 1 max 1048576");
                 println!("option name Threads type spin default 1 min 1 max 512");
                 println!("option name Move Overhead type spin default {DEFAULT_OVERHEAD} min 0 max 5000");
+                println!("option name Clear Hash type button");
+                println!("option name MultiPV type spin default 1 min 1 max {MOST_LINES}");
+                println!("option name Ponder type check default false");
+                println!("option name UCI_ShowWDL type check default false");
                 println!("option name EvalFile type string default <built-in>");
                 println!("option name NodeTime type spin default 0 min 0 max 100000");
                 #[cfg(feature = "tune")]
                 crate::params::print_uci_options();
                 println!("uciok");
             }
-            "isready" => println!("readyok"),
+            "isready" => {
+                engine.settle();
+                println!("readyok");
+            }
             "ucinewgame" => engine.new_game(),
             "setoption" => {
+                // The one option without a value.
+                if tokens[1..].join(" ").eq_ignore_ascii_case("name clear hash") {
+                    engine.forget();
+                    continue;
+                }
                 let name_at = tokens.iter().position(|&t| t == "name");
                 let value_at = tokens.iter().position(|&t| t == "value");
                 let (Some(n), Some(v)) = (name_at, value_at) else { continue };
@@ -427,17 +536,16 @@ pub fn run() {
                 }
                 let name = tokens[n + 1..v].join(" ").to_ascii_lowercase();
                 let value = tokens[v + 1..].join(" ");
+                // It says that `go ponder` may come, which needs no preparation.
+                if name == "ponder" {
+                    continue;
+                }
+                if name == "uci_showwdl" {
+                    engine.show_wdl = value.eq_ignore_ascii_case("true");
+                    continue;
+                }
                 if name == "evalfile" {
-                    engine.new_game();
-                    match value.as_str() {
-                        "<built-in>" | "" => nnue::init(),
-                        "<none>" => nnue::unload(),
-                        path => {
-                            if let Err(e) = nnue::load_file(path) {
-                                println!("info string {e}");
-                            }
-                        }
-                    }
+                    engine.load_network(&value);
                     continue;
                 }
                 #[cfg(feature = "tune")]
@@ -448,9 +556,11 @@ pub fn run() {
                     }
                 }
                 match (name.as_str(), value.parse::<usize>()) {
-                    ("hash", Ok(mb)) => engine.resize(mb.clamp(1, 1_048_576), engine.threads),
-                    ("threads", Ok(t)) => engine.resize(engine.hash_mb, t.clamp(1, 512)),
+                    ("hash", Ok(mb)) => engine.ask(mb.clamp(1, 1_048_576), engine.threads),
+                    ("threads", Ok(t)) => engine.ask(engine.hash_mb, t.clamp(1, 512)),
                     ("move overhead", Ok(ms)) => engine.overhead = ms.min(5000) as u64,
+                    // For the next search: the one that runs goes on.
+                    ("multipv", Ok(n)) => engine.multi_pv = n.clamp(1, MOST_LINES),
                     ("nodetime", Ok(rate)) => {
                         engine.halt();
                         engine.node_time = rate.min(100_000) as u64;
@@ -477,9 +587,13 @@ pub fn run() {
                     let depth = tokens.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
                     perft_divide(&engine.pos, depth);
                 } else {
-                    engine.go_async(parse_go(&tokens[1..], engine.overhead));
+                    let mut limits = parse_go(&tokens[1..], engine.overhead);
+                    limits.searchmoves = searchmoves(&tokens[1..], &engine.pos);
+                    engine.settle();
+                    engine.go_async(limits);
                 }
             }
+            "ponderhit" => engine.ponderhit(),
             "stop" => engine.halt(),
             "quit" => break,
             // Conveniences beyond the protocol.
@@ -593,6 +707,32 @@ mod tests {
             assert!(low > 0 && all.iter().all(|l| l.gui_cost == 0));
             let (all, low) = play((60_000, 1000, 0), |_| 300, told);
             assert!(low > 0 && all[20..].iter().all(|l| (150..=350).contains(&l.gui_cost)));
+        }
+    }
+
+    /// With pondering the thinking on the opponent's time is no cost, and a
+    /// wrong guess leaves the last move of the game to compare with.
+    #[test]
+    fn pondering_is_not_measured() {
+        crate::attacks::init();
+        let mut pos = Position::startpos();
+        let mut gui = GuiCost::default();
+        for (n, (ours, reply)) in [("g1f3", "g8f6"), ("f3g1", "f6g8")].iter().cycle().take(20).enumerate() {
+            let ours = pos.parse_move(ours).unwrap();
+            let time = 59_999 - 301 * n as u64;
+            let mut limits = Limits { time: [Some(time); 2], ..Limits::default() };
+            gui.go(&pos, &mut limits);
+            assert!((n == 0) == (limits.gui_cost == 0) && limits.gui_cost < 220, "{}", limits.gui_cost);
+            gui.answered(Some((ours, 101)));
+            pos.make(ours);
+            // The guess, without the time that was to come: never played.
+            let mut guess = pos;
+            guess.make(pos.parse_move("a7a6").unwrap());
+            let mut limits = Limits { time: [Some(time - 5000); 2], ponder: true, ..Limits::default() };
+            gui.go(&guess, &mut limits);
+            assert_eq!(limits.gui_cost > 0, n > 0);
+            gui.answered(Some((guess.parse_move("b1c3").unwrap(), 9000)));
+            pos.make(pos.parse_move(reply).unwrap());
         }
     }
 

@@ -172,7 +172,10 @@ fn unpack(d: u64) -> TTEntry {
 /// against quiescence two of them). Every search since it was written costs
 /// it as much as `STALE` plies less. Counted on 6.7 million results of our own
 /// games; the kind of bound, the mark of the principal variation and the move
-/// tell something too, but no search got shorter by asking them.
+/// tell something too, but no search got shorter by asking them. (Like idea:
+/// depth less so much per search of age is the usual rule, in Stockfish,
+/// Ethereal and others, and so is keeping a clearly deeper result. The numbers
+/// are from our own games.)
 #[inline(always)]
 fn worth(data: u64, age: u8) -> i32 {
     let depth = (data >> 48 & 255) as i32;

@@ -64,6 +64,18 @@ params! {
     hist_w_one = 130, 32, 256, 10.0;
     hist_w_two = 126, 32, 256, 10.0;
     hist_w_four = 114, 0, 256, 10.0;
+    // Added to these weights where the history sets the depth of a late move,
+    // and where it helps decide whether the move is searched at all.
+    red_w_main = 0, -128, 128, 14.0;
+    red_w_pawn = 0, -128, 128, 14.0;
+    red_w_one = 0, -128, 128, 14.0;
+    red_w_two = 0, -128, 128, 14.0;
+    red_w_four = 0, -128, 128, 14.0;
+    out_w_main = 0, -128, 128, 14.0;
+    out_w_pawn = 0, -128, 128, 14.0;
+    out_w_one = 0, -128, 128, 14.0;
+    out_w_two = 0, -128, 128, 14.0;
+    out_w_four = 0, -128, 128, 14.0;
     // The first plies of the tree have a table of their own (ordering only).
     hist_w_low = 128, 0, 512, 20.0;
     // Learning from a cutoff: min(mult * depth - sub, max), for the quiet
@@ -102,6 +114,20 @@ params! {
     upset_step = 101, 0, 400, 15.0;
     upset_max = 1800, 0, 8000, 200.0;
     upset_from = 3, 1, 20, 1.0;
+
+    // A lesson as large as the surprise: this share (1/128) of it follows how
+    // wrong the tables together were about the move. A sum of err_mid is an
+    // even chance, err_temp says how fast the chance grows with the sum, and
+    // err_gain (1/128) is the size of the lesson after a complete surprise.
+    err_share = 0, 0, 128, 10.0;
+    err_mid = 20000, 0, 48000, 2000.0;
+    err_temp = 12000, 4000, 40000, 1500.0;
+    err_gain = 180, 64, 512, 16.0;
+    // Quiets beside the cutoff: one that passed its reduced look and failed the
+    // full one takes this share (1/64) of a penalty as praise; at a node that
+    // was expected to fail and did, each one tried pays this share (1/1024).
+    near_praise = 0, 0, 256, 14.0;
+    vain_blame = 0, 0, 256, 8.0;
 
     // ----- Order of moves -----
     // Bonus for a direct check, and for taking a piece out of reach of a
@@ -166,6 +192,8 @@ params! {
     // Facts about the move: its history (divisor), a hash move that is a
     // capture, the killer, a direct check, danger and its relief.
     eff_hist_quiet = 11154, 3000, 20000, 600.0;
+    // Late quiets, for each ply of depth beyond the eighth.
+    eff_deep = 0, -400, 400, 25.0;
     eff_hist_noisy = 6478, 2500, 14000, 550.0;
     eff_tt_noisy = 905, 0, 3072, 110.0;
     eff_killer = 490, -500, 3072, 110.0;
@@ -221,6 +249,8 @@ params! {
     // How much the variation marks count there on top, against the move: at
     // prune_node they do not count, above it they leave more out.
     prune_mark = 444, -500, 2000, 60.0;
+    // What a quiet move is spared beyond that, for this question only.
+    prune_quiet = 0, -2048, 2048, 100.0;
     // Percent of the late moves a marked node tries.
     lmp_mark = 100, 40, 150, 5.0;
     // Quiets whose evaluation plus base + mult per ply of effort stays below alpha.
@@ -236,7 +266,7 @@ params! {
     lmp_worse = 51, 25, 100, 4.0;
     // History below -(w per ply of effort + spare).
     hist_prune = 4456, 500, 10000, 350.0;
-    hist_spare = 4840, 0, 20000, 700.0;
+    hist_spare = 4840, -12000, 20000, 700.0;
     // Exchanges: quiets may lose w * effort^2, captures w * depth.
     see_quiet = 19, 3, 60, 2.2;
     see_noisy = 94, 15, 220, 8.0;

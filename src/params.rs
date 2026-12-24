@@ -818,6 +818,11 @@ params! {
     // A move to a position known to be good for us is not searched reduced,
     // whatever else speaks against it.
     f_rhash_sure_full = 0, 0, 1;
+    // A late root move is looked at deeper while the reply that refutes it
+    // changes from look to look, shallower once the same one has served more than
+    // four times running. A reply not known, or seen for the first time, is no
+    // change and says nothing.
+    f_rroot_reply_known = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

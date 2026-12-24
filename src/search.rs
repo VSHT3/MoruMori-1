@@ -150,6 +150,35 @@ fn place(number: i32) -> i32 {
     if number > 0 { number.min(16) - PLACE } else { 0 }
 }
 
+/// `f_rroot_reply_known`: the count kept beside `last`, the reply that refuted a
+/// root move, once `reply` has done so. From 0 up it counts looks since the
+/// reply changed, from -1 down those of one that never did.
+fn times_served(last: Move, times: i32, reply: Move) -> i32 {
+    if reply.is_none() {
+        0
+    } else if last.is_none() {
+        -1
+    } else if reply != last {
+        0
+    } else if times < 0 {
+        times - 1
+    } else {
+        times + 1
+    }
+}
+
+/// The effort a root move is spared for that: deeper looks while the reply
+/// changes, shallower ones once it stands, nothing where nothing is known.
+fn spared_by_reply(last: Move, times: i32) -> i32 {
+    if last.is_none() {
+        0
+    } else if times < 0 {
+        150 * (times < -4) as i32
+    } else {
+        150 * (times.min(4) - 3)
+    }
+}
+
 /// State shared by all search threads.
 pub struct Shared {
     pub tt: TT,
@@ -3170,7 +3199,10 @@ impl Worker {
                 // The table holds the position after the move as good for us.
                 let mut good = false;
                 let mut spared = spared + eff_cutoffs() * (self.stack[s + 1].cutoffs - 1).clamp(0, 4);
-                if root && f_rroot_reply() != 0 {
+                if root && f_rroot_reply_known() != 0 {
+                    let (last, times) = self.root_reply[mv.from_to()];
+                    spared += spared_by_reply(last, times);
+                } else if root && f_rroot_reply() != 0 {
                     spared += 150 * (self.root_reply[mv.from_to()].1.min(4) - 3);
                 }
                 if !in_check && !next.in_check() {
@@ -3417,10 +3449,16 @@ impl Worker {
             }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
-                if f_rroot_reply() != 0 {
+                if f_rroot_reply() | f_rroot_reply_known() != 0 {
                     let reply = if score > alpha { Move::NONE } else { self.probe(&next, 1).map_or(Move::NONE, |e| e.mv) };
                     let (last, times) = &mut self.root_reply[mv.from_to()];
-                    *times = if reply == *last && !reply.is_none() { *times + 1 } else { 0 };
+                    *times = if f_rroot_reply_known() != 0 {
+                        times_served(*last, *times, reply)
+                    } else if reply == *last && !reply.is_none() {
+                        *times + 1
+                    } else {
+                        0
+                    };
                     *last = reply;
                 }
             }
@@ -4219,6 +4257,22 @@ mod count_tests {
             let (_, left) = look(&keys);
             assert!(left.bound != BOUND_UPPER || left.score >= worth, "{fen}: at most {}, worth {worth}", left.score);
         }
+    }
+
+    /// A reply that is not known, or known for the first time, is no change of
+    /// the reply: only another one after it is.
+    #[test]
+    fn an_unknown_reply_is_no_change() {
+        let (a, b) = (Move::new(12, 28, QUIET), Move::new(11, 27, QUIET));
+        let (mut last, mut times) = (Move::NONE, 0);
+        let mut look = |reply: Move| {
+            times = times_served(last, times, reply);
+            last = reply;
+            spared_by_reply(last, times)
+        };
+        assert_eq!([Move::NONE, Move::NONE, a, a, a, a, a, a].map(&mut look), [0, 0, 0, 0, 0, 0, 150, 150]);
+        assert_eq!([b, a, a, a, a, a].map(&mut look), [-450, -450, -300, -150, 0, 150]);
+        assert_eq!([Move::NONE, b].map(&mut look), [0, 0]);
     }
 
     /// The cutoffs that reduce later root moves are those of this look at the

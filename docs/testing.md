@@ -10,7 +10,8 @@ book; to reuse a book we generated, set `OPENINGS` to its EPD file
 for comparisons with previous v1 matches. `scripts/sprt.sh` defaults to
 `OPENINGS=v4`: one fixed file, `books/MoruMori-v4.epd`, whose positions one
 side leads by 40 to 75 cp (30,000-node search), the range where a game tells
-two builds apart best.
+two builds apart best. `OPENINGS=calm` is a second fixed file,
+`books/MoruMori-calm.epd`, made the same way with leads of 10 to 50 cp.
 
 For reproducible search tuning on a busy machine, build with `--features
 tune` (see [CONTRIBUTING](../CONTRIBUTING.md)), then run e.g. `scripts/spsa.py --nodes 5000 --seed 17
@@ -57,7 +58,8 @@ access):
 ```
 scripts/gha_match.py dispatch --name fall-tm --new my-branch --base main \
     --new-bench NODES --base-bench NODES [--new-net nets/x.nnue] \
-    [--tc 60+0.6] [--shards 20] [--pairs 50] [--threads 4 --real-clock]
+    [--tc 60+0.6] [--shards 20] [--pairs 50] [--threads 4 --real-clock] \
+    [--book MoruMori-calm --ref BRANCH --seed S]   # a file of books/ at that branch
         # prints the run id; NODES: what each ref's `bench` prints
 scripts/gha_match.py watch RUN_ID --elo0 0 --elo1 10   # stops the run once the test has decided
 scripts/gha_match.py combine RUN_ID [RUN_ID ...] --elo0 0 --elo1 10

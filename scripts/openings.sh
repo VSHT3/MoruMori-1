@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prints the path of the opening book for the match scripts, making it first
 # if needed. OPENINGS picks it: v1 (default here), v2, v3, v4 (default of
-# scripts/sprt.sh), or the path of an EPD
+# scripts/sprt.sh), calm, or the path of an EPD
 # file we generated (absolute, or relative to the repository root), so that
 # every test can play one fixed book.
 set -euo pipefail
@@ -18,6 +18,16 @@ case "${OPENINGS:-v1}" in
     # fewest games (EXPERIMENTS.md, "Opening book v4"). Made 2026-12-17 with
     # `openings2 count 8192 min 40 margin 75 nodes 30000`, bench 1066889.
     printf '%s\n' "$PWD/books/MoruMori-v4.epd"
+    exit 0
+    ;;
+  calm)
+    # One fixed file in git like v4, from the same generator and the same
+    # stream of random positions, only nearer to level: one side leads by 10
+    # to 50 cp after a 30,000-node search. For the question whether v4 rewards
+    # the wrong changes (docs/testing.md); not a default of anything.
+    # Made 2026-12-24 with `openings2 count 8192 min 10 margin 50 nodes 30000`,
+    # bench 1389273.
+    printf '%s\n' "$PWD/books/MoruMori-calm.epd"
     exit 0
     ;;
   v2 | v3)
@@ -42,7 +52,7 @@ case "${OPENINGS:-v1}" in
   *)
     book=$OPENINGS
     [[ -f $book && -r $book && -s $book ]] || {
-      echo "OPENINGS must be v1, v2, v3, v4 or a readable nonempty EPD file: $book" >&2
+      echo "OPENINGS must be v1, v2, v3, v4, calm or a readable nonempty EPD file: $book" >&2
       exit 2
     }
     [[ $book == /* ]] || book="$PWD/$book"

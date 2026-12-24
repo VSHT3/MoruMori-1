@@ -21,7 +21,7 @@ use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
 use crate::types::*;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
@@ -83,6 +83,8 @@ pub struct Shared {
     pub tt: TT,
     pub stop: AtomicBool,
     pub nodes: Vec<AtomicU64>,
+    /// When the opponent played the move a `Limits::ponder` search expects.
+    pub hit: Mutex<Option<Instant>>,
 }
 
 impl Shared {
@@ -91,6 +93,7 @@ impl Shared {
             tt: TT::new(hash_mb),
             stop: AtomicBool::new(false),
             nodes: (0..threads).map(|_| AtomicU64::new(0)).collect(),
+            hit: Mutex::new(None),
         })
     }
     pub fn total_nodes(&self) -> u64 {
@@ -109,6 +112,16 @@ pub struct Limits {
     pub inc: [u64; 2],
     pub movestogo: Option<u64>,
     pub infinite: bool,
+    /// Think on the opponent's time: no answer and no clock before `Shared::hit`.
+    pub ponder: bool,
+    /// Report this many root moves, each with its line (0 and 1: the best).
+    pub multi_pv: usize,
+    /// Show the chances to win, draw and lose beside every score.
+    pub show_wdl: bool,
+    /// Search only these legal moves of the root (empty: all).
+    pub searchmoves: Vec<Move>,
+    /// End the search once a mate in so many moves is found, for either side.
+    pub mate: Option<i32>,
     pub overhead: u64,
     pub silent: bool,
     /// Node clock: count this many nodes, summed over all threads, as one
@@ -172,9 +185,30 @@ const EMPTY_STACK: Stack = Stack {
 
 pub struct SearchResult {
     pub best: Move,
+    /// The reply expected to it, if one is known.
+    pub ponder: Move,
     pub score: i32,
     pub depth: i32,
     pub nodes: u64,
+}
+
+/// The limits of a search that ponders, until its clock starts to run.
+struct Held {
+    hard_ms: u64,
+    node_limit: u64,
+    /// The last iteration would have ended a search on the clock.
+    ready: bool,
+}
+
+/// One of the best root moves (`Limits::multi_pv`), as last searched.
+struct Line {
+    depth: i32,
+    seldepth: usize,
+    score: i32,
+    /// "" or " lowerbound".
+    bound: &'static str,
+    /// Begins with the root move.
+    pv: Vec<Move>,
 }
 
 /// What a thread has learned from its searches, in one piece on huge pages
@@ -233,11 +267,40 @@ pub struct Worker {
     /// best move that an unfinished iteration found.
     root_score: i32,
     root_pv: Vec<Move>,
+    /// Root moves left out: those that `searchmoves` does not name, and those
+    /// of the better lines while a further one is searched. The root is then
+    /// searched as if they did not exist, and tells the hash table and the
+    /// correction tables nothing.
+    barred: Vec<Move>,
+    /// The root move to try first while some are barred.
+    first: Move,
+    held: Option<Held>,
+    /// The men on the board at the root, if chances are to be shown.
+    wdl_men: Option<u32>,
     start: Instant,
     hard_ms: u64,
     node_limit: u64,
     stopped: bool,
     node_time: u64,
+}
+
+/// Chances to win, draw and lose, in thousandths, of the side to move with
+/// this score and so many men on the board. For display only.
+///
+/// Two logistic curves, fitted to the scores and results of 531,880 positions
+/// from 4,000 games between our own builds at 60+0.6 seconds: half of all
+/// games are won at 78 centipawns with every man on the board, at 140 with
+/// five left. (Of the latter there were few: small advantages with up to
+/// seven men are drawn more often than this says.)
+fn chances(score: i32, men: u32) -> [i32; 3] {
+    if score.abs() >= MATE_IN_MAX {
+        return if score > 0 { [1000, 0, 0] } else { [0, 0, 1000] };
+    }
+    let full = men as f64 / 32.0;
+    let (half, width) = (152.0 - 74.3 * full, 25.5 - 3.4 * full);
+    let above = |x: i32| (1000.0 / (1.0 + ((half - x as f64) / width).exp())).round() as i32;
+    let (win, loss) = (above(score), above(-score));
+    [win, 1000 - win - loss, loss]
 }
 
 /// Move a history entry towards `bonus`: steps shrink as it nears its limit.
@@ -793,6 +856,10 @@ impl Worker {
             root_best: Move::NONE,
             root_score: 0,
             root_pv: Vec::with_capacity(PV_W),
+            barred: Vec::new(),
+            first: Move::NONE,
+            held: None,
+            wdl_men: None,
             start: Instant::now(),
             hard_ms: u64::MAX,
             node_limit: u64::MAX,
@@ -808,6 +875,10 @@ impl Worker {
         self.hist.capt.fill(0);
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
+    }
+
+    pub fn forget_network(&mut self) {
+        self.nnue.forget_network();
     }
 
     /// Static evaluation of `pos` (the position at `ply`) for the side to
@@ -938,6 +1009,9 @@ impl Worker {
 
     fn check_stop(&mut self) {
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
+        if self.held.is_some() {
+            self.start_clock_on_hit();
+        }
         if self.sh.stop.load(Relaxed) {
             if smp_late() != 0 && self.id == 1 {
                 std::thread::sleep(std::time::Duration::from_millis(smp_late() as u64));
@@ -945,11 +1019,61 @@ impl Worker {
             self.stopped = true;
         } else if self.id == 0
             && (self.nodes >= self.node_limit
+                || self.node_limit != u64::MAX && self.sh.total_nodes() >= self.node_limit
                 || (self.hard_ms != u64::MAX && self.spent_ms() >= self.hard_ms))
         {
             self.sh.stop.store(true, Relaxed);
             self.stopped = true;
         }
+    }
+
+    /// Pondering, the limits wait in `held`: nothing ends the search yet.
+    fn hold_clock(&mut self) {
+        self.held = Some(Held { hard_ms: self.hard_ms, node_limit: self.node_limit, ready: false });
+        (self.hard_ms, self.node_limit) = (u64::MAX, u64::MAX);
+    }
+
+    /// The expected move has come: the hard limit runs from that moment. If
+    /// the search has already had what it would have taken on the clock, the
+    /// answer is given at once.
+    #[cold]
+    fn start_clock_on_hit(&mut self) {
+        let Some(hit) = *self.sh.hit.lock().unwrap() else { return };
+        let Some(held) = self.held.take() else { return };
+        let pondered = hit.saturating_duration_since(self.start).as_millis() as u64;
+        self.hard_ms = held.hard_ms.saturating_add(pondered);
+        self.node_limit = held.node_limit;
+        if held.ready {
+            self.sh.stop.store(true, Relaxed);
+        }
+    }
+
+    /// Whether an iteration that ends now is to be the last: `target`
+    /// milliseconds, those of pondering among them, are used up. A search that
+    /// still ponders goes on, and remembers the answer.
+    fn time_is_up(&mut self, target: f64) -> bool {
+        let up = self.spent_ms() as f64 >= target;
+        match &mut self.held {
+            Some(held) => {
+                held.ready = up;
+                false
+            }
+            None => up,
+        }
+    }
+
+    /// The reply to `best` to expect: from its line, or else the hash table's.
+    fn reply(&self, pos: &Position, best: Move, line: &[Move]) -> Move {
+        if best.is_none() {
+            return Move::NONE;
+        }
+        let mut next = *pos;
+        next.make(best);
+        let known = match line {
+            [first, reply, ..] if *first == best => *reply,
+            _ => self.probe(&next, 1).map_or(Move::NONE, |e| e.mv),
+        };
+        if next.legal_moves().as_slice().contains(&known) { known } else { Move::NONE }
     }
 
     /// Milliseconds this search has used: by the wall clock, or under a node
@@ -1005,13 +1129,25 @@ impl Worker {
     }
 
 
+    /// What the hash table holds on `pos`, the position at `ply`. Its key
+    /// tells the fifty-move counter only to ten, so a mate found with a lower
+    /// count may come too late for this one: then its score says nothing.
+    #[inline(always)]
+    fn probe(&self, pos: &Position, ply: usize) -> Option<TTEntry> {
+        let mut entry = self.sh.tt.probe(pos.table_key(), ply)?;
+        if entry.score.abs() >= MATE_IN_MAX && MATE - entry.score.abs() - ply as i32 + pos.halfmove as i32 > 100 {
+            entry.bound = BOUND_NONE;
+        }
+        Some(entry)
+    }
+
     /// Static evaluation of `next`, reached by the move just played at `ply`
     /// and not in check, for the side that moved, with what the hash table
     /// holds on it. The raw evaluation stays in the table for the search of
     /// that position to find.
     #[inline(always)]
     fn evaluate_after(&mut self, next: &Position, ply: usize) -> (i32, Option<TTEntry>) {
-        let entry = self.sh.tt.probe(next.table_key(), ply + 1);
+        let entry = self.probe(next, ply + 1);
         let raw = match entry {
             Some(e) if e.eval != NO_SCORE => e.eval,
             _ => {
@@ -1065,7 +1201,7 @@ impl Worker {
             least = 0;
         }
 
-        let entry = self.sh.tt.probe(pos.table_key(), ply);
+        let entry = self.probe(pos, ply);
         let mut tt_move = Move::NONE;
         let mut former_pv = pv_node;
         if let Some(e) = entry {
@@ -1244,9 +1380,10 @@ impl Worker {
 
         // ----- What the hash table knows -----
         let excluded = self.stack[s].excluded;
-        let testing = !excluded.is_none();
-        let entry = if testing { None } else { self.sh.tt.probe(pos.table_key(), ply) };
-        let tt_move = entry.map_or(Move::NONE, |e| e.mv);
+        let partial = root && !self.barred.is_empty();
+        let testing = partial || !excluded.is_none();
+        let entry = if testing { None } else { self.probe(pos, ply) };
+        let tt_move = if partial { self.first } else { entry.map_or(Move::NONE, |e| e.mv) };
         let previous = self.stack[s - 1];
         if !testing {
             self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
@@ -1585,7 +1722,7 @@ impl Worker {
 
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self, Some(&at)) {
-            if mv == excluded || !pos.is_legal(mv) {
+            if mv == excluded || !pos.is_legal(mv) || partial && self.barred.contains(&mv) {
                 continue;
             }
             seen += 1;
@@ -1861,6 +1998,79 @@ impl Worker {
         best_score
     }
 
+    /// One iteration at the root, in a window around `guess` that widens until
+    /// the score is inside. `first` is the best move so far.
+    fn aspire(&mut self, pos: &Position, depth: i32, guess: i32, first: Move) -> i32 {
+        self.seldepth = 0;
+        self.root_best = first;
+        if !self.barred.is_empty() {
+            self.first = first;
+            self.stack[SS].former_pv = true;
+            if !pos.in_check() {
+                let raw = self.evaluate(pos, 0);
+                self.stack[SS].static_eval = self.adjusted(pos, raw, self.correction(pos, 0));
+            }
+        }
+        let mut delta = asp_delta();
+        let (mut alpha, mut beta) = (-INF, INF);
+        if depth >= 4 {
+            delta += guess * guess / 16000;
+            alpha = (guess - delta).max(-INF);
+            beta = (guess + delta).min(INF);
+        }
+        let mut reduction = 0;
+        loop {
+            let v = self.search(pos, alpha, beta, (depth - reduction).max(1), 0, false);
+            if self.stopped {
+                return v;
+            }
+            if v <= alpha {
+                beta = (alpha + beta) / 2;
+                alpha = (v - delta).max(-INF);
+                reduction = 0;
+            } else if v >= beta {
+                beta = (v + delta).min(INF);
+                reduction = (reduction + 1).min(3);
+            } else {
+                return v;
+            }
+            delta += delta / 2;
+            if delta > 1500 {
+                alpha = -INF;
+                beta = INF;
+            }
+        }
+    }
+
+    /// The rest of an iteration whose best move has just been searched: the
+    /// best of the other root moves, the best without those two, and so on,
+    /// until there are `wanted` lines, best first. `lines` holds those of the
+    /// iteration before; the ones a stop leaves unsearched stay as they were.
+    fn further_lines(&mut self, pos: &Position, depth: i32, score: i32, wanted: usize, lines: &mut Vec<Line>) {
+        let mut old = std::mem::replace(lines, Vec::with_capacity(wanted));
+        let always_barred = self.barred.len();
+        let mut score = score;
+        loop {
+            let pv = self.pv[..self.pv_len[0]].to_vec();
+            let mv = pv[0];
+            old.retain(|l| l.pv[0] != mv);
+            self.barred.push(mv);
+            lines.push(Line { depth, seldepth: self.seldepth, score, bound: "", pv });
+            if lines.len() == wanted {
+                break;
+            }
+            let (guess, first) = old.first().map_or((0, Move::NONE), |l| (l.score, l.pv[0]));
+            score = self.aspire(pos, depth, guess, first);
+            if self.stopped {
+                break;
+            }
+        }
+        self.barred.truncate(always_barred);
+        lines.sort_by_key(|l| -l.score);
+        old.truncate(wanted - lines.len());
+        lines.append(&mut old);
+    }
+
     /// Iterative deepening from `pos`. `self.keys` must already hold the
     /// hashes of the earlier game positions.
     pub fn iterate(&mut self, pos: &Position, limits: &Limits) -> SearchResult {
@@ -1888,9 +2098,19 @@ impl Worker {
         for &mv in legal.as_slice() {
             self.root_nodes[mv.from_to()] = 0;
         }
-        self.root_best = legal.as_slice().first().copied().unwrap_or(Move::NONE);
-        let mut result = SearchResult { best: self.root_best, score: 0, depth: 0, nodes: 0 };
+        self.root_pv.clear();
+        self.held = None;
+        self.wdl_men = limits.show_wdl.then(|| pos.occ().count_ones());
+        self.barred.clear();
+        if !limits.searchmoves.is_empty() {
+            self.barred.extend(legal.as_slice().iter().filter(|m| !limits.searchmoves.contains(m)));
+        }
+        self.root_best = legal.as_slice().iter().copied().find(|m| !self.barred.contains(m)).unwrap_or(Move::NONE);
+        let mut result = SearchResult { best: self.root_best, ponder: Move::NONE, score: 0, depth: 0, nodes: 0 };
         if legal.len == 0 {
+            if main && !limits.silent {
+                println!("info depth 0 score {}", if pos.in_check() { "mate 0" } else { "cp 0" });
+            }
             return result;
         }
 
@@ -1932,6 +2152,13 @@ impl Worker {
                 }
             }
         }
+        if main && limits.ponder {
+            self.hold_clock();
+        }
+        let wanted = limits.multi_pv.clamp(1, legal.len - self.barred.len());
+        let mut lines: Vec<Line> = Vec::new();
+        // With one legal move alone there is still only this one to number.
+        let number = if limits.multi_pv > 1 { " multipv 1" } else { "" };
         let max_depth = limits.depth.unwrap_or(MAX_PLY as i32 - 2).min(MAX_PLY as i32 - 2);
         let mut stability = 0;
         let mut prev_best = Move::NONE;
@@ -1944,36 +2171,7 @@ impl Worker {
 
         for depth in 1..=max_depth {
             self.root_depth = depth;
-            self.seldepth = 0;
-            let mut delta = asp_delta();
-            let (mut alpha, mut beta) = (-INF, INF);
-            if depth >= 4 {
-                delta += result.score * result.score / 16000;
-                alpha = (result.score - delta).max(-INF);
-                beta = (result.score + delta).min(INF);
-            }
-            let mut reduction = 0;
-            let score = loop {
-                let v = self.search(pos, alpha, beta, (depth - reduction).max(1), 0, false);
-                if self.stopped {
-                    break v;
-                }
-                if v <= alpha {
-                    beta = (alpha + beta) / 2;
-                    alpha = (v - delta).max(-INF);
-                    reduction = 0;
-                } else if v >= beta {
-                    beta = (v + delta).min(INF);
-                    reduction = (reduction + 1).min(3);
-                } else {
-                    break v;
-                }
-                delta += delta / 2;
-                if delta > 1500 {
-                    alpha = -INF;
-                    beta = INF;
-                }
-            };
+            let score = self.aspire(pos, depth, result.score, result.best);
             debug_assert_eq!(self.keys.len(), game_len);
             // A partly searched iteration still counts if it found a new best move.
             result.best = self.root_best;
@@ -1982,17 +2180,41 @@ impl Worker {
                 // played and the score a GUI adjudicates on belong together.
                 if main && !limits.silent && result.depth > 0 && result.best != printed {
                     let line: &[Move] = if self.root_pv.first() == Some(&result.best) { &self.root_pv } else { &[] };
-                    self.print_info(depth, self.root_score, " lowerbound", line);
+                    if wanted > 1 {
+                        let pv = if line.is_empty() { vec![result.best] } else { line.to_vec() };
+                        lines.retain(|l| l.pv[0] != result.best);
+                        lines.insert(0, Line { depth, seldepth: self.seldepth, score: self.root_score, bound: " lowerbound", pv });
+                        self.print_lines(&lines[..wanted]);
+                    } else {
+                        self.print_info(depth, self.seldepth, number, self.root_score, " lowerbound", line);
+                    }
                 }
                 break;
             }
             result.score = score;
             result.depth = depth;
+            if wanted > 1 {
+                self.further_lines(pos, depth, score, wanted, &mut lines);
+                (result.best, result.score) = (lines[0].pv[0], lines[0].score);
+            }
+            let score = result.score;
 
             if main {
                 if !limits.silent {
-                    self.print_info(depth, score, "", &self.pv[..self.pv_len[0]]);
-                    printed = self.pv[..self.pv_len[0]].first().copied().unwrap_or(self.root_best);
+                    if wanted > 1 {
+                        self.print_lines(&lines);
+                        printed = result.best;
+                    } else {
+                        self.print_info(depth, self.seldepth, number, score, "", &self.pv[..self.pv_len[0]]);
+                        printed = self.pv[..self.pv_len[0]].first().copied().unwrap_or(self.root_best);
+                    }
+                }
+                // While further lines were searched.
+                if self.stopped {
+                    break;
+                }
+                if limits.mate.is_some_and(|n| MATE - score.abs() <= 2 * n) {
+                    break;
                 }
                 if result.best == prev_best {
                     stability += 1;
@@ -2018,7 +2240,7 @@ impl Worker {
                     let scale = (tm_share() as f64 / 100.0 - frac)
                         * (tm_travel() as f64 / 1000.0)
                         * (hi - lo).max(3.0).sqrt();
-                    if self.spent_ms() as f64 >= soft_ms as f64 * scale {
+                    if self.time_is_up(soft_ms as f64 * scale) {
                         break;
                     }
                 }
@@ -2040,12 +2262,22 @@ impl Worker {
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;
+        if main {
+            result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));
+        }
         result
     }
 
+    fn print_lines(&self, lines: &[Line]) {
+        for (i, l) in lines.iter().enumerate() {
+            self.print_info(l.depth, l.seldepth, &format!(" multipv {}", i + 1), l.score, l.bound, &l.pv);
+        }
+    }
+
     /// One `info` line: `line` is the principal variation (the best root
-    /// move alone if empty), `bound` is "" or " lowerbound".
-    fn print_info(&self, depth: i32, score: i32, bound: &str, line: &[Move]) {
+    /// move alone if empty), `bound` is "" or " lowerbound", `number` is ""
+    /// or says which of several lines it is.
+    fn print_info(&self, depth: i32, seldepth: usize, number: &str, score: i32, bound: &str, line: &[Move]) {
         let ms = self.start.elapsed().as_millis().max(1) as u64;
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         let nodes = self.sh.total_nodes();
@@ -2056,6 +2288,10 @@ impl Worker {
         } else {
             format!("cp {score}")
         };
+        let wdl = self.wdl_men.map_or(String::new(), |men| {
+            let [win, draw, loss] = chances(score, men);
+            format!(" wdl {win} {draw} {loss}")
+        });
         let mut pv = String::new();
         for m in line {
             pv.push(' ');
@@ -2065,8 +2301,7 @@ impl Worker {
             pv = format!(" {}", self.root_best.to_uci());
         }
         println!(
-            "info depth {depth} seldepth {} score {score_str}{bound} nodes {nodes} nps {} hashfull {} time {ms} pv{pv}",
-            self.seldepth,
+            "info depth {depth} seldepth {seldepth}{number} score {score_str}{wdl}{bound} nodes {nodes} nps {} hashfull {} time {ms} pv{pv}",
             nodes * 1000 / ms,
             self.sh.tt.hashfull(),
         );
@@ -2087,15 +2322,17 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
     let result = std::thread::scope(|scope| {
         for h in helpers {
             h.keys.clone_from(&main.keys);
-            let helper_limits = Limits { silent: true, ..Limits::default() };
+            let helper_limits =
+                Limits { silent: true, multi_pv: limits.multi_pv, searchmoves: limits.searchmoves.clone(), ..Limits::default() };
             std::thread::Builder::new()
                 .stack_size(16 << 20)
                 .spawn_scoped(scope, move || h.iterate(pos, &helper_limits))
                 .unwrap();
         }
         let result = main.iterate(pos, limits);
-        // "go infinite" must not answer until told to stop.
-        while limits.infinite && !sh.stop.load(Relaxed) {
+        // "go infinite" must not answer until told to stop, nor a pondering
+        // search before the expected move has come.
+        while (limits.infinite || limits.ponder && sh.hit.lock().unwrap().is_none()) && !sh.stop.load(Relaxed) {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         sh.stop.store(true, Relaxed);

@@ -145,7 +145,7 @@ impl Limits {
     /// what the cap may give way (`f_k_trouble`). `share` widens or narrows
     /// the plan; the most a move may take off the clock stays.
     #[cold]
-    fn budget(&self, stm: usize, men: u32, share: f64) -> (u64, u64, u64) {
+    pub fn budget(&self, stm: usize, men: u32, share: f64) -> (u64, u64, u64) {
         let clock = self.time[stm].unwrap_or(0);
         let cost = self.gui_cost;
         // Every move up to the control loses the overhead, not only this

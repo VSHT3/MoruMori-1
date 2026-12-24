@@ -5,6 +5,7 @@ use crate::nnue;
 use crate::position::{Position, START_FEN};
 use crate::search::{self, Instant, Limits, SearchResult, Shared, Worker};
 use crate::types::*;
+use std::collections::VecDeque;
 use std::io::BufRead;
 use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -52,7 +53,10 @@ pub struct Engine {
     /// were left in it at the last `go`: more now means a new period.
     clock_period: u64,
     clock_to_go: u64,
-    running: Option<JoinHandle<()>>,
+    gui: GuiCost,
+    /// The search; it ends with its move and the milliseconds from `go` to
+    /// `bestmove`.
+    running: Option<JoinHandle<(Move, u64)>>,
     /// Lines to report (UCI `MultiPV`).
     multi_pv: usize,
     /// Show the chances to win, draw and lose (UCI `UCI_ShowWDL`).
@@ -77,6 +81,7 @@ impl Engine {
             clock_plies: 0,
             clock_period: 0,
             clock_to_go: 0,
+            gui: GuiCost::default(),
             running: None,
             multi_pv: 1,
             show_wdl: false,
@@ -92,14 +97,14 @@ impl Engine {
     pub fn halt(&mut self) {
         if let Some(handle) = self.running.take() {
             self.shared.stop.store(true, Relaxed);
-            let _ = handle.join();
+            self.gui.answered(handle.join().ok());
         }
     }
 
     /// Wait for a running search to finish by itself.
     pub fn wait(&mut self) {
         if let Some(handle) = self.running.take() {
-            let _ = handle.join();
+            self.gui.answered(handle.join().ok());
         }
     }
 
@@ -137,6 +142,7 @@ impl Engine {
         self.halt();
         self.clock.store(i64::MIN, Relaxed);
         self.clock_plies = 0;
+        self.gui = GuiCost::default();
         self.forget();
     }
 
@@ -199,12 +205,19 @@ impl Engine {
     /// Search and print `bestmove`.
     #[cfg(single)]
     pub fn go_async(&mut self, mut limits: Limits) {
+        limits.multi_pv = self.multi_pv;
+        limits.show_wdl = self.show_wdl;
         let clock = self.node_clock(&mut limits);
+        if clock.is_none() {
+            self.gui.go(&self.pos, &mut limits);
+        }
+        let start = limits.start.unwrap_or_else(Instant::now);
         let result = self.go_sync(limits);
         if let Some((clock, inc, rate)) = clock {
             clock.fetch_add(inc as i64 - (result.nodes / rate) as i64, Relaxed);
         }
-        println!("bestmove {}", result.best.to_uci());
+        print_best(&result);
+        self.gui.answered(Some((result.best, start.elapsed().as_millis() as u64)));
     }
 
     /// Search in the background and print `bestmove` when done.
@@ -216,12 +229,17 @@ impl Engine {
         limits.multi_pv = self.multi_pv;
         limits.show_wdl = self.show_wdl;
         let clock = self.node_clock(&mut limits);
+        if clock.is_none() {
+            self.gui.go(&self.pos, &mut limits);
+        }
+        let start = limits.start.unwrap_or_else(Instant::now);
         let (pos, history, workers) = (self.pos, self.history.clone(), self.workers.clone());
         let handle = std::thread::Builder::new()
             .stack_size(SEARCH_STACK)
             .spawn(move || {
                 let mut workers = workers.lock().unwrap();
                 workers[0].keys = history;
+                let mut answer = (Move::NONE, 0);
                 // This thread ends only when all helpers have, and whatever
                 // could disturb them waits for it (`halt`).
                 search::go(&mut workers, &pos, &limits, |result| {
@@ -230,12 +248,10 @@ impl Engine {
                     if let Some((clock, inc, rate)) = clock {
                         clock.fetch_add(inc as i64 - (result.nodes / rate) as i64, Relaxed);
                     }
-                    if result.ponder.is_none() {
-                        println!("bestmove {}", result.best.to_uci());
-                    } else {
-                        println!("bestmove {} ponder {}", result.best.to_uci(), result.ponder.to_uci());
-                    }
+                    print_best(result);
+                    answer = (result.best, start.elapsed().as_millis() as u64);
                 });
+                answer
             })
             .expect("failed to start the search thread");
         self.running = Some(handle);
@@ -307,9 +323,157 @@ impl Engine {
     }
 }
 
+fn print_best(result: &SearchResult) {
+    if result.ponder.is_none() {
+        println!("bestmove {}", result.best.to_uci());
+    } else {
+        println!("bestmove {} ponder {}", result.best.to_uci(), result.ponder.to_uci());
+    }
+}
+
 /// Processors the engine may use.
 pub fn cores() -> usize {
     if cfg!(single) { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()) }
+}
+
+/// Moves the cost of the GUI is averaged over.
+const COST_MOVES: usize = 20;
+
+/// What the GUI itself costs us on the clock, measured from one `go` to the
+/// next of the same side: the clock told before, plus the increment, minus
+/// the clock told now, minus our own time from `go` to `bestmove`. Phones
+/// and network boards take 50 to 300 ms a move, and few users know the
+/// number for `Move Overhead`.
+///
+/// Pondering searches use the estimate and add nothing to it: apps differ in
+/// what clock they tell with `go ponder`. The `go` after a wrong guess is
+/// compared with the move before.
+#[derive(Default)]
+struct GuiCost {
+    /// Milliseconds lost on each of the last `COST_MOVES` moves.
+    costs: VecDeque<i64>,
+    /// The most lost on one move of this game.
+    worst: i64,
+    /// The largest step up to a second that all clocks told so far are
+    /// multiples of: 1000 from a GUI that rounds to seconds.
+    step: i64,
+    /// The last `go` of each side, and the side whose answer is awaited.
+    last: [Option<LastGo>; 2],
+    asked: Option<usize>,
+}
+
+struct LastGo {
+    pos: Position,
+    time: i64,
+    inc: i64,
+    to_go: Option<u64>,
+    /// The highest clock since the game began.
+    most: i64,
+    answer: Option<(Move, u64)>,
+}
+
+impl GuiCost {
+    /// A `go` for `pos`: learn from its clock and set `gui_cost` and
+    /// `reserve` in `limits`. Both stay 0 while the GUI is fast.
+    #[cold]
+    fn go(&mut self, pos: &Position, limits: &mut Limits) {
+        let stm = pos.stm;
+        self.asked = None;
+        if limits.ponder {
+            let most = self.last[stm].as_ref().map_or(0, |last| last.most);
+            (limits.gui_cost, limits.reserve) = self.estimate(most);
+            return;
+        }
+        let time = match limits.time[stm] {
+            Some(t) if limits.movetime.is_none() && !limits.infinite => t as i64,
+            _ => {
+                self.last = [None, None];
+                return;
+            }
+        };
+        self.step = gcd(self.step, time).min(1000);
+        let last = self.last[stm].take().filter(|last| last.leads_to(pos));
+        let most = last.as_ref().map_or(time, |last| last.most.max(time));
+        if let Some(cost) = last.and_then(|last| last.cost(time, limits.movestogo, self.step)) {
+            // Someone who sets the clock back by hand, or an app that was
+            // put to sleep, says little about the other moves.
+            let cost = cost.min((most / 10).max(5000));
+            self.worst = self.worst.max(cost - self.rounding());
+            if self.costs.len() == COST_MOVES {
+                self.costs.pop_front();
+            }
+            self.costs.push_back(cost);
+        }
+        (limits.gui_cost, limits.reserve) = self.estimate(most);
+        self.asked = Some(stm);
+        self.last[stm] =
+            Some(LastGo { pos: *pos, time, inc: limits.inc[stm] as i64, to_go: limits.movestogo, most, answer: None });
+    }
+
+    /// The search asked for last has sent `answer`: its move and the
+    /// milliseconds since our clock began to run.
+    #[cold]
+    fn answered(&mut self, answer: Option<(Move, u64)>) {
+        if let Some(last) = self.asked.take().and_then(|stm| self.last[stm].as_mut()) {
+            last.answer = answer;
+        }
+    }
+
+    /// How far a sum of costs may be off: rounding does not add up, as the
+    /// clocks in between cancel out.
+    fn rounding(&self) -> i64 {
+        self.step.max(1) - 1
+    }
+
+    /// The cost of a move to plan with and the reserve against a bad moment,
+    /// for a game whose clock stood at `most`.
+    #[cold]
+    fn estimate(&self, most: i64) -> (u64, u64) {
+        let n = self.costs.len() as i64;
+        if n == 0 {
+            return (0, 0);
+        }
+        // The worst of these moves counts as one in `COST_MOVES`, however few
+        // there are yet: one slow move early on is no slow GUI.
+        let peak = (self.costs.iter().max().unwrap() - self.rounding()).max(0);
+        let rest = self.costs.iter().sum::<i64>() - self.rounding() - peak;
+        let cost = (rest / (n - 1).max(1)).max(0) + peak / COST_MOVES as i64;
+        // Clocks in tenths or whole seconds may show more than there is.
+        let coarse = if n >= 4 && self.step >= 100 { self.step } else { 0 };
+        if cost <= 10 && self.worst <= 100 && coarse == 0 {
+            return (0, 0);
+        }
+        // Once more the worst move so far, and a second on top.
+        let reserve = (self.worst.max(0) + (20 * cost).min(1000)).max(coarse).min(most / 5);
+        (cost as u64, reserve as u64)
+    }
+}
+
+impl LastGo {
+    /// Whether `pos` is this position after our move and one reply.
+    #[cold]
+    fn leads_to(&self, pos: &Position) -> bool {
+        let Some((mv, _)) = self.answer.filter(|a| a.0 != Move::NONE) else { return false };
+        let mut next = self.pos;
+        next.make(mv);
+        next.legal_moves().as_slice().iter().any(|&reply| {
+            let mut then = next;
+            then.make(reply);
+            then.hash == pos.hash
+        })
+    }
+
+    /// What the move cost beyond our own time, if the clock now told says so:
+    /// not if it was refilled at a time control or set up by hand.
+    fn cost(&self, time: i64, to_go: Option<u64>, step: i64) -> Option<i64> {
+        let refilled = self.to_go.is_some_and(|before| to_go.is_none_or(|now| now > before));
+        let cost = self.time + self.inc - time - self.answer?.1 as i64;
+        (!refilled && cost >= -step.max(100)).then_some(cost)
+    }
+}
+
+fn gcd(a: i64, b: i64) -> i64 {
+    if b == 0 { a } else { gcd(b, a % b) }
 }
 
 fn parse_go(tokens: &[&str], overhead: u64) -> Limits {
@@ -389,6 +553,7 @@ pub fn run() {
                 println!("option name Move Overhead type spin default {DEFAULT_OVERHEAD} min 0 max 5000");
                 println!("option name Clear Hash type button");
                 println!("option name MultiPV type spin default 1 min 1 max {MOST_LINES}");
+                #[cfg(not(single))]
                 println!("option name Ponder type check default false");
                 println!("option name UCI_ShowWDL type check default false");
                 println!("option name EvalFile type string default <built-in>");
@@ -506,4 +671,144 @@ pub fn run() {
         }
     }
     engine.halt();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A game against the clock with our own time limits: 100 moves of the
+    /// knights, some thought over long and some not, of which the GUI takes
+    /// `takes(move)` milliseconds. It tells the clock as `told` shows it.
+    /// Returns the limits of every move and the lowest clock.
+    fn play(tc: (i64, i64, u64), takes: impl Fn(i64) -> i64, told: fn(i64) -> i64) -> (Vec<Limits>, i64) {
+        crate::attacks::init();
+        let (base, inc, period) = tc;
+        let (mut gui, mut pos) = (GuiCost::default(), Position::startpos());
+        let (mut clock, mut low, mut all) = (base, base, Vec::new());
+        for n in 0..100 {
+            let mut limits = Limits { overhead: DEFAULT_OVERHEAD, inc: [inc as u64; 2], ..Limits::default() };
+            limits.time[WHITE] = Some(told(clock) as u64);
+            limits.movestogo = (period > 0).then(|| period - n as u64 % period);
+            gui.go(&pos, &mut limits);
+            let (soft, hard) = limits.budget(WHITE).unwrap();
+            let used = (soft as i64 * (40 + n * 67 % 160) / 100).min(hard as i64);
+            let (ours, reply) = [("g1f3", "g8f6"), ("f3g1", "f6g8")][n as usize % 2];
+            let ours = pos.parse_move(ours).unwrap();
+            gui.answered(Some((ours, used as u64)));
+            pos.make(ours);
+            pos.make(pos.parse_move(reply).unwrap());
+            clock -= used + takes(n);
+            low = low.min(clock);
+            clock += inc;
+            if limits.movestogo == Some(1) {
+                clock += base;
+            }
+            all.push(limits);
+        }
+        (all, low)
+    }
+
+    const CLOCKS: [(i64, i64, u64); 5] =
+        [(60_000, 1000, 0), (30_000, 500, 0), (10_000, 100, 0), (180_000, 0, 0), (60_000, 0, 40)];
+
+    #[test]
+    fn a_fast_gui_changes_nothing() {
+        for tc in CLOCKS {
+            let (all, _) = play(tc, |n| n * 7 % 6, |t| t);
+            assert!(all.iter().all(|l| (l.gui_cost, l.reserve) == (0, 0)), "{tc:?}");
+        }
+    }
+
+    #[test]
+    fn a_slow_gui_is_measured_and_survived() {
+        for tc in CLOCKS {
+            for lag in [50, 100, 300, 600] {
+                if tc.0 + 100 * (tc.1 - lag) < 20_000 && tc.2 == 0 && lag >= tc.1 {
+                    continue; // No clock for a hundred moves of that.
+                }
+                let (all, low) = play(tc, |n| lag / 2 + n * 37 % 11 * lag / 10, |t| t);
+                assert!(low > 0, "{tc:?} {lag}: {low}");
+                for l in &all[10..] {
+                    assert!((lag * 3 / 4..=lag * 5 / 4).contains(&(l.gui_cost as i64)), "{tc:?} {lag}: {}", l.gui_cost);
+                }
+            }
+        }
+    }
+
+    /// One slow second early in the game is no slow GUI, but may come again.
+    #[test]
+    fn one_slow_move_is_kept_in_reserve() {
+        let (all, _) = play((60_000, 1000, 0), |n| if n == 1 { 1000 } else { 0 }, |t| t);
+        assert!(all[2..].iter().all(|l| l.gui_cost <= 50 && l.reserve >= 1000));
+        assert_eq!(all[40].gui_cost, 0);
+    }
+
+    /// The difference of two rounded clocks jumps by a second.
+    #[test]
+    fn whole_seconds_are_no_cost() {
+        for told in [|t| t / 1000 * 1000, |t| (t + 999) / 1000 * 1000] {
+            let (all, low) = play((60_000, 1000, 0), |_| 0, told);
+            assert!(low > 0 && all.iter().all(|l| l.gui_cost == 0));
+            let (all, low) = play((60_000, 1000, 0), |_| 300, told);
+            assert!(low > 0 && all[20..].iter().all(|l| (150..=350).contains(&l.gui_cost)));
+        }
+    }
+
+    /// With pondering the thinking on the opponent's time is no cost, and a
+    /// wrong guess leaves the last move of the game to compare with.
+    #[test]
+    fn pondering_is_not_measured() {
+        crate::attacks::init();
+        let mut pos = Position::startpos();
+        let mut gui = GuiCost::default();
+        for (n, (ours, reply)) in [("g1f3", "g8f6"), ("f3g1", "f6g8")].iter().cycle().take(20).enumerate() {
+            let ours = pos.parse_move(ours).unwrap();
+            let time = 59_999 - 301 * n as u64;
+            let mut limits = Limits { time: [Some(time); 2], ..Limits::default() };
+            gui.go(&pos, &mut limits);
+            assert!((n == 0) == (limits.gui_cost == 0) && limits.gui_cost < 220, "{}", limits.gui_cost);
+            gui.answered(Some((ours, 101)));
+            pos.make(ours);
+            // The guess, without the time that was to come: never played.
+            let mut guess = pos;
+            guess.make(pos.parse_move("a7a6").unwrap());
+            let mut limits = Limits { time: [Some(time - 5000); 2], ponder: true, ..Limits::default() };
+            gui.go(&guess, &mut limits);
+            assert_eq!(limits.gui_cost > 0, n > 0);
+            gui.answered(Some((guess.parse_move("b1c3").unwrap(), 9000)));
+            pos.make(pos.parse_move(reply).unwrap());
+        }
+    }
+
+    /// A clock that jumps for another reason than the last move says nothing.
+    #[test]
+    fn only_the_same_game_is_measured() {
+        crate::attacks::init();
+        let after = |moves: &[&str]| {
+            let mut pos = Position::startpos();
+            moves.iter().for_each(|m| pos.make(pos.parse_move(m).unwrap()));
+            pos
+        };
+        let (start, next) = (after(&[]), after(&["g1f3", "g8f6"]));
+        let ours = start.parse_move("g1f3").unwrap();
+        // The clock and `movestogo` told first, those told then, and where.
+        for (name, before, now, pos) in [
+            ("taken back", (60_000, None), (30_000, None), start),
+            ("another move", (60_000, None), (30_000, None), after(&["e2e4", "g8f6"])),
+            ("the other side", (60_000, None), (30_000, None), after(&["g1f3"])),
+            ("set up by hand", (30_000, None), (60_000, None), next),
+            ("refilled", (30_000, Some(1)), (20_000, Some(40)), next),
+            ("refilled for the rest", (30_000, Some(1)), (20_000, None), next),
+            ("a slow GUI", (60_000, None), (59_001, None), next),
+        ] {
+            let mut gui = GuiCost::default();
+            let go = |(t, movestogo)| Limits { time: [Some(t); 2], movestogo, ..Limits::default() };
+            gui.go(&start, &mut go(before));
+            gui.answered(Some((ours, 100)));
+            let mut limits = go(now);
+            gui.go(&pos, &mut limits);
+            assert_eq!(limits.gui_cost > 0, name == "a slow GUI", "{name}");
+        }
+    }
 }

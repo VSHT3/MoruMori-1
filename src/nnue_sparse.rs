@@ -397,6 +397,19 @@ pub fn prefetch_row(r: *const i8) {
     let _ = r;
 }
 
+/// Row `k` of a list. `threats::rows` works out where its rows lie in vector
+/// registers, as numbers; a pointer to the network is made of them here
+/// (`Accumulators::reset` has exposed it). `avx512::tile` does the same.
+///
+/// # Safety
+/// `k` is in the list.
+#[cfg(all(threats, target_feature = "avx2"))]
+#[cfg_attr(avx512, allow(dead_code))]
+#[inline(always)]
+unsafe fn listed(rows: &[*const i8], k: usize) -> *const i8 {
+    std::ptr::with_exposed_provenance(unsafe { rows.get_unchecked(k) }.addr())
+}
+
 /// Whether `update_transform_rows` takes the halves one after the other:
 /// threat rows no wider than half the accumulator reach only its first
 /// half, which is then brought up to date in the large tiles of
@@ -707,15 +720,15 @@ mod avx2 {
             let zero = _mm256_setzero_si256();
             match (add.len() & 1 != 0, sub.len() & 1 != 0) {
                 (true, true) => {
-                    let (x, y) = (*add.get_unchecked(add.len() - 1), *sub.get_unchecked(sub.len() - 1));
+                    let (x, y) = (listed(add, add.len() - 1), listed(sub, sub.len() - 1));
                     pair::<R, true>(acc, |m| (at::<R>(x, m, o1, o2), _mm256_sub_epi8(zero, at::<R>(y, m, o1, o2))));
                 }
                 (true, false) => {
-                    let x = *add.get_unchecked(add.len() - 1);
+                    let x = listed(add, add.len() - 1);
                     pair::<R, true>(acc, |m| (at::<R>(x, m, o1, o2), zero));
                 }
                 (false, true) => {
-                    let y = *sub.get_unchecked(sub.len() - 1);
+                    let y = listed(sub, sub.len() - 1);
                     pair::<R, false>(acc, |m| (at::<R>(y, m, o1, o2), zero));
                 }
                 (false, false) => {}
@@ -797,7 +810,7 @@ mod avx2 {
         unsafe {
             let mut k = 0;
             while k + 1 < rows.len() {
-                let (x, y) = (*rows.get_unchecked(k), *rows.get_unchecked(k + 1));
+                let (x, y) = (listed(rows, k), listed(rows, k + 1));
                 pair::<R, PLUS>(acc, |m| (at::<R>(x, m, o1, o2), at::<R>(y, m, o1, o2)));
                 k += 2;
             }
@@ -1214,7 +1227,7 @@ mod avx512 {
             let row = |k: usize| {
                 let minus = k >= plus;
                 let list = std::hint::select_unpredictable(minus, rest, add.as_ptr());
-                (*list.wrapping_add(k), minus as usize)
+                (std::ptr::with_exposed_provenance::<i8>((*list.wrapping_add(k)).addr()), minus as usize)
             };
             for p in 0..pairs {
                 let (x, minus_x) = row(2 * p);

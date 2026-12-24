@@ -49,6 +49,14 @@ on:
         description: Constants left at their values (space-separated)
         required: false
         default: "tm_soft tm_stability tm_nodes"
+      flip:
+        description: "Play a factorial of the switches (f_*, 0 or 1, now 0) instead (scripts/factorial.py): chance that a switch differs between the sides"
+        required: false
+        default: ""
+      switches:
+        description: "Factorial: further options, --on f_a,f_b --out-of-play f_c,f_d"
+        required: false
+        default: ""
 permissions:
   contents: read
 defaults:
@@ -74,6 +82,8 @@ jobs:
           HASH_MB: ${{ inputs.hash }}
           MINUTES: ${{ inputs.minutes }}
           EXCLUDE: ${{ inputs.exclude }}
+          FLIP: ${{ inputs.flip }}
+          SWITCHES: ${{ inputs.switches }}
         run: |
           [[ $CHAINS =~ ^[1-9][0-9]*$ && $CHAINS -le 256 ]] || { echo "chains must be 1..256"; exit 1; }
           [[ $GAMES =~ ^[1-9][0-9]*$ ]] || { echo "games must be a positive integer"; exit 1; }
@@ -83,6 +93,8 @@ jobs:
           [[ $HASH_MB =~ ^[1-9][0-9]*$ ]] || { echo "hash must be a positive integer"; exit 1; }
           [[ $MINUTES =~ ^[1-9][0-9]*$ && $MINUTES -le 340 ]] || { echo "minutes must be 1..340"; exit 1; }
           [[ $EXCLUDE =~ ^[a-z0-9_\ ]*$ ]] || { echo "exclude: names of constants only"; exit 1; }
+          [[ -z $FLIP || $FLIP =~ ^(1|0?\.[0-9]+)$ ]] || { echo "flip must be above 0 and at most 1"; exit 1; }
+          [[ $SWITCHES =~ ^((--on|--out-of-play)\ [a-z0-9_,]+\ ?)*$ ]] || { echo "switches: --on or --out-of-play and names"; exit 1; }
           echo "chains=$(seq -s, 0 $((CHAINS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
 
   chain:
@@ -102,6 +114,8 @@ jobs:
       HASH_MB: ${{ inputs.hash }}
       MINUTES: ${{ inputs.minutes }}
       EXCLUDE: ${{ inputs.exclude }}
+      FLIP: ${{ inputs.flip }}
+      SWITCHES: ${{ inputs.switches }}
       OUT: ${{ github.workspace }}/out
     steps:
       - uses: actions/checkout@v7
@@ -144,11 +158,18 @@ jobs:
         run: |
           export PATH="$HOME/fastchess:$PATH" OPENINGS=v4
           cd src
+          SEED=$(( ${{ github.run_id }} % 100000 * 1000 + CHAIN + 1 ))
+          if [[ -n $FLIP ]]; then
+            timeout -k 2m -s TERM "${MINUTES}m" python3 scripts/factorial.py run --engine target/tune/release/MoruMori-1 \
+              --tc "$TC" --node-time "$RATE" --hash "$HASH_MB" --flip "$FLIP" --seed "$SEED" --cpus "0-$((NPROC - 1))" \
+              --nice 0 --out "$OUT/factorial.jsonl" $SWITCHES 2>&1 | tee "$OUT/factorial.log" || true
+            exit
+          fi
           # spsa.py saves after every point and stops cleanly on TERM, so the
           # time limit only ends the chain; its state is the result.
-          timeout -s TERM "${MINUTES}m" python3 scripts/spsa.py --engine target/tune/release/MoruMori-1 \
+          timeout -k 2m -s TERM "${MINUTES}m" python3 scripts/spsa.py --engine target/tune/release/MoruMori-1 \
             --games "$GAMES" --tc "$TC" --node-time "$RATE" --hash "$HASH_MB" --r-end "$R_END" --c-scale "$C_SCALE" \
-            --seed $(( ${{ github.run_id }} % 100000 * 1000 + CHAIN + 1 )) --cpus "0-$((NPROC - 1))" --nice 0 \
+            --seed "$SEED" --cpus "0-$((NPROC - 1))" --nice 0 \
             --state "$OUT/spsa.json" --pgn none --print-every 100 ${EXCLUDE:+--exclude $EXCLUDE} \
             2>&1 | tee "$OUT/spsa.log" || true
           python3 scripts/spsa.py --state "$OUT/spsa.json" --report | tee "$OUT/report.txt"

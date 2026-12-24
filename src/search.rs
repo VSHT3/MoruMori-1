@@ -741,6 +741,40 @@ struct Lookup {
     low: Option<usize>,
 }
 
+/// What the last move changed, as the squares from which a quiet move answers
+/// it, for `f_h_answer`.
+struct Since {
+    /// Our men that the man that moved attacks now and did not before.
+    hit: u64,
+    /// Per piece type, squares that nothing guards any more, those from which
+    /// it would attack a man left without a guard or the man that moved, and
+    /// those from which it would guard one of the men hit.
+    from_there: [u64; 6],
+}
+
+impl Since {
+    fn new(pos: &Position, last: Move, danger: &Danger) -> Since {
+        let (us, them, occ) = (pos.stm, pos.stm ^ 1, pos.occ());
+        let now = pos.piece_on(last.to()) % 6;
+        let old = reach(them, if last.is_promo() { PAWN } else { now }, last.from(), occ);
+        let free = old & !danger.by_any;
+        let hit = reach(them, now, last.to(), occ) & !old & pos.colors[us];
+        let mut from_there = [free; 6];
+        let mut men = free & pos.colors[them] | bit(last.to()) | hit;
+        while men != 0 {
+            let sq = pop_lsb(&mut men);
+            let (diagonal, straight) = (bishop_attacks(sq, occ), rook_attacks(sq, occ));
+            from_there[PAWN] |= pawn_attacks(them, sq);
+            from_there[KNIGHT] |= knight_attacks(sq);
+            from_there[BISHOP] |= diagonal;
+            from_there[ROOK] |= straight;
+            from_there[QUEEN] |= diagonal | straight;
+            from_there[KING] |= king_attacks(sq);
+        }
+        Since { hit, from_there }
+    }
+}
+
 /// What a node knows that can move a quiet up or down its list (`nudge_quiets`).
 #[derive(Clone, Copy)]
 struct Hints {
@@ -751,12 +785,14 @@ struct Hints {
     /// Least depth of a table entry worth asking for (0: do not ask).
     peek: i32,
     alpha: i32,
+    /// The move that led here, for `f_h_answer`.
+    last: Move,
 }
 
 /// Whether a rule of `nudge_quiets` is on.
 #[inline(always)]
 fn nudging() -> bool {
-    f_o_loose() | f_o_hang() | f_o_uncover() | f_o_answer() | f_o_peek() | f_o_unplayed() | f_o_block() | f_p_null_names() != 0
+    f_o_loose() | f_o_hang() | f_o_uncover() | f_o_answer() | f_o_peek() | f_o_unplayed() | f_o_block() | f_p_null_names() | f_h_answer() != 0
 }
 
 const ST_HASH: u8 = 0;
@@ -815,7 +851,7 @@ impl Picker {
             second: Move::NONE,
             noisy_only,
             skip_quiets: false,
-            hints: Hints { taken: 0, wanted: Move::NONE, peek: 0, alpha: 0 },
+            hints: Hints { taken: 0, wanted: Move::NONE, peek: 0, alpha: 0, last: Move::NONE },
             lifted: [0; 2],
             alarm: 0,
             retake: None,
@@ -1080,7 +1116,8 @@ impl Picker {
         let risky = if f_o_hang() != 0 && calm { danger.by_any } else { 0 };
         let all = hints.peek > 0 || f_o_block() != 0 && !calm;
         let movers = save | screens;
-        if !all && movers | risky == 0 && hints.wanted.is_none() {
+        let since = (f_h_answer() != 0 && calm && !hints.last.is_none()).then(|| Since::new(pos, hints.last, danger));
+        if !all && movers | risky == 0 && hints.wanted.is_none() && since.is_none() {
             return;
         }
         if hints.peek > 0 {
@@ -1091,10 +1128,11 @@ impl Picker {
         for i in start..self.list.len {
             let m = self.list.get(i);
             let (from, to) = (bit(m.from()), bit(m.to()));
-            if !all && movers & from == 0 && risky & to == 0 && m != hints.wanted {
+            let pt = pos.piece_on(m.from()) % 6;
+            let answers = since.as_ref().is_some_and(|s| s.hit & from | s.from_there[pt] & to != 0);
+            if !all && !answers && movers & from == 0 && risky & to == 0 && m != hints.wanted {
                 continue;
             }
-            let pt = pos.piece_on(m.from()) % 6;
             let worth = SEE_VALUE[pt] * order_threat() / 32;
             let mut s = 0;
             if save & from != 0 && danger.by_any & to == 0 {
@@ -1114,6 +1152,9 @@ impl Picker {
                 if (bishop_attacks(ksq, after) & diagonal | rook_attacks(ksq, after) & straight) & !from != 0 {
                     s += order_check();
                 }
+            }
+            if answers {
+                s += 6000;
             }
             if f_o_unplayed() != 0 && m == hints.wanted {
                 s += order_check();
@@ -2806,6 +2847,9 @@ impl Worker {
         let killer = if f_killer() != 0 && f_z_killer() == 0 { self.stack[s].killer } else { Move::NONE };
         let mut picker = Picker::new(tt_move, killer, false);
         picker.hints.taken = named;
+        if f_h_answer() != 0 {
+            picker.hints.last = previous.mv;
+        }
         if f_o_unplayed() != 0 && self.stack[s - 2].wanted != self.stack[s - 2].mv {
             picker.hints.wanted = self.stack[s - 2].wanted;
         }

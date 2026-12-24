@@ -236,8 +236,14 @@ struct Histories {
     /// [previous move's class and piece-to (+1 empty row)][piece-to]
     cont: [i16; (CONT_NONE + 1) * 768],
     /// [table][side][hash]
-    corr: [i16; CORR_TABLES * 2 * CORR_SIZE],
+    corr: Corrections,
 }
+
+#[cfg(not(feature = "console"))]
+type Corrections = [i16; CORR_TABLES * 2 * CORR_SIZE];
+/// Apart from the rest: the first PSP has the room, but not in one piece.
+#[cfg(feature = "console")]
+type Corrections = Box<[i16]>;
 
 impl Histories {
     fn new() -> Box<Histories> {
@@ -249,6 +255,9 @@ impl Histories {
             if p.is_null() {
                 std::alloc::handle_alloc_error(layout);
             }
+            // A box is the one field for which zeros are not valid.
+            #[cfg(feature = "console")]
+            (&raw mut (*p).corr).write(vec![0; CORR_TABLES * 2 * CORR_SIZE].into_boxed_slice());
             Box::from_raw(p)
         }
     }

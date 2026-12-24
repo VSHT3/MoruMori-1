@@ -7,7 +7,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export MORUMORI_BUNDLE=${MORUMORI_BUNDLE:-../nets/MoruMori-1.nnue}
 target=${CARGO_TARGET_DIR:-target}
-export RUSTFLAGS="-C target-cpu=mips2" # not this computer, as ../.cargo says
+# The processor is the console's, not this computer's (../.cargo), and the
+# program is one piece (-N), because prxgen makes one of it either way.
+export RUSTFLAGS="-C target-cpu=mips2 -C link-arg=-N"
 mkdir -p "$target"
 rustc +nightly -Z unstable-options --print target-spec-json --target mipsel-sony-psp | python3 psp/target.py > "$target/psp.json"
 cargo +nightly ${CARGO_DO:-build} --release --target "$target/psp.json" -Z json-target-spec \

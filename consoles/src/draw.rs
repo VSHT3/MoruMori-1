@@ -165,8 +165,8 @@ fn within(points: &[(i32, i32)], x: i32, y: i32) -> bool {
 }
 
 fn ball(x: i32, y: i32, cx: i32, cy: i32, rx: i32, ry: i32) -> bool {
-    let (dx, dy) = ((x - cx) * ry, (y - cy) * rx);
-    dx * dx + dy * dy <= rx * ry * (rx * ry)
+    let [dx, dy, r] = [(x - cx) * ry, (y - cy) * rx, rx * ry].map(i64::from);
+    dx * dx + dy * dy <= r * r
 }
 
 /// The pieces (pawn, knight, bishop, rook, queen, king) on a square of 1000

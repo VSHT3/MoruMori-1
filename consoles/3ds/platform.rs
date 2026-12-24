@@ -4,6 +4,7 @@
 use crate::app::button::*;
 use crate::draw::Canvas;
 use std::ffi::{c_char, c_int};
+use std::io::Write;
 
 pub const SCREENS: [(i32, i32); 2] = [(400, 240), (320, 240)];
 pub const BOARD: (usize, i32, i32, i32) = (1, 0, 0, 30);
@@ -40,7 +41,6 @@ unsafe extern "C" {
     fn osSetSpeedupEnable(on: bool);
     fn romfsMountSelf(name: *const c_char) -> i32;
     fn svcGetSystemTick() -> u64;
-    fn svcOutputDebugString(text: *const u8, len: i32) -> i32;
     fn mallinfo() -> Mallinfo;
 }
 
@@ -141,8 +141,12 @@ pub fn room() -> usize {
     }
 }
 
+/// For whoever wants to read along: into this file, if somebody made it.
 pub fn log(line: &str) {
-    unsafe { svcOutputDebugString(line.as_ptr(), line.len() as i32) };
+    if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open("sdmc:/3ds/MoruMori-1.txt") {
+        // Nothing depends on it.
+        let _ = writeln!(file, "{line}");
+    }
 }
 
 /// The network travels inside the program's file (its "romfs").

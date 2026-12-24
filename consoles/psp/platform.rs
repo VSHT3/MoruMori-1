@@ -21,7 +21,7 @@ pub const HELP: [&str; 3] = ["Cross: choose   Circle: let go", "Triangle or Star
 /// Stack for everything: the deepest search takes about half of it.
 const STACK: i32 = 1 << 20;
 /// Left to the system when the heap takes the rest of the memory.
-const SPARE: u32 = 256 << 10;
+const SPARE: u32 = 64 << 10;
 
 // What a program tells the system about itself, and the calls it wants: a
 // call is known by a number, the beginning of the SHA-1 of its name, and the
@@ -180,6 +180,21 @@ mod mathematics {
     }
 }
 
+/// What is left of the borrowed system (psp/target.py): where `std` would
+/// print, and what it calls when it gives up.
+mod borrowed {
+    #[unsafe(no_mangle)]
+    extern "C" fn sys_write(_: u32, text: *const u8, len: usize) {
+        // SAFETY: `std` hands over a valid piece of text.
+        unsafe { super::sceIoWrite(1, text, len as u32) };
+    }
+    #[unsafe(no_mangle)]
+    extern "C" fn sys_panic(_: *const u8, _: usize) -> ! {
+        unsafe { super::sceKernelExitGame() };
+        loop {}
+    }
+}
+
 /// The system starts this; it starts the program with a stack of its size.
 #[unsafe(no_mangle)]
 extern "C" fn module_start(len: usize, args: *mut c_void) -> i32 {
@@ -235,13 +250,15 @@ impl Heap {
             if id >= 0 {
                 self.give(sceKernelGetBlockHeadAddr(id) as usize, most as usize);
             }
-            // The first model has only 24 MB for programs, but lends 4 MB
-            // more to those that ask.
+            // The first model has only 24 MB for programs, but it lends 4 MB
+            // more to those that ask, and the screen leaves most of the
+            // video memory alone.
             if most < 30 << 20 {
                 let (mut at, mut size) = (std::ptr::null_mut(), 0);
                 if sceKernelVolatileMemLock(0, &mut at, &mut size) == 0 {
                     self.give(at as usize, size as usize & !(GRAIN - 1));
                 }
+                self.give(0x0400_0000 + SCREEN, (2 << 20) - SCREEN);
             }
         }
     }
@@ -328,6 +345,8 @@ pub fn room() -> usize {
 /// The screen's memory, past the cache.
 const VIDEO: *mut u16 = 0x4400_0000 as *mut u16;
 const STRIDE: usize = 512;
+/// Bytes of it that the screen shows.
+const SCREEN: usize = 2 * STRIDE * H as usize;
 
 pub fn init() {
     extern "C" fn leave(_: i32, _: i32, _: *mut c_void) -> i32 {

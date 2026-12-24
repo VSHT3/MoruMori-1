@@ -15,7 +15,11 @@ mod relabel;
 mod review;
 mod search;
 #[cfg(test)]
+mod slow;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod chess960_tests;
 #[cfg(threats)]
 mod threats;
 mod tt;

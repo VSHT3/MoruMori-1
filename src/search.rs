@@ -118,6 +118,8 @@ pub struct Limits {
     pub multi_pv: usize,
     /// Show the chances to win, draw and lose beside every score.
     pub show_wdl: bool,
+    /// Write castling as the king taking its rook (`Position::uci`).
+    pub chess960: bool,
     /// Search only these legal moves of the root (empty: all).
     pub searchmoves: Vec<Move>,
     /// End the search once a mate in so many moves is found, for either side.
@@ -319,6 +321,8 @@ pub struct Worker {
     held: Option<Held>,
     /// The men on the board at the root, if chances are to be shown.
     wdl_men: Option<u32>,
+    /// The root, if the lines reported need it to write a castling move.
+    castling_root: Option<Position>,
     start: Instant,
     hard_ms: u64,
     node_limit: u64,
@@ -902,6 +906,7 @@ impl Worker {
             first: Move::NONE,
             held: None,
             wdl_men: None,
+            castling_root: None,
             start: Instant::now(),
             hard_ms: u64::MAX,
             node_limit: u64::MAX,
@@ -932,7 +937,12 @@ impl Worker {
             return value;
         }
         match nnue::network() {
-            Some(net) => self.nnue.evaluate(net, pos, ply),
+            Some(net) => {
+                let value = self.nnue.evaluate(net, pos, ply);
+                #[cfg(test)]
+                assert_eq!(value, nnue::evaluate_fresh(net, pos), "an accumulator at ply {ply} is not that of {}", pos.fen());
+                value
+            }
             None => eval::evaluate(pos),
         }
     }
@@ -2143,6 +2153,7 @@ impl Worker {
         self.root_pv.clear();
         self.held = None;
         self.wdl_men = limits.show_wdl.then(|| pos.occ().count_ones());
+        self.castling_root = (limits.chess960 || pos.apart != 0).then_some(*pos);
         self.barred.clear();
         if !limits.searchmoves.is_empty() {
             self.barred.extend(legal.as_slice().iter().filter(|m| !limits.searchmoves.contains(m)));
@@ -2310,13 +2321,18 @@ impl Worker {
             let [win, draw, loss] = chances(score, men);
             format!(" wdl {win} {draw} {loss}")
         });
+        let line = if line.is_empty() { &[self.root_best] } else { line };
         let mut pv = String::new();
+        let mut root = self.castling_root;
         for m in line {
             pv.push(' ');
-            pv.push_str(&m.to_uci());
-        }
-        if pv.is_empty() {
-            pv = format!(" {}", self.root_best.to_uci());
+            match &mut root {
+                Some(pos) => {
+                    pv.push_str(&pos.uci(*m, true));
+                    pos.make(*m);
+                }
+                None => pv.push_str(&m.to_uci()),
+            }
         }
         println!(
             "info depth {depth} seldepth {seldepth}{number} score {score_str}{wdl}{bound} nodes {nodes} nps {} hashfull {} time {ms} pv{pv}",
@@ -2535,5 +2551,287 @@ mod count_tests {
         w.stack[SS + 1].cutoffs = 1000;
         w.search(&Position::startpos(), -INF, INF, 3, 0, false);
         assert!(w.stack[SS + 1].cutoffs < 1000);
+    }
+}
+
+#[cfg(test)]
+mod slow_tests {
+    use super::*;
+    use crate::slow::{Board, games, step};
+
+    /// Run `test` with the stack a search needs.
+    fn deep(test: impl FnOnce() + Send + 'static) {
+        crate::tests::init();
+        std::thread::Builder::new().stack_size(32 << 20).spawn(test).unwrap().join().unwrap();
+    }
+
+    /// The maps of attacks say what looking at every square and piece says.
+    #[test]
+    fn danger_is_seen_by_the_slow_board() {
+        for pos in games(1500, 5) {
+            let (d, b) = (Danger::new(&pos), Board::of(&pos));
+            let (us, them) = (pos.stm, pos.stm ^ 1);
+            for sq in 0..64 {
+                let at = || format!("{} in {}", square_name(sq), pos.fen());
+                let by: Vec<usize> = b.attackers(sq, them).iter().map(|&from| b.at[from] as usize % 6).collect();
+                // Something worth less attacks the square (knight and bishop count as equals).
+                let cheaper = |pt: usize| by.iter().any(|&a| a < [0, 1, 1, 3, 4, 0][pt]);
+                assert_eq!(d.by_any >> sq & 1 != 0, !by.is_empty(), "{}", at());
+                let ours = b.at[sq] as usize / 6 == us;
+                assert_eq!(d.threatened >> sq & 1 != 0, ours && cheaper(b.at[sq] as usize % 6), "{}", at());
+                for pt in PAWN..=KING {
+                    let reach = b.reach(make_piece(us, pt), sq);
+                    let hits = |types: std::ops::Range<usize>| {
+                        reach.iter().any(|&to| b.at[to] as usize / 6 == them && types.contains(&(b.at[to] as usize % 6)))
+                    };
+                    let guarded = if pt == PAWN { by.contains(&PAWN) } else { cheaper(pt) };
+                    let dearer = [1, 3, 3, 4, 5, 5][pt]..KING;
+                    assert_eq!(d.cheaper[pt] >> sq & 1 != 0, cheaper(pt), "{pt} on {}", at());
+                    assert_eq!(d.gives_check(pt, sq), pt != KING && hits(KING..KING + 1), "{pt} on {}", at());
+                    assert_eq!(d.attacks_dearer(pt, sq), hits(dearer) && !guarded, "{pt} on {}", at());
+                }
+            }
+        }
+    }
+
+    /// `is_draw` against counting equal boards, in games that shuffle back
+    /// and forth, take now and then, and run into the hundredth half-move;
+    /// and `can_repeat` against doing the same after every move.
+    #[test]
+    fn draws_are_counted_on_the_board() {
+        crate::tests::init();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        let mut random = 9u64;
+        let mut below = |n: usize| {
+            random = random.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+            (random >> 33) as usize % n
+        };
+        let (mut repeated, mut late, mut mates, mut bare) = (0, 0, 0, 0);
+        for game in 0..600 {
+            let start = ["4k2r/8/8/8/8/n7/8/R3K3 w Qk - 80 90", "7k/8/5K2/8/8/8/8/6R1 w - - 90 90", "8/8/3k4/3n4/3B4/3K4/8/8 b - - 0 60"];
+            let mut pos = Position::from_fen(start[game % 3]).unwrap();
+            let mut boards: Vec<Board> = Vec::new();
+            let mut moves: Vec<Move> = Vec::new();
+            w.keys.clear();
+            for _ in 0..40 {
+                let board = Board { halfmove: 0, ..Board::of(&pos) };
+                let (n, ply) = (boards.len(), below(12));
+                w.null_floor = if below(2) == 0 { 0 } else { below(n + 1) };
+                let before: Vec<usize> = (w.null_floor..n).filter(|&i| boards[i] == board).collect();
+                let mated = pos.in_check() && board.moves().is_empty();
+                let men: Vec<usize> = board.at.iter().filter(|&&p| p != NO_PIECE).map(|&p| p as usize % 6).collect();
+                let hopeless = men.len() == 2 || men.len() == 3 && (men.contains(&KNIGHT) || men.contains(&BISHOP));
+                let expected = if pos.halfmove >= 100 {
+                    late += 1;
+                    mates += mated as usize;
+                    !mated
+                } else {
+                    repeated += !before.is_empty() as usize;
+                    bare += hopeless as usize;
+                    hopeless || before.len() >= 2 || before.iter().any(|&i| n - i <= ply)
+                };
+                assert_eq!(w.is_draw(&pos, ply), expected, "{} ply {ply}, before at {before:?} of {n}", pos.fen());
+                let legal = pos.legal_moves();
+                let back_at_hand = legal.as_slice().iter().any(|&m| {
+                    let next = Board { halfmove: 0, ..board.play(step(&pos, m)) };
+                    let before: Vec<usize> = (w.null_floor..n).filter(|&i| boards[i] == next).collect();
+                    before.len() >= 2 || before.iter().any(|&i| n - i <= ply)
+                });
+                assert_eq!(w.can_repeat(&pos, ply), back_at_hand, "{} ply {ply}, from {} of {n}", pos.fen(), w.null_floor);
+                if legal.len == 0 {
+                    break;
+                }
+                let back = moves.len().checked_sub(2).map(|i| Move::new(moves[i].to(), moves[i].from(), QUIET));
+                let mv = match back.filter(|m| legal.as_slice().contains(m)) {
+                    Some(m) if below(4) != 0 => m,
+                    _ => legal.get(below(legal.len)),
+                };
+                boards.push(board);
+                moves.push(mv);
+                w.keys.push(pos.hash);
+                pos.make(mv);
+            }
+        }
+        let seen = [repeated, late, mates, bare];
+        assert!(repeated > 1000 && late > 100 && mates > 0 && bare > 100, "{seen:?}");
+    }
+
+    /// Every evaluation in a search with a network equals a fresh one
+    /// (`Worker::evaluate` checks it): no move is made without telling the
+    /// accumulators.
+    #[test]
+    fn accumulators_follow_the_search() {
+        deep(|| {
+            nnue::TEST_NETWORK.set(Some(Box::leak(nnue::random_network(4321))));
+            for pos in games(4000, 6).iter().step_by(400).filter(|p| p.legal_moves().len > 0) {
+                let mut w = Worker::new(0, Shared::new(1, 1));
+                w.iterate(pos, &Limits { nodes: Some(2500), silent: true, ..Limits::default() });
+            }
+        });
+    }
+
+    /// With the counter near its end a score from the hash table says nothing:
+    /// it may stem from a line with more moves to spare. Before, it answers.
+    #[test]
+    fn a_late_counter_trusts_no_hash_score() {
+        crate::tests::init();
+        for (counter, worth) in [(40, 900), (89, 900), (99, 0)] {
+            let mut w = Worker::new(0, Shared::new(1, 1));
+            let pos = Position::from_fen(&format!("8/8/3k4/8/8/8/1R6/K7 w - - {counter} 90")).unwrap();
+            w.sh.tt.store(pos.table_key(), Move::NONE, 900, 500, 20, BOUND_EXACT, true, 1);
+            assert_eq!(w.search(&pos, 0, 1, 3, 1, false), worth, "counter at {counter}");
+        }
+    }
+
+    /// Whoever knows a mate still finds the faster one: the mate in one, two
+    /// plies from the root, in a window that begins at the mate a move later.
+    #[test]
+    fn a_known_mate_hides_no_faster_one() {
+        crate::tests::init();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        let pos = Position::from_fen("7k/8/6K1/8/8/8/8/R7 w - - 0 1").unwrap();
+        assert_eq!(w.search(&pos, MATE - 5, MATE, 2, 2, false), MATE - 3);
+    }
+
+    /// The test of the hash move leaves the node as it found it.
+    #[test]
+    fn the_singular_test_leaves_no_trace() {
+        crate::tests::init();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        let pos = Position::startpos();
+        let mv = pos.parse_move("e2e4").unwrap();
+        let entry = TTEntry { mv, score: 30, eval: 20, depth: 8, bound: BOUND_LOWER, pv: false };
+        let (s, killer) = (2 + SS, pos.parse_move("a2a3").unwrap());
+        for (n, slot) in [s, s + 1].into_iter().enumerate() {
+            (w.stack[slot].killer, w.stack[slot].cutoffs, w.stack[slot].static_eval) = (killer, 70 + n as i32, 20);
+        }
+        w.root_depth = 8;
+        w.singular(&pos, &entry, 8, 2, true, false);
+        for (n, slot) in [s, s + 1].into_iter().enumerate() {
+            let left = &w.stack[slot];
+            assert!(left.killer == killer && left.excluded.is_none(), "{n}");
+            assert_eq!((left.cutoffs, left.static_eval), (70 + n as i32, 20));
+        }
+        assert!(w.keys.is_empty());
+    }
+
+    /// However a search ends, it leaves the line before the root as it was:
+    /// data generation goes on with it.
+    #[test]
+    fn a_search_leaves_the_line_alone() {
+        deep(|| {
+            let mut w = Worker::new(0, Shared::new(1, 1));
+            let mut pos = Position::startpos();
+            for (n, mv) in ["d2d4", "g8f6", "c2c4", "e7e6", "b1c3", "f8b4", "e2e3", "b7b6"].iter().enumerate() {
+                w.keys.push(pos.hash);
+                pos.make(pos.parse_move(mv).unwrap());
+                let line = w.keys.clone();
+                for k in 0..12 {
+                    w.sh.stop.store(false, Relaxed);
+                    let nodes = 700 + 1500 * n as u64 + 313 * k;
+                    w.iterate(&pos, &Limits { nodes: Some(nodes), silent: true, ..Limits::default() });
+                    assert!(w.keys == line && w.null_floor == 0, "after {nodes} nodes at {}", pos.fen());
+                }
+                w.sh.stop.store(false, Relaxed);
+                w.iterate(&pos, &Limits { depth: Some(9), silent: true, ..Limits::default() });
+                assert!(w.keys == line && w.null_floor == 0, "after depth 9 at {}", pos.fen());
+            }
+        });
+    }
+
+    /// Whatever the clocks say, no move may take longer than its own clock
+    /// allows, and those of the opponent have no say.
+    #[test]
+    fn the_budget_stays_on_the_clock() {
+        for time in [1, 90, 2_000, 60_000, 5_400_000] {
+            for (inc, overhead) in [(0, 0), (0, 30), (100, 30), (3_000, 500)] {
+                for movestogo in [None, Some(1), Some(2), Some(40)] {
+                    for stm in [WHITE, BLACK] {
+                        let mut limits = Limits { overhead, movestogo, ..Limits::default() };
+                        limits.time[stm] = Some(time);
+                        limits.inc[stm] = inc;
+                        assert!(limits.budget(stm ^ 1).is_none());
+                        limits.time[stm ^ 1] = Some(77_777);
+                        limits.inc[stm ^ 1] = 7_777;
+                        let (soft, hard) = limits.budget(stm).unwrap();
+                        let case = format!("{time}+{inc}, {movestogo:?} to go, overhead {overhead}: {soft} {hard}");
+                        assert!(hard >= 1 && hard <= time.saturating_sub(overhead).max(1), "{case}");
+                        assert!(soft <= time, "{case}");
+                        // One move of a long game: a tenth of its share at least, four times that at most.
+                        let share = time / 30 + inc;
+                        assert!(movestogo.is_some() || time < 60_000 || (share / 10..share * 4).contains(&soft), "{case}");
+                        limits.time[stm ^ 1] = Some(5);
+                        limits.inc[stm ^ 1] = 0;
+                        assert_eq!(limits.budget(stm), Some((soft, hard)), "{case}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Time is told in milliseconds, or in nodes by the rate; of a fixed time
+    /// for the move the overhead is taken off.
+    #[test]
+    fn the_clock_runs_in_milliseconds() {
+        deep(|| {
+            let mut w = Worker::new(0, Shared::new(1, 1));
+            let limits = Limits { movetime: Some(5_000), overhead: 40, depth: Some(1), silent: true, ..Limits::default() };
+            w.iterate(&Position::startpos(), &limits);
+            assert_eq!(w.hard_ms, 4_960);
+            w.start = Instant::now().checked_sub(std::time::Duration::from_secs(20)).unwrap();
+            assert!((20_000..2_000_000).contains(&w.spent_ms()), "{}", w.spent_ms());
+            (w.node_time, w.nodes) = (50, 12_345);
+            assert_eq!(w.spent_ms(), 246);
+        });
+    }
+
+    /// A quiet move that is taught to one side is remembered for that side
+    /// and move; a search teaches the moves that failed as well as those that
+    /// cut; a new game starts from nothing.
+    #[test]
+    fn histories_learn_and_forget() {
+        crate::tests::init();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        for fen in ["4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 w - - 0 1", "4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 b - - 0 1"] {
+            let pos = Position::from_fen(fen).unwrap();
+            let at = w.lookup(&pos, 6);
+            let mv = pos.parse_move(if pos.stm == WHITE { "c3d5" } else { "c6d4" }).unwrap();
+            w.learn_quiet(&pos, mv, &at, 1000);
+            let of = |side: usize| w.hist.main[main_index(side, at.danger.by_any, mv)];
+            assert!(of(pos.stm) > 0 && of(pos.stm ^ 1) == 0, "{fen}");
+            assert!(w.quiet_history(&pos, mv, &at) > 0, "{fen}");
+            w.clear();
+            assert_eq!(w.quiet_history(&pos, mv, &at), 0, "{fen}");
+        }
+        deep(move || {
+            w.iterate(&Position::startpos(), &Limits { depth: Some(8), silent: true, ..Limits::default() });
+            let taught = |table: &[i16]| [table.iter().any(|&e| e > 0), table.iter().any(|&e| e < 0)];
+            assert_eq!(taught(&w.hist.pawn[..]), [true, true]);
+            assert_eq!(taught(&w.hist.corr[..]), [true, true]);
+            w.clear();
+            for table in [&w.hist.main[..], &w.hist.pawn[..], &w.hist.capt[..], &w.hist.cont[..], &w.hist.corr[..]] {
+                assert_eq!(taught(table), [false, false]);
+            }
+        });
+    }
+
+    /// What was learned of the evaluation's error moves it the right way, for
+    /// the side to move alone; and an evaluation fades towards the draw.
+    #[test]
+    fn corrections_go_the_right_way() {
+        crate::tests::init();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        let white = Position::from_fen("4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 w - - 0 1").unwrap();
+        let black = Position::from_fen("4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 b - - 0 1").unwrap();
+        w.learn_correction(&white, 6, 100, 8);
+        assert!(w.correction(&white, 6) > 0 && w.correction(&black, 6) == 0);
+        w.learn_correction(&black, 6, -100, 8);
+        assert!(w.correction(&white, 6) > 0 && w.correction(&black, 6) < 0);
+        let mut late = white;
+        late.halfmove = 90;
+        for raw in [-400, 400] {
+            assert_eq!(w.adjusted(&white, raw, 0), raw);
+            assert!(w.adjusted(&late, raw, 0).abs() < 400);
+        }
     }
 }

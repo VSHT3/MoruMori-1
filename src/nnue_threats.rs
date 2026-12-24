@@ -18,6 +18,10 @@
 //! - Pawn pairs (`cfg(pawn_pairs)`): `push` keeps the pawns before and after
 //!   the move, a view finds and indexes the pair changes with the threat
 //!   changes, and their rows join the threat rows (same width, same lists).
+//!
+//! Ideas that Stockfish has too: both views in one pass (`step`), the refresh
+//! by comparing whole boards (`changed`), and a change of bucket without a
+//! rebuild (`rebucket`; Coda as well).
 
 use super::*;
 #[cfg(pawn_pairs)]
@@ -780,5 +784,31 @@ mod tests {
         eprintln!("{checked} checks, {specials} castling/en passant/promotions, {mirrors} mirror changes, {buckets} bucket changes, {pairs} pawn-pair changes");
         assert!(checked > 40_000 && specials > 1_000 && mirrors > 2_000 && buckets > 2_000, "{checked} {specials} {mirrors} {buckets}");
         assert!(cfg!(not(pawn_pairs)) || pairs > 50_000, "{pairs}");
+    }
+
+    /// The layers that answer are those for the number of men: the first for
+    /// 2 to 5, the last for 30 to 32, as the trainer has them. Changing two
+    /// others over changes nothing, changing these for others does.
+    #[test]
+    fn the_men_choose_the_output_layers() {
+        crate::attacks::init();
+        let mut net = random_network(0xB0C4);
+        let mut board = crate::slow::Board { rights: 0, ..crate::slow::Board::of(&Position::startpos()) };
+        let least = [2, 6, 10, 14, 18, 22, 26, 30];
+        assert_eq!(OUTPUT_BUCKETS, least.len());
+        for men in (2..=32).rev() {
+            let pos = board.position();
+            assert_eq!(pos.occ().count_ones(), men);
+            let own = least.iter().rposition(|&n| n <= men).unwrap();
+            let (above, below) = ((own + 1) % least.len(), (own + 7) % least.len());
+            let value = evaluate_fresh(&net, &pos);
+            net.heads.swap(above, below);
+            assert_eq!(evaluate_fresh(&net, &pos), value, "{men} men");
+            net.heads.swap(own, above);
+            assert_ne!(evaluate_fresh(&net, &pos), value, "{men} men");
+            if let Some(sq) = board.at.iter().position(|&p| p != NO_PIECE && p as usize % 6 != KING) {
+                board.at[sq] = NO_PIECE;
+            }
+        }
     }
 }

@@ -94,10 +94,8 @@ impl Rng {
 /// A double Fischer-random start: each side's back rank drawn on its own
 /// from the 960 Chess960 arrangements (bishops on squares of both colours,
 /// king between the rooks), pawns at home, White to move. Without castling
-/// rights: `Position` castles only from e1/e8 with rooks on the a- and
-/// h-files (castling flags, `CASTLE_MASK`, `can_castle`, the FEN parser and
-/// UCI move notation all assume it), so these games are played without
-/// castling. Records carry no castling rights, so nothing else changes.
+/// rights: these games are from before the engine could castle in Chess960.
+/// Records carry no castling rights, so nothing else changes.
 fn dfrc_start(rng: &mut Rng) -> Position {
     let mut fen = String::with_capacity(64);
     for black in [true, false] {

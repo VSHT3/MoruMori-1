@@ -51,7 +51,7 @@ Both sides of a pair are the same program at one node rate, so the games do not
 charge a switch for the time it takes. The speed of each side is therefore
 noted for every pair, a second regression says what each switch costs in nodes
 per second over whole games, and analyse takes that off (half the speed costs
-47.2 +/- 9.9 Elo at 60+0.6, so 1% costs 0.7).
+65 +/- 11 Elo at 60+0.6 on book v4, so 1% costs 0.9).
 """
 
 import argparse
@@ -73,8 +73,10 @@ from gha_match import speeds_in  # noqa: E402
 
 # Elo per point of wins - losses of a pair, near level: 400 / ln 10 = 173.7.
 PAIR_ELO = 400 / math.log(10)
-# Elo per unit of log speed at 60+0.6, where a set is judged (EXPERIMENTS.md, half speed).
-SPEED_ELO = 47.2 / math.log(2)
+# Elo per unit of log speed at 60+0.6 on book v4, where a set is judged. Half the speed costs
+# 114.8 at 10+0.1 on v4, times v3's fall to 60+0.6 (47.2 / 68.0) = 80 +/- 23, and 60.5 +/- 12.8
+# directly, at 2M against 1M nodes a move (EXPERIMENTS.md): 65 +/- 11 together.
+SPEED_ELO = 65 / math.log(2)
 # More switches than this are not taken at once.
 MOST = 80
 

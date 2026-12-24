@@ -1069,12 +1069,20 @@ impl Worker {
         }
 
         let entry = self.sh.tt.probe(pos.table_key(), ply);
+        let other = if tt_beside() == 0 || beside_use() & 8 == 0 || entry.is_none() && beside_use() & 32 == 0 {
+            None
+        } else {
+            self.sh.tt.beside(pos.table_key(), ply)
+        };
         let mut tt_move = Move::NONE;
         let mut former_pv = pv_node;
         if let Some(e) = entry {
             tt_move = e.mv;
             former_pv |= e.pv;
-            if !pv_node && pos.halfmove < 90 && e.settles(alpha, beta) {
+        }
+        if !pv_node && pos.halfmove < 90 {
+            let settles = |e: &TTEntry| e.settles(alpha, beta);
+            if let Some(e) = entry.filter(settles).or(other.filter(settles)) {
                 return e.score;
             }
         }
@@ -1092,6 +1100,7 @@ impl Worker {
             };
             static_eval = self.adjusted(pos, raw_eval, self.correction(pos, ply));
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
+            best = other.map_or(best, |e| e.sharpen(best));
             if best >= beta {
                 if best.abs() < MATE_IN_MAX {
                     best = beta + (best - beta) * qs_keep() / 100;
@@ -1249,25 +1258,24 @@ impl Worker {
         let excluded = self.stack[s].excluded;
         let testing = !excluded.is_none();
         let entry = if testing { None } else { self.sh.tt.probe(pos.table_key(), ply) };
+        // A second result on the position (`TT::keep_beside`).
+        let other = if tt_beside() == 0 || testing || entry.is_none() && beside_use() & 32 == 0 {
+            None
+        } else {
+            self.sh.tt.beside(pos.table_key(), ply)
+        };
         let mut tt_move = entry.map_or(Move::NONE, |e| e.mv);
+        if beside_use() & 1 != 0 && tt_move.is_none() {
+            tt_move = other.map_or(Move::NONE, |e| e.mv);
+        }
         let previous = self.stack[s - 1];
         if !testing {
             self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
         }
         let former_pv = self.stack[s].former_pv;
-        if let Some(mut e) = entry
-            && !pv_node
-            && pos.halfmove < 90
-        {
+        if !pv_node && pos.halfmove < 90 {
             let settles = |e: &TTEntry| e.depth >= depth && e.settles(alpha, beta);
-            let mut settled = settles(&e);
-            if !settled && tt_beside() != 0 {
-                // The result beside it may answer where the entry does not.
-                if let Some(other) = self.sh.tt.beside(pos.table_key(), ply).filter(settles) {
-                    (e, settled) = (other, true);
-                }
-            }
-            if settled {
+            if let Some(e) = entry.filter(settles).or(other.filter(settles)) {
                 if e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
                     let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hist_hash() / 100;
                     let pt = pos.piece_on(tt_move.from()) * 64 + tt_move.to();
@@ -1325,7 +1333,8 @@ impl Worker {
             let correction = self.correction(pos, ply);
             doubt = correction.abs();
             static_eval = self.adjusted(pos, raw_eval, correction);
-            eval = entry.map_or(static_eval, |e| e.sharpen(static_eval));
+            let known = entry.map_or(static_eval, |e| e.sharpen(static_eval));
+            eval = other.filter(|_| beside_use() & 2 != 0).map_or(known, |e| e.sharpen(known));
         }
         self.stack[s].static_eval = static_eval;
         // Our evaluation against the mover's own before its move: above zero,
@@ -1368,16 +1377,20 @@ impl Worker {
 
         // The hash move will be tested against the others: a deep enough
         // score says it is good.
-        let test_hash = !root
-            && !testing
-            && depth >= se_depth() + former_pv as i32
-            && (ply as i32) < self.root_depth * 2
-            && entry.is_some_and(|e| {
-                e.depth >= depth - 3
-                    && (e.bound == BOUND_LOWER || e.bound == BOUND_EXACT)
-                    && e.score.abs() < MATE_IN_MAX
-                    && pos.is_pseudo_legal(e.mv)
-            });
+        let proves = |e: &TTEntry| {
+            e.depth >= depth - 3
+                && (e.bound == BOUND_LOWER || e.bound == BOUND_EXACT)
+                && e.score.abs() < MATE_IN_MAX
+                && pos.is_pseudo_legal(e.mv)
+        };
+        let proven = if root || testing || depth < se_depth() + former_pv as i32 || ply as i32 >= self.root_depth * 2 {
+            None
+        } else if beside_use() & 4 != 0 {
+            entry.filter(proves).or(other.filter(|e| e.mv == tt_move && proves(e)))
+        } else {
+            entry.filter(proves)
+        };
+        let test_hash = proven.is_some();
 
         // ----- Leaving early -----
         if !pv_node && !testing {
@@ -1482,7 +1495,7 @@ impl Worker {
             if depth >= probcut_depth()
                 && cut_node
                 && beta.abs() < MATE_IN_MAX
-                && !entry.is_some_and(|e| e.bound != BOUND_NONE && e.score < bar)
+                && ![entry, other.filter(|_| beside_use() & 2 != 0)].iter().flatten().any(|e| e.bound != BOUND_NONE && e.score < bar)
                 && (tt_move.is_none() || tt_move.is_noisy())
             {
                 let tt_noisy = if tt_move.is_noisy() { tt_move } else { Move::NONE };
@@ -1540,7 +1553,7 @@ impl Worker {
         let mut extension = 0;
         let mut gap = 0;
         if test_hash {
-            let e = entry.unwrap();
+            let e = proven.unwrap();
             let (short, score) = self.singular(pos, &e, depth, ply, cut_node, pv_node);
             if self.stopped {
                 return 0;
@@ -1724,12 +1737,18 @@ impl Worker {
                     if alpha.abs() < MATE_IN_MAX {
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
                     }
-                    if let Some(e) = child {
-                        if e.bound & BOUND_UPPER != 0 && -e.score > alpha {
-                            spared -= eff_child_good();
-                        } else if e.bound & BOUND_LOWER != 0 && -e.score <= alpha {
-                            spared += eff_child_bad();
-                        }
+                    let other = if child.is_some() && beside_use() & 16 != 0 {
+                        self.sh.tt.beside(next.table_key(), ply + 1)
+                    } else {
+                        None
+                    };
+                    let says = |side: u8, worse: bool| {
+                        [child, other].iter().flatten().any(|e| e.bound & side != 0 && (-e.score <= alpha) == worse)
+                    };
+                    if says(BOUND_UPPER, false) {
+                        spared -= eff_child_good();
+                    } else if says(BOUND_LOWER, true) {
+                        spared += eff_child_bad();
                     }
                 }
                 // Late moves are all about equally unlikely: past the first

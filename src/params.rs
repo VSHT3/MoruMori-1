@@ -298,6 +298,10 @@ params! {
     // other windows and depths: 12% of the nodes at 100,000 a move, 14% at
     // 400,000, go into questions that were answered before.
     tt_beside = 0, 0, 1;
+    // Where else the second result is asked, a bit each: for a move (1), the
+    // estimate of the node (2), the singular test (4), quiescence (8), the
+    // depth of a move by its child (16), and where the first is gone (32).
+    beside_use = 0, 0, 63;
     // The rounding of a leftover fraction of a ply is drawn anew in each
     // iteration: else a move with an unlucky draw is short of a ply for ever.
     f_turn = 0, 0, 1;

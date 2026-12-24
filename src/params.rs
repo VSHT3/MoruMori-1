@@ -485,6 +485,60 @@ params! {
     f_t_push7 = 0, 0, 1;
     // Quiescence: a capture that cuts after another failed teaches the history.
     f_t_learn = 0, 0, 1;
+    // ----- Rules on trial by their absence: at 1 the old rule is off -----
+    // Without the killer move: the histories may know by now what it knows.
+    f_z_killer = 0, 0, 1;
+    // Without the history by pawn structure: ordering hardly needs it (counted).
+    f_z_pawn_hist = 0, 0, 1;
+    // The move two plies back speaks for the one four plies back too.
+    f_z_four = 0, 0, 1;
+    // Without the history of the first plies, never shown to help.
+    f_z_low = 0, 0, 1;
+    // The swing of the evaluation teaches nothing: cutoffs and unanswered
+    // moves teach the same table.
+    f_z_swing = 0, 0, 1;
+    // A cutoff from the hash table teaches nothing: it was taught when searched.
+    f_z_hash_lesson = 0, 0, 1;
+    // Without the lesson for a quiet move that nothing answers, our youngest.
+    f_z_upset = 0, 0, 1;
+    // The correction by minor pieces is not read: that by all pieces covers it.
+    f_z_corr_minor = 0, 0, 1;
+    // The correction by the moves one and four plies back is not read.
+    f_z_corr_four = 0, 0, 1;
+    // The size of the correction moves no margin, ...
+    f_z_doubt_margin = 0, 0, 1;
+    // ... and gives late moves no depth. (Both together were tried once.)
+    f_z_doubt_depth = 0, 0, 1;
+    // Only whether the evaluation rises counts for depth, not how much.
+    f_z_trend = 0, 0, 1;
+    // The hash score of the position after a move does not change the depth of
+    // its first look: the evaluation there already does.
+    f_z_child = 0, 0, 1;
+    // Quiets past the sixteenth are judged by their own facts like the others.
+    f_z_last = 0, 0, 1;
+    // An expected cut node without a hash move is made shallower as a whole,
+    // not its late moves once more, ...
+    f_z_cut_blind = 0, 0, 1;
+    // ... or only its late moves, not the whole.
+    f_z_blind_ply = 0, 0, 1;
+    // A refuted node does not take the variation mark of its parent.
+    f_z_mark = 0, 0, 1;
+    // Fractions of a ply are rounded, not drawn by lot.
+    f_z_round = 0, 0, 1;
+    // No ply more or less for a node because its move was spared much.
+    f_z_hindsight = 0, 0, 1;
+    // The second look never goes a ply deeper; it still may go one less deep.
+    f_z_deeper = 0, 0, 1;
+    // Without razoring: futility leaves the same quiets out move by move.
+    f_z_razor = 0, 0, 1;
+    // A hash score from too little depth never cuts, however far above beta.
+    f_z_hash_far = 0, 0, 1;
+    // What a capture may lose no longer depends on its history.
+    f_z_see_hist = 0, 0, 1;
+    // No capture is left out as hopeless: its exchange alone decides.
+    f_z_capture_hope = 0, 0, 1;
+    // A score above beta is handed up whole, not pulled towards beta.
+    f_z_high_pull = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

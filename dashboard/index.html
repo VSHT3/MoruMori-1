@@ -1595,7 +1595,7 @@ function liveSentence() {
   if (!live.checked) return 'Asking ccrl.live…'
   if (running.length) return 'MoruMori-1 ' + names(running.map(g => (outcome(g) == null ? `is playing ${isOurs(g.white) ? 'White' : 'Black'} against ` : `has just ${{1: 'won against', .5: 'drawn with', 0: 'lost to'}[outcome(g)]} `) + rivalOf(g) + ' in ' + g.site)) + '.'
   const idle = 'MoruMori-1 is not playing at the moment.'
-  if (!last) return idle
+  if (!last || !live.listed) return idle
   return `${idle} Its last game ended ${ago(last.time)} (${moment(last.time)})` + (outcome(last) == null ? `, against ${rivalOf(last)}.` : `: it ${verb[outcome(last)]} ${rivalOf(last)}.`)
 }
 function say(text) { if ($('lsay').textContent !== text) $('lsay').textContent = text }
@@ -1614,7 +1614,7 @@ async function pollLive() {
     }
     say(liveSentence())
     // No game of ours is on: put the last one on the board.
-    if (!live.running.length && !chosen && !live.away) {
+    if (!live.running.length && live.listed && !chosen && !live.away) {
       const last = lastGame()
       if (last && last.id !== loaded?.id) load(last.id)
     }

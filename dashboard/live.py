@@ -247,8 +247,9 @@ class Live:
                 self.thread.start()
             games = [{k: v for k, v in g.items() if k not in ('pgn_at', 'tried')} for g in self.running.values()]
             events = [self.report(e) for e in self.events.values() if e.files]
+            listed = all(e.due['list'] for e in self.events.values())  # each list was asked for at least once
         events.sort(key=lambda e: (e['on'], e['games'][0]['time']), reverse=True)
-        return dict(checked=bool(self.checked), away=self.away, retry=AWAY, running=games, events=events)
+        return dict(checked=bool(self.checked), away=self.away, retry=AWAY, running=games, events=events, listed=listed)
 
     def report(self, event):
         games = []
@@ -345,7 +346,7 @@ class Live:
             self.running = running
         for event in self.events.values():
             if event.slug in on and not event.on:
-                event.due = dict.fromkeys(event.due, 0.0)
+                event.due = {job: min(due, time.monotonic()) for job, due in event.due.items()}
             event.on = event.slug in on
 
     def tables(self, now):

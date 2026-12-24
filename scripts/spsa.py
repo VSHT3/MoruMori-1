@@ -145,7 +145,7 @@ def play(host, cpu, args, point, pgn, config):
     for side in ("plus", "minus"):
         cmd += ["-engine", f"cmd={host.engine}", f"name={side}"] + [f"option.{k}={v}" for k, v in point[side].items()]
     limit = [f"nodes={args.nodes}"] if args.nodes else [f"tc={args.tc}", f"timemargin={args.timemargin}"]
-    cmd += ["-each", *limit, f"option.Hash={args.hash}", "option.Threads=1", *opts,
+    cmd += ["-each", *limit, f"option.Hash={args.hash}", *([] if "Threads" in args.fixed else ["option.Threads=1"]), *opts,
             "-openings", f"file={host.book}", "format=epd", "order=sequential", f"start={point['opening']}",
             "-games", "2", "-rounds", str(args.pairs), "-repeat", *ADJUDICATION,
             "-concurrency", "1", "-recover", "-ratinginterval", "0", "-srand", str(point["k"] + 1),

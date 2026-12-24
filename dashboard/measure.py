@@ -18,6 +18,8 @@ NET = ROOT / 'nets/MoruMori-1.nnue'
 # Second layer of a format 3 network (L2 in src/nnue_sparse.rs) and threat features per view (src/threats.rs).
 L2 = 32
 THREATS = 59808
+# Pawn-pair features per view by the rank distance R that they reach (src/pawn_pairs.rs).
+PAWN_PAIRS = {1: 608, 2: 960, 3: 1224, 4: 1400, 5: 1488}
 
 
 def network():
@@ -36,10 +38,13 @@ def network():
     else:
         # docs/netformat.md: 8-bit input weights, 16-bit biases, then per bucket
         # HIDDEN -> L1 -> L2 -> 1 (8-bit weights, 32-bit biases, 16-bit last layer),
-        # then the 8-bit threat rows if header word 13 says so, word 14 wide.
+        # then the 8-bit threat rows if header word 13 says so, word 14 wide, and
+        # as wide the pawn-pair rows if its bit 8 is set (bits 9-11: R, 0 for 5).
         L1, outputs = outputs >> 16 or 16, outputs & 0xffff
         threats, width = struct.unpack_from('<2I', raw, 56)
         features = THREATS if threats else 0
+        if threats >> 8 & 1:
+            features += PAWN_PAIRS[threats >> 9 & 7 or 5]
         rows = features * (width or hidden)
         head = L1 * hidden + L1 + L2 * 2 * L1 + L2 + L2 + 1
         head_bytes = L1 * hidden + 4 * L1 + L2 * 2 * L1 + 4 * L2 + 2 * L2 + 4

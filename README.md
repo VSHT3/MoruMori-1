@@ -23,11 +23,12 @@ of about **3715** on the CCRL Blitz list. CCRL has not tested this version yet.
 Version 0.3.0 scored the same in that test. In 2,000 games against it another
 early build of 0.3.1 won 571, drew 886 and lost 543. So 0.3.1 is about as
 strong. What is new is mostly how well it works with chess apps: it can show
-several lines, think on your time, and copes with slow apps.
+several lines, think while you think, and cope with slow apps.
 
 ## Play against it
 
-You need [Rust](https://rustup.rs) and git.
+You need [Rust](https://rustup.rs) and git
+([help for Windows, Mac and Linux](docs/using.md)).
 
 ```
 git clone https://github.com/VSHT3/MoruMori-1

@@ -71,6 +71,7 @@ fn main() {
         Some("datagen") => datagen::run(&args[1..]),
         Some("openings") => datagen::openings(),
         Some("openings2") => datagen::openings2(&args[1..]),
+        Some("luck") => search::luck::run(&args[1..]),
         Some("relabel") => relabel::run(&args[1..]),
         Some("review") => {
             if let Err(e) = review::run(&args[1..]) {

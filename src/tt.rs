@@ -226,6 +226,21 @@ impl TT {
         self.age.store(0, Relaxed);
     }
 
+    /// A copy of the table, and the way back; `bare` leaves out what results
+    /// say (score, bound, depth) and keeps moves and evaluations.
+    pub fn save(&self, to: &mut Vec<[u64; 2]>) {
+        to.clear();
+        to.extend(self.buckets.iter().flat_map(|b| &b.0).map(|e| [e[0].load(Relaxed), e[1].load(Relaxed)]));
+    }
+
+    pub fn load(&self, from: &[[u64; 2]], bare: bool) {
+        for (e, &[key, data]) in self.buckets.iter().flat_map(|b| &b.0).zip(from) {
+            let kept = if bare && data != 0 { data & !(0xFFFF << 16 | 0x3FF << 48) | 1 << 63 } else { data };
+            e[0].store(key ^ data ^ kept, Relaxed);
+            e[1].store(kept, Relaxed);
+        }
+    }
+
     pub fn new_search(&self) {
         self.age.store((self.age.load(Relaxed) + 1) & AGE_MASK, Relaxed);
     }

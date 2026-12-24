@@ -314,6 +314,16 @@ params! {
     f_qs_recapture = 0, 0, 1;
     // Independent searches that share a fixed number of nodes and vote.
     heads = 1, 1, 6;
+    // At the root the leader may have been unlucky this time: another move has
+    // to beat the mean of its scores now and an iteration ago (`lead_now`
+    // percent for now), not only the one of now.
+    f_u_lead = 0, 0, 1;
+    lead_now = 30, 0, 100;
+    // The lots of `plies` move on with every iteration, so that no position is
+    // rounded the same way for a whole search.
+    f_u_renew = 0, 0, 1;
+    // Every thread draws lots of its own.
+    f_u_own = 0, 0, 1;
     // Which ten bits of the hash draw the lots of `plies`.
     draw = 0, 0, 5;
 }

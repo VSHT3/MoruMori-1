@@ -78,6 +78,9 @@ fn plies(effort: i32, hash: u64) -> i32 {
     (effort + (hash & 1023) as i32) >> 10
 }
 
+#[path = "luck.rs"]
+pub mod luck;
+
 /// State shared by all search threads.
 pub struct Shared {
     pub tt: TT,
@@ -306,6 +309,8 @@ pub struct Worker {
     luck: u32,
     /// The further searches of `several`.
     others: Vec<Worker>,
+    /// What the lab of luck changes and writes down (`luck.rs`).
+    lab: luck::Lab,
     pub nodes: u64,
     seldepth: usize,
     root_depth: i32,
@@ -315,6 +320,11 @@ pub struct Worker {
     /// best move that an unfinished iteration found.
     root_score: i32,
     root_pv: Vec<Move>,
+    /// Added to the lots of `plies` (`f_u_renew`, `f_u_own`).
+    turn: u64,
+    /// The best move of the iteration before and its score.
+    leader: Move,
+    lead: i32,
     /// Root moves left out: those that `searchmoves` does not name, and those
     /// of the better lines while a further one is searched. The root is then
     /// searched as if they did not exist, and tells the hash table and the
@@ -899,6 +909,7 @@ impl Worker {
             root_nodes: vec![0; 4096],
             luck: 10 * draw() as u32,
             others: Vec::new(),
+            lab: Default::default(),
             nodes: 0,
             seldepth: 0,
             root_depth: 0,
@@ -906,6 +917,9 @@ impl Worker {
             root_best: Move::NONE,
             root_score: 0,
             root_pv: Vec::with_capacity(PV_W),
+            turn: 0,
+            leader: Move::NONE,
+            lead: 0,
             barred: Vec::new(),
             first: Move::NONE,
             held: None,
@@ -940,8 +954,9 @@ impl Worker {
         if let Some(value) = eval::mating_a_lone_king(pos) {
             return value;
         }
+        let shake = self.lab.shake(pos.hash);
         match nnue::network() {
-            Some(net) => self.nnue.evaluate(net, pos, ply),
+            Some(net) => self.nnue.evaluate(net, pos, ply) + shake,
             None => eval::evaluate(pos),
         }
     }
@@ -1401,6 +1416,10 @@ impl Worker {
         }
         self.seldepth = self.seldepth.max(ply);
         let root = ply == 0;
+        if self.nodes >= self.lab.flip && !root {
+            self.lab.flip = u64::MAX;
+            depth += 1;
+        }
         let pv_node = beta - alpha > 1;
         let in_check = pos.in_check();
         let s = ply + SS;
@@ -1757,6 +1776,8 @@ impl Worker {
         let mut seen = 0usize;
         let mut tried = 0usize;
         let mut raised = 0;
+        // The bar for the other root moves lies above the leader's score.
+        let mut held = false;
         // The most a quiet among the first `eff_last` moves was spared for
         // what is known of itself: later ones are spared no more than that.
         let mut most_own = i32::MIN;
@@ -1861,7 +1882,7 @@ impl Worker {
             let first = mv == tt_move && test_hash;
             let mut new_depth = depth - 1;
             if first {
-                new_depth += plies(extension, next.hash >> self.luck);
+                new_depth += plies(extension, self.lab.lot((next.hash >> self.luck).wrapping_add(self.turn), ply, depth, pv_node));
             }
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
@@ -1898,7 +1919,7 @@ impl Worker {
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
-                let d = plies(look, next.hash >> self.luck).max(1);
+                let d = plies(look, self.lab.lot((next.hash >> self.luck).wrapping_add(self.turn), ply, depth, pv_node)).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
@@ -1925,9 +1946,12 @@ impl Worker {
             }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
+                if seen == 1 || score > alpha {
+                    self.lab.events.push((self.root_depth, mv, score, self.nodes, alpha, beta));
+                }
             }
 
-            if score > best_score {
+            if score > best_score && (!held || score > alpha) {
                 best_score = score;
                 if score > alpha {
                     best_move = mv;
@@ -1945,6 +1969,13 @@ impl Worker {
                     if score >= beta {
                         break;
                     }
+                }
+            }
+            if f_u_lead() != 0 && root && seen == 1 && score > alpha_before && mv == self.leader && !partial {
+                let usual = (score * lead_now() + self.lead * (100 - lead_now())) / 100;
+                if usual > score {
+                    alpha = alpha.max(usual).min(beta - 1);
+                    held = true;
                 }
             }
             if mv != best_move {
@@ -2132,9 +2163,11 @@ impl Worker {
         self.stopped = false;
         self.nmp_min_ply = 0;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
-        self.hist.low.fill(0);
+        if self.lab.resume.is_none() {
+            self.hist.low.fill(0);
+        }
         self.null_floor = 0;
-        if hist_keep() < 100 {
+        if hist_keep() < 100 && self.lab.resume.is_none() {
             for e in &mut self.hist.main {
                 *e = (*e as i32 * hist_keep() / 100) as i16;
             }
@@ -2196,8 +2229,15 @@ impl Worker {
         // The first move of the last line printed.
         let mut printed = Move::NONE;
 
-        for depth in 1..=max_depth {
+        let from = self.lab.resume.map_or(1, |(depth, score, best)| {
+            (result.depth, result.score, result.best, self.root_best) = (depth, score, best, best);
+            depth + 1
+        });
+        for depth in from..=max_depth {
             self.root_depth = depth;
+            // Steps of the golden section share out the 1024 lots evenly.
+            self.turn = (f_u_renew() * depth * 633 + f_u_own() * self.id as i32 * 397) as u64;
+            (self.leader, self.lead) = if depth > 4 { (result.best, result.score) } else { (Move::NONE, 0) };
             let score = self.aspire(pos, depth, result.score, result.best);
             debug_assert_eq!(self.keys.len(), game_len);
             // A partly searched iteration still counts if it found a new best move.
@@ -2220,6 +2260,7 @@ impl Worker {
             }
             result.score = score;
             result.depth = depth;
+            self.lab.trace.push((depth, score, self.nodes, self.root_best));
             if wanted > 1 {
                 self.further_lines(pos, depth, score, wanted, &mut lines);
                 (result.best, result.score) = (lines[0].pv[0], lines[0].score);

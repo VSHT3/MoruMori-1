@@ -299,6 +299,9 @@ fn wipe(table: &[AtomicI16]) {
     table.iter().for_each(|e| e.store(0, Relaxed));
 }
 
+/// On cache lines of its own: workers stand side by side, and what one writes
+/// at every node must not take away the line where its neighbour reads.
+#[repr(align(128))]
 pub struct Worker {
     pub id: usize,
     pub sh: Arc<Shared>,

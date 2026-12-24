@@ -53,12 +53,11 @@ struct Piece: Identifiable, Equatable {
         kept.register(defaults: [Key.white: true, Key.level: Level.quick.rawValue])
         isWhite = kept.bool(forKey: Key.white)
         level = Level(rawValue: kept.integer(forKey: Key.level)) ?? .quick
-        played = (kept.string(forKey: Key.moves) ?? "").split(separator: " ").map(String.init)
-        if let board = engine.board(after: played) {
-            self.board = board
+        let moves = (kept.string(forKey: Key.moves) ?? "").split(separator: " ").map(String.init)
+        if let board = engine.board(after: moves) {
+            (self.board, played) = (board, moves)
         } else {
-            played = []
-            board = engine.board(after: [])!
+            (board, played) = (engine.board(after: [])!, [])
         }
         engine.heard = { [weak self] in self?.heard($0) }
         update()

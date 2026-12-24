@@ -886,6 +886,22 @@ class RecordFile:
         return out
 
 
+class PreparedFile:
+    """A file of rows as RecordFile.prepare gives them, shuffled beforehand (train/shuffle.py, --prepared)."""
+
+    extreme = noisy = unusable = skipped = 0
+
+    def __init__(self, path):
+        self.path, self.start = path, 0
+        self.rows = self.train = Path(path).stat().st_size // RECORD
+        self.held = np.empty((0, RECORD), np.uint8)
+
+    pieces = RecordFile.pieces
+
+    def prepare(self, first, last):
+        return read_records(self.path, first, last)
+
+
 class Loader:
     """Endless random loads of the training pieces, prepared in the background.
 
@@ -1350,6 +1366,10 @@ def main():
     ap.add_argument("--labelled", nargs="+", default=[], metavar="FILE",
                     help="those files of --data whose score field already holds what is to be learned (a "
                          "labeller's answer): no looking ahead and no --teacher for them, the rest as ever")
+    ap.add_argument("--prepared", metavar="HELD",
+                    help="the files of --data come from train/shuffle.py: rows with their targets, in random "
+                         "order, taken as they are; HELD is its held.bin. --lookahead, --held-out, --max-score and "
+                         "--labelled have done their work there already")
     ap.add_argument("--sigmoid-scale", type=float, default=SCALE,
                     help="centipawns per unit when scores are squashed for the loss; larger values "
                          "put more weight on getting big advantages right")
@@ -1461,8 +1481,12 @@ def main():
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     # Every file is gone through once here (RecordFile), several at a time: one after the
     # other, a list of 1,600 files kept the card waiting for 20 minutes.
-    with ThreadPoolExecutor(SCANS) as pool:
-        files = list(pool.map(lambda path: RecordFile(path, args, Path(args.out).parent), args.data))
+    if args.prepared:
+        files = [PreparedFile(path) for path in args.data]
+        files[0].held = np.fromfile(args.prepared, dtype=np.uint8).reshape(-1, RECORD)
+    else:
+        with ThreadPoolExecutor(SCANS) as pool:
+            files = list(pool.map(lambda path: RecordFile(path, args, Path(args.out).parent), args.data))
     if args.card_lock:
         print(f"files read; waiting for {args.card_lock}", flush=True)
         while args.card_after and not Path(args.card_after).exists():
@@ -1641,7 +1665,7 @@ def main():
         aim = torch.sigmoid(score / k)
         if teach:
             w = args.teacher_weight
-            if args.labelled:
+            if args.labelled or args.prepared:
                 w = w * ((rec[:, 27] & LABELLED_FLAG) == 0).float()
             aim = (1 - w) * aim + w * torch.sigmoid(teacher_eval(rec, (us, them, bucket), score) / k)
         target = (1 - weight) * aim + weight * result
@@ -1662,7 +1686,7 @@ def main():
             parts, scores = [], []
             for i in range(0, n_val, SLICE):
                 chunk = val[i: i + SLICE]
-                if args.labelled:
+                if args.labelled or args.prepared:
                     chunk = chunk[(chunk[:, 27] & LABELLED_FLAG) == 0]
                     if not len(chunk):
                         continue

@@ -182,7 +182,9 @@ class Belief:
     """What the games say of all effects: a mixture over the spreads T and U, each weighed by how
     well it foretells the results."""
     MEAN_SD = 2.0
-    FADE_SD = 0.1
+    # Every build of the games has some 3/8 of the switches on, and none has all off: what a set
+    # is worth over all off is an extrapolation that hangs on e. This much is thought possible.
+    FADE_SD = 0.02
     DRIFTS = (0.05, 0.5, 1, 2)
     # Small rules rarely give each other more than a part of what they are worth
     # alone, and the games can hardly tell: U is thought to be about this.
@@ -202,8 +204,9 @@ class Belief:
         # g_ij is little beside its prior: taken as orthogonal. Only the weight
         # of each U feels the overlap of so many; it gets the next term of the
         # expansion in U^2 (`overlap`), its trace from random vectors.
-        size, cross, right_z = (z ** 2).sum(0), x.T @ z, z.T @ y
-        alone = z.T @ (y - x @ np.linalg.lstsq(x, y, rcond=None)[0])
+        # (Everything beside `z` is brought to its precision: numpy is very slow at mixing two.)
+        size, cross, right_z = (np.float64(v) for v in ((z ** 2).sum(0), np.float32(x.T) @ z, z.T @ np.float32(y)))
+        alone = z.T @ np.float32(y - x @ np.linalg.lstsq(x, y, rcond=None)[0])
         probes = np.random.default_rng(1).choice(np.array([-1, 1], z.dtype), (len(y), 32))
         square = ((z @ (z.T @ probes)) ** 2).sum() / probes.shape[1]
         overlap = (square - size @ size) / 4 - (((z @ alone) ** 2).sum() - size @ alone ** 2) / 2
@@ -384,7 +387,7 @@ def analyse(a):
 
     # Two switches together: one at a time on what the single effects leave.
     z, left = found["z"], found["left"]
-    size = (z ** 2).sum(0)
+    size, left = np.float64((z ** 2).sum(0)), np.float32(left)
     g = z.T @ left / size
     g_se = np.sqrt((z ** 2).T @ left ** 2) / size
     score = np.abs(g / g_se)

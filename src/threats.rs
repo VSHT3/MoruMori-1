@@ -645,7 +645,7 @@ pub struct Deltas {
 }
 
 /// Changes are written this many at a time, however few there are.
-const GROUP: usize = if cfg!(avx512) { 16 } else { 4 };
+const GROUP: usize = if cfg!(avx512) { 16 } else { 2 };
 
 impl Deltas {
     pub const fn new() -> Deltas {
@@ -660,9 +660,9 @@ impl Deltas {
 }
 
 /// Write `f(sq)` for every square of `set`, lowest first, to `list` from `n`
-/// on; returns the new length. Most sets have up to four squares, in no
-/// pattern a processor could learn: writing four whatever their number costs
-/// less than a mispredicted loop.
+/// on; returns the new length. Most sets have up to two squares, in no
+/// pattern a processor could learn: writing two whatever their number costs
+/// less than a mispredicted loop, and less than writing four.
 #[inline(always)]
 fn extend(list: &mut [Delta; MAX_DELTAS + GROUP], n: usize, mut set: u64, f: impl Fn(usize) -> u32) -> usize {
     let end = n + set.count_ones() as usize;

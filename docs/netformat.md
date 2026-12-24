@@ -48,7 +48,7 @@ in integers; the Rust engines run the layers after the first in floats.
   -> clamp 0..255 -> a[i] * a[i + HIDDEN/2], rounded / 512 -> HIDDEN/2 bytes, 0..127
   side to move's HIDDEN/2, then the other side's  (HIDDEN bytes)
   -> L1: HIDDEN -> 16, i8 weights in 64ths, only the non-zero 4-byte blocks
-  -> [min(127, round(y^2 / 520192)), clamp(round(y / 64), 0, 127)]   (32 bytes)
+  -> [min(127, round(y^2 / 2^19)), clamp(round(y / 64), 0, 127)]   (32 bytes)
   -> L2: 32 -> 32, i8 weights in 64ths -> clamp(round(y / 64), 0, 127)
   -> L3: 32 -> 1, i16 weights in 1024ths, + 16 x L1 output 15 (skip)
   -> x out_scale / 2^20 / 127 = centipawns
@@ -89,8 +89,9 @@ Choices and reasons:
   bench node count does not depend on the CPU, as in format 2. Integer
   units: activations in 127ths, L1/L2 weights in 64ths (sums in 8128ths),
   L3 weights in 1024ths (output in 127 x 1024ths); the skip term is L1's
-  last output times 16. The squared activation divides by 520192 = 8128 x
-  64 exactly, so the float model's scales are all exactly 1.
+  last output times 16. The squared activation is a shift by 19 bits, y^2 x
+  126.0078 / 127; the float model has the same factor (`SQUARE_SCALE`), all
+  its other scales are exactly 1.
 - **Output size** (`--pin-scale`) is a multiplier in the header (word 12:
   centipawns per unit in 1024ths) rather than folded into weights, so pinning
   does not touch the 8-bit layers.
@@ -112,6 +113,30 @@ Choices and reasons:
   Header word 13 says that a file has threat rows, word 14 how wide they are;
   they follow the format-3 body.
 
+## Finer steps
+
+Bit 12 of header word 13 (`train.py --fine-head`, or `train/fine_steps.py`
+for a finished file; constant `FINE` in the engine) changes how the layers
+after the first count, not their weights:
+
+| | without | with |
+|---|---|---|
+| L2's inputs, a 1 is | 127 | 16,256 (squares: shift by 12 bits; the others: 2 y) |
+| L2's sums | i32, 8128ths | i32, 1,040,384ths |
+| L2's outputs, a 1 is | 127 (shift by 6) | 1,016 (shift by 10) |
+| last sum | 127 x 1024ths | 1016 x 1024ths |
+
+The file is the same but for the bit: the biases of L2 and L3 stay in the
+coarse units and the engine multiplies them by 128 and 8 as it loads them. A
+build reads one of the two kinds, the one it bundles, and names the other
+when it refuses it. Without the bit nothing changes, in the file or in the
+machine code's results.
+
+L2's inputs then need 16 bits. x86 multiplies pairs of them with weights
+widened to 16 bits (`vpmaddwd`, `vpdpwssd`); NEON takes them as 128 x high +
+low, two numbers of seven bits, and runs the kernel for bytes on both. What
+it wins and costs: `EXPERIMENTS.md`, "What the integers cost, stage by stage".
+
 ## File format 3
 
 64-byte header as format 2 (`MGNA`, version 3, `HIDDEN`, input buckets,
@@ -120,7 +145,8 @@ centipawn per unit; the high 16 bits of word 3 hold the first layer's
 width L1, 16 or 32, 0 meaning 16; `train.py --l1`; word 13 = 2 if threat rows
 follow, else 0; word 14 = their width K, a multiple of 64, 0 meaning
 `HIDDEN`; bit 8 of word 13 is set if pawn-pair rows follow the threat rows,
-bits 9-11 are their rank distance R, 0 meaning 5), then: input weights
+bits 9-11 are their rank distance R, 0 meaning 5; bit 12 means finer steps, see
+above), then: input weights
 `i8 [buckets x 768][HIDDEN]`, biases `i16 [HIDDEN]`, and for each output
 bucket: L1 weights `i8 [L1][HIDDEN]`, L1 biases `i32 [L1]`, L2 weights
 `i8 [32][2 L1]`, L2 biases

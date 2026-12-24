@@ -27,6 +27,9 @@
 // Bits 9-11 of word 13 are their rank distance R (1-5; 0 means 5, any two
 // ranks), which fixes PAIR_RANKS; MORUMORI_PAIR_RANKS sets it for made-up
 // rows (default 5).
+//
+// Bit 12 of word 13 (FINE) says that the layers after the first count in
+// finer steps (docs/netformat.md, "Finer steps"). The weights are the same.
 use std::path::PathBuf;
 
 const DEFAULT: &str = "nets/MoruMori-1.nnue";
@@ -65,6 +68,8 @@ fn main() {
     let mut pawn_pairs = false;
     // Bits 9-11: their rank distance, 0 for 5 (all).
     let mut pair_ranks = 0;
+    // Bit 12: finer steps after the first layer.
+    let mut fine = false;
     // Header word 14: the width K of the threat rows, which reach the first K
     // numbers of each side's accumulator; 0 means all of them (HIDDEN), as in
     // every file written before the word existed.
@@ -85,10 +90,12 @@ fn main() {
         threat_set = word(13) & 0xFF;
         pawn_pairs = word(13) >> 8 & 1 == 1;
         pair_ranks = word(13) >> 9 & 7;
+        fine = word(13) >> 12 & 1 == 1;
+        assert!(!fine || version == 3, "{} asks for finer steps, which only format 3 has", path.display());
         assert!(threat_set == 0 || (version == 3 && threat_set == 2), "{} has threat input set {threat_set}, this source reads set 2 in format 3", path.display());
         assert!(
-            word(13) >> 12 == 0 && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
-            "{} has header word 13 = {:#x}, this source reads 0, 2 and 0x102 with a rank distance 0-5 in bits 9-11",
+            word(13) >> 13 == 0 && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
+            "{} has header word 13 = {:#x}, this source reads 0, 2 and 0x102 with a rank distance 0-5 in bits 9-11, and bit 12",
             path.display(),
             word(13)
         );
@@ -179,7 +186,9 @@ fn main() {
          /// Pawn pairs are at most PAIR_RANKS ranks apart (header word 13 bits\n\
          /// 9-11; 0 there means 5, any two ranks of 2-7).\n\
          #[cfg_attr(not(pawn_pairs), allow(dead_code))]\n\
-         pub const PAIR_RANKS: usize = {pair_ranks};\n"
+         pub const PAIR_RANKS: usize = {pair_ranks};\n\
+         /// The layers after the first count in finer steps (header word 13 bit 12).\n\
+         pub const FINE: bool = {fine};\n"
     );
     std::fs::write(out, text).unwrap();
 }

@@ -48,6 +48,9 @@ const THREAT_SET: u32 = 2;
 /// 9-11: their rank distance (1-5; 0 means 5, any two ranks of 2-7).
 #[cfg_attr(not(pawn_pairs), allow(dead_code))]
 const PAWN_PAIRS: u32 = 1 << 8;
+/// Bit 12 of header word 13: the layers after the first count in finer steps
+/// (`sparse::STEPS`).
+const FINE_STEPS: u32 = 1 << 12;
 /// Header word 13 with this build's pawn pairs.
 #[cfg(all(pawn_pairs, test))]
 const PAIR_WORD: u32 = THREAT_SET | PAWN_PAIRS | if PAIR_RANKS == 5 { 0 } else { (PAIR_RANKS as u32) << 9 };
@@ -189,9 +192,16 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     // in bit 8 whether pawn-pair rows follow those, in bits 9-11 their rank
     // distance.
     let (threat_set, pairs, ranks) = (word(13) & 0xFF, word(13) & PAWN_PAIRS != 0, word(13) >> 9 & 7);
-    if word(13) >> 12 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
+    if (word(13) & FINE_STEPS != 0) != FINE {
         return Err(format!(
-            "network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x} with a rank distance 0-5 in bits 9-11)",
+            "the network's later layers count in {} steps, this build's in {}: build the engine with it bundled (MORUMORI_BUNDLE=<file>)",
+            if FINE { "coarse" } else { "fine" },
+            if FINE { "fine" } else { "coarse" }
+        ));
+    }
+    if word(13) >> 13 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
+        return Err(format!(
+            "network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x} with a rank distance 0-5 in bits 9-11, and bit 12)",
             word(13),
             THREAT_SET | PAWN_PAIRS
         ));

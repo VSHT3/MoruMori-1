@@ -59,6 +59,11 @@ L3_CLIP = 32767 / 1024
 # The engine squares a first-layer output y (in 8128ths) as (y^2 + 2^18) >> 19:
 # y^2 times this in 127ths.
 SQUARE_SCALE = 8128 ** 2 / 2 ** 19 / 127
+# --fine-head: the second layer's inputs count in 16256ths and its outputs in
+# 1016ths instead of 127ths, 128 and 8 times finer (docs/netformat.md, "Finer
+# steps"). Same weights, same file but for this bit of header word 13.
+FINE_IN, FINE_OUT = 128, 8
+FINE_STEPS = 1 << 12
 # Threat rows are clipped harder than piece rows, so that no accumulator can
 # leave 16 bits however many threats a position has: a view has at most 240
 # (30 pieces that are not kings, 8 each), and 256 x 100 + 32 x 127 leaves room
@@ -92,6 +97,7 @@ def king_bucket_layouts():
 class Net(torch.nn.Module):
     ft_clip = FT_CLIP
     qat_inputs = False  # --qat-inputs, SparseNet only
+    fine_head = False   # --fine-head, SparseNet only
 
     def __init__(self, hidden, king_buckets, shared=False):
         super().__init__()
@@ -328,14 +334,15 @@ class SparseNet(Net):
         a, b = a.clamp(0, 1), b.clamp(0, 1)
         x = self.rounded(torch.cat((a[:, :h] * a[:, h:], b[:, :h] * b[:, h:]), dim=1), 127)
         rows = torch.arange(len(x), device=x.device)
+        steps_in, steps_out = (127 * FINE_IN, 127 * FINE_OUT) if self.fine_head else (127, 127)
         # Every bucket's layer at once, then each position's own.
         w1, b1 = self.rounded(self.l1_w, 64), self.rounded(self.l1_b, 127 * 64)
         y1 = torch.addmm(b1, x, w1.t()).view(-1, OUTPUT_BUCKETS, self.n1)[rows, bucket]
-        x2 = self.rounded(torch.cat(((y1 * y1 * SQUARE_SCALE).clamp(max=1), y1.clamp(0, 1)), dim=1), 127)
+        x2 = self.rounded(torch.cat(((y1 * y1 * SQUARE_SCALE).clamp(max=1), y1.clamp(0, 1)), dim=1), steps_in)
         w2, b2 = self.rounded(self.l2_w, 64), self.rounded(self.l2_b, 127 * 64)
         y2 = torch.addmm(b2, x2, w2.t()).view(-1, OUTPUT_BUCKETS, L2)[rows, bucket]
         w3 = self.rounded(self.l3_w, 1024).view(OUTPUT_BUCKETS, L2)[bucket]
-        out = (self.rounded(y2.clamp(0, 1), 127) * w3).sum(1) + self.l3_b[bucket] + y1[:, -1]
+        out = (self.rounded(y2.clamp(0, 1), steps_out) * w3).sum(1) + self.l3_b[bucket] + y1[:, -1]
         if activity:
             # The mean product: the engine's first layer costs in proportion
             # to the products that are not zero (--sparsity).
@@ -437,10 +444,12 @@ class SparseNet(Net):
             l1_w=q(self.l1_w, 64).reshape(n, self.n1, h), l1_b=q(self.l1_b, 127 * 64).reshape(n, self.n1),
             l2_w=q(self.l2_w, 64).reshape(n, L2, 2 * self.n1), l2_b=q(self.l2_b, 127 * 64).reshape(n, L2),
             l3_w=q(self.l3_w, 1024).reshape(n, L2), l3_b=q(self.l3_b, 127 * 1024),
-            scale=int(round(SCALE * self.factor.item() * 1024)))
+            scale=int(round(SCALE * self.factor.item() * 1024)), fine=self.fine_head)
         assert np.abs(p["ft_w"]).max() <= 127 and 32 * 127 + np.abs(p["ft_b"]).max() <= 32767
         assert max(np.abs(p[k]).max() for k in ("l1_w", "l2_w")) <= 127 and np.abs(p["l3_w"]).max() <= 32767
         assert max(np.abs(p[k]).max() for k in ("l1_b", "l2_b", "l3_b")) < 2 ** 28
+        # The engine keeps these two in the finer steps.
+        assert not self.fine_head or max(np.abs(p["l2_b"]).max() * FINE_IN, np.abs(p["l3_b"]).max() * FINE_OUT) < 2 ** 28
         assert 1 <= p["scale"] <= 1 << 22
         if self.th_w is not None:
             p["th_w"] = q(self.th_w[: TH.FEATURES], QA)
@@ -470,13 +479,15 @@ class SparseNet(Net):
         ).tobytes()
         header[20:52] = bytes(self.king_buckets)
         header[52:56] = np.array([p["scale"]], dtype="<u4").tobytes()
+        word13 = FINE_STEPS if p.get("fine") else 0
+        width = 0
         if "th_w" in p:
             width = 0 if self.threat_hidden == self.hidden else self.threat_hidden
-            word13 = THREAT_SET
+            word13 |= THREAT_SET
             if "pp_w" in p:
                 ranks = self.pawn_pairs
                 word13 |= PAWN_PAIRS | (0 if ranks == PP.ALL_RANKS else ranks << 9)
-            header[56:64] = np.array([word13, width], dtype="<u4").tobytes()
+        header[56:64] = np.array([word13, width], dtype="<u4").tobytes()
         with open(path, "wb") as f:
             f.write(header)
             f.write(p["ft_w"].astype("i1").tobytes())
@@ -1003,6 +1014,13 @@ def integer_eval_sparse(net, p, rec):
     x = np.concatenate(x)
     ob = min((n - 2) // 4, OUTPUT_BUCKETS - 1)
     y1 = p["l1_w"][ob] @ x + p["l1_b"][ob]
+    if p.get("fine"):
+        square = (np.clip(y1, -16383, 16383) ** 2 + (1 << 11)) >> 12
+        x2 = np.concatenate((np.minimum(square, 127 * FINE_IN), np.clip(2 * y1, 0, 127 * FINE_IN)))
+        y2 = p["l2_w"][ob] @ x2 + FINE_IN * p["l2_b"][ob]
+        total = int(np.clip((y2 + 512) >> 10, 0, 127 * FINE_OUT) @ p["l3_w"][ob])
+        total += FINE_OUT * (int(p["l3_b"][ob]) + 16 * int(y1[-1]))
+        return trunc_div(total * p["scale"], 127 * FINE_OUT * 1024 * 1024)
     square = (np.clip(y1, -16383, 16383) ** 2 + (1 << 18)) >> 19
     x2 = np.concatenate((np.minimum(square, 127), np.clip((y1 + 32) >> 6, 0, 127)))
     y2 = p["l2_w"][ob] @ x2 + p["l2_b"][ob]
@@ -1268,6 +1286,9 @@ def main():
     ap.add_argument("--l1", type=int, default=L1, choices=(16, 32),
                     help="with --arch sparse, the width of the first layer after the products (the engine "
                          "reads it from the header)")
+    ap.add_argument("--fine-head", action="store_true",
+                    help="with --arch sparse, finer steps for the second layer's inputs and outputs "
+                         "(docs/netformat.md, 'Finer steps'); the engine must be built with such a network")
     ap.add_argument("--qat-inputs", action="store_true",
                     help="with --qat, the first layer (piece and threat rows) computes with weights rounded to "
                          "the engine's 1/255 steps as well. Rounding them only at export moves the evaluation "
@@ -1470,6 +1491,8 @@ def main():
         sys.exit("--threat-hidden needs --threats and a multiple of 64 no larger than --hidden")
     if args.l1 != L1 and args.arch != "sparse":
         sys.exit("--l1 needs --arch sparse")
+    if args.fine_head and args.arch != "sparse":
+        sys.exit("--fine-head needs --arch sparse")
     if args.qat_inputs and (args.arch != "sparse" or not args.qat):
         sys.exit("--qat-inputs needs --arch sparse and --qat")
     if args.revive and args.arch != "sparse":
@@ -1481,6 +1504,7 @@ def main():
     net = (SparseNet(args.hidden, layout, args.shared_inputs, args.threats, args.threat_hidden, args.l1, pair_ranks)
            if args.arch == "sparse" else ARCHS[args.arch](args.hidden, layout, args.shared_inputs)).to(device)
     net.qat_inputs = args.qat_inputs
+    net.fine_head = args.fine_head
     if args.score_input:
         # sigmoid(score / 170) predicts results about best, so start near SCALE / 170.
         net.score_w = torch.nn.Parameter(torch.full((OUTPUT_BUCKETS,), 2.0, device=device))

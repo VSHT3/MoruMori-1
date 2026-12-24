@@ -134,7 +134,7 @@ fn no_mate_after_the_fifty_moves() {
 /// not grow, and nothing of the last one is left in the evaluation.
 #[test]
 fn networks_replace_each_other() {
-    let bundled = concat!(env!("CARGO_MANIFEST_DIR"), "/nets/MoruMori-1.nnue");
+    let bundled = option_env!("MORUMORI_BUNDLED_NET").expect("a build with a network");
     let mut bytes = std::fs::read(bundled).unwrap();
     let middle = bytes.len() / 4;
     bytes[middle..middle + 100_000].reverse();

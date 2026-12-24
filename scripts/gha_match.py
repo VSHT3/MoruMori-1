@@ -63,7 +63,7 @@ import time
 
 WORKFLOW = "match.yml"
 NET_RELEASE = "nets-test"
-CLOCK_MS = 7000  # a side's clock in speed_ratio: three seats a board take under two minutes
+CLOCK_MS = 6000  # a side's clock in speed_ratio: three seats a board take under two minutes
 GAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "speed_games.txt")
 
 

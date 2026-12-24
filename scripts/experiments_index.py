@@ -73,6 +73,7 @@ BY_HAND = {
     "The ruler beside the top five": ("?", "measured"),
     "Which clock separates": ("?", "adopted"),
     "Cheaper pairs": ("?", "measured"),
+    "What `labc` does to the scale": ("?", "measured"),
     "Format-3 evaluation speed": ("measured", "adopted"),
     "Threat inputs v2: engine": ("?", "adopted"),
 }

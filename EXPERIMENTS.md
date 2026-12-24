@@ -451,6 +451,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Held-out set definition |  | measured |
 | `netlab`: ranking networks without games |  | adopted |
 | `relabel` and `labellab`: label quality offline |  | adopted |
+| `relabel` searched without castling rights | `fix/relabel-replay` | adopted |
+| What `labc` does to the scale by men, and what real games ask | `test/scale-by-men`, `f_men`, `--teacher-bucket-scale` | measured |
 | SPSA checked against known answers |  | adopted |
 | Steps and gains of our tunes |  | open |
 | Reduction weights between whole plies (rounding by the child's hash) |  | adopted |
@@ -6309,6 +6311,63 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   over 625; it does not reproduce look-ahead over plain labels.
 - Verdict: adopted as an instrument.
 - Code: `2157ca9`.
+
+### `relabel` searched without castling rights
+
+- Date: 2026-12-24. Found by a reader of Damián's side, measured by Alex's
+  agent (LabelCheck).
+- What and why: a record holds no castling rights, and `relabel` gave every
+  position none. Do labels made with it differ from the generator's?
+- Measured: 26,004 quiet rows of 181 whole games (v028, v030b) at 1,000
+  nodes, without rights against the rights the game gives back; error = squared
+  difference in winning chances (K = 100, x1e-4) from the recorded score.
+
+  | Who may castle | Rows | Shift without rights, White's view | Error with / without |
+  |---|---|---|---|
+  | nobody | 80.2% | -1.0 +/- 2.7 cp | 32.3 / 32.9 |
+  | only White | 4.7% | -14.4 +/- 4.4 cp | 32.1 / 71.4 |
+  | only Black | 4.9% | +16.1 +/- 4.3 cp | 35.6 / 71.6 |
+  | both | 10.2% | +0.5 +/- 1.8 cp | 27.4 / 36.3 |
+
+- Result: repaired. The tool plays every game again from its records and gives
+  each position its rights, en passant square, counter and history. Of
+  2,000,000 records of four generations 102 cannot be reached.
+- What it touched: both rescoring records ("Rescoring 0.2.5's 377M ...",
+  "Rescoring 0.2.4's 377M ..."), the deep labels of the last stage ("Deep-search
+  labels (20,000 nodes) ..."), and the 100,000-node judges made with `relabel` on
+  2026-12-24. Not the generator's own scores, and no position set taken from
+  games. In `rs026` a fifth of the rows had it: its verdict stands. In the first
+  every row had it: that match says nothing about good labels.
+- Verdict: adopted, a repair of a tool.
+- Code: `fix/relabel-replay`.
+
+### What `labc` does to the scale by men, and what real games ask
+
+- Date: 2026-12-24. Alex's agent (LabelCheck), on a find of Damián's side.
+- What and why: the labeller multiplies the score by 0.91 with 6 to 9 men and by
+  1.17 with 30 to 32, in every generation. v027 needed that. Do the others?
+- Measured: K = the score worth 73% in results, logistic fits by men; first rows
+  of 11 to 30 files a generation, 6,400 to 17,800 games each; own match games at
+  10+0.1 for the last line (10,264 games of the 1,024 wide networks).
+
+  | Men | 2-5 | 6-9 | 10-13 | 14-17 | 18-21 | 22-25 | 26-29 | 30-32 |
+  |---|---|---|---|---|---|---|---|---|
+  | look-ahead score, v027 | 100 | 112 | 106 | 94 | 94 | 93 | 84 | 79 |
+  | v028 | 77 | 88 | 93 | 92 | 89 | 90 | 91 | 88 |
+  | v029 | 71 | 78 | 83 | 85 | 84 | 83 | 85 | 86 |
+  | v030b | 116 | 87 | 81 | 83 | 82 | 80 | 81 | 80 |
+  | `labc`'s label, v027 | 95 | 102 | 101 | 91 | 94 | 99 | 95 | 94 |
+  | `labc`'s label, v028 | 76 | 80 | 88 | 89 | 90 | 95 | 102 | 103 |
+  | search score in real games | 163 | 118 | 96 | 89 | 82 | 74 | 70 | 66 |
+
+- Result: v028 and later are corrected twice, by 12 to 20% at the ends. But the
+  networks taught that way still give middlegame scores too small and endgame
+  scores too large for games at 400,000 nodes a move, so the second correction
+  points the right way.
+- Verdict: measured. The correction stays.
+- Code: `test/scale-by-men` (`f_men`, the evaluation scaled by men, off).
+- To extend: `f_men` 50 against 0 at 10+0.1. If it wins, the same factors as
+  `--teacher-bucket-scale`, not both.
 
 ### SPSA checked against known answers
 

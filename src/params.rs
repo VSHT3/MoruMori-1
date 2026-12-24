@@ -559,7 +559,7 @@ params! {
     // A ply back for the first eight replies to the best root move: the
     // refutation of the move we are about to play is worth the most.
     f_l_refute = 0, 0, 1;
-    // Half a ply back in the other nodes of the first two plies.
+    // Half a ply back in the null-window nodes of the first two plies.
     f_l_near_root = 0, 0, 1;
     // Half a ply back at deep nodes whose evaluation is within 20 of alpha.
     f_l_close = 0, 0, 1;
@@ -679,9 +679,9 @@ params! {
     f_z_blind_ply = 0, 0, 1;
     // A refuted node does not take the variation mark of its parent.
     f_z_mark = 0, 0, 1;
-    // Fractions of a ply are rounded, not drawn by lot. What shifts a first or a
-    // main-line move by less than half a ply (`f_x_lead`, `_near`, `_check`,
-    // `f_x_line_alone`, `_far`, `f_m_*`) then does nothing.
+    // Fractions of a ply are rounded, not drawn by lot. (Not where a rule shifts a
+    // first or a main-line move by less than half a ply: in the first night seven
+    // such rules did nothing beside this one.)
     f_z_round = 0, 0, 1;
     // No ply more or less for a node because its move was spared much.
     f_z_hindsight = 0, 0, 1;
@@ -689,9 +689,11 @@ params! {
     f_z_razor = 0, 0, 1;
     // A hash score from too little depth never cuts, however far above beta.
     f_z_hash_far = 0, 0, 1;
-    // What a capture may lose no longer depends on its history.
+    // Whether a capture is left out for what it loses no longer depends on its
+    // history. (Whether it waits behind the quiets still does.)
     f_z_see_hist = 0, 0, 1;
-    // A score above beta is handed up whole, not pulled towards beta.
+    // The best score of the moves searched is handed up whole, not pulled towards
+    // beta. (The cuts before the moves still pull theirs.)
     f_z_high_pull = 0, 0, 1;
     // ----- Draws and endings (switches) -----
     // A side with nothing but its king and at most one minor piece cannot win:
@@ -837,9 +839,6 @@ params! {
     // twice that number, also behind one without. (`f_p_count_good` ends the
     // quiets at the first without.)
     f_p_count_each = 0, 0, 1;
-    // Fractions of a ply are rounded in the first looks at late moves; elsewhere
-    // the lot goes on deciding. (`f_z_round` rounds smaller rules away.)
-    f_z_round_late = 0, 0, 1;
     // ----- What speaks against a result: parent, evaluation, hash score -----
     // A node that fails low with moves left out, against two or three of them, is
     // stored a ply shallower, ...

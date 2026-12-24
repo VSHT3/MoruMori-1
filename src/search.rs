@@ -188,6 +188,13 @@ fn spared_by_reply(last: Move, times: i32) -> i32 {
     }
 }
 
+/// The same for rules that move a whole depth by less than half a ply: rounded,
+/// they would do nothing.
+#[inline(always)]
+fn plies_by_lot(effort: i32, hash: u64) -> i32 {
+    (effort + (hash & 1023) as i32) >> 10
+}
+
 /// State shared by all search threads.
 pub struct Shared {
     pub tt: TT,
@@ -1031,7 +1038,7 @@ impl Picker {
             s += order_check() * at.danger.gives_check(pt, to) as i32;
             s += order_attack() * at.danger.attacks_dearer(pt, to) as i32;
             if let Some(low) = at.low {
-                s += hist_entry(&w.hist.low, low + m.from_to()) * hist_w_low() / 128;
+                s += hist_entry(&w.hist.low, low + m.from_to()) * hist_w_low() * (1 - f_z_low()) / 128;
                 // At the root: by the root of the share of all nodes the move
                 // took so far. What was hard to refute comes first again.
                 if f_n_root_effort() != 0 && low == 0 {
@@ -1543,7 +1550,8 @@ impl Worker {
             rows: self.cont_rows(ply),
             // Without the pawn history nothing is ever written to its first row.
             pawns: if f_z_pawn_hist() != 0 { 0 } else { (pos.pawn_hash as usize % PAWN_HIST) * 768 },
-            low: (ply < LOW_PLIES && f_z_low() == 0).then_some(ply * 4096),
+            // (`f_n_root_effort` orders the root by it as well.)
+            low: (ply < LOW_PLIES && (f_z_low() == 0 || ply == 0 && f_n_root_effort() != 0)).then_some(ply * 4096),
         }
     }
 
@@ -3375,14 +3383,14 @@ impl Worker {
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
                     }
                     known = child;
-                    if f_z_child() == 0 && let Some(e) = child {
+                    if let Some(e) = child {
                         if e.bound & BOUND_UPPER != 0 && -e.score > alpha {
-                            spared -= eff_child_good();
+                            spared -= eff_child_good() * (1 - f_z_child());
                             // Two in three of these beat alpha, of the others one in
                             // thirty: the reduced look would be searched for nothing.
                             good = f_rhash_sure() != 0;
                         } else if e.bound & BOUND_LOWER != 0 && -e.score <= alpha {
-                            spared += eff_child_bad();
+                            spared += eff_child_bad() * (1 - f_z_child());
                         }
                     }
                 }
@@ -3537,7 +3545,7 @@ impl Worker {
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
-                let mut d = if f_z_round_late() != 0 { (look + PLY / 2) / PLY } else { plies(look, next.hash) }.max(1);
+                let mut d = plies(look, next.hash).max(1);
                 // The fraction of a ply is a matter of chance. Where the table
                 // holds the move as refuted at the whole plies, the lot falls
                 // on them, and the look costs nothing.
@@ -3603,7 +3611,7 @@ impl Worker {
                         - 180 * f_x_lead_more()
                         - 270 * (f_x_lead_near_more() * near as i32);
                     if less != 0 {
-                        d = plies(d * PLY - less, next.hash).max(d.min(1));
+                        d = plies_by_lot(d * PLY - less, next.hash).max(d.min(1));
                     }
                 }
                 // The test said the others are nearly as good as this hash
@@ -3676,7 +3684,7 @@ impl Worker {
                         more += PLY / 8 * if stood { -f_m_stood() } else { f_m_young().max(2 * f_m_young_more()) };
                     }
                     // Never past this node's own depth.
-                    new_depth = plies(new_depth * PLY + more, next.hash).min(new_depth.max(depth));
+                    new_depth = plies_by_lot(new_depth * PLY + more, next.hash).min(new_depth.max(depth));
                 }
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
             }

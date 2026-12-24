@@ -741,7 +741,7 @@ params! {
     // ... and an eighth less in those that were.
     f_m_stood = 0, 0, 1;
     // ----- Order: quiets that answer the last move -----
-    // A quiet comes earlier if it uses what the last move stopped guarding,
+    // From depth 3 on a quiet comes earlier if it uses what the last move stopped guarding,
     // attacks the man that moved, or saves or guards a man that it has just
     // hit: good quiets do so about twice as often as bad ones (counted).
     f_h_answer = 0, 0, 1;

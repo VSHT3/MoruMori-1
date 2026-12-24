@@ -2847,7 +2847,8 @@ impl Worker {
         let killer = if f_killer() != 0 && f_z_killer() == 0 { self.stack[s].killer } else { Move::NONE };
         let mut picker = Picker::new(tt_move, killer, false);
         picker.hints.taken = named;
-        if f_h_answer() != 0 {
+        // (Counted from depth 3 on, where it also costs next to nothing.)
+        if f_h_answer() != 0 && depth >= 3 {
             picker.hints.last = previous.mv;
         }
         if f_o_unplayed() != 0 && self.stack[s - 2].wanted != self.stack[s - 2].mv {

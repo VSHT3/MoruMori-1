@@ -1569,6 +1569,8 @@ impl Worker {
         let mut first_tried = Move::NONE;
         let mut best_move = Move::NONE;
         let mut tried = 0;
+        // The last quiet evasion that failed, for `f_p_evasion`.
+        let mut vain = Move::NONE;
         let futility = static_eval + qs_fut();
         self.keys.push(pos.hash);
         while let Some(mv) = picker
@@ -1581,7 +1583,17 @@ impl Worker {
             if best > -MATE_IN_MAX {
                 if in_check {
                     // One sound evasion found: quiet alternatives rarely matter.
-                    if !mv.is_noisy() && tried >= 2 {
+                    let mut most = 2;
+                    // How many more are tried, the histories say.
+                    if f_p_evasion() != 0
+                        && !mv.is_noisy()
+                        && tried > 0
+                        && let Some(at) = &at
+                    {
+                        let said = self.quiet_history(pos, mv, at) - 5000 * f_x_swing() - 5500 * f_x_surprise();
+                        most = if said > 0 { 3 } else { 2 - (said < -hist_spare()) as i32 };
+                    }
+                    if !mv.is_noisy() && tried >= most {
                         break;
                     }
                 } else if f_x_qs_hash() == 0 || mv.is_noisy() || mv != tt_move {
@@ -1656,9 +1668,23 @@ impl Worker {
                                 learn(&mut self.hist.capt[i + 1], bonus);
                             }
                         }
+                        // And they learn from the evasion that cut after
+                        // another quiet one had failed.
+                        if f_p_evasion() != 0
+                            && !vain.is_none()
+                            && !mv.is_noisy()
+                            && let Some(at) = &at
+                        {
+                            let bonus = lesson(1, hist_mult(), hist_sub(), hist_max());
+                            self.learn_quiet(pos, mv, at, bonus);
+                            self.learn_quiet(pos, vain, at, -bonus);
+                        }
                         break;
                     }
                 }
+            }
+            if f_p_evasion() != 0 && in_check && !mv.is_noisy() {
+                vain = mv;
             }
         }
         self.keys.pop();
@@ -1904,7 +1930,17 @@ impl Worker {
                     let ours = pos.pieces[PAWN] & pos.colors[pos.stm];
                     margin -= 40 * (pos.piece_on(to) % 6 != PAWN && pawn_attacks(pos.stm ^ 1, to) & ours != 0) as i32;
                 }
-                let margin = margin.max(depth * 4);
+                let mut margin = margin.max(depth * 4);
+                // Near the leaves a smaller lead is enough where nothing cheaper
+                // attacks a piece of ours, and a larger one is asked elsewhere.
+                // (`f_c_rfp_hang` asks for the larger one itself.)
+                if f_p_rfp_calm() != 0 && depth <= 8 && (margin * 4 / 5..margin + 70).contains(&(eval - beta)) {
+                    margin = if Danger::new(pos).threatened == 0 {
+                        margin * 4 / 5
+                    } else {
+                        margin + 70 * (1 - f_c_rfp_hang())
+                    };
+                }
                 if eval - beta >= margin
                     // A lead that only the correction makes does not cut: the
                     // network itself must reach beta, or the hash table say so.
@@ -1945,6 +1981,8 @@ impl Worker {
             }
         }
         let mut at = None;
+        // The piece of ours that the reply to the null move took, as a bit.
+        let mut named = 0u64;
         let mut null_failed = false;
         if !pv_node && !in_check && !testing {
             // Razoring: so far behind that only tactics could help.
@@ -1983,7 +2021,13 @@ impl Worker {
                 self.stack[s].number = 0;
                 self.keys.push(pos.hash);
                 let floor = std::mem::replace(&mut self.null_floor, self.keys.len());
-                let mut score = -self.search(&next, -beta, -beta + 1, left, ply + 1, false);
+                // A ply less for the pass; where that cuts only just, the
+                // usual depth has to confirm it.
+                let thrift = (f_p_null_twice() != 0 && left >= 3) as i32;
+                let mut score = -self.search(&next, -beta, -beta + 1, left - thrift, ply + 1, false);
+                if thrift != 0 && !self.stopped && (beta..beta + 50).contains(&score) {
+                    score = -self.search(&next, -beta, -beta + 1, left, ply + 1, false);
+                }
                 self.null_floor = floor;
                 self.keys.pop();
                 if self.stopped {
@@ -2014,12 +2058,21 @@ impl Worker {
                         return score;
                     }
                 }
+                if f_p_null_names() != 0
+                    && let Some(e) = self.probe(&next, ply + 1)
+                    && e.bound & BOUND_LOWER != 0
+                    && e.mv.is_capture()
+                {
+                    named = bit(e.mv.to()) & pos.colors[pos.stm];
+                }
                 null_failed = true;
             }
 
             // ProbCut: a capture that beats beta by a margin at reduced depth
             // almost always beats beta at full depth.
-            let bar = beta + (probcut_margin() - probcut_better() * improving as i32).max(20);
+            // (`f_p_prob_sure`: by a smaller margin, at a ply more.)
+            let sure = f_p_prob_sure();
+            let bar = beta + (probcut_margin() - 50 * sure - probcut_better() * improving as i32).max(20);
             // Also where no cut was expected but the evaluation already reaches
             // beta: no null move is tried there, and a capture may prove it.
             let hopeful = f_c_prob_all() != 0 && (6..=12).contains(&depth) && static_eval >= beta;
@@ -2040,7 +2093,7 @@ impl Worker {
                     let next = self.play(pos, mv, ply);
                     self.stack[s].number = 0;
                     let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
-                    let d = (depth - 4).max(0);
+                    let d = (depth - 4 + sure).max(0);
                     if score >= bar && d > 0 {
                         score = -self.search(&next, -bar, -bar + 1, d, ply + 1, false);
                     }
@@ -2058,8 +2111,12 @@ impl Worker {
             }
         }
 
+        // The move of a node that failed low is a hint, not a proof: the node
+        // counts as one without a hash move (`f_p_closest`).
+        let hint = f_p_closest() != 0 && !pv_node && entry.is_some_and(|e| e.bound == BOUND_UPPER);
+        let blind = tt_move.is_none() || hint;
         // No hash move at a node expected to matter: search shallower first.
-        if depth >= 4 && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing {
+        if depth >= 4 && blind && (pv_node || cut_node && f_blind_ply() != 0) && !testing {
             depth -= 1;
         }
         // A variation node whose exact score is known from this depth already
@@ -2111,7 +2168,7 @@ impl Worker {
         // ----- The facts of the node, as effort spared to each of its moves -----
         let mut node = 0;
         node += eff_cut() * cut_node as i32;
-        node += eff_cut_blind() * (cut_node && tt_move.is_none()) as i32;
+        node += eff_cut_blind() * (cut_node && blind) as i32;
         node += eff_all() * !(cut_node || pv_node) as i32;
         node -= eff_in_check() * in_check as i32;
         // How much the node matters: it is, or was, on a principal variation.
@@ -2154,7 +2211,7 @@ impl Worker {
         // First looks that beat alpha here and were taken back by the second.
         let mut alarms = 0;
         // The piece of ours whose capture refuted an earlier move, as a bit.
-        let mut struck = 0u64;
+        let mut struck = named;
 
         let at = at.unwrap_or_else(|| self.lookup(pos, ply));
         self.stack[s].threats = at.danger.by_any;
@@ -2172,6 +2229,7 @@ impl Worker {
         let stuck = f_n_progress() != 0 && !in_check && pos.halfmove >= 10 && static_eval > 0;
         let killer = if f_killer() != 0 { self.stack[s].killer } else { Move::NONE };
         let mut picker = Picker::new(tt_move, killer, false);
+        picker.hints.taken = named;
         if f_o_unplayed() != 0 && self.stack[s - 2].wanted != self.stack[s - 2].mv {
             picker.hints.wanted = self.stack[s - 2].wanted;
         }
@@ -2209,6 +2267,8 @@ impl Worker {
         // Passing was not good enough, so the opponent threatens something:
         // half as many quiets again, as the answer may stand further back.
         let few = if f_c_null_failed() != 0 && null_failed { few * 3 / 2 } else { few };
+        // A quarter fewer; those the histories praise are tried all the same.
+        let few = if f_p_count_good() != 0 { few * 3 / 4 } else { few };
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
         self.keys.push(pos.hash);
@@ -2221,7 +2281,11 @@ impl Worker {
             // Captures searched before do not use up the count of the quiets:
             // they say nothing about how good the quiets are.
             let count = seen as i32 - f_c_count_quiets() * n_noisies as i32;
-            if quiet && count > few && prunable && best_score > -MATE_IN_MAX {
+            let praised = f_p_count_good() != 0
+                && quiet
+                && (few + 1..=2 * few).contains(&count)
+                && self.quiet_history(pos, mv, &at) > 5000 * f_x_swing() + 5500 * f_x_surprise();
+            if quiet && count > few && !praised && prunable && best_score > -MATE_IN_MAX {
                 picker.skip_quiets = true;
                 continue;
             }
@@ -2297,6 +2361,12 @@ impl Worker {
                     // stands: about what it would lose by staying may go with it.
                     if f_c_see_lost() != 0 && at.danger.threatened >> mv.from() & 1 != 0 {
                         loss += 200;
+                    }
+                    // What a quiet gives away needs a point: a check, or an
+                    // attack on something dearer.
+                    if f_p_offer() != 0 {
+                        let point = checks || at.danger.attacks_dearer(pt, mv.to());
+                        loss = if point { loss * 2 } else { loss * 3 / 4 };
                     }
                     if near && !pos.see_ge(mv, -loss) {
                         continue;

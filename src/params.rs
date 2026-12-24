@@ -485,6 +485,36 @@ params! {
     f_t_push7 = 0, 0, 1;
     // Quiescence: a capture that cuts after another failed teaches the history.
     f_t_learn = 0, 0, 1;
+    // ----- Rules in pairs: a cheaper half and the half that pays for it -----
+    // Reverse futility asks a fifth less of a lead where nothing cheaper
+    // attacks our pieces, and 70 more where something does.
+    f_p_rfp_calm = 0, 0, 1;
+    // The null move is searched a ply shallower; a cut by less than 50 has to
+    // be confirmed at the usual depth.
+    f_p_null_twice = 0, 0, 1;
+    // The capture that refutes the null move names what is threatened: quiets
+    // of that piece come earlier, late quiets that leave it get half a ply less.
+    f_p_null_names = 0, 0, 1;
+    // ProbCut by a margin 50 smaller, confirmed at a ply more.
+    f_p_prob_sure = 0, 0, 1;
+    // Where the hash move's rivals are nearly as good, it gets a ply less at an
+    // expected cut node, and the second look at full depth late moves have.
+    f_p_first_twice = 0, 0, 1;
+    // Late checks that hold in the exchange get half a ply more, paid for by
+    // those that lose material.
+    f_p_check_safe = 0, 0, 1;
+    // Quiescence in check: the evasion that cut after another failed teaches
+    // the histories, and they say whether one, two or three quiet ones are tried.
+    f_p_evasion = 0, 0, 1;
+    // A quarter fewer late quiets, but those with a good history do not count
+    // as late before twice that number.
+    f_p_count_good = 0, 0, 1;
+    // A failed node keeps the move that came closest, to be tried first; as it
+    // is only a hint, the node is still searched as one without a hash move.
+    f_p_closest = 0, 0, 1;
+    // Quiets may give away twice as much with a check or an attack on something
+    // dearer, a quarter less without.
+    f_p_offer = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

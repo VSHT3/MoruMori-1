@@ -902,6 +902,57 @@ params! {
     // the more so with few pieces: by the results of our own games such a lead is
     // worth less than its number says, whatever the fifty-move counter shows.
     f_locked = 0, 0, 1;
+    // ----- The first night's best rules, further in the same direction -----
+    // As `f_t_near_hash` in quiescence, but up to 25 centipawns from the window
+    // and not 10.
+    f_t_near_wide = 0, 0, 1;
+    // The same in the search itself: a hash score from two plies more than asked,
+    // within 10 of the window, settles the node.
+    f_t_near_deeper = 0, 0, 1;
+    // Quiescence always tries the capture that takes back, even where it loses.
+    f_qs_take_back = 0, 0, 1;
+    // The search never leaves out the capture that takes back.
+    f_c_take_back = 0, 0, 1;
+    // No killer move, and the quiet that cut is taught a quarter more instead.
+    f_z_killer_taught = 0, 0, 1;
+    // A failed quiet's blame by its nodes, steeper: twice where it took over twice
+    // those of the cutting move, half where it took under a quarter.
+    f_o_costly_more = 0, 0, 1;
+    // Failed captures too are blamed by the nodes they took.
+    f_o_costly_capt = 0, 0, 1;
+    // Reverse futility only where the network without corrections stands half the
+    // margin above beta, or the hash table says so.
+    f_c_rfp_raw_half = 0, 0, 1;
+    // No null move where only the correction lifts the evaluation to beta.
+    f_c_null_raw = 0, 0, 1;
+    // The plan is the next four moves of each side, not two.
+    f_g_plan_long = 0, 0, 1;
+    // Its moves are spared a whole ply less, not half.
+    f_g_plan_full = 0, 0, 1;
+    // Exchanges know pins (`f_t_see_pin`); here the maps of attacks do: a pinned
+    // piece of the opponent threatens nothing.
+    f_t_pin_danger = 0, 0, 1;
+    // As `f_d_idle_line`, from ply 6 on and by a whole ply from ply 12.
+    f_d_idle_more = 0, 0, 1;
+    // A cut by the null move is told to the table half-way between the depth it
+    // was tested at and the node's own.
+    f_rhash_null_deep = 0, 0, 1;
+    // Second look a ply shallower already where the evaluation after the move
+    // stood 16 above alpha, not 64.
+    f_r_expected_wide = 0, 0, 1;
+    // A late quiet never seen after the last two moves gets a whole ply less.
+    f_s_unseen_full = 0, 0, 1;
+    // As `f_o_hang`, but only from depth 3 on: it costs 3.6% of the speed.
+    f_o_hang_deep = 0, 0, 1;
+    // A late quiet to an attacked square that nothing else of ours guards is
+    // looked at half a ply less.
+    f_o_hang_late = 0, 0, 1;
+    // Two of the worst rules turned round. `f_x_lead` lost: the first move at an
+    // expected cut node gets a sixth of a ply more.
+    f_x_lead_more = 0, 0, 1;
+    // `f_c_razor_fall` lost: where the evaluation is falling, razoring near the
+    // leaves asks for a third more.
+    f_c_razor_shy = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

@@ -624,13 +624,15 @@ impl Danger {
         let them = us ^ 1;
         let occ = pos.occ();
         let theirs = pos.colors[them];
+        // Those that a pin holds in their place threaten nothing.
+        let able = if f_t_pin_danger() != 0 { theirs & !pos.held_by_pins(them) } else { theirs };
         let by_pawn = pawn_hits(pos, them);
         let mut by_minor = by_pawn;
-        let mut bb = pos.pieces[KNIGHT] & theirs;
+        let mut bb = pos.pieces[KNIGHT] & able;
         while bb != 0 {
             by_minor |= knight_attacks(pop_lsb(&mut bb));
         }
-        bb = pos.pieces[BISHOP] & theirs;
+        bb = pos.pieces[BISHOP] & able;
         while bb != 0 {
             by_minor |= bishop_attacks(pop_lsb(&mut bb), occ);
         }
@@ -641,7 +643,9 @@ impl Danger {
         bb = pos.pieces[ROOK] & theirs;
         while bb != 0 {
             let sq = pop_lsb(&mut bb);
-            by_rook |= rook_attacks(sq, occ);
+            if able >> sq & 1 != 0 {
+                by_rook |= rook_attacks(sq, occ);
+            }
             attacks[KNIGHT] |= knight_attacks(sq);
             attacks[BISHOP] |= bishop_attacks(sq, occ);
         }
@@ -650,7 +654,9 @@ impl Danger {
         while bb != 0 {
             let sq = pop_lsb(&mut bb);
             let (diagonal, straight) = (bishop_attacks(sq, occ), rook_attacks(sq, occ));
-            by_any |= diagonal | straight;
+            if able >> sq & 1 != 0 {
+                by_any |= diagonal | straight;
+            }
             attacks[KNIGHT] |= knight_attacks(sq);
             attacks[BISHOP] |= diagonal;
             attacks[ROOK] |= straight;
@@ -696,8 +702,9 @@ impl Danger {
     #[inline]
     fn see_ge(&self, pos: &Position, mv: Move, threshold: i32) -> bool {
         let pt = pos.piece_on(mv.from()) % 6;
-        // (What is known here knows nothing of pins, `f_t_see_pin`.)
-        if mv.flag() & !CAPTURE == 0 && f_t_see_pin() == 0 {
+        // (What is known here knows nothing of pins, `f_t_see_pin`, or leaves
+        // those pieces out, `f_t_pin_danger`.)
+        if mv.flag() & !CAPTURE == 0 && f_t_see_pin() | f_t_pin_danger() == 0 {
             let won = if mv.is_capture() { SEE_VALUE[pos.piece_on(mv.to()) % 6] } else { 0 };
             if won < threshold {
                 return false;
@@ -819,6 +826,12 @@ fn answering() -> bool {
     f_l_let_go() | f_l_flee() | f_l_chase() | f_l_guard() | f_l_aim() | f_l_storm() | f_l_break() != 0
 }
 
+/// Whether a rule asks for the plan (`Worker::plan`).
+#[inline(always)]
+fn planning() -> bool {
+    f_g_plan() | f_g_plan_long() | f_g_plan_full() != 0
+}
+
 /// The squares a man of side `c` attacks from `sq`, pawns included.
 #[inline(always)]
 fn reach(c: usize, pt: usize, sq: usize, occ: u64) -> u64 {
@@ -847,12 +860,15 @@ struct Hints {
     /// Least depth of a table entry worth asking for (0: do not ask).
     peek: i32,
     alpha: i32,
+    /// Three plies or more are left (`f_o_hang_deep`).
+    deep: bool,
 }
 
 /// Whether a rule of `nudge_quiets` is on.
 #[inline(always)]
 fn nudging() -> bool {
-    f_o_loose() | f_o_loose_line() | f_o_hang() | f_o_uncover() | f_o_answer() | f_o_answer_hit() | f_o_peek() | f_o_unplayed() | f_o_block() | f_p_null_names() != 0
+    let hang = f_o_hang() | f_o_hang_deep();
+    f_o_loose() | f_o_loose_line() | hang | f_o_uncover() | f_o_answer() | f_o_answer_hit() | f_o_peek() | f_o_unplayed() | f_o_block() | f_p_null_names() != 0
 }
 
 const ST_HASH: u8 = 0;
@@ -911,7 +927,7 @@ impl Picker {
             second: Move::NONE,
             noisy_only,
             skip_quiets: false,
-            hints: Hints { taken: 0, wanted: Move::NONE, peek: 0, alpha: 0 },
+            hints: Hints { taken: 0, wanted: Move::NONE, peek: 0, alpha: 0, deep: false },
             lifted: [0; 2],
             alarm: 0,
             retake: None,
@@ -1173,7 +1189,8 @@ impl Picker {
             }
         }
         // Where a quiet may be lost, and whether every move has to be looked at.
-        let risky = if f_o_hang() != 0 && calm { danger.by_any } else { 0 };
+        let hang = if f_o_hang_deep() != 0 { hints.deep } else { f_o_hang() != 0 };
+        let risky = if hang && calm { danger.by_any } else { 0 };
         let all = hints.peek > 0 || f_o_block() != 0 && !calm;
         let movers = save | screens;
         if !all && movers | risky == 0 && hints.wanted.is_none() {
@@ -2005,11 +2022,12 @@ impl Worker {
             }
             // A real search that came this close to an answer is nearer the
             // truth than quiescence, which is wrong most often near the window.
-            if f_t_near_hash() != 0 && !pv_node && pos.halfmove < 90 && e.depth >= 2 && e.score.abs() < MATE_IN_MAX {
-                if e.bound == BOUND_LOWER && e.score + 10 >= beta {
+            if f_t_near_hash() | f_t_near_wide() != 0 && !pv_node && pos.halfmove < 90 && e.depth >= 2 && e.score.abs() < MATE_IN_MAX {
+                let near = if f_t_near_wide() != 0 { 25 } else { 10 };
+                if e.bound == BOUND_LOWER && e.score + near >= beta {
                     return beta;
                 }
-                if e.bound == BOUND_UPPER && e.score - 10 <= alpha {
+                if e.bound == BOUND_UPPER && e.score - near <= alpha {
                     return alpha;
                 }
             }
@@ -2104,7 +2122,7 @@ impl Worker {
                     // The capture cannot lift us to alpha even if it is free.
                     let recapture = previous.is_noisy() && mv.to() == previous.to();
                     let free = mv.is_promo()
-                        || (recapture && f_qs_recapture() != 0)
+                        || (recapture && f_qs_recapture() | f_qs_take_back() != 0)
                         // The last piece: what is left is a pawn ending, whose
                         // worth no margin on this evaluation tells.
                         || (f_t_last_piece() != 0 && pos.takes_last_piece(mv));
@@ -2121,7 +2139,7 @@ impl Worker {
                     // Behind alpha the whole exchange has to close the gap,
                     // not its first capture alone.
                     let gap = if f_t_net_gain() != 0 && !free { (alpha - futility).max(0) } else { 0 };
-                    if !pos.see_ge(mv, qs_see() + gap) {
+                    if !(recapture && f_qs_take_back() != 0) && !pos.see_ge(mv, qs_see() + gap) {
                         continue;
                     }
                 }
@@ -2368,6 +2386,23 @@ impl Worker {
             }
         }
 
+        // Two plies more than asked, and as good as an answer: another search
+        // of this depth would know less.
+        if f_t_near_deeper() != 0
+            && !pv_node
+            && pos.halfmove < 90
+            && let Some(e) = entry
+            && e.depth >= depth + 2
+            && e.score.abs() < MATE_IN_MAX - 10
+        {
+            if e.bound == BOUND_LOWER && e.score + 10 >= beta {
+                return beta;
+            }
+            if e.bound == BOUND_UPPER && e.score - 10 <= alpha {
+                return alpha;
+            }
+        }
+
         // The path expects the node to beat beta or not to. A result that the
         // table holds from a few plies less, for this same window, is right
         // about it four times in five where the two disagree.
@@ -2551,6 +2586,7 @@ impl Worker {
                     // A lead that only the correction makes does not cut: the
                     // network itself must reach beta, or the hash table say so.
                     && (f_c_rfp_raw() == 0 || eval != static_eval || raw_eval >= beta)
+                    && (f_c_rfp_raw_half() == 0 || eval != static_eval || raw_eval >= beta + margin / 2)
                     // A small lead does not cut while something cheaper attacks
                     // a piece of ours: our count finds those cuts wrong most often.
                     && (f_c_rfp_hang() == 0 || eval - beta >= margin + 70 || Danger::new(pos).threatened == 0)
@@ -2622,6 +2658,9 @@ impl Worker {
             if f_c_razor_fall() != 0 && depth <= 3 && trend < 0 {
                 behind = behind * 3 / 4;
             }
+            if f_c_razor_shy() != 0 && depth <= 3 && trend < 0 {
+                behind = behind * 4 / 3;
+            }
             if (f_z_razor() == 0 && eval + behind < alpha || f_rqs_idle() != 0 && idle()) && alpha < MATE_IN_MAX {
                 let score = self.qsearch(pos, alpha, alpha + 1, ply);
                 if score <= alpha {
@@ -2677,6 +2716,7 @@ impl Worker {
                 // A small lead is what one quiet threat costs, and the search
                 // after the null move is too shallow to see that threat.
                 && (f_l_null_thin() == 0 || depth < 7 || eval >= beta + 30)
+                && (f_c_null_raw() == 0 || eval != static_eval || raw_eval >= beta)
                 && static_eval
                     >= beta - nmp_margin_depth() * depth + nmp_margin_base() - nmp_trend() * f_x_terms() * (slope - RISE) / 128
                         + nmp_doubt() * f_x_terms() * (doubt - DOUBT) / 64
@@ -2724,7 +2764,8 @@ impl Worker {
                         // As with ProbCut: true for the depth of the test, the
                         // pass counted as a move, not for the node's own.
                         let tested = (left + 1).max(0);
-                        if f_rhash_null() != 0 && score < MATE_IN_MAX && entry.is_none_or(|e| e.bound == BOUND_NONE || e.depth <= tested) {
+                        let tested = if f_rhash_null_deep() != 0 { (tested + depth) / 2 } else { tested };
+                        if f_rhash_null() | f_rhash_null_deep() != 0 && score < MATE_IN_MAX && entry.is_none_or(|e| e.bound == BOUND_NONE || e.depth <= tested) {
                             self.sh.tt.store(pos.table_key(), Move::NONE, score, raw_eval, tested, BOUND_LOWER, former_pv, ply);
                         }
                         return score;
@@ -3004,9 +3045,10 @@ impl Worker {
         // moves, which start the count anew, are looked at a ply deeper
         // before the lead fades into a draw.
         let stuck = f_n_progress() != 0 && !in_check && pos.halfmove >= 10 && static_eval > 0;
-        let killer = if f_killer() != 0 && f_z_killer() == 0 { self.stack[s].killer } else { Move::NONE };
+        let killer = if f_killer() != 0 && f_z_killer() == 0 && f_z_killer_taught() == 0 { self.stack[s].killer } else { Move::NONE };
         let mut picker = Picker::new(tt_move, killer, false);
         picker.hints.taken = named;
+        picker.hints.deep = depth >= 3;
         if f_o_unplayed() != 0 && self.stack[s - 2].wanted != self.stack[s - 2].mv {
             picker.hints.wanted = self.stack[s - 2].wanted;
         }
@@ -3035,6 +3077,7 @@ impl Worker {
         let mut noisies = [Move::NONE; 32];
         // Nodes each of the `quiets` took, and the move that cut (`f_o_costly`).
         let mut costs = [0u64; 64];
+        let mut noisy_costs = [0u64; 32];
         let mut cut_cost = 0;
         let (mut n_quiets, mut n_noisies) = (0, 0);
         let tt_noisy = tt_move.is_noisy() && !hinted;
@@ -3111,11 +3154,13 @@ impl Worker {
                     if f_d_free_road() != 0 && free_road(pos, pos.stm, mv.to(), at.danger.by_any) {
                         own -= PLY;
                     }
-                } else if f_d_idle_line() != 0 && ply >= 8 && pos.halfmove as usize >= ply {
+                } else if f_d_idle_more() != 0 && ply >= 6 && pos.halfmove as usize >= ply {
+                    own += if ply >= 12 { PLY } else { PLY / 2 };
+                } else if f_d_idle_line() != 0 && f_d_idle_more() == 0 && ply >= 8 && pos.halfmove as usize >= ply {
                     own += PLY / 2;
                 }
-                if f_g_plan() != 0 && self.plan[pos.stm][mv.from()] >> mv.to() & 1 != 0 {
-                    own -= PLY / 2;
+                if planning() && self.plan[pos.stm][mv.from()] >> mv.to() & 1 != 0 {
+                    own -= if f_g_plan_full() != 0 { PLY } else { PLY / 2 };
                 }
             } else {
                 hist = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
@@ -3207,6 +3252,7 @@ impl Worker {
                 } else {
                     // A capture that cannot come near alpha even if it wins the piece.
                     let ending = f_t_last_piece() != 0 && pos.takes_last_piece(mv);
+                    let near = near && !(f_c_take_back() != 0 && previous.mv.is_noisy() && previous.mv.to() == mv.to());
                     if !in_check && !checks && near && !mv.is_promo() && !ending && alpha < MATE_IN_MAX {
                         let mut margin = cfut_base() + cfut_mult() * reach / PLY + hist / 8;
                         if f_x_cfut_floor() != 0 {
@@ -3342,11 +3388,11 @@ impl Worker {
                 }
                 // (Not after a null move or at the start: nothing is known
                 // of any move there.)
-                if f_s_unseen() != 0 && quiet {
+                if f_s_unseen() | f_s_unseen_full() != 0 && quiet {
                     let i = pos.piece_on(mv.from()) * 64 + mv.to();
                     let unseen = |row: usize| row != CONT_NONE * 768 && hist_entry(&self.hist.cont, row + i) == 0;
                     if unseen(at.rows[0]) && unseen(at.rows[1]) {
-                        spared += PLY / 2;
+                        spared += if f_s_unseen_full() != 0 { PLY } else { PLY / 2 };
                     }
                 }
                 // (By now the quiets are in the list too.)
@@ -3413,6 +3459,15 @@ impl Worker {
                     && at.danger.stake(pt, mv.from(), mv.to()) <= 0
                 {
                     spared += PLY;
+                }
+                if f_o_hang_late() != 0
+                    && quiet
+                    && !in_check
+                    && pt != KING
+                    && at.danger.by_any & !at.danger.cheaper[pt] & bit(mv.to()) != 0
+                    && pos.attackers_to(mv.to(), pos.occ() ^ bit(mv.from())) & pos.colors[pos.stm] & !bit(mv.from()) == 0
+                {
+                    spared += PLY / 2;
                 }
                 if f_s_near() != 0 && quiet && !previous.mv.is_none() {
                     let there = previous.mv.to();
@@ -3492,7 +3547,8 @@ impl Worker {
                         // The evaluation after the move had promised as much
                         // as the first look found: no surprise, so a ply less
                         // will do to confirm it.
-                        let expected = f_r_expected() != 0 && !pv_node && stands >= alpha + 64;
+                        let clear = if f_r_expected_wide() != 0 { 16 } else { 64 };
+                        let expected = f_r_expected() | f_r_expected_wide() != 0 && !pv_node && stands >= alpha + clear;
                         new_depth -= (score < best_score + again_shallower() || expected) as i32;
                     }
                     looked_twice = d < new_depth;
@@ -3524,7 +3580,8 @@ impl Worker {
                     let less = 180 * f_x_lead()
                         + 270 * (f_x_lead_near() * near as i32)
                         + 360 * (f_x_lead_check() * in_check as i32)
-                        + 270 * f_x_lead_high() * high / 128;
+                        + 270 * f_x_lead_high() * high / 128
+                        - 180 * f_x_lead_more();
                     if less != 0 {
                         d = plies(d * PLY - less, next.hash).max(d.min(1));
                     }
@@ -3683,12 +3740,15 @@ impl Worker {
                         near_misses |= (looked_twice as u64) << n_quiets;
                     }
                     quiets[n_quiets] = mv;
-                    if f_o_costly() != 0 {
+                    if f_o_costly() | f_o_costly_more() != 0 {
                         costs[n_quiets] = self.nodes - nodes_before;
                     }
                     n_quiets += 1;
                 } else if !quiet && n_noisies < noisies.len() {
                     noisies[n_noisies] = mv;
+                    if f_o_costly_capt() != 0 {
+                        noisy_costs[n_noisies] = self.nodes - nodes_before;
+                    }
                     n_noisies += 1;
                 }
             }
@@ -3769,13 +3829,26 @@ impl Worker {
             if !best_move.is_noisy() {
                 self.stack[s].killer = best_move;
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
+                let bonus = if f_z_killer_taught() != 0 { bonus * 5 / 4 } else { bonus };
                 let malus = lesson(malus_mult(), malus_sub(), malus_max());
                 self.learn_quiet(pos, best_move, &at, bonus);
                 for (i, &q) in quiets[..n_quiets].iter().enumerate() {
-                    let malus = match f_o_costly() {
-                        0 => malus,
-                        _ if costs[i] > cut_cost => malus * 3 / 2,
-                        _ => malus * 3 / 4,
+                    let malus = if f_o_costly_more() != 0 {
+                        if costs[i] > 2 * cut_cost {
+                            malus * 2
+                        } else if costs[i] < cut_cost / 4 {
+                            malus / 2
+                        } else if costs[i] > cut_cost {
+                            malus * 3 / 2
+                        } else {
+                            malus * 3 / 4
+                        }
+                    } else if f_o_costly() == 0 {
+                        malus
+                    } else if costs[i] > cut_cost {
+                        malus * 3 / 2
+                    } else {
+                        malus * 3 / 4
                     };
                     if near_misses >> i & 1 == 0 {
                         self.learn_quiet(pos, q, &at, -malus);
@@ -3792,7 +3865,14 @@ impl Worker {
                 }
             }
             let malus = lesson(capt_mult(), capt_sub(), capt_max());
-            for &n in &noisies[..n_noisies] {
+            for (i, &n) in noisies[..n_noisies].iter().enumerate() {
+                let malus = if f_o_costly_capt() == 0 {
+                    malus
+                } else if noisy_costs[i] > cut_cost {
+                    malus * 3 / 2
+                } else {
+                    malus * 3 / 4
+                };
                 learn(&mut self.hist.capt[capt_index(pos, at.danger.by_any, n)], -malus);
             }
         }
@@ -4082,9 +4162,10 @@ impl Worker {
             result.score = score;
             result.depth = depth;
             // The first iterations know less than the search before did.
-            if f_g_plan() != 0 && depth >= 8 {
+            if planning() && depth >= 8 {
+                let far = if f_g_plan_long() != 0 { 8 } else { 4 };
                 self.plan = [[0; 64]; 2];
-                for (i, mv) in self.pv[..self.pv_len[0].min(4)].iter().enumerate().filter(|(_, m)| !m.is_noisy()) {
+                for (i, mv) in self.pv[..self.pv_len[0].min(far)].iter().enumerate().filter(|(_, m)| !m.is_noisy()) {
                     self.plan[pos.stm ^ (i & 1)][mv.from()] |= 1 << mv.to();
                 }
             }

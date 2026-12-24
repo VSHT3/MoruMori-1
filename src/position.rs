@@ -955,6 +955,22 @@ impl Position {
         self.pinned & !line(self.king_sq(us), to) | theirs & !line(ksq, to)
     }
 
+    /// The pieces of side `c`, pawns left out, that stand pinned to their king.
+    pub fn held_by_pins(&self, c: usize) -> u64 {
+        let ksq = self.king_sq(c);
+        let mut pinners = ((rook_rays(ksq) & (self.pieces[ROOK] | self.pieces[QUEEN]))
+            | (bishop_rays(ksq) & (self.pieces[BISHOP] | self.pieces[QUEEN])))
+            & self.colors[c ^ 1];
+        let mut held = 0;
+        while pinners != 0 {
+            let blockers = between(ksq, pop_lsb(&mut pinners)) & self.occ();
+            if blockers.is_power_of_two() {
+                held |= blockers;
+            }
+        }
+        held & self.colors[c] & !self.pieces[PAWN]
+    }
+
     /// Static exchange evaluation: does the capture sequence started by `mv`
     /// on its target square net at least `threshold` for the mover?
     pub fn see_ge(&self, mv: Move, threshold: i32) -> bool {

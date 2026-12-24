@@ -162,9 +162,12 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     if word(0) != VERSION {
         return Err(format!("network file version {} (this build reads {VERSION})", word(0)));
     }
-    // The high half of word 3: the first layer's width after the products
-    // (format 3), 0 for 16.
-    let l1 = match word(3) >> 16 {
+    // Bits 16-23 of word 3: the first layer's width after the products
+    // (format 3), 0 for 16. Above them flags, of which bit 24 is known.
+    if word(3) >> 24 != SQUARES as u32 {
+        return Err(format!("network header word 3 is {:#x}, this build has head flags {}", word(3), SQUARES as u32));
+    }
+    let l1 = match word(3) >> 16 & 0xff {
         0 => 16,
         n => n as usize,
     };

@@ -206,8 +206,9 @@ def fill_dead_neurons(state, generator, noise=0.1):
     w, b, out = state["l2_w"], state["l2_b"], state["l3_w"]
     buckets, n = out.shape
     dead = dead_neurons(state).cpu()
-    imp = (w.float().norm(dim=1).cpu() * out.float().abs().reshape(-1).cpu())
-    flat, done = out.view(-1), []
+    imp = w.float().norm(dim=1).cpu() * sum(t.float().abs().reshape(-1).cpu() for t in (out, state.get("l3_sq")) if t is not None)
+    # Both readers of a neuron, where the last layer has squares too (train.py --squares).
+    readers, done = [t.view(-1) for t in (out, state.get("l3_sq")) if t is not None], []
     for k in range(buckets):
         ids = range(k * n, k * n + n)
         slots, living = [i for i in ids if dead[i]], sorted((i for i in ids if not dead[i]), key=lambda i: -imp[i])
@@ -219,8 +220,10 @@ def fill_dead_neurons(state, generator, noise=0.1):
             e = randn(x.shape, generator, x) * x.std() * noise * (x != 0)
             w[d], w[s] = (x - e).to(w.dtype), (x + e).to(w.dtype)
             b[d] = b[s]
-            u, y = 0.3 + 0.4 * torch.rand((), generator=generator).item(), flat[s].item()
-            flat[d], flat[s] = y * u, y * (1 - u)
+            u = 0.3 + 0.4 * torch.rand((), generator=generator).item()
+            for flat in readers:
+                y = flat[s].item()
+                flat[d], flat[s] = y * u, y * (1 - u)
             done.append((d, s))
     return done
 

@@ -8,7 +8,8 @@
 //! blocks of four bytes that are not, as listed while the products were
 //! made. Its outputs, in 8128ths (127 x 64), go on squared and clipped, and
 //! clipped, to a second layer (`2 * L1` -> `L2`, weights in 64ths), whose
-//! clipped outputs meet the last layer (`L2` -> 1, weights in 1024ths). The
+//! outputs, clipped (with `SQUARES` also squared and clipped, `L3` numbers
+//! in all), meet the last layer (`L3` -> 1, weights in 1024ths). The
 //! last output of the first layer is also added to the result directly, so
 //! that the deeper layers only have to learn what a sum cannot. Each
 //! piece-count bucket has its own three layers.
@@ -17,7 +18,7 @@
 //! without VNNI, NEON, plain Rust) computes exactly alike, and that
 //! `integer_eval_sparse` in train/train.py reproduces.
 
-pub use super::L1;
+pub use super::{L1, SQUARES};
 use super::{HIDDEN, INPUT_BUCKETS, Network};
 #[cfg(not(avx512))]
 use super::Weight;
@@ -28,6 +29,9 @@ use super::OUTPUT_BUCKETS;
 use std::mem::MaybeUninit;
 
 pub const L2: usize = 32;
+/// Inputs of the last layer: the second layer's outputs clipped, then, in a
+/// network with `SQUARES`, squared and clipped.
+pub const L3: usize = if SQUARES { 2 * L2 } else { L2 };
 /// One unit of the network's output: 127 (an activation of 1) times 1024 (a
 /// last-layer weight of 1).
 pub const UNIT: i64 = 127 * 1024;
@@ -38,7 +42,7 @@ pub const UNIT: i64 = 127 * 1024;
 const SQUARE_SHIFT: u32 = 19;
 
 /// Bytes of one bucket's layers in a network file.
-pub const HEAD_BYTES: usize = L1 * HIDDEN + 4 * L1 + L2 * 2 * L1 + 4 * L2 + 2 * L2 + 4;
+pub const HEAD_BYTES: usize = L1 * HIDDEN + 4 * L1 + L2 * 2 * L1 + 4 * L2 + 2 * L3 + 4;
 
 #[repr(C, align(64))]
 pub struct Head {
@@ -50,7 +54,7 @@ pub struct Head {
     /// Second layer, by blocks the same way.
     l2_w: [[i8; 4 * L2]; 2 * L1 / 4],
     l2_b: [i32; L2],
-    l3_w: [i32; L2],
+    l3_w: [i32; L3],
     l3_b: i32,
 }
 
@@ -150,7 +154,7 @@ fn read_head(head: &mut Head, body: &[u8], at: &mut usize) {
         }
     }
     head.l2_b.iter_mut().zip(take(4 * L2).chunks_exact(4)).for_each(|(d, b)| *d = int(b));
-    head.l3_w.iter_mut().zip(take(2 * L2).chunks_exact(2)).for_each(|(d, b)| *d = i16::from_le_bytes([b[0], b[1]]) as i32);
+    head.l3_w.iter_mut().zip(take(2 * L3).chunks_exact(2)).for_each(|(d, b)| *d = i16::from_le_bytes([b[0], b[1]]) as i32);
     head.l3_b = int(take(4));
 }
 
@@ -446,6 +450,14 @@ unsafe fn output_vnni(head: &Head, l1: &Input) -> i64 {
     output_by_layers::<true>(head, l1)
 }
 
+/// The squared activation (`SQUARE_SHIFT`), 0..=127.
+#[cfg_attr(avx512, allow(dead_code))]
+#[inline(always)]
+fn square(y: i32) -> i32 {
+    let y = y.clamp(-16383, 16383);
+    ((y * y + (1 << (SQUARE_SHIFT - 1))) >> SQUARE_SHIFT).min(127)
+}
+
 /// `output`, except on AVX-512, whose layers hand over in registers. `VNNI`:
 /// within `output_vnni`.
 #[cfg_attr(avx512, allow(dead_code))]
@@ -457,14 +469,18 @@ fn output_by_layers<const VNNI: bool>(head: &Head, l1: &Input) -> i64 {
     let mut x = Hidden([0; 2 * L1]);
     // Plain loops over 32-bit numbers, which the compiler turns into vector code.
     for i in 0..L1 {
-        let y = y1[i].clamp(-16383, 16383);
-        x.0[i] = ((y * y + (1 << (SQUARE_SHIFT - 1))) >> SQUARE_SHIFT).min(127) as u8;
+        x.0[i] = square(y1[i]) as u8;
         x.0[L1 + i] = ((y1[i] + 32) >> 6).clamp(0, 127) as u8;
     }
     let y2 = layer2::<VNNI>(head, &x.0);
     let mut sum = 0i32;
     for i in 0..L2 {
         sum += ((y2[i] + 32) >> 6).clamp(0, 127) * head.l3_w[i];
+    }
+    if SQUARES {
+        for i in 0..L2 {
+            sum += square(y2[i]) * head.l3_w[L3 - L2 + i];
+        }
     }
     sum as i64 + head.l3_b as i64 + 16 * y1[L1 - 1] as i64
 }
@@ -1166,6 +1182,12 @@ mod avx512 {
             let clip = |y: __m512i| {
                 _mm512_min_epi32(_mm512_max_epi32(_mm512_srai_epi32::<6>(_mm512_add_epi32(y, round)), zero), top)
             };
+            // At most 16383, so its square is one 16-bit multiply-add.
+            let square = |y: __m512i| {
+                let m = _mm512_min_epi32(_mm512_abs_epi32(y), _mm512_set1_epi32(16383));
+                let s = _mm512_add_epi32(_mm512_madd_epi16(m, m), _mm512_set1_epi32(1 << (SQUARE_SHIFT - 1)));
+                _mm512_min_epi32(_mm512_srli_epi32::<SQUARE_SHIFT>(s), top)
+            };
             #[repr(align(64))]
             struct Lanes<T>(T);
             let mut hidden = Lanes([0u8; 2 * L1]);
@@ -1174,12 +1196,8 @@ mod avx512 {
                 let mut y = load(head.l1_b.as_ptr().add(16 * v).cast());
                 y = _mm512_add_epi32(y, _mm512_add_epi32(_mm512_add_epi32(s[0][v], s[1][v]), _mm512_add_epi32(s[2][v], s[3][v])));
                 _mm512_store_si512(y1.0.as_mut_ptr().add(16 * v).cast(), y);
-                // At most 16383, so its square is one 16-bit multiply-add.
-                let m = _mm512_min_epi32(_mm512_abs_epi32(y), _mm512_set1_epi32(16383));
-                let square = _mm512_add_epi32(_mm512_madd_epi16(m, m), _mm512_set1_epi32(1 << (SQUARE_SHIFT - 1)));
-                let square = _mm512_min_epi32(_mm512_srli_epi32::<SQUARE_SHIFT>(square), top);
                 let p = hidden.0.as_mut_ptr();
-                _mm_store_si128(p.add(16 * v).cast(), _mm512_cvtepi32_epi8(square));
+                _mm_store_si128(p.add(16 * v).cast(), _mm512_cvtepi32_epi8(square(y)));
                 _mm_store_si128(p.add(L1 + 16 * v).cast(), _mm512_cvtepi32_epi8(clip(y)));
             }
             let w = head.l2_w.as_ptr().cast::<i8>();
@@ -1193,8 +1211,10 @@ mod avx512 {
             }
             // Activations of 0..=127 times weights of 16 bits (held in 32).
             let out = |r: usize| {
-                let weights = load(head.l3_w.as_ptr().add(16 * r).cast());
-                _mm512_madd_epi16(clip(_mm512_add_epi32(t[0][r], t[1][r])), weights)
+                let y = _mm512_add_epi32(t[0][r], t[1][r]);
+                let weights = |at: usize| load(head.l3_w.as_ptr().add(at + 16 * r).cast());
+                let sum = _mm512_madd_epi16(clip(y), weights(0));
+                if SQUARES { _mm512_add_epi32(sum, _mm512_madd_epi16(square(y), weights(L3 - L2))) } else { sum }
             };
             let sum = _mm512_reduce_add_epi32(_mm512_add_epi32(out(0), out(1)));
             sum as i64 + head.l3_b as i64 + 16 * y1.0[L1 - 1] as i64
@@ -1513,7 +1533,7 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     let mut uniform = |reach: i64| (next() % (2 * reach as u64 + 1)) as i64 - reach;
     let mut bytes = Vec::with_capacity(HEADER + super::BODY);
     bytes.extend_from_slice(MAGIC);
-    let l1 = if L1 == 16 { 0 } else { (L1 as u32) << 16 };
+    let l1 = if L1 == 16 { 0 } else { (L1 as u32) << 16 } | (SQUARES as u32) << 24;
     for word in [VERSION, HIDDEN as u32, INPUT_BUCKETS as u32, OUTPUT_BUCKETS as u32 | l1] {
         bytes.extend_from_slice(&word.to_le_bytes());
     }
@@ -1540,7 +1560,7 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
         (0..L1).for_each(|_| bytes.extend_from_slice(&(uniform(20_000) as i32).to_le_bytes()));
         (0..L2 * 2 * L1).for_each(|_| bytes.push(uniform(127) as i8 as u8));
         (0..L2).for_each(|_| bytes.extend_from_slice(&(uniform(5_000) as i32).to_le_bytes()));
-        (0..L2).for_each(|_| bytes.extend_from_slice(&(uniform(3_000) as i16).to_le_bytes()));
+        (0..L3).for_each(|_| bytes.extend_from_slice(&(uniform(3_000) as i16).to_le_bytes()));
         bytes.extend_from_slice(&(uniform(50_000) as i32).to_le_bytes());
     }
     #[cfg(threats)]

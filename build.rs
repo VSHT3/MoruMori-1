@@ -11,8 +11,10 @@
 // with the hand-written evaluation until one is loaded.
 //
 // A format 3 file also fixes L1, the width of the layer after the products:
-// the high 16 bits of header word 3 (the low ones count the output buckets),
-// 0 there meaning 16, as in every file written before the width was read.
+// bits 16-23 of header word 3 (the low ones count the output buckets), 0 there
+// meaning 16, as in every file written before the width was read. Bit 24 says
+// that the last layer reads the second layer's outputs squared as well
+// (SQUARES).
 //
 // Threat networks (docs/threats-v2.md) also fix THREAT_HIDDEN, the width of
 // their threat rows (header word 14). A --features threats build for a file
@@ -70,6 +72,7 @@ fn main() {
     // every file written before the word existed.
     let mut threat_hidden = 0;
     let mut l1 = 16;
+    let mut squares = false;
     if path.exists() {
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.len() >= 64 && &bytes[0..4] == b"MGNA", "{} is not a network file", path.display());
@@ -77,11 +80,13 @@ fn main() {
         version = word(0);
         assert!(version == 2 || version == 3, "{} has format version {version}, this source reads versions 2 and 3", path.display());
         shape = (word(1), word(2), word(3) & 0xffff, bytes[20..52].try_into().unwrap());
-        l1 = match word(3) >> 16 {
+        l1 = match word(3) >> 16 & 0xff {
             0 => 16,
             n => n,
         };
         assert!(l1 == 16 || (version == 3 && l1 == 32), "{} has a first layer {l1} wide, this source reads 16 and 32", path.display());
+        assert!(word(3) >> 25 == 0 && (version == 3 || word(3) >> 24 == 0), "{} has header word 3 = {:#x}, this source reads one flag, bit 24, in format 3", path.display(), word(3));
+        squares = word(3) >> 24 & 1 == 1;
         threat_set = word(13) & 0xFF;
         pawn_pairs = word(13) >> 8 & 1 == 1;
         pair_ranks = word(13) >> 9 & 7;
@@ -173,9 +178,13 @@ fn main() {
          /// of each side's accumulator (header word 14; 0 there means HIDDEN).\n\
          #[cfg_attr(not(threats), allow(dead_code))]\n\
          pub const THREAT_HIDDEN: usize = {threat_hidden};\n\
-         /// Width of the first layer after the products (format 3; high half of header word 3).\n\
+         /// Width of the first layer after the products (format 3; bits 16-23 of header word 3).\n\
          #[cfg_attr(not(sparse_net), allow(dead_code))]\n\
          pub const L1: usize = {l1};\n\
+         /// Whether the last layer reads the second layer's outputs squared as well\n\
+         /// as clipped (format 3; bit 24 of header word 3).\n\
+         #[cfg_attr(not(sparse_net), allow(dead_code))]\n\
+         pub const SQUARES: bool = {squares};\n\
          /// Pawn pairs are at most PAIR_RANKS ranks apart (header word 13 bits\n\
          /// 9-11; 0 there means 5, any two ranks of 2-7).\n\
          #[cfg_attr(not(pawn_pairs), allow(dead_code))]\n\

@@ -116,14 +116,16 @@ Choices and reasons:
 
 64-byte header as format 2 (`MGNA`, version 3, `HIDDEN`, input buckets,
 output buckets, king bucket map, word 12 = output scale in 1024ths of a
-centipawn per unit; the high 16 bits of word 3 hold the first layer's
-width L1, 16 or 32, 0 meaning 16; `train.py --l1`; word 13 = 2 if threat rows
+centipawn per unit; bits 16 to 23 of word 3 hold the first layer's
+width L1, 16 or 32, 0 meaning 16; `train.py --l1`; bit 24 says that the last
+layer reads the second layer's outputs squared as well, `--squares`; word 13 = 2 if threat rows
 follow, else 0; word 14 = their width K, a multiple of 64, 0 meaning
 `HIDDEN`), then: input weights
 `i8 [buckets x 768][HIDDEN]`, biases `i16 [HIDDEN]`, and for each output
 bucket: L1 weights `i8 [L1][HIDDEN]`, L1 biases `i32 [L1]`, L2 weights
 `i8 [32][2 L1]`, L2 biases
-`i32 [32]`, L3 weights `i16 [32]`, L3 bias `i32`; last, the threat rows
+`i32 [32]`, L3 weights `i16 [32]` (with bit 24 `i16 [64]`, the squares'
+second), L3 bias `i32`; last, the threat rows
 `i8 [59,808][K]`. The engine rearranges L1 and L2 into blocks of four inputs
 at load. `build.rs` compiles for the format of the bundled network (cfg
 `sparse_net`, and `threats` with threat rows); format 2 is untouched.

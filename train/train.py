@@ -52,6 +52,7 @@ MAX_QB = 512
 # same scale, a first layer of L1 outputs and a second of L2, both with
 # weights in 64ths; the last layer's weights are in 1024ths.
 SPARSE_VERSION = 3
+SQUARES_FLAG = 1 << 24  # in header word 3: --squares
 L1, L2 = 16, 32
 FT_CLIP_8 = 127 / QA
 HEAD_CLIP = 127 / 64
@@ -277,7 +278,7 @@ class SparseNet(Net):
     """
     ft_clip = FT_CLIP_8
 
-    def __init__(self, hidden, king_buckets, shared=False, threats=False, threat_hidden=0, l1=L1, pawn_pairs=0):
+    def __init__(self, hidden, king_buckets, shared=False, threats=False, threat_hidden=0, l1=L1, pawn_pairs=0, squares=False, shared_heads=False):
         assert hidden % 64 == 0, "--arch sparse needs a hidden size that is a multiple of 64"
         assert l1 in (16, 32), "--l1 must be 16 or 32"
         super().__init__(hidden, king_buckets, shared)
@@ -311,6 +312,15 @@ class SparseNet(Net):
         self.l1_w, self.l1_b = layer(l1, hidden)
         self.l2_w, self.l2_b = layer(L2, 2 * l1)
         self.l3_w, self.l3_b = layer(1, L2)
+        # --squares: the last layer also reads the second layer's outputs squared,
+        # with these weights (the flag in header word 3).
+        self.l3_sq = layer(1, L2)[0] if squares else None
+        # --shared-heads: each layer's weights are a part common to all heads, which
+        # every position trains, plus the head's own. fold_heads() adds them up
+        # once the training is done; the engine and the files know nothing of it.
+        common = lambda w: torch.nn.Parameter(torch.zeros(len(w) // OUTPUT_BUCKETS, w.shape[1])) if shared_heads else None
+        self.l1_c, self.l2_c, self.l3_c = common(self.l1_w), common(self.l2_w), common(self.l3_w)
+        assert not (shared_heads and squares), "--shared-heads and --squares do not go together"
         # What the output is multiplied by (--pin-scale): in the file, the
         # number of centipawns per unit.
         self.register_buffer("factor", torch.ones(()))
@@ -322,19 +332,45 @@ class SparseNet(Net):
     def rounded(self, t, scale):
         return t + self.qat * (torch.round(t * scale) / scale - t).detach()
 
+    def head_weights(self):
+        """The weights of the three layers of every head, own and common part added."""
+        own = self.l1_w, self.l2_w, self.l3_w
+        if self.l1_c is None:
+            return own
+        return tuple(w + c.repeat(OUTPUT_BUCKETS, 1) for w, c in zip(own, (self.l1_c, self.l2_c, self.l3_c)))
+
+    @torch.no_grad()
+    def set_head_weights(self, weights):
+        """Moves the own parts so that head_weights() gives `weights`."""
+        for w, now, new in zip((self.l1_w, self.l2_w, self.l3_w), self.head_weights(), weights):
+            w.add_(new - now)
+
+    @torch.no_grad()
+    def fold_heads(self):
+        """Puts the common parts into the heads' own weights: the same function without them."""
+        if self.l1_c is not None:
+            for w, whole in zip((self.l1_w, self.l2_w, self.l3_w), self.head_weights()):
+                w.copy_(whole)
+            self.l1_c = self.l2_c = self.l3_c = None
+
     def head(self, a, b, bucket, activity=False):
         h = self.hidden // 2
         a, b = a.clamp(0, 1), b.clamp(0, 1)
         x = self.rounded(torch.cat((a[:, :h] * a[:, h:], b[:, :h] * b[:, h:]), dim=1), 127)
         rows = torch.arange(len(x), device=x.device)
         # Every bucket's layer at once, then each position's own.
-        w1, b1 = self.rounded(self.l1_w, 64), self.rounded(self.l1_b, 127 * 64)
+        w1, w2, w3 = self.head_weights()
+        w1, b1 = self.rounded(w1, 64), self.rounded(self.l1_b, 127 * 64)
         y1 = torch.addmm(b1, x, w1.t()).view(-1, OUTPUT_BUCKETS, self.n1)[rows, bucket]
         x2 = self.rounded(torch.cat(((y1 * y1 * SQUARE_SCALE).clamp(max=1), y1.clamp(0, 1)), dim=1), 127)
-        w2, b2 = self.rounded(self.l2_w, 64), self.rounded(self.l2_b, 127 * 64)
+        w2, b2 = self.rounded(w2, 64), self.rounded(self.l2_b, 127 * 64)
         y2 = torch.addmm(b2, x2, w2.t()).view(-1, OUTPUT_BUCKETS, L2)[rows, bucket]
-        w3 = self.rounded(self.l3_w, 1024).view(OUTPUT_BUCKETS, L2)[bucket]
-        out = (self.rounded(y2.clamp(0, 1), 127) * w3).sum(1) + self.l3_b[bucket] + y1[:, -1]
+        w3 = self.rounded(w3, 1024).view(OUTPUT_BUCKETS, L2)[bucket]
+        x3 = self.rounded(y2.clamp(0, 1), 127)
+        if self.l3_sq is not None:
+            w3 = torch.cat((w3, self.rounded(self.l3_sq, 1024).view(OUTPUT_BUCKETS, L2)[bucket]), dim=1)
+            x3 = torch.cat((x3, self.rounded((y2 * y2 * SQUARE_SCALE).clamp(max=1), 127)), dim=1)
+        out = (x3 * w3).sum(1) + self.l3_b[bucket] + y1[:, -1]
         if activity:
             # The mean product: the engine's first layer costs in proportion
             # to the products that are not zero (--sparsity).
@@ -419,9 +455,15 @@ class SparseNet(Net):
         self.clip_inputs()
         if self.th_w is not None and threat_rows:
             self.th_w.clamp_(-TH_CLIP, TH_CLIP)
+        if self.l1_c is not None:
+            w1, w2, w3 = self.head_weights()
+            self.set_head_weights((w1.clamp(-HEAD_CLIP, HEAD_CLIP), w2.clamp(-HEAD_CLIP, HEAD_CLIP), w3.clamp(-L3_CLIP, L3_CLIP)))
+            return
         self.l1_w.clamp_(-HEAD_CLIP, HEAD_CLIP)
         self.l2_w.clamp_(-HEAD_CLIP, HEAD_CLIP)
         self.l3_w.clamp_(-L3_CLIP, L3_CLIP)
+        if self.l3_sq is not None:
+            self.l3_sq.clamp_(-L3_CLIP, L3_CLIP)
 
     @torch.no_grad()
     def scale_output(self, factor):
@@ -435,7 +477,7 @@ class SparseNet(Net):
             ft_w=q(self.input_weights().reshape(self.n_inputs, h), QA), ft_b=q(self.ft_b, QA),
             l1_w=q(self.l1_w, 64).reshape(n, self.n1, h), l1_b=q(self.l1_b, 127 * 64).reshape(n, self.n1),
             l2_w=q(self.l2_w, 64).reshape(n, L2, 2 * self.n1), l2_b=q(self.l2_b, 127 * 64).reshape(n, L2),
-            l3_w=q(self.l3_w, 1024).reshape(n, L2), l3_b=q(self.l3_b, 127 * 1024),
+            l3_w=np.concatenate([q(t, 1024).reshape(n, L2) for t in (self.l3_w, self.l3_sq) if t is not None], axis=1), l3_b=q(self.l3_b, 127 * 1024),
             scale=int(round(SCALE * self.factor.item() * 1024)))
         assert np.abs(p["ft_w"]).max() <= 127 and 32 * 127 + np.abs(p["ft_b"]).max() <= 32767
         assert max(np.abs(p[k]).max() for k in ("l1_w", "l2_w")) <= 127 and np.abs(p["l3_w"]).max() <= 32767
@@ -465,7 +507,7 @@ class SparseNet(Net):
         header[0:4] = MAGIC
         header[4:20] = np.array(
             [SPARSE_VERSION, self.hidden, max(self.king_buckets) + 1,
-             OUTPUT_BUCKETS | (0 if self.n1 == 16 else self.n1 << 16)], dtype="<u4"
+             OUTPUT_BUCKETS | (0 if self.n1 == 16 else self.n1 << 16) | (0 if self.l3_sq is None else SQUARES_FLAG)], dtype="<u4"
         ).tobytes()
         header[20:52] = bytes(self.king_buckets)
         header[52:56] = np.array([p["scale"]], dtype="<u4").tobytes()
@@ -516,7 +558,7 @@ def load_teacher(path, device):
         teacher = SparseNet(hidden, layout, "ft_shared" in saved, th_w is not None,
                             th_w.shape[1] if th_w is not None else 0, saved["l1_w"].shape[0] // OUTPUT_BUCKETS,
                             PP.ranks_of(th_w.shape[0] - TH.FEATURES - 1) if th_w is not None and th_w.shape[0] > TH.FEATURES + 1
-                            else 0)
+                            else 0, squares="l3_sq" in saved)
     else:
         teacher = Net(hidden, layout, "ft_shared" in saved)
     if "score_w" in saved:
@@ -1005,7 +1047,10 @@ def integer_eval_sparse(net, p, rec):
     square = (np.clip(y1, -16383, 16383) ** 2 + (1 << 18)) >> 19
     x2 = np.concatenate((np.minimum(square, 127), np.clip((y1 + 32) >> 6, 0, 127)))
     y2 = p["l2_w"][ob] @ x2 + p["l2_b"][ob]
-    total = int(np.clip((y2 + 32) >> 6, 0, 127) @ p["l3_w"][ob]) + int(p["l3_b"][ob]) + 16 * int(y1[-1])
+    x3 = np.clip((y2 + 32) >> 6, 0, 127)
+    if net.l3_sq is not None:
+        x3 = np.concatenate((x3, np.minimum((np.clip(y2, -16383, 16383) ** 2 + (1 << 18)) >> 19, 127)))
+    total = int(x3 @ p["l3_w"][ob]) + int(p["l3_b"][ob]) + 16 * int(y1[-1])
     return trunc_div(total * p["scale"], 127 * 1024 * 1024)
 
 
@@ -1264,6 +1309,10 @@ def main():
                          "accumulator (a multiple of 64; 0: all of them). The head multiplies number j by number "
                          "j + hidden/2, so K = hidden/2 still reaches every product, with half the engine's "
                          "row loads (docs/threats-v2.md)")
+    ap.add_argument("--shared-heads", action="store_true",
+                    help="with --arch sparse, train a part of every layer's weights common to all output heads (the file stays the same)")
+    ap.add_argument("--squares", action="store_true",
+                    help="with --arch sparse, the last layer reads the second layer's outputs squared as well as clipped")
     ap.add_argument("--l1", type=int, default=L1, choices=(16, 32),
                     help="with --arch sparse, the width of the first layer after the products (the engine "
                          "reads it from the header)")
@@ -1467,8 +1516,8 @@ def main():
         sys.exit("--threats needs --arch sparse")
     if args.threat_hidden and not (args.threats and 0 < args.threat_hidden <= args.hidden and args.threat_hidden % 64 == 0):
         sys.exit("--threat-hidden needs --threats and a multiple of 64 no larger than --hidden")
-    if args.l1 != L1 and args.arch != "sparse":
-        sys.exit("--l1 needs --arch sparse")
+    if (args.l1 != L1 or args.squares or args.shared_heads) and args.arch != "sparse":
+        sys.exit("--l1, --squares and --shared-heads need --arch sparse")
     if args.qat_inputs and (args.arch != "sparse" or not args.qat):
         sys.exit("--qat-inputs needs --arch sparse and --qat")
     if args.revive and args.arch != "sparse":
@@ -1477,7 +1526,7 @@ def main():
         sys.exit("--pawn-pairs needs --threats")
     # The pawn pairs' rank distance, 0 without them.
     pair_ranks = args.pair_ranks if args.pawn_pairs else 0
-    net = (SparseNet(args.hidden, layout, args.shared_inputs, args.threats, args.threat_hidden, args.l1, pair_ranks)
+    net = (SparseNet(args.hidden, layout, args.shared_inputs, args.threats, args.threat_hidden, args.l1, pair_ranks, squares=args.squares, shared_heads=args.shared_heads)
            if args.arch == "sparse" else ARCHS[args.arch](args.hidden, layout, args.shared_inputs)).to(device)
     net.qat_inputs = args.qat_inputs
     if args.score_input:
@@ -1710,7 +1759,11 @@ def main():
 
     def grow_state():
         """The live tensors of the SparseNet by name, as grow.py takes them."""
-        return {**dict(net.named_parameters()), "factor": net.factor}
+        state = {**dict(net.named_parameters()), "factor": net.factor}
+        if net.l1_c is not None:
+            # Whole weights, copies: revive() gives them back.
+            state.update(zip(("l1_w", "l2_w", "l3_w"), net.head_weights()))
+        return state
 
     def dead_count():
         """Dead pairs, and all pairs: a read, which changes no weight."""
@@ -1726,12 +1779,13 @@ def main():
         # Seeded from the step, so that a resumed run splits the same pairs.
         pairs = grow.fill_dead(state, torch.Generator().manual_seed(args.seed * 1_000_003 + s))
         h = args.hidden // 2
+        live = dict(net.named_parameters())
         # The moments of the new columns: no momentum, and the source's
         # second moment so that their first steps are of its size; the
         # source's momentum goes too, as its function is now shared. Before
         # the first optimizer step there are none.
-        for _, t in grow.split_columns(state):
-            moments = opt.state.get(t)
+        for name, t in grow.split_columns(state):
+            moments = opt.state.get(live[name])
             if not moments:
                 continue
             m1, m2, width = moments["exp_avg"], moments["exp_avg_sq"], t.shape[-1]
@@ -1744,8 +1798,8 @@ def main():
                     if b < width:
                         m1[..., b] = 0
         neurons = grow.fill_dead_neurons(state, torch.Generator().manual_seed(args.seed * 1_000_003 + s))
-        for t in (state["l2_w"], state["l2_b"], state["l3_w"]):
-            moments = opt.state.get(t)
+        for t in (live["l2_w"], live["l2_b"], live["l3_w"], live.get("l3_sq")):
+            moments = opt.state.get(t) if t is not None else None
             if not moments:
                 continue
             # One row (or number) per second-layer neuron of every bucket.
@@ -1753,6 +1807,8 @@ def main():
             for a, b in neurons:
                 m1[a], m1[b] = 0, 0
                 m2[a] = m2[b]
+        if net.l1_c is not None:
+            net.set_head_weights([state[k] for k in ("l1_w", "l2_w", "l3_w")])
         net.clip()
         print(f"step {s:,}: {len(pairs)} dead pairs of {h} and {len(neurons)} second-layer neurons filled", flush=True)
 
@@ -1832,6 +1888,9 @@ def main():
 
     if isinstance(net, SparseNet):
         print("dead pairs at the end: {}/{}, second-layer neurons {}/{}".format(*dead_count()))
+
+    if isinstance(net, SparseNet):
+        net.fold_heads()
 
     # Measured before any rescaling of the output: the loss of this run, and
     # two measures that mean the same whatever the settings of the run, squared

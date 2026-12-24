@@ -42,6 +42,7 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(threats)");
     println!("cargo::rustc-check-cfg=cfg(avx512)");
     println!("cargo::rustc-check-cfg=cfg(pawn_pairs)");
+    host_without_threads();
 
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let chosen = std::env::var("MORUMORI_BUNDLE").ok().filter(|s| !s.is_empty());
@@ -182,4 +183,19 @@ fn main() {
          pub const PAIR_RANKS: usize = {pair_ranks};\n"
     );
     std::fs::write(out, text).unwrap();
+}
+
+/// `cfg(single)`: no threads to start (src/single.rs), because the target has
+/// none or `--features single` asks for it.
+fn host_without_threads() {
+    println!("cargo::rustc-check-cfg=cfg(single)");
+    let target = |key: &str| std::env::var(key).unwrap_or_default();
+    let wasm = target("CARGO_CFG_TARGET_ARCH") == "wasm32";
+    if wasm || target("CARGO_CFG_TARGET_OS") == "uefi" || std::env::var_os("CARGO_FEATURE_SINGLE").is_some() {
+        println!("cargo::rustc-cfg=single");
+    }
+    if wasm {
+        // The only stack there is: 1 MB unless asked for.
+        println!("cargo::rustc-link-arg-bins=-zstack-size=8388608");
+    }
 }

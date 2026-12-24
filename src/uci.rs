@@ -3,22 +3,24 @@
 use crate::eval;
 use crate::nnue;
 use crate::position::{Position, START_FEN};
-use crate::search::{self, Limits, SearchResult, Shared, Worker};
+use crate::search::{self, Instant, Limits, SearchResult, Shared, Worker};
 use crate::types::*;
 use std::io::BufRead;
 use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Instant;
 
 pub const NAME: &str = env!("CARGO_PKG_NAME");
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Stack for the thread that runs the main search worker.
+#[cfg(not(single))]
 const SEARCH_STACK: usize = 32 << 20;
 /// Hash table size in MB until the GUI sets one: what the CCRL testers
 /// asked engines to default to.
-const DEFAULT_HASH: usize = 256;
+const DEFAULT_HASH: usize = if cfg!(single) { 16 } else { 256 };
+/// The most search threads the option `Threads` takes.
+const MAX_THREADS: usize = if cfg!(single) { 1 } else { 512 };
 /// Milliseconds kept back from the clock for the GUI and the operating
 /// system until the GUI sets `Move Overhead`. 10 lost 71 of 500 games on
 /// time at 1+0.01 on overloaded cores, 60 none; one Windows timer tick is
@@ -128,7 +130,19 @@ impl Engine {
         self.pos.make(mv);
     }
 
+    /// Search and print `bestmove`.
+    #[cfg(single)]
+    pub fn go_async(&mut self, mut limits: Limits) {
+        let clock = self.node_clock(&mut limits);
+        let result = self.go_sync(limits);
+        if let Some((clock, inc, rate)) = clock {
+            clock.fetch_add(inc as i64 - (result.nodes / rate) as i64, Relaxed);
+        }
+        println!("bestmove {}", result.best.to_uci());
+    }
+
     /// Search in the background and print `bestmove` when done.
+    #[cfg(not(single))]
     pub fn go_async(&mut self, mut limits: Limits) {
         self.halt();
         self.shared.stop.store(false, Relaxed);
@@ -192,6 +206,16 @@ impl Engine {
     }
 
     /// Search and return the result.
+    #[cfg(single)]
+    pub fn go_sync(&mut self, limits: Limits) -> SearchResult {
+        self.shared.stop.store(false, Relaxed);
+        let mut workers = self.workers.lock().unwrap();
+        workers[0].keys.clone_from(&self.history);
+        search::go(&mut workers, &self.pos, &limits, |_| ())
+    }
+
+    /// Search and return the result.
+    #[cfg(not(single))]
     pub fn go_sync(&mut self, limits: Limits) -> SearchResult {
         self.halt();
         self.shared.stop.store(false, Relaxed);
@@ -207,6 +231,11 @@ impl Engine {
             .join()
             .expect("search thread panicked")
     }
+}
+
+/// Processors the engine may use.
+pub fn cores() -> usize {
+    if cfg!(single) { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()) }
 }
 
 fn parse_go(tokens: &[&str], overhead: u64) -> Limits {
@@ -239,7 +268,7 @@ fn parse_go(tokens: &[&str], overhead: u64) -> Limits {
 }
 
 fn perft_divide(pos: &Position, depth: u32) {
-    let start = std::time::Instant::now();
+    let start = Instant::now();
     let mut total = 0;
     for &m in pos.legal_moves().as_slice() {
         let mut next = *pos;
@@ -265,7 +294,7 @@ pub fn run() {
                 println!("id name {NAME} {VERSION}");
                 println!("id author Damián and Alexander (Slovakia)");
                 println!("option name Hash type spin default {DEFAULT_HASH} min 1 max 1048576");
-                println!("option name Threads type spin default 1 min 1 max 512");
+                println!("option name Threads type spin default 1 min 1 max {MAX_THREADS}");
                 println!("option name Move Overhead type spin default {DEFAULT_OVERHEAD} min 0 max 5000");
                 println!("option name EvalFile type string default <built-in>");
                 println!("option name NodeTime type spin default 0 min 0 max 100000");
@@ -306,7 +335,7 @@ pub fn run() {
                 }
                 match (name.as_str(), value.parse::<usize>()) {
                     ("hash", Ok(mb)) => engine.resize(mb.clamp(1, 1_048_576), engine.threads),
-                    ("threads", Ok(t)) => engine.resize(engine.hash_mb, t.clamp(1, 512)),
+                    ("threads", Ok(t)) => engine.resize(engine.hash_mb, t.clamp(1, MAX_THREADS)),
                     ("move overhead", Ok(ms)) => engine.overhead = ms.min(5000) as u64,
                     ("nodetime", Ok(rate)) => {
                         engine.halt();

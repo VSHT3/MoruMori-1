@@ -278,6 +278,16 @@ impl Engine {
         Some((self.clock.clone(), limits.inc[stm], self.node_time))
     }
 
+    pub fn probing(&mut self, on: bool, game: i32, search: i32) {
+        self.halt();
+        let mut workers = self.workers.lock().unwrap();
+        let pb = &mut workers[0].pb;
+        (pb.on, pb.game, pb.search, pb.within) = (on, game, search, [0; 2]);
+    }
+    pub fn probed(&mut self) -> [u64; 4] {
+        self.workers.lock().unwrap()[0].pb.sum
+    }
+
     /// Search and return the result.
     pub fn go_sync(&mut self, limits: Limits) -> SearchResult {
         self.halt();

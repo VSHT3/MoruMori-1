@@ -12,6 +12,7 @@ mod pawn_pairs;
 mod play;
 mod position;
 mod relabel;
+mod probe;
 mod review;
 mod search;
 #[cfg(test)]
@@ -68,6 +69,7 @@ fn main() {
             }
         }
         Some("play") => play::run(&args[1..]),
+        Some("probe") => probe::run(&args[1..]),
         Some("datagen") => datagen::run(&args[1..]),
         Some("openings") => datagen::openings(),
         Some("openings2") => datagen::openings2(&args[1..]),

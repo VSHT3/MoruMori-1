@@ -324,6 +324,33 @@ pub struct Worker {
     node_limit: u64,
     stopped: bool,
     node_time: u64,
+    pub pb: Box<crate::probe::Probe>,
+    /// This process is a copy that follows one test another way.
+    world: Option<World>,
+    /// Other lots for the fractions of a ply.
+    lots: u64,
+}
+
+#[derive(Clone, Copy)]
+struct World {
+    /// 0 as it is, 1 no test, 2 a ply more without a test, 3 two plies less,
+    /// 4 two plies more, 5 as it is with other lots, 6 the other verdict.
+    kind: i32,
+    ply: usize,
+    slot: usize,
+    root: bool,
+    before: u64,
+    used: bool,
+}
+
+struct Asked {
+    row: Option<String>,
+    before: u64,
+    key: u64,
+    covered: bool,
+    look: i32,
+    bar: i32,
+    depth: i32,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -907,6 +934,9 @@ impl Worker {
             node_limit: u64::MAX,
             stopped: false,
             node_time: 0,
+            pb: crate::probe::Probe::new(),
+            world: None,
+            lots: 0,
         }
     }
 
@@ -1357,20 +1387,164 @@ impl Worker {
     /// zero: the hash move stands alone) and the score they reached. The
     /// node's own counters are left as they were.
     fn singular(&mut self, pos: &Position, e: &TTEntry, depth: i32, ply: usize, cut_node: bool, pv_node: bool) -> (i32, i32) {
+        self.singular_at(pos, e, depth, ply, cut_node, pv_node, 0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn singular_at(&mut self, pos: &Position, e: &TTEntry, depth: i32, ply: usize, cut_node: bool, pv_node: bool, more: i32) -> (i32, i32) {
         let s = ply + SS;
         let former = self.stack[s].former_pv && !pv_node;
         let bar = e.score - depth * (se_margin() + se_former() * former as i32) / 16;
         let kept = (self.stack[s], self.stack[s + 1]);
         self.stack[s].excluded = e.mv;
         // At depth 0 quiescence would answer, which knows no excluded move.
-        let look = ((depth - 1) * se_share() / 100).max(1);
+        let look = (((depth - 1) * se_share() / 100).max(1) + more).max(1);
         let score = self.search(pos, bar - 1, bar, look, ply, cut_node);
         (self.stack[s], self.stack[s + 1]) = kept;
         (bar - score, score)
     }
 
+    /// Count this test; by lot also what copies say of it.
     #[allow(clippy::too_many_arguments)]
-    fn search(
+    #[cold]
+    #[inline(never)]
+    fn ask(&mut self, pos: &Position, e: &TTEntry, (alpha, beta): (i32, i32), depth: i32, ply: usize, cut_node: bool, pv_node: bool, (static_eval, doubt, improving): (i32, i32, bool)) -> Asked {
+        use std::fmt::Write;
+        let s = ply + SS;
+        let former = self.stack[s].former_pv;
+        let look = ((depth - 1) * se_share() / 100).max(1);
+        let bar = e.score - depth * (se_margin() + se_former() * (former && !pv_node) as i32) / 16;
+        let key = pos.table_key() ^ (e.mv.0 as u64) << 40;
+        let told = self.pb.told[key as usize & 0xFFFFF];
+        let known = told.key == key;
+        let covered = if self.pb.rule {
+            let ends = told.score >= beta && !pv_node;
+            known && told.score >= told.bar && told.score >= bar && told.score.abs() < MATE_IN_MAX && look - told.look <= !ends as i32
+        } else {
+            known && told.look >= look && if told.score < told.bar { told.score < bar } else { told.score >= bar }
+        };
+        let mut row = None;
+        let (rows, worlds, root) = (self.pb.rows, self.pb.worlds, self.pb.root);
+        if let Some(w) = self.pb.draw(rows, depth) {
+            let mut line = String::with_capacity(512);
+            let at = self.lookup(pos, ply);
+            let hist = if e.mv.is_noisy() { hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, e.mv)) } else { self.quiet_history(pos, e.mv, &at) };
+            let previous = self.stack[s - 1];
+            let kind = if pv_node { 2 } else { !cut_node as i32 };
+            let _ = write!(
+                line,
+                "S {} {} {w:.2} {} {ply} {depth} {look} {kind} {} {} {} {} {} {} {} {doubt} {} {} {hist} {} {} {} {} {} {bar} {} {} {} {} {} {} {} {}",
+                self.pb.game, self.pb.search, self.root_depth, former as i32, pos.in_check() as i32, e.depth, e.bound, e.score - beta,
+                if pos.in_check() { 9999 } else { static_eval - beta }, e.score, improving as i32, e.mv.is_noisy() as i32,
+                pos.see_ge(e.mv, 0) as i32, previous.extended, previous.number, previous.mv.is_noisy() as i32, pos.legal_moves().len,
+                known as i32, told.look, told.depth, told.bar, told.score, self.root_depth - told.iteration, (self.pb.search - told.search) / 2, told.nodes,
+            );
+            row = Some(line);
+        }
+        let mut slots = 0;
+        if let Some(line) = &mut row && let Some(w) = self.pb.draw(worlds, depth) {
+            // Ways to go on with the node; what the node says three plies deeper; other tests.
+            slots = 13;
+            for slot in 0..slots {
+                self.pb.write(slot, [99999, 0, 0, 1]);
+                if !crate::probe::copy() {
+                    continue;
+                }
+                self.pb.on = false;
+                self.hard_ms = u64::MAX;
+                let before = self.nodes;
+                self.node_limit = before + crate::probe::MOST;
+                if slot < 6 {
+                    self.world = Some(World { kind: slot as i32, ply, slot, root: false, before, used: false });
+                    return Asked { row: None, before, key, covered, look, bar, depth };
+                }
+                if slot == 6 || slot == 12 {
+                    crate::tt::SALT.store(0x9E37_79B9_7F4A_7C15, Relaxed);
+                }
+                let score = match slot {
+                    6 => self.search(pos, alpha, beta, depth + 3, ply, cut_node),
+                    11 => {
+                        self.lots = 0x2A5;
+                        self.singular_at(pos, e, depth, ply, cut_node, pv_node, 0).1
+                    }
+                    _ => self.singular_at(pos, e, depth, ply, cut_node, pv_node, [-2, -1, 1, 2, 0, 4][slot - 7]).1,
+                };
+                self.pb.write(slot, [score as i64, (self.nodes - before) as i64, 0, self.stopped as i64]);
+                crate::probe::leave();
+            }
+            let _ = write!(line, " W {w:.2} {alpha} {beta}");
+        }
+        if slots == 0 && let Some(line) = &mut row && let Some(w) = self.pb.draw(root, depth) {
+            slots = 5;
+            for slot in 0..slots {
+                self.pb.write(slot, [99999, 0, 0, 1]);
+                if !crate::probe::copy() {
+                    continue;
+                }
+                self.pb.on = false;
+                self.hard_ms = u64::MAX;
+                let before = self.nodes;
+                self.node_limit = before + crate::probe::MOST;
+                self.world = Some(World { kind: [0, 1, 6, 5, 2][slot], ply, slot, root: true, before, used: false });
+                return Asked { row: None, before, key, covered, look, bar, depth };
+            }
+            let _ = write!(line, " R {w:.2} 0 0");
+        }
+        if let Some(line) = &mut row {
+            for slot in 0..slots {
+                let [score, nodes, mv, stopped] = self.pb.read(slot);
+                let _ = write!(line, " {} {nodes} {mv}", if stopped != 0 { 99999 } else { score });
+            }
+        }
+        self.pb.within[0] += 1;
+        self.pb.within[1] += covered as i32;
+        Asked { row, before: self.nodes, key, covered, look, bar, depth }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn note(&mut self, asked: Asked, short: i32, score: i32) {
+        use std::io::Write;
+        let nodes = self.nodes - asked.before;
+        self.pb.within[0] -= 1;
+        self.pb.within[1] -= asked.covered as i32;
+        if self.pb.within[0] == 0 {
+            self.pb.sum[0] += nodes;
+        }
+        if asked.covered && self.pb.within[1] == 0 {
+            self.pb.sum[1] += nodes;
+        }
+        self.pb.sum[2] += 1;
+        self.pb.sum[3] += asked.covered as u64;
+        if !(self.pb.rule && asked.covered) {
+        self.pb.told[asked.key as usize & 0xFFFFF] = crate::probe::Told {
+            key: asked.key,
+            look: asked.look,
+            depth: asked.depth,
+            bar: asked.bar,
+            score,
+            iteration: self.root_depth,
+            search: self.pb.search,
+            nodes: nodes.min(1 << 30) as i32,
+        };
+        }
+        if let Some(row) = asked.row {
+            let line = format!("{row} = {short} {score} {nodes} {}\n", asked.covered as i32);
+            let _ = self.pb.file.as_mut().unwrap().write_all(line.as_bytes());
+        }
+    }
+
+    fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
+        let v = self.search_in(pos, alpha, beta, depth, ply, cut_node);
+        if let Some(w) = self.world && !w.root && w.used && ply == w.ply && self.stack[ply + SS].excluded.is_none() {
+            self.pb.write(w.slot, [v as i64, (self.nodes - w.before) as i64, 0, self.stopped as i64]);
+            crate::probe::leave();
+        }
+        v
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn search_in(
         &mut self,
         pos: &Position,
         mut alpha: i32,
@@ -1687,11 +1861,56 @@ impl Worker {
         let mut gap = 0;
         if test_hash {
             let e = entry.unwrap();
-            let (short, score) = self.singular(pos, &e, depth, ply, cut_node, pv_node);
+            let asked = self.pb.on.then(|| self.ask(pos, &e, (alpha, beta), depth, ply, cut_node, pv_node, (static_eval, doubt, improving)));
+            let mut kind = 0;
+            if let Some(w) = &mut self.world && w.ply == ply && !w.used {
+                w.used = true;
+                kind = w.kind;
+                if kind == 5 {
+                    self.lots = 0x2A5;
+                }
+            }
+            let (mut short, mut score) = match kind {
+                1..=4 => (0, alpha),
+                _ => self.singular(pos, &e, depth, ply, cut_node, pv_node),
+            };
+            if kind == 6 {
+                (short, score) = if short > 0 { (0, alpha) } else { (1, alpha) };
+            }
+            if let Some(asked) = asked && self.pb.on && !self.stopped {
+                let old = self.pb.told[asked.key as usize & 0xFFFFF].score;
+                let class = |s: i32, alone: bool| if alone { 0 } else if s >= beta && !pv_node { 1 } else { 2 };
+                if self.pb.rule && asked.covered && class(old, false) != class(score, short > 0) {
+                    let bar = asked.bar;
+                    let line = format!("D {} {} {depth} {ply} {} {bar} {beta} {old} {score}", self.pb.game, self.pb.search, 2 * pv_node as i32 + !cut_node as i32);
+                    for slot in 20..23 {
+                        self.pb.write(slot, [99999, 0, 0, 1]);
+                        if crate::probe::copy() {
+                            self.pb.on = false;
+                            self.hard_ms = u64::MAX;
+                            self.node_limit = self.nodes + crate::probe::MOST;
+                            if slot < 22 {
+                                crate::tt::SALT.store(0x9E37_79B9_7F4A_7C15, Relaxed);
+                            }
+                            self.lots = [0, 0, 0x2A5][slot - 20];
+                            let score = self.singular_at(pos, &e, depth, ply, cut_node, pv_node, [4, 2, 0][slot - 20]).1;
+                            self.pb.write(slot, [score as i64, 0, 0, self.stopped as i64]);
+                            crate::probe::leave();
+                        }
+                    }
+                    let [a, b, c] = [20, 21, 22].map(|k| self.pb.read(k)).map(|r| if r[3] != 0 { 99999 } else { r[0] });
+                    use std::io::Write;
+                    let _ = self.pb.file.as_mut().unwrap().write_all(format!("{line} {a} {b} {c}\n").as_bytes());
+                }
+                self.note(asked, short, score);
+            }
             if self.stopped {
                 return 0;
             }
-            if short > 0 {
+            if (1..=4).contains(&kind) {
+                extension = [0, 0, PLY, -2 * PLY, 2 * PLY][kind as usize];
+                gap = (kind == 2 || kind == 4) as i32;
+            } else if short > 0 {
                 // Alone: extend, more the further the others fell short.
                 gap = short;
                 let slack = if pv_node { se_pv() } else { 0 } - se_doubt() * doubt / 64;
@@ -1852,7 +2071,7 @@ impl Worker {
             let first = mv == tt_move && test_hash;
             let mut new_depth = depth - 1;
             if first {
-                new_depth += plies(extension, next.hash);
+                new_depth += plies(extension, next.hash ^ self.lots);
             }
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
@@ -1889,7 +2108,7 @@ impl Worker {
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
-                let d = plies(look, next.hash).max(1);
+                let d = plies(look, next.hash ^ self.lots).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
@@ -2191,6 +2410,10 @@ impl Worker {
             self.root_depth = depth;
             let score = self.aspire(pos, depth, result.score, result.best);
             debug_assert_eq!(self.keys.len(), game_len);
+            if let Some(w) = self.world && w.root {
+                self.pb.write(w.slot, [score as i64, (self.nodes - w.before) as i64, self.root_best.0 as i64, self.stopped as i64]);
+                crate::probe::leave();
+            }
             // A partly searched iteration still counts if it found a new best move.
             result.best = self.root_best;
             if self.stopped {

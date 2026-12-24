@@ -2,7 +2,7 @@
 """Many on/off switches of the search in the same games: what each is worth.
 
   scripts/factorial.py run --engine target/tune/release/MoruMori-1 --out data/f.jsonl [--tc 5+0.05]
-      [--node-time 4000] [--flip 0.75] [--on f_a,f_b] [--out-of-play f_c] [--cpus 0-3] [--seed 1] [--pairs N]
+      [--node-time 4000 | --real-clock] [--flip 0.75] [--on f_a,f_b] [--out-of-play f_c] [--cpus 0-3] [--seed 1] [--pairs N]
   scripts/factorial.py analyse RUN_ID|FILE ... [--least 0.5] [--without f_a,f_b] [--plan next.json]
   scripts/factorial.py simulate [--switches 45] [--pairs 27500] [--sd 3] [--mean 0] [--between 0.5] [--flip 0.75]
       [--runs 24] [--jobs 6]
@@ -103,6 +103,17 @@ class Pairs(spsa.Tuner):
                 print(f"{self.done} pairs", flush=True)
 
 
+def one_cpu_a_core(cpus):
+    """The first of the CPUs of every core among `cpus` (default: all)."""
+    first = {}
+    for line in subprocess.check_output(["lscpu", "-p=CPU,CORE,SOCKET"], text=True).splitlines():
+        if not line.startswith("#"):
+            cpu, *core = map(int, line.split(","))
+            if not cpus or cpu in cpus:
+                first.setdefault(tuple(core), cpu)
+    return list(first.values())
+
+
 def run(a):
     engine = str(Path(a.engine).resolve())
     names = [n for n, o in spsa.engine_params(engine)[0].items() if n.startswith("f_") and list(o.values()) == [0, 0, 1]]
@@ -111,18 +122,22 @@ def run(a):
     on, out_of_play = ([n for n in text.split(",") if n] for text in (a.on, a.out_of_play))
     if not set(on + out_of_play) <= set(names):
         sys.exit(f"no such switches: {sorted(set(on + out_of_play) - set(names))}")
+    if a.real_clock:
+        a.node_time = 0
     book = subprocess.check_output(["bash", str(spsa.ROOT / "scripts" / "openings.sh"), engine], text=True,
                                    env=dict(os.environ, CONC="1")).strip()
     book_lines = sum(1 for line in open(book) if line.strip())
-    args = argparse.Namespace(pairs=1, limit=a.pairs, tc=a.tc, timemargin=120000, hash=a.hash, nodes=None, nice=a.nice,
+    args = argparse.Namespace(pairs=1, limit=a.pairs, tc=a.tc, timemargin=100 if a.real_clock else 120000, hash=a.hash, nodes=None, nice=a.nice,
                               seed=a.seed, flip=a.flip, on=set(on), out=set(out_of_play), pgn=a.out, fixed={"NodeTime": str(a.node_time)})
-    cpus = spsa.parse_cpus(a.cpus) or [None] * (os.cpu_count() or 1)
+    cpus = spsa.parse_cpus(a.cpus)
+    cpus = one_cpu_a_core(cpus) if a.real_clock else cpus or [None] * (os.cpu_count() or 1)
     host = spsa.Host("local", engine, book, cpus)
     out = open(a.out, "x")
     out.write(json.dumps(dict(names=names, seed=a.seed, flip=a.flip, on=on, out_of_play=out_of_play, tc=a.tc, node_time=a.node_time, hash=a.hash,
                               book=spsa.fingerprint(book), engine=spsa.fingerprint(engine))) + "\n")
     out.flush()
-    print(f"{len(names) - len(out_of_play)} switches around {len(on)} that are on, {a.tc} at {a.node_time} nodes/ms, {len(cpus)} workers", flush=True)
+    print(f"{len(names) - len(out_of_play)} switches around {len(on)} that are on, {a.tc} "
+          f"{'on the real clock' if a.real_clock else f'at {a.node_time} nodes/ms'}, {len(cpus)} workers", flush=True)
     pairs = Pairs(args, names, book_lines, out)
     signal.signal(signal.SIGTERM, pairs.told)
     threads = [threading.Thread(target=pairs.worker, args=(host, cpu, i), name=str(i), daemon=True) for i, cpu in enumerate(cpus)]
@@ -279,25 +294,30 @@ def read(sources):
         for chain, path in enumerate(files):
             head, *lines = path.read_text().splitlines()
             head = json.loads(head)
-            if setting not in (None, (head["names"], head["flip"])):
-                sys.exit(f"{path}: other switches or another --flip than in {files[0]}")
-            setting = head["names"], head["flip"]
+            this = head["names"], head["flip"], head["node_time"] == 0
+            if setting not in (None, this):
+                sys.exit(f"{path}: other switches, another --flip or another kind of clock than in {files[0]}")
+            setting = this
             rows += [[chain, *json.loads(line), float(head["tc"].split("+")[0])] for line in lines]
     return *setting, rows, len(files)
 
 
 def analyse(a):
     import numpy as np
-    names, flip, rows, chains = read(a.sources)
-    k, n = len(names), len(rows)
+    names, flip, real, rows, chains = read(a.sources)
     plus, minus = (np.array([[int(c) for c in r[side]] for r in rows]) for side in (3, 4))
+    # A switch that was out of play in every pair has nothing to tell.
+    played = (plus != minus).any(0)
+    names, plus, minus = [n for n, p in zip(names, played) if p], plus[:, played], minus[:, played]
+    k, n = len(names), len(rows)
     result = np.array([r[5] - r[6] for r in rows], float)
     y = PAIR_ELO * result
     cost = np.where(np.isin(names, a.without.split(",")), 1e6, a.least)
     timed = np.array([len(r[9]) == 4 for r in rows])
     rate = np.array([math.log(r[9][0] / r[9][1] * r[9][3] / r[9][2]) for r in rows if len(r[9]) == 4])
     slower, slower_se, _ = least_squares((plus - minus)[timed].astype(float), rate)
-    speed = -SPEED_ELO * slower
+    # The real clock has charged it in the games.
+    speed = -SPEED_ELO * slower * (not real)
     share = flip / 2
     clock = np.array([r[10] for r in rows])
     found = judge(plus, minus, share, y, clock < clock.max(), cost + speed)
@@ -436,6 +456,7 @@ def main():
     r.add_argument("--out", required=True, help="new file, one line per pair")
     r.add_argument("--tc", default="5+0.05")
     r.add_argument("--node-time", type=int, default=4000, help="nodes per millisecond, both sides")
+    r.add_argument("--real-clock", action="store_true", help="the wall clock instead, one game a core: for rules of the time management")
     r.add_argument("--flip", type=float, default=0.75, help="chance that a switch differs between the sides")
     r.add_argument("--on", default="", help="switches that are on where they do not differ, by commas")
     r.add_argument("--out-of-play", default="", help="switches that stay off")

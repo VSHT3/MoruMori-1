@@ -85,12 +85,14 @@ pub struct Shared {
     pub nodes: Vec<AtomicU64>,
     /// When the opponent played the move a `Limits::ponder` search expects.
     pub hit: Mutex<Option<Instant>>,
+    megabytes: usize,
 }
 
 impl Shared {
     pub fn new(hash_mb: usize, threads: usize) -> Arc<Shared> {
         Arc::new(Shared {
-            tt: TT::new(hash_mb),
+            megabytes: hash_mb,
+            tt: TT::new((hash_mb / heads() as usize).max(1)),
             stop: AtomicBool::new(false),
             nodes: (0..threads).map(|_| AtomicU64::new(0)).collect(),
             hit: Mutex::new(None),
@@ -300,6 +302,10 @@ pub struct Worker {
     /// Entries of `keys` before this one lie behind a null move.
     null_floor: usize,
     root_nodes: Vec<u64>,
+    /// How far a position's hash is shifted before it draws the lots of `plies`.
+    luck: u32,
+    /// The further searches of `several`.
+    others: Vec<Worker>,
     pub nodes: u64,
     seldepth: usize,
     root_depth: i32,
@@ -891,6 +897,8 @@ impl Worker {
             keys: Vec::with_capacity(1024),
             null_floor: 0,
             root_nodes: vec![0; 4096],
+            luck: 10 * draw() as u32,
+            others: Vec::new(),
             nodes: 0,
             seldepth: 0,
             root_depth: 0,
@@ -917,6 +925,7 @@ impl Worker {
         self.hist.capt.fill(0);
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
+        self.others.clear();
     }
 
     pub fn forget_network(&mut self) {
@@ -1852,7 +1861,7 @@ impl Worker {
             let first = mv == tt_move && test_hash;
             let mut new_depth = depth - 1;
             if first {
-                new_depth += plies(extension, next.hash);
+                new_depth += plies(extension, next.hash >> self.luck);
             }
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
@@ -1889,7 +1898,7 @@ impl Worker {
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
-                let d = plies(look, next.hash).max(1);
+                let d = plies(look, next.hash >> self.luck).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
@@ -2337,9 +2346,50 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
     go_with(workers, pos, limits, HELPER_STACK, answer)
 }
 
+/// Several searches of the same position one after the other, each with its
+/// own hash table (they share the memory), histories and luck in rounding,
+/// that share the nodes: the move most of them choose, between equals the one
+/// with the higher mean score.
+fn several(main: &mut Worker, pos: &Position, limits: &Limits, nodes: u64) -> SearchResult {
+    let count = heads() as usize;
+    while main.others.len() + 1 < count {
+        let mut other = Worker::new(0, Shared::new(main.sh.megabytes, 1));
+        other.luck = 10 * (main.others.len() as u32 + 1);
+        main.others.push(other);
+    }
+    let limits = Limits { nodes: Some(nodes / count as u64), silent: true, ..limits.clone() };
+    let mut others = std::mem::take(&mut main.others);
+    for w in &mut others {
+        w.keys.clone_from(&main.keys);
+    }
+    let mut found: Vec<(Move, i32)> = Vec::new();
+    let mut total = SearchResult { best: Move::NONE, ponder: Move::NONE, score: 0, depth: 0, nodes: 0 };
+    for w in std::iter::once(&mut *main).chain(&mut others) {
+        w.sh.stop.store(false, Relaxed);
+        w.sh.tt.new_search();
+        let r = w.iterate(pos, &limits);
+        found.push((r.best, if w.root_pv.first() == Some(&r.best) { w.root_score } else { r.score }));
+        total.depth = total.depth.max(r.depth);
+        total.nodes += r.nodes;
+    }
+    main.others = others;
+    let votes = |mv: Move| found.iter().filter(|f| f.0 == mv).count() as i32;
+    let mean = |mv: Move| found.iter().filter(|f| f.0 == mv).map(|f| f.1).sum::<i32>() / votes(mv);
+    total.best = found.iter().map(|f| f.0).max_by_key(|&mv| (votes(mv), mean(mv))).unwrap();
+    total.score = mean(total.best);
+    main.nodes = total.nodes;
+    main.print_info(total.depth, main.seldepth, "", total.score, "", &[total.best]);
+    total
+}
+
 /// `go` with helpers of the given stack size. A helper that the system
 /// refuses (its limit of threads or memory is reached) is done without.
 fn go_with(workers: &mut [Worker], pos: &Position, limits: &Limits, stack: usize, answer: impl FnOnce(&SearchResult)) -> SearchResult {
+    if let (2.., [main], Some(nodes)) = (heads(), &mut *workers, limits.nodes) {
+        let result = several(main, pos, limits, nodes);
+        answer(&result);
+        return result;
+    }
     let sh = workers[0].sh.clone();
     sh.tt.new_search();
     for n in &sh.nodes {

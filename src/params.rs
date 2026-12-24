@@ -304,6 +304,9 @@ params! {
     beside_use = 0, 0, 63;
     // Cuts by the null move or by several moves are written down there too.
     beside_cuts = 0, 0, 1;
+    // Centipawns by which a later move at a node of the principal variation
+    // must beat the best so far. Near the window answers are coin flips.
+    pv_ask = 0, 0, 20, 1.0;
     // The rounding of a leftover fraction of a ply is drawn anew in each
     // iteration: else a move with an unlucky draw is short of a ply for ever.
     f_turn = 0, 0, 1;

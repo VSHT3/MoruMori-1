@@ -1736,6 +1736,9 @@ impl Worker {
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
             let mut score = 0;
+            // At a node of the principal variation a later move has to be
+            // better by a little to be worth an open search.
+            let bar = if pv_node && seen > 1 && alpha.abs() < MATE_IN_MAX { (alpha + pv_ask()).min(beta - 1) } else { alpha };
 
             // ----- How deep is the first look? -----
             let spared = own_look + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
@@ -1776,24 +1779,26 @@ impl Worker {
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
                 let d = plies(look, next.hash.wrapping_add(self.turn)).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
-                score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
+                score = -self.search(&next, -bar - 1, -bar, d, ply + 1, true);
                 self.stack[s].spared = 0;
-                if score > alpha && !self.stopped {
+                if score > bar && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
                     if !root {
                         new_depth += (score > best_score + again_deeper() + 2 * new_depth) as i32;
                         new_depth -= (score < best_score + again_shallower()) as i32;
                     }
                     if d < new_depth {
-                        score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
+                        score = -self.search(&next, -bar - 1, -bar, new_depth, ply + 1, !cut_node);
                     }
                 }
             } else if !pv_node || seen > 1 {
                 let d = new_depth - (mv != tt_move && spared > eff_first()) as i32;
-                score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
+                score = -self.search(&next, -bar - 1, -bar, d, ply + 1, !cut_node);
             }
-            if pv_node && (seen == 1 || score > alpha) {
+            if pv_node && (seen == 1 || score > bar) {
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
+            } else {
+                score = score.min(alpha.max(score - (bar - alpha)));
             }
             if self.stopped {
                 self.keys.pop();

@@ -60,7 +60,21 @@ jobs:
       - name: Test release and full perft
         if: env.RUNS
         run: RUSTFLAGS="$FLAGS" cargo test --release --locked --target $TARGET -- --include-ignored
-      - name: Profile-guided build (as scripts/pgo.sh)
+      - name: Emulator of other processors (Intel's SDE)
+        run: |
+          SHA=5a05e671bee9fbc9fd834078d014ff63f97915e13eab4d42ae8ba2c99dfe6f82
+          if curl -fsSL --retry 3 -o sde.tar.xz https://downloadmirror.intel.com/934942/sde-external-10.17.0-2026-12-02-win.tar.xz &&
+             echo "$SHA  sde.tar.xz" | sha256sum -c -; then
+            7z x -so sde.tar.xz | 7z x -si -ttar -osde > /dev/null
+            echo "SDE=$(find sde -name sde.exe | head -1)" >> "$GITHUB_ENV"
+          else
+            echo "::warning::no emulator: the profile knows only this runner's processor, and the refusal on an old one was not tried"
+          fi
+      # As scripts/pgo.sh, but the AVX2 file chooses parts of its code as it
+      # runs (AVX-VNNI). A profile from a runner with AVX-VNNI alone cost up to
+      # 2% on processors without it, so the profile comes from an emulated
+      # Haswell (without) and Alder Lake (with), whatever this runner has.
+      - name: Profile-guided build
         if: env.RUNS
         run: |
           rustup component add llvm-tools
@@ -68,22 +82,21 @@ jobs:
           RAW="$RUNNER_TEMP/pgo-raw"
           RUSTFLAGS="$FLAGS -C profile-generate=$RAW" cargo build --release --locked --target $TARGET --target-dir target/pgo-gen
           GEN=target/pgo-gen/$TARGET/release/MoruMori-1.exe
-          "$GEN" bench 13 | tail -1
-          "$GEN" bench 15 > /dev/null
+          chips=("")
+          if [ "${{ matrix.build }}" = avx2 ] && [ -n "$SDE" ]; then chips=("$SDE -hsw --" "$SDE -adl --"); fi
+          for chip in "${chips[@]}"; do
+            $chip "$GEN" bench 13 | tail -1
+            $chip "$GEN" bench 15 > /dev/null
+          done
           "$PROFDATA" merge -o "$RUNNER_TEMP/merged.profdata" "$RAW"
           RUSTFLAGS="$FLAGS -C profile-use=$RUNNER_TEMP/merged.profdata" cargo build --release --locked --target $TARGET
       - name: Verify embedded network, UCI, clocks, bench and package
         if: env.RUNS
         run: python scripts/ccrl.py package ${{ matrix.build }}
-      - name: Refusal on an emulated old processor (Nehalem, by Intel's SDE)
+      - name: Refusal on an emulated old processor (Nehalem)
+        if: env.SDE
         run: |
-          SHA=5a05e671bee9fbc9fd834078d014ff63f97915e13eab4d42ae8ba2c99dfe6f82
-          if ! curl -fsSL --retry 3 -o sde.tar.xz https://downloadmirror.intel.com/934942/sde-external-10.17.0-2026-12-02-win.tar.xz ||
-             ! echo "$SHA  sde.tar.xz" | sha256sum -c -; then
-            echo "::warning::no emulator, the refusal on an old processor was not tried"; exit 0
-          fi
-          7z x -so sde.tar.xz | 7z x -si -ttar -osde > /dev/null
-          code=0; python scripts/ccrl.py runs "$EXE" "$(find sde -name sde.exe | head -1)" || code=$?
+          code=0; python scripts/ccrl.py runs "$EXE" "$SDE" || code=$?
           test $code = 3
       - uses: actions/upload-artifact@v4
         if: env.RUNS

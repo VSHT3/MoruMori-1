@@ -3,8 +3,18 @@
 Run `python3 dashboard/server.py` with Python 3.11 or newer. It opens
 http://127.0.0.1:8765/ in your browser. Stop with Ctrl+C. The page reads
 the version from Cargo, refreshes results every second and checks the
-public CCRL 40/15 and Blitz lists separately. Only the list downloads need
-internet access. No game data is uploaded by the server.
+public CCRL 40/15 and Blitz lists separately. Only the list downloads and
+the Live view need internet access. No game data is uploaded by the server.
+
+**Live** shows MoruMori-1's games on the CCRL testers' broadcast,
+https://ccrl.live: the game being played with its clocks, evaluations and
+lines, or the last one if none is on, then each tournament's table and our
+finished games there, any of which opens on the board. The server asks the
+site only while the view is open, at most every 5 seconds for the running
+game and every minute for the tables, and reads each finished game once,
+one every 5 seconds, so the first visit takes some minutes to fill in all
+results. Finished games are kept in the system's temporary folder, and `≤`
+before a clock means the move had already begun when the page first looked.
 
 The comparison shows the ranked CCRL entries by default. Choose **All
 versions** to search older builds and hardware configurations. Stockfish

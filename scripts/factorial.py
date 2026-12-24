@@ -2,30 +2,35 @@
 """Many on/off switches of the search in the same games: what each is worth.
 
   scripts/factorial.py run --engine target/tune/release/MoruMori-1 --out data/f.jsonl [--tc 5+0.05]
-      [--node-time 4000] [--flip 0.75] [--cpus 0-3] [--seed 1] [--pairs N]
-  scripts/factorial.py analyse RUN_ID|FILE ... [--least 0.5]
+      [--node-time 4000] [--flip 0.75] [--on f_a,f_b] [--out-of-play f_c] [--cpus 0-3] [--seed 1] [--pairs N]
+  scripts/factorial.py analyse RUN_ID|FILE ... [--least 0.5] [--without f_a,f_b] [--plan next.json]
   scripts/factorial.py simulate [--switches 45] [--pairs 27500] [--sd 3] [--mean 0] [--between 0.5] [--flip 0.75]
       [--runs 24] [--jobs 6]
 
-A switch is an entry `f_<name> = 0, 0, 1;` in src/params.rs. In every game pair one side has each switch on with chance 1/2, and the other
-side has the opposite setting of each with chance --flip, else the same one.
-All other constants keep their defaults. The workflow of the tuner plays it on
-many runners: `scripts/gha_spsa.py dispatch --flip 0.75`.
+A switch is an entry `f_<name> = 0, 0, 1;` in src/params.rs. In every game pair
+a switch differs between the two sides with chance q (--flip), on for either
+side alike, and is off for both otherwise. All other constants keep their
+defaults. The workflow of the tuner plays it on many runners:
+`scripts/gha_spsa.py dispatch --flip 0.75`. A second run can be drawn around a
+first choice: the switches of --on are on for both sides where they do not
+differ, those of --out-of-play are always off.
 
-What a pair tells. Write a setting as s = +1 or -1 per switch and the strength
-of a build as sum(b_i s_i / 2) + sum(g_ij s_i s_j / 4): b_i is what switching i
-on is worth on average over all settings of the others, g_ij what i and j give
-together beyond that. A pair measures the difference of its two sides, so a
-switch speaks only where it differs (chance q = --flip), and two switches show
-their g only where exactly one of them differs (2 q (1 - q)). With q = 1 the
-b_i are known best and the g_ij not at all; q = 1/2 (two independent draws)
-gives up half of the information on the b_i. At 3/4 a b_i has three quarters
-of the most a pair can say and a g_ij three quarters as well. The two kinds of
-columns are uncorrelated for every q: no g_ij leaks into a b_i.
+What a pair tells. Let s_i be 1 where switch i is on and c = q / 2, the share
+that is on. The strength of a build is sum(b_i s_i) + sum(g_ij (s_i - c) (s_j - c)):
+b_i is what switching i on is worth on average in the company of the others as
+they are drawn, g_ij what i and j give together beyond that. A pair measures
+the difference of its two sides. A switch speaks where it differs, so the error
+of b_i shrinks with the root of q, and two switches show their g_ij only while
+q < 1. No g_ij leaks into a b_i. With q = 1 (opposite settings) half of all
+switches are on in every build, far from any set we would choose; two
+independent draws of 0 or 1 have the same company and speak half as often.
+q = 3/4 keeps three quarters of the most a pair can say, sees pairs of
+switches, and plays in a company of three in eight.
 
 analyse fits all b_i at once by least squares and then all b_i and g_ij by
 Bayes with spreads that the games themselves choose: b_i ~ N(m, T^2),
-g_ij ~ N(0, U^2). That pulls noisy effects towards the common mean and is
+g_ij ~ N(e, U^2), where e below zero means that rules take each other's gain
+away the more of them are on. That pulls noisy effects towards the common mean and is
 what makes the promise of a chosen set honest: the largest of 45 measured
 effects is large partly by luck. The set to switch on is the one with the
 largest expected gain over everything off; its range is that of the model.
@@ -38,6 +43,7 @@ per second over whole games, and analyse takes that off (half the speed costs
 """
 
 import argparse
+import itertools
 import json
 import math
 import os
@@ -74,8 +80,8 @@ class Pairs(spsa.Tuner):
             k = self.claimed
             self.claimed += 1
         rng = random.Random(f"{self.args.seed}:{k}")
-        plus = [rng.randrange(2) for _ in self.names]
-        minus = [1 - v if rng.random() < self.args.flip else v for v in plus]
+        plus, minus = zip(*((0, 0) if n in self.args.out else rng.choice(((1, 0), (0, 1))) if rng.random() < self.args.flip
+                            else (int(n in self.args.on),) * 2 for n in self.names))
         return {"k": k, "opening": rng.randrange(self.book_lines) + 1,
                 "plus": dict(zip(self.names, plus)), "minus": dict(zip(self.names, minus))}
 
@@ -102,20 +108,23 @@ def run(a):
     names = [n for n, o in spsa.engine_params(engine)[0].items() if n.startswith("f_") and list(o.values()) == [0, 0, 1]]
     if not names:
         sys.exit(f"{engine}: no switches f_<name> = 0, 0, 1")
+    on, out_of_play = ([n for n in text.split(",") if n] for text in (a.on, a.out_of_play))
+    if not set(on + out_of_play) <= set(names):
+        sys.exit(f"no such switches: {sorted(set(on + out_of_play) - set(names))}")
     book = subprocess.check_output(["bash", str(spsa.ROOT / "scripts" / "openings.sh"), engine], text=True,
                                    env=dict(os.environ, CONC="1")).strip()
     book_lines = sum(1 for line in open(book) if line.strip())
     args = argparse.Namespace(pairs=1, limit=a.pairs, tc=a.tc, timemargin=120000, hash=a.hash, nodes=None, nice=a.nice,
-                              seed=a.seed, flip=a.flip, pgn=a.out, fixed={"NodeTime": str(a.node_time)})
+                              seed=a.seed, flip=a.flip, on=set(on), out=set(out_of_play), pgn=a.out, fixed={"NodeTime": str(a.node_time)})
     cpus = spsa.parse_cpus(a.cpus) or [None] * (os.cpu_count() or 1)
     host = spsa.Host("local", engine, book, cpus)
     out = open(a.out, "x")
-    out.write(json.dumps(dict(names=names, seed=a.seed, flip=a.flip, tc=a.tc, node_time=a.node_time, hash=a.hash,
+    out.write(json.dumps(dict(names=names, seed=a.seed, flip=a.flip, on=on, out_of_play=out_of_play, tc=a.tc, node_time=a.node_time, hash=a.hash,
                               book=spsa.fingerprint(book), engine=spsa.fingerprint(engine))) + "\n")
     out.flush()
-    print(f"{len(names)} switches, {a.tc} at {a.node_time} nodes/ms, {len(cpus)} workers", flush=True)
+    print(f"{len(names) - len(out_of_play)} switches around {len(on)} that are on, {a.tc} at {a.node_time} nodes/ms, {len(cpus)} workers", flush=True)
     pairs = Pairs(args, names, book_lines, out)
-    signal.signal(signal.SIGTERM, pairs.halt)
+    signal.signal(signal.SIGTERM, pairs.told)
     threads = [threading.Thread(target=pairs.worker, args=(host, cpu, i), name=str(i), daemon=True) for i, cpu in enumerate(cpus)]
     for t in threads:
         t.start()
@@ -129,12 +138,12 @@ def run(a):
 
 # ----- Analysis (needs numpy) -----
 
-def columns(plus, minus):
+def columns(plus, minus, share):
     """Regressors of the pairs: one column per switch, one per two switches."""
     import numpy as np
     i, j = np.triu_indices(plus.shape[1], 1)
-    s, t = 2.0 * plus - 1, 2.0 * minus - 1
-    return (s - t) / 2, (s[:, i] * s[:, j] - t[:, i] * t[:, j]) / 4
+    s, t = plus - share, minus - share
+    return s - t, s[:, i] * s[:, j] - t[:, i] * t[:, j]
 
 
 def least_squares(x, y):
@@ -151,48 +160,57 @@ class Belief:
     """What the games say of all effects: a mixture over the spreads T and U, each weighed by how
     well it foretells the results."""
     MEAN_SD = 2.0
+    FADE_SD = 0.1
+    DRIFTS = (0.05, 0.5, 1, 2)
     SPREADS = (0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 7)
     BETWEEN = (0, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.75, 1, 1.5, 2.5)
 
-    def __init__(self, x, z, y, noise):
+    def __init__(self, x, z, y, shorter):
+        """The rows are scaled to noise 1; `shorter` marks those of the shorter clocks."""
         import numpy as np
-        k = x.shape[1]
+        self.k = k = x.shape[1]
+        # The common part e of all g_ij is a column of its own, and so is every
+        # d_i once there are two clocks.
+        x = np.column_stack([x, z.sum(1)] + [x * shorter[:, None]] * bool(shorter.any()))
+        width = x.shape[1]
         # The g_ij are turned so that their columns do not overlap; their prior stays the same.
-        size, self.turn = np.linalg.eigh(z.T @ z / noise)
+        size, self.turn = np.linalg.eigh(z.T @ z)
         size = size.clip(0)
-        cross, right_z = x.T @ z @ self.turn / noise, self.turn.T @ (z.T @ y) / noise
-        gram, right_x = x.T @ x / noise, x.T @ y / noise
+        cross, right_z = x.T @ z @ self.turn, self.turn.T @ (z.T @ y)
+        gram, right_x = x.T @ x, x.T @ y
         self.cross, parts, logs = cross, [], []
         for between in self.BETWEEN:
             var = between ** 2 / (1 + between ** 2 * size)
             left, h = gram - cross * var @ cross.T, right_x - cross @ (var * right_z)
-            for spread in self.SPREADS:
-                prior = spread ** 2 * np.eye(k) + self.MEAN_SD ** 2
+            base = right_z @ (var * right_z) - np.log1p(between ** 2 * size).sum()
+            for spread, drift in itertools.product(self.SPREADS, self.DRIFTS if width > k + 1 else self.DRIFTS[:1]):
+                prior = np.diag([spread ** 2] * k + [self.FADE_SD ** 2] + [drift ** 2] * (width - k - 1))
+                prior[:k, :k] += self.MEAN_SD ** 2
                 inner = np.linalg.inv(prior) + left
                 cov = np.linalg.inv(inner)
                 b = cov @ h
-                logs.append((right_z @ (var * right_z) + h @ b - np.log1p(between ** 2 * size).sum()
-                             - np.linalg.slogdet(prior @ inner)[1]) / 2)
-                parts.append((spread, between, var, cov, b, var * (right_z - cross.T @ b)))
+                logs.append((base + h @ b - np.linalg.slogdet(prior @ inner)[1]) / 2)
+                parts.append((spread, between, drift, var, cov, b, var * (right_z - cross.T @ b)))
         w = np.exp(np.array(logs) - max(logs))
         w[w < 1e-3 * w.sum()] = 0
         self.parts = [(p, *part) for p, part in zip(w / w.sum(), parts) if p > 0]
-        self.mean = np.concatenate([sum(part[0] * part[5] for part in self.parts),
-                                    self.turn @ sum(part[0] * part[6] for part in self.parts)])
+        b, g = (sum(part[0] * part[i] for part in self.parts) for i in (6, 7))
+        self.mean = np.concatenate([b[:k], self.turn @ g + b[k]])
 
     def of(self, c):
         """Mean and standard deviation of the sum of c times the effects."""
-        k = len(self.cross)
-        cx, cz = c[:k], self.turn.T @ c[k:]
+        import numpy as np
+        k, cx = self.k, np.zeros(len(self.cross))
+        cx[:k + 1], cz = np.append(c[:k], c[k:].sum()), self.turn.T @ c[k:]
         mean = square = 0.0
-        for p, _, _, var, cov, b, g in self.parts:
+        for p, _, _, _, var, cov, b, g in self.parts:
             m, v = cx @ b + cz @ g, cx - self.cross @ (var * cz)
             mean += p * m
             square += p * (m ** 2 + cz ** 2 @ var + v @ cov @ v)
         return mean, math.sqrt(max(square - mean ** 2, 0))
 
     def spreads(self, which):
-        """Mean and rough 95% range of T (0) or U (1)."""
+        """Mean and rough 95% range of T (0), U (1) or D (2)."""
         value = sorted((part[1 + which], part[0]) for part in self.parts)
         total, inside = 0.0, []
         for v, p in value:
@@ -202,15 +220,14 @@ class Belief:
         return sum(v * p for v, p in value), inside[0], inside[-1]
 
 
-def gain_row(on):
-    """The gain of switching `on` (booleans) on, over everything off, as a sum over all effects:
-    each b once, and -1/2 of every g between a switch that is on and one that is not."""
+def gain_row(on, share):
+    """The gain of switching `on` (0 or 1 each) on, over everything off, as a sum over all effects."""
     import numpy as np
     i, j = np.triu_indices(len(on), 1)
-    return np.concatenate([on.astype(float), -0.5 * (on[i] != on[j])])
+    return np.concatenate([on, 1.0 * on[i] * on[j] - share * (1.0 * on[i] + on[j])])
 
 
-def best_set(mean, cost, rng):
+def best_set(mean, cost, share, rng):
     """The set with the largest expected gain less cost: climbs from many starts, one switch at a time."""
     import numpy as np
     k = len(cost)
@@ -222,31 +239,35 @@ def best_set(mean, cost, rng):
     for start in range(40):
         on = worth > 0 if start == 0 else rng.random(k) < 0.5
         while True:
-            # Switching i on: b_i - 1/2 sum over those off + 1/2 sum over those on.
-            step = np.where(on, -1, 1) * (worth + 0.5 * g @ np.where(on, 1, -1))
+            step = np.where(on, -1, 1) * (worth + g @ (on - share))
             i = step.argmax()
             if step[i] <= 1e-9:
                 break
             on[i] = not on[i]
-        value = gain_row(on) @ mean - cost @ on
+        value = gain_row(on, share) @ mean - cost @ on
         if value > most:
             best, most = on.copy(), value
     return best
 
 
-def judge(plus, minus, y, cost, seed=1):
+def judge(plus, minus, share, y, shorter, cost, seed=1):
     import numpy as np
-    x, z = columns(plus, minus)
+    x, z = columns(plus, minus, share)
+    scale = np.ones(len(y))
+    for part in (shorter, ~shorter):
+        if part.any():
+            _, _, left = least_squares(x[part], y[part])
+            scale[part] = math.sqrt(left @ left / (part.sum() - x.shape[1]))
+    x, z, y = x / scale[:, None], z / scale[:, None], y / scale
     b, se, left = least_squares(x, y)
-    noise = left @ left / (len(y) - x.shape[1])
-    belief = Belief(x, z, y, noise)
-    on = best_set(belief.mean, cost, np.random.default_rng(seed))
-    return dict(b=b, se=se, left=left, noise=noise, z=z, belief=belief, on=on)
+    belief = Belief(x, z, y, shorter)
+    on = best_set(belief.mean, cost, share, np.random.default_rng(seed))
+    return dict(x=x, y=y, b=b, se=se, left=left, z=z, belief=belief, on=on)
 
 
 def read(sources):
     """Rows of all chains; the switches must be the same."""
-    files, names, rows = [], None, []
+    files, setting, rows = [], None, []
     with tempfile.TemporaryDirectory() as tmp:
         for source in sources:
             if source.isdigit():
@@ -258,51 +279,57 @@ def read(sources):
         for chain, path in enumerate(files):
             head, *lines = path.read_text().splitlines()
             head = json.loads(head)
-            if names not in (None, head["names"]):
-                sys.exit(f"{path}: other switches than in {files[0]}")
-            names = head["names"]
-            rows += [[chain, *json.loads(line)] for line in lines]
-    return names, rows, len(files)
+            if setting not in (None, (head["names"], head["flip"])):
+                sys.exit(f"{path}: other switches or another --flip than in {files[0]}")
+            setting = head["names"], head["flip"]
+            rows += [[chain, *json.loads(line), float(head["tc"].split("+")[0])] for line in lines]
+    return *setting, rows, len(files)
 
 
 def analyse(a):
     import numpy as np
-    names, rows, chains = read(a.sources)
+    names, flip, rows, chains = read(a.sources)
     k, n = len(names), len(rows)
     plus, minus = (np.array([[int(c) for c in r[side]] for r in rows]) for side in (3, 4))
     result = np.array([r[5] - r[6] for r in rows], float)
     y = PAIR_ELO * result
-    cost = np.full(k, a.least)
+    cost = np.where(np.isin(names, a.without.split(",")), 1e6, a.least)
     timed = np.array([len(r[9]) == 4 for r in rows])
     rate = np.array([math.log(r[9][0] / r[9][1] * r[9][3] / r[9][2]) for r in rows if len(r[9]) == 4])
-    slower, slower_se, _ = least_squares(columns(plus[timed], minus[timed])[0], rate)
+    slower, slower_se, _ = least_squares((plus - minus)[timed].astype(float), rate)
     speed = -SPEED_ELO * slower
-    found = judge(plus, minus, y, cost + speed)
+    share = flip / 2
+    clock = np.array([r[10] for r in rows])
+    found = judge(plus, minus, share, y, clock < clock.max(), cost + speed)
     b, se, belief, on = found["b"], found["se"], found["belief"], found["on"]
+    print("; ".join(f"{(clock == c).sum()} pairs at {c:g} s" for c in sorted(set(clock))))
     counts = [int((result == v).sum()) for v in (-2, -1, 0, 1, 2)]
     print(f"{n} pairs of {chains} chains, {k} switches; pairs by wins - losses {counts}, "
           f"variance {result.var():.3f}; first side {y.mean():+.2f} +/- {1.96 * y.std() / math.sqrt(n):.2f} Elo (should be 0)")
-    halves = [least_squares(columns(plus[h::2], minus[h::2])[0], y[h::2])[0] for h in (0, 1)]
+    halves = [least_squares(found["x"][h::2], found["y"][h::2])[0] for h in (0, 1)]
     print(f"every second pair against the others: correlation of the effects {np.corrcoef(*halves)[0, 1]:+.2f}")
     chi = (b / se) @ (b / se)
     print(f"all effects zero? chi-square {chi:.0f} with {k} degrees of freedom ({(chi - k) / math.sqrt(2 * k):+.1f} sd)")
-    for which, text in ((0, "true effects spread by"), (1, "two switches together, beyond their sum, spread by")):
+    texts = ["true effects spread by", "two switches together, beyond their sum, spread by", "effects at the shorter clock differ by"]
+    for which, text in enumerate(texts[:3 if len(set(clock)) > 1 else 2]):
         print("{} {:.2f} Elo ({} to {})".format(text, *belief.spreads(which)))
+    m, sd = belief.of(np.append(np.zeros(k), np.full(k * (k - 1) // 2, 2 / (k * (k - 1)))))
+    print(f"any two together, on average {m:+.3f} +/- {1.96 * sd:.3f} Elo beyond their sum")
 
-    print("\nWorth of each switch, Elo at the match conditions, averaged over the settings of the others.\n"
+    print(f"\nWorth of each switch, Elo at the match conditions, in the company of {100 * share:.0f}% of the others.\n"
           "measured: least squares, +/- 95%. likely: after shrinking, +/- 95%; P: chance to be above zero.\n"
           "in the set: what the chosen set loses without it (or would gain with it).\n"
           f"speed: nodes per second with it, +/- {196 * slower_se.mean():.2f}%, at {SPEED_ELO / 100:.2f} Elo a percent; not yet taken off the columns before.")
     print(f"{'switch':<26}{'measured':>16}{'likely':>16}{'P':>6}{'in the set':>12}{'speed':>9}  odd endings")
     odd = np.array([bool(r[8]) for r in rows])
     unit = np.eye(k, len(belief.mean))
-    whole = gain_row(on) @ belief.mean
+    whole = gain_row(on, share) @ belief.mean
     table = []
     for i in range(k):
         m, sd = belief.of(unit[i])
         other = on.copy()
         other[i] = not on[i]
-        table.append((m, sd, abs(whole - gain_row(other) @ belief.mean) * (1 if (whole > gain_row(other) @ belief.mean) == on[i] else -1)))
+        table.append((m, sd, (whole - gain_row(other, share) @ belief.mean) * (1 if on[i] else -1)))
     for i in sorted(range(k), key=lambda i: -table[i][0]):
         m, sd, inside = table[i]
         chance = 0.5 * (1 + math.erf(m / sd / math.sqrt(2)))
@@ -311,7 +338,6 @@ def analyse(a):
               f"{inside:>+12.2f}{100 * (math.exp(slower[i]) - 1):>+8.2f}%" + (f"  {faults[0]} with, {faults[1]} without" if odd.any() else ""))
 
     # Two switches together: one at a time on what the single effects leave.
-    x, _ = columns(plus, minus)
     z, left = found["z"], found["left"]
     size = (z ** 2).sum(0)
     g = z.T @ left / size
@@ -330,14 +356,21 @@ def analyse(a):
               f"{min(1, p[rank] * len(p)):>11.2f}{q[rank]:>7.2f}")
 
     def show(text, chosen):
-        m, sd = belief.of(gain_row(chosen))
+        m, sd = belief.of(gain_row(chosen, share))
         charge = speed @ chosen
         print(f"\n{text}: {chosen.sum()} switches, {m - charge:+.1f} Elo over all off, 95% {m - charge - 1.96 * sd:+.1f} to "
               f"{m - charge + 1.96 * sd:+.1f} (measured effects added up: {b @ chosen:+.1f}; speed taken off: {charge:.1f})")
         print("  " + " ".join(f"{n}=1" for n, v in zip(names, chosen) if v))
     show(f"Best set, each switch asked for {a.least} Elo", on)
-    sure = np.array([t[0] - speed[i] > a.least and t[0] > 1.645 * t[1] for i, t in enumerate(table)])
+    sure = np.array([t[0] - speed[i] > cost[i] and t[0] > 1.645 * t[1] for i, t in enumerate(table)])
     show("Only those with P > 0.95", sure)
+    if a.plan:
+        # For a second run: around this set, without the switches that hardly can be worth their time.
+        lost = [names[i] for i, (m, sd, _) in enumerate(table)
+                if not on[i] and (cost[i] > a.least or m - speed[i] + 1.28 * sd < 0)]
+        gain, sd = belief.of(gain_row(on, share))
+        Path(a.plan).write_text(json.dumps(dict(on=[n for n, v in zip(names, on) if v], out_of_play=lost, pairs=n,
+                                                gain=gain - speed @ on, sd=sd), indent=1))
 
 
 # ----- The method on made-up switches -----
@@ -347,30 +380,33 @@ def one_run(job):
     a, seed = job
     rng = np.random.default_rng(seed)
     k, n = a.switches, a.pairs
-    i, _ = np.triu_indices(k, 1)
+    i, j = np.triu_indices(k, 1)
+    # What each is worth alone, and what every two give beyond their sum.
     if a.few:
         # Three switches in four worth nothing, the rest as much more: the same spread, another shape.
         true = np.where(rng.random(k) < 0.25, rng.normal(0, 2 * a.sd, k), 0) + a.mean
     else:
         true = rng.normal(a.mean, a.sd, k)
-    effects = np.concatenate([true, rng.normal(0, a.between, len(i))])
-    plus = rng.integers(0, 2, (n, k))
-    minus = np.where(rng.random((n, k)) < a.flip, 1 - plus, plus)
-    elo = np.hstack(columns(plus, minus)) @ effects
+    effects = np.concatenate([true, rng.normal(a.fade, a.between, len(i))])
+    share, u = a.flip / 2, rng.random((n, k))
+    plus, minus = u < share, (share <= u) & (u < a.flip)
+    elo = np.hstack(columns(plus, minus, 0)) @ effects
+    # ... and in the company the games give it.
+    true += share * (np.bincount(i, effects[k:], k) + np.bincount(j, effects[k:], k))
     # Results of pairs as at 5+0.05 (variance 0.46), tilted to the wanted mean.
     p = np.array([0.004, 0.214, 0.564, 0.214, 0.004]) * np.exp(np.outer(elo / PAIR_ELO / 0.46, np.arange(-2, 3)))
     p /= p.sum(1, keepdims=True)
     result = (rng.random((n, 1)) > p.cumsum(1)).sum(1) - 2
     cost = np.full(k, a.least)
-    found = judge(plus, minus, PAIR_ELO * result, cost)
+    found = judge(plus, minus, share, PAIR_ELO * result, np.zeros(n, bool), cost)
     on, belief = found["on"], found["belief"]
-    promised, sd = belief.of(gain_row(on))
-    ideal = best_set(effects, np.zeros(k), rng)
+    promised, sd = belief.of(gain_row(on, share))
+    ideal = best_set(effects, np.zeros(k), 0, rng)
     plain = found["b"] > 0
-    real = gain_row(on) @ effects
+    real = gain_row(on, 0) @ effects
     good, bad = true >= 1, true <= -1
-    return dict(real=real, promised=promised, sd=sd, inside=abs(real - promised) < 1.96 * sd, ideal=gain_row(ideal) @ effects,
-                added=found["b"] @ plain, plain=gain_row(plain) @ effects, size=on.sum(), good=good.sum(), found=(on & good).sum(),
+    return dict(real=real, promised=promised, sd=sd, inside=abs(real - promised) < 1.96 * sd, ideal=gain_row(ideal, 0) @ effects,
+                added=found["b"] @ plain, plain=gain_row(plain, 0) @ effects, size=on.sum(), best=ideal.sum(), good=good.sum(), found=(on & good).sum(),
                 bad=bad.sum(), taken=(on & bad).sum(), error=math.sqrt(np.mean((found["b"] - true) ** 2)),
                 shrunk=math.sqrt(np.mean((belief.mean[:k] - true) ** 2)), spread=belief.spreads(0)[0], between=belief.spreads(1)[0])
 
@@ -383,8 +419,8 @@ def simulate(a):
     m = {key: np.mean([r[key] for r in runs]) for key in runs[0]}
     miss = np.array([r["real"] - r["promised"] for r in runs])
     print(f"{a.switches} switches, {a.pairs} pairs, flip {a.flip}, true effects N({a.mean}, {a.sd}){' in few' if a.few else ''}, "
-          f"between two {a.between}: {a.runs} runs")
-    print(f"  chosen {m['size']:.1f} switches: worth {m['real']:+.1f} Elo (best possible {m['ideal']:+.1f}); promised {m['promised']:+.1f} "
+          f"between two N({a.fade}, {a.between}): {a.runs} runs")
+    print(f"  chosen {m['size']:.1f} switches (best {m['best']:.1f}): worth {m['real']:+.1f} Elo (best possible {m['ideal']:+.1f}); promised {m['promised']:+.1f} "
           f"+/- {1.96 * m['sd']:.1f}, real - promised {miss.mean():+.1f}, sd {miss.std(ddof=1):.1f}, within the range {100 * m['inside']:.0f}%")
     print(f"  true gainers of 1 Elo or more found {m['found']:.1f} of {m['good']:.1f}, true losers taken {m['taken']:.1f} of {m['bad']:.1f}; "
           f"error of an effect {m['error']:.2f}, after shrinking {m['shrunk']:.2f}")
@@ -401,6 +437,8 @@ def main():
     r.add_argument("--tc", default="5+0.05")
     r.add_argument("--node-time", type=int, default=4000, help="nodes per millisecond, both sides")
     r.add_argument("--flip", type=float, default=0.75, help="chance that a switch differs between the sides")
+    r.add_argument("--on", default="", help="switches that are on where they do not differ, by commas")
+    r.add_argument("--out-of-play", default="", help="switches that stay off")
     r.add_argument("--hash", type=int, default=16)
     r.add_argument("--seed", default="1", help="settings and openings")
     r.add_argument("--cpus", help="as 0-3 (default: every CPU)")
@@ -409,12 +447,15 @@ def main():
     n = sub.add_parser("analyse")
     n.add_argument("sources", nargs="+", help="runs on GitHub or files of `run`")
     n.add_argument("--least", type=float, default=0.5, help="Elo a switch must be worth to be taken")
+    n.add_argument("--without", default="", help="switches not to take, by commas")
+    n.add_argument("--plan", help="write what a second run needs: the set, and the switches to leave out of play")
     s = sub.add_parser("simulate")
     s.add_argument("--switches", type=int, default=45)
     s.add_argument("--pairs", type=int, default=27500)
     s.add_argument("--sd", type=float, default=3)
     s.add_argument("--mean", type=float, default=0)
     s.add_argument("--between", type=float, default=0.5)
+    s.add_argument("--fade", type=float, default=0, help="mean of what two give beyond their sum")
     s.add_argument("--few", action="store_true", help="most switches worth nothing, a few much")
     s.add_argument("--flip", type=float, default=0.75)
     s.add_argument("--least", type=float, default=0.5)

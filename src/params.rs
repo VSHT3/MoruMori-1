@@ -352,15 +352,12 @@ params! {
     // A hopeless quiet that attacks a dearer piece was put before the others
     // for that: it does not end the quiets behind it.
     f_x_fut_attack = 0, 0, 1;
-    // Full window: a late move that takes the line over is judged a ply deeper,
+    // Full window: a late move that takes the line over is judged half a ply deeper,
     f_x_line_taken = 0, 0, 1;
     // a hash move that stood alone and was extended gets a quarter ply less,
     f_x_line_alone = 0, 0, 1;
     // and any move less where hash score and evaluation are far apart.
     f_x_line_far = 0, 0, 1;
-    // Where every move fails, the one that came closest is kept in the hash
-    // table to be tried first, if it missed by less than 30 centipawns.
-    f_x_closest = 0, 0, 1;
     // ----- Switches: how deep late moves are looked at, and looked at again -----
     // Late moves half a ply less where nearly the same search failed low before.
     f_r_known_low = 0, 0, 1;
@@ -387,17 +384,29 @@ params! {
     // Second look in two steps if three or more plies are to be made up.
     f_r_halfway = 0, 0, 1;
     // ----- Rules on trial: what is left out -----
+    // Reverse futility asks more lead while something cheaper attacks a piece of ours.
     f_c_rfp_hang = 0, 0, 1;
+    // No reverse futility where only the correction lifts the evaluation to beta.
     f_c_rfp_raw = 0, 0, 1;
+    // Near the leaves less lead is asked if a pawn can take the piece that just moved.
     f_c_rfp_pawn = 0, 0, 1;
+    // Near the leaves a hash score far below alpha, a little too shallow, is believed.
     f_c_hash_low = 0, 0, 1;
+    // Near the leaves razoring asks for less where the evaluation is falling.
     f_c_razor_fall = 0, 0, 1;
+    // After a null move that failed half as many late quiets again are tried.
     f_c_null_failed = 0, 0, 1;
+    // ProbCut also where all moves should fail but the evaluation reaches beta.
     f_c_prob_all = 0, 0, 1;
+    // Captures searched before do not use up the count of late quiets.
     f_c_count_quiets = 0, 0, 1;
+    // In check the count is not lowered for a falling evaluation: none is known.
     f_c_count_check = 0, 0, 1;
+    // Near the leaves losing captures with a bad history count as late moves too.
     f_c_late_capture = 0, 0, 1;
+    // Near the leaves less bad history is enough where the three nearest tables agree.
     f_c_hist_agree = 0, 0, 1;
+    // A piece that something cheaper attacks may lose more in a quiet's exchange test.
     f_c_see_lost = 0, 0, 1;
     // ----- Rules under trial: order of moves, lessons of the histories -----
     // A piece attacked and guarded by nothing goes to a square out of reach
@@ -522,6 +531,83 @@ params! {
     // ProbCut's other half: a node far below alpha that half the depth confirms
     // is left, where no cut was expected.
     f_s_low = 0, 0, 1;
+    // ----- Rules in pairs: a cheaper half and the half that pays for it -----
+    // Reverse futility asks a fifth less of a lead where nothing cheaper
+    // attacks our pieces, and 70 more where something does.
+    f_p_rfp_calm = 0, 0, 1;
+    // The null move is searched a ply shallower; a cut by less than 50 has to
+    // be confirmed at the usual depth.
+    f_p_null_twice = 0, 0, 1;
+    // The capture that refutes the null move names what is threatened: quiets
+    // of that piece come earlier, late quiets that leave it get half a ply less.
+    f_p_null_names = 0, 0, 1;
+    // ProbCut by a margin 50 smaller, confirmed at a ply more.
+    f_p_prob_sure = 0, 0, 1;
+    // Where the hash move's rivals are nearly as good, it gets a ply less at an
+    // expected cut node, and the second look at full depth late moves have.
+    f_p_first_twice = 0, 0, 1;
+    // Late checks that hold in the exchange get half a ply more, paid for by
+    // those that lose material.
+    f_p_check_safe = 0, 0, 1;
+    // Quiescence in check: the evasion that cut after another failed teaches
+    // the histories, and they say whether one, two or three quiet ones are tried.
+    f_p_evasion = 0, 0, 1;
+    // A quarter fewer late quiets, but those with a good history do not count
+    // as late before twice that number.
+    f_p_count_good = 0, 0, 1;
+    // A failed node keeps the move that came closest, to be tried first; as it
+    // is only a hint, the node is still searched as one without a hash move.
+    f_p_closest = 0, 0, 1;
+    // Quiets may give away twice as much with a check or an attack on something
+    // dearer, a quarter less without.
+    f_p_offer = 0, 0, 1;
+    // ----- Rules on trial by their absence: at 1 the old rule is off -----
+    // Without the killer move: the histories may know by now what it knows.
+    f_z_killer = 0, 0, 1;
+    // Without the history by pawn structure: ordering hardly needs it (counted).
+    f_z_pawn_hist = 0, 0, 1;
+    // The move two plies back speaks for the one four plies back too.
+    f_z_four = 0, 0, 1;
+    // Without the history of the first plies, never shown to help.
+    f_z_low = 0, 0, 1;
+    // A cutoff from the hash table teaches nothing: it was taught when searched.
+    f_z_hash_lesson = 0, 0, 1;
+    // Without the lesson for a quiet move that nothing answers, our youngest.
+    f_z_upset = 0, 0, 1;
+    // The correction by minor pieces is not read: that by all pieces covers it.
+    f_z_corr_minor = 0, 0, 1;
+    // The correction by the moves one and four plies back is not read.
+    f_z_corr_four = 0, 0, 1;
+    // The size of the correction moves no margin, ...
+    f_z_doubt_margin = 0, 0, 1;
+    // ... and gives late moves no depth. (Both together were tried once.)
+    f_z_doubt_depth = 0, 0, 1;
+    // Only whether the evaluation rises counts for depth, not how much.
+    f_z_trend = 0, 0, 1;
+    // The hash score of the position after a move does not change the depth of
+    // its first look: the evaluation there already does.
+    f_z_child = 0, 0, 1;
+    // Quiets past the sixteenth are judged by their own facts like the others.
+    f_z_last = 0, 0, 1;
+    // An expected cut node without a hash move is made shallower as a whole,
+    // not its late moves once more, ...
+    f_z_cut_blind = 0, 0, 1;
+    // ... or only its late moves, not the whole.
+    f_z_blind_ply = 0, 0, 1;
+    // A refuted node does not take the variation mark of its parent.
+    f_z_mark = 0, 0, 1;
+    // Fractions of a ply are rounded, not drawn by lot.
+    f_z_round = 0, 0, 1;
+    // No ply more or less for a node because its move was spared much.
+    f_z_hindsight = 0, 0, 1;
+    // Without razoring: futility leaves the same quiets out move by move.
+    f_z_razor = 0, 0, 1;
+    // A hash score from too little depth never cuts, however far above beta.
+    f_z_hash_far = 0, 0, 1;
+    // What a capture may lose no longer depends on its history.
+    f_z_see_hist = 0, 0, 1;
+    // A score above beta is handed up whole, not pulled towards beta.
+    f_z_high_pull = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

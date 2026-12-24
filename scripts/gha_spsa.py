@@ -2,8 +2,8 @@
 """SPSA of the search constants on GitHub Actions (.github/workflows/spsa.yml).
 
   scripts/gha_spsa.py dispatch --name NAME [--ref main] [--chains 20] [--games 2400]
-      [--tc 10+0.1] [--steps 3] [--r-end 0.08] [--hash 32] [--minutes 320] [--exclude "tm_soft ..."]
-      [--flip 0.75]   (a factorial of the switches instead: scripts/factorial.py)
+      [--tc 10+0.1] [--steps 3] [--r-end 0.04] [--hash 32] [--minutes 320] [--exclude "tm_soft ..."]
+      [--flip 0.75 [--switches "--on f_a"]]   (a factorial of the switches instead: scripts/factorial.py)
   scripts/gha_spsa.py combine RUN_ID [--write]
 
 Each runner plays its own chain of scripts/spsa.py from the defaults (own
@@ -17,9 +17,8 @@ same noise; each chain alone wanders sqrt(N) times as far. Run `spsa.py
 --steps multiplies the step of every constant in src/params.rs. Our first
 four tunes played single steps and moved half of one: a chain wandered as far
 as if nothing pulled it back, so a step costs only about 0.03 Elo and says
-almost nothing. Their data replayed with steps three times as large and
-r_end 0.08 gain at least twice as much in a model (EXPERIMENTS.md, "Steps and gains of
-our tunes").
+almost nothing. Replayed in a model with three times the steps they gain at
+least twice as much (EXPERIMENTS.md, "Steps and gains of our tunes").
 
 combine downloads every chain's state, prints per constant where the chains
 ended on average, the spread between chains, and z = mean move / its standard
@@ -52,7 +51,7 @@ def dispatch(a):
     fields = {"name": a.name, "ref": pin(a.ref), "chains": a.chains, "games": a.games, "tc": a.tc,
               "r_end": a.r_end, "c_scale": a.steps, "hash": a.hash, "minutes": a.minutes, "exclude": a.exclude}
     if a.flip:
-        fields["flip"] = a.flip
+        fields |= {"flip": a.flip, "switches": a.switches}
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
     cmd = ["workflow", "run", WORKFLOW]
     for k, v in fields.items():
@@ -130,11 +129,12 @@ def main():
     d.add_argument("--games", type=int, default=2400, help="games per chain (its schedule)")
     d.add_argument("--tc", default="10+0.1")
     d.add_argument("--steps", default="3", help="multiplies every constant's step (spsa.py --c-scale)")
-    d.add_argument("--r-end", default="0.08", help="each chain's final learning rate")
+    d.add_argument("--r-end", default="0.04", help="each chain's final learning rate")
     d.add_argument("--hash", type=int, default=32)
     d.add_argument("--minutes", type=int, default=320)
     d.add_argument("--exclude", default="tm_soft tm_share tm_travel")
     d.add_argument("--flip", help="play the switches of scripts/factorial.py, each differing with this chance")
+    d.add_argument("--switches", default="", help='with --flip: "--on f_a,f_b --out-of-play f_c"')
     c = sub.add_parser("combine")
     c.add_argument("run_ids", nargs="+")
     c.add_argument("--write", action="store_true", help="put the rounded means into src/params.rs")

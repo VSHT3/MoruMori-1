@@ -7,10 +7,11 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from matches import matches
 from arena import arena, models
+from live import live
 from progress import against, rounds
 from measure import network
 from rankings import rankings
@@ -141,7 +142,7 @@ def stats_tag():
     for path in sorted(paths):
         try:
             s = path.stat()
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):  # in a second work tree .git is a file
             continue
         digest.update(f'{path}:{s.st_ino}:{s.st_size}:{s.st_mtime_ns}'.encode())
     return '"' + digest.hexdigest() + '"'
@@ -186,6 +187,19 @@ class Handler(BaseHTTPRequestHandler):
             mime = 'application/json'
         elif self.path == '/game':
             body = json.dumps(arena.snapshot()).encode()
+            mime = 'application/json'
+        elif self.path == '/live':
+            body = json.dumps(live.snapshot()).encode()
+            mime = 'application/json'
+        elif self.path.startswith('/live/'):
+            try:
+                game = live.game(unquote(self.path[len('/live/'):]))
+            except (OSError, ValueError) as error:
+                self.log_error('%s', error)
+                return self.send_error(503)
+            if game is None:
+                return self.send_error(404)
+            body = json.dumps(game).encode()
             mime = 'application/json'
         elif fleet and urlsplit(self.path).path == '/fleet':
             # ?room keeps the read-only prober going; without it the last answer is returned as it is.

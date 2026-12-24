@@ -130,7 +130,10 @@ machines with the same processor one ratio) do this; `--rate bench`
   slower than the endgame, so 22b96bd read 0.965 of v0.3.0 there, 0.93 in games.
 - **Judge a change of the time management on the real clock** (`--real-clock`).
   One rate for the whole game cannot charge more for the slow opening than for
-  the fast endgame, so the node clock favours the rule that thinks early.
+  the fast endgame, so the two clocks play different games with a time rule,
+  and no correction of the rate mends it: the rule of 0.3.1 got 3.5% more nodes
+  than its time was worth, read +5.4 and +7.3 on the node clock, and still did
+  no worse on the real one (+12.1 +/- 7.6, stopped early).
 - Every match prints how fast the two were in its own games beside what they
   were charged: `Speed in the games: new / base 0.9356 +/- 0.0064; charged
   0.9295, -0.6%`. If the two are more than 1% apart, and more than the margin,

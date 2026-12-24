@@ -32,7 +32,7 @@ on:
       r_end:
         description: Final learning rate of each chain (spsa.py --r-end)
         required: true
-        default: "0.08"
+        default: "0.04"
       c_scale:
         description: Multiplies every constant's step (spsa.py --c-scale)
         required: true

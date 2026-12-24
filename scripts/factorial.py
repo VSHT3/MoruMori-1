@@ -37,6 +37,13 @@ expected to be worth more than it costs; its range is that of the model.
 
 A switch may leave others without effect where it is on (--silences): there
 those count as off, and a set takes either it or them, whichever is worth more.
+Where that has been mended since, a third part names a switch that only the
+mended builds have: then it holds for the earlier runs alone, and a set may
+take both once the last run given knows it.
+
+What a switch costs or gains in speed is measured with its code still in place.
+An old rule that is switched off frees more once it is deleted (--freed: percent
+of the speed).
 
 A forecast made without these games (--exam, lines of name and figure) shifts
 the mean: b_i ~ N(m + h x_i, T^2), x_i the figure in units of its spread, h one
@@ -357,20 +364,23 @@ def read(sources):
             k, opening, plus, minus, *rest = json.loads(line)
             plus, minus = ("".join(bits[place[n]] if n in place else "0" for n in names) for bits in (plus, minus))
             rows.append([chain, k, opening, plus, minus, *rest, float(head["tc"].split("+")[0]), company])
-    return names, heads[0]["node_time"] == 0, rows, len(files)
+    return names, heads[0]["node_time"] == 0, rows, heads
 
 
 def analyse(a):
     import numpy as np
-    names, real, rows, chains = read(a.sources)
+    names, real, rows, heads = read(a.sources)
+    chains = len(heads)
     plus, minus = (np.array([[int(c) for c in r[side]] for r in rows]) for side in (3, 4))
     shares = np.array([r[11] for r in rows], float)
     silent = []
-    for one, others in (text.split(":") for text in a.silences):
+    for one, others, *mended in (text.split(":") for text in a.silences):
         i, js = names.index(one), [names.index(n) for n in others.split(",")]
+        holds = np.array([[not mended or mended[0] not in heads[r[0]]["names"]] for r in rows])
         for table in (plus, minus, shares):
-            table[:, js] = table[:, js] * (1 - table[:, [i]])
-        silent.append((one, others.split(",")))
+            table[:, js] = table[:, js] * (1 - table[:, [i]] * holds)
+        if holds[-1]:
+            silent.append((one, others.split(",")))
     # A switch that was out of play in every pair has nothing to tell.
     played = (plus != minus).any(0)
     names, plus, minus = [n for n, p in zip(names, played) if p], plus[:, played], minus[:, played]
@@ -383,7 +393,8 @@ def analyse(a):
     rate = np.array([math.log(r[9][0] / r[9][1] * r[9][3] / r[9][2]) for r in rows if len(r[9]) == 4])
     slower, slower_se, _ = least_squares((plus - minus)[timed].astype(float), rate)
     # The real clock has charged it in the games.
-    speed = -SPEED_ELO * slower * (not real)
+    freed = dict(text.split("=") for text in a.freed.split(",") if text)
+    speed = -SPEED_ELO * (slower + np.array([float(freed.get(n, 0)) / 100 for n in names])) * (not real)
     clock = np.array([r[10] for r in rows])
     shares = shares[:, played]
     # Worths are those at the longest clock, in the company of its last run.
@@ -551,7 +562,9 @@ def main():
     n.add_argument("sources", nargs="+", help="runs on GitHub or files of `run`")
     n.add_argument("--least", type=float, default=0.0, help="Elo a switch must be worth to be taken")
     n.add_argument("--without", default="", help="switches not to take, by commas")
-    n.add_argument("--silences", action="append", default=[], metavar="ONE:OTHERS", help="where ONE is on, the OTHERS do nothing")
+    n.add_argument("--silences", action="append", default=[], metavar="ONE:OTHERS[:SINCE]",
+                   help="where ONE is on, the OTHERS do nothing; with SINCE only in runs that do not know that switch yet")
+    n.add_argument("--freed", default="", metavar="NAME=PERCENT,...", help="speed that deleting the old rule gives beyond what the games show")
     n.add_argument("--exam", help="a forecast for the switches: lines of name and figure, larger is better")
     n.add_argument("--plan", help="write what a second run needs: the set, and the switches to leave out of play")
     s = sub.add_parser("simulate")

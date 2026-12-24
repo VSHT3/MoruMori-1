@@ -37,8 +37,7 @@ answers sooner; when its opinion keeps changing it thinks longer.
 ## For programmers
 
 **Board and moves** (`src/position.rs`, `src/attacks.rs`). Bitboards, with
-slider attacks looked up through PEXT, or by magic multiplication where a
-processor has no PEXT or a slow one (AMD before Zen 3). Positions are small
+slider attacks worked out line by line from tables of 9 KB. Positions are small
 values that are copied rather than unmade. Move generation is staged (captures
 and promotions, then quiet moves) and legality is checked with pin and check
 masks.

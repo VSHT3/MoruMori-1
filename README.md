@@ -78,8 +78,8 @@ bash volunteer.sh setup yourname
 bash ~/morumori-volunteer/volunteer.sh start 8h
 ```
 
-On Windows 10 or 11, open PowerShell from the Start menu, copy the first line
-into it and put your name at the end:
+On Windows 10 or 11, open PowerShell from the Start menu and copy these two lines
+into it, the first with your name in place of `yourname`:
 
 ```
 powershell -ExecutionPolicy Bypass -Command "cd ~; curl.exe -fsSLO https://raw.githubusercontent.com/VSHT3/MoruMori-1/main/scripts/volunteer.ps1; .\volunteer.ps1 setup yourname"

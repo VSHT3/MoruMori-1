@@ -125,6 +125,10 @@ pub struct Limits {
     /// End the search once a mate in so many moves is found, for either side.
     pub mate: Option<i32>,
     pub overhead: u64,
+    /// Measured (`GuiCost` in uci.rs), 0 with a fast GUI: the milliseconds a
+    /// move costs beyond the search, and those to keep for a bad moment.
+    pub gui_cost: u64,
+    pub reserve: u64,
     pub silent: bool,
     /// Node clock: count this many nodes, summed over all threads, as one
     /// millisecond (0: the wall clock).
@@ -133,6 +137,55 @@ pub struct Limits {
     pub start: Option<Instant>,
     /// Data generation only: end the search early once the root is settled.
     pub settle: Option<Settle>,
+}
+
+impl Limits {
+    /// The time for this move in milliseconds: a soft target (checked between
+    /// iterations, scaled by how settled the search looks), a hard cap, and
+    /// what the cap may give way (`f_k_trouble`). `share` widens or narrows
+    /// the plan; the most a move may take off the clock stays.
+    #[cold]
+    fn budget(&self, stm: usize, men: u32, share: f64) -> (u64, u64, u64) {
+        let clock = self.time[stm].unwrap_or(0);
+        let cost = self.gui_cost;
+        // Every move up to the control loses the overhead, not only this
+        // one. A quarter of the clock is left to think with, or less if the
+        // loss is measured and not only an option.
+        let moves = self.movestogo.map_or(1, |m| m.clamp(1, 40));
+        let lost = self.overhead.max(cost) * moves;
+        let soft = tm_soft() as u64;
+        let (t, base, soft, hard, most) = if let Some(mtg) = self.movestogo {
+            let most = if cost + self.reserve > 0 { clock - clock / 16 } else { self.overhead.max(clock * 3 / 4) };
+            let t = clock.saturating_sub((lost + self.reserve).min(most)).max(1);
+            // Moves take a little over their share on average, so the clock
+            // is shared among two more than are left. And a run of long
+            // searches must not starve the last moves before the control: a
+            // tighter hard stop.
+            let spare = if f_k_period() != 0 && mtg <= 10 { 1 } else { 2 };
+            let base = t / (mtg.clamp(1, 40) + spare) + self.inc[stm];
+            (t, base, soft * 6 / 5, base * 3, t / 2)
+        } else {
+            let t = clock.saturating_sub(lost).max(1);
+            // What the GUI takes of the increment is not ours to spend, and what
+            // it takes beyond that is kept back for the next 60 moves. The clock
+            // settles where the first term pays for the rest of the increment,
+            // so above the reserve; below it the moves get shorter.
+            let gain = self.inc[stm].saturating_sub(cost);
+            let kept = self.reserve + 60 * cost.saturating_sub(self.inc[stm]);
+            let free = t as i64 - kept as i64;
+            let moves = if f_k_rest() != 0 && men <= 14 { 12 } else { 22 };
+            let base = (free / moves + gain as i64 * (3 + f_k_inc() as i64) / 4).max(t as i64 / 176) as u64;
+            let longest = if f_k_late() != 0 { 6 } else { 4 };
+            (t, base, soft, base * longest, (t * 6 / 10).min(base.max(free.max(0) as u64)))
+        };
+        let mut plan = (base * soft / 100).min(t);
+        let mut hard = hard.min(most);
+        if share != 1.0 {
+            plan = ((plan as f64 * share) as u64).min(t);
+            hard = ((hard as f64 * share.max(1.0)) as u64).min(most);
+        }
+        (plan, hard.max(1), (hard / 2).min(most - hard))
+    }
 }
 
 /// After at least `min_nodes`, a completed iteration ends the search if the
@@ -2162,22 +2215,13 @@ impl Worker {
             return result;
         }
 
-        // Time budget: a soft target (checked between iterations, scaled by
-        // how settled the search looks) and a hard cap.
         let (mut soft_ms, mut managed) = (u64::MAX, false);
         self.hard_ms = u64::MAX;
         self.node_limit = limits.nodes.unwrap_or(u64::MAX);
         if main {
             if let Some(mt) = limits.movetime {
                 self.hard_ms = mt.saturating_sub(limits.overhead).max(1);
-            } else if let Some(t) = limits.time[pos.stm] {
-                // Every move up to the control loses the overhead, not only
-                // this one. A quarter of the clock is left to think with.
-                let moves = limits.movestogo.map_or(1, |m| m.clamp(1, 40));
-                let lost = (limits.overhead * moves).min(limits.overhead.max(t * 3 / 4));
-                let t = t.saturating_sub(lost).max(1);
-                let inc = limits.inc[pos.stm];
-                let soft = tm_soft() as u64;
+            } else if limits.time[pos.stm].is_some() {
                 let men = pos.occ().count_ones();
                 let mut share = 1.0;
                 if f_k_more() != 0 {
@@ -2195,31 +2239,7 @@ impl Worker {
                 if f_k_foreseen() != 0 && self.awaited != 0 {
                     share *= if self.awaited == pos.hash { 0.9 } else { 1.12 };
                 }
-                let (base, soft, hard, most) = match limits.movestogo {
-                    // Moves take a little over their share on average, so
-                    // the clock is shared among two more than are left. And
-                    // a run of long searches must not starve the last moves
-                    // before the control: a tighter hard stop.
-                    Some(mtg) => {
-                        let spare = if f_k_period() != 0 && mtg <= 10 { 1 } else { 2 };
-                        let base = t / (mtg.clamp(1, 40) + spare) + inc;
-                        (base, soft * 6 / 5, (base * 3).min(t / 2), t / 2)
-                    }
-                    None => {
-                        let moves = if f_k_rest() != 0 && men <= 14 { 12 } else { 22 };
-                        let base = t / moves + inc * (3 + f_k_inc() as u64) / 4;
-                        let longest = if f_k_late() != 0 { 6 } else { 4 };
-                        (base, soft, (base * longest).min(t * 6 / 10), t * 6 / 10)
-                    }
-                };
-                soft_ms = (base * soft / 100).min(t);
-                let mut hard = hard;
-                if share != 1.0 {
-                    soft_ms = ((soft_ms as f64 * share) as u64).min(t);
-                    hard = ((hard as f64 * share.max(1.0)) as u64).min(most);
-                }
-                self.hard_ms = hard.max(1);
-                self.grace_ms = (hard / 2).min(most - hard);
+                (soft_ms, self.hard_ms, self.grace_ms) = limits.budget(pos.stm, men, share);
                 managed = true;
                 if legal.len == 1 {
                     soft_ms = soft_ms.min(1);

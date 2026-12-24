@@ -1,0 +1,142 @@
+name: lab android
+on:
+  push:
+    branches: [lab/android]
+permissions:
+  contents: read
+env:
+  TARGET: aarch64-unknown-linux-musl
+  E: target/aarch64-unknown-linux-musl/release/MoruMori-1
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: |
+          lscpu; rustc -V; rustup target add $TARGET; rustup component add llvm-tools
+          sudo apt-get update -q && sudo apt-get install -qy qemu-user >/dev/null; qemu-aarch64 --version
+          F="$(python3 scripts/ccrl.py flags arm64)"; echo "F=$F" | tee -a $GITHUB_ENV
+          RUSTFLAGS="$F" cargo build --release --locked --target $TARGET
+          mkdir -p b; cp $E b/one; sha256sum b/one
+          readelf -hlW b/one; file b/one
+      - uses: actions/upload-artifact@v4
+        with: {name: one, path: b/one}
+      - name: 16 KB pages in qemu-user
+        continue-on-error: true
+        run: |
+          sh lab/uci.sh qemu-aarch64 -p 16384 -cpu cortex-a76 b/one
+          time qemu-aarch64 -p 16384 -cpu cortex-a76 b/one bench 9 | tail -1
+      - name: phones
+        run: time python3 scripts/ccrl.py phones b/one
+      - name: builds to compare
+        run: |
+          RUSTFLAGS="-C target-cpu=native" cargo build --release --locked --target-dir target/n && cp target/n/release/MoruMori-1 b/native
+          git stash list; git show 3253961:src/nnue_sparse.rs > /tmp/old.rs; cp src/nnue_sparse.rs /tmp/new.rs; cp /tmp/old.rs src/nnue_sparse.rs
+          RUSTFLAGS="$F" cargo build --release --locked --target $TARGET && cp $E b/plain
+          RUSTFLAGS="$F -C target-feature=+dotprod" cargo build --release --locked --target $TARGET && cp $E b/dot
+          cp /tmp/new.rs src/nnue_sparse.rs
+          P="$(rustc --print sysroot)/lib/rustlib/aarch64-unknown-linux-gnu/bin/llvm-profdata"
+          RUSTFLAGS="$F -C profile-generate=$PWD/raw" cargo build --release --locked --target $TARGET --target-dir target/gen
+          G=target/gen/$TARGET/release/MoruMori-1
+          $G bench 13 | tail -1; $G bench 15 | tail -1; $P merge -o dot.prof raw
+          time qemu-aarch64 -cpu cortex-a53 $G bench 11 | tail -1; $P merge -o both.prof raw
+          for p in dot both; do RUSTFLAGS="$F -C profile-use=$PWD/$p.prof" cargo build --release --locked --target $TARGET && cp $E b/pgo-$p; done
+          ls -l b
+      - name: speed
+        run: |
+          for x in b/*; do $x bench 13 | tail -1; done
+          for i in $(seq 12); do for x in one native plain dot pgo-dot pgo-both; do echo "$x $(b/$x bench 13 | tail -1 | cut -d' ' -f3)"; done; done > s.txt
+          python3 - <<'E'
+          import collections,statistics as S
+          d=collections.defaultdict(list)
+          for l in open('s.txt'): a,b=l.split(); d[a].append(int(b))
+          for k,v in d.items(): print(k, int(S.median(v)), round(S.median(x/y for x,y in zip(v,d['one'])),4), min(v), max(v))
+          E
+          qemu-aarch64 -cpu cortex-a53 b/pgo-both bench 1 | tail -1
+          for i in 1 2 3 4 5; do for x in one native; do ( TIMEFORMAT="start $x %R"; time printf 'uci\nisready\nquit\n' | b/$x >/dev/null ); done; done
+          for x in one native; do ( TIMEFORMAT="hash 4096 $x %R"; time printf 'setoption name Hash value 4096\nisready\nucinewgame\nisready\nquit\n' | b/$x >/dev/null ); done
+          sh lab/uci.sh b/one
+      - name: tests
+        run: RUSTFLAGS="$F" cargo test --release --locked --target $TARGET -- --include-ignored
+  pages16:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with: {name: one, path: b}
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -qy qemu-system-arm >/dev/null
+          curl -fsSL https://deb.debian.org/debian/dists/trixie/main/binary-arm64/Packages.xz | xz -dc > P
+          get() { f=$(awk -v p="$1" '$1=="Package:"{ok=($2 ~ p)} ok&&$1=="Filename:"{print $2}' P | tail -1); echo $f; curl -fsSL -o $2.deb https://deb.debian.org/debian/$f; dpkg-deb -x $2.deb $2; }
+          get '^linux-image-6.*arm64-16k$' k; get '^busybox-static$' bb
+          ls -l k/boot; mkdir -p i/bin i/proc i/dev i/tmp; cp $(find bb -name busybox -type f) i/bin/; cp b/one i/engine; cp lab/uci.sh i/; chmod +x i/engine
+          cat > i/init <<'E'
+          #!/bin/busybox sh
+          /bin/busybox --install -s /bin 2>/dev/null; export PATH=/bin
+          mount -t proc p /proc; mount -t devtmpfs d /dev
+          grep -m1 KernelPageSize /proc/self/smaps; uname -a
+          /engine bench 11 | tail -1
+          sh /uci.sh /engine
+          /engine bench 13 | tail -1
+          echo ALLDONE; poweroff -f
+          E
+          sed -i 's/^ *//' i/init; chmod +x i/init; (cd i; find . | cpio -o -H newc | gzip -1) > rd
+          ls /dev/kvm || true
+          time timeout 1200 qemu-system-aarch64 -M virt -accel tcg,thread=multi -cpu cortex-a76 -smp 4 -m 2048 -kernel k/boot/vmlinuz* -initrd rd -append "console=ttyAMA0 panic=-1 quiet" -nographic -no-reboot | tee log
+          grep -q ALLDONE log
+  redroid:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [8.1.0-latest, 11.0.0-latest, 14.0.0_64only-latest, 16.0.0_64only-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with: {name: one, path: b}
+      - run: |
+          uname -r; sudo apt-get update -q; sudo apt-get install -qy linux-modules-extra-$(uname -r) adb >/dev/null || sudo apt-get install -qy adb
+          sudo modprobe binder_linux devices=binder,hwbinder,vndbinder || true
+          sudo modprobe ashmem_linux || true
+          lsmod | grep binder; grep -i binder /boot/config-$(uname -r) /proc/filesystems
+      - run: |
+          docker run -itd --privileged --name r -p 5555:5555 redroid/redroid:${{ matrix.tag }} androidboot.redroid_gpu_mode=guest
+          for i in $(seq 60); do sleep 3; adb connect localhost:5555 >/dev/null; [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; done
+          adb shell getprop ro.build.version.release; adb shell getprop ro.product.cpu.abilist; adb shell uname -a; adb shell id
+          chmod +x b/one; adb push b/one /data/local/tmp/one; adb push lab/uci.sh /data/local/tmp/
+          adb shell /data/local/tmp/one bench 13 | tail -1
+          adb shell sh /data/local/tmp/uci.sh /data/local/tmp/one
+      - name: in DroidFish, as the app starts it
+        run: |
+          curl -fsSL -o d.apk https://f-droid.org/repo/org.petero.droidfish_100.apk
+          adb root; sleep 3; adb connect localhost:5555; adb wait-for-device
+          adb install -g d.apk
+          A=org.petero.droidfish
+          adb shell mkdir -p /sdcard/DroidFish/uci; adb push b/one /sdcard/DroidFish/uci/MoruMori-1
+          adb shell monkey -p $A 1; sleep 12; adb shell am force-stop $A
+          adb shell "cat /data/data/$A/shared_prefs/${A}_preferences.xml" | tee prefs.xml
+          python3 - <<'E'
+          import re
+          s=open('prefs.xml').read().replace('\r','')
+          for k,v in (('engine','/storage/emulated/0/DroidFish/uci/MoruMori-1'),('gameMode','4')):
+              s=re.sub(r'\s*<string name="%s">.*?</string>'%k,'',s)
+              s=s.replace('</map>','    <string name="%s">%s</string>\n</map>'%(k,v))
+          open('new.xml','w').write(s)
+          E
+          adb push new.xml /data/local/tmp/new.xml; adb shell "cat /data/local/tmp/new.xml > /data/data/$A/shared_prefs/${A}_preferences.xml"
+          adb logcat -c; adb shell am start -n $A/.DroidFish; sleep 20
+          adb shell ps -A -o USER,PID,PPID,NAME,ARGS 2>/dev/null | grep -i -E "moru|droidfish" || adb shell ps | grep -i -E "moru|droidfish"
+          P=$(adb shell pidof MoruMori-1 | tr -d '\r'); echo pid $P; adb shell "ls -l /proc/$P/exe; grep -E 'Name|Uid|Seccomp|Threads|VmRSS' /proc/$P/status; cat /proc/$P/stat"
+          adb shell find /data/data/$A/files -type f | head; adb logcat -d | grep -i -E "$A|avc|seccomp|SIGSYS" | tail -20
+          adb exec-out screencap -p > shot.png; ls -l shot.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "shot-${{ matrix.tag }}", path: shot.png, if-no-files-found: ignore}

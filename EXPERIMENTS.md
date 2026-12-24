@@ -3159,6 +3159,34 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - Code: `exp/stop-rule`, `f_stop_rule`, `tm_changes`; `tm_log` prints the
   iterations.
 
+### The clock priced in Elo (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent.
+- What and why: rules for the clock were compared in "percent more time".
+  Priced by the moves they lose (695 x own moves a game x expected score lost
+  a move) they read in Elo. How much is left, within a move and over a game?
+- Measured: 11,472 logged positions of our own games (1.6M nodes each, every
+  held move judged by 800,000 nodes), 10,362 games; four budgets of 60,000 to
+  330,000 nodes, equal mean nodes, 95% by whole games. Over a game: the plan
+  played through on 8,000 sides of real games at 10+0.1; the model leaves
+  2.06 s at move 35, the games left 2.21.
+- Result:
+  - Today's rule against a fixed node count: +68.7 +/- 8.0. One doubling: 40
+    to 76, less with more nodes.
+  - Within a move, twelve facts known at the time, fitted on one half of the
+    games and read on the other: **+5.4 +/- 3.6**. Alone: hard stop at 8
+    budgets +3.1 +/- 2.4, 6 budgets +2.6 +/- 2.2, half the time where the game
+    is decided +2.3 +/- 2.3, 30% less in the first ten moves +1.0 +/- 1.9; the
+    second move's nodes, a fresh best move, fails low, the expected reply, few
+    men, a rising score: nothing or worse.
+  - Over a game: any divisor from 16 to 26 lies within 1 Elo of 22. 30% less
+    for eight moves and a divisor of 15 from move 25 on: +3.3 [1.9, 5.2]. A
+    plan that weighs this move against the value still to come: +11 with the
+    prices it was made from, -11 and -14 with prices from the other half.
+  - All of it together under 10 on paper. Of the last rule's gain on paper
+    (about 18) a third to two thirds arrived in games.
+- Verdict: nothing large is left in the clock. No new rule built.
+
 ### 40 moves in 15 minutes ran dry before the control (2026-12-22)
 
 - What and why: a review of the clock found side-periods in which almost
@@ -5427,6 +5455,8 @@ volume.
 | Rescore 0.2.4's 377M with 0.2.6, in 0.2.6's 1.84B recipe | new label +1.2 +/- 13.4, half-and-half +9.3 +/- 13.3 against 0.2.6 (clock, 600 games) | inconclusive |
 | 5000 against 1250 nodes, equal positions (depth pilot, 421M each) | +9.28 +/- 6.33 (nElo +13.06 +/- 8.91), 30k nodes, 5,842 games, SPRT 0/20 H1 | adopted (v027 generation at 5000) |
 | 0.2.9's self-play data looked through: duplicates, seeds, openings, adjudication, look-ahead, label error | sound apart from v028's false draws; a quarter of what is searched is left out because a capture is pending | a diagnosis |
+| Many quick games from one position, or many quick games, to teach the labeller (`playouts`) | 16 games of 500 nodes foretell a strong game about as well as one strong game; quick games teach 52 to 82% of it; new games are not what the labeller lacks | rejected as a source of data, kept as a tool |
+| The labeller on one row in eight of every game, and on what a labeller says 16 plies later | labeller: 40.1 +/- 5.9 off the score's error against 29.6 +/- 5.1; its student -8.4 +/- 11.3 (919 games, H0) | rejected: three better teachers, no better student |
 | Records drawn from the nodes the search evaluates (`datagen ... treenodes N`, branch `data/tree-nodes`) | 1,816 records/s against 926 with today's side positions, same machine and load; 40.8% have a capture best | open: no net trained on them |
 | The rows of 0.2.8 to 0.3.0 read again beside 290,000 positions our search evaluates in real games | the search has 21 to 32 men in 55% of its evaluations by clock time, the rows in 38%; variety, labels and v030b itself sound | a diagnosis |
 | Side positions by the men on the board, games won at 600 (`datagen ... sibmen 250 600 1000 win 600`, generation v030c) | rows with 21 to 32 men 38% -> 52%, labels level, rows a CPU second 0.99 (x86) and 0.95 (ARM) of v030b's; the mixture in training +6.8 +/- 5.1 and -6.4 +/- 11.0 in two seeds | the generator since 2026-12-24; its worth in Elo is open |
@@ -5789,6 +5819,55 @@ volume.
   layer. Small networks and little data; no games.
 - Code: branch `experiment/tree-lab` (`datagen ... sibtemp 7777` and
   `8888`), `train/treelab/t1.py`, `t2.py`.
+
+### Results for the labeller: played out, quick games, or fewer rows of each game (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent.
+- What and why: the labeller learns how games end. One result is nearly all
+  luck, so more results should teach it more. Which way is cheapest: many
+  quick games from one position, many quick games, or better use of the
+  games there are?
+- Unit: squared error of the expected result, x1e-5, taken off the search
+  score's own error on 405,337 held-out positions of 39,345 games (4,532),
+  95% by whole games.
+- **Played out many times.** 6,000 positions, 16 games of about 500 nodes:
+  one game's luck 9,726; 1,681 of the difference from the score stay however
+  often the position is repeated. Against strong games from the same
+  positions (135,000) only about 240 of the 1,681 are shared: the rest is
+  the quick engine's own habit. What n quick games take off a strong game's
+  error: 1 game 5, 8 games 20, 16 games 25, 32 games 29; one strong game 21.
+- **Quick games from other positions** (135,000 each; what is known beyond
+  the score fitted on them, tested on strong games): 200 nodes 52% of what
+  strong games teach, luck 10,099; 400 nodes 76%, 8,625; 800 nodes 82%,
+  7,046; strong games' luck 4,514. By estimate three times the knowledge per
+  CPU hour of 3,600-node games at 400 nodes, but no more than three quarters
+  of it.
+- **Learning curve** (2,048 wide, own score as input). All rows of every
+  game: 1/32 of the games 3.1, 1/8 12.9, 1/4 18.6, all 18M 29.6 +/- 5.1. One
+  row in eight of the same games: 1/8 18.1, 1/4 27.0, 1/2 32.1, all 34.3, in
+  a second pass 39.0. Twice the games at about equal steps 39.4 (+0.4 +/-
+  1.9 against that). With all rows it learned games by heart.
+- **What a labeller says 16 plies later** in place of the result: +2.7 +/-
+  2.0 over results on the same rows in one pass, +1.9 +/- 2.2 in three. The
+  labeller that spoke had not seen those games.
+- The score curve used here is stiff: a smooth curve of score and piece
+  count alone takes 20.6 off. Beyond that curve: first labeller 17.1 +/- 4.4,
+  best single one 25.6 +/- 5.5, four averaged 28.3 +/- 5.8.
+- Rows beside games: tested with one game of 800 nodes from each of 160,000;
+  the labellers' knowledge holds there as well as in games.
+- **The students, each the same 768 wide recipe with another teacher**, node
+  clock 10+0.1, SPRT `0 20`, all stopped early with H0: taught by a labeller
+  on the row's own score -17.7 +/- 10.4 (926 games); by the best labeller
+  above on the look-ahead score -8.4 +/- 11.3 (919); by an attention network
+  that takes 84.7 +/- 9.7 off (its correction added to the look-ahead score
+  in the currency of scores) about -5 +/- 11 (912).
+- Verdict: a labeller that knows our results better does not make a better
+  network. No new games for it either; thin rows and longer training are the
+  better labeller, if one is wanted.
+- Code: branch `data/playouts`, `MoruMori-1 playouts IN.bin OUT nodes N
+  [games N]`: plays records out and writes wins, draws, losses and nodes
+  beside them; goes on where it was cut short, to the same bytes. `datagen`
+  writes the same data as before.
 
 ### Autopsy of the self-play data (2026-12-22)
 

@@ -248,6 +248,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Time constants in the SPSA tune |  | adopted |
 | When to stop thinking: the share of the nodes and how far the score travels (2026-12-23) | `exp/steep-share`, `time/share-and-range` | adopted |
 | Twelve switches for the clock, for a factorial on the real clock (2026-12-24) | `time/share-and-range`, `time/slow-gui`, `f_k_more`, `f_k_worth`, `f_k_inc` | open |
+| Where the luck of a search enters, and cures inside one search (2026-12-24) | `exp/luck`, `f_u_lead`, `f_u_own` | rejected |
 | Telling early whether more thinking will change the root move (2026-12-24) | `time/share-and-range`, `f_stop_rule` | rejected |
 | How much time at which point of a game (2026-12-23) | `time/share-and-range`, `test/tm-form98`, `test/tm-main94` | rejected |
 | How a period of 40 moves is shared out (2026-12-23) | `time/share-and-range`, `time/period` | rejected |
@@ -2977,6 +2978,32 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   runner hours. `f_k_period` acts only with moves to go and needs 40 moves in 12
   seconds.
 - Code: `rules/clock`; `rules/clock-gui` is the same on `time/slow-gui`.
+
+### Where the luck of a search enters, and cures inside one search (2026-12-24)
+
+- Agent: LuckHunter, Alex's side; the author read no other engine for it. Page: `luck.md` (private).
+- Why: 61% of the squared error of our root score at 400,000 nodes is luck, and two half searches with a vote lost 72 Elo. Can ONE search
+  lose part of it for nothing?
+- **It enters nowhere, it is made on the way.** Two runs that differ in one thing alone reach 50 to 125% of the luck of two strangers: the hash
+  table 83%, the move histories 72%, the corrections 52%, other lots at depth 1 to 3 92%, at the root and the first ply 94%, 1 cp of
+  noise on the evaluation 86%. One node with one ply more brings 52% at the start of a search and 13% after a quarter of it. 110 to 151 positions, each
+  number about +/- 30.
+- The last iteration brings 45% of a run's final deviation, the last three 81%. 71% of the luck lies between runs that choose the same move.
+  A tenth of the positions holds 54%; there it does not shrink from 25,000 to 400,000 nodes.
+- What it costs: six whole searches with a vote play +0.15 [+0.10, +0.20] points of winning chance a move better than one, two
+  +0.065 [+0.043, +0.087], judged by two older builds with 2,000,000 nodes.
+- **Cures inside one search, all without effect or worse:** the leader of the last 3, 5 or 8 iterations -0.02, -0.01 and -0.05 points a move
+  (+/- 0.05); a new leader that must hold one more iteration -0.05 [-0.10, 0.00]; the old leader back when the score has fallen: 0.00 +/- 0.04
+  on fresh positions, and over 302,000 stored searches the new move is better by 0.70 +/- 0.10 (PromiseLab); lots that move on with every
+  iteration: luck +5% [-8, +18]. The mean of the last four scores has 22% less error and changes no move.
+- A bar above the old leader's score (`f_u_lead`) read +1.2 points for the old move in the cases that suggested it and +0.4 [-0.9, +1.9] in
+  81 fresh ones, under the line drawn before (0.5).
+- Four threads: the main thread's score has the luck of twice the nodes (4.5 against 6.6 alone), all through the common table: two threads of one search
+  choose another move in 11%, two searches in 21%. Lots of its own for every thread (`f_u_own`) show no gain in moves (-0.8 [-2.6, +0.9] points of agreement
+  with older builds).
+- Not played: nothing here promised 5 Elo.
+- Verdict: rejected (offline).
+- Code: `exp/luck`, the lab (`MoruMori-1 luck cross|bands|root|team`) and three switches, all off; bench 1389273.
 
 ### Telling early whether more thinking will change the root move (2026-12-24)
 

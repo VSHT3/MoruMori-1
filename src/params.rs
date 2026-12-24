@@ -563,6 +563,10 @@ params! {
     // ProbCut's other half: a node far below alpha that half the depth confirms
     // is left, where no cut was expected.
     f_s_low = 0, 0, 1;
+    // Late moves correct their own depth while the engine plays: a kind of move
+    // whose first looks beat alpha more often than others looked at as deep at
+    // the same place gets more depth, one that does so less often gets less.
+    f_s_self = 0, 0, 1;
     // ----- Rules in pairs: a cheaper half and the half that pays for it -----
     // Reverse futility asks a fifth less of a lead where nothing cheaper
     // attacks our pieces, and 70 more where something does.

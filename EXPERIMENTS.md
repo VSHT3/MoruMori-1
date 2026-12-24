@@ -72,6 +72,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 - **A rate from `bench` is up to 6% off.** Bench walks another mix of nodes than a game, so nets and searches of equal speed were charged differently, worth 1 to 6 Elo. Since 2026-12-24 rates come from whole games; read older results within 5 Elo of zero with the record "Rates from whole games, and the verdicts they move". Time rules: real clock only.
 - **Offline measures do not choose networks.** Three of them promised +15 to +34 for `o768`; it lost 30.0 +/- 5.3. They find broken networks and large gaps.
 - **Test a judge on something that must be better, before the first reading.** The mean score of six older builds at 400,000 nodes rated main with 1,000,000 nodes worse than main with 400,000 (distance 2.38 against 2.16 points, 5,000,000 nodes 2.88): it measured likeness to a search of 400,000 nodes. A match of 692 games was played on its word (`exp/two-heads`, -72).
+- **An exam of scores is a gate, no judge.** The error of our searches against deeper ones follows large differences (correlation 0.90 over twelve matches) and says nothing about rules worth 1 to 4 Elo: 0.09 +/- 0.15 against the games over 168 of them, in a forecast sealed before the games were read. It agreed with itself at 0.86, so agreeing with itself proves nothing.
 - **One part alone may lose what the whole gains.** Another engine's singular search in ours: -14.3 [-25.7, -3.0] alone, +11.2 +/- 5.6 beside four other parts (400,000 nodes). Judge groups.
 - **Count mistakes by node depth, up to the depths of real games.** `exp/v4-own-A` looked cheap on average, but per node visited it was wrong about 24 times as often as today's rule at depth 8 to 10 and 27 times at 11 to 13 (wide ranges, see its record), and nobody had counted that before the match. It lost 76.5 +/- 5.5.
 - **Early-stopped matches lean towards their verdict.** In simulation a true -5 reads -6.2. `ft027b` read +60.3 +/- 21.9 when stopped and +50.0 +/- 14.9 without a stopping rule. A match read at 464 games said +18.7 [+3.9, +33.7] † and ended at +6.1 [-4.8, +17.0].
@@ -483,6 +484,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A wider network at long clocks, reckoned |  | rejected |
 | Cheaper pairs: book, adjudication, a pool of bases |  | measured |
 | Nodes until a build settles on the right move, as a measure without games | `exp/long-think-count` | rejected |
+| An exam for searches: short ones judged by deep ones | `search/v5b`, `exp/v4-own-A`, `test/plain-evidence-1`, `search/v2a`, `f_upset` | rejected |
 | What more nodes change in our moves | `exp/long-think-count` | measured |
 
 **Infrastructure**
@@ -7391,6 +7393,70 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   chosen by the base's own doubts.
 - Verdict: rejected as a measure.
 - Code: `scripts/solve.py` on `exp/long-think-count`.
+
+### An exam for searches: short ones judged by deep ones
+
+- Date: 2026-12-24. Alex's agent.
+- What and why: `search/v5b` had lowered the error of searches of 100 to 3,000
+  nodes by a quarter and won at 50,000 nodes a move. If such an error orders our
+  searches as games do, rules can be chosen and tuned without games.
+- Measured: 3,689 positions of our own play, each searched from empty tables; the
+  score at 65,536 nodes and every doubling up to 400,000 against a judge, squared
+  error in percent of winning chance, new against base. No other engine.
+- **Known matches.** Judge: up to three older builds at 2,000,000 nodes, never one of
+  the two, nor a parent or child. The exam's errors are one standard error, about 3%:
+
+  | New against base | Games, Elo | Exam (less is better) |
+  |---|---|---|
+  | `exp/v4-own-A` | -76.5 +/- 5.5 | +19.7% |
+  | `v2a` without depth limits | -50.8 [-79.5, -22.8] | +11.9% |
+  | seven rules out | -15.3 +/- 4.9 | +8.9% |
+  | `test/plain-evidence-1` | -9.0 +/- 5.0 | -1.0% |
+  | third tune | +5.2 +/- 4.9 | -0.8% |
+  | fourth tune | +5.8 +/- 4.7 | +2.3% |
+  | "Depth where it counts" | +11.6 +/- 4.9 | +4.8% |
+  | `f_upset` | +7.2 +/- 5.5 | -10.8% |
+  | `search/v5b` | +14.5 +/- 12.4 at 50,000 nodes | +0.5% |
+  | `search/v2a` | +28.7 +/- 19.4 at 100,000 nodes | -11.7% |
+  | new search over the old | +31.0 +/- 6.5 at 0.85 of its speed | -16.6% |
+  | `v2b-next` | +66.8 +/- 17.0 at 100,000 nodes | -23.4% |
+
+  Correlation 0.90 (0.87 to 0.93 with any one left out) with the games put at equal
+  nodes, 8 of 12 signs right where 10 had been asked for beforehand. "Depth where it
+  counts" is a miss.
+- **The proof, sealed before the games were read:** all 168 switches of `rules/all`
+  drawn at random (on with 3/8, as in the games), 1,479,468 searches of 131,072 nodes,
+  error 0.5% a switch. Against 11,620 pairs of games at 20+0.2:
+
+  | | Correlation | By rank | Its best thirty in the games |
+  |---|---|---|---|
+  | asked for | | above 0.153 | clearly above zero |
+  | exam as sealed | 0.09 | 0.16 | -9.9 +/- 7.1 |
+  | price of the moves chosen, same draws | 0.21 | 0.22 | -10.2 +/- 7.4 |
+  | exam with the better judge, read after the games | 0.11 | 0.17 | -18.0 +/- 7.1 |
+
+  (Errors of the sums: one standard error.) Two disjoint halves of the positions agree
+  at 0.86, two halves of the games at 0.48: there was something to find on both sides,
+  and it is not the same thing. `f_s_low`, the largest loser of the games (-11.3 +/- 2.4),
+  reads -1.0% in the exam; `f_p_closest` (-6.8 +/- 2.4) is among its best.
+- What misled us on the way:
+  - Few nodes. `exp/v4-own-A` looks level below 16,000 nodes; its harm shows from
+    65,000 on. The correlation over the matches known by then rose from 0.45 at 2,000 nodes to 0.95 at 131,000.
+  - A judge that is one of the two. Main at 1,000,000 nodes calls `search/v5b` 31% worse
+    than main at 262,000 and more; neutral judges call it level.
+  - A judge that is too shallow. Beside older builds at 400,000 nodes main reads worse at 5,000,000 nodes
+    (17.9) than at 400,000 (10.5). Beside the judges at 2,000,000 it reads 15.7 and 11.1.
+  - A correlation over few, large differences. 0.96 over twelve matches (with the first judge) said nothing
+    about rules of 1 to 4 Elo.
+- Price: one run of a pair is good to about 7 to 9 Elo (one standard error). 95% of the
+  noise is chance: runs after another short search (`--chance`) help as much as new
+  positions.
+- Reading: which part fails is not known. Untested suspects: empty tables, where a
+  game carries them from move to move; 131,072 nodes against about 650,000 in these
+  games; and scores where the games ask for moves.
+- Verdict: rejected for choosing and tuning rules; kept as a gate against large
+  damage. The planned tuning of 66 constants by it was not started.
+- Code: `scripts/exam.py`.
 
 ### What more nodes change in our moves
 

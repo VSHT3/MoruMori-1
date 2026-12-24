@@ -262,6 +262,12 @@ params! {
     se_neg_alpha = 1048, 0, 3072, 120.0;
     // Share of the measured lead over beta several cutting moves return.
     se_multi = 54, 0, 100, 6.0;
+    // The test is not asked again while the last one answers it
+    // (`told`): plies its look may be behind, and the same where
+    // the answer ends the node.
+    f_told = 0, 0, 1;
+    told_age = 1, 0, 3;
+    told_cut = 0, 0, 3;
 
     // ----- Leaving nodes early -----
     // Evaluation above beta by mult * depth + curve * depth^2 / 16.

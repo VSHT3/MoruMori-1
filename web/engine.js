@@ -99,7 +99,9 @@ const RELAXED = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 12
 export async function loadCode() {
   const answer = await fetch(new URL(WebAssembly.validate(RELAXED) ? FILES.relaxed : FILES.code, import.meta.url))
   if (!answer.ok) throw new Error(`${answer.url}: ${answer.status}`)
-  return WebAssembly.compile(await answer.arrayBuffer())
+  const code = await answer.arrayBuffer()
+  if (!WebAssembly.validate(code)) throw new Error('this browser is too old for it')
+  return WebAssembly.compile(code)
 }
 
 const STORE = 'morumori-network'

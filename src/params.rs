@@ -815,6 +815,9 @@ params! {
     // A cutoff by a draw score teaches no move, neither when it is searched nor
     // when the hash table gives it.
     f_o_drawn_hash = 0, 0, 1;
+    // A move to a position known to be good for us is not searched reduced,
+    // whatever else speaks against it.
+    f_rhash_sure_full = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

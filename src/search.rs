@@ -3167,6 +3167,8 @@ impl Worker {
                 // The evaluation after the move, if it was asked for.
                 let mut stands = -INF;
                 let mut known = None;
+                // The table holds the position after the move as good for us.
+                let mut good = false;
                 let mut spared = spared + eff_cutoffs() * (self.stack[s + 1].cutoffs - 1).clamp(0, 4);
                 if root && f_rroot_reply() != 0 {
                     spared += 150 * (self.root_reply[mv.from_to()].1.min(4) - 3);
@@ -3185,9 +3187,10 @@ impl Worker {
                             spared -= eff_child_good();
                             // Two in three of these beat alpha, of the others one in
                             // thirty: the reduced look would be searched for nothing.
-                            if f_rhash_sure() != 0 {
+                            if f_rhash_sure() != 0 && f_rhash_sure_full() == 0 {
                                 spared = spared.min(0);
                             }
+                            good = f_rhash_sure_full() != 0;
                         } else if e.bound & BOUND_LOWER != 0 && -e.score <= alpha {
                             spared += eff_child_bad();
                         }
@@ -3299,6 +3302,9 @@ impl Worker {
                 }
                 if pv_node && !root && f_v_theirs() != 0 {
                     spared += if ply & 1 == 1 { -PLY / 4 } else { PLY / 4 };
+                }
+                if good {
+                    spared = spared.min(0);
                 }
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32

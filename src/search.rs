@@ -168,6 +168,8 @@ struct Stack {
     pawns: usize,
     /// What the histories said of the move at this ply (`f_x_surprise`).
     history: i32,
+    /// The quiet hash move of this node, for `f_o_unplayed`.
+    wanted: Move,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -184,6 +186,7 @@ const EMPTY_STACK: Stack = Stack {
     former_pv: false,
     pawns: 0,
     history: 0,
+    wanted: Move::NONE,
 };
 
 pub struct SearchResult {
@@ -496,6 +499,24 @@ struct Lookup {
     low: Option<usize>,
 }
 
+/// What a node knows that can move a quiet up or down its list (`nudge_quiets`).
+#[derive(Clone, Copy)]
+struct Hints {
+    /// Our pieces that the replies to the first moves took.
+    taken: u64,
+    /// The hash move of two plies ago, if another move was made there.
+    wanted: Move,
+    /// Least depth of a table entry worth asking for (0: do not ask).
+    peek: i32,
+    alpha: i32,
+}
+
+/// Whether a rule of `nudge_quiets` is on.
+#[inline(always)]
+fn nudging() -> bool {
+    f_o_loose() | f_o_hang() | f_o_uncover() | f_o_answer() | f_o_peek() | f_o_unplayed() | f_o_block() != 0
+}
+
 const ST_HASH: u8 = 0;
 const ST_GEN_NOISY: u8 = 1;
 const ST_GOOD_NOISY: u8 = 2;
@@ -525,6 +546,13 @@ struct Picker {
     /// Only captures and promotions (unless in check).
     noisy_only: bool,
     skip_quiets: bool,
+    hints: Hints,
+    /// The quiet just handed out stood higher than its history alone would
+    /// put it.
+    lifted: bool,
+    /// Our pieces that something cheaper attacks, and all their attackers
+    /// (`f_o_urgent`).
+    alarm: u64,
 }
 
 impl Picker {
@@ -540,6 +568,9 @@ impl Picker {
             killer,
             noisy_only,
             skip_quiets: false,
+            hints: Hints { taken: 0, wanted: Move::NONE, peek: 0, alpha: 0 },
+            lifted: false,
+            alarm: 0,
         }
     }
 
@@ -745,6 +776,95 @@ impl Picker {
         }
     }
 
+    /// The rules `f_o_*` that change the place of a quiet: what each adds to
+    /// the keys of the moves from `start` on, in units of the ordinary bonus
+    /// for a check and for a piece at stake. The lowest bit of a score then
+    /// says whether the move was lifted.
+    #[inline(never)]
+    fn nudge_quiets(&mut self, pos: &Position, w: &Worker, at: &Lookup, start: usize) {
+        let (us, occ) = (pos.stm, pos.occ());
+        let ours = pos.colors[us];
+        let danger = &at.danger;
+        let calm = !pos.in_check();
+        let hints = self.hints;
+
+        let mut save = hints.taken;
+        if f_o_loose() != 0 && calm {
+            let mut hit = ours & danger.by_any & !pos.pieces[KING];
+            while hit != 0 {
+                let sq = pop_lsb(&mut hit);
+                if pos.attackers_to(sq, occ) & ours == 0 {
+                    save |= bit(sq);
+                }
+            }
+        }
+        // These have their bonus already.
+        save &= !danger.threatened;
+
+        // Sliders of ours with one piece of ours between them and the king.
+        let ksq = pos.king_sq(us ^ 1);
+        let diagonal = ours & (pos.pieces[BISHOP] | pos.pieces[QUEEN]);
+        let straight = ours & (pos.pieces[ROOK] | pos.pieces[QUEEN]);
+        let mut screens = 0;
+        if f_o_uncover() != 0 {
+            let near = bishop_attacks(ksq, occ) & ours;
+            if bishop_attacks(ksq, occ ^ near) & diagonal != 0 {
+                screens |= near;
+            }
+            let near = rook_attacks(ksq, occ) & ours;
+            if rook_attacks(ksq, occ ^ near) & straight != 0 {
+                screens |= near;
+            }
+        }
+        if hints.peek > 0 {
+            for i in start..self.list.len {
+                w.sh.tt.prefetch(pos.table_key_after(self.list.get(i)));
+            }
+        }
+        for i in start..self.list.len {
+            let m = self.list.get(i);
+            let (from, to) = (bit(m.from()), bit(m.to()));
+            let pt = pos.piece_on(m.from()) % 6;
+            let worth = SEE_VALUE[pt] * order_threat() / 32;
+            let mut s = 0;
+            if save & from != 0 && danger.by_any & to == 0 {
+                s += worth;
+            }
+            if f_o_hang() != 0
+                && calm
+                && pt != KING
+                && danger.by_any & !danger.cheaper[pt] & to != 0
+                && pos.attackers_to(m.to(), occ ^ from) & ours & !from == 0
+            {
+                s -= worth;
+            }
+            if f_o_block() != 0 && !calm && pt != KING && !pos.see_ge(m, 0) {
+                s -= worth;
+            }
+            if screens & from != 0 && !danger.gives_check(pt, m.to()) {
+                let after = occ ^ from | to;
+                if (bishop_attacks(ksq, after) & diagonal | rook_attacks(ksq, after) & straight) & !from != 0 {
+                    s += order_check();
+                }
+            }
+            if f_o_unplayed() != 0 && m == hints.wanted {
+                s += order_check();
+            }
+            if hints.peek > 0
+                && let Some(e) = w.sh.tt.probe(pos.table_key_after(m), 0)
+                && e.depth >= hints.peek
+            {
+                if e.bound & BOUND_UPPER != 0 && -e.score > hints.alpha {
+                    s += 2 * order_check();
+                } else if e.bound & BOUND_LOWER != 0 && -e.score <= hints.alpha {
+                    s -= 2 * order_check();
+                }
+            }
+            let score = (unsafe { self.keys.get_unchecked(i).assume_init() } >> 8) + s;
+            self.set_score(i, score & !1 | (s > 0) as i32);
+        }
+    }
+
     // Generating and scoring stand apart from `next`, which is called for every
     // move and would save their registers and make room for their buffers.
 
@@ -770,6 +890,17 @@ impl Picker {
         }
         self.cur = 0;
         self.end = self.list.len;
+        if f_o_urgent() != 0
+            && !self.noisy_only
+            && !pos.in_check()
+            && let Some(at) = at
+        {
+            let mut threatened = at.danger.threatened;
+            self.alarm = threatened;
+            while threatened != 0 {
+                self.alarm |= pos.attackers_to(pop_lsb(&mut threatened), pos.occ()) & pos.colors[pos.stm ^ 1];
+            }
+        }
         self.seal();
     }
 
@@ -779,6 +910,9 @@ impl Picker {
         if let (false, Some(at)) = (self.skip_quiets, at) {
             pos.gen_moves(&mut self.list, false, true);
             self.score_quiets(pos, w, at, start);
+            if nudging() {
+                self.nudge_quiets(pos, w, at, start);
+            }
         }
         self.cur = start;
         self.end = self.list.len;
@@ -811,7 +945,11 @@ impl Picker {
                     // Likely to be searched: ask for its hash entry.
                     w.sh.tt.prefetch(pos.table_key_after(m));
                     // Captures that lose material wait until after the quiets.
-                    if !pos.see_ge(m, -score * order_good() / 1024) {
+                    let mut least = -score * order_good() / 1024;
+                    if f_o_urgent() != 0 && self.alarm != 0 && self.alarm & (bit(m.from()) | bit(m.to())) == 0 {
+                        least = least.max(1);
+                    }
+                    if !pos.see_ge(m, least) {
                         self.list.set(self.bad_end, m);
                         self.bad_end += 1;
                         continue;
@@ -839,7 +977,10 @@ impl Picker {
                         self.cur = 0;
                         continue;
                     }
-                    let (m, _) = self.pick_best();
+                    let (m, score) = self.pick_best();
+                    if nudging() {
+                        self.lifted = score & 1 != 0;
+                    }
                     if m == self.tt || m == self.killer {
                         continue;
                     }
@@ -1434,6 +1575,9 @@ impl Worker {
             self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
         }
         let former_pv = self.stack[s].former_pv;
+        if f_o_unplayed() != 0 {
+            self.stack[s].wanted = if testing { excluded } else { tt_move };
+        }
         if let Some(e) = entry {
             if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
                 if e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
@@ -1811,6 +1955,12 @@ impl Worker {
         self.stack[s].pawns = at.pawns;
         let killer = if f_killer() != 0 { self.stack[s].killer } else { Move::NONE };
         let mut picker = Picker::new(tt_move, killer, false);
+        if f_o_unplayed() != 0 && self.stack[s - 2].wanted != self.stack[s - 2].mv {
+            picker.hints.wanted = self.stack[s - 2].wanted;
+        }
+        if f_o_peek() != 0 && depth >= 8 {
+            (picker.hints.peek, picker.hints.alpha) = (depth / 2, alpha);
+        }
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
         let mut seen = 0usize;
@@ -1825,6 +1975,9 @@ impl Worker {
         let mut near_misses = 0u64;
         let mut quiets = [Move::NONE; 64];
         let mut noisies = [Move::NONE; 32];
+        // Nodes each of the `quiets` took, and the move that cut (`f_o_costly`).
+        let mut costs = [0u64; 64];
+        let mut cut_cost = 0;
         let (mut n_quiets, mut n_noisies) = (0, 0);
         let tt_noisy = tt_move.is_noisy();
         let alpha_before = alpha;
@@ -1894,9 +2047,9 @@ impl Worker {
                             // The moves still to come have less history,
                             // unless this one was put before them for
                             // another reason.
-                            picker.skip_quiets = mv != killer
-                                && at.danger.stake(pt, mv.from(), mv.to()) <= 0
-                                && !(f_x_fut_attack() != 0 && at.danger.attacks_dearer(pt, mv.to()));
+                            let lifted = nudging() && picker.lifted
+                                || f_x_fut_attack() != 0 && at.danger.attacks_dearer(pt, mv.to());
+                            picker.skip_quiets = mv != killer && !lifted && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
                             continue;
                         }
                     }
@@ -2151,6 +2304,7 @@ impl Worker {
                         self.root_pv.extend_from_slice(&self.pv[..self.pv_len[0]]);
                     }
                     if score >= beta {
+                        cut_cost = self.nodes - nodes_before;
                         break;
                     }
                 }
@@ -2159,11 +2313,25 @@ impl Worker {
                 closest = (score, mv);
             }
             if mv != best_move {
+                // The reply that refuted it took a piece that had stood
+                // there before.
+                if f_o_answer() != 0
+                    && picker.stage <= ST_GEN_QUIET
+                    && let Some(e) = self.probe(&next, ply + 1)
+                    && e.bound & BOUND_LOWER != 0
+                    && e.mv.is_capture()
+                    && e.mv.to() != mv.to()
+                {
+                    picker.hints.taken |= bit(e.mv.to());
+                }
                 if quiet && n_quiets < quiets.len() {
                     if f_x_praise() != 0 {
                         near_misses |= (looked_twice as u64) << n_quiets;
                     }
                     quiets[n_quiets] = mv;
+                    if f_o_costly() != 0 {
+                        costs[n_quiets] = self.nodes - nodes_before;
+                    }
                     n_quiets += 1;
                 } else if !quiet && n_noisies < noisies.len() {
                     noisies[n_noisies] = mv;
@@ -2182,6 +2350,9 @@ impl Worker {
                 0
             };
         }
+
+        // Cutoffs that say little about the moves of this node.
+        let hollow = f_o_drawn() != 0 && best_score == 0 || f_o_untaught() != 0 && !excluded.is_none();
 
         // Moves were left out for not beating the draw at hand, so that is all
         // the table may be told of them: another path here may have no draw.
@@ -2217,6 +2388,8 @@ impl Worker {
         }
         if best_score >= beta {
             self.stack[s].cutoffs += 1;
+        }
+        if best_score >= beta && !hollow {
             // Reward the move that refuted this node; penalise those tried
             // before it. A cutoff the evaluation did not foresee says more.
             let unforeseen = !in_check && static_eval <= alpha_before;
@@ -2227,6 +2400,11 @@ impl Worker {
                 let malus = lesson(malus_mult(), malus_sub(), malus_max());
                 self.learn_quiet(pos, best_move, &at, bonus);
                 for (i, &q) in quiets[..n_quiets].iter().enumerate() {
+                    let malus = match f_o_costly() {
+                        0 => malus,
+                        _ if costs[i] > cut_cost => malus * 3 / 2,
+                        _ => malus * 3 / 4,
+                    };
                     if near_misses >> i & 1 == 0 {
                         self.learn_quiet(pos, q, &at, -malus);
                     }
@@ -2234,6 +2412,12 @@ impl Worker {
             } else {
                 let bonus = lesson(capt_mult(), capt_sub(), capt_max());
                 learn(&mut self.hist.capt[capt_index(pos, at.danger.by_any, best_move)], bonus);
+                if f_o_late_capture() != 0 {
+                    let malus = lesson(malus_mult(), malus_sub(), malus_max()) / 2;
+                    for &q in &quiets[..n_quiets] {
+                        self.learn_quiet(pos, q, &at, -malus);
+                    }
+                }
             }
             let malus = lesson(capt_mult(), capt_sub(), capt_max());
             for &n in &noisies[..n_noisies] {

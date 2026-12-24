@@ -1,0 +1,30 @@
+# MoruMori-1 on game consoles
+
+Just for fun: the whole engine, with its network, on two old handhelds. You
+play on a board on the screen with the console's own buttons, or with the
+stylus on the 3DS. The moves and the rules come from the engine itself.
+
+| | builds with | file to start |
+|---|---|---|
+| PlayStation Portable | `psp/build.sh` | `out/psp/MoruMori-1/EBOOT.PBP` |
+| Nintendo 3DS | `3ds/build.sh` | `out/3ds/MoruMori-1.3dsx` |
+
+Each script says at its top what it needs. The files are homebrew: they start
+on a console that has been opened for it, or in an emulator (PPSSPP, Azahar).
+
+- **PSP**: copy the folder `MoruMori-1` to `PSP/GAME/` on the memory stick. It
+  needs a PSP with 64 MB, so a PSP-2000 or later. The network alone is 18 MB,
+  and the first model leaves 24 MB to a program.
+- **3DS**: copy the file to `3ds/` on the SD card.
+
+In the menu you choose your colour and how long the engine may think. While it
+thinks, the cancel button makes it move at once. `Bench` counts the positions
+of a fixed search: the number has to be the same as from `MoruMori-1 bench` on
+a PC with the same depth.
+
+`desk/` is the same board without a console, to try a change in seconds: it
+reads button names and writes pictures.
+
+```
+RUSTFLAGS="-C target-cpu=x86-64" MORUMORI_BUNDLE=../nets/MoruMori-1.nnue cargo run --release
+```

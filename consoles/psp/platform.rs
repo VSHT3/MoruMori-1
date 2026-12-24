@@ -39,9 +39,9 @@ std::arch::global_asm!(
     7:
         .section .lib.stub, "a", @progbits
     6:  .word 9b
-        .half 0, \flags
+        .2byte 0, \flags
         .byte 5, 0
-        .half \count
+        .2byte \count
         .word 8b, 7b
     .endm
     .macro import name, number
@@ -69,9 +69,9 @@ exports_top:
     .word 0
     .section .lib.ent, "a", @progbits
     .word 0
-    .half 0, 0x8000
+    .2byte 0, 0x8000
     .byte 4, 1
-    .half 1
+    .2byte 1
     .word exports
     .section .lib.ent.btm, "a", @progbits
     .globl exports_end
@@ -85,7 +85,7 @@ exports:
     .balign 16
     .globl module_info
 module_info:
-    .half 0
+    .2byte 0
     .byte 0, 1
     .ascii "MoruMori-1"
     .space 18

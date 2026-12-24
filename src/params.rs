@@ -799,6 +799,11 @@ params! {
     // 25 centipawns (at most nine times as many) and a bad history excuses less.
     // In check the promise is the evaluation before the checking move.
     f_promise = 0, 0, 1;
+    // A move that these rules leave out is searched all the same if one sum of
+    // what is known of it says so (`called_back`). It holds the fact that
+    // `f_promise` asks, so it stands without that rule as well; then more moves
+    // are left out and more are called back.
+    f_y_called = 0, 0, 1;
     // The 25 weights of the fourth tune, for facts that the decisions did not
     // ask for (their values stand above): all of them together, or none.
     f_x_terms = 0, 0, 1;

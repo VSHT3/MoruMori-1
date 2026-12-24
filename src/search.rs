@@ -921,6 +921,40 @@ fn reach(c: usize, pt: usize, sq: usize, occ: u64) -> u64 {
 
 type Rows = [usize; 3];
 
+// The rules that leave a move out.
+const LATE: usize = 1;
+const BAD_HISTORY: usize = 2;
+const HOPELESS: usize = 3;
+const LOSES: usize = 4;
+const HOPELESS_CAPTURE: usize = 5;
+const LOSING_CAPTURE: usize = 6;
+/// What the sum of `called_back` has to reach, and how many quiets in a row may
+/// fail to before the rest of them are not asked.
+const CALL_BAR: i32 = 7800;
+const CALL_TRIES: i32 = 2;
+
+/// What a node knows of itself when it leaves a move out.
+struct Known {
+    depth: i32,
+    cut_node: bool,
+    pv_node: bool,
+    former_pv: bool,
+    in_check: bool,
+    improving: bool,
+    /// Evaluation over alpha (0 in check).
+    hope: i32,
+    /// How far the searched moves fell short of the evaluation.
+    short: i32,
+    /// Alpha over the best score.
+    behind: i32,
+    /// The hash entry's bound, and whether its score lies above alpha.
+    entry: (u8, bool),
+    /// No hash move.
+    blind: bool,
+    /// Its place in the list past the last that the count of quiets lets in.
+    past: i32,
+}
+
 /// Where to read the histories of the moves of one node.
 struct Lookup {
     danger: Danger,
@@ -1672,6 +1706,61 @@ impl Worker {
             && hist_entry(&self.hist.cont, at.rows[0] + pt) < 0
             && hist_entry(&self.hist.cont, at.rows[1] + pt) < 0
     }
+
+    /// Whether a move that `rule` leaves out is worth a look all the same: a
+    /// plain sum of what is known at that moment, against one bar.
+    ///
+    /// The weights are fitted to our own search: 10.8 million moves left out in
+    /// games at 400,000 nodes a move were searched for free, and the 20,000 of
+    /// them that would have turned their node (checked two plies deeper) count
+    /// by the winning chance the node missed, against the nodes of the look.
+    /// The rule of `f_promise` was on when they were searched, and what it asks
+    /// (how far the searched moves fell short of the evaluation) is in the sum too.
+    /// 1/8192 of a natural logarithm. In other games the best twentieth of the
+    /// looks by this sum holds 48% of that loss, the best tenth 65%.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn called_back(&self, pos: &Position, mv: Move, ply: usize, danger: &Danger, rule: usize, hist: i32, k: &Known) -> bool {
+        const BY_DEPTH: [i32; 7] = [0, -17496, -19745, -23461, -28684, -28684, -35122];
+        const BY_RULE: [i32; 7] = [0, 1575, 2129, -1273, 175, 19477, 9096];
+        const BY_PIECE: [i32; 6] = [507, 666, 946, -254, -652, -5674];
+        let on = |fact: bool, weight: i32| if fact { weight } else { 0 };
+        // The node.
+        let mut sum = BY_DEPTH[k.depth.min(6) as usize];
+        sum += on(k.cut_node, 2606) + on(k.pv_node, 10624) - on(k.former_pv, 7335) + on(k.in_check, 9736);
+        sum += 16 * k.hope.clamp(-400, 200) + on(k.hope > 0, 1528);
+        sum += 95 * k.short.clamp(-200, 0) + 172 * k.short.clamp(0, 50) + 19 * k.short.clamp(0, 200);
+        sum += 72 * k.behind.clamp(0, 50) - 36 * k.behind.clamp(0, 300);
+        sum += on(k.blind, 8145) - on(k.entry.0 == BOUND_UPPER, 909) + on(k.entry.0 == BOUND_LOWER, 2111);
+        sum -= on(k.entry.0 != BOUND_NONE && k.entry.1, 2750) + on(k.improving, 2517) + on(danger.threatened != 0, 1869);
+        // The move that led here.
+        let previous = &self.stack[ply + SS - 1];
+        sum += 647 * previous.number.clamp(0, 12) + on(previous.mv.is_noisy(), 134) - on(previous.mv.is_none(), 3614);
+        // The move itself.
+        let (from, to) = (mv.from(), mv.to());
+        let pt = type_of(pos.piece_on(from));
+        sum += BY_RULE[rule] - 453 * k.past.clamp(0, 8) - 636 * k.past.clamp(0, 30);
+        sum += on(danger.attacks_dearer(pt, to), 10089) + on(danger.gives_check(pt, to), 9079);
+        sum += on(danger.by_any >> from & 1 != 0, 3918) + on(danger.by_any >> to & 1 != 0, 4490);
+        let two = &self.stack[ply + SS - 2];
+        sum -= on(!two.mv.is_none() && two.mv.to() == from, 833);
+        if pt == PAWN {
+            let rank = if pos.stm == WHITE { to / 8 } else { 7 - to / 8 };
+            sum += on(rank >= 5, 7210);
+        }
+        // An exchange that holds is asked for last, where it decides.
+        let sound = if mv.is_noisy() {
+            sum += 16 * (hist.clamp(-16000, 16000) >> 6) + 113 * (SEE_VALUE[victim(pos, mv)] >> 3);
+            7735
+        } else {
+            let stake = danger.stake(pt, from, to);
+            sum += 18 * (hist.clamp(0, 16000) >> 6) + 11 * (hist.clamp(-16000, 0) >> 6);
+            sum += on(stake > 0, 5721) - 16 * (stake.clamp(-1000, 1000) >> 3) + BY_PIECE[pt];
+            18727
+        };
+        sum >= CALL_BAR || sum + sound >= CALL_BAR && danger.see_ge(pos, mv, 0)
+    }
+
 
     /// Continuation histories remember longer than the from-to table: they
     /// take only a share of each lesson.
@@ -3208,6 +3297,12 @@ impl Worker {
         let behind = if in_check { 0 } else { (alpha - static_eval).clamp(-256, 256) };
         let risk = 128 + see_behind() * f_x_terms() * behind / 256;
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
+        // A move that a rule leaves out is searched all the same if what is
+        // known of it says so (`called_back`): the rule that ended the quiets,
+        // how many of those after it were asked, and how many in a row in vain.
+        let calls = f_y_called() != 0 && !testing;
+        let (mut ended, mut asked, mut in_vain) = (0, 0, 0);
+        let room = few;
 
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self, Some(&at)) {
@@ -3216,6 +3311,9 @@ impl Worker {
             }
             seen += 1;
             let quiet = !mv.is_noisy();
+            if !quiet {
+                seen -= std::mem::take(&mut asked);
+            }
             let prunable = prunable && !(pv_node && seen <= 3 && f_v_rival() != 0);
             // Captures searched before do not use up the count of the quiets:
             // they say nothing about how good the quiets are.
@@ -3237,10 +3335,19 @@ impl Worker {
                 0
             };
             let few = few + (few * unseen / 25).min(few * 8);
-            if quiet && count > few && !praised && prunable && best_score > -MATE_IN_MAX {
-                left_out = true;
-                picker.skip_quiets = !more;
-                continue;
+            let mut rule = 0;
+            if quiet && (ended != 0 || count > few && !praised) && prunable && best_score > -MATE_IN_MAX {
+                if !calls || in_vain >= CALL_TRIES {
+                    left_out = true;
+                    picker.skip_quiets = ended != 0 || !more;
+                    continue;
+                }
+                if ended != 0 {
+                    asked += 1;
+                } else if !more {
+                    ended = LATE;
+                }
+                rule = if ended != 0 { ended } else { LATE };
             }
             let pt = type_of(pos.piece_on(mv.from()));
 
@@ -3299,7 +3406,7 @@ impl Worker {
             };
 
             // ----- Is it worth a search at all? -----
-            if prunable && best_score > -MATE_IN_MAX {
+            if prunable && best_score > -MATE_IN_MAX && rule == 0 {
                 // The depth the move would get, in 1/1024 ply.
                 let reach = (depth * PLY - own - 300 * (quiet as i32 * f_x_prune()) - (node * prune_node() + mark * prune_mark()) / 1024).max(0);
                 let checks = at.danger.gives_check(pt, mv.to());
@@ -3310,14 +3417,21 @@ impl Worker {
                             + fut_trend() * f_x_terms() * slope / 128
                             + fut_men() * f_x_terms() * men(pos) / 8;
                         if hope <= alpha {
-                            left_out = true;
                             // The moves still to come have less history,
                             // unless this one was put before them for
                             // another reason.
                             let lifted = nudging() && picker.was_lifted(mv)
                                 || f_x_fut_attack() != 0 && at.danger.attacks_dearer(pt, mv.to());
-                            picker.skip_quiets = mv != killer && !lifted && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
-                            continue;
+                            let last = mv != killer && !lifted && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
+                            if !calls {
+                                left_out = true;
+                                picker.skip_quiets = last;
+                                continue;
+                            }
+                            rule = HOPELESS;
+                            if last {
+                                ended = HOPELESS;
+                            }
                         }
                     }
                     let poor = -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - 200 * unseen;
@@ -3327,14 +3441,14 @@ impl Worker {
                         && depth <= 6
                         && hist < poor * 3 / 4
                         && self.history_agrees(pos, mv, &at);
-                    if near && (hist < poor || agreed) {
+                    if rule == 0 && near && (hist < poor || agreed) {
                         // Far from the leaves a bad history alone leaves out
                         // nothing: it asks for a look a ply shallower.
                         if f_l_hist_keep() == 0 || depth < 6 {
-                            left_out = true;
-                            continue;
+                            rule = BAD_HISTORY;
+                        } else {
+                            own_look += PLY;
                         }
-                        own_look += PLY;
                     }
                     // Likely to be searched: ask for its hash entry.
                     self.sh.tt.prefetch(pos.table_key_after(mv));
@@ -3350,9 +3464,8 @@ impl Worker {
                         let point = checks || at.danger.attacks_dearer(pt, mv.to());
                         loss = if point { loss * 2 } else { loss * 3 / 4 };
                     }
-                    if near && !at.danger.see_ge(pos, mv, -loss) {
-                        left_out = true;
-                        continue;
+                    if rule == 0 && near && !at.danger.see_ge(pos, mv, -loss) {
+                        rule = LOSES;
                     }
                 } else {
                     // A capture that cannot come near alpha even if it wins the piece.
@@ -3368,8 +3481,7 @@ impl Worker {
                         }
                         let hope = static_eval + margin + SEE_VALUE[victim(pos, mv)];
                         if hope <= alpha {
-                            left_out = true;
-                            continue;
+                            rule = HOPELESS_CAPTURE;
                         }
                     }
                     // Near the leaves losing captures count as late moves too,
@@ -3382,9 +3494,9 @@ impl Worker {
                         && !in_check
                         && !checks
                         && !mv.is_promo()
+                        && rule == 0
                     {
-                        left_out = true;
-                        continue;
+                        rule = LOSING_CAPTURE;
                     }
                     let mut least = -see_noisy() * depth * risk / 128 - hist * see_hist() * (1 - f_z_see_hist()) / 1024;
                     if f_x_see_floor() != 0 {
@@ -3393,11 +3505,42 @@ impl Worker {
                     if f_t_doomed() != 0 {
                         least -= at.danger.doomed(pt, mv.from());
                     }
-                    if near && !at.danger.see_ge(pos, mv, least) {
-                        left_out = true;
-                        continue;
+                    if rule == 0 && near && !at.danger.see_ge(pos, mv, least) {
+                        rule = LOSING_CAPTURE;
                     }
                 }
+            }
+            if rule != 0 {
+                let promised = if !in_check {
+                    static_eval
+                } else if previous.static_eval != NO_SCORE {
+                    -previous.static_eval
+                } else {
+                    best_score
+                };
+                let called = calls && {
+                    let known = Known {
+                        depth,
+                        cut_node,
+                        pv_node,
+                        former_pv,
+                        in_check,
+                        improving,
+                        hope: if in_check { 0 } else { static_eval - alpha },
+                        short: promised - best_score,
+                        behind: alpha - best_score,
+                        entry: entry.map_or((BOUND_NONE, false), |e| (e.bound, e.score > alpha)),
+                        blind: tt_move.is_none(),
+                        past: seen as i32 - room,
+                    };
+                    self.called_back(pos, mv, ply, &at.danger, rule, hist, &known)
+                };
+                if !called {
+                    left_out = true;
+                    in_vain += (ended != 0 && quiet) as i32;
+                    continue;
+                }
+                in_vain = 0;
             }
 
             // The hash entry of the next move arrives while this one is searched.

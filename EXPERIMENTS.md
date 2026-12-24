@@ -234,6 +234,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | One budget and one sum: a third search written as a whole (`search/v5a`, 2026-12-24) | `search/v5b`, `--nodes`, `f_v_law` | rejected |
 | Two searches of half the nodes against one (`exp/two-heads`, 2026-12-24) | `exp/two-heads-on` | rejected |
 | What the work our rules save would win if it were free (`exp/free-work`, 2026-12-24) | `search/v5b`, `search/called-back`, `exp/free-frozen-hash`, `exp/free-none`, `exp/free-left-out` | measured |
+| What a node buys at each depth: first moves, late moves (2026-12-24) | `search/v5a`, `f_x_lead_more`, `f_x_lead_untested` | measured |
+| `f_told`: the test of the hash move against the others, counted and remembered (2026-12-24) | `exp/singular-count` | open |
 
 **Time management**
 
@@ -688,6 +690,7 @@ marked *uncertain*.
 | The evaluation of a node leans towards what the network said one and two plies earlier on the path (`path_one` 36, `path_two` 24 in 1/128, each difference capped at 40; `exp/path-mean`, 2026-12-24) | +6.0 +/- 7.3 (3,000 games, 25,000 nodes); leaning away (-36, cap 120) -26 +/- 13 (1,002 games, stopped). On played lines the mean of three looks takes 13.7% off the error, inside our tree 0.5% +/- 0.3: moves in the tree are mostly bad ones | inconclusive: free, so a term for the next tuning |
 | A second result for each position in the hash table (`exp/long-think-beside` `7283c44`) | **-4.3 +/- 7.2** at 400,000 nodes a move (2,000 games), 3 to 4% slower, though 0.67 +/- 0.12 ply deeper at equal nodes | rejected |
 | Kept results against new searches of the same node (62,257 lost answers, judged by a third search) | kept wrong 33.0%, new 34.8%, -1.8 +/- 4.1; kept right in 60% of the cases where they differ, whatever their age | a measurement: no reason to trust old entries less |
+| `f_told`: the test of the hash move against the others is not asked again while its last answer, "not alone", still holds | nodes to depth 18 x0.950 +/- 0.023 (840 positions); no match | open: plays in the second night's factorial (`rules/night-two` `fb12c4d`) |
 
 ### Moves are left out only while the evaluation holds what it promises (`search/v5b`)
 
@@ -2905,6 +2908,54 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - **Open: which table earns the +16 of the control?** Freeze the hash table first (`exp/free-frozen-hash` bd83971 against `exp/free-none` 93bb3ed, 400,000 nodes, Hash 64): for the reduced looks nearly all of the
   effect was depth handed on through it. Then the histories (99f2da3), then the corrections (4eb3b8c). The one whose match falls back to zero is the one that earns it. A guess, not a finding.
 - Code: `exp/free-work` (`gift_rules`, `gift_use`, `gift_low`, `gift_high`, `gift_freeze`), `exp/free-left-out`, `exp/free-left-dropped`, `search/called-back`, `test/called-back-10`.
+
+### What a node buys at each depth: first moves, late moves (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent (DepthMind). No games, no builds: rows of SearchOutsider (300,000 nodes a move) and UseLab, read anew.
+- What and why: failed reduced looks done in full for free stood near +135 in games. Does the search spend its depth wrongly, and what would spend it better at
+  equal nodes? The unit is answers changed for 1,000 more nodes, at least 4 plies from the root and off the principal variation:
+
+  | Depth | First move, a ply more | Late move, its failed look in full | First / late |
+  |---|---|---|---|
+  | 5-8 | 1.26 | 1.05 | 1.2 [0.8, 1.8] |
+  | 9-12 | 0.28 | 0.136 | 2.1 [1.5, 3.0] |
+  | 13 and more | 0.119 [0.087, 0.160] | 0.026 [0.017, 0.035] | 4.5 [2.9, 7.7] |
+
+  UseLab's late quiets give 0.027 [0.019, 0.034] at depth 13 to 24. About half of the deep changes on first moves are coin flips: a centipawn of noise changes 1.7% of
+  the answers, a ply 3.5%.
+- **The free looks are no treasure.** They cost about 2.6 doublings, which ordinary nodes turn into at least as many Elo, and most of what they bring stays when their answers are dropped (record above).
+- **Within one depth the reductions are level:** at nodes expected to fail, depth 10 to 24, a good move found costs 9,100 to 13,900 nodes at every place in the list from the second to the last.
+  Across depths not the price is constant but the share of good moves that the first look misses (44 to 48%); the price grows 1.57 times a ply.
+- **Found late moves are hardly right.** Judged 4 plies deeper, right minus wrong for 1,000 nodes of a full second look: 0.31 at depth 5-8, 0.010 [-0.025, 0.044] at 9-12, 0.001 [-0.007, 0.010] from 13 on.
+- **The first night's games point the same way,** sorted after they were known: nine rules that take depth from first moves or the main line average -1.8 +/- 1.0 Elo, 18 that give depth back to
+  late moves -0.4 +/- 0.6, nine that take more off them 0.0 +/- 0.8.
+- **Depth won by asking less often:** iterations half a ply apart cost x1.65 +/- 0.1 nodes to the same depth (80 positions), nearly what pure repetition would. Yet steps of 0.7 ply played -0.7 +/- 8.2 in
+  `search/v5a`, where about -15 was to be expected. Steps of two plies for one thread have not been played.
+- What it cannot say: a changed answer is not a better one, and nothing here was followed to the root.
+- Verdict: a measurement. No rule was built from the table; `f_x_lead_more` (a sixth of a ply more for the first move at an expected cut node) plays in the second night's factorial.
+- What would reopen a larger form, depth moved from late looks to first moves and more so with depth: `f_x_lead_more` or `f_x_lead_untested` above zero there.
+
+### `f_told`: the test of the hash move against the others, counted and remembered (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent (DepthMind). Base main ba32fbf.
+- What and why: the test takes 20% of all nodes. How often is it right, what does it buy, and does it ask what is already known?
+- **Counted** in our own games from book v4, 400,000 nodes a move, 30,849 tests of only 6 games, each followed in copies of the process:
+  - "Alone" still holds 4 plies deeper with an empty table in 74 to 82%, "not alone" turns into "alone" in 8 to 11%. Neither changes much with depth.
+  - At the node, depth 13 and more, off the principal variation (16,610 cases, judged 3 plies deeper): the test with all that follows changes 2.6% of the answers, other lots for the fractions
+    of a ply 2.1%; 220 changes are right, 212 wrong, for the same nodes. What "alone" spends, "several moves cut" saves (416 of 441 nodes at 0.2% changed answers).
+  - In the unit of the record above it buys 0.030 for 1,000 nodes, a plain ply on a tested move 0.048.
+  - Fixed plies on tested moves, all depths: a ply more is right 336 times and wrong 327, two plies less 311 and 424. They must not get less, and more brings nothing.
+  - The margin grows from 4 to 14 cp, while the score of the others moves by 7 to 8 cp a ply at every depth from 9 on. A flat margin would fit as well; nothing says that it would win.
+- **By this measure the whole test is worth nothing,** though singular search read +81 [-8, +182] in our old search. The judge is too blind to throw anything out by it.
+- **What is known beforehand:** free facts of the node alone make 0.0% of the test's nodes sure to 98%. The last test of the same move in the same position does: where it said "not alone" and its score
+  still reaches today's bar, with a look at most a ply shallower, the new one agrees in 97.6% [97.0, 98.2]. "Alone" comes back in 90.6% only.
+- **The rule:** such a test is not asked again; if its answer would end the node, the look has to be as deep as today's. The look grows by a ply about every second iteration, so the question comes
+  back. It takes about a fifth of the test's nodes (2 games), 4% of all; a smaller share at 1,600,000 nodes a move than at 400,000. That such an answer can be kept is an old, common idea.
+- Measured: nodes to depth 18 x0.950 +/- 0.023 (840 positions, empty tables); bench 1428492 with it, 1389273 without. No match: 16 games say nothing.
+- Predicted: +3 (-4 to +9) at 400,000 nodes a move, +2 (-4 to +7) at 10+0.1. Against it: "A second result for each position in the hash table" saved repeated work too, went 0.67 ply deeper and won nothing.
+- Its sister `f_x_lead_untested` gives a sixth of a ply more only to first moves that are not tested, since tested ones do not need it.
+- Verdict: open. Both play in the second night's factorial (`rules/night-two` `fb12c4d`).
+- Code: `rules/told` (off), `rules/told-on` (on, for a match), the counts `exp/singular-count`.
 
 ## Time management
 

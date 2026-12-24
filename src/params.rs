@@ -293,14 +293,14 @@ params! {
     // (EXPERIMENTS.md, "The lines that decide"). For a late move that takes
     // over below the root: from 1024 it gets back the ply that a narrow win
     // costs it, and is judged as deep as the move it replaces.
-    line_taken = 0, -1024, 2048, 100.0;
+    line_taken = 1024, -1024, 2048, 100.0;
     // In a position that was not on the line of the last iteration.
     line_young = 0, -1024, 1024, 60.0;
     // Taken off where the hash move stood alone and was extended.
-    line_alone = 0, -1024, 1024, 60.0;
+    line_alone = 256, -1024, 1024, 60.0;
     // Taken off per 64 centipawns, four times at most, between the hash score
     // and the static evaluation.
-    line_far = 0, -256, 256, 16.0;
+    line_far = 64, -256, 256, 16.0;
 
     // ----- Quiescence -----
     // A capture must reach alpha with this much to spare.

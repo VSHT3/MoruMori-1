@@ -92,6 +92,13 @@ it is about level with 0.3.0.
   `UCI_ShowWDL`; `go nodes` counts the nodes of all threads
   (`docs/using.md`). The package has one file for Android phones and ARM
   Linux beside the two for Windows.
+- **Chess960:** the option `UCI_Chess960`. Positions may name the castling
+  rooks by `KQkq` or by their files (`HAha`); castling is written as the king
+  taking its own rook (`f1h1`) and read that way or as the king's move. All 960
+  starts give the published move counts to depth 5. The network has never seen
+  such a game: after a random move of each side it is 44 centipawns off our own
+  deep search, in ordinary chess 15. How strong the engine is there we have
+  not measured.
 - Memory: the hash table is made when it is first needed. An app that asks
   for 16 MB gets 63 MB at the most instead of 307 at the start; with Hash 400
   and then Threads 2 it is 719 MB instead of 1,139.

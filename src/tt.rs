@@ -191,6 +191,10 @@ pub fn score_from_tt(score: i32, ply: usize) -> i32 {
 }
 
 impl TT {
+    pub fn with_keep(megabytes: usize, keep: i32) -> TT {
+        TT { keep, ..TT::new(megabytes) }
+    }
+
     pub fn new(megabytes: usize) -> TT {
         let n = (megabytes.max(1) * 1024 * 1024 / std::mem::size_of::<Bucket>()).max(1);
         // A table the system refuses must not end the engine: a small one

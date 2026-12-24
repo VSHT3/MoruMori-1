@@ -95,7 +95,7 @@ pub struct Shared {
 impl Shared {
     pub fn new(hash_mb: usize, threads: usize) -> Arc<Shared> {
         Arc::new(Shared {
-            tt: TT { keep: if threads > 1 { smp_keep() } else { 4 }, ..TT::new(hash_mb) },
+            tt: TT::with_keep(hash_mb, if threads > 1 { smp_keep() } else { 4 }),
             stop: AtomicBool::new(false),
             nodes: (0..threads).map(|_| AtomicU64::new(0)).collect(),
             common: (threads > 1 && f_smp_share() != 0).then(|| Histories::new().into()),

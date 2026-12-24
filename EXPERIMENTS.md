@@ -227,7 +227,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Eighteen structural switches of the new search in one design | `tune/v3-A` | rejected |
 | Two new searches written as a whole (2026-12-22) | `test/sing-first`, `tune/v3-AB`, `tune/v3-AB-wide`, `tune/v3-A` | adopted |
 | A will to win: draws below zero, pieces kept (`play/draw-will`), 2026-12-24 | `--cand-opts` | inconclusive |
-| One budget and one sum: a third search written as a whole (`search/v5a`, 2026-12-24) | `search/v5b`, `f_v_law` | rejected |
+| One budget and one sum: a third search written as a whole (`search/v5a`, 2026-12-24) | `search/v5b`, `--nodes`, `f_v_law` | rejected |
 
 **Time management**
 

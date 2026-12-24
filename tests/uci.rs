@@ -79,6 +79,27 @@ fn number(line: &str, name: &str) -> i64 {
     field(line, name).and_then(|w| w.parse().ok()).unwrap_or_else(|| panic!("no {name} in '{line}'"))
 }
 
+/// An app that is gone in the middle of a search is no crash of the engine,
+/// whichever of its threads speaks next.
+#[test]
+fn ends_with_the_app() {
+    for next in ["isready", "stop"] {
+        let mut app = Command::new(env!("CARGO_BIN_EXE_MoruMori-1"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(app.stdin.as_ref().unwrap(), "setoption name Hash value 1\ngo infinite").unwrap();
+        let mut heard = String::new();
+        BufReader::new(app.stdout.take().unwrap()).read_line(&mut heard).unwrap();
+        // The engine may have ended by itself by now.
+        let _ = writeln!(app.stdin.as_ref().unwrap(), "{next}");
+        let end = app.wait_with_output().unwrap();
+        assert!(end.status.success() && end.stderr.is_empty(), "{next}: {end:?}");
+    }
+}
+
 /// The limit is on what all threads search together, as the node counts the
 /// engine reports are.
 #[test]

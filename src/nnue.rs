@@ -846,7 +846,7 @@ impl Accumulators {
             e.n_sub = 2;
             e.n_add = 2;
         }
-        if piece % 6 == KING {
+        if type_of(piece) == KING {
             e.refresh[us] = view(us, from) != view(us, to);
         }
         #[cfg(threats)]

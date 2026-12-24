@@ -277,6 +277,10 @@ fn compare(pos: &Position) {
         let m = pos.parse_move(mv).unwrap();
         assert!(pos.uci(m, true) == *mv, "{mv} read as {} in {}", m.to_uci(), pos.fen());
         assert_eq!(pos.key_after(m), next.hash, "{mv} in {}", pos.fen());
+        if m.is_castle() {
+            // Nothing is won, not even our own rook, and nothing lost.
+            assert!(pos.see_ge(m, 0) && !pos.see_ge(m, 1), "{mv} in {}", pos.fen());
+        }
     }
 }
 

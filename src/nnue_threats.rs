@@ -18,6 +18,10 @@
 //! - Pawn pairs (`cfg(pawn_pairs)`): `push` keeps the pawns before and after
 //!   the move, a view finds and indexes the pair changes with the threat
 //!   changes, and their rows join the threat rows (same width, same lists).
+//!
+//! Ideas that Stockfish has too: both views in one pass (`step`), the refresh
+//! by comparing whole boards (`changed`), and a change of bucket without a
+//! rebuild (`rebucket`; Coda as well).
 
 use super::*;
 #[cfg(pawn_pairs)]
@@ -445,7 +449,7 @@ impl Accumulators {
         let from = mv.from();
         e.th.ksq = [prev.king_sq(WHITE) as u8, prev.king_sq(BLACK) as u8];
         e.th.rebucket = [false; 2];
-        if prev.board[from] as usize % 6 == KING {
+        if type_of(prev.board[from] as usize) == KING {
             let to = mv.to();
             e.th.ksq[us] = to as u8;
             let (a, b) = (view(us, from), view(us, to));

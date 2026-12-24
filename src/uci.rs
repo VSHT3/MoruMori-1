@@ -452,14 +452,17 @@ fn parse_go(tokens: &[&str], overhead: u64) -> Limits {
         let value = tokens.get(i + 1).and_then(|s| s.parse::<i64>().ok());
         // Clocks can be reported as negative; treat that as nothing left.
         let ms = value.map(|v| v.max(0) as u64);
+        // Some apps say "no clock" with the largest number there is: 2^40 ms
+        // are 34 years, and leave the time management room to multiply.
+        let clock = ms.map(|v| v.min(1 << 40));
         let mut used_value = true;
         match tokens[i] {
-            "wtime" => limits.time[WHITE] = ms,
-            "btime" => limits.time[BLACK] = ms,
-            "winc" => limits.inc[WHITE] = ms.unwrap_or(0),
-            "binc" => limits.inc[BLACK] = ms.unwrap_or(0),
+            "wtime" => limits.time[WHITE] = clock,
+            "btime" => limits.time[BLACK] = clock,
+            "winc" => limits.inc[WHITE] = clock.unwrap_or(0),
+            "binc" => limits.inc[BLACK] = clock.unwrap_or(0),
             "movestogo" => limits.movestogo = ms.filter(|&n| n > 0),
-            "movetime" => limits.movetime = ms,
+            "movetime" => limits.movetime = clock,
             "depth" => limits.depth = value.map(|v| v.clamp(1, MAX_PLY as i64) as i32),
             "mate" => limits.mate = value.map(|v| v.clamp(1, MAX_PLY as i64 / 2) as i32),
             "nodes" => limits.nodes = ms.filter(|&n| n > 0),
@@ -503,7 +506,22 @@ fn perft_divide(pos: &Position, depth: u32, chess960: bool) {
     println!("\nNodes searched: {total} ({:.0} nps)", total as f64 / secs);
 }
 
+/// An app that crashes or is closed takes our output with it. `println!` then
+/// panics, and the system would report a crash of the engine: end quietly
+/// instead, for there is nobody left to play for.
+fn end_with_the_app() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let said = info.payload().downcast_ref::<String>();
+        if said.is_some_and(|s| s.starts_with("failed printing to stdout")) {
+            std::process::exit(0);
+        }
+        usual(info);
+    }));
+}
+
 pub fn run() {
+    end_with_the_app();
     let mut engine = Engine::new(1, 1);
     engine.ask(DEFAULT_HASH, 1);
     for line in std::io::stdin().lock().split(b'\n') {
@@ -688,6 +706,19 @@ mod tests {
 
     const CLOCKS: [(i64, i64, u64); 5] =
         [(60_000, 1000, 0), (30_000, 500, 0), (10_000, 100, 0), (180_000, 0, 0), (60_000, 0, 40)];
+
+    /// The largest numbers an app can send, and nonsense, still give a limit.
+    #[test]
+    fn a_clock_without_end_does_not_overflow() {
+        for time in ["9223372036854775807", "4611686018427387904", "0", "-1"] {
+            for more in ["", " movestogo 40", " movestogo 1", " winc 9223372036854775807"] {
+                let line = format!("wtime {time} btime {time}{more}");
+                let limits = parse_go(&line.split(' ').collect::<Vec<_>>(), DEFAULT_OVERHEAD);
+                let (soft, hard) = limits.budget(WHITE).unwrap();
+                assert!(hard >= 1 && soft <= 1 << 41, "{line}: {soft} {hard}");
+            }
+        }
+    }
 
     #[test]
     fn a_fast_gui_changes_nothing() {

@@ -184,6 +184,18 @@ fn piece_moves(
 
 pub const SEE_VALUE: [i32; 7] = [100, 320, 330, 500, 950, 0, 0];
 
+/// The same by mailbox code, nothing for an empty square. Sixteen entries, so
+/// that four bits of a code need no bounds check.
+const WORTH: [i32; 16] = {
+    let mut t = [0; 16];
+    let mut piece = 0;
+    while piece < NO_PIECE as usize {
+        t[piece] = SEE_VALUE[piece % 6];
+        piece += 1;
+    }
+    t
+};
+
 #[derive(Clone, Copy)]
 pub struct Position {
     pub pieces: [u64; 6],
@@ -638,7 +650,7 @@ impl Position {
         let us = self.stm;
         let them = us ^ 1;
         let (from, to, flag) = (mv.from(), mv.to(), mv.flag());
-        let pt = self.board[from] as usize % 6;
+        let pt = type_of(self.board[from] as usize);
 
         if self.ep != NO_SQ {
             self.hash ^= ZOBRIST.ep[file_of(self.ep as usize)];
@@ -649,7 +661,7 @@ impl Position {
         if flag == EN_PASSANT {
             self.remove_piece(them, PAWN, to ^ 8);
         } else if mv.is_capture() {
-            let captured = self.board[to] as usize % 6;
+            let captured = type_of(self.board[to] as usize);
             self.remove_piece(them, captured, to);
         }
         if mv.is_promo() {
@@ -675,13 +687,16 @@ impl Position {
             _ => {}
         }
 
-        let had = self.castling;
-        if self.apart == 0 {
-            self.castling &= CASTLE_MASK[from] & CASTLE_MASK[to];
-        } else {
-            self.settle_castling(self.rights_after(pt, from, to));
+        // Without rights `apart` is 0 and nothing can change.
+        if self.castling != 0 {
+            let had = self.castling;
+            if self.apart == 0 {
+                self.castling &= CASTLE_MASK[from] & CASTLE_MASK[to];
+            } else {
+                self.settle_castling(self.rights_after(pt, from, to));
+            }
+            self.hash ^= ZOBRIST.castle[had as usize] ^ ZOBRIST.castle[self.castling as usize];
         }
-        self.hash ^= ZOBRIST.castle[had as usize] ^ ZOBRIST.castle[self.castling as usize];
 
         self.stm = them;
         self.hash ^= ZOBRIST.side;
@@ -719,6 +734,9 @@ impl Position {
     /// whether to play the move at all.
     #[inline]
     pub fn key_after(&self, mv: Move) -> u64 {
+        if self.apart != 0 {
+            return self.key_made(mv);
+        }
         let us = self.stm;
         let (from, to, flag) = (mv.from(), mv.to(), mv.flag());
         let piece = self.board[from] as usize;
@@ -737,19 +755,21 @@ impl Position {
                     return next.hash;
                 }
             }
-            KING_CASTLE | QUEEN_CASTLE => {
-                let (rook_from, rook_to) = self.castling_rook(mv);
-                h ^= ZOBRIST.piece[us * 6 + ROOK][rook_from] ^ ZOBRIST.piece[us * 6 + ROOK][rook_to];
-            }
+            KING_CASTLE => h ^= ZOBRIST.piece[us * 6 + ROOK][to + 1] ^ ZOBRIST.piece[us * 6 + ROOK][to - 1],
+            QUEEN_CASTLE => h ^= ZOBRIST.piece[us * 6 + ROOK][to - 2] ^ ZOBRIST.piece[us * 6 + ROOK][to + 1],
             _ if mv.is_capture() => h ^= ZOBRIST.piece[self.board[to] as usize][to],
             _ => {}
         }
-        let rights = if self.apart == 0 {
-            self.castling & CASTLE_MASK[from] & CASTLE_MASK[to]
-        } else {
-            self.rights_after(piece % 6, from, to)
-        };
+        let rights = self.castling & CASTLE_MASK[from] & CASTLE_MASK[to];
         h ^ ZOBRIST.castle[self.castling as usize] ^ ZOBRIST.castle[rights as usize]
+    }
+
+    /// The key after `mv` by making it.
+    #[cold]
+    fn key_made(&self, mv: Move) -> u64 {
+        let mut next = *self;
+        next.make(mv);
+        next.hash
     }
 
     /// Whether the side to move has a move to a position the search scores
@@ -990,7 +1010,7 @@ impl Position {
         if pc == NO_PIECE || pc as usize / 6 != us {
             return false;
         }
-        let pt = pc as usize % 6;
+        let pt = type_of(pc as usize);
         let target = self.board[to];
         let occ = self.occ();
         let ksq = self.king_sq(us);
@@ -1101,68 +1121,98 @@ impl Position {
     }
 
     /// Static exchange evaluation: does the capture sequence started by `mv`
-    /// on its target square net at least `threshold` for the mover?
+    /// on its target square net at least `threshold` for the mover? Inlined,
+    /// for a third of the calls need not know who attacks the square.
+    #[inline(always)]
     pub fn see_ge(&self, mv: Move, threshold: i32) -> bool {
-        if mv.is_castle() {
-            return threshold <= 0;
-        }
         let (from, to) = (mv.from(), mv.to());
-        let mut next = self.board[from] as usize % 6;
-        let mut balance = -threshold;
-        if mv.is_en_passant() {
-            balance += SEE_VALUE[PAWN];
-        } else if mv.is_capture() {
-            balance += SEE_VALUE[self.board[to] as usize % 6];
+        let worth = |sq: usize| WORTH[(self.board[sq] & 15) as usize];
+        // Only a capture wins what stands on `to`: in Chess960 the king may
+        // castle to where our own rook stands.
+        let mut won = if mv.is_capture() { worth(to) } else { 0 };
+        let mut at_stake = worth(from);
+        let mut gone = bit(from);
+        if mv.flag() >= EN_PASSANT {
+            if mv.is_promo() {
+                at_stake = SEE_VALUE[mv.promo_type()];
+                won += at_stake - SEE_VALUE[PAWN];
+            } else {
+                won = SEE_VALUE[PAWN];
+                gone |= bit(to ^ 8);
+            }
         }
-        if mv.is_promo() {
-            next = mv.promo_type();
-            balance += SEE_VALUE[next] - SEE_VALUE[PAWN];
+        // Too little even if nobody takes back, or enough even if the piece is
+        // lost for nothing. A king stakes nothing and always ends here,
+        // castling too.
+        let ahead = won - threshold;
+        if ahead < 0 || ahead >= at_stake {
+            return ahead >= 0;
         }
-        if balance < 0 {
-            return false;
-        }
-        balance -= SEE_VALUE[next];
-        if balance >= 0 {
+        self.outlasts_exchange(to, self.occ() & !gone | bit(to), at_stake - ahead)
+    }
+
+    /// Whether the mover, with a piece on `to` and enough won, still has enough
+    /// when the others are done there. Losing that piece would leave it short;
+    /// `owed` is what the piece that takes it must be worth, so that taking
+    /// back makes up for it.
+    ///
+    /// They take only to leave us short, and we only to have enough again: a
+    /// capture that does not is the last. So the exchange goes by rounds of two
+    /// captures, and after each we stand as at the start with another `owed`.
+    #[inline(never)]
+    fn outlasts_exchange(&self, to: usize, mut occ: u64, mut owed: i32) -> bool {
+        let [ours, theirs] = [self.colors[self.stm], self.colors[self.stm ^ 1]];
+        // All that could take if no line were shut: nobody else ever will.
+        let ring = self.attackers_to(to, 0);
+        if ring & occ & theirs == 0 {
             return true;
         }
+        let steps = self.pieces[PAWN] | self.pieces[KNIGHT] | self.pieces[KING];
+        let near = |occ: u64| ring & occ & (steps | queen_attacks(to, occ));
+        while owed > 0 {
+            let foes = near(occ) & theirs;
+            if foes == 0 {
+                return true;
+            }
+            // We have nobody to take back, or one of theirs is too cheap to
+            // make up for our piece. Which one takes matters only after that.
+            if ring & occ & ours == 0 || foes & self.worth_less_than(owed) != 0 {
+                return false;
+            }
+            let (taker, square) = self.cheapest(foes);
+            occ ^= square;
+            let friends = near(occ) & ours;
+            // A king comes last, and may take only what nobody takes back.
+            if friends == 0 || taker == KING {
+                return friends != 0;
+            }
+            let (avenger, square) = self.cheapest(friends);
+            occ ^= square;
+            if avenger == KING {
+                return near(occ) & theirs == 0;
+            }
+            owed += SEE_VALUE[avenger] - SEE_VALUE[taker];
+        }
+        true
+    }
 
-        let mut occ = self.occ() ^ bit(from) | bit(to);
-        if mv.is_en_passant() {
-            occ ^= bit(to ^ 8);
-        }
-        let diag = self.pieces[BISHOP] | self.pieces[QUEEN];
-        let orth = self.pieces[ROOK] | self.pieces[QUEEN];
-        let mut attackers = self.attackers_to(to, occ) & occ;
-        let mut side = self.stm ^ 1;
-        loop {
-            let mine = attackers & self.colors[side];
-            if mine == 0 {
-                break;
-            }
-            let mut pt = PAWN;
-            while mine & self.pieces[pt] == 0 {
-                pt += 1;
-            }
-            occ ^= bit(lsb(mine & self.pieces[pt]));
-            // Removing a piece can uncover a slider behind it.
-            if pt == PAWN || pt == BISHOP || pt == QUEEN {
-                attackers |= bishop_attacks(to, occ) & diag;
-            }
-            if pt == ROOK || pt == QUEEN {
-                attackers |= rook_attacks(to, occ) & orth;
-            }
-            attackers &= occ;
-            side ^= 1;
-            balance = -balance - 1 - SEE_VALUE[pt];
-            if balance >= 0 {
-                // A king "capture" into remaining attackers is illegal.
-                if pt == KING && attackers & self.colors[side] != 0 {
-                    side ^= 1;
-                }
-                break;
+    /// Pieces of both sides worth less than `value`, kings left out. Added up
+    /// by masks: which kinds belong is random, and a branch would guess.
+    #[inline(always)]
+    fn worth_less_than(&self, value: i32) -> u64 {
+        (PAWN..KING).fold(0, |set, pt| set | self.pieces[pt] & ((SEE_VALUE[pt] - value) >> 31) as u64)
+    }
+
+    /// The least valuable kind in `set` and its piece on the lowest square.
+    #[inline(always)]
+    fn cheapest(&self, set: u64) -> (usize, u64) {
+        for pt in PAWN..KING {
+            let kind = set & self.pieces[pt];
+            if kind != 0 {
+                return (pt, kind & kind.wrapping_neg());
             }
         }
-        side != self.stm
+        (KING, set)
     }
 
     /// Draw by material: bare kings, or a single minor piece on the board.

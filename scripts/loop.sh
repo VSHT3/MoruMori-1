@@ -24,6 +24,10 @@
 # disk, and by the stop file. Nothing here tags, pushes or releases; a
 # release still needs its clock match, done by hand on a quiet machine.
 #
+# It trains the older format 2 (one output layer), which the releases used up to
+# 0.2.6. For a network of today's shape the call of train.py below needs the
+# options in docs/training.md.
+#
 # Settings, all overridable from the environment:
 #   START     network the run starts from          (nets/archive/<Cargo version>.nnue)
 #   GEN_BIN   binary that generates                (engines/v<version>-pgo)

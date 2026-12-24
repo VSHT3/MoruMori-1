@@ -400,7 +400,7 @@ fn search(
 
 /// How many replies are followed from a side step before giving up on
 /// finding a quiet position.
-const SIBLING_STEPS: usize = 3;
+pub const SIBLING_STEPS: usize = 3;
 /// What a move costs, in centipawns, when the table no longer says.
 const SIBLING_UNKNOWN_LOSS: i32 = 150;
 

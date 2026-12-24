@@ -59,6 +59,9 @@ pub struct Engine {
     multi_pv: usize,
     /// Show the chances to win, draw and lose (UCI `UCI_ShowWDL`).
     show_wdl: bool,
+    /// Play Chess960 (UCI `UCI_Chess960`): KQkq in a FEN mean the outermost
+    /// rooks, and castling is written as the king taking its rook.
+    chess960: bool,
 }
 
 impl Engine {
@@ -83,6 +86,7 @@ impl Engine {
             running: None,
             multi_pv: 1,
             show_wdl: false,
+            chess960: false,
         }
     }
 
@@ -182,7 +186,7 @@ impl Engine {
 
     pub fn set_position(&mut self, fen: &str, moves: &[&str]) -> Result<(), String> {
         self.halt();
-        let mut pos = Position::from_fen(fen)?;
+        let mut pos = Position::read_fen(fen, self.chess960)?;
         let mut history = Vec::with_capacity(moves.len() + 64);
         for m in moves {
             let mv = pos.parse_move(m).ok_or_else(|| format!("illegal move '{m}'"))?;
@@ -207,6 +211,7 @@ impl Engine {
         *self.shared.hit.lock().unwrap() = None;
         limits.multi_pv = self.multi_pv;
         limits.show_wdl = self.show_wdl;
+        limits.chess960 = self.chess960;
         let clock = self.node_clock(&mut limits);
         if clock.is_none() {
             self.gui.go(&self.pos, &mut limits);
@@ -227,10 +232,13 @@ impl Engine {
                     if let Some((clock, inc, rate)) = clock {
                         clock.fetch_add(inc as i64 - (result.nodes / rate) as i64, Relaxed);
                     }
+                    let best = pos.uci(result.best, limits.chess960);
                     if result.ponder.is_none() {
-                        println!("bestmove {}", result.best.to_uci());
+                        println!("bestmove {best}");
                     } else {
-                        println!("bestmove {} ponder {}", result.best.to_uci(), result.ponder.to_uci());
+                        let mut next = pos;
+                        next.make(result.best);
+                        println!("bestmove {best} ponder {}", next.uci(result.ponder, limits.chess960));
                     }
                     answer = (result.best, start.elapsed().as_millis() as u64);
                 });
@@ -484,14 +492,14 @@ fn searchmoves(tokens: &[&str], pos: &Position) -> Vec<Move> {
     moves
 }
 
-fn perft_divide(pos: &Position, depth: u32) {
+fn perft_divide(pos: &Position, depth: u32, chess960: bool) {
     let start = std::time::Instant::now();
     let mut total = 0;
     for &m in pos.legal_moves().as_slice() {
         let mut next = *pos;
         next.make(m);
         let n = if depth <= 1 { 1 } else { next.perft(depth - 1) };
-        println!("{}: {n}", m.to_uci());
+        println!("{}: {n}", pos.uci(m, chess960));
         total += n;
     }
     let secs = start.elapsed().as_secs_f64().max(1e-9);
@@ -533,6 +541,7 @@ pub fn run() {
                 println!("option name MultiPV type spin default 1 min 1 max {MOST_LINES}");
                 println!("option name Ponder type check default false");
                 println!("option name UCI_ShowWDL type check default false");
+                println!("option name UCI_Chess960 type check default false");
                 println!("option name EvalFile type string default <built-in>");
                 println!("option name NodeTime type spin default 0 min 0 max 100000");
                 #[cfg(feature = "tune")]
@@ -564,6 +573,12 @@ pub fn run() {
                 }
                 if name == "uci_showwdl" {
                     engine.show_wdl = value.eq_ignore_ascii_case("true");
+                    continue;
+                }
+                // Counts from the next `position` on: the present board stays as it was read.
+                if name == "uci_chess960" {
+                    engine.halt();
+                    engine.chess960 = value.eq_ignore_ascii_case("true");
                     continue;
                 }
                 if name == "evalfile" {
@@ -607,7 +622,7 @@ pub fn run() {
                 if tokens.get(1) == Some(&"perft") {
                     engine.halt();
                     let depth = tokens.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
-                    perft_divide(&engine.pos, depth);
+                    perft_divide(&engine.pos, depth, engine.chess960);
                 } else {
                     let mut limits = parse_go(&tokens[1..], engine.overhead);
                     limits.searchmoves = searchmoves(&tokens[1..], &engine.pos);
@@ -623,6 +638,9 @@ pub fn run() {
                 engine.halt();
                 print!("{}", engine.pos.pretty());
                 println!("fen {}\nkey {:016x}", engine.pos.fen(), engine.pos.hash);
+                if engine.pos.apart != 0 {
+                    println!("x-fen {}", engine.pos.x_fen());
+                }
             }
             "eval" => {
                 engine.halt();

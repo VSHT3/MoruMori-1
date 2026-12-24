@@ -118,6 +118,8 @@ pub struct Limits {
     pub multi_pv: usize,
     /// Show the chances to win, draw and lose beside every score.
     pub show_wdl: bool,
+    /// Write castling as the king taking its rook (`Position::uci`).
+    pub chess960: bool,
     /// Search only these legal moves of the root (empty: all).
     pub searchmoves: Vec<Move>,
     /// End the search once a mate in so many moves is found, for either side.
@@ -319,6 +321,8 @@ pub struct Worker {
     held: Option<Held>,
     /// The men on the board at the root, if chances are to be shown.
     wdl_men: Option<u32>,
+    /// The root, if the lines reported need it to write a castling move.
+    castling_root: Option<Position>,
     start: Instant,
     hard_ms: u64,
     node_limit: u64,
@@ -902,6 +906,7 @@ impl Worker {
             first: Move::NONE,
             held: None,
             wdl_men: None,
+            castling_root: None,
             start: Instant::now(),
             hard_ms: u64::MAX,
             node_limit: u64::MAX,
@@ -2148,6 +2153,7 @@ impl Worker {
         self.root_pv.clear();
         self.held = None;
         self.wdl_men = limits.show_wdl.then(|| pos.occ().count_ones());
+        self.castling_root = (limits.chess960 || pos.apart != 0).then_some(*pos);
         self.barred.clear();
         if !limits.searchmoves.is_empty() {
             self.barred.extend(legal.as_slice().iter().filter(|m| !limits.searchmoves.contains(m)));
@@ -2315,13 +2321,18 @@ impl Worker {
             let [win, draw, loss] = chances(score, men);
             format!(" wdl {win} {draw} {loss}")
         });
+        let line = if line.is_empty() { &[self.root_best] } else { line };
         let mut pv = String::new();
+        let mut root = self.castling_root;
         for m in line {
             pv.push(' ');
-            pv.push_str(&m.to_uci());
-        }
-        if pv.is_empty() {
-            pv = format!(" {}", self.root_best.to_uci());
+            match &mut root {
+                Some(pos) => {
+                    pv.push_str(&pos.uci(*m, true));
+                    pos.make(*m);
+                }
+                None => pv.push_str(&m.to_uci()),
+            }
         }
         println!(
             "info depth {depth} seldepth {seldepth}{number} score {score_str}{wdl}{bound} nodes {nodes} nps {} hashfull {} time {ms} pv{pv}",

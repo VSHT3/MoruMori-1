@@ -12,7 +12,7 @@ pub const WQ: u8 = 2;
 pub const BK: u8 = 4;
 pub const BQ: u8 = 8;
 
-/// Castling rights that survive a move touching each square.
+/// Castling rights that survive a move touching each square, in normal chess.
 const CASTLE_MASK: [u8; 64] = {
     let mut m = [15u8; 64];
     m[0] = 15 & !WQ;
@@ -203,6 +203,10 @@ pub struct Position {
     pub board: [u8; 64],
     pub stm: usize,
     pub castling: u8,
+    /// 0 while king and rooks castle from where they stand in normal chess;
+    /// else (Chess960) `APART` and the files of the four rooks that the
+    /// castling rights speak of, three bits each in the order of the rights.
+    pub apart: u16,
     pub ep: u8,
     pub halfmove: u8,
     pub fullmove: u16,
@@ -219,6 +223,11 @@ pub struct Position {
     pub pinned: u64,
 }
 
+/// Set in `Position::apart` unless it is 0.
+const APART: u16 = 1 << 15;
+/// `Position::apart` without `APART` for the rooks of normal chess.
+const AT_HOME: u16 = 7 | 7 << 6;
+
 /// All-ones for the piece types that belong to `minor_hash`.
 const IN_MINOR_HASH: [u64; 6] = [0, !0, !0, 0, 0, !0];
 
@@ -227,13 +236,23 @@ impl Position {
         Self::from_fen(START_FEN).unwrap()
     }
 
+    /// Reads a FEN. Castling rights are the KQkq of normal chess, which count
+    /// only if king and rook are at home, or the files of the rooks
+    /// ("HAha", Shredder-FEN), which allow Chess960.
     pub fn from_fen(fen: &str) -> Result<Self, String> {
+        Self::read_fen(fen, false)
+    }
+
+    /// As `from_fen`; with `chess960` KQkq mean the outermost rook on that
+    /// side of the king (X-FEN), wherever the two stand.
+    pub fn read_fen(fen: &str, chess960: bool) -> Result<Self, String> {
         let mut p = Position {
             pieces: [0; 6],
             colors: [0; 2],
             board: [NO_PIECE; 64],
             stm: WHITE,
             castling: 0,
+            apart: 0,
             ep: NO_SQ,
             halfmove: 0,
             fullmove: 1,
@@ -293,18 +312,9 @@ impl Position {
             Some(s) => return Err(format!("bad side to move '{s}'")),
         };
         for ch in parts.next().unwrap_or("-").chars() {
-            // A right only counts if king and rook are actually at home.
-            let (flag, c, ksq, rsq) = match ch {
-                'K' => (WK, WHITE, 4, 7),
-                'Q' => (WQ, WHITE, 4, 0),
-                'k' => (BK, BLACK, 60, 63),
-                'q' => (BQ, BLACK, 60, 56),
-                _ => continue,
-            };
-            if p.board[ksq] == make_piece(c, KING) && p.board[rsq] == make_piece(c, ROOK) {
-                p.castling |= flag;
-            }
+            p.grant_castling(ch, chess960);
         }
+        p.settle_castling(p.castling);
         if let Some(s) = parts.next() {
             let b = s.as_bytes();
             if b.len() == 2 && (b'a'..=b'h').contains(&b[0]) && (b[1] == b'3' || b[1] == b'6') {
@@ -336,7 +346,124 @@ impl Position {
         Ok(p)
     }
 
+    /// Enter the castling right that `ch` stands for in a FEN, if king and
+    /// rook are where it needs them.
+    #[cold]
+    fn grant_castling(&mut self, ch: char, chess960: bool) {
+        let c = if ch.is_ascii_uppercase() { WHITE } else { BLACK };
+        let ksq = self.king_sq(c);
+        let king = file_of(ksq);
+        // The king starts between its rooks.
+        if ksq >> 3 != c * 7 || king == 0 || king == 7 {
+            return;
+        }
+        let rooks = (self.piece_bb(c, ROOK) >> (c * 56)) as u8;
+        let rook = match ch.to_ascii_lowercase() {
+            'k' if chess960 && rooks != 0 => 7 - rooks.leading_zeros() as usize,
+            'q' if chess960 && rooks != 0 => rooks.trailing_zeros() as usize,
+            'k' if king == 4 => 7,
+            'q' if king == 4 => 0,
+            f @ 'a'..='h' => f as usize - 'a' as usize,
+            _ => return,
+        };
+        let wrong_side = matches!(ch, 'K' | 'k') && rook < king || matches!(ch, 'Q' | 'q') && rook > king;
+        if rooks >> rook & 1 == 0 || wrong_side {
+            return;
+        }
+        let right = c * 2 + (rook < king) as usize;
+        self.castling |= 1 << right;
+        self.apart = self.apart & !(7 << (3 * right)) | (rook as u16) << (3 * right);
+    }
+
+    /// Set `castling`, and `apart` by whether any of these rights needs more
+    /// than normal chess, so that a position is the same however it came up.
+    #[cold]
+    fn settle_castling(&mut self, rights: u8) {
+        self.castling = rights;
+        let at_home = (0..4).filter(|r| rights >> r & 1 != 0).all(|r| {
+            file_of(self.king_sq(r / 2)) == 4 && self.apart >> (3 * r) & 7 == AT_HOME >> (3 * r) & 7
+        });
+        self.apart = if at_home { 0 } else { self.apart | APART };
+    }
+
+    /// The square of the rook that castling right `right` (0 to 3: white's
+    /// two, black's two, the h-side first) belongs to; Chess960 only.
+    #[inline]
+    fn rook_of_right(&self, right: usize) -> usize {
+        right / 2 * 56 + (self.apart >> (3 * right) & 7) as usize
+    }
+
+    /// Where the rook of the castling move `mv` stands and where it goes.
+    #[inline]
+    pub fn castling_rook(&self, mv: Move) -> (usize, usize) {
+        let to = mv.to();
+        let h_side = mv.flag() == KING_CASTLE;
+        let from = if self.apart != 0 {
+            self.rook_of_right(self.stm * 2 + !h_side as usize)
+        } else if h_side {
+            to + 1
+        } else {
+            to - 2
+        };
+        (from, if h_side { to - 1 } else { to + 1 })
+    }
+
+    /// `castling` after a move of a piece of type `pt` in Chess960.
+    #[cold]
+    fn rights_after(&self, pt: usize, from: usize, to: usize) -> u8 {
+        let mut rights = self.castling;
+        if pt == KING {
+            rights &= !(3 << (2 * self.stm));
+        }
+        for r in 0..4 {
+            let rook = self.rook_of_right(r);
+            if rook == from || rook == to {
+                rights &= !(1 << r);
+            }
+        }
+        rights
+    }
+
+    /// Put king and rook where castling leads in Chess960, whatever `make`
+    /// has done with the king: either may stay, or go to the other's square.
+    #[cold]
+    fn castle_apart(&mut self, mv: Move) {
+        let us = self.stm;
+        let (from, to) = (mv.from(), mv.to());
+        let (rook_from, rook_to) = self.castling_rook(mv);
+        self.pieces[KING] = self.pieces[KING] & !bit(from) | bit(to);
+        self.pieces[ROOK] = self.pieces[ROOK] & !bit(rook_from) | bit(rook_to);
+        self.colors[us] = self.colors[us] & !(bit(from) | bit(rook_from)) | bit(to) | bit(rook_to);
+        self.board[from] = NO_PIECE;
+        self.board[rook_from] = NO_PIECE;
+        self.board[to] = make_piece(us, KING);
+        self.board[rook_to] = make_piece(us, ROOK);
+        let keys = &ZOBRIST.piece[us * 6 + ROOK];
+        self.change_hash(us, ROOK, keys[rook_from] ^ keys[rook_to]);
+    }
+
+    /// The position without the king and the rook that castle with `mv`.
+    #[cfg_attr(not(threats), allow(dead_code))]
+    pub fn without_castlers(&self, mv: Move) -> Position {
+        let mut p = *self;
+        p.remove_piece(self.stm, KING, mv.from());
+        p.remove_piece(self.stm, ROOK, self.castling_rook(mv).0);
+        p
+    }
+
+    /// The position in FEN; Chess960 rights by the files of the rooks
+    /// (Shredder-FEN), which say the same to every reader.
     pub fn fen(&self) -> String {
+        self.write_fen(false)
+    }
+
+    /// The position in X-FEN: KQkq also in Chess960, and the file only of a
+    /// rook that has another of its colour farther out.
+    pub fn x_fen(&self) -> String {
+        self.write_fen(true)
+    }
+
+    fn write_fen(&self, x_fen: bool) -> String {
         let mut s = String::new();
         for rank in (0..8).rev() {
             let mut empty = 0;
@@ -363,9 +490,17 @@ impl Position {
         if self.castling == 0 {
             s.push('-');
         } else {
-            for (flag, ch) in [(WK, 'K'), (WQ, 'Q'), (BK, 'k'), (BQ, 'q')] {
-                if self.castling & flag != 0 {
+            for (r, ch) in ['K', 'Q', 'k', 'q'].into_iter().enumerate() {
+                if self.castling >> r & 1 == 0 {
+                    continue;
+                }
+                let (c, file) = (r / 2, self.rook_of_right(r) & 7);
+                let rooks = (self.piece_bb(c, ROOK) >> (c * 56)) as u8;
+                let farther = if r % 2 == 0 { rooks as u32 >> (file + 1) } else { rooks as u32 & ((1 << file) - 1) };
+                if self.apart == 0 || x_fen && farther == 0 {
                     s.push(ch);
+                } else {
+                    s.push((if c == WHITE { b'A' } else { b'a' } + file as u8) as char);
                 }
             }
         }
@@ -546,14 +681,22 @@ impl Position {
                     self.ep = ep as u8;
                 }
             }
+            KING_CASTLE | QUEEN_CASTLE if self.apart != 0 => self.castle_apart(mv),
             KING_CASTLE => self.move_piece(us, ROOK, to + 1, to - 1),
             QUEEN_CASTLE => self.move_piece(us, ROOK, to - 2, to + 1),
             _ => {}
         }
 
-        let rights = self.castling & CASTLE_MASK[from] & CASTLE_MASK[to];
-        self.hash ^= ZOBRIST.castle[self.castling as usize] ^ ZOBRIST.castle[rights as usize];
-        self.castling = rights;
+        // Without rights `apart` is 0 and nothing can change.
+        if self.castling != 0 {
+            let had = self.castling;
+            if self.apart == 0 {
+                self.castling &= CASTLE_MASK[from] & CASTLE_MASK[to];
+            } else {
+                self.settle_castling(self.rights_after(pt, from, to));
+            }
+            self.hash ^= ZOBRIST.castle[had as usize] ^ ZOBRIST.castle[self.castling as usize];
+        }
 
         self.stm = them;
         self.hash ^= ZOBRIST.side;
@@ -591,6 +734,9 @@ impl Position {
     /// whether to play the move at all.
     #[inline]
     pub fn key_after(&self, mv: Move) -> u64 {
+        if self.apart != 0 {
+            return self.key_made(mv);
+        }
         let us = self.stm;
         let (from, to, flag) = (mv.from(), mv.to(), mv.flag());
         let piece = self.board[from] as usize;
@@ -616,6 +762,14 @@ impl Position {
         }
         let rights = self.castling & CASTLE_MASK[from] & CASTLE_MASK[to];
         h ^ ZOBRIST.castle[self.castling as usize] ^ ZOBRIST.castle[rights as usize]
+    }
+
+    /// The key after `mv` by making it.
+    #[cold]
+    fn key_made(&self, mv: Move) -> u64 {
+        let mut next = *self;
+        next.make(mv);
+        next.hash
     }
 
     /// Whether the side to move has a move to a position the search scores
@@ -781,7 +935,7 @@ impl Position {
         if quiet && checkers == 0 {
             for flag in [KING_CASTLE, QUEEN_CASTLE] {
                 if self.can_castle(flag) {
-                    let to = if flag == KING_CASTLE { ksq + 2 } else { ksq - 2 };
+                    let to = ksq & 56 | if flag == KING_CASTLE { 6 } else { 2 };
                     list.push(Move::new(ksq, to, flag));
                 }
             }
@@ -790,6 +944,9 @@ impl Position {
 
     /// Castling is fully legal when this returns true (assuming no check).
     fn can_castle(&self, flag: u16) -> bool {
+        if self.apart != 0 {
+            return self.can_castle_apart(flag);
+        }
         let us = self.stm;
         let home = if us == WHITE { 4 } else { 60 };
         let (right, empty_sqs, pass, land) = if flag == KING_CASTLE {
@@ -807,6 +964,37 @@ impl Position {
             && occ & empty_sqs == 0
             && !self.attacked_by(pass, us ^ 1, occ)
             && !self.attacked_by(land, us ^ 1, occ)
+    }
+
+    /// `can_castle` for Chess960: every square between king and rook and
+    /// where they go has to be free but for those two, and the king may not
+    /// start on, cross or reach an attacked one.
+    #[cold]
+    fn can_castle_apart(&self, flag: u16) -> bool {
+        let us = self.stm;
+        if self.castling >> (2 * us + (flag == QUEEN_CASTLE) as usize) & 1 == 0 {
+            return false;
+        }
+        let from = self.king_sq(us);
+        let to = us * 56 + if flag == KING_CASTLE { 6 } else { 2 };
+        let (rook_from, rook_to) = self.castling_rook(Move::new(from, to, flag));
+        let occ = self.occ();
+        let others = occ & !(bit(from) | bit(rook_from));
+        let mut path = between(from, to) | bit(to);
+        if others & (path | between(rook_from, rook_to) | bit(rook_to)) != 0 {
+            return false;
+        }
+        // The rook may have been all that stood between an attacker on the
+        // back rank and the king's new square.
+        if self.attacked_by(to, us ^ 1, others | bit(rook_to)) {
+            return false;
+        }
+        while path != 0 {
+            if self.attacked_by(pop_lsb(&mut path), us ^ 1, occ) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Whether an arbitrary 16-bit move (from the hash table or a killer
@@ -830,8 +1018,7 @@ impl Position {
         if mv.is_castle() {
             return pt == KING
                 && self.checkers == 0
-                && from == (if us == WHITE { 4 } else { 60 })
-                && to == (if flag == KING_CASTLE { from + 2 } else { from - 2 })
+                && to == (us * 56 + if flag == KING_CASTLE { 6 } else { 2 })
                 && self.can_castle(flag);
         }
         if flag == EN_PASSANT {
@@ -940,7 +1127,10 @@ impl Position {
     pub fn see_ge(&self, mv: Move, threshold: i32) -> bool {
         let (from, to) = (mv.from(), mv.to());
         let worth = |sq: usize| WORTH[(self.board[sq] & 15) as usize];
-        let (mut won, mut at_stake) = (worth(to), worth(from));
+        // Only a capture wins what stands on `to`: in Chess960 the king may
+        // castle to where our own rook stands.
+        let mut won = if mv.is_capture() { worth(to) } else { 0 };
+        let mut at_stake = worth(from);
         let mut gone = bit(from);
         if mv.flag() >= EN_PASSANT {
             if mv.is_promo() {
@@ -1036,8 +1226,26 @@ impl Position {
     /// Parse coordinate notation ("e2e4", "e7e8q") against the legal moves.
     /// Letters may come in either case: a GUI that writes "e7e8Q" must not
     /// leave the engine on the previous position.
+    ///
+    /// Castling is understood both as the king's move and, as in Chess960, as
+    /// the king taking its own rook. Where a king's step and castling end on
+    /// one square, its name means the step.
     pub fn parse_move(&self, s: &str) -> Option<Move> {
-        self.legal_moves().as_slice().iter().copied().find(|m| m.to_uci().eq_ignore_ascii_case(s))
+        let legal = self.legal_moves();
+        let named = |f: &dyn Fn(Move) -> String| {
+            legal.as_slice().iter().copied().find(|&m| f(m).eq_ignore_ascii_case(s))
+        };
+        named(&|m| self.uci(m, false)).or_else(|| named(&|m| self.uci(m, true))).or_else(|| named(&|m| m.to_uci()))
+    }
+
+    /// Coordinate notation of a move of this position. Castling is written as
+    /// the king taking its own rook with `chess960`, and always where the
+    /// king's own move would not say which rook or that it castles at all.
+    pub fn uci(&self, mv: Move, chess960: bool) -> String {
+        if mv.is_castle() && (chess960 || self.apart != 0) {
+            return square_name(mv.from()) + &square_name(self.castling_rook(mv).0);
+        }
+        mv.to_uci()
     }
 
     pub fn perft(&self, depth: u32) -> u64 {

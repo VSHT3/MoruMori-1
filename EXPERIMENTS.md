@@ -283,6 +283,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Four finished nets looked through for silent faults (weights, saturation, dead and double units, error by |  | measured |
 | Who holds each square as inputs: per side and square, empty ones too, the cheapest kind of attacker and | `exp/square-holders` | rejected |
 | The network asked for both sides to move, from the same accumulators (offline, 2026-12-24) |  | rejected |
+| The network in Chess960, which it never learned (`UCI_Chess960`, `feature/chess960`) |  | measured |
 | Threat inputs v2, pilot and full size | `inputs/threats-v2`, `speed/threats-all`, `speed/thr-trainer`, `--threats` | adopted |
 | Narrow threat rows (`train.py --threat-hidden K`) | `inputs/threats-half` | adopted |
 | Pawn-pair inputs (branch `inputs/pawn-pairs`) |  | rejected |
@@ -316,6 +317,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Autopsy of four finished nets (2026-12-22) |  | measured |
 | Shapes of the layers after the products (`exp/head`, 2026-12-24) | `--revive`, `--squares`, `--shared-heads` | rejected |
 | Locked pawns: our evaluation overrates the side ahead (2026-12-24) | `f_locked` | open |
+| The network in Chess960 (`UCI_Chess960`), 2026-12-24 |  | measured |
 
 **Training**
 
@@ -3410,6 +3412,7 @@ Architecture and size, output size, quantisation.
 | Who holds each square as inputs: per side and square, empty ones too, the cheapest kind of attacker and whether there is a second (1,280 rows, 60 active, 14 changing at a move; 2026-12-24) | small form, summed afresh, speed not charged, 25,000 nodes: +11.4 +/- 7.4 (4,000 games), +6.4 +/- 8.6 and +7.0 +/- 8.5 (3,000 each) against three seeds without them. The three figures share one seed of the new net. Kept up move by move it costs 22 to 28% of the cycles a node, 17 to 19% with fewer states (`exp/square-holders`) | rejected: the cost is about 20 Elo at 10+0.1 |
 | The network asked for both sides to move, from the same accumulators (offline, 2026-12-24) | as a second opinion it gets a weight of 0.02 and removes 0.0% +/- 0.2 of the error; as a sign of what a tempo is worth it removes 1% of the log loss of early exits once pending captures are known | rejected (offline) |
 | Shapes of the layers after the products (`exp/head`, 2026-12-24): first layer 32 wide; second layer read squared as well; a part of the weights common to all heads; 14 shapes screened on frozen products | 32 wide **-4.7 +/- 9.7**, node clock 10+0.1 (1,191 games, stopped early, H0), at 0.961 of the speed; the other two not played, held-out loss -0.4% and +0.4% | 32 wide rejected; the other two unproven |
+| The network in Chess960, which it never learned (`UCI_Chess960`, `feature/chess960`) | error against our own search of 200,000 nodes, root mean square: 44 centipawns after a random move of each side against 15 in normal chess; 92 against 81 in the middle of games | measurement: usable, weaker in the opening |
 
 ### Threat inputs v2, pilot and full size
 
@@ -4186,6 +4189,34 @@ Architecture and size, output size, quantisation.
 - Result: the side ahead wins less often than our number says. No games yet;
   guess +1 (-2 to +4), as such positions are rare.
 - Verdict: open. A switch `f_locked` is planned.
+
+### The network in Chess960 (`UCI_Chess960`), 2026-12-24
+
+- What and why: the engine can castle from any squares now
+  (`feature/chess960`), but none of the 1,639 files `pp1024g8s` learned from
+  holds a Fischer-random start. How wrong are its scores there?
+- Measured: the network's own score against a search of the same build with
+  200,000 nodes, fresh hash, scores of 1,000 and more left out.
+
+  | Positions | Number | Mean error, unsigned | Root mean square | Correlation |
+  |---|---|---|---|---|
+  | the 960 starts | 960 | 8.5 | 10.8 | 0.19 |
+  | Chess960 after a random move of each side | 380 | 25.1 | 43.6 | 0.61 |
+  | normal chess after a random move of each side | 380 | 10.7 | 15.4 | 0.92 |
+  | Chess960, middle of our own games | 400 | 59.2 | 91.5 | 0.87 |
+  | normal chess, middle of our own games | 400 | 52.6 | 80.6 | 0.90 |
+
+- Result: 2.8 times the error of normal chess right after the start (90%
+  interval 1.9 to 4.0), 1.14 times in the middle of games (0.94 to 1.37). The
+  low correlation on the starts themselves says little: searched deeply they
+  differ by only 10 centipawns (standard deviation).
+- The judge is our own search with the same network, so an error that both
+  share is not seen. Strength in Chess960 has not been measured against
+  anybody.
+- Verdict: measurement. Games: 800 with itself at 5,000 nodes a move, every
+  move, line and board checked by python-chess, none wrong.
+- To extend: a share of Fischer-random games with castling in the training
+  data (`datagen ... dfrc N` still plays them without).
 
 ## Training
 

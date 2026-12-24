@@ -43,8 +43,6 @@ const PAWN_HIST: usize = 512;
 const LOW_PLIES: usize = 4;
 /// Iterations whose scores tell the time management how far the score travels.
 const TRAVEL: usize = 6;
-/// `f_k_fell`: time after a score below the window, and after none.
-const FELL: (f64, f64) = (1.4, 0.93);
 /// `f_k_nearest`: keeps the average time where it was.
 const NEAR: f64 = 1.2;
 /// Stack slots before ply 0, so look-backs never go out of bounds.
@@ -294,8 +292,6 @@ pub struct Worker {
     grace_ms: u64,
     /// From here on the search may end between two root moves.
     cut_ms: u64,
-    /// The iteration had a score below its window.
-    fell: bool,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -883,7 +879,6 @@ impl Worker {
             adrift: false,
             grace_ms: 0,
             cut_ms: u64::MAX,
-            fell: false,
         }
     }
 
@@ -2052,14 +2047,12 @@ impl Worker {
             beta = (guess + delta).min(INF);
         }
         let mut reduction = 0;
-        self.fell = false;
         loop {
             let v = self.search(pos, alpha, beta, (depth - reduction).max(1), 0, false);
             if self.stopped {
                 return v;
             }
             if v <= alpha {
-                self.fell = true;
                 beta = (alpha + beta) / 2;
                 alpha = (v - delta).max(-INF);
                 reduction = 0;
@@ -2193,10 +2186,10 @@ impl Worker {
                 if f_k_worth() != 0 {
                     share *= match men {
                         31.. => 0.8,
-                        15..=30 => 1.2,
-                        11..=14 => 1.0,
-                        7..=10 => 0.8,
-                        _ => 0.5,
+                        15..=30 => 1.15,
+                        11..=14 => 0.9,
+                        7..=10 => 0.6,
+                        _ => 0.4,
                     };
                 }
                 if f_k_foreseen() != 0 && self.awaited != 0 {
@@ -2215,12 +2208,15 @@ impl Worker {
                     None => {
                         let moves = if f_k_rest() != 0 && men <= 14 { 12 } else { 22 };
                         let base = t / moves + inc * (3 + f_k_inc() as u64) / 4;
-                        (base, soft, (base * 4).min(t * 6 / 10), t * 6 / 10)
+                        let longest = if f_k_late() != 0 { 6 } else { 4 };
+                        (base, soft, (base * longest).min(t * 6 / 10), t * 6 / 10)
                     }
                 };
                 soft_ms = (base * soft / 100).min(t);
+                let mut hard = hard;
                 if share != 1.0 {
                     soft_ms = ((soft_ms as f64 * share) as u64).min(t);
+                    hard = ((hard as f64 * share.max(1.0)) as u64).min(most);
                 }
                 self.hard_ms = hard.max(1);
                 self.grace_ms = (hard / 2).min(most - hard);
@@ -2326,9 +2322,6 @@ impl Worker {
                         * (hi - lo).max(3.0).sqrt();
                     if f_k_worth() != 0 && !(80.0..=920.0).contains(&now) {
                         scale *= 0.5;
-                    }
-                    if f_k_fell() != 0 {
-                        scale *= if self.fell { FELL.0 } else { FELL.1 };
                     }
                     if f_k_rival() != 0 {
                         let other = legal.as_slice().iter().filter(|&&m| m != result.best);

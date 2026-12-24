@@ -333,12 +333,12 @@ params! {
     // Past 1.5 targets the search ends between two root moves, once one move
     // of the iteration has held: the rest would mostly confirm it.
     f_k_cut = 0, 0, 1;
+    // The hard stop comes after six shares of the clock instead of four: today's
+    // stopping rule asks for more than four more often than the old one did.
+    f_k_late = 0, 0, 1;
     // The hard stop waits half as long again while no root move has reached
     // the window: the move at hand has just been refuted.
     f_k_trouble = 0, 0, 1;
-    // An iteration that began with a score below its window is followed by
-    // more search, one that did not by a little less.
-    f_k_fell = 0, 0, 1;
     // More time the more nodes a single rival of the best move took.
     f_k_rival = 0, 0, 1;
     // Half the time for a move without which half the depth finds nothing

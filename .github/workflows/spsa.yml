@@ -48,7 +48,7 @@ on:
       exclude:
         description: Constants left at their values (space-separated)
         required: false
-        default: "tm_soft tm_stability tm_nodes"
+        default: "tm_soft tm_share tm_travel"
       flip:
         description: "Play a factorial of the switches (f_*, 0 or 1, now 0) instead (scripts/factorial.py): chance that a switch differs between the sides"
         required: false

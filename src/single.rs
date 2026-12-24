@@ -11,8 +11,8 @@
 //! What a host does its own way it brings in its own folder, and nothing else
 //! in the engine knows of it: `nanos`, if `std` has no clock there (boot/,
 //! consoles/); `listen` and `news`, if it hears something while the engine
-//! thinks (retro/, consoles/). The network is in the program or, with the feature `net-apart`,
-//! comes from the host.
+//! thinks (retro/, consoles/). The network is in the program or, with the
+//! feature `net-apart`, comes from the host.
 
 use crate::position::Position;
 use crate::search::{Limits, SearchResult, Shared, Worker};

@@ -113,6 +113,9 @@ pub struct TT {
     pub shadow: Option<Box<TT>>,
     /// Measurement only: changed, it makes every entry a stranger's.
     pub salt: AtomicU64,
+    /// Measurement only: the iteration that writes, and the one that wrote.
+    pub iteration: std::sync::atomic::AtomicI32,
+    stamps: Vec<AtomicU64>,
 }
 
 #[derive(Clone, Copy)]
@@ -222,7 +225,15 @@ impl TT {
             let small = 64 * 1024 * 1024 / std::mem::size_of::<Bucket>();
             Table::new(small).expect("no memory for the hash table")
         });
-        TT { buckets, age: AtomicU8::new(0), shadow: None, salt: AtomicU64::new(0) }
+        let asking = std::env::var("LT_ASK").is_ok();
+        TT {
+            buckets,
+            age: AtomicU8::new(0),
+            shadow: None,
+            salt: AtomicU64::new(0),
+            iteration: std::sync::atomic::AtomicI32::new(0),
+            stamps: (0..if asking { 1 << 23 } else { 0 }).map(|_| AtomicU64::new(0)).collect(),
+        }
     }
 
     /// Empties the table. Must not run while a search uses it.
@@ -324,7 +335,7 @@ impl TT {
                 (slot, worst) = (e, quality);
             }
         }
-        let data = pack(Move::NONE, score, 0, depth, bound, false, age);
+        let data = pack(Move::NONE, score, self.iteration.load(Relaxed), depth, bound, false, age);
         slot[0].store(hash ^ data, Relaxed);
         slot[1].store(data, Relaxed);
     }
@@ -366,6 +377,30 @@ impl TT {
     pub fn once_known(&self, hash: u64, depth: i32, alpha: i32, beta: i32, ply: usize) -> bool {
         self.probe(hash ^ TT::LOWER_SIDE, ply).is_some_and(|e| e.depth >= depth && e.score >= beta)
             || self.probe(hash ^ TT::UPPER_SIDE, ply).is_some_and(|e| e.depth >= depth && e.score <= alpha)
+    }
+
+    /// Measurement only: the known answer to a question with the iteration
+    /// and how many searches ago it was found.
+    pub fn answer(&self, hash: u64, depth: i32, alpha: i32, beta: i32, ply: usize) -> Option<(TTEntry, i32, i32)> {
+        let age = self.age.load(Relaxed);
+        [TT::LOWER_SIDE, TT::UPPER_SIDE].into_iter().find_map(|side| {
+            let key = hash ^ side;
+            let e = self.probe(key, ply).filter(|e| e.depth >= depth && e.settles(alpha, beta))?;
+            Some((e, e.eval, self.searches_ago(key, age)))
+        })
+    }
+
+    pub fn searches_ago(&self, hash: u64, age: u8) -> i32 {
+        let found = self.bucket(hash).0.iter().map(|e| (e[0].load(Relaxed), e[1].load(Relaxed))).find(|&(k, d)| d != 0 && k ^ d == hash);
+        found.map_or(-1, |(_, d)| (age.wrapping_sub((d >> 59) as u8) & AGE_MASK) as i32)
+    }
+
+    /// The iteration in which the entry of our own table was written and how
+    /// many searches ago that was; -1 for unknown.
+    pub fn origin(&self, hash: u64) -> (i32, i32) {
+        let stamp = self.stamps.get(hash as usize & (self.stamps.len().max(1) - 1)).map_or(0, |s| s.load(Relaxed));
+        let iteration = if stamp & !0xFF == hash & !0xFF { (stamp & 0xFF) as i32 } else { -1 };
+        (iteration, self.searches_ago(hash, self.age.load(Relaxed)))
     }
 
     pub fn beside(&self, hash: u64, ply: usize, upper: bool) -> Option<TTEntry> {
@@ -489,6 +524,9 @@ impl TT {
         let data = pack(mv, score_to_tt(score, ply), eval, depth, bound, pv, age);
         slot[0].store(hash ^ data, Relaxed);
         slot[1].store(data, Relaxed);
+        if let Some(stamp) = self.stamps.get(hash as usize & (self.stamps.len().max(1) - 1)) {
+            stamp.store(hash & !0xFF | self.iteration.load(Relaxed) as u64 & 0xFF, Relaxed);
+        }
     }
 
     /// Per-mille of sampled entries written during the current search.

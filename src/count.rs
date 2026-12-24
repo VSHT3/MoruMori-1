@@ -59,13 +59,17 @@ pub const P_HIST: usize = 9;
 pub const P_SEE: usize = 10;
 pub const P_CHOPE: usize = 11;
 pub const P_CSEE: usize = 12;
-const PROBES: usize = 13;
+pub const P_KEPT: usize = 13; // an answer once known that our table has lost
+pub const P_CUT: usize = 14; // a cut by our table
+const PROBES: usize = 15;
 const BUCKETS: usize = 8;
 
 /// Which decisions are asked about: about `want` a search in each cell of
 /// kind and depth, evenly spread by the counts of the search before.
 pub struct Probe {
     want: u64,
+    /// Ask about kept answers and cuts by the table, not about the rules.
+    ask: bool,
     pub child: bool,
     pub file: String,
     seen: [[u64; BUCKETS]; PROBES],
@@ -78,7 +82,17 @@ impl Probe {
     pub fn new() -> Box<Probe> {
         let want = std::env::var("LT_PROBE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         let file = std::env::var("LT_PROBE_FILE").unwrap_or_default();
-        Box::new(Probe { want, child: false, file, seen: [[0; 8]; 13], step: [[0; 8]; 13], next: [[u64::MAX; 8]; 13], seed: 88172645463325252 })
+        let ask = std::env::var("LT_ASK").is_ok();
+        Box::new(Probe {
+            want,
+            ask,
+            child: false,
+            file,
+            seen: [[0; BUCKETS]; PROBES],
+            step: [[0; BUCKETS]; PROBES],
+            next: [[u64::MAX; BUCKETS]; PROBES],
+            seed: 88172645463325252,
+        })
     }
     pub fn new_search(&mut self) {
         if self.want == 0 || self.child {
@@ -120,7 +134,7 @@ impl Probe {
         self.seen[kind][b] += 1;
         // No more than four times what was planned, should a search differ
         // much from the one before; and nothing below depth 6.
-        if b < 2 || n < self.next[kind][b] || n >= self.step[kind][b] * self.want * 4 {
+        if (kind >= P_KEPT) != self.ask || b < 2 - self.ask as usize || n < self.next[kind][b] || n >= self.step[kind][b] * self.want * 4 {
             return None;
         }
         let step = self.step[kind][b];

@@ -249,6 +249,8 @@ pub struct Worker {
     pub p: Box<Probe>,
     /// Ply + 1 of a node that may not leave early (a probe's question).
     forced: usize,
+    /// Ply + 1 of a node the table may not answer (a question of `ask`).
+    nocut: usize,
 }
 
 /// Move a history entry towards `bonus`: steps shrink as it nears its limit.
@@ -840,6 +842,7 @@ impl Worker {
             c: Count::new(),
             p: Probe::new(),
             forced: 0,
+            nocut: 0,
         }
     }
 
@@ -1300,6 +1303,46 @@ impl Worker {
         unsafe { _exit(0) }
     }
 
+    /// The table, or the memory of what it once held, answers a question.
+    /// Now and then two copies of the process answer it too: one searches the
+    /// node now, with all tables as they are; one judges it two plies deeper
+    /// with nothing in its tables.
+    #[allow(clippy::too_many_arguments)]
+    fn ask(&mut self, kind: usize, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool, e: &TTEntry, iteration: i32, ago: i32, ours: i32) {
+        if self.stopped || ply == 0 || beta.abs() >= MATE_IN_MAX {
+            return;
+        }
+        let Some(weight) = self.p.due(kind, depth) else { return };
+        let mut said = [0; 2];
+        for judge in [false, true] {
+            let pid = unsafe { fork() };
+            if pid > 0 {
+                let mut status = 0;
+                unsafe { waitpid(pid, &mut status, 0) };
+                said[judge as usize] = status >> 8 & 0xFF;
+                continue;
+            }
+            self.p.child = true;
+            self.node_limit = self.nodes + 30_000_000;
+            self.nocut = ply + 1;
+            if judge {
+                self.sh.tt.forget();
+                self.clear();
+            }
+            let score = self.search(pos, alpha, beta, depth + 2 * judge as i32, ply, cut_node);
+            unsafe { _exit(if self.stopped { 2 } else { (score >= beta) as i32 }) }
+        }
+        let aside = (self.c.open[TEST] > 0) as i32 + 2 * (self.c.open[NULL] + self.c.open[PROB] > 0) as i32;
+        let high = (e.score >= beta) as i32;
+        let margin = if high == 1 { e.score - beta } else { alpha - e.score };
+        let line = format!(
+            "ask {kind} {depth} {ply} {weight} {high} {} {} {} {iteration} {ago} {} {margin} {ours} {aside}\n",
+            said[0], said[1], e.depth, self.root_depth
+        );
+        use std::io::Write;
+        let _ = std::fs::OpenOptions::new().append(true).create(true).open(&self.p.file).unwrap().write_all(line.as_bytes());
+    }
+
     /// Counts a node that was not settled at the depth asked, but is at the
     /// lower one it gets.
     fn known_after_all(&mut self, pos: &Position, depth: i32, alpha: i32, beta: i32, ply: usize) {
@@ -1412,6 +1455,10 @@ impl Worker {
         if forced {
             self.forced = 0;
         }
+        let nocut = !testing && self.nocut == ply + 1;
+        if nocut {
+            self.nocut = 0;
+        }
         let entry = if testing { None } else { self.sh.tt.probe(pos.table_key(), ply) };
         let tt_move = entry.map_or(Move::NONE, |e| e.mv);
         let previous = self.stack[s - 1];
@@ -1462,8 +1509,25 @@ impl Worker {
                 self.c.flag[ply] |= if cold { 4 } else { 8 };
                 self.c.open[if cold { COLD } else { WARM }] += 1;
             }
+            if state == 4 && !nocut && let Some(e) = &entry {
+                let (iteration, ago) = self.sh.tt.origin(pos.table_key());
+                self.ask(P_CUT, pos, alpha, beta, depth, ply, cut_node, e, iteration, ago, 3);
+            } else if self.c.flag[ply] & 1 != 0 {
+                let known = self.sh.tt.shadow.as_ref().and_then(|t| t.answer(pos.table_key(), depth, alpha, beta, ply));
+                if let Some((e, iteration, ago)) = known {
+                    // What our own entry says of this window: nothing, the
+                    // same from a lower depth, or the opposite.
+                    let high = e.score >= beta;
+                    let ours = match &entry {
+                        Some(o) if o.bound & BOUND_LOWER != 0 && o.score >= beta => 1 + !high as i32,
+                        Some(o) if o.bound & BOUND_UPPER != 0 && o.score <= alpha => 1 + high as i32,
+                        _ => 0,
+                    };
+                    self.ask(P_KEPT, pos, alpha, beta, depth, ply, cut_node, &e, iteration, ago, ours);
+                }
+            }
         }
-        let cut = entry.filter(|e| e.depth >= depth && e.settles(alpha, beta)).or(beside);
+        let cut = entry.filter(|e| !nocut && e.depth >= depth && e.settles(alpha, beta)).or(beside);
         if let Some(e) = cut {
             if !pv_node && pos.halfmove < 90 {
                 if e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
@@ -2273,6 +2337,10 @@ impl Worker {
 
         for depth in 1..=max_depth {
             self.root_depth = depth;
+            self.sh.tt.iteration.store(depth, Relaxed);
+            if let Some(t) = &self.sh.tt.shadow {
+                t.iteration.store(depth, Relaxed);
+            }
             self.seldepth = 0;
             let mut delta = asp_delta();
             let (mut alpha, mut beta) = (-INF, INF);

@@ -312,6 +312,10 @@ params! {
     f_blind_ply = 1, 0, 1;
     // Quiescence never drops a recapture for futility.
     f_qs_recapture = 0, 0, 1;
+    // Independent searches that share a fixed number of nodes and vote.
+    heads = 2, 1, 6;
+    // Which ten bits of the hash draw the lots of `plies`.
+    draw = 0, 0, 5;
 }
 
 #[cfg(feature = "tune")]

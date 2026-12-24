@@ -375,6 +375,40 @@ params! {
     // Quiescence goes on with quiet evasions while they came out so far below it (0: never).
     lic_qs = 0, 0, 1000;
 
+    // A reply that refuted a move by taking another piece of ours names what hangs:
+    // quiet moves of that piece come earlier by this, ...
+    hit_order = 0, 0, 60000;
+    // ... and are not left out (1), nor reduced as late (2).
+    hit_keep = 0, 0, 2;
+    // The least plies the first look at a late move gets.
+    look_least = 1, 0, 1;
+
+    // Where the moves searched came out as the evaluation promised, and that is
+    // calm_far below alpha, percent fewer late quiets are tried ...
+    calm_few = 0, 0, 90;
+    calm_far = 32, 0, 400;
+    // ... and late moves are spared more.
+    calm_eff = 0, -2048, 4096;
+    // Late quiets are tried less, percent for each 128 centipawns the best so far lies below alpha.
+    far_few = 0, -50, 50;
+
+    // A node expected to cut that found nothing although its evaluation lies this
+    // far above alpha (or no further below than the negative) is searched once
+    // more as one where every move matters, from this depth on (0: never).
+    turn_depth = 0, 0, 20;
+    turn_eval = 0, -300, 300;
+    // The same for a node where all moves were expected to fail: no extra
+    // reduction there, so a ply more (1).
+    turn_all = 0, 0, 1;
+    // Effort given back at null-window nodes whose evaluation lies above alpha,
+    // in full from 64 centipawns on, a quarter at 0.
+    eff_above = 0, -2048, 4096;
+
+    // Counting only: every leaf is searched this many plies deeper, uncharged; its
+    // answer is thrown away (1 in free_drop) and quiescence answers as always.
+    free_leaf = 0, 0, 8;
+    free_drop = 0, 0, 1;
+
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     f_killer = 1, 0, 1;

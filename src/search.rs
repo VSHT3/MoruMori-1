@@ -250,6 +250,8 @@ pub struct Worker {
     pub leaves: Vec<(Position, Vec<i32>)>,
     pub lab: bool,
     pub keep: bool,
+    free: bool,
+    turned: bool,
     pub id: usize,
     pub sh: Arc<Shared>,
     hist: Box<Histories>,
@@ -508,6 +510,8 @@ struct Picker {
     /// Only captures and promotions (unless in check).
     noisy_only: bool,
     skip_quiets: bool,
+    /// Squares of our pieces that replies have taken.
+    hit: u64,
 }
 
 impl Picker {
@@ -523,6 +527,7 @@ impl Picker {
             killer,
             noisy_only,
             skip_quiets: false,
+            hit: 0,
         }
     }
 
@@ -765,7 +770,32 @@ impl Picker {
         }
         self.cur = start;
         self.end = self.list.len;
+        self.favour(self.hit);
         self.seal();
+    }
+
+    /// Quiet moves from these squares come earlier.
+    fn favour(&mut self, from: u64) {
+        if from != 0 && hit_order() != 0 {
+            for i in self.cur..self.end {
+                if from >> self.list.get(i).from() & 1 != 0 {
+                    unsafe {
+                        let k = self.keys.get_unchecked(i).assume_init();
+                        self.keys.get_unchecked_mut(i).write(k + (hit_order() << 8));
+                    }
+                }
+            }
+        }
+    }
+
+    /// A reply took our piece on `sq`.
+    fn taken(&mut self, sq: usize) {
+        if self.hit >> sq & 1 == 0 {
+            self.hit |= 1 << sq;
+            if self.stage == ST_QUIET {
+                self.favour(1 << sq);
+            }
+        }
     }
 
     fn next(&mut self, pos: &Position, w: &Worker, at: Option<&Lookup>) -> Option<Move> {
@@ -849,6 +879,8 @@ impl Worker {
             leaves: Vec::new(),
             lab: false,
             keep: false,
+            free: false,
+            turned: false,
             id,
             sh,
             hist: Histories::new(),
@@ -1372,6 +1404,17 @@ impl Worker {
         ply: usize,
         cut_node: bool,
     ) -> i32 {
+        if depth <= 0 && free_leaf() > 0 && !self.free {
+            self.free = true;
+            let (nodes, seldepth) = (self.nodes, self.seldepth);
+            let v = self.search(pos, alpha, beta, free_leaf(), ply, cut_node);
+            (self.nodes, self.seldepth) = (nodes, seldepth);
+            self.free = false;
+            if free_drop() == 0 && !self.stopped {
+                self.nodes += 1;
+                return v;
+            }
+        }
         if depth <= 0 {
             if f_line_floor() == 0 || beta - alpha <= 1 || ply as i32 >= self.root_depth {
                 return self.qsearch(pos, alpha, beta, ply);
@@ -1390,6 +1433,7 @@ impl Worker {
         let root = ply == 0;
         let pv_node = beta - alpha > 1;
         self.path[ply] = *pos;
+        let turned = std::mem::replace(&mut self.turned, false);
         let in_check = pos.in_check();
         let s = ply + SS;
         // Whose claim a cutoff here is: ours (1), or the opponent's (-1).
@@ -1790,6 +1834,9 @@ impl Worker {
             node += eff_behind() * (alpha - static_eval).clamp(-256, 512) / 256;
         }
         node += eff_gap() * gap.min(384) / 128 - eff_alone() * (gap > 0) as i32;
+        if eff_above() != 0 && !pv_node && !in_check && alpha.abs() < MATE_IN_MAX && static_eval >= alpha {
+            node -= eff_above() * (static_eval - alpha + 21).min(85) / 85;
+        }
 
         let at = at.unwrap_or_else(|| self.lookup(pos, ply));
         self.stack[s].threats = at.danger.by_any;
@@ -1838,7 +1885,15 @@ impl Worker {
                 -INF
             };
             let unseen = if best_score <= -MATE_IN_MAX { 0 } else { (word - best_score).clamp(threat, 2000) };
-            if quiet && seen as i32 > few && prunable && best_score > -MATE_IN_MAX {
+            let calm = !in_check && best_score > -MATE_IN_MAX && best_score >= static_eval - 16 && best_score.max(static_eval) < alpha - calm_far();
+            let few = if calm { few * (100 - calm_few()) / 100 } else { few };
+            let few = if far_few() != 0 && best_score > -MATE_IN_MAX {
+                few * (100 - far_few() * ((alpha - best_score) / 128).clamp(0, 4)).max(10) / 100
+            } else {
+                few
+            };
+            let saves = hit_keep() > 0 && picker.hit >> mv.from() & 1 != 0;
+            if quiet && !saves && seen as i32 > few && prunable && best_score > -MATE_IN_MAX {
                 let more = if lic_count() > 0 { few * unseen / lic_count() } else { 0 };
                 if seen as i32 > few + more.min(few * lic_most()) {
                     picker.skip_quiets = true;
@@ -1858,6 +1913,7 @@ impl Worker {
                 own -= eff_attack() * at.danger.attacks_dearer(pt, mv.to()) as i32;
                 own += eff_tt_noisy() * tt_noisy as i32;
                 own -= (lic_eff() * unseen).min(lic_eff_max());
+                own += calm_eff() * calm as i32;
                 own -= eff_killer() * (mv == killer) as i32;
             } else {
                 hist = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
@@ -1892,7 +1948,7 @@ impl Worker {
                             continue;
                         }
                     }
-                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - lic_hist() * unseen {
+                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - lic_hist() * unseen && !saves {
                         continue;
                     }
                     // Likely to be searched: ask for its hash entry.
@@ -1937,6 +1993,7 @@ impl Worker {
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
             let mut score = 0;
+            self.stack[s + 1].mv = Move::NONE;
 
             // ----- How deep is the first look? -----
             let spared = own_look + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
@@ -1969,10 +2026,13 @@ impl Worker {
                     let kept = eff_pv_share() * pv_node as i32 + eff_ttpv_share() * (former_pv && !pv_node) as i32;
                     spared -= spared * kept / 128;
                 }
-                let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
+                if saves && hit_keep() > 1 {
+                    spared = spared.min(PLY / 2);
+                }
+                let look = (new_depth * PLY - spared).clamp(PLY * look_least(), new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
-                let d = plies(look, next.hash).max(1);
+                let d = plies(look, next.hash).max(look_least());
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
@@ -2001,6 +2061,12 @@ impl Worker {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
             }
 
+            if score <= alpha && (hit_order() != 0 || hit_keep() != 0) {
+                let reply = self.stack[s + 1].mv;
+                if reply.is_capture() && !reply.is_en_passant() && reply.to() != mv.to() {
+                    picker.taken(reply.to());
+                }
+            }
             if score > best_score {
                 best_score = score;
                 if score > alpha {
@@ -2041,6 +2107,21 @@ impl Worker {
             } else {
                 0
             };
+        }
+
+        if turn_depth() > 0
+            && depth >= turn_depth()
+            && !pv_node
+            && !testing
+            && !in_check
+            && !turned
+            && (cut_node || turn_all() != 0)
+            && best_score <= alpha_before
+            && alpha_before.abs() < MATE_IN_MAX
+            && static_eval >= alpha_before + turn_eval()
+        {
+            self.turned = true;
+            return self.search(pos, alpha_before, alpha_before + 1, depth + !cut_node as i32, ply, false);
         }
 
         // Moves were left out for not beating the draw at hand, so that is all

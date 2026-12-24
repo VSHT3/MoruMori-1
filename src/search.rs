@@ -1727,9 +1727,17 @@ impl Worker {
             }
             seen += 1;
             let quiet = !mv.is_noisy();
+            // Moves are left out on the word of the evaluation. How far the best
+            // of those searched so far fell short of it says how much there is
+            // here that it does not see, a hanging piece above all: then "nothing
+            // works" has to be shown, not assumed after two moves.
+            let unseen = if in_check || best_score <= -MATE_IN_MAX { 0 } else { (static_eval - best_score).max(0) };
             if quiet && seen as i32 > few && prunable && best_score > -MATE_IN_MAX {
-                picker.skip_quiets = true;
-                continue;
+                let again = if unseen_count() > 0 { (few * unseen / unseen_count()).min(few * unseen_most()) } else { 0 };
+                if seen as i32 > few + again {
+                    picker.skip_quiets = true;
+                    continue;
+                }
             }
             let pt = pos.piece_on(mv.from()) % 6;
 
@@ -1775,7 +1783,7 @@ impl Worker {
                             continue;
                         }
                     }
-                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() {
+                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - unseen_hist() * unseen {
                         continue;
                     }
                     // Likely to be searched: ask for its hash entry.

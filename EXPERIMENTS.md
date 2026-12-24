@@ -2987,8 +2987,8 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 ### Where the luck of a search enters, and cures inside one search (2026-12-24)
 
 - Agent: LuckHunter, Alex's side; the author read no other engine for it. Page: `luck.md` (private).
-- Why: 61% of the squared error of our root score at 400,000 nodes is luck, and two half searches with a vote lost 72 Elo. Can ONE search
-  lose part of it for nothing?
+- Why: six runs of one search that differ only in the lots for rounding choose another move in 24% of positions, and two half searches with a
+  vote lost 72 Elo. Can ONE search lose part of this luck for nothing?
 - **It enters nowhere, it is made on the way.** Two runs that differ in one thing alone reach 50 to 125% of the luck of two strangers: the hash
   table 83%, the move histories 72%, the corrections 52%, other lots at depth 1 to 3 92%, at the root and the first ply 94%, 1 cp of
   noise on the evaluation 86%. One node with one ply more brings 52% at the start of a search and 13% after a quarter of it. 110 to 151 positions, each
@@ -3000,12 +3000,14 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - **Cures inside one search, all without effect or worse:** the leader of the last 3, 5 or 8 iterations -0.02, -0.01 and -0.05 points a move
   (+/- 0.05); a new leader that must hold one more iteration -0.05 [-0.10, 0.00]; the old leader back when the score has fallen: 0.00 +/- 0.04
   on fresh positions, and over 302,000 stored searches the new move is better by 0.70 +/- 0.10 (PromiseLab); lots that move on with every
-  iteration: luck +5% [-8, +18]. The mean of the last four scores has 22% less error and changes no move.
+  iteration: luck +5% [-8, +18]. The mean of the last four scores is no nearer to our own 5,000,000 nodes: squared distance +2.0% [-2.0, +6.3],
+  699 positions.
+- A trap: against older builds at 400,000 nodes that mean had read 22% less error. Such a judge measures likeness to a search of its own size.
 - A bar above the old leader's score (`f_u_lead`) read +1.2 points for the old move in the cases that suggested it and +0.4 [-0.9, +1.9] in
   81 fresh ones, under the line drawn before (0.5).
 - Four threads: the main thread's score has the luck of twice the nodes (4.5 against 6.6 alone), all through the common table: two threads of one search
-  choose another move in 11%, two searches in 21%. Lots of its own for every thread (`f_u_own`) show no gain in moves (-0.8 [-2.6, +0.9] points of agreement
-  with older builds).
+  choose another move in 11%, two searches in 21%. Lots of its own for every thread (`f_u_own`) hardly make them differ more (11 to 12%); its moves were
+  not judged by deeper searches.
 - Not played: nothing here promised 5 Elo.
 - Verdict: rejected (offline).
 - Code: `exp/luck`, the lab (`MoruMori-1 luck cross|bands|root|team`) and three switches, all off; bench 1389273.

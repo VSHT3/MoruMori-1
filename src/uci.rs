@@ -253,7 +253,7 @@ pub fn run() {
         match cmd {
             "uci" => {
                 println!("id name {NAME} {VERSION}");
-                println!("id author Damián and Alex (Slovakia)");
+                println!("id author Damián and Alexander (Slovakia)");
                 println!("option name Hash type spin default {DEFAULT_HASH} min 1 max 1048576");
                 println!("option name Threads type spin default 1 min 1 max 512");
                 println!("option name Move Overhead type spin default {DEFAULT_OVERHEAD} min 0 max 5000");

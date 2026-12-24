@@ -1,9 +1,15 @@
-"""Prepare by default. Only `publish` puts the tested ZIP in the public releases repository."""
+"""Prepare by default. Only `publish` puts the tested ZIPs in the public releases repository.
+
+The AVX2 executable is the one to give to testers (a list wants one build per
+entry). The AVX-512 one is the same engine for newer processors, in a ZIP of
+its own; if no runner of the workflow could test it, it is left out. So is the
+file for 64-bit ARM, which runs on Android phones and on ARM Linux."""
 import argparse
 import hashlib
 import json
 import os
 import re
+import struct
 import subprocess
 import tempfile
 import tomllib
@@ -13,18 +19,53 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = 'VSHT3/MoruMori-1'
 WORKFLOW = 'ccrl.yml'
-ARTIFACT = 'ccrl-windows-avx2'
+ARTIFACT = 'ccrl-windows-avx2-1'
 OUT = ROOT / 'data/ccrl'
 PACKAGE = tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']
 NAME, VERSION = PACKAGE['name'], PACKAGE['version']
 TITLE = f'{NAME} {VERSION}'
-STEM = f'{NAME}-{VERSION}-windows-x64-avx2'
-EXE = STEM + '.exe'
-ZIP = STEM + '.zip'
 NETWORK = ROOT / 'nets' / f'{NAME}.nnue'
-CREDIT = 'Damián and Alex (Slovakia)'
+# Size of the network file, and the node count of `bench 13` (the `Bench:` line
+# of the commit being released): every package is checked against both.
+NETWORK_BYTES = 17918048
+BENCH = 1493920
+
+# Name, compiler flags, processors, and the number of runners that try the
+# build (which processor a runner has is chance); with 0 the build is switched
+# off. BMI2 and AVX-VNNI gained 1-3% over AVX2 (2026-12-23), too little for
+# another file to choose from. The first is the one to use when in doubt:
+# x86-64-v3 = AVX2 plus popcnt, lzcnt, bmi1, fma (every AVX2 processor has
+# them). BMI2 stays off there so that the magic lookup is used, not PEXT,
+# which is microcoded and slow on AMD Zen 1 and 2.
+V3, V4 = '-C target-cpu=x86-64-v3 -C target-feature=+crt-static', '-C target-cpu=x86-64-v4 -C target-feature=+crt-static'
+BUILDS = {
+    'avx2': (V3 + ',-bmi2', 'any processor with AVX2 (Intel from 2013, AMD from 2015)', 1),
+    'avx2-bmi2': (V3, 'Intel from Haswell (2013), AMD from Zen 3 (2020)', 0),
+    'avxvnni': (V3 + ',+avxvnni', 'Intel Core from the 12th generation (2021), AMD from Zen 5 (2024)', 0),
+    'avx512': (V4 + ',+avx512vnni,+avx512vbmi,+avx512vbmi2,+avx512bitalg',
+               'AMD from Zen 4 (2022), Intel Ice Lake, Tiger Lake, Rocket Lake (2019-2021) and Xeon from 2021', 6),
+}
+WINDOWS = [build for build, (*_, runners) in BUILDS.items() if runners]
+SAFE = 'avx2'
+# One static file for Android and Linux. The engine asks the processor for dot
+# products as it runs (src/nnue_sparse.rs), so it is built for any ARMv8.
+ARM, ARM_TARGET = 'arm64', 'aarch64-unknown-linux-musl'
+BUILDS[ARM] = ('-C target-cpu=generic', 'Android phones and Linux on 64-bit ARM', 1)
+SHIPPED = [*WINDOWS, ARM]
+CREDIT = 'Damián and Alexander (Slovakia)'
 DESCRIPTION = 'Official MoruMori-1 Windows binaries for chess engine testing'
 FORUM = 'https://kirill-kryukov.com/chess/discussion-board/posting.php?mode=post&f=7'
+
+
+def stem(build):
+    return f'{NAME}-{VERSION}-' + ('android-linux-arm64' if build == ARM else f'windows-x64-{build}')
+
+
+def exe_name(build):
+    return stem(build) + ('' if build == ARM else '.exe')
+
+
+ZIP = stem(SAFE) + '.zip'
 
 
 def run(*args):
@@ -36,11 +77,45 @@ def check(condition, message):
         raise SystemExit(message)
 
 
-def verify_binary(binary):
+def flags(build):
+    """RUSTFLAGS of a build."""
+    if build != ARM:
+        return BUILDS[build][0]
+    # Android wants position independent executables, and rustc links a static
+    # one for this target at a fixed address. So the linker that comes
+    # with Rust gets the start code for the other kind, which lies beside the
+    # C library; the last flag is what rustc asks of other linkers for the
+    # Cortex-A53, a processor of many older phones.
+    crt = f"{run('rustc', '--print', 'sysroot')}/lib/rustlib/{ARM_TARGET}/lib/self-contained"
+    link = ('-pie', '--no-dynamic-linker', '-ztext', '-zmax-page-size=65536', '--fix-cortex-a53-843419')
+    return ' '.join([BUILDS[build][0], '-C linker=rust-lld -C link-self-contained=no', f'-L native={crt}',
+                     f'-C link-arg={crt}/rcrt1.o', *(f'-C link-arg={a}' for a in link)])
+
+
+def verify_elf(binary):
+    """A static, position independent ARM executable for pages of up to 64 KB (phones have 4 or 16)."""
+    kind, machine = struct.unpack_from('<HH', binary, 16)
+    check(binary[:6] == b'\x7fELF\x02\x01' and machine == 183, 'Expected an executable for 64-bit ARM')
+    check(kind == 3, 'Not position independent, as Android wants it')
+    offset, (size, count) = struct.unpack_from('<Q', binary, 32)[0], struct.unpack_from('<HH', binary, 54)
+    for at in range(offset, offset + size * count, size):
+        kind, _, start, address, _, length, _, align = struct.unpack_from('<IIQQQQQQ', binary, at)
+        check(kind != 3, 'Wants a dynamic linker')
+        check(kind != 1 or align >= 65536 and (address - start) % align == 0, 'Not aligned for large pages')
+        if kind == 2:
+            tags = [struct.unpack_from('<q', binary, i)[0] for i in range(start, start + length, 16)]
+            check(1 not in tags[:tags.index(0)], 'Wants a shared library')
+
+
+def verify_binary(binary, build):
+    check(NETWORK.stat().st_size == NETWORK_BYTES, 'Another network: update NETWORK_BYTES (and BENCH)')
+    check(NETWORK.read_bytes() in binary, 'The checked-in network is not embedded')
+    if build == ARM:
+        verify_elf(binary)
+        return
     check(binary[:2] == b'MZ', 'Not a Windows executable')
     pe = int.from_bytes(binary[60:64], 'little')
     check(binary[pe:pe+6] == b'PE\x00\x00\x64\x86', 'Expected Windows x86-64')
-    check(NETWORK.read_bytes() in binary, 'The checked-in network is not embedded')
 
 
 def smoke(executable):
@@ -74,24 +149,88 @@ quit
     check(not result.stderr and 'info string' not in output, result.stderr or output)
 
 
-def package():
-    executable = ROOT / 'target/x86_64-pc-windows-msvc/release' / f'{NAME}.exe'
+def runs_here(executable, sde=None):
+    """Whether this processor has what the build needs, or, given Intel's SDE,
+    a Nehalem of 2008. One that lacks it must get a refusal: one line on the
+    error output, no UCI answer, exit code 1."""
+    result = subprocess.run([*([sde, '-nhm', '--'] if sde else []), executable], input='uci\nquit\n', capture_output=True, encoding='utf-8', timeout=120)
+    if result.returncode == 0:
+        check('uciok' in result.stdout.splitlines(), result.stdout + result.stderr)
+        return True
+    lines = result.stderr.splitlines()
+    print(result.returncode, result.stdout, *lines, sep='\n')
+    check(result.returncode == 1 and not result.stdout and len(lines) == 1 and 'cannot run here' in lines[0],
+          'Neither ran nor refused politely')
+    return False
+
+
+def bench(*command):
+    line = run(*command, 'bench', '13').splitlines()[-1]
+    check(line.split()[0] == str(BENCH), f'{line}, expected {BENCH} nodes')
+    return int(line.split()[2])
+
+
+def phones(executable):
+    """The bench on an emulated old phone processor (Cortex-A53) and a newer one
+    (A76), and that only the second one used dot products."""
+    for cpu, dots in (('cortex-a53', False), ('cortex-a76', True)):
+        qemu = ['qemu-aarch64', '-cpu', cpu]
+        print(cpu, bench(*qemu, executable), 'nps')
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'code'
+            run(*qemu, '-d', 'in_asm', '-D', str(log), executable, 'bench', '1')
+            # The log has the code as bytes, four to an instruction: look for SDOT's.
+            used = bool(re.search(r'^OBJD-T: (?:[0-9a-f]{8})*?[0-9a-f]{2}9[4-7][89][0-9a-f]4e', log.read_text(), re.M))
+            check(used == dots, f'{cpu}: dot products used: {used}')
+
+
+def speed(folder, rounds):
+    """Speed of every build in the ZIPs under `folder` that runs here against the safe one, in turns."""
+    for file in sorted(Path(folder).rglob('*.zip')):
+        with ZipFile(file) as archive:
+            archive.extractall(folder)
+    found = {b: exe for b in WINDOWS for exe in [Path(folder).resolve() / (stem(b) + '.exe')]
+             if exe.exists() and runs_here(exe)}
+    nps = {b: [] for b in found}
+    for i in range(int(rounds) + 1):
+        order = list(found) if i % 2 else list(found)[::-1]
+        for b in order:
+            n = bench(found[b])
+            if i:  # the first round only warms up
+                nps[b].append(n)
+    for b, values in nps.items():
+        ratios = sorted(x / y for x, y in zip(values, nps[SAFE]))
+        print(f'SPEED {b}: {sorted(values)[len(values) // 2]} nps, x{ratios[len(ratios) // 2]:.3f} of {SAFE} '
+              f'(middle half {ratios[len(ratios) // 4]:.3f} to {ratios[-1 - len(ratios) // 4]:.3f}, {len(ratios)} rounds)')
+
+
+def package(build):
+    target, suffix = (ARM_TARGET, '') if build == ARM else ('x86_64-pc-windows-msvc', '.exe')
+    executable = ROOT / 'target' / target / 'release' / (NAME + suffix)
     binary = executable.read_bytes()
-    verify_binary(binary)
+    verify_binary(binary, build)
     smoke(executable)
-    bench = run(executable, 'bench', '13').splitlines()[-1]
-    print(bench)
+    print(bench(executable), 'nps')
+    exe = exe_name(build)
+    doubt = '' if build == SAFE else f'If it says that it cannot run, or when in doubt, use {stem(SAFE)}.exe.\n'
+    what = f'Windows x64, {build}: for {BUILDS[build][1]}.\n{doubt}'
+    how = f'Extract the ZIP and select {exe} in your chess GUI.'
+    if build == ARM:
+        what = f'One file for {BUILDS[ARM][1]}. It needs no other files.\n'
+        how = f'''Extract the ZIP. Android: copy {exe} where your chess app
+looks for engines (DroidFish: the folder DroidFish/uci) and choose it there.
+Linux and Termux: chmod +x {exe}, then use it in your chess GUI.'''
     instructions = f'''{TITLE} — {CREDIT}
-Windows x64 with AVX2. UCI engine, not a standalone board.
-Extract the ZIP and select {EXE} in your chess GUI.
+{what}UCI engine, not a standalone board.
+{how}
 The neural network is embedded. No other downloads or opening book required.
-Use Threads=1, Hash=256 MB, pondering off, EvalFile=<built-in>.
+Use Threads=1, Hash={'16 MB or more' if build == ARM else '256 MB'}, pondering off, EvalFile=<built-in>.
 Remove any MORUMORI_NET environment override before starting.
 AI-assisted development. Original engine and weights trained only on our self-play.
 '''
     OUT.mkdir(parents=True, exist_ok=True)
-    with ZipFile(OUT / ZIP, 'w', compression=ZIP_DEFLATED) as archive:
-        archive.write(executable, EXE)
+    with ZipFile(OUT / (stem(build) + '.zip'), 'w', compression=ZIP_DEFLATED) as archive:
+        archive.write(executable, exe)
         archive.writestr('README.txt', instructions)
 
 
@@ -115,25 +254,38 @@ def get_package(sha):
     actual = run('gh', 'run', 'view', run_id, '-R', PROJECT, '--json', 'headSha', '-q', '.headSha')
     check(actual == sha, 'main changed during preparation. Pull and prepare again.')
     OUT.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
-        run('gh', 'run', 'download', run_id, '-R', PROJECT, '-n', ARTIFACT, '-D', tmp)
-        asset = Path(tmp) / ZIP
-        with ZipFile(asset) as archive:
-            check(sorted(archive.namelist()) == sorted([EXE, 'README.txt']), 'Unexpected ZIP contents')
-            verify_binary(archive.read(EXE))
-            check(archive.testzip() is None, 'Corrupt ZIP')
-        asset.replace(OUT / ZIP)
+    digests = {}
+    for build in SHIPPED:
+        name = stem(build) + '.zip'
+        (OUT / name).unlink(missing_ok=True)
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            # Several runners may have tested the same build: any will do.
+            subprocess.run(['gh', 'run', 'download', run_id, '-R', PROJECT, '-p', f'ccrl-*-{build}-[0-9]',
+                            '-D', tmp], capture_output=build != SAFE)
+            assets = sorted(Path(tmp).rglob(name))
+            if not assets:
+                check(build != SAFE, 'The run has no AVX2 package')
+                print(f'{build}: left out, no runner of this build had what it needs and passed')
+                continue
+            with ZipFile(assets[0]) as archive:
+                exe = exe_name(build)
+                check(sorted(archive.namelist()) == sorted([exe, 'README.txt']), 'Unexpected ZIP contents')
+                verify_binary(archive.read(exe), build)
+                check(archive.testzip() is None, 'Corrupt ZIP')
+            assets[0].replace(OUT / name)
+        digests[build] = hashlib.sha256((OUT / name).read_bytes()).hexdigest()
+        print(f'{build}: {name}, SHA-256 {digests[build]}')
     print(f'Build: https://github.com/{PROJECT}/actions/runs/{run_id}')
-    return hashlib.sha256((OUT / ZIP).read_bytes()).hexdigest()
+    return digests
 
 
 def draft(repo, digest):
     url = f'https://github.com/{repo}/releases/download/v{VERSION}/{ZIP}'
     subject = f'{TITLE} — CCRL 40/15 and Blitz testing request'
-    body = f'''Hi, we’re Damián and Alex, both from Slovakia. Could you test {TITLE} for CCRL 40/15 and Blitz?
+    body = f'''Hi, we’re Damián and Alexander, both from Slovakia. Could you test {TITLE} for CCRL 40/15 and Blitz?
 
 Engine: {TITLE}, UCI, written from scratch in Rust. Open source (GPL-3.0): https://github.com/{PROJECT}
-Authors: Damián and Alex (Slovakia). AI-assisted: we wrote it with AI coding assistance.
+Authors: Damián and Alexander (Slovakia). AI-assisted: we wrote it with AI coding assistance.
 Credit: no code or weights from other engines. The embedded neural network was trained only on games our own engine played against itself, with no third-party weights, no evaluations from other engines and no game databases (a larger network of our own, trained on the same self-play, served as its teacher).
 
 Estimated strength: about 3,710 on the Blitz scale and 3,560 on 40/15 (± 10), one thread, from our own 1,800 games of a release candidate (the same search with an earlier network) at 60+0.6 (64 MB hash, our own openings) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0 at full strength; 0.2.9 came out 39 points lower on the same openings in the same run. Against these five our versions read about 50 points lower than against older engines rated 3,630-3,690. This is a local estimate, not a CCRL rating.
@@ -144,14 +296,14 @@ SHA-256: {digest}
 Extract the ZIP and load the .exe in a UCI GUI. The network is embedded; no external files, opening book or tablebases are used. UCI options: Hash, Threads, Move Overhead, EvalFile (leave it built-in), NodeTime (for our own tests, leave it at 0). Defaults: 1 thread, 256 MB hash; pondering is not supported.
 
 Thanks for your time!
-Damián and Alex'''
+Damián and Alexander'''
     (OUT / 'subject.txt').write_text(subject, encoding='utf-8')
     (OUT / 'post.txt').write_text(body, encoding='utf-8')
     print(subject, body, sep='\n\n')
     return url
 
 
-def publish(repo, digest, url):
+def publish(repo, digests, url):
     # Never use the source repo, upload a checkout, or change any repo's visibility.
     existing = subprocess.run(['gh', 'repo', 'view', repo, '--json', 'description,visibility'],
                               capture_output=True, text=True)
@@ -161,11 +313,13 @@ def publish(repo, digest, url):
         info = json.loads(existing.stdout)
         check(info['visibility'] == 'PUBLIC' and info['description'] == DESCRIPTION,
               'Destination is not the dedicated public binaries repository.')
-    tag = 'v' + VERSION
+    tag, digest = 'v' + VERSION, digests[SAFE]
+    others = ''.join(f'\n- {stem(b)}.zip: for {BUILDS[b][1]}. SHA-256: {d}' for b, d in digests.items() if b != SAFE)
+    others = others and f'\n\nThe same engine for other processors (on Windows use the AVX2 one when in doubt):{others}'
     releases = json.loads(run('gh', 'release', 'list', '-R', repo, '--json', 'tagName', '--limit', '100'))
     if not any(r['tagName'] == tag for r in releases):
-        run('gh', 'release', 'create', tag, str(OUT / ZIP), '-R', repo, '--title', TITLE,
-            '--notes', f'{CREDIT}. Windows x64 AVX2 UCI engine with embedded network. SHA-256: {digest}')
+        run('gh', 'release', 'create', tag, *(str(OUT / (stem(b) + '.zip')) for b in digests), '-R', repo, '--title', TITLE,
+            '--notes', f'{CREDIT}. {ZIP}: Windows x64 AVX2 UCI engine with embedded network. SHA-256: {digest}{others}')
     with tempfile.TemporaryDirectory() as tmp:
         public = Path(tmp) / ZIP
         run('curl', '-fsSL', '--max-time', '60', '-o', str(public), url)
@@ -176,21 +330,34 @@ def publish(repo, digest, url):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', nargs='?', choices=['package', 'prepare', 'publish'], default='prepare')
+    # The workflow's own steps: plan, flags BUILD, runs EXE [SDE], phones EXE,
+    # package BUILD, speed FOLDER ROUNDS.
+    parser.add_argument('action', nargs='?', default='prepare',
+                        choices=['prepare', 'publish', 'plan', 'flags', 'runs', 'phones', 'package', 'speed'])
+    parser.add_argument('values', nargs='*')
     args = parser.parse_args()
     os.chdir(ROOT)
-    if args.action == 'package':
-        package()
+    if args.action == 'plan':
+        print(json.dumps([{'build': b, 'try': i + 1} for b in WINDOWS for i in range(BUILDS[b][2])]))
+        return
+    if args.action == 'flags':
+        print(flags(*args.values))
+        return
+    if args.action == 'runs':
+        # Used as a condition: 0 it runs, 3 it refused as it should, 1 a fault.
+        raise SystemExit(0 if runs_here(*args.values) else 3)
+    if args.action in ('phones', 'package', 'speed'):
+        {'phones': phones, 'package': package, 'speed': speed}[args.action](*args.values)
         return
     sha = run('git', 'rev-parse', 'HEAD')
     check(not run('git', 'status', '--porcelain', '--untracked-files=no'), 'Use a clean checkout.')
     check(sha == run('gh', 'api', f'repos/{PROJECT}/commits/main', '-q', '.sha'), 'Pull main first.')
     owner = run('gh', 'api', 'user', '-q', '.login')
     repo = f'{owner}/MoruMori-1-releases'
-    digest = get_package(sha)
-    url = draft(repo, digest)
+    digests = get_package(sha)
+    url = draft(repo, digests[SAFE])
     if args.action == 'publish':
-        publish(repo, digest, url)
+        publish(repo, digests, url)
     else:
         print('Preview only. The proposed public link is not live. Files:', OUT)
 

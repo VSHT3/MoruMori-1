@@ -1,46 +1,48 @@
-name: CCRL package
-on: workflow_dispatch
+# The ARM job of release/android's workflow alone: the Windows files of 0.3.0
+# are made on main.
+name: ARM file of 0.3.0
+on:
+  push:
+    branches: [release/android-0.3.0]
 permissions:
   contents: read
 jobs:
-  windows:
-    runs-on: windows-2022
+  arm:
+    name: arm64
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
     env:
-      # Override target-cpu=native: do not inherit runner-specific instructions.
-      # x86-64-v3 = AVX2 plus popcnt, lzcnt, bmi1, fma (every AVX2 CPU has them).
-      # bmi2 stays off so the magic lookup is used, not PEXT, which is
-      # microcoded and slow on AMD Zen 1 and 2.
-      FLAGS: -C target-cpu=x86-64-v3 -C target-feature=-bmi2,+crt-static
-      TARGET: x86_64-pc-windows-msvc
+      TARGET: aarch64-unknown-linux-musl
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Processor, tools and flags
+        run: |
+          lscpu | grep 'Model name'
+          rustup target add $TARGET && rustup component add llvm-tools
+          sudo apt-get update -q && sudo apt-get install -qy qemu-user
+          echo "FLAGS=$(python3 scripts/ccrl.py flags arm64)" | tee -a "$GITHUB_ENV"
       - name: Test release and full perft
         run: RUSTFLAGS="$FLAGS" cargo test --release --locked --target $TARGET -- --include-ignored
-      - name: Profile-guided build (as scripts/pgo.sh)
+      - name: Profile-guided build (as scripts/pgo.sh), also with the work of a processor without dot products
         run: |
-          rustup component add llvm-tools
-          PROFDATA="$(rustc --print sysroot)/lib/rustlib/$TARGET/bin/llvm-profdata.exe"
+          PROFDATA="$(rustc --print sysroot)/lib/rustlib/aarch64-unknown-linux-gnu/bin/llvm-profdata"
           RAW="$RUNNER_TEMP/pgo-raw"
           RUSTFLAGS="$FLAGS -C profile-generate=$RAW" cargo build --release --locked --target $TARGET --target-dir target/pgo-gen
-          GEN=target/pgo-gen/$TARGET/release/MoruMori-1.exe
-          "$GEN" bench 13 | tail -1 | tee gen.txt
+          GEN=target/pgo-gen/$TARGET/release/MoruMori-1
+          "$GEN" bench 13 | tail -1
           "$GEN" bench 15 > /dev/null
+          qemu-aarch64 -cpu cortex-a53 "$GEN" bench 11 | tail -1
           "$PROFDATA" merge -o "$RUNNER_TEMP/merged.profdata" "$RAW"
           RUSTFLAGS="$FLAGS -C profile-use=$RUNNER_TEMP/merged.profdata" cargo build --release --locked --target $TARGET
-          target/$TARGET/release/MoruMori-1.exe bench 13 | tail -1 | tee use.txt
-          # PGO must not change search behaviour: same node count.
-          test "$(cut -d' ' -f1 gen.txt)" = "$(cut -d' ' -f1 use.txt)"
-      - name: Verify embedded network, UCI, clocks and package
-        run: python scripts/ccrl.py package
+      - name: Emulated phone processors, with and without dot products
+        run: python3 scripts/ccrl.py phones target/$TARGET/release/MoruMori-1
+      - name: Verify the file, embedded network, UCI, clocks, bench and package
+        run: python3 scripts/ccrl.py package arm64
       - uses: actions/upload-artifact@v4
         with:
-          name: ccrl-windows-avx2
+          name: ccrl-android-arm64-1
           path: data/ccrl/*.zip
           if-no-files-found: error
           compression-level: 0

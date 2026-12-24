@@ -56,6 +56,10 @@ it is about level with 0.3.0.
     shallower. Shape and numbers stood in our first commit without a source
     and lie among Stockfish's. Always looking at the normal depth instead
     lost 9.2 +/- 6.1 (10+0.1, 2,720 games, stopped early at H0).
+  - The same holds for the rule that says which entry of the hash table is
+    given up for a new one: it stands there since our first commit, and
+    Stockfish and others have it so. Ours is being worked out from a
+    measurement of what an entry still saves later.
 - Network: `pp1024g8s`, 1,024 wide with eight king buckets as in 0.3.0, and
   new inputs for pairs of pawns that stand on the same or on neighbouring
   files. The set is Pawnocchio's idea, as Stockfish and others use it; the

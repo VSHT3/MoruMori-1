@@ -25,6 +25,9 @@ const STATES: u8 = FORM[1] - b'0';
 /// How the maps are made: 1 piece by piece, 2 all lines at once, 3 (states 6 and 7) in registers.
 const WAY: u8 = FORM[2] - b'0';
 
+/// A fourth digit stops early, to see where the time goes: 1 after `push`, 2 after the maps, 3 before the rows.
+pub const STOP: u8 = if FORM.len() > 3 { FORM[3] - b'0' } else { 0 };
+
 pub const CODES: usize = 10;
 pub const ROWS: usize = 2 * 64 * CODES;
 /// Most changes of a move, and most rows of a position, for one view.

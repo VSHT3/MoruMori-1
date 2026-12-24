@@ -467,7 +467,7 @@ impl Accumulators {
     /// Who holds which square, for every ply from `from` to `ply`, that of `pos`.
     #[inline(always)]
     fn hold(&mut self, from: usize, ply: usize, pos: &Position) {
-        if !holders::ON {
+        if !holders::ON || holders::STOP == 1 {
             return;
         }
         for i in from..=ply {
@@ -475,6 +475,9 @@ impl Accumulators {
                 let held = if i == ply { Held::of(&(pos.pieces, pos.colors)) } else { Held::of(&self.stack[i + 1].th.men) };
                 self.stack[i].th.held = held;
                 self.stack[i].th.known = true;
+                if holders::STOP == 2 {
+                    std::hint::black_box(&self.stack[i].th.held);
+                }
             }
         }
     }
@@ -596,9 +599,13 @@ impl Accumulators {
                 ns[k] += plus ^ 1;
             }
         });
-        if holders::ON {
+        if holders::ON && holders::STOP != 1 && holders::STOP != 2 {
             holders::changes(&before.th.held, &e.th.held, before.th.ksq, e.th.ksq, |c, sq, was, now| {
                 count!(HOLDS, 1);
+                if holders::STOP == 3 {
+                    std::hint::black_box((c, sq, was, now));
+                    return;
+                }
                 for k in 0..N {
                     // Both rows without asking which there is, as in `differences`.
                     let (a, s) = (

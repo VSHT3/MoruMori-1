@@ -601,9 +601,13 @@ impl Accumulators {
         });
         if holders::ON && holders::WAY == 3 && holders::STOP == 0 {
             let turn: [usize; N] = core::array::from_fn(|k| holders::turn(persps[k], views[k].flip));
-            holders::changes_fast(&before.th.held, &e.th.held, |was, now, is_was, is_now| {
+            holders::changes_fast(&before.th.held, &e.th.held, |c, was, now, is_was, is_now| {
                 count!(HOLDS, 1);
                 for k in 0..N {
+                    // Two views come as White's and Black's.
+                    if holders::OWN && if N == 2 { k == c } else { persps[k] == c } {
+                        continue;
+                    }
                     adds[k][na[k]].write(hold_row(net, now ^ turn[k]));
                     subs[k][ns[k]].write(hold_row(net, was ^ turn[k]));
                     na[k] += is_now as usize;

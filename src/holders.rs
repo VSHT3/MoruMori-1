@@ -16,8 +16,11 @@ const FORM: &[u8] = match option_env!("MORUMORI_HOLD") {
 pub const ON: bool = FORM[0] != b'0';
 /// Squares: 1 all, 2 next to a king, 3 within two of a king, 4 a side's own
 /// only next to the other king, 5 as 4 and the four squares of the centre,
-/// 6 as 4 within two of it.
+/// 6 as 4 within two of it, 7 as 4 but each view sees only its own king attacked,
+/// 8 as 7 while the attacker has a queen.
 const ZONE: u8 = FORM[0] - b'0';
+/// A view sees only the attacks on its own king.
+pub const OWN: bool = ZONE == 7 || ZONE == 8;
 /// What is said of a square: 1 held, 2 held once or more often, 3 the kind,
 /// 4 the kind and whether by more than one, 5 pawn, piece or king.
 const STATES: u8 = FORM[1] - b'0';
@@ -144,7 +147,7 @@ fn zone(ksq: [u8; 2]) -> [u64; 2] {
         1 => [!0; 2],
         2 => [ring(0) | ring(1); 2],
         3 => [wide(ring(0)) | wide(ring(1)); 2],
-        4 => [ring(1), ring(0)],
+        4 | 7 | 8 => [ring(1), ring(0)],
         6 => [wide(ring(1)), wide(ring(0))],
         _ => [ring(1) | 0x18_1800_0000, ring(0) | 0x18_1800_0000],
     }
@@ -345,11 +348,16 @@ impl Held {
     /// one, and so do two knights.
     #[inline(always)]
     fn fast((pieces, colors): &Men) -> Held {
+        let queens = [0, 1].map(|c| if ZONE == 8 { pieces[QUEEN] & colors[c] != 0 } else { true });
+        if !(queens[0] | queens[1]) {
+            return Held::default();
+        }
         let (once, twice) = hits(pieces, colors);
         let pawns = pieces[PAWN];
         let (w, b) = (pawns & colors[0], pawns & colors[1]);
         let pawn = [(w & NOT_A) << 7 | (w & NOT_H) << 9, (b & NOT_A) >> 9 | (b & NOT_H) >> 7];
         let zone = zone([0, 1].map(|c| (pieces[KING] & colors[c]).trailing_zeros() as u8 & 63));
+        let zone = [0, 1].map(|c| if queens[c] { zone[c] } else { 0 });
         Held([0, 1].map(|c| {
             let any = pawn[c] | once[c];
             let guarded = if STATES == 7 { any & (pawn[c ^ 1] | once[c ^ 1]) } else { 0 };
@@ -388,7 +396,7 @@ pub fn changes(was: &Held, now: &Held, was_ksq: [u8; 2], ksq: [u8; 2], mut f: im
 /// `changes` for `WAY` 3: `f` gets both indices as White sees them unflipped, to
 /// be put into a view's terms by `turn`, and whether each is a row to be used.
 #[inline(always)]
-pub fn changes_fast(Held(a): &Held, Held(b): &Held, mut f: impl FnMut(usize, usize, bool, bool)) {
+pub fn changes_fast(Held(a): &Held, Held(b): &Held, mut f: impl FnMut(usize, usize, usize, bool, bool)) {
     let differ = |c: usize| (a[c][0] ^ b[c][0]) | (a[c][1] ^ b[c][1]) | (a[c][2] ^ b[c][2]);
     let mut set = [differ(0), differ(1)];
     let mut n = set[0].count_ones() + set[1].count_ones();
@@ -399,7 +407,7 @@ pub fn changes_fast(Held(a): &Held, Held(b): &Held, mut f: impl FnMut(usize, usi
         let code = |p: &[u64; 4]| (p[0] >> sq & 1 | (p[1] >> sq & 1) << 1 | (p[2] >> sq & 1) << 2) as usize;
         let (was, now) = (code(&a[c]), code(&b[c]));
         let at = c << 9 | sq << 3;
-        f(at | was, at | now, was != 0, now != 0);
+        f(c, at | was, at | now, was != 0, now != 0);
     }
 }
 
@@ -417,7 +425,11 @@ pub fn index(persp: usize, flip: usize, c: usize, sq: usize, code: usize) -> usi
 
 /// Every active row of a view.
 pub fn active(men: &Men, ksq: [u8; 2], persp: usize, flip: usize, mut f: impl FnMut(usize)) {
-    changes(&Held::default(), &Held::of(men), ksq, ksq, |c, sq, _, now| f(index(persp, flip, c, sq, now)));
+    changes(&Held::default(), &Held::of(men), ksq, ksq, |c, sq, _, now| {
+        if !OWN || c != persp {
+            f(index(persp, flip, c, sq, now));
+        }
+    });
 }
 
 #[cfg(test)]

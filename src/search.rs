@@ -1317,6 +1317,32 @@ impl Worker {
         best.max(least)
     }
 
+    /// A legal move to a position whose stored result, no more than the one ply
+    /// shallower, already beats beta.
+    #[inline(never)]
+    fn known_ahead(&self, pos: &Position, beta: i32, depth: i32, ply: usize) -> Option<(Move, i32)> {
+        let mut list = MoveList::new();
+        pos.gen_moves(&mut list, true, true);
+        for &mv in list.as_slice() {
+            self.sh.tt.prefetch(pos.table_key_after(mv));
+        }
+        let beats = |e: &TTEntry| e.depth >= depth - 1 && e.bound & BOUND_UPPER != 0 && -e.score >= beta;
+        for &mv in list.as_slice() {
+            // The key before the move is made is a guess for the rare kinds of move.
+            if self.sh.tt.probe(pos.table_key_after(mv), ply + 1).is_some_and(|e| beats(&e)) && pos.is_legal(mv) {
+                let mut next = *pos;
+                next.make(mv);
+                // A repetition is a draw, whatever the table says of the position.
+                if !self.keys.contains(&next.hash)
+                    && let Some(e) = self.probe(&next, ply + 1).filter(beats)
+                {
+                    return Some((mv, -e.score));
+                }
+            }
+        }
+        None
+    }
+
     /// The hash move against all others: they are searched alone to half the
     /// depth, asked only whether one of them comes within a margin of the
     /// hash score. The answer is how far the best of them fell short (above
@@ -1650,6 +1676,23 @@ impl Worker {
                 }
                 self.keys.pop();
             }
+        }
+
+        // One move ahead: a position we can go to that is known, deep enough, to
+        // be bad for the opponent is a refutation. The hash entry of this node
+        // does not know it if that position was reached by another way.
+        if !pv_node
+            && !testing
+            && cut_node
+            && (in_check || eval >= beta - 60)
+            && ahead_depth() > 0
+            && depth >= ahead_depth()
+            && pos.halfmove < 90
+            && beta.abs() < MATE_IN_MAX
+            && let Some((mv, score)) = self.known_ahead(pos, beta, depth, ply)
+        {
+            self.sh.tt.store(pos.table_key(), mv, score, raw_eval, depth, BOUND_LOWER, former_pv, ply);
+            return score;
         }
 
         // No hash move at a node expected to matter: search shallower first.

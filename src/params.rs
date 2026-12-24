@@ -271,6 +271,9 @@ params! {
     se_multi = 54, 0, 100, 6.0;
 
     // ----- Leaving nodes early -----
+    // From this depth on, a node first asks the hash table for the positions one
+    // move ahead (0: never).
+    ahead_depth = 8, 0, 30, 0.7;
     // Evaluation above beta by mult * depth + curve * depth^2 / 16.
     rfp_margin = 45, 8, 150, 5.0;
     rfp_curve = 13, 0, 80, 4.0;

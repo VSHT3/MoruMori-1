@@ -223,6 +223,8 @@ pub struct Worker {
     pub keys: Vec<u64>,
     /// Entries of `keys` before this one lie behind a null move.
     null_floor: usize,
+    /// Added to what `plies` draws from: see `f_turn`.
+    turn: u64,
     root_nodes: Vec<u64>,
     pub nodes: u64,
     seldepth: usize,
@@ -785,6 +787,7 @@ impl Worker {
             pv_len: [0; PV_W + 1],
             keys: Vec::with_capacity(1024),
             null_floor: 0,
+            turn: 0,
             root_nodes: vec![0; 4096],
             nodes: 0,
             seldepth: 0,
@@ -1252,8 +1255,19 @@ impl Worker {
             self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
         }
         let former_pv = self.stack[s].former_pv;
-        if let Some(e) = entry {
-            if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
+        if let Some(mut e) = entry
+            && !pv_node
+            && pos.halfmove < 90
+        {
+            let settles = |e: &TTEntry| e.depth >= depth && e.settles(alpha, beta);
+            let mut settled = settles(&e);
+            if !settled && tt_beside() != 0 {
+                // The result beside it may answer where the entry does not.
+                if let Some(other) = self.sh.tt.beside(pos.table_key(), ply).filter(settles) {
+                    (e, settled) = (other, true);
+                }
+            }
+            if settled {
                 if e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
                     let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hist_hash() / 100;
                     let pt = pos.piece_on(tt_move.from()) * 64 + tt_move.to();
@@ -1442,7 +1456,9 @@ impl Worker {
                     if score >= MATE_IN_MAX {
                         score = beta;
                     }
-                    if depth < 14 || self.nmp_min_ply != 0 {
+                    // (The search that follows denied one cut in 5,000.)
+                    let men = (pos.colors[pos.stm] & !(pos.pieces[PAWN] | pos.pieces[KING])).count_ones() as i32;
+                    if depth < 14 || self.nmp_min_ply != 0 || men > nmp_sure() {
                         return score;
                     }
                     // Deep nodes: confirm with a real search, null move disabled,
@@ -1518,7 +1534,8 @@ impl Worker {
                 let slack = if pv_node { se_pv() } else { 0 } - se_doubt() * doubt / 64;
                 let ramp = |at: i32| ((short - slack) * PLY / (at + 1)).clamp(0, PLY);
                 extension = PLY;
-                if self.stack[s].extended < se_most() {
+                let most = se_most() + se_path() * (self.root_depth - 15).max(0) / 16;
+                if self.stack[s].extended < most {
                     extension += ramp(se_second()) + ramp(se_third());
                 }
             } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
@@ -1673,7 +1690,7 @@ impl Worker {
             let first = mv == tt_move && test_hash;
             let mut new_depth = depth - 1;
             if first {
-                new_depth += plies(extension, next.hash);
+                new_depth += plies(extension, next.hash.wrapping_add(self.turn));
             }
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
@@ -1710,7 +1727,7 @@ impl Worker {
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
-                let d = plies(look, next.hash).max(1);
+                let d = plies(look, next.hash.wrapping_add(self.turn)).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
@@ -1944,6 +1961,8 @@ impl Worker {
 
         for depth in 1..=max_depth {
             self.root_depth = depth;
+            // The golden section of 1024: every iteration draws anew, evenly.
+            self.turn = depth as u64 * 633 * f_turn() as u64;
             self.seldepth = 0;
             let mut delta = asp_delta();
             let (mut alpha, mut beta) = (-INF, INF);

@@ -2,6 +2,7 @@
 //! share between search threads without locks. Each entry stores `key ^ data`
 //! beside `data`, so a torn write simply fails verification.
 
+use crate::params::tt_beside;
 use crate::types::*;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 
@@ -14,6 +15,9 @@ pub const BOUND_EXACT: u8 = 3;
 
 const BUCKET_ENTRIES: usize = 4;
 const AGE_MASK: u8 = 31;
+/// What sets the key of a second result apart from the first one's. Only low
+/// bits, so that both lie in the same bucket.
+const BESIDE: u64 = 0x5EED_1E55;
 
 #[repr(align(64))]
 struct Bucket([[AtomicU64; 2]; BUCKET_ENTRIES]);
@@ -273,6 +277,44 @@ impl TT {
         None
     }
 
+    /// The second result on a position (`keep_beside`), if there is one: it
+    /// bounds the score on the side where the first one says nothing.
+    #[inline(always)]
+    pub fn beside(&self, hash: u64, ply: usize) -> Option<TTEntry> {
+        let key = hash ^ BESIDE;
+        self.bucket(hash).0.iter().find_map(|e| {
+            let data = e[1].load(Relaxed);
+            (data != 0 && e[0].load(Relaxed) ^ data == key).then(|| {
+                let mut entry = unpack(data);
+                entry.score = score_from_tt(entry.score, ply);
+                entry
+            })
+        })
+    }
+
+    /// Keep a second result on a position in the same bucket, in place of an
+    /// older one of its kind or of an entry worth less than it.
+    fn keep_beside(&self, bucket: &Bucket, hash: u64, data: u64) {
+        let age = self.age.load(Relaxed);
+        let quality = |d: u64| (d >> 48 & 255) as i32 - 8 * (age.wrapping_sub((d >> 59) as u8) & AGE_MASK) as i32;
+        let (mut slot, mut worst) = (None, quality(data));
+        for e in &bucket.0 {
+            let there = e[1].load(Relaxed);
+            let key = e[0].load(Relaxed) ^ there;
+            if there == 0 || key == hash ^ BESIDE {
+                slot = Some(e);
+                break;
+            }
+            if key != hash && quality(there) < worst {
+                (slot, worst) = (Some(e), quality(there));
+            }
+        }
+        if let Some(e) = slot {
+            e[0].store(hash ^ BESIDE ^ data, Relaxed);
+            e[1].store(data, Relaxed);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn store(
         &self,
@@ -314,7 +356,19 @@ impl TT {
                         e[0].store(hash ^ patched, Relaxed);
                         e[1].store(patched, Relaxed);
                     }
+                    // What it says of the window that the deeper one does not
+                    // is kept beside it.
+                    let news = old.bound & bound == 0
+                        || if bound == BOUND_LOWER { score_to_tt(score, ply) > old.score } else { score_to_tt(score, ply) < old.score };
+                    if tt_beside() != 0 && depth > 0 && news {
+                        let data = pack(mv, score_to_tt(score, ply), NO_SCORE, depth, bound, false, age);
+                        self.keep_beside(bucket, hash, data);
+                    }
                     return;
+                }
+                // The other side of the window, known as deep as this one.
+                if tt_beside() != 0 && old.depth >= depth && old.depth > 0 && old.bound & !bound != 0 {
+                    self.keep_beside(bucket, hash, data);
                 }
                 slot = e;
                 break;

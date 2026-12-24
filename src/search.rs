@@ -666,6 +666,12 @@ impl Picker {
             s += order_attack() * at.danger.attacks_dearer(pt, to) as i32;
             if let Some(low) = at.low {
                 s += hist_entry(&w.hist.low, low + m.from_to()) * hist_w_low() / 128;
+                // At the root: by the root of the share of all nodes the move
+                // took so far. What was hard to refute comes first again.
+                if f_n_root_effort() != 0 && low == 0 {
+                    let share = w.root_nodes[m.from_to()] as f64 / w.nodes.max(1) as f64;
+                    s += (share.sqrt() * 2.0 * HIST_MAX as f64) as i32;
+                }
             }
             self.set_score(i, s);
         }
@@ -1612,6 +1618,13 @@ impl Worker {
         // ----- Where the node stands -----
         // `static_eval` is the corrected network, `eval` the best estimate
         // once the hash score is taken into account.
+        let estimate = |own: i32| {
+            let sharp = entry.map_or(own, |e| e.sharpen(own));
+            // A score that only quiescence stands behind moves the estimate
+            // half the way: it saw captures alone.
+            let half = f_n_half_trust() != 0 && sharp.abs() < MATE_IN_MAX && entry.is_some_and(|e| e.depth == 0);
+            if half { (own + sharp) / 2 } else { sharp }
+        };
         let (raw_eval, static_eval, eval);
         let mut doubt = 0;
         if in_check {
@@ -1637,7 +1650,7 @@ impl Worker {
             let correction = self.correction(pos, ply);
             doubt = correction.abs();
             static_eval = self.adjusted(pos, raw_eval, correction);
-            eval = entry.map_or(static_eval, |e| e.sharpen(static_eval));
+            eval = estimate(static_eval);
         }
         self.stack[s].static_eval = static_eval;
         // Our evaluation against the mover's own before its move: above zero,
@@ -1656,7 +1669,7 @@ impl Worker {
         let own_eval = static_eval;
         let (static_eval, eval) = if f_x_path() != 0 && !in_check {
             let leaning = own_eval - lean(swing, trend);
-            (leaning, entry.map_or(leaning, |e| e.sharpen(leaning)))
+            (leaning, estimate(leaning))
         } else {
             (static_eval, eval)
         };
@@ -1807,6 +1820,11 @@ impl Worker {
                     if score >= MATE_IN_MAX {
                         score = beta;
                     }
+                    // Beta is what was shown; by how much passing beats it
+                    // comes from a far shallower search: hand up half.
+                    if f_n_null_half() != 0 {
+                        score = beta + (score - beta) / 2;
+                    }
                     if depth < 14 || self.nmp_min_ply != 0 {
                         return score;
                     }
@@ -1871,10 +1889,24 @@ impl Worker {
         if depth >= 4 && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing {
             depth -= 1;
         }
+        // A variation node whose exact score is known from this depth already
+        // is searched for its line alone: a ply less, and the time goes to
+        // what is not known.
+        if f_n_known_pv() != 0
+            && pv_node
+            && !root
+            && !testing
+            && depth >= 4
+            && entry.is_some_and(|e| e.bound == BOUND_EXACT && e.depth >= depth)
+        {
+            depth -= 1;
+        }
 
         // ----- The hash move against the others -----
         let mut extension = 0;
         let mut gap = 0;
+        // What the others reached where the hash move stood alone.
+        let mut others = -INF;
         if test_hash {
             let e = entry.unwrap();
             let (short, score) = self.singular(pos, &e, depth, ply, cut_node, pv_node);
@@ -1884,6 +1916,7 @@ impl Worker {
             if short > 0 {
                 // Alone: extend, more the further the others fell short.
                 gap = short;
+                others = score;
                 let slack = if pv_node { se_pv() } else { 0 } - se_doubt() * doubt / 64;
                 let ramp = |at: i32| ((short - slack) * PLY / (at + 1)).clamp(0, PLY);
                 extension = PLY;
@@ -1953,6 +1986,17 @@ impl Worker {
         let at = at.unwrap_or_else(|| self.lookup(pos, ply));
         self.stack[s].threats = at.danger.by_any;
         self.stack[s].pawns = at.pawns;
+        // A quiet hash move that stood alone has just beaten all others by a
+        // margin, which no cutoff shows: the lesson of the test's depth, in the
+        // share a cutoff from the hash table gives.
+        if f_n_alone_earns() != 0 && gap > 0 && !tt_move.is_noisy() {
+            let bonus = lesson(depth / 2, hist_mult(), hist_sub(), hist_max()) * hist_hash() / 100;
+            self.learn_quiet(pos, tt_move, &at, bonus);
+        }
+        // Ahead, with five moves a side and no progress: captures and pawn
+        // moves, which start the count anew, are looked at a ply deeper
+        // before the lead fades into a draw.
+        let stuck = f_n_progress() != 0 && !in_check && pos.halfmove >= 10 && static_eval > 0;
         let killer = if f_killer() != 0 { self.stack[s].killer } else { Move::NONE };
         let mut picker = Picker::new(tt_move, killer, false);
         if f_o_unplayed() != 0 && self.stack[s - 2].wanted != self.stack[s - 2].mv {
@@ -2023,6 +2067,10 @@ impl Worker {
                 hist = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
                 own -= hist * PLY / eff_hist_noisy();
                 own -= eff_recapture() * (previous.mv.is_noisy() && previous.mv.to() == mv.to()) as i32;
+            }
+
+            if stuck && (!quiet || pt == PAWN) {
+                own -= PLY;
             }
 
             let own_look = if !quiet {
@@ -2128,6 +2176,18 @@ impl Worker {
             }
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
+            // The last piece leaves the board: a pawn ending is won or lost
+            // for good and cheap to search, so look a ply further into it.
+            if f_n_pawn_end() != 0
+                && !quiet
+                && above < se_most()
+                && (pos.has_non_pawn_material(WHITE) || pos.has_non_pawn_material(BLACK))
+                && !next.has_non_pawn_material(WHITE)
+                && !next.has_non_pawn_material(BLACK)
+            {
+                new_depth += 1;
+                self.stack[s].extended += 1;
+            }
             let mut score = 0;
             let mut looked_twice = false;
 
@@ -2286,6 +2346,13 @@ impl Worker {
             }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
+            }
+
+            // The hash move came out below what the others reached without it:
+            // it does not stand above them after all, so they are no longer
+            // spared effort for that.
+            if f_n_gap_void() != 0 && first && score < others {
+                node -= eff_gap() * gap.min(384) / 128;
             }
 
             if score > best_score {
@@ -2454,8 +2521,14 @@ impl Worker {
                 && !(bound == BOUND_LOWER && best_score <= own_eval)
                 && !(bound == BOUND_UPPER && best_score >= own_eval)
                 && best_score.abs() < MATE_IN_MAX
+                // A drawn score mostly comes from a repetition on this path: it
+                // says nothing of what the pieces and pawns are worth.
+                && !(f_n_corr_draw() != 0 && best_score == 0)
             {
-                self.learn_correction(pos, ply, best_score - own_eval, depth);
+                // An exact score says how far off the evaluation was, a bound
+                // only at least how far: it teaches as if twice as deep.
+                let sure = f_n_corr_exact() != 0 && bound == BOUND_EXACT;
+                self.learn_correction(pos, ply, best_score - own_eval, if sure { 2 * depth } else { depth });
             }
         }
         best_score
@@ -2489,7 +2562,10 @@ impl Worker {
                 return v;
             }
             if v <= alpha {
-                beta = (alpha + beta) / 2;
+                // The score is now thought to lie below the bound that failed:
+                // looking no higher cuts more, and a score that does come
+                // back is caught by the next window.
+                beta = if f_n_root_below() != 0 { alpha } else { (alpha + beta) / 2 };
                 alpha = (v - delta).max(-INF);
                 self.root_fell = true;
                 reduction = 0;

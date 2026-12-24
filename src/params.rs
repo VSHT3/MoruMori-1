@@ -435,6 +435,29 @@ params! {
     // Cutoffs in the test of the hash move against the others teach nothing:
     // they beat a bound lowered on purpose, not the real one.
     f_o_untaught = 0, 0, 1;
+    // ----- Rules on trial: what a node knows and keeps -----
+    // The lead of a lonely hash move is void once the move comes out below the others.
+    f_n_gap_void = 0, 0, 1;
+    // A quiet hash move that stood alone against all others earns history.
+    f_n_alone_earns = 0, 0, 1;
+    // The capture that leads into a pawn ending is searched a ply deeper.
+    f_n_pawn_end = 0, 0, 1;
+    // Exact scores teach the correction tables as if from twice the depth.
+    f_n_corr_exact = 0, 0, 1;
+    // A hash score from quiescence moves the evaluation only half the way.
+    f_n_half_trust = 0, 0, 1;
+    // A variation node with a known exact score is searched a ply shallower.
+    f_n_known_pv = 0, 0, 1;
+    // Drawn scores teach the correction tables nothing.
+    f_n_corr_draw = 0, 0, 1;
+    // A null move that beats beta hands up half of its lead.
+    f_n_null_half = 0, 0, 1;
+    // Ahead and long without progress, captures and pawn moves get a ply more.
+    f_n_progress = 0, 0, 1;
+    // After a fail low the root looks only below the bound that failed.
+    f_n_root_below = 0, 0, 1;
+    // Quiet root moves are ordered by the effort they took before.
+    f_n_root_effort = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

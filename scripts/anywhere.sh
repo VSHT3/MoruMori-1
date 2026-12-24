@@ -9,7 +9,7 @@ set -eu
 bench=${BENCH:-1389273}
 name=$1 exe=$2
 shift 2
-last=$("$@" "$exe" bench ${DEPTH:-} | tail -n 1)
+last=$("$@" "$exe" bench ${DEPTH:-} | sed -n '$p')
 set -- "$last" "$@"
 echo "$name: $last"
 nodes=${last%% *}

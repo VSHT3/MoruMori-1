@@ -14,6 +14,8 @@ mod position;
 mod relabel;
 mod review;
 mod search;
+#[cfg(feature = "smp-stats")]
+mod smp_stats;
 #[cfg(test)]
 mod tests;
 #[cfg(threats)]
@@ -67,6 +69,10 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        #[cfg(feature = "smp-stats")]
+        Some("smp") => smp_stats::run(&args[1..]),
+        #[cfg(feature = "smp-stats")]
+        Some("judge") => smp_stats::judge(&args[1..]),
         Some("play") => play::run(&args[1..]),
         Some("datagen") => datagen::run(&args[1..]),
         Some("openings") => datagen::openings(),

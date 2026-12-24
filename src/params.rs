@@ -307,6 +307,13 @@ params! {
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
+    // Tests only: threads take turns of this many nodes (0: they run freely).
+    smp_turns = 0, 0, 65536;
+    // Tables all threads share: 1 corrections, 2 pawn history, 4 continuation
+    // history, 8 from-to history, 16 captures. Set it before `Threads`.
+    f_smp_share = 0, 0, 31;
+    // A lesson to shared corrections answers the error left when it is taught.
+    f_smp_fresh = 0, 0, 1;
     f_killer = 1, 0, 1;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;

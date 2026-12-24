@@ -21,8 +21,8 @@ use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
 use crate::types::*;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
 /// One ply in the units effort is counted in.
@@ -83,6 +83,9 @@ pub struct Shared {
     pub tt: TT,
     pub stop: AtomicBool,
     pub nodes: Vec<AtomicU64>,
+    /// The tables of `f_smp_share`, if there is more than one thread.
+    common: Option<Arc<Histories>>,
+    turns: Turns,
 }
 
 impl Shared {
@@ -91,10 +94,57 @@ impl Shared {
             tt: TT::new(hash_mb),
             stop: AtomicBool::new(false),
             nodes: (0..threads).map(|_| AtomicU64::new(0)).collect(),
+            common: (threads > 1 && f_smp_share() != 0).then(|| Histories::new().into()),
+            turns: Turns::new(threads),
         })
     }
     pub fn total_nodes(&self) -> u64 {
         self.nodes.iter().map(|n| n.load(Relaxed)).sum()
+    }
+}
+
+/// Threads that search in turns, `smp_turns` nodes each (tests only; 0, the
+/// default, lets them run freely). One thread runs at a time and the order is
+/// fixed, so a search with several threads repeats exactly, does not depend
+/// on the load of the machine, and occupies one processor.
+struct Turns {
+    /// The thread whose turn it is, and which threads are still searching.
+    state: Mutex<(usize, Vec<bool>)>,
+    bell: Vec<Condvar>,
+}
+
+impl Turns {
+    fn new(threads: usize) -> Turns {
+        Turns {
+            state: Mutex::new((0, vec![false; threads])),
+            bell: (0..threads).map(|_| Condvar::new()).collect(),
+        }
+    }
+
+    /// Before the threads start: all of them take part, the first begins.
+    fn deal(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.0 = 0;
+        state.1.fill(true);
+    }
+
+    fn wait(&self, id: usize) {
+        let state = self.state.lock().unwrap();
+        drop(self.bell[id].wait_while(state, |s| s.0 != id).unwrap());
+    }
+
+    /// End the turn of `id`, for good if it is `leaving`; otherwise return
+    /// when its next one begins.
+    fn pass(&self, id: usize, leaving: bool) {
+        let mut state = self.state.lock().unwrap();
+        state.1[id] = !leaving;
+        let n = state.1.len();
+        let Some(next) = (1..=n).map(|k| (id + k) % n).find(|&i| state.1[i]) else { return };
+        state.0 = next;
+        self.bell[next].notify_one();
+        if !leaving {
+            drop(self.bell[id].wait_while(state, |s| s.0 != id).unwrap());
+        }
     }
 }
 
@@ -183,17 +233,17 @@ pub struct SearchResult {
 #[cfg_attr(not(target_os = "linux"), repr(C, align(64)))]
 struct Histories {
     /// [side][from attacked][to attacked][from-to]
-    main: [i16; 2 * 4 * 4096],
+    main: [AtomicI16; 2 * 4 * 4096],
     /// [piece][to][captured type][to attacked]
-    capt: [i16; 12 * 64 * 7 * 2],
+    capt: [AtomicI16; 12 * 64 * 7 * 2],
     /// [ply][from-to]
-    low: [i16; LOW_PLIES * 4096],
+    low: [AtomicI16; LOW_PLIES * 4096],
     /// [pawn hash][piece-to]
-    pawn: [i16; PAWN_HIST * 768],
+    pawn: [AtomicI16; PAWN_HIST * 768],
     /// [previous move's class and piece-to (+1 empty row)][piece-to]
-    cont: [i16; (CONT_NONE + 1) * 768],
+    cont: [AtomicI16; (CONT_NONE + 1) * 768],
     /// [table][side][hash]
-    corr: [i16; CORR_TABLES * 2 * CORR_SIZE],
+    corr: [AtomicI16; CORR_TABLES * 2 * CORR_SIZE],
 }
 
 impl Histories {
@@ -211,10 +261,46 @@ impl Histories {
     }
 }
 
+/// Where a thread reads and writes each table: in its own `Histories` or in
+/// those all threads share. The worker holds both, so the pointers stay good.
+#[derive(Clone, Copy)]
+struct Tables {
+    main: &'static [AtomicI16],
+    capt: &'static [AtomicI16],
+    low: &'static [AtomicI16],
+    pawn: &'static [AtomicI16],
+    cont: &'static [AtomicI16],
+    corr: &'static [AtomicI16],
+}
+
+impl Tables {
+    fn new(own: &Arc<Histories>, common: Option<&Arc<Histories>>) -> Tables {
+        // SAFETY: `Worker` keeps both owners as long as the tables.
+        let of = |h: &Arc<Histories>| -> &'static Histories { unsafe { &*Arc::as_ptr(h) } };
+        let own = of(own);
+        let pick = |bit: i32| common.filter(|_| f_smp_share() & bit != 0).map_or(own, of);
+        Tables {
+            corr: &pick(1).corr,
+            pawn: &pick(2).pawn,
+            cont: &pick(4).cont,
+            main: &pick(8).main,
+            capt: &pick(16).capt,
+            low: &own.low,
+        }
+    }
+}
+
+fn wipe(table: &[AtomicI16]) {
+    table.iter().for_each(|e| e.store(0, Relaxed));
+}
+
 pub struct Worker {
     pub id: usize,
     pub sh: Arc<Shared>,
-    hist: Box<Histories>,
+    hist: Tables,
+    _own: Arc<Histories>,
+    #[cfg(feature = "smp-stats")]
+    pub log: crate::smp_stats::Log,
     stack: [Stack; MAX_PLY + SS + 4],
     nnue: Accumulators,
     pv: Vec<Move>,
@@ -242,10 +328,10 @@ pub struct Worker {
 
 /// Move a history entry towards `bonus`: steps shrink as it nears its limit.
 #[inline(always)]
-fn learn(entry: &mut i16, bonus: i32) {
+fn learn(entry: &AtomicI16, bonus: i32) {
     let b = bonus.clamp(-HIST_MAX, HIST_MAX);
-    let v = *entry as i32;
-    *entry = (v + b - v * b.abs() / HIST_MAX) as i16;
+    let v = entry.load(Relaxed) as i32;
+    entry.store((v + b - v * b.abs() / HIST_MAX) as i16, Relaxed);
 }
 
 /// What a result of this depth teaches: linear, then slowly growing, and
@@ -266,9 +352,9 @@ fn main_index(stm: usize, threats: u64, mv: Move) -> usize {
 /// the continuation and pawn rows plus a piece-square index stay inside their
 /// tables by construction, and these reads are on the move-ordering path.
 #[inline(always)]
-fn hist_entry(table: &[i16], i: usize) -> i32 {
+fn hist_entry(table: &[AtomicI16], i: usize) -> i32 {
     debug_assert!(i < table.len());
-    unsafe { *table.get_unchecked(i) as i32 }
+    unsafe { table.get_unchecked(i).load(Relaxed) as i32 }
 }
 
 #[inline(always)]
@@ -548,7 +634,7 @@ impl Picker {
             s += order_check() * at.danger.gives_check(pt, to) as i32;
             s += order_attack() * at.danger.attacks_dearer(pt, to) as i32;
             if let Some(low) = at.low {
-                s += hist_entry(&w.hist.low, low + m.from_to()) * hist_w_low() / 128;
+                s += hist_entry(w.hist.low, low + m.from_to()) * hist_w_low() / 128;
             }
             self.set_score(i, s);
         }
@@ -578,11 +664,11 @@ impl Picker {
                 let piece = pos.piece_on(m.from());
                 let pt = piece * 64 + m.to();
                 pieces.add(i).write(piece as u8);
-                hist[0].add(i).write(hist_entry(&w.hist.main, main_index(pos.stm, at.danger.by_any, m)) as i16);
-                hist[1].add(i).write(hist_entry(&w.hist.pawn, at.pawns + pt) as i16);
-                hist[2].add(i).write(hist_entry(&w.hist.cont, at.rows[0] + pt) as i16);
-                hist[3].add(i).write(hist_entry(&w.hist.cont, at.rows[1] + pt) as i16);
-                hist[4].add(i).write(hist_entry(&w.hist.cont, at.rows[2] + pt) as i16);
+                hist[0].add(i).write(hist_entry(w.hist.main, main_index(pos.stm, at.danger.by_any, m)) as i16);
+                hist[1].add(i).write(hist_entry(w.hist.pawn, at.pawns + pt) as i16);
+                hist[2].add(i).write(hist_entry(w.hist.cont, at.rows[0] + pt) as i16);
+                hist[3].add(i).write(hist_entry(w.hist.cont, at.rows[1] + pt) as i16);
+                hist[4].add(i).write(hist_entry(w.hist.cont, at.rows[2] + pt) as i16);
             }
             // What the last group reads past the last move.
             pieces.add(len).cast::<[u8; GROUP]>().write([0; GROUP]);
@@ -670,10 +756,10 @@ impl Picker {
             // Quiescence does not work out what is attacked: it takes the
             // mean of both answers.
             let history = match at {
-                Some(at) => hist_entry(&w.hist.capt, capt_index(pos, at.danger.by_any, m)),
+                Some(at) => hist_entry(w.hist.capt, capt_index(pos, at.danger.by_any, m)),
                 None => {
                     let i = capt_index(pos, 0, m);
-                    (hist_entry(&w.hist.capt, i) + hist_entry(&w.hist.capt, i + 1)) / 2
+                    (hist_entry(w.hist.capt, i) + hist_entry(w.hist.capt, i + 1)) / 2
                 }
             };
             let mut s = SEE_VALUE[victim(pos, m)] * order_victim() / 16 + history;
@@ -775,10 +861,14 @@ impl Picker {
 
 impl Worker {
     pub fn new(id: usize, sh: Arc<Shared>) -> Worker {
+        let own: Arc<Histories> = Histories::new().into();
         Worker {
             id,
+            hist: Tables::new(&own, sh.common.as_ref()),
+            _own: own,
             sh,
-            hist: Histories::new(),
+            #[cfg(feature = "smp-stats")]
+            log: Default::default(),
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
             nnue: Accumulators::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
@@ -803,11 +893,9 @@ impl Worker {
 
     /// Forget everything learned (new game).
     pub fn clear(&mut self) {
-        self.hist.main.fill(0);
-        self.hist.pawn.fill(0);
-        self.hist.capt.fill(0);
-        self.hist.cont.fill(0);
-        self.hist.corr.fill(0);
+        for table in [self.hist.main, self.hist.pawn, self.hist.capt, self.hist.cont, self.hist.corr] {
+            wipe(table);
+        }
     }
 
     /// Static evaluation of `pos` (the position at `ply`) for the side to
@@ -844,11 +932,11 @@ impl Worker {
     #[inline(always)]
     fn quiet_history(&self, pos: &Position, mv: Move, at: &Lookup) -> i32 {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
-        (hist_entry(&self.hist.main, main_index(pos.stm, at.danger.by_any, mv)) * hist_w_main()
-            + hist_entry(&self.hist.pawn, at.pawns + pt) * hist_w_pawn()
-            + hist_entry(&self.hist.cont, at.rows[0] + pt) * hist_w_one()
-            + hist_entry(&self.hist.cont, at.rows[1] + pt) * hist_w_two()
-            + hist_entry(&self.hist.cont, at.rows[2] + pt) * hist_w_four())
+        (hist_entry(self.hist.main, main_index(pos.stm, at.danger.by_any, mv)) * hist_w_main()
+            + hist_entry(self.hist.pawn, at.pawns + pt) * hist_w_pawn()
+            + hist_entry(self.hist.cont, at.rows[0] + pt) * hist_w_one()
+            + hist_entry(self.hist.cont, at.rows[1] + pt) * hist_w_two()
+            + hist_entry(self.hist.cont, at.rows[2] + pt) * hist_w_four())
             / 128
     }
 
@@ -858,17 +946,17 @@ impl Worker {
         let bonus = bonus * cont_rate() / 128;
         for &row in rows {
             if row != CONT_NONE * 768 {
-                learn(&mut self.hist.cont[row + pt], bonus);
+                learn(&self.hist.cont[row + pt], bonus);
             }
         }
     }
 
     fn learn_quiet(&mut self, pos: &Position, mv: Move, at: &Lookup, bonus: i32) {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
-        learn(&mut self.hist.main[main_index(pos.stm, at.danger.by_any, mv)], bonus);
-        learn(&mut self.hist.pawn[at.pawns + pt], bonus * pawn_rate() / 128);
+        learn(&self.hist.main[main_index(pos.stm, at.danger.by_any, mv)], bonus);
+        learn(&self.hist.pawn[at.pawns + pt], bonus * pawn_rate() / 128);
         if let Some(low) = at.low {
-            learn(&mut self.hist.low[low + mv.from_to()], bonus);
+            learn(&self.hist.low[low + mv.from_to()], bonus);
         }
         self.learn_cont(pt, &at.rows, bonus);
     }
@@ -909,7 +997,7 @@ impl Worker {
     /// size also says how little the evaluation is to be trusted here.
     #[inline(always)]
     fn correction(&self, pos: &Position, ply: usize) -> i32 {
-        let [p, w, b, m, l, f] = self.corr_slots(pos, ply).map(|i| hist_entry(&self.hist.corr, i));
+        let [p, w, b, m, l, f] = self.corr_slots(pos, ply).map(|i| hist_entry(self.hist.corr, i));
         (p * corr_pawn() + (w + b) * corr_nonpawn() + m * corr_minor() + l * corr_moves() + f * corr_moves4()) / 256 / CORR_GRAIN
     }
 
@@ -931,9 +1019,17 @@ impl Worker {
         let step = diff.clamp(-128, 128) * CORR_GRAIN * share / 256;
         let limit = corr_limit() * CORR_GRAIN;
         for slot in self.corr_slots(pos, ply) {
-            let e = &mut self.hist.corr[slot];
-            *e = (*e as i32 + step - *e as i32 * step.abs() / limit).clamp(-limit, limit) as i16;
+            let e = &self.hist.corr[slot];
+            let v = e.load(Relaxed) as i32;
+            e.store((v + step - v * step.abs() / limit).clamp(-limit, limit) as i16, Relaxed);
         }
+    }
+
+    /// Let the other threads have their turns (`smp_turns`).
+    #[cold]
+    fn take_turns(&mut self) {
+        self.sh.turns.pass(self.id, false);
+        self.stopped |= self.sh.stop.load(Relaxed);
     }
 
     fn check_stop(&mut self) {
@@ -1043,6 +1139,9 @@ impl Worker {
         if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
+        if smp_turns() != 0 && self.nodes % smp_turns() as u64 == 0 && self.sh.nodes.len() > 1 {
+            self.take_turns();
+        }
         if self.stopped {
             return 0;
         }
@@ -1075,6 +1174,8 @@ impl Worker {
                 return e.score;
             }
         }
+        #[cfg(feature = "smp-stats")]
+        self.log.visit(pos.table_key(), 0, self.nodes);
 
         let (raw_eval, static_eval);
         let mut best;
@@ -1192,7 +1293,21 @@ impl Worker {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn search(
+    #[cfg(feature = "smp-stats")]
+    fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
+        let at = self.log.visits.len();
+        let score = self.search_node(pos, alpha, beta, depth, ply, cut_node);
+        self.log.leave(at, self.nodes);
+        score
+    }
+
+    #[cfg(not(feature = "smp-stats"))]
+    #[inline(always)]
+    fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
+        self.search_node(pos, alpha, beta, depth, ply, cut_node)
+    }
+
+    fn search_node(
         &mut self,
         pos: &Position,
         mut alpha: i32,
@@ -1208,6 +1323,9 @@ impl Worker {
         self.nodes += 1;
         if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
             self.check_stop();
+        }
+        if smp_turns() != 0 && self.nodes % smp_turns() as u64 == 0 && self.sh.nodes.len() > 1 {
+            self.take_turns();
         }
         if self.stopped {
             return 0;
@@ -1262,7 +1380,7 @@ impl Worker {
                     if hash_main() != 0 {
                         let threats = Danger::new(pos).by_any;
                         let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hash_main() / 100;
-                        learn(&mut self.hist.main[main_index(pos.stm, threats, tt_move)], bonus);
+                        learn(&self.hist.main[main_index(pos.stm, threats, tt_move)], bonus);
                     }
                 }
                 // The opponent's quiet move that allowed the cut was a poor
@@ -1281,6 +1399,10 @@ impl Worker {
                 }
                 return e.score;
             }
+        }
+        #[cfg(feature = "smp-stats")]
+        if !testing {
+            self.log.visit(pos.table_key(), depth, self.nodes);
         }
 
         // ----- Where the node stands -----
@@ -1341,7 +1463,7 @@ impl Worker {
             // was probably a good one, whatever the search later says.
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
                 let bonus = (-hist_swing() * swing).clamp(-1200, 1200);
-                learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+                learn(&self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             }
             // A move spared much effort that did not hurt its side deserves
             // some of it back; one that did hurt deserves less still.
@@ -1607,7 +1729,7 @@ impl Worker {
                 own += eff_tt_noisy() * tt_noisy as i32;
                 own -= eff_killer() * (mv == killer) as i32;
             } else {
-                hist = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
+                hist = hist_entry(self.hist.capt, capt_index(pos, at.danger.by_any, mv));
                 own -= hist * PLY / eff_hist_noisy();
                 own -= eff_recapture() * (previous.mv.is_noisy() && previous.mv.to() == mv.to()) as i32;
             }
@@ -1807,8 +1929,8 @@ impl Worker {
         {
             let bonus = (previous.number * upset_step()).min(upset_max());
             let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
-            learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
-            learn(&mut self.hist.pawn[previous.pawns + pt], bonus * pawn_rate() / 128);
+            learn(&self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+            learn(&self.hist.pawn[previous.pawns + pt], bonus * pawn_rate() / 128);
             let rows = self.cont_rows(ply - 1);
             self.learn_cont(pt, &rows, bonus);
         }
@@ -1828,12 +1950,16 @@ impl Worker {
                 }
             } else {
                 let bonus = lesson(capt_mult(), capt_sub(), capt_max());
-                learn(&mut self.hist.capt[capt_index(pos, at.danger.by_any, best_move)], bonus);
+                learn(&self.hist.capt[capt_index(pos, at.danger.by_any, best_move)], bonus);
             }
             let malus = lesson(capt_mult(), capt_sub(), capt_max());
             for &n in &noisies[..n_noisies] {
-                learn(&mut self.hist.capt[capt_index(pos, at.danger.by_any, n)], -malus);
+                learn(&self.hist.capt[capt_index(pos, at.danger.by_any, n)], -malus);
             }
+        }
+        #[cfg(feature = "smp-stats")]
+        if !testing {
+            self.log.node(depth, best_score >= beta, tried, in_check, best_score, raw_eval, static_eval, alpha_before, beta);
         }
 
         if !testing {
@@ -1849,13 +1975,17 @@ impl Worker {
             self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, depth, bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.
-            if !in_check
-                && !best_move.is_noisy()
-                && !(bound == BOUND_LOWER && best_score <= static_eval)
-                && !(bound == BOUND_UPPER && best_score >= static_eval)
-                && best_score.abs() < MATE_IN_MAX
-            {
-                self.learn_correction(pos, ply, best_score - static_eval, depth);
+            if !in_check && !best_move.is_noisy() && best_score.abs() < MATE_IN_MAX {
+                // Threads that share the tables may all have met the same
+                // error: each then answers only what is left of it.
+                let held = if f_smp_fresh() != 0 && self.sh.common.is_some() {
+                    self.adjusted(pos, raw_eval, self.correction(pos, ply))
+                } else {
+                    static_eval
+                };
+                if !(bound == BOUND_LOWER && best_score <= held) && !(bound == BOUND_UPPER && best_score >= held) {
+                    self.learn_correction(pos, ply, best_score - held, depth);
+                }
             }
         }
         best_score
@@ -1871,11 +2001,11 @@ impl Worker {
         self.stopped = false;
         self.nmp_min_ply = 0;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
-        self.hist.low.fill(0);
+        wipe(self.hist.low);
         self.null_floor = 0;
         if hist_keep() < 100 {
-            for e in &mut self.hist.main {
-                *e = (*e as i32 * hist_keep() / 100) as i16;
+            for e in self.hist.main {
+                e.store((e.load(Relaxed) as i32 * hist_keep() / 100) as i16, Relaxed);
             }
         }
         if let Some(net) = nnue::network() {
@@ -1994,6 +2124,8 @@ impl Worker {
             result.score = score;
             result.depth = depth;
 
+            #[cfg(feature = "smp-stats")]
+            self.log.finished.push((depth, self.nodes, self.start.elapsed().as_micros() as u64, result.best, score));
             if main {
                 if !limits.silent {
                     self.print_info(depth, score, "", &self.pv[..self.pv_len[0]]);
@@ -2088,6 +2220,10 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
     for n in &sh.nodes {
         n.store(0, Relaxed);
     }
+    let turns = smp_turns() != 0 && workers.len() > 1;
+    if turns {
+        sh.turns.deal();
+    }
     let (main, helpers) = workers.split_first_mut().unwrap();
     let result = std::thread::scope(|scope| {
         for h in helpers {
@@ -2095,7 +2231,15 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
             let helper_limits = Limits { silent: true, ..Limits::default() };
             std::thread::Builder::new()
                 .stack_size(16 << 20)
-                .spawn_scoped(scope, move || h.iterate(pos, &helper_limits))
+                .spawn_scoped(scope, move || {
+                    if turns {
+                        h.sh.turns.wait(h.id);
+                    }
+                    h.iterate(pos, &helper_limits);
+                    if turns {
+                        h.sh.turns.pass(h.id, true);
+                    }
+                })
                 .unwrap();
         }
         let result = main.iterate(pos, limits);
@@ -2104,6 +2248,9 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         sh.stop.store(true, Relaxed);
+        if turns {
+            sh.turns.pass(0, true);
+        }
         answer(&SearchResult { nodes: sh.total_nodes(), ..result });
         result
     });
@@ -2125,9 +2272,9 @@ mod tests {
             seed ^= seed << 17;
             seed
         };
-        let mut w = Worker::new(0, Shared::new(1, 1));
-        for table in [&mut w.hist.main[..], &mut w.hist.pawn[..], &mut w.hist.cont[..]] {
-            table.iter_mut().for_each(|e| *e = (next() % (2 * HIST_MAX as u64 + 1)) as i16 - HIST_MAX as i16);
+        let w = Worker::new(0, Shared::new(1, 1));
+        for table in [w.hist.main, w.hist.pawn, w.hist.cont] {
+            table.iter().for_each(|e| e.store((next() % (2 * HIST_MAX as u64 + 1)) as i16 - HIST_MAX as i16, Relaxed));
         }
         let mut scored = 0;
         for _ in 0..200 {

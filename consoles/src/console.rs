@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 pub use crate::platform::nanos;
 
-struct Look {
+pub struct Look {
     /// The panel's screen as it was when the search began, and all others.
     screens: Vec<Canvas>,
     start: u64,

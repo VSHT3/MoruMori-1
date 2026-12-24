@@ -37,6 +37,9 @@ impl Instant {
     pub fn elapsed(&self) -> Duration {
         Duration::from_nanos(nanos().saturating_sub(self.0))
     }
+    pub fn saturating_duration_since(&self, earlier: Instant) -> Duration {
+        Duration::from_nanos(self.0.saturating_sub(earlier.0))
+    }
 }
 
 /// A 64-bit number with the face of an atomic one, for processors that have

@@ -163,6 +163,9 @@ class Belief:
     MEAN_SD = 2.0
     FADE_SD = 0.1
     DRIFTS = (0.05, 0.5, 1, 2)
+    # Small rules rarely give each other more than a part of what they are worth
+    # alone, and the games can hardly tell: U is thought to be about this.
+    BETWEEN_SCALE = 0.3
     SPREADS = (0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 7)
     BETWEEN = (0, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.75, 1, 1.5, 2.5)
 
@@ -174,16 +177,22 @@ class Belief:
         # d_i once there are two clocks.
         x = np.column_stack([x, z.sum(1)] + [x * shorter[:, None]] * bool(shorter.any()))
         width = x.shape[1]
-        # The g_ij are turned so that their columns do not overlap; their prior stays the same.
-        size, self.turn = np.linalg.eigh(z.T @ z)
-        size = size.clip(0)
-        cross, right_z = x.T @ z @ self.turn, self.turn.T @ (z.T @ y)
+        # The columns of the g_ij hardly overlap, and what the games say of one
+        # g_ij is little beside its prior: taken as orthogonal. Only the weight
+        # of each U feels the overlap of so many; it gets the next term of the
+        # expansion in U^2 (`overlap`), its trace from random vectors.
+        size, cross, right_z = (z ** 2).sum(0), x.T @ z, z.T @ y
+        alone = z.T @ (y - x @ np.linalg.lstsq(x, y, rcond=None)[0])
+        probes = np.random.default_rng(1).choice(np.array([-1, 1], z.dtype), (len(y), 32))
+        square = ((z @ (z.T @ probes)) ** 2).sum() / probes.shape[1]
+        overlap = (square - size @ size) / 4 - (((z @ alone) ** 2).sum() - size @ alone ** 2) / 2
         gram, right_x = x.T @ x, x.T @ y
         self.cross, parts, logs = cross, [], []
         for between in self.BETWEEN:
             var = between ** 2 / (1 + between ** 2 * size)
             left, h = gram - cross * var @ cross.T, right_x - cross @ (var * right_z)
-            base = right_z @ (var * right_z) - np.log1p(between ** 2 * size).sum()
+            base = right_z @ (var * right_z) - np.log1p(between ** 2 * size).sum() + 2 * var.mean() ** 2 * overlap
+            base -= 2 * between / self.BETWEEN_SCALE
             for spread, drift in itertools.product(self.SPREADS, self.DRIFTS if width > k + 1 else self.DRIFTS[:1]):
                 prior = np.diag([spread ** 2] * k + [self.FADE_SD ** 2] + [drift ** 2] * (width - k - 1))
                 prior[:k, :k] += self.MEAN_SD ** 2
@@ -196,13 +205,13 @@ class Belief:
         w[w < 1e-3 * w.sum()] = 0
         self.parts = [(p, *part) for p, part in zip(w / w.sum(), parts) if p > 0]
         b, g = (sum(part[0] * part[i] for part in self.parts) for i in (6, 7))
-        self.mean = np.concatenate([b[:k], self.turn @ g + b[k]])
+        self.mean = np.concatenate([b[:k], g + b[k]])
 
     def of(self, c):
         """Mean and standard deviation of the sum of c times the effects."""
         import numpy as np
         k, cx = self.k, np.zeros(len(self.cross))
-        cx[:k + 1], cz = np.append(c[:k], c[k:].sum()), self.turn.T @ c[k:]
+        cx[:k + 1], cz = np.append(c[:k], c[k:].sum()), c[k:]
         mean = square = 0.0
         for p, _, _, _, var, cov, b, g in self.parts:
             m, v = cx @ b + cz @ g, cx - self.cross @ (var * cz)
@@ -259,7 +268,7 @@ def judge(plus, minus, share, y, shorter, cost, seed=1):
         if part.any():
             _, _, left = least_squares(x[part], y[part])
             scale[part] = math.sqrt(left @ left / (part.sum() - x.shape[1]))
-    x, z, y = x / scale[:, None], z / scale[:, None], y / scale
+    x, z, y = x / scale[:, None], (z / scale[:, None]).astype(np.float32), y / scale
     b, se, left = least_squares(x, y)
     belief = Belief(x, z, y, shorter)
     on = best_set(belief.mean, cost, share, np.random.default_rng(seed))
@@ -366,9 +375,10 @@ def analyse(a):
     sure = np.array([t[0] - speed[i] > cost[i] and t[0] > 1.645 * t[1] for i, t in enumerate(table)])
     show("Only those with P > 0.95", sure)
     if a.plan:
-        # For a second run: around this set, without the switches that hardly can be worth their time.
+        # For a second run: around this set, without the switches that are worth nothing with a
+        # chance of 7 in 10. They would not make the others less exact, but keep worse company.
         lost = [names[i] for i, (m, sd, _) in enumerate(table)
-                if not on[i] and (cost[i] > a.least or m - speed[i] + 1.28 * sd < 0)]
+                if not on[i] and (cost[i] > a.least or m - speed[i] + 0.5 * sd < 0)]
         gain, sd = belief.of(gain_row(on, share))
         Path(a.plan).write_text(json.dumps(dict(on=[n for n, v in zip(names, on) if v], out_of_play=lost, pairs=n,
                                                 gain=gain - speed @ on, sd=sd), indent=1))

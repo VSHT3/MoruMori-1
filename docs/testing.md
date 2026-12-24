@@ -72,8 +72,9 @@ A net is `-` (the one bundled at that ref), an https URL, or a local file,
 which `dispatch` uploads to the `nets-test` prerelease. `combine` prints the
 summed pentanomial, Elo and normalised Elo with 95% intervals and the SPRT
 LLR exactly as fastchess's `model=normalized` computes them. Each shard's
-artifact holds its PGN, the fastchess log and a `summary.json` (results,
-rates, CPU, time losses). Shards of one run play disjoint openings while
+artifact holds its PGN, the fastchess log, a `setup.json` (what played: builds,
+networks, clock, rates; written before the first game, so a cancelled shard has
+it too) and a `summary.json` (the same with results and time losses). Shards of one run play disjoint openings while
 `shards x pairs` is at most 8192; each run shuffles the book by its own
 seed (the run id, unless `--seed` is given), so `combine` can add runs. It
 refuses runs that are not the same match (builds, networks, clock, threads,

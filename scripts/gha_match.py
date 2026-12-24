@@ -11,6 +11,7 @@
   scripts/gha_match.py tally [--elo0 0 --elo1 20] LOG ...
   scripts/gha_match.py speed-ratio NEW BASE ...   (run by each shard and each host of lane 2)
   scripts/gha_match.py played PGN ...
+  scripts/gha_match.py setup ...         (run by the workflow in each shard, before its first game)
   scripts/gha_match.py summarize ...     (run by the workflow in each shard)
 
 dispatch starts the workflow (one job per shard, each playing `pairs` game
@@ -253,7 +254,24 @@ def tally_cmd(a):
     report(ptnml, a.elo0, a.elo1, a.cap)
 
 
-# Workflow side: one shard's summary.
+# Workflow side: one shard's setup and summary.
+
+def setup(a):
+    """What a shard plays, written before its first game: a shard that is
+    cancelled still says it."""
+    out = {
+        "name": a.name, "run_id": a.run_id, "shard": a.shard, "shards": a.shards,
+        "pairs_requested": a.pairs, "opening_start": a.start, "seed": a.seed, "tc": a.tc, "hash": a.hash,
+        "threads": a.threads, "clock": a.clock, "rate": a.rate,
+        "new": {"ref": a.new_ref, "sha": a.new_sha, "net": a.new_net, "bench": a.new_bench,
+                "nps": a.new_nps, "node_time": a.new_rate},
+        "base": {"ref": a.base_ref, "sha": a.base_sha, "net": a.base_net, "bench": a.base_bench,
+                 "nps": a.base_nps, "node_time": a.base_rate},
+        "cpu": a.cpu, "nproc": a.nproc, "concurrency": a.concurrency,
+    }
+    with open(a.out, "w") as f:
+        json.dump(out, f, indent=1)
+
 
 def summarize(a):
     log = open(a.log, encoding="utf-8", errors="replace").read()
@@ -261,7 +279,8 @@ def summarize(a):
     ptnml = re.findall(r"Ptnml\(0-2\): \[(\d+), (\d+), (\d+), (\d+), (\d+)\]", log)
     if not games or not ptnml:
         sys.exit(f"{a.log}: no final result from fastchess")
-    if a.clock == "real":  # played in tenths, each with a result of its own
+    out = json.load(open(a.setup))
+    if out["clock"] == "real":  # played in tenths, each with a result of its own
         n, w, l, d = (sum(map(int, column)) for column in zip(*games))
         ptnml = [[sum(map(int, column)) for column in zip(*ptnml)]]
         if (ptnml[0], w, l, d) != tally([a.log])[:4]:
@@ -278,18 +297,10 @@ def summarize(a):
             loser = tag.get("White") if tag.get("Result") == "0-1" else tag.get("Black")
             if loser in time_losses:
                 time_losses[loser] += 1
-    out = {
-        "name": a.name, "run_id": a.run_id, "shard": a.shard, "shards": a.shards,
-        "pairs_requested": a.pairs, "opening_start": a.start, "seed": a.seed, "tc": a.tc, "hash": a.hash,
-        "threads": a.threads, "clock": a.clock,
-        "new": {"ref": a.new_ref, "sha": a.new_sha, "net": a.new_net, "bench": a.new_bench,
-                "nps": a.new_nps, "node_time": a.new_rate},
-        "base": {"ref": a.base_ref, "sha": a.base_sha, "net": a.base_net, "bench": a.base_bench,
-                 "nps": a.base_nps, "node_time": a.base_rate},
+    out |= {
         "games": n, "wins": w, "losses": l, "draws": d,
         "ptnml": [int(x) for x in ptnml[-1]], "time_losses": time_losses,
-        "rate": a.rate, "speed_played": played([a.pgn]) if os.path.exists(a.pgn) else None,
-        "cpu": a.cpu, "nproc": a.nproc, "concurrency": a.concurrency, "seconds": json.loads(a.seconds),
+        "speed_played": played([a.pgn]) if os.path.exists(a.pgn) else None, "seconds": json.loads(a.seconds),
     }
     with open(a.out, "w") as f:
         json.dump(out, f, indent=1)
@@ -642,8 +653,8 @@ def combine(a):
     for run in a.run_ids:
         info = json.loads(gh("run", "view", str(run), "--json", "displayTitle,conclusion"))
         planned, pairs, threads, clock = plan_of(info["displayTitle"])
-        # The refs and the clock stand in the title too: a shard cut off has no
-        # summary that would say them.
+        # The refs and the clock stand in the title too: a shard cut off before
+        # there was a setup.json says nothing else.
         what = re.sub(r"^match [^:]*: |( \d+T)?( real)? \d+x\d+$", "", info["displayTitle"])
         kinds.setdefault(f"{what}, {kind(threads, clock)}", f"run {run}")
         cap += planned * pairs
@@ -652,7 +663,7 @@ def combine(a):
             subprocess.run(["gh", "run", "download", str(run), "--pattern", "shard-*", "--dir", tmp], check=True)
             for log in sorted(glob.glob(os.path.join(tmp, "shard-*", "fastchess.log"))):
                 here = os.path.dirname(log)
-                summary = os.path.join(here, "summary.json")
+                summary, begun = os.path.join(here, "summary.json"), os.path.join(here, "setup.json")
                 broken += len(re.findall(rf"^Finished game .*(?:{BROKEN})",
                                          open(log, encoding="utf-8", errors="replace").read(), re.M))
                 if os.path.exists(summary):
@@ -663,21 +674,23 @@ def combine(a):
                     continue
                 ptnml, w, l, d, forfeits = tally([log])  # cancelled while it played
                 if w + l + d:
-                    shards.append({"ptnml": ptnml, "wins": w, "losses": l, "draws": d, "games": w + l + d,
+                    shards.append((json.load(open(begun)) if os.path.exists(begun) else {}) |
+                                  {"ptnml": ptnml, "wins": w, "losses": l, "draws": d, "games": w + l + d,
                                    "forfeits": forfeits})
     if len(kinds) > 1:
         sys.exit("not added up, these are different matches: "
                  + "; ".join(f"{how} ({where})" for how, where in kinds.items()))
     if not shards:
         sys.exit("no games found")
-    whole = [s for s in shards if "new" in s]
-    for s in whole[1:]:
-        differ = [k for k, v in match_of(s).items() if v != match_of(whole[0])[k]]
+    whole = [s for s in shards if "time_losses" in s]
+    known = [s for s in shards if "new" in s]  # the whole ones, and those cut off that have a setup.json
+    for s in known[1:]:
+        differ = [k for k, v in match_of(s).items() if v != match_of(known[0])[k]]
         if differ:
             sys.exit(f"not added up, these are different matches: {', '.join(differ)} of run {s['run_id']} shard {s['shard']} "
-                     f"and run {whole[0]['run_id']} shard {whole[0]['shard']}")
-    if whole:
-        first = whole[0]
+                     f"and run {known[0]['run_id']} shard {known[0]['shard']}")
+    if known:
+        first = known[0]
         print(f"{first['name']}: new {first['new']['ref']} ({first['new']['sha'][:10]}, net {first['new']['net']}) vs "
               f"base {first['base']['ref']} ({first['base']['sha'][:10]}, net {first['base']['net']}), "
               f"{clock} clock {first['tc']}, Hash {first['hash']}" + (f", {threads} threads" if threads > 1 else ""))
@@ -777,16 +790,21 @@ def main():
     o.add_argument("pgns", nargs="+")
     o.set_defaults(func=played_cmd)
 
-    z = sub.add_parser("summarize", help="(workflow) one shard's summary.json")
-    for k in ("log", "pgn", "out", "name", "run-id", "tc", "seed", "cpu", "seconds",
+    b = sub.add_parser("setup", help="(workflow) one shard's setup.json, before its first game")
+    for k in ("out", "name", "run-id", "tc", "seed", "cpu",
               "new-ref", "new-sha", "new-net", "base-ref", "base-sha", "base-net"):
-        z.add_argument(f"--{k}", required=True)
+        b.add_argument(f"--{k}", required=True)
     for k in ("shard", "shards", "pairs", "start", "hash", "nproc", "concurrency",
               "new-bench", "new-nps", "new-rate", "base-bench", "base-nps", "base-rate"):
-        z.add_argument(f"--{k}", required=True, type=int)
-    z.add_argument("--threads", type=int, default=1)
-    z.add_argument("--clock", choices=("node", "real"), default="node")
-    z.add_argument("--rate", choices=("games", "bench", "equal", "none"), default="bench")
+        b.add_argument(f"--{k}", required=True, type=int)
+    b.add_argument("--threads", type=int, default=1)
+    b.add_argument("--clock", choices=("node", "real"), default="node")
+    b.add_argument("--rate", choices=("games", "bench", "equal", "none"), default="bench")
+    b.set_defaults(func=setup)
+
+    z = sub.add_parser("summarize", help="(workflow) one shard's summary.json: its setup and its results")
+    for k in ("setup", "log", "pgn", "out", "seconds"):
+        z.add_argument(f"--{k}", required=True)
     z.set_defaults(func=summarize)
 
     a = p.parse_args()

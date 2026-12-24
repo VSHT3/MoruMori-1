@@ -274,6 +274,16 @@ jobs:
           echo "BASE_RATE=$BASE_RATE" >> "$GITHUB_ENV"
           [[ $THREADS == 1 ]] || WORDS="$THREADS threads $WORDS"
           echo "NodeTime new $NEW_RATE base $BASE_RATE; openings $START..$(( START + PAIRS - 1 )) of seed $SEED"
+          # Written before the first game, so that a shard that is cancelled
+          # still says what played in it.
+          python3 lane/scripts/gha_match.py setup \
+            --out "$OUT/setup.json" --name "$NAME" --run-id "$GITHUB_RUN_ID" --tc "$TC" --seed "$SEED" \
+            --cpu "$CPU" --nproc "$NPROC" --concurrency "$GAMES_AT_ONCE" --threads "$THREADS" --clock "$CLOCK" --rate "$RATE" \
+            --shard "$SHARD" --shards "$SHARDS" --pairs "$PAIRS" --start "$START" --hash "$HASH_MB" \
+            --new-ref "$NEW_REF" --new-sha "$(git -C new rev-parse HEAD)" --new-net "$NEW_NET" \
+            --new-bench "$NEW_BENCH" --new-nps "$NEW_NPS" --new-rate "$NEW_RATE" \
+            --base-ref "$BASE_REF" --base-sha "$(git -C base rev-parse HEAD)" --base-net "$BASE_NET" \
+            --base-bench "$BASE_BENCH" --base-nps "$BASE_NPS" --base-rate "$BASE_RATE"
           # play FIRST COUNT: that many pairs from line FIRST of the shuffled
           # book, appended to the log and the PGN.
           cat > "$RUNNER_TEMP/play" <<'END'
@@ -341,15 +351,9 @@ jobs:
         run: pkill -9 -x fastchess || true
       - name: Summary
         run: |
-          python3 lane/scripts/gha_match.py summarize --log "$OUT/fastchess.log" --pgn "$OUT/games.pgn" \
-            --out "$OUT/summary.json" --name "$NAME" --run-id "$GITHUB_RUN_ID" --tc "$TC" --seed "$SEED" \
-            --cpu "$CPU" --nproc "$NPROC" --concurrency "$GAMES_AT_ONCE" --threads "$THREADS" --clock "$CLOCK" --rate "$RATE" \
-            --seconds "{\"setup\": $((T1 - T0)), \"build\": $((T2 - T1)), \"bench\": $((T3 - T2)), \"games\": $((T4 - T3))}" \
-            --shard "$SHARD" --shards "$SHARDS" --pairs "$PAIRS" --start "$START" --hash "$HASH_MB" \
-            --new-ref "$NEW_REF" --new-sha "$(git -C new rev-parse HEAD)" --new-net "$NEW_NET" \
-            --new-bench "$NEW_BENCH" --new-nps "$NEW_NPS" --new-rate "$NEW_RATE" \
-            --base-ref "$BASE_REF" --base-sha "$(git -C base rev-parse HEAD)" --base-net "$BASE_NET" \
-            --base-bench "$BASE_BENCH" --base-nps "$BASE_NPS" --base-rate "$BASE_RATE"
+          python3 lane/scripts/gha_match.py summarize --setup "$OUT/setup.json" --log "$OUT/fastchess.log" \
+            --pgn "$OUT/games.pgn" --out "$OUT/summary.json" \
+            --seconds "{\"setup\": $((T1 - T0)), \"build\": $((T2 - T1)), \"bench\": $((T3 - T2)), \"games\": $((T4 - T3))}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

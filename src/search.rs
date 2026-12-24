@@ -1533,6 +1533,19 @@ impl Worker {
             }
         }
 
+        // The path expects the node to beat beta or not to. A result that the
+        // table holds from a few plies less, for this same window, is right
+        // about it four times in five where the two disagree.
+        let mut cut_node = cut_node;
+        if f_rhash_type() != 0
+            && !pv_node
+            && let Some(e) = entry
+            && e.depth >= depth - 8
+            && e.settles(alpha, beta)
+        {
+            cut_node = e.score >= beta;
+        }
+
         // ----- Where the node stands -----
         // `static_eval` is the corrected network, `eval` the best estimate
         // once the hash score is taken into account.

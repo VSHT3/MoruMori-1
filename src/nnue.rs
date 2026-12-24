@@ -831,6 +831,8 @@ impl Accumulators {
     /// ply of the position after the move.
     #[inline]
     pub fn push(&mut self, ply: usize, prev: &Position, mv: Move) {
+        #[cfg(feature = "threat-stats")]
+        crate::input_counts::pushed(prev, mv);
         let e = &mut self.stack[ply];
         e.computed = [false; 2];
         e.refresh = [false; 2];

@@ -4,6 +4,8 @@ mod bench;
 mod cpu;
 mod datagen;
 mod eval;
+#[cfg(feature = "threat-stats")]
+mod input_counts;
 mod journal;
 mod nnue;
 mod params;

@@ -11,16 +11,18 @@ testers. If the artifact expires, prepare builds it again.
 Besides the AVX2 executable, the one to hand in and to use when in doubt,
 the workflow makes the same engine for processors with AVX-512, in a ZIP of
 its own. Both pass the same steps on a runner that has the instructions; if
-none could test the AVX-512 one, it is left out. Recipes for two more builds
-stand in the script (`BUILDS`), switched off. On a processor without its
+none could test the AVX-512 one, it is left out. The compiler flags of every
+build stand in the script (`BUILDS`). On a processor without its
 instructions an executable prints one line on its error output and exits
-with code 1 (`src/cpu.rs`). A new network needs its size and bench in the script.
+with code 1 (`src/cpu.rs`). The script checks every package against the size of
+the network and the node count of `bench` (`NETWORK_BYTES`, `BENCH`), so a new
+network or search needs its numbers there.
 
 A ZIP of its own has one static file for Android phones and 64-bit ARM Linux,
 tested alike, also as an emulated old and newer phone; if a step fails it is
 left out. `scripts/phone_bench.sh FILE` measures it on a phone by USB.
 
-`python3 scripts/ccrl.py publish` uploads the tested ZIP to the signed-in
+`python3 scripts/ccrl.py publish` uploads the tested ZIPs to the signed-in
 publisher's separate `MoruMori-1-releases` repository. It creates that
 binary-only repository if needed and verifies the anonymous download
 against the local SHA-256. One publisher per version. Never replace a

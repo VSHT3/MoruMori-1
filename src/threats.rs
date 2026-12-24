@@ -6,7 +6,8 @@
 //! pairs are features: no king as attacker or target, pawns attack only
 //! knights and rooks, bishops and rooks do not target queens. A slider sees
 //! the first piece on each line only. Pawn-against-pawn relations belong to
-//! a separate family (pawn pairs, not built here).
+//! a separate family (pawn pairs, not built here). The inputs and this set of
+//! pairs are Stockfish's idea, which Reckless, PlentyChess and others use too.
 //!
 //! The search records, at every move, only the raw changes of the threat set
 //! (`Delta`: two pieces, two squares, added or removed), independent of any
@@ -645,7 +646,7 @@ pub struct Deltas {
 }
 
 /// Changes are written this many at a time, however few there are.
-const GROUP: usize = if cfg!(avx512) { 16 } else { 4 };
+const GROUP: usize = if cfg!(avx512) { 16 } else { 2 };
 
 impl Deltas {
     pub const fn new() -> Deltas {
@@ -660,9 +661,9 @@ impl Deltas {
 }
 
 /// Write `f(sq)` for every square of `set`, lowest first, to `list` from `n`
-/// on; returns the new length. Most sets have up to four squares, in no
-/// pattern a processor could learn: writing four whatever their number costs
-/// less than a mispredicted loop.
+/// on; returns the new length. Most sets have up to two squares, in no
+/// pattern a processor could learn: writing two whatever their number costs
+/// less than a mispredicted loop, and less than writing four.
 #[inline(always)]
 fn extend(list: &mut [Delta; MAX_DELTAS + GROUP], n: usize, mut set: u64, f: impl Fn(usize) -> u32) -> usize {
     let end = n + set.count_ones() as usize;
@@ -700,7 +701,7 @@ impl Board<'_> {
     fn around(self, list: &mut [Delta; MAX_DELTAS + GROUP], n: usize, piece: usize, sq: usize, r: u64, b: u64, add: bool) -> usize {
         let Board { prev, occ } = self;
         let p = &prev.pieces;
-        let pt = piece % 6;
+        let pt = type_of(piece);
         let m = &MASKS[pt];
         let sign = (add as u32) << 31;
         let knight = knight_attacks(sq);
@@ -726,28 +727,27 @@ impl Board<'_> {
     fn step(self, list: &mut [Delta; MAX_DELTAS + GROUP], mut n: usize, piece: usize, sq: usize, add: bool) -> usize {
         let Board { prev, occ } = self;
         let (r, b) = (rook_attacks(sq, occ), bishop_attacks(sq, occ));
-        if piece % 6 != KING {
+        if type_of(piece) != KING {
             n = self.around(list, n, piece, sq, r, b, add);
         }
         // Lines through `sq`: a slider that sees `sq` sees the first piece
         // beyond it exactly when `sq` is empty.
         let p = &prev.pieces;
         let mut sliders = (b & (p[BISHOP] | p[QUEEN]) | r & (p[ROOK] | p[QUEEN])) & occ;
-        // Two at a time, there or not, as in `extend`.
+        // Mostly none or one: the first is worked out whether it is there or
+        // not, as in `extend`.
         loop {
-            for _ in 0..2 {
-                let s = (sliders.trailing_zeros() & 63) as usize;
-                let beyond = (r | b) & line(s, sq) & occ & !bit(s);
-                let to = (beyond.trailing_zeros() & 63) as usize;
-                let (attacker, target) = (prev.board[s] as usize, prev.board[to] as usize);
-                let threat = ELIGIBLE[attacker & 15] >> (target & 15) & 1 != 0;
-                let keep = (sliders != 0) & (beyond != 0) & threat;
-                // Written either way, counted only if it is a threat.
-                debug_assert!(n < MAX_DELTAS);
-                unsafe { *list.get_unchecked_mut(n) = Delta::new(attacker, s, target, to, !add) };
-                n += keep as usize;
-                sliders &= sliders.wrapping_sub(1);
-            }
+            let s = (sliders.trailing_zeros() & 63) as usize;
+            let beyond = (r | b) & line(s, sq) & occ & !bit(s);
+            let to = (beyond.trailing_zeros() & 63) as usize;
+            let (attacker, target) = (prev.board[s] as usize, prev.board[to] as usize);
+            let threat = ELIGIBLE[attacker & 15] >> (target & 15) & 1 != 0;
+            let keep = (sliders != 0) & (beyond != 0) & threat;
+            // Written either way, counted only if it is a threat.
+            debug_assert!(n < MAX_DELTAS);
+            unsafe { *list.get_unchecked_mut(n) = Delta::new(attacker, s, target, to, !add) };
+            n += keep as usize;
+            sliders &= sliders.wrapping_sub(1);
             if sliders == 0 {
                 return n;
             }
@@ -760,7 +760,7 @@ impl Board<'_> {
     fn replace(self, list: &mut [Delta; MAX_DELTAS + GROUP], n: usize, old: usize, new: usize, sq: usize) -> usize {
         let (r, b) = (rook_attacks(sq, self.occ), bishop_attacks(sq, self.occ));
         let n = self.around(list, n, old, sq, r, b, false);
-        if new % 6 == KING {
+        if type_of(new) == KING {
             return n;
         }
         self.around(list, n, new, sq, r, b, true)
@@ -791,10 +791,16 @@ fn record_by_sets(prev: &Position, mv: Move, out: &mut Deltas) {
     let mut n = b.step(list, 0, piece, from, false);
     b.occ ^= bit(from);
     if mv.is_castle() {
-        let (rook_from, rook_to) = if mv.flag() == KING_CASTLE { (to + 1, to - 1) } else { (to - 2, to + 1) };
+        let (rook_from, rook_to) = prev.castling_rook(mv);
         let rook = us * 6 + ROOK;
         n = b.step(list, n, rook, rook_from, false);
         b.occ ^= bit(rook_from);
+        // In Chess960 one of the two may come to where the other stood.
+        let bare;
+        if prev.apart != 0 {
+            bare = prev.without_castlers(mv);
+            b.prev = &bare;
+        }
         n = b.step(list, n, piece, to, true);
         b.occ ^= bit(to);
         n = b.step(list, n, rook, rook_to, true);
@@ -1205,6 +1211,14 @@ pub(crate) mod tests {
         "1k1r4/pp1b1R2/3q2pp/4p3/2B5/4Q3/PPP2B2/2K5 b - - 0 1",
         "r1bq1rk1/pppp1Npp/2n2n2/2b1p3/2B1P3/8/PPPP1PPP/RNBQK2R b KQ - 0 6",
         "8/P1k5/8/8/8/8/1p3K2/8 w - - 0 1",
+        // Chess960 castling: king and rook change places, one of them stays,
+        // both go to one side, or far across the board.
+        "rnbqbkrn/pppppppp/8/8/8/8/PPPPPPPP/RNBQBKRN w GAga - 0 1",
+        "rnbqn1kr/ppppbppp/4p3/8/8/4P3/PPPPBPPP/RNBQN1KR w HAha - 0 1",
+        "qrk1nnrb/ppp1pppp/3b4/3p4/3P4/3B4/PPP1PPPP/QRK1NNRB w GBgb - 0 1",
+        "rk2nqrb/pppp1ppp/1b2pn2/8/8/1B2PN2/PPPP1PPP/RK2NQRB w GAga - 0 1",
+        "rkr3nb/pp1p1ppp/2n1p3/2p3q1/2P3Q1/2N1P3/PP1P1PPP/RKR3NB w CAca - 0 1",
+        "r3qkr1/pb1n1ppp/1p1bpn2/2pp4/2PP4/1P1BPN2/PB1N1PPP/R3QKR1 b GAga - 0 1",
     ];
 
     /// The set kept up to date from the recorded changes equals the set

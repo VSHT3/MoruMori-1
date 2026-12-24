@@ -59,6 +59,9 @@ pub struct Engine {
     multi_pv: usize,
     /// Show the chances to win, draw and lose (UCI `UCI_ShowWDL`).
     show_wdl: bool,
+    /// Play Chess960 (UCI `UCI_Chess960`): KQkq in a FEN mean the outermost
+    /// rooks, and castling is written as the king taking its rook.
+    chess960: bool,
 }
 
 impl Engine {
@@ -83,6 +86,7 @@ impl Engine {
             running: None,
             multi_pv: 1,
             show_wdl: false,
+            chess960: false,
         }
     }
 
@@ -182,7 +186,7 @@ impl Engine {
 
     pub fn set_position(&mut self, fen: &str, moves: &[&str]) -> Result<(), String> {
         self.halt();
-        let mut pos = Position::from_fen(fen)?;
+        let mut pos = Position::read_fen(fen, self.chess960)?;
         let mut history = Vec::with_capacity(moves.len() + 64);
         for m in moves {
             let mv = pos.parse_move(m).ok_or_else(|| format!("illegal move '{m}'"))?;
@@ -207,6 +211,7 @@ impl Engine {
         *self.shared.hit.lock().unwrap() = None;
         limits.multi_pv = self.multi_pv;
         limits.show_wdl = self.show_wdl;
+        limits.chess960 = self.chess960;
         let clock = self.node_clock(&mut limits);
         if clock.is_none() {
             self.gui.go(&self.pos, &mut limits);
@@ -227,10 +232,13 @@ impl Engine {
                     if let Some((clock, inc, rate)) = clock {
                         clock.fetch_add(inc as i64 - (result.nodes / rate) as i64, Relaxed);
                     }
+                    let best = pos.uci(result.best, limits.chess960);
                     if result.ponder.is_none() {
-                        println!("bestmove {}", result.best.to_uci());
+                        println!("bestmove {best}");
                     } else {
-                        println!("bestmove {} ponder {}", result.best.to_uci(), result.ponder.to_uci());
+                        let mut next = pos;
+                        next.make(result.best);
+                        println!("bestmove {best} ponder {}", next.uci(result.ponder, limits.chess960));
                     }
                     answer = (result.best, start.elapsed().as_millis() as u64);
                 });
@@ -444,14 +452,17 @@ fn parse_go(tokens: &[&str], overhead: u64) -> Limits {
         let value = tokens.get(i + 1).and_then(|s| s.parse::<i64>().ok());
         // Clocks can be reported as negative; treat that as nothing left.
         let ms = value.map(|v| v.max(0) as u64);
+        // Some apps say "no clock" with the largest number there is: 2^40 ms
+        // are 34 years, and leave the time management room to multiply.
+        let clock = ms.map(|v| v.min(1 << 40));
         let mut used_value = true;
         match tokens[i] {
-            "wtime" => limits.time[WHITE] = ms,
-            "btime" => limits.time[BLACK] = ms,
-            "winc" => limits.inc[WHITE] = ms.unwrap_or(0),
-            "binc" => limits.inc[BLACK] = ms.unwrap_or(0),
+            "wtime" => limits.time[WHITE] = clock,
+            "btime" => limits.time[BLACK] = clock,
+            "winc" => limits.inc[WHITE] = clock.unwrap_or(0),
+            "binc" => limits.inc[BLACK] = clock.unwrap_or(0),
             "movestogo" => limits.movestogo = ms.filter(|&n| n > 0),
-            "movetime" => limits.movetime = ms,
+            "movetime" => limits.movetime = clock,
             "depth" => limits.depth = value.map(|v| v.clamp(1, MAX_PLY as i64) as i32),
             "mate" => limits.mate = value.map(|v| v.clamp(1, MAX_PLY as i64 / 2) as i32),
             "nodes" => limits.nodes = ms.filter(|&n| n > 0),
@@ -481,21 +492,36 @@ fn searchmoves(tokens: &[&str], pos: &Position) -> Vec<Move> {
     moves
 }
 
-fn perft_divide(pos: &Position, depth: u32) {
+fn perft_divide(pos: &Position, depth: u32, chess960: bool) {
     let start = std::time::Instant::now();
     let mut total = 0;
     for &m in pos.legal_moves().as_slice() {
         let mut next = *pos;
         next.make(m);
         let n = if depth <= 1 { 1 } else { next.perft(depth - 1) };
-        println!("{}: {n}", m.to_uci());
+        println!("{}: {n}", pos.uci(m, chess960));
         total += n;
     }
     let secs = start.elapsed().as_secs_f64().max(1e-9);
     println!("\nNodes searched: {total} ({:.0} nps)", total as f64 / secs);
 }
 
+/// An app that crashes or is closed takes our output with it. `println!` then
+/// panics, and the system would report a crash of the engine: end quietly
+/// instead, for there is nobody left to play for.
+fn end_with_the_app() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let said = info.payload().downcast_ref::<String>();
+        if said.is_some_and(|s| s.starts_with("failed printing to stdout")) {
+            std::process::exit(0);
+        }
+        usual(info);
+    }));
+}
+
 pub fn run() {
+    end_with_the_app();
     let mut engine = Engine::new(1, 1);
     engine.ask(DEFAULT_HASH, 1);
     for line in std::io::stdin().lock().split(b'\n') {
@@ -515,6 +541,7 @@ pub fn run() {
                 println!("option name MultiPV type spin default 1 min 1 max {MOST_LINES}");
                 println!("option name Ponder type check default false");
                 println!("option name UCI_ShowWDL type check default false");
+                println!("option name UCI_Chess960 type check default false");
                 println!("option name EvalFile type string default <built-in>");
                 println!("option name NodeTime type spin default 0 min 0 max 100000");
                 #[cfg(feature = "tune")]
@@ -546,6 +573,12 @@ pub fn run() {
                 }
                 if name == "uci_showwdl" {
                     engine.show_wdl = value.eq_ignore_ascii_case("true");
+                    continue;
+                }
+                // Counts from the next `position` on: the present board stays as it was read.
+                if name == "uci_chess960" {
+                    engine.halt();
+                    engine.chess960 = value.eq_ignore_ascii_case("true");
                     continue;
                 }
                 if name == "evalfile" {
@@ -589,7 +622,7 @@ pub fn run() {
                 if tokens.get(1) == Some(&"perft") {
                     engine.halt();
                     let depth = tokens.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
-                    perft_divide(&engine.pos, depth);
+                    perft_divide(&engine.pos, depth, engine.chess960);
                 } else {
                     let mut limits = parse_go(&tokens[1..], engine.overhead);
                     limits.searchmoves = searchmoves(&tokens[1..], &engine.pos);
@@ -605,6 +638,9 @@ pub fn run() {
                 engine.halt();
                 print!("{}", engine.pos.pretty());
                 println!("fen {}\nkey {:016x}", engine.pos.fen(), engine.pos.hash);
+                if engine.pos.apart != 0 {
+                    println!("x-fen {}", engine.pos.x_fen());
+                }
             }
             "eval" => {
                 engine.halt();
@@ -670,6 +706,19 @@ mod tests {
 
     const CLOCKS: [(i64, i64, u64); 5] =
         [(60_000, 1000, 0), (30_000, 500, 0), (10_000, 100, 0), (180_000, 0, 0), (60_000, 0, 40)];
+
+    /// The largest numbers an app can send, and nonsense, still give a limit.
+    #[test]
+    fn a_clock_without_end_does_not_overflow() {
+        for time in ["9223372036854775807", "4611686018427387904", "0", "-1"] {
+            for more in ["", " movestogo 40", " movestogo 1", " winc 9223372036854775807"] {
+                let line = format!("wtime {time} btime {time}{more}");
+                let limits = parse_go(&line.split(' ').collect::<Vec<_>>(), DEFAULT_OVERHEAD);
+                let (soft, hard) = limits.budget(WHITE).unwrap();
+                assert!(hard >= 1 && soft <= 1 << 41, "{line}: {soft} {hard}");
+            }
+        }
+    }
 
     #[test]
     fn a_fast_gui_changes_nothing() {
@@ -769,5 +818,45 @@ mod tests {
             gui.go(&pos, &mut limits);
             assert_eq!(limits.gui_cost > 0, name == "a slow GUI", "{name}");
         }
+    }
+
+    /// Every number of `go` lands in its own place.
+    #[test]
+    fn go_is_read_word_by_word() {
+        let words = "go wtime 1 btime 2 winc 3 binc 4 movestogo 5 movetime 6 depth 7 mate 8 nodes 9";
+        let l = parse_go(&words.split(' ').collect::<Vec<_>>(), 10);
+        assert_eq!((l.time, l.inc, l.movestogo), ([Some(1), Some(2)], [3, 4], Some(5)));
+        assert_eq!((l.movetime, l.depth, l.mate, l.nodes, l.overhead), (Some(6), Some(7), Some(8), Some(9), 10));
+        assert!(!l.infinite && !l.ponder);
+        let l = parse_go(&["go", "ponder", "wtime", "-20", "infinite"], 0);
+        assert!(l.infinite && l.ponder && l.time == [Some(0), None]);
+    }
+
+    /// Under a node clock a move costs its nodes and earns the increment,
+    /// whatever the GUI tells; a new game begins with the GUI's clock, and
+    /// with nothing known of what the GUI costs.
+    #[test]
+    fn a_new_game_starts_the_clocks_afresh() {
+        crate::tests::init();
+        let mut engine = Engine::new(1, 1);
+        engine.node_time = 10;
+        let limits = |told: u64| Limits { time: [Some(9), Some(told)], inc: [0, 70], silent: true, ..Limits::default() };
+        engine.set_position(START_FEN, &["e2e4"]).unwrap();
+        engine.go_async(limits(5000));
+        engine.wait();
+        let left = 5070 - (engine.shared.total_nodes() / 10) as i64;
+        assert!(left < 5070 && engine.clock.load(Relaxed) == left, "{left}");
+        engine.set_position(START_FEN, &["e2e4", "e7e5", "g1f3"]).unwrap();
+        let mut second = limits(4000);
+        engine.node_clock(&mut second);
+        assert_eq!(second.time, [Some(9), Some(left as u64)]);
+        engine.gui.costs.push_back(300);
+        engine.new_game();
+        // The new one begins further on, out of a book.
+        engine.set_position(START_FEN, &["d2d4", "d7d5", "c2c4", "e7e6", "b1c3"]).unwrap();
+        let mut first = limits(3000);
+        engine.node_clock(&mut first);
+        assert_eq!(first.time[BLACK], Some(3000));
+        assert!(engine.gui.costs.is_empty());
     }
 }

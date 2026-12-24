@@ -45,7 +45,7 @@ MoruMori-1 plays c5   (depth 21, evaluation +0.27, 1.7M positions)
 
 Type `hint` if you are stuck and `undo` to take a move back. If you would
 rather have a real board, add it to a chess app such as En Croissant, Cute
-Chess or Arena. [All commands and options](docs/using.md)
+Chess or Arena. It plays Chess960 too. [All commands and options](docs/using.md)
 
 ## How it works
 

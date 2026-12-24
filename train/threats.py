@@ -9,6 +9,8 @@ engine's (src/threats.rs): per (attacker, target) pair as the viewer sees them a
 block of slots, the attacker's square, the place of the target's square among
 those the attacker reaches on an empty board. Of two pieces of one type that
 attack each other only the threat from the lower square of the view counts.
+The inputs, this set of pairs and the numbering are Stockfish's idea
+(docs/threats-v2.md); the code and all that is trained on it are our own.
 
 Two implementations: `Finder`, batched on the GPU from the 32-byte records,
 and `features`, plain Python for one position (integer_eval_sparse, and the

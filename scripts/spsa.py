@@ -171,7 +171,9 @@ def parse_result(out, pairs):
 class Tuner:
     def __init__(self, args, state, state_path, names):
         self.args, self.state, self.path, self.names = args, state, state_path, names
-        self.lock = threading.Lock()
+        # Reentrant: `timeout` signals the process and then its group, so a
+        # second TERM can interrupt `halt` in the thread that holds the lock.
+        self.lock = threading.RLock()
         self.claimed = state["pairs"]
         self.stop = threading.Event()
         self.procs = set()
@@ -352,7 +354,7 @@ def main():
     ap.add_argument("--nodes", type=int, help="fixed nodes per move instead of a clock")
     ap.add_argument("--hash", type=int, default=16)
     ap.add_argument("--option", action="append", default=[], metavar="NAME=VALUE",
-                    help="fixed UCI option for both sides, e.g. f_piece_corr=1 (repeatable)")
+                    help="fixed UCI option for both sides, e.g. f_killer=0 (repeatable)")
     ap.add_argument("--only", nargs="*", help="tune just these constants")
     ap.add_argument("--exclude", nargs="*", default=[], help="leave these constants at their values")
     ap.add_argument("--start", action="append", default=[], metavar="NAME=VALUE",

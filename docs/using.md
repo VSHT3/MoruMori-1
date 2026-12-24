@@ -1,33 +1,88 @@
 # Using MoruMori-1
 
+You need [Rust](https://rustup.rs) and git. On Windows the Rust installer also
+asks for Microsoft's C++ build tools: let it install them.
+
 ```
+git clone https://github.com/VSHT3/MoruMori-1
+cd MoruMori-1
 cargo build --release
 ```
 
-The binary is `target/release/MoruMori-1`. It is built for the CPU it is compiled
-on (`target-cpu=native`, see `.cargo/config.toml`).
+The engine is then `target/release/MoruMori-1` (on Windows
+`target\release\MoruMori-1.exe`). It is one file with its network inside, so you
+can copy it anywhere. It is built for the CPU it is compiled on
+(`target-cpu=native`, see `.cargo/config.toml`) and may not start on an older
+one. If the build stops because your Rust is too old, run `rustup update`.
+
+## In a chess app
+
+Add the file as a new engine and choose UCI if the app asks for a protocol:
+
+- **Cute Chess:** Tools, Settings, Engines, the plus button; pick the file with
+  "Browse" and the protocol `uci`.
+- **Arena:** Engines, Install New Engine, then the file.
+- **En Croissant:** Engines, Add New, Local, then the file.
+
+(The names may differ a little between versions of these apps.)
+
+Then set `Hash` and `Threads` (below). For analysis give it as many threads as
+the computer has cores to spare, and a quarter to half of the free memory.
+
+## For testers
+
+- For a match give every engine the same `Hash` and `Threads`, leave `Ponder`
+  off, and play no more games at once than there are cores for all threads.
+- It has no opening book and no endgame tablebases, so there is nothing to
+  switch off. Use the openings and the adjudication of your app.
+- It plays standard chess and Chess960 (`UCI_Chess960`), no other variant. Its
+  network has learned from standard chess only.
+- Besides `Hash` it takes about 50 to 100 MB of memory.
+- `Move Overhead` can stay at 30. If it still loses on time, please open an
+  issue with the time control and the app.
+
+## Commands
 
 | Command | What it does |
 |---|---|
 | `MoruMori-1` | Speaks [UCI](https://www.chessprogramming.org/UCI) on standard input/output, for use in a chess GUI (Cute Chess, En Croissant, Arena, ...). |
-| `MoruMori-1 play [white\|black] [time <secs>]` | Play against it in the terminal. Moves are typed as `e4`, `Nf3`, `O-O` or `e2e4`; `help` lists the other commands. |
+| `MoruMori-1 play [white\|black] [time <secs>] [threads <n>] [hash <MB>] [fen <FEN>]` | Play against it in the terminal (see below). |
 | `MoruMori-1 bench [depth]` | Searches a fixed set of positions and prints the node total and speed. The node total changes whenever search behaviour changes. |
-| `MoruMori-1 perft` | Move-generator self-test against known node counts. |
+| `MoruMori-1 perft` | Move-generator self-test against known node counts (up to a minute). |
+| `MoruMori-1 review <match.pgn> [nodes]` | Looks for our own mistakes in a match we played (see [testing](testing.md)). |
+| `MoruMori-1 version` | Prints the version. |
 | `MoruMori-1 datagen <file> ...` | Plays self-play games and writes training positions (see [training](training.md)). |
+
+### Playing in the terminal
+
+You have White unless you say `black`. The engine thinks two seconds a move, with
+half of the processor's threads and 256 MB of memory; `time`, `threads` and
+`hash` change that. `fen` starts from another position and comes last.
+
+Type a move as `e4`, `Nf3`, `O-O` or `e2e4`. The other words are `undo` (takes
+back your move and the reply), `hint`, `new`, `flip` (turns the board), `time 5`
+(five seconds a move from now on), `fen` (prints the position), `help` and
+`quit`. The evaluation is in pawns and from White's side: +0.50 is half a pawn
+for White, -0.50 half a pawn for Black.
+
+## Options
 
 UCI options, as a chess app shows them:
 
 | Option | What it does |
 |---|---|
-| `Hash` | Memory for remembered positions, in MB (default 256). |
+| `Hash` | Memory for remembered positions, in MB (default 256, from 1 to 1048576). |
 | `Clear Hash` | A button: forget everything seen so far. The game and its clock go on. |
-| `Threads` | Processor threads to think with (default 1). |
+| `Threads` | Processor threads to think with (default 1, at most 512). |
 | `MultiPV` | How many of the best moves to show, each with its score and line (default 1, at most 218). More lines cost depth, so leave it at 1 for games. |
 | `Ponder` | Tells the engine that the app may let it think on the opponent's time. Nothing else changes: the app starts and ends that thinking. |
 | `UCI_ShowWDL` | Shows beside every score how many of 1000 such games the side to move wins, draws and loses (`score cp 78 wdl 503 496 1`). The numbers come from 4,000 games of our own versions against each other at 60 seconds and 0.6 a move, by score and number of men; against other opponents or at other speeds more games are decided. For display only: the engine does not play by them. |
-| `Move Overhead` | Milliseconds kept back on every move for the app and the system (default 30). What a slow app takes beyond that, the engine measures during the game and plans with, so there is no need to raise it. |
+| `UCI_Chess960` | Plays Chess960 (Fischer random chess): the king and rooks castle from wherever they start, castling is written as the king taking its own rook (`f1h1`), and `KQkq` in a position mean the outermost rooks. Chess apps set it themselves (default off). Normal chess is the same with it, but for the way castling is written. |
+| `Move Overhead` | Milliseconds kept back on every move for the app and the system (default 30, at most 5000). What a slow app takes beyond that, the engine measures during the game and plans with, so there is no need to raise it. |
 | `EvalFile` | A network file to use instead of the built-in one; `<none>` switches to the hand-written evaluation. |
 | `NodeTime` | For testing only: when set, the engine counts that many nodes as one millisecond and keeps its own clock for the game, so a match on the clock is immune to machine load. Leave it at 0. |
+
+## For programmers
 
 What `go` understands: `depth`, `nodes` (of all threads together),
 `movetime`, the clocks (`wtime`, `btime`, `winc`, `binc`, `movestogo`),
@@ -37,9 +92,14 @@ What `go` understands: `depth`, `nodes` (of all threads together),
 - `mate <n>` goes on until it sees a mate in n moves or fewer, for either
   side. It cannot show that there is none: then it runs until `stop`, or
   until a depth, time or node limit given with it,
-- `perft <depth>` counts the positions after that many plies, move by move.
+- `perft <depth>` counts the positions after that many plies, move by move,
 - `ponder` thinks about the position after the reply that the engine expects
   (`bestmove e2e4 ponder e7e5`), while the opponent is still thinking. There
   is no answer and no time limit until `ponderhit` (the opponent played it;
   the clock starts now, and if the thinking so far was enough, the move comes
   at once) or `stop` (the opponent played something else).
+
+Besides the UCI commands there are four words for work by hand: `d` shows the
+board, its FEN and its key, `eval` the raw evaluation without a search,
+`bench` runs the benchmark, and `wait` waits for the search to end, for
+scripts that send everything at once.

@@ -1,0 +1,21 @@
+name: lab android clocks
+on:
+  push:
+    branches: [lab/android-clocks]
+permissions:
+  contents: read
+jobs:
+  clocks:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        tc: ["60 1", "30 0.5"]
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: |
+          cargo build --release --locked && target/release/MoruMori-1 bench | tail -1
+          for lag in 0.05 0.1 0.2 0.3; do for over in 30 100 200; do for seed in 1 2; do echo $lag $over $seed; done; done; done |
+            xargs -P 4 -L 1 sh -c 'python3 lab/clock.py $0 $1 $2 ${{ matrix.tc }} target/release/MoruMori-1' | sort

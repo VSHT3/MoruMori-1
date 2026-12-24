@@ -261,6 +261,8 @@ pub struct Worker {
     pub nodes: u64,
     seldepth: usize,
     root_depth: i32,
+    /// This iteration has failed low at the root (kept for `f_r_rescue`).
+    root_fell: bool,
     nmp_min_ply: usize,
     root_best: Move,
     /// The score and line of `root_best` when it was found, for reporting a
@@ -852,6 +854,7 @@ impl Worker {
             nodes: 0,
             seldepth: 0,
             root_depth: 0,
+            root_fell: false,
             nmp_min_ply: 0,
             root_best: Move::NONE,
             root_score: 0,
@@ -1696,6 +1699,28 @@ impl Worker {
         }
         node += eff_gap() * gap.min(384) / 128 - eff_alone() * (gap > 0) as i32;
 
+        // Switches: facts of the node that count for the first look at late
+        // moves only, not for leaving moves out.
+        let mut late = 0;
+        // Nearly the same search found nothing here before, so it is unlikely
+        // that a late move is what it missed.
+        if f_r_known_low() != 0 && entry.is_some_and(|e| e.bound & BOUND_UPPER != 0 && e.depth >= depth - 2 && e.score <= alpha) {
+            late += PLY / 2;
+        }
+        // With at most four pieces beside pawns and kings plans are long and
+        // the tree is narrow: depth is worth more and costs less.
+        if f_r_few_men() != 0 && (pos.occ() & !(pos.pieces[PAWN] | pos.pieces[KING])).count_ones() <= 4 {
+            late -= PLY / 2;
+        }
+        // The table promised a move that beats alpha. If the search gets past
+        // it, the promise was broken and one of the others has to stand in.
+        // (Nodes once on a principal variation have a weight for this.)
+        let promised = f_r_fell() != 0 && !former_pv && entry.is_some_and(|e| e.bound & BOUND_LOWER != 0 && e.score > alpha);
+        // First looks that beat alpha here and were taken back by the second.
+        let mut alarms = 0;
+        // The piece of ours whose capture refuted an earlier move, as a bit.
+        let mut struck = 0u64;
+
         let at = at.unwrap_or_else(|| self.lookup(pos, ply));
         self.stack[s].threats = at.danger.by_any;
         self.stack[s].pawns = at.pawns;
@@ -1819,12 +1844,15 @@ impl Worker {
             // ----- How deep is the first look? -----
             let spared = own_look + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
             if depth >= 2 && seen > 1 + root as usize {
+                // The evaluation after the move, if it was asked for.
+                let mut stands = -INF;
                 let mut spared = spared + eff_cutoffs() * (self.stack[s + 1].cutoffs - 1).clamp(0, 4);
                 if !in_check && !next.in_check() {
                     // The evaluation of the position after the move: the
                     // child needs it anyway, so it is only asked for early.
                     let (after, child) = self.evaluate_after(&next, ply);
                     if alpha.abs() < MATE_IN_MAX {
+                        stands = after;
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
                     }
                     if let Some(e) = child {
@@ -1838,6 +1866,55 @@ impl Worker {
                 // Late moves are all about equally unlikely: past the first
                 // dozen the number says little more.
                 spared -= eff_many() * (seen as i32 - 12).clamp(0, 32);
+                spared += late;
+                if promised && raised == 0 {
+                    spared -= PLY / 2;
+                }
+                // Where first looks were wrong, a deeper one sees the
+                // refutation itself and saves the dear second look.
+                if f_r_alarm() != 0 {
+                    spared -= PLY / 2 * alarms.min(2);
+                }
+                // An earlier move failed because another piece of ours was
+                // taken: a quiet move that leaves that piece there probably
+                // fails to the same reply.
+                if f_r_answer() != 0 && quiet && struck != 0 && struck >> mv.from() & 1 == 0 && !next.in_check() {
+                    spared += PLY / 2;
+                }
+                // The best of several moves is still far below alpha, so
+                // the next one hardly gets there either.
+                if f_r_far_best() != 0 && tried > 4 && best_score > -MATE_IN_MAX && alpha - best_score > 128 {
+                    spared += PLY / 2;
+                }
+                let two = self.stack[s - 2];
+                // The second quiet step of a plan whose first step was a late
+                // move too, and the evaluation rises: two reductions in a
+                // row would hide the plan.
+                if f_r_two_late() != 0 && quiet && improving && two.spared >= 2 * PLY && !two.mv.is_noisy() {
+                    spared -= PLY / 2;
+                }
+                // Straight back to where the piece came from, and not
+                // because something cheaper attacks it: a wasted move.
+                if f_r_back() != 0
+                    && quiet
+                    && !two.mv.is_none()
+                    && !two.mv.is_noisy()
+                    && mv.from() == two.mv.to()
+                    && mv.to() == two.mv.from()
+                    && at.danger.stake(pt, mv.from(), mv.to()) <= 0
+                {
+                    spared += PLY;
+                }
+                // A root move that took a sixteenth of all nodes so far was
+                // hard to refute, and may be the next best move.
+                if f_r_contested() != 0 && root && self.root_nodes[mv.from_to()] > self.nodes / 16 {
+                    spared -= PLY;
+                }
+                // The best move has just failed low at the root: now the
+                // others matter, and a good one must not be overlooked.
+                if f_r_rescue() != 0 && root && self.root_fell {
+                    spared -= PLY;
+                }
                 // On a principal variation, now or before, only a share of
                 // what speaks against a move counts.
                 if spared > 0 {
@@ -1849,16 +1926,38 @@ impl Worker {
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
                 let d = plies(look, next.hash).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
+                if f_r_answer() != 0 {
+                    // Whatever stands there after the search is the reply.
+                    self.stack[s + 1].mv = Move::NONE;
+                }
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
                 if score > alpha && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
                     if !root {
                         new_depth += (score > best_score + again_deeper() + 2 * new_depth) as i32;
-                        new_depth -= (score < best_score + again_shallower()) as i32;
+                        // The evaluation after the move had promised as much
+                        // as the first look found: no surprise, so a ply less
+                        // will do to confirm it.
+                        let expected = f_r_expected() != 0 && !pv_node && stands >= alpha + 64;
+                        new_depth -= (score < best_score + again_shallower() || expected) as i32;
                     }
-                    if d < new_depth {
+                    // A long way back to full depth is gone in two steps: a
+                    // false alarm mostly shows half-way, at a fraction of the
+                    // nodes.
+                    if f_r_halfway() != 0 && new_depth - d >= 3 {
+                        score = -self.search(&next, -alpha - 1, -alpha, (d + new_depth) / 2, ply + 1, !cut_node);
+                    }
+                    if d < new_depth && score > alpha {
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
+                    }
+                    alarms += (score <= alpha) as i32;
+                }
+                if f_r_answer() != 0 && score <= alpha {
+                    let reply = self.stack[s + 1].mv;
+                    // Only a piece that was attacked before the move.
+                    if reply.is_noisy() && reply.to() != mv.to() && (pos.colors[pos.stm] & at.danger.by_any) >> reply.to() & 1 != 0 {
+                        struck = 1 << reply.to();
                     }
                 }
             } else if !pv_node || seen > 1 {
@@ -2019,6 +2118,7 @@ impl Worker {
             beta = (guess + delta).min(INF);
         }
         let mut reduction = 0;
+        self.root_fell = false;
         loop {
             let v = self.search(pos, alpha, beta, (depth - reduction).max(1), 0, false);
             if self.stopped {
@@ -2027,6 +2127,7 @@ impl Worker {
             if v <= alpha {
                 beta = (alpha + beta) / 2;
                 alpha = (v - delta).max(-INF);
+                self.root_fell = true;
                 reduction = 0;
             } else if v >= beta {
                 beta = (v + delta).min(INF);

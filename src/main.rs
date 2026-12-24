@@ -23,6 +23,7 @@ mod types;
 mod uci;
 
 use position::Position;
+use std::io::BufRead;
 
 /// Positions with known node counts, exercising castling, en passant,
 /// promotions, pins and checks: (FEN, depth, expected nodes).
@@ -60,7 +61,7 @@ fn main() {
     nnue::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        None => uci::run(),
+        None => uci::run(std::io::stdin().lock().split(b'\n')),
         Some("bench") => bench::run(args.get(1).and_then(|s| s.parse().ok())),
         Some("perft") => {
             if !perft_suite() {

@@ -15,6 +15,16 @@ threats = []
 pawn-pairs = ["threats"]
 # Threat bookkeeping counters printed after `bench`.
 threat-stats = ["threats"]
+# The engine as a static library for an app (src/library.rs, apple/).
+library = []
+
+# An example, because only those are left alone by every other build:
+# cargo build --release --features library --example morumori
+[[example]]
+name = "morumori"
+path = "src/library.rs"
+crate-type = ["staticlib"]
+required-features = ["library"]
 
 [profile.release]
 opt-level = 3

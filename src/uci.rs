@@ -5,7 +5,6 @@ use crate::nnue;
 use crate::position::{Position, START_FEN};
 use crate::search::{self, Limits, SearchResult, Shared, Worker};
 use crate::types::*;
-use std::io::BufRead;
 use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -17,8 +16,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Stack for the thread that runs the main search worker.
 const SEARCH_STACK: usize = 32 << 20;
 /// Hash table size in MB until the GUI sets one: what the CCRL testers
-/// asked engines to default to.
-const DEFAULT_HASH: usize = 256;
+/// asked engines to default to. A phone or a watch has less to give.
+const DEFAULT_HASH: usize = if cfg!(feature = "library") { 16 } else { 256 };
 /// Milliseconds kept back from the clock for the GUI and the operating
 /// system until the GUI sets `Move Overhead`. 10 lost 71 of 500 games on
 /// time at 1+0.01 on overloaded cores, 60 none; one Windows timer tick is
@@ -252,9 +251,10 @@ fn perft_divide(pos: &Position, depth: u32) {
     println!("\nNodes searched: {total} ({:.0} nps)", total as f64 / secs);
 }
 
-pub fn run() {
+/// Obeys one line after the other until there are none left or one is `quit`.
+pub fn run(lines: impl Iterator<Item = std::io::Result<Vec<u8>>>) {
     let mut engine = Engine::new(DEFAULT_HASH, 1);
-    for line in std::io::stdin().lock().split(b'\n') {
+    for line in lines {
         let Ok(line) = line else { break };
         // A path in another encoding than UTF-8 is no reason to quit.
         let line = String::from_utf8_lossy(&line);

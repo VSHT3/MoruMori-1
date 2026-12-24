@@ -136,9 +136,9 @@ fn render(pos: &Position, flipped: bool, last: Option<Move>, colour: bool) -> St
     out
 }
 
-/// Why the game is over, if it is.
-fn game_over(engine: &Engine) -> Option<String> {
-    let pos = &engine.pos;
+/// Why the game is over, if it is. `history` has the hashes of the positions
+/// before `pos`.
+pub fn game_over(pos: &Position, history: &[u64]) -> Option<String> {
     if pos.legal_moves().len == 0 {
         return Some(if pos.in_check() {
             format!("Checkmate. {} wins.", if pos.stm == WHITE { "Black" } else { "White" })
@@ -152,7 +152,7 @@ fn game_over(engine: &Engine) -> Option<String> {
     if pos.is_insufficient_material() {
         return Some("Draw: not enough material to mate.".into());
     }
-    if engine.history.iter().filter(|&&h| h == pos.hash).count() >= 2 {
+    if history.iter().filter(|&&h| h == pos.hash).count() >= 2 {
         return Some("Draw by threefold repetition.".into());
     }
     None
@@ -231,7 +231,7 @@ pub fn run(args: &[String]) {
     println!("{NAME} {VERSION}: you play {}. Type 'help' for commands.\n", if human == WHITE { "White" } else { "Black" });
     loop {
         print!("{}", render(&engine.pos, flipped, last, colour));
-        if let Some(reason) = game_over(&engine) {
+        if let Some(reason) = game_over(&engine.pos, &engine.history) {
             if !recorded && !played.is_empty() {
                 let result = if !engine.pos.in_check() || engine.pos.legal_moves().len != 0 {
                     1
@@ -304,7 +304,7 @@ pub fn run(args: &[String]) {
                 last = None;
             }
             Some("hint") => {
-                if game_over(&engine).is_none() {
+                if game_over(&engine.pos, &engine.history).is_none() {
                     let limits = Limits { movetime: Some(1000), silent: true, ..Limits::default() };
                     let result = engine.go_sync(limits);
                     println!(
@@ -315,7 +315,7 @@ pub fn run(args: &[String]) {
                 }
             }
             Some(text) => {
-                if game_over(&engine).is_some() {
+                if game_over(&engine.pos, &engine.history).is_some() {
                     println!("The game is over.\n");
                     continue;
                 }

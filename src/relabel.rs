@@ -22,10 +22,10 @@
 //! each record to the next (only positions in check are left out between
 //! them) and to the positions beside the game, and every position is
 //! searched as `datagen` searched it. What stays unknown is what came before
-//! the first record of a game: king and rook at home there are taken to have
-//! their right. That is wrong for a Fischer-random start (datagen's `dfrc`)
-//! that happens to have them there. A record that cannot be reached starts
-//! the line anew; the last line of output counts them.
+//! the first record of a game: where that says who may castle (byte 27, files
+//! since 2026-12-25) it is believed, else king and rook at home are taken to
+//! have their right. A record that cannot be reached starts the line anew;
+//! the last line of output counts them.
 //!
 //! The search state is replayed the way `datagen` builds it, so that a
 //! cheap budget gets the same help from the previous moves as it did when
@@ -48,9 +48,12 @@ use std::sync::Mutex;
 
 pub const SIDE_SIZE: usize = 8;
 
-/// The position of a record. Of the castling rights in `rights` it gets
-/// those whose king and rook are at home.
+/// The position of a record. It gets the castling rights the record itself
+/// names, or if it names none those of `rights` whose king and rook are at
+/// home.
 fn record_position(r: &[u8], rights: u8) -> Position {
+    let told = r[27] >> 4;
+    let rights = if told != 0 { told } else { rights };
     let occ = u64::from_le_bytes(r[0..8].try_into().unwrap());
     let mut board = [b'.'; 64];
     let (mut bits, mut i) = (occ, 0);
@@ -88,7 +91,7 @@ fn record_position(r: &[u8], rights: u8) -> Position {
         }
     }
     fen.push_str(" - 0 1");
-    Position::from_fen(&fen).unwrap_or_else(|e| panic!("bad record ({e}): {fen}"))
+    Position::read_fen(&fen, told != 0).unwrap_or_else(|e| panic!("bad record ({e}): {fen}"))
 }
 
 fn ply(r: &[u8]) -> u16 {
@@ -381,8 +384,10 @@ pub fn run(args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::datagen::{Rng, fischer_start};
 
-    /// Random games from the start position, written as `datagen` writes
+    /// Random games from the start position, from Chess960 starts and from
+    /// double Fischer-random ones, written as `datagen` writes
     /// them, come back with the rights, en passant square, fifty-move
     /// counter and history they had, and so do positions beside them.
     #[test]
@@ -397,8 +402,10 @@ mod tests {
         };
         let (mut castling, mut passant, mut gaps, mut far) = (0, 0, 0, 0);
         let (mut same, mut all) = (0, 0);
-        for _ in 0..200 {
-            let (mut pos, mut keys) = (Position::startpos(), Vec::new());
+        let mut rng = Rng(960);
+        for n in 0..300 {
+            let start = if n % 3 == 0 { Position::startpos() } else { fischer_start(&mut rng, n % 3 == 1) };
+            let (mut pos, mut keys) = (start, Vec::new());
             let (mut game, mut side) = (Vec::new(), Vec::new());
             let (mut truth, mut side_truth) = (Vec::new(), Vec::new());
             for _ in 0..150 {
@@ -464,7 +471,7 @@ mod tests {
             let r = pack(pos, score, n);
             assert_eq!((r[28] as usize, r[29] as usize), (pos.king_sq(WHITE), pos.king_sq(BLACK)), "{}", pos.fen());
             assert_eq!(i16::from_le_bytes([r[24], r[25]]) as i32, score.clamp(-32_000, 32_000));
-            assert_eq!((r[26], r[27], ply(&r)), (1, pos.stm as u8, n as u16));
+            assert_eq!((r[26], r[27], ply(&r)), (1, pos.stm as u8 | pos.castling << 4, n as u16));
         }
     }
 }

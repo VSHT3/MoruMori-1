@@ -1654,6 +1654,19 @@ impl Worker {
             }
         }
         let mut at = None;
+        if f_rqs_calm() != 0
+            && depth == 1
+            && !pv_node
+            && !in_check
+            && !testing
+            && !former_pv
+            && eval >= beta
+            && eval < MATE_IN_MAX
+            && beta > -MATE_IN_MAX
+            && !at.insert(self.lookup(pos, ply)).danger.loose(pos)
+        {
+            return beta + (eval - beta) * rfp_keep() / 100;
+        }
         if !pv_node && !in_check && !testing {
             // Razoring: so far behind that only tactics could help.
             if eval + razor_margin() * depth + razor_curve() * depth * depth < alpha && alpha < MATE_IN_MAX {

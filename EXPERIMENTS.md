@@ -315,6 +315,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Weights along the line from a stage's start to its end (2026-12-22) |  | rejected |
 | Autopsy of four finished nets (2026-12-22) |  | measured |
 | Shapes of the layers after the products (`exp/head`, 2026-12-24) | `--revive`, `--squares`, `--shared-heads` | rejected |
+| Locked pawns: our evaluation overrates the side ahead (2026-12-24) | `f_locked` | open |
 
 **Training**
 
@@ -427,6 +428,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What the search evaluates beside what we train on (2026-12-24) |  | measured |
 | Side positions by the men on the board, and games won at 600 (v030c) |  | open |
 | Does the result still depend on structure once the score is known? (2026-12-22) |  | measured |
+| Rejected breaks in locked positions, played on (2026-12-24) |  | rejected |
 
 **Testing method**
 
@@ -486,6 +488,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Nodes until a build settles on the right move, as a measure without games | `exp/long-think-count` | rejected |
 | An exam for searches: short ones judged by deep ones | `search/v5b`, `exp/v4-own-A`, `test/plain-evidence-1`, `search/v2a`, `f_upset` | rejected |
 | What more nodes change in our moves | `exp/long-think-count` | measured |
+| Where the last 41 Elo to the top five sit (2026-12-24) |  | measured |
 
 **Infrastructure**
 
@@ -3367,6 +3370,7 @@ Architecture and size, output size, quantisation.
 
 | Idea | Result | Verdict |
 |---|---|---|
+| Locked pawns: our evaluation overrates the side ahead (`f_locked`) | with 5 or more locked pairs it is worth 0.83 +/- 0.07 (25+ men) and 0.71 +/- 0.04 (15 to 24) of its size | open |
 | Width at small data (held-out loss only) | wider lower loss | superseded |
 | Width 512 / 256 / 128 at 18.2M, old recipe | +38 / -2 / -36 at equal nodes | rejected then |
 | 512 against 256 at 41.7M | +25 at equal nodes, +6 +/- 24 on the clock | inconclusive then |
@@ -4158,6 +4162,29 @@ Architecture and size, output size, quantisation.
   fast already by our own gradients; with a lower rate it has not been tried.
   A wider first layer is worth another look when the products carry more: more
   width in use, new inputs, or far more data.
+
+### Locked pawns: our evaluation overrates the side ahead (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent. Only our own self-play rows and results.
+- What and why: mistakes that more nodes do not mend are often in locked
+  positions. Is our evaluation wrong there in one direction?
+- Measured: 263,000 quiet game rows of v030 to v030c, results against the
+  static evaluation of main's network. The factor on the evaluation that fits
+  best, against positions without a locked pair (a pawn directly in front of an
+  enemy pawn):
+
+  | Locked pairs | 25+ men | 15 to 24 | 8 to 14 |
+  |---|---|---|---|
+  | 1 or 2 | 0.99 +/- 0.02 | 1.01 +/- 0.02 | 0.92 +/- 0.02 |
+  | 3 | 0.94 +/- 0.02 | 0.95 +/- 0.01 | 0.74 +/- 0.03 |
+  | 4 | 0.95 +/- 0.04 | 0.89 +/- 0.03 | 0.49 +/- 0.06 |
+  | 5 or more | 0.83 +/- 0.07 | 0.71 +/- 0.04 | too few |
+
+  It stays with equal numbers of pieces and pawns. The generator's draw rule
+  (score within 6 cp for 10 plies from ply 80) may add to it.
+- Result: the side ahead wins less often than our number says. No games yet;
+  guess +1 (-2 to +4), as such positions are rare.
+- Verdict: open. A switch `f_locked` is planned.
 
 ## Training
 
@@ -5446,6 +5473,7 @@ volume.
 
 | Idea | Result | Verdict |
 |---|---|---|
+| Rejected breaks in locked positions, played on | in closed positions the breaks do 0.013 +/- 0.010 points worse than rejected quiet moves | rejected, no mode built |
 | More data (3.2M to 1.69B positions) | paid up to about 134M at 512 and 377M at 768; 634M no better | adopted, limit reached at 768 |
 | Self-improvement loop (`scripts/loop.sh`) | +67 +/- 17 over 0.2.3's network in one night | adopted |
 | Keep the hand-written evaluation's data (gen0) | dropping it cost 31 at 51M, 5 at 75M | adopted (kept) |
@@ -6039,12 +6067,34 @@ volume.
 - To extend: the same positions with eight times the nodes for the
   squeezer, then for the defender, against level positions.
 
+### Rejected breaks in locked positions, played on (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent. Only our own engine, games and results.
+- What and why: if both sides of our self-play share a wrong belief about
+  locked positions, pawn breaks and sacrifices our search rejects should do
+  better than it says. Then games that start with them would teach something.
+- Measured: 5,252 positions from our own matches, 4,020 of them closed (two
+  locked pawn pairs on files c to f, or four anywhere) with 15 men or more.
+  In each the wanted move, a rejected break or sacrifice (5 to 200 cp worse at
+  20,000 nodes) and a rejected quiet move of about the same margin, played on
+  by main (bench 1389273) against itself at 30,000 nodes a move, never drawn
+  by score.
+- Result: against what the search believed, breaks and sacrifices do
+  **0.013 +/- 0.010 points worse** than the quiet moves. Breaks alone with 25
+  men or more -0.013 +/- 0.013, with 15 to 24 -0.028 +/- 0.020; in open
+  positions +0.008 +/- 0.021. Predicted was +0.010 [-0.010, +0.030]; the line
+  that ends it, written first, was less than two standard errors above zero.
+- Limit: one engine played both sides, so a break it cannot use fails here too.
+- Verdict: rejected. No mode for the generator was built.
+- To extend: the same positions between two of our networks that disagree.
+
 ## Testing method
 
 Fixed nodes, node clock, clock; yardsticks; instruments.
 
 | Idea | Result | Verdict |
 |---|---|---|
+| Where the last 41 Elo to the top five sit: our costly mistakes searched again | 0.058 [0.050, 0.066] points a game; about 60% of the excess are moves that 64 times the nodes do not mend | a diagnosis |
 | Opening book v4: one side leads by 40-75 cp | the same gap measured nElo 234 on v4, 204 on v1, 167 on v3 | adopted (`sprt.sh` default) |
 | Does book v4 reward the wrong changes? (131 finished matches, 176,246 pairs, by the opening's distance from level) | openings under 50 cp show 0.94 +/- 0.11 of a match's gain, normalised 1.01 +/- 0.11; those over 95 cp tell the least | measurement: v4 stays |
 | Fixed-node gains on the clock | search gains vanish with depth; network gains keep about two thirds | adopted as a rule |
@@ -7483,6 +7533,45 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   positions with different moves were not judged and count as no gain.
 - Verdict: a measurement.
 - Code: `exp/long-think-count` (`think`, `judge`).
+
+### Where the last 41 Elo to the top five sit (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent. Measurement only: outside engines and the
+  judge (Stockfish 19) touch nothing of the engine, its data or its tuning.
+- What and why: the candidate `1a0667a` and 0.3.0 played 1,800 games each at
+  60+0.6 against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0,
+  Obsidian 16.0 and Stormphrax 8.0.0 and scored 43.9% each. What would have
+  saved the lost points?
+- Method: all plies judged at 25,000 nodes; 3,000 plies drawn by difficulty
+  with known weights, judged at 4M nodes; 695 of them, with every mistake of
+  0.05 points or more, searched again up to 64 times the game's nodes and
+  judged at 10M. The opponents' own engines were run on their mistakes alike.
+- Measured: we lose 0.058 [0.050, 0.066] points a game more than they do, 57%
+  of it with 25 men or more. Extra mistakes of 0.05 or more a game, ours minus
+  theirs, by when a new search holds:
+
+  | | ours / theirs | extra a game | about Elo |
+  |---|---|---|---|
+  | at once | 8 / 5 | +0.03 [-0.03, +0.09] | 3 |
+  | 2 to 4 times the nodes | 10 / 4 | +0.07 [0.00, +0.15] | 4 |
+  | 16 to 64 times | 22 / 18 | +0.06 [-0.06, +0.18] | 6 |
+  | not at 64 times | 31 / 7 | +0.26 [+0.14, +0.40] | 20 |
+
+  Smaller losses make up the other 8. The table leaves out the plies a quick
+  screen calls easy, a choice made after seeing that two opponent moves there
+  outweighed everything; the last line does not depend on it.
+- Twice the nodes repair about 33 Elo [14, 53], four times 51 [30, 77].
+- **The clock rule against fixed nodes:** with 1.09 times the nodes a run on
+  the node clock loses 0.086 [0.037, 0.147] points a game and side less than
+  one with a fixed count. A fixed-node match cannot show a change in how soon
+  the search settles (inference, no match played on it).
+- Mistakes that 64 times the nodes do not mend are often in locked positions
+  (8 times [3.5, 13] their share). Whether network or search is to blame there
+  could not be separated.
+- Our own yardstick: the points a choice loses by our own 4M-node search. It
+  follows the outside judge from 30,000 nodes to four times the budget, but
+  sees only 5 of 13 mistakes of the last kind.
+- Verdict: a diagnosis.
 
 ## Infrastructure
 

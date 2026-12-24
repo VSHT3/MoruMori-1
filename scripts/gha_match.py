@@ -430,24 +430,30 @@ def ratio_of(games):
     return ratio, CI95 * error * ratio
 
 
+def speeds_in(text, name):
+    """The games of a PGN written with nodes: head, and nodes and seconds of the
+    player `name` and of the other one."""
+    for game in re.split(r"\n(?=\[Event )", text):
+        head, _, body = game.partition("\n\n")
+        moves = re.findall(r"\{[^}]*? ([\d.]+)s, n=(\d+), nps=(\d+)", body.replace("\n", " "))
+        if len(moves) < 20:
+            continue
+        first = (f'[White "{name}"]' in head) != bool(re.search(r'\[FEN "\S+ b ', head))
+        # The nodes are those of the last finished look, so speed times time.
+        sides = [[sum(float(t) * int(nps) or int(n) for t, n, nps in moves[k::2]),
+                  sum(float(t) for t, _, _ in moves[k::2])] for k in (0, 1)]
+        if all(t and n for n, t in sides):
+            yield head, sides if first else sides[::-1]
+
+
 def played(paths):
     """How fast new was in the games of these PGNs (written with nodes), as a
     share of base: (ratio, its 95% margin, the ratio charged by the node
     clock or None, games). None if they hold no nodes."""
     games, charged = [], []
     for path in paths:
-        for game in re.split(r"\n(?=\[Event )", open(path, encoding="utf-8", errors="replace").read()):
-            head, _, body = game.partition("\n\n")
-            moves = re.findall(r"\{[^}]*? ([\d.]+)s, n=(\d+), nps=(\d+)", body.replace("\n", " "))
-            if len(moves) < 20:
-                continue
-            new_first = ('[White "new"]' in head) != bool(re.search(r'\[FEN "\S+ b ', head))
-            # The nodes are those of the last finished look, so speed times time.
-            sides = [[sum(float(t) * int(nps) or int(n) for t, n, nps in moves[k::2]),
-                      sum(float(t) for t, _, _ in moves[k::2])] for k in (0, 1)]
-            if not all(t and n for n, t in sides):
-                continue
-            games.append(sides if new_first else sides[::-1])
+        for head, sides in speeds_in(open(path, encoding="utf-8", errors="replace").read(), "new"):
+            games.append(sides)
             rates = re.search(r"node clock .* new=\S+@(\d+) base=\S+@(\d+)", head)
             if rates and int(rates[1]):
                 charged.append(math.log(int(rates[1]) / int(rates[2])))

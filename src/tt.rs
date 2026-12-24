@@ -105,6 +105,9 @@ impl Drop for Table {
 pub struct TT {
     buckets: Table,
     age: AtomicU8,
+    /// How much shallower a new result must be not to replace one of the same
+    /// position and search.
+    slack: i32,
 }
 
 #[derive(Clone, Copy)]
@@ -188,7 +191,7 @@ pub fn score_from_tt(score: i32, ply: usize) -> i32 {
 }
 
 impl TT {
-    pub fn new(megabytes: usize) -> TT {
+    pub fn new(megabytes: usize, threads: usize) -> TT {
         let n = (megabytes.max(1) * 1024 * 1024 / std::mem::size_of::<Bucket>()).max(1);
         // A table the system refuses must not end the engine: a small one
         // that costs nobody else's memory takes its place.
@@ -197,7 +200,10 @@ impl TT {
             let small = 64 * 1024 * 1024 / std::mem::size_of::<Bucket>();
             Table::new(small).expect("no memory for the hash table")
         });
-        TT { buckets, age: AtomicU8::new(0) }
+        // One thread seldom comes back to a position with less depth. Several
+        // are in different iterations, and the one behind must not wipe out
+        // what the one ahead has found.
+        TT { buckets, age: AtomicU8::new(0), slack: if threads > 1 { 1 } else { 4 } }
     }
 
     /// Empties the table. Must not run while a search uses it.
@@ -307,7 +313,7 @@ impl TT {
                 }
                 // Keep a deeper result for the same position from this search,
                 // but still remember the newer best move.
-                if bound != BOUND_EXACT && old_age == age && depth + 4 + 2 * pv as i32 <= old.depth
+                if bound != BOUND_EXACT && old_age == age && depth + self.slack + 2 * pv as i32 <= old.depth
                 {
                     if mv != old.mv {
                         let patched = (data & !0xFFFF) | mv.0 as u64;

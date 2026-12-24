@@ -88,7 +88,7 @@ pub struct Shared {
 impl Shared {
     pub fn new(hash_mb: usize, threads: usize) -> Arc<Shared> {
         Arc::new(Shared {
-            tt: TT::new(hash_mb),
+            tt: TT::new(hash_mb, threads),
             stop: AtomicBool::new(false),
             nodes: (0..threads).map(|_| AtomicU64::new(0)).collect(),
         })

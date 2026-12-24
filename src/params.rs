@@ -305,6 +305,10 @@ params! {
     tm_share = 110, 101, 160, 3.0;
     tm_travel = 740, 150, 1500, 25.0;
 
+    // More than one thread: from this depth on, a move whose position another
+    // thread is searching waits until the others are done.
+    wait_depth = 4, 1, 20;
+
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     f_killer = 1, 0, 1;

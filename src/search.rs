@@ -21,8 +21,8 @@ use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
 use crate::types::*;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
 use std::time::Instant;
 
 /// One ply in the units effort is counted in.
@@ -84,19 +84,102 @@ pub struct Shared {
     pub stop: AtomicBool,
     pub nodes: Vec<AtomicU64>,
     hist: Box<Histories>,
+    goal: Mutex<Goal>,
+    /// The number of the present goal; changed only while it is locked.
+    round: AtomicU64,
+    /// Nodes of all threads below each root move, by its from-to index.
+    effort: Vec<AtomicU64>,
+    /// Positions below late moves that threads are searching just now, by a
+    /// part of their key (nothing for one thread).
+    busy: Vec<AtomicU64>,
 }
+
+/// Slots of `Shared::busy`, a power of two.
+const BUSY: usize = 4096;
 
 impl Shared {
     pub fn new(hash_mb: usize, threads: usize) -> Arc<Shared> {
+        let zeros = |n: usize| (0..n).map(|_| AtomicU64::new(0)).collect();
         Arc::new(Shared {
             tt: TT::new(hash_mb, threads),
             stop: AtomicBool::new(false),
-            nodes: (0..threads).map(|_| AtomicU64::new(0)).collect(),
+            nodes: zeros(threads),
             hist: numbers(),
+            goal: Mutex::default(),
+            round: AtomicU64::new(0),
+            effort: zeros(4096),
+            busy: zeros(if threads > 1 { BUSY } else { 0 }),
         })
+    }
+
+    /// Before a search, while none is running.
+    fn begin(&self) {
+        self.hist.fade();
+        *self.goal.lock().unwrap() = Goal::first();
     }
     pub fn total_nodes(&self) -> u64 {
         self.nodes.iter().map(|n| n.load(Relaxed)).sum()
+    }
+}
+
+/// The search at the root that all threads work on. Whichever has its answer
+/// first sets the next one, and the others drop theirs and follow. Threads
+/// with one window and one depth meet in the same positions and find each
+/// other's results in the hash table; left alone, their trees soon have
+/// little in common.
+#[derive(Default)]
+struct Goal {
+    depth: i32,
+    /// Plies less than `depth`, after scores above the window.
+    reduction: i32,
+    alpha: i32,
+    beta: i32,
+    delta: i32,
+    /// The last finished iteration and its score.
+    finished: i32,
+    score: i32,
+    /// The best move so far with the score and the line it came with.
+    best: Move,
+    best_score: i32,
+    line: Vec<Move>,
+}
+
+impl Goal {
+    fn first() -> Goal {
+        Goal { depth: 1, alpha: -INF, beta: INF, ..Goal::default() }
+    }
+
+    /// Set the next goal after the answer `v` to this one.
+    fn answer(&mut self, v: i32) {
+        if v <= self.alpha {
+            // Look only below the bound that failed. Seven times in
+            // ten that look says the score was not so low after all,
+            // and with nothing above to settle it says so cheaply.
+            // Stockfish does the same here; ours is from our own
+            // counts (EXPERIMENTS.md).
+            self.beta = self.alpha;
+            self.alpha = (v - self.delta).max(-INF);
+            self.reduction = 0;
+        } else if v >= self.beta {
+            self.beta = (v + self.delta).min(INF);
+            self.reduction = (self.reduction + 1).min(3);
+        } else {
+            (self.finished, self.score) = (self.depth, v);
+            self.depth += 1;
+            self.reduction = 0;
+            self.delta = asp_delta();
+            (self.alpha, self.beta) = (-INF, INF);
+            if self.depth >= 4 {
+                self.delta += v * v / 16000;
+                self.alpha = (v - self.delta).max(-INF);
+                self.beta = (v + self.delta).min(INF);
+            }
+            return;
+        }
+        self.delta += self.delta / 2;
+        if self.delta > 1500 {
+            (self.alpha, self.beta) = (-INF, INF);
+        }
     }
 }
 
@@ -271,7 +354,10 @@ pub struct Worker {
     pub keys: Vec<u64>,
     /// Entries of `keys` before this one lie behind a null move.
     null_floor: usize,
-    root_nodes: Vec<u64>,
+    /// There are other threads.
+    company: bool,
+    /// The number of the goal this thread is at.
+    round: u64,
     pub nodes: u64,
     seldepth: usize,
     root_depth: i32,
@@ -837,6 +923,8 @@ impl Worker {
     pub fn new(id: usize, sh: Arc<Shared>) -> Worker {
         Worker {
             id,
+            company: sh.nodes.len() > 1,
+            round: 0,
             sh,
             own: numbers(),
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
@@ -845,7 +933,6 @@ impl Worker {
             pv_len: [0; PV_W + 1],
             keys: Vec::with_capacity(1024),
             null_floor: 0,
-            root_nodes: vec![0; 4096],
             nodes: 0,
             seldepth: 0,
             root_depth: 0,
@@ -1009,6 +1096,9 @@ impl Worker {
                 || (self.hard_ms != u64::MAX && self.spent_ms() >= self.hard_ms))
         {
             self.sh.stop.store(true, Relaxed);
+            self.stopped = true;
+        } else if self.sh.round.load(Relaxed) != self.round {
+            // Another thread has reached the goal.
             self.stopped = true;
         }
     }
@@ -1627,7 +1717,7 @@ impl Worker {
         let mut picker = Picker::new(tt_move, killer, false);
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
-        let mut seen = 0usize;
+        let mut number = 0usize;
         let mut tried = 0usize;
         let mut raised = 0;
         // The most a quiet among the first `eff_last` moves was spared for
@@ -1645,11 +1735,28 @@ impl Worker {
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
         self.keys.push(pos.hash);
-        while let Some(mv) = picker.next(pos, self, Some(&at)) {
-            if mv == excluded || !pos.is_legal(mv) {
-                continue;
-            }
-            seen += 1;
+        // Where all moves will have to be searched anyway, the order does not
+        // matter: a move whose position another thread is searching just now
+        // is put aside, with its number, until the others are done, and then
+        // the hash table often has the answer. (The idea is old and common;
+        // ABDADA, Weill 1996, is the best known form.)
+        let company = self.company && !testing && depth >= wait_depth();
+        let mut aside = [(Move::NONE, 0u8); 8];
+        let (mut n_aside, mut n_back) = (0, 0);
+        loop {
+            let (mv, seen, back) = match picker.next(pos, self, Some(&at)) {
+                Some(mv) if mv == excluded || !pos.is_legal(mv) => continue,
+                Some(mv) => {
+                    number += 1;
+                    (mv, number, false)
+                }
+                None if n_back < n_aside => {
+                    let (mv, number) = aside[n_back];
+                    n_back += 1;
+                    (mv, number as usize, true)
+                }
+                None => break,
+            };
             let quiet = !mv.is_noisy();
             if quiet && seen as i32 > few && prunable && best_score > -MATE_IN_MAX {
                 picker.skip_quiets = true;
@@ -1728,6 +1835,16 @@ impl Worker {
                 self.sh.tt.prefetch(pos.table_key_after(m));
             }
             let next = self.play(pos, mv, ply);
+            let key = next.table_key();
+            let slot = key as usize % BUSY;
+            if company {
+                if !back && seen > 1 && n_aside < aside.len() && self.sh.busy[slot].load(Relaxed) == key {
+                    aside[n_aside] = (mv, seen as u8);
+                    n_aside += 1;
+                    continue;
+                }
+                self.sh.busy[slot].store(key, Relaxed);
+            }
             tried += 1;
             self.stack[s].number = seen as i32;
             let nodes_before = self.nodes;
@@ -1792,12 +1909,18 @@ impl Worker {
             if pv_node && (seen == 1 || score > alpha) {
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
             }
+            if company && self.sh.busy[slot].load(Relaxed) == key {
+                self.sh.busy[slot].store(0, Relaxed);
+            }
+            if root {
+                // First all nodes, then those of the move: whoever reads them
+                // the other way round never sees a part above the whole.
+                self.sh.nodes[self.id].store(self.nodes, Relaxed);
+                self.sh.effort[mv.from_to()].fetch_add(self.nodes - nodes_before, Release);
+            }
             if self.stopped {
                 self.keys.pop();
                 return 0;
-            }
-            if root {
-                self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
             }
 
             if score > best_score {
@@ -1925,7 +2048,7 @@ impl Worker {
     /// Iterative deepening from `pos` with this worker alone. `self.keys`
     /// must already hold the hashes of the earlier game positions.
     pub fn iterate(&mut self, pos: &Position, limits: &Limits) -> SearchResult {
-        self.sh.hist.fade();
+        self.sh.begin();
         self.deepen(pos, limits)
     }
 
@@ -1946,9 +2069,11 @@ impl Worker {
         let game_len = self.keys.len();
 
         let legal = pos.legal_moves();
-        // Only the root moves' entries are ever written or read.
-        for &mv in legal.as_slice() {
-            self.root_nodes[mv.from_to()] = 0;
+        if main {
+            // Only the root moves' entries are ever written or read.
+            for &mv in legal.as_slice() {
+                self.sh.effort[mv.from_to()].store(0, Relaxed);
+            }
         }
         self.root_best = legal.as_slice().first().copied().unwrap_or(Move::NONE);
         let mut result = SearchResult { best: self.root_best, score: 0, depth: 0, nodes: 0 };
@@ -2004,44 +2129,22 @@ impl Worker {
         // The first move of the last line printed.
         let mut printed = Move::NONE;
 
-        for depth in 1..=max_depth {
-            self.root_depth = depth;
-            self.seldepth = 0;
-            let mut delta = asp_delta();
-            let (mut alpha, mut beta) = (-INF, INF);
-            if depth >= 4 {
-                delta += result.score * result.score / 16000;
-                alpha = (result.score - delta).max(-INF);
-                beta = (result.score + delta).min(INF);
-            }
-            let mut reduction = 0;
-            let score = loop {
-                let v = self.search(pos, alpha, beta, (depth - reduction).max(1), 0, false);
-                if self.stopped {
-                    break v;
+        let sh = self.sh.clone();
+        self.root_depth = 0;
+        loop {
+            let before = result.depth;
+            let (depth, alpha, beta) = {
+                let goal = sh.goal.lock().unwrap();
+                let round = sh.round.load(Relaxed);
+                if round != self.round && !goal.best.is_none() {
+                    self.root_best = goal.best;
+                    self.root_score = goal.best_score;
+                    self.root_pv.clone_from(&goal.line);
                 }
-                if v <= alpha {
-                    // Look only below the bound that failed. Seven times in
-                    // ten that look says the score was not so low after all,
-                    // and with nothing above to settle it says so cheaply.
-                    // Stockfish does the same here; ours is from our own
-                    // counts (EXPERIMENTS.md).
-                    beta = alpha;
-                    alpha = (v - delta).max(-INF);
-                    reduction = 0;
-                } else if v >= beta {
-                    beta = (v + delta).min(INF);
-                    reduction = (reduction + 1).min(3);
-                } else {
-                    break v;
-                }
-                delta += delta / 2;
-                if delta > 1500 {
-                    alpha = -INF;
-                    beta = INF;
-                }
+                self.round = round;
+                (result.depth, result.score) = (goal.finished, goal.score);
+                (goal.depth - goal.reduction, goal.alpha, goal.beta)
             };
-            debug_assert_eq!(self.keys.len(), game_len);
             // A partly searched iteration still counts if it found a new best move.
             result.best = self.root_best;
             if self.stopped {
@@ -2049,17 +2152,16 @@ impl Worker {
                 // played and the score a GUI adjudicates on belong together.
                 if main && !limits.silent && result.depth > 0 && result.best != printed {
                     let line: &[Move] = if self.root_pv.first() == Some(&result.best) { &self.root_pv } else { &[] };
-                    self.print_info(depth, self.root_score, " lowerbound", line);
+                    self.print_info(result.depth + 1, self.root_score, " lowerbound", line);
                 }
                 break;
             }
-            result.score = score;
-            result.depth = depth;
 
-            if main {
+            if main && result.depth > before {
+                let score = result.score;
                 if !limits.silent {
-                    self.print_info(depth, score, "", &self.pv[..self.pv_len[0]]);
-                    printed = self.pv[..self.pv_len[0]].first().copied().unwrap_or(self.root_best);
+                    self.print_info(result.depth, score, "", &self.root_pv);
+                    printed = self.root_best;
                 }
                 if result.best == prev_best {
                     stability += 1;
@@ -2068,7 +2170,9 @@ impl Worker {
                     prev_best = result.best;
                 }
                 if managed {
-                    let frac = self.root_nodes[result.best.from_to()] as f64 / self.nodes.max(1) as f64;
+                    self.sh.nodes[self.id].store(self.nodes, Relaxed);
+                    let effort = self.sh.effort[result.best.from_to()].load(Acquire);
+                    let frac = effort as f64 / self.sh.total_nodes().max(1) as f64;
                     // More search wins the more, the less of the effort the best
                     // move already has and the further the expected score still
                     // travels. One that stands wins next to nothing: 3 is a
@@ -2077,10 +2181,10 @@ impl Worker {
                     // calm iterations or the size of the last change; the
                     // range, its root and the numbers are from our own games.)
                     let now = 1000.0 / (1.0 + (-score as f64 / 85.0).exp());
-                    if depth == 1 {
+                    if before == 0 {
                         expected.fill(now);
                     }
-                    expected[depth as usize % TRAVEL] = now;
+                    expected[result.depth as usize % TRAVEL] = now;
                     let (lo, hi) = expected.iter().fold((now, now), |(lo, hi), &e| (lo.min(e), hi.max(e)));
                     let scale = (tm_share() as f64 / 100.0 - frac)
                         * (tm_travel() as f64 / 1000.0)
@@ -2094,15 +2198,40 @@ impl Worker {
                 }
                 if let Some(s) = limits.settle {
                     let k = s.iterations.min(15) as usize;
-                    recent[depth as usize & 15] = score;
+                    recent[result.depth as usize & 15] = score;
                     if self.nodes >= s.min_nodes && stability >= k as i32 {
-                        let window = (depth as usize - k..=depth as usize).map(|d| recent[d & 15]);
+                        let window = (result.depth as usize - k..=result.depth as usize).map(|d| recent[d & 15]);
                         let (lo, hi) = window.fold((INF, -INF), |(lo, hi), v| (lo.min(v), hi.max(v)));
                         if hi - lo <= s.margin {
                             break;
                         }
                     }
                 }
+            }
+            if result.depth >= max_depth {
+                break;
+            }
+            if self.root_depth != result.depth + 1 {
+                self.root_depth = result.depth + 1;
+                self.seldepth = 0;
+            }
+
+            let v = self.search(pos, alpha, beta, depth.max(1), 0, false);
+            debug_assert_eq!(self.keys.len(), game_len);
+            if self.stopped {
+                // For good, or only because another thread was first.
+                self.stopped = sh.stop.load(Relaxed);
+                continue;
+            }
+            let mut goal = sh.goal.lock().unwrap();
+            if sh.round.load(Relaxed) == self.round {
+                if v > goal.alpha {
+                    goal.best = self.root_best;
+                    goal.best_score = self.root_score;
+                    goal.line.clone_from(&self.root_pv);
+                }
+                goal.answer(v);
+                sh.round.store(self.round + 1, Relaxed);
             }
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
@@ -2147,7 +2276,7 @@ impl Worker {
 pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     let sh = workers[0].sh.clone();
     sh.tt.new_search();
-    sh.hist.fade();
+    sh.begin();
     for n in &sh.nodes {
         n.store(0, Relaxed);
     }

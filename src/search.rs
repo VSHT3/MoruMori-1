@@ -25,6 +25,10 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
+#[path = "ask.rs"]
+pub mod ask;
+use ask::Ask;
+
 /// One ply in the units effort is counted in.
 const PLY: i32 = 1024;
 const HIST_MAX: i32 = 16384;
@@ -208,6 +212,10 @@ struct Stack {
     former_pv: bool,
     /// Row of the pawn history for the moves of this node.
     pawns: usize,
+    /// Best score of the moves searched here so far.
+    best: i32,
+    /// What passing cost against the evaluation, if a null move failed here.
+    drop: i32,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -223,6 +231,8 @@ const EMPTY_STACK: Stack = Stack {
     number: 0,
     former_pv: false,
     pawns: 0,
+    best: -INF,
+    drop: NO_SCORE,
 };
 
 pub struct SearchResult {
@@ -324,6 +334,7 @@ pub struct Worker {
     node_limit: u64,
     stopped: bool,
     node_time: u64,
+    pub count: ask::Count,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -907,6 +918,7 @@ impl Worker {
             node_limit: u64::MAX,
             stopped: false,
             node_time: 0,
+            count: ask::Count::new(),
         }
     }
 
@@ -1266,6 +1278,7 @@ impl Worker {
                 _ => self.evaluate(pos, ply),
             };
             static_eval = self.adjusted(pos, raw_eval, self.correction(pos, ply));
+            self.stack[ply + SS].static_eval = static_eval;
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
             if best >= beta {
                 if best.abs() < MATE_IN_MAX {
@@ -1273,6 +1286,12 @@ impl Worker {
                 }
                 if entry.is_none_or(|e| e.bound == BOUND_NONE) {
                     self.sh.tt.store(pos.table_key(), Move::NONE, best, raw_eval, 0, BOUND_LOWER, former_pv, ply);
+                }
+                if self.count.on && !pv_node {
+                    let weight = self.draw(ask::STAND, 0);
+                    if weight > 0.0 {
+                        self.ask(pos, Ask { kind: ask::STAND, weight, mv: Move::NONE, depth: 0, ply, high: true, bound: beta, claim: best, entry, more: &[] });
+                    }
                 }
                 return best;
             }
@@ -1283,6 +1302,7 @@ impl Worker {
             tt_move = Move::NONE;
         }
         let at = in_check.then(|| self.lookup(pos, ply));
+        let alpha_before = alpha;
         let previous = self.stack[ply + SS - 1].mv;
         let mut picker = Picker::new(tt_move, Move::NONE, true);
         let mut best_move = Move::NONE;
@@ -1342,6 +1362,14 @@ impl Worker {
 
         if in_check && tried == 0 {
             return -MATE + ply as i32;
+        }
+        if self.count.on && !pv_node && least == -INF {
+            let kind = if best >= beta { ask::QCUT } else if in_check { ask::QCHECK } else { ask::QLOW };
+            let weight = self.draw(kind, 0);
+            if weight > 0.0 {
+                let bound = if best >= beta { beta } else { beta - 1 };
+                self.ask(pos, Ask { kind, weight, mv: Move::NONE, depth: 0, ply, high: best >= beta, bound, claim: best, entry, more: &[tried, alpha_before] });
+            }
         }
         if best >= beta && best.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
             best = beta + (best - beta) * qs_keep() / 100;
@@ -1433,6 +1461,15 @@ impl Worker {
         let former_pv = self.stack[s].former_pv;
         if let Some(e) = entry {
             if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
+                if self.count.on && least == -INF {
+                    let kind = if e.score >= beta { ask::TTHIGH } else { ask::TTLOW };
+                    let weight = self.draw(kind, depth);
+                    if weight > 0.0 {
+                        let high = e.score >= beta;
+                        let more = [0, 0, 0, cut_node as i32, former_pv as i32];
+                        self.ask(pos, Ask { kind, weight, mv: Move::NONE, depth, ply, high, bound: if high { beta } else { alpha }, claim: e.score, entry, more: &more });
+                    }
+                }
                 if e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
                     let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hist_hash() / 100;
                     let pt = pos.piece_on(tt_move.from()) * 64 + tt_move.to();
@@ -1505,6 +1542,19 @@ impl Worker {
             if before == NO_SCORE { 1 } else { static_eval - before }
         };
         let improving = trend > 0;
+        self.stack[s].drop = NO_SCORE;
+        // One question about the whole node.
+        macro_rules! about_node {
+            ($kind:expr, $high:expr, $claim:expr, $more:expr) => {
+                if self.count.on && !testing && least == -INF {
+                    let weight = self.draw($kind, depth);
+                    if weight > 0.0 {
+                        let bound = if $high { beta } else { alpha };
+                        self.ask(pos, Ask { kind: $kind, weight, mv: Move::NONE, depth, ply, high: $high, bound, claim: $claim, entry, more: &$more });
+                    }
+                }
+            };
+        }
 
         self.stack[s + 1].killer = Move::NONE;
         self.stack[s + 1].excluded = Move::NONE;
@@ -1563,6 +1613,7 @@ impl Worker {
                             + rfp_doubt() * doubt / 64)
                             .max(depth * 4)
             {
+                about_node!(ask::RFP, true, eval, [eval, swing, trend, cut_node as i32, former_pv as i32]);
                 return beta + (eval - beta) * rfp_keep() / 100;
             }
 
@@ -1575,6 +1626,7 @@ impl Worker {
                     && beta.abs() < MATE_IN_MAX
                     && pos.halfmove < 90
                 {
+                    about_node!(ask::FAR, true, e.score, [eval, swing, trend, cut_node as i32, former_pv as i32]);
                     return beta + (e.score - beta) / 2;
                 }
             }
@@ -1585,6 +1637,7 @@ impl Worker {
             if eval + razor_margin() * depth + razor_curve() * depth * depth < alpha && alpha < MATE_IN_MAX {
                 let score = self.qsearch(pos, alpha, alpha + 1, ply);
                 if score <= alpha {
+                    about_node!(ask::RAZOR, false, score, [eval, swing, trend, cut_node as i32, former_pv as i32]);
                     return score;
                 }
             }
@@ -1622,6 +1675,7 @@ impl Worker {
                         score = beta;
                     }
                     if depth < 14 || self.nmp_min_ply != 0 {
+                        about_node!(ask::NULL, true, score, [eval, swing, trend, cut_node as i32, former_pv as i32, left]);
                         return score;
                     }
                     // Deep nodes: confirm with a real search, null move disabled,
@@ -1634,8 +1688,12 @@ impl Worker {
                         return 0;
                     }
                     if verified >= beta {
+                        about_node!(ask::NULL, true, score, [eval, swing, trend, cut_node as i32, former_pv as i32, left]);
                         return score;
                     }
+                }
+                else {
+                    self.stack[s].drop = static_eval - score;
                 }
             }
 
@@ -1669,6 +1727,7 @@ impl Worker {
                     }
                     if score >= bar {
                         self.keys.pop();
+                        about_node!(ask::PROBCUT, true, score, [eval, swing, trend, cut_node as i32, former_pv as i32, d]);
                         self.sh.tt.store(pos.table_key(), mv, score, raw_eval, d + 1, BOUND_LOWER, former_pv, ply);
                         return if score < MATE_IN_MAX { score - (bar - beta) } else { score };
                     }
@@ -1702,6 +1761,7 @@ impl Worker {
                 }
             } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
                 // Even without the hash move something beats beta.
+                about_node!(ask::MULTI, true, score, [eval, swing, trend, cut_node as i32, former_pv as i32]);
                 return beta + (score - beta) * se_multi() / 100;
             } else if e.score >= beta {
                 extension = -se_neg_beta();
@@ -1760,7 +1820,34 @@ impl Worker {
         let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
         let few = if former_pv { few * lmp_mark() / 100 } else { few };
         let few = if improving { few } else { few * lmp_worse() / 100 };
-        let prunable = !root && pos.has_non_pawn_material(pos.stm);
+        let prunable = !root && pos.has_non_pawn_material(pos.stm) && !(self.count.judging && ply == self.count.judge_ply);
+        self.stack[s].best = -INF;
+        // Moves left out here, and the score of the first move.
+        let (mut left_out, mut first_score) = (0, NO_SCORE);
+        let mut fate: Vec<(Move, i32, i32, i32, i32)> = Vec::new();
+        macro_rules! fate {
+            ($mv:expr, $why:expr, $look:expr, $x:expr) => {
+                if self.count.on && !testing {
+                    fate.push(($mv, $why, seen as i32, $look, $x));
+                }
+            };
+        }
+        // One question about a move: it is at most alpha (or at least beta).
+        macro_rules! about_move {
+            ($kind:expr, $mv:expr, $high:expr, $claim:expr, $x:expr) => {
+                if self.count.on && !testing && least == -INF {
+                    let weight = self.draw($kind, depth);
+                    if weight > 0.0 {
+                        let bound = if $high { beta } else { alpha };
+                        let more = [
+                            best_score, seen as i32, tried as i32, trend, cut_node as i32, former_pv as i32 + pv_node as i32, gap, first_score, left_out, $x,
+                            extension, swing, tt_move.is_none() as i32, raised,
+                        ];
+                        self.ask(pos, Ask { kind: $kind, weight, mv: $mv, depth, ply, high: $high, bound, claim: $claim, entry, more: &more });
+                    }
+                }
+            };
+        }
 
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self, Some(&at)) {
@@ -1770,8 +1857,14 @@ impl Worker {
             seen += 1;
             let quiet = !mv.is_noisy();
             if quiet && seen as i32 > few && prunable && best_score > -MATE_IN_MAX {
-                picker.skip_quiets = true;
-                continue;
+                let unseen = if (self.count.judging || self.count.cure) && !in_check { (static_eval - best_score).max(0) } else { 0 };
+                if seen as i32 > few + (few * unseen / 25).min(few * 8) {
+                    about_move!(ask::LATE, mv, false, alpha, few);
+                    fate!(Move::NONE, 21, 0, 0);
+                    left_out += 1;
+                    picker.skip_quiets = true;
+                    continue;
+                }
             }
             let pt = pos.piece_on(mv.from()) % 6;
 
@@ -1813,17 +1906,37 @@ impl Worker {
                             // The moves still to come have less history,
                             // unless this one was put before them for
                             // another reason.
+                            left_out += 1;
+                            about_move!(ask::FUT, mv, false, hope, reach);
                             picker.skip_quiets = mv != killer && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
+                            fate!(mv, 7, 0, hist);
+                            if picker.skip_quiets {
+                                fate!(Move::NONE, 20, 0, 0);
+                            }
+                            if picker.skip_quiets && self.count.on && picker.cur < picker.end && picker.stage == ST_QUIET {
+                                let i = picker.cur + (self.nodes as usize * 31 + seen) % (picker.end - picker.cur);
+                                let other = picker.list.get(i);
+                                if other != tt_move && other != killer && pos.is_legal(other) {
+                                    about_move!(ask::REST, other, false, hope, reach);
+                                }
+                            }
                             continue;
                         }
                     }
-                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() {
+                    let unseen = if (self.count.judging || self.count.cure) && !in_check { (static_eval - best_score).max(0) } else { 0 };
+                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - 200 * unseen {
+                        left_out += 1;
+                        about_move!(ask::HIST, mv, false, hist, reach);
+                        fate!(mv, 22, 0, hist);
                         continue;
                     }
                     // Likely to be searched: ask for its hash entry.
                     self.sh.tt.prefetch(pos.table_key_after(mv));
                     let loss = see_quiet() * (reach / 32) * (reach / 32) / 1024;
                     if near && !pos.see_ge(mv, -loss) {
+                        left_out += 1;
+                        about_move!(ask::SEEQ, mv, false, loss, reach);
+                        fate!(mv, 8, 0, hist);
                         continue;
                     }
                 } else {
@@ -1831,10 +1944,16 @@ impl Worker {
                     if !in_check && !checks && near && !mv.is_promo() && alpha < MATE_IN_MAX {
                         let hope = static_eval + cfut_base() + cfut_mult() * reach / PLY + SEE_VALUE[victim(pos, mv)] + hist / 8;
                         if hope <= alpha {
+                            left_out += 1;
+                            about_move!(ask::CFUT, mv, false, hope, reach);
+                            fate!(mv, 9, 0, hist);
                             continue;
                         }
                     }
                     if near && !pos.see_ge(mv, -see_noisy() * depth - hist * see_hist() / 1024) {
+                        left_out += 1;
+                        about_move!(ask::SEEC, mv, false, hist, reach);
+                        fate!(mv, 10, 0, hist);
                         continue;
                     }
                 }
@@ -1857,6 +1976,9 @@ impl Worker {
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
             let mut score = 0;
+            // Plies the deciding look had, and whether it was a reduced one.
+            let mut looked = new_depth;
+            let mut reduced = false;
 
             // ----- How deep is the first look? -----
             let spared = own_look + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
@@ -1890,6 +2012,8 @@ impl Worker {
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
                 let d = plies(look, next.hash).max(1);
+                looked = d;
+                reduced = d < new_depth;
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
@@ -1900,6 +2024,7 @@ impl Worker {
                         new_depth -= (score < best_score + again_shallower()) as i32;
                     }
                     if d < new_depth {
+                        looked = new_depth;
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
                     }
                 }
@@ -1914,6 +2039,26 @@ impl Worker {
                 self.keys.pop();
                 return 0;
             }
+            if !root && !pv_node {
+                if score <= alpha {
+                    if first {
+                        about_move!(if extension < 0 { ask::FIRSTLOW } else { ask::FULL }, mv, false, score, looked);
+                    } else if reduced {
+                        about_move!(ask::LOOK, mv, false, score, looked);
+                    } else {
+                        about_move!(ask::FULL, mv, false, score, looked);
+                    }
+                } else if looked < depth - 1 {
+                    about_move!(if first { ask::FIRSTHIGH } else { ask::SHORTCUT }, mv, true, score, looked);
+                } else {
+                    about_move!(ask::FULLCUT, mv, true, score, looked);
+                }
+            }
+            if seen == 1 {
+                first_score = score;
+            }
+            fate!(mv, if reduced { 11 } else { 26 }, looked, score);
+            self.stack[s].best = best_score.max(score);
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
             }
@@ -1958,6 +2103,14 @@ impl Worker {
             } else {
                 0
             };
+        }
+        if best_score <= alpha_before && !root && !pv_node {
+            let more = [
+                best_score, seen as i32, tried as i32, trend, cut_node as i32, former_pv as i32, gap, first_score, left_out, few,
+                extension, swing, tt_move.is_none() as i32, best_move.is_none() as i32,
+            ];
+            self.count.fate = fate;
+            about_node!(if left_out > 0 { ask::LOWLEFT } else { ask::LOWALL }, false, best_score, more);
         }
 
         // Moves were left out for not beating the draw at hand, so that is all

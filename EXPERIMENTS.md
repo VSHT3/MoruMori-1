@@ -157,6 +157,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | 0.3.0 without its second lesson after a second look (`test/drop-second`) |  | measured |
 | How good our move ordering is, and what each history adds |  | rejected |
 | What the histories are taught, and one reading for three uses | `exp/hist-teach`, `tune/v3-C-d`, `exp/hist-weights` | inconclusive |
+| The lines that decide: how deep the principal variation is, and where it breaks | `exp/main-line`, `tune/v3-C-d`, `exp/main-line-on`, `tune/v5-line`, `tune/v5-hist` | inconclusive |
 | Moves left out by the hope of the node, not by the look of the move | `tune/v3-AB-wide`, `exp/worth-looking`, `test/look`, `exp/node-hope`, `f_look` | rejected |
 | Three questions behind deleted rules, asked anew (2026-12-23) | `exp/unanswered`, `exp/hands` | adopted |
 | How deep the second look should be (2026-12-23) | `exp/plain-second` | rejected |
@@ -617,6 +618,7 @@ marked *uncertain*.
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
 | How good our move ordering is, and what each history adds (counted, no games) | the first quiet tried is a good one in 57.6% of nodes, random order 12.8%; the best weights fitted to the same tables save 0.08 of 1.79 bad moves; slower tables save nothing | nothing to gain (offline) |
 | What the histories are taught, and one reading for three uses (`exp/hist-teach`, `exp/hist-weights`) | lessons that follow the error of the tables: 0.31 +/- 0.04 fewer of 2.64 bad quiets beside the search, in games +0.2 +/- 7.4 at 400,000 nodes (1,952 games) | teaching not adopted; 13 neutral weights open, for the fifth SPSA |
+| The lines that decide: how deep the principal variation is, and where it breaks (`exp/main-line`) | the line is 2.7 plies longer than the printed depth; one or two plies more where the next iteration will leave it show the turn no more often than repeating the iteration; plies moved from settled to shaky places: +0.4 +/- 7.1 at 400,000 nodes (2,000 games) | not adopted; four neutral weights and five switches open |
 | Seven rules of the search that stood too close to other engines, deleted together (`fix/own-rules` `b28f9a2`): time for a falling score, bonus for an unanswered quiet, depth of ProbCut, lesson after a second look, one ply for the hash move, the worst quiets after losing captures, the thread vote | **-15.3 +/- 4.9** against 0.3.0, 10+0.1 (4,000 games in full, Ptnml [7, 477, 1203, 311, 2]) | taken in all the same: they were not our own |
 | Moves left out by the hope of the node instead of the look of the move (`test/look` `858b5dd`), all rules for skipping moves rebuilt as one group, untuned | **-3.2 +/- 5.8** node clock 10+0.1 (3,087 games, H0), with 7% more nodes a second credited to it | rejected |
 | Losing captures before the worst quiets, asked anew (3.4M drawn lots) | no split saves nodes; +0.9 [-9.6, +11.5] at 25,000 nodes (1,476 games) | no rule |
@@ -926,6 +928,63 @@ marked *uncertain*.
 - Verdict: not adopted (the teaching). The weights are for the fifth SPSA.
 - To extend: judge a rule of teaching by tables that steer the search. Learning
   beside it is not enough.
+
+### The lines that decide: how deep the principal variation is, and where it breaks
+
+- Date: 2026-12-24, MainLine (Alex's side). Author without a look into another
+  engine. The name of a deleted rule for this place stands in this file; its
+  form was left out on purpose (no least depth for the hash move).
+- What and why: whether the principal variation (PV) and the second root move
+  get the depth they need. Branch `exp/main-line` on `tune/v3-C-d` `a48870c`.
+- Counted in self-play from book v4, tables warm: 2,894 searches of 25 games at
+  400,000 nodes a move, 594 of 6 games at 1.6M. PVs that end in a draw are
+  left out of the depths. Experiments run in a copy of the process.
+  - Depth: 22.0 plies of main search at a printed depth of 19.6, which is
+    2.7 +/- 0.2 more (1.6M: 2.2 +/- 0.4). Extensions give 5.4, a late move that
+    takes over narrowly costs 2.1, a missing hash move 0.3, the shallower
+    search after a fail high at the root 0.3. One line in ten is 3 or more
+    plies short.
+  - Second root move (by the same iteration without the first): its first look
+    is 0.6 plies short of full depth, its last 0.3.
+  - End of the PV: 62% stop at a position where a hash score replaces the
+    evaluation, on average from depth 4.6; 4% of those are from an earlier
+    search. The score there is 45 +/- 6 cp away from a search to depth 8, and
+    after 1, 2 or 4 plies more it is still 43 to 48 cp away.
+  - The next iteration leaves the PV somewhere in 87% of cases, evenly along
+    it (5 to 7% a ply near the root), at the root in 4.9%.
+  - Where, below the root, by position (51 games at 400,000 nodes):
+
+    | Place on the PV | Left by the next iteration | Share of the iteration's nodes |
+    |---|---|---|
+    | on the last PV too, same move | 4.6% | 33% |
+    | on the last PV, a new move took over | 27.8%, of these 61% back to the old move | 13% |
+    | new position, first move | 10.9% | 4% |
+    | new position, a late move took over | 38.3% | 3% |
+
+    At 1.6M nodes: 3.8, 25.7, 9.4 and 36.7%.
+  - More depth exactly where the PV will be left (416 cases): the iteration
+    simply repeated shows the new move in 24%, with one ply more there +1.2 +/-
+    5.1 points at 1.35 times the nodes, with two +2.4 +/- 5.0 at 1.66. The next
+    iteration costs 1.95.
+- Built, neutral by default, bench unchanged, no cost (`exp/main-line`): effort
+  for the full-window search below the root. `line_taken` for a late move that
+  takes over, `line_young` in a position that was not on the last PV,
+  `line_alone` off an extended hash move, `line_far` off where hash score and
+  evaluation are far apart.
+- Setting played (`exp/main-line-on` `38cd2ff`): `line_taken` 1024 (the ply that
+  a narrow win costs), `line_alone` 256, `line_far` 64. The last two were
+  chosen to pay for the first: 0.97 +/- 0.04 times the nodes to equal depth.
+  Against a judge with ten times the nodes (512 positions) neither this nor
+  five other settings differed from today's choice of moves.
+- Played: 400,000 nodes a move, book v4, second lane: **+0.4 +/- 7.1**, 2,000
+  games, Ptnml [3, 206, 581, 206, 4]. Predicted: +1 (-6 to +8). The line drawn
+  before allowed a clock match for anything above zero; it was not played,
+  because `rules/all` judges the parts one by one.
+- Verdict: not adopted. The PV needs no more depth as a whole; a line that
+  changes says more about moves of nearly equal worth than about missing plies.
+- To extend: `f_x_line_taken`, `f_x_line_alone`, `f_x_line_far` and, from
+  `rules/mainline`, `f_m_young` and `f_m_stood` are for the factorial. The four
+  weights are in `tune/v5-line` (`tune/v5-hist` with them, bench 1389273).
 
 ### Moves left out by the hope of the node, not by the look of the move
 

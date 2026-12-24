@@ -2775,6 +2775,25 @@ impl Worker {
             }
         }
 
+        // One move ahead: a position we can go to that is known, deep enough, to
+        // be bad for the opponent is a refutation. The hash entry of this node
+        // does not know it if that position was reached by another way. An old,
+        // common idea (enhanced transposition cutoffs), as `f_s_children`.
+        if f_s_ahead() != 0
+            && f_s_children() == 0
+            && !pv_node
+            && !testing
+            && cut_node
+            && (in_check || eval >= beta - 60)
+            && depth >= 8
+            && pos.halfmove < 90
+            && beta.abs() < MATE_IN_MAX
+            && let Some((mv, score)) = self.known_answer(pos, beta, depth, ply)
+        {
+            self.sh.tt.store(pos.table_key(), mv, score, raw_eval, depth, BOUND_LOWER, former_pv, ply);
+            return score;
+        }
+
         let unnamed = tt_move.is_none();
         // No hash move, but the position a move leads to may be known.
         let tt_move = if f_rhash_ask() != 0 && depth >= 4 && cut_node && tt_move.is_none() && !testing {

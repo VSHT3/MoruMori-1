@@ -860,6 +860,10 @@ params! {
     f_b_twice = 0, 0, 1;
     // A hash result against evaluation and parent has to be a ply deeper.
     f_b_hash = 0, 0, 1;
+    // ----- Further ideas of the second night -----
+    // As `f_s_children`, but asked after the null move and ProbCut and only of a
+    // node whose evaluation is no more than 60 below beta, or in check (SearchV5B).
+    f_s_ahead = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

@@ -1632,7 +1632,8 @@ impl Worker {
         if f_s_locked() != 0 && locked_pairs(pos) >= 3 {
             idle = (2 * idle).min(100);
         }
-        let faded = raw - raw * idle / 100 * fade() / 2048;
+        let fade = if f_fade() != 0 { 2048 } else { fade() };
+        let faded = raw - raw * idle / 100 * fade / 2048;
         let (low, high) = if f_d_cannot_win() != 0 { winnable(pos) } else { (-INF, INF) };
         (faded + correction).clamp(low.max(-MATE_IN_MAX + 1), high.min(MATE_IN_MAX - 1))
     }

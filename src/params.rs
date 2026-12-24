@@ -892,6 +892,10 @@ params! {
     // Evaluation at beta and nothing cheaper attacks a piece of ours: the node is
     // searched a ply shallower (from depth 5, never on a principal variation).
     f_s_high_calm = 0, 0, 1;
+    // ----- What results say of the evaluation (LabelCheck, label-check.md) -----
+    // The evaluation goes to nothing as the fifty-move counter runs to 100, not
+    // to three quarters: the results of 31,625 of our games fit that best.
+    f_fade = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

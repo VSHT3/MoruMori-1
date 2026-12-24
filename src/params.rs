@@ -538,10 +538,11 @@ params! {
     // Quiescence: a capture that cuts after another failed teaches the history.
     f_t_learn = 0, 0, 1;
     // ----- What lost games point to (the kind of move, no numbers) -----
+    // (The first seven act from depth 6 on, and not in check.)
     // Half a ply back for a quiet that goes to a square, or hits a man, that
     // the opponent's last move stopped guarding: no history knows of it.
     f_l_let_go = 0, 0, 1;
-    // Half a ply back for a man that the last move has just attacked.
+    // Half a ply back for a man that the piece which has just moved attacks.
     f_l_flee = 0, 0, 1;
     // Half a ply back for a quiet that attacks the man that has just moved.
     f_l_chase = 0, 0, 1;
@@ -660,7 +661,7 @@ params! {
     f_z_corr_minor = 0, 0, 1;
     // The correction by the moves one and four plies back is not read.
     f_z_corr_four = 0, 0, 1;
-    // The size of the correction moves no margin, ...
+    // The size of the correction moves no margin (those of `f_x_terms` aside), ...
     f_z_doubt_margin = 0, 0, 1;
     // ... and gives late moves no depth. (Both together were tried once.)
     f_z_doubt_depth = 0, 0, 1;

@@ -244,7 +244,7 @@ params! {
     // A move that these rules leave out is called back if the sum of what is
     // known of it (`called_back`) reaches this. Quiets after the last one that
     // counts are asked until so many in a row have failed to.
-    call_bar = 13200, -40000, 200000, 2500.0;
+    call_bar = 7800, -40000, 200000, 2500.0;
     call_tries = 2, 1, 200;
     // History below -(w per ply of effort + spare).
     hist_prune = 4456, 500, 10000, 350.0;

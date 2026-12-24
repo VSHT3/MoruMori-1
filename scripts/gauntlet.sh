@@ -56,7 +56,7 @@
 # took 87% from Ethereal 12.00 at 10+0.1, and 0.2.5 69% and 62% from
 # Stockfish 10 and 11, so those are now too weak to measure with.) The
 # clock matters as well: rating gaps are wider at fast clocks, and CCRL
-# Blitz is 2'+1" on hardware about half as fast as Nimue, so TC=60+0.6 is
+# Blitz is 2'+1" on hardware about half as fast as ours, so TC=60+0.6 is
 # the comparable clock here and 10+0.1 overstates a lead. At 60+0.6 the
 # default 60 games per opponent make about 240 games.
 #

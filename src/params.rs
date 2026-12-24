@@ -341,9 +341,6 @@ params! {
     f_k_trouble = 0, 0, 1;
     // More time the more nodes a single rival of the best move took.
     f_k_rival = 0, 0, 1;
-    // Half the time for a move without which half the depth finds nothing
-    // within 60 centipawns: there is only one good move.
-    f_k_alone = 0, 0, 1;
     // Less time after the reply that our line expected, more after another:
     // the hash table knows the one position and not the other.
     f_k_foreseen = 0, 0, 1;

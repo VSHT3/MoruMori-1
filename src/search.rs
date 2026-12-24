@@ -2696,7 +2696,10 @@ impl Worker {
                     if f_n_null_half() != 0 {
                         score = beta + (score - beta) / 2;
                     }
-                    if depth < 14 || self.nmp_min_ply != 0 {
+                    // The last piece: passing is allowed nowhere else, and here
+                    // it may be the only move that loses nothing.
+                    let lone = f_s_null_sure() != 0 && (pos.colors[pos.stm] & !(pos.pieces[PAWN] | pos.pieces[KING])).count_ones() == 1;
+                    if depth < 14 && !lone || self.nmp_min_ply != 0 {
                         // As with ProbCut: true for the depth of the test, the
                         // pass counted as a move, not for the node's own.
                         let tested = (left + 1).max(0);
@@ -2726,6 +2729,10 @@ impl Worker {
                     named = bit(e.mv.to()) & pos.colors[pos.stm];
                 }
                 null_failed = true;
+                // (Not without end down a line, as with the hash move alone.)
+                if f_s_mated() != 0 && score <= -MATE_IN_MAX && (ply as i32) < self.root_depth * 2 {
+                    depth += 1;
+                }
                 // Passing cost more than a pawn: the reply is a threat.
                 if f_s_threat() != 0 && static_eval - score >= 100 {
                     threat = self.probe(&next, ply + 1).map_or(Move::NONE, |e| e.mv);
@@ -2773,6 +2780,20 @@ impl Worker {
                 }
                 self.keys.pop();
             }
+        }
+
+        // So good that even the null move was not needed, or was not good
+        // enough by a little: with nothing hanging a ply less will show it.
+        if f_s_high_calm() != 0
+            && !pv_node
+            && !former_pv
+            && !in_check
+            && !testing
+            && depth >= 5
+            && static_eval >= beta
+            && Danger::new(pos).threatened == 0
+        {
+            depth -= 1;
         }
 
         // One move ahead: a position we can go to that is known, deep enough, to
@@ -2934,6 +2955,11 @@ impl Worker {
         // replies to the best root move have `f_l_refute` below.)
         if f_l_near_root() != 0 && !pv_node && (1..=2).contains(&ply) {
             late -= PLY / 2;
+        }
+        // Moves that stood late in their lists on the way here, ours and theirs.
+        if f_s_path() != 0 {
+            let lates = |back: usize| (0..5).filter(|i| s >= back + 2 * i && self.stack[s - back - 2 * i].number > 3).count();
+            late += PLY / 8 * (lates(2) >= 2) as i32 - PLY / 4 * (lates(1) >= 2) as i32;
         }
         // What the last move changed (`Answers`).
         let mut answers = None;
@@ -3356,6 +3382,35 @@ impl Worker {
                     && at.danger.stake(pt, mv.from(), mv.to()) <= 0
                 {
                     spared += PLY;
+                }
+                // The same by a detour of three moves.
+                let four = self.stack[s - 4].mv;
+                if f_s_circle() != 0
+                    && quiet
+                    && !two.mv.is_none()
+                    && !four.is_none()
+                    && four.from() == mv.to()
+                    && four.to() == two.mv.from()
+                    && two.mv.to() == mv.from()
+                    && at.danger.stake(pt, mv.from(), mv.to()) <= 0
+                {
+                    spared += PLY;
+                }
+                if f_s_near() != 0 && quiet && !previous.mv.is_none() {
+                    let there = previous.mv.to();
+                    let away = |sq: usize| file_of(sq).abs_diff(file_of(there)).max(rank_of(sq).abs_diff(rank_of(there)));
+                    spared -= PLY / 8 * (away(mv.from()).min(away(mv.to())) <= 2) as i32;
+                }
+                // Eight moves have failed where one was expected to cut.
+                if f_s_many_failed() != 0 && cut_node && tried > 8 {
+                    spared -= PLY;
+                }
+                if f_s_vain_check() != 0 && next.in_check() && !in_check && static_eval < alpha - 200 && !pos.see_ge(mv, 0) {
+                    spared += eff_check();
+                }
+                if f_s_no_flight() != 0 && next.in_check() {
+                    let flights = king_attacks(next.king_sq(next.stm)) & !next.colors[next.stm];
+                    spared -= PLY * (flights & !next.attacks_by(pos.stm) == 0) as i32;
                 }
                 // A root move that took a sixteenth of all nodes so far was
                 // hard to refute, and may be the next best move.

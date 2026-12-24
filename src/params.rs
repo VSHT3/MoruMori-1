@@ -864,6 +864,33 @@ params! {
     // As `f_s_children`, but asked after the null move and ProbCut and only of a
     // node whose evaluation is no more than 60 below beta, or in check (SearchV5B).
     f_s_ahead = 0, 0, 1;
+    // RuleScience's further ideas (rule-science.md, numbers 13 to 21):
+    // Far behind, a check that loses its piece gets no depth for being a check:
+    // it only pushes the loss over the horizon.
+    f_s_vain_check = 0, 0, 1;
+    // A ply back for a late check that leaves the king no square: few answers
+    // are left, so the proof is cheap.
+    f_s_no_flight = 0, 0, 1;
+    // Late moves on the path are counted for each side: after two of our own the
+    // next is spared an eighth of a ply more, after two of theirs a quarter less.
+    f_s_path = 0, 0, 1;
+    // A ply less for a quiet that brings a piece back to its square by three
+    // moves without need: it has done nothing.
+    f_s_circle = 0, 0, 1;
+    // An eighth of a ply back for quiets within two squares of where the
+    // opponent's last move went.
+    f_s_near = 0, 0, 1;
+    // Where passing gets us mated, the node is searched a ply deeper.
+    f_s_mated = 0, 0, 1;
+    // With one piece left every cut by the null move is confirmed by a search,
+    // not only from depth 14 on: zugzwang is near.
+    f_s_null_sure = 0, 0, 1;
+    // An expected cut node where eight moves have failed is probably none: a ply
+    // back for the moves after them.
+    f_s_many_failed = 0, 0, 1;
+    // Evaluation at beta and nothing cheaper attacks a piece of ours: the node is
+    // searched a ply shallower (from depth 5, never on a principal variation).
+    f_s_high_calm = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

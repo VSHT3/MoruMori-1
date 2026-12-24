@@ -285,6 +285,10 @@ class Tuner:
         with self.lock:
             for proc in self.procs:
                 proc.terminate()
+        # Now and then fastchess does not end when told to while it starts.
+        late = threading.Timer(20, lambda: [proc.kill() for proc in list(self.procs)])
+        late.daemon = True
+        late.start()
 
 
 def die_with_parent():

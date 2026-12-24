@@ -1627,6 +1627,10 @@ impl Worker {
             if f_reval_swing() != 0 {
                 self.stack[s].plain_eval = static_eval - correction;
             }
+            if f_reval_proof() != 0 && entry.is_some_and(|e| e.bound != BOUND_NONE && e.depth > 0) {
+                let off = (eval - static_eval).abs().min(128);
+                doubt = if off == 0 { doubt / 2 } else { doubt + off / 4 };
+            }
         }
         self.stack[s].static_eval = static_eval;
         // Our evaluation against the mover's own before its move: above zero,

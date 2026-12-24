@@ -401,6 +401,9 @@ params! {
     // What a move did to the evaluation is told without the corrections: they
     // are read from other slots after it, and that is not its doing.
     f_reval_swing = 0, 0, 1, 1.0;
+    // Half the doubt where a searched hash score bears the evaluation out; where
+    // it does not, a quarter of the difference is added to it.
+    f_reval_proof = 0, 0, 1, 1.0;
 }
 
 #[cfg(feature = "tune")]

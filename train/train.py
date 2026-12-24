@@ -14,6 +14,7 @@ or, with --arch sparse, src/nnue_sparse.rs (file format 3, see SparseNet).
 """
 
 import argparse
+import fcntl
 import math
 import os
 import queue
@@ -1183,7 +1184,7 @@ def verify_against_engine(net, quantised, net_path, records, engine):
 
 CHECKPOINT = "morumori-train-1"  # format of the checkpoint files
 # Arguments that may change when a run is resumed: they do not change what is trained.
-RESUME_FREE = ("resume", "checkpoint_minutes", "engine")
+RESUME_FREE = ("resume", "checkpoint_minutes", "engine", "card_lock", "card_after")
 
 
 def result_weight(step, steps, start, end, begin):
@@ -1403,8 +1404,16 @@ def main():
                          "network is written and checked. 0 saves none")
     ap.add_argument("--engine", default="target/release/MoruMori-1", help="binary used to verify the export; it must be built for this network shape "
                          "(\"none\" skips the check)")
+    ap.add_argument("--card-lock", metavar="FILE",
+                    help="read the data files first, then queue for the card on this lock file (as `flock FILE` "
+                         "does), so that a run can get ready while another trains; held until the end. "
+                         "--resume may then name weights that the run before it has yet to write")
+    ap.add_argument("--card-after", metavar="FILE",
+                    help="with --card-lock: join the queue only once this file exists (whose turn it is)")
     ap.add_argument("--seed", type=int, default=1)
     args = ap.parse_args()
+    if args.card_after and not args.card_lock:
+        ap.error("--card-after needs --card-lock")
     if not 0 <= args.wdl_from < 1:
         ap.error("--wdl-from is a share of the steps, from 0 up to (not including) 1")
     if args.revive < 0 or not 0 < args.revive_until <= 1:
@@ -1416,7 +1425,8 @@ def main():
     # state that shuffled it, and the settings and data it is valid for.
     checkpoint_path = Path(args.out).with_suffix(".ckpt")
     resumed = weights = None
-    if args.resume:
+    awaited = args.card_lock and args.resume and not Path(args.resume).exists()
+    if args.resume and not awaited:
         saved = torch.load(args.resume, map_location="cpu")
         if isinstance(saved, dict) and saved.get("format") == CHECKPOINT:
             check_resumable(saved, args.resume, args, {k: ap.get_default(k) for k in vars(args)})
@@ -1441,6 +1451,18 @@ def main():
     # other, a list of 1,600 files kept the card waiting for 20 minutes.
     with ThreadPoolExecutor(SCANS) as pool:
         files = list(pool.map(lambda path: RecordFile(path, args, Path(args.out).parent), args.data))
+    if args.card_lock:
+        print(f"files read; waiting for {args.card_lock}", flush=True)
+        while args.card_after and not Path(args.card_after).exists():
+            time.sleep(1)
+        card = open(args.card_lock, "a")  # referenced until the process ends, and the lock with it
+        fcntl.flock(card, fcntl.LOCK_EX)
+        time.sleep(2)  # the run before gives up its lock a moment before its memory
+        while awaited and not Path(args.resume).exists():
+            time.sleep(1)
+        if awaited:
+            weights = torch.load(args.resume, map_location="cpu")
+        print(f"the card is ours at {time.strftime('%H:%M:%S')}", flush=True)
     n = sum(f.train for f in files)
     val = torch.from_numpy(np.concatenate([f.held for f in files])).to(device)
     for f in files:

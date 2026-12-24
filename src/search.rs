@@ -177,6 +177,8 @@ pub struct Settle {
 #[derive(Clone, Copy)]
 struct Stack {
     static_eval: i32,
+    /// The same without the corrections (`f_reval_swing` only).
+    plain_eval: i32,
     mv: Move,
     excluded: Move,
     killer: Move,
@@ -201,6 +203,7 @@ struct Stack {
 
 const EMPTY_STACK: Stack = Stack {
     static_eval: NO_SCORE,
+    plain_eval: 0,
     mv: Move::NONE,
     excluded: Move::NONE,
     killer: Move::NONE,
@@ -1621,11 +1624,20 @@ impl Worker {
             doubt = correction.abs();
             static_eval = self.adjusted(pos, raw_eval, correction);
             eval = entry.map_or(static_eval, |e| e.sharpen(static_eval));
+            if f_reval_swing() != 0 {
+                self.stack[s].plain_eval = static_eval - correction;
+            }
         }
         self.stack[s].static_eval = static_eval;
         // Our evaluation against the mover's own before its move: above zero,
         // the move into this node made things worse for the mover.
-        let swing = if in_check || previous.static_eval == NO_SCORE { 0 } else { static_eval + previous.static_eval };
+        let swing = if in_check || previous.static_eval == NO_SCORE {
+            0
+        } else if f_reval_swing() != 0 {
+            self.stack[s].plain_eval + previous.plain_eval
+        } else {
+            static_eval + previous.static_eval
+        };
         // Our evaluation against the one two plies ago.
         let trend = if in_check {
             0
@@ -2269,7 +2281,9 @@ impl Worker {
             self.stack[SS].former_pv = true;
             if !pos.in_check() {
                 let raw = self.evaluate(pos, 0);
-                self.stack[SS].static_eval = self.adjusted(pos, raw, self.correction(pos, 0));
+                let correction = self.correction(pos, 0);
+                self.stack[SS].static_eval = self.adjusted(pos, raw, correction);
+                self.stack[SS].plain_eval = self.stack[SS].static_eval - correction;
             }
         }
         let mut delta = asp_delta();

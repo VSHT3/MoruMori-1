@@ -397,6 +397,10 @@ params! {
     // still changes from look to look, shallower once the same one has served
     // more than three times running.
     f_rroot_reply = 0, 0, 1, 1.0;
+    // ----- Rules on trial: the evaluation and its corrections -----
+    // What a move did to the evaluation is told without the corrections: they
+    // are read from other slots after it, and that is not its doing.
+    f_reval_swing = 0, 0, 1, 1.0;
 }
 
 #[cfg(feature = "tune")]

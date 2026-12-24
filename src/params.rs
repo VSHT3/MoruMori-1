@@ -320,8 +320,8 @@ params! {
     f_n_alone_earns = 0, 0, 1, 1.0;
     // The capture that leads into a pawn ending is searched a ply deeper.
     f_n_pawn_end = 0, 0, 1, 1.0;
-    // A nearly deep enough hash score far below alpha is believed.
-    f_n_far_below = 0, 0, 1, 1.0;
+    // Exact scores teach the correction tables as if from twice the depth.
+    f_n_corr_exact = 0, 0, 1, 1.0;
     // A hash score from quiescence moves the evaluation only half the way.
     f_n_half_trust = 0, 0, 1, 1.0;
     // A node where all moves failed keeps one that came within ten centipawns.

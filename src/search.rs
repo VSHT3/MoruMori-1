@@ -1545,19 +1545,6 @@ impl Worker {
                 {
                     return beta + (e.score - beta) / 2;
                 }
-                // The same below alpha: what fell that far short a few plies
-                // ago will hardly come back now. Not where a variation ran.
-                if f_n_far_below() != 0
-                    && !former_pv
-                    && e.bound & BOUND_UPPER != 0
-                    && e.depth >= depth - 3
-                    && e.score <= alpha - hash_far()
-                    && e.score > -MATE_IN_MAX
-                    && alpha.abs() < MATE_IN_MAX
-                    && pos.halfmove < 90
-                {
-                    return (alpha + (e.score - alpha) / 2).max(least);
-                }
             }
         }
         let mut at = None;
@@ -2080,7 +2067,10 @@ impl Worker {
                 // says nothing of what the pieces and pawns are worth.
                 && !(f_n_corr_draw() != 0 && best_score == 0)
             {
-                self.learn_correction(pos, ply, best_score - static_eval, depth);
+                // An exact score says how far off the evaluation was, a bound
+                // only at least how far: it teaches as if twice as deep.
+                let sure = f_n_corr_exact() != 0 && bound == BOUND_EXACT;
+                self.learn_correction(pos, ply, best_score - static_eval, if sure { 2 * depth } else { depth });
             }
         }
         best_score

@@ -166,6 +166,8 @@ struct Stack {
     former_pv: bool,
     /// Row of the pawn history for the moves of this node.
     pawns: usize,
+    /// What the histories said of the move at this ply (`f_x_surprise`).
+    history: i32,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -181,6 +183,7 @@ const EMPTY_STACK: Stack = Stack {
     number: 0,
     former_pv: false,
     pawns: 0,
+    history: 0,
 };
 
 pub struct SearchResult {
@@ -332,6 +335,24 @@ fn main_index(stm: usize, threats: u64, mv: Move) -> usize {
 fn hist_entry(table: &[i16], i: usize) -> i32 {
     debug_assert!(i < table.len());
     unsafe { *table.get_unchecked(i) as i32 }
+}
+
+/// `f_x_path`: what a node takes off its own evaluation to lean on those of
+/// one and of two plies before. Past a limit the moves have changed it.
+#[inline(always)]
+fn lean(swing: i32, trend: i32) -> i32 {
+    (36 * swing.clamp(-40, 40) + 24 * trend.clamp(-40, 40)) / 128
+}
+
+/// `f_x_surprise`: the lesson `bonus` for a move of which the tables together
+/// said `history`: little if they were right, up to 1.4 times if they were wrong.
+/// A sum of 20,000 is an even chance.
+#[inline(always)]
+fn by_surprise(bonus: i32, history: i32) -> i32 {
+    // Share of 360 by which a success surprises: near a logistic curve, without its price.
+    let x = history - 20000;
+    let unlikely = 180 - 180 * x / (x.abs() + 16000);
+    bonus * if bonus > 0 { unlikely } else { 360 - unlikely } / 256
 }
 
 #[inline(always)]
@@ -934,7 +955,10 @@ impl Worker {
         }
     }
 
-    fn learn_quiet(&mut self, pos: &Position, mv: Move, at: &Lookup, bonus: i32) {
+    fn learn_quiet(&mut self, pos: &Position, mv: Move, at: &Lookup, mut bonus: i32) {
+        if f_x_surprise() != 0 {
+            bonus = by_surprise(bonus, self.quiet_history(pos, mv, at));
+        }
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
         learn(&mut self.hist.main[main_index(pos.stm, at.danger.by_any, mv)], bonus);
         learn(&mut self.hist.pawn[at.pawns + pt], bonus * pawn_rate() / 128);
@@ -1212,11 +1236,14 @@ impl Worker {
             }
         }
 
-        let (raw_eval, static_eval);
+        let (raw_eval, mut static_eval);
         let mut best;
         if in_check {
             raw_eval = NO_SCORE;
             static_eval = NO_SCORE;
+            if f_x_path() != 0 {
+                self.stack[ply + SS].static_eval = NO_SCORE;
+            }
             best = -INF;
         } else {
             raw_eval = match entry {
@@ -1224,6 +1251,13 @@ impl Worker {
                 _ => self.evaluate(pos, ply),
             };
             static_eval = self.adjusted(pos, raw_eval, self.correction(pos, ply));
+            if f_x_path() != 0 {
+                self.stack[ply + SS].static_eval = static_eval;
+                let [two, one] = [2, 1].map(|back| self.stack[ply + SS - back].static_eval);
+                let swing = if one == NO_SCORE { 0 } else { static_eval + one };
+                let trend = if two == NO_SCORE { 0 } else { static_eval - two };
+                static_eval -= lean(swing, trend);
+            }
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
             if best >= beta {
                 if best.abs() < MATE_IN_MAX {
@@ -1237,7 +1271,7 @@ impl Worker {
             alpha = alpha.max(best);
         }
 
-        if !in_check && !tt_move.is_noisy() {
+        if !in_check && !tt_move.is_noisy() && f_x_qs_hash() == 0 {
             tt_move = Move::NONE;
         }
         let at = in_check.then(|| self.lookup(pos, ply));
@@ -1257,7 +1291,7 @@ impl Worker {
                     if !mv.is_noisy() && tried >= 2 {
                         break;
                     }
-                } else {
+                } else if mv.is_noisy() || f_x_qs_hash() == 0 {
                     // The capture cannot lift us to alpha even if it is free.
                     let recapture = previous.is_noisy() && mv.to() == previous.to();
                     if !mv.is_promo() && !(recapture && f_qs_recapture() != 0) {
@@ -1463,6 +1497,14 @@ impl Worker {
             if before == NO_SCORE { 1 } else { static_eval - before }
         };
         let improving = trend > 0;
+        // What the tables learn from is the node's own evaluation.
+        let own_eval = static_eval;
+        let (static_eval, eval) = if f_x_path() != 0 && !in_check {
+            let leaning = own_eval - lean(swing, trend);
+            (leaning, entry.map_or(leaning, |e| e.sharpen(leaning)))
+        } else {
+            (static_eval, eval)
+        };
 
         self.stack[s + 1].killer = Move::NONE;
         self.stack[s + 1].excluded = Move::NONE;
@@ -1477,7 +1519,8 @@ impl Worker {
             // A quiet move after which the evaluation swung towards the mover
             // was probably a good one, whatever the search later says.
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
-                let bonus = (-hist_swing() * swing).clamp(-1200, 1200);
+                let bonus = (hist_swing() * (60 * f_x_swing() - swing)).clamp(-1200, 1200);
+                let bonus = if f_x_surprise() != 0 { by_surprise(bonus, previous.history) } else { bonus };
                 learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             }
             // A move spared much effort that did not hurt its side deserves
@@ -1709,6 +1752,10 @@ impl Worker {
         // The most a quiet among the first `eff_last` moves was spared for
         // what is known of itself: later ones are spared no more than that.
         let mut most_own = i32::MIN;
+        // The move that came closest to alpha, and the quiets (one bit each)
+        // that passed their first look and failed the second.
+        let mut closest = (alpha - 30, Move::NONE);
+        let mut near_misses = 0u64;
         let mut quiets = [Move::NONE; 64];
         let mut noisies = [Move::NONE; 32];
         let (mut n_quiets, mut n_noisies) = (0, 0);
@@ -1737,7 +1784,9 @@ impl Worker {
             let mut own = spare(quiet, depth, seen);
             let hist;
             if quiet {
-                hist = self.quiet_history(pos, mv, &at);
+                // The two switches lift all histories by about so much (counted).
+                hist = self.quiet_history(pos, mv, &at) - 5000 * f_x_swing() - 5500 * f_x_surprise();
+                own -= 75 * f_x_deep() * (depth - 8).max(0);
                 own -= hist * PLY / eff_hist_quiet();
                 own -= at.danger.stake(pt, mv.from(), mv.to()) * eff_danger() / 64;
                 own -= eff_attack() * at.danger.attacks_dearer(pt, mv.to()) as i32;
@@ -1761,7 +1810,7 @@ impl Worker {
             // ----- Is it worth a search at all? -----
             if prunable && best_score > -MATE_IN_MAX {
                 // The depth the move would get, in 1/1024 ply.
-                let reach = (depth * PLY - own - (node * prune_node() + mark * prune_mark()) / 1024).max(0);
+                let reach = (depth * PLY - own - 300 * (quiet as i32 * f_x_prune()) - (node * prune_node() + mark * prune_mark()) / 1024).max(0);
                 let checks = at.danger.gives_check(pt, mv.to());
                 let near = reach <= prune_depth() * PLY;
                 if quiet {
@@ -1771,7 +1820,9 @@ impl Worker {
                             // The moves still to come have less history,
                             // unless this one was put before them for
                             // another reason.
-                            picker.skip_quiets = mv != killer && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
+                            picker.skip_quiets = mv != killer
+                                && at.danger.stake(pt, mv.from(), mv.to()) <= 0
+                                && !(f_x_fut_attack() != 0 && at.danger.attacks_dearer(pt, mv.to()));
                             continue;
                         }
                     }
@@ -1787,12 +1838,20 @@ impl Worker {
                 } else {
                     // A capture that cannot come near alpha even if it wins the piece.
                     if !in_check && !checks && near && !mv.is_promo() && alpha < MATE_IN_MAX {
-                        let hope = static_eval + cfut_base() + cfut_mult() * reach / PLY + SEE_VALUE[victim(pos, mv)] + hist / 8;
+                        let mut margin = cfut_base() + cfut_mult() * reach / PLY + hist / 8;
+                        if f_x_cfut_floor() != 0 {
+                            margin = margin.max(0);
+                        }
+                        let hope = static_eval + margin + SEE_VALUE[victim(pos, mv)];
                         if hope <= alpha {
                             continue;
                         }
                     }
-                    if near && !pos.see_ge(mv, -see_noisy() * depth - hist * see_hist() / 1024) {
+                    let mut least = -see_noisy() * depth - hist * see_hist() / 1024;
+                    if f_x_see_floor() != 0 {
+                        least = least.min(0);
+                    }
+                    if near && !pos.see_ge(mv, least) {
                         continue;
                     }
                 }
@@ -1806,6 +1865,9 @@ impl Worker {
             let next = self.play(pos, mv, ply);
             tried += 1;
             self.stack[s].number = seen as i32;
+            if f_x_surprise() != 0 {
+                self.stack[s].history = hist + 5000 * f_x_swing() + 5500;
+            }
             let nodes_before = self.nodes;
             let first = mv == tt_move && test_hash;
             let mut new_depth = depth - 1;
@@ -1815,6 +1877,7 @@ impl Worker {
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
             let mut score = 0;
+            let mut looked_twice = false;
 
             // ----- How deep is the first look? -----
             let spared = own_look + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
@@ -1854,18 +1917,41 @@ impl Worker {
                 if score > alpha && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
                     if !root {
-                        new_depth += (score > best_score + again_deeper() + 2 * new_depth) as i32;
+                        new_depth += (score > best_score + again_deeper() + 2 * new_depth + 9 * f_x_again() * new_depth / 8) as i32;
                         new_depth -= (score < best_score + again_shallower()) as i32;
                     }
                     if d < new_depth {
+                        looked_twice = true;
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
                     }
                 }
             } else if !pv_node || seen > 1 {
-                let d = new_depth - (mv != tt_move && spared > eff_first()) as i32;
+                let mut d = new_depth - (mv != tt_move && spared > eff_first()) as i32;
+                if cut_node && !pv_node && !testing && depth >= 5 {
+                    let near = entry.is_some_and(|e| e.bound != BOUND_NONE && e.depth >= depth - 2);
+                    let high = if in_check { 0 } else { (static_eval - beta).clamp(0, 384) };
+                    let less = 180 * f_x_lead()
+                        + 270 * (f_x_lead_near() * near as i32)
+                        + 360 * (f_x_lead_check() * in_check as i32)
+                        + 270 * f_x_lead_high() * high / 128;
+                    if less != 0 {
+                        d = plies(d * PLY - less, next.hash).max(d.min(1));
+                    }
+                }
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
             }
             if pv_node && (seen == 1 || score > alpha) {
+                if !root && f_x_line_taken() | f_x_line_alone() | f_x_line_far() != 0 {
+                    let mut more = PLY * (f_x_line_taken() * (seen > 1) as i32);
+                    more -= PLY / 4 * (f_x_line_alone() * (first && extension >= PLY) as i32);
+                    if let (false, Some(e)) = (in_check || f_x_line_far() == 0, entry) {
+                        if e.bound != BOUND_NONE {
+                            more -= (e.score - static_eval).abs().min(256);
+                        }
+                    }
+                    // Never past this node's own depth.
+                    new_depth = plies(new_depth * PLY + more, next.hash).min(new_depth.max(depth));
+                }
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
             }
             if self.stopped {
@@ -1896,8 +1982,14 @@ impl Worker {
                     }
                 }
             }
+            if f_x_closest() != 0 && best_move.is_none() && score > closest.0 {
+                closest = (score, mv);
+            }
             if mv != best_move {
                 if quiet && n_quiets < quiets.len() {
+                    if f_x_praise() != 0 {
+                        near_misses |= (looked_twice as u64) << n_quiets;
+                    }
                     quiets[n_quiets] = mv;
                     n_quiets += 1;
                 } else if !quiet && n_noisies < noisies.len() {
@@ -1943,6 +2035,7 @@ impl Worker {
             && !previous.mv.is_noisy()
         {
             let bonus = (previous.number * upset_step()).min(upset_max());
+            let bonus = if f_x_surprise() != 0 { by_surprise(bonus, previous.history) } else { bonus };
             let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
             learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             learn(&mut self.hist.pawn[previous.pawns + pt], bonus * pawn_rate() / 128);
@@ -1960,8 +2053,10 @@ impl Worker {
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
                 let malus = lesson(malus_mult(), malus_sub(), malus_max());
                 self.learn_quiet(pos, best_move, &at, bonus);
-                for &q in &quiets[..n_quiets] {
-                    self.learn_quiet(pos, q, &at, -malus);
+                for (i, &q) in quiets[..n_quiets].iter().enumerate() {
+                    if near_misses >> i & 1 == 0 {
+                        self.learn_quiet(pos, q, &at, -malus);
+                    }
                 }
             } else {
                 let bonus = lesson(capt_mult(), capt_sub(), capt_max());
@@ -1970,6 +2065,16 @@ impl Worker {
             let malus = lesson(capt_mult(), capt_sub(), capt_max());
             for &n in &noisies[..n_noisies] {
                 learn(&mut self.hist.capt[capt_index(pos, at.danger.by_any, n)], -malus);
+            }
+        }
+
+        // `f_x_praise`, where no quiet move cut.
+        if near_misses != 0 && (best_score < beta || best_move.is_noisy()) {
+            let bonus = lesson(depth, malus_mult(), malus_sub(), malus_max());
+            for (i, &q) in quiets[..n_quiets].iter().enumerate() {
+                if near_misses >> i & 1 != 0 {
+                    self.learn_quiet(pos, q, &at, bonus);
+                }
             }
         }
 
@@ -1983,16 +2088,17 @@ impl Worker {
             };
             // A refuted move of a principal-variation node belongs to it.
             let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
-            self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, depth, bound, keep_pv, ply);
+            let kept = if f_x_closest() != 0 && best_move.is_none() { closest.1 } else { best_move };
+            self.sh.tt.store(pos.table_key(), kept, best_score, raw_eval, depth, bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.
             if !in_check
                 && !best_move.is_noisy()
-                && !(bound == BOUND_LOWER && best_score <= static_eval)
-                && !(bound == BOUND_UPPER && best_score >= static_eval)
+                && !(bound == BOUND_LOWER && best_score <= own_eval)
+                && !(bound == BOUND_UPPER && best_score >= own_eval)
                 && best_score.abs() < MATE_IN_MAX
             {
-                self.learn_correction(pos, ply, best_score - static_eval, depth);
+                self.learn_correction(pos, ply, best_score - own_eval, depth);
             }
         }
         best_score
@@ -2025,7 +2131,7 @@ impl Worker {
                 return v;
             }
             if v <= alpha {
-                beta = (alpha + beta) / 2;
+                beta = if f_x_root_low() != 0 { alpha } else { (alpha + beta) / 2 };
                 alpha = (v - delta).max(-INF);
                 reduction = 0;
             } else if v >= beta {

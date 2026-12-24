@@ -312,6 +312,58 @@ params! {
     f_blind_ply = 1, 0, 1;
     // Quiescence never drops a recapture for futility.
     f_qs_recapture = 0, 0, 1;
+
+    // ----- Undecided ideas of the last days, for the factorial -----
+    // The evaluation leans towards what the network said one and two plies
+    // before: three looks at nearly the same position err less than one.
+    f_x_path = 0, 0, 1;
+    // Quiescence tries the quiet move that the hash table remembers.
+    f_x_qs_hash = 0, 0, 1;
+    // The swing of the evaluation teaches from the middling move, not from
+    // zero: most moves lose a little, since the turn is worth something.
+    f_x_swing = 0, 0, 1;
+    // Less depth for the first move at an expected cut node, where three times
+    // as many nodes lie as under all first looks at late moves: always, ...
+    f_x_lead = 0, 0, 1;
+    // ... when the hash table's result is nearly as deep as this search, ...
+    f_x_lead_near = 0, 0, 1;
+    // ... in check, ...
+    f_x_lead_check = 0, 0, 1;
+    // ... and the more the evaluation lies above beta.
+    f_x_lead_high = 0, 0, 1;
+    // Late quiets are spared less for each ply of depth beyond the eighth:
+    // by our counts deep nodes reduce them too far.
+    f_x_deep = 0, 0, 1;
+    // Quiets are left out as if they were spared a third of a ply more.
+    f_x_prune = 0, 0, 1;
+    // The second look goes a ply deeper only for a clearer surprise, the
+    // clearer the deeper it is, for that is where the ply is dear.
+    f_x_again = 0, 0, 1;
+    // A quiet that passed its reduced look and failed the full one was nearly
+    // good: no blame where another quiet cuts, praise where none does.
+    f_x_praise = 0, 0, 1;
+    // A lesson follows how wrong the tables together were about the move.
+    f_x_surprise = 0, 0, 1;
+    // A capture's bad history takes no more off its futility margin than the
+    // margin itself, ...
+    f_x_cfut_floor = 0, 0, 1;
+    // ... and never asks more of its exchange than to be even.
+    f_x_see_floor = 0, 0, 1;
+    // A hopeless quiet that attacks a dearer piece was put before the others
+    // for that: it does not end the quiets behind it.
+    f_x_fut_attack = 0, 0, 1;
+    // After a fail low at the root look only below the bound that failed: most
+    // such looks say that the score was not so low after all, and cheaply.
+    f_x_root_low = 0, 0, 1;
+    // Full window: a late move that takes the line over is judged a ply deeper,
+    f_x_line_taken = 0, 0, 1;
+    // a hash move that stood alone and was extended gets a quarter ply less,
+    f_x_line_alone = 0, 0, 1;
+    // and any move less where hash score and evaluation are far apart.
+    f_x_line_far = 0, 0, 1;
+    // Where every move fails, the one that came closest is kept in the hash
+    // table to be tried first, if it missed by less than 30 centipawns.
+    f_x_closest = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

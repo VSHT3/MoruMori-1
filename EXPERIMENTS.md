@@ -48,7 +48,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | Subject | Why | What would reopen it |
 |---|---|---|
 | Reverse futility whose margin hardly grows with depth | `f_rfp_fit` -116.0 +/- 14.6 (25,000 nodes); `exp/v4-own-A` -76.5 +/- 5.5 (10+0.1, 4,000 games). A margin on the hash score was withdrawn before games † | A form with no more mistakes per visited node than today's rule at every depth the games reach. Such a count now exists; it fits this loss, but was made after it and has not been tried on a rule that won |
-| Rules for late moves fitted to sampled decisions | `f_lmr_table` -24.9 +/- 13.1 (10+0.1), quiet gate -0.9 +/- 3.8 (3+0.03), `f_look` -3.2 +/- 5.8 (10+0.1), one depth for every second look -9.2 +/- 6.1 (10+0.1, stopped early) | Labels that measure the effect on the root, or constants tuned by games on a clock |
+| Rules for late moves fitted to sampled decisions | `f_lmr_table` -24.9 +/- 13.1 (10+0.1), quiet gate -0.9 +/- 3.8 (3+0.03), `f_look` -3.2 +/- 5.8 (10+0.1), one depth for every second look -9.2 +/- 6.1 (10+0.1, stopped early), a small network that prices every late move -15.8 +/- 18.2 (100,000 nodes, stopped early) | Labels that measure the effect on the root, or constants tuned by games on a clock |
 | Single repairs of quiescence | Losing captures in check -8.1 +/- 8.1, move count -3.4 +/- 5.9, an exchange limit of -50 instead of 0 +0.3 +/- 5.5, a quiet hash move first -2.4 +/- 4.9 (10+0.1) | A group of changes, judged inside a whole search |
 | More or slower tables for the order of quiet moves | Counted: the best weights save 0.08 +/- 0.05 of 1.79 bad moves tried before the first good one | A new use. For reductions and pruning, separate weights per table save nothing either ("What the histories are taught"); only the size and the slope in depth looked wrong there |
 | Two plies for ProbCut's confirming search; a larger lesson after a second look; a least depth for the hash move on the principal variation | Counted anew †. The first is wrong in 0.058 +/- 0.011% of cases at depth 10 to 13, today's rule in 0.007 +/- 0.003%; the other two show no effect; 0.3.0 without its lesson after a second look read -4.0 +/- 6.8 | For the first, a form that is no worse than today's at those depths (`own/three-rules-on`) |
@@ -130,6 +130,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A new search written as a whole, first author (`search/v2a` `7bb804a`) |  | rejected |
 | A new search written as a whole, second author (`search/v2b` `96f4552`) |  | superseded |
 | The same search, second structure (`search/v2b-next` `85449bd`): reverse futility repaired, no margin with a |  | adopted |
+| A search with one budget and one sum, sixteen groups (`search/v5a`) | `search/v5b` | rejected |
 | In the old search: the singular question before the null move, multi-cut on the measured score | `test/sing-first` | rejected |
 | What the new search carries from move to move (`tune/v2b-base` `61261ce`), one thing emptied before every |  | measured |
 | Depth where it counts | `test/depth-counts-on`, `tune/v3-base` | adopted |
@@ -226,6 +227,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Eighteen structural switches of the new search in one design | `tune/v3-A` | rejected |
 | Two new searches written as a whole (2026-12-22) | `test/sing-first`, `tune/v3-AB`, `tune/v3-AB-wide`, `tune/v3-A` | adopted |
 | A will to win: draws below zero, pieces kept (`play/draw-will`), 2026-12-24 | `--cand-opts` | inconclusive |
+| One budget and one sum: a third search written as a whole (`search/v5a`, 2026-12-24) | `search/v5b`, `f_v_law` | rejected |
 
 **Time management**
 
@@ -626,6 +628,7 @@ marked *uncertain*.
 | A new search written as a whole, first author (`search/v2a` `7bb804a`) | +42.6 +/- 19.5 at 20,000 nodes, +28.7 +/- 19.4 at 100,000, **-0.1 +/- 4.9** node clock 10+0.1 (4,000 games) | rejected as it stood |
 | A new search written as a whole, second author (`search/v2b` `96f4552`) | +86.0 +/- 16.4 at 20,000 nodes, +56.8 +/- 16.1 at 100,000, **+7.4 +/- 5.0** node clock 10+0.1 at 0.849 of main's speed (4,000 games, H1) | superseded by the next row |
 | The same search, second structure (`search/v2b-next` `85449bd`): reverse futility repaired, no margin with a flat ceiling | +66.8 +/- 17.0 at 100,000 nodes (500 games), **+19.8 +/- 5.0** node clock 10+0.1 at 0.84 of main's speed (4,000 games, H1) | adopted with the bundle below |
+| A search with one budget and one sum, sixteen groups (`search/v5a`) | -9.0 +/- 15.2 with eight groups on, untuned (500 games); in one factorial at 100,000 nodes no group tells itself from zero (1,097 pairs, +/- 8.2 each); its sum for leaving moves out on top of `search/v5b` -20.0 +/- 20.3 (296 games, stopped) | rejected: not shown, leaning negative |
 | In the old search: the singular question before the null move, multi-cut on the measured score (`test/sing-first`) | +19.3 [+3.8, +34.9] at 400,000 nodes (243 pairs), +2.1 +/- 5.1 node clock 10+0.1 (4,000 games, H0) | rejected |
 | What the new search carries from move to move (`tune/v2b-base` `61261ce`), one thing emptied before every search: hash table, continuation histories, corrections | hash -30.0 +/- 9.7, continuation -9.0 +/- 9.8, corrections -13.2 +/- 9.1, node clock 10+0.1 (1,000 games each) | diagnosis: hash and corrections help, none of them is a fault |
 | **Depth where it counts** (`test/depth-counts-on` `0c83c19`), five parts as one bundle in the new search | **+11.6 +/- 4.9** over `d81123d`, node clock 10+0.1 (4,000 games, H1); +11.4 [-0.1, +22.9] at 400,000 nodes (443 pairs) | adopted as the base of the next search (`tune/v3-base`) |
@@ -2750,6 +2753,60 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - **To extend:** a position that is held by force stays held. What may pay is
   to steer earlier, while the game is open, and only against an opponent known
   to be weaker.
+
+### One budget and one sum: a third search written as a whole (`search/v5a`, 2026-12-24)
+
+- Date: 2026-12-24. Alex's agent. All matches at 100,000 nodes a move, book v4, Hash 32, on the network of `751c766`.
+- What and why: today's search decides depth, exits and left-out moves by about a dozen rules with facts and constants of
+  their own. The idea was one estimate a move (how likely does looking change the value here), one price (nodes), and a
+  budget in 1/1024 ply that is handed on exactly instead of being rounded by lot. Every part sits behind a switch whose
+  "off" is today's rule; with all off the bench is that of `751c766`, 1389273.
+- The first whole version, eight groups on and nothing tuned, against `751c766`: **-9.0 +/- 15.2**, 500 games, Ptnml
+  [3, 59, 137, 50, 1]. Predicted: -15.
+- Sixteen groups in one factorial (the branch's `scripts/factorial.py` has `--nodes`; each differing in three pairs of four), 1,097
+  pairs, +/- 8.2 for each. The effects scatter no more than their noise: the estimate of their true spread is 0, at most
+  about 4 Elo. So the order below may be chance, and a single group may still be worth a few Elo either way.
+
+  | Group | Elo | Speed |
+  |---|---|---|
+  | swing and trend of either sign keep depth | +5.0 | -0.2% |
+  | the child's old result weighed by distance from alpha and by depth | +4.2 | -0.7% |
+  | fractions of a ply carried on, not drawn by lot | +4.2 | +0.8% |
+  | depth follows how often first looks were lately overturned | +3.5 | -0.3% |
+  | a node in check with one or two moves gets part of the ply back | +2.9 | -0.9% |
+  | a child the hash table knows to be lost for the opponent proves a cut | 0.0 | -6.2% |
+  | the evaluation against beta bends the belief in a cut | -0.4 | +0.1% |
+  | a late move may get 0.9 ply more than the plain depth | -0.6 | -0.8% |
+  | iterations at the root 0.7 ply apart | -0.7 | +0.8% |
+  | what a move does to the evaluation counts in its own depth, not in the child's | -1.1 | +0.4% |
+  | more depth after a null move that failed | -2.3 | +0.1% |
+  | reasons to leave a move out are added up | -3.8 | 0.0% |
+  | each move that fails at an expected cut takes belief away | -4.7 | -0.2% |
+  | a first look may go straight to quiescence | -4.8 | +1.4% |
+  | ramps instead of steps for second looks and lone hash moves | -4.8 | +0.8% |
+  | a hash score from too little depth may settle a node, on both sides | -6.7 | -0.1% |
+
+- **A network that prices late moves** (`f_v_law`, `src/law.rs`: 60 facts, 32 hidden units, two answers: the chance that a full look
+  beats alpha, and its nodes). Taught on 1.8 million late moves of our own search that were looked at in full as well.
+  It knows far more than today's sum: held-out log loss 0.067 against 0.099 for today's sum with depth, place and kind of node. (The 0.099 comes
+  from an earlier sample in which one of the network's facts was recorded too late; that fact is not part of the 0.099.)
+  Shared out by it at today's mean depths, late looks would take roughly 5 to 12% fewer nodes for the same mistakes, a noisy count. In games
+  **-15.8 +/- 18.2** (330 games), at half weight -5.7 +/- 27.5 (184), with a steeper slope -10.6 +/- 26.5 (196), all
+  stopped early. None of the three is proof of a loss; none gives a reason to go on. It also costs about 6% speed as built (loaded machine).
+- Between the kinds of late moves today's reductions already follow the logarithm of the chance that a look is overturned
+  (0.5 to 0.9 ply a doubling within one kind of node), without anybody having planned it.
+- A reduced look for the first move too, where every move is expected to fail: -8.4 +/- 30.2, 166 games, stopped. Open, not promising:
+  it did not make the tree smaller on the bench positions.
+- **The sum on top of `search/v5b`**, whose rule leaves moves out only while what was searched agrees with the evaluation:
+  the shortfall made room for more late quiets inside the sum and excused a bad history. Against `search/v5b` alone (`d4853eb`)
+  **-20.0 +/- 20.3**, 296 games, Ptnml [1, 43, 78, 24, 2]. Predicted: +3, planned for 1,500 games with +3 as the line; stopped at the
+  machine's limit. Not shown, leaning negative.
+- Reading: around today's search, better sums of the same facts about depth are worth next to nothing, even when they know much more.
+  Look elsewhere: at which moves are left out while the evaluation is wrong (`search/v5b`), and at what the leaves say.
+- What was done wrong on the way: three matches shared the same cores at first and were started again, and all of these matches are
+  too short to tell 10 Elo. The factorial is the only number here with a useful margin.
+- Verdict: rejected as a whole. Code: `search/v5a` (every group behind its switch).
+- To extend: nothing singly. The first five groups can go into a later factorial at no cost, if one is played anyway.
 
 ## Time management
 

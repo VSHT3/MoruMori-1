@@ -1085,8 +1085,16 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     parse(&bytes).unwrap()
 }
 
+/// A network of random weights, for testing the bookkeeping; with a small one
+/// from `small::TEST_BORDER` men downwards in a build that has one.
 #[cfg(all(test, sparse_net))]
-pub use sparse::random_network;
+pub fn random_network(seed: u64) -> Box<Network> {
+    #[cfg_attr(not(small_net), allow(unused_mut))]
+    let mut file = sparse::random_file(seed);
+    #[cfg(small_net)]
+    small::append(&mut file, seed);
+    parse(&file).unwrap()
+}
 
 #[cfg(all(test, not(sparse_net)))]
 mod activate_tests {

@@ -777,7 +777,13 @@ mod tests {
                 // Evaluating only sometimes leaves chains of pending updates.
                 if rng.next() % 3 == 0 {
                     assert_eq!(acc.evaluate(&net, &pos, ply), evaluate_fresh(&net, &pos), "{}", pos.fen());
-                    for persp in [WHITE, BLACK] {
+                    // Below its border the small network answers, and the
+                    // large one's accumulators end (`small::tests`).
+                    #[cfg(small_net)]
+                    let views = if acc.is_small(&pos) { vec![] } else { vec![WHITE, BLACK] };
+                    #[cfg(not(small_net))]
+                    let views = [WHITE, BLACK];
+                    for persp in views {
                         let got = acc.vals(ply, persp).unwrap();
                         assert!(got[..] == scratch(&net, &pos, persp)[..], "view {persp} at {}", pos.fen());
                     }
@@ -803,6 +809,10 @@ mod tests {
         for men in (2..=32).rev() {
             let pos = board.position();
             assert_eq!(pos.occ().count_ones(), men);
+            #[cfg(small_net)]
+            if men <= super::super::small::TEST_BORDER {
+                break;
+            }
             let own = least.iter().rposition(|&n| n <= men).unwrap();
             let (above, below) = ((own + 1) % least.len(), (own + 7) % least.len());
             let value = evaluate_fresh(&net, &pos);

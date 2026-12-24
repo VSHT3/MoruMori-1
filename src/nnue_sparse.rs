@@ -1569,10 +1569,10 @@ mod neon {
     }
 }
 
-/// A network of random weights in the ranges a trained one uses, for
-/// testing the bookkeeping.
+/// The file of a network of random weights in the ranges a trained one uses,
+/// for testing the bookkeeping.
 #[cfg(test)]
-pub fn random_network(mut seed: u64) -> Box<Network> {
+pub fn random_file(mut seed: u64) -> Vec<u8> {
     use super::{HEADER, KING_BUCKETS, MAGIC, VERSION};
     let mut next = move || {
         seed ^= seed << 13;
@@ -1621,7 +1621,7 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     for _ in 0..crate::pawn_pairs::FEATURES * THREAT_HIDDEN {
         bytes.push(uniform(20) as i8 as u8);
     }
-    super::parse(&bytes).unwrap()
+    bytes
 }
 
 #[cfg(test)]
@@ -1772,7 +1772,7 @@ mod tests {
     /// The layers in vector form give the integers of the plain loops.
     #[test]
     fn output_matches_scalar() {
-        let net = random_network(0x5EED);
+        let net = super::super::random_network(0x5EED);
         let mut next = rng(99);
         for round in 0..100 {
             let (a, b) = (random_acc(&mut next), random_acc(&mut next));

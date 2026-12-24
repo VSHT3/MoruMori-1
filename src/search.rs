@@ -328,6 +328,12 @@ pub struct Worker {
     node_limit: u64,
     stopped: bool,
     node_time: u64,
+    /// For `small_lab`: the window, depth and kind of the node whose
+    /// evaluation comes next, and the corrected evaluations on the path.
+    #[cfg(feature = "small-lab")]
+    lab: (i32, i32, i32, u8),
+    #[cfg(feature = "small-lab")]
+    lab_path: [i32; MAX_PLY + 1],
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -912,6 +918,10 @@ impl Worker {
             node_limit: u64::MAX,
             stopped: false,
             node_time: 0,
+            #[cfg(feature = "small-lab")]
+            lab: (0, 0, 0, 9),
+            #[cfg(feature = "small-lab")]
+            lab_path: [NO_SCORE; MAX_PLY + 1],
         }
     }
 
@@ -937,6 +947,9 @@ impl Worker {
             return value;
         }
         match nnue::network() {
+            #[cfg(feature = "small-lab")]
+            Some(net) => self.evaluate_lab(net, pos, ply),
+            #[cfg(not(feature = "small-lab"))]
             Some(net) => {
                 let value = self.nnue.evaluate(net, pos, ply);
                 #[cfg(test)]
@@ -944,6 +957,82 @@ impl Worker {
                 value
             }
             None => eval::evaluate(pos),
+        }
+    }
+
+    /// The evaluation while `small_lab` measures.
+    #[cfg(feature = "small-lab")]
+    #[inline(always)]
+    fn evaluate_lab(&mut self, net: &nnue::Network, pos: &Position, ply: usize) -> i32 {
+        use crate::small_lab::*;
+        use std::hint::black_box;
+        let lab = lab();
+        match lab.phase {
+            Phase::Off => self.nnue.evaluate(net, pos, ply),
+            Phase::Replay => {
+                let (value, flag) = (lab.tape[lab.at], lab.flags[lab.at]);
+                lab.at += 1;
+                if flag == SMALL || flag == BOTH {
+                    black_box(self.nnue.evaluate_small(net, pos, ply));
+                }
+                if flag == LARGE || flag == BOTH {
+                    black_box(self.nnue.evaluate(net, pos, ply));
+                }
+                value as i32
+            }
+            Phase::Record => {
+                let facts = self.lab_facts(net, pos, ply);
+                lab.tape.push(facts.big);
+                lab.facts.push(facts);
+                facts.big as i32
+            }
+            Phase::Act => {
+                let facts = self.lab_facts(net, pos, ply);
+                lab.asked[0] += 1;
+                if lab.rule.flag(&facts) != SMALL {
+                    return facts.big as i32;
+                }
+                lab.asked[1] += 1;
+                let (big, small) = (facts.big as f32, facts.small as f32);
+                (big + lab.part * (small - big)).round().clamp(-20000.0, 20000.0) as i32
+            }
+        }
+    }
+
+    /// What is known of the evaluation of `pos`, and both networks' answers.
+    #[cfg(feature = "small-lab")]
+    fn lab_facts(&mut self, net: &nnue::Network, pos: &Position, ply: usize) -> crate::small_lab::Facts {
+        let lab = crate::small_lab::lab();
+        let (alpha, beta, depth, kind) = std::mem::replace(&mut self.lab, (0, 0, 0, 9));
+        let big = self.nnue.evaluate(net, pos, ply);
+        let small = match &lab.other {
+            Some(old) => old.evaluate(pos),
+            None => self.nnue.evaluate_small(net, pos, ply),
+        };
+        let mut path = None;
+        let (mut won, mut sign) = (0, -1);
+        for back in 1..=ply.min(2) {
+            won += sign * self.nnue.gain(ply + 1 - back);
+            let e = self.lab_path[ply - back];
+            if e != NO_SCORE {
+                path = Some(sign * e + won);
+                break;
+            }
+            sign = -sign;
+        }
+        let side = |s: usize| (0..6).map(|t| SEE_VALUE[t] * (pos.pieces[t] & pos.colors[s]).count_ones() as i32).sum::<i32>();
+        let short = |x: i32| x.clamp(-32767, 32767) as i16;
+        crate::small_lab::Facts {
+            big: short(big),
+            small: short(small),
+            path: path.map_or(i16::MIN, short),
+            material: short(side(pos.stm) - side(pos.stm ^ 1)),
+            alpha: short(alpha),
+            beta: short(beta),
+            depth: depth.clamp(-1, 127) as i8,
+            kind,
+            men: pos.occ().count_ones() as u8,
+            ply: ply as u8,
         }
     }
 
@@ -1198,11 +1287,15 @@ impl Worker {
     /// holds on it. The raw evaluation stays in the table for the search of
     /// that position to find.
     #[inline(always)]
-    fn evaluate_after(&mut self, next: &Position, ply: usize) -> (i32, Option<TTEntry>) {
+    fn evaluate_after(&mut self, next: &Position, ply: usize, #[cfg(feature = "small-lab")] (alpha, depth): (i32, i32)) -> (i32, Option<TTEntry>) {
         let entry = self.probe(next, ply + 1);
         let raw = match entry {
             Some(e) if e.eval != NO_SCORE => e.eval,
             _ => {
+                #[cfg(feature = "small-lab")]
+                {
+                    self.lab = (-alpha - 1, -alpha, depth, 2);
+                }
                 let raw = self.evaluate(next, ply + 1);
                 self.sh.tt.store(next.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, false, ply + 1);
                 raw
@@ -1273,7 +1366,13 @@ impl Worker {
         } else {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
-                _ => self.evaluate(pos, ply),
+                _ => {
+                    #[cfg(feature = "small-lab")]
+                    {
+                        self.lab = (alpha, beta, 0, 0);
+                    }
+                    self.evaluate(pos, ply)
+                }
             };
             static_eval = self.adjusted(pos, raw_eval, self.correction(pos, ply));
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
@@ -1289,6 +1388,10 @@ impl Worker {
             alpha = alpha.max(best);
         }
 
+        #[cfg(feature = "small-lab")]
+        {
+            self.lab_path[ply] = static_eval;
+        }
         if !in_check && !tt_move.is_noisy() {
             tt_move = Move::NONE;
         }
@@ -1490,6 +1593,10 @@ impl Worker {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => {
+                    #[cfg(feature = "small-lab")]
+                    {
+                        self.lab = (alpha, beta, depth, 1);
+                    }
                     let raw = self.evaluate(pos, ply);
                     // Keep it at once: a node cut before its end and visited
                     // again then skips the network.
@@ -1503,6 +1610,10 @@ impl Worker {
             eval = entry.map_or(static_eval, |e| e.sharpen(static_eval));
         }
         self.stack[s].static_eval = static_eval;
+        #[cfg(feature = "small-lab")]
+        {
+            self.lab_path[ply] = static_eval;
+        }
         // Our evaluation against the mover's own before its move: above zero,
         // the move into this node made things worse for the mover.
         let swing = if in_check || previous.static_eval == NO_SCORE { 0 } else { static_eval + previous.static_eval };
@@ -1875,7 +1986,12 @@ impl Worker {
                 if !in_check && !next.in_check() {
                     // The evaluation of the position after the move: the
                     // child needs it anyway, so it is only asked for early.
-                    let (after, child) = self.evaluate_after(&next, ply);
+                    let (after, child) = self.evaluate_after(
+                        &next,
+                        ply,
+                        #[cfg(feature = "small-lab")]
+                        (alpha, depth - 1),
+                    );
                     if alpha.abs() < MATE_IN_MAX {
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
                     }

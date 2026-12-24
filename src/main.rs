@@ -16,6 +16,8 @@ mod review;
 mod search;
 #[cfg(test)]
 mod slow;
+#[cfg(feature = "small-lab")]
+mod small_lab;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -71,6 +73,10 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        #[cfg(feature = "small-lab")]
+        Some("smalllab") => small_lab::run(&args[1..]),
+        #[cfg(feature = "small-lab")]
+        Some("smallmatch") => small_lab::games(&args[1..]),
         Some("play") => play::run(&args[1..]),
         Some("datagen") => datagen::run(&args[1..]),
         Some("openings") => datagen::openings(),

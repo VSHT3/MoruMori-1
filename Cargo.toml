@@ -15,6 +15,8 @@ threats = []
 pawn-pairs = ["threats"]
 # Threat bookkeeping counters printed after `bench`.
 threat-stats = ["threats"]
+# What a small network beside the large one would save (src/small_lab.rs).
+small-lab = []
 
 [profile.release]
 opt-level = 3

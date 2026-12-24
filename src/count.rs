@@ -427,7 +427,7 @@ pub fn think(args: &[String]) {
         engine.pos = game.start;
         engine.history.clear();
         for (ply, &mv) in game.moves.iter().enumerate() {
-            if ply % step == (id / 2 + id) % 2 && engine.pos.legal_moves().len > 1 {
+            if ply < 140 && ply % step == (id / 2 + id) % 2 && engine.pos.legal_moves().len > 1 {
                 let limits = Limits { nodes: Some(nodes), silent: true, ..Limits::default() };
                 let t = std::time::Instant::now();
                 let r = engine.go_sync(limits);

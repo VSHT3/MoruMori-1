@@ -11,7 +11,7 @@ def load(f):
     out = []
     for line in open(f):
         r = json.loads(line)
-        if abs(r["score"]) < 1500:
+        if abs(r["score"]) < 1500 and r["ply"] < 140:
             out.append(r)
     return out
 

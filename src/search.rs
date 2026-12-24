@@ -1369,12 +1369,16 @@ impl Worker {
         }
         let former_pv = self.stack[s].former_pv;
         let mut cold = false;
+        let mut beside = None;
         if !testing && !pv_node {
             let settles = |e: &TTEntry| e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta);
+            if *BESIDE_MODE != 0 && entry.is_some_and(|e| !settles(&e)) {
+                beside = self.sh.tt.beside(pos.table_key(), ply).filter(settles);
+            }
             let state = match &entry {
                 None => 0,
+                Some(e) if beside.is_some() || settles(e) => 4,
                 Some(e) if e.bound == BOUND_NONE => 1,
-                Some(e) if settles(e) => 4,
                 Some(e) if e.depth >= depth => 3,
                 _ => 2,
             };
@@ -1398,8 +1402,9 @@ impl Worker {
                 self.c.open[if cold { COLD } else { WARM }] += 1;
             }
         }
-        if let Some(e) = entry {
-            if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
+        let cut = entry.filter(|e| e.depth >= depth && e.settles(alpha, beta)).or(beside);
+        if let Some(e) = cut {
+            if !pv_node && pos.halfmove < 90 {
                 if e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
                     let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hist_hash() / 100;
                     let pt = pos.piece_on(tt_move.from()) * 64 + tt_move.to();

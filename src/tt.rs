@@ -14,6 +14,10 @@ pub const BOUND_EXACT: u8 = 3;
 
 const BUCKET_ENTRIES: usize = 4;
 const AGE_MASK: u8 = 31;
+const BESIDE: u64 = 0x5EED_1E55;
+/// Measurement only: which results are kept beside (LT_BESIDE).
+pub static BESIDE_MODE: std::sync::LazyLock<i32> =
+    std::sync::LazyLock::new(|| std::env::var("LT_BESIDE").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
 
 #[repr(align(64))]
 struct Bucket([[AtomicU64; 2]; BUCKET_ENTRIES]);
@@ -331,6 +335,43 @@ impl TT {
             || self.probe(hash ^ TT::UPPER_SIDE, ply).is_some_and(|e| e.depth >= depth && e.score <= alpha)
     }
 
+    pub fn beside(&self, hash: u64, ply: usize) -> Option<TTEntry> {
+        let key = hash ^ BESIDE;
+        self.bucket(hash).0.iter().find_map(|e| {
+            let data = e[1].load(Relaxed);
+            (data != 0 && e[0].load(Relaxed) ^ data == key).then(|| {
+                let mut entry = unpack(data);
+                entry.score = score_from_tt(entry.score, ply);
+                entry
+            })
+        })
+    }
+
+    fn keep_beside(&self, bucket: &Bucket, hash: u64, data: u64) {
+        let age = self.age.load(Relaxed);
+        let quality = |d: u64| (d >> 48 & 255) as i32 - 8 * (age.wrapping_sub((d >> 59) as u8) & AGE_MASK) as i32;
+        let (mut slot, mut worst) = (None, quality(data));
+        for e in &bucket.0 {
+            let there = e[1].load(Relaxed);
+            let key = e[0].load(Relaxed) ^ there;
+            if there == 0 {
+                slot = Some(e);
+                break;
+            }
+            if key == hash ^ BESIDE {
+                slot = (*BESIDE_MODE & 16 != 0 || quality(there) <= quality(data) + 3).then_some(e);
+                break;
+            }
+            if key != hash && quality(there) < worst {
+                (slot, worst) = (Some(e), quality(there));
+            }
+        }
+        if let Some(e) = slot {
+            e[0].store(hash ^ BESIDE ^ data, Relaxed);
+            e[1].store(data, Relaxed);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn store(
         &self,
@@ -374,14 +415,26 @@ impl TT {
                 }
                 // Keep a deeper result for the same position from this search,
                 // but still remember the newer best move.
-                if bound != BOUND_EXACT && old_age == age && depth + 4 + 2 * pv as i32 <= old.depth
+                let mode = *BESIDE_MODE;
+                if bound != BOUND_EXACT && (old_age == age || mode & 8 != 0) && depth + 4 + 2 * pv as i32 <= old.depth
                 {
                     if mv != old.mv {
                         let patched = (data & !0xFFFF) | mv.0 as u64;
                         e[0].store(hash ^ patched, Relaxed);
                         e[1].store(patched, Relaxed);
                     }
+                    let news = old.bound & bound == 0
+                        || if bound == BOUND_LOWER { score_to_tt(score, ply) > old.score } else { score_to_tt(score, ply) < old.score };
+                    if mode & 1 != 0 && depth > 0 && news {
+                        let data = pack(mv, score_to_tt(score, ply), NO_SCORE, depth, bound, false, age);
+                        self.keep_beside(bucket, hash, data);
+                    }
                     return;
+                }
+                let covered = if old.bound & !bound != 0 { old.depth < depth } else { old.depth <= depth };
+                let bit = if old.bound & !bound != 0 { 2 } else { 4 };
+                if mode & bit != 0 && old.depth > 0 && old.bound != BOUND_NONE && !covered {
+                    self.keep_beside(bucket, hash, data);
                 }
                 slot = e;
                 break;

@@ -15,12 +15,14 @@ const FORM: &[u8] = match option_env!("MORUMORI_HOLD") {
 };
 pub const ON: bool = FORM[0] != b'0';
 /// Squares: 1 all, 2 next to a king, 3 within two of a king, 4 a side's own
-/// only next to the other king, 5 as 4 and the four squares of the centre.
+/// only next to the other king, 5 as 4 and the four squares of the centre,
+/// 6 as 4 within two of it.
 const ZONE: u8 = FORM[0] - b'0';
 /// What is said of a square: 1 held, 2 held once or more often, 3 the kind,
 /// 4 the kind and whether by more than one, 5 pawn, piece or king.
 const STATES: u8 = FORM[1] - b'0';
-/// How the maps are made: 1 piece by piece, 2 all lines at once.
+/// 6 a pawn, one piece or several, 7 as 6 and whether the other side guards it (no king counts).
+/// How the maps are made: 1 piece by piece, 2 all lines at once, 3 (states 6 and 7) in registers.
 const WAY: u8 = FORM[2] - b'0';
 
 pub const CODES: usize = 10;
@@ -126,9 +128,102 @@ fn lines<const UP: bool>(from: [u64; 8], empty: u64) -> [u64; 8] {
     out
 }
 
+const NOT_AB: u64 = NOT_A & NOT_A << 1;
+const NOT_GH: u64 = NOT_H & NOT_H >> 1;
+
+/// Per side the squares hit by lines and knights: at all, and from two directions or more.
+#[cfg(target_feature = "avx2")]
+#[inline(always)]
+fn hits(pieces: &[u64; 6], colors: &[u64; 2]) -> ([u64; 2], [u64; 2]) {
+    use core::arch::x86_64::*;
+    unsafe {
+        let (w, b) = (colors[0] as i64, colors[1] as i64);
+        let empty = _mm256_set1_epi64x(!(w | b));
+        let side = _mm256_setr_epi64x(w, w, b, b);
+        let q = pieces[QUEEN];
+        let diagonal = _mm256_and_si256(side, _mm256_set1_epi64x((pieces[BISHOP] | q) as i64));
+        let straight = _mm256_and_si256(side, _mm256_set1_epi64x((pieces[ROOK] | q) as i64));
+        let four = |x: u64, y: u64| _mm256_setr_epi64x(x as i64, y as i64, x as i64, y as i64);
+        macro_rules! reach {
+            ($from:expr, $a:expr, $b:expr, $guard:expr, $shift:ident) => {{
+                let guard = $guard;
+                let by = |n: i64| _mm256_setr_epi64x($a * n, $b * n, $a * n, $b * n);
+                let (one, two, four) = (by(1), by(2), by(4));
+                let mut g = $from;
+                let mut p = _mm256_and_si256(empty, guard);
+                g = _mm256_or_si256(g, _mm256_and_si256(p, $shift(g, one)));
+                p = _mm256_and_si256(p, $shift(p, one));
+                g = _mm256_or_si256(g, _mm256_and_si256(p, $shift(g, two)));
+                p = _mm256_and_si256(p, $shift(p, two));
+                g = _mm256_or_si256(g, _mm256_and_si256(p, $shift(g, four)));
+                _mm256_and_si256($shift(g, one), guard)
+            }};
+        }
+        let x = [
+            reach!(diagonal, 7, 9, four(NOT_H, NOT_A), _mm256_sllv_epi64),
+            reach!(diagonal, 7, 9, four(NOT_A, NOT_H), _mm256_srlv_epi64),
+            reach!(straight, 1, 8, four(NOT_A, !0), _mm256_sllv_epi64),
+            reach!(straight, 1, 8, four(NOT_H, !0), _mm256_srlv_epi64),
+        ];
+        let (or, and) = (|a, b| _mm256_or_si256(a, b), |a, b| _mm256_and_si256(a, b));
+        let (o1, t1) = (or(x[0], x[1]), and(x[0], x[1]));
+        let (o2, t2) = (or(x[2], x[3]), and(x[2], x[3]));
+        let (o, t) = (or(o1, o2), or(or(t1, t2), and(o1, o2)));
+        // The two lanes of each side.
+        let (os, ts) = (_mm256_shuffle_epi32::<0x4E>(o), _mm256_shuffle_epi32::<0x4E>(t));
+        let (o, t) = (or(o, os), or(or(t, ts), and(o, os)));
+        let pick = |x| _mm256_castsi256_si128(_mm256_permute4x64_epi64::<0b1000>(x));
+        let (o, t) = (pick(o), pick(t));
+        // Knights of both sides.
+        let n = _mm_and_si128(_mm_loadu_si128(colors.as_ptr().cast()), _mm_set1_epi64x(pieces[KNIGHT] as i64));
+        let m = |x: __m128i, m: u64| _mm_and_si128(x, _mm_set1_epi64x(m as i64));
+        let near = _mm_or_si128(m(_mm_srli_epi64::<1>(n), NOT_H), m(_mm_slli_epi64::<1>(n), NOT_A));
+        let far = _mm_or_si128(m(_mm_srli_epi64::<2>(n), NOT_GH), m(_mm_slli_epi64::<2>(n), NOT_AB));
+        let k = _mm_or_si128(
+            _mm_or_si128(_mm_slli_epi64::<16>(near), _mm_srli_epi64::<16>(near)),
+            _mm_or_si128(_mm_slli_epi64::<8>(far), _mm_srli_epi64::<8>(far)),
+        );
+        let t = _mm_or_si128(t, _mm_and_si128(o, k));
+        let o = _mm_or_si128(o, k);
+        (core::mem::transmute::<__m128i, [u64; 2]>(o), core::mem::transmute::<__m128i, [u64; 2]>(t))
+    }
+}
+
+#[cfg(not(target_feature = "avx2"))]
+#[inline(always)]
+fn hits(pieces: &[u64; 6], colors: &[u64; 2]) -> ([u64; 2], [u64; 2]) {
+    let empty = !(colors[0] | colors[1]);
+    let q = pieces[QUEEN];
+    let (d, s) = (pieces[BISHOP] | q, pieces[ROOK] | q);
+    let from = [0, 0, 1, 1, 0, 0, 1, 1];
+    let from: [u64; 8] = core::array::from_fn(|i| colors[from[i]] & if i < 4 { d } else { s });
+    let (up, down) = (lines::<true>(from, empty), lines::<false>(from, empty));
+    let mut out = ([0; 2], [0; 2]);
+    for c in 0..2 {
+        let (mut o, mut t) = (0, 0);
+        for x in [up[2 * c], up[2 * c + 1], up[4 + 2 * c], up[5 + 2 * c], down[2 * c], down[2 * c + 1], down[4 + 2 * c], down[5 + 2 * c]] {
+            t |= o & x;
+            o |= x;
+        }
+        let n = pieces[KNIGHT] & colors[c];
+        let near = (n >> 1) & NOT_H | (n << 1) & NOT_A;
+        let far = (n >> 2) & NOT_GH | (n << 2) & NOT_AB;
+        let k = near << 16 | near >> 16 | far << 8 | far >> 8;
+        t |= o & k;
+        o |= k;
+        out.0[c] = o;
+        out.1[c] = t;
+    }
+    out
+}
+
 impl Held {
     #[inline(always)]
-    pub fn of((pieces, colors): &Men) -> Held {
+    pub fn of(men: &Men) -> Held {
+        if WAY == 3 {
+            return Held::fast(men);
+        }
+        let (pieces, colors) = men;
         let occ = colors[0] | colors[1];
         let mut t = [0, 1].map(|c| {
             let mut t = Tally { kind: [0; 5], twice: 0, once: 0 };
@@ -188,6 +283,22 @@ impl Held {
         Held([t[0].planes(), t[1].planes()])
     }
 
+    /// Per side pawns' squares, and squares lines or knights hit once and from
+    /// more than one direction. Two pieces behind each other on a line count as
+    /// one, and so do two knights.
+    #[inline(always)]
+    fn fast((pieces, colors): &Men) -> Held {
+        let (once, twice) = hits(pieces, colors);
+        let pawns = pieces[PAWN];
+        let (w, b) = (pawns & colors[0], pawns & colors[1]);
+        let pawn = [(w & NOT_A) << 7 | (w & NOT_H) << 9, (b & NOT_A) >> 9 | (b & NOT_H) >> 7];
+        Held([0, 1].map(|c| {
+            let any = pawn[c] | once[c];
+            let guarded = if STATES == 7 { any & (pawn[c ^ 1] | once[c ^ 1]) } else { 0 };
+            [guarded, pawn[c] | twice[c], once[c] & !pawn[c], 0]
+        }))
+    }
+
     /// Only the squares that count, with the kings where they stand.
     #[inline(always)]
     fn seen(&self, ksq: [u8; 2]) -> [[u64; 4]; 2] {
@@ -195,16 +306,15 @@ impl Held {
             return self.0;
         }
         let ring = |c: usize| king_attacks(ksq[c] as usize) | 1 << ksq[c];
+        let wide = |x: u64| {
+            let x = x | (x & NOT_H) << 1 | (x & NOT_A) >> 1;
+            x | x << 8 | x >> 8
+        };
         let mask = match ZONE {
             2 => [ring(0) | ring(1); 2],
-            3 => {
-                let wide = |x: u64| {
-                    let x = x | (x & NOT_H) << 1 | (x & NOT_A) >> 1;
-                    x | x << 8 | x >> 8
-                };
-                [wide(ring(0)) | wide(ring(1)); 2]
-            }
+            3 => [wide(ring(0)) | wide(ring(1)); 2],
             4 => [ring(1), ring(0)],
+            6 => [wide(ring(1)), wide(ring(0))],
             _ => [ring(1) | 0x18_1800_0000, ring(0) | 0x18_1800_0000],
         };
         [0, 1].map(|c| self.0[c].map(|p| p & mask[c]))
@@ -242,6 +352,40 @@ pub fn active(men: &Men, ksq: [u8; 2], persp: usize, flip: usize, mut f: impl Fn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hits_match_the_tables() {
+        crate::attacks::init();
+        let mut s = 0xA076_1D64_78BD_642Fu64;
+        let mut rnd = || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s
+        };
+        for _ in 0..20_000 {
+            let mut left = !0u64;
+            let pieces: [u64; 6] = core::array::from_fn(|_| {
+                let x = rnd() & rnd() & rnd() & left;
+                left &= !x;
+                x
+            });
+            let occ = pieces.iter().fold(0, |a, b| a | b);
+            let w = rnd() & occ;
+            let colors = [w, occ ^ w];
+            let (once, _) = hits(&pieces, &colors);
+            for c in 0..2 {
+                let mut want = 0;
+                for pt in [KNIGHT, BISHOP, ROOK, QUEEN] {
+                    let mut set = pieces[pt] & colors[c];
+                    while set != 0 {
+                        want |= piece_attacks(pt, pop_lsb(&mut set), occ);
+                    }
+                }
+                assert_eq!(once[c], want);
+            }
+        }
+    }
 
     #[test]
     fn both_ways_agree() {

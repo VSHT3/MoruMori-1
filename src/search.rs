@@ -565,9 +565,9 @@ struct Picker {
     noisy_only: bool,
     skip_quiets: bool,
     hints: Hints,
-    /// The quiet just handed out stood higher than its history alone would
-    /// put it.
-    lifted: bool,
+    /// The squares that quiets lifted by `nudge_quiets` leave, and those they
+    /// go to.
+    lifted: [u64; 2],
     /// Our pieces that something cheaper attacks, and all their attackers
     /// (`f_o_urgent`).
     alarm: u64,
@@ -589,7 +589,7 @@ impl Picker {
             noisy_only,
             skip_quiets: false,
             hints: Hints { taken: 0, wanted: Move::NONE, peek: 0, alpha: 0 },
-            lifted: false,
+            lifted: [0; 2],
             alarm: 0,
             retake: None,
         }
@@ -805,8 +805,8 @@ impl Picker {
 
     /// The rules `f_o_*` that change the place of a quiet: what each adds to
     /// the keys of the moves from `start` on, in units of the ordinary bonus
-    /// for a check and for a piece at stake. The lowest bit of a score then
-    /// says whether the move was lifted.
+    /// for a check and for a piece at stake. Most moves of most nodes concern
+    /// none of them and are passed over quickly.
     #[inline(never)]
     fn nudge_quiets(&mut self, pos: &Position, w: &Worker, at: &Lookup, start: usize) {
         let (us, occ) = (pos.stm, pos.occ());
@@ -843,6 +843,13 @@ impl Picker {
                 screens |= near;
             }
         }
+        // Where a quiet may be lost, and whether every move has to be looked at.
+        let risky = if f_o_hang() != 0 && calm { danger.by_any } else { 0 };
+        let all = hints.peek > 0 || f_o_block() != 0 && !calm;
+        let movers = save | screens;
+        if !all && movers | risky == 0 && hints.wanted.is_none() {
+            return;
+        }
         if hints.peek > 0 {
             for i in start..self.list.len {
                 w.sh.tt.prefetch(pos.table_key_after(self.list.get(i)));
@@ -851,16 +858,17 @@ impl Picker {
         for i in start..self.list.len {
             let m = self.list.get(i);
             let (from, to) = (bit(m.from()), bit(m.to()));
+            if !all && movers & from == 0 && risky & to == 0 && m != hints.wanted {
+                continue;
+            }
             let pt = pos.piece_on(m.from()) % 6;
             let worth = SEE_VALUE[pt] * order_threat() / 32;
             let mut s = 0;
             if save & from != 0 && danger.by_any & to == 0 {
                 s += worth;
             }
-            if f_o_hang() != 0
-                && calm
+            if risky & !danger.cheaper[pt] & to != 0
                 && pt != KING
-                && danger.by_any & !danger.cheaper[pt] & to != 0
                 && pos.attackers_to(m.to(), occ ^ from) & ours & !from == 0
             {
                 s -= worth;
@@ -887,9 +895,22 @@ impl Picker {
                     s -= 2 * order_check();
                 }
             }
-            let score = (unsafe { self.keys.get_unchecked(i).assume_init() } >> 8) + s;
-            self.set_score(i, score & !1 | (s > 0) as i32);
+            if s != 0 {
+                self.set_score(i, (unsafe { self.keys.get_unchecked(i).assume_init() } >> 8) + s);
+            }
+            if s > 0 {
+                self.lifted[0] |= from;
+                self.lifted[1] |= to;
+            }
         }
+    }
+
+    /// Whether `nudge_quiets` put the move before others with more history.
+    /// Now and then it says so of a move that shares its squares with two
+    /// others, which only lets the quiets go on.
+    #[inline(always)]
+    fn was_lifted(&self, m: Move) -> bool {
+        self.lifted[0] & bit(m.from()) != 0 && self.lifted[1] & bit(m.to()) != 0
     }
 
     // Generating and scoring stand apart from `next`, which is called for every
@@ -1014,10 +1035,7 @@ impl Picker {
                         self.cur = 0;
                         continue;
                     }
-                    let (m, score) = self.pick_best();
-                    if nudging() {
-                        self.lifted = score & 1 != 0;
-                    }
+                    let (m, _) = self.pick_best();
                     if m == self.tt || m == self.killer {
                         continue;
                     }
@@ -2338,7 +2356,7 @@ impl Worker {
                             // The moves still to come have less history,
                             // unless this one was put before them for
                             // another reason.
-                            let lifted = nudging() && picker.lifted
+                            let lifted = nudging() && picker.was_lifted(mv)
                                 || f_x_fut_attack() != 0 && at.danger.attacks_dearer(pt, mv.to());
                             picker.skip_quiets = mv != killer && !lifted && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
                             continue;

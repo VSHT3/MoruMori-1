@@ -312,6 +312,9 @@ params! {
     f_blind_ply = 1, 0, 1;
     // Quiescence never drops a recapture for futility.
     f_qs_recapture = 0, 0, 1;
+    // Full window: a quarter ply more in positions that were not on the
+    // principal variation of the last iteration.
+    f_m_young = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

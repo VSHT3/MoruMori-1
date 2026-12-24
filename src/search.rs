@@ -267,6 +267,8 @@ pub struct Worker {
     /// best move that an unfinished iteration found.
     root_score: i32,
     root_pv: Vec<Move>,
+    /// The positions on the line of the last finished iteration, by ply.
+    line: Vec<u64>,
     /// Root moves left out: those that `searchmoves` does not name, and those
     /// of the better lines while a further one is searched. The root is then
     /// searched as if they did not exist, and tells the hash table and the
@@ -856,6 +858,7 @@ impl Worker {
             root_best: Move::NONE,
             root_score: 0,
             root_pv: Vec::with_capacity(PV_W),
+            line: Vec::with_capacity(PV_W),
             barred: Vec::new(),
             first: Move::NONE,
             held: None,
@@ -1866,6 +1869,11 @@ impl Worker {
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
             }
             if pv_node && (seen == 1 || score > alpha) {
+                // The next iteration leaves the line there more often than in
+                // positions it has stood through, and they cost a tenth.
+                if f_m_young() != 0 && !root && self.line.get(ply) != Some(&pos.hash) {
+                    new_depth = plies(new_depth * PLY + PLY / 4, next.hash).min(new_depth.max(depth));
+                }
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
             }
             if self.stopped {
@@ -2082,6 +2090,7 @@ impl Worker {
         self.nmp_min_ply = 0;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
         self.hist.low.fill(0);
+        self.line.clear();
         self.null_floor = 0;
         if hist_keep() < 100 {
             for e in &mut self.hist.main {
@@ -2193,6 +2202,14 @@ impl Worker {
             }
             result.score = score;
             result.depth = depth;
+            if f_m_young() != 0 {
+                self.line.clear();
+                let mut p = *pos;
+                for &mv in &self.pv[..self.pv_len[0]] {
+                    self.line.push(p.hash);
+                    p.make(mv);
+                }
+            }
             if wanted > 1 {
                 self.further_lines(pos, depth, score, wanted, &mut lines);
                 (result.best, result.score) = (lines[0].pv[0], lines[0].score);

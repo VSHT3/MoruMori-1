@@ -5,6 +5,8 @@ firmware (UEFI) loads it, it draws a board, takes your moves and plays. The
 hard disk is never touched. Pull the stick out and restart, and everything is
 as it was.
 
+![A game in the middle](board.png)
+
 ## Build it
 
 ```

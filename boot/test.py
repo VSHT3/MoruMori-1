@@ -58,7 +58,8 @@ class Computer:
         code, store = next(p for p in FIRMWARE if os.path.exists(p[0]))
         code, store = flash(code, "code.fd"), flash(store, "vars.fd")
         kvm = "kvm" in WORDS
-        cpu = OPTIONS.get("cpu", "host" if kvm else "max")
+        # The firmware for ARM does not start on QEMU's "max".
+        cpu = OPTIONS.get("cpu", "host" if kvm else "cortex-a72" if ARM else "max")
         command = ["qemu-system-aarch64" if ARM else "qemu-system-x86_64", "-machine", "virt" if ARM else "q35",
                    "-accel", "kvm" if kvm else "tcg", "-cpu", cpu, "-smp", OPTIONS.get("smp", "1"), "-m", "1024",
                    "-drive", f"if=pflash,format=raw,readonly=on,file={code}", "-drive", f"if=pflash,format=raw,file={store}",
@@ -69,15 +70,17 @@ class Computer:
             command += ["-vga", "none"] if not ARM else []
         else:
             command += ["-device", "ramfb"] if ARM else ["-vga", "std"]
-        command += ["-serial", f"unix:{OUT}/serial,server=on,wait=off"]
+        # Pipes: the line sends byte by byte, and a socket is full after a few
+        # hundred of those; QEMU then throws the rest away.
+        for end in ("in", "out"):
+            os.mkfifo(f"{OUT}/line.{end}")
+        command += ["-chardev", f"pipe,id=line,path={OUT}/line", "-serial", "chardev:line"]
+        self.line_in, self.line_out = (os.open(f"{OUT}/line.{end}", os.O_RDWR | os.O_NONBLOCK) for end in ("in", "out"))
         self.process = subprocess.Popen(command)
         self.qmp = self.connect("qmp").makefile("rw")
         self.qmp.readline()
         self.ask("qmp_capabilities")
-        self.serial = self.connect("serial")
-        self.serial.setblocking(False)
         self.said = b""
-        self.count = 0
 
     def connect(self, name):
         s = socket.socket(socket.AF_UNIX)
@@ -102,7 +105,7 @@ class Computer:
         if TEXT:
             self.said = b""
             for c in text + "\r" * enter:
-                self.serial.sendall(c.encode())
+                os.write(self.line_in, c.encode())
                 time.sleep(0.05)
             return
         for c in text:
@@ -117,12 +120,12 @@ class Computer:
 
     def look(self, name=None):
         """The text on the screen, as one string; keeps the picture if named."""
+        try:
+            while part := os.read(self.line_out, 65536):
+                self.said += part
+        except BlockingIOError:
+            pass
         if TEXT:
-            try:
-                while part := self.serial.recv(65536):
-                    self.said += part
-            except BlockingIOError:
-                pass
             # Without the orders to the terminal; the newest drawing counts.
             plain = re.sub(rb"\x1b\[[0-9;?=]*[A-Za-z]", b"", self.said.split(b"\x1b[2J")[-1]).decode("utf-8", "replace")
             if name:
@@ -138,12 +141,13 @@ class Computer:
         margin = (height - 8 * square) // 2
         x0 = max(margin, square // 3) + 8 * square + square // 3
         dot = max(1, min((width - x0) // (36 * 6), height // (36 * 11)))
-        pixels, middle = picture.load(), dot // 2
+        pixels, ends = picture.load(), (0, dot - 1)
         cells = (width - x0) // (6 * dot)
         lines, y = [], margin
-        lit = [[pixels[x, y] in COLOURS for x in range(x0 + middle, x0 + cells * 6 * dot, dot)] for y in range(height)]
+        lit = [[all(pixels[x + e, y] in COLOURS for e in ends) for x in range(x0, x0 + cells * 6 * dot, dot)] for y in range(height)]
         while y + 9 * dot <= height:
-            rows = [lit[y + r * dot + middle] for r in range(9)]
+            # A dot is lit in all its corners; the slopes between dots are not.
+            rows = [[a and b for a, b in zip(lit[y + r * dot], lit[y + (r + 1) * dot - 1])] for r in range(9)]
             line = ""
             for c in range(cells):
                 key = "".join("#" if on else "." for row in rows for on in (row[6 * c:6 * c + 5] + [False] * 5)[:5])
@@ -165,7 +169,8 @@ class Computer:
                 sys.exit("the computer went off")
             time.sleep(0.25)
         self.look("lost")
-        sys.exit(f"waited {seconds} s for {pattern!r}, saw: {text}")
+        line = re.sub(rb"\x1b\[[0-9;?=]*[A-Za-z]", b"", self.said).decode("utf-8", "replace")
+        sys.exit(f"waited {seconds} s for {pattern!r}, saw: {text}\non the serial line: {line[-600:]}")
 
 
 def main():
@@ -189,6 +194,8 @@ def main():
             found = computer.wait(r"Your move.* I would play ([^ ]+)\.|(Checkmate|Stalemate|Draw)", 30 * slow)
             if found[2]:
                 break
+            if n == 1:
+                print("a hint on all cores:", re.search(r"depth.* kn/s", computer.look("hint"))[0])
             computer.type(found[1].rstrip("+#"))
             computer.wait(r"Your move.* I play |Checkmate|Stalemate|Draw", 30 * slow,
                           f"move{n:02}" if n % 10 == 0 or n == 1 else None)
@@ -206,7 +213,7 @@ def main():
             sys.exit("did not switch off")
     finally:
         computer.process.kill()
-        for name in ("code.fd", "vars.fd", "qmp", "serial", "now.png"):
+        for name in ("code.fd", "vars.fd", "qmp", "line.in", "line.out", "now.png"):
             if os.path.exists(f"{OUT}/{name}"):
                 os.remove(f"{OUT}/{name}")
 

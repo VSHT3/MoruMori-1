@@ -232,6 +232,63 @@ fn static_exchange() {
     }
 }
 
+/// What `side` gains by the exchange on `to`, where a piece worth `standing`
+/// waits to be taken: the definition itself, one capture at a time.
+fn plain_exchange(pos: &Position, to: usize, occ: u64, side: usize, standing: i32) -> i32 {
+    let attackers = |occ: u64, c: usize| pos.attackers_to(to, occ) & occ & pos.colors[c];
+    for pt in PAWN..=KING {
+        let kind = attackers(occ, side) & pos.pieces[pt];
+        if kind == 0 {
+            continue;
+        }
+        let left = occ & !bit(lsb(kind));
+        if pt == KING && attackers(left, side ^ 1) != 0 {
+            return 0;
+        }
+        return (standing - plain_exchange(pos, to, left, side ^ 1, SEE_VALUE[pt])).max(0);
+    }
+    0
+}
+
+/// The same for a whole move: what it wins, less what the other side then does.
+fn plain_see(pos: &Position, mv: Move) -> i32 {
+    if mv.is_castle() {
+        return 0;
+    }
+    let value = |sq: usize| pos.piece_on(sq).checked_rem(6).map_or(0, |pt| SEE_VALUE[pt]);
+    let (from, to) = (mv.from(), mv.to());
+    let mut occ = pos.occ() & !bit(from) | bit(to);
+    let (mut won, mut standing) = (if mv.is_capture() { value(to) } else { 0 }, value(from));
+    if mv.is_en_passant() {
+        occ &= !bit(to ^ 8);
+        won = SEE_VALUE[PAWN];
+    }
+    if mv.is_promo() {
+        standing = SEE_VALUE[mv.promo_type()];
+        won += standing - SEE_VALUE[PAWN];
+    }
+    won - plain_exchange(pos, to, occ, pos.stm ^ 1, standing)
+}
+
+#[test]
+fn static_exchange_matches_plain_recursion() {
+    let count = if cfg!(debug_assertions) { 500 } else { 20_000 };
+    for pos in random_positions(count, 31) {
+        for &mv in pos.legal_moves().as_slice() {
+            let value = plain_see(&pos, mv);
+            for threshold in [value - 1, value, value + 1, -3000, -200, 0, 1, 150, 3000] {
+                assert_eq!(
+                    pos.see_ge(mv, threshold),
+                    value >= threshold,
+                    "{} in {}: worth {value}, asked for {threshold}",
+                    mv.to_uci(),
+                    pos.fen()
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn algebraic_notation() {
     init();

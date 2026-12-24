@@ -186,6 +186,24 @@ fn piece_moves(
 
 pub const SEE_VALUE: [i32; 7] = [100, 320, 330, 500, 950, 0, 0];
 
+/// The same by mailbox code, nothing for an empty square. Sixteen entries, so
+/// that four bits of a code need no bounds check.
+const WORTH: [i32; 16] = {
+    let mut t = [0; 16];
+    let mut piece = 0;
+    while piece < NO_PIECE as usize {
+        t[piece] = SEE_VALUE[piece % 6];
+        piece += 1;
+    }
+    t
+};
+
+/// What `nets` makes of a pinned piece: it takes like any other, it is out for
+/// the whole exchange, or only until the piece that pins it has left its square.
+pub const PINS_IGNORED: u8 = 0;
+pub const PINS_LAST: u8 = 1;
+pub const PINS_END: u8 = 2;
+
 #[derive(Clone, Copy)]
 pub struct Position {
     pub pieces: [u64; 6],
@@ -934,49 +952,6 @@ impl Position {
         legal
     }
 
-    /// The pieces of both sides that a pin keeps out of an exchange on `to`,
-    /// begun by the piece on `from`: they may only move along the line to
-    /// their king.
-    #[inline]
-    fn held_back(&self, from: usize, to: usize) -> u64 {
-        let us = self.stm;
-        let ksq = self.king_sq(us ^ 1);
-        let occ = self.occ() & !bit(from) | bit(to);
-        let mut theirs = 0;
-        let mut pinners = ((rook_rays(ksq) & (self.pieces[ROOK] | self.pieces[QUEEN]))
-            | (bishop_rays(ksq) & (self.pieces[BISHOP] | self.pieces[QUEEN])))
-            & self.colors[us]
-            & !bit(from);
-        while pinners != 0 {
-            let blockers = between(ksq, pop_lsb(&mut pinners)) & occ;
-            if blockers.is_power_of_two() {
-                theirs |= blockers & self.colors[us ^ 1];
-            }
-        }
-        self.pinned & !line(self.king_sq(us), to) | theirs & !line(ksq, to)
-    }
-
-    /// The same for `f_t_see_pin_now`, while the pieces of `occ` stand: a piece
-    /// that has captured on `to` pins nothing any more.
-    pub fn held_now(&self, to: usize, occ: u64) -> u64 {
-        let mut held = 0;
-        for side in [WHITE, BLACK] {
-            let ksq = self.king_sq(side);
-            let mut pinners = ((rook_rays(ksq) & (self.pieces[ROOK] | self.pieces[QUEEN]))
-                | (bishop_rays(ksq) & (self.pieces[BISHOP] | self.pieces[QUEEN])))
-                & self.colors[side ^ 1]
-                & occ
-                & !bit(to);
-            while pinners != 0 {
-                let blockers = between(ksq, pop_lsb(&mut pinners)) & occ;
-                if blockers.is_power_of_two() {
-                    held |= blockers & self.colors[side] & !line(ksq, to);
-                }
-            }
-        }
-        held
-    }
-
     /// The pieces of side `c`, pawns left out, that stand pinned to their king.
     pub fn held_by_pins(&self, c: usize) -> u64 {
         let ksq = self.king_sq(c);
@@ -994,84 +969,142 @@ impl Position {
     }
 
     /// Static exchange evaluation: does the capture sequence started by `mv`
-    /// on its target square net at least `threshold` for the mover?
+    /// on its target square net at least `threshold` for the mover? Inlined,
+    /// for a third of the calls need not know who attacks the square.
+    #[inline(always)]
     pub fn see_ge(&self, mv: Move, threshold: i32) -> bool {
-        if mv.is_castle() {
-            return threshold <= 0;
+        // (With both on, the later form acts.)
+        if f_t_see_pin_now() != 0 {
+            self.nets::<PINS_END>(mv, threshold)
+        } else if f_t_see_pin() != 0 {
+            self.nets::<PINS_LAST>(mv, threshold)
+        } else {
+            self.nets::<PINS_IGNORED>(mv, threshold)
         }
+    }
+
+    /// `see_ge` under one of the rules for pinned pieces.
+    #[inline(always)]
+    pub fn nets<const PINS: u8>(&self, mv: Move, threshold: i32) -> bool {
         let (from, to) = (mv.from(), mv.to());
-        let mut next = type_of(self.board[from] as usize);
-        let mut balance = -threshold;
-        if mv.is_en_passant() {
-            balance += SEE_VALUE[PAWN];
-        } else if mv.is_capture() {
-            balance += SEE_VALUE[type_of(self.board[to] as usize)];
+        let worth = |sq: usize| WORTH[(self.board[sq] & 15) as usize];
+        let (mut won, mut at_stake) = (worth(to), worth(from));
+        let mut gone = bit(from);
+        if mv.flag() >= EN_PASSANT {
+            if mv.is_promo() {
+                at_stake = SEE_VALUE[mv.promo_type()];
+                won += at_stake - SEE_VALUE[PAWN];
+            } else {
+                won = SEE_VALUE[PAWN];
+                gone |= bit(to ^ 8);
+            }
         }
-        if mv.is_promo() {
-            next = mv.promo_type();
-            balance += SEE_VALUE[next] - SEE_VALUE[PAWN];
+        // Too little even if nobody takes back, or enough even if the piece is
+        // lost for nothing. A king stakes nothing and always ends here,
+        // castling too.
+        let ahead = won - threshold;
+        if ahead < 0 || ahead >= at_stake {
+            return ahead >= 0;
         }
-        if balance < 0 {
-            return false;
-        }
-        balance -= SEE_VALUE[next];
-        if balance >= 0 {
+        self.outlasts_exchange::<PINS>(to, self.occ() & !gone | bit(to), at_stake - ahead)
+    }
+
+    /// Whether the mover, with a piece on `to` and enough won, still has enough
+    /// when the others are done there. Losing that piece would leave it short;
+    /// `owed` is what the piece that takes it must be worth, so that taking
+    /// back makes up for it.
+    ///
+    /// They take only to leave us short, and we only to have enough again: a
+    /// capture that does not is the last. So the exchange goes by rounds of two
+    /// captures, and after each we stand as at the start with another `owed`.
+    #[inline(never)]
+    fn outlasts_exchange<const PINS: u8>(&self, to: usize, mut occ: u64, mut owed: i32) -> bool {
+        let (us, them) = (self.stm, self.stm ^ 1);
+        let (ours, theirs) = (self.colors[us], self.colors[them]);
+        // All that could take if no line were shut: nobody else ever will.
+        let ring = self.attackers_to(to, 0);
+        if ring & occ & theirs == 0 {
             return true;
         }
-
-        let mut occ = self.occ() ^ bit(from) | bit(to);
-        if mv.is_en_passant() {
-            occ ^= bit(to ^ 8);
-        }
-        let diag = self.pieces[BISHOP] | self.pieces[QUEEN];
-        let orth = self.pieces[ROOK] | self.pieces[QUEEN];
-        // A pinned piece neither defends nor takes back: counting it in calls
-        // good captures bad, and bad ones good.
-        let mut able = if f_t_see_pin_now() != 0 {
-            !self.held_now(to, occ)
-        } else if f_t_see_pin() != 0 {
-            !self.held_back(from, to)
-        } else {
-            !0
+        let steps = self.pieces[PAWN] | self.pieces[KNIGHT] | self.pieces[KING];
+        let near = |occ: u64| ring & occ & (steps | queen_attacks(to, occ));
+        let start = occ;
+        let free = |set: u64, side: usize, occ: u64| {
+            if PINS == PINS_IGNORED || set == 0 {
+                return set;
+            }
+            set & !self.held(side, to, start, if PINS == PINS_LAST { start } else { occ })
         };
-        let mut attackers = self.attackers_to(to, occ) & occ & able;
-        let mut side = self.stm ^ 1;
-        loop {
-            let mine = attackers & self.colors[side];
-            if mine == 0 {
-                break;
+        while owed > 0 {
+            let foes = free(near(occ) & theirs, them, occ);
+            if foes == 0 {
+                return true;
             }
-            let mut pt = PAWN;
-            while mine & self.pieces[pt] == 0 {
-                pt += 1;
+            // We have nobody to take back, or one of theirs is too cheap to
+            // make up for our piece. Which one takes matters only after that.
+            if ring & occ & ours == 0 || foes & self.worth_less_than(owed) != 0 {
+                return false;
             }
-            occ ^= bit(lsb(mine & self.pieces[pt]));
-            // Removing a piece can uncover a slider behind it.
-            if pt == PAWN || pt == BISHOP || pt == QUEEN {
-                attackers |= bishop_attacks(to, occ) & diag;
+            let (taker, square) = self.cheapest(foes);
+            occ ^= square;
+            let friends = near(occ) & ours;
+            // A king comes last, and may take only what nobody takes back; a
+            // pinned piece guards the square from it all the same.
+            if friends == 0 || taker == KING {
+                return friends != 0;
             }
-            if pt == ROOK || pt == QUEEN {
-                attackers |= rook_attacks(to, occ) & orth;
+            let friends = free(friends, us, occ);
+            if friends == 0 {
+                return false;
             }
-            // A slider that captures lets go what it pinned.
-            if f_t_see_pin_now() != 0 && (BISHOP..=QUEEN).contains(&pt) {
-                able = !self.held_now(to, occ);
-                attackers = self.attackers_to(to, occ);
+            let (avenger, square) = self.cheapest(friends);
+            occ ^= square;
+            if avenger == KING {
+                return near(occ) & theirs == 0;
             }
-            attackers &= occ & able;
-            side ^= 1;
-            balance = -balance - 1 - SEE_VALUE[pt];
-            if balance >= 0 {
-                // A king "capture" into remaining attackers is illegal, also
-                // where only a pinned piece guards.
-                let guards = if f_t_see_pin() | f_t_see_pin_now() != 0 { self.attackers_to(to, occ) & occ } else { attackers };
-                if pt == KING && guards & self.colors[side] != 0 {
-                    side ^= 1;
-                }
-                break;
+            owed += SEE_VALUE[avenger] - SEE_VALUE[taker];
+        }
+        true
+    }
+
+    /// Pieces of `side` that may not take on `to`: those pinned to their king
+    /// when the board was occupied as at the `start` of the exchange, by a piece
+    /// that is in `occ`. Along the line of its pin a piece may take.
+    #[inline(always)]
+    fn held(&self, side: usize, to: usize, start: u64, occ: u64) -> u64 {
+        let king = self.king_sq(side);
+        let mut snipers = (rook_rays(king) & (self.pieces[ROOK] | self.pieces[QUEEN])
+            | bishop_rays(king) & (self.pieces[BISHOP] | self.pieces[QUEEN]))
+            & self.colors[side ^ 1]
+            & occ;
+        let mut held = 0;
+        while snipers != 0 {
+            let sniper = pop_lsb(&mut snipers);
+            let blockers = between(king, sniper) & start;
+            if blockers.is_power_of_two() && line(king, sniper) & bit(to) == 0 {
+                held |= blockers;
             }
         }
-        side != self.stm
+        held
+    }
+
+    /// Pieces of both sides worth less than `value`, kings left out. Added up
+    /// by masks: which kinds belong is random, and a branch would guess.
+    #[inline(always)]
+    fn worth_less_than(&self, value: i32) -> u64 {
+        (PAWN..KING).fold(0, |set, pt| set | self.pieces[pt] & ((SEE_VALUE[pt] - value) >> 31) as u64)
+    }
+
+    /// The least valuable kind in `set` and its piece on the lowest square.
+    #[inline(always)]
+    fn cheapest(&self, set: u64) -> (usize, u64) {
+        for pt in PAWN..KING {
+            let kind = set & self.pieces[pt];
+            if kind != 0 {
+                return (pt, kind & kind.wrapping_neg());
+            }
+        }
+        (KING, set)
     }
 
     /// Whether the side that is not to move, if it were, could win more than

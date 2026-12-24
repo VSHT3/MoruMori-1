@@ -514,7 +514,8 @@ params! {
     // Quiet root moves are ordered by the effort they took before.
     f_n_root_effort = 0, 0, 1;
     // ----- Captures and quiescence: switches of the factorial -----
-    // Exchanges: a pinned piece neither defends nor takes back.
+    // Exchanges: a pinned piece neither defends nor takes back. (Written anew after
+    // the first night: a few exchanges are answered otherwise than there.)
     f_t_see_pin = 0, 0, 1;
     // With several pieces under attack by cheaper ones, a capture by one of
     // them may lose it.

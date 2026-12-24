@@ -71,6 +71,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 - **Gains at few nodes fade.** `search/v2a`: +42.6 +/- 19.5 at 20,000 nodes, +28.7 +/- 19.4 at 100,000, -0.1 +/- 4.9 on the node clock 10+0.1. Judge a search change on the clock or at 400,000 nodes or more.
 - **A rate from `bench` is up to 6% off.** Bench walks another mix of nodes than a game, so nets and searches of equal speed were charged differently, worth 1 to 6 Elo. Since 2026-12-24 rates come from whole games; read older results within 5 Elo of zero with the record "Rates from whole games, and the verdicts they move". Time rules: real clock only.
 - **Offline measures do not choose networks.** Three of them promised +15 to +34 for `o768`; it lost 30.0 +/- 5.3. They find broken networks and large gaps.
+- **Test a judge on something that must be better, before the first reading.** The mean score of six older builds at 400,000 nodes rated main with 1,000,000 nodes worse than main with 400,000 (distance 2.38 against 2.16 points, 5,000,000 nodes 2.88): it measured likeness to a search of 400,000 nodes. A match of 692 games was played on its word (`exp/two-heads`, -72).
 - **One part alone may lose what the whole gains.** Another engine's singular search in ours: -14.3 [-25.7, -3.0] alone, +11.2 +/- 5.6 beside four other parts (400,000 nodes). Judge groups.
 - **Count mistakes by node depth, up to the depths of real games.** `exp/v4-own-A` looked cheap on average, but per node visited it was wrong about 24 times as often as today's rule at depth 8 to 10 and 27 times at 11 to 13 (wide ranges, see its record), and nobody had counted that before the match. It lost 76.5 +/- 5.5.
 - **Early-stopped matches lean towards their verdict.** In simulation a true -5 reads -6.2. `ft027b` read +60.3 +/- 21.9 when stopped and +50.0 +/- 14.9 without a stopping rule. A match read at 464 games said +18.7 [+3.9, +33.7] † and ended at +6.1 [-4.8, +17.0].
@@ -2824,9 +2825,12 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 
 - Date: 2026-12-24. Alex's agent.
 - What and why: main ran six times on 3,689 positions of our own play, 400,000 nodes each, empty tables, with nothing changed but the
-  lots that round fractions of a ply. 61% of the squared error of the root score changes with the luck of the run, 39% stays (30% luck at 12,500
-  nodes, 49% at 100,000). With other random numbers for the position keys the luck is the same: 57% for both sources on the same
-  1,200 positions. The mean of two runs of 200,000 nodes has 17% [11, 23] less squared error than one of 400,000. Does that make better moves?
+  lots that round fractions of a ply. The root scores of such runs differ by 5.5 squared points of winning chance (12.6 at 12,500 nodes, 7.1 at
+  100,000), and two runs choose another move in 24% of the positions. Other random numbers for the position keys give the same amount.
+  By our judge the mean of two runs of 200,000 nodes had 17% [11, 23] less squared error than one of 400,000. Does that make better moves?
+- **The judge was unsound, found out after the match.** It was the mean score of six older builds at 400,000 nodes, and it rates main with 1,000,000 and
+  5,000,000 nodes worse than main with 400,000. Against main's own 5,000,000 nodes (699 positions) the mean of two halves is 16% [8, 23] worse than one
+  whole, as in the games, and luck is about a quarter of the squared distance, not 61% as an earlier version of this record said.
 - Built: `heads` independent searches one after the other, each with its own part of the hash table, its own histories and its own
   luck. The nodes are shared out evenly. The move most of them choose is played, between equals the one with the higher mean score.
 - **Games: two heads of 200,000 nodes against one search of 400,000: -72**, 692 games, 114 won, 323 drawn, 255 lost, stopped as decided
@@ -2844,9 +2848,9 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 
   The agreement is counted on all 3,688 positions, the loss on 1,602 of them, by two older builds with 2,000,000 nodes after each move. Another
   whole search with other luck reads a loss of 0.08 [-0.06, 0.20] there, so the zero itself is a little lucky.
-- **What to learn from it:** a score closer to the truth is not a better move. The share of moves that agree with searches of the same size
-  flatters every vote. The move judged by a deeper search pointed the right way, but far too mildly. The exam starts from empty tables, and in a
-  game each head also inherits only half of what one search would; that may be the difference, it was not tested.
+- **What to learn from it:** an average of small searches comes closer to other small searches, not to the truth. The share of moves that agree with
+  searches of the same size flatters every vote in the same way. The move judged by a deeper search pointed the right way, but far too mildly. The exam
+  starts from empty tables, and in a game each head also inherits only half of what one search would; whether that is the difference was not tested.
 - Verdict: rejected for one thread. Code: `exp/two-heads` (option `heads`, fixed nodes only); `exp/two-heads-on` is the build that played.
 - What would reopen it: several threads, where the halves cost no time. Against it: four threads as they are count as about 2.4 times one thread's
   nodes, and four searches of 100,000 with a vote stood no better than one of 200,000 here.

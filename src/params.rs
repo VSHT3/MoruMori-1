@@ -485,6 +485,41 @@ params! {
     f_t_push7 = 0, 0, 1;
     // Quiescence: a capture that cuts after another failed teaches the history.
     f_t_learn = 0, 0, 1;
+    // ----- What lost games point to (the kind of move, no numbers) -----
+    // Half a ply back for a quiet that goes to a square, or hits a man, that
+    // the opponent's last move stopped guarding: no history knows of it.
+    f_l_let_go = 0, 0, 1;
+    // Half a ply back for a man that the last move has just attacked.
+    f_l_flee = 0, 0, 1;
+    // Half a ply back for a quiet that attacks the man that has just moved.
+    f_l_chase = 0, 0, 1;
+    // Half a ply back for a quiet that guards a man attacked and unguarded.
+    f_l_guard = 0, 0, 1;
+    // Half a ply back for a piece that bears on the king's surroundings from
+    // its new square: the dearest oversights were such moves.
+    f_l_aim = 0, 0, 1;
+    // Half a ply back for a pawn that comes within three squares of the king.
+    f_l_storm = 0, 0, 1;
+    // Half a ply back for a pawn that attacks a pawn: it opens the position,
+    // and what comes through shows some moves later.
+    f_l_break = 0, 0, 1;
+    // A ply back for the first eight replies to the best root move: the
+    // refutation of the move we are about to play is worth the most.
+    f_l_refute = 0, 0, 1;
+    // Half a ply back in the other nodes of the first two plies.
+    f_l_near_root = 0, 0, 1;
+    // Half a ply back at deep nodes whose evaluation is within 20 of alpha.
+    f_l_close = 0, 0, 1;
+    // From depth 6 on a bad history leaves out no quiet, it costs a ply.
+    f_l_hist_keep = 0, 0, 1;
+    // From depth 7 on no null move with a lead below 30: wrong cuts lie there.
+    f_l_null_thin = 0, 0, 1;
+    // From depth 10 on a second move that beats beta at half depth makes the
+    // node a quarter shallower instead of ending it.
+    f_l_multi_soft = 0, 0, 1;
+    // A quiet at the last ply that beats alpha by at most 20 in quiescence is
+    // asked again with a ply: quiescence sees no quiet answer.
+    f_l_confirm = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

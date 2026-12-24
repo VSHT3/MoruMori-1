@@ -284,7 +284,7 @@ pub fn update_transform<const A: usize, const S: usize>(
 /// lengths known, so that its loops over the piece rows are straight code. In
 /// the tiles above `THREAT_HIDDEN`, most of the accumulator, there are no
 /// other rows.
-#[cfg(threats)]
+#[cfg(all(threats, any(target_feature = "avx2", target_arch = "aarch64")))]
 macro_rules! by_shape {
     ($add:expr, $sub:expr, $threat:expr, |$pa:ident, $ps:ident| $body:expr) => {{
         let ($pa, $ps) = ($add.get_unchecked($threat.0..), $sub.get_unchecked($threat.1..));
@@ -546,11 +546,11 @@ fn layer2<const DOT: bool>(head: &Head, x: &[u8; 2 * L1]) -> [i32; L2] {
     scalar::layer2(head, x)
 }
 
-#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[cfg(target_feature = "simd128")]
 #[path = "nnue_wasm.rs"]
 mod scalar;
 
-#[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+#[cfg(not(target_feature = "simd128"))]
 #[cfg_attr(any(target_feature = "avx2", target_arch = "aarch64"), allow(dead_code))]
 mod scalar {
     use super::*;

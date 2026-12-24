@@ -37,29 +37,42 @@ pub fn transform(acc: &[i16; HIDDEN], l1: &mut Input, base: usize) {
     }
 }
 
-/// `out = src + Σadd - Σsub` for the values `from..to` (multiples of 64), 64
-/// at a time held in registers while every row is added.
+/// `out = src + Σadd - Σsub` for the values `from..to` (multiples of 64), a
+/// tile of 128 (the last one may be 64) held in registers while every row is
+/// added.
 ///
 /// # Safety
 /// All pointers must reach `to` values.
 #[inline(always)]
 pub unsafe fn span(out: *mut i16, src: *const i16, from: usize, to: usize, add: &[*const i8], sub: &[*const i8]) {
-    const R: usize = 8;
+    let mut at = from;
+    unsafe {
+        while at + 128 <= to {
+            tile::<16>(out, src, at, add, sub);
+            at += 128;
+        }
+        if at < to {
+            tile::<8>(out, src, at, add, sub);
+        }
+    }
+}
+
+/// The 8 x `R` values from `at` on.
+#[inline(always)]
+unsafe fn tile<const R: usize>(out: *mut i16, src: *const i16, at: usize, add: &[*const i8], sub: &[*const i8]) {
     let pairs = add.len().min(sub.len());
-    for at in (from..to).step_by(8 * R) {
-        unsafe {
-            // A row to take away goes in as its complement, -w - 1, which
-            // every byte has: what is missing is added here.
-            let missing = i16x8_splat(sub.len() as i16);
-            let mut acc: [v128; R] = std::array::from_fn(|r| i16x8_add(v128_load(src.add(at + 8 * r).cast()), missing));
-            for k in 0..pairs {
-                two_rows::<false, true>(&mut acc, add.get_unchecked(k).add(at), sub.get_unchecked(k).add(at));
-            }
-            same_sign::<false>(&mut acc, at, add.get_unchecked(pairs..));
-            same_sign::<true>(&mut acc, at, sub.get_unchecked(pairs..));
-            for r in 0..R {
-                v128_store(out.add(at + 8 * r).cast(), acc[r]);
-            }
+    unsafe {
+        // A row to take away goes in as its complement, -w - 1, which every
+        // byte has: what is missing is added here.
+        let missing = i16x8_splat(sub.len() as i16);
+        let mut acc: [v128; R] = std::array::from_fn(|r| i16x8_add(v128_load(src.add(at + 8 * r).cast()), missing));
+        for k in 0..pairs {
+            two_rows::<R, false, true>(&mut acc, add.get_unchecked(k).add(at), sub.get_unchecked(k).add(at));
+        }
+        same_sign::<R, false>(&mut acc, at, add.get_unchecked(pairs..));
+        same_sign::<R, true>(&mut acc, at, sub.get_unchecked(pairs..));
+        for r in 0..R {
+            v128_store(out.add(at + 8 * r).cast(), acc[r]);
         }
     }
 }
@@ -74,8 +87,8 @@ unsafe fn row<const NOT: bool>(p: *const i8) -> v128 {
 /// Add two rows of bytes at once: interleaved, their neighbours sum up to
 /// 16 bits in one operation.
 #[inline(always)]
-unsafe fn two_rows<const NOT_A: bool, const NOT_B: bool>(acc: &mut [v128; 8], a: *const i8, b: *const i8) {
-    for q in 0..4 {
+unsafe fn two_rows<const R: usize, const NOT_A: bool, const NOT_B: bool>(acc: &mut [v128; R], a: *const i8, b: *const i8) {
+    for q in 0..R / 2 {
         let (a, b) = unsafe { (row::<NOT_A>(a.add(16 * q)), row::<NOT_B>(b.add(16 * q))) };
         let low = i8x16_shuffle::<0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23>(a, b);
         let high = i8x16_shuffle::<8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31>(a, b);
@@ -86,14 +99,14 @@ unsafe fn two_rows<const NOT_A: bool, const NOT_B: bool>(acc: &mut [v128; 8], a:
 
 /// Add `rows`, or their complements, in pairs.
 #[inline(always)]
-unsafe fn same_sign<const NOT: bool>(acc: &mut [v128; 8], at: usize, rows: &[*const i8]) {
+unsafe fn same_sign<const R: usize, const NOT: bool>(acc: &mut [v128; R], at: usize, rows: &[*const i8]) {
     let mut two = rows.chunks_exact(2);
     unsafe {
         for r in &mut two {
-            two_rows::<NOT, NOT>(acc, r[0].add(at), r[1].add(at));
+            two_rows::<R, NOT, NOT>(acc, r[0].add(at), r[1].add(at));
         }
         for r in two.remainder() {
-            for q in 0..4 {
+            for q in 0..R / 2 {
                 let w = row::<NOT>(r.add(at + 16 * q));
                 acc[2 * q] = i16x8_add(acc[2 * q], i16x8_extend_low_i8x16(w));
                 acc[2 * q + 1] = i16x8_add(acc[2 * q + 1], i16x8_extend_high_i8x16(w));
@@ -105,6 +118,7 @@ unsafe fn same_sign<const NOT: bool>(acc: &mut [v128; 8], at: usize, rows: &[*co
 /// Sixteen outputs of a layer: `bias` plus the products of the blocks of four
 /// bytes of `x` (0..=127) that `blocks` names with their weights, which lie
 /// `stride` apart.
+#[cfg(not(target_feature = "relaxed-simd"))]
 #[inline(always)]
 unsafe fn sixteen_outputs(x: *const u8, w: *const i8, stride: usize, bias: *const i32, mut blocks: impl Iterator<Item = usize>, y: *mut i32) {
     let zero = i32x4_splat(0);
@@ -128,6 +142,26 @@ unsafe fn sixteen_outputs(x: *const u8, w: *const i8, stride: usize, bias: *cons
         for (r, [a, b]) in sums.into_iter().enumerate() {
             let sum = i32x4_add(i32x4_shuffle::<0, 2, 4, 6>(a, b), i32x4_shuffle::<1, 3, 5, 7>(a, b));
             v128_store(y.add(4 * r).cast(), i32x4_add(sum, v128_load(bias.add(4 * r).cast())));
+        }
+    }
+}
+
+/// The same with the dot product of the relaxed vector operations: one
+/// instruction where the processor has it. What they leave open does not
+/// arise here, since `x` is at most 127.
+#[cfg(target_feature = "relaxed-simd")]
+#[inline(always)]
+unsafe fn sixteen_outputs(x: *const u8, w: *const i8, stride: usize, bias: *const i32, blocks: impl Iterator<Item = usize>, y: *mut i32) {
+    unsafe {
+        let mut sums: [v128; 4] = std::array::from_fn(|r| v128_load(bias.add(4 * r).cast()));
+        for j in blocks {
+            let (x, w) = (v128_load32_splat(x.add(4 * j).cast()), w.add(j * stride));
+            for r in 0..4 {
+                sums[r] = i32x4_relaxed_dot_i8x16_i7x16_add(v128_load(w.add(16 * r).cast()), x, sums[r]);
+            }
+        }
+        for r in 0..4 {
+            v128_store(y.add(4 * r).cast(), sums[r]);
         }
     }
 }

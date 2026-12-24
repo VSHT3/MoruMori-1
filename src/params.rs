@@ -316,7 +316,7 @@ params! {
     f_smp_fresh = 0, 0, 1;
     // A move whose position another thread is searching just now is put aside
     // until the others are done.
-    f_smp_wait = 0, 0, 1;
+    f_smp_wait = 0, 0, 2;
     smp_wait_depth = 4, 1, 20;
     // With several threads, how much shallower a result must be not to
     // replace a deeper one of the same position and search.

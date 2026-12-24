@@ -1720,10 +1720,13 @@ impl Worker {
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
         self.keys.push(pos.hash);
-        // Moves another thread was searching when their turn came, with their
-        // numbers in the list: they come back when all others are done.
+        // Moves another thread was searching when their turn came (1), or that
+        // it is a helper's lot to leave for later where all of them will have
+        // to be searched anyway (2), with their numbers in the list: they come
+        // back when all others are done.
         let company = f_smp_wait() != 0 && depth >= smp_wait_depth() && self.sh.nodes.len() > 1 && !testing;
-        let mut later = [(Move::NONE, 0usize); 8];
+        let split = company && f_smp_wait() == 2 && self.id > 0 && !cut_node;
+        let mut later = [(Move::NONE, 0usize); 32];
         let (mut put_aside, mut taken_up) = (0, 0);
         let mut last = 0usize;
         loop {
@@ -1824,7 +1827,12 @@ impl Worker {
             let mark = if company {
                 let key = next.table_key();
                 let slot = key as usize % BUSY;
-                if !returns && seen > 1 && put_aside < later.len() && self.sh.busy[slot].load(Relaxed) == key {
+                let leave = if f_smp_wait() == 2 {
+                    split && next.hash >> (3 * self.id) & 1 != 0
+                } else {
+                    self.sh.busy[slot].load(Relaxed) == key
+                };
+                if leave && !returns && seen > 1 && put_aside < later.len() {
                     later[put_aside] = (mv, seen);
                     put_aside += 1;
                     continue;

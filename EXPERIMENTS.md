@@ -145,7 +145,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | How good our move ordering is, and what each history adds |  | rejected |
 | Moves left out by the hope of the node, not by the look of the move | `tune/v3-AB-wide`, `exp/worth-looking`, `f_look` | rejected |
 | Three questions behind deleted rules, asked anew (2026-12-23) | `exp/unanswered`, `exp/hands` | adopted |
-| How deep the second look should be (2026-12-23) | `exp/plain-second` | open |
+| How deep the second look should be (2026-12-23) | `exp/plain-second` | rejected |
 | `improving` also when the static evaluation reaches beta | `test/improving-beta` | rejected |
 | Two changes to the window at the root (2026-12-21, the search of 0.2.9) | `test/asp-raise`, `test/asp-stable` | rejected |
 | SPSA tune of all search constants (`scripts/spsa.py`) | `search/tunables`, `tune/s029` | adopted |
@@ -805,8 +805,12 @@ marked *uncertain*.
   +3.6]. To depth 13 the bench needs 1.25, 1.65 and 2.48 million nodes.
 - Learned: every look priced by itself promised a gain. The looks are nested,
   so a dearer one makes the whole tree dearer.
-- Verdict: open; plain N is simpler and our own, if it loses nothing on the
-  clock.
+- Always N on the clock (10+0.1, Hash 64, 2,720 games, asked as a
+  simplification): **-9.2 +/- 6.1**, Ptnml [3, 324, 777, 254, 2], stopped early
+  at H0; about -8 without the lean. At 25,000 nodes it had read -1.9 +/- 7.5.
+- Verdict: rejected. The margins stay: they are worth about 8 Elo, though by
+  the count they are right less often than plain N. The plies they save at
+  small margins seem to pay for it; that was not tested apart.
 - Code: `exp/plain-second`.
 
 ### `improving` also when the static evaluation reaches beta

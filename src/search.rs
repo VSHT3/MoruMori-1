@@ -14,7 +14,7 @@
 //! first look goes, and how deep a second look goes. The hash move is
 //! measured directly against all other moves instead (`singular`).
 
-use crate::attacks::{bishop_attacks, king_attacks, knight_attacks, pawn_attacks, rook_attacks};
+use crate::attacks::{bishop_attacks, king_attacks, knight_attacks, pawn_attacks, piece_attacks, rook_attacks};
 use crate::eval;
 use crate::nnue::{self, Accumulators};
 use crate::params::*;
@@ -282,6 +282,9 @@ pub struct Worker {
     node_limit: u64,
     stopped: bool,
     node_time: u64,
+    /// Quiescence has already tried a quiet check on the path to this node
+    /// (`f_t_check`): one is all it gets.
+    check_spent: bool,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -356,6 +359,17 @@ fn cont_row(pos: &Position, mv: Move) -> usize {
     mv.is_noisy() as usize * 768 + pos.piece_on(mv.from()) * 64 + mv.to()
 }
 
+/// The squares that the pawns of side `by` attack.
+#[inline(always)]
+fn pawn_hits(pos: &Position, by: usize) -> u64 {
+    let pawns = pos.piece_bb(by, PAWN);
+    if by == WHITE {
+        ((pawns & !FILE_A) << 7) | ((pawns & !FILE_H) << 9)
+    } else {
+        ((pawns & !FILE_A) >> 9) | ((pawns & !FILE_H) >> 7)
+    }
+}
+
 /// What the opponent attacks, by the price of the attacker: squares hit by
 /// pawns, by pawns or minor pieces, by those or rooks, and by anything; our
 /// pieces standing where something cheaper hits them; and, per piece type,
@@ -380,12 +394,7 @@ impl Danger {
         let them = us ^ 1;
         let occ = pos.occ();
         let theirs = pos.colors[them];
-        let pawns = pos.pieces[PAWN] & theirs;
-        let by_pawn = if them == WHITE {
-            ((pawns & !FILE_A) << 7) | ((pawns & !FILE_H) << 9)
-        } else {
-            ((pawns & !FILE_A) >> 9) | ((pawns & !FILE_H) >> 7)
-        };
+        let by_pawn = pawn_hits(pos, them);
         let mut by_minor = by_pawn;
         let mut bb = pos.pieces[KNIGHT] & theirs;
         while bb != 0 {
@@ -459,6 +468,15 @@ impl Danger {
     fn stake(&self, pt: usize, from: usize, to: usize) -> i32 {
         SEE_VALUE[pt] * ((self.threatened >> from & 1) as i32 - (self.cheaper[pt] >> to & 1) as i32)
     }
+
+    /// What a capture by the piece of type `pt` on `from` may lose at no
+    /// price: the piece itself, where it is one of several that stand
+    /// attacked by something cheaper, as one of them falls anyway.
+    #[inline(always)]
+    fn doomed(&self, pt: usize, from: usize) -> i32 {
+        let several = self.threatened & self.threatened.wrapping_sub(1) != 0;
+        SEE_VALUE[pt] * (several && self.threatened >> from & 1 != 0) as i32
+    }
 }
 
 type Rows = [usize; 3];
@@ -502,6 +520,8 @@ struct Picker {
     /// Only captures and promotions (unless in check).
     noisy_only: bool,
     skip_quiets: bool,
+    /// Where the opponent has just captured, for `f_t_retake`.
+    retake: Option<usize>,
 }
 
 impl Picker {
@@ -517,6 +537,7 @@ impl Picker {
             killer,
             noisy_only,
             skip_quiets: false,
+            retake: None,
         }
     }
 
@@ -743,6 +764,11 @@ impl Picker {
             if m.is_promo() {
                 s += if m.promo_type() == QUEEN { 16000 } else { -30000 };
             }
+            // The capture that takes back comes early: until it is made, the
+            // material on the board is not what the window was set for.
+            if f_t_retake() != 0 && self.retake == Some(m.to()) {
+                s += 3000;
+            }
             self.set_score(i, s);
         }
         self.cur = 0;
@@ -788,7 +814,12 @@ impl Picker {
                     // Likely to be searched: ask for its hash entry.
                     w.sh.tt.prefetch(pos.table_key_after(m));
                     // Captures that lose material wait until after the quiets.
-                    if !pos.see_ge(m, -score * order_good() / 1024) {
+                    // A piece that is lost anyway may sell itself.
+                    let free = match at {
+                        Some(at) if f_t_doomed() != 0 => at.danger.doomed(pos.piece_on(m.from()) % 6, m.from()),
+                        _ => 0,
+                    };
+                    if !pos.see_ge(m, -score * order_good() / 1024 - free) {
                         self.list.set(self.bad_end, m);
                         self.bad_end += 1;
                         continue;
@@ -865,6 +896,7 @@ impl Worker {
             node_limit: u64::MAX,
             stopped: false,
             node_time: 0,
+            check_spent: false,
         }
     }
 
@@ -1173,6 +1205,80 @@ impl Worker {
         next
     }
 
+    /// Quiet moves for quiescence once its captures are used up, each kind at
+    /// most once in a node (`step` counts them). They pass the same tests as
+    /// the captures afterwards; `near` says that a quiet move could.
+    #[inline(always)]
+    fn late_quiet(&self, pos: &Position, ply: usize, near: bool, step: &mut u32) -> Option<Move> {
+        if (f_t_push7() == 0 && f_t_check() == 0) || !near || pos.in_check() {
+            return None;
+        }
+        while *step < 2 {
+            *step += 1;
+            let mv = if *step == 1 {
+                // A pawn that reaches the seventh rank threatens more than
+                // most captures win, and the evaluation sees it a move late.
+                if f_t_push7() != 0 { Self::push_to_seventh(pos) } else { None }
+            } else if f_t_check() != 0 && !self.check_spent && !self.stack[ply + SS - 1].mv.is_noisy() {
+                // One quiet check, after a quiet move and once on a path:
+                // checks are what quiescence misses most, and what costs most.
+                self.quiet_check(pos, ply)
+            } else {
+                None
+            };
+            if mv.is_some() {
+                return mv;
+            }
+        }
+        None
+    }
+
+    /// A pawn's step to the seventh rank, onto a square nothing attacks.
+    fn push_to_seventh(pos: &Position) -> Option<Move> {
+        let (us, occ) = (pos.stm, pos.occ());
+        let mut pawns = pos.piece_bb(us, PAWN) & if us == WHITE { RANK_6 } else { RANK_3 };
+        while pawns != 0 {
+            let from = pop_lsb(&mut pawns);
+            let to = if us == WHITE { from + 8 } else { from - 8 };
+            if occ & bit(to) == 0 && !pos.attacked_by(to, us ^ 1, occ) {
+                return Some(Move::new(from, to, QUIET));
+            }
+        }
+        None
+    }
+
+    /// The direct check by a piece, not onto a square a pawn attacks, that has
+    /// done best after the last two moves.
+    fn quiet_check(&self, pos: &Position, ply: usize) -> Option<Move> {
+        let (us, occ) = (pos.stm, pos.occ());
+        let ksq = pos.king_sq(us ^ 1);
+        let open = !occ & !pawn_hits(pos, us ^ 1);
+        let [one, two, _] = self.cont_rows(ply);
+        let mut best = None;
+        let mut most = i32::MIN;
+        for pt in KNIGHT..=QUEEN {
+            let mut men = pos.piece_bb(us, pt);
+            if men == 0 {
+                continue;
+            }
+            let spots = piece_attacks(pt, ksq, occ) & open;
+            while men != 0 {
+                let from = pop_lsb(&mut men);
+                let mut goals = piece_attacks(pt, from, occ) & spots;
+                while goals != 0 {
+                    let to = pop_lsb(&mut goals);
+                    let i = pos.piece_on(from) * 64 + to;
+                    let said = hist_entry(&self.hist.cont, one + i) + hist_entry(&self.hist.cont, two + i);
+                    if said > most {
+                        most = said;
+                        best = Some(Move::new(from, to, QUIET));
+                    }
+                }
+            }
+        }
+        best
+    }
+
     fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
@@ -1210,6 +1316,16 @@ impl Worker {
             if !pv_node && pos.halfmove < 90 && e.settles(alpha, beta) {
                 return e.score;
             }
+            // A real search that came this close to an answer is nearer the
+            // truth than quiescence, which is wrong most often near the window.
+            if f_t_near_hash() != 0 && !pv_node && pos.halfmove < 90 && e.depth >= 2 && e.score.abs() < MATE_IN_MAX {
+                if e.bound == BOUND_LOWER && e.score + 10 >= beta {
+                    return beta;
+                }
+                if e.bound == BOUND_UPPER && e.score - 10 <= alpha {
+                    return alpha;
+                }
+            }
         }
 
         let (raw_eval, static_eval);
@@ -1225,6 +1341,15 @@ impl Worker {
             };
             static_eval = self.adjusted(pos, raw_eval, self.correction(pos, ply));
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
+            // Standing still while a pawn attacks a piece costs a move to save
+            // it: the evaluation alone is worth less then.
+            if f_t_bite() != 0
+                && entry.is_none_or(|e| e.bound == BOUND_NONE)
+                && best.abs() < MATE_IN_MAX - 40
+                && pawn_hits(pos, pos.stm ^ 1) & pos.colors[pos.stm] & !pos.pieces[PAWN] != 0
+            {
+                best -= 40;
+            }
             if best >= beta {
                 if best.abs() < MATE_IN_MAX {
                     best = beta + (best - beta) * qs_keep() / 100;
@@ -1243,11 +1368,21 @@ impl Worker {
         let at = in_check.then(|| self.lookup(pos, ply));
         let previous = self.stack[ply + SS - 1].mv;
         let mut picker = Picker::new(tt_move, Move::NONE, true);
+        if f_t_retake() != 0 && previous.is_noisy() {
+            picker.retake = Some(previous.to());
+        }
+        // The last five moves were all captures or promotions.
+        let chain = f_t_chain() != 0 && (1..=5).all(|back| self.stack[ply + SS - back].mv.is_noisy());
+        let mut step = 0;
+        let mut first_tried = Move::NONE;
         let mut best_move = Move::NONE;
         let mut tried = 0;
         let futility = static_eval + qs_fut();
         self.keys.push(pos.hash);
-        while let Some(mv) = picker.next(pos, self, at.as_ref()) {
+        while let Some(mv) = picker
+            .next(pos, self, at.as_ref())
+            .or_else(|| self.late_quiet(pos, ply, futility > alpha, &mut step))
+        {
             if !pos.is_legal(mv) {
                 continue;
             }
@@ -1260,7 +1395,12 @@ impl Worker {
                 } else {
                     // The capture cannot lift us to alpha even if it is free.
                     let recapture = previous.is_noisy() && mv.to() == previous.to();
-                    if !mv.is_promo() && !(recapture && f_qs_recapture() != 0) {
+                    let free = mv.is_promo()
+                        || (recapture && f_qs_recapture() != 0)
+                        // The last piece: what is left is a pawn ending, whose
+                        // worth no margin on this evaluation tells.
+                        || (f_t_last_piece() != 0 && pos.takes_last_piece(mv));
+                    if !free {
                         let gain = futility + SEE_VALUE[victim(pos, mv)] * qs_victim() / 100;
                         if gain <= alpha {
                             best = best.max(gain);
@@ -1270,14 +1410,36 @@ impl Worker {
                     if tried >= qs_moves() && !pv_node && mv.to() != previous.to() && !mv.is_promo() {
                         continue;
                     }
-                    if !pos.see_ge(mv, qs_see()) {
+                    // At the end of a long chain of captures only those that
+                    // take back or take something dearer: the rest is noise.
+                    if chain
+                        && !recapture
+                        && !mv.is_promo()
+                        && SEE_VALUE[victim(pos, mv)] <= SEE_VALUE[pos.piece_on(mv.from()) % 6]
+                    {
+                        continue;
+                    }
+                    // Behind alpha the whole exchange has to close the gap,
+                    // not its first capture alone.
+                    let gap = if f_t_net_gain() != 0 && !free { (alpha - futility).max(0) } else { 0 };
+                    if !pos.see_ge(mv, qs_see() + gap) {
                         continue;
                     }
                 }
             }
             let next = self.play(pos, mv, ply);
             tried += 1;
+            if f_t_learn() != 0 && tried == 1 {
+                first_tried = mv;
+            }
+            let spent = self.check_spent;
+            if f_t_check() != 0 && !in_check && !mv.is_noisy() && next.in_check() {
+                self.check_spent = true;
+            }
             let score = -self.qsearch(&next, -beta, -alpha, ply + 1);
+            if f_t_check() != 0 {
+                self.check_spent = spent;
+            }
             if self.stopped {
                 self.keys.pop();
                 return 0;
@@ -1291,6 +1453,17 @@ impl Worker {
                         self.update_pv(ply, mv);
                     }
                     if score >= beta {
+                        // Quiescence sees far more captures than the search:
+                        // one that cuts after another failed teaches the
+                        // captures' history as a search of depth one would.
+                        if f_t_learn() != 0 && !in_check && tried > 1 && mv.is_noisy() {
+                            let bonus = lesson(1, capt_mult(), capt_sub(), capt_max());
+                            for (m, bonus) in [(mv, bonus), (first_tried, -bonus)] {
+                                let i = capt_index(pos, 0, m);
+                                learn(&mut self.hist.capt[i], bonus);
+                                learn(&mut self.hist.capt[i + 1], bonus);
+                            }
+                        }
                         break;
                     }
                 }
@@ -1701,6 +1874,9 @@ impl Worker {
         self.stack[s].pawns = at.pawns;
         let killer = if f_killer() != 0 { self.stack[s].killer } else { Move::NONE };
         let mut picker = Picker::new(tt_move, killer, false);
+        if f_t_retake() != 0 && previous.mv.is_noisy() {
+            picker.retake = Some(previous.mv.to());
+        }
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
         let mut seen = 0usize;
@@ -1747,6 +1923,9 @@ impl Worker {
                 hist = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
                 own -= hist * PLY / eff_hist_noisy();
                 own -= eff_recapture() * (previous.mv.is_noisy() && previous.mv.to() == mv.to()) as i32;
+                // A capture that loses material, tried after all quiets, seldom
+                // turns out well and needs less depth to show it.
+                own += 700 * (f_t_losing() != 0 && picker.stage == ST_BAD_NOISY) as i32;
             }
 
             let own_look = if !quiet {
@@ -1786,13 +1965,15 @@ impl Worker {
                     }
                 } else {
                     // A capture that cannot come near alpha even if it wins the piece.
-                    if !in_check && !checks && near && !mv.is_promo() && alpha < MATE_IN_MAX {
+                    let ending = f_t_last_piece() != 0 && pos.takes_last_piece(mv);
+                    if !in_check && !checks && near && !mv.is_promo() && !ending && alpha < MATE_IN_MAX {
                         let hope = static_eval + cfut_base() + cfut_mult() * reach / PLY + SEE_VALUE[victim(pos, mv)] + hist / 8;
                         if hope <= alpha {
                             continue;
                         }
                     }
-                    if near && !pos.see_ge(mv, -see_noisy() * depth - hist * see_hist() / 1024) {
+                    let free = if f_t_doomed() != 0 { at.danger.doomed(pt, mv.from()) } else { 0 };
+                    if near && !pos.see_ge(mv, -see_noisy() * depth - hist * see_hist() / 1024 - free) {
                         continue;
                     }
                 }

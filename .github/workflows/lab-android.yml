@@ -71,10 +71,8 @@ jobs:
           for i in 1 2 3 4 5; do for x in one native; do ( TIMEFORMAT="start $x %R"; time printf 'uci\nisready\nquit\n' | b/$x >/dev/null ); done; done
           for x in one native; do ( TIMEFORMAT="hash 4096 $x %R"; time printf 'setoption name Hash value 4096\nisready\nucinewgame\nisready\nquit\n' | b/$x >/dev/null ); done
           sh lab/uci.sh b/one
-      - name: clocks at a phone's speed, with a slow GUI
-        run: |
-          Q="qemu-aarch64 -cpu cortex-a76 b/one"
-          python3 lab/clock.py 0.05 60 1 $Q & python3 lab/clock.py 0.3 60 1 $Q & python3 lab/clock.py 0.05 30 0.5 $Q & python3 lab/clock.py 0.3 30 0.5 $Q & wait
+      - uses: actions/upload-artifact@v4
+        with: {name: builds, path: b}
       - name: tests
         run: RUSTFLAGS="$F" cargo test --release --locked --target $TARGET -- --include-ignored
   pages16:
@@ -91,7 +89,7 @@ jobs:
           curl -fsSL https://deb.debian.org/debian/dists/trixie/main/binary-arm64/Packages.xz | xz -dc > P
           get() { f=$(awk -v p="$1" '$1=="Package:"{ok=($2 ~ p)} ok&&$1=="Filename:"{print $2}' P | tail -1); echo $f; curl -fsSL -o $2.deb https://deb.debian.org/debian/$f; dpkg-deb -x $2.deb $2; }
           get '^linux-image-6.*arm64-16k$' k; get '^busybox-static$' bb
-          ls -l k/boot; mkdir -p i/bin i/proc i/dev i/tmp; cp $(find bb -name busybox -type f) i/bin/; cp b/one i/engine; cp lab/uci.sh i/; chmod +x i/engine
+          ls -l k/boot; mkdir -p i/bin i/proc i/dev i/tmp; cp $(find bb -path '*bin/busybox' -type f) i/bin/; cp b/one i/engine; cp lab/uci.sh i/; chmod +x i/engine
           cat > i/init <<'E'
           #!/bin/busybox sh
           /bin/busybox --install -s /bin 2>/dev/null; export PATH=/bin
@@ -106,57 +104,20 @@ jobs:
           ls /dev/kvm || true
           time timeout 1200 qemu-system-aarch64 -M virt -accel tcg,thread=multi -cpu cortex-a76 -smp 4 -m 2048 -kernel k/boot/vmlinuz* -initrd rd -append "console=ttyAMA0 panic=-1 quiet" -nographic -no-reboot | tee log
           grep -q ALLDONE log
-  redroid:
+  clocks:
     needs: build
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 25
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        tag: [8.1.0-latest, 11.0.0-latest, 14.0.0_64only-latest, 16.0.0_64only-latest]
+        tc: ["60 1", "30 0.5"]
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/download-artifact@v4
         with: {name: one, path: b}
       - run: |
-          uname -r; sudo apt-get update -q; sudo apt-get install -qy linux-modules-extra-$(uname -r) adb >/dev/null || sudo apt-get install -qy adb
-          sudo modprobe binder_linux devices=binder,hwbinder,vndbinder || true
-          sudo modprobe ashmem_linux || true
-          lsmod | grep binder; grep -i binder /boot/config-$(uname -r) /proc/filesystems
-      - run: |
-          docker run -itd --privileged --name r -p 5555:5555 redroid/redroid:${{ matrix.tag }} androidboot.redroid_gpu_mode=guest
-          for i in $(seq 60); do sleep 3; adb connect localhost:5555 >/dev/null; [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; done
-          adb shell getprop ro.build.version.release; adb shell getprop ro.product.cpu.abilist; adb shell uname -a; adb shell id
-          chmod +x b/one; adb push b/one /data/local/tmp/one; adb push lab/uci.sh /data/local/tmp/
-          adb shell /data/local/tmp/one bench 13 | tail -1
-          adb shell sh /data/local/tmp/uci.sh /data/local/tmp/one
-          scripts/phone_bench.sh b/one 1
-      - name: in DroidFish, as the app starts it
-        run: |
-          curl -fsSL -o d.apk https://f-droid.org/repo/org.petero.droidfish_100.apk
-          adb root; sleep 3; adb connect localhost:5555; adb wait-for-device
-          adb install -g d.apk
-          A=org.petero.droidfish
-          adb shell mkdir -p /sdcard/DroidFish/uci; adb push b/one /sdcard/DroidFish/uci/MoruMori-1
-          adb shell monkey -p $A 1; sleep 12; adb shell am force-stop $A
-          adb shell "cat /data/data/$A/shared_prefs/${A}_preferences.xml" | tee prefs.xml
-          python3 - <<'E'
-          import re
-          s=open('prefs.xml').read().replace('\r','')
-          for k,v in (('engine','/storage/emulated/0/DroidFish/uci/MoruMori-1'),('gameMode','4')):
-              s=re.sub(r'\s*<string name="%s">.*?</string>'%k,'',s)
-              s=s.replace('</map>','    <string name="%s">%s</string>\n</map>'%(k,v))
-          open('new.xml','w').write(s)
-          E
-          adb push new.xml /data/local/tmp/new.xml; adb shell "cat /data/local/tmp/new.xml > /data/data/$A/shared_prefs/${A}_preferences.xml"
-          adb logcat -c; adb shell am start -n $A/.DroidFish; sleep 20
-          adb shell ps -A -o USER,PID,PPID,NAME,ARGS 2>/dev/null | grep -i -E "engine.exe|droidfish" || adb shell ps | grep -i -E "engine.exe|droidfish"
-          P=$(adb shell pidof engine.exe | tr -d '\r'); echo pid $P; adb shell "ls -l /proc/$P/exe; grep -E 'Name|Uid|Seccomp|Threads|VmRSS' /proc/$P/status; cat /proc/$P/stat"
-          adb shell find /data/data/$A/files -type f | head; adb logcat -d | grep -i -E "$A|avc|seccomp|SIGSYS" | tail -20
-          adb shell sha256sum /data/data/$A/files/engine/engine.exe; sha256sum b/one
-          adb exec-out screencap -p > shot.png; ls -l shot.png
-          test -n "$P"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: "shot-${{ matrix.tag }}", path: shot.png, if-no-files-found: ignore}
+          chmod +x b/one
+          for lag in 0.02 0.1 0.2 0.3; do for over in 30 100 200 400; do for seed in 1 2; do echo $lag $over $seed; done; done; done |
+            xargs -P 4 -L 1 sh -c 'python3 lab/clock.py $0 $1 $2 ${{ matrix.tc }} b/one' | sort

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # How the ARM file runs on an Android phone, without installing anything on it.
 #   scripts/phone_bench.sh FILE [minutes of load, default 5]
-# The phone: Developer options, USB debugging on, unlocked, screen on. Needs
+# The phone, left alone meanwhile: Developer options, USB debugging on, unlocked, screen on. Needs
 # adb. The file goes to /data/local/tmp and is removed at the end.
 set -euo pipefail
 file=${1:?usage: scripts/phone_bench.sh FILE [minutes]}
@@ -23,7 +23,14 @@ features=$(grep -m1 Features /proc/cpuinfo)
 for f in asimddp i8mm sve; do
   case " $features " in *" $f "*) echo "$f: yes" ;; *) echo "$f: no" ;; esac
 done
-state() { echo "battery $(dumpsys battery | sed -n 's/^ *temperature: *//p') (tenths of a degree), $(dumpsys power | grep -m1 -o 'mWakefulness=[A-Za-z]*')"; }
+state() {
+  echo "battery $(dumpsys battery | sed -n 's/^ *temperature: *//p') (tenths of a degree), load $(cut -d' ' -f1 /proc/loadavg)"
+}
+# The core the engine is on (field 39 of its stat line) and that core's clock.
+core() {
+  c=$(sed 's/.*) //' /proc/$(pidof engine | cut -d' ' -f1)/stat 2>/dev/null | cut -d' ' -f37)
+  echo "on cpu$c at $(cat /sys/devices/system/cpu/cpu$c/cpufreq/scaling_cur_freq 2>/dev/null) kHz"
+}
 nps() { "$@" bench 13 | tail -n 1; }
 
 echo; echo "== one core of each kind (part number, top speed in kHz)"
@@ -51,8 +58,15 @@ for set in "1 16" "1 256" "4 16" "4 256"; do
 done
 
 echo; echo "== $2 minutes of load, one thread"
-start=$(date +%s)
-while now=$(($(date +%s) - start)); [ $now -lt $load ]; do echo "after $now s: $(nps ./engine)"; done
+start=$(date +%s) next=0
+while now=$(($(date +%s) - start)); [ $now -lt $load ]; do
+  nps ./engine > last &
+  sleep 1
+  where=$(core)
+  wait
+  [ $now -lt $next ] || { state; next=$((next + 30)); }
+  echo "after $now s, $where: $(cat last)"
+done
 state
 PHONE
 adb shell sh $dir/run.sh $dir "$minutes"

@@ -277,8 +277,8 @@ impl TT {
         None
     }
 
-    /// The second result on a position (`keep_beside`), if there is one: it
-    /// bounds the score on the side where the first one says nothing.
+    /// The second result on a position (`keep_beside`), if there is one. It
+    /// may answer a window that the entry itself leaves open.
     #[inline(always)]
     pub fn beside(&self, hash: u64, ply: usize) -> Option<TTEntry> {
         let key = hash ^ BESIDE;
@@ -292,8 +292,8 @@ impl TT {
         })
     }
 
-    /// Keep a second result on a position in the same bucket, in place of an
-    /// older one of its kind or of an entry worth less than it.
+    /// Keep a second result on a position in the same bucket, in place of the
+    /// last one of its kind or of an entry worth less than it.
     fn keep_beside(&self, bucket: &Bucket, hash: u64, data: u64) {
         let age = self.age.load(Relaxed);
         let quality = |d: u64| (d >> 48 & 255) as i32 - 8 * (age.wrapping_sub((d >> 59) as u8) & AGE_MASK) as i32;
@@ -358,16 +358,21 @@ impl TT {
                     }
                     // What it says of the window that the deeper one does not
                     // is kept beside it.
+                    let score = score_to_tt(score, ply);
                     let news = old.bound & bound == 0
-                        || if bound == BOUND_LOWER { score_to_tt(score, ply) > old.score } else { score_to_tt(score, ply) < old.score };
+                        || if bound == BOUND_LOWER { score > old.score } else { score < old.score };
                     if tt_beside() != 0 && depth > 0 && news {
-                        let data = pack(mv, score_to_tt(score, ply), NO_SCORE, depth, bound, false, age);
+                        let data = pack(mv, score, NO_SCORE, depth, bound, false, age);
                         self.keep_beside(bucket, hash, data);
                     }
                     return;
                 }
-                // The other side of the window, known as deep as this one.
-                if tt_beside() != 0 && old.depth >= depth && old.depth > 0 && old.bound & !bound != 0 {
+                // What is written over, where the new result does not cover
+                // it: the other side of the window known as deep as this one,
+                // or the same side known deeper.
+                let other_side = old.bound & !bound != 0;
+                let covered = old.depth < depth || old.depth == depth && !other_side;
+                if tt_beside() != 0 && old.bound != BOUND_NONE && old.depth > 0 && !covered {
                     self.keep_beside(bucket, hash, data);
                 }
                 slot = e;

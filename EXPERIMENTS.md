@@ -239,6 +239,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Time constants in the SPSA tune |  | adopted |
 | When to stop thinking: the share of the nodes and how far the score travels (2026-12-23) | `exp/steep-share`, `time/share-and-range` | adopted |
 | Twelve switches for the clock, for a factorial on the real clock (2026-12-24) | `time/share-and-range`, `time/slow-gui`, `f_k_more`, `f_k_worth`, `f_k_inc` | open |
+| Telling early whether more thinking will change the root move (2026-12-24) | `time/share-and-range`, `f_stop_rule` | rejected |
 | How much time at which point of a game (2026-12-23) | `time/share-and-range`, `test/tm-form98`, `test/tm-main94` | rejected |
 | How a period of 40 moves is shared out (2026-12-23) | `time/share-and-range`, `time/period` | rejected |
 | `f_stop_rule`: when to stop, measured move by move | `exp/stop-rule` | rejected |
@@ -2595,6 +2596,7 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 | Moves to go: shared among five more moves (two), one move up to five shares (three) but no more than 30% of the clock (half) (`time/period`) | **-2.2 +/- 5.0**, node clock 40 moves in 12 s, repeating (3,648 games, H0); offline +4% to +7% more time | rejected |
 | How much time at which point of a game, clocks with an increment | the plan is within 1% of the best divisor, soft factor and hard limit; the best single change (30% less for the first 8 moves) +2.2% [+0.2, +4.2] more time, held out | nothing to gain (offline) |
 | Twelve switches for the clock (`f_k_*`): how much at which stage, what ends a search early or lets it run on | offline within a few percent of today's plan each; no games yet | open: a factorial of their own on the real clock |
+| Telling early whether more thinking will change the root move | 32 hidden units of the network at the root add nothing to what the search knows; a learned rule closes 1.7% of the gap to perfect knowledge (dead under 10%) | rejected (offline) |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
 
 ### When to stop thinking: the share of the nodes and how far the score travels (2026-12-23)
@@ -2659,6 +2661,8 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   one line in `src/params.rs`: `f_k_more`, `f_k_worth`, `f_k_inc`, `f_k_rest`,
   `f_k_period` (how much), `f_k_nearest`, `f_k_cut`, `f_k_late`, `f_k_trouble`
   (when to stop), `f_k_rival`, `f_k_alone`, `f_k_foreseen` (what tells).
+  `f_k_alone` was taken out the same day, before any match: Damián's side found
+  it too close to another engine. Eleven are left.
 - Where the time goes today: 1,729 real-clock games at 10+0.1 (`clock-real`).
   Against the old rule, today's gives the first five moves 20% more time, moves
   6 to 20 about 9% more, those after the 40th 25 to 40% less, and ends with
@@ -2704,6 +2708,57 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   runner hours. `f_k_period` acts only with moves to go and needs 40 moves in 12
   seconds.
 - Code: `rules/clock`; `rules/clock-gui` is the same on `time/slow-gui`.
+
+### Telling early whether more thinking will change the root move (2026-12-24)
+
+- Date: 2026-12-24. Alexander's agent (ClockRules).
+- What and why: in 62% of our logged positions the move held after 15,000 nodes
+  is still the last one. A clock that knew this would lose almost nothing. Can
+  the network see it? "Second output for the network's own uncertainty" and
+  "Uncertainty head on search-tree nodes" asked how wrong an evaluation is;
+  this asks whether the best move at the root will change, and what that costs.
+- Measured: 11,197 positions of the logs behind `f_stop_rule` and
+  `time/share-and-range` (1.6M nodes, held moves judged by 800,000 nodes each),
+  five folds split by game, 95% by resampling positions. Features: (a) node
+  share, range of the score, nodes; (b) 30 facts the search knows (second move,
+  swings, changes of the lead, correction, legal moves, men, phase, ...); (c)
+  these and the 32 outputs of the network's second layer at the root; (c+) also
+  how those differ after the best and the second move. Small networks, four
+  seeds each.
+- Telling: the move at 100,000 nodes differs from the one at 800,000 in 21.1%,
+  at 0.435% of expected score a move. Area under the curve (0.5 is chance):
+
+  | Known after | Today's rule | (b) | (c) | (c), hidden units shuffled | Hidden units alone |
+  |---|---|---|---|---|---|
+  | 10,000 nodes | 0.678 | 0.727 | 0.721 | 0.719 | 0.582 |
+  | 100,000 nodes | 0.742 | 0.789 | 0.784 | 0.782 | 0.582 |
+
+- As a stopping rule, trained on the loss itself at equal average nodes, no stop
+  before 15,000 nodes; loss in percent of expected score a move:
+
+  | Rule | Loss at 100,000 | Gap closed | Loss at 200,000 | Gap closed |
+  |---|---|---|---|---|
+  | today | 0.357 | 0 | 0.203 | 0 |
+  | the rule before it | 0.397 | -12% | 0.250 | -24% |
+  | (a) learned | 0.341 | +4.4% | 0.195 | +4.3% |
+  | (b) learned | 0.346 | +3.2% | 0.198 | +2.8% |
+  | **(c) learned** | **0.351** | **+1.7%** | **0.205** | **-0.8%** |
+  | (c+) learned | 0.354 | +0.6% | 0.205 | -1.1% |
+  | knows the last move | 0.014 | 100% | 0.007 | 100% |
+
+  None of the learned rules is outside its error. (c) against today at 100,000:
+  +0.006 [-0.016, +0.029], so even the upper end closes under a tenth.
+- The method can find a signal: from a blank start (a) comes back to today's
+  rule (0.344), and a planted hint about the last move, buried in as much noise,
+  closes 20%. Half the data gives the same (b and c: +2.5% and +4.0%).
+- In Elo, by the step from the rule before to today's (0.041 here, about 10 in
+  games): (c) +1.4, between -4 and +7 [inference].
+- Verdict: rejected (offline; the line drawn before was a tenth of the gap).
+  Which move will be overturned is mostly not visible beforehand, neither to the
+  search nor in what the evaluation network holds.
+- Not tested: a network trained for this question from its first layer on, and
+  searches above 1.6M nodes.
+- Data: nimue `~/rootmove`, `~/c1data`.
 
 ### How much time at which point of a game (2026-12-23)
 

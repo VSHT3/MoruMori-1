@@ -3295,6 +3295,8 @@ volume.
 | Rescore 0.2.4's 377M with 0.2.6, in 0.2.6's 1.84B recipe | new label +1.2 +/- 13.4, half-and-half +9.3 +/- 13.3 against 0.2.6 (clock, 600 games) | inconclusive |
 | 5000 against 1250 nodes, equal positions (depth pilot, 421M each) | +9.28 +/- 6.33 (nElo +13.06 +/- 8.91), 30k nodes, 5,842 games, SPRT 0/20 H1 | adopted (v027 generation at 5000) |
 | 0.2.9's self-play data looked through: duplicates, seeds, openings, adjudication, look-ahead, label error | sound apart from v028's false draws; a quarter of what is searched is left out because a capture is pending | a diagnosis |
+| Many quick games from one position, or many quick games, to teach the labeller (`playouts`) | 16 games of 500 nodes foretell a strong game about as well as one strong game; quick games teach 52 to 82% of it; new games are not what the labeller lacks | rejected as a source of data, kept as a tool |
+| The labeller on one row in eight of every game, and on what a labeller says 16 plies later | 40.1 +/- 5.9 off the score's error against 29.6 +/- 5.1, four averaged 43.5 +/- 6.2 | adopted for the labeller; its student is open |
 | Records drawn from the nodes the search evaluates (`datagen ... treenodes N`, branch `data/tree-nodes`) | 1,816 records/s against 926 with today's side positions, same machine and load; 40.8% have a capture best | open: no net trained on them |
 
 ### Depth pilot: 5,000 against 1,250 nodes at equal positions
@@ -3653,6 +3655,47 @@ volume.
   layer. Small networks and little data; no games.
 - Code: branch `experiment/tree-lab` (`datagen ... sibtemp 7777` and
   `8888`), `train/treelab/t1.py`, `t2.py`.
+
+### Results for the labeller: played out, quick games, or fewer rows of each game (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent.
+- What and why: the labeller learns how games end. One result is nearly all
+  luck, so more results should teach it more. Which way is cheapest: many
+  quick games from one position, many quick games, or better use of the
+  games there are?
+- Unit: squared error of the expected result, x1e-5, taken off the search
+  score's own error on 405,337 held-out positions of 39,345 games (4,532),
+  95% by whole games.
+- **Played out many times.** 6,000 positions, 16 games of about 500 nodes:
+  one game's luck 9,726; 1,681 of the difference from the score stay however
+  often the position is repeated. Against strong games from the same
+  positions (135,000) only about 240 of the 1,681 are shared: the rest is
+  the quick engine's own habit. What n quick games take off a strong game's
+  error: 1 game 5, 8 games 20, 16 games 25, 32 games 29; one strong game 21.
+- **Quick games from other positions** (135,000 each; what is known beyond
+  the score fitted on them, tested on strong games): 200 nodes 52% of what
+  strong games teach, luck 10,099; 400 nodes 76%, 8,625; 800 nodes 82%,
+  7,046; strong games' luck 4,514. By estimate three times the knowledge per
+  CPU hour of 3,600-node games at 400 nodes, but no more than three quarters
+  of it.
+- **Learning curve** (2,048 wide, own score as input). All rows of every
+  game: 1/32 of the games 3.1, 1/8 12.9, 1/4 18.6, all 18M 29.6 +/- 5.1. One
+  row in eight of the same games: 1/8 18.1, 1/4 27.0, 1/2 32.1, all 34.3, in
+  a second pass 39.0. Twice the games at about equal steps 39.4 (+0.4 +/-
+  1.9 against that). With all rows it learned games by heart.
+- **What a labeller says 16 plies later** in place of the result: +2.7 +/-
+  2.0 over results on the same rows in one pass, +1.9 +/- 2.2 in three. The
+  labeller that spoke had not seen those games.
+- The score curve used here is stiff: a smooth curve of score and piece
+  count alone takes 20.6 off. Beyond that curve: first labeller 17.1 +/- 4.4,
+  best single one 25.6 +/- 5.5, four averaged 28.3 +/- 5.8.
+- Rows beside games: tested with one game of 800 nodes from each of 160,000;
+  the labellers' knowledge holds there as well as in games.
+- Verdict: no new games for the labeller. Thin the rows, train longer.
+- Code: branch `data/playouts`, `MoruMori-1 playouts IN.bin OUT nodes N
+  [games N]`: plays records out and writes wins, draws, losses and nodes
+  beside them; goes on where it was cut short, to the same bytes. `datagen`
+  writes the same data as before.
 
 ### Autopsy of the self-play data (2026-12-22)
 

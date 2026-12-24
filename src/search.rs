@@ -16,6 +16,7 @@
 
 use crate::attacks::{between, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, piece_attacks, rook_attacks};
 use crate::eval;
+use crate::looks::Looks;
 use crate::nnue::{self, Accumulators};
 use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
@@ -272,6 +273,8 @@ pub struct Worker {
     root_fell: bool,
     /// What a draw is worth to the side to move at the root (`f_s_draw`).
     draw: i32,
+    /// How first looks at each kind of late move have fared (`f_s_self`).
+    looks: Looks,
     nmp_min_ply: usize,
     root_best: Move,
     /// The score and line of `root_best` when it was found, for reporting a
@@ -1203,6 +1206,7 @@ impl Worker {
             root_depth: 0,
             root_fell: false,
             draw: 0,
+            looks: Looks::new(),
             nmp_min_ply: 0,
             root_best: Move::NONE,
             root_score: 0,
@@ -1228,6 +1232,36 @@ impl Worker {
         self.hist.capt.fill(0);
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
+        self.looks = Looks::new();
+    }
+
+    /// The kinds of late moves that `f_s_self` keeps apart: evasions; checks
+    /// that lose the piece, that leave the king no square, and others;
+    /// captures that lose material, even exchanges, and others; quiets that no
+    /// cutoff touched after the last two moves, and four bands of history,
+    /// all of these with fewer than 24 moves in the list and with more.
+    fn kind_of_move(&self, pos: &Position, next: &Position, mv: Move, at: &Lookup, hist: i32, picker: &Picker) -> usize {
+        if pos.in_check() {
+            return 0;
+        }
+        if next.in_check() {
+            if !pos.see_ge(mv, 0) {
+                return 1;
+            }
+            let us = pos.stm;
+            let near = king_attacks(next.king_sq(us ^ 1)) & !next.colors[us ^ 1];
+            return if near & !next.attacks_by(us) == 0 { 2 } else { 3 };
+        }
+        let piece = pos.piece_on(mv.from());
+        if mv.is_noisy() {
+            let even = (SEE_VALUE[victim(pos, mv)] - SEE_VALUE[piece % 6]).abs() <= 50;
+            return if picker.stage == ST_BAD_NOISY { 4 } else { 6 - even as usize };
+        }
+        let i = piece * 64 + mv.to();
+        let unseen = at.rows[..2].iter().all(|&row| row != CONT_NONE * 768 && hist_entry(&self.hist.cont, row + i) == 0);
+        let band = if unseen { 0 } else { 1 + (hist > -8000) as usize + (hist > 0) as usize + (hist > 8000) as usize };
+        // (The killer comes before the quiets are in the list.)
+        7 + band + 5 * (picker.stage >= ST_QUIET && picker.list.len < 24) as usize
     }
 
     pub fn forget_network(&mut self) {
@@ -2874,6 +2908,13 @@ impl Worker {
                 if f_r_rescue() != 0 && root && self.root_fell {
                     spared -= PLY;
                 }
+                // What this very game says of such moves (see `looks.rs`).
+                let (mut place, mut kind) = (0, 0);
+                if f_s_self() != 0 {
+                    place = Looks::place(cut_node, pv_node, new_depth);
+                    kind = self.kind_of_move(pos, &next, mv, &at, hist, &picker);
+                    spared -= self.looks.shift(place, kind);
+                }
                 // On a principal variation, now or before, only a share of
                 // what speaks against a move counts.
                 if spared > 0 {
@@ -2891,6 +2932,9 @@ impl Worker {
                 }
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
+                if f_s_self() != 0 && !self.stopped {
+                    self.looks.note(place, kind, d, score > alpha);
+                }
                 if score > alpha && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
                     if !root {

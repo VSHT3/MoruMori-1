@@ -1404,6 +1404,11 @@ def main():
                          "(\"none\" skips the check)")
     ap.add_argument("--seed", type=int, default=1)
     args = ap.parse_args()
+    # Before the training, not after it: with 170 on other games than the
+    # reference a network comes out about 1.7 times too large.
+    if args.pin_scale == ap.get_default("pin_scale") and not Path(args.pin_data).is_file():
+        ap.error(f"{args.pin_data} not found, and --pin-scale 170 is meant for that file alone. "
+                 "On your own games of 3,600 to 5,000 nodes a move the same size is about --pin-scale 100")
     if not 0 <= args.wdl_from < 1:
         ap.error("--wdl-from is a share of the steps, from 0 up to (not including) 1")
     if args.revive < 0 or not 0 < args.revive_until <= 1:
@@ -1888,7 +1893,7 @@ def main():
         reference = torch.from_numpy(raw[: len(raw) // RECORD * RECORD].reshape(-1, RECORD)).to(device)
         where = args.pin_data
     elif args.pin_scale:
-        print(f"warning: {args.pin_data} not found, so the output size is set on {where}")
+        print(f"{args.pin_data} not found, so the output size is set on {where}")
     with torch.no_grad():
         evals, results = [], []
         for i in range(0, reference.shape[0], 65536):

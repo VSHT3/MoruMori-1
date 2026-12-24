@@ -240,6 +240,8 @@ struct Histories {
     cont: [i16; CONT_ROWS * 768],
     /// [table][side][hash]
     corr: [i16; CORR_TABLES * 2 * CORR_SIZE],
+    /// [how the move answers the last one][piece-to] (`f_h_answer`)
+    answer: [i16; 16 * 768],
 }
 
 impl Histories {
@@ -605,6 +607,59 @@ fn reach(c: usize, pt: usize, sq: usize, occ: u64) -> u64 {
     if pt == PAWN { pawn_attacks(c, sq) } else { piece_attacks(pt, sq, occ) }
 }
 
+/// What the last move changed, as the squares from which a quiet move answers
+/// it, for `f_h_answer`.
+#[derive(Default)]
+struct Since {
+    /// Squares that the man that moved guarded before and nothing guards now.
+    free: u64,
+    /// Our men that it attacks from its new square and did not before.
+    hit: u64,
+    /// Per piece type, from where it would attack a man left unguarded, the
+    /// man that moved, or guard one that it hits.
+    takes: [u64; 6],
+    chases: [u64; 6],
+    guards: [u64; 6],
+}
+
+impl Since {
+    fn new(pos: &Position, last: Move, danger: &Danger) -> Since {
+        if last.is_none() {
+            return Since::default();
+        }
+        let (us, them, occ) = (pos.stm, pos.stm ^ 1, pos.occ());
+        let now = pos.piece_on(last.to()) % 6;
+        let old = reach(them, if last.is_promo() { PAWN } else { now }, last.from(), occ);
+        let free = old & !danger.by_any;
+        let hit = reach(them, now, last.to(), occ) & !old & pos.colors[us];
+        let around = |mut men: u64| {
+            let mut from = [0; 6];
+            while men != 0 {
+                let sq = pop_lsb(&mut men);
+                let (diagonal, straight) = (bishop_attacks(sq, occ), rook_attacks(sq, occ));
+                from[PAWN] |= pawn_attacks(them, sq);
+                from[KNIGHT] |= knight_attacks(sq);
+                from[BISHOP] |= diagonal;
+                from[ROOK] |= straight;
+                from[QUEEN] |= diagonal | straight;
+                from[KING] |= king_attacks(sq);
+            }
+            from
+        };
+        Since { free, hit, takes: around(free & pos.colors[them]), chases: around(bit(last.to())), guards: around(hit) }
+    }
+
+    /// Row of the table for a move of a piece of type `pt`: one bit a reason.
+    #[inline(always)]
+    fn row(&self, pt: usize, from: usize, to: usize) -> usize {
+        let at = |squares: u64, sq: usize| (squares >> sq & 1) as usize;
+        at(self.free | self.takes[pt], to) | at(self.chases[pt], to) << 1 | at(self.hit, from) << 2 | at(self.guards[pt], to) << 3
+    }
+}
+
+/// Room for a `Since` only where the switch can be on.
+const SINCE: usize = cfg!(feature = "tune") as usize;
+
 type Rows = [usize; 4];
 
 /// Where to read the histories of the moves of one node.
@@ -616,6 +671,7 @@ struct Lookup {
     pawns: usize,
     /// Row of the table for the first plies, if this node is among them.
     low: Option<usize>,
+    since: [Since; SINCE],
 }
 
 /// What a node knows that can move a quiet up or down its list (`nudge_quiets`).
@@ -634,6 +690,15 @@ struct Hints {
 #[inline(always)]
 fn nudging() -> bool {
     f_o_loose() | f_o_hang() | f_o_uncover() | f_o_answer() | f_o_peek() | f_o_unplayed() | f_o_block() | f_p_null_names() != 0
+}
+
+impl Lookup {
+    /// Slot of a quiet move in the table of answers.
+    #[inline(always)]
+    fn answer(&self, piece: usize, mv: Move) -> usize {
+        let row = self.since.first().map_or(0, |s| s.row(piece % 6, mv.from(), mv.to()));
+        (row * 12 + piece) * 64 + mv.to()
+    }
 }
 
 const ST_HASH: u8 = 0;
@@ -813,7 +878,7 @@ impl Picker {
         const TYPES: [i8; 16] = [0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 0, 0, 0];
         let len = self.list.len;
         // Main, pawn, and the four continuation histories; piece codes.
-        let mut hist = [const { MaybeUninit::<[i16; N]>::uninit() }; 6];
+        let mut hist = [const { MaybeUninit::<[i16; N]>::uninit() }; 7];
         let hist = hist.each_mut().map(|h| h.as_mut_ptr().cast::<i16>());
         let mut pieces = MaybeUninit::<[u8; N]>::uninit();
         let pieces = pieces.as_mut_ptr().cast::<u8>();
@@ -831,10 +896,13 @@ impl Picker {
                 if f_h_origin() != 0 {
                     hist[5].add(i).write(hist_entry(&w.hist.cont, at.rows[3] + pt) as i16);
                 }
+                if f_h_answer() != 0 {
+                    hist[6].add(i).write(hist_entry(&w.hist.answer, at.answer(piece, m)) as i16);
+                }
             }
             // What the last group reads past the last move.
             pieces.add(len).cast::<[u8; GROUP]>().write([0; GROUP]);
-            for h in &hist[..5 + f_h_origin() as usize] {
+            for h in &hist[..if f_h_origin() | f_h_answer() != 0 { 7 } else { 5 }] {
                 h.add(len).cast::<[i16; GROUP]>().write([0; GROUP]);
             }
             let moves = self.list.padded();
@@ -875,7 +943,10 @@ impl Picker {
                 } else {
                     _mm256_madd_epi16(entries(hist[4], i), weights[2])
                 };
-                let sum = _mm256_add_epi32(sum, last);
+                let mut sum = _mm256_add_epi32(sum, last);
+                if f_h_answer() != 0 {
+                    sum = _mm256_add_epi32(sum, _mm256_madd_epi16(entries(hist[6], i), pair(hist_w_answer(), 0)));
+                }
                 // / 128, rounded towards zero.
                 let below = _mm256_srli_epi32::<25>(_mm256_srai_epi32::<31>(sum));
                 let mut s = _mm256_srai_epi32::<7>(_mm256_add_epi32(sum, below));
@@ -1205,6 +1276,7 @@ impl Worker {
         self.hist.pawn.fill(0);
         self.hist.capt.fill(0);
         self.hist.cont.fill(0);
+        self.hist.answer.fill(0);
         self.hist.corr.fill(0);
     }
 
@@ -1228,8 +1300,14 @@ impl Worker {
 
     #[inline(always)]
     fn lookup(&self, pos: &Position, ply: usize) -> Lookup {
+        let danger = Danger::new(pos);
+        let since = std::array::from_fn(|_| match f_h_answer() {
+            0 => Since::default(),
+            _ => Since::new(pos, self.stack[ply + SS - 1].mv, &danger),
+        });
         Lookup {
-            danger: Danger::new(pos),
+            danger,
+            since,
             rows: self.cont_rows(ply),
             // Without the pawn history nothing is ever written to its first row.
             pawns: if f_z_pawn_hist() != 0 { 0 } else { (pos.pawn_hash as usize % PAWN_HIST) * 768 },
@@ -1253,7 +1331,12 @@ impl Worker {
             + hist_entry(&self.hist.cont, at.rows[0] + pt) * hist_w_one()
             + hist_entry(&self.hist.cont, at.rows[1] + pt) * hist_w_two()
             + hist_entry(&self.hist.cont, at.rows[2] + pt) * hist_w_four()
-            + if f_h_origin() != 0 { hist_entry(&self.hist.cont, at.rows[3] + pt) * hist_w_origin() } else { 0 })
+            + if f_h_origin() != 0 { hist_entry(&self.hist.cont, at.rows[3] + pt) * hist_w_origin() } else { 0 }
+            + if f_h_answer() != 0 {
+                hist_entry(&self.hist.answer, at.answer(pos.piece_on(mv.from()), mv)) * hist_w_answer()
+            } else {
+                0
+            })
             / 128
     }
 
@@ -1291,6 +1374,9 @@ impl Worker {
             learn(&mut self.hist.low[low + mv.from_to()], bonus);
         }
         self.learn_cont(pt, &at.rows, bonus);
+        if f_h_answer() != 0 {
+            learn(&mut self.hist.answer[at.answer(pos.piece_on(mv.from()), mv)], bonus);
+        }
     }
 
     #[inline(always)]
@@ -3402,6 +3488,7 @@ mod tests {
                     rows: [row(next()), row(next()), row(next()), row(next())],
                     pawns: (next() as usize % PAWN_HIST) * 768,
                     low: None,
+                    since: std::array::from_fn(|_| Since::default()),
                 };
                 let mut both = [const { Vec::new() }; 2];
                 for (plain, keys) in both.iter_mut().enumerate() {

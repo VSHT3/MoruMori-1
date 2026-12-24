@@ -618,6 +618,11 @@ params! {
     f_h_origin = 0, 0, 1;
     // Its weight beside the others, in 1/128ths.
     hist_w_origin = 128, 0, 256, 10.0;
+    // A history of how quiets answer the last move: whether they use what it
+    // stopped guarding, attack the man that moved, save one of ours that it
+    // hits, or guard it.
+    f_h_answer = 0, 0, 1;
+    hist_w_answer = 64, 0, 256, 10.0;
 }
 
 #[cfg(feature = "tune")]

@@ -30,7 +30,10 @@ impl Instant {
         Instant(nanos())
     }
     pub fn elapsed(&self) -> Duration {
-        Duration::from_nanos(nanos().saturating_sub(self.0))
+        Instant::now().saturating_duration_since(*self)
+    }
+    pub fn saturating_duration_since(&self, earlier: Instant) -> Duration {
+        Duration::from_nanos(self.0.saturating_sub(earlier.0))
     }
 }
 
@@ -41,25 +44,35 @@ pub mod host {
 
     #[link(wasm_import_module = "host")]
     unsafe extern "C" {
-        safe fn stop_asked() -> i32;
+        safe fn heard() -> i32;
         fn network(at: *mut u8, room: usize) -> usize;
+    }
+
+    /// What the input says to a running search.
+    pub enum News {
+        Nothing,
+        /// A `stop`, `quit` or the end of the input waits there.
+        Stop,
+        /// A `ponderhit` has been taken from it.
+        PonderHit,
     }
 
     /// A search that prints nothing (`bench`, `play`) is not the GUI's to stop.
     static LISTENS: AtomicBool = AtomicBool::new(false);
 
-    pub fn listen(yes: bool) {
-        LISTENS.store(yes, Relaxed);
+    /// Whether to listen from now on. False if nothing can be heard.
+    pub fn listen(yes: bool) -> bool {
+        let hears = yes && heard() >= 0;
+        LISTENS.store(hears, Relaxed);
+        hears
     }
 
-    /// Whether the search should end: a `stop`, `quit` or the end of the input
-    /// waits there. None if nothing can be heard during a search.
-    pub fn stop() -> Option<bool> {
-        if !LISTENS.load(Relaxed) {
-            return None;
+    pub fn news() -> News {
+        match LISTENS.load(Relaxed).then(|| heard()) {
+            Some(1) => News::Stop,
+            Some(2) => News::PonderHit,
+            _ => News::Nothing,
         }
-        let asked = stop_asked();
-        (asked >= 0).then_some(asked != 0)
     }
 
     /// The network file; empty if the host has none.

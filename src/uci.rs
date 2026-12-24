@@ -19,6 +19,8 @@ const SEARCH_STACK: usize = 32 << 20;
 /// Hash table size in MB until the GUI sets one: what the CCRL testers
 /// asked engines to default to.
 pub const DEFAULT_HASH: usize = if cfg!(single) { 16 } else { 256 };
+/// Whether `ponderhit` and `stop` reach a running search.
+const HEARS: bool = cfg!(any(not(single), feature = "hosted"));
 /// The most search threads the option `Threads` takes.
 const MAX_THREADS: usize = if cfg!(single) { 1 } else { 512 };
 /// Milliseconds kept back from the clock for the GUI and the operating
@@ -26,6 +28,9 @@ const MAX_THREADS: usize = if cfg!(single) { 1 } else { 512 };
 /// time at 1+0.01 on overloaded cores, 60 none; one Windows timer tick is
 /// about 16.
 const DEFAULT_OVERHEAD: u64 = 30;
+
+/// The most legal moves a position can have.
+const MOST_LINES: usize = 218;
 
 pub struct Engine {
     pub pos: Position,
@@ -35,6 +40,8 @@ pub struct Engine {
     workers: Arc<Mutex<Vec<Worker>>>,
     pub hash_mb: usize,
     pub threads: usize,
+    /// `hash_mb` and `threads` are asked for but not made yet.
+    asked: bool,
     pub overhead: u64,
     /// Node clock rate in nodes per millisecond (UCI `NodeTime`, 0 = off).
     pub node_time: u64,
@@ -48,6 +55,10 @@ pub struct Engine {
     clock_period: u64,
     clock_to_go: u64,
     running: Option<JoinHandle<()>>,
+    /// Lines to report (UCI `MultiPV`).
+    multi_pv: usize,
+    /// Show the chances to win, draw and lose (UCI `UCI_ShowWDL`).
+    show_wdl: bool,
 }
 
 impl Engine {
@@ -61,6 +72,7 @@ impl Engine {
             workers: Arc::new(Mutex::new(workers)),
             hash_mb,
             threads,
+            asked: false,
             overhead: DEFAULT_OVERHEAD,
             node_time: 0,
             clock: Arc::new(AtomicI64::new(i64::MIN)),
@@ -68,7 +80,14 @@ impl Engine {
             clock_period: 0,
             clock_to_go: 0,
             running: None,
+            multi_pv: 1,
+            show_wdl: false,
         }
+    }
+
+    /// The opponent played the move that `go ponder` expected.
+    fn ponderhit(&mut self) {
+        self.shared.hit.lock().unwrap().get_or_insert_with(Instant::now);
     }
 
     /// Stop any running search and wait for it to report.
@@ -86,8 +105,24 @@ impl Engine {
         }
     }
 
+    /// Another table or number of threads, made when it is next needed: an app
+    /// that asks for 16 MB never has to find room for the default first.
+    fn ask(&mut self, hash_mb: usize, threads: usize) {
+        self.halt();
+        self.hash_mb = hash_mb;
+        self.threads = threads;
+        self.asked = true;
+    }
+
+    fn settle(&mut self) {
+        if self.asked {
+            self.resize(self.hash_mb, self.threads);
+        }
+    }
+
     pub fn resize(&mut self, hash_mb: usize, threads: usize) {
         self.halt();
+        self.asked = false;
         self.hash_mb = hash_mb;
         self.threads = threads;
         let mut workers = self.workers.lock().unwrap();
@@ -104,9 +139,42 @@ impl Engine {
         self.halt();
         self.clock.store(i64::MIN, Relaxed);
         self.clock_plies = 0;
+        self.forget();
+    }
+
+    /// Empty the hash table and all that the threads have learned.
+    fn forget(&mut self) {
+        self.halt();
+        if self.asked {
+            return self.settle();
+        }
         self.shared.tt.clear();
         for w in self.workers.lock().unwrap().iter_mut() {
             w.clear();
+        }
+    }
+
+    /// The option `EvalFile`: another network, in place of the one before.
+    fn load_network(&mut self, name: &str) {
+        self.new_game();
+        let old = nnue::network();
+        match name {
+            "<built-in>" | "" => nnue::init(),
+            "<none>" => nnue::unload(),
+            path => {
+                if let Err(e) = nnue::load_file(path) {
+                    println!("info string {e}");
+                }
+            }
+        }
+        let now = nnue::network().map(std::ptr::from_ref);
+        if let Some(old) = old && now != Some(std::ptr::from_ref(old)) {
+            for w in self.workers.lock().unwrap().iter_mut() {
+                w.forget_network();
+            }
+            // SAFETY: `new_game` has ended the search, only this thread asks
+            // for the network between searches, and the workers forgot it.
+            unsafe { nnue::free(old) };
         }
     }
 
@@ -133,12 +201,15 @@ impl Engine {
     /// Search and print `bestmove`.
     #[cfg(single)]
     pub fn go_async(&mut self, mut limits: Limits) {
+        *self.shared.hit.lock().unwrap() = None;
+        limits.multi_pv = self.multi_pv;
+        limits.show_wdl = self.show_wdl;
         let clock = self.node_clock(&mut limits);
         let result = self.go_sync(limits);
         if let Some((clock, inc, rate)) = clock {
             clock.fetch_add(inc as i64 - (result.nodes / rate) as i64, Relaxed);
         }
-        println!("bestmove {}", result.best.to_uci());
+        print_best(&result);
     }
 
     /// Search in the background and print `bestmove` when done.
@@ -146,6 +217,9 @@ impl Engine {
     pub fn go_async(&mut self, mut limits: Limits) {
         self.halt();
         self.shared.stop.store(false, Relaxed);
+        *self.shared.hit.lock().unwrap() = None;
+        limits.multi_pv = self.multi_pv;
+        limits.show_wdl = self.show_wdl;
         let clock = self.node_clock(&mut limits);
         let (pos, history, workers) = (self.pos, self.history.clone(), self.workers.clone());
         let handle = std::thread::Builder::new()
@@ -161,7 +235,7 @@ impl Engine {
                     if let Some((clock, inc, rate)) = clock {
                         clock.fetch_add(inc as i64 - (result.nodes / rate) as i64, Relaxed);
                     }
-                    println!("bestmove {}", result.best.to_uci());
+                    print_best(result);
                 });
             })
             .expect("failed to start the search thread");
@@ -178,7 +252,8 @@ impl Engine {
     /// carried over, so look at the time left in the games as well. Returns
     /// the clock, increment and rate for charging the search afterwards.
     fn node_clock(&mut self, limits: &mut Limits) -> Option<(Arc<AtomicI64>, u64, u64)> {
-        if self.node_time == 0 {
+        // Pondering is not for the node clock: that one knows no opponent's time.
+        if self.node_time == 0 || limits.ponder {
             return None;
         }
         limits.node_time = self.node_time;
@@ -233,6 +308,14 @@ impl Engine {
     }
 }
 
+fn print_best(result: &SearchResult) {
+    if result.ponder.is_none() {
+        println!("bestmove {}", result.best.to_uci());
+    } else {
+        println!("bestmove {} ponder {}", result.best.to_uci(), result.ponder.to_uci());
+    }
+}
+
 /// Processors the engine may use.
 pub fn cores() -> usize {
     if cfg!(single) { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()) }
@@ -255,9 +338,14 @@ fn parse_go(tokens: &[&str], overhead: u64) -> Limits {
             "movestogo" => limits.movestogo = ms.filter(|&n| n > 0),
             "movetime" => limits.movetime = ms,
             "depth" => limits.depth = value.map(|v| v.clamp(1, MAX_PLY as i64) as i32),
+            "mate" => limits.mate = value.map(|v| v.clamp(1, MAX_PLY as i64 / 2) as i32),
             "nodes" => limits.nodes = ms.filter(|&n| n > 0),
             "infinite" => {
                 limits.infinite = true;
+                used_value = false;
+            }
+            "ponder" => {
+                limits.ponder = true;
                 used_value = false;
             }
             _ => used_value = false,
@@ -265,6 +353,17 @@ fn parse_go(tokens: &[&str], overhead: u64) -> Limits {
         i += 1 + used_value as usize;
     }
     limits
+}
+
+/// The legal moves that `go ... searchmoves <move> <move> ...` names. Other
+/// words may follow them; none of those looks like a move.
+fn searchmoves(tokens: &[&str], pos: &Position) -> Vec<Move> {
+    let Some(at) = tokens.iter().position(|&t| t == "searchmoves") else { return Vec::new() };
+    let moves: Vec<Move> = tokens[at + 1..].iter().filter_map(|t| pos.parse_move(t)).collect();
+    if moves.is_empty() {
+        println!("info string searchmoves names no legal move: searching all");
+    }
+    moves
 }
 
 fn perft_divide(pos: &Position, depth: u32) {
@@ -282,7 +381,8 @@ fn perft_divide(pos: &Position, depth: u32) {
 }
 
 pub fn run() {
-    let mut engine = Engine::new(DEFAULT_HASH, 1);
+    let mut engine = Engine::new(1, 1);
+    engine.ask(DEFAULT_HASH, 1);
     for line in std::io::stdin().lock().split(b'\n') {
         let Ok(line) = line else { break };
         // A path in another encoding than UTF-8 is no reason to quit.
@@ -296,15 +396,29 @@ pub fn run() {
                 println!("option name Hash type spin default {DEFAULT_HASH} min 1 max 1048576");
                 println!("option name Threads type spin default 1 min 1 max {MAX_THREADS}");
                 println!("option name Move Overhead type spin default {DEFAULT_OVERHEAD} min 0 max 5000");
+                println!("option name Clear Hash type button");
+                println!("option name MultiPV type spin default 1 min 1 max {MOST_LINES}");
+                if HEARS {
+                    println!("option name Ponder type check default false");
+                }
+                println!("option name UCI_ShowWDL type check default false");
                 println!("option name EvalFile type string default <built-in>");
                 println!("option name NodeTime type spin default 0 min 0 max 100000");
                 #[cfg(feature = "tune")]
                 crate::params::print_uci_options();
                 println!("uciok");
             }
-            "isready" => println!("readyok"),
+            "isready" => {
+                engine.settle();
+                println!("readyok");
+            }
             "ucinewgame" => engine.new_game(),
             "setoption" => {
+                // The one option without a value.
+                if tokens[1..].join(" ").eq_ignore_ascii_case("name clear hash") {
+                    engine.forget();
+                    continue;
+                }
                 let name_at = tokens.iter().position(|&t| t == "name");
                 let value_at = tokens.iter().position(|&t| t == "value");
                 let (Some(n), Some(v)) = (name_at, value_at) else { continue };
@@ -313,17 +427,16 @@ pub fn run() {
                 }
                 let name = tokens[n + 1..v].join(" ").to_ascii_lowercase();
                 let value = tokens[v + 1..].join(" ");
+                // It says that `go ponder` may come, which needs no preparation.
+                if name == "ponder" {
+                    continue;
+                }
+                if name == "uci_showwdl" {
+                    engine.show_wdl = value.eq_ignore_ascii_case("true");
+                    continue;
+                }
                 if name == "evalfile" {
-                    engine.new_game();
-                    match value.as_str() {
-                        "<built-in>" | "" => nnue::init(),
-                        "<none>" => nnue::unload(),
-                        path => {
-                            if let Err(e) = nnue::load_file(path) {
-                                println!("info string {e}");
-                            }
-                        }
-                    }
+                    engine.load_network(&value);
                     continue;
                 }
                 #[cfg(feature = "tune")]
@@ -334,9 +447,11 @@ pub fn run() {
                     }
                 }
                 match (name.as_str(), value.parse::<usize>()) {
-                    ("hash", Ok(mb)) => engine.resize(mb.clamp(1, 1_048_576), engine.threads),
-                    ("threads", Ok(t)) => engine.resize(engine.hash_mb, t.clamp(1, MAX_THREADS)),
+                    ("hash", Ok(mb)) => engine.ask(mb.clamp(1, 1_048_576), engine.threads),
+                    ("threads", Ok(t)) => engine.ask(engine.hash_mb, t.clamp(1, MAX_THREADS)),
                     ("move overhead", Ok(ms)) => engine.overhead = ms.min(5000) as u64,
+                    // For the next search: the one that runs goes on.
+                    ("multipv", Ok(n)) => engine.multi_pv = n.clamp(1, MOST_LINES),
                     ("nodetime", Ok(rate)) => {
                         engine.halt();
                         engine.node_time = rate.min(100_000) as u64;
@@ -363,9 +478,13 @@ pub fn run() {
                     let depth = tokens.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
                     perft_divide(&engine.pos, depth);
                 } else {
-                    engine.go_async(parse_go(&tokens[1..], engine.overhead));
+                    let mut limits = parse_go(&tokens[1..], engine.overhead);
+                    limits.searchmoves = searchmoves(&tokens[1..], &engine.pos);
+                    engine.settle();
+                    engine.go_async(limits);
                 }
             }
+            "ponderhit" => engine.ponderhit(),
             "stop" => engine.halt(),
             "quit" => break,
             // Conveniences beyond the protocol.

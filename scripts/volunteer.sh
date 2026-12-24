@@ -26,10 +26,10 @@ set -euo pipefail
 # The generation everybody plays: the engine of this tag or commit with its own
 # network, at the settings of our own machines. A new generation changes these
 # four lines, here and in volunteer.ps1; volunteers then run `setup` again.
-# v030c is v0.3.0 with one option more in the generator (`sibmen`).
-TAG=98212bea540506148eb7798d7106cbc98c9e8445
-GEN=v030c
-BENCH=1493920
+# v031d is the engine meant for 0.3.1 with a network one training stage newer.
+TAG=393ccefa720dacab032e7ac40fa78230bdb824d8
+GEN=v031d
+BENCH=1250777
 DATAGEN="nodes 3600 sibmen 250 600 1000 sibnodes 1800 win 600 moves"
 CHUNK=2000000          # positions per file: about 64 MB
 MIN_FREE_GB=5

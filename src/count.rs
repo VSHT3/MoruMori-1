@@ -25,6 +25,95 @@ pub const MARK: usize = 9; // nodes marked as former variation (not PV)
 pub const KINDS: usize = 10;
 pub const NAMES: [&str; KINDS] = ["test", "null", "verify", "prob", "look", "second", "pvre", "qs", "lost", "mark"];
 
+unsafe extern "C" {
+    pub fn fork() -> i32;
+    pub fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+    pub fn _exit(status: i32) -> !;
+}
+
+pub const P_RFP: usize = 0;
+pub const P_FAR: usize = 1;
+pub const P_RAZOR: usize = 2;
+pub const P_NULL: usize = 3;
+pub const P_PROB: usize = 4;
+pub const P_MULTI: usize = 5;
+pub const P_LOOK: usize = 6;
+pub const P_COUNT: usize = 7;
+pub const P_HOPE: usize = 8;
+pub const P_HIST: usize = 9;
+pub const P_SEE: usize = 10;
+pub const P_CHOPE: usize = 11;
+pub const P_CSEE: usize = 12;
+const PROBES: usize = 13;
+const BUCKETS: usize = 8;
+
+/// Which decisions are asked about: about `want` a search in each cell of
+/// kind and depth, evenly spread by the counts of the search before.
+pub struct Probe {
+    want: u64,
+    pub child: bool,
+    pub file: String,
+    seen: [[u64; BUCKETS]; PROBES],
+    step: [[u64; BUCKETS]; PROBES],
+    next: [[u64; BUCKETS]; PROBES],
+    seed: u64,
+}
+
+impl Probe {
+    pub fn new() -> Box<Probe> {
+        let want = std::env::var("LT_PROBE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let file = std::env::var("LT_PROBE_FILE").unwrap_or_default();
+        Box::new(Probe { want, child: false, file, seen: [[0; 8]; 13], step: [[0; 8]; 13], next: [[u64::MAX; 8]; 13], seed: 88172645463325252 })
+    }
+    pub fn new_search(&mut self) {
+        if self.want == 0 || self.child {
+            return;
+        }
+        if !self.seen.iter().flatten().all(|&n| n == 0) {
+            let all: Vec<String> = self.seen.iter().map(|r| r.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",")).collect();
+            let line = format!("seen {}\n", all.join(" "));
+            let _ = std::fs::OpenOptions::new().append(true).create(true).open(&self.file).unwrap().write_all(line.as_bytes());
+        }
+        for k in 0..PROBES {
+            for b in 0..BUCKETS {
+                let step = (self.seen[k][b] / self.want).max(1);
+                self.seed ^= self.seed << 13;
+                self.seed ^= self.seed >> 7;
+                self.seed ^= self.seed << 17;
+                self.step[k][b] = step;
+                self.next[k][b] = self.seed % step;
+                self.seen[k][b] = 0;
+            }
+        }
+    }
+    #[inline]
+    pub fn due(&mut self, kind: usize, depth: i32) -> Option<u64> {
+        if self.want == 0 || self.child {
+            return None;
+        }
+        let b = match depth {
+            ..=2 => 0,
+            3..=5 => 1,
+            6..=7 => 2,
+            8..=10 => 3,
+            11..=13 => 4,
+            14..=17 => 5,
+            18..=22 => 6,
+            _ => 7,
+        };
+        let n = self.seen[kind][b];
+        self.seen[kind][b] += 1;
+        // No more than four times what was planned, should a search differ
+        // much from the one before; and nothing below depth 6.
+        if b < 2 || n < self.next[kind][b] || n >= self.step[kind][b] * self.want * 4 {
+            return None;
+        }
+        let step = self.step[kind][b];
+        self.next[kind][b] = n + step;
+        Some(step)
+    }
+}
+
 pub struct Count {
     pub tries: [[u64; D]; KINDS],
     pub hits: [[u64; D]; KINDS],

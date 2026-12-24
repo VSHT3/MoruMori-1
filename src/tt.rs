@@ -52,7 +52,7 @@ pub unsafe fn zeroed(layout: std::alloc::Layout) -> *mut u8 {
             let p = std::alloc::alloc(layout);
             if !p.is_null() {
                 // MADV_HUGEPAGE; a refusal only costs the speed-up.
-                madvise(p.cast(), layout.size(), 14);
+                madvise(p.cast(), layout.size(), if std::env::var("LT_PROBE").is_ok() { 15 } else { 14 });
                 std::ptr::write_bytes(p, 0, layout.size());
             }
             return p;
@@ -107,6 +107,8 @@ pub struct TT {
     age: AtomicU8,
     /// Measurement only: a much larger table told the same.
     pub shadow: Option<Box<TT>>,
+    /// Measurement only: changed, it makes every entry a stranger's.
+    pub salt: AtomicU64,
 }
 
 #[derive(Clone, Copy)]
@@ -216,7 +218,7 @@ impl TT {
             let small = 64 * 1024 * 1024 / std::mem::size_of::<Bucket>();
             Table::new(small).expect("no memory for the hash table")
         });
-        TT { buckets, age: AtomicU8::new(0), shadow: None }
+        TT { buckets, age: AtomicU8::new(0), shadow: None, salt: AtomicU64::new(0) }
     }
 
     /// Empties the table. Must not run while a search uses it.
@@ -266,7 +268,14 @@ impl TT {
         prefetch(self.bucket(hash));
     }
 
+    /// As good as empty for whoever asks from now on.
+    pub fn forget(&self) {
+        self.salt.store(0x5EED_1E55, Relaxed);
+        self.age.store((self.age.load(Relaxed) + 15) & AGE_MASK, Relaxed);
+    }
+
     pub fn probe(&self, hash: u64, ply: usize) -> Option<TTEntry> {
+        let hash = hash ^ self.salt.load(Relaxed);
         for e in &self.bucket(hash).0 {
             let data = e[1].load(Relaxed);
             // Stores fill the first empty slot. Slots never become empty
@@ -298,6 +307,7 @@ impl TT {
         if let Some(t) = &self.shadow {
             t.store(hash, mv, score, eval, depth, bound, pv, ply);
         }
+        let hash = hash ^ self.salt.load(Relaxed);
         let age = self.age.load(Relaxed);
         let bucket = self.bucket(hash);
         let mut slot = &bucket.0[0];

@@ -56,8 +56,8 @@ params! {
     // ----- What the network said on the way to a node (`with_path`) -----
     // Weight of the evaluation one ply and two plies earlier, in 1/128ths,
     // and how far in centipawns either may pull at most.
-    path_one = 0, 0, 96, 6.0;
-    path_two = 0, 0, 96, 6.0;
+    path_one = 0, -96, 96, 6.0;
+    path_two = 0, -96, 96, 6.0;
     path_limit = 40, 4, 400, 10.0;
 
     // ----- The window at the root -----

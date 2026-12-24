@@ -1317,19 +1317,19 @@ impl Worker {
             self.path_log(pos, ply, depth, alpha, beta);
             eval = entry.map_or(static_eval, |e| e.sharpen(static_eval));
         }
-        // What the tables learn from is the node's own evaluation, `seen`.
-        let seen = self.stack[s].seen;
-        self.stack[s].static_eval = seen;
+        // What the tables learn from is the node's own evaluation, `bare`.
+        let bare = self.stack[s].seen;
+        self.stack[s].static_eval = bare;
         // Our evaluation against the mover's own before its move: above zero,
         // the move into this node made things worse for the mover.
-        let swing = if in_check || previous.static_eval == NO_SCORE { 0 } else { seen + previous.static_eval };
+        let swing = if in_check || previous.static_eval == NO_SCORE { 0 } else { bare + previous.static_eval };
         // Our evaluation against the one two plies ago.
         let trend = if in_check {
             0
         } else {
             let two = self.stack[s - 2].static_eval;
             let before = if two != NO_SCORE { two } else { self.stack[s - 4].static_eval };
-            if before == NO_SCORE { 1 } else { seen - before }
+            if before == NO_SCORE { 1 } else { bare - before }
         };
         let improving = trend > 0;
 
@@ -1853,11 +1853,11 @@ impl Worker {
             // Teach the correction tables how far off the static evaluation was.
             if !in_check
                 && !best_move.is_noisy()
-                && !(bound == BOUND_LOWER && best_score <= seen)
-                && !(bound == BOUND_UPPER && best_score >= seen)
+                && !(bound == BOUND_LOWER && best_score <= bare)
+                && !(bound == BOUND_UPPER && best_score >= bare)
                 && best_score.abs() < MATE_IN_MAX
             {
-                self.learn_correction(pos, ply, best_score - seen, depth);
+                self.learn_correction(pos, ply, best_score - bare, depth);
             }
         }
         best_score

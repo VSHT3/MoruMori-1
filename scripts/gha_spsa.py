@@ -2,7 +2,7 @@
 """SPSA of the search constants on GitHub Actions (.github/workflows/spsa.yml).
 
   scripts/gha_spsa.py dispatch --name NAME [--ref main] [--chains 20] [--games 2400]
-      [--tc 10+0.1] [--r-end 0.04] [--hash 32] [--minutes 320] [--exclude "tm_soft ..."]
+      [--tc 10+0.1] [--steps 3] [--r-end 0.08] [--hash 32] [--minutes 320] [--exclude "tm_soft ..."]
   scripts/gha_spsa.py combine RUN_ID [--write]
 
 Each runner plays its own chain of scripts/spsa.py from the defaults (own
@@ -12,6 +12,13 @@ results, so the mean of N chains of G games, each at N times a single chain's
 rate, moves as far as one chain of N x G games at that rate and carries the
 same noise; each chain alone wanders sqrt(N) times as far. Run `spsa.py
 --games G --r-end R` with no workers to see a chain's forecast.
+
+--steps multiplies the step of every constant in src/params.rs. Our first
+four tunes played single steps and moved half of one: a chain wandered as far
+as if nothing pulled it back, so a step costs only about 0.03 Elo and says
+almost nothing. Their data replayed with steps three times as large and
+r_end 0.08 gain two to four times as much in a model (EXPERIMENTS.md, "Steps and gains of
+our tunes").
 
 combine downloads every chain's state, prints per constant where the chains
 ended on average, the spread between chains, and z = mean move / its standard
@@ -42,7 +49,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def dispatch(a):
     fields = {"name": a.name, "ref": pin(a.ref), "chains": a.chains, "games": a.games, "tc": a.tc,
-              "r_end": a.r_end, "hash": a.hash, "minutes": a.minutes, "exclude": a.exclude}
+              "r_end": a.r_end, "c_scale": a.steps, "hash": a.hash, "minutes": a.minutes, "exclude": a.exclude}
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
     cmd = ["workflow", "run", WORKFLOW]
     for k, v in fields.items():
@@ -83,6 +90,7 @@ def combine(a):
     s = chains[0]["settings"]
     print(f"{n} chains, {sum(games)} games ({min(games)}-{max(games)} per chain, of {s['games']} scheduled), "
           f"+{w} -{l} ={d}; {s['tc']} node clock, r_end {s['r_end']}, Hash {s['hash']}")
+    print("steps: the ones the run played, --steps times those in src/params.rs")
     print(f"\n{'name':<18}{'start':>8}{'mean':>9}{'steps':>7}{'sd':>7}{'z':>6}")
     new = {}
     for name in names:
@@ -118,7 +126,8 @@ def main():
     d.add_argument("--chains", type=int, default=20)
     d.add_argument("--games", type=int, default=2400, help="games per chain (its schedule)")
     d.add_argument("--tc", default="10+0.1")
-    d.add_argument("--r-end", default="0.04", help="each chain's final learning rate")
+    d.add_argument("--steps", default="3", help="multiplies every constant's step (spsa.py --c-scale)")
+    d.add_argument("--r-end", default="0.08", help="each chain's final learning rate")
     d.add_argument("--hash", type=int, default=32)
     d.add_argument("--minutes", type=int, default=320)
     d.add_argument("--exclude", default="tm_soft tm_stability tm_nodes")

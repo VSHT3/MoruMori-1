@@ -14,10 +14,13 @@ such a file then holds about one row of a game, and train.py shuffles the
 stretches and the rows of a load as ever.
 
 Writes OUT/wWW-bBBB.bin, OUT/held.bin (a sample of the held-out rows) and, when
-all rows have been read back and are the ones that went in, OUT/COMPLETE.
+all rows have been read back and are the ones that went in, OUT/pieces.json
+(how many rows of each file have each piece count, for --piece-mix) and
+OUT/COMPLETE.
 """
 
 import argparse
+import json
 import multiprocessing as mp
 import os
 import sys
@@ -86,13 +89,15 @@ def deal(w, args, reader, turn, results):
 
 
 def look(path):
-    count, total = 0, 0
+    """A file's rows, their fingerprint, and how many have each piece count."""
+    count, total, pieces = 0, 0, np.zeros(33, np.int64)
     with open(path, "rb") as f:
         while True:
-            rows = np.fromfile(f, np.uint8, count=(1 << 20) * T.RECORD)
+            rows = np.fromfile(f, np.uint8, count=(1 << 20) * T.RECORD).reshape(-1, T.RECORD)
             if not len(rows):
-                return count, total
-            count, total = count + len(rows) // T.RECORD, (total + fingerprint(rows)) % (1 << 64)
+                return count, total, pieces.tolist()
+            pieces += np.bincount(T.piece_counts(rows), minlength=33)
+            count, total = count + len(rows), (total + fingerprint(rows)) % (1 << 64)
 
 
 def main():
@@ -132,6 +137,7 @@ def main():
     n, t = sum(b[0] for b in back), sum(b[1] for b in back) % (1 << 64)
     if (n, t) != (count, total):
         sys.exit(f"read back {n:,} rows, fingerprint {t:016x}; written {count:,}, {total:016x}")
+    (args.out / "pieces.json").write_text(json.dumps({p.name: b[2] for p, b in zip(paths, back)}))
     (args.out / "COMPLETE").write_text(f"{count} {total:016x}\n")
     print(f"read back whole: {n:,} rows, fingerprint {t:016x}, {time.time() - began:.0f} s in all", flush=True)
 

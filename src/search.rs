@@ -2250,7 +2250,7 @@ impl Worker {
                 reduction = 0;
             } else if v >= beta {
                 beta = (v + delta).min(INF);
-                reduction = (reduction + 1).min(3);
+                reduction = (reduction + 1).min(if f_rroot_deep() != 0 { 0 } else { 3 });
             } else {
                 return v;
             }

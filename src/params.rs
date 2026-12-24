@@ -385,6 +385,9 @@ params! {
     f_rhash_null = 0, 0, 1, 1.0;
     // A move to a position known to be good for us is not searched reduced.
     f_rhash_sure = 0, 0, 1, 1.0;
+    // After a fail high at the root the next look is as deep as the
+    // iteration (off: a ply shallower each time, up to three).
+    f_rroot_deep = 0, 0, 1, 1.0;
 }
 
 #[cfg(feature = "tune")]

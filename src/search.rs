@@ -2179,14 +2179,8 @@ impl Worker {
             };
             // A refuted move of a principal-variation node belongs to it.
             let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
-            // `TT::store` leaves such a result out but for its move.
-            let hint = f_h_keep_move() != 0
-                && self.id != 0
-                && bound != BOUND_EXACT
-                && entry.is_some_and(|e| e.depth >= depth + 4 + 2 * keep_pv as i32);
-            let told = if hint { Move::NONE } else { best_move };
             let sure = depth - (f_h_scout() != 0 && self.role == SCOUT && bound == BOUND_UPPER) as i32;
-            self.sh.tt.store(pos.table_key(), told, best_score, raw_eval, sure, bound, keep_pv, ply);
+            self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, sure, bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.
             if !in_check

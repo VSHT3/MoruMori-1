@@ -923,6 +923,14 @@ impl Worker {
             / 128
     }
 
+    /// From-to table and both nearest continuations speak against the move.
+    fn history_agrees(&self, pos: &Position, mv: Move, at: &Lookup) -> bool {
+        let pt = pos.piece_on(mv.from()) * 64 + mv.to();
+        hist_entry(&self.hist.main, main_index(pos.stm, at.danger.by_any, mv)) < 0
+            && hist_entry(&self.hist.cont, at.rows[0] + pt) < 0
+            && hist_entry(&self.hist.cont, at.rows[1] + pt) < 0
+    }
+
     /// Continuation histories remember longer than the from-to table: they
     /// take only a share of each lesson.
     fn learn_cont(&mut self, pt: usize, rows: &Rows, bonus: i32) {
@@ -1507,21 +1515,30 @@ impl Worker {
             // Reverse futility: so far ahead that the remaining depth will not
             // change it. The margin has to go on growing with depth: a wrong
             // cut below a flat one is repeated in every iteration.
-            if !in_check
-                && !former_pv
-                && depth <= prune_depth() + 1
-                && eval < MATE_IN_MAX
-                && beta > -MATE_IN_MAX
-                && eval
-                    >= beta
-                        + (rfp_margin() * depth + rfp_curve() * depth * depth / 16
-                            - rfp_better() * improving as i32
-                            - rfp_swing() * (swing > 0) as i32
-                            + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
-                            + rfp_doubt() * doubt / 64)
-                            .max(depth * 4)
-            {
-                return beta + (eval - beta) * rfp_keep() / 100;
+            if !in_check && !former_pv && depth <= prune_depth() + 1 && eval < MATE_IN_MAX && beta > -MATE_IN_MAX {
+                let mut margin = rfp_margin() * depth + rfp_curve() * depth * depth / 16
+                    - rfp_better() * improving as i32
+                    - rfp_swing() * (swing > 0) as i32
+                    + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
+                    + rfp_doubt() * doubt / 64;
+                // Near the leaves the lead may be smaller if a pawn can take the
+                // piece that just moved: more is to be won than the evaluation shows.
+                if f_c_rfp_pawn() != 0 && depth <= 6 && !previous.mv.is_none() {
+                    let to = previous.mv.to();
+                    let ours = pos.pieces[PAWN] & pos.colors[pos.stm];
+                    margin -= 40 * (pos.piece_on(to) % 6 != PAWN && pawn_attacks(pos.stm ^ 1, to) & ours != 0) as i32;
+                }
+                let margin = margin.max(depth * 4);
+                if eval - beta >= margin
+                    // A lead that only the correction makes does not cut: the
+                    // network itself must reach beta, or the hash table say so.
+                    && (f_c_rfp_raw() == 0 || eval != static_eval || raw_eval >= beta)
+                    // A small lead does not cut while something cheaper attacks
+                    // a piece of ours: our count finds those cuts wrong most often.
+                    && (f_c_rfp_hang() == 0 || eval - beta >= margin + 70 || Danger::new(pos).threatened == 0)
+                {
+                    return beta + (eval - beta) * rfp_keep() / 100;
+                }
             }
 
             // A hash score from nearly this depth, far above beta.
@@ -1535,12 +1552,33 @@ impl Worker {
                 {
                     return beta + (e.score - beta) / 2;
                 }
+                // The same below alpha, only near the leaves: a node that failed
+                // so clearly at nearly this depth will hardly recover.
+                if f_c_hash_low() != 0
+                    && !former_pv
+                    && depth <= 8
+                    && e.bound & BOUND_UPPER != 0
+                    && e.depth >= depth - 2
+                    && e.score <= alpha - hash_far()
+                    && e.score > -MATE_IN_MAX
+                    && alpha.abs() < MATE_IN_MAX
+                    && pos.halfmove < 90
+                {
+                    return (alpha - (alpha - e.score) / 2).max(least);
+                }
             }
         }
         let mut at = None;
+        let mut null_failed = false;
         if !pv_node && !in_check && !testing {
             // Razoring: so far behind that only tactics could help.
-            if eval + razor_margin() * depth + razor_curve() * depth * depth < alpha && alpha < MATE_IN_MAX {
+            let mut behind = razor_margin() * depth + razor_curve() * depth * depth;
+            // Near the leaves less is asked of a side whose evaluation is
+            // falling: quiet moves rarely turn that, and quiescence confirms.
+            if f_c_razor_fall() != 0 && depth <= 3 && trend < 0 {
+                behind = behind * 3 / 4;
+            }
+            if eval + behind < alpha && alpha < MATE_IN_MAX {
                 let score = self.qsearch(pos, alpha, alpha + 1, ply);
                 if score <= alpha {
                     return score;
@@ -1595,13 +1633,17 @@ impl Worker {
                         return score;
                     }
                 }
+                null_failed = true;
             }
 
             // ProbCut: a capture that beats beta by a margin at reduced depth
             // almost always beats beta at full depth.
             let bar = beta + (probcut_margin() - probcut_better() * improving as i32).max(20);
+            // Also where no cut was expected but the evaluation already reaches
+            // beta: no null move is tried there, and a capture may prove it.
+            let hopeful = f_c_prob_all() != 0 && (6..=12).contains(&depth) && static_eval >= beta;
             if depth >= probcut_depth()
-                && cut_node
+                && (cut_node || hopeful)
                 && beta.abs() < MATE_IN_MAX
                 && !entry.is_some_and(|e| e.bound != BOUND_NONE && e.score < bar)
                 && (tt_move.is_none() || tt_move.is_noisy())
@@ -1717,7 +1759,11 @@ impl Worker {
         // Quiets after this many moves are left out.
         let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
         let few = if former_pv { few * lmp_mark() / 100 } else { few };
-        let few = if improving { few } else { few * lmp_worse() / 100 };
+        // In check the trend is unknown, not bad: evasions keep the full count.
+        let few = if improving || f_c_count_check() != 0 && in_check { few } else { few * lmp_worse() / 100 };
+        // Passing was not good enough, so the opponent threatens something:
+        // half as many quiets again, as the answer may stand further back.
+        let few = if f_c_null_failed() != 0 && null_failed { few * 3 / 2 } else { few };
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
         self.keys.push(pos.hash);
@@ -1727,7 +1773,10 @@ impl Worker {
             }
             seen += 1;
             let quiet = !mv.is_noisy();
-            if quiet && seen as i32 > few && prunable && best_score > -MATE_IN_MAX {
+            // Captures searched before do not use up the count of the quiets:
+            // they say nothing about how good the quiets are.
+            let count = seen as i32 - f_c_count_quiets() * n_noisies as i32;
+            if quiet && count > few && prunable && best_score > -MATE_IN_MAX {
                 picker.skip_quiets = true;
                 continue;
             }
@@ -1775,12 +1824,24 @@ impl Worker {
                             continue;
                         }
                     }
-                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() {
+                    let poor = -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare();
+                    // Near the leaves three quarters of that are enough where
+                    // the tables agree: a bad sum is surer without one voice for it.
+                    let agreed = f_c_hist_agree() != 0
+                        && depth <= 6
+                        && hist < poor * 3 / 4
+                        && self.history_agrees(pos, mv, &at);
+                    if near && (hist < poor || agreed) {
                         continue;
                     }
                     // Likely to be searched: ask for its hash entry.
                     self.sh.tt.prefetch(pos.table_key_after(mv));
-                    let loss = see_quiet() * (reach / 32) * (reach / 32) / 1024;
+                    let mut loss = see_quiet() * (reach / 32) * (reach / 32) / 1024;
+                    // A piece that something cheaper attacks is half lost where it
+                    // stands: about what it would lose by staying may go with it.
+                    if f_c_see_lost() != 0 && at.danger.threatened >> mv.from() & 1 != 0 {
+                        loss += 200;
+                    }
                     if near && !pos.see_ge(mv, -loss) {
                         continue;
                     }
@@ -1791,6 +1852,19 @@ impl Worker {
                         if hope <= alpha {
                             continue;
                         }
+                    }
+                    // Near the leaves losing captures count as late moves too,
+                    // once their history is bad: they seldom answer anything.
+                    if f_c_late_capture() != 0
+                        && depth <= 3
+                        && picker.stage == ST_BAD_NOISY
+                        && seen as i32 > few
+                        && hist < 0
+                        && !in_check
+                        && !checks
+                        && !mv.is_promo()
+                    {
+                        continue;
                     }
                     if near && !pos.see_ge(mv, -see_noisy() * depth - hist * see_hist() / 1024) {
                         continue;

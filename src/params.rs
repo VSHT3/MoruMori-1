@@ -312,6 +312,20 @@ params! {
     f_blind_ply = 1, 0, 1;
     // Quiescence never drops a recapture for futility.
     f_qs_recapture = 0, 0, 1;
+
+    // ----- Rules on trial: what is left out -----
+    f_c_rfp_hang = 0, 0, 1;
+    f_c_rfp_raw = 0, 0, 1;
+    f_c_rfp_pawn = 0, 0, 1;
+    f_c_hash_low = 0, 0, 1;
+    f_c_razor_fall = 0, 0, 1;
+    f_c_null_failed = 0, 0, 1;
+    f_c_prob_all = 0, 0, 1;
+    f_c_count_quiets = 0, 0, 1;
+    f_c_count_check = 0, 0, 1;
+    f_c_late_capture = 0, 0, 1;
+    f_c_hist_agree = 0, 0, 1;
+    f_c_see_lost = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

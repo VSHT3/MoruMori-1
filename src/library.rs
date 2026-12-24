@@ -4,9 +4,8 @@
 //! - Every line the engine prints goes to a function of the host; standard
 //!   input and output stay the host's.
 //! - `quit` ends the engine's thread, not the program.
-//! - One word more than UCI has, so that the host needs no rules of chess:
-//!   `board e2e4 e7e5` tells what the board looks like after these moves
-//!   from the starting position (`board`).
+//! - One word more than UCI has, `board` (src/board.rs), so that the host
+//!   needs no rules of chess.
 
 // The text board and what else only the program uses.
 #![allow(dead_code)]
@@ -21,6 +20,7 @@ macro_rules! print {
 
 mod attacks;
 mod bench;
+mod board;
 mod eval;
 mod journal;
 mod nnue;
@@ -36,9 +36,7 @@ mod tt;
 mod types;
 mod uci;
 
-use position::Position;
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::fmt::Write;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, Once};
 use std::thread::JoinHandle;
@@ -72,36 +70,6 @@ fn say(text: &str) {
     }
 }
 
-/// `board <pieces> <w|b> <check|quiet> moves <uci>=<san> .. played <san> .. end <words>`:
-/// the pieces as in a FEN, the side to move, whether it is in check, its
-/// moves, the moves so far and, only if the game is over, why.
-fn board(moves: &[&str]) -> Result<String, String> {
-    let mut pos = Position::startpos();
-    let (mut history, mut played) = (Vec::with_capacity(moves.len()), String::new());
-    for m in moves {
-        let mv = pos.parse_move(m).ok_or_else(|| format!("illegal move '{m}'"))?;
-        let _ = write!(played, " {}", play::san(&pos, mv));
-        history.push(pos.hash);
-        pos.make(mv);
-    }
-    let fen = pos.fen();
-    let mut fen = fen.split(' ');
-    let (pieces, side) = (fen.next().unwrap_or_default(), fen.next().unwrap_or_default());
-    let check = if pos.in_check() { "check" } else { "quiet" };
-    let mut line = format!("board {pieces} {side} {check} moves");
-    let end = play::ending(&pos, &history);
-    if end.is_none() {
-        for &mv in pos.legal_moves().as_slice() {
-            let _ = write!(line, " {}={}", mv.to_uci(), play::san(&pos, mv));
-        }
-    }
-    let _ = write!(line, " played{played}");
-    if let Some(words) = end {
-        let _ = write!(line, " end {words}");
-    }
-    Ok(line)
-}
-
 /// Starts the engine; `hear` gets every line it prints. An engine that runs
 /// already is stopped first.
 #[unsafe(no_mangle)]
@@ -132,10 +100,7 @@ pub unsafe extern "C" fn morumori_send(line: *const c_char) {
     let text = line.to_string_lossy();
     let mut words = text.split_whitespace();
     if words.next() == Some("board") {
-        match board(&words.collect::<Vec<_>>()) {
-            Ok(answer) => say(&answer),
-            Err(e) => say(&format!("board error {e}")),
-        }
+        say(&board::board(words));
     } else if let Some(engine) = &*ENGINE.lock().unwrap() {
         // Fails only after `quit`: nobody listens any more.
         let _ = engine.input.send(line.to_bytes().to_vec());

@@ -142,12 +142,32 @@ packed.
 | Firefox 162 | Linux on x86-64, cloud | 847,000 |
 | Safari 27.2 | macOS 15 on an Apple Mac, cloud | 495,000 |
 
+## Without threads, files or an operating system
+
+One way for all of them: `cfg(single)`, which `build.rs` sets, takes the threads
+out, and `src/single.rs` says in its head the few things that a host brings
+itself. The feature `net-apart` leaves the network out of the program where the
+host hands it over. Each host has its folder with a README and its scripts:
+
+| Host | Folder | Clock | Heard while it thinks | Network |
+|---|---|---|---|---|
+| Web page | `web/` | the usual one | nothing | handed over |
+| MS-DOS, Windows from 95 on, old Unix: the engine as C | `retro/` | the usual one | `stop`, `ponderhit` | handed over |
+| PlayStation Portable, Nintendo 3DS | `consoles/` | its own | a button | read into its place |
+| A PC or ARM64 computer straight from a stick (UEFI) | `boot/` | its own | nothing | in the program |
+
+The app for iPhone, iPad and other Apple systems (`apple/`) has threads and
+files. There the engine is a library (`src/library.rs`) that takes and gives the
+lines of UCI.
+
 ## What does not run
 
 - 32-bit PowerPC, ARMv5 and MIPS: the engine counts and shares its hash table
-  with 64-bit atomic numbers, which these processors do not have.
+  with 64-bit atomic numbers, which these processors do not have. On one thread
+  (`--features single`) it needs none, but nobody has run that there; the
+  engine as C runs on PowerPC (`retro/`).
 - Windows 7 and older, and what copies them: Rust's own library needs
-  Windows 10.
+  Windows 10. The engine as C asks for less (`retro/`).
 - Redox: a program for it can be made, but in the virtual machine we saw no
   output from it, so we do not know.
 

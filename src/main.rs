@@ -3,6 +3,8 @@
 
 mod attacks;
 mod bench;
+#[cfg(all(target_arch = "wasm32", not(feature = "hosted")))]
+mod board;
 #[cfg(target_os = "uefi")]
 #[path = "../boot/start.rs"]
 mod boot;

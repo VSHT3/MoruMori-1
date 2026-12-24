@@ -35,9 +35,7 @@ let search = null // the running search: what was asked, when, and its lines so 
 // ---- The rules
 
 function look(moves) {
-  rules.send(`position startpos${moves.length ? ` moves ${moves.join(' ')}` : ''}`)
-  const { fen, check, over, moves: legal } = rules.board()
-  const [rows, turn] = fen.split(' ')
+  const { rows, turn, check, over, moves: legal } = rules.board(moves)
   const pieces = {}
   rows.split('/').forEach((row, i) => {
     let file = 0
@@ -332,7 +330,7 @@ function save() {
 function restore() {
   try {
     const kept = JSON.parse(localStorage.getItem('morumori-game'))
-    const sans = kept.moves.map((uci, i) => look(kept.moves.slice(0, i)).legal.find(m => m.uci === uci).san)
+    const sans = rules.board(kept.moves).played
     if (STRENGTHS[kept.strength]) Object.assign(game, kept, { sans })
   } catch { /* none, or not one of ours */ }
 }

@@ -5,7 +5,7 @@
 //   engine.send('position startpos\ngo movetime 1000')
 //
 // `send` takes UCI commands and returns when they are done; what the engine
-// answers arrives line by line. `board()` gives the rules of the position set.
+// answers arrives line by line. `board(moves)` gives the rules.
 
 import { FILES } from './files.js'
 
@@ -74,21 +74,23 @@ export class Engine {
     new Uint8Array(this.exports.memory.buffer).set(bytes, at)
   }
 
-  // { fen, check, over: why the game has ended or null, moves: [{ uci, san }] }
-  board() {
-    const found = { fen: '', check: false, over: null, moves: [] }
+  // What the board looks like after `moves` from the starting position:
+  // { rows: as in a FEN, turn: 'w' or 'b', check, over: why the game has ended
+  // or null, moves: [{ uci, san }], played: [san] }
+  board(moves) {
     const { onLine } = this
-    this.onLine = line => {
-      const [word, first, second] = line.split(' ')
-      const rest = line.slice(word.length + 1)
-      if (word === 'fen') found.fen = rest
-      else if (word === 'check') found.check = true
-      else if (word === 'over') found.over = rest
-      else if (word === 'move') found.moves.push({ uci: first, san: second })
-    }
+    let said = ''
+    this.onLine = line => { said = line }
+    this.write(new TextEncoder().encode(moves.join(' ')))
     this.exports.board()
     this.onLine = onLine
-    return found
+    // The words are in src/board.rs.
+    const parts = said.match(/^board (\S+) ([wb]) (check|quiet) moves(.*) played(.*?)(?: end (.*))?$/)
+    if (!parts) throw new Error(said)
+    const [, rows, turn, check, legal, played, over = null] = parts
+    const words = text => text.split(' ').filter(Boolean)
+    const split = move => ({ uci: move.slice(0, move.indexOf('=')), san: move.slice(move.indexOf('=') + 1) })
+    return { rows, turn, check: check === 'check', over, moves: words(legal).map(split), played: words(played) }
   }
 }
 

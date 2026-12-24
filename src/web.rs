@@ -3,7 +3,7 @@
 //! work is done: a search runs in a worker, or the page would stand still.
 
 use crate::uci::{self, Engine};
-use crate::{attacks, nnue, play, position, search};
+use crate::{attacks, board, nnue, position, search};
 use std::sync::Mutex;
 
 static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
@@ -47,22 +47,9 @@ extern "C" fn uci() {
     uci::serve(engine.as_mut().unwrap(), text.split(|&b| b == b'\n').map(|line| Ok(line.to_vec())));
 }
 
-/// The rules for the position last set: `fen <fen>`, `check` if the king is
-/// attacked, `over <reason>` or else `move <uci> <san>` for every legal move.
+/// The moves of a game are in the room: prints what `board::board` says of it.
 #[unsafe(no_mangle)]
 extern "C" fn board() {
-    let engine = ENGINE.lock().unwrap();
-    let engine = engine.as_ref().unwrap();
-    let pos = &engine.pos;
-    println!("fen {}", pos.fen());
-    if pos.in_check() {
-        println!("check");
-    }
-    if let Some(reason) = play::game_over(engine) {
-        println!("over {reason}");
-        return;
-    }
-    for &m in pos.legal_moves().as_slice() {
-        println!("move {} {}", m.to_uci(), play::san(pos, m));
-    }
+    let moves = std::mem::take(&mut *INBOX.lock().unwrap());
+    println!("{}", board::board(String::from_utf8_lossy(&moves).split_whitespace()));
 }

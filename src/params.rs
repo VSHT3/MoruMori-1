@@ -840,6 +840,26 @@ params! {
     // Fractions of a ply are rounded in the first looks at late moves; elsewhere
     // the lot goes on deciding. (`f_z_round` rounds smaller rules away.)
     f_z_round_late = 0, 0, 1;
+    // ----- What speaks against a result: parent, evaluation, hash score -----
+    // A node that fails low with moves left out, against two or three of them, is
+    // stored a ply shallower, ...
+    f_b_store = 0, 0, 1;
+    // ... and teaches neither the corrections nor the move before it.
+    f_b_teach = 0, 0, 1;
+    // A move refuted by standing pat, where a cut was expected and the move
+    // threatens to win more than the lead it stands on, is asked with a ply.
+    f_b_threat = 0, 0, 1;
+    // A cut that rests on a look plies short is remembered and taught with
+    // the depth it had.
+    f_b_short = 0, 0, 1;
+    // A hash move that fails in a shortened look against the word of its hash
+    // entry is looked at again without the shortening.
+    f_b_again = 0, 0, 1;
+    // A cut against which two or three of them speak is asked again a ply
+    // deeper.
+    f_b_twice = 0, 0, 1;
+    // A hash result against evaluation and parent has to be a ply deeper.
+    f_b_hash = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

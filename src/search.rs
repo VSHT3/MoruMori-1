@@ -177,15 +177,44 @@ pub struct SearchResult {
     pub nodes: u64,
 }
 
+/// What a thread has learned from its searches, in one piece on huge pages
+/// (`zeroed`: the alignment is `HUGE`).
+#[cfg_attr(target_os = "linux", repr(C, align(0x20_0000)))]
+#[cfg_attr(not(target_os = "linux"), repr(C, align(64)))]
+struct Histories {
+    /// [side][from attacked][to attacked][from-to]
+    main: [i16; 2 * 4 * 4096],
+    /// [piece][to][captured type][to attacked]
+    capt: [i16; 12 * 64 * 7 * 2],
+    /// [ply][from-to]
+    low: [i16; LOW_PLIES * 4096],
+    /// [pawn hash][piece-to]
+    pawn: [i16; PAWN_HIST * 768],
+    /// [previous move's class and piece-to (+1 empty row)][piece-to]
+    cont: [i16; (CONT_NONE + 1) * 768],
+    /// [table][side][hash]
+    corr: [i16; CORR_TABLES * 2 * CORR_SIZE],
+}
+
+impl Histories {
+    fn new() -> Box<Histories> {
+        let layout = std::alloc::Layout::new::<Histories>();
+        // SAFETY: all fields are numbers, for which zero bytes are valid, and
+        // the memory is the global allocator's, with the type's own layout.
+        unsafe {
+            let p = zeroed(layout).cast::<Histories>();
+            if p.is_null() {
+                std::alloc::handle_alloc_error(layout);
+            }
+            Box::from_raw(p)
+        }
+    }
+}
+
 pub struct Worker {
     pub id: usize,
     pub sh: Arc<Shared>,
-    main_hist: Vec<i16>, // [side][from attacked][to attacked][from-to]
-    pawn_hist: Vec<i16>, // [pawn hash][piece-to]
-    capt_hist: Vec<i16>, // [piece][to][captured type][to attacked]
-    cont_hist: Vec<i16>, // [previous move's class and piece-to (+1 empty row)][piece-to]
-    low_hist: Vec<i16>,  // [ply][from-to]
-    corr: Vec<i16>,      // [table][side][hash]
+    hist: Box<Histories>,
     stack: [Stack; MAX_PLY + SS + 4],
     nnue: Accumulators,
     pv: Vec<Move>,
@@ -487,6 +516,13 @@ impl Picker {
         (self.list.get(self.cur - 1), key >> 8)
     }
 
+    /// The move that comes after the one just handed out, if it is known.
+    #[inline(always)]
+    fn upcoming(&self) -> Option<Move> {
+        let ordered = matches!(self.stage, ST_GOOD_NOISY | ST_QUIET) && self.cur < self.end;
+        ordered.then(|| self.list.get(MAX_MOVES - 1 - (self.best_key() & 255) as usize))
+    }
+
     /// Order the quiet moves from `start` on by what the histories say of
     /// them and what they risk or threaten.
     #[inline(always)]
@@ -512,7 +548,7 @@ impl Picker {
             s += order_check() * at.danger.gives_check(pt, to) as i32;
             s += order_attack() * at.danger.attacks_dearer(pt, to) as i32;
             if let Some(low) = at.low {
-                s += hist_entry(&w.low_hist, low + m.from_to()) * hist_w_low() / 128;
+                s += hist_entry(&w.hist.low, low + m.from_to()) * hist_w_low() / 128;
             }
             self.set_score(i, s);
         }
@@ -542,11 +578,11 @@ impl Picker {
                 let piece = pos.piece_on(m.from());
                 let pt = piece * 64 + m.to();
                 pieces.add(i).write(piece as u8);
-                hist[0].add(i).write(hist_entry(&w.main_hist, main_index(pos.stm, at.danger.by_any, m)) as i16);
-                hist[1].add(i).write(hist_entry(&w.pawn_hist, at.pawns + pt) as i16);
-                hist[2].add(i).write(hist_entry(&w.cont_hist, at.rows[0] + pt) as i16);
-                hist[3].add(i).write(hist_entry(&w.cont_hist, at.rows[1] + pt) as i16);
-                hist[4].add(i).write(hist_entry(&w.cont_hist, at.rows[2] + pt) as i16);
+                hist[0].add(i).write(hist_entry(&w.hist.main, main_index(pos.stm, at.danger.by_any, m)) as i16);
+                hist[1].add(i).write(hist_entry(&w.hist.pawn, at.pawns + pt) as i16);
+                hist[2].add(i).write(hist_entry(&w.hist.cont, at.rows[0] + pt) as i16);
+                hist[3].add(i).write(hist_entry(&w.hist.cont, at.rows[1] + pt) as i16);
+                hist[4].add(i).write(hist_entry(&w.hist.cont, at.rows[2] + pt) as i16);
             }
             // What the last group reads past the last move.
             pieces.add(len).cast::<[u8; GROUP]>().write([0; GROUP]);
@@ -623,6 +659,46 @@ impl Picker {
         }
     }
 
+    // Generating and scoring stand apart from `next`, which is called for every
+    // move and would save their registers and make room for their buffers.
+
+    #[inline(never)]
+    fn generate_noisy(&mut self, pos: &Position, w: &Worker, at: Option<&Lookup>) {
+        pos.gen_moves(&mut self.list, true, false);
+        for i in 0..self.list.len {
+            let m = self.list.get(i);
+            // Quiescence does not work out what is attacked: it takes the
+            // mean of both answers.
+            let history = match at {
+                Some(at) => hist_entry(&w.hist.capt, capt_index(pos, at.danger.by_any, m)),
+                None => {
+                    let i = capt_index(pos, 0, m);
+                    (hist_entry(&w.hist.capt, i) + hist_entry(&w.hist.capt, i + 1)) / 2
+                }
+            };
+            let mut s = SEE_VALUE[victim(pos, m)] * order_victim() / 16 + history;
+            if m.is_promo() {
+                s += if m.promo_type() == QUEEN { 16000 } else { -30000 };
+            }
+            self.set_score(i, s);
+        }
+        self.cur = 0;
+        self.end = self.list.len;
+        self.seal();
+    }
+
+    #[inline(never)]
+    fn generate_quiets(&mut self, pos: &Position, w: &Worker, at: Option<&Lookup>) {
+        let start = self.list.len;
+        if let (false, Some(at)) = (self.skip_quiets, at) {
+            pos.gen_moves(&mut self.list, false, true);
+            self.score_quiets(pos, w, at, start);
+        }
+        self.cur = start;
+        self.end = self.list.len;
+        self.seal();
+    }
+
     fn next(&mut self, pos: &Position, w: &Worker, at: Option<&Lookup>) -> Option<Move> {
         loop {
             match self.stage {
@@ -634,27 +710,7 @@ impl Picker {
                     self.tt = Move::NONE;
                 }
                 ST_GEN_NOISY => {
-                    pos.gen_moves(&mut self.list, true, false);
-                    for i in 0..self.list.len {
-                        let m = self.list.get(i);
-                        // Quiescence does not work out what is attacked: it
-                        // takes the mean of both answers.
-                        let history = match at {
-                            Some(at) => hist_entry(&w.capt_hist, capt_index(pos, at.danger.by_any, m)),
-                            None => {
-                                let i = capt_index(pos, 0, m);
-                                (hist_entry(&w.capt_hist, i) + hist_entry(&w.capt_hist, i + 1)) / 2
-                            }
-                        };
-                        let mut s = SEE_VALUE[victim(pos, m)] * order_victim() / 16 + history;
-                        if m.is_promo() {
-                            s += if m.promo_type() == QUEEN { 16000 } else { -30000 };
-                        }
-                        self.set_score(i, s);
-                    }
-                    self.cur = 0;
-                    self.end = self.list.len;
-                    self.seal();
+                    self.generate_noisy(pos, w, at);
                     self.stage = ST_GOOD_NOISY;
                 }
                 ST_GOOD_NOISY => {
@@ -666,6 +722,8 @@ impl Picker {
                     if m == self.tt {
                         continue;
                     }
+                    // Likely to be searched: ask for its hash entry.
+                    w.sh.tt.prefetch(pos.table_key_after(m));
                     // Captures that lose material wait until after the quiets.
                     if !pos.see_ge(m, -score * order_good() / 1024) {
                         self.list.set(self.bad_end, m);
@@ -686,14 +744,7 @@ impl Picker {
                     self.killer = Move::NONE;
                 }
                 ST_GEN_QUIET => {
-                    let start = self.list.len;
-                    if let (false, Some(at)) = (self.skip_quiets, at) {
-                        pos.gen_moves(&mut self.list, false, true);
-                        self.score_quiets(pos, w, at, start);
-                    }
-                    self.cur = start;
-                    self.end = self.list.len;
-                    self.seal();
+                    self.generate_quiets(pos, w, at);
                     self.stage = ST_QUIET;
                 }
                 ST_QUIET => {
@@ -727,12 +778,7 @@ impl Worker {
         Worker {
             id,
             sh,
-            main_hist: vec![0; 2 * 4 * 4096],
-            pawn_hist: vec![0; PAWN_HIST * 768],
-            capt_hist: vec![0; 12 * 64 * 7 * 2],
-            cont_hist: vec![0; (CONT_NONE + 1) * 768],
-            low_hist: vec![0; LOW_PLIES * 4096],
-            corr: vec![0; CORR_TABLES * 2 * CORR_SIZE],
+            hist: Histories::new(),
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
             nnue: Accumulators::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
@@ -757,11 +803,11 @@ impl Worker {
 
     /// Forget everything learned (new game).
     pub fn clear(&mut self) {
-        self.main_hist.fill(0);
-        self.pawn_hist.fill(0);
-        self.capt_hist.fill(0);
-        self.cont_hist.fill(0);
-        self.corr.fill(0);
+        self.hist.main.fill(0);
+        self.hist.pawn.fill(0);
+        self.hist.capt.fill(0);
+        self.hist.cont.fill(0);
+        self.hist.corr.fill(0);
     }
 
     /// Static evaluation of `pos` (the position at `ply`) for the side to
@@ -798,11 +844,11 @@ impl Worker {
     #[inline(always)]
     fn quiet_history(&self, pos: &Position, mv: Move, at: &Lookup) -> i32 {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
-        (hist_entry(&self.main_hist, main_index(pos.stm, at.danger.by_any, mv)) * hist_w_main()
-            + hist_entry(&self.pawn_hist, at.pawns + pt) * hist_w_pawn()
-            + hist_entry(&self.cont_hist, at.rows[0] + pt) * hist_w_one()
-            + hist_entry(&self.cont_hist, at.rows[1] + pt) * hist_w_two()
-            + hist_entry(&self.cont_hist, at.rows[2] + pt) * hist_w_four())
+        (hist_entry(&self.hist.main, main_index(pos.stm, at.danger.by_any, mv)) * hist_w_main()
+            + hist_entry(&self.hist.pawn, at.pawns + pt) * hist_w_pawn()
+            + hist_entry(&self.hist.cont, at.rows[0] + pt) * hist_w_one()
+            + hist_entry(&self.hist.cont, at.rows[1] + pt) * hist_w_two()
+            + hist_entry(&self.hist.cont, at.rows[2] + pt) * hist_w_four())
             / 128
     }
 
@@ -812,17 +858,17 @@ impl Worker {
         let bonus = bonus * cont_rate() / 128;
         for &row in rows {
             if row != CONT_NONE * 768 {
-                learn(&mut self.cont_hist[row + pt], bonus);
+                learn(&mut self.hist.cont[row + pt], bonus);
             }
         }
     }
 
     fn learn_quiet(&mut self, pos: &Position, mv: Move, at: &Lookup, bonus: i32) {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
-        learn(&mut self.main_hist[main_index(pos.stm, at.danger.by_any, mv)], bonus);
-        learn(&mut self.pawn_hist[at.pawns + pt], bonus * pawn_rate() / 128);
+        learn(&mut self.hist.main[main_index(pos.stm, at.danger.by_any, mv)], bonus);
+        learn(&mut self.hist.pawn[at.pawns + pt], bonus * pawn_rate() / 128);
         if let Some(low) = at.low {
-            learn(&mut self.low_hist[low + mv.from_to()], bonus);
+            learn(&mut self.hist.low[low + mv.from_to()], bonus);
         }
         self.learn_cont(pt, &at.rows, bonus);
     }
@@ -852,7 +898,7 @@ impl Worker {
         #[cfg(target_arch = "x86_64")]
         for slot in self.corr_slots(pos, ply) {
             use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
-            unsafe { _mm_prefetch::<_MM_HINT_T0>(self.corr.as_ptr().wrapping_add(slot).cast()) };
+            unsafe { _mm_prefetch::<_MM_HINT_T0>(self.hist.corr.as_ptr().wrapping_add(slot).cast()) };
         }
         #[cfg(not(target_arch = "x86_64"))]
         let _ = (pos, ply);
@@ -863,7 +909,7 @@ impl Worker {
     /// size also says how little the evaluation is to be trusted here.
     #[inline(always)]
     fn correction(&self, pos: &Position, ply: usize) -> i32 {
-        let [p, w, b, m, l, f] = self.corr_slots(pos, ply).map(|i| hist_entry(&self.corr, i));
+        let [p, w, b, m, l, f] = self.corr_slots(pos, ply).map(|i| hist_entry(&self.hist.corr, i));
         (p * corr_pawn() + (w + b) * corr_nonpawn() + m * corr_minor() + l * corr_moves() + f * corr_moves4()) / 256 / CORR_GRAIN
     }
 
@@ -885,7 +931,7 @@ impl Worker {
         let step = diff.clamp(-128, 128) * CORR_GRAIN * share / 256;
         let limit = corr_limit() * CORR_GRAIN;
         for slot in self.corr_slots(pos, ply) {
-            let e = &mut self.corr[slot];
+            let e = &mut self.hist.corr[slot];
             *e = (*e as i32 + step - *e as i32 * step.abs() / limit).clamp(-limit, limit) as i16;
         }
     }
@@ -1088,7 +1134,6 @@ impl Worker {
                     if tried >= qs_moves() && !pv_node && mv.to() != previous.to() && !mv.is_promo() {
                         continue;
                     }
-                    self.sh.tt.prefetch(pos.table_key_after(mv));
                     if !pos.see_ge(mv, qs_see()) {
                         continue;
                     }
@@ -1217,7 +1262,7 @@ impl Worker {
                     if hash_main() != 0 {
                         let threats = Danger::new(pos).by_any;
                         let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hash_main() / 100;
-                        learn(&mut self.main_hist[main_index(pos.stm, threats, tt_move)], bonus);
+                        learn(&mut self.hist.main[main_index(pos.stm, threats, tt_move)], bonus);
                     }
                 }
                 // The opponent's quiet move that allowed the cut was a poor
@@ -1296,7 +1341,7 @@ impl Worker {
             // was probably a good one, whatever the search later says.
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
                 let bonus = (-hist_swing() * swing).clamp(-1200, 1200);
-                learn(&mut self.main_hist[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+                learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             }
             // A move spared much effort that did not hurt its side deserves
             // some of it back; one that did hurt deserves less still.
@@ -1562,7 +1607,7 @@ impl Worker {
                 own += eff_tt_noisy() * tt_noisy as i32;
                 own -= eff_killer() * (mv == killer) as i32;
             } else {
-                hist = hist_entry(&self.capt_hist, capt_index(pos, at.danger.by_any, mv));
+                hist = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
                 own -= hist * PLY / eff_hist_noisy();
                 own -= eff_recapture() * (previous.mv.is_noisy() && previous.mv.to() == mv.to()) as i32;
             }
@@ -1610,13 +1655,17 @@ impl Worker {
                             continue;
                         }
                     }
-                    self.sh.tt.prefetch(pos.table_key_after(mv));
                     if near && !pos.see_ge(mv, -see_noisy() * depth - hist * see_hist() / 1024) {
                         continue;
                     }
                 }
             }
 
+            // The hash entry of the next move arrives while this one is searched.
+            // (Not at the first: most nodes end there or need no other.)
+            if seen > 1 && let Some(m) = picker.upcoming() {
+                self.sh.tt.prefetch(pos.table_key_after(m));
+            }
             let next = self.play(pos, mv, ply);
             tried += 1;
             self.stack[s].number = seen as i32;
@@ -1758,8 +1807,8 @@ impl Worker {
         {
             let bonus = (previous.number * upset_step()).min(upset_max());
             let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
-            learn(&mut self.main_hist[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
-            learn(&mut self.pawn_hist[previous.pawns + pt], bonus * pawn_rate() / 128);
+            learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+            learn(&mut self.hist.pawn[previous.pawns + pt], bonus * pawn_rate() / 128);
             let rows = self.cont_rows(ply - 1);
             self.learn_cont(pt, &rows, bonus);
         }
@@ -1779,11 +1828,11 @@ impl Worker {
                 }
             } else {
                 let bonus = lesson(capt_mult(), capt_sub(), capt_max());
-                learn(&mut self.capt_hist[capt_index(pos, at.danger.by_any, best_move)], bonus);
+                learn(&mut self.hist.capt[capt_index(pos, at.danger.by_any, best_move)], bonus);
             }
             let malus = lesson(capt_mult(), capt_sub(), capt_max());
             for &n in &noisies[..n_noisies] {
-                learn(&mut self.capt_hist[capt_index(pos, at.danger.by_any, n)], -malus);
+                learn(&mut self.hist.capt[capt_index(pos, at.danger.by_any, n)], -malus);
             }
         }
 
@@ -1822,10 +1871,10 @@ impl Worker {
         self.stopped = false;
         self.nmp_min_ply = 0;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
-        self.low_hist.fill(0);
+        self.hist.low.fill(0);
         self.null_floor = 0;
         if hist_keep() < 100 {
-            for e in &mut self.main_hist {
+            for e in &mut self.hist.main {
                 *e = (*e as i32 * hist_keep() / 100) as i16;
             }
         }
@@ -2072,7 +2121,7 @@ mod tests {
             seed
         };
         let mut w = Worker::new(0, Shared::new(1, 1));
-        for table in [&mut w.main_hist, &mut w.pawn_hist, &mut w.cont_hist] {
+        for table in [&mut w.hist.main[..], &mut w.hist.pawn[..], &mut w.hist.cont[..]] {
             table.iter_mut().for_each(|e| *e = (next() % (2 * HIST_MAX as u64 + 1)) as i16 - HIST_MAX as i16);
         }
         let mut scored = 0;

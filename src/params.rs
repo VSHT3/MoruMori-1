@@ -304,46 +304,46 @@ params! {
     // hardly moves it on the whole. A step changes 1 to 3% of most decisions.
     // Share (1/128) of its evaluation a node takes from one ply before, and
     // from two.
-    path_one = 0, -64, 96, 16.0;
-    path_two = 0, -64, 96, 16.0;
+    path_one = 15, -64, 96, 16.0;
+    path_two = -1, -64, 96, 16.0;
     // Effort spared, in 1/1024 ply: by the swing of the evaluation over the
     // last move (per 128 centipawns), by the men on the board, the plies from
     // the root and the place of the move that led here (per 8).
-    eff_swing = 0, -2000, 2000, 140.0;
-    eff_men = 0, -480, 640, 80.0;
-    eff_ply = 0, -1000, 1000, 100.0;
-    eff_place = 0, -1500, 1500, 150.0;
+    eff_swing = 108, -2000, 2000, 140.0;
+    eff_men = 41, -480, 640, 80.0;
+    eff_ply = -248, -1000, 1000, 100.0;
+    eff_place = 183, -1500, 1500, 150.0;
     // ... by how far the best move so far lies below alpha (per 128
     // centipawns), and at the root by how long the best move has stood.
-    eff_short = 0, -2000, 2000, 140.0;
-    eff_settled = 0, -1500, 1500, 70.0;
+    eff_short = -273, -2000, 2000, 140.0;
+    eff_settled = 58, -1500, 1500, 70.0;
     // Late moves tried, by the trend of the evaluation; the futility of quiets
     // by the trend and by the men on the board.
-    lmp_trend = 0, -100, 100, 6.0;
-    fut_trend = 0, -300, 300, 30.0;
-    fut_men = 0, -140, 200, 20.0;
+    lmp_trend = -9, -100, 100, 6.0;
+    fut_trend = 116, -300, 300, 30.0;
+    fut_men = -16, -140, 200, 20.0;
     // What an exchange may lose, by how far the evaluation is below alpha.
-    see_behind = 0, -128, 256, 20.0;
+    see_behind = -7, -128, 256, 20.0;
     // Reverse futility: trend, men on the board, place of the last move, and
     // pieces under attack by cheaper ones.
-    rfp_trend = 0, -200, 200, 20.0;
-    rfp_men = 0, -150, 150, 30.0;
-    rfp_place = 0, -160, 160, 16.0;
-    rfp_hung = 0, -150, 200, 20.0;
+    rfp_trend = 7, -200, 200, 20.0;
+    rfp_men = -15, -150, 150, 30.0;
+    rfp_place = -5, -160, 160, 16.0;
+    rfp_hung = 20, -150, 200, 20.0;
     // Null move: trend and doubt for trying it, men for its depth.
-    nmp_trend = 0, -200, 200, 20.0;
-    nmp_doubt = 0, -200, 256, 16.0;
-    nmp_men = 0, -900, 900, 90.0;
-    probcut_doubt = 0, -200, 256, 16.0;
+    nmp_trend = -14, -200, 200, 20.0;
+    nmp_doubt = 41, -200, 256, 16.0;
+    nmp_men = -11, -900, 900, 90.0;
+    probcut_doubt = -10, -200, 256, 16.0;
     // The singular margin, in 1/16: by the depth of the hash score beyond this
     // node's, and by its lead over beta (per 32 centipawns). And what the hash
     // move loses by how far the others came above the bar.
-    se_trust = 0, -100, 100, 14.0;
-    se_lead = 0, -200, 200, 30.0;
-    se_over = 0, -2000, 2000, 200.0;
+    se_trust = -24, -100, 100, 14.0;
+    se_lead = -6, -200, 200, 30.0;
+    se_over = 191, -2000, 2000, 200.0;
     // Quiescence: what a capture may count on, by doubt and men on the board.
-    qs_doubt = 0, -300, 400, 30.0;
-    qs_men = 0, -120, 120, 10.0;
+    qs_doubt = 35, -300, 400, 30.0;
+    qs_men = 2, -120, 120, 10.0;
 
     // Time: soft limit as a percentage of the per-move budget. It is scaled by
     // tm_share percent less the best move's share of the nodes, and by the

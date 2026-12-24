@@ -339,24 +339,6 @@ pub fn add_rows(vals: &mut [i16; HIDDEN], add: &[*const i8], sub: &[*const i8]) 
     }
 }
 
-/// Ask for the two cache lines of a row of 8-bit weights where the row
-/// passes (`apply_rows`, `update_transform_rows`) start reading it, one in
-/// each half; the hardware fetches on from there. A hint only: it can make
-/// the reads faster, never different. AVX2 only: on ARM (M2) it measured
-/// level, and on AVX-512, where the reads follow sooner, 2% slower.
-#[cfg(all(threats, not(avx512)))]
-#[inline(always)]
-pub fn prefetch_row(r: *const i8) {
-    #[cfg(target_arch = "x86_64")]
-    unsafe {
-        use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
-        _mm_prefetch::<_MM_HINT_T0>(r);
-        _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(THREAT_HIDDEN / 2));
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    let _ = r;
-}
-
 /// Whether `update_transform_rows` takes the halves one after the other:
 /// threat rows no wider than half the accumulator reach only its first
 /// half, which is then brought up to date in the large tiles of
@@ -990,8 +972,8 @@ mod avx512 {
     /// `out = src + Σadd - Σsub` (`apply_rows`). The values below
     /// `THREAT_HIDDEN`, which every row reaches, and those above it, which
     /// only piece rows reach, each go in tiles as large as the registers
-    /// allow: at 768 with threat rows of 192, one tile of 6 registers and one
-    /// of 18, so each row is passed over once.
+    /// allow: with threat rows of 192 one tile of 6 registers, then one of 18
+    /// at 768, or 14 and 12 at 1,024 (one of 26 fits, but measured slower).
     #[inline(always)]
     pub unsafe fn apply(out: *mut i16, src: *const i16, add: &[*const i8], sub: &[*const i8], threat: (usize, usize)) {
         unsafe {
@@ -1006,6 +988,11 @@ mod avx512 {
         const { assert!(FROM % 64 == 0 && TO % 64 == 0) };
         let mut o = FROM;
         unsafe {
+            while o + 832 <= TO {
+                tile::<14>(out, src, o, add, sub);
+                tile::<12>(out, src, o + 448, add, sub);
+                o += 832;
+            }
             while o + 576 <= TO {
                 tile::<18>(out, src, o, add, sub);
                 o += 576;

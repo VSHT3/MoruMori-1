@@ -18,6 +18,9 @@ threat-stats = ["threats"]
 # No threads: the search runs on the calling one (src/single.rs). Targets
 # without threads do so by themselves.
 single = []
+# A program around the engine hands it the network and is asked whether to
+# stop: retro/host.c, for systems without Rust.
+hosted = ["single"]
 
 [profile.release]
 opt-level = 3

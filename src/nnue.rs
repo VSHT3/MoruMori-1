@@ -145,7 +145,7 @@ const BODY: usize = INPUT_BUCKETS * 768 * HIDDEN + 2 * HIDDEN + OUTPUT_BUCKETS *
 
 static NETWORK: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
 
-#[cfg(embedded_net)]
+#[cfg(all(embedded_net, not(feature = "hosted")))]
 static EMBEDDED: &[u8] = include_bytes!(env!("MORUMORI_BUNDLED_NET"));
 
 /// The active network, if one is loaded.
@@ -327,8 +327,14 @@ pub fn init() {
         },
         Err(_) => {}
     }
-    #[cfg(embedded_net)]
-    match parse(EMBEDDED) {
+    // Hosted, the file's bytes are gone again before the hash table is made,
+    // which takes their place.
+    #[cfg(feature = "hosted")]
+    let built_in = &crate::single::host::network_file()[..];
+    #[cfg(all(embedded_net, not(feature = "hosted")))]
+    let built_in = EMBEDDED;
+    #[cfg(any(embedded_net, feature = "hosted"))]
+    match parse(built_in) {
         Ok(net) => install(net),
         Err(e) => eprintln!("built-in network rejected: {e}"),
     }

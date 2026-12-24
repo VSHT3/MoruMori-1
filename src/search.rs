@@ -28,6 +28,10 @@ pub use std::time::Instant;
 #[cfg(single)]
 pub use crate::single::Instant;
 
+/// Nodes between two looks at the clock. Hosted, on old processors, 1,024 may
+/// take a second.
+const CHECK_NODES: u64 = if cfg!(feature = "hosted") { 64 } else { 1024 };
+
 /// One ply in the units effort is counted in.
 const PLY: i32 = 1024;
 const HIST_MAX: i32 = 16384;
@@ -941,6 +945,10 @@ impl Worker {
 
     fn check_stop(&mut self) {
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
+        #[cfg(feature = "hosted")]
+        if crate::single::host::stop() == Some(true) {
+            self.sh.stop.store(true, Relaxed);
+        }
         if self.sh.stop.load(Relaxed) {
             if smp_late() != 0 && self.id == 1 {
                 std::thread::sleep(std::time::Duration::from_millis(smp_late() as u64));
@@ -1043,7 +1051,7 @@ impl Worker {
     fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
-        if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
+        if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
         if self.stopped {
@@ -1209,7 +1217,7 @@ impl Worker {
         }
         self.pv_len[ply] = 0;
         self.nodes += 1;
-        if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
+        if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
         if self.stopped {
@@ -2109,13 +2117,20 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
     SearchResult { nodes: sh.total_nodes(), ..result }
 }
 
-/// Without threads: the one worker searches here and now. Nobody can stop
-/// it, so a search without a limit gets one.
+/// Without threads: the one worker searches here and now. Where nobody can
+/// stop it, a search without a limit gets one.
 #[cfg(single)]
 pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     let mut limits = limits.clone();
     let ends = limits.depth.is_some() || limits.nodes.is_some() || limits.soft_nodes.is_some();
-    if limits.infinite || !(ends || limits.movetime.is_some() || limits.time[pos.stm].is_some()) {
+    #[cfg(feature = "hosted")]
+    let deaf = {
+        crate::single::host::listen(!limits.silent);
+        crate::single::host::stop().is_none()
+    };
+    #[cfg(not(feature = "hosted"))]
+    let deaf = true;
+    if deaf && (limits.infinite || !(ends || limits.movetime.is_some() || limits.time[pos.stm].is_some())) {
         limits.movetime = Some(limits.movetime.unwrap_or(crate::single::ENDLESS_MS));
     }
     let main = &mut workers[0];

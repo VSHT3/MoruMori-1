@@ -182,7 +182,7 @@ pub fn run(args: &[String]) {
     let mut human = WHITE;
     let mut secs = 2.0f64;
     let mut threads = (crate::uci::cores() / 2).max(1);
-    let mut hash = 256;
+    let mut hash = crate::uci::DEFAULT_HASH;
     let mut start_fen = START_FEN.to_string();
     let mut i = 0;
     while i < args.len() {

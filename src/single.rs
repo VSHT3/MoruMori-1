@@ -34,6 +34,48 @@ impl Instant {
     }
 }
 
+/// The program around a hosted engine (`--features hosted`): retro/host.c.
+#[cfg(feature = "hosted")]
+pub mod host {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    #[link(wasm_import_module = "host")]
+    unsafe extern "C" {
+        safe fn stop_asked() -> i32;
+        fn network(at: *mut u8, room: usize) -> usize;
+    }
+
+    /// A search that prints nothing (`bench`, `play`) is not the GUI's to stop.
+    static LISTENS: AtomicBool = AtomicBool::new(false);
+
+    pub fn listen(yes: bool) {
+        LISTENS.store(yes, Relaxed);
+    }
+
+    /// Whether the search should end: a `stop`, `quit` or the end of the input
+    /// waits there. None if nothing can be heard during a search.
+    pub fn stop() -> Option<bool> {
+        if !LISTENS.load(Relaxed) {
+            return None;
+        }
+        let asked = stop_asked();
+        (asked >= 0).then_some(asked != 0)
+    }
+
+    /// The network file; empty if the host has none.
+    pub fn network_file() -> Vec<u8> {
+        // SAFETY: with no room the host writes nothing and says how much it
+        // needs; the second call may write that many bytes and returns how
+        // many it wrote.
+        unsafe {
+            let mut bytes = vec![0; network(std::ptr::null_mut(), 0)];
+            let written = network(bytes.as_mut_ptr(), bytes.len());
+            bytes.truncate(written);
+            bytes
+        }
+    }
+}
+
 /// Runs `f` with room for the deepest search: under 4 KB a ply, so half a
 /// megabyte. WebAssembly has one stack, whose size build.rs asks for;
 /// elsewhere a new one is taken from the heap and given back, because the

@@ -36,6 +36,9 @@ unsafe extern "C" {
     fn madvise(addr: *mut core::ffi::c_void, len: usize, advice: i32) -> i32;
 }
 
+/// Megabytes of the table that replaces one the system refuses.
+const SMALL_MB: usize = if cfg!(feature = "hosted") { 1 } else { 64 };
+
 /// The alignment that asks `zeroed` for huge pages: their size.
 pub const HUGE: usize = 2 << 20;
 
@@ -193,8 +196,8 @@ impl TT {
         // A table the system refuses must not end the engine: a small one
         // that costs nobody else's memory takes its place.
         let buckets = Table::new(n).unwrap_or_else(|| {
-            println!("info string no memory for a hash of {megabytes} MB, using 64 MB");
-            let small = 64 * 1024 * 1024 / std::mem::size_of::<Bucket>();
+            println!("info string no memory for a hash of {megabytes} MB, using {SMALL_MB} MB");
+            let small = SMALL_MB * 1024 * 1024 / std::mem::size_of::<Bucket>();
             Table::new(small).expect("no memory for the hash table")
         });
         TT { buckets, age: AtomicU8::new(0) }

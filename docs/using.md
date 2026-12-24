@@ -20,6 +20,7 @@ UCI options, as a chess app shows them:
 | Option | What it does |
 |---|---|
 | `Hash` | Memory for remembered positions, in MB (default 256). |
+| `Clear Hash` | A button: forget everything seen so far. The game and its clock go on. |
 | `Threads` | Processor threads to think with (default 1). |
 | `MultiPV` | How many of the best moves to show, each with its score and line (default 1, at most 218). More lines cost depth, so leave it at 1 for games. |
 | `Ponder` | Tells the engine that the app may let it think on the opponent's time. Nothing else changes: the app starts and ends that thinking. |

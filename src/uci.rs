@@ -113,6 +113,12 @@ impl Engine {
         self.halt();
         self.clock.store(i64::MIN, Relaxed);
         self.clock_plies = 0;
+        self.forget();
+    }
+
+    /// Empty the hash table and all that the threads have learned.
+    fn forget(&mut self) {
+        self.halt();
         self.shared.tt.clear();
         for w in self.workers.lock().unwrap().iter_mut() {
             w.clear();
@@ -325,6 +331,7 @@ pub fn run() {
                 println!("option name Hash type spin default {DEFAULT_HASH} min 1 max 1048576");
                 println!("option name Threads type spin default 1 min 1 max 512");
                 println!("option name Move Overhead type spin default {DEFAULT_OVERHEAD} min 0 max 5000");
+                println!("option name Clear Hash type button");
                 println!("option name MultiPV type spin default 1 min 1 max {MOST_LINES}");
                 println!("option name Ponder type check default false");
                 println!("option name EvalFile type string default <built-in>");
@@ -336,6 +343,11 @@ pub fn run() {
             "isready" => println!("readyok"),
             "ucinewgame" => engine.new_game(),
             "setoption" => {
+                // The one option without a value.
+                if tokens[1..].join(" ").eq_ignore_ascii_case("name clear hash") {
+                    engine.forget();
+                    continue;
+                }
                 let name_at = tokens.iter().position(|&t| t == "name");
                 let value_at = tokens.iter().position(|&t| t == "value");
                 let (Some(n), Some(v)) = (name_at, value_at) else { continue };

@@ -377,3 +377,16 @@ fn expected_replies_are_legal() {
     }
     assert!(known > 20, "{known}");
 }
+
+/// Nothing is left of earlier searches: the same one takes the same nodes.
+#[test]
+fn clear_hash_forgets() {
+    let mut app = App::start();
+    let mut nodes = |before: &str| {
+        let heard = app.ask(&format!("{before}\nposition startpos\ngo depth 9"), "bestmove");
+        number(&heard[heard.len() - 2], "nodes")
+    };
+    let fresh = nodes("");
+    assert_ne!(nodes(""), fresh);
+    assert_eq!(nodes("setoption name Clear Hash"), fresh);
+}

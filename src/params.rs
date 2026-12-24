@@ -312,6 +312,32 @@ params! {
     f_blind_ply = 1, 0, 1;
     // Quiescence never drops a recapture for futility.
     f_qs_recapture = 0, 0, 1;
+
+    // ----- Rules on trial: what a node knows and keeps -----
+    // The lead of a lonely hash move is void once the move comes out below the others.
+    f_n_gap_void = 0, 0, 1, 1.0;
+    // A quiet hash move that stood alone against all others earns history.
+    f_n_alone_earns = 0, 0, 1, 1.0;
+    // The capture that leads into a pawn ending is searched a ply deeper.
+    f_n_pawn_end = 0, 0, 1, 1.0;
+    // A nearly deep enough hash score far below alpha is believed.
+    f_n_far_below = 0, 0, 1, 1.0;
+    // A hash score from quiescence moves the evaluation only half the way.
+    f_n_half_trust = 0, 0, 1, 1.0;
+    // A node where all moves failed keeps one that came within ten centipawns.
+    f_n_failed_move = 0, 0, 1, 1.0;
+    // A variation node with a known exact score is searched a ply shallower.
+    f_n_known_pv = 0, 0, 1, 1.0;
+    // Drawn scores teach the correction tables nothing.
+    f_n_corr_draw = 0, 0, 1, 1.0;
+    // A null move that beats beta hands up half of its lead.
+    f_n_null_half = 0, 0, 1, 1.0;
+    // Ahead and long without progress, captures and pawn moves get a ply more.
+    f_n_progress = 0, 0, 1, 1.0;
+    // After a fail low the root looks only below the bound that failed.
+    f_n_root_below = 0, 0, 1, 1.0;
+    // Quiet root moves are ordered by the effort they took before.
+    f_n_root_effort = 0, 0, 1, 1.0;
 }
 
 #[cfg(feature = "tune")]

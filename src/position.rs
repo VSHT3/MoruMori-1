@@ -199,18 +199,16 @@ pub struct Position {
     /// evaluation-correction tables.
     pub pawn_hash: u64,
     pub nonpawn_hash: [u64; 2],
-    /// Hash of knights, bishops and kings, and of rooks, queens and kings.
+    /// Hash of knights, bishops and kings.
     pub minor_hash: u64,
-    pub major_hash: u64,
     /// Enemy pieces giving check to the side to move.
     pub checkers: u64,
     /// Side-to-move pieces pinned to their own king.
     pub pinned: u64,
 }
 
-/// All-ones for the piece types that belong to each of the two piece hashes.
+/// All-ones for the piece types that belong to `minor_hash`.
 const IN_MINOR_HASH: [u64; 6] = [0, !0, !0, 0, 0, !0];
-const IN_MAJOR_HASH: [u64; 6] = [0, 0, 0, !0, !0, !0];
 
 impl Position {
     pub fn startpos() -> Self {
@@ -231,7 +229,6 @@ impl Position {
             pawn_hash: 0,
             nonpawn_hash: [0; 2],
             minor_hash: 0,
-            major_hash: 0,
             checkers: 0,
             pinned: 0,
         };
@@ -401,15 +398,7 @@ impl Position {
         self.pieces[pt] |= b;
         self.colors[c] |= b;
         self.board[sq] = make_piece(c, pt);
-        let key = ZOBRIST.piece[c * 6 + pt][sq];
-        self.hash ^= key;
-        if pt == PAWN {
-            self.pawn_hash ^= key;
-        } else {
-            self.nonpawn_hash[c] ^= key;
-            self.minor_hash ^= key & IN_MINOR_HASH[pt];
-            self.major_hash ^= key & IN_MAJOR_HASH[pt];
-        }
+        self.change_hash(c, pt, ZOBRIST.piece[c * 6 + pt][sq]);
     }
 
     #[inline(always)]
@@ -418,14 +407,30 @@ impl Position {
         self.pieces[pt] ^= b;
         self.colors[c] ^= b;
         self.board[sq] = NO_PIECE;
-        let key = ZOBRIST.piece[c * 6 + pt][sq];
+        self.change_hash(c, pt, ZOBRIST.piece[c * 6 + pt][sq]);
+    }
+
+    #[inline(always)]
+    fn move_piece(&mut self, c: usize, pt: usize, from: usize, to: usize) {
+        let squares = bit(from) | bit(to);
+        self.pieces[pt] ^= squares;
+        self.colors[c] ^= squares;
+        self.board[from] = NO_PIECE;
+        self.board[to] = make_piece(c, pt);
+        let keys = &ZOBRIST.piece[c * 6 + pt];
+        self.change_hash(c, pt, keys[from] ^ keys[to]);
+    }
+
+    /// Enter `key`, by which pieces of type `pt` of side `c` have changed,
+    /// into every hash they belong to.
+    #[inline(always)]
+    fn change_hash(&mut self, c: usize, pt: usize, key: u64) {
         self.hash ^= key;
         if pt == PAWN {
             self.pawn_hash ^= key;
         } else {
             self.nonpawn_hash[c] ^= key;
             self.minor_hash ^= key & IN_MINOR_HASH[pt];
-            self.major_hash ^= key & IN_MAJOR_HASH[pt];
         }
     }
 
@@ -512,8 +517,12 @@ impl Position {
             let captured = self.board[to] as usize % 6;
             self.remove_piece(them, captured, to);
         }
-        self.remove_piece(us, pt, from);
-        self.add_piece(us, if mv.is_promo() { mv.promo_type() } else { pt }, to);
+        if mv.is_promo() {
+            self.remove_piece(us, PAWN, from);
+            self.add_piece(us, mv.promo_type(), to);
+        } else {
+            self.move_piece(us, pt, from, to);
+        }
 
         if pt == PAWN || mv.is_capture() {
             self.halfmove = 0;
@@ -525,14 +534,8 @@ impl Position {
                     self.ep = ep as u8;
                 }
             }
-            KING_CASTLE => {
-                self.remove_piece(us, ROOK, to + 1);
-                self.add_piece(us, ROOK, to - 1);
-            }
-            QUEEN_CASTLE => {
-                self.remove_piece(us, ROOK, to - 2);
-                self.add_piece(us, ROOK, to + 1);
-            }
+            KING_CASTLE => self.move_piece(us, ROOK, to + 1, to - 1),
+            QUEEN_CASTLE => self.move_piece(us, ROOK, to - 2, to + 1),
             _ => {}
         }
 
@@ -674,7 +677,9 @@ impl Position {
 
     /// Pseudo-legal moves: `noisy` adds captures and promotions, `quiet` adds
     /// the rest. When in check only moves that address the check are produced,
-    /// so `is_legal` is all that remains to be tested.
+    /// so `is_legal` is all that remains to be tested. Inlined, so that each
+    /// caller has the half it asks for alone.
+    #[inline(always)]
     pub fn gen_moves(&self, list: &mut MoveList, noisy: bool, quiet: bool) {
         let us = self.stm;
         let them = us ^ 1;
@@ -880,7 +885,14 @@ impl Position {
     }
 
     /// Whether a pseudo-legal move leaves our own king safe.
+    #[inline(always)]
     pub fn is_legal(&self, mv: Move) -> bool {
+        // Most moves are of a piece that is neither the king nor pinned.
+        let special = self.pinned | self.pieces[KING];
+        special & bit(mv.from()) == 0 && !mv.is_en_passant() || self.keeps_king_safe(mv)
+    }
+
+    fn keeps_king_safe(&self, mv: Move) -> bool {
         let us = self.stm;
         let them = us ^ 1;
         let (from, to) = (mv.from(), mv.to());

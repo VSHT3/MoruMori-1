@@ -321,8 +321,8 @@ params! {
     f_k_worth = 0, 0, 1;
     // The whole increment is planned for the move that earns it, not 3/4.
     f_k_inc = 0, 0, 1;
-    // From fourteen men on the clock is shared among 12 moves, not 22: what is
-    // left when the game ends has bought nothing.
+    // The clock is shared among as many moves as there are men, from 22 down to
+    // 10: what is left when the game ends has bought nothing.
     f_k_rest = 0, 0, 1;
     // Moves to go: the last ten moves before the control keep only one share
     // back, not two. Without effect on a clock with an increment.

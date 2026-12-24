@@ -44,7 +44,7 @@ const LOW_PLIES: usize = 4;
 /// Iterations whose scores tell the time management how far the score travels.
 const TRAVEL: usize = 6;
 /// `f_k_nearest`: keeps the average time where it was.
-const NEAR: f64 = 1.2;
+const NEAR: f64 = 1.25;
 /// Stack slots before ply 0, so look-backs never go out of bounds.
 const SS: usize = 5;
 const PV_W: usize = MAX_PLY + 1;
@@ -2186,14 +2186,14 @@ impl Worker {
                 if f_k_worth() != 0 {
                     share *= match men {
                         31.. => 0.8,
-                        15..=30 => 1.15,
+                        15..=30 => 1.3,
                         11..=14 => 0.9,
                         7..=10 => 0.6,
                         _ => 0.4,
                     };
                 }
                 if f_k_foreseen() != 0 && self.awaited != 0 {
-                    share *= if self.awaited == pos.hash { 0.9 } else { 1.12 };
+                    share *= if self.awaited == pos.hash { 0.93 } else { 1.2 };
                 }
                 let (base, soft, hard, most) = match limits.movestogo {
                     // Moves take a little over their share on average, so
@@ -2206,7 +2206,7 @@ impl Worker {
                         (base, soft * 6 / 5, (base * 3).min(t / 2), t / 2)
                     }
                     None => {
-                        let moves = if f_k_rest() != 0 && men <= 14 { 12 } else { 22 };
+                        let moves = if f_k_rest() != 0 { men.clamp(10, 22) as u64 } else { 22 };
                         let base = t / moves + inc * (3 + f_k_inc() as u64) / 4;
                         let longest = if f_k_late() != 0 { 6 } else { 4 };
                         (base, soft, (base * longest).min(t * 6 / 10), t * 6 / 10)
@@ -2326,7 +2326,7 @@ impl Worker {
                     if f_k_rival() != 0 {
                         let other = legal.as_slice().iter().filter(|&&m| m != result.best);
                         let most = other.map(|m| self.root_nodes[m.from_to()]).max().unwrap_or(0);
-                        scale *= 0.9 + most as f64 / nodes;
+                        scale *= 0.93 + most as f64 / nodes;
                     }
                     if f_k_nearest() != 0 {
                         // The next iteration grows as the last two did; the
@@ -2352,9 +2352,7 @@ impl Worker {
                                 break;
                             }
                         }
-                        if alone == Some((result.best, true)) {
-                            scale *= 0.5;
-                        }
+                        scale *= if alone == Some((result.best, true)) { 0.5 } else { 1.08 };
                     }
                     if self.time_is_up(soft_ms as f64 * scale) {
                         break;

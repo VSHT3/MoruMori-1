@@ -161,6 +161,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | How good our move ordering is, and what each history adds |  | rejected |
 | What the histories are taught, and one reading for three uses | `exp/hist-teach`, `tune/v3-C-d`, `exp/hist-weights` | inconclusive |
 | The lines that decide: how deep the principal variation is, and where it breaks | `exp/main-line`, `tune/v3-C-d`, `exp/main-line-on`, `tune/v5-line`, `tune/v5-hist` | inconclusive |
+| What the last move left behind (`f_h_origin`, `f_h_answer`) |  | rejected |
 | Moves left out by the hope of the node, not by the look of the move | `tune/v3-AB-wide`, `exp/worth-looking`, `test/look`, `exp/node-hope`, `f_look` | rejected |
 | Three questions behind deleted rules, asked anew (2026-12-23) | `exp/unanswered`, `exp/hands` | adopted |
 | How deep the second look should be (2026-12-23) | `exp/plain-second` | rejected |
@@ -634,6 +635,7 @@ marked *uncertain*.
 | Hash table under pressure | nodes to a fixed depth x0.97 to x0.99, within error | nothing to gain (offline) |
 | How good our move ordering is, and what each history adds (counted, no games) | the first quiet tried is a good one in 57.6% of nodes, random order 12.8%; the best weights fitted to the same tables save 0.08 of 1.79 bad moves; slower tables save nothing | nothing to gain (offline) |
 | What the histories are taught, and one reading for three uses (`exp/hist-teach`, `exp/hist-weights`) | lessons that follow the error of the tables: 0.31 +/- 0.04 fewer of 2.64 bad quiets beside the search, in games +0.2 +/- 7.4 at 400,000 nodes (1,952 games) | teaching not adopted; 13 neutral weights open, for the fifth SPSA |
+| What the last move left behind: a history by its man and the square it left (`f_h_origin`), and quiets that answer it first (`f_h_answer`) | the history puts 0.02 to 0.04 more bad quiets before the first good one at equal spread, and its own trees are 0.34 +/- 0.27 ply shallower; the answers save 0.07 of 1.93, in games **-3.8 +/- 11.5** at 100,000 nodes (1,000 games) | history rejected without games; answers not shown |
 | The lines that decide: how deep the principal variation is, and where it breaks (`exp/main-line`) | the line is 2.7 plies longer than the printed depth; one or two plies more where the next iteration will leave it show the turn no more often than repeating the iteration; plies moved from settled to shaky places: +0.4 +/- 7.1 at 400,000 nodes (2,000 games) | not adopted; four neutral weights and five switches open |
 | Seven rules of the search that stood too close to other engines, deleted together (`fix/own-rules` `b28f9a2`): time for a falling score, bonus for an unanswered quiet, depth of ProbCut, lesson after a second look, one ply for the hash move, the worst quiets after losing captures, the thread vote | **-15.3 +/- 4.9** against 0.3.0, 10+0.1 (4,000 games in full, Ptnml [7, 477, 1203, 311, 2]) | taken in all the same: they were not our own |
 | Moves left out by the hope of the node instead of the look of the move (`test/look` `858b5dd`), all rules for skipping moves rebuilt as one group, untuned | **-3.2 +/- 5.8** node clock 10+0.1 (3,087 games, H0), with 7% more nodes a second credited to it | rejected |
@@ -1001,6 +1003,58 @@ marked *uncertain*.
 - To extend: `f_x_line_taken`, `f_x_line_alone`, `f_x_line_far` and, from
   `rules/mainline`, `f_m_young` and `f_m_stood` are for the factorial. The four
   weights are in `tune/v5-line` (`tune/v5-hist` with them, bench 1389273).
+
+### What the last move left behind (`f_h_origin`, `f_h_answer`)
+
+- Date: 2026-12-24. Alex's agent (RuleOrder).
+- What and why: of the quiet moves our search missed in lost games, 21 of 81
+  used something the opponent's last move had stopped guarding, twice the
+  chance rate. The histories know where the last man went, not where it came
+  from.
+- Built: `f_h_origin`, one more continuation history, by the last man's type
+  and the square it left, then our piece and target, taught and read like the
+  others (weight 128/128). `f_h_answer`, no table: from depth 3 on, 6,000 more
+  in the order for a quiet that goes to a square the last move stopped
+  guarding or attacks a man on one, attacks the man that moved, or moves or
+  guards a man that it has just hit.
+- Counted: 27 book lines (v4, from line 7,600), the engine against itself,
+  400,000 nodes a move. At nodes drawn by lot (depth 3 to 9, not in check, not
+  on the principal variation) a copy of the process asks every quiet, by a
+  search three plies shallower, whether it beats alpha. Hash move and killer
+  left out. Bad quiets before the first good one, today 1.93 (second column:
+  the trees that `f_h_origin` steered, 2.03 without its share):
+
+  | Order | Today's trees, 56,140 nodes | Its own trees, 50,175 nodes |
+  |---|---|---|
+  | with `f_h_origin` at 128 | +0.080 +/- 0.013 | +0.060 +/- 0.010 |
+  | the same, sum brought back to today's spread | +0.042 +/- 0.014 | +0.023 +/- 0.010 |
+  | in place of the table one ply back | +0.124 +/- 0.019 | +0.105 +/- 0.013 |
+  | a history by the exact last move, at 32 | +0.001 +/- 0.003 | -0.002 +/- 0.005 |
+  | a history by the four ways to answer, at 32 | -0.028 +/- 0.007 | -0.033 +/- 0.007 |
+  | 6,000 for any of the four answers | -0.066 +/- 0.012 | -0.073 +/- 0.010 |
+  | that history at 32 and 5,000 to 8,000 for each answer | -0.076 +/- 0.015 | -0.096 +/- 0.017 |
+  | all histories x 0.6, checks and danger as they are | -0.066 +/- 0.011 | -0.067 +/- 0.008 |
+
+- What good quiets do more often than the bad ones of the same nodes: use what
+  is no longer guarded 14.5% against 8.7%, attack the man that moved 11.5
+  against 7.7, move a man it has just hit 12.9 against 5.4, guard one 5.5
+  against 3.2. Lines the last move opened are too rare to matter (0.8 against
+  0.5). Behind a capture, a check answered or an early move of its list today's
+  order is worse (2.2 to 2.4 bad ones, 1.2 behind moves from the sixteenth
+  place on), but no other weight of the tables mends that.
+- In their own trees (no asking; differences against today on the same lines):
+  `f_h_origin` 0.34 +/- 0.27 ply shallower, 27 lines; `f_h_answer` +0.19 +/-
+  0.23 ply, 30 lines. The first move or first quiet cuts no more often with either.
+- Played: `f_h_answer` on against off, 100,000 nodes a move, vivien: **-3.8 +/-
+  11.5**, 1,000 games, Ptnml [7, 120, 256, 111, 6]. `f_h_origin` was not
+  played: it failed the count that was to come before the games.
+- Speed, instructions a node in the build with options: about +2% for
+  `f_h_origin`, +3% for `f_h_answer`.
+- Verdict: `f_h_origin` rejected. `f_h_answer` inconclusive, no reason to go
+  on: a better order beside the search was once more no gain in it, as with
+  "What the histories are taught".
+- Code: `rules/origin`, `rules/answer`; the counts are on `lab/origin-count`
+  and `lab/answer-count` (`lab/`).
 
 ### Moves left out by the hope of the node, not by the look of the move
 

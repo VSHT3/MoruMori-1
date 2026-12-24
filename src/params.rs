@@ -571,6 +571,12 @@ params! {
     f_z_see_hist = 0, 0, 1;
     // A score above beta is handed up whole, not pulled towards beta.
     f_z_high_pull = 0, 0, 1;
+    // ----- The principal variation -----
+    // Full window: an eighth of a ply more in positions that were not on the
+    // principal variation of the last iteration, ...
+    f_m_young = 0, 0, 1;
+    // ... and an eighth less in those that were.
+    f_m_stood = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

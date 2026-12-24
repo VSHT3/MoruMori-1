@@ -276,6 +276,8 @@ pub struct Worker {
     /// best move that an unfinished iteration found.
     root_score: i32,
     root_pv: Vec<Move>,
+    /// The positions on the line of the last finished iteration, by ply.
+    line: Vec<u64>,
     /// Root moves left out: those that `searchmoves` does not name, and those
     /// of the better lines while a further one is searched. The root is then
     /// searched as if they did not exist, and tells the hash table and the
@@ -1077,6 +1079,7 @@ impl Worker {
             root_best: Move::NONE,
             root_score: 0,
             root_pv: Vec::with_capacity(PV_W),
+            line: Vec::with_capacity(PV_W),
             barred: Vec::new(),
             first: Move::NONE,
             held: None,
@@ -2637,13 +2640,20 @@ impl Worker {
                 }
             }
             if pv_node && (seen == 1 || score > alpha) {
-                if !root && f_x_line_taken() | f_x_line_alone() | f_x_line_far() != 0 {
+                if !root && f_x_line_taken() | f_x_line_alone() | f_x_line_far() | f_m_young() | f_m_stood() != 0 {
                     let mut more = PLY / 2 * (f_x_line_taken() * (seen > 1) as i32);
                     more -= PLY / 4 * (f_x_line_alone() * (first && extension >= PLY) as i32);
                     if let (false, Some(e)) = (in_check || f_x_line_far() == 0, entry) {
                         if e.bound != BOUND_NONE {
                             more -= (e.score - static_eval).abs().min(256);
                         }
+                    }
+                    // The next iteration leaves the line at a new position twice
+                    // as often as at one it has stood through, which costs ten
+                    // times the nodes.
+                    if f_m_young() | f_m_stood() != 0 {
+                        let stood = self.line.get(ply) == Some(&pos.hash);
+                        more += PLY / 8 * if stood { -f_m_stood() } else { f_m_young() };
                     }
                     // Never past this node's own depth.
                     new_depth = plies(new_depth * PLY + more, next.hash).min(new_depth.max(depth));
@@ -2935,6 +2945,7 @@ impl Worker {
         self.nmp_min_ply = 0;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
         self.hist.low.fill(0);
+        self.line.clear();
         self.null_floor = 0;
         if hist_keep() < 100 {
             for e in &mut self.hist.main {
@@ -3046,6 +3057,14 @@ impl Worker {
             }
             result.score = score;
             result.depth = depth;
+            if f_m_young() | f_m_stood() != 0 {
+                self.line.clear();
+                let mut p = *pos;
+                for &mv in &self.pv[..self.pv_len[0]] {
+                    self.line.push(p.hash);
+                    p.make(mv);
+                }
+            }
             if wanted > 1 {
                 self.further_lines(pos, depth, score, wanted, &mut lines);
                 (result.best, result.score) = (lines[0].pv[0], lines[0].score);

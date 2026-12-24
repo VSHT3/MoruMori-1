@@ -4,7 +4,7 @@
 #   scripts/sprt.sh <new-binary> <base-binary> [tc] [elo0] [elo1]
 # Engine options can be given through the environment, for instance to try a
 # switch of a `--features tune` build against the same binary without it:
-#   NEW_OPTS="option.f_pawn_hist=1" scripts/sprt.sh target/tune/release/MoruMori-1{,}
+#   NEW_OPTS="option.f_qs_recapture=1" scripts/sprt.sh target/tune/release/MoruMori-1{,}
 # NEW_OPTS, BASE_OPTS apply to one side, EACH_OPTS to both.
 #
 # The book is v4 unless OPENINGS says otherwise (scripts/openings.sh).

@@ -4,16 +4,16 @@
 # against the same binary without it at fixed nodes (scripts/sprt.sh: SPRT
 # 0 10, at most MAXROUNDS game pairs) and writes one line per switch.
 #
-#   scripts/screen.sh                          every fixed-node switch that is off
-#   scripts/screen.sh f_hindsight f_nmp_cut    these
+#   scripts/screen.sh                          every switch that is off
+#   scripts/screen.sh f_a f_b                  these
 #   scripts/screen.sh f_a+f_b rfp_margin=90    two switches together; a value
 #   NODES=30000  MAXROUNDS=1000 (2,000 games)  CONC=<all cores>  AFFINITY=16-31
 #
 # Fixed-node games play identically on every machine, so results from rented
 # machines, Nimue and the laptops can be put side by side; the bench line at
-# the top of the results file proves the build was the same. Switches that
-# change speed (f_threat_hist, f_qs_see) are left out of the default list:
-# test those on the node clock (see scripts/sprt.sh).
+# the top of the results file proves the build was the same. Fixed nodes do not
+# see what a switch costs in speed: test one that changes it on the node clock
+# (see scripts/sprt.sh).
 # Results: data/screens/<UTC time>.txt; games: data/matches/. Both stay local.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -48,8 +48,7 @@ bench=$("$bin" bench | tail -1)
 
 if [ $# -eq 0 ]; then
   set -- $(printf 'uci\nquit\n' | "$bin" |
-    sed -n 's/^option name \(f_[a-z_]*\) type spin default 0 .*/\1/p' |
-    grep -v -x -E 'f_threat_hist|f_qs_see')
+    sed -n 's/^option name \(f_[a-z_]*\) type spin default 0 .*/\1/p')
 fi
 
 out=data/screens/$(date -u +%Y%m%dT%H%M%SZ).txt

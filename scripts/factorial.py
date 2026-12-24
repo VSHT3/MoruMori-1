@@ -149,7 +149,8 @@ def columns(plus, minus, share):
 def least_squares(x, y):
     """Estimates, their errors (from the pairs, whatever their variance), and the residuals."""
     import numpy as np
-    inv = np.linalg.inv(x.T @ x)
+    # A switch out of play has an empty column: its estimate is 0.
+    inv = np.linalg.pinv(x.T @ x, hermitian=True)
     b = inv @ (x.T @ y)
     left = y - x @ b
     half = (x * left[:, None]) @ inv

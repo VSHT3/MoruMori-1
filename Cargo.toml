@@ -21,6 +21,9 @@ single = []
 # Leaves the network out of the program, which is built for its shape all the
 # same and gets it when it runs (web/build.sh, EvalFile).
 net-apart = []
+# A program around the engine (retro/host.c, for systems without Rust) hands it
+# the network and is asked whether to stop.
+hosted = ["single", "net-apart"]
 # The engine as a static library for an app (src/library.rs, apple/).
 library = []
 

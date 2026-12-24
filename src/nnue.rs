@@ -348,9 +348,14 @@ pub fn init() {
         Err(_) => {}
     }
     #[cfg(embedded_net)]
-    match parse(EMBEDDED) {
-        Ok(net) => install(net),
-        Err(e) => eprintln!("built-in network rejected: {e}"),
+    let bundled = load(EMBEDDED);
+    // The file's bytes are gone again before the hash table is made, which
+    // takes their place.
+    #[cfg(feature = "hosted")]
+    let bundled = load(&crate::single::host::network_file());
+    #[cfg(any(embedded_net, feature = "hosted"))]
+    if let Err(e) = bundled {
+        eprintln!("built-in network rejected: {e}");
     }
 }
 

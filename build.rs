@@ -198,10 +198,12 @@ fn host_without_threads() {
         println!("cargo::rustc-cfg=single");
     }
     if wasm {
-        // The only stack there is: 1 MB unless asked for.
-        println!("cargo::rustc-link-arg-bins=-zstack-size=8388608");
+        // The only stack there is: 1 MB unless asked for. Hosted, on small
+        // machines, it stays near the 600 KB that the deepest search needs.
+        let hosted = std::env::var_os("CARGO_FEATURE_HOSTED").is_some();
+        println!("cargo::rustc-link-arg-bins=-zstack-size={}", if hosted { 2 << 20 } else { 8 << 20 });
         // What a web page calls (src/web.rs).
-        for name in ["start", "room", "network", "uci", "board"] {
+        for name in ["start", "room", "network", "uci", "board"].iter().filter(|_| !hosted) {
             println!("cargo::rustc-link-arg-bins=--export={name}");
         }
     }

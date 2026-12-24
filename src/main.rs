@@ -32,7 +32,7 @@ mod threats;
 mod tt;
 mod types;
 mod uci;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "hosted")))]
 mod web;
 
 use position::Position;

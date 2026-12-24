@@ -20,6 +20,8 @@ const SEARCH_STACK: usize = 32 << 20;
 /// Hash table size in MB until the GUI sets one: what the CCRL testers
 /// asked engines to default to. A phone, a watch or a page has less to give.
 pub const DEFAULT_HASH: usize = if cfg!(any(single, feature = "library")) { 16 } else { 256 };
+/// Whether `ponderhit` and `stop` reach a running search.
+const HEARS: bool = cfg!(any(not(single), feature = "hosted"));
 /// The most search threads the option `Threads` takes.
 const MAX_THREADS: usize = if cfg!(single) { 1 } else { 512 };
 /// Milliseconds kept back from the clock for the GUI and the operating
@@ -205,6 +207,7 @@ impl Engine {
     /// Search and print `bestmove`.
     #[cfg(single)]
     pub fn go_async(&mut self, mut limits: Limits) {
+        *self.shared.hit.lock().unwrap() = None;
         limits.multi_pv = self.multi_pv;
         limits.show_wdl = self.show_wdl;
         let clock = self.node_clock(&mut limits);
@@ -563,8 +566,9 @@ pub fn serve(engine: &mut Engine, lines: impl Iterator<Item = std::io::Result<Ve
                 println!("option name Move Overhead type spin default {DEFAULT_OVERHEAD} min 0 max 5000");
                 println!("option name Clear Hash type button");
                 println!("option name MultiPV type spin default 1 min 1 max {MOST_LINES}");
-                #[cfg(not(single))]
-                println!("option name Ponder type check default false");
+                if HEARS {
+                    println!("option name Ponder type check default false");
+                }
                 println!("option name UCI_ShowWDL type check default false");
                 println!("option name EvalFile type string default <built-in>");
                 println!("option name NodeTime type spin default 0 min 0 max 100000");

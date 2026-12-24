@@ -1,17 +1,21 @@
 //! A host without threads (`cfg(single)`, set by build.rs: WebAssembly, UEFI
 //! or `--features single`). The search runs on the thread that asks for it:
 //!
-//! - `go` returns when the move is found, so nobody can say `stop`, and one
-//!   without an end of its own (`go infinite`) gets `ENDLESS_MS`;
+//! - `go` returns when the move is found. Where nobody can say `stop` before,
+//!   a search without an end of its own (`go infinite`) gets `ENDLESS_MS`;
 //! - the search runs on a stack of its own size (`roomy`), whatever little
 //!   the host gave the caller;
-//! - the time comes from `nanos` alone: a host without `std`'s clock changes
-//!   that one function;
 //! - modes that need several threads or write files (`datagen`, `relabel`,
 //!   the journal of games) are not built.
+//!
+//! What a host does its own way it brings in its own folder, and nothing else
+//! in the engine knows of it: `nanos`, if `std` has no clock there (boot/);
+//! `listen` and `news`, if it hears something while the engine thinks
+//! (retro/). The network is in the program or, with the feature `net-apart`,
+//! comes from the host.
 
 use crate::position::Position;
-use crate::search::{Limits, SearchResult, Worker};
+use crate::search::{Limits, SearchResult, Shared, Worker};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
@@ -44,16 +48,54 @@ impl Instant {
     }
 }
 
-/// `search::go` on this thread. Nobody can stop it, so a search without a
-/// limit gets one.
+/// What a running search is told.
+#[cfg_attr(not(feature = "hosted"), allow(dead_code))]
+pub enum News {
+    Nothing,
+    Stop,
+    /// The move that `go ponder` expected was played.
+    PonderHit,
+}
+
+#[cfg(feature = "hosted")]
+#[path = "../retro/host.rs"]
+pub mod host;
+#[cfg(not(feature = "hosted"))]
+mod host {
+    /// Whether a search that begins now can be told something.
+    pub fn listen(_silent: bool) -> bool {
+        false
+    }
+    /// What there is to tell since the last call.
+    pub fn news() -> super::News {
+        super::News::Nothing
+    }
+}
+use host::{listen, news};
+
+/// The search calls this again and again.
+#[inline]
+pub fn hear(sh: &Shared) {
+    match news() {
+        News::Nothing => {}
+        News::Stop => sh.stop.store(true, Relaxed),
+        News::PonderHit => {
+            sh.hit.lock().unwrap().get_or_insert_with(Instant::now);
+        }
+    }
+}
+
+/// `search::go` on this thread.
 pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     let mut limits = limits.clone();
-    let ends = limits.depth.is_some() || limits.nodes.is_some() || limits.soft_nodes.is_some();
-    if limits.infinite || !(ends || limits.movetime.is_some() || limits.time[pos.stm].is_some()) {
-        limits.movetime = Some(limits.movetime.unwrap_or(ENDLESS_MS));
+    let hears = listen(limits.silent);
+    if !hears {
+        limits.ponder = false;
+        let ends = limits.depth.is_some() || limits.nodes.is_some() || limits.soft_nodes.is_some();
+        if limits.infinite || !(ends || limits.movetime.is_some() || limits.time[pos.stm].is_some()) {
+            limits.movetime = Some(limits.movetime.unwrap_or(ENDLESS_MS));
+        }
     }
-    // Nor can anybody say that the expected move was played.
-    limits.ponder = false;
     let sh = workers[0].sh.clone();
     sh.tt.new_search();
     for n in &sh.nodes {
@@ -63,6 +105,10 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
     let result = crate::boot::cores::search(workers, pos, &limits);
     #[cfg(not(all(target_os = "uefi", target_arch = "x86_64")))]
     let result = roomy(|| workers[0].iterate(pos, &limits));
+    // As with threads: these two wait for their word.
+    while hears && (limits.infinite || limits.ponder && sh.hit.lock().unwrap().is_none()) && !sh.stop.load(Relaxed) {
+        hear(&sh);
+    }
     answer(&result);
     result
 }

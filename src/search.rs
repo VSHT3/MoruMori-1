@@ -28,6 +28,10 @@ pub use std::time::Instant;
 #[cfg(single)]
 pub use crate::single::{Instant, go};
 
+/// Nodes between two looks at the clock. The old processors that programs
+/// around the engine are for may take a second for 1,024.
+const CHECK_NODES: u64 = if cfg!(feature = "hosted") { 64 } else { 1024 };
+
 /// One ply in the units effort is counted in.
 const PLY: i32 = 1024;
 const HIST_MAX: i32 = 16384;
@@ -1054,6 +1058,8 @@ impl Worker {
 
     fn check_stop(&mut self) {
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
+        #[cfg(single)]
+        crate::single::hear(&self.sh);
         if self.held.is_some() {
             self.start_clock_on_hit();
         }
@@ -1221,7 +1227,7 @@ impl Worker {
     fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
-        if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
+        if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
         if self.stopped {
@@ -1387,7 +1393,7 @@ impl Worker {
         }
         self.pv_len[ply] = 0;
         self.nodes += 1;
-        if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
+        if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
         if self.stopped {

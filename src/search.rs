@@ -814,7 +814,7 @@ struct Hints {
 /// Whether a rule of `nudge_quiets` is on.
 #[inline(always)]
 fn nudging() -> bool {
-    f_o_loose() | f_o_loose_line() | f_o_hang() | f_o_uncover() | f_o_answer() | f_o_peek() | f_o_unplayed() | f_o_block() | f_p_null_names() != 0
+    f_o_loose() | f_o_loose_line() | f_o_hang() | f_o_uncover() | f_o_answer() | f_o_answer_hit() | f_o_peek() | f_o_unplayed() | f_o_block() | f_p_null_names() != 0
 }
 
 const ST_HASH: u8 = 0;
@@ -1106,7 +1106,7 @@ impl Picker {
         let calm = !pos.in_check();
         let hints = self.hints;
 
-        let mut save = hints.taken;
+        let mut save = if f_o_answer_hit() != 0 { hints.taken & danger.by_any } else { hints.taken };
         if f_o_loose() | f_o_loose_line() != 0 && calm {
             let mut hit = ours & danger.by_any & !pos.pieces[KING];
             while hit != 0 {
@@ -3459,7 +3459,7 @@ impl Worker {
             if mv != best_move {
                 // The reply that refuted it took a piece that had stood
                 // there before.
-                if f_o_answer() != 0
+                if f_o_answer() | f_o_answer_hit() != 0
                     && picker.stage <= ST_GEN_QUIET
                     && let Some(e) = self.probe(&next, ply + 1)
                     && e.bound & BOUND_LOWER != 0

@@ -808,6 +808,10 @@ params! {
     // A piece attacked and guarded by nothing goes to a square out of reach
     // earlier, and squares behind it on the attacker's line are within reach.
     f_o_loose_line = 0, 0, 1;
+    // If the reply to a move that just failed took another piece of ours, moves
+    // of that piece come earlier, where it is attacked already now. (The reply
+    // may have hit it only because the move opened a line.)
+    f_o_answer_hit = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

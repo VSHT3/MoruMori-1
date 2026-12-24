@@ -504,6 +504,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The recipe of the Windows file (`scripts/recipes.py`) |  | adopted |
 | Where 0.3.1's evaluation lost its speed (`speed/eval-031`) |  | adopted |
 | Search speed for 0.3.1: waiting for the hash table (`speed/search-031`) | `speed/search-031-rejected` | adopted |
+| The same search tree once more, with pawn pairs and the new search (`speed/two`) |  | adopted |
 | NEON output layer and hash prefetch on ARM |  | adopted |
 | Fused accumulator update and output layer |  | adopted |
 | x86 output layer (VNNI, four sums), clamp by packing, refresh in register tiles |  | adopted |
@@ -7629,8 +7630,9 @@ node count unchanged unless noted.
   +/- 0.6%, and 2% more cycles on nimue. The list of blocks written with the
   products: 1.7% fewer instructions, no time. Accumulators on huge pages,
   quiet histories read one by one, the changed pawns without a store read back
-  too early, a table of rays for what lies behind a square, sliders by PEXT a
-  line at a time: nothing.
+  too early, a table of rays for what lies behind a square: nothing. Sliders by
+  PEXT a line at a time from 128 KB: -0.7 +/- 0.3% cycles, less than by
+  multiplication from 9.
 - Not done: units reordered on positions of the search instead of the
   held-out set, with exchanges after the greedy choice: 83 blocks instead of
   85.5 on positions not used for it, about 0.3% of the time. Worth it only

@@ -4,6 +4,7 @@ mod bench;
 mod cpu;
 mod datagen;
 mod eval;
+mod exam;
 mod journal;
 mod nnue;
 mod params;
@@ -71,6 +72,7 @@ fn main() {
         Some("datagen") => datagen::run(&args[1..]),
         Some("openings") => datagen::openings(),
         Some("openings2") => datagen::openings2(&args[1..]),
+        Some("exam") => exam::run(&args[1..]),
         Some("relabel") => relabel::run(&args[1..]),
         Some("review") => {
             if let Err(e) = review::run(&args[1..]) {

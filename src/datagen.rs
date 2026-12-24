@@ -3,7 +3,7 @@
 //!   MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]
 //!                      [random N] [explore N] [opening N] [win N] [dfrc N]
 //!                      [siblings N] [sibmen A B C] [sibnodes N] [sibtemp N]
-//!                      [adaptive MIN K T] [moves]
+//!                      [adaptive MIN K T] [spend DEAD WON P1 .. P12] [moves]
 //!
 //! Every thread plays games against itself from randomised openings, with a
 //! small node budget per move. Quiet positions are appended to `<file>` as
@@ -239,6 +239,42 @@ pub fn openings2(args: &[String]) {
     }
 }
 
+/// `spend`: how the node budget is shared out among the searches, in percent
+/// of the flat one. What a longer search takes off a label's error differs
+/// widely: hardly anything in an ending that has long been level or won, most
+/// in one that is still open. Rows by men on the board (up to 7, 8 to 14, 15
+/// to 24, more), columns by the score of the search before this one: at most
+/// `dead`, between the two, at least `won` centipawns for either side.
+#[derive(Clone, Copy)]
+pub struct Spend {
+    pub dead: i32,
+    pub won: i32,
+    pub percent: [[u64; 3]; 4],
+}
+
+impl Spend {
+    pub fn parse(args: &[String]) -> Option<Spend> {
+        let v: Vec<u64> = args.iter().take(14).map_while(|a| a.parse().ok()).collect();
+        let (&[dead, won], percent) = v.split_first_chunk::<2>()?;
+        if percent.len() != 12 {
+            return None;
+        }
+        let mut spend = Spend { dead: dead as i32, won: won as i32, percent: [[100; 3]; 4] };
+        for (i, &p) in percent.iter().enumerate() {
+            spend.percent[i / 3][i % 3] = p;
+        }
+        Some(spend)
+    }
+
+    /// The budget of a search that would get `nodes`, with `men` on the board
+    /// and `score` (of either side) found one ply before.
+    pub fn budget(&self, nodes: u64, men: u32, score: i32) -> u64 {
+        let men = (men > 7) as usize + (men > 14) as usize + (men > 24) as usize;
+        let open = (score.abs() > self.dead) as usize + (score.abs() >= self.won) as usize;
+        (nodes * self.percent[men][open] / 100).max(1)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Config {
     nodes: u64,
@@ -272,12 +308,20 @@ struct Config {
     /// minimum scaled to their budget, for the side positions'.
     settle: Option<Settle>,
     sibling_settle: Option<Settle>,
+    spend: Option<Spend>,
     win_score: i32,
     win_plies: u32,
     draw_score: i32,
     draw_plies: u32,
     draw_from_ply: usize,
     max_plies: usize,
+}
+
+impl Config {
+    /// `nodes`, or its share for this position (`spend`).
+    fn budget(&self, nodes: u64, pos: &Position, score: i32) -> u64 {
+        self.spend.map_or(nodes, |s| s.budget(nodes, pos.occ().count_ones(), score))
+    }
 }
 
 struct Totals {
@@ -484,12 +528,14 @@ fn sibling(
 
     let length = history.len();
     let mut found = None;
+    let mut last = best_score;
     for _ in 0..SIBLING_STEPS {
         if side.legal_moves().len == 0 || side.halfmove >= 100 || side.is_insufficient_material() {
             break;
         }
-        let (reply, score) =
-            search(worker, &side, history, cfg.sibling_nodes, cfg.sibling_settle, Some(&mut spent.side));
+        let nodes = cfg.budget(cfg.sibling_nodes, &side, last);
+        let (reply, score) = search(worker, &side, history, nodes, cfg.sibling_settle, Some(&mut spent.side));
+        last = score;
         if score.abs() >= MATE_IN_MAX {
             break;
         }
@@ -545,6 +591,7 @@ fn play_game(
         return None;
     }
 
+    let mut last = opening_score;
     let (mut win_run, mut draw_run) = (0u32, 0u32);
     let mut explored = false;
     let mut beside: Vec<u8> = Vec::new();
@@ -568,7 +615,9 @@ fn play_game(
             break 1;
         }
 
-        let (best, score) = search(worker, &pos, &history, cfg.nodes, cfg.settle, Some(&mut spent.game));
+        let nodes = cfg.budget(cfg.nodes, &pos, last);
+        let (best, score) = search(worker, &pos, &history, nodes, cfg.settle, Some(&mut spent.game));
+        last = score;
         let white_score = if pos.stm == WHITE { score } else { -score };
 
         // Decisive or dead-drawn games are stopped early.
@@ -683,6 +732,9 @@ pub fn run(args: &[String]) {
              \x20      [adaptive MIN K T] after MIN nodes, end a search once its best move has held\n\
              \x20                   for K iterations and its score moved at most T over them;\n\
              \x20                   nodes stays the most (side positions: MIN scaled to sibnodes)\n\
+             \x20      [spend DEAD WON P1 .. P12] share the nodes out: percent of the budget where the last\n\
+             \x20                   score was at most DEAD, between, at least WON centipawns, three each\n\
+             \x20                   for up to 7 men, 8 to 14, 15 to 24 and more (side positions too)\n\
              \x20      [moves]      also write <file>.moves: the chosen move of every record"
         );
         return;
@@ -711,6 +763,7 @@ pub fn run(args: &[String]) {
         sibling_temp: 100,
         settle: None,
         sibling_settle: None,
+        spend: None,
         win_score: 1200,
         win_plies: 4,
         draw_score: 6,
@@ -734,6 +787,15 @@ pub fn run(args: &[String]) {
             };
             cfg.settle = Some(Settle { min_nodes: min.max(0) as u64, iterations: k.max(0) as u32, margin: t as i32 });
             i += 4;
+            continue;
+        }
+        if args[i] == "spend" {
+            cfg.spend = Spend::parse(&args[i + 1..]);
+            if cfg.spend.is_none() {
+                eprintln!("usage: spend DEAD WON P1 .. P12 (centipawns, then percent of the budget: dead, open, won with up to 7 men, 8 to 14, 15 to 24, more)");
+                return;
+            }
+            i += 15;
             continue;
         }
         if args[i] == "sibmen" {
@@ -819,6 +881,9 @@ pub fn run(args: &[String]) {
             "datagen: adaptive, a search ends after {} nodes (side positions {}) once its best move held for {} iterations within {} cp",
             s.min_nodes, side.min_nodes, s.iterations, s.margin
         );
+    }
+    if let Some(s) = cfg.spend {
+        println!("datagen: nodes shared out by men and last score (dead {}, won {}): {:?} percent", s.dead, s.won, s.percent);
     }
     let start = std::time::Instant::now();
 

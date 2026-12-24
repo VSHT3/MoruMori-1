@@ -801,6 +801,10 @@ params! {
     // Drawn scores teach the correction tables nothing. (`f_n_corr_draw` of the
     // first night asked too late, when some no longer looked like draws.)
     f_n_draw_corr = 0, 0, 1;
+    // Half the doubt where a searched hash score within 50 centipawns bears the
+    // evaluation out, a quarter of the difference more where it contradicts.
+    // (`f_reval_proof` halves it also where a far bound says nothing.)
+    f_reval_near = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

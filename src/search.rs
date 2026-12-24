@@ -2358,9 +2358,17 @@ impl Worker {
             if f_reval_swing() != 0 {
                 self.stack[s].plain_eval = static_eval - correction;
             }
-            if f_reval_proof() != 0 && entry.is_some_and(|e| e.bound != BOUND_NONE && e.depth > 0) {
+            if f_reval_proof() | f_reval_near() != 0 && entry.is_some_and(|e| e.bound != BOUND_NONE && e.depth > 0) {
                 let off = (eval - static_eval).abs().min(128);
-                doubt = if off == 0 { doubt / 2 } else { doubt + off / 4 };
+                // A bound far away contradicts nothing, but supports nothing either.
+                let far = f_reval_near() != 0 && entry.is_some_and(|e| (e.score - static_eval).abs() > 50);
+                doubt = if off != 0 {
+                    doubt + off / 4
+                } else if far {
+                    doubt
+                } else {
+                    doubt / 2
+                };
             }
         }
         // How far doubt moves the margins, and how much depth it gives.

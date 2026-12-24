@@ -34,6 +34,8 @@ const DEFAULT_OVERHEAD: u64 = 30;
 
 /// The most legal moves a position can have.
 const MOST_LINES: usize = 218;
+/// The most that `AvoidDraws` and `KeepPieces` can be set to, in centipawns.
+const MOST_WILL: i32 = 100;
 
 pub struct Engine {
     pub pos: Position,
@@ -68,6 +70,9 @@ pub struct Engine {
     /// Play Chess960 (UCI `UCI_Chess960`): KQkq in a FEN mean the outermost
     /// rooks, and castling is written as the king taking its rook.
     chess960: bool,
+    /// UCI `AvoidDraws` and `KeepPieces`: see `Limits`.
+    avoid_draws: i32,
+    keep_pieces: i32,
     /// The network of their own that every second helper thread asks.
     #[cfg(helper)]
     helpers: nnue::second::Helpers,
@@ -109,6 +114,8 @@ impl Engine {
             multi_pv: 1,
             show_wdl: false,
             chess960: false,
+            avoid_draws: 0,
+            keep_pieces: 0,
             #[cfg(helper)]
             helpers,
         }
@@ -298,6 +305,10 @@ impl Engine {
         limits.multi_pv = self.multi_pv;
         limits.show_wdl = self.show_wdl;
         limits.chess960 = self.chess960;
+        // For games: who analyses wants the truth, for both sides alike.
+        if !limits.infinite {
+            (limits.avoid_draws, limits.keep_pieces) = (self.avoid_draws, self.keep_pieces);
+        }
         let clock = self.node_clock(&mut limits);
         if clock.is_none() {
             self.gui.go(&self.pos, &mut limits);
@@ -662,6 +673,8 @@ pub fn serve(engine: &mut Engine, lines: impl Iterator<Item = std::io::Result<Ve
                 }
                 println!("option name UCI_ShowWDL type check default false");
                 println!("option name UCI_Chess960 type check default false");
+                println!("option name AvoidDraws type spin default 0 min -{MOST_WILL} max {MOST_WILL}");
+                println!("option name KeepPieces type spin default 0 min -{MOST_WILL} max {MOST_WILL}");
                 println!("option name EvalFile type string default <built-in>");
                 #[cfg(helper)]
                 println!("option name HelperFile type string default {}", nnue::second::DEFAULT);
@@ -706,6 +719,12 @@ pub fn serve(engine: &mut Engine, lines: impl Iterator<Item = std::io::Result<Ve
                 }
                 if name == "evalfile" {
                     engine.load_network(&value);
+                    continue;
+                }
+                // For the next search, like `MultiPV`.
+                if let ("avoiddraws" | "keeppieces", Ok(v)) = (name.as_str(), value.parse::<i32>()) {
+                    let v = v.clamp(-MOST_WILL, MOST_WILL);
+                    *(if name == "avoiddraws" { &mut engine.avoid_draws } else { &mut engine.keep_pieces }) = v;
                     continue;
                 }
                 #[cfg(helper)]

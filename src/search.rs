@@ -283,6 +283,10 @@ pub struct Limits {
     pub gui_cost: u64,
     pub reserve: u64,
     pub silent: bool,
+    /// The will to win (`Will`), in centipawns: what a draw costs the side
+    /// that thinks, and what all the men on the board are worth to it.
+    pub avoid_draws: i32,
+    pub keep_pieces: i32,
     /// Node clock: count this many nodes, summed over all threads, as one
     /// millisecond (0: the wall clock).
     pub node_time: u64,
@@ -403,6 +407,69 @@ fn portion(men: u32, to_go: u64) -> f64 {
     }
     // The two are the moves that `budget` keeps to spare.
     (moves + 2) as f64 / (rest + 2.0)
+}
+
+/// What the side that thinks (the side to move at the root) feels about draws,
+/// for games against a weaker opponent. All zero: it plays for the score alone.
+///
+/// A network trained on games between equals calls a level position a draw.
+/// Against a weaker opponent it is worth more, and a real draw is not; and the
+/// more men are left, the more there is to outplay it with. So a draw costs
+/// our side `avoid` beyond what the root score says by itself (`Worker::draw`),
+/// and an evaluation counts `keep` more with all men on the board, less in
+/// proportion as they go. The other side sees the same numbers from across:
+/// what one side gains the other loses, as the search needs it. Mates, and
+/// what the tables learn, do not change.
+#[derive(Clone, Copy, Default)]
+struct Will {
+    /// One of the two is not zero.
+    on: bool,
+    /// What a draw costs the side that thinks.
+    avoid: i32,
+    /// What 32 men add to the evaluation of each side when it is to move.
+    men: [i32; 2],
+    /// The same at the root, where the side that thinks is to move.
+    root_lean: i32,
+    /// Changes the keys of the hash table: scores found with another will, or
+    /// for the other side, are no scores of this search.
+    salt: u64,
+}
+
+impl Will {
+    fn new(limits: &Limits, root: &Position) -> Will {
+        let (avoid, keep, us) = (limits.avoid_draws, limits.keep_pieces, root.stm);
+        if (avoid, keep) == (0, 0) {
+            return Will::default();
+        }
+        let sided = |ours: i32| if us == WHITE { [ours, -ours] } else { [-ours, ours] };
+        let mut salt = ((avoid as u8 as u64) << 9 | (keep as u8 as u64) << 1 | us as u64).wrapping_add(1);
+        for _ in 0..3 {
+            salt = salt.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            salt ^= salt >> 31;
+        }
+        let mut will = Will { on: true, avoid, men: sided(keep), root_lean: 0, salt };
+        will.root_lean = will.lean(root);
+        will
+    }
+
+    /// What the men on the board add to the evaluation of the side to move.
+    #[inline(always)]
+    fn lean(&self, pos: &Position) -> i32 {
+        let all = self.men[pos.stm];
+        if all == 0 { 0 } else { all * pos.occ().count_ones() as i32 / 32 }
+    }
+
+    /// The score of the root as others understand it: a draw (worth `draw`
+    /// there now) is 0, and what the men on the board add is left out.
+    fn shown(&self, score: i32, draw: i32) -> i32 {
+        if !self.on || score.abs() >= MATE_IN_MAX {
+            score
+        } else if score == draw {
+            0
+        } else {
+            score - self.root_lean
+        }
+    }
 }
 
 /// After at least `min_nodes`, a completed iteration ends the search if the
@@ -647,6 +714,7 @@ pub struct Worker {
     /// The root move to try first while some are barred.
     first: Move,
     held: Option<Held>,
+    will: Will,
     /// The men on the board at the root, if chances are to be shown.
     wdl_men: Option<u32>,
     /// The root, if the lines reported need it to write a castling move.
@@ -1429,6 +1497,7 @@ impl Worker {
             barred: Vec::new(),
             first: Move::NONE,
             held: None,
+            will: Will::default(),
             wdl_men: None,
             castling_root: None,
             start: Instant::now(),
@@ -1586,7 +1655,7 @@ impl Worker {
     #[inline(always)]
     fn adjusted(&self, pos: &Position, raw: i32, correction: i32) -> i32 {
         let faded = raw - raw * (pos.halfmove as i32).min(100) / 100 * fade() / 2048;
-        (faded + correction).clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1)
+        (faded + correction + self.will.lean(pos)).clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1)
     }
 
     /// Teach every table a share of what was left of the error, `diff`, that
@@ -2982,6 +3051,10 @@ impl Worker {
         // Moves were left out for not beating the draw at hand, so that is all
         // the table may be told of them: another path here may have no draw.
         best_score = best_score.max(least);
+        // With a will (`Will`): how a draw's score differs from the 0 that the
+        // correction tables are to learn from it, beside an evaluation that leans
+        // on the men.
+        let willed = if self.will.on && best_score == self.drawn(ply) { best_score - self.will.lean(pos) } else { 0 };
 
         // A score far above beta from a shallow search is less certain than
         // its size suggests: pull it towards beta.
@@ -3057,13 +3130,14 @@ impl Worker {
             self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, self.signed(depth, owed), bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.
+            let found = best_score - willed;
             if !in_check
                 && !best_move.is_noisy()
-                && !(bound == BOUND_LOWER && best_score <= own_eval)
-                && !(bound == BOUND_UPPER && best_score >= own_eval)
+                && !(bound == BOUND_LOWER && found <= own_eval)
+                && !(bound == BOUND_UPPER && found >= own_eval)
                 && best_score.abs() < MATE_IN_MAX
             {
-                self.learn_correction(pos, ply, best_score - own_eval, depth);
+                self.learn_correction(pos, ply, found - own_eval, depth);
             }
         }
         if root || testing { best_score } else { self.no_less(pos, ply, best_score) }
@@ -3208,6 +3282,11 @@ impl Worker {
             }
             return result;
         }
+        self.will = Will::new(limits, pos);
+        let mut salted = *pos;
+        salted.hash ^= self.will.salt;
+        self.keys.iter_mut().for_each(|k| *k ^= self.will.salt);
+        let pos = &salted;
 
         let (mut soft_ms, mut managed) = (u64::MAX, false);
         self.hard_ms = u64::MAX;
@@ -3245,7 +3324,9 @@ impl Worker {
 
         for depth in 1..=max_depth {
             self.root_depth = depth;
-            self.draw = -(result.score * draw_share() / 128).clamp(-draw_most(), draw_most());
+            // The share is of the score as others understand it; a will costs on top.
+            let plain = self.will.shown(result.score, self.draw);
+            self.draw = -(plain * draw_share() / 128).clamp(-draw_most(), draw_most()) - self.will.avoid;
             let score = self.aspire(pos, depth, result.score, result.best);
             debug_assert_eq!(self.keys.len(), game_len);
             // A partly searched iteration still counts if it found a new best move.
@@ -3315,7 +3396,7 @@ impl Worker {
                     // (Both facts are in common use, the second as a count of
                     // calm iterations or the size of the last change; the
                     // range, its root and the numbers are from our own games.)
-                    let now = 1000.0 / (1.0 + (-score as f64 / 85.0).exp());
+                    let now = 1000.0 / (1.0 + (-self.will.shown(score, self.draw) as f64 / 85.0).exp());
                     if depth == 1 {
                         expected.fill(now);
                     }
@@ -3352,6 +3433,7 @@ impl Worker {
         if main {
             result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));
         }
+        self.keys.iter_mut().for_each(|k| *k ^= self.will.salt);
         result
     }
 
@@ -3368,6 +3450,7 @@ impl Worker {
         let ms = self.start.elapsed().as_millis().max(1) as u64;
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         let nodes = self.sh.total_nodes();
+        let score = self.will.shown(score, self.draw);
         let score_str = if score >= MATE_IN_MAX {
             format!("mate {}", (MATE - score + 1) / 2)
         } else if score <= -MATE_IN_MAX {
@@ -3458,8 +3541,14 @@ fn go_with(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, stack: 
                 if many && sh.stop.load(Relaxed) {
                     break;
                 }
-                let helper_limits =
-                    Limits { silent: true, multi_pv: limits.multi_pv, searchmoves: limits.searchmoves.clone(), ..Limits::default() };
+                let helper_limits = Limits {
+                    silent: true,
+                    multi_pv: limits.multi_pv,
+                    searchmoves: limits.searchmoves.clone(),
+                    avoid_draws: limits.avoid_draws,
+                    keep_pieces: limits.keep_pieces,
+                    ..Limits::default()
+                };
                 let id = h.id;
                 let started = std::thread::Builder::new().stack_size(stack).spawn_scoped(scope, move || {
                     sh.crew.settle(id);
@@ -4573,5 +4662,146 @@ mod lot_tests {
         }
         let each = rounds * LeafLot::SIZE / 10;
         assert!(tenths.iter().all(|&t: &usize| t.abs_diff(each) < each / 20), "{tenths:?}, {each} each");
+    }
+}
+
+#[cfg(test)]
+mod will_tests {
+    use super::*;
+
+    fn worker(avoid_draws: i32, keep_pieces: i32, root: &str) -> (Worker, Limits, Position) {
+        crate::tests::init();
+        let limits = Limits { avoid_draws, keep_pieces, silent: true, ..Limits::default() };
+        let pos = Position::from_fen(root).unwrap();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        w.will = Will::new(&limits, &pos);
+        w.draw = -avoid_draws;
+        (w, limits, pos)
+    }
+
+    /// The position with the sides exchanged.
+    fn across(fen: &str) -> String {
+        let words: Vec<&str> = fen.split(' ').collect();
+        let swap = |s: &str| -> String {
+            s.chars().map(|c| if c.is_uppercase() { c.to_ascii_lowercase() } else { c.to_ascii_uppercase() }).collect()
+        };
+        let board: Vec<String> = words[0].split('/').rev().map(swap).collect();
+        let stm = if words[1] == "w" { "b" } else { "w" };
+        format!("{} {stm} {} {} {}", board.join("/"), words[2], words[3], words[4..].join(" "))
+    }
+
+    /// Black has gone back from f6 to g8 once, and the first position has been
+    /// there twice; the same move again is a draw. (With `flip`, all this for
+    /// White.) Black has less, by what is missing in `start`.
+    fn offered(start: &str, flip: bool) -> (Position, Vec<u64>, Move) {
+        let turn = |m: &str| -> String {
+            m.chars().map(|c| if flip && c.is_ascii_digit() { (b'1' + b'8' - c as u8) as char } else { c }).collect()
+        };
+        let mut pos = Position::from_fen(&if flip { across(start) } else { start.to_string() }).unwrap();
+        let mut keys = Vec::new();
+        for m in ["g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1"] {
+            let mv = pos.parse_move(&turn(m)).unwrap();
+            keys.push(pos.hash);
+            pos.make(mv);
+        }
+        let back = pos.parse_move(&turn("f6g8")).unwrap();
+        (pos, keys, back)
+    }
+
+    /// A repetition is refused where the other moves cost less than the draw,
+    /// and taken where they cost more. The score shown for it is 0, and the
+    /// keys of the game are left as they were.
+    #[test]
+    fn repeats_only_when_the_rest_is_worse() {
+        const PAWN_LESS: &str = "rnbqkbnr/p1pppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1";
+        const QUEEN_LESS: &str = "rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1";
+        for flip in [false, true] {
+            for (start, avoid, repeats) in
+                [(PAWN_LESS, 0, true), (PAWN_LESS, 15, true), (PAWN_LESS, 250, false), (QUEEN_LESS, 250, true)]
+            {
+                let (pos, keys, back) = offered(start, flip);
+                let (mut w, limits, _) = worker(avoid, 0, start);
+                w.keys.clone_from(&keys);
+                let found = w.iterate(&pos, &Limits { depth: Some(7), ..limits });
+                assert_eq!(found.best == back, repeats, "{start}, {flip}, {avoid}: {} {}", found.best.to_uci(), found.score);
+                if repeats && avoid != 0 {
+                    assert_eq!(w.will.shown(found.score, w.draw), 0, "{start}, {flip}: {} {}", found.score, w.draw);
+                }
+                assert_eq!(w.keys, keys);
+            }
+        }
+    }
+
+    /// The side that thinks gives up something to keep the men on the board,
+    /// the other side is taken to do the opposite, and it is no part of the
+    /// score shown.
+    #[test]
+    fn men_count_for_the_side_that_thinks() {
+        const ROOT: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        for root in [ROOT.to_string(), across(ROOT)] {
+            let (mut plain, _, pos) = worker(0, 0, &root);
+            let (w, ..) = worker(0, 32, &root);
+            let fewer = "r1bqkb1r/pppppppp/8/8/8/8/PPPPPPPP/R1BQKB1R w KQkq - 0 1";
+            for (fen, men) in [(ROOT, 32), (fewer, 28)] {
+                for fen in [fen.to_string(), across(fen)] {
+                    let at = Position::from_fen(&fen).unwrap();
+                    let raw = plain.evaluate(&at, 1);
+                    let more = w.adjusted(&at, raw, 0) - plain.adjusted(&at, raw, 0);
+                    assert_eq!(more, if at.stm == pos.stm { men } else { -men });
+                }
+            }
+            assert_eq!([w.will.shown(47, 0), w.will.shown(0, 0), w.will.shown(MATE - 5, 0)], [15, 0, MATE - 5]);
+            assert_eq!([plain.will.shown(47, 0), plain.will.shown(-3, -3)], [47, -3]);
+        }
+    }
+
+    /// The correction tables learn from a draw what they learned without the
+    /// will: that the position was worth 0.
+    #[test]
+    fn corrections_learn_what_is_true() {
+        // The pawns are blocked, and any king move is the hundredth half-move.
+        const LAST: &str = "4k3/8/8/8/3p4/3Pp3/4P3/6K1 w - - 99 80";
+        let learned = |avoid, keep, root: &str, last: &str| {
+            let (mut w, ..) = worker(avoid, keep, root);
+            w.root_depth = 4;
+            let pos = Position::from_fen(last).unwrap();
+            let score = w.search(&pos, -INF, INF, 3, 1, false);
+            (score, w.hist.corr.to_vec())
+        };
+        for last in [LAST.to_string(), across(LAST)] {
+            let (score, corr) = learned(0, 0, &last, &last);
+            assert_eq!(score, 0);
+            assert!(corr.iter().any(|&c| c != 0), "nothing learned");
+            for root in [LAST, &across(LAST)] {
+                for (avoid, keep) in [(20, 0), (-20, 0), (20, 60)] {
+                    let (score, willed) = learned(avoid, keep, root, &last);
+                    assert_eq!(score.abs(), avoid.abs());
+                    assert!(corr == willed, "{last}, root {root}, {avoid} {keep}");
+                }
+            }
+        }
+    }
+
+    /// The table is the same for all, but no search reads there what one with
+    /// another will, or for the other side, has found.
+    #[test]
+    fn each_will_has_its_own_keys() {
+        const FEN: &str = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3";
+        crate::tests::init();
+        let salt = |avoid_draws, keep_pieces, fen: &str| {
+            Will::new(&Limits { avoid_draws, keep_pieces, ..Limits::default() }, &Position::from_fen(fen).unwrap()).salt
+        };
+        assert_eq!(salt(0, 0, FEN), 0);
+        let mut all: Vec<u64> = Vec::new();
+        for fen in [FEN.to_string(), across(FEN)] {
+            for avoid in -100..=100 {
+                all.extend((-100..=100).filter(|&keep| (avoid, keep) != (0, 0)).map(|keep| salt(avoid, keep, &fen)));
+            }
+        }
+        all.push(0);
+        let count = all.len();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), count);
     }
 }

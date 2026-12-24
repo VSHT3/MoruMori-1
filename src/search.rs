@@ -2483,7 +2483,7 @@ impl Worker {
             });
 
         // The move kept by a node that failed low is no proof (`f_p_closest_hint`).
-        let hinted = f_p_closest_hint() != 0 && !pv_node && entry.is_some_and(|e| e.bound == BOUND_UPPER);
+        let hinted = f_p_closest_hint() != 0 && !pv_node && entry.is_some_and(|e| e.bound == BOUND_UPPER && !e.mv.is_none());
 
         // ----- Leaving early -----
         if !pv_node && !testing {

@@ -2281,7 +2281,8 @@ impl Worker {
         }
         if let Some(e) = entry {
             if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
-                if f_z_hash_lesson() == 0 && e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
+                let hollow = f_o_drawn_hash() != 0 && e.score == self.drawn(ply);
+                if f_z_hash_lesson() == 0 && !hollow && e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
                     let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hist_hash() / 100;
                     let pt = pos.piece_on(tt_move.from()) * 64 + tt_move.to();
                     let rows = self.cont_rows(ply);
@@ -2295,6 +2296,7 @@ impl Worker {
                 // The opponent's quiet move that allowed the cut was a poor
                 // one, if it was among the first it tried.
                 if hash_blame() != 0
+                    && !hollow
                     && e.score >= beta
                     && !root
                     && !previous.mv.is_none()
@@ -3496,7 +3498,7 @@ impl Worker {
         }
 
         // Cutoffs that say little about the moves of this node.
-        let hollow = f_o_drawn() != 0 && best_score == self.drawn(ply) || f_o_untaught() != 0 && !excluded.is_none();
+        let hollow = f_o_drawn() | f_o_drawn_hash() != 0 && best_score == self.drawn(ply) || f_o_untaught() != 0 && !excluded.is_none();
 
         // Moves were left out for not beating the draw at hand, so that is all
         // the table may be told of them: another path here may have no draw.

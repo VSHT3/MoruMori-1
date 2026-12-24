@@ -812,6 +812,9 @@ params! {
     // of that piece come earlier, where it is attacked already now. (The reply
     // may have hit it only because the move opened a line.)
     f_o_answer_hit = 0, 0, 1;
+    // A cutoff by a draw score teaches no move, neither when it is searched nor
+    // when the hash table gives it.
+    f_o_drawn_hash = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

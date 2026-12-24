@@ -2067,12 +2067,7 @@ impl Worker {
                     break v;
                 }
                 if v <= alpha {
-                    // Look only below the bound that failed. Seven times in
-                    // ten that look says the score was not so low after all,
-                    // and with nothing above to settle it says so cheaply.
-                    // Stockfish does the same here; ours is from our own
-                    // counts (EXPERIMENTS.md).
-                    beta = alpha;
+                    beta = (alpha + beta) / 2;
                     alpha = (v - delta).max(-INF);
                     reduction = 0;
                 } else if v >= beta {

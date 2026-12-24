@@ -257,11 +257,14 @@ pub fn run(args: &[String]) {
             };
             let result = engine.go_sync(limits);
             let text = san(&engine.pos, result.best);
+            let positions = match result.nodes {
+                n @ ..1_000_000 => format!("{}k", n / 1000),
+                n => format!("{:.1}M", n as f64 / 1e6),
+            };
             println!(
-                "\r{NAME} plays {text}   (depth {}, evaluation {}, {:.1}M positions)\n",
+                "\r{NAME} plays {text}   (depth {}, evaluation {}, {positions} positions)\n",
                 result.depth,
                 describe_score(result.score, engine.pos.stm),
-                result.nodes as f64 / 1e6
             );
             played.push(engine.pos.uci(result.best, false));
             last = Some(result.best);

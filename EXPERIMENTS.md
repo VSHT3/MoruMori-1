@@ -133,6 +133,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The same search, second structure (`search/v2b-next` `85449bd`): reverse futility repaired, no margin with a |  | adopted |
 | A search with one budget and one sum, sixteen groups (`search/v5a`) | `search/v5b` | rejected |
 | Two independent searches of half the nodes, the higher score decides a disagreement (`exp/two-heads`) |  | rejected |
+| Moves left out, called back by one sum of known facts (`search/called-back`, on `search/v5b`) |  | rejected |
 | In the old search: the singular question before the null move, multi-cut on the measured score | `test/sing-first` | rejected |
 | What the new search carries from move to move (`tune/v2b-base` `61261ce`), one thing emptied before every |  | measured |
 | Depth where it counts | `test/depth-counts-on`, `tune/v3-base` | adopted |
@@ -231,7 +232,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A will to win: draws below zero, pieces kept (`play/draw-will`), 2026-12-24 | `--cand-opts` | inconclusive |
 | One budget and one sum: a third search written as a whole (`search/v5a`, 2026-12-24) | `search/v5b`, `--nodes`, `f_v_law` | rejected |
 | Two searches of half the nodes against one (`exp/two-heads`, 2026-12-24) | `exp/two-heads-on` | rejected |
-| What the work our rules save would win if it were free (`exp/free-work`, 2026-12-24) | `search/v5b`, `search/called-back`, `test/called-back-10`, `exp/free-left-out`, `exp/free-left-dropped` | measured |
+| What the work our rules save would win if it were free (`exp/free-work`, 2026-12-24) | `search/v5b`, `search/called-back`, `exp/free-left-out`, `exp/free-left-dropped`, `exp/free-frozen-hash` | measured |
 
 **Time management**
 
@@ -644,6 +645,7 @@ marked *uncertain*.
 | A search with one budget and one sum, sixteen groups (`search/v5a`) | -9.0 +/- 15.2 with eight groups on, untuned (500 games); in one factorial at 100,000 nodes no group tells itself from zero (1,097 pairs, +/- 8.2 each); its sum for leaving moves out on top of `search/v5b` -20.0 +/- 20.3 (296 games, stopped) | rejected: not shown, leaning negative |
 | Two independent searches of half the nodes, the higher score decides a disagreement (`exp/two-heads`) | -72 (about +/- 19) at 400,000 nodes, 692 games, stopped as decided | rejected for one thread |
 | What the work our rules save would win if it were free (`exp/free-work`) | moves left out **+49.3 +/- 9.3** at 400,000 charged nodes, the same work with its answers dropped **+16.0 +/- 9.9** (1,000 games each) | measured |
+| Moves left out, called back by one sum of known facts (`search/called-back`, on `search/v5b`) | against main at 400,000 nodes, 1,000 games each: **-2.8 +/- 9.6** with the bar at the best twentieth, **+3.8 +/- 10.2** at the best tenth | rejected |
 | In the old search: the singular question before the null move, multi-cut on the measured score (`test/sing-first`) | +19.3 [+3.8, +34.9] at 400,000 nodes (243 pairs), +2.1 +/- 5.1 node clock 10+0.1 (4,000 games, H0) | rejected |
 | What the new search carries from move to move (`tune/v2b-base` `61261ce`), one thing emptied before every search: hash table, continuation histories, corrections | hash -30.0 +/- 9.7, continuation -9.0 +/- 9.8, corrections -13.2 +/- 9.1, node clock 10+0.1 (1,000 games each) | diagnosis: hash and corrections help, none of them is a fault |
 | **Depth where it counts** (`test/depth-counts-on` `0c83c19`), five parts as one bundle in the new search | **+11.6 +/- 4.9** over `d81123d`, node clock 10+0.1 (4,000 games, H1); +11.4 [-0.1, +22.9] at 400,000 nodes (443 pairs) | adopted as the base of the next search (`tune/v3-base`) |
@@ -2880,8 +2882,12 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   chance those nodes missed into a tenth of the free nodes, 48% into a twentieth (games not used for the fit, with the rule of `search/v5b` on; the same at 100,000 and 1,600,000 nodes a move). What they have in
   common: a node expected to cut, an evaluation contradicted by the moves searched, a good history, a check, a safe attack on something dearer, being in check. A hanging man as such says nothing.
   Failed reduced looks split less: within one depth a tenth of the nodes holds 39 to 46%.
-- Caution: that loss is counted at the node, two thirds of it at depth 1. A gate for quiets fitted in a similar way won nothing on the clock.
-- Verdict: a measurement. The rule built from it is `search/called-back` (bar at the best twentieth) and `test/called-back-10`; their matches were not finished when this was written.
+- **The rule built from it lost its case** (`search/called-back`): what a rule leaves out is searched all the same if that sum reaches a bar. On top of `search/v5b`, against main 751c766 at 400,000
+  nodes, 1,000 games each: bar at the best twentieth **-2.8 +/- 9.6**, Ptnml [1, 96, 317, 82, 4]; at the best tenth **+3.8 +/- 10.2**, [3, 98, 284, 115, 0]; speed 0.987 and 0.990. Predicted +15 and +11, dead below
+  +8 for both. `search/v5b` alone stood at +10.2 +/- 8.3 there, so nothing was added. No clock match.
+- Reading: the loss was counted at the node, two thirds of it at depth 1, and a move that matters there need not matter at the root. A gate for quiets fitted in a similar way won nothing on the clock either.
+- Verdict: the ceilings are a measurement; the rule is rejected.
+- To extend: a label taken higher up (does the root change when this one move is given back?). And which table earns the +16: three builds with one of them held still are ready, unplayed.
 - Code: `exp/free-work` (`gift_rules`, `gift_use`, `gift_low`, `gift_high`, `gift_freeze`), `exp/free-left-out`, `exp/free-left-dropped`, `exp/free-frozen-hash`, `-histories`, `-corrections`.
 
 ## Time management

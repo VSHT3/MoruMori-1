@@ -2099,25 +2099,6 @@ impl Worker {
         lines.append(&mut old);
     }
 
-    /// `f_k_alone`: whether every other root move falls 60 centipawns short of
-    /// `best` at half the depth. Leaves the line and score of `best` as they are.
-    fn stands_alone(&mut self, pos: &Position, depth: i32, score: i32, best: Move) -> bool {
-        let kept = (self.root_best, self.root_score, std::mem::take(&mut self.root_pv));
-        self.barred.push(best);
-        self.first = Move::NONE;
-        self.stack[SS].former_pv = true;
-        if !pos.in_check() {
-            let raw = self.evaluate(pos, 0);
-            self.stack[SS].static_eval = self.adjusted(pos, raw, self.correction(pos, 0));
-        }
-        let bound = score - 60;
-        let v = self.search(pos, bound - 2, bound, depth / 2, 0, false);
-        self.barred.pop();
-        (self.root_best, self.root_score, self.root_pv) = kept;
-        self.adrift = false;
-        !self.stopped && v <= bound - 2
-    }
-
     /// Iterative deepening from `pos`. `self.keys` must already hold the
     /// hashes of the earlier game positions.
     pub fn iterate(&mut self, pos: &Position, limits: &Limits) -> SearchResult {
@@ -2242,9 +2223,6 @@ impl Worker {
         let mut expected = [0f64; TRAVEL];
         // Nodes after the last iterations, the latest first (`f_k_nearest`).
         let mut ends = [0u64; 3];
-        // Nodes spent on the question whether the best move stands alone, and
-        // the answer (`f_k_alone`).
-        let (mut asked, mut alone) = (0u64, None);
         // The first move of the last line printed.
         let mut printed = Move::NONE;
 
@@ -2302,7 +2280,7 @@ impl Worker {
                     prev_best = result.best;
                 }
                 if managed {
-                    let nodes = (self.nodes - asked).max(1) as f64;
+                    let nodes = self.nodes.max(1) as f64;
                     let frac = self.root_nodes[result.best.from_to()] as f64 / nodes;
                     // More search wins the more, the less of the effort the best
                     // move already has and the further the expected score still
@@ -2331,28 +2309,9 @@ impl Worker {
                     if f_k_nearest() != 0 {
                         // The next iteration grows as the last two did; the
                         // geometric middle of it is where both ends are as near.
-                        ends = [self.nodes - asked, ends[0], ends[1]];
+                        ends = [self.nodes, ends[0], ends[1]];
                         let growth = (ends[0] as f64 / ends[2].max(1) as f64).sqrt().clamp(1.15, 2.5);
                         scale *= NEAR / growth.sqrt();
-                    }
-                    if f_k_alone() != 0 && self.held.is_none() && wanted == 1 {
-                        let used = self.spent_ms() as f64 / (soft_ms as f64 * scale);
-                        if alone.is_none()
-                            && depth >= 10
-                            && stability >= 3
-                            && score.abs() < MATE_IN_MAX
-                            && legal.len - self.barred.len() > 1
-                            && (0.4..1.0).contains(&used)
-                        {
-                            let before = self.nodes;
-                            self.cut_ms = u64::MAX;
-                            alone = Some((result.best, self.stands_alone(pos, depth, score, result.best)));
-                            asked = self.nodes - before;
-                            if self.stopped {
-                                break;
-                            }
-                        }
-                        scale *= if alone == Some((result.best, true)) { 0.5 } else { 1.08 };
                     }
                     if self.time_is_up(soft_ms as f64 * scale) {
                         break;

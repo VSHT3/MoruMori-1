@@ -971,7 +971,7 @@ impl Picker {
     /// The move was handed out right after the hash move.
     #[inline(always)]
     fn was_second(&self, m: Move) -> bool {
-        f_rroot_displaced() != 0 && m == self.second
+        f_rroot_displaced() | f_rroot_displaced_true() != 0 && m == self.second
     }
 
     /// The move that comes after the one just handed out, if it is known.
@@ -1318,7 +1318,7 @@ impl Picker {
                 ST_GEN_NOISY => {
                     self.generate_noisy(pos, w, at);
                     self.stage = ST_GOOD_NOISY;
-                    if f_rroot_displaced() != 0 && self.second != self.tt && !self.second.is_none() {
+                    if f_rroot_displaced() | f_rroot_displaced_true() != 0 && self.second != self.tt && !self.second.is_none() {
                         return Some(self.second);
                     }
                 }
@@ -2941,7 +2941,7 @@ impl Worker {
         if f_t_retake() != 0 && previous.mv.is_noisy() {
             picker.retake = Some(previous.mv.to());
         }
-        if root && f_rroot_displaced() != 0 {
+        if root && f_rroot_displaced() | f_rroot_displaced_true() != 0 {
             picker.second = self.displaced;
         }
         let mut best_score = -INF;
@@ -3487,7 +3487,8 @@ impl Worker {
                         self.update_pv(ply, mv);
                     }
                     if root {
-                        if mv != self.root_best && !partial {
+                        // (Without a line yet, `root_best` is only the first legal move.)
+                        if mv != self.root_best && !partial && !(f_rroot_displaced_true() != 0 && self.root_pv.is_empty()) {
                             self.displaced = self.root_best;
                         }
                         self.root_best = mv;

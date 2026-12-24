@@ -826,6 +826,9 @@ params! {
     // Half a ply back once the hash move, if there was one, broke its promise.
     // (`f_r_fell` counts bounds without a move too.)
     f_r_fell_move = 0, 0, 1;
+    // The root move that the best one last took the place of is tried second;
+    // the first legal move, best before anything was searched, does not count.
+    f_rroot_displaced_true = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

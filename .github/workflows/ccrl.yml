@@ -92,6 +92,39 @@ jobs:
           path: data/ccrl/*.zip
           if-no-files-found: error
           compression-level: 0
+  # One static file for Android phones and ARM Linux, by the same steps. It is
+  # left out too if they fail.
+  arm:
+    name: arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    continue-on-error: true
+    env:
+      TARGET: aarch64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Processor, tools and flags
+        run: |
+          lscpu | grep 'Model name'
+          rustup target add $TARGET
+          sudo apt-get update -q && sudo apt-get install -qy qemu-user
+          echo "RUSTFLAGS=$(python3 scripts/ccrl.py flags arm64)" | tee -a "$GITHUB_ENV"
+      - name: Build, test, full perft
+        run: |
+          cargo test --release --locked --target $TARGET -- --include-ignored
+          cargo build --release --locked --target $TARGET
+      - name: Emulated phone processors, with and without dot products
+        run: python3 scripts/ccrl.py phones target/$TARGET/release/MoruMori-1
+      - name: Verify the file, embedded network, UCI, clocks, bench and package
+        run: python3 scripts/ccrl.py package arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ccrl-android-arm64-1
+          path: data/ccrl/*.zip
+          if-no-files-found: error
+          compression-level: 0
   speed:
     needs: windows
     if: inputs.speed != '0'
@@ -107,6 +140,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
+          pattern: ccrl-windows-*
           path: zips
       - name: Every build this processor runs, in turns
         shell: bash

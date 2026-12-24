@@ -945,6 +945,7 @@ impl Worker {
             self.stopped = true;
         } else if self.id == 0
             && (self.nodes >= self.node_limit
+                || self.node_limit != u64::MAX && self.sh.total_nodes() >= self.node_limit
                 || (self.hard_ms != u64::MAX && self.spent_ms() >= self.hard_ms))
         {
             self.sh.stop.store(true, Relaxed);

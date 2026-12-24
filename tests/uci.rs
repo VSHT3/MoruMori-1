@@ -422,3 +422,36 @@ fn chances_beside_the_score() {
     assert!(last("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR w KQkq - 0 1")[2] > 950);
     assert!(last("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")[1] > 500);
 }
+
+/// What an impatient app sends: a stop right after the start, a new game or
+/// an option in the middle of a search. Every search is answered once, and
+/// the engine goes on.
+#[test]
+fn interrupted_searches() {
+    let mut app = App::start();
+    app.send("setoption name MultiPV value 2\nposition startpos");
+    for threads in [1, 4] {
+        app.send(&format!("setoption name Threads value {threads}"));
+        for go in ["go infinite", "go ponder wtime 1000 btime 1000", "go wtime 60000 btime 60000", "go mate 3"] {
+            for wait in [0, 0, 30] {
+                for then in [
+                    "stop",
+                    "ucinewgame",
+                    "position startpos",
+                    "setoption name Clear Hash",
+                    "setoption name Hash value 8",
+                    "setoption name EvalFile value <built-in>",
+                ] {
+                    app.send(go);
+                    pause(wait);
+                    // These wait for the end of the search or change nothing.
+                    app.send("setoption name UCI_ShowWDL value true\nsetoption name MultiPV value 3\nsetoption name Ponder value true");
+                    app.send(then);
+                    let answers = app.rest().iter().filter(|l| l.starts_with("bestmove")).count();
+                    assert_eq!(answers, 1, "{go}, {then}");
+                }
+            }
+        }
+    }
+    groups(&app.ask("go depth 4", "bestmove"), 3);
+}

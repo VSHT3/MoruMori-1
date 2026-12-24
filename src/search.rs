@@ -771,14 +771,23 @@ impl Picker {
             let m = self.list.get(i);
             // Quiescence does not work out what is attacked: it takes the
             // mean of both answers.
+            let mut back = 0;
             let history = match at {
                 Some(at) => hist_entry(&w.hist.capt, capt_index(pos, at.danger.by_any, m)),
+                None if f_rqs_order() != 0 && self.list.len > 1 => {
+                    let held = pos.attacked_by(m.to(), pos.stm ^ 1, pos.occ());
+                    if held {
+                        let mover = SEE_VALUE[pos.piece_on(m.from()) % 6];
+                        back = mover.min(SEE_VALUE[victim(pos, m)]) * order_victim() / 32;
+                    }
+                    hist_entry(&w.hist.capt, capt_index(pos, (held as u64) << m.to(), m))
+                }
                 None => {
                     let i = capt_index(pos, 0, m);
                     (hist_entry(&w.hist.capt, i) + hist_entry(&w.hist.capt, i + 1)) / 2
                 }
             };
-            let mut s = SEE_VALUE[victim(pos, m)] * order_victim() / 16 + history;
+            let mut s = SEE_VALUE[victim(pos, m)] * order_victim() / 16 + history - back;
             if m.is_promo() {
                 s += if m.promo_type() == QUEEN { 16000 } else { -30000 };
             }

@@ -360,6 +360,9 @@ params! {
     // moves up two plies with the game, instead of being dropped.
     f_g_killer = 0, 0, 1, 1.0;
     // ----- Rules under test: quiescence -----
+    // Captures in order of what is left after the piece is taken
+    // back: half the worth of the cheaper one comes off where the square is held.
+    f_rqs_order = 0, 0, 1, 1.0;
     // In check, no quiet evasion once one move was tried (else: two).
     f_rqs_evade = 0, 0, 1, 1.0;
 }

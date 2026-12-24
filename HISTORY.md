@@ -51,6 +51,10 @@ it is about level with 0.3.0.
   - 33 constants tuned again by SPSA (31,584 games at 10+0.1): +5.2 +/- 4.9
     against the values before (node clock 10+0.1, 4,004 games, Ptnml [1,
     377, 1188, 433, 3], run 51544022027). Not played at 60+0.6.
+  - Then 25 new weights, for facts the search did not ask for before, such as
+    the trend of the evaluation and the men on the board (SPSA, 58,588 games at
+    5+0.05): +5.8 +/- 4.7 on top (node clock 10+0.1, 4,004 games, Ptnml [4,
+    339, 1249, 406, 4], run 51575410944). Not played to the end at 60+0.6.
   - Not ours, and still in: after a reduced look beats alpha, two margins
     (42 + 2 a ply, and 8) decide whether the next look goes a ply deeper or
     shallower. Shape and numbers stood in our first commit without a source
@@ -69,9 +73,9 @@ it is about level with 0.3.0.
   - Against the network of 0.3.0, node clock: +16.5 +/- 5.0 at 10+0.1 (4,000
     games, Ptnml [8, 318, 1156, 512, 6]) and **+15.7 +/- 6.7** at 60+0.6
     (2,000 games, Ptnml [0, 148, 616, 234, 2], run 51401217591). Counted
-    with the speed the two had in the games themselves: +13.5 and +13.2.
+    with the speed the two had in the games themselves: +11.5 and about +12.3.
   - SHA-256 14f573f1cf6e5fb46b0e42e5c166f36b6ed0f8eb9e7f8eb55b0e2c112e0ecb2c.
-- Bench 1389273.
+- Bench 1392113.
 - **Clock:** the time for a move falls with the share of the search that its
   best move took, and grows with the root of the range the score covered in
   the last six iterations. Node clock: +5.4 +/- 4.8 at 10+0.1 (3,962 games)
@@ -119,23 +123,28 @@ it is about level with 0.3.0.
   Same answers, 0.5% fewer instructions. Whose ideas stand in the kernels, the
   threat inputs, the head of the network and the hand-written evaluation is
   now said in the source.
-- Speed: the pairs of pawns cost 6.0 to 7.7% of the nodes a second on five
-  x86 processors (`bench`, build `22b96bd` against 0.3.0). Two rounds of
-  exact work won back 4.0% (median of eight runners, evaluation) and 2.6 +/-
-  0.9% (waiting for the hash table). The AVX2 file chooses AVX-VNNI and PEXT
-  as it runs, where the processor has them.
+- Speed: build `22b96bd` made 6.0 to 7.7% fewer nodes a second than 0.3.0 on
+  five x86 processors (`bench`), most of it for the pairs of pawns. Three
+  rounds of exact work won back 4.0% (median of eight runners, evaluation),
+  2.6 +/- 0.9% (waiting for the hash table) and 2.0% (mean of eight runners in
+  whole games, sliders and threats). The AVX2 file chooses AVX-VNNI as it runs,
+  where the processor has it.
 - **Against 0.3.0: +4.9 +/- 6.5 Elo** (571 wins, 543 losses, 886 draws; 2,000
   games at 60+0.6, node clock, each at its own rate, Hash 256, book v4, run
   51428533762), Ptnml [1, 162, 647, 188, 2], no time losses. Played by
   `22b96bd`, which has the new network, search and clock, but neither the
   constants tuned again nor the work on speed. The final build has not
   played 0.3.0.
+- A later candidate, `4c6523f`, with both tunes: **+24.7 +/- 7.2** against
+  0.3.0 at 10+0.1 (594 wins, 452 losses, 954 draws; 2,000 games, node clock,
+  Ptnml [4, 143, 567, 279, 7], no time losses). Not played at 60+0.6, where
+  our gains have often been smaller.
 - Against the five strongest engines we have (`SET=top`, free GitHub lane,
   real clock 60+0.6, Hash 64, own openings, 0.3.0 on the same openings and
   runners, 360 games per build and opponent, no time losses; run
-  51508350025). Played by `1a0667a`, which has the work on speed too, not yet
-  the constants tuned again, and one rule at the root that was taken out
-  afterwards:
+  51508350025). Played by `1a0667a`, which has the first two rounds of work
+  on speed too, not yet the constants tuned again, and one rule at the root
+  that was taken out afterwards:
 
   | Opponent | 0.3.1 (`1a0667a`): wins, losses, draws | Score | 0.3.0 score | Blitz scale (0.3.1) |
   |---|---|---|---|---|

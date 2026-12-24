@@ -733,21 +733,20 @@ impl Board<'_> {
         // beyond it exactly when `sq` is empty.
         let p = &prev.pieces;
         let mut sliders = (b & (p[BISHOP] | p[QUEEN]) | r & (p[ROOK] | p[QUEEN])) & occ;
-        // Two at a time, there or not, as in `extend`.
+        // Mostly none or one: the first is worked out whether it is there or
+        // not, as in `extend`.
         loop {
-            for _ in 0..2 {
-                let s = (sliders.trailing_zeros() & 63) as usize;
-                let beyond = (r | b) & line(s, sq) & occ & !bit(s);
-                let to = (beyond.trailing_zeros() & 63) as usize;
-                let (attacker, target) = (prev.board[s] as usize, prev.board[to] as usize);
-                let threat = ELIGIBLE[attacker & 15] >> (target & 15) & 1 != 0;
-                let keep = (sliders != 0) & (beyond != 0) & threat;
-                // Written either way, counted only if it is a threat.
-                debug_assert!(n < MAX_DELTAS);
-                unsafe { *list.get_unchecked_mut(n) = Delta::new(attacker, s, target, to, !add) };
-                n += keep as usize;
-                sliders &= sliders.wrapping_sub(1);
-            }
+            let s = (sliders.trailing_zeros() & 63) as usize;
+            let beyond = (r | b) & line(s, sq) & occ & !bit(s);
+            let to = (beyond.trailing_zeros() & 63) as usize;
+            let (attacker, target) = (prev.board[s] as usize, prev.board[to] as usize);
+            let threat = ELIGIBLE[attacker & 15] >> (target & 15) & 1 != 0;
+            let keep = (sliders != 0) & (beyond != 0) & threat;
+            // Written either way, counted only if it is a threat.
+            debug_assert!(n < MAX_DELTAS);
+            unsafe { *list.get_unchecked_mut(n) = Delta::new(attacker, s, target, to, !add) };
+            n += keep as usize;
+            sliders &= sliders.wrapping_sub(1);
             if sliders == 0 {
                 return n;
             }

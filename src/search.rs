@@ -23,7 +23,10 @@ use crate::tt::*;
 use crate::types::*;
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
-use std::time::Instant;
+#[cfg(not(single))]
+pub use std::time::Instant;
+#[cfg(single)]
+pub use crate::single::Instant;
 
 /// One ply in the units effort is counted in.
 const PLY: i32 = 1024;
@@ -2309,18 +2312,21 @@ impl Worker {
 }
 
 /// Stack of a helper thread: the search recurses deeply.
+#[cfg(not(single))]
 const HELPER_STACK: usize = 16 << 20;
 
 /// Run a search on all workers; the first is the main thread and decides
 /// when to stop. Its result goes to `answer` at once: a helper that the
 /// operating system keeps from running must not cost time on the clock. The
 /// function returns the result when the helpers have ended too.
+#[cfg(not(single))]
 pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     go_with(workers, pos, limits, HELPER_STACK, answer)
 }
 
 /// `go` with helpers of the given stack size. A helper that the system
 /// refuses (its limit of threads or memory is reached) is done without.
+#[cfg(not(single))]
 fn go_with(workers: &mut [Worker], pos: &Position, limits: &Limits, stack: usize, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     let sh = workers[0].sh.clone();
     sh.tt.new_search();
@@ -2357,7 +2363,25 @@ fn go_with(workers: &mut [Worker], pos: &Position, limits: &Limits, stack: usize
     SearchResult { nodes: sh.total_nodes(), ..result }
 }
 
-#[cfg(test)]
+/// Without threads: the one worker searches here and now. Nobody can stop
+/// it, so a search without a limit gets one.
+#[cfg(single)]
+pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
+    let mut limits = limits.clone();
+    let ends = limits.depth.is_some() || limits.nodes.is_some() || limits.soft_nodes.is_some();
+    if limits.infinite || !(ends || limits.movetime.is_some() || limits.time[pos.stm].is_some()) {
+        limits.movetime = Some(limits.movetime.unwrap_or(crate::single::ENDLESS_MS));
+    }
+    // Nor can anybody say that the expected move was played.
+    limits.ponder = false;
+    let main = &mut workers[0];
+    main.sh.tt.new_search();
+    let result = crate::single::roomy(|| main.iterate(pos, &limits));
+    answer(&result);
+    result
+}
+
+#[cfg(all(test, not(single)))]
 mod thread_tests {
     use super::*;
 

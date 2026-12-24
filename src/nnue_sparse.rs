@@ -92,11 +92,12 @@ const fn slot(byte: usize) -> usize {
 
 /// Where a block of a layer with `OUT` outputs keeps the weight of its input
 /// `k` (0-3) for the output `o`: the four of one output together, the order of
-/// VNNI and of the dot-product instructions, or without those kernels the
-/// `OUT` of one input together, which plain loops go through in step.
+/// VNNI, of the dot-product instructions and of our WebAssembly, or without
+/// those kernels the `OUT` of one input together, which plain loops go through
+/// in step.
 #[inline(always)]
 const fn weight<const OUT: usize>(o: usize, k: usize) -> usize {
-    if cfg!(any(target_feature = "avx2", target_arch = "aarch64")) { 4 * o + k } else { OUT * k + o }
+    if cfg!(any(target_feature = "avx2", target_arch = "aarch64", target_feature = "simd128")) { 4 * o + k } else { OUT * k + o }
 }
 
 impl Input {
@@ -567,10 +568,15 @@ fn layer2<const DOT: bool>(head: &Head, x: &[u8; 2 * L1]) -> [i32; L2] {
     plain::layer2(head, x)
 }
 
-#[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
+/// The same interface for web browsers, in WebAssembly's vector operations.
+#[cfg(target_feature = "simd128")]
+#[path = "nnue_wasm.rs"]
+mod plain;
+
 /// The kernels for every other processor: loops over blocks of fixed length
 /// that the compiler turns into whatever vector instructions the target has.
 /// They compute exactly what the others do; no sum here can leave its type.
+#[cfg(not(any(target_feature = "avx2", target_arch = "aarch64", target_feature = "simd128")))]
 mod plain {
     use super::*;
 

@@ -355,8 +355,12 @@ pub fn init() {
 }
 
 pub fn load_file(path: &str) -> Result<(), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-    install(parse(&bytes)?);
+    load(&std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?)
+}
+
+/// The network of a file whose bytes are here already.
+pub fn load(bytes: &[u8]) -> Result<(), String> {
+    install(parse(bytes)?);
     Ok(())
 }
 

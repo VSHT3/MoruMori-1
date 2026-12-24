@@ -15,6 +15,12 @@ threats = []
 pawn-pairs = ["threats"]
 # Threat bookkeeping counters printed after `bench`.
 threat-stats = ["threats"]
+# No threads: the search runs on the calling one (src/single.rs). Targets
+# without threads do so by themselves.
+single = []
+# Leaves the network out of the program, which is built for its shape all the
+# same and gets it when it runs (web/build.sh, EvalFile).
+net-apart = []
 
 [profile.release]
 opt-level = 3

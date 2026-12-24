@@ -57,7 +57,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | Tuning only the last layers of `rv768-q` | Five attempts: +0.6, -1.0, +4.6, +1.7 (each +/- 5.0 or 5.1) and, tuned by games, -4.2 +/- 4.9 | A network whose last layers nobody has tuned |
 | Our own search score as the only target | `o768` -30.0 +/- 5.3 | Its four changes played one by one; the missing game results are the first suspect |
 | The mean of several of our networks as the target, at full shape | -5.9 +/- 5.1 as a stage, -12.1 +/- 5.2 from scratch, both against `rv768-q` | A way to keep the +8.8 +/- 5.2 of the small form (`hl-m6`) |
-| Averaging the weights of sibling last stages | One pair won +9.4 +/- 4.9 at 10+0.1 and was level at 60+0.6 (-0.9 +/- 6.6); the mean of four siblings was level at 10+0.1 (-2.4 +/- 5.0) | Siblings clearly further apart than these were, and then a gain at 60+0.6 |
+| Averaging the weights of sibling last stages | One pair won +9.4 +/- 4.9 at 10+0.1 and was level at 60+0.6 (-0.9 +/- 6.6); the mean of four siblings was level at 10+0.1 (-2.4 +/- 5.0; it got 5.6% too few nodes, corrected about +3 +/- 5, still undecided) | Siblings clearly further apart than these were, and then a gain at 60+0.6 |
 | Another weight decay than 0.1 | 0.01: -59.5 +/- 11.9, small, stopped early. 0.3: +5.5 +/- 5.3 small, -9.2 +/- 11.4 at a larger size, stopped early | Another decay for one group of rows only |
 | 1,536 wide; 16 king buckets | -23.4 +/- 11.1 and -20.2 +/- 11.3 (stopped early); -9.4 +/- 12.8 (stopped early) and -14.5 +/- 13.1 | Units that stay alive at that width, a faster build, or far more data |
 | Captures kept in training | +8.2 +/- 5.2 with them, +17.9 +/- 5.3 without, both over 0.2.9 | Separate outputs for such positions, see "Worth trying again" |
@@ -68,6 +68,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 ### What we learned about measuring
 
 - **Gains at few nodes fade.** `search/v2a`: +42.6 +/- 19.5 at 20,000 nodes, +28.7 +/- 19.4 at 100,000, -0.1 +/- 4.9 on the node clock 10+0.1. Judge a search change on the clock or at 400,000 nodes or more.
+- **A rate from `bench` is up to 6% off.** Bench walks another mix of nodes than a game, so nets and searches of equal speed were charged differently, worth 1 to 6 Elo. Since 2026-12-24 rates come from whole games; read older results within 5 Elo of zero with the record "Rates from whole games, and the verdicts they move". Time rules: real clock only.
 - **Offline measures do not choose networks.** Three of them promised +15 to +34 for `o768`; it lost 30.0 +/- 5.3. They find broken networks and large gaps.
 - **One part alone may lose what the whole gains.** Another engine's singular search in ours: -14.3 [-25.7, -3.0] alone, +11.2 +/- 5.6 beside four other parts (400,000 nodes). Judge groups.
 - **Count mistakes by node depth, up to the depths of real games.** `exp/v4-own-A` looked cheap on average, but per node visited it was wrong about 24 times as often as today's rule at depth 8 to 10 and 27 times at 11 to 13 (wide ranges, see its record), and nobody had counted that before the match. It lost 76.5 +/- 5.5.
@@ -407,6 +408,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Parts of Reckless's search taken out, alone and together, our net on both sides |  | measured |
 | The ruler beside the top five, and its limits |  | measured |
 | Is a bench rate fair to a wider or slower build? |  | measured |
+| Rates from whole games, and the verdicts they move | `own-rules`, `--equal-nodes` | adopted |
 | Opening book v4: one side leads by 40 to 75 cp |  | adopted |
 | Fixed-node gains on the clock | `f_eval_hist`, `f_cutoff_cnt`, `f_cont_corr` | adopted |
 | Node clock (UCI `NodeTime`) |  | adopted |
@@ -2487,7 +2489,9 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   decided for H1 at 3,592; about +4.8 without the lean), no time losses. At
   **40 moves in 12 seconds**, repeating, with 0.74: **+7.3 +/- 4.9** (3,754
   games, Ptnml [3, 309, 1175, 386, 4], decided for H1 at 3,408; about +6.3
-  without the lean), no time losses.
+  without the lean), no time losses. Both gave the rule 3.5% too many nodes, so
+  it was played again on the **real clock 10+0.1**: **+12.1 +/- 7.6** (861
+  pairs, `-5 5`, stopped early at H1; about +10.6 without the lean).
 - Verdict: adopted for 0.3.1, whose match at 60+0.6 includes it. A gain of
   30% in time offline was worth about 5 Elo, not the 20 that so much more
   time would bring: positions one by one are not a game.
@@ -5164,6 +5168,96 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   +/- 0.7 (2.3 +/- 1.0 at 10+0.1), 22b96bd's +4.9 stands.
 - Verdict: a measurement; whole games (`gha_match.py speed-ratio`) are the right way to take the rate.
 - Code: none; the step it was meant to replace is `gha_match.py speed-ratio`.
+
+### Rates from whole games, and the verdicts they move
+
+- Date: 2026-12-24. Alexander's agent (FairRate). The first half, why bench
+  misleads, is the record above.
+- What and why: the new side's `NodeTime` must be its speed in the match, not
+  on 24 positions. And which verdicts of 22 to 24 December rest on a wrong one?
+- The step: `gha_match.py speed-ratio`. Both builds sit in the same seats of
+  recorded whole games, each on its own node clock with the table of its last
+  move, thinking in turns, every board busy; 86 to 113 seconds a machine.
+  Charged against the games of the same match (24 to 60 games each): `h7` / `h5`
+  -0.3%, `pp1024g8s` / `n1024` +0.9 and +0.6%, `g8news` / `pp1024g8s` -0.7%,
+  b28f9a2 / 0.3.0 +0.1%, 22b96bd / 0.3.0 -0.6 and +0.6%. Equal builds read 0.998
+  to 1.005 on single machines. The first four long matches on it:
+  -0.1, 0.0, +0.2 and +0.1%.
+- Old matches: one thread on the node clock plays the same game again, so a
+  build that prints its nodes says what every move cost, and the PGN how long it
+  took. 3,591 games replayed, score and depth of every ply as in the PGN. New /
+  base in whole games, and what bench had charged:
+
+  | Pair, 10+0.1 | ARM (Neoverse-V2) | Xeon 8488C | Free runners, 5 kinds |
+  |---|---|---|---|
+  | `h7` / `h5` | 0.955 +/- 0.005, charged 0.959 | 0.953 +/- 0.005, charged 0.955 | 0.954 +/- 0.004, bench 0.957 |
+  | `pp1024g8s` / `n1024` | 0.967 +/- 0.006, charged 0.995 | 0.952 +/- 0.009, charged 0.985 | 0.960 +/- 0.004, bench 0.985 (60+0.6) |
+  | `g8news` / `pp1024g8s` | 0.995 +/- 0.009, charged 0.969 | 0.997 +/- 0.007, charged 0.981 | 1.002 +/- 0.005, bench 0.974 |
+  | b28f9a2 / 0.3.0 | 1.003 +/- 0.007, charged 0.993 | 1.006 +/- 0.007, charged 0.989 | 0.997 +/- 0.004, bench 0.992 |
+  | 22b96bd / 0.3.0 | no games; step 0.929 +/- 0.006, bench 0.926 | no games; step 0.93, bench 0.92 | 0.931 +/- 0.004, bench 0.924 |
+
+- Result: the error belongs to the two builds, not to the machine: the same sign
+  on ARM and x86, and as large between two networks of one shape as between two
+  searches. Bench flatters `pp1024g8s` itself, so every network played against
+  it got 2.3 to 5.6% too few nodes.
+- **Verdicts that no longer say what they said** (nodes given beyond the build's
+  speed; Elo as played and corrected with 68 +/- 12 Elo for half speed at
+  10+0.1, 47 +/- 10 at 60+0.6; LLR for the match's own bounds, `0 20` where it
+  was played without any):
+
+  | Match | Nodes too many | Elo | Corrected | Verdict then (LLR) | Now |
+  |---|---|---|---|---|---|
+  | `plain-second` | -2.5 +/- 0.5% | -9.2 +/- 6.1 | -6.7 +/- 6.2 | `-10 0`: worse (-3.3) | undecided (-2.1) |
+  | `skip-eval` | -3.1 +/- 0.6% | -8.2 +/- 7.5 | -5.1 +/- 7.5 | `0 10`: reject (-3.2) | undecided (-2.3) |
+  | `fair-swing` | -2.9 +/- 0.6% | -5.0 +/- 6.6 | -2.1 +/- 6.7 | `0 10`: reject (-3.0) | undecided (-1.8) |
+  | `look` | -1.7 +/- 0.6% | -3.2 +/- 5.8 | -1.5 +/- 5.8 | `0 10`: reject (-3.0) | undecided (-2.1) |
+  | `v4C` | -4.0 +/- 0.5% | -2.4 +/- 4.9 | +1.6 +/- 5.0 | `0 10`: reject (-3.3) | undecided (-0.5) |
+  | `pp1024g8avg-pp1024g8` | -5.6 +/- 0.7% | -2.4 +/- 5.0 | +3.3 +/- 5.2 | `0 20`: reject (-9.9) | undecided (-1.9) |
+  | `soup-60` | -2.7 +/- 1.3% | -0.9 +/- 6.6 | +1.0 +/- 6.7 | `0 20`: reject (-4.0) | undecided (-2.5) |
+  | `pp1024g8x-pp1024g8` | -2.8 +/- 0.5% | +0.9 +/- 6.5 | +3.7 +/- 6.6 | `0 20`: reject (-3.0) | undecided (-0.7) |
+  | `jp-headL` | -1.3 +/- 0.6% | +1.7 +/- 5.0 | +3.0 +/- 5.1 | `0 20`: reject (-4.2) | undecided (-2.3) |
+  | `v3ABw-60` | +4.4 +/- 1.4% | +3.1 +/- 6.3 | +0.2 +/- 6.4 | `0 20`: undecided (-0.8) | reject (-3.2) |
+  | `wd03-base` | -2.7 +/- 0.8% | +5.5 +/- 5.3 | +8.1 +/- 5.4 | `0 20`: undecided (+0.7) | accept (+4.2) |
+  | `unanswered` | -2.6 +/- 0.4% | +7.2 +/- 5.5 | +9.7 +/- 5.5 | `0 10`: undecided (+2.9) | accept (+4.4) |
+
+  Undecided means that the match would have gone on, not that the idea is good.
+  No rejected match becomes a proven gain; `wd03-base` is the small form of weight
+  decay 0.3, which the real shape rejected (`h7wd3`, -9.2, corrected -9.5).
+  Moved by 1 to 3 Elo but not in their verdict:
+  `no-doubt` (-2.4), `drop-second` (-1.4), `drop-lastply` (-3.3), `h3-h5` (-0.7), `head-tune`
+  (-2.2), `res-h1` (-4.2), `v2b-sound` (-3.3).
+- **What was adopted since 0.2.9:** no sign changes.
+
+  | Adopted or tried for it | Nodes too many | Elo | Corrected | |
+  |---|---|---|---|---|
+  | Network `rv768-q` (`rv768-q`) | +0.4 +/- 0.9% | +17.9 +/- 5.3 | +17.5 +/- 5.3 | stands |
+  | The new search, first version (`v2b-10`) | +0.5 +/- 1.1% | +7.4 +/- 5.0 | +6.9 +/- 5.2 | stands |
+  | Depth where it counts (`depth-counts`) | +2.7 +/- 0.8% | +11.6 +/- 4.9 | +9.0 +/- 5.0 | stands |
+  | Constants AB (`v3AB-10`) | -1.4 +/- 0.9% | +7.0 +/- 5.0 | +8.4 +/- 5.1 | stands |
+  | Constants AB, wide, 60+0.6 (`v3ABw-60`) | +4.4 +/- 1.4% | +3.1 +/- 6.3 | +0.2 +/- 6.4 | was undecided, is now level |
+  | 1,024 wide (`n1024-main`) | -0.1 +/- 0.7% | +4.8 +/- 5.0 | +4.9 +/- 5.1 | stands |
+  | 1,024 wide with pawn pairs (`pp1024g8-n1024`) | +3.1 +/- 0.5% | +16.5 +/- 5.0 | +13.5 +/- 5.1 | stands |
+  | the same at 60+0.6 (`pp1024g8-60`, rate from 189 other games) | +3.7 +/- 0.4% | +15.7 +/- 6.7 | +13.2 +/- 6.7 | stands |
+  | Seven rules out (`own-rules`) | -1.2 +/- 0.5% | -15.3 +/- 4.8 | -14.1 +/- 4.9 | the cost stands |
+  | The unanswered move (`unanswered`) | -2.6 +/- 0.4% | +7.2 +/- 5.5 | +9.7 +/- 5.5 | firmer |
+  | The window at the root (`root-window`) | +2.9 +/- 0.7% | +4.5 +/- 4.8 | +1.7 +/- 4.8 | not taken |
+
+- **Time rules are not to be corrected this way.** The clock rule of 0.3.1 got
+  3.5% too many nodes in both of its matches (+/- 1.1 and 1.4), which would have
+  left +2 of its +5.4. Predicted for the real clock: +2, between -4 and +8.
+  Measured, real clock 10+0.1, one thread, two games on two cores, `-5 5`:
+  **+12.1 +/- 7.6** (861 pairs, Ptnml [0, 149, 510, 195, 7], stopped early at H1,
+  about +10.6 without the lean, no time losses). A node is not worth the same
+  everywhere in a game. Time rules play on the real clock.
+- What cannot be concluded: 40 to 280 replayed games a match leave 0.4 to 1.5%
+  on each speed. That a percent of speed is worth the same for every pair is
+  assumed. Matches with `--equal-nodes` charge no speed and stand.
+- Verdict: adopted, on both lanes; every match prints its speed in the games
+  beside what it charged.
+- Code: `gha_match.py speed-ratio` and `played`, `scripts/speed_games.txt`,
+  `match.yml`; docs/testing.md, "What a node costs".
+- To extend: `v4C` and the averaged net are the two whose sign changed at a cost
+  of 4,000 games each; play them again only if something else speaks for them.
 
 ### Opening book v4: one side leads by 40 to 75 cp
 

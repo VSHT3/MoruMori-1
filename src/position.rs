@@ -3,6 +3,7 @@
 //! rather than unmaking.
 
 use crate::attacks::*;
+use crate::params::f_t_see_pin;
 use crate::types::*;
 
 pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -390,6 +391,11 @@ impl Position {
     #[inline(always)]
     pub fn has_non_pawn_material(&self, c: usize) -> bool {
         self.colors[c] & !(self.pieces[PAWN] | self.pieces[KING]) != 0
+    }
+    /// `mv` captures the opponent's only piece beside king and pawns.
+    #[inline(always)]
+    pub fn takes_last_piece(&self, mv: Move) -> bool {
+        self.colors[self.stm ^ 1] & !(self.pieces[PAWN] | self.pieces[KING]) == bit(mv.to())
     }
 
     #[inline(always)]
@@ -921,6 +927,28 @@ impl Position {
         legal
     }
 
+    /// The pieces of both sides that a pin keeps out of an exchange on `to`,
+    /// begun by the piece on `from`: they may only move along the line to
+    /// their king.
+    #[inline]
+    fn held_back(&self, from: usize, to: usize) -> u64 {
+        let us = self.stm;
+        let ksq = self.king_sq(us ^ 1);
+        let occ = self.occ() & !bit(from) | bit(to);
+        let mut theirs = 0;
+        let mut pinners = ((rook_rays(ksq) & (self.pieces[ROOK] | self.pieces[QUEEN]))
+            | (bishop_rays(ksq) & (self.pieces[BISHOP] | self.pieces[QUEEN])))
+            & self.colors[us]
+            & !bit(from);
+        while pinners != 0 {
+            let blockers = between(ksq, pop_lsb(&mut pinners)) & occ;
+            if blockers.is_power_of_two() {
+                theirs |= blockers & self.colors[us ^ 1];
+            }
+        }
+        self.pinned & !line(self.king_sq(us), to) | theirs & !line(ksq, to)
+    }
+
     /// Static exchange evaluation: does the capture sequence started by `mv`
     /// on its target square net at least `threshold` for the mover?
     pub fn see_ge(&self, mv: Move, threshold: i32) -> bool {
@@ -953,7 +981,10 @@ impl Position {
         }
         let diag = self.pieces[BISHOP] | self.pieces[QUEEN];
         let orth = self.pieces[ROOK] | self.pieces[QUEEN];
-        let mut attackers = self.attackers_to(to, occ) & occ;
+        // A pinned piece neither defends nor takes back: counting it in calls
+        // good captures bad, and bad ones good.
+        let able = if f_t_see_pin() != 0 { !self.held_back(from, to) } else { !0 };
+        let mut attackers = self.attackers_to(to, occ) & occ & able;
         let mut side = self.stm ^ 1;
         loop {
             let mine = attackers & self.colors[side];
@@ -972,12 +1003,14 @@ impl Position {
             if pt == ROOK || pt == QUEEN {
                 attackers |= rook_attacks(to, occ) & orth;
             }
-            attackers &= occ;
+            attackers &= occ & able;
             side ^= 1;
             balance = -balance - 1 - SEE_VALUE[pt];
             if balance >= 0 {
-                // A king "capture" into remaining attackers is illegal.
-                if pt == KING && attackers & self.colors[side] != 0 {
+                // A king "capture" into remaining attackers is illegal, also
+                // where only a pinned piece guards.
+                let guards = if f_t_see_pin() != 0 { self.attackers_to(to, occ) & occ } else { attackers };
+                if pt == KING && guards & self.colors[side] != 0 {
                     side ^= 1;
                 }
                 break;

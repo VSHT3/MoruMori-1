@@ -458,6 +458,33 @@ params! {
     f_n_root_below = 0, 0, 1;
     // Quiet root moves are ordered by the effort they took before.
     f_n_root_effort = 0, 0, 1;
+    // ----- Captures and quiescence: switches of the factorial -----
+    // Exchanges: a pinned piece neither defends nor takes back.
+    f_t_see_pin = 0, 0, 1;
+    // With several pieces under attack by cheaper ones, a capture by one of
+    // them may lose it.
+    f_t_doomed = 0, 0, 1;
+    // The capture that takes back is tried earlier.
+    f_t_retake = 0, 0, 1;
+    // Captures that lose material are reduced more.
+    f_t_losing = 0, 0, 1;
+    // No futility for the capture of the opponent's last piece.
+    f_t_last_piece = 0, 0, 1;
+    // Quiescence: standing pat is worth less while a pawn attacks a piece.
+    f_t_bite = 0, 0, 1;
+    // Quiescence: a real search's hash score close to the window settles it.
+    f_t_near_hash = 0, 0, 1;
+    // Quiescence: behind alpha the whole exchange must close the gap.
+    f_t_net_gain = 0, 0, 1;
+    // Quiescence: after five captures in a row only captures that take back or
+    // take something dearer.
+    f_t_chain = 0, 0, 1;
+    // Quiescence: one quiet check, after a quiet move, once on a path.
+    f_t_check = 0, 0, 1;
+    // Quiescence: a safe pawn step to the seventh rank.
+    f_t_push7 = 0, 0, 1;
+    // Quiescence: a capture that cuts after another failed teaches the history.
+    f_t_learn = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

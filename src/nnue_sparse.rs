@@ -13,6 +13,9 @@
 //! that the deeper layers only have to learn what a sum cannot. Each
 //! piece-count bucket has its own three layers.
 //!
+//! The shape and its scales are Stockfish's at our size (`docs/netformat.md`
+//! compares them); code, training and weights are our own.
+//!
 //! Everything is integer arithmetic that every version (AVX2 with or
 //! without VNNI, NEON, plain Rust) computes exactly alike, and that
 //! `integer_eval_sparse` in train/train.py reproduces.

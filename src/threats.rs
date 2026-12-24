@@ -6,7 +6,8 @@
 //! pairs are features: no king as attacker or target, pawns attack only
 //! knights and rooks, bishops and rooks do not target queens. A slider sees
 //! the first piece on each line only. Pawn-against-pawn relations belong to
-//! a separate family (pawn pairs, not built here).
+//! a separate family (pawn pairs, not built here). The inputs and this set of
+//! pairs are Stockfish's idea, which Reckless, PlentyChess and others use too.
 //!
 //! The search records, at every move, only the raw changes of the threat set
 //! (`Delta`: two pieces, two squares, added or removed), independent of any

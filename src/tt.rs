@@ -331,6 +331,11 @@ impl TT {
 
     /// Measurement only: a cut that the search takes without a store.
     pub fn note_cut(&self, hash: u64, score: i32, depth: i32, ply: usize) {
+        if *BESIDE_MODE & 32 != 0 {
+            let hash = hash ^ self.salt.load(Relaxed);
+            let data = pack(Move::NONE, score_to_tt(score, ply), NO_SCORE, depth, BOUND_LOWER, false, self.age.load(Relaxed));
+            self.keep_beside(self.bucket(hash), hash, data);
+        }
         if let Some(t) = &self.shadow {
             t.put_side(hash ^ TT::LOWER_SIDE ^ 0x77, score_to_tt(score, ply), depth, BOUND_LOWER);
         }

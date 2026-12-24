@@ -417,7 +417,7 @@ params! {
     f_r_alarm = 0, 0, 1;
     // Half a ply less for quiets that leave the piece hanging that refuted another.
     f_r_answer = 0, 0, 1;
-    // Half a ply less while the best of five or more moves is far below alpha.
+    // Half a ply less while the best of four or more moves is far below alpha.
     f_r_far_best = 0, 0, 1;
     // Half a ply back for the second late quiet of a plan that improves.
     f_r_two_late = 0, 0, 1;
@@ -509,7 +509,7 @@ params! {
     f_n_corr_draw = 0, 0, 1;
     // A null move that beats beta hands up half of its lead.
     f_n_null_half = 0, 0, 1;
-    // Ahead and long without progress, captures and pawn moves get a ply more.
+    // Ahead and long without progress, captures and pawn moves are spared a ply less.
     f_n_progress = 0, 0, 1;
     // After a fail low the root looks only below the bound that failed.
     f_n_root_below = 0, 0, 1;
@@ -587,8 +587,8 @@ params! {
     // A draw is worth a little less to the side the root score favours: its
     // lead is a fact about the game that one line's evaluation can miss.
     f_s_draw = 0, 0, 1;
-    // Both sides have a passed pawn and few pieces: its steps get a ply more,
-    // because one tempo decides such a race and the evaluation cannot count it.
+    // Both sides have a passed pawn and few pieces: its steps are spared a ply
+    // less, as one tempo decides such a race and the evaluation cannot count it.
     f_s_race = 0, 0, 1;
     // Far from level, a later move takes over the line only if it is better by
     // a fiftieth of the score: less than that does not change the game.
@@ -680,7 +680,9 @@ params! {
     f_z_blind_ply = 0, 0, 1;
     // A refuted node does not take the variation mark of its parent.
     f_z_mark = 0, 0, 1;
-    // Fractions of a ply are rounded, not drawn by lot.
+    // Fractions of a ply are rounded, not drawn by lot. What shifts a first or a
+    // main-line move by less than half a ply (`f_x_lead`, `_near`, `_check`,
+    // `f_x_line_alone`, `_far`, `f_m_*`) then does nothing.
     f_z_round = 0, 0, 1;
     // No ply more or less for a node because its move was spared much.
     f_z_hindsight = 0, 0, 1;
@@ -700,8 +702,8 @@ params! {
     // quiet piece move is searched half a ply less: such positions are mostly
     // reached by a shorter way as well.
     f_d_idle_line = 0, 0, 1;
-    // A pawn past the middle whose way to promotion is empty and attacked
-    // nowhere gets a ply more for its next step.
+    // The step of a pawn past the middle whose way to promotion is empty and
+    // attacked nowhere is spared a ply less; one searched in full stays so.
     f_d_free_road = 0, 0, 1;
     // A side that can only move its king may have to spoil its position, so
     // being ahead is no reason to leave the node early.

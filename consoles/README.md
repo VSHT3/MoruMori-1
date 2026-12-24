@@ -16,7 +16,14 @@ on a console that has been opened for it, or in an emulator (PPSSPP, Azahar).
   Every model has the room, the first one too: the network is 18 MB, that
   console leaves 24 MB to a program and lends another 4. It looks at about
   2,700 positions a second.
-- **3DS**: copy the file to `3ds/` on the SD card.
+- **3DS**: copy the file to `3ds/` on the SD card. The first model has the room
+  as well. About 2,400 positions a second in the emulator, which does not tell
+  the faster New 3DS from the old one.
+
+Tried in the emulators only, on both models of each: a game by the buttons,
+taking a move back, and `Bench` 6 with the 36348 positions it has everywhere.
+Nobody has started either file on a real console yet, and the stylus has not
+been tried.
 
 In the menu you choose your colour and how long the engine may think. While it
 thinks, the cancel button makes it move at once. `Bench` counts the positions

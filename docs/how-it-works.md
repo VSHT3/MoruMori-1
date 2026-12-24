@@ -102,7 +102,11 @@ a short rule instead (`src/eval.rs`).
 | `src/threats.rs`, `src/pawn_pairs.rs`, `src/nnue_threats.rs` | the threat and pawn-pair inputs and how they are kept up to date |
 | `src/eval.rs` | the hand-written evaluation |
 | `src/datagen.rs`, `train/train.py` | self-play games for training, and the trainer |
-| `src/tests.rs`, `tests/uci.rs` | the tests |
+| `src/relabel.rs`, `src/journal.rs` | searching recorded positions again, the log of finished games |
+| `src/bench.rs`, `src/review.rs` | the fixed test search, the look for our own mistakes in a match |
+| `src/cpu.rs` | the message on a processor that is too old for the build |
+| `src/tests.rs`, `src/chess960_tests.rs`, `tests/uci.rs` | the tests |
+| `src/slow.rs` | the rules of chess a second time, simple and slow, for the tests to compare with |
 | `build.rs` | builds the engine for the shape of the bundled network |
 
 A good way in is `src/position.rs`, then `search` and `qsearch` in

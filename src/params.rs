@@ -312,6 +312,66 @@ params! {
     f_blind_ply = 1, 0, 1;
     // Quiescence never drops a recapture for futility.
     f_qs_recapture = 0, 0, 1;
+
+    // ----- Rules on trial: what several threads do for each other -----
+    // Of a helper's deeper nodes 85% are positions no other thread looked at,
+    // and most of them never help the answer. So helpers look, on purpose,
+    // where the main thread is likely to be wrong, and leave what they find in
+    // the hash table. None of this concerns a thread that is alone.
+    //
+    // Parts, an iteration long. The main thread knows its best move well and
+    // all others only from reduced looks: one helper searches the root without
+    // that move, so that the second best has a full search to show.
+    f_h_second = 0, 0, 1, 1.0;
+    // A move is lost by the reply that was overlooked: one helper searches the
+    // main thread's best move alone, leaves no reply to it out and gives each
+    // a ply more.
+    f_h_replies = 0, 0, 1, 1.0;
+    // A line is judged by its end, the part searched least: one helper first
+    // walks the main thread's line from its end back to the root, half a ply
+    // deeper for each ply ahead.
+    f_h_back = 0, 0, 1, 1.0;
+    // Questions that do not wait. When the main thread's best move fails low it
+    // is busy with that move for long: every other helper drops its iteration
+    // and searches the other moves at that depth, the answer needed next.
+    f_h_rescue = 0, 0, 1, 1.0;
+    // A move is given up for one refutation, seen at one depth: one helper
+    // searches the move just dropped alone and a ply deeper.
+    f_h_dropped = 0, 0, 1, 1.0;
+    // Characters, for good. What all threads leave out nobody finds: the first
+    // helper tries twice as many late quiets where a node is or was on a
+    // principal variation, ...
+    f_h_wide = 0, 0, 1, 1.0;
+    // ... and in quiescence, whose results the main thread takes at their word,
+    // calls a capture hopeless only at twice the margin.
+    f_h_leaves = 0, 0, 1, 1.0;
+    // A cut by a null move leaves no trace in the hash table, so all threads
+    // repeat its error: the second helper does without in the first third of
+    // the tree, ...
+    f_h_no_pass = 0, 0, 1, 1.0;
+    // ... and searches three times as much deeper where the network has lately
+    // been wrong.
+    f_h_doubt = 0, 0, 1, 1.0;
+    // The third helper runs ahead: late moves half a ply less. What refutes a
+    // move counts in full, for a second look has seen it; that nothing does
+    // counts a ply less.
+    f_h_scout = 0, 0, 1, 1.0;
+    // Late root moves are shared out: each has one helper that spares it a ply
+    // less, so that no move is seen only by reduced looks.
+    f_h_share = 0, 0, 1, 1.0;
+    // Results shallower than the main thread's depth are of no use to it: a
+    // helper that fell behind goes on at that depth.
+    f_h_abreast = 0, 0, 1, 1.0;
+    // A helper's cutoff does not replace the hash move of a much deeper result:
+    // it comes later, but from another tree, and knows less.
+    f_h_keep_move = 0, 0, 1, 1.0;
+    // The main thread searches in full a root move that a helper has lately
+    // found to be the best, or better than the main thread's: it is worth more
+    // than a reduced look, and most of its tree is in the hash table.
+    f_h_proposal = 0, 0, 1, 1.0;
+    // After the answer, what each thread has learned of the network's errors
+    // goes to all: an entry moves by the mean step of the threads that moved it.
+    f_h_pool = 0, 0, 1, 1.0;
 }
 
 #[cfg(feature = "tune")]

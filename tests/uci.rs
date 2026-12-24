@@ -468,3 +468,24 @@ fn interrupted_searches() {
     }
     groups(&app.ask("go depth 4", "bestmove"), 3);
 }
+
+/// The rules for what threads do for each other say nothing to one alone.
+#[cfg(feature = "tune")]
+#[test]
+fn helper_rules_leave_one_thread_alone() {
+    let mut app = App::start();
+    let switches: Vec<String> = app
+        .ask("uci", "uciok")
+        .iter()
+        .filter_map(|l| field(l, "name").filter(|n| n.starts_with("f_h_")).map(str::to_string))
+        .collect();
+    assert_eq!(switches.len(), 15);
+    let mut nodes = |value: usize| {
+        for name in &switches {
+            app.send(&format!("setoption name {name} value {value}"));
+        }
+        let heard = app.ask("ucinewgame\nposition startpos moves d2d4 g8f6\ngo depth 12", "bestmove");
+        number(&heard[heard.len() - 2], "nodes")
+    };
+    assert_eq!(nodes(0), nodes(1));
+}

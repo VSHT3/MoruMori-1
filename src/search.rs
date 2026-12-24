@@ -22,7 +22,7 @@ use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
 use crate::types::*;
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU16, AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
 /// One ply in the units effort is counted in.
@@ -85,6 +85,7 @@ pub struct Shared {
     pub nodes: Vec<AtomicU64>,
     /// When the opponent played the move a `Limits::ponder` search expects.
     pub hit: Mutex<Option<Instant>>,
+    guide: Guide,
 }
 
 impl Shared {
@@ -94,11 +95,121 @@ impl Shared {
             stop: AtomicBool::new(false),
             nodes: (0..threads).map(|_| AtomicU64::new(0)).collect(),
             hit: Mutex::new(None),
+            guide: Guide::new(threads),
         })
     }
     pub fn total_nodes(&self) -> u64 {
         self.nodes.iter().map(|n| n.load(Relaxed)).sum()
     }
+}
+
+/// Plies of the main thread's line that its helpers are told.
+const TOLD: usize = 8;
+/// Below this depth an iteration is over before a helper could be of use.
+const CALL_DEPTH: i32 = 8;
+
+/// What the main thread and its helpers tell each other beside the hash table
+/// (`f_h_*`): numbers that are each true by themselves but need not fit
+/// together, for they are written one by one. Whoever reads a move checks
+/// that it is legal.
+struct Guide {
+    /// The depth of the main thread's iteration, its last score and its line.
+    depth: AtomicI32,
+    score: AtomicI32,
+    line: [AtomicU16; TOLD],
+    /// The best move it gave up last, and how often it has given one up.
+    dropped: AtomicU16,
+    changes: AtomicI32,
+    /// The depth of the iteration that failed low last.
+    low: AtomicI32,
+    /// Each helper's best move, and above it the depth of the iteration.
+    found: Vec<AtomicI32>,
+}
+
+impl Guide {
+    fn new(threads: usize) -> Guide {
+        Guide {
+            depth: AtomicI32::new(0),
+            score: AtomicI32::new(0),
+            line: [const { AtomicU16::new(0) }; TOLD],
+            dropped: AtomicU16::new(0),
+            changes: AtomicI32::new(0),
+            low: AtomicI32::new(0),
+            found: (0..threads).map(|_| AtomicI32::new(0)).collect(),
+        }
+    }
+
+    /// For a new search, before its threads start.
+    fn clear(&self) {
+        for n in [&self.depth, &self.score, &self.changes, &self.low].into_iter().chain(&self.found) {
+            n.store(0, Relaxed);
+        }
+        self.dropped.store(0, Relaxed);
+        self.line.iter().for_each(|m| m.store(0, Relaxed));
+    }
+
+    /// The main thread has a new line.
+    fn tell(&self, line: &[Move], score: i32) {
+        let before = self.best();
+        for (i, m) in self.line.iter().enumerate() {
+            m.store(line.get(i).map_or(0, |m| m.0), Relaxed);
+        }
+        self.score.store(score, Relaxed);
+        if before != self.best() && !before.is_none() && self.depth.load(Relaxed) >= CALL_DEPTH {
+            self.dropped.store(before.0, Relaxed);
+            self.changes.fetch_add(1, Relaxed);
+        }
+    }
+
+    /// The main thread's iteration has failed low.
+    fn failed_low(&self, score: i32) {
+        self.score.store(score, Relaxed);
+        let depth = self.depth.load(Relaxed);
+        if depth >= CALL_DEPTH {
+            self.low.store(depth, Relaxed);
+        }
+    }
+
+    fn best(&self) -> Move {
+        Move(self.line[0].load(Relaxed))
+    }
+
+    /// Changes whenever a helper may be needed at once.
+    fn calls(&self) -> (i32, i32) {
+        (self.low.load(Relaxed), self.changes.load(Relaxed))
+    }
+
+    /// Helper `id` holds `mv` for the best at this depth.
+    fn propose(&self, id: usize, mv: Move, depth: i32) {
+        self.found[id].store(depth << 16 | mv.0 as i32, Relaxed);
+    }
+
+    /// A helper held `mv` for the best at this depth or up to two plies before.
+    fn proposed(&self, mv: Move, depth: i32) -> bool {
+        self.found.iter().map(|f| f.load(Relaxed)).any(|f| f as u16 == mv.0 && f >> 16 >= depth - 2)
+    }
+}
+
+/// How a helper differs from the main thread at every node (`Worker::role`).
+const THOROUGH: usize = 1;
+const DOUBTER: usize = 2;
+const SCOUT: usize = 3;
+
+/// What a helper does in an iteration.
+#[derive(Clone, Copy, PartialEq)]
+enum Job {
+    /// The search the main thread does.
+    Same,
+    /// The root without the main thread's best move.
+    Second,
+    /// The replies to that move.
+    Replies,
+    /// Its line from the end to the root.
+    Back,
+    /// Its best move has failed low: the other moves at that depth.
+    Rescue,
+    /// The move it has given up.
+    Dropped,
 }
 
 #[derive(Clone, Default)]
@@ -316,6 +427,20 @@ pub struct Worker {
     barred: Vec<Move>,
     /// The root move to try first while some are barred.
     first: Move,
+    /// `THOROUGH`, `DOUBTER` or `SCOUT` in turn, 0 for the main thread.
+    role: usize,
+    /// There are helpers, and all threads want one line: `Shared::guide` is used.
+    guided: bool,
+    /// The calls (`Guide::calls`) this helper has answered, and whether it has
+    /// stopped only for a new one.
+    heard: (i32, i32),
+    recalled: bool,
+    /// `Job::Replies`: every move at the first ply is searched, a ply deeper.
+    every_reply: bool,
+    /// Score and move of the last `Job::Second` or `Job::Rescue`.
+    beside: (i32, Move),
+    /// The main thread's: the correction tables as all threads last had them.
+    pooled: Vec<i16>,
     held: Option<Held>,
     /// The men on the board at the root, if chances are to be shown.
     wdl_men: Option<u32>,
@@ -900,6 +1025,13 @@ impl Worker {
             root_pv: Vec::with_capacity(PV_W),
             barred: Vec::new(),
             first: Move::NONE,
+            role: if id == 0 { 0 } else { (id - 1) % 3 + 1 },
+            guided: false,
+            heard: (0, 0),
+            recalled: false,
+            every_reply: false,
+            beside: (0, Move::NONE),
+            pooled: Vec::new(),
             held: None,
             wdl_men: None,
             start: Instant::now(),
@@ -917,6 +1049,7 @@ impl Worker {
         self.hist.capt.fill(0);
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
+        self.pooled.clear();
     }
 
     pub fn forget_network(&mut self) {
@@ -1066,6 +1199,8 @@ impl Worker {
         {
             self.sh.stop.store(true, Relaxed);
             self.stopped = true;
+        } else if self.id != 0 && self.guided && self.call(self.sh.guide.calls()).is_some() {
+            (self.stopped, self.recalled) = (true, true);
         }
     }
 
@@ -1287,7 +1422,8 @@ impl Worker {
         let mut picker = Picker::new(tt_move, Move::NONE, true);
         let mut best_move = Move::NONE;
         let mut tried = 0;
-        let futility = static_eval + qs_fut();
+        let wary = f_h_leaves() != 0 && self.role == THOROUGH;
+        let futility = static_eval + qs_fut() * (1 + wary as i32);
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self, at.as_ref()) {
             if !pos.is_legal(mv) {
@@ -1599,6 +1735,7 @@ impl Worker {
                 && pos.has_non_pawn_material(pos.stm)
                 && ply >= self.nmp_min_ply
                 && beta > -MATE_IN_MAX
+                && !(f_h_no_pass() != 0 && self.role == DOUBTER && ply as i32 * 3 < self.root_depth)
             {
                 let r = nmp_base() + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(3 * PLY);
                 let left = depth - r / PLY;
@@ -1733,6 +1870,9 @@ impl Worker {
         node += eff_worse() * !improving as i32;
         node -= eff_trend() * trend.clamp(-256, 256) / 128;
         node -= eff_doubt() * doubt / 32;
+        if f_h_doubt() != 0 && self.role == DOUBTER {
+            node -= eff_doubt() * doubt / 16;
+        }
         if !in_check && alpha.abs() < MATE_IN_MAX {
             node += eff_behind() * (alpha - static_eval).clamp(-256, 512) / 256;
         }
@@ -1760,7 +1900,9 @@ impl Worker {
         let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
         let few = if former_pv { few * lmp_mark() / 100 } else { few };
         let few = if improving { few } else { few * lmp_worse() / 100 };
-        let prunable = !root && pos.has_non_pawn_material(pos.stm);
+        let few = if f_h_wide() != 0 && former_pv && self.role == THOROUGH { few * 2 } else { few };
+        let every = f_h_replies() != 0 && self.every_reply && ply == 1;
+        let prunable = !root && !every && pos.has_non_pawn_material(pos.stm);
 
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self, Some(&at)) {
@@ -1880,11 +2022,20 @@ impl Worker {
                 // Late moves are all about equally unlikely: past the first
                 // dozen the number says little more.
                 spared -= eff_many() * (seen as i32 - 12).clamp(0, 32);
+                if f_h_scout() != 0 && self.role == SCOUT && !pv_node {
+                    spared += PLY / 2;
+                }
                 // On a principal variation, now or before, only a share of
                 // what speaks against a move counts.
                 if spared > 0 {
                     let kept = eff_pv_share() * pv_node as i32 + eff_ttpv_share() * (former_pv && !pv_node) as i32;
                     spared -= spared * kept / 128;
+                }
+                if every || f_h_share() != 0 && root && self.id != 0 && seen % (self.sh.nodes.len() - 1) == self.id - 1 {
+                    spared -= PLY;
+                }
+                if f_h_proposal() != 0 && root && self.id == 0 && self.sh.guide.proposed(mv, self.root_depth) {
+                    spared = spared.min(0);
                 }
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
@@ -1932,6 +2083,9 @@ impl Worker {
                         self.root_score = score;
                         self.root_pv.clear();
                         self.root_pv.extend_from_slice(&self.pv[..self.pv_len[0]]);
+                        if self.id == 0 && self.guided {
+                            self.sh.guide.tell(&self.root_pv, score);
+                        }
                     }
                     if score >= beta {
                         break;
@@ -2025,7 +2179,14 @@ impl Worker {
             };
             // A refuted move of a principal-variation node belongs to it.
             let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
-            self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, depth, bound, keep_pv, ply);
+            // `TT::store` leaves such a result out but for its move.
+            let hint = f_h_keep_move() != 0
+                && self.id != 0
+                && bound != BOUND_EXACT
+                && entry.is_some_and(|e| e.depth >= depth + 4 + 2 * keep_pv as i32);
+            let told = if hint { Move::NONE } else { best_move };
+            let sure = depth - (f_h_scout() != 0 && self.role == SCOUT && bound == BOUND_UPPER) as i32;
+            self.sh.tt.store(pos.table_key(), told, best_score, raw_eval, sure, bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.
             if !in_check
@@ -2067,6 +2228,9 @@ impl Worker {
                 return v;
             }
             if v <= alpha {
+                if self.id == 0 && self.guided {
+                    self.sh.guide.failed_low(v);
+                }
                 beta = (alpha + beta) / 2;
                 alpha = (v - delta).max(-INF);
                 reduction = 0;
@@ -2113,6 +2277,135 @@ impl Worker {
         lines.append(&mut old);
     }
 
+    /// What the main thread needs from this helper at once, if `calls` says
+    /// more than was heard.
+    fn call(&self, calls: (i32, i32)) -> Option<Job> {
+        if f_h_rescue() != 0 && self.id % 2 == 1 && calls.0 != self.heard.0 {
+            Some(Job::Rescue)
+        } else if f_h_dropped() != 0 && self.id == 2.min(self.sh.nodes.len() - 1) && calls.1 != self.heard.1 {
+            Some(Job::Dropped)
+        } else {
+            None
+        }
+    }
+
+    /// This helper's part in the iteration `depth`. The first three helpers
+    /// have one each, or take turns if they are fewer; a helper that is alone
+    /// also takes its turn at the main thread's search.
+    fn part(&self, depth: i32) -> Job {
+        let helpers = (self.sh.nodes.len() - 1).min(3);
+        let (mut mine, mut n) = ([Job::Same; 4], 0);
+        let parts = [(f_h_second(), Job::Second), (f_h_replies(), Job::Replies), (f_h_back(), Job::Back)];
+        for (i, (on, job)) in parts.into_iter().enumerate() {
+            if on != 0 && i % helpers + 1 == self.id {
+                mine[n] = job;
+                n += 1;
+            }
+        }
+        mine[depth as usize % (n + (helpers == 1) as usize).max(1)]
+    }
+
+    /// One iteration of a helper: its part, and before that whatever the main
+    /// thread needs at once, for which it also drops what it has begun.
+    /// `guess` and `best` are those of its last search of the whole root, and
+    /// stand unless this is one.
+    fn assist(&mut self, pos: &Position, depth: i32, guess: i32, best: Move) -> i32 {
+        loop {
+            let calls = self.sh.guide.calls();
+            let urgent = self.call(calls);
+            self.heard = calls;
+            let score = self.work(urgent.unwrap_or_else(|| self.part(depth)), pos, depth, guess, best);
+            if self.recalled {
+                // A stop that came meanwhile is seen at the next check.
+                (self.recalled, self.stopped) = (false, false);
+            } else if self.stopped || urgent.is_none() {
+                return score;
+            }
+        }
+    }
+
+    fn work(&mut self, job: Job, pos: &Position, depth: i32, guess: i32, best: Move) -> i32 {
+        let guide = &self.sh.guide;
+        let (now, score) = (guide.depth.load(Relaxed), guide.score.load(Relaxed));
+        let mv = if job == Job::Dropped { Move(guide.dropped.load(Relaxed)) } else { guide.best() };
+        let mut others = Vec::new();
+        if job != Job::Same {
+            let legal = pos.legal_moves();
+            others.extend(legal.as_slice().iter().copied().filter(|m| !self.barred.contains(m)));
+        }
+        // The main thread may not have told anything yet.
+        let known = others.contains(&mv);
+        others.retain(|&m| m != mv);
+        let barred = self.barred.len();
+        match job {
+            Job::Second | Job::Rescue if known && !others.is_empty() => {
+                let (mut guess, mut first) = self.beside;
+                self.root_depth = depth;
+                if job == Job::Rescue {
+                    (self.root_depth, guess) = (now, score);
+                }
+                if first == mv {
+                    first = Move::NONE;
+                }
+                self.barred.push(mv);
+                let v = self.aspire(pos, self.root_depth, guess, first);
+                if !self.stopped {
+                    self.beside = (v, self.root_best);
+                    if v > self.sh.guide.score.load(Relaxed) {
+                        self.sh.guide.propose(self.id, self.root_best, self.root_depth);
+                    }
+                }
+            }
+            Job::Replies | Job::Dropped if known => {
+                self.root_depth = if job == Job::Dropped { now + 1 } else { depth };
+                self.barred.append(&mut others);
+                self.every_reply = job == Job::Replies;
+                self.aspire(pos, self.root_depth, score, mv);
+                self.every_reply = false;
+            }
+            _ => {
+                self.root_depth = depth;
+                if job == Job::Back {
+                    self.walk_back(pos, depth, score);
+                }
+                let v = self.aspire(pos, depth, guess, best);
+                if !self.stopped {
+                    self.sh.guide.propose(self.id, self.root_best, depth);
+                }
+                return v;
+            }
+        }
+        self.barred.truncate(barred);
+        self.root_best = best;
+        guess
+    }
+
+    /// Search the positions of the main thread's line, whose score is `score`,
+    /// from the last one back to the one after its first move. Each step finds
+    /// what the one before it left in the hash table.
+    fn walk_back(&mut self, pos: &Position, depth: i32, score: i32) {
+        let mut at = [*pos; TOLD + 1];
+        let mut end = 0;
+        while end < TOLD.min(depth as usize / 2) {
+            let (here, mv) = (at[end], Move(self.sh.guide.line[end].load(Relaxed)));
+            if !here.legal_moves().as_slice().contains(&mv) {
+                break;
+            }
+            self.stack[end + SS] =
+                Stack { threats: Danger::new(&here).by_any, former_pv: true, number: 1, ..EMPTY_STACK };
+            at[end + 1] = self.play(&here, mv, end);
+            self.keys.push(here.hash);
+            end += 1;
+        }
+        self.stack[end + SS] = EMPTY_STACK;
+        for ply in (1..=end).rev() {
+            let guess = if ply % 2 == 0 { score } else { -score };
+            let (alpha, beta) = ((guess - 50).max(-INF), (guess + 50).min(INF));
+            self.search(&at[ply], alpha, beta, depth - ply as i32 / 2, ply, false);
+            self.keys.pop();
+        }
+    }
+
     /// Iterative deepening from `pos`. `self.keys` must already hold the
     /// hashes of the earlier game positions.
     pub fn iterate(&mut self, pos: &Position, limits: &Limits) -> SearchResult {
@@ -2122,6 +2415,8 @@ impl Worker {
         self.nodes = 0;
         self.stopped = false;
         self.nmp_min_ply = 0;
+        self.guided = self.sh.nodes.len() > 1 && limits.multi_pv <= 1;
+        (self.heard, self.recalled, self.beside) = ((0, 0), false, (0, Move::NONE));
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
         self.hist.low.fill(0);
         self.null_floor = 0;
@@ -2189,7 +2484,18 @@ impl Worker {
 
         for depth in 1..=max_depth {
             self.root_depth = depth;
-            let score = self.aspire(pos, depth, result.score, result.best);
+            let score = if main || !self.guided {
+                if self.guided {
+                    self.sh.guide.depth.store(depth, Relaxed);
+                }
+                self.aspire(pos, depth, result.score, result.best)
+            } else {
+                // A part serves only at the main thread's depth or beyond.
+                if depth < self.sh.guide.depth.load(Relaxed) && (f_h_abreast() != 0 || self.part(depth) != Job::Same) {
+                    continue;
+                }
+                self.assist(pos, depth, result.score, result.best)
+            };
             debug_assert_eq!(self.keys.len(), game_len);
             // A partly searched iteration still counts if it found a new best move.
             result.best = self.root_best;
@@ -2345,6 +2651,7 @@ fn go_with(workers: &mut [Worker], pos: &Position, limits: &Limits, stack: usize
     for n in &sh.nodes {
         n.store(0, Relaxed);
     }
+    sh.guide.clear();
     let (main, helpers) = workers.split_first_mut().unwrap();
     let result = std::thread::scope(|scope| {
         for h in helpers {
@@ -2372,7 +2679,42 @@ fn go_with(workers: &mut [Worker], pos: &Position, limits: &Limits, stack: usize
         answer(&SearchResult { nodes: sh.total_nodes(), ..result });
         result
     });
+    if f_h_pool() != 0 && workers.len() > 1 {
+        pool_corrections(workers);
+    }
     SearchResult { nodes: sh.total_nodes(), ..result }
+}
+
+/// Give every thread the mean of what the threads have made of each entry of
+/// the correction tables since the last time; those that did not touch it have
+/// no say. The next search waits for this: it has to take few milliseconds.
+fn pool_corrections(workers: &mut [Worker]) {
+    let mut pooled = std::mem::take(&mut workers[0].pooled);
+    pooled.resize(workers[0].hist.corr.len(), 0);
+    const { assert!(CORR_SIZE % 32 == 0) };
+    for (k, old) in pooled.as_chunks_mut::<32>().0.iter_mut().enumerate() {
+        let (mut sum, mut n) = ([0; 32], [0; 32]);
+        for w in workers.iter() {
+            let new = &w.hist.corr.as_chunks::<32>().0[k];
+            for i in 0..32 {
+                let moved = (new[i] != old[i]) as i32;
+                sum[i] += moved * new[i] as i32;
+                n[i] += moved;
+            }
+        }
+        if n == [0; 32] {
+            continue;
+        }
+        for i in 0..32 {
+            if n[i] != 0 {
+                old[i] = (sum[i] / n[i]) as i16;
+            }
+        }
+        for w in workers.iter_mut() {
+            w.hist.corr.as_chunks_mut::<32>().0[k] = *old;
+        }
+    }
+    workers[0].pooled = pooled;
 }
 
 #[cfg(test)]
@@ -2389,6 +2731,71 @@ mod thread_tests {
         // No machine has room for a stack of half its address space.
         let result = go_with(&mut workers, &Position::startpos(), &limits, isize::MAX as usize & !0xFFFF, |_| ());
         assert!(result.depth == 4 && !result.best.is_none());
+    }
+
+    /// A helper after its main thread has told it a line.
+    fn helper(pos: &Position, line: &[&str]) -> Worker {
+        crate::tests::init();
+        let w = Worker::new(1, Shared::new(1, 2));
+        let (mut at, mut moves) = (*pos, Vec::new());
+        for m in line {
+            moves.push(at.parse_move(m).unwrap());
+            at.make(moves[moves.len() - 1]);
+        }
+        w.sh.guide.depth.store(6, Relaxed);
+        w.sh.guide.tell(&moves, 20);
+        w
+    }
+
+    /// Whatever its part, a helper leaves the root as it was: nothing barred,
+    /// no key too many, its own best move and score.
+    #[test]
+    fn a_part_leaves_the_root_alone() {
+        let pos = Position::startpos();
+        let own = pos.parse_move("d2d4").unwrap();
+        let mut w = helper(&pos, &["e2e4", "e7e5", "g1f3"]);
+        w.sh.guide.dropped.store(pos.parse_move("g1f3").unwrap().0, Relaxed);
+        for job in [Job::Second, Job::Replies, Job::Rescue, Job::Dropped] {
+            assert_eq!(w.work(job, &pos, 6, 7, own), 7);
+            assert!(w.root_best == own && w.barred.is_empty() && w.keys.is_empty() && !w.every_reply);
+        }
+        assert!(!w.beside.1.is_none() && w.beside.1 != pos.parse_move("e2e4").unwrap());
+        w.work(Job::Back, &pos, 6, 7, own);
+        assert!(w.barred.is_empty() && w.keys.is_empty());
+    }
+
+    /// The line is searched as far as it is one: a helper may read it while
+    /// the main thread writes it.
+    #[test]
+    fn a_torn_line_ends_early() {
+        let pos = Position::startpos();
+        let mut w = helper(&pos, &["e2e4", "e7e5", "g1f3"]);
+        w.sh.guide.line[2].store(pos.parse_move("e2e4").unwrap().0, Relaxed);
+        w.walk_back(&pos, 8, 20);
+        assert!(w.keys.is_empty());
+        let mut at = pos;
+        for (m, depth) in [("e2e4", 8), ("e7e5", 7)] {
+            at.make(at.parse_move(m).unwrap());
+            assert!(w.sh.tt.probe(at.table_key(), 0).unwrap().depth >= depth - 1, "{m}");
+        }
+    }
+
+    /// An entry follows those threads that changed it, not those that did not.
+    #[test]
+    fn corrections_are_pooled() {
+        let sh = Shared::new(1, 3);
+        let mut workers: Vec<_> = (0..3).map(|id| Worker::new(id, sh.clone())).collect();
+        for (steps, mean) in [([90, 0, 0], 90), ([10, -30, 0], 80), ([0, 0, 0], 80), ([1, 1, -2], 80)] {
+            for (w, step) in workers.iter_mut().zip(steps) {
+                w.hist.corr[77] += step;
+            }
+            pool_corrections(&mut workers);
+            assert!(workers.iter().all(|w| w.hist.corr[77] == mean && w.hist.corr[78] == 0));
+        }
+        workers.iter_mut().for_each(Worker::clear);
+        workers[2].hist.corr[77] = 5;
+        pool_corrections(&mut workers);
+        assert_eq!(workers[0].hist.corr[77], 5);
     }
 }
 

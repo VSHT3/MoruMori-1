@@ -240,6 +240,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Per-move budget `t / 18` instead of `t / 22` | `test/tm-div18` | inconclusive |
 | `tm_drop` 50: time extension after a falling score | `f_tm_fall` | inconclusive |
 | `Move Overhead` 10 against 60 |  | adopted |
+| What the GUI costs, measured and planned with |  | adopted |
 
 **Evaluation network**
 
@@ -2729,6 +2730,41 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   builds of the same `main` give both sides the same value, and against an
   older binary the difference is 20 ms off the remaining time, about 0.3%
   of a move's budget at 5+0.05.
+
+### What the GUI costs, measured and planned with
+
+- Date: 2026-12-24 (Damián's agent).
+- Why: phone apps and network boards take 50 to 300 ms a move from our clock.
+  `Move Overhead` was kept back once, but the increment was planned as if it
+  all arrived: at 60+1 the clock fell to 0.5 s, at 30+0.5 with 300 ms every
+  game was lost on time. Few users know the number to set.
+- What: the cost of a move is the clock told before, plus the increment, less
+  the clock told now, less our time from `go` to `bestmove`; averaged over 20
+  moves, the worst counted as one in 20. Above 10 ms it is taken from the
+  increment, what exceeds the increment is kept back for 60 moves, and a
+  reserve is added: the worst move seen and up to a second, at most a fifth
+  of the clock. Moves taken back, refilled or raised clocks and pondering are
+  left out; clocks rounded to seconds do not count as cost.
+- Measured, real clock, one thread, 16 MB, 200 plies, the cost drawn between
+  half and one and a half of the mean: six clocks with 0 to 600 ms or one
+  second in twenty moves. Lost on time before 26 of 84 games, after 9 of 168,
+  all nine where the cost exceeds the increment and the budget is under a
+  second a move (10+0.1 with 300 and 600 ms, 30+0.5 with 600). Lowest clock
+  with 50 ms or more, those cells aside: before below 0, after 0.95 s.
+- Again with `main` merged in, 44 games on two cloud machines (10+0.1 with 0,
+  50 and 100 ms and a slow second, eight each; 60+1, 30+0.5 and 40/60 with
+  300 ms and a slow second, two each): none lost, lowest clock 0.72 s with a
+  cost, 0.10 s without.
+- Fast GUIs: every limit as before in 36,435 moves of 300 own games
+  (5+0.05 and 40/8, fastchess), highest cost measured 3 ms. So no match.
+  Bench stays 1389273, and so does the speed: cycles on AVX2 -0.24% +/- 0.06
+  plain, +0.02% +/- 0.12 with a profile.
+- For scale: DroidFish on an Android emulator took 7 ms a move in the
+  median, 134 at most (175 moves), a tournament app built from it 6 and 79
+  (119 moves).
+- Verdict: adopted. A first slow second late in a game at 10+0.1 can still
+  lose: until then nothing sets that GUI apart from a fast one.
+- Code: `GuiCost` (uci.rs), `Limits::budget`; `scripts/clock_check.py`.
 
 ## Evaluation network
 

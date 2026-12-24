@@ -302,41 +302,60 @@ fn changed(a: &[u8; 64], b: &[u8; 64]) -> u64 {
     a.iter().zip(b).enumerate().fold(0, |set, (sq, (x, y))| set | ((x != y) as u64) << sq)
 }
 
-/// Bring the cached piece-only accumulator of the view `v` of `persp` in
-/// line with `board`; returns its slot.
+/// The most pieces two boards differ by, in one direction.
+const PIECES: usize = 32;
+
+/// A list of rows, filled up to a length kept beside it.
+type Rows = [MaybeUninit<*const i8>];
+
+/// The piece rows by which the view `v` of `persp` differs between the boards
+/// `was` and `now`: those of `now` to `add` from `na` on, those of `was` to
+/// `sub` from `ns` on, each with room for `PIECES` and one more. Returns the
+/// new lengths.
 #[inline(always)]
-fn sync(net: &Network, cache: &mut [Cached], board: &[u8; 64], persp: usize, v: View) -> usize {
-    let slot = v.slot(persp);
-    let c = &mut cache[slot];
-    let mut diff = changed(&c.board, board);
-    if diff == 0 {
-        return slot;
-    }
-    // Room for a write past the 32 pieces a board has at most.
-    let mut add = [MaybeUninit::<*const i8>::uninit(); 33];
-    let mut sub = [MaybeUninit::<*const i8>::uninit(); 33];
-    let (mut na, mut ns) = (0, 0);
+fn differences(
+    net: &Network,
+    persp: usize,
+    v: View,
+    (was, now): (&[u8; 64], &[u8; 64]),
+    (add, mut na): (&mut Rows, usize),
+    (sub, mut ns): (&mut Rows, usize),
+) -> (usize, usize) {
     let w = |piece: u8, sq: usize| net.ft_weights.as_ptr().wrapping_add(feature(persp, v, piece as usize, sq)).cast::<i8>();
+    let mut diff = changed(was, now);
     while diff != 0 {
         let sq = pop_lsb(&mut diff);
         // Both rows without asking which there is: an empty square's is
         // overwritten by the next.
-        let (was, now) = (c.board[sq], board[sq]);
+        let (was, now) = (was[sq], now[sq]);
         sub[ns].write(w(was, sq));
         ns += (was != NO_PIECE) as usize;
         add[na].write(w(now, sq));
         na += (now != NO_PIECE) as usize;
     }
+    (na, ns)
+}
+
+/// Bring the cached piece-only accumulator `c` of the view `v` of `persp` in
+/// line with `board`.
+#[inline(always)]
+fn sync(net: &Network, c: &mut Cached, board: &[u8; 64], persp: usize, v: View) {
+    let mut add = [MaybeUninit::uninit(); PIECES + 1];
+    let mut sub = [MaybeUninit::uninit(); PIECES + 1];
+    let (na, ns) = differences(net, persp, v, (&c.board, board), (&mut add, 0), (&mut sub, 0));
+    if na + ns == 0 {
+        return;
+    }
     c.board = *board;
     let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
     sparse::add_rows::<0, HIDDEN>(&mut c.vals, add, sub);
-    slot
 }
 
 /// Rebuild one view of `pos`: the cached piece part plus every threat.
 pub(super) fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
     let v = view(persp, pos.king_sq(persp));
-    let slot = sync(net, cache, &pos.board, persp, v);
+    let c = &mut cache[v.slot(persp)];
+    sync(net, c, &pos.board, persp, v);
     let mut active = [0u32; MAX_ACTIVE];
     let n = threats::active(pos, persp, v.flip, &mut active);
     let mut add = [MaybeUninit::<*const i8>::uninit(); MAX_ACTIVE + PAIR_ACTIVE];
@@ -354,14 +373,18 @@ pub(super) fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDE
     };
     count!(REFRESH_ROWS, n);
     let add = unsafe { add[..n].assume_init_ref() };
-    sparse::apply_rows(out, &cache[slot].vals, add, &[], (n, 0));
+    sparse::apply_rows(out, &c.vals, add, &[], (n, 0));
 }
 
 /// The view `v` of `persp` after a king move that changed its bucket from
 /// that of `was` but not its mirror, from `src` before it: `boards` are those
 /// before and after, `add` and `sub` the rows of the move's threat and pair
-/// changes. Those reach only the first THREAT_HIDDEN numbers: the others are
-/// the cache's as they stand.
+/// changes, with room for `PIECES` and one more.
+///
+/// Those reach only the first THREAT_HIDDEN numbers: the others are the
+/// cache's for the new bucket as they stand. So of the old bucket only the
+/// first are needed, and its cache entry, which would have to be brought in
+/// line as a whole, is left as it is: the rows it lacks go into the lists.
 #[inline(never)]
 fn rebucket(
     net: &Network,
@@ -371,16 +394,22 @@ fn rebucket(
     boards: &[[u8; 64]; 2],
     persp: usize,
     (was, v): (View, View),
-    (add, sub): (&[*const i8], &[*const i8]),
+    (add, na): (&mut Rows, usize),
+    (sub, ns): (&mut Rows, usize),
 ) {
     count!(REBUCKETS, 1);
-    let old = sync(net, cache, &boards[0], persp, was);
-    let new = sync(net, cache, &boards[1], persp, v);
-    let (old, new) = (&cache[old].vals, &cache[new].vals);
-    *out = *new;
+    let old = &cache[was.slot(persp)];
+    let (ns, na) = differences(net, persp, was, (&old.board, &boards[0]), (&mut *sub, ns), (&mut *add, na));
+    let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
     for i in 0..THREAT_HIDDEN {
-        out[i] = out[i].wrapping_add(src[i]).wrapping_sub(old[i]);
+        out[i] = src[i].wrapping_sub(old.vals[i]);
     }
+    let new = &mut cache[v.slot(persp)];
+    sync(net, new, &boards[1], persp, v);
+    for i in 0..THREAT_HIDDEN {
+        out[i] = out[i].wrapping_add(new.vals[i]);
+    }
+    out[THREAT_HIDDEN..].copy_from_slice(&new.vals[THREAT_HIDDEN..]);
     sparse::add_rows::<0, THREAT_HIDDEN>(out, add, sub);
 }
 
@@ -462,8 +491,8 @@ impl Accumulators {
         // Lists of rows to add and to take away, and their lengths, which
         // stay in registers.
         const { assert!(N <= 2) };
-        let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + 10]; N];
-        let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + 10]; N];
+        let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + PIECES + 1]; N];
+        let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + PIECES + 1]; N];
         let (mut na, mut ns) = ([0usize; N], [0usize; N]);
         #[cfg(target_feature = "avx2")]
         for k in 0..N {
@@ -516,9 +545,8 @@ impl Accumulators {
             let out = &mut e.vals[persp];
             if e.th.rebucket[persp] {
                 let was = view(persp, before.th.ksq[persp] as usize);
-                let rows = unsafe { (adds[k][..na[k]].assume_init_ref(), subs[k][..ns[k]].assume_init_ref()) };
                 count!(THREAT_ROWS, na[k] + ns[k]);
-                rebucket(net, cache, out, &before.vals[persp], &e.th.boards, persp, (was, v), rows);
+                rebucket(net, cache, out, &before.vals[persp], &e.th.boards, persp, (was, v), (&mut adds[k], na[k]), (&mut subs[k], ns[k]));
                 if let Some((l1, stm)) = &mut fuse {
                     sparse::transform(out, l1, (persp ^ *stm) * (HIDDEN / 2));
                 }

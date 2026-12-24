@@ -23,7 +23,7 @@ build), shuffled by the run's seed, and each shard starts at its own offset.
 Every engine keeps back time for the GUI on each move, as much as its authors
 chose for the lists: 10 to 100 ms. That is little at 60+0.6 and the whole
 increment at 10+0.1, so to compare two clocks give the shorter one the same
-share of it: --tc 10+0.1 --overhead 16.7.
+share of it: --tc 10+0.1 --overhead 16.7. (Viridithas has no such option.)
 
 The opponents are the authors' official linux x86-64 release binaries
 (the AVX2 / x86-64-v3 asset), or, where a release has none, a build at the
@@ -171,7 +171,8 @@ def overhead(a):
                          timeout=60).stdout
     m = re.search(r"option name (Move ?Overhead) type spin default (\d+) min (\d+)", out)
     if not m:
-        sys.exit(f"{a.engine}: no Move Overhead among its options")
+        # Viridithas 20 has no such option: whatever it keeps stays as it is.
+        return
     print(f"option.{m[1]}={max(int(m[3]), round(int(m[2]) * a.percent / 100))}")
 
 

@@ -258,7 +258,6 @@ jobs:
             t=$(date +%s)
             mapfile -t OPP_OPT < <(reserve "opp/engine-$name/engine")
             echo "move overhead: $name ${OPP_OPT[*]:-its own}, cand ${CAND_OPT[*]:-its own}, ctrl ${CTRL_OPT[*]:-its own}"
-            [[ $OVERHEAD == 100 || ( -n ${OPP_OPT[*]} && -n ${CAND_OPT[*]} && -n ${CTRL_OPT[*]} ) ]] || exit 1
             # One gauntlet per opponent: it meets cand and ctrl in turn, each
             # pairing two games on one opening with colours reversed.
             ~/fastchess/fastchess -tournament gauntlet -seeds 1 \

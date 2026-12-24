@@ -150,6 +150,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `f_hands`: several threads play the move most of them stand by |  | rejected |
 | The size of the correction no longer read as doubt: `eff_doubt`, `fut_doubt`, `se_doubt`, `rfp_doubt` at 0 | `test/no-doubt` | rejected |
 | The count of cutoffs starts anew at the root (`2de839d`) |  | adopted |
+| The static evaluation corrected by how the node was reached: place and kind of the last four moves, their |  | rejected |
 | The evaluation of a node leans towards what the network said one and two plies earlier on the path | `exp/path-mean` | inconclusive |
 | A second result for each position in the hash table (`exp/long-think-beside`) | `exp/long-think-count` | rejected |
 | Kept results against new searches of the same node | `exp/long-think-count` | measured |
@@ -218,6 +219,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `main` with G4 and G5 against 0.2.6 (real clock and gauntlet) |  | adopted |
 | "Slow brain": a second, far heavier network at one node in 1,600 (ceiling test) | `test/brain-flow2k`, `test/brain-local2k`, `test/brain-flow20k` | rejected |
 | Which margins are wrong with a network trained on captures (2026-12-22) | `test/capture-aware` | measured |
+| Does the error of the static evaluation follow how the node was reached? (2026-12-24) | `exp/path-mean` | rejected |
 | A near miss is evidence, and what tracing single moves can tell | `tune/v3-A`, `exp/near-miss`, `test/near-hint` | rejected |
 | Eighteen structural switches of the new search in one design | `tune/v3-A` | rejected |
 | Two new searches written as a whole (2026-12-22) | `test/sing-first`, `tune/v3-AB`, `tune/v3-AB-wide`, `tune/v3-A` | adopted |
@@ -240,6 +242,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Time constants in the SPSA tune |  | adopted |
 | When to stop thinking: the share of the nodes and how far the score travels (2026-12-23) | `exp/steep-share`, `time/share-and-range` | adopted |
 | Twelve switches for the clock, for a factorial on the real clock (2026-12-24) | `time/share-and-range`, `time/slow-gui`, `f_k_more`, `f_k_worth`, `f_k_inc` | open |
+| Telling early whether more thinking will change the root move (2026-12-24) | `time/share-and-range`, `f_stop_rule` | rejected |
 | How much time at which point of a game (2026-12-23) | `time/share-and-range`, `test/tm-form98`, `test/tm-main94` | rejected |
 | How a period of 40 moves is shared out (2026-12-23) | `time/share-and-range`, `time/period` | rejected |
 | `f_stop_rule`: when to stop, measured move by move | `exp/stop-rule` | rejected |
@@ -651,6 +654,7 @@ marked *uncertain*.
 | A quiet hash move tried first in quiescence (`exp/v4-own-C`) | **-2.4 +/- 4.9**, node clock 10+0.1 (3,876 games, stopped early at H0; about -1.6 without the lean) | rejected |
 | 0.3.0 without its rule for the worst quiet moves (`test/drop-worst`) | **-0.9 +/- 7.0**, 10+0.1 with the same nodes per millisecond for both (2,000 games) | a measurement: the rule carried nothing we can see |
 | 0.3.0 without its second lesson after a second look (`test/drop-second`) | **-4.0 +/- 6.8**, node clock 10+0.1 (2,000 games) | a measurement: nothing shown |
+| The static evaluation corrected by how the node was reached: place and kind of the last four moves, their history, reduction, losses, checks, null moves (offline, 60,000 nodes) | beyond score, window, node type and what can be won at once it takes +0.9% +/- 0.7 off the squared error near the window (needed: 3%), nothing where nothing can be won; a constant for the mover does not mend verdicts either | rejected before games |
 | The evaluation of a node leans towards what the network said one and two plies earlier on the path (`path_one` 36, `path_two` 24 in 1/128, each difference capped at 40; `exp/path-mean`, 2026-12-24) | +6.0 +/- 7.3 (3,000 games, 25,000 nodes); leaning away (-36, cap 120) -26 +/- 13 (1,002 games, stopped). On played lines the mean of three looks takes 13.7% off the error, inside our tree 0.5% +/- 0.3: moves in the tree are mostly bad ones | inconclusive: free, so a term for the next tuning |
 | A second result for each position in the hash table (`exp/long-think-beside` `7283c44`) | **-4.3 +/- 7.2** at 400,000 nodes a move (2,000 games), 3 to 4% slower, though 0.67 +/- 0.12 ply deeper at equal nodes | rejected |
 | Kept results against new searches of the same node (62,257 lost answers, judged by a third search) | kept wrong 33.0%, new 34.8%, -1.8 +/- 4.1; kept right in 60% of the cases where they differ, whatever their age | a measurement: no reason to trust old entries less |
@@ -2468,6 +2472,57 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   the best net so far is not one. The first constants to tune then:
   `qs_victim` with `qs_fut`, `rfp_margin`, `razor_margin`.
 
+### Does the error of the static evaluation follow how the node was reached? (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent (DatagenReader).
+- What and why: on quiet positions inside the search the evaluation errs almost
+  twice as much as on training rows and rates the mover too low ("What the search
+  evaluates beside what we train on"). Somebody has usually just played a poor
+  move there; the network cannot see that, the search can. New beside
+  `exp/path-mean`, which leans on earlier evaluations, not on the moves.
+- Measured: main `5e305aa` (bench 1389273), 130 own games of `main-line400`
+  played again at 400,000 nodes a move, 60,000 different evaluated nodes. For
+  each: the evaluation with its corrections, window, depth, node type, and for
+  each of the last four moves its place, reduction, history, kind, what it gives
+  up by exchanges, whether it answered a check, and the evaluation before it.
+  Truth: a search of its own, 100,000 nodes, empty tables. Taught on half of the
+  games, read on the other half, both ways. Written before the first sample:
+  dead below 3% of the squared error near the window (within 100), odds of
+  living 20%.
+- Squared error removed near the window (30,010 nodes; in brackets the 19,205
+  where the mover can win nothing by exchanges):
+
+  | Known | Removed |
+  |---|---|
+  | a constant for the mover | 17.5% (5.4%) |
+  | place and kind of the last move | 25.2% (5.7%) |
+  | everything of the path | 33.6% (6.0%) |
+  | score, window, node type; no path | 23.2% (7.4%) |
+  | those and what each side can win at once | 50.8% (7.4%) |
+  | the path on top of the last line | **+0.9 +/- 0.7%** (-0.8 +/- 0.7%); trees +2.2 +/- 0.7% (+1.1 +/- 0.5%) |
+
+- The trap: alone the path looks like a find, and the size does grow with the
+  place of a quiet move (first 9 cp, second 16, third to twentieth 19 to 23, later
+  27). All of it is the window and the capture at hand: after those are known the
+  places stand between -4 and +1 cp. A move that gives up material is worth 130 to
+  190 cp to the opponent only because he can take it, and quiescence does.
+- The control with what can be won was fixed after a trial with 3,000 nodes as
+  truth and before the real truth was read.
+- Null moves -6 +/- 4 cp, king in check +3 +/- 4, both after the control.
+- For decisions (does the truth reach beta?) the path takes 3.6 +/- 0.8% off the
+  log loss in the main search. At 1% mistakes 57.2% instead of 54.4% of the nodes
+  can be called above beta, 7.4 instead of 6.9% below. What can be won at once
+  takes 7.5 +/- 0.7%.
+- The steady 16 cp for the mover on calm nodes is a tail of large misses, not a
+  shift: added as a constant it changes wrong verdicts by -0.3 to +1.0 points out
+  of 14 to 21.
+- Verdict: rejected before games; no switch built.
+- What it leaves: all we know of a calm node near the window together, path
+  included, takes 11% off the error. The rest is in the position.
+- Code: none merged. nimue `~/pathb`: `pathb.patch` against `5e305aa` (`leafscan`,
+  `deepfen`, `fenfacts`), `pathan.py`, `const.py`, the 60,000 nodes with their
+  truths.
+
 ### A near miss is evidence, and what tracing single moves can tell
 
 - Date: 2026-12-23. Alex's agent.
@@ -2650,6 +2705,7 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 | Moves to go: shared among five more moves (two), one move up to five shares (three) but no more than 30% of the clock (half) (`time/period`) | **-2.2 +/- 5.0**, node clock 40 moves in 12 s, repeating (3,648 games, H0); offline +4% to +7% more time | rejected |
 | How much time at which point of a game, clocks with an increment | the plan is within 1% of the best divisor, soft factor and hard limit; the best single change (30% less for the first 8 moves) +2.2% [+0.2, +4.2] more time, held out | nothing to gain (offline) |
 | Twelve switches for the clock (`f_k_*`): how much at which stage, what ends a search early or lets it run on | offline within a few percent of today's plan each; no games yet | open: a factorial of their own on the real clock |
+| Telling early whether more thinking will change the root move | 32 hidden units of the network at the root add nothing to what the search knows; a learned rule closes 1.7% of the gap to perfect knowledge (dead under 10%) | rejected (offline) |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
 
 ### When to stop thinking: the share of the nodes and how far the score travels (2026-12-23)
@@ -2714,6 +2770,8 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   one line in `src/params.rs`: `f_k_more`, `f_k_worth`, `f_k_inc`, `f_k_rest`,
   `f_k_period` (how much), `f_k_nearest`, `f_k_cut`, `f_k_late`, `f_k_trouble`
   (when to stop), `f_k_rival`, `f_k_alone`, `f_k_foreseen` (what tells).
+  `f_k_alone` was taken out the same day, before any match: Damián's side found
+  it too close to another engine. Eleven are left.
 - Where the time goes today: 1,729 real-clock games at 10+0.1 (`clock-real`).
   Against the old rule, today's gives the first five moves 20% more time, moves
   6 to 20 about 9% more, those after the 40th 25 to 40% less, and ends with
@@ -2759,6 +2817,57 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   runner hours. `f_k_period` acts only with moves to go and needs 40 moves in 12
   seconds.
 - Code: `rules/clock`; `rules/clock-gui` is the same on `time/slow-gui`.
+
+### Telling early whether more thinking will change the root move (2026-12-24)
+
+- Date: 2026-12-24. Alexander's agent (ClockRules).
+- What and why: in 62% of our logged positions the move held after 15,000 nodes
+  is still the last one. A clock that knew this would lose almost nothing. Can
+  the network see it? "Second output for the network's own uncertainty" and
+  "Uncertainty head on search-tree nodes" asked how wrong an evaluation is;
+  this asks whether the best move at the root will change, and what that costs.
+- Measured: 11,197 positions of the logs behind `f_stop_rule` and
+  `time/share-and-range` (1.6M nodes, held moves judged by 800,000 nodes each),
+  five folds split by game, 95% by resampling positions. Features: (a) node
+  share, range of the score, nodes; (b) 30 facts the search knows (second move,
+  swings, changes of the lead, correction, legal moves, men, phase, ...); (c)
+  these and the 32 outputs of the network's second layer at the root; (c+) also
+  how those differ after the best and the second move. Small networks, four
+  seeds each.
+- Telling: the move at 100,000 nodes differs from the one at 800,000 in 21.1%,
+  at 0.435% of expected score a move. Area under the curve (0.5 is chance):
+
+  | Known after | Today's rule | (b) | (c) | (c), hidden units shuffled | Hidden units alone |
+  |---|---|---|---|---|---|
+  | 10,000 nodes | 0.678 | 0.727 | 0.721 | 0.719 | 0.582 |
+  | 100,000 nodes | 0.742 | 0.789 | 0.784 | 0.782 | 0.582 |
+
+- As a stopping rule, trained on the loss itself at equal average nodes, no stop
+  before 15,000 nodes; loss in percent of expected score a move:
+
+  | Rule | Loss at 100,000 | Gap closed | Loss at 200,000 | Gap closed |
+  |---|---|---|---|---|
+  | today | 0.357 | 0 | 0.203 | 0 |
+  | the rule before it | 0.397 | -12% | 0.250 | -24% |
+  | (a) learned | 0.341 | +4.4% | 0.195 | +4.3% |
+  | (b) learned | 0.346 | +3.2% | 0.198 | +2.8% |
+  | **(c) learned** | **0.351** | **+1.7%** | **0.205** | **-0.8%** |
+  | (c+) learned | 0.354 | +0.6% | 0.205 | -1.1% |
+  | knows the last move | 0.014 | 100% | 0.007 | 100% |
+
+  None of the learned rules is outside its error. (c) against today at 100,000:
+  +0.006 [-0.016, +0.029], so even the upper end closes under a tenth.
+- The method can find a signal: from a blank start (a) comes back to today's
+  rule (0.344), and a planted hint about the last move, buried in as much noise,
+  closes 20%. Half the data gives the same (b and c: +2.5% and +4.0%).
+- In Elo, by the step from the rule before to today's (0.041 here, about 10 in
+  games): (c) +1.4, between -4 and +7 [inference].
+- Verdict: rejected (offline; the line drawn before was a tenth of the gap).
+  Which move will be overturned is mostly not visible beforehand, neither to the
+  search nor in what the evaluation network holds.
+- Not tested: a network trained for this question from its first layer on, and
+  searches above 1.6M nodes.
+- Data: nimue `~/rootmove`, `~/c1data`.
 
 ### How much time at which point of a game (2026-12-23)
 

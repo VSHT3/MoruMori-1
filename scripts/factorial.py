@@ -67,7 +67,7 @@ class Pairs(spsa.Tuner):
 
     def __init__(self, args, names, book_lines, out):
         self.args, self.names, self.book_lines, self.out = args, names, book_lines, out
-        self.lock, self.stop = threading.Lock(), threading.Event()
+        self.lock, self.stop = threading.RLock(), threading.Event()  # reentrant: see spsa.Tuner
         self.claimed, self.done, self.procs, self.error = 0, 0, set(), None
 
     def next_point(self):

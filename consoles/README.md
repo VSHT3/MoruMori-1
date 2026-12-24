@@ -12,9 +12,10 @@ stylus on the 3DS. The moves and the rules come from the engine itself.
 Each script says at its top what it needs. The files are homebrew: they start
 on a console that has been opened for it, or in an emulator (PPSSPP, Azahar).
 
-- **PSP**: copy the folder `MoruMori-1` to `PSP/GAME/` on the memory stick. It
-  needs a PSP with 64 MB, so a PSP-2000 or later. The network alone is 18 MB,
-  and the first model leaves 24 MB to a program.
+- **PSP**: copy the folder `MoruMori-1` to `PSP/GAME/` on the memory stick.
+  Every model has the room, the first one too: the network is 18 MB, that
+  console leaves 24 MB to a program and lends another 4. It looks at about
+  2,700 positions a second.
 - **3DS**: copy the file to `3ds/` on the SD card.
 
 In the menu you choose your colour and how long the engine may think. While it

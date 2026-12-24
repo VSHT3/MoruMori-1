@@ -301,6 +301,10 @@ pub fn run() {
                 if let Ok(v) = value.parse::<i32>() {
                     if crate::params::set(&name, v) {
                         search::init_tables();
+                        // The shared tables are laid out when they are made.
+                        if name.contains("smp") {
+                            engine.resize(engine.hash_mb, engine.threads);
+                        }
                         continue;
                     }
                 }

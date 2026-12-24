@@ -54,6 +54,10 @@ It should start on
 - computers with a 64-bit ARM processor and UEFI, on one core;
 - virtual machines with UEFI firmware (QEMU with OVMF or AAVMF).
 
+So far it was tried in QEMU only, on no real computer: x86-64 with four cores,
+with and without AVX2 and as a Core 2 of 2006, ARM64 as two processors, each
+with a screen and as text over a serial line.
+
 It does not start on Macs with Apple's own processors, phones, a Raspberry Pi
 without UEFI firmware, PCs that only have the old BIOS, a few tablets whose
 firmware is 32-bit, and wherever Secure Boot is on.

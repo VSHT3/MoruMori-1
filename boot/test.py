@@ -191,13 +191,13 @@ def main():
             computer.wait("Level 4: a blink", 20 * slow)
         for n in range(1, moves + 1):
             computer.type("hint")
-            found = computer.wait(r"Your move.* I would play ([^ ]+)\.|(Checkmate|Stalemate|Draw)", 30 * slow)
+            found = computer.wait(r"^(?=.*Your move).* I would play ([^ ]+)\.|(Checkmate|Stalemate|Draw)", 30 * slow)
             if found[2]:
                 break
             if n == 1:
                 print("a hint on all cores:", re.search(r"depth.* kn/s", computer.look("hint"))[0])
             computer.type(found[1].rstrip("+#"))
-            computer.wait(r"Your move.* I play |Checkmate|Stalemate|Draw", 30 * slow,
+            computer.wait(r"^(?=.*Your move).* I play |Checkmate|Stalemate|Draw", 30 * slow,
                           f"move{n:02}" if n % 10 == 0 or n == 1 else None)
         if moves:
             print(f"played {n} moves:", computer.look("game"))

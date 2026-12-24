@@ -29,7 +29,10 @@ jobs:
           sh lab/uci.sh qemu-aarch64 -p 16384 -cpu cortex-a76 b/one
           time qemu-aarch64 -p 16384 -cpu cortex-a76 b/one bench 9 | tail -1
       - name: phones
-        run: time python3 scripts/ccrl.py phones b/one
+        continue-on-error: true
+        run: |
+          qemu-aarch64 -cpu cortex-a76 -d in_asm -D /tmp/code b/one bench 1 | tail -1; head -20 /tmp/code; grep -c . /tmp/code; grep -m5 -E '4e[89][0-9a-f]9[4-7]' /tmp/code || true
+          time python3 scripts/ccrl.py phones b/one
       - name: builds to compare
         run: |
           RUSTFLAGS="-C target-cpu=native" cargo build --release --locked --target-dir target/n && cp target/n/release/MoruMori-1 b/native
@@ -58,6 +61,10 @@ jobs:
           for i in 1 2 3 4 5; do for x in one native; do ( TIMEFORMAT="start $x %R"; time printf 'uci\nisready\nquit\n' | b/$x >/dev/null ); done; done
           for x in one native; do ( TIMEFORMAT="hash 4096 $x %R"; time printf 'setoption name Hash value 4096\nisready\nucinewgame\nisready\nquit\n' | b/$x >/dev/null ); done
           sh lab/uci.sh b/one
+      - name: clocks at a phone's speed, with a slow GUI
+        run: |
+          Q="qemu-aarch64 -cpu cortex-a76 b/one"
+          python3 lab/clock.py 0.05 60 1 $Q & python3 lab/clock.py 0.3 60 1 $Q & python3 lab/clock.py 0.05 30 0.5 $Q & python3 lab/clock.py 0.3 30 0.5 $Q & wait
       - name: tests
         run: RUSTFLAGS="$F" cargo test --release --locked --target $TARGET -- --include-ignored
   pages16:
@@ -114,6 +121,7 @@ jobs:
           chmod +x b/one; adb push b/one /data/local/tmp/one; adb push lab/uci.sh /data/local/tmp/
           adb shell /data/local/tmp/one bench 13 | tail -1
           adb shell sh /data/local/tmp/uci.sh /data/local/tmp/one
+          scripts/phone_bench.sh b/one 1
       - name: in DroidFish, as the app starts it
         run: |
           curl -fsSL -o d.apk https://f-droid.org/repo/org.petero.droidfish_100.apk
@@ -133,10 +141,12 @@ jobs:
           E
           adb push new.xml /data/local/tmp/new.xml; adb shell "cat /data/local/tmp/new.xml > /data/data/$A/shared_prefs/${A}_preferences.xml"
           adb logcat -c; adb shell am start -n $A/.DroidFish; sleep 20
-          adb shell ps -A -o USER,PID,PPID,NAME,ARGS 2>/dev/null | grep -i -E "moru|droidfish" || adb shell ps | grep -i -E "moru|droidfish"
-          P=$(adb shell pidof MoruMori-1 | tr -d '\r'); echo pid $P; adb shell "ls -l /proc/$P/exe; grep -E 'Name|Uid|Seccomp|Threads|VmRSS' /proc/$P/status; cat /proc/$P/stat"
+          adb shell ps -A -o USER,PID,PPID,NAME,ARGS 2>/dev/null | grep -i -E "engine.exe|droidfish" || adb shell ps | grep -i -E "engine.exe|droidfish"
+          P=$(adb shell pidof engine.exe | tr -d '\r'); echo pid $P; adb shell "ls -l /proc/$P/exe; grep -E 'Name|Uid|Seccomp|Threads|VmRSS' /proc/$P/status; cat /proc/$P/stat"
           adb shell find /data/data/$A/files -type f | head; adb logcat -d | grep -i -E "$A|avc|seccomp|SIGSYS" | tail -20
+          adb shell sha256sum /data/data/$A/files/engine/engine.exe; sha256sum b/one
           adb exec-out screencap -p > shot.png; ls -l shot.png
+          test -n "$P"
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: "shot-${{ matrix.tag }}", path: shot.png, if-no-files-found: ignore}

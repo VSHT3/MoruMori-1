@@ -179,7 +179,9 @@ def phones(executable):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / 'code'
             run(*qemu, '-d', 'in_asm', '-D', str(log), executable, 'bench', '1')
-            check(bool(re.search(r'\bsdot\b', log.read_text())) == dots, f'{cpu}: dot products used: {not dots}')
+            # SDOT by its encoding: not every disassembler knows its name.
+            used = bool(re.search(r'\b4e[89][0-9a-f]9[4-7][0-9a-f]{2}\b', log.read_text()))
+            check(used == dots, f'{cpu}: dot products used: {used}')
 
 
 def speed(folder, rounds):

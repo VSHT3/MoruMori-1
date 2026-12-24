@@ -1312,16 +1312,24 @@ impl Worker {
 
         let (raw_eval, static_eval);
         let mut best;
+        // In check: the least a move has to bring for the rest to be left out.
+        let mut enough = -INF;
         if in_check {
             raw_eval = NO_SCORE;
             static_eval = NO_SCORE;
             best = -INF;
+            let before = self.stack[ply + SS - 1].static_eval;
+            if before != NO_SCORE {
+                enough = -before - qs_unseen();
+            }
+            self.stack[ply + SS].static_eval = NO_SCORE;
         } else {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => self.evaluate(pos, ply),
             };
             static_eval = self.adjusted(pos, raw_eval, self.correction(pos, ply));
+            self.stack[ply + SS].static_eval = static_eval;
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
             if best >= beta {
                 if best.abs() < MATE_IN_MAX {
@@ -1352,7 +1360,7 @@ impl Worker {
             if best > -MATE_IN_MAX {
                 if in_check {
                     // One sound evasion found: quiet alternatives rarely matter.
-                    if !mv.is_noisy() && tried >= 2 {
+                    if !mv.is_noisy() && tried >= 2 && best >= enough {
                         break;
                     }
                 } else {
@@ -1616,6 +1624,15 @@ impl Worker {
             if before == NO_SCORE { 1 } else { static_eval - before }
         };
         let improving = trend > 0;
+        // What the evaluation promises the side to move; in check, what it did
+        // before the checking move.
+        let promise = if !in_check {
+            static_eval
+        } else if previous.static_eval != NO_SCORE {
+            -previous.static_eval
+        } else {
+            -INF
+        };
 
         self.stack[s + 1].killer = Move::NONE;
         self.stack[s + 1].excluded = Move::NONE;
@@ -1928,7 +1945,14 @@ impl Worker {
             }
             seen += 1;
             let quiet = !mv.is_noisy();
-            let crowd = if f_v_joint() != 0 { seen as f32 >= tolerance * few.max(1) as f32 } else { seen as i32 > few };
+            // Moves are left out on the evaluation's promise. How far the best
+            // of those searched so far fell short of it says how much there is
+            // here that it does not see, a hanging piece above all: then "nothing
+            // works" has to be shown, not assumed after two moves.
+            let unseen = if best_score <= -MATE_IN_MAX { 0 } else { (promise - best_score).max(0) };
+            let again = if unseen_count() > 0 { (few * unseen / unseen_count()).min(few * unseen_most()) } else { 0 };
+            let room = few + again;
+            let crowd = if f_v_joint() != 0 { seen as f32 >= tolerance * room.max(1) as f32 } else { seen as i32 > room };
             if quiet && crowd && prunable && best_score > -MATE_IN_MAX {
                 picker.skip_quiets = true;
                 continue;
@@ -1973,7 +1997,7 @@ impl Worker {
                     let left = reach.max(PLY / 8) as f32 / PLY as f32;
                     let hopeful = in_check || checks || alpha >= MATE_IN_MAX;
                     if quiet {
-                        let mut used = seen as f32 / few.max(1) as f32;
+                        let mut used = seen as f32 / room.max(1) as f32;
                         if !hopeful {
                             let gap = (alpha - static_eval - fut_base() - fut_doubt() * doubt / 64).max(0);
                             let share = gap as f32 / (fut_mult() as f32 * left);
@@ -1983,7 +2007,7 @@ impl Worker {
                                 continue;
                             }
                         }
-                        let share = (-hist - hist_spare()).max(0) as f32 / (hist_prune() as f32 * left);
+                        let share = (-hist - hist_spare() - unseen_hist() * unseen).max(0) as f32 / (hist_prune() as f32 * left);
                         used += share * share;
                         if used >= tolerance {
                             continue;
@@ -2019,7 +2043,7 @@ impl Worker {
                             continue;
                         }
                     }
-                    if hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() {
+                    if hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - unseen_hist() * unseen {
                         continue;
                     }
                     // Likely to be searched: ask for its hash entry.

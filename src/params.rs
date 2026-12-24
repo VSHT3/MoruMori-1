@@ -234,6 +234,13 @@ params! {
     lmp_base = 3, 0, 12, 0.7;
     lmp_mul = 136, 40, 250, 8.0;
     lmp_worse = 51, 25, 100, 4.0;
+    // These rules rest on the evaluation. Where the moves already searched came
+    // out below it, there is something it does not see: every so many centipawns
+    // let as many late quiets again be tried, up to so many times as many, ...
+    unseen_count = 25, 0, 400, 5.0;
+    unseen_most = 8, 0, 24, 1.0;
+    // ... and a bad history excuses less, by this for each centipawn.
+    unseen_hist = 200, 0, 800, 25.0;
     // History below -(w per ply of effort + spare).
     hist_prune = 4456, 500, 10000, 350.0;
     hist_spare = 4840, 0, 20000, 700.0;
@@ -294,6 +301,9 @@ params! {
     qs_see = 0, -150, 100, 9.0;
     // Captures tried before the rest, except recaptures, are left out.
     qs_moves = 3, 1, 12, 0.6;
+    // In check two moves are enough, unless they came out further than this
+    // below the evaluation before the check.
+    qs_unseen = 50, 0, 600, 15.0;
     // Percent of a stand-pat lead over beta that is kept.
     qs_keep = 75, 0, 100, 6.0;
 

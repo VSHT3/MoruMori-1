@@ -5103,7 +5103,8 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   | x1, 0.04 (v3A, v3B) | +3.3 | +3.2 | +2.6 | +2.5 | +1.7 |
   | x1, 0.08 (v3C) | +6.3 | +5.2 | +4.0 | +3.7 | +2.4 |
   | x1, 0.16 | +10.8 | +7.9 | +5.0 | +4.5 | +2.1 |
-  | **x3, 0.08** | +35.2 | +19.1 | +9.2 | +8.1 | +6.2 |
+  | **x3, 0.04** | +22.9 | +16.2 | +9.3 | +7.7 | +5.8 |
+  | x3, 0.08 | +35.2 | +19.1 | +9.2 | +8.1 | +6.2 |
   | x4, 0.08 | +45.8 | +19.8 | +8.8 | +8.8 | +6.5 |
   | x5, 0.16 | +49.4 | +18.1 | -256.9 | +5.5 | -3.4 |
 
@@ -5113,10 +5114,13 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   breaks at a certain value, and its first column is hardly to be believed.
 - Holding the values still and jumping once at the end is worse: with
   constants that pull together it loses up to 170 Elo.
-- Verdict: open. `scripts/gha_spsa.py` now takes `--steps 3 --r-end 0.08` by
+- `r_end` 0.04 or 0.08? With 100 constants of which 40 have a slope (0.25 rms)
+  0.04 is better at every curvature from 0.12 up (+2.4 against -0.5 at 0.24).
+  Constants without a slope cost little then, so a list may be long.
+- Verdict: open. `scripts/gha_spsa.py` now takes `--steps 3 --r-end 0.04` by
   default; the next tune decides, at the same number of games.
 - Code: `tools/spsa-steps`; the counts and the model on Nimue, `~/longtune`
-  (`an2.py`, `simtune.py`, `sim2.py`, `sim3.py`).
+  (`an2.py`, `simtune.py`, `sim2.py` to `sim4.py`).
 
 ### Reduction weights between whole plies (rounding by the child's hash)
 

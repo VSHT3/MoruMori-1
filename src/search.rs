@@ -2976,7 +2976,7 @@ impl Worker {
         // half as many quiets again, as the answer may stand further back.
         let few = if f_c_null_failed() != 0 && null_failed { few * 3 / 2 } else { few };
         // A quarter fewer; those the histories praise are tried all the same.
-        let few = if f_p_count_good() != 0 { few * 3 / 4 } else { few };
+        let few = if f_p_count_good() | f_p_count_each() != 0 { few * 3 / 4 } else { few };
         let few = few * (128 + lmp_trend() * f_x_terms() * slope / 128) / 128;
         // What an exchange may lose, by how far the evaluation is below alpha.
         let behind = if in_check { 0 } else { (alpha - static_eval).clamp(-256, 256) };
@@ -2994,7 +2994,9 @@ impl Worker {
             // Captures searched before do not use up the count of the quiets:
             // they say nothing about how good the quiets are.
             let count = seen as i32 - f_c_count_quiets() * n_noisies as i32;
-            let praised = f_p_count_good() != 0
+            // Further back there may be others that the histories praise.
+            let more = f_p_count_each() != 0 && count < 2 * few;
+            let praised = f_p_count_good() | f_p_count_each() != 0
                 && quiet
                 && (few + 1..=2 * few).contains(&count)
                 && self.quiet_history(pos, mv, &at) > 5000 * f_x_swing() + 5500 * f_x_surprise();
@@ -3010,7 +3012,7 @@ impl Worker {
             };
             let few = few + (few * unseen / 25).min(few * 8);
             if quiet && count > few && !praised && prunable && best_score > -MATE_IN_MAX {
-                picker.skip_quiets = true;
+                picker.skip_quiets = !more;
                 continue;
             }
             let pt = pos.piece_on(mv.from()) % 6;

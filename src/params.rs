@@ -833,6 +833,10 @@ params! {
     // only a hint: everywhere else the node counts as one without a hash move.
     // (With `f_p_closest` a captured hint still speaks against the quiets.)
     f_p_closest_hint = 0, 0, 1;
+    // A quarter fewer late quiets, but each with a good history is tried before
+    // twice that number, also behind one without. (`f_p_count_good` ends the
+    // quiets at the first without.)
+    f_p_count_each = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

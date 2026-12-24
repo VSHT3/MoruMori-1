@@ -157,6 +157,9 @@ params! {
     // * corr_sum_rate / 65536, and must stay at or below 1.25, or an update
     // overshoots the error it answers (scripts/put_params.py holds it).
     corr_sum_rate = 64, 8, 128, 5.0;
+    // The tables say more the longer the search thinks: their weight grows by
+    // this share (1/256) with each iteration past the sixteenth.
+    corr_late = 0, -8, 8, 2.0;
     corr_limit = 49, 12, 127, 4.0;
     // Slots a side of each table, as a power of two.
     corr_bits = 16, 12, 16;
@@ -218,11 +221,23 @@ params! {
     // Most depth a move may gain over the plain one. Nothing limits the sum
     // along a line: from 1024 a child can be searched deeper than its parent.
     eff_over = 177, 0, 512, 100.0;
+    // The first move at an expected cut node off the principal variation, from
+    // depth 5 on: taken off its depth, in 1/1024 ply, always; when the hash
+    // result is at most two plies short; in check; and for each 128 centipawns
+    // the evaluation lies above beta. (Three times as many nodes lie under
+    // these moves as under all first looks at late ones, and only the test of
+    // the hash move could change their depth.)
+    lead_base = 0, -512, 2048, 60.0;
+    lead_near = 0, -1024, 2048, 90.0;
+    lead_check = 0, -1024, 2048, 120.0;
+    lead_high = 0, -1024, 2048, 90.0;
     // Quiets after this many moves are spared no more for what is known of
     // themselves than the most spared before.
     eff_last = 16, 6, 255, 1.5;
     // Given back for each move past the twelfth.
     eff_many = 0, 0, 24, 2.0;
+    // Every late move, for each iteration past the sixteenth.
+    eff_late = 0, -200, 200, 12.0;
     // Share (1/128) of the effort spared that late moves get back at a node of
     // the principal variation, and at one that once was.
     eff_pv_share = 43, 0, 128, 8.0;
@@ -233,8 +248,10 @@ params! {
     eff_pv_after = 516, 0, 1024, 60.0;
     // A move with this much to lose and no reduced search still loses a ply.
     eff_first = 3400, 1500, 6000, 200.0;
-    // After a reduced search beats alpha: margins for a ply more or less.
+    // After a reduced search beats alpha: margins for a ply more or less, the
+    // first growing by again_slope / 16 centipawns with each ply left.
     again_deeper = 42, 5, 150, 6.0;
+    again_slope = 32, 0, 128, 6.0;
     again_shallower = 8, 0, 60, 3.0;
     // Effort spared from which a move that did not hurt gets a ply back, and
     // the loss of evaluation from which one loses another.
@@ -258,6 +275,8 @@ params! {
     // Quiets whose evaluation plus base + mult per ply of effort stays below alpha.
     fut_base = 83, 0, 250, 12.0;
     fut_mult = 73, 15, 200, 6.0;
+    // ... and this much more, per 16 iterations past the sixteenth.
+    fut_late = 0, -120, 120, 8.0;
     fut_doubt = 40, 0, 512, 24.0;
     // Captures: the same with the victim added.
     cfut_base = 251, 0, 600, 24.0;
@@ -269,6 +288,9 @@ params! {
     // History below -(w per ply of effort + spare).
     hist_prune = 4456, 500, 10000, 350.0;
     hist_spare = 4840, -12000, 20000, 700.0;
+    // Histories fill up as the search thinks: the bar falls by this much with
+    // each iteration past the sixteenth.
+    hist_late = 0, -500, 500, 70.0;
     // Exchanges: quiets may lose w * effort^2, captures w * depth.
     see_quiet = 19, 3, 60, 2.2;
     see_noisy = 94, 15, 220, 8.0;
@@ -280,6 +302,9 @@ params! {
     se_share = 47, 30, 75, 2.5;
     se_margin = 11, 2, 48, 1.5;
     se_former = 8, 0, 48, 2.5;
+    // Added to both for every 16 iterations past the sixteenth: the longer the
+    // search, the seldomer the hash move proves to be alone.
+    se_late = 0, -24, 48, 2.5;
     // Extension: one ply, and up to two more as the gap grows to these.
     se_second = 35, 0, 120, 5.0;
     se_third = 148, 0, 600, 12.0;
@@ -288,6 +313,8 @@ params! {
     se_doubt = 32, 0, 256, 12.0;
     // Longer extensions allowed on one path.
     se_most = 10, 4, 40, 2.0;
+    // ... and this many more for every 16 iterations past the fifteenth.
+    se_path = 0, 0, 48, 3.0;
     // Taken off when the others hold as well.
     se_neg_beta = 1985, 0, 4096, 150.0;
     se_neg_cut = 2073, 0, 4096, 150.0;
@@ -299,6 +326,8 @@ params! {
     // Evaluation above beta by mult * depth + curve * depth^2 / 16.
     rfp_margin = 45, 8, 150, 5.0;
     rfp_curve = 13, 0, 80, 4.0;
+    // Centipawns a ply added for every 16 iterations past the sixteenth.
+    rfp_late = 0, -40, 80, 5.0;
     rfp_better = 59, 0, 150, 7.0;
     rfp_swing = 20, 0, 100, 5.0;
     rfp_doubt = 40, 0, 512, 24.0;
@@ -309,6 +338,8 @@ params! {
     // Null move: base + depth * slope + lead / div plies, in 1/1024 ply.
     nmp_base = 5094, 2048, 8192, 250.0;
     nmp_slope = 335, 100, 700, 25.0;
+    // The same for each iteration past the sixteenth.
+    nmp_late = 0, -250, 250, 25.0;
     nmp_eval_div = 192, 80, 500, 16.0;
     nmp_margin_base = 136, 0, 400, 20.0;
     nmp_margin_depth = 23, 0, 60, 2.5;

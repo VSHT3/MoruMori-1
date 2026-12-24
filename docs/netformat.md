@@ -119,12 +119,14 @@ output buckets, king bucket map, word 12 = output scale in 1024ths of a
 centipawn per unit; the high 16 bits of word 3 hold the first layer's
 width L1, 16 or 32, 0 meaning 16; `train.py --l1`; word 13 = 2 if threat rows
 follow, else 0; word 14 = their width K, a multiple of 64, 0 meaning
-`HIDDEN`), then: input weights
+`HIDDEN`; bit 8 of word 13 is set if pawn-pair rows follow the threat rows,
+bits 9-11 are their rank distance R, 0 meaning 5), then: input weights
 `i8 [buckets x 768][HIDDEN]`, biases `i16 [HIDDEN]`, and for each output
 bucket: L1 weights `i8 [L1][HIDDEN]`, L1 biases `i32 [L1]`, L2 weights
 `i8 [32][2 L1]`, L2 biases
-`i32 [32]`, L3 weights `i16 [32]`, L3 bias `i32`; last, the threat rows
-`i8 [59,808][K]`. The engine rearranges L1 and L2 into blocks of four inputs
+`i32 [32]`, L3 weights `i16 [32]`, L3 bias `i32`; then the threat rows
+`i8 [59,808][K]`; last, the pawn-pair rows `i8 [1,488][K]` (fewer for R below
+5, `docs/threats-v2.md`). The engine rearranges L1 and L2 into blocks of four inputs
 at load. `build.rs` compiles for the format of the bundled network (cfg
 `sparse_net`, and `threats` with threat rows); format 2 is untouched.
 

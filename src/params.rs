@@ -485,6 +485,43 @@ params! {
     f_t_push7 = 0, 0, 1;
     // Quiescence: a capture that cuts after another failed teaches the history.
     f_t_learn = 0, 0, 1;
+    // ----- Ideas from papers and from other games (area s) -----
+    // Late quiets that do nothing about the threat a failed null move showed
+    // are looked at half a ply less: the reply is known already.
+    f_s_threat = 0, 0, 1;
+    // With three or more pairs of pawns locked, the lead fades twice as fast
+    // as the fifty-move counter runs: a fortress shows by nothing happening.
+    f_s_locked = 0, 0, 1;
+    // Ahead, an even exchange of pieces is looked at half a ply deeper: fewer
+    // men make a lead easier to win, and only depth shows that they do.
+    f_s_trade = 0, 0, 1;
+    // A draw is worth a little less to the side the root score favours: its
+    // lead is a fact about the game that one line's evaluation can miss.
+    f_s_draw = 0, 0, 1;
+    // Both sides have a passed pawn and few pieces: its steps get a ply more,
+    // because one tempo decides such a race and the evaluation cannot count it.
+    f_s_race = 0, 0, 1;
+    // Far from level, a later move takes over the line only if it is better by
+    // a fiftieth of the score: less than that does not change the game.
+    f_s_far = 0, 0, 1;
+    // A quiet's history counts for less the more its tables contradict each
+    // other: a mean of voices that disagree is the least certain.
+    f_s_shrink = 0, 0, 1;
+    // A free null move: the table already knows that the opponent, were it his
+    // turn here, could not hold the score below beta.
+    f_s_passed = 0, 0, 1;
+    // From depth 8 on, a move into a position the table knows to be good
+    // enough ends the node before any search.
+    f_s_children = 0, 0, 1;
+    // A late quiet that no cutoff ever touched after these last two moves gets
+    // half a ply less: a zero there means never seen, not half good.
+    f_s_unseen = 0, 0, 1;
+    // Where there are fewer than 24 moves a late one is spared up to half a
+    // ply more: the tenth of twelve is worse than the tenth of forty.
+    f_s_choices = 0, 0, 1;
+    // ProbCut's other half: a node far below alpha that half the depth confirms
+    // is left, where no cut was expected.
+    f_s_low = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

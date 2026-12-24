@@ -301,6 +301,9 @@ params! {
     qs_see = 0, -150, 100, 9.0;
     // Captures tried before the rest, except recaptures, are left out.
     qs_moves = 3, 1, 12, 0.6;
+    // In check two moves are enough, unless they came out further than this
+    // below the evaluation before the check.
+    qs_unseen = 50, 0, 600, 15.0;
     // Percent of a stand-pat lead over beta that is kept.
     qs_keep = 75, 0, 100, 6.0;
 

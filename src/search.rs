@@ -1214,16 +1214,24 @@ impl Worker {
 
         let (raw_eval, static_eval);
         let mut best;
+        // In check: the least a move has to bring for the rest to be left out.
+        let mut enough = -INF;
         if in_check {
             raw_eval = NO_SCORE;
             static_eval = NO_SCORE;
             best = -INF;
+            let before = self.stack[ply + SS - 1].static_eval;
+            if before != NO_SCORE {
+                enough = -before - qs_unseen();
+            }
+            self.stack[ply + SS].static_eval = NO_SCORE;
         } else {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => self.evaluate(pos, ply),
             };
             static_eval = self.adjusted(pos, raw_eval, self.correction(pos, ply));
+            self.stack[ply + SS].static_eval = static_eval;
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
             if best >= beta {
                 if best.abs() < MATE_IN_MAX {
@@ -1254,7 +1262,7 @@ impl Worker {
             if best > -MATE_IN_MAX {
                 if in_check {
                     // One sound evasion found: quiet alternatives rarely matter.
-                    if !mv.is_noisy() && tried >= 2 {
+                    if !mv.is_noisy() && tried >= 2 && best >= enough {
                         break;
                     }
                 } else {
@@ -1463,6 +1471,15 @@ impl Worker {
             if before == NO_SCORE { 1 } else { static_eval - before }
         };
         let improving = trend > 0;
+        // What the evaluation promises the side to move; in check, what it did
+        // before the checking move.
+        let promise = if !in_check {
+            static_eval
+        } else if previous.static_eval != NO_SCORE {
+            -previous.static_eval
+        } else {
+            -INF
+        };
 
         self.stack[s + 1].killer = Move::NONE;
         self.stack[s + 1].excluded = Move::NONE;
@@ -1727,11 +1744,11 @@ impl Worker {
             }
             seen += 1;
             let quiet = !mv.is_noisy();
-            // Moves are left out on the word of the evaluation. How far the best
+            // Moves are left out on the evaluation's promise. How far the best
             // of those searched so far fell short of it says how much there is
             // here that it does not see, a hanging piece above all: then "nothing
             // works" has to be shown, not assumed after two moves.
-            let unseen = if in_check || best_score <= -MATE_IN_MAX { 0 } else { (static_eval - best_score).max(0) };
+            let unseen = if best_score <= -MATE_IN_MAX { 0 } else { (promise - best_score).max(0) };
             if quiet && seen as i32 > few && prunable && best_score > -MATE_IN_MAX {
                 let again = if unseen_count() > 0 { (few * unseen / unseen_count()).min(few * unseen_most()) } else { 0 };
                 if seen as i32 > few + again {

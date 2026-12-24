@@ -419,9 +419,17 @@ fn chances(score: i32, men: u32) -> [i32; 3] {
     [win, 1000 - win - loss, loss]
 }
 
+thread_local! {
+    /// What free work may not change (`gift_freeze`), while it runs.
+    static FROZEN: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+}
+
 /// Move a history entry towards `bonus`: steps shrink as it nears its limit.
 #[inline(always)]
 fn learn(entry: &mut i16, bonus: i32) {
+    if FROZEN.with(|f| f.get()) & 2 != 0 {
+        return;
+    }
     let b = bonus.clamp(-HIST_MAX, HIST_MAX);
     let v = *entry as i32;
     *entry = (v + b - v * b.abs() / HIST_MAX) as i16;
@@ -1116,6 +1124,9 @@ impl Worker {
     /// Teach every table a share of what was left of the error, `diff`, that
     /// grows with the depth of the result.
     fn learn_correction(&mut self, pos: &Position, ply: usize, diff: i32, depth: i32) {
+        if FROZEN.with(|f| f.get()) & 4 != 0 {
+            return;
+        }
         // Add up what is left of the error until it is gone. An entry only
         // leaks with the size of the step, the more the nearer it is to its
         // limit, so what was learned stays while nothing speaks against it.
@@ -1135,13 +1146,24 @@ impl Worker {
         gift_rules() & rule != 0 && !self.gift && (gift_low()..=gift_high()).contains(&nearest(budget))
     }
 
+    /// Store in the hash table, unless free work is to leave no trace there.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn note(&self, key: u64, mv: Move, score: i32, eval: i32, depth: i32, bound: u8, pv: bool, ply: usize) {
+        if FROZEN.with(|f| f.get()) & 1 == 0 {
+            self.sh.tt.store(key, mv, score, eval, depth, bound, pv, ply);
+        }
+    }
+
     /// From here to `close_gift` nodes are not charged and no limit ends the search.
     fn open_gift(&mut self) -> (u64, u64) {
+        FROZEN.with(|f| f.set(gift_freeze()));
         self.gift = true;
         (std::mem::take(&mut self.nodes), std::mem::replace(&mut self.node_limit, u64::MAX))
     }
 
     fn close_gift(&mut self, (nodes, limit): (u64, u64)) {
+        FROZEN.with(|f| f.set(0));
         self.gift = false;
         self.given += std::mem::replace(&mut self.nodes, nodes);
         self.node_limit = limit;
@@ -1299,7 +1321,7 @@ impl Worker {
             Some(e) if e.eval != NO_SCORE => e.eval,
             _ => {
                 let raw = self.evaluate(next, ply + 1);
-                self.sh.tt.store(next.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, false, ply + 1);
+                self.note(next.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, false, ply + 1);
                 raw
             }
         };
@@ -1385,7 +1407,7 @@ impl Worker {
                     best = beta + (best - beta) * qs_keep() / 100;
                 }
                 if entry.is_none_or(|e| e.bound == BOUND_NONE) {
-                    self.sh.tt.store(pos.table_key(), Move::NONE, best, raw_eval, 0, BOUND_LOWER, former_pv, ply);
+                    self.note(pos.table_key(), Move::NONE, best, raw_eval, 0, BOUND_LOWER, former_pv, ply);
                 }
                 return best;
             }
@@ -1460,7 +1482,7 @@ impl Worker {
             best = beta + (best - beta) * qs_keep() / 100;
         }
         let bound = if best >= beta { BOUND_LOWER } else { BOUND_UPPER };
-        self.sh.tt.store(pos.table_key(), best_move, best, raw_eval, 0, bound, former_pv, ply);
+        self.note(pos.table_key(), best_move, best, raw_eval, 0, bound, former_pv, ply);
         best.max(least)
     }
 
@@ -1653,7 +1675,7 @@ impl Worker {
                     let raw = self.evaluate(pos, ply);
                     // Keep it at once: a node cut before its end and visited
                     // again then skips the network.
-                    self.sh.tt.store(pos.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, former_pv, ply);
+                    self.note(pos.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, former_pv, ply);
                     raw
                 }
             };
@@ -1802,7 +1824,7 @@ impl Worker {
                 && pos.halfmove < 90
                 && let Some((mv, score, deep)) = self.known_refutation(pos, beta, budget, ply)
             {
-                self.sh.tt.store(pos.table_key(), mv, score, raw_eval, deep.min(depth), BOUND_LOWER, former_pv, ply);
+                self.note(pos.table_key(), mv, score, raw_eval, deep.min(depth), BOUND_LOWER, former_pv, ply);
                 return score;
             }
         }
@@ -1899,7 +1921,7 @@ impl Worker {
                     }
                     if score >= bar {
                         self.keys.pop();
-                        self.sh.tt.store(pos.table_key(), mv, score, raw_eval, d + 1, BOUND_LOWER, former_pv, ply);
+                        self.note(pos.table_key(), mv, score, raw_eval, d + 1, BOUND_LOWER, former_pv, ply);
                         leave!(CAPTURE_CUTS, if score < MATE_IN_MAX { score - (bar - beta) } else { score });
                     }
                 }
@@ -2173,6 +2195,7 @@ impl Worker {
                 self.sh.tt.prefetch(pos.table_key_after(m));
             }
             let next = self.play(pos, mv, ply);
+            let below = (self.stack[s + 1], self.stack[s + 2]);
             let charged = (out != 0).then(|| self.open_gift());
             tried += 1;
             self.stack[s].number = seen as i32;
@@ -2383,6 +2406,9 @@ impl Worker {
                 tried -= 1;
             }
             if out != 0 && gift_use() == 0 {
+                if gift_freeze() & 8 != 0 {
+                    (self.stack[s + 1], self.stack[s + 2]) = below;
+                }
                 continue;
             }
             if root {
@@ -2496,7 +2522,7 @@ impl Worker {
             };
             // A refuted move of a principal-variation node belongs to it.
             let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
-            self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, depth, bound, keep_pv, ply);
+            self.note(pos.table_key(), best_move, best_score, raw_eval, depth, bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.
             if !in_check

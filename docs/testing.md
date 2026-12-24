@@ -124,12 +124,15 @@ way, each side by its own bench.
 - Long searches of a fixed number of nodes are no cure: they miss that a build
   with another clock rule spends its time on other moves. The opening runs
   slower than the endgame, so 22b96bd read 0.965 of v0.3.0 there, 0.93 in games.
+- **Judge a change of the time management on the real clock** (`--real-clock`).
+  One rate for the whole game cannot charge more for the slow opening than for
+  the fast endgame, so the node clock favours the rule that thinks early.
 - Every match prints how fast the two were in its own games beside what they
   were charged: `Speed in the games: new / base 0.9356 +/- 0.0064; charged
   0.9295, -0.6%`. If the two are more than 1% apart, and more than the margin,
   correct the Elo by hand (half speed costs 68 +/- 12 Elo at 10+0.1, 47 +/- 10
-  at 60+0.6) and look for the reason. `gha_match.py played PGN ...` gives the line for any PGNs
-  written with nodes.
+  at 60+0.6) and look for the reason. `gha_match.py played PGN ...` gives the
+  line for any PGNs written with nodes.
 
 Runners differ (several AMD EPYC and Intel Xeon models, 4 CPUs each); each
 shard measures its own rates, so both sides of every game share one CPU.

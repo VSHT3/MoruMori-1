@@ -57,7 +57,7 @@ on:
         required: false
         default: "false"
       threads:
-        description: Search threads of each side; games at a time = CPUs / threads
+        description: Search threads of each side; games at a time = CPUs / threads, under the real clock cores / threads
         required: false
         default: "1"
       clock:
@@ -172,7 +172,11 @@ jobs:
           CPU=$(sed -n 's/^model name\s*: //p' /proc/cpuinfo | head -1)
           echo "CPU=$CPU" >> "$GITHUB_ENV"
           echo "NPROC=$(nproc)" >> "$GITHUB_ENV"
-          GAMES_AT_ONCE=$(( $(nproc) / THREADS ))
+          # Under the real clock a game needs a core of its own: two on the two
+          # threads of one core would take time from each other.
+          CPUS=$(nproc)
+          [[ $CLOCK == node ]] || CPUS=$(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | wc -l)
+          GAMES_AT_ONCE=$(( CPUS / THREADS ))
           echo "GAMES_AT_ONCE=$(( GAMES_AT_ONCE > 0 ? GAMES_AT_ONCE : 1 ))" >> "$GITHUB_ENV"
           echo "$CPU, $(nproc) CPUs"; free -m; rustc -V; cargo -V
           mkdir -p "$OUT"

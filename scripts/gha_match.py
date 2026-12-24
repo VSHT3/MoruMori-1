@@ -20,9 +20,10 @@ net given as a local file is uploaded as an asset of the prerelease
 plays the net bundled at that ref. --equal-nodes gives both sides the
 baseline's node rate, so that a slower candidate is not charged for its
 speed: for experiments, never to accept a change. --threads gives each side
-that many search threads (games at a time = CPUs / threads). --real-clock
+that many search threads (games at a time = CPUs / threads, under the real
+clock physical cores / threads). --real-clock
 plays on the wall clock, without NodeTime and with nothing else running
-beside the games: for several threads, because the node clock adds up the
+beside the games: for changes of the time management, and for several threads, because the node clock adds up the
 nodes of all threads and cannot see how they shared the processor. --rate
 says how the new side's node rate is measured: `games` (the default) by
 speed-ratio, `bench` by its own bench, as before 2026-12-24. combine downloads every shard's summary,

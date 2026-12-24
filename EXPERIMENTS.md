@@ -145,6 +145,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The size of the correction no longer read as doubt: `eff_doubt`, `fut_doubt`, `se_doubt`, `rfp_doubt` at 0 | `test/no-doubt` | rejected |
 | The count of cutoffs starts anew at the root (`2de839d`) |  | adopted |
 | The evaluation of a node leans towards what the network said one and two plies earlier on the path | `exp/path-mean` | inconclusive |
+| A second result for each position in the hash table (`exp/long-think-beside`) | `exp/long-think-count` | rejected |
+| Kept results against new searches of the same node | `exp/long-think-count` | measured |
 | The first candidate for 0.3.1 as a whole (2026-12-23) |  | inconclusive |
 | Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`) | `exp/v4-own-AB`, `exp/v4-own-AB2`, `exp/v4-own-A2` | rejected |
 | A quiet hash move tried first in quiescence (`exp/v4-own-C`) |  | rejected |
@@ -432,6 +434,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Stopping a match once it is decided |  | adopted |
 | Which clock separates two of our builds best |  | adopted |
 | Cheaper pairs: book, adjudication, a pool of bases |  | measured |
+| Nodes until a build settles on the right move, as a measure without games | `exp/long-think-count` | rejected |
+| What more nodes change in our moves | `exp/long-think-count` | measured |
 
 **Infrastructure**
 
@@ -612,6 +616,89 @@ marked *uncertain*.
 | 0.3.0 without its rule for the worst quiet moves (`test/drop-worst`) | **-0.9 +/- 7.0**, 10+0.1 with the same nodes per millisecond for both (2,000 games) | a measurement: the rule carried nothing we can see |
 | 0.3.0 without its second lesson after a second look (`test/drop-second`) | **-4.0 +/- 6.8**, node clock 10+0.1 (2,000 games) | a measurement: nothing shown |
 | The evaluation of a node leans towards what the network said one and two plies earlier on the path (`path_one` 36, `path_two` 24 in 1/128, each difference capped at 40; `exp/path-mean`, 2026-12-24) | +6.0 +/- 7.3 (3,000 games, 25,000 nodes); leaning away (-36, cap 120) -26 +/- 13 (1,002 games, stopped). On played lines the mean of three looks takes 13.7% off the error, inside our tree 0.5% +/- 0.3: moves in the tree are mostly bad ones | inconclusive: free, so a term for the next tuning |
+| A second result for each position in the hash table (`exp/long-think-beside` `7283c44`) | **-4.3 +/- 7.2** at 400,000 nodes a move (2,000 games), 3 to 4% slower, though 0.67 +/- 0.12 ply deeper at equal nodes | rejected |
+| Kept results against new searches of the same node (62,257 lost answers, judged by a third search) | kept wrong 33.0%, new 34.8%, -1.8 +/- 4.1; kept right in 60% of the cases where they differ, whatever their age | a measurement: no reason to trust old entries less |
+
+### A second result for each position in the hash table (`exp/long-think-beside`)
+
+- Date: 2026-12-24. Alex's agent. The author had read no other engine's source;
+  a table of counts of a foreign search beside ours had come before its eyes, and
+  nothing here is taken from it.
+- What and why: the table keeps one result a position, and a question with
+  another window or depth writes over it. A table that forgets nothing was run
+  beside ours (only counted, never asked by the search). The share of all nodes
+  that lie below a node it could have answered, on moves of our own games with
+  tables carried over, grows with thinking time and is no matter of size:
+
+  | Nodes a move, Hash | Share it would have saved | of it: entry pushed out |
+  |---|---|---|
+  | 100,000, 64 MB | 11.8% | 0.0% |
+  | 400,000, 64 MB | 14.2% | 0.05% |
+  | 1,600,000, 64 MB | 17 to 18% | 1.0% |
+  | 1,250,000, 16 MB (as crowded as 20 million in 256 MB) | 20.8% | 3.5% |
+
+- Built: a result that is written over or refused, and that the one kept does not
+  cover, goes into a second slot of the same bucket and may cut there. No rule
+  of pruning or reduction changes.
+- Counted at equal nodes: the share falls to 6.4% at 400,000 nodes, and the
+  search gets 0.67 +/- 0.12 ply deeper (903 moves); an earlier form of the rule
+  0.88 +/- 0.14 at 1,600,000; 0.49 +/- 0.14 in the crowded table.
+- Predicted before the first game: +8 (0 to +14).
+- Result: `7283c44` against `next/0.3.1-b` `1a0667a`, 400,000 nodes a move, Hash
+  64, v4: **-4.34 +/- 7.20**, 2,000 games in full, Ptnml [2, 227, 568, 200, 3].
+  The line had been an upper end under +5 over this match and one on nimue; the
+  first alone gave +2.9, and the second was not played, nor a match on a clock.
+- Speed in those games: 0.970 and 0.972 of the base on two ARM machines, 0.960
+  to 0.965 on eight Intel ones.
+- Reading: two thirds of a ply of printed depth bought nothing we can see. The
+  answers it saves lie at contested nodes, where any single answer is wrong a
+  third of the time (next record). Not tested: that asking again gives a partly
+  independent answer, so that mistakes do not last from iteration to iteration.
+- Verdict: rejected.
+- What would reopen it: a reason, shown by games, why the saved work was needed.
+  Not more depth.
+- Code: `exp/long-think-beside`; the counts on `exp/long-think-count`.
+
+### Kept results against new searches of the same node
+
+- Date: 2026-12-24. Alex's agent. Build `next/0.3.1-trial` `753ecf4`.
+- What and why: is an old result worse than a new one, so that the table should
+  trust old entries less the longer the search runs?
+- Measured: 17 of our own games (the last ones cut short), 400,000 nodes a move,
+  tables carried over. Where the table had lost an answer it once held (62,257
+  sampled cases) and where it cut as usual (69,235), one copy of the process
+  searched the node anew at the depth asked with all tables as they were, and
+  one judged it two plies deeper with empty tables and histories.
+
+  | | Kept wrong | New wrong | Difference | They differ in | Kept right there |
+  |---|---|---|---|---|---|
+  | Lost answers | 33.0% | 34.8% | -1.8 +/- 4.1 | 20,299 | 60% |
+  | Cuts as played | 13.8% | 13.7% | +0.1 +/- 0.3 | 577 | 47% |
+
+- By age: found in the same search, one, two, or three and more searches ago, the
+  kept answer is right in 56 to 61% of the disagreements. Four plies and more
+  deeper than asked it is wrong in 41.4% against 36.2%, +5.2 +/- 8.0: not shown.
+- Predicted: 45% right in the disagreements; 50% or more was to clear the age
+  and origin of an entry. It did.
+- All work done twice, as shares of all nodes (they overlap), on the same 391
+  moves of 8 games, Hash 64:
+
+  | Answer known before | 1,600,000 nodes | 6,400,000 nodes |
+  |---|---|---|
+  | Stored results the table has lost | 20.2% | 23.4% |
+  | of these: entry pushed out | 0.4% | 2.7% |
+  | Cuts by the null move or by several moves, which nobody stores | 12.8% | 14.0% |
+  | Singular tests | 5.0% | 5.5% |
+  | Quiescence | 1.2% | 2.6% |
+  | A node known at the lower depth it is given, not at the one asked | 0.8% | 1.2% |
+  | ProbCut | 0.1% | 0.2% |
+
+  With those cuts stored as well the search got 0.76 +/- 0.12 ply deeper than the
+  base at 400,000 nodes, against 0.67 without them. That was not played.
+- Limits: the judge shares our network and our rules, so an error common to all
+  three does not show.
+- Verdict: a measurement. No reason to trust old entries less.
+- Code: `exp/long-think-count` (`LT_ASK`).
 
 ### The first candidate for 0.3.1 as a whole (2026-12-23)
 
@@ -4884,6 +4971,8 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | Stopping a match once it is decided (SPRT over all shards, from 400 pairs on) | on our 62 finished matches `0 20` needs 93,643 of 181,090 games, two verdicts differ; false accepts 4.3% against 2.5% | adopted for deciding matches, never for published numbers |
 | Which clock separates two of our builds best | a gap in nElo is as large at 60+0.6 as at 10+0.1 (0.92 [0.78, 1.09]) and costs 6.1 times the time | 10+0.1 decides, 60+0.6 confirms |
 | Cheaper pairs: narrower book, earlier resignation | about 8% (leads 45 to 105 cp) and about 6% (resign at 300 for four moves) | noted, not changed |
+| Nodes until a build settles on the right move, as a measure without games | meaningless changes lie 0.4 doublings apart; a build that won nothing in 2,000 games looks +0.23 +/- 0.33 doublings better | rejected as a measure |
+| What more nodes change in our moves (853 positions, 100,000 to 6,400,000 nodes) | four times the nodes change 31, 28 and 23% of the moves; about a quarter of the changes are for the worse at each step | a measurement |
 
 ### Opening book v4: one side leads by 40 to 75 cp
 
@@ -5843,6 +5932,59 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - Verdict: nothing changed: both gains together are a seventh, and a new book
   breaks the comparison with every earlier match. For the next book: leads of
   45 to 105 cp.
+
+### Nodes until a build settles on the right move, as a measure without games
+
+- Date: 2026-12-24. Alex's agent.
+- What and why: depth and the value of the moves chosen had both failed to say
+  which of two of our searches is stronger. A doubling of the nodes is worth a
+  known number of Elo, so a measure in nodes would come with its own scale.
+- Measured: 214 positions of our own games where our move at 100,000, 400,000,
+  1,600,000 and 6,400,000 nodes was not always the same and the moves lie at
+  least 12 cp apart; right is a move within 4 cp of the best by our own searches
+  of 12,000,000 nodes after each. Every build thinks from empty tables for
+  3,200,000 nodes; it has settled where its move is right from there to the end.
+- The lines written before the run: meaningless changes within 0.15 doublings of
+  one another, and the build of "A second result for each position in the hash
+  table", which won nothing in 2,000 games, not more than 0.10 sooner.
+- Result: both fail. Three meaningless changes (an ordering bonus of 2,900 for
+  2,883, one of 9,060 for 9,042, a margin of 169 for 168) and the base lie
+  between -0.18 and +0.25 doublings, each +/- 0.3; the build stands at +0.23 +/-
+  0.33 and is right at the end in 59.3% against 56.1%.
+- With what came before: neither depth (+0.67 ply, no Elo), nor the value of the
+  moves in centipawns ("Reverse futility that asks less lead"), nor settling
+  time tells our searches apart at the size of our gains. Games do.
+- Limits: 214 positions; ten times as many would bring the margin to about 0.1,
+  but judging these took two hours of eight shared threads. The positions were
+  chosen by the base's own doubts.
+- Verdict: rejected as a measure.
+- Code: `scripts/solve.py` on `exp/long-think-count`.
+
+### What more nodes change in our moves
+
+- Date: 2026-12-24. Alex's agent. Build `next/0.3.1-trial` `753ecf4`.
+- What and why: gains of ours fade with the nodes. How much does thinking longer
+  still change, and for the better?
+- Measured: 853 positions of our own games within 600 cp, tables carried over
+  from move to move, Hash 64. Where the budgets chose different moves, each move
+  was judged by our own search of 12,000,000 nodes from empty tables.
+
+  | Nodes a move | Move changed | Better by over 5 cp | Within 5 cp | Worse | Gain a move, cp | Winning chances |
+  |---|---|---|---|---|---|---|
+  | 100,000 to 400,000 | 30.9% | 45% | 33% | 22% | +2.24 +/- 1.30 | +0.51 +/- 0.23% |
+  | 400,000 to 1,600,000 | 27.5% | 42% | 32% | 26% | +2.11 +/- 1.22 | +0.29 +/- 0.17% |
+  | 1,600,000 to 6,400,000 | 23.1% | 37% | 38% | 25% | -0.10 +/- 1.17 | +0.12 +/- 0.10% |
+
+- Printed depth over the same steps (891 positions of the same games): 15.0,
+  19.7, 24.6, 30.0. The mean ply where quiescence begins: 12.5, 15.5, 18.4,
+  21.1, so the lines grow by 57% of what the depth promises.
+- Reading: four times the nodes change the move in a quarter to a third of the
+  positions, and about a quarter of these changes are for the worse at each step.
+- Limits: the judge is our own search and has only twice the nodes of the
+  largest budget, so the last row is the least certain. Five of the 402
+  positions with different moves were not judged and count as no gain.
+- Verdict: a measurement.
+- Code: `exp/long-think-count` (`think`, `judge`).
 
 ## Infrastructure
 

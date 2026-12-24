@@ -48,6 +48,8 @@ const THREAT_SET: u32 = 2;
 /// 9-11: their rank distance (1-5; 0 means 5, any two ranks of 2-7).
 #[cfg_attr(not(pawn_pairs), allow(dead_code))]
 const PAWN_PAIRS: u32 = 1 << 8;
+/// Bit 12 of header word 13: rows for the squares next to a king come last.
+const KING_RING: u32 = 1 << 12;
 /// Header word 13 with this build's pawn pairs.
 #[cfg(all(pawn_pairs, test))]
 const PAIR_WORD: u32 = THREAT_SET | PAWN_PAIRS | if PAIR_RANKS == 5 { 0 } else { (PAIR_RANKS as u32) << 9 };
@@ -106,6 +108,9 @@ pub struct Network {
     /// The same for each pawn-pair feature.
     #[cfg(pawn_pairs)]
     pair_weights: [[i8; THREAT_HIDDEN]; crate::pawn_pairs::FEATURES],
+    /// The same for the squares next to the view's king.
+    #[cfg(king_ring)]
+    ring_weights: [[i8; THREAT_HIDDEN]; crate::king_ring::FEATURES],
     /// Centipawns per unit of the network's output, in 1024ths.
     out_scale: i64,
 }
@@ -179,7 +184,11 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     // in bit 8 whether pawn-pair rows follow those, in bits 9-11 their rank
     // distance.
     let (threat_set, pairs, ranks) = (word(13) & 0xFF, word(13) & PAWN_PAIRS != 0, word(13) >> 9 & 7);
-    if word(13) >> 12 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
+    let ring = word(13) & KING_RING != 0;
+    if ring != cfg!(king_ring) {
+        return Err(format!("the network {} rows for the squares next to a king, this build {}", if ring { "has" } else { "lacks" }, if ring { "does not read them" } else { "needs them" }));
+    }
+    if word(13) >> 13 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
         return Err(format!(
             "network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x} with a rank distance 0-5 in bits 9-11)",
             word(13),
@@ -223,8 +232,12 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     } else {
         0
     };
-    if body.len() != BODY + threat_bytes + pair_bytes {
-        return Err(format!("network file holds {} bytes of weights, expected {}", body.len(), BODY + threat_bytes + pair_bytes));
+    #[cfg(king_ring)]
+    let ring_bytes = crate::king_ring::FEATURES * THREAT_HIDDEN;
+    #[cfg(not(king_ring))]
+    let ring_bytes = 0;
+    if body.len() != BODY + threat_bytes + pair_bytes + ring_bytes {
+        return Err(format!("network file holds {} bytes of weights, expected {}", body.len(), BODY + threat_bytes + pair_bytes + ring_bytes));
     }
     // The struct is plain arrays; any padding stays zero.
     let layout = std::alloc::Layout::new::<Network>();
@@ -237,10 +250,15 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     };
     #[cfg(sparse_net)]
     sparse::fill(&mut net, &body[..BODY], word(12))?;
+    // Before the others, which check every row and put all in the kernels' order.
+    #[cfg(king_ring)]
+    for (row, chunk) in net.ring_weights.iter_mut().zip(body[body.len() - ring_bytes..].chunks_exact(THREAT_HIDDEN)) {
+        row.iter_mut().zip(chunk).for_each(|(d, &b)| *d = b as i8);
+    }
     #[cfg(all(threats, not(pawn_pairs)))]
     threat_acc::fill_rows(&mut net, (threat_set != 0).then(|| &body[BODY..]))?;
     #[cfg(pawn_pairs)]
-    threat_acc::fill_rows(&mut net, (threat_set != 0).then(|| &body[BODY..BODY + threat_bytes]), pairs.then(|| &body[BODY + threat_bytes..]))?;
+    threat_acc::fill_rows(&mut net, (threat_set != 0).then(|| &body[BODY..BODY + threat_bytes]), pairs.then(|| &body[BODY + threat_bytes..BODY + threat_bytes + pair_bytes]))?;
     #[cfg(not(sparse_net))]
     fill(&mut net, body, word(12) as i32)?;
     Ok(net)
@@ -826,14 +844,14 @@ impl Accumulators {
 
     /// A null move changes no features.
     #[inline]
-    pub fn push_null(&mut self, ply: usize) {
+    pub fn push_null(&mut self, ply: usize, pos: &Position) {
         let e = &mut self.stack[ply];
         e.computed = [false; 2];
         e.refresh = [false; 2];
         e.n_add = 0;
         e.n_sub = 0;
         #[cfg(threats)]
-        self.push_null_threats(ply);
+        self.push_null_threats(ply, pos);
     }
 
     #[cfg(not(threats))]

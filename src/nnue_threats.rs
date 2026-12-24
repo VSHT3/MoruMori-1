@@ -22,6 +22,8 @@
 use super::*;
 #[cfg(pawn_pairs)]
 use crate::pawn_pairs::{self, Skeletons};
+#[cfg(king_ring)]
+use crate::king_ring::{self, Men, Rings};
 use crate::threats::{self, Deltas, MAX_ACTIVE, MAX_DELTAS};
 use std::mem::MaybeUninit;
 
@@ -35,6 +37,11 @@ const PAIR_CHANGES: usize = 0;
 #[cfg(not(pawn_pairs))]
 const PAIR_ACTIVE: usize = 0;
 
+#[cfg(king_ring)]
+const RING: usize = king_ring::MAX;
+#[cfg(not(king_ring))]
+const RING: usize = 0;
+
 /// The threat bookkeeping of one ply.
 #[derive(Clone, Copy)]
 pub(super) struct Ply {
@@ -43,6 +50,11 @@ pub(super) struct Ply {
     pawns: Skeletons,
     /// Both kings' squares after the move.
     ksq: [u8; 2],
+    /// The men before the move, and what surrounds the kings after it, once asked for.
+    #[cfg(king_ring)]
+    men: Men,
+    #[cfg(king_ring)]
+    rings: Option<Rings>,
     /// A king move changed this side's bucket but not its mirror.
     rebucket: [bool; 2],
     /// For such a move, the board before and after it.
@@ -56,6 +68,10 @@ impl Ply {
             #[cfg(pawn_pairs)]
             pawns: Skeletons::new(),
             ksq: [0; 2],
+            #[cfg(king_ring)]
+            men: ([0; 6], [0; 2]),
+            #[cfg(king_ring)]
+            rings: None,
             rebucket: [false; 2],
             boards: [[NO_PIECE; 64]; 2],
         }
@@ -68,6 +84,10 @@ impl Ply {
             self.pawns = Skeletons::new();
         }
         self.ksq = [pos.king_sq(WHITE) as u8, pos.king_sq(BLACK) as u8];
+        #[cfg(king_ring)]
+        {
+            self.rings = None;
+        }
         self.rebucket = [false; 2];
     }
 }
@@ -139,12 +159,15 @@ pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>, #[cfg(pawn_pairs
     let all_rows = || net.threat_weights.iter().chain(net.pair_weights.iter());
     #[cfg(not(pawn_pairs))]
     let all_rows = || net.threat_weights.iter();
+    #[cfg(king_ring)]
+    let all_rows = || all_rows().chain(net.ring_weights.iter());
     // The trainer writes no weight below -127, and the AVX2 row pairs negate
     // rows (`sparse::avx2::rows_into`).
     if net.ft_weights.iter().flatten().chain(all_rows().flatten()).any(|&w| w == i8::MIN) {
         return Err("network input weight -128 (the trainer writes -127..=127)".into());
     }
     let pieces = top_sums(&net.ft_weights, 32);
+    // At most 240 threats and pawn pairs, and nine squares next to the king.
     let threats = top_sums(all_rows(), 256);
     for i in 0..HIDDEN {
         let threats = threats.get(i).copied().unwrap_or(0);
@@ -164,6 +187,8 @@ pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>, #[cfg(pawn_pairs
         let rows = net.threat_weights.iter_mut().chain(net.pair_weights.iter_mut());
         #[cfg(not(pawn_pairs))]
         let rows = net.threat_weights.iter_mut();
+        #[cfg(king_ring)]
+        let rows = rows.chain(net.ring_weights.iter_mut());
         for row in rows {
             let natural = *row;
             for i in 0..THREAT_HIDDEN {
@@ -358,7 +383,7 @@ pub(super) fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDE
     sync(net, c, &pos.board, persp, v);
     let mut active = [0u32; MAX_ACTIVE];
     let n = threats::active(pos, persp, v.flip, &mut active);
-    let mut add = [MaybeUninit::<*const i8>::uninit(); MAX_ACTIVE + PAIR_ACTIVE];
+    let mut add = [MaybeUninit::<*const i8>::uninit(); MAX_ACTIVE + PAIR_ACTIVE + RING];
     for i in 0..n {
         add[i].write(threat_row(net, active[i] as usize));
     }
@@ -370,6 +395,15 @@ pub(super) fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDE
             add[n + i].write(pair_row(net, pairs[i] as usize));
         }
         n + m
+    };
+    #[cfg(king_ring)]
+    let n = {
+        let mut n = n;
+        king_ring::active(&(pos.pieces, pos.colors), persp, v.flip, |i| {
+            add[n].write(ring_row(net, i));
+            n += 1;
+        });
+        n
     };
     count!(REFRESH_ROWS, n);
     let add = unsafe { add[..n].assume_init_ref() };
@@ -426,11 +460,35 @@ fn pair_row(net: &Network, f: usize) -> *const i8 {
     unsafe { net.pair_weights.get_unchecked(f).as_ptr() }
 }
 
+#[cfg(king_ring)]
+#[inline(always)]
+fn ring_row(net: &Network, f: usize) -> *const i8 {
+    debug_assert!(f < king_ring::FEATURES);
+    unsafe { net.ring_weights.get_unchecked(f).as_ptr() }
+}
+
 impl Accumulators {
+    /// What surrounds the kings at every ply from `from` to `ply`, that of `pos`.
+    #[cfg(king_ring)]
+    #[inline(always)]
+    fn ring(&mut self, from: usize, ply: usize, pos: &Position) {
+        for i in from..=ply {
+            if self.stack[i].th.rings.is_none() {
+                let rings = if i == ply { Rings::of(&(pos.pieces, pos.colors)) } else { Rings::of(&self.stack[i + 1].th.men) };
+                self.stack[i].th.rings = Some(rings);
+            }
+        }
+    }
+
     #[inline(always)]
     pub(super) fn push_threats(&mut self, ply: usize, prev: &Position, mv: Move) {
         let e = &mut self.stack[ply];
         threats::record(prev, mv, &mut e.th.deltas);
+        #[cfg(king_ring)]
+        {
+            e.th.men = (prev.pieces, prev.colors);
+            e.th.rings = None;
+        }
         #[cfg(pawn_pairs)]
         {
             e.th.pawns = Skeletons::of(prev, mv);
@@ -466,9 +524,14 @@ impl Accumulators {
     }
 
     #[inline(always)]
-    pub(super) fn push_null_threats(&mut self, ply: usize) {
+    pub(super) fn push_null_threats(&mut self, ply: usize, _pos: &Position) {
         let ksq = self.stack[ply - 1].th.ksq;
         let e = &mut self.stack[ply];
+        #[cfg(king_ring)]
+        {
+            e.th.men = (_pos.pieces, _pos.colors);
+            e.th.rings = None;
+        }
         e.th.deltas.n = 0;
         #[cfg(pawn_pairs)]
         {
@@ -491,8 +554,8 @@ impl Accumulators {
         // Lists of rows to add and to take away, and their lengths, which
         // stay in registers.
         const { assert!(N <= 2) };
-        let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + PIECES + 1]; N];
-        let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + PIECES + 1]; N];
+        let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + RING + PIECES + 1]; N];
+        let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + RING + PIECES + 1]; N];
         let (mut na, mut ns) = ([0usize; N], [0usize; N]);
         #[cfg(target_feature = "avx2")]
         for k in 0..N {
@@ -538,6 +601,22 @@ impl Accumulators {
                 ns[k] += plus ^ 1;
             }
         });
+        #[cfg(king_ring)]
+        if let (Some(was), Some(now)) = (&before.th.rings, &e.th.rings) {
+            king_ring::changes(was, now, |king, was, now, is_was, is_now| {
+                // Two views come as White's and Black's.
+                let k = if N == 2 { king } else { 0 };
+                if persps[k] != king {
+                    return;
+                }
+                // Both rows without asking which there is, as in `differences`.
+                let turn = king_ring::turn(views[k].flip);
+                adds[k][na[k]].write(ring_row(net, now ^ turn));
+                subs[k][ns[k]].write(ring_row(net, was ^ turn));
+                na[k] += is_now as usize;
+                ns[k] += is_was as usize;
+            });
+        }
         for k in 0..N {
             let (persp, v) = (persps[k], views[k]);
             count!(PLIES, 1);
@@ -633,6 +712,8 @@ impl Accumulators {
         let from = [WHITE, BLACK].map(|persp| self.computed_from(net, pos, ply, persp));
         if from[0] == from[1] && from[0] < ply {
             count!(VIEWS, 2);
+            #[cfg(king_ring)]
+            self.ring(from[0], ply, pos);
             for i in from[0] + 1..ply {
                 self.step(net, i, [WHITE, BLACK], None);
             }
@@ -657,6 +738,8 @@ impl Accumulators {
             return;
         }
         count!(VIEWS, 1);
+        #[cfg(king_ring)]
+        self.ring(from, ply, pos);
         for i in from + 1..ply {
             self.step(net, i, [persp], None);
         }
@@ -688,6 +771,12 @@ mod tests {
         }
         let mut active = [0u32; MAX_ACTIVE];
         let n = threats::active(pos, persp, v.flip, &mut active);
+        #[cfg(king_ring)]
+        king_ring::active(&(pos.pieces, pos.colors), persp, v.flip, |f| {
+            for i in 0..THREAT_HIDDEN {
+                acc[i] = acc[i].wrapping_add((net.ring_weights[f][sparse::stored(i)] ^ sparse::OFFSET) as i16);
+            }
+        });
         for &f in &active[..n] {
             assert!((f as usize) < threats::ROWS);
             let r = &net.threat_weights[f as usize];
@@ -743,7 +832,7 @@ mod tests {
                 let rare = pick(&|m| m.is_castle() || m.is_en_passant() || m.is_promo());
                 let king = pick(&|m| pos.piece_on(m.from()) % 6 == KING);
                 if ply > 1 && !pos.in_check() && rng.next() % 16 == 0 {
-                    acc.push_null(ply);
+                    acc.push_null(ply, &pos);
                     pos.make_null();
                 } else {
                     let mv = if !rare.is_empty() && rng.next() % 2 == 0 {

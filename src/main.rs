@@ -5,6 +5,8 @@ mod cpu;
 mod datagen;
 mod eval;
 mod journal;
+#[cfg(king_ring)]
+mod king_ring;
 mod nnue;
 mod params;
 #[cfg(pawn_pairs)]

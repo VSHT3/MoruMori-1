@@ -191,7 +191,8 @@ and, for such a move, the board before and after it.
   not across the d/e line): the threat part stays valid. new = old - (piece
   part of the old board in the old bucket) + (piece part of the new board in
   the new bucket) + the move's threat changes, both piece parts from the
-  refresh cache. Bench: 48k such steps against 15k refreshes. Turning them
+  refresh cache. Past K, where no threat reaches, new is just the second
+  piece part. Bench: 48k such steps against 15k refreshes. Turning them
   into refreshes instead cost 1.5% nps.
 - **Mirror change** (or the root): rebuild = the refresh cache's piece part
   for this orientation (as before: only the pieces that differ from the

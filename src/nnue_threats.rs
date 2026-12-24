@@ -13,7 +13,8 @@
 //!   once, at the ply of the king move.
 //!   A king move that changes only the bucket keeps the threat part:
 //!   new = old - old piece part + new piece part + threat changes, the piece
-//!   parts from the refresh cache.
+//!   parts from the refresh cache; past THREAT_HIDDEN, where no threat
+//!   reaches, simply the new piece part.
 //! - Pawn pairs (`cfg(pawn_pairs)`): `push` keeps the pawns before and after
 //!   the move, a view finds and indexes the pair changes with the threat
 //!   changes, and their rows join the threat rows (same width, same lists).
@@ -285,7 +286,19 @@ fn changed(a: &[u8; 64], b: &[u8; 64]) -> u64 {
         };
         !(same(0) | same(32) << 32)
     }
-    #[cfg(not(target_feature = "avx2"))]
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        use core::arch::aarch64::*;
+        let bits = vreinterpretq_u8_u64(vdupq_n_u64(0x8040_2010_0804_0201));
+        let (a, b) = (vld1q_u8_x4(a.as_ptr()), vld1q_u8_x4(b.as_ptr()));
+        // Bit i of each byte that differs, then neighbours added three times.
+        let differ = |x, y| vbicq_u8(bits, vceqq_u8(x, y));
+        let low = vpaddq_u8(differ(a.0, b.0), differ(a.1, b.1));
+        let high = vpaddq_u8(differ(a.2, b.2), differ(a.3, b.3));
+        let set = vpaddq_u8(low, high);
+        vgetq_lane_u64::<0>(vreinterpretq_u64_u8(vpaddq_u8(set, set)))
+    }
+    #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
     a.iter().zip(b).enumerate().fold(0, |set, (sq, (x, y))| set | ((x != y) as u64) << sq)
 }
 
@@ -342,6 +355,33 @@ pub(super) fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDE
     count!(REFRESH_ROWS, n);
     let add = unsafe { add[..n].assume_init_ref() };
     sparse::apply_rows(out, &cache[slot].vals, add, &[], (n, 0));
+}
+
+/// The view `v` of `persp` after a king move that changed its bucket from
+/// that of `was` but not its mirror, from `src` before it: `boards` are those
+/// before and after, `add` and `sub` the rows of the move's threat and pair
+/// changes. Those reach only the first THREAT_HIDDEN numbers: the others are
+/// the cache's as they stand.
+#[inline(never)]
+fn rebucket(
+    net: &Network,
+    cache: &mut [Cached],
+    out: &mut [i16; HIDDEN],
+    src: &[i16; HIDDEN],
+    boards: &[[u8; 64]; 2],
+    persp: usize,
+    (was, v): (View, View),
+    (add, sub): (&[*const i8], &[*const i8]),
+) {
+    count!(REBUCKETS, 1);
+    let old = sync(net, cache, &boards[0], persp, was);
+    let new = sync(net, cache, &boards[1], persp, v);
+    let (old, new) = (&cache[old].vals, &cache[new].vals);
+    *out = *new;
+    for i in 0..THREAT_HIDDEN {
+        out[i] = out[i].wrapping_add(src[i]).wrapping_sub(old[i]);
+    }
+    sparse::add_rows::<0, THREAT_HIDDEN>(out, add, sub);
 }
 
 #[inline(always)]
@@ -473,40 +513,35 @@ impl Accumulators {
         });
         for k in 0..N {
             let (persp, v) = (persps[k], views[k]);
+            count!(PLIES, 1);
+            e.computed[persp] = true;
+            let out = &mut e.vals[persp];
+            if e.th.rebucket[persp] {
+                let was = view(persp, before.th.ksq[persp] as usize);
+                let rows = unsafe { (adds[k][..na[k]].assume_init_ref(), subs[k][..ns[k]].assume_init_ref()) };
+                count!(THREAT_ROWS, na[k] + ns[k]);
+                rebucket(net, cache, out, &before.vals[persp], &e.th.boards, persp, (was, v), rows);
+                if let Some((l1, stm)) = &mut fuse {
+                    sparse::transform(out, l1, (persp ^ *stm) * (HIDDEN / 2));
+                }
+                continue;
+            }
             let (add, sub, mut na, mut ns) = (&mut adds[k], &mut subs[k], na[k], ns[k]);
             count!(THREAT_ROWS, na + ns);
-            count!(PLIES, 1);
             // The threat rows lead both lists; piece rows (if any) follow.
             let threat = (na, ns);
             let src = &before.vals[persp];
-            let mut moved = [const { MaybeUninit::<i16>::uninit() }; HIDDEN];
-            let src = if e.th.rebucket[persp] {
-                // new = old - old piece part + new piece part (+ threat changes below).
-                count!(REBUCKETS, 1);
-                let was = view(persp, before.th.ksq[persp] as usize);
-                let old = sync(net, cache, &e.th.boards[0], persp, was);
-                let new = sync(net, cache, &e.th.boards[1], persp, v);
-                let (old, new) = (&cache[old].vals, &cache[new].vals);
-                // In a loop, not `from_fn`, whose result is copied once more.
-                for (i, m) in moved.iter_mut().enumerate() {
-                    m.write(src[i].wrapping_sub(old[i]).wrapping_add(new[i]));
-                }
-                unsafe { &*(&raw const moved).cast::<[i16; HIDDEN]>() }
-            } else {
-                let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize)).as_ptr();
-                for i in 0..e.n_add as usize {
-                    add[na].write(w(e.add[i]));
-                    na += 1;
-                }
-                for i in 0..e.n_sub as usize {
-                    sub[ns].write(w(e.sub[i]));
-                    ns += 1;
-                }
-                count!(PIECE_ROWS, e.n_add + e.n_sub);
-                src
-            };
+            let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize)).as_ptr();
+            for i in 0..e.n_add as usize {
+                add[na].write(w(e.add[i]));
+                na += 1;
+            }
+            for i in 0..e.n_sub as usize {
+                sub[ns].write(w(e.sub[i]));
+                ns += 1;
+            }
+            count!(PIECE_ROWS, e.n_add + e.n_sub);
             let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
-            let out = &mut e.vals[persp];
             match &mut fuse {
                 // The side to move's products come first.
                 Some((l1, stm)) => {
@@ -514,7 +549,6 @@ impl Accumulators {
                 }
                 None => sparse::apply_rows(out, src, add, sub, threat),
             }
-            e.computed[persp] = true;
         }
     }
 

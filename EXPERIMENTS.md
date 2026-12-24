@@ -253,6 +253,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | How much time at which point of a game (2026-12-23) | `time/share-and-range`, `test/tm-form98`, `test/tm-main94` | rejected |
 | How a period of 40 moves is shared out (2026-12-23) | `time/share-and-range`, `time/period` | rejected |
 | `f_stop_rule`: when to stop, measured move by move | `exp/stop-rule` | rejected |
+| The clock priced in Elo (2026-12-24) |  | rejected |
 | 40 moves in 15 minutes ran dry before the control (2026-12-22) | `rc/0.3.0` | adopted |
 | `f_tm_fall`: scale the soft limit by the fall of the score | `search/tunables`, `tune/long-clock` | adopted |
 | `tm_mtg` 65: more of each `movestogo` period early | `search/tunables` | rejected |
@@ -396,6 +397,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Rescore 0.2.4's 377M with 0.2.6, in 0.2.6's 1.84B recipe |  | rejected |
 | 5000 against 1250 nodes, equal positions (depth pilot, 421M each) |  | adopted |
 | 0.2.9's self-play data looked through: duplicates, seeds, openings, adjudication, look-ahead, label error |  | measured |
+| Many quick games from one position, or many quick games, to teach the labeller (`playouts`) |  | rejected |
+| The labeller on one row in eight of every game, and on what a labeller says 16 plies later |  | rejected |
 | Records drawn from the nodes the search evaluates (`datagen ... treenodes N`, branch `data/tree-nodes`) |  | open |
 | The rows of 0.2.8 to 0.3.0 read again beside 290,000 positions our search evaluates in real games |  | measured |
 | Games that start in the middle (19 to 20 men on average) for a third of the rows (`hl-midB` against |  | rejected |
@@ -417,6 +420,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Rescoring 0.2.5's 377M with 0.2.5 itself (`MoruMori-1 relabel ... nodes 2500`) | `--normalise` | inconclusive |
 | Rescoring 0.2.4's 377M with 0.2.6 inside 0.2.6's data (`rs026`, `rs026h`) |  | rejected |
 | Side positions from the search tree, and with captures pending | `experiment/tree-lab` | rejected |
+| Results for the labeller: played out, quick games, or fewer rows of each game (2026-12-24) |  | rejected |
 | Autopsy of the self-play data (2026-12-22) | `data/tree-nodes` | measured |
 | What the search evaluates beside what we train on (2026-12-24) |  | measured |
 | Side positions by the men on the board, and games won at 600 (v030c) |  | open |
@@ -3186,7 +3190,7 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
     prices it was made from, -11 and -14 with prices from the other half.
   - All of it together under 10 on paper. Of the last rule's gain on paper
     (about 18) a third to two thirds arrived in games.
-- Verdict: nothing large is left in the clock. No new rule built.
+- Verdict: rejected (offline): nothing large is left in the clock. No new rule built.
 
 ### 40 moves in 15 minutes ran dry before the control (2026-12-22)
 

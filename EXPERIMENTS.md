@@ -5860,8 +5860,8 @@ volume.
   on the row's own score -17.7 +/- 10.4 (926 games); by the best labeller
   above on the look-ahead score -8.4 +/- 11.3 (919); by an attention network
   that takes 84.7 +/- 9.7 off (its correction added to the look-ahead score
-  in the currency of scores) about -5 +/- 11 (912).
-- Verdict: a labeller that knows our results better does not make a better
+  in the currency of scores) -6.2 +/- 10.6 (904).
+- Verdict: rejected: a labeller that knows our results better does not make a better
   network. No new games for it either; thin rows and longer training are the
   better labeller, if one is wanted.
 - Code: branch `data/playouts`, `MoruMori-1 playouts IN.bin OUT nodes N

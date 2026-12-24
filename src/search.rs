@@ -141,6 +141,7 @@ impl Limits {
     /// The time for this move in milliseconds, if there is a clock: a soft
     /// target (checked between iterations, scaled by how settled the search
     /// looks) and a hard cap.
+    #[cold]
     pub fn budget(&self, stm: usize) -> Option<(u64, u64)> {
         let clock = self.time[stm]?;
         let cost = self.gui_cost;

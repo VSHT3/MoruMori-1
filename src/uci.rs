@@ -335,6 +335,7 @@ struct LastGo {
 impl GuiCost {
     /// A `go` for `pos`: learn from its clock and set `gui_cost` and
     /// `reserve` in `limits`. Both stay 0 while the GUI is fast.
+    #[cold]
     fn go(&mut self, pos: &Position, limits: &mut Limits) {
         let stm = pos.stm;
         self.asked = None;
@@ -371,6 +372,7 @@ impl GuiCost {
 
     /// The search asked for last has sent `answer`: its move and the
     /// milliseconds since our clock began to run.
+    #[cold]
     fn answered(&mut self, answer: Option<(Move, u64)>) {
         if let Some(last) = self.asked.take().and_then(|stm| self.last[stm].as_mut()) {
             last.answer = answer;
@@ -385,6 +387,7 @@ impl GuiCost {
 
     /// The cost of a move to plan with and the reserve against a bad moment,
     /// for a game whose clock stood at `most`.
+    #[cold]
     fn estimate(&self, most: i64) -> (u64, u64) {
         let n = self.costs.len() as i64;
         if n == 0 {
@@ -408,6 +411,7 @@ impl GuiCost {
 
 impl LastGo {
     /// Whether `pos` is this position after our move and one reply.
+    #[cold]
     fn leads_to(&self, pos: &Position) -> bool {
         let Some((mv, _)) = self.answer.filter(|a| a.0 != Move::NONE) else { return false };
         let mut next = self.pos;

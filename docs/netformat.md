@@ -111,6 +111,14 @@ Choices and reasons:
   of 1,024 in the bundled network), so the layers after it do not change.
   Header word 13 says that a file has threat rows, word 14 how wide they are;
   they follow the format-3 body.
+- Passed-pawn inputs (`src/passers.rs`, `train/passers.py`; no network has them
+  yet): two features per view for every passed pawn, its square with that of the
+  viewer's king and its square with that of the other king, in the view of the
+  threats. Per colour of pawn, the viewer's own first: `(pawn' - 8) x 32 +
+  king's rank x 4 + its file` for the viewer's king (it stands on files a-d),
+  then `1,536 + (pawn' - 8) x 64 + king'` for the other: 9,216 rows as wide as
+  the threat rows. They change when a pawn or a king moves or a pawn is taken,
+  0.32 rows a move and view (`bench 10`) against 1.9 for the pawn pairs.
 
 ## File format 3
 
@@ -120,13 +128,15 @@ centipawn per unit; the high 16 bits of word 3 hold the first layer's
 width L1, 16 or 32, 0 meaning 16; `train.py --l1`; word 13 = 2 if threat rows
 follow, else 0; word 14 = their width K, a multiple of 64, 0 meaning
 `HIDDEN`; bit 8 of word 13 is set if pawn-pair rows follow the threat rows,
-bits 9-11 are their rank distance R, 0 meaning 5), then: input weights
+bits 9-11 are their rank distance R, 0 meaning 5, and bit 12 if passed-pawn
+rows follow those), then: input weights
 `i8 [buckets x 768][HIDDEN]`, biases `i16 [HIDDEN]`, and for each output
 bucket: L1 weights `i8 [L1][HIDDEN]`, L1 biases `i32 [L1]`, L2 weights
 `i8 [32][2 L1]`, L2 biases
 `i32 [32]`, L3 weights `i16 [32]`, L3 bias `i32`; then the threat rows
 `i8 [59,808][K]`; last, the pawn-pair rows `i8 [1,488][K]` (fewer for R below
-5, `docs/threats-v2.md`). The engine rearranges L1 and L2 into blocks of four inputs
+5, `docs/threats-v2.md`), and after them the passed-pawn rows `i8 [9,216][K]` where
+bit 12 says so. The engine rearranges L1 and L2 into blocks of four inputs
 at load. `build.rs` compiles for the format of the bundled network (cfg
 `sparse_net`, and `threats` with threat rows); format 2 is untouched.
 

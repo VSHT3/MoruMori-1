@@ -2012,6 +2012,7 @@ impl Worker {
             // ----- How deep is the first look? -----
             let spared = own_look + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
             if depth >= 2 && seen > 1 + root as usize {
+                let mut known = None;
                 let mut spared = spared + eff_cutoffs() * (self.stack[s + 1].cutoffs - 1).clamp(0, 4);
                 if !in_check && !next.in_check() {
                     // The evaluation of the position after the move: the
@@ -2020,6 +2021,7 @@ impl Worker {
                     if alpha.abs() < MATE_IN_MAX {
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
                     }
+                    known = child;
                     if let Some(e) = child {
                         if e.bound & BOUND_UPPER != 0 && -e.score > alpha {
                             spared -= eff_child_good();
@@ -2043,7 +2045,18 @@ impl Worker {
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
-                let d = plies(look, next.hash).max(1);
+                let mut d = plies(look, next.hash).max(1);
+                // The fraction of a ply is a matter of chance. Where the table
+                // holds the move as refuted at the whole plies, the lot falls
+                // on them, and the look costs nothing.
+                if f_rhash_draw() != 0
+                    && let Some(e) = known
+                    && e.bound & BOUND_LOWER != 0
+                    && -e.score <= alpha
+                    && e.depth == look / PLY
+                {
+                    d = e.depth;
+                }
                 self.stack[s].spared = new_depth * PLY - look;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;

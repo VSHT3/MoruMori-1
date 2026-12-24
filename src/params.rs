@@ -379,6 +379,8 @@ params! {
     f_rhash_type = 0, 0, 1, 1.0;
     // A node without a hash move asks the table where its moves lead.
     f_rhash_ask = 0, 0, 1, 1.0;
+    // Of two depths to draw from, the one the table has answered is taken.
+    f_rhash_draw = 0, 0, 1, 1.0;
 }
 
 #[cfg(feature = "tune")]

@@ -237,10 +237,10 @@ params! {
     // These rules rest on the evaluation. Where the moves already searched came
     // out below it, there is something it does not see: every so many centipawns
     // let as many late quiets again be tried, up to so many times as many, ...
-    unseen_count = 25, 0, 400, 5.0;
+    unseen_count = 0, 0, 400, 5.0;
     unseen_most = 8, 0, 24, 1.0;
     // ... and a bad history excuses less, by this for each centipawn.
-    unseen_hist = 200, 0, 800, 25.0;
+    unseen_hist = 0, 0, 800, 25.0;
     // History below -(w per ply of effort + spare).
     hist_prune = 4456, 500, 10000, 350.0;
     hist_spare = 4840, 0, 20000, 700.0;
@@ -303,7 +303,7 @@ params! {
     qs_moves = 3, 1, 12, 0.6;
     // In check two moves are enough, unless they came out further than this
     // below the evaluation before the check.
-    qs_unseen = 50, 0, 40000, 15.0;
+    qs_unseen = 40000, 0, 40000, 15.0;
     // Percent of a stand-pat lead over beta that is kept.
     qs_keep = 75, 0, 100, 6.0;
 
@@ -397,7 +397,7 @@ params! {
     // The error budget: the work that these rules (a sum, see `LATE` and after)
     // save at nodes of these depths is done and not charged; its answer is
     // taken (1) or thrown away (0).
-    gift_rules = 0, 0, 65535;
+    gift_rules = 8064, 0, 65535;
     gift_use = 1, 0, 1;
     gift_low = 0, 0, 200;
     gift_high = 200, 0, 200;

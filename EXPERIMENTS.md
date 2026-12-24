@@ -131,6 +131,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A new search written as a whole, second author (`search/v2b` `96f4552`) |  | superseded |
 | The same search, second structure (`search/v2b-next` `85449bd`): reverse futility repaired, no margin with a |  | adopted |
 | A search with one budget and one sum, sixteen groups (`search/v5a`) | `search/v5b` | rejected |
+| Two independent searches of half the nodes, the higher score decides a disagreement (`exp/two-heads`) |  | rejected |
 | In the old search: the singular question before the null move, multi-cut on the measured score | `test/sing-first` | rejected |
 | What the new search carries from move to move (`tune/v2b-base` `61261ce`), one thing emptied before every |  | measured |
 | Depth where it counts | `test/depth-counts-on`, `tune/v3-base` | adopted |
@@ -228,6 +229,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Two new searches written as a whole (2026-12-22) | `test/sing-first`, `tune/v3-AB`, `tune/v3-AB-wide`, `tune/v3-A` | adopted |
 | A will to win: draws below zero, pieces kept (`play/draw-will`), 2026-12-24 | `--cand-opts` | inconclusive |
 | One budget and one sum: a third search written as a whole (`search/v5a`, 2026-12-24) | `search/v5b`, `--nodes`, `f_v_law` | rejected |
+| Two searches of half the nodes against one (`exp/two-heads`, 2026-12-24) | `exp/two-heads-on` | rejected |
 
 **Time management**
 
@@ -630,6 +632,7 @@ marked *uncertain*.
 | A new search written as a whole, second author (`search/v2b` `96f4552`) | +86.0 +/- 16.4 at 20,000 nodes, +56.8 +/- 16.1 at 100,000, **+7.4 +/- 5.0** node clock 10+0.1 at 0.849 of main's speed (4,000 games, H1) | superseded by the next row |
 | The same search, second structure (`search/v2b-next` `85449bd`): reverse futility repaired, no margin with a flat ceiling | +66.8 +/- 17.0 at 100,000 nodes (500 games), **+19.8 +/- 5.0** node clock 10+0.1 at 0.84 of main's speed (4,000 games, H1) | adopted with the bundle below |
 | A search with one budget and one sum, sixteen groups (`search/v5a`) | -9.0 +/- 15.2 with eight groups on, untuned (500 games); in one factorial at 100,000 nodes no group tells itself from zero (1,097 pairs, +/- 8.2 each); its sum for leaving moves out on top of `search/v5b` -20.0 +/- 20.3 (296 games, stopped) | rejected: not shown, leaning negative |
+| Two independent searches of half the nodes, the higher score decides a disagreement (`exp/two-heads`) | -72 (about +/- 19) at 400,000 nodes, 692 games, stopped as decided | rejected for one thread |
 | In the old search: the singular question before the null move, multi-cut on the measured score (`test/sing-first`) | +19.3 [+3.8, +34.9] at 400,000 nodes (243 pairs), +2.1 +/- 5.1 node clock 10+0.1 (4,000 games, H0) | rejected |
 | What the new search carries from move to move (`tune/v2b-base` `61261ce`), one thing emptied before every search: hash table, continuation histories, corrections | hash -30.0 +/- 9.7, continuation -9.0 +/- 9.8, corrections -13.2 +/- 9.1, node clock 10+0.1 (1,000 games each) | diagnosis: hash and corrections help, none of them is a fault |
 | **Depth where it counts** (`test/depth-counts-on` `0c83c19`), five parts as one bundle in the new search | **+11.6 +/- 4.9** over `d81123d`, node clock 10+0.1 (4,000 games, H1); +11.4 [-0.1, +22.9] at 400,000 nodes (443 pairs) | adopted as the base of the next search (`tune/v3-base`) |
@@ -2808,6 +2811,37 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   too short to tell 10 Elo. The factorial is the only number here with a useful margin.
 - Verdict: rejected as a whole. Code: `search/v5a` (every group behind its switch).
 - To extend: nothing singly. The first five groups can go into a later factorial at no cost, if one is played anyway.
+
+### Two searches of half the nodes against one (`exp/two-heads`, 2026-12-24)
+
+- Date: 2026-12-24. Alex's agent.
+- What and why: main ran six times on 3,689 positions of our own play, 400,000 nodes each, empty tables, with nothing changed but the
+  lots that round fractions of a ply. 61% of the squared error of the root score changes with the luck of the run, 39% stays (30% luck at 12,500
+  nodes, 49% at 100,000). With other random numbers for the position keys the luck is the same: 57% for both sources on the same
+  1,200 positions. The mean of two runs of 200,000 nodes has 17% [11, 23] less squared error than one of 400,000. Does that make better moves?
+- Built: `heads` independent searches one after the other, each with its own part of the hash table, its own histories and its own
+  luck. The nodes are shared out evenly. The move most of them choose is played, between equals the one with the higher mean score.
+- **Games: two heads of 200,000 nodes against one search of 400,000: -72**, 692 games, 114 won, 323 drawn, 255 lost, stopped as decided
+  (about +/- 19, from the game counts, not from pairs). Predicted: -20 (-45 to +5). Four heads were not played.
+- The prototype does what the counts were made with: on 1,400 positions it plays the move that the logs of the two half searches give in 94%.
+- What the measures had said:
+
+  | Way to choose | Move of an older build at 400,000 nodes | Loss against one whole, points of winning chance a move |
+  |---|---|---|
+  | one search of 200,000 | 71.7% | 0.21 [0.07, 0.35] |
+  | two of 200,000 | 72.5% | 0.11 [-0.02, 0.25] |
+  | four of 100,000 | 72.8% | 0.24 [0.10, 0.40] |
+  | three of 400,000 | 74.7% | -0.07 [-0.16, 0.03] |
+  | one of 400,000 | 72.5% | 0 |
+
+  The agreement is counted on all 3,688 positions, the loss on 1,602 of them, by two older builds with 2,000,000 nodes after each move. Another
+  whole search with other luck reads a loss of 0.08 [-0.06, 0.20] there, so the zero itself is a little lucky.
+- **What to learn from it:** a score closer to the truth is not a better move. The share of moves that agree with searches of the same size
+  flatters every vote. The move judged by a deeper search pointed the right way, but far too mildly. The exam starts from empty tables, and in a
+  game each head also inherits only half of what one search would; that may be the difference, it was not tested.
+- Verdict: rejected for one thread. Code: `exp/two-heads` (option `heads`, fixed nodes only); `exp/two-heads-on` is the build that played.
+- What would reopen it: several threads, where the halves cost no time. Against it: four threads as they are count as about 2.4 times one thread's
+  nodes, and four searches of 100,000 with a vote stood no better than one of 200,000 here.
 
 ## Time management
 

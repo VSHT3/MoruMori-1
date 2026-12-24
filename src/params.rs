@@ -393,6 +393,10 @@ params! {
     // Late root moves are looked at shallower the more iterations the best
     // one has stood, and deeper when it has stood for less than three.
     f_rroot_calm = 0, 0, 1, 1.0;
+    // A late root move is looked at deeper while the reply that refutes it
+    // still changes from look to look, shallower once the same one has served
+    // more than three times running.
+    f_rroot_reply = 0, 0, 1, 1.0;
 }
 
 #[cfg(feature = "tune")]

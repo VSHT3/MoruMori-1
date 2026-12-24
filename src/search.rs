@@ -296,6 +296,9 @@ pub struct Worker {
     /// Entries of `keys` before this one lie behind a null move.
     null_floor: usize,
     root_nodes: Vec<u64>,
+    /// By root move: the reply that refuted it last, and how many looks
+    /// before that one it had already done so without a break.
+    root_reply: Vec<(Move, i32)>,
     /// Iterations the best root move has stood since it last changed.
     calm: i32,
     pub nodes: u64,
@@ -927,6 +930,7 @@ impl Worker {
             last_root: 0,
             null_floor: 0,
             root_nodes: vec![0; 4096],
+            root_reply: vec![(Move::NONE, 0); 4096],
             calm: 0,
             nodes: 0,
             seldepth: 0,
@@ -2045,6 +2049,9 @@ impl Worker {
             if depth >= 2 && seen > 1 + root as usize {
                 let mut known = None;
                 let mut spared = spared + eff_cutoffs() * (self.stack[s + 1].cutoffs - 1).clamp(0, 4);
+                if root && f_rroot_reply() != 0 {
+                    spared += 150 * (self.root_reply[mv.from_to()].1.min(4) - 3);
+                }
                 if !in_check && !next.in_check() {
                     // The evaluation of the position after the move: the
                     // child needs it anyway, so it is only asked for early.
@@ -2119,6 +2126,12 @@ impl Worker {
             }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
+                if f_rroot_reply() != 0 {
+                    let reply = if score > alpha { Move::NONE } else { self.probe(&next, 1).map_or(Move::NONE, |e| e.mv) };
+                    let (last, times) = &mut self.root_reply[mv.from_to()];
+                    *times = if reply == *last && !reply.is_none() { *times + 1 } else { 0 };
+                    *last = reply;
+                }
             }
 
             if score > best_score {
@@ -2396,6 +2409,7 @@ impl Worker {
         // Only the root moves' entries are ever written or read.
         for &mv in legal.as_slice() {
             self.root_nodes[mv.from_to()] = 0;
+            self.root_reply[mv.from_to()] = (Move::NONE, 0);
         }
         self.displaced = Move::NONE;
         self.calm = 0;

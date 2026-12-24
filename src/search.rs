@@ -391,6 +391,7 @@ pub struct Worker {
     /// Quiescence has already tried a quiet check on the path to this node
     /// (`f_t_check`): one is all it gets.
     check_spent: bool,
+    pub lab_cuts: [[u64; 6]; 3],
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1382,6 +1383,7 @@ impl Worker {
             stopped: false,
             node_time: 0,
             check_spent: false,
+            lab_cuts: [[0; 6]; 3],
         }
     }
 
@@ -3470,6 +3472,16 @@ impl Worker {
             // before it. A cutoff the evaluation did not foresee says more.
             let unforeseen = !in_check && static_eval <= alpha_before;
             let lesson = |mult, sub, max| lesson(depth + unforeseen as i32 * hist_surprise(), mult, sub, max);
+            let band = if depth <= 2 { 0 } else if depth <= 5 { 1 } else { 2 };
+            let c = &mut self.lab_cuts[band];
+            c[0] += 1;
+            c[1] += (tried == 1) as u64;
+            if !best_move.is_noisy() && best_move != tt_move {
+                c[2] += 1;
+                c[3] += (n_quiets == 0) as u64;
+                c[4] += n_quiets as u64;
+            }
+            c[5] += n_quiets as u64;
             if !best_move.is_noisy() {
                 self.stack[s].killer = best_move;
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
@@ -3869,6 +3881,7 @@ impl Worker {
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;
+        println!("info string lab {:?}", self.lab_cuts);
         if main {
             result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));
         }

@@ -370,6 +370,9 @@ params! {
     // The other way round: one ply from the end, a lead of whatever size is
     // believed where nothing of ours is loose.
     f_rqs_calm = 0, 0, 1, 1.0;
+    // And from below: one ply from the end, more than a pawn behind and with
+    // no piece of theirs attacked, quiescence answers.
+    f_rqs_idle = 0, 0, 1, 1.0;
     // In check, no quiet evasion once one move was tried (else: two).
     f_rqs_evade = 0, 0, 1, 1.0;
 }

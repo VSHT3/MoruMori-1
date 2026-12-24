@@ -1668,8 +1668,16 @@ impl Worker {
             return beta + (eval - beta) * rfp_keep() / 100;
         }
         if !pv_node && !in_check && !testing {
+            // One ply left, more than a pawn behind, and we attack no more
+            // than pawns.
+            let idle = || {
+                let pieces = pos.colors[pos.stm ^ 1] & !(pos.pieces[PAWN] | pos.pieces[KING]);
+                depth == 1 && eval + 130 < alpha && pos.attacks_by(pos.stm) & pieces == 0
+            };
             // Razoring: so far behind that only tactics could help.
-            if eval + razor_margin() * depth + razor_curve() * depth * depth < alpha && alpha < MATE_IN_MAX {
+            if (eval + razor_margin() * depth + razor_curve() * depth * depth < alpha || f_rqs_idle() != 0 && idle())
+                && alpha < MATE_IN_MAX
+            {
                 let score = self.qsearch(pos, alpha, alpha + 1, ply, false);
                 if score <= alpha {
                     return score;

@@ -18,8 +18,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[cfg(not(single))]
 const SEARCH_STACK: usize = 32 << 20;
 /// Hash table size in MB until the GUI sets one: what the CCRL testers
-/// asked engines to default to.
-const DEFAULT_HASH: usize = if cfg!(single) { 16 } else { 256 };
+/// asked engines to default to. A phone, a watch or a page has less to give.
+pub const DEFAULT_HASH: usize = if cfg!(any(single, feature = "library")) { 16 } else { 256 };
 /// The most search threads the option `Threads` takes.
 const MAX_THREADS: usize = if cfg!(single) { 1 } else { 512 };
 /// Milliseconds kept back from the clock for the GUI and the operating

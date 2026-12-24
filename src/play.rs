@@ -137,8 +137,14 @@ fn render(pos: &Position, flipped: bool, last: Option<Move>, colour: bool) -> St
 }
 
 /// Why the game is over, if it is.
+#[inline(always)]
 pub fn game_over(engine: &Engine) -> Option<String> {
-    let pos = &engine.pos;
+    ending(&engine.pos, &engine.history)
+}
+
+/// Why a game is over at `pos`, if it is, after positions with the hashes in
+/// `history`.
+pub fn ending(pos: &Position, history: &[u64]) -> Option<String> {
     if pos.legal_moves().len == 0 {
         return Some(if pos.in_check() {
             format!("Checkmate. {} wins.", if pos.stm == WHITE { "Black" } else { "White" })
@@ -152,7 +158,7 @@ pub fn game_over(engine: &Engine) -> Option<String> {
     if pos.is_insufficient_material() {
         return Some("Draw: not enough material to mate.".into());
     }
-    if engine.history.iter().filter(|&&h| h == pos.hash).count() >= 2 {
+    if history.iter().filter(|&&h| h == pos.hash).count() >= 2 {
         return Some("Draw by threefold repetition.".into());
     }
     None

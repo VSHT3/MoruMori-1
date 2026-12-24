@@ -21,6 +21,16 @@ single = []
 # Leaves the network out of the program, which is built for its shape all the
 # same and gets it when it runs (web/build.sh, EvalFile).
 net-apart = []
+# The engine as a static library for an app (src/library.rs, apple/).
+library = []
+
+# An example, because only those are left alone by every other build:
+# cargo build --release --features library --example morumori
+[[example]]
+name = "morumori"
+path = "src/library.rs"
+crate-type = ["staticlib"]
+required-features = ["library"]
 
 [profile.release]
 opt-level = 3

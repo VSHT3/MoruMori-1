@@ -257,7 +257,7 @@ impl TT {
         #[cfg(target_arch = "aarch64")]
         unsafe {
             core::arch::asm!(
-                "prfm pldl1keep, [{0}]",
+                "prfm pldl1keep, [{0:x}]",
                 in(reg) self.bucket(hash) as *const Bucket,
                 options(nostack, readonly, preserves_flags)
             );

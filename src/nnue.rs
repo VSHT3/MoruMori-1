@@ -369,6 +369,54 @@ pub fn load(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// The bundled network from a file beside the program or packed into it: a
+/// console has no room for the file and the network at once, so the bytes go
+/// straight to their places, and only the small layers after the
+/// accumulators, whose order in memory is another, by way of a buffer.
+/// `parse` checks what a stranger's file could break; this one belongs to the
+/// program, so its shape and length are enough.
+#[cfg(feature = "console")]
+pub fn read(mut file: impl std::io::Read) -> Result<(), String> {
+    const { assert!(cfg!(all(sparse_net, threats, pawn_pairs)) && !cfg!(target_feature = "avx2")) };
+    /// The header of the network this program was built for.
+    const EXPECTED: [u8; HEADER] = *include_bytes!(env!("MORUMORI_BUNDLED_NET")).first_chunk().unwrap();
+
+    fn bytes<const N: usize>(rows: &mut [[i8; N]]) -> &mut [u8] {
+        // SAFETY: rows of i8 have no padding, and any byte is an i8.
+        unsafe { std::slice::from_raw_parts_mut(rows.as_mut_ptr().cast(), std::mem::size_of_val(rows)) }
+    }
+    let failed = |e: std::io::Error| format!("cannot read the network: {e}");
+    let mut header = [0; HEADER];
+    file.read_exact(&mut header).map_err(failed)?;
+    if header != EXPECTED {
+        return Err("this is another network than the program was built for".into());
+    }
+    let layout = std::alloc::Layout::new::<Network>();
+    // SAFETY: the struct is plain arrays of numbers; zeros are valid.
+    let mut net = unsafe {
+        let p = std::alloc::alloc_zeroed(layout) as *mut Network;
+        if p.is_null() {
+            return Err("no memory for the network".into());
+        }
+        Box::from_raw(p)
+    };
+    file.read_exact(bytes(&mut net.ft_weights)).map_err(failed)?;
+    let mut rest = vec![0; BODY - std::mem::size_of_val(&net.ft_weights)];
+    file.read_exact(&mut rest).map_err(failed)?;
+    for (d, b) in net.ft_bias.iter_mut().zip(rest.chunks_exact(2)) {
+        *d = i16::from_le_bytes([b[0], b[1]]);
+    }
+    let mut at = 2 * HIDDEN;
+    for head in net.heads.iter_mut() {
+        sparse::read_head(head, &rest, &mut at);
+    }
+    file.read_exact(bytes(&mut net.threat_weights)).map_err(failed)?;
+    file.read_exact(bytes(&mut net.pair_weights)).map_err(failed)?;
+    net.out_scale = u32::from_le_bytes(*header[52..].first_chunk().unwrap()) as i64;
+    install(net);
+    Ok(())
+}
+
 /// Switch back to the hand-written evaluation.
 pub fn unload() {
     NETWORK.store(std::ptr::null_mut(), Relaxed);

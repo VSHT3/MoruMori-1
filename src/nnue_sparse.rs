@@ -137,7 +137,7 @@ impl Input {
 }
 
 /// Reads one bucket's layers from `body` at `at`.
-fn read_head(head: &mut Head, body: &[u8], at: &mut usize) {
+pub fn read_head(head: &mut Head, body: &[u8], at: &mut usize) {
     let mut take = |n: usize| {
         let s = &body[*at..*at + n];
         *at += n;

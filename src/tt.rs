@@ -3,7 +3,7 @@
 //! beside `data`, so a torn write simply fails verification.
 
 use crate::types::*;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 /// Entry that holds only the static evaluation: its score means nothing
 /// and it can never cut, bound a score or vouch for a move.

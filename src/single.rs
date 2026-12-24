@@ -9,9 +9,9 @@
 //!   the journal of games) are not built.
 //!
 //! What a host does its own way it brings in its own folder, and nothing else
-//! in the engine knows of it: `nanos`, if `std` has no clock there (boot/);
-//! `listen` and `news`, if it hears something while the engine thinks
-//! (retro/). The network is in the program or, with the feature `net-apart`,
+//! in the engine knows of it: `nanos`, if `std` has no clock there (boot/,
+//! consoles/); `listen` and `news`, if it hears something while the engine
+//! thinks (retro/, consoles/). The network is in the program or, with the feature `net-apart`,
 //! comes from the host.
 
 use crate::position::Position;
@@ -23,7 +23,7 @@ use std::time::Duration;
 pub const ENDLESS_MS: u64 = 10_000;
 
 /// Nanoseconds since some fixed moment, never going back.
-#[cfg(not(target_os = "uefi"))]
+#[cfg(not(any(target_os = "uefi", feature = "console")))]
 pub fn nanos() -> u64 {
     static FIRST: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     FIRST.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64
@@ -31,6 +31,8 @@ pub fn nanos() -> u64 {
 
 #[cfg(target_os = "uefi")]
 pub use crate::boot::nanos;
+#[cfg(feature = "console")]
+pub use crate::console::nanos;
 
 /// The part of `std::time::Instant` that the engine uses, on `nanos`.
 #[derive(Clone, Copy)]
@@ -60,7 +62,9 @@ pub enum News {
 #[cfg(feature = "hosted")]
 #[path = "../retro/host.rs"]
 pub mod host;
-#[cfg(not(feature = "hosted"))]
+#[cfg(feature = "console")]
+use crate::console as host;
+#[cfg(not(any(feature = "hosted", feature = "console")))]
 mod host {
     /// Whether a search that begins now can be told something.
     pub fn listen(_silent: bool) -> bool {
@@ -111,6 +115,38 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
     }
     answer(&result);
     result
+}
+
+/// 64-bit numbers with the face of atomic ones, for processors that have none
+/// so wide (the PlayStation Portable).
+#[cfg(not(target_has_atomic = "64"))]
+pub mod lone {
+    use std::{cell::Cell, ops::Add, sync::atomic::Ordering};
+
+    #[repr(transparent)]
+    pub struct Lone<T>(Cell<T>);
+    pub type AtomicU64 = Lone<u64>;
+    pub type AtomicI64 = Lone<i64>;
+
+    // SAFETY: a build with `cfg(single)` never starts a second thread.
+    unsafe impl<T> Sync for Lone<T> {}
+
+    impl<T: Copy + Add<Output = T>> Lone<T> {
+        pub const fn new(v: T) -> Lone<T> {
+            Lone(Cell::new(v))
+        }
+        #[inline(always)]
+        pub fn load(&self, _: Ordering) -> T {
+            self.0.get()
+        }
+        #[inline(always)]
+        pub fn store(&self, v: T, _: Ordering) {
+            self.0.set(v);
+        }
+        pub fn fetch_add(&self, v: T, _: Ordering) -> T {
+            self.0.replace(self.0.get() + v)
+        }
+    }
 }
 
 /// Runs `f` with room for the deepest search: under 4 KB a ply, so half a

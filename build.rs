@@ -192,6 +192,8 @@ fn main() {
 /// none or `--features single` asks for it.
 fn host_without_threads() {
     println!("cargo::rustc-check-cfg=cfg(single)");
+    // Set by the programs in consoles/ alone.
+    println!("cargo::rustc-check-cfg=cfg(feature, values(\"console\"))");
     let target = |key: &str| std::env::var(key).unwrap_or_default();
     let wasm = target("CARGO_CFG_TARGET_ARCH") == "wasm32";
     if wasm || target("CARGO_CFG_TARGET_OS") == "uefi" || std::env::var_os("CARGO_FEATURE_SINGLE").is_some() {

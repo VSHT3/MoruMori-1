@@ -7,7 +7,7 @@ use crate::search::{self, Instant, Limits, SearchResult, Shared, Worker};
 use crate::types::*;
 use std::collections::VecDeque;
 use std::io::BufRead;
-use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 

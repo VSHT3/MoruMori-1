@@ -1,5 +1,11 @@
 //! Basic types: squares, pieces, bitboard helpers and the 16-bit move encoding.
 
+// Not every processor has atomic numbers so wide.
+#[cfg(not(target_has_atomic = "64"))]
+pub use crate::single::lone::{AtomicI64, AtomicU64};
+#[cfg(target_has_atomic = "64")]
+pub use std::sync::atomic::{AtomicI64, AtomicU64};
+
 pub const WHITE: usize = 0;
 pub const BLACK: usize = 1;
 

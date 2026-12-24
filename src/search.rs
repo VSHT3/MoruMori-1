@@ -111,6 +111,10 @@ pub struct Limits {
     pub infinite: bool,
     /// Report this many root moves, each with its line (0 and 1: the best).
     pub multi_pv: usize,
+    /// Search only these legal moves of the root (empty: all).
+    pub searchmoves: Vec<Move>,
+    /// End the search once a mate in so many moves is found, for either side.
+    pub mate: Option<i32>,
     pub overhead: u64,
     pub silent: bool,
     /// Node clock: count this many nodes, summed over all threads, as one
@@ -246,9 +250,10 @@ pub struct Worker {
     /// best move that an unfinished iteration found.
     root_score: i32,
     root_pv: Vec<Move>,
-    /// Root moves left out: those of the better lines while a further one is
-    /// searched. The root is then searched as if there were no others, and
-    /// tells the hash table and the correction tables nothing.
+    /// Root moves left out: those that `searchmoves` does not name, and those
+    /// of the better lines while a further one is searched. The root is then
+    /// searched as if they did not exist, and tells the hash table and the
+    /// correction tables nothing.
     barred: Vec<Move>,
     /// The root move to try first while some are barred.
     first: Move,
@@ -2000,7 +2005,11 @@ impl Worker {
         for &mv in legal.as_slice() {
             self.root_nodes[mv.from_to()] = 0;
         }
-        self.root_best = legal.as_slice().first().copied().unwrap_or(Move::NONE);
+        self.barred.clear();
+        if !limits.searchmoves.is_empty() {
+            self.barred.extend(legal.as_slice().iter().filter(|m| !limits.searchmoves.contains(m)));
+        }
+        self.root_best = legal.as_slice().iter().copied().find(|m| !self.barred.contains(m)).unwrap_or(Move::NONE);
         let mut result = SearchResult { best: self.root_best, score: 0, depth: 0, nodes: 0 };
         if legal.len == 0 {
             if main && !limits.silent {
@@ -2047,7 +2056,7 @@ impl Worker {
                 }
             }
         }
-        let wanted = limits.multi_pv.clamp(1, legal.len);
+        let wanted = limits.multi_pv.clamp(1, legal.len - self.barred.len());
         let mut lines: Vec<Line> = Vec::new();
         // With one legal move alone there is still only this one to number.
         let number = if limits.multi_pv > 1 { " multipv 1" } else { "" };
@@ -2103,6 +2112,9 @@ impl Worker {
                 }
                 // While further lines were searched.
                 if self.stopped {
+                    break;
+                }
+                if limits.mate.is_some_and(|n| MATE - score.abs() <= 2 * n) {
                     break;
                 }
                 if result.best == prev_best {
@@ -2204,7 +2216,8 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
     let result = std::thread::scope(|scope| {
         for h in helpers {
             h.keys.clone_from(&main.keys);
-            let helper_limits = Limits { silent: true, multi_pv: limits.multi_pv, ..Limits::default() };
+            let helper_limits =
+                Limits { silent: true, multi_pv: limits.multi_pv, searchmoves: limits.searchmoves.clone(), ..Limits::default() };
             std::thread::Builder::new()
                 .stack_size(16 << 20)
                 .spawn_scoped(scope, move || h.iterate(pos, &helper_limits))

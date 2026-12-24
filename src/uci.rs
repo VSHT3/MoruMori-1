@@ -257,6 +257,7 @@ fn parse_go(tokens: &[&str], overhead: u64) -> Limits {
             "movestogo" => limits.movestogo = ms.filter(|&n| n > 0),
             "movetime" => limits.movetime = ms,
             "depth" => limits.depth = value.map(|v| v.clamp(1, MAX_PLY as i64) as i32),
+            "mate" => limits.mate = value.map(|v| v.clamp(1, MAX_PLY as i64 / 2) as i32),
             "nodes" => limits.nodes = ms.filter(|&n| n > 0),
             "infinite" => {
                 limits.infinite = true;
@@ -267,6 +268,17 @@ fn parse_go(tokens: &[&str], overhead: u64) -> Limits {
         i += 1 + used_value as usize;
     }
     limits
+}
+
+/// The legal moves that `go ... searchmoves <move> <move> ...` names. Other
+/// words may follow them; none of those looks like a move.
+fn searchmoves(tokens: &[&str], pos: &Position) -> Vec<Move> {
+    let Some(at) = tokens.iter().position(|&t| t == "searchmoves") else { return Vec::new() };
+    let moves: Vec<Move> = tokens[at + 1..].iter().filter_map(|t| pos.parse_move(t)).collect();
+    if moves.is_empty() {
+        println!("info string searchmoves names no legal move: searching all");
+    }
+    moves
 }
 
 fn perft_divide(pos: &Position, depth: u32) {
@@ -359,7 +371,9 @@ pub fn run() {
                     let depth = tokens.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
                     perft_divide(&engine.pos, depth);
                 } else {
-                    engine.go_async(parse_go(&tokens[1..], engine.overhead));
+                    let mut limits = parse_go(&tokens[1..], engine.overhead);
+                    limits.searchmoves = searchmoves(&tokens[1..], &engine.pos);
+                    engine.go_async(limits);
                 }
             }
             "stop" => engine.halt(),

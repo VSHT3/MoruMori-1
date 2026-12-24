@@ -243,3 +243,44 @@ fn stop_between_the_lines() {
         app.send("setoption name MultiPV value 4");
     }
 }
+
+#[test]
+fn only_the_moves_named() {
+    let mut app = App::start();
+    let heard = app.ask("position startpos\ngo depth 8 searchmoves a2a3 h2h4 e2e5", "bestmove");
+    let played: Vec<_> = heard.iter().map(|l| first_move(l)).collect();
+    assert!(heard.len() > 8 && played.iter().all(|m| ["a2a3", "h2h4"].contains(m)), "{heard:#?}");
+    // Limits may follow the moves, and lines are counted among them.
+    app.send("setoption name Threads value 2\nsetoption name MultiPV value 5");
+    let heard = app.ask("go searchmoves g1f3 a2a3 h2h4 depth 7", "bestmove");
+    for group in groups(&heard, 3) {
+        assert!(group.iter().all(|l| ["g1f3", "a2a3", "h2h4"].contains(&first_move(l))), "{group:#?}");
+    }
+    let heard = app.ask("go depth 3 searchmoves e7e5", "bestmove");
+    assert!(heard[0].starts_with("info string"), "{heard:#?}");
+    groups(&heard[1..], 5);
+    // A restricted search leaves nothing false for the next one.
+    app.send("setoption name MultiPV value 1\nsetoption name Threads value 1");
+    let fen = "position fen 6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1";
+    let without = app.ask(&format!("{fen}\ngo depth 8 searchmoves g2g3 d1c1"), "bestmove");
+    assert!(field(&without[without.len() - 2], "mate").is_none(), "{without:#?}");
+    let with = app.ask(&format!("{fen}\ngo depth 2"), "bestmove");
+    assert_eq!((first_move(&with[1]), worth(&with[1])), ("d1d8", 99_999));
+}
+
+#[test]
+fn mate_in_so_many() {
+    let mut app = App::start();
+    for (fen, n, winning) in [
+        ("7k/8/5K2/8/8/8/8/6R1 w - - 0 1", 2, true),
+        ("7k/8/5K2/8/8/8/8/6R1 w - - 0 1", 20, true),
+        ("8/7k/5K2/8/8/8/8/6R1 b - - 0 1", 2, false),
+        ("7k/8/6K1/8/8/8/8/R7 b - - 0 1", 3, false),
+    ] {
+        let heard = app.ask(&format!("ucinewgame\nposition fen {fen}\ngo mate {n}"), "bestmove");
+        let last = worth(&heard[heard.len() - 2]);
+        assert!(last.abs() >= 100_000 - n && (last > 0) == winning, "{heard:#?}");
+    }
+    // None to find: other limits still hold.
+    app.ask("position startpos\ngo mate 1 nodes 20000", "bestmove");
+}

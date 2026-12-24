@@ -25,3 +25,13 @@ UCI options, as a chess app shows them:
 | `Move Overhead` | Milliseconds kept back on every move for the app and the system (default 30). |
 | `EvalFile` | A network file to use instead of the built-in one; `<none>` switches to the hand-written evaluation. |
 | `NodeTime` | For testing only: when set, the engine counts that many nodes as one millisecond and keeps its own clock for the game, so a match on the clock is immune to machine load. Leave it at 0. |
+
+What `go` understands: `depth`, `nodes` (of all threads together),
+`movetime`, the clocks (`wtime`, `btime`, `winc`, `binc`, `movestogo`),
+`infinite`, and
+
+- `searchmoves <move> <move> ...` looks only at these moves,
+- `mate <n>` goes on until it sees a mate in n moves or fewer, for either
+  side. It cannot show that there is none: then it runs until `stop`, or
+  until a depth, time or node limit given with it,
+- `perft <depth>` counts the positions after that many plies, move by move.

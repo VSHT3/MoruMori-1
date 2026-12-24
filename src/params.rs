@@ -407,6 +407,9 @@ params! {
     // A best capture that wins no material teaches the corrections as a quiet
     // move does.
     f_reval_trade = 0, 0, 1, 1.0;
+    // The trend over two plies starts from the evaluation as the hash score
+    // sharpens it.
+    f_reval_rise = 0, 0, 1, 1.0;
 }
 
 #[cfg(feature = "tune")]

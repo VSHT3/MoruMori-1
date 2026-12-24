@@ -1643,12 +1643,13 @@ impl Worker {
             static_eval + previous.static_eval
         };
         // Our evaluation against the one two plies ago.
+        let now = if f_reval_rise() != 0 && eval.abs() < MATE_IN_MAX { eval } else { static_eval };
         let trend = if in_check {
             0
         } else {
             let two = self.stack[s - 2].static_eval;
             let before = if two != NO_SCORE { two } else { self.stack[s - 4].static_eval };
-            if before == NO_SCORE { 1 } else { static_eval - before }
+            if before == NO_SCORE { 1 } else { now - before }
         };
         let improving = trend > 0;
 

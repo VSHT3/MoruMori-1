@@ -1,0 +1,32 @@
+name: lab
+run-name: lab learn-smoke
+on: push
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [0]
+    env:
+      JOB: ${{ matrix.job }}
+      JOBS: 1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Command
+        shell: bash
+        run: |
+          mkdir -p out; sed -n 's/^model name.*: /cpu /p' /proc/cpuinfo | head -1 | tee out/log.txt
+          python3 -c 'import numpy' 2>/dev/null || pip install -q numpy || true
+          set -o pipefail; bash -e lab-command.sh 2>&1 | tee -a out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: job-${{ matrix.job }}
+          path: out
+          retention-days: 3

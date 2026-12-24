@@ -1,0 +1,1115 @@
+//! Neural network evaluation.
+//!
+//! The network sees the board twice, once from each side's point of view.
+//! Each view is a set of (piece, square) features, horizontally mirrored so
+//! that the viewer's king is always on files a-d, and selected by which
+//! bucket the viewer's king stands in. The features of a view are summed
+//! into an "accumulator" of `HIDDEN` numbers, which changes by only a few
+//! additions and subtractions per move; a single output layer, chosen by how
+//! many pieces remain, turns the two accumulators into a score.
+//!
+//! Accumulators live on a stack indexed by search ply and are brought up to
+//! date lazily: a node that never asks for an evaluation never pays for one.
+//! When a king move changes a view's orientation the accumulator cannot be
+//! updated step by step; it is rebuilt from a cache holding, for every
+//! orientation, the last accumulator computed and the board it belongs to,
+//! so that only the pieces that differ have to be added or removed.
+//!
+//! That is file format 2. Format 3 (`nnue_sparse.rs`) keeps the views, the
+//! accumulators and their bookkeeping, with input weights of 8 bits, and puts
+//! a deeper output network behind them: pairs of accumulator values
+//! multiplied, a first layer that only looks at the products that are not
+//! zero, and two small layers. A binary is built for the format of the
+//! network it bundles (build.rs).
+
+use crate::position::Position;
+use crate::types::*;
+use std::sync::atomic::{AtomicPtr, Ordering::Relaxed};
+
+// HIDDEN, INPUT_BUCKETS, OUTPUT_BUCKETS and KING_BUCKETS: the shape of the
+// network this binary is built for, read from the network file by build.rs.
+include!(concat!(env!("OUT_DIR"), "/arch.rs"));
+
+/// Accumulator values are stored in 255ths.
+#[cfg(not(sparse_net))]
+const QA: i32 = 255;
+#[cfg(not(sparse_net))]
+const SCALE: i64 = 400;
+
+const MAGIC: &[u8; 4] = b"MGNA";
+#[cfg(not(sparse_net))]
+const VERSION: u32 = 2;
+#[cfg(sparse_net)]
+const VERSION: u32 = 3;
+const HEADER: usize = 64;
+/// Header word 13 of a file with the threat inputs of docs/threats-v2.md.
+const THREAT_SET: u32 = 2;
+/// Bit 8 of header word 13: pawn-pair rows follow the threat rows. Bits
+/// 9-11: their rank distance (1-5; 0 means 5, any two ranks of 2-7).
+#[cfg_attr(not(pawn_pairs), allow(dead_code))]
+const PAWN_PAIRS: u32 = 1 << 8;
+/// Header word 13 with this build's pawn pairs.
+#[cfg(all(pawn_pairs, test))]
+const PAIR_WORD: u32 = THREAT_SET | PAWN_PAIRS | if PAIR_RANKS == 5 { 0 } else { (PAIR_RANKS as u32) << 9 };
+
+/// One input weight: 16 bits in format 2, 8 in format 3.
+#[cfg(not(sparse_net))]
+type Weight = i16;
+#[cfg(sparse_net)]
+type Weight = i8;
+
+#[cfg(sparse_net)]
+#[path = "nnue_sparse.rs"]
+mod sparse;
+
+#[cfg(all(threats, not(sparse_net)))]
+compile_error!("--features threats needs a format 3 network: build with MORUMORI_BUNDLE=<format 3 .nnue>");
+#[cfg(all(pawn_pairs, not(threats)))]
+compile_error!("pawn pairs need the threat build");
+
+/// Threat inputs (docs/threats-v2.md): the accumulator stack's threat parts.
+#[cfg(threats)]
+#[path = "nnue_threats.rs"]
+mod threat_acc;
+#[cfg(feature = "threat-stats")]
+pub use threat_acc::print_stats;
+#[cfg(threats)]
+use threat_acc::refresh;
+
+#[cfg(not(sparse_net))]
+#[repr(C, align(64))]
+pub struct Network {
+    ft_weights: [[i16; HIDDEN]; INPUT_BUCKETS * 768],
+    ft_bias: [i16; HIDDEN],
+    /// At most 127 in magnitude, in `qb`-ths.
+    out_weights: [[i16; 2 * HIDDEN]; OUTPUT_BUCKETS],
+    out_bias: [i32; OUTPUT_BUCKETS],
+    /// Scale of the output weights, chosen by the trainer to use their full range.
+    qb: i32,
+    /// For dividing by `QA * qb` with a multiplication (see `Divisor`).
+    unscale: Divisor,
+}
+
+/// Format 3: input weights of 8 bits, and one output network (`sparse::Head`)
+/// per piece-count bucket.
+#[cfg(sparse_net)]
+#[repr(C, align(64))]
+pub struct Network {
+    ft_weights: [[i8; HIDDEN]; INPUT_BUCKETS * 768],
+    ft_bias: [i16; HIDDEN],
+    heads: [sparse::Head; OUTPUT_BUCKETS],
+    /// One row of 8-bit weights per threat feature, added into the first
+    /// `THREAT_HIDDEN` numbers of the same accumulator as the piece rows, in
+    /// the order `threats::row` gives.
+    #[cfg(threats)]
+    threat_weights: [[i8; THREAT_HIDDEN]; crate::threats::ROWS],
+    /// The same for each pawn-pair feature.
+    #[cfg(pawn_pairs)]
+    pair_weights: [[i8; THREAT_HIDDEN]; crate::pawn_pairs::FEATURES],
+    /// Centipawns per unit of the network's output, in 1024ths.
+    out_scale: i64,
+}
+
+/// Division of a 64-bit value by a fixed positive number, done as a
+/// multiplication by its rounded-up reciprocal and a shift. The output scale
+/// is only known when a network is loaded, so the compiler cannot do this
+/// itself, and a real division is one of the slowest instructions there is.
+/// Exact, rounding toward zero like `/`, for |n| < 2^46 and divisors up to
+/// 2^18 (the error of the reciprocal, at most d / 2^64, times n stays below
+/// one unit).
+#[cfg(not(sparse_net))]
+#[derive(Clone, Copy)]
+struct Divisor(u64);
+
+#[cfg(not(sparse_net))]
+impl Divisor {
+    fn new(d: u64) -> Divisor {
+        debug_assert!(d > 1 && d <= 1 << 18);
+        Divisor((((1u128 << 64) / d as u128) + 1) as u64)
+    }
+
+    #[inline(always)]
+    fn divide(self, n: i64) -> i64 {
+        debug_assert!(n.unsigned_abs() < 1 << 46);
+        let q = ((n.unsigned_abs() as u128 * self.0 as u128) >> 64) as i64;
+        if n < 0 { -q } else { q }
+    }
+}
+
+/// Bytes of weights in a network file.
+#[cfg(not(sparse_net))]
+const BODY: usize =
+    2 * (INPUT_BUCKETS * 768 * HIDDEN + HIDDEN + OUTPUT_BUCKETS * 2 * HIDDEN) + 4 * OUTPUT_BUCKETS;
+#[cfg(sparse_net)]
+const BODY: usize = INPUT_BUCKETS * 768 * HIDDEN + 2 * HIDDEN + OUTPUT_BUCKETS * sparse::HEAD_BYTES;
+
+static NETWORK: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
+
+#[cfg(embedded_net)]
+static EMBEDDED: &[u8] = include_bytes!(env!("MORUMORI_BUNDLED_NET"));
+
+/// The active network, if one is loaded.
+#[inline(always)]
+pub fn network() -> Option<&'static Network> {
+    unsafe { NETWORK.load(Relaxed).as_ref() }
+}
+
+fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
+    if bytes.len() < HEADER || &bytes[0..4] != MAGIC {
+        return Err("not a MoruMori-1 network file".into());
+    }
+    let word = |i: usize| u32::from_le_bytes(bytes[4 + 4 * i..8 + 4 * i].try_into().unwrap());
+    if word(0) != VERSION {
+        return Err(format!("network file version {} (this build reads {VERSION})", word(0)));
+    }
+    // The high half of word 3: the first layer's width after the products
+    // (format 3), 0 for 16.
+    let l1 = match word(3) >> 16 {
+        0 => 16,
+        n => n as usize,
+    };
+    let shape = (word(1) as usize, word(2) as usize, (word(3) & 0xffff) as usize, l1);
+    if shape != (HIDDEN, INPUT_BUCKETS, OUTPUT_BUCKETS, L1) || bytes[20..52] != KING_BUCKETS {
+        return Err(format!(
+            "network shape {shape:?} does not match this build ({HIDDEN}, {INPUT_BUCKETS}, {OUTPUT_BUCKETS}, {L1}) or its king buckets"
+        ));
+    }
+    let body = &bytes[HEADER..];
+    // Header word 13: the threat inputs whose rows follow the rest (format 3),
+    // in bit 8 whether pawn-pair rows follow those, in bits 9-11 their rank
+    // distance.
+    let (threat_set, pairs, ranks) = (word(13) & 0xFF, word(13) & PAWN_PAIRS != 0, word(13) >> 9 & 7);
+    if word(13) >> 12 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
+        return Err(format!(
+            "network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x} with a rank distance 0-5 in bits 9-11)",
+            word(13),
+            THREAT_SET | PAWN_PAIRS
+        ));
+    }
+    let threat_bytes = match threat_set {
+        0 => 0,
+        #[cfg(threats)]
+        THREAT_SET => {
+            // Header word 14: the width of the threat rows, 0 for HIDDEN.
+            let width = match word(14) as usize {
+                0 => HIDDEN,
+                k => k,
+            };
+            if width != THREAT_HIDDEN {
+                return Err(format!("network threat rows are {width} wide, this build reads {THREAT_HIDDEN}"));
+            }
+            crate::threats::FEATURES * THREAT_HIDDEN
+        }
+        #[cfg(not(threats))]
+        THREAT_SET => {
+            return Err("the network has threat inputs: build the engine with it bundled (MORUMORI_BUNDLE=<file>)".into());
+        }
+        n => return Err(format!("network threat input set {n} is unknown (this source reads 0 and {THREAT_SET})")),
+    };
+    // Pawn-pair rows, as wide as the threat rows.
+    #[cfg(pawn_pairs)]
+    let pair_bytes = if pairs {
+        let ranks = if ranks == 0 { 5 } else { ranks as usize };
+        if ranks != PAIR_RANKS {
+            return Err(format!("network pawn pairs reach {ranks} ranks, this build reads {PAIR_RANKS}"));
+        }
+        crate::pawn_pairs::FEATURES * THREAT_HIDDEN
+    } else {
+        0
+    };
+    #[cfg(not(pawn_pairs))]
+    let pair_bytes = if pairs {
+        return Err("the network has pawn-pair inputs: build the engine with it bundled (MORUMORI_BUNDLE=<file>)".into());
+    } else {
+        0
+    };
+    if body.len() != BODY + threat_bytes + pair_bytes {
+        return Err(format!("network file holds {} bytes of weights, expected {}", body.len(), BODY + threat_bytes + pair_bytes));
+    }
+    // The struct is plain arrays; any padding stays zero.
+    let layout = std::alloc::Layout::new::<Network>();
+    let mut net = unsafe {
+        let p = std::alloc::alloc_zeroed(layout) as *mut Network;
+        if p.is_null() {
+            std::alloc::handle_alloc_error(layout);
+        }
+        Box::from_raw(p)
+    };
+    #[cfg(sparse_net)]
+    sparse::fill(&mut net, &body[..BODY], word(12))?;
+    #[cfg(all(threats, not(pawn_pairs)))]
+    threat_acc::fill_rows(&mut net, (threat_set != 0).then(|| &body[BODY..]))?;
+    #[cfg(pawn_pairs)]
+    threat_acc::fill_rows(&mut net, (threat_set != 0).then(|| &body[BODY..BODY + threat_bytes]), pairs.then(|| &body[BODY + threat_bytes..]))?;
+    #[cfg(not(sparse_net))]
+    fill(&mut net, body, word(12) as i32)?;
+    Ok(net)
+}
+
+/// The weights of a format 2 file, in file order.
+#[cfg(not(sparse_net))]
+fn fill(net: &mut Network, body: &[u8], qb: i32) -> Result<(), String> {
+    if !(1..=1024).contains(&qb) {
+        return Err(format!("network output scale {qb} out of range"));
+    }
+    let (words, biases) = body.split_at(BODY - 4 * OUTPUT_BUCKETS);
+    let mut values = words.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]));
+    let mut fill = |dst: &mut [i16]| dst.iter_mut().for_each(|d| *d = values.next().unwrap());
+    net.ft_weights.iter_mut().for_each(|row| fill(row));
+    fill(&mut net.ft_bias);
+    net.out_weights.iter_mut().for_each(|row| fill(row));
+    for (dst, b) in net.out_bias.iter_mut().zip(biases.chunks_exact(4)) {
+        *dst = i32::from_le_bytes(b.try_into().unwrap());
+    }
+    net.qb = qb;
+    net.unscale = Divisor::new((QA * qb) as u64);
+    if net.out_weights.iter().flatten().any(|w| w.unsigned_abs() > 127) {
+        return Err("network output weight out of range".into());
+    }
+    // The evaluation adds up 16- and 32-bit numbers without checking, so a
+    // file is only accepted if no position can make them overflow: at most
+    // 32 pieces add their weights to an accumulator, and every activation
+    // is at most QA.
+    let largest = |values: &[i16]| values.iter().map(|w| w.unsigned_abs() as u64).max().unwrap_or(0);
+    let input = net.ft_weights.iter().map(|row| largest(row)).max().unwrap_or(0);
+    if 32 * input + largest(&net.ft_bias) > i16::MAX as u64 {
+        return Err("network input weights could overflow an accumulator".into());
+    }
+    let heaviest =
+        net.out_weights.iter().map(|row| row.iter().map(|w| w.unsigned_abs() as u64).sum::<u64>()).max().unwrap_or(0);
+    if (QA as u64 * QA as u64) * heaviest > i32::MAX as u64 {
+        return Err("network output weights could overflow the output sum".into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" {
+    fn madvise(addr: *mut core::ffi::c_void, len: usize, advice: i32) -> i32;
+}
+
+fn install(net: Box<Network>) {
+    // On Linux the weights move to memory aligned to 2 MiB and marked for
+    // transparent huge pages, so that the input weights, read at random
+    // rows, cost far fewer page-table misses.
+    #[cfg(target_os = "linux")]
+    let net = unsafe {
+        const HUGE: usize = 2 << 20;
+        let bytes = std::mem::size_of::<Network>().next_multiple_of(HUGE);
+        let layout = std::alloc::Layout::from_size_align(bytes, HUGE).unwrap();
+        let p = std::alloc::alloc(layout);
+        if p.is_null() {
+            std::alloc::handle_alloc_error(layout);
+        }
+        // MADV_HUGEPAGE before the first touch; a refusal only costs the speed-up.
+        madvise(p.cast(), bytes, 14);
+        std::ptr::copy_nonoverlapping(&*net as *const Network, p.cast::<Network>(), 1);
+        p.cast::<Network>()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let net = Box::into_raw(net);
+    // Earlier networks are leaked on purpose: a search may still hold one.
+    NETWORK.store(net, Relaxed);
+}
+
+/// Load the network named by the MORUMORI_NET environment variable
+/// ("none" for the hand-written evaluation), or else the one built into
+/// the binary, if there is one.
+pub fn init() {
+    match std::env::var("MORUMORI_NET") {
+        Ok(path) if path == "none" => return unload(),
+        Ok(path) => match load_file(&path) {
+            Ok(()) => return,
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        },
+        Err(_) => {}
+    }
+    #[cfg(embedded_net)]
+    match parse(EMBEDDED) {
+        Ok(net) => install(net),
+        Err(e) => eprintln!("built-in network rejected: {e}"),
+    }
+}
+
+pub fn load_file(path: &str) -> Result<(), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    install(parse(&bytes)?);
+    Ok(())
+}
+
+/// Switch back to the hand-written evaluation.
+pub fn unload() {
+    NETWORK.store(std::ptr::null_mut(), Relaxed);
+}
+
+/// Orientation of one view: vertical flip for Black, horizontal mirror when
+/// the king is on files e-h, and the king's bucket.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct View {
+    flip: usize,
+    bucket: usize,
+}
+
+impl View {
+    /// Index into the refresh cache: one slot per side, mirror state and bucket.
+    #[inline(always)]
+    fn slot(self, persp: usize) -> usize {
+        (persp * 2 + (self.flip & 1)) * INPUT_BUCKETS + self.bucket
+    }
+}
+
+#[inline(always)]
+fn view(persp: usize, ksq: usize) -> View {
+    let k = ksq ^ (persp * 56);
+    let mirror = if k & 7 >= 4 { 7 } else { 0 };
+    let k = k ^ mirror;
+    View { flip: (persp * 56) ^ mirror, bucket: KING_BUCKETS[(k >> 3) * 4 + (k & 7)] as usize }
+}
+
+/// Feature offset of each piece code as seen by each side: own pieces
+/// first, then the opponent's, 64 squares per piece type.
+/// (Sixteen entries, so that the code for an empty square may be looked up
+/// before it is thrown away.)
+const PIECE_OFFSET: [[usize; 16]; 2] = {
+    let mut t = [[0; 16]; 2];
+    let mut persp = 0;
+    while persp < 2 {
+        let mut piece = 0;
+        while piece < 12 {
+            t[persp][piece] = ((piece / 6) ^ persp) * 384 + (piece % 6) * 64;
+            piece += 1;
+        }
+        persp += 1;
+    }
+    t
+};
+
+#[inline(always)]
+fn feature(persp: usize, v: View, piece: usize, sq: usize) -> usize {
+    debug_assert!(persp < 2 && piece < 16 && sq < 64);
+    v.bucket * 768 + unsafe { *PIECE_OFFSET.get_unchecked(persp).get_unchecked(piece) } + (sq ^ v.flip)
+}
+
+/// The input weights of one feature. Features are made by `feature` from
+/// pieces and squares of real boards, so the index is always in range.
+#[inline(always)]
+fn row(net: &Network, feature: usize) -> &[Weight; HIDDEN] {
+    debug_assert!(feature < INPUT_BUCKETS * 768);
+    unsafe { net.ft_weights.get_unchecked(feature) }
+}
+
+#[derive(Clone, Copy)]
+#[repr(C, align(64))]
+struct Entry {
+    vals: [[i16; HIDDEN]; 2],
+    computed: [bool; 2],
+    /// A king move changed this view's orientation: rebuild rather than update.
+    refresh: [bool; 2],
+    n_add: u8,
+    n_sub: u8,
+    add: [(u8, u8); 2],
+    sub: [(u8, u8); 2],
+    #[cfg(threats)]
+    th: threat_acc::Ply,
+}
+
+/// The accumulator of one view orientation and the board it was built for.
+#[derive(Clone, Copy)]
+#[repr(C, align(64))]
+struct Cached {
+    vals: [i16; HIDDEN],
+    #[cfg(not(threats))]
+    pieces: [u64; 6],
+    #[cfg(not(threats))]
+    colors: [u64; 2],
+    #[cfg(threats)]
+    board: [u8; 64],
+}
+
+impl Cached {
+    /// An empty board, whose accumulator is just the biases.
+    fn empty(bias: [i16; HIDDEN]) -> Cached {
+        Cached {
+            vals: bias,
+            #[cfg(not(threats))]
+            pieces: [0; 6],
+            #[cfg(not(threats))]
+            colors: [0; 2],
+            #[cfg(threats)]
+            board: [NO_PIECE; 64],
+        }
+    }
+}
+
+pub struct Accumulators {
+    stack: Box<[Entry]>,
+    cache: Box<[Cached]>,
+    /// The network the cache was filled from.
+    cache_net: *const Network,
+}
+
+// The raw pointer is only compared, never dereferenced.
+unsafe impl Send for Accumulators {}
+
+#[cfg_attr(threats, allow(dead_code))]
+#[inline(always)]
+fn add_sub(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], a: &[Weight; HIDDEN], s: &[Weight; HIDDEN]) {
+    for i in 0..HIDDEN {
+        out[i] = src[i] + a[i] as i16 - s[i] as i16;
+    }
+}
+
+#[cfg_attr(threats, allow(dead_code))]
+#[inline(always)]
+fn add_sub2(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], a: &[Weight; HIDDEN], s1: &[Weight; HIDDEN], s2: &[Weight; HIDDEN]) {
+    for i in 0..HIDDEN {
+        out[i] = src[i] + a[i] as i16 - s1[i] as i16 - s2[i] as i16;
+    }
+}
+
+#[cfg_attr(threats, allow(dead_code))]
+#[inline(always)]
+fn add2_sub2(
+    out: &mut [i16; HIDDEN],
+    src: &[i16; HIDDEN],
+    a1: &[Weight; HIDDEN],
+    a2: &[Weight; HIDDEN],
+    s1: &[Weight; HIDDEN],
+    s2: &[Weight; HIDDEN],
+) {
+    for i in 0..HIDDEN {
+        out[i] = src[i] + a1[i] as i16 + a2[i] as i16 - s1[i] as i16 - s2[i] as i16;
+    }
+}
+
+/// Bring the cached accumulator for this view's orientation in line with
+/// `pos` and copy it out.
+#[cfg(not(threats))]
+fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
+    let v = view(persp, pos.king_sq(persp));
+    let c = &mut cache[v.slot(persp)];
+    // A board has at most 32 pieces, so at most 32 are added and 32 removed.
+    let (mut added, mut removed) = ([0usize; 32], [0usize; 32]);
+    let (mut n_add, mut n_sub) = (0, 0);
+    for colour in [WHITE, BLACK] {
+        for pt in PAWN..=KING {
+            let now = pos.pieces[pt] & pos.colors[colour];
+            let was = c.pieces[pt] & c.colors[colour];
+            let piece = colour * 6 + pt;
+            let mut bits = now & !was;
+            while bits != 0 {
+                added[n_add] = feature(persp, v, piece, pop_lsb(&mut bits));
+                n_add += 1;
+            }
+            let mut bits = was & !now;
+            while bits != 0 {
+                removed[n_sub] = feature(persp, v, piece, pop_lsb(&mut bits));
+                n_sub += 1;
+            }
+        }
+    }
+    c.pieces = pos.pieces;
+    c.colors = pos.colors;
+    // A slice of the accumulator at a time, small enough to stay in
+    // registers while every changed piece is added or removed: each value is
+    // read and written once instead of once per piece.
+    const TILE: usize = if HIDDEN % 128 == 0 {
+        128
+    } else if HIDDEN % 64 == 0 {
+        64
+    } else if HIDDEN % 32 == 0 {
+        32
+    } else {
+        16
+    };
+    let mut t = 0;
+    while t < HIDDEN {
+        let mut tile: [i16; TILE] = c.vals[t..t + TILE].try_into().unwrap();
+        for &f in &added[..n_add] {
+            let w = &row(net, f)[t..t + TILE];
+            for i in 0..TILE {
+                tile[i] = tile[i].wrapping_add(w[i] as i16);
+            }
+        }
+        for &f in &removed[..n_sub] {
+            let w = &row(net, f)[t..t + TILE];
+            for i in 0..TILE {
+                tile[i] = tile[i].wrapping_sub(w[i] as i16);
+            }
+        }
+        c.vals[t..t + TILE].copy_from_slice(&tile);
+        out[t..t + TILE].copy_from_slice(&tile);
+        t += TILE;
+    }
+}
+
+/// The output layer on x86-64: clamping by saturation, and several sums so
+/// that the multiply-adds do not wait on each other.
+#[cfg(all(target_feature = "avx2", not(sparse_net)))]
+mod avx2 {
+    use super::{HIDDEN, QA};
+    use core::arch::x86_64::*;
+
+    #[inline(always)]
+    pub unsafe fn load(p: *const i16) -> __m256i {
+        unsafe { _mm256_loadu_si256(p.cast()) }
+    }
+
+    /// clamp(x, 0, QA) of two vectors in three instructions instead of
+    /// four: packing to bytes saturates to 0..=255, and unpacking each half
+    /// with zeros puts the lanes back in their original order.
+    #[inline(always)]
+    unsafe fn clamp2(a: __m256i, b: __m256i) -> (__m256i, __m256i) {
+        const { assert!(QA == 255) };
+        unsafe {
+            let p = _mm256_packus_epi16(a, b);
+            let zero = _mm256_setzero_si256();
+            (_mm256_unpacklo_epi8(p, zero), _mm256_unpackhi_epi8(p, zero))
+        }
+    }
+
+    /// `sum` plus x^2 * w summed in pairs, given y = x * w, which fits in 16
+    /// bits because |w| <= 127.
+    #[inline(always)]
+    unsafe fn dot(sum: __m256i, y: __m256i, x: __m256i) -> __m256i {
+        #[cfg(target_feature = "avxvnni")]
+        unsafe {
+            _mm256_dpwssd_avx_epi32(sum, y, x)
+        }
+        #[cfg(not(target_feature = "avxvnni"))]
+        unsafe {
+            _mm256_add_epi32(sum, _mm256_madd_epi16(y, x))
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn term(sum: __m256i, x: __m256i, w: *const i16) -> __m256i {
+        unsafe { dot(sum, _mm256_mullo_epi16(x, load(w)), x) }
+    }
+
+    /// Σ clamp(x, 0, QA)^2 * w over the accumulator whose 16 values at `i`
+    /// are `acc(i)`, called once for each `i` in increasing order.
+    #[inline(always)]
+    pub unsafe fn output_sum(w: *const i16, mut acc: impl FnMut(usize) -> __m256i) -> i32 {
+        unsafe {
+            let mut s = [_mm256_setzero_si256(); 4];
+            let mut i = 0;
+            while i + 64 <= HIDDEN {
+                let (x0, x1) = clamp2(acc(i), acc(i + 16));
+                let (x2, x3) = clamp2(acc(i + 32), acc(i + 48));
+                s[0] = term(s[0], x0, w.add(i));
+                s[1] = term(s[1], x1, w.add(i + 16));
+                s[2] = term(s[2], x2, w.add(i + 32));
+                s[3] = term(s[3], x3, w.add(i + 48));
+                i += 64;
+            }
+            if HIDDEN % 64 >= 32 {
+                let (x0, x1) = clamp2(acc(i), acc(i + 16));
+                s[0] = term(s[0], x0, w.add(i));
+                s[1] = term(s[1], x1, w.add(i + 16));
+                i += 32;
+            }
+            if HIDDEN % 32 == 16 {
+                let x = _mm256_min_epi16(_mm256_max_epi16(acc(i), _mm256_setzero_si256()), _mm256_set1_epi16(QA as i16));
+                s[2] = term(s[2], x, w.add(i));
+            }
+            let sum = _mm256_add_epi32(_mm256_add_epi32(s[0], s[1]), _mm256_add_epi32(s[2], s[3]));
+            let s = _mm_add_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256::<1>(sum));
+            let s = _mm_add_epi32(s, _mm_shuffle_epi32::<0b01_00_11_10>(s));
+            let s = _mm_add_epi32(s, _mm_shuffle_epi32::<0b00_00_00_01>(s));
+            _mm_cvtsi128_si32(s)
+        }
+    }
+}
+
+/// Sum over one accumulator of clamp(x, 0, QA)^2 * weight. Every version
+/// computes exactly the same integer, so the bench node count is the same
+/// on every machine.
+#[cfg(not(sparse_net))]
+#[inline(always)]
+fn activate(acc: &[i16; HIDDEN], weights: &[i16]) -> i32 {
+    debug_assert!(weights.len() == HIDDEN);
+    const { assert!(HIDDEN % 16 == 0) };
+    #[cfg(target_feature = "avx2")]
+    unsafe {
+        avx2::output_sum(weights.as_ptr(), |i| avx2::load(acc.as_ptr().add(i)))
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        use core::arch::aarch64::*;
+        let zero = vdupq_n_s16(0);
+        let qa = vdupq_n_s16(QA as i16);
+        let (mut s0, mut s1, mut s2, mut s3) = (vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0));
+        let mut i = 0;
+        while i < HIDDEN {
+            let x0 = vminq_s16(vmaxq_s16(vld1q_s16(acc.as_ptr().add(i)), zero), qa);
+            let x1 = vminq_s16(vmaxq_s16(vld1q_s16(acc.as_ptr().add(i + 8)), zero), qa);
+            // x * w fits in 16 bits because |w| <= 127; the widening
+            // multiply-add by x again gives x^2 * w exactly.
+            let y0 = vmulq_s16(x0, vld1q_s16(weights.as_ptr().add(i)));
+            let y1 = vmulq_s16(x1, vld1q_s16(weights.as_ptr().add(i + 8)));
+            s0 = vmlal_s16(s0, vget_low_s16(y0), vget_low_s16(x0));
+            s1 = vmlal_high_s16(s1, y0, x0);
+            s2 = vmlal_s16(s2, vget_low_s16(y1), vget_low_s16(x1));
+            s3 = vmlal_high_s16(s3, y1, x1);
+            i += 16;
+        }
+        vaddvq_s32(vaddq_s32(vaddq_s32(s0, s1), vaddq_s32(s2, s3)))
+    }
+    #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
+    {
+        let mut sum = 0i32;
+        for i in 0..HIDDEN {
+            let x = (acc[i] as i32).clamp(0, QA);
+            sum += x * weights[i] as i32 * x;
+        }
+        sum
+    }
+}
+
+/// `out = src + Σadd - Σsub`, and over the result the same sum as `activate`
+/// with `weights`: one pass over the accumulator instead of two. The integers
+/// are those of `update` followed by `activate`, so the bench count is the
+/// same.
+#[cfg(not(sparse_net))]
+#[inline(always)]
+fn update_and_activate<const A: usize, const S: usize>(
+    out: &mut [i16; HIDDEN],
+    src: &[i16; HIDDEN],
+    add: [&[i16; HIDDEN]; A],
+    sub: [&[i16; HIDDEN]; S],
+    weights: &[i16],
+) -> i32 {
+    debug_assert!(weights.len() == HIDDEN);
+    const { assert!(HIDDEN % 16 == 0) };
+    #[cfg(target_feature = "avx2")]
+    unsafe {
+        use core::arch::x86_64::*;
+        avx2::output_sum(weights.as_ptr(), |i| {
+            let mut v = avx2::load(src.as_ptr().add(i));
+            for a in add {
+                v = _mm256_add_epi16(v, avx2::load(a.as_ptr().add(i)));
+            }
+            for s in sub {
+                v = _mm256_sub_epi16(v, avx2::load(s.as_ptr().add(i)));
+            }
+            _mm256_storeu_si256(out.as_mut_ptr().add(i).cast(), v);
+            v
+        })
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        use core::arch::aarch64::*;
+        let zero = vdupq_n_s16(0);
+        let qa = vdupq_n_s16(QA as i16);
+        let (mut s0, mut s1, mut s2, mut s3) = (vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0));
+        let mut i = 0;
+        while i < HIDDEN {
+            let mut v0 = vld1q_s16(src.as_ptr().add(i));
+            let mut v1 = vld1q_s16(src.as_ptr().add(i + 8));
+            for a in add {
+                v0 = vaddq_s16(v0, vld1q_s16(a.as_ptr().add(i)));
+                v1 = vaddq_s16(v1, vld1q_s16(a.as_ptr().add(i + 8)));
+            }
+            for s in sub {
+                v0 = vsubq_s16(v0, vld1q_s16(s.as_ptr().add(i)));
+                v1 = vsubq_s16(v1, vld1q_s16(s.as_ptr().add(i + 8)));
+            }
+            vst1q_s16(out.as_mut_ptr().add(i), v0);
+            vst1q_s16(out.as_mut_ptr().add(i + 8), v1);
+            let x0 = vminq_s16(vmaxq_s16(v0, zero), qa);
+            let x1 = vminq_s16(vmaxq_s16(v1, zero), qa);
+            let y0 = vmulq_s16(x0, vld1q_s16(weights.as_ptr().add(i)));
+            let y1 = vmulq_s16(x1, vld1q_s16(weights.as_ptr().add(i + 8)));
+            s0 = vmlal_s16(s0, vget_low_s16(y0), vget_low_s16(x0));
+            s1 = vmlal_high_s16(s1, y0, x0);
+            s2 = vmlal_s16(s2, vget_low_s16(y1), vget_low_s16(x1));
+            s3 = vmlal_high_s16(s3, y1, x1);
+            i += 16;
+        }
+        vaddvq_s32(vaddq_s32(vaddq_s32(s0, s1), vaddq_s32(s2, s3)))
+    }
+    #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
+    {
+        let mut sum = 0i32;
+        for i in 0..HIDDEN {
+            let mut v = src[i];
+            for a in add {
+                v += a[i];
+            }
+            for s in sub {
+                v -= s[i];
+            }
+            out[i] = v;
+            let x = (v as i32).clamp(0, QA);
+            sum += x * weights[i] as i32 * x;
+        }
+        sum
+    }
+}
+
+impl Accumulators {
+    pub fn new() -> Accumulators {
+        let empty = Entry {
+            vals: [[0; HIDDEN]; 2],
+            computed: [false; 2],
+            refresh: [false; 2],
+            n_add: 0,
+            n_sub: 0,
+            add: [(0, 0); 2],
+            sub: [(0, 0); 2],
+            #[cfg(threats)]
+            th: threat_acc::Ply::new(),
+        };
+        let blank = Cached::empty([0; HIDDEN]);
+        Accumulators {
+            stack: vec![empty; MAX_PLY + 8].into_boxed_slice(),
+            cache: vec![blank; 4 * INPUT_BUCKETS].into_boxed_slice(),
+            cache_net: std::ptr::null(),
+        }
+    }
+
+    /// Start a search: compute both views of the root position.
+    pub fn reset(&mut self, net: &Network, pos: &Position) {
+        if !std::ptr::eq(self.cache_net, net) {
+            self.cache.fill(Cached::empty(net.ft_bias));
+            self.cache_net = net;
+        }
+        let e = &mut self.stack[0];
+        for persp in [WHITE, BLACK] {
+            refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
+        }
+        e.computed = [true; 2];
+        e.refresh = [false; 2];
+        #[cfg(threats)]
+        e.th.reset(pos);
+    }
+
+    /// Record how `mv`, played in `prev`, changes the features. `ply` is the
+    /// ply of the position after the move.
+    #[inline]
+    pub fn push(&mut self, ply: usize, prev: &Position, mv: Move) {
+        let e = &mut self.stack[ply];
+        e.computed = [false; 2];
+        e.refresh = [false; 2];
+        let us = prev.stm;
+        let (from, to) = (mv.from(), mv.to());
+        let piece = prev.piece_on(from);
+        e.sub[0] = (piece as u8, from as u8);
+        e.n_sub = 1;
+        let placed = if mv.is_promo() { make_piece(us, mv.promo_type()) } else { piece as u8 };
+        e.add[0] = (placed, to as u8);
+        e.n_add = 1;
+        if mv.is_en_passant() {
+            e.sub[1] = (make_piece(us ^ 1, PAWN), (to ^ 8) as u8);
+            e.n_sub = 2;
+        } else if mv.is_capture() {
+            e.sub[1] = (prev.piece_on(to) as u8, to as u8);
+            e.n_sub = 2;
+        } else if mv.is_castle() {
+            let (rook_from, rook_to) = if mv.flag() == KING_CASTLE { (to + 1, to - 1) } else { (to - 2, to + 1) };
+            let rook = make_piece(us, ROOK);
+            e.sub[1] = (rook, rook_from as u8);
+            e.add[1] = (rook, rook_to as u8);
+            e.n_sub = 2;
+            e.n_add = 2;
+        }
+        if piece % 6 == KING {
+            e.refresh[us] = view(us, from) != view(us, to);
+        }
+        #[cfg(threats)]
+        self.push_threats(ply, prev, mv);
+    }
+
+    /// A null move changes no features.
+    #[inline]
+    pub fn push_null(&mut self, ply: usize) {
+        let e = &mut self.stack[ply];
+        e.computed = [false; 2];
+        e.refresh = [false; 2];
+        e.n_add = 0;
+        e.n_sub = 0;
+        #[cfg(threats)]
+        self.push_null_threats(ply);
+    }
+
+    #[cfg(not(threats))]
+    fn update(&mut self, net: &Network, ply: usize, persp: usize, v: View) {
+        let (before, after) = self.stack.split_at_mut(ply);
+        let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
+        let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
+        let out = &mut e.vals[persp];
+        match (e.n_add, e.n_sub) {
+            (1, 1) => add_sub(out, src, w(e.add[0]), w(e.sub[0])),
+            (1, 2) => add_sub2(out, src, w(e.add[0]), w(e.sub[0]), w(e.sub[1])),
+            (2, 2) => add2_sub2(out, src, w(e.add[0]), w(e.add[1]), w(e.sub[0]), w(e.sub[1])),
+            _ => *out = *src,
+        }
+        e.computed[persp] = true;
+    }
+
+    /// The last step of `update`, fused with the output layer's sum over the
+    /// result for `weights`.
+    #[cfg(not(sparse_net))]
+    fn update_activate(&mut self, net: &Network, ply: usize, persp: usize, v: View, weights: &[i16]) -> i32 {
+        let (before, after) = self.stack.split_at_mut(ply);
+        let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
+        let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
+        let out = &mut e.vals[persp];
+        let sum = match (e.n_add, e.n_sub) {
+            (1, 1) => update_and_activate(out, src, [w(e.add[0])], [w(e.sub[0])], weights),
+            (1, 2) => update_and_activate(out, src, [w(e.add[0])], [w(e.sub[0]), w(e.sub[1])], weights),
+            (2, 2) => update_and_activate(out, src, [w(e.add[0]), w(e.add[1])], [w(e.sub[0]), w(e.sub[1])], weights),
+            _ => update_and_activate::<0, 0>(out, src, [], [], weights),
+        };
+        e.computed[persp] = true;
+        sum
+    }
+
+    /// The last step of `update`, fused with the pairwise products of the
+    /// result, which go to `l1` from `base` on (format 3).
+    #[cfg(all(sparse_net, not(threats)))]
+    fn update_transform(&mut self, net: &Network, ply: usize, persp: usize, v: View, l1: &mut sparse::Input, base: usize) {
+        let (before, after) = self.stack.split_at_mut(ply);
+        let (src, e) = (&before[ply - 1].vals[persp], &mut after[0]);
+        let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize));
+        let out = &mut e.vals[persp];
+        match (e.n_add, e.n_sub) {
+            (1, 1) => sparse::update_transform(out, src, [w(e.add[0])], [w(e.sub[0])], l1, base),
+            (1, 2) => sparse::update_transform(out, src, [w(e.add[0])], [w(e.sub[0]), w(e.sub[1])], l1, base),
+            (2, 2) => sparse::update_transform(out, src, [w(e.add[0]), w(e.add[1])], [w(e.sub[0]), w(e.sub[1])], l1, base),
+            _ => sparse::update_transform::<0, 0>(out, src, [], [], l1, base),
+        }
+        e.computed[persp] = true;
+    }
+
+    /// Score of `pos`, which is the position at `ply`, for the side to move
+    /// (format 3).
+    #[cfg(all(sparse_net, not(threats)))]
+    pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
+        let mut l1 = sparse::Input::new();
+        for persp in [WHITE, BLACK] {
+            // The side to move's products come first.
+            let base = if persp == pos.stm { 0 } else { HIDDEN / 2 };
+            if self.stack[ply].computed[persp] {
+                sparse::transform(&self.stack[ply].vals[persp], &mut l1, base);
+                continue;
+            }
+            let mut j = ply;
+            let incremental = loop {
+                if self.stack[j].refresh[persp] {
+                    break false;
+                }
+                j -= 1;
+                if self.stack[j].computed[persp] {
+                    break true;
+                }
+            };
+            if incremental {
+                let v = view(persp, pos.king_sq(persp));
+                for i in j + 1..ply {
+                    self.update(net, i, persp, v);
+                }
+                self.update_transform(net, ply, persp, v, &mut l1, base);
+            } else {
+                let e = &mut self.stack[ply];
+                refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
+                e.computed[persp] = true;
+                sparse::transform(&e.vals[persp], &mut l1, base);
+            }
+        }
+        let cp = sparse::output(&net.heads[bucket], &l1) * net.out_scale / (sparse::UNIT << 10);
+        // Never a score the search could mistake for a forced mate.
+        cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
+    }
+
+    /// Score of `pos`, which is the position at `ply`, for the side to move.
+    #[cfg(not(sparse_net))]
+    pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
+        let weights = &net.out_weights[bucket];
+        let mut sum = 0;
+        for persp in [WHITE, BLACK] {
+            // The side to move's view meets the first half of the output weights.
+            let half = if persp == pos.stm { &weights[..HIDDEN] } else { &weights[HIDDEN..] };
+            if self.stack[ply].computed[persp] {
+                sum += activate(&self.stack[ply].vals[persp], half);
+                continue;
+            }
+            // Walk back to the nearest computed ancestor; a refresh on the
+            // way means updating step by step is not possible.
+            let mut j = ply;
+            let incremental = loop {
+                if self.stack[j].refresh[persp] {
+                    break false;
+                }
+                j -= 1;
+                if self.stack[j].computed[persp] {
+                    break true;
+                }
+            };
+            if incremental {
+                let v = view(persp, pos.king_sq(persp));
+                for i in j + 1..ply {
+                    self.update(net, i, persp, v);
+                }
+                sum += self.update_activate(net, ply, persp, v, half);
+            } else {
+                let e = &mut self.stack[ply];
+                refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
+                e.computed[persp] = true;
+                sum += activate(&e.vals[persp], half);
+            }
+        }
+        let cp = net.unscale.divide((sum / QA + net.out_bias[bucket]) as i64 * SCALE);
+        // Never a score the search could mistake for a forced mate.
+        cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
+    }
+}
+
+/// Evaluate a position on its own, without any search state.
+pub fn evaluate_fresh(net: &Network, pos: &Position) -> i32 {
+    let mut acc = Accumulators::new();
+    acc.reset(net, pos);
+    acc.evaluate(net, pos, 0)
+}
+
+/// A network of small random weights, for testing the bookkeeping.
+#[cfg(all(test, not(sparse_net)))]
+pub fn random_network(mut seed: u64) -> Box<Network> {
+    let mut bytes = vec![0u8; HEADER + BODY];
+    bytes[0..4].copy_from_slice(MAGIC);
+    for (i, word) in [VERSION, HIDDEN as u32, INPUT_BUCKETS as u32, OUTPUT_BUCKETS as u32].iter().enumerate() {
+        bytes[4 + 4 * i..8 + 4 * i].copy_from_slice(&word.to_le_bytes());
+    }
+    bytes[20..52].copy_from_slice(&KING_BUCKETS);
+    bytes[52..56].copy_from_slice(&64u32.to_le_bytes());
+    // Output weights are kept small enough for any hidden size to pass the
+    // overflow checks in `parse`.
+    let inputs = INPUT_BUCKETS * 768 * HIDDEN + HIDDEN;
+    let outputs = inputs..inputs + OUTPUT_BUCKETS * 2 * HIDDEN;
+    let small = (16_000 / HIDDEN as u64).clamp(1, 63);
+    for (i, pair) in bytes[HEADER..].chunks_exact_mut(2).enumerate() {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let reach = if outputs.contains(&i) { small } else { 63 };
+        pair.copy_from_slice(&((seed % (2 * reach + 1)) as i16 - reach as i16).to_le_bytes());
+    }
+    parse(&bytes).unwrap()
+}
+
+#[cfg(all(test, sparse_net))]
+pub use sparse::random_network;
+
+#[cfg(all(test, not(sparse_net)))]
+mod activate_tests {
+    use super::*;
+
+    /// Every vector version of the output layer gives the integer of the
+    /// plain formula, for any accumulator and any weights a network may have.
+    #[test]
+    fn activate_matches_formula() {
+        #[repr(align(64))]
+        struct Aligned([i16; HIDDEN]);
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let edges = [i16::MIN, -1, 0, 1, 127, 254, 255, 256, i16::MAX];
+        let mut acc = Aligned([0; HIDDEN]);
+        let mut weights = vec![0i16; HIDDEN];
+        for round in 0..300 {
+            for i in 0..HIDDEN {
+                let r = next();
+                acc.0[i] = if r % 4 == 0 { edges[(r >> 8) as usize % edges.len()] } else { ((r >> 16) % 400) as i16 - 100 };
+                weights[i] = match r % 64 {
+                    0 => 127,
+                    1 => -127,
+                    _ => ((r >> 32) % 129) as i16 - 64,
+                };
+            }
+            let expected: i64 = (0..HIDDEN)
+                .map(|i| {
+                    let x = (acc.0[i] as i64).clamp(0, QA as i64);
+                    x * x * weights[i] as i64
+                })
+                .sum();
+            assert_eq!(activate(&acc.0, &weights) as i64, expected, "round {round}");
+        }
+    }
+
+    /// The fused update gives the accumulator of the plain update and the
+    /// output sum of `activate` over it, for every move shape.
+    #[test]
+    fn update_and_activate_matches_update_then_activate() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut row = || -> Box<[i16; HIDDEN]> {
+            let mut r = Box::new([0i16; HIDDEN]);
+            r.iter_mut().for_each(|x| *x = (next() % 401) as i16 - 200);
+            r
+        };
+        let (src, a1, a2, s1, s2) = (row(), row(), row(), row(), row());
+        let weights: Vec<i16> = row().iter().map(|w| w % 128).collect();
+        let check = |out: &[i16; HIDDEN], sum: i32, adds: &[&[i16; HIDDEN]], subs: &[&[i16; HIDDEN]]| {
+            let mut plain = *src;
+            for i in 0..HIDDEN {
+                plain[i] += adds.iter().map(|a| a[i]).sum::<i16>() - subs.iter().map(|s| s[i]).sum::<i16>();
+            }
+            assert!(out == &plain);
+            assert_eq!(sum, activate(&plain, &weights));
+        };
+        let mut out = [0i16; HIDDEN];
+        let sum = update_and_activate(&mut out, &src, [&*a1], [&*s1], &weights);
+        check(&out, sum, &[&*a1], &[&*s1]);
+        let sum = update_and_activate(&mut out, &src, [&*a1], [&*s1, &*s2], &weights);
+        check(&out, sum, &[&*a1], &[&*s1, &*s2]);
+        let sum = update_and_activate(&mut out, &src, [&*a1, &*a2], [&*s1, &*s2], &weights);
+        check(&out, sum, &[&*a1, &*a2], &[&*s1, &*s2]);
+        let sum = update_and_activate::<0, 0>(&mut out, &src, [], [], &weights);
+        check(&out, sum, &[], &[]);
+    }
+}
+
+#[cfg(all(test, not(sparse_net)))]
+mod divisor_tests {
+    use super::Divisor;
+
+    #[test]
+    fn divisor_matches_division() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for qb in (1..=1024u64).chain([1 << 18].map(|d| d / 255)) {
+            let d = 255 * qb;
+            let divisor = Divisor::new(d);
+            let edge = (1i64 << 46) - 1;
+            for n in [0, 1, -1, d as i64, -(d as i64), d as i64 - 1, d as i64 + 1, edge, -edge] {
+                assert_eq!(divisor.divide(n), n / d as i64, "{n} / {d}");
+            }
+            for _ in 0..200 {
+                let n = (next() >> 18) as i64 - (1 << 45);
+                assert_eq!(divisor.divide(n), n / d as i64, "{n} / {d}");
+                let small = (next() % (4 * d)) as i64 - 2 * d as i64;
+                assert_eq!(divisor.divide(small), small / d as i64, "{small} / {d}");
+            }
+        }
+    }
+}

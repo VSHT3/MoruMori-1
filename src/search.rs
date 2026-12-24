@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
 #[cfg(not(single))]
 pub use std::time::Instant;
 #[cfg(single)]
-pub use crate::single::Instant;
+pub use crate::single::{Instant, go};
 
 /// One ply in the units effort is counted in.
 const PLY: i32 = 1024;
@@ -2379,24 +2379,6 @@ fn go_with(workers: &mut [Worker], pos: &Position, limits: &Limits, stack: usize
         result
     });
     SearchResult { nodes: sh.total_nodes(), ..result }
-}
-
-/// Without threads: the one worker searches here and now. Nobody can stop
-/// it, so a search without a limit gets one.
-#[cfg(single)]
-pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
-    let mut limits = limits.clone();
-    let ends = limits.depth.is_some() || limits.nodes.is_some() || limits.soft_nodes.is_some();
-    if limits.infinite || !(ends || limits.movetime.is_some() || limits.time[pos.stm].is_some()) {
-        limits.movetime = Some(limits.movetime.unwrap_or(crate::single::ENDLESS_MS));
-    }
-    // Nor can anybody say that the expected move was played.
-    limits.ponder = false;
-    let main = &mut workers[0];
-    main.sh.tt.new_search();
-    let result = crate::single::roomy(|| main.iterate(pos, &limits));
-    answer(&result);
-    result
 }
 
 #[cfg(all(test, not(single)))]

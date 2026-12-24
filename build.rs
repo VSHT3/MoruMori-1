@@ -43,6 +43,7 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(avx512)");
     println!("cargo::rustc-check-cfg=cfg(pawn_pairs)");
     host_without_threads();
+    host_without_system();
 
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let chosen = std::env::var("MORUMORI_BUNDLE").ok().filter(|s| !s.is_empty());
@@ -202,6 +203,19 @@ fn host_without_threads() {
         // What a web page calls (src/web.rs).
         for name in ["start", "room", "network", "uci", "board"] {
             println!("cargo::rustc-link-arg-bins=--export={name}");
+        }
+    }
+}
+
+/// UEFI: boot/start.rs has the first instructions, and the build that a PC
+/// starts with carries one for newer processors (boot/make_image.sh).
+fn host_without_system() {
+    println!("cargo::rustc-check-cfg=cfg(morumori_twin)");
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "uefi") {
+        println!("cargo::rustc-link-arg-bins=/ENTRY:morumori_start");
+        println!("cargo::rerun-if-env-changed=MORUMORI_BOOT_TWIN");
+        if std::env::var_os("MORUMORI_BOOT_TWIN").is_some() {
+            println!("cargo::rustc-cfg=morumori_twin");
         }
     }
 }

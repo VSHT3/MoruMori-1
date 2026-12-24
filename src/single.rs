@@ -10,16 +10,23 @@
 //! - modes that need several threads or write files (`datagen`, `relabel`,
 //!   the journal of games) are not built.
 
+use crate::position::Position;
+use crate::search::{Limits, SearchResult, Worker};
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 /// How long a search thinks that nothing else would end.
 pub const ENDLESS_MS: u64 = 10_000;
 
 /// Nanoseconds since some fixed moment, never going back.
+#[cfg(not(target_os = "uefi"))]
 pub fn nanos() -> u64 {
     static FIRST: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     FIRST.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64
 }
+
+#[cfg(target_os = "uefi")]
+pub use crate::boot::nanos;
 
 /// The part of `std::time::Instant` that the engine uses, on `nanos`.
 #[derive(Clone, Copy)]
@@ -35,6 +42,29 @@ impl Instant {
     pub fn saturating_duration_since(&self, earlier: Instant) -> Duration {
         Duration::from_nanos(self.0.saturating_sub(earlier.0))
     }
+}
+
+/// `search::go` on this thread. Nobody can stop it, so a search without a
+/// limit gets one.
+pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
+    let mut limits = limits.clone();
+    let ends = limits.depth.is_some() || limits.nodes.is_some() || limits.soft_nodes.is_some();
+    if limits.infinite || !(ends || limits.movetime.is_some() || limits.time[pos.stm].is_some()) {
+        limits.movetime = Some(limits.movetime.unwrap_or(ENDLESS_MS));
+    }
+    // Nor can anybody say that the expected move was played.
+    limits.ponder = false;
+    let sh = workers[0].sh.clone();
+    sh.tt.new_search();
+    for n in &sh.nodes {
+        n.store(0, Relaxed);
+    }
+    #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
+    let result = crate::boot::cores::search(workers, pos, &limits);
+    #[cfg(not(all(target_os = "uefi", target_arch = "x86_64")))]
+    let result = roomy(|| workers[0].iterate(pos, &limits));
+    answer(&result);
+    result
 }
 
 /// Runs `f` with room for the deepest search: under 4 KB a ply, so half a

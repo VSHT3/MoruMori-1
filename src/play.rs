@@ -164,7 +164,7 @@ pub fn ending(pos: &Position, history: &[u64]) -> Option<String> {
     None
 }
 
-fn describe_score(score: i32, stm: usize) -> String {
+pub fn describe_score(score: i32, stm: usize) -> String {
     if score.abs() >= MATE_IN_MAX {
         let moves = (MATE - score.abs() + 1) / 2;
         let winner = if (score > 0) == (stm == WHITE) { "White" } else { "Black" };

@@ -443,6 +443,8 @@ pub struct Worker {
     /// The plan, [side][from]: target squares of the quiet moves among the
     /// first four of the last main line, also of the search before.
     plan: [[u64; 64]; 2],
+    /// The swing that teaches nothing, in 1/65536 centipawn (`f_r2_swing_level`).
+    swing_level: i32,
     /// Hash of the root of the last search in this game (0: none).
     last_root: u64,
     /// Entries of `keys` before this one lie behind a null move.
@@ -546,6 +548,17 @@ fn main_index(stm: usize, threats: u64, mv: Move) -> usize {
 fn hist_entry(table: &[i16], i: usize) -> i32 {
     debug_assert!(i < table.len());
     unsafe { *table.get_unchecked(i) as i32 }
+}
+
+/// Where `Worker::swing_level` begins (counted: 54 to 69 after a quiet move).
+const SWING_LEVEL: i32 = 60;
+
+/// How far the histories stand higher where the lesson of the swing has a level
+/// of its own: what is asked of them is taken up by as much. (Counted with
+/// `f_r2_swing_level`: 5,000 at 20,000 nodes a move, 7,000 at 200,000.)
+#[inline(always)]
+fn swing_lift() -> i32 {
+    if f_r2_swing_level() != 0 { 6500 } else { 5000 * f_x_swing() }
 }
 
 /// `f_x_surprise`: the lesson `bonus` for a move of which the tables together
@@ -738,6 +751,21 @@ impl Danger {
             | pos.pieces[ROOK] & by_minor
             | (pos.pieces[KNIGHT] | pos.pieces[BISHOP]) & by_pawn)
             & ours;
+        // The maps end at our queen: a square behind it on its attacker's line
+        // looks safe and is not. (No other piece can leave along such a line. With
+        // two queens the maps stay as they are: the other one still blocks.)
+        let mut by_rook_past_queen = by_rook;
+        let queen = pos.pieces[QUEEN] & ours;
+        if f_r2_queen_line() != 0 && queen & by_rook != 0 && queen & (queen - 1) == 0 {
+            bb = pos.pieces[BISHOP] & able;
+            while bb != 0 {
+                by_rook_past_queen |= bishop_attacks(pop_lsb(&mut bb), occ ^ queen);
+            }
+            bb = pos.pieces[ROOK] & able;
+            while bb != 0 {
+                by_rook_past_queen |= rook_attacks(pop_lsb(&mut bb), occ ^ queen);
+            }
+        }
         let ksq = pos.king_sq(them);
         let (diagonal, straight) = (bishop_attacks(ksq, occ), rook_attacks(ksq, occ));
         let checks = [pawn_attacks(them, ksq), knight_attacks(ksq), diagonal, straight, diagonal | straight, 0, 0, 0];
@@ -751,7 +779,7 @@ impl Danger {
         attacks[KNIGHT] &= !by_pawn;
         attacks[BISHOP] &= !by_pawn;
         attacks[ROOK] &= !by_minor;
-        Danger { by_any, threatened, cheaper: [0, by_pawn, by_pawn, by_minor, by_rook, 0, 0, 0], checks, attacks }
+        Danger { by_any, threatened, cheaper: [0, by_pawn, by_pawn, by_minor, by_rook_past_queen, 0, 0, 0], checks, attacks }
     }
 
     // The three questions below are asked of every quiet move, and their
@@ -1485,7 +1513,12 @@ impl Picker {
                         Some(at) if f_t_doomed() != 0 => at.danger.doomed(pos.piece_on(m.from()) % 6, m.from()),
                         _ => 0,
                     };
-                    let mut least = -score * order_good() / 1024 - free;
+                    let mut least = -score * order_good() / 1024;
+                    // A bad history takes the allowance away; it asks for no gain.
+                    if f_r2_picker() != 0 && !m.is_promo() {
+                        least = least.min(0);
+                    }
+                    least -= free;
                     if f_o_urgent() != 0 && self.alarm != 0 && self.alarm & (bit(m.from()) | bit(m.to())) == 0 {
                         least = least.max(1);
                     }
@@ -1555,6 +1588,7 @@ impl Worker {
             keys: Vec::with_capacity(1024),
             past: Vec::new(),
             plan: [[0; 64]; 2],
+            swing_level: SWING_LEVEL << 16,
             last_root: 0,
             null_floor: 0,
             root_nodes: vec![0; 4096],
@@ -1597,6 +1631,7 @@ impl Worker {
         self.told.fill(0);
         self.looks = Looks::new();
         self.plan = [[0; 64]; 2];
+        self.swing_level = SWING_LEVEL << 16;
         self.last_root = 0;
     }
 
@@ -2251,7 +2286,7 @@ impl Worker {
                 best -= 40;
             }
             if best >= beta {
-                if best.abs() < MATE_IN_MAX {
+                if best.abs() < MATE_IN_MAX && (f_r2_mated_beta() == 0 || beta.abs() < MATE_IN_MAX) {
                     best = beta + (best - beta) * qs_keep() / 100;
                 }
                 if entry.is_none_or(|e| e.bound == BOUND_NONE) {
@@ -2297,12 +2332,17 @@ impl Worker {
                         && tried > 0
                         && let Some(at) = &at
                     {
-                        let said = self.quiet_history(pos, mv, at) - 5000 * f_x_swing() - 5500 * f_x_surprise();
+                        let said = self.quiet_history(pos, mv, at) - swing_lift() - 5500 * f_x_surprise();
                         most += if said > 0 { 1 } else { -((said < -hist_spare()) as i32) };
                     }
                     let before = self.stack[ply + SS - 1].static_eval;
                     let open = f_promise() != 0 && before != NO_SCORE && best < -before - 50;
                     if !mv.is_noisy() && tried >= most && !(pv_node && f_v_evade() != 0) && !open {
+                        // No more quiets; the captures behind them still count.
+                        if f_r2_evasion_captures() != 0 {
+                            picker.skip_quiets = true;
+                            continue;
+                        }
                         break;
                     }
                 } else if f_x_qs_hash() == 0 || mv.is_noisy() || mv != tt_move {
@@ -2454,9 +2494,13 @@ impl Worker {
             return (bar - score, score);
         }
         let kept = (self.stack[s], self.stack[s + 1]);
+        let cutoffs = self.stack[s + 2].cutoffs;
         self.stack[s].excluded = e.mv;
         let score = self.search(pos, bar - 1, bar, look, ply, cut_node);
         (self.stack[s], self.stack[s + 1]) = kept;
+        if f_r2_test_cutoffs() != 0 {
+            self.stack[s + 2].cutoffs = cutoffs;
+        }
         self.tell(pos, e.mv, bar, look, score);
         (bar - score, score)
     }
@@ -2757,7 +2801,13 @@ impl Worker {
             // A quiet move after which the evaluation swung towards the mover
             // was probably a good one, whatever the search later says.
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
-                let bonus = (hist_swing() * (60 * f_x_swing() - swing)).clamp(-1200, 1200);
+                let level = if f_r2_swing_level() != 0 { self.swing_level >> 16 } else { 60 * f_x_swing() };
+                let bonus = (hist_swing() * (level - swing)).clamp(-1200, 1200);
+                // The level follows the swings: all lessons together add up to
+                // no more than it has moved.
+                if f_r2_swing_level() != 0 {
+                    self.swing_level -= bonus;
+                }
                 let bonus = if f_x_surprise() != 0 { by_surprise(bonus, previous.history) } else { bonus };
                 learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             }
@@ -3199,7 +3249,9 @@ impl Worker {
         // ----- The facts of the node, as effort spared to each of its moves -----
         let mut node = 0;
         node += eff_cut() * cut_node as i32;
-        node += eff_cut_blind() * (cut_node && blind && f_z_cut_blind() | f_z_blind_both() == 0) as i32;
+        // While the hash move is tested it is hidden, but the node has one.
+        let tested = if f_r2_singular_hash() != 0 { excluded } else { Move::NONE };
+        node += eff_cut_blind() * (cut_node && blind && tested.is_none() && f_z_cut_blind() | f_z_blind_both() == 0) as i32;
         node += eff_all() * !(cut_node || pv_node) as i32;
         node -= eff_in_check() * in_check as i32;
         // How much the node matters: it is, or was, on a principal variation.
@@ -3322,8 +3374,10 @@ impl Worker {
         // Nodes each of the `quiets` took, and the move that cut (`f_o_costly`).
         let mut costs = [0u64; 64];
         let mut cut_cost = 0;
+        // The same of the best move so far (`f_r2_overtaken`).
+        let mut best_cost = 0;
         let (mut n_quiets, mut n_noisies) = (0, 0);
-        let tt_noisy = tt_move.is_noisy() && !hinted;
+        let tt_noisy = tt_move.is_noisy() && !hinted || tested.is_noisy();
         let alpha_before = alpha;
         // Moves were left out here.
         let mut left_out = false;
@@ -3370,7 +3424,7 @@ impl Worker {
             let praised = f_p_count_good() | f_p_count_each() != 0
                 && quiet
                 && (few + 1..=2 * few).contains(&count)
-                && self.quiet_history(pos, mv, &at) > 5000 * f_x_swing() + 5500 * f_x_surprise();
+                && self.quiet_history(pos, mv, &at) > swing_lift() + 5500 * f_x_surprise();
             // How far the best so far fell short of what the evaluation promises.
             let unseen = if f_promise() == 0 || best_score <= -MATE_IN_MAX {
                 0
@@ -3383,10 +3437,15 @@ impl Worker {
             };
             let few = few + (few * unseen / 25).min(few * 8);
             let mut rule = 0;
-            if quiet && (ended != 0 || count > few && !praised) && prunable && best_score > -MATE_IN_MAX {
+            // Behind a hopeless quiet the checks are judged like any other: that
+            // rule lets them pass. (The count of quiets ends them all.)
+            let checks_left = f_r2_futile_checks() != 0 && ended == HOPELESS;
+            let barred = ended != 0 && !(checks_left && at.danger.gives_check(type_of(pos.piece_on(mv.from())), mv.to()));
+            if quiet && (barred || count > few && !praised) && prunable && best_score > -MATE_IN_MAX {
                 if !calls || in_vain >= CALL_TRIES {
                     left_out = true;
-                    picker.skip_quiets = ended != 0 || !more;
+                    picker.skip_quiets = if checks_left { count > few && !more } else { ended != 0 || !more };
+                    asked += checks_left as usize;
                     continue;
                 }
                 if ended != 0 {
@@ -3404,7 +3463,7 @@ impl Worker {
             if quiet {
                 // The two switches lift all histories by about so much (counted).
                 let said = if f_s_shrink() != 0 { self.agreed_history(pos, mv, &at) } else { self.quiet_history(pos, mv, &at) };
-                hist = said - 5000 * f_x_swing() - 5500 * f_x_surprise();
+                hist = said - swing_lift() - 5500 * f_x_surprise();
                 own -= 75 * f_x_deep() * (depth - 8).max(0);
                 own -= hist * PLY / eff_hist_quiet();
                 own -= at.danger.stake(pt, mv.from(), mv.to()) * eff_danger() / 64;
@@ -3472,7 +3531,11 @@ impl Worker {
                             let last = mv != killer && !lifted && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
                             if !calls {
                                 left_out = true;
-                                picker.skip_quiets = last;
+                                if last && f_r2_futile_checks() != 0 {
+                                    ended = HOPELESS;
+                                } else {
+                                    picker.skip_quiets = last;
+                                }
                                 continue;
                             }
                             rule = HOPELESS;
@@ -3599,7 +3662,7 @@ impl Worker {
             tried += 1;
             self.stack[s].number = seen as i32;
             if f_x_surprise() != 0 {
-                self.stack[s].history = hist + 5000 * f_x_swing() + 5500;
+                self.stack[s].history = hist + swing_lift() + 5500;
             }
             let nodes_before = self.nodes;
             let first = mv == tt_move && test_hash;
@@ -3992,6 +4055,20 @@ impl Worker {
             if score > best_score && (raised == 0 || score > alpha) {
                 best_score = score;
                 if score > alpha {
+                    // The best so far was tried in vain too, if this one cuts.
+                    if f_r2_overtaken() != 0 && !best_move.is_none() {
+                        if !best_move.is_noisy() && n_quiets < quiets.len() {
+                            quiets[n_quiets] = best_move;
+                            costs[n_quiets] = best_cost;
+                            n_quiets += 1;
+                        } else if best_move.is_noisy() && n_noisies < noisies.len() {
+                            noisies[n_noisies] = best_move;
+                            n_noisies += 1;
+                        }
+                    }
+                    if f_r2_overtaken() != 0 {
+                        best_cost = self.nodes - nodes_before;
+                    }
                     best_move = mv;
                     alpha = score;
                     if f_s_far() != 0 && pv_node && score < beta && (200..MATE_IN_MAX).contains(&score.abs()) {
@@ -4921,6 +4998,23 @@ mod count_tests {
         let (rook, knight) = (bit(27), bit(7));
         assert_eq!(lifted("f_o_answer", rook | knight), [true, true, true]);
         assert_eq!(lifted("f_o_answer_hit", rook | knight), [true, true, false]);
+    }
+
+    /// A queen attacked by a bishop saves itself beside its line, not on it.
+    #[cfg(feature = "tune")]
+    #[test]
+    fn a_queen_does_not_escape_along_the_line() {
+        crate::tests::init();
+        let pos = Position::from_fen("r2q2nr/1pp1k3/2npb2b/3QPp1B/p4P2/2N4N/PPP2PPP/R3K2R w KQ - 2 9").unwrap();
+        let saved = || {
+            let danger = Danger::new(&pos);
+            ["d5c4", "d5d2", "d5d3"].map(|m| pos.parse_move(m).unwrap()).map(|m| danger.stake(QUEEN, m.from(), m.to()) > 0)
+        };
+        assert_eq!(saved(), [true; 3]);
+        crate::params::set("f_r2_queen_line", 1);
+        let on = saved();
+        crate::params::set("f_r2_queen_line", 0);
+        assert_eq!(on, [false, true, true]);
     }
 
     /// 1. g4 Nf6: the knight guards e7 no more. Its own square it never guarded.

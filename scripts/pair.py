@@ -19,8 +19,8 @@ def reach(r):
 
 
 base = load(sys.argv[1])
-share = lambda d, k: 100 * sum(r[k] for r in d.values()) / sum(r["nodes"] for r in d.values())
-print(f"{sys.argv[1]}: lost {share(base, 'lost_o'):.2f}% cold {share(base, 'cold_o'):.1f}%")
+share = lambda d, k: 100 * sum(r.get(k, 0) for r in d.values()) / sum(r["nodes"] for r in d.values())
+print(f"{sys.argv[1]}: lost {share(base, "lost_o"):.2f}% again {share(base, "again_o"):.2f}% unsaid {share(base, "unsaid_o"):.2f}%")
 for f in sys.argv[2:]:
     o = load(f)
     v = []
@@ -31,4 +31,4 @@ for f in sys.argv[2:]:
     m = sum(v) / len(v)
     e = 1.96 * math.sqrt(sum((x - m) ** 2 for x in v) / len(v) / len(v))
     ch = sum(base[k]["best"] != o[k]["best"] for k in base.keys() & o.keys()) / len(base.keys() & o.keys())
-    print(f"{f}: lost {share(o, 'lost_o'):.2f}% (open {share(o, 'lopen_o'):.2f} shallow {share(o, 'lshal_o'):.2f} gone {share(o, 'lgone_o'):.2f}) cold {share(o, 'cold_o'):.1f}%; depth {m:+.3f} +/- {e:.3f} on {len(v)} moves; other move {100 * ch:.0f}%")
+    print(f"{f}: lost {share(o, 'lost_o'):.2f}% (open {share(o, 'lopen_o'):.2f} shallow {share(o, 'lshal_o'):.2f} gone {share(o, 'lgone_o'):.2f}) again {share(o, "again_o"):.2f} unsaid {share(o, "unsaid_o"):.2f}; depth {m:+.3f} +/- {e:.3f} on {len(v)} moves; other move {100 * ch:.0f}%")

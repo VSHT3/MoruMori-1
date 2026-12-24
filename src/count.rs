@@ -29,8 +29,12 @@ pub const SHALLOW_: usize = 11; // too shallow,
 pub const GONE_: usize = 12; // or not there
 pub const COLD: usize = 13; // first visit, 7 plies or more left; hit: cut
 pub const WARM: usize = 14; // known but not settled, 7 plies or more left
-pub const KINDS: usize = 15;
-pub const NAMES: [&str; KINDS] = ["test", "null", "verify", "prob", "look", "second", "pvre", "qs", "lost", "mark", "lopen", "lshal", "lgone", "cold", "warm"];
+pub const AGAIN: usize = 15; // known at the depth it is searched to, not at the depth asked
+pub const UNSAID: usize = 16; // a null move or several moves cut here before, which nobody wrote down
+pub const KINDS: usize = 17;
+pub const NAMES: [&str; KINDS] = [
+    "test", "null", "verify", "prob", "look", "second", "pvre", "qs", "lost", "mark", "lopen", "lshal", "lgone", "cold", "warm", "again", "unsaid",
+];
 
 unsafe extern "C" {
     pub fn fork() -> i32;

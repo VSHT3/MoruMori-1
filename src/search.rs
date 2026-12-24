@@ -1268,6 +1268,19 @@ impl Worker {
         unsafe { _exit(0) }
     }
 
+    /// Counts a node that was not settled at the depth asked, but is at the
+    /// lower one it gets.
+    fn known_after_all(&mut self, pos: &Position, depth: i32, alpha: i32, beta: i32, ply: usize) {
+        if self.c.flag[ply] & (1 | 64) == 0
+            && depth > 0
+            && pos.halfmove < 90
+            && self.sh.tt.shadow.as_ref().is_some_and(|t| t.once_known(pos.table_key(), depth, alpha, beta, ply))
+        {
+            self.c.flag[ply] |= 64;
+            self.c.open[AGAIN] += 1;
+        }
+    }
+
     /// Counts around `search_in`.
     fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
         if depth <= 0 {
@@ -1291,7 +1304,7 @@ impl Worker {
         let flag = std::mem::replace(&mut self.c.flag[ply], before);
         if flag & 1 != 0 {
             self.c.end(LOST, start, self.nodes, depth, true);
-            let kind = OPEN_ + (flag >> 4) as usize;
+            let kind = OPEN_ + (flag >> 4 & 3) as usize;
             self.c.end(kind, start, self.nodes, depth, true);
         }
         if flag & 2 != 0 {
@@ -1302,6 +1315,12 @@ impl Worker {
         }
         if flag & 8 != 0 {
             self.c.end(WARM, start, self.nodes, depth, v >= beta);
+        }
+        if flag & 64 != 0 {
+            self.c.end(AGAIN, start, self.nodes, depth, v >= beta);
+        }
+        if flag & 128 != 0 {
+            self.c.end(UNSAID, start, self.nodes, depth, v >= beta);
         }
         v
     }
@@ -1370,6 +1389,7 @@ impl Worker {
         let former_pv = self.stack[s].former_pv;
         let mut cold = false;
         let mut beside = None;
+        let asked = depth;
         if !testing && !pv_node {
             let settles = |e: &TTEntry| e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta);
             if *BESIDE_MODE != 0 && entry.is_some_and(|e| !settles(&e)) {
@@ -1391,6 +1411,12 @@ impl Worker {
                 self.c.flag[ply] |= 1 | (kind as u8) << 4;
                 self.c.open[LOST] += 1;
                 self.c.open[OPEN_ + kind] += 1;
+            } else if state != 4
+                && pos.halfmove < 90
+                && self.sh.tt.shadow.as_ref().is_some_and(|t| t.cut_known(pos.table_key(), depth, beta, ply))
+            {
+                self.c.flag[ply] |= 128;
+                self.c.open[UNSAID] += 1;
             }
             if former_pv && state != 4 {
                 self.c.flag[ply] |= 2;
@@ -1510,6 +1536,9 @@ impl Worker {
             } else if previous.spared >= PLY && depth >= 2 && !former_pv && swing > again_drop() {
                 depth -= 1;
                 self.c.drop[d] += 1;
+                if !pv_node {
+                    self.known_after_all(pos, depth, alpha, beta, ply);
+                }
             } else if previous.spared >= PLY {
                 self.c.kept[d] += 1;
             }
@@ -1611,6 +1640,7 @@ impl Worker {
                         score = beta;
                     }
                     if depth < 14 || self.nmp_min_ply != 0 {
+                        self.sh.tt.note_cut(pos.table_key(), score, asked, ply);
                         self.probe(P_NULL, pos, beta, true, depth, depth, ply, cut_node, Move::NONE, 0, self.nodes - t);
                         return score;
                     }
@@ -1626,6 +1656,7 @@ impl Worker {
                         return 0;
                     }
                     if verified >= beta {
+                        self.sh.tt.note_cut(pos.table_key(), score, asked, ply);
                         self.probe(P_NULL, pos, beta, true, depth, depth, ply, cut_node, Move::NONE, 0, self.nodes - t);
                         return score;
                     }
@@ -1676,6 +1707,7 @@ impl Worker {
         // No hash move at a node expected to matter: search shallower first.
         if depth >= 4 && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing {
             depth -= 1;
+            self.known_after_all(pos, depth, alpha, beta, ply);
         }
 
         // ----- The hash move against the others -----
@@ -1705,6 +1737,7 @@ impl Worker {
             } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
                 // Even without the hash move something beats beta.
                 if !forced {
+                    self.sh.tt.note_cut(pos.table_key(), beta + (score - beta) * se_multi() / 100, asked, ply);
                     self.probe(P_MULTI, pos, beta, true, depth, depth, ply, cut_node, Move::NONE, 0, 0);
                     return beta + (score - beta) * se_multi() / 100;
                 }

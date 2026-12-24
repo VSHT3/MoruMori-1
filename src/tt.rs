@@ -329,6 +329,17 @@ impl TT {
         slot[1].store(data, Relaxed);
     }
 
+    /// Measurement only: a cut that the search takes without a store.
+    pub fn note_cut(&self, hash: u64, score: i32, depth: i32, ply: usize) {
+        if let Some(t) = &self.shadow {
+            t.put_side(hash ^ TT::LOWER_SIDE ^ 0x77, score_to_tt(score, ply), depth, BOUND_LOWER);
+        }
+    }
+
+    pub fn cut_known(&self, hash: u64, depth: i32, beta: i32, ply: usize) -> bool {
+        self.probe(hash ^ TT::LOWER_SIDE ^ 0x77, ply).is_some_and(|e| e.depth >= depth && e.score >= beta)
+    }
+
     /// Measurement only: some result once known settles the question.
     pub fn once_known(&self, hash: u64, depth: i32, alpha: i32, beta: i32, ply: usize) -> bool {
         self.probe(hash ^ TT::LOWER_SIDE, ply).is_some_and(|e| e.depth >= depth && e.score >= beta)

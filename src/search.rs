@@ -133,6 +133,8 @@ pub struct Settle {
 #[derive(Clone, Copy)]
 struct Stack {
     static_eval: i32,
+    /// The evaluation of the node itself, before its path has a say (`with_path`).
+    seen: i32,
     mv: Move,
     excluded: Move,
     killer: Move,
@@ -157,6 +159,7 @@ struct Stack {
 
 const EMPTY_STACK: Stack = Stack {
     static_eval: NO_SCORE,
+    seen: NO_SCORE,
     mv: Move::NONE,
     excluded: Move::NONE,
     killer: Move::NONE,
@@ -178,6 +181,9 @@ pub struct SearchResult {
 }
 
 pub struct Worker {
+    /// Every how many nodes `path_log` writes one down (0: never), and what it wrote.
+    pub log_every: u64,
+    pub log: Vec<u8>,
     pub id: usize,
     pub sh: Arc<Shared>,
     main_hist: Vec<i16>, // [side][from attacked][to attacked][from-to]
@@ -734,6 +740,8 @@ impl Worker {
             low_hist: vec![0; LOW_PLIES * 4096],
             corr: vec![0; CORR_TABLES * 2 * CORR_SIZE],
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
+            log_every: 0,
+            log: Vec::new(),
             nnue: Accumulators::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
             pv_len: [0; PV_W + 1],
@@ -873,6 +881,43 @@ impl Worker {
     fn adjusted(&self, pos: &Position, raw: i32, correction: i32) -> i32 {
         let faded = raw - raw * (pos.halfmove as i32).min(100) / 100 * fade() / 2048;
         (faded + correction).clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1)
+    }
+
+    /// The evaluation `own` of the node at `ply`, leaning towards what the
+    /// network said one and two plies earlier on the way here: three looks at
+    /// nearly the same position err less than one. Each earlier look counts by
+    /// how far it differs, up to a limit: beyond that the move changed things.
+    #[inline(always)]
+    fn with_path(&mut self, own: i32, ply: usize) -> i32 {
+        let s = ply + SS;
+        self.stack[s].seen = own;
+        let lean = |seen: i32, sign: i32, weight: i32, limit: i32| {
+            if seen == NO_SCORE { 0 } else { (sign * seen - own).clamp(-limit, limit) * weight }
+        };
+        let (one, two) = (self.stack[s - 1], self.stack[s - 2]);
+        let mut sum = lean(one.seen, -1, path_one(), path_limit());
+        if one.seen != NO_SCORE {
+            sum += lean(two.seen, 1, path_two(), path_limit());
+        }
+        own + sum / 128
+    }
+
+    #[inline(always)]
+    fn path_log(&mut self, pos: &Position, ply: usize, depth: i32, alpha: i32, beta: i32) {
+        if self.log_every == 0 || self.nodes % self.log_every != 0 {
+            return;
+        }
+        let s = ply + SS;
+        let mut r = crate::datagen::pack(pos, 0, ply).to_vec();
+        for back in 0..4 {
+            let seen = if s >= back { self.stack[s - back].seen } else { NO_SCORE };
+            r.extend_from_slice(&(seen.clamp(-32000, 32000) as i16).to_le_bytes());
+        }
+        let kind = |m: Move| m.is_none() as u8 * 2 + (!m.is_none() && m.is_noisy()) as u8;
+        r.extend_from_slice(&(alpha.clamp(-32000, 32000) as i16).to_le_bytes());
+        r.extend_from_slice(&(beta.clamp(-32000, 32000) as i16).to_le_bytes());
+        r.extend_from_slice(&[depth.clamp(0, 100) as u8, kind(self.stack[s - 1].mv), kind(self.stack[s - 2].mv), 0]);
+        self.log.extend_from_slice(&r);
     }
 
     /// Teach every table a share of what was left of the error, `diff`, that
@@ -1035,13 +1080,15 @@ impl Worker {
         if in_check {
             raw_eval = NO_SCORE;
             static_eval = NO_SCORE;
+            self.stack[ply + SS].seen = NO_SCORE;
             best = -INF;
         } else {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => self.evaluate(pos, ply),
             };
-            static_eval = self.adjusted(pos, raw_eval, self.correction(pos, ply));
+            static_eval = self.with_path(self.adjusted(pos, raw_eval, self.correction(pos, ply)), ply);
+            self.path_log(pos, ply, 0, alpha, beta);
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
             if best >= beta {
                 if best.abs() < MATE_IN_MAX {
@@ -1246,6 +1293,7 @@ impl Worker {
         if in_check {
             raw_eval = NO_SCORE;
             static_eval = NO_SCORE;
+            self.stack[s].seen = NO_SCORE;
             eval = -INF;
         } else if testing {
             raw_eval = NO_SCORE;
@@ -1265,7 +1313,8 @@ impl Worker {
             };
             let correction = self.correction(pos, ply);
             doubt = correction.abs();
-            static_eval = self.adjusted(pos, raw_eval, correction);
+            static_eval = self.with_path(self.adjusted(pos, raw_eval, correction), ply);
+            self.path_log(pos, ply, depth, alpha, beta);
             eval = entry.map_or(static_eval, |e| e.sharpen(static_eval));
         }
         self.stack[s].static_eval = static_eval;

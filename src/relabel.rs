@@ -265,3 +265,34 @@ pub fn run(args: &[String]) {
         spent as f64 / secs
     );
 }
+
+/// `pathlog IN.bin OUT EVERY NODES THREADS`: search every record afresh and write down one node in EVERY
+/// with what the network said there and up to three plies before (48 bytes, see `Worker::path_log`).
+pub fn path_log(args: &[String]) {
+    let data = std::fs::read(&args[0]).unwrap();
+    let [every, nodes, threads] = [2, 3, 4].map(|i| args[i].parse::<u64>().unwrap());
+    let (next, out) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    std::thread::scope(|scope| {
+        for t in 0..threads {
+            let (data, next, out) = (&data, &next, &out);
+            std::thread::Builder::new()
+                .stack_size(32 << 20)
+                .spawn_scoped(scope, move || {
+                    let mut worker = Worker::new(0, Shared::new(32, 1));
+                    worker.log_every = every + t;
+                    while let Some(r) = data.chunks_exact(RECORD_SIZE).nth(next.fetch_add(1, Relaxed)) {
+                        worker.sh.tt.clear();
+                        worker.clear();
+                        worker.sh.stop.store(false, Relaxed);
+                        worker.sh.tt.new_search();
+                        worker.keys.clear();
+                        let limits = Limits { nodes: Some(nodes), silent: true, ..Limits::default() };
+                        worker.iterate(&record_position(r), &limits);
+                    }
+                    out.lock().unwrap().append(&mut worker.log);
+                })
+                .unwrap();
+        }
+    });
+    std::fs::write(&args[1], out.into_inner().unwrap()).unwrap();
+}

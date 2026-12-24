@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct ContentView: View {
-    @State private var game = Game()
+    let game: Game
     @State private var choosing = false
 
     var body: some View {

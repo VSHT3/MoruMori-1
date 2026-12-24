@@ -1720,12 +1720,13 @@ function drawLiveGame() {
 function drawClocks() {
   const g = shownGame()
   if (!g) return
-  const turn = g.count != null && g.fen.split(' ')[1] === 'w' ? 'white' : 'black', used = g.moves.length === g.count && g.info.at(-1)?.time
+  const turn = g.count != null && g.fen.split(' ')[1] === 'w' ? 'white' : 'black', used = g.moves.length === g.count ? g.info.at(-1)?.time ?? 0 : g.spent
   for (const node of $('lview').querySelectorAll('b')) {
     const side = node.dataset.side
     if (g.count == null || lseek != null || live.away) { node.textContent = ''; continue }
     // The site states each clock as it stood when that side began to think.
-    const spent = side !== turn ? (used || 0) * 1000 : g.result ? 0 : Date.now() - g.since * 1000
+    if (!g.clock[side]) { node.textContent = '–'; node.title = 'No clock yet: this engine has not begun to think'; continue }
+    const spent = side !== turn ? used * 1000 : g.result ? 0 : Date.now() - g.since * 1000
     const left = Math.max(0, Math.floor((g.clock[side] - spent) / 1000)), late = side === turn && g.late && !g.result
     node.textContent = (late ? '≤ ' : '') + `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
     node.title = late ? 'At most this much: the move had begun before this page looked' : ''

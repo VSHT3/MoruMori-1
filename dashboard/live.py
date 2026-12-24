@@ -335,7 +335,8 @@ class Live:
                 # The first sight of a game, or the first after a gap, falls somewhere inside a move.
                 late = game['count'] < 0 or time.time() - self.checked > 3 * LIVE
                 game['step'] = step(game['fen'], item['fen']) if item['moveCount'] == game['count'] + 1 and not late else None
-                game.update(count=item['moveCount'], since=time.time(), late=late)
+                spent = 0 if late else time.time() - game['since']  # by the mover, until its score says exactly
+                game.update(count=item['moveCount'], since=time.time(), late=late, spent=spent)
             game.update(fen=item['fen'], opening=item['opening'], tried=False,
                         clock=dict(white=item['whiteTime'], black=item['blackTime']))
             running[key] = game

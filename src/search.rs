@@ -2482,6 +2482,9 @@ impl Worker {
                     && pos.is_pseudo_legal(e.mv)
             });
 
+        // The move kept by a node that failed low is no proof (`f_p_closest_hint`).
+        let hinted = f_p_closest_hint() != 0 && !pv_node && entry.is_some_and(|e| e.bound == BOUND_UPPER);
+
         // ----- Leaving early -----
         if !pv_node && !testing {
             // Reverse futility: so far ahead that the remaining depth will not
@@ -2491,7 +2494,7 @@ impl Worker {
                 let mut margin = rfp_margin() * depth + rfp_curve() * depth * depth / 16
                     - rfp_better() * improving as i32
                     - rfp_swing() * (swing > 0) as i32
-                    + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
+                    + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy() && !hinted) as i32
                     + rfp_doubt() * doubt_margin / 64
                     - rfp_trend() * f_x_terms() * (slope - RISE) / 128
                     + rfp_men() * f_x_terms() * men(pos) * depth / 64
@@ -2735,7 +2738,7 @@ impl Worker {
                 && (cut_node || hopeful)
                 && beta.abs() < MATE_IN_MAX
                 && !entry.is_some_and(|e| e.bound != BOUND_NONE && e.score < bar)
-                && (tt_move.is_none() || tt_move.is_noisy())
+                && (tt_move.is_none() || tt_move.is_noisy() || hinted)
             {
                 let tt_noisy = if tt_move.is_noisy() { tt_move } else { Move::NONE };
                 let mut picker = Picker::new(tt_noisy, Move::NONE, true);
@@ -2777,7 +2780,7 @@ impl Worker {
 
         // The move of a node that failed low is a hint, not a proof: the node
         // counts as one without a hash move (`f_p_closest`).
-        let hint = f_p_closest() != 0 && !pv_node && !asked && entry.is_some_and(|e| e.bound == BOUND_UPPER);
+        let hint = f_p_closest() | f_p_closest_hint() != 0 && !pv_node && !asked && entry.is_some_and(|e| e.bound == BOUND_UPPER);
         let blind = tt_move.is_none() || hint;
         // No hash move at a node expected to matter: search shallower first.
         let blind_ply = f_blind_ply() != 0 && f_z_blind_ply() == 0;
@@ -2962,7 +2965,7 @@ impl Worker {
         let mut costs = [0u64; 64];
         let mut cut_cost = 0;
         let (mut n_quiets, mut n_noisies) = (0, 0);
-        let tt_noisy = tt_move.is_noisy();
+        let tt_noisy = tt_move.is_noisy() && !hinted;
         let alpha_before = alpha;
         // Quiets after this many moves are left out.
         let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
@@ -3395,7 +3398,7 @@ impl Worker {
                     }
                 }
             } else if !pv_node || seen > 1 {
-                let mut d = new_depth - (mv != tt_move && spared > eff_first()) as i32;
+                let mut d = new_depth - ((mv != tt_move || hinted) && spared > eff_first()) as i32;
                 if cut_node && !pv_node && !testing && depth >= 5 {
                     let near = entry.is_some_and(|e| e.bound != BOUND_NONE && e.depth >= depth - 2);
                     let high = if in_check { 0 } else { (static_eval - beta).clamp(0, 384) };
@@ -3502,7 +3505,7 @@ impl Worker {
                     }
                 }
             }
-            if f_p_closest() != 0 && best_move.is_none() && score > closest.0 {
+            if f_p_closest() | f_p_closest_hint() != 0 && best_move.is_none() && score > closest.0 {
                 closest = (score, mv);
             }
             if mv != best_move {
@@ -3644,7 +3647,7 @@ impl Worker {
             // A refuted move of a principal-variation node belongs to it.
             let heir = f_z_mark() == 0 && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv;
             let keep_pv = former_pv || (!root && heir);
-            let kept = if f_p_closest() != 0 && best_move.is_none() { closest.1 } else { best_move };
+            let kept = if f_p_closest() | f_p_closest_hint() != 0 && best_move.is_none() { closest.1 } else { best_move };
             self.sh.tt.store(pos.table_key(), kept, best_score, raw_eval, depth, bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.

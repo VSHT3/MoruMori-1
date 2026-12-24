@@ -829,6 +829,10 @@ params! {
     // The root move that the best one last took the place of is tried second;
     // the first legal move, best before anything was searched, does not count.
     f_rroot_displaced_true = 0, 0, 1;
+    // A failed node keeps the move that came closest, to be tried first. It is
+    // only a hint: everywhere else the node counts as one without a hash move.
+    // (With `f_p_closest` a captured hint still speaks against the quiets.)
+    f_p_closest_hint = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

@@ -316,39 +316,39 @@ params! {
     // ----- Rules under trial: order of moves, lessons of the histories -----
     // A piece attacked and guarded by nothing goes to a square out of reach
     // earlier: the threat bonus today sees only cheaper attackers.
-    f_o_loose = 0, 0, 1, 1;
+    f_o_loose = 0, 0, 1, 1.0;
     // A quiet to a square that is attacked and that nothing else of ours
     // guards waits: it gives the piece away even to an equal or dearer one.
-    f_o_hang = 0, 0, 1, 1;
+    f_o_hang = 0, 0, 1, 1.0;
     // Discovered checks get the bonus direct checks have: they force as much.
-    f_o_uncover = 0, 0, 1, 1;
+    f_o_uncover = 0, 0, 1, 1.0;
     // If the reply to a move that just failed took another piece of ours,
     // moves of that piece come earlier: the threat stands against the rest too.
-    f_o_answer = 0, 0, 1, 1;
+    f_o_answer = 0, 0, 1, 1.0;
     // From depth 8 on quiets are ordered also by what the hash table says of
     // the positions they lead to: costly nodes deserve a look at known answers.
-    f_o_peek = 0, 0, 1, 1;
+    f_o_peek = 0, 0, 1, 1.0;
     // The hash move of two plies ago that was not played there comes earlier:
     // what was best then is often still open and still good.
-    f_o_unplayed = 0, 0, 1, 1;
+    f_o_unplayed = 0, 0, 1, 1.0;
     // In check, a piece put in between where it is simply lost comes later: the
     // histories do not see that the checker can take it.
-    f_o_block = 0, 0, 1, 1;
+    f_o_block = 0, 0, 1, 1.0;
     // While a cheaper piece attacks one of ours, mere exchanges elsewhere wait
     // until after the quiets: they leave that piece hanging.
-    f_o_urgent = 0, 0, 1, 1;
+    f_o_urgent = 0, 0, 1, 1.0;
     // A quiet that failed at more nodes than the cutting move took is blamed
     // half as much again, a cheaper one a quarter less: order is to save nodes.
-    f_o_costly = 0, 0, 1, 1;
+    f_o_costly = 0, 0, 1, 1.0;
     // A cutoff by a draw score teaches no move: it hangs on the path to the
     // node, not on the move.
-    f_o_drawn = 0, 0, 1, 1;
+    f_o_drawn = 0, 0, 1, 1.0;
     // Quiets tried in vain before a capture that cut are blamed too, by half:
     // today only a quiet's cutoff tells the tables that they failed.
-    f_o_late_capture = 0, 0, 1, 1;
+    f_o_late_capture = 0, 0, 1, 1.0;
     // Cutoffs in the test of the hash move against the others teach nothing:
     // they beat a bound lowered on purpose, not the real one.
-    f_o_untaught = 0, 0, 1, 1;
+    f_o_untaught = 0, 0, 1, 1.0;
 }
 
 #[cfg(feature = "tune")]

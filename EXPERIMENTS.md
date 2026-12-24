@@ -1271,7 +1271,9 @@ marked *uncertain*.
   stood in the code); `lead_base`, `lead_near`, `lead_check`, `lead_high` for the
   depth of the first move at an expected cut node.
 - Verdict: open. All are neutral, bench 1389273 on ARM and x86. The fifth tune
-  plays them with 27 others at 30+0.3, 20 chains, `--steps 4 --r-end 0.04`.
+  plays the seven `_late` ones and `se_path` with 33 others at 30+0.3, 20 chains,
+  `--steps 4 --r-end 0.04`; `eff_deep`, `again_slope` and the four `lead_*` play
+  first as switches in the factorial of the night of 2026-12-24.
   Prediction +2 (-3 to +7) at 60+0.6. Weights that stay within two errors of
   their start are deleted.
 - Code: `tune/fifth`.

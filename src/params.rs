@@ -485,15 +485,84 @@ params! {
     f_t_near_hash = 0, 0, 1;
     // Quiescence: behind alpha the whole exchange must close the gap.
     f_t_net_gain = 0, 0, 1;
-    // Quiescence: after five captures in a row only captures that take back or
-    // take something dearer.
-    f_t_chain = 0, 0, 1;
     // Quiescence: one quiet check, after a quiet move, once on a path.
     f_t_check = 0, 0, 1;
     // Quiescence: a safe pawn step to the seventh rank.
     f_t_push7 = 0, 0, 1;
     // Quiescence: a capture that cuts after another failed teaches the history.
     f_t_learn = 0, 0, 1;
+    // ----- What lost games point to (the kind of move, no numbers) -----
+    // Half a ply back for a quiet that goes to a square, or hits a man, that
+    // the opponent's last move stopped guarding: no history knows of it.
+    f_l_let_go = 0, 0, 1;
+    // Half a ply back for a man that the last move has just attacked.
+    f_l_flee = 0, 0, 1;
+    // Half a ply back for a quiet that attacks the man that has just moved.
+    f_l_chase = 0, 0, 1;
+    // Half a ply back for a quiet that guards a man attacked and unguarded.
+    f_l_guard = 0, 0, 1;
+    // Half a ply back for a piece that bears on the king's surroundings from
+    // its new square: the dearest oversights were such moves.
+    f_l_aim = 0, 0, 1;
+    // Half a ply back for a pawn that comes within three squares of the king.
+    f_l_storm = 0, 0, 1;
+    // Half a ply back for a pawn that attacks a pawn: it opens the position,
+    // and what comes through shows some moves later.
+    f_l_break = 0, 0, 1;
+    // A ply back for the first eight replies to the best root move: the
+    // refutation of the move we are about to play is worth the most.
+    f_l_refute = 0, 0, 1;
+    // Half a ply back in the other nodes of the first two plies.
+    f_l_near_root = 0, 0, 1;
+    // Half a ply back at deep nodes whose evaluation is within 20 of alpha.
+    f_l_close = 0, 0, 1;
+    // From depth 6 on a bad history leaves out no quiet, it costs a ply.
+    f_l_hist_keep = 0, 0, 1;
+    // From depth 7 on no null move with a lead below 30: wrong cuts lie there.
+    f_l_null_thin = 0, 0, 1;
+    // From depth 10 on a second move that beats beta at half depth makes the
+    // node a quarter shallower instead of ending it.
+    f_l_multi_soft = 0, 0, 1;
+    // A quiet at the last ply that beats alpha by at most 20 in quiescence is
+    // asked again with a ply: quiescence sees no quiet answer.
+    f_l_confirm = 0, 0, 1;
+    // ----- Ideas from papers and from other games (area s) -----
+    // Late quiets that do nothing about the threat a failed null move showed
+    // are looked at half a ply less: the reply is known already.
+    f_s_threat = 0, 0, 1;
+    // With three or more pairs of pawns locked, the lead fades twice as fast
+    // as the fifty-move counter runs: a fortress shows by nothing happening.
+    f_s_locked = 0, 0, 1;
+    // Ahead, an even exchange of pieces is looked at half a ply deeper: fewer
+    // men make a lead easier to win, and only depth shows that they do.
+    f_s_trade = 0, 0, 1;
+    // A draw is worth a little less to the side the root score favours: its
+    // lead is a fact about the game that one line's evaluation can miss.
+    f_s_draw = 0, 0, 1;
+    // Both sides have a passed pawn and few pieces: its steps get a ply more,
+    // because one tempo decides such a race and the evaluation cannot count it.
+    f_s_race = 0, 0, 1;
+    // Far from level, a later move takes over the line only if it is better by
+    // a fiftieth of the score: less than that does not change the game.
+    f_s_far = 0, 0, 1;
+    // A quiet's history counts for less the more its tables contradict each
+    // other: a mean of voices that disagree is the least certain.
+    f_s_shrink = 0, 0, 1;
+    // A free null move: the table already knows that the opponent, were it his
+    // turn here, could not hold the score below beta.
+    f_s_passed = 0, 0, 1;
+    // From depth 8 on, a move into a position the table knows to be good
+    // enough ends the node before any search.
+    f_s_children = 0, 0, 1;
+    // A late quiet that no cutoff ever touched after these last two moves gets
+    // half a ply less: a zero there means never seen, not half good.
+    f_s_unseen = 0, 0, 1;
+    // Where there are fewer than 24 moves a late one is spared up to half a
+    // ply more: the tenth of twelve is worse than the tenth of forty.
+    f_s_choices = 0, 0, 1;
+    // ProbCut's other half: a node far below alpha that half the depth confirms
+    // is left, where no cut was expected.
+    f_s_low = 0, 0, 1;
     // ----- Rules in pairs: a cheaper half and the half that pays for it -----
     // Reverse futility asks a fifth less of a lead where nothing cheaper
     // attacks our pieces, and 70 more where something does.
@@ -668,6 +737,12 @@ params! {
     // The trend over two plies starts from the evaluation as the hash score
     // sharpens it.
     f_reval_rise = 0, 0, 1, 1.0;
+    // ----- The principal variation -----
+    // Full window: an eighth of a ply more in positions that were not on the
+    // principal variation of the last iteration, ...
+    f_m_young = 0, 0, 1;
+    // ... and an eighth less in those that were.
+    f_m_stood = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

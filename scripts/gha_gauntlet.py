@@ -3,7 +3,7 @@
 
   scripts/gha_gauntlet.py dispatch --name NAME --cand REF --cand-bench N \
       [--cand-net URL|FILE|-] [--ctrl v0.2.7] [--ctrl-bench 1094977] \
-      [--ctrl-net -] [--set a|top|quanticade] [--tc 60+0.6] [--games 18] [--shards 20]
+      [--ctrl-net -] [--set a|top|quanticade] [--tc 60+0.6] [--overhead 100] [--games 18] [--shards 20]
   scripts/gha_gauntlet.py combine RUN_ID [RUN_ID ...]
 
 Two of our builds, the candidate and a control, play the same openings
@@ -19,6 +19,11 @@ pairing its own opening from the first `games / 2` lines of the shuffled
 book; with that number odd, cand and ctrl each play every one of them once
 with both colours. The book is v1 (`scripts/openings.sh` from the ctrl
 build), shuffled by the run's seed, and each shard starts at its own offset.
+
+Every engine keeps back time for the GUI on each move, as much as its authors
+chose for the lists: 10 to 100 ms. That is little at 60+0.6 and the whole
+increment at 10+0.1, so to compare two clocks give the shorter one the same
+share of it: --tc 10+0.1 --overhead 16.7.
 
 The opponents are the authors' official linux x86-64 release binaries
 (the AVX2 / x86-64-v3 asset), or, where a release has none, a build at the
@@ -157,6 +162,19 @@ def check(a):
         sys.exit(f"{a.name}: bench {bench} not found in its output")
 
 
+def overhead(a):
+    """The fastchess argument that sets an engine's time reserve to a share of its default."""
+    if a.percent == 100:
+        return
+    path = os.path.abspath(a.engine)
+    out = subprocess.run([path], input="uci\nquit\n", cwd=os.path.dirname(path), capture_output=True, text=True,
+                         timeout=60).stdout
+    m = re.search(r"option name (Move ?Overhead) type spin default (\d+) min (\d+)", out)
+    if not m:
+        sys.exit(f"{a.engine}: no Move Overhead among its options")
+    print(f"option.{m[1]}={max(int(m[3]), round(int(m[2]) * a.percent / 100))}")
+
+
 def summarize(a):
     """Per (build, opponent) results and terminations from the shard's PGNs."""
     stats = {}
@@ -263,7 +281,7 @@ def dispatch(a):
     fields = {
         "name": a.name, "cand_ref": pin(a.cand), "cand_net": nets["cand"], "cand_bench": a.cand_bench,
         "ctrl_ref": pin(a.ctrl), "ctrl_net": nets["ctrl"], "ctrl_bench": a.ctrl_bench,
-        "set": a.set, "tc": a.tc, "games": a.games, "shards": a.shards, "seed": a.seed,
+        "set": a.set, "tc": a.tc, "overhead": f"{a.overhead:g}", "games": a.games, "shards": a.shards, "seed": a.seed,
     }
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
     cmd = ["workflow", "run", WORKFLOW]
@@ -306,7 +324,8 @@ def combine(a):
     books = {(s["run_id"], s["book_sha256"]) for s in shards}
     print(f"{first['name']}: cand {first['cand']['ref']} ({first['cand']['sha'][:10]}, net {first['cand']['net']}) vs "
           f"ctrl {first['ctrl']['ref']} ({first['ctrl']['sha'][:10]}, net {first['ctrl']['net']}), "
-          f"set {first['set']}, real clock {first['tc']}, Hash 64, one thread")
+          f"set {first['set']}, real clock {first['tc']}, Hash 64, one thread" +
+          (f", move overheads at {first['overhead']}% of each engine's own" if first.get("overhead", 100) != 100 else ""))
     print(f"shards: {len(shards)} of {expected_shards}" +
           ("" if len(shards) == expected_shards else "  (some failed or missing)"))
     if len({run for run, _ in books}) != len(books):
@@ -364,6 +383,7 @@ def main():
     d.add_argument("--ctrl-bench", default=1094977, type=int)
     d.add_argument("--set", default="top", choices=sorted(SETS))
     d.add_argument("--tc", default="60+0.6")
+    d.add_argument("--overhead", default=100, type=float, help="percent of its default Move Overhead each engine gets")
     d.add_argument("--games", default=18, type=int, help="games per (build, opponent) per shard, 2 mod 4")
     d.add_argument("--shards", default=20, type=int)
     d.add_argument("--seed", default="", help="opening shuffle seed (default: the run id)")
@@ -387,6 +407,11 @@ def main():
     k.add_argument("name", choices=sorted(ENGINES))
     k.add_argument("dir")
     k.set_defaults(func=check)
+
+    o = sub.add_parser("overhead", help="(workflow) the fastchess option for a share of an engine's Move Overhead")
+    o.add_argument("engine")
+    o.add_argument("percent", type=float)
+    o.set_defaults(func=overhead)
 
     z = sub.add_parser("summarize", help="(workflow) one shard's summary.json")
     z.add_argument("--dir", required=True, help="directory with the shard's PGNs")

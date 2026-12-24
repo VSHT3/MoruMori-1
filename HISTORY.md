@@ -35,6 +35,114 @@ a public list.
 
 ## Versions
 
+### 0.3.1 (2026-12-24)
+
+A network that sees pairs of pawns, a search without the seven rules that
+were not ours, and an engine that gets on with more chess apps. In strength
+it is about level with 0.3.0.
+
+- **Search:** the seven rules named under 0.3.0 are gone. That cost 15.3
+  +/- 4.9 Elo against 0.3.0 (node clock 10+0.1, 4,000 games, Ptnml [7, 477,
+  1203, 311, 2]). One question behind them was asked again in our own games
+  and has an answer of our own: at a node where a reply was expected to
+  refute and none did, the quiet move that led there earns the more, the
+  later it stood in its list. +7.2 +/- 5.5 (10+0.1, 3,390 games, stopped
+  early at H1; about +6.2 without the lean). Others reward this move too.
+  - 33 constants tuned again by SPSA (31,584 games at 10+0.1): +5.2 +/- 4.9
+    against the values before (node clock 10+0.1, 4,004 games, Ptnml [1,
+    377, 1188, 433, 3], run 51544022027). Not played at 60+0.6.
+  - Not ours, and still in: after a reduced look beats alpha, two margins
+    (42 + 2 a ply, and 8) decide whether the next look goes a ply deeper or
+    shallower. Shape and numbers stood in our first commit without a source
+    and lie among Stockfish's. Always looking at the normal depth instead
+    lost 9.2 +/- 6.1 (10+0.1, 2,720 games, stopped early at H0).
+- Network: `pp1024g8s`, 1,024 wide with eight king buckets as in 0.3.0, and
+  new inputs for pairs of pawns that stand on the same or on neighbouring
+  files. The set is Pawnocchio's idea, as Stockfish and others use it; the
+  numbering is ours. One network trained from scratch, seven passes over
+  about 7.6B positions of our own games and a last stage of one pass, 18.2
+  MB (`docs/threats-v2.md`, "Pawn pairs").
+  - Against the network of 0.3.0, node clock: +16.5 +/- 5.0 at 10+0.1 (4,000
+    games, Ptnml [8, 318, 1156, 512, 6]) and **+15.7 +/- 6.7** at 60+0.6
+    (2,000 games, Ptnml [0, 148, 616, 234, 2], run 51401217591). Counted
+    with the speed the two had in the games themselves: +13.5 and +13.2.
+  - SHA-256 14f573f1cf6e5fb46b0e42e5c166f36b6ed0f8eb9e7f8eb55b0e2c112e0ecb2c.
+- Bench 1389273.
+- **Clock:** the time for a move falls with the share of the search that its
+  best move took, and grows with the root of the range the score covered in
+  the last six iterations. Node clock: +5.4 +/- 4.8 at 10+0.1 (3,962 games)
+  and +7.3 +/- 4.9 at 40 moves in 12 seconds (3,754 games). Real clock,
+  10+0.1: +12.1 +/- 7.6 (861 pairs, Ptnml [0, 149, 510, 195, 7], stopped
+  early at H1; about +10.6 without the lean, run 51569029322). No time
+  losses in any of them.
+- **Slow chess apps:** the engine measures what the app takes from its clock
+  on every move and plans with it; nothing has to be set. With 0 to 600 ms
+  lost a move, on six clocks, 26 of 84 games were lost on time before and 9
+  of 168 now, all nine where the loss exceeds the increment and less than a
+  second a move is left. With a fast app no limit changed in 36,435 moves.
+  `Move Overhead` is now kept back for every move up to the time control: at
+  40 moves in 12 s with 100 ms lost a move, 15 of 15 periods ran out before,
+  0 of 15 now.
+- **New for chess apps:** `MultiPV`, pondering (`Ponder`, `go ponder`,
+  `ponderhit`), `go searchmoves`, `go mate`, `Clear Hash` and
+  `UCI_ShowWDL`; `go nodes` counts the nodes of all threads
+  (`docs/using.md`). The package has one file for Android phones and ARM
+  Linux beside the two for Windows.
+- Memory: the hash table is made when it is first needed. An app that asks
+  for 16 MB gets 63 MB at the most instead of 307 at the start; with Hash 400
+  and then Threads 2 it is 719 MB instead of 1,139.
+- Fixed:
+  - A position that can repeat was scored below the draw at 66 of 1,306 such
+    nodes of the search and 168 of 474 of quiescence, and left false bounds
+    in the hash table.
+  - A mate was announced that the fifty-move rule prevents: in 42 of 2,500
+    pawnless endings before, in none now.
+  - An en passant square that nobody may use no longer hides a repetition.
+  - `bestmove` does not wait for the helper threads, and a helper that the
+    system refuses does not end the engine.
+- Speed: the pairs of pawns cost 6.0 to 7.7% of the nodes a second on five
+  x86 processors (`bench`, build `22b96bd` against 0.3.0). Two rounds of
+  exact work won back 4.0% (median of eight runners, evaluation) and 2.6 +/-
+  0.9% (waiting for the hash table). The AVX2 file chooses AVX-VNNI and PEXT
+  as it runs, where the processor has them.
+- **Against 0.3.0: +4.9 +/- 6.5 Elo** (571 wins, 543 losses, 886 draws; 2,000
+  games at 60+0.6, node clock, each at its own rate, Hash 256, book v4, run
+  51428533762), Ptnml [1, 162, 647, 188, 2], no time losses. Played by
+  `22b96bd`, which has the new network, search and clock, but neither the
+  constants tuned again nor the work on speed. The final build has not
+  played 0.3.0.
+- Against the five strongest engines we have (`SET=top`, free GitHub lane,
+  real clock 60+0.6, Hash 64, own openings, 0.3.0 on the same openings and
+  runners, 360 games per build and opponent, no time losses; run
+  51508350025). Played by `1a0667a`, which has the work on speed too, not yet
+  the constants tuned again, and one rule at the root that was taken out
+  afterwards:
+
+  | Opponent | 0.3.1 (`1a0667a`): wins, losses, draws | Score | 0.3.0 score | Blitz scale (0.3.1) |
+  |---|---|---|---|---|
+  | PlentyChess 8.0.0 (3773, 3617) | 37, 88, 235 | 42.9% | 40.6% | 3723 |
+  | Reckless 0.9.0 (3769, 3621) | 30, 108, 222 | 39.2% | 38.9% | 3693 |
+  | Viridithas 20.0.0 (3751, 3610) | 39, 83, 238 | 43.9% | 44.0% | 3708 |
+  | Obsidian 16.0 (3749, 3605) | 41, 79, 240 | 44.7% | 46.2% | 3712 |
+  | Stormphrax 8.0.0 (3747, 3607) | 49, 58, 253 | 48.8% | 49.6% | 3738 |
+
+  About 3715 +/- 9 on the scale of the CCRL Blitz list and 3569 +/- 9 on that
+  of the 40/15 list (1,800 games; a local estimate, not a list rating). 0.3.0
+  in the same run has the same two figures, so +0 +/- 13 (unpaired margin).
+- What we learned:
+  - Parts do not add up. The network and the clock rule each won their own
+    match, the rules taken out cost what they cost, and the whole stands 5
+    above 0.3.0, not certain to be above it at all.
+  - A rule can be right less often and still win: the two margins above pick
+    the better depth less often than no margins do, and are worth about 8
+    Elo.
+  - Compare versions by long searches, not by `bench`: on Windows 0.3.0 is
+    5.7% ahead of a candidate for this version in one and 0.5 +/- 1.4% in the
+    other.
+  - Did not work: looking only below the bound that failed at the root (+4.5
+    +/- 4.8 at 10+0.1, +0.2 +/- 6.4 at 60+0.6), and a steeper line for the
+    best move's share of the time (+3.3 +/- 4.8).
+
 ### 0.3.0 (2026-12-23)
 
 A new search, written as a whole, a wider network with no dead units, and

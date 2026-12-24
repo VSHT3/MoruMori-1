@@ -15,13 +15,15 @@ top of the [CCRL](https://computerchess.org.uk/ccrl/404/) rating list one day.
 
 ## How good is it?
 
-We tested version 0.3.0 in 1,620 games against five of the strongest engines we
-could find: PlentyChess, Reckless, Viridithas, Obsidian and Stormphrax. It won
-172, drew 1,049 and lost 399. From that score we get a rating of about **3709**
-on the CCRL Blitz list. CCRL has not tested this version yet.
+We tested an early build of version 0.3.1 in 1,800 games against five of the
+strongest engines we could find: PlentyChess, Reckless, Viridithas, Obsidian and
+Stormphrax. It won 196, drew 1,188 and lost 416. From that score we get a rating
+of about **3715** on the CCRL Blitz list. CCRL has not tested this version yet.
 
-Against 0.2.9, released three days earlier, it won 360 games, drew 473 and lost
-175.
+Version 0.3.0 scored the same in that test. In 2,000 games against it another
+early build of 0.3.1 won 571, drew 886 and lost 543. So 0.3.1 is about as
+strong. What is new is mostly how well it works with chess apps: it can show
+several lines, think on your time, and copes with slow apps.
 
 ## Play against it
 
@@ -57,7 +59,7 @@ by hand. Later networks were trained on games of later versions.
 
 We did not invent all of this ourselves. Many of the ideas come from other
 open-source engines, among them Stockfish, Reckless, Obsidian, Alexandria,
-PlentyChess, Viridithas and Stormphrax.
+PlentyChess, Viridithas, Stormphrax and Pawnocchio.
 
 ## Our two rules
 

@@ -284,9 +284,9 @@ def draft(repo, digest):
 
 Engine: {TITLE}, UCI, written from scratch in Rust. Open source (GPL-3.0): https://github.com/{PROJECT}
 Authors: Damián and Alexander (Slovakia). AI-assisted: we wrote it with AI coding assistance.
-Credit: many search and network ideas come from other open-source engines, among them Stockfish, Reckless, Obsidian, Alexandria, PlentyChess, Viridithas and Stormphrax. No code or weights from them. The embedded neural network was trained only on games our own engine played against itself, with no third-party weights, no evaluations from other engines and no game databases (a larger network of our own, trained on the same self-play, served as its teacher).
+Credit: many search and network ideas come from other open-source engines, among them Stockfish, Reckless, Obsidian, Alexandria, PlentyChess, Viridithas, Stormphrax and Pawnocchio. No code or weights from them. The embedded neural network was trained only on games our own engine played against itself, with no third-party weights, no evaluations from other engines and no game databases (a larger network of our own, trained on the same self-play, served as its teacher).
 
-Estimated strength: about 3,710 on the Blitz scale and 3,560 on 40/15 (± 10), one thread, from our own 1,620 games of this version at 60+0.6 (64 MB hash, our own openings) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0 at full strength; 0.2.9 came out 40 points lower on the same openings in the same run. Against these five our versions read about 50 points lower than against older engines rated 3,630-3,690. This is a local estimate, not a CCRL rating.
+Estimated strength: about 3,715 on the Blitz scale and 3,570 on 40/15 (± 9), one thread, from our own 1,800 games of an early build of this version at 60+0.6 (64 MB hash, our own openings) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0 at full strength; 0.3.0 came out level (± 13) on the same openings in the same run. In 2,000 games against 0.3.0 at 60+0.6 another early build scored +5 ± 6.5 Elo. Against these five our versions read about 50 points lower than against older engines rated 3,630-3,690. This is a local estimate, not a CCRL rating.
 
 Windows x64 AVX2 download: {url}
 SHA-256: {digest}

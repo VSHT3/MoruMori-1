@@ -837,6 +837,9 @@ params! {
     // twice that number, also behind one without. (`f_p_count_good` ends the
     // quiets at the first without.)
     f_p_count_each = 0, 0, 1;
+    // Fractions of a ply are rounded in the first looks at late moves; elsewhere
+    // the lot goes on deciding. (`f_z_round` rounds smaller rules away.)
+    f_z_round_late = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

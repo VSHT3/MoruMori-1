@@ -3348,7 +3348,7 @@ impl Worker {
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
-                let mut d = plies(look, next.hash).max(1);
+                let mut d = if f_z_round_late() != 0 { (look + PLY / 2) / PLY } else { plies(look, next.hash) }.max(1);
                 // The fraction of a ply is a matter of chance. Where the table
                 // holds the move as refuted at the whole plies, the lot falls
                 // on them, and the look costs nothing.

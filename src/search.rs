@@ -1926,7 +1926,7 @@ impl Worker {
                     let against = !cut_node as i32
                         + (!in_check && static_eval < beta) as i32
                         + entry.is_some_and(|e| e.bound == BOUND_UPPER && e.score < beta) as i32;
-                    (f_b_twice() != 0 && against >= f_b_twice() && score.abs() < MATE_IN_MAX).then_some(looked + 1)
+                    (f_b_twice() != 0 && against >= 2 && score.abs() < MATE_IN_MAX).then_some(looked + 1)
                 };
                 if let Some(d) = again {
                     looked = d;
@@ -2001,14 +2001,14 @@ impl Worker {
 
         // How many of three speak against a node that fails low with moves left
         // out: its parent, which expected a cut, the evaluation, the hash score.
-        let against = if left_out && !pv_node && !testing && best_score <= alpha_before {
+        let doubted = if left_out && !pv_node && !testing && best_score <= alpha_before {
             cut_node as i32
                 + (!in_check && static_eval > alpha_before) as i32
                 + entry.is_some_and(|e| e.bound & BOUND_LOWER != 0 && e.score > alpha_before) as i32
+                >= 2
         } else {
-            0
+            false
         };
-        let doubted = |from: i32| from != 0 && against >= from;
         // ----- What the tables learn from it -----
         // A reply was expected to refute the opponent's quiet move and none
         // did. The further back in its list that move stood, the more its
@@ -2018,7 +2018,7 @@ impl Worker {
         // from our own counts (EXPERIMENTS.md).
         if cut_node
             && !testing
-            && !doubted(f_b_teach())
+            && !(doubted && f_b_teach() != 0)
             && best_score <= alpha_before
             && previous.number >= upset_from()
             && !previous.mv.is_none()
@@ -2065,11 +2065,11 @@ impl Worker {
             };
             // A refuted move of a principal-variation node belongs to it.
             let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
-            self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, (vouched - doubted(f_b_store()) as i32).max(0), bound, keep_pv, ply);
+            self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, (vouched - (doubted && f_b_store() != 0) as i32).max(0), bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.
             if !in_check
-                && !doubted(f_b_teach())
+                && !(doubted && f_b_teach() != 0)
                 && !best_move.is_noisy()
                 && !(bound == BOUND_LOWER && best_score <= static_eval)
                 && !(bound == BOUND_UPPER && best_score >= static_eval)

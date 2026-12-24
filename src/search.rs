@@ -23,7 +23,10 @@ use crate::tt::*;
 use crate::types::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
-use std::time::Instant;
+#[cfg(not(single))]
+pub use std::time::Instant;
+#[cfg(single)]
+pub use crate::single::Instant;
 
 /// One ply in the units effort is counted in.
 const PLY: i32 = 1024;
@@ -2077,6 +2080,7 @@ impl Worker {
 /// when to stop. Its result goes to `answer` at once: a helper that the
 /// operating system keeps from running must not cost time on the clock. The
 /// function returns the result when the helpers have ended too.
+#[cfg(not(single))]
 pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     let sh = workers[0].sh.clone();
     sh.tt.new_search();
@@ -2103,6 +2107,22 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
         result
     });
     SearchResult { nodes: sh.total_nodes(), ..result }
+}
+
+/// Without threads: the one worker searches here and now. Nobody can stop
+/// it, so a search without a limit gets one.
+#[cfg(single)]
+pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
+    let mut limits = limits.clone();
+    let ends = limits.depth.is_some() || limits.nodes.is_some() || limits.soft_nodes.is_some();
+    if limits.infinite || !(ends || limits.movetime.is_some() || limits.time[pos.stm].is_some()) {
+        limits.movetime = Some(limits.movetime.unwrap_or(crate::single::ENDLESS_MS));
+    }
+    let main = &mut workers[0];
+    main.sh.tt.new_search();
+    let result = crate::single::roomy(|| main.iterate(pos, &limits));
+    answer(&result);
+    result
 }
 
 #[cfg(all(test, target_feature = "avx2"))]

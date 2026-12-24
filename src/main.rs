@@ -2,8 +2,10 @@ mod attacks;
 mod bench;
 #[cfg(target_arch = "x86_64")]
 mod cpu;
+#[cfg(not(single))]
 mod datagen;
 mod eval;
+#[cfg(not(single))]
 mod journal;
 mod nnue;
 mod params;
@@ -11,9 +13,12 @@ mod params;
 mod pawn_pairs;
 mod play;
 mod position;
+#[cfg(not(single))]
 mod relabel;
 mod review;
 mod search;
+#[cfg(single)]
+mod single;
 #[cfg(test)]
 mod tests;
 #[cfg(threats)]
@@ -36,7 +41,7 @@ pub const PERFT_SUITE: &[(&str, u32, u64)] = &[
 ];
 
 fn perft_suite() -> bool {
-    let start = std::time::Instant::now();
+    let start = search::Instant::now();
     let (mut total, mut ok) = (0u64, true);
     for &(fen, depth, expected) in PERFT_SUITE {
         let nodes = Position::from_fen(fen).unwrap().perft(depth);
@@ -68,9 +73,13 @@ fn main() {
             }
         }
         Some("play") => play::run(&args[1..]),
+        #[cfg(not(single))]
         Some("datagen") => datagen::run(&args[1..]),
+        #[cfg(not(single))]
         Some("openings") => datagen::openings(),
+        #[cfg(not(single))]
         Some("openings2") => datagen::openings2(&args[1..]),
+        #[cfg(not(single))]
         Some("relabel") => relabel::run(&args[1..]),
         Some("review") => {
             if let Err(e) = review::run(&args[1..]) {

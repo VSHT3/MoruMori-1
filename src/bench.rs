@@ -38,7 +38,7 @@ const POSITIONS: &[&str] = &[
 pub fn run(depth: Option<i32>) {
     let depth = depth.unwrap_or(DEFAULT_DEPTH);
     let mut engine = Engine::new(16, 1);
-    let start = std::time::Instant::now();
+    let start = crate::search::Instant::now();
     let mut nodes = 0u64;
     for fen in POSITIONS {
         engine.new_game();

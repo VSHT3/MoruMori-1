@@ -249,7 +249,9 @@ params! {
     // How much the variation marks count there on top, against the move: at
     // prune_node they do not count, above it they leave more out.
     prune_mark = 444, -500, 2000, 60.0;
-    // What a quiet move is spared beyond that, for this question only.
+    // For this question only: the share (1/128) of its history that counts in
+    // the effort of a quiet move, and what the move is spared beyond that.
+    prune_hist = 128, 0, 512, 16.0;
     prune_quiet = 0, -2048, 2048, 100.0;
     // Percent of the late moves a marked node tries.
     lmp_mark = 100, 40, 150, 5.0;

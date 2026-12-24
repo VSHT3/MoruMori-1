@@ -1762,7 +1762,8 @@ impl Worker {
                 let red = weigh(entries, [red_w_main(), red_w_pawn(), red_w_one(), red_w_two(), red_w_four()]);
                 hist = weigh(entries, [out_w_main(), out_w_pawn(), out_w_one(), out_w_two(), out_w_four()]);
                 own -= red * PLY / eff_hist_quiet();
-                apart = red * PLY / eff_hist_quiet() - hist * PLY / eff_hist_quiet() + prune_quiet();
+                apart = red * PLY / eff_hist_quiet() + prune_quiet();
+                apart -= hist * PLY / eff_hist_quiet() * prune_hist() / 128;
                 own += eff_deep() * (depth - 8).max(0);
                 own -= at.danger.stake(pt, mv.from(), mv.to()) * eff_danger() / 64;
                 own -= eff_attack() * at.danger.attacks_dearer(pt, mv.to()) as i32;

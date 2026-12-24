@@ -36,6 +36,8 @@ pub struct Engine {
     workers: Arc<Mutex<Vec<Worker>>>,
     pub hash_mb: usize,
     pub threads: usize,
+    /// `hash_mb` and `threads` are asked for but not made yet.
+    asked: bool,
     pub overhead: u64,
     /// Node clock rate in nodes per millisecond (UCI `NodeTime`, 0 = off).
     pub node_time: u64,
@@ -66,6 +68,7 @@ impl Engine {
             workers: Arc::new(Mutex::new(workers)),
             hash_mb,
             threads,
+            asked: false,
             overhead: DEFAULT_OVERHEAD,
             node_time: 0,
             clock: Arc::new(AtomicI64::new(i64::MIN)),
@@ -98,8 +101,24 @@ impl Engine {
         }
     }
 
+    /// Another table or number of threads, made when it is next needed: an app
+    /// that asks for 16 MB never has to find room for the default first.
+    fn ask(&mut self, hash_mb: usize, threads: usize) {
+        self.halt();
+        self.hash_mb = hash_mb;
+        self.threads = threads;
+        self.asked = true;
+    }
+
+    fn settle(&mut self) {
+        if self.asked {
+            self.resize(self.hash_mb, self.threads);
+        }
+    }
+
     pub fn resize(&mut self, hash_mb: usize, threads: usize) {
         self.halt();
+        self.asked = false;
         self.hash_mb = hash_mb;
         self.threads = threads;
         let mut workers = self.workers.lock().unwrap();
@@ -122,6 +141,9 @@ impl Engine {
     /// Empty the hash table and all that the threads have learned.
     fn forget(&mut self) {
         self.halt();
+        if self.asked {
+            return self.settle();
+        }
         self.shared.tt.clear();
         for w in self.workers.lock().unwrap().iter_mut() {
             w.clear();
@@ -321,7 +343,8 @@ fn perft_divide(pos: &Position, depth: u32) {
 }
 
 pub fn run() {
-    let mut engine = Engine::new(DEFAULT_HASH, 1);
+    let mut engine = Engine::new(1, 1);
+    engine.ask(DEFAULT_HASH, 1);
     for line in std::io::stdin().lock().split(b'\n') {
         let Ok(line) = line else { break };
         // A path in another encoding than UTF-8 is no reason to quit.
@@ -345,7 +368,10 @@ pub fn run() {
                 crate::params::print_uci_options();
                 println!("uciok");
             }
-            "isready" => println!("readyok"),
+            "isready" => {
+                engine.settle();
+                println!("readyok");
+            }
             "ucinewgame" => engine.new_game(),
             "setoption" => {
                 // The one option without a value.
@@ -381,8 +407,8 @@ pub fn run() {
                     }
                 }
                 match (name.as_str(), value.parse::<usize>()) {
-                    ("hash", Ok(mb)) => engine.resize(mb.clamp(1, 1_048_576), engine.threads),
-                    ("threads", Ok(t)) => engine.resize(engine.hash_mb, t.clamp(1, 512)),
+                    ("hash", Ok(mb)) => engine.ask(mb.clamp(1, 1_048_576), engine.threads),
+                    ("threads", Ok(t)) => engine.ask(engine.hash_mb, t.clamp(1, 512)),
                     ("move overhead", Ok(ms)) => engine.overhead = ms.min(5000) as u64,
                     // For the next search: the one that runs goes on.
                     ("multipv", Ok(n)) => engine.multi_pv = n.clamp(1, MOST_LINES),
@@ -414,6 +440,7 @@ pub fn run() {
                 } else {
                     let mut limits = parse_go(&tokens[1..], engine.overhead);
                     limits.searchmoves = searchmoves(&tokens[1..], &engine.pos);
+                    engine.settle();
                     engine.go_async(limits);
                 }
             }

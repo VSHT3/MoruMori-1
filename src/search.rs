@@ -3489,6 +3489,10 @@ impl Worker {
         // Moves were left out for not beating the draw at hand, so that is all
         // the table may be told of them: another path here may have no draw.
         best_score = best_score.max(least);
+        // A drawn score mostly comes from a repetition on this path: it says
+        // nothing of what the pieces and pawns are worth. (Asked before the
+        // score is pulled towards beta.)
+        let mute = f_n_draw_corr() != 0 && best_score == self.drawn(ply);
 
         // A score far above beta from a shallow search is less certain than
         // its size suggests: pull it towards beta.
@@ -3589,9 +3593,7 @@ impl Worker {
                 && !(bound == BOUND_LOWER && best_score <= own_eval)
                 && !(bound == BOUND_UPPER && best_score >= own_eval)
                 && best_score.abs() < MATE_IN_MAX
-                // A drawn score mostly comes from a repetition on this path: it
-                // says nothing of what the pieces and pawns are worth.
-                && !(f_n_corr_draw() != 0 && best_score == self.drawn(ply))
+                && !mute
             {
                 // An exact score says how far off the evaluation was, a bound
                 // only at least how far: it teaches as if twice as deep.

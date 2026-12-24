@@ -505,8 +505,6 @@ params! {
     f_n_half_trust = 0, 0, 1;
     // A variation node with a known exact score is searched a ply shallower.
     f_n_known_pv = 0, 0, 1;
-    // Drawn scores teach the correction tables nothing.
-    f_n_corr_draw = 0, 0, 1;
     // A null move that beats beta hands up half of its lead.
     f_n_null_half = 0, 0, 1;
     // Ahead and long without progress, captures and pawn moves are spared a ply less.
@@ -798,6 +796,11 @@ params! {
     // The 25 weights of the fourth tune, for facts that the decisions did not
     // ask for (their values stand above): all of them together, or none.
     f_x_terms = 0, 0, 1;
+    // ----- The second night: rules of the first whose code missed its sentence.
+    // Each stands beside its first form (which it silences) under its own name.
+    // Drawn scores teach the correction tables nothing. (`f_n_corr_draw` of the
+    // first night asked too late, when some no longer looked like draws.)
+    f_n_draw_corr = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

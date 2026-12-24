@@ -740,6 +740,11 @@ params! {
     f_m_young = 0, 0, 1;
     // ... and an eighth less in those that were.
     f_m_stood = 0, 0, 1;
+    // Moves are left out on the evaluation's promise: where the best of those
+    // searched came out below it, as many late quiets again are tried for every
+    // 25 centipawns (at most nine times as many) and a bad history excuses less.
+    // In check the promise is the evaluation before the checking move.
+    f_promise = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

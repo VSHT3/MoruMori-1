@@ -1907,7 +1907,7 @@ impl Worker {
         if in_check {
             raw_eval = NO_SCORE;
             static_eval = NO_SCORE;
-            if f_x_path() != 0 {
+            if f_x_path() != 0 || f_promise() != 0 {
                 self.stack[ply + SS].static_eval = NO_SCORE;
             }
             best = -INF;
@@ -1917,6 +1917,9 @@ impl Worker {
                 _ => self.evaluate(pos, ply),
             };
             static_eval = self.adjusted(pos, raw_eval, self.correction(pos, ply));
+            if f_promise() != 0 {
+                self.stack[ply + SS].static_eval = static_eval;
+            }
             if f_x_path() != 0 {
                 self.stack[ply + SS].static_eval = static_eval;
                 let [two, one] = [2, 1].map(|back| self.stack[ply + SS - back].static_eval);
@@ -1983,7 +1986,9 @@ impl Worker {
                         let said = self.quiet_history(pos, mv, at) - 5000 * f_x_swing() - 5500 * f_x_surprise();
                         most += if said > 0 { 1 } else { -((said < -hist_spare()) as i32) };
                     }
-                    if !mv.is_noisy() && tried >= most && !(pv_node && f_v_evade() != 0) {
+                    let before = self.stack[ply + SS - 1].static_eval;
+                    let open = f_promise() != 0 && before != NO_SCORE && best < -before - 50;
+                    if !mv.is_noisy() && tried >= most && !(pv_node && f_v_evade() != 0) && !open {
                         break;
                     }
                 } else if f_x_qs_hash() == 0 || mv.is_noisy() || mv != tt_move {
@@ -2865,6 +2870,17 @@ impl Worker {
                 && quiet
                 && (few + 1..=2 * few).contains(&count)
                 && self.quiet_history(pos, mv, &at) > 5000 * f_x_swing() + 5500 * f_x_surprise();
+            // How far the best so far fell short of what the evaluation promises.
+            let unseen = if f_promise() == 0 || best_score <= -MATE_IN_MAX {
+                0
+            } else if !in_check {
+                (static_eval - best_score).max(0)
+            } else if previous.static_eval != NO_SCORE {
+                (-previous.static_eval - best_score).max(0)
+            } else {
+                0
+            };
+            let few = few + (few * unseen / 25).min(few * 8);
             if quiet && count > few && !praised && prunable && best_score > -MATE_IN_MAX {
                 picker.skip_quiets = true;
                 continue;
@@ -2944,7 +2960,7 @@ impl Worker {
                             continue;
                         }
                     }
-                    let poor = -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare();
+                    let poor = -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - 200 * unseen;
                     // Near the leaves three quarters of that are enough where
                     // the tables agree: a bad sum is surer without one voice for it.
                     let agreed = f_c_hist_agree() != 0

@@ -232,6 +232,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A will to win: draws below zero, pieces kept (`play/draw-will`), 2026-12-24 | `--cand-opts` | inconclusive |
 | One budget and one sum: a third search written as a whole (`search/v5a`, 2026-12-24) | `search/v5b`, `--nodes`, `f_v_law` | rejected |
 | Two searches of half the nodes against one (`exp/two-heads`, 2026-12-24) | `exp/two-heads-on` | rejected |
+| Endgame tables of our own (2026-12-24) |  | rejected |
 
 **Time management**
 
@@ -2862,6 +2863,79 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - Verdict: rejected for one thread. Code: `exp/two-heads` (option `heads`, fixed nodes only); `exp/two-heads-on` is the build that played.
 - What would reopen it: several threads, where the halves cost no time. Against it: four threads as they are count as about 2.4 times one thread's
   nodes, and four searches of 100,000 with a vote stood no better than one of 200,000 here.
+
+### Endgame tables of our own (2026-12-24)
+
+- Date: 2026-12-24. Damián's agent (EndTables). Counts, and tables of 3 and
+  4 men; no match.
+- What and why: the search could know the value of every position with few
+  men, computed by ourselves from the rules, and the training data could have
+  right results and scores there. Counted first what that can win. For 5 men
+  the truth was read from Syzygy tables, for counting only; for 3 and 4 men
+  from our own.
+- How often, in our own games:
+
+  | Games | 5 men or fewer: games, turns | 4 or fewer | 3 |
+  |---|---|---|---|
+  | 4,336 at 10+0.1, adjudicated | 20.3%, 3.1% | 9.1%, 1.0% | 5.7%, 0.06% |
+  | 1,998 at 40/60, adjudicated | 17.9%, 2.9% | 7.7%, 0.9% | 4.2%, 0.06% |
+  | 2,320 at 60+0.6 against other engines, played out | 36%, 8.9% | 25%, 4.2% | 14%, 0.8% |
+
+  Rook and pawn against rook is 29% of the first 5 men; nothing else is above
+  5% (knight and pawn against knight 4.5%, two pawns against one 3.2%).
+  Nodes with 5 men or fewer in searches of 300,000 (600 turns): 9% with 9 or
+  10 men at the root, 2% with 11 or 12, 0.2% with 13 to 16, nothing above.
+- How often we are wrong there: at 10+0.1 all 882 games that came to 5 men
+  ended with the result that stood on the board then (17,396 moves, 6
+  mistakes in 2 games, which cancelled out), and no capture into 5 men that was
+  better than the game's end was passed by at 6 or 7 men (4,600 chances).
+  Of 5,438 positions with 4 men or fewer out of these games, a search of
+  100,000 nodes gave away none and one of 3,600 nodes gave away two; 1 of
+  358 wins was scored under a pawn. Drawn ones are scored at a pawn or more
+  in 957 of 4,687, nearly all bishop and wrong rook's pawn: ugly, and
+  without effect.
+- **The most it can win in the search.** Counted as lost through not knowing:
+  every game that came to so few men within 12 plies after our side thought
+  itself 1.5 pawns ahead (or safe) and was wrong, and every result given away
+  after that (`scripts/tbgames.py`). A half point in e of the games of a
+  side is worth 347 e Elo between a build with tables and one without.
+
+  | Tables | 10+0.1, both sides | 60+0.6 against stronger engines, 3,600 games of 0.2.8 and a net for 0.2.9 |
+  |---|---|---|
+  | all of 5 men (110 more tables) | at most 1.1 | at most 1.7 |
+  | all of 4 men | at most 0.3 | at most 0.9 |
+
+  Most of those games were lost or drawn before anybody could know, so a third
+  of it is our guess: about 0.5 with all 5 men, 0.2 with 4 men, or with rook
+  and pawn against rook and the pawn endings alone. Not in the count: choices
+  with 6 men and more that never led to 5, and nodes saved.
+  Stockfish's published matches say the same: tables of 4 men 0 +/- 3 and of 5
+  men +9 +/- 3 for its hand-written evaluation of 2018, and all 6 men +16
+  then but +2.7 +/- 1.4 with the network of version 15, at 10+0.1 and with the
+  tables in memory (its wiki, "Useful data").
+- **In the training data:** in v031d 3.3% of the game positions have 5 men or
+  fewer, and 1.9% of those carry a wrong result: 0.06% of all (v030b 1.3%,
+  v029 4.1%). v028's 26% are left out by `train.py` since `a08f015`. Drawn
+  positions scored at a pawn or more are another 0.13%. Alexander's side
+  counted 0.01% of all games for 4 men the same evening. Under 0.2 Elo.
+- Verdict: rejected before a match, for the use in the search and for the
+  labels: under +1 Elo each, and a match that could see 0.4 +/- 0.4 Elo needs
+  over 600,000 games at 10+0.1. No tables of 5 men, no switch, no command
+  that corrects files.
+- What exists: all 35 tables of 3 and 4 men with the fifty-move rule and the
+  plies to the next capture, pawn move or mate, in 7 to 11 seconds on one
+  busy core. The squares of all men but Black's king are fixed and he stands
+  on all 64 at once, so a step treats 64 positions; that is why it is quick.
+  Two bits a position they take 84 MB, packed by `xz` 1.15 MB. Checked: every
+  position of 3 men and 1.9 million of 4 against what their moves lead to, by
+  our move generator; all 35 tables byte for byte equal to those of a second
+  program of the team written apart from this one (EndLabels); 18,539
+  positions against Syzygy, none different.
+- To extend: worth asking again if games are won by endings (a small network,
+  a phone, an odd material the network has never seen), or as an exam for
+  endings that needs nothing from outside: `tables judge FILE NODES`.
+- Code: branch `feature/own-tables`, `src/tables.rs` (`MoruMori-1 tables make
+  4 check 97`), bench unchanged.
 
 ## Time management
 
@@ -8304,7 +8378,7 @@ them for tested. Sources in `docs/search-audit.md` and our private notes.
   best-move-change count that halves;
   16-bit hash keys; starting games where the network is wrong; learning
   from where the search overrules the evaluation; a larger teacher network
-  of our own; our own endgame tables; weighting newer data up; looser
+  of our own; weighting newer data up; looser
   openings in data generation; higher
   node budgets at multi-billion scale.
 

@@ -16,6 +16,7 @@ mod review;
 mod search;
 #[cfg(test)]
 mod slow;
+mod tables;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -76,6 +77,7 @@ fn main() {
         Some("openings") => datagen::openings(),
         Some("openings2") => datagen::openings2(&args[1..]),
         Some("relabel") => relabel::run(&args[1..]),
+        Some("tables") => tables::run(&args[1..]),
         Some("review") => {
             if let Err(e) = review::run(&args[1..]) {
                 eprintln!("{e}");

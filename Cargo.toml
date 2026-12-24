@@ -16,7 +16,7 @@ pawn-pairs = ["threats"]
 # Threat bookkeeping counters printed after `bench`.
 threat-stats = ["threats"]
 # `MoruMori-1 smp`: what the helper threads do, counted in nodes.
-smp-stats = ["tune"]
+smp-stats = []
 
 [profile.release]
 opt-level = 3

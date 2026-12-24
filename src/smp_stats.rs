@@ -9,7 +9,6 @@
 //! done at that moment by another thread; done before by another one (same
 //! position, the same depth or more).
 
-use crate::params;
 use crate::position::Position;
 use crate::search::{self, Limits, Shared, Worker};
 use crate::types::*;
@@ -108,12 +107,20 @@ fn positions(file: &str) -> String {
     std::fs::read_to_string(file).expect("positions")
 }
 
+/// Set a parameter; only a build with `tune` has any.
+fn set_param(_name: &str, _value: i32) -> bool {
+    #[cfg(feature = "tune")]
+    return crate::params::set(_name, _value);
+    #[cfg(not(feature = "tune"))]
+    false
+}
+
 pub fn run(args: &[String]) {
     let usage = "usage: smp <threads> <depth|nodes|ms> <n> <file> [name=value ...]";
     let [threads, unit, n, file, set @ ..] = args else { panic!("{usage}") };
     let threads: usize = threads.parse().expect(usage);
     let n: u64 = n.parse().expect(usage);
-    params::set("smp_turns", 128);
+    set_param("smp_turns", 128);
     let (mut hash, mut log, mut from, mut step) = (256, false, 0, 1);
     for s in set {
         let (name, value) = s.split_once('=').expect(usage);
@@ -123,7 +130,7 @@ pub fn run(args: &[String]) {
             "log" => log = value != 0,
             "from" => from = value as usize,
             "step" => step = value as usize,
-            _ => assert!(params::set(name, value), "no parameter {name}"),
+            _ => assert!(set_param(name, value), "no parameter {name}"),
         }
     }
     search::init_tables();

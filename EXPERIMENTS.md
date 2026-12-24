@@ -72,6 +72,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 - **One part alone may lose what the whole gains.** Another engine's singular search in ours: -14.3 [-25.7, -3.0] alone, +11.2 +/- 5.6 beside four other parts (400,000 nodes). Judge groups.
 - **Count mistakes by node depth, up to the depths of real games.** `exp/v4-own-A` looked cheap on average, but per node visited it was wrong about 24 times as often as today's rule at depth 8 to 10 and 27 times at 11 to 13 (wide ranges, see its record), and nobody had counted that before the match. It lost 76.5 +/- 5.5.
 - **Early-stopped matches lean towards their verdict.** In simulation a true -5 reads -6.2. `ft027b` read +60.3 +/- 21.9 when stopped and +50.0 +/- 14.9 without a stopping rule. A match read at 464 games said +18.7 [+3.9, +33.7] † and ended at +6.1 [-4.8, +17.0].
+- **Small training runs learn the luck of their games by heart** (198M rows, 6 passes: 612 units of it; the full size: 27). What wins there may only keep luck out. Test recipes on 1.2B different rows with few passes, and never give a last stage less than about a billion rows (record "Nets that know the luck of their games by heart").
 - **Two seeds of one recipe** differed by 0.7 +/- 8.1 at 10+0.1 (`x-lab100`, 2,000 games) and by about 10 at 30,000 nodes, where each had a margin of about 9. For a full-size run nobody has measured it.
 - **Summed effects of a screen are no forecast.** 34 changes summed to about +150; with the quiet gate they made +13.6 +/- 12.4, the gate alone +16.3 +/- 11.9.
 - **10+0.1 decides, 60+0.6 confirms.** The mean of two networks' weights won 9.4 +/- 4.9 at the first and nothing at the second (-0.9 +/- 6.6). Over nine other changes gaps in nElo are as large at the long clock (ratio 0.92 [0.78, 1.09]) at six times the cost. Speed is worth less there: half speed costs 68.0 +/- 11.6 at 10+0.1, 47.2 +/- 9.9 at 60+0.6, 20.3 +/- 7.6 at 180+1.8.
@@ -336,6 +337,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What a score is worth depends on the phase and on how strong the play after it is | `tune/head`, `tune/long-clock` | measured |
 | Dead products, and reviving them (`train/grow.py`, `train.py --revive N`) |  | adopted |
 | A labeller on all 5,000-node data, captures in training, false draws | `test/capture-aware-a`, `--keep-noisy` | adopted |
+| Nets that know the luck of their games by heart (2026-12-24) |  | measured |
 | Better on results, level in games: heads tuned with another loss (2026-12-22) |  | rejected |
 | The last layer tuned by games (`scripts/head.py`, 2026-12-23) | `exp/head-tune` | rejected |
 | A net taught by our own search scores alone (`o768`, 2026-12-22) | `exp/train-evening`, `--teacher` | rejected |
@@ -3216,6 +3218,7 @@ Recipe, loss, schedule.
 | A labeller: position plus the search score, trained on results, as teacher (`--score-input`) | predicts results better than the score alone (0.0705 against 0.0744); students at pilot size (2,000 games each, 10+0.1): +23.7 and +24.9 at teacher weight 0.5, **+32.1 +/- 8.3 at 1.0** on 880M records; +15.3 and +12.5 on another 844M with twice the passes; at 60+0.6 **+31.1 +/- 18.1** (0.5) and **+33.7 +/- 18.5** (1.0), both H1 | pilot passed at both clocks; full size plays tonight |
 | What a score is worth in results, by phase and by the strength of the play after it | the scale that fits results to the same 1,250-node scores is 82 with 30-32 pieces and 239 with 2-5 in 5,000-node games, 100 and 227 in 1,250-node games | a measurement; tunables `eval_mul_*`, `margin_mul_*` and games at 20,000 and 80,000 nodes follow from it |
 | The evaluation scaled by phase half-way to one result scale (`eval_mul` 75 82 95 103 110 115 121 128, fewest pieces first) | plain net `qs768kb4-big`: **+11.5 +/- 7.6** (2,000 games, 10+0.1); the margins scaled instead: -0.9 +/- 7.5 in full, +4.9 +/- 7.6 half-way; labeller pilot net: one step that way +3.0 +/- 7.7, the other way -12.0 +/- 7.7 | open: 60+0.6, all the way, a one-factor control and the labeller's net running |
+| Nets that know the luck of their games by heart: error on rows trained on against rows never seen, for the forms we train in (2026-12-24) | the small form (198M rows, 6 passes) learns 612 +/- 52 of it (squared error against results, x1e-5), the full size (6.7B rows, 8 passes) 27 +/- 33. A stage of the small net on unseen rows of the OLD generation wins +37.8 +/- 7.3 over the same stage on its own rows (25,000 nodes, 4,000 games); two such stages of the large net on 285M new rows lose 25.5 +/- 11.0 and 31.2 +/- 10.6 (10+0.1) | a measurement: verdicts won in the small form need another look before they speak for a large net |
 
 ### Result weight (`--wdl`)
 
@@ -4136,6 +4139,101 @@ Recipe, loss, schedule.
   and the old labeller 1.88%. Without them (8.8M positions, 97,469 games) it
   is 2.06% against 1.13%, and a labeller trained without them (`labc`)
   2.84%. Most of the first figure was the false draws, learned.
+
+### Nets that know the luck of their games by heart (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent (JackpotThree).
+- What and why: a last stage on 0.3.0's games won +43.7 +/- 12.0 for a small
+  net (`sf30` against `sf28`) and the same step lost for the large one. The
+  target of a row holds the result of its game and the scores that came after
+  it. A net that sees the row often enough can store them; on other games that
+  is worth nothing, or less.
+- Measured: squared error in winning chances (K = 105, x1e-5) against the
+  look-ahead score and against the result, on quiet game rows that a net was
+  trained on and on rows of the same files it never saw (the held-out starts,
+  or files outside its list), each paired with a net of ours that saw none of
+  them. The difference is what it **learned by heart**. 4,000 to 26,000 games
+  a set, margins by game.
+
+  | Net | Rows, passes | Look-ahead | Result |
+  |---|---|---|---|
+  | `hl-base` (768 wide, threat rows 192) | 198M, 6 | 379 +/- 25 | 612 +/- 52 |
+  | the same with 12 passes (`hl-long`) | 198M, 12 | 465 +/- 27 | 760 +/- 56 |
+  | the same, own search score as target (`hl-own400`) | 198M, 6 | 199 +/- 24 | 170 +/- 55 |
+  | the same, mean of six nets as target (`hl-m6`) | 198M, 6 | 127 +/- 18 | 364 +/- 51 |
+  | old pilot without threats (`v-lab100`) | 731M, 8 | 78 +/- 35 | 122 +/- 56 |
+  | with threat rows 64 wide | 731M, 8 | 123 +/- 34 | 209 +/- 55 |
+  | 192 wide | 731M, 8 | 183 +/- 34 | 305 +/- 55 |
+  | 384 wide | 731M, 8 | 240 +/- 34 | 426 +/- 56 |
+  | 768 wide (`v-thr-lab100`) | 731M, 8 | 296 +/- 34 | 533 +/- 57 |
+  | last stage of the large net (`g8new`) | 285M, 2 | 278 +/- 22 | 507 +/- 45 |
+  | the same, one pass more after its own last stage (`g8plus`) | 285M, 1 | 197 +/- 20 | 361 +/- 41 |
+  | `res-h7` | 1.2B, 3 | 24 +/- 11 | -11 +/- 33 |
+  | `rv768-q` (its last stage 2.7B, 2) | | 27 +/- 28 | -32 +/- 52 |
+  | `pp1024g8s` | 6.7B, 8 | 29 +/- 11 | 27 +/- 33 |
+
+  The threat rows are where it is stored: with their width it grows step by
+  step, while the error on unseen rows stays the same.
+- Games, small nets, each `hl-base` plus one stage of two passes, 25,000 nodes
+  a move, 4,000 games:
+  - on 200M rows of the old generation it had never seen, against its own 198M
+    again (`sf28f` against `sf28`): **+37.8 +/- 7.3**, Ptnml [62, 367, 819, 580,
+    172];
+  - on 218M rows of 0.3.0's games against those unseen old ones (`sf30` against
+    `sf28f`): **+13.0 +/- 7.2**, Ptnml [92, 425, 854, 499, 130].
+
+  So three quarters of `sf30`'s gain is unseen rows, which wash out what six
+  passes had learned by heart, and one quarter is the new generation. From
+  scratch the generation gives +16.5 +/- 9.9 (`f30` against `hl-base`, 10+0.1,
+  1,398 games, stopped early at H1), which agrees.
+- Games, large net, node clock 10+0.1, both stopped early at H0: `g8new`
+  -25.5 +/- 11.0 (905 games) and `g8plus` -31.2 +/- 10.6 (911 games) against
+  `pp1024g8s`. It has next to nothing by heart to lose, and the short stage
+  gives it some.
+- What this says of older verdicts:
+  - **Won or lost in the small form** (`hl-`: 198M rows, 6 passes): decay 0.01
+    and 0.3, the rates, twice the passes, sparsity 0, look-ahead, labeller and
+    result left out one by one, own score, the loss scales, 1,024 and 1,536
+    wide, threat rows 320 wide, heads by queens, games that start in the
+    middle, and the means of nets as target. The last is the example: +61 there,
+    -2.9 +/- 5.2 in the clean form (`res-h3` against `res-h5`).
+  - **In pilots with threat rows** (731M rows, 8 passes): the width of the
+    threat rows, pawn pairs of 2026-12-18, the labeller with threats and its
+    student, and the first match of the threat inputs themselves, which was
+    therefore judged too low.
+  - **In last stages on few rows**: deep-search labels (19.5M rows, 3 passes;
+    its control lost most, 87), the sweep of the stage's rate and passes (231M),
+    the second stage on v028 (431M, 2 passes).
+  - **On 10M to 130M rows with 16 passes**, not measured here but smaller than
+    anything above: result weight 0.1, weight decay 0.1, the rate, the passes,
+    look-ahead 0.9, loss shape.
+  - **Not touched**: 1,536 wide (lost at 1.2B rows as well), the mean as target,
+    captures in training and `o768` (2.7B rows), pawn pairs and 1,024 wide as
+    adopted, decay 0.3 (`h7wd3`). Decay 0.01 is worse on rows it saw AND on rows
+    it did not, so luck is not what beat it.
+- Worth another look in a clean form (1.2B different rows, one to three passes),
+  best first:
+  1. **The new generation, mixed with the old rows in one pass**, never alone:
+     both small tests say it is worth about 13 at equal rows; what lost is the
+     stage on 285M.
+  2. **A result weight above 0.1, or rising in the last stage.** The result is
+     what a net learns by heart best, so small sets had to choose a small
+     weight; the best value rose with the rows (at 70M 0.2 lost 10 +/- 16 and
+     0.3 lost 33; at 130M 0.25 was level; at 731M 0.3 stood +1.4 +/- 7.9). The
+     stages with a rising weight so far had 408M rows and three passes.
+  3. **Threat rows 384 wide.** 192 was chosen among pilots in which every
+     further number stored more luck, and its gain is about what its speed
+     gives. It has to earn about 10 for speed, so the least likely of the three.
+- Verdict: a measurement of the method. The small form can still find a fault
+  or a large loss; what it finds to be a gain is played again in the clean form
+  before it goes into a full run. No last stage on less than about a billion
+  different rows.
+- What it cannot do: the error on unseen rows does not choose nets either
+  (`hl-own400` reads better than `hl-base` there and played level at 25,000
+  nodes). Only the difference between seen and unseen means something, as a
+  sign of a fault.
+- Code: `luck.py` and `luck2.py` (nimue `~/jackpot3`, not in git): a list of
+  files with a range of rows seen and one unseen, a reference net, the nets.
 
 ### Better on results, level in games: heads tuned with another loss (2026-12-22)
 

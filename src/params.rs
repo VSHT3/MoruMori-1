@@ -352,9 +352,6 @@ params! {
     // A hopeless quiet that attacks a dearer piece was put before the others
     // for that: it does not end the quiets behind it.
     f_x_fut_attack = 0, 0, 1;
-    // After a fail low at the root look only below the bound that failed: most
-    // such looks say that the score was not so low after all, and cheaply.
-    f_x_root_low = 0, 0, 1;
     // Full window: a late move that takes the line over is judged a ply deeper,
     f_x_line_taken = 0, 0, 1;
     // a hash move that stood alone and was extended gets a quarter ply less,
@@ -364,6 +361,31 @@ params! {
     // Where every move fails, the one that came closest is kept in the hash
     // table to be tried first, if it missed by less than 30 centipawns.
     f_x_closest = 0, 0, 1;
+    // ----- Switches: how deep late moves are looked at, and looked at again -----
+    // Late moves half a ply less where nearly the same search failed low before.
+    f_r_known_low = 0, 0, 1;
+    // Half a ply back with at most four pieces beside pawns and kings.
+    f_r_few_men = 0, 0, 1;
+    // Half a ply back once the hash move broke its promise to beat alpha.
+    f_r_fell = 0, 0, 1;
+    // Half a ply back for each first look the second one took back (two at most).
+    f_r_alarm = 0, 0, 1;
+    // Half a ply less for quiets that leave the piece hanging that refuted another.
+    f_r_answer = 0, 0, 1;
+    // Half a ply less while the best of five or more moves is far below alpha.
+    f_r_far_best = 0, 0, 1;
+    // Half a ply back for the second late quiet of a plan that improves.
+    f_r_two_late = 0, 0, 1;
+    // A ply less for a quiet that undoes the side's last move without need.
+    f_r_back = 0, 0, 1;
+    // Root: a ply back for a move that took a sixteenth of the nodes so far.
+    f_r_contested = 0, 0, 1;
+    // Root: a ply back for late moves once the iteration has failed low.
+    f_r_rescue = 0, 0, 1;
+    // Second look a ply shallower if the evaluation had promised its success.
+    f_r_expected = 0, 0, 1;
+    // Second look in two steps if three or more plies are to be made up.
+    f_r_halfway = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

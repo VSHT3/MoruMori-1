@@ -409,6 +409,14 @@ params! {
     free_leaf = 0, 0, 8;
     free_drop = 0, 0, 1;
 
+    // A leaf whose evaluation lies this little below beta, or above it, gets a ply more.
+    leaf_low = 0, 0, 300;
+    leaf_high = 0, 0, 300;
+
+    // Standing pat is worth this much more than the evaluation: the move that led
+    // here was chosen for looking good, so the side to move is better off than it seems.
+    qs_turn = 0, -60, 60;
+
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     f_killer = 1, 0, 1;

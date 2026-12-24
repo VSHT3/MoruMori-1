@@ -1289,7 +1289,8 @@ impl Worker {
                 }
             }
             self.stack[ply + SS].static_eval = static_eval;
-            best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
+            let stand = static_eval + qs_turn();
+            best = entry.map_or(stand, |e| e.sharpen(stand));
             if best >= beta {
                 if best.abs() < MATE_IN_MAX {
                     best = beta + (best - beta) * qs_keep() / 100;
@@ -1413,6 +1414,21 @@ impl Worker {
             if free_drop() == 0 && !self.stopped {
                 self.nodes += 1;
                 return v;
+            }
+        }
+        if depth <= 0 && leaf_low() + leaf_high() > 0 && !pos.in_check() && !self.is_draw(pos, ply) && ply < MAX_PLY - 2 {
+            let entry = self.probe(pos, ply);
+            let raw = match entry {
+                Some(e) if e.eval != NO_SCORE => e.eval,
+                _ => self.evaluate(pos, ply),
+            };
+            if entry.is_none() {
+                self.sh.tt.store(pos.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, false, ply);
+            }
+            let known = entry.is_some_and(|e| e.settles(alpha, beta) && beta - alpha == 1);
+            let st = self.adjusted(pos, raw, self.correction(pos, ply));
+            if !known && st < beta + leaf_high() && st >= beta - leaf_low() {
+                depth = 1;
             }
         }
         if depth <= 0 {
@@ -1745,7 +1761,7 @@ impl Worker {
         }
 
         // An answer that is known one move ahead.
-        if !pv_node && !testing && ahead_depth() > 0 && depth >= ahead_depth() && pos.halfmove < 90 && beta.abs() < MATE_IN_MAX {
+        if !pv_node && !testing && cut_node && (in_check || eval >= beta - 60) && ahead_depth() > 0 && depth >= ahead_depth() && pos.halfmove < 90 && beta.abs() < MATE_IN_MAX {
             let mut list = MoveList::new();
             pos.gen_moves(&mut list, true, true);
             for i in 0..list.len {

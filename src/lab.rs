@@ -313,3 +313,42 @@ pub fn deep(args: &[String]) {
         text + "\n"
     });
 }
+
+/// lean BOOK LINES THREADS LABEL [name=value ...]: evaluated leaves, the window there, and a longer search's word.
+pub fn lean(args: &[String]) {
+    use crate::search::{Limits, Shared, Worker};
+    let book: Vec<String> = std::fs::read_to_string(&args[0]).unwrap().lines().map(String::from).collect();
+    let label: u64 = args[3].parse().unwrap();
+    many(args[1].parse().unwrap(), args[2].parse().unwrap(), |i| {
+        let mut text = String::new();
+        let line = &book[(i * 7919 + 5977) % book.len()];
+        let Ok(mut pos) = Position::from_fen(line.split(';').next().unwrap()) else { return text };
+        let mut w = Worker::new(0, Shared::new(16, 1));
+        let mut j = Worker::new(0, Shared::new(2, 1));
+        for m in 0..80 {
+            if pos.legal_moves().len == 0 || pos.halfmove > 80 {
+                break;
+            }
+            w.sh.tt.new_search();
+            w.lab = m % 10 == 9;
+            w.leaves.clear();
+            let r = w.iterate(&pos, &Limits { nodes: Some(if w.lab { 100_000 } else { 10_000 }), silent: true, ..Limits::default() });
+            for (p, v) in std::mem::take(&mut w.leaves).into_iter().step_by(2) {
+                if p.legal_moves().len == 0 {
+                    continue;
+                }
+                j.sh.tt.clear();
+                j.clear();
+                let q = j.iterate(&p, &Limits { nodes: Some(label), silent: true, ..Limits::default() });
+                let v: Vec<String> = v[..7].iter().map(|x| x.to_string()).collect();
+                text += &format!("{i} {m} {} {} {}\n", q.score, q.best.is_noisy() as i32, v.join(" "));
+            }
+            if r.score.abs() > 600 {
+                break;
+            }
+            w.keys.push(pos.hash);
+            pos.make(r.best);
+        }
+        text
+    });
+}

@@ -66,6 +66,7 @@ fn main() {
         Some("exam") => lab::exam(&args[1..]),
         Some("deep-make") => lab::deep_make(&args[1..]),
         Some("deep") => lab::deep(&args[1..]),
+        Some("lean") => lab::lean(&args[1..]),
         Some("mix") => lab::mix(&args[1..]),
         Some("bench") => bench::run(args.get(1).and_then(|s| s.parse().ok())),
         Some("perft") => {

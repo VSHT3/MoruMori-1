@@ -3,6 +3,7 @@
 
   scripts/gha_spsa.py dispatch --name NAME [--ref main] [--chains 20] [--games 2400]
       [--tc 10+0.1] [--steps 3] [--r-end 0.08] [--hash 32] [--minutes 320] [--exclude "tm_soft ..."]
+      [--flip 0.75 [--only f_k_] [--real-clock]]   (a factorial of the switches instead: scripts/factorial.py)
   scripts/gha_spsa.py combine RUN_ID [--write]
 
 Each runner plays its own chain of scripts/spsa.py from the defaults (own
@@ -50,6 +51,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def dispatch(a):
     fields = {"name": a.name, "ref": pin(a.ref), "chains": a.chains, "games": a.games, "tc": a.tc,
               "r_end": a.r_end, "c_scale": a.steps, "hash": a.hash, "minutes": a.minutes, "exclude": a.exclude}
+    if a.flip:
+        fields |= {"flip": a.flip, "only": a.only, "clock": "real" if a.real_clock else "node"}
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
     cmd = ["workflow", "run", WORKFLOW]
     for k, v in fields.items():
@@ -131,6 +134,9 @@ def main():
     d.add_argument("--hash", type=int, default=32)
     d.add_argument("--minutes", type=int, default=320)
     d.add_argument("--exclude", default="tm_soft tm_share tm_travel")
+    d.add_argument("--flip", help="play the switches of scripts/factorial.py, each differing with this chance")
+    d.add_argument("--only", default="f_", help="factorial: only the switches whose names begin like this")
+    d.add_argument("--real-clock", action="store_true", help="factorial: the wall clock, one game a core (rules of the time management)")
     c = sub.add_parser("combine")
     c.add_argument("run_ids", nargs="+")
     c.add_argument("--write", action="store_true", help="put the rounded means into src/params.rs")

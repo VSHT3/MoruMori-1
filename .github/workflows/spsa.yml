@@ -32,7 +32,7 @@ on:
       r_end:
         description: Final learning rate of each chain (spsa.py --r-end)
         required: true
-        default: "0.08"
+        default: "0.04"
       c_scale:
         description: Multiplies every constant's step (spsa.py --c-scale)
         required: true
@@ -53,16 +53,10 @@ on:
         description: "Play a factorial of the switches (f_*, 0 or 1, now 0) instead (scripts/factorial.py): chance that a switch differs between the sides"
         required: false
         default: ""
-      only:
-        description: "Factorial: only the switches whose names begin like this"
+      switches:
+        description: "Factorial: further options, --on f_a,f_b --out-of-play f_c,f_d --real-clock"
         required: false
-        default: "f_"
-      clock:
-        description: "Factorial: node, or real: the wall clock, one game a core (for rules of the time management)"
-        type: choice
-        options: [node, real]
-        required: false
-        default: node
+        default: ""
 permissions:
   contents: read
 defaults:
@@ -89,8 +83,7 @@ jobs:
           MINUTES: ${{ inputs.minutes }}
           EXCLUDE: ${{ inputs.exclude }}
           FLIP: ${{ inputs.flip }}
-          ONLY: ${{ inputs.only }}
-          CLOCK: ${{ inputs.clock }}
+          SWITCHES: ${{ inputs.switches }}
         run: |
           [[ $CHAINS =~ ^[1-9][0-9]*$ && $CHAINS -le 256 ]] || { echo "chains must be 1..256"; exit 1; }
           [[ $GAMES =~ ^[1-9][0-9]*$ ]] || { echo "games must be a positive integer"; exit 1; }
@@ -101,8 +94,7 @@ jobs:
           [[ $MINUTES =~ ^[1-9][0-9]*$ && $MINUTES -le 340 ]] || { echo "minutes must be 1..340"; exit 1; }
           [[ $EXCLUDE =~ ^[a-z0-9_\ ]*$ ]] || { echo "exclude: names of constants only"; exit 1; }
           [[ -z $FLIP || $FLIP =~ ^(1|0?\.[0-9]+)$ ]] || { echo "flip must be above 0 and at most 1"; exit 1; }
-          [[ $ONLY =~ ^f_[a-z0-9_]*$ ]] || { echo "only: the beginning of a switch's name"; exit 1; }
-          [[ $CLOCK == node || $CLOCK == real && -n $FLIP ]] || { echo "clock must be node, or real with flip"; exit 1; }
+          [[ $SWITCHES =~ ^((--on|--out-of-play)\ [a-z0-9_,]+\ ?|--real-clock\ ?)*$ ]] || { echo "switches: --real-clock, --on or --out-of-play and names"; exit 1; }
           echo "chains=$(seq -s, 0 $((CHAINS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
 
   chain:
@@ -123,8 +115,7 @@ jobs:
       MINUTES: ${{ inputs.minutes }}
       EXCLUDE: ${{ inputs.exclude }}
       FLIP: ${{ inputs.flip }}
-      ONLY: ${{ inputs.only }}
-      CLOCK: ${{ inputs.clock }}
+      SWITCHES: ${{ inputs.switches }}
       OUT: ${{ github.workspace }}/out
     steps:
       - uses: actions/checkout@v7
@@ -169,14 +160,9 @@ jobs:
           cd src
           SEED=$(( ${{ github.run_id }} % 100000 * 1000 + CHAIN + 1 ))
           if [[ -n $FLIP ]]; then
-            CPUS="0-$((NPROC - 1))"
-            if [[ $CLOCK == real ]]; then
-              # One game a core: the first processor of each.
-              RATE=0 CPUS=$(lscpu -p=CPU,CORE,SOCKET | grep -v '^#' | sort -t, -k2,3 -u | cut -d, -f1 | paste -sd,)
-            fi
             timeout -k 2m -s TERM "${MINUTES}m" python3 scripts/factorial.py run --engine target/tune/release/MoruMori-1 \
-              --tc "$TC" --node-time "$RATE" --hash "$HASH_MB" --flip "$FLIP" --only "$ONLY" --seed "$SEED" --cpus "$CPUS" \
-              --nice 0 --out "$OUT/factorial.jsonl" 2>&1 | tee "$OUT/factorial.log" || true
+              --tc "$TC" --node-time "$RATE" --hash "$HASH_MB" --flip "$FLIP" --seed "$SEED" --cpus "0-$((NPROC - 1))" \
+              --nice 0 --out "$OUT/factorial.jsonl" $SWITCHES 2>&1 | tee "$OUT/factorial.log" || true
             exit
           fi
           # spsa.py saves after every point and stops cleanly on TERM, so the

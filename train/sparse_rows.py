@@ -226,22 +226,25 @@ class ClippedAdamW(torch.optim.AdamW):
     same parameters (one group, in their own order) is loaded as well.
     """
 
-    def __init__(self, params, big, clip, **kw):
-        params = list(params)
+    def __init__(self, params, big, clip, own=None, **kw):
+        """own: {parameter: {"lr": tensor, "weight_decay": x}} for those that differ from the rest (either key may be missing)."""
+        params, own = list(params), own or {}
         self.big_at = next(i for i, p in enumerate(params) if p is big)
-        super().__init__([{"params": [p for p in params if p is not big]}, {"params": [big]}], **kw)
+        groups = [{"params": [p for p in params if p is not big and p not in own]}]
+        groups += [{"params": [p], **own[p]} for p in params if p is not big and p in own]
+        super().__init__(groups + [{"params": [big], **own.get(big, {})}], **kw)
         assert self.defaults["fused"] and self.defaults["capturable"] and torch.is_tensor(self.defaults["lr"])
         self.clip = clip
         self._consts()
 
     def _consts(self):
-        group = self.param_groups[1]
+        group = self.param_groups[-1]
         self.consts = torch.tensor([*group["betas"], group["eps"], group["weight_decay"]],
                                    dtype=torch.float64, device=group["params"][0].device)
         self.scalars = torch.zeros(2, dtype=torch.float32, device=group["params"][0].device)
 
     def load_state_dict(self, state):
-        if len(state["param_groups"]) == 1:
+        if len(state["param_groups"]) == 1 and len(self.param_groups) == 2:
             (group,) = state["param_groups"]
             ids, k = group["params"], self.big_at
             where = {i: (len(ids) - 1 if q == k else q - (q > k)) for q, i in enumerate(ids)}
@@ -254,12 +257,12 @@ class ClippedAdamW(torch.optim.AdamW):
     @torch.no_grad()
     def step(self):
         groups = self.param_groups
-        self.param_groups = groups[:1]
+        self.param_groups = groups[:-1]
         try:
             super().step()
         finally:
             self.param_groups = groups
-        group = groups[1]
+        group = groups[-1]
         (p,) = group["params"]
         if p.grad is None:
             return

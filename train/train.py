@@ -39,6 +39,7 @@ RECORD = 32
 NOISY_FLAG = 2  # in byte 27, see src/datagen.rs
 EXPLORED_FLAG = 4
 SIBLING_FLAG = 8    # a position beside a game, not of it (datagen `siblings`)
+LABELLED_FLAG = 16  # set by the trainer: the score is a label already (--labelled)
 QA, SCALE = 255, 400
 OUTPUT_BUCKETS = 8
 MAGIC, VERSION, HEADER = b"MGNA", 2, 64
@@ -767,7 +768,9 @@ class RecordFile:
             self.factor = args.normalise / k
             print(f"{path}: scores predict results best at k = {k:.0f}, multiplied by {self.factor:.3f}")
         # Count what is kept, to know how much of the start is held out.
-        self.targets = tempfile.TemporaryFile(dir=scratch) if args.lookahead else None
+        # A file of --labelled is taken as it is: its scores are what is to be learned.
+        self.labelled = str(path) in args.labelled
+        self.targets = tempfile.TemporaryFile(dir=scratch) if args.lookahead and not self.labelled else None
         self.wrong = tempfile.TemporaryFile(dir=scratch) if not args.trust_results else None
         self.extreme = self.noisy = self.unusable = 0
         counts, early = [], []
@@ -819,11 +822,11 @@ class RecordFile:
     def scan(self, first, last):
         """Counts over records first..last, and their targets if looking ahead."""
         args, m = self.args, last - first
-        beyond = GAME_RECORDS if self.wrong is not None else LOOK_TERMS if args.lookahead else 0
+        beyond = GAME_RECORDS if self.wrong is not None else LOOK_TERMS if self.targets is not None else 0
         data = read_records(self.path, first, min(last + beyond, self.rows))
         quiet, score, steady, keep = self.classify(data)
         target = wrong = None
-        if args.lookahead:
+        if self.targets is not None:
             # The whole game is needed to look ahead, so this is done before
             # any position is dropped.
             target = look_ahead(score, plies(data), (data[:, 27] & EXPLORED_FLAG) != 0, args.lookahead,
@@ -842,6 +845,8 @@ class RecordFile:
         if self.wrong is not None:
             wrong = np.frombuffer(os.pread(self.wrong.fileno(), len(data), first), dtype=bool)
             data[wrong, 27] |= EXPLORED_FLAG
+        if self.labelled:
+            data[:, 27] |= LABELLED_FLAG
         return data
 
     def classify(self, data):
@@ -1342,6 +1347,9 @@ def main():
                          "in its game, each counting DECAY times the one before (see look_ahead); "
                          "0 uses the position's own score only. 0.9 with --weight-decay 0.1 measured "
                          "+22 to +30 Elo over plain targets; without the decay it did nothing")
+    ap.add_argument("--labelled", nargs="+", default=[], metavar="FILE",
+                    help="those files of --data whose score field already holds what is to be learned (a "
+                         "labeller's answer): no looking ahead and no --teacher for them, the rest as ever")
     ap.add_argument("--sigmoid-scale", type=float, default=SCALE,
                     help="centipawns per unit when scores are squashed for the loss; larger values "
                          "put more weight on getting big advantages right")
@@ -1360,6 +1368,10 @@ def main():
     ap.add_argument("--weight-decay", type=float, default=0.1,
                     help="AdamW weight decay: 0.1 gave the lowest held-out loss and the best play "
                          "of 0 to 1.0 (HISTORY.md)")
+    ap.add_argument("--lr-head", type=float, default=1.0, metavar="M",
+                    help="with --threats, the layers after the products (l1, l2, l3) learn at M times the "
+                         "rate of the inputs. Their --weight-decay stays, so where a weight settles does not "
+                         "move, only how far a step carries it")
     ap.add_argument("--beta1", type=float, default=0.9,
                     help="AdamW's first-moment decay (Motor measured +4 Elo from 0.95; not tried here before)")
     ap.add_argument("--over-weight", type=float, default=1.0, metavar="W",
@@ -1561,10 +1573,18 @@ def main():
         # the current one.
         lr = torch.tensor(args.lr, device=device)
         kw = dict(lr=lr, weight_decay=args.weight_decay, betas=(args.beta1, 0.999), fused=True, capturable=True)
+        own = {}
+        if args.lr_head != 1.0:
+            if not args.threats:
+                sys.exit("--lr-head needs --threats")
+            lr_head = torch.tensor(args.lr * args.lr_head, device=device)
+            own = {p: {"lr": lr_head} for name, p in net.named_parameters() if name.startswith(("l1_", "l2_", "l3_"))}
         # The threat table is most of the weights: its update and clip in one kernel.
-        opt = (ClippedAdamW(net.parameters(), net.th_w, TH_CLIP, **kw) if args.threats
+        opt = (ClippedAdamW(net.parameters(), net.th_w, TH_CLIP, own=own, **kw) if args.threats
                else torch.optim.AdamW(net.parameters(), **kw))
     else:
+        if args.lr_head != 1.0:
+            sys.exit("--lr-head needs a recorded step (no --eager)")
         lr = None
         opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=args.weight_decay,
                                 betas=(args.beta1, 0.999), fused=None if args.eager else True)
@@ -1573,7 +1593,7 @@ def main():
         if lr is not None:
             # Loading replaced the learning rate the recorded step must read.
             for group in opt.param_groups:
-                group["lr"] = lr
+                group["lr"] = lr_head if any("lr" in own.get(p, {}) for p in group["params"]) else lr
         torch.set_rng_state(resumed["cpu_rng"])
     steps = int(args.epochs * n / args.batch)
     # --revive: the steps before which dead pairs are filled, the k-th at
@@ -1602,6 +1622,8 @@ def main():
             opt.param_groups[0]["lr"] = args.lr * lr_factor(s)
         else:
             lr.fill_(args.lr * lr_factor(s))
+            if args.lr_head != 1.0:
+                lr_head.fill_(args.lr * args.lr_head * lr_factor(s))
 
     teacher_bucket = None  # --teacher-bucket-scale, set once the teacher's own scale is fitted
 
@@ -1619,6 +1641,8 @@ def main():
         aim = torch.sigmoid(score / k)
         if teach:
             w = args.teacher_weight
+            if args.labelled:
+                w = w * ((rec[:, 27] & LABELLED_FLAG) == 0).float()
             aim = (1 - w) * aim + w * torch.sigmoid(teacher_eval(rec, (us, them, bucket), score) / k)
         target = (1 - weight) * aim + weight * result
         penalty = 0.0
@@ -1638,6 +1662,10 @@ def main():
             parts, scores = [], []
             for i in range(0, n_val, SLICE):
                 chunk = val[i: i + SLICE]
+                if args.labelled:
+                    chunk = chunk[(chunk[:, 27] & LABELLED_FLAG) == 0]
+                    if not len(chunk):
+                        continue
                 us, them, bucket, score = unpack(chunk)[:4]
                 parts.append(teacher_eval(chunk, (us, them, bucket), score).cpu().numpy())
                 scores.append(score.cpu().numpy())

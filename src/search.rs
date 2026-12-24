@@ -246,6 +246,10 @@ impl Histories {
 }
 
 pub struct Worker {
+    pub path: Vec<Position>,
+    pub leaves: Vec<(Position, Vec<i32>)>,
+    pub lab: bool,
+    pub keep: bool,
     pub id: usize,
     pub sh: Arc<Shared>,
     hist: Box<Histories>,
@@ -261,6 +265,8 @@ pub struct Worker {
     pub nodes: u64,
     seldepth: usize,
     root_depth: i32,
+    /// Under the first root move (-1) or another (1).
+    beside: i32,
     nmp_min_ply: usize,
     root_best: Move,
     /// The score and line of `root_best` when it was found, for reporting a
@@ -839,6 +845,10 @@ impl Picker {
 impl Worker {
     pub fn new(id: usize, sh: Arc<Shared>) -> Worker {
         Worker {
+            path: vec![Position::startpos(); MAX_PLY + 8],
+            leaves: Vec::new(),
+            lab: false,
+            keep: false,
             id,
             sh,
             hist: Histories::new(),
@@ -852,6 +862,7 @@ impl Worker {
             nodes: 0,
             seldepth: 0,
             root_depth: 0,
+            beside: 0,
             nmp_min_ply: 0,
             root_best: Move::NONE,
             root_score: 0,
@@ -1218,12 +1229,34 @@ impl Worker {
             raw_eval = NO_SCORE;
             static_eval = NO_SCORE;
             best = -INF;
+            self.stack[ply + SS].static_eval = NO_SCORE;
         } else {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => self.evaluate(pos, ply),
             };
             static_eval = self.adjusted(pos, raw_eval, self.correction(pos, ply));
+            if self.lab {
+                self.path[ply] = *pos;
+                let x = (pos.hash ^ self.nodes).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
+                if x % 500 == 0 && raw_eval.abs() < 1000 {
+                    let mut v = vec![ply as i32, raw_eval, static_eval, alpha, beta, pos.occ().count_ones() as i32, pos.halfmove as i32];
+                    v.extend(self.corr_slots(pos, ply).map(|i| hist_entry(&self.hist.corr, i)));
+                    for k in 1..=8 {
+                        if k > ply || self.stack[ply + SS - k].mv.is_none() {
+                            break;
+                        }
+                        let p = self.path[ply - k];
+                        let st = if p.in_check() { NO_SCORE } else { self.adjusted(&p, 0, self.correction(&p, ply - k)) };
+                        match self.probe(&p, ply - k) {
+                            Some(e) => v.extend([e.eval, st, e.score, e.bound as i32, e.depth]),
+                            None => v.extend([NO_SCORE, st, 0, 0, 0]),
+                        }
+                    }
+                    self.leaves.push((*pos, v));
+                }
+            }
+            self.stack[ply + SS].static_eval = static_eval;
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
             if best >= beta {
                 if best.abs() < MATE_IN_MAX {
@@ -1254,7 +1287,9 @@ impl Worker {
             if best > -MATE_IN_MAX {
                 if in_check {
                     // One sound evasion found: quiet alternatives rarely matter.
-                    if !mv.is_noisy() && tried >= 2 {
+                    let before = self.stack[ply + SS - 1].static_eval;
+                    let open = lic_qs() > 0 && before != NO_SCORE && best < -before - lic_qs();
+                    if !mv.is_noisy() && tried >= 2 && !open {
                         break;
                     }
                 } else {
@@ -1338,7 +1373,10 @@ impl Worker {
         cut_node: bool,
     ) -> i32 {
         if depth <= 0 {
-            return self.qsearch(pos, alpha, beta, ply);
+            if f_line_floor() == 0 || beta - alpha <= 1 || ply as i32 >= self.root_depth {
+                return self.qsearch(pos, alpha, beta, ply);
+            }
+            depth = 1;
         }
         self.pv_len[ply] = 0;
         self.nodes += 1;
@@ -1351,8 +1389,11 @@ impl Worker {
         self.seldepth = self.seldepth.max(ply);
         let root = ply == 0;
         let pv_node = beta - alpha > 1;
+        self.path[ply] = *pos;
         let in_check = pos.in_check();
         let s = ply + SS;
+        // Whose claim a cutoff here is: ours (1), or the opponent's (-1).
+        let side = 1 - 2 * (ply & 1) as i32;
         // What the node is worth at least, whatever its searched moves give.
         let mut least = -INF;
 
@@ -1383,14 +1424,30 @@ impl Worker {
         let partial = root && !self.barred.is_empty();
         let testing = partial || !excluded.is_none();
         let entry = if testing { None } else { self.probe(pos, ply) };
-        let tt_move = if partial { self.first } else { entry.map_or(Move::NONE, |e| e.mv) };
+        let mut tt_move = if partial { self.first } else { entry.map_or(Move::NONE, |e| e.mv) };
+        let test_key = pos.table_key() ^ (excluded.0 as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        if f_test_hash() != 0 && !excluded.is_none() {
+            if let Some(e) = self.sh.tt.probe(test_key, ply) {
+                if e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
+                    return e.score;
+                }
+                tt_move = e.mv;
+            }
+        }
         let previous = self.stack[s - 1];
         if !testing {
             self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
         }
         let former_pv = self.stack[s].former_pv;
         if let Some(e) = entry {
-            if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
+            let ours = (e.score >= beta) == (side > 0);
+            let clear = if e.score >= beta { e.score - beta } else { alpha - e.score };
+            let need = if ours {
+                depth + care_ours()
+            } else {
+                depth - (care_theirs() > 0 && clear >= care_theirs()) as i32
+            };
+            if !pv_node && e.depth >= need && pos.halfmove < 90 && e.settles(alpha, beta) {
                 if e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
                     let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hist_hash() / 100;
                     let pt = pos.piece_on(tt_move.from()) * 64 + tt_move.to();
@@ -1514,7 +1571,7 @@ impl Worker {
                 && beta > -MATE_IN_MAX
                 && eval
                     >= beta
-                        + (rfp_margin() * depth + rfp_curve() * depth * depth / 16
+                        + (((rfp_margin() * depth + rfp_curve() * depth * depth / 16) * (100 + side * care_rfp()) / 100)
                             - rfp_better() * improving as i32
                             - rfp_swing() * (swing > 0) as i32
                             + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
@@ -1537,6 +1594,8 @@ impl Worker {
                 }
             }
         }
+        // How far below the evaluation the position is known to be if nothing is done.
+        let mut threat = 0;
         let mut at = None;
         if !pv_node && !in_check && !testing {
             // Razoring: so far behind that only tactics could help.
@@ -1558,7 +1617,7 @@ impl Worker {
                 && ply >= self.nmp_min_ply
                 && beta > -MATE_IN_MAX
             {
-                let r = nmp_base() + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(3 * PLY);
+                let r = nmp_base() + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(3 * PLY) - side * care_null();
                 let left = depth - r / PLY;
                 let mut next = *pos;
                 next.make_null();
@@ -1575,11 +1634,17 @@ impl Worker {
                 if self.stopped {
                     return 0;
                 }
+                if lic_null() != 0 {
+                    threat = (static_eval - score).clamp(0, 2000);
+                }
                 if score >= beta {
                     if score >= MATE_IN_MAX {
                         score = beta;
                     }
                     if depth < 14 || self.nmp_min_ply != 0 {
+                        if f_stash() != 0 && self.nmp_min_ply == 0 {
+                            self.sh.tt.store(pos.table_key(), Move::NONE, score, raw_eval, depth, BOUND_LOWER, former_pv, ply);
+                        }
                         return score;
                     }
                     // Deep nodes: confirm with a real search, null move disabled,
@@ -1635,6 +1700,30 @@ impl Worker {
             }
         }
 
+        // An answer that is known one move ahead.
+        if !pv_node && !testing && ahead_depth() > 0 && depth >= ahead_depth() && pos.halfmove < 90 && beta.abs() < MATE_IN_MAX {
+            let mut list = MoveList::new();
+            pos.gen_moves(&mut list, true, true);
+            for i in 0..list.len {
+                self.sh.tt.prefetch(pos.table_key_after(list.get(i)));
+            }
+            for i in 0..list.len {
+                let m = list.get(i);
+                let known = |e: TTEntry| e.depth >= depth - 1 && e.bound & BOUND_UPPER != 0 && -e.score >= beta;
+                if self.sh.tt.probe(pos.table_key_after(m), ply + 1).is_some_and(known) && pos.is_legal(m) {
+                    let mut next = *pos;
+                    next.make(m);
+                    if next.halfmove < 90
+                        && !self.keys.contains(&next.hash)
+                        && let Some(e) = self.probe(&next, ply + 1).filter(|e| known(*e))
+                    {
+                        self.sh.tt.store(pos.table_key(), m, -e.score, raw_eval, depth, BOUND_LOWER, former_pv, ply);
+                        return -e.score;
+                    }
+                }
+            }
+        }
+
         // No hash move at a node expected to matter: search shallower first.
         if depth >= 4 && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing {
             depth -= 1;
@@ -1660,6 +1749,10 @@ impl Worker {
                 }
             } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
                 // Even without the hash move something beats beta.
+                if f_stash() != 0 {
+                    let kept = beta + (score - beta) * se_multi() / 100;
+                    self.sh.tt.store(pos.table_key(), tt_move, kept, raw_eval, depth, BOUND_LOWER, former_pv, ply);
+                }
                 return beta + (score - beta) * se_multi() / 100;
             } else if e.score >= beta {
                 extension = -se_neg_beta();
@@ -1675,6 +1768,8 @@ impl Worker {
         node += eff_cut() * cut_node as i32;
         node += eff_cut_blind() * (cut_node && tt_move.is_none()) as i32;
         node += eff_all() * !(cut_node || pv_node) as i32;
+        node += side * care_late();
+        node += !root as i32 * self.beside * care_line();
         node -= eff_in_check() * in_check as i32;
         // How much the node matters: it is, or was, on a principal variation.
         // That says how deep its moves deserve to be searched, not how many
@@ -1706,6 +1801,7 @@ impl Worker {
         let mut seen = 0usize;
         let mut tried = 0usize;
         let mut raised = 0;
+        let mut left_out = false;
         // The most a quiet among the first `eff_last` moves was spared for
         // what is known of itself: later ones are spared no more than that.
         let mut most_own = i32::MIN;
@@ -1716,10 +1812,16 @@ impl Worker {
         let alpha_before = alpha;
         // Quiets after this many moves are left out.
         let few = (lmp_base() + depth * depth) * lmp_mul() / 100;
+        let few = few * (100 - side * care_lmp()) / 100;
         let few = if former_pv { few * lmp_mark() / 100 } else { few };
         let few = if improving { few } else { few * lmp_worse() / 100 };
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
+        if let Some(e) = entry {
+            if lic_hash() != 0 && !in_check && e.bound & BOUND_UPPER != 0 {
+                threat = threat.max(static_eval - e.score).min(2000);
+            }
+        }
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self, Some(&at)) {
             if mv == excluded || !pos.is_legal(mv) || partial && self.barred.contains(&mv) {
@@ -1727,15 +1829,20 @@ impl Worker {
             }
             seen += 1;
             let quiet = !mv.is_noisy();
-            // Moves are left out on the word of the evaluation. How far the best
-            // of those searched so far fell short of it says how much there is
-            // here that it does not see, a hanging piece above all: then "nothing
-            // works" has to be shown, not assumed after two moves.
-            let unseen = if in_check || best_score <= -MATE_IN_MAX { 0 } else { (static_eval - best_score).max(0) };
+            // How far the moves tried so far fell short of the evaluation.
+            let word = if !in_check {
+                static_eval
+            } else if lic_check() != 0 && previous.static_eval != NO_SCORE {
+                -previous.static_eval
+            } else {
+                -INF
+            };
+            let unseen = if best_score <= -MATE_IN_MAX { 0 } else { (word - best_score).clamp(threat, 2000) };
             if quiet && seen as i32 > few && prunable && best_score > -MATE_IN_MAX {
-                let again = if unseen_count() > 0 { (few * unseen / unseen_count()).min(few * unseen_most()) } else { 0 };
-                if seen as i32 > few + again {
+                let more = if lic_count() > 0 { few * unseen / lic_count() } else { 0 };
+                if seen as i32 > few + more.min(few * lic_most()) {
                     picker.skip_quiets = true;
+                    left_out = true;
                     continue;
                 }
             }
@@ -1750,6 +1857,7 @@ impl Worker {
                 own -= at.danger.stake(pt, mv.from(), mv.to()) * eff_danger() / 64;
                 own -= eff_attack() * at.danger.attacks_dearer(pt, mv.to()) as i32;
                 own += eff_tt_noisy() * tt_noisy as i32;
+                own -= (lic_eff() * unseen).min(lic_eff_max());
                 own -= eff_killer() * (mv == killer) as i32;
             } else {
                 hist = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
@@ -1768,13 +1876,14 @@ impl Worker {
 
             // ----- Is it worth a search at all? -----
             if prunable && best_score > -MATE_IN_MAX {
+                let left_before = std::mem::replace(&mut left_out, true);
                 // The depth the move would get, in 1/1024 ply.
                 let reach = (depth * PLY - own - (node * prune_node() + mark * prune_mark()) / 1024).max(0);
                 let checks = at.danger.gives_check(pt, mv.to());
                 let near = reach <= prune_depth() * PLY;
                 if quiet {
                     if !in_check && !checks && near && alpha < MATE_IN_MAX {
-                        let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt / 64;
+                        let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt / 64 - side * care_fut();
                         if hope <= alpha {
                             // The moves still to come have less history,
                             // unless this one was put before them for
@@ -1783,19 +1892,20 @@ impl Worker {
                             continue;
                         }
                     }
-                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - unseen_hist() * unseen {
+                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - lic_hist() * unseen {
                         continue;
                     }
                     // Likely to be searched: ask for its hash entry.
                     self.sh.tt.prefetch(pos.table_key_after(mv));
                     let loss = see_quiet() * (reach / 32) * (reach / 32) / 1024;
+                    let loss = loss + lic_see() * unseen / 100;
                     if near && !pos.see_ge(mv, -loss) {
                         continue;
                     }
                 } else {
                     // A capture that cannot come near alpha even if it wins the piece.
                     if !in_check && !checks && near && !mv.is_promo() && alpha < MATE_IN_MAX {
-                        let hope = static_eval + cfut_base() + cfut_mult() * reach / PLY + SEE_VALUE[victim(pos, mv)] + hist / 8;
+                        let hope = static_eval + cfut_base() + cfut_mult() * reach / PLY + SEE_VALUE[victim(pos, mv)] + hist / 8 - side * care_fut();
                         if hope <= alpha {
                             continue;
                         }
@@ -1804,6 +1914,7 @@ impl Worker {
                         continue;
                     }
                 }
+                left_out = left_before;
             }
 
             // The hash entry of the next move arrives while this one is searched.
@@ -1815,6 +1926,9 @@ impl Worker {
             tried += 1;
             self.stack[s].number = seen as i32;
             let nodes_before = self.nodes;
+            if root {
+                self.beside = if seen == 1 { -1 } else { 1 };
+            }
             let first = mv == tt_move && test_hash;
             let mut new_depth = depth - 1;
             if first {
@@ -1826,7 +1940,10 @@ impl Worker {
 
             // ----- How deep is the first look? -----
             let spared = own_look + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
-            if depth >= 2 && seen > 1 + root as usize {
+            let doomed = seen == 1 && first_all() > 0 && !cut_node && !pv_node && !testing && tt_move.is_none();
+            if depth >= 2 && (seen > 1 + root as usize || doomed) {
+                let spared = if doomed { spared * first_all() / 100 } else { spared };
+                let spared = spared + root as i32 * care_root() + eff_failed() * (cut_node as usize * tried.min(6)) as i32;
                 let mut spared = spared + eff_cutoffs() * (self.stack[s + 1].cutoffs - 1).clamp(0, 4);
                 if !in_check && !next.in_check() {
                     // The evaluation of the position after the move: the
@@ -1929,6 +2046,10 @@ impl Worker {
         // Moves were left out for not beating the draw at hand, so that is all
         // the table may be told of them: another path here may have no draw.
         best_score = best_score.max(least);
+        let belief = left_out && !in_check && !pv_node && best_score <= alpha_before && best_score.abs() < MATE_IN_MAX;
+        if belief {
+            best_score += (static_eval.min(alpha_before) - best_score).max(0) * left_score() / 100;
+        }
 
         // A score far above beta from a shallow search is less certain than
         // its size suggests: pull it towards beta.
@@ -1945,6 +2066,7 @@ impl Worker {
         // from our own counts (EXPERIMENTS.md).
         if cut_node
             && !testing
+            && !(belief && left_teach() > 1)
             && best_score <= alpha_before
             && previous.number >= upset_from()
             && !previous.mv.is_none()
@@ -1991,10 +2113,12 @@ impl Worker {
             };
             // A refuted move of a principal-variation node belongs to it.
             let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
-            self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, depth, bound, keep_pv, ply);
+            let near = bound == BOUND_UPPER && !pv_node && best_score > alpha_before - near_store();
+            self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, (depth - near as i32 - belief as i32 * left_store()).max(0), bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.
             if !in_check
+                && !(belief && left_teach() > 0)
                 && !best_move.is_noisy()
                 && !(bound == BOUND_LOWER && best_score <= static_eval)
                 && !(bound == BOUND_UPPER && best_score >= static_eval)
@@ -2002,6 +2126,9 @@ impl Worker {
             {
                 self.learn_correction(pos, ply, best_score - static_eval, depth);
             }
+        } else if f_test_hash() != 0 && !excluded.is_none() {
+            let bound = if best_score >= beta { BOUND_LOWER } else { BOUND_UPPER };
+            self.sh.tt.store(test_key, best_move, best_score, NO_SCORE, depth, bound, false, ply);
         }
         best_score
     }
@@ -2087,11 +2214,14 @@ impl Worker {
         self.node_time = limits.node_time;
         self.nodes = 0;
         self.stopped = false;
+        self.sh.stop.store(false, Relaxed);
         self.nmp_min_ply = 0;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
-        self.hist.low.fill(0);
+        if !self.keep {
+            self.hist.low.fill(0);
+        }
         self.null_floor = 0;
-        if hist_keep() < 100 {
+        if hist_keep() < 100 && !self.keep {
             for e in &mut self.hist.main {
                 *e = (*e as i32 * hist_keep() / 100) as i16;
             }

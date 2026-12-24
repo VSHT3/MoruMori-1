@@ -234,13 +234,6 @@ params! {
     lmp_base = 3, 0, 12, 0.7;
     lmp_mul = 136, 40, 250, 8.0;
     lmp_worse = 51, 25, 100, 4.0;
-    // These rules rest on the evaluation. Where the moves already searched came
-    // out below it, there is something it does not see: every so many centipawns
-    // let as many late quiets again be tried, up to so many times as many, ...
-    unseen_count = 25, 0, 400, 5.0;
-    unseen_most = 8, 0, 24, 1.0;
-    // ... and a bad history excuses less, by this for each centipawn.
-    unseen_hist = 200, 0, 800, 25.0;
     // History below -(w per ply of effort + spare).
     hist_prune = 4456, 500, 10000, 350.0;
     hist_spare = 4840, 0, 20000, 700.0;
@@ -311,6 +304,76 @@ params! {
     tm_soft = 82, 30, 120, 4.0;
     tm_share = 110, 101, 160, 3.0;
     tm_travel = 740, 150, 1500, 25.0;
+
+    // ----- The burden of proof -----
+    // What speaks for the side that thinks has to be proved, what speaks
+    // against it is believed cheaply. Effort (1/1024 ply) the opponent's late
+    // moves are given back and our own are spared.
+    care_late = 0, -2048, 2048, 100.0;
+    // Percent of the reverse-futility margin more where we claim to be well
+    // off, less where the opponent does.
+    care_rfp = 0, -90, 90, 8.0;
+    // Null move: plies (1/1024) our own pass is searched deeper, the opponent's less.
+    care_null = 0, -3072, 3072, 200.0;
+    // Futility: centipawns of hope the opponent's moves are given, ours denied.
+    care_fut = 0, -200, 200, 12.0;
+    // Percent of late quiets tried more for the opponent, fewer for us.
+    care_lmp = 0, -80, 80, 8.0;
+
+    // Effort late moves at the root are spared on top.
+    care_root = 0, -4096, 4096, 200.0;
+    // Effort given back under the line about to be played, spared under others.
+    care_line = 0, -2048, 2048, 100.0;
+    // A stored result in our favour has to be a ply deeper than asked.
+    care_ours = 0, 0, 1;
+    // A stored result in the opponent's favour, this clear, may be a ply short (0: never).
+    care_theirs = 0, 0, 400;
+    // All moves failed, one by less than this: remembered as a ply shallower.
+    near_store = 0, 0, 100;
+    // Percent of a late move's effort the first move is spared where all are expected to fail and none is remembered.
+    first_all = 0, 0, 150;
+    // From this depth on the answers known one move ahead are asked first (0: never).
+    ahead_depth = 0, 0, 30;
+    // Cuts by the null move and by several moves are remembered.
+    f_stash = 0, 0, 1;
+    // The test without the hash move uses the hash table.
+    f_test_hash = 0, 0, 1;
+    // Effort spared per move that failed to cut where one was expected to.
+    eff_failed = 0, -1024, 1024, 60.0;
+    // A principal variation does not end in quiescence before the iteration's depth.
+    f_line_floor = 0, 0, 1;
+
+    // Moves are left out on the word of the evaluation. Where the moves tried
+    // so far came out this many centipawns below it, there is something it does
+    // not see: as many late quiets again are tried (0: never), ...
+    lic_count = 0, 0, 2000;
+    // ... at most so many times as many, ...
+    lic_most = 4, 1, 16;
+    // ... and a bad history excuses less, by so much a centipawn.
+    lic_hist = 0, 0, 400;
+
+    // What a failed null move, or a stored result below the evaluation, says of
+    // that beforehand (0, 1).
+    lic_null = 0, 0, 1;
+    lic_hash = 0, 0, 1;
+    // Late quiets are spared less there: 1/1024 ply a centipawn, at most lic_eff_max.
+    lic_eff = 0, 0, 64;
+    lic_eff_max = 2048, 0, 8192;
+    // Exchanges: a quiet may lose more, percent of what is unseen.
+    lic_see = 0, 0, 400;
+
+    // A node that failed low with moves left out only believes that nothing works.
+    // Percent of the way to its evaluation (at most alpha) its score goes, ...
+    left_score = 0, 0, 100;
+    // ... plies less it is remembered with, ...
+    left_store = 0, 0, 4;
+    // ... and whether it teaches the corrections (0), or not (1), nor rewards the move before it (2).
+    left_teach = 0, 0, 2;
+
+    // In check the evaluation before the checking move is what the evasions are held against.
+    lic_check = 0, 0, 1;
+    // Quiescence goes on with quiet evasions while they came out so far below it (0: never).
+    lic_qs = 0, 0, 1000;
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;

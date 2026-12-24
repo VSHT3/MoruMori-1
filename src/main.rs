@@ -5,6 +5,7 @@ mod cpu;
 mod datagen;
 mod eval;
 mod journal;
+mod lab;
 mod nnue;
 mod params;
 #[cfg(pawn_pairs)]
@@ -61,6 +62,11 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         None => uci::run(),
+        Some("exam-make") => lab::exam_make(&args[1..]),
+        Some("exam") => lab::exam(&args[1..]),
+        Some("deep-make") => lab::deep_make(&args[1..]),
+        Some("deep") => lab::deep(&args[1..]),
+        Some("mix") => lab::mix(&args[1..]),
         Some("bench") => bench::run(args.get(1).and_then(|s| s.parse().ok())),
         Some("perft") => {
             if !perft_suite() {

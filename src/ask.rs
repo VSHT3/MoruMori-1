@@ -182,6 +182,7 @@ impl Worker {
         let (win, _) = to_win(pos);
         let up = self.stack[s - 1];
         let here = self.stack[s];
+        let there = self.stack[s + 1];
         let root_nodes = self.nodes;
         self.sh = Shared::new(if a.depth >= 8 { 8 } else { 2 }, 1);
         self.node_limit = self.nodes + 400_000;
@@ -280,9 +281,114 @@ impl Worker {
                 );
             }
         }
+        if !a.mv.is_none() && score != NO_SCORE && !a.high {
+            self.refutation(pos, &a, there, squares, lo, hi, score > a.bound, &mut text);
+        }
         text.push('\n');
         use std::io::Write;
         let _ = self.count.out.as_ref().unwrap().as_ref().write_all(text.as_bytes());
+    }
+
+    /// How a move that was right came to be refuted: what the reply was, what
+    /// our answer to it is, and what stood on the board meanwhile.
+    #[allow(clippy::too_many_arguments)]
+    fn refutation(&mut self, pos: &Position, a: &Ask, there: Stack, loose: u64, lo: i32, hi: i32, wrong: bool, text: &mut String) {
+        // The judge's line after our move: its reply and our answer.
+        let row = (a.ply + 1) * PV_W;
+        let line: Vec<Move> = self.pv[row..row + self.pv_len[a.ply + 1].min(6)].to_vec();
+        let own = pos.stm;
+        let worth = |p: &Position| -> i32 {
+            (0..5).map(|t| SEE_VALUE[t] * (p.piece_bb(own, t).count_ones() as i32 - p.piece_bb(own ^ 1, t).count_ones() as i32)).sum()
+        };
+        let next = self.play(pos, a.mv, a.ply);
+        let mut end = next;
+        for &m in &line {
+            if !end.is_pseudo_legal(m) {
+                break;
+            }
+            end.make(m);
+        }
+        let (threat, n_threat, theirs) = hanging(&next);
+        let (we_lose, ours) = if next.in_check() { (0, 0) } else { to_win(&next) };
+        let attacked = next.attacks_by(own);
+        let raw = self.evaluate(&next, a.ply + 1);
+        let mut own_line = [0; 3];
+        for (i, &m) in line.iter().take(3).enumerate() {
+            own_line[i] = 1 + m.is_noisy() as i32;
+        }
+        let _ = write!(
+            text,
+            " C {} {} {} {} {} {} {} {} {} {} {} {}",
+            there.how,
+            there.static_eval,
+            next.in_check() as i32,
+            threat,
+            n_threat,
+            we_lose,
+            ours.count_ones(),
+            (next.pinned & attacked != 0) as i32,
+            worth(&end) - worth(&next),
+            own_line[0],
+            own_line[1],
+            raw,
+        );
+        let r = there.by;
+        if r.is_none() || !next.is_pseudo_legal(r) || !next.is_legal(r) {
+            text.push_str(" -");
+            return;
+        }
+        if !wrong {
+            let _ = write!(text, " R {} {} {} {} {}", r.is_noisy() as i32, (r.to() == a.mv.to()) as i32, (loose >> r.to() & 1) as i32, (ours >> r.to() & 1) as i32, (theirs >> r.from() & 1) as i32);
+            return;
+        }
+        // The refuting reply itself.
+        let after = {
+            self.keys.push(next.hash);
+            self.play(&next, r, a.ply + 1)
+        };
+        let ply = a.ply + 2;
+        let raw = self.evaluate(&after, ply);
+        let stand = if after.in_check() { NO_SCORE } else { let c = self.correction(&after, ply); self.adjusted(&after, raw, c) };
+        self.stack[ply + SS].excluded = Move::NONE;
+        self.count.judge_ply = ply;
+        let score = self.search(&after, lo, hi, (a.depth + 1).max(7), ply, false);
+        let best = if self.pv_len[ply] > 0 { self.pv[ply * PV_W] } else { Move::NONE };
+        let (win, _) = to_win(&after);
+        let (still, _, exposed) = hanging(&after);
+        let _ = write!(
+            text,
+            " R {} {} {} {} {} {} {} {} {} {} {}",
+            r.is_noisy() as i32,
+            (r.to() == a.mv.to()) as i32,
+            (loose >> r.to() & 1) as i32,
+            (ours >> r.to() & 1) as i32,
+            (theirs >> r.from() & 1) as i32,
+            after.in_check() as i32,
+            next.see_ge(r, 0) as i32,
+            stand,
+            if self.stopped { NO_SCORE } else { score },
+            win,
+            still,
+        );
+        if best.is_none() {
+            text.push_str(" -");
+            return;
+        }
+        let mut p = after;
+        p.make(best);
+        let pt = after.piece_on(best.from()) % 6;
+        let d = Danger::new(&after);
+        let _ = write!(
+            text,
+            " A {} {} {} {} {} {} {}",
+            best.is_noisy() as i32,
+            p.in_check() as i32,
+            after.see_ge(best, 0) as i32,
+            (exposed >> best.from() & 1) as i32,
+            d.attacks_dearer(pt, best.to()) as i32,
+            (best.to() == r.to()) as i32,
+            if best.is_noisy() { SEE_VALUE[victim(&after, best)] } else { 0 },
+        );
     }
 }
 
@@ -315,7 +421,8 @@ fn games(args: &[String]) {
             w.keys.clone_from(&keys);
             w.sh.tt.new_search();
             w.sh.stop.store(false, Relaxed);
-            w.count.on = ply >= 2;
+            // One search in four asks, so that more games are seen.
+            w.count.on = ply >= 2 && (ply + id) % 4 == 0;
             w.count.cure = args.get(6).is_some_and(|a| a == "cure");
             w.count.rng = (id as u64 * 1009 + ply as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
             w.count.met = [[0; 32]; KINDS];

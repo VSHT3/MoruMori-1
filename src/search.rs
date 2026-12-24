@@ -216,6 +216,9 @@ struct Stack {
     best: i32,
     /// What passing cost against the evaluation, if a null move failed here.
     drop: i32,
+    /// What made this node fail high (`ask::how`), and the move that did.
+    how: i32,
+    by: Move,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -233,6 +236,8 @@ const EMPTY_STACK: Stack = Stack {
     pawns: 0,
     best: -INF,
     drop: NO_SCORE,
+    how: 0,
+    by: Move::NONE,
 };
 
 pub struct SearchResult {
@@ -1237,6 +1242,7 @@ impl Worker {
             return 0;
         }
         self.seldepth = self.seldepth.max(ply);
+        (self.stack[ply + SS].how, self.stack[ply + SS].by) = (10, Move::NONE);
         if self.is_draw(pos, ply) {
             return 0;
         }
@@ -1262,6 +1268,7 @@ impl Worker {
             tt_move = e.mv;
             former_pv |= e.pv;
             if !pv_node && pos.halfmove < 90 && e.settles(alpha, beta) {
+                (self.stack[ply + SS].how, self.stack[ply + SS].by) = (1, e.mv);
                 return e.score;
             }
         }
@@ -1281,6 +1288,7 @@ impl Worker {
             self.stack[ply + SS].static_eval = static_eval;
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
             if best >= beta {
+                self.stack[ply + SS].how = 2;
                 if best.abs() < MATE_IN_MAX {
                     best = beta + (best - beta) * qs_keep() / 100;
                 }
@@ -1363,6 +1371,7 @@ impl Worker {
         if in_check && tried == 0 {
             return -MATE + ply as i32;
         }
+        (self.stack[ply + SS].how, self.stack[ply + SS].by) = (3, best_move);
         if self.count.on && !pv_node && least == -INF {
             let kind = if best >= beta { ask::QCUT } else if in_check { ask::QCHECK } else { ask::QLOW };
             let weight = self.draw(kind, 0);
@@ -1426,6 +1435,7 @@ impl Worker {
         // What the node is worth at least, whatever its searched moves give.
         let mut least = -INF;
 
+        (self.stack[s].how, self.stack[s].by) = (10, Move::NONE);
         if !root {
             if self.is_draw(pos, ply) {
                 return 0;
@@ -1461,6 +1471,7 @@ impl Worker {
         let former_pv = self.stack[s].former_pv;
         if let Some(e) = entry {
             if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
+                (self.stack[s].how, self.stack[s].by) = (1, e.mv);
                 if self.count.on && least == -INF {
                     let kind = if e.score >= beta { ask::TTHIGH } else { ask::TTLOW };
                     let weight = self.draw(kind, depth);
@@ -1613,6 +1624,7 @@ impl Worker {
                             + rfp_doubt() * doubt / 64)
                             .max(depth * 4)
             {
+                self.stack[s].how = 4;
                 about_node!(ask::RFP, true, eval, [eval, swing, trend, cut_node as i32, former_pv as i32]);
                 return beta + (eval - beta) * rfp_keep() / 100;
             }
@@ -1626,6 +1638,7 @@ impl Worker {
                     && beta.abs() < MATE_IN_MAX
                     && pos.halfmove < 90
                 {
+                    self.stack[s].how = 5;
                     about_node!(ask::FAR, true, e.score, [eval, swing, trend, cut_node as i32, former_pv as i32]);
                     return beta + (e.score - beta) / 2;
                 }
@@ -1674,6 +1687,7 @@ impl Worker {
                     if score >= MATE_IN_MAX {
                         score = beta;
                     }
+                    (self.stack[s].how, self.stack[s].by) = (6, Move::NONE);
                     if depth < 14 || self.nmp_min_ply != 0 {
                         about_node!(ask::NULL, true, score, [eval, swing, trend, cut_node as i32, former_pv as i32, left]);
                         return score;
@@ -1727,6 +1741,7 @@ impl Worker {
                     }
                     if score >= bar {
                         self.keys.pop();
+                        (self.stack[s].how, self.stack[s].by) = (7, mv);
                         about_node!(ask::PROBCUT, true, score, [eval, swing, trend, cut_node as i32, former_pv as i32, d]);
                         self.sh.tt.store(pos.table_key(), mv, score, raw_eval, d + 1, BOUND_LOWER, former_pv, ply);
                         return if score < MATE_IN_MAX { score - (bar - beta) } else { score };
@@ -1761,6 +1776,7 @@ impl Worker {
                 }
             } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
                 // Even without the hash move something beats beta.
+                (self.stack[s].how, self.stack[s].by) = (8, Move::NONE);
                 about_node!(ask::MULTI, true, score, [eval, swing, trend, cut_node as i32, former_pv as i32]);
                 return beta + (score - beta) * se_multi() / 100;
             } else if e.score >= beta {
@@ -2145,6 +2161,7 @@ impl Worker {
             self.learn_cont(pt, &rows, bonus);
         }
         if best_score >= beta {
+            (self.stack[s].how, self.stack[s].by) = (9, best_move);
             self.stack[s].cutoffs += 1;
             // Reward the move that refuted this node; penalise those tried
             // before it. A cutoff the evaluation did not foresee says more.

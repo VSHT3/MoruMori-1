@@ -67,6 +67,14 @@ pub const fn make_piece(c: usize, pt: usize) -> u8 {
     (c * 6 + pt) as u8
 }
 
+/// The type of a piece from its code (not `NO_PIECE`): the remainder by six
+/// without the multiplications of a division.
+#[inline(always)]
+pub fn type_of(piece: usize) -> usize {
+    debug_assert!(piece < NO_PIECE as usize);
+    piece.min(piece.wrapping_sub(6))
+}
+
 pub fn square_name(sq: usize) -> String {
     let mut s = String::with_capacity(2);
     s.push((b'a' + file_of(sq) as u8) as char);

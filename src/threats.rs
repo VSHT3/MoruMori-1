@@ -700,7 +700,7 @@ impl Board<'_> {
     fn around(self, list: &mut [Delta; MAX_DELTAS + GROUP], n: usize, piece: usize, sq: usize, r: u64, b: u64, add: bool) -> usize {
         let Board { prev, occ } = self;
         let p = &prev.pieces;
-        let pt = piece % 6;
+        let pt = type_of(piece);
         let m = &MASKS[pt];
         let sign = (add as u32) << 31;
         let knight = knight_attacks(sq);
@@ -726,7 +726,7 @@ impl Board<'_> {
     fn step(self, list: &mut [Delta; MAX_DELTAS + GROUP], mut n: usize, piece: usize, sq: usize, add: bool) -> usize {
         let Board { prev, occ } = self;
         let (r, b) = (rook_attacks(sq, occ), bishop_attacks(sq, occ));
-        if piece % 6 != KING {
+        if type_of(piece) != KING {
             n = self.around(list, n, piece, sq, r, b, add);
         }
         // Lines through `sq`: a slider that sees `sq` sees the first piece
@@ -760,7 +760,7 @@ impl Board<'_> {
     fn replace(self, list: &mut [Delta; MAX_DELTAS + GROUP], n: usize, old: usize, new: usize, sq: usize) -> usize {
         let (r, b) = (rook_attacks(sq, self.occ), bishop_attacks(sq, self.occ));
         let n = self.around(list, n, old, sq, r, b, false);
-        if new % 6 == KING {
+        if type_of(new) == KING {
             return n;
         }
         self.around(list, n, new, sq, r, b, true)

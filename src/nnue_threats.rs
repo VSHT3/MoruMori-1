@@ -445,7 +445,7 @@ impl Accumulators {
         let from = mv.from();
         e.th.ksq = [prev.king_sq(WHITE) as u8, prev.king_sq(BLACK) as u8];
         e.th.rebucket = [false; 2];
-        if prev.board[from] as usize % 6 == KING {
+        if type_of(prev.board[from] as usize) == KING {
             let to = mv.to();
             e.th.ksq[us] = to as u8;
             let (a, b) = (view(us, from), view(us, to));

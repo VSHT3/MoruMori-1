@@ -539,6 +539,13 @@ impl Picker {
         (self.list.get(self.cur - 1), key >> 8)
     }
 
+    /// The move that comes after the one just handed out, if it is known.
+    #[inline(always)]
+    fn upcoming(&self) -> Option<Move> {
+        let ordered = matches!(self.stage, ST_GOOD_NOISY | ST_QUIET) && self.cur < self.end;
+        ordered.then(|| self.list.get(MAX_MOVES - 1 - (self.best_key() & 255) as usize))
+    }
+
     /// Order the quiet moves from `start` on by what the histories say of
     /// them and what they risk or threaten.
     #[inline(always)]
@@ -1678,6 +1685,11 @@ impl Worker {
                 }
             }
 
+            // The hash entry of the next move arrives while this one is searched.
+            // (Not at the first: most nodes end there or need no other.)
+            if seen > 1 && let Some(m) = picker.upcoming() {
+                self.sh.tt.prefetch(pos.table_key_after(m));
+            }
             let next = self.play(pos, mv, ply);
             tried += 1;
             self.stack[s].number = seen as i32;

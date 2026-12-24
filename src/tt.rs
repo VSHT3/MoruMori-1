@@ -351,8 +351,8 @@ impl TT {
             || self.probe(hash ^ TT::UPPER_SIDE, ply).is_some_and(|e| e.depth >= depth && e.score <= alpha)
     }
 
-    pub fn beside(&self, hash: u64, ply: usize) -> Option<TTEntry> {
-        let key = hash ^ BESIDE;
+    pub fn beside(&self, hash: u64, ply: usize, upper: bool) -> Option<TTEntry> {
+        let key = hash ^ BESIDE ^ (upper as u64) << 7;
         self.bucket(hash).0.iter().find_map(|e| {
             let data = e[1].load(Relaxed);
             (data != 0 && e[0].load(Relaxed) ^ data == key).then(|| {
@@ -367,6 +367,9 @@ impl TT {
         let age = self.age.load(Relaxed);
         let quality = |d: u64| (d >> 48 & 255) as i32 - 8 * (age.wrapping_sub((d >> 59) as u8) & AGE_MASK) as i32;
         let (mut slot, mut worst) = (None, quality(data));
+        // With bit 64 each side of the window has a slot of its own.
+        let upper = *BESIDE_MODE & 64 != 0 && (data >> 56 & 3) as u8 == BOUND_UPPER;
+        let own = hash ^ BESIDE ^ (upper as u64) << 7;
         for e in &bucket.0 {
             let there = e[1].load(Relaxed);
             let key = e[0].load(Relaxed) ^ there;
@@ -374,7 +377,7 @@ impl TT {
                 slot = Some(e);
                 break;
             }
-            if key == hash ^ BESIDE {
+            if key == own {
                 slot = (*BESIDE_MODE & 16 != 0 || quality(there) <= quality(data) + 3).then_some(e);
                 break;
             }
@@ -383,7 +386,7 @@ impl TT {
             }
         }
         if let Some(e) = slot {
-            e[0].store(hash ^ BESIDE ^ data, Relaxed);
+            e[0].store(own ^ data, Relaxed);
             e[1].store(data, Relaxed);
         }
     }

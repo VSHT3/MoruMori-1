@@ -1393,7 +1393,10 @@ impl Worker {
         if !testing && !pv_node {
             let settles = |e: &TTEntry| e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta);
             if *BESIDE_MODE != 0 && entry.is_some_and(|e| !settles(&e)) {
-                beside = self.sh.tt.beside(pos.table_key(), ply).filter(settles);
+                beside = self.sh.tt.beside(pos.table_key(), ply, false).filter(settles);
+                if beside.is_none() && *BESIDE_MODE & 64 != 0 {
+                    beside = self.sh.tt.beside(pos.table_key(), ply, true).filter(settles);
+                }
             }
             let state = match &entry {
                 None => 0,

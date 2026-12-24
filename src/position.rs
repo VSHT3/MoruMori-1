@@ -885,7 +885,14 @@ impl Position {
     }
 
     /// Whether a pseudo-legal move leaves our own king safe.
+    #[inline(always)]
     pub fn is_legal(&self, mv: Move) -> bool {
+        // Most moves are of a piece that is neither the king nor pinned.
+        let special = self.pinned | self.pieces[KING];
+        special & bit(mv.from()) == 0 && !mv.is_en_passant() || self.keeps_king_safe(mv)
+    }
+
+    fn keeps_king_safe(&self, mv: Move) -> bool {
         let us = self.stm;
         let them = us ^ 1;
         let (from, to) = (mv.from(), mv.to());

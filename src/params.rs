@@ -397,7 +397,7 @@ params! {
     // The error budget: the work that these rules (a sum, see `LATE` and after)
     // save at nodes of these depths is done and not charged; its answer is
     // taken (1) or thrown away (0).
-    gift_rules = 0, 0, 65535;
+    gift_rules = 63, 0, 65535;
     gift_use = 1, 0, 1;
     gift_low = 0, 0, 200;
     gift_high = 200, 0, 200;

@@ -447,7 +447,7 @@ def played(paths):
             if not all(t and n for n, t in sides):
                 continue
             games.append(sides if new_first else sides[::-1])
-            rates = re.search(r" new=\S+@(\d+) base=\S+@(\d+)", head)
+            rates = re.search(r"node clock .* new=\S+@(\d+) base=\S+@(\d+)", head)
             if rates and int(rates[1]):
                 charged.append(math.log(int(rates[1]) / int(rates[2])))
     if len(games) < 2:

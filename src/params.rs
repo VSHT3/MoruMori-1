@@ -644,6 +644,96 @@ params! {
     f_z_see_hist = 0, 0, 1;
     // A score above beta is handed up whole, not pulled towards beta.
     f_z_high_pull = 0, 0, 1;
+    // ----- Draws and endings (switches) -----
+    // A side with nothing but its king and at most one minor piece cannot win:
+    // no score above the draw is believed for it, none below for its opponent.
+    f_d_cannot_win = 0, 0, 1;
+    // Late in a line without any capture or pawn move since the root, one more
+    // quiet piece move is searched half a ply less: such positions are mostly
+    // reached by a shorter way as well.
+    f_d_idle_line = 0, 0, 1;
+    // A pawn past the middle whose way to promotion is empty and attacked
+    // nowhere gets a ply more for its next step.
+    f_d_free_road = 0, 0, 1;
+    // A side that can only move its king may have to spoil its position, so
+    // being ahead is no reason to leave the node early.
+    f_d_only_king = 0, 0, 1;
+    // A new main line keeps its ply where the hash table has no move only
+    // because every move was searched to this depth and failed.
+    f_v_confirm = 0, 0, 1;
+    // In check at the end of the main line all evasions are tried, not two
+    // moves and no more quiets: the score found there is what the root reports.
+    f_v_evade = 0, 0, 1;
+    // The second and third move of a main-line node are never left out
+    // unsearched: they are the first rivals of the line.
+    f_v_rival = 0, 0, 1;
+    // Along the main line the opponent's other moves are looked at a quarter
+    // ply deeper and ours a quarter less: a reply missed there makes us play
+    // the losing move, a better move of ours missed there only hides a gain.
+    f_v_theirs = 0, 0, 1;
+    // Where the last quiet move of the main line threw the evaluation by more
+    // than half a pawn, the line does not end there but goes on for one ply.
+    f_v_restless = 0, 0, 1;
+    // The last four moves of the game and the evaluations before them stand in
+    // front of the root; where none is known, nothing had changed before it.
+    f_g_past = 0, 0, 1;
+    // The history by ply moves up two plies with the game instead of being
+    // emptied, and fades with every iteration, so the old gives way to the new.
+    f_g_low = 0, 0, 1;
+    // The next two moves of each side on the last main line are its plan: where
+    // they are quiet and can be played, they are spared half a ply less, also in
+    // the first iterations of the search after the next move.
+    f_g_plan = 0, 0, 1;
+    // The first lesson an empty history entry gets counts double: it stands
+    // against entries that were taught all game long.
+    f_g_new = 0, 0, 1;
+    // A killer stays until a better one comes, for the cousins of its node too, and
+    // moves up two plies with the game, instead of being dropped.
+    f_g_killer = 0, 0, 1;
+    // ----- Rules under test: quiescence -----
+    // Captures in order of what is left after the piece is taken
+    // back: half the worth of the cheaper one comes off where the square is held.
+    f_rqs_order = 0, 0, 1;
+    // One ply from the end, more than a pawn behind and with no piece of
+    // theirs attacked, quiescence answers.
+    f_rqs_idle = 0, 0, 1;
+    // In check, no quiet evasion once one move was tried (else: two).
+    f_rqs_evade = 0, 0, 1;
+    // The last result of a node, not the path to it, says whether it should cut.
+    f_rhash_type = 0, 0, 1;
+    // A node without a hash move asks the table where its moves lead.
+    f_rhash_ask = 0, 0, 1;
+    // Of two depths to draw from, the one the table has answered is taken.
+    f_rhash_draw = 0, 0, 1;
+    // A cut by the null move is told to the table, at the depth it was tested.
+    f_rhash_null = 0, 0, 1;
+    // A move to a position known to be good for us is not searched reduced.
+    f_rhash_sure = 0, 0, 1;
+    // After a fail high at the root the next look is as deep as the
+    // iteration (off: a ply shallower each time, up to three).
+    f_rroot_deep = 0, 0, 1;
+    // The root move that the best one last took the place of is tried second.
+    f_rroot_displaced = 0, 0, 1;
+    // Late root moves are looked at shallower the more iterations the best
+    // one has stood, and deeper when it has stood for less than three.
+    f_rroot_calm = 0, 0, 1;
+    // A late root move is looked at deeper while the reply that refutes it
+    // still changes from look to look, shallower once the same one has served
+    // more than three times running.
+    f_rroot_reply = 0, 0, 1;
+    // ----- Rules on trial: the evaluation and its corrections -----
+    // What a move did to the evaluation is told without the corrections: they
+    // are read from other slots after it, and that is not its doing.
+    f_reval_swing = 0, 0, 1;
+    // Half the doubt where a searched hash score bears the evaluation out; where
+    // it does not, a quarter of the difference is added to it.
+    f_reval_proof = 0, 0, 1;
+    // A best capture that wins no material teaches the corrections as a quiet
+    // move does.
+    f_reval_trade = 0, 0, 1;
+    // The trend over two plies starts from the evaluation as the hash score
+    // sharpens it.
+    f_reval_rise = 0, 0, 1;
     // ----- The principal variation -----
     // Full window: an eighth of a ply more in positions that were not on the
     // principal variation of the last iteration, ...

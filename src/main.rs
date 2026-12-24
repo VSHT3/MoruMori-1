@@ -70,6 +70,7 @@ fn main() {
         }
         Some("think") => count::think(&args[1..]),
         Some("judge") => count::judge(&args[1..]),
+        Some("moves") => count::moves(&args[1..]),
         Some("play") => play::run(&args[1..]),
         Some("datagen") => datagen::run(&args[1..]),
         Some("openings") => datagen::openings(),

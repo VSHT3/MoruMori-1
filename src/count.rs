@@ -451,6 +451,14 @@ pub fn think(args: &[String]) {
     }
 }
 
+/// moves <pgn>: each game as "start fen;move move ...", for scripts.
+pub fn moves(args: &[String]) {
+    for game in games(&args[0]) {
+        let line: Vec<String> = game.moves.iter().map(|m| m.to_uci()).collect();
+        println!("{};{}", game.start.fen(), line.join(" "));
+    }
+}
+
 /// judge <file> <nodes> <hash MB>: lines "fen;move;move..." on which every
 /// move is searched alone from empty tables; prints its score for the mover.
 pub fn judge(args: &[String]) {

@@ -104,6 +104,14 @@ it is about level with 0.3.0.
   - An en passant square that nobody may use no longer hides a repetition.
   - `bestmove` does not wait for the helper threads, and a helper that the
     system refuses does not end the engine.
+  - A chess app that crashed or was closed during a search took the engine
+    with it, and the system reported a crash of the engine. It ends quietly
+    now. A clock of 2^63 ms no longer overflows.
+- The static exchange evaluation is written anew by an author who had seen
+  neither the old one nor another engine's: ours lay too near Ethereal's.
+  Same answers, 0.5% fewer instructions. Whose ideas stand in the kernels, the
+  threat inputs, the head of the network and the hand-written evaluation is
+  now said in the source.
 - Speed: the pairs of pawns cost 6.0 to 7.7% of the nodes a second on five
   x86 processors (`bench`, build `22b96bd` against 0.3.0). Two rounds of
   exact work won back 4.0% (median of eight runners, evaluation) and 2.6 +/-

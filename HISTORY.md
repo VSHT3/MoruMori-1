@@ -127,7 +127,9 @@ a clock that no longer runs dry before a time control.
   RubiChess 72, 35, 199; Stockfish 12 99, 19, 188; Seer 114, 18, 174;
   Koivisto 124, 15, 167. About 3750 +/- 12 on the Blitz scale against 3714
   +/- 12 for 0.2.9, +36 +/- 17. This set reads higher for both versions; the
-  figures above, from the stronger one, are the ones we quote.
+  figures above, from the stronger one, are the ones we quote. The stronger
+  set reads low: 0.2.7 had 3444 +/- 12 there and 3541 +/- 15 against these
+  four, and the 40/15 list itself has it at 3527 +/- 35 after 146 games.
 - This search before the wider net, the tuned constants and the new clock
   (`b0d0150`) had 3708 +/- 9 and 3751 +/- 11 on the same two sets (runs
   51230942885 and 51279601656). So what the net and the constants won

@@ -317,8 +317,12 @@ macro_rules! by_shape {
 /// sizes are chosen so), and gets either every row or only the piece rows.
 /// With `THREAT_HIDDEN == HIDDEN` every row reaches every tile, as before
 /// the width existed.
+///
+/// Not inlined, like `update_transform_rows`: `evaluate` would hold several
+/// copies of both, more code than the processor's instruction cache has room
+/// for beside the search.
 #[cfg(threats)]
-#[inline(always)]
+#[inline(never)]
 pub fn apply_rows(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], add: &[*const i8], sub: &[*const i8], threat: (usize, usize)) {
     debug_assert!(threat.0 <= add.len() && threat.1 <= sub.len());
     #[cfg(avx512)]
@@ -409,7 +413,7 @@ const SPLIT: bool = THREAT_HIDDEN <= HIDDEN / 2 && HIDDEN % 128 == 0;
 
 /// `apply_rows` fused with `transform` of the result.
 #[cfg(threats)]
-#[inline(always)]
+#[inline(never)]
 pub fn update_transform_rows(
     out: &mut [i16; HIDDEN],
     src: &[i16; HIDDEN],

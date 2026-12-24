@@ -76,6 +76,13 @@ pub use threat_acc::print_stats;
 #[cfg(threats)]
 use threat_acc::refresh;
 
+/// A second, small network for positions with few men.
+#[cfg(small_net)]
+#[path = "nnue_small.rs"]
+pub mod small;
+/// Bit 12 of header word 13: a small network ends the file (`small`).
+const SMALL_NET: u32 = 1 << 12;
+
 #[cfg(not(sparse_net))]
 #[repr(C, align(64))]
 pub struct Network {
@@ -108,6 +115,9 @@ pub struct Network {
     pair_weights: [[i8; THREAT_HIDDEN]; crate::pawn_pairs::FEATURES],
     /// Centipawns per unit of the network's output, in 1024ths.
     out_scale: i64,
+    /// What evaluates positions with few men instead of all the rest.
+    #[cfg(small_net)]
+    small: small::Network,
 }
 
 /// Division of a 64-bit value by a fixed positive number, done as a
@@ -175,11 +185,20 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
         ));
     }
     let body = &bytes[HEADER..];
+    // Bit 12 of header word 13: a small network ends the file.
+    #[cfg(small_net)]
+    let (body, small) = match small::split(body) {
+        Some(parts) if word(13) & SMALL_NET != 0 => parts,
+        _ => return Err("this engine is built for a network with a small one for few men; the file has none".into()),
+    };
+    if cfg!(not(small_net)) && word(13) & SMALL_NET != 0 {
+        return Err("the network has a small one for few men: build the engine with it bundled (MORUMORI_BUNDLE=<file>)".into());
+    }
     // Header word 13: the threat inputs whose rows follow the rest (format 3),
     // in bit 8 whether pawn-pair rows follow those, in bits 9-11 their rank
     // distance.
     let (threat_set, pairs, ranks) = (word(13) & 0xFF, word(13) & PAWN_PAIRS != 0, word(13) >> 9 & 7);
-    if word(13) >> 12 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
+    if word(13) >> 13 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
         return Err(format!(
             "network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x} with a rank distance 0-5 in bits 9-11)",
             word(13),
@@ -243,6 +262,8 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     threat_acc::fill_rows(&mut net, (threat_set != 0).then(|| &body[BODY..BODY + threat_bytes]), pairs.then(|| &body[BODY + threat_bytes..]))?;
     #[cfg(not(sparse_net))]
     fill(&mut net, body, word(12) as i32)?;
+    #[cfg(small_net)]
+    small::fill(&mut net.small, small)?;
     Ok(net)
 }
 
@@ -428,6 +449,9 @@ struct Entry {
     computed: [bool; 2],
     /// A king move changed this view's orientation: rebuild rather than update.
     refresh: [bool; 2],
+    /// Where each view of the small network stands at this ply.
+    #[cfg(small_net)]
+    small: [small::State; 2],
     n_add: u8,
     n_sub: u8,
     add: [(u8, u8); 2],
@@ -466,6 +490,8 @@ impl Cached {
 
 pub struct Accumulators {
     stack: Box<[Entry]>,
+    #[cfg(small_net)]
+    small: small::Stack,
     cache: Box<[Cached]>,
     /// The network the cache was filled from.
     cache_net: *const Network,
@@ -777,6 +803,8 @@ impl Accumulators {
             vals: [[0; HIDDEN]; 2],
             computed: [false; 2],
             refresh: [false; 2],
+            #[cfg(small_net)]
+            small: [small::State::Pending; 2],
             n_add: 0,
             n_sub: 0,
             add: [(0, 0); 2],
@@ -787,6 +815,8 @@ impl Accumulators {
         let blank = Cached::empty([0; HIDDEN]);
         Accumulators {
             stack: vec![empty; MAX_PLY + 8].into_boxed_slice(),
+            #[cfg(small_net)]
+            small: small::Stack::new(),
             cache: vec![blank; 4 * INPUT_BUCKETS].into_boxed_slice(),
             cache_net: std::ptr::null(),
         }
@@ -806,6 +836,10 @@ impl Accumulators {
         if !std::ptr::eq(self.cache_net, net) {
             self.cache.fill(Cached::empty(net.ft_bias));
             self.cache_net = net;
+        }
+        #[cfg(small_net)]
+        if self.reset_small(net, pos) {
+            return;
         }
         let e = &mut self.stack[0];
         for persp in [WHITE, BLACK] {
@@ -849,6 +883,11 @@ impl Accumulators {
         if piece % 6 == KING {
             e.refresh[us] = view(us, from) != view(us, to);
         }
+        // Below the border nobody asks the large network again.
+        #[cfg(small_net)]
+        if self.push_small(ply, prev, mv) {
+            return;
+        }
         #[cfg(threats)]
         self.push_threats(ply, prev, mv);
     }
@@ -861,6 +900,10 @@ impl Accumulators {
         e.refresh = [false; 2];
         e.n_add = 0;
         e.n_sub = 0;
+        #[cfg(small_net)]
+        {
+            e.small = [small::State::Pending; 2];
+        }
         #[cfg(threats)]
         self.push_null_threats(ply);
     }

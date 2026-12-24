@@ -628,6 +628,10 @@ impl Accumulators {
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        #[cfg(small_net)]
+        if self.is_small(pos) {
+            return self.evaluate_small(net, pos, ply);
+        }
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
         let mut l1 = sparse::Input::new();
         let from = [WHITE, BLACK].map(|persp| self.computed_from(net, pos, ply, persp));

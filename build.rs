@@ -42,6 +42,7 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(threats)");
     println!("cargo::rustc-check-cfg=cfg(avx512)");
     println!("cargo::rustc-check-cfg=cfg(pawn_pairs)");
+    println!("cargo::rustc-check-cfg=cfg(small_net)");
 
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let chosen = std::env::var("MORUMORI_BUNDLE").ok().filter(|s| !s.is_empty());
@@ -70,6 +71,11 @@ fn main() {
     // every file written before the word existed.
     let mut threat_hidden = 0;
     let mut l1 = 16;
+    // Bit 12 of word 13: a small network for few men (src/nnue_small.rs) ends
+    // the file, a format 3 network of its own without threat rows, before
+    // two last words: its bytes and the number of men from which on
+    // downwards it plays.
+    let mut small = None;
     if path.exists() {
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.len() >= 64 && &bytes[0..4] == b"MGNA", "{} is not a network file", path.display());
@@ -87,8 +93,8 @@ fn main() {
         pair_ranks = word(13) >> 9 & 7;
         assert!(threat_set == 0 || (version == 3 && threat_set == 2), "{} has threat input set {threat_set}, this source reads set 2 in format 3", path.display());
         assert!(
-            word(13) >> 12 == 0 && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
-            "{} has header word 13 = {:#x}, this source reads 0, 2 and 0x102 with a rank distance 0-5 in bits 9-11",
+            word(13) >> 13 == 0 && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
+            "{} has header word 13 = {:#x}, this source reads 0, 2 and 0x102 with a rank distance 0-5 in bits 9-11, and bit 12",
             path.display(),
             word(13)
         );
@@ -99,6 +105,21 @@ fn main() {
         assert!(version == 2 || hidden % 64 == 0, "a version 3 network needs a hidden size that is a multiple of 64");
         assert!((1..=32).contains(&inputs) && (1..=64).contains(&outputs), "unreasonable bucket counts");
         assert!(king.iter().all(|&b| (b as usize) < inputs), "king bucket map names a missing bucket");
+        if word(13) >> 12 & 1 == 1 {
+            assert!(threat_set == 2, "{} has a small network, which needs threat rows in the large one", path.display());
+            let end = bytes.len() - 8;
+            let size = u32::from_le_bytes(bytes[end..end + 4].try_into().unwrap()) as usize;
+            assert!((64..end).contains(&size), "{} has a small network of {size} bytes", path.display());
+            let bytes = &bytes[end - size..end];
+            let word = |i: usize| u32::from_le_bytes(bytes[4 + 4 * i..8 + 4 * i].try_into().unwrap()) as usize;
+            let king: [u8; 32] = bytes[20..52].try_into().unwrap();
+            let l1 = if word(3) >> 16 == 0 { 16 } else { word(3) >> 16 };
+            assert!(&bytes[0..4] == b"MGNA" && word(0) == 3 && word(13) == 0 && word(14) == 0, "{}: the small network is not a plain format 3 network", path.display());
+            assert!(word(1) >= 128 && word(1) % 128 == 0 && word(1) <= 4096, "{}: the small network's hidden size {} is not a multiple of 128", path.display(), word(1));
+            assert!((1..=32).contains(&word(2)) && (1..=64).contains(&(word(3) & 0xffff)) && (l1 == 16 || l1 == 32), "{}: unreasonable shape of the small network", path.display());
+            assert!(king.iter().all(|&b| (b as usize) < word(2)), "{}: king bucket map of the small network names a missing bucket", path.display());
+            small = Some((word(1), word(2), word(3) & 0xffff, king, l1));
+        }
         println!("cargo::rustc-cfg=embedded_net");
         println!("cargo::rustc-env=MORUMORI_BUNDLED_NET={}", path.display());
     }
@@ -160,7 +181,7 @@ fn main() {
         println!("cargo::rustc-cfg=avx512");
     }
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("arch.rs");
-    let text = format!(
+    let mut text = format!(
         "/// Width of each side's accumulator.\n\
          pub const HIDDEN: usize = {hidden};\n\
          /// Number of king buckets, each with its own set of input weights.\n\
@@ -181,5 +202,18 @@ fn main() {
          #[cfg_attr(not(pawn_pairs), allow(dead_code))]\n\
          pub const PAIR_RANKS: usize = {pair_ranks};\n"
     );
+    if let Some((hidden, inputs, outputs, king, l1)) = small {
+        println!("cargo::rustc-cfg=small_net");
+        text += &format!(
+            "/// The same for the small network for few men (src/nnue_small.rs).\n\
+             pub mod small_arch {{\n\
+             pub const HIDDEN: usize = {hidden};\n\
+             pub const INPUT_BUCKETS: usize = {inputs};\n\
+             pub const OUTPUT_BUCKETS: usize = {outputs};\n\
+             pub const KING_BUCKETS: [u8; 32] = {king:?};\n\
+             pub const L1: usize = {l1};\n\
+             }}\n"
+        );
+    }
     std::fs::write(out, text).unwrap();
 }

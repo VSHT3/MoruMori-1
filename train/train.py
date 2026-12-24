@@ -325,7 +325,7 @@ class SparseNet(Net):
     def rounded(self, t, scale):
         return t + self.qat * (torch.round(t * scale) / scale - t).detach()
 
-    def head(self, a, b, bucket, activity=False):
+    def head(self, a, b, bucket, activity=False, keep=None):
         h = self.hidden // 2
         a, b = a.clamp(0, 1), b.clamp(0, 1)
         x = self.rounded(torch.cat((a[:, :h] * a[:, h:], b[:, :h] * b[:, h:]), dim=1), 127)
@@ -337,15 +337,19 @@ class SparseNet(Net):
         w2, b2 = self.rounded(self.l2_w, 64), self.rounded(self.l2_b, 127 * 64)
         y2 = torch.addmm(b2, x2, w2.t()).view(-1, OUTPUT_BUCKETS, L2)[rows, bucket]
         w3 = self.rounded(self.l3_w, 1024).view(OUTPUT_BUCKETS, L2)[bucket]
-        out = (self.rounded(y2.clamp(0, 1), 127) * w3).sum(1) + self.l3_b[bucket] + y1[:, -1]
+        last = self.rounded(y2.clamp(0, 1), 127) * w3
+        out = last.sum(1) + self.l3_b[bucket] + y1[:, -1]
+        if keep is not None:
+            # For --inside: the products, and the parts whose sum (and a constant) is the answer.
+            keep["products"], keep["parts"] = x, torch.cat((last, y1[:, -1:]), dim=1)
         if activity:
             # The mean product: the engine's first layer costs in proportion
             # to the products that are not zero (--sparsity).
             return out * self.factor, x.mean()
         return out * self.factor
 
-    def forward(self, us, them, bucket, activity=False):
-        return self.head(*self.accumulate_pair(us, them), bucket, activity)
+    def forward(self, us, them, bucket, activity=False, keep=None):
+        return self.head(*self.accumulate_pair(us, them), bucket, activity, keep)
 
     def forward_by_lookup(self, us, them, bucket):
         pad = self.n_inputs
@@ -501,6 +505,47 @@ def top_sum(w, k):
 
 
 ARCHS = {"single": Net, "sparse": SparseNet}
+
+
+class Asides(torch.nn.Module):
+    """What a network is asked in training besides its evaluation: linear answers read from its products.
+
+    They reach the input rows through the products, are no part of the
+    network and are not written to its file; a checkpoint keeps them.
+
+    --inside: the labeller's answer in its parts, one set of outputs per
+    piece-count bucket, as the labeller's own last layers are.
+    """
+
+    def __init__(self, hidden, parts=0):
+        super().__init__()
+        # From zero, so that the network starts as it would without them and
+        # no random number is drawn for them.
+        layer = lambda outputs: (torch.nn.Parameter(torch.zeros(outputs, hidden)), torch.nn.Parameter(torch.zeros(outputs)))
+        self.parts = parts
+        if parts:
+            self.inside_w, self.inside_b = layer(OUTPUT_BUCKETS * parts)
+
+    def inside(self, products, bucket, parts):
+        """The share of the labeller's parts, scaled to a variance of 1 in all, that the products do not tell."""
+        rows = torch.arange(len(products), device=products.device)
+        told = torch.addmm(self.inside_b, products, self.inside_w.t()).view(-1, OUTPUT_BUCKETS, self.parts)[rows, bucket]
+        return ((told - parts) ** 2).sum(1).mean()
+
+    @torch.no_grad()
+    def split(self, pairs, half, state):
+        """After grow.fill_dead: the reader of a split product is shared between its two halves."""
+        for name, w in self.named_parameters():
+            if not name.endswith("_w"):
+                continue
+            moments = state.get(w)
+            for slot, source in pairs:
+                for a, b in ((slot, source), (slot + half, source + half)):
+                    w[:, b] /= 2
+                    w[:, a] = w[:, b]
+                    if moments:
+                        moments["exp_avg"][:, a], moments["exp_avg"][:, b] = 0, 0
+                        moments["exp_avg_sq"][:, a] = moments["exp_avg_sq"][:, b]
 
 
 def load_teacher(path, device):
@@ -1412,6 +1457,14 @@ def main():
     ap.add_argument("--teacher-weight", type=float, default=0.5, metavar="W",
                     help="with --teacher, the score part of the target is (1 - W) x the search score "
                          "and W x the teacher; the result keeps its --wdl weight")
+    ap.add_argument("--inside", type=float, default=0.0, metavar="W",
+                    help="with a labeller as --teacher: the network's products must also tell, through a linear layer "
+                         "of their own that is thrown away at the end, the 33 numbers whose sum is the labeller's own "
+                         "part of its answer. Added to the loss: W x the share of them not told. The labeller says them "
+                         "of the position alone, so they are free of the noise of the score that the target carries. "
+                         "At 0.01 it pulls at a trained net's products 0.4 times as hard as the evaluation does")
+    ap.add_argument("--aside-until", type=float, default=0.9, metavar="FRACTION",
+                    help="with --inside, the share of the steps after which it no longer counts")
     ap.add_argument("--teacher-bucket-scale", metavar="S0,...,S7",
                     help="with --teacher: multiply the teacher's output by these, one per piece-count group "
                          "from 2-5 to 30-32 pieces, after it has been fitted to the scores. For targets as "
@@ -1693,6 +1746,13 @@ def main():
             width = args.threat_width + (args.pair_width if teacher_pairs else 0)
             teacher_unpack = Unpacker(teacher.king_buckets, device,
                                       (finder if same else TH.Finder(device, width, teacher_pairs)) if teacher_threats else None)
+    asides = None
+    if args.inside:
+        if args.arch != "sparse" or args.eager or not n_val or teacher is None or not isinstance(teacher, SparseNet):
+            sys.exit("--inside needs --arch sparse, a --teacher of the same kind, held-out positions, and no --eager")
+        asides = Asides(args.hidden, (L2 + 1) * (1 + len(more))).to(device)
+        if resumed:
+            asides.load_state_dict(resumed["asides"])
     # Whether the training step is compiled and recorded as a CUDA graph (below).
     if args.eager:
         # As before 2026-12-16: bucketed first layers by the bucket split.
@@ -1713,9 +1773,12 @@ def main():
                 sys.exit("--lr-head needs --threats")
             lr_head = torch.tensor(args.lr * args.lr_head, device=device)
             own = {p: {"lr": lr_head} for name, p in net.named_parameters() if name.startswith(("l1_", "l2_", "l3_"))}
+            if asides:
+                own.update({p: {"lr": lr_head} for p in asides.parameters()})
+        learned = [*net.parameters(), *(asides.parameters() if asides else ())]
         # The threat table is most of the weights: its update and clip in one kernel.
-        opt = (ClippedAdamW(net.parameters(), net.th_w, TH_CLIP, own=own, **kw) if args.threats
-               else torch.optim.AdamW(net.parameters(), **kw))
+        opt = (ClippedAdamW(learned, net.th_w, TH_CLIP, own=own, **kw) if args.threats
+               else torch.optim.AdamW(learned, **kw))
     else:
         if args.lr_head != 1.0:
             sys.exit("--lr-head needs a recorded step (no --eager)")
@@ -1742,6 +1805,10 @@ def main():
     def wdl_at(s):
         return result_weight(s, steps, args.wdl, args.wdl_end, args.wdl_from)
 
+    # On the card for the same reason: 1 while the asides count, then 0.
+    aside_on = torch.ones((), device=device)
+    aside_end = int(args.aside_until * steps)
+
     warm = int(args.warmup * steps)
 
     def lr_factor(s):
@@ -1762,14 +1829,19 @@ def main():
     teacher_bucket = None  # --teacher-bucket-scale, set once the teacher's own scale is fitted
     beside_aim = None  # --side-aim, likewise
 
-    def teacher_eval(rec, inputs, score):
-        """The teacher's evaluation in the units of the data's scores."""
+    inside_size = inside_mean = None  # --inside, per piece-count bucket: what the labeller's parts are multiplied by, and their means
+
+    def teacher_eval(rec, inputs, score, keep=None):
+        """The teacher's evaluation in the units of the data's scores. keep: a list, which gets each teacher's parts."""
         if teacher_unpack is not None:
             inputs = teacher_unpack(rec)[:3]
-        part = teacher(*inputs)
+        kept = [None if keep is None else {} for _ in (teacher, *more)]
+        if keep is not None:
+            keep.extend(kept)
+        part = teacher(*inputs) if keep is None else teacher(*inputs, keep=kept[0])
         out = part if getattr(teacher, "score_w", None) is None else part + teacher.score_w[inputs[2]] * (score / SCALE)
-        for m in more:
-            out = out + predict(m, *inputs, score)
+        for m, k in zip(more, kept[1:]):
+            out = out + (predict(m, *inputs, score) if k is None else predict(m, *inputs, score, keep=k))
         out = out * (teacher_c * SCALE / (1 + len(more)))
         if teacher_bucket is not None:
             out = out * teacher_bucket[inputs[2]]
@@ -1780,6 +1852,7 @@ def main():
 
     def loss_on(rec, power=2.0, teach=False, train=False, wdl=None):
         us, them, bucket, score, result, trusted = unpack(rec)
+        seen, taught = ({}, []) if train and asides else (None, None)
         k = args.loss_scale or args.sigmoid_scale
         weight = (args.wdl if wdl is None else wdl) * trusted
         aim = torch.sigmoid(score / k)
@@ -1787,18 +1860,23 @@ def main():
             w = args.teacher_weight
             if args.labelled or args.prepared:
                 w = w * ((rec[:, 27] & LABELLED_FLAG) == 0).float()
-            aim = (1 - w) * aim + w * torch.sigmoid(teacher_eval(rec, (us, them, bucket), score) / k)
+            aim = (1 - w) * aim + w * torch.sigmoid(teacher_eval(rec, (us, them, bucket), score, taught) / k)
         target = (1 - weight) * aim + weight * result
         penalty = 0.0
         if train and args.sparsity:
-            out, activity = predict(net, us, them, bucket, score, activity=True)
+            out, activity = predict(net, us, them, bucket, score, activity=True, **({} if seen is None else {"keep": seen}))
             penalty = args.sparsity * activity
         else:
-            out = predict(net, us, them, bucket, score)
+            out = predict(net, us, them, bucket, score, **({} if seen is None else {"keep": seen}))
         error = torch.sigmoid(out * (SCALE / k)) - target
         loss = error ** 2 if power == 2.0 else error.abs() ** power
         if train and args.over_weight != 1.0:
             loss = loss * torch.where(error > 0, args.over_weight, 1.0)
+        if seen is not None:
+            parts = (torch.cat([t["parts"] for t in taught], 1) - inside_mean[bucket]) * inside_size[bucket][:, None]
+            inside = asides.inside(seen["products"], bucket, parts)
+            plain = loss.mean() + penalty
+            return plain + aside_on * args.inside * inside, torch.stack((plain, inside)).detach()
         return loss.mean() + penalty
 
     if teacher is not None:
@@ -1840,6 +1918,29 @@ def main():
         print(f"teacher {args.teacher}: hidden {teacher.hidden}, {teacher.n_buckets} king bucket(s), "
               f"weight {args.teacher_weight}; output x {teacher_c:.3f} matches the scores best; "
               f"held-out loss {total / max(n_val, 1):.6f}")
+
+    if args.inside:
+        # So that each bucket's parts have a mean of 0 and a variance of 1 in
+        # all: what the aside costs is then the share of them it cannot tell.
+        with torch.no_grad():
+            parts, buckets = [], []
+            for i in range(0, min(n_val, 64 * SLICE), SLICE):
+                chunk = val[i: i + SLICE]
+                us, them, bucket, score = unpack(chunk)[:4]
+                kept = []
+                teacher_eval(chunk, (us, them, bucket), score, kept)
+                parts.append(torch.cat([t["parts"] for t in kept], 1))
+                buckets.append(bucket)
+            parts, buckets = torch.cat(parts), torch.cat(buckets)
+            inside_size = torch.ones(OUTPUT_BUCKETS, device=device)
+            inside_mean = torch.zeros(OUTPUT_BUCKETS, asides.parts, device=device)
+            for b in range(OUTPUT_BUCKETS):
+                if int((buckets == b).sum()) > 1:
+                    inside_mean[b] = parts[buckets == b].mean(0)
+                    inside_size[b] = parts[buckets == b].var(0).sum().clamp(min=1e-12) ** -0.5
+            del parts, buckets
+        print(f"--inside {args.inside:g} until step {aside_end:,}: the labeller's answer in {asides.parts} parts, multiplied by "
+              + " ".join(f"{x:.2f}" for x in inside_size.tolist()))
 
     @torch.no_grad()
     def validate():
@@ -1888,12 +1989,15 @@ def main():
 
     def train_step():
         loss = step_loss(batch, args.loss_power, teacher is not None, True, wdl)
+        told = None
+        if asides:
+            loss, told = loss
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
         net.clip(threat_rows=False) if isinstance(opt, ClippedAdamW) else net.clip()
         # Without its graph, which would otherwise live on into the next step.
-        return loss.detach()
+        return loss.detach() if told is None else told
 
     def step_on_card(s):
         """Step s of those of this process (a resumed run counts from 0 again)."""
@@ -1948,6 +2052,8 @@ def main():
                         m2[..., a] = m2[..., b]
                     if b < width:
                         m1[..., b] = 0
+        if asides:
+            asides.split(pairs, h, opt.state)
         neurons = grow.fill_dead_neurons(state, torch.Generator().manual_seed(args.seed * 1_000_003 + s))
         for t in (state["l2_w"], state["l2_b"], state["l3_w"]):
             moments = opt.state.get(t)
@@ -1968,6 +2074,7 @@ def main():
         running.fill_(resumed["running"])
         print(f"resuming {args.resume} at step {step:,}")
     first = timed = step
+    aside_sum, aside_steps = 0.0, 0  # since the last line printed (a resumed run starts them again)
     every = args.checkpoint_minutes * 60
     saved_at = time.time()
 
@@ -1978,7 +2085,7 @@ def main():
             "format": CHECKPOINT, "args": vars(args), "data": data_fingerprint(args.data),
             "step": step, "net": net.state_dict(), "opt": opt.state_dict(),
             "cpu_rng": torch.get_rng_state(), "position": dict(position),
-            "running": running.item(), "sampled": sampled})
+            "running": running.item(), "sampled": sampled, **({"asides": asides.state_dict()} if asides else {})})
 
     # Steps are queued at most this many ahead of the card. Waiting on an
     # event that blocks lets the thread sleep, instead of spinning in the
@@ -2007,7 +2114,13 @@ def main():
             wdl.fill_(wdl_at(step))
         if isinstance(net, SparseNet) and args.qat and step >= (1 - args.qat) * steps:
             net.qat.fill_(1.0)
+        if asides and step in (first, aside_end):
+            aside_on.fill_(float(step < aside_end))
         loss = step_on_card(step - first)
+        if asides:
+            loss, told = loss[0], loss[1:]
+            if step % 50 == 0:
+                aside_sum, aside_steps = aside_sum + told.double(), aside_steps + 1
         pace[step % len(pace)].record()
         if step % 50 == 0:
             running += loss.detach().double()
@@ -2027,9 +2140,11 @@ def main():
             print(f"step {step:>7,}/{steps:,}  train {running.item() / max(sampled, 1):.6f}  held-out {held}  "
                   f"lr {args.lr * lr_factor(step):.2e}"
                   + (f"  result weight {wdl_at(step):.3f}" if wdl is not None else "")
+                  + (f"  not told {' '.join(f'{x / aside_steps:.3f}' for x in aside_sum.tolist())}" if asides and aside_steps else "")
                   + f"  {rate / 1e6:.2f}M positions/s"
                   + ("  dead {}/{} {}/{}".format(*dead_count()) if isinstance(net, SparseNet) else ""), flush=True)
             running.zero_()
+            aside_sum, aside_steps = 0.0, 0
             sampled = 0
         if every and (step == steps or time.time() - saved_at >= every):
             checkpoint()

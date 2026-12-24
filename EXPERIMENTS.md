@@ -232,7 +232,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A will to win: draws below zero, pieces kept (`play/draw-will`), 2026-12-24 | `--cand-opts` | inconclusive |
 | One budget and one sum: a third search written as a whole (`search/v5a`, 2026-12-24) | `search/v5b`, `--nodes`, `f_v_law` | rejected |
 | Two searches of half the nodes against one (`exp/two-heads`, 2026-12-24) | `exp/two-heads-on` | rejected |
-| What the work our rules save would win if it were free (`exp/free-work`, 2026-12-24) | `search/v5b`, `search/called-back`, `exp/free-left-out`, `exp/free-left-dropped`, `exp/free-frozen-hash` | measured |
+| What the work our rules save would win if it were free (`exp/free-work`, 2026-12-24) | `search/v5b`, `search/called-back`, `exp/free-frozen-hash`, `exp/free-none`, `exp/free-left-out` | measured |
 
 **Time management**
 
@@ -2885,10 +2885,18 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - **The rule built from it lost its case** (`search/called-back`): what a rule leaves out is searched all the same if that sum reaches a bar. On top of `search/v5b`, against main 751c766 at 400,000
   nodes, 1,000 games each: bar at the best twentieth **-2.8 +/- 9.6**, Ptnml [1, 96, 317, 82, 4]; at the best tenth **+3.8 +/- 10.2**, [3, 98, 284, 115, 0]; speed 0.987 and 0.990. Predicted +15 and +11, dead below
   +8 for both. `search/v5b` alone stood at +10.2 +/- 8.3 there, so nothing was added. No clock match.
-- Reading: the loss was counted at the node, two thirds of it at depth 1, and a move that matters there need not matter at the root. A gate for quiets fitted in a similar way won nothing on the clock either.
-- Verdict: the ceilings are a measurement; the rule is rejected.
-- To extend: a label taken higher up (does the root change when this one move is given back?). And which table earns the +16: three builds with one of them held still are ready, unplayed.
-- Code: `exp/free-work` (`gift_rules`, `gift_use`, `gift_low`, `gift_high`, `gift_freeze`), `exp/free-left-out`, `exp/free-left-dropped`, `exp/free-frozen-hash`, `-histories`, `-corrections`.
+- **Why a tenth of the nodes with 65% of the loss earns so little: the price explains it, and I had left most of it out of the forecast.** Of the +49, 33 come from the moves, and
+  `search/v5b` had about 10 of those already: some 23 were left. Giving up after two quiets in vain keeps 58% of the loss at the best tenth and 42% at the best twentieth, so +13 and +10. All
+  free looks together take 2 to 3 times main's own work, so these take about 17 to 25% and 9 to 13% more nodes, which cost 11 to 22 and 6 to 12 Elo at 47 to 68 a doubling. That leaves about -3 and +1 over `search/v5b`.
+  Arithmetic after the fact, with estimates in it, but nothing else is needed to explain the result.
+- Not decided by that, because not tested: whether loss at the node reaches the root (two thirds of it sits at depth 1), and whether the next iteration would have found these moves anyway. The sum does not call the
+  dear moves: it was fitted on loss against nodes. All moves left out are simply too dear for what they hold, but for a very few.
+- **What would have to be true for a rule to pay:** the best fiftieth of the nodes holds 28% of the loss, about +6 for 3 to 5 Elo of nodes. So a few Elo at most lie here, whoever builds it.
+- In the second night's factorial the form with the best tenth plays as `f_y_called` (`rules/night-two` 9c3a956). It stands without `f_promise` too, since the fact that rule asks is part of the sum.
+- Verdict: the ceilings are a measurement; the rule is rejected as it stands (0 to 5 Elo by both matches together).
+- **Open: which table earns the +16 of the control?** Freeze the hash table first (`exp/free-frozen-hash` bd83971 against `exp/free-none` 93bb3ed, 400,000 nodes, Hash 64): for the reduced looks nearly all of the
+  effect was depth handed on through it. Then the histories (99f2da3), then the corrections (4eb3b8c). The one whose match falls back to zero is the one that earns it. A guess, not a finding.
+- Code: `exp/free-work` (`gift_rules`, `gift_use`, `gift_low`, `gift_high`, `gift_freeze`), `exp/free-left-out`, `exp/free-left-dropped`, `search/called-back`, `test/called-back-10`.
 
 ## Time management
 

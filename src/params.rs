@@ -119,15 +119,15 @@ params! {
     // wrong the tables together were about the move. A sum of err_mid is an
     // even chance, err_temp says how fast the chance grows with the sum, and
     // err_gain (1/128) is the size of the lesson after a complete surprise.
-    err_share = 0, 0, 128, 10.0;
+    err_share = 128, 0, 128, 10.0;
     err_mid = 20000, 0, 48000, 2000.0;
     err_temp = 12000, 4000, 40000, 1500.0;
     err_gain = 180, 64, 512, 16.0;
     // Quiets beside the cutoff: one that passed its reduced look and failed the
     // full one takes this share (1/64) of a penalty as praise; at a node that
     // was expected to fail and did, each one tried pays this share (1/1024).
-    near_praise = 0, 0, 256, 14.0;
-    vain_blame = 0, 0, 256, 8.0;
+    near_praise = 128, 0, 256, 14.0;
+    vain_blame = 51, 0, 256, 8.0;
 
     // ----- Order of moves -----
     // Bonus for a direct check, and for taking a piece out of reach of a
@@ -166,7 +166,7 @@ params! {
     // ----- Effort: how much less than a full ply-by-ply search a move gets -----
     // Everything here is in 1/1024 ply. Base: (base + ln(depth) * ln(moves) / div),
     // in hundredths.
-    eff_quiet_base = 52, -120, 250, 9.0;
+    eff_quiet_base = 108, -120, 250, 9.0;
     eff_quiet_div = 251, 150, 400, 12.0;
     eff_noisy_base = -22, -150, 120, 9.0;
     eff_noisy_div = 336, 200, 550, 16.0;
@@ -266,7 +266,7 @@ params! {
     lmp_worse = 51, 25, 100, 4.0;
     // History below -(w per ply of effort + spare).
     hist_prune = 4456, 500, 10000, 350.0;
-    hist_spare = 4840, -12000, 20000, 700.0;
+    hist_spare = -2200, -12000, 20000, 700.0;
     // Exchanges: quiets may lose w * effort^2, captures w * depth.
     see_quiet = 19, 3, 60, 2.2;
     see_noisy = 94, 15, 220, 8.0;

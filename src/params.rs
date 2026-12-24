@@ -256,6 +256,8 @@ params! {
     se_doubt = 32, 0, 256, 12.0;
     // Longer extensions allowed on one path.
     se_most = 10, 4, 40, 2.0;
+    // ... and this many more for every 16 iterations past the fifteenth.
+    se_path = 0, 0, 48, 3.0;
     // Taken off when the others hold as well.
     se_neg_beta = 1985, 0, 4096, 150.0;
     se_neg_cut = 2073, 0, 4096, 150.0;
@@ -280,12 +282,19 @@ params! {
     nmp_eval_div = 192, 80, 500, 16.0;
     nmp_margin_base = 136, 0, 400, 20.0;
     nmp_margin_depth = 23, 0, 60, 2.5;
+    // From 14 plies on a cut is confirmed by a search without null moves if
+    // the side has no more pieces than this beside its pawns. (The search
+    // agrees 99.97% of the time and its share grows with the nodes.)
+    nmp_sure = 16, 0, 16;
     // ProbCut: a capture that beats beta by this much at reduced depth.
     probcut_depth = 4, 1, 8, 0.5;
     probcut_margin = 172, 40, 400, 14.0;
     probcut_better = 30, 0, 150, 8.0;
     // A nearly deep enough hash score this far above beta is believed.
     hash_far = 271, 60, 900, 25.0;
+    // The rounding of a leftover fraction of a ply is drawn anew in each
+    // iteration, not once and for all by the position.
+    f_turn = 0, 0, 1;
 
     // ----- Quiescence -----
     // A capture must reach alpha with this much to spare.

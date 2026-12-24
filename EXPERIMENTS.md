@@ -238,6 +238,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | How much time at which point of a game, clocks with an increment |  | rejected |
 | Time constants in the SPSA tune |  | adopted |
 | When to stop thinking: the share of the nodes and how far the score travels (2026-12-23) | `exp/steep-share`, `time/share-and-range` | adopted |
+| Twelve switches for the clock, for a factorial on the real clock (2026-12-24) | `time/share-and-range`, `time/slow-gui`, `f_k_more`, `f_k_worth`, `f_k_inc` | open |
 | How much time at which point of a game (2026-12-23) | `time/share-and-range`, `test/tm-form98`, `test/tm-main94` | rejected |
 | How a period of 40 moves is shared out (2026-12-23) | `time/share-and-range`, `time/period` | rejected |
 | `f_stop_rule`: when to stop, measured move by move | `exp/stop-rule` | rejected |
@@ -2593,6 +2594,7 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 | `Move Overhead` taken off for every move left up to the control, not once (`fix/overhead`) | 40 moves in 12 s with 100 ms lost on every move: 15 of 15 periods lost on time before, 0 of 15 after | adopted for 0.3.1 |
 | Moves to go: shared among five more moves (two), one move up to five shares (three) but no more than 30% of the clock (half) (`time/period`) | **-2.2 +/- 5.0**, node clock 40 moves in 12 s, repeating (3,648 games, H0); offline +4% to +7% more time | rejected |
 | How much time at which point of a game, clocks with an increment | the plan is within 1% of the best divisor, soft factor and hard limit; the best single change (30% less for the first 8 moves) +2.2% [+0.2, +4.2] more time, held out | nothing to gain (offline) |
+| Twelve switches for the clock (`f_k_*`): how much at which stage, what ends a search early or lets it run on | offline within a few percent of today's plan each; no games yet | open: a factorial of their own on the real clock |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
 
 ### When to stop thinking: the share of the nodes and how far the score travels (2026-12-23)
@@ -2647,6 +2649,61 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   30% in time offline was worth about 5 Elo, not the 20 that so much more
   time would bring: positions one by one are not a game.
 - Code: `time/share-and-range`.
+
+### Twelve switches for the clock, for a factorial on the real clock (2026-12-24)
+
+- Date: 2026-12-24. Alexander's agent (ClockRules).
+- What and why: the rule in the record above was worth +12.1 +/- 7.6 on the
+  real clock and little on the node clock, so the clock may hold more, and only
+  the real clock can say so. Twelve on/off rules, all off by default, each
+  one line in `src/params.rs`: `f_k_more`, `f_k_worth`, `f_k_inc`, `f_k_rest`,
+  `f_k_period` (how much), `f_k_nearest`, `f_k_cut`, `f_k_late`, `f_k_trouble`
+  (when to stop), `f_k_rival`, `f_k_alone`, `f_k_foreseen` (what tells).
+- Where the time goes today: 1,729 real-clock games at 10+0.1 (`clock-real`).
+  Against the old rule, today's gives the first five moves 20% more time, moves
+  6 to 20 about 9% more, those after the 40th 25 to 40% less, and ends with
+  2.0 s unused on the median (the old one 1.65).
+- Counted offline before the first game, on the 11,472 logged searches of
+  `f_stop_rule` and `time/share-and-range`; percent more time for today's rule
+  at equal average nodes, 95% by resampling. The forms in the code are near
+  these, not the same; the best of many forms leans high:
+
+  | Rule | Time |
+  |---|---|
+  | hard stop at 6 shares, 8 shares, 3 shares | +3.3 [1.3, 5.3], +4.3 [2.0, 6.6], -6.9 [-9.1, -5.1] |
+  | half the time where the expected score is outside 0.08 to 0.92 | +3.8 [2.3, 5.1] |
+  | 15% less after the reply our line expected | +2.0 [0.4, 3.6] |
+  | more, the more nodes one rival took | +1.5 [0.2, 3.2] |
+  | by the men on the board | -0.8 to +1.1, all within the error |
+  | nearest end of an iteration, its growth guessed, at 1.0 of the time | +3.2 [1.2, 4.9], with 18% less time used |
+  | **more after a fall below the window: 1.3, 1.6, 2 times** | **-1.3 [-3.0, 0.7], -3.5 [-5.6, -0.9], -5.0 [-7.5, -1.1]** |
+  | **more when the score fell since our last move** | **-2.2 [-3.7, -0.5]**; when it rose the same |
+
+  So a falling score has no rule of its own here, except that the hard stop
+  waits while no root move has reached the window (`f_k_trouble`).
+- No loss on time in 357 real-clock games of `rules/clock-gui` against itself
+  (`lab/clock.py`, 100 moves a side, `Move Overhead` 30, on a machine with twice
+  as many jobs as cores), every switch alone, all twelve and 100 random sets:
+
+  | GUI takes | Clock | All off: lost, lowest | Switches: lost, lowest |
+  |---|---|---|---|
+  | 0 ms | 10+0.1 | 0 of 6, 0.11 s | 0 of 113, 0.07 s |
+  | 50 ms | 10+0.1 | 0 of 6, 0.93 s | 0 of 113, 0.83 s |
+  | 200 ms | 10+0.4 | 0 of 6, 1.36 s | 0 of 113, 0.81 s |
+
+  200 ms at 10+0.1 cannot be survived: over 100 moves the GUI alone takes the
+  20 s that the clock gives. With moves to go (40/12 with 0 and 50 ms, 40/30
+  with 200): 18 games, none lost, lowest 0.06 s. `rules/clock` itself, through
+  the runner on the real clock at 10+0.1: 90 games, none lost.
+- Cost: with all twelve off the program executes the same instructions in
+  `bench` (8.33 billion, 0.01% apart), 1389273 nodes. Overflow checks and
+  assertions on: 228 games on a clock counted in nodes, no fault.
+- Verdict: open. The factorial (`gha_spsa.py dispatch --flip 0.75 --switches
+  "--real-clock --out-of-play f_qs_recapture,f_k_period"`), 10+0.1, one thread,
+  two games on two cores, 12,000 games, gives +/- 3.4 Elo a switch for about 47
+  runner hours. `f_k_period` acts only with moves to go and needs 40 moves in 12
+  seconds.
+- Code: `rules/clock`; `rules/clock-gui` is the same on `time/slow-gui`.
 
 ### How much time at which point of a game (2026-12-23)
 

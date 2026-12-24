@@ -312,6 +312,78 @@ params! {
     f_blind_ply = 1, 0, 1;
     // Quiescence never drops a recapture for futility.
     f_qs_recapture = 0, 0, 1;
+
+    // ----- Search v5: each group on, or today's rule -----
+    // Fractions of a ply are carried on, not drawn by lot.
+    f_v_carry = 0, 0, 1;
+    // The node's hash score may claim the answer from too little depth.
+    f_v_claim = 0, 0, 1;
+    claim_base = 20, 0, 200, 10.0;
+    claim_mark = 60, 0, 300, 15.0;
+    claim_share = 150, 40, 500, 15.0;
+    claim_low = 120, 40, 500, 12.0;
+    // So may those of its children, at an expected cut node.
+    f_v_child = 0, 0, 1;
+    child_from = 6, 3, 20, 0.7;
+    child_base = 20, 0, 200, 10.0;
+    child_share = 150, 40, 500, 15.0;
+    // Reasons to leave a move out add up.
+    f_v_joint = 0, 0, 1;
+    skip_sum = 1400, 1024, 4096, 60.0;
+    // What a move does to the evaluation counts in its sum, not in the child.
+    f_v_swing = 0, 0, 1;
+    eff_swing = 600, 0, 3000, 90.0;
+    swing_zero = 20, -50, 100, 6.0;
+    // The child's old result by distance and depth.
+    f_v_graded = 0, 0, 1;
+    graded_good = 1000, 0, 3072, 100.0;
+    graded_bad = 700, 0, 3072, 100.0;
+    graded_lead = 300, 0, 2000, 60.0;
+    // Second looks and lone hash moves by ramps.
+    f_v_ramp = 0, 0, 1;
+    lone_ramp = 16, 1, 100, 3.0;
+    // Each move that fails at an expected cut node takes belief away.
+    f_v_fade = 0, 0, 1;
+    eff_fade = 80, -500, 500, 25.0;
+    // Late moves are priced by how often first looks were overturned lately:
+    // plies (1/1024) for a doubling, looks remembered, events taken on trust.
+    f_v_price = 0, 0, 1;
+    price_gain = 600, -500, 3000, 80.0;
+    price_memory = 8000, 500, 100000;
+    price_prior = 8, 1, 200;
+    // A move without alternative costs next to nothing.
+    f_v_forced = 0, 0, 1;
+    forced_one = 768, 0, 1000, 60.0;
+    forced_two = 256, 0, 1000, 60.0;
+    // The evaluation against beta bends the belief in a cut.
+    f_v_belief = 0, 0, 1;
+    // Swing and trend, whatever their sign, keep depth.
+    f_v_motion = 0, 0, 1;
+    eff_motion = 200, -300, 1500, 60.0;
+    // A null move that failed says that something is threatened.
+    f_v_vain = 0, 0, 1;
+    eff_vain = 400, -500, 2000, 90.0;
+    // A first look may go straight to quiescence.
+    f_v_least = 0, 0, 1;
+    // A late move may get this much more than the plain depth.
+    f_v_over = 0, 0, 1;
+    over_most = 900, 0, 2048, 80.0;
+    // Iterations at the root in steps of less than a ply.
+    f_v_step = 0, 0, 1;
+    root_step = 700, 300, 1024;
+    // The depth of late moves from one estimate of chance and nodes (src/law.rs):
+    // plies (1/1000) for a doubling of the chance, share of the nodes'
+    // doublings, plies on top (1/1024) at nodes expected to cut or to fail,
+    // and how much of it takes the place of the sum above (1/1024).
+    f_v_law = 0, 0, 1;
+    law_slope = 400, 0, 2000, 40.0;
+    law_price = 500, -500, 2000, 80.0;
+    law_cut = 0, -4096, 4096, 100.0;
+    law_all = 0, -4096, 4096, 100.0;
+    law_mix = 1024, 0, 1024;
+    // At a node expected to fail the first move takes a reduced look as well.
+    f_v_lead = 0, 0, 1;
+    lead_spare = 0, -3072, 3072, 120.0;
 }
 
 #[cfg(feature = "tune")]

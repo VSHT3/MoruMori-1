@@ -114,8 +114,9 @@ def run(a):
     book = subprocess.check_output(["bash", str(spsa.ROOT / "scripts" / "openings.sh"), engine], text=True,
                                    env=dict(os.environ, CONC="1")).strip()
     book_lines = sum(1 for line in open(book) if line.strip())
-    args = argparse.Namespace(pairs=1, limit=a.pairs, tc=a.tc, timemargin=120000, hash=a.hash, nodes=None, nice=a.nice,
-                              seed=a.seed, flip=a.flip, on=set(on), out=set(out_of_play), pgn=a.out, fixed={"NodeTime": str(a.node_time)})
+    args = argparse.Namespace(pairs=1, limit=a.pairs, tc=a.tc, timemargin=120000, hash=a.hash, nodes=a.nodes, nice=a.nice,
+                              seed=a.seed, flip=a.flip, on=set(on), out=set(out_of_play), pgn=a.out,
+                              fixed={} if a.nodes else {"NodeTime": str(a.node_time)})
     cpus = spsa.parse_cpus(a.cpus) or [None] * (os.cpu_count() or 1)
     host = spsa.Host("local", engine, book, cpus)
     out = open(a.out, "x")
@@ -436,6 +437,7 @@ def main():
     r.add_argument("--out", required=True, help="new file, one line per pair")
     r.add_argument("--tc", default="5+0.05")
     r.add_argument("--node-time", type=int, default=4000, help="nodes per millisecond, both sides")
+    r.add_argument("--nodes", type=int, help="fixed nodes a move instead of the clock (then --tc is only a label)")
     r.add_argument("--flip", type=float, default=0.75, help="chance that a switch differs between the sides")
     r.add_argument("--on", default="", help="switches that are on where they do not differ, by commas")
     r.add_argument("--out-of-play", default="", help="switches that stay off")

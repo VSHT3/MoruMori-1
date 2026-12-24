@@ -508,7 +508,7 @@ impl Position {
         let us = self.stm;
         let them = us ^ 1;
         let (from, to, flag) = (mv.from(), mv.to(), mv.flag());
-        let pt = self.board[from] as usize % 6;
+        let pt = type_of(self.board[from] as usize);
 
         if self.ep != NO_SQ {
             self.hash ^= ZOBRIST.ep[file_of(self.ep as usize)];
@@ -519,7 +519,7 @@ impl Position {
         if flag == EN_PASSANT {
             self.remove_piece(them, PAWN, to ^ 8);
         } else if mv.is_capture() {
-            let captured = self.board[to] as usize % 6;
+            let captured = type_of(self.board[to] as usize);
             self.remove_piece(them, captured, to);
         }
         if mv.is_promo() {
@@ -815,7 +815,7 @@ impl Position {
         if pc == NO_PIECE || pc as usize / 6 != us {
             return false;
         }
-        let pt = pc as usize % 6;
+        let pt = type_of(pc as usize);
         let target = self.board[to];
         let occ = self.occ();
         let ksq = self.king_sq(us);
@@ -978,12 +978,12 @@ impl Position {
             return threshold <= 0;
         }
         let (from, to) = (mv.from(), mv.to());
-        let mut next = self.board[from] as usize % 6;
+        let mut next = type_of(self.board[from] as usize);
         let mut balance = -threshold;
         if mv.is_en_passant() {
             balance += SEE_VALUE[PAWN];
         } else if mv.is_capture() {
-            balance += SEE_VALUE[self.board[to] as usize % 6];
+            balance += SEE_VALUE[type_of(self.board[to] as usize)];
         }
         if mv.is_promo() {
             next = mv.promo_type();

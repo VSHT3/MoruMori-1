@@ -7,11 +7,11 @@ license = "GPL-3.0-or-later"
 [features]
 # Expose search constants as UCI options for automatic tuning.
 tune = []
-# Threat inputs, engine side (docs/threats-v2.md). Needs a format 3 network
-# (MORUMORI_BUNDLE); the threat rows are pseudo-random until one is trained.
+# Threat inputs (docs/threats-v2.md). Not needed for a network that has them:
+# build.rs sees that. For speed tests with a format 3 network without them
+# (MORUMORI_BUNDLE), whose threat rows are then made up.
 threats = []
-# Pawn-pair inputs on top of the threats (docs/threats-v2.md). A threat
-# network without pawn-pair rows gets made-up ones (speed tests).
+# The same for pawn-pair inputs on top of the threats.
 pawn-pairs = ["threats"]
 # Threat bookkeeping counters printed after `bench`.
 threat-stats = ["threats"]

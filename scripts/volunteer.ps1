@@ -27,13 +27,13 @@
 param([string]$Command, [string]$First, [string]$Second)
 
 # These lines are the same as in volunteer.sh and change together with them.
-$TAG = 'v0.3.0'
-$GEN = 'v030b'
+$TAG = '98212bea540506148eb7798d7106cbc98c9e8445'   # a tag or a commit
+$GEN = 'v030c'
 $BENCH = '1493920'
-$DATAGEN = 'nodes 3600 siblings 500 sibnodes 1800 moves'
+$DATAGEN = 'nodes 3600 sibmen 250 600 1000 sibnodes 1800 win 600 moves'
 $CHUNK = 2000000          # positions per file: about 64 MB
 $MIN_FREE_GB = 5
-$ZIP = "https://github.com/VSHT3/MoruMori-1/archive/refs/tags/$TAG.zip"
+$ZIP = "https://github.com/VSHT3/MoruMori-1/archive/$TAG.zip"
 $TOOLCHAIN = 'stable-x86_64-pc-windows-gnu'   # the one that needs no Visual Studio
 $NODES = $DATAGEN.Split(' ')[1]               # they are in the files' names
 
@@ -230,7 +230,7 @@ function Setup($name) {
 
     $src = "$dir\src-$GEN"
     if (Test-Path -LiteralPath $src) { Remove-Item -LiteralPath $src -Recurse -Force }
-    Write-Host "downloading MoruMori-1 $TAG"
+    Write-Host "downloading MoruMori-1 $GEN"
     Download $ZIP 'src.zip'
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::ExtractToDirectory("$dir\src.zip", $src)

@@ -14,12 +14,18 @@
 //!   4..6  the network's static evaluation, White's point of view (i16)
 //!   6     depth of the last completed iteration (u8)
 //!   7     bit 0: the new best move is a capture or promotion
+//!         bit 1: the position was reached by replaying its game
+//!         bits 4..8: the castling rights it was searched with
 //!
-//! What a record cannot give back: it holds no castling rights, no en
-//! passant square, no fifty-move counter and no game history, so the
-//! positions are searched with no castling, no en passant, halfmove 0 and
-//! no earlier positions for repetitions. A position where castling was
-//! still possible is therefore searched as one where it is not.
+//! A record holds no castling rights, no en passant square, no fifty-move
+//! counter and no history, but its game does: `Line` finds the moves from
+//! each record to the next (only positions in check are left out between
+//! them) and to the positions beside the game, and every position is
+//! searched as `datagen` searched it. What stays unknown is what came before
+//! the first record of a game: king and rook at home there are taken to have
+//! their right. That is wrong for a Fischer-random start (datagen's `dfrc`)
+//! that happens to have them there. A record that cannot be reached starts
+//! the line anew; the last line of output counts them.
 //!
 //! The search state is replayed the way `datagen` builds it, so that a
 //! cheap budget gets the same help from the previous moves as it did when
@@ -32,9 +38,9 @@
 //! rising, side positions following as a block. Games are spread over the
 //! threads whole, so the output does not depend on the number of threads.
 
-use crate::datagen::{RECORD_SIZE, SIBLING_FLAG};
+use crate::datagen::{pack, RECORD_SIZE, SIBLING_FLAG, SIBLING_STEPS};
 use crate::nnue;
-use crate::position::Position;
+use crate::position::{Position, BK, BQ, WK, WQ};
 use crate::search::{Limits, Shared, Worker};
 use crate::types::*;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
@@ -42,7 +48,9 @@ use std::sync::Mutex;
 
 pub const SIDE_SIZE: usize = 8;
 
-fn record_position(r: &[u8]) -> Position {
+/// The position of a record. Of the castling rights in `rights` it gets
+/// those whose king and rook are at home.
+fn record_position(r: &[u8], rights: u8) -> Position {
     let occ = u64::from_le_bytes(r[0..8].try_into().unwrap());
     let mut board = [b'.'; 64];
     let (mut bits, mut i) = (occ, 0);
@@ -73,7 +81,13 @@ fn record_position(r: &[u8]) -> Position {
             fen.push('/');
         }
     }
-    fen.push_str(if r[27] & 1 == 0 { " w - - 0 1" } else { " b - - 0 1" });
+    fen.push_str(if r[27] & 1 == 0 { " w -" } else { " b -" });
+    for (flag, name) in [(WK, 'K'), (WQ, 'Q'), (BK, 'k'), (BQ, 'q')] {
+        if rights & flag != 0 {
+            fen.push(name);
+        }
+    }
+    fen.push_str(" - 0 1");
     Position::from_fen(&fen).unwrap_or_else(|e| panic!("bad record ({e}): {fen}"))
 }
 
@@ -123,19 +137,116 @@ fn order(game: &[u8]) -> Vec<usize> {
     out
 }
 
+fn shows(r: &[u8], pos: &Position) -> bool {
+    pos.occ().to_le_bytes() == r[0..8] && pos.stm == (r[27] & 1) as usize && pack(pos, 0, 0)[8..24] == r[8..24]
+}
+
+/// Finds the moves that lead from `pos` to the position of record `r` in
+/// `plies` plies and appends the positions after each of them to `path`.
+/// `passed`: `pos` itself was not written. The generator writes every
+/// position of a game that is not in check, so such a one is in check; on
+/// the way to a position `beside` the game its reply can be a capture or
+/// promotion instead (see `sibling`).
+fn connect(pos: &Position, r: &[u8], plies: usize, beside: bool, passed: bool, path: &mut Vec<Position>) -> bool {
+    let quiet = passed && !pos.in_check();
+    if quiet && !beside {
+        return false;
+    }
+    for &mv in pos.legal_moves().as_slice() {
+        if quiet && !mv.is_noisy() {
+            continue;
+        }
+        let mut next = *pos;
+        next.make(mv);
+        path.push(next);
+        if if plies == 1 { shows(r, &next) } else { connect(&next, r, plies - 1, beside, true, path) } {
+            return true;
+        }
+        path.pop();
+    }
+    false
+}
+
+/// Most plies between two records of a game that `Line` looks for moves
+/// across: three checks answered by checks.
+const LONGEST_GAP: usize = 4;
+
+/// A game played again from its records: every position from the first record
+/// on, those left out for being in check too.
+struct Line {
+    /// Game ply and position, by rising ply.
+    positions: Vec<(u16, Position)>,
+    /// Where the line had to start anew: no moves lead there from before.
+    breaks: Vec<usize>,
+}
+
+impl Line {
+    fn new(game: &[u8]) -> Line {
+        let mut line = Line { positions: Vec::with_capacity(game.len() / RECORD_SIZE), breaks: vec![0] };
+        let mut path = Vec::new();
+        for r in game.chunks_exact(RECORD_SIZE).filter(|r| !beside(r)) {
+            let Some(&(at, last)) = line.positions.last() else {
+                line.positions.push((ply(r), record_position(r, WK | WQ | BK | BQ)));
+                continue;
+            };
+            let plies = (ply(r) - at) as usize;
+            path.clear();
+            if plies <= LONGEST_GAP && connect(&last, r, plies, false, false, &mut path) {
+                line.positions.extend(path.iter().enumerate().map(|(k, &p)| (at + 1 + k as u16, p)));
+            } else {
+                line.breaks.push(line.positions.len());
+                line.positions.push((ply(r), record_position(r, last.castling)));
+            }
+        }
+        line
+    }
+
+    /// Puts into `keys` the hashes of the positions before number `at`, as
+    /// far back as the moves are known.
+    fn keys_before(&self, at: usize, keys: &mut Vec<u64>) {
+        let start = self.breaks[self.breaks.partition_point(|&b| b <= at) - 1];
+        keys.clear();
+        keys.extend(self.positions[start..at].iter().map(|(_, p)| p.hash));
+    }
+
+    /// The position of record `r` of this game, with the hashes of those
+    /// before it in `keys`, and whether moves lead to it.
+    fn place(&self, r: &[u8], keys: &mut Vec<u64>) -> (Position, bool) {
+        let find = |ply: u16| self.positions.binary_search_by_key(&ply, |&(p, _)| p);
+        if !beside(r) {
+            let at = find(ply(r)).expect("every record of the game is in its line");
+            self.keys_before(at, keys);
+            return (self.positions[at].1, at == 0 || !self.breaks.contains(&at));
+        }
+        let mut path = Vec::new();
+        for steps in 1..=SIBLING_STEPS {
+            let Some(Ok(from)) = ply(r).checked_sub(steps as u16).map(find) else { continue };
+            if connect(&self.positions[from].1, r, steps, true, false, &mut path) {
+                self.keys_before(from + 1, keys);
+                let pos = path.pop().unwrap();
+                keys.extend(path.iter().map(|p| p.hash));
+                return (pos, true);
+            }
+        }
+        keys.clear();
+        let before = self.positions.partition_point(|&(p, _)| p < ply(r));
+        (record_position(r, before.checked_sub(1).map_or(0, |b| self.positions[b].1.castling)), false)
+    }
+}
+
 fn relabel_game(worker: &mut Worker, game: &mut [u8], side: &mut [u8], nodes: u64, cold: bool) {
     worker.sh.tt.clear();
     worker.clear();
+    let line = Line::new(game);
     for i in order(game) {
         if cold {
             worker.sh.tt.clear();
             worker.clear();
         }
         let r = &mut game[i * RECORD_SIZE..(i + 1) * RECORD_SIZE];
-        let pos = record_position(r);
+        let (pos, joined) = line.place(r, &mut worker.keys);
         worker.sh.stop.store(false, Relaxed);
         worker.sh.tt.new_search();
-        worker.keys.clear();
         let limits = Limits { soft_nodes: Some(nodes), nodes: Some(nodes * 8), silent: true, ..Limits::default() };
         let res = worker.iterate(&pos, &limits);
         let white = |s: i32| if pos.stm == WHITE { s } else { -s };
@@ -145,7 +256,7 @@ fn relabel_game(worker: &mut Worker, game: &mut [u8], side: &mut [u8], nodes: u6
         s[0..4].copy_from_slice(&(res.nodes.min(u32::MAX as u64) as u32).to_le_bytes());
         s[4..6].copy_from_slice(&(white(eval).clamp(-32000, 32000) as i16).to_le_bytes());
         s[6] = res.depth.clamp(0, 255) as u8;
-        s[7] = res.best.is_noisy() as u8;
+        s[7] = res.best.is_noisy() as u8 | (joined as u8) << 1 | pos.castling << 4;
     }
 }
 
@@ -249,6 +360,7 @@ pub fn run(args: &[String]) {
     drop(jobs);
     let spent: u64 =
         side.chunks_exact(SIDE_SIZE).map(|s| u32::from_le_bytes(s[0..4].try_into().unwrap()) as u64).sum();
+    let alone = side.chunks_exact(SIDE_SIZE).filter(|s| s[7] & 2 == 0).count();
     std::fs::write(output, &data).unwrap_or_else(|e| {
         eprintln!("cannot write {output}: {e}");
         std::process::exit(1);
@@ -260,8 +372,86 @@ pub fn run(args: &[String]) {
     });
     let secs = start.elapsed().as_secs_f64();
     println!(
-        "relabel: {n} records, {spent} nodes ({:.0} per record), {secs:.1} s, {:.0} nodes/s, wrote {output} and {side_path}",
+        "relabel: {n} records, {spent} nodes ({:.0} per record), {secs:.1} s, {:.0} nodes/s, {alone} records not reached from the ones before, wrote {output} and {side_path}",
         spent as f64 / n.max(1) as f64,
         spent as f64 / secs
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Random games from the start position, written as `datagen` writes
+    /// them, come back with the rights, en passant square, fifty-move
+    /// counter and history they had, and so do positions beside them.
+    #[test]
+    fn records_get_their_game_back() {
+        crate::tests::init();
+        let mut state = 0x1234_5678_9ABC_DEF1u64;
+        let mut below = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 33) as usize % n
+        };
+        let (mut castling, mut passant, mut gaps, mut far) = (0, 0, 0, 0);
+        let (mut same, mut all) = (0, 0);
+        for _ in 0..200 {
+            let (mut pos, mut keys) = (Position::startpos(), Vec::new());
+            let (mut game, mut side) = (Vec::new(), Vec::new());
+            let (mut truth, mut side_truth) = (Vec::new(), Vec::new());
+            for _ in 0..150 {
+                let moves = pos.legal_moves();
+                if moves.len == 0 {
+                    break;
+                }
+                if pos.in_check() {
+                    gaps += 1;
+                } else {
+                    game.extend_from_slice(&pack(&pos, 0, keys.len()));
+                    truth.push((pos, keys.clone()));
+                }
+                keys.push(pos.hash);
+                // One step to the side, on while a check or a capture is pending.
+                let (mut p, mut k) = (pos, keys.clone());
+                p.make(moves.get(below(moves.len)));
+                for step in 0..SIBLING_STEPS {
+                    let replies = p.legal_moves();
+                    if replies.len == 0 {
+                        break;
+                    }
+                    let reply = replies.get(below(replies.len));
+                    if !p.in_check() && !reply.is_noisy() {
+                        let mut r = pack(&p, 0, k.len());
+                        r[27] |= SIBLING_FLAG;
+                        side.extend_from_slice(&r);
+                        side_truth.push((p, k));
+                        far += (step > 0) as usize;
+                        break;
+                    }
+                    k.push(p.hash);
+                    p.make(reply);
+                }
+                pos.make(moves.get(below(moves.len)));
+            }
+            game.extend_from_slice(&side);
+            truth.append(&mut side_truth);
+            let line = Line::new(&game);
+            let mut found = Vec::new();
+            for (r, (pos, keys)) in game.chunks_exact(RECORD_SIZE).zip(&truth) {
+                let (p, joined) = line.place(r, &mut found);
+                assert!(joined, "{}", pos.fen());
+                assert_eq!((p.castling, p.ep, p.hash), (pos.castling, pos.ep, pos.hash));
+                same += (&found == keys && p.halfmove == pos.halfmove) as usize;
+                all += 1;
+                castling += (p.castling != 0) as usize;
+                passant += (p.ep != NO_SQ) as usize;
+            }
+        }
+        assert!(castling > 1000 && passant > 100 && gaps > 100 && far > 100, "{castling} {passant} {gaps} {far}");
+        // Now and then two ways lead over a check, or to the side, to one
+        // position, and the records do not tell which was taken.
+        assert!(same * 100 > all * 95, "{same} of {all}");
+    }
 }

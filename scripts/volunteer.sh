@@ -23,13 +23,14 @@
 # makes one file and you send it to Damián or Alexander however you like.
 set -euo pipefail
 
-# The generation everybody plays: the engine of this release with its own
+# The generation everybody plays: the engine of this tag or commit with its own
 # network, at the settings of our own machines. A new generation changes these
 # four lines, here and in volunteer.ps1; volunteers then run `setup` again.
-TAG=v0.3.0
-GEN=v030b
+# v030c is v0.3.0 with one option more in the generator (`sibmen`).
+TAG=98212bea540506148eb7798d7106cbc98c9e8445
+GEN=v030c
 BENCH=1493920
-DATAGEN="nodes 3600 siblings 500 sibnodes 1800 moves"
+DATAGEN="nodes 3600 sibmen 250 600 1000 sibnodes 1800 win 600 moves"
 CHUNK=2000000          # positions per file: about 64 MB
 MIN_FREE_GB=5
 REPO=https://github.com/VSHT3/MoruMori-1.git
@@ -105,8 +106,10 @@ setup() {
 
   local src=$dir/src-$GEN log=$dir/build.log
   rm -rf "$src"
-  echo "downloading MoruMori-1 $TAG"
-  git -c advice.detachedHead=false clone -q --depth 1 --branch "$TAG" "$REPO" "$src"
+  echo "downloading MoruMori-1 $GEN"
+  git init -q "$src"
+  git -C "$src" fetch -q --depth 1 "$REPO" "$TAG"
+  git -C "$src" -c advice.detachedHead=false checkout -q FETCH_HEAD
   echo "building it for this computer (a few minutes; log in $log)"
   # The profile-guided build is faster; without LLVM's tools, the plain one.
   command -v rustup > /dev/null && rustup component add llvm-tools-preview > /dev/null 2>&1 || true

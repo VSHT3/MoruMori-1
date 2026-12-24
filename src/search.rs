@@ -2264,7 +2264,8 @@ impl Worker {
 
             // Teach the correction tables how far off the static evaluation was.
             if !in_check
-                && !best_move.is_noisy()
+                && (!best_move.is_noisy()
+                    || f_reval_trade() != 0 && !best_move.is_promo() && !pos.see_ge(best_move, 1))
                 && !(bound == BOUND_LOWER && best_score <= static_eval)
                 && !(bound == BOUND_UPPER && best_score >= static_eval)
                 && best_score.abs() < MATE_IN_MAX

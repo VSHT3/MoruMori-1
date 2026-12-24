@@ -404,6 +404,9 @@ params! {
     // Half the doubt where a searched hash score bears the evaluation out; where
     // it does not, a quarter of the difference is added to it.
     f_reval_proof = 0, 0, 1, 1.0;
+    // A best capture that wins no material teaches the corrections as a quiet
+    // move does.
+    f_reval_trade = 0, 0, 1, 1.0;
 }
 
 #[cfg(feature = "tune")]

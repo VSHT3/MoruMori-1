@@ -53,6 +53,9 @@ macro_rules! params {
 }
 
 params! {
+    // Percent of WORTH_BY_MEN given to the evaluation; 0 is off.
+    f_men = 0, 0, 100;
+
     // ----- The window at the root -----
     // Aspiration half-width at the start of an iteration.
     asp_delta = 9, 3, 40, 1.2;

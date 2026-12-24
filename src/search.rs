@@ -32,6 +32,11 @@ const HIST_MAX: i32 = 16384;
 const CONT_CLASSES: usize = 2;
 /// Continuation-history row used when there is no previous move.
 const CONT_NONE: usize = CONT_CLASSES * 768;
+/// By men on the board (2-5, 6-9, .. 30-32): how many percent more than on
+/// average a score of the network is worth in results, counted on 10,264 games
+/// of our 1,024 wide networks at 10+0.1 (logistic fit of result to score).
+const WORTH_BY_MEN: [i32; 8] = [-50, -32, -17, -10, -2, 8, 14, 21];
+
 /// Slots a side of a correction table; `corr_bits` says how many are used.
 const CORR_SIZE: usize = 65536;
 /// Correction tables: pawns, White's pieces, Black's pieces, minor pieces and
@@ -932,7 +937,11 @@ impl Worker {
             return value;
         }
         match nnue::network() {
-            Some(net) => self.nnue.evaluate(net, pos, ply),
+            Some(net) if f_men() == 0 => self.nnue.evaluate(net, pos, ply),
+            Some(net) => {
+                let group = (pos.occ().count_ones() as usize - 2) / 4;
+                self.nnue.evaluate(net, pos, ply) * (10_000 + WORTH_BY_MEN[group.min(7)] * f_men()) / 10_000
+            }
             None => eval::evaluate(pos),
         }
     }

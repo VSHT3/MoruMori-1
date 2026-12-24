@@ -248,6 +248,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Time constants in the SPSA tune |  | adopted |
 | When to stop thinking: the share of the nodes and how far the score travels (2026-12-23) | `exp/steep-share`, `time/share-and-range` | adopted |
 | Twelve switches for the clock, for a factorial on the real clock (2026-12-24) | `time/share-and-range`, `time/slow-gui`, `f_k_more`, `f_k_worth`, `f_k_inc` | open |
+| Where the luck of a search enters, and cures inside one search (2026-12-24) | `exp/luck`, `f_u_lead`, `f_u_own` | rejected |
 | Telling early whether more thinking will change the root move (2026-12-24) | `time/share-and-range`, `f_stop_rule` | rejected |
 | How much time at which point of a game (2026-12-23) | `time/share-and-range`, `test/tm-form98`, `test/tm-main94` | rejected |
 | How a period of 40 moves is shared out (2026-12-23) | `time/share-and-range`, `time/period` | rejected |
@@ -451,6 +452,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Held-out set definition |  | measured |
 | `netlab`: ranking networks without games |  | adopted |
 | `relabel` and `labellab`: label quality offline |  | adopted |
+| `relabel` searched without castling rights | `fix/relabel-replay` | adopted |
+| What `labc` does to the scale by men, and what real games ask | `test/scale-by-men`, `f_men`, `--teacher-bucket-scale` | measured |
 | SPSA checked against known answers |  | adopted |
 | Steps and gains of our tunes |  | open |
 | Reduction weights between whole plies (rounding by the child's hash) |  | adopted |
@@ -2976,6 +2979,32 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   seconds.
 - Code: `rules/clock`; `rules/clock-gui` is the same on `time/slow-gui`.
 
+### Where the luck of a search enters, and cures inside one search (2026-12-24)
+
+- Agent: LuckHunter, Alex's side; the author read no other engine for it. Page: `luck.md` (private).
+- Why: 61% of the squared error of our root score at 400,000 nodes is luck, and two half searches with a vote lost 72 Elo. Can ONE search
+  lose part of it for nothing?
+- **It enters nowhere, it is made on the way.** Two runs that differ in one thing alone reach 50 to 125% of the luck of two strangers: the hash
+  table 83%, the move histories 72%, the corrections 52%, other lots at depth 1 to 3 92%, at the root and the first ply 94%, 1 cp of
+  noise on the evaluation 86%. One node with one ply more brings 52% at the start of a search and 13% after a quarter of it. 110 to 151 positions, each
+  number about +/- 30.
+- The last iteration brings 45% of a run's final deviation, the last three 81%. 71% of the luck lies between runs that choose the same move.
+  A tenth of the positions holds 54%; there it does not shrink from 25,000 to 400,000 nodes.
+- What it costs: six whole searches with a vote play +0.15 [+0.10, +0.20] points of winning chance a move better than one, two
+  +0.065 [+0.043, +0.087], judged by two older builds with 2,000,000 nodes.
+- **Cures inside one search, all without effect or worse:** the leader of the last 3, 5 or 8 iterations -0.02, -0.01 and -0.05 points a move
+  (+/- 0.05); a new leader that must hold one more iteration -0.05 [-0.10, 0.00]; the old leader back when the score has fallen: 0.00 +/- 0.04
+  on fresh positions, and over 302,000 stored searches the new move is better by 0.70 +/- 0.10 (PromiseLab); lots that move on with every
+  iteration: luck +5% [-8, +18]. The mean of the last four scores has 22% less error and changes no move.
+- A bar above the old leader's score (`f_u_lead`) read +1.2 points for the old move in the cases that suggested it and +0.4 [-0.9, +1.9] in
+  81 fresh ones, under the line drawn before (0.5).
+- Four threads: the main thread's score has the luck of twice the nodes (4.5 against 6.6 alone), all through the common table: two threads of one search
+  choose another move in 11%, two searches in 21%. Lots of its own for every thread (`f_u_own`) show no gain in moves (-0.8 [-2.6, +0.9] points of agreement
+  with older builds).
+- Not played: nothing here promised 5 Elo.
+- Verdict: rejected (offline).
+- Code: `exp/luck`, the lab (`MoruMori-1 luck cross|bands|root|team`) and three switches, all off; bench 1389273.
+
 ### Telling early whether more thinking will change the root move (2026-12-24)
 
 - Date: 2026-12-24. Alexander's agent (ClockRules).
@@ -3129,6 +3158,34 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   search knows. How much time is planned matters more than this rule.
 - Code: `exp/stop-rule`, `f_stop_rule`, `tm_changes`; `tm_log` prints the
   iterations.
+
+### The clock priced in Elo (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent.
+- What and why: rules for the clock were compared in "percent more time".
+  Priced by the moves they lose (695 x own moves a game x expected score lost
+  a move) they read in Elo. How much is left, within a move and over a game?
+- Measured: 11,472 logged positions of our own games (1.6M nodes each, every
+  held move judged by 800,000 nodes), 10,362 games; four budgets of 60,000 to
+  330,000 nodes, equal mean nodes, 95% by whole games. Over a game: the plan
+  played through on 8,000 sides of real games at 10+0.1; the model leaves
+  2.06 s at move 35, the games left 2.21.
+- Result:
+  - Today's rule against a fixed node count: +68.7 +/- 8.0. One doubling: 40
+    to 76, less with more nodes.
+  - Within a move, twelve facts known at the time, fitted on one half of the
+    games and read on the other: **+5.4 +/- 3.6**. Alone: hard stop at 8
+    budgets +3.1 +/- 2.4, 6 budgets +2.6 +/- 2.2, half the time where the game
+    is decided +2.3 +/- 2.3, 30% less in the first ten moves +1.0 +/- 1.9; the
+    second move's nodes, a fresh best move, fails low, the expected reply, few
+    men, a rising score: nothing or worse.
+  - Over a game: any divisor from 16 to 26 lies within 1 Elo of 22. 30% less
+    for eight moves and a divisor of 15 from move 25 on: +3.3 [1.9, 5.2]. A
+    plan that weighs this move against the value still to come: +11 with the
+    prices it was made from, -11 and -14 with prices from the other half.
+  - All of it together under 10 on paper. Of the last rule's gain on paper
+    (about 18) a third to two thirds arrived in games.
+- Verdict: nothing large is left in the clock. No new rule built.
 
 ### 40 moves in 15 minutes ran dry before the control (2026-12-22)
 
@@ -5398,6 +5455,8 @@ volume.
 | Rescore 0.2.4's 377M with 0.2.6, in 0.2.6's 1.84B recipe | new label +1.2 +/- 13.4, half-and-half +9.3 +/- 13.3 against 0.2.6 (clock, 600 games) | inconclusive |
 | 5000 against 1250 nodes, equal positions (depth pilot, 421M each) | +9.28 +/- 6.33 (nElo +13.06 +/- 8.91), 30k nodes, 5,842 games, SPRT 0/20 H1 | adopted (v027 generation at 5000) |
 | 0.2.9's self-play data looked through: duplicates, seeds, openings, adjudication, look-ahead, label error | sound apart from v028's false draws; a quarter of what is searched is left out because a capture is pending | a diagnosis |
+| Many quick games from one position, or many quick games, to teach the labeller (`playouts`) | 16 games of 500 nodes foretell a strong game about as well as one strong game; quick games teach 52 to 82% of it; new games are not what the labeller lacks | rejected as a source of data, kept as a tool |
+| The labeller on one row in eight of every game, and on what a labeller says 16 plies later | labeller: 40.1 +/- 5.9 off the score's error against 29.6 +/- 5.1; its student -8.4 +/- 11.3 (919 games, H0) | rejected: three better teachers, no better student |
 | Records drawn from the nodes the search evaluates (`datagen ... treenodes N`, branch `data/tree-nodes`) | 1,816 records/s against 926 with today's side positions, same machine and load; 40.8% have a capture best | open: no net trained on them |
 | The rows of 0.2.8 to 0.3.0 read again beside 290,000 positions our search evaluates in real games | the search has 21 to 32 men in 55% of its evaluations by clock time, the rows in 38%; variety, labels and v030b itself sound | a diagnosis |
 | Side positions by the men on the board, games won at 600 (`datagen ... sibmen 250 600 1000 win 600`, generation v030c) | rows with 21 to 32 men 38% -> 52%, labels level, rows a CPU second 0.99 (x86) and 0.95 (ARM) of v030b's; the mixture in training +6.8 +/- 5.1 and -6.4 +/- 11.0 in two seeds | the generator since 2026-12-24; its worth in Elo is open |
@@ -5760,6 +5819,55 @@ volume.
   layer. Small networks and little data; no games.
 - Code: branch `experiment/tree-lab` (`datagen ... sibtemp 7777` and
   `8888`), `train/treelab/t1.py`, `t2.py`.
+
+### Results for the labeller: played out, quick games, or fewer rows of each game (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent.
+- What and why: the labeller learns how games end. One result is nearly all
+  luck, so more results should teach it more. Which way is cheapest: many
+  quick games from one position, many quick games, or better use of the
+  games there are?
+- Unit: squared error of the expected result, x1e-5, taken off the search
+  score's own error on 405,337 held-out positions of 39,345 games (4,532),
+  95% by whole games.
+- **Played out many times.** 6,000 positions, 16 games of about 500 nodes:
+  one game's luck 9,726; 1,681 of the difference from the score stay however
+  often the position is repeated. Against strong games from the same
+  positions (135,000) only about 240 of the 1,681 are shared: the rest is
+  the quick engine's own habit. What n quick games take off a strong game's
+  error: 1 game 5, 8 games 20, 16 games 25, 32 games 29; one strong game 21.
+- **Quick games from other positions** (135,000 each; what is known beyond
+  the score fitted on them, tested on strong games): 200 nodes 52% of what
+  strong games teach, luck 10,099; 400 nodes 76%, 8,625; 800 nodes 82%,
+  7,046; strong games' luck 4,514. By estimate three times the knowledge per
+  CPU hour of 3,600-node games at 400 nodes, but no more than three quarters
+  of it.
+- **Learning curve** (2,048 wide, own score as input). All rows of every
+  game: 1/32 of the games 3.1, 1/8 12.9, 1/4 18.6, all 18M 29.6 +/- 5.1. One
+  row in eight of the same games: 1/8 18.1, 1/4 27.0, 1/2 32.1, all 34.3, in
+  a second pass 39.0. Twice the games at about equal steps 39.4 (+0.4 +/-
+  1.9 against that). With all rows it learned games by heart.
+- **What a labeller says 16 plies later** in place of the result: +2.7 +/-
+  2.0 over results on the same rows in one pass, +1.9 +/- 2.2 in three. The
+  labeller that spoke had not seen those games.
+- The score curve used here is stiff: a smooth curve of score and piece
+  count alone takes 20.6 off. Beyond that curve: first labeller 17.1 +/- 4.4,
+  best single one 25.6 +/- 5.5, four averaged 28.3 +/- 5.8.
+- Rows beside games: tested with one game of 800 nodes from each of 160,000;
+  the labellers' knowledge holds there as well as in games.
+- **The students, each the same 768 wide recipe with another teacher**, node
+  clock 10+0.1, SPRT `0 20`, all stopped early with H0: taught by a labeller
+  on the row's own score -17.7 +/- 10.4 (926 games); by the best labeller
+  above on the look-ahead score -8.4 +/- 11.3 (919); by an attention network
+  that takes 84.7 +/- 9.7 off (its correction added to the look-ahead score
+  in the currency of scores) -6.2 +/- 10.6 (904).
+- Verdict: rejected: a labeller that knows our results better does not make a better
+  network. No new games for it either; thin rows and longer training are the
+  better labeller, if one is wanted.
+- Code: branch `data/playouts`, `MoruMori-1 playouts IN.bin OUT nodes N
+  [games N]`: plays records out and writes wins, draws, losses and nodes
+  beside them; goes on where it was cut short, to the same bytes. `datagen`
+  writes the same data as before.
 
 ### Autopsy of the self-play data (2026-12-22)
 
@@ -6309,6 +6417,63 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   over 625; it does not reproduce look-ahead over plain labels.
 - Verdict: adopted as an instrument.
 - Code: `2157ca9`.
+
+### `relabel` searched without castling rights
+
+- Date: 2026-12-24. Found by a reader of Damián's side, measured by Alex's
+  agent (LabelCheck).
+- What and why: a record holds no castling rights, and `relabel` gave every
+  position none. Do labels made with it differ from the generator's?
+- Measured: 26,004 quiet rows of 181 whole games (v028, v030b) at 1,000
+  nodes, without rights against the rights the game gives back; error = squared
+  difference in winning chances (K = 100, x1e-4) from the recorded score.
+
+  | Who may castle | Rows | Shift without rights, White's view | Error with / without |
+  |---|---|---|---|
+  | nobody | 80.2% | -1.0 +/- 2.7 cp | 32.3 / 32.9 |
+  | only White | 4.7% | -14.4 +/- 4.4 cp | 32.1 / 71.4 |
+  | only Black | 4.9% | +16.1 +/- 4.3 cp | 35.6 / 71.6 |
+  | both | 10.2% | +0.5 +/- 1.8 cp | 27.4 / 36.3 |
+
+- Result: repaired. The tool plays every game again from its records and gives
+  each position its rights, en passant square, counter and history. Of
+  2,000,000 records of four generations 102 cannot be reached.
+- What it touched: both rescoring records ("Rescoring 0.2.5's 377M ...",
+  "Rescoring 0.2.4's 377M ..."), the deep labels of the last stage ("Deep-search
+  labels (20,000 nodes) ..."), and the 100,000-node judges made with `relabel` on
+  2026-12-24. Not the generator's own scores, and no position set taken from
+  games. In `rs026` a fifth of the rows had it: its verdict stands. In the first
+  every row had it: that match says nothing about good labels.
+- Verdict: adopted, a repair of a tool.
+- Code: `fix/relabel-replay`.
+
+### What `labc` does to the scale by men, and what real games ask
+
+- Date: 2026-12-24. Alex's agent (LabelCheck), on a find of Damián's side.
+- What and why: the labeller multiplies the score by 0.91 with 6 to 9 men and by
+  1.17 with 30 to 32, in every generation. v027 needed that. Do the others?
+- Measured: K = the score worth 73% in results, logistic fits by men; first rows
+  of 11 to 30 files a generation, 6,400 to 17,800 games each; own match games at
+  10+0.1 for the last line (10,264 games of the 1,024 wide networks).
+
+  | Men | 2-5 | 6-9 | 10-13 | 14-17 | 18-21 | 22-25 | 26-29 | 30-32 |
+  |---|---|---|---|---|---|---|---|---|
+  | look-ahead score, v027 | 100 | 112 | 106 | 94 | 94 | 93 | 84 | 79 |
+  | v028 | 77 | 88 | 93 | 92 | 89 | 90 | 91 | 88 |
+  | v029 | 71 | 78 | 83 | 85 | 84 | 83 | 85 | 86 |
+  | v030b | 116 | 87 | 81 | 83 | 82 | 80 | 81 | 80 |
+  | `labc`'s label, v027 | 95 | 102 | 101 | 91 | 94 | 99 | 95 | 94 |
+  | `labc`'s label, v028 | 76 | 80 | 88 | 89 | 90 | 95 | 102 | 103 |
+  | search score in real games | 163 | 118 | 96 | 89 | 82 | 74 | 70 | 66 |
+
+- Result: v028 and later are corrected twice, by 12 to 20% at the ends. But the
+  networks taught that way still give middlegame scores too small and endgame
+  scores too large for games at 400,000 nodes a move, so the second correction
+  points the right way.
+- Verdict: measured. The correction stays.
+- Code: `test/scale-by-men` (`f_men`, the evaluation scaled by men, off).
+- To extend: `f_men` 50 against 0 at 10+0.1. If it wins, the same factors as
+  `--teacher-bucket-scale`, not both.
 
 ### SPSA checked against known answers
 

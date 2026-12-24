@@ -34,7 +34,6 @@ BY_HAND = {
     "SPSA tune of all": ("rejected", "adopted"),
     "Tracing single wrong moves": ("?", "measured"),
     "How good our move ordering is": ("?", "rejected"),
-    "Three questions behind": ("?", "open"),
     "Switches with nothing visible": ("?", "inconclusive"),
     "Two new searches written": ("?", "adopted"),
     "The same at `tm_soft` 85": ("?", "inconclusive"),

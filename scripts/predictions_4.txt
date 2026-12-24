@@ -1,0 +1,4 @@
+4. Before the first run of solve.py (nodes until a build settles on the right move). The measure is worth using only if
+   (a) the meaningless changes lie within +/- 0.15 doublings of each other,
+   (b) the build of match 1 (tt_beside=1, -4.3 +/- 7.2 Elo in 2,000 games) does not come out more than 0.10 doublings sooner.
+   If (b) fails the measure counts depth again and not strength, and is dropped.

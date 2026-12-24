@@ -191,12 +191,18 @@ and, for such a move, the board before and after it.
   not across the d/e line): the threat part stays valid. new = old - (piece
   part of the old board in the old bucket) + (piece part of the new board in
   the new bucket) + the move's threat changes, both piece parts from the
-  refresh cache. Bench: 48k such steps against 15k refreshes. Turning them
+  refresh cache. Past K, where no threat reaches, new is just the second
+  piece part. Bench: 48k such steps against 15k refreshes. Turning them
   into refreshes instead cost 1.5% nps.
 - **Mirror change** (or the root): rebuild = the refresh cache's piece part
   for this orientation (as before: only the pieces that differ from the
-  cached board) plus every active threat of the board (15-17 rows on
-  average). 1% of evaluated views.
+  cached board) plus every active threat of the board (12-17 rows on
+  average) and every pawn pair. The view is rebuilt at the ply of the king
+  move, from the position evaluated with the moves since then taken back,
+  and goes on from there ply by ply. Rebuilt where it is evaluated, it was
+  rebuilt again for every line through that king move whose plies the hash
+  table had scores for: 77% of the rebuilds. Now 0.8% of evaluated views
+  need one.
 - Null move: no changes; kings' squares copied.
 
 **One accumulator.** The threat rows are added into the piece

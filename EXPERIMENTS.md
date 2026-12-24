@@ -157,6 +157,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Three questions behind deleted rules, asked anew (2026-12-23) | `exp/unanswered`, `exp/hands` | adopted |
 | How deep the second look should be (2026-12-23) | `exp/plain-second` | rejected |
 | `improving` also when the static evaluation reaches beta | `test/improving-beta` | rejected |
+| After a fail low at the root, look only below the bound that failed (`exp/root-window`) |  | inconclusive |
 | Two changes to the window at the root (2026-12-21, the search of 0.2.9) | `test/asp-raise`, `test/asp-stable` | rejected |
 | SPSA tune of all search constants (`scripts/spsa.py`) | `search/tunables`, `tune/s029` | adopted |
 | `f_eval_hist` and `f_cutoff_cnt` as a pair |  | adopted |
@@ -400,6 +401,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Mixed evaluation: an outside net asked only in one kind of position |  | adopted |
 | Parts of Reckless's search taken out, alone and together, our net on both sides |  | measured |
 | The ruler beside the top five, and its limits |  | measured |
+| Is a bench rate fair to a wider or slower build? |  | measured |
 | Opening book v4: one side leads by 40 to 75 cp |  | adopted |
 | Fixed-node gains on the clock | `f_eval_hist`, `f_cutoff_cnt`, `f_cont_corr` | adopted |
 | Node clock (UCI `NodeTime`) |  | adopted |
@@ -991,6 +993,30 @@ marked *uncertain*.
   book v4, free lane run 50762723369, 4,000 games: **-3.82 +/- 5.13**
   (nElo -8.0 +/- 10.8), Ptnml [6, 448, 1141, 394, 11], LLR -4.31: H0.
 - Verdict: rejected. Code: branch `test/improving-beta` only.
+
+### After a fail low at the root, look only below the bound that failed (`exp/root-window`)
+
+- Date: 2026-12-23 and 24. Damián's agent; the author had seen no engine
+  source. Base: `22b96bd`.
+- Why: no number of the window at the root had a count behind it: half-width
+  9, plus score squared by 16,000, growing by half, beta in the middle after a
+  fail low, up to three plies less after a fail high.
+- Measured: 1,011 positions from 212 games with warm tables, up to 1.5M nodes
+  each. From depth 10 on the score moves by 4 centipawns in the median between
+  iterations, 90% within 15, much the same at every depth. Seven settings
+  mixed at random on 119 games: a narrower window saves only by searching
+  shallower after failing high; none of the other numbers beats today's.
+- 71% of the looks after a fail low come back at or above the bound that
+  failed. With that bound as the new upper one, iterations 12 to 22 need 5.1%
+  [3.7, 6.4] fewer nodes on 1,001 positions of other games. Stockfish does the
+  same at this place.
+- Games against the base: node clock 10+0.1, 4,000 games: +4.5 +/- 4.75, Ptnml
+  [4, 352, 1232, 412, 0]; 60+0.6, 2,000 games: +0.2 +/- 6.4; together +3.1
+  [-0.8, +6.9]. Bench had given it 2.9% too many nodes (rates come from whole
+  games since 2026-12-24): corrected, the first is about +1.7.
+- Verdict: inconclusive, not taken; the line was above zero at 95%, both
+  together. 5% fewer nodes to a depth are worth less than they look, again.
+- Code: `exp/root-window`.
 
 ### Two changes to the window at the root (2026-12-21, the search of 0.2.9)
 
@@ -4973,6 +4999,32 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | Cheaper pairs: narrower book, earlier resignation | about 8% (leads 45 to 105 cp) and about 6% (resign at 300 for four moves) | noted, not changed |
 | Nodes until a build settles on the right move, as a measure without games | meaningless changes lie 0.4 doublings apart; a build that won nothing in 2,000 games looks +0.23 +/- 0.33 doublings better | rejected as a measure |
 | What more nodes change in our moves (853 positions, 100,000 to 6,400,000 nodes) | four times the nodes change 31, 28 and 23% of the moves; about a quarter of the changes are for the worse at each step | a measurement |
+
+### Is a bench rate fair to a wider or slower build?
+
+- Date: 2026-12-24.
+- What and why: `NodeTime` came from `bench`, one process on an idle machine; games run four at once with
+  larger tables and longer searches. If a wide network suffers more there, matches favour it.
+- Measured: speed ratio of three pairs (log, %, 95% over machines). First table line: 12 machines, 5 kinds of
+  processor: bench alone; bench four at once; searches of 3M nodes at Hash 256 with a warm table, alone; the
+  same four at once. Last column: 10 other machines, about 200 games a pair at 60+0.6, all nodes counted.
+
+  | Pair | bench | bench x4 | long | long x4 | games |
+  |---|---|---|---|---|---|
+  | 0.3.0 / 0.2.9 | -0.7 +/- 4.8 | -2.8 +/- 6.4 | -6.5 +/- 4.4 | -7.5 +/- 6.5 | -4.7 +/- 4.4 |
+  | `pp1024g8s` / `n1024` | -1.3 +/- 0.3 | -1.5 +/- 0.8 | -4.1 +/- 0.6 | -4.5 +/- 0.7 | -4.0 +/- 0.5 |
+  | 22b96bd / 0.3.0 | -7.7 +/- 0.3 | -7.5 +/- 0.5 | -3.0 +/- 0.8 | -3.5 +/- 0.5 | -7.1 +/- 1.4 |
+
+- Result: the load costs a wide network at most 1% more, except 0.3.0 over 0.2.9 on the EPYC 7763 (6.5%).
+  What misleads is bench's small trees. 22b96bd takes more hash cuts out of them than 0.3.0 (evaluations a
+  node 0.516 against 0.492; in long searches 0.505 against 0.509). In games its clock rule spends less
+  time on endings, where nodes are cheap: at the same phase and score it reads -5.3 +/- 1.5, not -7.1.
+- Rejected: a rate from fixed 600,000 or 3M nodes on positions of our games, four boards at once, 45 s. Equal
+  builds read -0.1 +/- 0.5, but 22b96bd read -3.3 +/- 0.9 where its games on the same machines gave -7.1.
+- What it changes, at 60+0.6: 0.3.0's +64.5 was about 2.7 +/- 1.3 too high, the pawn pairs' result about 1.6
+  +/- 0.7 (2.3 +/- 1.0 at 10+0.1), 22b96bd's +4.9 stands.
+- Verdict: a measurement; whole games (`gha_match.py speed-ratio`) are the right way to take the rate.
+- Code: none; the step it was meant to replace is `gha_match.py speed-ratio`.
 
 ### Opening book v4: one side leads by 40 to 75 cp
 

@@ -70,7 +70,7 @@ pub fn parse_user_move(pos: &Position, input: &str) -> Result<Move, String> {
     let legal = pos.legal_moves();
     let legal = legal.as_slice();
     let lower = input.to_ascii_lowercase();
-    if let Some(&m) = legal.iter().find(|m| m.to_uci() == lower) {
+    if let Some(m) = pos.parse_move(&lower) {
         return Ok(m);
     }
     // A promotion typed without a piece means a queen.
@@ -263,7 +263,7 @@ pub fn run(args: &[String]) {
                 describe_score(result.score, engine.pos.stm),
                 result.nodes as f64 / 1e6
             );
-            played.push(result.best.to_uci());
+            played.push(engine.pos.uci(result.best, false));
             last = Some(result.best);
             engine.push_move(result.best);
             continue;
@@ -328,7 +328,7 @@ pub fn run(args: &[String]) {
                 }
                 match parse_user_move(&engine.pos, text) {
                     Ok(mv) => {
-                        played.push(mv.to_uci());
+                        played.push(engine.pos.uci(mv, false));
                         last = Some(mv);
                         engine.push_move(mv);
                     }

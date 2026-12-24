@@ -87,7 +87,7 @@ def side_file(path, n):
     assert len(s) == n, f"{path}.side has {len(s)} rows, expected {n}"
     nodes = s[:, 0:4].copy().view("<u4")[:, 0].astype(np.float64)
     ev = s[:, 4:6].copy().view("<i2")[:, 0].astype(np.int32)
-    return nodes, ev, s[:, 6].astype(np.int32), s[:, 7] != 0
+    return nodes, ev, s[:, 6].astype(np.int32), (s[:, 7] & 1) != 0
 
 
 def sig(x):

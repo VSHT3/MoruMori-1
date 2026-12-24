@@ -51,6 +51,7 @@ BY_HAND = {
     "... as target of a net from scratch": ("?", "measured"),
     "... from scratch, 768 wide": ("?", "rejected"),
     "A labeller: position plus": ("open", "adopted"),
+    "A labeller of attention": ("open", "measured"),
     "Result teachers": ("rejected", "adopted"),
     "The labeller's students with 8": ("rejected", "adopted"),
     "The last stage's recipe": ("open", "adopted"),
@@ -72,6 +73,7 @@ BY_HAND = {
     "The ruler beside the top five": ("?", "measured"),
     "Which clock separates": ("?", "adopted"),
     "Cheaper pairs": ("?", "measured"),
+    "What `labc` does to the scale": ("?", "measured"),
     "Format-3 evaluation speed": ("measured", "adopted"),
     "Threat inputs v2: engine": ("?", "adopted"),
 }

@@ -28,7 +28,11 @@ mod search;
 #[cfg(single)]
 mod single;
 #[cfg(test)]
+mod slow;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod chess960_tests;
 #[cfg(threats)]
 mod threats;
 mod tt;

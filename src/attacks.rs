@@ -1,10 +1,8 @@
-//! Attack tables. Leapers are compile-time constants; sliders use a table per
-//! square indexed by PEXT (BMI2, where it is fast) or our precomputed magic
-//! multipliers.
-
-// (The path spelled out, so that the programs in consoles/ find it too.)
-#[path = "attacks/factors.rs"]
-mod factors;
+//! Attack tables. Leapers are compile-time constants. Sliders are worked out
+//! line by line (the known "kindergarten bitboards"): their tables of 9 KB
+//! stay in the fastest cache, beside a network that fills the others. One
+//! lookup for all lines at once, by PEXT or magic multiplication, needs 840 KB
+//! and was slower on every processor measured.
 
 use crate::types::*;
 
@@ -33,12 +31,12 @@ static KING_ATT: [u64; 64] =
 static PAWN_ATT: [[u64; 64]; 2] = [leaper(&[(-1, 1), (1, 1)]), leaper(&[(-1, -1), (1, -1)])];
 
 /// Squares a slider reaches from each square on an empty board.
-const fn rays(dirs: &[(i32, i32); 4]) -> [u64; 64] {
+const fn rays(dirs: &[(i32, i32)]) -> [u64; 64] {
     let mut t = [0u64; 64];
     let mut sq = 0;
     while sq < 64 {
         let mut i = 0;
-        while i < 4 {
+        while i < dirs.len() {
             let (mut f, mut r) = ((sq & 7) as i32 + dirs[i].0, (sq >> 3) as i32 + dirs[i].1);
             while f >= 0 && f < 8 && r >= 0 && r < 8 {
                 t[sq] |= 1u64 << (r * 8 + f);
@@ -66,24 +64,6 @@ pub fn bishop_rays(sq: usize) -> u64 {
     unsafe { *BISHOP_RAYS.get_unchecked(sq) }
 }
 
-#[derive(Clone, Copy)]
-struct Magic {
-    mask: u64,
-    #[allow(dead_code)]
-    magic: u64,
-    #[allow(dead_code)]
-    shift: u32,
-    offset: usize,
-}
-
-const EMPTY_MAGIC: Magic = Magic { mask: 0, magic: 0, shift: 0, offset: 0 };
-const ROOK_SIZE: usize = 102_400;
-const BISHOP_SIZE: usize = 5_248;
-
-static mut ROOK_MAGICS: [Magic; 64] = [EMPTY_MAGIC; 64];
-static mut BISHOP_MAGICS: [Magic; 64] = [EMPTY_MAGIC; 64];
-static mut ROOK_TABLE: [u64; ROOK_SIZE] = [0; ROOK_SIZE];
-static mut BISHOP_TABLE: [u64; BISHOP_SIZE] = [0; BISHOP_SIZE];
 static mut BETWEEN: [[u64; 64]; 64] = [[0; 64]; 64];
 static mut LINE: [[u64; 64]; 64] = [[0; 64]; 64];
 
@@ -107,74 +87,60 @@ fn ray_attacks(sq: usize, occ: u64, dirs: &[(i32, i32); 4]) -> u64 {
     att
 }
 
-/// Whether the sliders are looked up by PEXT, decided once by `init`.
-#[cfg(target_feature = "bmi2")]
-static mut FAST_PEXT: bool = true;
-
-/// AMD's processors before Zen 3 (family 0x19) and Hygon's copies of them
-/// have PEXT, but take up to hundreds of cycles for it: magic multiplication
-/// is far faster there. `leaf0` and `leaf1` are what CPUID says of the maker
-/// (ebx) and the family (eax).
-#[cfg(target_feature = "bmi2")]
-fn fast_pext(leaf0: u32, leaf1: u32) -> bool {
-    let amd = [*b"Auth", *b"Hygo"].map(u32::from_le_bytes).contains(&leaf0);
-    let family = (leaf1 >> 8 & 15) + (leaf1 >> 20 & 0xFF);
-    !amd || family >= 0x19
-}
-
-#[inline(always)]
-fn index(m: &Magic, occ: u64) -> usize {
-    #[cfg(target_feature = "bmi2")]
-    {
-        if unsafe { FAST_PEXT } {
-            m.offset + unsafe { core::arch::x86_64::_pext_u64(occ, m.mask) } as usize
-        } else {
-            m.offset + ((occ & m.mask).wrapping_mul(m.magic) >> m.shift) as usize
-        }
-    }
-    #[cfg(not(target_feature = "bmi2"))]
-    {
-        m.offset + ((occ & m.mask).wrapping_mul(m.magic) >> m.shift) as usize
-    }
-}
-
-unsafe fn init_slider(table: *mut u64, magics: *mut Magic, dirs: &[(i32, i32); 4], factors: &[u64; 64]) {
-    let mut offset = 0;
-    for sq in 0..64 {
-        let edges = ((RANK_1 | RANK_8) & !(RANK_1 << (8 * rank_of(sq))))
-            | ((FILE_A | FILE_H) & !(FILE_A << file_of(sq)));
-        let mask = ray_attacks(sq, 0, dirs) & !edges;
-        let bits = mask.count_ones();
-        let size = 1usize << bits;
-
-        let m = Magic { mask, magic: factors[sq], shift: 64 - bits, offset };
-        // Fill directly, checking for harmful collisions if geometry changes.
-        let mut sub = 0u64;
-        loop {
-            let att = ray_attacks(sq, sub, dirs);
-            let slot = unsafe { &mut *table.add(index(&m, sub)) };
-            assert!(*slot == 0 || *slot == att, "slider collision on square {sq}");
-            *slot = att;
-            sub = sub.wrapping_sub(mask) & mask;
-            if sub == 0 {
-                break;
+/// Squares a slider on square `at` of a line of eight reaches, for the six
+/// inner squares' occupancy (the outer two stop it either way): as a byte
+/// repeated on every rank (`up` false), or on the A file (`up` true).
+const fn line_table(up: bool) -> [[u64; 64]; 8] {
+    let mut t = [[0; 64]; 8];
+    let mut i = 0;
+    while i < 8 * 64 {
+        let (at, occ) = (i / 64, (i % 64) << 1);
+        let mut to = 0;
+        while to < 8 {
+            let (lo, hi) = if to < at { (to, at) } else { (at, to) };
+            // The squares strictly between the two.
+            let between = (1usize << hi) - 1 & !((2 << lo) - 1);
+            if to != at && occ & between == 0 {
+                t[at][i % 64] |= if up { 1 << (8 * to) } else { FILE_A << to };
             }
+            to += 1;
         }
-        unsafe { *magics.add(sq) = m };
-        offset += size;
+        i += 1;
     }
+    t
 }
+static ROW: [[u64; 64]; 8] = line_table(false);
+static COLUMN: [[u64; 64]; 8] = line_table(true);
 
-/// Must run once before any slider lookup. Not thread-safe; call from main.
+/// The two diagonals through each square, without the square.
+static DIAGONALS: [[u64; 2]; 64] = {
+    let (rising, falling) = (rays(&[(1, 1), (-1, -1)]), rays(&[(1, -1), (-1, 1)]));
+    let mut t = [[0; 2]; 64];
+    let mut sq = 0;
+    while sq < 64 {
+        t[sq] = [rising[sq], falling[sq]];
+        sq += 1;
+    }
+    t
+};
+
+/// Multiplied by a set with at most one square on each file, brings the
+/// files b to g to the highest six bits.
+const FILES_UP: u64 = FILE_A << 1;
+/// The same for a set on the A file and its ranks 2 to 7.
+const RANKS_UP: u64 = {
+    let (mut m, mut rank) = (0, 1);
+    while rank < 7 {
+        m |= 1 << (57 + rank - 8 * rank);
+        rank += 1;
+    }
+    m
+};
+
+/// Must run once before `between` and `line` are asked. Not thread-safe; call
+/// from main.
 pub fn init() {
     unsafe {
-        #[cfg(target_feature = "bmi2")]
-        {
-            use core::arch::x86_64::__cpuid;
-            FAST_PEXT = fast_pext(__cpuid(0).ebx, __cpuid(1).eax);
-        }
-        init_slider((&raw mut ROOK_TABLE).cast(), (&raw mut ROOK_MAGICS).cast(), &ROOK_DIRS, &factors::ROOK_FACTORS);
-        init_slider((&raw mut BISHOP_TABLE).cast(), (&raw mut BISHOP_MAGICS).cast(), &BISHOP_DIRS, &factors::BISHOP_FACTORS);
         let between: *mut [u64; 64] = (&raw mut BETWEEN).cast();
         let line: *mut [u64; 64] = (&raw mut LINE).cast();
         for a in 0..64 {
@@ -210,16 +176,21 @@ pub fn king_attacks(sq: usize) -> u64 {
 }
 #[inline(always)]
 pub fn rook_attacks(sq: usize, occ: u64) -> u64 {
+    let (file, first) = (sq & 7, sq & 56);
     unsafe {
-        let m = &*(&raw const ROOK_MAGICS).cast::<Magic>().add(sq);
-        *(&raw const ROOK_TABLE).cast::<u64>().add(index(m, occ))
+        let along = occ >> (first | 1) & 63;
+        let up = (occ >> file & FILE_A).wrapping_mul(RANKS_UP) >> 58;
+        let row = *ROW.get_unchecked(file).get_unchecked(along as usize) as u8;
+        (row as u64) << first | *COLUMN.get_unchecked(first / 8).get_unchecked(up as usize) << file
     }
 }
 #[inline(always)]
 pub fn bishop_attacks(sq: usize, occ: u64) -> u64 {
     unsafe {
-        let m = &*(&raw const BISHOP_MAGICS).cast::<Magic>().add(sq);
-        *(&raw const BISHOP_TABLE).cast::<u64>().add(index(m, occ))
+        let row = ROW.get_unchecked(sq & 7);
+        let along = |line: u64| *row.get_unchecked(((occ & line).wrapping_mul(FILES_UP) >> 58) as usize) & line;
+        let [rising, falling] = *DIAGONALS.get_unchecked(sq);
+        along(rising) | along(falling)
     }
 }
 #[inline(always)]
@@ -246,4 +217,33 @@ pub fn between(a: usize, b: usize) -> u64 {
 #[inline(always)]
 pub fn line(a: usize, b: usize) -> u64 {
     unsafe { *(&raw const LINE).cast::<u64>().add(a * 64 + b) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every square, every occupancy of a slider's own lines, and other pieces
+    /// beside them.
+    #[test]
+    fn sliders_match_walking() {
+        let mut other = 0x9E37_79B9_7F4A_7C15u64;
+        for sq in 0..64 {
+            for (attacks, dirs) in [(rook_attacks as fn(usize, u64) -> u64, &ROOK_DIRS), (bishop_attacks, &BISHOP_DIRS)] {
+                let lines = ray_attacks(sq, 0, dirs);
+                let mut sub = 0u64;
+                loop {
+                    other ^= other << 13;
+                    other ^= other >> 7;
+                    other ^= other << 17;
+                    let occ = sub | other & !lines;
+                    assert_eq!(attacks(sq, occ), ray_attacks(sq, sub, dirs), "square {sq}, occupied {occ:#x}");
+                    sub = sub.wrapping_sub(lines) & lines;
+                    if sub == 0 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
 }

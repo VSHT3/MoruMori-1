@@ -50,4 +50,6 @@
 4. `MORUMORI_NET=<file>` (or `none`) picks the network for `bench`, `datagen`
    and `play`; under UCI use the `EvalFile` option.
 
-How our matches work: [docs/testing.md](docs/testing.md).
+The match scripts need [fastchess](https://github.com/Disservin/fastchess) on
+`PATH`. How our matches work: [docs/testing.md](docs/testing.md). Which source
+file holds what: [docs/how-it-works.md](docs/how-it-works.md#where-things-are).

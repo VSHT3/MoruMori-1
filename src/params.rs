@@ -587,20 +587,20 @@ params! {
     f_d_only_king = 0, 0, 1, 1.0;
     // A new main line keeps its ply where the hash table has no move only
     // because every move was searched to this depth and failed.
-    f_l_confirm = 0, 0, 1, 1.0;
+    f_v_confirm = 0, 0, 1, 1.0;
     // In check at the end of the main line all evasions are tried, not two
     // moves and no more quiets: the score found there is what the root reports.
-    f_l_evade = 0, 0, 1, 1.0;
+    f_v_evade = 0, 0, 1, 1.0;
     // The second and third move of a main-line node are never left out
     // unsearched: they are the first rivals of the line.
-    f_l_rival = 0, 0, 1, 1.0;
+    f_v_rival = 0, 0, 1, 1.0;
     // Along the main line the opponent's other moves are looked at a quarter
     // ply deeper and ours a quarter less: a reply missed there makes us play
     // the losing move, a better move of ours missed there only hides a gain.
-    f_l_theirs = 0, 0, 1, 1.0;
+    f_v_theirs = 0, 0, 1, 1.0;
     // Where the last quiet move of the main line threw the evaluation by more
     // than half a pawn, the line does not end there but goes on for one ply.
-    f_l_restless = 0, 0, 1, 1.0;
+    f_v_restless = 0, 0, 1, 1.0;
     // The last four moves of the game and the evaluations before them stand in
     // front of the root; where none is known, nothing had changed before it.
     f_g_past = 0, 0, 1, 1.0;

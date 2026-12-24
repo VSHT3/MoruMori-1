@@ -1738,7 +1738,7 @@ impl Worker {
                         let said = self.quiet_history(pos, mv, at) - 5000 * f_x_swing() - 5500 * f_x_surprise();
                         most += if said > 0 { 1 } else { -((said < -hist_spare()) as i32) };
                     }
-                    if !mv.is_noisy() && tried >= most && !(pv_node && f_l_evade() != 0) {
+                    if !mv.is_noisy() && tried >= most && !(pv_node && f_v_evade() != 0) {
                         break;
                     }
                 } else if f_x_qs_hash() == 0 || mv.is_noisy() || mv != tt_move {
@@ -1909,7 +1909,7 @@ impl Worker {
         cut_node: bool,
     ) -> i32 {
         if depth <= 0 {
-            if !(f_l_restless() != 0 && beta - alpha > 1 && self.restless(pos, ply)) {
+            if !(f_v_restless() != 0 && beta - alpha > 1 && self.restless(pos, ply)) {
                 return self.qsearch(pos, alpha, beta, ply, cut_node);
             }
             depth = 1;
@@ -2382,7 +2382,7 @@ impl Worker {
         let blind_ply = f_blind_ply() != 0 && f_z_blind_ply() == 0;
         if depth >= 4 && blind && (pv_node || cut_node && blind_ply) && !testing {
             // Without a move, but not unknown: all of them failed here.
-            let known = pv_node && f_l_confirm() != 0 && entry.is_some_and(|e| e.bound == BOUND_UPPER && e.depth >= depth - 1);
+            let known = pv_node && f_v_confirm() != 0 && entry.is_some_and(|e| e.bound == BOUND_UPPER && e.depth >= depth - 1);
             depth -= !known as i32;
         }
         // A variation node whose exact score is known from this depth already
@@ -2550,7 +2550,7 @@ impl Worker {
             }
             seen += 1;
             let quiet = !mv.is_noisy();
-            let prunable = prunable && !(pv_node && seen <= 3 && f_l_rival() != 0);
+            let prunable = prunable && !(pv_node && seen <= 3 && f_v_rival() != 0);
             // Captures searched before do not use up the count of the quiets:
             // they say nothing about how good the quiets are.
             let count = seen as i32 - f_c_count_quiets() * n_noisies as i32;
@@ -2827,7 +2827,7 @@ impl Worker {
                     let kept = eff_pv_share() * pv_node as i32 + eff_ttpv_share() * (former_pv && !pv_node) as i32;
                     spared -= spared * kept / 128;
                 }
-                if pv_node && !root && f_l_theirs() != 0 {
+                if pv_node && !root && f_v_theirs() != 0 {
                     spared += if ply & 1 == 1 { -PLY / 4 } else { PLY / 4 };
                 }
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())

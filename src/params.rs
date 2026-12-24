@@ -896,6 +896,9 @@ params! {
     // The evaluation goes to nothing as the fifty-move counter runs to 100, not
     // to three quarters: the results of 31,625 of our games fit that best.
     f_fade = 0, 0, 1;
+    // Half the way to one scale for all numbers of men, by the results of our
+    // own games: middlegame scores a little larger, endings smaller.
+    f_men = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

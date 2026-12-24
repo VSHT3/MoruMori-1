@@ -268,6 +268,9 @@ impl TT {
         prefetch(self.bucket(hash));
     }
 
+    const LOWER_SIDE: u64 = 0x1357_9BDF_0246_8ACE;
+    const UPPER_SIDE: u64 = 0xA5A5_5A5A_C3C3_3C3C;
+
     /// As good as empty for whoever asks from now on.
     pub fn forget(&self) {
         self.salt.store(0x5EED_1E55, Relaxed);
@@ -292,6 +295,42 @@ impl TT {
         None
     }
 
+    /// Measurement only: one side of the window in a slot of its own.
+    fn put_side(&self, hash: u64, score: i32, depth: i32, bound: u8) {
+        let age = self.age.load(Relaxed);
+        let bucket = self.bucket(hash);
+        let (mut slot, mut worst) = (&bucket.0[0], i32::MAX);
+        for e in &bucket.0 {
+            let data = e[1].load(Relaxed);
+            if data == 0 {
+                slot = e;
+                break;
+            }
+            if e[0].load(Relaxed) ^ data == hash {
+                let old = unpack(data);
+                let tighter = if bound == BOUND_LOWER { score > old.score } else { score < old.score };
+                if depth < old.depth && !tighter {
+                    return;
+                }
+                slot = e;
+                break;
+            }
+            let quality = (data >> 48 & 255) as i32 - 8 * (age.wrapping_sub((data >> 59) as u8) & AGE_MASK) as i32;
+            if quality < worst {
+                (slot, worst) = (e, quality);
+            }
+        }
+        let data = pack(Move::NONE, score, 0, depth, bound, false, age);
+        slot[0].store(hash ^ data, Relaxed);
+        slot[1].store(data, Relaxed);
+    }
+
+    /// Measurement only: some result once known settles the question.
+    pub fn once_known(&self, hash: u64, depth: i32, alpha: i32, beta: i32, ply: usize) -> bool {
+        self.probe(hash ^ TT::LOWER_SIDE, ply).is_some_and(|e| e.depth >= depth && e.score >= beta)
+            || self.probe(hash ^ TT::UPPER_SIDE, ply).is_some_and(|e| e.depth >= depth && e.score <= alpha)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn store(
         &self,
@@ -304,8 +343,13 @@ impl TT {
         pv: bool,
         ply: usize,
     ) {
-        if let Some(t) = &self.shadow {
-            t.store(hash, mv, score, eval, depth, bound, pv, ply);
+        if let Some(t) = &self.shadow && depth > 0 {
+            if bound & BOUND_LOWER != 0 {
+                t.put_side(hash ^ TT::LOWER_SIDE, score_to_tt(score, ply), depth, BOUND_LOWER);
+            }
+            if bound & BOUND_UPPER != 0 {
+                t.put_side(hash ^ TT::UPPER_SIDE, score_to_tt(score, ply), depth, BOUND_UPPER);
+            }
         }
         let hash = hash ^ self.salt.load(Relaxed);
         let age = self.age.load(Relaxed);

@@ -1291,6 +1291,8 @@ impl Worker {
         let flag = std::mem::replace(&mut self.c.flag[ply], before);
         if flag & 1 != 0 {
             self.c.end(LOST, start, self.nodes, depth, true);
+            let kind = OPEN_ + (flag >> 2) as usize;
+            self.c.end(kind, start, self.nodes, depth, true);
         }
         if flag & 2 != 0 {
             self.c.end(MARK, start, self.nodes, depth, v >= beta);
@@ -1370,9 +1372,14 @@ impl Worker {
                 _ => 2,
             };
             self.c.state[state][(depth as usize).min(D - 1)] += 1;
-            if state != 4 && self.sh.tt.shadow.as_ref().and_then(|t| t.probe(pos.table_key(), ply)).is_some_and(|e| settles(&e)) {
-                self.c.flag[ply] |= 1;
+            if state != 4
+                && pos.halfmove < 90
+                && self.sh.tt.shadow.as_ref().is_some_and(|t| t.once_known(pos.table_key(), depth, alpha, beta, ply))
+            {
+                let kind = [2, 2, 1, 0][state];
+                self.c.flag[ply] |= 1 | (kind as u8) << 2;
                 self.c.open[LOST] += 1;
+                self.c.open[OPEN_ + kind] += 1;
             }
             if former_pv && state != 4 {
                 self.c.flag[ply] |= 2;

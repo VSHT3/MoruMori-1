@@ -22,8 +22,13 @@ pub const PVRE: usize = 6; // open window after a zero one; hit: above alpha
 pub const QS: usize = 7;
 pub const LOST: usize = 8; // the large table knew the answer, ours no longer
 pub const MARK: usize = 9; // nodes marked as former variation (not PV)
-pub const KINDS: usize = 10;
-pub const NAMES: [&str; KINDS] = ["test", "null", "verify", "prob", "look", "second", "pvre", "qs", "lost", "mark"];
+pub const OPEN_: usize = 10; // LOST where our entry is deep enough but open,
+#[allow(dead_code)]
+pub const SHALLOW_: usize = 11; // too shallow,
+#[allow(dead_code)]
+pub const GONE_: usize = 12; // or not there
+pub const KINDS: usize = 13;
+pub const NAMES: [&str; KINDS] = ["test", "null", "verify", "prob", "look", "second", "pvre", "qs", "lost", "mark", "lopen", "lshal", "lgone"];
 
 unsafe extern "C" {
     pub fn fork() -> i32;

@@ -6,22 +6,22 @@
 ![Protocol](https://img.shields.io/badge/speaks-UCI-green)
 
 We are Damián and Alexander, two friends from Slovakia, and this is our chess
-engine. We started it on 14 December 2026, in Rust, from an empty folder. AI
-coding assistants help us with a lot of the work.
+engine. We started it on 14 December 2026, in Rust, from an empty folder. Most
+of the code is written with AI coding assistants.
 
-We never showed it how people play. It has played millions of games against
-itself and learned from those. We want to see it at the top of the
-[CCRL](https://computerchess.org.uk/ccrl/404/) rating list one day.
+Its neural network is trained only on games the engine plays against itself, so
+no human games and no games of other engines go into it. We want to reach the
+top of the [CCRL](https://computerchess.org.uk/ccrl/404/) rating list one day.
 
 ## How good is it?
 
-We let version 0.3.0 play 1,620 games against five of the strongest engines we
-could find: PlentyChess, Reckless, Viridithas, Obsidian and Stormphrax. It lost
-more games than it won, and most were draws. By our own math that makes it
-about **3709** on the CCRL Blitz list. CCRL has not tested this version yet.
+We tested version 0.3.0 in 1,620 games against five of the strongest engines we
+could find: PlentyChess, Reckless, Viridithas, Obsidian and Stormphrax. It won
+172, drew 1,049 and lost 399. From that score we get a rating of about **3709**
+on the CCRL Blitz list. CCRL has not tested this version yet.
 
-Our previous version was three days older. Against that one it won 360 games,
-drew 473 and lost 175.
+Against 0.2.9, released three days earlier, it won 360 games, drew 473 and lost
+175.
 
 ## Play against it
 
@@ -47,30 +47,30 @@ Chess or Arena. [All commands and options](docs/using.md)
 
 ## How it works
 
-On one core of a laptop it looks at about a million positions a second and
-spends most of them on the moves that look best so far. A small neural network
-tells it who stands better in each position and by how much.
+On one core of a laptop the engine searches about a million positions a second.
+A small neural network gives each position a score, and the search goes deeper
+into the moves that score best.
 
-We did not invent all of this ourselves. Many of its ideas come from other
+The first network was trained on games played with a simple evaluation we wrote
+by hand. Later networks were trained on games of later versions.
+[The longer version](docs/how-it-works.md)
+
+We did not invent all of this ourselves. Many of the ideas come from other
 open-source engines, among them Stockfish, Reckless, Obsidian, Alexandria,
 PlentyChess, Viridithas and Stormphrax.
 
-We wrote a simple evaluation by hand for its very first games. The network
-learned from those, played better games, and has been learning from its own
-games ever since. [The longer version](docs/how-it-works.md)
-
 ## Our two rules
 
-1. **We build it ourselves.** We read a lot about other engines and take ideas
-   from anywhere. The code and the networks have to be ours, and it learns only
-   from its own games.
-2. **A change has to win.** We let the new version play the old one, usually for
-   thousands of games. Most of our ideas lose. We write those down too.
+1. **We build it ourselves.** We read a lot about other engines and use ideas
+   from them. The code and the networks have to be our own, and training uses
+   only the engine's own games.
+2. **A change has to win.** The new version plays the old one, usually for
+   thousands of games. Most changes fail, and we write those down too.
 
 ## Lend us a computer
 
-We can always use more games. If you have a computer with nothing to do, it can
-play some for us, on macOS, Linux or Windows (inside WSL):
+We always need more games. If you have a spare computer, it can play some for
+us, on macOS, Linux or Windows (inside WSL):
 
 ```
 curl -fsSLO https://raw.githubusercontent.com/VSHT3/MoruMori-1/main/scripts/volunteer.sh
@@ -78,9 +78,9 @@ bash volunteer.sh setup yourname
 bash ~/morumori-volunteer/volunteer.sh start 8h
 ```
 
-Your own work always goes first, it pauses on battery, and it sends nothing by
-itself. When you are done, `bash ~/morumori-volunteer/volunteer.sh pack` makes
-one file for you to send us. Thank you!
+The script runs at low priority, pauses on battery and uploads nothing. When you
+are done, `bash ~/morumori-volunteer/volunteer.sh pack` makes one file for you to
+send us. Thank you!
 
 ## Read more
 

@@ -436,6 +436,33 @@ fn chances_beside_the_score() {
     assert!(last("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")[1] > 500);
 }
 
+/// `AvoidDraws` and `KeepPieces` change the game while they are set, leave
+/// nothing behind, and are no part of an analysis; a drawn position is still
+/// shown as 0.
+#[test]
+fn a_will_to_win() {
+    let mut app = App::start();
+    let set = |avoid: i32, keep: i32| format!("setoption name AvoidDraws value {avoid}\nsetoption name KeepPieces value {keep}\n");
+    let think = "ucinewgame\nposition fen r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2PBPN2/PP1N1PPP/R1BQ1RK1 w - - 0 8\ngo depth 9";
+    let heard = |lines: Vec<String>| -> Vec<(i64, i64, String)> {
+        let infos = lines.iter().filter(|l| l.starts_with("info depth"));
+        infos.map(|l| (worth(l), number(l, "nodes"), first_move(l).to_string())).collect()
+    };
+    let plain = heard(app.ask(think, "bestmove"));
+    let willing = heard(app.ask(&(set(20, 30) + think), "bestmove"));
+    assert_ne!(plain, willing);
+    // The analysis of the same position is the plain one.
+    app.send(&think.replace("go depth 9", "go infinite depth 9"));
+    pause(500);
+    assert_eq!(plain, heard(app.ask("stop", "bestmove")));
+    assert_eq!(plain, heard(app.ask(&(set(0, 0) + think), "bestmove")));
+    let drawn = "position fen 8/8/8/8/8/4k3/8/4K1N1 w - - 0 1\ngo depth 5";
+    let lines = app.ask(&(set(50, 50) + drawn), "bestmove");
+    assert_eq!(worth(&lines[lines.len() - 2]), 0);
+    let lines = app.ask("setoption name AvoidDraws value many\nposition startpos\ngo depth 3", "bestmove");
+    assert!(lines[0].starts_with("info string unknown option or bad value"), "{lines:?}");
+}
+
 /// What an impatient app sends: a stop right after the start, a new game or
 /// an option in the middle of a search. Every search is answered once, and
 /// the engine goes on.

@@ -28,6 +28,8 @@ const DEFAULT_OVERHEAD: u64 = 30;
 
 /// The most legal moves a position can have.
 const MOST_LINES: usize = 218;
+/// The most that `AvoidDraws` and `KeepPieces` can be set to, in centipawns.
+const MOST_WILL: i32 = 100;
 
 pub struct Engine {
     pub pos: Position,
@@ -59,6 +61,9 @@ pub struct Engine {
     multi_pv: usize,
     /// Show the chances to win, draw and lose (UCI `UCI_ShowWDL`).
     show_wdl: bool,
+    /// UCI `AvoidDraws` and `KeepPieces`: see `Limits`.
+    avoid_draws: i32,
+    keep_pieces: i32,
 }
 
 impl Engine {
@@ -83,6 +88,8 @@ impl Engine {
             running: None,
             multi_pv: 1,
             show_wdl: false,
+            avoid_draws: 0,
+            keep_pieces: 0,
         }
     }
 
@@ -207,6 +214,10 @@ impl Engine {
         *self.shared.hit.lock().unwrap() = None;
         limits.multi_pv = self.multi_pv;
         limits.show_wdl = self.show_wdl;
+        // For games: who analyses wants the truth, for both sides alike.
+        if !limits.infinite {
+            (limits.avoid_draws, limits.keep_pieces) = (self.avoid_draws, self.keep_pieces);
+        }
         let clock = self.node_clock(&mut limits);
         if clock.is_none() {
             self.gui.go(&self.pos, &mut limits);
@@ -515,6 +526,8 @@ pub fn run() {
                 println!("option name MultiPV type spin default 1 min 1 max {MOST_LINES}");
                 println!("option name Ponder type check default false");
                 println!("option name UCI_ShowWDL type check default false");
+                println!("option name AvoidDraws type spin default 0 min -{MOST_WILL} max {MOST_WILL}");
+                println!("option name KeepPieces type spin default 0 min -{MOST_WILL} max {MOST_WILL}");
                 println!("option name EvalFile type string default <built-in>");
                 println!("option name NodeTime type spin default 0 min 0 max 100000");
                 #[cfg(feature = "tune")]
@@ -550,6 +563,12 @@ pub fn run() {
                 }
                 if name == "evalfile" {
                     engine.load_network(&value);
+                    continue;
+                }
+                // For the next search, like `MultiPV`.
+                if let ("avoiddraws" | "keeppieces", Ok(v)) = (name.as_str(), value.parse::<i32>()) {
+                    let v = v.clamp(-MOST_WILL, MOST_WILL);
+                    *(if name == "avoiddraws" { &mut engine.avoid_draws } else { &mut engine.keep_pieces }) = v;
                     continue;
                 }
                 #[cfg(feature = "tune")]

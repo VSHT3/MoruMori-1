@@ -406,7 +406,7 @@ params! {
 
     // Counting only: every leaf is searched this many plies deeper, uncharged; its
     // answer is thrown away (1 in free_drop) and quiescence answers as always.
-    free_leaf = 0, 0, 8;
+    free_leaf = 1, 0, 8;
     free_drop = 0, 0, 1;
 
     // A leaf whose evaluation lies this little below beta, or above it, gets a ply more.

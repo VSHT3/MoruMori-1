@@ -449,6 +449,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | AVX-512 kernels (`speed/avx512`) |  | adopted |
 | Move picking and feature indexing |  | adopted |
 | Profile-guided builds (`scripts/pgo.sh`) |  | inconclusive |
+| The recipe of the Windows file (`scripts/recipes.py`) |  | adopted |
+| Search speed for 0.3.1: waiting for the hash table (`speed/search-031`) | `speed/search-031-rejected` | adopted |
 | NEON output layer and hash prefetch on ARM |  | adopted |
 | Fused accumulator update and output layer |  | adopted |
 | x86 output layer (VNNI, four sums), clamp by packing, refresh in register tiles |  | adopted |
@@ -5906,6 +5908,68 @@ node count unchanged unless noted.
   Windows build is profile-guided (`c88620b`).
 - Code: `5a991c9`.
 - To extend: measure on idle Nimue, then a clock match (our to-do list).
+
+### The recipe of the Windows file (`scripts/recipes.py`)
+
+- Date: 2026-12-24. Damián's agent.
+- Why: the rating lists play this file, and the worth of its profile had
+  been measured as anything from -1.5% to +5.9%, never with this network.
+- Measured: 18 windows-2022 runners (EPYC 7763, 9V74, 9V45, Xeon 8573C,
+  6973P-C), builds in turns on one CPU, 30 and 40 rounds, two sources;
+  bench 13 / long searches with 256 MB, bench 1475985 throughout. Without a
+  profile -2.1 +/- 0.7 / -1.8 +/- 0.7% and -2.5 +/- 0.8 / -2.4 +/- 0.7%. A
+  profile made on a machine with AVX-VNNI costs EPYC 7763 and 9V74, which
+  have none, 1.3 to 2.0% in bench (both sources); one made without it, or
+  with both, is level everywhere. More than half of the runners have it.
+- Tried and dropped: a profile from game-like searches (-0.4 / +0.1%);
+  inlining limits 100 and 1000, branches within 32 bytes, aligned blocks,
+  cmov kept, cold code not shrunk, tuning for Alder Lake (none beyond
+  +0.4%); tuning for Zen 4, +0.6 / +0.6% on the first source, +0.3 +/- 0.5
+  / +0.3 +/- 0.3% on the second. The same code realigned moves one kind of
+  processor by up to 1.6%.
+- Windows itself: about 2.7% slower than Linux on EPYC 7763 (different
+  machines). Small pages cost Linux 2.4 / 3.9%; ten vector registers saved
+  by every function that uses them made `Picker::next` 10% slower; stack
+  probes 0.25%; timer and copies nothing visible.
+- Learned: compare versions by the long search, not by bench: 0.3.0 is
+  5.7% ahead of the candidate for 0.3.1 in one and 0.5 +/- 1.4% in the other.
+- Verdict: adopted: the profile stays and now comes from an emulated Haswell
+  and an emulated Alder Lake, whatever the runner is. No compiler flag.
+- Code: `2847238`, `1e531e3`, both on `next/0.3.1-b`.
+
+### Search speed for 0.3.1: waiting for the hash table (`speed/search-031`)
+
+- Date: 2026-12-24. Damián's agent.
+- What: the same tree with less waiting. v0.3.0 to the 0.3.1 candidate lost 6
+  to 8% of the nodes a second on x86; this looks for it outside the network.
+  By our sampler the network takes 46% (Xeon 6973P) to 55% (EPYC 7763) of the
+  time; waiting for the hash probe alone 6.5% on a Xeon 6975P, 1.6% on a 7763.
+- Measured: builds alternated on one core of GitHub's runners, 25 to 60 rounds,
+  5 to 8 runners a run; +/- is 95% over runners. Bench 1475985 throughout.
+
+  | Step | bench | 256 MB hash |
+  |---|---|---|
+  | a move changes each hash once | +0.6 +/- 0.4% | |
+  | picker generates outside `next`, one generator per half | median +1.4%, one runner -7% | |
+  | a capture's hash entry before its exchange | +0.4% | +1.1% |
+  | histories in one allocation, huge pages on Linux | +1.0% | +0.1% |
+  | next move's hash entry while this one is searched | +0.5 +/- 1.0% | +2.1 +/- 0.3% |
+  | **sum** | **+2.6 +/- 0.9%** | **+2.7 +/- 0.9%** |
+
+  Xeon 6975P: 3.2% fewer cycles a node, as many instructions. Not measured on
+  an M2.
+- Rejected: legality at a glance, exchanges answered from the attack maps, the
+  correction tables' prefetch on ARM (nothing certain on x86); prefetch of the
+  quiet histories (median -0.7%); the hash move's child before the evaluation
+  (-0.6%); the next move's entry in quiescence too (+0.2 +/- 0.3%) or already
+  at the first move (uneven on bench); rare parts out of line (-0.3%).
+- Counted: the test for a repetition at hand reaches its table 0.007 times a
+  node: nothing to win there.
+- Learned: an M2 does not predict x86, and bench's 16 MB hash hides much of
+  what the table costs in a game: measure prefetches with a large one.
+- Verdict: adopted.
+- Code: `6e1fc4d`, `d10b4c5`, `d664e14`, `8feee01`, `8522ab7`; the first three
+  rejected steps are on `speed/search-031-rejected`.
 
 ### NEON output layer and hash prefetch on ARM
 

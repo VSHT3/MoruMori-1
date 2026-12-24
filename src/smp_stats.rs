@@ -161,14 +161,25 @@ pub fn run(args: &[String]) {
     let mut workers: Vec<_> = (0..threads).map(|i| Worker::new(i, sh.clone())).collect();
     let run = || {
         for (i, line) in text.lines().enumerate().skip(from).step_by(step) {
-            let pos = Position::from_fen(line).expect("position");
             sh.tt.clear();
             for w in &mut workers {
                 w.clear();
-                w.log = Log { on: log, ..Default::default() };
-                w.keys.clear();
             }
-            sh.stop.store(false, std::sync::atomic::Ordering::Relaxed);
+            // Earlier positions of the game come first, separated by `;`:
+            // they are searched too, to fill the tables as in a game.
+            let mut pos = Position::startpos();
+            let mut parts = line.split(';').peekable();
+            while let Some(fen) = parts.next() {
+                pos = Position::from_fen(fen).expect("position");
+                for w in &mut workers {
+                    w.log = Log { on: log && parts.peek().is_none(), ..Default::default() };
+                    w.keys.clear();
+                }
+                sh.stop.store(false, std::sync::atomic::Ordering::Relaxed);
+                if parts.peek().is_some() {
+                    search::go(&mut workers, &pos, &limits, |_| ());
+                }
+            }
             let start = std::time::Instant::now();
             let r = search::go(&mut workers, &pos, &limits, |_| ());
             let us = start.elapsed().as_micros();

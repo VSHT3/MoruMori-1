@@ -2062,7 +2062,7 @@ impl Worker {
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
         wipe(self.hist.low);
         self.null_floor = 0;
-        if hist_keep() < 100 {
+        if hist_keep() < 100 && (main || f_smp_share() & 8 == 0) {
             for e in self.hist.main {
                 e.store((e.load(Relaxed) as i32 * hist_keep() / 100) as i16, Relaxed);
             }

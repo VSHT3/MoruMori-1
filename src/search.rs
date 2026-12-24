@@ -2031,6 +2031,11 @@ impl Worker {
                     if let Some(e) = child {
                         if e.bound & BOUND_UPPER != 0 && -e.score > alpha {
                             spared -= eff_child_good();
+                            // Two in three of these beat alpha, of the others one in
+                            // thirty: the reduced look would be searched for nothing.
+                            if f_rhash_sure() != 0 {
+                                spared = spared.min(0);
+                            }
                         } else if e.bound & BOUND_LOWER != 0 && -e.score <= alpha {
                             spared += eff_child_bad();
                         }

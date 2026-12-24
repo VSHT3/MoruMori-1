@@ -383,6 +383,8 @@ params! {
     f_rhash_draw = 0, 0, 1, 1.0;
     // A cut by the null move is told to the table, at the depth it was tested.
     f_rhash_null = 0, 0, 1, 1.0;
+    // A move to a position known to be good for us is not searched reduced.
+    f_rhash_sure = 0, 0, 1, 1.0;
 }
 
 #[cfg(feature = "tune")]

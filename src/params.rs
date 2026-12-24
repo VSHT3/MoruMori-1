@@ -914,6 +914,21 @@ params! {
     // the more so with few pieces: by the results of our own games such a lead is
     // worth less than its number says, whatever the fifty-move counter shows.
     f_locked = 0, 0, 1;
+    // ----- Where our own games answer another way than the evaluation (ErrorReader) -----
+    // Counted on 614,000 quiet positions of our own self-play, results against the
+    // bundled network, both in the engine's centipawns; no outside engine had a say.
+    // The side to move gets 6 centipawns less: the network makes too much of being
+    // on move (by 6.3 +/- 0.4, the same in both sets of games).
+    f_e_tempo = 0, 0, 1;
+    // The side that is the exchange up, a rook for a bishop or knight with the other
+    // pieces equal in number whatever the pawns, gets 14 centipawns more: that much
+    // the network misses (16.1 +/- 2.7; 14.6 +/- 2.8 where it says less than 200).
+    f_e_exchange = 0, 0, 1;
+    // A lead is worth more with the queens off (10.4% +/- 1.5) and with all pawns
+    // on one wing (16.4% +/- 2.3), less with every passed pawn of either side
+    // (3.5% +/- 0.6), beside other positions with as many men. With `f_locked` on
+    // the figures are 10.8, 16.0 and 3.8, so the two multiply and can be told apart.
+    f_e_lead = 0, 0, 1;
     // ----- Variants after the first night: the best rules taken further -----
     // As `f_t_near_hash` in quiescence, but up to 20 centipawns from the window
     // (first: 10), ...

@@ -411,6 +411,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Records drawn from the nodes the search evaluates (`datagen ... treenodes N`, branch `data/tree-nodes`) |  | open |
 | The rows of 0.2.8 to 0.3.0 read again beside 290,000 positions our search evaluates in real games |  | measured |
 | Games that start in the middle (19 to 20 men on average) for a third of the rows (`hl-midB` against |  | rejected |
+| More nodes, more rows, results or exact tables for the endings (`datagen ... spend`) |  | rejected |
 | Depth pilot: 5,000 against 1,250 nodes at equal positions |  | adopted |
 | More data |  | adopted |
 | Self-improvement loop (`scripts/loop.sh`) |  | adopted |
@@ -433,6 +434,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Autopsy of the self-play data (2026-12-22) | `data/tree-nodes` | measured |
 | What the search evaluates beside what we train on (2026-12-24) |  | measured |
 | Side positions by the men on the board, and games won at 600 (v030c) |  | open |
+| Nodes, rows and results for endings: the labels are not what is missing (2026-12-24) | `experiment/node-shares` | rejected |
 | Does the result still depend on structure once the score is known? (2026-12-22) |  | measured |
 | Rejected breaks in locked positions, played on (2026-12-24) |  | rejected |
 
@@ -5626,6 +5628,7 @@ volume.
 | The rows of 0.2.8 to 0.3.0 read again beside 290,000 positions our search evaluates in real games | the search has 21 to 32 men in 55% of its evaluations by clock time, the rows in 38%; variety, labels and v030b itself sound | a diagnosis |
 | Side positions by the men on the board, games won at 600 (`datagen ... sibmen 250 600 1000 win 600`, generation v030c) | rows with 21 to 32 men 38% -> 52%, labels level, rows a CPU second 0.99 (x86) and 0.95 (ARM) of v030b's; the mixture in training +6.8 +/- 5.1 and -6.4 +/- 11.0 in two seeds | the generator since 2026-12-24; its worth in Elo is open |
 | Games that start in the middle (19 to 20 men on average) for a third of the rows (`hl-midB` against `hl-midA`, two seeds, 2026-12-24) | -12.2 +/- 7.4 and -12.3 +/- 7.3 (25,000 nodes, 4,000 games each), at equal rows, small form | rejected |
+| More nodes, more rows, results or exact tables for the endings (`datagen ... spend`) | ten times the nodes below 15 men costs 3.7 times the time; the best sharing-out by men and score takes 2% off the label error; what a net can learn from the labels hardly changes | rejected by count, no match |
 
 ### Depth pilot: 5,000 against 1,250 nodes at equal positions
 
@@ -6152,6 +6155,79 @@ volume.
   then the same bytes as v0.3.0; bench 1493920).
 - To extend: `h7summ`. Not tested alone:
   `win 600`, and the generator's milder mixture (52%).
+
+### Nodes, rows and results for endings: the labels are not what is missing (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent (EndLabels). Counts only, no training, no
+  match. Only our own engine, networks and games.
+- What and why: our networks are weakest below 25 men. Would better labels
+  there cure it: more nodes, more such rows, the result instead of the score,
+  or exact tables of our own for few men?
+- Measured: 102,000 positions of 29,000 matches of ours (about 400,000 nodes a
+  move), up to 60,000 of them used. The generator v031d (`data/v031d`, net
+  `pp1024g8ds`) searches them at 900 to 36,000 nodes, or plays on from them.
+  The judge is how the strong game went on: its result, and its scores 12 to 24
+  plies later. Error squared, in winning chances, x1e-5, every source with a
+  factor by men; 95% by game.
+- **Nodes.** Error of the own score against the later strong score, and time:
+
+  | Men | 2-7 | 8-14 | 15-24 | 25+ |
+  |---|---|---|---|---|
+  | Share of the game searches' time | 8% | 23% | 34% | 36% |
+  | Error at 3,600 nodes | 471 | 884 | 1,311 | 957 |
+  | at 36,000 | 256 | 582 | 893 | 766 |
+  | Time of all game searches, if only these get ten times the nodes | x1.7 | x3.0 | x4.1 | x4.2 |
+  | Error of all rows then, 985 today | 969 | 921 | 868 | 920 |
+
+  Twice the nodes for every search: 873. The best sharing-out of today's time
+  by men and by the last score (level, open, won): 966, by a fit over five
+  budgets. `spend` does that, off by default and then the same bytes.
+- **What a net could take from it.** A pupil in the small (a line over the
+  static answers of 15 nets of ours and some kinds of ending, for each phase)
+  learns from one label on four fifths of the games and is read on the rest.
+  Error against the strong results, minus the pupil of the 3,600-node label:
+
+  | Taught by | 2-7 | 8-14 | 15-24 |
+  |---|---|---|---|
+  | 36,000 nodes | -24 +/- 4 | -15 +/- 3 | -12 +/- 4 |
+  | the strong results themselves | -47 +/- 13 | -43 +/- 9 | -43 +/- 12 |
+  | nothing: `pp1024g8ds` as it is | +116 +/- 25 | +197 +/- 28 | +184 +/- 30 |
+
+  So the labels hold most of it, and the network does not take it from them.
+- **The result.** 11,478 positions played on at 3,600 nodes. Below 15 men a
+  pupil taught by the result alone is level with one taught by today's target
+  (-9 +/- 23 and -4 +/- 13); above it is worse (+77 +/- 29, +544 +/- 152).
+  Any weight does in endings, none gains. Results of endings played at ten
+  times the nodes: not measured.
+- **Look-ahead.** Decay 0.8 without the result is 18% nearer to the later
+  strong score than today's target (0.9, 10% result; -179 +/- 22 of 991), but
+  its pupil is no better (-9 +/- 6): it saves noise and brings no knowledge.
+- **More such rows.** The games from the middle that lost 12 twice (`hl-midB`)
+  were an ending test: 77% of their rows had 13 men or fewer, ordinary rows of
+  that day 41%, v031d 26%.
+- **Tables of our own.** Written from nothing, all 30 endings of four men in
+  79 seconds on six threads. 6.3% of v031d's games come there; 0.17% of those
+  carry a wrong result. Pawn endings with five men or fewer are 0.10% of the
+  trained rows. Tables of five men were not built.
+- Why the network does not take it, read on 2.2 million newer rows: teaching
+  only the last layers again with a loss at K = 110 (`jp-headL`) took off 127
+  below 8 men and 69 at 8 to 14, and played +1.7 +/- 5.1. Fewer ending rows
+  (`h7pm`) cost 106 and 62, and played +6.8 and -6.4 in two seeds. Error in
+  endings is easily moved, and games have not paid for it so far.
+- Found on the way: a static label for up to 25 men from our nets together,
+  with a factor for kinds of ending, fitted to the results of 347,000
+  self-play games. A lead is worth 34 to 56% less in a pawn ending than the
+  nets say, 7 to 15% less with a passed pawn on the sixth or seventh rank.
+  Against the mean of four nets it reads -72 +/- 20, -100 +/- 17 and -74 +/- 16
+  on results, but +18 +/- 8 (worse) between the moves of one ending. Not
+  trained.
+- Verdict: rejected: neither more nodes nor more rows nor tables for the
+  endings.
+- What it cannot do: the judge is our own engine at a hundred times the nodes;
+  what that does not know either is invisible here. The pupil is a line over
+  nets we have, not a trained network.
+- Code: `experiment/node-shares` (`datagen ... spend`, `exam`,
+  `scripts/endings.rs`).
 
 ### Does the result still depend on structure once the score is known? (2026-12-22)
 

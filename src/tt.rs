@@ -105,6 +105,9 @@ impl Drop for Table {
 pub struct TT {
     buckets: Table,
     age: AtomicU8,
+    /// A result that is this many plies shallower does not replace one of the
+    /// same search.
+    pub keep: i32,
 }
 
 #[derive(Clone, Copy)]
@@ -197,7 +200,7 @@ impl TT {
             let small = 64 * 1024 * 1024 / std::mem::size_of::<Bucket>();
             Table::new(small).expect("no memory for the hash table")
         });
-        TT { buckets, age: AtomicU8::new(0) }
+        TT { buckets, age: AtomicU8::new(0), keep: 4 }
     }
 
     /// Empties the table. Must not run while a search uses it.
@@ -307,7 +310,7 @@ impl TT {
                 }
                 // Keep a deeper result for the same position from this search,
                 // but still remember the newer best move.
-                if bound != BOUND_EXACT && old_age == age && depth + 4 + 2 * pv as i32 <= old.depth
+                if bound != BOUND_EXACT && old_age == age && depth + self.keep + 2 * pv as i32 <= old.depth
                 {
                     if mv != old.mv {
                         let patched = (data & !0xFFFF) | mv.0 as u64;

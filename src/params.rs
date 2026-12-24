@@ -318,6 +318,9 @@ params! {
     // until the others are done.
     f_smp_wait = 0, 0, 1;
     smp_wait_depth = 4, 1, 20;
+    // With several threads, how much shallower a result must be not to
+    // replace a deeper one of the same position and search.
+    smp_keep = 4, 0, 8;
     // Each thread rounds fractions of a ply by a draw of its own.
     f_smp_dither = 0, 0, 1;
     f_killer = 1, 0, 1;

@@ -95,7 +95,7 @@ pub struct Shared {
 impl Shared {
     pub fn new(hash_mb: usize, threads: usize) -> Arc<Shared> {
         Arc::new(Shared {
-            tt: TT::new(hash_mb),
+            tt: TT { keep: if threads > 1 { smp_keep() } else { 4 }, ..TT::new(hash_mb) },
             stop: AtomicBool::new(false),
             nodes: (0..threads).map(|_| AtomicU64::new(0)).collect(),
             common: (threads > 1 && f_smp_share() != 0).then(|| Histories::new().into()),
@@ -1190,7 +1190,7 @@ impl Worker {
             }
         }
         #[cfg(feature = "smp-stats")]
-        self.log.visit(pos.table_key(), 0, self.nodes);
+        self.log.visit(pos.table_key(), 0, self.nodes, pv_node, &entry);
 
         let (raw_eval, static_eval);
         let mut best;
@@ -1417,7 +1417,7 @@ impl Worker {
         }
         #[cfg(feature = "smp-stats")]
         if !testing {
-            self.log.visit(pos.table_key(), depth, self.nodes);
+            self.log.visit(pos.table_key(), depth, self.nodes, pv_node, &entry);
         }
 
         // ----- Where the node stands -----

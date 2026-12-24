@@ -21,6 +21,9 @@ pub struct Visit {
     to: u32,
     depth: u8,
     thread: u8,
+    /// Why the hash table did not answer: 0 a principal-variation node, 1 the
+    /// bound says nothing of this window, 2 the entry is shallower, 3 none.
+    why: u8,
 }
 
 /// What a thread notes down as it searches.
@@ -40,9 +43,16 @@ pub struct Log {
 
 impl Log {
     #[inline(always)]
-    pub fn visit(&mut self, key: u64, depth: i32, now: u64) {
+    pub fn visit(&mut self, key: u64, depth: i32, now: u64, pv: bool, entry: &Option<crate::tt::TTEntry>) {
         if self.on {
-            self.visits.push(Visit { key, from: now as u32, to: 0, depth: depth.min(255) as u8, thread: 0 });
+            let why = match entry {
+                _ if pv => 0,
+                Some(e) if e.bound == crate::tt::BOUND_NONE => 3,
+                Some(e) if e.depth >= depth => 1,
+                Some(_) => 2,
+                None => 3,
+            };
+            self.visits.push(Visit { key, from: now as u32, to: 0, depth: depth.min(255) as u8, thread: 0, why });
         }
     }
 
@@ -72,8 +82,10 @@ impl Log {
 }
 
 /// Visits of all threads by class (new, own, at once, after another) for
-/// quiescence, depth 1 to 3, and 4 or more.
-fn sort_visits(workers: &mut [Worker]) -> [[u64; 4]; 3] {
+/// quiescence, depth 1 to 3, and 4 or more; and why the table did not answer
+/// the last two classes at depth 4 or more.
+fn sort_visits(workers: &mut [Worker]) -> ([[u64; 4]; 3], [[u64; 4]; 2]) {
+    let mut whys = [[0; 4]; 2];
     let mut all = Vec::with_capacity(workers.iter().map(|w| w.log.visits.len()).sum());
     for (i, w) in workers.iter_mut().enumerate() {
         all.extend(w.log.visits.iter().map(|v| Visit { thread: i as u8, to: v.to.max(v.from), ..*v }));
@@ -98,9 +110,12 @@ fn sort_visits(workers: &mut [Worker]) -> [[u64; 4]; 3] {
             }
             let class = if own { 1 } else if now { 2 } else if done { 3 } else { 0 };
             count[match v.depth { 0 => 0, 1..=3 => 1, _ => 2 }][class] += 1;
+            if v.depth >= 4 && (class == 1 || class == 3) {
+                whys[class / 2][v.why as usize] += 1;
+            }
         }
     }
-    count
+    (count, whys)
 }
 
 fn positions(file: &str) -> String {
@@ -163,9 +178,9 @@ pub fn run(args: &[String]) {
             let depths: Vec<_> = workers.iter().map(|w| w.log.finished.len()).collect();
             let sum = |f: &dyn Fn(&Worker) -> u64| workers.iter().map(f).sum::<u64>();
             let (cuts, errors) = ([0, 1].map(|k| sum(&|w| w.log.cuts[k])), [0, 1, 2].map(|k| sum(&|w| w.log.errors[k])));
-            let classes = sort_visits(&mut workers);
+            let (classes, whys) = sort_visits(&mut workers);
             println!(
-                "{{\"i\":{i},\"best\":\"{}\",\"score\":{},\"us\":{us},\"nodes\":{nodes:?},\"depths\":{depths:?},\"cuts\":{cuts:?},\"errors\":{errors:?},\"visits\":{classes:?},\"ends\":[{}]}}",
+                "{{\"i\":{i},\"best\":\"{}\",\"score\":{},\"us\":{us},\"nodes\":{nodes:?},\"depths\":{depths:?},\"cuts\":{cuts:?},\"errors\":{errors:?},\"visits\":{classes:?},\"whys\":{whys:?},\"ends\":[{}]}}",
                 r.best.to_uci(),
                 r.score,
                 ends.join(",")

@@ -180,6 +180,10 @@ pub struct Limits {
     /// End the search once a mate in so many moves is found, for either side.
     pub mate: Option<i32>,
     pub overhead: u64,
+    /// Measured (`GuiCost` in uci.rs), 0 with a fast GUI: the milliseconds a
+    /// move costs beyond the search, and those to keep for a bad moment.
+    pub gui_cost: u64,
+    pub reserve: u64,
     pub silent: bool,
     /// Node clock: count this many nodes, summed over all threads, as one
     /// millisecond (0: the wall clock).
@@ -188,6 +192,44 @@ pub struct Limits {
     pub start: Option<Instant>,
     /// Data generation only: end the search early once the root is settled.
     pub settle: Option<Settle>,
+}
+
+impl Limits {
+    /// The time for this move in milliseconds, if there is a clock: a soft
+    /// target (checked between iterations, scaled by how settled the search
+    /// looks) and a hard cap.
+    #[cold]
+    pub fn budget(&self, stm: usize) -> Option<(u64, u64)> {
+        let clock = self.time[stm]?;
+        let cost = self.gui_cost;
+        // Every move up to the control loses the overhead, not only this
+        // one. A quarter of the clock is left to think with, or less if the
+        // loss is measured and not only an option.
+        let moves = self.movestogo.map_or(1, |m| m.clamp(1, 40));
+        let lost = self.overhead.max(cost) * moves;
+        let soft = tm_soft() as u64;
+        if let Some(mtg) = self.movestogo {
+            let most = if cost + self.reserve > 0 { clock - clock / 16 } else { self.overhead.max(clock * 3 / 4) };
+            let t = clock.saturating_sub((lost + self.reserve).min(most)).max(1);
+            // Moves take a little over their share on average, so the clock
+            // is shared among two more than are left. And a run of long
+            // searches must not starve the last moves before the control: a
+            // tighter hard stop.
+            let base = t / (mtg.clamp(1, 40) + 2) + self.inc[stm];
+            return Some(((base * (soft * 6 / 5) / 100).min(t), (base * 3).min(t / 2).max(1)));
+        }
+        let t = clock.saturating_sub(lost).max(1);
+        // What the GUI takes of the increment is not ours to spend, and what
+        // it takes beyond that is kept back for the next 60 moves. The clock
+        // settles where the first term pays for the rest of the increment,
+        // so above the reserve; below it the moves get shorter.
+        let gain = self.inc[stm].saturating_sub(cost);
+        let kept = self.reserve + 60 * cost.saturating_sub(self.inc[stm]);
+        let free = t as i64 - kept as i64;
+        let base = (free / 22 + gain as i64 * 3 / 4).max(t as i64 / 176) as u64;
+        let hard = (base * 4).min(t * 6 / 10).min(base.max(free.max(0) as u64));
+        Some(((base * soft / 100).min(t), hard.max(1)))
+    }
 }
 
 /// After at least `min_nodes`, a completed iteration ends the search if the
@@ -2345,38 +2387,14 @@ impl Worker {
             return result;
         }
 
-        // Time budget: a soft target (checked between iterations, scaled by
-        // how settled the search looks) and a hard cap.
         let (mut soft_ms, mut managed) = (u64::MAX, false);
         self.hard_ms = u64::MAX;
         self.node_limit = limits.nodes.unwrap_or(u64::MAX);
         if main {
             if let Some(mt) = limits.movetime {
                 self.hard_ms = mt.saturating_sub(limits.overhead).max(1);
-            } else if let Some(t) = limits.time[pos.stm] {
-                // Every move up to the control loses the overhead, not only
-                // this one. A quarter of the clock is left to think with.
-                let moves = limits.movestogo.map_or(1, |m| m.clamp(1, 40));
-                let lost = (limits.overhead * moves).min(limits.overhead.max(t * 3 / 4));
-                let t = t.saturating_sub(lost).max(1);
-                let inc = limits.inc[pos.stm];
-                let soft = tm_soft() as u64;
-                let (base, soft, hard) = match limits.movestogo {
-                    // Moves take a little over their share on average, so
-                    // the clock is shared among two more than are left. And
-                    // a run of long searches must not starve the last moves
-                    // before the control: a tighter hard stop.
-                    Some(mtg) => {
-                        let base = t / (mtg.clamp(1, 40) + 2) + inc;
-                        (base, soft * 6 / 5, (base * 3).min(t / 2))
-                    }
-                    None => {
-                        let base = t / 22 + inc * 3 / 4;
-                        (base, soft, (base * 4).min(t * 6 / 10))
-                    }
-                };
-                soft_ms = (base * soft / 100).min(t);
-                self.hard_ms = hard.max(1);
+            } else if let Some((soft, hard)) = limits.budget(pos.stm) {
+                (soft_ms, self.hard_ms) = (soft, hard);
                 managed = true;
                 if legal.len == 1 {
                     soft_ms = soft_ms.min(1);
@@ -2547,11 +2565,20 @@ impl Worker {
     }
 }
 
+/// Stack of a helper thread: the search recurses deeply.
+const HELPER_STACK: usize = 16 << 20;
+
 /// Run a search on all workers; the first is the main thread and decides
 /// when to stop. Its result goes to `answer` at once: a helper that the
 /// operating system keeps from running must not cost time on the clock. The
 /// function returns the result when the helpers have ended too.
 pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
+    go_with(workers, pos, limits, HELPER_STACK, answer)
+}
+
+/// `go` with helpers of the given stack size. A helper that the system
+/// refuses (its limit of threads or memory is reached) is done without.
+fn go_with(workers: &mut [Worker], pos: &Position, limits: &Limits, stack: usize, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     let sh = workers[0].sh.clone();
     sh.tt.new_search();
     for n in &sh.nodes {
@@ -2563,10 +2590,16 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
             h.keys.clone_from(&main.keys);
             let helper_limits =
                 Limits { silent: true, multi_pv: limits.multi_pv, searchmoves: limits.searchmoves.clone(), ..Limits::default() };
-            std::thread::Builder::new()
-                .stack_size(16 << 20)
-                .spawn_scoped(scope, move || h.iterate(pos, &helper_limits))
-                .unwrap();
+            let id = h.id;
+            let started = std::thread::Builder::new()
+                .stack_size(stack)
+                .spawn_scoped(scope, move || h.iterate(pos, &helper_limits));
+            if let Err(e) = started {
+                if !limits.silent {
+                    println!("info string searching with {id} threads, the system refuses another: {e}");
+                }
+                break;
+            }
         }
         let result = main.iterate(pos, limits);
         // "go infinite" must not answer until told to stop, nor a pondering
@@ -2579,6 +2612,23 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
         result
     });
     SearchResult { nodes: sh.total_nodes(), ..result }
+}
+
+#[cfg(test)]
+mod thread_tests {
+    use super::*;
+
+    /// A system that refuses a helper thread costs that thread, not the game.
+    #[test]
+    fn answers_when_a_helper_is_refused() {
+        crate::tests::init();
+        let sh = Shared::new(1, 3);
+        let mut workers: Vec<_> = (0..3).map(|id| Worker::new(id, sh.clone())).collect();
+        let limits = Limits { depth: Some(4), silent: true, ..Limits::default() };
+        // No machine has room for a stack of half its address space.
+        let result = go_with(&mut workers, &Position::startpos(), &limits, isize::MAX as usize & !0xFFFF, |_| ());
+        assert!(result.depth == 4 && !result.best.is_none());
+    }
 }
 
 #[cfg(all(test, target_feature = "avx2"))]

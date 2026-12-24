@@ -390,3 +390,35 @@ fn clear_hash_forgets() {
     assert_ne!(nodes(""), fresh);
     assert_eq!(nodes("setoption name Clear Hash"), fresh);
 }
+
+/// Chances to win, draw and lose: always 1000 together, a mate is certain,
+/// and seeing them changes no search.
+#[test]
+fn chances_beside_the_score() {
+    let mut app = App::start();
+    let think = "ucinewgame\nposition fen r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 0 1\ngo depth 9";
+    let plain = app.ask(think, "bestmove");
+    app.send("setoption name UCI_ShowWDL value true");
+    let shown = app.ask(think, "bestmove");
+    assert_eq!(plain.len(), shown.len());
+    let chances = |line: &str| -> [i64; 3] {
+        let words: Vec<&str> = line.split(' ').skip_while(|w| *w != "wdl").skip(1).take(3).collect();
+        std::array::from_fn(|i| words[i].parse().unwrap())
+    };
+    for (a, b) in plain.iter().zip(&shown).filter(|(a, _)| a.starts_with("info")) {
+        assert!(field(a, "wdl").is_none());
+        assert_eq!((worth(a), number(a, "nodes"), first_move(a)), (worth(b), number(b, "nodes"), first_move(b)));
+        assert_eq!(chances(b).iter().sum::<i64>(), 1000, "{b}");
+        assert!(chances(b).iter().all(|c| (0..=1000).contains(c)), "{b}");
+    }
+    let mut last = |fen: &str| {
+        let heard = app.ask(&format!("position fen {fen}\ngo depth 8"), "bestmove");
+        chances(&heard[heard.len() - 2])
+    };
+    assert_eq!(last("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1"), [1000, 0, 0]);
+    assert_eq!(last("7k/8/6K1/8/8/8/8/R7 b - - 0 1"), [0, 0, 1000]);
+    // A queen more wins, whoever has it.
+    assert!(last("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR b KQkq - 0 1")[0] > 950);
+    assert!(last("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR w KQkq - 0 1")[2] > 950);
+    assert!(last("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")[1] > 500);
+}

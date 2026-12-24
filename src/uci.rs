@@ -51,6 +51,8 @@ pub struct Engine {
     running: Option<JoinHandle<()>>,
     /// Lines to report (UCI `MultiPV`).
     multi_pv: usize,
+    /// Show the chances to win, draw and lose (UCI `UCI_ShowWDL`).
+    show_wdl: bool,
 }
 
 impl Engine {
@@ -72,6 +74,7 @@ impl Engine {
             clock_to_go: 0,
             running: None,
             multi_pv: 1,
+            show_wdl: false,
         }
     }
 
@@ -175,6 +178,7 @@ impl Engine {
         self.shared.stop.store(false, Relaxed);
         *self.shared.hit.lock().unwrap() = None;
         limits.multi_pv = self.multi_pv;
+        limits.show_wdl = self.show_wdl;
         let clock = self.node_clock(&mut limits);
         let (pos, history, workers) = (self.pos, self.history.clone(), self.workers.clone());
         let handle = std::thread::Builder::new()
@@ -334,6 +338,7 @@ pub fn run() {
                 println!("option name Clear Hash type button");
                 println!("option name MultiPV type spin default 1 min 1 max {MOST_LINES}");
                 println!("option name Ponder type check default false");
+                println!("option name UCI_ShowWDL type check default false");
                 println!("option name EvalFile type string default <built-in>");
                 println!("option name NodeTime type spin default 0 min 0 max 100000");
                 #[cfg(feature = "tune")]
@@ -358,6 +363,10 @@ pub fn run() {
                 let value = tokens[v + 1..].join(" ");
                 // It says that `go ponder` may come, which needs no preparation.
                 if name == "ponder" {
+                    continue;
+                }
+                if name == "uci_showwdl" {
+                    engine.show_wdl = value.eq_ignore_ascii_case("true");
                     continue;
                 }
                 if name == "evalfile" {

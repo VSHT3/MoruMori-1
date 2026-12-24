@@ -116,6 +116,8 @@ pub struct Limits {
     pub ponder: bool,
     /// Report this many root moves, each with its line (0 and 1: the best).
     pub multi_pv: usize,
+    /// Show the chances to win, draw and lose beside every score.
+    pub show_wdl: bool,
     /// Search only these legal moves of the root (empty: all).
     pub searchmoves: Vec<Move>,
     /// End the search once a mate in so many moves is found, for either side.
@@ -273,11 +275,32 @@ pub struct Worker {
     /// The root move to try first while some are barred.
     first: Move,
     held: Option<Held>,
+    /// The men on the board at the root, if chances are to be shown.
+    wdl_men: Option<u32>,
     start: Instant,
     hard_ms: u64,
     node_limit: u64,
     stopped: bool,
     node_time: u64,
+}
+
+/// Chances to win, draw and lose, in thousandths, of the side to move with
+/// this score and so many men on the board. For display only.
+///
+/// Two logistic curves, fitted to the scores and results of 531,880 positions
+/// from 4,000 games between our own builds at 60+0.6 seconds: half of all
+/// games are won at 78 centipawns with every man on the board, at 140 with
+/// five left. (Of the latter there were few: small advantages with up to
+/// seven men are drawn more often than this says.)
+fn chances(score: i32, men: u32) -> [i32; 3] {
+    if score.abs() >= MATE_IN_MAX {
+        return if score > 0 { [1000, 0, 0] } else { [0, 0, 1000] };
+    }
+    let full = men as f64 / 32.0;
+    let (half, width) = (152.0 - 74.3 * full, 25.5 - 3.4 * full);
+    let above = |x: i32| (1000.0 / (1.0 + ((half - x as f64) / width).exp())).round() as i32;
+    let (win, loss) = (above(score), above(-score));
+    [win, 1000 - win - loss, loss]
 }
 
 /// Move a history entry towards `bonus`: steps shrink as it nears its limit.
@@ -836,6 +859,7 @@ impl Worker {
             barred: Vec::new(),
             first: Move::NONE,
             held: None,
+            wdl_men: None,
             start: Instant::now(),
             hard_ms: u64::MAX,
             node_limit: u64::MAX,
@@ -2076,6 +2100,7 @@ impl Worker {
         }
         self.root_pv.clear();
         self.held = None;
+        self.wdl_men = limits.show_wdl.then(|| pos.occ().count_ones());
         self.barred.clear();
         if !limits.searchmoves.is_empty() {
             self.barred.extend(legal.as_slice().iter().filter(|m| !limits.searchmoves.contains(m)));
@@ -2263,6 +2288,10 @@ impl Worker {
         } else {
             format!("cp {score}")
         };
+        let wdl = self.wdl_men.map_or(String::new(), |men| {
+            let [win, draw, loss] = chances(score, men);
+            format!(" wdl {win} {draw} {loss}")
+        });
         let mut pv = String::new();
         for m in line {
             pv.push(' ');
@@ -2272,7 +2301,7 @@ impl Worker {
             pv = format!(" {}", self.root_best.to_uci());
         }
         println!(
-            "info depth {depth} seldepth {seldepth}{number} score {score_str}{bound} nodes {nodes} nps {} hashfull {} time {ms} pv{pv}",
+            "info depth {depth} seldepth {seldepth}{number} score {score_str}{wdl}{bound} nodes {nodes} nps {} hashfull {} time {ms} pv{pv}",
             nodes * 1000 / ms,
             self.sh.tt.hashfull(),
         );

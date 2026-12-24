@@ -16,6 +16,10 @@ stand in the script (`BUILDS`), switched off. On a processor without its
 instructions an executable prints one line on its error output and exits
 with code 1 (`src/cpu.rs`). A new network needs its size and bench in the script.
 
+A ZIP of its own has one static file for Android phones and 64-bit ARM Linux,
+tested alike, also as an emulated old and newer phone; if a step fails it is
+left out. `scripts/phone_bench.sh FILE` measures it on a phone by USB.
+
 `python3 scripts/ccrl.py publish` uploads the tested ZIP to the signed-in
 publisher's separate `MoruMori-1-releases` repository. It creates that
 binary-only repository if needed and verifies the anonymous download

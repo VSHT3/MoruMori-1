@@ -75,6 +75,11 @@ impl Engine {
         }
     }
 
+    /// The opponent played the move that `go ponder` expected.
+    fn ponderhit(&mut self) {
+        self.shared.hit.lock().unwrap().get_or_insert_with(Instant::now);
+    }
+
     /// Stop any running search and wait for it to report.
     pub fn halt(&mut self) {
         if let Some(handle) = self.running.take() {
@@ -162,6 +167,7 @@ impl Engine {
     pub fn go_async(&mut self, mut limits: Limits) {
         self.halt();
         self.shared.stop.store(false, Relaxed);
+        *self.shared.hit.lock().unwrap() = None;
         limits.multi_pv = self.multi_pv;
         let clock = self.node_clock(&mut limits);
         let (pos, history, workers) = (self.pos, self.history.clone(), self.workers.clone());
@@ -178,7 +184,11 @@ impl Engine {
                     if let Some((clock, inc, rate)) = clock {
                         clock.fetch_add(inc as i64 - (result.nodes / rate) as i64, Relaxed);
                     }
-                    println!("bestmove {}", result.best.to_uci());
+                    if result.ponder.is_none() {
+                        println!("bestmove {}", result.best.to_uci());
+                    } else {
+                        println!("bestmove {} ponder {}", result.best.to_uci(), result.ponder.to_uci());
+                    }
                 });
             })
             .expect("failed to start the search thread");
@@ -195,7 +205,8 @@ impl Engine {
     /// carried over, so look at the time left in the games as well. Returns
     /// the clock, increment and rate for charging the search afterwards.
     fn node_clock(&mut self, limits: &mut Limits) -> Option<(Arc<AtomicI64>, u64, u64)> {
-        if self.node_time == 0 {
+        // Pondering is not for the node clock: that one knows no opponent's time.
+        if self.node_time == 0 || limits.ponder {
             return None;
         }
         limits.node_time = self.node_time;
@@ -263,6 +274,10 @@ fn parse_go(tokens: &[&str], overhead: u64) -> Limits {
                 limits.infinite = true;
                 used_value = false;
             }
+            "ponder" => {
+                limits.ponder = true;
+                used_value = false;
+            }
             _ => used_value = false,
         }
         i += 1 + used_value as usize;
@@ -311,6 +326,7 @@ pub fn run() {
                 println!("option name Threads type spin default 1 min 1 max 512");
                 println!("option name Move Overhead type spin default {DEFAULT_OVERHEAD} min 0 max 5000");
                 println!("option name MultiPV type spin default 1 min 1 max {MOST_LINES}");
+                println!("option name Ponder type check default false");
                 println!("option name EvalFile type string default <built-in>");
                 println!("option name NodeTime type spin default 0 min 0 max 100000");
                 #[cfg(feature = "tune")]
@@ -328,6 +344,10 @@ pub fn run() {
                 }
                 let name = tokens[n + 1..v].join(" ").to_ascii_lowercase();
                 let value = tokens[v + 1..].join(" ");
+                // It says that `go ponder` may come, which needs no preparation.
+                if name == "ponder" {
+                    continue;
+                }
                 if name == "evalfile" {
                     engine.load_network(&value);
                     continue;
@@ -376,6 +396,7 @@ pub fn run() {
                     engine.go_async(limits);
                 }
             }
+            "ponderhit" => engine.ponderhit(),
             "stop" => engine.halt(),
             "quit" => break,
             // Conveniences beyond the protocol.

@@ -22,6 +22,7 @@ UCI options, as a chess app shows them:
 | `Hash` | Memory for remembered positions, in MB (default 256). |
 | `Threads` | Processor threads to think with (default 1). |
 | `MultiPV` | How many of the best moves to show, each with its score and line (default 1, at most 218). More lines cost depth, so leave it at 1 for games. |
+| `Ponder` | Tells the engine that the app may let it think on the opponent's time. Nothing else changes: the app starts and ends that thinking. |
 | `Move Overhead` | Milliseconds kept back on every move for the app and the system (default 30). |
 | `EvalFile` | A network file to use instead of the built-in one; `<none>` switches to the hand-written evaluation. |
 | `NodeTime` | For testing only: when set, the engine counts that many nodes as one millisecond and keeps its own clock for the game, so a match on the clock is immune to machine load. Leave it at 0. |
@@ -35,3 +36,8 @@ What `go` understands: `depth`, `nodes` (of all threads together),
   side. It cannot show that there is none: then it runs until `stop`, or
   until a depth, time or node limit given with it,
 - `perft <depth>` counts the positions after that many plies, move by move.
+- `ponder` thinks about the position after the reply that the engine expects
+  (`bestmove e2e4 ponder e7e5`), while the opponent is still thinking. There
+  is no answer and no time limit until `ponderhit` (the opponent played it;
+  the clock starts now, and if the thinking so far was enough, the move comes
+  at once) or `stop` (the opponent played something else).

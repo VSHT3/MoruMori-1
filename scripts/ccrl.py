@@ -142,7 +142,7 @@ quit
     for line in (f'id name {TITLE}', f'id author {CREDIT}', 'uciok', 'readyok'):
         check(line in output.splitlines(), f'Missing UCI response: {line}')
     check(re.search(r'network evaluation: -?\d+ cp', output), 'No embedded evaluation')
-    check(len(re.findall(r'^bestmove [a-h][1-8][a-h][1-8]$', output, re.M)) == 2,
+    check(len(re.findall(r'^bestmove [a-h][1-8][a-h][1-8]( ponder [a-h][1-8][a-h][1-8])?$', output, re.M)) == 2,
           'Expected two UCI moves')
     check(not result.stderr and 'info string' not in output, result.stderr or output)
 

@@ -3,7 +3,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Longer than any answer below takes, also on a busy machine.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -64,6 +64,10 @@ impl Drop for App {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+fn pause(ms: u64) {
+    std::thread::sleep(Duration::from_millis(ms));
 }
 
 /// The word after `name` in a line of the engine.
@@ -234,11 +238,11 @@ fn as_many_lines_as_there_are_moves() {
 fn stop_between_the_lines() {
     let mut app = App::start();
     app.send("setoption name Threads value 2\nsetoption name MultiPV value 4\nposition startpos moves e2e4 c7c5");
-    for pause in [20, 33, 51, 78, 94, 120, 151, 187, 222, 260] {
+    for wait in [20, 33, 51, 78, 94, 120, 151, 187, 222, 260] {
         app.send("ucinewgame\nposition startpos moves e2e4 c7c5\ngo infinite");
-        std::thread::sleep(Duration::from_millis(pause / 2));
+        pause(wait / 2);
         app.send("setoption name MultiPV value 2");
-        std::thread::sleep(Duration::from_millis(pause / 2));
+        pause(wait / 2);
         groups(&app.ask("stop", "bestmove"), 4);
         app.send("setoption name MultiPV value 4");
     }
@@ -283,4 +287,93 @@ fn mate_in_so_many() {
     }
     // None to find: other limits still hold.
     app.ask("position startpos\ngo mate 1 nodes 20000", "bestmove");
+}
+
+/// Thinks on the opponent's time for `before` ms, during which no answer may
+/// come; then `word`, and the time until the answer.
+fn ponder(app: &mut App, go: &str, before: u64, word: &str) -> (Vec<String>, Duration) {
+    app.send(go);
+    pause(before);
+    let early = app.rest();
+    assert!(!early.iter().any(|l| l.starts_with("bestmove")), "{go}: {early:#?}");
+    let start = Instant::now();
+    (app.ask(word, "bestmove"), start.elapsed())
+}
+
+#[test]
+fn no_answer_before_ponderhit() {
+    let mut app = App::start();
+    app.send("setoption name Ponder value true\nposition startpos moves e2e4 e7e5");
+    let soon = Duration::from_millis(400);
+    for threads in [1, 3] {
+        app.send(&format!("setoption name Threads value {threads}"));
+        for go in [
+            // It has thought for longer than this clock would let it.
+            "go ponder wtime 1000 btime 1000",
+            // Next to nothing on the clock.
+            "go ponder wtime 1 btime 1",
+            "go ponder wtime 0 btime 0 winc 0 binc 0 movestogo 1",
+            // Ended by itself long ago.
+            "go ponder depth 2",
+            "go ponder nodes 3000",
+            "go ponder wtime 60000 btime 60000 depth 3",
+        ] {
+            let (_, took) = ponder(&mut app, go, 250, "ponderhit");
+            assert!(took < soon, "{go}: {took:?}");
+        }
+        // Another move was played, with or without a clock.
+        for go in ["go ponder wtime 60000 btime 60000", "go ponder"] {
+            let (_, took) = ponder(&mut app, go, 50, "stop");
+            assert!(took < soon, "{go}: {took:?}");
+        }
+    }
+    let (heard, _) = ponder(&mut app, "position fen 7k/5Q2/6K1/8/8/8/8/8 b - - 0 1\ngo ponder", 50, "ponderhit");
+    assert_eq!(heard, ["bestmove 0000"]);
+    // A search that does not ponder has no use for the word.
+    app.ask("position startpos\nponderhit\ngo depth 5\nponderhit", "bestmove");
+    assert!(app.rest().is_empty());
+}
+
+/// The time before `ponderhit` is not taken from the clock.
+#[test]
+fn the_clock_starts_at_ponderhit() {
+    let mut app = App::start();
+    app.send("setoption name Move Overhead value 0\nposition startpos moves e2e4 e7e5");
+    let (_, took) = ponder(&mut app, "go ponder movetime 400", 600, "ponderhit");
+    assert!((350..800).contains(&took.as_millis()), "{took:?}");
+    // The most this clock allows for a move is 60 %.
+    let (_, took) = ponder(&mut app, "go ponder wtime 1000 btime 1000 movestogo 1", 5, "ponderhit");
+    assert!((20..800).contains(&took.as_millis()), "{took:?}");
+}
+
+/// The expected reply is a legal one after every move.
+#[test]
+fn expected_replies_are_legal() {
+    let mut app = App::start();
+    let mut known = 0;
+    for start in [
+        "startpos moves",
+        "fen r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1 moves",
+        "fen 7k/8/5K2/8/8/8/8/6R1 w - - 0 1 moves",
+        "fen 8/P6k/8/8/8/8/8/K7 w - - 0 1 moves",
+    ] {
+        let mut game = format!("position {start}");
+        for n in 0..12 {
+            let limit = ["nodes 1", "depth 1", "depth 6", "movetime 5"][n % 4];
+            let heard = app.ask(&format!("{game}\ngo {limit}"), "bestmove");
+            let (best, reply) = (first_move(heard.last().unwrap()), field(heard.last().unwrap(), "ponder"));
+            if best == "0000" {
+                assert!(reply.is_none());
+                break;
+            }
+            game += &format!(" {best}");
+            if let Some(reply) = reply {
+                known += 1;
+                game += &format!(" {reply}");
+            }
+            app.send(&game);
+            assert!(app.rest().is_empty(), "{game}");
+        }
+    }
+    assert!(known > 20, "{known}");
 }

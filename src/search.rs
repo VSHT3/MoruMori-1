@@ -21,7 +21,7 @@ use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
 use crate::types::*;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
@@ -83,6 +83,8 @@ pub struct Shared {
     pub tt: TT,
     pub stop: AtomicBool,
     pub nodes: Vec<AtomicU64>,
+    /// When the opponent played the move a `Limits::ponder` search expects.
+    pub hit: Mutex<Option<Instant>>,
 }
 
 impl Shared {
@@ -91,6 +93,7 @@ impl Shared {
             tt: TT::new(hash_mb),
             stop: AtomicBool::new(false),
             nodes: (0..threads).map(|_| AtomicU64::new(0)).collect(),
+            hit: Mutex::new(None),
         })
     }
     pub fn total_nodes(&self) -> u64 {
@@ -109,6 +112,8 @@ pub struct Limits {
     pub inc: [u64; 2],
     pub movestogo: Option<u64>,
     pub infinite: bool,
+    /// Think on the opponent's time: no answer and no clock before `Shared::hit`.
+    pub ponder: bool,
     /// Report this many root moves, each with its line (0 and 1: the best).
     pub multi_pv: usize,
     /// Search only these legal moves of the root (empty: all).
@@ -178,9 +183,19 @@ const EMPTY_STACK: Stack = Stack {
 
 pub struct SearchResult {
     pub best: Move,
+    /// The reply expected to it, if one is known.
+    pub ponder: Move,
     pub score: i32,
     pub depth: i32,
     pub nodes: u64,
+}
+
+/// The limits of a search that ponders, until its clock starts to run.
+struct Held {
+    hard_ms: u64,
+    node_limit: u64,
+    /// The last iteration would have ended a search on the clock.
+    ready: bool,
 }
 
 /// One of the best root moves (`Limits::multi_pv`), as last searched.
@@ -257,6 +272,7 @@ pub struct Worker {
     barred: Vec<Move>,
     /// The root move to try first while some are barred.
     first: Move,
+    held: Option<Held>,
     start: Instant,
     hard_ms: u64,
     node_limit: u64,
@@ -819,6 +835,7 @@ impl Worker {
             root_pv: Vec::with_capacity(PV_W),
             barred: Vec::new(),
             first: Move::NONE,
+            held: None,
             start: Instant::now(),
             hard_ms: u64::MAX,
             node_limit: u64::MAX,
@@ -968,6 +985,9 @@ impl Worker {
 
     fn check_stop(&mut self) {
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
+        if self.held.is_some() {
+            self.start_clock_on_hit();
+        }
         if self.sh.stop.load(Relaxed) {
             if smp_late() != 0 && self.id == 1 {
                 std::thread::sleep(std::time::Duration::from_millis(smp_late() as u64));
@@ -981,6 +1001,55 @@ impl Worker {
             self.sh.stop.store(true, Relaxed);
             self.stopped = true;
         }
+    }
+
+    /// Pondering, the limits wait in `held`: nothing ends the search yet.
+    fn hold_clock(&mut self) {
+        self.held = Some(Held { hard_ms: self.hard_ms, node_limit: self.node_limit, ready: false });
+        (self.hard_ms, self.node_limit) = (u64::MAX, u64::MAX);
+    }
+
+    /// The expected move has come: the hard limit runs from that moment. If
+    /// the search has already had what it would have taken on the clock, the
+    /// answer is given at once.
+    #[cold]
+    fn start_clock_on_hit(&mut self) {
+        let Some(hit) = *self.sh.hit.lock().unwrap() else { return };
+        let Some(held) = self.held.take() else { return };
+        let pondered = hit.saturating_duration_since(self.start).as_millis() as u64;
+        self.hard_ms = held.hard_ms.saturating_add(pondered);
+        self.node_limit = held.node_limit;
+        if held.ready {
+            self.sh.stop.store(true, Relaxed);
+        }
+    }
+
+    /// Whether an iteration that ends now is to be the last: `target`
+    /// milliseconds, those of pondering among them, are used up. A search that
+    /// still ponders goes on, and remembers the answer.
+    fn time_is_up(&mut self, target: f64) -> bool {
+        let up = self.spent_ms() as f64 >= target;
+        match &mut self.held {
+            Some(held) => {
+                held.ready = up;
+                false
+            }
+            None => up,
+        }
+    }
+
+    /// The reply to `best` to expect: from its line, or else the hash table's.
+    fn reply(&self, pos: &Position, best: Move, line: &[Move]) -> Move {
+        if best.is_none() {
+            return Move::NONE;
+        }
+        let mut next = *pos;
+        next.make(best);
+        let known = match line {
+            [first, reply, ..] if *first == best => *reply,
+            _ => self.probe(&next, 1).map_or(Move::NONE, |e| e.mv),
+        };
+        if next.legal_moves().as_slice().contains(&known) { known } else { Move::NONE }
     }
 
     /// Milliseconds this search has used: by the wall clock, or under a node
@@ -2005,12 +2074,14 @@ impl Worker {
         for &mv in legal.as_slice() {
             self.root_nodes[mv.from_to()] = 0;
         }
+        self.root_pv.clear();
+        self.held = None;
         self.barred.clear();
         if !limits.searchmoves.is_empty() {
             self.barred.extend(legal.as_slice().iter().filter(|m| !limits.searchmoves.contains(m)));
         }
         self.root_best = legal.as_slice().iter().copied().find(|m| !self.barred.contains(m)).unwrap_or(Move::NONE);
-        let mut result = SearchResult { best: self.root_best, score: 0, depth: 0, nodes: 0 };
+        let mut result = SearchResult { best: self.root_best, ponder: Move::NONE, score: 0, depth: 0, nodes: 0 };
         if legal.len == 0 {
             if main && !limits.silent {
                 println!("info depth 0 score {}", if pos.in_check() { "mate 0" } else { "cp 0" });
@@ -2055,6 +2126,9 @@ impl Worker {
                     soft_ms = soft_ms.min(1);
                 }
             }
+        }
+        if main && limits.ponder {
+            self.hold_clock();
         }
         let wanted = limits.multi_pv.clamp(1, legal.len - self.barred.len());
         let mut lines: Vec<Line> = Vec::new();
@@ -2141,7 +2215,7 @@ impl Worker {
                     let scale = (tm_share() as f64 / 100.0 - frac)
                         * (tm_travel() as f64 / 1000.0)
                         * (hi - lo).max(3.0).sqrt();
-                    if self.spent_ms() as f64 >= soft_ms as f64 * scale {
+                    if self.time_is_up(soft_ms as f64 * scale) {
                         break;
                     }
                 }
@@ -2163,6 +2237,9 @@ impl Worker {
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;
+        if main {
+            result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));
+        }
         result
     }
 
@@ -2224,8 +2301,9 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
                 .unwrap();
         }
         let result = main.iterate(pos, limits);
-        // "go infinite" must not answer until told to stop.
-        while limits.infinite && !sh.stop.load(Relaxed) {
+        // "go infinite" must not answer until told to stop, nor a pondering
+        // search before the expected move has come.
+        while (limits.infinite || limits.ponder && sh.hit.lock().unwrap().is_none()) && !sh.stop.load(Relaxed) {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         sh.stop.store(true, Relaxed);

@@ -1249,7 +1249,7 @@ impl Worker {
         let excluded = self.stack[s].excluded;
         let testing = !excluded.is_none();
         let entry = if testing { None } else { self.sh.tt.probe(pos.table_key(), ply) };
-        let tt_move = entry.map_or(Move::NONE, |e| e.mv);
+        let mut tt_move = entry.map_or(Move::NONE, |e| e.mv);
         let previous = self.stack[s - 1];
         if !testing {
             self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
@@ -1517,6 +1517,23 @@ impl Worker {
         // No hash move at a node expected to matter: search shallower first.
         if depth >= 4 && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing {
             depth -= 1;
+        }
+        // A node reached for the first time with many plies left: no earlier
+        // iteration has found it a move to begin with or taught the histories
+        // about it. The larger the search, the more nodes come so (at 10 to 13
+        // plies 11% of the visits at 100,000 nodes, 29% at 6,400,000).
+        let cold = !testing && !pv_node && depth > 6 && entry.is_none_or(|e| e.bound == BOUND_NONE);
+        if cold && cold_look() != 0 {
+            let spared = std::mem::take(&mut self.stack[s - 1].spared);
+            self.search(pos, alpha, beta, depth * cold_look() / 100, ply, cut_node);
+            self.stack[s - 1].spared = spared;
+            if self.stopped {
+                return 0;
+            }
+            tt_move = self.sh.tt.probe(pos.table_key(), ply).map_or(Move::NONE, |e| e.mv);
+        }
+        if cold && cold_plies() != 0 {
+            depth -= plies(cold_plies() * (depth - 6) * PLY / 64, pos.hash).min(depth - 5);
         }
 
         // ----- The hash move against the others -----

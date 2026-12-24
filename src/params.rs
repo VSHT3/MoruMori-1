@@ -299,6 +299,11 @@ params! {
     // The rounding of a leftover fraction of a ply is drawn anew in each
     // iteration: else a move with an unlucky draw is short of a ply for ever.
     f_turn = 0, 0, 1;
+    // A node first reached with more than six plies left: it loses this much
+    // of each ply past the sixth (1/64), or is searched first to this
+    // percentage of its depth.
+    cold_plies = 0, 0, 48, 3.0;
+    cold_look = 0, 0, 80, 5.0;
 
     // ----- Quiescence -----
     // A capture must reach alpha with this much to spare.

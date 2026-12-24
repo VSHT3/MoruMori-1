@@ -137,7 +137,7 @@ fn render(pos: &Position, flipped: bool, last: Option<Move>, colour: bool) -> St
 }
 
 /// Why the game is over, if it is.
-fn game_over(engine: &Engine) -> Option<String> {
+pub fn game_over(engine: &Engine) -> Option<String> {
     let pos = &engine.pos;
     if pos.legal_moves().len == 0 {
         return Some(if pos.in_check() {

@@ -100,7 +100,9 @@ fn main() {
         assert!(version == 2 || hidden % 64 == 0, "a version 3 network needs a hidden size that is a multiple of 64");
         assert!((1..=32).contains(&inputs) && (1..=64).contains(&outputs), "unreasonable bucket counts");
         assert!(king.iter().all(|&b| (b as usize) < inputs), "king bucket map names a missing bucket");
-        println!("cargo::rustc-cfg=embedded_net");
+        if std::env::var_os("CARGO_FEATURE_NET_APART").is_none() {
+            println!("cargo::rustc-cfg=embedded_net");
+        }
         println!("cargo::rustc-env=MORUMORI_BUNDLED_NET={}", path.display());
     }
     if version == 3 {
@@ -197,5 +199,9 @@ fn host_without_threads() {
     if wasm {
         // The only stack there is: 1 MB unless asked for.
         println!("cargo::rustc-link-arg-bins=-zstack-size=8388608");
+        // What a web page calls (src/web.rs).
+        for name in ["start", "room", "network", "uci", "board"] {
+            println!("cargo::rustc-link-arg-bins=--export={name}");
+        }
     }
 }

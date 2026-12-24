@@ -308,8 +308,28 @@ fn install(net: Box<Network>) {
     };
     #[cfg(not(target_os = "linux"))]
     let net = Box::into_raw(net);
-    // Earlier networks are leaked on purpose: a search may still hold one.
+    // The one before it stays in memory, as a search may still hold it, until
+    // somebody who knows better calls `free`.
     NETWORK.store(net, Relaxed);
+}
+
+/// Give back the memory of a network that is no longer the active one.
+///
+/// # Safety
+/// `net` came from `network()` and nothing uses it any more.
+pub unsafe fn free(net: &'static Network) {
+    let net = std::ptr::from_ref(net).cast_mut();
+    // SAFETY: made by `install`, with this layout.
+    unsafe {
+        #[cfg(target_os = "linux")]
+        {
+            const HUGE: usize = 2 << 20;
+            let bytes = std::mem::size_of::<Network>().next_multiple_of(HUGE);
+            std::alloc::dealloc(net.cast(), std::alloc::Layout::from_size_align(bytes, HUGE).unwrap());
+        }
+        #[cfg(not(target_os = "linux"))]
+        drop(Box::from_raw(net));
+    }
 }
 
 /// Load the network named by the MORUMORI_NET environment variable
@@ -335,8 +355,12 @@ pub fn init() {
 }
 
 pub fn load_file(path: &str) -> Result<(), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-    install(parse(&bytes)?);
+    load(&std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?)
+}
+
+/// The network of a file whose bytes are here already.
+pub fn load(bytes: &[u8]) -> Result<(), String> {
+    install(parse(bytes)?);
     Ok(())
 }
 
@@ -770,6 +794,12 @@ impl Accumulators {
             cache: vec![blank; 4 * INPUT_BUCKETS].into_boxed_slice(),
             cache_net: std::ptr::null(),
         }
+    }
+
+    /// The next network may lie where the last one did: do not take it for
+    /// the one the cache was filled from.
+    pub fn forget_network(&mut self) {
+        self.cache_net = std::ptr::null();
     }
 
     /// Start a search: compute both views of the root position.

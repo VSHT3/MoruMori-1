@@ -74,6 +74,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 - **Early-stopped matches lean towards their verdict.** In simulation a true -5 reads -6.2. `ft027b` read +60.3 +/- 21.9 when stopped and +50.0 +/- 14.9 without a stopping rule. A match read at 464 games said +18.7 [+3.9, +33.7] † and ended at +6.1 [-4.8, +17.0].
 - **Small training runs learn the luck of their games by heart** (198M rows, 6 passes: 612 units of it; the full size: 27). What wins there may only keep luck out. Test recipes on 1.2B different rows with few passes, and never give a last stage less than about a billion rows (record "Nets that know the luck of their games by heart").
 - **Two seeds of one recipe** differed by 0.7 +/- 8.1 at 10+0.1 (`x-lab100`, 2,000 games) and by about 10 at 30,000 nodes, where each had a margin of about 9. For a full-size run nobody has measured it.
+- **With several threads, depth is not strength.** Threads that agree on one search at the root reached the same depth with 1.48 times fewer nodes and lost 12.3 +/- 8.5 (`exp/team`, 4 threads, 10+0.1, stopped early).
 - **Summed effects of a screen are no forecast.** 34 changes summed to about +150; with the quiet gate they made +13.6 +/- 12.4, the gate alone +16.3 +/- 11.9.
 - **10+0.1 decides, 60+0.6 confirms.** The mean of two networks' weights won 9.4 +/- 4.9 at the first and nothing at the second (-0.9 +/- 6.6). Over nine other changes gaps in nElo are as large at the long clock (ratio 0.92 [0.78, 1.09]) at six times the cost. Speed is worth less there: half speed costs 68.0 +/- 11.6 at 10+0.1, 47.2 +/- 9.9 at 60+0.6, 20.3 +/- 7.6 at 180+1.8.
 - **Against other engines about half of a gain shows:** 0.2.9 made +22.4 +/- 6.8 over 0.2.8 and +13 +/- 14 against the top five.
@@ -180,6 +181,9 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `f_qs_see`: one exchange evaluation per capture in quiescence | `test/qs-see` | rejected |
 | Four threads against one (a measurement for CCRL's 4-CPU lists) |  | measured |
 | `f_smp_vote`: threads vote on the move played | `exp/smp` | rejected |
+| What several threads are worth, and what is lost |  | measured |
+| All threads on one search at the root (`exp/team`) | `exp/threads` | rejected |
+| Common move histories and a stricter hash table for several threads (`exp/threads`) | `exp/threads-hash` | open |
 | `rfp_margin` 90 instead of 75 (0.1.0 network) |  | inconclusive |
 | `lmr_quiet_div` 270 (0.1.0 network) |  | inconclusive |
 | Static evaluation into the hash table at once (audit G2) | `search/tt-eval` | adopted |
@@ -1513,6 +1517,97 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - Verdict: removed unplayed. The weight, + 14 included, was Stockfish's, and
   the rewritten one had kept the 14.
 - Code: added `a34f92d`; rewritten on `exp/smp`.
+
+### What several threads are worth, and what is lost
+
+- Date: 2026-12-24 (ThreadLab, Alex's side).
+- What and why: rating lists show an engine's best entry, often with 4 or 8
+  threads. How our threads share work was as first written. Where does the
+  time go: memory, the same work done twice, or tables each thread learns
+  alone?
+- Measured: `next/0.3.1-b` `766c283`. Work and strength with threads that
+  take turns of 128 nodes (repeats exactly, one processor), 400,000 nodes a
+  thread, empty tables, 1,851 positions from our games, 256 MB. The move of
+  the main thread was judged by 12M nodes, 30 times a thread's own. Speed
+  on the clock: 20 positions, 1.5 s each, configurations taken in turn.
+
+  | | 1 thread | 2 | 4 | 8 |
+  |---|---|---|---|---|
+  | nodes a second for each thread, own cores (EPYC, Xeon; 2 cores) | 1 | 1.02 +/- 0.01 | - | - |
+  | cycles for each instruction (i9-13900K, large cores; 8: small cores) | 1 | 1.01 +/- 0.05 | 1.02 +/- 0.05 | 1.07 +/- 0.05 |
+  | instructions for each node | 1 | 0.94 +/- 0.01 | 0.90 +/- 0.01 | 0.84 +/- 0.01 |
+  | nodes of depth 4 or more that another thread had searched before | 0 | 7.2% | 14.5% | 21.3% |
+  | the same, at that very moment | 0 | 0.2% | 0.5% | 0.8% |
+  | fewer nodes of the main thread to the same depth, times | 1 | 1.20 +/- 0.02 | 1.48 +/- 0.02 | 1.82 +/- 0.03 |
+  | lost by the move played, percent of winning chances | 1.08 | 1.03 | 0.88 | 0.63 |
+
+  One thread with 2, 4 and 8 times the nodes loses 0.93, 0.73 and 0.62 (the
+  last on 600 positions). In 251 pairs each at 25,000 nodes a thread, four
+  threads stand 26 +/- 18 above one thread with twice the nodes and 76 +/-
+  16 below one with four times.
+- Result: **four threads are worth about 2.4 times one thread's nodes**, by
+  the judge and by the games. Of what is missing:
+  - *Memory:* nothing with four threads, up to 7% with eight. The common
+    hash table even saves work for each node. Two threads on one core are
+    another matter: four on the two cores of a match machine make 2.4 to 2.75
+    times the nodes of one.
+  - *Work done twice:* 14.5% of the deeper nodes with four threads, 21% with
+    eight. Hardly ever at the same moment.
+  - *Tables learned alone:* common corrections mend 10.2% instead of 8.6%
+    of the network's error, and yet the time to depth gets 4% worse;
+    common move histories save 2.3 +/- 1.4% of the nodes.
+  - *The rest, by far the most:* the trees differ. 85% of the deeper nodes
+    are positions no other thread had searched before; they widen the search, and
+    the main thread seldom needs them.
+- Verdict: a measurement.
+- Code: `lab/threads-count` (`MoruMori-1 smp`, `judge`), data on Nimue
+  `~/threadlab`.
+
+### All threads on one search at the root (`exp/team`)
+
+- Date: 2026-12-24 (ThreadLab).
+- What and why: make the trees alike. All threads search one window at one
+  depth; whoever has the answer first sets the next goal and the others drop
+  theirs and follow. From depth 4 a move whose position another thread is
+  searching waits until the others are done. One set of move histories.
+- Measured, 4 threads: the main thread reaches the same depth with 1.48 +/-
+  0.04 times fewer nodes than today's threads (300 positions; the common
+  goal alone 1.24, with the waiting moves 1.31). At 25,000 nodes a thread
+  +5.2 +/- 9.0 against `exp/threads` (1,600 games). On the real clock
+  10+0.1, Hash 128, against `766c283`: **-12.3 +/- 8.5**, 1,216 games,
+  Ptnml [0, 137, 377, 94, 0], H0, stopped early. There it was 1.5 plies
+  deeper at every stage of the game and made 7% fewer nodes a second.
+- Verdict: rejected. **Depth is not strength when several threads search:**
+  they reach it by agreeing with each other. What they gave up is probably the
+  width that makes the main thread's move better; 7% of speed is the smaller part.
+- One thread was unchanged (bench 1369810).
+- To anyone who lets the time management count the nodes of all threads: read
+  the part before the whole. Read the other way round the engine sometimes
+  moved at once, -95 +/- 28 in 60 pairs.
+- Code: `exp/team`.
+
+### Common move histories and a stricter hash table for several threads (`exp/threads`)
+
+- Date: 2026-12-24 (ThreadLab).
+- What and why: with more than one thread, all learn one set of move
+  histories (corrections and the first plies stay with each thread), and a
+  result one ply shallower no longer replaces a deeper one of the same
+  position and search; with one thread it takes four plies, as before. Bench
+  unchanged, cycles 0.999 of the base with one thread.
+- Measured, 4 threads: 5.0 +/- 1.8% fewer nodes to the same depth on 1,251
+  positions that took no part in the choice (histories 2.3 +/- 1.4%, hash
+  table 3.0 +/- 1.4%). At 25,000 nodes a thread +10 +/- 17 (384 games).
+  Nodes a second of four threads on two cores with common histories: level on
+  three AMD EPYC (0.993 to 0.999, +/- 0.008), 0.945 +/- 0.007 on a Xeon 6975P.
+  On the real clock 10+0.1, Hash 128: +3.7 +/- 9.4 (1,030 games, Ptnml [0,
+  93, 320, 100, 2]); stopped for the test above, not by its
+  line, and taken up again as `threads-4t-b`.
+- Verdict: open.
+- Also counted and left out, time to depth against today's four threads:
+  common corrections 0.96, everything common 0.98, moves that wait while
+  another thread searches their position 1.00, helpers that take the moves of
+  a node in another order 1.01 (each +/- 0.03).
+- Code: `exp/threads`; the hash table's line alone is `exp/threads-hash`.
 
 ### `rfp_margin` 90 instead of 75 (0.1.0 network)
 

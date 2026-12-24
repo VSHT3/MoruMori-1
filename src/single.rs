@@ -30,7 +30,10 @@ impl Instant {
         Instant(nanos())
     }
     pub fn elapsed(&self) -> Duration {
-        Duration::from_nanos(nanos().saturating_sub(self.0))
+        Instant::now().saturating_duration_since(*self)
+    }
+    pub fn saturating_duration_since(&self, earlier: Instant) -> Duration {
+        Duration::from_nanos(self.0.saturating_sub(earlier.0))
     }
 }
 

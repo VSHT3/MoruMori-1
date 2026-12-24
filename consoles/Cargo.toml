@@ -1,0 +1,23 @@
+[package]
+name = "MoruMori-1"
+version = "0.3.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+build = "../build.rs"
+
+[workspace]
+
+[features]
+default = ["console", "single"]
+console = []
+single = []
+
+# Logarithms for the reduction table, on systems without a C library.
+[target.'cfg(target_vendor = "sony")'.dependencies]
+libm = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"

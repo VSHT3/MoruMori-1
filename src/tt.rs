@@ -3,7 +3,11 @@
 //! beside `data`, so a torn write simply fails verification.
 
 use crate::types::*;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
+#[cfg(target_has_atomic = "64")]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+#[cfg(not(target_has_atomic = "64"))]
+use crate::single::AtomicU64;
 
 /// Entry that holds only the static evaluation: its score means nothing
 /// and it can never cut, bound a score or vouch for a move.

@@ -6,9 +6,13 @@ use crate::position::{Position, START_FEN};
 use crate::search::{self, Instant, Limits, SearchResult, Shared, Worker};
 use crate::types::*;
 use std::io::BufRead;
-use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
+#[cfg(target_has_atomic = "64")]
+use std::sync::atomic::AtomicI64;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+#[cfg(not(target_has_atomic = "64"))]
+use crate::single::AtomicI64;
 
 pub const NAME: &str = env!("CARGO_PKG_NAME");
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

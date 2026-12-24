@@ -16,6 +16,11 @@ use std::time::Duration;
 pub const ENDLESS_MS: u64 = 10_000;
 
 /// Nanoseconds since some fixed moment, never going back.
+#[cfg(feature = "console")]
+pub use crate::console::nanos;
+
+/// Nanoseconds since some fixed moment, never going back.
+#[cfg(not(feature = "console"))]
 pub fn nanos() -> u64 {
     static FIRST: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     FIRST.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64
@@ -31,6 +36,39 @@ impl Instant {
     }
     pub fn elapsed(&self) -> Duration {
         Duration::from_nanos(nanos().saturating_sub(self.0))
+    }
+}
+
+/// A 64-bit number with the face of an atomic one, for processors that have
+/// none so wide (the PlayStation Portable, the Wii).
+#[cfg(not(target_has_atomic = "64"))]
+#[repr(transparent)]
+pub struct Lone<T>(std::cell::Cell<T>);
+
+#[cfg(not(target_has_atomic = "64"))]
+pub type AtomicU64 = Lone<u64>;
+#[cfg(not(target_has_atomic = "64"))]
+pub type AtomicI64 = Lone<i64>;
+
+// SAFETY: a build with `cfg(single)` never starts a second thread.
+#[cfg(not(target_has_atomic = "64"))]
+unsafe impl<T> Sync for Lone<T> {}
+
+#[cfg(not(target_has_atomic = "64"))]
+impl<T: Copy + std::ops::Add<Output = T>> Lone<T> {
+    pub const fn new(v: T) -> Lone<T> {
+        Lone(std::cell::Cell::new(v))
+    }
+    #[inline(always)]
+    pub fn load(&self, _: std::sync::atomic::Ordering) -> T {
+        self.0.get()
+    }
+    #[inline(always)]
+    pub fn store(&self, v: T, _: std::sync::atomic::Ordering) {
+        self.0.set(v);
+    }
+    pub fn fetch_add(&self, v: T, _: std::sync::atomic::Ordering) -> T {
+        self.0.replace(self.0.get() + v)
     }
 }
 

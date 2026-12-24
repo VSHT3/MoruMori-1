@@ -2,6 +2,8 @@
 //! square indexed by PEXT (BMI2, where it is fast) or our precomputed magic
 //! multipliers.
 
+// (The path spelled out, so that the programs in consoles/ find it too.)
+#[path = "attacks/factors.rs"]
 mod factors;
 
 use crate::types::*;

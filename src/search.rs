@@ -22,12 +22,18 @@ use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
 use crate::types::*;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
+#[cfg(target_has_atomic = "64")]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 #[cfg(not(single))]
 pub use std::time::Instant;
 #[cfg(single)]
 pub use crate::single::Instant;
+#[cfg(not(target_has_atomic = "64"))]
+use crate::single::AtomicU64;
 
+/// Nodes between two looks at the clock (and, on a console, at the buttons).
+const LOOK: u64 = if cfg!(feature = "console") { 64 } else { 1024 };
 /// One ply in the units effort is counted in.
 const PLY: i32 = 1024;
 const HIST_MAX: i32 = 16384;
@@ -940,6 +946,10 @@ impl Worker {
     }
 
     fn check_stop(&mut self) {
+        #[cfg(feature = "console")]
+        if crate::console::look() {
+            self.sh.stop.store(true, Relaxed);
+        }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         if self.sh.stop.load(Relaxed) {
             if smp_late() != 0 && self.id == 1 {
@@ -1043,7 +1053,7 @@ impl Worker {
     fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
-        if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
+        if self.nodes & (LOOK - 1) == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
         if self.stopped {
@@ -1209,7 +1219,7 @@ impl Worker {
         }
         self.pv_len[ply] = 0;
         self.nodes += 1;
-        if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
+        if self.nodes & (LOOK - 1) == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
         if self.stopped {

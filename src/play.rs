@@ -137,7 +137,7 @@ fn render(pos: &Position, flipped: bool, last: Option<Move>, colour: bool) -> St
 }
 
 /// Why the game is over, if it is.
-fn game_over(engine: &Engine) -> Option<String> {
+pub fn game_over(engine: &Engine) -> Option<String> {
     let pos = &engine.pos;
     if pos.legal_moves().len == 0 {
         return Some(if pos.in_check() {
@@ -158,7 +158,7 @@ fn game_over(engine: &Engine) -> Option<String> {
     None
 }
 
-fn describe_score(score: i32, stm: usize) -> String {
+pub fn describe_score(score: i32, stm: usize) -> String {
     if score.abs() >= MATE_IN_MAX {
         let moves = (MATE - score.abs() + 1) / 2;
         let winner = if (score > 0) == (stm == WHITE) { "White" } else { "Black" };

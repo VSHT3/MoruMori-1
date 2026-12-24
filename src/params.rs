@@ -312,6 +312,21 @@ params! {
     f_blind_ply = 1, 0, 1;
     // Quiescence never drops a recapture for futility.
     f_qs_recapture = 0, 0, 1;
+
+    // ----- Draws and endings (switches) -----
+    // A side with nothing but its king and at most one minor piece cannot win:
+    // no score above the draw is believed for it, none below for its opponent.
+    f_d_cannot_win = 0, 0, 1, 1.0;
+    // Late in a line without any capture or pawn move since the root, one more
+    // quiet piece move is searched half a ply less: such positions are mostly
+    // reached by a shorter way as well.
+    f_d_idle_line = 0, 0, 1, 1.0;
+    // A pawn past the middle whose way to promotion is empty and attacked
+    // nowhere gets a ply more for its next step.
+    f_d_free_road = 0, 0, 1, 1.0;
+    // A side that can only move its king may have to spoil its position, so
+    // being ahead is no reason to leave the node early.
+    f_d_only_king = 0, 0, 1, 1.0;
 }
 
 #[cfg(feature = "tune")]

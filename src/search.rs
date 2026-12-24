@@ -43,6 +43,35 @@ const PAWN_HIST: usize = 512;
 const LOW_PLIES: usize = 4;
 /// Iterations whose scores tell the time management how far the score travels.
 const TRAVEL: usize = 6;
+
+/// The least and the most a position can be worth to the side to move, when a
+/// side with a bare king or one minor piece beside it cannot win.
+#[inline(always)]
+fn winnable(pos: &Position) -> (i32, i32) {
+    let strong = pos.pieces[PAWN] | pos.pieces[ROOK] | pos.pieces[QUEEN];
+    let hopeless = |c: usize| pos.colors[c].count_ones() <= 2 && pos.colors[c] & strong == 0;
+    (if hopeless(pos.stm ^ 1) { 0 } else { -INF }, if hopeless(pos.stm) { 0 } else { INF })
+}
+
+/// The side to move has no pieces, and every pawn of its own is blocked.
+fn only_king_moves(pos: &Position) -> bool {
+    let pawns = pos.piece_bb(pos.stm, PAWN);
+    let ahead = if pos.stm == WHITE { pawns << 8 } else { pawns >> 8 };
+    !pos.has_non_pawn_material(pos.stm) && ahead & !pos.occ() == 0
+}
+
+/// A pawn of `side` that arrives on `to` is past the middle, and from there
+/// to promotion no square is occupied or, now, in `attacked`.
+#[inline(always)]
+fn free_road(pos: &Position, side: usize, to: usize, attacked: u64) -> bool {
+    let (rank, road) = if side == WHITE {
+        (rank_of(to), (FILE_A << file_of(to)) & (!0 << to))
+    } else {
+        (7 - rank_of(to), (FILE_A << file_of(to)) & (!0 >> (63 - to)))
+    };
+    rank >= 4 && road & (pos.occ() | attacked) == 0
+}
+
 /// Stack slots before ply 0, so look-backs never go out of bounds.
 const SS: usize = 5;
 const PV_W: usize = MAX_PLY + 1;
@@ -989,7 +1018,8 @@ impl Worker {
     #[inline(always)]
     fn adjusted(&self, pos: &Position, raw: i32, correction: i32) -> i32 {
         let faded = raw - raw * (pos.halfmove as i32).min(100) / 100 * fade() / 2048;
-        (faded + correction).clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1)
+        let (low, high) = if f_d_cannot_win() != 0 { winnable(pos) } else { (-INF, INF) };
+        (faded + correction).clamp(low.max(-MATE_IN_MAX + 1), high.min(MATE_IN_MAX - 1))
     }
 
     /// Teach every table a share of what was left of the error, `diff`, that
@@ -1200,6 +1230,16 @@ impl Worker {
             }
             least = 0;
         }
+        let mut beta = beta;
+        if f_d_cannot_win() != 0 {
+            let (low, high) = winnable(pos);
+            least = least.max(low);
+            alpha = alpha.max(low);
+            beta = beta.min(high);
+            if alpha >= beta {
+                return alpha.min(high);
+            }
+        }
 
         let entry = self.probe(pos, ply);
         let mut tt_move = Move::NONE;
@@ -1373,6 +1413,15 @@ impl Worker {
                 alpha = 0;
                 least = 0;
             }
+            if f_d_cannot_win() != 0 && self.stack[s].excluded.is_none() {
+                let (low, high) = winnable(pos);
+                least = least.max(low);
+                alpha = alpha.max(low);
+                beta = beta.min(high);
+                if alpha >= beta {
+                    return alpha.min(high);
+                }
+            }
             if alpha >= beta {
                 return alpha;
             }
@@ -1510,6 +1559,7 @@ impl Worker {
             if !in_check
                 && !former_pv
                 && depth <= prune_depth() + 1
+                && !(f_d_only_king() != 0 && only_king_moves(pos))
                 && eval < MATE_IN_MAX
                 && beta > -MATE_IN_MAX
                 && eval
@@ -1743,6 +1793,13 @@ impl Worker {
                 own -= eff_attack() * at.danger.attacks_dearer(pt, mv.to()) as i32;
                 own += eff_tt_noisy() * tt_noisy as i32;
                 own -= eff_killer() * (mv == killer) as i32;
+                if pt == PAWN {
+                    if f_d_free_road() != 0 && free_road(pos, pos.stm, mv.to(), at.danger.by_any) {
+                        own -= PLY;
+                    }
+                } else if f_d_idle_line() != 0 && ply >= 8 && pos.halfmove as usize >= ply {
+                    own += PLY / 2;
+                }
             } else {
                 hist = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
                 own -= hist * PLY / eff_hist_noisy();

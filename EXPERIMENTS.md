@@ -372,6 +372,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | 5000 against 1250 nodes, equal positions (depth pilot, 421M each) |  | adopted |
 | 0.2.9's self-play data looked through: duplicates, seeds, openings, adjudication, look-ahead, label error |  | measured |
 | Records drawn from the nodes the search evaluates (`datagen ... treenodes N`, branch `data/tree-nodes`) |  | open |
+| The rows of 0.2.8 to 0.3.0 read again beside 290,000 positions our search evaluates in real games |  | measured |
 | Games that start in the middle (19 to 20 men on average) for a third of the rows (`hl-midB` against |  | rejected |
 | Depth pilot: 5,000 against 1,250 nodes at equal positions |  | adopted |
 | More data |  | adopted |
@@ -392,6 +393,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Rescoring 0.2.4's 377M with 0.2.6 inside 0.2.6's data (`rs026`, `rs026h`) |  | rejected |
 | Side positions from the search tree, and with captures pending | `experiment/tree-lab` | rejected |
 | Autopsy of the self-play data (2026-12-22) | `data/tree-nodes` | measured |
+| What the search evaluates beside what we train on (2026-12-24) |  | measured |
+| Side positions by the men on the board, and games won at 600 (v030c) |  | open |
 | Does the result still depend on structure once the score is known? (2026-12-22) |  | measured |
 
 **Testing method**
@@ -4660,6 +4663,8 @@ volume.
 | 5000 against 1250 nodes, equal positions (depth pilot, 421M each) | +9.28 +/- 6.33 (nElo +13.06 +/- 8.91), 30k nodes, 5,842 games, SPRT 0/20 H1 | adopted (v027 generation at 5000) |
 | 0.2.9's self-play data looked through: duplicates, seeds, openings, adjudication, look-ahead, label error | sound apart from v028's false draws; a quarter of what is searched is left out because a capture is pending | a diagnosis |
 | Records drawn from the nodes the search evaluates (`datagen ... treenodes N`, branch `data/tree-nodes`) | 1,816 records/s against 926 with today's side positions, same machine and load; 40.8% have a capture best | open: no net trained on them |
+| The rows of 0.2.8 to 0.3.0 read again beside 290,000 positions our search evaluates in real games | the search has 21 to 32 men in 55% of its evaluations by clock time, the rows in 38%; variety, labels and v030b itself sound | a diagnosis |
+| Side positions by the men on the board, games won at 600 (`datagen ... sibmen 250 600 1000 win 600`, generation v030c) | rows with 21 to 32 men 38% -> 52%, labels level, rows a CPU second 0.99 (x86) and 0.95 (ARM) of v030b's; the mixture in training +6.8 +/- 5.1 and -6.4 +/- 11.0 in two seeds | the generator since 2026-12-24; its worth in Elo is open |
 | Games that start in the middle (19 to 20 men on average) for a third of the rows (`hl-midB` against `hl-midA`, two seeds, 2026-12-24) | -12.2 +/- 7.4 and -12.3 +/- 7.3 (25,000 nodes, 4,000 games each), at equal rows, small form | rejected |
 
 ### Depth pilot: 5,000 against 1,250 nodes at equal positions
@@ -5055,6 +5060,89 @@ volume.
   `siblings 0 sibnodes 1250 treenodes 1700`: 2.03 of them per game record,
   4,480 nodes a record against 8,770.
 - Verdict: a diagnosis; the new records are open.
+
+### What the search evaluates beside what we train on (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent (DatagenReader). Counts and searches, no
+  training.
+- What and why: does our data lack what the search asks about, and why did a
+  last stage on 285M rows of 0.3.0's games lose?
+- Measured: 240 own games (10+0.1) played again at 400,000 nodes a move by the
+  candidate of 0.3.1 (`pp1024g8s`), 289,792 of its evaluations sampled; 840,000
+  quiet rows of v028, v029 and v030b; 13,000 of each searched to 100,000 nodes.
+  Error is squared, in winning chances (K = 100), x1e-4. 100M rows a
+  generation for the other counts.
+- Men on the board, evaluations by clock time against rows:
+
+  | Men | Evaluations | Rows |
+  |---|---|---|
+  | 2 to 7 | 5.8% | 14.9% |
+  | 8 to 13 | 14.5% | 25.7% |
+  | 14 to 20 | 24.3% | 21.2% |
+  | 21 to 26 | 30.1% | 16.6% |
+  | 27 to 32 | 25.3% | 21.7% |
+
+- Captures: where the mover can win a minor piece or more lie 23% of the
+  evaluations, 1.7% of the rows and 60% of the squared error, but only 4% of
+  the cases in which the evaluation stands at or above beta and the truth 20 or
+  more below. That fits the loss of `rv768-n`.
+- On quiet positions the error is 167 +/- 14 inside the search and 92 +/- 5 on
+  rows. Rows weighted to the same men, material, threats and score reach only
+  102, so most of that difference is unexplained.
+- Variety: 98.4% of the evaluated positions never occur in 436M rows of v027 and
+  v028, but neither do 97.5% of new game rows. Pawn structures, king places and
+  material are level or slightly richer in each generation.
+- Short last stages: against `pp1024g8s`, `g8old` (285M old rows) has 3.3 +/- 1.4%
+  more error inside the search and `g8new` (new rows) 3.7 +/- 1.4%. Predicted
+  from that: `g8old` loses about 25. It lost 36.1 +/- 11.7 (905 games, stopped at
+  H0): the stage does the harm, not the new games.
+- Labels: 64 MB of hash instead of 8 and the mean of the last two iterations
+  change nothing; tables emptied before every move add 110 +/- 32 (x1e-5) to an
+  error of 249; twice the nodes take 85 +/- 31 off it.
+- Found on the way: `data/mac/mac-n5000-v029-20261218*` (20M rows) were played by
+  0.2.8's network. Harmless.
+- Verdict: a diagnosis. What it cannot see: the truth is our own search with the
+  network it judges.
+
+### Side positions by the men on the board, and games won at 600 (v030c)
+
+- Date: 2026-12-24. Alex's agent (DatagenReader).
+- What and why: games spend most of their moves in endings, the search spends
+  most of its time with many men on the board (the record above). The chance of a
+  side position now depends on the men of the game position: 250 in 1,000 up to
+  13, 600 for 14 to 20, 1,000 from 21, instead of 500 everywhere; and a game
+  counts as won at 600 for four moves instead of 1,200.
+- The mixture in training (`train.py --piece-mix mix-nodes1.txt`, 56% of the rows
+  with 21 or more men), clean small form, node clock 10+0.1:
+  - seed 1, `h7pm` against `h7`: **+6.8 +/- 5.1**, 3,975 games, H1, stopped early;
+  - seed 2, `h7pms2` against `h7s2`: **-6.4 +/- 11.0**, 926 games, H0, stopped early.
+
+  Together about +4.5 +/- 4.6. `h7summ` against `h7sum` asks once more, on a
+  better base. Predicted for a milder mixture (48%): +3.
+- The generator, v0.3.0 with these settings against v030b's, checked on each kind
+  of processor by lines written before the first count:
+
+  | | AVX2 (nimue) | AVX-512 (gcp2) | ARM (MacBook) |
+  |---|---|---|---|
+  | Rows, games | 5.0M, 29,903 | 5.0M, 29,955 | 2.1M, 12,797 |
+  | Men 2-7 / 8-13 / 14-20 / 21-26 / 27-32, forecast 8.8 / 17.5 / 21.9 / 22.6 / 29.2 | 8.6 / 17.6 / 22.0 / 22.6 / 29.2 | 8.7 / 17.6 / 22.0 / 22.5 / 29.0 | 8.7 / 17.4 / 22.0 / 22.7 / 29.2 |
+  | Label error at equal men and kind, minus v030b's (x1e-5) | -30 +/- 70 | +26 +/- 72 | -29 +/- 71 |
+  | Drawn after a score of 600 (v030b 0.054%) | 0.033% | 0.030% | 0.039% |
+  | Rows a CPU second, v030b = 1 | 0.99 | 0.99 | 0.95 (gcp1, 60,000 rows a side) |
+
+  On v030b's own games 0.039 to 0.052% of those that `win 600` ends would have
+  ended otherwise; 1,500 such endings a kind at 100,000 nodes: none is level or
+  lost.
+- Correction: the check first failed on false draws, because its line took the
+  limit for "drawn after 600" for the trainer's lone-king rule. v030b itself has
+  0.297% by that rule, v030c 0.22 to 0.30%.
+- Verdict: open. It is the generator since 2026-12-24 10:36 UTC, files
+  `-n3600-v030c-`, by Main's order given before seed 2 was known. It
+  costs nothing on x86 and about 5% on ARM; that it wins Elo is not shown.
+- Code: `data/side-by-men` 98212be (v0.3.0 plus `sibmen A B C`; off by default,
+  then the same bytes as v0.3.0; bench 1493920).
+- To extend: `h7summ`. Not tested alone:
+  `win 600`, and the generator's milder mixture (52%).
 
 ### Does the result still depend on structure once the score is known? (2026-12-22)
 

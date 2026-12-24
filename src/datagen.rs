@@ -21,7 +21,7 @@
 //! then take their random plies as usual.
 
 use crate::position::Position;
-use crate::search::{Limits, Settle, Shared, Worker};
+use crate::search::{Limits, SearchResult, Settle, Shared, Worker};
 use crate::types::*;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -74,8 +74,16 @@ pub fn pack(pos: &Position, white_score: i32, ply: usize) -> [u8; RECORD_SIZE] {
     r
 }
 
-struct Rng(u64);
+pub struct Rng(u64);
 impl Rng {
+    /// The random numbers of one game played from one record: they depend on
+    /// nothing else, so such a game can be played again anywhere.
+    pub fn stream(seed: u64, index: u64, game: u64) -> Rng {
+        let mut rng = Rng(seed ^ index.wrapping_mul(0xD6E8_FEB8_6659_FD93));
+        rng.0 = rng.next() ^ game;
+        rng.0 = rng.next();
+        rng
+    }
     fn next(&mut self) -> u64 {
         // splitmix64
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -84,7 +92,7 @@ impl Rng {
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
     }
-    fn below(&mut self, n: usize) -> usize {
+    pub fn below(&mut self, n: usize) -> usize {
         ((self.next() as u128 * n as u128) >> 64) as usize
     }
 }
@@ -193,7 +201,7 @@ pub fn openings2(args: &[String]) {
         }
         worker.sh.tt.clear();
         worker.clear();
-        let (_, score) = search(worker, &pos, &history, nodes, None, None);
+        let score = search(worker, &pos, &history, nodes, None, None).score;
         if score.abs() > margin || score.abs() < min {
             return None;
         }
@@ -271,11 +279,67 @@ struct Config {
     settle: Option<Settle>,
     sibling_settle: Option<Settle>,
     win_score: i32,
-    win_plies: u32,
-    draw_score: i32,
-    draw_plies: u32,
-    draw_from_ply: usize,
-    max_plies: usize,
+}
+
+/// Decides when a game is over and how it ended: 0 loss, 1 draw, 2 win for
+/// White. Decided and dead games are stopped early, by their scores.
+pub struct Ending {
+    /// A game is won once this score has stood for `WIN_PLIES` moves.
+    win_score: i32,
+    win_run: u32,
+    draw_run: u32,
+}
+
+const WIN_PLIES: u32 = 4;
+const DRAW_SCORE: i32 = 6;
+const DRAW_PLIES: u32 = 10;
+const DRAW_FROM_PLY: usize = 80;
+const MAX_PLIES: usize = 500;
+
+impl Ending {
+    pub fn new(win_score: i32) -> Ending {
+        Ending { win_score, win_run: 0, draw_run: 0 }
+    }
+
+    /// By the rules of the game, before the move is searched. `history` holds
+    /// the keys of the positions before `pos`.
+    pub fn on_board(&self, pos: &Position, history: &[u64]) -> Option<u8> {
+        if pos.legal_moves().len == 0 {
+            return Some(if !pos.in_check() {
+                1
+            } else if pos.stm == WHITE {
+                0
+            } else {
+                2
+            });
+        }
+        (pos.halfmove >= 100
+            || pos.is_insufficient_material()
+            || history.iter().rev().take(pos.halfmove as usize).filter(|&&h| h == pos.hash).count() >= 2
+            || history.len() >= MAX_PLIES)
+            .then_some(1)
+    }
+
+    /// By the score of the search of `pos`, the mover's, at this ply.
+    pub fn by_score(&mut self, pos: &Position, score: i32, ply: usize) -> Option<u8> {
+        if score.abs() >= self.win_score {
+            self.win_run += 1;
+            if self.win_run >= WIN_PLIES || score.abs() >= MATE_IN_MAX {
+                return Some(if (score > 0) == (pos.stm == WHITE) { 2 } else { 0 });
+            }
+        } else {
+            self.win_run = 0;
+        }
+        if ply >= DRAW_FROM_PLY && score.abs() <= DRAW_SCORE {
+            self.draw_run += 1;
+            if self.draw_run >= DRAW_PLIES {
+                return Some(1);
+            }
+        } else {
+            self.draw_run = 0;
+        }
+        None
+    }
 }
 
 struct Totals {
@@ -370,14 +434,14 @@ impl Spent {
     }
 }
 
-fn search(
+pub fn search(
     worker: &mut Worker,
     pos: &Position,
     history: &[u64],
     nodes: u64,
     settle: Option<Settle>,
     spent: Option<&mut Searches>,
-) -> (Move, i32) {
+) -> SearchResult {
     worker.sh.stop.store(false, Relaxed);
     worker.sh.tt.new_search();
     worker.keys.clear();
@@ -399,7 +463,7 @@ fn search(
         spent.early += (r.nodes < nodes) as u64;
         spent.histogram[bucket(r.nodes)] += 1;
     }
-    (r.best, r.score)
+    r
 }
 
 /// Which of the three chances of `Config::siblings` holds for a position with
@@ -486,7 +550,7 @@ fn sibling(
         if side.legal_moves().len == 0 || side.halfmove >= 100 || side.is_insufficient_material() {
             break;
         }
-        let (reply, score) =
+        let SearchResult { best: reply, score, .. } =
             search(worker, &side, history, cfg.sibling_nodes, cfg.sibling_settle, Some(&mut spent.side));
         if score.abs() >= MATE_IN_MAX {
             break;
@@ -538,53 +602,27 @@ fn play_game(
     if pos.legal_moves().len == 0 || pos.is_insufficient_material() {
         return None;
     }
-    let (_, opening_score) = search(worker, &pos, &history, cfg.nodes, cfg.settle, Some(&mut spent.game));
-    if opening_score.abs() > cfg.max_opening_score {
+    let opening = search(worker, &pos, &history, cfg.nodes, cfg.settle, Some(&mut spent.game));
+    if opening.score.abs() > cfg.max_opening_score {
         return None;
     }
 
-    let (mut win_run, mut draw_run) = (0u32, 0u32);
+    let mut ending = Ending::new(cfg.win_score);
     let mut explored = false;
     let mut beside: Vec<u8> = Vec::new();
     let mut beside_moves: Vec<u8> = Vec::new();
     let result: u8 = loop {
         let ply = history.len();
-        if pos.legal_moves().len == 0 {
-            break if !pos.in_check() {
-                1
-            } else if pos.stm == WHITE {
-                0
-            } else {
-                2
-            };
-        }
-        if pos.halfmove >= 100
-            || pos.is_insufficient_material()
-            || history.iter().rev().take(pos.halfmove as usize).filter(|&&h| h == pos.hash).count() >= 2
-            || ply >= cfg.max_plies
-        {
-            break 1;
+        if let Some(result) = ending.on_board(&pos, &history) {
+            break result;
         }
 
-        let (best, score) = search(worker, &pos, &history, cfg.nodes, cfg.settle, Some(&mut spent.game));
+        let SearchResult { best, score, .. } =
+            search(worker, &pos, &history, cfg.nodes, cfg.settle, Some(&mut spent.game));
         let white_score = if pos.stm == WHITE { score } else { -score };
 
-        // Decisive or dead-drawn games are stopped early.
-        if score.abs() >= cfg.win_score {
-            win_run += 1;
-            if win_run >= cfg.win_plies || score.abs() >= MATE_IN_MAX {
-                break if white_score > 0 { 2 } else { 0 };
-            }
-        } else {
-            win_run = 0;
-        }
-        if ply >= cfg.draw_from_ply && score.abs() <= cfg.draw_score {
-            draw_run += 1;
-            if draw_run >= cfg.draw_plies {
-                break 1;
-            }
-        } else {
-            draw_run = 0;
+        if let Some(result) = ending.by_score(&pos, score, ply) {
+            break result;
         }
 
         // The evaluation is trained on positions whose score a static
@@ -612,7 +650,7 @@ fn play_game(
             pos.make(legal.get(rng.below(legal.len)));
             explored = true;
             // The scores that made the game look decided or dead no longer apply.
-            (win_run, draw_run) = (0, 0);
+            ending = Ending::new(cfg.win_score);
         } else {
             pos.make(best);
         }
@@ -710,11 +748,6 @@ pub fn run(args: &[String]) {
         settle: None,
         sibling_settle: None,
         win_score: 1200,
-        win_plies: 4,
-        draw_score: 6,
-        draw_plies: 10,
-        draw_from_ply: 80,
-        max_plies: 500,
     };
     let mut with_moves = false;
     let mut i = 1;

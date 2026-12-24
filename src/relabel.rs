@@ -42,7 +42,7 @@ use std::sync::Mutex;
 
 pub const SIDE_SIZE: usize = 8;
 
-fn record_position(r: &[u8]) -> Position {
+pub fn record_position(r: &[u8]) -> Position {
     let occ = u64::from_le_bytes(r[0..8].try_into().unwrap());
     let mut board = [b'.'; 64];
     let (mut bits, mut i) = (occ, 0);

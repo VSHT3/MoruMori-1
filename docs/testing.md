@@ -93,7 +93,11 @@ of the processor than its helpers. Under the real clock there is no `NodeTime`,
 fastchess allows 100 ms past the end of the clock, time losses are in the
 summary, and a shard plays in tenths, so that its log is published while no
 game is running. `combine` refuses to add runs with different threads or
-clocks. The bench, which uses one thread, still checks both builds. At 10+0.1
+clocks. The bench, which uses one thread, still checks both builds.
+
+Under the real clock no more games are played at once than there are physical
+cores for (two on the free runners, with one thread), so that no two share one.
+Changes of the time management are judged there, with one thread. At 10+0.1
 with 4 threads count about 35 seconds a game and at most 250 pairs a shard
 (a job may last six hours):
 
@@ -106,17 +110,17 @@ scripts/gha_match.py dispatch --name vote-4t --new my-branch --base main \
 ### What a node costs
 
 On the node clock a build pays for its nodes at its own rate, so a rate that is
-1% too high is worth about one Elo at 10+0.1. Since 2026-12-24 the baseline's rate is its
-median of seven `bench` runs, and the candidate's is that times how fast it is
-beside the baseline **in whole games**: `gha_match.py speed-ratio` gives both
-builds the same seats of recorded games (`scripts/speed_games.txt`), each on
-its own node clock and with the table of its last move, thinking in turns, with
-as many boards at once as the match plays games and the match's hash. It takes
-under two minutes a machine; equal builds read 1.000 within about 0.005 on one
-machine with four games at once, and the machines of a match average out. Both
-the workflow and lane 2 (`lane2.sh`, which also gives machines with the same
-processor one ratio) do this; `--rate bench` (`RATE=bench` there) is the old
-way, each side by its own bench.
+1% too high is worth about one Elo at 10+0.1. Since 2026-12-24 the baseline's
+rate is its median of seven `bench` runs, and the candidate's is that times how
+fast it is beside the baseline **in whole games**: `gha_match.py speed-ratio`
+gives both builds the same seats of recorded games (`scripts/speed_games.txt`),
+each on its own node clock and with the table of its last move, thinking in
+turns, with as many boards at once as the match plays games and the match's
+hash. It takes under two minutes a machine; equal builds read 1.000 within
+about 0.005 on one machine with four games at once, and the machines of a match
+average out. Both the workflow and lane 2 (`lane2.sh`, which also gives
+machines with the same processor one ratio) do this; `--rate bench`
+(`RATE=bench` there) is the old way, each side by its own bench.
 
 - `bench` searches 24 positions to a fixed depth. Another network or search
   walks another mix of nodes there, and between two builds that run equally

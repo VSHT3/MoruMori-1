@@ -378,7 +378,27 @@ pub struct Worker {
     /// Reduced first looks that were overturned lately and how many were to
     /// be expected, by side to move, kind of node and quiet or not.
     surprises: [[[(f32, f32); 2]; 3]; 2],
+    /// Inside work that is not charged, and how many nodes that took so far.
+    gift: bool,
+    given: u64,
+    /// The next node may not leave early.
+    plain: bool,
 }
+
+/// Rules whose saved work can be done for free (`gift_rules`, a sum of these).
+const LATE: i32 = 1;
+const BAD_HISTORY: i32 = 2;
+const HOPELESS: i32 = 4;
+const LOSES: i32 = 8;
+const HOPELESS_CAPTURE: i32 = 16;
+const LOSING_CAPTURE: i32 = 32;
+const SHALLOW: i32 = 64;
+const FAR_AHEAD: i32 = 128;
+const PASSED: i32 = 256;
+const FAR_BEHIND: i32 = 512;
+const CAPTURE_CUTS: i32 = 1024;
+const HASH_FAR: i32 = 2048;
+const SEVERAL_CUT: i32 = 4096;
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
 /// this score and so many men on the board. For display only.
@@ -962,6 +982,9 @@ impl Worker {
             stopped: false,
             node_time: 0,
             surprises: Default::default(),
+            gift: false,
+            given: 0,
+            plain: false,
         }
     }
 
@@ -1103,6 +1126,32 @@ impl Worker {
             let e = &mut self.hist.corr[slot];
             *e = (*e as i32 + step - *e as i32 * step.abs() / limit).clamp(-limit, limit) as i16;
         }
+    }
+
+    /// Whether what `rule` saves at a node of this budget is done for free.
+    /// Inside free work everything is as always.
+    #[inline(always)]
+    fn given(&self, budget: i32, rule: i32) -> bool {
+        gift_rules() & rule != 0 && !self.gift && (gift_low()..=gift_high()).contains(&nearest(budget))
+    }
+
+    /// From here to `close_gift` nodes are not charged and no limit ends the search.
+    fn open_gift(&mut self) -> (u64, u64) {
+        self.gift = true;
+        (std::mem::take(&mut self.nodes), std::mem::replace(&mut self.node_limit, u64::MAX))
+    }
+
+    fn close_gift(&mut self, (nodes, limit): (u64, u64)) {
+        self.gift = false;
+        self.given += std::mem::replace(&mut self.nodes, nodes);
+        self.node_limit = limit;
+    }
+
+    fn free(&mut self, work: impl FnOnce(&mut Worker) -> i32) -> i32 {
+        let charged = self.open_gift();
+        let score = work(self);
+        self.close_gift(charged);
+        score
     }
 
     fn check_stop(&mut self) {
@@ -1486,6 +1535,8 @@ impl Worker {
         ply: usize,
         cut_node: bool,
     ) -> i32 {
+        let plain = std::mem::take(&mut self.plain);
+        let asked = budget;
         let mut depth = nearest(budget);
         if depth <= 0 {
             return self.qsearch(pos, alpha, beta, ply);
@@ -1675,7 +1726,27 @@ impl Worker {
             });
 
         // ----- Leaving early -----
-        if !pv_node && !testing {
+        // A node that leaves early, searched to the end all the same, free of
+        // charge: its answer is taken, or thrown away as a control.
+        macro_rules! leave {
+            ($rule:expr, $value:expr) => {{
+                let value = $value;
+                if self.given(asked, $rule) {
+                    let full = self.free(|w| {
+                        w.plain = true;
+                        w.search(pos, alpha, beta, asked, ply, cut_node)
+                    });
+                    if self.stopped {
+                        return 0;
+                    }
+                    if gift_use() != 0 {
+                        return full;
+                    }
+                }
+                return value;
+            }};
+        }
+        if !pv_node && !testing && !plain {
             // Reverse futility: so far ahead that the remaining depth will not
             // change it. The margin has to go on growing with depth: a wrong
             // cut below a flat one is repeated in every iteration.
@@ -1692,7 +1763,7 @@ impl Worker {
                             + rfp_doubt() * doubt / 64)
                             .max(budget / 256)
             {
-                return beta + (eval - beta) * rfp_keep() / 100;
+                leave!(FAR_AHEAD, beta + (eval - beta) * rfp_keep() / 100);
             }
 
             // A hash score from nearly this depth, far above beta.
@@ -1704,7 +1775,7 @@ impl Worker {
                     && beta.abs() < MATE_IN_MAX
                     && pos.halfmove < 90
                 {
-                    return beta + (e.score - beta) / 2;
+                    leave!(HASH_FAR, beta + (e.score - beta) / 2);
                 }
             }
             // The hash score claims the answer from fewer plies than asked:
@@ -1737,12 +1808,12 @@ impl Worker {
         }
         let mut at = None;
         let mut passed_in_vain = false;
-        if !pv_node && !in_check && !testing {
+        if !pv_node && !in_check && !testing && !plain {
             // Razoring: so far behind that only tactics could help.
             if eval + razor_margin() * depth + razor_curve() * depth * depth < alpha && alpha < MATE_IN_MAX {
                 let score = self.qsearch(pos, alpha, alpha + 1, ply);
                 if score <= alpha {
-                    return score;
+                    leave!(FAR_BEHIND, score);
                 }
             }
 
@@ -1779,7 +1850,7 @@ impl Worker {
                         score = beta;
                     }
                     if depth < 14 || self.nmp_min_ply != 0 {
-                        return score;
+                        leave!(PASSED, score);
                     }
                     // Deep nodes: confirm with a real search, null move disabled,
                     // to guard against zugzwang.
@@ -1791,7 +1862,7 @@ impl Worker {
                         return 0;
                     }
                     if verified >= beta {
-                        return score;
+                        leave!(PASSED, score);
                     }
                 }
                 passed_in_vain = true;
@@ -1829,7 +1900,7 @@ impl Worker {
                     if score >= bar {
                         self.keys.pop();
                         self.sh.tt.store(pos.table_key(), mv, score, raw_eval, d + 1, BOUND_LOWER, former_pv, ply);
-                        return if score < MATE_IN_MAX { score - (bar - beta) } else { score };
+                        leave!(CAPTURE_CUTS, if score < MATE_IN_MAX { score - (bar - beta) } else { score });
                     }
                 }
                 self.keys.pop();
@@ -1860,9 +1931,9 @@ impl Worker {
                 if self.stack[s].extended < se_most() {
                     extension += ramp(se_second()) + ramp(se_third());
                 }
-            } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
+            } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node && !plain {
                 // Even without the hash move something beats beta.
-                return beta + (score - beta) * se_multi() / 100;
+                leave!(SEVERAL_CUT, beta + (score - beta) * se_multi() / 100);
             } else if e.score >= beta {
                 extension = -se_neg_beta();
             } else if cut_node {
@@ -1938,6 +2009,9 @@ impl Worker {
         // The share of its tolerance that a move may use up in all.
         let tolerance = skip_sum() as f32 / 1024.0;
 
+        // The rule that ended the quiets, while they are searched for free,
+        // and how many were.
+        let (mut ended, mut owed) = (0, 0);
         self.keys.push(pos.hash);
         while let Some(mv) = picker.next(pos, self, Some(&at)) {
             if mv == excluded || !pos.is_legal(mv) || partial && self.barred.contains(&mv) {
@@ -1945,6 +2019,9 @@ impl Worker {
             }
             seen += 1;
             let quiet = !mv.is_noisy();
+            if !quiet && owed > 0 {
+                seen -= std::mem::take(&mut owed);
+            }
             // Moves are left out on the evaluation's promise. How far the best
             // of those searched so far fell short of it says how much there is
             // here that it does not see, a hanging piece above all: then "nothing
@@ -1953,9 +2030,16 @@ impl Worker {
             let again = if unseen_count() > 0 { (few * unseen / unseen_count()).min(few * unseen_most()) } else { 0 };
             let room = few + again;
             let crowd = if f_v_joint() != 0 { seen as f32 >= tolerance * room.max(1) as f32 } else { seen as i32 > room };
-            if quiet && crowd && prunable && best_score > -MATE_IN_MAX {
-                picker.skip_quiets = true;
-                continue;
+            // The rule that leaves this move out, if it is searched for free.
+            let mut out = 0;
+            let after_end = ended != 0;
+            if quiet && (ended != 0 || crowd) && prunable && best_score > -MATE_IN_MAX {
+                if ended == 0 && !self.given(asked, LATE) {
+                    picker.skip_quiets = true;
+                    continue;
+                }
+                ended = if ended == 0 { LATE } else { ended };
+                out = ended;
             }
             let pt = pos.piece_on(mv.from()) % 6;
 
@@ -1985,7 +2069,7 @@ impl Worker {
             };
 
             // ----- Is it worth a search at all? -----
-            if prunable && best_score > -MATE_IN_MAX {
+            if prunable && best_score > -MATE_IN_MAX && out == 0 {
                 // The depth the move would get, in 1/1024 ply.
                 let reach = (budget - own - (node * prune_node() + mark * prune_mark()) / 1024).max(0);
                 let checks = at.danger.gives_check(pt, mv.to());
@@ -2039,29 +2123,46 @@ impl Worker {
                             // The moves still to come have less history,
                             // unless this one was put before them for
                             // another reason.
-                            picker.skip_quiets = mv != killer && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
-                            continue;
+                            let last = mv != killer && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
+                            if !self.given(asked, HOPELESS) {
+                                picker.skip_quiets = last;
+                                continue;
+                            }
+                            out = HOPELESS;
+                            ended = if last { HOPELESS } else { ended };
                         }
                     }
-                    if hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - unseen_hist() * unseen {
-                        continue;
+                    if out == 0 && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - unseen_hist() * unseen {
+                        if !self.given(asked, BAD_HISTORY) {
+                            continue;
+                        }
+                        out = BAD_HISTORY;
                     }
                     // Likely to be searched: ask for its hash entry.
                     self.sh.tt.prefetch(pos.table_key_after(mv));
                     let loss = see_quiet() * (reach / 32) * (reach / 32) / 1024;
-                    if !pos.see_ge(mv, -loss) {
-                        continue;
+                    if out == 0 && !pos.see_ge(mv, -loss) {
+                        if !self.given(asked, LOSES) {
+                            continue;
+                        }
+                        out = LOSES;
                     }
                 } else {
                     // A capture that cannot come near alpha even if it wins the piece.
                     if !in_check && !checks && !mv.is_promo() && alpha < MATE_IN_MAX {
                         let hope = static_eval + cfut_base() + cfut_mult() * reach / PLY + SEE_VALUE[victim(pos, mv)] + hist / 8;
                         if hope <= alpha {
-                            continue;
+                            if !self.given(asked, HOPELESS_CAPTURE) {
+                                continue;
+                            }
+                            out = HOPELESS_CAPTURE;
                         }
                     }
-                    if !pos.see_ge(mv, -see_noisy() * depth - hist * see_hist() / 1024) {
-                        continue;
+                    if out == 0 && !pos.see_ge(mv, -see_noisy() * depth - hist * see_hist() / 1024) {
+                        if !self.given(asked, LOSING_CAPTURE) {
+                            continue;
+                        }
+                        out = LOSING_CAPTURE;
                     }
                 }
             }
@@ -2072,6 +2173,7 @@ impl Worker {
                 self.sh.tt.prefetch(pos.table_key_after(m));
             }
             let next = self.play(pos, mv, ply);
+            let charged = (out != 0).then(|| self.open_gift());
             tried += 1;
             self.stack[s].number = seen as i32;
             let nodes_before = self.nodes;
@@ -2238,6 +2340,7 @@ impl Worker {
                     *seen_ = *seen_ * keep + (score > alpha) as i32 as f32;
                     *due = *due * keep + surprise(kind, quiet, depth, seen);
                 }
+                let failed = score <= alpha;
                 if score > alpha && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
                     if !root && !doubted {
@@ -2254,6 +2357,12 @@ impl Worker {
                         score = -self.search(&next, -alpha - 1, -alpha, rest, ply + 1, !cut_node);
                     }
                 }
+                if failed && rest - look >= PLY / 2 && !self.stopped && self.given(asked, SHALLOW) {
+                    let full = -self.free(|w| w.search(&next, -alpha - 1, -alpha, rest, ply + 1, !cut_node));
+                    if gift_use() != 0 {
+                        score = full;
+                    }
+                }
             } else if !pv_node || seen > 1 {
                 let left = rest - PLY * (mv != tt_move && spared > eff_first()) as i32;
                 score = -self.search(&next, -alpha - 1, -alpha, left, ply + 1, !cut_node);
@@ -2261,9 +2370,20 @@ impl Worker {
             if pv_node && (seen == 1 || score > alpha) {
                 score = -self.search(&next, -beta, -alpha, rest, ply + 1, false);
             }
+            if let Some(charged) = charged {
+                self.close_gift(charged);
+                owed += (after_end && quiet) as usize;
+            }
             if self.stopped {
                 self.keys.pop();
                 return 0;
+            }
+            if out != 0 && (gift_use() == 0 || score <= alpha) {
+                // Free moves are not counted among those tried.
+                tried -= 1;
+            }
+            if out != 0 && gift_use() == 0 {
+                continue;
             }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
@@ -2366,7 +2486,7 @@ impl Worker {
             }
         }
 
-        if !testing {
+        if !testing && !(plain && gift_use() == 0) {
             let bound = if best_score >= beta {
                 BOUND_LOWER
             } else if pv_node && !best_move.is_none() {
@@ -2472,6 +2592,8 @@ impl Worker {
         self.start = limits.start.unwrap_or_else(Instant::now);
         self.node_time = limits.node_time;
         self.nodes = 0;
+        self.given = 0;
+        (self.gift, self.plain) = (false, false);
         self.stopped = false;
         self.nmp_min_ply = 0;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
@@ -2656,6 +2778,9 @@ impl Worker {
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;
+        if main && gift_rules() != 0 && !limits.silent {
+            println!("info string free nodes {}", self.given);
+        }
         if main {
             result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));
         }

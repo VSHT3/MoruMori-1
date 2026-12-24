@@ -303,7 +303,7 @@ params! {
     qs_moves = 3, 1, 12, 0.6;
     // In check two moves are enough, unless they came out further than this
     // below the evaluation before the check.
-    qs_unseen = 50, 0, 600, 15.0;
+    qs_unseen = 50, 0, 40000, 15.0;
     // Percent of a stand-pat lead over beta that is kept.
     qs_keep = 75, 0, 100, 6.0;
 
@@ -394,6 +394,13 @@ params! {
     // At a node expected to fail the first move takes a reduced look as well.
     f_v_lead = 0, 0, 1;
     lead_spare = 0, -3072, 3072, 120.0;
+    // The error budget: the work that these rules (a sum, see `LATE` and after)
+    // save at nodes of these depths is done and not charged; its answer is
+    // taken (1) or thrown away (0).
+    gift_rules = 0, 0, 65535;
+    gift_use = 1, 0, 1;
+    gift_low = 0, 0, 200;
+    gift_high = 200, 0, 200;
 }
 
 #[cfg(feature = "tune")]

@@ -143,3 +143,58 @@ machines with the same processor one ratio) do this; `--rate bench`
 
 Runners differ (several AMD EPYC and Intel Xeon models, 4 CPUs each); each
 shard measures its own rates, so both sides of every game share one CPU.
+
+## The evaluation's error by number of men
+
+```
+scripts/error_table.py NET|ENGINE [NET|ENGINE ...] [--nodes N]
+```
+
+prints how far the raw evaluation of each network is from a much deeper score,
+by the number of men on the board, with the offset for White and for Black to
+move and the paired differences between the networks. It takes about two
+seconds a network. With `--nodes N` a search of N nodes by each build gives
+the score. A network of another shape than `target/release/MoruMori-1` needs its
+own build (`MORUMORI_BUNDLE`): name that build, or `BUILD@NET`.
+
+**It only measures; games decide.** The judge is an outside engine (Stockfish
+19, 1,000,000 nodes, one thread, 256 MB of hash, a new game for each position,
+no tablebases). So the positions and what is printed stay under
+`data/strength/`, outside git, or in a folder of their own on another machine:
+no trainer, tuner, opening book or engine file may ever read them.
+
+The 1,828 positions were drawn once, blindly, from five finished 60+0.6 matches
+between our own builds (0.2.7 to the search after 0.3.0): 400 each with 26-32,
+20-25 and 14-19 men, 345 with 8-13, 283 with fewer, at most two of a game, never
+in check, none the judge puts beyond 300 cp. They were judged once.
+
+How far to trust it, tried on 42 pairs of our networks that had played each other:
+
+- **Read the line "quiet"** (the judge's best move takes nothing). There the
+  difference in mean error follows the Elo with a correlation of 0.78, on all
+  positions 0.59: a network taught on captures (`rv768-n`) is 19 cp better on
+  all, level on the quiet ones, and lost 10 Elo.
+- **It sees about 15 Elo, not less.** The interval of a difference is about
+  +/- 2.3 cp. It left out zero for 14 of the 42 pairs, and all 14 had the right
+  sign. Of the 22 pairs 12 Elo or more apart 18 had it; `o768s` (-30) and
+  `res-h7l0` (-18) looked no worse than what they lost to. On two halves of
+  the positions 15 of those 22 kept their sign.
+- The factor and the quiet line were chosen with these pairs in view, so expect
+  a little less of a new network. Speed is not in it at all.
+- `--nodes 1000` tells our networks apart hardly better than chance. At 20,000
+  nodes 17 of 19 pairs 12 Elo or more apart had the right sign, but the interval
+  left out zero for only 6 of 21 pairs (all 6 right).
+- The judge errs too: at 8M nodes its score moves by 10 cp in the median, 26 in
+  the mean (95 positions).
+
+Mean error on the quiet positions, and what the networks won in games:
+
+| Network | Raw evaluation | The whole build, 20,000 nodes | Elo of the network over the line above, node clock |
+|---|---|---|---|
+| 0.2.7 | 80.9 +/- 4.4 | 50.7 +/- 3.0 | |
+| 0.2.9 | 65.6 +/- 3.7 | 39.0 +/- 2.3 | about +95 (single steps added up) |
+| 0.3.0 (`n1024`) | 63.2 +/- 3.9 | 37.4 +/- 2.7 | about +25 (single steps added up) |
+| `pp1024g8s` | 61.4 +/- 3.8 | 34.6 +/- 2.3 | +15.7 +/- 6.7 at 60+0.6 |
+
+The order is that of the games, but the last step (1.8 cp, -0.5 to 4.0) is
+within the margin of the raw evaluation.

@@ -2890,7 +2890,9 @@ impl Worker {
         // The table promised a move that beats alpha. If the search gets past
         // it, the promise was broken and one of the others has to stand in.
         // (Nodes once on a principal variation have a weight for this.)
-        let promised = f_r_fell() != 0 && !former_pv && entry.is_some_and(|e| e.bound & BOUND_LOWER != 0 && e.score > alpha);
+        let promised = f_r_fell() | f_r_fell_move() != 0
+            && !former_pv
+            && entry.is_some_and(|e| e.bound & BOUND_LOWER != 0 && e.score > alpha && (f_r_fell_move() == 0 || !e.mv.is_none()));
         // First looks that beat alpha here and were taken back by the second.
         let mut alarms = 0;
         // The piece of ours whose capture refuted an earlier move, as a bit.

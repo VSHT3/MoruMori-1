@@ -823,6 +823,9 @@ params! {
     // four times running. A reply not known, or seen for the first time, is no
     // change and says nothing.
     f_rroot_reply_known = 0, 0, 1;
+    // Half a ply back once the hash move, if there was one, broke its promise.
+    // (`f_r_fell` counts bounds without a move too.)
+    f_r_fell_move = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

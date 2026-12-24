@@ -423,6 +423,7 @@ fn clear_hash_forgets() {
     let fresh = nodes("");
     assert_ne!(nodes(""), fresh);
     assert_eq!(nodes("setoption name Clear Hash"), fresh);
+    assert_eq!(nodes("ucinewgame"), fresh);
 }
 
 /// Chances to win, draw and lose: always 1000 together, a mate is certain,

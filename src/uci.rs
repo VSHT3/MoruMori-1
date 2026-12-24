@@ -801,4 +801,44 @@ mod tests {
             assert_eq!(limits.gui_cost > 0, name == "a slow GUI", "{name}");
         }
     }
+
+    /// Every number of `go` lands in its own place.
+    #[test]
+    fn go_is_read_word_by_word() {
+        let words = "go wtime 1 btime 2 winc 3 binc 4 movestogo 5 movetime 6 depth 7 mate 8 nodes 9";
+        let l = parse_go(&words.split(' ').collect::<Vec<_>>(), 10);
+        assert_eq!((l.time, l.inc, l.movestogo), ([Some(1), Some(2)], [3, 4], Some(5)));
+        assert_eq!((l.movetime, l.depth, l.mate, l.nodes, l.overhead), (Some(6), Some(7), Some(8), Some(9), 10));
+        assert!(!l.infinite && !l.ponder);
+        let l = parse_go(&["go", "ponder", "wtime", "-20", "infinite"], 0);
+        assert!(l.infinite && l.ponder && l.time == [Some(0), None]);
+    }
+
+    /// Under a node clock a move costs its nodes and earns the increment,
+    /// whatever the GUI tells; a new game begins with the GUI's clock, and
+    /// with nothing known of what the GUI costs.
+    #[test]
+    fn a_new_game_starts_the_clocks_afresh() {
+        crate::tests::init();
+        let mut engine = Engine::new(1, 1);
+        engine.node_time = 10;
+        let limits = |told: u64| Limits { time: [Some(9), Some(told)], inc: [0, 70], silent: true, ..Limits::default() };
+        engine.set_position(START_FEN, &["e2e4"]).unwrap();
+        engine.go_async(limits(5000));
+        engine.wait();
+        let left = 5070 - (engine.shared.total_nodes() / 10) as i64;
+        assert!(left < 5070 && engine.clock.load(Relaxed) == left, "{left}");
+        engine.set_position(START_FEN, &["e2e4", "e7e5", "g1f3"]).unwrap();
+        let mut second = limits(4000);
+        engine.node_clock(&mut second);
+        assert_eq!(second.time, [Some(9), Some(left as u64)]);
+        engine.gui.costs.push_back(300);
+        engine.new_game();
+        // The new one begins further on, out of a book.
+        engine.set_position(START_FEN, &["d2d4", "d7d5", "c2c4", "e7e6", "b1c3"]).unwrap();
+        let mut first = limits(3000);
+        engine.node_clock(&mut first);
+        assert_eq!(first.time[BLACK], Some(3000));
+        assert!(engine.gui.costs.is_empty());
+    }
 }

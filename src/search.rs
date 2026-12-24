@@ -532,7 +532,7 @@ struct Hints {
 /// Whether a rule of `nudge_quiets` is on.
 #[inline(always)]
 fn nudging() -> bool {
-    f_o_loose() | f_o_hang() | f_o_uncover() | f_o_answer() | f_o_peek() | f_o_unplayed() | f_o_block() != 0
+    f_o_loose() | f_o_hang() | f_o_uncover() | f_o_answer() | f_o_peek() | f_o_unplayed() | f_o_block() | f_p_null_names() != 0
 }
 
 const ST_HASH: u8 = 0;
@@ -2481,8 +2481,18 @@ impl Worker {
                 // An earlier move failed because another piece of ours was
                 // taken: a quiet move that leaves that piece there probably
                 // fails to the same reply.
-                if f_r_answer() != 0 && quiet && struck != 0 && struck >> mv.from() & 1 == 0 && !next.in_check() {
+                if f_r_answer() | f_p_null_names() != 0
+                    && quiet
+                    && struck != 0
+                    && struck >> mv.from() & 1 == 0
+                    && !next.in_check()
+                {
                     spared += PLY / 2;
+                }
+                // A check that holds in the exchange deserves more depth, one
+                // that loses material less.
+                if f_p_check_safe() != 0 && next.in_check() {
+                    spared += if pos.see_ge(mv, 0) { -PLY / 2 } else { PLY / 2 };
                 }
                 // The best of several moves is still far below alpha, so
                 // the next one hardly gets there either.
@@ -2577,7 +2587,17 @@ impl Worker {
                         d = plies(d * PLY - less, next.hash).max(d.min(1));
                     }
                 }
+                // The test said the others are nearly as good as this hash
+                // move: a ply less still, but a failure is looked at again at
+                // full depth, as the success of a late move is.
+                let cheap = f_p_first_twice() != 0 && first && extension < 0 && cut_node && !pv_node;
+                if cheap {
+                    d = (d - 1).max(1);
+                }
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
+                if cheap && score <= alpha && d < depth - 1 && !self.stopped {
+                    score = -self.search(&next, -alpha - 1, -alpha, depth - 1, ply + 1, !cut_node);
+                }
             }
             if pv_node && (seen == 1 || score > alpha) {
                 if !root && f_x_line_taken() | f_x_line_alone() | f_x_line_far() != 0 {
@@ -2629,7 +2649,7 @@ impl Worker {
                     }
                 }
             }
-            if f_x_closest() != 0 && best_move.is_none() && score > closest.0 {
+            if f_x_closest() | f_p_closest() != 0 && best_move.is_none() && score > closest.0 {
                 closest = (score, mv);
             }
             if mv != best_move {
@@ -2765,7 +2785,7 @@ impl Worker {
             };
             // A refuted move of a principal-variation node belongs to it.
             let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
-            let kept = if f_x_closest() != 0 && best_move.is_none() { closest.1 } else { best_move };
+            let kept = if f_x_closest() | f_p_closest() != 0 && best_move.is_none() { closest.1 } else { best_move };
             self.sh.tt.store(pos.table_key(), kept, best_score, raw_eval, depth, bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.

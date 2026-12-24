@@ -286,6 +286,10 @@ impl Engine {
         Some((self.clock.clone(), limits.inc[stm], self.node_time))
     }
 
+    pub fn scan(&mut self) {
+        self.workers.lock().unwrap()[0].scan();
+    }
+
     /// Search and return the result.
     pub fn go_sync(&mut self, limits: Limits) -> SearchResult {
         self.halt();

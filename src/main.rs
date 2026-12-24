@@ -3,6 +3,7 @@ mod bench;
 #[cfg(target_arch = "x86_64")]
 mod cpu;
 mod datagen;
+mod drift;
 mod eval;
 mod journal;
 mod nnue;
@@ -71,6 +72,7 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        Some("drift") => drift::run(&args[1..]),
         Some("play") => play::run(&args[1..]),
         Some("datagen") => datagen::run(&args[1..]),
         Some("openings") => datagen::openings(),

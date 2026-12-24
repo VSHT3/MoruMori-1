@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 3
       matrix:
         include:
           - { name: "Linux, x86-64 (any)", target: x86_64-unknown-linux-musl, cpu: x86-64, old: "qemu-x86_64 -cpu core2duo" }
@@ -28,7 +28,7 @@ jobs:
           - { name: "Linux, PowerPC 64 little-endian (POWER8)", target: powerpc64le-unknown-linux-musl, cpu: pwr8, run: "qemu-ppc64le -cpu power8" }
           - { name: "Linux, PowerPC 64 big-endian (PowerPC 970, G5)", target: powerpc64-unknown-linux-musl, cpu: "970", run: "qemu-ppc64 -cpu 970fx" }
           - { name: "Linux, s390x (IBM z13)", target: s390x-unknown-linux-gnu, cpu: z13, gcc: s390x-linux-gnu, run: qemu-s390x }
-          - { name: "Linux, SPARC 64", target: sparc64-unknown-linux-gnu, cpu: v9, gcc: sparc64-linux-gnu, run: qemu-sparc64 }
+          - { name: "Linux, SPARC 64", target: sparc64-unknown-linux-gnu, cpu: v9, gcc: sparc64-linux-gnu, debian: qemu-sparc64 }
           - { name: "Linux, LoongArch 64", target: loongarch64-unknown-linux-musl, cpu: generic-la64, run: qemu-loongarch64 }
     steps:
       - uses: actions/checkout@v4
@@ -49,10 +49,17 @@ jobs:
           cp target/${{ matrix.target }}/release/MoruMori-1 .
           file MoruMori-1 | tee /dev/stderr | grep -q 'static'
       - name: Bench and a move
+        if: ${{ !matrix.debian }}
         run: sh scripts/anywhere.sh '${{ matrix.name }}' ./MoruMori-1 ${{ matrix.run }}
       - name: The same on an emulated old processor
         if: matrix.old
         run: sh scripts/anywhere.sh '${{ matrix.name }}, emulated old processor' ./MoruMori-1 ${{ matrix.old }}
+      - name: Bench and a move, in a newer emulator (Ubuntu's, QEMU 8.2, calculates wrong for SPARC)
+        if: matrix.debian
+        run: |
+          docker run --rm -v "$PWD:/here" -w /here debian:trixie sh -c "
+            apt-get update -q && apt-get install -qy --no-install-recommends qemu-user &&
+            sh scripts/anywhere.sh '${{ matrix.name }}' ./MoruMori-1 ${{ matrix.debian }}"
       - &keep
         uses: actions/upload-artifact@v4
         with:
@@ -80,6 +87,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         include:
           - { name: "Windows, x86-64 (any)", runner: windows-2022, target: x86_64-pc-windows-msvc, cpu: x86-64 }
@@ -143,22 +151,24 @@ jobs:
           sh scripts/anywhere.sh 'macOS, x86-64 (any)' ./any-intel
       - *keep
 
-  # Other systems in virtual machines, each with its own Rust, building for
-  # the processor of the machine as in README.md.
+  # Other systems in virtual machines, building for the processor of the
+  # machine as in README.md: with the system's own Rust, but on two with the
+  # one from rustup.rs. Solaris's is too old, and NetBSD's (1.96 made with
+  # LLVM 21) cannot translate AVX-VNNI instructions.
   others:
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 3
       matrix:
         include:
           - { name: FreeBSD, get: "pkg install -y rust" }
           - { name: OpenBSD, get: "pkg_add rust" }
-          - { name: NetBSD, get: "/usr/sbin/pkg_add rust || pkgin -y install rust" }
+          - { name: NetBSD, get: "/usr/sbin/pkg_add curl; curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal" }
           - { name: DragonFly BSD, get: "pkg install -y rust" }
-          - { name: Solaris, get: "pkg install developer/rust/rustc developer/rust/cargo developer/gcc" }
+          - { name: Solaris, get: "pkg install developer/gcc; curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal" }
           - { name: OmniOS, get: "pkg install ooce/developer/rust developer/gcc14" }
           - { name: Haiku, get: "pkgman install -y rust_bin gcc" }
     steps:
@@ -168,32 +178,37 @@ jobs:
       - run: |
           cat > in-vm.sh <<'EOF'
           set -ex
+          PATH=$HOME/.cargo/bin:/opt/ooce/bin:$PATH
           cargo --version
           cargo build --release --locked
-          sh scripts/anywhere.sh "$1" target/release/MoruMori-1
+          case $(uname) in
+              SunOS) system="$1 $(uname -v)" ;;
+              *) system="$(uname -sr)" ;;
+          esac
+          sh scripts/anywhere.sh "$system, x86-64" target/release/MoruMori-1
           rm -rf target
           EOF
       - if: matrix.name == 'FreeBSD'
         uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
-        with: { prepare: "${{ matrix.get }}", run: "sh in-vm.sh \"$(uname -sr), x86-64\"" }
+        with: { prepare: "${{ matrix.get }}", run: "sh in-vm.sh ${{ matrix.name }}" }
       - if: matrix.name == 'OpenBSD'
         uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
-        with: { prepare: "${{ matrix.get }}", run: "sh in-vm.sh \"$(uname -sr), x86-64\"" }
+        with: { prepare: "${{ matrix.get }}", run: "sh in-vm.sh ${{ matrix.name }}" }
       - if: matrix.name == 'NetBSD'
         uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d # v1.5.3
-        with: { prepare: "${{ matrix.get }}", run: "sh in-vm.sh \"$(uname -sr), x86-64\"" }
+        with: { prepare: "${{ matrix.get }}", run: "sh in-vm.sh ${{ matrix.name }}" }
       - if: matrix.name == 'DragonFly BSD'
         uses: vmactions/dragonflybsd-vm@84881684c8771163f1dd37820a358aa3cd8bc2f2 # v1.3.5
-        with: { prepare: "${{ matrix.get }}", run: "sh in-vm.sh \"$(uname -sr), x86-64\"" }
+        with: { prepare: "${{ matrix.get }}", run: "sh in-vm.sh ${{ matrix.name }}" }
       - if: matrix.name == 'Solaris'
         uses: vmactions/solaris-vm@1c166978f5a2c1f87f1c9d4d8dd85ae3d1eff6f7 # v1.4.2
-        with: { prepare: "${{ matrix.get }}", run: "sh in-vm.sh \"Solaris $(uname -v), x86-64\"" }
+        with: { prepare: "${{ matrix.get }}", run: "sh in-vm.sh ${{ matrix.name }}" }
       - if: matrix.name == 'OmniOS'
         uses: vmactions/omnios-vm@aeee92416495d9685b2997d954f6b063ae5b832d # v1.3.8
-        with: { prepare: "${{ matrix.get }}", run: "export PATH=/opt/ooce/bin:$PATH; sh in-vm.sh \"OmniOS $(uname -v), x86-64\"" }
+        with: { prepare: "${{ matrix.get }}", run: "sh in-vm.sh ${{ matrix.name }}" }
       - if: matrix.name == 'Haiku'
         uses: vmactions/haiku-vm@4d49d1f4d8c265fe5b27c41aa98b7153255d9d4c # v1.1.6
-        with: { prepare: "${{ matrix.get }}", run: "sh in-vm.sh \"$(uname -sr), x86-64\"" }
+        with: { prepare: "${{ matrix.get }}", run: "sh in-vm.sh ${{ matrix.name }}" }
       - *keep
 
   table:

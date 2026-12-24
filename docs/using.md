@@ -5,7 +5,8 @@ cargo build --release
 ```
 
 The binary is `target/release/MoruMori-1`. It is built for the CPU it is compiled
-on (`target-cpu=native`, see `.cargo/config.toml`).
+on (`target-cpu=native`, see `.cargo/config.toml`). How to build it for other
+systems and processors, and where it was tried: [platforms](platforms.md).
 
 | Command | What it does |
 |---|---|

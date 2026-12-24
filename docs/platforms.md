@@ -1,0 +1,140 @@
+# Where MoruMori-1 runs
+
+Every line below was really run, not only compiled. The test is always the
+same: `bench` searches 24 positions, and the engine has to look at exactly
+1,389,273 positions on every system. One wrong evaluation is usually enough to
+change that number. After it the engine has to answer over UCI with two threads.
+
+"Positions a second" is for one thread. The machines are rented by the minute
+and shared, so the same file can be nearly twice as fast an hour later. In an emulator
+the number only says how fast the emulator is.
+
+## Build it on your own machine
+
+On a normal computer you need [Rust](https://rustup.rs) 1.94 or newer and one
+command, whatever the system:
+
+```
+cargo build --release
+```
+
+That makes a program for the processor in front of you. The systems below ran
+as virtual machines on a cloud server, built there this way:
+
+| System | Rust from | Positions a second | File |
+|---|---|---|---|
+| FreeBSD 15.2 | `pkg install rust` | 2,046,000 | 19.0 MB |
+| OpenBSD 8.0 | `pkg_add rust` | 2,049,000 | 19.0 MB |
+| NetBSD 11.1 | [rustup.rs](https://rustup.rs) [1] | 1,579,000 | 19.0 MB |
+| DragonFly BSD 6.4 | `pkg install rust` | 1,631,000 | 19.0 MB |
+| Solaris 11.4 | [rustup.rs](https://rustup.rs) [2], and `pkg install developer/gcc` | 1,559,000 | 19.2 MB |
+| OmniOS r151060 | `pkg install ooce/developer/rust developer/gcc14` [3] | 1,911,000 | 19.1 MB |
+| Haiku R1 beta 6 | `pkgman install rust_bin gcc` | 1,119,000 | 19.0 MB |
+
+All seven on x86-64 with AVX2 or AVX-512.
+
+[1] `pkg_add rust` gives Rust 1.96 made with an older LLVM, which stops with
+"Cannot select" on some of our AVX2 code.
+
+[2] Solaris has Rust 1.87, which is too old.
+
+[3] It lies in `/opt/ooce/bin`; put that into your `PATH`.
+
+## Linux
+
+These files need nothing from the system but its kernel, so one file runs on
+any distribution. They can be built on another kind of computer (we did it on
+a Mac and on x86-64 Linux), because the linker comes with Rust. Put the target and processor from
+the table into:
+
+```
+rustup target add TARGET
+RUSTFLAGS="-C target-cpu=CPU -C target-feature=+crt-static -C linker=rust-lld" cargo build --release --target TARGET
+```
+
+The file is then `target/TARGET/release/MoruMori-1`.
+
+| Processor | TARGET | CPU | How it was run | Positions a second | File |
+|---|---|---|---|---|---|
+| x86-64, any | `x86_64-unknown-linux-musl` | `x86-64` | cloud server; Core 2 in an emulator | 627,000 | 19.1 MB |
+| x86-64 with SSE4.2 (from 2008) | `x86_64-unknown-linux-musl` | `x86-64-v2` | cloud server; Nehalem in an emulator | 760,000 | 19.1 MB |
+| x86-64 with AVX2 (from 2013) | `x86_64-unknown-linux-musl` | `x86-64-v3` | cloud server; Haswell in an emulator | 2,011,000 | 19.2 MB |
+| 32-bit x86 with SSE2 (Pentium 4) | `i686-unknown-linux-musl` | `pentium4` | cloud server; Atom N270 in an emulator | 484,000 | 19.1 MB |
+| 32-bit x86, any (Pentium) | `i586-unknown-linux-musl` | `pentium` | cloud server; Pentium in an emulator | 116,000 | 19.1 MB |
+| ARM64 | `aarch64-unknown-linux-musl` | `generic` | cloud server | 1,042,000 | 19.1 MB |
+| ARMv7 with NEON (Raspberry Pi 2) | `armv7-unknown-linux-musleabihf` | `cortex-a7` [1] | emulator | 42,000 | 19.1 MB |
+| ARMv6 (first Raspberry Pi) | `arm-unknown-linux-musleabihf` | `arm1176jzf-s` | emulator | 38,000 | 19.2 MB |
+| RISC-V 64 | `riscv64gc-unknown-linux-musl` | `generic-rv64` | emulator | 58,000 | 20.1 MB |
+| PowerPC 64 little-endian (POWER8) | `powerpc64le-unknown-linux-musl` | `pwr8` | emulator | 46,000 | 19.2 MB |
+| PowerPC 64 big-endian (970, the G5) | `powerpc64-unknown-linux-musl` | `970` | emulator | 40,000 | 19.2 MB |
+| s390x (IBM mainframes, big-endian) | `s390x-unknown-linux-gnu` | `z13` [2] | emulator | 26,000 | 20.1 MB |
+| LoongArch 64 | `loongarch64-unknown-linux-musl` | `generic-la64` | emulator | 42,000 | 20.3 MB |
+| SPARC 64 (big-endian) | `sparc64-unknown-linux-gnu` | `v9` [3] | emulator | 38,000 | 20.2 MB |
+
+[1] Write `-C target-feature=+crt-static,+neon` for this one. A Raspberry Pi
+with a 64-bit system is better off with the ARM64 file.
+
+[2] Needs a C compiler for that machine: `sudo apt install gcc-s390x-linux-gnu`,
+and `-C linker=s390x-linux-gnu-gcc`.
+
+[3] The same with `gcc-sparc64-linux-gnu`. Use QEMU 10 or newer: version 8.2,
+which Ubuntu 24.04 has, gets some calculations for this processor wrong.
+
+The emulator is QEMU (`qemu-user`): put its program in front, as in
+`qemu-riscv64 ./MoruMori-1 bench`.
+
+## Windows
+
+```
+rustup target add TARGET
+set RUSTFLAGS=-C target-cpu=CPU -C target-feature=+crt-static
+cargo build --release --target TARGET
+```
+
+| Processor | TARGET | CPU | How it was run | Positions a second | File |
+|---|---|---|---|---|---|
+| x86-64 with AVX2 (from 2013) | `x86_64-pc-windows-msvc` | `x86-64-v3` | Windows Server 2022, cloud | 1,227,000 | 18.8 MB |
+| x86-64, any | `x86_64-pc-windows-msvc` | `x86-64` | Windows Server 2022, cloud | 879,000 | 18.8 MB |
+| 32-bit x86 with SSE2 (Pentium 4) | `i686-pc-windows-msvc` | `pentium4` | Windows Server 2022, cloud | 782,000 | 18.8 MB |
+| ARM64 | `aarch64-pc-windows-msvc` | `generic` | Windows 11, cloud | 955,000 | 18.7 MB |
+
+Windows 10 or newer.
+
+## macOS
+
+```
+sh scripts/universal.sh
+```
+
+makes one file, `target/universal/MoruMori-1`, with three programs in it: for
+Apple's processors, for Intel's from 2013 on and for older ones. macOS picks the
+right one. The network is in it three times, so it is 57.1 MB.
+
+| Processor | How it was run | Positions a second |
+|---|---|---|
+| Apple's (ARM64) | macOS 15, cloud | 1,711,000 |
+| Intel with AVX2 | macOS 15 on an Intel Mac, cloud | 430,000 |
+| Intel, any | the same Intel Mac | 365,000 |
+| Intel, any | Rosetta on an Apple Mac | 607,000 |
+
+## What does not run
+
+- 32-bit PowerPC, ARMv5 and MIPS: the engine counts and shares its hash table
+  with 64-bit atomic numbers, which these processors do not have.
+- Windows 7 and older, and what copies them: Rust's own library needs
+  Windows 10.
+- Redox: a program for it can be made, but in the virtual machine we saw no
+  output from it, so we do not know.
+
+## Run the whole table again
+
+The workflow [anywhere.yml](../.github/workflows/anywhere.yml) builds and runs
+every line and prints the table at the end. It is started by hand, on GitHub's
+page or with `gh workflow run anywhere.yml`. To check one program on a system
+of your own:
+
+```
+sh scripts/anywhere.sh 'my computer' target/release/MoruMori-1
+```
+
+If yours is not in the list, we would like to hear of it.

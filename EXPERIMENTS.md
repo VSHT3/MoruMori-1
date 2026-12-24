@@ -81,7 +81,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 - **With several threads, depth is not strength.** Threads that agree on one search at the root reached the same depth with 1.48 times fewer nodes and lost 12.3 +/- 8.5 (`exp/team`, 4 threads, 10+0.1, stopped early).
 - **Summed effects of a screen are no forecast.** 34 changes summed to about +150; with the quiet gate they made +13.6 +/- 12.4, the gate alone +16.3 +/- 11.9.
 - **10+0.1 decides, 60+0.6 confirms.** The mean of two networks' weights won 9.4 +/- 4.9 at the first and nothing at the second (-0.9 +/- 6.6). Over nine other changes gaps in nElo are as large at the long clock (ratio 0.92 [0.78, 1.09]) at six times the cost. Speed is worth less there: on our book v4 half speed costs 114.8 +/- 11.3 at 10+0.1 and about 65 +/- 11 at 60+0.6 (on v3 68.0, 47.2, and 20.3 at 180+1.8).
-- **Against other engines about half of a gain shows:** 0.2.9 made +22.4 +/- 6.8 over 0.2.8 and +13 +/- 14 against the top five.
+- **Against other engines about half of a gain shows:** 0.2.9 made +22.4 +/- 6.8 over 0.2.8 and +13 +/- 10 against the top five (margin by opening).
 - **Records that disagree.** `f_tm_fall` won two matches (+6.6 +/- 5.1, +6.2 +/- 4.8), while the count behind `f_stop_rule` says a falling score tells little. "Fixed-node gains on the clock" says networks keep two thirds of a gain; `o768` stood at +8.4 +/- 7.6 at 3,000 nodes † and lost on the clock. Reading the size of the correction as doubt lost 24.9 +/- 15.9 in the old search (`f_corr_unc`); taking it out of the new one gave -5.2 +/- 4.9.
 
 ### Worth trying again
@@ -141,6 +141,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The new search with that bundle | `tune/v3-base` | adopted |
 | A first form of it: only more depth for late moves on or once on the principal variation, and first moves | `exp/pv-bundle` | rejected |
 | Less depth taken off late moves everywhere, to the median of fifteen engines, and three signals nobody else | `test/plain-evidence-1` | rejected |
+| As many plies given back, but the evaluation after the move and the child's bound still say to which moves | `test/plain-evidence-2`, `tune/v3-base` | rejected |
 | The new search (`tune/v3-A`) against the strongest other search with our network |  | measured |
 | Eighteen structural switches of the new search in one two-level design |  | rejected |
 | Tracing single wrong moves of two good searches |  | measured |
@@ -166,6 +167,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A quiet hash move tried first in quiescence (`exp/v4-own-C`) |  | rejected |
 | 0.3.0 without its rule for the worst quiet moves (`test/drop-worst`) |  | measured |
 | 0.3.0 without its second lesson after a second look (`test/drop-second`) |  | measured |
+| 0.3.0 without the depth rule of its ProbCut (`test/drop-probcut`) |  | measured |
 | How good our move ordering is, and what each history adds |  | rejected |
 | What the histories are taught, and one reading for three uses | `exp/hist-teach`, `tune/v3-C-d`, `exp/hist-weights` | inconclusive |
 | The lines that decide: how deep the principal variation is, and where it breaks | `exp/main-line`, `tune/v3-C-d`, `exp/main-line-on`, `rules/all`, `rules/mainline` | inconclusive |
@@ -176,6 +178,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `improving` also when the static evaluation reaches beta | `test/improving-beta` | rejected |
 | After a fail low at the root, look only below the bound that failed (`exp/root-window`) |  | inconclusive |
 | Two changes to the window at the root (2026-12-21, the search of 0.2.9) | `test/asp-raise`, `test/asp-stable` | rejected |
+| A singular search that leaves its node undisturbed (`test/sing-clean`) | `test/sing-first` | inconclusive |
+| ProbCut from depth 3 with a smaller margin (`test/probcut-main`) | `test/sing-first`, `test/drop-probcut` | inconclusive |
 | SPSA tune of all search constants (`scripts/spsa.py`) | `search/tunables`, `tune/s029` | adopted |
 | The fourth tune: 25 weights for facts the search did not ask for | `tune/v4-E` | open |
 | One more step along the slopes of three tunes | `tune/v3-C-d`, `tune/v3-step`, `tune/v3-half` | rejected |
@@ -549,7 +553,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 
 | Record | Other names | Verdict |
 |---|---|---|
-| Built or proposed, never measured | `test/sing-clean`, `test/sing-long`, `test/lmr-smooth`, `test/key50`, `test/sib-gap` | open |
+| Built or proposed, never measured | `test/sing-long`, `test/lmr-smooth`, `test/key50`, `test/sib-gap`, `f_lmr_frac` | open |
 | Opening diversity in data generation (`datagen ... dfrc N`), 2026-12-16 |  | inconclusive |
 | More deep data (`bigdata`) and 16 mirrored king buckets (`kb16`), 2026-12-16/17 |  | rejected |
 <!-- end of index -->
@@ -655,18 +659,21 @@ marked *uncertain*.
 | "Slow brain": a large network asked at deep nodes only, its correction inherited by the subtree; ceiling test with our own search as the stand-in | -298 +/- 12 inherited, +0.7 +/- 7.1 at the asked node only, node clock 10+0.1 (2,000 games each) | rejected |
 | Pruning, singular extensions and depth limits of the old search crossed in one table: margins halved, extensions strong, no depth limit | -15.2 +/- 8.0, -6.0 +/- 8.0, -4.1 +/- 8.7; margins and extensions together -22.0 +/- 15.3 (100,000 nodes, 3,976 games) | rejected |
 | A new search written as a whole, first author (`search/v2a` `7bb804a`) | +42.6 +/- 19.5 at 20,000 nodes, +28.7 +/- 19.4 at 100,000, **-0.1 +/- 4.9** node clock 10+0.1 (4,000 games) | rejected as it stood |
-| A new search written as a whole, second author (`search/v2b` `96f4552`) | +86.0 +/- 16.4 at 20,000 nodes, +56.8 +/- 16.1 at 100,000, **+7.4 +/- 5.0** node clock 10+0.1 at 0.849 of main's speed (4,000 games, H1) | superseded by the next row |
+| A new search written as a whole, second author (`search/v2b` `96f4552`) | +86.0 +/- 16.4 at 20,000 nodes, +56.8 +/- 16.1 at 100,000, **+7.4 +/- 5.0** node clock 10+0.1 at 0.849 of main's speed (4,000 games, H1); +11.3 +/- 8.0 at 60+0.6 (1,358 of 2,000 games, cancelled undecided) | superseded by the next row |
 | The same search, second structure (`search/v2b-next` `85449bd`): reverse futility repaired, no margin with a flat ceiling | +66.8 +/- 17.0 at 100,000 nodes (500 games), **+19.8 +/- 5.0** node clock 10+0.1 at 0.84 of main's speed (4,000 games, H1) | adopted with the bundle below |
 | A search with one budget and one sum, sixteen groups (`search/v5a`) | -9.0 +/- 15.2 with eight groups on, untuned (500 games); in one factorial at 100,000 nodes no group tells itself from zero (1,097 pairs, +/- 8.2 each); its sum for leaving moves out on top of `search/v5b` -20.0 +/- 20.3 (296 games, stopped) | rejected: not shown, leaning negative |
 | Two independent searches of half the nodes, the higher score decides a disagreement (`exp/two-heads`) | -72 (about +/- 19) at 400,000 nodes, 692 games, stopped as decided | rejected for one thread |
 | What the work our rules save would win if it were free (`exp/free-work`) | moves left out **+49.3 +/- 9.3** at 400,000 charged nodes, the same work with its answers dropped **+16.0 +/- 9.9** (1,000 games each) | measured |
 | Moves left out, called back by one sum of known facts (`search/called-back`, on `search/v5b`) | against main at 400,000 nodes, 1,000 games each: **-2.8 +/- 9.6** with the bar at the best twentieth, **+3.8 +/- 10.2** at the best tenth | rejected |
 | In the old search: the singular question before the null move, multi-cut on the measured score (`test/sing-first`) | +19.3 [+3.8, +34.9] at 400,000 nodes (243 pairs), +2.1 +/- 5.1 node clock 10+0.1 (4,000 games, H0) | rejected |
+| A singular search that leaves its node undisturbed (`test/sing-clean`), with multi-cut on its score and no repetition across a null move | -3.4 +/- 6.7, node clock 10+0.1 (2,170 of 4,000 games, cancelled undecided) | inconclusive, leaning negative |
+| ProbCut from depth 3 with a smaller margin (`test/probcut-main`) | +5.2 +/- 8.6, node clock 10+0.1 (1,408 of 4,000 games, cancelled undecided) | inconclusive; the new search has a ProbCut of its own |
 | What the new search carries from move to move (`tune/v2b-base` `61261ce`), one thing emptied before every search: hash table, continuation histories, corrections | hash -30.0 +/- 9.7, continuation -9.0 +/- 9.8, corrections -13.2 +/- 9.1, node clock 10+0.1 (1,000 games each) | diagnosis: hash and corrections help, none of them is a fault |
 | **Depth where it counts** (`test/depth-counts-on` `0c83c19`), five parts as one bundle in the new search | **+11.6 +/- 4.9** over `d81123d`, node clock 10+0.1 (4,000 games, H1); +11.4 [-0.1, +22.9] at 400,000 nodes (443 pairs) | adopted as the base of the next search (`tune/v3-base`) |
 | **The new search with that bundle** (`tune/v3-base` `b0c4bb3`) against the old search, same network | **+31.0 +/- 6.5**, node clock 60+0.6, Hash 256 (2,000 games, H1), Ptnml [0, 104, 615, 280, 1], no time losses, at 0.85 of the old one's speed | adopted: main's search, not tuned yet |
 | A first form of it: only more depth for late moves on or once on the principal variation, and first moves deeper (`exp/pv-bundle`, arm 2) | +1.4 [-12.8, +15.6] at 400,000 nodes (500 games), -7.8 +/- 7.0 node clock 10+0.1 (2,000 games, H0) | rejected |
 | Less depth taken off late moves everywhere, to the median of fifteen engines, and three signals nobody else has removed (`test/plain-evidence-1`) | -9.0 +/- 5.0, node clock 10+0.1 (4,000 games, H0); -8.3 [-19.7, +3.2] at 400,000 nodes | rejected: off the principal variation the others' median is not a goal |
+| As many plies given back, but the evaluation after the move and the child's bound still say to which moves (`test/plain-evidence-2` `e19b579`) | -11.0 +/- 5.9 against `tune/v3-base`, node clock 10+0.1 (2,678 of 4,000 games, stopped early at H0; about -9.8 without the lean), Ptnml [4, 299, 816, 218, 2], run 51188875833 | rejected, like the row above |
 | A near miss is evidence (`exp/near-miss`): a second look at moves that only just failed, less malus for them, the closest kept in the hash table | the group -27.9 [-53.6, -2.4] at 400,000 nodes (100 pairs); the hash hint alone 0.0 [-10.7, +10.7] (450 pairs) | rejected |
 | The new search (`tune/v3-A`) against the strongest other search with our network | -40.2 [-60.6, -20.0] at 400,000 nodes (139 pairs); before depth-counts -58.9 [-78.3, -39.8] on the same openings; difference +18.7 +/- 27.3 | measurement |
 | Eighteen structural switches of the new search in one two-level design | 2,040 games at 300,000 nodes, +/- 7.6 each: spread of the effects 4.0, noise 3.9 | nothing to choose |
@@ -691,6 +698,7 @@ marked *uncertain*.
 | A quiet hash move tried first in quiescence (`exp/v4-own-C`) | **-2.4 +/- 4.9**, node clock 10+0.1 (3,876 games, stopped early at H0; about -1.6 without the lean) | rejected |
 | 0.3.0 without its rule for the worst quiet moves (`test/drop-worst`) | **-0.9 +/- 7.0**, 10+0.1 with the same nodes per millisecond for both (2,000 games) | a measurement: the rule carried nothing we can see |
 | 0.3.0 without its second lesson after a second look (`test/drop-second`) | **-4.0 +/- 6.8**, node clock 10+0.1 (2,000 games) | a measurement: nothing shown |
+| 0.3.0 without the depth rule of its ProbCut (`test/drop-probcut`) | **-1.6 +/- 6.7**, 10+0.1 with the same nodes per millisecond for both (2,000 games) | a measurement: nothing shown |
 | The static evaluation corrected by how the node was reached: place and kind of the last four moves, their history, reduction, losses, checks, null moves (offline, 60,000 nodes) | beyond score, window, node type and what can be won at once it takes +0.9% +/- 0.7 off the squared error near the window (needed: 3%), nothing where nothing can be won; a constant for the mover does not mend verdicts either | rejected before games |
 | The evaluation of a node leans towards what the network said one and two plies earlier on the path (`path_one` 36, `path_two` 24 in 1/128, each difference capped at 40; `exp/path-mean`, 2026-12-24) | +6.0 +/- 7.3 (3,000 games, 25,000 nodes); leaning away (-36, cap 120) -26 +/- 13 (1,002 games, stopped). On played lines the mean of three looks takes 13.7% off the error, inside our tree 0.5% +/- 0.3: moves in the tree are mostly bad ones | inconclusive: free, so a term for the next tuning |
 | A second result for each position in the hash table (`exp/long-think-beside` `7283c44`) | **-4.3 +/- 7.2** at 400,000 nodes a move (2,000 games), 3 to 4% slower, though 0.67 +/- 0.12 ply deeper at equal nodes | rejected |
@@ -974,6 +982,20 @@ marked *uncertain*.
   excluded. Our own count of such moves had found no reason for a larger lesson.
 - What would reopen it: a count that holds on games kept aside.
 - Code: `test/drop-second`.
+
+### 0.3.0 without the depth rule of its ProbCut (`test/drop-probcut`)
+
+- Date: 2026-12-23. Alexander's agents.
+- What and why: a third of the seven rules taken out alone. The search that
+  confirms a ProbCut was shallower the further quiescence had passed the bound;
+  here it is always four plies shallower than the node.
+- Result: `d22d310` (bench 1585486) against 0.3.0 (`eb97546`), 10+0.1 with the
+  same nodes per millisecond for both, Hash 64, v4, run 51385739454: **-1.56 +/-
+  6.66**, 2,000 games in full, Ptnml [1, 191, 626, 180, 2]. No time losses.
+- Verdict: a measurement. No worth is shown; one of more than about 8 Elo is
+  excluded.
+- What would reopen it: a rule of our own for that depth which a count supports.
+- Code: `test/drop-probcut`.
 
 ### How good our move ordering is, and what each history adds
 
@@ -1326,6 +1348,43 @@ marked *uncertain*.
   +3.5 and the third, as large as both, took it back: three points above
   zero with a margin of five is nothing yet.
 - Code: branches `test/asp-raise` and `test/asp-stable` only.
+
+### A singular search that leaves its node undisturbed (`test/sing-clean`)
+
+- Date: 2026-12-22. Alex's agent. The search of 0.2.9.
+- What and why: three faults found by reading our search against six others,
+  repaired as one bundle. The singular search keeps the PV flag of the node it
+  runs in, takes its static evaluation, and gives back the cutoff counters that
+  its own cutoffs had filled. Multi-cut also when its score reaches beta although
+  its bound lay lower. A repetition does not count when a null move lies in
+  between (2.5% of the repetition draws in 30 searches of 2,000,000 nodes).
+- Result: `0aebe8e` (bench 966257) against `e2e0968`, node clock 10+0.1, each
+  at its runner's rate, Hash 64, v4, run 51097698763: cancelled after 2,170 of
+  4,000 games at **-3.36 +/- 6.66**, Ptnml [1, 231, 643, 208, 2], LLR -2.22 of
+  `0 10`. No time losses.
+- Verdict: inconclusive, leaning negative; not taken into `main`. The multi-cut
+  part was played again in `test/sing-first` (+2.1 +/- 5.1).
+- What would reopen it: nothing in this form, its search is gone since 0.3.0. In
+  the new one each part would have to be asked anew.
+- Code: `test/sing-clean`.
+
+### ProbCut from depth 3 with a smaller margin (`test/probcut-main`)
+
+- Date: 2026-12-22. Alex's agent. The search of 0.2.9 with `test/sing-first`.
+- What and why: from depth 3 instead of 5 (at 3 and 4 quiescence alone confirms),
+  margin 110 instead of 189, and a confirming search one ply shallower for every
+  150 centipawns by which quiescence passed the bound, three at most. In 24
+  searches of 1,000,000 nodes 14.6 cuts for every 1,000 nodes instead of 5.6.
+- Result: `449513d` (bench 1114966) against `7d912b7`, node clock 10+0.1, each
+  at its runner's rate, Hash 64, v4, run 51140550618: cancelled after 1,408 of
+  4,000 games at **+5.18 +/- 8.58**, Ptnml [1, 143, 395, 164, 1], LLR 0.69 of
+  `0 10`. No time losses.
+- Verdict: inconclusive. The new search came instead, with a ProbCut of its own
+  from depth 4.
+- What would reopen it: the first depth and the margin, in the next tune. Not the
+  depth of the confirming search: a rule of that kind was one of the seven
+  deleted from 0.3.0 (`test/drop-probcut`).
+- Code: `test/probcut-main`.
 
 ### SPSA tune of all search constants (`scripts/spsa.py`)
 
@@ -2742,6 +2801,10 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   move down to the rule that removed the right one had found the reason: a
   cap on what a quiet move may lose by exchange hid a sacrifice that mates,
   whatever the depth.
+- The first version of `v2b` (`96f4552`) was begun at 60+0.6 too, against
+  `a7cca72` at 0.85 of its speed, Hash 256, v4 (run 51110388953): cancelled
+  after 1,358 of 2,000 games at +11.26 +/- 7.96, Ptnml [0, 104, 428, 146, 1],
+  LLR 2.37 of `0 10`, so undecided. The second structure took its place.
 - Two of its ideas put alone into the old search (`test/sing-first`) gave
   nothing on the clock: they pay inside the whole.
 - "Depth where it counts" came from counting sixteen top engines beside ours
@@ -3608,7 +3671,7 @@ Architecture and size, output size, quantisation.
 | The same at full size (`qs768kb4thr-lab100-big`: 0.2.7's recipe plus `--threats`) | **+26.29 +/- 15.83** over `qs768kb4-lab100-big` (0.2.7's net), node clock 60+0.6, each build at its own rate (0.628), 384 games (H1); held-out loss -5.6% | passed |
 | Narrow threat rows (`--threat-hidden K`), pilot on `v-thr-lab100`'s recipe | K = 192 **+12.7 +/- 7.1** over K = 768 (2,000 games, H1); K = 384 +1.7 +/- 6.8 (2,000) | adopted (0.2.9) |
 | Pawn-pair inputs (R = 2) on threats at 768, pilot | -0.9 +/- 7.9 over `v-thr-lab100` (1,600 games) | rejected |
-| 8 buckets, K = 192, stage on v027+v028 (`ft028kb8thr192`) | **+22.4 +/- 6.8** over 0.2.8, node clock 60+0.6, 2,000 games; top five +13 +/- 14 | adopted (0.2.9) |
+| 8 buckets, K = 192, stage on v027+v028 (`ft028kb8thr192`) | **+22.4 +/- 6.8** over 0.2.8, node clock 60+0.6, 2,000 games; top five +13 +/- 10 | adopted (0.2.9) |
 | Four finished nets looked through for silent faults (weights, saturation, dead and double units, error by kind of position) | dead products and dead second-layer neurons (85 of 256); nothing in clipping, saturation, symmetry or side to move | a diagnosis |
 | Who holds each square as inputs: per side and square, empty ones too, the cheapest kind of attacker and whether there is a second (1,280 rows, 60 active, 14 changing at a move; 2026-12-24) | small form, summed afresh, speed not charged, 25,000 nodes: +11.4 +/- 7.4 (4,000 games), +6.4 +/- 8.6 and +7.0 +/- 8.5 (3,000 each) against three seeds without them. The three figures share one seed of the new net. Kept up move by move it costs 22 to 28% of the cycles a node, 17 to 19% with fewer states (`exp/square-holders`) | rejected: the cost is about 20 Elo at 10+0.1 |
 | The network asked for both sides to move, from the same accumulators (offline, 2026-12-24) | as a second opinion it gets a weight of 0.02 and removes 0.0% +/- 0.2 of the error; as a sign of what a tempo is worth it removes 1% of the log loss of early exits once pending captures are known | rejected (offline) |
@@ -3704,7 +3767,8 @@ Architecture and size, output size, quantisation.
   (1978 / 1759 nodes/ms), Hash 256, book v4, 2,000 games (run
   50535441558): **+22.4 +/- 6.8**, Ptnml [1, 131, 611, 252, 5]. Top five
   at real 60+0.6 (run 50614725646), paired with 0.2.8: 3669 against 3656
-  on the Blitz scale, +13 +/- 14.
+  on the Blitz scale, +13 +/- 10 counted by opening: both met the same five
+  on the same openings. (+/- 14, printed then, took them for unpaired.)
 - Verdict: adopted as 0.2.9 (`HISTORY.md`).
 
 ### Width at small data (held-out loss only)
@@ -4482,7 +4546,7 @@ Recipe, loss, schedule.
 | Learning rate 4e-3 with cosine schedule | about +100 over 1e-3 exponential | adopted |
 | Passes: 16, 24, 32 | more passes helped only at too low a rate | adopted 16 |
 | Weight decay (`--weight-decay`) | 0.1 about +15; 0.3 -75 | adopted 0.1 |
-| Reviving dead products (`grow.py`, `--revive`): 0.2.9's last stage repeated with its 105 dead products filled | **+10.3 +/- 5.0** node clock 10+0.1 (4,000 games, H1) | adopted for the next net |
+| Reviving dead products (`grow.py`, `--revive`): 0.2.9's last stage repeated with its 105 dead products filled | **+10.3 +/- 5.0** node clock 10+0.1 (4,000 games, H1); +1.4 +/- 8.7 at 60+0.6 (1,208 of 2,000 games, cancelled undecided) | adopted for the next net |
 | A labeller on all 5,000-node data (2.06B positions instead of 256M) as teacher of the revived net's last stage (`rv768-q`) | **+17.9 +/- 5.3** over 0.2.9, node clock 10+0.1 (4,000 games, H1); the revived net with the old labeller +10.3 +/- 5.0 | adopted (`ca20641`) |
 | The same stage with positions whose best move is a capture kept (`rv768-n`, `--keep-noisy`) | +8.2 +/- 5.2 over 0.2.9 (4,000 games): about 10 less than without them | rejected for now |
 | Results of false draws left out (default since `a08f015`) | a labeller on clean results: 2.84% under the look-ahead score's error against 2.06% | adopted; its students are in training |
@@ -5448,7 +5512,10 @@ Recipe, loss, schedule.
   against 0.003179, 0 dead at the end, exact, bench 1020995. Against 0.2.9,
   each at its runner's rate, node clock 10+0.1, Hash 64, book v4, free lane
   run 51070480528, 4,000 games: **+10.34 +/- 5.04**, Ptnml [7, 347, 1180,
-  452, 14], LLR 7.99 of `0 20`, no time losses. Not played at 60+0.6.
+  452, 14], LLR 7.99 of `0 20`, no time losses. At 60+0.6, Hash 256 (run
+  51070722978), cancelled after 1,208 of 2,000 games at +1.44 +/- 8.68, Ptnml
+  [0, 114, 373, 115, 2], LLR -1.36 of `0 20`: undecided, so the gain is not
+  confirmed at the long clock.
 - Verdict: adopted for the next net. Code: `e2e0968`.
 - To extend: the cause. Decay 0.1 at rate 4e-3 was chosen on 32M positions
   (31,000 steps); over the 2.9M steps of a full run it shrinks a weight
@@ -8599,11 +8666,9 @@ Ideas with code but no result, or only proposed, so that nobody takes
 them for tested. Sources in `docs/search-audit.md` and our private notes.
 
 - Built 2026-12-22 from a reading of our search against six others, not
-  measured (each one commit on `e2e0968`, tests pass): `test/sing-clean` (the
-  singular search no longer loses the PV flag or fills the node's cutoff
-  counters, multi-cut on the measured score, no repetition across a null
-  move: 2.5% of repetition draws had one), `test/sing-long` (more singular
-  extension, for long clocks), `test/lmr-smooth` (reductions in 1/1024 ply
+  measured (each one commit on `e2e0968`, tests pass; a fifth, the singular
+  search that leaves its node undisturbed, was played, see Search):
+  `test/sing-long` (more singular extension, for long clocks), `test/lmr-smooth` (reductions in 1/1024 ply
   shifted to an equal tree; the earlier `f_lmr_frac` had also shrunk the tree
   by a quarter), `test/key50` (fifty-move steps in the hash key),
   `test/sib-gap`.

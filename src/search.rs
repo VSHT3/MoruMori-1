@@ -3880,7 +3880,8 @@ impl Worker {
                         + 360 * (f_x_lead_check() * in_check as i32)
                         + 270 * f_x_lead_high() * high / 128
                         - 180 * f_x_lead_more()
-                        - 270 * (f_x_lead_near_more() * near as i32);
+                        - 270 * (f_x_lead_near_more() * near as i32)
+                        - 180 * (f_x_lead_untested() * !test_hash as i32);
                     if less != 0 {
                         d = plies_by_lot(d * PLY - less, next.hash).max(d.min(1));
                     }

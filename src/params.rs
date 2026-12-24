@@ -995,6 +995,9 @@ params! {
     f_x_lead_more = 0, 0, 1;
     // ... or a quarter more where the hash result is nearly as deep.
     f_x_lead_near_more = 0, 0, 1;
+    // As `f_x_lead_more`, but only for a first move that was not tested against
+    // the others: of tested ones a ply more was right as often as wrong.
+    f_x_lead_untested = 0, 0, 1;
     // The size of the correction earns its place in the margins
     // (`f_z_doubt_margin`): half as strong again there, the same on average, ...
     f_x_doubt_more = 0, 0, 1;

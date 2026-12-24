@@ -2,7 +2,7 @@
 
 ```
 mkdir -p data nets
-MoruMori-1 datagen data/gen.bin threads 30 nodes 5000 positions 40000000   # self-play games
+target/release/MoruMori-1 datagen data/gen.bin threads 30 nodes 5000 positions 40000000   # self-play games
 uv venv .venv && uv pip install --python .venv/bin/python torch numpy
 .venv/bin/python train/train.py --data data/gen.bin --out nets/new.nnue --arch sparse --hidden 1024 \
     --king-buckets 8 --shared-inputs --threats --threat-hidden 192 --pawn-pairs --sparsity 0.01 --qat 0.1 --revive 3
@@ -22,8 +22,8 @@ and `explore N` (off by default) plays a random move now and then so that
 the games reach more unusual positions; such games are marked too and only
 their scores are used.
 
-`train/train.py` fits the network on a GPU (several million positions a
-second), writes it in the engine's integer format and then checks that the
+`train/train.py` fits the network on an NVIDIA graphics card (it needs CUDA;
+several million positions a second), writes it in the engine's integer format and then checks that the
 engine reproduces the trainer's integer arithmetic exactly on sample
 positions. Several `--data` files are simply combined; the first 2% of each, at
 most 500,000 positions (`--held-out`), is kept out of training to measure the

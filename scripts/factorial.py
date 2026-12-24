@@ -3,7 +3,7 @@
 
   scripts/factorial.py run --engine target/tune/release/MoruMori-1 --out data/f.jsonl [--tc 5+0.05]
       [--node-time 4000] [--flip 0.75] [--cpus 0-3] [--seed 1] [--pairs N]
-  scripts/factorial.py analyse RUN_ID|FILE ... [--cost f_a_x=0.5 ...] [--least 0.5]
+  scripts/factorial.py analyse RUN_ID|FILE ... [--least 0.5]
   scripts/factorial.py simulate [--switches 45] [--pairs 27500] [--sd 3] [--mean 0] [--between 0.5] [--flip 0.75]
       [--runs 24] [--jobs 6]
 
@@ -29,8 +29,12 @@ g_ij ~ N(0, U^2). That pulls noisy effects towards the common mean and is
 what makes the promise of a chosen set honest: the largest of 45 measured
 effects is large partly by luck. The set to switch on is the one with the
 largest expected gain over everything off; its range is that of the model.
-Elo are those of the match conditions, both sides at one node rate: what a
-switch costs in speed is not charged, name it with --cost.
+
+Both sides of a pair are the same program at one node rate, so the games do not
+charge a switch for the time it takes. The speed of each side is therefore
+noted for every pair, a second regression says what each switch costs in nodes
+per second over whole games, and analyse takes that off (half the speed costs
+68.0 +/- 11.6 Elo at 10+0.1, so 1% costs 1).
 """
 
 import argparse
@@ -47,9 +51,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import spsa  # noqa: E402
+from gha_match import speeds_in  # noqa: E402
 
 # Elo per point of wins - losses of a pair, near level: 400 / ln 10 = 173.7.
 PAIR_ELO = 400 / math.log(10)
+# Elo per unit of log speed (EXPERIMENTS.md, half speed at 10+0.1).
+SPEED_ELO = 68.0 / math.log(2)
 
 
 class Pairs(spsa.Tuner):
@@ -73,8 +80,13 @@ class Pairs(spsa.Tuner):
                 "plus": dict(zip(self.names, plus)), "minus": dict(zip(self.names, minus))}
 
     def apply(self, point, wins, losses, draws, odd):
+        # Nodes and seconds of both sides, over both games.
+        pgn = Path(f"{self.args.pgn}-{threading.current_thread().name}.pgn")
+        games = [plus + minus for _, (plus, minus) in speeds_in(pgn.read_text(), "plus")]
+        pgn.unlink()
+        speed = [round(sum(v), 3) for v in zip(*games)]
         row = [point["k"], point["opening"], *("".join(map(str, point[side].values())) for side in ("plus", "minus")),
-               wins, losses, draws, odd]
+               wins, losses, draws, odd, speed]
         with self.lock:
             self.out.write(json.dumps(row) + "\n")
             self.out.flush()
@@ -94,7 +106,7 @@ def run(a):
                                    env=dict(os.environ, CONC="1")).strip()
     book_lines = sum(1 for line in open(book) if line.strip())
     args = argparse.Namespace(pairs=1, limit=a.pairs, tc=a.tc, timemargin=120000, hash=a.hash, nodes=None, nice=a.nice,
-                              seed=a.seed, flip=a.flip, pgn=None, fixed={"NodeTime": str(a.node_time)})
+                              seed=a.seed, flip=a.flip, pgn=a.out, fixed={"NodeTime": str(a.node_time)})
     cpus = spsa.parse_cpus(a.cpus) or [None] * (os.cpu_count() or 1)
     host = spsa.Host("local", engine, book, cpus)
     out = open(a.out, "x")
@@ -104,7 +116,7 @@ def run(a):
     print(f"{len(names)} switches, {a.tc} at {a.node_time} nodes/ms, {len(cpus)} workers", flush=True)
     pairs = Pairs(args, names, book_lines, out)
     signal.signal(signal.SIGTERM, pairs.halt)
-    threads = [threading.Thread(target=pairs.worker, args=(host, cpu, i), daemon=True) for i, cpu in enumerate(cpus)]
+    threads = [threading.Thread(target=pairs.worker, args=(host, cpu, i), name=str(i), daemon=True) for i, cpu in enumerate(cpus)]
     for t in threads:
         t.start()
     while any(t.is_alive() for t in threads):
@@ -261,10 +273,10 @@ def analyse(a):
     result = np.array([r[5] - r[6] for r in rows], float)
     y = PAIR_ELO * result
     cost = np.full(k, a.least)
-    given = dict(kv.split("=") for kv in a.cost)
-    if set(given) - set(names):
-        sys.exit(f"--cost: no such switch: {sorted(set(given) - set(names))}")
-    speed = np.array([float(given.get(name, 0)) for name in names])
+    timed = np.array([len(r[9]) == 4 for r in rows])
+    rate = np.array([math.log(r[9][0] / r[9][1] * r[9][3] / r[9][2]) for r in rows if len(r[9]) == 4])
+    slower, slower_se, _ = least_squares(columns(plus[timed], minus[timed])[0], rate)
+    speed = -SPEED_ELO * slower
     found = judge(plus, minus, y, cost + speed)
     b, se, belief, on = found["b"], found["se"], found["belief"], found["on"]
     counts = [int((result == v).sum()) for v in (-2, -1, 0, 1, 2)]
@@ -279,8 +291,9 @@ def analyse(a):
 
     print("\nWorth of each switch, Elo at the match conditions, averaged over the settings of the others.\n"
           "measured: least squares, +/- 95%. likely: after shrinking, +/- 95%; P: chance to be above zero.\n"
-          "in the set: what the chosen set loses without it (or would gain with it), speed cost not taken off.")
-    print(f"{'switch':<26}{'measured':>16}{'likely':>16}{'P':>6}{'in the set':>12}{'cost':>6}  odd endings")
+          "in the set: what the chosen set loses without it (or would gain with it).\n"
+          f"speed: nodes per second with it, +/- {196 * slower_se.mean():.2f}%, at {SPEED_ELO / 100:.2f} Elo a percent; not yet taken off the columns before.")
+    print(f"{'switch':<26}{'measured':>16}{'likely':>16}{'P':>6}{'in the set':>12}{'speed':>9}  odd endings")
     odd = np.array([bool(r[8]) for r in rows])
     unit = np.eye(k, len(belief.mean))
     whole = gain_row(on) @ belief.mean
@@ -295,7 +308,7 @@ def analyse(a):
         chance = 0.5 * (1 + math.erf(m / sd / math.sqrt(2)))
         faults = [int(odd[(plus[:, i] | minus[:, i]) == v].sum()) for v in (1, 0)]
         print(f"{'* ' if on[i] else '  '}{names[i]:<24}{b[i]:>+8.2f} +/-{1.96 * se[i]:>4.1f}{m:>+8.2f} +/-{1.96 * sd:>4.1f}{chance:>6.2f}"
-              f"{inside:>+12.2f}{speed[i]:>6.1f}" + (f"  {faults[0]} with, {faults[1]} without" if odd.any() else ""))
+              f"{inside:>+12.2f}{100 * (math.exp(slower[i]) - 1):>+8.2f}%" + (f"  {faults[0]} with, {faults[1]} without" if odd.any() else ""))
 
     # Two switches together: one at a time on what the single effects leave.
     x, _ = columns(plus, minus)
@@ -395,7 +408,6 @@ def main():
     r.add_argument("--pairs", type=int, default=10 ** 9, help="stop after this many (default: when told to)")
     n = sub.add_parser("analyse")
     n.add_argument("sources", nargs="+", help="runs on GitHub or files of `run`")
-    n.add_argument("--cost", nargs="*", default=[], metavar="NAME=ELO", help="what a switch loses by its speed")
     n.add_argument("--least", type=float, default=0.5, help="Elo a switch must be worth to be taken")
     s = sub.add_parser("simulate")
     s.add_argument("--switches", type=int, default=45)

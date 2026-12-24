@@ -151,7 +151,7 @@ def play(host, cpu, args, point, pgn, config):
             "-concurrency", "1", "-recover", "-ratinginterval", "0", "-srand", str(point["k"] + 1),
             "-config", f"outname={config}"]
     if pgn:
-        cmd += ["-pgnout", f"file={pgn}", "append=true"]
+        cmd += ["-pgnout", f"file={pgn}", "append=true", "nodes=true", "nps=true"]
     return host.command(cpu, args.nice, cmd)
 
 

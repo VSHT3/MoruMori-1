@@ -986,6 +986,16 @@ impl Position {
         side != self.stm
     }
 
+    /// Whether the side that is not to move, if it were, could win more than
+    /// `lead` by a capture and the exchange that follows. Never in check.
+    pub fn threatens_more_than(&self, lead: i32) -> bool {
+        let mut theirs = *self;
+        theirs.make_null();
+        let mut list = MoveList::new();
+        theirs.gen_moves(&mut list, true, false);
+        list.as_slice().iter().any(|&m| m.is_capture() && theirs.see_ge(m, lead + 1) && theirs.is_legal(m))
+    }
+
     /// Draw by material: bare kings, or a single minor piece on the board.
     pub fn is_insufficient_material(&self) -> bool {
         if self.pieces[PAWN] | self.pieces[ROOK] | self.pieces[QUEEN] != 0 {

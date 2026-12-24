@@ -319,6 +319,27 @@ params! {
     f_blind_ply = 1, 0, 1;
     // Quiescence never drops a recapture for futility.
     f_qs_recapture = 0, 0, 1;
+
+    // ----- What speaks against a node that fails low (all off) -----
+    // With so many of three against it (parent, evaluation, hash score) and
+    // moves left out, the result is stored a ply shallower, ...
+    f_b_store = 0, 0, 3;
+    // ... and teaches neither the corrections nor the move before it.
+    f_b_teach = 0, 0, 3;
+    // A move refuted by standing pat, where a cut was expected and the move
+    // threatens to win more than the lead it stands on, is asked with a ply.
+    f_b_threat = 0, 0, 1;
+    // A cut that rests on a look plies short is remembered and taught with
+    // the depth it had.
+    f_b_short = 0, 0, 1;
+    // A hash move that fails in a shortened look against the word of its hash
+    // entry is looked at again without the shortening.
+    f_b_again = 0, 0, 1;
+    // A cut against which so many of the three speak is asked again a ply
+    // deeper (0: never).
+    f_b_twice = 0, 0, 3;
+    // A hash result against evaluation and parent has to be a ply deeper.
+    f_b_hash = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

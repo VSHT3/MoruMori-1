@@ -39,7 +39,8 @@ mod uci;
 use position::Position;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::fmt::Write;
-use std::sync::mpsc::{Sender, channel};
+use std::cell::RefCell;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Mutex, Once};
 use std::thread::JoinHandle;
 
@@ -60,6 +61,16 @@ struct Running {
 
 static HOST: Mutex<Option<Host>> = Mutex::new(None);
 static ENGINE: Mutex<Option<Running>> = Mutex::new(None);
+
+thread_local! {
+    /// What the host sends, on the engine's thread until `lines` takes it.
+    static INPUT: RefCell<Option<Receiver<Vec<u8>>>> = const { RefCell::new(None) };
+}
+
+/// Where `uci::run` gets its lines.
+fn lines() -> impl Iterator<Item = std::io::Result<Vec<u8>>> {
+    INPUT.take().into_iter().flatten().map(Ok)
+}
 
 /// Gives the host each line of `text`.
 fn say(text: &str) {
@@ -89,7 +100,7 @@ fn board(moves: &[&str]) -> Result<String, String> {
     let (pieces, side) = (fen.next().unwrap_or_default(), fen.next().unwrap_or_default());
     let check = if pos.in_check() { "check" } else { "quiet" };
     let mut line = format!("board {pieces} {side} {check} moves");
-    let end = play::game_over(&pos, &history);
+    let end = play::ending(&pos, &history);
     if end.is_none() {
         for &mv in pos.legal_moves().as_slice() {
             let _ = write!(line, " {}={}", mv.to_uci(), play::san(&pos, mv));
@@ -116,7 +127,10 @@ pub extern "C" fn morumori_start(hear: extern "C" fn(*mut c_void, *const c_char)
         nnue::init();
     });
     let (input, lines) = channel();
-    let thread = std::thread::spawn(move || uci::run(lines.into_iter().map(Ok)));
+    let thread = std::thread::spawn(move || {
+        INPUT.set(Some(lines));
+        uci::run();
+    });
     *ENGINE.lock().unwrap() = Some(Running { input, thread });
 }
 

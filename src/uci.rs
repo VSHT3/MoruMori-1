@@ -342,10 +342,10 @@ fn perft_divide(pos: &Position, depth: u32) {
 }
 
 /// Obeys one line after the other until there are none left or one is `quit`.
-pub fn run(lines: impl Iterator<Item = std::io::Result<Vec<u8>>>) {
+pub fn run() {
     let mut engine = Engine::new(1, 1);
     engine.ask(DEFAULT_HASH, 1);
-    for line in lines {
+    for line in crate::lines() {
         let Ok(line) = line else { break };
         // A path in another encoding than UTF-8 is no reason to quit.
         let line = String::from_utf8_lossy(&line);

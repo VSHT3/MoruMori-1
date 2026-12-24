@@ -136,9 +136,15 @@ fn render(pos: &Position, flipped: bool, last: Option<Move>, colour: bool) -> St
     out
 }
 
-/// Why the game is over, if it is. `history` has the hashes of the positions
-/// before `pos`.
-pub fn game_over(pos: &Position, history: &[u64]) -> Option<String> {
+/// Why the game is over, if it is.
+#[inline(always)]
+fn game_over(engine: &Engine) -> Option<String> {
+    ending(&engine.pos, &engine.history)
+}
+
+/// Why a game is over at `pos`, if it is, after positions with the hashes in
+/// `history`.
+pub fn ending(pos: &Position, history: &[u64]) -> Option<String> {
     if pos.legal_moves().len == 0 {
         return Some(if pos.in_check() {
             format!("Checkmate. {} wins.", if pos.stm == WHITE { "Black" } else { "White" })
@@ -231,7 +237,7 @@ pub fn run(args: &[String]) {
     println!("{NAME} {VERSION}: you play {}. Type 'help' for commands.\n", if human == WHITE { "White" } else { "Black" });
     loop {
         print!("{}", render(&engine.pos, flipped, last, colour));
-        if let Some(reason) = game_over(&engine.pos, &engine.history) {
+        if let Some(reason) = game_over(&engine) {
             if !recorded && !played.is_empty() {
                 let result = if !engine.pos.in_check() || engine.pos.legal_moves().len != 0 {
                     1
@@ -304,7 +310,7 @@ pub fn run(args: &[String]) {
                 last = None;
             }
             Some("hint") => {
-                if game_over(&engine.pos, &engine.history).is_none() {
+                if game_over(&engine).is_none() {
                     let limits = Limits { movetime: Some(1000), silent: true, ..Limits::default() };
                     let result = engine.go_sync(limits);
                     println!(
@@ -315,7 +321,7 @@ pub fn run(args: &[String]) {
                 }
             }
             Some(text) => {
-                if game_over(&engine.pos, &engine.history).is_some() {
+                if game_over(&engine).is_some() {
                     println!("The game is over.\n");
                     continue;
                 }

@@ -91,7 +91,10 @@ struct ContentView: View {
         // The board needs the room more than the largest letters do.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .buttonStyle(.bordered)
+        #if !os(visionOS)
+        // On glass this would be white words on white.
         .tint(.primary)
+        #endif
         #if !os(tvOS)
         .controlSize(.large)
         #endif

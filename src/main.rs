@@ -54,6 +54,12 @@ fn perft_suite() -> bool {
     ok
 }
 
+/// Where `uci::run` gets its lines.
+#[inline(always)]
+fn lines() -> impl Iterator<Item = std::io::Result<Vec<u8>>> {
+    std::io::stdin().lock().split(b'\n')
+}
+
 fn main() {
     attacks::init();
     position::init_cuckoo();
@@ -61,7 +67,7 @@ fn main() {
     nnue::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        None => uci::run(std::io::stdin().lock().split(b'\n')),
+        None => uci::run(),
         Some("bench") => bench::run(args.get(1).and_then(|s| s.parse().ok())),
         Some("perft") => {
             if !perft_suite() {

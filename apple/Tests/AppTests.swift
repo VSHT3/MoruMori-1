@@ -53,15 +53,10 @@ import XCTest
             XCTAssertFalse(app.staticTexts["status"].label.contains("mate"), "lost already")
         }
         XCTAssertEqual(made, 10)
-        XCUIDevice.shared.appearance = .light
-        picture("ten moves, light")
-        XCUIDevice.shared.appearance = .dark
-        Thread.sleep(forTimeInterval: 1)
-        picture("ten moves, dark")
+        picture("ten moves")
         XCUIDevice.shared.orientation = .landscapeLeft
         Thread.sleep(forTimeInterval: 1.5)
-        picture("on its side, dark")
-        XCUIDevice.shared.appearance = .light
+        picture("on its side")
         XCUIDevice.shared.orientation = .portrait
         Thread.sleep(forTimeInterval: 1.5)
 

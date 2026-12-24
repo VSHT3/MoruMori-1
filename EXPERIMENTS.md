@@ -108,7 +108,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Third SPSA tune, for 0.2.9's network, 20 chains on the free lane (42 constants, 32,348 games at 10+0.1) |  | rejected |
 | Three finished tunes, one more step along their measured slopes (101 constants, `tune/v3-step`), and 0.45 of | `tune/v3-half` | rejected |
 | Ten weights that grow with the iterations or the depth, and four for the depth of the first move at an | `tune/fifth` | open |
-| A draw worth less than zero to our side, and pieces kept on the board (`AvoidDraws`, `KeepPieces`, |  | inconclusive |
+| A draw worth less than zero to our side, and pieces kept on the board (`AvoidDraws`, `KeepPieces`, | `play/draw-will` | inconclusive |
 | `f_capt_fut` |  | inconclusive |
 | `f_pawn_hist` |  | inconclusive |
 | `f_rfp_ttpv` |  | inconclusive |
@@ -157,7 +157,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The count of cutoffs starts anew at the root (`2de839d`) |  | adopted |
 | The static evaluation corrected by how the node was reached: place and kind of the last four moves, their |  | rejected |
 | The evaluation of a node leans towards what the network said one and two plies earlier on the path | `exp/path-mean` | inconclusive |
-| Moves are left out only while the evaluation holds what it promises (`search/v5b`) | `exp/leaf-exam`, `f_promise` | open |
+| Moves are left out only while the evaluation holds what it promises (`search/v5b`) | `rules/promise`, `exp/leaf-exam`, `f_promise` | open |
 | Care for the opponent's resources (`care_*`, `exp/leaf-exam`) |  | rejected |
 | A second result for each position in the hash table (`exp/long-think-beside`) | `exp/long-think-count` | rejected |
 | Kept results against new searches of the same node | `exp/long-think-count` | measured |
@@ -168,8 +168,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | 0.3.0 without its second lesson after a second look (`test/drop-second`) |  | measured |
 | How good our move ordering is, and what each history adds |  | rejected |
 | What the histories are taught, and one reading for three uses | `exp/hist-teach`, `tune/v3-C-d`, `exp/hist-weights` | inconclusive |
-| The lines that decide: how deep the principal variation is, and where it breaks | `exp/main-line`, `tune/v3-C-d`, `exp/main-line-on`, `tune/v5-line`, `tune/v5-hist` | inconclusive |
-| What the last move left behind (`f_h_origin`, `f_h_answer`) |  | rejected |
+| The lines that decide: how deep the principal variation is, and where it breaks | `exp/main-line`, `tune/v3-C-d`, `exp/main-line-on`, `rules/all`, `rules/mainline` | inconclusive |
+| What the last move left behind (`f_h_origin`, `f_h_answer`) | `rules/origin`, `rules/answer` | rejected |
 | Moves left out by the hope of the node, not by the look of the move | `tune/v3-AB-wide`, `exp/worth-looking`, `test/look`, `exp/node-hope`, `f_look` | rejected |
 | Three questions behind deleted rules, asked anew (2026-12-23) | `exp/unanswered`, `exp/hands` | adopted |
 | How deep the second look should be (2026-12-23) | `exp/plain-second` | rejected |
@@ -177,6 +177,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | After a fail low at the root, look only below the bound that failed (`exp/root-window`) |  | inconclusive |
 | Two changes to the window at the root (2026-12-21, the search of 0.2.9) | `test/asp-raise`, `test/asp-stable` | rejected |
 | SPSA tune of all search constants (`scripts/spsa.py`) | `search/tunables`, `tune/s029` | adopted |
+| The fourth tune: 25 weights for facts the search did not ask for | `tune/v4-E` | open |
 | One more step along the slopes of three tunes | `tune/v3-C-d`, `tune/v3-step`, `tune/v3-half` | rejected |
 | Ten weights for long searches, four for the first move | `tune/fifth` | open |
 | `f_eval_hist` and `f_cutoff_cnt` as a pair |  | adopted |
@@ -233,9 +234,9 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A will to win: draws below zero, pieces kept (`play/draw-will`), 2026-12-24 | `--cand-opts` | inconclusive |
 | One budget and one sum: a third search written as a whole (`search/v5a`, 2026-12-24) | `search/v5b`, `--nodes`, `f_v_law` | rejected |
 | Two searches of half the nodes against one (`exp/two-heads`, 2026-12-24) | `exp/two-heads-on` | rejected |
-| What the work our rules save would win if it were free (`exp/free-work`, 2026-12-24) | `search/v5b`, `search/called-back`, `exp/free-frozen-hash`, `exp/free-none`, `exp/free-left-out` | measured |
+| What the work our rules save would win if it were free (`exp/free-work`, 2026-12-24) | `search/v5b`, `search/called-back`, `rules/night-two`, `exp/free-frozen-hash`, `exp/free-none` | measured |
 | What a node buys at each depth: first moves, late moves (2026-12-24) | `search/v5a`, `f_x_lead_more`, `f_x_lead_untested` | measured |
-| `f_told`: the test of the hash move against the others, counted and remembered (2026-12-24) | `exp/singular-count` | open |
+| `f_told`: the test of the hash move against the others, counted and remembered (2026-12-24) | `rules/night-two`, `rules/told`, `rules/told-on`, `exp/singular-count` | open |
 | Endgame tables of our own (2026-12-24) | `feature/own-tables` | rejected |
 
 **Time management**
@@ -254,7 +255,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | How much time at which point of a game, clocks with an increment |  | rejected |
 | Time constants in the SPSA tune |  | adopted |
 | When to stop thinking: the share of the nodes and how far the score travels (2026-12-23) | `exp/steep-share`, `time/share-and-range` | adopted |
-| Twelve switches for the clock, for a factorial on the real clock (2026-12-24) | `time/share-and-range`, `time/slow-gui`, `f_k_more`, `f_k_worth`, `f_k_inc` | open |
+| Twelve switches for the clock, for a factorial on the real clock (2026-12-24) | `time/share-and-range`, `rules/clock-gui`, `rules/clock`, `time/slow-gui`, `f_k_more` | open |
 | Where the luck of a search enters, and cures inside one search (2026-12-24) | `exp/luck`, `f_u_lead`, `f_u_own` | rejected |
 | Telling early whether more thinking will change the root move (2026-12-24) | `time/share-and-range`, `f_stop_rule` | rejected |
 | How much time at which point of a game (2026-12-23) | `time/share-and-range`, `test/tm-form98`, `test/tm-main94` | rejected |
@@ -497,7 +498,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A wider network at long clocks, reckoned |  | rejected |
 | Cheaper pairs: book, adjudication, a pool of bases |  | measured |
 | Nodes until a build settles on the right move, as a measure without games | `exp/long-think-count` | rejected |
-| An exam for searches: short ones judged by deep ones | `search/v5b`, `exp/v4-own-A`, `test/plain-evidence-1`, `search/v2a`, `f_upset` | rejected |
+| An exam for searches: short ones judged by deep ones | `search/v5b`, `exp/v4-own-A`, `test/plain-evidence-1`, `search/v2a`, `rules/all` | rejected |
 | What more nodes change in our moves | `exp/long-think-count` | measured |
 | Where the last 41 Elo to the top five sit (2026-12-24) |  | measured |
 
@@ -1401,6 +1402,34 @@ marked *uncertain*.
     a few percent) this says the second tune's constants still suit the
     threat network: the search's constants are not where the next Elo is.
     The lane SPSA itself works and is kept.
+
+### The fourth tune: 25 weights for facts the search did not ask for
+
+- Date: 2026-12-24. Alex's agent (weights and tune), Damián's (merge, match
+  against 0.3.0).
+- What and why: single small rules measure 0 to 5 Elo and mostly fail; groups
+  gain. So a group: each weight is a fact the search has at hand where it
+  decides something and that this decision ignored: swing and trend of the
+  evaluation, men on the board, plies from the root, the place of the last move,
+  the best score so far, how long the root move has stood, pieces under attack,
+  doubt, what the hash score is worth. Counted from their middles in searches of
+  400,000 nodes, so that a weight tilts and hardly shifts. At 0 the same moves
+  and the same speed (cycles x1.001 +/- 0.001). Predicted +4 at 10+0.1 (0 to
+  +10).
+- Tuned: SPSA, 58,588 games at 5+0.05. Five of the 25 ended more than 2.5 errors
+  from 0; the largest in steps are `fut_trend` 116, `nmp_doubt` 41, `eff_ply` -248,
+  `eff_short` -273.
+- Measured, node clock, book v4:
+  - against the build before it (`a48870c`) at 10+0.1: **+5.8 +/- 4.7**, 4,004
+    games, Ptnml [4, 339, 1249, 406, 4], run 51575410944;
+  - merged with main (`4c6523f`, bench 1392113) against 0.3.0 at 10+0.1: +24.7
+    +/- 7.2, 2,000 games, Ptnml [4, 143, 567, 279, 7], no time losses. That is
+    everything since 0.3.0, not the tune alone;
+  - at 60+0.6: stopped after 65 of 704 pairs to free the runners (-16 +/- 28,
+    which says nothing). The rules chosen by the factorial play there with and
+    without these weights in the night to 2026-12-25.
+- Verdict: open until that match is read.
+- Code: `tune/v4-E` (`ff07f37`), merged with main in `next/0.3.1-v4e`.
 
 ### One more step along the slopes of three tunes
 

@@ -805,6 +805,9 @@ params! {
     // evaluation out, a quarter of the difference more where it contradicts.
     // (`f_reval_proof` halves it also where a far bound says nothing.)
     f_reval_near = 0, 0, 1;
+    // A piece attacked and guarded by nothing goes to a square out of reach
+    // earlier, and squares behind it on the attacker's line are within reach.
+    f_o_loose_line = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

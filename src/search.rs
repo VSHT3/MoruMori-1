@@ -814,7 +814,7 @@ struct Hints {
 /// Whether a rule of `nudge_quiets` is on.
 #[inline(always)]
 fn nudging() -> bool {
-    f_o_loose() | f_o_hang() | f_o_uncover() | f_o_answer() | f_o_peek() | f_o_unplayed() | f_o_block() | f_p_null_names() != 0
+    f_o_loose() | f_o_loose_line() | f_o_hang() | f_o_uncover() | f_o_answer() | f_o_peek() | f_o_unplayed() | f_o_block() | f_p_null_names() != 0
 }
 
 const ST_HASH: u8 = 0;
@@ -1107,7 +1107,7 @@ impl Picker {
         let hints = self.hints;
 
         let mut save = hints.taken;
-        if f_o_loose() != 0 && calm {
+        if f_o_loose() | f_o_loose_line() != 0 && calm {
             let mut hit = ours & danger.by_any & !pos.pieces[KING];
             while hit != 0 {
                 let sq = pop_lsb(&mut hit);
@@ -1155,7 +1155,11 @@ impl Picker {
             let pt = pos.piece_on(m.from()) % 6;
             let worth = SEE_VALUE[pt] * order_threat() / 32;
             let mut s = 0;
-            if save & from != 0 && danger.by_any & to == 0 {
+            // (What is attacked was worked out with the piece in its old place.)
+            if save & from != 0
+                && danger.by_any & to == 0
+                && !(f_o_loose_line() != 0 && pos.attacked_by(m.to(), us ^ 1, occ ^ from))
+            {
                 s += worth;
             }
             if risky & !danger.cheaper[pt] & to != 0

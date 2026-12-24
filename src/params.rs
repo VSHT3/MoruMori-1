@@ -265,7 +265,7 @@ params! {
     // The test is not asked again while the last one answers it
     // (`told`): plies its look may be behind, and the same where
     // the answer ends the node.
-    f_told = 0, 0, 1;
+    f_told = 1, 0, 1;
     told_age = 1, 0, 3;
     told_cut = 0, 0, 3;
 

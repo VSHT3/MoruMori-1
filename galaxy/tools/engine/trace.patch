@@ -1,0 +1,549 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 81ab269..4f60958 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -24,6 +24,9 @@ net-apart = []
+ # A program around the engine (retro/host.c, for systems without Rust) hands it
+ # the network and is asked whether to stop.
+ hosted = ["single", "net-apart"]
++# Writes down every node of a search (src/trace.rs). For WebAssembly the
++# program then has nothing else to offer a page than such a record.
++trace = []
+ # The engine as a static library for an app (src/library.rs, apple/).
+ library = []
+ 
+diff --git a/build.rs b/build.rs
+index 1efcf38..ef12a8c 100644
+--- a/build.rs
++++ b/build.rs
+@@ -205,7 +205,9 @@ fn host_without_threads() {
+         let hosted = std::env::var_os("CARGO_FEATURE_HOSTED").is_some();
+         println!("cargo::rustc-link-arg-bins=-zstack-size={}", if hosted { 2 << 20 } else { 8 << 20 });
+         // What a web page calls (src/web.rs).
+-        for name in ["start", "room", "network", "uci", "board"].iter().filter(|_| !hosted) {
++        let trace = std::env::var_os("CARGO_FEATURE_TRACE").is_some();
++        let calls: &[&str] = if trace { &["start", "room", "network", "trace"] } else { &["start", "room", "network", "uci", "board"] };
++        for name in calls.iter().filter(|_| !hosted) {
+             println!("cargo::rustc-link-arg-bins=--export={name}");
+         }
+     }
+diff --git a/src/main.rs b/src/main.rs
+index 6108d42..a7598e3 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1,9 +1,12 @@
+ // Started by the firmware there is no command line: only boot/ plays.
+ #![cfg_attr(target_os = "uefi", allow(dead_code))]
+ 
++// The page that shows a search calls that search and nothing else.
++#![cfg_attr(all(feature = "trace", target_arch = "wasm32"), allow(dead_code, unused_imports))]
++
+ mod attacks;
+ mod bench;
+-#[cfg(all(target_arch = "wasm32", not(feature = "hosted")))]
++#[cfg(all(target_arch = "wasm32", not(any(feature = "hosted", feature = "trace"))))]
+ mod board;
+ #[cfg(target_os = "uefi")]
+ #[path = "../boot/start.rs"]
+@@ -68,6 +71,10 @@ fn perft_suite() -> bool {
+     ok
+ }
+ 
++#[cfg(all(feature = "trace", target_arch = "wasm32"))]
++fn main() {}
++
++#[cfg(not(all(feature = "trace", target_arch = "wasm32")))]
+ fn main() {
+     attacks::init();
+     position::init_cuckoo();
+diff --git a/src/search.rs b/src/search.rs
+index 747f8f9..8ba6460 100644
+--- a/src/search.rs
++++ b/src/search.rs
+@@ -27,6 +27,9 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+ pub use std::time::Instant;
+ #[cfg(single)]
+ pub use crate::single::{Instant, go};
++#[cfg(feature = "trace")]
++#[path = "trace.rs"]
++pub mod trace;
+ 
+ /// Nodes between two looks at the clock. The old processors that need a host
+ /// of their own may take a second for 1,024.
+@@ -340,6 +343,8 @@ pub struct Worker {
+     node_limit: u64,
+     stopped: bool,
+     node_time: u64,
++    #[cfg(feature = "trace")]
++    pub trace: trace::Trace,
+ }
+ 
+ /// Chances to win, draw and lose, in thousandths, of the side to move with
+@@ -923,6 +928,8 @@ impl Worker {
+             node_limit: u64::MAX,
+             stopped: false,
+             node_time: 0,
++            #[cfg(feature = "trace")]
++            trace: trace::Trace::default(),
+         }
+     }
+ 
+@@ -948,7 +955,11 @@ impl Worker {
+             return value;
+         }
+         match nnue::network() {
+-            Some(net) => self.nnue.evaluate(net, pos, ply),
++            Some(net) => {
++                #[cfg(feature = "trace")]
++                self.trace.scored(ply);
++                self.nnue.evaluate(net, pos, ply)
++            }
+             None => eval::evaluate(pos),
+         }
+     }
+@@ -1233,7 +1244,21 @@ impl Worker {
+         next
+     }
+ 
+-    fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
++    // With the feature `trace` these two stand in src/trace.rs and write down
++    // each call.
++    #[cfg(not(feature = "trace"))]
++    #[inline(always)]
++    fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
++        self.search_node(pos, alpha, beta, depth, ply, cut_node)
++    }
++
++    #[cfg(not(feature = "trace"))]
++    #[inline(always)]
++    fn qsearch(&mut self, pos: &Position, alpha: i32, beta: i32, ply: usize) -> i32 {
++        self.qsearch_node(pos, alpha, beta, ply)
++    }
++
++    fn qsearch_node(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
+         self.pv_len[ply] = 0;
+         self.nodes += 1;
+         if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
+@@ -1244,6 +1269,8 @@ impl Worker {
+         }
+         self.seldepth = self.seldepth.max(ply);
+         if self.is_draw(pos, ply) {
++            #[cfg(feature = "trace")]
++            self.trace.by_rule();
+             return 0;
+         }
+         if ply >= MAX_PLY - 1 {
+@@ -1268,6 +1295,8 @@ impl Worker {
+             tt_move = e.mv;
+             former_pv |= e.pv;
+             if !pv_node && pos.halfmove < 90 && e.settles(alpha, beta) {
++                #[cfg(feature = "trace")]
++                self.trace.mark(trace::FROM_HASH);
+                 return e.score;
+             }
+         }
+@@ -1359,6 +1388,8 @@ impl Worker {
+         self.keys.pop();
+ 
+         if in_check && tried == 0 {
++            #[cfg(feature = "trace")]
++            self.trace.by_rule();
+             return -MATE + ply as i32;
+         }
+         if best >= beta && best.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
+@@ -1388,7 +1419,7 @@ impl Worker {
+     }
+ 
+     #[allow(clippy::too_many_arguments)]
+-    fn search(
++    fn search_node(
+         &mut self,
+         pos: &Position,
+         mut alpha: i32,
+@@ -1418,6 +1449,8 @@ impl Worker {
+ 
+         if !root {
+             if self.is_draw(pos, ply) {
++                #[cfg(feature = "trace")]
++                self.trace.by_rule();
+                 return 0;
+             }
+             if ply >= MAX_PLY - 1 {
+@@ -1476,6 +1509,8 @@ impl Worker {
+                     let rows = self.cont_rows(ply - 1);
+                     self.learn_cont(pt, &rows, -malus);
+                 }
++                #[cfg(feature = "trace")]
++                self.trace.mark(trace::FROM_HASH);
+                 return e.score;
+             }
+         }
+@@ -1593,6 +1628,8 @@ impl Worker {
+                     && beta.abs() < MATE_IN_MAX
+                     && pos.halfmove < 90
+                 {
++                    #[cfg(feature = "trace")]
++                    self.trace.mark(trace::FROM_HASH);
+                     return beta + (e.score - beta) / 2;
+                 }
+             }
+@@ -1969,6 +2006,10 @@ impl Worker {
+         self.keys.pop();
+ 
+         if tried == 0 {
++            #[cfg(feature = "trace")]
++            if !testing {
++                self.trace.by_rule();
++            }
+             return if testing {
+                 alpha
+             } else if in_check {
+@@ -2152,6 +2193,8 @@ impl Worker {
+             self.nnue.reset(net, pos);
+         }
+         let game_len = self.keys.len();
++        #[cfg(feature = "trace")]
++        self.trace.begin();
+ 
+         let legal = pos.legal_moves();
+         // Only the root moves' entries are ever written or read.
+@@ -2207,7 +2250,11 @@ impl Worker {
+ 
+         for depth in 1..=max_depth {
+             self.root_depth = depth;
++            #[cfg(feature = "trace")]
++            let from = self.trace.events.len();
+             let score = self.aspire(pos, depth, result.score, result.best);
++            #[cfg(feature = "trace")]
++            self.trace_iteration(depth, from, score, pos.stm);
+             debug_assert_eq!(self.keys.len(), game_len);
+             // A partly searched iteration still counts if it found a new best move.
+             result.best = self.root_best;
+diff --git a/src/trace.rs b/src/trace.rs
+new file mode 100644
+index 0000000..663b550
+--- /dev/null
++++ b/src/trace.rs
+@@ -0,0 +1,242 @@
++//! The feature `trace`: a record of every node a search enters, in that order,
++//! for a page that draws the tree. The search itself is the same as without.
++//!
++//! An event is 16 bytes, little-endian. One with the ply of its parent is
++//! another look at the parent's position: quiescence before a node is given
++//! up, the hash move's rivals alone, the check of a null move.
++
++use super::{SS, SearchResult, Worker};
++use crate::position::Position;
++use crate::types::*;
++use std::fmt::Write;
++
++/// Nothing is written down after so many events.
++pub const CAPACITY: usize = 400_000;
++/// The parent of a root.
++const NONE: u32 = u32::MAX;
++/// Of a mate on the board; one in so many plies is worth that much less.
++const MATE_SHOWN: i32 = 10_000;
++
++const QUIESCENCE: u8 = 1;
++const PV_NODE: u8 = 2;
++const NULL_MOVE: u8 = 4;
++const TEST: u8 = 8;
++/// The network looked at the position for this visit, here or, when its
++/// parent wanted to know first, just before.
++const SCORED: u8 = 16;
++pub const FROM_HASH: u8 = 32;
++
++const EXACT: u8 = 0;
++const TOO_GOOD: u8 = 1;
++const NOT_ENOUGH: u8 = 2;
++const RULE: u8 = 3;
++const STOPPED: u8 = 4;
++
++#[repr(C)]
++pub struct Event {
++    parent: u32,
++    /// Events there were when the search left the node.
++    left: u32,
++    /// from | to << 6 | promotion type << 12, 0 for a null move.
++    mv: u16,
++    /// What the node returned, from White's side.
++    score: i16,
++    ply: u8,
++    depth: u8,
++    flags: u8,
++    outcome: u8,
++}
++
++pub struct Iteration {
++    depth: i32,
++    from: usize,
++    to: usize,
++    score: i32,
++    pv: Vec<Move>,
++    finished: bool,
++}
++
++pub struct Trace {
++    pub events: Vec<Event>,
++    iterations: Vec<Iteration>,
++    /// The event of the node the search is in, `NONE` if it has none.
++    here: u32,
++    /// The network has scored the node that is entered next.
++    ahead: bool,
++    /// The node returns what the rules of chess say.
++    rule: bool,
++    full: bool,
++    evaluations: u64,
++}
++
++impl Default for Trace {
++    fn default() -> Trace {
++        Trace { events: Vec::new(), iterations: Vec::new(), here: NONE, ahead: false, rule: false, full: false, evaluations: 0 }
++    }
++}
++
++impl Trace {
++    pub fn begin(&mut self) {
++        let mut events = std::mem::take(&mut self.events);
++        events.clear();
++        events.reserve_exact(CAPACITY);
++        *self = Trace { events, ..Trace::default() };
++    }
++
++    pub fn mark(&mut self, flag: u8) {
++        if let Some(e) = self.events.get_mut(self.here as usize) {
++            e.flags |= flag;
++        }
++    }
++
++    pub fn by_rule(&mut self) {
++        self.rule = true;
++    }
++
++    /// The network scores the position at `ply`: the node's own or the next.
++    pub fn scored(&mut self, ply: usize) {
++        self.evaluations += 1;
++        match self.events.get_mut(self.here as usize) {
++            Some(e) if e.ply as usize == ply => e.flags |= SCORED,
++            _ => self.ahead = true,
++        }
++    }
++
++    /// Returns the event of the node above, which `leave` wants back.
++    fn enter(&mut self, mv: Move, ply: usize, depth: i32, flags: u8) -> u32 {
++        let up = self.here;
++        let scored = if std::mem::take(&mut self.ahead) { SCORED } else { 0 };
++        if self.events.len() == CAPACITY {
++            self.full = true;
++            self.here = NONE;
++            return up;
++        }
++        let (mv, null) = match self.events.get(up as usize) {
++            None => (0, 0),
++            Some(e) if e.ply as usize == ply => (e.mv, 0),
++            Some(_) if mv.is_none() => (0, NULL_MOVE),
++            Some(_) => {
++                let promotion = if mv.is_promo() { mv.promo_type() } else { 0 };
++                (mv.from_to() as u16 | (promotion as u16) << 12, 0)
++            }
++        };
++        self.here = self.events.len() as u32;
++        self.events.push(Event {
++            parent: up,
++            left: 0,
++            mv,
++            score: 0,
++            ply: ply as u8,
++            depth: depth as u8,
++            flags: flags | null | scored,
++            outcome: STOPPED,
++        });
++        up
++    }
++
++    fn leave(&mut self, up: u32, score: i32, outcome: u8) {
++        let left = self.events.len() as u32;
++        let rule = std::mem::take(&mut self.rule);
++        if let Some(e) = self.events.get_mut(self.here as usize) {
++            e.left = left;
++            e.score = score as i16;
++            e.outcome = if rule && outcome != STOPPED { RULE } else { outcome };
++        }
++        self.here = up;
++    }
++
++    /// The search in JSON, all but its events. Ends with spaces up to a length
++    /// that is a multiple of four.
++    pub fn describe(&self, pos: &Position, result: &SearchResult) -> String {
++        let mut s = format!(
++            "{{\"fen\":\"{}\",\"version\":\"{}\",\"nodes\":{},\"evaluations\":{},\"best\":\"{}\",\"events\":{},\"full\":{},\"iterations\":[",
++            pos.fen(),
++            env!("CARGO_PKG_VERSION"),
++            result.nodes,
++            self.evaluations,
++            result.best.to_uci(),
++            self.events.len(),
++            self.full,
++        );
++        for (i, it) in self.iterations.iter().enumerate() {
++            let pv: Vec<String> = it.pv.iter().map(|m| format!("\"{}\"", m.to_uci())).collect();
++            let comma = if i > 0 { "," } else { "" };
++            let Iteration { depth, from, to, score, finished, .. } = it;
++            let _ = write!(
++                s,
++                "{comma}{{\"depth\":{depth},\"from\":{from},\"to\":{to},\"score\":{score},\"finished\":{finished},\"pv\":[{}]}}",
++                pv.join(",")
++            );
++        }
++        s.push_str("]}");
++        while s.len() % 4 != 0 {
++            s.push(' ');
++        }
++        s
++    }
++}
++
++/// `score` of the side to move, from White's side and with mates as the page
++/// knows them. No other score reaches those.
++fn shown(score: i32, stm: usize) -> i32 {
++    let size = if score.abs() >= MATE_IN_MAX {
++        (score.abs() - MATE + MATE_SHOWN).min(MATE_SHOWN)
++    } else {
++        score.abs().min(MATE_SHOWN - MAX_PLY as i32 - 1)
++    };
++    if (score < 0) == (stm == WHITE) { -size } else { size }
++}
++
++impl Worker {
++    #[allow(clippy::too_many_arguments)]
++    pub(super) fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
++        if depth <= 0 {
++            return self.qsearch(pos, alpha, beta, ply);
++        }
++        let test = if self.stack[ply + SS].excluded.is_none() { 0 } else { TEST };
++        let up = self.enter(alpha, beta, depth, ply, test);
++        let score = self.search_node(pos, alpha, beta, depth, ply, cut_node);
++        self.leave(up, pos.stm, alpha, beta, score);
++        score
++    }
++
++    pub(super) fn qsearch(&mut self, pos: &Position, alpha: i32, beta: i32, ply: usize) -> i32 {
++        let up = self.enter(alpha, beta, 0, ply, QUIESCENCE);
++        let score = self.qsearch_node(pos, alpha, beta, ply);
++        self.leave(up, pos.stm, alpha, beta, score);
++        score
++    }
++
++    fn enter(&mut self, alpha: i32, beta: i32, depth: i32, ply: usize, flags: u8) -> u32 {
++        let pv = if beta - alpha > 1 { PV_NODE } else { 0 };
++        self.trace.enter(self.stack[ply + SS - 1].mv, ply, depth, flags | pv)
++    }
++
++    fn leave(&mut self, up: u32, stm: usize, alpha: i32, beta: i32, score: i32) {
++        let outcome = if self.stopped {
++            STOPPED
++        } else if score >= beta {
++            TOO_GOOD
++        } else if score <= alpha {
++            NOT_ENOUGH
++        } else {
++            EXACT
++        };
++        self.trace.leave(up, shown(score, stm), outcome);
++    }
++
++    /// An iteration ends, `from` being the events there were before it. One
++    /// that was cut short has the line of a new best move if it found one,
++    /// or else that of the iteration before: what the engine would answer.
++    pub(super) fn trace_iteration(&mut self, depth: i32, from: usize, score: i32, stm: usize) {
++        let finished = !self.stopped;
++        let (score, pv) = match self.trace.iterations.last() {
++            _ if finished => (shown(score, stm), self.pv[..self.pv_len[0]].to_vec()),
++            Some(last) if last.pv.first() == Some(&self.root_best) => (last.score, last.pv.clone()),
++            _ if self.root_pv.first() == Some(&self.root_best) => (shown(self.root_score, stm), self.root_pv.clone()),
++            _ => (0, vec![self.root_best]),
++        };
++        let to = self.trace.events.len();
++        self.trace.iterations.push(Iteration { depth, from, to, score, pv, finished });
++    }
++}
+diff --git a/src/web.rs b/src/web.rs
+index 8caab75..52e559d 100644
+--- a/src/web.rs
++++ b/src/web.rs
+@@ -2,10 +2,12 @@
+ //! out as standard output, one line at a time. Every call returns when its
+ //! work is done: a search runs in a worker, or the page would stand still.
+ 
+-use crate::uci::{self, Engine};
+-use crate::{attacks, board, nnue, position, search};
++#[cfg(not(feature = "trace"))]
++use crate::{board, uci::{self, Engine}};
++use crate::{attacks, nnue, position, search};
+ use std::sync::Mutex;
+ 
++#[cfg(not(feature = "trace"))]
+ static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
+ static INBOX: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+ 
+@@ -15,7 +17,10 @@ extern "C" fn start() {
+     attacks::init();
+     position::init_cuckoo();
+     search::init_tables();
+-    *ENGINE.lock().unwrap() = Some(uci::start());
++    #[cfg(not(feature = "trace"))]
++    {
++        *ENGINE.lock().unwrap() = Some(uci::start());
++    }
+ }
+ 
+ /// Where the page writes `len` bytes for the next call.
+@@ -40,6 +45,7 @@ extern "C" fn network() -> i32 {
+ }
+ 
+ /// UCI commands are in the room, one a line.
++#[cfg(not(feature = "trace"))]
+ #[unsafe(no_mangle)]
+ extern "C" fn uci() {
+     let text = std::mem::take(&mut *INBOX.lock().unwrap());
+@@ -48,8 +54,40 @@ extern "C" fn uci() {
+ }
+ 
+ /// The moves of a game are in the room: prints what `board::board` says of it.
++#[cfg(not(feature = "trace"))]
+ #[unsafe(no_mangle)]
+ extern "C" fn board() {
+     let moves = std::mem::take(&mut *INBOX.lock().unwrap());
+     println!("{}", board::board(String::from_utf8_lossy(&moves).split_whitespace()));
+ }
++
++/// The last search `trace` made, with what the page reads of it.
++#[cfg(feature = "trace")]
++static TRACED: Mutex<Option<(search::Worker, String, [usize; 4])>> = Mutex::new(None);
++
++/// A FEN is in the room: searches it with so many nodes, 16 MB of hash and
++/// nothing kept from before, so that the same question gives the same tree.
++/// The answer is null (and a line says why) or the place of four numbers:
++/// where the events are, how many, where their description is, how long.
++#[cfg(feature = "trace")]
++#[unsafe(no_mangle)]
++extern "C" fn trace(nodes: u32) -> *const usize {
++    let fen = std::mem::take(&mut *INBOX.lock().unwrap());
++    let mut traced = TRACED.lock().unwrap();
++    // The old one gives its memory back first.
++    *traced = None;
++    let pos = match position::Position::from_fen(&String::from_utf8_lossy(&fen)) {
++        Ok(pos) => pos,
++        Err(e) => {
++            println!("{e}");
++            return std::ptr::null();
++        }
++    };
++    let mut worker = search::Worker::new(0, search::Shared::new(16, 1));
++    let limits = search::Limits { nodes: Some(nodes as u64), silent: true, ..Default::default() };
++    let result = search::go(std::slice::from_mut(&mut worker), &pos, &limits, |_| ());
++    let about = worker.trace.describe(&pos, &result);
++    let events = &worker.trace.events;
++    let places = [events.as_ptr() as usize, events.len(), about.as_ptr() as usize, about.len()];
++    traced.insert((worker, about, places)).2.as_ptr()
++}

@@ -235,7 +235,7 @@ class Belief:
         cx[:k + 1], cz = np.append(c[:k], c[k:].sum()), c[k:]
         mean = square = 0.0
         for p, _, _, _, var, cov, b, g in self.parts:
-            m, v = cx @ b + cz @ g, cx - self.cross @ (var * cz)
+            m, v = cx @ b + cz @ g, cx - self.cross @ (var * cz) if cz.any() else cx
             mean += p * m
             square += p * (m ** 2 + cz ** 2 @ var + v @ cov @ v)
         return mean, math.sqrt(max(square - mean ** 2, 0))

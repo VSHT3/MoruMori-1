@@ -25,6 +25,8 @@ UCI options, as a chess app shows them:
 | `MultiPV` | How many of the best moves to show, each with its score and line (default 1, at most 218). More lines cost depth, so leave it at 1 for games. |
 | `Ponder` | Tells the engine that the app may let it think on the opponent's time. Nothing else changes: the app starts and ends that thinking. |
 | `UCI_ShowWDL` | Shows beside every score how many of 1000 such games the side to move wins, draws and loses (`score cp 78 wdl 503 496 1`). The numbers come from 4,000 games of our own versions against each other at 60 seconds and 0.6 a move, by score and number of men; against other opponents or at other speeds more games are decided. For display only: the engine does not play by them. |
+| `AvoidDraws` | What a draw costs the engine, in centipawns (default 0, from -100 to 100). Above 0 it plays on in level positions, for games against a weaker opponent; below 0 it is glad of a draw. For games only: `go infinite` ignores it, and a draw is always shown as 0. |
+| `KeepPieces` | What having all men on the board is worth to the engine, in centipawns, less in proportion as they go (default 0, from -100 to 100). Above 0 it avoids exchanges that change little. For games only. |
 | `Move Overhead` | Milliseconds kept back on every move for the app and the system (default 30). What a slow app takes beyond that, the engine measures during the game and plans with, so there is no need to raise it. |
 | `EvalFile` | A network file to use instead of the built-in one; `<none>` switches to the hand-written evaluation. |
 | `NodeTime` | For testing only: when set, the engine counts that many nodes as one millisecond and keeps its own clock for the game, so a match on the clock is immune to machine load. Leave it at 0. |

@@ -75,6 +75,8 @@ fn free_road(pos: &Position, side: usize, to: usize, attacked: u64) -> bool {
 /// Stack slots before ply 0, so look-backs never go out of bounds.
 const SS: usize = 5;
 const PV_W: usize = MAX_PLY + 1;
+/// Moves of the game that look-backs from the root can reach.
+pub const PAST: usize = 4;
 
 /// Effort a late move is spared before any fact about it is known,
 /// [is_quiet][depth][move number], in 1/1024 ply.
@@ -284,6 +286,13 @@ pub struct Worker {
     pv_len: [usize; PV_W + 1],
     /// Hashes of every position before the current one (game, then search path).
     pub keys: Vec<u64>,
+    /// The last positions of the game before the root, each with its move.
+    pub past: Vec<(Position, Move)>,
+    /// The plan, [side][from]: target squares of the quiet moves among the
+    /// first four of the last main line, also of the search before.
+    plan: [[u64; 64]; 2],
+    /// Hash of the root of the last search in this game (0: none).
+    last_root: u64,
     /// Entries of `keys` before this one lie behind a null move.
     null_floor: usize,
     root_nodes: Vec<u64>,
@@ -335,8 +344,9 @@ fn chances(score: i32, men: u32) -> [i32; 3] {
 /// Move a history entry towards `bonus`: steps shrink as it nears its limit.
 #[inline(always)]
 fn learn(entry: &mut i16, bonus: i32) {
-    let b = bonus.clamp(-HIST_MAX, HIST_MAX);
     let v = *entry as i32;
+    let bonus = if f_g_new() != 0 && v == 0 { 2 * bonus } else { bonus };
+    let b = bonus.clamp(-HIST_MAX, HIST_MAX);
     *entry = (v + b - v * b.abs() / HIST_MAX) as i16;
 }
 
@@ -876,6 +886,9 @@ impl Worker {
             pv: vec![Move::NONE; PV_W * PV_W],
             pv_len: [0; PV_W + 1],
             keys: Vec::with_capacity(1024),
+            past: Vec::new(),
+            plan: [[0; 64]; 2],
+            last_root: 0,
             null_floor: 0,
             root_nodes: vec![0; 4096],
             nodes: 0,
@@ -904,6 +917,8 @@ impl Worker {
         self.hist.capt.fill(0);
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
+        self.plan = [[0; 64]; 2];
+        self.last_root = 0;
     }
 
     pub fn forget_network(&mut self) {
@@ -1528,7 +1543,9 @@ impl Worker {
         };
         let improving = trend > 0;
 
-        self.stack[s + 1].killer = Move::NONE;
+        if f_g_killer() == 0 {
+            self.stack[s + 1].killer = Move::NONE;
+        }
         self.stack[s + 1].excluded = Move::NONE;
         self.stack[s].extended = if root { 0 } else { previous.extended };
         self.stack[s + 2].cutoffs = 0;
@@ -1817,6 +1834,9 @@ impl Worker {
                     }
                 } else if f_d_idle_line() != 0 && ply >= 8 && pos.halfmove as usize >= ply {
                     own += PLY / 2;
+                }
+                if f_g_plan() != 0 && self.plan[pos.stm][mv.from()] >> mv.to() & 1 != 0 {
+                    own -= PLY / 2;
                 }
             } else {
                 hist = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
@@ -2149,6 +2169,40 @@ impl Worker {
         lines.append(&mut old);
     }
 
+    /// Put the last moves of the game and the evaluations before them on the
+    /// stack in front of the root `pos`.
+    fn recall_past(&mut self, pos: &Position) {
+        let now = self.evaluate_alone(pos);
+        let mut before = [EMPTY_STACK; PAST];
+        for (i, b) in before.iter_mut().enumerate() {
+            // Seen from the other side one ply back.
+            b.static_eval = if now == NO_SCORE || i % 2 == 1 { now } else { -now };
+        }
+        let past = std::mem::take(&mut self.past);
+        for (i, (b, (p, mv))) in before.iter_mut().zip(past.iter().rev()).enumerate() {
+            if self.keys.iter().rev().nth(i) != Some(&p.hash) {
+                break;
+            }
+            *b = Stack { static_eval: self.evaluate_alone(p), mv: *mv, cont: cont_row(p, *mv), ..EMPTY_STACK };
+        }
+        self.past = past;
+        for (i, b) in before.into_iter().enumerate() {
+            self.stack[SS - 1 - i] = b;
+        }
+    }
+
+    /// Static evaluation of a position outside the search tree.
+    fn evaluate_alone(&mut self, pos: &Position) -> i32 {
+        if pos.in_check() {
+            return NO_SCORE;
+        }
+        if let Some(net) = nnue::network() {
+            self.nnue.reset(net, pos);
+        }
+        let raw = self.evaluate(pos, 0);
+        self.adjusted(pos, raw, self.correction(pos, 0))
+    }
+
     /// Iterative deepening from `pos`. `self.keys` must already hold the
     /// hashes of the earlier game positions.
     pub fn iterate(&mut self, pos: &Position, limits: &Limits) -> SearchResult {
@@ -2158,13 +2212,29 @@ impl Worker {
         self.nodes = 0;
         self.stopped = false;
         self.nmp_min_ply = 0;
-        self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
-        self.hist.low.fill(0);
+        // The last search was for our move before this one.
+        let two_on = self.last_root != 0 && self.keys.iter().rev().nth(1) == Some(&self.last_root);
+        let old = std::mem::replace(&mut self.stack, [EMPTY_STACK; MAX_PLY + SS + 4]);
+        if f_g_killer() != 0 && two_on {
+            for (new, old) in self.stack[SS..].iter_mut().zip(&old[SS + 2..]) {
+                new.killer = old.killer;
+            }
+        }
+        if f_g_low() != 0 && two_on {
+            self.hist.low.copy_within(2 * 4096.., 0);
+            self.hist.low[(LOW_PLIES - 2) * 4096..].fill(0);
+        } else {
+            self.hist.low.fill(0);
+        }
+        self.last_root = pos.hash;
         self.null_floor = 0;
         if hist_keep() < 100 {
             for e in &mut self.hist.main {
                 *e = (*e as i32 * hist_keep() / 100) as i16;
             }
+        }
+        if f_g_past() != 0 {
+            self.recall_past(pos);
         }
         if let Some(net) = nnue::network() {
             self.nnue.reset(net, pos);
@@ -2249,6 +2319,11 @@ impl Worker {
 
         for depth in 1..=max_depth {
             self.root_depth = depth;
+            if f_g_low() != 0 {
+                for e in &mut self.hist.low {
+                    *e = (*e as i32 * 3 / 4) as i16;
+                }
+            }
             let score = self.aspire(pos, depth, result.score, result.best);
             debug_assert_eq!(self.keys.len(), game_len);
             // A partly searched iteration still counts if it found a new best move.
@@ -2271,6 +2346,13 @@ impl Worker {
             }
             result.score = score;
             result.depth = depth;
+            // The first iterations know less than the search before did.
+            if f_g_plan() != 0 && depth >= 8 {
+                self.plan = [[0; 64]; 2];
+                for (i, mv) in self.pv[..self.pv_len[0].min(4)].iter().enumerate().filter(|(_, m)| !m.is_noisy()) {
+                    self.plan[pos.stm ^ (i & 1)][mv.from()] |= 1 << mv.to();
+                }
+            }
             if wanted > 1 {
                 self.further_lines(pos, depth, score, wanted, &mut lines);
                 (result.best, result.score) = (lines[0].pv[0], lines[0].score);
@@ -2400,6 +2482,7 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
     let result = std::thread::scope(|scope| {
         for h in helpers {
             h.keys.clone_from(&main.keys);
+            h.past.clone_from(&main.past);
             let helper_limits =
                 Limits { silent: true, multi_pv: limits.multi_pv, searchmoves: limits.searchmoves.clone(), ..Limits::default() };
             std::thread::Builder::new()

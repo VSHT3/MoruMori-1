@@ -343,6 +343,22 @@ params! {
     // Where the last quiet move of the main line threw the evaluation by more
     // than half a pawn, the line does not end there but goes on for one ply.
     f_l_restless = 0, 0, 1, 1.0;
+    // The last four moves of the game and the evaluations before them stand in
+    // front of the root; where none is known, nothing had changed before it.
+    f_g_past = 0, 0, 1, 1.0;
+    // The history by ply moves up two plies with the game instead of being
+    // emptied, and fades with every iteration, so the old gives way to the new.
+    f_g_low = 0, 0, 1, 1.0;
+    // The next two moves of each side on the last main line are its plan: where
+    // they are quiet and can be played, they are spared half a ply less, also in
+    // the first iterations of the search after the next move.
+    f_g_plan = 0, 0, 1, 1.0;
+    // The first lesson an empty history entry gets counts double: it stands
+    // against entries that were taught all game long.
+    f_g_new = 0, 0, 1, 1.0;
+    // A killer stays until a better one comes, for the cousins of its node too, and
+    // moves up two plies with the game, instead of being dropped.
+    f_g_killer = 0, 0, 1, 1.0;
 }
 
 #[cfg(feature = "tune")]

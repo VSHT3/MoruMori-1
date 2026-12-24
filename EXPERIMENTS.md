@@ -1438,6 +1438,34 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 | Without moves to go: `t / 25` and the whole increment, hard stop five times the base and 70% of the clock, `tm_soft` 98 (`2007404`) | **+11.4 +/- 4.8**, node clock 10+0.1 (4,000 games, H1), on the search of `61261ce` | open: 60+0.6 and the time left in the tuned search are being measured (`time/increment`) |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
 
+### The clock priced in Elo (2026-12-24)
+
+- Date: 2026-12-24. Alex's agent.
+- What and why: rules for the clock were compared in "percent more time".
+  Priced by the moves they lose (695 x own moves a game x expected score lost
+  a move) they read in Elo. How much is left, within a move and over a game?
+- Measured: 11,472 logged positions of our own games (1.6M nodes each, every
+  held move judged by 800,000 nodes), 10,362 games; four budgets of 60,000 to
+  330,000 nodes, equal mean nodes, 95% by whole games. Over a game: the plan
+  played through on 8,000 sides of real games at 10+0.1; the model leaves
+  2.06 s at move 35, the games left 2.21.
+- Result:
+  - Today's rule against a fixed node count: +68.7 +/- 8.0. One doubling: 40
+    to 76, less with more nodes.
+  - Within a move, twelve facts known at the time, fitted on one half of the
+    games and read on the other: **+5.4 +/- 3.6**. Alone: hard stop at 8
+    budgets +3.1 +/- 2.4, 6 budgets +2.6 +/- 2.2, half the time where the game
+    is decided +2.3 +/- 2.3, 30% less in the first ten moves +1.0 +/- 1.9; the
+    second move's nodes, a fresh best move, fails low, the expected reply, few
+    men, a rising score: nothing or worse.
+  - Over a game: any divisor from 16 to 26 lies within 1 Elo of 22. 30% less
+    for eight moves and a divisor of 15 from move 25 on: +3.3 [1.9, 5.2]. A
+    plan that weighs this move against the value still to come: +11 with the
+    prices it was made from, -11 and -14 with prices from the other half.
+  - All of it together under 10 on paper. Of the last rule's gain on paper
+    (about 18) a third to two thirds arrived in games.
+- Verdict: nothing large is left in the clock. No new rule built.
+
 ### 40 moves in 15 minutes ran dry before the control (2026-12-22)
 
 - What and why: a review of the clock found side-periods in which almost

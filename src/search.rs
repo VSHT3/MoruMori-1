@@ -63,6 +63,25 @@ pub fn init_tables() {
             }
         }
     }
+    for (i, [right, wrong]) in SURPRISE.iter().enumerate() {
+        let sum = ((i as i32 - SURPRISES as i32 / 2) * 1024 + 512) as f64;
+        let chance = 1.0 / (1.0 + ((err_mid() as f64 - sum) / err_temp() as f64).exp());
+        let size = |p: f64| ((128 - err_share()) as f64 * 2.0 + (err_share() * err_gain()) as f64 * p / 64.0) as i32;
+        right.store(size(1.0 - chance), Relaxed);
+        wrong.store(size(chance), Relaxed);
+    }
+}
+
+/// Size of a lesson, in 1/256, by what the tables together said of the move
+/// before it, in steps of 1,024: after a success and after a failure.
+static SURPRISE: [[AtomicI32; 2]; SURPRISES] = [const { [const { AtomicI32::new(0) }; 2] }; SURPRISES];
+const SURPRISES: usize = 160;
+
+/// The lesson `bonus` for a move of which the tables say `history`.
+#[inline(always)]
+fn by_surprise(bonus: i32, history: i32) -> i32 {
+    let i = ((history >> 10) + SURPRISES as i32 / 2).clamp(0, SURPRISES as i32 - 1);
+    bonus * SURPRISE[i as usize][(bonus < 0) as usize].load(Relaxed) / 256
 }
 
 #[inline(always)]
@@ -153,6 +172,8 @@ struct Stack {
     former_pv: bool,
     /// Row of the pawn history for the moves of this node.
     pawns: usize,
+    /// What the histories said of the move at this ply (kept for `err_share`).
+    history: i32,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -168,6 +189,7 @@ const EMPTY_STACK: Stack = Stack {
     number: 0,
     former_pv: false,
     pawns: 0,
+    history: 0,
 };
 
 pub struct SearchResult {
@@ -253,6 +275,19 @@ fn learn(entry: &mut i16, bonus: i32) {
 #[inline(always)]
 fn lesson(depth: i32, mult: i32, sub: i32, max: i32) -> i32 {
     (mult * depth - sub).min(max).max(0) + (depth - 8).max(0) * learn_deep()
+}
+
+/// The sum of a quiet move's entries; `more` is added to the weights of the
+/// order of moves.
+#[inline(always)]
+fn weigh(entries: [i32; 5], more: [i32; 5]) -> i32 {
+    let [main, pawn, one, two, four] = entries;
+    (main * (hist_w_main() + more[0])
+        + pawn * (hist_w_pawn() + more[1])
+        + one * (hist_w_one() + more[2])
+        + two * (hist_w_two() + more[3])
+        + four * (hist_w_four() + more[4]))
+        / 128
 }
 
 /// Butterfly history slot; `threats` are the squares the opponent attacks.
@@ -840,16 +875,24 @@ impl Worker {
         [1, 2, 4].map(|back| self.stack[s - back].cont * 768)
     }
 
+    /// What the tables hold on a quiet move: from-to, pawn, and the move made
+    /// one, two and four plies before.
+    #[inline(always)]
+    fn quiet_entries(&self, pos: &Position, mv: Move, at: &Lookup) -> [i32; 5] {
+        let pt = pos.piece_on(mv.from()) * 64 + mv.to();
+        [
+            hist_entry(&self.hist.main, main_index(pos.stm, at.danger.by_any, mv)),
+            hist_entry(&self.hist.pawn, at.pawns + pt),
+            hist_entry(&self.hist.cont, at.rows[0] + pt),
+            hist_entry(&self.hist.cont, at.rows[1] + pt),
+            hist_entry(&self.hist.cont, at.rows[2] + pt),
+        ]
+    }
+
     /// What all tables together say of a quiet move.
     #[inline(always)]
     fn quiet_history(&self, pos: &Position, mv: Move, at: &Lookup) -> i32 {
-        let pt = pos.piece_on(mv.from()) * 64 + mv.to();
-        (hist_entry(&self.hist.main, main_index(pos.stm, at.danger.by_any, mv)) * hist_w_main()
-            + hist_entry(&self.hist.pawn, at.pawns + pt) * hist_w_pawn()
-            + hist_entry(&self.hist.cont, at.rows[0] + pt) * hist_w_one()
-            + hist_entry(&self.hist.cont, at.rows[1] + pt) * hist_w_two()
-            + hist_entry(&self.hist.cont, at.rows[2] + pt) * hist_w_four())
-            / 128
+        weigh(self.quiet_entries(pos, mv, at), [0; 5])
     }
 
     /// Continuation histories remember longer than the from-to table: they
@@ -864,6 +907,7 @@ impl Worker {
     }
 
     fn learn_quiet(&mut self, pos: &Position, mv: Move, at: &Lookup, bonus: i32) {
+        let bonus = if err_share() == 0 { bonus } else { by_surprise(bonus, self.quiet_history(pos, mv, at)) };
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
         learn(&mut self.hist.main[main_index(pos.stm, at.danger.by_any, mv)], bonus);
         learn(&mut self.hist.pawn[at.pawns + pt], bonus * pawn_rate() / 128);
@@ -1255,7 +1299,11 @@ impl Worker {
         if let Some(e) = entry {
             if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
                 if e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
-                    let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hist_hash() / 100;
+                    let mut bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hist_hash() / 100;
+                    if err_share() != 0 {
+                        let at = self.lookup(pos, ply);
+                        bonus = by_surprise(bonus, self.quiet_history(pos, tt_move, &at));
+                    }
                     let pt = pos.piece_on(tt_move.from()) * 64 + tt_move.to();
                     let rows = self.cont_rows(ply);
                     self.learn_cont(pt, &rows, bonus);
@@ -1341,6 +1389,7 @@ impl Worker {
             // was probably a good one, whatever the search later says.
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
                 let bonus = (-hist_swing() * swing).clamp(-1200, 1200);
+                let bonus = if err_share() == 0 { bonus } else { by_surprise(bonus, previous.history) };
                 learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             }
             // A move spared much effort that did not hurt its side deserves
@@ -1573,6 +1622,8 @@ impl Worker {
         // what is known of itself: later ones are spared no more than that.
         let mut most_own = i32::MIN;
         let mut quiets = [Move::NONE; 64];
+        // Those among them that passed a reduced look and failed the full one.
+        let mut near_misses = 0u64;
         let mut noisies = [Move::NONE; 32];
         let (mut n_quiets, mut n_noisies) = (0, 0);
         let tt_noisy = tt_move.is_noisy();
@@ -1598,10 +1649,19 @@ impl Worker {
 
             // ----- The facts of the move -----
             let mut own = spare(quiet, depth, seen);
+            // For the question whether to search it at all: its history, and
+            // what it is spared beside `own`.
             let hist;
+            let mut apart = 0;
+            let mut order_hist = 0;
             if quiet {
-                hist = self.quiet_history(pos, mv, &at);
-                own -= hist * PLY / eff_hist_quiet();
+                let entries = self.quiet_entries(pos, mv, &at);
+                order_hist = weigh(entries, [0; 5]);
+                let red = weigh(entries, [red_w_main(), red_w_pawn(), red_w_one(), red_w_two(), red_w_four()]);
+                hist = weigh(entries, [out_w_main(), out_w_pawn(), out_w_one(), out_w_two(), out_w_four()]);
+                own -= red * PLY / eff_hist_quiet();
+                apart = red * PLY / eff_hist_quiet() - hist * PLY / eff_hist_quiet() + prune_quiet();
+                own += eff_deep() * (depth - 8).max(0);
                 own -= at.danger.stake(pt, mv.from(), mv.to()) * eff_danger() / 64;
                 own -= eff_attack() * at.danger.attacks_dearer(pt, mv.to()) as i32;
                 own += eff_tt_noisy() * tt_noisy as i32;
@@ -1624,7 +1684,7 @@ impl Worker {
             // ----- Is it worth a search at all? -----
             if prunable && best_score > -MATE_IN_MAX {
                 // The depth the move would get, in 1/1024 ply.
-                let reach = (depth * PLY - own - (node * prune_node() + mark * prune_mark()) / 1024).max(0);
+                let reach = (depth * PLY - own - apart - (node * prune_node() + mark * prune_mark()) / 1024).max(0);
                 let checks = at.danger.gives_check(pt, mv.to());
                 let near = reach <= prune_depth() * PLY;
                 if quiet {
@@ -1669,6 +1729,9 @@ impl Worker {
             let next = self.play(pos, mv, ply);
             tried += 1;
             self.stack[s].number = seen as i32;
+            if err_share() != 0 {
+                self.stack[s].history = order_hist;
+            }
             let nodes_before = self.nodes;
             let first = mv == tt_move && test_hash;
             let mut new_depth = depth - 1;
@@ -1678,6 +1741,7 @@ impl Worker {
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
             let mut score = 0;
+            let mut looked_twice = false;
 
             // ----- How deep is the first look? -----
             let spared = own_look + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
@@ -1721,6 +1785,7 @@ impl Worker {
                         new_depth -= (score < best_score + again_shallower()) as i32;
                     }
                     if d < new_depth {
+                        looked_twice = true;
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
                     }
                 }
@@ -1762,6 +1827,9 @@ impl Worker {
             if mv != best_move {
                 if quiet && n_quiets < quiets.len() {
                     quiets[n_quiets] = mv;
+                    if near_praise() != 0 {
+                        near_misses |= (looked_twice as u64) << n_quiets;
+                    }
                     n_quiets += 1;
                 } else if !quiet && n_noisies < noisies.len() {
                     noisies[n_noisies] = mv;
@@ -1806,6 +1874,7 @@ impl Worker {
             && !previous.mv.is_noisy()
         {
             let bonus = (previous.number * upset_step()).min(upset_max());
+            let bonus = if err_share() == 0 { bonus } else { by_surprise(bonus, previous.history) };
             let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
             learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             learn(&mut self.hist.pawn[previous.pawns + pt], bonus * pawn_rate() / 128);
@@ -1823,8 +1892,9 @@ impl Worker {
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
                 let malus = lesson(malus_mult(), malus_sub(), malus_max());
                 self.learn_quiet(pos, best_move, &at, bonus);
-                for &q in &quiets[..n_quiets] {
-                    self.learn_quiet(pos, q, &at, -malus);
+                for (i, &q) in quiets[..n_quiets].iter().enumerate() {
+                    let praise = (near_misses >> i & 1) as i32 * near_praise();
+                    self.learn_quiet(pos, q, &at, -malus * (64 - praise) / 64);
                 }
             } else {
                 let bonus = lesson(capt_mult(), capt_sub(), capt_max());
@@ -1833,6 +1903,18 @@ impl Worker {
             let malus = lesson(capt_mult(), capt_sub(), capt_max());
             for &n in &noisies[..n_noisies] {
                 learn(&mut self.hist.capt[capt_index(pos, at.danger.by_any, n)], -malus);
+            }
+        }
+
+        // The quiets of a node that no quiet move cut.
+        let vain = if best_move.is_none() && !pv_node && !cut_node { vain_blame() } else { 0 };
+        if (vain != 0 || near_misses != 0) && (best_score < beta || best_move.is_noisy()) {
+            let malus = lesson(depth, malus_mult(), malus_sub(), malus_max());
+            for (i, &q) in quiets[..n_quiets].iter().enumerate() {
+                let praise = (near_misses >> i & 1) as i32 * near_praise();
+                if praise != 0 || vain != 0 {
+                    self.learn_quiet(pos, q, &at, malus * (praise * 16 - vain) / 1024);
+                }
             }
         }
 

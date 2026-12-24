@@ -791,10 +791,16 @@ fn record_by_sets(prev: &Position, mv: Move, out: &mut Deltas) {
     let mut n = b.step(list, 0, piece, from, false);
     b.occ ^= bit(from);
     if mv.is_castle() {
-        let (rook_from, rook_to) = if mv.flag() == KING_CASTLE { (to + 1, to - 1) } else { (to - 2, to + 1) };
+        let (rook_from, rook_to) = prev.castling_rook(mv);
         let rook = us * 6 + ROOK;
         n = b.step(list, n, rook, rook_from, false);
         b.occ ^= bit(rook_from);
+        // In Chess960 one of the two may come to where the other stood.
+        let bare;
+        if prev.apart != 0 {
+            bare = prev.without_castlers(mv);
+            b.prev = &bare;
+        }
         n = b.step(list, n, piece, to, true);
         b.occ ^= bit(to);
         n = b.step(list, n, rook, rook_to, true);
@@ -1205,6 +1211,14 @@ pub(crate) mod tests {
         "1k1r4/pp1b1R2/3q2pp/4p3/2B5/4Q3/PPP2B2/2K5 b - - 0 1",
         "r1bq1rk1/pppp1Npp/2n2n2/2b1p3/2B1P3/8/PPPP1PPP/RNBQK2R b KQ - 0 6",
         "8/P1k5/8/8/8/8/1p3K2/8 w - - 0 1",
+        // Chess960 castling: king and rook change places, one of them stays,
+        // both go to one side, or far across the board.
+        "rnbqbkrn/pppppppp/8/8/8/8/PPPPPPPP/RNBQBKRN w GAga - 0 1",
+        "rnbqn1kr/ppppbppp/4p3/8/8/4P3/PPPPBPPP/RNBQN1KR w HAha - 0 1",
+        "qrk1nnrb/ppp1pppp/3b4/3p4/3P4/3B4/PPP1PPPP/QRK1NNRB w GBgb - 0 1",
+        "rk2nqrb/pppp1ppp/1b2pn2/8/8/1B2PN2/PPPP1PPP/RK2NQRB w GAga - 0 1",
+        "rkr3nb/pp1p1ppp/2n1p3/2p3q1/2P3Q1/2N1P3/PP1P1PPP/RKR3NB w CAca - 0 1",
+        "r3qkr1/pb1n1ppp/1p1bpn2/2pp4/2PP4/1P1BPN2/PB1N1PPP/R3QKR1 b GAga - 0 1",
     ];
 
     /// The set kept up to date from the recorded changes equals the set

@@ -16,6 +16,8 @@ mod review;
 mod search;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod chess960_tests;
 #[cfg(threats)]
 mod threats;
 mod tt;

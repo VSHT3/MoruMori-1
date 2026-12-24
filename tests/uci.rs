@@ -468,3 +468,40 @@ fn interrupted_searches() {
     }
     groups(&app.ask("go depth 4", "bestmove"), 3);
 }
+
+/// Castling in Chess960: written as the king taking its rook in the lines and
+/// the answer, understood in either form, KQkq meaning the outermost rooks.
+#[test]
+fn castling_in_chess960() {
+    let mut app = App::start();
+    let castle = |app: &mut App, position: &str, name: &str| {
+        app.send(&format!("position fen {position}"));
+        let heard = app.ask(&format!("go depth 6 searchmoves {name}"), "bestmove");
+        let lines = heard.iter().filter(|l| l.contains(" pv ")).map(|l| field(l, "pv").unwrap().to_string());
+        let mut named: Vec<String> = lines.collect();
+        named.push(field(heard.last().unwrap(), "bestmove").unwrap().into());
+        named.dedup();
+        assert_eq!(named.len(), 1, "{heard:#?}");
+        named.pop().unwrap()
+    };
+    let normal = "r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R w KQkq - 0 1";
+    assert_eq!(castle(&mut app, normal, "e1g1"), "e1g1");
+    assert_eq!(castle(&mut app, normal, "e1a1"), "e1c1");
+    app.send("setoption name UCI_Chess960 value true");
+    assert_eq!(castle(&mut app, normal, "e1g1"), "e1h1");
+    // King and rook change places; a step to c1 is no castling.
+    let apart = "1rk3r1/pppppppp/8/8/8/8/PPPPPPPP/1RK3R1 w KQkq - 0 1";
+    assert_eq!(castle(&mut app, apart, "c1b1"), "c1b1");
+    assert_eq!(castle(&mut app, apart, "c1g1"), "c1g1");
+    assert_eq!(castle(&mut app, apart, "c1d1"), "c1d1");
+    app.send(&format!("position fen {apart}"));
+    let board = app.ask("d", "x-fen");
+    assert!(board.contains(&"fen 1rk3r1/pppppppp/8/8/8/8/PPPPPPPP/1RK3R1 w GBgb - 0 1".into()), "{board:#?}");
+    assert_eq!(board.last().unwrap(), &format!("x-fen {apart}"));
+    app.send(&format!("position fen {apart} moves c1b1 c8g8"));
+    let board = app.ask("d", "key");
+    assert!(board.contains(&"fen 1r3rk1/pppppppp/8/8/8/8/PPPPPPPP/2KR2R1 w - - 2 2".into()), "{board:#?}");
+    // The option off again: the rooks' files still say it all.
+    app.send("setoption name UCI_Chess960 value false");
+    assert_eq!(castle(&mut app, "1rk3r1/pppppppp/8/8/8/8/PPPPPPPP/1RK3R1 w GBgb - 0 1", "c1b1"), "c1b1");
+}

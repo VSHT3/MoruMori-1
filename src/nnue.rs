@@ -839,7 +839,7 @@ impl Accumulators {
             e.sub[1] = (prev.piece_on(to) as u8, to as u8);
             e.n_sub = 2;
         } else if mv.is_castle() {
-            let (rook_from, rook_to) = if mv.flag() == KING_CASTLE { (to + 1, to - 1) } else { (to - 2, to + 1) };
+            let (rook_from, rook_to) = prev.castling_rook(mv);
             let rook = make_piece(us, ROOK);
             e.sub[1] = (rook, rook_from as u8);
             e.add[1] = (rook, rook_to as u8);

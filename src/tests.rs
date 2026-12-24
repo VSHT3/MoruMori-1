@@ -86,8 +86,6 @@ fn fen_round_trip() {
     }
 }
 
-/// FENs with material no game can reach are refused (they could overflow a
-/// move list); the most moves a reachable position has still fit.
 /// An en passant square counts only behind a pawn that has just passed it.
 /// Without one the capture took a pawn that was not there, and the search
 /// crashed on the broken board.
@@ -108,6 +106,8 @@ fn fen_en_passant_square() {
     assert!(Position::from_fen("P6k/8/8/8/8/8/8/p6K w - - 0 1").is_err());
 }
 
+/// FENs with material no game can reach are refused (they could overflow a
+/// move list); the most moves a reachable position has still fit.
 #[test]
 fn fen_material_limits() {
     init();
@@ -153,6 +153,29 @@ fn hashes_are_incremental() {
         assert_eq!(pos.checkers, fresh.checkers, "{}", pos.fen());
         assert_eq!(pos.pinned, fresh.pinned, "{}", pos.fen());
     }
+}
+
+/// Positions that differ in one thing alone have different keys: the side to
+/// move, one castling right, the en passant square. The hash table's key
+/// tells the fifty-move counter as well, from the twentieth half-move on and
+/// ten by ten. Passing leaves the key of the position the other side sees.
+#[test]
+fn keys_tell_positions_apart() {
+    init();
+    let at = |rest: &str| Position::from_fen(&format!("r3k2r/8/8/2pP4/8/8/8/R3K2R {rest}")).unwrap();
+    let all = ["w KQkq -", "b KQkq -", "w Qkq -", "w Kkq -", "w KQq -", "w KQk -", "w - -", "w KQkq c6"];
+    let all = all.map(|rest| at(&format!("{rest} 0 1")).hash);
+    for (i, key) in all.iter().enumerate() {
+        assert!(!all[..i].contains(key), "{i}");
+    }
+    let counted = |n: usize| at(&format!("w KQkq - {n} 60"));
+    for n in 0..100 {
+        assert_eq!(counted(n).hash, all[0]);
+        assert_eq!(counted(n).table_key() == counted(n + 1).table_key(), n < 19 || n % 10 != 9, "{n}");
+    }
+    let mut passed = at("w KQkq c6 0 1");
+    passed.make_null();
+    assert_eq!((passed.hash, passed.ep), (all[1], NO_SQ));
 }
 
 /// `is_pseudo_legal` must accept exactly the moves the generator produces,
@@ -224,6 +247,8 @@ fn static_exchange() {
         // A plain move to a safe square is worth nothing; to an attacked one it loses the piece.
         ("4k3/8/8/8/8/8/3N4/4K3 w - - 0 1", "d2e4", 0),
         ("4k3/8/8/3p4/8/8/3N4/4K3 w - - 0 1", "d2e4", -320),
+        // The pawn taken in passing stood between our rook and the square: theirs cannot take back.
+        ("3r2k1/8/8/3pP3/8/8/8/3R2K1 w - d6 0 1", "e5d6", 100),
     ];
     for (fen, mv, expected) in cases {
         let pos = Position::from_fen(fen).unwrap();
@@ -337,6 +362,43 @@ fn hash_table_round_trip() {
     assert_eq!(e.score, -31_990 + 2);
 }
 
+/// A table has the size asked for. Five positions for one bucket of four: the
+/// one of an earlier search goes first, however deep, then the shallowest.
+/// What a new result does not know, the old one still tells.
+#[test]
+fn hash_table_keeps_what_matters() {
+    for mb in [1, 3, 16] {
+        let held = |tt: TT| (HELD.with(|h| h.get().0), drop(tt)).0;
+        assert_eq!(held(TT::new(mb)), mb << 20);
+    }
+    let tt = TT::new(1);
+    let mv = Move::new(12, 28, DOUBLE_PUSH);
+    // Small keys all fall into the first bucket.
+    let put = |key: u64, depth: i32| tt.store(key, mv, 10, 20, depth, BOUND_LOWER, false, 0);
+    let there = || (1..=6).filter(|&key| tt.probe(key, 0).is_some()).collect::<Vec<u64>>();
+    put(1, 11);
+    for _ in 0..2 {
+        tt.new_search();
+    }
+    for (key, depth) in [(2, 5), (3, 3), (4, 4), (5, 1)] {
+        put(key, depth);
+    }
+    assert_eq!(there(), [2, 3, 4, 5]);
+    put(6, 2);
+    assert_eq!(there(), [2, 3, 4, 6]);
+    // A bare evaluation changes nothing, a result without a move keeps the move.
+    for (key, depth) in [(2, 5), (3, 3), (4, 4), (6, 2)] {
+        tt.store(key, Move::NONE, NO_SCORE, 99, 0, BOUND_NONE, false, 0);
+        let e = tt.probe(key, 0).unwrap();
+        assert_eq!((e.score, e.eval, e.depth, e.bound), (10, 20, depth, BOUND_LOWER));
+    }
+    tt.store(2, Move::NONE, 7, 20, 6, BOUND_UPPER, false, 0);
+    let e = tt.probe(2, 0).unwrap();
+    assert!((e.score, e.depth, e.bound) == (7, 6, BOUND_UPPER) && e.mv == mv);
+    tt.clear();
+    assert!(there().is_empty());
+}
+
 /// A new hash size or thread count never needs room for two tables.
 #[test]
 fn old_table_goes_before_the_new_one() {
@@ -415,10 +477,55 @@ fn mates_a_lone_king() {
     }
 }
 
+/// The hundredth half-move without a capture or pawn move may still be mate;
+/// one later the game was drawn. That holds as well for a mate that an
+/// earlier search, with moves to spare, left in the hash table.
+#[test]
+fn mates_before_the_fifty_moves_are_over() {
+    init();
+    let mut engine = Engine::new(8, 1);
+    let mut score = |counter: usize, fresh: bool| {
+        if fresh {
+            engine.new_game();
+        }
+        // Mate in two: Kf7 Kh7, Rh1#.
+        engine.set_position(&format!("7k/8/5K2/8/8/8/8/6R1 w - - {counter} 90"), &[]).unwrap();
+        engine.go_sync(Limits { depth: Some(8), silent: true, ..Limits::default() }).score
+    };
+    assert_eq!(score(97, true), MATE - 3);
+    assert_eq!(score(98, true), 0);
+    assert_eq!(score(92, true), MATE - 3);
+    assert_eq!(score(98, false), 0);
+    assert_eq!(score(97, false), MATE - 3);
+}
+
+/// The side that is lost takes the draw there is: a stalemate, a repetition.
+#[test]
+fn saves_the_draw() {
+    // The white king has no move: the rook gives check until it is taken.
+    assert_eq!(search("8/R7/8/8/8/6k1/5q2/7K w - - 0 1", 12).1, 0);
+    // A queen checks for ever from e8 and h5; without that White is lost.
+    assert_eq!(search("6k1/6p1/8/7Q/8/8/1q4PP/r5BK w - - 0 1", 9).1, 0);
+}
+
+/// The same search takes the same nodes, and so does the first of a new
+/// game: nothing is left of the one before.
 #[test]
 fn search_is_deterministic() {
+    init();
     let fen = "r1bqk2r/pp2bppp/2n1pn2/3p4/2PP4/2N2N2/PP2BPPP/R1BQ1RK1 b kq - 0 8";
-    assert_eq!(search(fen, 9), search(fen, 9));
+    let think = |engine: &mut Engine, fen: &str| {
+        engine.set_position(fen, &[]).unwrap();
+        let r = engine.go_sync(Limits { depth: Some(9), silent: true, ..Limits::default() });
+        (r.best.to_uci(), r.score, r.nodes)
+    };
+    let mut engine = Engine::new(8, 1);
+    let first = think(&mut engine, fen);
+    assert_ne!(think(&mut engine, fen), first, "the table helps");
+    think(&mut engine, START_FEN);
+    engine.new_game();
+    assert_eq!(think(&mut engine, fen), first);
+    assert_eq!(think(&mut Engine::new(8, 1), fen), first);
 }
 
 /// The answer does not wait for a helper that overlooks the stop, and `go`

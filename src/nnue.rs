@@ -148,9 +148,19 @@ static NETWORK: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
 #[cfg(embedded_net)]
 static EMBEDDED: &[u8] = include_bytes!(env!("MORUMORI_BUNDLED_NET"));
 
+#[cfg(test)]
+thread_local! {
+    /// A network for the test on this thread alone: the others go on without.
+    pub static TEST_NETWORK: std::cell::Cell<Option<&'static Network>> = const { std::cell::Cell::new(None) };
+}
+
 /// The active network, if one is loaded.
 #[inline(always)]
 pub fn network() -> Option<&'static Network> {
+    #[cfg(test)]
+    if let Some(net) = TEST_NETWORK.get() {
+        return Some(net);
+    }
     unsafe { NETWORK.load(Relaxed).as_ref() }
 }
 

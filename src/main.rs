@@ -15,6 +15,8 @@ mod relabel;
 mod review;
 mod search;
 #[cfg(test)]
+mod slow;
+#[cfg(test)]
 mod tests;
 #[cfg(threats)]
 mod threats;

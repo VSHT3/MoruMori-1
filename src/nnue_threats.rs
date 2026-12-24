@@ -1,0 +1,708 @@
+//! Threat build (`--features threats`): the accumulator stack with threat
+//! rows added into the same accumulator as the piece rows. Design in
+//! `docs/threats-v2.md`.
+//!
+//! What changes against the plain build:
+//! - `push` also records the move's raw threat changes (`threats::record`)
+//!   and the kings' squares; nothing is indexed there.
+//! - A view is brought up to date only when evaluated: each ply on the way
+//!   turns its raw changes into that view's features and applies them with
+//!   the ply's piece rows in one pass.
+//! - Only a king move that changes its side's mirror forces a rebuild
+//!   (piece part from the refresh cache, then every threat of the board).
+//!   A king move that changes only the bucket keeps the threat part:
+//!   new = old - old piece part + new piece part + threat changes, the piece
+//!   parts from the refresh cache.
+//! - Pawn pairs (`cfg(pawn_pairs)`): `push` keeps the pawns before and after
+//!   the move, a view finds and indexes the pair changes with the threat
+//!   changes, and their rows join the threat rows (same width, same lists).
+
+use super::*;
+#[cfg(pawn_pairs)]
+use crate::pawn_pairs::{self, Skeletons};
+use crate::threats::{self, Deltas, MAX_ACTIVE, MAX_DELTAS};
+use std::mem::MaybeUninit;
+
+/// Rows a ply's pawn-pair changes and a rebuild's active pawn pairs add at most.
+#[cfg(pawn_pairs)]
+const PAIR_CHANGES: usize = pawn_pairs::MAX_CHANGES;
+#[cfg(pawn_pairs)]
+const PAIR_ACTIVE: usize = pawn_pairs::MAX_ACTIVE;
+#[cfg(not(pawn_pairs))]
+const PAIR_CHANGES: usize = 0;
+#[cfg(not(pawn_pairs))]
+const PAIR_ACTIVE: usize = 0;
+
+/// The threat bookkeeping of one ply.
+#[derive(Clone, Copy)]
+pub(super) struct Ply {
+    deltas: Deltas,
+    #[cfg(pawn_pairs)]
+    pawns: Skeletons,
+    /// Both kings' squares after the move.
+    ksq: [u8; 2],
+    /// A king move changed this side's bucket but not its mirror.
+    rebucket: [bool; 2],
+    /// For such a move, the board before and after it.
+    boards: [[u8; 64]; 2],
+}
+
+impl Ply {
+    pub(super) const fn new() -> Ply {
+        Ply {
+            deltas: Deltas::new(),
+            #[cfg(pawn_pairs)]
+            pawns: Skeletons::new(),
+            ksq: [0; 2],
+            rebucket: [false; 2],
+            boards: [[NO_PIECE; 64]; 2],
+        }
+    }
+
+    pub(super) fn reset(&mut self, pos: &Position) {
+        self.deltas.n = 0;
+        #[cfg(pawn_pairs)]
+        {
+            self.pawns = Skeletons::new();
+        }
+        self.ksq = [pos.king_sq(WHITE) as u8, pos.king_sq(BLACK) as u8];
+        self.rebucket = [false; 2];
+    }
+}
+
+/// The threat rows: from the file (`rows`, one row of THREAT_HIDDEN bytes per
+/// feature), or, for a file without them in a build with `--features
+/// threats`, made up for speed tests: a fixed pseudo-random sequence of small
+/// values (-6..=6), so that the arithmetic and the memory traffic of a real
+/// network are what is measured while the evaluations mean nothing beyond the
+/// piece part. With `MORUMORI_THREAT_ROWS=zero` they are zeros instead (still
+/// written, so every page is real): every evaluation, and so the bench node
+/// count, is then exactly that of the plain network, a check of the
+/// bookkeeping and a speed comparison on the same search tree.
+///
+/// A file is accepted only if no accumulator can leave 16 bits: per hidden
+/// number its bias, its 32 largest piece weights and its 256 largest threat
+/// and pawn-pair weights (a view has at most 240 threats and pawn pairs
+/// together, `pawn_pairs::MAX_ACTIVE`; none past THREAT_HIDDEN) must
+/// fit, and no input weight may
+/// be -128 (the trainer never writes it). Then, on AVX2, every row
+/// of input weights (piece, threat and pawn pair) is put in the order
+/// `sparse::stored` gives, its bytes changed by `sparse::OFFSET`.
+///
+/// Pawn-pair rows (`pairs`) are made up the same way when the file has none
+/// in a build with `--features pawn-pairs` (`MORUMORI_PAIR_ROWS=zero` for
+/// zeros), whether or not the threat rows are.
+pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>, #[cfg(pawn_pairs)] pairs: Option<&[u8]>) -> Result<(), String> {
+    #[cfg(feature = "threats")]
+    let made_up;
+    let rows = match rows {
+        Some(rows) => rows,
+        #[cfg(not(feature = "threats"))]
+        None => return Err("this engine is built for a network with threat inputs; the file has none".into()),
+        #[cfg(feature = "threats")]
+        None => {
+            made_up = random_rows(threats::FEATURES, "MORUMORI_THREAT_ROWS", 0x9E37_79B9_7F4A_7C15);
+            &made_up[..]
+        }
+    };
+    #[cfg(not(avx512))]
+    for (row, chunk) in net.threat_weights.iter_mut().zip(rows.chunks_exact(THREAT_HIDDEN)) {
+        row.iter_mut().zip(chunk).for_each(|(d, &b)| *d = b as i8);
+    }
+    #[cfg(avx512)]
+    threats::every(|d| {
+        let (f, _) = threats::index(WHITE, 0, d);
+        let row = &mut net.threat_weights[threats::row(WHITE, 0, d).0];
+        row.iter_mut().zip(&rows[f * THREAT_HIDDEN..]).for_each(|(d, &b)| *d = b as i8);
+    });
+    #[cfg(pawn_pairs)]
+    {
+        #[cfg(feature = "pawn-pairs")]
+        let made_up;
+        let pairs = match pairs {
+            Some(pairs) => pairs,
+            #[cfg(not(feature = "pawn-pairs"))]
+            None => return Err("this engine is built for a network with pawn-pair inputs; the file has none".into()),
+            #[cfg(feature = "pawn-pairs")]
+            None => {
+                made_up = random_rows(pawn_pairs::FEATURES, "MORUMORI_PAIR_ROWS", 0x2545_F491_4F6C_DD1D);
+                &made_up[..]
+            }
+        };
+        for (row, chunk) in net.pair_weights.iter_mut().zip(pairs.chunks_exact(THREAT_HIDDEN)) {
+            row.iter_mut().zip(chunk).for_each(|(d, &b)| *d = b as i8);
+        }
+    }
+    #[cfg(pawn_pairs)]
+    let all_rows = || net.threat_weights.iter().chain(net.pair_weights.iter());
+    #[cfg(not(pawn_pairs))]
+    let all_rows = || net.threat_weights.iter();
+    // The trainer writes no weight below -127, and the AVX2 row pairs negate
+    // rows (`sparse::avx2::rows_into`).
+    if net.ft_weights.iter().flatten().chain(all_rows().flatten()).any(|&w| w == i8::MIN) {
+        return Err("network input weight -128 (the trainer writes -127..=127)".into());
+    }
+    let pieces = top_sums(&net.ft_weights, 32);
+    let threats = top_sums(all_rows(), 256);
+    for i in 0..HIDDEN {
+        let threats = threats.get(i).copied().unwrap_or(0);
+        if net.ft_bias[i].unsigned_abs() as u64 + pieces[i] + threats > i16::MAX as u64 {
+            return Err(format!("network threat rows could overflow accumulator value {i}"));
+        }
+    }
+    if sparse::stored(8) != 8 {
+        // Within each 32 bytes, so a row of THREAT_HIDDEN keeps its own bytes.
+        for row in net.ft_weights.iter_mut() {
+            let natural = *row;
+            for i in 0..HIDDEN {
+                row[sparse::stored(i)] = natural[i] ^ sparse::OFFSET;
+            }
+        }
+        #[cfg(pawn_pairs)]
+        let rows = net.threat_weights.iter_mut().chain(net.pair_weights.iter_mut());
+        #[cfg(not(pawn_pairs))]
+        let rows = net.threat_weights.iter_mut();
+        for row in rows {
+            let natural = *row;
+            for i in 0..THREAT_HIDDEN {
+                row[sparse::stored(i)] = natural[i] ^ sparse::OFFSET;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `n` made-up rows for speed tests: a fixed pseudo-random sequence from
+/// `seed` of small values (-6..=6), or zeros when the environment variable
+/// `zero` names says so.
+#[cfg(feature = "threats")]
+fn random_rows(n: usize, zero: &str, mut s: u64) -> Vec<u8> {
+    let keep: u64 = if std::env::var(zero).is_ok_and(|v| v == "zero") { 0 } else { !0 };
+    let mut bytes = vec![0u8; n * THREAT_HIDDEN];
+    for chunk in bytes.chunks_exact_mut(8) {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        let mut x = s & keep;
+        for w in chunk {
+            // 0..=255 -> -6..=6, nearly uniform; zero stays zero.
+            *w = if keep == 0 { 0 } else { ((x & 0xFF) % 13) as i8 - 6 } as u8;
+            x >>= 8;
+        }
+    }
+    bytes
+}
+
+/// Per column of `rows`, the sum of its `k` largest magnitudes.
+fn top_sums<'a, const W: usize>(rows: impl IntoIterator<Item = &'a [i8; W]>, k: u64) -> Vec<u64> {
+    let mut count = vec![[0u32; 129]; W];
+    for row in rows {
+        for (c, &w) in count.iter_mut().zip(row) {
+            c[w.unsigned_abs() as usize] += 1;
+        }
+    }
+    count
+        .iter()
+        .map(|c| {
+            let (mut left, mut sum) = (k, 0);
+            for v in (0..129).rev() {
+                let take = left.min(c[v] as u64);
+                sum += take * v as u64;
+                left -= take;
+            }
+            sum
+        })
+        .collect()
+}
+
+/// Counters for `bench` (`--features threat-stats`).
+#[cfg(feature = "threat-stats")]
+pub(super) mod stats {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    pub static PUSHES: AtomicU64 = AtomicU64::new(0);
+    pub static DELTAS: AtomicU64 = AtomicU64::new(0);
+    #[cfg(pawn_pairs)]
+    pub static PAIRS: AtomicU64 = AtomicU64::new(0);
+    /// Views that needed work at an evaluation (not already computed).
+    pub static VIEWS: AtomicU64 = AtomicU64::new(0);
+    /// Views already computed when evaluated.
+    pub static READY: AtomicU64 = AtomicU64::new(0);
+    pub static PLIES: AtomicU64 = AtomicU64::new(0);
+    pub static THREAT_ROWS: AtomicU64 = AtomicU64::new(0);
+    pub static PIECE_ROWS: AtomicU64 = AtomicU64::new(0);
+    pub static REFRESHES: AtomicU64 = AtomicU64::new(0);
+    pub static REFRESH_ROWS: AtomicU64 = AtomicU64::new(0);
+    pub static REBUCKETS: AtomicU64 = AtomicU64::new(0);
+    #[inline(always)]
+    pub fn add(c: &AtomicU64, n: u64) {
+        c.fetch_add(n, Relaxed);
+    }
+}
+
+#[cfg(feature = "threat-stats")]
+pub fn print_stats() {
+    use std::sync::atomic::Ordering::Relaxed;
+    use stats::*;
+    let g = |c: &std::sync::atomic::AtomicU64| c.load(Relaxed) as f64;
+    let views = g(&VIEWS) + g(&READY);
+    println!(
+        "threat stats: {} pushes, {:.2} threat deltas per push; {} views evaluated ({} already computed), \
+         {:.2} plies per updated view, {:.2} threat rows and {:.2} piece rows per updated view (excluding refreshes); \
+         {} refreshes ({:.2}% of evaluated views, {:.1} threat rows each), {} bucket changes kept",
+        g(&PUSHES),
+        g(&DELTAS) / g(&PUSHES),
+        views,
+        g(&READY),
+        g(&PLIES) / (g(&VIEWS) - g(&REFRESHES)),
+        g(&THREAT_ROWS) / (g(&VIEWS) - g(&REFRESHES)),
+        g(&PIECE_ROWS) / (g(&VIEWS) - g(&REFRESHES)),
+        g(&REFRESHES),
+        100.0 * g(&REFRESHES) / views,
+        g(&REFRESH_ROWS) / g(&REFRESHES).max(1.0),
+        g(&REBUCKETS),
+    );
+    #[cfg(pawn_pairs)]
+    println!("pawn pairs: {:.2} changes per push (in the threat rows above)", g(&PAIRS) / g(&PUSHES));
+}
+
+macro_rules! count {
+    ($c:ident, $n:expr) => {
+        #[cfg(feature = "threat-stats")]
+        stats::add(&stats::$c, $n as u64);
+    };
+}
+
+/// The squares on which two boards differ.
+#[inline(always)]
+fn changed(a: &[u8; 64], b: &[u8; 64]) -> u64 {
+    #[cfg(target_feature = "avx2")]
+    unsafe {
+        use core::arch::x86_64::*;
+        let same = |i: usize| {
+            let (x, y) = (_mm256_loadu_si256(a.as_ptr().add(i).cast()), _mm256_loadu_si256(b.as_ptr().add(i).cast()));
+            _mm256_movemask_epi8(_mm256_cmpeq_epi8(x, y)) as u32 as u64
+        };
+        !(same(0) | same(32) << 32)
+    }
+    #[cfg(not(target_feature = "avx2"))]
+    a.iter().zip(b).enumerate().fold(0, |set, (sq, (x, y))| set | ((x != y) as u64) << sq)
+}
+
+/// Bring the cached piece-only accumulator of the view `v` of `persp` in
+/// line with `board`; returns its slot.
+#[inline(always)]
+fn sync(net: &Network, cache: &mut [Cached], board: &[u8; 64], persp: usize, v: View) -> usize {
+    let slot = v.slot(persp);
+    let c = &mut cache[slot];
+    let mut diff = changed(&c.board, board);
+    if diff == 0 {
+        return slot;
+    }
+    // Room for a write past the 32 pieces a board has at most.
+    let mut add = [MaybeUninit::<*const i8>::uninit(); 33];
+    let mut sub = [MaybeUninit::<*const i8>::uninit(); 33];
+    let (mut na, mut ns) = (0, 0);
+    let w = |piece: u8, sq: usize| net.ft_weights.as_ptr().wrapping_add(feature(persp, v, piece as usize, sq)).cast::<i8>();
+    while diff != 0 {
+        let sq = pop_lsb(&mut diff);
+        // Both rows without asking which there is: an empty square's is
+        // overwritten by the next.
+        let (was, now) = (c.board[sq], board[sq]);
+        sub[ns].write(w(was, sq));
+        ns += (was != NO_PIECE) as usize;
+        add[na].write(w(now, sq));
+        na += (now != NO_PIECE) as usize;
+    }
+    c.board = *board;
+    let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
+    sparse::add_rows(&mut c.vals, add, sub);
+    slot
+}
+
+/// Rebuild one view of `pos`: the cached piece part plus every threat.
+pub(super) fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
+    let v = view(persp, pos.king_sq(persp));
+    let slot = sync(net, cache, &pos.board, persp, v);
+    let mut active = [0u32; MAX_ACTIVE];
+    let n = threats::active(pos, persp, v.flip, &mut active);
+    let mut add = [MaybeUninit::<*const i8>::uninit(); MAX_ACTIVE + PAIR_ACTIVE];
+    for i in 0..n {
+        add[i].write(threat_row(net, active[i] as usize));
+    }
+    #[cfg(pawn_pairs)]
+    let n = {
+        let mut pairs = [0u32; PAIR_ACTIVE];
+        let m = pawn_pairs::active(pos, persp, v.flip, &mut pairs);
+        for i in 0..m {
+            add[n + i].write(pair_row(net, pairs[i] as usize));
+        }
+        n + m
+    };
+    count!(REFRESH_ROWS, n);
+    let add = unsafe { add[..n].assume_init_ref() };
+    sparse::apply_rows(out, &cache[slot].vals, add, &[], (n, 0));
+}
+
+#[inline(always)]
+fn threat_row(net: &Network, f: usize) -> *const i8 {
+    debug_assert!(f < threats::ROWS);
+    unsafe { net.threat_weights.get_unchecked(f).as_ptr() }
+}
+
+#[cfg(pawn_pairs)]
+#[inline(always)]
+fn pair_row(net: &Network, f: usize) -> *const i8 {
+    debug_assert!(f < pawn_pairs::FEATURES);
+    unsafe { net.pair_weights.get_unchecked(f).as_ptr() }
+}
+
+impl Accumulators {
+    #[inline(always)]
+    pub(super) fn push_threats(&mut self, ply: usize, prev: &Position, mv: Move) {
+        let e = &mut self.stack[ply];
+        threats::record(prev, mv, &mut e.th.deltas);
+        #[cfg(pawn_pairs)]
+        {
+            e.th.pawns = Skeletons::of(prev, mv);
+        }
+        count!(PUSHES, 1);
+        count!(DELTAS, e.th.deltas.n);
+        #[cfg(all(pawn_pairs, feature = "threat-stats"))]
+        e.th.pawns.changes(|_| {
+            count!(PAIRS, 1);
+        });
+        let us = prev.stm;
+        let from = mv.from();
+        e.th.ksq = [prev.king_sq(WHITE) as u8, prev.king_sq(BLACK) as u8];
+        e.th.rebucket = [false; 2];
+        if prev.board[from] as usize % 6 == KING {
+            let to = mv.to();
+            e.th.ksq[us] = to as u8;
+            let (a, b) = (view(us, from), view(us, to));
+            // Only a mirror change makes the threat part unusable.
+            e.refresh[us] = a.flip != b.flip;
+            if a != b && a.flip == b.flip {
+                e.th.rebucket[us] = true;
+                let mut after = prev.board;
+                for &(_, sq) in &e.sub[..e.n_sub as usize] {
+                    after[sq as usize] = NO_PIECE;
+                }
+                for &(piece, sq) in &e.add[..e.n_add as usize] {
+                    after[sq as usize] = piece;
+                }
+                e.th.boards = [prev.board, after];
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn push_null_threats(&mut self, ply: usize) {
+        let ksq = self.stack[ply - 1].th.ksq;
+        let e = &mut self.stack[ply];
+        e.th.deltas.n = 0;
+        #[cfg(pawn_pairs)]
+        {
+            e.th.pawns = Skeletons::new();
+        }
+        e.th.ksq = ksq;
+        e.th.rebucket = [false; 2];
+    }
+
+    /// Compute ply `ply` of the views `persps` from ply `ply - 1`; with
+    /// `fuse` (the products and the side to move), also the pairwise products
+    /// of the result. Both views together turn the move's changes into rows
+    /// in one pass.
+    #[inline(always)]
+    fn step<const N: usize>(&mut self, net: &Network, ply: usize, persps: [usize; N], mut fuse: Option<(&mut sparse::Input, usize)>) {
+        let Accumulators { stack, cache, .. } = self;
+        let (before, after) = stack.split_at_mut(ply);
+        let (before, e) = (&before[ply - 1], &mut after[0]);
+        let views = persps.map(|p| view(p, e.th.ksq[p] as usize));
+        // Lists of rows to add and to take away, and their lengths, which
+        // stay in registers.
+        const { assert!(N <= 2) };
+        let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + 10]; N];
+        let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + 10]; N];
+        let (mut na, mut ns) = ([0usize; N], [0usize; N]);
+        #[cfg(avx512)]
+        for k in 0..N {
+            // Room as `rows` asks for: a move has at most MAX_DELTAS changes.
+            (na[k], ns[k]) = unsafe {
+                threats::rows::<THREAT_HIDDEN>(
+                    &e.th.deltas,
+                    persps[k],
+                    views[k].flip,
+                    net.threat_weights.as_ptr().cast(),
+                    adds[k].as_mut_ptr().cast(),
+                    subs[k].as_mut_ptr().cast(),
+                )
+            };
+        }
+        #[cfg(not(avx512))]
+        for &d in e.th.deltas.as_slice() {
+            let plus = d.add() as usize;
+            for k in 0..N {
+                // Without branches: whether a change is an addition is random.
+                let (f, keep) = threats::row(persps[k], views[k].flip, d);
+                let r = threat_row(net, f);
+                // The row is on its way while the rest of the list is made.
+                sparse::prefetch_row(r);
+                // Both lists hold every change of the move (`MAX_DELTAS`).
+                unsafe {
+                    adds.get_unchecked_mut(k).get_unchecked_mut(na[k]).write(r);
+                    subs.get_unchecked_mut(k).get_unchecked_mut(ns[k]).write(r);
+                }
+                na[k] += plus & keep as usize;
+                ns[k] += (plus ^ 1) & keep as usize;
+            }
+        }
+        // Pawn-pair rows join the threat rows: same width, same kernels.
+        #[cfg(pawn_pairs)]
+        e.th.pawns.changes(|c| {
+            let plus = c.add() as usize;
+            for k in 0..N {
+                let r = pair_row(net, pawn_pairs::index(persps[k], views[k].flip, c));
+                #[cfg(not(avx512))]
+                sparse::prefetch_row(r);
+                adds[k][na[k]].write(r);
+                subs[k][ns[k]].write(r);
+                na[k] += plus;
+                ns[k] += plus ^ 1;
+            }
+        });
+        for k in 0..N {
+            let (persp, v) = (persps[k], views[k]);
+            let (add, sub, mut na, mut ns) = (&mut adds[k], &mut subs[k], na[k], ns[k]);
+            count!(THREAT_ROWS, na + ns);
+            count!(PLIES, 1);
+            // The threat rows lead both lists; piece rows (if any) follow.
+            let threat = (na, ns);
+            let src = &before.vals[persp];
+            let mut moved = [const { MaybeUninit::<i16>::uninit() }; HIDDEN];
+            let src = if e.th.rebucket[persp] {
+                // new = old - old piece part + new piece part (+ threat changes below).
+                count!(REBUCKETS, 1);
+                let was = view(persp, before.th.ksq[persp] as usize);
+                let old = sync(net, cache, &e.th.boards[0], persp, was);
+                let new = sync(net, cache, &e.th.boards[1], persp, v);
+                let (old, new) = (&cache[old].vals, &cache[new].vals);
+                // In a loop, not `from_fn`, whose result is copied once more.
+                for (i, m) in moved.iter_mut().enumerate() {
+                    m.write(src[i].wrapping_sub(old[i]).wrapping_add(new[i]));
+                }
+                unsafe { &*(&raw const moved).cast::<[i16; HIDDEN]>() }
+            } else {
+                let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize)).as_ptr();
+                for i in 0..e.n_add as usize {
+                    add[na].write(w(e.add[i]));
+                    na += 1;
+                }
+                for i in 0..e.n_sub as usize {
+                    sub[ns].write(w(e.sub[i]));
+                    ns += 1;
+                }
+                count!(PIECE_ROWS, e.n_add + e.n_sub);
+                src
+            };
+            let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
+            let out = &mut e.vals[persp];
+            match &mut fuse {
+                // The side to move's products come first.
+                Some((l1, stm)) => {
+                    sparse::update_transform_rows(out, src, add, sub, threat, l1, (persp ^ *stm) * (HIDDEN / 2))
+                }
+                None => sparse::apply_rows(out, src, add, sub, threat),
+            }
+            e.computed[persp] = true;
+        }
+    }
+
+    /// The nearest ply at or above `ply` where the view is computed, or
+    /// `None` if a mirror change on the way there means a rebuild.
+    #[inline(always)]
+    fn computed_from(&self, ply: usize, persp: usize) -> Option<usize> {
+        let mut j = ply;
+        loop {
+            let e = &self.stack[j];
+            if e.computed[persp] {
+                return Some(j);
+            }
+            if e.refresh[persp] {
+                return None;
+            }
+            j -= 1;
+        }
+    }
+
+    /// Score of `pos`, which is the position at `ply`, for the side to move.
+    pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
+        let mut l1 = sparse::Input::new();
+        let from = [WHITE, BLACK].map(|persp| self.computed_from(ply, persp));
+        match from {
+            [Some(j), Some(k)] if j == k && j < ply => {
+                count!(VIEWS, 2);
+                for i in j + 1..ply {
+                    self.step(net, i, [WHITE, BLACK], None);
+                }
+                self.step(net, ply, [WHITE, BLACK], Some((&mut l1, pos.stm)));
+            }
+            _ => {
+                for persp in [WHITE, BLACK] {
+                    self.evaluate_view(net, pos, ply, persp, from[persp], &mut l1);
+                }
+            }
+        }
+        let cp = sparse::output(&net.heads[bucket], &l1) * net.out_scale / (sparse::UNIT << 10);
+        // Never a score the search could mistake for a forced mate.
+        cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
+    }
+
+    /// One view's half of `evaluate`, when the two do not go together (one
+    /// ply in a hundred).
+    #[cold]
+    #[inline(never)]
+    fn evaluate_view(&mut self, net: &Network, pos: &Position, ply: usize, persp: usize, from: Option<usize>, l1: &mut sparse::Input) {
+        let base = (persp ^ pos.stm) * (HIDDEN / 2);
+        match from {
+            Some(j) if j < ply => {
+                count!(VIEWS, 1);
+                for i in j + 1..ply {
+                    self.step(net, i, [persp], None);
+                }
+                self.step(net, ply, [persp], Some((l1, pos.stm)));
+            }
+            Some(_) => {
+                count!(READY, 1);
+                sparse::transform(&self.stack[ply].vals[persp], l1, base);
+            }
+            None => {
+                count!(VIEWS, 1);
+                count!(REFRESHES, 1);
+                let e = &mut self.stack[ply];
+                refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
+                e.computed[persp] = true;
+                sparse::transform(&e.vals[persp], l1, base);
+            }
+        }
+    }
+
+    /// The accumulator of one view at `ply`, for tests.
+    #[cfg(test)]
+    pub(super) fn vals(&self, ply: usize, persp: usize) -> Option<&[i16; HIDDEN]> {
+        self.stack[ply].computed[persp].then_some(&self.stack[ply].vals[persp])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A view's accumulator as plain sums: bias, the piece rows of its
+    /// bucket and every threat row (into the first THREAT_HIDDEN values),
+    /// with no cache or bookkeeping.
+    fn scratch(net: &Network, pos: &Position, persp: usize) -> Vec<i16> {
+        let v = view(persp, pos.king_sq(persp));
+        let mut acc = net.ft_bias.to_vec();
+        let mut occ = pos.occ();
+        while occ != 0 {
+            let sq = pop_lsb(&mut occ);
+            let r = row(net, feature(persp, v, pos.board[sq] as usize, sq));
+            acc.iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add((r[sparse::stored(i)] ^ sparse::OFFSET) as i16));
+        }
+        let mut active = [0u32; MAX_ACTIVE];
+        let n = threats::active(pos, persp, v.flip, &mut active);
+        for &f in &active[..n] {
+            assert!((f as usize) < threats::ROWS);
+            let r = &net.threat_weights[f as usize];
+            acc[..THREAT_HIDDEN].iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add((r[sparse::stored(i)] ^ sparse::OFFSET) as i16));
+        }
+        #[cfg(pawn_pairs)]
+        {
+            let mut active = [0u32; pawn_pairs::MAX_ACTIVE];
+            let n = pawn_pairs::active(pos, persp, v.flip, &mut active);
+            for &f in &active[..n] {
+                assert!((f as usize) < pawn_pairs::FEATURES);
+                let r = &net.pair_weights[f as usize];
+                acc[..THREAT_HIDDEN].iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add((r[sparse::stored(i)] ^ sparse::OFFSET) as i16));
+            }
+        }
+        acc
+    }
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+    }
+
+    /// Accumulators kept move by move (lazily, over several plies, across
+    /// king moves that change bucket or mirror, null moves included) equal
+    /// the plain sums for both views, and the evaluation equals a fresh one.
+    #[test]
+    fn threat_accumulators_are_exact() {
+        crate::attacks::init();
+        let net = random_network(0x5EED);
+        let mut rng = Rng(4242);
+        let mut acc = Accumulators::new();
+        let (mut checked, mut specials, mut mirrors, mut buckets) = (0, 0, 0, 0);
+        // Pawn-pair changes recorded (pawn-pair builds).
+        #[cfg_attr(not(pawn_pairs), allow(unused_mut))]
+        let mut pairs = 0usize;
+        for game in 0..1500 {
+            let start = crate::threats::tests::STARTS[game % crate::threats::tests::STARTS.len()];
+            let mut pos = Position::from_fen(start).unwrap();
+            acc.reset(&net, &pos);
+            for ply in 1..=110 {
+                let legal = pos.legal_moves();
+                if legal.len == 0 {
+                    break;
+                }
+                let pick = |f: &dyn Fn(&Move) -> bool| -> Vec<Move> { legal.as_slice().iter().copied().filter(|m| f(m)).collect() };
+                // Castling, en passant and promotions whenever possible, king moves often.
+                let rare = pick(&|m| m.is_castle() || m.is_en_passant() || m.is_promo());
+                let king = pick(&|m| pos.piece_on(m.from()) % 6 == KING);
+                if ply > 1 && !pos.in_check() && rng.next() % 16 == 0 {
+                    acc.push_null(ply);
+                    pos.make_null();
+                } else {
+                    let mv = if !rare.is_empty() && rng.next() % 2 == 0 {
+                        rare[rng.next() as usize % rare.len()]
+                    } else if !king.is_empty() && rng.next() % 3 == 0 {
+                        king[rng.next() as usize % king.len()]
+                    } else {
+                        legal.get(rng.next() as usize % legal.len)
+                    };
+                    if pos.piece_on(mv.from()) % 6 == KING {
+                        let (a, b) = (view(pos.stm, mv.from()), view(pos.stm, mv.to()));
+                        mirrors += (a.flip != b.flip) as usize;
+                        buckets += (a != b && a.flip == b.flip) as usize;
+                    }
+                    specials += (mv.is_castle() || mv.is_en_passant() || mv.is_promo()) as usize;
+                    acc.push(ply, &pos, mv);
+                    #[cfg(pawn_pairs)]
+                    {
+                        acc.stack[ply].th.pawns.changes(|_| pairs += 1);
+                    }
+                    pos.make(mv);
+                }
+                // Evaluating only sometimes leaves chains of pending updates.
+                if rng.next() % 3 == 0 {
+                    assert_eq!(acc.evaluate(&net, &pos, ply), evaluate_fresh(&net, &pos), "{}", pos.fen());
+                    for persp in [WHITE, BLACK] {
+                        let got = acc.vals(ply, persp).unwrap();
+                        assert!(got[..] == scratch(&net, &pos, persp)[..], "view {persp} at {}", pos.fen());
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        eprintln!("{checked} checks, {specials} castling/en passant/promotions, {mirrors} mirror changes, {buckets} bucket changes, {pairs} pawn-pair changes");
+        assert!(checked > 40_000 && specials > 1_000 && mirrors > 2_000 && buckets > 2_000, "{checked} {specials} {mirrors} {buckets}");
+        assert!(cfg!(not(pawn_pairs)) || pairs > 50_000, "{pairs}");
+    }
+}

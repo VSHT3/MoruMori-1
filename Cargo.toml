@@ -1,0 +1,28 @@
+[package]
+name = "MoruMori-1"
+version = "0.3.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[features]
+# Expose search constants as UCI options for automatic tuning.
+tune = []
+# Threat inputs, engine side (docs/threats-v2.md). Needs a format 3 network
+# (MORUMORI_BUNDLE); the threat rows are pseudo-random until one is trained.
+threats = []
+# Pawn-pair inputs on top of the threats (docs/threats-v2.md). A threat
+# network without pawn-pair rows gets made-up ones (speed tests).
+pawn-pairs = ["threats"]
+# Threat bookkeeping counters printed after `bench`.
+threat-stats = ["threats"]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
+
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"

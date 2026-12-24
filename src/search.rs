@@ -136,7 +136,7 @@ const OVER: i32 = 16;
 #[inline(always)]
 fn lean(swing: i32, trend: i32) -> i32 {
     const LIMIT: i32 = 40;
-    let (one, two) = if f_x_path() != 0 { (36, 24) } else { (path_one(), path_two()) };
+    let (one, two) = if f_x_path() != 0 { (36, 24) } else { (path_one() * f_x_terms(), path_two() * f_x_terms()) };
     (one * swing.clamp(-LIMIT, LIMIT) + two * trend.clamp(-LIMIT, LIMIT)) / 128
 }
 
@@ -2019,7 +2019,7 @@ impl Worker {
         let mut tried = 0;
         // The last quiet evasion that failed, for `f_p_evasion`.
         let mut vain = Move::NONE;
-        let futility = static_eval + qs_fut() + qs_doubt() * (doubt - DOUBT) / 64 + qs_men() * men(pos) / 8;
+        let futility = static_eval + qs_fut() + qs_doubt() * f_x_terms() * (doubt - DOUBT) / 64 + qs_men() * f_x_terms() * men(pos) / 8;
         self.keys.push(pos.hash);
         while let Some(mv) = picker
             .next(pos, self, at.as_ref())
@@ -2041,7 +2041,9 @@ impl Worker {
                         let said = self.quiet_history(pos, mv, at) - 5000 * f_x_swing() - 5500 * f_x_surprise();
                         most += if said > 0 { 1 } else { -((said < -hist_spare()) as i32) };
                     }
-                    if !mv.is_noisy() && tried >= most && !(pv_node && f_v_evade() != 0) {
+                    let before = self.stack[ply + SS - 1].static_eval;
+                    let open = f_promise() != 0 && before != NO_SCORE && best < -before - 50;
+                    if !mv.is_noisy() && tried >= most && !(pv_node && f_v_evade() != 0) && !open {
                         break;
                     }
                 } else if f_x_qs_hash() == 0 || mv.is_noisy() || mv != tt_move {
@@ -2185,7 +2187,7 @@ impl Worker {
         let former = self.stack[s].former_pv && !pv_node;
         let trust = (e.depth - depth).clamp(-3, 3);
         let lead = (e.score - beta).clamp(-128, 128);
-        let margin = 16 * (se_margin() + se_former() * former as i32) + se_trust() * trust + se_lead() * lead / 32;
+        let margin = 16 * (se_margin() + se_former() * former as i32) + se_trust() * f_x_terms() * trust + se_lead() * f_x_terms() * lead / 32;
         let bar = e.score - depth * margin.max(16) / 256;
         let kept = (self.stack[s], self.stack[s + 1]);
         self.stack[s].excluded = e.mv;
@@ -2448,9 +2450,9 @@ impl Worker {
                     - rfp_swing() * (swing > 0) as i32
                     + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy()) as i32
                     + rfp_doubt() * doubt_margin / 64
-                    - rfp_trend() * (slope - RISE) / 128
-                    + rfp_men() * men(pos) * depth / 64
-                    - rfp_place() * place(previous.number) / 8;
+                    - rfp_trend() * f_x_terms() * (slope - RISE) / 128
+                    + rfp_men() * f_x_terms() * men(pos) * depth / 64
+                    - rfp_place() * f_x_terms() * place(previous.number) / 8;
                 // Near the leaves the lead may be smaller if a pawn can take the
                 // piece that just moved: more is to be won than the evaluation shows.
                 if f_c_rfp_pawn() != 0 && depth <= 6 && !previous.mv.is_none() {
@@ -2458,8 +2460,8 @@ impl Worker {
                     let ours = pos.pieces[PAWN] & pos.colors[pos.stm];
                     margin -= 40 * (pos.piece_on(to) % 6 != PAWN && pawn_attacks(pos.stm ^ 1, to) & ours != 0) as i32;
                 }
-                if rfp_hung() != 0 {
-                    margin += rfp_hung() * Danger::new(pos).threatened.count_ones().min(2) as i32;
+                if rfp_hung() * f_x_terms() != 0 {
+                    margin += rfp_hung() * f_x_terms() * Danger::new(pos).threatened.count_ones().min(2) as i32;
                 }
                 let mut margin = margin.max(depth * 4);
                 // Near the leaves a smaller lead is enough where nothing cheaper
@@ -2603,14 +2605,14 @@ impl Worker {
                 // after the null move is too shallow to see that threat.
                 && (f_l_null_thin() == 0 || depth < 7 || eval >= beta + 30)
                 && static_eval
-                    >= beta - nmp_margin_depth() * depth + nmp_margin_base() - nmp_trend() * (slope - RISE) / 128
-                        + nmp_doubt() * (doubt - DOUBT) / 64
+                    >= beta - nmp_margin_depth() * depth + nmp_margin_base() - nmp_trend() * f_x_terms() * (slope - RISE) / 128
+                        + nmp_doubt() * f_x_terms() * (doubt - DOUBT) / 64
                 && !previous.mv.is_none()
                 && pos.has_non_pawn_material(pos.stm)
                 && ply >= self.nmp_min_ply
                 && beta > -MATE_IN_MAX
             {
-                let r = nmp_base() + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(3 * PLY) + nmp_men() * men(pos) / 8;
+                let r = nmp_base() + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(3 * PLY) + nmp_men() * f_x_terms() * men(pos) / 8;
                 let left = depth - r / PLY;
                 let mut next = *pos;
                 next.make_null();
@@ -2682,7 +2684,7 @@ impl Worker {
             // almost always beats beta at full depth.
             // (`f_p_prob_sure`: by a smaller margin, at a ply more.)
             let sure = f_p_prob_sure();
-            let bar = beta + (probcut_margin() - 50 * sure - probcut_better() * improving as i32 + probcut_doubt() * (doubt - DOUBT) / 64).max(20);
+            let bar = beta + (probcut_margin() - 50 * sure - probcut_better() * improving as i32 + probcut_doubt() * f_x_terms() * (doubt - DOUBT) / 64).max(20);
             // Also where no cut was expected but the evaluation already reaches
             // beta: no null move is tried there, and a capture may prove it.
             let hopeful = f_c_prob_all() != 0 && (6..=12).contains(&depth) && static_eval >= beta;
@@ -2792,7 +2794,7 @@ impl Worker {
             }
             if extension < 0 {
                 // How far the best of the others came above the bar.
-                extension = (extension - se_over() * ((-short).min(128) - OVER) / 64).min(0);
+                extension = (extension - se_over() * f_x_terms() * ((-short).min(128) - OVER) / 64).min(0);
             }
         }
 
@@ -2824,10 +2826,10 @@ impl Worker {
             node += 90 * (self.calm.min(8) - 3);
         }
         node += eff_gap() * gap.min(384) / 128 - eff_alone() * (gap > 0) as i32;
-        node -= eff_swing() * swing.clamp(-256, 256) / 128;
-        node += eff_men() * men(pos) / 8;
-        node += eff_ply() * ((ply as i32).min(32) - PLIES) / 8;
-        node += eff_place() * place(previous.number) / 8;
+        node -= eff_swing() * f_x_terms() * swing.clamp(-256, 256) / 128;
+        node += eff_men() * f_x_terms() * men(pos) / 8;
+        node += eff_ply() * f_x_terms() * ((ply as i32).min(32) - PLIES) / 8;
+        node += eff_place() * f_x_terms() * place(previous.number) / 8;
 
         // Switches: facts of the node that count for the first look at late
         // moves only, not for leaving moves out.
@@ -2927,10 +2929,10 @@ impl Worker {
         let few = if f_c_null_failed() != 0 && null_failed { few * 3 / 2 } else { few };
         // A quarter fewer; those the histories praise are tried all the same.
         let few = if f_p_count_good() != 0 { few * 3 / 4 } else { few };
-        let few = few * (128 + lmp_trend() * slope / 128) / 128;
+        let few = few * (128 + lmp_trend() * f_x_terms() * slope / 128) / 128;
         // What an exchange may lose, by how far the evaluation is below alpha.
         let behind = if in_check { 0 } else { (alpha - static_eval).clamp(-256, 256) };
-        let risk = 128 + see_behind() * behind / 256;
+        let risk = 128 + see_behind() * f_x_terms() * behind / 256;
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
         self.keys.push(pos.hash);
@@ -2948,6 +2950,17 @@ impl Worker {
                 && quiet
                 && (few + 1..=2 * few).contains(&count)
                 && self.quiet_history(pos, mv, &at) > 5000 * f_x_swing() + 5500 * f_x_surprise();
+            // How far the best so far fell short of what the evaluation promises.
+            let unseen = if f_promise() == 0 || best_score <= -MATE_IN_MAX {
+                0
+            } else if !in_check {
+                (static_eval - best_score).max(0)
+            } else if previous.static_eval != NO_SCORE {
+                (-previous.static_eval - best_score).max(0)
+            } else {
+                0
+            };
+            let few = few + (few * unseen / 25).min(few * 8);
             if quiet && count > few && !praised && prunable && best_score > -MATE_IN_MAX {
                 picker.skip_quiets = true;
                 continue;
@@ -3017,8 +3030,8 @@ impl Worker {
                 if quiet {
                     if !in_check && !checks && near && alpha < MATE_IN_MAX {
                         let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt_margin / 64
-                            + fut_trend() * slope / 128
-                            + fut_men() * men(pos) / 8;
+                            + fut_trend() * f_x_terms() * slope / 128
+                            + fut_men() * f_x_terms() * men(pos) / 8;
                         if hope <= alpha {
                             // The moves still to come have less history,
                             // unless this one was put before them for
@@ -3029,7 +3042,7 @@ impl Worker {
                             continue;
                         }
                     }
-                    let poor = -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare();
+                    let poor = -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - 200 * unseen;
                     // Near the leaves three quarters of that are enough where
                     // the tables agree: a bad sum is surer without one voice for it.
                     let agreed = f_c_hist_agree() != 0
@@ -3169,9 +3182,9 @@ impl Worker {
                 // Late moves are all about equally unlikely: past the first
                 // dozen the number says little more.
                 spared -= eff_many() * (seen as i32 - 12).clamp(0, 32);
-                spared += eff_short() * ((alpha - best_score).clamp(0, 256) - SHORT) / 128;
+                spared += eff_short() * f_x_terms() * ((alpha - best_score).clamp(0, 256) - SHORT) / 128;
                 if root {
-                    spared += eff_settled() * (self.settled.min(16) - 8) / 8;
+                    spared += eff_settled() * f_x_terms() * (self.settled.min(16) - 8) / 8;
                 }
                 spared += late;
                 if answering() && quiet && depth >= 6 && !in_check {

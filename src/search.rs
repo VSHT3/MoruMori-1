@@ -293,6 +293,9 @@ pub struct Worker {
     hist: Box<Histories>,
     stack: [Stack; MAX_PLY + SS + 4],
     nnue: Accumulators,
+    /// The correction network's own sums, moved in step with `nnue`.
+    #[cfg(correction)]
+    second: Accumulators,
     pv: Vec<Move>,
     pv_len: [usize; PV_W + 1],
     /// Hashes of every position before the current one (game, then search path).
@@ -886,6 +889,8 @@ impl Worker {
             hist: Histories::new(),
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
             nnue: Accumulators::new(),
+            #[cfg(correction)]
+            second: Accumulators::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
             pv_len: [0; PV_W + 1],
             keys: Vec::with_capacity(1024),
@@ -932,6 +937,14 @@ impl Worker {
             return value;
         }
         match nnue::network() {
+            #[cfg(correction)]
+            Some(net) => {
+                let own = self.nnue.evaluate(net, pos, ply);
+                let raw = self.second.evaluate(crate::correction::network(), pos, ply);
+                debug_assert_eq!(raw, nnue::evaluate_fresh(crate::correction::network(), pos));
+                crate::correction::apply(own, raw)
+            }
+            #[cfg(not(correction))]
             Some(net) => self.nnue.evaluate(net, pos, ply),
             None => eval::evaluate(pos),
         }
@@ -1209,6 +1222,8 @@ impl Worker {
         next.make(mv);
         self.sh.tt.prefetch(next.table_key());
         self.nnue.push(ply + 1, pos, mv);
+        #[cfg(correction)]
+        self.second.push(ply + 1, pos, mv);
         self.stack[ply + SS].mv = mv;
         self.stack[ply + SS].cont = cont_row(pos, mv);
         self.prefetch_corr(&next, ply + 1);
@@ -1606,6 +1621,8 @@ impl Worker {
                 next.make_null();
                 self.sh.tt.prefetch(next.table_key());
                 self.nnue.push_null(ply + 1);
+                #[cfg(correction)]
+                self.second.push_null(ply + 1);
                 self.stack[s].mv = Move::NONE;
                 self.stack[s].cont = CONT_NONE;
                 self.stack[s].number = 0;
@@ -2132,6 +2149,8 @@ impl Worker {
         }
         if let Some(net) = nnue::network() {
             self.nnue.reset(net, pos);
+            #[cfg(correction)]
+            self.second.reset(crate::correction::network(), pos);
         }
         let game_len = self.keys.len();
 

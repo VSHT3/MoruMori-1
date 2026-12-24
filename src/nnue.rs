@@ -289,6 +289,11 @@ unsafe extern "C" {
 }
 
 fn install(net: Box<Network>) {
+    NETWORK.store(place(net), Relaxed);
+}
+
+/// Move a network to where the search reads it.
+fn place(net: Box<Network>) -> *mut Network {
     // On Linux the weights move to memory aligned to 2 MiB and marked for
     // transparent huge pages, so that the input weights, read at random
     // rows, cost far fewer page-table misses.
@@ -310,7 +315,7 @@ fn install(net: Box<Network>) {
     let net = Box::into_raw(net);
     // The one before it stays in memory, as a search may still hold it, until
     // somebody who knows better calls `free`.
-    NETWORK.store(net, Relaxed);
+    net
 }
 
 /// Give back the memory of a network that is no longer the active one.
@@ -347,8 +352,20 @@ pub fn init() {
         },
         Err(_) => {}
     }
+    #[cfg(correction)]
+    let (main, second, loudness) = {
+        let half = (EMBEDDED.len() - 4) / 2;
+        (&EMBEDDED[..half], &EMBEDDED[half..2 * half], &EMBEDDED[2 * half..])
+    };
+    #[cfg(all(embedded_net, not(correction)))]
+    let main = EMBEDDED;
+    #[cfg(correction)]
+    match parse(second) {
+        Ok(net) => crate::correction::install(place(net), u32::from_le_bytes(loudness.try_into().unwrap())),
+        Err(e) => eprintln!("built-in correction network rejected: {e}"),
+    }
     #[cfg(embedded_net)]
-    match parse(EMBEDDED) {
+    match parse(main) {
         Ok(net) => install(net),
         Err(e) => eprintln!("built-in network rejected: {e}"),
     }

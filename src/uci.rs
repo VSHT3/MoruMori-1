@@ -619,6 +619,12 @@ pub fn run() {
                         ),
                         None => println!("network evaluation: no network loaded"),
                     }
+                    #[cfg(correction)]
+                    if let Some(net) = nnue::network() {
+                        let raw = nnue::evaluate_fresh(crate::correction::network(), &engine.pos);
+                        let own = nnue::evaluate_fresh(net, &engine.pos);
+                        println!("with the correction ({raw}): {} cp", crate::correction::apply(own, raw));
+                    }
                 }
             }
             "bench" => {

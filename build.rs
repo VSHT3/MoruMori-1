@@ -42,6 +42,7 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(threats)");
     println!("cargo::rustc-check-cfg=cfg(avx512)");
     println!("cargo::rustc-check-cfg=cfg(pawn_pairs)");
+    println!("cargo::rustc-check-cfg=cfg(correction)");
 
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let chosen = std::env::var("MORUMORI_BUNDLE").ok().filter(|s| !s.is_empty());
@@ -75,6 +76,11 @@ fn main() {
         assert!(bytes.len() >= 64 && &bytes[0..4] == b"MGNA", "{} is not a network file", path.display());
         let word = |i: usize| u32::from_le_bytes(bytes[4 + 4 * i..8 + 4 * i].try_into().unwrap()) as usize;
         version = word(0);
+        // Two networks of one shape and a number (src/correction.rs).
+        let half = (bytes.len() - 4) / 2;
+        if bytes.len() % 2 == 0 && bytes[half..half + 52] == bytes[..52] {
+            println!("cargo::rustc-cfg=correction");
+        }
         assert!(version == 2 || version == 3, "{} has format version {version}, this source reads versions 2 and 3", path.display());
         shape = (word(1), word(2), word(3) & 0xffff, bytes[20..52].try_into().unwrap());
         l1 = match word(3) >> 16 {

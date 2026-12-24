@@ -2991,7 +2991,7 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 ### Where the luck of a search enters, and cures inside one search (2026-12-24)
 
 - Agent: LuckHunter, Alex's side; the author read no other engine for it. Page: `luck.md` (private).
-- Why: 61% of the squared error of our root score at 400,000 nodes is luck, and two half searches with a vote lost 72 Elo. Can ONE search
+- Why: two runs of the same search choose another move in 24% of the positions, and two half searches with a vote lost 72 Elo. Can ONE search
   lose part of it for nothing?
 - **It enters nowhere, it is made on the way.** Two runs that differ in one thing alone reach 50 to 125% of the luck of two strangers: the hash
   table 83%, the move histories 72%, the corrections 52%, other lots at depth 1 to 3 92%, at the root and the first ply 94%, 1 cp of

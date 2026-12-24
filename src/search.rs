@@ -2109,9 +2109,12 @@ pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl 
     SearchResult { nodes: sh.total_nodes(), ..result }
 }
 
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
+pub use crate::boot::cores::go;
+
 /// Without threads: the one worker searches here and now. Nobody can stop
 /// it, so a search without a limit gets one.
-#[cfg(single)]
+#[cfg(all(single, not(all(target_os = "uefi", target_arch = "x86_64"))))]
 pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     let mut limits = limits.clone();
     let ends = limits.depth.is_some() || limits.nodes.is_some() || limits.soft_nodes.is_some();

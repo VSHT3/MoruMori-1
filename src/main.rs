@@ -1,6 +1,12 @@
+// Started by the firmware there is no command line: only boot/ plays.
+#![cfg_attr(target_os = "uefi", allow(dead_code))]
+
 mod attacks;
 mod bench;
-#[cfg(target_arch = "x86_64")]
+#[cfg(target_os = "uefi")]
+#[path = "../boot/start.rs"]
+mod boot;
+#[cfg(all(target_arch = "x86_64", not(target_os = "uefi")))]
 mod cpu;
 #[cfg(not(single))]
 mod datagen;
@@ -63,6 +69,14 @@ fn main() {
     position::init_cuckoo();
     search::init_tables();
     nnue::init();
+    #[cfg(target_os = "uefi")]
+    return boot::main();
+    #[cfg(not(target_os = "uefi"))]
+    run_command();
+}
+
+#[cfg(not(target_os = "uefi"))]
+fn run_command() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         None => uci::run(),

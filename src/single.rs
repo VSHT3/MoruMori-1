@@ -16,10 +16,14 @@ use std::time::Duration;
 pub const ENDLESS_MS: u64 = 10_000;
 
 /// Nanoseconds since some fixed moment, never going back.
+#[cfg(not(target_os = "uefi"))]
 pub fn nanos() -> u64 {
     static FIRST: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     FIRST.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64
 }
+
+#[cfg(target_os = "uefi")]
+pub use crate::boot::nanos;
 
 /// The part of `std::time::Instant` that the engine uses, on `nanos`.
 #[derive(Clone, Copy)]

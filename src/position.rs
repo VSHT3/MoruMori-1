@@ -654,7 +654,9 @@ impl Position {
 
     /// Pseudo-legal moves: `noisy` adds captures and promotions, `quiet` adds
     /// the rest. When in check only moves that address the check are produced,
-    /// so `is_legal` is all that remains to be tested.
+    /// so `is_legal` is all that remains to be tested. Inlined, so that each
+    /// caller has the half it asks for alone.
+    #[inline(always)]
     pub fn gen_moves(&self, list: &mut MoveList, noisy: bool, quiet: bool) {
         let us = self.stm;
         let them = us ^ 1;

@@ -623,6 +623,46 @@ impl Picker {
         }
     }
 
+    // Generating and scoring stand apart from `next`, which is called for every
+    // move and would save their registers and make room for their buffers.
+
+    #[inline(never)]
+    fn generate_noisy(&mut self, pos: &Position, w: &Worker, at: Option<&Lookup>) {
+        pos.gen_moves(&mut self.list, true, false);
+        for i in 0..self.list.len {
+            let m = self.list.get(i);
+            // Quiescence does not work out what is attacked: it takes the
+            // mean of both answers.
+            let history = match at {
+                Some(at) => hist_entry(&w.capt_hist, capt_index(pos, at.danger.by_any, m)),
+                None => {
+                    let i = capt_index(pos, 0, m);
+                    (hist_entry(&w.capt_hist, i) + hist_entry(&w.capt_hist, i + 1)) / 2
+                }
+            };
+            let mut s = SEE_VALUE[victim(pos, m)] * order_victim() / 16 + history;
+            if m.is_promo() {
+                s += if m.promo_type() == QUEEN { 16000 } else { -30000 };
+            }
+            self.set_score(i, s);
+        }
+        self.cur = 0;
+        self.end = self.list.len;
+        self.seal();
+    }
+
+    #[inline(never)]
+    fn generate_quiets(&mut self, pos: &Position, w: &Worker, at: Option<&Lookup>) {
+        let start = self.list.len;
+        if let (false, Some(at)) = (self.skip_quiets, at) {
+            pos.gen_moves(&mut self.list, false, true);
+            self.score_quiets(pos, w, at, start);
+        }
+        self.cur = start;
+        self.end = self.list.len;
+        self.seal();
+    }
+
     fn next(&mut self, pos: &Position, w: &Worker, at: Option<&Lookup>) -> Option<Move> {
         loop {
             match self.stage {
@@ -634,27 +674,7 @@ impl Picker {
                     self.tt = Move::NONE;
                 }
                 ST_GEN_NOISY => {
-                    pos.gen_moves(&mut self.list, true, false);
-                    for i in 0..self.list.len {
-                        let m = self.list.get(i);
-                        // Quiescence does not work out what is attacked: it
-                        // takes the mean of both answers.
-                        let history = match at {
-                            Some(at) => hist_entry(&w.capt_hist, capt_index(pos, at.danger.by_any, m)),
-                            None => {
-                                let i = capt_index(pos, 0, m);
-                                (hist_entry(&w.capt_hist, i) + hist_entry(&w.capt_hist, i + 1)) / 2
-                            }
-                        };
-                        let mut s = SEE_VALUE[victim(pos, m)] * order_victim() / 16 + history;
-                        if m.is_promo() {
-                            s += if m.promo_type() == QUEEN { 16000 } else { -30000 };
-                        }
-                        self.set_score(i, s);
-                    }
-                    self.cur = 0;
-                    self.end = self.list.len;
-                    self.seal();
+                    self.generate_noisy(pos, w, at);
                     self.stage = ST_GOOD_NOISY;
                 }
                 ST_GOOD_NOISY => {
@@ -686,14 +706,7 @@ impl Picker {
                     self.killer = Move::NONE;
                 }
                 ST_GEN_QUIET => {
-                    let start = self.list.len;
-                    if let (false, Some(at)) = (self.skip_quiets, at) {
-                        pos.gen_moves(&mut self.list, false, true);
-                        self.score_quiets(pos, w, at, start);
-                    }
-                    self.cur = start;
-                    self.end = self.list.len;
-                    self.seal();
+                    self.generate_quiets(pos, w, at);
                     self.stage = ST_QUIET;
                 }
                 ST_QUIET => {

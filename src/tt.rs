@@ -19,9 +19,8 @@ const AGE_MASK: u8 = 31;
 struct Bucket([[AtomicU64; 2]; BUCKET_ENTRIES]);
 
 /// The bucket array, all zero bytes (a valid empty table). On Linux a table
-/// of 2 MiB or more is aligned to 2 MiB and marked for transparent huge pages
-/// before its first touch, which removes most of the processor's page-table
-/// misses on a large table; it cannot change what a search does.
+/// of 2 MiB or more is on huge pages (`zeroed`); it cannot change what a
+/// search does.
 struct Table {
     ptr: std::ptr::NonNull<Bucket>,
     len: usize,
@@ -37,25 +36,52 @@ unsafe extern "C" {
     fn madvise(addr: *mut core::ffi::c_void, len: usize, advice: i32) -> i32;
 }
 
+/// The alignment that asks `zeroed` for huge pages: their size.
+pub const HUGE: usize = 2 << 20;
+
+/// Memory full of zeros, or null if the system has no room for it. On Linux
+/// what is aligned to a huge page is marked for them before its first touch,
+/// which removes most of the processor's page-table misses.
+///
+/// # Safety
+/// As for `std::alloc::alloc`: `layout` must not be empty.
+pub unsafe fn zeroed(layout: std::alloc::Layout) -> *mut u8 {
+    #[cfg(target_os = "linux")]
+    if layout.align() >= HUGE {
+        unsafe {
+            let p = std::alloc::alloc(layout);
+            if !p.is_null() {
+                // MADV_HUGEPAGE; a refusal only costs the speed-up.
+                madvise(p.cast(), layout.size(), 14);
+                std::ptr::write_bytes(p, 0, layout.size());
+            }
+            return p;
+        }
+    }
+    unsafe { std::alloc::alloc_zeroed(layout) }
+}
+
+// Bytes of the tables this thread has made and not dropped, and the most
+// there were at once.
+#[cfg(test)]
+thread_local! {
+    pub static HELD: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
 impl Table {
     /// None if the system has no room for it.
     fn new(len: usize) -> Option<Table> {
-        const HUGE: usize = 2 << 20;
         let bytes = len * std::mem::size_of::<Bucket>();
         let huge = cfg!(target_os = "linux") && bytes >= HUGE;
         let align = if huge { HUGE } else { std::mem::align_of::<Bucket>() };
         let layout = std::alloc::Layout::from_size_align(bytes, align).unwrap();
         unsafe {
-            let p = if huge { std::alloc::alloc(layout) } else { std::alloc::alloc_zeroed(layout) };
+            let p = zeroed(layout);
             if p.is_null() {
                 return None;
             }
-            if huge {
-                // MADV_HUGEPAGE; a refusal only costs the speed-up.
-                #[cfg(target_os = "linux")]
-                madvise(p.cast(), bytes, 14);
-                std::ptr::write_bytes(p, 0, bytes);
-            }
+            #[cfg(test)]
+            HELD.with(|h| h.set((h.get().0 + bytes, h.get().1.max(h.get().0 + bytes))));
             Some(Table { ptr: std::ptr::NonNull::new_unchecked(p.cast()), len, layout })
         }
     }
@@ -70,6 +96,8 @@ impl std::ops::Deref for Table {
 
 impl Drop for Table {
     fn drop(&mut self) {
+        #[cfg(test)]
+        HELD.with(|h| h.set((h.get().0.wrapping_sub(self.layout.size()), h.get().1)));
         unsafe { std::alloc::dealloc(self.ptr.as_ptr().cast(), self.layout) }
     }
 }

@@ -10,7 +10,7 @@ use crate::tt::*;
 use crate::types::*;
 use crate::uci::Engine;
 
-fn init() {
+pub(crate) fn init() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         attacks::init();
@@ -150,7 +150,6 @@ fn hashes_are_incremental() {
         assert_eq!(pos.pawn_hash, fresh.pawn_hash, "{}", pos.fen());
         assert_eq!(pos.nonpawn_hash, fresh.nonpawn_hash, "{}", pos.fen());
         assert_eq!(pos.minor_hash, fresh.minor_hash, "{}", pos.fen());
-        assert_eq!(pos.major_hash, fresh.major_hash, "{}", pos.fen());
         assert_eq!(pos.checkers, fresh.checkers, "{}", pos.fen());
         assert_eq!(pos.pinned, fresh.pinned, "{}", pos.fen());
     }
@@ -279,6 +278,17 @@ fn hash_table_round_trip() {
     // A mate score is stored relative to its node and read back relative to the reader's.
     let e = tt.probe(cases[1].0, 9).unwrap();
     assert_eq!(e.score, -31_990 + 2);
+}
+
+/// A new hash size or thread count never needs room for two tables.
+#[test]
+fn old_table_goes_before_the_new_one() {
+    let mb = |bytes: usize| bytes >> 20;
+    let mut engine = Engine::new(32, 1);
+    engine.resize(32, 2);
+    engine.resize(32, 2);
+    let (now, most) = HELD.with(|h| h.get());
+    assert!(mb(now) == 32 && mb(most) < 40, "{} MB now, {} at most", mb(now), mb(most));
 }
 
 fn search(fen: &str, depth: i32) -> (String, i32) {
@@ -457,6 +467,23 @@ fn upcoming_repetition_cases() {
     assert!(!pos.upcoming_repetition(&keys, 6));
     let (pos, keys) = play_line("4k3/8/8/8/8/8/8/R2K4 b - - 0 1", &route);
     assert!(!pos.upcoming_repetition(&keys, 7), "d1 blocks the rook");
+}
+
+/// An en passant square behind a pawn that nothing may legally take is no part
+/// of the position: the arbiter counts the position after the double step
+/// and the same one later as one and the same.
+#[test]
+fn pinned_en_passant_is_no_right() {
+    // The pawn on d4 is pinned to its king by the rook.
+    let fen = "3k4/8/8/8/3p4/8/4P3/3RK3 w - - 0 1";
+    let shuffle = ["d8e8", "e1f1", "e8d8", "f1e1"];
+    let (pos, keys) = play_line(fen, &[&["e2e4"][..], &shuffle, &shuffle].concat());
+    assert_eq!(keys.iter().filter(|&&k| k == pos.hash).count(), 2);
+    let again = Position::from_fen("3k4/8/8/8/3pP3/8/8/3RK3 b - e3 0 1").unwrap();
+    assert_eq!(again.hash, pos.hash);
+    // With the king aside the pawn may take.
+    let (pos, _) = play_line("2k5/8/8/8/3p4/8/4P3/3RK3 w - - 0 1", &["e2e4"]);
+    assert!(pos.ep != NO_SQ && pos.parse_move("d4e3").is_some());
 }
 
 /// The search's repetition rule (`is_draw` without the fifty-move and

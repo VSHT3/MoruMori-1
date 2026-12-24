@@ -147,7 +147,7 @@ fn spare(quiet: bool, depth: i32, number: usize) -> i32 {
 /// has the effect its value says instead of acting in steps.
 #[inline(always)]
 fn plies(effort: i32, hash: u64) -> i32 {
-    (effort + (hash & 1023) as i32) >> 10
+    (effort + (hash >> (10 * draw()) & 1023) as i32) >> 10
 }
 
 /// The whole depth nearest to a budget: what tables are asked for, and where

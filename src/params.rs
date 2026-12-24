@@ -401,6 +401,9 @@ params! {
     gift_use = 1, 0, 1;
     gift_low = 0, 0, 200;
     gift_high = 200, 0, 200;
+    // Which ten bits of the hash draw the lots of `plies`: any other draw is
+    // the same search with other luck.
+    draw = 0, 0, 5;
 }
 
 #[cfg(feature = "tune")]

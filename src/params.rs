@@ -1037,6 +1037,7 @@ params! {
     // not to win something: 12,136 that lose nothing were put behind them, and
     // 1,610 of those never tried, as quiescence and ProbCut see no more of them.
     // (`f_x_see_floor` says the same where captures are left out.)
+    // (Like idea: Stockfish, Reckless, Stormphrax, Hobbes, Quanticade, Coda.)
     f_r2_picker = 0, 0, 1;
     // A queen that goes back along the line of the rook or bishop attacking it
     // has not escaped: 616 quiets were praised for that. (`f_o_loose_line` knows
@@ -1045,11 +1046,13 @@ params! {
     // A hopeless quiet ends the quiets behind it, but not the checks, which that
     // rule lets pass: 2,967 times one stood there. (`f_x_fut_attack` asks which
     // quiet ends them, `f_y_called` which of the rest are asked again.)
+    // (Like idea: Stockfish 8, Coda.)
     f_r2_futile_checks = 0, 0, 1;
     // A node whose hash move is being tested against the others has one. Late
     // moves lost depth there as if it had none (22,817), and not for its being a
     // capture (8,809). (With `f_z_cut_blind` or `f_z_blind_both` no node loses
     // depth for that, and only the second half of this rule is left.)
+    // (Like idea: Stockfish, Reckless, Coda.)
     f_r2_singular_hash = 0, 0, 1;
     // The swing of the evaluation teaches by how far it is from the mean swing,
     // which follows the search, so the lessons add up to nothing: they were -427
@@ -1058,16 +1061,20 @@ params! {
     f_r2_swing_level = 0, 0, 1;
     // A move that was the best until a later one cut is blamed like the others
     // tried before that one: 356.
+    // (Like idea: Ethereal, Berserk, Weiss, Alexandria.)
     f_r2_overtaken = 0, 0, 1;
     // The test of the hash move leaves the count of cutoffs two plies on as it
     // found it, for the moves after it read that count: 2,450.
+    // (Like idea: Gaia.)
     f_r2_test_cutoffs = 0, 0, 1;
     // Quiescence in check: when enough quiets were tried, the losing captures
     // behind them still are: 79 to 136 times one stood there. (`f_rqs_evade`,
     // `f_p_evasion` and `f_v_evade` say how many quiets are enough.)
+    // (Like idea: Stormphrax, Berserk, Stockfish.)
     f_r2_evasion_captures = 0, 0, 1;
     // Quiescence does not pull a score towards a beta that is a mate: 160, more
     // where games are played to their end.
+    // (Like idea: Reckless, PlentyChess, Alexandria.)
     f_r2_mated_beta = 0, 0, 1;
 }
 

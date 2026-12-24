@@ -302,6 +302,8 @@ params! {
     // estimate of the node (2), the singular test (4), quiescence (8), the
     // depth of a move by its child (16), and where the first is gone (32).
     beside_use = 0, 0, 63;
+    // Cuts by the null move or by several moves are written down there too.
+    beside_cuts = 0, 0, 1;
     // The rounding of a leftover fraction of a ply is drawn anew in each
     // iteration: else a move with an unlucky draw is short of a ply for ever.
     f_turn = 0, 0, 1;

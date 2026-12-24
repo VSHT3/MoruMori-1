@@ -315,6 +315,13 @@ impl TT {
         }
     }
 
+    /// A cut that no search of the position's own moves stands behind: it
+    /// is kept beside, where it cannot pass for the word of the hash move.
+    pub fn keep_cut(&self, hash: u64, score: i32, depth: i32, ply: usize) {
+        let data = pack(Move::NONE, score_to_tt(score, ply), NO_SCORE, depth, BOUND_LOWER, false, self.age.load(Relaxed));
+        self.keep_beside(self.bucket(hash), hash, data);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn store(
         &self,

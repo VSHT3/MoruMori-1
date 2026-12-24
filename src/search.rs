@@ -1273,6 +1273,7 @@ impl Worker {
             self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
         }
         let former_pv = self.stack[s].former_pv;
+        let asked = depth;
         if !pv_node && pos.halfmove < 90 {
             let settles = |e: &TTEntry| e.depth >= depth && e.settles(alpha, beta);
             if let Some(e) = entry.filter(settles).or(other.filter(settles)) {
@@ -1472,6 +1473,9 @@ impl Worker {
                     // (The search that follows denied one cut in 5,000.)
                     let men = (pos.colors[pos.stm] & !(pos.pieces[PAWN] | pos.pieces[KING])).count_ones() as i32;
                     if depth < 14 || self.nmp_min_ply != 0 || men > nmp_sure() {
+                        if beside_cuts() != 0 {
+                            self.sh.tt.keep_cut(pos.table_key(), score, asked, ply);
+                        }
                         return score;
                     }
                     // Deep nodes: confirm with a real search, null move disabled,
@@ -1484,6 +1488,9 @@ impl Worker {
                         return 0;
                     }
                     if verified >= beta {
+                        if beside_cuts() != 0 {
+                            self.sh.tt.keep_cut(pos.table_key(), score, asked, ply);
+                        }
                         return score;
                     }
                 }
@@ -1570,7 +1577,11 @@ impl Worker {
                 }
             } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
                 // Even without the hash move something beats beta.
-                return beta + (score - beta) * se_multi() / 100;
+                let score = beta + (score - beta) * se_multi() / 100;
+                if beside_cuts() != 0 {
+                    self.sh.tt.keep_cut(pos.table_key(), score, asked, ply);
+                }
+                return score;
             } else if e.score >= beta {
                 extension = -se_neg_beta();
             } else if cut_node {

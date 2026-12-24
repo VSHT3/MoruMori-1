@@ -6,7 +6,7 @@ out=$1
 cd "$(dirname "$0")/.."
 # Xcode's variables are for the phone and would confuse the small program that
 # cargo first builds for the Mac (build.rs), so it does not see them.
-clean() { env -i HOME="$HOME" PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} "$@"; }
+clean() { env -i HOME="$HOME" PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH" ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} "$@"; }
 libs=()
 for arch in $ARCHS; do
   # The oldest processor that runs the systems named in project.yml.
@@ -26,7 +26,9 @@ for arch in $ARCHS; do
     *) echo "error: no engine for $PLATFORM_NAME on $arch" >&2; exit 1 ;;
   esac
   build=(cargo build)
-  if ! clean rustup target add "$target" 2>/dev/null; then
+  if [[ $'\n'$(clean rustup target list) == *$'\n'"$target"* ]]; then
+    clean rustup target add "$target"
+  else
     # Rust has no ready standard library for this one; nightly builds it.
     clean rustup toolchain install nightly --profile minimal --component rust-src
     build=(cargo +nightly build -Zbuild-std=std,panic_abort)

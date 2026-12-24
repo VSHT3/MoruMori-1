@@ -5,15 +5,15 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 case ${1:-iphone} in
-  iphone) scheme=MoruMori platform=iphonesimulator ;;
-  vision) scheme=MoruMori platform=xrsimulator ;;
-  watch)  scheme=Watch platform=watchsimulator ;;
-  tv)     scheme=TV platform=appletvsimulator ;;
+  iphone) scheme=MoruMori platform=iphonesimulator system=iOS ;;
+  vision) scheme=MoruMori platform=xrsimulator system=visionOS ;;
+  watch)  scheme=Watch platform=watchsimulator system=watchOS ;;
+  tv)     scheme=TV platform=appletvsimulator system=tvOS ;;
   *) sed -n '2,4s/^# //p' "$0" >&2; exit 2 ;;
 esac
 command -v xcodegen >/dev/null || { echo "XcodeGen is missing: brew install xcodegen" >&2; exit 1; }
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml) xcodegen generate --quiet
-xcodebuild -quiet -project MoruMori.xcodeproj -scheme $scheme -sdk $platform -configuration Release \
+xcodebuild -quiet -project MoruMori.xcodeproj -scheme $scheme -destination "generic/platform=$system Simulator" -configuration Release \
   -derivedDataPath build/work ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO build
 rm -rf "build/$platform"
 cp -R "build/work/Build/Products/Release-$platform" "build/$platform"

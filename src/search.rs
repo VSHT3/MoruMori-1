@@ -1869,10 +1869,13 @@ impl Worker {
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
             }
             if pv_node && (seen == 1 || score > alpha) {
-                // The next iteration leaves the line there more often than in
-                // positions it has stood through, and they cost a tenth.
-                if f_m_young() != 0 && !root && self.line.get(ply) != Some(&pos.hash) {
-                    new_depth = plies(new_depth * PLY + PLY / 4, next.hash).min(new_depth.max(depth));
+                // The next iteration leaves the line at a new position twice as
+                // often as at one it has stood through, which costs ten times
+                // the nodes.
+                if !root && f_m_young() | f_m_stood() != 0 {
+                    let stood = self.line.get(ply) == Some(&pos.hash);
+                    let more = PLY / 8 * if stood { -f_m_stood() } else { f_m_young() };
+                    new_depth = plies(new_depth * PLY + more, next.hash).min(new_depth.max(depth));
                 }
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
             }
@@ -2202,7 +2205,7 @@ impl Worker {
             }
             result.score = score;
             result.depth = depth;
-            if f_m_young() != 0 {
+            if f_m_young() | f_m_stood() != 0 {
                 self.line.clear();
                 let mut p = *pos;
                 for &mv in &self.pv[..self.pv_len[0]] {

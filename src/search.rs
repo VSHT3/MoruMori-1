@@ -4420,6 +4420,31 @@ mod count_tests {
         }
     }
 
+    /// Quiets are put forward for saving a piece only if something attacks it now
+    /// and does not reach it where it goes, seen without the piece itself.
+    #[cfg(feature = "tune")]
+    #[test]
+    fn a_saved_piece_was_attacked_and_is_safe() {
+        crate::tests::init();
+        // The rook on d4 is attacked along the file, the knight on h1 by nothing.
+        let pos = Position::from_fen("3r3k/8/8/8/3R4/8/8/K6N w - - 0 1").unwrap();
+        let w = Worker::new(0, Shared::new(1, 1));
+        let at = w.lookup(&pos, 0);
+        let lifted = |rule: &str, taken: u64| {
+            crate::params::set(rule, 1);
+            let mut picker = Picker::new(Move::NONE, Move::NONE, false);
+            picker.hints.taken = taken;
+            picker.generate_quiets(&pos, &w, Some(&at));
+            crate::params::set(rule, 0);
+            ["d4a4", "d4d1", "h1g3"].map(|m| picker.was_lifted(pos.parse_move(m).unwrap()))
+        };
+        assert_eq!(lifted("f_o_loose", 0), [true, true, false]);
+        assert_eq!(lifted("f_o_loose_line", 0), [true, false, false]);
+        let (rook, knight) = (bit(27), bit(7));
+        assert_eq!(lifted("f_o_answer", rook | knight), [true, true, true]);
+        assert_eq!(lifted("f_o_answer_hit", rook | knight), [true, true, false]);
+    }
+
     /// A reply that is not known, or known for the first time, is no change of
     /// the reply: only another one after it is.
     #[test]

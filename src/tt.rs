@@ -14,6 +14,8 @@ pub const BOUND_EXACT: u8 = 3;
 
 const BUCKET_ENTRIES: usize = 4;
 const AGE_MASK: u8 = 31;
+const AGE_SHIFT: u32 = 59;
+const AGE_BITS: u64 = (AGE_MASK as u64) << AGE_SHIFT;
 
 #[repr(align(64))]
 struct Bucket([[AtomicU64; 2]; BUCKET_ENTRIES]);
@@ -164,6 +166,22 @@ fn unpack(d: u64) -> TTEntry {
     }
 }
 
+/// What an entry can be expected to save before it would be lost anyway: its
+/// chance of being met again times the tree it then spares. The unit is the
+/// ply, because each one makes the entry worth a third more (and depth 1
+/// against quiescence two of them). Every search since it was written costs
+/// it as much as `STALE` plies less. Counted on 6.7 million results of our own
+/// games; the kind of bound, the mark of the principal variation and the move
+/// tell something too, but no search got shorter by asking them.
+#[inline(always)]
+fn worth(data: u64, age: u8) -> i32 {
+    let depth = (data >> 48 & 255) as i32;
+    let searches = (age.wrapping_sub((data >> AGE_SHIFT) as u8) & AGE_MASK) as i32;
+    depth + (depth > 0) as i32 - STALE * searches
+}
+
+const STALE: i32 = 3;
+
 /// Mate scores are stored relative to the node, not the root.
 #[inline(always)]
 pub fn score_to_tt(score: i32, ply: usize) -> i32 {
@@ -301,27 +319,27 @@ impl TT {
                     return;
                 }
                 let old = unpack(data);
-                let old_age = (data >> 59) as u8;
                 if mv.is_none() {
                     mv = old.mv;
                 }
-                // Keep a deeper result for the same position from this search,
-                // but still remember the newer best move.
-                if bound != BOUND_EXACT && old_age == age && depth + 4 + 2 * pv as i32 <= old.depth
-                {
-                    if mv != old.mv {
-                        let patched = (data & !0xFFFF) | mv.0 as u64;
-                        e[0].store(hash ^ patched, Relaxed);
-                        e[1].store(patched, Relaxed);
+                // The old result stays if it is clearly deeper: by more than
+                // two plies, or by any over a quiescence search. Counted in
+                // our own searches: up to there the new one, made for the
+                // window that is asked now, answers more of what comes next.
+                // A position met again is worth more than one just written,
+                // whenever it was searched, so what stays counts as new.
+                if old.depth > depth + 2 * (depth > 0) as i32 {
+                    let kept = data & !(0xFFFF | AGE_BITS) | mv.0 as u64 | (age as u64) << AGE_SHIFT;
+                    if kept != data {
+                        e[0].store(hash ^ kept, Relaxed);
+                        e[1].store(kept, Relaxed);
                     }
                     return;
                 }
                 slot = e;
                 break;
             }
-            // Otherwise replace the shallowest, oldest entry.
-            let old_age = (data >> 59) as u8;
-            let quality = (data >> 48 & 255) as i32 - 8 * (age.wrapping_sub(old_age) & AGE_MASK) as i32;
+            let quality = worth(data, age);
             if quality < worst {
                 worst = quality;
                 slot = e;

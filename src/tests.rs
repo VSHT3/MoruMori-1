@@ -362,8 +362,8 @@ fn hash_table_round_trip() {
     assert_eq!(e.score, -31_990 + 2);
 }
 
-/// A table has the size asked for. Five positions for one bucket of four: the
-/// one of an earlier search goes first, however deep, then the shallowest.
+/// A table has the size asked for. Five positions for one bucket of four: a
+/// deep one outlives a search or two, but not four, then the shallowest goes.
 /// What a new result does not know, the old one still tells.
 #[test]
 fn hash_table_keeps_what_matters() {
@@ -378,6 +378,16 @@ fn hash_table_keeps_what_matters() {
     let there = || (1..=6).filter(|&key| tt.probe(key, 0).is_some()).collect::<Vec<u64>>();
     put(1, 11);
     for _ in 0..2 {
+        tt.new_search();
+    }
+    for (key, depth) in [(2, 5), (3, 3), (4, 4), (5, 1)] {
+        put(key, depth);
+    }
+    // Two searches ago is as six plies less: depth 11 beats depth 3 still.
+    assert_eq!(there(), [1, 2, 4, 5]);
+    tt.clear();
+    put(1, 11);
+    for _ in 0..4 {
         tt.new_search();
     }
     for (key, depth) in [(2, 5), (3, 3), (4, 4), (5, 1)] {

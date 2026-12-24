@@ -476,6 +476,16 @@ impl Danger {
         Danger { by_any, threatened, cheaper: [0, by_pawn, by_pawn, by_minor, by_rook, 0, 0, 0], checks, attacks }
     }
 
+    /// A piece of ours (`pos` as given to `new`) stands where something
+    /// cheaper attacks it, or attacked and without cover.
+    fn loose(&self, pos: &Position) -> bool {
+        let pieces = pos.colors[pos.stm] & !(pos.pieces[PAWN] | pos.pieces[KING]);
+        self.threatened != 0 || {
+            let attacked = self.by_any & pieces;
+            attacked != 0 && attacked & !pos.attacks_by(pos.stm) != 0
+        }
+    }
+
     // The three questions below are asked of every quiet move, and their
     // answers follow no pattern: no branches.
 
@@ -1227,7 +1237,9 @@ impl Worker {
         next
     }
 
-    fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
+    /// `cut_node`: the main search ran out of depth at this node and expects
+    /// it to beat beta.
+    fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize, cut_node: bool) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
         if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
@@ -1290,6 +1302,19 @@ impl Worker {
             static_eval = self.adjusted(pos, raw_eval, self.correction(pos, ply));
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
             if best >= beta {
+                if f_rqs_hang() != 0
+                    && cut_node
+                    && best < beta + 15
+                    && beta.abs() < MATE_IN_MAX
+                    && entry.is_none_or(|e| e.bound == BOUND_NONE)
+                    && !self.stack[ply + SS - 1].mv.is_none()
+                    && !self.stack[ply + SS - 1].mv.is_noisy()
+                    && Danger::new(pos).loose(pos)
+                {
+                    // Its moves are handed over as no expected cuts, so none
+                    // of them can come back here.
+                    return self.search(pos, alpha, beta, 1, ply, true);
+                }
                 if best.abs() < MATE_IN_MAX {
                     best = beta + (best - beta) * qs_keep() / 100;
                 }
@@ -1341,7 +1366,7 @@ impl Worker {
             }
             let next = self.play(pos, mv, ply);
             tried += 1;
-            let score = -self.qsearch(&next, -beta, -alpha, ply + 1);
+            let score = -self.qsearch(&next, -beta, -alpha, ply + 1, false);
             if self.stopped {
                 self.keys.pop();
                 return 0;
@@ -1415,7 +1440,7 @@ impl Worker {
     ) -> i32 {
         if depth <= 0 {
             if !(f_l_restless() != 0 && beta - alpha > 1 && self.restless(pos, ply)) {
-                return self.qsearch(pos, alpha, beta, ply);
+                return self.qsearch(pos, alpha, beta, ply, cut_node);
             }
             depth = 1;
         }
@@ -1632,7 +1657,7 @@ impl Worker {
         if !pv_node && !in_check && !testing {
             // Razoring: so far behind that only tactics could help.
             if eval + razor_margin() * depth + razor_curve() * depth * depth < alpha && alpha < MATE_IN_MAX {
-                let score = self.qsearch(pos, alpha, alpha + 1, ply);
+                let score = self.qsearch(pos, alpha, alpha + 1, ply, false);
                 if score <= alpha {
                     return score;
                 }
@@ -1707,7 +1732,7 @@ impl Worker {
                     }
                     let next = self.play(pos, mv, ply);
                     self.stack[s].number = 0;
-                    let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
+                    let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1, false);
                     let d = (depth - 4).max(0);
                     if score >= bar && d > 0 {
                         score = -self.search(&next, -bar, -bar + 1, d, ply + 1, false);

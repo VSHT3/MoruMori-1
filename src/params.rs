@@ -363,6 +363,10 @@ params! {
     // Captures in order of what is left after the piece is taken
     // back: half the worth of the cheaper one comes off where the square is held.
     f_rqs_order = 0, 0, 1, 1.0;
+    // Where the main search hands over a node expected to cut, after a quiet
+    // move of theirs that leaves a piece of ours loose,
+    // a small lead over beta is searched one ply instead of believed.
+    f_rqs_hang = 0, 0, 1, 1.0;
     // In check, no quiet evasion once one move was tried (else: two).
     f_rqs_evade = 0, 0, 1, 1.0;
 }

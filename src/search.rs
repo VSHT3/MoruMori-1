@@ -2638,7 +2638,7 @@ impl Worker {
             }
             if pv_node && (seen == 1 || score > alpha) {
                 if !root && f_x_line_taken() | f_x_line_alone() | f_x_line_far() != 0 {
-                    let mut more = PLY * (f_x_line_taken() * (seen > 1) as i32);
+                    let mut more = PLY / 2 * (f_x_line_taken() * (seen > 1) as i32);
                     more -= PLY / 4 * (f_x_line_alone() * (first && extension >= PLY) as i32);
                     if let (false, Some(e)) = (in_check || f_x_line_far() == 0, entry) {
                         if e.bound != BOUND_NONE {

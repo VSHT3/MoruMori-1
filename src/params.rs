@@ -352,7 +352,7 @@ params! {
     // A hopeless quiet that attacks a dearer piece was put before the others
     // for that: it does not end the quiets behind it.
     f_x_fut_attack = 0, 0, 1;
-    // Full window: a late move that takes the line over is judged a ply deeper,
+    // Full window: a late move that takes the line over is judged half a ply deeper,
     f_x_line_taken = 0, 0, 1;
     // a hash move that stood alone and was extended gets a quarter ply less,
     f_x_line_alone = 0, 0, 1;

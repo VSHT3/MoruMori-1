@@ -494,9 +494,6 @@ params! {
     f_z_four = 0, 0, 1;
     // Without the history of the first plies, never shown to help.
     f_z_low = 0, 0, 1;
-    // The swing of the evaluation teaches nothing: cutoffs and unanswered
-    // moves teach the same table.
-    f_z_swing = 0, 0, 1;
     // A cutoff from the hash table teaches nothing: it was taught when searched.
     f_z_hash_lesson = 0, 0, 1;
     // Without the lesson for a quiet move that nothing answers, our youngest.
@@ -527,16 +524,12 @@ params! {
     f_z_round = 0, 0, 1;
     // No ply more or less for a node because its move was spared much.
     f_z_hindsight = 0, 0, 1;
-    // The second look never goes a ply deeper; it still may go one less deep.
-    f_z_deeper = 0, 0, 1;
     // Without razoring: futility leaves the same quiets out move by move.
     f_z_razor = 0, 0, 1;
     // A hash score from too little depth never cuts, however far above beta.
     f_z_hash_far = 0, 0, 1;
     // What a capture may lose no longer depends on its history.
     f_z_see_hist = 0, 0, 1;
-    // No capture is left out as hopeless: its exchange alone decides.
-    f_z_capture_hope = 0, 0, 1;
     // A score above beta is handed up whole, not pulled towards beta.
     f_z_high_pull = 0, 0, 1;
 }

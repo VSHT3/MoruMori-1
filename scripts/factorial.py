@@ -67,7 +67,7 @@ class Pairs(spsa.Tuner):
 
     def __init__(self, args, names, book_lines, out):
         self.args, self.names, self.book_lines, self.out = args, names, book_lines, out
-        self.lock, self.stop = threading.RLock(), threading.Event()  # reentrant: see spsa.Tuner
+        self.lock, self.stop = threading.Lock(), threading.Event()
         self.claimed, self.done, self.procs, self.error = 0, 0, set(), None
 
     def next_point(self):
@@ -117,7 +117,7 @@ def run(a):
     out.flush()
     print(f"{len(names)} switches, {a.tc} at {a.node_time} nodes/ms, {len(cpus)} workers", flush=True)
     pairs = Pairs(args, names, book_lines, out)
-    signal.signal(signal.SIGTERM, pairs.halt)
+    signal.signal(signal.SIGTERM, pairs.told)
     threads = [threading.Thread(target=pairs.worker, args=(host, cpu, i), name=str(i), daemon=True) for i, cpu in enumerate(cpus)]
     for t in threads:
         t.start()

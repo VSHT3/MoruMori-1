@@ -1874,7 +1874,7 @@ impl Worker {
         if !root && !testing && !in_check && previous.static_eval != NO_SCORE {
             // A quiet move after which the evaluation swung towards the mover
             // was probably a good one, whatever the search later says.
-            if f_z_swing() == 0 && !previous.mv.is_none() && !previous.mv.is_noisy() {
+            if !previous.mv.is_none() && !previous.mv.is_noisy() {
                 let bonus = (hist_swing() * (60 * f_x_swing() - swing)).clamp(-1200, 1200);
                 let bonus = if f_x_surprise() != 0 { by_surprise(bonus, previous.history) } else { bonus };
                 learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
@@ -2323,8 +2323,7 @@ impl Worker {
                 } else {
                     // A capture that cannot come near alpha even if it wins the piece.
                     let ending = f_t_last_piece() != 0 && pos.takes_last_piece(mv);
-                    let hopeless = f_z_capture_hope() == 0 && !in_check && !checks && near && !mv.is_promo() && !ending;
-                    if hopeless && alpha < MATE_IN_MAX {
+                    if !in_check && !checks && near && !mv.is_promo() && !ending && alpha < MATE_IN_MAX {
                         let mut margin = cfut_base() + cfut_mult() * reach / PLY + hist / 8;
                         if f_x_cfut_floor() != 0 {
                             margin = margin.max(0);
@@ -2488,9 +2487,7 @@ impl Worker {
                 if score > alpha && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
                     if !root {
-                        let deeper = f_z_deeper() == 0
-                            && score > best_score + again_deeper() + 2 * new_depth + 9 * f_x_again() * new_depth / 8;
-                        new_depth += deeper as i32;
+                        new_depth += (score > best_score + again_deeper() + 2 * new_depth + 9 * f_x_again() * new_depth / 8) as i32;
                         // The evaluation after the move had promised as much
                         // as the first look found: no surprise, so a ply less
                         // will do to confirm it.

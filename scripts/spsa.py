@@ -171,9 +171,7 @@ def parse_result(out, pairs):
 class Tuner:
     def __init__(self, args, state, state_path, names):
         self.args, self.state, self.path, self.names = args, state, state_path, names
-        # Reentrant: `timeout` signals twice, and the second halt() may
-        # interrupt the first one in the same thread.
-        self.lock = threading.RLock()
+        self.lock = threading.Lock()
         self.claimed = state["pairs"]
         self.stop = threading.Event()
         self.procs = set()
@@ -280,15 +278,16 @@ class Tuner:
                 self.halt()
                 return
 
-    def halt(self, *_):
+    def told(self, *_):
+        """SIGTERM. `timeout` sends it twice, and a second halt() inside the first would wait for its locks."""
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        self.halt()
+
+    def halt(self):
         self.stop.set()
         with self.lock:
             for proc in self.procs:
                 proc.terminate()
-        # Now and then fastchess does not end when told to while it starts.
-        late = threading.Timer(20, lambda: [proc.kill() for proc in list(self.procs)])
-        late.daemon = True
-        late.start()
 
 
 def die_with_parent():
@@ -467,7 +466,7 @@ def main():
           f"{sig:.2f} steps", flush=True)
 
     tuner = Tuner(args, state, state_path, names)
-    signal.signal(signal.SIGTERM, tuner.halt)
+    signal.signal(signal.SIGTERM, tuner.told)
     threads = [threading.Thread(target=tuner.worker, args=(h, cpu, i), daemon=True) for i, (h, cpu) in enumerate(slots)]
     for t in threads:
         t.start()

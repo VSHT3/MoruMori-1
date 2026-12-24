@@ -43,6 +43,10 @@ const PAWN_HIST: usize = 512;
 const LOW_PLIES: usize = 4;
 /// Iterations whose scores tell the time management how far the score travels.
 const TRAVEL: usize = 6;
+/// `f_k_fell`: time after a score below the window, and after none.
+const FELL: (f64, f64) = (1.4, 0.93);
+/// `f_k_nearest`: keeps the average time where it was.
+const NEAR: f64 = 1.2;
 /// Stack slots before ply 0, so look-backs never go out of bounds.
 const SS: usize = 5;
 const PV_W: usize = MAX_PLY + 1;
@@ -282,6 +286,16 @@ pub struct Worker {
     node_limit: u64,
     stopped: bool,
     node_time: u64,
+    /// The position after our last move and the reply expected to it.
+    awaited: u64,
+    /// This iteration has met a score below its window and no move above since.
+    adrift: bool,
+    /// What the hard stop waits longer while `adrift`, in milliseconds.
+    grace_ms: u64,
+    /// From here on the search may end between two root moves.
+    cut_ms: u64,
+    /// The iteration had a score below its window.
+    fell: bool,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -865,6 +879,11 @@ impl Worker {
             node_limit: u64::MAX,
             stopped: false,
             node_time: 0,
+            awaited: 0,
+            adrift: false,
+            grace_ms: 0,
+            cut_ms: u64::MAX,
+            fell: false,
         }
     }
 
@@ -875,6 +894,7 @@ impl Worker {
         self.hist.capt.fill(0);
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
+        self.awaited = 0;
     }
 
     pub fn forget_network(&mut self) {
@@ -1020,11 +1040,16 @@ impl Worker {
         } else if self.id == 0
             && (self.nodes >= self.node_limit
                 || self.node_limit != u64::MAX && self.sh.total_nodes() >= self.node_limit
-                || (self.hard_ms != u64::MAX && self.spent_ms() >= self.hard_ms))
+                || (self.hard_ms != u64::MAX && self.spent_ms() >= self.hard_ms + self.patience()))
         {
             self.sh.stop.store(true, Relaxed);
             self.stopped = true;
         }
+    }
+
+    #[inline(always)]
+    fn patience(&self) -> u64 {
+        if f_k_trouble() != 0 && self.adrift { self.grace_ms } else { 0 }
     }
 
     /// Pondering, the limits wait in `held`: nothing ends the search yet.
@@ -1896,6 +1921,14 @@ impl Worker {
                     }
                 }
             }
+            if f_k_cut() | f_k_trouble() != 0 && root {
+                self.adrift = best_move.is_none();
+                if !self.adrift && self.cut_ms != u64::MAX && self.spent_ms() >= self.cut_ms {
+                    self.stopped = true;
+                    self.keys.pop();
+                    return 0;
+                }
+            }
             if mv != best_move {
                 if quiet && n_quiets < quiets.len() {
                     quiets[n_quiets] = mv;
@@ -2019,12 +2052,14 @@ impl Worker {
             beta = (guess + delta).min(INF);
         }
         let mut reduction = 0;
+        self.fell = false;
         loop {
             let v = self.search(pos, alpha, beta, (depth - reduction).max(1), 0, false);
             if self.stopped {
                 return v;
             }
             if v <= alpha {
+                self.fell = true;
                 beta = (alpha + beta) / 2;
                 alpha = (v - delta).max(-INF);
                 reduction = 0;
@@ -2071,6 +2106,25 @@ impl Worker {
         lines.append(&mut old);
     }
 
+    /// `f_k_alone`: whether every other root move falls 60 centipawns short of
+    /// `best` at half the depth. Leaves the line and score of `best` as they are.
+    fn stands_alone(&mut self, pos: &Position, depth: i32, score: i32, best: Move) -> bool {
+        let kept = (self.root_best, self.root_score, std::mem::take(&mut self.root_pv));
+        self.barred.push(best);
+        self.first = Move::NONE;
+        self.stack[SS].former_pv = true;
+        if !pos.in_check() {
+            let raw = self.evaluate(pos, 0);
+            self.stack[SS].static_eval = self.adjusted(pos, raw, self.correction(pos, 0));
+        }
+        let bound = score - 60;
+        let v = self.search(pos, bound - 2, bound, depth / 2, 0, false);
+        self.barred.pop();
+        (self.root_best, self.root_score, self.root_pv) = kept;
+        self.adrift = false;
+        !self.stopped && v <= bound - 2
+    }
+
     /// Iterative deepening from `pos`. `self.keys` must already hold the
     /// hashes of the earlier game positions.
     pub fn iterate(&mut self, pos: &Position, limits: &Limits) -> SearchResult {
@@ -2100,6 +2154,7 @@ impl Worker {
         }
         self.root_pv.clear();
         self.held = None;
+        (self.adrift, self.grace_ms, self.cut_ms) = (false, 0, u64::MAX);
         self.wdl_men = limits.show_wdl.then(|| pos.occ().count_ones());
         self.barred.clear();
         if !limits.searchmoves.is_empty() {
@@ -2130,22 +2185,45 @@ impl Worker {
                 let t = t.saturating_sub(lost).max(1);
                 let inc = limits.inc[pos.stm];
                 let soft = tm_soft() as u64;
-                let (base, soft, hard) = match limits.movestogo {
+                let men = pos.occ().count_ones();
+                let mut share = 1.0;
+                if f_k_more() != 0 {
+                    share *= 1.15;
+                }
+                if f_k_worth() != 0 {
+                    share *= match men {
+                        31.. => 0.8,
+                        15..=30 => 1.2,
+                        11..=14 => 1.0,
+                        7..=10 => 0.8,
+                        _ => 0.5,
+                    };
+                }
+                if f_k_foreseen() != 0 && self.awaited != 0 {
+                    share *= if self.awaited == pos.hash { 0.9 } else { 1.12 };
+                }
+                let (base, soft, hard, most) = match limits.movestogo {
                     // Moves take a little over their share on average, so
                     // the clock is shared among two more than are left. And
                     // a run of long searches must not starve the last moves
                     // before the control: a tighter hard stop.
                     Some(mtg) => {
-                        let base = t / (mtg.clamp(1, 40) + 2) + inc;
-                        (base, soft * 6 / 5, (base * 3).min(t / 2))
+                        let spare = if f_k_period() != 0 && mtg <= 10 { 1 } else { 2 };
+                        let base = t / (mtg.clamp(1, 40) + spare) + inc;
+                        (base, soft * 6 / 5, (base * 3).min(t / 2), t / 2)
                     }
                     None => {
-                        let base = t / 22 + inc * 3 / 4;
-                        (base, soft, (base * 4).min(t * 6 / 10))
+                        let moves = if f_k_rest() != 0 && men <= 14 { 12 } else { 22 };
+                        let base = t / moves + inc * (3 + f_k_inc() as u64) / 4;
+                        (base, soft, (base * 4).min(t * 6 / 10), t * 6 / 10)
                     }
                 };
                 soft_ms = (base * soft / 100).min(t);
+                if share != 1.0 {
+                    soft_ms = ((soft_ms as f64 * share) as u64).min(t);
+                }
                 self.hard_ms = hard.max(1);
+                self.grace_ms = (hard / 2).min(most - hard);
                 managed = true;
                 if legal.len == 1 {
                     soft_ms = soft_ms.min(1);
@@ -2166,6 +2244,11 @@ impl Worker {
         let mut recent = [0i32; 16];
         // Expected score, in thousandths, after each of the last iterations.
         let mut expected = [0f64; TRAVEL];
+        // Nodes after the last iterations, the latest first (`f_k_nearest`).
+        let mut ends = [0u64; 3];
+        // Nodes spent on the question whether the best move stands alone, and
+        // the answer (`f_k_alone`).
+        let (mut asked, mut alone) = (0u64, None);
         // The first move of the last line printed.
         let mut printed = Move::NONE;
 
@@ -2223,7 +2306,8 @@ impl Worker {
                     prev_best = result.best;
                 }
                 if managed {
-                    let frac = self.root_nodes[result.best.from_to()] as f64 / self.nodes.max(1) as f64;
+                    let nodes = (self.nodes - asked).max(1) as f64;
+                    let frac = self.root_nodes[result.best.from_to()] as f64 / nodes;
                     // More search wins the more, the less of the effort the best
                     // move already has and the further the expected score still
                     // travels. One that stands wins next to nothing: 3 is a
@@ -2237,11 +2321,53 @@ impl Worker {
                     }
                     expected[depth as usize % TRAVEL] = now;
                     let (lo, hi) = expected.iter().fold((now, now), |(lo, hi), &e| (lo.min(e), hi.max(e)));
-                    let scale = (tm_share() as f64 / 100.0 - frac)
+                    let mut scale = (tm_share() as f64 / 100.0 - frac)
                         * (tm_travel() as f64 / 1000.0)
                         * (hi - lo).max(3.0).sqrt();
+                    if f_k_worth() != 0 && !(80.0..=920.0).contains(&now) {
+                        scale *= 0.5;
+                    }
+                    if f_k_fell() != 0 {
+                        scale *= if self.fell { FELL.0 } else { FELL.1 };
+                    }
+                    if f_k_rival() != 0 {
+                        let other = legal.as_slice().iter().filter(|&&m| m != result.best);
+                        let most = other.map(|m| self.root_nodes[m.from_to()]).max().unwrap_or(0);
+                        scale *= 0.9 + most as f64 / nodes;
+                    }
+                    if f_k_nearest() != 0 {
+                        // The next iteration grows as the last two did; the
+                        // geometric middle of it is where both ends are as near.
+                        ends = [self.nodes - asked, ends[0], ends[1]];
+                        let growth = (ends[0] as f64 / ends[2].max(1) as f64).sqrt().clamp(1.15, 2.5);
+                        scale *= NEAR / growth.sqrt();
+                    }
+                    if f_k_alone() != 0 && self.held.is_none() && wanted == 1 {
+                        let used = self.spent_ms() as f64 / (soft_ms as f64 * scale);
+                        if alone.is_none()
+                            && depth >= 10
+                            && stability >= 3
+                            && score.abs() < MATE_IN_MAX
+                            && legal.len - self.barred.len() > 1
+                            && (0.4..1.0).contains(&used)
+                        {
+                            let before = self.nodes;
+                            self.cut_ms = u64::MAX;
+                            alone = Some((result.best, self.stands_alone(pos, depth, score, result.best)));
+                            asked = self.nodes - before;
+                            if self.stopped {
+                                break;
+                            }
+                        }
+                        if alone == Some((result.best, true)) {
+                            scale *= 0.5;
+                        }
+                    }
                     if self.time_is_up(soft_ms as f64 * scale) {
                         break;
+                    }
+                    if f_k_cut() != 0 && self.held.is_none() && wanted == 1 {
+                        self.cut_ms = (1.5 * soft_ms as f64 * scale) as u64;
                     }
                 }
                 if limits.soft_nodes.is_some_and(|n| self.nodes >= n) {
@@ -2264,6 +2390,15 @@ impl Worker {
         result.nodes = self.nodes;
         if main {
             result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));
+            if f_k_foreseen() != 0 {
+                self.awaited = 0;
+                if !result.ponder.is_none() {
+                    let mut next = *pos;
+                    next.make(result.best);
+                    next.make(result.ponder);
+                    self.awaited = next.hash;
+                }
+            }
         }
         result
     }

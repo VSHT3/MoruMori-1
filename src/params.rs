@@ -312,6 +312,41 @@ params! {
     f_blind_ply = 1, 0, 1;
     // Quiescence never drops a recapture for futility.
     f_qs_recapture = 0, 0, 1;
+
+    // ----- Rules on trial: the clock (judged on the real clock only) -----
+    // 15% more time for every move: two seconds of ten were left at the end.
+    f_k_more = 0, 0, 1;
+    // More time where more thinking changed most by our count (15 to 30 men),
+    // less with every man on the board, few men, or a decided game.
+    f_k_worth = 0, 0, 1;
+    // The whole increment is planned for the move that earns it, not 3/4.
+    f_k_inc = 0, 0, 1;
+    // From fourteen men on the clock is shared among 12 moves, not 22: what is
+    // left when the game ends has bought nothing.
+    f_k_rest = 0, 0, 1;
+    // Moves to go: the last ten moves before the control keep only one share
+    // back, not two. Without effect on a clock with an increment.
+    f_k_period = 0, 0, 1;
+    // An iteration only starts if its end is likely to lie nearer to the
+    // target than its beginning.
+    f_k_nearest = 0, 0, 1;
+    // Past 1.5 targets the search ends between two root moves, once one move
+    // of the iteration has held: the rest would mostly confirm it.
+    f_k_cut = 0, 0, 1;
+    // The hard stop waits half as long again while no root move has reached
+    // the window: the move at hand has just been refuted.
+    f_k_trouble = 0, 0, 1;
+    // An iteration that began with a score below its window is followed by
+    // more search, one that did not by a little less.
+    f_k_fell = 0, 0, 1;
+    // More time the more nodes a single rival of the best move took.
+    f_k_rival = 0, 0, 1;
+    // Half the time for a move without which half the depth finds nothing
+    // within 60 centipawns: there is only one good move.
+    f_k_alone = 0, 0, 1;
+    // Less time after the reply that our line expected, more after another:
+    // the hash table knows the one position and not the other.
+    f_k_foreseen = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

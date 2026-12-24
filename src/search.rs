@@ -1753,6 +1753,12 @@ impl Worker {
                         score = beta;
                     }
                     if depth < 14 || self.nmp_min_ply != 0 {
+                        // As with ProbCut: true for the depth of the test, the
+                        // pass counted as a move, not for the node's own.
+                        let tested = (left + 1).max(0);
+                        if f_rhash_null() != 0 && score < MATE_IN_MAX && entry.is_none_or(|e| e.bound == BOUND_NONE || e.depth <= tested) {
+                            self.sh.tt.store(pos.table_key(), Move::NONE, score, raw_eval, tested, BOUND_LOWER, former_pv, ply);
+                        }
                         return score;
                     }
                     // Deep nodes: confirm with a real search, null move disabled,

@@ -381,6 +381,8 @@ params! {
     f_rhash_ask = 0, 0, 1, 1.0;
     // Of two depths to draw from, the one the table has answered is taken.
     f_rhash_draw = 0, 0, 1, 1.0;
+    // A cut by the null move is told to the table, at the depth it was tested.
+    f_rhash_null = 0, 0, 1, 1.0;
 }
 
 #[cfg(feature = "tune")]

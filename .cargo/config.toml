@@ -1,2 +1,4 @@
-[build]
+# For the processor of the machine that builds. Not on 32-bit x86: there the
+# plain code is right, the AVX2 code is written for 64 bits.
+[target.'cfg(not(target_arch = "x86"))']
 rustflags = ["-C", "target-cpu=native"]

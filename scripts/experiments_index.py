@@ -51,6 +51,7 @@ BY_HAND = {
     "... as target of a net from scratch": ("?", "measured"),
     "... from scratch, 768 wide": ("?", "rejected"),
     "A labeller: position plus": ("open", "adopted"),
+    "A labeller of attention": ("open", "measured"),
     "Result teachers": ("rejected", "adopted"),
     "The labeller's students with 8": ("rejected", "adopted"),
     "The last stage's recipe": ("open", "adopted"),

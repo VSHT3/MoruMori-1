@@ -357,6 +357,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Data files rescaled to common units (`--normalise`) |  | rejected |
 | Training in pieces beyond GPU memory (`--chunk`) |  | adopted |
 | Result teachers: position only, and a labeller that also reads the search score | `experiment/labeller`, `--teacher`, `--score-input` | adopted |
+| A labeller of attention over the pieces: far better about results, worth about 5 Elo | `exp/correction-net`, `experiment/attention-teacher` | measured |
 | The labeller's students with 8 and 16 king buckets, full size |  | adopted |
 | Deep-search labels (20,000 nodes) as a last stage on the release net | `--target-byte` | rejected |
 | A last stage on a new generation (v027), match results |  | adopted |
@@ -4450,6 +4451,47 @@ Recipe, loss, schedule.
   `gaunt.log`).
 - Code: branch `experiment/labeller` (`b9b00ad`, `train/train.py` only).
   Pilot logs and nets on the rented machine, `/workspace/mm/lab/`.
+
+### A labeller of attention over the pieces: far better about results, worth about 5 Elo
+
+- Date: 2026-12-24. Alex's agent (BigStepNet).
+- What and why: an outside comparison said that our networks lack knowledge
+  of results that no search sees. A labeller of the playing kind, 2,048 wide,
+  had stopped at a third of what this one reaches, so another kind was tried:
+  attention over the pieces (256 wide, 8 layers, 7.7M weights), one pass over
+  45.5M rows dealt at random, about one a game. It is taught the result, the
+  own score from the position alone and the chances 2 to 64 records later. The
+  search score joins only in the last layers.
+- Measured on held-out games: how much comes off the own score's squared error
+  against results (x1e-5; score curve by men and a straight fit made on other
+  games).
+
+  | | 39,345 games | 169,437 other games |
+  |---|---|---|
+  | a smooth curve of score and men, no network | 20.6 +/- 3.4 | 18.2 +/- 1.8 |
+  | `labc`, today's labeller | 15.6 +/- 3.9 | 22.0 +/- 2.5 |
+  | the same form taught on own scores (`lab0`) | 29.6 +/- 5.1 | 33.0 +/- 2.9 |
+  | mean of four of that form, thin rows | 43.5 +/- 6.2 | 51.6 +/- 3.6 |
+  | **attention, `a256`** | **84.7 +/- 9.7** | **90.4 +/- 5.3** |
+  | small attention net taught on `a256`'s answers, `s192` | 71.7 +/- 8.8 | 75.8 +/- 4.8 |
+
+- **What it is worth:** a network of the playing form that holds this kind of
+  knowledge, added to `pp1024g8s` inside the engine (branch
+  `exp/correction-net`): +5.4 +/- 5.4 at 20,000 nodes, 6,000 games, equal
+  nodes, Ptnml [89, 688, 1387, 712, 124].
+- **It does not tell moves apart.** On 21,061 quiet leaves of our own trees
+  (10,000-node scores, differences inside a tree only) its static answers take
+  -2 +/- 3 off beside `pp1024g8s`, a sister network 13 +/- 7 or 25 +/- 8. A
+  first reading over all leaves said 210 +/- 24 and was wrong: where a capture
+  is the best move, every static answer is off by whose move it is.
+- A larger one (320 wide, 280M rows) was prepared and not trained: it would
+  bring more of the same knowledge.
+- Trap: a few records of our files are all zeros (50 in 1.11 billion).
+- Verdict: measured. The labeller is a success, the prize is small. A student
+  on its labels (`h7big`) had not played when this was written.
+- Code: branch `experiment/attention-teacher` (`train/attention/`).
+- To extend: the same labels with `--loss-scale 200`; more of the knowledge
+  crossed there in a small test.
 
 ### The labeller's students with 8 and 16 king buckets, full size
 

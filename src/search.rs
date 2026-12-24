@@ -1309,7 +1309,7 @@ impl Worker {
             if best > -MATE_IN_MAX {
                 if in_check {
                     // One sound evasion found: quiet alternatives rarely matter.
-                    if !mv.is_noisy() && tried >= 2 && !(pv_node && f_l_evade() != 0) {
+                    if !mv.is_noisy() && tried >= 2 - f_rqs_evade() && !(pv_node && f_l_evade() != 0) {
                         break;
                     }
                 } else {

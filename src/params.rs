@@ -359,6 +359,9 @@ params! {
     // A killer stays until a better one comes, for the cousins of its node too, and
     // moves up two plies with the game, instead of being dropped.
     f_g_killer = 0, 0, 1, 1.0;
+    // ----- Rules under test: quiescence -----
+    // In check, no quiet evasion once one move was tried (else: two).
+    f_rqs_evade = 0, 0, 1, 1.0;
 }
 
 #[cfg(feature = "tune")]

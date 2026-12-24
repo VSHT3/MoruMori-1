@@ -59,6 +59,23 @@ for i, name in enumerate(names):
     res = [(misses(s0 + v * x)[half].mean(), v) for v in (-8000, -4000, 2000, 4000, 8000, 12000, 16000)]
     v = min(res)[1]
     print(f'{name:32s} {100 * gs.mean():.1f}% {100 * bs.mean():.1f}%', end='  '); show(f'bonus {v}', s0 + v * x, ~half)
+if len(sys.argv) > 2:
+    x = np.stack([(F >> i) & 1 for i in range(8)]).astype(float)
+    W = np.array([0.] * 8)
+    grid = [0, 2000, 4000, 6000, 8000, 11000, 14000]
+    for rnd in range(2):
+        for i in (0, 1, 2, 3, 6):
+            v = [misses(s0 + (W * (np.arange(8) != i)) @ x + g * x[i])[half].mean() for g in grid]; W[i] = grid[int(np.argmin(v))]
+    print('\nfitted on half', W); show('all five fitted, other half', s0 + W @ x, ~half); show('... the fitting half', s0 + W @ x, half)
+    A = np.array([5000, 5000, 8000, 8000, 0, 0, 0, 0.])
+    show('5000, 5000, 8000, 8000', s0 + A @ x)
+    show('half of that', s0 + A @ x / 2)
+    show('one bonus of 6000 for any of the four', s0 + 6000 * (x[:4].max(0)))
+    for w in (32, 64): show(f'... and the table x {w}', s0 + A @ x + w / 128 * fact); show(f'... half and the table x {w}', s0 + A @ x / 2 + w / 128 * fact)
+    for w in (32, 48): show(f'table x {w}, main less by as much', s0 + w / 128 * (fact - main))
+    show('sums x 0.8, bonuses as they are', .8 * base + bonus); show('sums x 0.6', .6 * base + bonus)
+    show('sums x 0.8 and 5000...', .8 * base + bonus + A @ x)
+    sys.exit()
 print('\nwhat is known of the last move: how well today\'s order does behind it')
 sp = np.zeros(n, int); sp[node] = r[:, 21]
 for name, w in (('quiet', flag == 0), ('capture', flag & 1 == 1), ('it left check', flag & 2 == 2), ('first in its list', num == 1), ('2 to 5', (num > 1) & (num < 6)), ('6 to 15', (num > 5) & (num < 16)), ('16 and later', num > 15), ('spared 3 plies', sp >= 3072)):

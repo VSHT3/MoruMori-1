@@ -48,9 +48,8 @@ probability ratio test), not on intuition.
 
 `.github/workflows/match.yml` plays one match between two of our builds, on
 the node clock unless told otherwise, on many free runners at once: each shard
-(one job) builds both refs, checks their bench node counts, sets each side's
-`NodeTime` from the median of seven interleaved `bench` runs, and plays
-`pairs` game pairs on its own slice of `books/MoruMori-v4.epd` (shuffled by
+(one job) builds both refs, checks their bench node counts, measures each
+side's `NodeTime` (see "What a node costs" below), and plays `pairs` game pairs on its own slice of `books/MoruMori-v4.epd` (shuffled by
 the seed, `start=` per shard) with Fishtest adjudication. Start it and add the
 shards up with `scripts/gha_match.py` (needs `gh` signed in with write
 access):
@@ -103,6 +102,34 @@ scripts/gha_match.py dispatch --name vote-4t --new my-branch --base main \
     --new-bench NODES --base-bench NODES \
     --tc 10+0.1 --hash 128 --threads 4 --real-clock --shards 20 --pairs 100   # 4,000 games
 ```
+
+### What a node costs
+
+On the node clock a build pays for its nodes at its own rate, so a rate that is
+1% too high is worth about one Elo at 10+0.1. Since 2026-12-24 the baseline's rate is its
+median of seven `bench` runs, and the candidate's is that times how fast it is
+beside the baseline **in whole games**: `gha_match.py speed-ratio` gives both
+builds the same seats of recorded games (`scripts/speed_games.txt`), each on
+its own node clock and with the table of its last move, thinking in turns, with
+as many boards at once as the match plays games and the match's hash. It takes
+under two minutes a machine; equal builds read 1.000 within about 0.005 on one
+machine with four games at once, and the machines of a match average out. Both
+the workflow and lane 2 (`lane2.sh`, which also gives machines with the same
+processor one ratio) do this; `--rate bench` (`RATE=bench` there) is the old
+way, each side by its own bench.
+
+- `bench` searches 24 positions to a fixed depth. Another network or search
+  walks another mix of nodes there, and between two builds that run equally
+  fast in games it was off by 1 to 4%, once by 6%.
+- Long searches of a fixed number of nodes are no cure: they miss that a build
+  with another clock rule spends its time on other moves. The opening runs
+  slower than the endgame, so 22b96bd read 0.965 of v0.3.0 there, 0.93 in games.
+- Every match prints how fast the two were in its own games beside what they
+  were charged: `Speed in the games: new / base 0.9356 +/- 0.0064; charged
+  0.9295, -0.6%`. If the two are more than 1% apart, and more than the margin,
+  correct the Elo by hand (half speed costs 68 +/- 12 Elo at 10+0.1, 47 +/- 10
+  at 60+0.6) and look for the reason. `gha_match.py played PGN ...` gives the line for any PGNs
+  written with nodes.
 
 Runners differ (several AMD EPYC and Intel Xeon models, 4 CPUs each); each
 shard measures its own rates, so both sides of every game share one CPU.

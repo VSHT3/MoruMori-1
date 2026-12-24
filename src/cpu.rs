@@ -103,7 +103,7 @@ type Written = isize;
 #[cold]
 #[inline(never)]
 fn refuse(name: &'static str) -> ! {
-    const NEWER: bool = cfg!(any(target_feature = "bmi2", target_feature = "avxvnni", target_feature = "avx512f"));
+    const NEWER: bool = cfg!(target_feature = "avx512f");
     let line = [
         concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"), " cannot run here: this processor or system lacks "),
         name,

@@ -426,15 +426,23 @@ pub fn output(head: &Head, l1: &Input) -> i64 {
     unsafe {
         avx512::output(head, l1)
     }
+    // Most ARM processors since about 2018 have dot products, which halve the
+    // work of the layers; one file serves both kinds. A build for such a
+    // processor knows the answer already and keeps no branch.
+    #[cfg(target_arch = "aarch64")]
+    if std::arch::is_aarch64_feature_detected!("dotprod") {
+        return unsafe { neon::output_dot(head, l1) };
+    }
     #[cfg(not(avx512))]
-    output_by_layers(head, l1)
+    output_by_layers::<false>(head, l1)
 }
 
-/// `output`, except on AVX-512, whose layers hand over in registers.
+/// `output`, except on AVX-512, whose layers hand over in registers. `DOT`:
+/// with ARM's dot products, only inside `neon::output_dot`.
 #[cfg_attr(avx512, allow(dead_code))]
 #[inline(always)]
-fn output_by_layers(head: &Head, l1: &Input) -> i64 {
-    let y1 = layer1(head, l1);
+fn output_by_layers<const DOT: bool>(head: &Head, l1: &Input) -> i64 {
+    let y1 = layer1::<DOT>(head, l1);
     #[repr(align(32))]
     struct Hidden([u8; 2 * L1]);
     let mut x = Hidden([0; 2 * L1]);
@@ -444,7 +452,7 @@ fn output_by_layers(head: &Head, l1: &Input) -> i64 {
         x.0[i] = ((y * y + (1 << (SQUARE_SHIFT - 1))) >> SQUARE_SHIFT).min(127) as u8;
         x.0[L1 + i] = ((y1[i] + 32) >> 6).clamp(0, 127) as u8;
     }
-    let y2 = layer2(head, &x.0);
+    let y2 = layer2::<DOT>(head, &x.0);
     let mut sum = 0i32;
     for i in 0..L2 {
         sum += ((y2[i] + 32) >> 6).clamp(0, 127) * head.l3_w[i];
@@ -454,28 +462,28 @@ fn output_by_layers(head: &Head, l1: &Input) -> i64 {
 
 /// The first layer over the blocks of `l1` that are not zero, with its bias.
 #[inline(always)]
-fn layer1(head: &Head, l1: &Input) -> [i32; L1] {
+fn layer1<const DOT: bool>(head: &Head, l1: &Input) -> [i32; L1] {
     #[cfg(target_feature = "avx2")]
     unsafe {
         avx2::layer1(head, l1)
     }
     #[cfg(target_arch = "aarch64")]
     unsafe {
-        neon::layer1(head, l1)
+        neon::layer1::<DOT>(head, l1)
     }
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
     scalar::layer1(head, l1)
 }
 
 #[inline(always)]
-fn layer2(head: &Head, x: &[u8; 2 * L1]) -> [i32; L2] {
+fn layer2<const DOT: bool>(head: &Head, x: &[u8; 2 * L1]) -> [i32; L2] {
     #[cfg(target_feature = "avx2")]
     unsafe {
         avx2::layer2(head, x)
     }
     #[cfg(target_arch = "aarch64")]
     unsafe {
-        neon::layer2(head, x)
+        neon::layer2::<DOT>(head, x)
     }
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
     scalar::layer2(head, x)
@@ -1394,18 +1402,22 @@ mod neon {
         }
     }
 
+    /// `output` for a processor with dot products. The layers are compiled
+    /// into this function, where the compiler may use the instruction.
+    #[target_feature(enable = "dotprod")]
+    pub unsafe fn output_dot(head: &Head, l1: &Input) -> i64 {
+        output_by_layers::<true>(head, l1)
+    }
+
     /// `sum` plus the dot products of each 4 bytes of `x` (0..=127, so
     /// they read the same as signed) with those of `w`.
     #[inline(always)]
-    unsafe fn dot(sum: int32x4_t, x: int8x16_t, w: *const i8) -> int32x4_t {
+    unsafe fn dot<const DOT: bool>(sum: int32x4_t, x: int8x16_t, w: *const i8) -> int32x4_t {
         unsafe {
             let w = vld1q_s8(w);
-            #[cfg(target_feature = "dotprod")]
-            {
+            if DOT {
                 vdotq_s32(sum, x, w)
-            }
-            #[cfg(not(target_feature = "dotprod"))]
-            {
+            } else {
                 let p = vpaddq_s16(vmull_s8(vget_low_s8(x), vget_low_s8(w)), vmull_high_s8(x, w));
                 vpadalq_s16(sum, p)
             }
@@ -1413,7 +1425,7 @@ mod neon {
     }
 
     #[inline(always)]
-    pub unsafe fn layer1(head: &Head, l1: &Input) -> [i32; L1] {
+    pub unsafe fn layer1<const DOT: bool>(head: &Head, l1: &Input) -> [i32; L1] {
         // V vectors of four sums cover the outputs of one block; two blocks
         // go into separate sums (8 registers at L1 = 16, 16 at 32, of 32).
         const V: usize = L1 / 4;
@@ -1433,7 +1445,7 @@ mod neon {
                         bits &= bits - 1;
                         let xi = vreinterpretq_s8_s32(vdupq_n_s32(x.add(i).read_unaligned()));
                         for r in 0..V {
-                            s[V * $k + r] = dot(s[V * $k + r], xi, w.add(i * 4 * L1 + 16 * r));
+                            s[V * $k + r] = dot::<DOT>(s[V * $k + r], xi, w.add(i * 4 * L1 + 16 * r));
                         }
                     }};
                 }
@@ -1456,7 +1468,7 @@ mod neon {
     }
 
     #[inline(always)]
-    pub unsafe fn layer2(head: &Head, x: &[u8; 2 * L1]) -> [i32; L2] {
+    pub unsafe fn layer2<const DOT: bool>(head: &Head, x: &[u8; 2 * L1]) -> [i32; L2] {
         const { assert!(L2 == 32) };
         unsafe {
             let w = head.l2_w.as_ptr().cast::<i8>();
@@ -1468,7 +1480,7 @@ mod neon {
             for j in 0..2 * L1 / 4 {
                 let xj = vreinterpretq_s8_s32(vdupq_n_s32(x.add(j).read_unaligned()));
                 for r in 0..8 {
-                    s[r] = dot(s[r], xj, w.add(j * 4 * L2 + 16 * r));
+                    s[r] = dot::<DOT>(s[r], xj, w.add(j * 4 * L2 + 16 * r));
                 }
             }
             let mut y = [0i32; L2];
@@ -1684,9 +1696,13 @@ mod tests {
             transform(&a, &mut l1, 0);
             transform(&b, &mut l1, HIDDEN / 2);
             let head = &net.heads[round % OUTPUT_BUCKETS];
-            assert_eq!(layer1(head, &l1), scalar::layer1(head, &l1));
+            assert_eq!(layer1::<false>(head, &l1), scalar::layer1(head, &l1));
             let x: [u8; 2 * L1] = std::array::from_fn(|_| (next() % 128) as u8);
-            assert_eq!(layer2(head, &x), scalar::layer2(head, &x));
+            assert_eq!(layer2::<false>(head, &x), scalar::layer2(head, &x));
+            #[cfg(target_arch = "aarch64")]
+            if std::arch::is_aarch64_feature_detected!("dotprod") {
+                assert_eq!(unsafe { neon::output_dot(head, &l1) }, output_by_layers::<false>(head, &l1));
+            }
         }
     }
 }

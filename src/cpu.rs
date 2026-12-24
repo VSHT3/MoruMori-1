@@ -73,6 +73,9 @@ fn missing(offer: &Offer) -> Option<&'static str> {
     None
 }
 
+// Not in an executable that chooses among builds (src/both.rs): the one for
+// AVX-512 is then not to refuse a processor that takes the other.
+#[cfg(not(passenger))]
 #[used]
 #[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
 #[cfg_attr(target_os = "linux", unsafe(link_section = ".init_array"))]

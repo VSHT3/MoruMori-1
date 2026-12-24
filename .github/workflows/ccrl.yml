@@ -18,17 +18,15 @@ jobs:
           persist-credentials: false
       - id: plan
         run: echo "builds=$(python3 scripts/ccrl.py plan)" | tee -a "$GITHUB_OUTPUT"
-  # Every executable that BUILDS in scripts/ccrl.py switches on passes the
-  # same steps, on a runner whose processor has its instructions. Which
-  # processor a runner has is chance, so the rarer build is tried on several;
-  # one without the instructions checks the refusal and ends there. Only the
-  # AVX2 build decides whether the run is good: another is left out.
+  # One executable with the AVX2 and the AVX-512 build in it, which chooses as
+  # it starts (scripts/both.py). Which processor a runner has is chance, so
+  # Intel's emulator (SDE) stands in for the others: for the profile, for the
+  # bench of both halves and for the refusal on an old processor.
   windows:
     needs: plan
     name: ${{ matrix.build }} ${{ matrix.try }}
     runs-on: windows-2022
-    timeout-minutes: 30
-    continue-on-error: ${{ matrix.build != 'avx2' }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -43,63 +41,47 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Processor and flags
+      - name: Processor
         run: |
           powershell -Command "(Get-CimInstance Win32_Processor).Name"
-          # Override target-cpu=native: do not inherit runner-specific instructions.
-          echo "FLAGS=$(python scripts/ccrl.py flags ${{ matrix.build }})" | tee -a "$GITHUB_ENV"
-      - name: Runs here, or refuses politely
-        run: |
-          RUSTFLAGS="$FLAGS" cargo build --release --locked --target $TARGET
-          code=0; python scripts/ccrl.py runs "$EXE" || code=$?
-          case $code in
-            0) echo "RUNS=1" >> "$GITHUB_ENV" ;;
-            3) echo "::notice::${{ matrix.build }}: this runner lacks the instructions; the refusal is right" ;;
-            *) exit 1 ;;
-          esac
-      - name: Test release and full perft
-        if: env.RUNS
-        run: RUSTFLAGS="$FLAGS" cargo test --release --locked --target $TARGET -- --include-ignored
+          rustc --print cfg -C target-cpu=native | grep -q 'feature="avx512vbmi2"' && echo "WIDE=1" >> "$GITHUB_ENV" || true
+      # The flags override target-cpu=native: nothing of the runner's own processor.
+      - name: Test release and full perft, AVX2
+        run: RUSTFLAGS="$(python scripts/ccrl.py flags avx2)" cargo test --release --locked --target $TARGET -- --include-ignored
+      - name: The same for AVX-512
+        if: env.WIDE
+        run: RUSTFLAGS="$(python scripts/ccrl.py flags avx512)" cargo test --release --locked --target $TARGET --target-dir target/wide -- --include-ignored
       - name: Emulator of other processors (Intel's SDE)
         run: |
           SHA=5a05e671bee9fbc9fd834078d014ff63f97915e13eab4d42ae8ba2c99dfe6f82
-          if curl -fsSL --retry 3 -o sde.tar.xz https://downloadmirror.intel.com/934942/sde-external-10.17.0-2026-12-02-win.tar.xz &&
-             echo "$SHA  sde.tar.xz" | sha256sum -c -; then
-            7z x -so sde.tar.xz | 7z x -si -ttar -osde > /dev/null
-            echo "SDE=$(find sde -name sde.exe | head -1)" >> "$GITHUB_ENV"
-          else
-            echo "::warning::no emulator: the profile knows only this runner's processor, and the refusal on an old one was not tried"
-          fi
-      # As scripts/pgo.sh, but the AVX2 file chooses parts of its code as it
-      # runs (AVX-VNNI). A profile from a runner with AVX-VNNI alone cost up to
-      # 2% on processors without it, so the profile comes from an emulated
-      # Haswell (without) and Alder Lake (with), whatever this runner has.
+          curl -fsSL --retry 3 -o sde.tar.xz https://downloadmirror.intel.com/934942/sde-external-10.17.0-2026-12-02-win.tar.xz
+          echo "$SHA  sde.tar.xz" | sha256sum -c -
+          7z x -so sde.tar.xz | 7z x -si -ttar -osde > /dev/null
+          echo "SDE=$(find sde -name sde.exe | head -1)" >> "$GITHUB_ENV"
+      # As scripts/pgo.sh. The profile comes from an emulated Haswell, Alder
+      # Lake (AVX-VNNI, which the AVX2 half chooses as it runs; without it in the
+      # profile up to 2% slower elsewhere) and Ice Lake (the AVX-512 half),
+      # whatever this runner has: a half that never ran would count as cold.
       - name: Profile-guided build
-        if: env.RUNS
         run: |
           rustup component add llvm-tools
           PROFDATA="$(rustc --print sysroot)/lib/rustlib/$TARGET/bin/llvm-profdata.exe"
-          RAW="$RUNNER_TEMP/pgo-raw"
-          RUSTFLAGS="$FLAGS -C profile-generate=$RAW" cargo build --release --locked --target $TARGET --target-dir target/pgo-gen
-          GEN=target/pgo-gen/$TARGET/release/MoruMori-1.exe
-          chips=("")
-          if [ "${{ matrix.build }}" = avx2 ] && [ -n "$SDE" ]; then chips=("$SDE -hsw --" "$SDE -adl --"); fi
-          for chip in "${chips[@]}"; do
-            $chip "$GEN" bench 13 | tail -1
-            $chip "$GEN" bench 15 > /dev/null
+          python scripts/both.py target/generate.exe --target $TARGET --generate "$RUNNER_TEMP/raw"
+          for chip in hsw adl icl; do
+            "$SDE" -$chip -- target/generate.exe bench 13 | tail -1
+            "$SDE" -$chip -- target/generate.exe bench 15 > /dev/null
           done
-          "$PROFDATA" merge -o "$RUNNER_TEMP/merged.profdata" "$RAW"
-          RUSTFLAGS="$FLAGS -C profile-use=$RUNNER_TEMP/merged.profdata" cargo build --release --locked --target $TARGET
+          "$PROFDATA" merge -o "$RUNNER_TEMP/merged.profdata" "$RUNNER_TEMP/raw"
+          python scripts/both.py "$EXE" --target $TARGET --use "$RUNNER_TEMP/merged.profdata"
+      - name: Both halves, each on an emulated processor of its kind
+        run: python scripts/ccrl.py halves "$EXE" "$SDE"
       - name: Verify embedded network, UCI, clocks, bench and package
-        if: env.RUNS
         run: python scripts/ccrl.py package ${{ matrix.build }}
       - name: Refusal on an emulated old processor (Nehalem)
-        if: env.SDE
         run: |
           code=0; python scripts/ccrl.py runs "$EXE" "$SDE" || code=$?
           test $code = 3
       - uses: actions/upload-artifact@v4
-        if: env.RUNS
         with:
           name: ccrl-windows-${{ matrix.build }}-${{ matrix.try }}
           path: data/ccrl/*.zip

@@ -1,9 +1,9 @@
 """Prepare by default. Only `publish` puts the tested ZIPs in the public releases repository.
 
-The AVX2 executable is the one to give to testers (a list wants one build per
-entry). The AVX-512 one is the same engine for newer processors, in a ZIP of
-its own; if no runner of the workflow could test it, it is left out. So is the
-file for 64-bit ARM, which runs on Android phones and on ARM Linux."""
+A list wants one build per entry, so the Windows executable has the AVX2 and the
+AVX-512 build in it and takes the faster one the processor can run
+(scripts/both.py). The file for 64-bit ARM, which runs on Android phones and on
+ARM Linux, is left out if a step fails."""
 import argparse
 import hashlib
 import json
@@ -19,7 +19,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = 'VSHT3/MoruMori-1'
 WORKFLOW = 'ccrl.yml'
-ARTIFACT = 'ccrl-windows-avx2-1'
+ARTIFACT = 'ccrl-windows-x64-1'
 OUT = ROOT / 'data/ccrl'
 PACKAGE = tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']
 NAME, VERSION = PACKAGE['name'], PACKAGE['version']
@@ -31,19 +31,22 @@ NETWORK_BYTES = 18203744
 BENCH = 1392113
 
 # Name, compiler flags, processors, and the number of runners that try the
-# build (which processor a runner has is chance); with 0 the build is switched
-# off. The first is the one to use when in doubt:
+# build (which processor a runner has is chance); with 0 it gets no file of its
+# own. The first is the one to use when in doubt, and holds those in HALVES:
 # x86-64-v3 = AVX2 plus popcnt, lzcnt, bmi1, bmi2, fma, which every AVX2
 # processor has. AVX-VNNI is chosen as the engine runs (src/nnue_sparse.rs).
 # Whether other flags or another profile are faster: scripts/recipes.py.
 V3, V4 = '-C target-cpu=x86-64-v3 -C target-feature=+crt-static', '-C target-cpu=x86-64-v4 -C target-feature=+crt-static'
+ANY = 'any processor with AVX2 (Intel from 2013, AMD from 2015)'
 BUILDS = {
-    'avx2': (V3, 'any processor with AVX2 (Intel from 2013, AMD from 2015)', 1),
+    'x64': (V3, ANY, 1),
+    'avx2': (V3, ANY, 0),
     'avx512': (V4 + ',+avx512vnni,+avx512vbmi,+avx512vbmi2,+avx512bitalg',
-               'AMD from Zen 4 (2022), Intel Ice Lake, Tiger Lake, Rocket Lake (2019-2021) and Xeon from 2021', 6),
+               'AMD from Zen 4 (2022), Intel Ice Lake, Tiger Lake, Rocket Lake (2019-2021) and Xeon from 2021', 0),
 }
+HALVES = ['avx2', 'avx512']
 WINDOWS = [build for build, (*_, runners) in BUILDS.items() if runners]
-SAFE = 'avx2'
+SAFE = 'x64'
 # One static file for Android and Linux. The engine asks the processor for dot
 # products as it runs (src/nnue_sparse.rs), so it is built for any ARMv8.
 ARM, ARM_TARGET = 'arm64', 'aarch64-unknown-linux-musl'
@@ -55,7 +58,8 @@ FORUM = 'https://kirill-kryukov.com/chess/discussion-board/posting.php?mode=post
 
 
 def stem(build):
-    return f'{NAME}-{VERSION}-' + ('android-linux-arm64' if build == ARM else f'windows-x64-{build}')
+    system = {ARM: 'android-linux-arm64', SAFE: 'windows-x64'}.get(build, f'windows-x64-{build}')
+    return f'{NAME}-{VERSION}-{system}'
 
 
 def exe_name(build):
@@ -167,6 +171,18 @@ def bench(*command):
     return int(line.split()[2])
 
 
+def halves(executable, sde):
+    """The bench on an emulated Haswell and an Ice Lake, and that only the
+    second one ran AVX-512."""
+    for chip, wide in (('hsw', False), ('icl', True)):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'mix'
+            print(chip, bench(sde, f'-{chip}', '--', executable), 'nps')
+            run(sde, f'-{chip}', '-mix', '-omix', str(log), '--', executable, 'bench', '1')
+            used = 'AVX512_VNNI_512' in log.read_text()
+            check(used == wide, f'{chip}: AVX-512 used: {used}')
+
+
 def phones(executable):
     """The bench on an emulated old phone processor (Cortex-A53) and a newer one
     (A76), and that only the second one used dot products."""
@@ -210,7 +226,7 @@ def package(build):
     print(bench(executable), 'nps')
     exe = exe_name(build)
     doubt = '' if build == SAFE else f'If it says that it cannot run, or when in doubt, use {stem(SAFE)}.exe.\n'
-    what = f'Windows x64, {build}: for {BUILDS[build][1]}.\n{doubt}'
+    what = f'Windows x64: for {BUILDS[build][1]}.\n{doubt}'
     how = f'Extract the ZIP and select {exe} in your chess GUI.'
     if build == ARM:
         what = f'One file for {BUILDS[ARM][1]}. It needs no other files.\n'
@@ -261,7 +277,7 @@ def get_package(sha):
                             '-D', tmp], capture_output=build != SAFE)
             assets = sorted(Path(tmp).rglob(name))
             if not assets:
-                check(build != SAFE, 'The run has no AVX2 package')
+                check(build != SAFE, 'The run has no Windows package')
                 print(f'{build}: left out, no runner of this build had what it needs and passed')
                 continue
             with ZipFile(assets[0]) as archive:
@@ -287,7 +303,7 @@ Credit: many search and network ideas come from other open-source engines, among
 
 Estimated strength: about 3,715 on the Blitz scale and 3,570 on 40/15 (± 9), one thread, from our own 1,800 games of an early build of this version at 60+0.6 (64 MB hash, our own openings) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0 at full strength; 0.3.0 came out level (± 13) on the same openings in the same run. In 2,000 games against 0.3.0 at 60+0.6 another early build scored +5 ± 6.5 Elo. Against these five our versions read 40 to 50 points lower than against older engines rated 3,630-3,690. This is a local estimate, not a CCRL rating.
 
-Windows x64 AVX2 download: {url}
+Windows x64 download (one file for every processor with AVX2; it uses AVX-512 where the processor has it): {url}
 SHA-256: {digest}
 
 Extract the ZIP and load the .exe in a UCI GUI. The network is embedded; no external files, opening book or tablebases are used. UCI options: Hash, Threads, Move Overhead, MultiPV, Ponder, Clear Hash, UCI_ShowWDL, UCI_Chess960, EvalFile (leave it built-in), NodeTime (for our own tests, leave it at 0). Defaults: 1 thread, 256 MB hash, ponder off.
@@ -312,11 +328,11 @@ def publish(repo, digests, url):
               'Destination is not the dedicated public binaries repository.')
     tag, digest = 'v' + VERSION, digests[SAFE]
     others = ''.join(f'\n- {stem(b)}.zip: for {BUILDS[b][1]}. SHA-256: {d}' for b, d in digests.items() if b != SAFE)
-    others = others and f'\n\nThe same engine for other processors (on Windows use the AVX2 one when in doubt):{others}'
+    others = others and f'\n\nThe same engine for other processors:{others}'
     releases = json.loads(run('gh', 'release', 'list', '-R', repo, '--json', 'tagName', '--limit', '100'))
     if not any(r['tagName'] == tag for r in releases):
         run('gh', 'release', 'create', tag, *(str(OUT / (stem(b) + '.zip')) for b in digests), '-R', repo, '--title', TITLE,
-            '--notes', f'{CREDIT}. {ZIP}: Windows x64 AVX2 UCI engine with embedded network. SHA-256: {digest}{others}')
+            '--notes', f'{CREDIT}. {ZIP}: Windows x64 UCI engine with embedded network, for processors with AVX2 or AVX-512. SHA-256: {digest}{others}')
     with tempfile.TemporaryDirectory() as tmp:
         public = Path(tmp) / ZIP
         run('curl', '-fsSL', '--max-time', '60', '-o', str(public), url)
@@ -327,10 +343,10 @@ def publish(repo, digests, url):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    # The workflow's own steps: plan, flags BUILD, runs EXE [SDE], phones EXE,
+    # The workflow's own steps: plan, flags BUILD, runs EXE [SDE], halves EXE SDE, phones EXE,
     # package BUILD, speed FOLDER ROUNDS.
     parser.add_argument('action', nargs='?', default='prepare',
-                        choices=['prepare', 'publish', 'plan', 'flags', 'runs', 'phones', 'package', 'speed'])
+                        choices=['prepare', 'publish', 'plan', 'flags', 'runs', 'halves', 'phones', 'package', 'speed'])
     parser.add_argument('values', nargs='*')
     args = parser.parse_args()
     os.chdir(ROOT)
@@ -343,8 +359,8 @@ def main():
     if args.action == 'runs':
         # Used as a condition: 0 it runs, 3 it refused as it should, 1 a fault.
         raise SystemExit(0 if runs_here(*args.values) else 3)
-    if args.action in ('phones', 'package', 'speed'):
-        {'phones': phones, 'package': package, 'speed': speed}[args.action](*args.values)
+    if args.action in ('halves', 'phones', 'package', 'speed'):
+        {'halves': halves, 'phones': phones, 'package': package, 'speed': speed}[args.action](*args.values)
         return
     sha = run('git', 'rev-parse', 'HEAD')
     check(not run('git', 'status', '--porcelain', '--untracked-files=no'), 'Use a clean checkout.')

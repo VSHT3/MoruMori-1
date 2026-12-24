@@ -858,44 +858,57 @@ params! {
     // deeper.
     f_b_twice = 0, 0, 1;
     // A hash result against evaluation and parent has to be a ply deeper.
+    // (Like idea: Stockfish, Obsidian, Alexandria, Integral, Triumviratus.)
     f_b_hash = 0, 0, 1;
     // ----- Further ideas of the second night -----
     // As `f_s_children`, but asked after the null move and ProbCut and only of a
     // node whose evaluation is no more than 60 below beta, or in check (SearchV5B).
+    // (Known from the literature as enhanced transposition cutoffs.)
     f_s_ahead = 0, 0, 1;
     // RuleScience's further ideas (rule-science.md, numbers 13 to 21):
     // Far behind, a check that loses its piece gets no depth for being a check:
     // it only pushes the loss over the horizon.
+    // (Like idea: Stockfish.)
     f_s_vain_check = 0, 0, 1;
     // A ply back for a late check that leaves the king no square: few answers
     // are left, so the proof is cheap.
+    // (Like idea: Triumviratus, Stockfish.)
     f_s_no_flight = 0, 0, 1;
     // Late moves on the path are counted for each side: after two of our own the
     // next is spared an eighth of a ply more, after two of theirs a quarter less.
+    // (Like idea: Stockfish.)
     f_s_path = 0, 0, 1;
     // A ply less for a quiet that brings a piece back to its square by three
     // moves without need: it has done nothing.
+    // (Like idea: Stockfish, Triumviratus.)
     f_s_circle = 0, 0, 1;
     // An eighth of a ply back for quiets within two squares of where the
     // opponent's last move went.
     f_s_near = 0, 0, 1;
     // Where passing gets us mated, the node is searched a ply deeper.
+    // (A textbook idea; Stockfish had one like it.)
     f_s_mated = 0, 0, 1;
     // With one piece left every cut by the null move is confirmed by a search,
     // not only from depth 14 on: zugzwang is near.
+    // (Like idea: Weiss, Altair, Triumviratus.)
     f_s_null_sure = 0, 0, 1;
     // An expected cut node where eight moves have failed is probably none: a ply
     // back for the moves after them.
     f_s_many_failed = 0, 0, 1;
     // Evaluation at beta and nothing cheaper attacks a piece of ours: the node is
     // searched a ply shallower (from depth 5, never on a principal variation).
+    // (Like idea: Stockfish, Stormphrax, Hobbes, Gaia.)
     f_s_high_calm = 0, 0, 1;
     // ----- What results say of the evaluation (LabelCheck, label-check.md) -----
     // The evaluation goes to nothing as the fifty-move counter runs to 100, not
     // to three quarters: the results of 31,625 of our games fit that best.
+    // (Common idea (Stockfish); form and
+    // number come from that count alone.)
     f_fade = 0, 0, 1;
     // Half the way to one scale for all numbers of men, by the results of our
     // own games: middlegame scores a little larger, endings smaller.
+    // (Like idea: Stockfish, PlentyChess, Stormphrax, Integral, Hobbes, Clover, Pawnocchio,
+    // Viridithas, Coda, Cinder; the sizes are counted on our games alone.)
     f_men = 0, 0, 1;
     // With two and more pairs of pawns locked face to face the evaluation shrinks,
     // the more so with few pieces: by the results of our own games such a lead is
@@ -915,11 +928,13 @@ params! {
     // Quiescence always tries the capture that takes back, even where it loses.
     f_qs_take_back = 0, 0, 1;
     // The search never leaves out the capture that takes back.
+    // (Like idea: Stockfish, Viridithas, Caissa, Hobbes, Pawnocchio, Gaia, Triumviratus.)
     f_c_take_back = 0, 0, 1;
     // No killer move, and the quiet that cut is taught a quarter more instead.
     f_z_killer_taught = 0, 0, 1;
     // Exchanges know pins (`f_t_see_pin`); here the maps of attacks do: a pinned
     // piece of the opponent threatens nothing.
+    // (Like idea: Stockfish, Cinder.)
     f_t_pin_danger = 0, 0, 1;
     // Reverse futility only where the network without corrections stands half the
     // margin above beta, or the hash table says so.
@@ -939,6 +954,7 @@ params! {
     f_o_hang_deep = 0, 0, 1;
     // A late quiet to an attacked square that nothing else of ours guards is
     // looked at half a ply less. (Asked only of moves about to be searched.)
+    // (Like idea: Hobbes, Pawnocchio.)
     f_o_hang_late = 0, 0, 1;
     // ----- ... and the worst turned round -----
     // Leaving hopeless nodes early lost (`f_s_low`): late moves are not spared
@@ -956,18 +972,17 @@ params! {
     // (`f_z_doubt_margin`): half as strong again there, the same on average, ...
     f_x_doubt_more = 0, 0, 1;
     // ... and in those of razoring, hopeless captures and quiescence too.
+    // (Like idea: Reckless, Gaia, Triumviratus.)
     f_x_doubt_wide = 0, 0, 1;
     // The lesson for a quiet that nothing answers earns (`f_z_upset`): half as
     // much again.
     f_x_upset_more = 0, 0, 1;
-    // So does the ply less at an expected cut node without a hash move
-    // (`f_z_blind_ply`): two from depth 8 on.
-    f_c_blind_two = 0, 0, 1;
-    // And the correction by the moves one and four plies back (`f_z_corr_four`):
-    // read half as strongly again.
+    // So does the correction by the moves one and four plies back
+    // (`f_z_corr_four`): read half as strongly again.
     f_x_corr_four_more = 0, 0, 1;
     // Keeping a move of a failed node lost (`f_p_closest`): a move that the table
     // still holds from before is not tried first once the node has failed low.
+    // (Like idea: Ethereal, Stockfish, Quanticade.)
     f_c_forget = 0, 0, 1;
     // ----- Damian's readers, second part: repaired forms, and pairs of old rules -----
     // As `f_l_let_go`, but not for attacking the man that has just moved, which

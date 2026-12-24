@@ -2943,7 +2943,7 @@ impl Worker {
         if depth >= 4 && blind && (pv_node || cut_node && blind_ply) && !testing {
             // Without a move, but not unknown: all of them failed here.
             let known = pv_node && f_v_confirm() != 0 && entry.is_some_and(|e| e.bound == BOUND_UPPER && e.depth >= depth - 1);
-            depth -= !known as i32 + (f_c_blind_two() != 0 && !pv_node && depth >= 8) as i32;
+            depth -= !known as i32;
         }
         // A variation node whose exact score is known from this depth already
         // is searched for its line alone: a ply less, and the time goes to

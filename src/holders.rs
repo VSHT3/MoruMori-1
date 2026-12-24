@@ -246,6 +246,7 @@ mod tests {
     #[test]
     fn both_ways_agree() {
         // `lines` against the tables, on random boards.
+        crate::attacks::init();
         let mut s = 0x9E37_79B9_7F4A_7C15u64;
         let mut rnd = || {
             s ^= s << 13;

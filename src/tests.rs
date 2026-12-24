@@ -260,7 +260,7 @@ fn algebraic_notation() {
 
 #[test]
 fn hash_table_round_trip() {
-    let tt = TT::new(1);
+    let tt = TT::new(1, 1);
     let cases = [
         (0x1234_5678_9ABC_DEF0u64, Move::new(12, 28, DOUBLE_PUSH), 37, -5, 9, BOUND_EXACT, true, 0),
         (0xDEAD_BEEF_0BAD_F00D, Move::new(60, 62, KING_CASTLE), -31_990, NO_SCORE, 0, BOUND_UPPER, false, 7),

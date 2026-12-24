@@ -2,7 +2,7 @@
 //!
 //!   MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]
 //!                      [random N] [explore N] [opening N] [win N] [dfrc N]
-//!                      [siblings N] [sibnodes N] [sibtemp N]
+//!                      [siblings N] [sibmen A B C] [sibnodes N] [sibtemp N]
 //!                      [adaptive MIN K T] [moves]
 //!
 //! Every thread plays games against itself from randomised openings, with a
@@ -258,7 +258,11 @@ struct Config {
     /// drawn towards good moves: a move the search put `sibling_temp`
     /// centipawns below the best is e times less likely than one as good
     /// as the best. A temperature of 0 draws uniformly.
-    siblings: usize,
+    ///
+    /// The chance may differ with the men on the board (`sibmen`, groups as in
+    /// `men_group`). Games spend most of their moves in endings, the clock and
+    /// so the search spend most of theirs with many men on the board.
+    siblings: [usize; 3],
     sibling_nodes: u64,
     sibling_temp: i32,
     /// `adaptive`: searches past their minimum end as soon as the root is
@@ -396,6 +400,12 @@ fn search(
         spent.histogram[bucket(r.nodes)] += 1;
     }
     (r.best, r.score)
+}
+
+/// Which of the three chances of `Config::siblings` holds for a position with
+/// this many men: up to 13, 14 to 20, 21 and more.
+fn men_group(men: u32) -> usize {
+    (men > 13) as usize + (men > 20) as usize
 }
 
 /// How many replies are followed from a side step before giving up on
@@ -590,7 +600,8 @@ fn play_game(
             moves.extend_from_slice(&best.0.to_le_bytes());
         }
         history.push(pos.hash);
-        if cfg.siblings > 0 && rng.below(1000) < cfg.siblings {
+        let chance = cfg.siblings[men_group(pos.occ().count_ones())];
+        if chance > 0 && rng.below(1000) < chance {
             if let Some((record, reply)) = sibling(worker, rng, cfg, &pos, best, score, &mut history, spent) {
                 beside.extend_from_slice(&record);
                 beside_moves.extend_from_slice(&reply.0.to_le_bytes());
@@ -662,6 +673,8 @@ pub fn run(args: &[String]) {
              \x20      [explore N]  chance per thousand of a random move at any later ply (default 0)\n\
              \x20      [siblings N] chance per thousand, per position, of also labelling a position\n\
              \x20                   one step beside the game (default 0)\n\
+             \x20      [sibmen A B C] the same with a chance of its own for up to 13, 14 to 20\n\
+             \x20                   and 21 or more men on the board\n\
              \x20      [sibnodes N] node budget of those searches (default: half of nodes)\n\
              \x20      [sibtemp N]  how far below the best move, in centipawns, makes a side step\n\
              \x20                   e times less likely; 0 draws uniformly (default 100)\n\
@@ -691,7 +704,7 @@ pub fn run(args: &[String]) {
         max_opening_score: 300,
         dfrc: 0,
         explore: 0,
-        siblings: 0,
+        siblings: [0; 3],
         sibling_nodes: 0,
         sibling_temp: 100,
         settle: None,
@@ -721,6 +734,16 @@ pub fn run(args: &[String]) {
             i += 4;
             continue;
         }
+        if args[i] == "sibmen" {
+            let values: Vec<usize> = args[i + 1..].iter().take(3).map_while(|a| a.parse().ok()).collect();
+            let &[few, some, many] = values.as_slice() else {
+                eprintln!("usage: sibmen A B C (chances per thousand for up to 13, 14 to 20, 21 or more men)");
+                return;
+            };
+            cfg.siblings = [few, some, many].map(|v| v.min(1000));
+            i += 4;
+            continue;
+        }
         let Some(value) = args.get(i + 1) else {
             eprintln!("option '{}' needs a value", args[i]);
             return;
@@ -733,7 +756,7 @@ pub fn run(args: &[String]) {
             ("seed", Ok(v)) => seed = v,
             ("random", Ok(v)) => cfg.random_plies = v as usize,
             ("explore", Ok(v)) => cfg.explore = (v as usize).min(1000),
-            ("siblings", Ok(v)) => cfg.siblings = (v as usize).min(1000),
+            ("siblings", Ok(v)) => cfg.siblings = [(v as usize).min(1000); 3],
             ("sibnodes", Ok(v)) => cfg.sibling_nodes = v.max(1),
             ("sibtemp", Ok(v)) => cfg.sibling_temp = v as i32,
             ("opening", Ok(v)) => cfg.max_opening_score = v as i32,
@@ -781,10 +804,12 @@ pub fn run(args: &[String]) {
     if cfg.dfrc > 0 {
         println!("datagen: {}/1000 of the games start from a double Fischer-random position", cfg.dfrc);
     }
-    if cfg.siblings > 0 {
+    if cfg.siblings != [0; 3] {
+        let [few, some, many] = cfg.siblings;
+        let chance = if few == some && some == many { few.to_string() } else { format!("{few}, {some}, {many}") };
         println!(
-            "datagen: side positions at {}/1000 of the game's, {} nodes each, temperature {}",
-            cfg.siblings, cfg.sibling_nodes, cfg.sibling_temp
+            "datagen: side positions at {chance}/1000 of the game's, {} nodes each, temperature {}",
+            cfg.sibling_nodes, cfg.sibling_temp
         );
     }
     if let (Some(s), Some(side)) = (cfg.settle, cfg.sibling_settle) {

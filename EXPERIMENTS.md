@@ -430,6 +430,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Fixed-node gains on the clock | `f_eval_hist`, `f_cutoff_cnt`, `f_cont_corr` | adopted |
 | Node clock (UCI `NodeTime`) |  | adopted |
 | Round-robin opening rotation |  | adopted |
+| Does book v4 reward the wrong changes?, 2026-12-24 |  | measured |
 | SPRT bounds, adjudication, core affinity, book size |  | adopted |
 | Rating-limited Stockfish as a scale (`scripts/strength.sh`) |  | rejected |
 | Clock length of strength matches |  | adopted |
@@ -5618,6 +5619,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | Idea | Result | Verdict |
 |---|---|---|
 | Opening book v4: one side leads by 40-75 cp | the same gap measured nElo 234 on v4, 204 on v1, 167 on v3 | adopted (`sprt.sh` default) |
+| Does book v4 reward the wrong changes? (131 finished matches, 176,246 pairs, by the opening's distance from level) | openings under 50 cp show 0.94 +/- 0.11 of a match's gain, normalised 1.01 +/- 0.11; those over 95 cp tell the least | measurement: v4 stays |
 | Fixed-node gains on the clock | search gains vanish with depth; network gains keep about two thirds | adopted as a rule |
 | Node clock (`NodeTime`) | deterministic under load; charges a slower build | adopted |
 | Error by kind of position (tree lab) | 0.2.6: game 25, beside 50, tree quiet 80, tree capture 479 | a diagnosis; does not predict Elo |
@@ -5845,6 +5847,40 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - Verdict: fixed: `scripts/nets.sh` uses a number of rounds coprime with
   the pairings per round.
 - Code: `be8ffc7`.
+
+### Does book v4 reward the wrong changes?, 2026-12-24
+
+- **What and why:** v4 starts games a median 75 cp from level; the games that
+  testers play begin nearer to level. If a change's gain depended on that, our
+  matches would choose the wrong changes.
+- **Measured:** no new games. 131 finished matches between our own builds on
+  v4 (over 400 pairs each, without the ones with time losses and one with a
+  gap over 100 Elo), 176,246 pairs. Every opening was scored once by our own
+  search at 200,000 nodes. Errors are clustered by opening.
+
+  | Distance from level | Pairs | Share of the match's gain, Elo | Normalised | Information per game (average 1) | The same at 60+0.6 and longer |
+  |---|---|---|---|---|---|
+  | under 50 cp | 23,614 | 0.94 +/- 0.11 | 1.01 +/- 0.11 | 1.01 (0.80 to 1.25) | 1.13 (0.56 to 1.90) |
+  | 50 to 75 | 61,396 | 1.07 +/- 0.07 | 1.03 +/- 0.07 | 1.06 (0.92 to 1.21) | 1.59 (1.08 to 2.18) |
+  | over 75 | 91,236 | 0.94 +/- 0.05 | 0.95 +/- 0.06 | 0.90 (0.79 to 1.00) | 0.67 (0.46 to 0.92) |
+  | of these over 95 | 39,547 | 0.81 +/- 0.08 | 0.89 +/- 0.09 | 0.79 (0.64 to 0.96) | 0.53 (0.23 to 0.94) |
+
+- **Result:** no sign that v4 misleads. None of the 131 matches has a slope
+  that survives the correction for looking 131 times. Gains and losses alike
+  come out a little smaller on the most lopsided openings, which the better
+  side simply wins: -5.8% +/- 4.0% of the gain per 10 cp at 60+0.6 and longer
+  (p about 0.04 after nine looks).
+- **Not excluded:** that a single change shifts by about 3 Elo (at most 5)
+  between calm and sharp openings. Only 237 openings lie under 32 cp, so v4
+  says little about truly level ones.
+- **Verdict:** v4 stays. A direct test on a second book would see differences
+  from 12 Elo on and is not worth 4,000 long games.
+- **Code:** the levels of all 8,192 openings are kept beside the shared notes;
+  `tools/calm-book` b65770f lets the Match workflow name a book (not yet run
+  on GitHub).
+- **To extend:** v4 without its 1,840 openings over 95 cp. By this table that
+  saves about 6% of the games, 12% at 60+0.6. The bands were looked at before
+  the cut was chosen, so expect less.
 
 ### SPRT bounds, adjudication, core affinity, book size
 

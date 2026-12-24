@@ -153,14 +153,14 @@ jobs:
           cd src
           SEED=$(( ${{ github.run_id }} % 100000 * 1000 + CHAIN + 1 ))
           if [[ -n $FLIP ]]; then
-            timeout -s TERM "${MINUTES}m" python3 scripts/factorial.py run --engine target/tune/release/MoruMori-1 \
+            timeout -k 2m -s TERM "${MINUTES}m" python3 scripts/factorial.py run --engine target/tune/release/MoruMori-1 \
               --tc "$TC" --node-time "$RATE" --hash "$HASH_MB" --flip "$FLIP" --seed "$SEED" --cpus "0-$((NPROC - 1))" \
               --nice 0 --out "$OUT/factorial.jsonl" 2>&1 | tee "$OUT/factorial.log" || true
             exit
           fi
           # spsa.py saves after every point and stops cleanly on TERM, so the
           # time limit only ends the chain; its state is the result.
-          timeout -s TERM "${MINUTES}m" python3 scripts/spsa.py --engine target/tune/release/MoruMori-1 \
+          timeout -k 2m -s TERM "${MINUTES}m" python3 scripts/spsa.py --engine target/tune/release/MoruMori-1 \
             --games "$GAMES" --tc "$TC" --node-time "$RATE" --hash "$HASH_MB" --r-end "$R_END" --c-scale "$C_SCALE" \
             --seed "$SEED" --cpus "0-$((NPROC - 1))" --nice 0 \
             --state "$OUT/spsa.json" --pgn none --print-every 100 ${EXCLUDE:+--exclude $EXCLUDE} \

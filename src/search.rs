@@ -328,6 +328,17 @@ pub struct Worker {
     node_limit: u64,
     stopped: bool,
     node_time: u64,
+    way: crate::swing::Way,
+    /// Quiets asked by their history, and left out by it, in this search.
+    pub asked: [u64; 2],
+    told_before: [u64; 2],
+    mark: usize,
+    next_fade: u64,
+    lot: u64,
+    copied: bool,
+    /// Sums of the histories: of the quiets asked, their from-to part, of the
+    /// late quiets looked at, and how many those are.
+    sums: [i64; 4],
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -912,6 +923,14 @@ impl Worker {
             node_limit: u64::MAX,
             stopped: false,
             node_time: 0,
+            way: crate::swing::way(),
+            asked: [0; 2],
+            told_before: [0; 2],
+            mark: 0,
+            next_fade: u64::MAX,
+            lot: 88172645463325252,
+            copied: false,
+            sums: [0; 4],
         }
     }
 
@@ -922,6 +941,16 @@ impl Worker {
         self.hist.capt.fill(0);
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
+    }
+    pub fn tables(&self) -> [Vec<i16>; 5] {
+        [self.hist.main.to_vec(), self.hist.pawn.to_vec(), self.hist.capt.to_vec(), self.hist.cont.to_vec(), self.hist.corr.to_vec()]
+    }
+    pub fn put_tables(&mut self, t: &[Vec<i16>; 5]) {
+        self.hist.main.copy_from_slice(&t[0]);
+        self.hist.pawn.copy_from_slice(&t[1]);
+        self.hist.capt.copy_from_slice(&t[2]);
+        self.hist.cont.copy_from_slice(&t[3]);
+        self.hist.corr.copy_from_slice(&t[4]);
     }
 
     pub fn forget_network(&mut self) {
@@ -1059,7 +1088,46 @@ impl Worker {
         }
     }
 
+    /// Share of the from-to entries at four fifths of their limit or beyond,
+    /// below; the mean and the spread, in all, and from a safe square to one.
+    pub fn level(&self) -> String {
+        let mut out = String::new();
+        for class in [0..4, 0..1] {
+            let (mut n, mut sum, mut squares, mut low, mut negative) = (0f64, 0f64, 0f64, 0f64, 0f64);
+            for side in 0..2 {
+                for t in class.clone() {
+                    for &e in &self.hist.main[(side * 4 + t) * 4096..(side * 4 + t + 1) * 4096] {
+                        if e != 0 {
+                            let v = e as f64;
+                            (n, sum, squares) = (n + 1.0, sum + v, squares + v * v);
+                            low += (e < -13107) as i32 as f64;
+                            negative += (e < 0) as i32 as f64;
+                        }
+                    }
+                }
+            }
+            let mean = sum / n.max(1.0);
+            out += &format!(" {:.0} {:.0} {:.1} {:.1}", mean, (squares / n.max(1.0) - mean * mean).max(0.0).sqrt(), 100.0 * low / n.max(1.0), 100.0 * negative / n.max(1.0));
+        }
+        out
+    }
+
     fn check_stop(&mut self) {
+        if self.way.marks && self.mark < crate::swing::MARKS.len() && self.nodes >= crate::swing::MARKS[self.mark] {
+            let now = [self.asked[0] - self.told_before[0], self.asked[1] - self.told_before[1]];
+            let [a, b, c, d] = self.sums;
+            println!("H {} {:.0} {:.0} {:.0} {}", crate::swing::MARKS[self.mark], a as f64 / now[0].max(1) as f64, b as f64 / now[0].max(1) as f64, c as f64 / d.max(1) as f64, d);
+            self.sums = [0; 4];
+            println!("L {} {} {} {}", crate::swing::MARKS[self.mark], now[0], now[1], self.level());
+            self.told_before = self.asked;
+            self.mark += 1;
+        }
+        if self.nodes >= self.next_fade {
+            self.next_fade += self.way.every;
+            for e in &mut self.hist.main {
+                *e = (*e as i32 * self.way.keep / 100) as i16;
+            }
+        }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         if self.held.is_some() {
             self.start_clock_on_hit();
@@ -1529,7 +1597,7 @@ impl Worker {
             // A quiet move after which the evaluation swung towards the mover
             // was probably a good one, whatever the search later says.
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
-                let bonus = (-hist_swing() * swing).clamp(-1200, 1200);
+                let bonus = (hist_swing() * (self.way.zero - swing)).clamp(-1200, 1200);
                 learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             }
             // A move spared much effort that did not hurt its side deserves
@@ -1827,7 +1895,36 @@ impl Worker {
                             continue;
                         }
                     }
+                    self.asked[0] += near as u64;
+                    if near {
+                        self.sums[0] += hist as i64;
+                        self.sums[1] += (hist_entry(&self.hist.main, main_index(pos.stm, at.danger.by_any, mv)) * hist_w_main() / 128) as i64;
+                    }
                     if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() {
+                        self.asked[1] += 1;
+                        self.lot = self.lot.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                        if self.way.ask > 0 && !self.copied && (self.lot >> 33) % self.way.ask == 0 {
+                            let (d, at_nodes) = (depth, self.nodes);
+                            if crate::swing::copy() {
+                                self.copied = true;
+                                self.hard_ms = u64::MAX;
+                                self.way.marks = false;
+                                self.node_limit = self.nodes + 3_000_000;
+                                let next = self.play(pos, mv, ply);
+                                self.stack[s].number = seen as i32;
+                                let mut out = [0; 2];
+                                for (k, more) in [0, 2].into_iter().enumerate() {
+                                    out[k] = -self.search(&next, -alpha - 1, -alpha, d - 1 + more, ply + 1, !cut_node) - alpha;
+                                    if out[k] <= 0 || self.stopped {
+                                        break;
+                                    }
+                                }
+                                if !self.stopped {
+                                    println!("M {at_nodes} {d} {} {} {alpha} {}", out[0], out[1], cut_node as i32);
+                                }
+                                crate::swing::leave();
+                            }
+                        }
                         continue;
                     }
                     // Likely to be searched: ask for its hash entry.
@@ -1871,6 +1968,10 @@ impl Worker {
             // ----- How deep is the first look? -----
             let spared = own_look + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
             if depth >= 2 && seen > 1 + root as usize {
+                if quiet {
+                    self.sums[2] += hist as i64;
+                    self.sums[3] += 1;
+                }
                 let mut spared = spared + eff_cutoffs() * (self.stack[s + 1].cutoffs - 1).clamp(0, 4);
                 if !in_check && !next.in_check() {
                     // The evaluation of the position after the move: the
@@ -2130,6 +2231,8 @@ impl Worker {
         self.start = limits.start.unwrap_or_else(Instant::now);
         self.node_time = limits.node_time;
         self.nodes = 0;
+        (self.asked, self.told_before, self.mark) = ([0; 2], [0; 2], 0);
+        self.next_fade = if self.way.every > 0 { self.way.every } else { u64::MAX };
         self.stopped = false;
         self.nmp_min_ply = 0;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];

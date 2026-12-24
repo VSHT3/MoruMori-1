@@ -286,6 +286,22 @@ impl Engine {
         Some((self.clock.clone(), limits.inc[stm], self.node_time))
     }
 
+    pub fn level(&self) -> String {
+        let workers = self.workers.lock().unwrap();
+        let w = &workers[0];
+        format!("{} {} {}", w.asked[0], w.asked[1], w.level())
+    }
+
+    pub fn tables(&self) -> [Vec<i16>; 5] {
+        self.workers.lock().unwrap()[0].tables()
+    }
+    /// An empty hash table and these histories.
+    pub fn put_tables(&mut self, t: &[Vec<i16>; 5]) {
+        self.halt();
+        self.shared.tt.clear();
+        self.workers.lock().unwrap()[0].put_tables(t);
+    }
+
     /// Search and return the result.
     pub fn go_sync(&mut self, limits: Limits) -> SearchResult {
         self.halt();

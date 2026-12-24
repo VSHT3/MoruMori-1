@@ -52,7 +52,7 @@ pub unsafe fn zeroed(layout: std::alloc::Layout) -> *mut u8 {
             let p = std::alloc::alloc(layout);
             if !p.is_null() {
                 // MADV_HUGEPAGE; a refusal only costs the speed-up.
-                madvise(p.cast(), layout.size(), 14);
+                madvise(p.cast(), layout.size(), if crate::swing::var("SW_ASK", 0.0) > 0.0 { 15 } else { 14 });
                 std::ptr::write_bytes(p, 0, layout.size());
             }
             return p;

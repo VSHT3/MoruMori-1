@@ -3,6 +3,7 @@
 //! rather than unmaking.
 
 use crate::attacks::*;
+use crate::params::{f_t_see_pin, f_t_see_pin_now};
 use crate::types::*;
 
 pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -195,6 +196,12 @@ const WORTH: [i32; 16] = {
     }
     t
 };
+
+/// What `nets` makes of a pinned piece: it takes like any other, it is out for
+/// the whole exchange, or only until the piece that pins it has left its square.
+pub const PINS_IGNORED: u8 = 0;
+pub const PINS_LAST: u8 = 1;
+pub const PINS_END: u8 = 2;
 
 #[derive(Clone, Copy)]
 pub struct Position {
@@ -938,6 +945,18 @@ impl Position {
     /// for a third of the calls need not know who attacks the square.
     #[inline(always)]
     pub fn see_ge(&self, mv: Move, threshold: i32) -> bool {
+        if f_t_see_pin() != 0 {
+            self.nets::<PINS_LAST>(mv, threshold)
+        } else if f_t_see_pin_now() != 0 {
+            self.nets::<PINS_END>(mv, threshold)
+        } else {
+            self.nets::<PINS_IGNORED>(mv, threshold)
+        }
+    }
+
+    /// `see_ge` under one of the rules for pinned pieces.
+    #[inline(always)]
+    pub fn nets<const PINS: u8>(&self, mv: Move, threshold: i32) -> bool {
         let (from, to) = (mv.from(), mv.to());
         let worth = |sq: usize| WORTH[(self.board[sq] & 15) as usize];
         let (mut won, mut at_stake) = (worth(to), worth(from));
@@ -958,7 +977,7 @@ impl Position {
         if ahead < 0 || ahead >= at_stake {
             return ahead >= 0;
         }
-        self.outlasts_exchange(to, self.occ() & !gone | bit(to), at_stake - ahead)
+        self.outlasts_exchange::<PINS>(to, self.occ() & !gone | bit(to), at_stake - ahead)
     }
 
     /// Whether the mover, with a piece on `to` and enough won, still has enough
@@ -970,8 +989,9 @@ impl Position {
     /// capture that does not is the last. So the exchange goes by rounds of two
     /// captures, and after each we stand as at the start with another `owed`.
     #[inline(never)]
-    fn outlasts_exchange(&self, to: usize, mut occ: u64, mut owed: i32) -> bool {
-        let [ours, theirs] = [self.colors[self.stm], self.colors[self.stm ^ 1]];
+    fn outlasts_exchange<const PINS: u8>(&self, to: usize, mut occ: u64, mut owed: i32) -> bool {
+        let (us, them) = (self.stm, self.stm ^ 1);
+        let (ours, theirs) = (self.colors[us], self.colors[them]);
         // All that could take if no line were shut: nobody else ever will.
         let ring = self.attackers_to(to, 0);
         if ring & occ & theirs == 0 {
@@ -979,8 +999,15 @@ impl Position {
         }
         let steps = self.pieces[PAWN] | self.pieces[KNIGHT] | self.pieces[KING];
         let near = |occ: u64| ring & occ & (steps | queen_attacks(to, occ));
+        let start = occ;
+        let free = |set: u64, side: usize, occ: u64| {
+            if PINS == PINS_IGNORED || set == 0 {
+                return set;
+            }
+            set & !self.held(side, to, start, if PINS == PINS_LAST { start } else { occ })
+        };
         while owed > 0 {
-            let foes = near(occ) & theirs;
+            let foes = free(near(occ) & theirs, them, occ);
             if foes == 0 {
                 return true;
             }
@@ -992,9 +1019,14 @@ impl Position {
             let (taker, square) = self.cheapest(foes);
             occ ^= square;
             let friends = near(occ) & ours;
-            // A king comes last, and may take only what nobody takes back.
+            // A king comes last, and may take only what nobody takes back; a
+            // pinned piece guards the square from it all the same.
             if friends == 0 || taker == KING {
                 return friends != 0;
+            }
+            let friends = free(friends, us, occ);
+            if friends == 0 {
+                return false;
             }
             let (avenger, square) = self.cheapest(friends);
             occ ^= square;
@@ -1004,6 +1036,27 @@ impl Position {
             owed += SEE_VALUE[avenger] - SEE_VALUE[taker];
         }
         true
+    }
+
+    /// Pieces of `side` that may not take on `to`: those pinned to their king
+    /// when the board was occupied as at the `start` of the exchange, by a piece
+    /// that is in `occ`. Along the line of its pin a piece may take.
+    #[inline(always)]
+    fn held(&self, side: usize, to: usize, start: u64, occ: u64) -> u64 {
+        let king = self.king_sq(side);
+        let mut snipers = (rook_rays(king) & (self.pieces[ROOK] | self.pieces[QUEEN])
+            | bishop_rays(king) & (self.pieces[BISHOP] | self.pieces[QUEEN]))
+            & self.colors[side ^ 1]
+            & occ;
+        let mut held = 0;
+        while snipers != 0 {
+            let sniper = pop_lsb(&mut snipers);
+            let blockers = between(king, sniper) & start;
+            if blockers.is_power_of_two() && line(king, sniper) & bit(to) == 0 {
+                held |= blockers;
+            }
+        }
+        held
     }
 
     /// Pieces of both sides worth less than `value`, kings left out. Added up

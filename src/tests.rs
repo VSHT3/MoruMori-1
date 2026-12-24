@@ -233,11 +233,13 @@ fn static_exchange() {
 }
 
 /// What `side` gains by the exchange on `to`, where a piece worth `standing`
-/// waits to be taken: the definition itself, one capture at a time.
-fn plain_exchange(pos: &Position, to: usize, occ: u64, side: usize, standing: i32) -> i32 {
+/// waits to be taken: the definition itself, one capture at a time. A piece in
+/// `pins` is out of it while the piece named beside it stands.
+fn plain_exchange(pos: &Position, to: usize, occ: u64, side: usize, standing: i32, pins: &[(u64, u64)]) -> i32 {
     let attackers = |occ: u64, c: usize| pos.attackers_to(to, occ) & occ & pos.colors[c];
+    let held = pins.iter().filter(|&&(_, by)| occ & by != 0).fold(0, |set, &(piece, _)| set | piece);
     for pt in PAWN..=KING {
-        let kind = attackers(occ, side) & pos.pieces[pt];
+        let kind = attackers(occ, side) & pos.pieces[pt] & !held;
         if kind == 0 {
             continue;
         }
@@ -245,13 +247,31 @@ fn plain_exchange(pos: &Position, to: usize, occ: u64, side: usize, standing: i3
         if pt == KING && attackers(left, side ^ 1) != 0 {
             return 0;
         }
-        return (standing - plain_exchange(pos, to, left, side ^ 1, SEE_VALUE[pt])).max(0);
+        return (standing - plain_exchange(pos, to, left, side ^ 1, SEE_VALUE[pt], pins)).max(0);
     }
     0
 }
 
-/// The same for a whole move: what it wins, less what the other side then does.
-fn plain_see(pos: &Position, mv: Move) -> i32 {
+/// Every piece without which its king would stand in reach of another piece,
+/// and that piece; not if `to` lies on their line, along which it may move.
+/// What stands on `to` is about to be taken and pins nothing.
+fn plain_pins(pos: &Position, to: usize, occ: u64) -> Vec<(u64, u64)> {
+    let mut pins = Vec::new();
+    for piece in (0..64).filter(|&sq| sq != to && occ & bit(sq) != 0) {
+        let side = pos.piece_on(piece) / 6;
+        let king = pos.king_sq(side);
+        let reach = |occ: u64| pos.attackers_to(king, occ) & occ & pos.colors[side ^ 1] & !bit(to);
+        let by = reach(occ ^ bit(piece)) & !reach(occ);
+        if piece != king && by != 0 && attacks::line(king, lsb(by)) & bit(to) == 0 {
+            pins.push((bit(piece), by));
+        }
+    }
+    pins
+}
+
+/// The same for a whole move, by one of the rules for pinned pieces: what it
+/// wins, less what the other side then does.
+fn plain_see(pos: &Position, mv: Move, rule: u8) -> i32 {
     if mv.is_castle() {
         return 0;
     }
@@ -267,26 +287,43 @@ fn plain_see(pos: &Position, mv: Move) -> i32 {
         standing = SEE_VALUE[mv.promo_type()];
         won += standing - SEE_VALUE[PAWN];
     }
-    won - plain_exchange(pos, to, occ, pos.stm ^ 1, standing)
+    let mut pins = if rule == PINS_IGNORED { Vec::new() } else { plain_pins(pos, to, occ) };
+    if rule == PINS_LAST {
+        // As if held by the whole board, which never leaves.
+        pins.iter_mut().for_each(|pin| pin.1 = !0);
+    }
+    won - plain_exchange(pos, to, occ, pos.stm ^ 1, standing, &pins)
 }
 
 #[test]
 fn static_exchange_matches_plain_recursion() {
     let count = if cfg!(debug_assertions) { 500 } else { 20_000 };
+    // How often the rules for pinned pieces tell moves apart.
+    let (mut pins_matter, mut end_matters) = (0, 0);
     for pos in random_positions(count, 31) {
         for &mv in pos.legal_moves().as_slice() {
-            let value = plain_see(&pos, mv);
-            for threshold in [value - 1, value, value + 1, -3000, -200, 0, 1, 150, 3000] {
-                assert_eq!(
-                    pos.see_ge(mv, threshold),
-                    value >= threshold,
-                    "{} in {}: worth {value}, asked for {threshold}",
-                    mv.to_uci(),
-                    pos.fen()
-                );
+            let values = [PINS_IGNORED, PINS_LAST, PINS_END].map(|rule| plain_see(&pos, mv, rule));
+            pins_matter += (values[0] != values[2]) as usize;
+            end_matters += (values[1] != values[2]) as usize;
+            for (rule, value) in values.into_iter().enumerate() {
+                for threshold in [value - 1, value, value + 1, -3000, -200, 0, 1, 150, 3000] {
+                    let met = match rule as u8 {
+                        PINS_IGNORED => pos.nets::<PINS_IGNORED>(mv, threshold),
+                        PINS_LAST => pos.nets::<PINS_LAST>(mv, threshold),
+                        _ => pos.nets::<PINS_END>(mv, threshold),
+                    };
+                    assert_eq!(
+                        met,
+                        value >= threshold,
+                        "{} in {}: worth {value}, asked for {threshold}, pins by rule {rule}",
+                        mv.to_uci(),
+                        pos.fen()
+                    );
+                }
             }
         }
     }
+    assert!(pins_matter > 0 && (end_matters > 0 || cfg!(debug_assertions)), "{pins_matter}, {end_matters}");
 }
 
 #[test]

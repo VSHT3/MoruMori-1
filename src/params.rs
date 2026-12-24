@@ -312,6 +312,10 @@ params! {
     f_blind_ply = 1, 0, 1;
     // Quiescence never drops a recapture for futility.
     f_qs_recapture = 0, 0, 1;
+    // A pinned piece takes no part in a static exchange: until its end, or
+    // (now) until the piece that pins it has itself taken there. At most one.
+    f_t_see_pin = 0, 0, 1;
+    f_t_see_pin_now = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

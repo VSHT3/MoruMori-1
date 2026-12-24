@@ -339,6 +339,8 @@ pub struct Worker {
     held: Option<Held>,
     /// The men on the board at the root, if chances are to be shown.
     wdl_men: Option<u32>,
+    /// The positions on the line of the last finished iteration, by ply.
+    line: Vec<u64>,
     start: Instant,
     hard_ms: u64,
     node_limit: u64,
@@ -964,6 +966,7 @@ impl Worker {
             first: Move::NONE,
             held: None,
             wdl_men: None,
+            line: Vec::with_capacity(PV_W),
             start: Instant::now(),
             hard_ms: u64::MAX,
             node_limit: u64::MAX,
@@ -2061,6 +2064,21 @@ impl Worker {
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
             }
             if pv_node && (seen == 1 || score > alpha) {
+                // More for the places where the line is likely to be left,
+                // less for those where it stands; never past this node's own
+                // depth.
+                if !root {
+                    let mut more = line_taken() * (seen > 1) as i32 - line_alone() * (first && extension >= PLY) as i32;
+                    if line_young() != 0 {
+                        more += line_young() * (self.line.get(ply) != Some(&pos.hash)) as i32;
+                    }
+                    if let (false, Some(e)) = (in_check || line_far() == 0, entry) {
+                        if e.bound != BOUND_NONE {
+                            more -= line_far() * (e.score - static_eval).abs().min(256) / 64;
+                        }
+                    }
+                    new_depth = plies(new_depth * PLY + more, next.hash).min(new_depth.max(depth));
+                }
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
             }
             if self.stopped {
@@ -2294,6 +2312,7 @@ impl Worker {
         self.nmp_min_ply = 0;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
         self.hist.low.fill(0);
+        self.line.clear();
         self.null_floor = 0;
         if hist_keep() < 100 {
             for e in &mut self.hist.main {
@@ -2415,6 +2434,14 @@ impl Worker {
             } else {
                 self.settled = 0;
                 prev_best = result.best;
+            }
+            if line_young() != 0 {
+                self.line.clear();
+                let mut p = *pos;
+                for &mv in &self.pv[..self.pv_len[0]] {
+                    self.line.push(p.hash);
+                    p.make(mv);
+                }
             }
 
             if main {

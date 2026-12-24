@@ -10,7 +10,9 @@ book; to reuse a book we generated, set `OPENINGS` to its EPD file
 for comparisons with previous v1 matches. `scripts/sprt.sh` defaults to
 `OPENINGS=v4`: one fixed file, `books/MoruMori-v4.epd`, whose positions one
 side leads by 40 to 75 cp (30,000-node search), the range where a game tells
-two builds apart best.
+two builds apart best. `OPENINGS=v5` is v4 without the 1,840 openings that a
+200,000-node search puts 95 cp or more from level (6,352 lines, otherwise
+unchanged); it is not a default of anything yet.
 
 For reproducible search tuning on a busy machine, build with `--features
 tune` (see [CONTRIBUTING](../CONTRIBUTING.md)), then run e.g. `scripts/spsa.py --nodes 5000 --seed 17
@@ -57,7 +59,8 @@ access):
 ```
 scripts/gha_match.py dispatch --name fall-tm --new my-branch --base main \
     --new-bench NODES --base-bench NODES [--new-net nets/x.nnue] \
-    [--tc 60+0.6] [--shards 20] [--pairs 50] [--threads 4 --real-clock]
+    [--tc 60+0.6] [--shards 20] [--pairs 50] [--threads 4 --real-clock] \
+    [--book MoruMori-v5]   # a file of books/ at the branch of --ref; default v4
         # prints the run id; NODES: what each ref's `bench` prints
 scripts/gha_match.py watch RUN_ID --elo0 0 --elo1 10   # stops the run once the test has decided
 scripts/gha_match.py combine RUN_ID [RUN_ID ...] --elo0 0 --elo1 10
@@ -70,7 +73,7 @@ summed pentanomial, Elo and normalised Elo with 95% intervals and the SPRT
 LLR exactly as fastchess's `model=normalized` computes them. Each shard's
 artifact holds its PGN, the fastchess log and a `summary.json` (results,
 rates, CPU, time losses). Shards of one run play disjoint openings while
-`shards x pairs` is at most 8192; each run shuffles the book by its own
+`shards x pairs` is at most the lines of the book (v4: 8192, v5: 6352); each run shuffles the book by its own
 seed (the run id, unless `--seed` is given), so `combine` can add runs.
 
 `watch` adds up the games of a running match (each shard publishes its log

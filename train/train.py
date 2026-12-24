@@ -1442,28 +1442,6 @@ def main():
                          "same positions in a game. FILE is a JSON object with 'net' and 'score', eight numbers each, one per "
                          "piece-count group: the aim of such a position is net x the labeller's own part + score x the score, "
                          "fitted to what positions of games are taught on average. Files of --labelled are not touched")
-    ap.add_argument("--max-score", type=int, default=4000, help="drop positions with a larger |score|")
-    ap.add_argument("--no-siblings", action="store_true",
-                    help="leave out the positions beside the games (datagen `siblings`), "
-                         "to compare a data set with and without them")
-    ap.add_argument("--keep-noisy", action="store_true",
-                    help="also train on positions whose best move was a capture or promotion, "
-                         "which are normally left out because their score is not a static one")
-    ap.add_argument("--held-out", type=int, default=500_000, metavar="N",
-                    help="positions held out of a file at most (a fiftieth of it if that is less). They stay on the "
-                         "graphics card, so a list of many files needs a smaller N")
-    ap.add_argument("--normalise", type=float, default=0.0, metavar="K",
-                    help="rescale every file's scores so that sigmoid(score / K) best predicts that "
-                         "file's game results, putting data labelled by different evaluations into "
-                         "the same units; 0 leaves the scores as they are")
-    ap.add_argument("--lookahead", type=float, default=0.9, metavar="DECAY",
-                    help="mix each position's score with the scores of the positions that followed it "
-                         "in its game, each counting DECAY times the one before (see look_ahead); "
-                         "0 uses the position's own score only. 0.9 with --weight-decay 0.1 measured "
-                         "+22 to +30 Elo over plain targets; without the decay it did nothing")
-    ap.add_argument("--labelled", nargs="+", default=[], metavar="FILE",
-                    help="those files of --data whose score field already holds what is to be learned (a "
-                         "labeller's answer): no looking ahead and no --teacher for them, the rest as ever")
     ap.add_argument("--prepared", metavar="HELD",
                     help="the files of --data come from train/shuffle.py: rows with their targets, in random "
                          "order, taken as they are; HELD is its held.bin. --lookahead, --held-out, --max-score and "

@@ -1,7 +1,10 @@
 //! Hand-written evaluation: material, piece placement, mobility, pawn
 //! structure, king safety and a few endgame rules. Scores are centipawns from
-//! the side to move's point of view. Every number here is our own starting
-//! guess; the neural network trained on self-play replaces this later.
+//! the side to move's point of view. The numbers are our own starting guesses
+//! but for `ATTACKER_SCALE`, how much more several attackers of a king count
+//! than one: that is the table of the Chess Programming Wiki ("King Safety").
+//! No release plays with this evaluation; it serves where no network is loaded
+//! and as the fixed opponent of `scripts/elo.sh`.
 
 use crate::attacks::*;
 use crate::position::Position;

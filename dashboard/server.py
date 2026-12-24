@@ -142,7 +142,7 @@ def stats_tag():
     for path in sorted(paths):
         try:
             s = path.stat()
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):  # in a second work tree .git is a file
             continue
         digest.update(f'{path}:{s.st_ino}:{s.st_size}:{s.st_mtime_ns}'.encode())
     return '"' + digest.hexdigest() + '"'

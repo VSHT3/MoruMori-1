@@ -181,8 +181,7 @@ Type a move such as e4, Nf3, exd5, O-O or e2e4. Other commands:
 pub fn run(args: &[String]) {
     let mut human = WHITE;
     let mut secs = 2.0f64;
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let mut threads = (cores / 2).max(1);
+    let mut threads = (crate::uci::cores() / 2).max(1);
     let mut hash = 256;
     let mut start_fen = START_FEN.to_string();
     let mut i = 0;
@@ -233,9 +232,11 @@ pub fn run(args: &[String]) {
         print!("{}", render(&engine.pos, flipped, last, colour));
         if let Some(reason) = game_over(&engine) {
             if !recorded && !played.is_empty() {
+                #[cfg_attr(single, allow(unused_variables))]
                 let result = if !engine.pos.in_check() || engine.pos.legal_moves().len != 0 {
                     1
                 } else if engine.pos.stm == WHITE { 0 } else { 2 };
+                #[cfg(not(single))]
                 crate::journal::record(&mut crate::journal::open("terminal"), result, 0);
                 recorded = true;
             }

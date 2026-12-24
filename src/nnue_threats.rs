@@ -9,7 +9,8 @@
 //!   turns its raw changes into that view's features and applies them with
 //!   the ply's piece rows in one pass.
 //! - Only a king move that changes its side's mirror forces a rebuild
-//!   (piece part from the refresh cache, then every threat of the board).
+//!   (piece part from the refresh cache, then every threat of the board),
+//!   once, at the ply of the king move.
 //!   A king move that changes only the bucket keeps the threat part:
 //!   new = old - old piece part + new piece part + threat changes, the piece
 //!   parts from the refresh cache.
@@ -225,7 +226,7 @@ pub(super) mod stats {
     pub static PAIRS: AtomicU64 = AtomicU64::new(0);
     /// Views that needed work at an evaluation (not already computed).
     pub static VIEWS: AtomicU64 = AtomicU64::new(0);
-    /// Views already computed when evaluated.
+    /// Views already computed when evaluated, or just rebuilt at that ply.
     pub static READY: AtomicU64 = AtomicU64::new(0);
     pub static PLIES: AtomicU64 = AtomicU64::new(0);
     pub static THREAT_ROWS: AtomicU64 = AtomicU64::new(0);
@@ -246,16 +247,16 @@ pub fn print_stats() {
     let g = |c: &std::sync::atomic::AtomicU64| c.load(Relaxed) as f64;
     let views = g(&VIEWS) + g(&READY);
     println!(
-        "threat stats: {} pushes, {:.2} threat deltas per push; {} views evaluated ({} already computed), \
-         {:.2} plies per updated view, {:.2} threat rows and {:.2} piece rows per updated view (excluding refreshes); \
+        "threat stats: {} pushes, {:.2} threat deltas per push; {} views evaluated ({} already computed or rebuilt there), \
+         {:.2} plies per updated view, {:.2} threat rows and {:.2} piece rows per updated view; \
          {} refreshes ({:.2}% of evaluated views, {:.1} threat rows each), {} bucket changes kept",
         g(&PUSHES),
         g(&DELTAS) / g(&PUSHES),
         views,
         g(&READY),
-        g(&PLIES) / (g(&VIEWS) - g(&REFRESHES)),
-        g(&THREAT_ROWS) / (g(&VIEWS) - g(&REFRESHES)),
-        g(&PIECE_ROWS) / (g(&VIEWS) - g(&REFRESHES)),
+        g(&PLIES) / g(&VIEWS),
+        g(&THREAT_ROWS) / g(&VIEWS),
+        g(&PIECE_ROWS) / g(&VIEWS),
         g(&REFRESHES),
         100.0 * g(&REFRESHES) / views,
         g(&REFRESH_ROWS) / g(&REFRESHES).max(1.0),
@@ -517,40 +518,68 @@ impl Accumulators {
         }
     }
 
-    /// The nearest ply at or above `ply` where the view is computed, or
-    /// `None` if a mirror change on the way there means a rebuild.
+    /// The nearest ply at or above `ply`, the ply of `pos`, where the view is
+    /// computed. If a mirror change lies on the way there, the view is rebuilt
+    /// at that ply first: rebuilt at `ply`, it would have to be again for every
+    /// other line through the same king move, since a search passes many plies
+    /// without evaluating them (the hash table has their scores).
     #[inline(always)]
-    fn computed_from(&self, ply: usize, persp: usize) -> Option<usize> {
+    fn computed_from(&mut self, net: &Network, pos: &Position, ply: usize, persp: usize) -> usize {
         let mut j = ply;
         loop {
             let e = &self.stack[j];
             if e.computed[persp] {
-                return Some(j);
+                return j;
             }
             if e.refresh[persp] {
-                return None;
+                self.rebuild(net, pos, ply, j, persp);
+                return j;
             }
             j -= 1;
         }
+    }
+
+    /// Rebuild the view `persp` at the ply `at`, from `pos` at `ply` with the
+    /// moves between them taken back.
+    #[cold]
+    #[inline(never)]
+    fn rebuild(&mut self, net: &Network, pos: &Position, ply: usize, at: usize, persp: usize) {
+        count!(REFRESHES, 1);
+        // Only the pieces and the board are taken back, all that is read.
+        let mut pos = *pos;
+        for e in self.stack[at + 1..=ply].iter().rev() {
+            for &(piece, sq) in &e.add[..e.n_add as usize] {
+                let (piece, sq) = (piece as usize, sq as usize);
+                pos.pieces[piece % 6] ^= bit(sq);
+                pos.colors[piece / 6] ^= bit(sq);
+                pos.board[sq] = NO_PIECE;
+            }
+            for &(piece, sq) in &e.sub[..e.n_sub as usize] {
+                let (piece, sq) = (piece as usize, sq as usize);
+                pos.pieces[piece % 6] ^= bit(sq);
+                pos.colors[piece / 6] ^= bit(sq);
+                pos.board[sq] = piece as u8;
+            }
+        }
+        let e = &mut self.stack[at];
+        refresh(net, &mut self.cache, &mut e.vals[persp], &pos, persp);
+        e.computed[persp] = true;
     }
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
         let mut l1 = sparse::Input::new();
-        let from = [WHITE, BLACK].map(|persp| self.computed_from(ply, persp));
-        match from {
-            [Some(j), Some(k)] if j == k && j < ply => {
-                count!(VIEWS, 2);
-                for i in j + 1..ply {
-                    self.step(net, i, [WHITE, BLACK], None);
-                }
-                self.step(net, ply, [WHITE, BLACK], Some((&mut l1, pos.stm)));
+        let from = [WHITE, BLACK].map(|persp| self.computed_from(net, pos, ply, persp));
+        if from[0] == from[1] && from[0] < ply {
+            count!(VIEWS, 2);
+            for i in from[0] + 1..ply {
+                self.step(net, i, [WHITE, BLACK], None);
             }
-            _ => {
-                for persp in [WHITE, BLACK] {
-                    self.evaluate_view(net, pos, ply, persp, from[persp], &mut l1);
-                }
+            self.step(net, ply, [WHITE, BLACK], Some((&mut l1, pos.stm)));
+        } else {
+            for persp in [WHITE, BLACK] {
+                self.evaluate_view(net, pos, ply, persp, from[persp], &mut l1);
             }
         }
         let cp = sparse::output(&net.heads[bucket], &l1) * net.out_scale / (sparse::UNIT << 10);
@@ -558,33 +587,20 @@ impl Accumulators {
         cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
     }
 
-    /// One view's half of `evaluate`, when the two do not go together (one
-    /// ply in a hundred).
+    /// One view's half of `evaluate`, when the two do not go together.
     #[cold]
     #[inline(never)]
-    fn evaluate_view(&mut self, net: &Network, pos: &Position, ply: usize, persp: usize, from: Option<usize>, l1: &mut sparse::Input) {
-        let base = (persp ^ pos.stm) * (HIDDEN / 2);
-        match from {
-            Some(j) if j < ply => {
-                count!(VIEWS, 1);
-                for i in j + 1..ply {
-                    self.step(net, i, [persp], None);
-                }
-                self.step(net, ply, [persp], Some((l1, pos.stm)));
-            }
-            Some(_) => {
-                count!(READY, 1);
-                sparse::transform(&self.stack[ply].vals[persp], l1, base);
-            }
-            None => {
-                count!(VIEWS, 1);
-                count!(REFRESHES, 1);
-                let e = &mut self.stack[ply];
-                refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
-                e.computed[persp] = true;
-                sparse::transform(&e.vals[persp], l1, base);
-            }
+    fn evaluate_view(&mut self, net: &Network, pos: &Position, ply: usize, persp: usize, from: usize, l1: &mut sparse::Input) {
+        if from == ply {
+            count!(READY, 1);
+            sparse::transform(&self.stack[ply].vals[persp], l1, (persp ^ pos.stm) * (HIDDEN / 2));
+            return;
         }
+        count!(VIEWS, 1);
+        for i in from + 1..ply {
+            self.step(net, i, [persp], None);
+        }
+        self.step(net, ply, [persp], Some((l1, pos.stm)));
     }
 
     /// The accumulator of one view at `ply`, for tests.

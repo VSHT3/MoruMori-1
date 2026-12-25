@@ -329,6 +329,9 @@ params! {
     // Moves to go: the last ten moves before the control keep only one share
     // back, not two. Without effect on a clock with an increment.
     f_k_period = 0, 0, 1;
+    // Moves to go: a move before the control counts by the chance that the game
+    // gets that far. After the first control ours last half a period on average.
+    f_k_ending = 0, 0, 1;
     // An iteration only starts if its end is likely to lie nearer to the
     // target than its beginning.
     f_k_nearest = 0, 0, 1;

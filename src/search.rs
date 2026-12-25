@@ -201,16 +201,26 @@ fn worth(men: f64) -> f64 {
 
 /// With `to_go` moves before the control, what this one may take, as a factor
 /// on its even share. More for one move is less for the rest of the period, so
-/// a move is weighed against those that will come (`f_k_worth`). In our own
-/// games a move takes a fortieth of the men off the board.
-fn portion(men: u32, to_go: u64, by_worth: bool) -> f64 {
-    if !by_worth {
+/// a move is weighed against those that will come (`f_k_worth`), and each of
+/// them counts by the chance that it is played at all (`f_k_ending`). In our
+/// own games a move takes a fortieth of the men off the board, and with fewer
+/// than 24 of them the game ends the sooner the fewer are left.
+fn portion(men: u32, to_go: u64, by_worth: bool, by_chance: bool) -> f64 {
+    if !by_worth && !by_chance {
         return 1.0;
     }
+    let weight = |men| if by_worth { worth(men) } else { 1.0 };
     let moves = to_go.clamp(1, 40) as i32;
-    let rest: f64 = (0..moves).map(|n| worth(men as f64 * 0.975f64.powi(n))).sum();
+    let (mut rest, mut chance) = (0.0, 1.0);
+    for n in 0..moves {
+        let then = men as f64 * 0.975f64.powi(n);
+        rest += chance * weight(then);
+        if by_chance {
+            chance *= 1.0 - (24.0 - then).max(0.0) / 440.0;
+        }
+    }
     // The two are the moves that `budget` keeps to spare.
-    (moves + 2) as f64 / (rest / worth(men as f64) + 2.0)
+    (moves + 2) as f64 / (rest / weight(men as f64) + 2.0)
 }
 
 /// After at least `min_nodes`, a completed iteration ends the search if the
@@ -2231,7 +2241,7 @@ impl Worker {
                 let men = pos.occ().count_ones();
                 let mut share = 1.0;
                 if let Some(to_go) = limits.movestogo {
-                    share *= portion(men, to_go, f_k_worth() != 0);
+                    share *= portion(men, to_go, f_k_worth() != 0, f_k_ending() != 0);
                 } else {
                     if f_k_more() != 0 {
                         share *= 1.15;
@@ -2521,7 +2531,7 @@ mod period_tests {
     /// leave less than a seventh of the usual rest at the control.
     #[test]
     fn a_period_has_time_for_its_last_moves() {
-        for by_worth in [false, true] {
+        for (by_worth, by_chance) in [(false, false), (true, false), (false, true), (true, true)] {
             for start in 2..=32 {
                 for falls in [1.0, 0.975f64] {
                     // Our searches take up to a fifth more than an even share.
@@ -2529,13 +2539,13 @@ mod period_tests {
                     for n in 0..40 {
                         let to_go = 40 - n as u64;
                         let men = (start as f64 * falls.powi(n)).round() as u32;
-                        let own = portion(men, to_go, by_worth);
+                        let own = portion(men, to_go, by_worth, by_chance);
                         rest *= 1.0 - 1.2 * own / (to_go + 2) as f64;
                         usual *= 1.0 - 1.2 / (to_go + 2) as f64;
                     }
-                    assert!(rest > usual / 7.0, "{start} men, {by_worth}: {rest:.4} of {usual:.4}");
+                    assert!(rest > usual / 7.0, "{start} men, {by_worth} {by_chance}: {rest:.4} of {usual:.4}");
                 }
-                assert_eq!(portion(start, 1, by_worth), 1.0);
+                assert_eq!(portion(start, 1, by_worth, by_chance), 1.0);
             }
         }
     }

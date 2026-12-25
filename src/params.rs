@@ -60,6 +60,14 @@ params! {
     // ----- The window at the root -----
     // Aspiration half-width at the start of an iteration.
     asp_delta = 9, 3, 40, 1.2;
+    // What a draw costs the side that is better at the root, and gives the
+    // other: this share (1/128) of the root score, up to a limit.
+    draw_share = 16, 0, 128, 3.0;
+    draw_most = 12, 0, 60, 2.5;
+    // The plan: how many moves of the last main line count, and the first
+    // iteration that writes it.
+    plan_moves = 4, 0, 16, 0.7;
+    plan_from = 8, 1, 24, 1.0;
 
     // ----- What a move's history says -----
     // Weight of each table in a quiet move's history, in 1/128ths.
@@ -78,6 +86,10 @@ params! {
     malus_mult = 433, 100, 900, 25.0;
     malus_sub = 200, -200, 700, 30.0;
     malus_max = 2230, 800, 5000, 160.0;
+    // Share (1/128) of it for a quiet that took more nodes than the move that
+    // cut, and for one that took fewer.
+    malus_dear = 192, 32, 512, 14.0;
+    malus_cheap = 96, 0, 256, 7.0;
     capt_mult = 342, 100, 900, 25.0;
     capt_sub = 229, -200, 700, 30.0;
     capt_max = 2421, 800, 5000, 160.0;
@@ -120,6 +132,9 @@ params! {
     order_good = 16, 0, 60, 2.5;
 
     // ----- Static evaluation -----
+    // How far (1/128) a hash score that only quiescence stands behind moves
+    // the estimate.
+    eval_shallow = 64, 0, 128, 7.0;
     // Weight of each correction table, in 1/256ths.
     corr_pawn = 228, 0, 600, 24.0;
     corr_nonpawn = 262, 0, 600, 24.0;
@@ -178,6 +193,11 @@ params! {
     eff_danger = 42, -100, 400, 20.0;
     eff_attack = 267, -500, 2048, 90.0;
     eff_recapture = 600, -500, 2500, 100.0;
+    // A free road to promotion, a line without a capture or pawn move since
+    // the root, and a move of the plan.
+    eff_road = 1024, -500, 3072, 200.0;
+    eff_idle = 512, -500, 2048, 130.0;
+    eff_plan = 512, -500, 2048, 90.0;
     // Facts seen once it is made: cutoffs below (per cutoff past the first),
     // the evaluation after it against alpha (per 128 centipawns), and what
     // the hash table knows of the position it leads to.
@@ -185,6 +205,20 @@ params! {
     eff_after = 477, -300, 1500, 70.0;
     eff_child_good = 983, -500, 3072, 110.0;
     eff_child_bad = 781, -500, 3072, 110.0;
+    // A quiet that does nothing about the threat a failed null move showed,
+    // and what passing must have cost for the reply to be one.
+    eff_threat = 512, -500, 2048, 90.0;
+    threat_loss = 100, 0, 400, 14.0;
+    // A quiet that never cut after either of the last two moves; the second
+    // step of a plan whose first was spared at least so much; a quiet move
+    // straight back.
+    eff_unseen = 512, -500, 2048, 90.0;
+    eff_steps = 512, -500, 2048, 110.0;
+    steps_late = 2048, 0, 6000, 180.0;
+    eff_back = 1024, -500, 3072, 150.0;
+    // Among the first replies to the move we are about to play.
+    eff_refute = 1024, -500, 3072, 180.0;
+    refute_moves = 8, 1, 40, 1.2;
     // How far the others fell short when the hash move was tested alone, per
     // 128 centipawns, and moves that already raised alpha.
     eff_gap = 262, -300, 2000, 80.0;
@@ -209,9 +243,18 @@ params! {
     eff_pv_after = 516, 0, 1024, 60.0;
     // A move with this much to lose and no reduced search still loses a ply.
     eff_first = 3400, 1500, 6000, 200.0;
+    // The first move of an expected cut node, from this depth on, loses this
+    // much for each 128 centipawns the evaluation lies above beta.
+    lead_depth = 5, 2, 14, 0.6;
+    lead_high = 270, 0, 1024, 40.0;
     // After a reduced search beats alpha: margins for a ply more or less.
     again_deeper = 42, 5, 150, 6.0;
     again_shallower = 8, 0, 60, 3.0;
+    // Also a ply less where the evaluation after the move had stood this far
+    // above alpha; and quiescence is not believed about a quiet move that
+    // beats alpha by no more than again_leaf.
+    again_expected = 64, -100, 400, 12.0;
+    again_leaf = 20, 0, 150, 3.5;
     // Effort spared from which a move that did not hurt gets a ply back, and
     // the loss of evaluation from which one loses another.
     again_back = 2880, 1024, 8000, 300.0;
@@ -238,11 +281,19 @@ params! {
     lmp_base = 3, 0, 12, 0.7;
     lmp_mul = 136, 40, 250, 8.0;
     lmp_worse = 51, 25, 100, 4.0;
+    // Of these again so many (1/128). It does what lmp_mul does: tune one.
+    lmp_few = 96, 32, 256, 5.0;
+    // Up to this multiple (1/128) of the count a quiet with a good history is
+    // tried; and the first moves of a main-line node always are.
+    lmp_praised = 256, 128, 1024, 20.0;
+    lmp_rivals = 3, 1, 12, 0.6;
     // History below -(w per ply of effort + spare).
     hist_prune = 4456, 500, 10000, 350.0;
     hist_spare = 4840, 0, 20000, 700.0;
     // Exchanges: quiets may lose w * effort^2, captures w * depth.
     see_quiet = 19, 3, 60, 2.2;
+    // More for a quiet move of a piece that something cheaper attacks.
+    see_hung = 200, 0, 800, 25.0;
     see_noisy = 94, 15, 220, 8.0;
     see_hist = 16, 0, 64, 3.0;
 
@@ -298,6 +349,13 @@ params! {
     hash_far = 271, 60, 900, 25.0;
 
     // ----- Quiescence -----
+    // A hash score of at least this depth that comes so near to beta, or to
+    // alpha, is an answer.
+    qs_near_depth = 2, 1, 8, 0.4;
+    qs_near_beta = 10, 0, 80, 2.0;
+    qs_near_alpha = 10, 0, 80, 2.0;
+    // Evasions tried before the quiet ones are left out, off the main line.
+    qs_evasions = 1, 1, 6, 0.3;
     // A capture must reach alpha with this much to spare.
     qs_fut = 154, 30, 450, 12.0;
     qs_victim = 100, 30, 140, 5.0;

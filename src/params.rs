@@ -363,6 +363,7 @@ params! {
     f_k_period = 0, 0, 1;
     // Moves to go: a move before the control counts by the chance that the game
     // gets that far. After the first control ours last half a period on average.
+    // (Like idea: Stockfish 2 to 11, Triumviratus, Coda.)
     f_k_ending = 0, 0, 1;
     // An iteration only starts if its end is likely to lie nearer to the
     // target than its beginning.
@@ -386,20 +387,32 @@ params! {
     // and from the searches logged for the stopping rule.
     // 30% less time with 31 or 32 men and 15% less with 27 to 30: a second
     // there buys a third of what it buys around the thirtieth move.
+    // (Like idea: Triumviratus, Altair.)
     f_k_early = 0, 0, 1;
     // 20% more time with 19 to 22 men and 40% more with 18 or fewer: today's
     // rule asks for little there and leaves a sixth of the clock unused.
     // Without effect with moves to go: there it would starve the last ones.
+    // (Like idea: RubiChess, Triumviratus.)
     f_k_fewer = 0, 0, 1;
     // A quarter less time for a move that has led since the first tenth of the
     // search, a tenth more for a younger one. (That a move which stands
     // needs less time is in common use, mostly as a count of iterations.)
+    // (Like idea: Stockfish 9 and 10.)
     f_k_lead = 0, 0, 1;
     // The best move's share of the nodes counts more steeply.
+    // (Like idea: Incipit.)
     f_k_steep = 0, 0, 1;
     // The engine keeps the average of its own searches at what they aim for
     // (`Even` in search.rs), so that no new search ages tm_travel again.
     f_k_even = 0, 0, 1;
+    // The clock is planned over the moves that will probably come, each counted
+    // with what our searches take of a target with so many men. The later ones
+    // leave a third to a half of theirs, so today's may ask for it.
+    // With f_k_even, which wants the same, both act, the one on the target and
+    // the other on the stopping rule. The plan then adds a fifth at most, not a
+    // half, and without an increment nothing, so that the two together do not
+    // starve the last moves. The most a move may take off the clock stays.
+    f_k_plan = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

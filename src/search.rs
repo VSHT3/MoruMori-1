@@ -208,6 +208,7 @@ impl Limits {
         let moves = self.movestogo.map_or(1, |m| m.clamp(1, 40));
         let lost = self.overhead.max(cost) * moves;
         let soft = tm_soft() as u64;
+        let mut share = share;
         let (t, base, soft, hard, most) = if let Some(mtg) = self.movestogo {
             let most = if cost + self.reserve > 0 { clock - clock / 16 } else { self.overhead.max(clock * 3 / 4) };
             let t = clock.saturating_sub((lost + self.reserve).min(most)).max(1);
@@ -230,6 +231,9 @@ impl Limits {
             let moves = if f_k_rest() != 0 { men.clamp(10, 22) as i64 } else { 22 };
             let base = (free / moves + gain as i64 * (3 + f_k_inc() as i64) / 4).max(t as i64 / 176) as u64;
             let longest = if f_k_late() != 0 { 6 } else { 4 };
+            if f_k_plan() != 0 {
+                share *= planned(men, free as f64, gain as f64, (base * soft) as f64 / 100.0, f_k_even() != 0);
+            }
             (t, base, soft, base * longest, (t * 6 / 10).min(base.max(free.max(0) as u64)))
         };
         let mut plan = (base * soft / 100).min(t);
@@ -253,24 +257,69 @@ fn worth(men: f64) -> f64 {
     }
 }
 
+/// What a search takes of its target on average by the men on the board
+/// (`f_k_plan`), from 2,040 games of 0.3.1 against 0.3.0: 1.11 with all of
+/// them, .73 with sixteen, .55 with eight. Few men mean calm or decided games,
+/// and there the stopping rule ends a search early.
+fn taken(men: f64) -> f64 {
+    (men + 14.0) / 41.0
+}
+
+/// The game goes on after a move with so many men. In our own games it ends
+/// the sooner the fewer are left, once there are less than 24.
+fn goes_on(men: f64) -> f64 {
+    1.0 - (24.0 - men).max(0.0) / 440.0
+}
+
+/// What a move takes off the board in our own games, a fortieth of the men.
+const FALL: f64 = 0.975;
+
+/// Without moves to go (`f_k_plan`): the target that, asked for from now on by
+/// every move, spends what is `free` and the increments still to come by the
+/// time the game will probably end, as a factor on the `usual` one. Each later
+/// move counts by the chance that it is played and by what it will take of its
+/// target. The bounds are for the games that last much longer than most: these
+/// have nothing to live on without an increment (one as short as the app's own
+/// delays counts as none), and with `f_k_even` the searches may take up to half
+/// as much again.
+fn planned(men: u32, free: f64, gain: f64, usual: f64, even: bool) -> f64 {
+    let (mut then, mut chance) = (men as f64, 1.0);
+    let (mut moves, mut targets) = (0.0, 1.0);
+    for _ in 0..200 {
+        chance *= goes_on(then);
+        then = (then * FALL).max(2.0);
+        moves += chance;
+        targets += chance * taken(then);
+    }
+    let most = match (gain >= 50.0, even) {
+        (true, false) => 1.5,
+        (true, true) => 1.2,
+        (false, false) => 1.1,
+        (false, true) => 1.0,
+    };
+    ((free + gain * moves) / targets / usual.max(1.0)).clamp(0.7, most)
+}
+
 /// With `to_go` moves before the control, what this one may take, as a factor
 /// on its even share. More for one move is less for the rest of the period, so
 /// a move is weighed against those that will come (`f_k_worth`), and each of
-/// them counts by the chance that it is played at all (`f_k_ending`). In our
-/// own games a move takes a fortieth of the men off the board, and with fewer
-/// than 24 of them the game ends the sooner the fewer are left.
-fn portion(men: u32, to_go: u64, by_worth: bool, by_chance: bool) -> f64 {
-    if !by_worth && !by_chance {
+/// them counts by the chance that it is played at all (`f_k_ending`), or less
+/// half of what it will leave of its target (`f_k_plan`; the other half is for
+/// the last moves, and what they leave is there after the control). By both
+/// rules together the smaller counts: more would starve the last moves.
+fn portion(men: u32, to_go: u64, by_worth: bool, by_chance: bool, by_taken: bool) -> f64 {
+    if !by_worth && !by_chance && !by_taken {
         return 1.0;
     }
     let weight = |men| if by_worth { worth(men) } else { 1.0 };
     let moves = to_go.clamp(1, 40) as i32;
     let (mut rest, mut chance) = (0.0, 1.0);
     for n in 0..moves {
-        let then = men as f64 * 0.975f64.powi(n);
-        rest += chance * weight(then);
+        let then = men as f64 * FALL.powi(n);
+        let asked = if by_taken && n > 0 { (1.0 + taken(then)) / 2.0 } else { 1.0 };
+        rest += asked.min(chance) * weight(then);
         if by_chance {
-            chance *= 1.0 - (24.0 - then).max(0.0) / 440.0;
+            chance *= goes_on(then);
         }
     }
     // The two are the moves that `budget` keeps to spare.
@@ -2627,7 +2676,7 @@ impl Worker {
                 let men = pos.occ().count_ones();
                 let mut share = 1.0;
                 if let Some(to_go) = limits.movestogo {
-                    share *= portion(men, to_go, f_k_worth() != 0, f_k_ending() != 0);
+                    share *= portion(men, to_go, f_k_worth() != 0, f_k_ending() != 0, f_k_plan() != 0);
                 } else {
                     if f_k_more() != 0 {
                         share *= 1.15;
@@ -2945,10 +2994,11 @@ mod period_tests {
     use super::*;
 
     /// Whatever stands on the board, no rule for one move of a period may
-    /// leave less than a seventh of the usual rest at the control.
+    /// leave less than an eighth of the usual rest at the control.
     #[test]
     fn a_period_has_time_for_its_last_moves() {
-        for (by_worth, by_chance) in [(false, false), (true, false), (false, true), (true, true)] {
+        for rules in 0..8 {
+            let (by_worth, by_chance, by_taken) = (rules & 1 != 0, rules & 2 != 0, rules & 4 != 0);
             for start in 2..=32 {
                 for falls in [1.0, 0.975f64] {
                     // Our searches take up to a fifth more than an even share.
@@ -2956,13 +3006,53 @@ mod period_tests {
                     for n in 0..40 {
                         let to_go = 40 - n as u64;
                         let men = (start as f64 * falls.powi(n)).round() as u32;
-                        let own = portion(men, to_go, by_worth, by_chance);
+                        let own = portion(men, to_go, by_worth, by_chance, by_taken);
                         rest *= 1.0 - 1.2 * own / (to_go + 2) as f64;
                         usual *= 1.0 - 1.2 / (to_go + 2) as f64;
                     }
-                    assert!(rest > usual / 7.0, "{start} men, {by_worth} {by_chance}: {rest:.4} of {usual:.4}");
+                    assert!(rest > usual / 8.0, "{start} men, rules {rules}: {rest:.4} of {usual:.4}");
                 }
-                assert_eq!(portion(start, 1, by_worth, by_chance), 1.0);
+                assert_eq!(portion(start, 1, by_worth, by_chance, by_taken), 1.0);
+            }
+        }
+    }
+
+    /// Under the plan a game of the usual length leaves less on the clock, and
+    /// one of 250 moves still has some, also with the searches kept at their
+    /// targets and the most that `f_k_even` may add to them.
+    #[test]
+    fn a_plan_spends_the_clock_and_no_more() {
+        for (base, gain) in [(60_000.0, 600.0), (120_000.0, 1000.0), (180_000.0, 0.0), (180_000.0, 20.0)] {
+            // What is left after so many moves by the plan (with `f_k_even` or
+            // not) or by the usual rule, if a search takes this of its target.
+            let left = |plan: Option<bool>, moves: i32, takes: &dyn Fn(f64) -> f64| {
+                let mut clock: f64 = base;
+                for n in 0..moves {
+                    let men = (32.0 * FALL.powi(n)).max(2.0);
+                    let usual = 0.82 * (clock / 22.0 + 0.75 * gain);
+                    let share = plan.map_or(1.0, |even| planned(men.round() as u32, clock, gain, usual, even));
+                    clock -= usual * share * takes(men);
+                    assert!(clock > 0.0, "{base} {gain}: move {n}");
+                    clock += gain;
+                }
+                clock / base
+            };
+            let usual = left(None, 60, &taken) * if gain >= 50.0 { 0.75 } else { 1.0 };
+            assert!((0.1..usual).contains(&left(Some(false), 60, &taken)), "{base} {gain}");
+            assert!(left(Some(false), 250, &taken) > 0.004, "{base} {gain}");
+            left(Some(true), 250, &|_| 1.0);
+            let hard = |men| 1.5 * taken(men);
+            assert!(left(Some(true), 250, &hard) > 0.5 * left(None, 250, &hard), "{base} {gain}");
+        }
+        for men in 2..=64 {
+            for free in [-1e6, 0.0, 1.0, 1e3, 1e9] {
+                for gain in [0.0, 20.0, 100.0, 1e6] {
+                    let usual = 0.82 * (free / 22.0 + 0.75 * gain);
+                    let [alone, both] = [false, true].map(|even| planned(men, free, gain, usual, even));
+                    assert!((0.7..=1.5).contains(&alone), "{men} men, {free} {gain}: {alone}");
+                    let most = if gain >= 50.0 { 1.2 } else { 1.0 };
+                    assert!((0.7..=most).contains(&both) && both <= alone, "{men} men, {free} {gain}: {both}");
+                }
             }
         }
     }

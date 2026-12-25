@@ -51,6 +51,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | Rules for late moves fitted to sampled decisions | `f_lmr_table` -24.9 +/- 13.1 (10+0.1), quiet gate -0.9 +/- 3.8 (3+0.03), `f_look` -3.2 +/- 5.8 (10+0.1), one depth for every second look -9.2 +/- 6.1 (10+0.1, stopped early), a small network that prices every late move -15.8 +/- 18.2 (100,000 nodes, stopped early) | Labels that measure the effect on the root, or constants tuned by games on a clock |
 | Single repairs of quiescence | Losing captures in check -8.1 +/- 8.1, move count -3.4 +/- 5.9, an exchange limit of -50 instead of 0 +0.3 +/- 5.5, a quiet hash move first -2.4 +/- 4.9 (10+0.1) | A group of changes, judged inside a whole search |
 | More or slower tables for the order of quiet moves | Counted: the best weights save 0.08 +/- 0.05 of 1.79 bad moves tried before the first good one | A new use. For reductions and pruning, separate weights per table save nothing either ("What the histories are taught"); only the size and the slope in depth looked wrong there |
+| Foretelling the evaluation after a quiet move, or dropping late quiets by an evaluation that is known already | A trained forecast finds a quarter of what the true evaluation adds and costs as much as it brings; dropping by a known evaluation takes 0.83 of the nodes and as many instructions ("A forecast of the evaluation after every quiet move") | An output trained together with the network, or a win well above +22 for `exp/free-forecast` at fixed nodes |
 | Two plies for ProbCut's confirming search; a larger lesson after a second look; a least depth for the hash move on the principal variation | Counted anew †. The first is wrong in 0.058 +/- 0.011% of cases at depth 10 to 13, today's rule in 0.007 +/- 0.003%; the other two show no effect; 0.3.0 without its lesson after a second look read -4.0 +/- 6.8 | For the first, a form that is no worse than today's at those depths (`own/three-rules-on`) |
 | One more SPSA of the same constants | Third tune +0.6 +/- 5.0 (10+0.1) and -0.7 +/- 6.7 (60+0.6); the new search's two together +7.0 +/- 5.0 (10+0.1) and +3.1 +/- 6.3 (60+0.6) | A search or network that has changed since |
 | A second, heavy network at a few deep nodes | -298 +/- 12 with its correction handed down, +0.7 +/- 7.1 without; a search of ours stood in for the network | A stand-in without the tactics of a search score |
@@ -192,6 +193,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `f_corr_unc`: correction size as an uncertainty signal |  | rejected |
 | `f_lmr_table`: learned late-move reductions | `experiment/inventor` | rejected |
 | Quiet-move policy from the accumulator (offline only) | `experiment/inventor` | rejected |
+| A forecast of the evaluation after every quiet move (`exp/glance`, `exp/free-forecast`, `exp/known-forecast`, 2026-12-25) | `f_g3_asked_drop`, `f_g3_known_drop`, `f_g3_free_drop`, `f_g3_free_keep`, `f_g3_free_quiet` | rejected |
 | Switches with nothing visible in 2,000 games | `f_capt_fut`, `f_pawn_hist`, `f_rfp_ttpv`, `f_qs_exact`, `f_halfmove` | inconclusive |
 | `f_hindsight`: depth adjusted after the fact |  | inconclusive |
 | `f_post_lmr`: continuation history from the re-search after a reduction | `try/post-lmr` | rejected |
@@ -622,6 +624,7 @@ marked *uncertain*.
 | `f_corr_unc` | -24.9 +/- 15.9 (H0) | rejected |
 | `f_lmr_table` (learned reduction offsets) | -43.7 +/- 16.6 and -24.9 +/- 13.1 node clock (H0) | rejected |
 | Quiet-move policy from the accumulator | top-1 0.30 at best against history's 0.69; no gain combined | rejected (offline) |
+| A forecast of the evaluation after every quiet move | the true evaluation adds 17 points of top three to all tables; the forecasts keep 57 to 85% of it, add about 2 Elo by count and cost 1.4 to 3.6 | rejected (offline) |
 | `f_capt_fut` | +4.0 +/- 11.1 | inconclusive |
 | `f_pawn_hist` | +3.7 +/- 10.6 | inconclusive |
 | `f_rfp_ttpv` | +2.8 +/- 10.6 | inconclusive |
@@ -1703,6 +1706,64 @@ marked *uncertain*.
 - Verdict: rejected without an engine test; k 32 would cost 49k
   multiply-adds per node besides.
 - Code: branch `experiment/inventor`, `train/inventor_c.py`.
+
+### A forecast of the evaluation after every quiet move (`exp/glance`, `exp/free-forecast`, `exp/known-forecast`, 2026-12-25)
+
+- Date: 2026-12-25. Alex's agent.
+- What and why: where a quiet was wrongly left out, the evaluation after it names the right one more often than history does. Could a small second
+  output of our network foretell that evaluation for all quiets at once, to choose which left-out quiet gets a look, and to drop the hopeless ones
+  before they are made? Our network labels such data for nothing.
+- Counted: `96aa132` (0.3.1's search) and its network, self-play at 100,000 nodes a move. 50,072 null-window nodes out of check that failed low, 43
+  games: every legal move got a search of its own, 5 plies or more. 208,183 more nodes with what their searched quiets came to. No games.
+- **A fair count of the choice** (first sample, 24 games; all quiets left out at the same node, nodes where one of them is right; right one among the first three):
+
+  | Order | Quiescence | Depth 1 | Depth 2-3 | All |
+  |---|---|---|---|---|
+  | random | 24% | 26% | 20% | 24% |
+  | today's order | 66% | 51% | 37% | 56% |
+  | all tables and facts, fitted anew on other games | 73% | 63% | 56% | 67% |
+  | the true evaluation after the move | 81% | 78% | 73% | 79% |
+  | tables, facts and the true evaluation | 86% | 82% | 79% | **83%** |
+
+  So the evaluation really knows 17 points more than all we have. A mistake made on the way: the histories were first read after the moves had been
+  judged, and the judging search had taught them its verdict; that showed 91% for the tables alone.
+- **The forms** (share of the true evaluation's hits in the first three that each keeps by itself; the line was 90%):
+
+  | Form | Kept | Price, worked out from the kernels |
+  |---|---|---|
+  | from-to table on the products, 32 wide (first fit, 36 games) | 57% | about a third of a node at each node that asks |
+  | piece and square, 32 wide (first fit) | 63% | the same |
+  | the same with what the node knows of attacks, 32 wide, 250 games | 77% | the same, over half a node in quiescence |
+  | the present network's slope, all threat rows | 83 to 85% | half a node, then a quarter for each move |
+  | the slope, piece rows alone | 65% | an eighth for each move |
+  | slope with mean factors, 16 numbers or 1 number a feature, no training | 65 to 67% | a tenth for each move, nearly all of it for finding the threats |
+  | what a move did to the evaluation when last seen, five tables | 50 to 59% | nothing |
+
+  The products of the first layer are what bends: exact products with straight layers behind them keep 100%, but cost nearly what an evaluation costs. That is
+  5,950 instructions (measured), one mean node. Mean error on quiets that were searched: 47 centipawns at 32 wide, 45 at 256, 40 with two layers of
+  512 and 256 that no node could pay.
+- **What it is worth**, one look a node, bar chosen on other games, 0.8 Elo a point of winning chance and 0.087 a node in 1,000 (both borrowed from
+  "What the work our rules save would win if it were free"; from 0.46 to 1.15 a point the picture is the same). Over the fitted tables, before any price:
+
+  | | True evaluation | Trained, 256 wide |
+  |---|---|---|
+  | the one quiet in quiescence | +4.1 +/- 1.7 | +0.9 +/- 1.0 |
+  | a left-out quiet at depth 1 to 3 | +1.6 +/- 1.4 | +0.9 +/- 1.0 |
+  | the same at depth 4 and more | +0.1 | 0 |
+  | dropping hopeless looks, on a clock [estimate] | about +2 | about 0 |
+
+  The trained form's own price is 1.4 Elo where only promising nodes ask and 3.6 where all do, by the same sums [estimate]. Nothing is left.
+- **Dropping looks bigger than it is.** 145 late looks per 1,000 nodes end 75 or more below alpha and 1 in 4,000 of them is good. But half find their
+  evaluation in the hash table. A rule that uses only what is there already was built and measured to depth 13 on 160 book positions: with the
+  evaluation the reduction asks for (`f_g3_asked_drop`) nodes x0.83 +/- 0.05 and **instructions x1.03 +/- 0.04** (x1.00 +/- 0.05 if the dropped moves are blamed as before);
+  with the one in the hash table, before the move is made (`f_g3_known_drop`), nodes x1.17 and instructions x1.23. A look whose evaluation is known costs next to nothing,
+  so **judge such rules by instructions or time, never by nodes**.
+- Is this another rule for late moves fitted to samples? The label is not: it is a fact of our own network, not a decision. The use is: its bars would again come from sampled
+  verdicts, and two such rules have lost. The judge of the moves is our own search and leans towards our evaluation.
+- Verdict: rejected without games, all trained and untrained forms. The ceiling with the true evaluation free of charge is built for matches at fixed nodes (`f_g3_free_drop`,
+  `f_g3_free_keep`, `f_g3_free_quiet` on `exp/free-forecast` 87065ca, with `f_c3_ask_all`); forecast +22 (+8 to +35) there, not yet played.
+- Code: tool `exp/glance`, ceiling `exp/free-forecast`, the rule without a forecast `exp/known-forecast` ad0eac4.
+- To extend: only with an output that is trained together with the network and gets the changes of the threats, or if the free ceiling wins far more than forecast.
 
 ### Switches with nothing visible in 2,000 games
 

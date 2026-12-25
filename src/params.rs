@@ -1840,15 +1840,51 @@ params! {
     // times as much. (Tuning by games had left all three where they are.)
     // (Like idea: Stockfish, Reckless, Coda.)
     f_g3_order_signs = 0, 0, 1;
-    // ----- The fourth round: what the game has shown (FourGame) -----
+    // ----- The fourth round: what the game has shown (`story.rs`) -----
+    // Counts: 52,000 of our own finished games at 10+0.1 (6.7 million scores with the
+    // result), and 132 of them thought through again move by move with 400,000 and
+    // 1,200,000 nodes (174 million first looks at late moves). "Ratio": how often such
+    // a look beats alpha, over how often others with the same depth, node, history and
+    // evaluations do. How a score came about says nothing in the results: not its
+    // trend, nor how long a lead has stood.
+    // A position that stood on the board before the root, and is no draw yet, is worth
+    // seven eighths of its score, two thirds with fewer than eight men or, below
+    // sixteen, twenty half-moves without a pawn move or capture. At an equal score such
+    // positions brought 0.85 to 0.92 of the result, with few men 0.56 to 0.75
+    // (12,000 of them); the fifty-move counter is allowed for.
     f_v4_again = 0, 0, 1;
+    // Twenty half-moves without a pawn move or capture at the root, and the last four
+    // scores within 20: as long as neither comes, the evaluation counts 27/32. A lead
+    // was worth 0.81 to 0.86 there if a quiet move followed, 0.9 to 1 after a pawn move.
+    // (`f_fade` and `f_s_locked` ask for the counter in the tree, not for the game.)
     f_v4_stood = 0, 0, 1;
+    // The opponent played the reply our last search expected: half a ply less for late
+    // moves of the first six plies, which that search has looked at. Ratio 0.53, 0.72
+    // and 0.81 at plies 1-2, 3-4 and 5-6; after another reply 0.94, 0.98 and 1.02.
     f_v4_foreseen = 0, 0, 1;
+    // The side whose score has risen by 15 or more since our last search gets a quarter
+    // ply back for its late moves: ratio 1.13 and 1.19 (ours, theirs), the other side's
+    // 0.90 and 0.92. (`f_o4_tide_depth` asks which side's near leads fail.)
     f_v4_riser = 0, 0, 1;
+    // The same for the side that stands better at the root by 80 or more: ratio 1.14 to
+    // 1.26, the other side's 0.78 to 1.06.
     f_v4_better = 0, 0, 1;
+    // A quarter ply back for a late quiet of a bishop, rook or queen that has not moved
+    // on the line since the root: ratio 1.17 to 1.21, of one that has 1.02.
     f_v4_fresh_man = 0, 0, 1;
+    // Half of what the tables say of moves after moves is forgotten from one search of
+    // a game to the next: @F@
     f_v4_forget = 0, 0, 1;
+    // Clock: half the time once thirty half-moves have gone without a pawn move or
+    // capture, or the last four scores lay within 8 of level. Three times the nodes
+    // changed the move there 0.27 and 0.52 times as often as the clock's own facts
+    // promise, and won 0.24 and 0.05 thousandths where they promise 0.95 and 0.23.
+    // (Overlaps with `f_r3_still`.)
     f_v4_clock_calm = 0, 0, 1;
+    // Clock: a quarter more time where the score is 4 or more below that of our last
+    // search, a fifth less where it is as much above. Three times the nodes won 1.9
+    // thousandths there and 0.5, where the clock's own facts promise 1.4 and 0.9.
+    // (That a falling score deserves time is an old, common idea.)
     f_v4_clock_fall = 0, 0, 1;
 }
 

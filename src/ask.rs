@@ -16,7 +16,8 @@ pub const QNODE: usize = 2;
 pub const MOVE: usize = 3;
 pub const NULL: usize = 4;
 pub const SING: usize = 5;
-pub const KINDS: usize = 6;
+pub const HOPE: usize = 6;
+pub const KINDS: usize = 7;
 
 pub struct Count {
     pub on: bool,
@@ -79,10 +80,14 @@ impl Worker {
         c.rng ^= c.rng >> 7;
         c.rng ^= c.rng << 17;
         let more = match (kind, depth) {
-            (QNODE, _) => 12.0,
-            (NODE, ..=4) => 6.0,
-            (NODE, ..=8) => 3.0,
-            (_, ..=3) => 3.0,
+            (QNODE, 0) => 6.0,
+            (QNODE, _) => 4.0,
+            (NODE, ..=6) => 8.0,
+            (NODE, ..=10) => 4.0,
+            (MOVE, 1..=8) => 5.0,
+            (HOPE, ..=6) => 4.0,
+            (TTCUT, _) => 0.5,
+            (_, ..=3) => 2.0,
             _ => 1.0,
         };
         let p = (more * c.want * c.searches / (c.before[kind][d] + 1) as f64).min(1.0);
@@ -162,7 +167,7 @@ impl Worker {
         let from = self.nodes;
         let today = match a.kind {
             QNODE => self.qsearch(pos, bound - 1, bound, a.ply),
-            MOVE => -self.search(a.next.unwrap(), -bound, -bound + 1, a.depth, a.ply + 1, !a.cut_node),
+            MOVE | HOPE => -self.search(a.next.unwrap(), -bound, -bound + 1, a.depth, a.ply + 1, !a.cut_node),
             TTCUT => {
                 // As if the table did not know this node: a search in earnest.
                 self.count.blind = Some(pos.table_key());
@@ -189,7 +194,7 @@ impl Worker {
         self.stack[s].excluded = Move::NONE;
         self.stack[s + 1].excluded = Move::NONE;
         let from = self.nodes;
-        let judge = if a.kind == MOVE {
+        let judge = if a.kind == MOVE || a.kind == HOPE {
             -self.search(a.next.unwrap(), -bound - 250, -bound + 250, (a.depth + 2).max(7), a.ply + 1, false)
         } else {
             self.search(pos, bound - 250, bound + 250, (a.depth + 3).max(8), a.ply, false)

@@ -3601,6 +3601,17 @@ impl Worker {
                         let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt_margin / 64
                             + fut_trend() * f_x_terms() * slope / 128
                             + fut_men() * f_x_terms() * men(pos) / 8;
+                        if self.count.on && !pv_node && !testing && (hope - alpha).abs() < 200 {
+                            let deep = (reach / PLY).max(1);
+                            let weight = self.draw(ask::HOPE, deep);
+                            if weight > 0.0 {
+                                let kept = (self.stack[s], self.stack[s + 1]);
+                                let next = self.play(pos, mv, ply);
+                                let more = [1, hope, reach, hist, best_score, static_eval, eval, seen as i32];
+                                self.ask(pos, Ask { kind: ask::HOPE, weight, next: Some(&next), depth: deep, ply, cut_node, beta: alpha + 1, entry, more: &more });
+                                (self.stack[s], self.stack[s + 1]) = kept;
+                            }
+                        }
                         if hope <= alpha {
                             // The moves still to come have less history,
                             // unless this one was put before them for
@@ -3669,6 +3680,17 @@ impl Worker {
                             margin = margin.max(0);
                         }
                         let hope = static_eval + margin + SEE_VALUE[victim(pos, mv)];
+                        if self.count.on && !pv_node && !testing && (hope - alpha).abs() < 200 {
+                            let deep = (reach / PLY).max(1);
+                            let weight = self.draw(ask::HOPE, deep);
+                            if weight > 0.0 {
+                                let kept = (self.stack[s], self.stack[s + 1]);
+                                let next = self.play(pos, mv, ply);
+                                let more = [0, hope, reach, hist, best_score, static_eval, eval, seen as i32];
+                                self.ask(pos, Ask { kind: ask::HOPE, weight, next: Some(&next), depth: deep, ply, cut_node, beta: alpha + 1, entry, more: &more });
+                                (self.stack[s], self.stack[s + 1]) = kept;
+                            }
+                        }
                         if hope <= alpha {
                             rule = HOPELESS_CAPTURE;
                         }

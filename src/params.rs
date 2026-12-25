@@ -1094,6 +1094,62 @@ params! {
     // where games are played to their end.
     // (Like idea: Reckless, PlentyChess, Alexandria.)
     f_r2_mated_beta = 0, 0, 1;
+    // ----- The third night: what of either side stands attacked (area h, `menace.rs`) -----
+    // A piece hangs if something cheaper attacks it, or if it is attacked and
+    // guarded by nothing. Counted in games of our own at a million nodes a move, on
+    // 13 million late looks. The ratios: how often such a look beats alpha beside
+    // others looked at as deep, in the same kind of node, with as good a history and
+    // as good an evaluation after the move.
+    // A ply less for a late quiet that leaves a piece hanging, or takes its only
+    // guard or its cover away, and neither checks nor attacks anything for it: a
+    // sixth of the late quiets, ratio 0.16.
+    f_h3_leaves = 0, 0, 1;
+    // Half a ply back for a late quiet after which nothing hangs any more: the
+    // piece goes, is guarded, or the line is shut. Ratio 1.63.
+    f_h3_answers = 0, 0, 1;
+    // Half a ply back for a late quiet that attacks a piece nothing guards, from
+    // where it does not hang itself. Ratio 1.58.
+    f_h3_strikes = 0, 0, 1;
+    // A pair, both bold. With at most four plies to go a quiet that leaves a piece
+    // hanging for nothing is not searched: at the last ply 1.2% of them beat alpha,
+    // of the other quiets there 10%.
+    f_h3_out = 0, 0, 1;
+    // Past the count of late quiets, up to three times the count, those that answer
+    // a threat or make one are searched all the same: 5% of what the count leaves
+    // out, and 17% of the good moves among it.
+    f_h3_in = 0, 0, 1;
+    // Quiets that left a piece hanging do not use up the count of late quiets:
+    // they say nothing of those still to come.
+    f_h3_count = 0, 0, 1;
+    // A pair. Reverse futility asks a third less of a lead where a piece of theirs
+    // still stands attacked by something cheaper after their move, and none of ours
+    // hangs: the cuts that adds are wrong in 0.9%, all of today's in 2.0%.
+    f_h3_lead_prey = 0, 0, 1;
+    // Half as much again where one of ours hangs and none of theirs does: of the
+    // cuts by so little 3.8% are wrong.
+    f_h3_lead_hung = 0, 0, 1;
+    // The same reply has refuted two moves running: a quarter ply less for a late
+    // move that lets it stand (half after four), a quarter back for one that
+    // deals with it. Ratios 0.77 and 1.47.
+    f_h3_same_reply = 0, 0, 1;
+    // Three quarters of a ply back for late moves where passing lost at least 50,
+    // but for those that do nothing about the reply: one in five beats alpha.
+    f_h3_passed = 0, 0, 1;
+    // Bold. Quiets that leave a piece hanging for nothing wait behind the others, by
+    // the price of a knight: where a quiet cuts and a piece hung, 48% of those tried
+    // before it left it there, of the cutting ones 14%.
+    f_h3_order = 0, 0, 1;
+    // A late capture that leaves another piece hanging: three quarters of a ply
+    // less; one after which nothing hangs, and that holds in the exchange: half back.
+    // Ratios 0.65 and 1.66.
+    f_h3_capture = 0, 0, 1;
+    // A quiet that failed is not blamed if it left a piece hanging: it failed for
+    // that, and may be good where nothing hangs.
+    f_h3_blame = 0, 0, 1;
+    // Three quarters of a ply less for a late quiet that loses the mover in the
+    // exchange, however deep. Ratio 0.31, and a fifth of the late quiets from depth
+    // 8 on. (That such moves deserve less is an old, common idea.)
+    f_h3_gives = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

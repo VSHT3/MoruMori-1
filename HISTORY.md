@@ -126,8 +126,9 @@ builds. The finished version against 0.3.0: [[FINAL]].
   full weight, with 10% for the game's result.
   - **In games,** node clock: **+14.7 +/- 5.0** against `pp1024g8s` at 10+0.1
     (4,000 games, Ptnml [5, 324, 1177, 485, 9], both in the engine `31280db`),
-    and [[NETES]] against `pp1024g8ds` at 60+0.6, both in the search of this
-    version (2,040 games, run 51723932267).
+    and level with `pp1024g8ds` at 60+0.6, both in the search of this version:
+    +0.5 +/- 5.9 (2,040 games, Ptnml [0, 155, 707, 158, 0], run 51723932267).
+    We had said before that match that at or above zero the newer one goes in.
   - Two came before it. All three were trained from scratch, none out of another.
     - `pp1024g8s` brought the new inputs and learned from the 6.72B older
       positions. Against the network of 0.3.0, node clock: +16.5 +/- 5.0 at

@@ -278,7 +278,10 @@ def summarize(a):
             build = white if white in ("cand", "ctrl") else black
             opp = black if build == white else white
             s = stats.setdefault(build, {}).setdefault(opp, {"w": 0, "l": 0, "d": 0, "time_losses": 0,
-                                                              "opp_time_losses": 0, "terminations": {}})
+                                                              "opp_time_losses": 0, "terminations": {}, "openings": {}})
+            fen = tag.get("FEN", "")
+            points = 0.5 if result == "1/2-1/2" else float((result == "1-0") == (white == build))
+            s["openings"][fen] = s["openings"].get(fen, 0) + points
             if result == "1/2-1/2":
                 s["d"] += 1
             elif (result == "1-0") == (white == build):
@@ -355,6 +358,41 @@ def print_table(rows):
             print(f"about {e[0]:.0f} +/- {e[1]:.0f} on the scale of the CCRL {label} list ({total} games, local estimate)")
 
 
+T95 = {2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365}  # Student's t by degrees of freedom
+
+
+def spread(rows, column):
+    """(margin, lowest, highest) of the rating by how far the opponents, each
+    asked alone, disagree. The margin of `estimate` is the luck of the games;
+    this one also holds that a build does better against some engines than
+    against others, and that their own ratings are not exact."""
+    each = [e[0] for e in (estimate([r], column) for r in rows) if e]
+    df = len(each) - 1
+    if df not in T95:
+        return None
+    mean = sum(each) / len(each)
+    return T95[df] * math.sqrt(sum((x - mean) ** 2 for x in each) / df / len(each)), min(each), max(each)
+
+
+def paired_margin(shards):
+    """Margin of cand - ctrl in Elo. Both met the same opponents on the same
+    openings, so an opening, over all opponents, is one observation."""
+    diffs, points = {}, []
+    for s in shards:
+        cand, ctrl = s["results"].get("cand", {}), s["results"].get("ctrl", {})
+        for opp in cand.keys() & ctrl.keys():
+            c, k = cand[opp].get("openings", {}), ctrl[opp].get("openings", {})
+            for fen in c.keys() & k.keys():
+                diffs.setdefault((s["run_id"], fen), []).append((c[fen] - k[fen]) / 2)
+                points.append((c[fen] + k[fen]) / 4)
+    if len(diffs) < 30:  # a run from before the openings were kept
+        return None
+    rows = [sum(v) / len(v) for v in diffs.values()]
+    mean, score = sum(rows) / len(rows), sum(points) / len(points)
+    error = math.sqrt(sum((x - mean) ** 2 for x in rows)) / len(rows)
+    return 1.96 * error * 400 / math.log(10) / (score * (1 - score))
+
+
 # Local side.
 
 def dispatch(a):
@@ -399,6 +437,8 @@ def dispatch(a):
 
 
 def combine(a):
+    if len(set(map(str, a.run_ids))) < len(a.run_ids):
+        sys.exit("a run is named twice")
     shards = []
     for run in a.run_ids:
         with tempfile.TemporaryDirectory() as tmp:
@@ -420,6 +460,9 @@ def combine(a):
     builds = ["cand", "ctrl"] if first["ctrl"] else ["cand"]
     if len({s["ctrl"] is None for s in shards}) > 1:
         sys.exit("runs with and without a control are not added up")
+    if len({(s["tc"], s.get("overhead", 100), s["cand"]["sha"], s["cand"]["net"],
+             s["ctrl"] and (s["ctrl"]["sha"], s["ctrl"]["net"])) for s in shards}) > 1:
+        sys.exit("runs of different builds, networks, clocks or move overheads are not added up")
     expected_shards = sum({s["run_id"]: s["shards"] for s in shards}.values())
     books = {(s["run_id"], s["book_sha256"]) for s in shards}
     print(f"{first['name']}: cand {first['cand']['ref']} ({first['cand']['sha'][:10]}, net {first['cand']['net']}) " +
@@ -458,6 +501,10 @@ def combine(a):
             print(f"  against {name}: {w} wins, {l} losses, {d} draws")
         print()
         print_table(rows)
+        apart = [(label, spread(rows, column)) for label, column in (("Blitz", 1), ("40/15", 2))]
+        if all(s for _, s in apart):
+            print("these margins are the luck of the games alone; by how far the opponents disagree: "
+                  + ", ".join(f"{label} +/- {s[0]:.0f} ({s[1]:.0f} to {s[2]:.0f})" for label, s in apart))
         games = sum(sum(r[3:]) for r in rows)
         points = sum(r[3] + r[5] / 2 for r in rows)
         if games:
@@ -470,10 +517,10 @@ def combine(a):
         c, k = ratings["cand"][label], ratings["ctrl"][label]
         if c and k:
             diff = c[0] - k[0]
-            # Each margin alone; the shared openings and opponents make the
-            # true margin of the difference smaller than this.
-            margin = math.hypot(c[1], k[1])
-            print(f"cand - ctrl on the {label} scale: {diff:+.0f} +/- {margin:.0f} (unpaired margin)")
+            # Without the openings only each margin alone: 35 to 50% too wide.
+            margin = paired_margin(shards)
+            print(f"cand - ctrl on the {label} scale: {diff:+.0f} +/- "
+                  + (f"{margin:.0f} (by opening)" if margin else f"{math.hypot(c[1], k[1]):.0f} (unpaired margin)"))
             if label == "Blitz" and first["set"] in ANCHOR:
                 print(f"anchored: {ANCHOR[first['set']]} + ({diff:+.0f}) = {ANCHOR[first['set']] + diff:.0f} "
                       f"on the Blitz scale (0.2.7 measured {ANCHOR[first['set']]} against set a)")

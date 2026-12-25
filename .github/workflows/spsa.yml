@@ -48,13 +48,13 @@ on:
       exclude:
         description: Constants left at their values (space-separated)
         required: false
-        default: "tm_soft tm_stability tm_nodes"
+        default: "tm_soft tm_share tm_travel"
       flip:
         description: "Play a factorial of the switches (f_*, 0 or 1, now 0) instead (scripts/factorial.py): chance that a switch differs between the sides"
         required: false
         default: ""
       switches:
-        description: "Factorial: further options, --on f_a,f_b --out-of-play f_c,f_d --real-clock"
+        description: "Factorial: further options, --on f_a,f_b --out-of-play f_c,f_d --real-clock --threads N"
         required: false
         default: ""
       book:
@@ -96,6 +96,7 @@ jobs:
         run: |
           [[ $BOOK =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "book must be the name of a file in books/, without .epd"; exit 1; }
           [[ -s books/$BOOK.epd ]] || { echo "there is no books/$BOOK.epd at the ref this workflow runs from"; exit 1; }
+          [[ $BOOK != *-frc-* ]] || { echo "the tuner plays standard chess: $BOOK is for Chess960"; exit 1; }
           [[ $CHAINS =~ ^[1-9][0-9]*$ && $CHAINS -le 256 ]] || { echo "chains must be 1..256"; exit 1; }
           [[ $GAMES =~ ^[1-9][0-9]*$ ]] || { echo "games must be a positive integer"; exit 1; }
           [[ $TC =~ ^[0-9.]+\+[0-9.]*[1-9][0-9.]*$ ]] || { echo "tc must be seconds+increment, increment > 0"; exit 1; }
@@ -105,7 +106,7 @@ jobs:
           [[ $MINUTES =~ ^[1-9][0-9]*$ && $MINUTES -le 340 ]] || { echo "minutes must be 1..340"; exit 1; }
           [[ $EXCLUDE =~ ^[a-z0-9_\ ]*$ ]] || { echo "exclude: names of constants only"; exit 1; }
           [[ -z $FLIP || $FLIP =~ ^(1|0?\.[0-9]+)$ ]] || { echo "flip must be above 0 and at most 1"; exit 1; }
-          [[ $SWITCHES =~ ^((--on|--out-of-play)\ [a-z0-9_,]+\ ?|--real-clock\ ?)*$ ]] || { echo "switches: --real-clock, --on or --out-of-play and names"; exit 1; }
+          [[ $SWITCHES =~ ^((--on|--out-of-play)\ [a-z0-9_,]+\ ?|--threads\ [1-9][0-9]*\ ?|--real-clock\ ?)*$ ]] || { echo "switches: --real-clock, --threads N, --on or --out-of-play and names"; exit 1; }
           echo "chains=$(seq -s, 0 $((CHAINS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
 
   chain:

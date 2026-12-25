@@ -24,12 +24,17 @@ run it yourself you need Node.js: `cd galaxy && npm start`.
 
 ## How good is it?
 
-Version 0.3.1 played 2,040 games against 0.3.0, one minute a game and 0.6 seconds
-more for each move. It won 633, drew 966 and lost 441. That is about **33 Elo
-stronger**, give or take 6.
+Version 0.3.2 played TODO(final) games against 0.3.1, one minute a game and 0.6
+seconds more for each move. It won TODO(final), drew TODO(final) and lost
+TODO(final). That is about **TODO(final) Elo stronger**, give or take TODO(final).
 
-It also played 2,744 games against 16 engines from the CCRL lists, some of the
-strongest among them. The answer depends on who sits on the other side:
+What changed: 0.3.1 often had time left when a game was over, and 0.3.2 plans its
+clock better. It also has six new rules for which moves to look at and how far. The
+network is the same.
+
+0.3.2 has not played other engines yet, but 0.3.1 has: 2,744 games against 16
+engines from the CCRL lists, some of the strongest among them. The answer depends on
+who sits on the other side:
 
 | Opponents | Games | Won, drawn, lost | On the CCRL Blitz scale |
 |---|---|---|---|
@@ -38,22 +43,14 @@ strongest among them. The answer depends on who sits on the other side:
 | Four a bit weaker: RubiChess, Stockfish 12, Seer, Koivisto | 704 | 278, 377, 49 | about **3774** |
 
 Each number can be off by 11 to 17 points. They are our own estimates: CCRL has
-not tested this version yet. On 24 December 2026 its 40/15 list had our version
+tested neither version yet. On 24 December 2026 its 40/15 list had our version
 0.2.7 at 3527, give or take 35.
 
-An early build of 0.3.1 was hardly stronger than 0.3.0. In 2,000 games it won 571,
-drew 886 and lost 543.
+The step before was larger: 0.3.1 was about 33 Elo stronger than 0.3.0, give or
+take 6 (2,040 games). [HISTORY.md](HISTORY.md) says what each version changed.
 
-After that we changed how the engine searches: 36 changes to its rules, chosen
-by 32,202 games, and 25 new numbers found by tuning. The changed engine played
-1,060 games against the one without them and scored 52.5%. We ended that match as
-soon as it passed our test, so the real gain is probably a little smaller.
-
-The last change is a newer network, which has also learned from games of version
-0.3.0. In 4,000 fast games it scored 52.1% against the one in those early builds.
-
-New is also how well it works with chess apps: it can show several lines, think
-while it is your turn, and cope with slow apps.
+In a chess app the engine can show several lines, think while it is your turn, and
+cope with apps that are slow. [Where it runs](docs/platforms.md)
 
 ## Play against it
 

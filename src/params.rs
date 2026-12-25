@@ -951,13 +951,13 @@ params! {
     // from positions of our own searches played out by the engine against itself,
     // half-way between the ends of principal variations and nodes from anywhere.
     // In pawn endings (pawns on both sides) 0.70: 0.49 +/- 0.06 and 0.95 +/- 0.06.
-    f_w_pawns = 0, 0, 1;
+    f_w_pawns = 1, 0, 1;
     // With a pawn of either side a step from promotion 0.84: 0.77 +/- 0.03 and
     // 0.92 +/- 0.06.
-    f_w_seventh = 0, 0, 1;
+    f_w_seventh = 1, 0, 1;
     // With bishops and knights only, on both sides and more than two, 1.13: 1.17
     // +/- 0.06 and 1.09 +/- 0.09; with `f_e_lead` on it is still 1.16 and 1.08.
-    f_w_minors = 0, 0, 1;
+    f_w_minors = 1, 0, 1;
     // ----- Variants after the first night: the best rules taken further -----
     // As `f_t_near_hash` in quiescence, but up to 20 centipawns from the window
     // (first: 10), ...

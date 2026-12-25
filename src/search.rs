@@ -463,11 +463,7 @@ pub struct Worker {
     root_reply: Vec<(Move, i32)>,
     /// Iterations the best root move has stood since it last changed.
     calm: i32,
-    /// By root move: the nodes it took of late, those of an iteration counting
-    /// half as much in each later one (`f_r3_rival`, `f_r3_by_effort`).
-    fresh: Vec<u64>,
-    fresh_sum: u64,
-    /// The root move beside the best one that took the most of them.
+    /// The root move that took the most nodes beside the best one (`f_r3_rival`).
     rival: Move,
     /// The first root move of this look has come out below the window.
     leader_fell: bool,
@@ -1635,8 +1631,6 @@ impl Worker {
             root_nodes: vec![0; 4096],
             root_reply: vec![(Move::NONE, 0); 4096],
             calm: 0,
-            fresh: vec![0; 4096],
-            fresh_sum: 0,
             rival: Move::NONE,
             leader_fell: false,
             open_above: false,
@@ -3803,10 +3797,10 @@ impl Worker {
                 spared += eff_short() * f_x_terms() * ((alpha - best_score).clamp(0, 256) - SHORT) / 128;
                 if root {
                     spared += eff_settled() * f_x_terms() * (self.settled.min(16) - 8) / 8;
-                    if f_r3_by_effort() != 0 && depth >= 8 && self.fresh_sum > 0 {
-                        // Doublings above 1/128 of the nodes of late.
-                        let share = (self.fresh[mv.from_to()].max(1) as f32 * 128.0 / self.fresh_sum as f32).log2();
-                        spared -= (200.0 * share.clamp(-4.0, 6.0)) as i32;
+                    if f_r3_by_effort() != 0 && depth >= 8 {
+                        // Doublings above 1/128 of all nodes.
+                        let share = (self.root_nodes[mv.from_to()].max(1) as f32 * 128.0 / self.nodes as f32).log2();
+                        spared -= (200.0 * share.clamp(-2.0, 6.0)) as i32;
                     }
                     if f_r3_leader_fell() != 0 && self.leader_fell {
                         spared -= PLY;
@@ -4113,9 +4107,6 @@ impl Worker {
             }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
-                if f_r3_rival() | f_r3_by_effort() != 0 && !partial {
-                    self.fresh[mv.from_to()] += self.nodes - nodes_before;
-                }
                 self.leader_fell |= seen == 1 && score <= alpha;
                 if f_rroot_reply() | f_rroot_reply_known() != 0 {
                     let reply = if score > alpha { Move::NONE } else { self.probe(&next, 1).map_or(Move::NONE, |e| e.mv) };
@@ -4574,9 +4565,7 @@ impl Worker {
         for &mv in legal.as_slice() {
             self.root_nodes[mv.from_to()] = 0;
             self.root_reply[mv.from_to()] = (Move::NONE, 0);
-            self.fresh[mv.from_to()] = 0;
         }
-        self.fresh_sum = 0;
         self.rival = Move::NONE;
         self.open_above = false;
         self.drift = 0;
@@ -4643,6 +4632,9 @@ impl Worker {
         {
             begin = (e.depth - 2).min(max_depth);
             (self.root_best, result.best, result.score) = (e.mv, e.mv, e.score);
+            // They count as iterations through which this move and score stood.
+            (prev_best, self.settled, self.calm) = (e.mv, begin - 1, begin - 1);
+            recent = [e.score; 16];
         }
         let resumed = result.score;
         // One iteration is to be left out (`f_r3_stride`).
@@ -4656,18 +4648,9 @@ impl Worker {
                 continue;
             }
             self.root_depth = depth;
-            if f_r3_rival() | f_r3_by_effort() != 0 {
-                self.fresh_sum = 0;
-                self.rival = Move::NONE;
-                let mut most = 0;
-                for &mv in legal.as_slice() {
-                    let took = &mut self.fresh[mv.from_to()];
-                    *took /= 2;
-                    self.fresh_sum += *took;
-                    if *took > most && mv != result.best {
-                        (most, self.rival) = (*took, mv);
-                    }
-                }
+            if f_r3_rival() != 0 {
+                let others = legal.as_slice().iter().copied().filter(|&m| m != result.best && self.root_nodes[m.from_to()] > 0);
+                self.rival = others.max_by_key(|m| self.root_nodes[m.from_to()]).unwrap_or(Move::NONE);
             }
             if f_g_low() != 0 {
                 for e in &mut self.hist.low {

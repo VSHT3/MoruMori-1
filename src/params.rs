@@ -1094,64 +1094,65 @@ params! {
     // where games are played to their end.
     // (Like idea: Reckless, PlentyChess, Alexandria.)
     f_r2_mated_beta = 0, 0, 1;
-    // ----- The root and the time (counted on 1,075 searches of our own games at
-    // 20+0.2, a million nodes a second; iterations from the tenth on) -----
-    // The first move takes 84% of the nodes and is replaced in 3 to 6% of the
-    // iterations, in 1 to 2% once it has stood for eight.
+    // ----- The root and the time -----
+    // Counted on 1,640 searches of our own games, 562 at 60+0.6 and the rest at
+    // 20+0.2, a million nodes a second, from the tenth iteration on. The first move
+    // takes 83 to 87% of the nodes and is replaced in 3 to 6% of the iterations, in
+    // 1 to 2% once it has stood for eight.
     // A score above the window ends the iteration if the best move is still the
-    // same (not twice in a row): that happens in 15 to 28% of them, the rest of
-    // such an iteration costs 11 to 17% of all nodes, changes the move in 2 to 3%
-    // of the cases, and tells no more of the next score than the bound did.
+    // same (not twice in a row). That is so in 15 to 28% of them; the rest of such
+    // an iteration costs 10 to 17% of all nodes, changes the move in 2 to 3%, and
+    // tells no more of the next score than the bound did.
     f_r3_high_ends = 0, 0, 1;
-    // A search begins two plies below the depth the hash table still holds for
-    // its root (98% of searches): the iterations before that take 13% of the nodes.
+    // A search begins two plies below the depth the hash table still holds for its
+    // root, not at one: the iterations left out took 13 to 15% of the nodes.
     f_r3_resume = 0, 0, 1;
-    // The second place at the root, never reduced, goes to the move that took the
-    // most nodes of late beside the best one: that is the next best move in 54 to
-    // 57% of the changes, today's second in 33%. (Silences `f_rroot_displaced` and
-    // its repair, whose move it is in 39 to 45%.)
+    // The second place at the root, which is never reduced, goes to the move that
+    // took the most nodes beside the best one: in 57% of the changes it is the next
+    // best, the move that stands second today in 32 to 35%. (Goes before the move
+    // of `f_rroot_displaced` and its repair, the next best in 39 to 47%.)
     f_r3_rival = 0, 0, 1;
-    // A late root move is spared a fifth of a ply less for every doubling of its
-    // share of the late nodes above 1/128, and more below: with the share doubles
-    // the chance that it is the next best. (`f_r_contested` knows one step of all
-    // nodes, `f_n_root_effort` orders by them.)
+    // A late root move gets a fifth of a ply back for every doubling of its share
+    // of the nodes above 1/128: with the share doubles the chance that it is the
+    // next best, from 0.1 to 13%. Below 1/256 all are alike and lose two fifths.
+    // (`f_r_contested` knows one step, `f_n_root_effort` orders the quiets.)
     f_r3_by_effort = 0, 0, 1;
     // The first root move has just come out below the window: the late ones of the
-    // same look get a ply back. One of them then reaches it in 9%, else in 2 to 3%.
-    // (`f_r_rescue` gives it in the looks after that one.)
+    // same look get a ply back. One of them reaches the window in 9 to 10%, else a
+    // change comes in 1 to 3%. (`f_r_rescue` helps in the looks after that one.)
     f_r3_leader_fell = 0, 0, 1;
     // A best root move that has stood for eight iterations is searched a ply less
-    // deep, all others as before: 48% of all nodes go to it there. (`f_rroot_calm`
-    // takes depth from the others instead.)
+    // deep and the others as before: half of all nodes go to it there, and only
+    // the others can change the answer. (`f_rroot_calm` takes from the others.)
     f_r3_stands = 0, 0, 1;
     // After an iteration that met its score in the first window, with a best move
-    // that has stood for six, the next depth is left out: it changes the move in
-    // 1.0 to 2.0%, and 60% of the iterations are such.
+    // that has stood for six, the next depth is left out: it would change the move
+    // in 1 to 2%, and 43 to 62% of the iterations are such.
     f_r3_stride = 0, 0, 1;
     // The half-width of the first window follows the score: 4 centipawns and the
-    // mean of its last four changes (9 today): three in four changes are within.
+    // mean of its last four changes, for 9. That holds 68 to 83% of the next
+    // scores, today's 70 to 86%, with a window that is narrower on the whole.
     f_r3_width = 0, 0, 1;
     // The look after a score below the window is a ply shallower, as the one after
-    // a score above it is today: it costs 13 to 19% of all nodes, 1.4 to 1.8 times
-    // as much a case, and the score is back above the bound in 60%.
+    // a score above it is today: those looks cost 13 to 21% of all nodes, 1.4 to
+    // 1.8 times as much a case, and in 60 to 63% the score comes back.
     f_r3_low_shallow = 0, 0, 1;
     // A root move that is about to take over is searched a ply deeper before it
-    // does: 11 to 17% of new best moves are gone again an iteration later.
+    // does: 11 to 18% of new best moves are gone again an iteration later.
     f_r3_sure = 0, 0, 1;
-    // The from-to history forgets by the nodes of the search it comes from, not
-    // the same after each: they are 0.34 to 1.8 times (p10, p90) the mean of the
-    // four searches before.
+    // The from-to history forgets by the nodes of the search that is over, not the
+    // same after each: they are 0.3 to 2.5 times (p10, p90) the mean of the four
+    // searches before.
     f_r3_age_by_work = 0, 0, 1;
     // Clock: with the time used up, a score above the window is an end too if the
     // best move is the same: 14 to 34% of the searches, 3 to 5% of the time.
     f_r3_stop_high = 0, 0, 1;
-    // Clock: an iteration begun after 0.7 of the time is the last in half of the
-    // cases and more: it searches the best move a ply less deep than the others,
-    // for only they can still change the answer.
+    // Clock: an iteration begun after 0.7 of the time is the last in two of three
+    // cases. It searches the best move a ply less deep, the others as before.
     f_r3_last_asks = 0, 0, 1;
-    // Clock: a score that has not moved by a centipawn for six iterations wins 42%
-    // less time than one that moved by one: 13 to 16% of searches, 5% of the time;
-    // three times the nodes changed the move in 2 of 134.
+    // Clock: a score that is the same after six iterations wins 42% less time than
+    // one that moved by a centipawn: 13 to 16% of the searches, 5 to 7% of the
+    // time, and three times the nodes changed the move in 2 of 134.
     f_r3_still = 0, 0, 1;
 }
 

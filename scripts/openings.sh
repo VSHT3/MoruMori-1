@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prints the path of the opening book for the match scripts, making it first
 # if needed. OPENINGS picks it: v1 (default here), v2, v3, v4 (default of
-# scripts/sprt.sh), or the path of an EPD
+# scripts/sprt.sh), frc (Chess960), or the path of an EPD
 # file we generated (absolute, or relative to the repository root), so that
 # every test can play one fixed book.
 set -euo pipefail
@@ -18,6 +18,15 @@ case "${OPENINGS:-v1}" in
     # fewest games (EXPERIMENTS.md, "Opening book v4"). Made 2026-12-17 with
     # `openings2 count 8192 min 40 margin 75 nodes 30000`, bench 1066889.
     printf '%s\n' "$PWD/books/MoruMori-v4.epd"
+    exit 0
+    ;;
+  frc)
+    # The same for Chess960 (fastchess -variant fischerandom): one of the 960
+    # starts drawn at random, one random move of each side, and kept if
+    # neither side leads by more than 60 cp after a 10,000-node search. All
+    # 8,192 differ. Made 2026-12-25 from seed 1 with `fischer_start` of
+    # src/datagen.rs (branch data/frc), bench 1389273.
+    printf '%s\n' "$PWD/books/MoruMori-frc-v1.epd"
     exit 0
     ;;
   v2 | v3)
@@ -42,7 +51,7 @@ case "${OPENINGS:-v1}" in
   *)
     book=$OPENINGS
     [[ -f $book && -r $book && -s $book ]] || {
-      echo "OPENINGS must be v1, v2, v3, v4 or a readable nonempty EPD file: $book" >&2
+      echo "OPENINGS must be v1, v2, v3, v4, frc or a readable nonempty EPD file: $book" >&2
       exit 2
     }
     [[ $book == /* ]] || book="$PWD/$book"

@@ -1097,8 +1097,8 @@ params! {
     // ----- What stands beside the network (EvalAuthor) -----
     // Counted on nodes drawn from the searches of our own games: the evaluation of
     // each against a search of its own of 20,000 to 25,000 nodes with empty tables.
-    // "Error" is the squared error in expected score; the corrections of 0.3.1 take
-    // 7.3% off it where nothing can be won at once. What they learn from:
+    // "Error" is the squared error in expected score; our corrections take
+    // 7.0% off it where nothing can be won at once (80 games, 22,478 nodes). What they learn from:
     // A capture that was best says little of the pieces and pawns that stand there, but
     // not nothing: its result teaches the corrections a quarter. (Off: nothing.)
     f_v3_capture = 0, 0, 1;

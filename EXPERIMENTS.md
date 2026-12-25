@@ -1775,10 +1775,11 @@ marked *uncertain*.
   - The proof of a fail low goes: 41% of the dropped looks stand at nodes that are 75 behind already. Left with one quiet or none were 12% of those nodes at depth 9 and more, with the rule 66%.
   - The bound goes: in 14 to 22% of the fail-low nodes with a dropped look the score was such a look's; without it the best quiet left lies 25 to 38 lower in the middle (captures were not recorded).
   - Never counted, though the rule acts there: the principal variation, and the test of the hash move against the others.
-- Still to be played: the looks added alone, nothing dropped, asks free of charge as here ("free-asks"). It says whether the dropping did it. Result: open.
+- **The looks added alone, played** ("free-asks", `f_c3_ask_all` only: from depth 3 on every quiet left out is asked and searched if near alpha, nothing dropped): e52c74c against 5139ee5, 400,000 nodes a move, Hash 64, book v4, 1,500 games: 411 wins, 362 losses, 727 draws, **+11.4 +/- 8.3 Elo**, Ptnml [3, 130, 437, 175, 5]. Under the +15 written before it. The asks were free in nodes but not in time: 0.869 of the speed, about -13 Elo at 60+0.6 at today's price, so on a clock nothing is left.
+- So adding looks wins a little and the four uses together lose 34: the harm is in the other three, most likely the dropping. That one alone was not played.
 - Verdict: rejected, all trained and untrained forms by count, their ceiling in games.
 - Code: tool `exp/glance`, ceiling `exp/free-forecast` and `exp/free-forecast-on`, the rule without a forecast `exp/known-forecast` ad0eac4.
-- To extend: not by dropping. If "free-asks" wins clearly, an output trained together with the network that only adds looks.
+- To extend: not by dropping, and not by asking everywhere. What is left is asking a chosen few: `f_c3_glance`, `f_c3_glance_main`, `f_a3_ask_network` and `f_m3_near_safe` do that in the third round.
 
 ### The refit of the quiet tables read again: a look is missing, not a weight (`rules/three-refit`, 2026-12-25)
 

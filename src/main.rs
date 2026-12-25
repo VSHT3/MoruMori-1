@@ -79,6 +79,7 @@ fn main() {
         Some("relabel") => relabel::run(&args[1..]),
         Some("moveruler") => moveruler::run(&args[1..]),
         Some("movepairs") => moveruler::pairs(&args[1..]),
+        Some("calm") => moveruler::calm(&args[1..]),
         Some("review") => {
             if let Err(e) = review::run(&args[1..]) {
                 eprintln!("{e}");

@@ -227,3 +227,22 @@ pub fn pairs(args: &[String]) {
     std::fs::write(format!("{output}.roots"), &heads).expect("cannot write");
     println!("movepairs: {kept} positions, {} moves, {foreign} moves gave check or were not found", out.len() / 40);
 }
+
+/// Which moves of a file leave a position where nothing is to be taken: one
+/// byte for each, 1 if the best answer of a search of one ply is quiet.
+pub fn calm(args: &[String]) {
+    let data = std::fs::read(&args[0]).expect("cannot read the moves");
+    let mut worker = Worker::new(0, Shared::new(1, 1));
+    let flags: Vec<u8> = data
+        .chunks_exact(40)
+        .map(|r| {
+            let pos = record_position(&r[..RECORD_SIZE], ALL_RIGHTS);
+            worker.keys.clear();
+            worker.sh.stop.store(false, Relaxed);
+            worker.sh.tt.new_search();
+            let limits = Limits { depth: Some(1), silent: true, ..Limits::default() };
+            !worker.iterate(&pos, &limits).best.is_noisy() as u8
+        })
+        .collect();
+    std::fs::write(format!("{}.calm", args[0]), flags).expect("cannot write");
+}

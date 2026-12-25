@@ -360,6 +360,12 @@ struct Stack {
     static_eval: i32,
     /// The same without the corrections (`f_reval_swing` only).
     plain_eval: i32,
+    /// The network's own number (`f_v3_slide`), the correction as it was read
+    /// (`f_v3_handed`), and what the hash table knew beyond both
+    /// (`f_v3_remembered`), where `static_eval` is known.
+    raw_eval: i32,
+    correction: i32,
+    known: i32,
     mv: Move,
     excluded: Move,
     killer: Move,
@@ -397,6 +403,9 @@ struct Stack {
 const EMPTY_STACK: Stack = Stack {
     static_eval: NO_SCORE,
     plain_eval: 0,
+    raw_eval: 0,
+    correction: 0,
+    known: 0,
     mv: Move::NONE,
     excluded: Move::NONE,
     killer: Move::NONE,
@@ -717,6 +726,20 @@ fn pawn_hits(pos: &Position, by: usize) -> u64 {
 #[inline(always)]
 fn locked_pairs(pos: &Position) -> u32 {
     (pos.piece_bb(WHITE, PAWN) << 8 & pos.piece_bb(BLACK, PAWN)).count_ones()
+}
+
+/// Hash of the rooks and queens: of all pieces, less that of the minor pieces
+/// and kings.
+#[inline(always)]
+fn heavy_hash(pos: &Position) -> u64 {
+    pos.nonpawn_hash[WHITE] ^ pos.nonpawn_hash[BLACK] ^ pos.minor_hash
+}
+
+/// How far the hash table moved an evaluation from `own` to `eval`: at most a
+/// pawn, and nothing where it knows a mate (`f_v3_remembered`).
+#[inline(always)]
+fn table_knew(eval: i32, own: i32) -> i32 {
+    if f_v3_remembered() == 0 || eval.abs() >= MATE_IN_MAX { 0 } else { (eval - own).clamp(-100, 100) }
 }
 
 /// The pawns of side `us` that no pawn of the other side can stop or take.
@@ -2049,6 +2072,9 @@ impl Worker {
                     + KIND_SEVENTH * f_w_seventh() as u32
                     + KIND_MINORS * f_w_minors() as u32;
                 value = resized(pos, value, asked);
+                if f_v3_few_men() != 0 && pos.occ().count_ones() <= 10 {
+                    value = (value * 6 / 5).clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1);
+                }
                 by_results(pos, value, f_e_tempo() != 0, f_e_exchange() != 0, f_e_lead() != 0)
             }
             None => eval::evaluate(pos),
@@ -2227,7 +2253,7 @@ impl Worker {
             slot(0, pos.pawn_hash as usize),
             slot(1, pos.nonpawn_hash[WHITE] as usize),
             slot(2, pos.nonpawn_hash[BLACK] as usize),
-            slot(3, pos.minor_hash as usize),
+            slot(3, if f_v3_heavy() != 0 { heavy_hash(pos) } else { pos.minor_hash } as usize),
             slot(4, pair(2)),
             slot(5, pair(4)),
         ]
@@ -2247,10 +2273,36 @@ impl Worker {
     #[inline(always)]
     fn correction(&self, pos: &Position, ply: usize) -> i32 {
         let [p, w, b, m, l, f] = self.corr_slots(pos, ply).map(|i| hist_entry(&self.hist.corr, i));
-        let minor = m * corr_minor() * (1 - f_z_corr_minor()) * (1 + 2 * f_t3_corr_minor());
+        let minor = m * if f_v3_heavy() != 0 { 2 * corr_minor() } else { corr_minor() * (1 - f_z_corr_minor()) * (1 + 2 * f_t3_corr_minor()) };
         let four = f * corr_moves4() * (1 - f_z_corr_four()) * (2 + f_x_corr_four_more()) / 2;
         let sum = (p * corr_pawn() + (w + b) * corr_nonpawn() + minor + l * corr_moves() + four) / 256 / CORR_GRAIN;
         if f_t3_corr_far() != 0 { sum + (sum - sum.clamp(-45, 45)) / 2 } else { sum }
+    }
+
+    /// `correction` as the search reads it at a node whose network says `raw`.
+    #[inline(always)]
+    fn read_correction(&self, pos: &Position, ply: usize, raw: i32) -> i32 {
+        let mut said = self.correction(pos, ply);
+        if f_v3_handed() != 0 && ply > 0 {
+            let before = &self.stack[ply + SS - 1];
+            if before.static_eval != NO_SCORE {
+                said = (3 * said - before.correction) / 4;
+            }
+        }
+        if f_v3_outward() != 0 {
+            said += said / 2 * (said * raw).signum();
+        }
+        said
+    }
+
+    /// What the hash table knew two plies before beyond the evaluation, a
+    /// quarter of it (`f_v3_remembered`).
+    #[inline(always)]
+    fn remembered(&self, ply: usize) -> i32 {
+        if f_v3_remembered() == 0 || ply < 2 || self.stack[ply + SS - 2].static_eval == NO_SCORE {
+            return 0;
+        }
+        self.stack[ply + SS - 2].known / 4
     }
 
     /// Static evaluation as the search uses it: faded as the fifty-move
@@ -2268,17 +2320,29 @@ impl Worker {
     }
 
     /// Teach every table a share of what was left of the error, `diff`, that
-    /// grows with the depth of the result.
-    fn learn_correction(&mut self, pos: &Position, ply: usize, diff: i32, depth: i32) {
+    /// grows with the depth of the result. `worth`, in 1/256, says how much of
+    /// a lesson it is.
+    fn learn_correction(&mut self, pos: &Position, ply: usize, diff: i32, depth: i32, worth: i32) {
         // Add up what is left of the error until it is gone. An entry only
         // leaks with the size of the step, the more the nearer it is to its
         // limit, so what was learned stays while nothing speaks against it.
-        let share = ((depth + 1) * corr_sum_gain() / 16).min(corr_sum_rate());
-        let step = diff.clamp(-128, 128) * CORR_GRAIN * share / 256;
+        let gain = if f_v3_few_fast() != 0 && pos.occ().count_ones() <= 12 { corr_sum_gain() * 3 / 2 } else { corr_sum_gain() };
+        let share = ((depth + 1) * gain / 16).min(corr_sum_rate());
+        let step = diff.clamp(-128, 128) * CORR_GRAIN * share / 256 * worth / 256;
         let limit = corr_limit() * CORR_GRAIN;
-        for slot in self.corr_slots(pos, ply) {
-            let e = &mut self.hist.corr[slot];
+        let teach = |e: &mut i16, step: i32| {
             *e = (*e as i32 + step - *e as i32 * step.abs() / limit).clamp(-limit, limit) as i16;
+        };
+        let slots = self.corr_slots(pos, ply);
+        for slot in slots {
+            teach(&mut self.hist.corr[slot], step);
+        }
+        if f_v3_both() != 0 {
+            // (The tables of pawns and of each side's pieces; the slots of the
+            // two sides to move lie `CORR_SIZE` apart.)
+            for slot in &slots[..3] {
+                teach(&mut self.hist.corr[slot ^ CORR_SIZE], -step / 2);
+            }
         }
     }
 
@@ -2482,7 +2546,7 @@ impl Worker {
                 raw
             }
         };
-        (-self.adjusted(next, raw, self.correction(next, ply + 1)), entry)
+        (-self.adjusted(next, raw, self.read_correction(next, ply + 1, raw)), entry)
     }
 
     /// Make `mv` at `ply`: the position after it, with the network, the stack
@@ -2707,7 +2771,7 @@ impl Worker {
                         && e.depth >= 2
                         && e.score - near <= alpha
                         && !(asked && self.hoped)
-                        && (e.depth >= 7 || e.eval == NO_SCORE || self.adjusted(pos, e.eval, self.correction(pos, ply)) < beta)
+                        && (e.depth >= 7 || e.eval == NO_SCORE || self.adjusted(pos, e.eval, self.read_correction(pos, ply, e.eval)) < beta)
                     {
                         return alpha;
                     }
@@ -2742,16 +2806,19 @@ impl Worker {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => self.evaluate(pos, ply),
             };
-            let correction = self.correction(pos, ply);
+            let correction = self.read_correction(pos, ply, raw_eval);
             doubt = correction.abs();
             let own_eval = self.adjusted(pos, raw_eval, correction);
             self.stack[ply + SS].static_eval = own_eval;
+            self.stack[ply + SS].correction = correction;
+            self.stack[ply + SS].raw_eval = raw_eval;
             let [two, one] = [2, 1].map(|back| self.stack[ply + SS - back].static_eval);
             let swing = if one == NO_SCORE { 0 } else { own_eval + one };
             let trend = if two == NO_SCORE { 0 } else { own_eval - two };
             let hope = 15 * (f_l3_expected() != 0 && !pv_node && ply == self.entered && self.hoped) as i32;
-            static_eval = own_eval - lean(swing, trend) + hope;
+            static_eval = own_eval - lean(swing, trend) + hope + self.remembered(ply);
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
+            self.stack[ply + SS].known = table_knew(best, static_eval);
             let up = &self.stack[ply + SS - 1];
             if f_t3_pat_place() != 0
                 && !pv_node
@@ -2972,7 +3039,7 @@ impl Worker {
             return false;
         }
         let raw = self.evaluate(pos, ply);
-        let now = self.adjusted(pos, raw, self.correction(pos, ply));
+        let now = self.adjusted(pos, raw, self.read_correction(pos, ply, raw));
         (now + previous.static_eval).abs() > 50
     }
 
@@ -3345,6 +3412,8 @@ impl Worker {
             }
         };
         let (raw_eval, static_eval, eval);
+        // The correction, and its size.
+        let mut said = 0;
         let mut doubt = 0;
         if in_check {
             raw_eval = NO_SCORE;
@@ -3354,7 +3423,8 @@ impl Worker {
             raw_eval = NO_SCORE;
             static_eval = self.stack[s].static_eval;
             eval = static_eval;
-            doubt = self.correction(pos, ply).abs();
+            said = self.read_correction(pos, ply, self.stack[s].raw_eval);
+            doubt = said.abs();
         } else {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
@@ -3366,10 +3436,13 @@ impl Worker {
                     raw
                 }
             };
-            let correction = self.correction(pos, ply);
+            let correction = self.read_correction(pos, ply, raw_eval);
+            said = correction;
             doubt = correction.abs();
             static_eval = self.adjusted(pos, raw_eval, correction);
             eval = estimate(static_eval);
+            self.stack[s].correction = correction;
+            self.stack[s].raw_eval = raw_eval;
             if f_reval_swing() != 0 {
                 self.stack[s].plain_eval = static_eval - correction;
             }
@@ -3417,11 +3490,15 @@ impl Worker {
         // What the tables learn from is the node's own evaluation.
         let own_eval = static_eval;
         let (static_eval, eval) = if !in_check {
-            let leaning = own_eval - lean(swing, trend);
+            let leaning = own_eval - lean(swing, trend) + self.remembered(ply);
             (leaning, estimate(leaning))
         } else {
             (static_eval, eval)
         };
+
+        if !testing && !in_check {
+            self.stack[s].known = table_knew(eval, static_eval);
+        }
 
         if f_g_killer() == 0 {
             self.stack[s + 1].killer = Move::NONE;
@@ -3488,7 +3565,7 @@ impl Worker {
                     - rfp_better() * improving as i32
                     - rfp_swing() * (swing > 0) as i32
                     + rfp_quiet() * (!tt_move.is_none() && !tt_move.is_noisy() && !hinted) as i32
-                    + rfp_doubt() * doubt_margin / 64
+                    + if f_v3_against() != 0 { 90 * (-said).max(0) / 64 } else { rfp_doubt() * doubt_margin / 64 }
                     - rfp_trend() * weak_terms() * (slope - RISE) / 128
                     + rfp_men() * weak_terms() * men(pos) * depth / 64
                     - rfp_place() * weak_terms() * place(previous.number) / 8;
@@ -3498,6 +3575,12 @@ impl Worker {
                     let to = previous.mv.to();
                     let ours = pos.pieces[PAWN] & pos.colors[pos.stm];
                     margin -= 40 * (pos.piece_on(to) % 6 != PAWN && pawn_attacks(pos.stm ^ 1, to) & ours != 0) as i32;
+                }
+                if f_v3_side() != 0 {
+                    margin -= raw_eval.clamp(-300, 300) / 6;
+                }
+                if f_v3_slide() != 0 && ply >= 2 && self.stack[s - 2].static_eval != NO_SCORE {
+                    margin -= (raw_eval - self.stack[s - 2].raw_eval).clamp(-60, 60) / 2;
                 }
                 if rfp_hung() * f_x_terms() != 0 {
                     margin += rfp_hung() * f_x_terms() * Danger::new(pos).threatened.count_ones().min(2) as i32;
@@ -3983,6 +4066,16 @@ impl Worker {
         node -= mark;
         node += eff_worse() * !improving as i32;
         node -= eff_trend() * (1 - f_z_trend()) * trend.clamp(-256, 256) / 128;
+        // (Whatever else has made more or less of the doubt, along the window
+        // nothing of it is left.)
+        let across = if static_eval > alpha { -said } else { said };
+        let doubt_depth = if f_v3_across() == 0 || in_check {
+            doubt_depth
+        } else if across < 0 {
+            0
+        } else {
+            doubt_depth + across.min(64)
+        };
         node -= eff_doubt() * doubt_depth / 32;
         if !in_check && alpha.abs() < MATE_IN_MAX {
             node += eff_behind() * (alpha - static_eval).clamp(-256, 512 * (1 - f_c_behind_even())) / 256;
@@ -4421,7 +4514,8 @@ impl Worker {
                 let near = reach <= prune_depth() * PLY;
                 if quiet {
                     if !in_check && !checks && near && alpha < MATE_IN_MAX {
-                        let hope = static_eval + acquainted + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt_margin / 64
+                        let hope = static_eval + acquainted + fut_base() + fut_mult() * reach / PLY
+                            + fut_doubt() * doubt_margin / 64 + 96 * f_v3_hope() * said / 64
                             + fut_trend() * f_x_terms() * slope / 128
                             + fut_men() * f_x_terms() * men(pos) / 8;
                         if hope <= alpha {
@@ -5511,10 +5605,21 @@ impl Worker {
             self.sh.tt.store(pos.table_key(), kept, best_score, raw_eval, vouched, bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.
+            // How much of a lesson the result is, in 1/256.
+            let quiet = !best_move.is_noisy() || f_reval_trade() != 0 && !best_move.is_promo() && !pos.see_ge(best_move, 1);
+            let mut worth = if quiet { 256 } else { 64 * f_v3_capture() };
+            if f_v3_left() != 0 && left_out && bound == BOUND_UPPER {
+                worth /= 2;
+            }
+            if f_v3_expected() != 0 && cut_node != (bound == BOUND_LOWER) {
+                worth /= 2;
+            }
+            if f_v3_tip() != 0 && depth < 2 {
+                worth = 0;
+            }
             if !in_check
                 && !(doubted && f_b_teach() != 0)
-                && (!best_move.is_noisy()
-                    || f_reval_trade() != 0 && !best_move.is_promo() && !pos.see_ge(best_move, 1))
+                && worth != 0
                 && !(bound == BOUND_LOWER && best_score <= own_eval)
                 && !(bound == BOUND_UPPER && best_score >= own_eval)
                 && best_score.abs() < MATE_IN_MAX
@@ -5523,7 +5628,7 @@ impl Worker {
                 // An exact score says how far off the evaluation was, a bound
                 // only at least how far: it teaches as if twice as deep.
                 let sure = f_n_corr_exact() != 0 && bound == BOUND_EXACT;
-                self.learn_correction(pos, ply, best_score - own_eval, if sure { 2 * depth } else { depth });
+                self.learn_correction(pos, ply, best_score - own_eval, if sure { 2 * depth } else { depth }, worth);
             }
         }
         best_score
@@ -5539,8 +5644,11 @@ impl Worker {
             self.stack[SS].former_pv = true;
             if !pos.in_check() {
                 let raw = self.evaluate(pos, 0);
-                let correction = self.correction(pos, 0);
+                let correction = self.read_correction(pos, 0, raw);
                 self.stack[SS].static_eval = self.adjusted(pos, raw, correction);
+                self.stack[SS].correction = correction;
+                self.stack[SS].raw_eval = raw;
+                self.stack[SS].known = 0;
                 self.stack[SS].plain_eval = self.stack[SS].static_eval - correction;
             }
         }
@@ -5646,7 +5754,7 @@ impl Worker {
             self.nnue.reset(net, pos);
         }
         let raw = self.evaluate(pos, 0);
-        self.adjusted(pos, raw, self.correction(pos, 0))
+        self.adjusted(pos, raw, self.read_correction(pos, 0, raw))
     }
 
     /// Iterative deepening from `pos`. `self.keys` must already hold the
@@ -6040,6 +6148,18 @@ mod tests {
 #[cfg(test)]
 mod count_tests {
     use super::*;
+
+    /// The key of `f_v3_heavy` follows rooks and queens and nothing else.
+    #[test]
+    fn the_heavy_key_is_of_rooks_and_queens() {
+        crate::tests::init();
+        let key = |fen: &str| heavy_hash(&Position::from_fen(fen).unwrap());
+        let one = key("r2qk2r/pp3ppp/2n1bn2/8/8/2N1BN2/PP3PPP/R2QK2R w - - 0 1");
+        assert_eq!(one, key("r2q3r/p4kpp/2n2n2/8/2b5/2N1BN2/PP3PKP/R2Q3R b - - 5 9"));
+        assert_ne!(one, key("r2qk1r1/pp3ppp/2n1bn2/8/8/2N1BN2/PP3PPP/R2QK2R w - - 0 1"));
+        assert_ne!(one, key("r3k2r/pp3ppp/2n1bn2/8/8/2N1BN2/PP3PPP/R2QK2R w - - 0 1"));
+        assert_eq!(key("4k3/pp4pp/2n5/8/8/2B5/PP4PP/4K3 w - - 0 1"), 0);
+    }
 
     /// What our own games correct in the evaluation is the same with colours
     /// swapped, turns with the side to move but for the tempo, and stays clear of
@@ -6627,9 +6747,9 @@ mod slow_tests {
         let mut w = Worker::new(0, Shared::new(1, 1));
         let white = Position::from_fen("4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 w - - 0 1").unwrap();
         let black = Position::from_fen("4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 b - - 0 1").unwrap();
-        w.learn_correction(&white, 6, 100, 8);
+        w.learn_correction(&white, 6, 100, 8, 256);
         assert!(w.correction(&white, 6) > 0 && w.correction(&black, 6) == 0);
-        w.learn_correction(&black, 6, -100, 8);
+        w.learn_correction(&black, 6, -100, 8, 256);
         assert!(w.correction(&white, 6) > 0 && w.correction(&black, 6) < 0);
         let mut late = white;
         late.halfmove = 90;

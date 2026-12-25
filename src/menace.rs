@@ -6,19 +6,21 @@ use crate::attacks::*;
 use crate::position::Position;
 use crate::types::*;
 
-/// Pieces of ours that hang (attacked by something cheaper, or attacked and
-/// guarded by nothing), and those that would if a guard left. No pawns, no king.
+/// What hangs on either side, as maps that answer most questions about a quiet
+/// move by one bit. A piece of ours hangs if something cheaper attacks it, or if it
+/// is attacked and guarded by nothing. No pawns, no king.
 pub struct Menace {
     pub hung: u64,
-    /// Per hung piece: its bit, the squares where a man in between shuts the
-    /// only line of attack, and whether a guard would save it.
-    each: [(u64, u64, bool); SLOTS],
-    n: usize,
-    /// The only guard of an attacked piece of ours, and that piece.
+    /// Per type of man, the squares from which it guards or shields all that hangs.
+    /// (A guard helps only against attackers that are not cheaper.)
+    cures: [u64; 6],
+    /// Per type of man, the squares from which it attacks a piece of theirs that
+    /// nothing guards.
+    strikes: [u64; 6],
+    /// Men that alone guard an attacked piece of ours, and what each guards.
+    posts: u64,
     wards: [(u64, u64); SLOTS],
     n_wards: usize,
-    /// Men that alone guard an attacked piece of ours.
-    posts: u64,
 }
 
 const SLOTS: usize = 6;
@@ -29,13 +31,20 @@ const SLOTS: usize = 6;
 pub const LEAVES: u8 = 1;
 /// Something of ours hung, and after it nothing does.
 pub const ANSWERS: u8 = 2;
-/// Attacks a piece of theirs that nothing guards, and did not before.
+/// Attacks a piece of theirs that nothing guards, and attacked none before.
 pub const STRIKES: u8 = 4;
 
 /// The squares a man of side `c` attacks from `sq`, pawns included.
 #[inline(always)]
 fn reach(c: usize, pt: usize, sq: usize, occ: u64) -> u64 {
     if pt == PAWN { pawn_attacks(c, sq) } else { piece_attacks(pt, sq, occ) }
+}
+
+/// Per type of man of side `c`, the squares from which it hits `sq`.
+#[inline(always)]
+fn sources(c: usize, sq: usize, occ: u64) -> [u64; 6] {
+    let (diagonal, straight) = (bishop_attacks(sq, occ), rook_attacks(sq, occ));
+    [pawn_attacks(c ^ 1, sq), knight_attacks(sq), diagonal, straight, diagonal | straight, king_attacks(sq)]
 }
 
 /// Men of both sides worth less than the piece on `sq`.
@@ -64,16 +73,33 @@ pub fn prey(pos: &Position, left: u64) -> u64 {
     still
 }
 
+/// What hangs, alone: `hit` is what the opponent attacks, `threatened` our pieces
+/// that something cheaper attacks (`Danger`).
+#[inline(always)]
+pub fn hangs(pos: &Position, hit: u64, threatened: u64) -> bool {
+    let ours = pos.colors[pos.stm];
+    let mut men = ours & hit & !(pos.pieces[PAWN] | pos.pieces[KING]);
+    if threatened != 0 {
+        return true;
+    }
+    while men != 0 {
+        if pos.attackers_to(pop_lsb(&mut men), pos.occ()) & ours == 0 {
+            return true;
+        }
+    }
+    false
+}
+
 impl Menace {
-    /// `hit` is what the opponent attacks, `threatened` our pieces that
-    /// something cheaper attacks (`Danger`).
+    /// `hit` and `threatened` as for `hangs`.
     #[inline(never)]
     pub fn new(pos: &Position, hit: u64, threatened: u64) -> Menace {
-        let occ = pos.occ();
-        let (ours, theirs) = (pos.colors[pos.stm], pos.colors[pos.stm ^ 1]);
+        let (us, occ) = (pos.stm, pos.occ());
+        let (ours, theirs) = (pos.colors[us], pos.colors[us ^ 1]);
+        let plain = pos.pieces[PAWN] | pos.pieces[KING];
         let sliders = pos.pieces[BISHOP] | pos.pieces[ROOK] | pos.pieces[QUEEN];
-        let mut m = Menace { hung: 0, each: [(0, 0, false); SLOTS], n: 0, wards: [(0, 0); SLOTS], n_wards: 0, posts: 0 };
-        let mut men = ours & hit & !(pos.pieces[PAWN] | pos.pieces[KING]);
+        let mut m = Menace { hung: 0, cures: [!0; 6], strikes: [0; 6], posts: 0, wards: [(0, 0); SLOTS], n_wards: 0 };
+        let mut men = ours & hit & !plain;
         while men != 0 {
             let sq = pop_lsb(&mut men);
             let near = pos.attackers_to(sq, occ);
@@ -81,10 +107,10 @@ impl Menace {
             let bitten = threatened >> sq & 1 != 0;
             if bitten || guards == 0 {
                 m.hung |= bit(sq);
-                if m.n < SLOTS {
-                    let shut = if foes.is_power_of_two() && foes & sliders != 0 { between(foes.trailing_zeros() as usize, sq) } else { 0 };
-                    m.each[m.n] = (bit(sq), shut, !bitten);
-                    m.n += 1;
+                let shut = if foes.is_power_of_two() && foes & sliders != 0 { between(foes.trailing_zeros() as usize, sq) } else { 0 };
+                let guarding = if bitten { [0; 6] } else { sources(us, sq, occ) };
+                for (cure, from) in m.cures.iter_mut().zip(guarding) {
+                    *cure &= shut | from;
                 }
             } else if guards.is_power_of_two() && m.n_wards < SLOTS {
                 m.posts |= guards;
@@ -92,6 +118,14 @@ impl Menace {
                 m.n_wards += 1;
             }
         }
+        // (Their attacks reach their own men too: what they do not reach is loose.)
+        let mut loose = theirs & !hit & !plain;
+        while loose != 0 {
+            for (strike, from) in m.strikes.iter_mut().zip(sources(us, pop_lsb(&mut loose), occ)) {
+                *strike |= from;
+            }
+        }
+        m.strikes[KING] = 0;
         m
     }
 
@@ -100,64 +134,48 @@ impl Menace {
     /// that it attacks something dearer from there. Never in check.
     #[inline(always)]
     pub fn deed(&self, pos: &Position, pt: usize, mv: Move, hit: u64, bitten: bool, dearer: bool, checks: bool) -> u8 {
-        let from = bit(mv.from());
-        let left = self.leaves(pos, pt, mv);
-        let bares = self.bares(pos, pt, mv, hit);
+        let (from, to) = (bit(mv.from()), bit(mv.to()));
+        let others = self.hung & !from;
+        // (One that goes while another hangs does not cure both.)
+        let left = others != 0 && (others != self.hung || self.cures[pt] & to == 0);
+        let bares = (self.posts | hit) & from != 0 && self.bares(pos, pt, mv, hit);
+        let strikes = self.strikes[pt] & to != 0 && self.strikes[pt] & from == 0;
+        let answers = self.hung != 0 && !left && !bares;
         // The mover would hang where it goes.
-        let falls = pt != KING
-            && (bitten
-                || hit >> mv.to() & 1 != 0
-                    && pos.attackers_to(mv.to(), pos.occ() ^ from) & pos.colors[pos.stm] & !from == 0);
-        let strikes = !falls && pt != KING && strikes_loose(pos, pt, mv);
-        let mut deed = 0;
-        if strikes {
-            deed |= STRIKES;
-        }
-        if (left || bares) && !strikes && !dearer && !checks {
-            deed |= LEAVES;
-        }
-        if self.hung != 0 && !left && !bares && !falls {
-            deed |= ANSWERS;
-        }
-        deed
+        let falls = (strikes || answers)
+            && pt != KING
+            && (bitten || hit & to != 0 && pos.attackers_to(mv.to(), pos.occ() ^ from) & pos.colors[pos.stm] & !from == 0);
+        let strikes = strikes && !falls;
+        let vain = (left || bares) && !strikes && !dearer && !checks;
+        vain as u8 * LEAVES | (answers && !falls) as u8 * ANSWERS | strikes as u8 * STRIKES
     }
 
     /// A capture that leaves another hung piece hanging (`LEAVES`), or after
     /// which none hangs any more (`ANSWERS`, the mover's own fate aside).
-    #[inline(never)]
+    #[inline(always)]
     pub fn capture(&self, pos: &Position, mv: Move) -> u8 {
         if self.hung == 0 {
             return 0;
         }
         let occ = pos.occ() ^ bit(mv.from());
         let foes = pos.colors[pos.stm ^ 1] & !bit(mv.to());
-        let left = self.each[..self.n]
-            .iter()
-            .any(|&(piece, _, _)| piece != bit(mv.from()) && pos.attackers_to(piece.trailing_zeros() as usize, occ) & foes != 0);
-        if left { LEAVES } else { ANSWERS }
-    }
-
-    /// A quiet move after which a hung piece still hangs: another one than the
-    /// mover, neither guarded nor shielded by it.
-    #[inline(always)]
-    fn leaves(&self, pos: &Position, pt: usize, mv: Move) -> bool {
-        let from = bit(mv.from());
-        if self.hung & !from == 0 {
-            return false;
+        let mut others = self.hung & !bit(mv.from());
+        while others != 0 {
+            if pos.attackers_to(pop_lsb(&mut others), occ) & foes != 0 {
+                return LEAVES;
+            }
         }
-        let there = reach(pos.stm, pt, mv.to(), pos.occ() ^ from);
-        self.each[..self.n]
-            .iter()
-            .any(|&(piece, shut, soft)| piece != from && shut >> mv.to() & 1 == 0 && !(soft && there & piece != 0))
+        ANSWERS
     }
 
-    /// A quiet move that leaves an attacked piece without its only guard, or
-    /// opens a line on a piece that is dearer than the attacker or unguarded.
-    #[inline(always)]
+    /// A move of a man that is attacked or guards, after which an attacked piece
+    /// has lost its only guard, or a line is open on a piece that is dearer than
+    /// the attacker or unguarded.
+    #[inline(never)]
     fn bares(&self, pos: &Position, pt: usize, mv: Move, hit: u64) -> bool {
-        let (us, from) = (pos.stm, bit(mv.from()));
+        let from = bit(mv.from());
         if self.posts & from != 0 {
-            let there = reach(us, pt, mv.to(), pos.occ() ^ from);
+            let there = reach(pos.stm, pt, mv.to(), pos.occ() ^ from);
             if self.wards[..self.n_wards].iter().any(|&(post, ward)| post == from && there & ward == 0) {
                 return true;
             }
@@ -167,7 +185,7 @@ impl Menace {
 }
 
 /// Whether the man that leaves `mv.from()` uncovers a piece of ours to a slider.
-#[inline(never)]
+#[inline(always)]
 fn opens(pos: &Position, mv: Move) -> bool {
     let (us, occ, from) = (pos.stm, pos.occ(), mv.from());
     let ours = pos.colors[us];
@@ -184,27 +202,6 @@ fn opens(pos: &Position, mv: Move) -> bool {
             if cheaper_than(pos, sq) >> s & 1 != 0 || pos.attackers_to(sq, after) & ours & !bit(from) == 0 {
                 return true;
             }
-        }
-    }
-    false
-}
-
-/// A quiet move after which a piece of theirs that stood safe before the mover
-/// is attacked by it and guarded by nothing. (`Danger::attacks_dearer` knows of
-/// the dearer ones.)
-#[inline(always)]
-fn strikes_loose(pos: &Position, pt: usize, mv: Move) -> bool {
-    let (us, from) = (pos.stm, bit(mv.from()));
-    let occ = pos.occ() ^ from | bit(mv.to());
-    let men = pos.colors[us ^ 1] & !(pos.pieces[PAWN] | pos.pieces[KING]);
-    let mut new = reach(us, pt, mv.to(), occ) & men;
-    if new == 0 {
-        return false;
-    }
-    new &= !reach(us, pt, mv.from(), pos.occ());
-    while new != 0 {
-        if pos.attackers_to(pop_lsb(&mut new), occ) & pos.colors[us ^ 1] == 0 {
-            return true;
         }
     }
     false

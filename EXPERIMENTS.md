@@ -398,6 +398,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Nets that know the luck of their games by heart (2026-12-24) |  | measured |
 | How the network learns: signal, noise and the shape of the optimiser's steps (2026-12-24) | `net/next`, `--qat` | measured |
 | How much of a label's noise a student learns, and two rulers read together (2026-12-25) |  | measured |
+| Leaves of our search trees played out: a ruler for nets, and why louder results win nothing (2026-12-25) | `exp/leaf-results`, `experiment/node-shares` | measured |
 | Better on results, level in games: heads tuned with another loss (2026-12-22) |  | rejected |
 | The last layer tuned by games (`scripts/head.py`, 2026-12-23) | `exp/head-tune` | rejected |
 | A net taught by our own search scores alone (`o768`, 2026-12-22) | `exp/train-evening`, `--teacher` | rejected |
@@ -4655,6 +4656,7 @@ Recipe, loss, schedule.
 | The evaluation scaled by phase half-way to one result scale (`eval_mul` 75 82 95 103 110 115 121 128, fewest pieces first) | plain net `qs768kb4-big`: **+11.5 +/- 7.6** (2,000 games, 10+0.1); the margins scaled instead: -0.9 +/- 7.5 in full, +4.9 +/- 7.6 half-way; labeller pilot net: one step that way +3.0 +/- 7.7, the other way -12.0 +/- 7.7 | open: 60+0.6, all the way, a one-factor control and the labeller's net running |
 | Nets that know the luck of their games by heart: error on rows trained on against rows never seen, for the forms we train in (2026-12-24) | the small form (198M rows, 6 passes) learns 612 +/- 52 of it (squared error against results, x1e-5), the full size (6.7B rows, 8 passes) 27 +/- 33. A stage of the small net on unseen rows of the OLD generation wins +37.8 +/- 7.3 over the same stage on its own rows (25,000 nodes, 4,000 games); two such stages of the large net on 285M new rows lose 25.5 +/- 11.0 and 31.2 +/- 10.6 (10+0.1) | a measurement: verdicts won in the small form need another look before they speak for a large net |
 | How much of a label's noise a student learns, and two rulers read together (2026-12-25) | half of the noise's cost is the same in every seed; moves and results together forecast 60 played pairs within 8.6 Elo (always 0: 19.5) and four sealed matches within 3 | a measurement; `exp/student-lab` |
+| Leaves of our search trees played out: a ruler for nets, and why louder results win nothing (2026-12-25) | over 63 played pairs within 25 Elo the results of leaves follow the matches with a correlation of +0.67, results of game rows with +0.25; a cure of the label by kind of position fitted on game rows takes 50 +/- 4 units off on game rows and -1 +/- 9 on leaves, one fitted on leaves 24 +/- 6 there | a measurement; one arm prepared, not trained; `exp/leaf-results` |
 | A last stage of the large net on 221M rows of the new generation that can learn little by heart: threat and pawn-pair rows frozen (`j3gf`), and the target without look-ahead and result as well (`j3gfn`; 2026-12-24) | -22.7 +/- 7.9 (3,000 games) and -32 +/- 14 (994 games, stopped) against `pp1024g8s`, 25,000 nodes, though they learned 175 +/- 34 and 67 +/- 41 by heart, not 361 | rejected: a short stage undoes the long one before it |
 
 ### Result weight (`--wdl`)
@@ -5928,6 +5930,86 @@ Recipe, loss, schedule.
   with the label, both against `h7sum`.
 - Code: `train/lab/mini.c`, `train/lab/rulers.py`. Data and
   sealed forecasts are kept privately.
+
+### Leaves of our search trees played out: a ruler for nets, and why louder results win nothing (2026-12-25)
+
+- Date: 2026-12-25. Alex's agent (AdvantageLab). No card and no match of its own;
+  own nets and own games only. Units: squared error of the winning chance against
+  results, x1e-5. "New inputs for positions below 25 men" had found that our nets
+  and our own search score speak with the wrong size on certain kinds of position.
+- **Strong play says the same.** 12.7 million quiet rows of 131,138 of our own match
+  games at 10+0.1 (margins by pair of games). Factor that fits the score to the
+  results best, first quiet row at least 4 plies after a change of material, so
+  that a shuffling draw counts once; `pp1024g8ds` / the score of the 10+0.1 search:
+
+  | Kind, named from the side ahead | Net | Search score | Net, games at 3,600 nodes |
+  |---|---|---|---|
+  | pawn endings | 0.27 +/- 0.03 | 0.73 +/- 0.17 | 0.44 |
+  | queens only | 0.79 +/- 0.04 | 0.68 +/- 0.05 | 0.80 |
+  | a minor piece each | 0.86 +/- 0.03 | 0.68 +/- 0.04 | 0.89 |
+  | several minor pieces, nothing larger | 1.17 +/- 0.04 | 1.15 +/- 0.06 | 1.16 |
+  | rook for a minor piece, the rook ahead / behind | 1.30 / 0.80 +/- 0.03 | 1.43 / 0.78 | 1.18 / 0.76 |
+  | own passed pawn on the 6th / 7th | 0.88 / 0.80 +/- 0.02 | 0.89 / 0.90 | 0.86 / 0.82 |
+  | other side's on the 6th / 7th | 0.89 / 0.79 +/- 0.03 | 1.01 / 0.96 | 0.89 / 0.86 |
+  | only opposite bishops | 0.89 +/- 0.08 (every row 0.56) | 0.59 +/- 0.08 | 0.94 |
+  | five or more locked pawn pairs | 0.90 +/- 0.08 (every row 0.73) | 0.80 +/- 0.09 | 0.90 |
+  | kings on opposite wings | 1.03 +/- 0.02 | 1.02 +/- 0.03 | 0.92: does not stand |
+
+- **But a position that stands in a game was let through by two searches.** So quiet
+  leaves of small searches (5,000 nodes, roots from those games, leaves by lot)
+  were played out by the generator at 3,600 nodes a move: 31,320 from 3,030 games,
+  then 85,921 from 5,945 others. What a label or net wins on game rows and on leaves:
+
+  | | Strong game rows | Leaves, first set | Second set |
+  |---|---|---|---|
+  | label (mean of the four 1,024 nets) x size by kind, fitted on self-play rows | +50 +/- 4 | +15 +/- 15 | **-1 +/- 9** |
+  | the same, fitted on the leaves of the first set | | | **+24 +/- 6** |
+  | council arm 3 over arm 4 | +104 | -75 +/- 32 | **-53 +/- 19** |
+  | `res-h9` over `res-h5` | +115 | -46 +/- 37 | -79 +/- 22 |
+  | `rv768-q-headk110`, `-headce` over `rv768-q` | +115, +126 | -41, -16 +/- 21 | -55, -35 +/- 13 |
+  | arm 4 over arm 0 | +29 | +55 +/- 29 | +38 +/- 18 |
+
+  Louder results teach a net which positions get INTO games, not what the positions
+  are worth that the search asks about. Nine nets already played had 26 to 38 of
+  the 60 units of wrong sizes mended; their mean is +2.1 +/- 2.2 Elo.
+- **A ruler for nets.** 74 played pairs, one factor, each pair forecast from the others:
+
+  | Ruler | All: Elo off, correlation | 63 within 25 Elo |
+  |---|---|---|
+  | always 0 | 18.9 | 9.5 |
+  | results of strong game rows | 13.9, +0.75 | 9.3, +0.25 |
+  | moves by our own deep scores | 17.3, +0.50 | 9.5, +0.32 |
+  | those two together | 11.0, +0.84 | 8.6, +0.49 |
+  | results of leaves, first set | 11.9, +0.79 | 7.9, +0.59 |
+  | **results of leaves, second set** | **9.6, +0.87** | **7.3, +0.67** |
+
+  The second set was read after the claim had been written down (above +0.45, and
+  0.2 above game rows). 0.13 Elo a unit within 25 Elo, 0.20 over all. Seven matches
+  sealed beforehand: 15 Elo off, always 0 is 20; five within the match's margin. It misses `o768s` like every
+  other ruler (+50 +/- 33, +14 +/- 20, played -30), and the leaves are played with one of our
+  own nets, which may flatter its sisters.
+- **Which council?** On the second set, against the plain mean of the four 1,024 wide nets:
+  with `n1024` and `o768s` beside them +10 +/- 6; arm 2's six -47 +/- 9; the five with
+  `res-h9` and `res-f1` -32 +/- 8; the mean of five `res-h7` nets -161 +/- 17.
+- **Small nets (64 wide, four seeds) taught arm 4's label with sizes by kind fitted on
+  leaves:** 51 +/- 17 units better than their sisters on leaves of other games,
+  inside one tree 16 +/- 10, on strong game rows 36 +/- 5.
+- **The arm, prepared and not trained: `leafkind`.** Arm 4's label x a size by kind,
+  the mean size by number of men kept. Its sizes come from a third set only: 85,349
+  leaves under 45,000 roots out of self-play rows. There the cure from game rows
+  takes +3 +/- 8 off and arm 3 stands 59 +/- 18 behind arm 4; the ruler reads +0.66
+  within 25 Elo. The new sizes take 20 +/- 9 and 19 +/- 5 off the label on the first
+  two sets, and small nets taught this label stand 47 +/- 17 better (four seeds).
+  Partner `council-arm4`, same rows, order, steps and seed, 14 minutes of a card. Dead
+  without a match below +15 units on leaves; 4,000 games at 10+0.1, dead at 0.
+  Forecast +4 Elo (-5 to +13).
+- Verdict: a measurement; the arm is open.
+- Code: branch `exp/leaf-results`, `train/leaf-results/` (`leafscan.patch`: the leaves;
+  `experiment/node-shares`, `src/exam.rs`: the playing out; `leafres.py`, `ruler3.py`:
+  the reading; `cure.c`, `mk7.sh`: the label files).
+- To extend: read every new net on leaves before its match, and choose the members of
+  the next council by them. If the arm wins, let the generator play out a
+  share of its own leaves: results at positions nobody chose are the scarce thing.
 
 ### Better on results, level in games: heads tuned with another loss (2026-12-22)
 

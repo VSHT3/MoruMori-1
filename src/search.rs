@@ -2756,7 +2756,7 @@ mod tests {
                 };
                 let mut both = [const { Vec::new() }; 2];
                 for (plain, keys) in both.iter_mut().enumerate() {
-                    let mut picker = Picker::new(Move::NONE, Move::NONE, false);
+                    let mut picker = Picker::new(Move::NONE, false);
                     pos.gen_moves(&mut picker.list, true, false);
                     let start = picker.list.len;
                     pos.gen_moves(&mut picker.list, false, true);

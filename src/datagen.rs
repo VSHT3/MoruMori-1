@@ -4,6 +4,7 @@
 //!                      [random N] [explore N] [opening N] [win N]
 //!                      [frc N] [frcplies N] [dfrc N]
 //!                      [siblings N] [sibmen A B C] [sibnodes N] [sibtemp N]
+//!                      [siblook N]
 //!                      [adaptive MIN K T] [moves]
 //!
 //! Every thread plays games against itself from randomised openings, with a
@@ -285,6 +286,11 @@ struct Config {
     siblings: [usize; 3],
     sibling_nodes: u64,
     sibling_temp: i32,
+    /// First look for the reply with one part in `sibling_look` of
+    /// `sibling_nodes`, and spend the whole budget only where a record can
+    /// come of it: not in check, and no capture or promotion as the reply.
+    /// 0: no such look.
+    sibling_look: u64,
     /// `adaptive`: searches past their minimum end as soon as the root is
     /// settled (see `Settle`), for the game's searches and, with the
     /// minimum scaled to their budget, for the side positions'.
@@ -296,6 +302,40 @@ struct Config {
     draw_plies: u32,
     draw_from_ply: usize,
     max_plies: usize,
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        Config {
+            nodes: 5000,
+            random_plies: 8,
+            // The three score thresholds are in the units of the network that
+            // plays. Since 0.2.1 those are fixed (a knight is about 320), and
+            // these values are for them: an opening may be up to a little less
+            // than a piece out of balance, and a game is called won once the
+            // score has been past 1200 for four moves running, where 99.9% of
+            // games go the same way. The previous values (500, 2000, 8) were
+            // set for the hand-written evaluation and then used with networks
+            // whose numbers were up to 2.7 times larger.
+            max_opening_score: 300,
+            frc: 0,
+            frc_plies: 2,
+            dfrc: 0,
+            explore: 0,
+            siblings: [0; 3],
+            sibling_nodes: 0,
+            sibling_temp: 100,
+            sibling_look: 0,
+            settle: None,
+            sibling_settle: None,
+            win_score: 1200,
+            win_plies: 4,
+            draw_score: 6,
+            draw_plies: 10,
+            draw_from_ply: 80,
+            max_plies: 500,
+        }
+    }
 }
 
 struct Totals {
@@ -502,9 +542,24 @@ fn sibling(
 
     let length = history.len();
     let mut found = None;
-    for _ in 0..SIBLING_STEPS {
+    for step in 0..SIBLING_STEPS {
         if side.legal_moves().len == 0 || side.halfmove >= 100 || side.is_insufficient_material() {
             break;
+        }
+        if cfg.sibling_look > 0 {
+            if side.in_check() && step + 1 == SIBLING_STEPS {
+                break;
+            }
+            let look = (cfg.sibling_nodes / cfg.sibling_look).max(1);
+            let (reply, score) = search(worker, &side, history, look, cfg.sibling_settle, Some(&mut spent.side));
+            if score.abs() >= MATE_IN_MAX {
+                break;
+            }
+            if side.in_check() || reply.is_noisy() {
+                history.push(side.hash);
+                side.make(reply);
+                continue;
+            }
         }
         let (reply, score) =
             search(worker, &side, history, cfg.sibling_nodes, cfg.sibling_settle, Some(&mut spent.side));
@@ -706,6 +761,8 @@ pub fn run(args: &[String]) {
              \x20      [sibnodes N] node budget of those searches (default: half of nodes)\n\
              \x20      [sibtemp N]  how far below the best move, in centipawns, makes a side step\n\
              \x20                   e times less likely; 0 draws uniformly (default 100)\n\
+             \x20      [siblook N]  look for the reply with one part in N of sibnodes first, and spend\n\
+             \x20                   the whole only where a record can come of it (default 0: no look)\n\
              \x20      [adaptive MIN K T] after MIN nodes, end a search once its best move has held\n\
              \x20                   for K iterations and its score moved at most T over them;\n\
              \x20                   nodes stays the most (side positions: MIN scaled to sibnodes)\n\
@@ -718,34 +775,7 @@ pub fn run(args: &[String]) {
     let mut seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(1, |d| d.as_nanos() as u64);
-    let mut cfg = Config {
-        nodes: 5000,
-        random_plies: 8,
-        // The three score thresholds are in the units of the network that
-        // plays. Since 0.2.1 those are fixed (a knight is about 320), and
-        // these values are for them: an opening may be up to a little less
-        // than a piece out of balance, and a game is called won once the
-        // score has been past 1200 for four moves running, where 99.9% of
-        // games go the same way. The previous values (500, 2000, 8) were
-        // set for the hand-written evaluation and then used with networks
-        // whose numbers were up to 2.7 times larger.
-        max_opening_score: 300,
-        frc: 0,
-        frc_plies: 2,
-        dfrc: 0,
-        explore: 0,
-        siblings: [0; 3],
-        sibling_nodes: 0,
-        sibling_temp: 100,
-        settle: None,
-        sibling_settle: None,
-        win_score: 1200,
-        win_plies: 4,
-        draw_score: 6,
-        draw_plies: 10,
-        draw_from_ply: 80,
-        max_plies: 500,
-    };
+    let mut cfg = Config::default();
     let mut with_moves = false;
     let mut i = 1;
     while i < args.len() {
@@ -789,6 +819,7 @@ pub fn run(args: &[String]) {
             ("siblings", Ok(v)) => cfg.siblings = [(v as usize).min(1000); 3],
             ("sibnodes", Ok(v)) => cfg.sibling_nodes = v.max(1),
             ("sibtemp", Ok(v)) => cfg.sibling_temp = v as i32,
+            ("siblook", Ok(v)) => cfg.sibling_look = v,
             ("opening", Ok(v)) => cfg.max_opening_score = v as i32,
             ("frc", Ok(v)) => cfg.frc = (v as usize).min(1000),
             ("frcplies", Ok(v)) => cfg.frc_plies = v as usize,
@@ -849,6 +880,9 @@ pub fn run(args: &[String]) {
             "datagen: side positions at {chance}/1000 of the game's, {} nodes each, temperature {}",
             cfg.sibling_nodes, cfg.sibling_temp
         );
+        if cfg.sibling_look > 0 {
+            println!("datagen: a first look at each with a part in {} of the nodes", cfg.sibling_look);
+        }
     }
     if let (Some(s), Some(side)) = (cfg.settle, cfg.sibling_settle) {
         println!(
@@ -941,4 +975,52 @@ fn report(totals: &Totals, start: std::time::Instant) {
         spent.game.summary(),
         if spent.side.count > 0 { format!("; side {}", spent.side.summary()) } else { String::new() }
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Plays games until `n` were kept, with the hand-written evaluation.
+    /// Records and moves of each, and what the searches spent.
+    fn games(n: usize, seed: u64, cfg: Config) -> (Vec<(Vec<u8>, Vec<u8>)>, Spent) {
+        crate::tests::init();
+        let play = move || {
+            let (mut worker, mut rng) = (Worker::new(0, Shared::new(8, 1)), Rng(seed));
+            let (mut out, mut spent) = (Vec::new(), Spent::new());
+            while out.len() < n {
+                let (mut records, mut moves) = (Vec::new(), Vec::new());
+                if play_game(&mut worker, &mut rng, &cfg, &mut records, &mut moves, &mut spent).is_some() {
+                    out.push((records, moves));
+                }
+            }
+            (out, spent)
+        };
+        std::thread::Builder::new().stack_size(32 << 20).spawn(play).unwrap().join().unwrap()
+    }
+
+    /// With `siblook` the positions beside the game are still quiet ones with
+    /// a quiet reply, and each costs fewer nodes.
+    #[test]
+    fn a_look_saves_the_search_of_positions_that_give_no_record() {
+        let mut price = [0.0; 2];
+        for (k, look) in [0, 8].into_iter().enumerate() {
+            let cfg = Config { nodes: 400, siblings: [1000; 3], sibling_nodes: 400, sibling_look: look, ..Config::default() };
+            let (games, spent) = games(6, 5, cfg);
+            let mut rows = 0;
+            for (records, moves) in &games {
+                assert_eq!(records.len() / RECORD_SIZE, moves.len() / 2);
+                for (r, m) in records.chunks_exact(RECORD_SIZE).zip(moves.chunks_exact(2)) {
+                    if r[27] & SIBLING_FLAG != 0 {
+                        let (pos, mv) = (crate::relabel::record_position(r, 0), Move(u16::from_le_bytes([m[0], m[1]])));
+                        assert!(!pos.in_check() && !mv.is_noisy() && r[27] & EXPLORED_FLAG != 0, "{}", pos.fen());
+                        rows += 1;
+                    }
+                }
+            }
+            assert!(rows > 100, "{rows}");
+            price[k] = spent.side.nodes as f64 / rows as f64;
+        }
+        assert!(price[1] < 0.9 * price[0], "{price:?}");
+    }
 }

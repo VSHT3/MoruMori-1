@@ -51,7 +51,7 @@ pub const SIDE_SIZE: usize = 8;
 /// The position of a record. It gets the castling rights the record itself
 /// names, or if it names none those of `rights` whose king and rook are at
 /// home.
-fn record_position(r: &[u8], rights: u8) -> Position {
+pub(crate) fn record_position(r: &[u8], rights: u8) -> Position {
     let told = r[27] >> 4;
     let rights = if told != 0 { told } else { rights };
     let occ = u64::from_le_bytes(r[0..8].try_into().unwrap());

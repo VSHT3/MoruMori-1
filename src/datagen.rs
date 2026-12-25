@@ -4,7 +4,7 @@
 //!                      [random N] [explore N] [opening N] [win N]
 //!                      [frc N] [frcplies N] [dfrc N]
 //!                      [siblings N] [sibmen A B C] [sibnodes N] [sibtemp N]
-//!                      [siblook N]
+//!                      [siblook N] [leafstart N]
 //!                      [adaptive MIN K T] [moves]
 //!
 //! Every thread plays games against itself from randomised openings, with a
@@ -17,6 +17,11 @@
 //! from | to << 6 | flag << 12 (the flags of `types.rs`: 4 capture,
 //! 5 en passant, 8..11 promotion to knight..queen, 12..15 the same with a
 //! capture, 2 and 3 castling). The records themselves do not change.
+//!
+//! With `leafstart N`, one game in N starts not from an opening but from a
+//! position one of our own searches looked at and no game went to (see
+//! `leaf_start`). Results of games are results of positions that two searches
+//! chose; what a search asks the network about, nobody chose.
 //!
 //! With `frc N`, N games in a thousand start not from the standard position
 //! but from a Chess960 one, the same for both sides, after `frcplies`
@@ -41,7 +46,22 @@ pub const EXPLORED_FLAG: u8 = 4;
 /// Set in byte 27 of a record that is not a position of the game but one
 /// step to the side of it (`siblings`), searched on its own. No game was
 /// played from it, so it always carries EXPLORED_FLAG as well.
+///
+/// Without EXPLORED_FLAG it marks the first record of a game that began at a
+/// leaf of our search (`leafstart`): a position no game went to, and the
+/// result is that of the game played from it. The records after it are
+/// ordinary ones. No file older than 2026-12-25 holds such a record.
 pub const SIBLING_FLAG: u8 = 8;
+
+/// Whether a record is a position beside its game.
+pub fn is_beside(r: &[u8]) -> bool {
+    r[27] & (SIBLING_FLAG | EXPLORED_FLAG) == SIBLING_FLAG | EXPLORED_FLAG
+}
+
+/// Whether a record is the leaf its game began at.
+pub fn is_leaf_start(r: &[u8]) -> bool {
+    r[27] & (SIBLING_FLAG | EXPLORED_FLAG) == SIBLING_FLAG
+}
 
 /// Layout (little-endian). Bytes 0 to 26 have the fields of bulletformat's
 /// `ChessBoard` (Jamie Whiting, MIT) in the same order, with our own piece
@@ -57,7 +77,8 @@ pub const SIBLING_FLAG: u8 = 8;
 ///           bit 2: the game contained random moves after the opening, so
 ///           only the score is a training target, not the result
 ///           bit 3: a position beside the game, not of it (see `sibling`);
-///           the records of a game come first, then its side positions
+///           the records of a game come first, then its side positions.
+///           Without bit 2: the leaf that this game began at (`leafstart`)
 ///           bits 4 to 7: the castling rights (`Position::castling`), each
 ///           with the outermost rook of its side; no network reads them.
 ///           0 in files older than 2026-12-25, whatever the rights were.
@@ -293,6 +314,8 @@ struct Config {
     /// come of it: not in check, and no capture or promotion as the reply.
     /// 0: no such look.
     sibling_look: u64,
+    /// One game in this many starts from a leaf (`leaf_start`). 0: none.
+    leaf_start: usize,
     /// `adaptive`: searches past their minimum end as soon as the root is
     /// settled (see `Settle`), for the game's searches and, with the
     /// minimum scaled to their budget, for the side positions'.
@@ -328,6 +351,7 @@ impl Default for Config {
             sibling_nodes: 0,
             sibling_temp: 100,
             sibling_look: 0,
+            leaf_start: 0,
             settle: None,
             sibling_settle: None,
             win_score: 1200,
@@ -344,6 +368,7 @@ struct Totals {
     positions: AtomicU64,
     siblings: AtomicU64,
     games: AtomicU64,
+    leaf_games: AtomicU64,
     results: [AtomicU64; 3],
     stop: AtomicBool,
     spent: Mutex<Spent>,
@@ -582,23 +607,48 @@ fn sibling(
     found
 }
 
-/// Plays one game; returns its records with the result filled in, or
-/// nothing if the opening was unusable. `moves` gets the chosen move of
-/// every record, two bytes each. The positions beside the game, if
-/// any were asked for, follow the game's own.
-fn play_game(
-    worker: &mut Worker,
-    rng: &mut Rng,
-    cfg: &Config,
-    records: &mut Vec<u8>,
-    moves: &mut Vec<u8>,
-    spent: &mut Spent,
-) -> Option<u8> {
-    records.clear();
-    moves.clear();
-    worker.sh.tt.clear();
-    worker.clear();
+/// The ply counter of a game that starts at a leaf stands at most here, so that
+/// none of them is called drawn before 30 plies were played (`draw_from_ply`,
+/// `draw_plies`): its result is what we want to know.
+const LEAF_PLY: usize = 60;
 
+/// How often, in a thousand, leaves are drawn from the search of a position
+/// with this many men (`men_group`). Our games at 10+0.1 spend 0.33 and 0.50
+/// times the nodes on a move with up to 13 and with 14 to 20 men that they
+/// spend with more (14,856 games, 2026-12-25); here every move gets the same.
+const LEAF_CHANCE: [usize; 3] = [330, 500, 1000];
+
+/// A start for a game that nobody chose: one of the positions this thread's
+/// games evaluated in their searches since the last such start, by lot, and
+/// the plies before it. Within a search every evaluation has the same chance,
+/// and searches count as real games spend their nodes (`LEAF_CHANCE`), so the
+/// men on the board are spread as a match asks about them and not as games
+/// end. Games that began at a leaf draw none: theirs lie deeper already.
+///
+/// Skipped is a position in check, one whose search answers with a capture or
+/// promotion, and one whose score would end a game as won (`win`).
+///
+/// The game knows no more than its record will tell: no en passant square, a
+/// fresh fifty-move counter, nothing before it. So `relabel` can play it again.
+fn leaf_start(worker: &mut Worker, cfg: &Config, spent: &mut Spent) -> Option<(Position, usize)> {
+    for (pos, plies) in worker.lot.take() {
+        let pos = crate::relabel::record_position(&pack(&pos, 0, 0), 0);
+        if pos.in_check() || pos.legal_moves().len == 0 || pos.is_insufficient_material() {
+            continue;
+        }
+        worker.sh.tt.clear();
+        worker.clear();
+        let (best, score) = search(worker, &pos, &[], cfg.nodes, cfg.settle, Some(&mut spent.game));
+        if !best.is_noisy() && score.abs() < cfg.win_score {
+            return Some((pos, plies));
+        }
+    }
+    None
+}
+
+/// An opening of random moves, and the positions before it; nothing if it is
+/// unusable.
+fn opening(worker: &mut Worker, rng: &mut Rng, cfg: &Config, spent: &mut Spent) -> Option<(Position, Vec<u64>)> {
     let draw = if cfg.frc + cfg.dfrc > 0 { rng.below(1000) } else { 1000 };
     let (mut pos, random_plies) = if draw < cfg.dfrc {
         (fischer_start(rng, true), cfg.random_plies)
@@ -625,6 +675,33 @@ fn play_game(
     if opening_score.abs() > cfg.max_opening_score {
         return None;
     }
+    Some((pos, history))
+}
+
+/// Plays one game; returns its records with the result filled in, or
+/// nothing if the opening was unusable. `moves` gets the chosen move of
+/// every record, two bytes each. The positions beside the game, if
+/// any were asked for, follow the game's own. `due`: it should start at a leaf.
+fn play_game(
+    worker: &mut Worker,
+    rng: &mut Rng,
+    cfg: &Config,
+    due: bool,
+    records: &mut Vec<u8>,
+    moves: &mut Vec<u8>,
+    spent: &mut Spent,
+) -> Option<u8> {
+    records.clear();
+    moves.clear();
+    worker.sh.tt.clear();
+    worker.clear();
+
+    let leaf = if due { leaf_start(worker, cfg, spent) } else { None };
+    let from_leaf = leaf.is_some();
+    let (mut pos, mut history) = match leaf {
+        Some((pos, plies)) => (pos, vec![0; plies.min(LEAF_PLY)]),
+        None => opening(worker, rng, cfg, spent)?,
+    };
 
     let (mut win_run, mut draw_run) = (0u32, 0u32);
     let mut explored = false;
@@ -649,7 +726,16 @@ fn play_game(
             break 1;
         }
 
+        let draws = cfg.leaf_start > 0
+            && !from_leaf
+            && rng.below(1000) < LEAF_CHANCE[men_group(pos.occ().count_ones())];
+        if draws {
+            worker.lot.resume();
+        }
         let (best, score) = search(worker, &pos, &history, cfg.nodes, cfg.settle, Some(&mut spent.game));
+        if draws {
+            worker.lot.pause();
+        }
         let white_score = if pos.stm == WHITE { score } else { -score };
 
         // Decisive or dead-drawn games are stopped early.
@@ -690,7 +776,7 @@ fn play_game(
                 beside_moves.extend_from_slice(&reply.0.to_le_bytes());
             }
         }
-        if cfg.explore > 0 && rng.below(1000) < cfg.explore {
+        if cfg.explore > 0 && !from_leaf && rng.below(1000) < cfg.explore {
             let legal = pos.legal_moves();
             pos.make(legal.get(rng.below(legal.len)));
             explored = true;
@@ -705,6 +791,10 @@ fn play_game(
         if explored {
             r[27] |= EXPLORED_FLAG;
         }
+    }
+    if from_leaf {
+        // Nothing was written if the first search found a mate.
+        *records.get_mut(27)? |= SIBLING_FLAG;
     }
     // After the game, as a block: the trainer tells where a game ends by the
     // ply counter no longer rising, and these keep their own scores.
@@ -776,6 +866,8 @@ pub fn run(args: &[String]) {
              \x20                   e times less likely; 0 draws uniformly (default 100)\n\
              \x20      [siblook N]  look for the reply with one part in N of sibnodes first, and spend\n\
              \x20                   the whole only where a record can come of it (default 0: no look)\n\
+             \x20      [leafstart N] one game in N starts from a position our own search looked at\n\
+             \x20                   and no game went to, marked in its first record (default 0: none)\n\
              \x20      [adaptive MIN K T] after MIN nodes, end a search once its best move has held\n\
              \x20                   for K iterations and its score moved at most T over them;\n\
              \x20                   nodes stays the most (side positions: MIN scaled to sibnodes)\n\
@@ -833,6 +925,7 @@ pub fn run(args: &[String]) {
             ("sibnodes", Ok(v)) => cfg.sibling_nodes = v.max(1),
             ("sibtemp", Ok(v)) => cfg.sibling_temp = v as i32,
             ("siblook", Ok(v)) => cfg.sibling_look = v,
+            ("leafstart", Ok(v)) => cfg.leaf_start = v as usize,
             ("opening", Ok(v)) => cfg.max_opening_score = v as i32,
             ("frc", Ok(v)) => cfg.frc = (v as usize).min(1000),
             ("frcplies", Ok(v)) => cfg.frc_plies = v as usize,
@@ -866,6 +959,7 @@ pub fn run(args: &[String]) {
         positions: AtomicU64::new(0),
         siblings: AtomicU64::new(0),
         games: AtomicU64::new(0),
+        leaf_games: AtomicU64::new(0),
         results: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
         stop: AtomicBool::new(false),
         spent: Mutex::new(Spent::new()),
@@ -898,6 +992,9 @@ pub fn run(args: &[String]) {
             println!("datagen: a first look at each with a part in {} of the nodes", cfg.sibling_look);
         }
     }
+    if cfg.leaf_start > 0 {
+        println!("datagen: one game in {} starts from a leaf of our own search", cfg.leaf_start);
+    }
     if let (Some(s), Some(side)) = (cfg.settle, cfg.sibling_settle) {
         println!(
             "datagen: adaptive, a search ends after {} nodes (side positions {}) once its best move held for {} iterations within {} cp",
@@ -917,8 +1014,14 @@ pub fn run(args: &[String]) {
                     let mut records = Vec::with_capacity(RECORD_SIZE * 512);
                     let mut moves = Vec::with_capacity(2 * 512);
                     let mut spent = Spent::new();
+                    if cfg.leaf_start > 0 {
+                        worker.lot.start(rng.next());
+                    }
+                    // Games since the last one that began at a leaf.
+                    let mut since = 0;
                     while !totals.stop.load(Relaxed) {
-                        let result = play_game(&mut worker, &mut rng, &cfg, &mut records, &mut moves, &mut spent);
+                        let due = cfg.leaf_start > 0 && since + 1 >= cfg.leaf_start;
+                        let result = play_game(&mut worker, &mut rng, &cfg, due, &mut records, &mut moves, &mut spent);
                         {
                             // Searches of unusable openings cost time too.
                             let mut all = totals.spent.lock().unwrap();
@@ -930,7 +1033,9 @@ pub fn run(args: &[String]) {
                         };
                         let count = records.len() / RECORD_SIZE;
                         let beside =
-                            records.chunks_exact(RECORD_SIZE).filter(|r| r[27] & SIBLING_FLAG != 0).count();
+                            records.chunks_exact(RECORD_SIZE).filter(|r| is_beside(r)).count();
+                        let from_leaf = is_leaf_start(&records);
+                        since = if from_leaf { 0 } else { since + 1 };
                         {
                             let mut output = file.lock().unwrap();
                             // Moves first: a kill between the two writes
@@ -945,6 +1050,7 @@ pub fn run(args: &[String]) {
                         totals.positions.fetch_add(count as u64, Relaxed);
                         totals.siblings.fetch_add(beside as u64, Relaxed);
                         totals.games.fetch_add(1, Relaxed);
+                        totals.leaf_games.fetch_add(from_leaf as u64, Relaxed);
                         totals.results[result as usize].fetch_add(1, Relaxed);
                     }
                 })
@@ -989,6 +1095,10 @@ fn report(totals: &Totals, start: std::time::Instant) {
         spent.game.summary(),
         if spent.side.count > 0 { format!("; side {}", spent.side.summary()) } else { String::new() }
     );
+    let leaves = totals.leaf_games.load(Relaxed);
+    if leaves > 0 {
+        println!("games from a leaf: {leaves}, one in {:.1}", games as f64 / leaves as f64);
+    }
 }
 
 #[cfg(test)]
@@ -1004,7 +1114,7 @@ mod tests {
             let (mut out, mut spent) = (Vec::new(), Spent::new());
             while out.len() < n {
                 let (mut records, mut moves) = (Vec::new(), Vec::new());
-                if play_game(&mut worker, &mut rng, &cfg, &mut records, &mut moves, &mut spent).is_some() {
+                if play_game(&mut worker, &mut rng, &cfg, false, &mut records, &mut moves, &mut spent).is_some() {
                     out.push((records, moves));
                 }
             }
@@ -1025,7 +1135,7 @@ mod tests {
             for (records, moves) in &games {
                 assert_eq!(records.len() / RECORD_SIZE, moves.len() / 2);
                 for (r, m) in records.chunks_exact(RECORD_SIZE).zip(moves.chunks_exact(2)) {
-                    if r[27] & SIBLING_FLAG != 0 {
+                    if is_beside(r) {
                         let (pos, mv) = (crate::relabel::record_position(r, 0), Move(u16::from_le_bytes([m[0], m[1]])));
                         assert!(!pos.in_check() && !mv.is_noisy() && r[27] & EXPLORED_FLAG != 0, "{}", pos.fen());
                         rows += 1;
@@ -1036,6 +1146,45 @@ mod tests {
             price[k] = spent.side.nodes as f64 / rows as f64;
         }
         assert!(price[1] < 0.9 * price[0], "{price:?}");
+    }
+
+    /// Games that begin at a leaf of our own search: the first record says so
+    /// and is a quiet position, open by its score; the rest are as ever, and
+    /// `relabel` finds the games and their scores again.
+    #[test]
+    fn games_begin_at_leaves_of_our_search() {
+        crate::tests::init();
+        let play = || {
+            let cfg = Config { nodes: 300, leaf_start: 3, siblings: [200; 3], sibling_nodes: 200, win_score: 600, ..Config::default() };
+            let (mut worker, mut rng) = (Worker::new(0, Shared::new(8, 1)), Rng(7));
+            worker.lot.start(5);
+            let (mut leaves, mut data, mut kept, mut same) = (Vec::new(), Vec::new(), 0, 0);
+            for n in 0..90 {
+                let (mut records, mut moves, mut spent) = (Vec::new(), Vec::new(), Spent::new());
+                let due = n % 3 == 2;
+                if play_game(&mut worker, &mut rng, &cfg, due, &mut records, &mut moves, &mut spent).is_none() {
+                    continue;
+                }
+                kept += 1;
+                assert_eq!(records.len() / RECORD_SIZE, moves.len() / 2);
+                assert!(due || !is_leaf_start(&records));
+                assert!(records[RECORD_SIZE..].chunks_exact(RECORD_SIZE).all(|r| !is_leaf_start(r)));
+                if is_leaf_start(&records) {
+                    let pos = crate::relabel::record_position(&records[..RECORD_SIZE], 0);
+                    assert!(!pos.in_check(), "{}", pos.fen());
+                    leaves.push(pos.occ().count_ones());
+                    let (mut new, mut side) = (records.clone(), vec![0; records.len() / 4]);
+                    crate::relabel::relabel_game(&mut worker, &mut new, &mut side, 300, false);
+                    same += (new[24..26] == records[24..26]) as usize;
+                }
+                data.extend_from_slice(&records);
+            }
+            assert_eq!(crate::relabel::games(&data).len() - 1, kept);
+            (leaves, same)
+        };
+        let (leaves, same) = std::thread::Builder::new().stack_size(32 << 20).spawn(play).unwrap().join().unwrap();
+        assert!(leaves.len() >= 20 && same == leaves.len(), "{same} of {leaves:?}");
+        assert!(leaves.iter().any(|&m| m > 24) && leaves.iter().any(|&m| m < 18), "{leaves:?}");
     }
 
     /// A file that ends inside a record is cut back to whole ones before more

@@ -38,6 +38,20 @@ RECORD = 32
 NOISY_FLAG = 2  # in byte 27, see src/datagen.rs
 EXPLORED_FLAG = 4
 SIBLING_FLAG = 8    # a position beside a game, not of it (datagen `siblings`)
+
+
+def beside_game(data):
+    """Which records are positions beside a game: those carry EXPLORED_FLAG as well."""
+    return (data[:, 27] & (SIBLING_FLAG | EXPLORED_FLAG)) == SIBLING_FLAG | EXPLORED_FLAG
+
+
+def leaf_start(data):
+    """Which records are the first of a game that began at a leaf of our own search (datagen `leafstart`).
+
+    A position no game went to, with the result of the game played from it. SIBLING_FLAG without
+    EXPLORED_FLAG; no file older than 2026-12-25 has it.
+    """
+    return (data[:, 27] & (SIBLING_FLAG | EXPLORED_FLAG)) == SIBLING_FLAG
 QA, SCALE = 255, 400
 OUTPUT_BUCKETS = 8
 MAGIC, VERSION, HEADER = b"MGNA", 2, 64
@@ -650,7 +664,7 @@ def fit_scale(score, result):
 LOOK_TERMS = 24  # positions look_ahead looks at after each one
 
 
-def look_ahead(score, ply, own_only, decay, k, terms=LOOK_TERMS, beside=None):
+def look_ahead(score, ply, own_only, decay, k, terms=LOOK_TERMS, beside=None, leaf=None):
     """Each position's score mixed with the scores its game reached afterwards.
 
     The records of a game follow each other in the file, so the score of the
@@ -663,7 +677,8 @@ def look_ahead(score, ply, own_only, decay, k, terms=LOOK_TERMS, beside=None):
     keep their own score (games with random moves in them, where what came
     later says nothing about what came before). Positions marked in `beside`
     follow their game in the file and belong to no line at all: where that
-    mark changes a game ends too, so that no game looks into them.
+    mark changes a game ends too, so that no game looks into them. A position
+    marked in `leaf` is the first of its game, whatever the ply before it.
 
     The answer for a position depends only on it and the `terms` records
     after it, so a file can be done a piece at a time (RecordFile).
@@ -672,6 +687,8 @@ def look_ahead(score, ply, own_only, decay, k, terms=LOOK_TERMS, beside=None):
     rising = ply[1:] > ply[:-1]
     if beside is not None:
         rising &= beside[1:] == beside[:-1]
+    if leaf is not None:
+        rising &= ~leaf[1:]
     # The last position of each one's game, and how many come after it there.
     end = np.where(np.r_[~rising, True], np.arange(n, dtype=np.int32), n)
     end = np.minimum.accumulate(end[::-1])[::-1]
@@ -702,9 +719,9 @@ def false_draws(data):
     means a rook or queen, or two minor pieces of which one is a bishop. The
     answer for a position needs the rest of its game in `data`.
     """
-    n, beside = len(data), (data[:, 27] & SIBLING_FLAG) != 0
+    n, beside = len(data), beside_game(data)
     ply = plies(data)
-    rising = (ply[1:] > ply[:-1]) & (beside[1:] == beside[:-1])
+    rising = (ply[1:] > ply[:-1]) & (beside[1:] == beside[:-1]) & ~leaf_start(data)[1:]
     last = np.flatnonzero(np.r_[~rising, True])
     end = data[last]
     false = (end[:, 26] == 1) & ~beside[last]
@@ -825,7 +842,7 @@ class RecordFile:
             # The whole game is needed to look ahead, so this is done before
             # any position is dropped.
             target = look_ahead(score, plies(data), (data[:, 27] & EXPLORED_FLAG) != 0, args.lookahead,
-                                args.sigmoid_scale, beside=(data[:, 27] & SIBLING_FLAG) != 0)[:m]
+                                args.sigmoid_scale, beside=beside_game(data), leaf=leaf_start(data))[:m]
         if self.wrong is not None:
             wrong = false_draws(data)[:m]
         data, quiet, steady, keep = data[:m], quiet[:m], steady[:m], keep[:m]
@@ -854,7 +871,7 @@ class RecordFile:
         if self.factor is not None:
             score = np.clip(np.rint(score * self.factor), -32767, 32767).astype("<i2")
         steady = quiet & (np.abs(score.astype(np.int32)) <= args.max_score)
-        keep = steady & ((flags & SIBLING_FLAG) == 0) if args.no_siblings else steady
+        keep = steady & ~beside_game(data) if args.no_siblings else steady
         if args.score_input:
             # A labeller learns results: a position without one teaches it nothing.
             keep = keep & ((flags & EXPLORED_FLAG) == 0)

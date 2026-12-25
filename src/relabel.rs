@@ -41,10 +41,10 @@
 //! budget that made it, and one with them does not. `cold` clears the table
 //! and histories before every record instead. A game is what the trainer
 //! takes it to be: the ply counter rising, side positions following as a
-//! block. Games are spread over the threads whole, so the output does not
+//! block, and a leaf (`leafstart`) always the first of a new one. Games are spread over the threads whole, so the output does not
 //! depend on the number of threads.
 
-use crate::datagen::{pack, RECORD_SIZE, SIBLING_FLAG, SIBLING_STEPS};
+use crate::datagen::{is_beside, is_leaf_start, pack, RECORD_SIZE, SIBLING_STEPS};
 use crate::nnue;
 use crate::position::{Position, BK, BQ, WK, WQ};
 use crate::search::{Limits, Shared, Worker};
@@ -104,19 +104,15 @@ fn ply(r: &[u8]) -> u16 {
     u16::from_le_bytes([r[30], r[31]])
 }
 
-fn beside(r: &[u8]) -> bool {
-    r[27] & SIBLING_FLAG != 0
-}
-
 /// Start of every game in `data` (records), as the trainer's `look_ahead`
 /// sees them, plus the end.
-fn games(data: &[u8]) -> Vec<usize> {
+pub(crate) fn games(data: &[u8]) -> Vec<usize> {
     let n = data.len() / RECORD_SIZE;
     let rec = |i: usize| &data[i * RECORD_SIZE..(i + 1) * RECORD_SIZE];
     let mut starts = vec![0];
     for i in 1..n {
         let (a, b) = (rec(i - 1), rec(i));
-        if !beside(b) && (beside(a) || ply(b) <= ply(a)) {
+        if is_leaf_start(b) || !is_beside(b) && (is_beside(a) || ply(b) <= ply(a)) {
             starts.push(i);
         }
     }
@@ -171,7 +167,7 @@ impl Line {
     fn new(game: &[u8]) -> Line {
         let mut line = Line { positions: Vec::with_capacity(game.len() / RECORD_SIZE), breaks: vec![0] };
         let mut path = Vec::new();
-        for r in game.chunks_exact(RECORD_SIZE).filter(|r| !beside(r)) {
+        for r in game.chunks_exact(RECORD_SIZE).filter(|r| !is_beside(r)) {
             let Some(&(at, last)) = line.positions.last() else {
                 line.positions.push((ply(r), record_position(r, WK | WQ | BK | BQ)));
                 continue;
@@ -200,7 +196,7 @@ impl Line {
     fn place(&self, r: &[u8]) -> Place {
         let find = |ply: u16| self.positions.binary_search_by_key(&ply, |&(p, _)| p);
         let mut keys = Vec::new();
-        if !beside(r) {
+        if !is_beside(r) {
             let at = find(ply(r)).expect("every record of the game is in its line");
             self.keys_before(at, &mut keys);
             return Place { from: at, keys, pos: self.positions[at].1, joined: at == 0 || !self.breaks.contains(&at) };
@@ -256,7 +252,7 @@ pub(crate) fn relabel_game(worker: &mut Worker, game: &mut [u8], side: &mut [u8]
         } else {
             // What was searched and not written: the first position once more,
             // to see whether the opening is fit to play, and those in check.
-            for n in searched..(from + beside(r) as usize).max(1) {
+            for n in searched..(from + is_beside(r) as usize).max(1) {
                 line.keys_before(n, &mut worker.keys);
                 search(worker, &line.positions[n].1);
             }
@@ -396,7 +392,7 @@ pub fn run(args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::datagen::{Rng, fischer_start};
+    use crate::datagen::{EXPLORED_FLAG, Rng, SIBLING_FLAG, fischer_start};
 
     /// Random games from the start position, from Chess960 starts and from
     /// double Fischer-random ones, written as `datagen` writes
@@ -444,7 +440,7 @@ mod tests {
                     let reply = replies.get(below(replies.len));
                     if !p.in_check() && !reply.is_noisy() {
                         let mut r = pack(&p, 0, k.len());
-                        r[27] |= SIBLING_FLAG;
+                        r[27] |= SIBLING_FLAG | EXPLORED_FLAG;
                         side.extend_from_slice(&r);
                         side_truth.push((p, k, parent));
                         far += (step > 0) as usize;

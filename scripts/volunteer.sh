@@ -375,7 +375,9 @@ broken_record() {
           $bad ||= $king < $home || $king > $home + 7 || $man->($king) ne $k || !grep { $man->($_) eq $rook } @squares;
         }
       }
-      if ($flags & 8) {
+      # Bit 3 without bit 2: a game that began at a leaf of our search (datagen leafstart).
+      if (($flags & 12) == 8) { (@had, $have, $last, $beside) = () }
+      if (($flags & 12) == 12) {
         $beside = 1;
         my $from = $ply < 3 ? 0 : $ply - 3;   # it left the game one to three plies before
         $bad ||= $castle & ~(($from > $last ? $have : $had[$from]) // 15);

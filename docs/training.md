@@ -28,6 +28,11 @@ and `explore N` (off by default) plays a random move now and then so that
 the games reach more unusual positions; such games are marked too and only
 their scores are used.
 
+With `leafstart N`, one game in N starts from a position that one of our own
+searches evaluated in the games before and that no game went to. Its first
+record carries bit 3 of byte 27 without bit 2; `leaf_start` in `train.py`
+finds it. All its records are trained on like any others.
+
 `train/train.py` fits the network on an NVIDIA graphics card (it needs CUDA;
 several million positions a second), writes it in the engine's integer format and then checks that the
 engine reproduces the trainer's integer arithmetic exactly on sample

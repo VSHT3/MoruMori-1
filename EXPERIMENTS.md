@@ -39,6 +39,7 @@ Matches on a clock without a stopping rule, largest gain first. The last column 
 | A labeller that saw 2.06B positions, and dead products revived (`rv768-q` over 0.2.9) | +17.9 +/- 5.3 | 10+0.1 node clock, 4,000 | A labeller on all 5,000-node data | **not yet** |
 | 1,024 wide with pawn pairs as inputs, trained on more data (`pp1024g8s` over 0.3.0's network) | +16.5 +/- 5.0 | 10+0.1 node clock, 4,000 | 1,024 wide with pawn pairs, on all our clean games | **not yet** |
 | Threat rows that reach 192 of the 768 numbers | +12.7 +/- 7.1 | 60+0.6 node clock, 2,000 | Narrow threat rows | yes |
+| Rows dealt out at random, newer games, smaller head rate (`pp1024g8ds` over `pp1024g8s`) | +11.9 +/- 6.0 | 60+0.6 node clock, 2,048 | Rows dealt out at random, newer games, and the inputs at half the rate | yes |
 | 1,024 wide with every unit alive (`n1024` over `rv768-q`) | +9.6 +/- 6.3 | 60+0.6 node clock, 2,000 | 1,024 wide with every unit alive | yes |
 
 Also adopted, but on matches that stopped at their bound, so these figures lean high: threat inputs +26.3 +/- 15.8 and eight king buckets alone +11.8 +/- 9.1 (60+0.6), the evaluation stored in the hash table at once +9.35 +/- 6.52 and threat-aware ordering of quiets +7.6 +/- 5.2 (10+0.1). For 0.3.1: the quiet move that nothing answers (`f_upset`) +7.2 +/- 5.5 (10+0.1), and the clock rule `time/share-and-range` +5.4 +/- 4.8 (10+0.1) and +7.3 +/- 4.9 (40 moves in 12 s); the 36 rules a factorial chose +15.2 +/- 7.9, and with the 25 weights of the fourth tune +17.1 +/- 7.7 (60+0.6).
@@ -351,7 +352,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Rate 2e-3 instead of 4e-3 from scratch, small (`hl-rate2`) |  | inconclusive |
 | 1,024 wide with every unit alive |  | adopted |
 | Pawn pairs as inputs (`net/next`), 768 wide, from scratch on 1.2B rows (`res-h7`) |  | open |
-| 1,024 wide with pawn pairs, on all our clean games | `net/next` | open |
+| 1,024 wide with pawn pairs, on all our clean games | `net/next` | superseded |
 | 1,536 wide, twice the width of its partner, all else equal: with pawn pairs on 1.2B rows (`res-h7w` against |  | rejected |
 | Twice the passes, small (12 instead of 6 over 198M rows, `hl-long`) |  | inconclusive |
 | Pawn pairs once more, both nets trained with a second seed (`res-h7s2` against `res-h5s2`) |  | open |
@@ -404,6 +405,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A net taught by our own search scores alone (`o768`, 2026-12-22) | `exp/train-evening`, `--teacher` | rejected |
 | Hindsight teachers (2026-12-22) |  | rejected |
 | The weights of sibling last stages averaged (2026-12-23) |  | rejected |
+| Rows dealt out at random, newer games, and the inputs at half the rate: `pp1024g8ds` and `pp1024g8es` (2026-12-25) |  | adopted |
 
 **Data generation**
 
@@ -4812,7 +4814,8 @@ Recipe, loss, schedule.
 | Rate 2e-3 instead of 4e-3 from scratch, small (`hl-rate2`) | +3.0 +/- 5.6 over the same run at 4e-3 (4,000 games) | not adopted; whether it saves units in long runs is not tested |
 | **1,024 wide with every unit alive** (`--revive 3`), base recipe of 0.2.9 and the last stage of `rv768-q` (`n1024`) | +4.8 +/- 5.0 against `rv768-q` in main, node clock 10+0.1 (4,000 games); **+9.6 +/- 6.3**, node clock 60+0.6, Hash 256 (2,000 games, H1), Ptnml [0, 144, 658, 197, 1], both without the wider tiles | adopted: main's network |
 | Pawn pairs as inputs (`net/next`), 768 wide, from scratch on 1.2B rows (`res-h7`) | +10.7 +/- 7.4 over the same run without them (`res-h5`), their cost charged, node clock 10+0.1 (1,820 games, stopped early at H1: about +9 without the lean). The set is Pawnocchio's idea, as Stockfish and others use it; the numbering is ours. | promising; a second seed is training, and the next large net has them |
-| **1,024 wide with pawn pairs, on all our clean games** (`pp1024g8s`, `net/next` `31280db`): one network from scratch, seven passes over about 7.6B records and a last stage of one pass, output size per piece-count group matched to `n1024` (`docs/threats-v2.md`, "Pawn pairs") | **+16.5 +/- 5.0** over `n1024`, the network of 0.3.0, node clock 10+0.1, each at its own rate (4,000 games in full, Ptnml [8, 318, 1156, 512, 6]); 0.93 of its nodes a second in the search of 0.3.1 (bench, one efficiency core, 7 runs in turns) | open: 60+0.6 is queued; in `next/0.3.1` |
+| **1,024 wide with pawn pairs, on all our clean games** (`pp1024g8s`, `net/next` `31280db`): one network from scratch, seven passes over 6.72B positions (the files hold 7.75B records; the rest are captures and rows held out) and a last stage of one pass, output size per piece-count group matched to `n1024` (`docs/threats-v2.md`, "Pawn pairs") | **+16.5 +/- 5.0** over `n1024`, the network of 0.3.0, node clock 10+0.1, each at its own rate (4,000 games in full, Ptnml [8, 318, 1156, 512, 6]); 0.93 of its nodes a second in the search of 0.3.1 (bench, one efficiency core, 7 runs in turns) | superseded: 0.3.1 has `pp1024g8es` (next row) |
+| Rows dealt out at random, newer games, and the inputs at half the rate (`pp1024g8ds`, `pp1024g8es`; the shape of `pp1024g8s`) | against `pp1024g8s` at 10+0.1: **+6.5 +/- 5.1** and **+14.7 +/- 5.0** (4,000 games each); at 60+0.6 in the new search `pp1024g8ds` **+11.9 +/- 6.0** over `pp1024g8s` (2,048 games), `pp1024g8es` **+0.5 +/- 5.9** over `pp1024g8ds` (2,040 games) | adopted: `pp1024g8es` is the network of 0.3.1 |
 | 1,536 wide, twice the width of its partner, all else equal: with pawn pairs on 1.2B rows (`res-h7w` against `res-h7`), and small without them (198M rows, `hl-w1536` against `hl-base`) | **-23.4 +/- 11.1** (908 games) and **-20.2 +/- 11.3** (912 games), node clock 10+0.1, both stopped early at H0; 0.79 to 0.83 of the partner's nodes a second | rejected for now: at equal nodes about level, so the width was not used; 213 of its 768 products had died by the first refill |
 | Twice the passes, small (12 instead of 6 over 198M rows, `hl-long`) | +3.3 +/- 7.8 (2,000 games, undecided) | not adopted |
 | Pawn pairs once more, both nets trained with a second seed (`res-h7s2` against `res-h5s2`) | **+13.2 +/- 10.0**, node clock 10+0.1 (1,080 games, stopped early at H1; about +11.3 without the lean), after +10.7 +/- 7.4 with the first seed | passed: both seeds gained; open until the net that has these inputs is taken |
@@ -6036,7 +6039,7 @@ Recipe, loss, schedule.
   | the same, mean of nets as label | 28 | +25 |
   | 1.23B rows, 1 look, labels | 54 | +87 |
   | 1.2B rows, 3 looks, labels | 39 | +5 |
-  | 7.6B rows, 8 looks, 1,024 wide | 43 | -42 |
+  | 6.7B rows, 8 looks, 1,024 wide | 43 | -42 |
 
   Noise costs more in the shared part than in the private one, so averaging seeds
   does not give it back. A private part of 28 is there with clean labels as well.
@@ -6225,6 +6228,63 @@ Recipe, loss, schedule.
   higher rate in the last stage. The pair and the four stood equally far apart
   (98 to 102 on one measure), so distance does not explain why only the pair
   gained. A new mean has to win at 60+0.6.
+
+### Rows dealt out at random, newer games, and the inputs at half the rate: `pp1024g8ds` and `pp1024g8es` (2026-12-25)
+
+- Date: 2026-12-24 to 2026-12-25. Trained by Alexander's agents.
+- What and why: two more nets of the shape of `pp1024g8s` (1,024 wide, eight king
+  buckets, threats, pawn pairs, 18.2 MB) for 0.3.1, with what smaller runs had
+  spoken for and with the first of 0.3.0's own games. Each was trained from
+  scratch, none out of another: seven passes, then a last stage of one pass over
+  the same rows. The teacher is our labeller at full weight, with 10% game result.
+- New in both, against `pp1024g8s`:
+  - all rows dealt out at random beforehand; until then the rows of a game lay
+    together;
+  - new games, their labels from four copies of the labeller taught on new
+    games, each game from one that had not seen it;
+  - the layers after the inputs at 0.4 of the usual peak rate of 4e-3.
+- What differs between the two, both at once, so neither is measured alone:
+
+  | | `pp1024g8ds` | `pp1024g8es` |
+  |---|---|---|
+  | positions a pass | 7.08B: 6.72B old, 364M of 0.3.0's games | 7.17B: 6.72B old, 452M of 0.3.0's games |
+  | rate of the inputs, main run | 4e-3 to 3e-6 | 2e-3 to 3e-6 |
+  | rate of the layers after them | 0.4 of that | 1.6e-3 to 2.4e-6 |
+  | steps, main run and last stage | 3,026,522 and 432,360 | 3,064,151 and 437,735 |
+  | SHA-256 begins | `ef7e278fc550` | `9f4cb4a0aded` |
+
+- The same in both: last stage 2e-4 to 3e-6, sparsity penalty 0.01, weight decay
+  0.1, batch 16,384, seed 1, dead units refilled eight times in the main run and
+  twice in the last stage, rounding trained in over the last 10% of the main run
+  and all of the last stage. `pp1024g8es` ends without a dead unit.
+- Known of the parts, all on smaller nets: the smaller rate after the inputs
+  +13.9 +/- 10.3 and +3.4 +/- 5.1 (two seeds, 768 wide); the random order in the
+  last stage alone +0.9 +/- 6.5; half the peak rate +8.4 +/- 6.9 (stopped early).
+  Rows matched by the number of men had been planned for `pp1024g8es` and were
+  left out: -1.2 +/- 8.4, H0.
+- Results, node clock, each pair in one and the same engine:
+
+  | Match | Clock | Games | Elo | Ptnml |
+  |---|---|---|---|---|
+  | `pp1024g8ds` against `pp1024g8s` | 10+0.1 | 4,000 | **+6.5 +/- 5.1** | [6, 387, 1139, 462, 6] |
+  | `pp1024g8es` against `pp1024g8s` | 10+0.1 | 4,000 | **+14.7 +/- 5.0** | [5, 324, 1177, 485, 9] |
+  | `pp1024g8ds` against `pp1024g8s` | 60+0.6 | 2,048 | **+11.9 +/- 6.0** | [0, 131, 693, 199, 1] |
+  | `pp1024g8es` against `pp1024g8ds` | 60+0.6 | 2,040 | **+0.5 +/- 5.9** | [0, 155, 707, 158, 0] |
+
+  The two at 10+0.1 were played in the engine `31280db` on our own machines, so
+  they have no run number. The two at 60+0.6 were played in the new search of
+  0.3.1, Hash 256, book v4, no time losses: run 51712029273 (`a3fa359` against
+  `3d8a58b`, speed equal, 1.003 +/- 0.002) and run 51723932267 (`298ba79` with
+  either net).
+- **What it teaches:** from the two matches at 10+0.1 `pp1024g8es` led
+  `pp1024g8ds` by 8.2 +/- 7.1, worked out and not played. Played at 60+0.6 there
+  was no lead. That is no contradiction (the two margins overlap), but a lead of
+  that size, worked out at the short clock, does not choose a network. Two nets
+  meant for a release have to meet at 60+0.6.
+- Verdict: adopted. `pp1024g8ds` went in first; `pp1024g8es` took its place by the
+  rule written before their match: at or above 0 the newer one goes in. It is the
+  network of 0.3.1.
+- Not known: which of the changes brought the gain over `pp1024g8s`.
 
 ## Data generation
 

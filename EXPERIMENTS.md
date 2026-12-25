@@ -6146,8 +6146,12 @@ Recipe, loss, schedule.
 
 - **Both rulers were wrong about arm 3.** 109 units of results bought 0.02 +/-
   0.07 Elo each, where 0.26 was expected. Neither may choose labels here again.
-  The direct match of arm 3 against arm 4 was cut at its start; arms 1 and 2
-  did not play.
+  The direct match of arm 3 against arm 4 was cut at its start; arm 2 did not
+  play.
+- **Arm 1 against arm 4, 2026-12-25: -2.5 +/- 5.0**, 4,000 games, the same clock,
+  no stopping rule, Ptnml [8, 414, 1182, 391, 5]. Arm 1 reads results of game rows
+  70 +/- 5 (v032) to 93 +/- 8 (strong games) units better, results of played-out
+  leaves 53 +/- 15 worse. FreeMind had foretold -4 (-11 to +5).
 - Caveat: every arm is one training, and both matches share arm 0. The margins
   above hold the luck of the games only. Another seed moves a network of this
   form by about 6.5 Elo. If that is a standard deviation, a match of two arms is
@@ -6221,8 +6225,16 @@ Recipe, loss, schedule.
   every kind of row. Arm 4 kept more of its lead on leaves (0.37 and 0.51) than
   on games (0.22 and 0.24); arms 1 and 3 kept two thirds on games and nothing on
   leaves, where their labels led by less than the loss.
-- A guess, not tested: averaging removes the private scatter of each member,
-  the new network makes scatter of its own, and only what is left crosses.
+- **What crossed, taken apart (FreeMind).** The difference of the two networks
+  split into the share taken over from the labels' difference (0.56 to 0.59) and
+  the rest. The first part alone: +25 +/- 4 on leaves under match roots, +26 +/- 4
+  under self-play roots, +29 +/- 4 on strong games. The networks' own scatter,
+  23 cp where the labels differ by 12: -14 +/- 14, -32 +/- 15 and +5 +/- 14. So
+  nothing is special about leaves; a correction has to be larger than a
+  network's own scatter.
+- **Another seed moves these readings little:** arm 4 with seed 2 against seed 1
+  +1 +/- 14 and -6 +/- 15 on the two kinds of leaves, +5 +/- 7 on strong games,
+  +3 +/- 4 on rows of v032. Two networks, one pair.
 - The network is exact against the engine, sizes per piece group as `res-h7`'s,
   nothing clipped.
 - Verdict: rejected at its gate, not played. The margin on match leaves reaches
@@ -6230,8 +6242,8 @@ Recipe, loss, schedule.
   first.
 - Code: `train/council/` on branch `experiment/council-teacher`. Nets and
   labels are not in git.
-- To extend: read both labels as means over neighbouring positions. If the lead
-  on leaves goes with it, it was scatter and there is nothing to teach.
+- To extend: a correction that is larger, from many more results of positions
+  nobody chose.
 
 ### The labeller's students with 8 and 16 king buckets, full size
 

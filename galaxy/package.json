@@ -1,0 +1,16 @@
+{
+  "name": "morumori-galaxy",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "nets": "node tools/fetch-nets.mjs",
+    "prestart": "npm run -s nets",
+    "start": "node tools/serve.mjs",
+    "predeploy": "npm run -s nets",
+    "deploy": "rm -rf site && mkdir site && cp -R index.html src assets site/ && wrangler deploy"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.1",
+    "wrangler": "^4.177.0"
+  }
+}

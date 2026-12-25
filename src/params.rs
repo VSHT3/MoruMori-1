@@ -315,9 +315,11 @@ params! {
 
     // ----- Rules on trial: the clock (judged on the real clock only) -----
     // 15% more time for every move: two seconds of ten were left at the end.
+    // Without effect with moves to go: there the last ones would pay for it.
     f_k_more = 0, 0, 1;
     // More time where more thinking changed most by our count (15 to 30 men),
-    // less with every man on the board, few men, or a decided game.
+    // less with every man on the board, few men, or a decided game. With moves
+    // to go the men count against those of the other moves before the control.
     f_k_worth = 0, 0, 1;
     // The whole increment is planned for the move that earns it, not 3/4.
     f_k_inc = 0, 0, 1;

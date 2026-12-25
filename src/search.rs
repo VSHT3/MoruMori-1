@@ -188,6 +188,31 @@ impl Limits {
     }
 }
 
+/// What a move is worth in time by the men on the board (`f_k_worth`).
+fn worth(men: f64) -> f64 {
+    match men.round() as u32 {
+        31.. => 0.8,
+        15..=30 => 1.3,
+        11..=14 => 0.9,
+        7..=10 => 0.6,
+        _ => 0.4,
+    }
+}
+
+/// With `to_go` moves before the control, what this one may take, as a factor
+/// on its even share. More for one move is less for the rest of the period, so
+/// a move is weighed against those that will come (`f_k_worth`). In our own
+/// games a move takes a fortieth of the men off the board.
+fn portion(men: u32, to_go: u64, by_worth: bool) -> f64 {
+    if !by_worth {
+        return 1.0;
+    }
+    let moves = to_go.clamp(1, 40) as i32;
+    let rest: f64 = (0..moves).map(|n| worth(men as f64 * 0.975f64.powi(n))).sum();
+    // The two are the moves that `budget` keeps to spare.
+    (moves + 2) as f64 / (rest / worth(men as f64) + 2.0)
+}
+
 /// After at least `min_nodes`, a completed iteration ends the search if the
 /// best move has stayed the same over the last `iterations` iterations and
 /// the scores of those iterations and the one before lie within `margin`.
@@ -2205,17 +2230,15 @@ impl Worker {
             } else if limits.time[pos.stm].is_some() {
                 let men = pos.occ().count_ones();
                 let mut share = 1.0;
-                if f_k_more() != 0 {
-                    share *= 1.15;
-                }
-                if f_k_worth() != 0 {
-                    share *= match men {
-                        31.. => 0.8,
-                        15..=30 => 1.3,
-                        11..=14 => 0.9,
-                        7..=10 => 0.6,
-                        _ => 0.4,
-                    };
+                if let Some(to_go) = limits.movestogo {
+                    share *= portion(men, to_go, f_k_worth() != 0);
+                } else {
+                    if f_k_more() != 0 {
+                        share *= 1.15;
+                    }
+                    if f_k_worth() != 0 {
+                        share *= worth(men as f64);
+                    }
                 }
                 if f_k_early() != 0 {
                     share *= match men {
@@ -2488,6 +2511,34 @@ fn go_with(workers: &mut [Worker], pos: &Position, limits: &Limits, stack: usize
         result
     });
     SearchResult { nodes: sh.total_nodes(), ..result }
+}
+
+#[cfg(test)]
+mod period_tests {
+    use super::*;
+
+    /// Whatever stands on the board, no rule for one move of a period may
+    /// leave less than a seventh of the usual rest at the control.
+    #[test]
+    fn a_period_has_time_for_its_last_moves() {
+        for by_worth in [false, true] {
+            for start in 2..=32 {
+                for falls in [1.0, 0.975f64] {
+                    // Our searches take up to a fifth more than an even share.
+                    let (mut rest, mut usual) = (1.0, 1.0);
+                    for n in 0..40 {
+                        let to_go = 40 - n as u64;
+                        let men = (start as f64 * falls.powi(n)).round() as u32;
+                        let own = portion(men, to_go, by_worth);
+                        rest *= 1.0 - 1.2 * own / (to_go + 2) as f64;
+                        usual *= 1.0 - 1.2 / (to_go + 2) as f64;
+                    }
+                    assert!(rest > usual / 7.0, "{start} men, {by_worth}: {rest:.4} of {usual:.4}");
+                }
+                assert_eq!(portion(start, 1, by_worth), 1.0);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

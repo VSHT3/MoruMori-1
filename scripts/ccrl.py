@@ -23,7 +23,8 @@ ARTIFACT = 'ccrl-windows-avx2-1'
 OUT = ROOT / 'data/ccrl'
 PACKAGE = tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']
 NAME, VERSION = PACKAGE['name'], PACKAGE['version']
-TITLE = f'{NAME} {VERSION}'
+# As the engine names itself (src/uci.rs): with the "-1" the CCRL made "MoruMori 1.0.2.7" of 0.2.7.
+TITLE = f'MoruMori {VERSION}'
 NETWORK = ROOT / 'nets' / f'{NAME}.nnue'
 # Size of the network file, and the node count of `bench 13` (the `Bench:` line
 # of the commit being released): every package is checked against both.
@@ -293,6 +294,8 @@ Windows x64 AVX2 download: {url}
 SHA-256: {digest}
 
 Extract the ZIP and load the .exe in a UCI GUI. The network is embedded; no external files, opening book or tablebases are used. UCI options: Hash, Threads, Move Overhead, MultiPV, Ponder, Clear Hash, UCI_ShowWDL, UCI_Chess960, EvalFile (leave it built-in), NodeTime (for our own tests, leave it at 0). Defaults: 1 thread, 256 MB hash, ponder off.
+
+Its name is MoruMori, without the “-1” that 0.2.7 still said: your 40/15 list has that version as “MoruMori 1.0.2.7”. Could you please list the new one as {TITLE} and keep the two together? Thank you for all the games of 0.2.7.
 
 Thanks for your time!
 Damián and Alexander'''

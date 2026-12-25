@@ -116,7 +116,8 @@ def _itp(f, a, b, f_a, f_b, k_1, k_2, n_0, epsilon):
         r = epsilon * 2.0 ** (n_max - i) - (b - a) / 2.0
         delta = k_1 * (b - a) ** k_2
         x_f = (f_b * a - f_a * b) / (f_b - f_a)
-        sigma = (x_half - x_f) / abs(x_half - x_f)
+        apart = x_half - x_f
+        sigma = apart / abs(apart) if apart else 0.0  # both the same point: no side to lean to
         x_t = x_f + sigma * delta if delta <= abs(x_half - x_f) else x_half
         x_itp = x_t if abs(x_t - x_half) <= r else x_half - sigma * r
         f_itp = f(x_itp)

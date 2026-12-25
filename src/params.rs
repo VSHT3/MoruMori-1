@@ -1126,9 +1126,13 @@ params! {
     // 0.3 and 0.6 (0.4 and 0.8 by answers that moved the root score), and takes a
     // quarter of the nodes of late looks.
     f_d3_worn_mark = 0, 0, 1;
-    // Late moves three to ten plies from the root get a quarter ply less (pay 0.6 and
-    // 0.85), from the sixteenth on half a ply more (pay 1.5 and 1.5).
-    f_d3_far_out = 0, 0, 1;
+    // Depth for the choice of the move: late moves on lines that leave the last main
+    // line within three plies get half a ply back, those further down it half a ply
+    // less. Followed to the end of the iteration, an answer turned by one ply changes
+    // the move to be played 1.6 times as often for the same nodes on the first (190
+    // changes in all) and 0.6 times on the second, where it changes the score 1.8 times
+    // as often. The games say which of the two counts.
+    f_d3_choice = 0, 0, 1;
     // Once a move has raised alpha on the principal variation, the later ones get a ply
     // less: pay 0.55 and 0.43. (Known in public engines, which take depth off after a
     // new best move there. A ply for each such move read -3.5 +/- 5.0 in our search

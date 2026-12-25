@@ -366,6 +366,9 @@ struct Stack {
     wanted: Move,
     /// Number of the move that made this node fail high (`f_d3_hard_won`).
     refuted_at: i32,
+    /// The path from the root to this node is that of the last finished
+    /// iteration's line (`f_d3_choice`).
+    with_line: bool,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -385,6 +388,7 @@ const EMPTY_STACK: Stack = Stack {
     history: 0,
     wanted: Move::NONE,
     refuted_at: 0,
+    with_line: false,
 };
 
 /// The moves of a node that took the most nodes, most first. There is room for
@@ -2883,6 +2887,9 @@ impl Worker {
         self.stack[s + 1].excluded = Move::NONE;
         self.stack[s].extended = if root { 0 } else { previous.extended };
         self.stack[s + 2].cutoffs = 0;
+        if f_d3_choice() != 0 {
+            self.stack[s].with_line = (root || previous.with_line) && self.line.get(ply) == Some(&pos.hash);
+        }
         if root {
             // Nothing above the root starts the count for its children.
             self.stack[s + 1].cutoffs = 0;
@@ -3991,8 +3998,9 @@ impl Worker {
                 if f_d3_worn_mark() != 0 && former_pv && !pv_node && previous.number < 3 {
                     spared += PLY;
                 }
-                if f_d3_far_out() != 0 {
-                    spared += PLY / 4 * (3..=10).contains(&ply) as i32 - PLY / 2 * (ply >= 16) as i32;
+                if f_d3_choice() != 0 && self.line.len() > 3 {
+                    let early = ply < 3 || !self.stack[SS + 3].with_line;
+                    spared += if early { -PLY / 2 } else { PLY / 2 };
                 }
                 if f_d3_raised() != 0 && raised > 0 {
                     spared += PLY;
@@ -4732,7 +4740,7 @@ impl Worker {
                     self.plan[pos.stm ^ (i & 1)][mv.from()] |= 1 << mv.to();
                 }
             }
-            if f_m_young() | f_m_young_more() | f_m_stood() != 0 {
+            if f_d3_choice() | f_m_young() | f_m_young_more() | f_m_stood() != 0 {
                 self.line.clear();
                 let mut p = *pos;
                 for &mv in &self.pv[..self.pv_len[0]] {

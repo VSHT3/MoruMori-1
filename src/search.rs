@@ -1222,10 +1222,10 @@ fn attacks_something(pos: &Position) -> bool {
     hangs(&turned, danger.by_any, danger.threatened)
 }
 
-/// Whether a rule asks for three facts of a late quiet at once (`Worker::together`).
+/// Whether a rule asks for several facts of a late quiet at once.
 #[inline(always)]
 fn combining() -> bool {
-    f_c4_late_praised() | f_c4_short_near() | f_c4_few_below() | f_c4_late_passer() | f_c4_deep_calm() != 0
+    f_c4_late_praised() | f_c4_short_near() | f_c4_deep_calm() != 0
 }
 
 /// The squares a man of side `c` attacks from `sq`, pawns included.
@@ -5272,26 +5272,17 @@ impl Worker {
                     // A whole ply either way, after the share, as it was counted.
                     let known = stands > -INF;
                     let mut together = 0;
-                    // Their move stood fourth or later, we know no answer yet, and
-                    // the histories praise this one.
-                    if f_c4_late_praised() != 0 && previous.number >= 4 && hist > 6000 && tt_move.is_none() {
+                    // Their move stood fourth or later, no answer to it is known yet,
+                    // and the histories praise this one.
+                    if f_c4_late_praised() != 0 && previous.number >= 4 && hist > 6000 && tt_move.is_none() && !testing {
                         together -= PLY;
                     }
-                    // Nothing has reached alpha, but something came near, and this
-                    // move leaves the evaluation beside it.
-                    if f_c4_short_near() != 0 && known && (21..=60).contains(&(alpha - best_score)) && (stands - alpha).abs() <= 25 {
+                    // Nothing has come within 20 of alpha, and this move leaves the
+                    // evaluation beside it.
+                    if f_c4_short_near() != 0 && known && best_score > -MATE_IN_MAX && alpha - best_score > 20 && (stands - alpha).abs() <= 25 {
                         together -= PLY;
                     }
-                    // Few moves to choose from, and this one is not good enough.
-                    if f_c4_few_below() != 0 && known && picker.stage >= ST_QUIET && picker.list.len < 24 && stands < alpha - 25 {
-                        together += PLY;
-                    }
-                    // The opponent has a passed pawn: what stands ninth or later in our
-                    // list is no answer to it.
-                    if f_c4_late_passer() != 0 && seen >= 9 && passed_pawns(pos, pos.stm ^ 1) != 0 {
-                        together += PLY;
-                    }
-                    // Far below alpha, with much depth to go, by a piece that nothing drove away.
+                    // Far below alpha with much depth to go, by a man that nothing attacked.
                     if f_c4_deep_calm() != 0 && known && depth >= 8 && stands < alpha - 60 && at.danger.by_any >> mv.from() & 1 == 0 {
                         together += PLY;
                     }

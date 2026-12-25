@@ -4339,7 +4339,8 @@ impl Worker {
                 && at.danger.stake(pt, mv.from(), mv.to()) <= 0
             {
                 left_out = true;
-                asked += 1;
+                // (One that another rule ended is counted already.)
+                asked += (rule == 0) as usize;
                 continue;
             }
             // Far behind where no cut is expected, a fourth quiet turns nothing.

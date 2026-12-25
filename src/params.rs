@@ -1119,9 +1119,11 @@ params! {
     // 22 of 25 captures left out wrongly for losing in the exchange were this one.
     // (A limit of -50 for all, which is nearly the same, read +0.3 +/- 5.5 in the
     // old search. Equal values for the two are common.)
+    // (Like idea: Alexandria, Koivisto, Weiss, Coda.)
     f_l3_even_trade = 0, 0, 1;
     // A capture in quiescence that refutes the first move of the node before by no
     // more than 20 is asked again with a ply: 37% wrong, and the dearest of all cuts.
+    // (Like idea: Incipit.)
     f_l3_narrow_capture = 0, 0, 1;
     // `f_t_near_hash` (and `f_t3_near_sides`) only where the node before did not
     // expect the opposite:
@@ -1130,21 +1132,20 @@ params! {
     // Up to two plies from the leaves, where a cut is expected, a quiet that attacks
     // a dearer piece from a safe square is not left out for coming late: it is the
     // right move three times as often as the others left out there.
+    // (Like idea: Koivisto.)
     f_l3_late_threat = 0, 0, 1;
     // The saving half: half as many quiets, up to three plies from the leaves,
     // against the first move of a node, where no cut is expected and the evaluation
     // lies 40 or more below alpha: one such node in 80 finds a quiet that cuts.
+    // (Like idea: Quanticade.)
     f_l3_vain_quiets = 0, 0, 1;
     // Up to two plies from the leaves, where a cut is expected, a capture that wins a
     // piece in the exchange cuts unsearched, from 40 below beta on, if the opponent
     // threatens to win nothing: true in 99%, and the search is no surer. (Like idea:
     // Koivisto and Berserk ask for own threats when they leave a node early; form
     // and numbers are from our counts.)
+    // (Like idea: Koivisto, Berserk.)
     f_l3_won_piece = 0, 0, 1;
-    // Near the leaves reverse futility asks 25 more against the first move of a node
-    // and 12 less against the eighth or a later one: with a lead of 20 to 40 it is
-    // wrong in 16% of the first and in 3% of the last.
-    f_l3_number_margin = 0, 0, 1;
     // Where the node before expects a cut, the evaluation in quiescence counts 15
     // more: of the positions up to 20 below beta there 65% are at beta or above,
     // where none is expected 35%.
@@ -1167,11 +1168,13 @@ params! {
     // pat where the quiet move into it was not the first of its list; where a
     // capture was, from the fifth on. Two in three are worth beta, quiescence says
     // so of one in three: loss 2.7, so 1.7 (difference 1.0 +/- 0.2).
+    // (Like idea: Incipit.)
     f_t3_pat_place = 0, 0, 1;
     // A pair. Reverse futility asks five eighths of the lead where parent, network
     // and place agree (cut expected, the network alone at beta, not the first move
     // of its list): in 1,500 such nodes the search said the same but for 1%, ...
     // (Like idea, as far as the expected cut goes: Stockfish.)
+    // (Like idea: Stockfish, Clover, Pawnocchio, Incipit.)
     f_t3_rfp_expected = 0, 0, 1;
     // ... and none is tried at the last ply where no cut is expected: a third of
     // those was wrong whatever the lead, of the others one in fifty.
@@ -1183,10 +1186,12 @@ params! {
     // A late move into a position that the table holds as worth 50 less than
     // alpha, and 10 more for each ply it knows too little, fails without a look:
     // of 2,700 such looks (one in nine) one in 150 beat alpha.
+    // (Like idea: Cinder, Ethereal, Coda, Stockfish.)
     f_t3_known_lost = 0, 0, 1;
-    // Hopeless quiets off the principal variation: where the table holds a result of a ply or more on this
-    // position, 60 more is asked. Of 3,400 quiets there that could hope for up to 60
-    // above alpha 1 in 5,000 beat it by weight; at unknown nodes 1 in 55.
+    // Hopeless quiets off the principal variation: where the table holds a result of a ply
+    // or more on this position, 60 more is asked. Of 3,400 quiets there that could hope
+    // for up to 60 above alpha 1 in 5,000 beat it by weight; at unknown nodes 1 in 55.
+    // (Like idea: Hobbes.)
     f_t3_hope_known = 0, 0, 1;
     // The evaluation after a late move, which says how deep it is looked at, is
     // sharpened by the hash bound of that position: it then foretells the
@@ -1211,13 +1216,16 @@ params! {
     // Late moves by our evaluation after them, held against the best of the late moves
     // before them: 90 or more below it a ply less (every second late look; pays 0.4
     // and 0.55), better than it half a ply back (pays 1.7 and 1.2).
+    // (Like idea: Stockfish.)
     f_d3_beside_best = 0, 0, 1;
     // A late move after which our evaluation is more than 100 below alpha gets a ply
     // less, on top of what the distance takes off: one ply pays 0.16. Half of all
     // late looks are such.
+    // (Like idea: Incipit, Coda.)
     f_d3_far_below = 0, 0, 1;
     // The first late move of a node gets a ply back: it is the next in line if the
     // first move fails. Pays 1.7 and 1.8, the one after it 1.2.
+    // (Like idea: Stockfish 12.)
     f_d3_next_in_line = 0, 0, 1;
     // Where no cut was expected and an earlier late move was refuted only by the third
     // reply or a later one, the rest get a ply back: the opponent's answers are hard
@@ -1225,11 +1233,13 @@ params! {
     f_d3_hard_won = 0, 0, 1;
     // Where no cut was expected but their move here stood third or later in its
     // list, late moves get a ply back: the place was not foreseen. Pays 2.7 and 2.5.
+    // (Like idea: Stockfish 9 to 16, RubiChess.)
     f_d3_late_guest = 0, 0, 1;
     // The mark of a former principal variation gives late moves too much depth: a
     // ply less off the variation, unless their move here stood third or later. Pays
     // 0.3 and 0.6 (0.4 and 0.8 by answers that moved the root score), and takes a
     // quarter of the nodes of late looks.
+    // (Like idea: Stockfish 13 to 16, PlentyChess, Stormphrax.)
     f_d3_worn_mark = 0, 0, 1;
     // Depth for the choice of the move: late moves on lines that leave the last main
     // line within three plies get half a ply back, those further down it half a ply
@@ -1237,11 +1247,13 @@ params! {
     // the move to be played 1.6 times as often for the same nodes on the first (190
     // changes in all) and 0.6 times on the second, where it changes the score 1.8 times
     // as often. The games say which of the two counts.
+    // (Like idea: Stockfish of early 2021.)
     f_d3_choice = 0, 0, 1;
     // Once a move has raised alpha on the principal variation, the later ones get a ply
     // less: pay 0.55 and 0.43. (Known in public engines, which take depth off after a
     // new best move there. A ply for each such move read -3.5 +/- 5.0 in our search
     // of 16 December.)
+    // (Like idea: Altair, Stormphrax, Viridithas, Stockfish.)
     f_d3_raised = 0, 0, 1;
     // Late looks near the leaves up to half a ply deeper, those with more than
     // seven plies left up to half a ply shallower: a root score that moves for it
@@ -1255,19 +1267,21 @@ params! {
     // refute at the last visit get a ply back, those not among the ten hardest lose
     // three quarters. One of the two takes over in 4.5% of all visits, each of the
     // moves past the tenth in 0.1%.
+    // (Like idea: Triumviratus, Coda, Caissa.)
     f_d3_rivals = 0, 0, 1;
-    // The first move, off the principal variation, gets half a ply more where the table's entry is four plies
-    // shallower or more: two plies pay 1.4, one 1.5. (Known in public engines the
-    // other way round: less depth for a node with so old an entry.)
+    // The first move, off the principal variation, gets half a ply more where the table's
+    // entry is four plies shallower or more: two plies pay 1.4, one 1.5. (Known in public
+    // engines the other way round: less depth for a node with so old an entry.)
     f_d3_old_answer = 0, 0, 1;
-    // The first move, off the principal variation, by the sum that would spare a late move depth: half a ply more
-    // where it speaks against the move, for more depth refutes such a cut 1.8 times as
-    // often for the same nodes, and to pay for it a quarter less where the sum
-    // speaks for the move by more than a ply (0.55).
+    // The first move, off the principal variation, by the sum that would spare a late move
+    // depth: half a ply more where it speaks against the move, for more depth refutes such
+    // a cut 1.8 times as often for the same nodes, and to pay for it a quarter less where
+    // the sum speaks for the move by more than a ply (0.55).
     f_d3_against_odds = 0, 0, 1;
     // A late move that has worked in this iteration at another node of the same ply
     // gets half a ply back (pays 1.3 and 1.5), one that has failed there three
     // times and never worked half a ply less (pays 0.8).
+    // (Like idea: killer moves; Berserk, Integral, Koivisto.)
     f_d3_cousins = 0, 0, 1;
     // ----- The third night: what the search learns, and in what order it tries -----
     // Our counts, from self-play at 400,000 nodes a move: 59,400 nodes at which a
@@ -1280,28 +1294,34 @@ params! {
     // most, and only where the node itself stands at alpha or above (elsewhere all
     // would go back). By count the first quiet cuts in 1 case of 100 where that
     // evaluation lies 75 below, in 7 of 10 where it lies 25 above.
+    // (Like idea: Gaia.)
     f_m3_audition = 0, 0, 1;
     // The same at depth 3 and 4: half an evaluation a node more, for 64.3 good moves
     // in 100 nodes instead of 63.4.
+    // (Like idea: Gaia.)
     f_m3_audition_low = 0, 0, 1;
     // A capture that loses nothing, but whose like has mostly failed, waits for two
     // quiets, and no longer: it cuts in 12 to 33 cases of 100, the first quiet in 37
     // (56 with a good history), the third in 19. (`f_r2_picker` puts the even ones
     // before all quiets; with this rule on it has nothing left to do.)
+    // (Like idea: Weiss, Stockfish.)
     f_m3_capture_waits = 0, 0, 1;
     // The move that beat the hash move's bar in its last test comes first in the next
     // one (84 of 100 such tests end with the same move), and right after the hash
     // move where that fails: good in 36 cases of 100, the first quiet in 14.
     // (Old Stockfish kept these tests in the hash table, which does the first half.)
+    // (Like idea: Stockfish 1.6 to 8.)
     f_m3_rival = 0, 0, 1;
     // A quiet that failed before the one that cut is blamed for the depth of the look
     // it had, not for that of the node (2.0 against 3.7 plies on average), a quarter
     // more in all, so that the sum of blame stays.
+    // (Like idea: Clover, PlentyChess, Obsidian.)
     f_m3_fair_blame = 0, 0, 1;
     // The histories shall hold what the network cannot say: a quiet that cuts though
     // the evaluation after it lies below beta (one in four) earns half as much again,
     // one after which it lies more than 25 above (one in two) a quarter less, so that
     // the sum of the lessons stays.
+    // (Like idea: Quanticade, Stormphrax, PlentyChess.)
     f_m3_unsaid = 0, 0, 1;
     // The first lesson of an empty history entry counts half. (Twice, `f_g_new`, lost
     // 3.4: one case is no rule. Together the two cancel out.)
@@ -1310,15 +1330,18 @@ params! {
     // ply back for a late quiet after which it lies at most 40 below alpha, if nothing
     // of ours can be taken: a ply more finds two to four times as much there for its
     // nodes as elsewhere.
+    // (Like idea: Incipit, Coda.)
     f_m3_near_safe = 0, 0, 1;
     // Up to depth 8 half a ply back for a late quiet that guards, blocks or hits what
     // refuted the first move, unless its history is bad: a ply more finds twice as
     // much there for its nodes.
+    // (Like idea: Triumviratus, Stockfish 1 to 4.)
     f_m3_meets = 0, 0, 1;
     // A table of remedies, [the reply that refuted the first move][quiet]: what cut
     // and what failed after that reply was seen, wherever it was seen. It moves a
-    // late quiet whose history is not bad by up to half a ply. (Once place and evaluation are known it tells
-    // more of a late quiet's chance than all five histories together.)
+    // late quiet whose history is not bad by up to half a ply. (Once place and evaluation
+    // are known it tells more of a late quiet's chance than all five histories together.)
+    // (Like idea: Koivisto.)
     f_m3_remedies = 0, 0, 1;
     // A pair. The history of a late quiet counts half as much again for its depth: a
     // ply more finds four times as much for its nodes with a good history (above
@@ -1347,14 +1370,16 @@ params! {
     // ONE OF THE 36 OFF (`f_c_count_quiets`, worth nothing in its second match): captures
     // searched before count among the late moves again. They do say something: after
     // two of them quiets succeed 0.6 times as often as others, after three 0.4.
+    // (Like idea: Stockfish, Reckless, Ethereal.)
     f_a3_count_captures = 0, 0, 1;
     // OLD CONSTANTS OFF: ten of the 25 weights of the fourth tune, those that the tuner
     // left within two thirds of its own last step from zero.
     f_a3_few_terms = 0, 0, 1;
-    // The evaluation after a move, which `f_r_expected` asks, for a new use: four late
-    // quiets in a row that leave it 128 below alpha end the quiets, but for checks,
-    // attacks on something dearer and pieces saved. The next one succeeds in 0.1 to
-    // 0.3% of cases up to depth 6, in 0.05% or less from 9 on, where no count ends them.
+    // The evaluation after a move, which `f_r_expected` asks, for a new use: up to depth 8
+    // four late quiets in a row that leave it 128 below alpha end the quiets, but for
+    // checks, attacks on something dearer and pieces saved. The next one succeeds in 0.1
+    // to 0.3% of cases. (Deeper it is rarer still, but the good looks that are lost lie
+    // there; not in the test of a hash move either: GlanceMind's games.)
     f_a3_sunk_rest = 0, 0, 1;
     // The same evaluation as a second opinion: up to depth 3 a quiet that its bad
     // history leaves out is made and searched after all if the network then stands at
@@ -1366,6 +1391,7 @@ params! {
     // on, at 1.5 million nodes a move, in 0.5% (full depth: 2.3%), and no more often
     // the deeper. (`f_z_hash_far` took away an old rule that asked for 271 centipawns
     // and no witness. Like idea: many engines believe a shallower score far above beta.)
+    // (Like idea: Cinder, Coda, Stockfish, Hobbes, Triumviratus.)
     f_a3_short_answer = 0, 0, 1;
     // `f_o_costly` for captures: one that failed at more nodes than the cutting move
     // took is blamed half as much again, a cheaper one a quarter less.
@@ -1394,6 +1420,7 @@ params! {
     f_a3_plan_long = 0, 0, 1;
     // `f_rqs_evade` less bold: a second quiet evasion is tried after all where the best
     // so far is within 100 of alpha. What is left out there is wrong in 21%, else in 7%.
+    // (Like idea: Stockfish, Obsidian, Caissa, Incipit.)
     f_a3_evade_close = 0, 0, 1;
     // `f_p_count_good` by type of node: the count of late quiets is not a quarter lower
     // where a cut is expected and half lower where none is. (Left out wrongly: 8.4%
@@ -1416,20 +1443,25 @@ params! {
     // 20% of the nodes of late quiets, but 97 in 100 took a single node; what the others
     // hold is 1.5% at depth 6 to 8, 5% at 9 and 10. So nodes to depth 13 fall by 10%, work
     // by 1 +/- 3%. (At depth 11 and 12 the price is 3.)
+    // (Like idea: Incipit, Coda, Koivisto.)
     f_c3_sunk = 0, 0, 1;
     // The same for the second to fourth move where it lies 120 or more below: 1 of
     // 8,900 beat alpha, 2 to 3% of the nodes.
+    // (Like idea: Incipit, Coda, Koivisto.)
     f_c3_sunk_early = 0, 0, 1;
     // The same for a capture that waited behind the quiets because it loses in the
     // exchange: more than 20 below alpha before the opponent has taken back. 3 of 9,800.
+    // (Like idea: Reckless, PlentyChess, Integral, Hobbes.)
     f_c3_sunk_capture = 0, 0, 1;
     // A quiet after the fourth move that leaves no attacked square and newly hits or
     // guards nothing that matters, more than 20 below alpha where no cut is expected, up
     // to depth 8: price 8 to 41 (3 to 13 for those that `f_c3_sunk` lets pass).
+    // (Like idea: older Stockfish, Triumviratus.)
     f_c3_idle = 0, 0, 1;
     // The next two save the evaluation too, which is most of what such a move costs.
     // No cut expected and the evaluation 75 or more below alpha: from depth 4 on the
     // quiets end with the third move. 10 of 31,000 beat alpha, 7 to 11% of the time.
+    // (Like idea: Coda, Quanticade.)
     f_c3_vain = 0, 0, 1;
     // Up to depth 8, no cut expected, three quiets sank to 75 or more below alpha and
     // none asked came within 50: the rest are not asked. 16 of 24,900 beat alpha, 3 to
@@ -1442,6 +1474,7 @@ params! {
     // expected: those that attack a dearer piece from a safe square, take a man out of
     // danger, or guard one that hangs or that the reply to an earlier move took. They
     // are a fifth of all moves missed at depth 3 to 5. Price 0.7 to 0.9.
+    // (Like idea: older Stockfish, Triumviratus.)
     f_c3_glance = 0, 0, 1;
     // Up to depth 5 where a cut is expected and the evaluation lies 20 or more above
     // alpha: the first five, whatever they do. Price 0.8 to 1.0.
@@ -1452,12 +1485,14 @@ params! {
     f_c3_glance_main = 0, 0, 1;
     // At depth 3 a bad history alone leaves out no quiet where the evaluation is above
     // alpha, or up to 40 below and a cut is expected: price 0.9, from depth 4 on 6 to 11.
+    // (Like idea: Clover.)
     f_c3_bad_history = 0, 0, 1;
     // Reverse futility asks half the lead at depth 4 to 10 where a cut is expected and
     // the opponent can win nothing by a capture: of 3,500 such nodes with a lead of
     // 0.5 to 1 margins 3 were below beta, with such a threat 11 of 2,400.
     // (Like idea: Koivisto and Berserk ask for threats there, our `f_c_rfp_hang` for
     // cheaper attackers.)
+    // (Like idea: Clover, Pawnocchio, Koivisto, Berserk.)
     f_c3_calm_lead = 0, 0, 1;
     // ----- The third night: what of either side stands attacked (area h, `menace.rs`) -----
     // A piece hangs if something cheaper attacks it, or if it is attacked and
@@ -1468,20 +1503,25 @@ params! {
     // A ply less for a late quiet that leaves a piece hanging, or takes its only
     // guard or its cover away, and neither checks nor attacks anything for it: a
     // sixth of the late quiets, ratio 0.16.
+    // (Like idea: Triumviratus.)
     f_h3_leaves = 0, 0, 1;
     // Half a ply back for a late quiet after which nothing hangs any more: the
     // piece goes, is guarded, or the line is shut. Ratio 1.63.
+    // (Like idea: Stockfish 6 to 13, Coda, Triumviratus.)
     f_h3_answers = 0, 0, 1;
     // Half a ply back for a late quiet that attacks a piece nothing guards, from
     // where it does not hang itself. Ratio 1.58.
+    // (Like idea: Koivisto, Triumviratus, Coda.)
     f_h3_strikes = 0, 0, 1;
     // A pair, both bold. With at most four plies to go a quiet that leaves a piece
     // hanging for nothing is not searched: at the last ply 1.2% of them beat alpha,
     // of the other quiets there 10%.
+    // (Like idea: Triumviratus.)
     f_h3_out = 0, 0, 1;
     // Past the count of late quiets, up to three times the count, those that answer
     // a threat or make one are searched all the same: 5% of what the count leaves
     // out, and 17% of the good moves among it.
+    // (Like idea: Stockfish 1.8 to 4, Triumviratus.)
     f_h3_in = 0, 0, 1;
     // Quiets that were searched or left out for leaving a piece hanging do not use
     // up the count of late quiets: they say nothing of those still to come.
@@ -1489,21 +1529,26 @@ params! {
     // A pair. Reverse futility asks a third less of a lead where a piece of theirs
     // still stands attacked by something cheaper after their move, and none of ours
     // hangs: the cuts that adds are wrong in 0.9%, all of today's in 2.0%.
+    // (Like idea: Reckless, Clover, Koivisto, RubiChess, Pawnocchio.)
     f_h3_lead_prey = 0, 0, 1;
     // Half as much again where one of ours hangs and none of theirs does: of the
     // cuts by so little 3.8% are wrong.
+    // (Like idea: Halogen, Coda, Reckless, Pawnocchio and others.)
     f_h3_lead_hung = 0, 0, 1;
     // The same reply has refuted two moves running: a quarter ply less for a late
     // move that lets it stand (half after four), a quarter back for one that
     // deals with it. Ratios 0.77 and 1.47.
+    // (Like idea: Triumviratus.)
     f_h3_same_reply = 0, 0, 1;
     // Three quarters of a ply back for late moves where passing lost at least 50: one
     // in five beats alpha. (Where it lost 100 and more, not for quiets that do
     // nothing about the reply, `f_s_threat`: so it was counted.)
+    // (Like idea: Stockfish, GaiaChess.)
     f_h3_passed = 0, 0, 1;
     // Bold. From depth 3 on quiets that leave a piece hanging for nothing wait behind
-    // the others, by the price of a knight: where a quiet cuts and a piece hung, 48% of those tried
-    // before it left it there, of the cutting ones 14%.
+    // the others, by the price of a knight: where a quiet cuts and a piece hung, 48% of
+    // those tried before it left it there, of the cutting ones 14%.
+    // (Like idea: Stockfish, Pawnocchio, Coda, Caissa and others.)
     f_h3_order = 0, 0, 1;
     // A late capture that leaves another piece hanging: three quarters of a ply
     // less; one after which nothing hangs, and that holds in the exchange: half back.
@@ -1515,6 +1560,7 @@ params! {
     // Three quarters of a ply less for a late quiet that loses the mover in the
     // exchange, however deep. Ratio 0.31, and a fifth of the late quiets from depth
     // 8 on. (That such moves deserve less is an old, common idea.)
+    // (Like idea: Hobbes.)
     f_h3_gives = 0, 0, 1;
     // ----- Third round: captures and exchanges in the search (`f_x3_*`) -----
     // Counted on 970,000 moves of our own games at 300,000 to 600,000 nodes a move,
@@ -1557,14 +1603,17 @@ params! {
     // Where a cut is expected all moves are spared two plies: one less for a capture
     // that loses nothing. Reduced, they are wrong 6 and 4.6 times as often a node as
     // others at depth 4 to 7 and from 8 on.
+    // (Like idea: RubiChess, Berserk, Incipit, Caissa, Hobbes.)
     f_x3_cut_good = 0, 0, 1;
     // The exchange before the history: a bad history neither leaves out nor reduces a
     // capture that wins material. Of those left out as hopeless in spite of a won
     // exchange 3% are wrong, 7% where a cut is expected, others 0.4%; nearly all had a
     // bad history. (`f_x_cfut_floor` lifts the margin of losing captures too.)
+    // (Like idea: Koivisto, Altair, Starzix.)
     f_x3_won_history = 0, 0, 1;
     // Up to three plies from the leaves captures that lose 150 or more are left out,
     // but for checks and those next to the king: 0.4% are wrong.
+    // (Like idea: Ethereal, Berserk, Weiss, Altair and others.)
     f_x3_sac_leaf = 0, 0, 1;
     // ProbCut asks half the margin of a capture that takes back: its cuts are wrong in
     // 0.2%, those of other captures in 0.6%, and 77% of its failures are good moves.
@@ -1573,9 +1622,10 @@ params! {
     // Counted on nodes drawn from the searches of our own games: the evaluation of
     // each against a search of its own of 20,000 to 25,000 nodes with empty tables.
     // "Error" is the squared error in expected score; our corrections take
-    // 7.0% off it where nothing can be won at once (80 games, 22,478 nodes). What they learn from:
-    // A capture that was best says little of the pieces and pawns that stand there, but
-    // not nothing: its result teaches the corrections a quarter. (Off: nothing.)
+    // 7.0% off it where nothing can be won at once (80 games, 22,478 nodes). What they
+    // learn from: A capture that was best says little of the pieces and pawns that stand
+    // there, but not nothing: its result teaches the corrections a quarter. (Off:
+    // nothing.)
     // (Like idea: Viridithas, Caissa, GaiaChess, Pawnocchio.)
     f_v3_capture = 0, 0, 1;
     // A node that fails low with moves left out teaches half: what was left out
@@ -1773,6 +1823,22 @@ params! {
     // it holds 82% of the next ones instead of 78%.
     // (Like idea: Stockfish, Reckless, Berserk, Gaia.)
     f_o4_window_back = 0, 0, 1;
+    // ----- The third night: what a refit of our tables showed (GlanceMind) -----
+    // Our count: 75,240 nodes that failed low, 67 games of 100,000 nodes a move, every
+    // legal move searched by itself; read again on 45 new games. Weights fitted anew
+    // choose hardly better than ours once moves that lose in the exchange stand last.
+    // What is missing is a look at all, and that in quiescence. At its first node, the
+    // evaluation up to 30 below alpha, behind the captures:
+    // After a null move also the best quiet move by the whole order (right in 16 cases
+    // of 100). Passing looks good there as long as the answer may not be a quiet one.
+    f_g3_quiet_null = 0, 0, 1;
+    // Where a cut is expected, after any move, the two best (the first is right in 37
+    // cases of 100, the second in 25). (`f_l3_quiet` has one after a quiet, by history.)
+    f_g3_quiet_two = 0, 0, 1;
+    // The refit itself, half of the way: in the order of the quiets a check counts a
+    // third more, a piece saved half more, an attack on something dearer nearly three
+    // times as much. (Tuning by games had left all three where they are.)
+    f_g3_order_signs = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

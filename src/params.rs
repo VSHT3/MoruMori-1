@@ -1840,6 +1840,14 @@ params! {
     // times as much. (Tuning by games had left all three where they are.)
     // (Like idea: Stockfish, Reckless, Coda.)
     f_g3_order_signs = 0, 0, 1;
+    // ----- The fourth round: what the game has shown (FourGame) -----
+    f_v4_again = 0, 0, 1;
+    f_v4_stood = 0, 0, 1;
+    f_v4_still = 0, 0, 1;
+    f_v4_level = 0, 0, 1;
+    f_v4_riser = 0, 0, 1;
+    f_v4_foreseen = 0, 0, 1;
+    f_v4_same_man = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

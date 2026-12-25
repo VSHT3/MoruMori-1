@@ -21,6 +21,7 @@ use crate::menace::{ANSWERS, LEAVES, Menace, STRIKES, hangs, prey};
 use crate::nnue::{self, Accumulators};
 use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
+use crate::story::{self, Story};
 use crate::tide::{Counts, UNIT};
 use crate::tt::*;
 use crate::types::*;
@@ -245,6 +246,32 @@ fn spared_by_reply(last: Move, times: i32) -> i32 {
 #[inline(always)]
 fn plies_by_lot(effort: i32, hash: u64) -> i32 {
     (effort + (hash & 1023) as i32) >> 10
+}
+
+/// `f_v4_again`, in 24ths: what is left of a score in a position that has stood on
+/// the board before, with sixteen men or more and with fewer.
+const MANY_MEN_AGAIN: i32 = 21;
+const FEW_MEN_AGAIN: i32 = 16;
+
+/// The window in which a score has to be found of which `share` 24ths count in the
+/// window from `alpha` to `beta`. Mates count in full.
+fn widened(alpha: i32, beta: i32, share: i32) -> (i32, i32) {
+    let low = if alpha.abs() >= MATE_IN_MAX { alpha } else { (alpha * 24).div_euclid(share).clamp(-MATE_IN_MAX, MATE_IN_MAX) };
+    let high = if beta.abs() >= MATE_IN_MAX { beta } else { -(-beta * 24).div_euclid(share).clamp(-MATE_IN_MAX, MATE_IN_MAX) };
+    (low, if beta - alpha == 1 { low + 1 } else { high.max(low + 1) })
+}
+
+/// The score that counts, on the same side of `alpha` and `beta` as `score` is of
+/// the window it was found in.
+fn narrowed(score: i32, found: (i32, i32), asked: (i32, i32), share: i32) -> i32 {
+    let less = if score.abs() >= MATE_IN_MAX { score } else { score * share / 24 };
+    if score >= found.1 {
+        less.max(asked.1)
+    } else if score <= found.0 {
+        less.min(asked.0)
+    } else {
+        less.clamp(asked.0 + 1, asked.1 - 1)
+    }
 }
 
 /// State shared by all search threads.
@@ -583,6 +610,11 @@ pub struct Worker {
     looks: Looks,
     /// What this game's searches counted of their own decisions (`f_o4_*`).
     counts: Counts,
+    /// What the searches before this one in the game came to (`f_v4_*`).
+    story: Story,
+    /// The path to this node has led through a position that the game had seen
+    /// once before the root (`f_v4_again`).
+    again: bool,
     /// Iterations in a row that ended with the same best move.
     settled: i32,
     nmp_min_ply: usize,
@@ -2020,6 +2052,8 @@ impl Worker {
             draw: 0,
             looks: Looks::new(),
             counts: Counts::new(),
+            story: Story::new(),
+            again: false,
             settled: 0,
             nmp_min_ply: 0,
             root_best: Move::NONE,
@@ -2067,6 +2101,7 @@ impl Worker {
         }
         self.looks = Looks::new();
         self.counts = Counts::new();
+        self.story = Story::new();
         self.plan = [[0; 64]; 2];
         self.swing_level = SWING_LEVEL << 16;
         self.said_level = SAID_LEVEL << 12;
@@ -2384,6 +2419,9 @@ impl Worker {
             idle = (2 * idle).min(100);
         }
         let fade = if f_fade() != 0 { 2048 } else { fade() };
+        // The game has stood still for ten moves, and so has the score: as long as
+        // no pawn moves and nothing is taken, the lead is worth less.
+        let raw = if self.story.stands && pos.halfmove >= story::CALM { raw * 27 / 32 } else { raw };
         let faded = raw - raw * idle / 100 * fade / 2048;
         let (low, high) = if f_d_cannot_win() != 0 { winnable(pos) } else { (-INF, INF) };
         (faded + correction).clamp(low.max(-MATE_IN_MAX + 1), high.min(MATE_IN_MAX - 1))
@@ -2528,6 +2566,15 @@ impl Worker {
             d += 2;
         }
         false
+    }
+
+    /// The position at `ply`, which is no draw, has stood on the board in the game.
+    fn stood_before(&self, pos: &Position, ply: usize) -> bool {
+        let n = self.keys.len();
+        let end = (pos.halfmove as usize).min(n - self.null_floor);
+        // From the first with the same side to move that lies before the root.
+        let first = (ply / 2 * 2 + 2).max(4);
+        (first..=end).step_by(2).any(|d| self.keys[n - d] == pos.hash)
     }
 
     /// The side to move can return to a position that would score as a
@@ -3354,6 +3401,22 @@ impl Worker {
         ply: usize,
         cut_node: bool,
     ) -> i32 {
+        // Back in a position that has stood on the board: whatever was tried since
+        // has led nowhere, and a lead there is worth less than it says.
+        if f_v4_again() != 0
+            && !self.again
+            && pos.halfmove as usize > ply
+            && ply > 0
+            && self.stack[ply + SS].excluded.is_none()
+            && self.stood_before(pos, ply)
+        {
+            let share = if pos.occ().count_ones() >= 16 { MANY_MEN_AGAIN } else { FEW_MEN_AGAIN };
+            let (low, high) = widened(alpha, beta, share);
+            self.again = true;
+            let score = self.search(pos, low, high, depth, ply, cut_node);
+            self.again = false;
+            return narrowed(score, (low, high), (alpha, beta), share);
+        }
         // A capture has refuted the first move by little: this ply more has to
         // confirm it, and no evaluation may do so instead (`f_l3_narrow_capture`).
         let mut narrow = false;
@@ -4258,6 +4321,10 @@ impl Worker {
             let lates = |back: usize| (0..5).filter(|i| s >= back + 2 * i && self.stack[s - back - 2 * i].number > 3).count();
             late += PLY / 8 * (lates(2) >= 2) as i32 - PLY / 4 * (lates(1) >= 2) as i32;
         }
+        // What the game has shown so far (`Story`).
+        if self.story.speaks && !root {
+            late += self.story.spares(ply);
+        }
         // What the last move changed (`Answers`).
         let mut answers = None;
         // Passed pawns in a race (`f_s_race`).
@@ -4614,6 +4681,9 @@ impl Worker {
                         own -= PLY;
                     }
                 } else if f_d_idle_line() != 0 && ply >= 8 && pos.halfmove as usize >= ply {
+                    own += PLY / 2;
+                } else if f_v4_still() != 0 && (1..8).contains(&ply) && pos.halfmove as usize >= ply + 8 {
+                    // The same nearer to the root, where the game itself has idled.
                     own += PLY / 2;
                 }
                 if planning() && self.plan[pos.stm][mv.from()] >> mv.to() & 1 != 0 {
@@ -5161,6 +5231,10 @@ impl Worker {
                     place = Looks::place(cut_node, pv_node, new_depth);
                     kind = self.kind_of_move(pos, &next, mv, &at, hist, &picker);
                     spared -= self.looks.shift(place, kind);
+                }
+                // The man we moved in one of the last two moves of the game, once more.
+                if f_v4_same_man() != 0 && quiet && ply & 1 == 0 && self.story.moved >> mv.from() & 1 != 0 && !in_check {
+                    spared += PLY / 2;
                 }
                 if f_d3_beside_best() != 0 && stands > -INF {
                     if best_after > -INF {
@@ -6012,6 +6086,8 @@ impl Worker {
         } else {
             self.hist.low.fill(0);
         }
+        self.again = false;
+        self.story.begin(two_on, pos, &self.past);
         let first_search = self.last_root == 0;
         self.last_root = pos.hash;
         self.line.clear();
@@ -6152,6 +6228,7 @@ impl Worker {
             }
             // An eighth of the root score, at most twelve centipawns.
             self.draw = -(result.score / 8).clamp(-12, 12);
+            self.story.compare(depth, result.score);
             // (Not in `aspire`, which searches further lines too.)
             self.fell_before = fell;
             let guess = if f_o4_window_back() != 0 && depth >= 8 && result.score.abs() < MATE_IN_MAX {
@@ -6289,6 +6366,10 @@ impl Worker {
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;
+        if result.depth > 0 {
+            let line = if self.root_pv.first() == Some(&result.best) { &self.root_pv[..] } else { &[] };
+            self.story.note(result.score, line.get(1).copied().unwrap_or(Move::NONE));
+        }
         if main {
             result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));
         }
@@ -6668,6 +6749,50 @@ mod count_tests {
             let (_, left) = look(&keys);
             assert!(left.bound != BOUND_UPPER || left.score >= worth, "{fen}: at most {}, worth {worth}", left.score);
         }
+    }
+
+    /// The part of a score that counts lies on the same side of the window as the
+    /// score did of the wider one, whatever is rounded, and mates stay mates.
+    #[test]
+    fn a_share_of_a_score_keeps_its_side() {
+        for share in [MANY_MEN_AGAIN, FEW_MEN_AGAIN] {
+            for alpha in (-300..300).chain([-INF, -MATE_IN_MAX - 5, -MATE_IN_MAX, 31, 4000, MATE_IN_MAX - 1, MATE_IN_MAX + 3]) {
+                for beta in [alpha + 1, alpha + 7, alpha + 40, INF] {
+                    let (low, high) = widened(alpha, beta, share);
+                    assert!(low < high, "{alpha} {beta}");
+                    for score in (low - 3..low + 4).chain(high - 3..high + 4).filter(|s| s.abs() <= INF) {
+                        let counts = narrowed(score, (low, high), (alpha, beta), share);
+                        assert_eq!(counts <= alpha, score <= low, "{alpha} {beta} {score} {counts}");
+                        assert_eq!(counts >= beta, score >= high, "{alpha} {beta} {score} {counts}");
+                    }
+                }
+            }
+        }
+        assert_eq!(narrowed(MATE - 9, (-INF, INF), (-INF, INF), FEW_MEN_AGAIN), MATE - 9);
+        assert_eq!(narrowed(120, (-INF, INF), (-INF, INF), FEW_MEN_AGAIN), 80);
+    }
+
+    /// A position that stood on the board before the root is found, one of the
+    /// path or before a pawn move is not.
+    #[test]
+    fn the_board_remembers_where_it_stood() {
+        crate::tests::init();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        let mut pos = Position::from_fen("4k3/p7/8/8/8/8/P7/4K1N1 w - - 0 1").unwrap();
+        let mut play = |w: &mut Worker, pos: &mut Position, m: &str| {
+            let mv = pos.parse_move(m).unwrap();
+            w.keys.push(pos.hash);
+            pos.make(mv);
+        };
+        for m in ["g1f3", "e8d8", "f3g1", "d8e8"] {
+            play(&mut w, &mut pos, m);
+        }
+        assert!(w.stood_before(&pos, 1) && w.stood_before(&pos, 3));
+        assert!(!w.stood_before(&pos, 4), "it was on the path itself");
+        for m in ["a2a3", "e8d8", "g1f3"] {
+            play(&mut w, &mut pos, m);
+        }
+        assert!(!w.stood_before(&pos, 1));
     }
 
     /// A man that guards two things at once is seen, one with help is not.

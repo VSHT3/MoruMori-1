@@ -2445,50 +2445,73 @@ impl Worker {
         self.px.read()
     }
 
-    /// The move just played, looked at a ply shallower than today, as deep, a ply and
-    /// two deeper and in full; what the confirming search says where a look succeeds;
-    /// and, if any did, a judge two plies deeper.
+    /// The move just played, looked at a ply shallower than today (in a copy of its
+    /// own), as deep, a ply and two deeper and in full, one after the other; what the
+    /// confirming search says where a look succeeds; and, if any did, a judge two plies
+    /// deeper. Already in a copy.
     fn try_looks(&mut self, next: &Position, alpha: i32, ply: usize, d: i32, full: i32, cut_node: bool) -> String {
-        let mut line = String::new();
-        let mut any = false;
         let spared = self.stack[ply + SS].spared;
-        for (i, x) in [d - 1, d, d + 1, d + 2, full].into_iter().enumerate() {
-            if x < 0 || x > full.max(d) || i == 4 && full <= d + 2 {
+        let look = |w: &mut Worker, x: i32| {
+            w.stack[ply + SS].spared = spared + (d - x) * PLY;
+            let before = w.nodes;
+            let score = -w.search(next, -alpha - 1, -alpha, x, ply + 1, true);
+            (score > alpha, w.nodes - before)
+        };
+        let sure = |w: &mut Worker, x: i32| {
+            w.stack[ply + SS].spared = 0;
+            let before = w.nodes;
+            let score = -w.search(next, -alpha - 1, -alpha, x, ply + 1, !cut_node);
+            (score > alpha, w.nodes - before)
+        };
+        let mut line = String::new();
+        // (Success, nodes, confirmed, nodes, as one number each.)
+        let mut any = false;
+        if d < 1 {
+            line += "-2 0 -2 0 ";
+        } else {
+            let mut more = 0;
+            let got = self.in_copy(|w| {
+                let (ok, _) = look(w, d - 1);
+                let n = w.nodes;
+                let good = ok && (d - 1 >= full || sure(w, full).0);
+                more = w.nodes - n;
+                w.px.note(more);
+                ok as i32 + 2 * good as i32
+            });
+            match got {
+                Some((v, n)) => {
+                    let more = self.px.noted();
+                    line += &format!("{} {} {} {more} ", v & 1, n - more, if v & 1 == 0 { -2 } else { v >> 1 });
+                    any |= v & 1 != 0;
+                }
+                None => line += "-1 0 -1 0 ",
+            }
+        }
+        self.px.open = crate::probe::NONE;
+        self.node_limit = self.nodes + self.px.cap;
+        self.hard_ms = u64::MAX;
+        self.sh.stop.store(false, Relaxed);
+        for (i, x) in [d, d + 1, d + 2, full].into_iter().enumerate() {
+            if x > full.max(d) || i == 3 && full <= d + 2 {
                 line += "-2 0 -2 0 ";
                 continue;
             }
-            self.stack[ply + SS].spared = spared + (d - x) * PLY;
-            let look = self.in_copy(|w| -w.search(next, -alpha - 1, -alpha, x, ply + 1, true));
-            let Some((score, nodes)) = look else {
+            let (ok, nodes) = look(self, x);
+            let (good, more) = if !ok { (-2, 0) } else if x >= full { (1, 0) } else { let (g, n) = sure(self, full); (g as i32, n) };
+            if self.stopped {
                 line += "-1 0 -1 0 ";
                 continue;
-            };
-            let (mut sure, mut more) = (-2, 0);
-            if score > alpha {
-                (sure, more) = if x >= full {
-                    (1, 0)
-                } else {
-                    let again = self.in_copy(|w| {
-                        w.search(next, -alpha - 1, -alpha, x, ply + 1, true);
-                        w.stack[ply + SS].spared = 0;
-                        -w.search(next, -alpha - 1, -alpha, full, ply + 1, !cut_node)
-                    });
-                    again.map_or((-1, 0), |(v, n)| ((v > alpha) as i32, n - nodes))
-                };
-                any |= sure != 0;
             }
-            line += &format!("{} {nodes} {sure} {more} ", (score > alpha) as i32);
+            any |= ok;
+            line += &format!("{} {nodes} {good} {more} ", ok as i32);
         }
-        let judge = if any {
-            let deep = full + if full >= 12 { 1 } else { 2 };
-            self.in_copy(|w| {
-                w.stack[ply + SS].spared = 0;
-                -w.search(next, -alpha - 1, -alpha, deep, ply + 1, !cut_node)
-            })
-        } else {
-            None
-        };
-        line + &judge.map_or("-2 0".to_string(), |(v, n)| format!("{} {n}", (v > alpha) as i32))
+        if any && !self.stopped {
+            let (ok, n) = sure(self, full + if full >= 12 { 1 } else { 2 });
+            if !self.stopped {
+                return line + &format!("{} {n}", ok as i32);
+            }
+        }
+        line + "-2 0"
     }
 
     fn check_stop(&mut self) {
@@ -3892,20 +3915,22 @@ impl Worker {
                     self.px.stay = crate::probe::NONE;
                 }
                 if self.px.on && !self.px.child && eval >= beta && !root {
-                    let p = self.px.rate(2, depth);
+                    let x = 100 * (eval - beta) / margin.max(1);
+                    let p = (self.px.rate(2, depth) * if x < 12 { 2.5 } else if x < 50 { 1.5 } else { 0.4 }).min(1.0);
                     if self.px.chance(p) && self.px.split() {
                         let cut = eval - beta >= margin && (eval != static_eval || raw_eval >= beta);
                         let line = self.cut_facts(pos, ply, depth, cut_node, beta, eval, static_eval, raw_eval, margin, said, trend, swing, entry, tt_move);
                         self.stack[s - 1].spared = 0;
                         let mut out = String::new();
+                        self.node_limit = self.nodes + self.px.cap;
+                        self.sh.stop.store(false, Relaxed);
                         for more in [0, 2] {
-                            let r = self.in_copy(|w| {
-                                w.px.stay = ply;
-                                w.search(pos, alpha, beta, depth + more, ply, cut_node)
-                            });
-                            out += &r.map_or(" -99999 0".to_string(), |(v, n)| format!(" {} {n}", v - beta));
+                            self.px.stay = ply;
+                            let before = self.nodes;
+                            let v = self.search(pos, alpha, beta, depth + more, ply, cut_node);
+                            out += &if self.stopped { " -99999 0".to_string() } else { format!(" {} {}", v - beta, self.nodes - before) };
                         }
-                        let line = format!("R {} {} {}{out} {line}\n", self.px.game, (p * 1e6) as i64, cut as i32);
+                        let line = format!("R {} {} {}{out} {line}\n", self.px.game, (p * 1e9) as i64, cut as i32);
                         self.px.write(&line);
                         self.px.end();
                     }
@@ -5094,16 +5119,25 @@ impl Worker {
             macro_rules! ask_all {
                 ($d:expr, $spared:expr, $stands:expr, $known:expr) => {
                     if open {
-                        let line = facts!($d, $spared, $stands, $known);
-                        let looks = self.try_looks(&next, alpha, ply, $d, new_depth, cut_node);
-                        let p = self.px.p * if self.px.tail > 0 { 0.3 } else { 1.0 };
-                        let line = format!("L {} {} {} {} {looks} {line}\n", self.px.game, (p * 1e6) as i64, self.px.rule, self.px.tail);
-                        self.px.write(&line);
-                        if !self.px.ends {
-                            self.px.end();
+                        // Few of those that leave the evaluation low are worth asking.
+                        let keep = if $stands == -INF || $stands >= alpha - 40 { 1.0 } else if $stands >= alpha - 100 { 0.3 } else { 0.05 };
+                        if !self.px.chance(keep) {
+                            if !self.px.ends {
+                                self.px.end();
+                            }
+                            self.px.tail += 1;
+                            continue;
                         }
-                        self.px.tail += 1;
-                        continue;
+                        let line = facts!($d, $spared, $stands, $known);
+                        if self.px.ends && !self.px.split() {
+                            self.px.tail += 1;
+                            continue;
+                        }
+                        let looks = self.try_looks(&next, alpha, ply, $d, new_depth, cut_node);
+                        let p = self.px.p * keep * if self.px.tail > 0 { 0.3 } else { 1.0 };
+                        let line = format!("L {} {} {} {} {looks} {line}\n", self.px.game, (p * 1e9) as i64, self.px.rule, self.px.tail);
+                        self.px.write(&line);
+                        self.px.end();
                     }
                 };
             }
@@ -5466,11 +5500,12 @@ impl Worker {
                 }
                 ask_all!(d, spared, stands, known);
                 if self.px.on && !self.px.child && !root && quiet {
-                    let p = self.px.rate(0, new_depth);
+                    let rise = if stands == -INF { 2.0 } else if stands >= alpha - 40 { 10.0 } else if stands >= alpha - 100 { 1.5 } else { 0.15 };
+                    let p = (self.px.rate(0, new_depth) * rise).min(1.0);
                     if self.px.chance(p) && self.px.split() {
                         let line = facts!(d, spared, stands, known);
                         let looks = self.try_looks(&next, alpha, ply, d, new_depth, cut_node);
-                        let line = format!("A {} {} 0 0 {looks} {line}\n", self.px.game, (p * 1e6) as i64);
+                        let line = format!("A {} {} 0 0 {looks} {line}\n", self.px.game, (p * 1e9) as i64);
                         self.px.write(&line);
                         self.px.end();
                     }

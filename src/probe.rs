@@ -72,7 +72,7 @@ impl Probe {
     pub fn rate(&self, kind: usize, depth: i32) -> f64 {
         const P: [[f64; 6]; 3] = [
             [0.0001, 0.0003, 0.001, 0.0015, 0.003, 0.008],
-            [0.0001, 0.0002, 0.001, 0.002, 0.006, 0.02],
+            [0.0002, 0.0006, 0.003, 0.004, 0.008, 0.02],
             [0.0001, 0.0004, 0.001, 0.002, 0.005, 0.02],
         ];
         let band = match depth {
@@ -109,6 +109,12 @@ impl Probe {
             waitpid(pid, &mut st, 0);
         }
         false
+    }
+    pub fn note(&self, n: u64) {
+        unsafe { *self.slot.add(2) = n as i64 }
+    }
+    pub fn noted(&self) -> i64 {
+        unsafe { *self.slot.add(2) }
     }
     pub fn clean(&self) {
         unsafe { *self.slot = i64::MIN }

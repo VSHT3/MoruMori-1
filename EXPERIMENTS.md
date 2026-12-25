@@ -519,6 +519,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The ruler beside the top five, and its limits |  | measured |
 | A wider network at long clocks, reckoned from what we measured |  | rejected |
 | Can the same games tell more? The factorial's games read in other ways |  | measured |
+| Is the factorial's speed column right? The tune build against the plain one, on the same trees |  | measured |
 | Is a bench rate fair to a wider or slower build? |  | measured |
 | Rates from whole games, and the verdicts they move | `own-rules`, `--equal-nodes` | adopted |
 | The price of speed on book v4, and eight verdicts to ask again | `exp/v4-own-C`, `f_z_razor`, `f_x_prune`, `f_z_see_hist`, `f_l_hist_keep` | measured |
@@ -571,6 +572,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The game ruler: a network's error in three parts, against 88 of our matches (2026-12-25) |  | measured |
 | Can the same games tell more? |  | measured |
 | Generated rules for late moves: 213 pairs of facts (`rules/three-generated`) |  | rejected |
+| Is the factorial's speed column right? | `speed/lead-hung`, `f_s_high_calm`, `f_promise`, `--freed` | measured |
 
 **Infrastructure**
 
@@ -8545,6 +8547,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | What more nodes change in our moves (853 positions, 100,000 to 6,400,000 nodes) | four times the nodes change 31, 28 and 23% of the moves; about a quarter of the changes are for the worse at each step | a measurement |
 | Can the same games tell more? The factorial's games read in other ways | scores, length, node use, early ends and openings: 1.0 to 1.1 times as many games, or misled by style; two spreads instead of one: right about the size of the promise, no better choice | a measurement: no new witness; a second reading beside the first (`tools/factorial-two`) |
 | Generated rules for late moves: 213 pairs of facts, a third of a ply more against less | random mixes cost 9 +/- 15 Elo; rules that mild give one night 0.6 standard deviations of signal | rejected before a night was spent |
+| Is the factorial's speed column right? The tune build against the plain one, on the same trees | right to 0.2% for most switches, 0.7% at most, 1.8% for the 25 terms; the second night's six rules run 2.4 to 4.0% faster in clean code | a measurement: the column stays, `scripts/plain_speed.py` mends it |
 
 ### Is a bench rate fair to a wider or slower build?
 
@@ -10310,6 +10313,30 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   (it grows with the root of k cubed).
 - Code: `rules/three-generated`: `src/made.rs`, and in `scripts/factorial.py` the drawing, the reading and a self-test (213 worths spread by
   0.35 Elo are found again at a correlation of 0.52, five standard deviations; by 0.15 only in one night of three).
+
+### Is the factorial's speed column right?
+
+- Date: 2026-12-26. Alex's agent.
+- What and why: a factorial plays both sides at one node rate and adds afterwards what a switch gains or loses in nodes per second. The second
+  night's column promised +3.6% for the six rules that became the third round's base, +2.9% of it for `f_s_high_calm`; in the match that base
+  played at 0.990 +/- 0.003 of 0.3.1's rate.
+- What the column is: nodes per second on the runners, whole games, both sides in the same positions, in the tune build. A rule that turns search nodes into
+  cheaper quiescence rises in it although no node got cheaper. That is no gift: a real clock gives such a rule more nodes, the node clock
+  does not, and a match charges each side its rate in games in the same way. So it belongs in the price, at its full worth.
+- Checked in the column itself: the same on all five kinds of processor (`f_s_high_calm` +2.6 to +3.1%), and the same beside the result of the pair.
+- **The tune build:** it asks for every switch as it runs and takes 12% more instructions than the plain one (9% in the third round, whose undrawn
+  switches are constants). Plain and tune build with the same switch on walk the same tree, so what this work weighs more or less with a switch
+  can be read almost without noise: 60 positions, depth 13. Third round, 158 switches: spread 0.16%, largest +0.65 and -0.54. Second night, 78 switches:
+  `f_promise` -0.72, `f_s_high_calm` -0.05. The 25 terms cost 1.8% more than their column said.
+- Against matches at 60+0.6, by instructions a node over 13 to 41 recorded seats of 200,000 nodes a move: the first night's 36 rules -1.5 +/- 0.5% (match
+  -1.5 +/- 0.2), with the terms -5.9 +/- 0.5% (-5.8 +/- 0.2), the third round's base -2.2 +/- 0.3% (-1.0 +/- 0.3).
+- **Where the 3% went:** the branch of the rounds looked for attacked pieces at every node that asks for reverse futility; 0.3.1 looks only where they decide. The
+  six rules in clean code (same tree, bench 1124517) run 2.4 +/- 0.3% faster than 0.3.1 by instructions, 4.0 +/- 0.6% by cycles.
+- The six rules again, at 60+0.6 and by the reading with two spreads: +4.9 Elo instead of +5.4, 95% about +/- 3.4. Five stand; `f_promise` was in for its speed
+  and comes out at -0.1. No other switch would have come in with more than +0.2.
+- Limits: the price of a percent was measured on book v4; both nights to come play v5. Instructions are not time; the matches say how far they stand for it.
+- Verdict: a measurement: the column is right, and mended by `--freed`.
+- Code: `scripts/plain_speed.py` on `tools/speed-column`; the lazy look on `speed/lead-hung`.
 
 ## Infrastructure
 

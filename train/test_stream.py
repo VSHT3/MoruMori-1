@@ -124,11 +124,17 @@ def check_leaf_starts(tmp, rng):
     np.concatenate(recs).tofile(path)
     train.SCAN = 577
     args = SimpleNamespace(normalise=0.0, max_score=4000, keep_noisy=False, no_siblings=True, lookahead=0.9, sigmoid_scale=400.0,
-                           min_ply=0, trust_results=False, score_input=False, held_out=0)
+                           min_ply=0, trust_results=False, score_input=False, held_out=0, labelled=[])
     file = train.RecordFile(path, args)
     rows = np.concatenate([file.prepare(a, b) for _, a, b in file.pieces(train.SCAN)])
     assert np.array_equal(rows[:, 24:26].copy().view("<i2")[:, 0], np.concatenate(want)), "a game looks ahead into another"
     assert train.leaf_start(rows).sum() == 133 and not train.beside_game(rows).any()
+    # On the card, for --side-aim, the same; and a leaf whose result is dropped does not turn into a side position.
+    kinds = np.zeros((4, RECORD), dtype=np.uint8)
+    kinds[:, 27] = (0, SIBLING_FLAG, SIBLING_FLAG | EXPLORED_FLAG, EXPLORED_FLAG)
+    assert train.beside_game(torch.from_numpy(kinds)).tolist() == [False, False, True, False]
+    train.drop_results(kinds, np.array([True, True, True, False]))
+    assert kinds[:, 27].tolist() == [EXPLORED_FLAG, EXPLORED_FLAG, SIBLING_FLAG | EXPLORED_FLAG, EXPLORED_FLAG]
     print(f"games that began at a leaf: {len(rows):,} records, each game by itself")
 
 

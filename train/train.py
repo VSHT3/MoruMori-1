@@ -52,6 +52,17 @@ def leaf_start(data):
     EXPLORED_FLAG; no file older than 2026-12-25 has it.
     """
     return (data[:, 27] & (SIBLING_FLAG | EXPLORED_FLAG)) == SIBLING_FLAG
+
+
+def drop_results(data, rows):
+    """Marks `rows` as records whose result says nothing.
+
+    A leaf among them loses its mark: with both flags it would pass for a position beside a game.
+    """
+    data[rows & leaf_start(data), 27] &= 255 - SIBLING_FLAG
+    data[rows, 27] |= EXPLORED_FLAG
+
+
 QA, SCALE = 255, 400
 OUTPUT_BUCKETS = 8
 MAGIC, VERSION, HEADER = b"MGNA", 2, 64
@@ -847,7 +858,7 @@ class RecordFile:
             wrong = false_draws(data)[:m]
         data, quiet, steady, keep = data[:m], quiet[:m], steady[:m], keep[:m]
         if wrong is not None:
-            data[wrong, 27] |= EXPLORED_FLAG
+            drop_results(data, wrong)
             quiet, _, steady, keep = self.classify(data)
         early = int((keep & (plies(data) < args.min_ply)).sum()) if args.min_ply else 0
         return int((quiet & ~steady).sum()), int((~quiet).sum()), int(keep.sum()), early, target, wrong
@@ -856,7 +867,7 @@ class RecordFile:
         """`data`, records from `first` on, with false draws marked as games whose result says nothing."""
         if self.wrong is not None:
             wrong = np.frombuffer(os.pread(self.wrong.fileno(), len(data), first), dtype=bool)
-            data[wrong, 27] |= EXPLORED_FLAG
+            drop_results(data, wrong)
         return data
 
     def classify(self, data):

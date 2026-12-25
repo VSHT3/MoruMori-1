@@ -1,6 +1,6 @@
 //! Search recorded positions again with another budget (label study).
 //!
-//!   MoruMori-1 relabel IN.bin OUT.bin nodes N [threads T] [first A] [count C] [hash MB] [cold]
+//!   MoruMori-1 relabel IN.bin OUT.bin nodes N [threads T] [first A] [count C] [hash MB] [cold] [lone] [only MARKS]
 //!
 //! Every 32-byte record of IN (layout above `datagen::pack`) in records
 //! A..A+C is rebuilt, searched with a soft budget of N nodes (hard cap 8N,
@@ -34,7 +34,11 @@
 //! and cleared at its start, and each side position (bit 3) is searched
 //! right after the game position it was taken beside (the last one of a
 //! lower ply). `cold` clears the table and histories before every record
-//! instead. A game is what the trainer takes it to be: the ply counter
+//! instead. `only MARKS` names a file of one byte a record: a record whose
+//! byte is 0 keeps its score and gets 8 zero bytes beside it, but still
+//! serves to replay its game (a deep judge on a few rows of whole games).
+//! `lone` takes every record for a game of its own, for positions that were
+//! drawn one by one. A game is what the trainer takes it to be: the ply counter
 //! rising, side positions following as a block. Games are spread over the
 //! threads whole, so the output does not depend on the number of threads.
 
@@ -234,11 +238,14 @@ impl Line {
     }
 }
 
-fn relabel_game(worker: &mut Worker, game: &mut [u8], side: &mut [u8], nodes: u64, cold: bool) {
+fn relabel_game(worker: &mut Worker, game: &mut [u8], side: &mut [u8], marks: &[u8], nodes: u64, cold: bool) {
     worker.sh.tt.clear();
     worker.clear();
     let line = Line::new(game);
     for i in order(game) {
+        if marks.get(i) == Some(&0) {
+            continue;
+        }
         if cold {
             worker.sh.tt.clear();
             worker.clear();
@@ -263,18 +270,25 @@ fn relabel_game(worker: &mut Worker, game: &mut [u8], side: &mut [u8], nodes: u6
 pub fn run(args: &[String]) {
     let (Some(input), Some(output)) = (args.first(), args.get(1)) else {
         eprintln!(
-            "usage: MoruMori-1 relabel IN.bin OUT.bin nodes N [threads T] [first A] [count C] [hash MB] [cold]\n\
+            "usage: MoruMori-1 relabel IN.bin OUT.bin nodes N [threads T] [first A] [count C] [hash MB] [cold] [lone] [only MARKS]\n\
              \x20      search every record again with N nodes; OUT gets the new scores, OUT.side\n\
              \x20      the nodes spent and the static evaluation (see src/relabel.rs)"
         );
         std::process::exit(2);
     };
     let (mut nodes, mut threads, mut first, mut count, mut hash, mut cold) = (0u64, 1usize, 0u64, u64::MAX, 8usize, false);
+    let (mut lone, mut only) = (false, None);
     let mut i = 2;
     while i < args.len() {
-        if args[i] == "cold" {
-            cold = true;
+        if args[i] == "cold" || args[i] == "lone" {
+            cold |= args[i] == "cold";
+            lone |= args[i] == "lone";
             i += 1;
+            continue;
+        }
+        if args[i] == "only" {
+            only = args.get(i + 1);
+            i += 2;
             continue;
         }
         let value = args.get(i + 1).and_then(|v| v.parse::<u64>().ok());
@@ -305,7 +319,18 @@ pub fn run(args: &[String]) {
     data.truncate(last * RECORD_SIZE);
     data.drain(..first * RECORD_SIZE);
     let n = last - first;
-    let starts = games(&data);
+    let starts = if lone { (0..=n).collect() } else { games(&data) };
+    let marks = only.map_or(Vec::new(), |path| {
+        let all = std::fs::read(path).unwrap_or_else(|e| {
+            eprintln!("cannot read {path}: {e}");
+            std::process::exit(1);
+        });
+        if all.len() as u64 != total {
+            eprintln!("relabel: {path} has {} marks for {total} records", all.len());
+            std::process::exit(2);
+        }
+        all[first..last].to_vec()
+    });
     eprintln!(
         "relabel: records {first}..{last} of {input} ({} games), {nodes} nodes, {threads} threads, {hash} MB, {}, network {}",
         starts.len() - 1,
@@ -315,18 +340,18 @@ pub fn run(args: &[String]) {
 
     // Each game is its own slice of the data, searched whole by one thread.
     let mut side = vec![0u8; n * SIDE_SIZE];
-    let mut jobs: Vec<(&mut [u8], &mut [u8])> = Vec::with_capacity(starts.len());
+    let mut jobs: Vec<(&mut [u8], &mut [u8], &[u8])> = Vec::with_capacity(starts.len());
     {
         let (mut d, mut s) = (data.as_mut_slice(), side.as_mut_slice());
         for w in starts.windows(2) {
             let len = w[1] - w[0];
             let (dg, dr) = d.split_at_mut(len * RECORD_SIZE);
             let (sg, sr) = s.split_at_mut(len * SIDE_SIZE);
-            jobs.push((dg, sg));
+            jobs.push((dg, sg, marks.get(w[0]..w[1]).unwrap_or(&[])));
             (d, s) = (dr, sr);
         }
     }
-    let jobs: Vec<Mutex<(&mut [u8], &mut [u8])>> = jobs.into_iter().map(Mutex::new).collect();
+    let jobs: Vec<Mutex<(&mut [u8], &mut [u8], &[u8])>> = jobs.into_iter().map(Mutex::new).collect();
     let next = AtomicUsize::new(0);
     let done = AtomicU64::new(0);
     let start = std::time::Instant::now();
@@ -341,8 +366,8 @@ pub fn run(args: &[String]) {
                         let j = next.fetch_add(1, Relaxed);
                         let Some(job) = jobs.get(j) else { break };
                         let mut job = job.lock().unwrap();
-                        let (game, side) = &mut *job;
-                        relabel_game(&mut worker, game, side, nodes, cold);
+                        let (game, side, marks) = &mut *job;
+                        relabel_game(&mut worker, game, side, marks, nodes, cold);
                         let records = (game.len() / RECORD_SIZE) as u64;
                         let before = done.fetch_add(records, Relaxed);
                         if (before + records) / 20000 != before / 20000 {

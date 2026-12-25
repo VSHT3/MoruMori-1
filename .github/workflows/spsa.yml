@@ -48,13 +48,13 @@ on:
       exclude:
         description: Constants left at their values (space-separated)
         required: false
-        default: "tm_soft tm_stability tm_nodes"
+        default: "tm_soft tm_share tm_travel"
       flip:
         description: "Play a factorial of the switches (f_*, 0 or 1, now 0) instead (scripts/factorial.py): chance that a switch differs between the sides"
         required: false
         default: ""
       switches:
-        description: "Factorial: further options, --on f_a,f_b --out-of-play f_c,f_d --real-clock"
+        description: "Factorial: further options, --on f_a,f_b --out-of-play f_c,f_d --real-clock --threads N"
         required: false
         default: ""
 permissions:
@@ -94,7 +94,7 @@ jobs:
           [[ $MINUTES =~ ^[1-9][0-9]*$ && $MINUTES -le 340 ]] || { echo "minutes must be 1..340"; exit 1; }
           [[ $EXCLUDE =~ ^[a-z0-9_\ ]*$ ]] || { echo "exclude: names of constants only"; exit 1; }
           [[ -z $FLIP || $FLIP =~ ^(1|0?\.[0-9]+)$ ]] || { echo "flip must be above 0 and at most 1"; exit 1; }
-          [[ $SWITCHES =~ ^((--on|--out-of-play)\ [a-z0-9_,]+\ ?|--real-clock\ ?)*$ ]] || { echo "switches: --real-clock, --on or --out-of-play and names"; exit 1; }
+          [[ $SWITCHES =~ ^((--on|--out-of-play)\ [a-z0-9_,]+\ ?|--threads\ [1-9][0-9]*\ ?|--real-clock\ ?)*$ ]] || { echo "switches: --real-clock, --threads N, --on or --out-of-play and names"; exit 1; }
           echo "chains=$(seq -s, 0 $((CHAINS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
 
   chain:

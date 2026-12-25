@@ -5,12 +5,13 @@
       --new-bench N --base-bench N [--new-net URL|FILE|-] [--base-net ...] \
       [--tc 60+0.6] [--hash 256] [--shards 20] [--pairs 50] [--seed S] [--equal-nodes] \
       [--threads 1] [--real-clock] [--rate games|bench]
-  scripts/gha_match.py combine RUN_ID [RUN_ID ...] [--elo0 0 --elo1 20]
-  scripts/gha_match.py watch RUN_ID [--elo0 0 --elo1 20] [--dry-run]
+  scripts/gha_match.py combine RUN_ID [RUN_ID ...] --elo0 0 --elo1 10
+  scripts/gha_match.py watch RUN_ID --elo0 0 --elo1 10 [--dry-run]
   scripts/gha_match.py stats LL LD DD+WL WD WW [--elo0 0 --elo1 20]
   scripts/gha_match.py tally [--elo0 0 --elo1 20] LOG ...
   scripts/gha_match.py speed-ratio NEW BASE ...   (run by each shard and each host of lane 2)
   scripts/gha_match.py played PGN ...
+  scripts/gha_match.py setup ...         (run by the workflow in each shard, before its first game)
   scripts/gha_match.py summarize ...     (run by the workflow in each shard)
 
 dispatch starts the workflow (one job per shard, each playing `pairs` game
@@ -35,10 +36,14 @@ order: from the first engine's view, pairs scoring 0, 0.5, 1, 1.5, 2.
 watch is the sequential test over a running match: the shards publish their
 log at every tenth of their games, watch adds the finished pairs up, and as
 soon as the LLR leaves (-2.94, 2.94) it cancels the run and combines what is
-there. Runs of different threads or clocks are never added up. If the bounds are never reached the match plays to its end, which is
-the cap. tally does the sums for any set of fastchess logs, finished or not
-(the second lane stops itself with it). The Elo of a match that stopped early
-leans towards the verdict: use it for the decision, never publish it.
+there. If the bounds are never reached the match plays to its end, which is
+the cap. watch and combine have no default bounds: 0 10 for a search change,
+0 20 for a network, -10 0 for a simplification. combine never adds up runs
+whose builds, networks, clock, threads, hash or way of measuring the rate
+differ, nor one run twice. tally does the sums for any set of fastchess logs,
+finished or not (the second lane stops itself with it). The Elo of a match
+that stopped early leans towards the verdict: use it for the decision, never
+publish it.
 
 speed-ratio measures how fast NEW is as a share of BASE when they play: in
 seats of whole games, on the node clock, every board busy. bench cannot say
@@ -111,7 +116,8 @@ def _itp(f, a, b, f_a, f_b, k_1, k_2, n_0, epsilon):
         r = epsilon * 2.0 ** (n_max - i) - (b - a) / 2.0
         delta = k_1 * (b - a) ** k_2
         x_f = (f_b * a - f_a * b) / (f_b - f_a)
-        sigma = (x_half - x_f) / abs(x_half - x_f)
+        apart = x_half - x_f
+        sigma = apart / abs(apart) if apart else 0.0  # both the same point: no side to lean to
         x_t = x_f + sigma * delta if delta <= abs(x_half - x_f) else x_half
         x_itp = x_t if abs(x_t - x_half) <= r else x_half - sigma * r
         f_itp = f(x_itp)
@@ -216,6 +222,9 @@ def report(ptnml, elo0, elo1, cap=0):
               "For the decision only, not to be published.")
 
 
+BROKEN = r"disconnects|connection stalls|illegal move"  # with -recover fastchess counts these as lost games
+
+
 def tally(paths):
     """Games finished so far in fastchess logs, one log per shard, from new's
     view: (ptnml of the complete pairs, wins, losses, draws, time forfeits).
@@ -246,7 +255,24 @@ def tally_cmd(a):
     report(ptnml, a.elo0, a.elo1, a.cap)
 
 
-# Workflow side: one shard's summary.
+# Workflow side: one shard's setup and summary.
+
+def setup(a):
+    """What a shard plays, written before its first game: a shard that is
+    cancelled still says it."""
+    out = {
+        "name": a.name, "run_id": a.run_id, "shard": a.shard, "shards": a.shards,
+        "pairs_requested": a.pairs, "opening_start": a.start, "seed": a.seed, "tc": a.tc, "hash": a.hash,
+        "threads": a.threads, "clock": a.clock, "rate": a.rate,
+        "new": {"ref": a.new_ref, "sha": a.new_sha, "net": a.new_net, "bench": a.new_bench,
+                "nps": a.new_nps, "node_time": a.new_rate},
+        "base": {"ref": a.base_ref, "sha": a.base_sha, "net": a.base_net, "bench": a.base_bench,
+                 "nps": a.base_nps, "node_time": a.base_rate},
+        "cpu": a.cpu, "nproc": a.nproc, "concurrency": a.concurrency,
+    }
+    with open(a.out, "w") as f:
+        json.dump(out, f, indent=1)
+
 
 def summarize(a):
     log = open(a.log, encoding="utf-8", errors="replace").read()
@@ -254,7 +280,8 @@ def summarize(a):
     ptnml = re.findall(r"Ptnml\(0-2\): \[(\d+), (\d+), (\d+), (\d+), (\d+)\]", log)
     if not games or not ptnml:
         sys.exit(f"{a.log}: no final result from fastchess")
-    if a.clock == "real":  # played in tenths, each with a result of its own
+    out = json.load(open(a.setup))
+    if out["clock"] == "real":  # played in tenths, each with a result of its own
         n, w, l, d = (sum(map(int, column)) for column in zip(*games))
         ptnml = [[sum(map(int, column)) for column in zip(*ptnml)]]
         if (ptnml[0], w, l, d) != tally([a.log])[:4]:
@@ -271,18 +298,10 @@ def summarize(a):
             loser = tag.get("White") if tag.get("Result") == "0-1" else tag.get("Black")
             if loser in time_losses:
                 time_losses[loser] += 1
-    out = {
-        "name": a.name, "run_id": a.run_id, "shard": a.shard, "shards": a.shards,
-        "pairs_requested": a.pairs, "opening_start": a.start, "seed": a.seed, "tc": a.tc, "hash": a.hash,
-        "threads": a.threads, "clock": a.clock,
-        "new": {"ref": a.new_ref, "sha": a.new_sha, "net": a.new_net, "bench": a.new_bench,
-                "nps": a.new_nps, "node_time": a.new_rate},
-        "base": {"ref": a.base_ref, "sha": a.base_sha, "net": a.base_net, "bench": a.base_bench,
-                 "nps": a.base_nps, "node_time": a.base_rate},
+    out |= {
         "games": n, "wins": w, "losses": l, "draws": d,
         "ptnml": [int(x) for x in ptnml[-1]], "time_losses": time_losses,
-        "rate": a.rate, "speed_played": played([a.pgn]) if os.path.exists(a.pgn) else None,
-        "cpu": a.cpu, "nproc": a.nproc, "concurrency": a.concurrency, "seconds": json.loads(a.seconds),
+        "speed_played": played([a.pgn]) if os.path.exists(a.pgn) else None, "seconds": json.loads(a.seconds),
     }
     with open(a.out, "w") as f:
         json.dump(out, f, indent=1)
@@ -622,36 +641,57 @@ def watch(a):
     combine(a)
 
 
+def match_of(s):
+    """What must agree before two shards may be added up."""
+    return {"builds": (s["new"]["sha"], s["base"]["sha"]), "networks": (s["new"]["net"], s["base"]["net"]),
+            "clock": s["tc"], "hash": s["hash"], "rate": s.get("rate", "bench")}
+
+
 def combine(a):
-    shards, cap, cancelled, kinds = [], 0, False, {}
+    if len(set(map(str, a.run_ids))) < len(a.run_ids):
+        sys.exit("a run is named twice")
+    shards, cap, cancelled, kinds, broken = [], 0, False, {}, 0
     for run in a.run_ids:
         info = json.loads(gh("run", "view", str(run), "--json", "displayTitle,conclusion"))
         planned, pairs, threads, clock = plan_of(info["displayTitle"])
-        kinds.setdefault(kind(threads, clock), f"run {run}")
+        # The refs and the clock stand in the title too: a shard cut off before
+        # there was a setup.json says nothing else.
+        what = re.sub(r"^match [^:]*: |( \d+T)?( real)? \d+x\d+$", "", info["displayTitle"])
+        kinds.setdefault(f"{what}, {kind(threads, clock)}", f"run {run}")
         cap += planned * pairs
         cancelled |= info["conclusion"] == "cancelled"
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(["gh", "run", "download", str(run), "--pattern", "shard-*", "--dir", tmp], check=True)
             for log in sorted(glob.glob(os.path.join(tmp, "shard-*", "fastchess.log"))):
-                summary = os.path.join(os.path.dirname(log), "summary.json")
+                here = os.path.dirname(log)
+                summary, begun = os.path.join(here, "summary.json"), os.path.join(here, "setup.json")
+                broken += len(re.findall(rf"^Finished game .*(?:{BROKEN})",
+                                         open(log, encoding="utf-8", errors="replace").read(), re.M))
                 if os.path.exists(summary):
                     shards.append(json.load(open(summary)))
                     # Shards from before there was a choice do not say.
                     how = kind(shards[-1].get("threads", 1), shards[-1].get("clock", "node"))
-                    kinds.setdefault(how, f"run {run} {os.path.basename(os.path.dirname(log))}")
+                    kinds.setdefault(f"{what}, {how}", f"run {run} {os.path.basename(here)}")
                     continue
                 ptnml, w, l, d, forfeits = tally([log])  # cancelled while it played
                 if w + l + d:
-                    shards.append({"ptnml": ptnml, "wins": w, "losses": l, "draws": d, "games": w + l + d,
+                    shards.append((json.load(open(begun)) if os.path.exists(begun) else {}) |
+                                  {"ptnml": ptnml, "wins": w, "losses": l, "draws": d, "games": w + l + d,
                                    "forfeits": forfeits})
     if len(kinds) > 1:
         sys.exit("not added up, these are different matches: "
                  + "; ".join(f"{how} ({where})" for how, where in kinds.items()))
     if not shards:
         sys.exit("no games found")
-    whole = [s for s in shards if "new" in s]
-    if whole:
-        first = whole[0]
+    whole = [s for s in shards if "time_losses" in s]
+    known = [s for s in shards if "new" in s]  # the whole ones, and those cut off that have a setup.json
+    for s in known[1:]:
+        differ = [k for k, v in match_of(s).items() if v != match_of(known[0])[k]]
+        if differ:
+            sys.exit(f"not added up, these are different matches: {', '.join(differ)} of run {s['run_id']} shard {s['shard']} "
+                     f"and run {known[0]['run_id']} shard {known[0]['shard']}")
+    if known:
+        first = known[0]
         print(f"{first['name']}: new {first['new']['ref']} ({first['new']['sha'][:10]}, net {first['new']['net']}) vs "
               f"base {first['base']['ref']} ({first['base']['sha'][:10]}, net {first['base']['net']}), "
               f"{clock} clock {first['tc']}, Hash {first['hash']}" + (f", {threads} threads" if threads > 1 else ""))
@@ -671,6 +711,8 @@ def combine(a):
         speeds = [s["speed_played"] for s in whole if s.get("speed_played")]
         if speeds:
             print(speed_line(speeds) + f" (rate by {first.get('rate', 'bench')})")
+    if broken:
+        print(f"WARNING: {broken} games ended by a crash, a stall or an illegal move and count as lost games")
     forfeits = sum(s.get("forfeits", 0) for s in shards)
     if forfeits:
         print(f"Shards cut off: {forfeits} time losses")
@@ -704,14 +746,14 @@ def main():
 
     c = sub.add_parser("combine", help="combine the shards of one or more runs")
     c.add_argument("run_ids", nargs="+")
-    c.add_argument("--elo0", type=float, default=0.0)
-    c.add_argument("--elo1", type=float, default=20.0)
+    c.add_argument("--elo0", type=float, required=True)
+    c.add_argument("--elo1", type=float, required=True)
     c.set_defaults(func=combine)
 
     v = sub.add_parser("watch", help="stop a running match as soon as the test has decided")
     v.add_argument("run_id")
-    v.add_argument("--elo0", type=float, default=0.0)
-    v.add_argument("--elo1", type=float, default=20.0)
+    v.add_argument("--elo0", type=float, required=True)
+    v.add_argument("--elo1", type=float, required=True)
     v.add_argument("--every", type=int, default=60, help="seconds between looks")
     v.add_argument("--dry-run", action="store_true", help="say when it would stop, cancel nothing")
     v.set_defaults(func=watch)
@@ -749,16 +791,21 @@ def main():
     o.add_argument("pgns", nargs="+")
     o.set_defaults(func=played_cmd)
 
-    z = sub.add_parser("summarize", help="(workflow) one shard's summary.json")
-    for k in ("log", "pgn", "out", "name", "run-id", "tc", "seed", "cpu", "seconds",
+    b = sub.add_parser("setup", help="(workflow) one shard's setup.json, before its first game")
+    for k in ("out", "name", "run-id", "tc", "seed", "cpu",
               "new-ref", "new-sha", "new-net", "base-ref", "base-sha", "base-net"):
-        z.add_argument(f"--{k}", required=True)
+        b.add_argument(f"--{k}", required=True)
     for k in ("shard", "shards", "pairs", "start", "hash", "nproc", "concurrency",
               "new-bench", "new-nps", "new-rate", "base-bench", "base-nps", "base-rate"):
-        z.add_argument(f"--{k}", required=True, type=int)
-    z.add_argument("--threads", type=int, default=1)
-    z.add_argument("--clock", choices=("node", "real"), default="node")
-    z.add_argument("--rate", choices=("games", "bench", "equal", "none"), default="bench")
+        b.add_argument(f"--{k}", required=True, type=int)
+    b.add_argument("--threads", type=int, default=1)
+    b.add_argument("--clock", choices=("node", "real"), default="node")
+    b.add_argument("--rate", choices=("games", "bench", "equal", "none"), default="bench")
+    b.set_defaults(func=setup)
+
+    z = sub.add_parser("summarize", help="(workflow) one shard's summary.json: its setup and its results")
+    for k in ("setup", "log", "pgn", "out", "seconds"):
+        z.add_argument(f"--{k}", required=True)
     z.set_defaults(func=summarize)
 
     a = p.parse_args()

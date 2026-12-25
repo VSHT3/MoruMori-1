@@ -1094,6 +1094,73 @@ params! {
     // where games are played to their end.
     // (Like idea: Reckless, PlentyChess, Alexandria.)
     f_r2_mated_beta = 0, 0, 1;
+    // ----- The third night: what the search learns, and in what order it tries -----
+    // Our counts, from self-play at 400,000 nodes a move: 59,400 nodes at which a
+    // copy of the process searched every move in full, and 192,000 late moves whose
+    // first look had failed, looked at again a ply deeper and in full. "For its
+    // nodes" is what that ply finds for each node it costs.
+    // From depth 5 on a quiet that comes up is first asked for the evaluation after
+    // it, which its search needs anyway. Where that lies more than 25 below alpha,
+    // or the exchange takes the piece, it goes back in line by as much: six quiets at
+    // most, and only where the node itself stands at alpha or above (elsewhere all
+    // would go back). By count the first quiet cuts in 1 case of 100 where that
+    // evaluation lies 75 below, in 7 of 10 where it lies 25 above.
+    f_m3_audition = 0, 0, 1;
+    // The same at depth 3 and 4: half an evaluation a node more, for 64.3 good moves
+    // in 100 nodes instead of 63.4.
+    f_m3_audition_low = 0, 0, 1;
+    // A capture that loses nothing, but whose like has mostly failed, waits for two
+    // quiets, and no longer: it cuts in 12 to 33 cases of 100, the first quiet in 37
+    // (56 with a good history), the third in 19. (`f_r2_picker` puts the even ones
+    // before all quiets; with this rule on it has nothing left to do.)
+    f_m3_capture_waits = 0, 0, 1;
+    // The move that beat the hash move's bar in its last test comes first in the next
+    // one (84 of 100 such tests end with the same move), and right after the hash
+    // move where that fails: good in 36 cases of 100, the first quiet in 14.
+    // (Old Stockfish kept these tests in the hash table, which does the first half.)
+    f_m3_rival = 0, 0, 1;
+    // A quiet that failed before the one that cut is blamed for the depth of the look
+    // it had, not for that of the node (2.0 against 3.7 plies on average), a quarter
+    // more in all, so that the sum of blame stays.
+    f_m3_fair_blame = 0, 0, 1;
+    // The histories shall hold what the network cannot say: a quiet that cuts though
+    // the evaluation after it lies below beta (one in four) earns half as much again,
+    // one after which it lies more than 25 above (one in two) a quarter less, so that
+    // the sum of the lessons stays.
+    f_m3_unsaid = 0, 0, 1;
+    // The first lesson of an empty history entry counts half. (Twice, `f_g_new`, lost
+    // 3.4: one case is no rule. Together the two cancel out.)
+    f_m3_first_lesson = 0, 0, 1;
+    // A pair: what the evaluation after a move says, and what it does not see. Half a
+    // ply back for a late quiet after which it lies at most 40 below alpha, if nothing
+    // of ours can be taken: a ply more finds two to four times as much there for its
+    // nodes as elsewhere, ...
+    f_m3_near_safe = 0, 0, 1;
+    // ... paid for by the late quiets that leave a piece where something cheaper
+    // attacks it, a ply less: of 17,700 at depth 5 and more 16 were missed, and with
+    // an evaluation above alpha they succeed in 9 to 20 cases of 100, not in 45.
+    f_m3_leaves_hanging = 0, 0, 1;
+    // Up to depth 8 half a ply back for a late quiet that guards, blocks or hits what
+    // refuted the first move, unless its history is bad: a ply more finds twice as
+    // much there for its nodes.
+    f_m3_meets = 0, 0, 1;
+    // A table of remedies, [the reply that refuted the first move][quiet]: what cut
+    // and what failed after that reply was seen, wherever it was seen. It moves a
+    // late quiet by up to half a ply. (Once place and evaluation are known it tells
+    // more of a late quiet's chance than all five histories together.)
+    f_m3_remedies = 0, 0, 1;
+    // A pair. The history of a late quiet counts half as much again for its depth: a
+    // ply more finds four times as much for its nodes with a good history (above
+    // 4,000) as with a bad one (below -4,000), so the good ones are due more, ...
+    f_m3_louder = 0, 0, 1;
+    // ... but from depth 8 on a good history earns no depth where the evaluation
+    // after the move lies more than 75 below alpha: 28 of 22,000 were missed there.
+    f_m3_good_history_only = 0, 0, 1;
+    // The histories are read from their own running mean. It rises from 1,500 to 9,000
+    // in the course of a game, which is worth two thirds of a ply for every late
+    // quiet, though the same number promises less late in a game than early.
+    // (Replaces the fixed lifts of `f_x_swing`, `f_x_surprise`, `f_r2_swing_level`.)
+    f_m3_level = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

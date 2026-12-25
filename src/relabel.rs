@@ -454,4 +454,17 @@ mod tests {
         // position, and the records do not tell which was taken.
         assert!(same * 100 > all * 95, "{same} of {all}");
     }
+
+    /// The bytes that only the trainer reads: the kings, the score within
+    /// its 16 bits, a result to be filled in, the ply.
+    #[test]
+    fn records_tell_kings_and_score() {
+        for (n, pos) in crate::slow::games(500, 7).iter().enumerate() {
+            let score = n as i32 * 142 - 35_000;
+            let r = pack(pos, score, n);
+            assert_eq!((r[28] as usize, r[29] as usize), (pos.king_sq(WHITE), pos.king_sq(BLACK)), "{}", pos.fen());
+            assert_eq!(i16::from_le_bytes([r[24], r[25]]) as i32, score.clamp(-32_000, 32_000));
+            assert_eq!((r[26], r[27], ply(&r)), (1, pos.stm as u8, n as u16));
+        }
+    }
 }

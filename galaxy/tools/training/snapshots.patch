@@ -1,0 +1,83 @@
+--- train.py
++++ train.py
+@@ -14,6 +14,7 @@
+ """
+ 
+ import argparse
++import json
+ import math
+ import os
+ import queue
+@@ -1401,6 +1402,10 @@
+                          "network is written and checked. 0 saves none")
+     ap.add_argument("--engine", default="target/release/MoruMori-1", help="binary used to verify the export; it must be built for this network shape "
+                          "(\"none\" skips the check)")
++    ap.add_argument("--snapshots", metavar="DIR",
++                    help="write the network as it would be exported to DIR at about 150 steps, the first before "
++                         "any training, then every step at first and later at even steps of the logarithm; "
++                         "DIR/snapshots.jsonl says when and how good")
+     ap.add_argument("--seed", type=int, default=1)
+     args = ap.parse_args()
+     if not 0 <= args.wdl_from < 1:
+@@ -1431,6 +1436,8 @@
+     # Full-precision products: the reduced-precision mode is under a tenth
+     # faster here and perturbs every accumulator.
+     torch.backends.cuda.matmul.allow_tf32 = False
++    # Other work shares the card: rather stop here than take its memory.
++    torch.cuda.set_per_process_memory_fraction(0.2)
+ 
+     # Scratch files for the targets go beside the network, not to /tmp,
+     # which may be memory.
+@@ -1757,6 +1764,22 @@
+         print(f"step {s:,}: {len(pairs)} dead pairs of {h} and {len(neurons)} second-layer neurons filled", flush=True)
+ 
+     start, step, sampled = time.time(), 0, 0
++    # --snapshots: seconds count from the step after the compiling, without the time the snapshots take.
++    snap_dir = Path(args.snapshots) if args.snapshots else None
++    snap_at = {0, steps} | {round(2 ** (i / 12)) for i in range(12 * 40) if 2 ** (i / 12) < steps} if snap_dir else set()
++    clock = {"spent": 0.0, "since": start}
++    if snap_dir:
++        snap_dir.mkdir(parents=True)
++
++    def snapshot(s):
++        torch.cuda.synchronize()
++        clock["spent"] += time.time() - clock["since"]
++        net.export(snap_dir / f"{s:06d}.nnue")
++        with open(snap_dir / "snapshots.jsonl", "a") as f:
++            f.write(json.dumps({"step": s, "positions": s * args.batch, "seconds": clock["spent"],
++                                "heldOut": validate(), "dead": dead_count()[0]}) + "\n")
++        clock["since"] = time.time()
++
+     running = torch.zeros((), dtype=torch.float64, device=device)
+     if resumed:
+         step, sampled = resumed["step"], resumed["sampled"]
+@@ -1788,6 +1811,8 @@
+           + (f" -> {args.wdl_end} from step {int(args.wdl_from * steps):,}" if wdl is not None else "")
+           + (f", dead pairs filled before step(s) {', '.join(f'{s:,}' for s in sorted(revive_at))}" if revive_at else ""))
+     for data, idx in batches(*(resumed["position"]["rng"], resumed["position"]["done"]) if resumed else ()):
++        if step in snap_at:
++            snapshot(step)
+         if step >= steps:
+             break
+         # Before step `step` is trained, so that a checkpoint written at that
+@@ -1812,6 +1837,8 @@
+             # Speeds from here on, without the compiling.
+             print(f"step compiled and recorded in {time.time() - start:.0f} s", flush=True)
+             start, timed = time.time(), step
++            torch.cuda.synchronize()
++            clock.update(spent=0.0, since=time.time())
+         if step % 2000 == 0 or step == steps:
+             rate = (step - timed) * args.batch / (time.time() - start)
+             # A pass over the held-out positions costs about a third of a step per
+@@ -1900,6 +1927,11 @@
+           + (f"; output multiplied by {factor:.3f}" if factor != 1.0 else ""))
+     if factor != 1.0:
+         net.scale_output(factor)
++        # All snapshots speak in the finished network's centipawns (bytes 52 to 55 of the header).
++        for path in snap_dir.glob("*.nnue") if snap_dir else ():
++            with open(path, "r+b") as f:
++                f.seek(52)
++                f.write(np.array([net.quantised()["scale"]], dtype="<u4").tobytes())
+     if isinstance(net, SparseNet) and n_val:
+         before, after = net.permute_for_sparsity(val[:65536], unpack)
+         print(f"hidden numbers reordered for the engine's sparse first layer: blocks not zero {before:.3f} -> {after:.3f}")

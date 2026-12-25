@@ -13,6 +13,15 @@ Its neural network is trained only on games the engine plays against itself, so
 no human games and no games of other engines go into it. We want to reach the
 top of the [CCRL](https://computerchess.org.uk/ccrl/404/) rating list one day.
 
+## Look inside
+
+[![The network of MoruMori-1 in 3D, with a chessboard on the left](galaxy/assets/preview.jpg)](https://morumori-1.vsht.workers.dev)
+
+At [morumori-1.vsht.workers.dev](https://morumori-1.vsht.workers.dev) you can see
+the network in 3D. Drag a piece and its score changes. The page also shows a real
+search and the training of a small network. The code is in [`galaxy`](galaxy). To
+run it yourself you need Node.js: `cd galaxy && npm start`.
+
 ## How good is it?
 
 We tested version 0.3.0 in 1,620 games against five of the strongest engines we
@@ -43,7 +52,7 @@ MoruMori-1 plays c5   (depth 21, evaluation +0.27, 1.7M positions)
 
 Type `hint` if you are stuck and `undo` to take a move back. If you would
 rather have a real board, add it to a chess app such as En Croissant, Cute
-Chess or Arena. [All commands and options](docs/using.md)
+Chess or Arena. It plays Chess960 too. [All commands and options](docs/using.md)
 
 ## How it works
 

@@ -82,6 +82,7 @@ from gha_match import speeds_in  # noqa: E402
 # Elo per point of wins - losses of a pair, near level: 400 / ln 10 = 173.7.
 PAIR_ELO = 400 / math.log(10)
 # Elo that half the speed costs on book v4, by the seconds of the clock (EXPERIMENTS.md, "price of speed").
+# The second is 114.8 times v3's fall from clock to clock (80 +/- 23) and 60.5 +/- 12.8, at 2M against 1M nodes a move, together.
 HALF_SPEED = {10: 114.8, 60: 65}
 # More switches than this are not taken at once.
 MOST = 80

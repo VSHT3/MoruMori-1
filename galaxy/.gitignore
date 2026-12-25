@@ -1,0 +1,6 @@
+node_modules/
+film/
+site/
+.wrangler/
+# tools/fetch-nets.mjs takes them from the tags of this repository.
+assets/nets/*.nnue

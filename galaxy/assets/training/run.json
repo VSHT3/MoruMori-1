@@ -1,0 +1,492 @@
+{
+ "hidden": 256,
+ "how": "A small network trained for this page, with 256 stars a side where MoruMori-1 has 1,024, on 197,738,496 positions from MoruMori-1's games against itself.",
+ "data": {
+  "positions": 197738496,
+  "games": 2148030
+ },
+ "snapshots": [
+  {
+   "step": 0,
+   "positions": 0,
+   "seconds": 0,
+   "heldOut": 0.035605,
+   "elo": 0,
+   "margin": 0,
+   "offset": 0,
+   "links": 0
+  },
+  {
+   "step": 40,
+   "positions": 655360,
+   "seconds": 0.49,
+   "heldOut": 0.034557,
+   "elo": 147,
+   "margin": 56,
+   "offset": 240224,
+   "links": 53
+  },
+  {
+   "step": 54,
+   "positions": 884736,
+   "seconds": 0.67,
+   "heldOut": 0.031022,
+   "elo": 245,
+   "margin": 60,
+   "offset": 480448,
+   "links": 107
+  },
+  {
+   "step": 68,
+   "positions": 1114112,
+   "seconds": 0.83,
+   "heldOut": 0.023297,
+   "elo": 565,
+   "margin": 89,
+   "offset": 720672,
+   "links": 151
+  },
+  {
+   "step": 96,
+   "positions": 1572864,
+   "seconds": 1.11,
+   "heldOut": 0.012769,
+   "elo": 2141,
+   "margin": 191,
+   "offset": 960896,
+   "links": 201
+  },
+  {
+   "step": 121,
+   "positions": 1982464,
+   "seconds": 1.42,
+   "heldOut": 0.008239,
+   "elo": 2937,
+   "margin": 220,
+   "offset": 1201120,
+   "links": 256
+  },
+  {
+   "step": 161,
+   "positions": 2637824,
+   "seconds": 1.92,
+   "heldOut": 0.007042,
+   "elo": 3062,
+   "margin": 231,
+   "offset": 1441344,
+   "links": 304
+  },
+  {
+   "step": 215,
+   "positions": 3522560,
+   "seconds": 2.61,
+   "heldOut": 0.006359,
+   "elo": 3124,
+   "margin": 223,
+   "offset": 1681568,
+   "links": 350
+  },
+  {
+   "step": 271,
+   "positions": 4440064,
+   "seconds": 4.74,
+   "heldOut": 0.006059,
+   "elo": null,
+   "margin": null,
+   "offset": 1921792,
+   "links": 390
+  },
+  {
+   "step": 323,
+   "positions": 5292032,
+   "seconds": 5.41,
+   "heldOut": 0.005731,
+   "elo": null,
+   "margin": null,
+   "offset": 2162016,
+   "links": 426
+  },
+  {
+   "step": 406,
+   "positions": 6651904,
+   "seconds": 6.58,
+   "heldOut": 0.005514,
+   "elo": 3249,
+   "margin": 228,
+   "offset": 2402240,
+   "links": 460
+  },
+  {
+   "step": 512,
+   "positions": 8388608,
+   "seconds": 8.1,
+   "heldOut": 0.005463,
+   "elo": null,
+   "margin": null,
+   "offset": 2642464,
+   "links": 486
+  },
+  {
+   "step": 575,
+   "positions": 9420800,
+   "seconds": 9,
+   "heldOut": 0.005191,
+   "elo": null,
+   "margin": null,
+   "offset": 2882688,
+   "links": 514
+  },
+  {
+   "step": 683,
+   "positions": 11190272,
+   "seconds": 10.51,
+   "heldOut": 0.005101,
+   "elo": null,
+   "margin": null,
+   "offset": 3122912,
+   "links": 543
+  },
+  {
+   "step": 813,
+   "positions": 13320192,
+   "seconds": 12.34,
+   "heldOut": 0.004958,
+   "elo": null,
+   "margin": null,
+   "offset": 3363136,
+   "links": 572
+  },
+  {
+   "step": 912,
+   "positions": 14942208,
+   "seconds": 13.69,
+   "heldOut": 0.004962,
+   "elo": null,
+   "margin": null,
+   "offset": 3603360,
+   "links": 604
+  },
+  {
+   "step": 1085,
+   "positions": 17776640,
+   "seconds": 16.08,
+   "heldOut": 0.004813,
+   "elo": 3299,
+   "margin": 225,
+   "offset": 3843584,
+   "links": 636
+  },
+  {
+   "step": 1218,
+   "positions": 19955712,
+   "seconds": 17.94,
+   "heldOut": 0.004798,
+   "elo": null,
+   "margin": null,
+   "offset": 4083808,
+   "links": 663
+  },
+  {
+   "step": 1367,
+   "positions": 22396928,
+   "seconds": 19.93,
+   "heldOut": 0.00468,
+   "elo": null,
+   "margin": null,
+   "offset": 4324032,
+   "links": 688
+  },
+  {
+   "step": 1534,
+   "positions": 25133056,
+   "seconds": 22.19,
+   "heldOut": 0.00483,
+   "elo": null,
+   "margin": null,
+   "offset": 4564256,
+   "links": 708
+  },
+  {
+   "step": 1625,
+   "positions": 26624000,
+   "seconds": 23.43,
+   "heldOut": 0.004614,
+   "elo": null,
+   "margin": null,
+   "offset": 4804480,
+   "links": 728
+  },
+  {
+   "step": 1722,
+   "positions": 28213248,
+   "seconds": 24.75,
+   "heldOut": 0.004757,
+   "elo": null,
+   "margin": null,
+   "offset": 5044704,
+   "links": 744
+  },
+  {
+   "step": 1933,
+   "positions": 31670272,
+   "seconds": 27.69,
+   "heldOut": 0.004669,
+   "elo": null,
+   "margin": null,
+   "offset": 5284928,
+   "links": 771
+  },
+  {
+   "step": 2170,
+   "positions": 35553280,
+   "seconds": 31.91,
+   "heldOut": 0.004699,
+   "elo": null,
+   "margin": null,
+   "offset": 5525152,
+   "links": 803
+  },
+  {
+   "step": 2299,
+   "positions": 37666816,
+   "seconds": 33.79,
+   "heldOut": 0.004711,
+   "elo": null,
+   "margin": null,
+   "offset": 5765376,
+   "links": 815
+  },
+  {
+   "step": 2435,
+   "positions": 39895040,
+   "seconds": 35.87,
+   "heldOut": 0.00467,
+   "elo": null,
+   "margin": null,
+   "offset": 6005600,
+   "links": 833
+  },
+  {
+   "step": 2580,
+   "positions": 42270720,
+   "seconds": 38.08,
+   "heldOut": 0.004677,
+   "elo": null,
+   "margin": null,
+   "offset": 6245824,
+   "links": 845
+  },
+  {
+   "step": 2734,
+   "positions": 44793856,
+   "seconds": 40.36,
+   "heldOut": 0.004591,
+   "elo": null,
+   "margin": null,
+   "offset": 6486048,
+   "links": 868
+  },
+  {
+   "step": 2896,
+   "positions": 47448064,
+   "seconds": 42.71,
+   "heldOut": 0.00458,
+   "elo": null,
+   "margin": null,
+   "offset": 6726272,
+   "links": 879
+  },
+  {
+   "step": 3069,
+   "positions": 50282496,
+   "seconds": 45.13,
+   "heldOut": 0.0046,
+   "elo": null,
+   "margin": null,
+   "offset": 6966496,
+   "links": 900
+  },
+  {
+   "step": 3251,
+   "positions": 53264384,
+   "seconds": 47.65,
+   "heldOut": 0.004554,
+   "elo": null,
+   "margin": null,
+   "offset": 7206720,
+   "links": 918
+  },
+  {
+   "step": 3444,
+   "positions": 56426496,
+   "seconds": 50.26,
+   "heldOut": 0.004431,
+   "elo": 3331,
+   "margin": 224,
+   "offset": 7446944,
+   "links": 934
+  },
+  {
+   "step": 3649,
+   "positions": 59785216,
+   "seconds": 53,
+   "heldOut": 0.004571,
+   "elo": null,
+   "margin": null,
+   "offset": 7687168,
+   "links": 947
+  },
+  {
+   "step": 3866,
+   "positions": 63340544,
+   "seconds": 55.94,
+   "heldOut": 0.004492,
+   "elo": null,
+   "margin": null,
+   "offset": 7927392,
+   "links": 965
+  },
+  {
+   "step": 4096,
+   "positions": 67108864,
+   "seconds": 59.86,
+   "heldOut": 0.004477,
+   "elo": null,
+   "margin": null,
+   "offset": 8167616,
+   "links": 985
+  },
+  {
+   "step": 4340,
+   "positions": 71106560,
+   "seconds": 63.18,
+   "heldOut": 0.004336,
+   "elo": null,
+   "margin": null,
+   "offset": 8407840,
+   "links": 1003
+  },
+  {
+   "step": 4598,
+   "positions": 75333632,
+   "seconds": 66.4,
+   "heldOut": 0.004435,
+   "elo": null,
+   "margin": null,
+   "offset": 8648064,
+   "links": 1021
+  },
+  {
+   "step": 4871,
+   "positions": 79806464,
+   "seconds": 69.78,
+   "heldOut": 0.004409,
+   "elo": null,
+   "margin": null,
+   "offset": 8888288,
+   "links": 1039
+  },
+  {
+   "step": 5161,
+   "positions": 84557824,
+   "seconds": 73.35,
+   "heldOut": 0.004423,
+   "elo": null,
+   "margin": null,
+   "offset": 9128512,
+   "links": 1058
+  },
+  {
+   "step": 5468,
+   "positions": 89587712,
+   "seconds": 77.13,
+   "heldOut": 0.004348,
+   "elo": null,
+   "margin": null,
+   "offset": 9368736,
+   "links": 1074
+  },
+  {
+   "step": 5793,
+   "positions": 94912512,
+   "seconds": 81.18,
+   "heldOut": 0.004309,
+   "elo": null,
+   "margin": null,
+   "offset": 9608960,
+   "links": 1094
+  },
+  {
+   "step": 6137,
+   "positions": 100548608,
+   "seconds": 86.19,
+   "heldOut": 0.004229,
+   "elo": null,
+   "margin": null,
+   "offset": 9849184,
+   "links": 1117
+  },
+  {
+   "step": 6502,
+   "positions": 106528768,
+   "seconds": 90.76,
+   "heldOut": 0.004324,
+   "elo": null,
+   "margin": null,
+   "offset": 10089408,
+   "links": 1133
+  },
+  {
+   "step": 6889,
+   "positions": 112869376,
+   "seconds": 95.58,
+   "heldOut": 0.004103,
+   "elo": null,
+   "margin": null,
+   "offset": 10329632,
+   "links": 1156
+  },
+  {
+   "step": 7298,
+   "positions": 119570432,
+   "seconds": 100.62,
+   "heldOut": 0.004112,
+   "elo": null,
+   "margin": null,
+   "offset": 10569856,
+   "links": 1175
+  },
+  {
+   "step": 7732,
+   "positions": 126681088,
+   "seconds": 105.98,
+   "heldOut": 0.004042,
+   "elo": null,
+   "margin": null,
+   "offset": 10810080,
+   "links": 1199
+  },
+  {
+   "step": 8679,
+   "positions": 142196736,
+   "seconds": 118.4,
+   "heldOut": 0.003917,
+   "elo": null,
+   "margin": null,
+   "offset": 11050304,
+   "links": 1232
+  },
+  {
+   "step": 12069,
+   "positions": 197738496,
+   "seconds": 168.3,
+   "heldOut": 0.003629,
+   "elo": 3486,
+   "margin": 234,
+   "offset": 11290528,
+   "links": 1280
+  }
+ ],
+ "bytes": 240224,
+ "strength": "Elo above the first snapshot, from 4,440 games between snapshots at 2,000 nodes a move."
+}

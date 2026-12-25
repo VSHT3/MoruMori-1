@@ -1330,18 +1330,17 @@ impl Worker {
         (-self.adjusted(next, raw, self.correction(next, ply + 1)), entry)
     }
 
-    /// Make `mv` at `ply`: the position after it, with the network, the stack
-    /// and the caches told about the move.
+    /// Make `mv` at `ply` in `next`, a copy of `pos`, with the network, the
+    /// stack and the caches told about the move. (Given back by value, the new
+    /// position was copied a second time.)
     #[inline(always)]
-    fn play(&mut self, pos: &Position, mv: Move, ply: usize) -> Position {
-        let mut next = *pos;
+    fn play(&mut self, pos: &Position, next: &mut Position, mv: Move, ply: usize) {
         next.make(mv);
         self.sh.tt.prefetch(next.table_key());
         self.nnue.push(ply + 1, pos, mv);
         self.stack[ply + SS].mv = mv;
         self.stack[ply + SS].cont = cont_row(pos, mv);
-        self.prefetch_corr(&next, ply + 1);
-        next
+        self.prefetch_corr(next, ply + 1);
     }
 
     /// A quiet check for quiescence once its captures are used up: after a
@@ -1521,7 +1520,8 @@ impl Worker {
                     }
                 }
             }
-            let next = self.play(pos, mv, ply);
+            let mut next = *pos;
+            self.play(pos, &mut next, mv, ply);
             tried += 1;
             let spent = self.check_spent;
             if !in_check && !mv.is_noisy() && next.in_check() {
@@ -1882,7 +1882,8 @@ impl Worker {
                     if !pos.is_legal(mv) || !pos.see_ge(mv, bar - static_eval) {
                         continue;
                     }
-                    let next = self.play(pos, mv, ply);
+                    let mut next = *pos;
+                    self.play(pos, &mut next, mv, ply);
                     self.stack[s].number = 0;
                     let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
                     let d = (depth - 4).max(0);
@@ -1971,7 +1972,11 @@ impl Worker {
         node += eff_ply() * ((ply as i32).min(32) - PLIES) / 8;
         node += eff_place() * place(previous.number) / 8;
 
-        let at = at.unwrap_or_else(|| self.lookup(pos, ply));
+        // (Put where it stays: a closure's answer was copied once more.)
+        if at.is_none() {
+            let _ = at.insert(self.lookup(pos, ply));
+        }
+        let Some(at) = &at else { unreachable!() };
         self.stack[s].threats = at.danger.by_any;
         self.stack[s].pawns = at.pawns;
         let mut picker = Picker::new(tt_move, false);
@@ -2004,7 +2009,7 @@ impl Worker {
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
         self.keys.push(pos.hash);
-        while let Some(mv) = picker.next(pos, self, Some(&at)) {
+        while let Some(mv) = picker.next(pos, self, Some(at)) {
             if mv == excluded || !pos.is_legal(mv) || partial && self.barred.contains(&mv) {
                 continue;
             }
@@ -2017,7 +2022,7 @@ impl Worker {
             // they say nothing about how good the quiets are. (RubiChess,
             // Caissa and Koivisto have this idea too.)
             let count = seen as i32 - n_noisies as i32;
-            let praised = quiet && (few + 1..=2 * few).contains(&count) && self.quiet_history(pos, mv, &at) > 0;
+            let praised = quiet && (few + 1..=2 * few).contains(&count) && self.quiet_history(pos, mv, at) > 0;
             if quiet && count > few && !praised && prunable && best_score > -MATE_IN_MAX {
                 picker.skip_quiets = true;
                 continue;
@@ -2028,7 +2033,7 @@ impl Worker {
             let mut own = spare(quiet, depth, seen);
             let hist;
             if quiet {
-                hist = self.quiet_history(pos, mv, &at);
+                hist = self.quiet_history(pos, mv, at);
                 own -= hist * PLY / eff_hist_quiet();
                 own -= at.danger.stake(pt, mv.from(), mv.to()) * eff_danger() / 64;
                 own -= eff_attack() * at.danger.attacks_dearer(pt, mv.to()) as i32;
@@ -2112,7 +2117,8 @@ impl Worker {
             if seen > 1 && let Some(m) = picker.upcoming() {
                 self.sh.tt.prefetch(pos.table_key_after(m));
             }
-            let next = self.play(pos, mv, ply);
+            let mut next = *pos;
+            self.play(pos, &mut next, mv, ply);
             tried += 1;
             self.stack[s].number = seen as i32;
             let nodes_before = self.nodes;
@@ -2337,12 +2343,12 @@ impl Worker {
             if !best_move.is_noisy() {
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
                 let malus = lesson(malus_mult(), malus_sub(), malus_max());
-                self.learn_quiet(pos, best_move, &at, bonus);
+                self.learn_quiet(pos, best_move, at, bonus);
                 for (i, &q) in quiets[..n_quiets].iter().enumerate() {
                     // Order is to save nodes: what took more of them than the
                     // move that cut is blamed more.
                     let malus = if costs[i] > cut_cost { malus * 3 / 2 } else { malus * 3 / 4 };
-                    self.learn_quiet(pos, q, &at, -malus);
+                    self.learn_quiet(pos, q, at, -malus);
                 }
             } else {
                 let bonus = lesson(capt_mult(), capt_sub(), capt_max());

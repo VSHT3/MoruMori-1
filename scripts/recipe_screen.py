@@ -38,21 +38,32 @@ OPTIONS = {
     "sparse": "penalty on active products twice as large",
     "two": "taught by the mean of two labellers",
     "fall": "the rate falls earlier (cosine to the power 1.5)",
+    # From the third block on.
+    "beside": "rows beside the game count twice",
+    "thrate": "threat and pawn-pair rows at twice the other inputs' rate",
+    # Not in any block: asked in pairs of their own.
+    "slow": "peak rate of the input rows 1e-3, not 2e-3",
+    "long": "one and a half times the steps",
+    "less": "penalty on active products half as large (matches at equal nodes)",
+    "wide": "1,536 wide, not 768 (matches at equal nodes)",
 }
+FIRST, THIRD = 13, 15  # so many options were in the first two blocks and in the third
 NAMES = list(OPTIONS)
 GAME_SD = 165.0  # Elo of one game's result: 4,000 games give +/- 5.1
 
 
 def arguments(on, chunk):
     """The trainer's arguments for the set of options `on`."""
-    rate, head = (2e-3 if "rate" in on else 4e-3), (0.8e-3 if "head" in on else 1.6e-3)
-    sparsity = 0.01 * (1.9 if "k200" in on else 1) * (2 if "sparse" in on else 1)
+    rate, head = (1e-3 if "slow" in on else 2e-3 if "rate" in on else 4e-3), (0.8e-3 if "head" in on else 1.6e-3)
+    sparsity = 0.01 * (1.9 if "k200" in on else 1) * (2 if "sparse" in on else 0.5 if "less" in on else 1)
     out = [f"--lr {rate:g} --lr-head {head / rate:g} --sparsity {sparsity:g}", f"--qat {0.3 if 'qat' in on else 0.1}"]
     # The mixture drops more than half of what is read, so more is read for a load of the same size.
     out.append(f"--piece-mix mix-nodes1.txt --chunk {int(chunk * 2.2)}" if "mix" in on else f"--chunk {chunk}")
     for name, text in (("k200", "--loss-scale 200"), ("late", "--wdl-end 0.4 --wdl-from 0.66667"), ("side", "--side-aim side-labc.json"),
                        ("thdec", "--decay-threats 0.3"), ("warm", "--warmup 0.03"), ("mem", "--beta2 0.9998"),
-                       ("two", "--teacher2 labc-wd01.pt"), ("fall", "--fall 1.5")):
+                       ("two", "--teacher2 labc-wd01.pt"), ("fall", "--fall 1.5"),
+                       ("beside", "--beside-weight 2"), ("thrate", "--lr-threats 2"), ("long", "--steps 108882"),
+                       ("wide", "--hidden 1536 --eval-batch 16384")):
         if name in on:
             out.append(text)
     return " ".join(out)
@@ -75,10 +86,10 @@ def block(seed, k):
 def design(path):
     rows = []
     for card, blocks, chunk in (("v", (1, 3), 32_000_000), ("c", (2,), 32_000_000)):
-        x = np.vstack([block(b, len(NAMES)) for b in blocks])
+        x = [r for b in blocks for r in block(b, THIRD if b > 2 else FIRST)]
         for i, r in enumerate(x, 1):
             for side, sign in (("a", 1), ("b", -1)):
-                on = [n for n, s in zip(NAMES, r * sign) if s > 0]
+                on = [n for n, s in zip(NAMES, r * sign) if s > 0]  # an option that is not in the block is off in both nets
                 # A seed of its own for every net: the luck of a seed must not be shared by the two sides.
                 seed = 100 * (1 if card == "v" else 3) + 2 * i + (side == "b")
                 rows.append((f"{card}{i:02d}{side}", seed, ",".join(on), arguments(on, chunk)))
@@ -96,15 +107,15 @@ def matches(path, results, others=None):
         e = re.search(r"^Elo: (-?[\d.]+) \+/- ([\d.]+)", part, re.M)
         if e:
             found[part.split()[0]] = float(e[1]), float(e[2]) / 1.96
-    out = []
+    lines = [line.split("#")[0].split() for line in open(others)] if others else []
+    out, own = [], {f[0] for f in lines if f}
     for name, (elo, se) in found.items():
         m = re.fullmatch(r"rl-([vc]\d\d)", name)
-        if m and m[1] + "a" in sets:
-            x = [1.0 if n in sets[m[1] + "a"] else -1.0 for n in NAMES] + [0.0]
+        if m and name not in own and m[1] + "a" in sets and m[1] + "b" in sets:
+            x = [float(n in sets[m[1] + "a"]) - (n in sets[m[1] + "b"]) for n in NAMES] + [0.0]
             out.append((m[1], m[1] + "a", m[1] + "b", x, elo, se, False))
     # Nets of others: match, first net, second net, what the first has more of ("rate:1 first:0.76").
-    for line in open(others) if others else ():
-        f = line.split("#")[0].split()
+    for f in lines:
         more = {k: float(v) for k, v in (t.split(":") for t in f[3:])}
         if "elo" in more:  # a match that is not in RESULTS: its Elo and 95% margin stand in the line
             found.setdefault(f[0], (more.pop("elo"), more.pop("margin") / 1.96))
@@ -131,13 +142,17 @@ def solve(got):
             best = fit, luck
     luck = best[1]
     w = np.linalg.inv(own + luck * z @ z.T)
-    known = np.linalg.matrix_rank(x[:, :len(NAMES)]) == len(NAMES)
-    cov = np.linalg.inv(x.T @ w @ x + np.eye(x.shape[1]) / (1e6 if known else lean))
+    played = np.abs(x[:, :len(NAMES)]).sum(0) > 0
+    known = np.linalg.matrix_rank(x[:, :len(NAMES)]) == played.sum() >= FIRST
+    cov = np.linalg.inv(x.T @ w @ x + np.eye(x.shape[1]) / np.where(np.r_[played, played.any()] & known, 1e6, lean))
     return cov @ (x.T @ (w @ y)), np.sqrt(np.diag(cov)), luck, known
 
 
 def fit(path, results, others=None):
     got = matches(path, results, others)
+    # Pairs 90 and up: the winners on top of today's recipe against today's recipe. They test the fit, so they are no part of it.
+    check = [g for g in got if re.fullmatch(r"[vc]9\d", g[0])]
+    got = [g for g in got if g not in check]
     if not got:
         sys.exit("no match has ended")
     for g in got:
@@ -147,11 +162,19 @@ def fit(path, results, others=None):
     if not known:
         print("TOO FEW to tell all options apart: a first suspicion, no verdict")
     for i in np.argsort(-b[:len(NAMES)]):
-        print(f"{NAMES[i]:7s} {b[i]:+6.1f} +/- {1.96 * s[i]:.1f}  {OPTIONS[NAMES[i]]}")
+        if any(g[3][i] for g in got):
+            print(f"{NAMES[i]:7s} {b[i]:+6.1f} +/- {1.96 * s[i]:.1f}  {OPTIONS[NAMES[i]]}")
+    # Pairs that ask the same question are read together.
+    for more in sorted({tuple(g[3]) for g in check}):
+        same = [g for g in check if tuple(g[3]) == more]
+        y, w = np.array([g[4] for g in same]), 1 / (np.array([g[5] for g in same]) ** 2 + 2 * luck)
+        what = " ".join(f"{'+' if v > 0 else '-'}{n}" for n, v in zip(NAMES, more) if v)
+        print(f"CHECK {what} (not in the fit): " + ", ".join(f"{g[0]} {g[4]:+.1f} +/- {1.96 * g[5]:.1f}" for g in same)
+              + f"; together {(w * y).sum() / w.sum():+.1f} +/- {1.96 / np.sqrt(w.sum()):.1f}, the fit says {np.dot(more, b):+.1f}")
 
 
 def simulate():
-    rng, k, runs = np.random.default_rng(1), len(NAMES), 1000
+    rng, k, runs = np.random.default_rng(1), FIRST, 1000
     x16 = block(1, k)
     x32 = np.vstack([x16, block(3, k)])
     pairs = [(i, j) for i in range(k) for j in range(i)]

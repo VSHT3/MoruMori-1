@@ -1091,6 +1091,72 @@ params! {
     // where games are played to their end.
     // (Like idea: Reckless, PlentyChess, Alexandria.)
     f_r2_mated_beta = 0, 0, 1;
+    // ----- The third round: the 36 chosen rules taken further (RulesAmplify) -----
+    // Counted on our own games at 300,000 nodes a move. "Wrong": a search three
+    // plies deeper says the other thing. "Success" of a late move: its first look
+    // beats alpha, beside others looked at as deep at the same type of node.
+    // OLD RULE OFF: a capture that cannot reach alpha with its victim is no longer
+    // left out for that; the exchange test and quiescence judge it. By count no
+    // node is saved by the rule (x0.97 +/- 0.05 to a depth without it).
+    f_a3_no_capture_futility = 0, 0, 1;
+    // OLD RULE OFF: the second look never goes a ply deeper than the node asks. That
+    // ply went where the first look was clearest, and there the second is wrong
+    // least often already (23% against 34%).
+    f_a3_no_deeper = 0, 0, 1;
+    // ONE OF THE 36 OFF (`f_c_count_quiets`, worth nothing in its second match): captures
+    // searched before count among the late moves again. They do say something: after
+    // two of them quiets succeed 0.6 times as often as others, after three 0.4.
+    f_a3_count_captures = 0, 0, 1;
+    // OLD CONSTANTS OFF: ten of the 25 weights of the fourth tune, those that the tuner
+    // left within two thirds of its own last step from zero.
+    f_a3_few_terms = 0, 0, 1;
+    // The evaluation after a move, which `f_r_expected` asks, for a new use: four late
+    // quiets in a row that leave it 128 below alpha end the quiets, but for checks,
+    // attacks on something dearer and pieces saved. The next one succeeds in 0.1 to
+    // 0.3% of cases up to depth 6, in 0.05% or less from 9 on, where no count ends them.
+    f_a3_sunk_rest = 0, 0, 1;
+    // The same evaluation as a second opinion: up to depth 3 a quiet that its bad
+    // history leaves out is made and searched after all if the network then stands at
+    // alpha or above. 1 in 8 is, and nearly all that the rule loses is there.
+    f_a3_ask_network = 0, 0, 1;
+    // `f_t_near_hash` in the search: "at least beta" from one or two plies less is an
+    // answer, 25 centipawns clear for each, where the parent expected it and the
+    // evaluation says so too. Wrong in 5%, those with full depth in 8%. (`f_z_hash_far`
+    // took away an old rule that asked for 271 centipawns and no witness.
+    // Like idea: many engines believe a shallower hash score far above beta.)
+    f_a3_short_answer = 0, 0, 1;
+    // `f_o_urgent` for late moves: while something cheaper attacks a piece of ours, a
+    // quiet that leaves it there, without a check or an attack on something dearer,
+    // is looked at a ply less. (Success 0.12 times that of others.)
+    f_a3_urgent_late = 0, 0, 1;
+    // `f_o_costly` for captures: one that failed at more nodes than the cutting move
+    // took is blamed half as much again, a cheaper one a quarter less.
+    f_a3_costly_capture = 0, 0, 1;
+    // A pair around `f_r_expected`. Dear half: where a first look beats alpha although
+    // the evaluation after the move lies below it, the second look is not shortened,
+    // and a ply deeper where no cut was expected (there 61% of such cuts are wrong).
+    f_a3_unexpected = 0, 0, 1;
+    // Cheap half: two plies less, not one, where that evaluation promised 128 more than
+    // alpha: 95% of those second looks say yes (from 64 on: 92%, below alpha: 69%).
+    f_a3_expected_twice = 0, 0, 1;
+    // `f_s_unseen` bolder: half a ply less already where no cutoff touched the quiet
+    // after the last move alone (success 0.40), a whole one after both (0.34 with the
+    // half that it loses today).
+    f_a3_unseen_more = 0, 0, 1;
+    // `f_r_back` bolder: two plies less, not one, for a quiet that undoes the side's
+    // last move without need (success 0.58 with the ply that it loses today).
+    f_a3_back_more = 0, 0, 1;
+    // `f_n_half_trust` for "at most" alone: "at least" from quiescence was shown by a
+    // capture or by standing pat and counts in full (error 122 centipawns against 197
+    // with half, where it lies 100 or more above the evaluation).
+    f_a3_half_upper = 0, 0, 1;
+    // `f_rqs_evade` less bold: a second quiet evasion is tried after all where the best
+    // so far is within 100 of alpha. What is left out there is wrong in 21%, else in 7%.
+    f_a3_evade_close = 0, 0, 1;
+    // `f_p_count_good` by type of node: the count of late quiets is not a quarter lower
+    // where a cut is expected and half lower where none is. (Left out wrongly: 8.4%
+    // against 3.3%.) The second half pays for the first.
+    f_a3_count_side = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

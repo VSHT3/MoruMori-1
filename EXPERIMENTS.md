@@ -525,6 +525,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Where 0.3.1's evaluation lost its speed (`speed/eval-031`) |  | adopted |
 | Search speed for 0.3.1: waiting for the hash table (`speed/search-031`) | `speed/search-031-rejected` | adopted |
 | The same search tree once more, with pawn pairs and the new search (`speed/two`) |  | adopted |
+| One Windows file with the AVX2 and the AVX-512 build in it (`speed/three`, `scripts/both.py`) |  | open |
+| The network's rows asked for sooner, and work put off (`speed/three`) |  | open |
 | NEON output layer and hash prefetch on ARM |  | adopted |
 | Fused accumulator update and output layer |  | adopted |
 | x86 output layer (VNNI, four sums), clamp by packing, refresh in register tiles |  | adopted |
@@ -8172,6 +8174,66 @@ node count unchanged unless noted.
   liked the large slider table (EPYC 9V45 -1.2%); in company it did not.
 - Verdict: adopted.
 - Code: `0cfcd27`, `49a164d`, `1807616`, `5e35362`.
+
+### One Windows file with the AVX2 and the AVX-512 build in it (`speed/three`, `scripts/both.py`)
+
+- Date: 2026-12-25. SpeedThree, Alex's side.
+- Why: a rating list plays one file on all its machines, and that was the AVX2
+  one. The kernels for AVX-512 are worth 14 to 22% there ("AVX-512 kernels";
+  Windows 1.22) on AMD from Zen 4, Intel Ice Lake to Rocket Lake and newer
+  Xeons, and no list ever ran them.
+- What: the engine compiled twice as a library, linked behind a `main` that
+  asks the processor. One network for both: 20.7 MB against 20.3 MB. Whole
+  engines, because the rows lie in memory in the order the kernels want.
+- Measured: bench 1389273 on an emulated Haswell and an emulated Ice Lake,
+  AVX-512 instructions on the second alone, also built with a profile of both.
+  Refuses Nehalem, Sandy and Ivy Bridge in one line. The AVX2 half against the
+  AVX2 build: cycles -0.2 +/- 0.4% (nimue, slow cores). The AVX-512 half
+  against the AVX-512 build: 0.7% more instructions, start-up included.
+- Forecast, not measured: nothing on processors without AVX-512; on those with
+  it the 14 to 22% above, at 1.65 or 0.93 Elo a percent +13 to +36.
+- Not done: the Windows workflow has not run with it; the AVX-512 half has not
+  run on a real processor.
+- Verdict: open, until the workflow (`ccrl.yml`) has passed on the branch.
+- Code: `speed/three`, first commit.
+
+### The network's rows asked for sooner, and work put off (`speed/three`)
+
+- Date: 2026-12-25. SpeedThree, Alex's side.
+- Question: where are the next 5 to 10% in an equal tree?
+- Counted (nimue, slow cores, bench 14): 30% of all cycles are stalls on
+  loads: 18% on lines from L2, 2% from L3, 10% from memory. Rows of weights
+  are 62% of the last, quiet histories 9%. 0.05% of the evaluations repeat a
+  position. 30% of the moves made lead to nodes that no evaluation needs.
+  Of 21 million uses of threat rows half fall on 1,167 rows (218 KB), 90% on
+  7,640, none on a row of zeros. A bucket change brings 6 squares of the new
+  bucket's cache entry up to date.
+- Measured, long searches with 256 MB, every core busy, builds in turns:
+
+  | Step | Cycles | Instructions |
+  |---|---|---|
+  | **piece rows asked for at the move, threat rows of both views when their places are known** | **-2.5 +/- 0.4%** (bench -2.4 +/- 0.3%) | +2.4% |
+  | the threat rows alone | -1.7 +/- 0.3% | +1.3% |
+  | the piece rows alone, four lines each | -0.2 +/- 0.3% | +1.3% |
+  | four lines of a piece row instead of two | +1.0 +/- 0.4% | |
+  | both views' lists made at the move, everything asked for there | -1.0 +/- 0.4% | +5.5% |
+  | asked for before the move is made; the third line of pawn-pair rows; rows of a bucket change | level | |
+
+  Rejected in "The same search tree once more" at -1.1% here and -0.2 +/- 0.3%
+  on runners, with a 16 MB hash and the second view alone. So this one has to
+  pass on runners too before it is worth its 2.4% of instructions.
+- Tried and dropped: a move's changes worked out only when an evaluation
+  needs them, 3.3% fewer instructions, cycles +0.2 +/- 0.5% (the third time):
+  that work is done while the hash entry is on its way and costs no time.
+- Closed by counting: another order of the threat rows for small pages (a
+  simulated table of 1,024 pages misses 0.21 times a view and ply, the four
+  other orders that can be computed 0.21 to 0.28, by frequency 0.12; all small
+  pages together cost 4.5% of cycles here). A cache of evaluations. Blocks of
+  the first layer by frequency: the file has them so already. Threat rows summed in
+  8 bits: 57 rows have a weight above 63; with a clip there in training it
+  would save about 1% of the instructions.
+- Verdict: open, until `gha_match.py speed-ratio` on runners.
+- Code: `speed/three`, second commit.
 
 ### NEON output layer and hash prefetch on ARM
 

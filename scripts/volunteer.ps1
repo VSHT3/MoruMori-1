@@ -191,6 +191,7 @@ function Download($url, $name) {
 function Setup($name) {
     $name = $name.ToLowerInvariant()
     if ($name -cnotmatch '^[a-z0-9][a-z0-9-]{1,23}\z') { Die 'setup needs a name for your data: 2-24 letters (without accents), digits or dashes, e.g. setup peter' }
+    if ($name -eq 'yourname') { Die 'put a name of your own in place of yourname, e.g. setup peter' }
     if (-not [Environment]::Is64BitProcess -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
         Die 'this needs 64-bit Windows on an Intel or AMD processor, and the normal PowerShell, not the one marked (x86)'
     }
@@ -211,7 +212,7 @@ function Setup($name) {
     $rustup = "$cargoHome\bin\rustup.exe"
     if (-not (Test-Path -LiteralPath $rustup)) {
         $answer = Read-Host "Rust is not installed. Install it into $cargoHome (no admin needed)? [y/N]"
-        if ($answer -notmatch '^\s*y') { Die 'Rust is needed: https://rustup.rs' }
+        if ($answer -notmatch '^\s*y') { Die 'Rust is needed: run setup again and answer y, or install it yourself from https://rustup.rs' }
         Write-Host 'installing Rust'
         Download 'https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-gnu/rustup-init.exe' 'rustup-init.exe'
         $env:RUSTUP_INIT_SKIP_PATH_CHECK = 'yes'
@@ -271,8 +272,12 @@ function Start-Games($time, $threads) {
     if ($time -cnotmatch '^(0|[0-9]{1,5}[hm])\z') { Die "TIME is like 8h, 45m or 0 (until stop), not '$time'" }
     $seconds = 0
     if ($time -cmatch 'h') { $seconds = [long]$time.TrimEnd('h') * 3600 } elseif ($time -cmatch 'm') { $seconds = [long]$time.TrimEnd('m') * 60 }
-    if (-not $threads) { $threads = [Environment]::ProcessorCount; if ($threads -gt 4) { $threads -= 2 } }
-    if ("$threads" -notmatch '^[1-9][0-9]{0,2}\z') { Die "THREADS is a number, not '$threads'" }
+    $cores = [Environment]::ProcessorCount
+    if (-not $threads) { $threads = $cores; if ($threads -gt 4) { $threads -= 2 } }
+    # Not more threads than cores: a slip like 1000 would bring the computer to its knees.
+    if ("$threads" -notmatch '^[1-9][0-9]{0,3}\z' -or [int]$threads -gt $cores) {
+        Die "THREADS is a number from 1 to $cores, the cores of this computer, not '$threads'"
+    }
     $end = 0
     if ($seconds) { $end = (Now) + $seconds }
     Remove-Item -LiteralPath "$dir\STOP" -ErrorAction SilentlyContinue

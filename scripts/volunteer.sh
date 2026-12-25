@@ -22,6 +22,7 @@
 # less than 5 GB of disk is left. Nothing is sent anywhere by itself: `pack`
 # makes one file and you send it to Damián or Alexander however you like.
 set -euo pipefail
+export LC_ALL=C   # a letter is a to z in every language
 
 # The generation everybody plays: the engine of this tag or commit with its own
 # network, at the settings of our own machines. A new generation changes these
@@ -47,6 +48,8 @@ size() { wc -c < "$1" | tr -d ' '; }
 cores() { getconf _NPROCESSORS_ONLN 2>/dev/null || nproc; }
 free_gb() { df -Pk "$dir" | awk 'NR == 2 { print int($4 / 1048576) }'; }
 sha() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+# Not more threads than cores: a slip like 1000 would bring the computer to its knees.
+threads_ok() { [[ $1 =~ ^[1-9][0-9]{0,3}$ ]] && (( $1 <= $(cores) )); }
 at() { date -d "@$1" '+%a %H:%M' 2> /dev/null || date -r "$1" '+%a %H:%M'; }
 cpu() {
   sysctl -n machdep.cpu.brand_string 2> /dev/null ||
@@ -80,7 +83,8 @@ setup() {
   local name
   name=$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z')
   [[ $name =~ ^[a-z0-9][a-z0-9-]{1,23}$ ]] ||
-    die "setup needs a name for your data: 2-24 letters, digits or dashes, e.g. setup peter"
+    die "setup needs a name for your data: 2-24 letters (without accents), digits or dashes, e.g. setup peter"
+  [[ $name != yourname ]] || die "put a name of your own in place of yourname, e.g. setup peter"
   running && die "it is running; stop it first"
   [ -f "$0" ] || die "download the script first, then run: bash volunteer.sh setup NAME"
   if ls "$dir"/data/done/*.bin > /dev/null 2>&1 && ! ls "$dir"/data/done/*-"$GEN"-*.bin > /dev/null 2>&1; then
@@ -96,7 +100,7 @@ setup() {
   if ! command -v cargo > /dev/null; then
     local answer=n
     [ -t 0 ] && read -r -p "Rust is not installed. Install it into ~/.cargo (no admin needed)? [y/N] " answer
-    [[ $answer == [yY]* ]] || die "Rust is needed: https://rustup.rs"
+    [[ $answer == [yY]* ]] || die "Rust is needed: run setup again and answer y, or install it yourself from https://rustup.rs"
     curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
     . "$HOME/.cargo/env"
   fi
@@ -108,7 +112,8 @@ setup() {
   rm -rf "$src"
   echo "downloading MoruMori-1 $GEN"
   git init -q "$src"
-  git -C "$src" fetch -q --depth 1 "$REPO" "$TAG"
+  git -C "$src" fetch -q --depth 1 "$REPO" "$TAG" ||
+    die "could not download it: check the internet connection, then run setup again"
   git -C "$src" -c advice.detachedHead=false checkout -q FETCH_HEAD
   echo "building it for this computer (a few minutes; log in $log)"
   # The profile-guided build is faster; without LLVM's tools, the plain one.
@@ -119,7 +124,7 @@ setup() {
     cp "$src/target/release/MoruMori-1" "$bin.new"
   else
     tail -15 "$log"
-    die "the build failed; send $log to Damián or Alexander"
+    die "the build failed. If your Rust is more than a year old ($(rustc --version)), run: rustup update, then setup again. Otherwise send $log to Damián or Alexander"
   fi
   # The node count of `bench` is the engine's fingerprint: any other number
   # means another engine or network, and its games would be no use.
@@ -137,14 +142,14 @@ start() {
   [ -x "$bin" ] && [ -f "$dir/name" ] || die "run setup first (bash volunteer.sh setup NAME)"
   running && die "already running; see status"
   local time=${1:-8h} threads=${2:-} seconds
-  [[ $time =~ ^(0|[0-9]+[hm])$ ]] || die "TIME is like 8h, 45m or 0 (until stop), not '$time'"
+  [[ $time =~ ^(0|[0-9]{1,5}[hm])$ ]] || die "TIME is like 8h, 45m or 0 (until stop), not '$time'"
   case $time in
     0) seconds=0 ;;
-    *h) seconds=$(( ${time%h} * 3600 )) ;;
-    *m) seconds=$(( ${time%m} * 60 )) ;;
+    *h) seconds=$(( 10#${time%h} * 3600 )) ;;
+    *m) seconds=$(( 10#${time%m} * 60 )) ;;
   esac
   if [ -z "$threads" ]; then threads=$(cores); (( threads > 4 )) && threads=$(( threads - 2 )); fi
-  [[ $threads =~ ^[1-9][0-9]*$ ]] || die "THREADS is a number, not '$threads'"
+  threads_ok "$threads" || die "THREADS is a number from 1 to $(cores), the cores of this computer, not '$threads'"
   rm -f "$dir/STOP"
   local end=0
   (( seconds > 0 )) && end=$(( $(date +%s) + seconds ))

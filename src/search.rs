@@ -45,6 +45,8 @@ const PAWN_HIST: usize = 512;
 const LOW_PLIES: usize = 4;
 /// Iterations whose scores tell the time management how far the score travels.
 const TRAVEL: usize = 6;
+/// `f_k_nearest`: keeps the average time where it was.
+const NEAR: f64 = 1.25;
 
 /// A pawn of `side` that arrives on `to` is past the middle, and from there
 /// to promotion no square is occupied or, now, in `attacked`.
@@ -193,9 +195,11 @@ pub struct Limits {
 impl Limits {
     /// The time for this move in milliseconds, if there is a clock: a soft
     /// target (checked between iterations, scaled by how settled the search
-    /// looks) and a hard cap.
+    /// looks), a hard cap, and what the cap may give way (`f_k_trouble`).
+    /// `share` widens or narrows the plan; the most a move may take off the
+    /// clock stays.
     #[cold]
-    pub fn budget(&self, stm: usize) -> Option<(u64, u64)> {
+    pub fn budget(&self, stm: usize, men: u32, share: f64) -> Option<(u64, u64, u64)> {
         let clock = self.time[stm]?;
         let cost = self.gui_cost;
         // Every move up to the control loses the overhead, not only this
@@ -204,28 +208,73 @@ impl Limits {
         let moves = self.movestogo.map_or(1, |m| m.clamp(1, 40));
         let lost = self.overhead.max(cost) * moves;
         let soft = tm_soft() as u64;
-        if let Some(mtg) = self.movestogo {
+        let (t, base, soft, hard, most) = if let Some(mtg) = self.movestogo {
             let most = if cost + self.reserve > 0 { clock - clock / 16 } else { self.overhead.max(clock * 3 / 4) };
             let t = clock.saturating_sub((lost + self.reserve).min(most)).max(1);
             // Moves take a little over their share on average, so the clock
             // is shared among two more than are left. And a run of long
             // searches must not starve the last moves before the control: a
             // tighter hard stop.
-            let base = t / (mtg.clamp(1, 40) + 2) + self.inc[stm];
-            return Some(((base * (soft * 6 / 5) / 100).min(t), (base * 3).min(t / 2).max(1)));
+            let spare = if f_k_period() != 0 && mtg <= 10 { 1 } else { 2 };
+            let base = t / (mtg.clamp(1, 40) + spare) + self.inc[stm];
+            (t, base, soft * 6 / 5, base * 3, t / 2)
+        } else {
+            let t = clock.saturating_sub(lost).max(1);
+            // What the GUI takes of the increment is not ours to spend, and what
+            // it takes beyond that is kept back for the next 60 moves. The clock
+            // settles where the first term pays for the rest of the increment,
+            // so above the reserve; below it the moves get shorter.
+            let gain = self.inc[stm].saturating_sub(cost);
+            let kept = self.reserve + 60 * cost.saturating_sub(self.inc[stm]);
+            let free = t as i64 - kept as i64;
+            let moves = if f_k_rest() != 0 { men.clamp(10, 22) as i64 } else { 22 };
+            let base = (free / moves + gain as i64 * (3 + f_k_inc() as i64) / 4).max(t as i64 / 176) as u64;
+            let longest = if f_k_late() != 0 { 6 } else { 4 };
+            (t, base, soft, base * longest, (t * 6 / 10).min(base.max(free.max(0) as u64)))
+        };
+        let mut plan = (base * soft / 100).min(t);
+        let mut hard = hard.min(most);
+        if share != 1.0 {
+            plan = ((plan as f64 * share) as u64).min(t);
+            hard = ((hard as f64 * share.max(1.0)) as u64).min(most);
         }
-        let t = clock.saturating_sub(lost).max(1);
-        // What the GUI takes of the increment is not ours to spend, and what
-        // it takes beyond that is kept back for the next 60 moves. The clock
-        // settles where the first term pays for the rest of the increment,
-        // so above the reserve; below it the moves get shorter.
-        let gain = self.inc[stm].saturating_sub(cost);
-        let kept = self.reserve + 60 * cost.saturating_sub(self.inc[stm]);
-        let free = t as i64 - kept as i64;
-        let base = (free / 22 + gain as i64 * 3 / 4).max(t as i64 / 176) as u64;
-        let hard = (base * 4).min(t * 6 / 10).min(base.max(free.max(0) as u64));
-        Some(((base * soft / 100).min(t), hard.max(1)))
+        Some((plan, hard.max(1), (hard / 2).min(most - hard)))
     }
+}
+
+/// What a move is worth in time by the men on the board (`f_k_worth`).
+fn worth(men: f64) -> f64 {
+    match men.round() as u32 {
+        31.. => 0.8,
+        15..=30 => 1.3,
+        11..=14 => 0.9,
+        7..=10 => 0.6,
+        _ => 0.4,
+    }
+}
+
+/// With `to_go` moves before the control, what this one may take, as a factor
+/// on its even share. More for one move is less for the rest of the period, so
+/// a move is weighed against those that will come (`f_k_worth`), and each of
+/// them counts by the chance that it is played at all (`f_k_ending`). In our
+/// own games a move takes a fortieth of the men off the board, and with fewer
+/// than 24 of them the game ends the sooner the fewer are left.
+fn portion(men: u32, to_go: u64, by_worth: bool, by_chance: bool) -> f64 {
+    if !by_worth && !by_chance {
+        return 1.0;
+    }
+    let weight = |men| if by_worth { worth(men) } else { 1.0 };
+    let moves = to_go.clamp(1, 40) as i32;
+    let (mut rest, mut chance) = (0.0, 1.0);
+    for n in 0..moves {
+        let then = men as f64 * 0.975f64.powi(n);
+        rest += chance * weight(then);
+        if by_chance {
+            chance *= 1.0 - (24.0 - then).max(0.0) / 440.0;
+        }
+    }
+    // The two are the moves that `budget` keeps to spare.
+    (moves + 2) as f64 / (rest / weight(men as f64) + 2.0)
 }
 
 /// After at least `min_nodes`, a completed iteration ends the search if the
@@ -387,6 +436,14 @@ pub struct Worker {
     /// Quiescence has already tried a quiet check on the path to this node:
     /// one is all it gets.
     check_spent: bool,
+    /// The position after our last move and the reply expected to it.
+    awaited: u64,
+    /// This iteration has met a score below its window and no move above since.
+    adrift: bool,
+    /// What the hard stop waits longer while `adrift`, in milliseconds.
+    grace_ms: u64,
+    /// From here on the search may end between two root moves.
+    cut_ms: u64,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1008,6 +1065,10 @@ impl Worker {
             stopped: false,
             node_time: 0,
             check_spent: false,
+            awaited: 0,
+            adrift: false,
+            grace_ms: 0,
+            cut_ms: u64::MAX,
         }
     }
 
@@ -1019,6 +1080,7 @@ impl Worker {
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
         self.plan = [[0; 64]; 2];
+        self.awaited = 0;
     }
 
     pub fn forget_network(&mut self) {
@@ -1165,11 +1227,16 @@ impl Worker {
         } else if self.id == 0
             && (self.nodes >= self.node_limit
                 || self.node_limit != u64::MAX && self.sh.total_nodes() >= self.node_limit
-                || (self.hard_ms != u64::MAX && self.spent_ms() >= self.hard_ms))
+                || (self.hard_ms != u64::MAX && self.spent_ms() >= self.hard_ms + self.patience()))
         {
             self.sh.stop.store(true, Relaxed);
             self.stopped = true;
         }
+    }
+
+    #[inline(always)]
+    fn patience(&self) -> u64 {
+        if f_k_trouble() != 0 && self.adrift { self.grace_ms } else { 0 }
     }
 
     /// Pondering, the limits wait in `held`: nothing ends the search yet.
@@ -2247,6 +2314,14 @@ impl Worker {
                     }
                 }
             }
+            if f_k_cut() | f_k_trouble() != 0 && root {
+                self.adrift = best_move.is_none();
+                if !self.adrift && self.cut_ms != u64::MAX && self.spent_ms() >= self.cut_ms {
+                    self.stopped = true;
+                    self.keys.pop();
+                    return 0;
+                }
+            }
             if mv != best_move {
                 if quiet && n_quiets < quiets.len() {
                     quiets[n_quiets] = mv;
@@ -2454,6 +2529,7 @@ impl Worker {
         }
         self.root_pv.clear();
         self.held = None;
+        (self.adrift, self.grace_ms, self.cut_ms) = (false, 0, u64::MAX);
         self.wdl_men = limits.show_wdl.then(|| pos.occ().count_ones());
         self.castling_root = (limits.chess960 || pos.apart != 0).then_some(*pos);
         self.barred.clear();
@@ -2475,8 +2551,38 @@ impl Worker {
         if main {
             if let Some(mt) = limits.movetime {
                 self.hard_ms = mt.saturating_sub(limits.overhead).max(1);
-            } else if let Some((soft, hard)) = limits.budget(pos.stm) {
-                (soft_ms, self.hard_ms) = (soft, hard);
+            } else if limits.time[pos.stm].is_some() {
+                let men = pos.occ().count_ones();
+                let mut share = 1.0;
+                if let Some(to_go) = limits.movestogo {
+                    share *= portion(men, to_go, f_k_worth() != 0, f_k_ending() != 0);
+                } else {
+                    if f_k_more() != 0 {
+                        share *= 1.15;
+                    }
+                    if f_k_worth() != 0 {
+                        share *= worth(men as f64);
+                    }
+                }
+                if f_k_early() != 0 {
+                    share *= match men {
+                        31.. => 0.7,
+                        27..=30 => 0.85,
+                        _ => 1.0,
+                    };
+                }
+                // In a period of a fixed number of moves the others left have as few men.
+                if f_k_fewer() != 0 && limits.movestogo.is_none() {
+                    share *= match men {
+                        23.. => 1.0,
+                        19..=22 => 1.2,
+                        _ => 1.4,
+                    };
+                }
+                if f_k_foreseen() != 0 && self.awaited != 0 {
+                    share *= if self.awaited == pos.hash { 0.93 } else { 1.2 };
+                }
+                (soft_ms, self.hard_ms, self.grace_ms) = limits.budget(pos.stm, men, share).unwrap();
                 managed = true;
                 if legal.len == 1 {
                     soft_ms = soft_ms.min(1);
@@ -2497,6 +2603,10 @@ impl Worker {
         let mut recent = [0i32; 16];
         // Expected score, in thousandths, after each of the last iterations.
         let mut expected = [0f64; TRAVEL];
+        // Nodes after the last iterations, the latest first (`f_k_nearest`).
+        let mut ends = [0u64; 3];
+        // Nodes when the best move took the lead (`f_k_lead`).
+        let mut led_from = 0;
         // The first move of the last line printed.
         let mut printed = Move::NONE;
 
@@ -2543,6 +2653,7 @@ impl Worker {
             } else {
                 self.settled = 0;
                 prev_best = result.best;
+                led_from = self.nodes;
             }
 
             if main {
@@ -2563,7 +2674,8 @@ impl Worker {
                     break;
                 }
                 if managed {
-                    let frac = self.root_nodes[result.best.from_to()] as f64 / self.nodes.max(1) as f64;
+                    let nodes = self.nodes.max(1) as f64;
+                    let frac = self.root_nodes[result.best.from_to()] as f64 / nodes;
                     // More search wins the more, the less of the effort the best
                     // move already has and the further the expected score still
                     // travels. One that stands wins next to nothing: 3 is a
@@ -2577,11 +2689,39 @@ impl Worker {
                     }
                     expected[depth as usize % TRAVEL] = now;
                     let (lo, hi) = expected.iter().fold((now, now), |(lo, hi), &e| (lo.min(e), hi.max(e)));
-                    let scale = (tm_share() as f64 / 100.0 - frac)
+                    let mut scale = (tm_share() as f64 / 100.0 - frac)
                         * (tm_travel() as f64 / 1000.0)
                         * (hi - lo).max(3.0).sqrt();
+                    if f_k_worth() != 0 && !(80.0..=920.0).contains(&now) {
+                        scale *= 0.5;
+                    }
+                    // With moves to go these two only shorten a search: more
+                    // would be taken from the last moves before the control.
+                    let most = if limits.movestogo.is_some() { 1.0 } else { f64::INFINITY };
+                    if f_k_lead() != 0 {
+                        scale *= if led_from * 10 <= self.nodes { 0.75 } else { most.min(1.1) };
+                    }
+                    if f_k_steep() != 0 {
+                        // 0.45 is the usual distance of the share from its zero point.
+                        scale *= most.min(1.1 * ((tm_share() as f64 / 100.0 - frac) / 0.45).powf(0.4));
+                    }
+                    if f_k_rival() != 0 {
+                        let other = legal.as_slice().iter().filter(|&&m| m != result.best);
+                        let most = other.map(|m| self.root_nodes[m.from_to()]).max().unwrap_or(0);
+                        scale *= 0.93 + most as f64 / nodes;
+                    }
+                    if f_k_nearest() != 0 {
+                        // The next iteration grows as the last two did; the
+                        // geometric middle of it is where both ends are as near.
+                        ends = [self.nodes, ends[0], ends[1]];
+                        let growth = (ends[0] as f64 / ends[2].max(1) as f64).sqrt().clamp(1.15, 2.5);
+                        scale *= NEAR / growth.sqrt();
+                    }
                     if self.time_is_up(soft_ms as f64 * scale) {
                         break;
+                    }
+                    if f_k_cut() != 0 && self.held.is_none() && wanted == 1 {
+                        self.cut_ms = (1.5 * soft_ms as f64 * scale) as u64;
                     }
                 }
                 if limits.soft_nodes.is_some_and(|n| self.nodes >= n) {
@@ -2604,6 +2744,15 @@ impl Worker {
         result.nodes = self.nodes;
         if main {
             result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));
+            if f_k_foreseen() != 0 {
+                self.awaited = 0;
+                if !result.ponder.is_none() {
+                    let mut next = *pos;
+                    next.make(result.best);
+                    next.make(result.ponder);
+                    self.awaited = next.hash;
+                }
+            }
         }
         result
     }
@@ -2700,6 +2849,34 @@ fn go_with(workers: &mut [Worker], pos: &Position, limits: &Limits, stack: usize
         result
     });
     SearchResult { nodes: sh.total_nodes(), ..result }
+}
+
+#[cfg(test)]
+mod period_tests {
+    use super::*;
+
+    /// Whatever stands on the board, no rule for one move of a period may
+    /// leave less than a seventh of the usual rest at the control.
+    #[test]
+    fn a_period_has_time_for_its_last_moves() {
+        for (by_worth, by_chance) in [(false, false), (true, false), (false, true), (true, true)] {
+            for start in 2..=32 {
+                for falls in [1.0, 0.975f64] {
+                    // Our searches take up to a fifth more than an even share.
+                    let (mut rest, mut usual) = (1.0, 1.0);
+                    for n in 0..40 {
+                        let to_go = 40 - n as u64;
+                        let men = (start as f64 * falls.powi(n)).round() as u32;
+                        let own = portion(men, to_go, by_worth, by_chance);
+                        rest *= 1.0 - 1.2 * own / (to_go + 2) as f64;
+                        usual *= 1.0 - 1.2 / (to_go + 2) as f64;
+                    }
+                    assert!(rest > usual / 7.0, "{start} men, {by_worth} {by_chance}: {rest:.4} of {usual:.4}");
+                }
+                assert_eq!(portion(start, 1, by_worth, by_chance), 1.0);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3061,10 +3238,10 @@ mod slow_tests {
                         let mut limits = Limits { overhead, movestogo, ..Limits::default() };
                         limits.time[stm] = Some(time);
                         limits.inc[stm] = inc;
-                        assert!(limits.budget(stm ^ 1).is_none());
+                        assert!(limits.budget(stm ^ 1, 32, 1.0).is_none());
                         limits.time[stm ^ 1] = Some(77_777);
                         limits.inc[stm ^ 1] = 7_777;
-                        let (soft, hard) = limits.budget(stm).unwrap();
+                        let (soft, hard, grace) = limits.budget(stm, 32, 1.0).unwrap();
                         let case = format!("{time}+{inc}, {movestogo:?} to go, overhead {overhead}: {soft} {hard}");
                         assert!(hard >= 1 && hard <= time.saturating_sub(overhead).max(1), "{case}");
                         assert!(soft <= time, "{case}");
@@ -3073,7 +3250,7 @@ mod slow_tests {
                         assert!(movestogo.is_some() || time < 60_000 || (share / 10..share * 4).contains(&soft), "{case}");
                         limits.time[stm ^ 1] = Some(5);
                         limits.inc[stm ^ 1] = 0;
-                        assert_eq!(limits.budget(stm), Some((soft, hard)), "{case}");
+                        assert_eq!(limits.budget(stm, 32, 1.0), Some((soft, hard, grace)), "{case}");
                     }
                 }
             }

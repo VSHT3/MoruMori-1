@@ -695,7 +695,7 @@ mod tests {
             limits.time[WHITE] = Some(told(clock) as u64);
             limits.movestogo = (period > 0).then(|| period - n as u64 % period);
             gui.go(&pos, &mut limits);
-            let (soft, hard) = limits.budget(WHITE).unwrap();
+            let (soft, hard, _) = limits.budget(WHITE, 32, 1.0).unwrap();
             let used = (soft as i64 * (40 + n * 67 % 160) / 100).min(hard as i64);
             let (ours, reply) = [("g1f3", "g8f6"), ("f3g1", "f6g8")][n as usize % 2];
             let ours = pos.parse_move(ours).unwrap();
@@ -723,7 +723,7 @@ mod tests {
             for more in ["", " movestogo 40", " movestogo 1", " winc 9223372036854775807"] {
                 let line = format!("wtime {time} btime {time}{more}");
                 let limits = parse_go(&line.split(' ').collect::<Vec<_>>(), DEFAULT_OVERHEAD);
-                let (soft, hard) = limits.budget(WHITE).unwrap();
+                let (soft, hard, _) = limits.budget(WHITE, 32, 1.0).unwrap();
                 assert!(hard >= 1 && soft <= 1 << 41, "{line}: {soft} {hard}");
             }
         }

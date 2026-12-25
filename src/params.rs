@@ -344,6 +344,59 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+
+    // ----- Rules on trial: the clock (judged on the real clock only) -----
+    // 15% more time for every move: two seconds of ten were left at the end.
+    // Without effect with moves to go: there the last ones would pay for it.
+    f_k_more = 0, 0, 1;
+    // More time where more thinking changed most by our count (15 to 30 men),
+    // less with every man on the board, few men, or a decided game. With moves
+    // to go the men count against those of the other moves before the control.
+    f_k_worth = 0, 0, 1;
+    // The whole increment is planned for the move that earns it, not 3/4.
+    f_k_inc = 0, 0, 1;
+    // The clock is shared among as many moves as there are men, from 22 down to
+    // 10: what is left when the game ends has bought nothing.
+    f_k_rest = 0, 0, 1;
+    // Moves to go: the last ten moves before the control keep only one share
+    // back, not two. Without effect on a clock with an increment.
+    f_k_period = 0, 0, 1;
+    // Moves to go: a move before the control counts by the chance that the game
+    // gets that far. After the first control ours last half a period on average.
+    f_k_ending = 0, 0, 1;
+    // An iteration only starts if its end is likely to lie nearer to the
+    // target than its beginning.
+    f_k_nearest = 0, 0, 1;
+    // Past 1.5 targets the search ends between two root moves, once one move
+    // of the iteration has held: the rest would mostly confirm it.
+    f_k_cut = 0, 0, 1;
+    // The hard stop comes after six shares of the clock instead of four: today's
+    // stopping rule asks for more than four more often than the old one did.
+    f_k_late = 0, 0, 1;
+    // The hard stop waits half as long again while no root move has reached
+    // the window: the move at hand has just been refuted.
+    f_k_trouble = 0, 0, 1;
+    // More time the more nodes a single rival of the best move took.
+    f_k_rival = 0, 0, 1;
+    // Less time after the reply that our line expected, more after another:
+    // the hash table knows the one position and not the other.
+    f_k_foreseen = 0, 0, 1;
+
+    // A second set, from where a doubling of time won points in our own games
+    // and from the searches logged for the stopping rule.
+    // 30% less time with 31 or 32 men and 15% less with 27 to 30: a second
+    // there buys a third of what it buys around the thirtieth move.
+    f_k_early = 0, 0, 1;
+    // 20% more time with 19 to 22 men and 40% more with 18 or fewer: today's
+    // rule asks for little there and leaves a sixth of the clock unused.
+    // Without effect with moves to go: there it would starve the last ones.
+    f_k_fewer = 0, 0, 1;
+    // A quarter less time for a move that has led since the first tenth of the
+    // search, a tenth more for a younger one. (That a move which stands
+    // needs less time is in common use, mostly as a count of iterations.)
+    f_k_lead = 0, 0, 1;
+    // The best move's share of the nodes counts more steeply.
+    f_k_steep = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

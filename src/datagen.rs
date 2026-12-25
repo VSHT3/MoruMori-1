@@ -1053,4 +1053,24 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert_eq!(after, [&bytes[..3 * RECORD_SIZE], &[7; 2 * RECORD_SIZE]].concat());
     }
+
+    /// Games get their scores back from `relabel` with the same engine
+    /// and budget. Not all: a record does not say what came before the first
+    /// one of its game, nor its fifty-move counter.
+    #[test]
+    fn a_game_is_searched_again_as_it_was() {
+        let (games, _) = games(24, 11, Config { nodes: 300, frc: 300, ..Config::default() });
+        let again = move || {
+            let mut worker = Worker::new(0, Shared::new(8, 1));
+            let mut same = 0;
+            for (game, _) in &games {
+                let (mut new, mut side) = (game.clone(), vec![0; game.len() / RECORD_SIZE * crate::relabel::SIDE_SIZE]);
+                crate::relabel::relabel_game(&mut worker, &mut new, &mut side, 300, false);
+                same += (new == *game) as usize;
+            }
+            (same, games.len())
+        };
+        let (same, all) = std::thread::Builder::new().stack_size(32 << 20).spawn(again).unwrap().join().unwrap();
+        assert!(same * 3 > all * 2, "{same} of {all}");
+    }
 }

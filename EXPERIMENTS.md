@@ -392,6 +392,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A labeller on all 5,000-node data, captures in training, false draws | `test/capture-aware-a`, `--keep-noisy` | adopted |
 | Nets that know the luck of their games by heart (2026-12-24) |  | measured |
 | How the network learns: signal, noise and the shape of the optimiser's steps (2026-12-24) | `net/next`, `--qat` | measured |
+| How much of a label's noise a student learns, and two rulers read together (2026-12-25) | `exp/student-lab` | measured |
 | Better on results, level in games: heads tuned with another loss (2026-12-22) |  | rejected |
 | The last layer tuned by games (`scripts/head.py`, 2026-12-23) | `exp/head-tune` | rejected |
 | A net taught by our own search scores alone (`o768`, 2026-12-22) | `exp/train-evening`, `--teacher` | rejected |
@@ -4521,6 +4522,7 @@ Recipe, loss, schedule.
 | What a score is worth in results, by phase and by the strength of the play after it | the scale that fits results to the same 1,250-node scores is 82 with 30-32 pieces and 239 with 2-5 in 5,000-node games, 100 and 227 in 1,250-node games | a measurement; tunables `eval_mul_*`, `margin_mul_*` and games at 20,000 and 80,000 nodes follow from it |
 | The evaluation scaled by phase half-way to one result scale (`eval_mul` 75 82 95 103 110 115 121 128, fewest pieces first) | plain net `qs768kb4-big`: **+11.5 +/- 7.6** (2,000 games, 10+0.1); the margins scaled instead: -0.9 +/- 7.5 in full, +4.9 +/- 7.6 half-way; labeller pilot net: one step that way +3.0 +/- 7.7, the other way -12.0 +/- 7.7 | open: 60+0.6, all the way, a one-factor control and the labeller's net running |
 | Nets that know the luck of their games by heart: error on rows trained on against rows never seen, for the forms we train in (2026-12-24) | the small form (198M rows, 6 passes) learns 612 +/- 52 of it (squared error against results, x1e-5), the full size (6.7B rows, 8 passes) 27 +/- 33. A stage of the small net on unseen rows of the OLD generation wins +37.8 +/- 7.3 over the same stage on its own rows (25,000 nodes, 4,000 games); two such stages of the large net on 285M new rows lose 25.5 +/- 11.0 and 31.2 +/- 10.6 (10+0.1) | a measurement: verdicts won in the small form need another look before they speak for a large net |
+| How much of a label's noise a student learns, and two rulers read together (2026-12-25) | half of the noise's cost is the same in every seed; moves and results together forecast 60 played pairs within 8.6 Elo (always 0: 19.5) and four sealed matches within 3 | a measurement; `exp/student-lab` |
 | A last stage of the large net on 221M rows of the new generation that can learn little by heart: threat and pawn-pair rows frozen (`j3gf`), and the target without look-ahead and result as well (`j3gfn`; 2026-12-24) | -22.7 +/- 7.9 (3,000 games) and -32 +/- 14 (994 games, stopped) against `pp1024g8s`, 25,000 nodes, though they learned 175 +/- 34 and 67 +/- 41 by heart, not 361 | rejected: a short stage undoes the long one before it |
 
 ### Result weight (`--wdl`)
@@ -5634,6 +5636,95 @@ Recipe, loss, schedule.
   finish it had the wrong sign.
 - Code: not in git (own axes: 330 lines over `net/next`; it costs 15 to 18% of
   the steps a second in the short runs, which are not the trainer's own loop).
+
+### How much of a label's noise a student learns, and two rulers read together (2026-12-25)
+
+- Date: 2026-12-24 to 2026-12-25. Alexander's agents (StudentMind).
+- What and why: the same small net learns 25 Elo more from the noise-free answers
+  of our best net than from our labels. Where does the noise do its harm, and can
+  a trainer undo it? Units: squared error in winning chances, x1e-5.
+- **Measured on finished nets.** Private = half the distance of two seeds (K = 210);
+  shared = what all seeds of a recipe have in common, against `pp1024g8s`, results of
+  today's own games:
+
+  | Recipe | Private | Shared |
+  |---|---|---|
+  | 198M rows, 6 looks, labels | 96 | +126 |
+  | the same, mean of nets as label | 28 | +25 |
+  | 1.23B rows, 1 look, labels | 54 | +87 |
+  | 1.2B rows, 3 looks, labels | 39 | +5 |
+  | 7.6B rows, 8 looks, 1,024 wide | 43 | -42 |
+
+  Noise costs more in the shared part than in the private one, so averaging seeds
+  does not give it back. A private part of 28 is there with clean labels as well.
+- With the last layers of `res-h7` and `res-h7s2` taught again on one clean label
+  their distance falls from 29.1 to 22.5 (K = 400): three quarters of the private
+  part sit in the inputs. The two rulers see no gain in it (`pp1024g8s` +0.1).
+- About 97% of what two nets differ by lies between leaves of ONE search tree. A loss on
+  the order of positions a move apart would ask for nothing new.
+- **A label's noise is shared by its neighbours in the game** (0.87 a ply before,
+  0.61 at 8 plies), but it cannot be taken out by differences: what comes later is
+  part of the earlier label, and differences of labels a ply apart tell next to
+  nothing about differences of positions (slope 0.01).
+- **Two rulers together.** Moves: differences between leaves of one tree against
+  10,000-node scores, one factor a net. Results: quiet rows of today's games. Over
+  60 played pairs Elo = 0.46 [0.36, 0.58] x moves + 0.206 [0.173, 0.237] x results:
+
+  | Error in Elo, fitted without the pair | All 60 | 51 within 25 Elo |
+  |---|---|---|
+  | always 0 | 19.5 | 9.2 |
+  | moves, results alone | 16.4, 12.1 | 12.8, 10.6 |
+  | both | **8.6** | **8.0** |
+  | luck of the matches | 4.5 | 4.3 |
+
+  The sum was thought of after the table of single rulers had been seen. Forecasts
+  sealed before the matches: council `arm4 - arm0` +8.0, played +5.2 +/- 7.3;
+  `arm3 - arm0` +2.4 (results alone say +22), played +2.1 +/- 7.3; `rl-c06` +5.3,
+  played +3.0 +/- 12.5; `rl-v02` -22.2, played -20.9 +/- 12.0. Four of four within 3,
+  closer than the luck of the matches allows one to expect. Seven other pairs, already
+  played when it was made: 13.5 off, always 0 is 15.5 off. Targets that listen louder
+  to results buy results with moves; by these rulers that is why they won nothing.
+- **A small lab** (64 wide, no threat rows, 17M to 33M rows, one thread, 2 minutes a
+  net). Read by the two rulers, council = mean of our four 1,024 wide nets:
+
+  | Target | 1 look | 3 looks | 8 looks |
+  |---|---|---|---|
+  | today's label | 0 | 0 | 0 |
+  | a quarter council | +19 | +24 | +26 |
+  | half | +33 | +45 | +56 |
+  | three quarters | +40 | +58 | +75 |
+  | council alone | +44 | +62 | +79 |
+  | own search score | +7 | +18 | |
+  | council first, label from half way | +19 | +24 | |
+  | label first, council from half way | +30 | | |
+
+  Each column against the label at equal looks. The label is through after three
+  looks (+7 over one look, eight looks +7), the council is not (+44, +69, +86).
+  Two seeds of one recipe lie up to 11 apart. With new rows in place of more looks
+  the council's lead shrinks slowly: +35 at 8.4M rows, +30 at 32.5M.
+- **Teachers of the pupil's own kind** (same size, same rows, one look each), against
+  one look at the label, two seeds where two numbers stand: one teacher -3; the mean of
+  two +10, +11; **the mean of two and the label, half each, +16, +20**; three quarters
+  mean +18. Three looks at the label, the same work, +7. At three looks, against
+  three looks at the label: council of two alone +11, half and half +24, +23.
+  So a council that has seen far more than the pupil will (the table above) should
+  speak alone, and a council of the pupil's equals, as in a full run, should leave half
+  of the label in.
+- Tried in the lab and no better: means of the weights over the last 4 to 50% of
+  the steps, the student's own running mean as part of the target (worse), decay
+  switched off on the way, a longer second-moment memory, other falls of the rate,
+  rows drawn by how wrong a sister net is on them (+4 and -4). Decay 0.3 won +7 to
+  +14 there, as it once did in the small form; at 1.2B rows the gain did not come
+  back (`res-h7wd3`), so it looks like a sign of few rows.
+- Verdict: a measurement. No change of the trainer earned a flag. What helps is a
+  label with less noise, in one fixed share from the first step to the last.
+- Limits: the rulers' coefficients come from our own nets and one leaf set; a small
+  net has 37 rows a weight, a full run 350.
+- To extend: `h7council` against `h7sum`, sealed at +12 (0 to +24). Then the pair that
+  resembles a full run: five nets of the `h7` form as council, alone and half and half
+  with the label, both against `h7sum`.
+- Code: `exp/student-lab` (`train/lab/mini.c`, `train/lab/rulers.py`). Data and
+  sealed forecasts: nimue `~/studentmind`.
 
 ### Better on results, level in games: heads tuned with another loss (2026-12-22)
 

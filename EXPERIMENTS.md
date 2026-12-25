@@ -289,6 +289,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Four finished nets looked through for silent faults (weights, saturation, dead and double units, error by |  | measured |
 | Who holds each square as inputs: per side and square, empty ones too, the cheapest kind of attacker and | `exp/square-holders` | rejected |
 | The network asked for both sides to move, from the same accumulators (offline, 2026-12-24) |  | rejected |
+| New inputs for positions below 25 men, by small nets from zero (2026-12-25): passed pawns with way, guard and | `inputs/passers`, `exp/passers-kings`, `inputs/material-door` | open |
 | The network in Chess960, which it never learned (`UCI_Chess960`, `feature/chess960`) |  | measured |
 | Threat inputs v2, pilot and full size | `inputs/threats-v2`, `speed/threats-all`, `speed/thr-trainer`, `--threats` | adopted |
 | Narrow threat rows (`train.py --threat-hidden K`) | `inputs/threats-half` | adopted |
@@ -323,6 +324,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Weights along the line from a stage's start to its end (2026-12-22) |  | rejected |
 | Autopsy of four finished nets (2026-12-22) |  | measured |
 | Shapes of the layers after the products (`exp/head`, 2026-12-24) | `--revive`, `--squares`, `--shared-heads` | rejected |
+| New inputs for positions below 25 men: which one could pay (2026-12-25) | `exp/input-counts`, `inputs/passers`, `inputs/material-door` | open |
 | Locked pawns: our evaluation overrates the side ahead (2026-12-24) | `f_locked` | open |
 | The network in Chess960 (`UCI_Chess960`), 2026-12-24 | `feature/chess960` | measured |
 
@@ -3613,6 +3615,7 @@ Architecture and size, output size, quantisation.
 | Four finished nets looked through for silent faults (weights, saturation, dead and double units, error by kind of position) | dead products and dead second-layer neurons (85 of 256); nothing in clipping, saturation, symmetry or side to move | a diagnosis |
 | Who holds each square as inputs: per side and square, empty ones too, the cheapest kind of attacker and whether there is a second (1,280 rows, 60 active, 14 changing at a move; 2026-12-24) | small form, summed afresh, speed not charged, 25,000 nodes: +11.4 +/- 7.4 (4,000 games), +6.4 +/- 8.6 and +7.0 +/- 8.5 (3,000 each) against three seeds without them. The three figures share one seed of the new net. Kept up move by move it costs 22 to 28% of the cycles a node, 17 to 19% with fewer states (`exp/square-holders`) | rejected: the cost is about 20 Elo at 10+0.1 |
 | The network asked for both sides to move, from the same accumulators (offline, 2026-12-24) | as a second opinion it gets a weight of 0.02 and removes 0.0% +/- 0.2 of the error; as a sign of what a tempo is worth it removes 1% of the log loss of early exits once pending captures are known | rejected (offline) |
+| New inputs for positions below 25 men, by small nets from zero (2026-12-25): passed pawns with way, guard and rooks (`inputs/passers`); with both kings (`exp/passers-kings`); material as a row beside the accumulator (`inputs/material-door`) | small nets, 128 wide, 24M rows, error off in units: pawn pairs 116 (known winner), passed pawns 24 to 35, with the kings alone 16 and on top nothing, the material door 3 to 5 (a second seed alone: 5 to 10). No games | open: one arm of `inputs/passers`, 14 minutes of a card; the other two rejected offline |
 | Shapes of the layers after the products (`exp/head`, 2026-12-24): first layer 32 wide; second layer read squared as well; a part of the weights common to all heads; 14 shapes screened on frozen products | 32 wide **-4.7 +/- 9.7**, node clock 10+0.1 (1,191 games, stopped early, H0), at 0.961 of the speed; the other two not played, held-out loss -0.4% and +0.4% | 32 wide rejected; the other two unproven |
 | The network in Chess960, which it never learned (`UCI_Chess960`, `feature/chess960`) | error against our own search of 200,000 nodes, root mean square: 44 centipawns after a random move of each side against 15 in normal chess; 92 against 81 in the middle of games | measurement: usable, weaker in the opening |
 
@@ -4421,6 +4424,76 @@ Architecture and size, output size, quantisation.
   fast already by our own gradients; with a lower rate it has not been tried.
   A wider first layer is worth another look when the products carry more: more
   width in use, new inputs, or far more data.
+
+### New inputs for positions below 25 men: which one could pay (2026-12-25)
+
+- Date: 2026-12-25. Alex's agent (InputMind). Offline, own nets and own games.
+- What and why: inputs are the only change of form that won twice (threats,
+  pawn pairs). Asked: which rare and stable input would let the net take what
+  it lacks below 25 men, for next to no speed?
+- **Price.** Rows a move changes in one view (`bench 10`, branch
+  `exp/input-counts`): pawn pairs 1.91; three neighbouring files 1.00; king's
+  pawns in front 1.20; pawn with its kind (isolated, opposed, passed) 1.29;
+  material signature 0.56; rook with the pawns on its file 0.54; both sides' sets of
+  pawn files 0.36; passed pawn with both kings 0.32; passed pawn's way 0.14 and
+  rooks 0.11. A table keyed by pawns and kings knows 84% of the evaluated
+  positions (55 to 61% with 16 men and fewer); keyed by pawns alone 92%.
+- **What the pawn pairs already say:** with 10 men and fewer 86% of the pawns
+  have at most one enemy pawn in their way, so that "passed" is a plain sum of
+  pawn pairs; with 11 to 16 men 57%, 17 to 24 34%, more men 9%.
+- **Three rulers, tried on the pawn pairs first.** `res-h7` (with them) stands
+  33 units before `res-h5` (without) against results, 26 against look-ahead
+  scores (squared error x 1e-5; 14.3 million rows of 516,114 games no net had
+  read, each net with its own curve by men).
+  1. A sparse linear table on the net's error: pawn pairs take 0.0 +/- 0.5
+     off `res-h5` against results, 1.4 +/- 0.2 against look-ahead scores.
+     Blind. Passed pawns on `pp1024g8ds` 0.6 and 0.4. The only sizeable entries
+     there: pieces and squares by phase 15.5 and 23.4, and factors on the score by
+     kind of position (no queens, locked pairs, wings, opposite bishops, passed
+     pawns, rook endings) 18.2 and 6.4.
+  2. New rows grafted on the finished `res-h5` with the layers behind them
+     free, 16 million rows: pawn pairs about 1. Blind too.
+  3. Small nets of our form from zero, 128 wide, eight king buckets and
+     threats, 24 million rows, side by side: without pawn pairs 116 to 123 units
+     worse. **This one sees them.** A second seed differs by 5 to 10.
+- **Ruler 3, units off against the net with pawn pairs** (look-ahead target;
+  by men to 10, 16, 24, more):
+
+  | On top of the pawn pairs | All | By men |
+  |---|---|---|
+  | second and third seed | +5, +9, +10 | |
+  | a control that says nothing new: piece squares once more | +16 | 18, 19, 19, 9 |
+  | passed pawn, square only | +14 | 24, 30, 8, -1 |
+  | passed pawn with both kings | +16 | 26, 15, 18, 6 |
+  | **passed pawn with way, guard and rooks**, two tables, two runs | **+35, +32** | 54, 49, 30, 8 |
+  | the same in one row a pawn, two seeds | +24, +32 (each +23 over its own seed) | 36, 51, 26, 6 |
+  | the two tables and both kings | +31 | 51, 47, 26, 8 |
+  | material signature, a row in the accumulator | +34 | 77, 47, 13, 7 |
+  | sets of pawn files | +12 | 26, 9, 5, 8 |
+  | three neighbouring files | +25 | 52, 26, 10, 14 |
+  | pawn with its kind | +27 | 41, 35, 24, 14 |
+  | shelter | +10 | 19, 3, 11, 7 |
+  | material as 16 numbers added to the first layer's sums, two seeds | +3, +5 (the second seed alone +10) | 53, 13, -26, -19 |
+
+  The control stood at 47 before the piece rows learned at twice the rate, so
+  gains below about 16 say nothing. Kings, shelter and the first run of the two
+  tables are from before that change.
+- **Built, off by default:** `inputs/passers` (12,288 rows behind the pawn pairs;
+  one a passed pawn). With rows of zeros main's tree at +2.7% instructions a
+  node (3.7% to 16 men, 2.9% to 24, 1.7% above), about 4.5 Elo.
+  `inputs/material-door`: +0.6%. For both the engine gives the trainer's
+  integers on 350 positions with random weights and all tests pass (AVX2); the
+  trainer's kernel equals the plain list on 2,000 positions with numpy in place
+  of Triton. Nothing has run on a card, on ARM or on AVX-512.
+- Reading: the kings add nothing to a passed pawn, its way and the rooks do. A
+  fifth to a third of what the pawn pairs show would be 5 to 8 units at full
+  form, just about the price.
+- Forecast for the arm: 0 Elo (-8 to +8), +3 or more one time in five. It dies
+  without a game if the net does not stand 7 units before its partner.
+- Verdict: open for the passed pawns, rejected offline for kings, files, shelter and the material door.
+- To extend: material as a row in the accumulator is the next in line, but its
+  gain lies below 17 men, where better reading has not moved games ("Nodes,
+  rows and results for endings").
 
 ### Locked pawns: our evaluation overrates the side ahead (2026-12-24)
 

@@ -3886,7 +3886,7 @@ static_eval + previous.static_eval
         let asks = glances;
         let far_behind = f_c3_vain() != 0 && counted && depth >= 4 && !cut_node && static_eval <= alpha - 75;
         let sinks = f_c3_sunk_capture() | f_c3_idle() != 0 && counted;
-        let mut stakes = None;
+        let mut stakes: Option<Stakes> = None;
         // Our men that the replies to the moves searched here took.
         let mut lost = 0u64;
         // Of the quiets asked so far: after how many the evaluation sank to 75 or more

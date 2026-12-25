@@ -594,6 +594,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Where 0.3.1's evaluation lost its speed (`speed/eval-031`) |  | adopted |
 | Search speed for 0.3.1: waiting for the hash table (`speed/search-031`) | `speed/search-031-rejected` | adopted |
 | The same search tree once more, with pawn pairs and the new search (`speed/two`) |  | adopted |
+| The same search tree once more, after 42 new rules (`speed/four`) | `speed/three`, `rules/four-work` | adopted |
 | NEON output layer and hash prefetch on ARM |  | adopted |
 | Fused accumulator update and output layer |  | adopted |
 | x86 output layer (VNNI, four sums), clamp by packing, refresh in register tiles |  | adopted |
@@ -10156,6 +10157,7 @@ node count unchanged unless noted.
 |---|---|---|
 | Move picking and feature indexing | about 9% fewer instructions per node | adopted |
 | Profile-guided builds (`scripts/pgo.sh`) | 5.9% to -1.5%, not reproducible | inconclusive |
+| The same search tree once more, after 42 new rules (`speed/four`) | cycles without it +6.1 +/- 0.2% (13900K slow cores, AVX2 with a profile); in games +2.9% nodes a second on Xeon 8488C, +2.8% on Xeon 8168, +0.4 and +1.0% on ARM | adopted |
 | NEON output layer and ARM prefetch | M2 cycles -6.8% | adopted |
 | Fused accumulator update and output layer | M2 +5.2% nps | adopted |
 | x86 output layer (VNNI, four sums) | cycles -1.71% (512), -1.08% (768) | adopted |
@@ -10380,6 +10382,68 @@ node count unchanged unless noted.
   liked the large slider table (EPYC 9V45 -1.2%); in company it did not.
 - Verdict: adopted.
 - Code: `0cfcd27`, `49a164d`, `1807616`, `5e35362`.
+
+### The same search tree once more, after 42 new rules (`speed/four`)
+
+- Date: 2026-12-25. SpeedFour, Alex's side.
+- Question: what do the new rules cost, and what else can go with an equal tree
+  since the network has pawn pairs?
+- Profile (positions from whole games, 64 MB hash, 25,000 nodes a move, AVX2):
+  network 55% of the cycles on slow cores, 45% on fast ones; `search` itself 16
+  and 21%, spread over some 300 lines of which none has 1%: the rules cost
+  little each. The largest single place outside the network was the scoring of
+  quiet moves, 5.3%. 0.47 evaluations and 0.91 moves made a node, 17
+  mispredicted branches a node. On a fast core 40% of the slots do work, 24%
+  wait for instructions, 16% for memory, 10% go to mispredictions.
+- Steps, each with the cycles it costs to take it out again (x86-64-v3 with a
+  profile, 13900K slow cores, whole games, builds in turns, 48 to 250 pairs):
+
+  | Step | Without it |
+  |---|---|
+  | quiet moves: targets of a piece together in the from-to tables, entries side by side, the compiler kept from unrolling the loop | +1.8 +/- 0.3% |
+  | threat rows by byte shuffles (AVX2) | +1.4 +/- 0.1% |
+  | fewer mispredicted branches in search, picker, generator, `make` | +0.8 +/- 0.1% |
+  | a move's threat and pair changes found when an evaluation needs them | +1.1 +/- 0.1% |
+  | the network's rows added in one loop, stored unsigned (AVX2) | +1.2 +/- 0.2% |
+  | lists of tried moves not cleared, reduction table of 16 bits | +0.7 +/- 0.2% |
+  | **all: today's `main` against the branch** | **+6.1 +/- 0.2%** |
+
+  12600KF, fast cores, with a profile, the first four steps: -3.4 +/- 0.2%
+  cycles. The last two were not measured there.
+  All six, nodes a second in whole games on lane 2, every core busy: +2.9% on
+  eight Xeon 8488C (AVX-512, whose row kernels are other code), +2.8 +/- 0.6% on
+  a Xeon 8168 (AVX2 kernels), +1.0 +/- 0.4% and +0.4 +/- 0.6% on two ARM
+  machines; +2.3 +/- 0.6% in the 240 games themselves. The first three steps
+  alone gave the 8488C about 1.1% and ARM nothing.
+- The tree: bench 1213486 at every step; AVX2, AVX-512 (emulated), x86-64-v2 and
+  the build with options agree; every line of 72 searches of 400,000 nodes, of
+  searches with 1 MB of hash and of Chess960 is the same as `main`'s. A match of
+  800 games with the first three steps read -8.7 +/- 8.7 Elo, one of 240 with all
+  -7.2 +/- 17.7. No difference in the tree was found that could explain it, so I
+  take it for chance; a clock match before the release would settle it.
+- Rejected, all exact: rows asked for sooner (`speed/three` b4bea8b, open until
+  now): +0.4 +/- 0.2% cycles on fast cores and +0.2 +/- 0.1% on slow ones, on top
+  of the steps above; its 3% more instructions cost what the waiting saves. Both
+  sides' corrections side by side: 0.0 +/- 0.1%. More conditions joined without
+  branches: -0.5 +/- 0.2% on slow cores, 0.0 +/- 0.2% on fast ones. One copy of
+  the accumulator step in the code instead of two: +0.2 +/- 0.2%, though it
+  saves 5 KB. The line behind a slider's square without a 32 KB table: -0.2 +/-
+  0.2%. A rook's rank from 512 bytes: +0.3 +/- 0.2%. The null move's hash entry
+  before the evaluation: +0.1 +/- 0.2%. Correction slots kept from the move to
+  the node: as many instructions, the compiler had seen it.
+- Not taken: a late move whose child ends at once (hash or reverse futility,
+  27% of all nodes) answered by the parent (`rules/four-work` 54ada0e): 2% fewer
+  instructions, but every rule of the node's beginning would stand twice.
+- Learned: work put off had been level three times because it hid behind the
+  wait for the hash table; with a profile it is worth 1.1 to 1.5%. Measure with the
+  profile the release has: it changes a tenth of the mispredictions. 170 pairs on
+  a quiet machine resolve 0.15%, 32 on a loaded one 1.3%. A rented machine with
+  other tenants says nothing (four CPUs, up to 20% apart).
+- To extend: AMD without AVX-512 is not measured. The layer kernels are at their
+  floor; what is left in the network are the bucket changes (3.7%).
+- Verdict: adopted as `speed/four`, not yet in `main`.
+- Code: `b379a48` to `7d88971`. (Two commit messages hold an earlier reading:
+  2.3 and 1.2% where the table has 1.8 and 1.1.)
 
 ### NEON output layer and hash prefetch on ARM
 

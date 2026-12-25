@@ -48,7 +48,7 @@ What the words in the results mean (more in `docs/testing.md`):
 
 ## Versions
 
-### 0.3.1 ([[DATE]])
+### 0.3.1 (2026-12-25)
 
 A network that sees pairs of pawns, a search without the seven rules that
 were not ours and with new ones that 32,202 games chose, and an engine that
@@ -57,6 +57,8 @@ new rules and 25 new weights have since won 17.1 +/- 7.7 Elo at 60+0.6, in a
 match that stopped early and so reads a little high. Last came a newer network,
 taught by games of 0.3.0 as well: +14.7 +/- 5.0 at 10+0.1 over the one in those
 builds. **The finished version is 32.8 +/- 6.3 Elo above 0.3.0 at 60+0.6.**
+Against 16 other engines it reads about 3737 to 3774 on the scale of the CCRL Blitz
+list, depending on who they are; the tables are below.
 
 - **Search:** the seven rules named under 0.3.0 are gone. That cost 15.3
   +/- 4.9 Elo against 0.3.0 (node clock 10+0.1, 4,000 games, Ptnml [7, 477,
@@ -228,7 +230,50 @@ builds. **The finished version is 32.8 +/- 6.3 Elo above 0.3.0 at 60+0.6.**
   **+24.7 +/- 7.2** against 0.3.0 at 10+0.1 (594 wins, 452 losses, 954 draws;
   2,000 games, node clock, Ptnml [4, 143, 567, 279, 7], no time losses). Not
   played at 60+0.6, where our gains have often been smaller.
-- Against five engines near the top of the CCRL lists (in brackets their
+- **The finished version against other engines** (`d650006`; in brackets their
+  CCRL Blitz and 40/15 ratings, as `scripts/gha_gauntlet.py` has them; GitHub's
+  free machines, real clock 60+0.6, Hash 64, one thread, own openings, 2,744
+  games, no time losses on either side). Three sets, because the answer
+  depends on the opponents:
+
+  | Five near the top (run 51749786003) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|
+  | PlentyChess 8.0.0 (3773, 3617) | 16, 46, 154 | 43.1% | 3724 | 3568 |
+  | Reckless 0.9.0 (3769, 3621) | 24, 42, 150 | 45.8% | 3740 | 3592 |
+  | Viridithas 20.0.0 (3751, 3610) | 27, 34, 155 | 48.4% | 3740 | 3599 |
+  | Obsidian 16.0 (3749, 3605) | 22, 39, 155 | 46.1% | 3722 | 3578 |
+  | Stormphrax 8.0.0 (3747, 3607) | 38, 29, 149 | 52.1% | 3761 | 3621 |
+
+  **3737 +/- 11 on the scale of the CCRL Blitz list and 3592 +/- 11 on that
+  of the 40/15 list** (1,080 games; a local estimate, not a list rating).
+  0.3.0 had 3709 +/- 10 on the Blitz scale in its own run and 3715 +/- 9 in the
+  one below.
+
+  | Eight near our own rating (run 51749813208) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|
+  | Quanticade Phoenix 4.0 (3761, 3605) | 13, 17, 90 | 48.3% | 3749 | 3593 |
+  | pawnocchio 2.0 (3759, not listed) | 12, 28, 80 | 43.3% | 3712 | |
+  | Hobbes 4.0 (3759, 3610) | 15, 22, 83 | 47.1% | 3739 | 3590 |
+  | Stormphrax 8.0.0 (3747, 3607) | 18, 19, 83 | 49.6% | 3744 | 3604 |
+  | Igel 3.9.0 (3744, 3602) | 22, 19, 79 | 51.2% | 3753 | 3611 |
+  | Incipit 0.6.0 (3743, not listed) | 20, 19, 81 | 50.4% | 3746 | |
+  | Berserk 14 (3742, 3600) | 17, 19, 84 | 49.2% | 3736 | 3594 |
+  | Halogen 16.0.0 (3723, 3592) | 27, 16, 77 | 54.6% | 3755 | 3624 |
+
+  About 3742 +/- 12 on the Blitz scale (960 games) and 3603 +/- 14 on the 40/15
+  scale (the 720 games against the six that are on that list).
+
+  | Four rated below us (run 51749800187) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|
+  | RubiChess 20240817 (3693, 3567) | 49, 16, 111 | 59.4% | 3759 | 3633 |
+  | Stockfish 12 (3657, 3542) | 78, 14, 84 | 68.2% | 3789 | 3674 |
+  | Seer 2.8.0 (3641, 3542) | 73, 9, 94 | 68.2% | 3773 | 3674 |
+  | Koivisto 9.0 (3632, 3522) | 78, 10, 88 | 69.3% | 3774 | 3664 |
+
+  About 3774 +/- 17 on the Blitz scale and 3661 +/- 17 on the 40/15 scale (704
+  games); 0.3.0 had 3750 +/- 12 on the Blitz scale. The margins count the games
+  only, not the uncertainty of the opponents' own ratings.
+- An early build against five engines near the top of the CCRL lists (in brackets their
   Blitz and 40/15 ratings there, read on 18 December; `SET=top`, GitHub's free machines, real clock
   60+0.6, Hash 64, own openings, 0.3.0 on the same openings and
   machines, 360 games per build and opponent, no time losses; run
@@ -247,7 +292,7 @@ builds. **The finished version is 32.8 +/- 6.3 Elo above 0.3.0 at 60+0.6.**
   About 3715 +/- 9 on the scale of the CCRL Blitz list and 3569 +/- 9 on that
   of the 40/15 list (1,800 games; a local estimate, not a list rating). 0.3.0
   in the same run has the same two figures, so +0 +/- 13 (unpaired margin).
-  These five read our versions 40 to 60 points lower on the Blitz scale than four
+  These five read our versions up to that time 40 to 60 points lower on the Blitz scale than four
   engines rated 3,632 to 3,693 do. For 0.2.7 they gave 3444 +/- 12 on the 40/15
   scale; the list itself had it at 3527 +/- 35 on 24 December (146 games).
 - What we learned:

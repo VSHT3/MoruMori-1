@@ -13,6 +13,13 @@
 //! written as they finish, whole and in any order.
 //!
 //! `scripts/moveruler.py` reads both and asks networks about them.
+//!
+//!   MoruMori-1 movepairs IN.bin OUT count N others K [seed S]
+//!
+//! The same two files without a search, from self-play that kept its moves
+//! (IN.bin.moves, `datagen ... moves`): N records at random whose move was
+//! quiet and gave no check, with that move and up to K others of its kind.
+//! The values are 0.
 
 use crate::datagen::{pack, RECORD_SIZE};
 use crate::position::Position;
@@ -119,4 +126,83 @@ pub fn run(args: &[String]) {
                 .expect("failed to start a thread");
         }
     });
+}
+
+/// The records of self-play as groups of moves: the one played and others.
+pub fn pairs(args: &[String]) {
+    let number = |name: &str, default: u64| {
+        args.iter().position(|a| a == name).map_or(default, |i| {
+            args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or_else(|| panic!("{name} needs a number"))
+        })
+    };
+    let (Some(input), Some(output)) = (args.first(), args.get(1)) else {
+        eprintln!("usage: MoruMori-1 movepairs IN.bin OUT count N others K [seed S]");
+        std::process::exit(2);
+    };
+    let (count, others) = (number("count", 100_000) as usize, number("others", 7) as usize);
+    let mut state = number("seed", 1) | 1;
+    let mut below = |n: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 20) as usize % n
+    };
+    let data = std::fs::read(input).expect("cannot read the records");
+    let moves = std::fs::read(format!("{input}.moves")).expect("cannot read the moves");
+    let n = (data.len() / RECORD_SIZE).min(moves.len() / 2);
+    let (mut out, mut heads, mut kept, mut foreign) = (Vec::new(), Vec::new(), 0u32, 0);
+    let mut tries = 0;
+    while (kept as usize) < count && tries < 20 * count {
+        tries += 1;
+        let i = below(n);
+        let r = &data[i * RECORD_SIZE..(i + 1) * RECORD_SIZE];
+        let score = i16::from_le_bytes([r[24], r[25]]);
+        // The best move a capture, random moves in the game, beside the game.
+        if r[27] & 14 != 0 || score.abs() > 600 {
+            continue;
+        }
+        let played = u16::from_le_bytes([moves[2 * i], moves[2 * i + 1]]);
+        let pos = record_position(r, ALL_RIGHTS);
+        let mut quiet: Vec<_> = pos
+            .legal_moves()
+            .as_slice()
+            .iter()
+            .filter(|m| !m.is_noisy())
+            .map(|&m| {
+                let mut next = pos;
+                next.make(m);
+                (m, next)
+            })
+            .filter(|(_, next)| !next.in_check())
+            .collect();
+        let Some(at) = quiet.iter().position(|(m, _)| m.0 == played) else {
+            foreign += 1;
+            continue;
+        };
+        if quiet.len() < 4 {
+            continue;
+        }
+        quiet.swap(0, at);
+        let total = quiet.len();
+        for k in 1..total.min(others + 1) {
+            let j = k + below(total - k);
+            quiet.swap(k, j);
+        }
+        quiet.truncate(others + 1);
+        let ply = u16::from_le_bytes([r[30], r[31]]) as usize;
+        for (k, (_, next)) in quiet.iter().enumerate() {
+            out.extend_from_slice(&pack(next, 0, ply + 1));
+            out.extend_from_slice(&kept.to_le_bytes());
+            out.extend_from_slice(&[0, 0, (k == 0) as u8, 0]);
+        }
+        let own = if r[27] & 1 == 0 { score } else { -score };
+        heads.extend_from_slice(r);
+        heads.extend_from_slice(&kept.to_le_bytes());
+        heads.extend_from_slice(&own.to_le_bytes());
+        heads.extend_from_slice(&(total as u16).to_le_bytes());
+        kept += 1;
+    }
+    std::fs::write(output, &out).expect("cannot write");
+    std::fs::write(format!("{output}.roots"), &heads).expect("cannot write");
+    println!("movepairs: {kept} positions, {} moves, {foreign} moves gave check or were not found", out.len() / 40);
 }

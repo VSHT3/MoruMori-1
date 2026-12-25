@@ -1,0 +1,409 @@
+diff --git a/src/leafscan.rs b/src/leafscan.rs
+new file mode 100644
+index 0000000..e07cc39
+--- /dev/null
++++ b/src/leafscan.rs
+@@ -0,0 +1,201 @@
++//! Measurement only: which positions does the search ask about in real games?
++//!   MoruMori-1 leafscan GAMES.pgn OUT nodes N rate R games G threads T skip S player NAME
++//! Replays the moves of one player of our own matches, table and histories
++//! kept through the game, and writes OUT (48 bytes a sampled node, see
++//! `Worker::tap`) and OUT.roots (32-byte records of the roots, own score).
++use crate::datagen::pack;
++use crate::play::parse_user_move;
++use crate::position::Position;
++use crate::search::{Limits, Shared, Worker};
++use crate::types::*;
++use std::sync::Mutex;
++use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
++
++type Game = (Position, usize, Vec<String>, u8);
++
++fn parse(game: &str, player: &str) -> Option<Game> {
++    let tag = |key: &str| {
++        let prefix = format!("[{key} \"");
++        game.lines().find_map(|l| l.strip_prefix(&prefix)?.strip_suffix("\"]"))
++    };
++    let result = match tag("Result")? {
++        "1-0" => 2,
++        "0-1" => 0,
++        "1/2-1/2" => 1,
++        _ => return None,
++    };
++    let side = if tag("White")? == player { WHITE } else if tag("Black")? == player { BLACK } else { return None };
++    let pos = Position::from_fen(tag("FEN")?).ok()?;
++    let (_, text) = game.split_once("\n\n")?;
++    let mut moves = Vec::new();
++    for turn in text.split_terminator('}') {
++        let Some((before, _)) = turn.split_once('{') else { break };
++        moves.push(before.split_whitespace().last()?.to_string());
++    }
++    Some((pos, side, moves, result))
++}
++
++pub fn run(args: &[String]) {
++    let (mut nodes, mut rate, mut count, mut threads, mut skip, mut player, mut hash) =
++        (400_000u64, 8000u64, 100usize, 1usize, 0usize, "base".to_string(), 64usize);
++    for w in args[2..].chunks_exact(2) {
++        let v = w[1].parse::<u64>().unwrap_or(0);
++        match w[0].as_str() {
++            "nodes" => nodes = v,
++            "rate" => rate = v,
++            "games" => count = v as usize,
++            "threads" => threads = v as usize,
++            "skip" => skip = v as usize,
++            "hash" => hash = v as usize,
++            "player" => player = w[1].clone(),
++            other => panic!("option {other}"),
++        }
++    }
++    let text = String::from_utf8_lossy(&std::fs::read(&args[0]).unwrap()).into_owned();
++    let games: Vec<Game> = text
++        .split("[Event ")
++        .skip(1 + skip)
++        .filter_map(|g| parse(&format!("[Event {g}"), &player))
++        .take(count)
++        .collect();
++    eprintln!("{} games", games.len());
++    let (next, ids) = (AtomicUsize::new(0), AtomicU32::new(0));
++    let out = Mutex::new((Vec::<u8>::new(), Vec::<(u32, [u8; 32])>::new(), 0u64));
++    std::thread::scope(|scope| {
++        for t in 0..threads {
++            let (games, next, ids, out) = (&games, &next, &ids, &out);
++            std::thread::Builder::new()
++                .stack_size(32 << 20)
++                .spawn_scoped(scope, move || {
++                    let mut worker = Worker::new(0, Shared::new(hash, 1));
++                    worker.tap_rate = rate;
++                    worker.tap_seed(t as u64 + 1);
++                    loop {
++                        let g = next.fetch_add(1, Relaxed);
++                        let Some((start, side, moves, result)) = games.get(g) else { break };
++                        worker.sh.tt.clear();
++                        worker.clear();
++                        let mut pos = *start;
++                        let mut history = Vec::new();
++                        let (mut roots, mut spent) = (Vec::new(), 0);
++                        for (i, san) in moves.iter().enumerate() {
++                            let Ok(mv) = parse_user_move(&pos, san) else { break };
++                            if pos.stm == *side {
++                                let id = ids.fetch_add(1, Relaxed);
++                                worker.tap_root = id;
++                                worker.sh.stop.store(false, Relaxed);
++                                worker.sh.tt.new_search();
++                                worker.keys.clear();
++                                worker.keys.extend_from_slice(&history);
++                                let limits = Limits { nodes: Some(nodes), silent: true, ..Limits::default() };
++                                let r = worker.iterate(&pos, &limits);
++                                spent += r.nodes;
++                                let white = if pos.stm == WHITE { r.score } else { -r.score };
++                                let mut rec = pack(&pos, white, i);
++                                rec[26] = *result;
++                                rec[27] |= (r.best.is_noisy() as u8) << 1 | (pos.in_check() as u8) << 7;
++                                roots.push((id, rec));
++                            }
++                            history.push(pos.hash);
++                            pos.make(mv);
++                        }
++                        let mut o = out.lock().unwrap();
++                        o.0.append(&mut worker.tap);
++                        o.1.append(&mut roots);
++                        o.2 += spent;
++                    }
++                })
++                .unwrap();
++        }
++    });
++    let mut o = out.into_inner().unwrap();
++    o.1.sort_by_key(|r| r.0);
++    let roots: Vec<u8> = o.1.iter().flat_map(|r| r.1).collect();
++    std::fs::write(&args[1], &o.0).unwrap();
++    std::fs::write(format!("{}.roots", args[1]), &roots).unwrap();
++    println!("{} roots, {} nodes, {} sampled", roots.len() / 32, o.2, o.0.len() / 48);
++}
++
++/// MoruMori-1 feats IN.bin OUT : 16 bytes per 32-byte record, see below. Mover's view.
++pub fn feats(args: &[String]) {
++    let data = std::fs::read(&args[0]).unwrap();
++    let mut out = Vec::with_capacity(data.len() / 2);
++    for r in data.chunks_exact(32) {
++        let pos = crate::relabel::record_position(r);
++        let (us, them, occ) = (pos.stm, pos.stm ^ 1, pos.occ());
++        let hits = [pos.attacks_by(WHITE), pos.attacks_by(BLACK)];
++        let value = [1, 3, 3, 5, 9, 0];
++        let mut mat = [0i32; 2];
++        for c in 0..2 {
++            for pt in 0..5 {
++                mat[c] += value[pt] * pos.piece_bb(c, pt).count_ones() as i32;
++            }
++        }
++        // pieces (not pawns) attacked by something cheaper, or attacked and not defended
++        let mut loose = [0u8; 2];
++        let mut touched = [0u8; 2];
++        for c in 0..2 {
++            let mut b = pos.colors[c] & !pos.piece_bb(c, KING) & hits[c ^ 1];
++            while b != 0 {
++                let sq = pop_lsb(&mut b);
++                let pt = pos.piece_on(sq) % 6;
++                touched[c] += 1;
++                let att = pos.attackers_to(sq, occ) & pos.colors[c ^ 1];
++                let cheaper = (0..pt).any(|p| value[p] < value[pt] && att & pos.piece_bb(c ^ 1, p) != 0);
++                if cheaper || hits[c] & bit(sq) == 0 {
++                    loose[c] += 1;
++                }
++            }
++        }
++        // enemy pieces that reach the squares round the king; pawns in front of it
++        let ring = |c: usize| {
++            let k = pos.king_sq(c);
++            let zone = crate::attacks::king_attacks(k) | bit(k);
++            let mut n = 0u8;
++            for pt in KNIGHT..=QUEEN {
++                let mut b = pos.piece_bb(c ^ 1, pt);
++                while b != 0 {
++                    let sq = pop_lsb(&mut b);
++                    n += (crate::attacks::piece_attacks(pt, sq, occ) & zone != 0) as u8;
++                }
++            }
++            let shield = (crate::attacks::king_attacks(k) & pos.piece_bb(c, PAWN)).count_ones() as u8;
++            (n, shield)
++        };
++        let (ru, su) = ring(us);
++        let (rt, st) = ring(them);
++        let mut win = 0i32;
++        for &mv in pos.legal_moves().as_slice() {
++            if mv.is_noisy() {
++                for t in [100, 300, 500, 900] {
++                    if pos.see_ge(mv, t - 20) {
++                        win = win.max(t);
++                    }
++                }
++            }
++        }
++        let passed = |c: usize| {
++            let mut b = pos.piece_bb(c, PAWN);
++            let mut best = 0;
++            while b != 0 {
++                let sq = pop_lsb(&mut b);
++                let f = file_of(sq) as i32;
++                let rr = relative_rank(c, sq);
++                let mut e = pos.piece_bb(c ^ 1, PAWN);
++                let mut free = true;
++                while e != 0 {
++                    let q = pop_lsb(&mut e);
++                    free &= (file_of(q) as i32 - f).abs() > 1 || relative_rank(c, q) <= rr;
++                }
++                if free {
++                    best = best.max(rr);
++                }
++            }
++            best as u8
++        };
++        let queens = pos.piece_bb(us, QUEEN).count_ones() as u8 | (pos.piece_bb(them, QUEEN).count_ones() as u8) << 4;
++        out.extend_from_slice(&[occ.count_ones() as u8, mat[us] as u8, mat[them] as u8, touched[us], touched[them], loose[us], loose[them],
++            ru, rt, su, st, (win / 100) as u8, queens, passed(us), passed(them), pos.in_check() as u8]);
++    }
++    std::fs::write(&args[1], &out).unwrap();
++}
+diff --git a/src/main.rs b/src/main.rs
+index 64ec2f8..dea8e4e 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -5,6 +5,7 @@ mod cpu;
+ mod datagen;
+ mod eval;
+ mod journal;
++mod leafscan;
+ mod nnue;
+ mod params;
+ #[cfg(pawn_pairs)]
+@@ -71,6 +72,8 @@ fn main() {
+         Some("datagen") => datagen::run(&args[1..]),
+         Some("openings") => datagen::openings(),
+         Some("openings2") => datagen::openings2(&args[1..]),
++        Some("leafscan") => leafscan::run(&args[1..]),
++        Some("feats") => leafscan::feats(&args[1..]),
+         Some("relabel") => relabel::run(&args[1..]),
+         Some("review") => {
+             if let Err(e) = review::run(&args[1..]) {
+diff --git a/src/relabel.rs b/src/relabel.rs
+index 1d668c1..1b4bf17 100644
+--- a/src/relabel.rs
++++ b/src/relabel.rs
+@@ -40,9 +40,9 @@ use crate::types::*;
+ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+ use std::sync::Mutex;
+ 
+-pub const SIDE_SIZE: usize = 8;
++pub const SIDE_SIZE: usize = 12;
+ 
+-fn record_position(r: &[u8]) -> Position {
++pub fn record_position(r: &[u8]) -> Position {
+     let occ = u64::from_le_bytes(r[0..8].try_into().unwrap());
+     let mut board = [b'.'; 64];
+     let (mut bits, mut i) = (occ, 0);
+@@ -123,7 +123,7 @@ fn order(game: &[u8]) -> Vec<usize> {
+     out
+ }
+ 
+-fn relabel_game(worker: &mut Worker, game: &mut [u8], side: &mut [u8], nodes: u64, cold: bool) {
++fn relabel_game(worker: &mut Worker, game: &mut [u8], side: &mut [u8], nodes: u64, sibnodes: u64, cold: bool) {
+     worker.sh.tt.clear();
+     worker.clear();
+     for i in order(game) {
+@@ -136,6 +136,7 @@ fn relabel_game(worker: &mut Worker, game: &mut [u8], side: &mut [u8], nodes: u6
+         worker.sh.stop.store(false, Relaxed);
+         worker.sh.tt.new_search();
+         worker.keys.clear();
++        let nodes = if beside(r) && sibnodes > 0 { sibnodes } else { nodes };
+         let limits = Limits { soft_nodes: Some(nodes), nodes: Some(nodes * 8), silent: true, ..Limits::default() };
+         let res = worker.iterate(&pos, &limits);
+         let white = |s: i32| if pos.stm == WHITE { s } else { -s };
+@@ -146,6 +147,8 @@ fn relabel_game(worker: &mut Worker, game: &mut [u8], side: &mut [u8], nodes: u6
+         s[4..6].copy_from_slice(&(white(eval).clamp(-32000, 32000) as i16).to_le_bytes());
+         s[6] = res.depth.clamp(0, 255) as u8;
+         s[7] = res.best.is_noisy() as u8;
++        s[8..10].copy_from_slice(&(white(res.before[0]).clamp(-32000, 32000) as i16).to_le_bytes());
++        s[10..12].copy_from_slice(&(white(res.before[1]).clamp(-32000, 32000) as i16).to_le_bytes());
+     }
+ }
+ 
+@@ -158,6 +161,7 @@ pub fn run(args: &[String]) {
+         );
+         std::process::exit(2);
+     };
++    let mut sibnodes = 0u64;
+     let (mut nodes, mut threads, mut first, mut count, mut hash, mut cold) = (0u64, 1usize, 0u64, u64::MAX, 8usize, false);
+     let mut i = 2;
+     while i < args.len() {
+@@ -169,6 +173,7 @@ pub fn run(args: &[String]) {
+         let value = args.get(i + 1).and_then(|v| v.parse::<u64>().ok());
+         match (args[i].as_str(), value) {
+             ("nodes", Some(v)) => nodes = v.max(1),
++            ("sibnodes", Some(v)) => sibnodes = v,
+             ("threads", Some(v)) => threads = (v as usize).max(1),
+             ("first", Some(v)) => first = v,
+             ("count", Some(v)) => count = v,
+@@ -231,7 +236,7 @@ pub fn run(args: &[String]) {
+                         let Some(job) = jobs.get(j) else { break };
+                         let mut job = job.lock().unwrap();
+                         let (game, side) = &mut *job;
+-                        relabel_game(&mut worker, game, side, nodes, cold);
++                        relabel_game(&mut worker, game, side, nodes, sibnodes, cold);
+                         let records = (game.len() / RECORD_SIZE) as u64;
+                         let before = done.fetch_add(records, Relaxed);
+                         if (before + records) / 20000 != before / 20000 {
+diff --git a/src/search.rs b/src/search.rs
+index f76bfc1..dfc5458 100644
+--- a/src/search.rs
++++ b/src/search.rs
+@@ -175,6 +175,8 @@ pub struct SearchResult {
+     pub score: i32,
+     pub depth: i32,
+     pub nodes: u64,
++    /// Measurement: the scores of the one and two iterations before.
++    pub before: [i32; 2],
+ }
+ 
+ /// What a thread has learned from its searches, in one piece on huge pages
+@@ -238,6 +240,11 @@ pub struct Worker {
+     node_limit: u64,
+     stopped: bool,
+     node_time: u64,
++    /// Leaf reading: one position in `tap_rate` that is evaluated goes to `tap`.
++    pub tap: Vec<u8>,
++    pub tap_rate: u64,
++    tap_rng: u64,
++    pub tap_root: u32,
+ }
+ 
+ /// Move a history entry towards `bonus`: steps shrink as it nears its limit.
+@@ -826,9 +833,47 @@ impl Worker {
+             node_limit: u64::MAX,
+             stopped: false,
+             node_time: 0,
++            tap: Vec::new(),
++            tap_rate: 0,
++            tap_rng: 0x9E37_79B9_7F4A_7C15 ^ id as u64,
++            tap_root: 0,
+         }
+     }
+ 
++    /// 48 bytes: the record of `datagen::pack` with the raw evaluation as its
++    /// score and the kind in byte 26, then alpha, beta, static evaluation
++    /// (i16, side to move), depth (i8), halfmove clock, root (u32), fresh, 3 zero.
++    /// Kinds: 0 main search, 1 quiescence, 2 the position after a move.
++    #[allow(clippy::too_many_arguments)]
++    #[inline(always)]
++    fn tap(&mut self, pos: &Position, raw: i32, stat: i32, alpha: i32, beta: i32, depth: i32, ply: usize, kind: u8, fresh: bool) {
++        if self.tap_rate == 0 {
++            return;
++        }
++        let mut x = self.tap_rng;
++        x ^= x << 13;
++        x ^= x >> 7;
++        x ^= x << 17;
++        self.tap_rng = x;
++        if x % self.tap_rate != 0 {
++            return;
++        }
++        let mut r = crate::datagen::pack(pos, if pos.stm == WHITE { raw } else { -raw }, ply);
++        r[26] = kind;
++        self.tap.extend_from_slice(&r);
++        for v in [alpha, beta, stat] {
++            self.tap.extend_from_slice(&(v.clamp(-32000, 32000) as i16).to_le_bytes());
++        }
++        self.tap.push(depth.clamp(-1, 100) as i8 as u8);
++        self.tap.push(pos.halfmove as u8);
++        self.tap.extend_from_slice(&self.tap_root.to_le_bytes());
++        self.tap.extend_from_slice(&[fresh as u8, 0, 0, 0]);
++    }
++
++    pub fn tap_seed(&mut self, seed: u64) {
++        self.tap_rng = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
++    }
++
+     /// Forget everything learned (new game).
+     pub fn clear(&mut self) {
+         self.hist.main.fill(0);
+@@ -1041,6 +1086,7 @@ impl Worker {
+             _ => {
+                 let raw = self.evaluate(next, ply + 1);
+                 self.sh.tt.store(next.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, false, ply + 1);
++                self.tap(next, raw, raw, 0, 0, -1, ply + 1, 2, true);
+                 raw
+             }
+         };
+@@ -1112,6 +1158,7 @@ impl Worker {
+                 _ => self.evaluate(pos, ply),
+             };
+             static_eval = self.adjusted(pos, raw_eval, self.correction(pos, ply));
++            self.tap(pos, raw_eval, static_eval, alpha, beta, 0, ply, 1, entry.is_none_or(|e| e.eval == NO_SCORE));
+             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
+             if best >= beta {
+                 if best.abs() < MATE_IN_MAX {
+@@ -1336,6 +1383,7 @@ impl Worker {
+             doubt = correction.abs();
+             static_eval = self.adjusted(pos, raw_eval, correction);
+             eval = entry.map_or(static_eval, |e| e.sharpen(static_eval));
++            self.tap(pos, raw_eval, static_eval, alpha, beta, depth, ply, 0, entry.is_none_or(|e| e.eval == NO_SCORE));
+         }
+         self.stack[s].static_eval = static_eval;
+         // Our evaluation against the mover's own before its move: above zero,
+@@ -1913,7 +1961,7 @@ impl Worker {
+             self.root_nodes[mv.from_to()] = 0;
+         }
+         self.root_best = legal.as_slice().first().copied().unwrap_or(Move::NONE);
+-        let mut result = SearchResult { best: self.root_best, score: 0, depth: 0, nodes: 0 };
++        let mut result = SearchResult { best: self.root_best, score: 0, depth: 0, nodes: 0, before: [0; 2] };
+         if legal.len == 0 {
+             return result;
+         }
+@@ -2015,6 +2063,7 @@ impl Worker {
+                 }
+                 break;
+             }
++            result.before = if depth == 1 { [score; 2] } else { [result.score, result.before[0]] };
+             result.score = score;
+             result.depth = depth;
+ 

@@ -810,6 +810,10 @@ impl Accumulators {
 
     /// Start a search: compute both views of the root position.
     pub fn reset(&mut self, net: &Network, pos: &Position) {
+        self.reset_at(net, pos, 0);
+    }
+
+    pub fn reset_at(&mut self, net: &Network, pos: &Position, ply: usize) {
         // `sparse::listed` makes pointers to its rows from numbers.
         #[cfg(all(threats, target_feature = "avx2"))]
         let _ = std::ptr::from_ref(net).expose_provenance();
@@ -817,7 +821,7 @@ impl Accumulators {
             self.cache.fill(Cached::empty(net.ft_bias));
             self.cache_net = net;
         }
-        let e = &mut self.stack[0];
+        let e = &mut self.stack[ply];
         for persp in [WHITE, BLACK] {
             refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
         }

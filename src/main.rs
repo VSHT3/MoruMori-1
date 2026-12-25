@@ -1,5 +1,6 @@
 mod attacks;
 mod bench;
+mod census;
 #[cfg(target_arch = "x86_64")]
 mod cpu;
 mod datagen;
@@ -78,6 +79,7 @@ fn main() {
         Some("openings") => datagen::openings(),
         Some("openings2") => datagen::openings2(&args[1..]),
         Some("relabel") => relabel::run(&args[1..]),
+        Some("census") => census::run(args[1..].to_vec()),
         Some("review") => {
             if let Err(e) = review::run(&args[1..]) {
                 eprintln!("{e}");

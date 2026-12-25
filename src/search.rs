@@ -14,6 +14,7 @@
 //! first look goes, and how deep a second look goes. The hash move is
 //! measured directly against all other moves instead (`singular`).
 
+use crate::census::{self, Census, Sample};
 use crate::attacks::{between, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, piece_attacks, rook_attacks};
 use crate::eval;
 use crate::looks::Looks;
@@ -519,6 +520,9 @@ impl Histories {
 }
 
 pub struct Worker {
+    pub census: Option<Box<Census>>,
+    pub bare: usize,
+    pub plain: (usize, usize),
     pub id: usize,
     pub sh: Arc<Shared>,
     hist: Box<Histories>,
@@ -1955,6 +1959,9 @@ impl Picker {
 impl Worker {
     pub fn new(id: usize, sh: Arc<Shared>) -> Worker {
         Worker {
+            census: None,
+            bare: usize::MAX,
+            plain: (0, 0),
             id,
             sh,
             hist: Histories::new(),
@@ -2016,6 +2023,188 @@ impl Worker {
             challengers: vec![0; TOLD],
             remedies: vec![0; 768 * 768],
         }
+    }
+
+    /// Draws this decision by lot; `inside`: `keys` already holds `pos` itself.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn note(&mut self, kind: u8, pos: &Position, inside: bool, ply: usize, alpha: i32, beta: i32, depth: i32, flags: (bool, bool, bool), fill: impl FnOnce(&mut Sample)) {
+        if self.stopped || self.census.is_none() || alpha.abs() >= 3000 || beta.abs() >= 3000 {
+            return;
+        }
+        if !self.census.as_mut().unwrap().offer(kind, depth, pos) {
+            return;
+        }
+        let end = self.keys.len() - inside as usize;
+        let start = end.saturating_sub(110);
+        let mut s = Sample {
+            kind, weight: 0.0, pos: *pos, keys: self.keys[start..end].to_vec(), floor: self.null_floor.saturating_sub(start), ply,
+            root_depth: self.root_depth, alpha, beta, depth, cut: flags.0, pv: flags.1, fpv: flags.2, mv: Move::NONE, seen: 0, hist: 0,
+            seval: self.stack[ply + SS].static_eval, eval: 0, raw: NO_SCORE, score: 0, look: 0, looked: 0, first: 0, stands: -INF,
+            tt: (0, 0, 0), prev: self.stack[ply + SS - 1].mv, prevn: self.stack[ply + SS - 1].number, trend: 0, nodes: 0, left: 0, facts: 0,
+        };
+        s.floor = s.floor.min(s.keys.len());
+        fill(&mut s);
+        s.facts = self.facts(pos, s.mv, ply, s.seval);
+        self.census.as_mut().unwrap().put(s);
+    }
+
+    /// What is true of the node (`mv` none) and of the move, a bit each: see `facts.py`.
+    #[inline(never)]
+    fn facts(&self, pos: &Position, mv: Move, ply: usize, own: i32) -> u64 {
+        let s = ply + SS;
+        let (us, them, occ) = (pos.stm, pos.stm ^ 1, pos.occ());
+        let mut f = 0u64;
+        let mut set = |i: u32, on: bool| f |= (on as u64) << i;
+        let quiet = !mv.is_none() && !mv.is_noisy();
+        let pt = if mv.is_none() { 9 } else { type_of(pos.piece_on(mv.from())) };
+        let idle = pos.halfmove as usize >= ply && (mv.is_none() || quiet && pt != PAWN);
+        set(0, idle && ply >= 4);
+        set(1, idle && ply >= 8);
+        set(2, idle && ply >= 12);
+        set(3, idle && ply >= 16);
+        let near = |a: i32| a != NO_SCORE && own != NO_SCORE && (a - own).abs() <= 6;
+        let back = |n: usize| if s >= n { self.stack[s - n].static_eval } else { NO_SCORE };
+        set(29, near(back(2)) && near(back(4)));
+        set(30, near(back(2)) && near(back(4)) && near(back(6)) && near(back(8)));
+        let pieces = |c: usize| pos.colors[c] & !(pos.pieces[PAWN] | pos.pieces[KING]);
+        set(31, pieces(0) | pieces(1) == 0);
+        set(32, occ.count_ones() <= 14);
+        let (ours, theirs) = (passed_pawns(pos, us), passed_pawns(pos, them));
+        let far = |c: usize, b: u64| b & if c == WHITE { !0u64 << 40 } else { !0u64 >> 40 };
+        set(35, far(them, theirs) != 0);
+        set(36, far(us, ours) != 0);
+        set(37, pos.pieces[QUEEN] != 0);
+        set(39, own != NO_SCORE && own >= 40 && pos.piece_bb(us, PAWN) == 0);
+        set(40, pos.halfmove >= 20);
+        set(41, pieces(us).count_ones() == 1);
+        set(42, own != NO_SCORE && own <= -40 && pos.piece_bb(them, PAWN) == 0);
+        set(43, pieces(us).count_ones() < pieces(them).count_ones());
+        if mv.is_none() {
+            return f;
+        }
+        let (from, to) = (mv.from(), mv.to());
+        let mut next = *pos;
+        next.make(mv);
+        let after = next.occ();
+        let (two, four) = (self.stack[s - 2].mv, self.stack[s - 4].mv);
+        let same = quiet && !two.is_none() && !two.is_noisy() && two.to() == from;
+        set(4, same);
+        set(5, same && !four.is_none() && !four.is_noisy() && four.to() == two.from());
+        set(6, same && pt != PAWN && to != two.from() && piece_attacks(pt, two.from(), occ & !bit(from)) >> to & 1 != 0);
+        set(7, same && to == two.from());
+        let middle = |q: usize| (2 * file_of(q) as i32 - 7).abs().max((2 * rank_of(q) as i32 - 7).abs());
+        let away = |a: usize, b: usize| file_of(a).abs_diff(file_of(b)).max(rank_of(a).abs_diff(rank_of(b)));
+        let gives = next.in_check();
+        if pt == KING && quiet {
+            set(8, middle(to) > middle(from));
+            set(9, middle(to) < middle(from));
+            let aim = if ours | theirs != 0 { ours | theirs } else { pos.pieces[PAWN] };
+            let least = |q: usize| (0..64).filter(|&i| aim >> i & 1 != 0).map(|i| away(i, q)).min().unwrap_or(0);
+            set(10, least(to) < least(from));
+            set(11, least(to) > least(from));
+            let k = pos.king_sq(them);
+            let (df, dr) = (file_of(to).abs_diff(file_of(k)), rank_of(to).abs_diff(rank_of(k)));
+            set(12, df.max(dr) == 2 && df != 1 && dr != 1);
+        }
+        let ahead = |c: usize, q: usize| if c == WHITE { q + 8 } else { q - 8 };
+        let runners = (0..64).filter(|&i| far(them, theirs) >> i & 1 != 0);
+        let (mut ignores, mut stops) = (false, false);
+        for r in runners {
+            let q = ahead(them, r);
+            let held = |p: &Position, o: u64| o >> q & 1 != 0 || p.attackers_to(q, o) & p.colors[us] != 0;
+            let (before, now) = (held(pos, occ), held(&next, after) || to == r);
+            ignores |= !before && !now;
+            stops |= !before && now;
+        }
+        set(13, ignores && !gives);
+        set(14, stops);
+        let road = |c: usize, b: u64| {
+            let mut r = b;
+            for step in [8, 16, 32] {
+                r |= if c == WHITE { r << step } else { r >> step };
+            }
+            r & !b
+        };
+        let own_road = road(us, far(us, ours));
+        set(15, pt != PAWN && own_road >> to & 1 != 0);
+        set(16, pt != PAWN && own_road >> from & 1 != 0 && own_road >> to & 1 == 0);
+        set(17, pt == ROOK && quiet && road(them, ours) >> to & 1 != 0);
+        set(44, pt == ROOK && quiet && road(us, theirs) >> to & 1 != 0);
+        let loose = |p: &Position, c: usize| p.piece_bb(c, PAWN) & !p.attacks_by(c);
+        let hits = |p: &Position, c: usize| p.attacks_by(c) & loose(p, c ^ 1);
+        set(18, quiet && hits(&next, us) & !hits(pos, us) != 0);
+        set(19, quiet && hits(&next, them) & !hits(pos, them) != 0);
+        set(45, quiet && hits(pos, them) & !hits(&next, them) != 0);
+        set(20, gives);
+        set(21, gives && own != NO_SCORE && own < 0);
+        let mine = passed_pawns(&next, us);
+        set(22, pt == PAWN && !mv.is_promo() && ours >> from & 1 == 0 && mine != 0 && mine & !ours != 0);
+        set(23, pt == PAWN && ours >> from & 1 != 0);
+        if !quiet && !mv.is_promo() {
+            let taken = victim(pos, mv);
+            set(24, taken == PAWN && next.piece_bb(them, PAWN) == 0);
+            set(25, taken == PAWN);
+            set(26, taken != PAWN && next.colors[them] & !(next.pieces[PAWN] | next.pieces[KING]) == 0);
+            let equal = pt != PAWN && taken != PAWN && (SEE_VALUE[taken] - SEE_VALUE[pt]).abs() <= 50;
+            set(27, equal && own != NO_SCORE && own >= 60);
+            set(28, equal && own != NO_SCORE && own <= -60);
+        }
+        set(34, !pos.see_ge(mv, 0));
+        f
+    }
+
+    fn is_plain(&self, ply: usize) -> bool {
+        (self.plain.0..self.plain.1).contains(&ply)
+    }
+
+    /// Searches the sample again: the node itself without leaving early, or the
+    /// position after its move, for the side to move at the node.
+    pub fn judge_sample(&mut self, s: &Sample, alpha: i32, beta: i32, depth: i32, cap: u64, plain: usize) -> (i32, u64) {
+        if depth < -50 {
+            return (NO_SCORE, 0);
+        }
+        self.sh.stop.store(false, Relaxed);
+        self.stopped = false;
+        self.nodes = 0;
+        self.node_limit = cap;
+        self.hard_ms = u64::MAX;
+        self.node_time = 0;
+        self.held = None;
+        self.nmp_min_ply = 0;
+        self.draw = 0;
+        self.root_depth = s.root_depth;
+        self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
+        self.keys.clear();
+        self.keys.extend_from_slice(&s.keys);
+        self.null_floor = s.floor;
+        self.last_root = 0;
+        self.check_spent = false;
+        self.proving = false;
+        let Some(net) = nnue::network() else { panic!() };
+        self.nnue.reset_at(net, &s.pos, s.ply);
+        let score = if matches!(s.kind, census::RFP | census::NULL | census::PROB | census::MULTI | census::LEAF | census::NEAR) {
+            self.bare = s.ply;
+            self.plain = (s.ply, s.ply + plain);
+            let v = self.search(&s.pos, alpha, beta, depth.max(1), s.ply, s.cut);
+            self.bare = usize::MAX;
+            v
+        } else {
+            self.stack[s.ply + SS].static_eval = s.seval;
+            self.stack[s.ply + SS].number = s.seen;
+            let next = self.play(&s.pos, s.mv, s.ply);
+            self.keys.push(s.pos.hash);
+            self.plain = (s.ply + 1, s.ply + 1 + plain);
+            if plain > 0 {
+                self.bare = s.ply + 1;
+            }
+            let v = -self.search(&next, -beta, -alpha, depth, s.ply + 1, true);
+            self.keys.pop();
+            self.bare = usize::MAX;
+            v
+        };
+        self.plain = (0, 0);
+        if self.stopped { (NO_SCORE, self.nodes) } else { (score, self.nodes) }
     }
 
     /// Forget everything learned (new game).
@@ -3255,7 +3444,18 @@ impl Worker {
                 if asks {
                     self.stack[ply + SS].mv = Move::NONE;
                 }
+                if self.census.is_some() {
+                    self.stack[ply + SS].static_eval = NO_SCORE;
+                }
                 let score = self.hand_over(pos, alpha, beta, ply, cut_node);
+                if self.census.is_some() && beta - alpha == 1 && !pos.in_check() && !self.stopped {
+                    let own = self.stack[ply + SS].static_eval;
+                    if own != NO_SCORE {
+                        self.note(census::LEAF, pos, false, ply, alpha, beta, 0, (cut_node, false, false), |x| {
+                            (x.score, x.eval) = (score, own);
+                        });
+                    }
+                }
                 // (The move played last is the one that cut; none: it stood pat.)
                 narrow = asks
                     && !self.stopped
@@ -3345,7 +3545,7 @@ impl Worker {
                 && !in_check
                 && e.eval != NO_SCORE
                 && if e.score >= beta { !cut_node && e.eval < beta } else { cut_node && e.eval > alpha };
-            if !pv_node && e.depth >= depth + odd as i32 && pos.halfmove < 90 && e.settles(alpha, beta) {
+            if !pv_node && self.bare != ply && e.depth >= depth + odd as i32 && pos.halfmove < 90 && e.settles(alpha, beta) {
                 let hollow = f_o_drawn_hash() != 0 && e.score == self.drawn(ply);
                 let teaches = f_z_hash_lesson() | f_z_lessons_both() == 0 && !hollow;
                 if teaches && e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
@@ -3591,7 +3791,7 @@ impl Worker {
         let hinted = f_p_closest_hint() != 0 && !pv_node && entry.is_some_and(|e| e.bound == BOUND_UPPER && !e.mv.is_none());
 
         // ----- Leaving early -----
-        if !pv_node && !testing && !narrow {
+        if !pv_node && !testing && !narrow && !self.is_plain(ply) {
             // Reverse futility: so far ahead that the remaining depth will not
             // change it. The margin has to go on growing with depth: a wrong
             // cut below a flat one is repeated in every iteration.
@@ -3663,6 +3863,12 @@ impl Worker {
                 {
                     margin = full / 2;
                 }
+                if self.census.is_some() && cut_node && (margin / 4..margin).contains(&(eval - beta)) {
+                    let t = entry.map_or((0, 0, 0), |e| (e.bound, e.depth, e.score));
+                    self.note(census::NEAR, pos, false, ply, alpha, beta, depth, (cut_node, pv_node, former_pv), |x| {
+                        (x.score, x.eval, x.raw, x.seval, x.tt, x.trend, x.left, x.look) = (beta, eval, raw_eval, static_eval, t, trend, margin, full);
+                    });
+                }
                 if eval - beta >= margin
                     && (f_t3_rfp_unexpected() == 0 || cut_node || depth > 1)
                     // A lead that only the correction makes does not cut: the
@@ -3675,7 +3881,14 @@ impl Worker {
                     // Where only the king can move, a lead may end in zugzwang or stalemate.
                     && !(f_d_only_king() != 0 && only_king_moves(pos))
                 {
-                    return beta + (eval - beta) * rfp_keep() / 100;
+                    let s = beta + (eval - beta) * rfp_keep() / 100;
+                    if self.census.is_some() {
+                        let t = entry.map_or((0, 0, 0), |e| (e.bound, e.depth, e.score));
+                        self.note(census::RFP, pos, false, ply, alpha, beta, depth, (cut_node, pv_node, former_pv), |x| {
+                            (x.score, x.eval, x.raw, x.seval, x.tt, x.trend, x.left, x.look) = (s, eval, raw_eval, static_eval, t, trend, margin, full);
+                        });
+                    }
+                    return s;
                 }
             }
 
@@ -3728,7 +3941,7 @@ impl Worker {
         let mut null_failed = false;
         // The null move failed, and lost at least 50 (`f_h3_passed`).
         let mut stung = false;
-        if !pv_node && !in_check && !testing {
+        if !pv_node && !in_check && !testing && !self.is_plain(ply) {
             // One ply left, more than a pawn behind, and we attack no more
             // than pawns.
             let idle = || {
@@ -3850,6 +4063,12 @@ impl Worker {
                     // The last piece: passing is allowed nowhere else, and here
                     // it may be the only move that loses nothing.
                     let lone = f_s_null_sure() != 0 && (pos.colors[pos.stm] & !(pos.pieces[PAWN] | pos.pieces[KING])).count_ones() == 1;
+                    if self.census.is_some() {
+                        let t = entry.map_or((0, 0, 0), |e| (e.bound, e.depth, e.score));
+                        self.note(census::NULL, pos, false, ply, alpha, beta, depth, (cut_node, pv_node, former_pv), |x| {
+                            (x.score, x.eval, x.raw, x.seval, x.tt, x.trend, x.look) = (score, eval, raw_eval, static_eval, t, trend, left);
+                        });
+                    }
                     if depth < 14 && !lone || self.nmp_min_ply != 0 {
                         // As with ProbCut: true for the depth of the test, the
                         // pass counted as a move, not for the node's own.
@@ -3934,6 +4153,11 @@ impl Worker {
                     }
                     if score >= bar {
                         self.keys.pop();
+                        if self.census.is_some() {
+                            self.note(census::PROB, pos, false, ply, alpha, beta, depth, (cut_node, pv_node, former_pv), |x| {
+                                (x.score, x.eval, x.raw, x.seval, x.trend, x.mv) = (score - (bar - beta), eval, raw_eval, static_eval, trend, mv);
+                            });
+                        }
                         self.sh.tt.store(pos.table_key(), mv, score, raw_eval, d + 1, BOUND_LOWER, former_pv, ply);
                         return if score < MATE_IN_MAX { score - (bar - beta) } else { score };
                     }
@@ -4030,9 +4254,14 @@ impl Worker {
                 if self.stack[s].extended < se_most() {
                     extension += ramp(se_second()) + ramp(se_third());
                 }
-            } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
+            } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node && !self.is_plain(ply) {
                 // Even without the hash move something beats beta.
                 if f_l_multi_soft() == 0 || depth < 10 {
+                    if self.census.is_some() {
+                        self.note(census::MULTI, pos, false, ply, alpha, beta, depth, (cut_node, pv_node, former_pv), |x| {
+                            (x.score, x.eval, x.raw, x.seval, x.trend, x.mv) = (beta + (score - beta) * se_multi() / 100, eval, raw_eval, static_eval, trend, e.mv);
+                        });
+                    }
                     return beta + (score - beta) * se_multi() / 100;
                 }
                 // The proof has half the depth of the node: too little where so
@@ -4271,7 +4500,7 @@ impl Worker {
         // What an exchange may lose, by how far the evaluation is below alpha.
         let behind = if in_check { 0 } else { (alpha - static_eval).clamp(-256, 256) };
         let risk = 128 + see_behind() * weak_terms() * behind / 256;
-        let prunable = !root && pos.has_non_pawn_material(pos.stm);
+        let prunable = !root && pos.has_non_pawn_material(pos.stm) && !self.is_plain(ply);
         // What a quiet may hope for beside that, by whether the table knows the node.
         let acquainted = if !pv_node && entry.is_some_and(|e| e.bound != BOUND_NONE && e.depth > 0) {
             -60 * f_t3_hope_known()
@@ -4747,6 +4976,7 @@ impl Worker {
                 self.stack[s].extended += 1;
             }
             let mut score = 0;
+            let mut seen_look = (99, 0, -INF, 0, 0u64);
             let mut looked_twice = false;
             // Plies of the look that decides.
             let mut looked = new_depth;
@@ -5090,6 +5320,7 @@ impl Worker {
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
+                let look = if self.is_plain(ply) { look.max((new_depth - 1) * PLY) } else { look };
                 let mut d = plies(look, next.hash).max(1);
                 // The fraction of a ply is a matter of chance. Where the table
                 // holds the move as refuted at the whole plies, the lot falls
@@ -5125,6 +5356,7 @@ impl Worker {
                     -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true)
                 };
                 self.stack[s].spared = 0;
+                seen_look = (d, score, stands, spared, self.nodes - nodes_before);
                 if f_s_self() != 0 && !self.stopped {
                     self.looks.note(place, kind, d, score > alpha);
                 }
@@ -5311,6 +5543,22 @@ impl Worker {
                 self.keys.pop();
                 return 0;
             }
+            if self.census.is_some() && !testing && !root && !pv_node {
+                let t = entry.map_or((0, 0, 0), |e| (e.bound, e.depth, e.score));
+                let spent = self.nodes - nodes_before;
+                let (own, est, raw) = (static_eval, eval, raw_eval);
+                let late = seen_look.0 != 99;
+                let fill = |x: &mut Sample| {
+                    (x.score, x.eval, x.raw, x.seval, x.tt, x.trend, x.mv) = (score, est, raw, own, t, trend, mv);
+                    (x.seen, x.hist, x.look, x.looked, x.first, x.stands, x.left, x.nodes) = (seen as i32, hist, seen_look.0, looked, seen_look.1, seen_look.2, seen_look.3, spent);
+                };
+                let flags = (cut_node, pv_node, former_pv);
+                if late {
+                    self.note(census::LOOK, pos, true, ply, alpha, beta, depth, flags, fill);
+                }
+                let kind = if score > alpha { census::CUT } else if late { census::LATE } else { census::FIRST };
+                self.note(kind, pos, true, ply, alpha, beta, depth, flags, fill);
+            }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
                 self.leader_fell |= seen == 1 && score <= alpha;
@@ -5463,6 +5711,32 @@ impl Worker {
             }
         }
         self.keys.pop();
+        if self.census.is_some() && !testing && !root && !pv_node && tried > 0 {
+            let o = &mut self.census.as_mut().unwrap().order[census::class_of(pos)][census::dclass(depth)];
+            if best_score > alpha_before {
+                o[0] += 1;
+                o[1] += (tried == 1) as u64;
+                o[2] += tried as u64;
+            } else {
+                o[3] += 1;
+                o[4] += tried as u64;
+                o[5] += left_out as u64;
+            }
+            if left_out && best_score <= alpha_before {
+                let mut rest: Vec<Move> = pos.legal_moves().as_slice().to_vec();
+                rest.retain(|m| !quiets[..n_quiets].contains(m) && !noisies[..n_noisies].contains(m) && *m != best_move);
+                if !rest.is_empty() {
+                    let pick = (pos.hash >> 20) as usize % rest.len();
+                    let (own, est, raw) = (static_eval, eval, raw_eval);
+                    let t = entry.map_or((0, 0, 0), |e| (e.bound, e.depth, e.score));
+                    let h = if rest[pick].is_noisy() { 0 } else { self.quiet_history(pos, rest[pick], &at) };
+                    self.note(census::OUT, pos, false, ply, alpha, beta, depth, (cut_node, pv_node, former_pv), |x| {
+                        (x.score, x.eval, x.raw, x.seval, x.tt, x.trend, x.mv) = (best_score, est, raw, own, t, trend, rest[pick]);
+                        (x.seen, x.hist, x.left) = (seen as i32, h, rest.len() as i32);
+                    });
+                }
+            }
+        }
         if let Some(rivals) = rivals.map(|r| r.beside(best_move)).filter(|r| !r.moves[1].is_none()) {
             let slot = rivals.key as usize % RIVALS;
             self.rivals[slot] = rivals;

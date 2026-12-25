@@ -3,7 +3,7 @@
 use crate::eval;
 use crate::nnue;
 use crate::position::{Position, START_FEN};
-use crate::search::{self, Instant, Limits, SearchResult, Shared, Worker};
+use crate::search::{self, Instant, Limits, PAST, SearchResult, Shared, Worker};
 use crate::types::*;
 use std::collections::VecDeque;
 use std::io::BufRead;
@@ -39,6 +39,8 @@ pub struct Engine {
     pub pos: Position,
     /// Hashes of the game positions before `pos`, for repetition detection.
     pub history: Vec<u64>,
+    /// The last positions of the game before `pos`, each with its move.
+    past: Vec<(Position, Move)>,
     pub shared: Arc<Shared>,
     workers: Arc<Mutex<Vec<Box<Worker>>>>,
     pub hash_mb: usize,
@@ -77,6 +79,7 @@ impl Engine {
         Engine {
             pos: Position::startpos(),
             history: Vec::new(),
+            past: Vec::new(),
             shared,
             workers: Arc::new(Mutex::new(workers)),
             hash_mb,
@@ -197,19 +200,28 @@ impl Engine {
         self.halt();
         let mut pos = Position::read_fen(fen, self.chess960)?;
         let mut history = Vec::with_capacity(moves.len() + 64);
-        for m in moves {
+        let mut past = Vec::with_capacity(PAST);
+        for (i, m) in moves.iter().enumerate() {
             let mv = pos.parse_move(m).ok_or_else(|| format!("illegal move '{m}'"))?;
             history.push(pos.hash);
+            if i + PAST >= moves.len() {
+                past.push((pos, mv));
+            }
             pos.make(mv);
         }
         self.pos = pos;
         self.history = history;
+        self.past = past;
         Ok(())
     }
 
     /// Play a move on the board (used by the terminal and data modes).
     pub fn push_move(&mut self, mv: Move) {
         self.history.push(self.pos.hash);
+        if self.past.len() == PAST {
+            self.past.remove(0);
+        }
+        self.past.push((self.pos, mv));
         self.pos.make(mv);
     }
 
@@ -247,12 +259,13 @@ impl Engine {
             self.gui.go(&self.pos, &mut limits);
         }
         let start = limits.start.unwrap_or_else(Instant::now);
-        let (pos, history, workers) = (self.pos, self.history.clone(), self.workers.clone());
+        let (pos, history, past, workers) = (self.pos, self.history.clone(), self.past.clone(), self.workers.clone());
         let handle = std::thread::Builder::new()
             .stack_size(SEARCH_STACK)
             .spawn(move || {
                 let mut workers = workers.lock().unwrap();
                 workers[0].keys = history;
+                workers[0].past = past;
                 let mut answer = (Move::NONE, 0);
                 // This thread ends only when all helpers have, and whatever
                 // could disturb them waits for it (`halt`).
@@ -323,12 +336,13 @@ impl Engine {
     pub fn go_sync(&mut self, limits: Limits) -> SearchResult {
         self.halt();
         self.shared.stop.store(false, Relaxed);
-        let (pos, history, workers) = (self.pos, self.history.clone(), self.workers.clone());
+        let (pos, history, past, workers) = (self.pos, self.history.clone(), self.past.clone(), self.workers.clone());
         std::thread::Builder::new()
             .stack_size(SEARCH_STACK)
             .spawn(move || {
                 let mut workers = workers.lock().unwrap();
                 workers[0].keys = history;
+                workers[0].past = past;
                 search::go(&mut workers, &pos, &limits, |_| ())
             })
             .expect("failed to start the search thread")

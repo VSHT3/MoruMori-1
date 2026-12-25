@@ -257,6 +257,27 @@ fn static_exchange() {
     }
 }
 
+/// What the side that has just moved threatens, exchanges counted: a man that
+/// is guarded, or whose attacker is pinned, is no threat.
+#[test]
+fn threats_count_the_exchange() {
+    init();
+    for (fen, wins) in [
+        ("4k3/8/8/3n4/8/8/8/3RK3 b - - 0 1", 320),
+        // Guarded by a pawn: the rook would be lost for the knight.
+        ("4k3/8/2p5/3n4/8/8/8/3RK3 b - - 0 1", 0),
+        // The rook is pinned by the bishop and may not take the knight; ...
+        ("4k3/8/8/5n2/7b/8/5R2/4K3 b - - 0 1", 0),
+        // ... pinned along the rank it still wins the rook that pins it.
+        ("4k3/8/8/3n4/8/8/8/K2R3r b - - 0 1", 500),
+        ("4k3/8/8/8/8/8/8/3RK3 b - - 0 1", 0),
+    ] {
+        let pos = Position::from_fen(fen).unwrap();
+        let most = (0..1000).take_while(|&lead| pos.threatens_more_than(lead)).count() as i32;
+        assert_eq!(most, wins, "{fen}");
+    }
+}
+
 /// What `side` gains by the exchange on `to`, where a piece worth `standing`
 /// waits to be taken: the definition itself, one capture at a time. Pieces in
 /// `held` take no part in it, but a king may not take what they guard.
@@ -522,12 +543,11 @@ fn mates_before_the_fifty_moves_are_over() {
 /// The side that is lost takes the draw there is: a stalemate, a repetition.
 #[test]
 fn saves_the_draw() {
-    // A draw is worth up to `draw_most` centipawns to the side that is behind.
-    let most = crate::params::draw_most();
+    // A draw is worth up to 12 centipawns to the side that is behind.
     // The white king has no move: the rook gives check until it is taken.
-    assert!(search("8/R7/8/8/8/6k1/5q2/7K w - - 0 1", 12).1.abs() <= most);
+    assert!(search("8/R7/8/8/8/6k1/5q2/7K w - - 0 1", 12).1.abs() <= 12);
     // A queen checks for ever from e8 and h5; without that White is lost.
-    assert!(search("6k1/6p1/8/7Q/8/8/1q4PP/r5BK w - - 0 1", 9).1.abs() <= most);
+    assert!(search("6k1/6p1/8/7Q/8/8/1q4PP/r5BK w - - 0 1", 9).1.abs() <= 12);
 }
 
 /// The same search takes the same nodes, and so does the first of a new

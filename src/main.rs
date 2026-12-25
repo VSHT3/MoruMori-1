@@ -15,7 +15,9 @@ mod datagen;
 mod eval;
 #[cfg(not(single))]
 mod journal;
+mod looks;
 mod machine;
+mod menace;
 /// Only the PSP uses it; tested here, beside a C library.
 #[cfg(test)]
 #[path = "../consoles/src/maths.rs"]
@@ -34,12 +36,14 @@ mod search;
 mod single;
 #[cfg(test)]
 mod slow;
+mod story;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod chess960_tests;
 #[cfg(threats)]
 mod threats;
+mod tide;
 mod tt;
 mod types;
 mod uci;

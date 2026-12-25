@@ -539,6 +539,12 @@ impl Position {
         self.colors[c] & !(self.pieces[PAWN] | self.pieces[KING]) != 0
     }
 
+    /// `mv` captures the opponent's only piece beside king and pawns.
+    #[inline(always)]
+    pub fn takes_last_piece(&self, mv: Move) -> bool {
+        self.colors[self.stm ^ 1] & !(self.pieces[PAWN] | self.pieces[KING]) == bit(mv.to())
+    }
+
     #[inline(always)]
     fn add_piece(&mut self, c: usize, pt: usize, sq: usize) {
         let b = bit(sq);
@@ -603,7 +609,6 @@ impl Position {
     }
 
     /// Every square attacked by side `c`.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn attacks_by(&self, c: usize) -> u64 {
         let occ = self.occ();
         let pawns = self.pieces[PAWN] & self.colors[c];
@@ -1127,6 +1132,22 @@ impl Position {
         legal
     }
 
+    /// The pieces of side `c`, pawns left out, that stand pinned to their king.
+    pub fn held_by_pins(&self, c: usize) -> u64 {
+        let ksq = self.king_sq(c);
+        let mut pinners = ((rook_rays(ksq) & (self.pieces[ROOK] | self.pieces[QUEEN]))
+            | (bishop_rays(ksq) & (self.pieces[BISHOP] | self.pieces[QUEEN])))
+            & self.colors[c ^ 1];
+        let mut held = 0;
+        while pinners != 0 {
+            let blockers = between(ksq, pop_lsb(&mut pinners)) & self.occ();
+            if blockers.is_power_of_two() {
+                held |= blockers;
+            }
+        }
+        held & self.colors[c] & !self.pieces[PAWN]
+    }
+
     /// Static exchange evaluation: does the capture sequence started by `mv`
     /// on its target square net at least `threshold` for the mover? Inlined,
     /// for a third of the calls need not know who attacks the square.
@@ -1253,6 +1274,16 @@ impl Position {
             }
         }
         (KING, set)
+    }
+
+    /// Whether the side that is not to move, if it were, could win more than
+    /// `lead` by a capture and the exchange that follows. Never in check.
+    pub fn threatens_more_than(&self, lead: i32) -> bool {
+        let mut theirs = *self;
+        theirs.make_null();
+        let mut list = MoveList::new();
+        theirs.gen_moves(&mut list, true, false);
+        list.as_slice().iter().any(|&m| m.is_capture() && theirs.see_ge(m, lead + 1) && theirs.is_legal(m))
     }
 
     /// Draw by material: bare kings, or a single minor piece on the board.

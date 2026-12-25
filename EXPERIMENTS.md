@@ -78,7 +78,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | `exp/two-heads`, `exp/near-miss` | -72 (about +/- 19) and -27.9 [-53.6, -2.4] (400,000 nodes): large losses | Nothing |
 | A second result in the hash table, skipped evaluations, a small network beside the large one | `exp/long-think-beside` -4.3 +/- 7.2, though deeper; `exp/skip-eval` -8.2 +/- 7.5, with the price of speed on v4 -3.0 +/- 7.6; small network reckoned at -7 (-14 to -1) | For the small network the one gate named in its record |
 | `exp/square-holders`, additive tactical heads, threat rows 384 wide, `exp/correction-net` | What they gain at equal nodes is less than their speed costs | A much cheaper form |
-| 32-byte hash clusters (`tt/cluster`) | -2.7 +/- 5.5; even a crowded table loses at most 3.5% of the nodes to entries pushed out | The second form of a store of our own (`tt/own-store`); the first lost with Hash 8, -6.7 +/- 5.7 (10+0.1) |
+| 32-byte hash clusters (`tt/cluster`) | -2.7 +/- 5.5; even a crowded table loses at most 3.5% of the nodes to entries pushed out | A store of our own that costs no speed: the first form lost -6.7 +/- 5.7, the second reads -2.5 +/- 5.9 (Hash 8, 10+0.1) |
 | Warm-up, `--min-ply 16`, loss power, `explore 20` | Level, or no more than two seeds differ | Nothing |
 | Endgame tables of our own | Under +1 Elo, counted | Games won by endings, see the record |
 | `tune/v3-step`, `tune/v3-half`, `test/sing-first`, `test/sing-clean`, `test/sing-long`, `test/sib-gap`, `search/cuckoo`, `search/cuckoo-qs`, `f_capt_fut`, `f_rfp_ttpv`, `f_qs_exact`, `f_nmp_cut` | Their search or their constants are gone, and none was shown above zero on a clock | The same question to the new search |
@@ -603,6 +603,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Search speed: picker, exchange evaluation, generator, 2026-12-16 | `experiment/see-floor` | adopted |
 | Hash table in 32-byte clusters (Stockfish layout), 2026-12-16 | `tt/cluster` | rejected |
 | A hash table store of our own: which result stays, which is lost (`tt/own-store`), 2026-12-25 |  | rejected |
+| A hash table store of our own, second form (`tt/own-store-two`), 2026-12-25 |  | inconclusive |
 | Generator fixed costs |  | adopted |
 | Trainer speed |  | adopted |
 | Trainer: king buckets as row sums |  | adopted |
@@ -10117,6 +10118,7 @@ node count unchanged unless noted.
 | Exchange evaluation skipped when the picker already proved it | P-core cycles +0.3% to +0.6%, E-core -0.3%, oci1 within noise | rejected |
 | Hash table: 32-byte clusters of three 10-byte entries, 16-bit checks | node clock 10+0.1 Hash 16: -2.73 +/- 5.53, H0; Hash 32: -6.2 after 671 games, stopped | rejected |
 | A hash table store of our own: which result stays, which is lost (`tt/own-store`) | **-6.7 +/- 5.7**, node clock 10+0.1, Hash 8 (2,800 games in full, bounds -10 to 0 without a verdict); 1.05% +/- 0.12 slower | rejected in this form |
+| A hash table store of our own, second form (`tt/own-store-two`) | **-2.5 +/- 5.9**, node clock 10+0.1, Hash 8 (2,800 games in full, bounds -10 to 0 without a verdict); 0.71% +/- 0.11 slower | inconclusive, not adopted |
 | Generator fixed costs | -2.3% cycles per record | adopted |
 | Trainer: dense products; compiled CUDA-graph step | 2.9x; 1.8 to 3x | adopted |
 | Trainer: king buckets as row sums (Triton), compiled | 2.2x for 4 buckets at 768 | adopted |
@@ -10571,8 +10573,31 @@ node count unchanged unless noted.
   only at -2 or better here and at -3 or better at 60+0.6. The second match is not
   played; today's rule stays.
 - Code: `tt/own-store` (`0ed2883`).
-- To extend: its author writes a second form, judged by replayed traffic of the table
-  before any game.
+- To extend: done, see the second form below.
+
+### A hash table store of our own, second form (`tt/own-store-two`), 2026-12-25
+
+- What and why: the first form (above) kept a result that was three plies deeper. But a
+  node is only searched where the old result did not answer, so it kept what had just
+  failed to answer and threw the fresh answer away.
+- The rule: for the same position the new result goes in; the old one stays only if it is
+  deeper and says all that the new one says, or is more than twice as deep, and then
+  takes the newer move and the present age. A full bucket gives up an entry as in the
+  first form.
+- Judged before any game by replayed traffic of the table (8 to 64 MB, 250,000 and
+  1,500,000 nodes a move): it cuts more trees than today's rule in every stream (12.95
+  against 11.50% at 8 MB, 22.12 against 18.29% at 64 MB) and, unlike the first form, its
+  estimates lie more often on the right side of the window.
+- Match: `3e46cd0` (bench 1335421) against 0.3.1's `b132dda` (1213486), node clock 10+0.1,
+  Hash 8, 2,800 games in full, run 51768771957: **-2.5 +/- 5.9**, 674 wins, 694 losses,
+  1,432 draws, Ptnml [5, 291, 824, 279, 1], LLR -0.09 of `-10 0`; no time losses. It made
+  0.9929 +/- 0.0011 of the base's nodes a second, about 1.2 Elo at this clock.
+- What it teaches: more cuts in replayed traffic did not become strength either.
+- Verdict: inconclusive, not adopted. The rule was written before the match: it goes on to
+  60+0.6 only from -2 or better. It missed that by half an Elo, less than the margin,
+  and the rule stands; today's store stays.
+- Code: `tt/own-store-two` (`3e46cd0`).
+- To extend: the same rule without its loss of speed.
 
 ### Generator fixed costs
 

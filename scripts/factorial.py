@@ -69,6 +69,14 @@ What a switch costs or gains in speed is measured with its code still in place.
 An old rule that is switched off frees more once it is deleted (--freed: percent
 of the speed).
 
+That speed is nodes per second on the runners' own clock, whatever it comes
+from: a rule that turns search nodes into cheaper quiescence has a higher one. A
+real clock gives such a rule more nodes and the node clock does not, so it is
+added here, as a match charges each side its rate in games. It is the speed of
+the tune build, though, which asks for every switch: scripts/plain_speed.py says
+what each gains or loses in the plain one, for --freed (mostly under 0.2%, 0.7%
+at most, in the third night; 1.8% for the 25 terms of the first).
+
 A forecast made without these games (--exam, lines of name and figure) shifts
 the mean: b_i ~ N(m + h x_i, T^2), x_i the figure in units of its spread, h one
 number for all switches that the games choose. It has the weight it earns.

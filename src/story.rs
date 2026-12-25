@@ -26,11 +26,12 @@ pub struct Story {
     foreseen: bool,
     /// The game stands still, and so does its score (`f_v4_stood`).
     pub stands: bool,
-    /// The last searches all came out level (`f_v4_level`).
-    level: bool,
     /// The side at the root (1) or the other (-1) stands better by now than it did in
     /// the last search (`f_v4_riser`).
     riser: i32,
+    /// The side that stands better at the root by eighty centipawns or more, in the
+    /// same way (`f_v4_better`).
+    better: i32,
     /// One of the rules that `spares` holds has something to say.
     pub speaks: bool,
 }
@@ -42,8 +43,8 @@ impl Story {
             reply: Move::NONE,
             foreseen: false,
             stands: false,
-            level: false,
             riser: 0,
+            better: 0,
             speaks: false,
         }
     }
@@ -56,18 +57,16 @@ impl Story {
         }
         self.foreseen = f_v4_foreseen() != 0 && !self.reply.is_none() && self.reply == last;
         self.stands = f_v4_stood() != 0 && halfmove >= CALM && self.steady(20);
-        self.level = f_v4_level() != 0 && self.scores.iter().all(|s| s.abs() <= 8);
-        self.riser = 0;
-        self.speaks = self.level || self.foreseen;
+        (self.riser, self.better) = (0, 0);
+        self.speaks = self.foreseen;
     }
 
     /// An iteration of `depth` begins, `score` is that of the one before.
     pub fn compare(&mut self, depth: i32, score: i32) {
-        if f_v4_riser() != 0 && self.scores[0] != NO_SCORE {
-            let rise = score - self.scores[0];
-            self.riser = if depth >= 8 && rise.abs() >= 15 { rise.signum() } else { 0 };
-            self.speaks = self.level || self.foreseen || self.riser != 0;
-        }
+        let rise = if self.scores[0] == NO_SCORE { 0 } else { score - self.scores[0] };
+        self.riser = if f_v4_riser() != 0 && depth >= 8 && rise.abs() >= 15 { rise.signum() } else { 0 };
+        self.better = if f_v4_better() != 0 && depth >= 8 && score.abs() >= 80 { score.signum() } else { 0 };
+        self.speaks = self.foreseen || self.riser != 0 || self.better != 0;
     }
 
     /// The search has ended with this score, expecting this reply.
@@ -83,16 +82,26 @@ impl Story {
         !self.scores.contains(&NO_SCORE) && high - low <= range
     }
 
-    /// The last four searches and this one, with `score` so far, came to the same
-    /// within six centipawns (`f_v4_clock_calm`).
-    pub fn unmoved(&self, score: i32) -> bool {
-        self.steady(6) && self.scores.iter().all(|s| (s - score).abs() <= 6)
+    /// The last four searches all came out level.
+    pub fn level(&self) -> bool {
+        self.scores.iter().all(|s| s.abs() <= 8)
+    }
+
+    /// Of the usual time, what this search is worth with `score` so far: more where that
+    /// is less than the last search promised (`f_v4_clock_fall`).
+    pub fn stake(&self, score: i32) -> f64 {
+        match score - self.scores[0] {
+            _ if self.scores[0] == NO_SCORE => 1.0,
+            ..=-4 => 1.25,
+            4.. => 0.8,
+            _ => 1.0,
+        }
     }
 
     /// The effort that late moves at `ply` are spared for all that, or given (below 0).
     pub fn spares(&self, ply: usize) -> i32 {
         let ours = if ply & 1 == 0 { 1 } else { -1 };
-        PLY / 2 * self.level as i32 + PLY / 2 * (self.foreseen && ply <= 4) as i32 - PLY / 4 * (self.riser == ours) as i32
+        PLY / 2 * (self.foreseen && ply <= 6) as i32 - PLY / 4 * ((self.riser == ours) as i32 + (self.better == ours) as i32)
     }
 }
 

@@ -2569,6 +2569,12 @@ impl Worker {
         false
     }
 
+    /// The man on `from` came there by a move of the path to `ply`.
+    #[inline(always)]
+    fn moved_here(&self, ply: usize, from: usize) -> bool {
+        self.stack[SS..ply + SS].iter().rev().skip(1).step_by(2).any(|at| !at.mv.is_none() && at.mv.to() == from)
+    }
+
     /// The position at `ply`, which is no draw, has stood on the board in the game.
     fn stood_before(&self, pos: &Position, ply: usize) -> bool {
         let n = self.keys.len();
@@ -4684,9 +4690,6 @@ impl Worker {
                     }
                 } else if f_d_idle_line() != 0 && ply >= 8 && pos.halfmove as usize >= ply {
                     own += PLY / 2;
-                } else if f_v4_still() != 0 && (1..8).contains(&ply) && pos.halfmove as usize >= ply + 8 {
-                    // The same nearer to the root, where the game itself has idled.
-                    own += PLY / 2;
                 }
                 if planning() && self.plan[pos.stm][mv.from()] >> mv.to() & 1 != 0 {
                     own -= if f_g_plan_full() != 0 { PLY } else { PLY / 2 };
@@ -5216,6 +5219,11 @@ impl Worker {
                 if f_s_no_flight() != 0 && next.in_check() {
                     let flights = king_attacks(next.king_sq(next.stm)) & !next.colors[next.stm];
                     spared -= PLY * (flights & !next.attacks_by(pos.stm) == 0) as i32;
+                }
+                // A bishop, rook or queen that this line has not moved yet: what the
+                // tables say of moves after moves is mostly of men on their way.
+                if f_v4_fresh_man() != 0 && quiet && !in_check && (BISHOP..=QUEEN).contains(&pt) && !self.moved_here(ply, mv.from()) {
+                    spared -= PLY / 4;
                 }
                 // A root move that took a sixteenth of all nodes so far was
                 // hard to refute, and may be the next best move.
@@ -6346,7 +6354,8 @@ impl Worker {
                     let scale = (tm_share() as f64 / 100.0 - frac)
                         * (tm_travel() as f64 / 1000.0)
                         * (hi - lo).max(least).sqrt()
-                        * if f_v4_clock_calm() != 0 && self.story.unmoved(score) { 0.75 } else { 1.0 }
+                        * if f_v4_clock_fall() != 0 { self.story.stake(score) } else { 1.0 }
+                        * if f_v4_clock_calm() != 0 && (pos.halfmove >= 30 || self.story.level()) { 0.5 } else { 1.0 }
                         * if f_o4_noise_clock() != 0 { (UNIT + self.counts.unit) as f64 / (2 * UNIT) as f64 } else { 1.0 };
                     self.target_ms = if self.held.is_none() { soft_ms as f64 * scale } else { f64::MAX };
                     if self.time_is_up(soft_ms as f64 * scale) || self.over {

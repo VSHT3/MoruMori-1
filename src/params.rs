@@ -1843,12 +1843,13 @@ params! {
     // ----- The fourth round: what the game has shown (FourGame) -----
     f_v4_again = 0, 0, 1;
     f_v4_stood = 0, 0, 1;
-    f_v4_still = 0, 0, 1;
-    f_v4_level = 0, 0, 1;
-    f_v4_riser = 0, 0, 1;
     f_v4_foreseen = 0, 0, 1;
+    f_v4_riser = 0, 0, 1;
+    f_v4_better = 0, 0, 1;
+    f_v4_fresh_man = 0, 0, 1;
     f_v4_forget = 0, 0, 1;
     f_v4_clock_calm = 0, 0, 1;
+    f_v4_clock_fall = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

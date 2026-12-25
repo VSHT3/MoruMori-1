@@ -513,6 +513,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What more nodes change in our moves | `exp/long-think-count` | measured |
 | Where the last 41 Elo to the top five sit (2026-12-24) |  | measured |
 | Can the same games tell more? |  | measured |
+| Generated rules for late moves: 213 pairs of facts (`rules/three-generated`) |  | rejected |
 
 **Infrastructure**
 
@@ -7067,6 +7068,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | Nodes until a build settles on the right move, as a measure without games | meaningless changes lie 0.4 doublings apart; a build that won nothing in 2,000 games looks +0.23 +/- 0.33 doublings better | rejected as a measure |
 | What more nodes change in our moves (853 positions, 100,000 to 6,400,000 nodes) | four times the nodes change 31, 28 and 23% of the moves; about a quarter of the changes are for the worse at each step | a measurement |
 | Can the same games tell more? The factorial's games read in other ways | scores, length, node use, early ends and openings: 1.0 to 1.1 times as many games, or misled by style; two spreads instead of one: right about the size of the promise, no better choice | a measurement: no new witness; a second reading beside the first (`tools/factorial-two`) |
+| Generated rules for late moves: 213 pairs of facts, a third of a ply more against less | random mixes cost 9 +/- 15 Elo; rules that mild give one night 0.6 standard deviations of signal | rejected before a night was spent |
 
 ### Is a bench rate fair to a wider or slower build?
 
@@ -8658,6 +8660,34 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   `analyse`, `check` tries it on made-up switches, `--flip 1` can be analysed.
 - To extend: 10+0.1 for half of the runners of one night. If the worths do not drift by more than they do from
   20+0.2 to 60+0.6, an hour there says 1.5 times as much again [inference].
+
+### Generated rules for late moves: 213 pairs of facts (`rules/three-generated`)
+
+- Date: 2026-12-25. Alex's agent.
+- What and why: a factorial plays many rules for the price of one, so a table was to try 213 small ones at once: a fact of the
+  node (14, such as "in check", "the last move took something") times a fact of the move (16, such as "a pawn", "goes back"), each a
+  third of a ply more or less in the first look at late moves. One side plays "more" where the other plays "less", which says
+  four times as much about the direction as on against off.
+- Different from the feature bank of 17 December (243 weights, spread by about 1 Elo each, not told apart): pairs instead of single facts,
+  20 times the clock, more against less, two spreads in the prior.
+- Counted: each pair holds for 0.3 to 30% of 7.2M late moves, about 12 pairs at a move, so the depths scatter by a good ply.
+  All on cost 0.94% more instructions on the same tree; all off changes nothing (bench 1368262).
+- Measured: random mixes against the plain build, 20+0.2 node clock (`NodeTime` 563), Hash 64: a third of a ply -7.2 +/- 14.7
+  (218 pairs), a sixth -16.1 +/- 21.6 (108 pairs). With a cost that grows with the square of the dose: 9 +/- 15 Elo at a third,
+  2 +/- 4 at a sixth. An exam of scores on 400 positions contradicted itself and was not used.
+- **Why it was stopped before the night.** For small doses a rule gives g for its direction and costs h either way, and the most it can
+  ever bring is g^2 / 4h. So with a cost C of all k rules together and G to be won by all of them at their best, g^2 is on average 4 C G / k^2.
+  One night has an error of 0.54 on each g. With C = 9 and G = 20 Elo the 213 estimates scatter by 0.6 standard deviations more than
+  chance, and the night brings about 1 Elo. To see anything (2 standard deviations), G would have to be above 70 Elo at that cost.
+- A second sign, from the first night: 39 of its switches change the depth of late moves, most by half a ply or a ply. Their worths scatter no
+  more than chance (-0.8 standard deviations; a true spread of 0.6 Elo or more would look so in 5% of nights). The other 129 scatter by 19.
+  What won or lost clearly there was trust in the hash table, quiescence, margins and histories, not depth.
+- What it corrects: "a third as good as hand-written rules" in the first reckoning of this idea was a guess, and too high. Many rules are cheap
+  to play, but rules too mild to hurt are too mild to be seen.
+- Verdict: rejected before any night was spent on it. The rule for the next such idea: C times G has to be 640 or more for 213 rules
+  (it grows with the root of k cubed).
+- Code: `rules/three-generated`: `src/made.rs`, and in `scripts/factorial.py` the drawing, the reading and a self-test (213 worths spread by
+  0.35 Elo are found again at a correlation of 0.52, five standard deviations; by 0.15 only in one night of three).
 
 ## Infrastructure
 

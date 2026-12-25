@@ -17,6 +17,7 @@
 use crate::attacks::{between, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, piece_attacks, rook_attacks};
 use crate::eval;
 use crate::looks::Looks;
+use crate::menace::{ANSWERS, LEAVES, Menace, STRIKES, prey};
 use crate::nnue::{self, Accumulators};
 use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
@@ -379,6 +380,9 @@ struct Stack {
     former_pv: bool,
     /// Row of the pawn history for the moves of this node.
     pawns: usize,
+    /// Our pieces that something cheaper attacked before the move at this ply
+    /// (`f_h3_lead_prey` and `f_h3_lead_hung` only).
+    menaced: u64,
     /// What the histories said of the move at this ply (`f_x_surprise`).
     history: i32,
     /// The quiet hash move of this node, for `f_o_unplayed`.
@@ -404,6 +408,7 @@ const EMPTY_STACK: Stack = Stack {
     number: 0,
     former_pv: false,
     pawns: 0,
+    menaced: 0,
     history: 0,
     wanted: Move::NONE,
     refuted_at: 0,
@@ -1215,7 +1220,8 @@ struct Hints {
 #[inline(always)]
 fn nudging() -> bool {
     let hang = f_o_hang() | f_o_hang_deep();
-    f_o_loose() | f_o_loose_line() | hang | f_o_uncover() | f_o_answer() | f_o_answer_hit() | f_o_peek() | f_o_unplayed() | f_o_block() | f_p_null_names() != 0
+    let threats = f_h3_order();
+    threats | f_o_loose() | f_o_loose_line() | hang | f_o_uncover() | f_o_answer() | f_o_answer_hit() | f_o_peek() | f_o_unplayed() | f_o_block() | f_p_null_names() != 0
 }
 
 /// Whether a rule asks how the evaluation stands after the next quiet
@@ -1230,6 +1236,15 @@ fn auditioning() -> bool {
 fn seconding() -> bool {
     f_rroot_displaced() | f_rroot_displaced_true() | f_m3_rival() != 0
 }
+
+/// Whether a rule asks what each quiet move does about threats (`Menace::deed`).
+#[inline(always)]
+fn minding() -> bool {
+    f_h3_leaves() | f_h3_answers() | f_h3_strikes() | f_h3_out() | f_h3_in() | f_h3_count() | f_h3_blame() | f_h3_same_reply() != 0
+}
+
+/// Not asked yet.
+const NO_DEED: u8 = u8::MAX;
 
 const ST_HASH: u8 = 0;
 const ST_GEN_NOISY: u8 = 1;
@@ -1573,7 +1588,10 @@ impl Picker {
         let risky = if hang && calm { danger.by_any } else { 0 };
         let all = hints.peek > 0 || f_o_block() != 0 && !calm;
         let movers = save | screens;
-        if !all && movers | risky == 0 && hints.wanted.is_none() {
+        // Quiets that leave a piece hanging wait (`f_h3_order`).
+        let menace = (f_h3_order() != 0 && calm).then(|| Menace::new(pos, danger.by_any, danger.threatened));
+        let stirs = menace.as_ref().is_some_and(|m| m.hung != 0);
+        if !all && !stirs && movers | risky == 0 && hints.wanted.is_none() {
             return;
         }
         if hints.peek > 0 {
@@ -1584,12 +1602,18 @@ impl Picker {
         for i in start..self.list.len {
             let m = self.list.get(i);
             let (from, to) = (bit(m.from()), bit(m.to()));
-            if !all && movers & from == 0 && risky & to == 0 && m != hints.wanted {
+            if !all && !stirs && movers & from == 0 && risky & to == 0 && m != hints.wanted {
                 continue;
             }
             let pt = pos.piece_on(m.from()) % 6;
             let worth = SEE_VALUE[pt] * order_threat() / 32;
             let mut s = 0;
+            if stirs && let Some(menace) = &menace {
+                let (bitten, dearer) = (danger.cheaper[pt] & to != 0, danger.attacks_dearer(pt, m.to()));
+                if menace.deed(pos, pt, m, danger.by_any, bitten, dearer, danger.gives_check(pt, m.to())) & LEAVES != 0 {
+                    s -= SEE_VALUE[KNIGHT] * order_threat() / 32;
+                }
+            }
             // (What is attacked was worked out with the piece in its old place.)
             if save & from != 0
                 && danger.by_any & to == 0
@@ -2814,10 +2838,12 @@ impl Worker {
                 if f_l3_quiet_proof() != 0 && score > alpha && !self.proving && !self.stopped {
                     self.proving = true;
                     // What a search tells the next node, and quiescence does not.
+                    let danger = Danger::new(pos);
                     self.stack[ply + SS] = Stack {
                         number: 0,
                         spared: 0,
-                        threats: Danger::new(pos).by_any,
+                        threats: danger.by_any,
+                        menaced: danger.threatened,
                         extended: self.stack[ply + SS - 1].extended,
                         former_pv,
                         with_line: false,
@@ -3397,28 +3423,44 @@ impl Worker {
                     margin += 25 * (previous.number == 1) as i32 - 12 * (previous.number >= 8) as i32;
                 }
                 let mut margin = margin.max(depth * 4);
+                // Of the rules that ask for a part of it, the one that asks least counts:
+                // two of them do not make a quarter out of two halves.
+                let full = margin;
                 if f_t3_rfp_expected() != 0 && cut_node && previous.number > 1 && raw_eval >= beta {
-                    margin = margin * 5 / 8;
+                    margin = full * 5 / 8;
                 }
                 // Near the leaves a smaller lead is enough where nothing cheaper
                 // attacks a piece of ours, and a larger one is asked elsewhere.
                 // (`f_c_rfp_hang` asks for the larger one itself.)
                 if f_p_rfp_calm() != 0 && depth <= 8 && (margin * 4 / 5..margin + 70).contains(&(eval - beta)) {
                     margin = if Danger::new(pos).threatened == 0 {
-                        margin * 4 / 5
+                        margin.min(full * 4 / 5)
                     } else {
                         margin + 70 * (1 - f_c_rfp_hang())
                     };
+                }
+                // A piece of theirs that something cheaper attacked before their
+                // move, and still does, is as good as won; one of ours that hangs
+                // is as good as lost, unless we take first.
+                if f_h3_lead_prey() | f_h3_lead_hung() != 0 && (margin.min(full * 2 / 3)..margin * 3 / 2).contains(&(eval - beta)) {
+                    let danger = Danger::new(pos);
+                    let hangs = Menace::new(pos, danger.by_any, danger.threatened).hung != 0;
+                    let prey = prey(pos, previous.menaced) != 0;
+                    if f_h3_lead_prey() != 0 && prey && !hangs {
+                        margin = margin.min(full * 2 / 3);
+                    } else if f_h3_lead_hung() != 0 && hangs && !prey {
+                        margin = margin * 3 / 2;
+                    }
                 }
                 // An opponent who can win nothing by a capture has only quiet moves
                 // to turn a lead, and those are what the margin overrates: half of it.
                 if f_c3_calm_lead() != 0
                     && cut_node
                     && depth >= 4
-                    && (margin / 2..margin).contains(&(eval - beta))
+                    && (full / 2..margin).contains(&(eval - beta))
                     && !pos.threatens_more_than(59)
                 {
-                    margin /= 2;
+                    margin = full / 2;
                 }
                 if eval - beta >= margin
                     && (f_t3_rfp_unexpected() == 0 || cut_node || depth > 1)
@@ -3483,6 +3525,8 @@ impl Worker {
         // The piece of ours that the reply to the null move took, as a bit.
         let mut named = 0u64;
         let mut null_failed = false;
+        // The null move failed, and lost at least 50 (`f_h3_passed`).
+        let mut stung = false;
         if !pv_node && !in_check && !testing {
             // One ply left, more than a pawn behind, and we attack no more
             // than pawns.
@@ -3576,6 +3620,9 @@ impl Worker {
                 self.stack[s].mv = Move::NONE;
                 self.stack[s].cont = CONT_NONE;
                 self.stack[s].number = 0;
+                if f_h3_lead_prey() | f_h3_lead_hung() != 0 {
+                    self.stack[s].menaced = Danger::new(pos).threatened;
+                }
                 self.keys.push(pos.hash);
                 let floor = std::mem::replace(&mut self.null_floor, self.keys.len());
                 // A ply less for the pass; where that cuts only just, the
@@ -3641,6 +3688,7 @@ impl Worker {
                 if f_s_threat() != 0 && static_eval - score >= 100 {
                     threat = self.probe(&next, ply + 1).map_or(Move::NONE, |e| e.mv);
                 }
+                stung = static_eval - score >= 50;
             }
 
             // ProbCut: a capture that beats beta by a margin at reduced depth
@@ -3660,6 +3708,9 @@ impl Worker {
                 let tt_noisy = if tt_move.is_noisy() { tt_move } else { Move::NONE };
                 let mut picker = Picker::new(tt_noisy, Move::NONE, true);
                 let here = &*at.insert(self.lookup(pos, ply));
+                if f_h3_lead_prey() | f_h3_lead_hung() != 0 {
+                    self.stack[s].menaced = here.danger.threatened;
+                }
                 self.keys.push(pos.hash);
                 while let Some(mv) = picker.next(pos, self, Some(here)) {
                     if !pos.is_legal(mv) || !pos.see_ge(mv, bar - static_eval) {
@@ -3908,6 +3959,9 @@ impl Worker {
 
         let at = at.unwrap_or_else(|| self.lookup(pos, ply));
         self.stack[s].threats = at.danger.by_any;
+        if f_h3_lead_prey() | f_h3_lead_hung() != 0 {
+            self.stack[s].menaced = at.danger.threatened;
+        }
         self.stack[s].pawns = at.pawns;
         // A quiet hash move that stood alone has just beaten all others by a
         // margin, which no cutoff shows: the lesson of the test's depth, in the
@@ -4064,6 +4118,19 @@ impl Worker {
         let room = few;
 
         self.keys.push(pos.hash);
+        // Pieces that hang here, built when the first quiet move asks.
+        let mut menace: Option<Menace> = None;
+        let ask_deed = |menace: &mut Option<Menace>, mv: Move| {
+            let danger = &at.danger;
+            let menace = menace.get_or_insert_with(|| Menace::new(pos, danger.by_any, danger.threatened));
+            let (pt, to) = (type_of(pos.piece_on(mv.from())), mv.to());
+            menace.deed(pos, pt, mv, danger.by_any, danger.cheaper[pt] >> to & 1 != 0, danger.attacks_dearer(pt, to), danger.gives_check(pt, to))
+        };
+        // Quiets so far that left a piece hanging, and those among the `quiets`.
+        let mut left_hanging = 0;
+        let mut excused = 0u64;
+        // The reply that refuted the last move, and how often running before.
+        let (mut reply, mut served) = (Move::NONE, 0);
         while let Some(mut mv) = picker.next(pos, self, Some(&at)) {
             while hear > 0
                 && picker.stage == ST_QUIET
@@ -4088,7 +4155,10 @@ impl Worker {
             // they say nothing about how good the quiets are.
             // (`f_a3_count_captures`: they do. After two of them a late quiet beats
             // alpha 0.6 times as often as others looked at as deep, after three 0.4.)
-            let count = seen as i32 - f_c_count_quiets() * (1 - f_a3_count_captures()) * n_noisies as i32;
+            // (`f_h3_count`: quiets that left a piece hanging do not.)
+            let count = seen as i32
+                - f_c_count_quiets() * (1 - f_a3_count_captures()) * n_noisies as i32
+                - f_h3_count() * left_hanging;
             // Further back there may be others that the histories praise.
             let more = f_p_count_each() != 0 && count < 2 * few;
             let praised = f_p_count_good() | f_p_count_each() != 0
@@ -4118,14 +4188,29 @@ impl Worker {
             // rule lets them pass. (The count of quiets ends them all.)
             let checks_left = f_r2_futile_checks() != 0 && ended == HOPELESS;
             let barred = ended != 0 && !(checks_left && at.danger.gives_check(type_of(pos.piece_on(mv.from())), mv.to()));
+            // Past the count, quiets that answer a threat or make one are
+            // searched all the same.
+            let mut known_deed = NO_DEED;
+            let within = f_h3_in() != 0
+                && quiet
+                && !in_check
+                && ended == 0
+                && prunable
+                && best_score > -MATE_IN_MAX
+                && (few + 1..=3 * few).contains(&count);
+            if within {
+                known_deed = ask_deed(&mut menace, mv);
+            }
+            let praised = praised || within && known_deed & (ANSWERS | STRIKES) != 0;
+            let more = more || within;
             if quiet && (barred || count > few && !praised) && prunable && best_score > -MATE_IN_MAX {
                 if !asks || !glances && in_vain >= CALL_TRIES {
                     left_out = true;
                     picker.skip_quiets = if checks_left { count > few && !more } else { ended != 0 || !more };
-                    asked += checks_left as usize;
+                    asked += (checks_left || threats || within) as usize;
                     continue;
                 }
-                if ended != 0 {
+                if ended != 0 || threats || within {
                     asked += 1;
                 } else if !more {
                     ended = LATE;
@@ -4152,6 +4237,12 @@ impl Worker {
                 return beta;
             }
             let pt = type_of(pos.piece_on(mv.from()));
+            // What a quiet move does about the threats of either side.
+            let mut deed = 0;
+            if minding() && quiet && !in_check {
+                deed = if known_deed != NO_DEED { known_deed } else { ask_deed(&mut menace, mv) };
+                left_hanging += (deed & LEAVES != 0) as i32;
+            }
             // Four late quiets in a row left the evaluation 128 below alpha. By our
             // counts the next one then beats alpha in 1 to 3 of 1,000 cases near the
             // leaves and in 1 of 2,000 or fewer from depth 9 on, where no count ends them.
@@ -4307,6 +4398,11 @@ impl Worker {
                         loss = if point { loss * 2 } else { loss * 3 / 4 };
                     }
                     if rule == 0 && near && !pos.see_ge(mv, -loss) {
+                        rule = LOSES;
+                    }
+                    // It leaves a piece hanging for nothing: near the leaves such
+                    // a move is searched in vain.
+                    if f_h3_out() != 0 && rule == 0 && deed & LEAVES != 0 && reach <= 4 * PLY {
                         rule = LOSES;
                     }
                 } else {
@@ -4531,6 +4627,38 @@ impl Worker {
                     spared += PLY / 2 * (one && two) as i32;
                     // Not touched after the last move alone says nearly as much.
                     spared += PLY / 2 * (f_a3_unseen_more() != 0 && one) as i32;
+                }
+                // What the move does about the threats of either side.
+                if !root && deed & LEAVES != 0 {
+                    spared += PLY * f_h3_leaves();
+                }
+                if deed & ANSWERS != 0 {
+                    spared -= PLY / 2 * f_h3_answers();
+                }
+                if deed & STRIKES != 0 {
+                    spared -= PLY / 2 * f_h3_strikes();
+                }
+                if f_h3_gives() != 0 && quiet && !root && !in_check && !next.in_check() && !pos.see_ge(mv, 0) {
+                    spared += PLY * 3 / 4;
+                }
+                if f_h3_capture() != 0 && !quiet && !root && !in_check && !next.in_check() {
+                    let menace = menace.get_or_insert_with(|| Menace::new(pos, at.danger.by_any, at.danger.threatened));
+                    let deed = menace.capture(pos, mv);
+                    if deed == LEAVES {
+                        spared += PLY * 3 / 4;
+                    } else if deed == ANSWERS && pos.see_ge(mv, 0) {
+                        spared -= PLY / 2;
+                    }
+                }
+                if f_h3_passed() != 0 && stung && (!quiet || threat.is_none() || next.in_check() || meets(pos, mv, threat)) {
+                    spared -= PLY * 3 / 4;
+                }
+                if f_h3_same_reply() != 0 && served > 0 && !next.in_check() {
+                    if meets(pos, mv, reply) || mv.to() == reply.from() {
+                        spared -= PLY / 4;
+                    } else if deed & STRIKES == 0 {
+                        spared += if served > 2 { PLY / 2 } else { PLY / 4 };
+                    }
                 }
                 // (By now the quiets are in the list too.)
                 if f_s_choices() != 0 && !in_check && picker.stage >= ST_QUIET {
@@ -5047,6 +5175,14 @@ impl Worker {
                     answer = e.mv;
                     remedy = 1 + next.piece_on(e.mv.from()) * 64 + e.mv.to();
                 }
+                if f_h3_same_reply() != 0
+                    && let Some(e) = self.probe(&next, ply + 1)
+                    && e.bound & BOUND_LOWER != 0
+                    && !e.mv.is_none()
+                {
+                    served = if e.mv == reply { served + 1 } else { 0 };
+                    reply = e.mv;
+                }
                 // The reply that refuted it took a piece that had stood
                 // there before.
                 if f_o_answer() | f_o_answer_hit() != 0
@@ -5061,6 +5197,9 @@ impl Worker {
                 if quiet && n_quiets < quiets.len() {
                     if f_x_praise() != 0 {
                         near_misses |= (looked_twice as u64) << n_quiets;
+                    }
+                    if f_h3_blame() != 0 {
+                        excused |= ((deed & LEAVES != 0) as u64) << n_quiets;
                     }
                     quiets[n_quiets] = mv;
                     looks[n_quiets] = looked;
@@ -5209,7 +5348,7 @@ impl Worker {
                     } else {
                         malus * 3 / 4
                     };
-                    if near_misses >> i & 1 == 0 {
+                    if near_misses >> i & 1 == 0 && excused >> i & 1 == 0 {
                         self.learn_quiet(pos, q, &at, -malus);
                     }
                 }

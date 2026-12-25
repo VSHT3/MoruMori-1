@@ -41,6 +41,11 @@ Where that has been mended since, a third part names a switch that only the
 mended builds have: then it holds for the earlier runs alone, and a set may
 take both once the last run given knows it.
 
+The rules chosen by one night are part of the engine in the next and no switch
+there any more: --fixed names them, and a switch that only the runs with them
+know. There they count as on for both sides (or off beside what silences them),
+the best set keeps them, and its worth is given over them.
+
 What a switch costs or gains in speed is measured with its code still in place.
 An old rule that is switched off frees more once it is deleted (--freed: percent
 of the speed).
@@ -51,8 +56,8 @@ number for all switches that the games choose. It has the weight it earns.
 
 Several runs are fitted together. In those of a shorter clock or of another
 company every b_i may be off by some d_i ~ N(0, D^2), D again chosen by the
-games, so that they count for what they foretell of the last run at the longest
-clock. All worths are given for that one.
+games, so that they count for what they foretell of the last run given. All
+worths are given for that one, its clock and its company.
 
 Both sides of a pair are the same program at one node rate, so the games do not
 charge a switch for the time it takes. The speed of each side is therefore
@@ -349,8 +354,9 @@ def judge(plus, minus, shares, y, earlier, cost, exam=0, most=MOST, silent=()):
     return dict(x=x, y=y, share=share, b=b, se=se, left=left, z=z, belief=belief, on=on, cost=cost)
 
 
-def read(sources):
-    """Rows of all chains. A run may know switches that an earlier one did not have yet: those were off."""
+def read(sources, fixed=(), since=""):
+    """Rows of all chains. A run may know switches that an earlier one did not have yet: those were off.
+    `fixed`: switches that are on in every build that knows the switch `since`."""
     files, heads, rows = [], [], []
     with tempfile.TemporaryDirectory() as tmp:
         for source in sources:
@@ -368,17 +374,20 @@ def read(sources):
     for chain, (head, text) in enumerate(zip(heads, texts)):
         place = {n: i for i, n in enumerate(head["names"])}
         q = head["flip"]
-        company = tuple(0 if n in head["out_of_play"] or n not in place else q / 2 + (1 - q) * (n in head["on"]) for n in names)
+        # What is no switch there.
+        there = {n: int(n in fixed and since in place) for n in names if n not in place}
+        company = tuple(there[n] if n in there else 0 if n in head["out_of_play"] else q / 2 + (1 - q) * (n in head["on"]) for n in names)
         for line in text[1:]:
             k, opening, plus, minus, *rest = json.loads(line)
-            plus, minus = ("".join(bits[place[n]] if n in place else "0" for n in names) for bits in (plus, minus))
+            plus, minus = ("".join(bits[place[n]] if n in place else str(there[n]) for n in names) for bits in (plus, minus))
             rows.append([chain, k, opening, plus, minus, *rest, float(head["tc"].split("+")[0]), company])
     return names, heads[0]["node_time"] == 0, rows, heads
 
 
 def analyse(a):
     import numpy as np
-    names, real, rows, heads = read(a.sources)
+    fixed, since = a.fixed.split(":") if a.fixed else ("", "")
+    names, real, rows, heads = read(a.sources, fixed.split(","), since)
     chains = len(heads)
     plus, minus = (np.array([[int(c) for c in r[side]] for r in rows]) for side in (3, 4))
     shares = np.array([r[11] for r in rows], float)
@@ -404,11 +413,11 @@ def analyse(a):
     freed = dict(text.split("=") for text in a.freed.split(",") if text)
     clock = np.array([r[10] for r in rows])
     # The real clock has charged it in the games.
-    price = speed_elo(clock.max())
+    price = speed_elo(clock[-1])
     speed = -price * (slower + np.array([float(freed.get(n, 0)) / 100 for n in names])) * (not real)
     shares = shares[:, played]
-    # Worths are those at the longest clock, in the company of its last run.
-    earlier = (clock < clock.max()) | (shares != shares[clock == clock.max()][-1]).any(1)
+    # Worths are those of the last run, at its clock and in its company.
+    earlier = (clock != clock[-1]) | (shares != shares[-1]).any(1)
     exam = np.zeros(k)
     if a.exam:
         said = dict(line.split()[:2] for line in open(a.exam) if line.startswith("f_"))
@@ -419,6 +428,11 @@ def analyse(a):
     asked = found["cost"] - speed
     share = found["share"]
     b, se, belief, on = found["b"], found["se"], found["belief"], found["on"]
+    base = np.isin(names, fixed.split(","))
+    for one, others in silent:
+        # Beside what silences it, a fixed rule has no say.
+        base[others] &= not on[one]
+    on, base = on | base, np.isin(names, fixed.split(","))
     print("; ".join(f"{(clock == c).sum()} pairs at {c:g} s" for c in sorted(set(clock))))
     counts = [int((result == v).sum()) for v in (-2, -1, 0, 1, 2)]
     print(f"{n} pairs of {chains} chains, {k} switches; pairs by wins - losses {counts}, "
@@ -484,6 +498,11 @@ def analyse(a):
               f"{m - charge + 1.96 * sd:+.1f} (measured effects added up: {b @ chosen:+.1f}; speed taken off: {charge:.1f})")
         print("  " + " ".join(f"{n}=1" for n, v in zip(names, chosen) if v))
     show(f"Best set, each switch asked for more than {a.least} Elo", on)
+    if base.any():
+        m, sd = belief.of(gain_row(on, share) - gain_row(base, share))
+        m -= speed @ (1 * on - base)
+        print(f"\nThe best set over the {base.sum()} that are fixed: {(on & ~base).sum()} switches more, {(base & ~on).sum()} replaced, "
+              f"{m:+.1f} Elo, 95% {m - 1.96 * sd:+.1f} to {m + 1.96 * sd:+.1f}")
     sure = np.array([t[0] - speed[i] > asked[i] and t[0] > 1.645 * t[1] for i, t in enumerate(table)])
     show("Only those with P > 0.95", sure)
     if a.plan:
@@ -575,6 +594,7 @@ def main():
     n.add_argument("--silences", action="append", default=[], metavar="ONE:OTHERS[:SINCE]",
                    help="where ONE is on, the OTHERS do nothing; with SINCE only in runs that do not know that switch yet")
     n.add_argument("--freed", default="", metavar="NAME=PERCENT,...", help="speed that deleting the old rule gives beyond what the games show")
+    n.add_argument("--fixed", default="", metavar="NAMES:SINCE", help="switches that are part of the engine in the runs that know the switch SINCE")
     n.add_argument("--exam", help="a forecast for the switches: lines of name and figure, larger is better")
     n.add_argument("--plan", help="write what a second run needs: the set, and the switches to leave out of play")
     s = sub.add_parser("simulate")

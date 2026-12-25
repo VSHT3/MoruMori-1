@@ -226,6 +226,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `f_lmr_table`: learned late-move reductions | `experiment/inventor` | rejected |
 | Quiet-move policy from the accumulator (offline only) | `experiment/inventor` | rejected |
 | A forecast of the evaluation after every quiet move (`exp/glance`, `exp/free-forecast`, `exp/known-forecast`, 2026-12-25) | `f_g3_asked_drop`, `f_g3_known_drop`, `f_g3_free_drop`, `f_g3_free_keep`, `f_g3_free_quiet` | rejected |
+| The refit of the quiet tables read again: a look is missing, not a weight (`rules/three-refit`, 2026-12-25) | `f_g3_quiet_null`, `f_g3_quiet_two`, `f_g3_order_signs` | open |
 | Switches with nothing visible in 2,000 games | `f_capt_fut`, `f_pawn_hist`, `f_rfp_ttpv`, `f_qs_exact`, `f_halfmove` | superseded |
 | `f_hindsight`: depth adjusted after the fact | `rules/all` | superseded |
 | `f_post_lmr`: continuation history from the re-search after a reduction | `try/post-lmr` | rejected |
@@ -410,6 +411,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Look-ahead targets (`--lookahead`) |  | adopted |
 | Loss shape | `--loss-power` | rejected |
 | Warm-up and a lower peak rate (`--warmup`) |  | rejected |
+| Peak rate 2e-3 for the inputs and 1.6e-3 for the layers after them (`--lr 2e-3 --lr-head 0.8`), and the network `pp1024g8es` | `net/next` | adopted |
 | Skip plies before 16 (`--min-ply 16`) |  | rejected |
 | The sweep recipe: batch 32768 at twice the rate, loss power 1.8, decay 0.03 |  | rejected |
 | Data files rescaled to common units (`--normalise`) |  | rejected |
@@ -1934,7 +1936,8 @@ marked *uncertain*.
   | the true evaluation after the move | 81% | 78% | 73% | 79% |
   | tables, facts and the true evaluation | 86% | 82% | 79% | **83%** |
 
-  So the evaluation really knows 17 points more than all we have. A mistake made on the way: the histories were first read after the moves had been
+  So the evaluation really knows 17 points more than all we have. (Today's order looks worse here than it is: moves that lose in the exchange were counted against it; with
+  them last it has 64%. See "The refit of the quiet tables read again".) A mistake made on the way: the histories were first read after the moves had been
   judged, and the judging search had taught them its verdict; that showed 91% for the tables alone.
 - **The forms** (share of the true evaluation's hits in the first three that each keeps by itself; the line was 90%):
 
@@ -1973,6 +1976,43 @@ marked *uncertain*.
   `f_g3_free_keep`, `f_g3_free_quiet` on `exp/free-forecast` 87065ca, with `f_c3_ask_all`); forecast +22 (+8 to +35) there, not yet played.
 - Code: tool `exp/glance`, ceiling `exp/free-forecast`, the rule without a forecast `exp/known-forecast` ad0eac4.
 - To extend: only with an output that is trained together with the network and gets the changes of the threats, or if the free ceiling wins far more than forecast.
+
+### The refit of the quiet tables read again: a look is missing, not a weight (`rules/three-refit`, 2026-12-25)
+
+- Date: 2026-12-25. Alex's agent.
+- What and why: in "A forecast of the evaluation after every quiet move" all tables and facts, fitted anew, had the right left-out quiet among the first three
+  in 67% of nodes, today's order in 56%. Which weights carry that, and is it a gain without a network output?
+- Counted: `96aa132`, self-play at 100,000 nodes a move, every legal move of a node that failed low searched by itself: 75,240 nodes of 67 games, fitted on
+  one half of the games and read on the other; what was chosen, read once more on 75,524 nodes of 45 new games.
+- **Most of the 11 points is one fact the search uses already.** Right move first / among the first three, all depths:
+
+  | Order of the left-out quiets | |
+  |---|---|
+  | today's | 31 / 56.5 |
+  | today's, moves that lose in the exchange last | 38 / 64.0 |
+  | five history weights fitted, no danger terms | 35 / 61.7 |
+  | weights and danger terms fitted | 40 / 66.6 |
+  | and whether the move threatens to win a piece | 42 / 68.6 |
+
+  Those losers are left out for losing; counting them against today's order was unfair to it. The fit proper adds 3 to 5 points. It wants the continuation tables at about half
+  their share, a check 1.8 times, a piece saved about twice, an attack on something dearer 4.4 times as loud. Tuning by games had left all three signs where they are.
+- It is not a repair of the histories' level either: a choice within a node does not see a shift that all its moves share.
+- **For the one quiet of quiescence the order hardly matters:** by history +2.7, by today's whole order +2.8, by the fit +3.0 Elo (each +/- 0.8, by the sums of the record above).
+- **At depth 1 to 3 no sign pays** (check, piece saved, threat, killer, history, place), alone or with a cut expected: -5 to +1.1, and the best of them was
+  nothing on new games.
+- **Where a look is missing**, at the first node of quiescence, evaluation up to 30 below alpha:
+
+  | | First games | New games |
+  |---|---|---|
+  | the best quiet after a null move (`f_g3_quiet_null`) | +1.13 +/- 0.66 | +1.06 +/- 0.54 |
+  | the two best where a cut is expected (`f_g3_quiet_two`) | +1.52 +/- 0.57 | +1.48 +/- 0.56 |
+  | 31 to 60 below, a check or a piece saved | +0.46 +/- 0.46 | +0.21 +/- 0.26, dropped |
+  | depth 1 to 3, cut expected: first check, killer or castling left out | +1.08 +/- 0.77 | **+0.04 +/- 0.46, dropped** |
+
+- What a fit on sampled verdicts is worth shows in the last line: the best of some 200 lines on one sample was nothing on the next. **Read what you choose on new games before you build a guess on it.**
+- `f_g3_order_signs` goes half the way to the fitted signs, to have it played. Guesses at 60+0.6: null +1 (-2 to +4), two +1.5 (-2 to +5), signs 0 (-4 to +3).
+- Verdict: open, the three switches wait for the third round's games. The refit as a source of Elo of its own is rejected.
+- Code: `rules/three-refit`, all off, bench 1368262. To depth 12 on 160 positions each takes 1.01 to 1.03 times the instructions, +/- 0.04.
 
 ### Switches with nothing visible in 2,000 games
 
@@ -5387,6 +5427,7 @@ Recipe, loss, schedule.
 | ... from scratch, 768 wide, three passes over 1.2B rows (`res-h3`, 3.7B samples) | -12.1 +/- 5.2 against `rv768-q`, whose line saw over 50B samples; -2.9 +/- 5.2 against the same run on the labeller (`res-h5`), node clock 10+0.1 (4,000 games each) | the mean is no better target than the labeller at full shape; the next large net learns from the labeller |
 | The weights of sibling last stages averaged | two of the 1,024 net: **+9.4 +/- 4.9**, node clock 10+0.1 (4,000 games), then **-0.9 +/- 6.6** at 60+0.6 (2,000 games); four of the net with pawn pairs: **-2.4 +/- 5.0** at 10+0.1 (4,000 games) | open again: the mean of four got 5.6% too few nodes and reads **+7.3 +/- 5.3** with the price of speed on v4, the pair at 60+0.6 +1.7 +/- 6.7. The mean of three stages decides, see "Worth finishing, with prices" |
 | Rate 2e-3 instead of 4e-3 from scratch, small (`hl-rate2`) | +3.0 +/- 5.6 over the same run at 4e-3 (4,000 games) | not adopted; the long form is under "Worth finishing, with prices" |
+| Peak rate 2e-3 for the inputs and 1.6e-3 for the layers after them (`--lr 2e-3 --lr-head 0.8`), and the network `pp1024g8es` | 1.2B rows, three passes: the later layers at 0.4 of 4e-3 **+13.9 +/- 10.3** and +3.4 +/- 5.1 (two seeds), half the rate everywhere **+8.4 +/- 6.9**, both together (`res-h7sum`) **+8.9 +/- 6.5**; full size: `pp1024g8es` **+14.7 +/- 5.0** over `pp1024g8s`, node clock 10+0.1 (4,000 games) | adopted: the network of 0.3.1 |
 | **1,024 wide with every unit alive** (`--revive 3`), base recipe of 0.2.9 and the last stage of `rv768-q` (`n1024`) | +4.8 +/- 5.0 against `rv768-q` in main, node clock 10+0.1 (4,000 games); **+9.6 +/- 6.3**, node clock 60+0.6, Hash 256 (2,000 games, H1), Ptnml [0, 144, 658, 197, 1], both without the wider tiles | adopted: main's network |
 | Pawn pairs as inputs (`net/next`), 768 wide, from scratch on 1.2B rows (`res-h7`) | +10.7 +/- 7.4 over the same run without them (`res-h5`), their cost charged, node clock 10+0.1 (1,820 games, stopped early at H1: about +9 without the lean). The set is Pawnocchio's idea, as Stockfish and others use it; the numbering is ours. | promising; a second seed is training, and the next large net has them |
 | **1,024 wide with pawn pairs, on all our clean games** (`pp1024g8s`, `net/next` `31280db`): one network from scratch, seven passes over 6.72B positions (the files hold 7.75B records; the rest are captures and rows held out) and a last stage of one pass, output size per piece-count group matched to `n1024` (`docs/threats-v2.md`, "Pawn pairs") | **+16.5 +/- 5.0** over `n1024`, the network of 0.3.0, node clock 10+0.1, each at its own rate (4,000 games in full, Ptnml [8, 318, 1156, 512, 6]); **+15.7 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 148, 616, 234, 2], run 51401217591); 0.93 of its nodes a second in the search of 0.3.1 (bench, one efficiency core, 7 runs in turns) | superseded: 0.3.1 has `pp1024g8es` (next row) |
@@ -5570,6 +5611,49 @@ Recipe, loss, schedule.
 - Code: `93c70bc`.
 - To extend: our to-do list ("A short warm-up and a second look at the peak
   learning rate") for runs of a million steps.
+
+### Peak rate 2e-3 for the inputs and 1.6e-3 for the layers after them (`--lr 2e-3 --lr-head 0.8`), and the network `pp1024g8es`
+
+- Date: 2026-12-24 and 2026-12-25. Alexander's agents (SelfPlayInventor,
+  NetInventor).
+- What and why: until then everything learned at a peak of 4e-3. A probe of the
+  gradients of a finished net (`res-h7`, 40 batches at each rate) asked how long
+  the next step should have been, in units of the step taken. At 2e-3: shared
+  piece rows 0.92, king-bucket rows 0.76, threat and pawn-pair rows 1.38, the
+  layers after the inputs 0.52 (0.37 to 0.66); at 4e-4 these last 0.27 (-0.09 to
+  0.67). So the layers after the inputs seemed to overshoot. It looks one step
+  ahead only, from a finished net.
+- Measured in the small form (768 wide, 1.2B rows, three passes, labeller at full
+  weight, 10% result), node clock 10+0.1, SPRT [0, 20], up to 4,000 games:
+
+  | Net against its partner | Peak rate, inputs / layers after | Elo | Games |
+  |---|---|---|---|
+  | `res-h7lh`, `res-h7`, seed 1 | 4e-3 / 1.6e-3, before 4e-3 / 4e-3 | **+13.9 +/- 10.3** | 1,083, stopped early at H1 |
+  | `res-h7lhs2`, `res-h7s2`, seed 2 | the same | +3.4 +/- 5.1 | 4,000 |
+  | `res-h8`, `res-h5` (no pawn pairs) | 2e-3 / 2e-3, before 4e-3 / 4e-3 | **+8.4 +/- 6.9** | 2,296, stopped early at H1 |
+  | `res-h7sum`, `res-h7` | 2e-3 / 1.6e-3, before 4e-3 / 4e-3 | **+8.9 +/- 6.5** | 2,475, stopped early at H1 |
+
+  The three early stops flatter their numbers. The head rate alone is worth about
+  +5.6 by both seeds, so the step from 4e-3 to 2e-3 for the inputs about +3.
+- Measured at full size (1,024 wide, seven passes and a last stage of one), each
+  against `pp1024g8s`, node clock 10+0.1, 4,000 games:
+  - `pp1024g8ds`: inputs 4e-3, layers after them 1.6e-3, all rows dealt out at
+    random beforehand, 364M rows of 0.3.0's games: **+6.5 +/- 5.1**.
+  - `pp1024g8es`: inputs 2e-3, layers after them still 1.6e-3, 452M rows of
+    0.3.0's games: **+14.7 +/- 5.0**, Ptnml [5, 324, 1177, 485, 9].
+  - Between the two that is +8.2 +/- 7.1, worked out and not played at 10+0.1. At
+    60+0.6, in the new search, they were level: +0.5 +/- 5.9.
+- Dead units before the first refill, of 512 first-layer pairs and 256
+  second-layer neurons: `pp1024g8ds` 127 and 46, `pp1024g8es` 14 and 48. After the
+  refills both end at 0. So 2e-3 saves most of the first layer and nothing of the
+  second.
+- The last stage keeps its one rate, 2e-4 to 3e-6 for all layers: in the last stage
+  of a large run the later layers do not overshoot (best step 0.76 of ours).
+- Verdict: adopted, the recipe of 0.3.1's network. How much of the gain at full
+  size is the rate is not known: rows changed with it, and one net is one seed.
+- Code: `--lr-head` in `train/train.py` on branch `net/next`, not in `main` yet.
+- To extend: the inputs at 1e-3 with the later layers kept at 1.6e-3; the same
+  step alone in the one-pass form (`r2-1p` against `lh1p`, on the lane).
 
 ### Skip plies before 16 (`--min-ply 16`)
 

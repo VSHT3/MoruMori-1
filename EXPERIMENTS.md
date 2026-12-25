@@ -454,6 +454,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A loss that asks for what lasts through a game: dead in both directions (2026-12-25) |  | rejected |
 | Hindsight teachers (2026-12-22) |  | rejected |
 | The weights of sibling last stages averaged (2026-12-23) |  | open |
+| Four changes of target or rows in the clean small form, one seed each (2026-12-25) | `exp/train-ideas`, `--inside`, `--fate` | adopted |
 | Rows dealt out at random, newer games, and the inputs at half the rate: `pp1024g8ds` and `pp1024g8es` (2026-12-25) |  | adopted |
 
 **Data generation**
@@ -5710,6 +5711,7 @@ Recipe, loss, schedule.
 | The weights of sibling last stages averaged | two of the 1,024 net: **+9.4 +/- 4.9**, node clock 10+0.1 (4,000 games), then **-0.9 +/- 6.6** at 60+0.6 (2,000 games); four of the net with pawn pairs: **-2.4 +/- 5.0** at 10+0.1 (4,000 games) | open again: the mean of four got 5.6% too few nodes and reads **+7.3 +/- 5.3** with the price of speed on v4, the pair at 60+0.6 +1.7 +/- 6.7. The mean of three stages decides, see "Worth finishing, with prices" |
 | Rate 2e-3 instead of 4e-3 from scratch, small (`hl-rate2`) | +3.0 +/- 5.6 over the same run at 4e-3 (4,000 games) | not adopted; the long form is under "Worth finishing, with prices" |
 | Peak rate 2e-3 for the inputs and 1.6e-3 for the layers after them (`--lr 2e-3 --lr-head 0.8`), and the network `pp1024g8es` | 1.2B rows, three passes: the later layers at 0.4 of 4e-3 **+13.9 +/- 10.3** and +3.4 +/- 5.1 (two seeds), half the rate everywhere **+8.4 +/- 6.9**, both together (`res-h7sum`) **+8.9 +/- 6.5**; full size: `pp1024g8es` **+14.7 +/- 5.0** over `pp1024g8s`, node clock 10+0.1 (4,000 games) | adopted: the network of 0.3.1 |
+| Four changes of target or rows in the clean small form, one seed each (2026-12-25) | against `res-h7sum`, node clock 10+0.1: a third of the rows from 0.3.0's games (`res-h7new`) **+13.3 +/- 9.7** (1,075 games, H1); loss scale 200 with late results (`res-h7pack`) -2.3 +/- 8.2 (1,395 games, H0); half the target from a council of the net's equals (`res-h7eqhalf`) **-12.1 +/- 5.0** (4,000 games); which men will be captured, asked while training (`res-h7fate`) **-95.2 +/- 11.4** (959 games, H0) | new rows adopted for the next full run; the other three rejected |
 | **1,024 wide with every unit alive** (`--revive 3`), base recipe of 0.2.9 and the last stage of `rv768-q` (`n1024`) | +4.8 +/- 5.0 against `rv768-q` in main, node clock 10+0.1 (4,000 games); **+9.6 +/- 6.3**, node clock 60+0.6, Hash 256 (2,000 games, H1), Ptnml [0, 144, 658, 197, 1], both without the wider tiles | adopted: main's network |
 | Pawn pairs as inputs (`net/next`), 768 wide, from scratch on 1.2B rows (`res-h7`) | +10.7 +/- 7.4 over the same run without them (`res-h5`), their cost charged, node clock 10+0.1 (1,820 games, stopped early at H1: about +9 without the lean). The set is Pawnocchio's idea, as Stockfish and others use it; the numbering is ours. | promising; a second seed is training, and the next large net has them |
 | **1,024 wide with pawn pairs, on all our clean games** (`pp1024g8s`, `net/next` `31280db`): one network from scratch, seven passes over 6.72B positions (the files hold 7.75B records; the rest are captures and rows held out) and a last stage of one pass, output size per piece-count group matched to `n1024` (`docs/threats-v2.md`, "Pawn pairs") | **+16.5 +/- 5.0** over `n1024`, the network of 0.3.0, node clock 10+0.1, each at its own rate (4,000 games in full, Ptnml [8, 318, 1156, 512, 6]); **+15.7 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 148, 616, 234, 2], run 51401217591); 0.93 of its nodes a second in the search of 0.3.1 (bench, one efficiency core, 7 runs in turns) | superseded: 0.3.1 has `pp1024g8es` (next row) |
@@ -7413,6 +7415,51 @@ Recipe, loss, schedule.
 - Verdict: open again, neither closed nor accepted. The mean of three last stages of
   `pp1024g8e` against the run's own net decides, 4,000 games at 10+0.1 with `0 10`;
   below +2 it is closed for good, and at 60+0.6 it must not end below zero.
+
+### Four changes of target or rows in the clean small form, one seed each (2026-12-25)
+
+- Date: 2026-12-24 to 2026-12-25. Alexander's agents (SelfPlayInventor). Ideas:
+  StudentMind (the council of equals), RecipeLead (the package), TrainInventor of
+  Damián's side (the captures).
+- The form: `res-h7sum`'s, 768 wide with pawn pairs, 225,493 steps, three looks at
+  each of 1.23 billion positions, inputs at 2e-3 and the layers after them at
+  1.6e-3, seed 1. One thing differs in each. All play `res-h7sum`, node clock
+  10+0.1.
+
+  | Net | What differs | Written before | Played | Ptnml |
+  |---|---|---|---|---|
+  | `res-h7new` | a third of the old rows replaced by all 452M rows of 0.3.0's games: 35% of the rows for none | +5 (-5 to +14) | **+13.3 +/- 9.7**, 1,075 games, stopped early at H1 | [1, 91, 312, 130, 2] |
+  | `res-h7pack` | loss scale 200 with sparsity 0.019, result weight 0.1 to 0.4 over the last third | +3 (-7 to +12) | -2.3 +/- 8.2, 1,395 games, stopped early at H0 | [1, 137, 432, 120, 5] |
+  | `res-h7eqhalf` | the target is half the look-ahead score, half the mean answer of five nets of this very form; no result, no labeller | +5 (-6 to +15), StudentMind +9 (-3 to +20) | **-12.1 +/- 5.0**, 4,000 games in full | [10, 473, 1172, 336, 9] |
+  | `res-h7fate` | `--fate 1`: the products must also tell, through a layer of their own, which men are captured within the next 16 records | +2 (-9 to +13), its author +3 (-9 to +16) | **-95.2 +/- 11.4**, 959 games, stopped early at H0 | [27, 222, 204, 22, 0] |
+
+- **New rows:** the same number of steps and looks, so it is not more data but newer
+  games. The number leans high, for it stopped early. The next full run gives a
+  third of its looks to games of 0.3.0 and 0.3.1.
+- **The package** had read +4.4 +/- 4.9 over four pairs at one look and 5+0.05. At
+  three looks and 10+0.1 nothing of it is left. It stayed out of the full run.
+- **The council of equals** was the best target in a lab of small nets, judged by two
+  rulers. In games it lost. The arm changes three things at once against the
+  ordinary target: the council comes in, the labeller and the results go out. So it
+  says that this target is worse, not which part is to blame. A full run cannot have
+  a council of nets that saw more than the pupil will, so councils are closed for it.
+- **The captures** did real harm, it is no fault of the trainer: the net ends 17%
+  further from the labeller than `res-h7sum` (squared error 0.003840 against
+  0.003285), though the extra question stops at 90% of the steps. And it hardly
+  learned the answer: cross-entropy a man 0.383 early in the run, 0.375 at the end.
+  44% of its first layer's blocks are not zero (30% in `res-h7sum`), which cost 2% of
+  the speed in games. The run was stopped once and resumed from its checkpoint; a
+  resumed run was tested to train as an unbroken one. A third of the weight and
+  the labeller's answer in its 33 parts (`--inside`) were built and not trained.
+- With `--fate 1` a step took 18% longer on the training card, with `--inside` 12%.
+- Verdict: newer rows adopted for the next full run; the package, the council of
+  equals and the captures rejected.
+- Limits: one seed each. Two nets of one recipe differ by some 4 Elo, so
+  `res-h7pack` could be worth a few Elo either way.
+- Code: `--fate`, `--inside` and `shuffle.py --fates` on branch `exp/train-ideas`
+  (`1221ad4`), not in `main`.
+- To extend: how many new rows, which RecipeLead's shares of none, a third, two
+  thirds and all are playing out.
 
 ### Rows dealt out at random, newer games, and the inputs at half the rate: `pp1024g8ds` and `pp1024g8es` (2026-12-25)
 

@@ -2339,12 +2339,15 @@ impl Worker {
                     if f_k_worth() != 0 && !(80.0..=920.0).contains(&now) {
                         scale *= 0.5;
                     }
+                    // With moves to go these two only shorten a search: more
+                    // would be taken from the last moves before the control.
+                    let most = if limits.movestogo.is_some() { 1.0 } else { f64::INFINITY };
                     if f_k_lead() != 0 {
-                        scale *= if led_from * 10 <= self.nodes { 0.75 } else { 1.1 };
+                        scale *= if led_from * 10 <= self.nodes { 0.75 } else { most.min(1.1) };
                     }
                     if f_k_steep() != 0 {
                         // 0.45 is the usual distance of the share from its zero point.
-                        scale *= 1.1 * ((tm_share() as f64 / 100.0 - frac) / 0.45).powf(0.4);
+                        scale *= most.min(1.1 * ((tm_share() as f64 / 100.0 - frac) / 0.45).powf(0.4));
                     }
                     if f_k_rival() != 0 {
                         let other = legal.as_slice().iter().filter(|&&m| m != result.best);

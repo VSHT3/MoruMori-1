@@ -1106,15 +1106,17 @@ params! {
     f_r3_high_ends = 0, 0, 1;
     // A search begins two plies below the depth the hash table still holds for its
     // root, not at one: the iterations left out took 13 to 15% of the nodes.
+    // (Like idea: Crafty.)
     f_r3_resume = 0, 0, 1;
     // The second place at the root, which is never reduced, goes to the move that
     // took the most nodes beside the best one: in 57% of the changes it is the next
     // best, the move that stands second today in 32 to 35%. (Goes before the move
     // of `f_rroot_displaced` and its repair, the next best in 39 to 47%.)
+    // (Like idea: Coda, Caissa.)
     f_r3_rival = 0, 0, 1;
     // A late root move gets a fifth of a ply back for every doubling of its share
     // of the nodes above 1/128: with the share doubles the chance that it is the
-    // next best, from 0.1 to 13%. Below 1/256 all are alike and lose two fifths.
+    // next best, from 0.1 to 13%. At 1/256 it loses a fifth, from 1/512 down two.
     // (`f_r_contested` knows one step, `f_n_root_effort` orders the quiets.)
     f_r3_by_effort = 0, 0, 1;
     // The first root move has just come out below the window: the late ones of the
@@ -1124,6 +1126,7 @@ params! {
     // Late root moves get half a ply back in the iteration after one that met a
     // score below its window (one in five to eight): the best move changes in 6 to
     // 7% of these, else in 2 to 5%. (`f_r_rescue` helps within the iteration.)
+    // (Like idea: RubiChess.)
     f_r3_aftermath = 0, 0, 1;
     // A best root move that has stood for eight iterations is searched a ply less
     // deep and the others as before: half of all nodes go to it there, and only
@@ -1136,10 +1139,12 @@ params! {
     // The half-width of the first window follows the score: 4 centipawns and the
     // mean of its last four changes, for 9. That holds 68 to 83% of the next
     // scores, today's 70 to 86%, with a window that is narrower on the whole.
+    // (Like idea: Stockfish of 2010, Reckless, Cinder.)
     f_r3_width = 0, 0, 1;
     // The look after a score below the window is a ply shallower, as the one after
     // a score above it is today: those looks cost 13 to 21% of all nodes, 1.4 to
     // 1.8 times as much a case, and in 60 to 63% the score comes back.
+    // (Like idea: Reckless, Cinder, Pawnocchio.)
     f_r3_low_shallow = 0, 0, 1;
     // A root move that is about to take over is searched a ply deeper before it
     // does: 11 to 18% of new best moves are gone again an iteration later.
@@ -1158,6 +1163,7 @@ params! {
     // Clock: a score that is the same after six iterations wins 42% less time than
     // one that moved by a centipawn: 13 to 16% of the searches, 5 to 7% of the
     // time, and three times the nodes changed the move in 2 of 134.
+    // (Like idea: Alexandria, Reckless, Quanticade, Hobbes, Pawnocchio, Starzix.)
     f_r3_still = 0, 0, 1;
 }
 

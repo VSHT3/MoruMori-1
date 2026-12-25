@@ -469,6 +469,13 @@ pub struct Worker {
     leader_fell: bool,
     /// The iteration before this one met a score below its window.
     fell_before: bool,
+    /// The best root move when this iteration began (`f_r3_stands`).
+    stood: Move,
+    /// One line is wanted and its score is no label: an iteration may end
+    /// with a bound (`f_r3_high_ends`, `f_r3_stop_high`).
+    bound_will_do: bool,
+    /// The time was up at a score above the window (`f_r3_stop_high`).
+    over: bool,
     /// The last iteration ended with a score above its window (`f_r3_high_ends`).
     open_above: bool,
     /// The last iteration met its score in the first window (`f_r3_stride`).
@@ -1636,6 +1643,9 @@ impl Worker {
             rival: Move::NONE,
             leader_fell: false,
             fell_before: false,
+            stood: Move::NONE,
+            bound_will_do: false,
+            over: false,
             open_above: false,
             one_look: false,
             drift: 0,
@@ -3735,7 +3745,8 @@ impl Worker {
             // another one beats it, not what it is worth to the centipawn.
             if f_r3_stands() | f_r3_last_asks() != 0 && root && !partial && seen == 1 && depth >= 8 && mv == self.root_best {
                 let late = f_r3_last_asks() != 0 && self.target_ms != f64::MAX && self.spent_ms() as f64 >= 0.7 * self.target_ms;
-                new_depth -= (f_r3_stands() != 0 && self.calm >= 8 || late) as i32;
+                // (Not one that has only just come in, in the look before.)
+                new_depth -= (f_r3_stands() != 0 && self.calm >= 8 && mv == self.stood || late) as i32;
             }
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
@@ -4378,6 +4389,7 @@ impl Worker {
     fn aspire(&mut self, pos: &Position, depth: i32, guess: i32, first: Move) -> i32 {
         self.seldepth = 0;
         self.root_best = first;
+        self.stood = first;
         if !self.barred.is_empty() {
             self.first = first;
             self.stack[SS].former_pv = true;
@@ -4393,13 +4405,12 @@ impl Worker {
         if depth >= 4 {
             delta += guess * guess / 16000;
             if f_r3_width() != 0 && depth >= 8 && self.barred.is_empty() {
-                delta += self.drift.min(64) / 4 - 5;
+                delta = (delta + self.drift.min(64) / 4 - 5).max(3);
             }
             alpha = (guess - delta).max(-INF);
             beta = (guess + delta).min(INF);
         }
         let mut reduction = 0;
-        self.fell_before = self.root_fell;
         self.root_fell = false;
         self.one_look = true;
         loop {
@@ -4418,6 +4429,7 @@ impl Worker {
             } else if v >= beta {
                 if f_r3_high_ends() | f_r3_stop_high() != 0
                     && depth >= 8
+                    && self.bound_will_do
                     && self.barred.is_empty()
                     && self.root_best == first
                     && v.abs() < MATE_IN_MAX
@@ -4427,7 +4439,9 @@ impl Worker {
                     // time is up, and the rest would hardly change the answer.
                     let ends = f_r3_high_ends() != 0 && !self.open_above;
                     if ends || f_r3_stop_high() != 0 && self.target_ms != f64::MAX && self.spent_ms() as f64 >= self.target_ms {
-                        (self.open_above, self.one_look) = (ends, false);
+                        // (The clock rule would give this risen score more time.)
+                        self.over = !ends;
+                        (self.open_above, self.one_look) = (true, false);
                         self.calm += 1;
                         return v;
                     }
@@ -4632,6 +4646,7 @@ impl Worker {
         let mut begin = 1;
         if f_r3_resume() != 0
             && wanted == 1
+            && legal.len > 1
             && self.barred.is_empty()
             && let Some(e) = self.probe(pos, 0)
             && e.depth >= 8
@@ -4648,6 +4663,13 @@ impl Worker {
         let resumed = result.score;
         // One iteration is to be left out (`f_r3_stride`).
         let mut stride = false;
+        // The iteration before met a score below its window (`f_r3_aftermath`).
+        let mut fell = false;
+        // Another line or a label for training needs the score itself.
+        self.bound_will_do = wanted == 1 && limits.soft_nodes.is_none();
+        self.over = false;
+        // Iterations of this search on end that came to the same score.
+        let (mut same, mut last) = (0, None);
         let mut last_scores = [resumed; 5];
 
         for depth in begin..=max_depth {
@@ -4658,7 +4680,7 @@ impl Worker {
             }
             self.root_depth = depth;
             if f_r3_rival() != 0 {
-                let others = legal.as_slice().iter().copied().filter(|&m| m != result.best && self.root_nodes[m.from_to()] > 0);
+                let others = legal.as_slice().iter().copied().filter(|&m| m.from_to() != result.best.from_to() && self.root_nodes[m.from_to()] > 0);
                 self.rival = others.max_by_key(|m| self.root_nodes[m.from_to()]).unwrap_or(Move::NONE);
             }
             if f_g_low() != 0 {
@@ -4668,7 +4690,10 @@ impl Worker {
             }
             // An eighth of the root score, at most twelve centipawns.
             self.draw = -(result.score / 8).clamp(-12, 12);
+            // (Not in `aspire`, which searches further lines too.)
+            self.fell_before = fell;
             let score = self.aspire(pos, depth, result.score, result.best);
+            fell = self.root_fell;
             debug_assert_eq!(self.keys.len(), game_len);
             // A partly searched iteration still counts if it found a new best move.
             result.best = self.root_best;
@@ -4763,13 +4788,15 @@ impl Worker {
                     }
                     expected[depth as usize % TRAVEL] = now;
                     let (lo, hi) = expected.iter().fold((now, now), |(lo, hi), &e| (lo.min(e), hi.max(e)));
-                    // (`f_r3_still`: not even that, where the score is the same.)
-                    let least = if f_r3_still() != 0 && hi == lo { 1.0 } else { 3.0 };
+                    // (`f_r3_still`: not even that, where the score is the same.
+                    // Iterations left out are not seen to be the same.)
+                    same = if last.replace(score) == Some(score) { same + 1 } else { 1 };
+                    let least = if f_r3_still() != 0 && hi == lo && same >= TRAVEL { 1.0 } else { 3.0 };
                     let scale = (tm_share() as f64 / 100.0 - frac)
                         * (tm_travel() as f64 / 1000.0)
                         * (hi - lo).max(least).sqrt();
                     self.target_ms = if self.held.is_none() { soft_ms as f64 * scale } else { f64::MAX };
-                    if self.time_is_up(soft_ms as f64 * scale) {
+                    if self.time_is_up(soft_ms as f64 * scale) || self.over {
                         break;
                     }
                 }

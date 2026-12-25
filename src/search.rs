@@ -380,27 +380,19 @@ struct Stack {
     former_pv: bool,
     /// Row of the pawn history for the moves of this node.
     pawns: usize,
+    /// Our pieces that something cheaper attacked before the move at this ply
+    /// (`f_h3_lead_prey` and `f_h3_lead_hung` only).
+    menaced: u64,
     /// What the histories said of the move at this ply (`f_x_surprise`).
     history: i32,
     /// The quiet hash move of this node, for `f_o_unplayed`.
     wanted: Move,
-}
-
-/// What only rules of the third round leave for other plies: beside the stack, whose
-/// size costs speed.
-#[derive(Clone, Copy)]
-struct Note {
-    /// Our pieces that something cheaper attacked before the move at this ply
-    /// (`f_h3_lead_prey` and `f_h3_lead_hung`).
-    menaced: u64,
     /// Number of the move that made this node fail high (`f_d3_hard_won`).
     refuted_at: i32,
     /// The path from the root to this node is that of the last finished
     /// iteration's line (`f_d3_choice`).
     with_line: bool,
 }
-
-const NOTES: [Note; MAX_PLY + SS + 4] = [Note { menaced: 0, refuted_at: 0, with_line: false }; MAX_PLY + SS + 4];
 
 const EMPTY_STACK: Stack = Stack {
     static_eval: NO_SCORE,
@@ -416,8 +408,11 @@ const EMPTY_STACK: Stack = Stack {
     number: 0,
     former_pv: false,
     pawns: 0,
+    menaced: 0,
     history: 0,
     wanted: Move::NONE,
+    refuted_at: 0,
+    with_line: false,
 };
 
 /// The moves of a node that took the most nodes, most first. There is room for
@@ -519,7 +514,6 @@ pub struct Worker {
     pub sh: Arc<Shared>,
     hist: Box<Histories>,
     stack: [Stack; MAX_PLY + SS + 4],
-    notes: [Note; MAX_PLY + SS + 4],
     nnue: Accumulators,
     pv: Vec<Move>,
     pv_len: [usize; PV_W + 1],
@@ -1921,7 +1915,6 @@ impl Worker {
             sh,
             hist: Histories::new(),
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
-            notes: NOTES,
             nnue: Accumulators::new(),
             pv: vec![Move::NONE; PV_W * PV_W],
             pv_len: [0; PV_W + 1],
@@ -2905,11 +2898,12 @@ impl Worker {
                         number: 0,
                         spared: 0,
                         threats: danger.by_any,
+                        menaced: danger.threatened,
                         extended: self.stack[ply + SS - 1].extended,
                         former_pv,
+                        with_line: false,
                         ..self.stack[ply + SS]
                     };
-                    self.notes[ply + SS] = Note { menaced: danger.threatened, refuted_at: 0, with_line: false };
                     score = -self.search(&next, -beta, -alpha, 1, ply + 1, false);
                     self.proving = false;
                 }
@@ -3439,7 +3433,7 @@ impl Worker {
         self.stack[s].extended = if root { 0 } else { previous.extended };
         self.stack[s + 2].cutoffs = 0;
         if f_d3_choice() != 0 {
-            self.notes[s].with_line = (root || self.notes[s - 1].with_line) && self.line.get(ply) == Some(&pos.hash);
+            self.stack[s].with_line = (root || previous.with_line) && self.line.get(ply) == Some(&pos.hash);
         }
         if root {
             // Nothing above the root starts the count for its children.
@@ -3537,7 +3531,7 @@ impl Worker {
                 if f_h3_lead_prey() | f_h3_lead_hung() != 0 && (margin.min(full * 2 / 3)..margin * 3 / 2).contains(&(eval - beta)) {
                     let danger = Danger::new(pos);
                     let hangs = hangs(pos, danger.by_any, danger.threatened);
-                    let prey = prey(pos, self.notes[s - 1].menaced) != 0;
+                    let prey = prey(pos, previous.menaced) != 0;
                     if f_h3_lead_prey() != 0 && prey && !hangs {
                         margin = margin.min(full * 2 / 3);
                     } else if f_h3_lead_hung() != 0 && hangs && !prey {
@@ -3713,7 +3707,7 @@ impl Worker {
                 self.stack[s].cont = CONT_NONE;
                 self.stack[s].number = 0;
                 if f_h3_lead_prey() | f_h3_lead_hung() != 0 {
-                    self.notes[s].menaced = Danger::new(pos).threatened;
+                    self.stack[s].menaced = Danger::new(pos).threatened;
                 }
                 self.keys.push(pos.hash);
                 let floor = std::mem::replace(&mut self.null_floor, self.keys.len());
@@ -3801,7 +3795,7 @@ impl Worker {
                 let mut picker = Picker::new(tt_noisy, Move::NONE, true);
                 let here = &*at.insert(self.lookup(pos, ply));
                 if f_h3_lead_prey() | f_h3_lead_hung() != 0 {
-                    self.notes[s].menaced = here.danger.threatened;
+                    self.stack[s].menaced = here.danger.threatened;
                 }
                 self.keys.push(pos.hash);
                 while let Some(mv) = picker.next(pos, self, Some(here)) {
@@ -4056,7 +4050,7 @@ impl Worker {
         let at = at.unwrap_or_else(|| self.lookup(pos, ply));
         self.stack[s].threats = at.danger.by_any;
         if f_h3_lead_prey() | f_h3_lead_hung() != 0 {
-            self.notes[s].menaced = at.danger.threatened;
+            self.stack[s].menaced = at.danger.threatened;
         }
         self.stack[s].pawns = at.pawns;
         // A quiet hash move that stood alone has just beaten all others by a
@@ -4614,7 +4608,7 @@ impl Worker {
             }
             let nodes_before = self.nodes;
             if f_d3_hard_won() != 0 {
-                self.notes[s + 1].refuted_at = 0;
+                self.stack[s + 1].refuted_at = 0;
             }
             if glances {
                 // Whatever stands there after the search is the reply.
@@ -4945,7 +4939,7 @@ impl Worker {
                     spared += PLY;
                 }
                 if f_d3_choice() != 0 && self.line.len() > 3 {
-                    let early = ply < 3 || !self.notes[SS + 3].with_line;
+                    let early = ply < 3 || !self.stack[SS + 3].with_line;
                     spared += if early { -PLY / 2 } else { PLY / 2 };
                 }
                 if f_d3_raised() != 0 && raised > 0 {
@@ -5057,7 +5051,7 @@ impl Worker {
                     alarms += (score <= alpha) as i32;
                 }
                 if f_d3_hard_won() != 0 && score <= alpha {
-                    hard_won |= self.notes[s + 1].refuted_at > 2;
+                    hard_won |= self.stack[s + 1].refuted_at > 2;
                 }
                 if f_r_answer() != 0 && score <= alpha {
                     let reply = self.stack[s + 1].mv;
@@ -5281,7 +5275,7 @@ impl Worker {
                         }
                         cut_cost = self.nodes - nodes_before;
                         if f_d3_hard_won() != 0 {
-                            self.notes[s].refuted_at = seen as i32;
+                            self.stack[s].refuted_at = seen as i32;
                         }
                         if f_d3_cousins() != 0 {
                             self.tell_cousins(ply, mv, true);
@@ -5703,7 +5697,6 @@ impl Worker {
         // The last search was for our move before this one.
         let two_on = self.last_root != 0 && self.keys.iter().rev().nth(1) == Some(&self.last_root);
         let old = std::mem::replace(&mut self.stack, [EMPTY_STACK; MAX_PLY + SS + 4]);
-        self.notes = NOTES;
         if f_g_killer() != 0 && two_on {
             for (new, old) in self.stack[SS..].iter_mut().zip(&old[SS + 2..]) {
                 new.killer = old.killer;

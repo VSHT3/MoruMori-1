@@ -1096,8 +1096,9 @@ params! {
     f_r2_mated_beta = 0, 0, 1;
     // ----- Third round: captures and exchanges in the search (`f_x3_*`) -----
     // Counted on 970,000 moves of our own games at 300,000 to 600,000 nodes a move,
-    // each asked again a ply and two plies deeper than the whole depth; the figures
-    // are those of a second set, 1,085,000 moves, looked at once with the rules fixed.
+    // each asked again a ply and two plies deeper than the whole depth. The figures with
+    // a range are those of a second set, 1,085,000 moves, looked at once with the rules
+    // fixed; what does not pay (1.1) is from the first, ProbCut from 27,000 tries apart.
     // "Wrong": two plies deeper it is on the other side of alpha. "Mends": the wrong
     // ones by 30 and more that one ply more puts right for each node it costs, beside
     // one ply more for any move at that depth (1), weighed by winning chances.

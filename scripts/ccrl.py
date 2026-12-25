@@ -171,13 +171,32 @@ def bench(*command):
     return int(line.split()[2])
 
 
+def game(*command):
+    """What the bench does not reach: two threads, a new hash table, several
+    lines, pondering, Chess960, two games in a row. An instruction the processor
+    lacks ends the program in the middle, and the answers are not complete."""
+    commands = 'uci\n'
+    for options, start in (({'Threads': 2, 'Hash': 64, 'MultiPV': 3, 'UCI_ShowWDL': 'true'}, 'startpos moves e2e4 e7e5'),
+                           ({'Threads': 1, 'Hash': 8, 'MultiPV': 1, 'Ponder': 'true'}, 'fen 8/5pk1/6p1/1p1Rp2p/1P2P2P/2r3P1/5PK1/8 w - - 0 40'),
+                           ({'Threads': 2, 'UCI_Chess960': 'true'}, 'fen bqnrkrnb/pppppppp/8/8/8/8/PPPPPPPP/BQNRKRNB w FDfd - 0 1')):
+        commands += ''.join(f'setoption name {name} value {value}\n' for name, value in options.items())
+        commands += f'ucinewgame\nisready\nposition {start}\n'
+        for go in ('go depth 10', 'go wtime 20000 btime 20000 winc 200 binc 200', 'go ponder wtime 20000 btime 20000\nponderhit'):
+            commands += f'{go}\nwait\n'
+    result = subprocess.run([*command], input=commands + 'quit\n', capture_output=True, encoding='utf-8', timeout=900)
+    answers = len(re.findall(r'^bestmove [a-h][1-8]', result.stdout, re.M))
+    check(result.returncode == 0 and answers == 9 and not result.stderr,
+          f'{command[-1]}: exit {result.returncode}, {answers} of 9 moves, {result.stderr or result.stdout[-500:]}')
+
+
 def halves(executable, sde):
-    """The bench on an emulated Haswell and an Ice Lake, and that only the
-    second one ran AVX-512."""
+    """The bench and a few searches on an emulated Haswell and an Ice Lake, and
+    that only the second one ran AVX-512."""
     for chip, wide in (('hsw', False), ('icl', True)):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / 'mix'
             print(chip, bench(sde, f'-{chip}', '--', executable), 'nps')
+            game(sde, f'-{chip}', '--', executable)
             run(sde, f'-{chip}', '-mix', '-omix', str(log), '--', executable, 'bench', '1')
             used = 'AVX512_VNNI_512' in log.read_text()
             check(used == wide, f'{chip}: AVX-512 used: {used}')

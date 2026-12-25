@@ -544,8 +544,6 @@ pub struct Worker {
     root_depth: i32,
     /// This iteration has failed low at the root (kept for `f_r_rescue`).
     root_fell: bool,
-    /// The last iteration ended with a fail high (`f_t3_high_enough`).
-    cut_short: bool,
     /// What a draw is worth to the side to move at the root (`f_s_draw`).
     draw: i32,
     /// How first looks at each kind of late move have fared (`f_s_self`).
@@ -1932,7 +1930,6 @@ impl Worker {
             seldepth: 0,
             root_depth: 0,
             root_fell: false,
-            cut_short: false,
             draw: 0,
             looks: Looks::new(),
             settled: 0,
@@ -4018,8 +4015,6 @@ impl Worker {
         let promised = f_r_fell() | f_r_fell_move() != 0
             && !former_pv
             && entry.is_some_and(|e| e.bound & BOUND_LOWER != 0 && e.score > alpha && (f_r_fell_move() == 0 || !e.mv.is_none()));
-        // The reply that refuted the last late quiet, and how many running.
-        let mut refuter = (Move::NONE, 0);
         // First looks that beat alpha here and were taken back by the second.
         let mut alarms = 0;
         // The piece of ours whose capture refuted an earlier move, as a bit.
@@ -4769,21 +4764,10 @@ impl Worker {
                 if f_s_choices() != 0 && !in_check && picker.stage >= ST_QUIET {
                     spared += (32 * (24 - picker.list.len as i32)).clamp(0, PLY / 2);
                 }
-                let likened = f_t3_same_reply() | f_t3_broken_reply() != 0 && quiet && !pv_node && !next.in_check();
-                if likened && refuter.1 > 0 {
-                    if !next.is_pseudo_legal(refuter.0) || !next.is_legal(refuter.0) {
-                        spared -= PLY / 2 * f_t3_broken_reply();
-                    } else {
-                        spared += PLY / 2 * f_t3_same_reply() * (refuter.1 - 1).min(2);
-                    }
-                }
                 if quiet && !in_check && !next.in_check() {
                     // The opponent takes the piece that something cheaper of his
                     // attacks, wherever another one goes.
                     let leaves = at.danger.threatened != 0 && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
-                    if f_m3_leaves_hanging() != 0 && leaves {
-                        spared += PLY;
-                    }
                     // The network sees it near alpha, and nothing can be taken.
                     if f_m3_near_safe() != 0 && !leaves && stands != -INF && stands >= alpha - 40 && pos.see_ge(mv, 0) {
                         spared -= PLY / 2;
@@ -5008,13 +4992,6 @@ impl Worker {
                     -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true)
                 };
                 self.stack[s].spared = 0;
-                if likened
-                    && score <= alpha
-                    && let Some(e) = self.probe(&next, ply + 1)
-                    && !e.mv.is_none()
-                {
-                    refuter = (e.mv, if e.mv == refuter.0 { refuter.1 + 1 } else { 1 });
-                }
                 if f_s_self() != 0 && !self.stopped {
                     self.looks.note(place, kind, d, score > alpha);
                 }
@@ -5576,10 +5553,6 @@ impl Worker {
         }
         let mut reduction = 0;
         self.root_fell = false;
-        // The last line, whose first moves a move that is not looked at again keeps.
-        let cut_short = std::mem::take(&mut self.cut_short);
-        let high_enough = f_t3_high_enough() != 0 && depth >= 7 && self.barred.is_empty() && !cut_short;
-        let line = if high_enough { self.pv[..self.pv_len[0]].to_vec() } else { Vec::new() };
         loop {
             let v = self.search(pos, alpha, beta, (depth - reduction).max(1), 0, false);
             if self.stopped {
@@ -5593,15 +5566,6 @@ impl Worker {
                 alpha = (v - delta).max(-INF);
                 self.root_fell = true;
                 reduction = 0;
-            } else if high_enough && v >= beta && !self.root_fell && self.root_best == first && v < MATE_IN_MAX {
-                if self.pv_len[0] < line.len() && line[0] == first {
-                    self.pv[..line.len()].copy_from_slice(&line);
-                    self.pv_len[0] = line.len();
-                    self.root_pv.clone_from(&line);
-                }
-                self.calm += 1;
-                self.cut_short = true;
-                return v;
             } else if v >= beta {
                 beta = (v + delta).min(INF);
                 reduction = (reduction + 1).min(if f_rroot_deep() != 0 { 0 } else { 3 });
@@ -5732,7 +5696,6 @@ impl Worker {
         }
         self.displaced = Move::NONE;
         self.calm = 0;
-        self.cut_short = false;
         self.root_pv.clear();
         self.held = None;
         self.wdl_men = limits.show_wdl.then(|| pos.occ().count_ones());

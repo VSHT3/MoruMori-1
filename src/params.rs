@@ -1199,20 +1199,6 @@ params! {
     // The table by minor pieces and kings is read three times as strongly: beside
     // the others it said 2.2 +/- 0.5 times too little, all others about enough.
     f_t3_corr_minor = 0, 0, 1;
-    // From depth 7 on the best move that beats the window at the root ends the
-    // iteration, though not two running, or the others fall behind: looking again
-    // took 6.0% of all nodes, found the score 0.8 higher and another move once in
-    // 62 times (149,000 iterations).
-    f_t3_high_enough = 0, 0, 1;
-    // A pair, from the result of the sibling (the old "method of analogies"): how
-    // often a late quiet's first look beats alpha, against others at the same depth
-    // and place with as good an evaluation. Is the reply that refuted the last two
-    // still legal after it, 0.64 times as often, the last three and more 0.38
-    // times: half a ply less, a whole one, ...
-    f_t3_same_reply = 0, 0, 1;
-    // ... and 1.18 times as often where the move no longer allows the reply that
-    // refuted the last: half a ply back.
-    f_t3_broken_reply = 0, 0, 1;
     // ----- Where depth goes -----
     // Counted in our own games at 300,000 nodes a move: first looks drawn by lot and
     // asked again in a copy of the process, 230,000 late ones that had failed at full
@@ -1320,15 +1306,11 @@ params! {
     // The first lesson of an empty history entry counts half. (Twice, `f_g_new`, lost
     // 3.4: one case is no rule. Together the two cancel out.)
     f_m3_first_lesson = 0, 0, 1;
-    // A pair: what the evaluation after a move says, and what it does not see. Half a
+    // What the evaluation after a move says, and what it does not see: half a
     // ply back for a late quiet after which it lies at most 40 below alpha, if nothing
     // of ours can be taken: a ply more finds two to four times as much there for its
-    // nodes as elsewhere, ...
+    // nodes as elsewhere.
     f_m3_near_safe = 0, 0, 1;
-    // ... paid for by the late quiets that leave a piece where something cheaper
-    // attacks it, a ply less: of 17,700 at depth 5 and more 16 were missed, and with
-    // an evaluation above alpha they succeed in 9 to 20 cases of 100, not in 45.
-    f_m3_leaves_hanging = 0, 0, 1;
     // Up to depth 8 half a ply back for a late quiet that guards, blocks or hits what
     // refuted the first move, unless its history is bad: a ply more finds twice as
     // much there for its nodes.

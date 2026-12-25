@@ -52,7 +52,7 @@ pub unsafe fn zeroed(layout: std::alloc::Layout) -> *mut u8 {
             let p = std::alloc::alloc(layout);
             if !p.is_null() {
                 // MADV_HUGEPAGE; a refusal only costs the speed-up.
-                madvise(p.cast(), layout.size(), 14);
+                madvise(p.cast(), layout.size(), 15);
                 std::ptr::write_bytes(p, 0, layout.size());
             }
             return p;
@@ -259,6 +259,7 @@ impl TT {
     }
 
     pub fn probe(&self, hash: u64, ply: usize) -> Option<TTEntry> {
+        let hash = hash ^ crate::probe::SALT.load(Relaxed);
         for e in &self.bucket(hash).0 {
             let data = e[1].load(Relaxed);
             // Stores fill the first empty slot. Slots never become empty
@@ -287,6 +288,7 @@ impl TT {
         pv: bool,
         ply: usize,
     ) {
+        let hash = hash ^ crate::probe::SALT.load(Relaxed);
         let age = self.age.load(Relaxed);
         let bucket = self.bucket(hash);
         let mut slot = &bucket.0[0];

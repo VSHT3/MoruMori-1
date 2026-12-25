@@ -143,6 +143,7 @@ fn spare(quiet: bool, depth: i32, number: usize) -> i32 {
 /// has the effect its value says instead of acting in steps.
 #[inline(always)]
 fn plies(effort: i32, hash: u64) -> i32 {
+    let hash = hash ^ crate::probe::LOTS.load(Relaxed);
     let part = if f_z_round() != 0 { 512 } else { (hash & 1023) as i32 };
     (effort + part) >> 10
 }
@@ -244,7 +245,7 @@ fn spared_by_reply(last: Move, times: i32) -> i32 {
 /// they would do nothing.
 #[inline(always)]
 fn plies_by_lot(effort: i32, hash: u64) -> i32 {
-    (effort + (hash & 1023) as i32) >> 10
+    (effort + ((hash ^ crate::probe::LOTS.load(Relaxed)) & 1023) as i32) >> 10
 }
 
 /// State shared by all search threads.
@@ -399,6 +400,8 @@ struct Stack {
     /// The path from the root to this node is that of the last finished
     /// iteration's line (`f_d3_choice`).
     with_line: bool,
+    /// Plies the move at this ply got beyond the usual one less.
+    more: i32,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -423,6 +426,7 @@ const EMPTY_STACK: Stack = Stack {
     wanted: Move::NONE,
     refuted_at: 0,
     with_line: false,
+    more: 0,
 };
 
 /// The moves of a node that took the most nodes, most first. There is room for
@@ -635,6 +639,7 @@ pub struct Worker {
     /// [the reply that refuted a node's first move][quiet], both by piece and
     /// target: what did and did not work against such a reply (`f_m3_remedies`).
     remedies: Vec<i16>,
+    px: crate::probe::Probe,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -2046,11 +2051,13 @@ impl Worker {
             cousins: vec![(0, 0); COUSIN_PLIES * 4096],
             challengers: vec![0; TOLD],
             remedies: vec![0; 768 * 768],
+            px: crate::probe::Probe::new(),
         }
     }
 
     /// Forget everything learned (new game).
     pub fn clear(&mut self) {
+        self.px.game += 1;
         self.hist.main.fill(0);
         self.hist.pawn.fill(0);
         self.hist.capt.fill(0);
@@ -3239,6 +3246,78 @@ impl Worker {
         (bar - score, score)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn node_facts(&self, pos: &Position, next: &Position, mv: Move, ply: usize, depth: i32, cut_node: bool, pv_node: bool, former_pv: bool, (alpha, beta): (i32, i32), entry: Option<TTEntry>, given: [i32; 9]) -> String {
+        let s = ply + SS;
+        let (us, them) = (pos.stm, pos.stm ^ 1);
+        let deaf = |x: i32| x.clamp(-9999, 9999);
+        let count = |b: u64| b.count_ones() as i32;
+        let [verdict, over, others, more, static_eval, eval, trend, swing, said] = given;
+        let e = entry.map_or((0, 0, 0), |e| (e.bound as i32, e.depth - depth, deaf(e.score - beta)));
+        let kind = |m: Move| if m.is_none() { 0 } else if m.is_noisy() { 2 } else { 1 };
+        let (one, two, three, four) = (self.stack[s - 1], self.stack[s - 2], self.stack[s - 3], self.stack[s - 4]);
+        let at = self.lookup(pos, ply);
+        let after = Danger::new(next);
+        let in_check = pos.in_check();
+        let pt = type_of(pos.piece_on(mv.from()));
+        let rel = |sq: usize| (if us == WHITE { rank_of(sq) } else { 7 - rank_of(sq) }) as i32;
+        let away = |a: usize, b: usize| file_of(a).abs_diff(file_of(b)).max(rank_of(a).abs_diff(rank_of(b))) as i32;
+        let (mine, yours) = (pos.king_sq(us), pos.king_sq(them));
+        let plain = pos.pieces[PAWN] | pos.pieces[KING];
+        let legal = pos.legal_moves();
+        // Moves after which the opponent can win no more than a pawn at once.
+        let holds = |m: Move| {
+            let mut n = *pos;
+            n.make(m);
+            !n.threatens_more_than(150)
+        };
+        let keep = legal.as_slice().iter().filter(|&&m| holds(m)).count() as i32;
+        let gains = legal.as_slice().iter().filter(|&&m| m.is_noisy() && pos.see_ge(m, 150)).count() as i32;
+        let gain = |p: &Position| [59, 280, 480].iter().filter(|&&x| p.threatens_more_than(x)).count() as i32;
+        let threat = if in_check { 9 } else { let mut t = *pos; t.make_null(); gain(&t) };
+        // Ours that are attacked and have one guard, and none.
+        let (mut single, mut bare) = (0, 0);
+        let mut men = pos.colors[us] & at.danger.by_any & !plain;
+        while men != 0 {
+            let sq = pop_lsb(&mut men);
+            match count(pos.attackers_to(sq, pos.occ()) & pos.colors[us]) {
+                0 => bare += 1,
+                1 => single += 1,
+                _ => {}
+            }
+        }
+        let (mut single_t, mut bare_t) = (0, 0);
+        let mut men = next.colors[them] & after.by_any & !plain;
+        while men != 0 {
+            let sq = pop_lsb(&mut men);
+            match count(next.attackers_to(sq, next.occ()) & next.colors[them]) {
+                0 => bare_t += 1,
+                1 => single_t += 1,
+                _ => {}
+            }
+        }
+        let hist = if mv.is_noisy() { hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv)) } else { self.quiet_history(pos, mv, &at) };
+        let checks = |back: usize| (0..4).filter(|i| s >= back + 2 * i + 1 && self.stack[s - back - 2 * i].static_eval == NO_SCORE && s - back - 2 * i >= SS).count() as i32;
+        let f: Vec<i32> = vec![
+            ply as i32, self.root_depth, depth, cut_node as i32, pv_node as i32, former_pv as i32, in_check as i32,
+            verdict, over, others, more, if in_check { 9999 } else { deaf(static_eval - beta) }, if in_check { 9999 } else { deaf(eval - beta) }, trend, swing, said,
+            e.0, e.1, e.2, entry.map_or(0, |e| kind(e.mv)), entry.is_some_and(|e| e.mv == mv) as i32,
+            pt as i32, kind(mv), hist, pos.see_ge(mv, 0) as i32, pos.see_ge(mv, 100) as i32, next.in_check() as i32,
+            (one.mv.is_noisy() && one.mv.to() == mv.to()) as i32, rel(mv.from()), rel(mv.to()), (passed_pawns(pos, us) >> mv.from() & 1) as i32,
+            away(mv.to(), yours), away(mv.to(), mine),
+            legal.len as i32, next.legal_moves().len as i32, count(king_attacks(mine) & !pos.colors[us] & !at.danger.by_any), count(king_attacks(yours) & !next.colors[them] & !after.by_any),
+            keep, holds(mv) as i32, gains, gain(pos), threat, single, bare, single_t, bare_t,
+            count(at.danger.threatened), (at.danger.threatened >> mv.from() & 1) as i32, (at.danger.by_any >> mv.from() & 1) as i32, (at.danger.by_any >> mv.to() & 1) as i32, at.danger.attacks_dearer(pt, mv.to()) as i32,
+            one.number, one.spared, kind(one.mv), one.more, one.extended, two.number, two.spared, kind(two.mv), two.more, three.more, four.more, kind(three.mv),
+            (!one.mv.is_none() && !three.mv.is_none() && three.mv.to() == one.mv.from()) as i32, (!two.mv.is_none() && two.mv.to() == mv.from()) as i32,
+            checks(0), checks(1), self.stack[s].cutoffs, self.stack[s + 1].cutoffs,
+            count(pos.occ()), count(pos.pieces[QUEEN]), count(pos.pieces[PAWN]), count(pos.occ() & !plain), pos.halfmove as i32,
+            count(passed_pawns(pos, us)), count(passed_pawns(pos, them)), locked_pairs(pos) as i32, alpha.clamp(-9999, 9999), one.former_pv as i32,
+        ];
+        f.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ")
+    }
+
     /// The place of a test in `told`, and what marks it as this one's.
     #[inline(always)]
     fn told_at(pos: &Position, mv: Move) -> (usize, u64) {
@@ -3344,8 +3423,60 @@ impl Worker {
             || f_x3_duty() != 0 && pos.see_ge(mv, 0) && overburdened(pos, next, mv)
     }
 
+    #[inline(always)]
+    fn search(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool) -> i32 {
+        let v = self.search_in(pos, alpha, beta, depth, ply, cut_node);
+        if let Some((at, _, before)) = self.px.world && ply == at && self.stack[ply + SS].excluded.is_none() {
+            if self.stopped {
+                self.px.end();
+            }
+            self.px.answer(v, self.nodes - before);
+        }
+        v
+    }
+
+    /// A copy starts: nothing but its own count of nodes stops it.
+    fn set_free(&mut self) {
+        self.node_limit = self.nodes + self.px.cap;
+        self.hard_ms = u64::MAX;
+        self.sh.stop.store(false, Relaxed);
+    }
+
+    /// The same question asked again as a search of its own, in a copy.
     #[allow(clippy::too_many_arguments)]
-    fn search(
+    fn asked_anew(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, cut_node: bool, salt: u64) -> String {
+        self.px.clean();
+        if self.px.split() {
+            self.set_free();
+            crate::probe::SALT.store(salt, Relaxed);
+            if salt != 0 {
+                self.node_limit += 2 * self.px.cap;
+            }
+            self.stack[ply + SS - 1].spared = 0;
+            let before = self.nodes;
+            // The judge builds its own table on the way.
+            if salt != 0 {
+                for less in [6, 4, 2] {
+                    if depth - less >= 2 {
+                        self.search_in(pos, alpha, beta, depth - less, ply, cut_node);
+                    }
+                }
+            }
+            let v = self.search_in(pos, alpha, beta, depth, ply, cut_node);
+            if self.stopped {
+                self.px.end();
+            }
+            self.px.answer(v, self.nodes - before);
+        }
+        self.heard(beta)
+    }
+
+    fn heard(&self, beta: i32) -> String {
+        self.px.read().map_or(" -99999 0".to_string(), |(v, n)| format!(" {} {n}", v - beta))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn search_in(
         &mut self,
         pos: &Position,
         mut alpha: i32,
@@ -4133,6 +4264,10 @@ impl Worker {
         // ----- The hash move against the others -----
         let mut extension = 0;
         let mut gap = 0;
+        // 0 not tested, 1 alone, 2 several cut, 3 to 6 others hold; and how far.
+        let mut verdict = 0;
+        let mut over = 0;
+        let mut others_at = 0;
         // What the others reached where the hash move stood alone.
         let mut others = -INF;
         if test_hash {
@@ -4141,6 +4276,8 @@ impl Worker {
             if self.stopped {
                 return 0;
             }
+            (over, others_at) = (-short, score - beta);
+            verdict = if short > 0 { 1 } else if e.score >= beta { 3 } else if cut_node { 4 } else if e.score <= alpha { 5 } else { 6 };
             if short > 0 {
                 // Alone: extend, more the further the others fell short.
                 gap = short;
@@ -4156,12 +4293,43 @@ impl Worker {
                 && !pv_node
             {
                 // Even without the hash move something beats beta.
+                verdict = 2;
+                let mut go_on = false;
+                if self.px.on && !self.px.child {
+                    let p = self.px.rate(depth) * 0.1;
+                    if self.px.chance(p) && self.px.split() {
+                        self.set_free();
+                        let mut out = format!(" {} 0", (score - beta) * se_multi() / 100);
+                        for kind in [3, 9] {
+                            self.px.clean();
+                            if self.px.split() {
+                                self.set_free();
+                                self.px.world = Some((ply, kind, self.nodes));
+                                extension = if kind == 9 { -2 * PLY } else { 0 };
+                                go_on = true;
+                                break;
+                            }
+                            out += &self.heard(beta);
+                        }
+                        if !go_on {
+                            out += &self.asked_anew(pos, alpha, beta, depth + 1, ply, cut_node, 0);
+                            out += &self.asked_anew(pos, alpha, beta, depth + if depth < 13 { 4 } else { 3 }, ply, cut_node, 0x9E37_79B9_7F4A_7C15);
+                            let mut next = *pos;
+                            next.make(e.mv);
+                            let f = self.node_facts(pos, &next, e.mv, ply, depth, cut_node, pv_node, former_pv, (alpha, beta), entry, [2, -short, score - beta, 0, static_eval, eval, trend, swing, said]);
+                            self.px.write(&format!("M {} {}{out} {f}\n", self.px.game, (p * 1e9) as i64));
+                            self.px.end();
+                        }
+                    }
+                }
+                if !go_on {
                 if f_l_multi_soft() == 0 || depth < 10 {
                     return beta + (score - beta) * se_multi() / 100;
                 }
                 // The proof has half the depth of the node: too little where so
                 // much hangs on it. A search a quarter shallower decides.
                 depth -= depth / 4;
+                }
             } else if e.score >= beta {
                 extension = -se_neg_beta();
             } else if cut_node {
@@ -4864,6 +5032,89 @@ impl Worker {
                 // (Not one that has only just come in, in the look before.)
                 new_depth -= (f_r3_stands() != 0 && self.calm >= 8 && mv == self.stood || late) as i32;
             }
+            if seen == 1 && self.px.on && !self.px.child && !root && !testing && depth >= 3 {
+                // More of the kinds in question.
+                let known = entry.is_some_and(|e| e.mv == mv && e.bound != BOUND_NONE);
+                let odd = !first && known;
+                let rare = next.in_check()
+                    || in_check && { let l = pos.legal_moves(); l.len <= 2 }
+                    || !in_check && self.px.on && depth >= 5 && !odd && !first && next.legal_moves().len <= 4;
+                let p = (self.px.rate(depth) * if pv_node { 0.05 } else if odd { 2.0 } else if rare { 4.0 } else { 0.25 }).min(1.0);
+                if self.px.chance(p) && self.px.split() {
+                    self.set_free();
+                    let mut out = String::new();
+                    let mut kind = -1;
+                    let mut heard = (9999, 9999);
+                    let today = new_depth;
+                    for k in [0, 1, 2, 5, 3, 7, 8] {
+                        if k == 3 && (!first || new_depth == depth - 1) || k == 7 && first || k == 8 && !odd {
+                            out += " -88888 0";
+                            continue;
+                        }
+                        self.px.clean();
+                        if self.px.split() {
+                            self.set_free();
+                            self.px.world = Some((ply, k, self.nodes));
+                            kind = k;
+                            break;
+                        }
+                        out += &self.heard(beta);
+                        if k == 7 {
+                            heard = self.px.told();
+                        }
+                    }
+                    match kind {
+                        1 => new_depth += 1,
+                        2 => new_depth -= 1,
+                        5 => new_depth += 2,
+                        3 => new_depth = depth - 1,
+                        6 => crate::probe::LOTS.store(0x2A5, Relaxed),
+                        7 | 8 => {
+                            // Tested although the table does not say enough.
+                            let known = entry.filter(|e| e.mv == mv && e.bound & BOUND_LOWER != 0 && e.score.abs() < MATE_IN_MAX);
+                            let e = TTEntry { score: known.map_or(beta, |e| e.score), mv, depth, bound: BOUND_LOWER, eval: raw_eval, pv: former_pv };
+                            self.keys.pop();
+                            let (short, score) = self.singular(pos, &e, beta, depth, ply, cut_node, pv_node);
+                            if self.stopped {
+                                return 0;
+                            }
+                            self.px.tell(short, score - beta);
+                            if kind == 8 {
+                                // The test alone, whatever it says.
+                            } else if short > 0 {
+                                let slack = if pv_node { se_pv() } else { 0 } - se_doubt() * doubt_margin / 64;
+                                let ramp = |at: i32| ((short - slack) * PLY / (at + 1)).clamp(0, PLY);
+                                new_depth += plies(PLY + ramp(se_second()) + ramp(se_third()), next.hash);
+                            } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
+                                return beta + (score - beta) * se_multi() / 100;
+                            } else {
+                                new_depth -= 1;
+                            }
+                            self.keys.push(pos.hash);
+                            self.play(pos, mv, ply);
+                            self.stack[s].number = 1;
+                        }
+                        0 => {}
+                        _ => {
+                            let popped = self.keys.pop();
+                            out += &self.asked_anew(pos, alpha, beta, depth + 1, ply, cut_node, 0);
+                            // The judge is needed where the answers differ, elsewhere now and then.
+                            let answers: Vec<i32> = out.split_whitespace().step_by(2).map(|x| x.parse().unwrap()).filter(|&x| x > -80000).collect();
+                            let agree = answers.iter().all(|&x| x >= 0) || answers.iter().all(|&x| x < 0);
+                            out += &if agree && !pv_node && !self.px.chance(0.2) {
+                                " -77777 0".to_string()
+                            } else {
+                                self.asked_anew(pos, alpha, beta, depth + if depth < 13 { 4 } else { 3 }, ply, cut_node, 0x9E37_79B9_7F4A_7C15)
+                            };
+                            let _ = popped;
+                            let f = self.node_facts(pos, &next, mv, ply, depth, cut_node, pv_node, former_pv, (alpha, beta), entry, [verdict, over, others_at, today - (depth - 1), static_eval, eval, trend, swing, said]);
+                            self.px.write(&format!("F {} {}{out} {} {} {f}\n", self.px.game, (p * 1e9) as i64, heard.0, heard.1));
+                            self.px.end();
+                        }
+                    }
+                }
+            }
+            self.stack[s].more = new_depth - (depth - 1);
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
             // The last piece leaves the board: a pawn ending is won or lost
@@ -6271,7 +6522,7 @@ impl Worker {
                     }
                 }
                 stride = f_r3_stride() != 0 && depth >= 8 && self.calm >= 6 && self.one_look && wanted == 1;
-                if limits.soft_nodes.is_some_and(|n| self.nodes >= n) {
+                if limits.soft_nodes.or(self.px.soft).is_some_and(|n| self.nodes >= n) {
                     break;
                 }
                 if let Some(s) = limits.settle {

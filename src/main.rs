@@ -12,6 +12,7 @@ mod params;
 #[cfg(pawn_pairs)]
 mod pawn_pairs;
 mod play;
+mod probe;
 mod position;
 mod relabel;
 mod review;

@@ -1849,7 +1849,7 @@ params! {
     f_c4_late_praised = 0, 0, 1;
     f_c4_short_near = 0, 0, 1;
     f_c4_few_below = 0, 0, 1;
-    f_c4_mark_fresh = 0, 0, 1;
+    f_c4_late_passer = 0, 0, 1;
     f_c4_deep_calm = 0, 0, 1;
 }
 

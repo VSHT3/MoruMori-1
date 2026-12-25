@@ -1225,7 +1225,7 @@ fn attacks_something(pos: &Position) -> bool {
 /// Whether a rule asks for three facts of a late quiet at once (`Worker::together`).
 #[inline(always)]
 fn combining() -> bool {
-    f_c4_late_praised() | f_c4_short_near() | f_c4_few_below() | f_c4_mark_fresh() | f_c4_deep_calm() != 0
+    f_c4_late_praised() | f_c4_short_near() | f_c4_few_below() | f_c4_late_passer() | f_c4_deep_calm() != 0
 }
 
 /// The squares a man of side `c` attacks from `sq`, pawns included.
@@ -5286,9 +5286,9 @@ impl Worker {
                     if f_c4_few_below() != 0 && known && picker.stage >= ST_QUIET && picker.list.len < 24 && stands < alpha - 25 {
                         together += PLY;
                     }
-                    // Once on the principal variation, and the opponent has just taken
-                    // or moved a pawn: a move to a safe square is no answer to that.
-                    if f_c4_mark_fresh() != 0 && former_pv && !pv_node && pos.halfmove == 0 && at.danger.by_any >> mv.to() & 1 == 0 {
+                    // The opponent has a passed pawn: what stands ninth or later in our
+                    // list is no answer to it.
+                    if f_c4_late_passer() != 0 && seen >= 9 && passed_pawns(pos, pos.stm ^ 1) != 0 {
                         together += PLY;
                     }
                     // Far below alpha, with much depth to go, by a piece that nothing drove away.

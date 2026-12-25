@@ -507,6 +507,8 @@ pub struct Worker {
     /// Where the hash move did not stand alone: how deep the others were
     /// looked at last, and the score they reached (`tell`).
     told: Vec<u64>,
+    /// The generated rules that are on (`made.rs`).
+    made: Option<crate::made::Table>,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1642,6 +1644,7 @@ impl Worker {
             node_time: 0,
             check_spent: false,
             told: vec![0; TOLD],
+            made: None,
         }
     }
 
@@ -3432,6 +3435,8 @@ impl Worker {
         // known of it says so (`called_back`): the rule that ended the quiets,
         // how many of those after it were asked, and how many in a row in vain.
         let calls = f_y_called() != 0 && !testing;
+        // Generated rules (`made.rs`): the facts of this node, once a late move asks.
+        let mut made = None;
         let (mut ended, mut asked, mut in_vain) = (0, 0, 0);
         let room = few;
 
@@ -3765,6 +3770,49 @@ impl Worker {
                     spared += eff_settled() * f_x_terms() * (self.settled.min(16) - 8) / 8;
                 }
                 spared += late;
+                if cfg!(feature = "tune") && let Some(table) = &self.made {
+                    let two = self.stack[s - 2].mv;
+                    let here = made.get_or_insert_with(|| {
+                        let hopes = if in_check { 0 } else { static_eval - alpha_before };
+                        crate::made::gather(table, crate::made::facts([
+                            cut_node,
+                            former_pv && !pv_node,
+                            in_check,
+                            previous.mv.is_noisy(),
+                            previous.number > 4,
+                            hopes > 0,
+                            hopes < -150,
+                            blind,
+                            tt_noisy,
+                            at.danger.threatened != 0,
+                            pos.pieces[QUEEN] == 0,
+                            depth >= 8,
+                            doubt >= 32,
+                            trend > 30,
+                        ]))
+                    });
+                    let (us, from, to) = (pos.stm, mv.from(), mv.to());
+                    let (old, new) = (relative_rank(us, from), relative_rank(us, to));
+                    let ksq = pos.king_sq(us ^ 1);
+                    spared -= crate::made::worth(here, crate::made::facts([
+                        pt == PAWN,
+                        pt == KNIGHT || pt == BISHOP,
+                        pt == ROOK || pt == QUEEN,
+                        pt == KING,
+                        !quiet,
+                        next.in_check(),
+                        at.danger.by_any >> to & 1 != 0,
+                        at.danger.by_any >> from & 1 != 0,
+                        new < old,
+                        new >= 4,
+                        file_of(to).abs_diff(file_of(ksq)).max(rank_of(to).abs_diff(rank_of(ksq))) <= 2,
+                        !two.is_none() && two.to() == from,
+                        quiet && hist > 0,
+                        quiet && hist < -8000,
+                        seen <= 4,
+                        seen > 12,
+                    ]));
+                }
                 if answering() && quiet && depth >= 6 && !in_check {
                     let answers = answers.get_or_insert_with(|| Answers::new(pos, previous.mv, &at.danger));
                     spared -= answers.worth(pos, pt, mv, &at.danger);
@@ -4451,6 +4499,7 @@ impl Worker {
         self.nodes = 0;
         self.stopped = false;
         self.nmp_min_ply = 0;
+        self.made = crate::made::table();
         // The last search was for our move before this one.
         let two_on = self.last_root != 0 && self.keys.iter().rev().nth(1) == Some(&self.last_root);
         let old = std::mem::replace(&mut self.stack, [EMPTY_STACK; MAX_PLY + SS + 4]);

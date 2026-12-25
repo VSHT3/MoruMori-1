@@ -6,6 +6,7 @@ mod datagen;
 mod eval;
 mod journal;
 mod looks;
+mod made;
 mod nnue;
 mod params;
 #[cfg(pawn_pairs)]

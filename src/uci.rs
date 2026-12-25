@@ -559,7 +559,10 @@ pub fn run() {
                 println!("option name EvalFile type string default <built-in>");
                 println!("option name NodeTime type spin default 0 min 0 max 100000");
                 #[cfg(feature = "tune")]
-                crate::params::print_uci_options();
+                {
+                    crate::params::print_uci_options();
+                    crate::made::print_uci_options();
+                }
                 println!("uciok");
             }
             "isready" => {
@@ -597,6 +600,10 @@ pub fn run() {
                 }
                 if name == "evalfile" {
                     engine.load_network(&value);
+                    continue;
+                }
+                #[cfg(feature = "tune")]
+                if crate::made::set(&name, &value) {
                     continue;
                 }
                 #[cfg(feature = "tune")]

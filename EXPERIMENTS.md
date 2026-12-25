@@ -451,6 +451,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The last layer tuned by games (`scripts/head.py`, 2026-12-23) | `exp/head-tune` | rejected |
 | A net taught by our own search scores alone (`o768`, 2026-12-22) | `exp/train-evening`, `--teacher` | rejected |
 | A lab in which labels play, and four ways to teach what a small search does not see (2026-12-25) | `exp/credit` | rejected |
+| A loss that asks for what lasts through a game: dead in both directions (2026-12-25) |  | rejected |
 | Hindsight teachers (2026-12-22) |  | rejected |
 | The weights of sibling last stages averaged (2026-12-23) |  | open |
 | Rows dealt out at random, newer games, and the inputs at half the rate: `pp1024g8ds` and `pp1024g8es` (2026-12-25) |  | adopted |
@@ -561,6 +562,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | An exam for searches: short ones judged by deep ones | `search/v5b`, `exp/v4-own-A`, `test/plain-evidence-1`, `search/v2a`, `rules/all` | rejected |
 | What more nodes change in our moves | `exp/long-think-count` | measured |
 | Where the last 41 Elo to the top five sit (2026-12-24) |  | measured |
+| Which gains grow with the search: the same pairs from 1,000 nodes to the clock (2026-12-25) |  | measured |
+| The game ruler: a network's error in three parts, against 88 of our matches (2026-12-25) |  | measured |
 | Can the same games tell more? |  | measured |
 | Generated rules for late moves: 213 pairs of facts (`rules/three-generated`) |  | rejected |
 
@@ -7327,6 +7330,43 @@ Recipe, loss, schedule.
   games against as many old ones at equal steps, which would tell whether the gain of
   a generation lies in the games.
 
+### A loss that asks for what lasts through a game: dead in both directions (2026-12-25)
+
+- Date: 2026-12-25. Alex's agent. Own rows and networks, no card, no games.
+- What and why: in our matches a network's error in the mean of a game and in
+  its slow drift pays, the error from row to row does not (see "The game
+  ruler"). Today's loss counts every row alike. So: does a loss that asks for
+  the lasting part teach it better?
+- Measured: networks 64 wide without threat rows, 8.2M rows of 101,175
+  self-play games, one look, four seeds an arm, read on strong games and on
+  played-out leaves. Units x1e-5, plus = less error. In each stretch of up to
+  16 rows of one game the common error counts whole, what a row errs beyond it
+  counts by the weight in the table (1 = today's loss).
+
+  | Teacher | Weight | Mean of the game | Drift | Leaves |
+  |---|---|---|---|---|
+  | look-ahead 0.9, a tenth result | 0.15 | **-162 +/- 12** | -12 | -277 +/- 7 |
+  | the same | 2 | -27 +/- 15 | +12 | +54 +/- 5 |
+  | mean of four networks | 0.15 | **-184 +/- 22** | -23 | -306 +/- 12 |
+  | the same | 2 | +25 +/- 3 | +13 | +91 +/- 10 |
+  | the same, four looks | 2 | +16 +/- 14 | +11 | +78 +/- 4 |
+
+- The gain with weight 2 was an illusion of the lab, which reads its rows in
+  runs of 64 of one game. Against **today's loss on fully shuffled rows** every
+  reading in runs loses, weight 2 included:
+
+  | Run | Mean of the game | Leaves |
+  |---|---|---|
+  | 64 rows | -476 +/- 14 | -425 +/- 18 |
+  | 16 | -334 +/- 19 | -270 +/- 27 |
+  | 8 | -256 +/- 41 | -202 +/- 30 |
+  | 4 | -140 +/- 30 | -103 +/- 19 |
+- Lesson: what pays in games is not learned faster by asking for it alone, and
+  neighbours of one game in a batch cost far more than such a loss can bring.
+  Compare a new loss with shuffled rows before believing it.
+- Verdict: rejected. The trainer stays as it is.
+- Code: none in the repository.
+
 ### Hindsight teachers (2026-12-22)
 
 - What and why: a labeller may read anything known after the game. Reading
@@ -9816,6 +9856,107 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   follows the outside judge from 30,000 nodes to four times the budget, but
   sees only 5 of 13 mistakes of the last kind.
 - Verdict: a diagnosis.
+
+### Which gains grow with the search: the same pairs from 1,000 nodes to the clock (2026-12-25)
+
+- Date: 2026-12-25. Alex's agents. Measurement only, networks of ours.
+- What and why: a network can win by answers with less scatter, which a search
+  averages out by itself, or by knowing something no search finds. The first
+  kind should fade with more nodes and the second should not. So the same
+  pairs were played at several sizes of search.
+- Measured, fixed nodes a move, book v4, Hash 16, one thread. The last column
+  is the node clock 10+0.1, about 200,000 nodes a move.
+
+  | Pair | 1,000 | 3,000 | 10,000 | clock |
+  |---|---|---|---|---|
+  | `hl-m6` over `hl-base` (a teacher without noise) | **+91 +/- 14** | +97 +/- 15 | +96 +/- 17 | +61 +/- 6 |
+  | `council-arm3` over `council-arm0` (a teacher that knows results better) | -1 +/- 11 | +1 +/- 12 | +12 +/- 13 | +2 +/- 7 |
+
+  Games: 2,000, 1,400, 1,000, 4,000; 3,000, 2,000, 1,500, 2,000.
+- Result: the gain from less scatter is a third smaller on the clock than at
+  1,000 to 10,000 nodes, so a screen at few nodes flatters it. The second pair
+  was forecast at -25 at 1,000 nodes; at -5 or more the idea was to count as
+  dead for it. It is: no slope beyond the margins.
+- What went with winning in 63 of our matches at the clock, read from the
+  games (correlation with Elo over the matches):
+
+  | Property of the stronger network's side | Correlation |
+  |---|---|
+  | wins more often after its own first +1.00 / saves more after -1.00 | 0.96 / 0.96: always both, so neither is a skill of its own |
+  | its own search score tells the result better | 0.86 |
+  | searches deeper | 0.67 |
+  | its score jumps from move to move | -0.83 |
+  | the worth of the move (answer with the other side to move) | 0.15 |
+- Verdict: a measurement.
+- Code: none in the repository. One engine holds both networks and asks the
+  second in one class of nodes; with the same network twice its tree is the
+  plain engine's, node for node.
+- Trap: a match runner names the network files again before every game. A build
+  that loads them each time without freeing the old one fills the memory
+  within minutes on short games. The engine of today frees it; older commits
+  do not. Give such a match a memory limit.
+- To extend: `pp1024g8es` over `pp1024g8s` on the same ladder.
+
+### The game ruler: a network's error in three parts, against 88 of our matches (2026-12-25)
+
+- Date: 2026-12-25. Alex's agent. Own networks and own games only.
+- What and why: the plain error against the results of our strong games orders
+  our networks badly. A search mends what is wrong with one position and keeps
+  what is wrong for a whole game. So the error was cut into parts that last
+  and parts that pass.
+- **The parts,** in winning chance, White's view, every network with its own
+  curve by eight groups of men: the error of the mean over a whole game; the
+  slow drift of the answers inside the game (running mean of 13 rows less that
+  mean); the rest from row to row. 5.0M quiet positions of 26,000 pairs of
+  games of MoruMori against itself at 10+0.1.
+- **Fitted on 88 matches between networks of ours,** Elo for each unit
+  (x1e-5) less error: mean +0.35, drift +0.91, rest **-0.14**. Whole families
+  of networks held out:
+
+  | Ruler | All, Elo off | Within 25 Elo | Correlation |
+  |---|---|---|---|
+  | no change | 18.3 | 9.6 | |
+  | plain error, one weight for all | 14.8 | 11.4 | 0.62 |
+  | mean and drift | 7.5 | 7.1 | 0.93 |
+  | **all three** | **6.6** | **6.2** | **0.94** |
+  | luck of the matches alone | 4.6 | 4.6 | |
+
+  Of 35 matches beyond 10 Elo it has 34 on the right side. Windows of 9 and 13
+  rows give the same, 25 rows 7.0. An earlier fit on a tenth of the rows, over
+  91 pairs, stood at 6.8 with the results of played-out leaves added, those
+  leaves alone at 10.3.
+- What it explains: `o768` (rest +90, mean -90; played -30); arm 3 (mean +106,
+  drift -23; said +10 +/- 10, played +2 +/- 7); output layers trained again on
+  results, which gain 60 to 95 in the mean, pay 21 to 31 in drift, and won
+  nothing.
+- **The exam,** forecasts sealed before the results existed, margins 95%
+  without the luck of the match:
+
+  | Match | Said | Played |
+  |---|---|---|
+  | `pp1024g8eavgs` - `pp1024g8es` | +0.2 +/- 9.3 | +0.8 +/- 4.9 |
+  | `res-h7new` - `res-h7sum` | +5.7 +/- 9.6 | +13.3 +/- 9.7, stopped early |
+  | `council-arm1` - `council-arm4` | +1.5 +/- 9.5 | |
+  | `rl-v81a` - `rl-v91a` | +8.1 +/- 9.7 | |
+  | `rl-c09a` - `rl-c09b` | -32.5 +/- 10.0 | |
+  | `rl-c10a` - `rl-c10b` | -21.4 +/- 10.0 | |
+  | `rl-c11a` - `rl-c11b` | +5.9 +/- 9.9 | |
+  | `rl-c12a` - `rl-c12b` | +71.8 +/- 10.1 | |
+  | `rl-v14a` - `rl-v14b` | -18.9 +/- 9.8 | |
+  | `res-h7eq` - `res-h7sum` | -9.4 +/- 9.5 | |
+  | `res-h7ll` - `res-h7lh` | +2.1 +/- 9.6 | |
+  | `res-h7wr` - `res-h7` | -1.6 +/- 9.6 | |
+  | `hl-r2-1p` - `hl-lh1p` | +16.4 +/- 9.8 | |
+- **Limits.** The form was chosen after some twenty had been looked at, so the
+  exam decides, not the fit. It is good to about 10 Elo and cannot choose
+  between close networks. It speaks for equal speed and the clock it was
+  fitted on and cannot see how a lead changes with the nodes.
+- **It is a ruler and no goal.** A mixture of our networks fitted to it alone
+  promised +31 Elo and lost 31 +/- 14 units on played-out leaves. It reads
+  match games, so nothing that trains or tunes may be fitted to it.
+- Verdict: a measurement; in use beside the leaf ruler until its exam is read.
+- Code: a script outside the repository.
+- To extend: fill in the exam; then the same parts at 60+0.6.
 
 ### Can the same games tell more?
 

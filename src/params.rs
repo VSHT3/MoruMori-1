@@ -1094,6 +1094,22 @@ params! {
     // where games are played to their end.
     // (Like idea: Reckless, PlentyChess, Alexandria.)
     f_r2_mated_beta = 0, 0, 1;
+    // ----- The third night: what a refit of our tables showed (GlanceMind) -----
+    // Our count: 75,240 nodes that failed low, 67 games of 100,000 nodes a move, every
+    // legal move searched by itself; read again on 45 new games. Weights fitted anew
+    // choose hardly better than ours once moves that lose in the exchange stand last.
+    // What is missing is a look at all, and that in quiescence. At its first node, the
+    // evaluation up to 30 below alpha, behind the captures:
+    // After a null move also the best quiet move by the whole order (right in 16 cases
+    // of 100). Passing looks good there as long as the answer may not be a quiet one.
+    f_g3_quiet_null = 0, 0, 1;
+    // Where a cut is expected, after any move, the two best (the first is right in 37
+    // cases of 100, the second in 25). (`f_l3_quiet` has one after a quiet, by history.)
+    f_g3_quiet_two = 0, 0, 1;
+    // The refit itself, half of the way: in the order of the quiets a check counts a
+    // third more, a piece saved half more, an attack on something dearer nearly three
+    // times as much. (Tuning by games had left all three where they are.)
+    f_g3_order_signs = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

@@ -15,8 +15,8 @@ the values of the moves; no match result is in it. Then, per position:
     B  minus the log chance of the deep move among them, exp(answer / T), with
        T the best of 15 to 140 centipawns for each network
 Printed: how much better each network is than the last one named, times 100,
-with a 95% margin. The Elo of a unit of B was 3.7 on 51 old pairs and 5.5 on
-15 pairs of recipes; it held between networks taught alike on the same kind of
+with a 95% margin. The Elo of a unit of B was 3.7 on 51 old pairs and 5.6 on
+17 pairs of recipes. It held between networks taught alike on the same kind of
 rows and failed between networks taught by different targets (EXPERIMENTS.md,
 "A ruler from the order of quiet moves").
 """

@@ -115,7 +115,7 @@ Choices and reasons:
 
 ## Finer steps
 
-Bit 12 of header word 13 (`train.py --fine-head`, or `train/fine_steps.py`
+Bit 15 of header word 13 (`train.py --fine-head`, or `train/fine_steps.py`
 for a finished file; constant `FINE` in the engine) changes how the layers
 after the first count, not their weights:
 
@@ -130,7 +130,9 @@ The file is the same but for the bit: the biases of L2 and L3 stay in the
 coarse units and the engine multiplies them by 128 and 8 as it loads them. A
 build reads one of the two kinds, the one it bundles, and names the other
 when it refuses it. Without the bit nothing changes, in the file or in the
-machine code's results.
+machine code's results. (The flag was bit 12 for a day, until 2026-12-25;
+other branches use that bit for something else, so files marked so are
+refused.)
 
 L2's inputs then need 16 bits. x86 multiplies pairs of them with weights
 widened to 16 bits (`vpmaddwd`, `vpdpwssd`); NEON takes them as 128 x high +
@@ -145,8 +147,8 @@ centipawn per unit; the high 16 bits of word 3 hold the first layer's
 width L1, 16 or 32, 0 meaning 16; `train.py --l1`; word 13 = 2 if threat rows
 follow, else 0; word 14 = their width K, a multiple of 64, 0 meaning
 `HIDDEN`; bit 8 of word 13 is set if pawn-pair rows follow the threat rows,
-bits 9-11 are their rank distance R, 0 meaning 5; bit 12 means finer steps, see
-above), then: input weights
+bits 9-11 are their rank distance R, 0 meaning 5; bit 15 means finer steps, see
+above, and a file with any other bit is refused), then: input weights
 `i8 [buckets x 768][HIDDEN]`, biases `i16 [HIDDEN]`, and for each output
 bucket: L1 weights `i8 [L1][HIDDEN]`, L1 biases `i32 [L1]`, L2 weights
 `i8 [32][2 L1]`, L2 biases

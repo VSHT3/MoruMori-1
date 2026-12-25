@@ -4336,7 +4336,7 @@ Architecture and size, output size, quantisation.
 
   | Change | Loss, `pp1024g8s` | Loss, `pp1024g8ds` | Cost |
   |---|---|---|---|
-  | L2's inputs in 16256ths, outputs in 1016ths (bit 12 of header word 13, `--fine-head`) | -0.37% +/- 0.11 | -0.39% +/- 0.11 | an evaluation: +71 instructions on AVX2, +162 with AVX-VNNI, +37 on AVX-512; NEON +0.75% of all in `bench`, cycles +0.3% +/- 1.8 |
+  | L2's inputs in 16256ths, outputs in 1016ths (bit 15 of header word 13, `--fine-head`) | -0.37% +/- 0.11 | -0.39% +/- 0.11 | an evaluation: +71 instructions on AVX2, +162 with AVX-VNNI, +37 on AVX-512; NEON +0.75% of all in `bench`, cycles +0.3% +/- 1.8 |
   | Piece rows rounded so that a position's errors cancel (`train/fit_inputs.py`) | -0.40% +/- 0.21 | -0.33% +/- 0.24 | none: same format, same speed |
   | Both | -0.75% +/- 0.20 | -0.71% +/- 0.23 | as the first |
   | Products in 254ths as well | another -0.2% +/- 0.2 | | 11% more blocks in the first layer |

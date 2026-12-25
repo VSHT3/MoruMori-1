@@ -63,7 +63,7 @@ SQUARE_SCALE = 8128 ** 2 / 2 ** 19 / 127
 # 1016ths instead of 127ths, 128 and 8 times finer (docs/netformat.md, "Finer
 # steps"). Same weights, same file but for this bit of header word 13.
 FINE_IN, FINE_OUT = 128, 8
-FINE_STEPS = 1 << 12
+FINE_STEPS = 1 << 15
 # Threat rows are clipped harder than piece rows, so that no accumulator can
 # leave 16 bits however many threats a position has: a view has at most 240
 # (30 pieces that are not kings, 8 each), and 256 x 100 + 32 x 127 leaves room

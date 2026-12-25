@@ -48,9 +48,12 @@ const THREAT_SET: u32 = 2;
 /// 9-11: their rank distance (1-5; 0 means 5, any two ranks of 2-7).
 #[cfg_attr(not(pawn_pairs), allow(dead_code))]
 const PAWN_PAIRS: u32 = 1 << 8;
-/// Bit 12 of header word 13: the layers after the first count in finer steps
+/// Bit 15 of header word 13: the layers after the first count in finer steps
 /// (`sparse::STEPS`).
-const FINE_STEPS: u32 = 1 << 12;
+const FINE_STEPS: u32 = 1 << 15;
+/// The bits of header word 13 with a meaning here: 0-11 and `FINE_STEPS`.
+/// Other branches use bit 12 for inputs and nets of their own.
+const KNOWN_BITS: u32 = 0xFFF | FINE_STEPS;
 /// Header word 13 with this build's pawn pairs.
 #[cfg(all(pawn_pairs, test))]
 const PAIR_WORD: u32 = THREAT_SET | PAWN_PAIRS | if PAIR_RANKS == 5 { 0 } else { (PAIR_RANKS as u32) << 9 };
@@ -190,7 +193,14 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     let body = &bytes[HEADER..];
     // Header word 13: the threat inputs whose rows follow the rest (format 3),
     // in bit 8 whether pawn-pair rows follow those, in bits 9-11 their rank
-    // distance.
+    // distance, in bit 15 whether the later layers count in finer steps.
+    if word(13) & !KNOWN_BITS != 0 {
+        return Err(format!(
+            "network header word 13 is {:#x}: this build does not know bits {:#x} of it. It reads bits 0-11 and 15 (finer steps; until 2026-12-25 that was bit 12: write such a file again)",
+            word(13),
+            word(13) & !KNOWN_BITS
+        ));
+    }
     let (threat_set, pairs, ranks) = (word(13) & 0xFF, word(13) & PAWN_PAIRS != 0, word(13) >> 9 & 7);
     if (word(13) & FINE_STEPS != 0) != FINE {
         return Err(format!(
@@ -199,9 +209,9 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
             if FINE { "fine" } else { "coarse" }
         ));
     }
-    if word(13) >> 13 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
+    if (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
         return Err(format!(
-            "network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x} with a rank distance 0-5 in bits 9-11, and bit 12)",
+            "network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x} with a rank distance 0-5 in bits 9-11, and bit 15)",
             word(13),
             THREAT_SET | PAWN_PAIRS
         ));
@@ -1130,6 +1140,37 @@ mod activate_tests {
         check(&out, sum, &[&*a1, &*a2], &[&*s1, &*s2]);
         let sum = update_and_activate::<0, 0>(&mut out, &src, [], [], &weights);
         check(&out, sum, &[], &[]);
+    }
+}
+
+#[cfg(all(test, sparse_net))]
+mod header_tests {
+    use super::*;
+
+    /// What the loader says to a header of this build's shape with `word13`
+    /// and no weights after it.
+    fn refusal(word13: u32) -> String {
+        let mut bytes = Vec::from(*MAGIC);
+        let l1 = if L1 == 16 { 0 } else { (L1 as u32) << 16 };
+        for word in [VERSION, HIDDEN as u32, INPUT_BUCKETS as u32, OUTPUT_BUCKETS as u32 | l1] {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        bytes.extend_from_slice(&KING_BUCKETS);
+        bytes.extend_from_slice(&(400u32 * 1024).to_le_bytes());
+        bytes.extend_from_slice(&word13.to_le_bytes());
+        bytes.resize(HEADER, 0);
+        parse(&bytes).err().expect("a file without weights was read")
+    }
+
+    #[test]
+    fn unknown_header_bits_are_refused_by_name() {
+        let known = if FINE { FINE_STEPS } else { 0 };
+        for bit in [12, 13, 14, 16, 31] {
+            let said = refusal(known | 1 << bit);
+            assert!(said.contains(&format!("does not know bits {:#x}", 1u32 << bit)), "{said}");
+        }
+        assert!(refusal(known ^ FINE_STEPS).contains("later layers count in"));
+        assert!(!refusal(known).contains("does not know"));
     }
 }
 

@@ -951,6 +951,9 @@ params! {
     // from positions of our own searches played out by the engine against itself,
     // half-way between the ends of principal variations and nodes from anywhere.
     // In pawn endings (pawns on both sides) 0.70: 0.49 +/- 0.06 and 0.95 +/- 0.06.
+    // (Pawn endings are treated as a kind of their own in the hand evaluations of
+    // Stockfish 14, Ethereal and RubiChess too; the rule and its number are from our
+    // own play-outs.)
     f_w_pawns = 0, 0, 1;
     // With a pawn of either side a step from promotion 0.84: 0.77 +/- 0.03 and
     // 0.92 +/- 0.06.

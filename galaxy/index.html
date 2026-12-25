@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MoruMori-1</title>
+<meta name="description" content="The neural network of our chess engine, live in 3D. Drag a piece and see what it changes.">
+<link rel="canonical" href="https://morumori-1.vsht.workers.dev/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://morumori-1.vsht.workers.dev/">
+<meta property="og:title" content="MoruMori-1">
+<meta property="og:description" content="The neural network of our chess engine, live in 3D. Drag a piece and see what it changes.">
+<meta property="og:image" content="https://morumori-1.vsht.workers.dev/assets/preview.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A chessboard on the left, the network as two clouds of stars, and its score on the right.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#05070b">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5' fill='%237fe0d6'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<link rel="preload" href="assets/fonts/SchibstedGrotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/MartianMono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="src/style.css">
+<script type="module" src="src/main.js"></script>
+</head>
+<body data-stage="loading" data-scene="network">
+
+<canvas id="view" role="img" aria-label="A chessboard, the network in two halves, and its score."></canvas>
+
+<noscript><p class="failure">This page needs JavaScript.</p></noscript>
+
+<div class="loading" data-ui="loading" role="status">
+  <p data-ui="loading-text"></p>
+  <div class="loading-line"><i data-ui="loading-bar"></i></div>
+</div>
+
+<div class="failure" data-ui="failure" role="alert" hidden>
+  <h2 data-ui="failure-title"></h2>
+  <p data-ui="failure-text"></p>
+  <button type="button" class="link" data-ui="failure-retry">Try again</button>
+</div>
+
+<button type="button" class="begin" data-ui="begin"><i></i><span data-ui="begin-text"></span></button>
+
+<main class="interface">
+  <header class="mark">
+    <h1>MoruMori-1</h1>
+    <p>The neural network of our chess engine.</p>
+  </header>
+
+  <nav class="scenes chrome" aria-label="Scenes">
+    <button type="button" class="link" data-ui="scene-network" title="N" aria-current="true">Network<b></b></button>
+    <button type="button" class="link" data-ui="scene-search" title="S" aria-current="false">Search<b></b></button>
+    <button type="button" class="link" data-ui="scene-training" title="T" aria-current="false">Training<b></b></button>
+  </nav>
+
+  <div class="tools">
+    <button type="button" class="link chrome" data-ui="why" aria-pressed="false" title="W">Piece values</button>
+    <button type="button" class="link chrome" data-ui="tour-start">Tour</button>
+    <button type="button" class="link chrome" data-ui="about" aria-expanded="false" aria-controls="about-panel">About</button>
+    <button type="button" class="link sound chrome" data-ui="sound" aria-pressed="false" title="M">Sound</button>
+  </div>
+
+  <aside class="panel chrome" id="about-panel" data-ui="about-panel" aria-label="About" hidden>
+    <button type="button" class="key" data-ui="about-close" aria-label="Close" title="Escape"><i class="icon-close"></i></button>
+    <div class="panel-body">
+      <div data-in="network">
+        <p>This is the network inside MoruMori-1, our chess engine. It scores the position on the board.</p>
+        <p>Each half is one side's view, with <span class="n" data-ui="about-stars"></span> stars. Stars that react to the same positions stand close together. Teal and blue are positive, violet is negative.</p>
+        <p>The network is trained only on games the engine plays against itself. The newest one here is the one we are working on now.</p>
+        <p>In the game you see, MoruMori-1 plays both sides. White looks at about <span class="n">400,000</span> positions a move, Black at <span class="n">15,000</span>.</p>
+        <p>Drag any piece. Click anything. H hides the text.</p>
+      </div>
+      <p data-in="search" hidden>This is the tree MoruMori-1 searched for the position on the board: <span class="n" data-ui="about-positions">120,000</span> positions, just as the engine visits them, slowed down. The engine does about a million a second. A point flares when the network scores it. A branch flashes red when it is cut off.</p>
+      <p data-in="training" data-ui="about-training" hidden></p>
+      <p>Made by Damián and Alexander. <a class="link" href="https://github.com/VSHT3/MoruMori-1" target="_blank" rel="noopener">Source on GitHub</a></p>
+    </div>
+  </aside>
+
+  <aside class="panel node-panel chrome" data-ui="node-panel" aria-labelledby="node-title" hidden>
+    <button type="button" class="key" data-ui="node-close" aria-label="Close" title="Escape"><i class="icon-close"></i></button>
+    <div class="panel-body">
+      <h2 id="node-title" data-ui="node-title"></h2>
+      <p data-ui="node-state"></p>
+      <div class="bar" data-ui="node-bar"><span><i data-ui="node-level"></i></span><b class="n" data-ui="node-value"></b></div>
+      <p class="quiet" data-ui="node-about"></p>
+      <p data-ui="node-now"></p>
+      <div data-ui="node-reacts">
+        <h3>What it reacts to</h3>
+        <p data-ui="node-most"></p>
+        <canvas class="maps" data-ui="node-maps" role="img" aria-label="What each kind of piece adds to the star on every square."></canvas>
+        <p class="quiet">Teal pushes up, violet pushes down. Outlined squares are the pieces on the board now.</p>
+      </div>
+      <h3 data-ui="node-strongest">Strongest now</h3>
+      <ol class="sources" data-ui="node-sources"></ol>
+      <p data-ui="node-link"></p>
+    </div>
+  </aside>
+
+  <section class="tour" data-ui="tour" aria-label="Tour" hidden>
+    <button type="button" class="key" data-ui="tour-close" aria-label="Close" title="Escape"><i class="icon-close"></i></button>
+    <p data-ui="tour-text" aria-live="polite"></p>
+    <div class="tour-steps">
+      <button type="button" class="link" data-ui="tour-back" title="Left arrow">Back</button>
+      <button type="button" class="link" data-ui="tour-next" title="Right arrow"></button>
+      <span class="n" data-ui="tour-place"></span>
+    </div>
+  </section>
+
+  <div class="skip" data-ui="opening">
+    <button type="button" data-ui="opening-sound" aria-pressed="false" title="M">Sound</button>
+    <button type="button" data-ui="skip">Skip</button>
+  </div>
+
+  <strong class="score chrome n" data-ui="score" role="img"></strong>
+
+  <section class="game chrome" aria-label="The game">
+    <div class="transport">
+      <button type="button" class="key" data-ui="play" aria-label="Pause" title="Space"><i class="icon-play"></i></button>
+      <button type="button" class="key" data-ui="back" aria-label="One move back" title="Left arrow"><i class="icon-back"></i></button>
+      <button type="button" class="key" data-ui="next" aria-label="One move forward" title="Right arrow"><i class="icon-next"></i></button>
+      <input type="range" min="0" max="1" value="0" step="1" data-ui="scrub" aria-label="Place in the game">
+      <button type="button" class="link" data-ui="resume" hidden>Back to the game</button>
+    </div>
+    <p class="moves" data-ui="moves"></p>
+    <button type="button" class="link" data-ui="search-this">Search this position</button>
+    <div class="hint" data-ui="hint" role="status">
+      <button type="button" class="link" data-ui="hint-tour" hidden>Take the tour</button>
+      <span data-ui="hint-drag" hidden>Now drag a piece.</span>
+      <span data-ui="hint-trouble" hidden></span>
+    </div>
+  </section>
+
+  <section class="version chrome" data-ui="version" aria-live="polite">
+    <h2 data-ui="version-title"></h2>
+    <p data-ui="version-stars"></p>
+  </section>
+
+  <nav class="growth chrome" aria-label="Versions of the network">
+    <ol data-ui="growth"></ol>
+  </nav>
+
+  <div class="ring" data-ui="ring" aria-hidden="true" hidden></div>
+  <div class="tip" data-ui="tip" role="tooltip" hidden></div>
+</main>
+</body>
+</html>

@@ -1,0 +1,1149 @@
+@font-face {
+  font-family: 'Schibsted Grotesk';
+  src: url('../assets/fonts/SchibstedGrotesk.woff2') format('woff2');
+  font-weight: 400 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Martian Mono';
+  src: url('../assets/fonts/MartianMono.woff2') format('woff2');
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+:root {
+  --space: #05070b;
+  --veil: 5 7 11;
+  --text: #e6edf1;
+  --quiet: #9fb0ba;
+  --line: rgb(159 176 186 / 0.32);
+  --teal: #7fe0d6;
+  --violet: #ab98ff;
+  --gold: #f2c879;
+  --edge: 2rem;
+  --glide: cubic-bezier(0.65, 0, 0.15, 1);
+  font-size: clamp(14px, calc(9.6px + 0.36vw), 24px);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body {
+  background: var(--space);
+  color: var(--text);
+  font: 400 1rem/1.45 'Schibsted Grotesk', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  font-weight: 600;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+.n,
+kbd {
+  font-family: 'Martian Mono', ui-monospace, monospace;
+  font-size: 0.86em;
+  font-feature-settings: 'zero' 0;
+}
+
+#view {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Controls */
+
+a {
+  color: inherit;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 4px;
+}
+
+.link {
+  padding: 0.4rem 0;
+  white-space: nowrap;
+  text-decoration: underline 1px;
+  text-decoration-color: var(--line);
+  text-underline-offset: 0.35em;
+  transition: color 0.2s, text-decoration-color 0.2s;
+}
+
+.link:hover {
+  text-decoration-color: currentColor;
+}
+
+.link:active,
+.key:active {
+  transform: translateY(1px);
+}
+
+.link[aria-pressed='true'],
+.link[aria-expanded='true'] {
+  color: var(--teal);
+  text-decoration-color: currentColor;
+}
+
+/* Loading and trouble */
+
+.loading,
+.failure {
+  position: fixed;
+  z-index: 5;
+  left: var(--edge);
+}
+
+.loading {
+  right: var(--edge);
+  bottom: 4.15rem;
+  color: var(--quiet);
+  transition: opacity 0.9s, visibility 0s 0.9s;
+}
+
+.loading p {
+  margin-bottom: 0.9rem;
+}
+
+.loading-line {
+  height: 1px;
+  background: rgb(159 176 186 / 0.16);
+}
+
+.loading-line i {
+  display: block;
+  height: 100%;
+  background: var(--teal);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: transform 0.25s linear;
+}
+
+body:not([data-stage='loading']) .loading {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.failure {
+  bottom: 18vh;
+  max-width: min(34rem, 100vw - 2 * var(--edge));
+}
+
+.failure h2 {
+  font-size: 2rem;
+  margin-bottom: 0.7rem;
+}
+
+.failure p {
+  color: var(--quiet);
+  margin-bottom: 0.7rem;
+  overflow-wrap: anywhere;
+}
+
+/* Before the first click: black, and a point of light where the opening begins */
+
+.begin {
+  position: fixed;
+  z-index: 4;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.5s, visibility 0s 0.5s;
+}
+
+body[data-stage='waiting'] .begin {
+  opacity: 1;
+  visibility: visible;
+  transition: none;
+}
+
+.begin:focus-visible {
+  outline: none;
+}
+
+.begin i {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 1.4rem 0.35rem rgb(190 220 235 / 0.35);
+  animation: breathe 3.6s ease-in-out infinite;
+}
+
+.begin span {
+  position: absolute;
+  top: calc(50% + 2.6rem);
+  left: 0;
+  right: 0;
+  text-align: center;
+  color: var(--quiet);
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.45;
+    transform: scale(0.7);
+  }
+}
+
+/* The interface over the picture */
+
+.interface {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  text-shadow: 0 1px 1px rgb(var(--veil) / 0.7);
+}
+
+.interface::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 11rem;
+  background: linear-gradient(to top, rgb(var(--veil) / 0.7), transparent);
+}
+
+.chrome,
+.interface::before {
+  transition: opacity 0.7s 0.2s, visibility 0s;
+}
+
+body:not([data-stage='settled']) .chrome,
+body:not([data-stage='settled']) .interface::before {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.interface :is(button, input, a) {
+  pointer-events: auto;
+}
+
+/* The name: large at first, then a small mark in the corner. */
+
+.mark {
+  position: absolute;
+  top: 1.6rem;
+  left: var(--edge);
+}
+
+.mark h1 {
+  font-size: 1.3rem;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  transform-origin: 0 0;
+  transition: transform 1.4s var(--glide), opacity 1.1s;
+}
+
+.mark p {
+  position: absolute;
+  top: 5.9rem;
+  left: 0;
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--edge));
+  font-size: 1.3rem;
+  color: var(--text);
+  opacity: 0;
+  transition: opacity 0.6s;
+}
+
+body:is([data-stage='waiting'], [data-stage='dark'], [data-stage='title']) .mark h1 {
+  transform: scale(3.4);
+}
+
+body:is([data-stage='loading'], [data-stage='waiting'], [data-stage='dark']) .mark h1 {
+  opacity: 0;
+}
+
+body[data-stage='title'] .mark p {
+  opacity: 1;
+  transition: opacity 1.1s 0.5s;
+}
+
+.tools {
+  position: absolute;
+  z-index: 3;
+  top: 1.2rem;
+  right: var(--edge);
+  display: flex;
+  gap: 1.8rem;
+}
+
+/* The three scenes, beside the name */
+
+.scenes {
+  position: absolute;
+  z-index: 3;
+  top: 1.2rem;
+  left: calc(var(--edge) + 8.8rem);
+  display: flex;
+  gap: 1.4rem;
+}
+
+.scenes .link {
+  position: relative;
+}
+
+.scenes [aria-current='true'] {
+  color: var(--teal);
+  text-decoration-color: currentColor;
+}
+
+.scenes b {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--teal);
+  transform: scaleX(var(--loaded, 0));
+  transform-origin: 0 50%;
+}
+
+/* What belongs to the network alone keeps its place, so that nothing moves */
+body:not([data-scene='network']) :is(.growth, .version, .hint, [data-ui='why']),
+body[data-scene='search'] .score {
+  opacity: 0;
+  visibility: hidden;
+}
+
+body:not([data-scene='network']) :is([data-ui='resume'], [data-ui='search-this']) {
+  display: none;
+}
+
+/* The running numbers stand at the right, where these scenes are dark */
+body:not([data-scene='network']) .game {
+  right: var(--edge);
+}
+
+body:not([data-scene='network']) .moves {
+  text-align: right;
+}
+
+body[data-panel='node'] .moves .run {
+  opacity: 0;
+}
+
+/* All there is to see of the interface during the opening */
+
+.skip {
+  position: absolute;
+  right: calc(var(--edge) - 0.9rem);
+  bottom: 1rem;
+  display: flex;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.8s, visibility 0s 0.8s;
+}
+
+.skip.shown {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 1.6s, visibility 0s;
+}
+
+.skip button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 0.9rem;
+  opacity: 0.6;
+  transition: opacity 0.3s;
+}
+
+.skip [aria-pressed='false'] {
+  color: var(--quiet);
+}
+
+.skip.clear button,
+.skip button:is(:hover, :focus-visible) {
+  opacity: 1;
+}
+
+/* The score: one place for the sign and each digit, so that nothing shifts */
+
+.score {
+  position: absolute;
+  top: 58%;
+  right: var(--edge);
+  font-size: 1.9rem;
+  font-weight: 350;
+  line-height: 1.2;
+  letter-spacing: -0.05em;
+  white-space: pre;
+}
+
+/* The game */
+
+.game,
+.version {
+  position: absolute;
+  bottom: 6.6rem;
+}
+
+.game {
+  left: var(--edge);
+  right: calc(var(--edge) + 15rem);
+  display: flex;
+  align-items: center;
+  gap: 0.4rem 1.4rem;
+}
+
+.moves {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--quiet);
+}
+
+.moves .run {
+  color: var(--text);
+}
+
+.moves > * + * {
+  margin-left: 0.55em;
+}
+
+.moves .now {
+  color: var(--text);
+  animation: changed 1.8s ease-out;
+}
+
+@keyframes changed {
+  from {
+    color: var(--gold);
+  }
+}
+
+.transport {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.transport .link {
+  margin-left: 1rem;
+}
+
+.key {
+  width: 2.2rem;
+  height: 2.2rem;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--text);
+  transition: color 0.2s;
+}
+
+.key:first-child {
+  margin-left: -0.65rem;
+}
+
+.key:hover {
+  color: var(--teal);
+}
+
+.key:disabled {
+  color: rgb(159 176 186 / 0.35);
+  cursor: default;
+}
+
+.key i {
+  display: block;
+  width: 0.9rem;
+  height: 0.9rem;
+  background: currentColor;
+}
+
+.icon-play {
+  clip-path: polygon(12% 0, 12% 100%, 100% 50%);
+}
+
+[data-playing='true'] .icon-play {
+  clip-path: polygon(8% 0, 36% 0, 36% 100%, 64% 100%, 64% 0, 92% 0, 92% 100%, 8% 100%);
+}
+
+.icon-back,
+.icon-next {
+  clip-path: polygon(22% 8%, 36% 0, 86% 50%, 36% 100%, 22% 92%, 64% 50%);
+}
+
+.icon-back {
+  transform: scaleX(-1);
+}
+
+.icon-close {
+  clip-path: polygon(6% 0, 50% 44%, 94% 0, 100% 6%, 56% 50%, 100% 94%, 94% 100%, 50% 56%, 6% 100%, 0 94%, 44% 50%, 0 6%);
+}
+
+input[type='range'] {
+  --at: 0%;
+  width: 17vw;
+  height: 2.2rem;
+  margin: 0 0 0 0.6rem;
+  background: none;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+input[type='range']::-webkit-slider-runnable-track {
+  height: 1px;
+  background: linear-gradient(to right, var(--text) var(--at), var(--line) var(--at));
+}
+
+input[type='range']::-moz-range-track {
+  height: 1px;
+  background: linear-gradient(to right, var(--text) var(--at), var(--line) var(--at));
+}
+
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-top: calc(0.5px - 0.375rem);
+  border-radius: 50%;
+  background: var(--text);
+}
+
+input[type='range']::-moz-range-thumb {
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+}
+
+/* One line for a short while */
+
+.hint {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 0.6rem);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.8s, visibility 0s 0.8s;
+}
+
+.hint.shown {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.8s 0.6s, visibility 0s;
+}
+
+/* The version on show */
+
+.version {
+  right: var(--edge);
+  width: min(19rem, 38vw);
+  text-align: right;
+}
+
+.version h2 {
+  font-size: 1.3rem;
+  margin-bottom: 0.35rem;
+}
+
+.version p {
+  color: var(--quiet);
+}
+
+.version.fresh > * {
+  animation: fade 0.7s;
+}
+
+/* Growth: one dot for each version, its area in proportion to the width */
+
+.growth {
+  position: absolute;
+  z-index: 3;
+  left: var(--edge);
+  right: var(--edge);
+  bottom: 1.1rem;
+}
+
+.growth ol {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  list-style: none;
+  padding: 0;
+}
+
+.growth ol::before {
+  content: '';
+  position: absolute;
+  top: 1rem;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--line);
+}
+
+.growth button {
+  position: relative;
+  display: block;
+  width: 7.5rem;
+  padding-top: 2.1rem;
+  color: var(--quiet);
+  font-size: 0.93rem;
+  transition: color 0.2s;
+}
+
+/* Half a cell at both ends, so that all dots stand equally far apart. */
+.growth li:first-child,
+.growth li:last-child {
+  width: 3.75rem;
+  display: flex;
+}
+
+.growth li:last-child {
+  justify-content: flex-end;
+}
+
+.growth li:is(:first-child, :last-child) button {
+  flex: none;
+  width: auto;
+  min-width: 3rem;
+  text-align: left;
+}
+
+.growth li:last-child button {
+  text-align: right;
+}
+
+.growth i {
+  position: absolute;
+  top: 1rem;
+  left: 50%;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  background: #71828d;
+  transform: translate(-50%, -50%);
+  transition: background-color 0.3s;
+}
+
+.growth li:first-child i {
+  left: 0;
+  transform: translate(0, -50%);
+}
+
+.growth li:last-child i {
+  left: auto;
+  right: 0;
+  transform: translate(0, -50%);
+}
+
+.growth button:hover {
+  color: var(--text);
+}
+
+.growth button:hover i {
+  background: var(--text);
+}
+
+.growth [aria-current='true'] {
+  color: var(--text);
+}
+
+.growth [aria-current='true'] i {
+  background: var(--teal);
+}
+
+.growth b {
+  position: absolute;
+  top: 1.85rem;
+  left: 25%;
+  right: 25%;
+  height: 1px;
+  background: var(--teal);
+  transform: scaleX(var(--loaded, 0));
+  transform-origin: 0 50%;
+}
+
+.growth li:is(:first-child, :last-child) b {
+  left: 0;
+  right: 0;
+}
+
+/* Panels: the dark simply comes in from the right */
+
+.panel {
+  position: absolute;
+  z-index: 2;
+  inset: 0 0 0 auto;
+  width: min(31rem, 46vw);
+  padding: 4.6rem var(--edge) 4.8rem 5.5rem;
+  animation: fade 0.35s;
+}
+
+.panel-body {
+  max-height: 100%;
+  overflow-y: auto;
+  pointer-events: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  padding: 0.3rem 2.4rem 1.2rem 0.3rem;
+  mask-image: linear-gradient(to top, transparent, black 1.6rem);
+}
+
+.panel > .key {
+  position: absolute;
+  z-index: 1;
+  top: 4.6rem;
+  right: calc(var(--edge) - 0.65rem);
+  pointer-events: auto;
+}
+
+/* The shade is as high as the text and fades out below it. */
+.panel::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(to right, transparent, rgb(var(--veil) / 0.78) 6rem, rgb(var(--veil) / 0.86));
+}
+
+#about-panel {
+  bottom: auto;
+}
+
+#about-panel::before {
+  mask-image: linear-gradient(to top, transparent, black 7rem);
+}
+
+.node-panel {
+  width: min(40rem, 52vw);
+}
+
+.node-panel .panel-body {
+  padding-right: 0.3rem;
+}
+
+.node-panel .sources {
+  max-width: 24rem;
+}
+
+.quiet {
+  color: var(--quiet);
+}
+
+.panel p:empty {
+  display: none;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  max-width: 21rem;
+  margin-bottom: 0.65rem;
+}
+
+.bar span {
+  flex: 1;
+  height: 3px;
+  background: rgb(159 176 186 / 0.2);
+}
+
+.bar i {
+  display: block;
+  height: 100%;
+  background: var(--teal);
+  transform-origin: 0 50%;
+  transition: transform 0.4s;
+}
+
+.bar b {
+  font-weight: 400;
+}
+
+.panel h2 {
+  font-size: 1.5rem;
+  margin-bottom: 0.7rem;
+}
+
+.panel h3 {
+  font-size: 1rem;
+  margin: 0.95rem 0 0.4rem;
+}
+
+.panel p {
+  margin-bottom: 0.65rem;
+}
+
+.maps {
+  display: block;
+  width: 100%;
+  max-width: 28.5rem;
+  margin-bottom: 0.6rem;
+}
+
+.sources {
+  list-style: none;
+  padding: 0;
+  margin-bottom: 0.65rem;
+}
+
+.sources li > * {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  padding: 0;
+  text-align: left;
+  text-decoration: none;
+  white-space: normal;
+  line-height: 1.5;
+}
+
+.sources .link:hover span:first-child {
+  text-decoration: underline 1px var(--quiet);
+  text-underline-offset: 0.3em;
+}
+
+.panel p .link {
+  padding: 0;
+}
+
+.sources .up {
+  color: var(--teal);
+}
+
+.sources .down {
+  color: var(--violet);
+}
+
+body[data-panel] .score,
+body[data-panel='node'] :is(.version, .hint) {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.25s, visibility 0s 0.25s;
+}
+
+/* The tour: one text at one place, and nothing else of the interface */
+
+body[data-tour] .interface > :not(.tour),
+body[data-tour] .interface::before {
+  opacity: 0;
+  visibility: hidden;
+}
+
+body[data-tour] .interface > :not(.tour) * {
+  visibility: hidden;
+}
+
+.tour {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(33rem, 46vw);
+  padding: 0 var(--edge) 0 7rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  animation: fade 0.6s;
+}
+
+.tour::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(to right, transparent, rgb(var(--veil) / 0.8) 7rem, rgb(var(--veil) / 0.92));
+}
+
+.tour p {
+  /* Four lines, so that the buttons stay where they are. */
+  min-height: 5.6em;
+  font-size: 1.35rem;
+  line-height: 1.4;
+}
+
+.tour-steps {
+  display: flex;
+  align-items: baseline;
+  gap: 1.6rem;
+  margin-top: 1.4rem;
+  font-size: 1.1rem;
+}
+
+.tour-steps .link:disabled {
+  color: rgb(159 176 186 / 0.35);
+  text-decoration-color: transparent;
+  cursor: default;
+}
+
+.tour-steps .n {
+  color: var(--quiet);
+}
+
+.tour > .key {
+  position: absolute;
+  top: 1rem;
+  right: calc(var(--edge) - 0.65rem);
+}
+
+/* What the pointer is on */
+
+.ring,
+.tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.ring {
+  border: 1px solid var(--text);
+  border-radius: 50%;
+}
+
+.tip {
+  z-index: 4;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.tip.solid {
+  padding: 0.2rem 0.6rem;
+  background: rgb(var(--veil) / 0.94);
+}
+
+/* H hides everything but the picture; the film never shows any of it. */
+
+body[data-bare] :is(.interface, .loading),
+body[data-film] :is(.interface, .loading) {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.interface {
+  transition: opacity 0.35s, visibility 0s;
+}
+
+body[data-bare] .interface,
+body[data-bare] .interface * {
+  visibility: hidden;
+  transition: opacity 0.35s, visibility 0s 0.35s;
+}
+
+/* Small screens: the picture, its name and the score */
+
+@media (max-width: 899px), (max-height: 519px) {
+  :root {
+    --edge: 1.2rem;
+  }
+
+  .tools {
+    gap: 1.2rem;
+  }
+
+  .tools [data-ui='why'],
+  .version,
+  .growth,
+  .transport input {
+    display: none;
+  }
+
+  .game {
+    bottom: 1.2rem;
+    right: var(--edge);
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .scenes {
+    top: 3.1rem;
+    left: var(--edge);
+    gap: 1.2rem;
+  }
+
+  .moves {
+    min-height: 1.45em;
+  }
+
+  .game [data-ui='search-this'] {
+    position: absolute;
+    top: -0.4rem;
+    right: 0;
+  }
+
+  .hint {
+    bottom: 0.3rem;
+  }
+
+  body:not([data-scene='network']) .moves {
+    text-align: left;
+  }
+
+  body:not([data-scene='network']) .transport input {
+    display: block;
+    flex: 1;
+    width: auto;
+  }
+
+  .loading {
+    bottom: 2rem;
+  }
+
+  .interface::before {
+    height: 10rem;
+  }
+
+  .mark p {
+    font-size: 1.1rem;
+    top: 4.3rem;
+  }
+
+  body:is([data-stage='waiting'], [data-stage='dark'], [data-stage='title']) .mark h1 {
+    transform: scale(2.4);
+  }
+
+  .score {
+    top: 73%;
+    font-size: 1.6rem;
+  }
+}
+
+/* Upright and narrow: panels and the tour come from below and leave the picture above them */
+
+@media (max-width: 899px) and (orientation: portrait) {
+  .panel,
+  #about-panel,
+  .node-panel {
+    inset: auto 0 0;
+    width: 100%;
+    height: 48dvh;
+    padding: 2.6rem var(--edge) 0;
+  }
+
+  .panel-body {
+    padding: 0.2rem 0 2rem;
+  }
+
+  .panel::before,
+  #about-panel::before,
+  .tour::before {
+    mask-image: none;
+    background: linear-gradient(to top, rgb(var(--veil) / 0.94) 75%, transparent);
+  }
+
+  .panel > .key {
+    top: 2.2rem;
+  }
+
+  body[data-panel] :is(.game, .score) {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  .tour {
+    inset: auto 0 0;
+    width: 100%;
+    padding: 2.6rem var(--edge) 1.6rem;
+  }
+
+  .tour > .key {
+    top: 0.4rem;
+  }
+
+  .tour p {
+    font-size: 1.2rem;
+  }
+
+  .tour-steps {
+    margin-top: 0.8rem;
+  }
+}
+
+/* Between: keep both columns and the seven versions apart */
+
+@media (min-width: 900px) and (max-width: 1180px) {
+  .growth button {
+    width: 6.4rem;
+  }
+
+  .growth li:first-child,
+  .growth li:last-child {
+    width: 3.2rem;
+  }
+
+  .transport .link {
+    margin-left: 0.6rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before {
+    animation-duration: 0.15s !important;
+    transition-duration: 0.15s !important;
+    transition-delay: 0s !important;
+  }
+
+  .mark h1 {
+    transition-property: opacity;
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .key i,
+  .growth i,
+  .loading-line i {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}

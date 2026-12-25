@@ -1,0 +1,543 @@
+{
+ "white": "MoruMori-1",
+ "black": "MoruMori-1",
+ "result": "1-0",
+ "start": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+ "moves": [
+  {
+   "uci": "e2e3",
+   "san": "e3",
+   "cp": 10,
+   "depth": 7
+  },
+  {
+   "uci": "d7d5",
+   "san": "d5",
+   "cp": 14,
+   "depth": 8
+  },
+  {
+   "uci": "c2c4",
+   "san": "c4",
+   "cp": 15,
+   "depth": 8
+  },
+  {
+   "uci": "c8e6",
+   "san": "Be6",
+   "cp": 62,
+   "depth": 7
+  },
+  {
+   "uci": "g1f3",
+   "san": "Nf3",
+   "cp": 33,
+   "depth": 7
+  },
+  {
+   "uci": "b8c6",
+   "san": "Nc6",
+   "cp": 77,
+   "depth": 8
+  },
+  {
+   "uci": "d1b3",
+   "san": "Qb3",
+   "cp": 62,
+   "depth": 8
+  },
+  {
+   "uci": "c6a5",
+   "san": "Na5",
+   "cp": 111,
+   "depth": 8
+  },
+  {
+   "uci": "b3a4",
+   "san": "Qa4+",
+   "cp": 145,
+   "depth": 18
+  },
+  {
+   "uci": "a5c6",
+   "san": "Nc6",
+   "cp": 156,
+   "depth": 9
+  },
+  {
+   "uci": "c4d5",
+   "san": "cxd5",
+   "cp": 144,
+   "depth": 19
+  },
+  {
+   "uci": "e6d5",
+   "san": "Bxd5",
+   "cp": 130,
+   "depth": 10
+  },
+  {
+   "uci": "e3e4",
+   "san": "e4",
+   "cp": 134,
+   "depth": 19
+  },
+  {
+   "uci": "d5e6",
+   "san": "Be6",
+   "cp": 124,
+   "depth": 10
+  },
+  {
+   "uci": "d2d4",
+   "san": "d4",
+   "cp": 144,
+   "depth": 18
+  },
+  {
+   "uci": "e6d7",
+   "san": "Bd7",
+   "cp": 145,
+   "depth": 10
+  },
+  {
+   "uci": "a4c2",
+   "san": "Qc2",
+   "cp": 136,
+   "depth": 19
+  },
+  {
+   "uci": "e7e6",
+   "san": "e6",
+   "cp": 141,
+   "depth": 10
+  },
+  {
+   "uci": "b1c3",
+   "san": "Nc3",
+   "cp": 141,
+   "depth": 18
+  },
+  {
+   "uci": "f8e7",
+   "san": "Be7",
+   "cp": 149,
+   "depth": 9
+  },
+  {
+   "uci": "a2a3",
+   "san": "a3",
+   "cp": 172,
+   "depth": 18
+  },
+  {
+   "uci": "g8f6",
+   "san": "Nf6",
+   "cp": 160,
+   "depth": 11
+  },
+  {
+   "uci": "f1c4",
+   "san": "Bc4",
+   "cp": 193,
+   "depth": 17
+  },
+  {
+   "uci": "d7c8",
+   "san": "Bc8",
+   "cp": 162,
+   "depth": 8
+  },
+  {
+   "uci": "c1e3",
+   "san": "Be3",
+   "cp": 226,
+   "depth": 17
+  },
+  {
+   "uci": "f6g4",
+   "san": "Ng4",
+   "cp": 177,
+   "depth": 9
+  },
+  {
+   "uci": "e3f4",
+   "san": "Bf4",
+   "cp": 267,
+   "depth": 16
+  },
+  {
+   "uci": "c6d4",
+   "san": "Nxd4",
+   "cp": 211,
+   "depth": 10
+  },
+  {
+   "uci": "f3d4",
+   "san": "Nxd4",
+   "cp": 366,
+   "depth": 16
+  },
+  {
+   "uci": "e6e5",
+   "san": "e5",
+   "cp": 263,
+   "depth": 9
+  },
+  {
+   "uci": "e1c1",
+   "san": "O-O-O",
+   "cp": 369,
+   "depth": 18
+  },
+  {
+   "uci": "e5d4",
+   "san": "exd4",
+   "cp": 263,
+   "depth": 9
+  },
+  {
+   "uci": "c3b5",
+   "san": "Nb5",
+   "cp": 386,
+   "depth": 17
+  },
+  {
+   "uci": "e8g8",
+   "san": "O-O",
+   "cp": 232,
+   "depth": 10
+  },
+  {
+   "uci": "d1d4",
+   "san": "Rxd4",
+   "cp": 430,
+   "depth": 16
+  },
+  {
+   "uci": "c8d7",
+   "san": "Bd7",
+   "cp": 201,
+   "depth": 8
+  },
+  {
+   "uci": "h1d1",
+   "san": "Rhd1",
+   "cp": 415,
+   "depth": 17
+  },
+  {
+   "uci": "e7g5",
+   "san": "Bg5",
+   "cp": 326,
+   "depth": 11
+  },
+  {
+   "uci": "g2g3",
+   "san": "g3",
+   "cp": 420,
+   "depth": 18
+  },
+  {
+   "uci": "g5f4",
+   "san": "Bxf4+",
+   "cp": 413,
+   "depth": 9
+  },
+  {
+   "uci": "g3f4",
+   "san": "gxf4",
+   "cp": 404,
+   "depth": 17
+  },
+  {
+   "uci": "g4f6",
+   "san": "Nf6",
+   "cp": 347,
+   "depth": 10
+  },
+  {
+   "uci": "e4e5",
+   "san": "e5",
+   "cp": 432,
+   "depth": 17
+  },
+  {
+   "uci": "c7c6",
+   "san": "c6",
+   "cp": 383,
+   "depth": 10
+  },
+  {
+   "uci": "b5c3",
+   "san": "Nc3",
+   "cp": 442,
+   "depth": 18
+  },
+  {
+   "uci": "a7a5",
+   "san": "a5",
+   "cp": 372,
+   "depth": 7
+  },
+  {
+   "uci": "d4d6",
+   "san": "Rd6",
+   "cp": 598,
+   "depth": 16
+  },
+  {
+   "uci": "f6d5",
+   "san": "Nd5",
+   "cp": 553,
+   "depth": 9
+  },
+  {
+   "uci": "c3d5",
+   "san": "Nxd5",
+   "cp": 652,
+   "depth": 17
+  },
+  {
+   "uci": "c6d5",
+   "san": "cxd5",
+   "cp": 541,
+   "depth": 7
+  },
+  {
+   "uci": "d6d5",
+   "san": "R6xd5",
+   "cp": 664,
+   "depth": 16
+  },
+  {
+   "uci": "b7b5",
+   "san": "b5",
+   "cp": 516,
+   "depth": 9
+  },
+  {
+   "uci": "d5d7",
+   "san": "Rxd7",
+   "cp": 924,
+   "depth": 15
+  },
+  {
+   "uci": "d8h4",
+   "san": "Qh4",
+   "cp": 554,
+   "depth": 9
+  },
+  {
+   "uci": "c4f7",
+   "san": "Bxf7+",
+   "cp": 1040,
+   "depth": 16
+  },
+  {
+   "uci": "f8f7",
+   "san": "Rxf7",
+   "cp": 607,
+   "depth": 7
+  },
+  {
+   "uci": "d7f7",
+   "san": "Rxf7",
+   "cp": 1141,
+   "depth": 13
+  },
+  {
+   "uci": "g8f7",
+   "san": "Kxf7",
+   "cp": 836,
+   "depth": 7
+  },
+  {
+   "uci": "e5e6",
+   "san": "e6+",
+   "cp": 1209,
+   "depth": 14
+  },
+  {
+   "uci": "f7f6",
+   "san": "Kf6",
+   "cp": 886,
+   "depth": 9
+  },
+  {
+   "uci": "c2c3",
+   "san": "Qc3+",
+   "cp": 1474,
+   "depth": 11
+  },
+  {
+   "uci": "f6e6",
+   "san": "Kxe6",
+   "cp": 929,
+   "depth": 9
+  },
+  {
+   "uci": "c3e5",
+   "san": "Qe5+",
+   "cp": 1824,
+   "depth": 11
+  },
+  {
+   "uci": "e6f7",
+   "san": "Kf7",
+   "cp": 1463,
+   "depth": 8
+  },
+  {
+   "uci": "d1d7",
+   "san": "Rd7+",
+   "cp": 2254,
+   "depth": 10
+  },
+  {
+   "uci": "f7g6",
+   "san": "Kg6",
+   "cp": 1488,
+   "depth": 7
+  },
+  {
+   "uci": "e5g7",
+   "san": "Qxg7+",
+   "cp": 9919,
+   "depth": 17
+  },
+  {
+   "uci": "g6f5",
+   "san": "Kf5",
+   "cp": 1559,
+   "depth": 8
+  },
+  {
+   "uci": "d7d5",
+   "san": "Rd5+",
+   "cp": 1841,
+   "depth": 21
+  },
+  {
+   "uci": "f5e4",
+   "san": "Ke4",
+   "cp": 1688,
+   "depth": 8
+  },
+  {
+   "uci": "g7g2",
+   "san": "Qg2+",
+   "cp": 2374,
+   "depth": 21
+  },
+  {
+   "uci": "e4f4",
+   "san": "Kxf4",
+   "cp": 1701,
+   "depth": 7
+  },
+  {
+   "uci": "d5d4",
+   "san": "Rd4+",
+   "cp": 2333,
+   "depth": 19
+  },
+  {
+   "uci": "f4e5",
+   "san": "Ke5",
+   "cp": 1753,
+   "depth": 7
+  },
+  {
+   "uci": "d4h4",
+   "san": "Rxh4",
+   "cp": 9977,
+   "depth": 16
+  },
+  {
+   "uci": "a8c8",
+   "san": "Rc8+",
+   "cp": 1832,
+   "depth": 8
+  },
+  {
+   "uci": "c1b1",
+   "san": "Kb1",
+   "cp": 9985,
+   "depth": 16
+  },
+  {
+   "uci": "e5d6",
+   "san": "Kd6",
+   "cp": 1947,
+   "depth": 7
+  },
+  {
+   "uci": "h4h6",
+   "san": "Rh6+",
+   "cp": 9989,
+   "depth": 18
+  },
+  {
+   "uci": "d6e5",
+   "san": "Ke5",
+   "cp": 2532,
+   "depth": 9
+  },
+  {
+   "uci": "g2g5",
+   "san": "Qg5+",
+   "cp": 9991,
+   "depth": 20
+  },
+  {
+   "uci": "e5e4",
+   "san": "Ke4",
+   "cp": 9990,
+   "depth": 11
+  },
+  {
+   "uci": "h6e6",
+   "san": "Re6+",
+   "cp": 9993,
+   "depth": 28
+  },
+  {
+   "uci": "e4d4",
+   "san": "Kd4",
+   "cp": 9994,
+   "depth": 16
+  },
+  {
+   "uci": "g5e5",
+   "san": "Qe5+",
+   "cp": 9995,
+   "depth": 126
+  },
+  {
+   "uci": "d4c4",
+   "san": "Kc4",
+   "cp": 9996,
+   "depth": 126
+  },
+  {
+   "uci": "e6d6",
+   "san": "Rd6",
+   "cp": 9997,
+   "depth": 126
+  },
+  {
+   "uci": "c8c5",
+   "san": "Rc5",
+   "cp": 9998,
+   "depth": 126
+  },
+  {
+   "uci": "e5c3",
+   "san": "Qc3#",
+   "cp": 9999,
+   "depth": 126
+  }
+ ],
+ "how": "MoruMori-1 played both sides, but unequally: White looked at about 400,000 positions a move and Black at about 15,000, after 8 opening moves (four each) drawn at random from its own best ideas, and we kept the liveliest of 24 games."
+}

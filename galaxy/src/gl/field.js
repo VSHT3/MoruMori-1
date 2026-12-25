@@ -44,7 +44,7 @@ const LOOK = {
   fall: { slots: 1536, seconds: [3.4, 5.4], first: 3.2, glide: 0.6, light: 0.8, width: 1.0 },
   // The field going on, when many times as many games are meant. Of those only
   // `points` are drawn, about one for sixty; each shines for `each` of them.
-  onwards: { points: 1300000, from: 72, to: 560, times: 38, each: 40 },
+  onwards: { points: 1300000, from: 72, to: 560, times: 36, each: 40 },
   // The first sheets stand along the way of the camera, which draws back from
   // the first one: up to so far away, so far beside it.
   way: { turned: 38, rise: [5, 11], far: [0.44, 46], last: 8, beside: [0.3, 0.075], wide: 1.6, high: 0.85 },
@@ -410,7 +410,7 @@ export class FieldPass {
     this.shown = 0;
     /** 0..1: the share of them whose light has been used, from the shore outwards. */
     this.spent = 0;
-    /** 0..1: the field goes on beyond them, until it is 38 times as many. */
+    /** 0..1: the field goes on beyond them, until it is 36 times as many. */
     this.copies = 0;
     /** 0..1: everything falls into the middle; at 1 nothing is left. */
     this.collapse = 0;

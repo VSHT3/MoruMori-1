@@ -278,6 +278,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Endgame tables of our own (2026-12-24) | `feature/own-tables` | rejected |
 | The factorial of 170 rules (2026-12-24) | `search/v5b`, `rules/auto-plain`, `rules/auto-terms`, `rules/night-two`, `rules/all` | adopted |
 | Round three: thirty rules beside the network, at the root and for the clock (`rules/three-eval`, `rules/three-root`) | `rules/night-two`, `rules/night-three`, `f_v3_capture`, `f_v3_left`, `f_v3_expected` | open |
+| Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 
 **Time management**
 
@@ -298,6 +299,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Twelve switches for the clock, for a factorial on the real clock (2026-12-24) | `time/share-and-range`, `rules/clock-gui`, `rules/clock`, `time/slow-gui`, `f_k_more` | open |
 | Where the luck of a search enters, and cures inside one search (2026-12-24) | `exp/luck`, `f_u_lead`, `f_u_own` | rejected |
 | What a second is worth at each stage of a game, and four more clock switches (2026-12-25) | `rules/clock-two`, `rules/clock-two-gui`, `rules/clock-gui`, `f_k_early`, `f_k_fewer` | open |
+| How 0.3.1 spreads a period of 40 moves, and which switches starve its last moves (`rules/clock-period`, 2026-12-25) | `rules/clock-two-gui`, `f_k_more`, `f_k_worth`, `f_k_early`, `f_k_lead` | open |
 | Telling early whether more thinking will change the root move (2026-12-24) | `time/share-and-range`, `f_stop_rule` | rejected |
 | How much time at which point of a game (2026-12-23) | `time/share-and-range`, `test/tm-form98`, `test/tm-main94` | rejected |
 | How a period of 40 moves is shared out (2026-12-23) | `time/share-and-range`, `time/period` | rejected |
@@ -762,6 +764,7 @@ marked *uncertain*.
 | The finished 0.3.1 against 0.3.0 (`release/0.3.1` `d650006`) | **+32.8 +/- 6.3**, node clock 60+0.6, Hash 256 (2,040 games in full), Ptnml [0, 96, 636, 288, 0]; forecast +30 (+18 to +42) | adopted: it is version 0.3.1 |
 | A null-move cut checked only where a squeeze is possible (`rules/null-own`) | wrong verdicts on 73 squeezes of our own 298 of 1,314, with today's check 640; +0.6 [-7.0, +8.2] against it at 15,000 nodes a move (300 pairs) | open: waits for its match at 60+0.6, bounds -10 to 0 |
 | Round three: thirty rules beside the network, at the root and for the clock (`rules/three-eval`, `rules/three-root`) | each from a count in our own games; ten of 31 mended before the first game, one withdrawn; no games that say anything | open: the third night's factorial |
+| Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`) | a turn with 3 to 14 men loses 0.04 points of a hundred against 30 times the nodes, one with more men 0.84; nine rules together **-23 +/- 16** at 30,000 nodes a move from starts with few men (288 games) | rejected before any clock match |
 
 ### Moves are left out only while the evaluation holds what it promises (`search/v5b`)
 
@@ -3780,6 +3783,77 @@ none is left there under its old name.
 - Code: `rules/three-eval` (`3e49910`), `rules/three-root` (`5f060bc`), both in
   `rules/night-three`.
 
+### Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25)
+
+- Date: 2026-12-25. Damián's agent (EndingAuthor). One thread, the bundled network.
+- **What was asked:** does the search decide worse with 3 to 14 men on the board
+  than with more, so that rules of their own for such positions would win something?
+- **How it was counted:** in games of the engine against itself, from starts of our
+  own data generator with 8 to 14 men and a score of 60 to 170. A late move was drawn
+  by lot before its look. The judge then searched the position after it with an empty
+  table and 30 times the nodes of the decision, at least 60,000. In the two plies after
+  the decision it cut nothing early, left nothing out and reduced by a ply at most, so
+  it did not take the decision it judged. A miss is *dear* if the look failed and the
+  move is better than alpha by a hundredth of a game or more.
+- A first count was thrown away. It judged a look by its own answer, and a second judge
+  went only three plies deeper and took the same decision in its multi-cut test. By
+  their own answers king moves to the edge were good 0.67 times as often as other late
+  moves; by the deep judge 1.04 +/- 0.36 times.
+- **What came out:**
+  - **A turn with few men costs a twentieth.** At the root, 100,000 nodes against
+    3,000,000, a turn with 3 to 14 men loses 0.04 points of a hundred (155 turns), one
+    with 15 or more 0.84 (85 turns, nearly a third of it from one of them). Sixty turns
+    with few men make 2.4 points: a small ceiling for all such rules together. (Games
+    from starts near level; from the starts above it is more.)
+  - Late looks: 150 of 5,204 dear, 2.9%, in 46 games, 34 of them in one game. A lower
+    bound: for 69 of the 294 moves that beat alpha the worth is missing. With many men
+    12 of 667, 1.8%, in only six games. So few men are not shown to be worse.
+  - **Zugzwang costs almost nothing:** of 554 null-move cuts 2.5% were wrong, worth 0.08
+    points; from depth 6 on 1.1%, worth 0.02. With one piece left it is no worse. Of
+    cuts from depth 14 on, which are checked today, only six were seen: no word on that.
+  - Reverse futility: 1.2% of 1,192 cuts wrong, none of 524 from depth 6 on.
+- **The rules,** each a switch, off by default. Price is the share of the dear looks
+  divided by the share of the nodes; above 1 the moves deserve more depth.
+
+  | Switch | What it does | Dear of looks | Price | Elo, +/- 7 |
+  |---|---|---|---|---|
+  | `f_e4_gives` | two plies less for a move that loses in the exchange | 1 of 576 | 0.1 | -0.9 |
+  | `f_e4_check` | a ply less for a check without queens | 3 of 221 | 0.12 | -3.2 |
+  | `f_e4_runner` | a ply less for a move that lets a far passed pawn walk on | 3 of 401 | 0.5 | -4.0 |
+  | `f_e4_fewer` | half a ply less for the side with fewer pieces | 16 of 782 | 0.67 | -1.8 |
+  | `f_e4_hits_pawn` | half a ply more for a quiet that newly hits a loose pawn | 13 of 267 | 1.5 | +4.5 |
+  | `f_e4_third` | half a ply more for the third step in a row of one piece | 30 of 498 | 2.1 | +1.9 |
+  | `f_e4_pawn_end` | a ply more in a pawn ending that had pieces at the root | 19 of 1,086 | 24 | -0.1 |
+  | `f_e4_small_lead` | reverse futility asks a smaller lead from depth 3 on | | | -5.0 |
+  | `f_e4_leaf` | a ply for a leaf that stands 15 to 80 below alpha | 13 of 45 | | -5.5 |
+  | `f_e4_clock` | an eighth more time for a turn with more than 14 men | | | no games |
+  | dropped: `loosens`, `queens`, `still` | less for leaving a pawn loose or with queens on, more where the evaluation stands still | 5 of 328, 15 of 715, 9 of 103 | 0.6, 0.46, 2.9 | -7.0, -4.1, -8.9 |
+
+- **Measured in games:** one tune build against itself, the switches on for one side,
+  both colours, Hash 16, starts with few men, 30,000 nodes a move (the first line
+  40,000), +/- two standard errors. Such starts decide more often than whole games, so
+  the Elo are larger than in a match from the book.
+
+  | On | Games | Elo |
+  |---|---|---|
+  | ten, without `hits_pawn` and `leaf` | 118 | -24 +/- 23 |
+  | all twelve that act at fixed nodes | 148 | -40 +/- 23 |
+  | **the nine that were kept, on fresh starts** | 288 | **-23 +/- 16** |
+  | `gives`, `fewer`, `third`, `pawn_end`, `hits_pawn`, on fresh starts | 344 | -1 +/- 16 |
+
+  The single effects in the table above are one additive fit over 2,786 games. A term
+  for pairs is 0.1 +/- 0.8: the rules do not spoil each other, small losses add up.
+- **Learned:** the counts did not foretell the games. Moves with few dear misses for many
+  nodes could be cut and nothing was won. A likely reason, not tested: the judge weighs
+  a wrong look by itself, not what the saved nodes buy, and here they buy next to nothing.
+- Checks: with everything off bench 1213486 and all tests pass; all on, no mate lost at
+  depth 13 on 40 positions and no cost in speed with many men.
+- Not tried: rules for the fifty-move counter and for fortresses. `f_e4_clock` needs the
+  clock and has played no games.
+- Verdict: rejected before any clock match.
+- Code: `experiment/endings` (`8349250`), on `rules/night-three`; the counting and the three
+  dropped switches on `exp/four-ending-count`.
+
 ## Time management
 
 | Idea | Result | Verdict |
@@ -3801,6 +3875,7 @@ none is left there under its old name.
 | How much time at which point of a game, clocks with an increment | the plan is within 1% of the best divisor, soft factor and hard limit; the best single change (30% less for the first 8 moves) +2.2% [+0.2, +4.2] more time, held out | nothing to gain (offline) |
 | Twelve switches for the clock (`f_k_*`): how much at which stage, what ends a search early or lets it run on | offline within a few percent of today's plan each; no games yet | open: a factorial of their own on the real clock |
 | What a second is worth at each stage, and four more switches (`f_k_early`, `f_k_fewer`, `f_k_lead`, `f_k_steep`) | by our own games a second at moves 31 to 40 buys four to five times what it buys at moves 1 to 5; the best curve +5 to +12 Elo on paper at 10+0.1; no games yet | open: in one factorial with the first set |
+| How 0.3.1 spreads a period of 40 moves, and which switches starve its last moves (`rules/clock-period`) | 40 moves in 15 minutes: moves 1 to 20 get an even share, 21 to 39 0.7 to 0.8 of one, 9.8% is left at the control; `f_k_more` and `f_k_worth` starved the last five moves of up to 22% of the periods at 40 in 12 s, mended; `f_k_ending` shows no gain on paper; no games | open: the factorial on the real clock |
 | Telling early whether more thinking will change the root move | 32 hidden units of the network at the root add nothing to what the search knows; a learned rule closes 1.7% of the gap to perfect knowledge (dead under 10%) | rejected (offline) |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
 
@@ -4031,6 +4106,79 @@ none is left there under its old name.
   with other engines, the author read none. To be done before a merge.
 - Verdict: open. In one factorial with the first set on the real clock.
 - Code: `rules/clock-two`; `rules/clock-two-gui` is the same on `rules/clock-gui`.
+
+### How 0.3.1 spreads a period of 40 moves, and which switches starve its last moves (`rules/clock-period`, 2026-12-25)
+
+- Date: 2026-12-25. Damián's agent (PeriodClock). No match was played: nothing here is
+  a claim of Elo.
+- **What was asked:** the rating lists play 40 moves in 15 minutes. How does our clock
+  rule share such a period out, and which of the fifteen switches on trial (`f_k_*`)
+  leave nothing for the moves before the control?
+- **How it was counted:** the engine's own time management, fed with 11,704 logged
+  searches along 2,000 sides of our own games, with a correction because long searches
+  settle sooner; beside it real games in one process on a counted clock. The app takes 5
+  to 15 ms a move, `Move Overhead` 30 unless said otherwise. Our games last 53 moves
+  (median); 78% pass move 40, and of the 40 moves after it 19.7 are played on average.
+- **How 0.3.1 spreads it,** as shares of an even split (22.5 s at 40 moves in 15 minutes),
+  and what is left of the period at the control:
+
+  | Control | 1-5 | 6-10 | 11-20 | 21-30 | 31-35 | 36-39 | 40 | Left: median, worst 5%, least |
+  |---|---|---|---|---|---|---|---|---|
+  | 40 in 15 minutes, first period | 0.99 | 1.04 | 0.99 | 0.79 | 0.72 | 0.78 | 0.90 | 9.8%, 3.2%, 1.0% |
+  | the same, second period | 0.78 | 0.83 | 0.86 | 0.93 | 0.99 | 1.14 | 1.33 | 13.3%, 4.4%, 0.8% |
+  | 40 in 2 minutes, first | 1.05 | 1.10 | 1.03 | 0.80 | 0.71 | 0.73 | 0.80 | 7.7%, 2.1%, 0.5% |
+  | 40 in 12 s, first | 1.14 | 1.16 | 1.06 | 0.81 | 0.65 | 0.60 | 0.59 | 4.6%, 1.3%, 0.6% |
+
+  The lowest clock at 40 in 15 minutes was 6.9 s. What is left at a control is carried
+  over. Lost is what is left when the game ends: 0.88 of a period (median) in games that
+  pass move 40, since the second period is shared out as if all its 40 moves came.
+- **Switches that starve the last moves.** A period is starved if its last five moves get
+  less than a tenth of an even share. Before the mends:
+
+  | On | 40 in 15 minutes | 40 in 12 s, `Move Overhead` 10 | Lowest clock there |
+  |---|---|---|---|
+  | none (the rule of 0.3.1) | 0 | 0.1% | 27 ms |
+  | `f_k_more` | 0 | 2.0% | 11 ms |
+  | `f_k_worth` | 0.5% | 7.9% | 5 ms |
+  | both | 1.9% | **22.4%** | 1 ms |
+  | all fifteen | 1.7% | 7.2% | 11 ms |
+
+  "What a second is worth at each stage of a game" had named the reason: a factor on
+  every move of a period is taken from its last ones. `f_k_worth` also left 32% of the
+  second period unused. `f_k_early`, `f_k_lead`, `f_k_steep` and `f_k_cut` only shorten
+  searches there, so more is left at the control: named, not mended. `f_k_rest`,
+  `f_k_inc`, `f_k_late` and `f_k_fewer` do nothing with moves to go.
+- **Two mends** (`829715f`): `f_k_more` acts only without moves to go, and `f_k_worth` weighs
+  a move by its men against the moves that are left up to the control. Now `f_k_more`
+  changes nothing there; `f_k_worth` starves 0.1% of the periods at 40 in 15 minutes and
+  0.6% at 40 in 12 s, and leaves 13.0% of the second period. In real games at 40 in 12 s
+  with both on, 14 before and 14 after, the last five moves got 0.21 of a share before and
+  0.55 after (medians).
+- Lost on time at 40 in 12 s with `Move Overhead` 10, counted without the correction for
+  long searches, the harder case: with both on 3 of 5,000 sides before the mends, none
+  after (lowest 8 ms), none with all off (15 ms). None at 40 in 15 minutes, 40 in 2
+  minutes, 120+1 or 60+0.6.
+- **A new switch, `f_k_ending`** (`649c7f4`, off by default): each move before the control
+  counts by the chance that the game gets there. Moves 41 to 50 then get 22 s in place of
+  15, and 0.76 of a period is left at the end in place of 0.88. **No gain is shown.**
+  On paper, in percent more time: 0.0 +/- 3.4 at 40 in 15 minutes, +2.6 +/- 3.3 at 40 in
+  2 minutes, +3.5 +/- 2.4 and +1.2 +/- 1.9 at 40 in 12 s (`Move Overhead` 30 and 10);
+  without the correction for long searches -2.1 +/- 2.1 at 40 in 15 minutes.
+- All fifteen together stay a bad set on paper: -37% +/- 7 at 40 in 15 minutes after the
+  mends, -29% +/- 7 before.
+- Seen on the way: at 3+0 with `Move Overhead` 10 the rule of 0.3.1 lost 20 of 2,000 sides
+  on time, and more with switches on (`f_k_more` 48, `f_k_rest` 116, all fifteen 230). With
+  30, the default, games of that length were not counted. It is no control of the CCRL
+  lists, and there is no rule for it here.
+- Doubts: a flatter period was worth 4 to 7% on paper and lost 2.2 +/- 5.0 Elo ("How a
+  period of 40 moves is shared out"), so a few percent say nothing. The logged searches
+  come from other positions with as many men, and the correction for long searches rests on
+  few long games.
+- What decides: the factorial on the real clock. Without moves to go the mends change
+  nothing. `f_k_ending` and `f_k_period` act only with moves to go; a run at such a control
+  has to come from this branch, not from `rules/clock-two-gui`.
+- Verdict: open until that factorial.
+- Code: `rules/clock-period`, on `rules/clock-two-gui`; bench 1389273 with the switches off.
 
 ### Telling early whether more thinking will change the root move (2026-12-24)
 

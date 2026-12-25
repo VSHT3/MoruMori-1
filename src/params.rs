@@ -352,6 +352,7 @@ params! {
     f_k_early = 0, 0, 1;
     // 20% more time with 19 to 22 men and 40% more with 18 or fewer: today's
     // rule asks for little there and leaves a sixth of the clock unused.
+    // Without effect with moves to go: there it would starve the last ones.
     f_k_fewer = 0, 0, 1;
     // A quarter less time for a move that has led since the first tenth of the
     // search, a tenth more for a younger one. (That a move which stands

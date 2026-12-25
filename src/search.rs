@@ -3381,11 +3381,17 @@ impl Worker {
         node -= mark;
         node += eff_worse() * !improving as i32;
         node -= eff_trend() * (1 - f_z_trend()) * trend.clamp(-256, 256) / 128;
+        // (Whatever else has made more or less of the doubt, along the window
+        // nothing of it is left.)
+        let across = if static_eval > alpha { -said } else { said };
+        let doubt_depth = if f_v3_across() == 0 || in_check {
+            doubt_depth
+        } else if across < 0 {
+            0
+        } else {
+            doubt_depth + across.min(64)
+        };
         node -= eff_doubt() * doubt_depth / 32;
-        if f_v3_across() != 0 && !in_check {
-            let across = if static_eval > alpha { -said } else { said };
-            node -= eff_doubt() * across.clamp(-64, 64) / 32;
-        }
         if !in_check && alpha.abs() < MATE_IN_MAX {
             node += eff_behind() * (alpha - static_eval).clamp(-256, 512 * (1 - f_c_behind_even())) / 256;
         }
@@ -4395,7 +4401,7 @@ impl Worker {
             // How much of a lesson the result is, in 1/256.
             let quiet = !best_move.is_noisy() || f_reval_trade() != 0 && !best_move.is_promo() && !pos.see_ge(best_move, 1);
             let mut worth = if quiet { 256 } else { 64 * f_v3_capture() };
-            if f_v3_left() != 0 && left_out && bound != BOUND_LOWER {
+            if f_v3_left() != 0 && left_out && bound == BOUND_UPPER {
                 worth /= 2;
             }
             if f_v3_expected() != 0 && cut_node != (bound == BOUND_LOWER) {
@@ -4541,7 +4547,7 @@ impl Worker {
             self.nnue.reset(net, pos);
         }
         let raw = self.evaluate(pos, 0);
-        self.adjusted(pos, raw, self.correction(pos, 0))
+        self.adjusted(pos, raw, self.read_correction(pos, 0, raw))
     }
 
     /// Iterative deepening from `pos`. `self.keys` must already hold the

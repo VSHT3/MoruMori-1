@@ -1101,12 +1101,15 @@ params! {
     // 7.0% off it where nothing can be won at once (80 games, 22,478 nodes). What they learn from:
     // A capture that was best says little of the pieces and pawns that stand there, but
     // not nothing: its result teaches the corrections a quarter. (Off: nothing.)
+    // (Like idea: Viridithas, Caissa, GaiaChess, Pawnocchio.)
     f_v3_capture = 0, 0, 1;
     // A node that fails low with moves left out teaches half: what was left out
     // might have held. (`f_b_teach` drops the most doubtful of them altogether.)
     f_v3_left = 0, 0, 1;
     // The result of a single ply teaches nothing: it is the evaluation of a
     // neighbour, with the same faults.
+    // (Not to be drawn: beside `f_b_twice`, `f_z_four`, `f_y_called` and `f_e_tempo`
+    // one position of 100 made the search explode in one run of five.)
     f_v3_tip = 0, 0, 1;
     // A node that came out otherwise than the path expected teaches half.
     f_v3_expected = 0, 0, 1;
@@ -1118,6 +1121,7 @@ params! {
     f_v3_few_fast = 0, 0, 1;
     // The smallest table stands on where rooks and queens are, not on minor pieces and
     // kings, and is read twice as strongly. (`f_z_corr_minor` is about the old one.)
+    // (Like idea: Stormphrax, PlentyChess, Viridithas, Weiss and others; earlier Stockfish.)
     f_v3_heavy = 0, 0, 1;
     // How the corrections are read: half as much more where they make a lead larger,
     // half as much less where they make it smaller.
@@ -1130,6 +1134,7 @@ params! {
     f_v3_remembered = 0, 0, 1;
     // With ten men or fewer the network's number counts a fifth more. (By searches;
     // `f_men` and `f_w_pawns` make it smaller there, by results: a match decides.)
+    // (Like idea: Stockfish, PlentyChess, Berserk and others.)
     f_v3_few_men = 0, 0, 1;
     // Reverse futility asks less of a lead over beta from a side that stands better by
     // the network's number, and more from one that stands worse (a sixth of it, up to
@@ -1137,15 +1142,19 @@ params! {
     f_v3_side = 0, 0, 1;
     // There only a correction that speaks against the side to move is a doubt, and
     // counts more than twice as much; one that speaks for it is none.
+    // (Like idea: GaiaChess, Stockfish, Reckless, Stormphrax and others.)
     f_v3_against = 0, 0, 1;
     // There the margin grows by half of what the network's number has fallen since two
     // plies before and shrinks by half of what it has risen (up to 30).
+    // (Like idea: Reckless.)
     f_v3_slide = 0, 0, 1;
     // Futility of quiets: a correction that speaks for the side to move is a reason to
     // hope, half as much again as its size, and one that speaks against it not to.
+    // (Like idea: Reckless, GaiaChess.)
     f_v3_hope = 0, 0, 1;
     // Late moves get more depth for a correction that points across the window, away
     // from where the evaluation stands, and none for one that points along.
+    // (Like idea: Stockfish, Obsidian, PlentyChess, Reckless and others.)
     f_v3_across = 0, 0, 1;
 }
 

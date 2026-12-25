@@ -4,7 +4,14 @@
 #   scripts/universal.sh   -> target/universal/MoruMori-1
 set -eu
 cd "$(dirname "$0")/.."
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
+missing=
+for target in aarch64-apple-darwin x86_64-apple-darwin; do
+    [ -d "$(rustc --print sysroot)/lib/rustlib/$target" ] || missing="$missing $target"
+done
+if [ -n "$missing" ]; then
+    echo "Rust (https://rustup.rs) has no library for the other kind of Mac yet: rustup target add$missing" >&2
+    exit 1
+fi
 out=target/universal
 mkdir -p $out
 build() {

@@ -10,6 +10,7 @@ as it was.
 ## Build it
 
 ```
+rustup component add rust-src # once: the source of Rust's own library
 boot/make_image.sh            # into target/boot; needs Rust and Python 3
 ```
 

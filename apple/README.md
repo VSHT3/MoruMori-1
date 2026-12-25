@@ -5,8 +5,13 @@ no accounts, no data leaves the phone.
 
 ```
 brew install xcodegen
+rustup target add aarch64-apple-ios-sim aarch64-apple-ios     # simulator, iPhone
 apple/build.sh            # or: apple/build.sh watch | tv | vision
 ```
+
+It needs Xcode and [Rust](https://rustup.rs). It installs nothing by itself: if
+Rust lacks a library, for another device or on an Intel Mac, the build stops and
+says which.
 
 This builds the app for the simulator and writes `apple/MoruMori.xcodeproj`,
 which Xcode opens as usual. To change the project, edit `project.yml`.

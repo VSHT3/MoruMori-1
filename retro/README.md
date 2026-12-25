@@ -13,11 +13,16 @@ nodes), many times slower.
 | `translate.sh` | the C alone, for a compiler elsewhere; the others start it |
 
 Each goes from this repository to one file with the network in it, in
-`target/retro/`. They need Rust with `rustup target add wasm32-wasip1` and the
-compiler named in the script; the other tools they download themselves:
-[wabt](https://github.com/WebAssembly/wabt) (`wasm2c`, Apache License 2.0),
-[DJGPP](https://github.com/andrewwutw/build-djgpp) (GCC for DOS, GPL) and the
-DOS extender CWSDPMI (C. W. Sandmann, free to pass on).
+`target/retro/`. They download nothing. You need Rust with
+`rustup target add wasm32-wasip1`, the compiler named in the script, and
+
+| Tool | For | Unpack it and name its folder in |
+|---|---|---|
+| [wabt](https://github.com/WebAssembly/wabt/releases) 1.0.39 (`wasm2c`, Apache License 2.0) | all | `WABT` |
+| [DJGPP](https://github.com/andrewwutw/build-djgpp/releases) (GCC for DOS, GPL) | `dos.sh` | `DJGPP` |
+| [CWSDPMI](https://www.delorie.com/pub/djgpp/current/v2misc/csdpmi7b.zip), a DOS extender (C. W. Sandmann, free to pass on) | `dos.sh` | `CWSDPMI` |
+
+If one is missing, the script says so and stops.
 
 `MORUMORI play` is a board to play on; without a word after it the program
 speaks UCI. There is one thread, and the hash table has 16 MB unless you say

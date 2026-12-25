@@ -105,6 +105,7 @@ Windows 10 or newer.
 ## macOS
 
 ```
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
 sh scripts/universal.sh
 ```
 

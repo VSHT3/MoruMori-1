@@ -6,26 +6,20 @@
 #   cat MORUMORI.NNU >> morumori      # or leave the file beside it
 #
 # Needs Rust with the target wasm32-wasip1 (`rustup target add wasm32-wasip1`)
-# and wabt's wasm-strip and wasm2c (Apache License 2.0), which are downloaded
-# into $OUT/tools unless WABT names a folder that has them in bin/.
+# and wabt's wasm-strip and wasm2c (Apache License 2.0; we use version 1.0.39)
+# in PATH or in bin/ of the folder that WABT names. Nothing is downloaded.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=$(mkdir -p "${OUT:-target/retro}" && cd "${OUT:-target/retro}" && pwd)
 NET=${MORUMORI_BUNDLE:-nets/MoruMori-1.nnue}
 
-if [ -z "${WABT:-}" ]; then
-  V=1.0.39
-  WABT=$OUT/tools/wabt-$V
-  if [ ! -x "$WABT/bin/wasm2c" ]; then
-    case $(uname -s)-$(uname -m) in
-      Linux-x86_64) SYSTEM=linux-x64 ;;
-      Darwin-arm64) SYSTEM=macos-arm64 ;;
-      *) echo "no ready wabt for this system: build it and set WABT" >&2; exit 1 ;;
-    esac
-    mkdir -p "$OUT/tools"
-    curl -fL "https://github.com/WebAssembly/wabt/releases/download/$V/wabt-$V-$SYSTEM.tar.gz" | tar xz -C "$OUT/tools"
-  fi
-fi
+[ -z "${WABT:-}" ] || PATH=$WABT/bin:$PATH
+for tool in wasm-strip wasm2c; do
+  command -v $tool > /dev/null && continue
+  echo "$tool is missing. It is one of the WebAssembly tools \"wabt\": https://github.com/WebAssembly/wabt/releases" >&2
+  echo "Unpack version 1.0.39 for your system and name its folder: export WABT=/path/to/wabt-1.0.39" >&2
+  exit 1
+done
 
 # MORUMORI_WASM: a module made elsewhere, where there is no Rust.
 WASM=${MORUMORI_WASM:-}
@@ -36,8 +30,8 @@ if [ -z "$WASM" ]; then
 fi
 
 mkdir -p "$OUT/c"
-"$WABT/bin/wasm-strip" "$WASM" -o "$OUT/engine.wasm"
-"$WABT/bin/wasm2c" "$OUT/engine.wasm" -n morumori -o "$OUT/engine.c"
+wasm-strip "$WASM" -o "$OUT/engine.wasm"
+wasm2c "$OUT/engine.wasm" -n morumori -o "$OUT/engine.c"
 # Two changes for speed (wasm-rt.h says why): where the memory lies is known
 # from the instance, and a load whose result is not used need not happen.
 sed -E \

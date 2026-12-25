@@ -21,7 +21,10 @@ OUT=${1:-target/boot}
 BUILD=${TARGET_DIR:-target/uefi}
 mkdir -p "$OUT/EFI/BOOT" "$BUILD"
 OUT=$(cd "$OUT" && pwd) BUILD=$(cd "$BUILD" && pwd)
-[[ -d $(rustc --print sysroot)/lib/rustlib/src/rust/library ]] || rustup component add rust-src
+[[ -d $(rustc --print sysroot)/lib/rustlib/src/rust/library ]] || {
+  echo "The source of Rust's own library is missing. It comes from Rust itself (https://rustup.rs): rustup component add rust-src" >&2
+  exit 1
+}
 
 build() { # processor family, processor
   echo "== $1, $2"

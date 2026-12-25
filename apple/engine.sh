@@ -26,11 +26,15 @@ for arch in $ARCHS; do
     *) echo "error: no engine for $PLATFORM_NAME on $arch" >&2; exit 1 ;;
   esac
   build=(cargo build)
-  if [[ $'\n'$(clean rustup target list) == *$'\n'"$target"* ]]; then
-    clean rustup target add "$target"
-  else
-    # Rust has no ready standard library for this one; nightly builds it.
-    clean rustup toolchain install nightly --profile minimal --component rust-src
+  # Nothing is installed here: what is missing is named, for a terminal.
+  known=$'\n'$(clean rustup target list)$'\n'
+  if [[ $known == *$'\n'"$target"$'\n'* ]]; then
+    echo "error: Rust (https://rustup.rs) has no library for $arch on $PLATFORM_NAME yet: rustup target add $target" >&2; exit 1
+  elif [[ $known != *$'\n'"$target (installed)"$'\n'* ]]; then
+    # There is no ready one for this; nightly builds it.
+    nightly=$(clean RUSTUP_AUTO_INSTALL=0 rustc +nightly --print sysroot 2>/dev/null || true)
+    [[ -n $nightly && -d $nightly/lib/rustlib/src/rust/library ]] ||
+      { echo "error: $arch on $PLATFORM_NAME needs Rust's nightly with its source: rustup toolchain install nightly --profile minimal --component rust-src" >&2; exit 1; }
     build=(cargo +nightly build -Zbuild-std=std,panic_abort)
   fi
   clean RUSTFLAGS="-C target-cpu=$cpu" "${build[@]}" --release --locked --features library --example morumori --target "$target"

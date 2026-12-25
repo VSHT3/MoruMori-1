@@ -1855,7 +1855,7 @@ params! {
     // An answer that the table holds with less depth than was asked for (null move,
     // ProbCut, several moves in the test of the hash move, a node made shallower), or did
     // not take for a deeper one, is kept beside it for the same question at the same depth.
-    // Asked again, 3 of 39,000 cuts by the first three came out differently.
+    // Asked again, 5 of 39,000 cuts by the first three came out differently.
     // (`f_told` believed older and shallower answers, and lost.)
     f_h4_same_question = 0, 0, 1;
     // What a position is worth at least is kept beside the table when an "at most" or a
@@ -1873,10 +1873,13 @@ params! {
     // nodes. (`f_t_near_main`, up to depth 6, took "at most" too, wrong in 20 to 45%.)
     f_h4_near_least = 0, 0, 1;
     // The table is told the whole of a score above beta; pulled towards beta is only what
-    // goes up to the parent, now from the table too. A search four plies deeper falls below
-    // the whole in 6 to 7% from depth 6 on, below the pulled one in 4 to 10%; and the whole
-    // serves the windows to come. (`f_z_high_pull` handed it up, and lost.)
+    // goes up to the parent, now from the table too. The whole serves the windows to come.
+    // From depth 6 on, leads of 6 and more, a search four plies deeper falls below it in 2
+    // to 8%, below the pulled one in 0 to 7%; nearer the leaves in 11 to 41% and 3 to 32%.
+    // (`f_z_high_pull` handed it up, and lost.)
     f_h4_whole_least = 0, 0, 1;
+    // The same from depth 6 on alone. (With both on, the first acts.)
+    f_h4_whole_deep = 0, 0, 1;
     // The table said "at least beta" from four plies less or more than that, and now no move
     // got there: wrong in 57%. From depth 6 on asked again a ply deeper: 20% change, 87 in
     // 100 of them rightly. (`f_b_store` and `f_b_teach` only doubted what was told.)

@@ -1989,15 +1989,21 @@ impl Picker {
 }
 
 /// What a node hands up when the hash table settles it: the score, or, where the
-/// table was told the whole of a lead above beta (`f_h4_whole_least`), as much of it
-/// as the search of that depth would have handed up.
+/// table was told the whole of a lead above beta (`tells_whole`), as much of it as
+/// the search of that depth would have handed up.
 #[inline(always)]
 fn handed_up(e: &TTEntry, beta: i32) -> i32 {
-    if f_h4_whole_least() != 0 && e.bound == BOUND_LOWER && e.depth > 0 && e.score > beta && e.score.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
+    if e.bound == BOUND_LOWER && tells_whole(e.depth) && e.score > beta && e.score.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
         (e.score * e.depth + beta) / (e.depth + 1)
     } else {
         e.score
     }
+}
+
+/// Whether the hash table is told the whole of a lead above beta from this depth.
+#[inline(always)]
+fn tells_whole(depth: i32) -> bool {
+    f_h4_whole_least() != 0 && depth > 0 || f_h4_whole_deep() != 0 && depth >= 6
 }
 
 /// Whether a rule reads `Worker::answers`.
@@ -5840,7 +5846,7 @@ impl Worker {
         // score is pulled towards beta.)
         let mute = f_n_draw_corr() != 0 && best_score == self.drawn(ply);
 
-        // (The table is told the whole of it, `f_h4_whole_least`.)
+        // (The table is told the whole of it, `tells_whole`.)
         let whole = best_score;
         // A score far above beta from a shallow search is less certain than
         // its size suggests: pull it towards beta.
@@ -6012,7 +6018,7 @@ impl Worker {
                     self.keep_answer(pos, best_score, full_depth, bound);
                 }
             }
-            let told = if f_h4_whole_least() != 0 && bound == BOUND_LOWER { whole } else { best_score };
+            let told = if bound == BOUND_LOWER && tells_whole(vouched) { whole } else { best_score };
             self.sh.tt.store(pos.table_key(), kept, told, raw_eval, vouched, bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.

@@ -57,8 +57,9 @@ clock. All worths are given for that one.
 Both sides of a pair are the same program at one node rate, so the games do not
 charge a switch for the time it takes. The speed of each side is therefore
 noted for every pair, a second regression says what each switch costs in nodes
-per second over whole games, and analyse takes that off (half the speed costs
-47.2 +/- 9.9 Elo at 60+0.6, so 1% costs 0.7).
+per second over whole games, and analyse takes that off, at the price of the
+clock the worths are given for (book v4: 1.65 Elo a percent at 10+0.1, 0.94 at
+60+0.6; between them by the logarithm of the clock, so 1.33 at 20+0.2).
 """
 
 import argparse
@@ -80,10 +81,17 @@ from gha_match import speeds_in  # noqa: E402
 
 # Elo per point of wins - losses of a pair, near level: 400 / ln 10 = 173.7.
 PAIR_ELO = 400 / math.log(10)
-# Elo per unit of log speed at 60+0.6, where a set is judged (EXPERIMENTS.md, half speed).
-SPEED_ELO = 47.2 / math.log(2)
+# Elo that half the speed costs on book v4, by the seconds of the clock (EXPERIMENTS.md, "price of speed").
+HALF_SPEED = {10: 114.8, 60: 65}
 # More switches than this are not taken at once.
 MOST = 80
+
+
+def speed_elo(clock):
+    """Elo per unit of log speed at a clock of so many seconds, between the two measured ones."""
+    (short, dear), (long, cheap) = HALF_SPEED.items()
+    way = min(max(math.log(clock / short) / math.log(long / short), 0), 1)
+    return dear * (cheap / dear) ** way / math.log(2)
 
 
 class Pairs(spsa.Tuner):
@@ -392,10 +400,11 @@ def analyse(a):
     timed = np.array([len(r[9]) == 4 for r in rows])
     rate = np.array([math.log(r[9][0] / r[9][1] * r[9][3] / r[9][2]) for r in rows if len(r[9]) == 4])
     slower, slower_se, _ = least_squares((plus - minus)[timed].astype(float), rate)
-    # The real clock has charged it in the games.
     freed = dict(text.split("=") for text in a.freed.split(",") if text)
-    speed = -SPEED_ELO * (slower + np.array([float(freed.get(n, 0)) / 100 for n in names])) * (not real)
     clock = np.array([r[10] for r in rows])
+    # The real clock has charged it in the games.
+    price = speed_elo(clock.max())
+    speed = -price * (slower + np.array([float(freed.get(n, 0)) / 100 for n in names])) * (not real)
     shares = shares[:, played]
     # Worths are those at the longest clock, in the company of its last run.
     earlier = (clock < clock.max()) | (shares != shares[clock == clock.max()][-1]).any(1)
@@ -431,7 +440,7 @@ def analyse(a):
     print(f"\nWorth of each switch, Elo at the match conditions, in the company of {share.sum():.0f} of {k}.\n"
           "measured: least squares, +/- 95%. likely: after shrinking, +/- 95%; P: chance to be above zero.\n"
           "in the set: what the chosen set loses without it (or would gain with it).\n"
-          f"speed: nodes per second with it, +/- {196 * slower_se.mean():.2f}%, at {SPEED_ELO / 100:.2f} Elo a percent; not yet taken off the columns before.")
+          f"speed: nodes per second with it, +/- {196 * slower_se.mean():.2f}%, at {price / 100:.2f} Elo a percent; not yet taken off the columns before.")
     print(f"{'switch':<26}{'measured':>16}{'likely':>16}{'P':>6}{'in the set':>12}{'speed':>9}  odd endings")
     odd = np.array([bool(r[8]) for r in rows])
     unit = np.eye(k, len(belief.mean))

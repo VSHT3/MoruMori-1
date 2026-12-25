@@ -264,7 +264,7 @@ params! {
     se_multi = 54, 0, 100, 6.0;
     // The test is not asked again while the last one answers it
     // (`told`): plies its look may be behind, and the same where
-    // the answer ends the node.
+    // the answer ends the node. (Like idea: old Stockfish, 1.6 to 8.)
     f_told = 0, 0, 1;
     told_age = 1, 0, 3;
     told_cut = 0, 0, 3;
@@ -931,6 +931,7 @@ params! {
     // bundled network, both in the engine's centipawns; no outside engine had a say.
     // The side to move gets 6 centipawns less: the network makes too much of being
     // on move (by 6.3 +/- 0.4, the same in both sets of games).
+    // (Like idea: Stockfish, Ethereal, Weiss.)
     f_e_tempo = 0, 0, 1;
     // The side that is the exchange up, a rook for a bishop or knight with the other
     // pieces equal in number whatever the pawns, gets 14 centipawns more: that much
@@ -940,6 +941,7 @@ params! {
     // on one wing (16.4% +/- 2.3), less with every passed pawn of either side
     // (3.5% +/- 0.6), beside other positions with as many men. With `f_locked` on
     // the figures are 10.8, 16.0 and 3.8, so the two multiply and can be told apart.
+    // (Like idea: Stockfish, Ethereal, RubiChess, PlentyChess.)
     f_e_lead = 0, 0, 1;
     // ----- Variants after the first night: the best rules taken further -----
     // As `f_t_near_hash` in quiescence, but up to 20 centipawns from the window
@@ -997,6 +999,7 @@ params! {
     f_x_lead_near_more = 0, 0, 1;
     // As `f_x_lead_more`, but only for a first move that was not tested against
     // the others: of tested ones a ply more was right as often as wrong.
+    // (Like idea: Koivisto, Triumviratus, Hobbes, Quanticade, Stormphrax, Reckless.)
     f_x_lead_untested = 0, 0, 1;
     // The size of the correction earns its place in the margins
     // (`f_z_doubt_margin`): half as strong again there, the same on average, ...
@@ -1036,7 +1039,7 @@ params! {
     // A capture with a bad history has to lose nothing to come before the quiets,
     // not to win something: 12,136 that lose nothing were put behind them, and
     // 1,610 of those never tried, as quiescence and ProbCut see no more of them.
-    // (`f_x_see_floor` says the same where captures are left out.)
+    // (`f_x_see_floor` says the same where captures are left out.) Not promotions.
     // (Like idea: Stockfish, Reckless, Stormphrax, Hobbes, Quanticade, Coda.)
     f_r2_picker = 0, 0, 1;
     // A queen that goes back along the line of the rook or bishop attacking it

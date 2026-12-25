@@ -1119,7 +1119,7 @@ params! {
     f_r3_by_effort = 0, 0, 1;
     // The first root move has just come out below the window: the late ones of the
     // same look get a ply back. One of them reaches the window in 9 to 10%, else a
-    // change comes in 1 to 3%. (`f_r_rescue` helps in the looks after that one.)
+    // change comes in 2 to 4%. (`f_r_rescue` helps in the looks after that one.)
     f_r3_leader_fell = 0, 0, 1;
     // Late root moves get half a ply back in the iteration after one that met a
     // score below its window (one in five to eight): the best move changes in 6 to
@@ -1152,7 +1152,8 @@ params! {
     // best move is the same: 14 to 34% of the searches, 3 to 5% of the time.
     f_r3_stop_high = 0, 0, 1;
     // Clock: an iteration begun after 0.7 of the time is the last in two of three
-    // cases. It searches the best move a ply less deep, the others as before.
+    // cases. From there on the best move is searched a ply less deep and the
+    // others as before: only they can still change the answer.
     f_r3_last_asks = 0, 0, 1;
     // Clock: a score that is the same after six iterations wins 42% less time than
     // one that moved by a centipawn: 13 to 16% of the searches, 5 to 7% of the

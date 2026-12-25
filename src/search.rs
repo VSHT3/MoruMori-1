@@ -35,6 +35,7 @@ const HIST_MAX: i32 = 16384;
 const CONT_CLASSES: usize = 2;
 /// Continuation-history row used when there is no previous move.
 const CONT_NONE: usize = CONT_CLASSES * 768;
+const CONT_ROWS: usize = CONT_NONE + 1;
 /// By men on the board (2-5, 6-9, .. 30-32): how many percent more than on
 /// average a score of the network is worth in results, counted on 10,264 games
 /// of our 1,024 wide networks at 10+0.1 (logistic fit of result to score).
@@ -392,6 +393,8 @@ struct Stack {
     menaced: u64,
     /// What the histories said of the move at this ply (`f_x_surprise`).
     history: i32,
+    /// Slot of the captures' table for the move at this ply (`f_u4_unanswered`).
+    capt: usize,
     /// The quiet hash move of this node, for `f_o_unplayed`.
     wanted: Move,
     /// Number of the move that made this node fail high (`f_d3_hard_won`).
@@ -420,6 +423,7 @@ const EMPTY_STACK: Stack = Stack {
     pawns: 0,
     menaced: 0,
     history: 0,
+    capt: 0,
     wanted: Move::NONE,
     refuted_at: 0,
     with_line: false,
@@ -635,6 +639,9 @@ pub struct Worker {
     /// [the reply that refuted a node's first move][quiet], both by piece and
     /// target: what did and did not work against such a reply (`f_m3_remedies`).
     remedies: Vec<i16>,
+    /// [one or two plies back][the move made there][capture], each by piece and
+    /// target: how captures did as answers (`f_u4_capture_reply`).
+    capture_replies: Vec<i16>,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -663,7 +670,43 @@ fn learn(entry: &mut i16, bonus: i32) {
     let bonus = if f_g_new() != 0 && v == 0 { 2 * bonus } else { bonus };
     let bonus = if f_m3_first_lesson() != 0 && v == 0 { bonus / 2 } else { bonus };
     let b = bonus.clamp(-HIST_MAX, HIST_MAX);
-    *entry = (v + b - v * b.abs() / HIST_MAX) as i16;
+    let taught = v + b - v * b.abs() / HIST_MAX;
+    *entry = if f_u4_last_word() | f_u4_capture_word() != 0 {
+        // The lowest bit says whether the last lesson was praise.
+        (taught.min(HIST_MAX - 1) & !1 | (bonus > 0) as i32) as i16
+    } else {
+        taught as i16
+    };
+}
+
+/// What the entry `v` of a quiet move's table says with its last lesson heard
+/// once more (`f_u4_last_word`). An empty entry had none.
+#[inline(always)]
+fn with_last_word(v: i32) -> i32 {
+    if f_u4_last_word() == 0 || v == 0 { v } else { v + 2 * LAST_WORD * (v & 1) - LAST_WORD }
+}
+
+/// The same of the captures' table (`f_u4_capture_word`).
+#[inline(always)]
+fn capture_said(v: i32) -> i32 {
+    if f_u4_capture_word() == 0 || v == 0 { v } else { v + 2 * CAPTURE_WORD * (v & 1) - CAPTURE_WORD }
+}
+
+/// The weight of each table in a quiet's history, in 1/128: from-to, pawns, and
+/// the moves one, two and four plies back.
+#[inline(always)]
+fn table_weights(pos: &Position) -> [i32; 5] {
+    if f_u4_evasion() != 0 && pos.in_check() {
+        return EVASION;
+    }
+    [hist_w_main(), hist_w_pawn(), hist_w_one(), hist_w_two(), hist_w_four()]
+}
+
+/// A history entry keeps `part` of `whole`; what its last lesson was stays.
+#[inline(always)]
+fn wane(entry: &mut i16, part: i32, whole: i32) {
+    let left = (*entry as i32 * part / whole) as i16;
+    *entry = if f_u4_last_word() != 0 { left & !1 | *entry & 1 } else { left };
 }
 
 /// What a result of this depth teaches: linear, then slowly growing, and
@@ -689,6 +732,16 @@ fn hist_entry(table: &[i16], i: usize) -> i32 {
     unsafe { *table.get_unchecked(i) as i32 }
 }
 
+/// A quiet move's entry, or a capture's, as the order and the depth of moves hear it.
+#[inline(always)]
+fn quiet_entry(table: &[i16], i: usize) -> i32 {
+    with_last_word(hist_entry(table, i))
+}
+#[inline(always)]
+fn capture_entry(table: &[i16], i: usize) -> i32 {
+    capture_said(hist_entry(table, i))
+}
+
 /// Where `Worker::swing_level` begins (counted: 54 to 69 after a quiet move).
 const SWING_LEVEL: i32 = 60;
 
@@ -703,6 +756,24 @@ fn swing_lift() -> i32 {
 /// Where `Worker::said_level` begins and what it is measured from: the mean over
 /// whole games (counted: 1,500 in the first twenty plies, 9,000 after eighty).
 const SAID_LEVEL: i32 = 2500;
+
+/// `f_u4_last_word`: what the last lesson of an entry adds to it or takes from it.
+const LAST_WORD: i32 = 1300;
+/// The same in the captures' table.
+const CAPTURE_WORD: i32 = 1500;
+/// `f_u4_class`: the mean score of a node's quiets where late moves are looked at, and
+/// the most that a node's distance from it counts.
+const CLASS_LEVEL: i32 = -6900;
+const CLASS_MOST: i32 = 12000;
+/// `f_u4_narrow`: centipawns short of alpha that make a narrow and a wide failure.
+const NARROW: i32 = 20;
+const WIDE: i32 = 40;
+/// `f_u4_evasion`: the weights of the tables in check: from-to, pawns, and the moves
+/// one, two and four plies back.
+const EVASION: [i32; 5] = [20, 90, 155, 140, 150];
+/// `f_u4_capture_reply`: the weights of the captures' own table and of what they did as
+/// answers to the last move and to the one before, in 1/128.
+const CAPTURE_REPLY: [i32; 3] = [40, 72, 40];
 
 /// What the order of the quiets gives for a check, for an attack on something
 /// dearer, and for a piece at stake: half-way to our fit with `f_g3_order_signs`.
@@ -1428,6 +1499,8 @@ struct Picker {
     waits: usize,
     waited: usize,
     quiets_out: usize,
+    /// The mean score of the quiets in the list (`f_u4_class`).
+    level: Option<i32>,
 }
 
 impl Picker {
@@ -1454,6 +1527,7 @@ impl Picker {
             waits: 0,
             waited: 0,
             quiets_out: 0,
+            level: None,
         }
     }
 
@@ -1590,11 +1664,11 @@ impl Picker {
                 let piece = pos.piece_on(m.from());
                 let pt = piece * 64 + m.to();
                 pieces.add(i).write(piece as u8);
-                hist[0].add(i).write(hist_entry(&w.hist.main, main_index(pos.stm, at.danger.by_any, m)) as i16);
-                hist[1].add(i).write(hist_entry(&w.hist.pawn, at.pawns + pt) as i16);
-                hist[2].add(i).write(hist_entry(&w.hist.cont, at.rows[0] + pt) as i16);
-                hist[3].add(i).write(hist_entry(&w.hist.cont, at.rows[1] + pt) as i16);
-                hist[4].add(i).write(hist_entry(&w.hist.cont, at.rows[2] + pt) as i16);
+                hist[0].add(i).write(quiet_entry(&w.hist.main, main_index(pos.stm, at.danger.by_any, m)) as i16);
+                hist[1].add(i).write(quiet_entry(&w.hist.pawn, at.pawns + pt) as i16);
+                hist[2].add(i).write(quiet_entry(&w.hist.cont, at.rows[0] + pt) as i16);
+                hist[3].add(i).write(quiet_entry(&w.hist.cont, at.rows[1] + pt) as i16);
+                hist[4].add(i).write(quiet_entry(&w.hist.cont, at.rows[2] + pt) as i16);
             }
             // What the last group reads past the last move.
             pieces.add(len).cast::<[u8; GROUP]>().write([0; GROUP]);
@@ -1622,8 +1696,8 @@ impl Picker {
                 (halves(&at.danger.cheaper), halves(&at.danger.checks), halves(&at.danger.attacks));
             // Weights in pairs, for a multiply-add of 16-bit halves.
             let pair = |a: i32, b: i32| set(a | b << 16);
-            let weights =
-                [pair(hist_w_main(), hist_w_pawn()), pair(hist_w_one(), hist_w_two()), pair(hist_w_four(), 0)];
+            let of = table_weights(pos);
+            let weights = [pair(of[0], of[1]), pair(of[2], of[3]), pair(of[4], 0)];
             let entries = |h: *mut i16, i: usize| _mm256_cvtepu16_epi32(_mm_loadu_si128(h.add(i).cast()));
 
             let mut number = _mm256_sub_epi32(set((MAX_MOVES - 1 - start) as i32), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
@@ -1808,18 +1882,18 @@ impl Picker {
             // mean of both answers.
             let mut back = 0;
             let history = match at {
-                Some(at) => hist_entry(&w.hist.capt, capt_index(pos, at.danger.by_any, m)),
+                Some(at) => w.capture_history(pos, m, at),
                 None if f_rqs_order() != 0 && self.list.len > 1 => {
                     let held = pos.attacked_by(m.to(), pos.stm ^ 1, pos.occ());
                     if held {
                         let mover = SEE_VALUE[pos.piece_on(m.from()) % 6];
                         back = mover.min(SEE_VALUE[victim(pos, m)]) * order_victim() / 32;
                     }
-                    hist_entry(&w.hist.capt, capt_index(pos, (held as u64) << m.to(), m))
+                    capture_entry(&w.hist.capt, capt_index(pos, (held as u64) << m.to(), m))
                 }
                 None => {
                     let i = capt_index(pos, 0, m);
-                    (hist_entry(&w.hist.capt, i) + hist_entry(&w.hist.capt, i + 1)) / 2
+                    (capture_entry(&w.hist.capt, i) + capture_entry(&w.hist.capt, i + 1)) / 2
                 }
             };
             let mut s = SEE_VALUE[victim(pos, m)] * order_victim() / 16 + history - back;
@@ -1855,6 +1929,10 @@ impl Picker {
         if let (false, Some(at)) = (self.skip_quiets, at) {
             pos.gen_moves(&mut self.list, false, true);
             self.score_quiets(pos, w, at, start);
+            if f_u4_class() != 0 && self.list.len > start {
+                let sum: i32 = (start..self.list.len).map(|i| unsafe { self.keys.get_unchecked(i).assume_init() } >> 8).sum();
+                self.level = Some(sum / (self.list.len - start) as i32);
+            }
             if nudging() {
                 self.nudge_quiets(pos, w, at, start);
             }
@@ -2046,6 +2124,7 @@ impl Worker {
             cousins: vec![(0, 0); COUSIN_PLIES * 4096],
             challengers: vec![0; TOLD],
             remedies: vec![0; 768 * 768],
+            capture_replies: vec![0; 2 * CONT_ROWS * 768],
         }
     }
 
@@ -2064,6 +2143,9 @@ impl Worker {
         }
         if f_m3_remedies() != 0 {
             self.remedies.fill(0);
+        }
+        if f_u4_capture_reply() != 0 {
+            self.capture_replies.fill(0);
         }
         self.looks = Looks::new();
         self.counts = Counts::new();
@@ -2170,12 +2252,55 @@ impl Worker {
     #[inline(always)]
     fn quiet_history(&self, pos: &Position, mv: Move, at: &Lookup) -> i32 {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
-        (hist_entry(&self.hist.main, main_index(pos.stm, at.danger.by_any, mv)) * hist_w_main()
-            + hist_entry(&self.hist.pawn, at.pawns + pt) * hist_w_pawn()
-            + hist_entry(&self.hist.cont, at.rows[0] + pt) * hist_w_one()
-            + hist_entry(&self.hist.cont, at.rows[1] + pt) * hist_w_two()
-            + hist_entry(&self.hist.cont, at.rows[2] + pt) * hist_w_four())
+        let [main, pawn, one, two, four] = table_weights(pos);
+        (quiet_entry(&self.hist.main, main_index(pos.stm, at.danger.by_any, mv)) * main
+            + quiet_entry(&self.hist.pawn, at.pawns + pt) * pawn
+            + quiet_entry(&self.hist.cont, at.rows[0] + pt) * one
+            + quiet_entry(&self.hist.cont, at.rows[1] + pt) * two
+            + quiet_entry(&self.hist.cont, at.rows[2] + pt) * four)
             / 128
+    }
+
+    /// A lesson from an evaluation is no verdict: what a search said last of the entry
+    /// stays (`f_u4_last_word`).
+    #[inline(always)]
+    fn hint(entry: &mut i16, bonus: i32) {
+        let word = *entry & 1;
+        learn(entry, bonus);
+        if f_u4_last_word() != 0 {
+            *entry = *entry & !1 | word;
+        }
+    }
+
+    /// What the tables say of a capture.
+    #[inline(always)]
+    fn capture_history(&self, pos: &Position, mv: Move, at: &Lookup) -> i32 {
+        let alone = capture_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
+        if f_u4_capture_reply() == 0 {
+            return alone;
+        }
+        let [one, two] = self.reply_slots(pos, mv, at).map(|slot| hist_entry(&self.capture_replies, slot));
+        (alone * CAPTURE_REPLY[0] + one * CAPTURE_REPLY[1] + two * CAPTURE_REPLY[2]) / 128
+    }
+
+    /// Slots of a capture as an answer to the last move and to the one before.
+    #[inline(always)]
+    fn reply_slots(&self, pos: &Position, mv: Move, at: &Lookup) -> [usize; 2] {
+        let pt = pos.piece_on(mv.from()) * 64 + mv.to();
+        [at.rows[0] + pt, CONT_ROWS * 768 + at.rows[1] + pt]
+    }
+
+    /// A capture cut (`bonus` above zero) or was tried in vain before a cut.
+    #[inline(always)]
+    fn learn_capture(&mut self, pos: &Position, mv: Move, at: &Lookup, bonus: i32) {
+        learn(&mut self.hist.capt[capt_index(pos, at.danger.by_any, mv)], bonus);
+        if f_u4_capture_reply() != 0 {
+            for (slot, row) in self.reply_slots(pos, mv, at).into_iter().zip(at.rows) {
+                if row != CONT_NONE * 768 {
+                    learn(&mut self.capture_replies[slot], bonus);
+                }
+            }
+        }
     }
 
     /// `quiet_history`, taken down where the tables contradict each other
@@ -2397,7 +2522,10 @@ impl Worker {
         // leaks with the size of the step, the more the nearer it is to its
         // limit, so what was learned stays while nothing speaks against it.
         let gain = if f_v3_few_fast() != 0 && pos.occ().count_ones() <= 12 { corr_sum_gain() * 3 / 2 } else { corr_sum_gain() };
-        let share = ((depth + 1) * gain / 16).min(corr_sum_rate());
+        // By our counts an entry says less the deeper its last lesson was, so a deep
+        // result may correct only twice what a shallow one does (`f_u4_corr_even`).
+        let share = if f_u4_corr_even() != 0 { (12 + depth * 5 / 4) * gain / 56 } else { (depth + 1) * gain / 16 };
+        let share = share.min(corr_sum_rate());
         let step = diff.clamp(-128, 128) * CORR_GRAIN * share / 256 * worth / 256;
         let limit = corr_limit() * CORR_GRAIN;
         let teach = |e: &mut i16, step: i32| {
@@ -3674,7 +3802,17 @@ impl Worker {
                     self.swing_level -= bonus;
                 }
                 let bonus = if f_x_surprise() != 0 { by_surprise(bonus, previous.history) } else { bonus };
-                learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+                let entry = &mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)];
+                Self::hint(entry, bonus);
+                // As an answer to the move before it is known by its swing too. (Here from
+                // the middling swing: from zero every answer would sink a little.)
+                if f_u4_swing_reply() != 0 {
+                    let row = self.cont_rows(ply - 1)[0];
+                    if row != CONT_NONE * 768 {
+                        let entry = &mut self.hist.cont[row + pos.piece_on(previous.mv.to()) * 64 + previous.mv.to()];
+                        Self::hint(entry, (hist_swing() * (SWING_LEVEL - swing)).clamp(-1200, 1200));
+                    }
+                }
             }
             // A move spared much effort that did not hurt its side deserves
             // some of it back; one that did hurt deserves less still.
@@ -4353,6 +4491,8 @@ impl Worker {
         // (`f_m3_fair_blame`), and how far above beta the evaluation after the
         // move that cut lies (`f_m3_unsaid`).
         let mut looks = [0i32; 64];
+        // How far each of them fell short of alpha (`f_u4_narrow`).
+        let mut falls = [0i32; 64];
         let mut foretold = 0;
         let (mut n_quiets, mut n_noisies) = (0, 0);
         // Nodes each of the `noisies` took (`f_a3_costly_capture`).
@@ -4605,6 +4745,9 @@ impl Worker {
                 }
                 own -= 75 * f_x_deep() * (depth - 8).max(0);
                 own -= hist * PLY / eff_hist_quiet();
+                if let Some(level) = picker.level {
+                    own += (level - CLASS_LEVEL).clamp(-CLASS_MOST, CLASS_MOST) * PLY / eff_hist_quiet();
+                }
                 own -= at.danger.stake(pt, mv.from(), mv.to()) * eff_danger() / 64;
                 own -= eff_attack() * at.danger.attacks_dearer(pt, mv.to()) as i32;
                 own += eff_tt_noisy() * tt_noisy as i32;
@@ -4620,7 +4763,7 @@ impl Worker {
                     own -= if f_g_plan_full() != 0 { PLY } else { PLY / 2 };
                 }
             } else {
-                let said = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
+                let said = self.capture_history(pos, mv, &at);
                 // What the exchange wins is on the board: a bad history of such
                 // captures elsewhere does not speak against it.
                 hist = if f_x3_won_history() != 0 && said < 0 && !in_check && pos.see_ge(mv, 1) { 0 } else { said };
@@ -4843,6 +4986,9 @@ impl Worker {
             self.stack[s].number = seen as i32;
             if f_x_surprise() != 0 {
                 self.stack[s].history = hist + self.lift();
+            }
+            if f_u4_unanswered() != 0 && !quiet {
+                self.stack[s].capt = capt_index(pos, at.danger.by_any, mv);
             }
             let nodes_before = self.nodes;
             if f_d3_hard_won() != 0 {
@@ -5598,6 +5744,9 @@ impl Worker {
                     }
                     quiets[n_quiets] = mv;
                     looks[n_quiets] = looked;
+                    if f_u4_narrow() != 0 {
+                        falls[n_quiets] = alpha - score;
+                    }
                     if f_o_costly() | f_o_costly_more() != 0 {
                         costs[n_quiets] = self.nodes - nodes_before;
                     }
@@ -5690,6 +5839,32 @@ impl Worker {
             let rows = self.cont_rows(ply - 1);
             self.learn_cont(pt, &rows, bonus);
         }
+        // The same of a capture that no reply answers (`f_u4_unanswered`).
+        if f_u4_unanswered() != 0
+            && cut_node
+            && !testing
+            && best_score <= alpha_before
+            && previous.number >= upset_from()
+            && previous.mv.is_capture()
+            && !previous.mv.is_promo()
+        {
+            let bonus = (previous.number * upset_step()).min(upset_max());
+            learn(&mut self.hist.capt[previous.capt], bonus);
+        }
+        // At a node of the principal variation whose score is exact nothing cuts, so
+        // nothing was taught: the best quiet earns what one that cuts does
+        // (`f_u4_line`), those that failed beside it are blamed (`f_u4_line_rest`).
+        if f_u4_line() | f_u4_line_rest() != 0 && pv_node && !testing && !hollow && raised > 0 && best_score < beta && !best_move.is_noisy() {
+            if f_u4_line() != 0 {
+                self.learn_quiet(pos, best_move, &at, lesson(depth, hist_mult(), hist_sub(), hist_max()));
+            }
+            if f_u4_line_rest() != 0 {
+                let malus = lesson(depth, malus_mult(), malus_sub(), malus_max());
+                for &q in &quiets[..n_quiets] {
+                    self.learn_quiet(pos, q, &at, -malus);
+                }
+            }
+        }
         if best_score >= beta {
             self.stack[s].cutoffs += 1;
         }
@@ -5707,6 +5882,14 @@ impl Worker {
                 self.stack[s].killer = best_move;
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
                 let bonus = if f_z_killer_taught() != 0 { bonus * 5 / 4 } else { bonus };
+                // Where the first move cuts the tables were right about it.
+                let bonus = if f_u4_later_cut() == 0 {
+                    bonus
+                } else if seen > 1 {
+                    bonus * 3 / 2
+                } else {
+                    bonus * 3 / 4
+                };
                 // What the evaluation after the move said already, the tables
                 // need not hold; what it denied, they alone can say.
                 let bonus = if f_m3_unsaid() == 0 {
@@ -5753,13 +5936,22 @@ impl Worker {
                     } else {
                         malus * 3 / 4
                     };
+                    let malus = if f_u4_narrow() == 0 {
+                        malus
+                    } else if falls[i] <= NARROW {
+                        malus / 2
+                    } else if falls[i] >= WIDE {
+                        malus * 3 / 2
+                    } else {
+                        malus
+                    };
                     if near_misses >> i & 1 == 0 && excused >> i & 1 == 0 {
                         self.learn_quiet(pos, q, &at, -malus);
                     }
                 }
             } else {
                 let bonus = lesson(capt_mult(), capt_sub(), capt_max());
-                learn(&mut self.hist.capt[capt_index(pos, at.danger.by_any, best_move)], bonus);
+                self.learn_capture(pos, best_move, &at, bonus);
                 if f_o_late_capture() != 0 {
                     let malus = lesson(malus_mult(), malus_sub(), malus_max()) / 2;
                     for &q in &quiets[..n_quiets] {
@@ -5776,7 +5968,7 @@ impl Worker {
                 } else {
                     malus * 3 / 4
                 };
-                learn(&mut self.hist.capt[capt_index(pos, at.danger.by_any, n)], -malus);
+                self.learn_capture(pos, n, &at, -malus);
             }
         }
 
@@ -6023,13 +6215,13 @@ impl Worker {
                 let part = (worked as f64 / usual as f64).min(2.0);
                 let keep = 1024 - ((100 - hist_keep()) as f64 * 10.24 * part) as i32;
                 for e in &mut self.hist.main {
-                    *e = (*e as i32 * keep / 1024) as i16;
+                    wane(e, keep, 1024);
                 }
                 self.usual_nodes = (3 * usual + worked) / 4;
             }
         } else if hist_keep() < 100 {
             for e in &mut self.hist.main {
-                *e = (*e as i32 * hist_keep() / 100) as i16;
+                wane(e, hist_keep(), 100);
             }
         }
         if f_g_past() != 0 {

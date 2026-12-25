@@ -1840,6 +1840,56 @@ params! {
     // times as much. (Tuning by games had left all three where they are.)
     // (Like idea: Stockfish, Reckless, Coda.)
     f_g3_order_signs = 0, 0, 1;
+
+    // ----- Round four: what the search learns while it runs (FourLearn) -----
+    // Our count: searches of 1,000,000 nodes a move through our own games, tables kept;
+    // at nodes drawn by lot every move was asked by a search a ply deeper, in a copy of
+    // the process, whether it beats beta. Forms from half of the games, read again on 21
+    // of the others; nodes that the hash move solves are left out. "Error" is that of
+    // foretelling which of two moves is the good one.
+    // Each entry of the quiets' five tables remembers, in its lowest bit, whether its
+    // last lesson was praise, and counts 1,300 more or less for it: beside a slow memory
+    // a quick one. (Error -0.6 +/- 0.5%, in every table the same way.)
+    f_u4_last_word = 0, 0, 1;
+    // The same for captures, 1,500. (-1.2 +/- 1.7%.)
+    f_u4_capture_word = 0, 0, 1;
+    // How deep a late quiet is looked at goes by its history beside the mean of the
+    // node's quiets, not beside zero. Where the first three have failed, a history as
+    // good as that of the others promises nothing: own +0.61 +/- 0.18, the others'
+    // -0.47 +/- 0.19. (`f_m3_level` takes off one level for the whole search.)
+    f_u4_class = 0, 0, 1;
+    // A quiet that failed by 20 or less is blamed half, one that failed by 40 or more
+    // half as much again: the narrower the last failure, the oftener the move is good
+    // the next time, step by step up to 40.
+    f_u4_narrow = 0, 0, 1;
+    // The best quiet of a node with an exact score is praised like one that cuts. (Two
+    // to four thousand in a million nodes; two in three are the best again when the
+    // node is searched deeper.)
+    f_u4_line = 0, 0, 1;
+    // The quiets that failed beside it are blamed. (Later they are good less often than
+    // their history says, but nearly all it does is to sink the histories: 32% fewer
+    // nodes to depth 14.)
+    f_u4_line_rest = 0, 0, 1;
+    // A capture, third or later in its list, that no reply answers where one was
+    // expected is praised as a quiet is. (Not counted for its truth: too rare.)
+    f_u4_unanswered = 0, 0, 1;
+    // A quiet that cuts as the first move earns a quarter less, a later one half more.
+    // (What was praised from further back is good more often the next time.)
+    f_u4_later_cut = 0, 0, 1;
+    // The swing of the evaluation after a quiet teaches the table of answers to the last
+    // move too, from the middling swing on. (Error -0.5 +/- 0.2%, on its own table.)
+    f_u4_swing_reply = 0, 0, 1;
+    // Captures are remembered as answers to the last move and to the one before, as
+    // quiets are, and this counts more than their own table. (Error -13 +/- 4%.)
+    f_u4_capture_reply = 0, 0, 1;
+    // In check the from-to table hardly counts, the answers two and four plies back count
+    // more. (Its weight there: -0.07 +/- 0.21, elsewhere +0.62 +/- 0.08. Error in check
+    // -2.9 +/- 1.8%.)
+    f_u4_evasion = 0, 0, 1;
+    // A deep result corrects the evaluation no more than twice as strongly as a shallow
+    // one, that one twice as strongly as today: corrections taught last at depth 1 are
+    // right by 0.55, at 8 and more by 0.01.
+    f_u4_corr_even = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

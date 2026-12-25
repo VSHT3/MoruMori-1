@@ -1121,6 +1121,10 @@ params! {
     // same look get a ply back. One of them reaches the window in 9 to 10%, else a
     // change comes in 1 to 3%. (`f_r_rescue` helps in the looks after that one.)
     f_r3_leader_fell = 0, 0, 1;
+    // Late root moves get half a ply back in the iteration after one that met a
+    // score below its window (one in five to eight): the best move changes in 6 to
+    // 7% of these, else in 2 to 5%. (`f_r_rescue` helps within the iteration.)
+    f_r3_aftermath = 0, 0, 1;
     // A best root move that has stood for eight iterations is searched a ply less
     // deep and the others as before: half of all nodes go to it there, and only
     // the others can change the answer. (`f_rroot_calm` takes from the others.)

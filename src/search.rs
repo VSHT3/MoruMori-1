@@ -467,6 +467,8 @@ pub struct Worker {
     rival: Move,
     /// The first root move of this look has come out below the window.
     leader_fell: bool,
+    /// The iteration before this one met a score below its window.
+    fell_before: bool,
     /// The last iteration ended with a score above its window (`f_r3_high_ends`).
     open_above: bool,
     /// The last iteration met its score in the first window (`f_r3_stride`).
@@ -1633,6 +1635,7 @@ impl Worker {
             calm: 0,
             rival: Move::NONE,
             leader_fell: false,
+            fell_before: false,
             open_above: false,
             one_look: false,
             drift: 0,
@@ -3802,6 +3805,9 @@ impl Worker {
                         let share = (self.root_nodes[mv.from_to()].max(1) as f32 * 128.0 / self.nodes as f32).log2();
                         spared -= (200.0 * share.clamp(-2.0, 6.0)) as i32;
                     }
+                    if f_r3_aftermath() != 0 && self.fell_before {
+                        spared -= PLY / 2;
+                    }
                     if f_r3_leader_fell() != 0 && self.leader_fell {
                         spared -= PLY;
                     }
@@ -4393,6 +4399,7 @@ impl Worker {
             beta = (guess + delta).min(INF);
         }
         let mut reduction = 0;
+        self.fell_before = self.root_fell;
         self.root_fell = false;
         self.one_look = true;
         loop {
@@ -4567,6 +4574,7 @@ impl Worker {
             self.root_reply[mv.from_to()] = (Move::NONE, 0);
         }
         self.rival = Move::NONE;
+        self.root_fell = false;
         self.open_above = false;
         self.drift = 0;
         self.target_ms = f64::MAX;

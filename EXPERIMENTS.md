@@ -319,6 +319,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Uncertainty head on tree nodes against 20k-node scores |  | rejected |
 | Least-squares rounding at export (`--output-rounding fit`) |  | adopted |
 | ... again, with a layer 32 wide and six correction tables (`exp/online-layer`) |  | rejected |
+| Reverse futility on a guess, with the network asked only near the bar (`f_j_guess`, 2026-12-25) |  | open |
 | The same 768 net on `bigdata`'s 6.07B (`qs768kb4-big`) |  | superseded |
 | Threat inputs and piece states (`train.py --threats 1-4`), 256 and 768 wide | `experiment/threat-states` | superseded |
 | Format 3 at small data (sparse 1024 against plain 768, 151M positions) | `experiment/netformat` | rejected |
@@ -361,6 +362,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Learning the output layer during the search, again (2026-12-23) | `exp/online-layer`, `f_online` | rejected |
 | Skipping evaluations far from the window | `exp/skip-eval`, `experiment/tree-lab`, `f_skip` | rejected |
 | A second, small network beside the large one (2026-12-24) | `feature/small-net`, `exp/skip-eval` | rejected |
+| Reverse futility on a guess: what a cheap judge can save (2026-12-25) | `exp/cheap-judge`, `rules/night-two`, `exp/cheap-judge-on`, `exp/skip-eval`, `speed-ratio` | open |
 | What the first layer's rounding costs (2026-12-22) | `--qat`, `--qat-inputs` | measured |
 | Weights along the line from a stage's start to its end (2026-12-22) |  | rejected |
 | Autopsy of four finished nets (2026-12-22) |  | measured |
@@ -4420,6 +4422,7 @@ Architecture and size, output size, quantisation.
 | ... again, with a layer 32 wide and six correction tables (`exp/online-layer`) | +3.2 [2.8, 3.7] points more of the error removed than the best setting of the tables, and -13.9 +/- 20.3 at 20,000 nodes (500 games), 6% slower | rejected |
 | Skipping evaluations far from the window (learned table, or a small network) | table: 29% skipped, 1.1% of those on the wrong side of beta | rejected: played as `exp/skip-eval` with the 1,024 wide network, **-8.2 +/- 7.5** on the node clock 10+0.1, -3.0 +/- 7.6 with the price of speed on v4. Closed |
 | A second, small network beside the large one (`feature/small-net`, 2026-12-24) | asked 200 cp and more from the bound: 3.6% less work, price of its errors 11 Elo (6 to 18); from 12 men downwards 14% less work there, -42.8 +/- 12.4 at 5,000 nodes | rejected, one gate left |
+| Reverse futility on a guess, with the network asked only near the bar (`f_j_guess`, 2026-12-25) | a perfect free judge 80 cp from the bar would save 21% of the cycles; the guess saves 5% and adds 3.5% wrong cuts by a deeper judge | open: one match, forecast +5 (-2 to +11) at 10+0.1 |
 | Format 3 (sparse, 8-bit inputs) with 4 king buckets on 0.2.6's 1.84B | 768: +7.92 +/- 6.31 against 0.2.6's net, node clock 60+0.6, book v4, 2,368 games (H1); +11.8 +/- 8.1 at 10+0.1. 1024: +8.97 +/- 7.13 at 60+0.6, 2,054 games (H1); +4.5 +/- 8.2 at 10+0.1 | both passed; the format is in `main` |
 | The same 768 net on `bigdata`'s 6.07B (`qs768kb4-big`) | +7.5 +/- 7.8 over `qs768kb4` at 10+0.1 (2,000 games); **+13.14 +/- 10.25** over 0.2.6's net at 60+0.6 (1,058 games, H1); gauntlet at 120+1 **3634** against `main`'s 3615 on the Blitz scale (960 games each) | passed; the plain net to beat |
 | Threat inputs and piece states (`train.py --threats 1-4`), 256 and 768 wide | best: piece states at 256, +52.5 +/- 11.1 at 25k nodes, +14.3 +/- 11.4 node clock; at 768 -37.3 +/- 11.8 node clock | open; records on branch `experiment/threat-states` (its `EXPERIMENTS.md`) |
@@ -5130,6 +5133,52 @@ Architecture and size, output size, quantisation.
 - To extend: one gate, no games needed. `p256` learned from a teacher, not from the large net itself. Teach the same form the large net's own static
   answers on some 400M rows of 12 men and fewer (two passes, minutes), put it behind the net with `train/small.py` and run `smalllab`: only if the
   rms distance at 6 to 13 men falls from 96 cp to 45 or less is a match worth it.
+
+### Reverse futility on a guess: what a cheap judge can save (2026-12-25)
+
+- Agent: SmallEval, Alexander's side. Code: `exp/cheap-judge` `dd0486b` (`f_j_guess`, off, bench 1368262, on `rules/night-two`),
+  `exp/cheap-judge-on` `0066c50` (bench 1400292); counting with `--features judge-lab` (`src/judge_lab.rs`). No games.
+- What and why: at a node that reverse futility or standing pat ends, the evaluation only says on which side of a bar the node lies. Our two
+  records above lost or were reckoned to lose, but speed is worth more on book v4 than they assumed (1.65 Elo a percent at 10+0.1). So the ceiling
+  first, then four forms: a small second net (an idea several engines share), a guess without a net, an early exit in the net, later evaluation.
+- **1. The ceiling.** 40 positions of our games, 200,000 nodes each, 3.7M evaluations. 40% of them end in a reverse-futility cut, 21% in standing
+  pat. An error of 40, 80 or 150 cp would have cut the same way in 47, 37 and 25% of all evaluations. The same trees searched again with the values
+  from a tape, so that every update that has to be made up for later is paid:
+
+  | Skipped, by a perfect and free judge | Evaluations | Instructions | Cycles (+/- 11) |
+  |---|---|---|---|
+  | all | 100% | -38.5% | -62% |
+  | 40 cp and more above the bar | 47% | -16.6% | -25% |
+  | 80 cp | 37% | -13.0% | -21% |
+  | 150 cp | 25% | -9.1% | -14% |
+
+  A skipped evaluation saves 92% of an average one: leaves pass their update to nobody.
+- **2. The forms.** The guess is the evaluation before the move plus what such moves (piece, square, man taken) changed so far in this search. It
+  misses by 78 cp on average. What hangs, the other moves of the node, the from-square or the parent's last layer do not make it better; a table
+  fixed beforehand is worse (104 cp). After it a PERFECT net 128 wide, at the 2,100 instructions measured above, would save at most 3.6% more
+  instructions, an early exit at most about 2% [estimate]: neither is worth a training. Putting evaluations off saves nothing: 0.3% are never used.
+- **3. The rule** (`f_j_guess`): cut if the guess lies above the bar by 20/16 mean errors, 4/16 more for each ply of depth, and 10 cp, with
+  `improving` and the swing reckoned from the low end. The value is not stored and no correction learns from it. Late moves are cut before their
+  search is called. Nodes to depth 16 on 160 positions: -0.1% +/- 6.1.
+- **4. Its mistakes.** Sampled cuts searched alone, five plies deeper, by the search without the rule; wrong = below beta. Per 1,000 nodes:
+
+  | Depth | Wrong without the guess | Added |
+  |---|---|---|
+  | 1 | 8.66 | 0.265 |
+  | 2 | 0.65 | 0.056 |
+  | 3 | 0.21 | 0.009 |
+  | 4 to 8 | 0.10 | 0.003 |
+
+  +3.5% in all, +3.4% on 40 other positions. Looser (14/16, standing pat too): +16%, and 9.8% +/- 6.4 more nodes to depth. Standing pat on a
+  guess: 2.5% faster, 5% more wrong stands: taken out. A mark in the hash table for positions cut on a guess: no fewer mistakes a skip.
+- **5. Speed.** Whole searches of 300,000 nodes on slow x86 cores of a busy machine: -4.7% +/- 1.6 and -7.1% +/- 1.7 of the cycles on two sets of
+  ten positions; 2,000,000 nodes: -4.1% +/- 2.3. No other processor measured.
+- **Forecast: +5 (-2 to +11) at 10+0.1, +1 (-4 to +6) at 60+0.6.** Speed 8 and 4, less about 3 for the mistakes. That price is a guess from one
+  match: `exp/skip-eval` lost about 12 +/- 8 at equal nodes, and the nearest rule judged here adds 14% wrong cuts.
+- Learned: count a guess with everything that hangs on it. Reckoned from the guess itself, `improving` lowered the bar just where the guess was wrong.
+- Verdict: open. The one match: `exp/cheap-judge-on` against `exp/cheap-judge`, node clock 10+0.1, 4,000 games, `0 10`, after `speed-ratio`; no
+  match if its speed in whole games is under +3%. H0 or under +2 closes it, with the small net and the early exit.
+- To extend: not in one build with `f_c_rfp_hang`, `f_c_rfp_pawn`, `f_c_rfp_raw_half` or `f_p_rfp_calm`, which the guess does not know.
 
 ### What the first layer's rounding costs (2026-12-22)
 

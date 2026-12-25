@@ -1,10 +1,4 @@
-// mini.c: train.py's SparseNet in the small (no threat rows, no rounding), one thread, to count what a trainer makes of a label.
-//   gcc -O3 -march=native -ffast-math [-DH=128] -o mini mini.c -lm
-//   mini rows ROWS.bin n ROWS t A.f32 z B.f32 held HELD.bin ht TRUTH.f32 out NAME [option value]...
-// ROWS and HELD are rows as train/shuffle.py writes them. Labels are one float a row, a winning chance for the side to move.
-// Target = A + noise x (B - A), then `mix` parts of `aux FILE`; both can change on the way (noise2 nfrom; mixend mfrom mto).
-// Writes NAME.last.f32, the held-out answers, and the same for the means of the weights over the last steps (NAME.a50.f32 ...),
-// and one line in log.txt with the squared distance to TRUTH x1e-5.
+// mini.c: train.py's SparseNet in the small (no threat rows), one thread, for counting what a trainer does with label noise. StudentMind.
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
@@ -59,7 +53,7 @@ static void judge(const P*p,const u8*R,const float*T,long n,const char*out,const
   char fn[600];snprintf(fn,600,"%s.%s.f32",out,tag);FILE*w=fopen(fn,"wb");fwrite(o,4,n,w);fclose(w);free(o);sprintf(line+strlen(line)," %s %.1f",tag,1e5*e/n);}
 int main(int c,char**v){
   const char*rows=opt(c,v,"rows","rows.bin"),*held=opt(c,v,"held","held.bin"),*out=opt(c,v,"out","x"),*tf=opt(c,v,"t","T.f32"),*zf=opt(c,v,"z","Z.f32"),*ht=opt(c,v,"ht","heldT.f32"),*af=opt(c,v,"aux",""),*from=opt(c,v,"from",""),*save=opt(c,v,"save",""),*nbf=opt(c,v,"next","");
-  long nb,x;const u8*R=map(rows,&nb);nb/=32;const float*T=map(tf,&x),*Z=map(zf,&x),*A=*af?map(af,&x):0;const u8*NX=*nbf?map(nbf,&x):0;long nh;const u8*RH=map(held,&nh);nh/=32;const float*TH=map(ht,&x);
+  long nb,x;const u8*R=map(rows,&nb);nb/=32;const float*T=map(tf,&x),*Z=map(zf,&x),*A=*af?map(af,&x):0;const char*pf=opt(c,v,"prob","");const float*PR=*pf?map(pf,&x):0;const u8*NX=*nbf?map(nbf,&x):0;const char*wf=opt(c,v,"wt","");const float*WT=*wf?map(wf,&x):0;long nh;const u8*RH=map(held,&nh);nh/=32;const float*TH=map(ht,&x);
   long first=OF("first","0"),n=OF("n","32e6"),B=OF("batch","4096");if(first+n>nb)exit(3);
   double ep=OF("epochs","1"),lr=OF("lr","2e-3"),lh=OF("lrhead","0.8"),wd=OF("wd","0.1"),wdh=OF("wdhead","-1"),noise=OF("noise","0.7"),b1=OF("b1","0.9"),be2=OF("b2","0.999"),fall=OF("fall","1"),hold=OF("hold","0"),fl=OF("floor","0.0015"),sp=OF("sparsity","0.01"),mix=OF("mix","0"),wdend=OF("wdend","-1"),wdfrom=OF("wdfrom","0.5"),selfm=OF("self","0"),sfrom=OF("sfrom","0.3"),semah=OF("shor","1000"),eps=OF("eps","1e-8"),noise2=OF("noise2","-1"),nfrom=OF("nfrom","0.5");long seed=OF("seed","1"),L=OF("run","64");double phi=OF("phi","0"),mix1=OF("mixend","-1"),d1=OF("mfrom","0.5"),d2=OF("mto","0.5");if(L>64)exit(5);static F fs[64];static int ixs[64][2][32],bs[64],ks_[64];float es[64],ps[64],cs[64];
   if(wdh<0)wdh=wd; double tails[4]={OF("a1","0.5"),OF("a2","0.75"),OF("a3","0.9"),OF("a4","0.96")};
@@ -68,18 +62,21 @@ int main(int c,char**v){
   for(int i=0;i<768;i++)for(int j=0;j<H;j++)p->sh[i][j]=.2f*un()-.1f; float bd=1/sqrtf(H);for(int b=0;b<8;b++){for(int k=0;k<16;k++)for(int j=0;j<H;j++)p->w1[b][k][j]=bd*(2*un()-1);for(int k=0;k<32;k++)for(int j=0;j<32;j++)p->w2[b][k][j]=(2*un()-1)/sqrtf(32);for(int j=0;j<32;j++)p->w3[b][j]=(2*un()-1)/sqrtf(32);}
   if(*from){FILE*f=fopen(from,"rb");if(!f||fread(p,sizeof(P),1,f)!=1)exit(4);fclose(f);}
   static float Q[KB*768][H] A64; if(selfm>0){em=neu();memcpy(em,p,sizeof(P));}
+  double pm=0;if(PR){for(long i=0;i<n;i++)pm+=PR[first+i];pm/=n;}
   // order: runs of L rows, another permutation in every pass
   long nbl=n/L,steps=ep*n/B,at=nbl,bpb=B/L;uint32_t*per=malloc(nbl*4);for(long i=0;i<nbl;i++)per[i]=i; long cnt[4]={0};double tr=0;long trn=0;struct timespec t0,t1;clock_gettime(CLOCK_MONOTONIC,&t0);
   for(long st=0;st<steps;st++){
     double d=(double)st/steps,u=d<hold?0:(d-hold)/(1-hold),co=pow(.5*(1+cos(M_PI*u)),fall),l=lr*(fl+(1-fl)*co); float nz=(noise2>=0&&d>=nfrom)?noise2:noise; double wde=(wdend>=0&&d>=wdfrom)?wdend:wd,wdhe=(wdend>=0&&d>=wdfrom)?wdend:wdh;
     double mx=mix1<0||d<d1?mix:d>=d2?mix1:mix+(mix1-mix)*(d-d1)/(d2-d1);table(p,W);int sf=selfm>0&&d>=sfrom;if(sf&&st%8==0)table(em,Q);
     memset(g,0,sizeof(P));float spg=sp/(H*(float)B);
-    for(long q=0;q<bpb;q++){if(at>=nbl){for(long i=nbl-1;i>0;i--){long j=rnd()%(i+1);uint32_t t=per[i];per[i]=per[j];per[j]=t;}at=0;}long r0=first+(long)per[at++]*L;
+    if(PR){for(long got=0;got<B;){if(at>=nbl){for(long i=nbl-1;i>0;i--){long j=rnd()%(i+1);uint32_t t=per[i];per[i]=per[j];per[j]=t;}at=0;}long r0=first+(long)per[at++]*L;
+      for(long i=r0;i<r0+L&&got<B;i++){if((rnd()>>40)/16777216.f>=PR[i])continue;got++;int ix[2][32],b;F f;int k=feats(R+32*i,ix,&b);float o=fwd(p,W,k,ix,b,&f),pr=1/(1+expf(-o)),t=T[i]+nz*(Z[i]-T[i]);if(A)t+=mx*(A[i]-t);float e=pr-t;tr+=e*e;trn++;bwd(p,g,k,ix,b,&f,2*e*pr*(1-pr)/B*pm/PR[i],spg);}}}
+    else for(long q=0;q<bpb;q++){if(at>=nbl){for(long i=nbl-1;i>0;i--){long j=rnd()%(i+1);uint32_t t=per[i];per[i]=per[j];per[j]=t;}at=0;}long r0=first+(long)per[at++]*L;
       if(at<nbl)__builtin_prefetch(R+32*(first+(long)per[at]*L));
       for(int w=0;w<L;w++){long i=r0+w;F*f=fs+w;int k=ks_[w]=feats(R+32*i,ixs[w],bs+w);float o=fwd(p,W,k,ixs[w],bs[w],f),pr=ps[w]=1/(1+expf(-o)),t=T[i]+nz*(Z[i]-T[i]);if(A)t+=mx*(A[i]-t);if(sf){F f2;float y=1/(1+expf(-fwd(em,Q,k,ixs[w],bs[w],&f2)));t+=selfm*(y-t);}es[w]=pr-t;tr+=es[w]*es[w];trn++;cs[w]=0;}
       // White's view for the differences: the error changes its sign with the side to move
       for(int w=0;w<L;w++){int tie=phi>0&&w&&NX[r0+w];float sg=((R[32*(r0+w)+27]^(w?R[32*(r0+w-1)+27]:0))&1)?-1:1;if(!tie)cs[w]+=(1-phi*phi)*es[w];else{float q=es[w]-phi*sg*es[w-1];cs[w]+=q;cs[w-1]-=phi*sg*q;}}
-      for(int w=0;w<L;w++)bwd(p,g,ks_[w],ixs[w],bs[w],fs+w,2*cs[w]*ps[w]*(1-ps[w])/B,spg);}
+      for(int w=0;w<L;w++)bwd(p,g,ks_[w],ixs[w],bs[w],fs+w,2*(WT?WT[r0+w]:1.f)*cs[w]*ps[w]*(1-ps[w])/B,spg);}
     for(int k=0;k<KB;k++)for(int i=0;i<768;i++)for(int j=0;j<H;j++)g->sh[i][j]+=g->own[k*768+i][j];
     float*pp=(float*)p,*gg=(float*)g,*mm=(float*)m,*ss=(float*)s; double c1=1-pow(b1,st+1),c2=1-pow(be2,st+1);
     for(int part=0;part<2;part++){long a=part?HEAD0:0,z=part?NP:HEAD0;float L=l*(part?lh:1),de=1-L*(part?wdhe:wde),B1=b1,B2=be2,s1=L/c1,i2=1/c2,ep_=eps;for(long i=a;i<z;i++){float G=gg[i];mm[i]=B1*mm[i]+(1-B1)*G;ss[i]=B2*ss[i]+(1-B2)*G*G;pp[i]=pp[i]*de-s1*mm[i]/(sqrtf(ss[i]*i2)+ep_);}}

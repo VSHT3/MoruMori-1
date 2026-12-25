@@ -8,6 +8,10 @@ read-only and runs release tests, full perft, UCI clock/NNUE checks and
 the benchmark on Windows. The artifact and preview link are not for
 testers. If the artifact expires, prepare builds it again.
 
+A number that is still to come stands in the texts as a name in capitals
+between double square brackets. While any file has such a gap, prepare and
+publish refuse and list the places.
+
 A list plays one file on all its machines, so the Windows executable has two
 builds of the engine in it, for AVX2 and for AVX-512, and takes the faster one
 the processor can run (`scripts/both.py`, `src/both.rs`). They share the

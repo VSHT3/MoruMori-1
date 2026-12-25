@@ -53,8 +53,9 @@ What the words in the results mean (more in `docs/testing.md`):
 
 Six new rules in the search, 51 of its numbers tuned again, and a clock that is
 planned over the moves that will probably come: 0.3.1 ended its games with time left
-over. The network is the one of 0.3.1. The engine now also runs in a web page and inside an app and, so far
-only in emulators and virtual machines, on some very old computers. **The finished
+over. The network is the one of 0.3.1. The engine now also runs in a web page and
+inside an app and, so far only in emulators and virtual machines, on some very old
+computers. **The finished
 version is TODO(final) Elo above 0.3.1 at 60+0.6.** It has not played other engines
 yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
 
@@ -132,9 +133,9 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
   these changes, counted the same positions in the same test search. The rarer
   processors, the handhelds, DOS, old Windows and the stick were tried in emulators
   and virtual machines only, the app in Apple's simulator. The release has the same
-  three files as 0.3.1, the rest you build yourself. A usual PC loses nothing by it that we could measure: with the
-  new places the engine of that day ran at 0.997 +/- 0.005 of its speed without them
-  (160 games, run 51773392805).
+  three files as 0.3.1, the rest you build yourself. A usual PC loses nothing by it
+  that we could measure: with the new places the engine of that day ran at 0.997
+  +/- 0.005 of its speed without them (160 games, run 51773392805).
 - **Large machines:** up to 1,024 threads, before 512. Where the processors have
   memories of their own, the threads, the hash table and copies of the network are
   spread over them. Not measured: we have no such machine.
@@ -174,8 +175,8 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     rules. We do not know which of the two differences made it so.
   - A count is not a game. By our count 2700 would have brought one old constant of
     the pruning (`hist_spare`, 4840) back to the share of moves it once left out; the
-    tuning games pulled it the other way, to 6885, and the set with that value won
-    its match.
+    tuning games pulled it the other way, to 6885, and the set with that value
+    read +8.3 +/- 6.5.
 
 ### 0.3.1 (2026-12-25)
 

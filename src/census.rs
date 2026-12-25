@@ -329,12 +329,78 @@ fn run_games(args: &[String]) {
     }
 }
 
+/// census duel STARTS OUT nodes N from A to B step S -- switch ...: the switches against
+/// none, from each start with both colours, in one process (two workers, own tables).
+#[cfg(feature = "tune")]
+fn duel(args: &[String]) {
+    let get = |name: &str, or: u64| -> u64 { args.iter().position(|a| a == name).map_or(or, |i| args[i + 1].parse().unwrap()) };
+    let names: Vec<&String> = args.iter().skip_while(|a| *a != "--").skip(1).collect();
+    let starts: Vec<String> = std::fs::read_to_string(&args[0]).unwrap().lines().map(str::to_string).collect();
+    let nodes = get("nodes", 50_000);
+    // One side has a half of the switches drawn by lot, the other side the rest.
+    let mix = get("mix", 0) != 0;
+    let mut out = std::io::BufWriter::new(std::fs::OpenOptions::new().create(true).append(true).open(&args[1]).unwrap());
+    let mut sides = [Worker::new(0, Shared::new(16, 1)), Worker::new(0, Shared::new(16, 1))];
+    for g in (get("from", 0) as usize..(get("to", 1 << 40) as usize).min(starts.len())).step_by(get("step", 1) as usize) {
+        let mut results = [0; 2];
+        let mut lot = (g as u64 + 77).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        lot ^= lot >> 31;
+        lot = lot.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        lot ^= lot >> 29;
+        let mask = if mix { lot >> 20 & ((1 << names.len()) - 1) } else { (1 << names.len()) - 1 };
+        for (new_is, result) in results.iter_mut().enumerate() {
+            for w in &mut sides {
+                w.sh.tt.clear();
+                w.clear();
+            }
+            let Ok(mut pos) = Position::from_fen(&starts[g]) else { continue };
+            let mut history: Vec<u64> = Vec::new();
+            let (mut sure, mut dead) = ([0i32; 2], [0i32; 2]);
+            // Points of White: 0, 1 or 2.
+            let white = loop {
+                if pos.legal_moves().len == 0 {
+                    break if !pos.in_check() { 1 } else if pos.stm == WHITE { 0 } else { 2 };
+                }
+                if pos.halfmove >= 100 || pos.is_insufficient_material() || history.len() > 400
+                    || history.iter().rev().take(pos.halfmove as usize).filter(|&&h| h == pos.hash).count() >= 2 {
+                    break 1;
+                }
+                let new = pos.stm == new_is;
+                for (i, n) in names.iter().enumerate() {
+                    assert!(crate::params::set(n, (new == (mask >> i & 1 != 0)) as i32));
+                }
+                let (best, score, _, _) = think(&mut sides[new as usize], &pos, &history, nodes);
+                // Both sides agree for three turns each that it is won.
+                let v = if pos.stm == WHITE { score } else { -score };
+                sure[pos.stm] = if v.abs() < 600 { 0 } else if v > 0 { sure[pos.stm].max(0) + 1 } else { sure[pos.stm].min(0) - 1 };
+                if sure[0] >= 3 && sure[1] >= 3 {
+                    break 2;
+                }
+                if sure[0] <= -3 && sure[1] <= -3 {
+                    break 0;
+                }
+                dead[pos.stm] = if v.abs() <= 12 { dead[pos.stm] + 1 } else { 0 };
+                if dead[0] >= 6 && dead[1] >= 6 {
+                    break 1;
+                }
+                history.push(pos.hash);
+                pos.make(best);
+            };
+            *result = if new_is == WHITE { white } else { 2 - white };
+        }
+        let _ = writeln!(out, "{g}\t{}\t{}\t{mask}", results[0], results[1]);
+        let _ = out.flush();
+    }
+}
+
 pub fn run(args: Vec<String>) {
     assert!(nnue::network().is_some());
     std::thread::Builder::new()
         .stack_size(64 << 20)
         .spawn(move || match args[0].as_str() {
             "run" => run_games(&args[1..]),
+            #[cfg(feature = "tune")]
+            "duel" => duel(&args[1..]),
             _ => panic!("what?"),
         })
         .unwrap()

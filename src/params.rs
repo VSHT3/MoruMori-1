@@ -1702,6 +1702,24 @@ params! {
     // time, and three times the nodes changed the move in 2 of 134.
     // (Like idea: Alexandria, Reckless, Quanticade, Hobbes, Pawnocchio, Starzix.)
     f_r3_still = 0, 0, 1;
+    // ----- Fourth round: positions with few men (`f_e4_*`) -----
+    // As they were duelled; the comments and counts are on rules/four-ending. Dropped there:
+    // loosens (half a ply less for a quiet that leaves a pawn of ours loose), queens (half
+    // a ply less with a queen on the board, but for checks) and still (a ply more where
+    // the evaluation has stood within 6 for four plies): -7, -4 and -9 +/- 7 Elo.
+    f_e4_gives = 0, 0, 1;
+    f_e4_runner = 0, 0, 1;
+    f_e4_loosens = 0, 0, 1;
+    f_e4_fewer = 0, 0, 1;
+    f_e4_queens = 0, 0, 1;
+    f_e4_check = 0, 0, 1;
+    f_e4_still = 0, 0, 1;
+    f_e4_third = 0, 0, 1;
+    f_e4_pawn_end = 0, 0, 1;
+    f_e4_small_lead = 0, 0, 1;
+    f_e4_hits_pawn = 0, 0, 1;
+    f_e4_leaf = 0, 0, 1;
+    f_e4_clock = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

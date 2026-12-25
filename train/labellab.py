@@ -67,6 +67,7 @@ def cmd_sample(args):
     out, taken = [], 0
     for s in range(args.slices):
         first = rows * s // args.slices
+        # As they stand, castling rights and all: `relabel` reads those in the sample.
         window = read_records(args.data, first, min(first + per * 2 + 4000, rows))
         starts = game_starts(window)
         a = starts[1] if len(starts) > 1 else 0          # the first whole game

@@ -38,13 +38,13 @@ def main():
             out.append(torch.where((rec[:, 27] & 1) != 0, -v, v))
         return torch.cat(out).float().cpu().numpy()
 
-    held = np.fromfile(folder / "held.bin", np.uint8).reshape(-1, 32)
+    held = T.only_our_marks(np.fromfile(folder / "held.bin", np.uint8).reshape(-1, 32), folder / "held.bin")
     c = T.fit_teacher_scale(answer(held), i2(held, 24), 400.0)
     print(f"{len(teachers)} labellers, output x {c:.3f}", flush=True)
     files, total, moved = sorted(folder.glob("w*.bin")), 0, 0.0
     with ThreadPoolExecutor(1) as writer:
         for n, path in enumerate(files):
-            rows = np.fromfile(path, np.uint8).reshape(-1, 32)
+            rows = T.only_our_marks(np.fromfile(path, np.uint8).reshape(-1, 32), path)
             if not (rows[:, 27] & T.LABELLED_FLAG).any():
                 own, course = i2(rows, 24), i2(rows, 30)
                 fix = c * np.concatenate([answer(rows[i:i + READ]) for i in range(0, len(rows), READ)]) - own

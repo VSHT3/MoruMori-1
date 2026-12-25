@@ -9,8 +9,14 @@ records must be byte for byte those of the trainer as it was before it read
 files in pieces (`whole` below, a copy of that code), with the files read in
 slices much smaller than the file. With a graphics card, one pass of the
 Loader must also deliver every training record exactly once.
+
+Files of games since 2026-12-25 hold castling rights in bits 4 to 7 of byte
+27. The same games with and without them must give the same rows, straight
+from train.py and through shuffle.py, and only the files of --labelled the
+mark that shares bit 4 with White's right.
 """
 
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -21,7 +27,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).parent))
 import train  # noqa: E402
-from train import EXPLORED_FLAG, NOISY_FLAG, RECORD, SIBLING_FLAG  # noqa: E402
+from train import EXPLORED_FLAG, LABELLED_FLAG, NOISY_FLAG, RECORD, SIBLING_FLAG  # noqa: E402
 
 
 def old_look_ahead(score, ply, own_only, decay, k, terms=24, beside=None):
@@ -48,6 +54,7 @@ def whole(paths, args):
     for path in paths:
         raw = np.fromfile(path, dtype=np.uint8)
         data = raw[: len(raw) // RECORD * RECORD].reshape(-1, RECORD)
+        data[:, 27] &= 15  # not in the old copy: the castling rights of newer files
         quiet = (data[:, 27] & NOISY_FLAG) == 0
         if args.keep_noisy:
             quiet[:] = True
@@ -84,6 +91,7 @@ def synthetic(path, games, rng):
     for _ in range(games):
         length = int(rng.integers(10, 160))
         g = rng.integers(0, 256, (length, RECORD), dtype=np.uint8)
+        g[:, :4] = 0  # no more than 32 men, which shuffle.py counts
         g[:, 27] = (rng.random(length) < 0.2) * NOISY_FLAG | (rng.random() < 0.1) * EXPLORED_FLAG | rng.integers(0, 2, length)
         ply = np.arange(length) + int(rng.integers(0, 12))
         score = np.clip(np.cumsum(rng.normal(0, 60, length)) + rng.normal(0, 30, length), -32000, 32000)
@@ -95,10 +103,65 @@ def synthetic(path, games, rng):
         side = int(rng.integers(0, 4))
         if side:
             s = rng.integers(0, 256, (side, RECORD), dtype=np.uint8)
+            s[:, :4] = 0
             s[:, 27] = SIBLING_FLAG | (rng.random(side) < 0.2) * NOISY_FLAG
             s[:, 24:26] = rng.integers(-800, 800, side).astype("<i2").view(np.uint8).reshape(-1, 2)
             recs.append(s)
     np.concatenate(recs).tofile(path)
+
+
+def with_rights(path, out, rng):
+    """A copy of a file of games with castling rights in every record: any bits, for nothing here may read them."""
+    data = np.fromfile(path, dtype=np.uint8).reshape(-1, RECORD)
+    data[:, 27] = data[:, 27] & 15 | rng.integers(0, 16, len(data), dtype=np.uint8) << 4
+    data.tofile(out)
+
+
+def check_rights(paths, base, tmp, rng):
+    bare, full = [], []
+    for i, path in enumerate(paths):
+        data = np.fromfile(path, dtype=np.uint8)
+        data = data[: len(data) // RECORD * RECORD].reshape(-1, RECORD)
+        data[:, 27] &= 15
+        for kind, names in (("bare", bare), ("full", full)):
+            (tmp / kind).mkdir(exist_ok=True)
+            names.append(str(tmp / kind / f"{i}.bin"))
+        data.tofile(bare[-1])
+        with_rights(bare[-1], full[-1], rng)
+    for case in ({}, {"normalise": 300.0}, {"lookahead": 0.0, "trust_results": True}):
+        # The last file is one of --labelled.
+        got = []
+        for names in (bare, full):
+            args = SimpleNamespace(**{**base, **case, "labelled": names[-1:]})
+            files = [train.RecordFile(p, args) for p in names]
+            got.append([np.concatenate([f.held] + [f.prepare(a, b) for _, a, b in f.pieces(train.SCAN)]) for f in files])
+        for i, (a, b) in enumerate(zip(*got)):
+            assert np.array_equal(a, b), f"castling rights change the rows of file {i} with {case}"
+            mark = b[:, 27] & ~np.uint8(15)
+            assert (mark == (LABELLED_FLAG if i == len(paths) - 1 else 0)).all(), f"wrong marks in file {i} with {case}"
+    # The same through shuffle.py: one worker, or the files' order is chance.
+    for kind, names in (("bare", bare), ("full", full)):
+        subprocess.run([sys.executable, str(Path(__file__).parent / "shuffle.py"), str(tmp / f"{kind}-out"), "--workers", "1",
+                        "--buckets", "3", "--data", *names, "--labelled", names[-1]], check=True, stdout=subprocess.DEVNULL)
+    made = sorted(p.name for p in (tmp / "bare-out").glob("*.bin"))
+    marked = total = 0
+    for name in made:
+        a, b = (np.fromfile(tmp / f"{kind}-out" / name, dtype=np.uint8).reshape(-1, RECORD) for kind in ("bare", "full"))
+        assert np.array_equal(a, b), f"castling rights change shuffle.py's {name}"
+        marked, total = marked + int((b[:, 27] & LABELLED_FLAG != 0).sum()), total + len(b)
+    assert len(made) == 4 and marked and (marked < total) == (len(paths) > 1)
+    # And its files are read with their marks as they are, but not one that an older shuffle.py made of rights.
+    one = tmp / "full-out" / made[1]
+    file = train.PreparedFile(str(one), 0, None, 1)
+    assert np.array_equal(file.prepare(0, file.rows), np.fromfile(one, dtype=np.uint8).reshape(-1, RECORD))
+    try:
+        file = train.PreparedFile(full[0], 0, None, 1)
+        file.prepare(0, file.rows)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a prepared file with castling rights is taken")
+    print(f"castling rights change nothing: {total:,} rows, {marked:,} of them marked as labelled")
 
 
 def main():
@@ -115,7 +178,8 @@ def main():
     # and look-ahead all cross slice boundaries.
     train.SCAN = max(rows // 37, 100)
     base = dict(normalise=0.0, max_score=4000, keep_noisy=False, no_siblings=False,
-                lookahead=0.9, sigmoid_scale=400.0, min_ply=0)
+                lookahead=0.9, sigmoid_scale=400.0, min_ply=0,
+                labelled=[], trust_results=True, score_input=False, held_out=500_000)
     cases = [{}, {"lookahead": 0.0}, {"min_ply": 16}, {"no_siblings": True}, {"keep_noisy": True},
              {"normalise": 300.0}, {"normalise": 170.0, "min_ply": 8, "no_siblings": True, "lookahead": 0.7}]
     for case in cases:
@@ -129,6 +193,9 @@ def main():
             got = np.concatenate([f.prepare(a, b) for f in files for _, a, b in f.pieces(size)])
             assert np.array_equal(got, want), f"training records differ with {case}, pieces of {size}"
         print(f"same as reading whole: {case or 'defaults'}: {len(want):,} trained, {len(held):,} held out")
+
+    with tempfile.TemporaryDirectory() as d:
+        check_rights(paths, base, Path(d), np.random.default_rng(8))
 
     if torch.cuda.is_available():
         args = SimpleNamespace(**base)

@@ -40,7 +40,10 @@ RECORD = 32
 NOISY_FLAG = 2  # in byte 27, see src/datagen.rs
 EXPLORED_FLAG = 4
 SIBLING_FLAG = 8    # a position beside a game, not of it (datagen `siblings`)
-LABELLED_FLAG = 16  # set by the trainer: the score is a label already (--labelled)
+# Bits 4 to 7 of byte 27 hold the castling rights in a file datagen wrote (since 2026-12-25; 0 before).
+# No network reads them: read_games clears them, and bit 4 is free for a mark of the trainer's own.
+GAME_FLAGS = 15
+LABELLED_FLAG = 16  # set by the trainer: the score is a label already (--labelled); in files only in shuffle.py's
 QA, SCALE = 255, 400
 OUTPUT_BUCKETS = 8
 MAGIC, VERSION, HEADER = b"MGNA", 2, 64
@@ -736,8 +739,27 @@ SCAN = 1 << 22  # records read at a time when a file is gone through
 
 
 def read_records(path, first, last):
+    """Records as they stand in the file."""
     return np.fromfile(path, dtype=np.uint8, count=(last - first) * RECORD,
                        offset=first * RECORD).reshape(-1, RECORD)
+
+
+def read_games(path, first, last):
+    """Records of a file of games, without the castling rights: their first bit would read as LABELLED_FLAG."""
+    data = read_records(path, first, last)
+    data[:, 27] &= GAME_FLAGS
+    return data
+
+
+def only_our_marks(data, path):
+    """`data`, rows of a file that shuffle.py wrote, where bit 4 of byte 27 is LABELLED_FLAG.
+
+    Bits above it can only be castling rights: then a shuffle.py from before read_games made the file, bit 4 is a
+    right as well as a mark, and nobody can tell which.
+    """
+    if (data[:, 27] > (GAME_FLAGS | LABELLED_FLAG)).any():
+        raise ValueError(f"{path} holds castling rights: shuffle its files of games again with today's shuffle.py")
+    return data
 
 
 def plies(data):
@@ -792,7 +814,7 @@ class RecordFile:
             # Bring this file's scores into common units (see fit_scale).
             scores, results = [], []
             for first, last in slices:
-                data = read_records(path, first, last)
+                data = read_games(path, first, last)
                 quiet, score, _, _ = self.classify(data)
                 trusted = quiet & ((data[:, 27] & EXPLORED_FLAG) == 0) & (np.abs(score.astype(np.int32)) <= args.max_score)
                 scores.append(score[trusted])
@@ -841,7 +863,7 @@ class RecordFile:
         self.start, held, early_before = self.rows, [], sum(early[:where])
         for i in range(min(where + 1, len(slices))):
             first, last = slices[i]
-            data = self.marked(read_records(path, first, last), first)
+            data = self.marked(read_games(path, first, last), first)
             _, score, _, keep = self.classify(data)
             sel = np.flatnonzero(keep)
             data = data[sel]
@@ -860,7 +882,7 @@ class RecordFile:
         """Counts over records first..last, and their targets if looking ahead."""
         args, m = self.args, last - first
         beyond = GAME_RECORDS if self.wrong is not None else LOOK_TERMS if self.targets is not None else 0
-        data = read_records(self.path, first, min(last + beyond, self.rows))
+        data = read_games(self.path, first, min(last + beyond, self.rows))
         quiet, score, steady, keep = self.classify(data)
         target = wrong = None
         if self.targets is not None:
@@ -911,7 +933,7 @@ class RecordFile:
     def prepare(self, first, last, turn=0):
         """The training records among records first..last, scores replaced by targets (the same in every pass)."""
         args = self.args
-        data = self.marked(read_records(self.path, first, last), first)
+        data = self.marked(read_games(self.path, first, last), first)
         _, target, _, keep = self.classify(data)
         if self.targets is not None:
             target = np.frombuffer(os.pread(self.targets.fileno(), (last - first) * 2, first * 2), dtype="<i2")
@@ -959,7 +981,7 @@ class PreparedFile:
         self.shift = 2 ** 32 / max(passes, 1)
 
     def prepare(self, first, last, turn=0):
-        data = read_records(self.path, first, last)
+        data = only_our_marks(read_records(self.path, first, last), self.path)
         if self.limit is None:
             return data
         number = np.empty(len(data), np.uint32)
@@ -1569,7 +1591,7 @@ def main():
     # other, a list of 1,600 files kept the card waiting for 20 minutes.
     if args.prepared:
         files = [PreparedFile(path, i, args.piece_mix, args.seed) for i, path in enumerate(args.data)]
-        files[0].held = np.fromfile(args.prepared, dtype=np.uint8).reshape(-1, RECORD)
+        files[0].held = only_our_marks(np.fromfile(args.prepared, dtype=np.uint8).reshape(-1, RECORD), args.prepared)
     else:
         with ThreadPoolExecutor(SCANS) as pool:
             files = list(pool.map(lambda path: RecordFile(path, args, Path(args.out).parent), args.data))
@@ -2089,6 +2111,7 @@ def main():
     reference, where = val, "this run's held-out positions"
     if Path(args.pin_data).is_file():
         raw = np.fromfile(args.pin_data, dtype=np.uint8)
+        raw[27::RECORD] &= GAME_FLAGS
         reference = torch.from_numpy(raw[: len(raw) // RECORD * RECORD].reshape(-1, RECORD)).to(device)
         where = args.pin_data
     elif args.pin_scale:

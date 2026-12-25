@@ -1,19 +1,24 @@
 // Checks the engine of the search scene against the ordinary one, and its record
 // of a search against the rules of chess.
-//   node tools/engine/check.mjs <native engine> <native engine with the record>
+//   node tools/engine/check.mjs <native engine> <native engine with the record> <its network>
 // tools/engine/build.sh check builds both and calls this.
-//   node tools/engine/check.mjs example <ply>
+//   node tools/engine/check.mjs example <ply> <network>
 // writes assets/search/example.trace: the position of the game after so many plies.
+//   node tools/engine/check.mjs tree <ply> <network>
+// writes assets/search/<ply>.trace, for the film.
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { Position } from '../../src/chess.js';
+import { evaluate, parseNet } from '../../src/net.js';
 import { Engine } from '../../src/search/worker.js';
-import { FLAG, OUTCOME, ROOT, mergeTrace, movesTo, parseTrace } from '../../src/search/trace.js';
+import { FLAG, OUTCOME, ROOT, UNSCORED, mergeTrace, movesTo, parseTrace } from '../../src/search/trace.js';
 
 const asset = (name) => new URL(`../../assets/${name}`, import.meta.url);
 const NODES = 120000;
-const network = new Uint8Array(readFileSync(asset('nets/main.nnue')));
+const DRAWN = 12; // centipawns at most: a draw is worth a little for or against the side that is ahead
+// That of the commit the engine is built from, which need not be the newest one of the page.
+const network = new Uint8Array(readFileSync(process.argv[4]));
 const load = (name) => new Engine(new WebAssembly.Module(readFileSync(asset(`engine/${name}.wasm`))), network);
 
 const game = JSON.parse(readFileSync(asset('game.json'), 'utf8'));
@@ -45,10 +50,11 @@ function lines(trace) {
   }
 }
 
-if (process.argv[2] === 'example') {
+if (['example', 'tree'].includes(process.argv[2])) {
+  const name = process.argv[2] === 'example' ? 'example' : process.argv[3];
   const file = load('engine').search(positions[Number(process.argv[3])].toFen(), NODES);
   mkdirSync(asset('search/'), { recursive: true });
-  writeFileSync(asset('search/example.trace'), new Uint8Array(file));
+  writeFileSync(asset(`search/${name}.trace`), new Uint8Array(file));
   lines(parseTrace(file));
   process.exit();
 }
@@ -91,9 +97,10 @@ const random = (n) => {
   return Math.floor((((seed ^ (seed >>> 13)) >>> 0) / 2 ** 32) * n);
 };
 
-const wrong = { count: [], total: [], relaxed: [], again: [], order: [], left: [], work: [], line: [], paths: [], ends: [] };
+const wrong = { count: [], total: [], relaxed: [], again: [], order: [], left: [], work: [], line: [], paths: [], ends: [], values: [] };
 const speed = { engine: [], relaxed: [] };
-let slowest = 0, walked = 0, ends = 0, nulls = 0, promotions = 0, castles = 0;
+const net = parseNet(network.buffer.slice(network.byteOffset, network.byteOffset + network.length));
+let slowest = 0, walked = 0, ends = 0, values = 0, nulls = 0, promotions = 0, castles = 0;
 const events = (file) => Buffer.from(file).subarray(4 + new DataView(file).getUint32(0, true));
 
 chosen.forEach((fen, nth) => {
@@ -122,6 +129,7 @@ chosen.forEach((fen, nth) => {
     const above = open.length ? open.at(-1) : ROOT;
     const step = above === ROOT ? ply[i] : ply[i] - ply[above];
     if (parent[i] !== above || (above === ROOT ? step !== 0 : step !== 0 && step !== 1)) wrong.order.push(`${fen} event ${i}`);
+    if ((trace.value[i] === UNSCORED) !== !(flags[i] & FLAG.scored)) wrong.values.push(`${fen} event ${i}`);
     if (left[i] <= i || left[i] > (above === ROOT ? trace.events : left[above])) wrong.left.push(`${fen} event ${i}`);
     if (((flags[i] & FLAG.nullMove) !== 0) !== (step === 1 && move[i] === 0)) wrong.order.push(`${fen} null move ${i}`);
     open.push(i);
@@ -162,7 +170,12 @@ chosen.forEach((fen, nth) => {
     try {
       if (moves.length !== ply[i]) throw new Error('wrong ply');
       const position = replay(root, moves);
-      if (outcome[i] === OUTCOME.rule && score[i]) {
+      if (trace.value[i] !== UNSCORED) {
+        values++;
+        const { white } = evaluate(net, position);
+        if (white !== trace.value[i]) wrong.values.push(`${fen} ${moves.join(' ')}: ${trace.value[i]}, by net.js ${white}`);
+      }
+      if (outcome[i] === OUTCOME.rule && Math.abs(score[i]) > DRAWN) {
         ends++;
         const mated = position.inCheck() && !position.legalMoves().length;
         if (!mated || score[i] !== (position.stm ? 1 : -1) * (10000 - ply[i])) wrong.ends.push(`${fen} ${moves.join(' ')} ${score[i]}`);
@@ -183,15 +196,17 @@ report('relaxed.wasm gives the same events', wrong.relaxed);
 report('so does a second search', wrong.again);
 report('visits in the merged tree add up', wrong.work);
 report('moves are legal', wrong.paths, `${walked} paths, ${nulls} with a null move, ${promotions} promotions, ${castles} castlings`);
+report('the values are those of the network, by net.js', wrong.values, `${values} compared`);
 report('mates are mates', wrong.ends, `${ends} met`);
 check('merging is fast', slowest < 150, `${slowest.toFixed(1)} ms at most`);
 
-const file = new Uint8Array(readFileSync(asset('search/example.trace'))).buffer;
-const example = parseTrace(file);
-check('example.trace is what the engine finds', events(file).equals(events(engines.engine.search(example.fen, NODES))));
-const tree = mergeTrace(example);
-lines(example);
-console.log(`example: ${example.events} events, ${tree.count} nodes in the tree, ${example.evaluations} evaluations, ${file.byteLength} bytes`);
+for (const name of readdirSync(asset('search/'))) {
+  const file = new Uint8Array(readFileSync(asset(`search/${name}`))).buffer;
+  const trace = parseTrace(file);
+  check(`${name} is what the engine finds`, events(file).equals(events(engines.engine.search(trace.fen, NODES))));
+  lines(trace);
+  console.log(`${name}: ${trace.events} events, ${mergeTrace(trace).count} nodes in the tree, ${trace.evaluations} evaluations, ${file.byteLength} bytes`);
+}
 const mean = (list) => Math.round(list.reduce((a, b) => a + b) / list.length);
 console.log(`thousand nodes a second: engine ${mean(speed.engine)}, relaxed ${mean(speed.relaxed)}`);
 process.exitCode = failures ? 1 : 0;

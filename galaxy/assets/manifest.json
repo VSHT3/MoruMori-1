@@ -61,16 +61,16 @@
       "title": "Wider still"
     },
     {
-      "id": "main",
-      "file": "nets/main.nnue",
-      "layout": "nets/main.layout.bin",
-      "links": "nets/main.links.bin",
+      "id": "0.3.1",
+      "file": "nets/0.3.1.nnue",
+      "layout": "nets/0.3.1.layout.bin",
+      "links": "nets/0.3.1.links.bin",
       "hidden": 1024,
       "bytes": 18203744,
-      "date": "2026-12-23",
+      "date": "2026-12-25",
       "title": "Pawn pairs"
     }
   ],
-  "current": "main",
+  "current": "0.3.1",
   "game": "game.json"
 }

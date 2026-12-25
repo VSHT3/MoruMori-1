@@ -8,6 +8,8 @@
 
 export const ROOT = 0xffffffff;
 export const FLAG = { quiescence: 1, pv: 2, nullMove: 4, test: 8, scored: 16, hash: 32 };
+/** The value of a node or event for which the network was not run. */
+export const UNSCORED = -32768;
 export const OUTCOME = { exact: 0, refuted: 1, notEnough: 2, rule: 3, stopped: 4 };
 
 const EVENT = 16;
@@ -26,14 +28,14 @@ export function uciMove(uci) {
   return square(0) | (square(2) << 6) | ((uci.length > 4 ? 'nbrq'.indexOf(uci[4]) + 1 : 0) << 12);
 }
 
-/** Reads a trace file: header length, JSON header, events. */
+/** Reads a trace file: header length, JSON header, events, and for each event the network's value of its position. */
 export function parseTrace(buffer) {
   const length = buffer.byteLength >= 4 ? new DataView(buffer).getUint32(0, true) : 0;
   const start = 4 + length;
   if (!length || start > buffer.byteLength) throw new Error('Not a search trace');
   const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, length)));
   const count = header.events;
-  if (buffer.byteLength !== start + count * EVENT) throw new Error('The search trace is cut short');
+  if (buffer.byteLength !== start + count * (EVENT + 2)) throw new Error('The search trace is cut short');
 
   const from = start % 4 ? buffer.slice(start) : buffer, at = start % 4 ? 0 : start;
   const words = new Uint32Array(from, at, count * 4);
@@ -49,6 +51,7 @@ export function parseTrace(buffer) {
     depth: new Uint8Array(count),
     flags: new Uint8Array(count),
     outcome: new Uint8Array(count),
+    value: new Int16Array(from.slice(at + count * EVENT, at + count * (EVENT + 2))),
   };
   for (let i = 0; i < count; i++) {
     trace.parent[i] = words[4 * i];
@@ -72,6 +75,7 @@ export function parseTrace(buffer) {
  *   work                 events of its own and of all nodes under it
  *   below                nodes under it, itself included
  *   score, outcome       of the last visit that came to an end; outcome 4 if none did
+ *   value                the network's of its position (centipawns, White's side), UNSCORED if it never ran there
  *   flags                of all visits together; quiescence only if it never was more
  *   best                 1 on the final principal variation, the root included
  * Also `node` (event -> node), `trace`, and `iterations` as in the trace, each
@@ -124,6 +128,7 @@ export function mergeTrace(trace) {
     work: new Uint32Array(count),
     below: new Uint32Array(count).fill(1),
     score: new Int16Array(count),
+    value: new Int16Array(count).fill(UNSCORED),
     flags: new Uint8Array(count),
     outcome: new Uint8Array(count).fill(OUTCOME.stopped),
     best: new Uint8Array(count),
@@ -142,6 +147,7 @@ export function mergeTrace(trace) {
       tree.flags[n] = ((tree.flags[n] | flags) & ~quiescence) | (tree.flags[n] & flags & quiescence);
     }
     tree.last[n] = i;
+    if (trace.value[i] !== UNSCORED) tree.value[n] = trace.value[i];
     if (trace.left[i] > tree.closed[n]) tree.closed[n] = trace.left[i];
     // A second look inside a visit is not what the visit returned.
     const inside = above !== ROOT && node[above] === n;

@@ -46,6 +46,7 @@ const LOOK = {
   blackEdge: 1.25,
   blackOpacity: 0.86,
   points: 0.55,
+  pointsMean: 0.013, // the same light spread over the glass: 1200 points to a unit of area, each with its size and shimmer
   reflection: 0.3,
   gold: [1.0, 0.66, 0.22],
   positive: [0.55, 1.0, 0.93],
@@ -74,6 +75,22 @@ const LOOK = {
   glint: 0.75,
 };
 
+// How all pieces go home one after the other. The gliding ones and those that
+// form out of dust each have their own row; so many of a row are on their way
+// at a time, from its first on.
+const HOME = {
+  gliding: [1, 2, 3],
+  forming: [1, 2, 3],
+  last: 0.75, // what the last of a row takes, against the first
+  slowest: 1, // seconds for one of them at most
+  hop: 0.1,
+  gold: 0.5, // of the light a move carries
+  arrival: { rise: 0.14, fade: 0.7, light: 0.4 },
+  grain: 0.5, // the dust, against that of the opening: its size, how far around and how high above it goes
+  wide: 0.42,
+  high: 0.45,
+};
+
 // How a piece gathers out of dust, in parts of the time it takes.
 const DUST = {
   born: 0.6, // the last grain appears
@@ -98,6 +115,8 @@ const smoothstep = (a, b, v) => {
 const easeOut = (k) => 1 - (1 - k) ** 3;
 // The trail's shader needs the inverse of this one.
 const glideEase = (k) => 0.5 - 0.5 * Math.cos(Math.PI * k);
+// Height on the way, 0..1: an arc, or for a `calm` glide a low flat one. The trail's shader has the same.
+const arc = (s, calm) => (calm ? 1 - (2 * s - 1) ** 6 : 4 * s * (1 - s));
 
 const glsl = (v) => {
   if (Array.isArray(v)) return `vec3(${v.map(glsl).join(', ')})`;
@@ -113,6 +132,57 @@ const vec3 POSITIVE = ${glsl(LOOK.positive)};
 const vec3 NEGATIVE = ${glsl(LOOK.negative)};
 `;
 
+/**
+ * The light of the squares, for every board there is: `p` counts squares from the
+ * middle of the page's board and runs on over its neighbours, which lie edge
+ * to edge with it. `pixel` is max(fwidth(p), 1e-5).
+ */
+export const TILE_GLSL = `
+const vec3 LINE = ${glsl(LOOK.line)};
+
+float stroke(float d, float width, float pixel) {
+  float w = max(width, pixel);
+  return (1.0 - smoothstep(0.5 * w, 0.5 * w + pixel, d)) * width / w;
+}
+
+vec2 stroke(vec2 d, float width, vec2 pixel) {
+  return vec2(stroke(d.x, width, pixel.x), stroke(d.y, width, pixel.y));
+}
+
+// The nearest line of each direction. edge is 1 for one that belongs to a frame.
+void gridLines(vec2 p, vec2 pixel, vec2 edge, out vec2 core, out vec2 halo) {
+  vec2 d = abs(p - round(p));
+  core = stroke(d, 0.013, pixel) * mix(vec2(${glsl(LOOK.grid)}), vec2(${glsl(LOOK.frame)}), edge);
+  halo = exp(-d * 24.0) * mix(vec2(0.035), vec2(0.1), edge);
+}
+
+vec3 gridLight(vec2 p, vec2 pixel) {
+  vec2 core, halo;
+  gridLines(p, pixel, vec2(0.0), core, halo);
+  return LINE * dot(core + halo, vec2(1.0));
+}
+
+// graze is pow(1.0 - abs(V.y), 3.0) for the direction V to the eye.
+vec3 glassLight(vec2 p, float graze, float time) {
+  vec2 cell = floor(p);
+  vec2 q = p - cell - 0.5;
+  float bright = 1.0 - mod(cell.x + cell.y, 2.0);
+  float lip = exp(-(0.5 - max(abs(q.x), abs(q.y))) * 20.0);
+  float sheen = pow(0.5 + 0.5 * sin(dot(p, vec2(0.42, 0.27)) - time * 0.23), 10.0);
+  float glass = mix(${glsl(LOOK.darkSquare)}, ${glsl(LOOK.lightSquare)}, bright) * (1.0 + 1.6 * graze + 0.7 * sheen);
+  return vec3(0.26, 0.62, 0.9) * (glass + 0.05 * lip * bright);
+}
+
+// Under a piece: q is -0.5 to 0.5 across its square, stands how much of a white and of a black one is there.
+vec3 poolLight(vec2 q, vec2 stands) {
+  float r = length(q);
+  float pool = max(0.0, 1.0 - 2.0 * r);
+  float ring = (r - 0.39) / 0.035;
+  float under = pool * pool * 0.9 + pool * 0.25 + exp(-ring * ring) * 0.4;
+  return (stands.x * vec3(0.86, 0.95, 1.0) + stands.y * vec3(0.34, 0.36, 1.0)) * under * ${glsl(LOOK.pool)};
+}
+`;
+
 // Board
 
 const BOARD_VS = `${HEAD}
@@ -120,19 +190,21 @@ layout(location = 0) in vec3 aPosition; // squares from the centre, depth 0..1
 layout(location = 1) in float aFace;    // 0 top, 1 underside, 2 side
 uniform mat4 uViewProj;
 uniform vec3 uCentre;
+uniform float uEdge;
 out vec2 vP;
 out float vDepth;
 out vec3 vWorld;
 flat out float vFace;
 void main() {
-  vP = aPosition.xz;
+  // Without its rim the board ends with its squares, where the next one begins.
+  vP = uEdge > 0.0 ? aPosition.xz : sign(aPosition.xz) * 4.0;
   vDepth = aPosition.y;
   vFace = aFace;
-  vWorld = uCentre + vec3(aPosition.x * ${glsl(BOARD.square)}, -aPosition.y * ${glsl(LOOK.slab)}, aPosition.z * ${glsl(BOARD.square)});
+  vWorld = uCentre + vec3(vP.x * ${glsl(BOARD.square)}, -aPosition.y * ${glsl(LOOK.slab)}, vP.y * ${glsl(BOARD.square)});
   gl_Position = uViewProj * vec4(vWorld, 1.0);
 }`;
 
-const BOARD_FS = `${HEAD}
+const BOARD_FS = `${HEAD}${TILE_GLSL}
 in vec2 vP;
 in float vDepth;
 in vec3 vWorld;
@@ -145,6 +217,7 @@ uniform float uBreath;
 uniform float uRim;      // how far the outer frame has closed
 uniform float uSettled;
 uniform float uLabelled;
+uniform float uEdge;     // how much there is of everything outside the squares
 // The opening's lines, counted from the middle: how long the first one is,
 // where those beside it are, how far the ones across have come, and how much
 // each still glows.
@@ -154,17 +227,7 @@ uniform vec3 uHover; // file, row from the far side, strength
 uniform sampler2D uSquares; // per square: light of a white piece, of a black one, gold, importance
 uniform sampler2D uLabels;
 out vec4 outColour;
-const vec3 LINE = ${glsl(LOOK.line)};
 const float RIM = ${glsl(LOOK.glass / BOARD.square)};
-
-float stroke(float d, float width, float pixel) {
-  float w = max(width, pixel);
-  return (1.0 - smoothstep(0.5 * w, 0.5 * w + pixel, d)) * width / w;
-}
-
-vec2 stroke(vec2 d, float width, vec2 pixel) {
-  return vec2(stroke(d.x, width, pixel.x), stroke(d.y, width, pixel.y));
-}
 
 float glyph(vec2 cell, vec2 at, vec2 dx, vec2 dy) {
   if (at.x < 0.0 || at.x > 1.0 || at.y < 0.0 || at.y > 1.0) return 0.0;
@@ -207,6 +270,8 @@ void main() {
   vec2 pixel = max(fwidth(p), vec2(1e-5));
   vec2 dx = dFdx(p), dy = dFdy(p);
   float wide = max(pixel.x, pixel.y);
+  // Samples of a pixel that lies half beyond the last square still belong to it.
+  if (uEdge == 0.0) p = clamp(p, -3.99999, 3.99999);
   float front = uGrown * 8.0;
 
   vec2 corner = abs(p) - (RIM - 0.1);
@@ -214,11 +279,11 @@ void main() {
 
   if (vFace > 1.5) {
     vec3 side = LINE * (0.09 * (1.0 - 0.7 * vDepth) + 0.12 * smoothstep(0.85, 1.0, vDepth));
-    outColour = vec4(side * uSettled * uGain, 0.0);
+    outColour = vec4(side * uSettled * uEdge * uGain, 0.0);
     return;
   }
   if (vFace > 0.5) {
-    outColour = vec4(LINE * 0.12 * stroke(outer, 0.014, wide) * uSettled * uGain, 0.0);
+    outColour = vec4(LINE * 0.12 * stroke(outer, 0.014, wide) * uSettled * uEdge * uGain, 0.0);
     return;
   }
 
@@ -232,39 +297,29 @@ void main() {
   } else {
     // Lines run from the middle of the board outwards.
     vec2 index = round(p);
-    vec2 d = abs(p - index);
     vec2 there = front - (abs(p.yx) + 0.6 * abs(index));
     vec2 drawn = smoothstep(0.0, 0.5, there);
     vec2 tip = exp(-there * there * 14.0) * (1.0 - uGrown) * step(0.001, uGrown);
-    vec2 onBoard = step(abs(index), vec2(4.5)) * vec2(until(4.0, abs(p.y), pixel.y), until(4.0, abs(p.x), pixel.x));
-    vec2 edge = step(vec2(3.5), abs(index));
-    vec2 core = stroke(d, 0.013, pixel) * mix(vec2(${glsl(LOOK.grid)}), vec2(${glsl(LOOK.frame)}), edge);
-    vec2 halo = exp(-d * 24.0) * mix(vec2(0.035), vec2(0.1), edge);
+    vec2 onBoard = vec2(until(4.0, abs(p.y), pixel.y), until(4.0, abs(p.x), pixel.x));
+    onBoard = reach < 4.0 ? mix(vec2(1.0), onBoard, uEdge) : onBoard * step(abs(index), vec2(4.5)) * uEdge;
+    vec2 core, halo;
+    gridLines(p, pixel, step(vec2(3.5), abs(index)) * uEdge, core, halo);
     light += LINE * dot((core + halo) * onBoard, drawn);
     light += vec3(0.75, 0.95, 1.0) * dot((core * 5.0 + halo * 4.0) * onBoard, tip);
   }
   // The frame closes from the ends of the first line round to the front and the back.
   float around = atan(abs(p.y), abs(p.x)) / 1.5708;
-  light += LINE * stroke(outer, 0.016, wide) * 0.5 * uSettled * (1.0 - smoothstep(-0.12, 0.0, around - 1.12 * uRim));
+  light += LINE * stroke(outer, 0.016, wide) * 0.5 * uSettled * uEdge * (1.0 - smoothstep(-0.12, 0.0, around - 1.12 * uRim));
 
   if (reach < 4.0) {
     vec2 cell = clamp(floor(p + 4.0), 0.0, 7.0);
     vec2 q = p + 3.5 - cell;
     vec4 s = texelFetch(uSquares, ivec2(int(cell.x), 7 - int(cell.y)), 0);
-    float bright = 1.0 - mod(cell.x + cell.y, 2.0);
     float open = smoothstep(0.0, 1.6, uFront - length(p));
     float inner = 0.5 - max(abs(q.x), abs(q.y));
-    float lip = exp(-inner * 20.0);
-    float r = length(q);
-
-    float sheen = pow(0.5 + 0.5 * sin(dot(p, vec2(0.42, 0.27)) - uTime * 0.23), 10.0);
-    float glass = mix(${glsl(LOOK.darkSquare)}, ${glsl(LOOK.lightSquare)}, bright) * (1.0 + 1.6 * graze + 0.7 * sheen);
-    light += vec3(0.26, 0.62, 0.9) * (glass + 0.05 * lip * bright) * open * (1.0 + uBreath);
-
-    float pool = max(0.0, 1.0 - 2.0 * r);
-    float ring = (r - 0.39) / 0.035;
-    float under = pool * pool * 0.9 + pool * 0.25 + exp(-ring * ring) * 0.4;
-    light += (s.r * vec3(0.86, 0.95, 1.0) + s.g * vec3(0.34, 0.36, 1.0)) * under * ${glsl(LOOK.pool)};
+    float pool = max(0.0, 1.0 - 2.0 * length(q));
+    light += glassLight(p, graze, uTime) * open * (1.0 + uBreath);
+    light += poolLight(q, s.rg);
 
     light += GOLD * s.b * (0.13 + 0.95 * exp(-inner * 13.0) + 0.3 * pool);
     vec3 tone = s.a > 0.0 ? POSITIVE : NEGATIVE * 1.35;
@@ -281,7 +336,7 @@ void main() {
     float ink = 0.0;
     if (abs(p.x) < 4.0) ink = glyph(vec2(cell.x, 0.0), vec2(q.x, border.y), dx / size, dy / size);
     else if (abs(p.y) < 4.0) ink = glyph(vec2(7.0 - cell.y, 1.0), vec2(border.x, q.y), dx / size, dy / size);
-    light += vec3(0.5, 0.8, 1.0) * ink * ${glsl(LOOK.labels)} * uLabelled;
+    light += vec3(0.5, 0.8, 1.0) * ink * ${glsl(LOOK.labels)} * uLabelled * uEdge;
   }
   outColour = vec4(light * uGain, 0.0);
 }`;
@@ -339,6 +394,69 @@ vec3 placed(vec3 p) {
 }
 `;
 
+/** The glass of a piece, for every board there is. */
+export const PIECE_GLSL = `
+// The bishop's cut. Its place is in the shape as makePieces gives it.
+bool pieceCut(vec3 object, int type) {
+  vec2 at = object.xy - vec2(${glsl(SLIT.x)}, ${glsl(SLIT.y)});
+  const vec2 along = vec2(${glsl(Math.cos(SLIT.angle))}, ${glsl(Math.sin(SLIT.angle))});
+  return type == 2 && dot(at, along) > 0.0 && abs(at.y * along.x - at.x * along.y) < ${glsl(SLIT.half)};
+}
+
+// Fine rings around it, which climb slowly and are gone where they would be too close to see.
+float pieceContour(float y, float time, float seed) {
+  float spacing = fwidth(y) * 64.0;
+  float contour = abs(fract(y * 64.0 - time * 0.2 + seed * 7.0) - 0.5) * 2.0;
+  return smoothstep(0.72, 1.0, contour) * (1.0 - smoothstep(0.18, 0.42, spacing));
+}
+
+// Its light, and in alpha how much it hides. height is 0 at the foot and 1 at the
+// top. The light is still to be dimmed by mix(1.0, 0.3, inside). dust stands for the
+// fine points on the glass where they are not drawn: 1 adds what they shine on average.
+// N and V are directions beside the page's board, wherever the piece is shown.
+vec4 pieceLight(vec3 N, vec3 V, vec3 object, float height, float contour, int type, bool white, out float form, out float rim, out float inside, float dust) {
+  float facing = dot(N, V);
+  inside = smoothstep(0.12, 0.3, -facing); // seen through a cut or a dissolving wall
+  if (facing < -0.2) N = -N;
+  float f = clamp(abs(facing), 0.0, 1.0);
+
+  const vec3 key = normalize(vec3(-0.42, 0.78, 0.46));
+  const vec3 network = normalize(vec3(0.95, 0.3, 0.1)); // the side the network stands on
+  form = 0.5 + 0.5 * dot(N, key);
+  form *= form;
+  float side = 0.5 + 0.5 * dot(N, network);
+  float shine = pow(max(dot(N, normalize(key + V)), 0.0), 70.0);
+  float glint = pow(max(dot(N, normalize(network + V)), 0.0), 28.0);
+
+  // Softer at the very edge, so the outline does not flicker.
+  rim = pow(1.0 - f, 2.6) * mix(0.45, 1.0, smoothstep(0.0, 0.16, f));
+
+  vec3 colour;
+  float opacity;
+  if (white) {
+    colour = ${glsl(LOOK.whiteBody)} * ${glsl(LOOK.whiteFill)} * (0.24 + 1.0 * form + 0.12 * height);
+    colour += ${glsl(LOOK.whiteRim)} * ${glsl(LOOK.whiteEdge)} * rim;
+    colour += vec3(1.0, 0.98, 0.94) * shine * 1.5 + vec3(0.5, 0.85, 1.0) * glint * 0.28;
+    colour += vec3(0.55, 0.75, 0.9) * contour * 0.14;
+    opacity = ${glsl(LOOK.whiteOpacity)};
+  } else {
+    colour = ${glsl(LOOK.blackBody)} * ${glsl(LOOK.blackFill)} * (0.3 + 0.95 * form + 0.2 * height);
+    vec3 edge = mix(${glsl(LOOK.blackRimB)}, ${glsl(LOOK.blackRimA)}, smoothstep(0.2, 0.85, side * 0.7 + 0.3 * height));
+    colour += edge * ${glsl(LOOK.blackEdge)} * rim;
+    colour += vec3(0.6, 0.72, 1.0) * shine * 0.7 + ${glsl(LOOK.blackRimA)} * glint * 0.22;
+    colour += edge * contour * 0.13;
+    opacity = ${glsl(LOOK.blackOpacity)};
+  }
+  if (type == 1) {
+    float eye = length(object.xy - vec2(${glsl(EYE.x)}, ${glsl(EYE.y)})) / 0.0115;
+    colour += (white ? vec3(0.6, 0.9, 1.0) : vec3(0.35, 0.9, 1.0)) * exp(-eye * eye) * 0.9;
+  }
+  vec3 grains = white ? vec3(0.86, 0.935, 0.95) : 0.5 * (${glsl(LOOK.blackRimA)} + ${glsl(LOOK.blackRimB)});
+  colour += dust * ${glsl(LOOK.pointsMean)} * grains * smoothstep(-0.02, 0.3, facing) / max(f, 0.2);
+  return vec4(colour, opacity);
+}
+`;
+
 const SHELL_VS = `${HEAD}${PLACE}
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
@@ -363,7 +481,7 @@ void main() {
   gl_Position = uViewProj * vec4(vWorld, 1.0);
 }`;
 
-const SHELL_FS = `${HEAD}
+const SHELL_FS = `${HEAD}${PIECE_GLSL}
 in vec3 vWorld;
 in vec3 vNormal;
 in vec3 vObject;
@@ -373,7 +491,7 @@ flat in vec2 vSelf;
 flat in vec4 vDust;
 in float vAside;
 uniform vec3 uEye;
-uniform float uTime, uGain, uHeight, uSolid;
+uniform float uTime, uGain, uHeight, uSolid, uEdge;
 uniform int uType;
 uniform bool uDepthOnly;
 out vec4 outColour;
@@ -394,8 +512,7 @@ float noise(vec3 p) {
 }
 
 void main() {
-  float level = vObject.y * 64.0 - uTime * 0.2 + vSelf.y * 7.0;
-  float spacing = fwidth(vObject.y) * 64.0;
+  float contour = pieceContour(vObject.y, uTime, vSelf.y);
 
   vec3 V = normalize(uEye - vWorld);
   bool mirrored = vTint.w < 0.0;
@@ -406,11 +523,7 @@ void main() {
     vec2 hit = abs(mix(uEye.xz, vWorld.xz, k) - vec2(${glsl(BOARD.centre[0])}, ${glsl(BOARD.centre[2])}));
     if (max(hit.x, hit.y) > ${glsl(LOOK.glass)}) discard;
   }
-  if (uType == 2) {
-    vec2 at = vObject.xy - vec2(${glsl(SLIT.x)}, ${glsl(SLIT.y)});
-    const vec2 along = vec2(${glsl(Math.cos(SLIT.angle))}, ${glsl(Math.sin(SLIT.angle))});
-    if (dot(at, along) > 0.0 && abs(at.y * along.x - at.x * along.y) < ${glsl(SLIT.half)}) discard;
-  }
+  if (pieceCut(vObject, uType)) discard;
   float burn = 0.0;
   if (vState.x < 0.999) {
     float order = 0.55 * noise(vObject * 34.0 + vSelf.y * 50.0) + 0.45 * vObject.y / uHeight;
@@ -428,46 +541,12 @@ void main() {
   }
 
   vec3 N = normalize(vNormal);
-  float facing = dot(N, V);
-  float inside = smoothstep(0.12, 0.3, -facing); // seen through a cut or a dissolving wall
-  if (facing < -0.2) N = -N;
-  float f = clamp(abs(facing), 0.0, 1.0);
-
-  const vec3 key = normalize(vec3(-0.42, 0.78, 0.46));
-  const vec3 network = normalize(vec3(0.95, 0.3, 0.1)); // the side the network stands on
-  float form = 0.5 + 0.5 * dot(N, key);
-  form *= form;
-  float side = 0.5 + 0.5 * dot(N, network);
-  float shine = pow(max(dot(N, normalize(key + V)), 0.0), 70.0);
-  float glint = pow(max(dot(N, normalize(network + V)), 0.0), 28.0);
-
-  // Softer at the very edge, so the outline does not flicker.
-  float rim = pow(1.0 - f, 2.6) * mix(0.45, 1.0, smoothstep(0.0, 0.16, f));
   float height = vObject.y / uHeight;
-  float contour = abs(fract(level) - 0.5) * 2.0;
-  contour = smoothstep(0.72, 1.0, contour) * (1.0 - smoothstep(0.18, 0.42, spacing));
-
   bool white = vTint.x < 0.5;
-  vec3 colour;
-  float opacity;
-  if (white) {
-    colour = ${glsl(LOOK.whiteBody)} * ${glsl(LOOK.whiteFill)} * (0.24 + 1.0 * form + 0.12 * height);
-    colour += ${glsl(LOOK.whiteRim)} * ${glsl(LOOK.whiteEdge)} * rim;
-    colour += vec3(1.0, 0.98, 0.94) * shine * 1.5 + vec3(0.5, 0.85, 1.0) * glint * 0.28;
-    colour += vec3(0.55, 0.75, 0.9) * contour * 0.14;
-    opacity = ${glsl(LOOK.whiteOpacity)};
-  } else {
-    colour = ${glsl(LOOK.blackBody)} * ${glsl(LOOK.blackFill)} * (0.3 + 0.95 * form + 0.2 * height);
-    vec3 edge = mix(${glsl(LOOK.blackRimB)}, ${glsl(LOOK.blackRimA)}, smoothstep(0.2, 0.85, side * 0.7 + 0.3 * height));
-    colour += edge * ${glsl(LOOK.blackEdge)} * rim;
-    colour += vec3(0.6, 0.72, 1.0) * shine * 0.7 + ${glsl(LOOK.blackRimA)} * glint * 0.22;
-    colour += edge * contour * 0.13;
-    opacity = ${glsl(LOOK.blackOpacity)};
-  }
-  if (uType == 1) {
-    float eye = length(vObject.xy - vec2(${glsl(EYE.x)}, ${glsl(EYE.y)})) / 0.0115;
-    colour += (white ? vec3(0.6, 0.9, 1.0) : vec3(0.35, 0.9, 1.0)) * exp(-eye * eye) * 0.9;
-  }
+  float form, rim, inside;
+  vec4 seen = pieceLight(N, V, vObject, height, contour, uType, white, form, rim, inside, 1.0 - uEdge);
+  vec3 colour = seen.rgb;
+  float opacity = seen.a;
 
   vec3 tone = vTint.z > 0.0 ? POSITIVE : NEGATIVE * 1.4;
   float weight = clamp(abs(vTint.z), 0.0, 1.0);
@@ -486,7 +565,7 @@ void main() {
 
   if (mirrored) {
     float below = ${glsl(FLOOR)} - vWorld.y;
-    colour *= ${glsl(LOOK.reflection)} * exp(-below * 2.2) * mix(0.35, 1.0, pow(1.0 - abs(V.y), 2.0));
+    colour *= uEdge * ${glsl(LOOK.reflection)} * exp(-below * 2.2) * mix(0.35, 1.0, pow(1.0 - abs(V.y), 2.0));
     opacity = 0.0;
   }
   outColour = vec4(colour * vSelf.x * uGain, opacity * uSolid);
@@ -529,7 +608,8 @@ const POINTS_VS = `${HEAD}${PLACE}${SPRITE}
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aRandom;
-uniform float uTime, uGain, uCount;
+uniform float uTime, uGain, uCount, uEdge;
+uniform bool uFine; // whether the dust is that of pieces going home
 void main() {
   vec4 h = vec4(aRandom, fract(aRandom.x * 91.7 + aRandom.y * 13.3 + iMotion.w), fract(aRandom.y * 57.3 + aRandom.x * 31.9 + iMotion.w * 3.7));
   float b = iState.z;
@@ -563,6 +643,11 @@ void main() {
     float room = mix(1.0, 0.6, hurry);
     float wide = speck ? 0.3 : room * ${glsl(LOOK.dustWide)} * mix(0.3, 1.0, sqrt(h.z));
     float high = speck ? 1.5 : room * ${glsl(LOOK.dustHigh)} * mix(0.25, 1.0, h.w);
+    if (uFine) {
+      wide *= ${glsl(HOME.wide)};
+      high *= ${glsl(HOME.high)};
+      hurry = 0.0;
+    }
 
     vec2 foot = world.xz - iPlace.xz;
     float loosely = left * left * (3.0 - 2.0 * left);
@@ -576,6 +661,7 @@ void main() {
     float dark = exp(-1.1 * max(0.0, world.y - ${glsl(FLOOR)} - 0.6));
     float grain = 1.0 - iDust.w;
     big = mix(1.0, mix(0.75, 1.9, h.x * h.x * h.x) * mix(1.7, 1.1, flying), grain);
+    if (uFine) big *= mix(1.0, ${glsl(HOME.grain)}, grain);
     sharpness += 3.5 * grain;
     lit = smoothstep(0.0, min(0.7, 0.4 * flight), age) * mix(1.0, dark, flying);
     lit *= 1.0 + grain * ${glsl(LOOK.dustLight)} * mix(1.1, 1.0, flying);
@@ -599,6 +685,7 @@ void main() {
   vec3 V = normalize(uEye - world);
   float loosened = max(max(loose, flying), smoothstep(0.0, 0.05, b));
   float seen = mix(smoothstep(-0.02, 0.3, dot(N, V)), 1.0, loosened);
+  seen *= mix(uEdge, 1.0, max(loosened, 1.0 - iDust.w)); // those at rest go with the rim
   float shimmer = 0.5 + 0.5 * sin(uTime * (0.7 + 1.7 * h.z) + 6.2832 * h.w);
   shimmer = 0.4 + 0.9 * shimmer * shimmer * shimmer;
 
@@ -618,6 +705,7 @@ const TRAIL_VS = `${HEAD}
 uniform mat4 uViewProj;
 ${SPRITE}
 uniform vec3 uFrom, uTo;
+uniform bool uCalm;
 uniform vec4 uPath; // height of the arc, seconds since the start, seconds it takes, height of the piece
 uniform float uTime, uGain;
 float random(float n) {
@@ -632,7 +720,7 @@ void main() {
   }
   float a = random(2.0), b = random(3.0), c = random(4.0);
   vec3 world = mix(uFrom, uTo, s);
-  world.y += uPath.x * 4.0 * s * (1.0 - s) + 0.03 + a * a * uPath.w * 0.9 - 0.05 * age;
+  world.y += uPath.x * (uCalm ? 1.0 - pow(abs(2.0 * s - 1.0), 6.0) : 4.0 * s * (1.0 - s)) + 0.03 + a * a * uPath.w * 0.9 - 0.05 * age;
   float angle = 6.2832 * b + age * 1.5;
   world.xz += vec2(cos(angle), sin(angle)) * (0.12 * sqrt(c) + 0.08 * age);
   float flicker = 0.65 + 0.35 * sin(uTime * 9.0 + 6.2832 * b);
@@ -740,6 +828,112 @@ function openingTurns(board) {
   return { turns, count };
 }
 
+/**
+ * How the pieces of one position come to stand as in another: a list of
+ * { from (-1: out of dust), to, start, seconds, hop }, which takes `duration` seconds at
+ * most. `shapes` holds height and radius by type.
+ */
+function gathering(before, after, duration, shapes) {
+  const loose = new Set(), free = new Set();
+  for (let sq = 0; sq < 64; sq++) {
+    if (before[sq] === after[sq]) continue;
+    if (before[sq] >= 0) loose.add(sq);
+    if (after[sq] >= 0) free.add(sq);
+  }
+  const far = (a, b) => Math.hypot((a & 7) - (b & 7), (a >> 3) - (b >> 3));
+  const ways = [];
+  const pair = (fits) => {
+    const pairs = [];
+    for (const from of loose) for (const to of free) if (fits(before[from], after[to])) pairs.push({ from, to });
+    pairs.sort((a, b) => far(a.from, a.to) - far(b.from, b.to));
+    for (const way of pairs) {
+      if (!loose.has(way.from) || !free.has(way.to)) continue;
+      loose.delete(way.from);
+      free.delete(way.to);
+      ways.push(way);
+    }
+  };
+  pair((a, b) => a === b);
+  // No two alike cross: they change places while that shortens both ways taken together.
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const a of ways) {
+      for (const b of ways) {
+        if (before[a.from] !== before[b.from]) continue;
+        if (far(a.from, b.to) + far(b.from, a.to) > far(a.from, a.to) + far(b.from, b.to) - 1e-6) continue;
+        [a.to, b.to] = [b.to, a.to];
+        changed = true;
+      }
+    }
+  }
+  pair((a, b) => b % 6 === 0 && a - b > 0 && a - b < 5); // promoted
+  for (const to of free) ways.push({ from: -1, to });
+
+  // The king and his neighbours first.
+  const { turns } = openingTurns(after);
+  ways.sort((a, b) => turns[a.to] - turns[b.to]);
+  const leaving = new Map(ways.filter(({ from }) => from >= 0).map((way) => [way.from, way]));
+  const gliding = [...leaving.values()], forming = ways.filter(({ from }) => from < 0);
+  // Whoever stands on a square has to be well on his way before another comes.
+  const vacant = (sq) => {
+    const way = leaving.get(sq);
+    if (!way) return 0;
+    return way.start === undefined ? Infinity : way.start + 0.6 * way.seconds;
+  };
+  const queue = (row, most, begin) => {
+    const waiting = [...row], ends = [];
+    let start = begin;
+    for (let i = 0; i < row.length; i++) {
+      const seconds = mix(1, HOME.last, i / row.length);
+      const room = most[Math.min(i, most.length - 1)];
+      const earliest = Math.max(i ? start + seconds / room : begin, ends[ends.length - room] ?? 0);
+      let next = 0;
+      for (let k = 1; k < waiting.length; k++) if (Math.max(earliest, vacant(waiting[k].to)) < Math.max(earliest, vacant(waiting[next].to))) next = k;
+      const [way] = waiting.splice(next, 1);
+      const free = vacant(way.to); // never, if some change places in a circle
+      start = free < Infinity ? Math.max(earliest, free) : earliest;
+      Object.assign(way, { start, seconds });
+      ends.push(start + seconds);
+      ends.sort((a, b) => a - b);
+    }
+    return ends;
+  };
+  const landed = queue(gliding, HOME.gliding, 0);
+  queue(forming, HOME.forming, landed.length ? 1 : 0);
+
+  const pace = Math.min(HOME.slowest, duration / Math.max(...ways.map(({ start, seconds }) => start + seconds)));
+  for (const way of ways) {
+    way.start *= pace;
+    way.seconds *= pace;
+  }
+  const coming = new Map(ways.map((way) => [way.to, way]));
+  for (const way of gliding) way.hop = clearance(way, before, after, leaving, coming, shapes);
+  return ways;
+}
+
+/** How high a piece has to rise on its way so that it passes over those that stand there then. */
+function clearance({ from, to, start, seconds }, before, after, leaving, coming, shapes) {
+  const [x, y] = [from & 7, from >> 3];
+  const [dx, dy] = [(to & 7) - x, (to >> 3) - y];
+  const length = Math.hypot(dx, dy);
+  const { radius } = shapes[before[from] % 6];
+  let hop = HOME.hop;
+  for (let sq = 0; sq < 64; sq++) {
+    if (sq === from || sq === to) continue;
+    const gone = leaving.get(sq), next = coming.get(sq);
+    const old = before[sq] >= 0 && (before[sq] === after[sq] || (gone && gone.start + 0.5 * gone.seconds > start));
+    const code = old ? before[sq] : next && next.start < start + seconds ? after[sq] : -1;
+    if (code < 0) continue;
+    const other = shapes[code % 6];
+    const [px, py] = [(sq & 7) - x, (sq >> 3) - y];
+    const s = (px * dx + py * dy) / (length * length);
+    if (s <= 0 || s >= 1 || Math.hypot(px - s * dx, py - s * dy) * BOARD.square > 0.85 * (radius + other.radius)) continue;
+    const near = Math.max(0.1, Math.min(s, 1 - s) - (0.5 * other.radius) / (length * BOARD.square));
+    hop = Math.max(hop, other.height * Math.min(1.2, 1 / arc(near, true)));
+  }
+  return hop;
+}
+
 export class BoardPass {
   #gl;
   #programs;
@@ -766,6 +960,8 @@ export class BoardPass {
     this.#gl = gl;
     this.reveal = 1;
     this.light = 1; // of everything here; 0 hides it
+    /** 1..0: how much there is of the frame, the glass edge, the coordinates, the mirror images and the points resting on the pieces. At 0 the next board can lie edge to edge with this one. */
+    this.rim = 1;
     /** Seconds of the opening (src/opening.js), or null: everything stands. While it is set, `reveal` has no say. */
     this.opening = null;
     this.#programs = {
@@ -792,7 +988,13 @@ export class BoardPass {
     this.ready = document.fonts.load('500 36px "Martian Mono"', 'abcdefgh12345678').then(() => this.#drawLabels(), () => {});
   }
 
-  setPosition(position, { time, move = null, duration = 0.7 }) {
+  /**
+   * Shows a position from `time` on. With the `move` that led to it the piece
+   * glides there. With `gather` all pieces go to their new squares one after the
+   * other, from any position: a promoted one ends as the pawn it was, one that is
+   * missing forms out of dust; `duration` is what the whole takes at most. Otherwise what has changed cross-fades.
+   */
+  setPosition(position, { time, move = null, gather = false, duration = gather ? 4.5 : 0.7 }) {
     const before = this.#board;
     const after = Int8Array.from(position.board);
     const actors = [];
@@ -801,8 +1003,8 @@ export class BoardPass {
     this.#marks = [];
     this.#trails = [];
 
-    const mark = (square, start, rise) => this.#marks.push({ square, start, rise });
-    const glide = (from, to, start, seconds, hop, becomes = -1) => {
+    const mark = (square, start, rise, { fade = LOOK.markFade, light = 1 } = {}) => this.#marks.push({ square, start, rise, fade, light });
+    const glide = (from, to, start, seconds, hop, { becomes = -1, calm = false } = {}) => {
       const code = before[from];
       const a = squarePosition(from), b = squarePosition(to);
       const held = this.#lifts.get(from);
@@ -812,7 +1014,7 @@ export class BoardPass {
         hop = 0;
         seconds *= clamp(Math.hypot(b[0] - a[0], b[2] - a[2]) / (2 * BOARD.square), 0.4, 1);
       }
-      const path = { a, b, hop, start, seconds: Math.max(seconds, 1e-3), from };
+      const path = { a, b, hop, start, seconds: Math.max(seconds, 1e-3), from, calm };
       const end = start + path.seconds;
       actors.push(actor(code, to, { path, gone: becomes < 0 ? Infinity : end, fade: LOOK.promotion }));
       if (becomes >= 0) actors.push(actor(becomes, to, { born: end, fade: LOOK.promotion }));
@@ -828,7 +1030,7 @@ export class BoardPass {
       const units = Math.hypot((move.to & 7) - (move.from & 7), (move.to >> 3) - (move.from >> 3)) * BOARD.square;
       const hop = type === 1 ? LOOK.hopKnight : LOOK.hop + LOOK.hopPerUnit * units;
       const becomes = after[move.to] === before[move.from] ? -1 : after[move.to];
-      const path = glide(move.from, move.to, time, move.castle ? duration * 0.75 : duration, hop, becomes);
+      const path = glide(move.from, move.to, time, move.castle ? duration * 0.75 : duration, hop, { becomes });
       if (move.castle) {
         const { from, to } = move.castle;
         glide(from, to, time + duration * 0.25, duration * 0.75, LOOK.hopCastle);
@@ -842,6 +1044,17 @@ export class BoardPass {
       }
       mark(move.from, time, 0.12);
       mark(move.to, time + path.seconds * 0.5, path.seconds * 0.5);
+    } else if (gather) {
+      const { rise, ...arrival } = HOME.arrival;
+      for (const { from, to, start, seconds, hop } of gathering(before, after, duration, this.#pieces)) {
+        if (from < 0) {
+          actors.push(actor(after[to], to, { born: time + start, fade: seconds, dust: true }));
+          taken[to] = 1;
+          continue;
+        }
+        glide(from, to, time + start, seconds, hop, { becomes: after[to] === before[from] ? -1 : after[to], calm: true });
+        mark(to, time + start + seconds - rise, rise, arrival);
+      }
     } else {
       // A piece let go somewhere else than on a legal move still comes from the hand.
       for (const from of this.#lifts.keys()) {
@@ -1037,6 +1250,8 @@ export class BoardPass {
     gl.depthFunc(gl.LEQUAL);
     u = use(this.#programs.shell);
     gl.uniform1f(u.uSolid, this.light);
+    gl.uniform1f(u.uEdge, this.rim);
+    const images = this.rim > 0 ? 2 : 1; // with the mirror's or without
     for (const depthOnly of [true, false]) {
       gl.uniform1i(u.uDepthOnly, depthOnly ? 1 : 0);
       gl.colorMask(!depthOnly, !depthOnly, !depthOnly, !depthOnly);
@@ -1046,20 +1261,22 @@ export class BoardPass {
         gl.uniform1i(u.uType, type);
         gl.uniform1f(u.uHeight, piece.height);
         gl.bindVertexArray(piece.shell);
-        gl.drawElementsInstanced(gl.TRIANGLES, piece.indexCount, gl.UNSIGNED_INT, 0, piece.count * 2);
+        gl.drawElementsInstanced(gl.TRIANGLES, piece.indexCount, gl.UNSIGNED_INT, 0, piece.count * images);
       });
     }
 
-    const { uCount } = use(this.#programs.points);
+    const { uCount, uEdge, uFine } = use(this.#programs.points);
+    gl.uniform1f(uEdge, this.rim);
+    gl.uniform1i(uFine, this.opening === null ? 1 : 0);
     for (const piece of this.#pieces) {
-      if (!piece.count) continue;
+      if (!piece.count || (this.rim <= 0 && !piece.loose)) continue;
       gl.uniform1f(uCount, piece.pointCount);
       gl.bindVertexArray(piece.cloud);
       gl.drawArraysInstanced(gl.POINTS, 0, piece.pointCount, piece.count);
     }
 
     gl.bindVertexArray(this.#nothing);
-    this.#drawTrails(use, time);
+    this.#drawTrails(use, time, gain);
     this.#drawColumns(use, gain);
 
     gl.bindVertexArray(null);
@@ -1085,6 +1302,7 @@ export class BoardPass {
     gl.uniform1f(u.uRim, grid.rim);
     gl.uniform1f(u.uSettled, grid.settled);
     gl.uniform1f(u.uLabelled, grid.labelled);
+    gl.uniform1f(u.uEdge, this.rim);
     if (grid.opening) {
       gl.uniform1f(u.uLine, grid.line);
       gl.uniform1fv(u.uPeel, grid.peel);
@@ -1106,7 +1324,8 @@ export class BoardPass {
     gl.bindTexture(gl.TEXTURE_2D, this.#squareTexture);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 8, 8, gl.RGBA, gl.FLOAT, this.#squares);
     gl.bindVertexArray(this.#slab.array);
-    gl.drawArrays(gl.TRIANGLES, 0, this.#slab.count);
+    if (this.rim > 0) gl.drawArrays(gl.TRIANGLES, 0, this.#slab.count);
+    else gl.drawArrays(gl.TRIANGLES, this.#slab.count - 6, 6); // the upper face, which comes last
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.activeTexture(gl.TEXTURE0);
@@ -1125,12 +1344,14 @@ export class BoardPass {
     gl.drawArrays(gl.POINTS, 0, 2);
   }
 
-  #drawTrails(use, time) {
+  #drawTrails(use, time, gain) {
     const gl = this.#gl;
     const live = this.#trails.filter(({ start, seconds }) => time > start && time < start + seconds + 6 * LOOK.trailLife);
     if (!live.length) return;
     const u = use(this.#programs.trail);
-    for (const { a, b, hop, start, seconds, tall } of live) {
+    for (const { a, b, hop, start, seconds, tall, calm } of live) {
+      gl.uniform1i(u.uCalm, calm ? 1 : 0);
+      gl.uniform1f(u.uGain, gain * (calm ? HOME.gold : 1));
       gl.uniform3fv(u.uFrom, a);
       gl.uniform3fv(u.uTo, b);
       gl.uniform4f(u.uPath, hop, time - start, seconds, tall);
@@ -1175,12 +1396,12 @@ export class BoardPass {
   }
 
   #updateMarks(time) {
-    for (const { square, start, rise } of this.#marks) {
+    for (const { square, start, rise, fade, light } of this.#marks) {
       const age = time - start;
       if (age <= 0) continue;
-      const gold = age < rise ? smoothstep(0, rise, age) : 1 - smoothstep(0, LOOK.markFade, age - rise);
+      const gold = age < rise ? smoothstep(0, rise, age) : 1 - smoothstep(0, fade, age - rise);
       const at = square * 4 + 2;
-      this.#squares[at] = Math.max(this.#squares[at], gold);
+      this.#squares[at] = Math.max(this.#squares[at], light * gold);
     }
   }
 
@@ -1195,13 +1416,16 @@ export class BoardPass {
     const reveal = opening === null ? this.reveal : 1;
     if (opening !== null) this.#turns ??= openingTurns(this.#board);
     for (let sq = 0; sq < 64; sq++) squares[sq * 4 + 3] = importance[sq] * smoothstep(0.3, 0.6, reveal);
-    for (const piece of this.#pieces) piece.count = 0;
+    for (const piece of this.#pieces) {
+      piece.count = 0;
+      piece.loose = false; // whether any of its points are on their way
+    }
 
     for (const actor of this.#actors) {
-      const { code, square, path, born, gone, fade, burst, seed, at } = actor;
+      const { code, square, path, born, gone, fade, burst, dust, seed, at } = actor;
       let solid = 1, spread = 0, blown = 0, points = 1;
 
-      if (born > -Infinity) {
+      if (born > -Infinity && !dust) {
         const k = clamp((time - born) / fade);
         if (k <= 0) continue;
         solid = smoothstep(0.15, 1, k);
@@ -1229,11 +1453,14 @@ export class BoardPass {
       points *= smoothstep(0, 0.25, arrived);
 
       let age = 0, forming = 0, alone = 0, glass = 1;
-      if (opening !== null) {
-        const number = this.#turns.turns[square];
-        const { start, seconds } = pieceTime(number, this.#turns.count);
-        if (number === 0) alone = start - OPENING.speck;
-        age = opening - start;
+      if (opening !== null || dust) {
+        let start = born, seconds = fade;
+        if (opening !== null) {
+          const number = this.#turns.turns[square];
+          ({ start, seconds } = pieceTime(number, this.#turns.count));
+          if (number === 0) alone = start - OPENING.speck;
+        }
+        age = (opening ?? time) - start;
         if (age <= -alone) continue;
         if (age < (DUST.glint + DUST.glintSlope) * seconds + DUST.glintLeast) {
           forming = seconds;
@@ -1249,16 +1476,16 @@ export class BoardPass {
         at[1] = lift.at[1] + 0.012 * lift.glow * Math.sin(time * 2.1);
         at[2] = lift.at[2];
       } else if (path) {
-        const { a, b, hop, start, seconds } = path;
+        const { a, b, hop, start, seconds, calm } = path;
         const k = clamp((time - start) / seconds);
         const s = travelled = glideEase(k);
         const speed = Math.sin(Math.PI * k);
         for (let n = 0; n < 3; n++) at[n] = mix(a[n], b[n], s);
-        at[1] += hop * 4 * s * (1 - s);
+        at[1] += hop * arc(s, calm);
         const length = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1;
         leanX = (-LOOK.lean * speed * (b[0] - a[0])) / length;
         leanZ = (-LOOK.lean * speed * (b[2] - a[2])) / length;
-        gold = 0.7 * speed;
+        gold = 0.7 * speed * (calm ? HOME.gold : 1);
       }
 
       const black = code >= 6 ? 1 : 0;
@@ -1275,6 +1502,7 @@ export class BoardPass {
       }
 
       const piece = this.#pieces[type];
+      piece.loose ||= spread > 0 || blown > 0 || forming > 0;
       const o = piece.count++ * FLOATS;
       const data = piece.data;
       data[o] = at[0];
@@ -1346,7 +1574,7 @@ export class BoardPass {
     const cloud = build(points, [3, 3, 2]);
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
-    return { shell, cloud, instances, data, count: 0, indexCount: indices.length, pointCount: points.length / 8, height, radius };
+    return { shell, cloud, instances, data, count: 0, loose: false, indexCount: indices.length, pointCount: points.length / 8, height, radius };
   }
 
   #makeSlab() {
@@ -1407,9 +1635,10 @@ export class BoardPass {
 }
 
 /**
- * One piece on its way: `born` and `gone` are the times it appears and leaves
- * (dissolving, or bursting into points), `path` the glide that brings it here.
+ * One piece on its way: `born` and `gone` are the times it appears (as a
+ * whole, or out of `dust`) and leaves (dissolving, or bursting into points),
+ * `path` the glide that brings it here.
  */
-function actor(code, square, { path = null, born = -Infinity, gone = Infinity, fade = LOOK.fade, burst = false }) {
-  return { code, square, path, born, gone, fade, burst, seed: ((square * 37 + code * 11) % 64) / 64, at: squarePosition(square) };
+function actor(code, square, { path = null, born = -Infinity, gone = Infinity, fade = LOOK.fade, burst = false, dust = false }) {
+  return { code, square, path, born, gone, fade, burst, dust, seed: ((square * 37 + code * 11) % 64) / 64, at: squarePosition(square) };
 }

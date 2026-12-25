@@ -717,7 +717,7 @@ function writeManifest(versions) {
       date,
       title,
     }));
-  writeFileSync(`${ASSETS}manifest.json`, `${JSON.stringify({ nets, current: 'main', game: 'game.json' }, null, 2)}\n`);
+  writeFileSync(`${ASSETS}manifest.json`, `${JSON.stringify({ nets, current: nets.at(-1).id, game: 'game.json' }, null, 2)}\n`);
   console.log(`manifest.json: ${nets.length} networks`);
 }
 

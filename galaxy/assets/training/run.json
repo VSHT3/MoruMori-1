@@ -1,6 +1,6 @@
 {
  "hidden": 256,
- "how": "A small network trained for this page, with 256 stars a side where MoruMori-1 has 1,024, on 197,738,496 positions from MoruMori-1's games against itself.",
+ "how": "A small network trained for this page, with 256 stars a side where MoruMori has 1,024, on 197,738,496 positions from MoruMori's games against itself.",
  "data": {
   "positions": 197738496,
   "games": 2148030

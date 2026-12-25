@@ -261,10 +261,10 @@ if (!best) {
 const { game, verdict } = best;
 const count = (n) => n.toLocaleString('en-US');
 const pick = finished > 1 ? `, and we kept the liveliest of ${finished} games` : '';
-const how = `MoruMori-1 played both sides, but unequally: White looked at about ${count(game.nodes[0])} positions a move and Black at about ${count(game.nodes[1])}, `
+const how = `MoruMori played both sides, but unequally: White looked at about ${count(game.nodes[0])} positions a move and Black at about ${count(game.nodes[1])}, `
   + `after ${OPENING_PLIES} opening moves (four each) drawn at random from its own best ideas${pick}.`;
 
-const head = { white: 'MoruMori-1', black: 'MoruMori-1', result: game.result, start: START_FEN };
+const head = { white: 'MoruMori', black: 'MoruMori', result: game.result, start: START_FEN };
 await writeFile(OUT, JSON.stringify({ ...head, moves: game.moves, how }, null, 1) + '\n');
 
 console.log(`\nChosen: seed ${game.seed}, ${game.result}, ${verdict.points.toFixed(1)} points, because`);

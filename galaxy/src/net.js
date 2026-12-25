@@ -103,9 +103,9 @@ function pawnPairs(ranks) {
  * both the file and all current machines are little-endian.
  */
 export function parseNet(arrayBuffer) {
-  if (arrayBuffer.byteLength < HEADER) throw new Error('not a MoruMori-1 network file');
+  if (arrayBuffer.byteLength < HEADER) throw new Error('not a MoruMori network file');
   const header = new Uint32Array(arrayBuffer, 0, HEADER / 4);
-  if (header[0] !== 0x414e474d) throw new Error('not a MoruMori-1 network file');
+  if (header[0] !== 0x414e474d) throw new Error('not a MoruMori network file');
   const version = header[1];
   if (version !== 2 && version !== 3) throw new Error(`network file format ${version} is not supported (2 and 3 are)`);
   const deep = version === 3;
@@ -397,7 +397,7 @@ function fillEdges(net, { board, stm }, activity, blocks, edges) {
 }
 
 /** How tall the pieces of src/gl/pieces.js stand, pawn to king. */
-const PIECE_HEIGHTS = [0.62, 0.855, 0.927, 0.72, 1.056, 1.153];
+export const PIECE_HEIGHTS = [0.62, 0.855, 0.927, 0.72, 1.056, 1.153];
 
 /**
  * The values of all connections and nodes, in the numbering of scene.js, and

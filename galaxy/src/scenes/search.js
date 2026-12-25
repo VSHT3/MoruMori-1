@@ -374,18 +374,12 @@ export class SearchScene {
   }
 
   async #load(onProgress) {
-    const { nets, galaxy } = this.#app;
-    const entry = nets.list.find(({ id }) => id === 'main');
-    const [{ net }, example] = await Promise.all([
-      nets.load('main', (bytes) => onProgress(bytes / entry.bytes)),
-      fetch('assets/search/example.trace').then((response) => {
-        if (!response.ok) throw new Error(`The server did not send assets/search/example.trace (${response.status}).`);
-        return response.arrayBuffer();
-      }),
-    ]);
-    this.#example = parseTrace(example);
+    const { newest, galaxy } = this.#app;
+    const response = await fetch('assets/search/example.trace');
+    if (!response.ok) throw new Error(`The server did not send assets/search/example.trace (${response.status}).`);
+    this.#example = parseTrace(await response.arrayBuffer());
     // The weights are views into the file as it came.
-    this.#engine = new SearchEngine(net.kingBuckets.buffer);
+    this.#engine = new SearchEngine(newest.net.kingBuckets.buffer);
     if (this.#app.position.toFen() !== this.#example.fen) await this.#engine.ready;
     this.#picture = new TreePass(galaxy.gl);
     this.#picture.hidden = true;

@@ -1,6 +1,6 @@
 {
- "white": "MoruMori-1",
- "black": "MoruMori-1",
+ "white": "MoruMori",
+ "black": "MoruMori",
  "result": "1-0",
  "start": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
  "moves": [
@@ -539,5 +539,5 @@
    "depth": 126
   }
  ],
- "how": "MoruMori-1 played both sides, but unequally: White looked at about 400,000 positions a move and Black at about 15,000, after 8 opening moves (four each) drawn at random from its own best ideas, and we kept the liveliest of 24 games."
+ "how": "MoruMori played both sides, but unequally: White looked at about 400,000 positions a move and Black at about 15,000, after 8 opening moves (four each) drawn at random from its own best ideas, and we kept the liveliest of 24 games."
 }

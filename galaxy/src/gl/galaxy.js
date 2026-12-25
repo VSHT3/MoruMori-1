@@ -9,6 +9,7 @@
 // differences between two signals; every image only adds up what is left of the
 // last moves at that moment.
 
+import { FORGE, HEART, STRUCK, figure } from '../forge.js';
 import { OPENING, ringTime, threadTime } from '../opening.js';
 import { ACROSS, ALONG, BOARD, LOBE, PHASE, SCORE, edgeBlocks, edgeEnds, halfOf, inHalf, nodeIds, placeNodes } from '../scene.js';
 import {
@@ -220,6 +221,17 @@ export const LOOK = {
     order: { input: [0.7, 1], pair: [0, 0.35], mix: [0.2, 0.6], deep: [0.45, 0.75], out: [0.65, 0.85], direct: [0, 0.6] },
   },
 
+  // The same out of sparks (`galaxy.forge`, src/forge.js). `value` of a star
+  // that has no own one yet; `near`: more light for what is close to the eye; `struck`: how threads flash with a
+  // star that is hit; `front`: the shock that runs along them, `meet` where two
+  // of them do; `head`, `trail`: light of a thread on its way, and how long that
+  // is in scene units; `snap`, `letGo`, `taut`: seconds for a thread that
+  // tears, lets go, pulls tight; `line`: for a line to a product or neuron,
+  // `follow`: until its last one has set out, `bloom`: for the neuron to grow; `glow`: light of stars and threads
+  // that have no own one yet; `fine`: of that, for threads inside a body.
+  // `back`: how much brighter everything gets where the sun's light runs back.
+  forge: { value: 0.8, near: 1.3, struck: 0.4, front: 6, meet: 9, head: 3.2, trail: 1.3, back: 5, snap: 0.22, letGo: 0.8, taut: 0.7, line: 1, follow: 1.1, bloom: 0.65, glow: 1.6, fine: 0.42 },
+
   // From one state of the same net to the next (`galaxy.evolve`). In seconds:
   // how long a link takes to draw itself, and to spring back.
   evolve: { link: 0.3, letGo: 0.12, spread: 0.85 }, // the last: over which part of the time the links change
@@ -258,7 +270,7 @@ const MOVES = 10; // so many moves can be felt at once
 const ACTING = 0.3; // changes below this are answers of linked stars, `links.seconds` later
 const STEPS = 200; // per second, in the tables of the springs
 const BOLT = 36; // bytes per hop of a bolt: two ends; its start, how long it takes, two return strokes; its light, that of the strokes, what it follows
-const STRAND = 16; // bytes per link: two ends, its kind, when it draws itself, when it is let go
+const STRAND = 28; // bytes per link: two ends, its kind, when it draws itself, when it is let go; in the forge seconds it travels, how far it hangs, when it pulls taut
 const ALWAYS = -1e6;
 const NEVER = 1e9;
 const REGIONS = [0.25, 0.375, 0.5, 0.75, 1]; // sizes of the multisampled part of the picture
@@ -328,6 +340,9 @@ uniform float uEvolve; // 0..1 between two states of the same net, or negative
 uniform float uFocus, uAperture, uTime, uReveal, uDim;
 uniform float uOpening; // seconds, or negative
 uniform float uRoom; // light of the room and its dust
+uniform float uGlow; // light of stars and their threads while they are forged, else 1
+uniform float uForge; // 1 while sparks forge the network
+uniform float uBack; // phase the sun's light has run back to
 uniform vec2 uBirth; // how far links and lines have come in being born, in seconds, or negative: all are there
 uniform vec2 uDepth; // distance of the nearest star, of the farthest from there
 uniform float uBudget; // the part of their light that flashes have left when many come at once
@@ -365,6 +380,7 @@ float kindle(float phase) { return bump((uReveal * 1.1 - phase) / 0.1) * min(1.0
 float burn(float t) { return smoothstep(0.0, 0.035, t) * exp(-max(t - 0.05, 0.0) / ${num(LOOK.react.flare)}); }
 /** Seconds since a line came to be, once both its ends are locked; or, in the old net, since the first one let go of it. */
 float ageOf(int na, int nb) {
+  if (uForge > 0.5) return 99.0;
   float a = locks(na).x, b = locks(nb).x;
   return uLeaving > 0.5 ? max(a, b) : min(a, b);
 }
@@ -386,10 +402,15 @@ vec2 openingLink(float t, int na, int nb, float seconds) {
   float since = min(locks(na).w, locks(nb).w + seconds);
   return openingLine(t, clamp(since / seconds, 0.0, 1.0));
 }
+float running(float phase) { return uForge * exp(-pow((phase - uBack) / 0.045, 2.0)); }
 vec3 ramp(float h) {
   h = clamp(h, 0.0, 1.0) * 2.0;
   return h < 1.0 ? mix(TEAL, CYAN, h) : mix(CYAN, BLUE, h - 1.0);
 }
+/** Of a star or its threads. In the forge it goes on beyond blue, to violet at 2. */
+vec3 starRamp(float h) { return uForge > 0.5 ? mix(ramp(h), VIOLET, clamp(h - 1.0, 0.0, 1.0)) : ramp(h); }
+/** 0..1: how close to the eye, while the network is forged. */
+float closeUp(float d) { return clamp((uGlow - 1.0) * ${num(1 / (LOOK.forge.glow - 1))}, 0.0, 1.0) * (1.0 - d) * (1.0 - d); }
 `;
 
 /**
@@ -521,6 +542,9 @@ void main() {
   tint = mix(tint, WHITE, (path == 0 ? 0.12 : mix(0.2, 0.55, min(calm, 1.0))) * min(hot, 1.0));
   gold *= ${num(LOOK.lines.gold)} * GAIN[path] * (1.0 - smoothstep(0.0, ${num(LOOK.lines.goldReach)}, t)) * mix(1.0, 0.35, uDim * (1.0 - chosen));
 
+  float back = running(phase);
+  light *= 1.0 + ${num(LOOK.forge.back)} * back;
+  tint = mix(tint, WHITE, 0.5 * back);
   float d = depthOf(clip.w);
   light *= mix(depthLight(d), 1.0, chosen);
   tint = mix(depthTint(tint, d), tint, path == 0 ? 0.6 * (1.0 - d) : 0.0);
@@ -532,6 +556,12 @@ void main() {
     float own = uBirth.y - mix(ORDER[path].x, ORDER[path].y, h1.y + 0.5) * ${num(LOOK.birth.seconds.lines - LOOK.opening.line)};
     vec2 opened = openingLine(t, clamp(own / ${num(LOOK.opening.line)}, 0.0, 1.0));
     vec2 ends = openingLink(t, na, nb, ${num(LOOK.opening.line)});
+    if (uForge > 0.5 && path < 4) {
+      // A neuron blooms as its first line arrives; the others follow, one by one.
+      float wait = path > 1 ? (h1.y + 0.5) * ${num(LOOK.forge.follow)} : 0.0;
+      float since = min(locks(na).w, locks(nb).w + ${num(LOOK.forge.line)} - wait);
+      ends = openingLine(t, smoothstep(0.0, 1.0, since / ${num(LOOK.forge.line)}));
+    }
     if (ends.x < opened.x) opened = ends;
     there *= opened.x;
     light *= 1.0 + ${num(LOOK.opening.laterHead)} * opened.y;
@@ -623,8 +653,10 @@ const linkVs = (segments) => `
 ${SCENE_VS}
 ${RIBBON}
 layout(location = 0) in uvec2 aEnds;
-layout(location = 1) in float aKind; // 1 between neurons of a ring, 0 between stars, -1 a thread to a star that splits off
+layout(location = 1) in float aKind; // 1 between neurons of a ring, 0 between stars, 2 the same but tears in the middle, 0.3 a finer one, -1 a thread to a star that splits off
 layout(location = 2) in vec2 aLife; // when it draws itself, and when it is let go
+layout(location = 3) in vec3 aPull; // in the forge: seconds it travels, how far it hangs outwards, when it pulls taut, or -2: another takes its place at once, -3: one of many, with little light
+uniform vec4 uStruck[${STRUCK}]; // threads that sparks hit: both ends, where on it, seconds since
 uniform float uWeb; // seconds, on the clock of both
 out vec4 vGlow;
 void main() {
@@ -634,19 +666,30 @@ void main() {
   float t = float(gl_VertexID >> 1) / float(SEGMENTS);
   float side = float(gl_VertexID & 1) * 2.0 - 1.0;
   vec3 d = B.xyz - A.xyz;
-  bool ring = aKind > 0.0;
+  bool ring = aKind > 0.5 && aKind < 1.5;
   vec3 bow = vec3(0.0);
   // Slack for a moment, then taut.
   float age = ageOf(na, nb);
   float there = drawn(t, age, ${num(LOOK.lock.link)});
-  float born = (uWeb - aLife.x) / ${num(LOOK.evolve.link)}, gone = (uWeb - aLife.y) / ${num(LOOK.evolve.letGo)};
+  float young = uWeb - aLife.x;
+  bool forged = uForge > 0.5 && !ring;
+  float landed = young - aPull.x;
+  float born = young / (forged ? aPull.x : ${num(LOOK.evolve.link)}), gone = (uWeb - aLife.y) / (forged ? ${num(LOOK.forge.letGo)} : ${num(LOOK.evolve.letGo)});
   float tip = 0.0;
   if (born < 1.0) {
     vec2 opened = openingLine(t, clamp(born, 0.0, 1.0));
     there *= opened.x;
     tip = opened.y;
   }
-  if (gone > 0.0) there *= 1.0 - smoothstep(0.0, 0.12, t - 1.0 + gone * 1.12);
+  if (forged && aPull.z == -2.0) there *= step(uWeb, aLife.y);
+  else if (aKind > 1.5) {
+    float open = (uWeb - aLife.y) / ${num(LOOK.forge.snap)};
+    if (open > 0.0) there *= open >= 1.0 ? 0.0 : smoothstep(open - 0.06, open, abs(2.0 * t - 1.0));
+  } else if (gone > 0.0) there *= 1.0 - smoothstep(0.0, 0.12, t - 1.0 + gone * 1.12);
+  if (forged && aPull.y != 0.0) {
+    // Over or under the others, until all pull taut.
+    bow = normalize(0.5 * (A.xyz + B.xyz) - ${vec(HEART)}) * length(d) * aPull.y * (1.0 - smoothstep(0.0, ${num(LOOK.forge.taut)}, uWeb - aPull.z));
+  }
   if (uBirth.x >= 0.0) {
     vec2 opened = openingLink(t, na, nb, ${num(LOOK.opening.link)});
     if (!ring) {
@@ -692,7 +735,69 @@ void main() {
   }
   float fire = (${num(LOOK.links.flash)} * min(flash, 1.0) + ${num(LOOK.links.spark)} * min(spark, 1.0)) * uBudget * mix(1.0, 0.3, uDim * (1.0 - chosen));
 
-  vec3 tint = ramp(ring ? 0.55 : mix(ia.y, ib.y, t));
+  float trail = 0.0, swell = 0.0;
+  if (forged) {
+    // A hit runs through the whole figure: it leaves each star along all its
+    // threads, but for the one it came by. Where two meet it flashes.
+    float len = max(length(d), 1e-3), travel = len / ${num(FORGE.front)};
+    bool both = true;
+    for (int end = 0; end < 2; end++) {
+      vec4 hit = end == 0 ? ca : cb, other = end == 0 ? cb : ca;
+      if (hit.x > 1.6 || (other.x < 90.0 && other.x - hit.x > travel - 0.012)) {
+        both = false;
+        continue;
+      }
+      float now = hit.y * burn(hit.x * 1.6);
+      float at = ((end == 0 ? t : 1.0 - t) - hit.x / travel) * len;
+      float run = hit.y * (at > 0.0 ? exp(-at / 0.025) : exp(at / 0.3)) * (1.0 - smoothstep(1.1, 1.6, hit.x));
+      fire += ${num(LOOK.forge.struck)} * now + ${num(LOOK.forge.front)} * run;
+      white = max(white, 0.25 * now + 0.9 * run);
+      swell = max(swell, 0.8 * run);
+    }
+    float met = 0.5 * (ca.x + cb.x - travel);
+    if (both && met > 0.0) {
+      float at = abs(t - 0.5 - 0.5 * (ca.x - cb.x) / travel) * len;
+      float meet = min(ca.y, cb.y) * exp(-at / 0.07) * exp(-met / 0.08);
+      fire += ${num(LOOK.forge.meet)} * meet;
+      white = max(white, meet);
+    }
+    // Struck itself: light at that place, and from there to both ends.
+    for (int k = 0; k < ${STRUCK}; k++) {
+      vec4 one = uStruck[k];
+      bool same = int(one.x) == na && int(one.y) == nb, other = int(one.x) == nb && int(one.y) == na;
+      if (one.w < 0.0 || !(same || other)) continue;
+      float off = abs(t - (same ? one.z : 1.0 - one.z)) * len;
+      float at = off - one.w * ${num(FORGE.front)};
+      float run = (at > 0.0 ? exp(-at / 0.025) : exp(at / 0.3)) * (1.0 - smoothstep(1.1, 1.6, one.w));
+      float now = exp(-off / 0.09) * smoothstep(0.0, 0.04, one.w) * exp(-one.w / 0.35);
+      swell = max(swell, max(2.5 * now, run));
+      fire += ${num(LOOK.forge.front)} * run + ${num(LOOK.forge.meet)} * now;
+      white = max(white, max(0.9 * run, now));
+    }
+    float loud = aPull.z == -3.0 ? 0.12 : 1.0;
+    if (aPull.x > 0.09) fire += 0.5 * loud * smoothstep(0.0, 0.1, landed) * exp(-max(landed, 0.0) / 0.3);
+    // On its way: a head of light and what it leaves behind.
+    if (aPull.x > 0.09) trail = sqrt(loud) * exp(-max(born - t, 0.0) * len / ${num(LOOK.forge.trail)}) * (1.0 - smoothstep(1.0, 1.0 + ${num(LOOK.forge.trail)} / len, born));
+  }
+  float back = running(phase);
+  light *= 1.0 + ${num(LOOK.forge.back)} * back;
+  bool fine = aKind > 0.05 && aKind < 0.5;
+  if (!ring) light *= uGlow * (fine ? mix(1.0, ${num(LOOK.forge.fine)}, smoothstep(0.0, 2.5, young)) : 1.0);
+  if (fine) fire *= 0.6;
+
+  vec3 tint = starRamp(ring ? 0.55 : mix(ia.y, ib.y, t));
+  float thin = 1.0;
+  if (forged) {
+    light *= 1.0 + ${num(LOOK.forge.near)} * closeUp(far);
+    // Just laid it is hot, then cools to teal, then takes the colour of its stars.
+    float cool = aPull.x > 0.09 && aPull.z != -3.0 && landed > 0.0 ? exp(-landed / 1.8) : 0.0;
+    tint = mix(tint, TEAL, 0.8 * cool);
+    light *= 1.0 + 1.2 * cool;
+    // The more it is stretched the thinner, most of all before it tears.
+    if (aKind > 1.5) thin = mix(1.0, 0.6, smoothstep(1.5, 5.0, length(d))) * mix(1.0, 0.45, smoothstep(-2.2, -0.1, uWeb - aLife.y));
+    light *= sqrt(thin);
+  }
+  tint = mix(tint, WHITE, 0.5 * back);
   vec3 fireTint = mix(tint, WHITE, min(white + 0.08, 0.7) * uBudget);
   if (!ring) {
     float crowd = mix(crowdOf(ia), crowdOf(ib), t);
@@ -700,7 +805,7 @@ void main() {
     fire *= mix(1.0, 0.55, far);
     tint = mix(depthTint(tint, far), tint, min(crowd * 2.0, 1.0));
   }
-  vec3 glow = tint * light * dip + fireTint * fire + mix(tint, WHITE, 0.5) * tip * 0.6;
+  vec3 glow = tint * light * dip + fireTint * fire + mix(tint, WHITE, 0.5) * tip * 0.6 + mix(tint, WHITE, 0.75) * ${num(LOOK.forge.head)} * (trail * trail + 0.8 * tip * step(0.001, trail));
   if (uLeaving < 0.5) glow *= 1.0 + 3.0 * exp(-max(age, 0.0) / 0.05);
   if (aKind < 0.0) {
     // Stretches, then snaps in the middle.
@@ -708,9 +813,11 @@ void main() {
     there = parted > 0.0 && parted < 0.34 ? smoothstep((parted - 0.22) / 0.12 - 0.1, (parted - 0.22) / 0.12 + 0.05, abs(2.0 * t - 1.0)) : 0.0;
     glow = mix(tint, WHITE, 0.4) * 0.9;
   }
-  glow *= there * lit(phase) * min(sa.w, sb.w) * nearFade(clip.w);
+  glow *= there * lit(phase) * (forged ? 1.0 : min(sa.w, sb.w)) * nearFade(clip.w);
   float cover;
   float width = ${num(LOOK.links.width)} * perspective(clip.w) * (1.0 + 0.25 * min(fire, 1.0)) * (ring ? 1.0 : depthWidth(far));
+  if (fine) width *= 0.75;
+  width *= (1.0 + swell) * thin * (forged ? 1.0 + 0.5 * closeUp(far) : 1.0);
   width = mix(width, mix(${num(LOOK.focus.hairline)}, ${num(LOOK.focus.width)}, chosen), uDim);
   if (max(glow.r, max(glow.g, glow.b)) < 1e-6) width = 0.0;
   gl_Position = ribbon(clip, along, side, width, ${num(LOOK.lines.blur[1])}, cover);
@@ -828,6 +935,7 @@ void main() {
   flash = max(flash, 0.0);
   light *= 1.0 + 1.6 * kindle(I.x);
   bool star = kind == ${STAR} || kind == ${PRODUCT};
+  if (kind == ${STAR}) light *= uGlow;
   if (star) light *= mix(depthLight(depthOf(w)), 1.0, max(P.w, S.z) * uDim);
   if (uOpening >= 0.0 || uBirth.x >= 0.0) light *= smoothstep(0.0, 0.06, locks(gl_InstanceID).w);
   light *= 1.0 + 0.09 * sin(uTime * (0.5 + 0.7 * I.w) + I.w * 40.0);
@@ -844,7 +952,8 @@ void main() {
   gl_Position = clip;
   vAt = corner * reach;
   vShape = vec4(core, reach, blur / core, awake);
-  vLight = vec4(star ? depthTint(ramp(tone), depthOf(w)) : ramp(tone), light);
+  vLight = vec4(star ? depthTint(starRamp(tone), depthOf(w)) : ramp(tone), light);
+  vLight.rgb = mix(vLight.rgb, WHITE, uForge * 0.85 * min(flash, 1.0)); // struck
   vExtra = vec4(flash, float(kind), S.x, I.w);
 }`;
 
@@ -1108,13 +1217,9 @@ class Layer {
     this.strong = this.lineBuffer();
     this.weak = this.lineBuffer();
     this.faint = this.lineBuffer();
-    this.web = this.attributes(STRAND, () => {
-      gl.enableVertexAttribArray(1);
-      gl.vertexAttribPointer(1, 1, gl.FLOAT, false, STRAND, 4);
-      gl.enableVertexAttribArray(2);
-      gl.vertexAttribPointer(2, 2, gl.FLOAT, false, STRAND, 8);
-      gl.vertexAttribDivisor(2, 1);
-    });
+    this.web = this.webBuffer();
+    this.forgeWeb = this.webBuffer();
+    this.forgeSteps = null; // whose threads that holds
     this.bolts = Array.from({ length: MOVES }, () =>
       this.attributes(BOLT, () => {
         gl.enableVertexAttribArray(1);
@@ -1124,9 +1229,24 @@ class Layer {
         gl.vertexAttribDivisor(2, 1);
       }),
     );
+    this.ready = null; // the links of the net it holds, laid out and not used yet
     this.nodeTexture = null;
     this.infoTexture = null;
     this.rows = 0;
+  }
+
+  webBuffer() {
+    const { gl } = this;
+    return this.attributes(STRAND, () => {
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 1, gl.FLOAT, false, STRAND, 4);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 2, gl.FLOAT, false, STRAND, 8);
+      gl.vertexAttribDivisor(2, 1);
+      gl.enableVertexAttribArray(3);
+      gl.vertexAttribPointer(3, 3, gl.FLOAT, false, STRAND, 16);
+      gl.vertexAttribDivisor(3, 1);
+    });
   }
 
   lineBuffer() {
@@ -1240,6 +1360,7 @@ class Layer {
     this.turns = null; // of each node as the network is born, 0..1 within its kind
     this.turnsBy = null;
     this.born = [-1, -1]; // for the shaders: links, lines
+    this.forgeSteps = null;
     this.birthLeft = null; // how much of this net was there when it began to leave
     this.live = 0;
     this.chosenLight = 1;
@@ -1369,8 +1490,8 @@ class Layer {
     return info;
   }
 
-  uploadInfo() {
-    const { gl, info, rows } = this;
+  uploadInfo(info = this.info) {
+    const { gl, rows } = this;
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     gl.bindTexture(gl.TEXTURE_2D, this.infoTexture);
@@ -1403,21 +1524,25 @@ class Layer {
 
   /** Hands the links, the arcs of the rings and `threads` ([from, to] each) to the graphics card. */
   weave(threads = []) {
-    const { gl, web, strands, arcs } = this;
-    web.count = strands.length + arcs.length + threads.length;
+    this.fillWeb(this.web, [
+      ...this.strands.map(({ a, b, born, gone }) => [a, b, 0, born, gone]),
+      ...this.arcs.map(([a, b]) => [a, b, 1, ALWAYS, NEVER]),
+      ...threads.map(([a, b]) => [a, b, -1, ALWAYS, NEVER]),
+    ]);
+  }
+
+  /** `lines`: [from, to, kind, when it draws itself, when it is let go, and for the forge what `aPull` says]. */
+  fillWeb(web, lines) {
+    const { gl } = this;
+    web.count = lines.length;
     const records = new ArrayBuffer(STRAND * web.count);
     const words = new Uint16Array(records);
     const floats = new Float32Array(records);
-    let at = 0;
-    const add = (a, b, what, born, gone) => {
-      words[(at * STRAND) / 2] = a;
-      words[(at * STRAND) / 2 + 1] = b;
-      floats.set([what, born, gone], (at * STRAND) / 4 + 1);
-      at++;
-    };
-    for (const { a, b, born, gone } of strands) add(a, b, 0, born, gone);
-    for (const [a, b] of arcs) add(a, b, 1, ALWAYS, NEVER);
-    for (const [a, b] of threads) add(a, b, -1, ALWAYS, NEVER);
+    lines.forEach(([a, b, ...rest], i) => {
+      words[(i * STRAND) / 2] = a;
+      words[(i * STRAND) / 2 + 1] = b;
+      floats.set(rest, (i * STRAND) / 4 + 1);
+    });
     gl.bindBuffer(gl.ARRAY_BUFFER, web.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, records, gl.STATIC_DRAW);
   }
@@ -2374,6 +2499,100 @@ class Layer {
     return Math.min(since, Math.max(data[at + 4 * star], data[at + 4 * (star + half)]));
   }
 
+  // ---- Forged by sparks ----
+
+  /**
+   * Replaces what `update` has worked out for the nodes by their state in the
+   * forge at `time`. From the last rest on both are the same.
+   */
+  forge({ time, steps }) {
+    const { id, count, data, rows, home, kind, shown, phase, info } = this;
+    if (this.forgeSteps !== steps) {
+      this.forgeSteps = steps;
+      this.forgeRoom = steps.room();
+      this.forgeInfo = new Float32Array(info.length);
+      this.forgeStruck = new Float32Array(this.forgeRoom.struck.length);
+      const { star } = id;
+      this.fillWeb(this.forgeWeb, [
+        ...steps.strands.map(({ a, b, born, gone, torn, fine, seconds, bow, taut, cut, quiet }) => [star + a, star + b, torn ? 2 : fine, born, gone, seconds, bow, cut ? -2 : quiet ? -3 : taut]),
+        ...this.arcs.map(([a, b]) => [a, b, 1, ALWAYS, NEVER]),
+      ]);
+    }
+    const { places, there, flash, hit, power, bulge, hue, own } = this.forgeRoom;
+    steps.state(time, this.forgeRoom);
+    // By node numbers, for the threads.
+    const { struck } = this.forgeRoom;
+    this.forgeStruck.set(struck);
+    for (let i = 0; i < struck.length; i += 4) {
+      this.forgeStruck[i] += id.star;
+      this.forgeStruck[i + 1] += id.star;
+    }
+    this.forgeInfo.set(info);
+    this.hush = 0;
+    this.budget = 1;
+    this.bolted.fill(1);
+    this.born[0] = -1;
+    this.born[1] = 1000;
+    const second = 4 * COLUMNS * rows;
+    const [backFrom, backTo] = FORGE.back;
+    const drift = smoothstep(FORGE.ring2[1], backTo, time);
+    const turn = (steps.dial(time) * Math.PI) / 180;
+    const cos = Math.cos(turn);
+    const sin = Math.sin(turn);
+    let activity = 0;
+    for (let n = 0; n < count; n++) {
+      const p = 4 * n;
+      const s = second + p;
+      const c = 2 * second + p;
+      const l = 3 * second + p;
+      const since = time - steps.lit[n];
+      let light = 0;
+      data[c] = 99;
+      data[c + 1] = data[c + 2] = data[c + 3] = 0;
+      data[l] = 0;
+      data[l + 1] = 1;
+      data[l + 2] = 0;
+      data[l + 3] = kind[n] === SQUARE ? 99 : since;
+      if (kind[n] === STAR) {
+        const i = n - id.star;
+        for (let k = 0; k < 3; k++) data[p + k] = places[3 * i + k] + (data[p + k] - home[3 * n + k]) * drift;
+        data[s] = LOOK.forge.value + (data[s] - LOOK.forge.value) * own[i];
+        data[s + 3] = there[i];
+        data[c] = hit[i];
+        data[c + 1] = power[i];
+        data[l + 2] = bulge[i];
+        light = flash[i];
+        this.forgeInfo[p + 1] = hue[i] + (info[p + 1] - hue[i]) * own[i];
+        this.forgeInfo[p + 2] = kind[n] + (info[p + 2] - kind[n]) * own[i];
+        activity += data[s] * there[i];
+      } else if (kind[n] !== SQUARE) {
+        if (kind[n] === SUN) {
+          data[s + 3] = since > 0 ? 1 : 0;
+          if (since > 0) light = 1.4 * Math.exp(-since / 0.22) * (1 - smoothstep(0.8, 1.2, since));
+        } else {
+          // Out of light, softly.
+          const grown = smoothstep(0, LOOK.forge.bloom, since);
+          data[s + 3] = grown;
+          data[l + 2] = -1.3 * (1 - grown);
+          light = 0.5 * smoothstep(0, 0.35, since) * (1 - smoothstep(0.35, 1.5, since));
+        }
+        if (kind[n] === SUN) data[c + 3] = since > 0 ? 0.6 * Math.exp(-since / 0.25) * (1 - smoothstep(1, 1.4, since)) : 0;
+        else if (kind[n] !== PRODUCT) {
+          const up = data[p + 1] - SCORE[1];
+          const side = data[p + 2] - SCORE[2];
+          data[p + 1] = SCORE[1] + up * cos - side * sin;
+          data[p + 2] = SCORE[2] + up * sin + side * cos;
+        }
+      }
+      // The light of the sun runs back.
+      const passed = time - (backFrom + ((backTo - backFrom) * (1 - phase[n])) / 0.8);
+      if (kind[n] !== SUN && kind[n] !== SQUARE && passed > 0 && passed < 0.6) light += 0.7 * smoothstep(0, 0.03, passed) * Math.exp(-passed / 0.12) * (1 - smoothstep(0.4, 0.6, passed));
+      data[s + 1] = Math.min(1.4, light);
+      shown[n] = data[s];
+    }
+    this.activity = (activity / (2 * this.hidden)) * smoothstep(0, 40, activity);
+  }
+
   // ---- The opening ----
 
   /**
@@ -2578,6 +2797,10 @@ export class Galaxy {
     this.front = null; // 0 to 1.25: holds the last wave there, as long as it is set
     this.stampFront = null;
     this.stampOpening = null;
+    // null, or { time, steps }: the network is being forged by sparks. `steps` from
+    // `makeForge` in src/forge.js for the present net, `time` its seconds; any time in any order.
+    this.forge = null;
+    this.stampForge = null;
     this.room = 1; // 0..1: light of the room, its floor and the dust
     // null: everything is there. Else { stars, links, lines, rings, sun }, 0..1
     // each: how much of the network has come into being, one by one in a fixed
@@ -2668,13 +2891,23 @@ export class Galaxy {
 
   // ---- What is shown ----
 
+  /** Lays out a network that is not wanted yet: `setNet` with the same three has less to do then. */
+  prepareNet(shape, layout, links) {
+    if (this.leaving) return;
+    this.spare ??= new Layer(this.gl);
+    if (this.spare.ready === links) return;
+    this.spare.load(shape, layout, links);
+    this.spare.ready = links;
+  }
+
   setNet(shape, layout, links, { time, morph = 0 }) {
     this.update(time);
     const old = this.layer;
     const next = this.leaving ?? this.spare ?? new Layer(this.gl);
     if (next === this.spare) this.spare = null;
     this.leaving = null;
-    next.load(shape, layout, links);
+    if (next.ready !== links) next.load(shape, layout, links);
+    next.ready = null;
 
     // The focus belongs to a star of the old net: let go of it.
     const eased = this.focusEase(time);
@@ -2769,15 +3002,22 @@ export class Galaxy {
 
   update(time) {
     // The numbers in `birth` may change at any time.
-    if ((time === this.stamp && this.birth === null && this.stampBirth === null && this.opening === this.stampOpening && this.front === this.stampFront) || !this.layer) return;
+    if ((time === this.stamp && this.forge === null && this.stampForge === null && this.birth === null && this.stampBirth === null && this.opening === this.stampOpening && this.front === this.stampFront) || !this.layer) return;
     if (this.front !== null) this.layer.hold(this.front, time);
     const eased = this.focusEase(time);
     this.layer.update(time, eased, this.opening, this.birth);
+    if (this.isForging) this.layer.forge(this.forge);
+    else if (this.stampForge !== null) this.layer.infoDirty = true;
     if (this.leaving && !this.leaving.isGone(time)) this.leaving.update(time, eased, null, this.leaving.birthLeft);
     this.stamp = time;
     this.stampOpening = this.opening;
     this.stampFront = this.front;
     this.stampBirth = this.birth;
+    this.stampForge = this.isForging ? this.forge : null;
+  }
+
+  get isForging() {
+    return this.forge !== null && this.layer?.hidden === this.forge.steps.shape.hidden;
   }
 
   /** The star nodes of the present net in the order in which they are born with the present `birth.order`. */
@@ -3011,7 +3251,12 @@ export class Galaxy {
     gl.uniform2f(u.uDepth, this.nearest, this.depth);
     gl.uniform1f(u.uLeaving, layer.role < 0 ? 1 : 0);
     gl.uniform1f(u.uEvolve, layer.blending ? layer.evolved(this.frame.time) : -1);
-    if (u.uWeb) gl.uniform1f(u.uWeb, this.frame.time);
+    const forging = layer === this.layer && this.isForging;
+    if (u.uWeb) gl.uniform1f(u.uWeb, forging ? this.forge.time : this.frame.time);
+    if (u.uStruck && forging) gl.uniform4fv(u.uStruck, this.layer.forgeStruck);
+    if (u.uGlow) gl.uniform1f(u.uGlow, forging ? 1 + (LOOK.forge.glow - 1) * (1 - smoothstep(...FORGE.steps[8].go, this.forge.time)) : 1);
+    if (u.uForge) gl.uniform1f(u.uForge, forging ? 1 : 0);
+    if (u.uBack) gl.uniform1f(u.uBack, forging ? 1 - (0.8 * (this.forge.time - FORGE.back[0])) / (FORGE.back[1] - FORGE.back[0]) : 9);
     gl.uniform3fv(u.uFronts, layer.fronts);
     if (u.uBolted) gl.uniform3fv(u.uBolted, layer.bolted);
     gl.uniform3fv(u.uAges, layer.ages);
@@ -3105,6 +3350,15 @@ export class Galaxy {
         if (w < near) near = w;
         if (w > far) far = w;
       }
+      if (this.isForging) {
+        // Near and far are those of the figure, from whatever side it is seen.
+        const { time: now } = this.forge;
+        const { centre, radius } = figure(now);
+        const middle = -(view[2] * centre[0] + view[6] * centre[1] + view[10] * centre[2] + view[14]);
+        const k = smoothstep(...FORGE.steps[8].go, now);
+        near = middle - radius + (near - middle + radius) * k;
+        far = middle + radius + (far - middle - radius) * k;
+      }
       if (scale !== 1) {
         const middle = -(view[2] * at[0] + view[6] * at[1] + view[10] * at[2] + view[14]);
         near = middle + (near - middle) * scale;
@@ -3126,7 +3380,8 @@ export class Galaxy {
       const layer = i ? this.leaving : this.layer;
       if (!layer || (i && layer.isGone(this.frame.time))) continue;
       if (layer.dirty) layer.collect();
-      if (layer.infoDirty) {
+      if (!i && this.isForging) layer.uploadInfo(layer.forgeInfo);
+      else if (layer.infoDirty) {
         layer.uploadInfo();
         layer.infoDirty = false;
       }
@@ -3174,7 +3429,7 @@ export class Galaxy {
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, LOOK.dust.count);
     }
     if (there) {
-      this.lines('web', 'web', this.webVertices, scene);
+      this.lines('web', this.isForging ? 'forgeWeb' : 'web', this.webVertices, scene);
       this.drawBolts();
       this.drawNodes('nodes', scene);
     }

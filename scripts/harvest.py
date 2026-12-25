@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The winners of a factorial as plain code on main, without a trace of the other switches.
 
-    harvest.py --rules REF --onto REF --strip strip.py --out DIR [--reference TUNE_ENGINE] name,name,...
+    harvest.py --rules REF --onto REF --out DIR [--strip strip.py] [--reference TUNE_ENGINE] name,name,...
 
-strip.py makes switches constant and simplifies what follows from that, but it
+strip.py, beside this script, makes switches constant and simplifies what follows from that, but it
 leaves behind what the losers brought along: helpers, fields, arguments, and
 main's own lines written another way. So this script strips the tree of the
 rules twice, once with every switch off and once with the winners on. What
@@ -827,7 +827,7 @@ def played(exe, on):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("winners"); ap.add_argument("--rules", required=True); ap.add_argument("--onto", default="origin/main")
-    ap.add_argument("--strip", required=True); ap.add_argument("--out", required=True); ap.add_argument("--reference")
+    ap.add_argument("--strip", default=str(Path(__file__).resolve().with_name("strip.py"))); ap.add_argument("--out", required=True); ap.add_argument("--reference")
     ap.add_argument("--always", default="", help="switches that --onto already has as plain code: on in both strips")
     ap.add_argument("--quick", action="store_true", help="skip the optimised build at the end, somebody builds the tree elsewhere anyway")
     ap.add_argument("--lock", help="a lock file (flock) held while it builds, for at most a minute at a time")

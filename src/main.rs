@@ -18,6 +18,7 @@ mod review;
 mod search;
 #[cfg(test)]
 mod slow;
+mod story;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

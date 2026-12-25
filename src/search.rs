@@ -2224,7 +2224,8 @@ impl Worker {
                         _ => 1.0,
                     };
                 }
-                if f_k_fewer() != 0 {
+                // In a period of a fixed number of moves the others left have as few men.
+                if f_k_fewer() != 0 && limits.movestogo.is_none() {
                     share *= match men {
                         23.. => 1.0,
                         19..=22 => 1.2,

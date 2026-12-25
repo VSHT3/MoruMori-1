@@ -1141,8 +1141,8 @@ params! {
     // There the margin grows by half of what the network's number has fallen since two
     // plies before and shrinks by half of what it has risen (up to 30).
     f_v3_slide = 0, 0, 1;
-    // Futility of quiets: only a correction that speaks for the side to move is a
-    // reason to hope, and counts more than three times as much.
+    // Futility of quiets: a correction that speaks for the side to move is a reason to
+    // hope, half as much again as its size, and one that speaks against it not to.
     f_v3_hope = 0, 0, 1;
     // Late moves get more depth for a correction that points across the window, away
     // from where the evaluation stands, and none for one that points along.

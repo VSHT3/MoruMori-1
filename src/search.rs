@@ -3637,7 +3637,7 @@ impl Worker {
                 if quiet {
                     if !in_check && !checks && near && alpha < MATE_IN_MAX {
                         let hope = static_eval + fut_base() + fut_mult() * reach / PLY
-                            + if f_v3_hope() != 0 { 135 * said.max(0) / 64 } else { fut_doubt() * doubt_margin / 64 }
+                            + fut_doubt() * doubt_margin / 64 + 96 * f_v3_hope() * said / 64
                             + fut_trend() * f_x_terms() * slope / 128
                             + fut_men() * f_x_terms() * men(pos) / 8;
                         if hope <= alpha {
@@ -4433,6 +4433,9 @@ impl Worker {
                 let raw = self.evaluate(pos, 0);
                 let correction = self.read_correction(pos, 0, raw);
                 self.stack[SS].static_eval = self.adjusted(pos, raw, correction);
+                self.stack[SS].correction = correction;
+                self.stack[SS].raw_eval = raw;
+                self.stack[SS].known = 0;
                 self.stack[SS].plain_eval = self.stack[SS].static_eval - correction;
             }
         }
@@ -4928,6 +4931,18 @@ mod tests {
 #[cfg(test)]
 mod count_tests {
     use super::*;
+
+    /// The key of `f_v3_heavy` follows rooks and queens and nothing else.
+    #[test]
+    fn the_heavy_key_is_of_rooks_and_queens() {
+        crate::tests::init();
+        let key = |fen: &str| heavy_hash(&Position::from_fen(fen).unwrap());
+        let one = key("r2qk2r/pp3ppp/2n1bn2/8/8/2N1BN2/PP3PPP/R2QK2R w - - 0 1");
+        assert_eq!(one, key("r2q3r/p4kpp/2n2n2/8/2b5/2N1BN2/PP3PKP/R2Q3R b - - 5 9"));
+        assert_ne!(one, key("r2qk1r1/pp3ppp/2n1bn2/8/8/2N1BN2/PP3PPP/R2QK2R w - - 0 1"));
+        assert_ne!(one, key("r3k2r/pp3ppp/2n1bn2/8/8/2N1BN2/PP3PPP/R2QK2R w - - 0 1"));
+        assert_eq!(key("4k3/pp4pp/2n5/8/8/2B5/PP4PP/4K3 w - - 0 1"), 0);
+    }
 
     /// What our own games correct in the evaluation is the same with colours
     /// swapped, turns with the side to move but for the tempo, and stays clear of

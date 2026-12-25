@@ -10637,7 +10637,13 @@ node count unchanged unless noted.
   other tenants says nothing (four CPUs, up to 20% apart).
 - To extend: AMD without AVX-512 is not measured. The layer kernels are at their
   floor; what is left in the network are the bucket changes (3.7%).
-- Verdict: adopted as `speed/four`, not yet in `main`.
+- **The doubt is settled** (2026-12-25, both sides). 3,200 games of `7d88971` against dcd2e3c on the node
+  clock at 10+0.1 read +0.4 +/- 4.9, Ptnml [1, 257, 1080, 261, 1], at 1.021 +/- 0.002 of the
+  speed. A match with the same number of nodes for both, 480 pairs on eight machines with six
+  models of processor, AVX-512 among them, ended one all in every pair, at 1.029 +/- 0.002 of
+  the speed (run 51855987787 in the fork `damiankovac0-pixel/MoruMori-1`). On the search of
+  0.3.2 `scripts/prove.py` finds all lines of 941 searches equal, on ARM and with AVX2.
+- Verdict: adopted, in 0.3.2 after its match against 0.3.1.
 - Code: `b379a48` to `7d88971`. (Two commit messages hold an earlier reading:
   2.3 and 1.2% where the table has 1.8 and 1.1.)
 

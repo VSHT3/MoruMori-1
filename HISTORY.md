@@ -140,6 +140,15 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
 - **Large machines:** up to 1,024 threads, before 512. Where the processors have
   memories of their own, the threads, the hash table and copies of the network are
   spread over them. Not measured: we have no such machine.
+- **Speed:** six exact steps that find the same moves sooner (`7d88971`). They went in
+  after the match against 0.3.1, so its result does not hold them. Proof: 480 pairs
+  of games with equal nodes against the engine without them, on the search of 0.3.1,
+  on eight machines with six models of processor, some with AVX-512. Every pair ended
+  one all, and 2.9 +/- 0.2% more positions were looked at a second (run 51855987787,
+  fork). On the search of this version 941 searches gave the same lines with and
+  without them, on ARM and with AVX2.
+  - Before these steps this version looked at 4.7 +/- 0.2% more positions a second than
+    0.3.1, in the match against it.
 - Network: `pp1024g8es`, as in 0.3.1, trained on 7.17B positions of our own games.
   SHA-256 9f4cb4a0adeda415e49b47befc9d7f0fb01f2170e037045cbdb14af90ef68d40.
 - Bench 1170925.

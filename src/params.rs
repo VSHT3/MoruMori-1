@@ -1840,6 +1840,17 @@ params! {
     // times as much. (Tuning by games had left all three where they are.)
     // (Like idea: Stockfish, Reckless, Coda.)
     f_g3_order_signs = 0, 0, 1;
+    f_c4_late_rising = 0, 0, 1;
+    f_c4_near_line = 0, 0, 1;
+    f_c4_capture_rising = 0, 0, 1;
+    f_c4_known_quiet = 0, 0, 1;
+    f_c4_first_eight = 0, 0, 1;
+    f_c4_good_late = 0, 0, 1;
+    f_c4_late_praised = 0, 0, 1;
+    f_c4_short_near = 0, 0, 1;
+    f_c4_few_below = 0, 0, 1;
+    f_c4_mark_fresh = 0, 0, 1;
+    f_c4_deep_calm = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

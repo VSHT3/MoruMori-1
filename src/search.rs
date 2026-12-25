@@ -1212,6 +1212,22 @@ fn planning() -> bool {
     f_g_plan() | f_g_plan_full() != 0
 }
 
+/// Whether a piece of the opponent hangs: something cheaper of ours attacks it, or
+/// anything does and nothing guards it (`f_c4_known_quiet`).
+#[inline(never)]
+fn attacks_something(pos: &Position) -> bool {
+    let mut turned = *pos;
+    turned.make_null();
+    let danger = Danger::new(&turned);
+    hangs(&turned, danger.by_any, danger.threatened)
+}
+
+/// Whether a rule asks for three facts of a late quiet at once (`Worker::together`).
+#[inline(always)]
+fn combining() -> bool {
+    f_c4_late_praised() | f_c4_short_near() | f_c4_few_below() | f_c4_mark_fresh() | f_c4_deep_calm() != 0
+}
+
 /// The squares a man of side `c` attacks from `sq`, pawns included.
 #[inline(always)]
 fn reach(c: usize, pt: usize, sq: usize, occ: u64) -> u64 {
@@ -3783,7 +3799,28 @@ impl Worker {
                 {
                     margin = full / 2;
                 }
+                // Three facts that say it only together (`f_c4_*`): a lead that would
+                // be too small elsewhere cuts, or one that is large enough does not.
+                if improving && (0..margin).contains(&(eval - beta)) {
+                    if f_c4_late_rising() != 0 && previous.number >= 8 && Danger::new(pos).threatened == 0 {
+                        margin = 0;
+                    }
+                    if f_c4_near_line() != 0 && ply <= 6 && previous.former_pv && trend > 50 {
+                        margin = 0;
+                    }
+                    if f_c4_capture_rising() != 0 && cut_node && tt_move.is_noisy() {
+                        margin = margin.min(full / 8);
+                    }
+                }
+                let two = self.stack[s - 2].mv;
+                let known_quiet = f_c4_known_quiet() != 0
+                    && (full..2 * full).contains(&(eval - beta))
+                    && !two.is_none()
+                    && !two.is_noisy()
+                    && entry.is_some_and(|e| e.bound != BOUND_NONE && e.depth >= depth - 3)
+                    && !attacks_something(pos);
                 if eval - beta >= margin
+                    && !known_quiet
                     && (f_t3_rfp_unexpected() == 0 || cut_node || depth > 1)
                     // A lead that only the correction makes does not cut: the
                     // network itself must reach beta, or the hash table say so.
@@ -4440,6 +4477,12 @@ impl Worker {
         // below alpha, and how far below it lay after the best of them.
         let (mut sank, mut least_fall) = (0, INF);
         let (mut ended, mut asked, mut in_vain) = (0, 0, 0);
+        // Up to three plies from the leaves, quiets past the count that three facts
+        // together speak for: after a quiet move of theirs the first eight that lose
+        // nothing, and those of good history where nothing is in danger.
+        let shallow = depth <= 3 && !in_check;
+        let first_eight = f_c4_first_eight() != 0 && shallow && !previous.mv.is_none() && !previous.mv.is_noisy();
+        let good_late = f_c4_good_late() != 0 && shallow && tt_move.is_none() && !testing && at.danger.threatened == 0;
         let room = few;
 
         self.keys.push(pos.hash);
@@ -4528,14 +4571,23 @@ impl Worker {
             }
             let praised = praised || within && known_deed & (ANSWERS | STRIKES) != 0;
             let more = more || within;
+            // (Asked only past the count: most quiets never come here.)
+            let paired = (first_eight || good_late) && quiet && prunable && ended == 0 && count > few && !praised && best_score > -MATE_IN_MAX;
+            let (mut praised, mut more) = (praised, more);
+            if paired {
+                let eighth = first_eight && static_eval > alpha - 30;
+                let good = good_late && static_eval > alpha && self.quiet_history(pos, mv, &at) > self.lift();
+                praised = eighth && seen <= 8 && pos.see_ge(mv, 0) || good;
+                more |= eighth && seen < 8 || good;
+            }
             if quiet && (barred || count > few && !praised) && prunable && best_score > -MATE_IN_MAX {
                 if !asks || !glances && in_vain >= CALL_TRIES {
                     left_out = true;
                     picker.skip_quiets = if checks_left { count > few && !more } else { ended != 0 || !more };
-                    asked += (checks_left || threats || within) as usize;
+                    asked += (checks_left || threats || within || paired) as usize;
                     continue;
                 }
-                if ended != 0 || threats || within {
+                if ended != 0 || threats || within || paired {
                     asked += 1;
                 } else if !more {
                     ended = LATE;
@@ -5215,6 +5267,35 @@ impl Worker {
                 if spared > 0 {
                     let kept = eff_pv_share() * pv_node as i32 + eff_ttpv_share() * (former_pv && !pv_node) as i32;
                     spared -= spared * kept / 128;
+                }
+                if combining() && quiet && !root {
+                    // A whole ply either way, after the share, as it was counted.
+                    let known = stands > -INF;
+                    let mut together = 0;
+                    // Their move stood fourth or later, we know no answer yet, and
+                    // the histories praise this one.
+                    if f_c4_late_praised() != 0 && previous.number >= 4 && hist > 6000 && tt_move.is_none() {
+                        together -= PLY;
+                    }
+                    // Nothing has reached alpha, but something came near, and this
+                    // move leaves the evaluation beside it.
+                    if f_c4_short_near() != 0 && known && (21..=60).contains(&(alpha - best_score)) && (stands - alpha).abs() <= 25 {
+                        together -= PLY;
+                    }
+                    // Few moves to choose from, and this one is not good enough.
+                    if f_c4_few_below() != 0 && known && picker.stage >= ST_QUIET && picker.list.len < 24 && stands < alpha - 25 {
+                        together += PLY;
+                    }
+                    // Once on the principal variation, and the opponent has just taken
+                    // or moved a pawn: a move to a safe square is no answer to that.
+                    if f_c4_mark_fresh() != 0 && former_pv && !pv_node && pos.halfmove == 0 && at.danger.by_any >> mv.to() & 1 == 0 {
+                        together += PLY;
+                    }
+                    // Far below alpha, with much depth to go, by a piece that nothing drove away.
+                    if f_c4_deep_calm() != 0 && known && depth >= 8 && stands < alpha - 60 && at.danger.by_any >> mv.from() & 1 == 0 {
+                        together += PLY;
+                    }
+                    spared += together.clamp(-PLY, PLY);
                 }
                 if pv_node && !root && f_v_theirs() != 0 {
                     spared += if ply & 1 == 1 { -PLY / 4 } else { PLY / 4 };

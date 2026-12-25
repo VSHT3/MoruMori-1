@@ -2,7 +2,7 @@
 exec(open('cure.py').read()); import pickle,ctypes,sys
 from pairs2 import rd
 W=pickle.load(open('W.pkl','rb')); B_=os.environ.get('PS',''); z=np.load('play%s.npz'%B_); s=Set('pl%s'%B_); N=s.n; y=np.full(N,np.nan); q=np.zeros(N,bool); own=np.full(N,np.nan); la=np.full(N,np.nan); plies=np.zeros(N)
-raw=b''.join(open(f,'rb').read() for f in (['play.out'] if not B_ else ['playb.out','playc.out']) if os.path.exists(f)); o=0; DT=np.dtype([('s','<i2'),('e','<i2'),('men','u1'),('fl','u1'),('d','u1'),('_','u1'),('n','<u4'),('tiny','<u2'),('us','<u2'),('occ','<u8'),('pc','u1',16)])
+raw=b''.join(open(f,'rb').read() for f in {'':['play.out'],'b':['playb.out','playc.out'],'s':['plays.out','playt.out']}[B_] if os.path.exists(f)); o=0; DT=np.dtype([('s','<i2'),('e','<i2'),('men','u1'),('fl','u1'),('d','u1'),('_','u1'),('n','<u4'),('tiny','<u2'),('us','<u2'),('occ','<u8'),('pc','u1',16)])
 while o+8<=len(raw):
     k=int.from_bytes(raw[o+4:o+6],'little'); i=int.from_bytes(raw[o:o+4],'little')
     if o+8+40*k>len(raw): break

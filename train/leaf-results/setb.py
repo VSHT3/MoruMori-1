@@ -1,5 +1,5 @@
 """setb.py: the sealed candidates on set two (PS=b), and the kinds there"""
-src=open('fit2.py').read(); exec(src[:src.index("if __name__=='__main__':")]); E0=[err(L,lot,i) for i in (0,1)]; gl=np.unique(g[lot],return_inverse=True)[1]
+src=open('fit2.py').read(); exec(src[:src.index("\nif __name__=='__main__':")]); E0=[err(L,lot,i) for i in (0,1)]; gl=np.unique(g[lot],return_inverse=True)[1]
 print('candidates, units off the council of four on set two: all | inside a tree')
 for k in ('entries','held','held5','leaf1','leaf1p','prior1','every row','strong'): x=c*(1+Xc@W[k]); print('%-10s %+6.1f +/- %-5.1f | %+6.1f +/- %.1f'%(k,*ci(E0[0]-err(cur(x,lot),lot,0),gl),*ci(E0[1]-err(cur(x,lot),lot,1),gl)),flush=True)
 ph=np.digitize(s.pc,[11,17,25])

@@ -801,31 +801,6 @@ impl Danger {
         self.checks[pt] >> to & 1 != 0
     }
 
-    /// `Position::see_ge` with what is known here: many exchanges need not be
-    /// played out.
-    #[inline]
-    fn see_ge(&self, pos: &Position, mv: Move, threshold: i32) -> bool {
-        let pt = pos.piece_on(mv.from()) % 6;
-        // (What is known here knows nothing of pins, `f_t_see_pin`, or leaves
-        // those pieces out, `f_t_pin_danger`.)
-        if mv.flag() & !CAPTURE == 0 && f_t_see_pin() | f_t_see_pin_now() | f_t_pin_danger() == 0 {
-            let won = if mv.is_capture() { SEE_VALUE[pos.piece_on(mv.to()) % 6] } else { 0 };
-            if won < threshold {
-                return false;
-            }
-            // Nothing hits the target, nor does the move open a line to it.
-            if self.by_any & (bit(mv.from()) | bit(mv.to())) == 0 {
-                return true;
-            }
-            // Something cheaper takes back, and what it takes is too much.
-            const DEAREST_CHEAPER: [i32; 6] = [0, 100, 100, 330, 500, 0];
-            if self.cheaper[pt] >> mv.to() & 1 != 0 && won - threshold - SEE_VALUE[pt] + DEAREST_CHEAPER[pt] < 0 {
-                return false;
-            }
-        }
-        pos.see_ge(mv, threshold)
-    }
-
     /// Value at stake in a quiet move of a piece of type `pt`: won by taking
     /// an attacked piece out of reach of the cheaper attackers, lost, for a
     /// piece not under such attack, by walking into it.
@@ -1526,11 +1501,7 @@ impl Picker {
                     if f_o_urgent() != 0 && self.alarm != 0 && self.alarm & (bit(m.from()) | bit(m.to())) == 0 {
                         least = least.max(1);
                     }
-                    let keeps = match at {
-                        Some(at) => at.danger.see_ge(pos, m, least),
-                        None => pos.see_ge(m, least),
-                    };
-                    if !keeps {
+                    if !pos.see_ge(m, least) {
                         self.list.set(self.bad_end, m);
                         self.bad_end += 1;
                         continue;
@@ -1807,7 +1778,7 @@ impl Worker {
             sum += on(stake > 0, 5721) - 16 * (stake.clamp(-1000, 1000) >> 3) + BY_PIECE[pt];
             18727
         };
-        sum >= CALL_BAR || sum + sound >= CALL_BAR && danger.see_ge(pos, mv, 0)
+        sum >= CALL_BAR || sum + sound >= CALL_BAR && pos.see_ge(mv, 0)
     }
 
 
@@ -3120,7 +3091,7 @@ impl Worker {
                 let here = &*at.insert(self.lookup(pos, ply));
                 self.keys.push(pos.hash);
                 while let Some(mv) = picker.next(pos, self, Some(here)) {
-                    if !pos.is_legal(mv) || !here.danger.see_ge(pos, mv, bar - static_eval) {
+                    if !pos.is_legal(mv) || !pos.see_ge(mv, bar - static_eval) {
                         continue;
                     }
                     let next = self.play(pos, mv, ply);
@@ -3581,7 +3552,7 @@ impl Worker {
                         let point = checks || at.danger.attacks_dearer(pt, mv.to());
                         loss = if point { loss * 2 } else { loss * 3 / 4 };
                     }
-                    if rule == 0 && near && !at.danger.see_ge(pos, mv, -loss) {
+                    if rule == 0 && near && !pos.see_ge(mv, -loss) {
                         rule = LOSES;
                     }
                 } else {
@@ -3622,7 +3593,7 @@ impl Worker {
                     if f_t_doomed() != 0 {
                         least -= at.danger.doomed(pt, mv.from());
                     }
-                    if rule == 0 && near && !at.danger.see_ge(pos, mv, least) {
+                    if rule == 0 && near && !pos.see_ge(mv, least) {
                         rule = LOSING_CAPTURE;
                     }
                 }
@@ -4802,33 +4773,6 @@ mod tests {
 #[cfg(test)]
 mod count_tests {
     use super::*;
-
-    /// What `Danger` answers without playing the exchange out is what the
-    /// exchange gives.
-    #[test]
-    fn quick_exchange_answers_agree() {
-        crate::tests::init();
-        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
-        for _ in 0..200 {
-            let mut pos = Position::startpos();
-            for _ in 0..100 {
-                let legal = pos.legal_moves();
-                if legal.len == 0 {
-                    break;
-                }
-                let danger = Danger::new(&pos);
-                for &m in legal.as_slice() {
-                    for t in (-1000..=1000).step_by(40).chain([-1, 0, 1]) {
-                        assert_eq!(danger.see_ge(&pos, m, t), pos.see_ge(m, t), "{} {t} in {}", m.to_uci(), pos.fen());
-                    }
-                }
-                seed ^= seed << 13;
-                seed ^= seed >> 7;
-                seed ^= seed << 17;
-                pos.make(legal.get(seed as usize % legal.len));
-            }
-        }
-    }
 
     /// What our own games correct in the evaluation is the same with colours
     /// swapped, turns with the side to move but for the tempo, and stays clear of

@@ -279,11 +279,10 @@ fn threats_count_the_exchange() {
 }
 
 /// What `side` gains by the exchange on `to`, where a piece worth `standing`
-/// waits to be taken: the definition itself, one capture at a time. A piece in
-/// `pins` is out of it while the piece named beside it stands.
-fn plain_exchange(pos: &Position, to: usize, occ: u64, side: usize, standing: i32, pins: &[(u64, u64)]) -> i32 {
+/// waits to be taken: the definition itself, one capture at a time. Pieces in
+/// `held` take no part in it, but a king may not take what they guard.
+fn plain_exchange(pos: &Position, to: usize, occ: u64, side: usize, standing: i32, held: u64) -> i32 {
     let attackers = |occ: u64, c: usize| pos.attackers_to(to, occ) & occ & pos.colors[c];
-    let held = pins.iter().filter(|&&(_, by)| occ & by != 0).fold(0, |set, &(piece, _)| set | piece);
     for pt in PAWN..=KING {
         let kind = attackers(occ, side) & pos.pieces[pt] & !held;
         if kind == 0 {
@@ -293,31 +292,32 @@ fn plain_exchange(pos: &Position, to: usize, occ: u64, side: usize, standing: i3
         if pt == KING && attackers(left, side ^ 1) != 0 {
             return 0;
         }
-        return (standing - plain_exchange(pos, to, left, side ^ 1, SEE_VALUE[pt], pins)).max(0);
+        return (standing - plain_exchange(pos, to, left, side ^ 1, SEE_VALUE[pt], held)).max(0);
     }
     0
 }
 
-/// Every piece without which its king would stand in reach of another piece,
-/// and that piece; not if `to` lies on their line, along which it may move.
-/// What stands on `to` is about to be taken and pins nothing.
-fn plain_pins(pos: &Position, to: usize, occ: u64) -> Vec<(u64, u64)> {
-    let mut pins = Vec::new();
-    for piece in (0..64).filter(|&sq| sq != to && occ & bit(sq) != 0) {
+/// Every piece without which its king would stand in reach of another piece: ours
+/// before the move, theirs once the piece has gone from `from` to `to`. Not if
+/// `to` lies on that line, along which a pinned piece may move.
+fn plain_pins(pos: &Position, from: usize, to: usize) -> u64 {
+    let moved = pos.occ() & !bit(from) | bit(to);
+    let mut pins = 0;
+    for piece in (0..64).filter(|&sq| sq != to && moved & bit(sq) != 0) {
         let side = pos.piece_on(piece) / 6;
         let king = pos.king_sq(side);
-        let reach = |occ: u64| pos.attackers_to(king, occ) & occ & pos.colors[side ^ 1] & !bit(to);
-        let by = reach(occ ^ bit(piece)) & !reach(occ);
+        let board = if side == pos.stm { pos.occ() } else { moved };
+        let reach = |occ: u64| pos.attackers_to(king, occ) & occ & pos.colors[side ^ 1];
+        let by = reach(board ^ bit(piece)) & !reach(board);
         if piece != king && by != 0 && attacks::line(king, lsb(by)) & bit(to) == 0 {
-            pins.push((bit(piece), by));
+            pins |= bit(piece);
         }
     }
     pins
 }
 
-/// The same for a whole move, by one of the rules for pinned pieces: what it
-/// wins, less what the other side then does.
-fn plain_see(pos: &Position, mv: Move, rule: u8) -> i32 {
+/// The same for a whole move: what it wins, less what the other side then does.
+fn plain_see(pos: &Position, mv: Move) -> i32 {
     if mv.is_castle() {
         return 0;
     }
@@ -333,43 +333,26 @@ fn plain_see(pos: &Position, mv: Move, rule: u8) -> i32 {
         standing = SEE_VALUE[mv.promo_type()];
         won += standing - SEE_VALUE[PAWN];
     }
-    let mut pins = if rule == PINS_IGNORED { Vec::new() } else { plain_pins(pos, to, occ) };
-    if rule == PINS_LAST {
-        // As if held by the whole board, which never leaves.
-        pins.iter_mut().for_each(|pin| pin.1 = !0);
-    }
-    won - plain_exchange(pos, to, occ, pos.stm ^ 1, standing, &pins)
+    won - plain_exchange(pos, to, occ, pos.stm ^ 1, standing, plain_pins(pos, from, to))
 }
 
 #[test]
 fn static_exchange_matches_plain_recursion() {
     let count = if cfg!(debug_assertions) { 500 } else { 20_000 };
-    // How often the rules for pinned pieces tell moves apart.
-    let (mut pins_matter, mut end_matters) = (0, 0);
     for pos in random_positions(count, 31) {
         for &mv in pos.legal_moves().as_slice() {
-            let values = [PINS_IGNORED, PINS_LAST, PINS_END].map(|rule| plain_see(&pos, mv, rule));
-            pins_matter += (values[0] != values[2]) as usize;
-            end_matters += (values[1] != values[2]) as usize;
-            for (rule, value) in values.into_iter().enumerate() {
-                for threshold in [value - 1, value, value + 1, -3000, -200, 0, 1, 150, 3000] {
-                    let met = match rule as u8 {
-                        PINS_IGNORED => pos.nets::<PINS_IGNORED>(mv, threshold),
-                        PINS_LAST => pos.nets::<PINS_LAST>(mv, threshold),
-                        _ => pos.nets::<PINS_END>(mv, threshold),
-                    };
-                    assert_eq!(
-                        met,
-                        value >= threshold,
-                        "{} in {}: worth {value}, asked for {threshold}, pins by rule {rule}",
-                        mv.to_uci(),
-                        pos.fen()
-                    );
-                }
+            let value = plain_see(&pos, mv);
+            for threshold in [value - 1, value, value + 1, -3000, -200, 0, 1, 150, 3000] {
+                assert_eq!(
+                    pos.see_ge(mv, threshold),
+                    value >= threshold,
+                    "{} in {}: worth {value}, asked for {threshold}",
+                    mv.to_uci(),
+                    pos.fen()
+                );
             }
         }
     }
-    assert!(pins_matter > 0 && (end_matters > 0 || cfg!(debug_assertions)), "{pins_matter}, {end_matters}");
 }
 
 #[test]
@@ -560,10 +543,11 @@ fn mates_before_the_fifty_moves_are_over() {
 /// The side that is lost takes the draw there is: a stalemate, a repetition.
 #[test]
 fn saves_the_draw() {
+    // A draw is worth up to 12 centipawns to the side that is behind.
     // The white king has no move: the rook gives check until it is taken.
-    assert_eq!(search("8/R7/8/8/8/6k1/5q2/7K w - - 0 1", 12).1, 0);
+    assert!(search("8/R7/8/8/8/6k1/5q2/7K w - - 0 1", 12).1.abs() <= 12);
     // A queen checks for ever from e8 and h5; without that White is lost.
-    assert_eq!(search("6k1/6p1/8/7Q/8/8/1q4PP/r5BK w - - 0 1", 9).1, 0);
+    assert!(search("6k1/6p1/8/7Q/8/8/1q4PP/r5BK w - - 0 1", 9).1.abs() <= 12);
 }
 
 /// The same search takes the same nodes, and so does the first of a new

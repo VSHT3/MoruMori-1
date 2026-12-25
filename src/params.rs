@@ -9,6 +9,10 @@
 //! worth a few Elo, about a twentieth of the sensible range. Ranges are wide
 //! on purpose: the tuner clips at them. Entries without a step, like the
 //! `f_*` switches, are not tuned.
+//!
+//! The switches that stand at 1 are the 35 rules (and the fourth tune's terms)
+//! which the first night chose and 0.3.1 has as plain code; the 36th, pins in the
+//! exchange, is plain code here too. They are not drawn in the second night.
 
 #[cfg(feature = "tune")]
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
@@ -365,7 +369,7 @@ params! {
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
     // Quiescence never drops a recapture for futility.
-    f_qs_recapture = 0, 0, 1;
+    f_qs_recapture = 1, 0, 1;
 
     // ----- Undecided ideas of the last days, for the factorial -----
     // The evaluation leans towards what the network said one and two plies
@@ -384,7 +388,7 @@ params! {
     // ... in check, ...
     f_x_lead_check = 0, 0, 1;
     // ... and the more the evaluation lies above beta.
-    f_x_lead_high = 0, 0, 1;
+    f_x_lead_high = 1, 0, 1;
     // Late quiets are spared less for each ply of depth beyond the eighth:
     // by our counts deep nodes reduce them too far.
     f_x_deep = 0, 0, 1;
@@ -405,7 +409,7 @@ params! {
     f_x_see_floor = 0, 0, 1;
     // A hopeless quiet that attacks a dearer piece was put before the others
     // for that: it does not end the quiets behind it.
-    f_x_fut_attack = 0, 0, 1;
+    f_x_fut_attack = 1, 0, 1;
     // Full window: a late move that takes the line over is judged half a ply deeper,
     f_x_line_taken = 0, 0, 1;
     // a hash move that stood alone and was extended gets a quarter ply less,
@@ -426,22 +430,22 @@ params! {
     // Half a ply less while the best of four or more moves is far below alpha.
     f_r_far_best = 0, 0, 1;
     // Half a ply back for the second late quiet of a plan that improves.
-    f_r_two_late = 0, 0, 1;
+    f_r_two_late = 1, 0, 1;
     // A ply less for a quiet that undoes the side's last move without need.
-    f_r_back = 0, 0, 1;
+    f_r_back = 1, 0, 1;
     // Root: a ply back for a move that took a sixteenth of the nodes so far.
     f_r_contested = 0, 0, 1;
     // Root: a ply back for late moves once the iteration has failed low.
     f_r_rescue = 0, 0, 1;
     // Second look a ply shallower if the evaluation had promised its success.
-    f_r_expected = 0, 0, 1;
+    f_r_expected = 1, 0, 1;
     // Second look in two steps if three or more plies are to be made up.
     f_r_halfway = 0, 0, 1;
     // ----- Rules on trial: what is left out -----
     // Reverse futility asks more lead while something cheaper attacks a piece of ours.
     f_c_rfp_hang = 0, 0, 1;
     // No reverse futility where only the correction lifts the evaluation to beta.
-    f_c_rfp_raw = 0, 0, 1;
+    f_c_rfp_raw = 1, 0, 1;
     // Near the leaves less lead is asked if a pawn can take the piece that just moved.
     f_c_rfp_pawn = 0, 0, 1;
     // Near the leaves a hash score far below alpha, a little too shallow, is believed.
@@ -453,15 +457,15 @@ params! {
     // ProbCut also where all moves should fail but the evaluation reaches beta.
     f_c_prob_all = 0, 0, 1;
     // Captures searched before do not use up the count of late quiets.
-    f_c_count_quiets = 0, 0, 1;
+    f_c_count_quiets = 1, 0, 1;
     // In check the count is not lowered for a falling evaluation: none is known.
-    f_c_count_check = 0, 0, 1;
+    f_c_count_check = 1, 0, 1;
     // Near the leaves losing captures with a bad history count as late moves too.
     f_c_late_capture = 0, 0, 1;
     // Near the leaves less bad history is enough where the three nearest tables agree.
     f_c_hist_agree = 0, 0, 1;
     // A piece that something cheaper attacks may lose more in a quiet's exchange test.
-    f_c_see_lost = 0, 0, 1;
+    f_c_see_lost = 1, 0, 1;
     // ----- Rules under trial: order of moves, lessons of the histories -----
     // A piece attacked and guarded by nothing goes to a square out of reach
     // earlier: the threat bonus today sees only cheaper attackers.
@@ -485,10 +489,10 @@ params! {
     f_o_block = 0, 0, 1;
     // While a cheaper piece attacks one of ours, mere exchanges elsewhere wait
     // until after the quiets: they leave that piece hanging.
-    f_o_urgent = 0, 0, 1;
+    f_o_urgent = 1, 0, 1;
     // A quiet that failed at more nodes than the cutting move took is blamed
     // half as much again, a cheaper one a quarter less: order is to save nodes.
-    f_o_costly = 0, 0, 1;
+    f_o_costly = 1, 0, 1;
     // A cutoff by a draw score teaches no move: it hangs on the path to the
     // node, not on the move.
     f_o_drawn = 0, 0, 1;
@@ -508,7 +512,7 @@ params! {
     // Exact scores teach the correction tables as if from twice the depth.
     f_n_corr_exact = 0, 0, 1;
     // A hash score from quiescence moves the evaluation only half the way.
-    f_n_half_trust = 0, 0, 1;
+    f_n_half_trust = 1, 0, 1;
     // A variation node with a known exact score is searched a ply shallower.
     f_n_known_pv = 0, 0, 1;
     // A null move that beats beta hands up half of its lead.
@@ -520,9 +524,6 @@ params! {
     // Quiet root moves are ordered by the effort they took before.
     f_n_root_effort = 0, 0, 1;
     // ----- Captures and quiescence: switches of the factorial -----
-    // Exchanges: a pinned piece neither defends nor takes back. (Written anew after
-    // the first night: a few exchanges are answered otherwise than there.)
-    f_t_see_pin = 0, 0, 1;
     // With several pieces under attack by cheaper ones, a capture by one of
     // them may lose it.
     f_t_doomed = 0, 0, 1;
@@ -535,11 +536,11 @@ params! {
     // Quiescence: standing pat is worth less while a pawn attacks a piece.
     f_t_bite = 0, 0, 1;
     // Quiescence: a real search's hash score close to the window settles it.
-    f_t_near_hash = 0, 0, 1;
+    f_t_near_hash = 1, 0, 1;
     // Quiescence: behind alpha the whole exchange must close the gap.
     f_t_net_gain = 0, 0, 1;
     // Quiescence: one quiet check, after a quiet move, once on a path.
-    f_t_check = 0, 0, 1;
+    f_t_check = 1, 0, 1;
     // Quiescence: a safe pawn step to the seventh rank.
     f_t_push7 = 0, 0, 1;
     // Quiescence: a capture that cuts after another failed teaches the history.
@@ -565,7 +566,7 @@ params! {
     f_l_break = 0, 0, 1;
     // A ply back for the first eight replies to the best root move: the
     // refutation of the move we are about to play is worth the most.
-    f_l_refute = 0, 0, 1;
+    f_l_refute = 1, 0, 1;
     // Half a ply back in the null-window nodes of the first two plies.
     f_l_near_root = 0, 0, 1;
     // Half a ply back at deep nodes whose evaluation is within 20 of alpha.
@@ -579,11 +580,11 @@ params! {
     f_l_multi_soft = 0, 0, 1;
     // A quiet at the last ply that beats alpha by at most 20 in quiescence is
     // asked again with a ply: quiescence sees no quiet answer.
-    f_l_confirm = 0, 0, 1;
+    f_l_confirm = 1, 0, 1;
     // ----- Ideas from papers and from other games (area s) -----
     // Late quiets that do nothing about the threat a failed null move showed
     // are looked at half a ply less: the reply is known already.
-    f_s_threat = 0, 0, 1;
+    f_s_threat = 1, 0, 1;
     // With three or more pairs of pawns locked, the lead fades twice as fast
     // as the fifty-move counter runs: a fortress shows by nothing happening.
     f_s_locked = 0, 0, 1;
@@ -592,7 +593,7 @@ params! {
     f_s_trade = 0, 0, 1;
     // A draw is worth a little less to the side the root score favours: its
     // lead is a fact about the game that one line's evaluation can miss.
-    f_s_draw = 0, 0, 1;
+    f_s_draw = 1, 0, 1;
     // Both sides have a passed pawn and few pieces: its steps are spared a ply
     // less, as one tempo decides such a race and the evaluation cannot count it.
     f_s_race = 0, 0, 1;
@@ -610,7 +611,7 @@ params! {
     f_s_children = 0, 0, 1;
     // A late quiet that no cutoff ever touched after these last two moves gets
     // half a ply less: a zero there means never seen, not half good.
-    f_s_unseen = 0, 0, 1;
+    f_s_unseen = 1, 0, 1;
     // Where there are fewer than 24 moves a late one is spared up to half a
     // ply more: the tenth of twelve is worse than the tenth of forty.
     f_s_choices = 0, 0, 1;
@@ -644,7 +645,7 @@ params! {
     f_p_evasion = 0, 0, 1;
     // A quarter fewer late quiets, but those with a good history do not count
     // as late before twice that number.
-    f_p_count_good = 0, 0, 1;
+    f_p_count_good = 1, 0, 1;
     // A failed node keeps the move that came closest, to be tried first; as it
     // is only a hint, the node is still searched as one without a hash move.
     f_p_closest = 0, 0, 1;
@@ -653,7 +654,7 @@ params! {
     f_p_offer = 0, 0, 1;
     // ----- Rules on trial by their absence: at 1 the old rule is off -----
     // Without the killer move: the histories may know by now what it knows.
-    f_z_killer = 0, 0, 1;
+    f_z_killer = 1, 0, 1;
     // Without the history by pawn structure: ordering hardly needs it (counted).
     f_z_pawn_hist = 0, 0, 1;
     // The move two plies back speaks for the one four plies back too.
@@ -661,7 +662,7 @@ params! {
     // Without the history of the first plies, never shown to help.
     f_z_low = 0, 0, 1;
     // A cutoff from the hash table teaches nothing: it was taught when searched.
-    f_z_hash_lesson = 0, 0, 1;
+    f_z_hash_lesson = 1, 0, 1;
     // Without the lesson for a quiet move that nothing answers, our youngest.
     f_z_upset = 0, 0, 1;
     // The correction by minor pieces is not read: that by all pieces covers it.
@@ -673,12 +674,12 @@ params! {
     // ... and gives late moves no depth. (Both together were tried once.)
     f_z_doubt_depth = 0, 0, 1;
     // Only whether the evaluation rises counts for depth, not how much.
-    f_z_trend = 0, 0, 1;
+    f_z_trend = 1, 0, 1;
     // The hash score of the position after a move does not change the depth of
     // its first look: the evaluation there already does.
     f_z_child = 0, 0, 1;
     // Quiets past the sixteenth are judged by their own facts like the others.
-    f_z_last = 0, 0, 1;
+    f_z_last = 1, 0, 1;
     // An expected cut node without a hash move is made shallower as a whole,
     // not its late moves once more, ...
     f_z_cut_blind = 0, 0, 1;
@@ -689,13 +690,13 @@ params! {
     // Fractions of a ply are rounded, not drawn by lot. (Not where a rule shifts a
     // first or a main-line move by less than half a ply: in the first night seven
     // such rules did nothing beside this one.)
-    f_z_round = 0, 0, 1;
+    f_z_round = 1, 0, 1;
     // No ply more or less for a node because its move was spared much.
     f_z_hindsight = 0, 0, 1;
     // Without razoring: futility leaves the same quiets out move by move.
-    f_z_razor = 0, 0, 1;
+    f_z_razor = 1, 0, 1;
     // A hash score from too little depth never cuts, however far above beta.
-    f_z_hash_far = 0, 0, 1;
+    f_z_hash_far = 1, 0, 1;
     // Whether a capture is left out for what it loses no longer depends on its
     // history. (Whether it waits behind the quiets still does.)
     f_z_see_hist = 0, 0, 1;
@@ -709,10 +710,10 @@ params! {
     // Late in a line without any capture or pawn move since the root, one more
     // quiet piece move is searched half a ply less: such positions are mostly
     // reached by a shorter way as well.
-    f_d_idle_line = 0, 0, 1;
+    f_d_idle_line = 1, 0, 1;
     // The step of a pawn past the middle whose way to promotion is empty and
     // attacked nowhere is spared a ply less; one searched in full stays so.
-    f_d_free_road = 0, 0, 1;
+    f_d_free_road = 1, 0, 1;
     // A side that can only move its king may have to spoil its position, so
     // being ahead is no reason to leave the node early.
     f_d_only_king = 0, 0, 1;
@@ -721,10 +722,10 @@ params! {
     f_v_confirm = 0, 0, 1;
     // In check at the end of the main line all evasions are tried, not two
     // moves and no more quiets: the score found there is what the root reports.
-    f_v_evade = 0, 0, 1;
+    f_v_evade = 1, 0, 1;
     // The second and third move of a main-line node are never left out
     // unsearched: they are the first rivals of the line.
-    f_v_rival = 0, 0, 1;
+    f_v_rival = 1, 0, 1;
     // Along the main line the opponent's other moves are looked at a quarter
     // ply deeper and ours a quarter less: a reply missed there makes us play
     // the losing move, a better move of ours missed there only hides a gain.
@@ -741,7 +742,7 @@ params! {
     // The next two moves of each side on the last main line are its plan: where
     // they are quiet and can be played, they are spared half a ply less, also in
     // the first iterations of the search after the next move.
-    f_g_plan = 0, 0, 1;
+    f_g_plan = 1, 0, 1;
     // The first lesson an empty history entry gets counts double: it stands
     // against entries that were taught all game long.
     f_g_new = 0, 0, 1;
@@ -756,7 +757,7 @@ params! {
     // theirs attacked, quiescence answers.
     f_rqs_idle = 0, 0, 1;
     // In check, no quiet evasion once one move was tried (else: two).
-    f_rqs_evade = 0, 0, 1;
+    f_rqs_evade = 1, 0, 1;
     // The last result of a node, not the path to it, says whether it should cut.
     f_rhash_type = 0, 0, 1;
     // A node without a hash move asks the table where its moves lead.
@@ -764,7 +765,7 @@ params! {
     // Of two depths to draw from, the one the table has answered is taken.
     f_rhash_draw = 0, 0, 1;
     // A cut by the null move is told to the table, at the depth it was tested.
-    f_rhash_null = 0, 0, 1;
+    f_rhash_null = 1, 0, 1;
     // A move to a position known to be good for us is not searched reduced,
     // whatever else speaks against it. (In the first night later rules could
     // still reduce it; alone it searches the same tree as then.)
@@ -812,7 +813,7 @@ params! {
     f_y_called = 0, 0, 1;
     // The 25 weights of the fourth tune, for facts that the decisions did not
     // ask for (their values stand above): all of them together, or none.
-    f_x_terms = 0, 0, 1;
+    f_x_terms = 1, 0, 1;
     // ----- The second night: rules of the first whose code missed its sentence.
     // Each stands beside its first form (which it silences) under its own name.
     // Drawn scores teach the correction tables nothing. (`f_n_corr_draw` of the
@@ -961,7 +962,7 @@ params! {
     f_c_take_back = 0, 0, 1;
     // No killer move, and the quiet that cut is taught a quarter more instead.
     f_z_killer_taught = 0, 0, 1;
-    // Exchanges know pins (`f_t_see_pin`); here the maps of attacks do: a pinned
+    // Exchanges know pins (`Position::held_back`); here the maps of attacks do: a pinned
     // piece of the opponent threatens nothing.
     // (Like idea: Stockfish, Cinder.)
     f_t_pin_danger = 0, 0, 1;
@@ -1025,9 +1026,6 @@ params! {
     f_l_flee_new = 0, 0, 1;
     // As `f_t_check`, but only after a quiet move, not after a null move too.
     f_t_check_quiet = 0, 0, 1;
-    // As `f_t_see_pin`, and a man is free again once the piece that pinned it has
-    // captured in the exchange.
-    f_t_see_pin_now = 0, 0, 1;
     // OLD RULES OFF, both at once: an expected cut node without a hash move is
     // neither shallower as a whole nor in its late moves.
     f_z_blind_both = 0, 0, 1;

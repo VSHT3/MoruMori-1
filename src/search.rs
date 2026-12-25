@@ -170,6 +170,19 @@ fn lean(swing: i32, trend: i32) -> i32 {
     (one * swing.clamp(-LIMIT, LIMIT) + two * trend.clamp(-LIMIT, LIMIT)) / 128
 }
 
+/// `f_t3_beyond`: what a position is worth whose evaluation `own` the hash
+/// score contradicts (`sharp`): more than "at least", less than "at most".
+#[inline(always)]
+fn beyond(own: i32, sharp: i32, entry: Option<TTEntry>) -> i32 {
+    let gap = sharp - own;
+    match entry {
+        Some(e) if sharp.abs() >= MATE_IN_MAX || e.depth == 0 => sharp,
+        Some(e) if e.bound == BOUND_LOWER => sharp + (gap / 2).min(40),
+        Some(e) if e.bound == BOUND_UPPER && e.depth >= 3 => sharp + (gap / 4).max(-40),
+        _ => sharp,
+    }
+}
+
 #[inline(always)]
 fn men(pos: &Position) -> i32 {
     pos.occ().count_ones() as i32 - MEN
@@ -468,6 +481,8 @@ pub struct Worker {
     root_depth: i32,
     /// This iteration has failed low at the root (kept for `f_r_rescue`).
     root_fell: bool,
+    /// The last iteration ended with a fail high (`f_t3_high_enough`).
+    cut_short: bool,
     /// What a draw is worth to the side to move at the root (`f_s_draw`).
     draw: i32,
     /// How first looks at each kind of late move have fared (`f_s_self`).
@@ -1621,6 +1636,7 @@ impl Worker {
             seldepth: 0,
             root_depth: 0,
             root_fell: false,
+            cut_short: false,
             draw: 0,
             looks: Looks::new(),
             settled: 0,
@@ -1899,9 +1915,10 @@ impl Worker {
     #[inline(always)]
     fn correction(&self, pos: &Position, ply: usize) -> i32 {
         let [p, w, b, m, l, f] = self.corr_slots(pos, ply).map(|i| hist_entry(&self.hist.corr, i));
-        let minor = m * corr_minor() * (1 - f_z_corr_minor());
+        let minor = m * corr_minor() * (1 - f_z_corr_minor()) * (1 + 2 * f_t3_corr_minor());
         let four = f * corr_moves4() * (1 - f_z_corr_four()) * (2 + f_x_corr_four_more()) / 2;
-        (p * corr_pawn() + (w + b) * corr_nonpawn() + minor + l * corr_moves() + four) / 256 / CORR_GRAIN
+        let sum = (p * corr_pawn() + (w + b) * corr_nonpawn() + minor + l * corr_moves() + four) / 256 / CORR_GRAIN;
+        if f_t3_corr_far() != 0 { sum + (sum - sum.clamp(-45, 45)) / 2 } else { sum }
     }
 
     /// Static evaluation as the search uses it: faded as the fifty-move
@@ -2267,7 +2284,22 @@ impl Worker {
             // A real search that came this close to an answer is nearer the
             // truth than quiescence, which is wrong most often near the window.
             let nearing = f_t_near_hash() | f_t_near_wide() | f_t_near_far() | f_t_near_shallow() != 0;
-            if nearing && !pv_node && pos.halfmove < 90 && e.depth >= 2 - f_t_near_shallow() && e.score.abs() < MATE_IN_MAX {
+            if f_t3_near_sides() != 0 {
+                if !pv_node && pos.halfmove < 90 && e.depth >= 1 && e.score.abs() < MATE_IN_MAX {
+                    let near = if e.depth < 7 { 10 } else { 20 };
+                    if e.bound == BOUND_LOWER && e.score + near >= beta {
+                        return beta;
+                    }
+                    // (In check no evaluation says anything.)
+                    if e.bound == BOUND_UPPER
+                        && e.depth >= 2
+                        && e.score - near <= alpha
+                        && (e.depth >= 7 || e.eval == NO_SCORE || self.adjusted(pos, e.eval, self.correction(pos, ply)) < beta)
+                    {
+                        return alpha;
+                    }
+                }
+            } else if nearing && !pv_node && pos.halfmove < 90 && e.depth >= 2 - f_t_near_shallow() && e.score.abs() < MATE_IN_MAX {
                 let near = if f_t_near_far() != 0 {
                     40
                 } else if f_t_near_wide() != 0 {
@@ -2306,6 +2338,19 @@ impl Worker {
             let trend = if two == NO_SCORE { 0 } else { own_eval - two };
             static_eval = own_eval - lean(swing, trend);
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
+            let up = &self.stack[ply + SS - 1];
+            if f_t3_pat_place() != 0
+                && !pv_node
+                && up.number > if up.mv.is_noisy() { 4 } else { 1 }
+                && !up.mv.is_none()
+                && (beta - if up.number > 4 && !up.mv.is_noisy() { 20 } else { 10 }..beta).contains(&best)
+                && beta.abs() < MATE_IN_MAX
+            {
+                if entry.is_none() {
+                    self.sh.tt.store(pos.table_key(), Move::NONE, NO_SCORE, raw_eval, 0, BOUND_NONE, former_pv, ply);
+                }
+                return beta;
+            }
             // Standing still while a pawn attacks a piece costs a move to save
             // it: the evaluation alone is worth less then.
             if f_t_bite() != 0
@@ -2402,6 +2447,10 @@ impl Worker {
                 }
             }
             let next = self.play(pos, mv, ply);
+            // Only a move of the search has a place that says something.
+            if f_t3_pat_place() != 0 {
+                self.stack[ply + SS].number = 0;
+            }
             tried += 1;
             if f_t_learn() != 0 && tried == 1 {
                 first_tried = mv;
@@ -2735,7 +2784,13 @@ impl Worker {
             // A score that only quiescence stands behind moves the estimate
             // half the way: it saw captures alone.
             let half = f_n_half_trust() != 0 && sharp.abs() < MATE_IN_MAX && entry.is_some_and(|e| e.depth == 0);
-            if half { (own + sharp) / 2 } else { sharp }
+            if half {
+                (own + sharp) / 2
+            } else if f_t3_beyond() != 0 {
+                beyond(own, sharp, entry)
+            } else {
+                sharp
+            }
         };
         let (raw_eval, static_eval, eval);
         let mut doubt = 0;
@@ -2893,6 +2948,9 @@ impl Worker {
                     margin += rfp_hung() * f_x_terms() * Danger::new(pos).threatened.count_ones().min(2) as i32;
                 }
                 let mut margin = margin.max(depth * 4);
+                if f_t3_rfp_expected() != 0 && cut_node && previous.number > 1 && raw_eval >= beta {
+                    margin = margin * 5 / 8;
+                }
                 // Near the leaves a smaller lead is enough where nothing cheaper
                 // attacks a piece of ours, and a larger one is asked elsewhere.
                 // (`f_c_rfp_hang` asks for the larger one itself.)
@@ -2904,6 +2962,7 @@ impl Worker {
                     };
                 }
                 if eval - beta >= margin
+                    && (f_t3_rfp_unexpected() == 0 || cut_node || depth > 1)
                     // A lead that only the correction makes does not cut: the
                     // network itself must reach beta, or the hash table say so.
                     && (f_c_rfp_raw() == 0 || eval != static_eval || raw_eval >= beta)
@@ -3040,6 +3099,7 @@ impl Worker {
                 // A small lead is what one quiet threat costs, and the search
                 // after the null move is too shallow to see that threat.
                 && (f_l_null_thin() == 0 || depth < 7 || eval >= beta + 30)
+                && (f_t3_null_raw() == 0 || depth < 9 || raw_eval >= beta)
                 && static_eval
                     >= beta - nmp_margin_depth() * depth + nmp_margin_base() - nmp_trend() * f_x_terms() * (slope - RISE) / 128
                         + nmp_doubt() * f_x_terms() * (doubt - DOUBT) / 64
@@ -3330,6 +3390,8 @@ impl Worker {
         let promised = f_r_fell() | f_r_fell_move() != 0
             && !former_pv
             && entry.is_some_and(|e| e.bound & BOUND_LOWER != 0 && e.score > alpha && (f_r_fell_move() == 0 || !e.mv.is_none()));
+        // The reply that refuted the last late quiet, and how many running.
+        let mut refuter = (Move::NONE, 0);
         // First looks that beat alpha here and were taken back by the second.
         let mut alarms = 0;
         // The piece of ours whose capture refuted an earlier move, as a bit.
@@ -3428,6 +3490,12 @@ impl Worker {
         let behind = if in_check { 0 } else { (alpha - static_eval).clamp(-256, 256) };
         let risk = 128 + see_behind() * f_x_terms() * behind / 256;
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
+        // What a quiet may hope for beside that, by whether the table knows the node.
+        let acquainted = if !pv_node && entry.is_some_and(|e| e.bound != BOUND_NONE && e.depth > 0) {
+            -60 * f_t3_hope_known()
+        } else {
+            0
+        };
         // A move that a rule leaves out is searched all the same if what is
         // known of it says so (`called_back`): the rule that ended the quiets,
         // how many of those after it were asked, and how many in a row in vain.
@@ -3549,7 +3617,7 @@ impl Worker {
                 let near = reach <= prune_depth() * PLY;
                 if quiet {
                     if !in_check && !checks && near && alpha < MATE_IN_MAX {
-                        let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt_margin / 64
+                        let hope = static_eval + acquainted + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt_margin / 64
                             + fut_trend() * f_x_terms() * slope / 128
                             + fut_men() * f_x_terms() * men(pos) / 8;
                         if hope <= alpha {
@@ -3741,6 +3809,10 @@ impl Worker {
                     // The evaluation of the position after the move: the
                     // child needs it anyway, so it is only asked for early.
                     let (after, child) = self.evaluate_after(&next, ply);
+                    let after = match child {
+                        Some(e) if f_t3_after_hash() != 0 && e.depth > 0 => -e.sharpen(-after),
+                        _ => after,
+                    };
                     if alpha.abs() < MATE_IN_MAX {
                         stands = after;
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
@@ -3789,6 +3861,14 @@ impl Worker {
                 // (By now the quiets are in the list too.)
                 if f_s_choices() != 0 && !in_check && picker.stage >= ST_QUIET {
                     spared += (32 * (24 - picker.list.len as i32)).clamp(0, PLY / 2);
+                }
+                let likened = f_t3_same_reply() | f_t3_broken_reply() != 0 && quiet && !pv_node && !next.in_check();
+                if likened && refuter.1 > 0 {
+                    if !next.is_pseudo_legal(refuter.0) || !next.is_legal(refuter.0) {
+                        spared -= PLY / 2 * f_t3_broken_reply();
+                    } else {
+                        spared += PLY / 2 * f_t3_same_reply() * (refuter.1 - 1).min(2);
+                    }
                 }
                 if promised && raised == 0 {
                     spared -= PLY / 2;
@@ -3927,8 +4007,30 @@ impl Worker {
                     // Whatever stands there after the search is the reply.
                     self.stack[s + 1].mv = Move::NONE;
                 }
-                score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
+                let lost = f_t3_known_lost() != 0
+                    && !pv_node
+                    && known.is_some_and(|e| {
+                        e.bound & BOUND_LOWER != 0
+                            && e.depth > 0
+                            && -e.score + 50 + 10 * (d - e.depth).max(0) <= alpha
+                            && e.score < MATE_IN_MAX
+                            && next.halfmove < 90
+                    })
+                    // (A draw at hand may be worth more.)
+                    && (-self.drawn(ply + 1) <= alpha || !self.is_draw(&next, ply + 1));
+                score = if lost {
+                    -known.unwrap().score
+                } else {
+                    -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true)
+                };
                 self.stack[s].spared = 0;
+                if likened
+                    && score <= alpha
+                    && let Some(e) = self.probe(&next, ply + 1)
+                    && !e.mv.is_none()
+                {
+                    refuter = (e.mv, if e.mv == refuter.0 { refuter.1 + 1 } else { 1 });
+                }
                 if f_s_self() != 0 && !self.stopped {
                     self.looks.note(place, kind, d, score > alpha);
                 }
@@ -4346,6 +4448,10 @@ impl Worker {
         }
         let mut reduction = 0;
         self.root_fell = false;
+        // The last line, whose first moves a move that is not looked at again keeps.
+        let cut_short = std::mem::take(&mut self.cut_short);
+        let high_enough = f_t3_high_enough() != 0 && depth >= 7 && self.barred.is_empty() && !cut_short;
+        let line = if high_enough { self.pv[..self.pv_len[0]].to_vec() } else { Vec::new() };
         loop {
             let v = self.search(pos, alpha, beta, (depth - reduction).max(1), 0, false);
             if self.stopped {
@@ -4359,6 +4465,15 @@ impl Worker {
                 alpha = (v - delta).max(-INF);
                 self.root_fell = true;
                 reduction = 0;
+            } else if high_enough && v >= beta && !self.root_fell && self.root_best == first && v < MATE_IN_MAX {
+                if self.pv_len[0] < line.len() && line[0] == first {
+                    self.pv[..line.len()].copy_from_slice(&line);
+                    self.pv_len[0] = line.len();
+                    self.root_pv.clone_from(&line);
+                }
+                self.calm += 1;
+                self.cut_short = true;
+                return v;
             } else if v >= beta {
                 beta = (v + delta).min(INF);
                 reduction = (reduction + 1).min(if f_rroot_deep() != 0 { 0 } else { 3 });
@@ -4489,6 +4604,7 @@ impl Worker {
         }
         self.displaced = Move::NONE;
         self.calm = 0;
+        self.cut_short = false;
         self.root_pv.clear();
         self.held = None;
         self.wdl_men = limits.show_wdl.then(|| pos.occ().count_ones());

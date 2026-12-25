@@ -1094,6 +1094,70 @@ params! {
     // where games are played to their end.
     // (Like idea: Reckless, PlentyChess, Alexandria.)
     f_r2_mated_beta = 0, 0, 1;
+    // ----- The third round: how far to believe what is known already -----
+    // Counted on 170 of our own games at 100,000 nodes a move (standing pat: 179 at
+    // 40,000): at each place a search three plies deeper with an empty table was
+    // the judge. "Loss" is winning chance, in points, where the verdict was wrong.
+    // A hash bound that contradicts the evaluation is only a bound: the truth lies
+    // beyond it, 1.4 to 2.2 times as far from the evaluation as "at least" says and
+    // 1.1 to 1.8 times as far as "at most" from three plies on. The node's estimate
+    // goes half as far again, for "at most" a quarter.
+    f_t3_beyond = 0, 0, 1;
+    // `f_t_near_hash` by side and depth. "At least" just below beta holds from one
+    // ply on, and from seven within 20. "At most" just above alpha, against an
+    // evaluation that reaches beta, loses more than quiescence does (2.1 against
+    // 1.4) and settles nothing below seven plies.
+    f_t3_near_sides = 0, 0, 1;
+    // A quiet leaf up to 10 below beta (20 from the fifth move on) cuts by standing
+    // pat where the quiet move into it was not the first of its list; where a
+    // capture was, from the fifth on. Two in three are worth beta, quiescence says
+    // so of one in three: loss 2.7, so 1.7 (difference 1.0 +/- 0.2).
+    f_t3_pat_place = 0, 0, 1;
+    // A pair. Reverse futility asks five eighths of the lead where parent, network
+    // and place agree (cut expected, the network alone at beta, not the first move
+    // of its list): in 1,500 such nodes the search said the same but for 1%, ...
+    // (Like idea, as far as the expected cut goes: Stockfish.)
+    f_t3_rfp_expected = 0, 0, 1;
+    // ... and none is tried at the last ply where no cut is expected: a third of
+    // those was wrong whatever the lead, of the others one in fifty.
+    f_t3_rfp_unexpected = 0, 0, 1;
+    // From depth 9 on no null move where the network itself lies below beta and
+    // only corrections or a hash score reach it: 80% of those fail (others: 38%),
+    // and of those that cut 12 to 34% are wrong (others: 1 to 3%).
+    f_t3_null_raw = 0, 0, 1;
+    // A late move into a position that the table holds as worth 50 less than
+    // alpha, and 10 more for each ply it knows too little, fails without a look:
+    // of 2,700 such looks (one in nine) one in 150 beat alpha.
+    f_t3_known_lost = 0, 0, 1;
+    // Hopeless quiets: where the table holds a result of a ply or more on this
+    // position, 60 more is asked. Of 3,400 quiets there that could hope for up to 60
+    // above alpha 1 in 5,000 beat it by weight; at unknown nodes 1 in 55.
+    f_t3_hope_known = 0, 0, 1;
+    // The evaluation after a late move, which says how deep it is looked at, is
+    // sharpened by the hash bound of that position: it then foretells the
+    // judge's verdict 5% better and that of the look 6%.
+    f_t3_after_hash = 0, 0, 1;
+    // Corrections past 45 centipawns count half as much again beyond that: the
+    // tables end at their limits, and at 72 they were 20 +/- 5 too small, at 118
+    // 33 +/- 6 and 43 +/- 8 (leaves, nodes); below 45 at most 8.
+    f_t3_corr_far = 0, 0, 1;
+    // The table by minor pieces and kings is read three times as strongly: beside
+    // the others it said 2.2 +/- 0.5 times too little, all others about enough.
+    f_t3_corr_minor = 0, 0, 1;
+    // From depth 7 on the best move that beats the window at the root ends the
+    // iteration, though not two running, or the others fall behind: looking again
+    // took 6.0% of all nodes, found the score 0.8 higher and another move once in
+    // 62 times (149,000 iterations).
+    f_t3_high_enough = 0, 0, 1;
+    // A pair, from the result of the sibling (the old "method of analogies"): how
+    // often a late quiet's first look beats alpha, against others at the same depth
+    // and place with as good an evaluation. Is the reply that refuted the last two
+    // still legal after it, 0.64 times as often, the last three and more 0.38
+    // times: half a ply less, a whole one, ...
+    f_t3_same_reply = 0, 0, 1;
+    // ... and 1.18 times as often where the move no longer allows the reply that
+    // refuted the last: half a ply back.
+    f_t3_broken_reply = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

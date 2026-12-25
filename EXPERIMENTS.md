@@ -4587,7 +4587,7 @@ none is left there under its old name.
   it. On paper, 2,040 sides replayed and counted in two ways, it costs 0.1 and 0.8 +/- 0.6 Elo at
   60+0.6, 0.2 and 1.0 +/- 0.6 at 10+0.1; two increments in hand 0.1 and 1.3. At 180+0 the clock runs
   out for 4 sides of them, for 22 without the reserve and for 15 without the plan. The match of
-  0.3.2 against 0.3.1 is its first.
+  0.3.2 against 0.3.1 plays with it.
 - **Beside other clock rules** it read **-0.5 +/- 3.0**: a factorial of 16 clock switches at 10+0.1 on
   the real clock, book v5, 7,179 pairs, each side with six of them on average (run 51807159405).
   `f_k_even` read -3.6 +/- 3.0 there and is out; `f_k_worth` -5.3 and `f_k_cut` -4.6 are clearly bad;
@@ -4601,8 +4601,9 @@ none is left there under its old name.
   fast the men go) and the form are ours.
 - Verdict: adopted for 0.3.2.
 - Code: `time/plan` (`4c9e256`) as a switch, `95e2e52` as part of the engine: `planned` and `portion` in
-  `src/search.rs`; the reserve `1f6f7d9`, in `budget`. Its eleven numbers are `tm_*` parameters: a tune of the search has to name them in
-  `--exclude`, since the default list has only three others.
+  `src/search.rs`; the reserve `1f6f7d9`, in `budget`. The plan's eleven numbers
+  are `tm_*` parameters: a tune of the search has to name them in `--exclude`, since the
+  default list has only three others.
 - To extend: `f_k_early` and `f_k_trouble` beside it. Its counts come from 0.3.1; count them again
   from the games of 0.3.2.
 

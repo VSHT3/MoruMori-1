@@ -56,7 +56,7 @@ planned over the moves that will probably come: 0.3.1 ended its games with time 
 over. The network is the one of 0.3.1. The engine now also runs in a web page and
 inside an app and, so far only in emulators and virtual machines, on some very old
 computers. **The finished
-version is TODO(final) Elo above 0.3.1 at 60+0.6.** It has not played other engines
+version is 7.3 +/- 6.5 Elo above 0.3.1 at 60+0.6.** It has not played other engines
 yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
 
 - **Clock:** 0.3.1 used 80% of its time in the games it drew against the five
@@ -84,7 +84,10 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     increments in hand, or a second where there is no increment. No move takes the
     clock below 0.93 s at 60+0.6, 0.33 s at 20+0.2 or 1.53 s at 120+1. On paper that
     costs 0.1 to 0.8 Elo at 60+0.6. The three matches above were played without the
-    reserve; the match against 0.3.1 below is played with it.
+    reserve, the match against 0.3.1 below with it: there the lowest clock of this
+    version was 0.93 s, that of 0.3.1 0.43 s.
+  - Without an increment, on the real clock at 20+0, a build with plan and reserve
+    (`1f6f7d9`) played TODO(zero) games against 0.3.1: TODO(zero) losses on time.
   - Others plan in a like way: Stockfish 2 to 11, Triumviratus, Coda, Caissa and
     Cinder. The counts behind ours come from our own games.
 - **Six new rules,** chosen as the 36 of 0.3.1 were, by games in which lots are
@@ -117,9 +120,6 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     Hobbes, Clover, Pawnocchio, Viridithas, Coda, Cinder) and the fourth
     (Stockfish 16.1 to 17.1). Forms and numbers are ours. For the other three our
     comparison found none; two of them were compared in an earlier form.
-- **What rules and clock are worth together** was first measured in the match against
-  0.3.1 below. Before it the clock was measured on the search of 0.3.1 and the rules
-  with the clock of 0.3.1. So the gains must not be added up.
 - **Numbers tuned again:** 54 numbers of the search by SPSA (27,596 games at 10+0.1,
   run 51810977674), on the search of 0.3.1, so without the six rules. The 51 new
   values against the old ones, both with the six rules and the plan, node clock
@@ -143,10 +143,19 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
 - Network: `pp1024g8es`, as in 0.3.1, trained on 7.17B positions of our own games.
   SHA-256 9f4cb4a0adeda415e49b47befc9d7f0fb01f2170e037045cbdb14af90ef68d40.
 - Bench 1170925.
-- Against 0.3.1 on the clock: **TODO(final)** (TODO(final) wins, TODO(final)
-  losses, TODO(final) draws; TODO(final) games at 60+0.6, real clock, Hash 64, book
-  v5, run TODO(final)), Ptnml TODO(final), no time losses. Played by TODO(final);
-  only texts and the version number changed after it.
+- Against 0.3.1 on the clock: **+7.3 +/- 6.5 Elo** (451 wins, 409
+  losses, 1140 draws; 2000 games at 60+0.6, real clock, Hash 256, book
+  v5, run 51854099725, fork), Ptnml [1, 157, 641, 201, 0], no time losses. All games
+  that were planned are in; the bound of the test was not reached (LLR 2.01, asked
+  2.94). Played by `ac69f7b`. After it came texts, the version number and the exact
+  steps named under Speed (`7d88971`), which find the same moves sooner.
+  - **That is less than its parts.** In matches of their own the clock read +8.3,
+    the six rules +5.2 and the tuned numbers +8.3: 21.8 if one adds them up, +/- 11.
+    It is no surprise. Each part was taken because its own match looked good, and
+    whoever picks what looks good picks some luck with it. The parts were also
+    measured under other conditions: the clock on the search of 0.3.1, the rules with
+    its clock, rules and numbers on the node clock. We claim the +7.3 and not the
+    sum.
 - **The finished version against other engines** (`ac69f7b`; in brackets their
   CCRL Blitz and 40/15 ratings, as `scripts/gha_gauntlet.py` has them; GitHub's
   free machines, real clock 60+0.6, Hash 64, one thread, the openings that 0.3.1 had
@@ -165,8 +174,8 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
   own way to choose what the hash table gives up read -2.5 +/- 5.9 (node clock
   10+0.1, Hash 8, 2,800 games) and was not taken.
 - **Not measured:** this version against other engines, with several threads, in
-  Chess960, without an increment, at 40 moves in 15 minutes and in games longer than
-  60+0.6.
+  Chess960, at 40 moves in 15 minutes and in games longer than 60+0.6; and what it is
+  worth without an increment, where we looked at losses on time only.
 - What we learned:
   - Look at the clock of finished games. That a fifth of it was left over stood in
     the game records; our tests on single positions were too noisy to show it. The
@@ -178,6 +187,8 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     the pruning (`hist_spare`, 4840) back to the share of moves it once left out; the
     tuning games pulled it the other way, to 6885, and the set with that value
     read +8.3 +/- 6.5.
+  - Parts that won one by one do not add up, here as in 0.3.1. Only the match of
+    the whole says what a version is worth.
 
 ### 0.3.1 (2026-12-25)
 

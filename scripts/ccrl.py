@@ -335,7 +335,7 @@ Credit: many search and network ideas come from other open-source engines, among
 
 Estimated strength: a little above 0.3.1, which came out at about 3,737 to 3,774 on the Blitz scale and 3,592 to 3,661 on 40/15, depending on the opponents, one thread. That is our own estimate, from 2,744 games of 0.3.1 at 60+0.6 (64 MB hash, our openings): 3,737 ± 11 (Blitz) and 3,592 ± 11 (40/15) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0; 3,742 ± 12 and 3,603 ± 14 against eight engines near its own rating; 3,774 ± 17 and 3,661 ± 17 against RubiChess 20240817, Stockfish 12, Seer 2.8.0 and Koivisto 9.0. The first five put 0.2.7 at 3,444 on 40/15; your list had it at 3,527 ± 35 on 24 December.
 
-Against 0.3.1 it scored TODO(final) ± TODO(final) Elo in TODO(final) games at 60+0.6 (TODO(final) wins, TODO(final) losses, TODO(final) draws); 0.3.1 had scored +33 ± 6 against 0.3.0 in a similar match. {TITLE} has not played other engines yet. It uses more of its clock than 0.3.1 and keeps one and a half increments (one second without an increment) in hand for a slow moment.
+Against 0.3.1 it scored +7 ± 6 Elo in 2,000 games at 60+0.6 (451 wins, 409 losses, 1,140 draws); 0.3.1 had scored +33 ± 6 against 0.3.0 in a similar match. {TITLE} has not played other engines yet. It uses more of its clock than 0.3.1 and keeps one and a half increments (one second without an increment) in hand for a slow moment.
 
 Windows x64 download (one file for every processor with AVX2; on many newer ones it uses AVX-512): {url}
 SHA-256: {digest}

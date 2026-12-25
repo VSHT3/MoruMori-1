@@ -539,12 +539,6 @@ impl Position {
         self.colors[c] & !(self.pieces[PAWN] | self.pieces[KING]) != 0
     }
 
-    /// `mv` captures the opponent's only piece beside king and pawns.
-    #[inline(always)]
-    pub fn takes_last_piece(&self, mv: Move) -> bool {
-        self.colors[self.stm ^ 1] & !(self.pieces[PAWN] | self.pieces[KING]) == bit(mv.to())
-    }
-
     #[inline(always)]
     fn add_piece(&mut self, c: usize, pt: usize, sq: usize) {
         let b = bit(sq);
@@ -606,24 +600,6 @@ impl Position {
             || (king_attacks(sq) & self.pieces[KING] & them) != 0
             || (bishop_attacks(sq, occ) & (self.pieces[BISHOP] | self.pieces[QUEEN]) & them) != 0
             || (rook_attacks(sq, occ) & (self.pieces[ROOK] | self.pieces[QUEEN]) & them) != 0
-    }
-
-    /// Every square attacked by side `c`.
-    pub fn attacks_by(&self, c: usize) -> u64 {
-        let occ = self.occ();
-        let pawns = self.pieces[PAWN] & self.colors[c];
-        let mut attacked = if c == WHITE {
-            ((pawns & !FILE_A) << 7) | ((pawns & !FILE_H) << 9)
-        } else {
-            ((pawns & !FILE_A) >> 9) | ((pawns & !FILE_H) >> 7)
-        };
-        for pt in KNIGHT..=KING {
-            let mut bb = self.pieces[pt] & self.colors[c];
-            while bb != 0 {
-                attacked |= piece_attacks(pt, pop_lsb(&mut bb), occ);
-            }
-        }
-        attacked
     }
 
     fn update_check_info(&mut self) {
@@ -1130,22 +1106,6 @@ impl Position {
             }
         }
         legal
-    }
-
-    /// The pieces of side `c`, pawns left out, that stand pinned to their king.
-    pub fn held_by_pins(&self, c: usize) -> u64 {
-        let ksq = self.king_sq(c);
-        let mut pinners = ((rook_rays(ksq) & (self.pieces[ROOK] | self.pieces[QUEEN]))
-            | (bishop_rays(ksq) & (self.pieces[BISHOP] | self.pieces[QUEEN])))
-            & self.colors[c ^ 1];
-        let mut held = 0;
-        while pinners != 0 {
-            let blockers = between(ksq, pop_lsb(&mut pinners)) & self.occ();
-            if blockers.is_power_of_two() {
-                held |= blockers;
-            }
-        }
-        held & self.colors[c] & !self.pieces[PAWN]
     }
 
     /// Static exchange evaluation: does the capture sequence started by `mv`

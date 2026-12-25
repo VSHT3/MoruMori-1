@@ -51,7 +51,7 @@ impl Story {
 
     /// A search begins, two plies after the last one (`goes_on`) or not, `halfmove`
     /// half-moves after the last pawn move or capture and after the move `last`.
-    pub fn begin(&mut self, goes_on: bool, halfmove: u8, last: Move) {
+    pub fn begin(&mut self, goes_on: bool, last: Move) {
         if !goes_on {
             *self = Story::new();
         }
@@ -76,28 +76,6 @@ impl Story {
         self.reply = reply;
     }
 
-    /// The last four searches came to scores within `range` centipawns.
-    fn steady(&self, range: i32) -> bool {
-        let (low, high) = self.scores.iter().fold((i32::MAX, i32::MIN), |(l, h), &s| (l.min(s), h.max(s)));
-        !self.scores.contains(&NO_SCORE) && high - low <= range
-    }
-
-    /// The last four searches all came out level (`f_v4_clock_level`).
-    pub fn level(&self) -> bool {
-        self.scores.iter().all(|s| s.abs() <= 8)
-    }
-
-    /// Of the usual time, what this search is worth with `score` so far: more where that
-    /// is less than the last search promised (`f_v4_clock_fall`).
-    pub fn stake(&self, score: i32) -> f64 {
-        match score - self.scores[0] {
-            _ if self.scores[0] == NO_SCORE => 1.0,
-            ..=-4 => 1.25,
-            4.. => 0.8,
-            _ => 1.0,
-        }
-    }
-
     /// The effort that late moves at `ply` are spared for all that, or given (below 0).
     pub fn spares(&self, ply: usize) -> i32 {
         let ours = if ply & 1 == 0 { 1 } else { -1 };
@@ -115,14 +93,14 @@ mod tests {
         let mut s = Story::new();
         for score in [30, 12, 25] {
             s.note(score, Move::NONE);
-            s.begin(true, 0, Move::NONE);
+            s.begin(true, Move::NONE);
             assert!(!s.steady(20));
         }
         s.note(18, Move::NONE);
         assert!(s.steady(18) && !s.steady(17));
         s.note(-12, Move::NONE);
         assert!(!s.steady(20));
-        s.begin(false, 0, Move::NONE);
+        s.begin(false, Move::NONE);
         assert!(!s.steady(1000) && !s.foreseen && s.spares(1) == 0);
     }
 }

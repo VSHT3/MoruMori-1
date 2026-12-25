@@ -15,7 +15,6 @@ mod datagen;
 mod eval;
 #[cfg(not(single))]
 mod journal;
-mod looks;
 mod machine;
 mod menace;
 /// Only the PSP uses it; tested here, beside a C library.

@@ -1022,7 +1022,7 @@ fn answering() -> bool {
 /// Whether a rule asks some of the quiets left out again (`Worker::glance`).
 #[inline(always)]
 fn glancing() -> bool {
-    f_c3_glance() | f_c3_glance_first() | f_c3_glance_main() != 0
+    f_c3_glance() | f_c3_glance_first() | f_c3_glance_main() | f_c3_ask_all() != 0
 }
 
 /// Which quiets left out a node asks again: those with a sign (`f_c3_glance`), ...
@@ -3574,6 +3574,11 @@ impl Worker {
             }
             if f_c3_glance_first() != 0 && counted && cut_node && depth <= 5 && static_eval >= alpha + 20 {
                 node_glances.kinds |= FIRST_FIVE;
+            }
+            // Fixed nodes only: an evaluation is not counted as a node, so this is what a
+            // network that foretells the evaluation after every move could win at most.
+            if f_c3_ask_all() != 0 && !root && !testing && !in_check && depth >= 3 && static_eval > alpha - 150 {
+                node_glances.kinds |= ALL;
             }
             if f_c3_glance_main() != 0 && pv_node && !root && !testing && !in_check && (3..=8).contains(&depth) && static_eval > alpha - 30 {
                 node_glances.kinds |= ALL;

@@ -1152,6 +1152,9 @@ params! {
     // found is tried first. (Old and common: internal iterative deepening. That it may
     // end the node came from our count.)
     f_c3_half_look = 0, 0, 1;
+    // A ceiling, for matches at fixed nodes: every sound quiet left out from depth 3 on
+    // is asked for the evaluation after it, at no price.
+    f_c3_ask_all = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

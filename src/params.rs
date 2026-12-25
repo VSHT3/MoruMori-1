@@ -1094,6 +1094,64 @@ params! {
     // where games are played to their end.
     // (Like idea: Reckless, PlentyChess, Alexandria.)
     f_r2_mated_beta = 0, 0, 1;
+    // ----- Third round: moves and nodes left out at depth 3 to 10 (`f_c3_*`) -----
+    // Counts from our own games at 300,000 nodes a move. Of 11,600 nodes about to fail
+    // low with moves left out each such move was searched in full, in a copy of the
+    // process: 313 of 230,000 would have turned the node. 170,000 late moves that were
+    // searched, with their nodes, and 55,000 nodes searched again two plies deeper.
+    // "Price" is nodes for each move that beats alpha, 1 what late quiets cost on
+    // average at that depth. Out of check, and at null windows but for one rule.
+    // One sign stands above all others: where the evaluation after the move lies. Of
+    // the moves left out 1 in 100 comes up to alpha there, and it holds half of those
+    // that would have turned the node. (Classic futility asks the evaluation before
+    // the move.) The first four leave out more, no move that checks or attacks a
+    // dearer piece from a safe square, ...
+    // From the fifth move on a quiet after which the evaluation lies 75 or more below
+    // alpha is left out, not reduced: 4 of 84,000 such looks beat alpha, and they take
+    // 9 to 20% of the nodes of late quiets. (At depth 11 and 12 the price falls to 3.)
+    f_c3_sunk = 0, 0, 1;
+    // The same for the second to fourth move where it lies 120 or more below: 1 of
+    // 8,900 beat alpha, 2 to 3% of the nodes.
+    f_c3_sunk_early = 0, 0, 1;
+    // The same for a capture that waited behind the quiets because it loses in the
+    // exchange: more than 20 below alpha before the opponent has taken back. 3 of 9,800.
+    f_c3_sunk_capture = 0, 0, 1;
+    // A quiet after the fourth move that leaves no attacked square and newly hits or
+    // guards nothing that matters, more than 20 below alpha where no cut is expected, up
+    // to depth 8: price 8 to 41 (3 to 13 for those that `f_c3_sunk` lets pass).
+    f_c3_idle = 0, 0, 1;
+    // No cut expected and the evaluation 75 or more below alpha: from depth 4 on the
+    // quiets end with the third move. 10 of 31,000 beat alpha, 5 to 8% of the nodes.
+    f_c3_vain = 0, 0, 1;
+    // ... and the next three pay it back with a second glance: a quiet that a rule
+    // leaves out and that loses nothing is asked for the evaluation after it, and
+    // searched where that lies at most 15 below alpha.
+    // Up to depth 6 with the evaluation above alpha, or up to 40 below where a cut is
+    // expected: those that attack a dearer piece from a safe square, take a man out of
+    // danger, or guard one that hangs or that the reply to an earlier move took. They
+    // are a fifth of all moves missed at depth 3 to 5. Price 0.7 to 0.9.
+    f_c3_glance = 0, 0, 1;
+    // Up to depth 5 where a cut is expected and the evaluation lies 20 or more above
+    // alpha: the first five, whatever they do. Price 0.8 to 1.0.
+    f_c3_glance_first = 0, 0, 1;
+    // All of them on the principal variation, up to depth 8, with the evaluation at most
+    // 30 below alpha. One such node in five misses a move that way at depth 3, one in
+    // seven at depth 4 and 5. Price 0.7 to 0.9.
+    f_c3_glance_main = 0, 0, 1;
+    // At depth 3 a bad history alone leaves out no quiet where the evaluation is above
+    // alpha, or up to 40 below and a cut is expected: price 0.9, from depth 4 on 6 to 11.
+    f_c3_bad_history = 0, 0, 1;
+    // Reverse futility asks half the lead from depth 4 on where a cut is expected and
+    // the opponent can win nothing by a capture: of 3,500 such nodes with a lead of
+    // 0.5 to 1 margins 3 were below beta, with such a threat 11 of 2,400.
+    // (Like idea: Koivisto and Berserk ask for threats there, our `f_c_rfp_hang` for
+    // cheaper attackers.)
+    f_c3_calm_lead = 0, 0, 1;
+    // An expected cut node without a hash move is searched at half its depth first,
+    // from depth 6 on: 50 above beta ends it (true in 800 of 805), otherwise the move
+    // found is tried first. (Old and common: internal iterative deepening. That it may
+    // end the node came from our count.)
+    f_c3_half_look = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

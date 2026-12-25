@@ -14,12 +14,14 @@
 //!
 //! `scripts/moveruler.py` reads both and asks networks about them.
 //!
-//!   MoruMori-1 movepairs IN.bin OUT count N others K [seed S]
+//!   MoruMori-1 movepairs IN.bin OUT count N others K [seed S] [calm]
 //!
 //! The same two files without a search, from self-play that kept its moves
 //! (IN.bin.moves, `datagen ... moves`): N records at random whose move was
 //! quiet and gave no check, with that move and up to K others of its kind.
-//! The values are 0.
+//! The values are 0. With `calm` only moves count to which the best answer of
+//! a search of one ply is quiet: there the search uses the network's answer
+//! as it stands, elsewhere quiescence corrects it.
 
 use crate::datagen::{pack, RECORD_SIZE};
 use crate::position::Position;
@@ -139,6 +141,16 @@ pub fn pairs(args: &[String]) {
         eprintln!("usage: MoruMori-1 movepairs IN.bin OUT count N others K [seed S]");
         std::process::exit(2);
     };
+    let calm = args.iter().any(|a| a == "calm");
+    let mut worker = Worker::new(0, Shared::new(1, 1));
+    let mut is_calm = |parent: &Position, pos: &Position| {
+        worker.keys.clear();
+        worker.keys.push(parent.hash);
+        worker.sh.stop.store(false, Relaxed);
+        worker.sh.tt.new_search();
+        let limits = Limits { depth: Some(1), silent: true, ..Limits::default() };
+        !worker.iterate(pos, &limits).best.is_noisy()
+    };
     let (count, others) = (number("count", 100_000) as usize, number("others", 7) as usize);
     let mut state = number("seed", 1) | 1;
     let mut below = |n: usize| {
@@ -179,16 +191,25 @@ pub fn pairs(args: &[String]) {
             foreign += 1;
             continue;
         };
-        if quiet.len() < 4 {
+        if quiet.len() < 4 || calm && !is_calm(&pos, &quiet[at].1) {
             continue;
         }
         quiet.swap(0, at);
         let total = quiet.len();
-        for k in 1..total.min(others + 1) {
-            let j = k + below(total - k);
+        let mut k = 1;
+        while k < quiet.len().min(others + 1) {
+            let j = k + below(quiet.len() - k);
             quiet.swap(k, j);
+            if calm && !is_calm(&pos, &quiet[k].1) {
+                quiet.swap_remove(k);
+            } else {
+                k += 1;
+            }
         }
         quiet.truncate(others + 1);
+        if quiet.len() < 2 {
+            continue;
+        }
         let ply = u16::from_le_bytes([r[30], r[31]]) as usize;
         for (k, (_, next)) in quiet.iter().enumerate() {
             out.extend_from_slice(&pack(next, 0, ply + 1));

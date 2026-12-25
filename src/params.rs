@@ -1409,11 +1409,13 @@ params! {
     // One sign stands above all others: where the evaluation after the move lies. Of
     // the moves left out 1 in 100 comes up to alpha there, and it holds half of those
     // that would have turned the node. (Classic futility asks the evaluation before
-    // the move.) The first four leave out more, no move that checks or attacks a
+    // the move.) The first six leave out more, no move that checks or attacks a
     // dearer piece from a safe square, ...
     // From the fifth move on a quiet after which the evaluation lies 75 or more below
-    // alpha is left out, not reduced: 4 of 84,000 such looks beat alpha, and they take
-    // 9 to 20% of the nodes of late quiets. (At depth 11 and 12 the price falls to 3.)
+    // alpha is left out, not reduced. 4 of 84,000 such looks beat alpha. They are 10 to
+    // 20% of the nodes of late quiets, but 97 in 100 took a single node; what the others
+    // hold is 1.5% at depth 6 to 8, 5% at 9 and 10. So nodes to depth 13 fall by 10%, work
+    // by 1 +/- 3%. (At depth 11 and 12 the price is 3.)
     f_c3_sunk = 0, 0, 1;
     // The same for the second to fourth move where it lies 120 or more below: 1 of
     // 8,900 beat alpha, 2 to 3% of the nodes.
@@ -1425,9 +1427,14 @@ params! {
     // guards nothing that matters, more than 20 below alpha where no cut is expected, up
     // to depth 8: price 8 to 41 (3 to 13 for those that `f_c3_sunk` lets pass).
     f_c3_idle = 0, 0, 1;
+    // The next two save the evaluation too, which is most of what such a move costs.
     // No cut expected and the evaluation 75 or more below alpha: from depth 4 on the
-    // quiets end with the third move. 10 of 31,000 beat alpha, 5 to 8% of the nodes.
+    // quiets end with the third move. 10 of 31,000 beat alpha, 7 to 11% of the time.
     f_c3_vain = 0, 0, 1;
+    // Up to depth 8, no cut expected, three quiets sank to 75 or more below alpha and
+    // none asked came within 50: the rest are not asked. 16 of 24,900 beat alpha, 3 to
+    // 13% of the time (half to two thirds of it at nodes of `f_c3_vain`).
+    f_c3_foretold = 0, 0, 1;
     // ... and the next three pay it back with a second glance: a quiet that a rule
     // leaves out and that loses nothing is asked for the evaluation after it, and
     // searched where that lies at most 15 below alpha.
@@ -1446,17 +1453,12 @@ params! {
     // At depth 3 a bad history alone leaves out no quiet where the evaluation is above
     // alpha, or up to 40 below and a cut is expected: price 0.9, from depth 4 on 6 to 11.
     f_c3_bad_history = 0, 0, 1;
-    // Reverse futility asks half the lead from depth 4 on where a cut is expected and
+    // Reverse futility asks half the lead at depth 4 to 10 where a cut is expected and
     // the opponent can win nothing by a capture: of 3,500 such nodes with a lead of
     // 0.5 to 1 margins 3 were below beta, with such a threat 11 of 2,400.
     // (Like idea: Koivisto and Berserk ask for threats there, our `f_c_rfp_hang` for
     // cheaper attackers.)
     f_c3_calm_lead = 0, 0, 1;
-    // An expected cut node without a hash move is searched at half its depth first,
-    // from depth 6 on: 50 above beta ends it (true in 800 of 805), otherwise the move
-    // found is tried first. (Old and common: internal iterative deepening. That it may
-    // end the node came from our count.)
-    f_c3_half_look = 0, 0, 1;
     // ----- The third night: what of either side stands attacked (area h, `menace.rs`) -----
     // A piece hangs if something cheaper attacks it, or if it is attacked and
     // guarded by nothing. Counted in games of our own at a million nodes a move, on

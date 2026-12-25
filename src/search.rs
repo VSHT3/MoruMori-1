@@ -3657,7 +3657,7 @@ impl Worker {
                 // to turn a lead, and those are what the margin overrates: half of it.
                 if f_c3_calm_lead() != 0
                     && cut_node
-                    && depth >= 4
+                    && (4..=10).contains(&depth)
                     && (full / 2..margin).contains(&(eval - beta))
                     && !pos.threatens_more_than(59)
                 {
@@ -3975,34 +3975,6 @@ impl Worker {
             return score;
         }
 
-        // A cut is expected and no move is known: half the depth names one, and
-        // where it beats beta clearly the other half would only repeat it.
-        let mut guessed = false;
-        let tt_move = if f_c3_half_look() != 0
-            && cut_node
-            && !pv_node
-            && !former_pv
-            && !testing
-            && depth >= 6
-            && tt_move.is_none()
-            && beta.abs() < MATE_IN_MAX
-        {
-            let kept = (self.stack[s], self.stack[s + 1]);
-            let score = self.search(pos, alpha, beta, depth / 2, ply, true);
-            (self.stack[s], self.stack[s + 1]) = kept;
-            if self.stopped {
-                return 0;
-            }
-            if (beta + 50..MATE_IN_MAX).contains(&score) {
-                return beta + (score - beta) / 2;
-            }
-            let named = self.probe(pos, ply).map_or(Move::NONE, |e| e.mv);
-            guessed = !named.is_none();
-            named
-        } else {
-            tt_move
-        };
-
         let unnamed = tt_move.is_none();
         // No hash move, but the position a move leads to may be known.
         let tt_move = if f_rhash_ask() != 0 && depth >= 4 && cut_node && tt_move.is_none() && !testing {
@@ -4016,7 +3988,7 @@ impl Worker {
         // counts as one without a hash move (`f_p_closest`).
         let hint = f_p_closest() | f_p_closest_hint() != 0 && !pv_node && !asked && entry.is_some_and(|e| e.bound == BOUND_UPPER);
         // (A move that is only passed over leaves the depth as it was.)
-        let blind = tt_move.is_none() && !stale || hint || guessed;
+        let blind = tt_move.is_none() && !stale || hint;
         // No hash move at a node expected to matter: search shallower first.
         let blind_ply = f_blind_ply() != 0 && f_z_blind_ply() | f_z_blind_both() == 0;
         if depth >= 4 && blind && (pv_node || cut_node && blind_ply) && !testing {
@@ -4333,6 +4305,9 @@ impl Worker {
         let mut stakes = None;
         // Our men that the replies to the moves searched here took.
         let mut lost = 0u64;
+        // Of the quiets asked so far: after how many the evaluation sank to 75 or more
+        // below alpha, and how far below it lay after the best of them.
+        let (mut sank, mut least_fall) = (0, INF);
         let (mut ended, mut asked, mut in_vain) = (0, 0, 0);
         let room = few;
 
@@ -4472,10 +4447,11 @@ impl Worker {
                 asked += (rule == 0) as usize;
                 continue;
             }
-            // Far behind where no cut is expected, a fourth quiet turns nothing.
-            if far_behind
+            // Far behind where no cut is expected a fourth quiet turns nothing, nor does
+            // one after three that sank.
+            let sinking = f_c3_foretold() != 0 && counted && depth <= 8 && !cut_node && sank >= 3 && least_fall > 50;
+            if (far_behind && seen >= 4 || sinking)
                 && quiet
-                && seen >= 4
                 && rule == 0
                 && prunable
                 && best_score > -MATE_IN_MAX
@@ -4810,6 +4786,10 @@ impl Worker {
                     }
                     // What the evaluation after the move says of it, before its search.
                     let fall = alpha - after;
+                    if f_c3_foretold() != 0 && quiet {
+                        sank += (fall > 75) as i32;
+                        least_fall = least_fall.min(fall);
+                    }
                     if sinks && fall > 20 && prunable && best_score > -MATE_IN_MAX && alpha.abs() < MATE_IN_MAX && !at.danger.attacks_dearer(pt, mv.to()) {
                         let out = if quiet {
                             f_c3_sunk() != 0 && seen >= 5 && fall >= 75

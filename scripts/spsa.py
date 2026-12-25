@@ -81,6 +81,17 @@ def fingerprint(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def one_book(played):
+    """The name of the book of all chains, given {fingerprint: where it was played}. A run notes only
+    the fingerprint. Two books are two measures, so two of them end the program."""
+    names = {fingerprint(path): path.stem for path in (ROOT / "books").glob("*.epd")}
+    known = [names.get(sha, f"SHA-256 {sha[:12]}, not in books/") for sha in played]
+    if len(known) > 1:
+        sys.exit("not added up, these were played on different books: "
+                 + "; ".join(f"{name} ({where})" for name, where in zip(known, played.values())))
+    return known[0]
+
+
 def schedule(n_pairs, k, a, c):
     """c_k and R_k * c_k (the move per unit of wins - losses) at pair index k."""
     big_a = A_RATIO * n_pairs
@@ -391,6 +402,8 @@ def main():
     args.engine = str(Path(args.engine).resolve())
 
     options, steps = engine_params(args.engine)
+    if set(args.exclude) - set(steps):
+        ap.error(f"--exclude: no such constants: {sorted(set(args.exclude) - set(steps))}")
     on = {k for k, v in args.fixed.items() if v not in ("0", "")}
     names = [n for n in steps
              # A gated constant named in --only with its switch off changes nothing: a placebo.

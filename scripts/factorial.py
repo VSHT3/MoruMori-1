@@ -45,13 +45,15 @@ number for all switches that the games choose. It has the weight it earns.
 Several runs are fitted together. In those of a shorter clock or of another
 company every b_i may be off by some d_i ~ N(0, D^2), D again chosen by the
 games, so that they count for what they foretell of the last run at the longest
-clock. All worths are given for that one.
+clock. All worths are given for that one. All runs must be on one book: two
+are refused.
 
 Both sides of a pair are the same program at one node rate, so the games do not
 charge a switch for the time it takes. The speed of each side is therefore
 noted for every pair, a second regression says what each switch costs in nodes
 per second over whole games, and analyse takes that off (half the speed costs
-65 +/- 11 Elo at 60+0.6 on book v4, so 1% costs 0.9).
+65 +/- 11 Elo at 60+0.6 on book v4, so 1% costs 0.9; on another book nobody has
+measured it, and analyse says so).
 """
 
 import argparse
@@ -77,6 +79,7 @@ PAIR_ELO = 400 / math.log(10)
 # 114.8 at 10+0.1 on v4, times v3's fall to 60+0.6 (47.2 / 68.0) = 80 +/- 23, and 60.5 +/- 12.8
 # directly, at 2M against 1M nodes a move (EXPERIMENTS.md): 65 +/- 11 together.
 SPEED_ELO = 65 / math.log(2)
+SPEED_BOOK = "MoruMori-v4"
 # More switches than this are not taken at once.
 MOST = 80
 
@@ -337,17 +340,23 @@ def judge(plus, minus, shares, y, earlier, cost, exam=0, most=MOST, silent=()):
 
 def read(sources):
     """Rows of all chains. A run may know switches that an earlier one did not have yet: those were off."""
-    files, heads, rows = [], [], []
+    files, wheres, rows = [], [], []
     with tempfile.TemporaryDirectory() as tmp:
         for source in sources:
             if source.isdigit():
                 where = os.path.join(tmp, source)
                 subprocess.run(["gh", "run", "download", source, "--pattern", "chain-*", "--dir", where], check=True)
                 files += sorted(Path(where).glob("chain-*/factorial.jsonl"))
+                wheres += [f"run {source}"] * (len(files) - len(wheres))
             else:
                 files.append(Path(source))
+                wheres.append(source)
         texts = [path.read_text().splitlines() for path in files]
     heads = [json.loads(text[0]) for text in texts]
+    books = {}
+    for head, where in zip(heads, wheres):
+        books.setdefault(head["book"], where)
+    book = spsa.one_book(books)
     names = list(dict.fromkeys(n for head in heads for n in head["names"]))
     if len({head["node_time"] == 0 for head in heads}) > 1:
         sys.exit("runs on the node clock and on the real clock do not go together")
@@ -359,12 +368,12 @@ def read(sources):
             k, opening, plus, minus, *rest = json.loads(line)
             plus, minus = ("".join(bits[place[n]] if n in place else "0" for n in names) for bits in (plus, minus))
             rows.append([chain, k, opening, plus, minus, *rest, float(head["tc"].split("+")[0]), company])
-    return names, heads[0]["node_time"] == 0, rows, len(files)
+    return names, heads[0]["node_time"] == 0, rows, len(files), book
 
 
 def analyse(a):
     import numpy as np
-    names, real, rows, chains = read(a.sources)
+    names, real, rows, chains, book = read(a.sources)
     plus, minus = (np.array([[int(c) for c in r[side]] for r in rows]) for side in (3, 4))
     shares = np.array([r[11] for r in rows], float)
     silent = []
@@ -400,7 +409,7 @@ def analyse(a):
     asked = found["cost"] - speed
     share = found["share"]
     b, se, belief, on = found["b"], found["se"], found["belief"], found["on"]
-    print("; ".join(f"{(clock == c).sum()} pairs at {c:g} s" for c in sorted(set(clock))))
+    print("; ".join(f"{(clock == c).sum()} pairs at {c:g} s" for c in sorted(set(clock))) + f"; book {book}")
     counts = [int((result == v).sum()) for v in (-2, -1, 0, 1, 2)]
     print(f"{n} pairs of {chains} chains, {k} switches; pairs by wins - losses {counts}, "
           f"variance {result.var():.3f}; first side {y.mean():+.2f} +/- {1.96 * y.std() / math.sqrt(n):.2f} Elo (should be 0)")
@@ -423,6 +432,8 @@ def analyse(a):
           "measured: least squares, +/- 95%. likely: after shrinking, +/- 95%; P: chance to be above zero.\n"
           "in the set: what the chosen set loses without it (or would gain with it).\n"
           f"speed: nodes per second with it, +/- {196 * slower_se.mean():.2f}%, at {SPEED_ELO / 100:.2f} Elo a percent; not yet taken off the columns before.")
+    if book != SPEED_BOOK and not real:
+        print(f"That price was measured on {SPEED_BOOK}; on {book} nobody has measured it.")
     print(f"{'switch':<26}{'measured':>16}{'likely':>16}{'P':>6}{'in the set':>12}{'speed':>9}  odd endings")
     odd = np.array([bool(r[8]) for r in rows])
     unit = np.eye(k, len(belief.mean))

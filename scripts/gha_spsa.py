@@ -4,6 +4,7 @@
   scripts/gha_spsa.py dispatch --name NAME [--ref main] [--chains 20] [--games 2400]
       [--tc 10+0.1] [--steps 3] [--r-end 0.04] [--hash 32] [--minutes 320] [--exclude "tm_soft ..."]
       [--flip 0.75 [--switches "--on f_a"]]   (a factorial of the switches instead: scripts/factorial.py)
+      [--book MoruMori-v4]                    (a file of books/ on the default branch, without .epd)
   scripts/gha_spsa.py combine RUN_ID [--write]
 
 Each runner plays its own chain of scripts/spsa.py from the defaults (own
@@ -24,7 +25,8 @@ combine downloads every chain's state, prints per constant where the chains
 ended on average, the spread between chains, and z = mean move / its standard
 error: the spread between independent chains is a direct measure of the
 noise, so |z| < 2 is indistinguishable from it. --write puts the rounded
-means into src/params.rs as the new defaults.
+means into src/params.rs as the new defaults. Chains of different books are
+never averaged.
 """
 
 import argparse
@@ -41,7 +43,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gha_match import gh, pin  # noqa: E402
+from gha_match import BOOK, gh, pin  # noqa: E402
+from spsa import one_book  # noqa: E402
 
 WORKFLOW = "spsa.yml"
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,6 +55,8 @@ def dispatch(a):
               "r_end": a.r_end, "c_scale": a.steps, "hash": a.hash, "minutes": a.minutes, "exclude": a.exclude}
     if a.flip:
         fields |= {"flip": a.flip, "switches": a.switches}
+    if a.book != BOOK:
+        fields["book"] = a.book
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
     cmd = ["workflow", "run", WORKFLOW]
     for k, v in fields.items():
@@ -72,7 +77,7 @@ def dispatch(a):
 
 
 def combine(a):
-    chains = []
+    chains, books = [], {}
     for run in a.run_ids:
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(["gh", "run", "download", str(run), "--pattern", "chain-*", "--dir", tmp], check=True)
@@ -80,8 +85,10 @@ def combine(a):
                 state = json.load(open(path))
                 if state["pairs"]:
                     chains.append(state)
+                    books.setdefault(state["settings"]["book"], f"run {run} {os.path.basename(os.path.dirname(path))}")
     if len(chains) < 2:
         sys.exit(f"{len(chains)} chains with games; need at least two")
+    book = one_book(books)
     names = chains[0]["settings"]["names"]
     # Each runner builds for its own CPU, so the binaries differ; the constants must not.
     if any(c["settings"]["names"] != names for c in chains):
@@ -91,7 +98,7 @@ def combine(a):
     w, l, d = (sum(c[k] for c in chains) for k in ("wins", "losses", "draws"))
     s = chains[0]["settings"]
     print(f"{n} chains, {sum(games)} games ({min(games)}-{max(games)} per chain, of {s['games']} scheduled), "
-          f"+{w} -{l} ={d}; {s['tc']} node clock, r_end {s['r_end']}, Hash {s['hash']}")
+          f"+{w} -{l} ={d}; {s['tc']} node clock, r_end {s['r_end']}, Hash {s['hash']}, book {book}")
     print("steps: the ones the run played, --steps times those in src/params.rs")
     print(f"\n{'name':<18}{'start':>8}{'mean':>9}{'steps':>7}{'sd':>7}{'z':>6}")
     new = {}
@@ -135,6 +142,7 @@ def main():
     d.add_argument("--exclude", default="tm_soft tm_share tm_travel")
     d.add_argument("--flip", help="play the switches of scripts/factorial.py, each differing with this chance")
     d.add_argument("--switches", default="", help='with --flip: "--on f_a,f_b --out-of-play f_c"')
+    d.add_argument("--book", default=BOOK, help="a file of books/ on the default branch, without .epd")
     c = sub.add_parser("combine")
     c.add_argument("run_ids", nargs="+")
     c.add_argument("--write", action="store_true", help="put the rounded means into src/params.rs")

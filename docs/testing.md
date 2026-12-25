@@ -17,6 +17,37 @@ v2 and v3 hold `OPENING_COUNT` positions (default 8192). They depend on the
 build and its network, so each new binary makes its own; name the file to use
 one again.
 
+### v4 or v5
+
+v4 is the default of `scripts/sprt.sh` and of the matches, the tuner and the
+factorial on GitHub Actions. v5 has to be asked for. A game on it says about 12%
+more about the difference between two of our builds (7 to 17%, 90% range), so the
+same certainty needs about a tenth fewer games
+([EXPERIMENTS.md](../EXPERIMENTS.md), "Do v4's openings far from level tell less
+again?").
+
+| Use | For |
+|---|---|
+| v5 | A new question that stands alone: a match between two of our builds, a first factorial, a tune. A match can have at most 6,352 pairs; more would repeat openings and is refused. |
+| v4 | Anything that is added to, or set beside, games already played on v4: more games for a match, a later stage of a factorial, a gain to be compared with an earlier one. Also matches of more than 6,352 pairs (v4 has 8,192). |
+| v1 | Gauntlets against other engines: their history is on it. |
+
+```
+OPENINGS=v5 scripts/sprt.sh NEW BASE                     # on this machine
+scripts/gha_match.py dispatch ... --book MoruMori-v5     # a match on Actions
+scripts/gha_spsa.py dispatch ... --book MoruMori-v5      # a tune; with --flip 0.75 a factorial
+```
+
+- **Choose the book before the first game** and keep it to the end of the test.
+- **Never compare Elo of two books.** The same gap reads larger on v5, by 5 to
+  10% as we reckon it (not played), as it read 115 on v4 and 68 on v3. Name the
+  book beside every figure. `gha_match.py combine`, `gha_spsa.py combine` and
+  `factorial.py analyse` refuse to add up games of two books.
+- **What speed costs was measured on v4** (half the speed: 114.8 +/- 11.3 Elo at
+  10+0.1, about 65 +/- 11 at 60+0.6), and on v5 not at all. `factorial.py
+  analyse` takes v4's price off on any book and says so when the games were on
+  another. Where that decides whether a change is kept, play it on v4.
+
 For reproducible search tuning on a busy machine, build with `--features
 tune` (see [CONTRIBUTING](../CONTRIBUTING.md)), then run e.g. `scripts/spsa.py --nodes 5000 --seed 17
 --only rfp_margin --state data/rfp.json`. Fixed-node runs exclude clock
@@ -54,7 +85,7 @@ probability ratio test), not on intuition.
 `.github/workflows/match.yml` plays one match between two of our builds, on
 the node clock unless told otherwise, on many free runners at once: each shard
 (one job) builds both refs, checks their bench node counts, measures each
-side's `NodeTime` (see "What a node costs" below), and plays `pairs` game pairs on its own slice of `books/MoruMori-v4.epd` (shuffled by
+side's `NodeTime` (see "What a node costs" below), and plays `pairs` game pairs on its own slice of the book (`books/MoruMori-v4.epd` unless `--book` names another; shuffled by
 the seed, `start=` per shard) with Fishtest adjudication. Start it and add the
 shards up with `scripts/gha_match.py` (needs `gh` signed in with write
 access):
@@ -75,7 +106,7 @@ which `dispatch` uploads to the `nets-test` prerelease. `combine` prints the
 summed pentanomial, Elo and normalised Elo with 95% intervals and the SPRT
 LLR exactly as fastchess's `model=normalized` computes them. Each shard's
 artifact holds its PGN, the fastchess log and a `summary.json` (results,
-rates, CPU, time losses). Shards of one run play disjoint openings while
+book with its SHA-256, rates, CPU, time losses). Shards of one run play disjoint openings while
 `shards x pairs` is at most the lines of the book (v4: 8192, v5: 6352); each run shuffles the book by its own
 seed (the run id, unless `--seed` is given), so `combine` can add runs.
 
@@ -98,8 +129,8 @@ the nodes of all threads, so it does not notice when the main thread gets less
 of the processor than its helpers. Under the real clock there is no `NodeTime`,
 fastchess allows 100 ms past the end of the clock, time losses are in the
 summary, and a shard plays in tenths, so that its log is published while no
-game is running. `combine` refuses to add runs with different threads or
-clocks. The bench, which uses one thread, still checks both builds.
+game is running. `combine` refuses to add runs with different threads,
+clocks or books. The bench, which uses one thread, still checks both builds.
 
 Under the real clock no more games are played at once than there are physical
 cores for (two on the free runners, with one thread), so that no two share one.
@@ -142,8 +173,8 @@ average out. The workflow does this, and so do the matches on our own machines;
 - Every match prints how fast the two were in its own games beside what they
   were charged: `Speed in the games: new / base 0.9356 +/- 0.0064; charged
   0.9295, -0.6%`. If the two are more than 1% apart, and more than the margin,
-  correct the Elo by hand (half speed costs 68 +/- 12 Elo at 10+0.1, 47 +/- 10
-  at 60+0.6) and look for the reason. `gha_match.py played PGN ...` gives the
+  correct the Elo by hand (on v4 half speed costs 115 +/- 11 Elo at 10+0.1, 65
+  +/- 11 at 60+0.6) and look for the reason. `gha_match.py played PGN ...` gives the
   line for any PGNs written with nodes.
 
 Runners differ (several AMD EPYC and Intel Xeon models, 4 CPUs each); each

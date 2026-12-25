@@ -24,9 +24,10 @@ case "${OPENINGS:-v1}" in
     # v4 without its 1,840 openings that lie 95 cp or more from level after a
     # 200,000-node search of ours (bench 1389273); the other 6,352 lines as
     # they stand in v4, in its order. The better side simply wins most of the
-    # far ones, so they tell two builds apart worse than the rest
-    # (EXPERIMENTS.md, 131 matches read by opening). Made 2026-12-24. Not a
-    # default: v4 stays that until new games say the same.
+    # far ones, so they tell two builds apart worse than the rest: seen in 131
+    # matches and again in new games, a game here says about 12% more
+    # (EXPERIMENTS.md, "Do v4's openings far from level tell less again?").
+    # Made 2026-12-24. Not a default: Elo on v4 and on v5 are not one measure.
     printf '%s\n' "$PWD/books/MoruMori-v5.epd"
     exit 0
     ;;

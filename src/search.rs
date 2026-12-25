@@ -5033,14 +5033,32 @@ impl Worker {
                 new_depth -= (f_r3_stands() != 0 && self.calm >= 8 && mv == self.stood || late) as i32;
             }
             if seen == 1 && self.px.on && !self.px.child && !root && !testing && depth >= 3 {
-                // More of the kinds in question.
+                // More of the kinds in question: drawn at the highest rate, then thinned.
                 let known = entry.is_some_and(|e| e.mv == mv && e.bound != BOUND_NONE);
                 let odd = !first && known;
-                let rare = next.in_check()
-                    || in_check && { let l = pos.legal_moves(); l.len <= 2 }
-                    || !in_check && self.px.on && depth >= 5 && !odd && !first && next.legal_moves().len <= 4;
-                let p = (self.px.rate(depth) * if pv_node { 0.05 } else if odd { 2.0 } else if rare { 4.0 } else { 0.25 }).min(1.0);
-                if self.px.chance(p) && self.px.split() {
+                let [on_line, of_odd, of_rare, of_rest] = self.px.shares;
+                let most = on_line.max(of_odd).max(of_rare).max(of_rest);
+                let mut p = (self.px.rate(depth) * most).min(1.0);
+                if !self.px.chance(p) {
+                    p = 0.0;
+                } else {
+                    let single = || {
+                        let mut men = pos.colors[pos.stm] & at.danger.by_any & !(pos.pieces[PAWN] | pos.pieces[KING]);
+                        let mut n = 0;
+                        while men != 0 {
+                            n += ((pos.attackers_to(pop_lsb(&mut men), pos.occ()) & pos.colors[pos.stm]).count_ones() == 1) as i32;
+                        }
+                        n
+                    };
+                    let rare = next.in_check() && pos.see_ge(mv, 0)
+                        || in_check && cut_node
+                        || at.danger.threatened == bit(mv.from())
+                        || verdict == 1 && (10..=150).contains(&-over)
+                        || single() >= 2;
+                    let share = if pv_node { on_line } else if rare { of_rare } else if odd { of_odd } else { of_rest } / most;
+                    p = if self.px.chance(share) { p * share } else { 0.0 };
+                }
+                if p > 0.0 && self.px.split() {
                     self.set_free();
                     let mut out = String::new();
                     let mut kind = -1;

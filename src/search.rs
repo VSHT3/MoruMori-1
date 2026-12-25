@@ -262,9 +262,16 @@ impl Limits {
             let gain = self.inc[stm].saturating_sub(cost);
             let kept = self.reserve + 60 * cost.saturating_sub(self.inc[stm]);
             let free = t as i64 - kept as i64;
-            let base = (free / 22 + gain as i64 * 3 / 4).max(t as i64 / 176) as u64;
+            // A busy machine stalls for half a second now and then, and the
+            // first time nothing is measured yet. So no move takes the clock
+            // below one and a half increments, or a second without any (and
+            // the overhead). Near that the moves get shorter, below it they
+            // leave a part of the increment. What is measured counts for it.
+            let hand = if gain > 0 { gain as i64 * 3 / 2 } else { 1000 };
+            let hand = (hand - self.reserve as i64).max(0);
+            let base = ((free / 22).min((free - hand) / 11) + gain as i64 * 3 / 4).max(t as i64 / 176) as u64;
             let share = planned(men, free as f64, gain as f64, (base * soft) as f64 / 100.0);
-            (t, base, soft, base * 4, (t * 6 / 10).min(base.max(free.max(0) as u64)), share)
+            (t, base, soft, base * 4, (t * 6 / 10).min(base.max((free - hand).max(0) as u64)), share)
         };
         let (mut plan, mut hard) = ((base * soft / 100).min(t), hard.min(most));
         if share != 1.0 {
@@ -2996,6 +3003,44 @@ mod period_tests {
                 assert!(rest > usual / 8.0, "{start} men: {rest:.4} of {usual:.4}");
             }
             assert_eq!(portion(start, 1), 1.0);
+        }
+    }
+
+    /// In 200 moves, however long the searches take, none brings the clock
+    /// below the reserve of `budget`, one and a half increments. Without an
+    /// increment the last moves have to live on its second: two fifths of it
+    /// are left if every one runs up to its hard stop. A stall of half a
+    /// second is survived there, and made good within ten moves.
+    #[test]
+    fn a_reserve_stays_on_the_clock() {
+        for (base, inc) in [(10_000, 100), (60_000, 600), (120_000, 1000), (180_000, 2000), (180_000, 0)] {
+            let least = if inc > 0 { inc * 3 / 2 } else { 400 };
+            // Percent of the target; the last is always the hard stop.
+            for takes in [30, 60, 100, 160, 1_000_000] {
+                let mut limits = Limits { overhead: 30, inc: [inc; 2], ..Limits::default() };
+                let mut play = |clock: u64, n: i32| {
+                    limits.time[WHITE] = Some(clock);
+                    let men = (32.0 * fall().powi(n)).max(2.0).round() as u32;
+                    let (soft, hard) = limits.budget(WHITE, men).unwrap();
+                    clock - (soft * takes / 100).min(hard)
+                };
+                let mut clock = base;
+                for n in 0..200 {
+                    let left = play(clock, n);
+                    assert!(left >= least, "{base}+{inc}, {takes}%: {left} after move {n}");
+                    clock = left + inc;
+                }
+                if inc >= 600 {
+                    clock = least + inc - 500;
+                    let after = (0..10).map(|_| {
+                        let left = play(clock, 100);
+                        clock = left + inc;
+                        left
+                    });
+                    let after: Vec<u64> = after.collect();
+                    assert!(after.iter().all(|&left| left > 300) && after[9] >= least, "{base}+{inc}, {takes}%: {after:?}");
+                }
+            }
         }
     }
 

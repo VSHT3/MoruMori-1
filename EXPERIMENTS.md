@@ -65,7 +65,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | Wider or other layers after the products | First layer 32 wide -4.7 +/- 9.7 (10+0.1, stopped early); 14 shapes trained on frozen products are all within about 1% of today's error | Products that carry more: more width in use, new inputs, or far more data |
 | 1,536 wide; 16 king buckets | -23.4 +/- 11.1 and -20.2 +/- 11.3 (stopped early); -9.4 +/- 12.8 (stopped early) and -14.5 +/- 13.1 | Units that stay alive at that width, a faster build, or far more data |
 | Captures kept in training | +8.2 +/- 5.2 with them, +17.9 +/- 5.3 without, both over 0.2.9 | Separate outputs for such positions (`experiment/tactical-heads` with `--keep-noisy`), never tried together; expected -2 (-5.5 to +1.5), shrunken |
-| Old data scored anew; more positions at 1,250 nodes | +1.0 +/- 7.8 (`rs026h`, 2,000 games); 3.3 times the data +1.8 +/- 3.6 | Scoring that costs clearly less than new games |
+| Old data scored anew; more positions at 1,250 nodes | +1.0 +/- 7.8 (`rs026h`, 2,000 games); 3.3 times the data +1.8 +/- 3.6. Counted again on 25 December with an engine about 100 Elo stronger: the scores are better, but only 6% of the change is something a net can learn ("The age of our labels") | Scoring that costs clearly less than new games, and a sign that a net can learn more of it |
 | A second stage on games of the same kind; a stage on few deep labels | -8.0 +/- 12.0 (stopped early); -25.1 +/- 7.9 at best | Another kind of data; deep labels inside a broad stage |
 | Other plans for the clock: `t / 18`, `time/increment`, `tm_mtg` 65, `time/period`, `tm_drop`, `exp/steep-share`, `exp/stop-rule` | Counted on the new clock rule, the plan is within 1% of the best ("How much time at which point of a game"), about 1 Elo. `t / 18` +2.6 +/- 6.6 (60+0.6); `time/increment` +11.4 +/- 4.8, then +0.7 +/- 4.2 with today's soft share. All on the node clock, but for `tm_mtg` 65 (+1.1 +/- 4.8) and `tm_drop` (200 games) | The real clock: `f_k_late` (the later hard stop, -1.7 +/- 3.7 where it could not show), `f_k_worth` and the rest of `f_k_*`, see "Worth finishing, with prices" |
 | Asked by the first night's factorial: `exp/v4-own-C`, `exp/path-mean`, `test/four-*`, `exp/hist-teach`, `exp/main-line` | Twelve switches between -3.6 and +0.5 Elo; the numbers are in their records | Nothing. `f_m_young` (+1.9 +/- 3.4) stays in the factorial, the weights in the next SPSA |
@@ -484,6 +484,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Label calibration to the 20,000-node scale (`labellab.py calibrate`) |  | inconclusive |
 | Rescoring 0.2.5's 377M with 0.2.5 itself (`MoruMori-1 relabel ... nodes 2500`) | `--normalise` | inconclusive |
 | Rescoring 0.2.4's 377M with 0.2.6 inside 0.2.6's data (`rs026`, `rs026h`) |  | rejected |
+| The age of our labels: old rows scored by today's engine (2026-12-25) |  | rejected |
 | Side positions from the search tree, and with captures pending | `experiment/tree-lab` | rejected |
 | Results for the labeller: played out, quick games, or fewer rows of each game (2026-12-24) |  | rejected |
 | Autopsy of the self-play data (2026-12-22) | `data/tree-nodes` | measured |
@@ -7634,6 +7635,68 @@ volume.
   clock 10+0.1 at one rate, book v4, 2,000 games: **+1.04 +/- 7.78** (nElo
   +2.0 +/- 15.2), W 535 L 529 D 936. The +9.3 above was 600 games. Verdict:
   rejected; the 60+0.6 SPRT was not played.
+
+### The age of our labels: old rows scored by today's engine (2026-12-25)
+
+- Date: 2026-12-25. Alex's agent (RelabelLab).
+- What and why: most of our rows carry scores of 0.2.6 to 0.2.9 at 5,000
+  nodes. 0.3.1 is about 100 Elo stronger, and `relabel` gives castling rights
+  back now. Is its score on the same old rows a better label, and is that what
+  the net lacks? No games were played; the verdict is a price against a
+  forecast.
+- Measured, label errors: 5,000 rows of 1,250 whole games (v027 to v030c), a
+  quarter of them beside the game. Judge: the mean of 0.3.1 at 4M nodes with
+  its own net and at 1.6M with the net that made v028. Squared error of the
+  winning chance, x1e-5, sizes by men and generation taken out.
+
+  | Label | Error | Of the static net's |
+  |---|---|---|
+  | static answer of 0.3.1's net | 1,273 +/- 122 | 100% |
+  | stored score (3,600 to 5,000 nodes) | 437 +/- 52 | 34% |
+  | today, 1,000 nodes (1,814 spent) | 548 +/- 55 | 43% |
+  | today, 3,600 nodes (6,002 spent) | 354 +/- 44 | 28% |
+  | stored, look-ahead as in training | 517 +/- 59 | 41% |
+  | today 3,600, look-ahead | 455 +/- 56 | 36% |
+
+  Stored minus today's 3,600: +84 +/- 39; +101 +/- 40 by the judge with today's
+  net and +66 +/- 39 by the one with the old net. On 202,590 leaves of our own
+  search trees played out, v028's engine at 5,000 nodes is 241 +/- 17 worse than
+  today's at 3,600 and 120 +/- 20 better than today's at 1,000. With empty hash
+  1,000 / 3,600 / 10,000 / 30,000 / 100,000 nodes leave 67 / 44 / 30 / 20 / 12%
+  of the static error: about a third off for three times the nodes.
+- Measured, what a net can learn of it: 3.6M records of 12 old files searched
+  again at 1,000 and at 3,600 nodes; nets 64 wide on two halves of separate
+  games, four seeds each. What both halves learn alike of "new minus old" is
+  its lasting part; the played-out leaves say how much of that is right (0.5 =
+  no gain).
+
+  | New minus old, today's 3,600 | Whole | Smooth | Right |
+  |---|---|---|---|
+  | 2 to 6 men | 606 | 52% | 0.14 +/- 0.12 |
+  | 7 men and more | 71 | 6% | 0.93 +/- 0.35 |
+
+  With 7 men and more the lasting part is worth +8 +/- 7 units, about +1 Elo at
+  0.15 Elo a unit. With 1,000 nodes in place of 3,600 it is worth +13 +/- 7, and
+  between those two depths almost nothing lasts (1.7 units, against 23 between
+  old and new). So the greater depth went into single positions, not into
+  anything these nets could learn. Which kinds of position gain is not settled:
+  "queens on the board" stood out in the first runs and no longer in the last.
+- A fault on the way, corrected: the first run said that the learnable part was
+  wrong (0.17 +/- 0.16). It was mostly size. In won endings with 2 to 3 men the
+  old scores average 363 cp and today's 1,040, with 4 men 383 and 784, with 5
+  335 and 488, from 8 men up they agree. Whoever mixes generations should set
+  sizes by single number of men there.
+- Cost, at 13M nodes a second (20 threads of two machines): 300M records take 12
+  hours at 1,000 nodes, 38 hours at 3,600, 4 days at 10,000; 1.2B take four
+  times as long.
+- Verdict: rejected, not worth a full test. Guess for all rows scored anew: +2.5
+  Elo (0 to +6), which a pair of nets and 4,000 games (+/- 5) could not show.
+- Not sure: nets 64 wide on 1.5M rows a half may miss finer parts that a large
+  net learns; the play-outs were made by our own generator; the small lab these
+  nets come from failed as a judge of targets in games on the same day.
+- Code: `tools/relabel-age` 9caf654 (`relabel ... lone`, `only MARKS`), not in
+  `main`.
+- To extend: only if scoring gets several times cheaper, and then at 1,000 nodes.
 
 ### Side positions from the search tree, and with captures pending
 

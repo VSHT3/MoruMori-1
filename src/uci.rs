@@ -3,14 +3,13 @@
 use crate::eval;
 use crate::nnue;
 use crate::position::{Position, START_FEN};
-use crate::search::{self, Limits, SearchResult, Shared, Worker};
+use crate::search::{self, Instant, Limits, SearchResult, Shared, Worker};
 use crate::types::*;
 use std::collections::VecDeque;
 use std::io::BufRead;
-use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Instant;
 
 /// What the engine is called in apps and on lists. Not "MoruMori-1", the name of
 /// the project: a list read version 0.2.7 of it as "MoruMori 1.0.2.7".
@@ -18,10 +17,15 @@ pub const NAME: &str = "MoruMori";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Stack for the thread that runs the main search worker.
+#[cfg(not(single))]
 const SEARCH_STACK: usize = 32 << 20;
 /// Hash table size in MB until the GUI sets one: what the CCRL testers
-/// asked engines to default to.
-const DEFAULT_HASH: usize = 256;
+/// asked engines to default to. A phone, a watch or a page has less to give.
+pub const DEFAULT_HASH: usize = if cfg!(any(single, feature = "library")) { 16 } else { 256 };
+/// Whether `ponderhit` and `stop` reach a running search.
+const HEARS: bool = cfg!(any(not(single), feature = "hosted"));
+/// The most search threads the option `Threads` takes.
+const MOST_THREADS: usize = if cfg!(single) { 1 } else { 1024 };
 /// Milliseconds kept back from the clock for the GUI and the operating
 /// system until the GUI sets `Move Overhead`. 10 lost 71 of 500 games on
 /// time at 1+0.01 on overloaded cores, 60 none; one Windows timer tick is
@@ -36,7 +40,7 @@ pub struct Engine {
     /// Hashes of the game positions before `pos`, for repetition detection.
     pub history: Vec<u64>,
     pub shared: Arc<Shared>,
-    workers: Arc<Mutex<Vec<Worker>>>,
+    workers: Arc<Mutex<Vec<Box<Worker>>>>,
     pub hash_mb: usize,
     pub threads: usize,
     /// `hash_mb` and `threads` are asked for but not made yet.
@@ -69,7 +73,7 @@ pub struct Engine {
 impl Engine {
     pub fn new(hash_mb: usize, threads: usize) -> Engine {
         let shared = Shared::new(hash_mb, threads);
-        let workers = (0..threads).map(|i| Worker::new(i, shared.clone())).collect();
+        let workers = search::workers(&shared);
         Engine {
             pos: Position::startpos(),
             history: Vec::new(),
@@ -139,7 +143,11 @@ impl Engine {
         workers.clear();
         self.shared = Shared::new(1, 1);
         self.shared = Shared::new(hash_mb, threads);
-        workers.extend((0..threads).map(|i| Worker::new(i, self.shared.clone())));
+        *workers = search::workers(&self.shared);
+        let places = self.shared.crew.places();
+        if places > 0 {
+            println!("info string {threads} threads on {places} NUMA nodes or processor groups");
+        }
     }
 
     pub fn new_game(&mut self) {
@@ -157,9 +165,7 @@ impl Engine {
             return self.settle();
         }
         self.shared.tt.clear();
-        for w in self.workers.lock().unwrap().iter_mut() {
-            w.clear();
-        }
+        search::clear(&mut self.workers.lock().unwrap());
     }
 
     /// The option `EvalFile`: another network, in place of the one before.
@@ -180,6 +186,7 @@ impl Engine {
             for w in self.workers.lock().unwrap().iter_mut() {
                 w.forget_network();
             }
+            self.shared.forget_networks();
             // SAFETY: `new_game` has ended the search, only this thread asks
             // for the network between searches, and the workers forgot it.
             unsafe { nnue::free(old) };
@@ -206,7 +213,28 @@ impl Engine {
         self.pos.make(mv);
     }
 
+    /// Search and print `bestmove`.
+    #[cfg(single)]
+    pub fn go_async(&mut self, mut limits: Limits) {
+        *self.shared.hit.lock().unwrap() = None;
+        limits.multi_pv = self.multi_pv;
+        limits.show_wdl = self.show_wdl;
+        limits.chess960 = self.chess960;
+        let clock = self.node_clock(&mut limits);
+        if clock.is_none() {
+            self.gui.go(&self.pos, &mut limits);
+        }
+        let start = limits.start.unwrap_or_else(Instant::now);
+        let result = self.go_sync(limits);
+        if let Some((clock, inc, rate)) = clock {
+            clock.fetch_add(inc as i64 - (result.nodes / rate) as i64, Relaxed);
+        }
+        print_best(&self.pos, &result, self.chess960);
+        self.gui.answered(Some((result.best, start.elapsed().as_millis() as u64)));
+    }
+
     /// Search in the background and print `bestmove` when done.
+    #[cfg(not(single))]
     pub fn go_async(&mut self, mut limits: Limits) {
         self.halt();
         self.shared.stop.store(false, Relaxed);
@@ -234,14 +262,7 @@ impl Engine {
                     if let Some((clock, inc, rate)) = clock {
                         clock.fetch_add(inc as i64 - (result.nodes / rate) as i64, Relaxed);
                     }
-                    let best = pos.uci(result.best, limits.chess960);
-                    if result.ponder.is_none() {
-                        println!("bestmove {best}");
-                    } else {
-                        let mut next = pos;
-                        next.make(result.best);
-                        println!("bestmove {best} ponder {}", next.uci(result.ponder, limits.chess960));
-                    }
+                    print_best(&pos, result, limits.chess960);
                     answer = (result.best, start.elapsed().as_millis() as u64);
                 });
                 answer
@@ -289,6 +310,16 @@ impl Engine {
     }
 
     /// Search and return the result.
+    #[cfg(single)]
+    pub fn go_sync(&mut self, limits: Limits) -> SearchResult {
+        self.shared.stop.store(false, Relaxed);
+        let mut workers = self.workers.lock().unwrap();
+        workers[0].keys.clone_from(&self.history);
+        search::go(&mut workers, &self.pos, &limits, |_| ())
+    }
+
+    /// Search and return the result.
+    #[cfg(not(single))]
     pub fn go_sync(&mut self, limits: Limits) -> SearchResult {
         self.halt();
         self.shared.stop.store(false, Relaxed);
@@ -304,6 +335,22 @@ impl Engine {
             .join()
             .expect("search thread panicked")
     }
+}
+
+fn print_best(pos: &Position, result: &SearchResult, chess960: bool) {
+    let best = pos.uci(result.best, chess960);
+    if result.ponder.is_none() {
+        println!("bestmove {best}");
+    } else {
+        let mut next = *pos;
+        next.make(result.best);
+        println!("bestmove {best} ponder {}", next.uci(result.ponder, chess960));
+    }
+}
+
+/// Processors the engine may use.
+pub fn cores() -> usize {
+    if cfg!(single) { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()) }
 }
 
 /// Moves the cost of the GUI is averaged over.
@@ -498,7 +545,7 @@ fn searchmoves(tokens: &[&str], pos: &Position) -> Vec<Move> {
 }
 
 fn perft_divide(pos: &Position, depth: u32, chess960: bool) {
-    let start = std::time::Instant::now();
+    let start = Instant::now();
     let mut total = 0;
     for &m in pos.legal_moves().as_slice() {
         let mut next = *pos;
@@ -527,9 +574,19 @@ fn end_with_the_app() {
 
 pub fn run() {
     end_with_the_app();
+    serve(&mut start(), std::io::stdin().lock().split(b'\n'));
+}
+
+/// An engine as an app finds it, before any option.
+pub fn start() -> Engine {
     let mut engine = Engine::new(1, 1);
     engine.ask(DEFAULT_HASH, 1);
-    for line in std::io::stdin().lock().split(b'\n') {
+    engine
+}
+
+/// Answers the UCI commands in `lines` until they end or one says `quit`.
+pub fn serve(engine: &mut Engine, lines: impl Iterator<Item = std::io::Result<Vec<u8>>>) {
+    for line in lines {
         let Ok(line) = line else { break };
         // A path in another encoding than UTF-8 is no reason to quit.
         let line = String::from_utf8_lossy(&line);
@@ -540,11 +597,13 @@ pub fn run() {
                 println!("id name {NAME} {VERSION}");
                 println!("id author Damián and Alexander (Slovakia)");
                 println!("option name Hash type spin default {DEFAULT_HASH} min 1 max 1048576");
-                println!("option name Threads type spin default 1 min 1 max 512");
+                println!("option name Threads type spin default 1 min 1 max {MOST_THREADS}");
                 println!("option name Move Overhead type spin default {DEFAULT_OVERHEAD} min 0 max 5000");
                 println!("option name Clear Hash type button");
                 println!("option name MultiPV type spin default 1 min 1 max {MOST_LINES}");
-                println!("option name Ponder type check default false");
+                if HEARS {
+                    println!("option name Ponder type check default false");
+                }
                 println!("option name UCI_ShowWDL type check default false");
                 println!("option name UCI_Chess960 type check default false");
                 println!("option name EvalFile type string default <built-in>");
@@ -600,7 +659,7 @@ pub fn run() {
                 }
                 match (name.as_str(), value.parse::<usize>()) {
                     ("hash", Ok(mb)) => engine.ask(mb.clamp(1, 1_048_576), engine.threads),
-                    ("threads", Ok(t)) => engine.ask(engine.hash_mb, t.clamp(1, 512)),
+                    ("threads", Ok(t)) => engine.ask(engine.hash_mb, t.clamp(1, MOST_THREADS)),
                     ("move overhead", Ok(ms)) => engine.overhead = ms.min(5000) as u64,
                     // For the next search: the one that runs goes on.
                     ("multipv", Ok(n)) => engine.multi_pv = n.clamp(1, MOST_LINES),

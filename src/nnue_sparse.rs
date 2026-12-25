@@ -47,9 +47,8 @@ pub const HEAD_BYTES: usize = L1 * HIDDEN + 4 * L1 + L2 * 2 * L1 + 4 * L2 + 2 * 
 
 #[repr(C, align(64))]
 pub struct Head {
-    /// First layer by blocks of four inputs: block j holds, for each output
-    /// o in turn, the weights of inputs 4j..4j+4 (the order of VNNI and of
-    /// the dot-product instructions).
+    /// First layer by blocks of four inputs: block j holds the weights of
+    /// inputs 4j..4j+4, in the order `weight` gives.
     l1_w: [[i8; 4 * L1]; HIDDEN / 4],
     l1_b: [i32; L1],
     /// Second layer, by blocks the same way.
@@ -96,6 +95,16 @@ const fn slot(byte: usize) -> usize {
     }
 }
 
+/// Where a block of a layer with `OUT` outputs keeps the weight of its input
+/// `k` (0-3) for the output `o`: the four of one output together, the order of
+/// VNNI, of the dot-product instructions and of our WebAssembly, or without
+/// those kernels the `OUT` of one input together, which plain loops go through
+/// in step.
+#[inline(always)]
+const fn weight<const OUT: usize>(o: usize, k: usize) -> usize {
+    if cfg!(any(target_feature = "avx2", target_arch = "aarch64", target_feature = "simd128")) { 4 * o + k } else { OUT * k + o }
+}
+
 impl Input {
     #[inline(always)]
     pub fn new() -> Input {
@@ -126,14 +135,14 @@ impl Input {
     }
 
     /// The blocks that are not zero, in increasing order.
-    #[allow(dead_code)]
+    #[cfg(test)]
     fn blocks(&self) -> impl Iterator<Item = usize> + '_ {
         (0..WORDS * 64).filter(|&b| self.bits[b / 8] >> (b % 8) & 1 != 0)
     }
 }
 
 /// Reads one bucket's layers from `body` at `at`.
-fn read_head(head: &mut Head, body: &[u8], at: &mut usize) {
+pub fn read_head(head: &mut Head, body: &[u8], at: &mut usize) {
     let mut take = |n: usize| {
         let s = &body[*at..*at + n];
         *at += n;
@@ -144,14 +153,14 @@ fn read_head(head: &mut Head, body: &[u8], at: &mut usize) {
     for o in 0..L1 {
         for i in 0..HIDDEN {
             let s = slot(i);
-            head.l1_w[s / 4][o * 4 + s % 4] = w[o * HIDDEN + i] as i8;
+            head.l1_w[s / 4][weight::<L1>(o, s % 4)] = w[o * HIDDEN + i] as i8;
         }
     }
     head.l1_b.iter_mut().zip(take(4 * L1).chunks_exact(4)).for_each(|(d, b)| *d = int(b));
     let w = take(L2 * 2 * L1);
     for o in 0..L2 {
         for i in 0..2 * L1 {
-            head.l2_w[i / 4][o * 4 + i % 4] = w[o * 2 * L1 + i] as i8;
+            head.l2_w[i / 4][weight::<L2>(o, i % 4)] = w[o * 2 * L1 + i] as i8;
         }
     }
     head.l2_b.iter_mut().zip(take(4 * L2).chunks_exact(4)).for_each(|(d, b)| *d = int(b));
@@ -213,7 +222,7 @@ pub fn transform(acc: &[i16; HIDDEN], l1: &mut Input, base: usize) {
         neon::transform(l1, base, |i| (vld1q_s16(acc.as_ptr().add(i)), vld1q_s16(acc.as_ptr().add(i + 8))))
     }
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
-    scalar::transform(acc, l1, base)
+    plain::transform(acc, l1, base)
 }
 
 /// `out = src + Σadd - Σsub`, and `transform` of the result: one pass over
@@ -279,7 +288,7 @@ pub fn update_transform<const A: usize, const S: usize>(
             }
             out[i] = v;
         }
-        scalar::transform(out, l1, base)
+        plain::transform(out, l1, base)
     }
 }
 
@@ -289,7 +298,7 @@ pub fn update_transform<const A: usize, const S: usize>(
 /// lengths known, so that its loops over the piece rows are straight code. In
 /// the tiles above `THREAT_HIDDEN`, most of the accumulator, there are no
 /// other rows.
-#[cfg(threats)]
+#[cfg(all(threats, any(target_feature = "avx2", target_arch = "aarch64")))]
 macro_rules! by_shape {
     ($add:expr, $sub:expr, $threat:expr, |$pa:ident, $ps:ident| $body:expr) => {{
         let ($pa, $ps) = ($add.get_unchecked($threat.0..), $sub.get_unchecked($threat.1..));
@@ -343,16 +352,10 @@ pub fn apply_rows(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], add: &[*const i8
         neon::apply(out.as_mut_ptr(), src.as_ptr(), add, sub, threat);
     }
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
-    for i in 0..HIDDEN {
-        let (add, sub) = if i < THREAT_HIDDEN { (add, sub) } else { (&add[threat.0..], &sub[threat.1..]) };
-        let mut v = src[i];
-        for &a in add {
-            v = v.wrapping_add(unsafe { *a.add(i) } as i16);
-        }
-        for &s in sub {
-            v = v.wrapping_sub(unsafe { *s.add(i) } as i16);
-        }
-        out[i] = v;
+    unsafe {
+        let (o, s) = (out.as_mut_ptr(), src.as_ptr());
+        plain::span(o, s, 0, THREAT_HIDDEN, add, sub);
+        plain::span(o, s, THREAT_HIDDEN, HIDDEN, &add[threat.0..], &sub[threat.1..]);
     }
 }
 
@@ -363,7 +366,6 @@ pub fn apply_rows(out: &mut [i16; HIDDEN], src: &[i16; HIDDEN], add: &[*const i8
 pub fn add_rows<const FROM: usize, const TO: usize>(vals: &mut [i16; HIDDEN], add: &[*const i8], sub: &[*const i8]) {
     const { assert!(FROM % 64 == 0 && TO % 64 == 0 && FROM <= TO && TO <= HIDDEN) };
     // Every tile is read before it is written.
-    #[cfg(any(target_feature = "avx2", target_arch = "aarch64"))]
     let p = vals.as_mut_ptr();
     #[cfg(avx512)]
     unsafe {
@@ -378,13 +380,8 @@ pub fn add_rows<const FROM: usize, const TO: usize>(vals: &mut [i16; HIDDEN], ad
         neon::span(p, p, FROM, TO, add, sub);
     }
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
-    for i in FROM..TO {
-        for &a in add {
-            vals[i] = vals[i].wrapping_add(unsafe { *a.add(i) } as i16);
-        }
-        for &s in sub {
-            vals[i] = vals[i].wrapping_sub(unsafe { *s.add(i) } as i16);
-        }
+    unsafe {
+        plain::span(p, p, FROM, TO, add, sub);
     }
 }
 
@@ -462,7 +459,7 @@ pub fn update_transform_rows(
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
     {
         apply_rows(out, src, add, sub, threat);
-        scalar::transform(out, l1, base)
+        plain::transform(out, l1, base)
     }
 }
 
@@ -559,7 +556,7 @@ fn layer1<const DOT: bool>(head: &Head, l1: &Input) -> [i32; L1] {
         neon::layer1::<DOT>(head, l1)
     }
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
-    scalar::layer1(head, l1)
+    plain::layer1(head, l1)
 }
 
 #[inline(always)]
@@ -573,38 +570,118 @@ fn layer2<const DOT: bool>(head: &Head, x: &[u8; 2 * L1]) -> [i32; L2] {
         neon::layer2::<DOT>(head, x)
     }
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
-    scalar::layer2(head, x)
+    plain::layer2(head, x)
 }
 
-#[cfg_attr(any(target_feature = "avx2", target_arch = "aarch64"), allow(dead_code))]
-mod scalar {
+/// The same interface for web browsers, in WebAssembly's vector operations.
+#[cfg(target_feature = "simd128")]
+#[path = "nnue_wasm.rs"]
+mod plain;
+
+/// The kernels for every other processor: loops over blocks of fixed length
+/// that the compiler turns into whatever vector instructions the target has.
+/// They compute exactly what the others do; no sum here can leave its type.
+#[cfg(not(any(target_feature = "avx2", target_arch = "aarch64", target_feature = "simd128")))]
+mod plain {
     use super::*;
 
+    /// The pairwise products of one view.
     pub fn transform(acc: &[i16; HIDDEN], l1: &mut Input, base: usize) {
-        let h = HIDDEN / 2;
-        let out = l1.bytes();
-        for j in 0..h {
-            let a = acc[j].clamp(0, 255) as u32;
-            let b = acc[j + h].clamp(0, 255) as u32;
-            unsafe { *out.add(base + j) = ((a * b + 256) >> 9) as u8 };
-        }
-        for byte in (base..base + h).step_by(32) {
+        let (first, second) = acc.split_at(HIDDEN / 2);
+        for (g, (a, b)) in first.chunks_exact(32).zip(second.chunks_exact(32)).enumerate() {
+            // At most 255 * 255 + 256, so 16 bits are enough.
+            let v: [u8; 32] = std::array::from_fn(|k| {
+                let (a, b) = (a[k].clamp(0, 255) as u16, b[k].clamp(0, 255) as u16);
+                ((a * b + 256) >> 9) as u8
+            });
+            let byte = base + 32 * g;
+            unsafe { l1.bytes().add(byte).cast::<[u8; 32]>().write(v) };
             let mut mask = 0;
-            for k in 0..8 {
-                let word = unsafe { out.add(byte + 4 * k).cast::<u32>().read_unaligned() };
-                mask |= ((word != 0) as u8) << k;
+            for (k, block) in v.chunks_exact(4).enumerate() {
+                mask |= ((u32::from_ne_bytes(block.try_into().unwrap()) != 0) as u8) << k;
             }
             l1.mark(mask, byte);
         }
     }
 
-    /// Σ over blocks of x[4j + k] * w[j][o * 4 + k], plus the bias, for every output o.
+    /// `out = src + Σadd - Σsub` for the values `from..to` (multiples of 64),
+    /// a tile at a time, so that every tile stays in registers or at least in
+    /// the nearest cache while the rows are added.
+    ///
+    /// # Safety
+    /// All pointers must reach `to` values.
+    #[cfg(threats)]
+    pub unsafe fn span(out: *mut i16, src: *const i16, from: usize, to: usize, add: &[*const i8], sub: &[*const i8]) {
+        const T: usize = 64;
+        for at in (from..to).step_by(T) {
+            unsafe {
+                let mut acc = src.add(at).cast::<[i16; T]>().read();
+                for r in add {
+                    let r = &*r.add(at).cast::<[i8; T]>();
+                    for i in 0..T {
+                        acc[i] = acc[i].wrapping_add(r[i] as i16);
+                    }
+                }
+                for r in sub {
+                    let r = &*r.add(at).cast::<[i8; T]>();
+                    for i in 0..T {
+                        acc[i] = acc[i].wrapping_sub(r[i] as i16);
+                    }
+                }
+                out.add(at).cast::<[i16; T]>().write(acc);
+            }
+        }
+    }
+
+    /// Adds the products of a block of four inputs (0..=127) with its weights
+    /// `w` (in the order `weight` gives) to the outputs `y`.
+    #[inline(always)]
+    fn block<const OUT: usize>(y: &mut [i32; OUT], x: &[u8], w: &[i8]) {
+        for pair in 0..2 {
+            let (x0, x1) = (x[2 * pair] as i16, x[2 * pair + 1] as i16);
+            let (w0, w1) = w[2 * pair * OUT..2 * (pair + 1) * OUT].split_at(OUT);
+            for o in 0..OUT {
+                // Two products of 127 by 128 fit in 16 bits.
+                y[o] += (x0 * w0[o] as i16 + x1 * w1[o] as i16) as i32;
+            }
+        }
+    }
+
+    pub fn layer1(head: &Head, l1: &Input) -> [i32; L1] {
+        let mut y = head.l1_b;
+        // `transform` has written every byte.
+        let x = unsafe { l1.bytes.assume_init_ref() };
+        for (i, mut word) in l1.words().enumerate() {
+            while word != 0 {
+                let j = 64 * i + word.trailing_zeros() as usize;
+                word &= word - 1;
+                block(&mut y, &x[4 * j..4 * j + 4], &head.l1_w[j]);
+            }
+        }
+        y
+    }
+
+    pub fn layer2(head: &Head, x: &[u8; 2 * L1]) -> [i32; L2] {
+        let mut y = head.l2_b;
+        for (x, w) in x.chunks_exact(4).zip(&head.l2_w) {
+            block(&mut y, x, w);
+        }
+        y
+    }
+}
+
+/// The layers as their formulas say, for the tests of all the kernels.
+#[cfg(test)]
+mod scalar {
+    use super::*;
+
+    /// Σ over blocks of x[4j + k] * w[j][weight(o, k)], plus the bias, for every output o.
     fn affine<const OUT: usize>(w: *const i8, bias: &[i32; OUT], x: *const u8, blocks: impl Iterator<Item = usize>) -> [i32; OUT] {
         let mut y = *bias;
         for j in blocks {
             for o in 0..OUT {
                 for k in 0..4 {
-                    y[o] += unsafe { *x.add(4 * j + k) as i32 * *w.add(4 * OUT * j + o * 4 + k) as i32 };
+                    y[o] += unsafe { *x.add(4 * j + k) as i32 * *w.add(4 * OUT * j + weight::<OUT>(o, k)) as i32 };
                 }
             }
         }

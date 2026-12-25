@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Screen search switches with one command, on any machine with Rust: builds
-# the tune binary, fetches fastchess if it is missing, then plays each switch
-# against the same binary without it at fixed nodes (scripts/sprt.sh: SPRT
-# 0 10, at most MAXROUNDS game pairs) and writes one line per switch.
+# the tune binary, then plays each switch against the same binary without it at
+# fixed nodes (scripts/sprt.sh: SPRT 0 10, at most MAXROUNDS game pairs) and
+# writes one line per switch. Needs fastchess in PATH, in engines/fastchess/ or
+# in the folder that FASTCHESS names.
 #
 #   scripts/screen.sh                          every switch that is off
 #   scripts/screen.sh f_a f_b                  these
@@ -21,23 +22,17 @@ NODES=${NODES:-30000}
 MAXROUNDS=${MAXROUNDS:-1000}
 export CONC=${CONC:-$(getconf _NPROCESSORS_ONLN)}
 
+[ -z "${FASTCHESS:-}" ] || PATH="$FASTCHESS:$PATH"
 if ! command -v fastchess >/dev/null; then
-  case "$(uname -s)-$(uname -m)" in
-    Linux-x86_64) asset=fastchess-linux-x86-64.tar ;;
-    Linux-aarch64 | Linux-arm64) asset=fastchess-linux-arm64.tar ;;
-    Darwin-arm64) asset=fastchess-mac-arm64.tar ;;
-    Darwin-x86_64) asset=fastchess-mac-x86-64.tar ;;
-    *) echo "no fastchess build for $(uname -sm); put fastchess on PATH" >&2; exit 1 ;;
-  esac
-  if ! find engines/fastchess -type f -name fastchess 2>/dev/null | grep -q .; then
-    mkdir -p engines/fastchess
-    curl -fsSL "https://github.com/Disservin/fastchess/releases/latest/download/$asset" | tar -x -C engines/fastchess
-  fi
-  found=$(find engines/fastchess -type f -name fastchess | head -1)
-  chmod +x "$found"
-  PATH="$PWD/$(dirname "$found"):$PATH"
-  export PATH
+  found=$(find engines/fastchess -type f -name fastchess 2>/dev/null | head -1 || true)
+  [ -z "$found" ] || { chmod +x "$found"; PATH="$PWD/$(dirname "$found"):$PATH"; }
 fi
+command -v fastchess >/dev/null || {
+  echo "fastchess is missing, the program that plays the games: https://github.com/Disservin/fastchess/releases" >&2
+  echo "Unpack it into engines/fastchess/, or name its folder: export FASTCHESS=/path/to/folder" >&2
+  exit 1
+}
+export PATH
 
 cargo build --release --features tune --target-dir target/tune >&2
 commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)

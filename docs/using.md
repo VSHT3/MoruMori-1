@@ -15,7 +15,9 @@ The engine is then `target/release/MoruMori-1` (on Windows
 `target\release\MoruMori-1.exe`). It is one file with its network inside, so you
 can copy it anywhere. It is built for the CPU it is compiled on
 (`target-cpu=native`, see `.cargo/config.toml`) and may not start on an older
-one. If the build stops because your Rust is too old, run `rustup update`.
+one. If the build stops because your Rust is too old, run `rustup update`. How to
+build it for other systems and processors, and where it was tried:
+[platforms](platforms.md).
 
 ## In a chess app
 
@@ -76,7 +78,7 @@ UCI options, as a chess app shows them:
 |---|---|
 | `Hash` | Memory for remembered positions, in MB (default 256, from 1 to 1048576). |
 | `Clear Hash` | A button: forget everything seen so far. The game and its clock go on. |
-| `Threads` | Processor threads to think with (default 1, at most 512). |
+| `Threads` | Processor threads to think with (default 1, at most 1024). On a machine with several NUMA nodes (Linux) or processor groups (Windows), a search with more threads than the largest of them has processors spreads its threads, its hash table and copies of the network over all; smaller ones are left to the system. `taskset` and `numactl --cpunodebind` are obeyed. |
 | `MultiPV` | How many of the best moves to show, each with its score and line (default 1, at most 218). More lines cost depth, so leave it at 1 for games. |
 | `Ponder` | Tells the engine that the app may let it think on the opponent's time. Nothing else changes: the app starts and ends that thinking. |
 | `UCI_ShowWDL` | Shows beside every score how many of 1000 such games the side to move wins, draws and loses (`score cp 78 wdl 503 496 1`). The numbers come from 4,000 games of our own versions against each other at 60 seconds and 0.6 a move, by score and number of men; against other opponents or at other speeds more games are decided. For display only: the engine does not play by them. |
@@ -106,3 +108,16 @@ Besides the UCI commands there are four words for work by hand: `d` shows the
 board, its FEN and its key, `eval` the raw evaluation without a search,
 `bench` runs the benchmark, and `wait` waits for the search to end, for
 scripts that send everything at once.
+
+## In a browser
+
+`web/build.sh` builds a page to play on into `web/dist`: the engine as
+WebAssembly, on one thread, with its own network. It needs Rust and, once,
+`rustup target add wasm32-wasip1`. Then
+
+```
+cd web/dist && python3 -m http.server
+```
+
+and open <http://localhost:8000>. The browser loads about 10 MB the first time
+and keeps it. Chrome and Firefox from 114 on and Safari from 16.4 on should do.

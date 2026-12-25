@@ -638,6 +638,7 @@ pub struct Worker {
     /// target: what did and did not work against such a reply (`f_m3_remedies`).
     remedies: Vec<i16>,
     px: crate::probe::Probe,
+    shadows: [Vec<i16>; 3],
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -2050,12 +2051,18 @@ impl Worker {
             challengers: vec![0; TOLD],
             remedies: vec![0; 768 * 768],
             px: crate::probe::Probe::new(),
+            shadows: [(); 3].map(|_| Vec::new()),
         }
     }
 
     /// Forget everything learned (new game).
     pub fn clear(&mut self) {
         self.px.game += 1;
+        let n = self.hist.corr.len();
+        for s in &mut self.shadows {
+            s.clear();
+            s.resize(n, 0);
+        }
         self.hist.main.fill(0);
         self.hist.pawn.fill(0);
         self.hist.capt.fill(0);
@@ -2368,6 +2375,33 @@ impl Worker {
             said += said * (self.counts.unit - UNIT) * 2 / 5 / UNIT;
         }
         said
+    }
+
+    fn shadow_learn(&mut self, k: usize, pos: &Position, ply: usize, diff: i32, depth: i32, worth: i32) {
+        let share = ((depth + 1) * corr_sum_gain() / 16).min(corr_sum_rate());
+        let step = diff.clamp(-128, 128) * CORR_GRAIN * share / 256 * worth / 256;
+        let limit = corr_limit() * CORR_GRAIN;
+        for slot in self.corr_slots(pos, ply) {
+            let e = &mut self.shadows[k][slot];
+            *e = (*e as i32 + step - *e as i32 * step.abs() / limit).clamp(-limit, limit) as i16;
+        }
+    }
+
+    fn shadow_says(&self, k: usize, pos: &Position, ply: usize) -> i32 {
+        if self.shadows[k].is_empty() {
+            return 0;
+        }
+        let [p, w, b, m, l, f] = self.corr_slots(pos, ply).map(|i| self.shadows[k][i] as i32);
+        (p * corr_pawn() + (w + b) * corr_nonpawn() + m * corr_minor() + l * corr_moves() + f * corr_moves4()) / 256 / CORR_GRAIN
+    }
+
+    #[allow(dead_code)]
+    fn swap_shadow(&mut self, k: usize) {
+        if !self.shadows[k].is_empty() {
+            for (a, b) in self.hist.corr.iter_mut().zip(self.shadows[k].iter_mut()) {
+                std::mem::swap(a, b);
+            }
+        }
     }
 
     /// What the hash table knew two plies before beyond the evaluation, a
@@ -3498,10 +3532,10 @@ impl Worker {
         let pass3 = best(&ps, CHECKS, 64, -INF, INF, 8, &mut n);
         let e = entry.map_or((0, 0, 0), |e| (e.bound as i32, e.depth, e.score.clamp(-3000, 3000)));
         format!(
-            "{static_eval} {raw_eval} {swing} {trend} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+            "{static_eval} {raw_eval} {swing} {trend} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
             self.stack[ply + SS].prize, self.stack[ply + SS - 1].prize, self.stack[ply + SS - 2].prize, self.stack[ply + SS - 1].spared, self.stack[ply + SS - 1].number, pos.best_exchange(), self.stack[ply + SS - 1].history, previous.is_none() as i32,
             alpha.clamp(-3000, 3000), e.0, e.1, e.2, lift0, lift3, best_see(&ps).0, pass3, retake, danger.threatened.count_ones(), hangs(pos, danger.by_any, danger.threatened) as i32,
-            theirs.threatened.count_ones(), if mv.is_none() { 6 } else { pos.piece_on(mv.from()) % 6 }, previous.is_noisy() as i32, pos.occ().count_ones()
+            theirs.threatened.count_ones(), self.adjusted(pos, raw_eval, 0), self.read_correction(pos, ply, raw_eval), self.shadow_says(0, pos, ply), self.shadow_says(1, pos, ply), self.shadow_says(2, pos, ply), if mv.is_none() { 6 } else { pos.piece_on(mv.from()) % 6 }, previous.is_noisy() as i32, pos.occ().count_ones()
         )
     }
 
@@ -6285,6 +6319,15 @@ impl Worker {
             }
             if f_v3_tip() != 0 && depth < 2 {
                 worth = 0;
+            }
+            if self.px.on && !in_check && best_score.abs() < MATE_IN_MAX && !mute && !self.shadows[0].is_empty() {
+                let z = self.stack[s].prize;
+                let noisy = best_move.is_noisy();
+                for (k, own, w) in [(0, own_eval + z, 256 * !noisy as i32), (1, own_eval + z, if noisy { 128 } else { 256 }), (2, own_eval, 256 * (!noisy && z == 0) as i32)] {
+                    if w != 0 && !(bound == BOUND_LOWER && best_score <= own) && !(bound == BOUND_UPPER && best_score >= own) {
+                        self.shadow_learn(k, pos, ply, best_score - own, depth, w);
+                    }
+                }
             }
             if !in_check
                 && !(doubted && f_b_teach() != 0)

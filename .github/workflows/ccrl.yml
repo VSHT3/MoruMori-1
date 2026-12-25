@@ -46,11 +46,19 @@ jobs:
           powershell -Command "(Get-CimInstance Win32_Processor).Name"
           rustc --print cfg -C target-cpu=native | grep -q 'feature="avx512vbmi2"' && echo "WIDE=1" >> "$GITHUB_ENV" || true
       # The flags override target-cpu=native: nothing of the runner's own processor.
+      # The tests of the program by UCI measure times and threads: one after the
+      # other, since all at once one in twelve runs failed on a runner's 4 threads.
       - name: Test release and full perft, AVX2
-        run: RUSTFLAGS="$(python scripts/ccrl.py flags avx2)" cargo test --release --locked --target $TARGET -- --include-ignored
+        run: |
+          export RUSTFLAGS="$(python scripts/ccrl.py flags avx2)"
+          cargo test --release --locked --target $TARGET --bins -- --include-ignored
+          cargo test --release --locked --target $TARGET --test uci -- --test-threads=1
       - name: The same for AVX-512
         if: env.WIDE
-        run: RUSTFLAGS="$(python scripts/ccrl.py flags avx512)" cargo test --release --locked --target $TARGET --target-dir target/wide -- --include-ignored
+        run: |
+          export RUSTFLAGS="$(python scripts/ccrl.py flags avx512)"
+          cargo test --release --locked --target $TARGET --target-dir target/wide --bins -- --include-ignored
+          cargo test --release --locked --target $TARGET --target-dir target/wide --test uci -- --test-threads=1
       - name: Emulator of other processors (Intel's SDE)
         run: |
           SHA=5a05e671bee9fbc9fd834078d014ff63f97915e13eab4d42ae8ba2c99dfe6f82
@@ -111,7 +119,10 @@ jobs:
           mkdir sde && tar xf sde.tar.xz -C sde
           echo "SDE=$(find $PWD/sde -name sde64 | head -1)" >> "$GITHUB_ENV"
       - name: Test release and full perft, AVX2
-        run: RUSTFLAGS="$(python3 scripts/ccrl.py flags avx2)" cargo test --release --locked --target $TARGET -- --include-ignored
+        run: |
+          export RUSTFLAGS="$(python3 scripts/ccrl.py flags avx2)"
+          cargo test --release --locked --target $TARGET --bins -- --include-ignored
+          cargo test --release --locked --target $TARGET --test uci -- --test-threads=1
       - name: Profile-guided build
         run: |
           PROFDATA="$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata"
@@ -156,7 +167,10 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -qy qemu-user
           echo "FLAGS=$(python3 scripts/ccrl.py flags arm64)" | tee -a "$GITHUB_ENV"
       - name: Test release and full perft
-        run: RUSTFLAGS="$FLAGS" cargo test --release --locked --target $TARGET -- --include-ignored
+        run: |
+          export RUSTFLAGS="$FLAGS"
+          cargo test --release --locked --target $TARGET --bins -- --include-ignored
+          cargo test --release --locked --target $TARGET --test uci -- --test-threads=1
       - name: Profile-guided build (as scripts/pgo.sh), also with the work of a processor without dot products
         run: |
           PROFDATA="$(rustc --print sysroot)/lib/rustlib/aarch64-unknown-linux-gnu/bin/llvm-profdata"

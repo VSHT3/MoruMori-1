@@ -1840,6 +1840,69 @@ params! {
     // times as much. (Tuning by games had left all three where they are.)
     // (Like idea: Stockfish, Reckless, Coda.)
     f_g3_order_signs = 0, 0, 1;
+    // ----- The fourth night: old parts taken out (FourOld) -----
+    // The search was written as a whole on 22 December and proved as a whole; most of
+    // its parts never had to show what they are worth. Each of these switches takes out
+    // exactly one. Counted on 269 positions of our own games, a million nodes each, 77 of
+    // them kept aside for the last check: at a node where the part acts the process is
+    // copied, once as it is, once without the part, once a judge three plies deeper from
+    // an empty table that leaves this node by no early exit. "Right" and "wrong": the two
+    // answers differ, and the judge sides with the one without the part, or with the part.
+    // "Tree": nodes to depth 15 on 300 positions, +/- 3.6%.
+    //
+    // OLD RULE OFF: where the evaluation does not rise only half as many late quiets are
+    // tried. Without that: 46 right, 14 wrong, nearly all at the last two plies. Tree +1%.
+    // (`f_c_count_check`, one of the 36, took it out in check.)
+    f_y4_falling_count = 0, 0, 1;
+    // OLD RULE OFF: a node of the principal variation without a hash move is searched a
+    // ply shallower. At full depth its score is 2.7 +/- 0.5 centipawns nearer the judge's;
+    // a ply more where there is a hash move brings 0.5 at many times the nodes. Tree +6%.
+    // (`f_v_confirm` kept the ply only where every move had failed before: 1.9 there,
+    // 3.0 at the others.)
+    f_y4_main_blind = 0, 0, 1;
+    // OLD RULE OFF: after three captures quiescence tries only those that take back and
+    // promotions. All that lose nothing: 145 right, 26 wrong. Tree +1%.
+    f_y4_leaf_count = 0, 0, 1;
+    // OLD RULE OFF: if we stood in check two plies ago, the trend of the evaluation is
+    // read against that of four plies ago. Not known instead, as at the start of a game:
+    // 5 right, 0 wrong. Tree +4%.
+    f_y4_trend_two = 0, 0, 1;
+    // OLD RULE OFF: the first move of a node without a hash move loses a ply if 3.3 plies
+    // of reasons speak against it. But nothing better is known: 24 right, 13 wrong. Tree +1%.
+    f_y4_first_whole = 0, 0, 1;
+    // OLD RULE OFF: in check late moves lose 1.2 plies for an evaluation that does not
+    // rise, and get 0.4 back for the check. No evaluation is known there, so neither:
+    // 3 right, 1 wrong. Tree +4%.
+    f_y4_check_trend = 0, 0, 1;
+    // OLD RULE OFF: a hash move far above all others is extended by a third ply. By one
+    // and one more at most: 38 right, 24 wrong. Tree -6%.
+    f_y4_third_ply = 0, 0, 1;
+    // OLD RULE OFF: the more the evaluation was corrected here, the longer the extension
+    // of a lone hash move. 15 right, 18 wrong. Tree -5%. (`f_z_doubt_margin` took this
+    // out together with the margins of futility and reverse futility, and lost.)
+    f_y4_alone_doubt = 0, 0, 1;
+    // OLD RULE OFF: at a node once on a principal variation late moves get a third of a
+    // ply back if the hash score lies above alpha. 5 right, 8 wrong. Tree -5%.
+    f_y4_mark_score = 0, 0, 1;
+    // OLD RULE OFF: there late moves also get back a quarter of all they were spared.
+    // 15 right, 5 wrong. Tree -8%. (`f_d3_worn_mark` takes a ply off instead.)
+    f_y4_mark_share = 0, 0, 1;
+    // OLD RULE OFF: the null move is tried only where a cut is expected. Wherever the
+    // evaluation reaches beta: 30 right, 35 wrong. Tree -1%.
+    f_y4_pass_all = 0, 0, 1;
+    // OLD RULE OFF: the histories of moves after moves have two tables, one after quiet
+    // moves and one after captures. With one the tree is as large (+0.1%).
+    f_y4_one_table = 0, 0, 1;
+    // OLD RULE OFF: a cutoff that the evaluation did not foresee teaches as if from a ply
+    // deeper. Tree without it -2%.
+    f_y4_foreseen = 0, 0, 1;
+    // OLD RULE OFF: the second root move has no reduced look, whatever speaks against it.
+    // Tree +0.1%. (`f_r3_rival` says which move stands there.)
+    f_y4_root_second = 0, 0, 1;
+    // OLD RULE OFF: what a quiet move saves or leaves hanging moves its depth, by two
+    // thirds of a ply for a queen. In 3,071 cases one answer changed, for the worse. The
+    // order of moves and the exchange test know it already. Tree -0.3%.
+    f_y4_danger = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

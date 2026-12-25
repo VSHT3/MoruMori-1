@@ -3,7 +3,7 @@
 //! rather than unmaking.
 
 use crate::attacks::*;
-use crate::params::f_t_see_pin;
+
 use crate::types::*;
 
 pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -989,7 +989,7 @@ impl Position {
         let orth = self.pieces[ROOK] | self.pieces[QUEEN];
         // A pinned piece neither defends nor takes back: counting it in calls
         // good captures bad, and bad ones good.
-        let able = if f_t_see_pin() != 0 { !self.held_back(from, to) } else { !0 };
+        let able = !self.held_back(from, to);
         let mut attackers = self.attackers_to(to, occ) & occ & able;
         let mut side = self.stm ^ 1;
         loop {
@@ -1015,7 +1015,7 @@ impl Position {
             if balance >= 0 {
                 // A king "capture" into remaining attackers is illegal, also
                 // where only a pinned piece guards.
-                let guards = if f_t_see_pin() != 0 { self.attackers_to(to, occ) & occ } else { attackers };
+                let guards = self.attackers_to(to, occ) & occ;
                 if pt == KING && guards & self.colors[side] != 0 {
                     side ^= 1;
                 }

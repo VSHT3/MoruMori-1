@@ -65,7 +65,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | Wider or other layers after the products | First layer 32 wide -4.7 +/- 9.7 (10+0.1, stopped early); 14 shapes trained on frozen products are all within about 1% of today's error | Products that carry more: more width in use, new inputs, or far more data |
 | 1,536 wide; 16 king buckets | -23.4 +/- 11.1 and -20.2 +/- 11.3 (stopped early); -9.4 +/- 12.8 (stopped early) and -14.5 +/- 13.1 | Units that stay alive at that width, a faster build, or far more data |
 | Captures kept in training | +8.2 +/- 5.2 with them, +17.9 +/- 5.3 without, both over 0.2.9 | Separate outputs for such positions (`experiment/tactical-heads` with `--keep-noisy`), never tried together; expected -2 (-5.5 to +1.5), shrunken |
-| Old data scored anew; more positions at 1,250 nodes | +1.0 +/- 7.8 (`rs026h`, 2,000 games); 3.3 times the data +1.8 +/- 3.6 | Scoring that costs clearly less than new games |
+| Old data scored anew; more positions at 1,250 nodes | +1.0 +/- 7.8 (`rs026h`, 2,000 games); 3.3 times the data +1.8 +/- 3.6. Counted again on 25 December with an engine about 100 Elo stronger: the scores are better, but only 6% of the change is something a net can learn ("The age of our labels") | Scoring that costs clearly less than new games, and a sign that a net can learn more of it |
 | A second stage on games of the same kind; a stage on few deep labels | -8.0 +/- 12.0 (stopped early); -25.1 +/- 7.9 at best | Another kind of data; deep labels inside a broad stage |
 | Other plans for the clock: `t / 18`, `time/increment`, `tm_mtg` 65, `time/period`, `tm_drop`, `exp/steep-share`, `exp/stop-rule` | Counted on the new clock rule, the plan is within 1% of the best ("How much time at which point of a game"), about 1 Elo. `t / 18` +2.6 +/- 6.6 (60+0.6); `time/increment` +11.4 +/- 4.8, then +0.7 +/- 4.2 with today's soft share. All on the node clock, but for `tm_mtg` 65 (+1.1 +/- 4.8) and `tm_drop` (200 games) | The real clock: `f_k_late` (the later hard stop, -1.7 +/- 3.7 where it could not show), `f_k_worth` and the rest of `f_k_*`, see "Worth finishing, with prices" |
 | Asked by the first night's factorial: `exp/v4-own-C`, `exp/path-mean`, `test/four-*`, `exp/hist-teach`, `exp/main-line` | Twelve switches between -3.6 and +0.5 Elo; the numbers are in their records | Nothing. `f_m_young` (+1.9 +/- 3.4) stays in the factorial, the weights in the next SPSA |
@@ -321,6 +321,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Uncertainty head on tree nodes against 20k-node scores |  | rejected |
 | Least-squares rounding at export (`--output-rounding fit`) |  | adopted |
 | ... again, with a layer 32 wide and six correction tables (`exp/online-layer`) |  | rejected |
+| Reverse futility on a guess, with the network asked only near the bar (`f_j_guess`, 2026-12-25) |  | open |
 | The same 768 net on `bigdata`'s 6.07B (`qs768kb4-big`) |  | superseded |
 | Threat inputs and piece states (`train.py --threats 1-4`), 256 and 768 wide | `experiment/threat-states` | superseded |
 | Format 3 at small data (sparse 1024 against plain 768, 151M positions) | `experiment/netformat` | rejected |
@@ -363,6 +364,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Learning the output layer during the search, again (2026-12-23) | `exp/online-layer`, `f_online` | rejected |
 | Skipping evaluations far from the window | `exp/skip-eval`, `experiment/tree-lab`, `f_skip` | rejected |
 | A second, small network beside the large one (2026-12-24) | `feature/small-net`, `exp/skip-eval` | rejected |
+| Reverse futility on a guess: what a cheap judge can save (2026-12-25) | `exp/cheap-judge`, `rules/night-two`, `exp/cheap-judge-on`, `exp/skip-eval`, `speed-ratio` | open |
 | What the first layer's rounding costs (2026-12-22) | `--qat`, `--qat-inputs` | measured |
 | Weights along the line from a stage's start to its end (2026-12-22) |  | rejected |
 | Autopsy of four finished nets (2026-12-22) |  | measured |
@@ -446,6 +448,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Better on results, level in games: heads tuned with another loss (2026-12-22) |  | rejected |
 | The last layer tuned by games (`scripts/head.py`, 2026-12-23) | `exp/head-tune` | rejected |
 | A net taught by our own search scores alone (`o768`, 2026-12-22) | `exp/train-evening`, `--teacher` | rejected |
+| A lab in which labels play, and four ways to teach what a small search does not see (2026-12-25) | `exp/credit` | rejected |
 | Hindsight teachers (2026-12-22) |  | rejected |
 | The weights of sibling last stages averaged (2026-12-23) |  | open |
 | Rows dealt out at random, newer games, and the inputs at half the rate: `pp1024g8ds` and `pp1024g8es` (2026-12-25) |  | adopted |
@@ -485,6 +488,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Label calibration to the 20,000-node scale (`labellab.py calibrate`) |  | inconclusive |
 | Rescoring 0.2.5's 377M with 0.2.5 itself (`MoruMori-1 relabel ... nodes 2500`) | `--normalise` | inconclusive |
 | Rescoring 0.2.4's 377M with 0.2.6 inside 0.2.6's data (`rs026`, `rs026h`) |  | rejected |
+| The age of our labels: old rows scored by today's engine (2026-12-25) |  | rejected |
 | Side positions from the search tree, and with captures pending | `experiment/tree-lab` | rejected |
 | Results for the labeller: played out, quick games, or fewer rows of each game (2026-12-24) |  | rejected |
 | Autopsy of the self-play data (2026-12-22) | `data/tree-nodes` | measured |
@@ -4570,6 +4574,7 @@ Architecture and size, output size, quantisation.
 | ... again, with a layer 32 wide and six correction tables (`exp/online-layer`) | +3.2 [2.8, 3.7] points more of the error removed than the best setting of the tables, and -13.9 +/- 20.3 at 20,000 nodes (500 games), 6% slower | rejected |
 | Skipping evaluations far from the window (learned table, or a small network) | table: 29% skipped, 1.1% of those on the wrong side of beta | rejected: played as `exp/skip-eval` with the 1,024 wide network, **-8.2 +/- 7.5** on the node clock 10+0.1, -3.0 +/- 7.6 with the price of speed on v4. Closed |
 | A second, small network beside the large one (`feature/small-net`, 2026-12-24) | asked 200 cp and more from the bound: 3.6% less work, price of its errors 11 Elo (6 to 18); from 12 men downwards 14% less work there, -42.8 +/- 12.4 at 5,000 nodes | rejected, one gate left |
+| Reverse futility on a guess, with the network asked only near the bar (`f_j_guess`, 2026-12-25) | a perfect free judge 80 cp from the bar would save 21% of the cycles; the guess saves 5% and adds 3.5% wrong cuts by a deeper judge | open: one match, forecast +5 (-2 to +11) at 10+0.1 |
 | Format 3 (sparse, 8-bit inputs) with 4 king buckets on 0.2.6's 1.84B | 768: +7.92 +/- 6.31 against 0.2.6's net, node clock 60+0.6, book v4, 2,368 games (H1); +11.8 +/- 8.1 at 10+0.1. 1024: +8.97 +/- 7.13 at 60+0.6, 2,054 games (H1); +4.5 +/- 8.2 at 10+0.1 | both passed; the format is in `main` |
 | The same 768 net on `bigdata`'s 6.07B (`qs768kb4-big`) | +7.5 +/- 7.8 over `qs768kb4` at 10+0.1 (2,000 games); **+13.14 +/- 10.25** over 0.2.6's net at 60+0.6 (1,058 games, H1); gauntlet at 120+1 **3634** against `main`'s 3615 on the Blitz scale (960 games each) | passed; the plain net to beat |
 | Threat inputs and piece states (`train.py --threats 1-4`), 256 and 768 wide | best: piece states at 256, +52.5 +/- 11.1 at 25k nodes, +14.3 +/- 11.4 node clock; at 768 -37.3 +/- 11.8 node clock | open; records on branch `experiment/threat-states` (its `EXPERIMENTS.md`) |
@@ -5281,6 +5286,52 @@ Architecture and size, output size, quantisation.
   answers on some 400M rows of 12 men and fewer (two passes, minutes), put it behind the net with `train/small.py` and run `smalllab`: only if the
   rms distance at 6 to 13 men falls from 96 cp to 45 or less is a match worth it.
 
+### Reverse futility on a guess: what a cheap judge can save (2026-12-25)
+
+- Agent: SmallEval, Alexander's side. Code: `exp/cheap-judge` `dd0486b` (`f_j_guess`, off, bench 1368262, on `rules/night-two`),
+  `exp/cheap-judge-on` `0066c50` (bench 1400292); counting with `--features judge-lab` (`src/judge_lab.rs`). No games.
+- What and why: at a node that reverse futility or standing pat ends, the evaluation only says on which side of a bar the node lies. Our two
+  records above lost or were reckoned to lose, but speed is worth more on book v4 than they assumed (1.65 Elo a percent at 10+0.1). So the ceiling
+  first, then four forms: a small second net (an idea several engines share), a guess without a net, an early exit in the net, later evaluation.
+- **1. The ceiling.** 40 positions of our games, 200,000 nodes each, 3.7M evaluations. 40% of them end in a reverse-futility cut, 21% in standing
+  pat. An error of 40, 80 or 150 cp would have cut the same way in 47, 37 and 25% of all evaluations. The same trees searched again with the values
+  from a tape, so that every update that has to be made up for later is paid:
+
+  | Skipped, by a perfect and free judge | Evaluations | Instructions | Cycles (+/- 11) |
+  |---|---|---|---|
+  | all | 100% | -38.5% | -62% |
+  | 40 cp and more above the bar | 47% | -16.6% | -25% |
+  | 80 cp | 37% | -13.0% | -21% |
+  | 150 cp | 25% | -9.1% | -14% |
+
+  A skipped evaluation saves 92% of an average one: leaves pass their update to nobody.
+- **2. The forms.** The guess is the evaluation before the move plus what such moves (piece, square, man taken) changed so far in this search. It
+  misses by 78 cp on average. What hangs, the other moves of the node, the from-square or the parent's last layer do not make it better; a table
+  fixed beforehand is worse (104 cp). After it a PERFECT net 128 wide, at the 2,100 instructions measured above, would save at most 3.6% more
+  instructions, an early exit at most about 2% [estimate]: neither is worth a training. Putting evaluations off saves nothing: 0.3% are never used.
+- **3. The rule** (`f_j_guess`): cut if the guess lies above the bar by 20/16 mean errors, 4/16 more for each ply of depth, and 10 cp, with
+  `improving` and the swing reckoned from the low end. The value is not stored and no correction learns from it. Late moves are cut before their
+  search is called. Nodes to depth 16 on 160 positions: -0.1% +/- 6.1.
+- **4. Its mistakes.** Sampled cuts searched alone, five plies deeper, by the search without the rule; wrong = below beta. Per 1,000 nodes:
+
+  | Depth | Wrong without the guess | Added |
+  |---|---|---|
+  | 1 | 8.66 | 0.265 |
+  | 2 | 0.65 | 0.056 |
+  | 3 | 0.21 | 0.009 |
+  | 4 to 8 | 0.10 | 0.003 |
+
+  +3.5% in all, +3.4% on 40 other positions. Looser (14/16, standing pat too): +16%, and 9.8% +/- 6.4 more nodes to depth. Standing pat on a
+  guess: 2.5% faster, 5% more wrong stands: taken out. A mark in the hash table for positions cut on a guess: no fewer mistakes a skip.
+- **5. Speed.** Whole searches of 300,000 nodes on slow x86 cores of a busy machine: -4.7% +/- 1.6 and -7.1% +/- 1.7 of the cycles on two sets of
+  ten positions; 2,000,000 nodes: -4.1% +/- 2.3. No other processor measured.
+- **Forecast: +5 (-2 to +11) at 10+0.1, +1 (-4 to +6) at 60+0.6.** Speed 8 and 4, less about 3 for the mistakes. That price is a guess from one
+  match: `exp/skip-eval` lost about 12 +/- 8 at equal nodes, and the nearest rule judged here adds 14% wrong cuts.
+- Learned: count a guess with everything that hangs on it. Reckoned from the guess itself, `improving` lowered the bar just where the guess was wrong.
+- Verdict: open. The one match: `exp/cheap-judge-on` against `exp/cheap-judge`, node clock 10+0.1, 4,000 games, `0 10`, after `speed-ratio`; no
+  match if its speed in whole games is under +3%. H0 or under +2 closes it, with the small net and the early exit.
+- To extend: not in one build with `f_c_rfp_hang`, `f_c_rfp_pawn`, `f_c_rfp_raw_half` or `f_p_rfp_calm`, which the guess does not know.
+
 ### What the first layer's rounding costs (2026-12-22)
 
 - What and why: exporting a net moves its evaluation by 10 cp on average
@@ -5621,6 +5672,7 @@ Recipe, loss, schedule.
 | How much of a label's noise a student learns, and two rulers read together (2026-12-25) | half of the noise's cost is the same in every seed; moves and results together forecast 60 played pairs within 8.6 Elo (always 0: 19.5) and four sealed matches within 3 | a measurement; `exp/student-lab` |
 | A ruler from the order of quiet moves (2026-12-25) | how high a net's static answers rank the quiet move of our own deep search: 17.8 Elo off on 22 pairs held out by family (no change 14.7), 8.2 off on ten recipe pairs forecast with a frozen slope (no change 17.6); a net taught the order itself: +3.5 +/- 7.3 at 5+0.05 (1,908 games), +18 promised | a measurement: on probation as a sieve for recipes, no judge of targets, not to be trained on; `exp/move-ruler` |
 | Leaves of our search trees played out: a ruler for nets, and why louder results win nothing (2026-12-25) | over 63 played pairs within 25 Elo the results of leaves follow the matches with a correlation of +0.67, results of game rows with +0.25; a cure of the label by kind of position fitted on game rows takes 50 +/- 4 units off on game rows and -1 +/- 9 on leaves, one fitted on leaves 24 +/- 6 there | a measurement; one arm prepared, not trained; `exp/leaf-results` |
+| A lab in which labels play, and four ways to teach what a small search does not see (2026-12-25) | networks 64 wide, 1,200 games a seed at 4,000 nodes: rows from the ends of main lines +2 +/- 8 against ordinary rows with the same clean label, rows weighted by what a 500-node search leaves open -18 +/- 12; the lab ranks own scores alone 30 +/- 12 above today's label, which lost 30 at full size, so it judges no targets | rejected (credit to the leaf, weights); the lab only for questions about rows; `exp/credit` |
 | A last stage of the large net on 221M rows of the new generation that can learn little by heart: threat and pawn-pair rows frozen (`j3gf`), and the target without look-ahead and result as well (`j3gfn`; 2026-12-24) | -22.7 +/- 7.9 (3,000 games) and -32 +/- 14 (994 games, stopped) against `pp1024g8s`, 25,000 nodes, though they learned 175 +/- 34 and 67 +/- 41 by heart, not 361 | rejected: a short stage undoes the long one before it |
 
 ### Result weight (`--wdl`)
@@ -7155,6 +7207,63 @@ Recipe, loss, schedule.
   result weight are in training.
 - Lesson: a net is chosen by games. Offline numbers find broken nets.
 
+### A lab in which labels play, and four ways to teach what a small search does not see (2026-12-25)
+
+- Date: 2026-12-25. Alex's agent (LabelMind). No card; own networks, rows and games.
+- What and why: a measurement had shown that better labels are worth much more than
+  recipes, and that the better answers were worse alone and better after 500 nodes of
+  search. So: what should a static answer say, and can our own search teach it?
+- **The lab.** Networks 64 wide without threat rows (`train/lab/mini.c`), 7.3M old quiet
+  rows once, a minute or two on one core. They play inside today's search
+  (`MORUMORI_MINI`), 4,000 nodes a move, book v4, 1,200 games a seed, one minute on 12
+  threads. T = today's target (look-ahead 0.9, a tenth result, no labeller), C = mean
+  of our four 1,024 wide networks.
+
+  | Arm | Elo | Seeds |
+  |---|---|---|
+  | the position at the end of a 500-node search's main line gets the row's target, against T | -12 +/- 12 | 2 |
+  | such positions instead of rows, both labelled by C, against C | +2 +/- 8 | 4 |
+  | half rows, half such positions, against C | +8 +/- 8; +2 +/- 10 without the seed that drew attention to it | 4 |
+  | rows weighted by 1 / (1 + (search minus static, in 60 cp) squared), against C | -18 +/- 12 | 2 |
+  | the same on T, against T | -15 +/- 17 | 1 |
+  | C against T | +75 +/- 12 | 2 |
+  | C + (T - score after 500 nodes), against T | +8 +/- 17 | 1 |
+  | score after 500 nodes as the target, against T | +44 +/- 17 | 1 |
+  | C + the difference of two readers of C (no content, only their private errors) | -56 +/- 12 against C | 2 |
+
+- **The lab failed its exam.** Line written first: own search scores alone, both targets
+  freed from their noise by a reader, had to stand 12 or more below T (`o768` -30.0 +/-
+  5.3 at full size). They stood **+30 +/- 12 above** it (+41 and +18). It pays for less
+  noise, which a full run hardly feels. So of the table only the arms that change the
+  ROWS under one label count, and that use has had no exam either. No curve of Elo by
+  nodes per label was made.
+- **What the labels say about kinds of position.** Sizes by kind (60 of them) learned
+  from each label on half of 199,837 leaves played out, read against the results of
+  the other half, units x1e-5 off the error of C:
+
+  | Learned from | As it stands | Factor it should have | At that size |
+  |---|---|---|---|
+  | score after 500 nodes | 7.7 +/- 1.2 | 1.96 +/- 0.24 | 10 |
+  | own score, 3,600 nodes | 8.6 +/- 1.2 | 2.15 +/- 0.24 | 12 |
+  | look-ahead mean | 11.9 +/- 1.7 | 1.74 +/- 0.17 | 15 |
+  | score 32 plies later | 15.3 +/- 2.3 | 1.34 +/- 0.13 | 16 |
+  | result | 16.9 +/- 2.7 | 1.18 +/- 0.11 | 17 |
+
+  A search corrects a belief about a kind in the right direction and about half way.
+  All of it is worth 2 to 3 Elo. (The play-outs begin with the search whose score is
+  read, which flatters the first rows.)
+- **"Twice the search's correction" as the label: rejected (offline).** Small networks
+  that learn only (score after 400 nodes - static answer) from 7.3M game rows or 2.1M
+  ends of main lines are right on leaves with a share of 0.00 +/- 0.06 and 0.07 +/- 0.11.
+- The answer at the end of a small search's main line does not order 60 played pairs
+  better than the network alone (within 25 Elo: correlation +0.48 against +0.58).
+- Verdict: credit to the leaf and weights by repair rejected; teaching what survives a
+  small search not shown; the lab stays for questions about rows.
+- Code: branch `exp/credit` (`MoruMori-1 credit IN OUT nodes N`, `train/lab/`).
+- To extend: an exam for rows (positions beside the game must win); 452M rows of 0.3.0's
+  games against as many old ones at equal steps, which would tell whether the gain of
+  a generation lies in the games.
+
 ### Hindsight teachers (2026-12-22)
 
 - What and why: a labeller may read anything known after the game. Reading
@@ -7638,6 +7747,70 @@ volume.
   clock 10+0.1 at one rate, book v4, 2,000 games: **+1.04 +/- 7.78** (nElo
   +2.0 +/- 15.2), W 535 L 529 D 936. The +9.3 above was 600 games. Verdict:
   rejected; the 60+0.6 SPRT was not played.
+
+### The age of our labels: old rows scored by today's engine (2026-12-25)
+
+- Date: 2026-12-25. Alex's agent (RelabelLab).
+- What and why: most of our rows carry scores of 0.2.6 to 0.2.9 at 5,000
+  nodes. 0.3.1 is about 100 Elo stronger, and `relabel` gives castling rights
+  back now. Is its score on the same old rows a better label, and is that what
+  the net lacks? No games were played; the verdict is a price against a
+  forecast.
+- Measured, label errors: 5,000 rows of 1,250 whole games (v027 to v030c), a
+  quarter of them beside the game. Judge: the mean of 0.3.1 at 4M nodes with
+  its own net and at 1.6M with the net that made v028. Squared error of the
+  winning chance, x1e-5, sizes by men and generation taken out.
+
+  | Label | Error | Of the static net's |
+  |---|---|---|
+  | static answer of 0.3.1's net | 1,273 +/- 122 | 100% |
+  | stored score (3,600 to 5,000 nodes) | 437 +/- 52 | 34% |
+  | today, 1,000 nodes (1,814 spent) | 548 +/- 55 | 43% |
+  | today, 3,600 nodes (6,002 spent) | 354 +/- 44 | 28% |
+  | today, 10,000 nodes (15,531 spent) | 247 +/- 35 | 19% |
+  | stored, look-ahead as in training | 517 +/- 59 | 41% |
+  | today 3,600, look-ahead | 455 +/- 56 | 36% |
+  | today 10,000, look-ahead | 436 +/- 55 | 34% |
+
+  Stored minus today's 3,600: +84 +/- 39; +101 +/- 40 by the judge with today's
+  net and +66 +/- 39 by the one with the old net. On 202,590 leaves of our own
+  search trees played out, v028's engine at 5,000 nodes is 241 +/- 17 worse than
+  today's at 3,600 and 120 +/- 20 better than today's at 1,000. With empty hash
+  1,000 / 3,600 / 10,000 / 30,000 / 100,000 nodes leave 67 / 44 / 30 / 20 / 12%
+  of the static error: about a third off for three times the nodes.
+- Measured, what a net can learn of it: 3.6M records of 12 old files searched
+  again at 1,000 and at 3,600 nodes; nets 64 wide on two halves of separate
+  games, four seeds each. What both halves learn alike of "new minus old" is
+  its lasting part; the played-out leaves say how much of that is right (0.5 =
+  no gain).
+
+  | New minus old, today's 3,600 | Whole | Smooth | Right |
+  |---|---|---|---|
+  | 2 to 6 men | 606 | 52% | 0.14 +/- 0.12 |
+  | 7 men and more | 71 | 6% | 0.93 +/- 0.35 |
+
+  With 7 men and more the lasting part is worth +8 +/- 7 units, about +1 Elo at
+  0.15 Elo a unit. With 1,000 nodes in place of 3,600 it is worth +13 +/- 7, and
+  between those two depths almost nothing lasts (1.7 units, against 23 between
+  old and new). So the greater depth went into single positions, not into
+  anything these nets could learn. Which kinds of position gain is not settled:
+  "queens on the board" stood out in the first runs and no longer in the last.
+- A fault on the way, corrected: the first run said that the learnable part was
+  wrong (0.17 +/- 0.16). It was mostly size. In won endings with 2 to 3 men the
+  old scores average 363 cp and today's 1,040, with 4 men 383 and 784, with 5
+  335 and 488, from 8 men up they agree. Whoever mixes generations should set
+  sizes by single number of men there.
+- Cost, at 13M nodes a second (20 threads of two machines): 300M records take 12
+  hours at 1,000 nodes, 38 hours at 3,600, 4 days at 10,000; 1.2B take four
+  times as long.
+- Verdict: rejected, not worth a full test. Guess for all rows scored anew: +2.5
+  Elo (0 to +6), which a pair of nets and 4,000 games (+/- 5) could not show.
+- Not sure: nets 64 wide on 1.5M rows a half may miss finer parts that a large
+  net learns; the play-outs were made by our own generator; the small lab these
+  nets come from failed as a judge of targets in games on the same day.
+- Code: `tools/relabel-age` 9caf654 (`relabel ... lone`, `only MARKS`), not in
+  `main`.
+- To extend: only if scoring gets several times cheaper, and then at 1,000 nodes.
 
 ### Side positions from the search tree, and with captures pending
 

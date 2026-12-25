@@ -335,7 +335,7 @@ Credit: many search and network ideas come from other open-source engines, among
 
 Estimated strength: about 3,715 on the Blitz scale and 3,570 on 40/15 (± 9), one thread. This is our own estimate, from 1,800 games of an early build at 60+0.6 (64 MB hash, our openings) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0. Version 0.3.0 scored the same there. The same five put 0.2.7 at 3,444 on 40/15; your list had it at 3,527 ± 35 on 24 December.
 
-Added since: new search rules and weights, +17 ± 8 Elo at 60+0.6 (stopped early, so a little high), and a newer network, +15 ± 5 at 10+0.1. The two need not add up. The finished version against 0.3.0 at 60+0.6: [[FINAL]].
+New search rules and a newer network came after that test: the finished version scored +33 ± 6 Elo against 0.3.0 in 2,040 games at 60+0.6 (633 wins, 441 losses, 966 draws).
 
 Windows x64 download (one file for every processor with AVX2; on many newer ones it uses AVX-512): {url}
 SHA-256: {digest}

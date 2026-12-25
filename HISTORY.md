@@ -56,7 +56,7 @@ gets on with more chess apps. An early build was about level with 0.3.0. The
 new rules and 25 new weights have since won 17.1 +/- 7.7 Elo at 60+0.6, in a
 match that stopped early and so reads a little high. Last came a newer network,
 taught by games of 0.3.0 as well: +14.7 +/- 5.0 at 10+0.1 over the one in those
-builds. The finished version against 0.3.0: [[FINAL]].
+builds. **The finished version is 32.8 +/- 6.3 Elo above 0.3.0 at 60+0.6.**
 
 - **Search:** the seven rules named under 0.3.0 are gone. That cost 15.3
   +/- 4.9 Elo against 0.3.0 (node clock 10+0.1, 4,000 games, Ptnml [7, 477,
@@ -219,10 +219,11 @@ builds. The finished version against 0.3.0: [[FINAL]].
   51428533762), Ptnml [1, 162, 647, 188, 2], no time losses. Played by
   `22b96bd`, which has `pp1024g8s`, the new search and clock, but neither the
   new rules nor the constants tuned again nor the work on speed.
-- Against 0.3.0 on the clock: **[[FINAL]] Elo** ([[FINAL]] wins, [[FINAL]]
-  losses, [[FINAL]] draws; [[FINAL]] games at 60+0.6, node clock, each at its
-  own rate, Hash 256, book v4, run [[FINAL]]), Ptnml [[FINAL]], [[FINAL]] time
-  losses. Played by the final build.
+- Against 0.3.0 on the clock: **+32.8 +/- 6.3 Elo** (633 wins, 441 losses, 966
+  draws; 2040 games at 60+0.6, node clock, each at its own rate, Hash 256, book
+  v4, run 51736024474), Ptnml [0, 96, 636, 288, 0], no time losses. We had said
+  +30 (+18 to +42) before it. Played by `d650006`, the final build; only texts
+  changed after it.
 - A later candidate, `4c6523f`, with both tunes and without the new rules:
   **+24.7 +/- 7.2** against 0.3.0 at 10+0.1 (594 wins, 452 losses, 954 draws;
   2,000 games, node clock, Ptnml [4, 143, 567, 279, 7], no time losses). Not

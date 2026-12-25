@@ -24,7 +24,9 @@ run it yourself you need Node.js: `cd galaxy && npm start`.
 
 ## How good is it?
 
-The finished version 0.3.1 against 0.3.0: [[FINAL]].
+Version 0.3.1 played 2,040 games against 0.3.0, one minute a game and 0.6 seconds
+more for each move. It won 633, drew 966 and lost 441. That is about **33 Elo
+stronger**, give or take 6.
 
 An early build of 0.3.1 also played 1,800 games against five engines near the top
 of the CCRL lists: PlentyChess, Reckless, Viridithas, Obsidian and Stormphrax. It

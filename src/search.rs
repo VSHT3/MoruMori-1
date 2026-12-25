@@ -5783,18 +5783,19 @@ impl Worker {
                     ask_all!(new_depth, spared, stands, known);
                 }
                 let mut d = new_depth - ((mv != tt_move || hinted) && spared > eff_first()) as i32;
-                if self.px.on && !self.px.child && !root && seen == 1 && !testing && !in_check && !pv_node && (1..=9).contains(&new_depth) {
+                if self.px.on && !self.px.child && !root && seen == 1 && !testing && !in_check && !pv_node && (1..=12).contains(&new_depth) && depth >= 5 {
                     let p = self.px.rate(3, new_depth);
                     if self.px.chance(p) {
                         let pass = crate::truth::best_see(&crate::truth::passed(pos)).0;
-                        let keep = if pass >= 150 { 1.0 } else { 0.1 };
+                        let _ = pass;
+                        let keep = if extension > 0 && !quiet { 1.0 } else { 0.25 };
                         if self.px.chance(keep) && self.px.split() {
                             let sv = crate::truth::savers(pos, mv);
                             let f = crate::truth::facts(pos, mv);
                             let mut out = String::new();
                             self.node_limit = self.nodes + self.px.cap;
                             self.sh.stop.store(false, Relaxed);
-                            for x in [new_depth, new_depth + 1, new_depth + 3] {
+                            for x in [depth - 1, new_depth, new_depth + 1, new_depth + 3] {
                                 let before = self.nodes;
                                 let v = -self.search(&next, -alpha - 1, -alpha, x, ply + 1, !cut_node);
                                 out += &if self.stopped { " -99999 0".to_string() } else { format!(" {} {}", v - alpha, self.nodes - before) };

@@ -105,6 +105,9 @@ a short rule instead (`src/eval.rs`).
 | `src/relabel.rs`, `src/journal.rs` | searching recorded positions again, the log of finished games |
 | `src/bench.rs`, `src/review.rs` | the fixed test search, the look for our own mistakes in a match |
 | `src/cpu.rs` | the message on a processor that is too old for the build |
+| `src/machine.rs` | machines with several memories: where each search thread belongs |
+| `src/single.rs`, `src/web.rs`, `src/nnue_wasm.rs` | the engine without threads, in a web page, the network in WebAssembly |
+| `src/library.rs`, `src/board.rs` | the engine inside an app, the board as apps and the web page ask for it |
 | `src/tests.rs`, `src/chess960_tests.rs`, `tests/uci.rs` | the tests |
 | `src/slow.rs` | the rules of chess a second time, simple and slow, for the tests to compare with |
 | `build.rs` | builds the engine for the shape of the bundled network |

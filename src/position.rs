@@ -1257,6 +1257,72 @@ impl Position {
         self.pinned & !line(self.king_sq(us), to) | theirs & !line(king, to)
     }
 
+    /// What the side to move wins at best by one capture and the exchange behind
+    /// it on that square, in centipawns, or 0. The dearest men are asked first,
+    /// and of those that can take only the cheapest: few exchanges have to be
+    /// played out. (Promotions are left out.) Never in check.
+    pub fn best_exchange(&self) -> i32 {
+        let (us, occ) = (self.stm, self.occ());
+        let theirs = self.colors[us ^ 1];
+        let hit = self.attacks_by(us) & theirs;
+        let mut best = 0;
+        for pt in (PAWN..KING).rev() {
+            let mut men = hit & self.pieces[pt];
+            while men != 0 && best < SEE_VALUE[pt] {
+                let to = pop_lsb(&mut men);
+                let able = !self.pinned | line(self.king_sq(us), to);
+                let takers = self.attackers_to(to, occ) & self.colors[us] & able;
+                if takers == 0 {
+                    continue;
+                }
+                let (kind, taker) = self.cheapest(takers);
+                if self.attackers_to(to, occ ^ taker) & theirs == 0 {
+                    best = SEE_VALUE[pt];
+                } else if kind != KING {
+                    best = best.max(self.exchange_worth(taker.trailing_zeros() as usize, to));
+                }
+            }
+        }
+        best
+    }
+
+    /// What the capture on `to` by our man on `from` is worth when each side goes
+    /// on taking with its cheapest man as long as that pays: the value `see_ge`
+    /// compares, for a plain capture.
+    fn exchange_worth(&self, from: usize, to: usize) -> i32 {
+        let ring = self.attackers_to(to, 0);
+        let steps = self.pieces[PAWN] | self.pieces[KNIGHT] | self.pieces[KING];
+        let able = !self.held_back(from, to);
+        let mut occ = self.occ() ^ bit(from) | bit(to);
+        let near = |occ: u64| ring & occ & (steps | queen_attacks(to, occ));
+        let mut gains = [0i32; 32];
+        gains[0] = SEE_VALUE[self.piece_on(to) % 6];
+        let mut stands = SEE_VALUE[self.piece_on(from) % 6];
+        let (mut side, mut n) = (self.stm ^ 1, 0);
+        loop {
+            let all = near(occ);
+            let takers = all & self.colors[side] & able;
+            if takers == 0 {
+                break;
+            }
+            let (kind, taker) = self.cheapest(takers);
+            // (A pinned man guards the square from a king all the same.)
+            if kind == KING && all & self.colors[side ^ 1] != 0 {
+                break;
+            }
+            n += 1;
+            gains[n] = stands - gains[n - 1];
+            stands = SEE_VALUE[kind];
+            occ ^= taker;
+            side ^= 1;
+        }
+        while n > 0 {
+            gains[n - 1] = -gains[n].max(-gains[n - 1]);
+            n -= 1;
+        }
+        gains[0]
+    }
+
     /// Pieces of both sides worth less than `value`, kings left out. Added up
     /// by masks: which kinds belong is random, and a branch would guess.
     #[inline(always)]

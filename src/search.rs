@@ -376,6 +376,7 @@ struct Stack {
     extended: i32,
     /// Squares the opponent attacked when the move at this ply was chosen.
     threats: u64,
+    prize: i32,
     /// Beta cutoffs seen at this ply since the grandparent node was entered
     /// (at the first ply: since the root was).
     cutoffs: i32,
@@ -413,6 +414,7 @@ const EMPTY_STACK: Stack = Stack {
     cont: CONT_NONE,
     extended: 0,
     threats: 0,
+    prize: 0,
     cutoffs: 0,
     spared: 0,
     number: 0,
@@ -635,6 +637,7 @@ pub struct Worker {
     /// [the reply that refuted a node's first move][quiet], both by piece and
     /// target: what did and did not work against such a reply (`f_m3_remedies`).
     remedies: Vec<i16>,
+    px: crate::probe::Probe,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -2046,11 +2049,13 @@ impl Worker {
             cousins: vec![(0, 0); COUSIN_PLIES * 4096],
             challengers: vec![0; TOLD],
             remedies: vec![0; 768 * 768],
+            px: crate::probe::Probe::new(),
         }
     }
 
     /// Forget everything learned (new game).
     pub fn clear(&mut self) {
+        self.px.game += 1;
         self.hist.main.fill(0);
         self.hist.pawn.fill(0);
         self.hist.capt.fill(0);
@@ -2422,6 +2427,93 @@ impl Worker {
         let (good, bad) = &mut self.cousins[cousin(ply, mv)];
         let count = if worked { good } else { bad };
         *count = count.saturating_add(1);
+    }
+
+    /// A search in a copy of the process: its score and nodes.
+    fn in_copy(&mut self, f: impl FnOnce(&mut Worker) -> i32) -> Option<(i32, i64)> {
+        self.px.clean();
+        if self.px.split() {
+            self.px.open = crate::probe::NONE;
+            self.node_limit = self.nodes + self.px.cap;
+            self.hard_ms = u64::MAX;
+            self.sh.stop.store(false, Relaxed);
+            let before = self.nodes;
+            let score = f(self);
+            if self.stopped {
+                self.px.end();
+            }
+            self.px.answer(score, self.nodes - before);
+        }
+        self.px.read()
+    }
+
+    /// The move just played, looked at a ply shallower than today (in a copy of its
+    /// own), as deep, a ply and two deeper and in full, one after the other; what the
+    /// confirming search says where a look succeeds; and, if any did, a judge two plies
+    /// deeper. Already in a copy.
+    fn try_looks(&mut self, next: &Position, alpha: i32, ply: usize, d: i32, full: i32, cut_node: bool) -> String {
+        let spared = self.stack[ply + SS].spared;
+        let look = |w: &mut Worker, x: i32| {
+            w.stack[ply + SS].spared = spared + (d - x) * PLY;
+            let before = w.nodes;
+            let score = -w.search(next, -alpha - 1, -alpha, x, ply + 1, true);
+            (score > alpha, w.nodes - before)
+        };
+        let sure = |w: &mut Worker, x: i32| {
+            w.stack[ply + SS].spared = 0;
+            let before = w.nodes;
+            let score = -w.search(next, -alpha - 1, -alpha, x, ply + 1, !cut_node);
+            (score > alpha, w.nodes - before)
+        };
+        let mut line = String::new();
+        // (Success, nodes, confirmed, nodes, as one number each.)
+        let mut any = false;
+        if d < 1 {
+            line += "-2 0 -2 0 ";
+        } else {
+            let mut more = 0;
+            let got = self.in_copy(|w| {
+                let (ok, _) = look(w, d - 1);
+                let n = w.nodes;
+                let good = ok && (d - 1 >= full || sure(w, full).0);
+                more = w.nodes - n;
+                w.px.note(more);
+                ok as i32 + 2 * good as i32
+            });
+            match got {
+                Some((v, n)) => {
+                    let more = self.px.noted();
+                    line += &format!("{} {} {} {more} ", v & 1, n - more, if v & 1 == 0 { -2 } else { v >> 1 });
+                    any |= v & 1 != 0;
+                }
+                None => line += "-1 0 -1 0 ",
+            }
+        }
+        self.px.open = crate::probe::NONE;
+        self.node_limit = self.nodes + self.px.cap;
+        self.hard_ms = u64::MAX;
+        self.sh.stop.store(false, Relaxed);
+        for (i, x) in [d, d + 1, d + 2, full].into_iter().enumerate() {
+            if x > full.max(d) || i == 3 && full <= d + 2 {
+                line += "-2 0 -2 0 ";
+                continue;
+            }
+            let (ok, nodes) = look(self, x);
+            let (good, more) = if !ok { (-2, 0) } else if x >= full { (1, 0) } else { let (g, n) = sure(self, full); (g as i32, n) };
+            if self.stopped {
+                line += "-1 0 -1 0 ";
+                continue;
+            }
+            any |= ok;
+            line += &format!("{} {nodes} {good} {more} ", ok as i32);
+        }
+        if any && !self.stopped {
+            let (ok, n) = sure(self, full + if full >= 12 { 1 } else { 2 });
+            if !self.stopped {
+                return line + &format!("{} {n}", ok as i32);
+            }
+        }
+        line + "-2 0"
     }
 
     fn check_stop(&mut self) {
@@ -2955,6 +3047,25 @@ impl Worker {
             {
                 best -= 40;
             }
+            if self.px.on {
+                self.stack[ply + SS].prize = crate::truth::unsaid(pos.best_exchange());
+            }
+            if self.px.on && !self.px.child {
+                let p = self.px.rate(8, 0);
+                if self.px.chance(p) && self.px.split() {
+                    self.node_limit = self.nodes + self.px.cap;
+                    self.sh.stop.store(false, Relaxed);
+                    let line = self.worth_facts(pos, ply, swing, trend, static_eval, raw_eval, alpha, entry);
+                    let before = self.nodes;
+                    self.stack[ply + SS] = Stack { number: 1, spared: 0, extended: self.stack[ply + SS - 1].extended, former_pv, with_line: false, ..self.stack[ply + SS] };
+                    let v = self.search(pos, -INF, INF, 5, ply, false);
+                    if !self.stopped && v.abs() < 2000 {
+                        let line = format!("E {} {} 0 0 {v} {} {line}\n", self.px.game, (p * 1e9) as i64, self.nodes - before);
+                        self.px.write(&line);
+                    }
+                    self.px.end();
+                }
+            }
             if best >= beta {
                 if best.abs() < MATE_IN_MAX && (f_r2_mated_beta() == 0 || beta.abs() < MATE_IN_MAX) {
                     best = beta + (best - beta) * qs_keep() / 100;
@@ -3073,6 +3184,29 @@ impl Worker {
                     // A bishop for a knight is an even trade.
                     let even = f_l3_even_trade() != 0 && mv.is_capture() && victim(pos, mv) == KNIGHT;
                     let gap = if even { gap - (SEE_VALUE[BISHOP] - SEE_VALUE[KNIGHT]) } else { gap };
+                    if self.px.on && !self.px.child && mv.is_capture() && !pv_node {
+                        let sound = pos.see_ge(mv, qs_see() + gap);
+                        let p = if sound { self.px.rate(6, 0) } else { self.px.rate(7, 0) };
+                        if self.px.chance(p) && self.px.split() {
+                            self.node_limit = self.nodes + self.px.cap;
+                            self.sh.stop.store(false, Relaxed);
+                            let f = crate::truth::facts(pos, mv);
+                            let a = alpha;
+                            let next = self.play(pos, mv, ply);
+                            let before = self.nodes;
+                            let q = -self.qsearch(&next, -a - 1, -a, ply + 1);
+                            let nq = self.nodes - before;
+                            self.stack[ply + SS] = Stack { number: 1, spared: 0, extended: self.stack[ply + SS - 1].extended, former_pv, with_line: false, ..self.stack[ply + SS] };
+                            let r = -self.search(&next, -a - 1, -a, 3, ply + 1, true);
+                            self.keys.pop();
+                            let node = self.search(pos, a, a + 1, 4, ply, true);
+                            if !self.stopped {
+                                let line = format!("Q {} {} {} {} {} {} {} {nq} {} {tried} {}\n", self.px.game, (p * 1e9) as i64, sound as i32, (a - static_eval).clamp(-9999, 9999), (q - a).clamp(-9999, 9999), (r - a).clamp(-9999, 9999), (node - a).clamp(-9999, 9999), recapture as i32, crate::truth::told(&f));
+                                self.px.write(&line);
+                            }
+                            self.px.end();
+                        }
+                    }
                     if !(recapture && f_qs_take_back() != 0) && !pos.see_ge(mv, qs_see() + gap) {
                         continue;
                     }
@@ -3342,6 +3476,70 @@ impl Worker {
             || f_x3_passer() != 0 && v.depth >= 4 && frees()
             || elsewhere()
             || f_x3_duty() != 0 && pos.see_ge(mv, 0) && overburdened(pos, next, mv)
+    }
+
+    fn worth_facts(&self, pos: &Position, ply: usize, swing: i32, trend: i32, static_eval: i32, raw_eval: i32, alpha: i32, entry: Option<TTEntry>) -> String {
+        use crate::truth::*;
+        let ps = passed(pos);
+        let previous = self.stack[ply + SS - 1].mv;
+        let danger = Danger::new(pos);
+        let theirs = Danger::new(&ps);
+        let (lift0, mv) = best_see(pos);
+        let retake = if previous.is_capture() {
+            let mut list = MoveList::new();
+            pos.gen_moves(&mut list, true, false);
+            list.as_slice().iter().filter(|m| m.is_capture() && m.to() == previous.to() && pos.is_legal(**m)).map(|m| see(pos, *m)).max().unwrap_or(0).max(0)
+        } else {
+            0
+        };
+        let mut n = 0;
+        let lift3 = best(pos, CHECKS, 64, -INF, INF, 8, &mut n);
+        n = 0;
+        let pass3 = best(&ps, CHECKS, 64, -INF, INF, 8, &mut n);
+        let e = entry.map_or((0, 0, 0), |e| (e.bound as i32, e.depth, e.score.clamp(-3000, 3000)));
+        format!(
+            "{static_eval} {raw_eval} {swing} {trend} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+            self.stack[ply + SS].prize, self.stack[ply + SS - 1].prize, self.stack[ply + SS - 2].prize, self.stack[ply + SS - 1].spared, self.stack[ply + SS - 1].number, pos.best_exchange(), self.stack[ply + SS - 1].history, previous.is_none() as i32,
+            alpha.clamp(-3000, 3000), e.0, e.1, e.2, lift0, lift3, best_see(&ps).0, pass3, retake, danger.threatened.count_ones(), hangs(pos, danger.by_any, danger.threatened) as i32,
+            theirs.threatened.count_ones(), if mv.is_none() { 6 } else { pos.piece_on(mv.from()) % 6 }, previous.is_noisy() as i32, pos.occ().count_ones()
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn cut_facts(&self, pos: &Position, ply: usize, depth: i32, cut_node: bool, beta: i32, eval: i32, static_eval: i32, raw_eval: i32, margin: i32, said: i32, trend: i32, swing: i32, entry: Option<TTEntry>, tt_move: Move) -> String {
+        let s = ply + SS;
+        let us = pos.stm;
+        let deaf = |x: i32| x.clamp(-9999, 9999);
+        let e = entry.map_or((0, 0, 0), |e| (e.bound as i32, e.depth - depth, deaf(e.score - beta)));
+        let danger = Danger::new(pos);
+        let mut turned = *pos;
+        turned.make_null();
+        let theirs = Danger::new(&turned);
+        let (previous, two, three) = (self.stack[s - 1], self.stack[s - 2], self.stack[s - 3]);
+        let kind = |m: Move| if m.is_none() { 0 } else if m.is_noisy() { 2 } else { 1 };
+        let plain = pos.pieces[PAWN] | pos.pieces[KING];
+        let count = |b: u64| b.count_ones() as i32;
+        let rank = |b: u64, c: usize| (0..64).filter(|q| b >> q & 1 != 0).map(|q| if c == WHITE { rank_of(q) } else { 7 - rank_of(q) }).max().unwrap_or(0) as i32;
+        let (ours_p, theirs_p) = (passed_pawns(pos, us), passed_pawns(pos, us ^ 1));
+        let ring = king_attacks(pos.king_sq(us));
+        let gain = [59, 280, 480].iter().filter(|&&x| pos.threatens_more_than(x)).count();
+        let to_pt = if previous.mv.is_none() { 6 } else { pos.piece_on(previous.mv.to()) as i32 % 6 };
+        let f: Vec<i32> = vec![
+            ply as i32, self.root_depth, depth, cut_node as i32, deaf(eval - beta), margin, deaf(static_eval - beta), deaf(raw_eval - beta), said, trend, swing,
+            e.0, e.1, e.2, kind(tt_move), count(danger.threatened), hangs(pos, danger.by_any, danger.threatened) as i32,
+            count(theirs.threatened), hangs(&turned, theirs.by_any, theirs.threatened) as i32, gain as i32,
+            previous.number, previous.spared, kind(previous.mv), to_pt,
+            two.number, two.spared, kind(two.mv), kind(three.mv),
+            (!previous.mv.is_none() && !three.mv.is_none() && three.mv.to() == previous.mv.from()) as i32,
+            (!previous.mv.is_none() && !two.mv.is_none() && two.mv.to() == previous.mv.to()) as i32,
+            if previous.mv.is_none() { 0 } else { (danger.by_any ^ self.stack[s - 1].threats).count_ones() as i32 },
+            count(pos.occ()), count(pos.pieces[PAWN]), count(pos.pieces[QUEEN] & pos.colors[us]), count(pos.pieces[QUEEN] & pos.colors[us ^ 1]),
+            count(pos.colors[us] & !plain), count(pos.colors[us ^ 1] & !plain),
+            count(ours_p), rank(ours_p, us), count(theirs_p), rank(theirs_p, us ^ 1), count(ring & danger.by_any),
+            pos.halfmove as i32, locked_pairs(pos) as i32, self.stack[s].cutoffs, self.stack[s + 1].cutoffs,
+            previous.former_pv as i32, self.stack[s - 1].history, deaf(beta), deaf(two.static_eval - beta), previous.extended,
+        ];
+        f.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ")
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3643,6 +3841,24 @@ impl Worker {
             self.stack[s].known = table_knew(eval, static_eval);
         }
 
+        if self.px.on && !testing {
+            self.stack[s].prize = if in_check { 0 } else { crate::truth::unsaid(pos.best_exchange()) };
+        }
+        if self.px.on && !self.px.child && !in_check && !testing && !root {
+            let p = self.px.rate(8, depth);
+            if self.px.chance(p) && self.px.split() {
+                self.node_limit = self.nodes + self.px.cap;
+                self.sh.stop.store(false, Relaxed);
+                let line = self.worth_facts(pos, ply, swing, trend, static_eval, raw_eval, alpha, entry);
+                let before = self.nodes;
+                let v = self.search(pos, -INF, INF, (depth + 2).clamp(5, 8), ply, false);
+                if !self.stopped && v.abs() < 2000 {
+                    let line = format!("E {} {} {depth} {} {v} {} {line}\n", self.px.game, (p * 1e9) as i64, cut_node as i32, self.nodes - before);
+                    self.px.write(&line);
+                }
+                self.px.end();
+            }
+        }
         if f_g_killer() == 0 {
             self.stack[s + 1].killer = Move::NONE;
         }
@@ -3783,7 +3999,37 @@ impl Worker {
                 {
                     margin = full / 2;
                 }
-                if eval - beta >= margin
+                let stay = self.px.stay == ply;
+                if stay {
+                    self.px.stay = crate::probe::NONE;
+                }
+                if self.px.on && !self.px.child && eval + 700 >= beta && !root {
+                    let x = (100 * (eval - beta) / margin.max(1)).max(0);
+                    let p = (self.px.rate(2, depth) * if x < 12 { 2.5 } else if x < 50 { 1.5 } else { 0.4 }).min(1.0);
+                    if self.px.chance(p) && eval + crate::truth::unsaid(pos.best_exchange()) >= beta && self.px.split() {
+                        let cut = eval - beta >= margin && (eval != static_eval || raw_eval >= beta);
+                        let line = self.cut_facts(pos, ply, depth, cut_node, beta, eval, static_eval, raw_eval, margin, said, trend, swing, entry, tt_move);
+                        self.stack[s - 1].spared = 0;
+                        let mut out = String::new();
+                        self.node_limit = self.nodes + self.px.cap;
+                        self.sh.stop.store(false, Relaxed);
+                        for more in [0, 2] {
+                            self.px.stay = ply;
+                            let before = self.nodes;
+                            let v = self.search(pos, alpha, beta, depth + more, ply, cut_node);
+                            out += &if self.stopped { " -99999 0".to_string() } else { format!(" {} {}", v - beta, self.nodes - before) };
+                        }
+                        let line = {
+                            let ps = crate::truth::passed(pos);
+                            let mut n = 0;
+                            let z = pos.best_exchange();
+                            format!("R {} {} {}{out} {line} {z} {} {}\n", self.px.game, (p * 1e9) as i64, cut as i32, crate::truth::best_see(&ps).0, crate::truth::best(&ps, crate::truth::CHECKS, 64, -INF, INF, 8, &mut n))
+                        };
+                        self.px.write(&line);
+                        self.px.end();
+                    }
+                }
+                if !stay && eval - beta >= margin
                     && (f_t3_rfp_unexpected() == 0 || cut_node || depth > 1)
                     // A lead that only the correction makes does not cut: the
                     // network itself must reach beta, or the hash table say so.
@@ -3917,7 +4163,12 @@ impl Worker {
 
             // Null move: if passing still beats beta, the position is too good.
             let push = if f_o4_tide_proof() != 0 { self.counts.push(pos.stm, 24) } else { 0 };
+            let nonull = self.px.nonull == ply;
+            if nonull {
+                self.px.nonull = crate::probe::NONE;
+            }
             if depth >= 3
+                && !nonull
                 && cut_node
                 && !test_hash
                 && eval >= beta
@@ -3933,6 +4184,18 @@ impl Worker {
                 && ply >= self.nmp_min_ply
                 && beta > -MATE_IN_MAX
             {
+                let mut asking = 0.0;
+                if self.px.on && !self.px.child {
+                    let p = self.px.rate(4, depth);
+                    if self.px.chance(p) && self.px.split() {
+                        asking = p;
+                    }
+                }
+                let before = self.nodes;
+                if asking > 0.0 {
+                    self.node_limit = self.nodes + self.px.cap;
+                    self.sh.stop.store(false, Relaxed);
+                }
                 let r = nmp_base() + depth * nmp_slope() + ((eval - beta + push) * PLY / nmp_eval_div()).min(3 * PLY) + nmp_men() * weak_terms() * men(pos) / 8;
                 let left = depth - r / PLY;
                 let mut next = *pos;
@@ -3956,6 +4219,29 @@ impl Worker {
                 }
                 self.null_floor = floor;
                 self.keys.pop();
+                if asking > 0.0 {
+                    let nodes = self.nodes - before;
+                    let ok = !self.stopped;
+                    let kept = self.nmp_min_ply;
+                    let all = |w: &mut Worker, off: bool| {
+                        w.in_copy(|w| {
+                            let _ = kept;
+                            w.px.flat = crate::probe::NONE;
+                            w.px.nonull = if off { ply } else { crate::probe::NONE };
+                            w.search(pos, alpha, beta, depth, ply, cut_node)
+                        })
+                    };
+                    let (off, on) = (all(self, true), all(self, false));
+                    if let (true, Some(off), Some(on)) = (ok, off, on) {
+                        let danger = Danger::new(pos);
+                        let p = crate::truth::passed(pos);
+                        let mut n = 0;
+                        let line = format!("N {} {} {depth} {left} {} {} {} {nodes} {} {} {} {} {} {} {} {}\n", self.px.game, (asking * 1e9) as i64, (eval - beta).clamp(-9999, 9999), (static_eval - beta).clamp(-9999, 9999), (score - beta).clamp(-9999, 9999),
+                            (off.0 - beta).clamp(-9999, 9999), off.1, (on.0 - beta).clamp(-9999, 9999), on.1, danger.threatened.count_ones(), hangs(pos, danger.by_any, danger.threatened) as i32, crate::truth::best_see(&p).0, crate::truth::best(&p, crate::truth::CHECKS, 64, -INF, INF, 8, &mut n));
+                        self.px.write(&line);
+                    }
+                    self.px.end();
+                }
                 if self.stopped {
                     return 0;
                 }
@@ -4042,12 +4328,21 @@ impl Worker {
                     if !pos.is_legal(mv) || !pos.see_ge(mv, bar - static_eval) {
                         continue;
                     }
+                    let at_start = self.nodes;
                     let next = self.play(pos, mv, ply);
                     self.stack[s].number = 0;
                     let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
                     let d = (depth - 4 + sure).max(0);
+                    let quick = score;
                     if score >= bar && d > 0 {
                         score = -self.search(&next, -bar, -bar + 1, d, ply + 1, false);
+                    }
+                    if self.px.on && !self.px.child && !self.stopped {
+                        let p = self.px.rate(9, depth);
+                        if self.px.chance(p) {
+                            let line = format!("P {} {} {depth} {} {} {} {} {}\n", self.px.game, (p * 1e9) as i64, bar - static_eval, quick - bar, score - bar, self.nodes - at_start, crate::truth::told(&crate::truth::facts(pos, mv)));
+                            self.px.write(&line);
+                        }
                     }
                     if self.stopped {
                         self.keys.pop();
@@ -4065,7 +4360,34 @@ impl Worker {
 
         // So good that even the null move was not needed, or was not good
         // enough by a little: with nothing hanging a ply less will show it.
+        let flat = self.px.flat == ply;
+        if flat {
+            self.px.flat = crate::probe::NONE;
+        }
+        if self.px.on && !self.px.child && !pv_node && !former_pv && !in_check && !testing && depth >= 4 && static_eval >= beta - 40 {
+            let p = self.px.rate(5, depth) * if static_eval >= beta { 1.0 } else { 0.5 };
+            if self.px.chance(p) && self.px.split() {
+                let danger = Danger::new(pos);
+                let mut out = String::new();
+                self.node_limit = self.nodes + self.px.cap;
+                self.sh.stop.store(false, Relaxed);
+                let extra = 2;
+                for x in [depth - 1, depth, depth + extra] {
+                    self.px.flat = ply;
+                    let before = self.nodes;
+                    let v = self.search(pos, alpha, beta, x, ply, cut_node);
+                    out += &if self.stopped { " -99999 0".to_string() } else { format!(" {} {}", (v - beta).clamp(-9999, 9999), self.nodes - before) };
+                }
+                let ps = crate::truth::passed(pos);
+                let (mut n, mut n2) = (0, 0);
+                let line = format!("H {} {} {depth}{out} {} {} {} {} {} {} {} {}\n", self.px.game, (p * 1e9) as i64, cut_node as i32, (static_eval - beta).clamp(-9999, 9999), (eval - beta).clamp(-9999, 9999), danger.threatened.count_ones(), hangs(pos, danger.by_any, danger.threatened) as i32,
+                    crate::truth::best_see(&ps).0, crate::truth::best(&ps, crate::truth::CHECKS, 64, -INF, INF, 8, &mut n), crate::truth::best(pos, crate::truth::CHECKS, 64, -INF, INF, 8, &mut n2));
+                self.px.write(&line);
+                self.px.end();
+            }
+        }
         if f_s_high_calm() != 0
+            && !flat
             && !pv_node
             && !former_pv
             && !in_check
@@ -4286,6 +4608,7 @@ impl Worker {
         let killer = if f_killer() != 0 && f_z_killer() == 0 && f_z_killer_taught() == 0 { self.stack[s].killer } else { Move::NONE };
         // In the test of the hash move, what beat the bar last time comes first.
         let hoped = if f_m3_rival() != 0 && !excluded.is_none() { self.rival(pos, excluded) } else { tt_move };
+        let node_start = self.nodes;
         let mut picker = Picker::new(hoped, killer, false);
         picker.hints.taken = named;
         picker.hints.deep = depth >= 3;
@@ -4456,7 +4779,27 @@ impl Worker {
         let mut excused = 0u64;
         // The reply that refuted the last move, and how often running before.
         let (mut reply, mut served) = (Move::NONE, 0);
-        while let Some(mut mv) = picker.next(pos, self, Some(&at)) {
+        let mut redo = Move::NONE;
+        let mut in_line = 0;
+        macro_rules! left_here {
+            ($rule:expr, $ends:expr, $mv:expr) => {
+                if self.px.on && !self.px.child && !root {
+                    let p = (self.px.rate(1, depth) * if $rule as usize == LOSES { 4.0 } else if $rule as usize == LOSING_CAPTURE { 6.0 } else { 0.1 }).min(1.0);
+                    if self.px.chance(p) && self.px.split() {
+                        self.px.open = ply;
+                        self.px.rule = $rule as i32;
+                        self.px.ends = $ends;
+                        self.px.tail = 0;
+                        self.px.p = p;
+                        seen -= 1;
+                        redo = $mv;
+                        continue;
+                    }
+                }
+            };
+        }
+        while let Some(mut mv) = if redo.is_none() { picker.next(pos, self, Some(&at)) } else { Some(std::mem::replace(&mut redo, Move::NONE)) } {
+            let open = self.px.open == ply;
             while hear > 0
                 && picker.stage == ST_QUIET
                 && picker.cur < picker.end
@@ -4472,10 +4815,21 @@ impl Worker {
             }
             seen += 1;
             let quiet = !mv.is_noisy();
+            if open && self.px.tail > 0 {
+                // The quiets behind one that ended them.
+                if !quiet {
+                    self.px.end();
+                }
+                in_line += 1;
+                if !self.px.chance(0.3) {
+                    self.px.tail += 1;
+                    continue;
+                }
+            }
             if !quiet {
                 seen -= std::mem::take(&mut asked);
             }
-            let prunable = prunable && !(pv_node && seen <= 3 && f_v_rival() != 0);
+            let prunable = prunable && !(pv_node && seen <= 3 && f_v_rival() != 0) && !open;
             // Captures searched before do not use up the count of the quiets:
             // they say nothing about how good the quiets are.
             // (`f_a3_count_captures`: they do. After two of them a late quiet beats
@@ -4530,6 +4884,7 @@ impl Worker {
             let more = more || within;
             if quiet && (barred || count > few && !praised) && prunable && best_score > -MATE_IN_MAX {
                 if !asks || !glances && in_vain >= CALL_TRIES {
+                    left_here!(LATE, true, mv);
                     left_out = true;
                     picker.skip_quiets = if checks_left { count > few && !more } else { ended != 0 || !more };
                     asked += (checks_left || threats || within) as usize;
@@ -4675,6 +5030,7 @@ impl Worker {
                                 || f_x_fut_attack() != 0 && at.danger.attacks_dearer(pt, mv.to());
                             let last = mv != killer && !lifted && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
                             if !asks {
+                                left_here!(HOPELESS, last, mv);
                                 left_out = true;
                                 if last && f_r2_futile_checks() != 0 {
                                     ended = HOPELESS;
@@ -4814,6 +5170,7 @@ impl Worker {
                         self.glance(pos, mv, ply, alpha, &at.danger, stakes, lost, &mut node_glances)
                     };
                 if !called {
+                    left_here!(rule, false, mv);
                     left_out = true;
                     in_vain += (ended != 0 && quiet) as i32;
                     continue;
@@ -4841,7 +5198,7 @@ impl Worker {
             }
             tried += 1;
             self.stack[s].number = seen as i32;
-            if f_x_surprise() != 0 {
+            if f_x_surprise() != 0 || self.px.on {
                 self.stack[s].history = hist + self.lift();
             }
             let nodes_before = self.nodes;
@@ -4886,6 +5243,75 @@ impl Worker {
                 self.stack[s + 1].static_eval = NO_SCORE;
             }
 
+            macro_rules! facts {
+                ($d:expr, $spared:expr, $stands:expr, $known:expr) => {{
+                    let (d, spared, stands, known): (i32, i32, i32, Option<TTEntry>) = ($d, $spared, $stands, $known);
+                    let pce = pos.piece_on(mv.from()) * 64 + mv.to();
+                    let (two, three) = (self.stack[s - 2], self.stack[s - 3]);
+                    let us = pos.stm;
+                    let deaf = |x: i32| x.clamp(-9999, 9999);
+                    let kind = |m: Move| if m.is_none() { 0 } else if m.is_noisy() { 2 } else { 1 };
+                    let e = entry.map_or((0, 0, 0), |e| (e.bound as i32, e.depth - depth, deaf(e.score - alpha)));
+                    let k = known.map_or((0, 0, 0), |e| (e.bound as i32, e.depth - d, deaf(-e.score - alpha)));
+                    let count = |b: u64| b.count_ones() as i32;
+                    let plain = pos.pieces[PAWN] | pos.pieces[KING];
+                    let rel = |sq: usize| (if us == WHITE { rank_of(sq) } else { 7 - rank_of(sq) }) as i32;
+                    let away = |a: usize, b: usize| file_of(a).abs_diff(file_of(b)).max(rank_of(a).abs_diff(rank_of(b))) as i32;
+                    let (bitten, dearer) = (at.danger.cheaper[pt] >> mv.to() & 1 != 0, at.danger.attacks_dearer(pt, mv.to()));
+                    let deed = if quiet && !in_check { Menace::new(pos, at.danger.by_any, at.danger.threatened).deed(pos, pt, mv, at.danger.by_any, bitten, dearer, at.danger.gives_check(pt, mv.to())) } else { 0 };
+                    let lates = |back: usize| (0..5).filter(|i| s >= back + 2 * i && self.stack[s - back - 2 * i].number > 3).count() as i32;
+                    let ksq = pos.king_sq(us ^ 1);
+                    let h = |row: usize| hist_entry(&self.hist.cont, row + pce);
+                    let f: Vec<i32> = vec![
+                        ply as i32, self.root_depth, depth, new_depth, d, spared, cut_node as i32, pv_node as i32, former_pv as i32, in_check as i32,
+                        improving as i32, trend, swing, said, seen as i32, tried as i32, picker.list.len as i32, few,
+                        e.0, e.1, e.2, kind(tt_move), gap, extension, testing as i32, null_failed as i32, stung as i32,
+                        k.0, k.1, k.2, previous.number, previous.spared, kind(previous.mv), two.number, two.spared, kind(two.mv), kind(three.mv),
+                        (!two.mv.is_none() && two.mv.to() == mv.from()) as i32,
+                        (!previous.mv.is_none() && !three.mv.is_none() && three.mv.to() == previous.mv.from()) as i32,
+                        alarms, raised, deaf(alpha - best_score), if in_check { 0 } else { deaf(static_eval - alpha) }, if in_check { 0 } else { deaf(eval - alpha) },
+                        if stands == -INF { -9999 } else { deaf(stands - alpha) }, if stands == -INF || in_check { -9999 } else { deaf(stands - static_eval) },
+                        pt as i32, quiet as i32, hist, hist_entry(&self.hist.main, main_index(us, at.danger.by_any, mv)), h(at.rows[0]), h(at.rows[1]), h(at.rows[2]),
+                        hist_entry(&self.hist.pawn, at.pawns + pce), next.in_check() as i32, dearer as i32, at.danger.stake(pt, mv.from(), mv.to()),
+                        count(at.danger.threatened), (at.danger.threatened >> mv.from() & 1) as i32, (at.danger.by_any >> mv.to() & 1) as i32, (at.danger.by_any >> mv.from() & 1) as i32,
+                        pos.see_ge(mv, 0) as i32, deed as i32, rel(mv.from()), rel(mv.to()), away(mv.to(), ksq),
+                        if previous.mv.is_none() { 9 } else { away(mv.to(), previous.mv.to()) },
+                        (passed_pawns(pos, us) >> mv.from() & 1) as i32, count(pos.occ()), count(pos.pieces[QUEEN]), count(pos.occ() & !plain),
+                        pos.halfmove as i32, locked_pairs(pos) as i32, self.stack[s + 1].cutoffs, n_quiets as i32, n_noisies as i32,
+                        count(picker.hints.taken), (picker.hints.taken >> mv.from() & 1) as i32, lates(2), lates(1),
+                        count(king_attacks(ksq) & if pt == PAWN { pawn_attacks(us, mv.to()) } else { piece_attacks(pt, mv.to(), pos.occ() ^ bit(mv.from())) }),
+                        count(passed_pawns(pos, us ^ 1)), (at.danger.threatened & !bit(mv.from()) != 0) as i32,
+                        (self.nodes - node_start).min(1 << 30) as i32, threat.is_none() as i32, picker.stage as i32,
+                    ];
+                    let sv = if in_check { (0, -1, 0) } else { crate::truth::savers(pos, mv) };
+                    f.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ") + " " + &crate::truth::told(&crate::truth::facts(pos, mv)) + &format!(" {} {} {}", sv.0, sv.1, sv.2)
+                }};
+            }
+            macro_rules! ask_all {
+                ($d:expr, $spared:expr, $stands:expr, $known:expr) => {
+                    if open {
+                        // Few of those that leave the evaluation low are worth asking.
+                        let keep = if $stands == -INF || $stands >= alpha - 40 { 1.0 } else if $stands >= alpha - 100 { 0.3 } else { 0.05 };
+                        if !self.px.chance(keep) {
+                            if !self.px.ends {
+                                self.px.end();
+                            }
+                            self.px.tail += 1;
+                            continue;
+                        }
+                        let line = facts!($d, $spared, $stands, $known);
+                        if self.px.ends && !self.px.split() {
+                            self.px.tail += 1;
+                            continue;
+                        }
+                        let looks = self.try_looks(&next, alpha, ply, $d, new_depth, cut_node);
+                        let p = self.px.p * keep * if self.px.tail > 0 { 0.3 } else { 1.0 };
+                        let line = format!("L {} {} {} {} {looks} {line}\n", self.px.game, (p * 1e9) as i64, self.px.rule, self.px.tail);
+                        self.px.write(&line);
+                        self.px.end();
+                    }
+                };
+            }
             // ----- How deep is the first look? -----
             let spared = own_look + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
             if depth >= 2 && seen > 1 + root as usize {
@@ -5243,6 +5669,18 @@ impl Worker {
                     // Whatever stands there after the search is the reply.
                     self.stack[s + 1].mv = Move::NONE;
                 }
+                ask_all!(d, spared, stands, known);
+                if self.px.on && !self.px.child && !root {
+                    let rise = if !quiet { 3.0 } else if stands == -INF { 2.0 } else if stands >= alpha - 40 { 10.0 } else if stands >= alpha - 100 { 1.5 } else { 0.15 };
+                    let p = (self.px.rate(0, new_depth) * rise).min(1.0);
+                    if self.px.chance(p) && self.px.split() {
+                        let line = facts!(d, spared, stands, known);
+                        let looks = self.try_looks(&next, alpha, ply, d, new_depth, cut_node);
+                        let line = format!("A {} {} 0 0 {looks} {line}\n", self.px.game, (p * 1e9) as i64);
+                        self.px.write(&line);
+                        self.px.end();
+                    }
+                }
                 let lost = f_t3_known_lost() != 0
                     && !pv_node
                     && known.is_some_and(|e| {
@@ -5306,7 +5744,33 @@ impl Worker {
                     }
                 }
             } else if !pv_node || seen > 1 {
+                if open {
+                    let (stands, known) = if in_check || next.in_check() || alpha.abs() >= MATE_IN_MAX { (-INF, None) } else { self.evaluate_after(&next, ply) };
+                    ask_all!(new_depth, spared, stands, known);
+                }
                 let mut d = new_depth - ((mv != tt_move || hinted) && spared > eff_first()) as i32;
+                if self.px.on && !self.px.child && !root && seen == 1 && !testing && !in_check && !pv_node && (1..=9).contains(&new_depth) {
+                    let p = self.px.rate(3, new_depth);
+                    if self.px.chance(p) {
+                        let pass = crate::truth::best_see(&crate::truth::passed(pos)).0;
+                        let keep = if pass >= 150 { 1.0 } else { 0.1 };
+                        if self.px.chance(keep) && self.px.split() {
+                            let sv = crate::truth::savers(pos, mv);
+                            let f = crate::truth::facts(pos, mv);
+                            let mut out = String::new();
+                            self.node_limit = self.nodes + self.px.cap;
+                            self.sh.stop.store(false, Relaxed);
+                            for x in [new_depth, new_depth + 1, new_depth + 3] {
+                                let before = self.nodes;
+                                let v = -self.search(&next, -alpha - 1, -alpha, x, ply + 1, !cut_node);
+                                out += &if self.stopped { " -99999 0".to_string() } else { format!(" {} {}", v - alpha, self.nodes - before) };
+                            }
+                            let line = format!("F {} {}{out} {} {} {} {} {} {} {} {} {} {}\n", self.px.game, (p * keep * 1e9) as i64, new_depth, d, cut_node as i32, quiet as i32, (static_eval - alpha).clamp(-9999, 9999), extension, sv.0, sv.1, sv.2, crate::truth::told(&f));
+                            self.px.write(&line);
+                            self.px.end();
+                        }
+                    }
+                }
                 if cut_node && !pv_node && !testing && depth >= 5 {
                     let near = entry.is_some_and(|e| e.bound != BOUND_NONE && e.depth >= depth - 2);
                     let high = if in_check { 0 } else { (static_eval - beta).clamp(0, 384) };
@@ -5611,6 +6075,10 @@ impl Worker {
                 }
             }
         }
+        if self.px.open == ply {
+            self.px.end();
+        }
+        let _ = in_line;
         self.keys.pop();
         if let Some(rivals) = rivals.map(|r| r.beside(best_move)).filter(|r| !r.moves[1].is_none()) {
             let slot = rivals.key as usize % RIVALS;
@@ -6271,7 +6739,7 @@ impl Worker {
                     }
                 }
                 stride = f_r3_stride() != 0 && depth >= 8 && self.calm >= 6 && self.one_look && wanted == 1;
-                if limits.soft_nodes.is_some_and(|n| self.nodes >= n) {
+                if limits.soft_nodes.or(self.px.soft).is_some_and(|n| self.nodes >= n) {
                     break;
                 }
                 if let Some(s) = limits.settle {

@@ -13,6 +13,7 @@ mod params;
 mod pawn_pairs;
 mod play;
 mod position;
+mod probe;
 mod relabel;
 mod review;
 mod search;
@@ -24,6 +25,7 @@ mod tests;
 mod chess960_tests;
 #[cfg(threats)]
 mod threats;
+mod truth;
 mod tide;
 mod tt;
 mod types;

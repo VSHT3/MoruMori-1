@@ -65,7 +65,8 @@ side's pieces, minor pieces and kings, and the last moves.
 **Clock** (`Limits::budget` in `src/search.rs`). Without moves to go, the share
 of a move is 1/22 of the clock and three quarters of the increment; the search
 aims at 82% of it (`tm_soft`) and never takes more than four times the share or
-60% of the clock. With moves to go,
+60% of the clock, nor what would leave less than one and a half increments (or a
+second without any) in reserve. With moves to go,
 the time is shared among two moves more than are left, and one move takes at
 most three times its share and half the clock. The target is then planned over
 the moves that will probably come (`planned`, `portion`): searches with few men

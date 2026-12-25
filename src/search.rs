@@ -6355,7 +6355,7 @@ impl Worker {
                         * (tm_travel() as f64 / 1000.0)
                         * (hi - lo).max(least).sqrt()
                         * if f_v4_clock_fall() != 0 { self.story.stake(score) } else { 1.0 }
-                        * if f_v4_clock_calm() != 0 && (pos.halfmove >= 30 || self.story.level()) { 0.5 } else { 1.0 }
+                        * if f_v4_clock_level() != 0 && self.story.level() { 0.5 } else { 1.0 }
                         * if f_o4_noise_clock() != 0 { (UNIT + self.counts.unit) as f64 / (2 * UNIT) as f64 } else { 1.0 };
                     self.target_ms = if self.held.is_none() { soft_ms as f64 * scale } else { f64::MAX };
                     if self.time_is_up(soft_ms as f64 * scale) || self.over {

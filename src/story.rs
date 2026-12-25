@@ -82,7 +82,7 @@ impl Story {
         !self.scores.contains(&NO_SCORE) && high - low <= range
     }
 
-    /// The last four searches all came out level.
+    /// The last four searches all came out level (`f_v4_clock_level`).
     pub fn level(&self) -> bool {
         self.scores.iter().all(|s| s.abs() <= 8)
     }

@@ -1851,7 +1851,7 @@ params! {
     // seven eighths of its score, two thirds with fewer than eight men or, below
     // sixteen, twenty half-moves without a pawn move or capture. At an equal score such
     // positions brought 0.85 to 0.92 of the result, with few men 0.56 to 0.75
-    // (12,000 of them); the fifty-move counter is allowed for.
+    // (35,600 of them, set beside others with a like count of half-moves).
     f_v4_again = 0, 0, 1;
     // Twenty half-moves without a pawn move or capture at the root, and the last four
     // scores within 20: as long as neither comes, the evaluation counts 27/32. A lead
@@ -1873,21 +1873,20 @@ params! {
     // on the line since the root: ratio 1.17 to 1.21, of one that has 1.02.
     f_v4_fresh_man = 0, 0, 1;
     // Of what the tables say of moves after moves a quarter goes on from one search of a
-    // game to the next: 13% fewer nodes to depth 17 in 667 positions of our games
-    // (+/- 2; a half kept: 10%), and the score there lies no further from that of a longer
-    // search. Forgetting more of the from-to history costs 10% instead. (That
+    // game to the next: 13% fewer nodes to depth 17 in 2,363 positions of our games
+    // (+/- 1.4; a half kept: 9%), and the score there lies no further from that of a longer
+    // search. Forgetting more of the from-to history costs 10%. (That
     // histories fade between moves is common.)
     f_v4_forget = 0, 0, 1;
-    // Clock: half the time once thirty half-moves have gone without a pawn move or
-    // capture, or the last four scores lay within 8 of level. Three times the nodes
-    // changed the move there 0.27 and 0.52 times as often as the clock's own facts
-    // promise, and won 0.24 and 0.05 thousandths where they promise 0.95 and 0.23.
-    // (Overlaps with `f_r3_still`.)
-    f_v4_clock_calm = 0, 0, 1;
+    // Clock: half the time where the last four searches came to scores within 8 of
+    // level. Three times the nodes changed the move there 0.47 (+/- 0.17) times as often
+    // as the clock's own facts promise, and won 0.04 thousandths, not 0.24 (14,500
+    // searches in 236 games). A tenth of all moves. (Overlaps with `f_r3_still`.)
+    f_v4_clock_level = 0, 0, 1;
     // Clock: a quarter more time where the score is 4 or more below that of our last
-    // search, a fifth less where it is as much above. Three times the nodes won 1.9
-    // thousandths there and 0.5, where the clock's own facts promise 1.4 and 0.9.
-    // (That a falling score deserves time is an old, common idea.)
+    // search, a fifth less where it is as much above. In the same count three times the
+    // nodes changed the move 1.10 and 0.85 times as often as promised, and won 1.2 and
+    // 0.7 times as much. (That a falling score deserves time is an old, common idea.)
     f_v4_clock_fall = 0, 0, 1;
 }
 

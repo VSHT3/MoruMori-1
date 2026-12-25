@@ -115,7 +115,7 @@ against 0.3.0: [[FINAL]].
     cannot say.
   - Twelve of the 36 resemble ideas of other engines. All rules, the losers
     and whom to name are in `EXPERIMENTS.md`, "The factorial of 170 rules".
-- Network: `pp1024g8s` [[NET]], 1,024 wide with eight king buckets as in 0.3.0, and
+- Network: `pp1024g8ds` [[NET]], 1,024 wide with eight king buckets as in 0.3.0, and
   new inputs for pairs of pawns that stand on the same or on neighbouring
   files. The set is Pawnocchio's idea, as Stockfish and others use it; the
   numbering is ours. One network trained from scratch, seven passes over
@@ -125,8 +125,8 @@ against 0.3.0: [[FINAL]].
     games, Ptnml [8, 318, 1156, 512, 6]) and **+15.7 +/- 6.7** at 60+0.6
     (2,000 games, Ptnml [0, 148, 616, 234, 2], run 51401217591). Counted
     with the speed the two had in the games themselves: +11.5 and about +12.3.
-  - SHA-256 14f573f1cf6e5fb46b0e42e5c166f36b6ed0f8eb9e7f8eb55b0e2c112e0ecb2c.
-- Bench 1368262 (1392113 before the new rules).
+  - SHA-256 ef7e278fc5502bc3a03d438a6007a4b20796bdeb7fc4de051f40d80c384956c1.
+- Bench 1477748.
 - **Clock:** the time for a move falls with the share of the search that its
   best move took, and grows with the root of the range the score covered in
   the last six iterations. Node clock: +5.4 +/- 4.8 at 10+0.1 (3,962 games)

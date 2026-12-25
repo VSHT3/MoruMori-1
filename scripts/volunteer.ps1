@@ -146,7 +146,8 @@ function PowerPause { [Native]::Paused() }
 
 # An engine whose script was ended from outside (Task Manager) plays on alone.
 function StopLeftover {
-    Get-Process -Name "MoruMori-1-$GEN" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $bin } | Stop-Process -Force -PassThru |
+    Get-Process -Name 'MoruMori-1-v*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and [IO.Path]::GetDirectoryName($_.Path) -eq $dir } | Stop-Process -Force -PassThru |
         ForEach-Object { $_.WaitForExit() }
 }
 
@@ -175,6 +176,14 @@ function Tidy($file) {
     $records
 }
 
+# What a run that was cut off left behind: an engine that plays on alone, and
+# its file. Only for when nothing is running.
+function Leftovers {
+    StopLeftover
+    Remove-Item "$dir\data\current\*.stop"
+    Get-ChildItem -LiteralPath "$dir\data\current" -Filter *.bin | ForEach-Object { [void](Tidy $_.FullName) }
+}
+
 # Runs a program with everything it prints going to the build log.
 function Logged($program, $arguments) {
     $ErrorActionPreference = 'Continue'   # words on stderr are not an error
@@ -200,9 +209,10 @@ function Setup($name) {
     $lock = Lock 'setup'
     if (-not $lock) { Die 'setup is already running in another window' }
     if (Locked 'run') { Die 'it is running; stop it first' }
-    StopLeftover
-    if ((Test-Path "$dir\data\done\*.bin") -and -not (Test-Path "$dir\data\done\*-$GEN-*.bin")) {
-        Die 'you have finished data of an older engine: run pack and send it first'
+    # A pack is of one engine and one name.
+    Leftovers
+    if (Get-ChildItem -LiteralPath "$dir\data\done" -Filter *.bin | Where-Object { $_.Name -cnotlike "vol-$name-n$NODES-$GEN-*" }) {
+        Die "you have finished data of an older engine or under another name: pack it and send it first, with: $(Hint 'pack')"
     }
     Set-Location -LiteralPath $dir
     LoadNative
@@ -312,9 +322,7 @@ function Run([long]$end, [int]$threads) {
         $name = (Get-Content -LiteralPath "$dir\name" -TotalCount 1).Trim()
         [IO.File]::WriteAllText("$dir\run.info", "$end $threads")
         Say "start: $(Plural $threads), $(Until $end)"
-        StopLeftover
-        Remove-Item "$dir\data\current\*.stop"
-        Get-ChildItem -LiteralPath "$dir\data\current" -Filter *.bin | ForEach-Object { [void](Tidy $_.FullName) }
+        Leftovers
         $paused = ''
         while (-not ($reason = Halt)) {
             if ($why = PowerPause) {
@@ -383,7 +391,7 @@ function Status {
             Get-Content -LiteralPath $_.FullName -Tail 50 | Select-String '(\d+) positions/s' | Select-Object -Last 1 } | Select-Object -First 1
         if ($speed) { Write-Host "speed: $($speed.Matches[0].Groups[1].Value) positions a second" }
     } elseif ($last -match '\] end: (.*)') { Write-Host "not running (last run: $($Matches[1]))" }
-    elseif ($last) { Write-Host "not running (the last run was cut off, perhaps by a restart; nothing is lost, go on with: $(Hint 'start'))" }
+    elseif ($last) { Write-Host "not running (the last run was cut off, perhaps by a restart; nothing is lost, go on with: $(Hint 'start') or take what there is with: $(Hint 'pack'))" }
     else { Write-Host 'not running' }
     $done = Records "$dir\data\done"
     Write-Host "$($done + (Records "$dir\data\current")) positions made, $done of them ready to pack"
@@ -406,6 +414,7 @@ function Pack {
         Get-ChildItem -LiteralPath $_.FullName -Filter 'vol-*' | Move-Item -Destination "$dir\data\done"
         Remove-Item -LiteralPath $_.FullName -Recurse
     }
+    if (-not (Locked 'run')) { Leftovers }
     $files = @(Get-ChildItem -LiteralPath "$dir\data\done" -Filter *.bin | Sort-Object Name | ForEach-Object { $_.Name })
     if (-not $files) { Die "nothing finished yet: a file is ready every $CHUNK positions, or after stop" }
     $name = (Get-Content -LiteralPath "$dir\name" -TotalCount 1).Trim()

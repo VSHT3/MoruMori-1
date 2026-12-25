@@ -67,16 +67,55 @@ running() {
   pid=$(cat "$dir/run.pid" 2> /dev/null) && kill -0 "$pid" 2> /dev/null &&
     ps -p "$pid" -o command= | grep -q "volunteer.sh _run"
 }
-# A file cut off by a crash or a power cut may end inside a record. Keep the
-# records whole and the moves file (two bytes a record) the same length.
+# A file cut off by a crash or a power cut may end inside a record, or in
+# zeros the system never got to fill. Keep the records whole and the moves file
+# (two bytes a record) the same length.
 tidy() {
-  local f=$1 records moves
-  records=$(( $(size "$f") / 32 ))
-  moves=$(( $( [ -f "$f.moves" ] && size "$f.moves" || echo 0) / 2 ))
-  (( moves < records )) && records=$moves
-  perl -e 'truncate($ARGV[0], $ARGV[1]) or die "$!\n"' "$f" $(( records * 32 ))
-  perl -e 'truncate($ARGV[0], $ARGV[1]) or die "$!\n"' "$f.moves" $(( records * 2 ))
-  if (( records > 0 )); then mv "$f" "$f.moves" "$dir/data/done/"; else rm -f "$f" "$f.moves"; fi
+  local f=$1 records
+  records=$(perl -e '
+    open(my $r, "+<", $ARGV[0]) && open(my $m, "+>>", "$ARGV[0].moves") or die "$ARGV[0]: $!\n";
+    my $n = int((-s $r) / 32);
+    my $moves = int((-s $m) / 2);
+    $n = $moves if $moves < $n;
+    for (; $n > 0; $n--) {
+      seek($r, ($n - 1) * 32, 0); read($r, my $board, 8);
+      seek($m, ($n - 1) * 2, 0); read($m, my $move, 2);
+      last if $board =~ /[^\0]/ && $move =~ /[^\0]/;
+    }
+    truncate($r, $n * 32) && truncate($m, $n * 2) or die "$ARGV[0]: $!\n";
+    print $n' "$f")
+  # The moves first: pack looks for the .bin.
+  if (( records > 0 )); then mv "$f.moves" "$f" "$dir/data/done/"; else rm -f "$f" "$f.moves"; fi
+}
+# What a run that was cut off left behind: an engine that plays on alone, and
+# its file. Only for when nothing is running.
+leftovers() {
+  local pid f
+  if pid=$(cat "$dir/engine.pid" 2> /dev/null) &&
+    ps -p "$pid" -o command= 2> /dev/null | grep -qF "$dir/MoruMori-1-"; then
+    kill -9 "$pid"
+    while kill -0 "$pid" 2> /dev/null; do sleep 1; done
+  fi
+  rm -f "$dir/engine.pid" "$dir"/data/current/*.stop
+  for f in "$dir"/data/current/*.bin; do
+    if [ -f "$f" ]; then tidy "$f"; fi
+  done
+}
+# Keep the computer awake while it plays (it still sleeps when a lid closes),
+# but not while the games are paused: that would empty the battery.
+awake=
+keep_awake() {
+  if command -v caffeinate > /dev/null; then caffeinate -i -w "$1" &
+  elif command -v systemd-inhibit > /dev/null; then
+    systemd-inhibit --what=idle:sleep --who=MoruMori-1 --why="self-play for MoruMori-1" \
+      tail --pid="$1" -f /dev/null > /dev/null 2>&1 &
+  else return 0; fi
+  awake=$!
+  disown "$awake"   # or bash reports its end in run.log
+}
+let_sleep() {
+  if [ -n "$awake" ]; then kill "$awake" 2> /dev/null || true; fi
+  awake=
 }
 
 setup() {
@@ -87,9 +126,13 @@ setup() {
   [[ $name != yourname ]] || die "put a name of your own in place of yourname, e.g. setup peter"
   running && die "it is running; stop it first"
   [ -f "$0" ] || die "download the script first, then run: bash volunteer.sh setup NAME"
-  if ls "$dir"/data/done/*.bin > /dev/null 2>&1 && ! ls "$dir"/data/done/*-"$GEN"-*.bin > /dev/null 2>&1; then
-    die "you have finished data of an older engine: run pack and send it first"
-  fi
+  # A pack is of one engine and one name.
+  leftovers
+  local f
+  for f in "$dir"/data/done/*.bin; do
+    [[ ! -f $f || ${f##*/} == vol-$name-n$NODES-$GEN-* ]] ||
+      die "you have finished data of an older engine or under another name: pack it and send it first, with: bash $dir/volunteer.sh pack"
+  done
   command -v git > /dev/null || die "git is missing (macOS: xcode-select --install; Linux: sudo apt install git)"
   if [[ $(uname) == Darwin ]]; then
     xcode-select -p > /dev/null 2>&1 || die "the compiler tools are missing: run xcode-select --install, then setup again"
@@ -153,7 +196,7 @@ start() {
   rm -f "$dir/STOP"
   local end=0
   (( seconds > 0 )) && end=$(( $(date +%s) + seconds ))
-  nohup bash "$dir/volunteer.sh" _run "$end" "$threads" > /dev/null 2>&1 < /dev/null &
+  nohup bash "$dir/volunteer.sh" _run "$end" "$threads" > /dev/null 2>> "$dir/run.log" < /dev/null &
   echo $! > "$dir/run.pid"
   echo "running on $threads thread$( (( threads > 1 )) && echo s), $( (( end )) && echo "until $(at $end)" || echo "until stop")."
   echo "close this window if you like. status: bash $dir/volunteer.sh status"
@@ -161,67 +204,72 @@ start() {
 
 # The background loop: one file of CHUNK positions after another.
 run() {
-  local end=$1 threads=$2 name f pid paused halt reason
+  local end=$1 threads=$2 name f pid paused halt failed
+  # What status says of an end that is none of those below; errors are in run.log.
+  reason="cut off, perhaps by a restart; nothing is lost"
+  trap 'say "end: $reason"; rm -f "$dir/run.pid" "$dir/STOP"' EXIT
   name=$(cat "$dir/name")
   cd "$dir"
   echo "$end $threads" > run.info
   say "start: $threads threads, until $( (( end )) && at "$end" || echo stop)"
-  for f in data/current/*.bin; do [ -f "$f" ] && tidy "$f"; done
+  leftovers
   while :; do
-    reason=
-    [ -e STOP ] && reason="stop asked"
-    (( end && $(date +%s) >= end )) && reason="time is up"
-    (( $(free_gb) < MIN_FREE_GB )) && reason="less than $MIN_FREE_GB GB of disk left"
-    [ -n "$reason" ] && break
+    [ -e STOP ] && { reason="stop asked"; break; }
+    (( end && $(date +%s) >= end )) && { reason="time is up"; break; }
+    (( $(free_gb) < MIN_FREE_GB )) && { reason="less than $MIN_FREE_GB GB of disk left"; break; }
     if on_battery; then
-      [[ $(tail -1 run.log) == *paused* ]] || say "on battery: paused"
-      sleep 60; continue
+      [[ $(tail -1 run.log) == *": paused" ]] || say "on battery: paused"
+      sleep 10; continue
     fi
     f=data/current/vol-$name-n$NODES-$GEN-$(date -u +%Y%m%dT%H%M%SZ).bin
     nice -n 19 "$bin" datagen "$f" threads "$threads" $DATAGEN positions "$CHUNK" >> datagen.log 2>&1 &
-    pid=$!; paused=0; halt=0
-    say "file $f$([[ $(tail -1 run.log) == *paused* ]] && echo ", on power again")"
-    # Keep the computer awake while it plays (it still sleeps when a lid closes).
-    if command -v caffeinate > /dev/null; then caffeinate -i -w "$pid" &
-    elif command -v systemd-inhibit > /dev/null; then
-      systemd-inhibit --what=idle:sleep --who=MoruMori-1 --why="self-play for MoruMori-1" \
-        tail --pid="$pid" -f /dev/null > /dev/null 2>&1 &
-    fi
+    pid=$!; paused=0; halt=0; failed=0
+    echo "$pid" > engine.pid
+    say "file $f$([[ $(tail -1 run.log) == *": paused" ]] && echo ", on power again")"
+    keep_awake "$pid"
     while kill -0 "$pid" 2> /dev/null; do
       if (( !halt )) && { [ -e STOP ] || (( end && $(date +%s) >= end )) || (( $(free_gb) < MIN_FREE_GB )); }; then
         # The engine's own stop: it ends after the games in progress.
         (( paused )) && kill -CONT "$pid"
         paused=0; halt=1; touch "$f.stop"
       elif (( !halt )) && on_battery; then
-        (( paused )) || { kill -STOP "$pid"; paused=1; say "on battery: paused"; }
+        (( paused )) || { kill -STOP "$pid"; let_sleep; paused=1; say "on battery: paused"; }
       elif (( paused )); then
-        kill -CONT "$pid"; paused=0; say "on power again: resumed"
+        kill -CONT "$pid"; keep_awake "$pid"; paused=0; say "on power again: resumed"
       fi
       sleep 10
     done
-    wait "$pid" || say "the engine ended with an error, see datagen.log"
-    rm -f "$f.stop"
-    tidy "$f"
+    wait "$pid" || failed=1
+    rm -f "$f.stop" engine.pid
+    if [ -f "$f" ]; then tidy "$dir/$f"; fi
     f=data/done/${f##*/}
     say "file done: $( [ -f "$f" ] && echo $(( $(size "$f") / 32 )) || echo 0) positions"
+    if (( failed )); then
+      say "the engine ended with an error, see datagen.log"
+      [ -f "$f" ] || { reason="the engine does not work, see datagen.log"; break; }
+    fi
   done
-  say "end: $reason"
-  rm -f run.pid STOP
 }
 
 status() {
   [ -d "$dir/data" ] || die "nothing here yet; run setup first"
   local done=0 now=0 f end threads
-  for f in "$dir"/data/done/*.bin; do [ -f "$f" ] && done=$(( done + $(size "$f") / 32 )); done
+  for f in "$dir"/data/done/*.bin "$dir"/data/pack-*/*.bin; do [ -f "$f" ] && done=$(( done + $(size "$f") / 32 )); done
   for f in "$dir"/data/current/*.bin; do [ -f "$f" ] && now=$(( now + $(size "$f") / 32 )); done
   if running; then
     read -r end threads < "$dir/run.info"
     echo "running on $threads thread$( (( threads > 1 )) && echo s), $( (( end )) && echo "until $(at "$end")" || echo "until stop")$(
-      tail -1 "$dir/run.log" | grep -q "paused" && echo ", paused (on battery)")"
+      tail -1 "$dir/run.log" | grep -q ": paused$" && echo ", paused (on battery)")"
     grep "positions/s" "$dir/datagen.log" 2> /dev/null | tail -1 |
       sed -n 's/.* \([0-9]*\) positions\/s.*/speed: \1 positions a second/p' || true
   else
-    echo "not running$( [ -f "$dir/run.log" ] && tail -1 "$dir/run.log" | sed -n 's/.* end: \(.*\)/ (last run: \1)/p')"
+    local last=
+    [ -f "$dir/run.log" ] && last=$(tail -1 "$dir/run.log")
+    case $last in
+      '') echo "not running" ;;
+      *" end: "*) echo "not running (last run: ${last#* end: })" ;;
+      *) echo "not running (the last run was cut off, perhaps by a restart; nothing is lost: start goes on, pack takes what there is)" ;;
+    esac
   fi
   echo "$(( done + now )) positions made, $done of them ready to pack"
   ls "$dir"/out/*.tar.gz > /dev/null 2>&1 && echo "packed, waiting to be sent: $(ls "$dir"/out/*.tar.gz)"
@@ -229,14 +277,35 @@ status() {
 }
 
 stop() {
-  running || { echo "not running"; return 0; }
+  running || { leftovers; echo "not running"; return 0; }
   touch "$dir/STOP"
   echo "stopping after the games in progress"
 }
 
+# What a pack that did not get to its end had taken goes back.
+unpack() {
+  local stage f
+  for stage in "$dir"/data/pack-*; do
+    [ -d "$stage" ] || continue
+    for f in "$stage"/vol-*.moves "$stage"/vol-*.bin; do
+      if [ -f "$f" ]; then mv "$f" "$dir/data/done/"; fi
+    done
+    rm -rf "$stage"
+  done
+  rm -f "$dir"/out/*.part "$dir/pack.pid"
+}
+
 pack() {
-  local name files records=0 f n stamp out stage
-  name=$(cat "$dir/name" 2> /dev/null) || die "run setup first"
+  local name files records=0 f n stamp out stage pid
+  [ -x "$bin" ] && [ -f "$dir/name" ] || die "run setup first"
+  name=$(cat "$dir/name")
+  if pid=$(cat "$dir/pack.pid" 2> /dev/null) && ps -p "$pid" -o command= | grep -q "volunteer.sh pack"; then
+    die "pack is already running in another window"
+  fi
+  trap unpack EXIT
+  unpack
+  echo $$ > "$dir/pack.pid"
+  running || leftovers
   files=$(cd "$dir/data/done" && ls *.bin 2> /dev/null) || true
   [ -n "$files" ] || die "nothing finished yet: a file is ready every $CHUNK positions, or after stop"
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -262,8 +331,6 @@ pack() {
     mv "$out.part" "$out"
     rm -rf "$stage"
   else
-    mv "$stage"/*.bin "$stage"/*.moves "$dir/data/done/"
-    rm -rf "$stage" "$out.part"
     die "packing failed; your data is untouched in $dir/data/done"
   fi
   echo "$records positions in $out ($(du -h "$out" | cut -f1 | tr -d ' '))"

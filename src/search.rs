@@ -4090,7 +4090,7 @@ impl Worker {
             {
                 let r = nmp_base() + depth * nmp_slope() + ((eval - beta + push) * PLY / nmp_eval_div()).min(3 * PLY) + nmp_men() * weak_terms() * men(pos) / 8;
                 // (`f_w4_null_short`: with half a pawn to spare a look a ply shallower says the
-                // same in 9,999 of 10,000 cases.)
+                // same in all but 1 to 4 of 10,000 cases.)
                 let short = f_w4_null_short() != 0 && static_eval >= beta + 50 && depth * PLY - r >= PLY;
                 let left = depth - r / PLY - short as i32;
                 let mut next = *pos;

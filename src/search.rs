@@ -24,8 +24,9 @@ use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
 use crate::types::*;
+use std::mem::MaybeUninit;
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI16, Ordering::Relaxed};
 #[cfg(not(single))]
 pub use std::time::Instant;
 #[cfg(single)]
@@ -71,8 +72,9 @@ const SS: usize = 5;
 const PV_W: usize = MAX_PLY + 1;
 
 /// Effort a late move is spared before any fact about it is known,
-/// [is_quiet][depth][move number], in 1/1024 ply.
-static SPARE: [[[AtomicI32; 64]; 64]; 2] = [const { [const { [const { AtomicI32::new(0) }; 64] }; 64] }; 2];
+/// [is_quiet][depth][move number], in 1/1024 ply. (At most 14 plies
+/// within the bounds of the constants; 16 bits hold 31 and keep the table small.)
+static SPARE: [[[AtomicI16; 64]; 64]; 2] = [const { [const { [const { AtomicI16::new(0) }; 64] }; 64] }; 2];
 
 /// Fill the reduction table. Must run once at startup, and again whenever
 /// a tuning parameter changes.
@@ -82,7 +84,7 @@ pub fn init_tables() {
         for d in 1..64 {
             for m in 1..64 {
                 let plies = base as f64 / 100.0 + (d as f64).ln() * (m as f64).ln() * 100.0 / div as f64;
-                SPARE[quiet][d][m].store((plies * PLY as f64) as i32, Relaxed);
+                SPARE[quiet][d][m].store((plies * PLY as f64) as i16, Relaxed);
             }
         }
     }
@@ -90,7 +92,7 @@ pub fn init_tables() {
 
 #[inline(always)]
 fn spare(quiet: bool, depth: i32, number: usize) -> i32 {
-    SPARE[quiet as usize][depth.min(63) as usize][number.min(63)].load(Relaxed)
+    SPARE[quiet as usize][depth.min(63) as usize][number.min(63)].load(Relaxed) as i32
 }
 
 /// Whole plies of an effort, to the nearest.
@@ -670,7 +672,7 @@ struct Picker {
     list: MoveList,
     /// Ordering key of each generated move (`set_score`); slots are written
     /// before use.
-    keys: [std::mem::MaybeUninit<i32>; MAX_MOVES + 2 * GROUP],
+    keys: [MaybeUninit<i32>; MAX_MOVES + 2 * GROUP],
     cur: usize,
     end: usize,
     bad_end: usize,
@@ -694,7 +696,7 @@ impl Picker {
     fn new(tt: Move, noisy_only: bool) -> Picker {
         Picker {
             list: MoveList::new(),
-            keys: [std::mem::MaybeUninit::uninit(); MAX_MOVES + 2 * GROUP],
+            keys: [MaybeUninit::uninit(); MAX_MOVES + 2 * GROUP],
             cur: 0,
             end: 0,
             bad_end: 0,
@@ -833,7 +835,6 @@ impl Picker {
     #[inline(always)]
     unsafe fn score_quiets_avx2(&mut self, pos: &Position, w: &Worker, at: &Lookup, start: usize) {
         use core::arch::x86_64::*;
-        use std::mem::MaybeUninit;
         const N: usize = MAX_MOVES + GROUP;
         const { assert!(GROUP == 8) };
         /// Type of each piece code, by byte; the last entry is never asked for.
@@ -2068,10 +2069,11 @@ impl Worker {
         let mut seen = 0usize;
         let mut tried = 0usize;
         let mut raised = 0;
-        let mut quiets = [Move::NONE; 64];
-        let mut noisies = [Move::NONE; 32];
+        // The moves tried, not cleared before: most nodes try one or two.
+        let mut quiets = [const { MaybeUninit::<Move>::uninit() }; 64];
+        let mut noisies = [const { MaybeUninit::<Move>::uninit() }; 32];
         // Nodes each of the `quiets` took, and the move that cut.
-        let mut costs = [0u64; 64];
+        let mut costs = [const { MaybeUninit::<u64>::uninit() }; 64];
         let mut cut_cost = 0;
         let (mut n_quiets, mut n_noisies) = (0, 0);
         let tt_noisy = tt_move.is_noisy();
@@ -2362,11 +2364,11 @@ impl Worker {
             }
             if mv != best_move {
                 if quiet && n_quiets < quiets.len() {
-                    quiets[n_quiets] = mv;
-                    costs[n_quiets] = self.nodes - nodes_before;
+                    quiets[n_quiets].write(mv);
+                    costs[n_quiets].write(self.nodes - nodes_before);
                     n_quiets += 1;
                 } else if !quiet && n_noisies < noisies.len() {
-                    noisies[n_noisies] = mv;
+                    noisies[n_noisies].write(mv);
                     n_noisies += 1;
                 }
             }
@@ -2394,6 +2396,11 @@ impl Worker {
         }
 
         // ----- What the tables learn from it -----
+        // SAFETY: the first `n_quiets` and `n_noisies` slots have been written, each
+        // as its count grew past it.
+        let (quiets, costs, noisies) = unsafe {
+            (quiets[..n_quiets].assume_init_ref(), costs[..n_quiets].assume_init_ref(), noisies[..n_noisies].assume_init_ref())
+        };
         // A reply was expected to refute the opponent's quiet move and none
         // did. The further back in its list that move stood, the more its
         // history was wrong about it.
@@ -2424,7 +2431,7 @@ impl Worker {
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
                 let malus = lesson(malus_mult(), malus_sub(), malus_max());
                 self.learn_quiet(pos, best_move, at, bonus);
-                for (i, &q) in quiets[..n_quiets].iter().enumerate() {
+                for (i, &q) in quiets.iter().enumerate() {
                     // Order is to save nodes: what took more of them than the
                     // move that cut is blamed more.
                     let malus = if costs[i] > cut_cost { malus * 3 / 2 } else { malus * 3 / 4 };
@@ -2435,7 +2442,7 @@ impl Worker {
                 learn(&mut self.hist.capt[capt_index(pos, at.danger.by_any, best_move)], bonus);
             }
             let malus = lesson(capt_mult(), capt_sub(), capt_max());
-            for &n in &noisies[..n_noisies] {
+            for &n in noisies {
                 learn(&mut self.hist.capt[capt_index(pos, at.danger.by_any, n)], -malus);
             }
         }

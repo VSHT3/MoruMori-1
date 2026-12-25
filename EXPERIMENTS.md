@@ -192,6 +192,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A second result for each position in the hash table (`exp/long-think-beside`) | `exp/long-think-count` | rejected |
 | Kept results against new searches of the same node | `exp/long-think-count` | measured |
 | What moves with the length of a search, and whether it hurts (2026-12-25) | `exp/long-drift-count`, `exp/fresh-tables`, `f_fresh` | measured |
+| Constants that were set to keep something, and whether they still do (2026-12-25) |  | measured |
 | A null-move cut checked only where a squeeze is possible (`rules/null-own`) | `rules/null-own-terms`, `rules/null-own-w`, `f_null_check` | open |
 | The first candidate for 0.3.1 as a whole (2026-12-23) |  | inconclusive |
 | The finished 0.3.1 against 0.3.0 (2026-12-25) |  | adopted |
@@ -305,6 +306,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | How a period of 40 moves is shared out (2026-12-23) | `time/share-and-range`, `time/period` | rejected |
 | `f_stop_rule`: when to stop, measured move by move | `exp/stop-rule` | rejected |
 | The clock priced in Elo (2026-12-24) | `f_k_late`, `f_k_worth` | rejected |
+| 0.3.1 leaves a fifth of its clock, and two ways to spend it (`time/travel`, `f_k_even`, `f_k_plan`, 2026-12-25) |  | open |
 | 40 moves in 15 minutes ran dry before the control (2026-12-22) | `rc/0.3.0` | adopted |
 | `f_tm_fall`: scale the soft limit by the fall of the score | `search/tunables`, `tune/long-clock`, `fix/own-rules` | rejected |
 | `tm_mtg` 65: more of each `movestogo` period early | `search/tunables` | rejected |
@@ -970,6 +972,30 @@ marked *uncertain*.
   found, and nothing repaired.
 - Code: `exp/long-drift-count`; `exp/fresh-tables` (`f_fresh`, off) empties the
   tables before every move, to ask the same question in games.
+
+### Constants that were set to keep something, and whether they still do (2026-12-25)
+
+- What and why: `tm_travel` had grown old in one night (see "0.3.1 leaves a fifth of its
+  clock"). Which other numbers were set to hold an average, a share or a unit, and
+  no longer do?
+- Measured: about 100 counters in copies of 0.3.1, of the fourth tune's build with the
+  network of then, and of 0.3.0, on 320 positions of our own games, 400,000 and
+  2,000,000 nodes, compared in pairs; one half to look, the other to check. No games.
+- Result, moved:
+  - `hist_spare` 4840 with `hist_prune`: 12.0% of the quiets asked are left out by history, before
+    21.8% (fourth tune) and 25.6% (0.3.0). A bit under half of the fall is a real shift (17.5 to
+    13.1% where both builds ask the same moves), the rest is that quiets past the
+    move count are only asked if history praises them. 2700 brings the share back.
+  - `asp_delta` 9: 22% of the root scores leave the first window, before 16 to 17%; 11 brings it
+    back. Less sure: one half of one pair shows little, and a second count, made for
+    the tune, reads 31.0% then and 32.9 +/- 3.5% now.
+  - `se_trust` has no middle: on average it adds about 2 to `se_margin` 11.
+- Fine: the middles of men and doubt, correction histories, plies given back,
+  `improving`, the scale of the scores, `chances()`, `qs_fut`. Undecided: `SEE_VALUE` and
+  `qs_victim`, where two ways to ask for the worth of a piece disagree.
+- Verdict: a measurement. No start value is changed: the 36 rules won beside the present
+  ones. The fifth tune holds `hist_spare` and `hist_prune` already and gets `asp_delta` and
+  `se_margin`.
 
 ### A null-move cut checked only where a squeeze is possible (`rules/null-own`)
 
@@ -4368,6 +4394,44 @@ none is left there under its old name.
 - Verdict: rejected (offline): nothing large is left in the clock. No new rule built
   here. The small rest, a later hard stop and less time in decided games, is open as
   `f_k_late` and `f_k_worth` ("Twelve switches for the clock"): real clock only.
+
+### 0.3.1 leaves a fifth of its clock, and two ways to spend it (`time/travel`, `f_k_even`, `f_k_plan`, 2026-12-25)
+
+- What and why: the games of three gauntlets were read for where half points go.
+  The one thing that stood out was the clock.
+- Measured: 2,744 games of 0.3.1 at 60+0.6 (runs 51749786003, 51749800187,
+  51749813208) beside 4,644 of 0.3.0. For diagnosis only.
+  - Left at the end, median, won / drawn / lost: 0.3.1 against the five strongest
+    33.9 / 18.3 / 12.6 s, they 4.8 / 4.9 / 3.5; 0.3.0 had 16.5 / 12.2 / 3.9. In drawn
+    games 0.3.1 uses 80% of its clock, they 93%.
+  - What a search takes of the time it aims at: 0.3.0 1.08; 0.3.1 0.92, 0.88 and 0.82
+    against three groups. In 2,040 games of the two against each other 1.04 and
+    0.85; by men on the board 1.11 with 31 or 32, 0.73 with 15 to 18, 0.55 with 7
+    to 10.
+  - Cause, inferred: `tm_travel` 740 is there to bring the average of the stopping
+    rule back to one. It was set before the 36 rules, the 25 weights and the new
+    network, with which the scores travel less. 820 to 870 would do it now at
+    60+0.6; at 40 moves in 15 minutes 1,130, which starves the last moves.
+- Tried:
+  - **860 in place of 740** (`time/travel` 5b6d137), 20+0.2 real clock, book v5: 680 of
+    1,680 pairs, [0, 135, 424, 121, 0], -3.6 +/- 8.0, LLR -1.49 of [0, 10]. **Stopped for
+    its machines, not at a bound.** Forecast +5, later +2: the games so far do not
+    support it.
+  - **`f_k_even`:** the engine averages what its searches took of their targets in this game
+    and corrects the next one. Its form lies too near to a public engine, by
+    coincidence; it is measured in the clock factorial but would need another form
+    to be adopted.
+  - **`f_k_plan`:** the clock is planned over the moves that will probably come, each by the
+    chance that it is played and by what a search takes with so many men. No
+    memory. Replayed over 2,040 games, by our judged logs: +8.5 +/- 1.6 at 60+0.6,
+    +7.3 +/- 1.5 at 120+1, +1.7 +/- 1.1 at 40 moves in 15 minutes; 10 s left at the end in
+    place of 18. With `f_k_even` as well +5.0. The counts come from the games that
+    the replay plays, so this flatters it; of earlier gains on paper a third to
+    two thirds arrived.
+- Verdict: open. `f_k_plan` plays now, 20+0.2 real clock (run 51788683247, forecast +4),
+  and in the clock factorial at 10+0.1. `tm_travel` stays 740.
+- To extend: a clock match with moves to go before any of this ships; and at 10+0.1
+  the plan's least clock in the replay is 56 ms, so watch losses on time.
 
 ### 40 moves in 15 minutes ran dry before the control (2026-12-22)
 

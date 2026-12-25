@@ -60,7 +60,9 @@ pub const SIBLING_FLAG: u8 = 8;
 ///           the records of a game come first, then its side positions
 ///           bits 4 to 7: the castling rights (`Position::castling`), each
 ///           with the outermost rook of its side; no network reads them.
-///           0 in files older than 2026-12-25, whatever the rights were
+///           0 in files older than 2026-12-25, whatever the rights were.
+///           The trainer clears them and uses bit 4 itself; relabel and
+///           `scripts/volunteer.sh check` read them
 ///   28, 29  White king square, Black king square
 ///   30..32  game ply
 pub fn pack(pos: &Position, white_score: i32, ply: usize) -> [u8; RECORD_SIZE] {

@@ -340,19 +340,56 @@ pack() {
 # Developers: the first record that no game of ours can have written, if any.
 # Every record has 2 to 32 men, both kings where it says, a result, known flags
 # (datagen.rs, `pack`) and a move from a square with a man on it.
+# Bits 4 to 7 of the flags are castling rights. Generations up to v031d wrote
+# none. Later ones need the king at home and a rook of his on that side of him
+# (on e1 and in the corner, unless some games are Chess960), and a right that a
+# game has lost comes back neither in it nor in the positions beside it.
 broken_record() {
+  local rights=none
+  if [[ $GEN > v031d ]]; then
+    rights=standard
+    if [[ " $DATAGEN " =~ \ d?frc\  ]]; then rights=chess960; fi
+  fi
   perl -e '
     open(my $r, "<:raw", $ARGV[0]) && open(my $m, "<:raw", "$ARGV[0].moves") or die "$!\n";
-    my $i = 0;
+    my $rights = $ARGV[1];
+    # The game so far: the rights by ply, those of its last record, its ply, and whether positions beside it have begun.
+    my ($i, @had, $have, $last, $beside) = (0);
     while (read($r, my $record, 32)) {
       read($m, my $move, 2);
-      my ($men, $result, $flags, $white, $black) = unpack("a8 x18 C4", $record);
+      my ($men, $codes, $result, $flags, $white, $black, $ply) = unpack("a8 h32 x2 C4 v", $record);
       my $n = unpack("%32b*", $men);
       my $from = unpack("v", $move) & 63;
-      if ($n < 2 || $n > 32 || $result > 2 || $flags > 15 || $white > 63 || $black > 63 || $white == $black ||
-          $move eq "\0\0" || grep { !vec($men, $_, 1) } $white, $black, $from) { print $i; last }
+      my $bad = $n < 2 || $n > 32 || $result > 2 || $white > 63 || $black > 63 || $white == $black || $ply > 600 ||
+          $move eq "\0\0" || grep { !vec($men, $_, 1) } $white, $black, $from;
+      my $castle = $flags >> 4;
+      if ($castle && !$bad) {
+        $bad = $rights eq "none";
+        my $bits = unpack("b64", $men);
+        my $man = sub { vec($men, $_[0], 1) ? substr($codes, substr($bits, 0, $_[0]) =~ tr/1//, 1) : "" };
+        for my $right (grep { $castle >> $_ & 1 } 0 .. 3) {   # White short and long, Black short and long
+          my ($home, $king, $k, $rook) = $right < 2 ? (0, $white, "5", "3") : (56, $black, "b", "9");
+          my @squares = $right & 1 ? ($home .. $king - 1) : ($king + 1 .. $home + 7);
+          @squares = $king == $home + 4 ? $squares[$right & 1 ? 0 : -1] : () if $rights eq "standard";
+          $bad ||= $king < $home || $king > $home + 7 || $man->($king) ne $k || !grep { $man->($_) eq $rook } @squares;
+        }
+      }
+      if ($flags & 8) {
+        $beside = 1;
+        my $from = $ply < 3 ? 0 : $ply - 3;   # it left the game one to three plies before
+        $bad ||= $castle & ~(($from > $last ? $have : $had[$from]) // 15);
+      } else {
+        # A new game; its first ply can also be above the last one of a game that ended at once.
+        if (!defined $last || $beside || $ply <= $last || $ply < 13 && $castle & ~$have) {
+          (@had, $have, $last, $beside) = ();
+        }
+        $bad ||= $castle & ~($have // 15);
+        if (defined $last) { $had[$_] = $have for $last + 1 .. $ply - 1 }
+        ($had[$ply], $have, $last) = ($castle, $castle, $ply);
+      }
+      if ($bad) { print $i; last }
       $i++;
-    }' "$1"
+    }' "$1" "$rights"
 }
 
 # Developers: a pack comes from outside, so check every byte before it gets

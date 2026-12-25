@@ -16,11 +16,21 @@ import XCTest
 
     private func square(_ name: String) -> XCUIElement { app.buttons[name] }
 
+    private var status: XCUIElement { app.staticTexts["status"] }
+
+    /// What a finger did shows a moment later, on a busy machine seconds later:
+    /// so the tests ask until it is there, and never only once.
+    private func soon(_ element: XCUIElement, _ format: String, _ words: String, _ seconds: Double = 5) -> Bool {
+        let there = XCTNSPredicateExpectation(predicate: NSPredicate(format: format, words), object: element)
+        return XCTWaiter.wait(for: [there], timeout: seconds) == .completed
+    }
+
+    private func waitFor(_ element: XCUIElement, _ format: String, _ words: String, _ seconds: Double = 5, line: UInt = #line) {
+        XCTAssertTrue(soon(element, format, words, seconds), "\(format) “\(words)”, but: \(element.label)", line: line)
+    }
+
     private func waitForStatus(_ words: String, _ seconds: Double = 30, line: UInt = #line) {
-        let there = NSPredicate(format: "label CONTAINS %@", words)
-        let status = app.staticTexts["status"]
-        let wait = XCTNSPredicateExpectation(predicate: there, object: status)
-        XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: seconds), .completed, "“\(words)”, but: \(status.label)", line: line)
+        waitFor(status, "label CONTAINS %@", words, seconds, line: line)
     }
 
     private func picture(_ name: String) {
@@ -35,10 +45,11 @@ import XCTest
         picture("start")
         let plan = ["d2d4", "g1f3", "e2e3", "f1e2", "e1g1", "c2c3", "b1d2", "h2h3", "a2a3", "f1e1", "b2b3", "a1b1", "g2g3", "g1g2", "d1c2", "h3h4", "a3a4"]
         var made = 0
+        var last = square("e2")
         for move in plan where made < 10 {
             let (from, to) = (square(String(move.prefix(2))), square(String(move.suffix(2))))
             from.tap()
-            guard to.value as? String == "can move here" else { continue }
+            guard soon(from, "value == %@", "selected"), to.value as? String == "can move here" else { continue }
             if made == 2 { picture("selected") }
             // Every other move with a drag instead of a second tap.
             if made.isMultiple(of: 2) {
@@ -47,10 +58,10 @@ import XCTest
                 from.press(forDuration: 0.05, thenDragTo: to)
             }
             made += 1
-            let gone = NSPredicate(format: "NOT label CONTAINS 'white'")
-            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: from)], timeout: 20), .completed, move)
+            last = from
+            waitFor(from, "NOT label CONTAINS %@", "white", 20)
             waitForStatus("MoruMori played")
-            XCTAssertFalse(app.staticTexts["status"].label.contains("mate"), "lost already")
+            XCTAssertFalse(status.label.contains("mate"), "lost already")
         }
         XCTAssertEqual(made, 10)
         picture("ten moves")
@@ -60,23 +71,23 @@ import XCTest
         XCUIDevice.shared.orientation = .portrait
         Thread.sleep(forTimeInterval: 1.5)
 
-        let before = app.staticTexts["status"].label
         app.buttons["Take back"].tap()
-        XCTAssertNotEqual(app.staticTexts["status"].label, before)
+        // The piece that moved last is back where it was.
+        waitFor(last, "label CONTAINS %@", "white")
         // The game is still there after the app was ended.
-        let left = app.staticTexts["status"].label
+        let left = status.label
         app.terminate()
         app.launchArguments = []
         app.launch()
-        XCTAssertEqual(app.staticTexts["status"].label, left)
+        waitFor(status, "label == %@", left)
 
         app.buttons["New game"].tap()
         XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         picture("new game")
         app.buttons["Start"].tap()
-        waitForStatus("Your move.")
-        XCTAssertEqual(square("e2").label, "e2, white pawn")
+        waitFor(square("e2"), "label == %@", "e2, white pawn")
+        waitFor(status, "label == %@", "Your move.")
     }
 
     func testPromotion() {
@@ -87,7 +98,8 @@ import XCTest
         Thread.sleep(forTimeInterval: 1)
         picture("promotion")
         app.buttons["Knight"].tap()
-        XCTAssertEqual(square("a8").label, "a8, white knight")
+        // First the player's own move: the words before it were the same.
+        waitFor(square("a8"), "label == %@", "a8, white knight")
         waitForStatus("MoruMori played")
     }
 
@@ -97,7 +109,7 @@ import XCTest
         picture("mate")
         app.buttons["Take back"].tap()
         waitForStatus("Your move.")
-        XCTAssertEqual(square("d8").label, "d8, black queen")
+        waitFor(square("d8"), "label == %@", "d8, black queen")
 
         launch("g1f3 g8f6 f3g1 f6g8 g1f3 g8f6 f3g1 f6g8")
         waitForStatus("Draw by threefold repetition.")
@@ -116,7 +128,7 @@ import XCTest
         Thread.sleep(forTimeInterval: 10)
         XCTAssertNotEqual(app.state, .notRunning)
         app.activate()
-        print("BACKGROUND back with: \(app.staticTexts["status"].label)")
+        print("BACKGROUND back with: \(status.label)")
         waitForStatus("MoruMori played", 60)
     }
 
@@ -124,6 +136,7 @@ import XCTest
         launch("e2e4 e7e5", white: true, ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXL"])
         square("g1").tap()
         square("f3").tap()
+        waitFor(square("f3"), "label == %@", "f3, white knight")
         waitForStatus("MoruMori played")
         picture("largest text")
     }

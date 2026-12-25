@@ -1702,6 +1702,73 @@ params! {
     // time, and three times the nodes changed the move in 2 of 134.
     // (Like idea: Alexandria, Reckless, Quanticade, Hobbes, Pawnocchio, Starzix.)
     f_r3_still = 0, 0, 1;
+    // ----- A search that adjusts itself (night four, `tide.rs`) -----
+    // Counted in 48 games of our own (200,000 nodes a move, root score below 150;
+    // some 310,000 decisions), each judged by a search of 2,000 nodes or more with a hash
+    // table of its own that did not take the decision: the search's own second look
+    // misses half to nine tenths of the mistakes. "e-fold" below: a count 2.7 times
+    // as high as usual. The rates of mistakes differ from search to search by a
+    // factor of 1.1 to 1.8 beyond what the rules know, so no count can win much.
+    //
+    // The tide: of the nodes half to a whole margin above beta, the share that did
+    // not reach it, theirs against ours (8.5% on the whole, 5 to 13% by search). An
+    // e-fold goes with 0.4 to 0.6 times the usual mistakes of every rule that cuts
+    // for a side and with 1.3 to 1.8 times those of every rule that leaves out its
+    // moves, 9 to 48 centipawns' worth (z 3 to 8, all rules together 17). It is no
+    // forecast of the score.
+    //
+    // Reverse futility: 24 centipawns off the margin of the side with the tide for
+    // an e-fold, on for the other, at most 30. Saving the same nodes, 4 +/- 3% fewer
+    // wrong cuts.
+    f_o4_tide_lead = 0, 0, 1;
+    // The same 24 for the null move, for what it asks and for its reduction; and
+    // the test of the hash move ends the node of a side with the tide against it
+    // only if another move beats beta by up to 15 more.
+    f_o4_tide_proof = 0, 0, 1;
+    // Late moves of the side with the tide get half a ply more at the first look
+    // for an e-fold, those of the other as much less.
+    f_o4_tide_depth = 0, 0, 1;
+    // Futility of quiets and captures, and the limit of the bad history: the same 24
+    // centipawns, or 3,000 of history, for the side with the tide.
+    f_o4_tide_hope = 0, 0, 1;
+    // A quiet at the last ply that quiescence sees above alpha is confirmed with a
+    // ply up to 20 centipawns above it; the tide moves that limit between 0 and 50.
+    // (15% of such answers are wrong, 0.6 times as many for an e-fold.)
+    f_o4_tide_leaf = 0, 0, 1;
+    // The count that ends the quiets, 3/4 to 4/3 of it by how often the quiets in its
+    // second half beat alpha for that side (5%; 3 to 7.5% by search). The first
+    // quiet left out would have beaten alpha in 9%, 2.3 times that for an e-fold.
+    f_o4_band_count = 0, 0, 1;
+    // Quiescence: up to 40 centipawns more or less for what a capture may hope for, by
+    // how often the captures that could just reach alpha did (6%; 1 to 19% by
+    // search). Of those left out 1.3% were wrong, 3.8 times that for an e-fold.
+    f_o4_band_capture = 0, 0, 1;
+    // The noise: how far results lie from the evaluation, over the last 4,000 (9 to
+    // 11 centipawns, 3.5 to 17 by search; nearly the same in the next search). A
+    // centipawn of lead says a quarter less where it is 1.4 times as high (z 6.6):
+    // the margin of reverse futility follows its square root, 5/8 to 3/2.
+    f_o4_noise_lead = 0, 0, 1;
+    // Where results are noisy, late quiets are left out wrongly less often, not more
+    // (0.7 times where it is half as high again, z 2.9): the count goes the other way.
+    f_o4_noise_count = 0, 0, 1;
+    // The first window at the root by the noise, 4 to 20 for 9: from the quietest to
+    // the noisiest fifth of the searches the score still moves by 1.8 to 11
+    // centipawns, and leaves a window of 9 in 2 to 43%.
+    f_o4_noise_window = 0, 0, 1;
+    // The clock by the noise, 0.8 to 1.25 times: two plies on the score has moved
+    // by 3 centipawns after the quietest fifth of the searches, by 16 after the noisiest.
+    f_o4_noise_clock = 0, 0, 1;
+    // The correction by the noise, 0.85 to 1.2 of it: the deep score goes its way by
+    // 0.7 of its size in quiet searches and by 1.1 in noisy ones (z 2.9).
+    f_o4_noise_corr = 0, 0, 1;
+    // The lesson of a swing of the evaluation for the history, in units of the usual
+    // swing of this game: 80 to 100 centipawns, but 29 to 125 by search (p10, p90), so
+    // that in one game most lessons are at their limit and in the next few.
+    f_o4_swing_unit = 0, 0, 1;
+    // The first window is centred a quarter of the way back to the mean of the three
+    // scores before the last: scores come back (z 26 in 9,100 iterations), and
+    // it holds 82% of the next ones instead of 78%.
+    f_o4_window_back = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

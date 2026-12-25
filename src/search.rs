@@ -21,6 +21,7 @@ use crate::menace::{ANSWERS, LEAVES, Menace, STRIKES, hangs, prey};
 use crate::nnue::{self, Accumulators};
 use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
+use crate::tide::{Counts, UNIT};
 use crate::tt::*;
 use crate::types::*;
 use std::sync::{Arc, Mutex};
@@ -580,6 +581,8 @@ pub struct Worker {
     draw: i32,
     /// How first looks at each kind of late move have fared (`f_s_self`).
     looks: Looks,
+    /// What this game's searches counted of their own decisions (`f_o4_*`).
+    counts: Counts,
     /// Iterations in a row that ended with the same best move.
     settled: i32,
     nmp_min_ply: usize,
@@ -1335,6 +1338,18 @@ fn seconding() -> bool {
     f_rroot_displaced() | f_rroot_displaced_true() | f_r3_rival() | f_m3_rival() != 0
 }
 
+/// Whether a rule asks how the leads of the two sides fare (`Counts::tide`).
+#[inline(always)]
+fn follows_tide() -> bool {
+    f_o4_tide_lead() | f_o4_tide_proof() | f_o4_tide_depth() | f_o4_tide_hope() | f_o4_tide_leaf() != 0
+}
+
+/// Whether a rule asks how far results lie from the evaluation (`Counts::unit`).
+#[inline(always)]
+fn follows_noise() -> bool {
+    f_o4_noise_lead() | f_o4_noise_count() | f_o4_noise_window() | f_o4_noise_clock() | f_o4_noise_corr() != 0
+}
+
 /// Whether a rule asks what each quiet move does about threats (`Menace::deed`).
 #[inline(always)]
 fn minding() -> bool {
@@ -1989,6 +2004,7 @@ impl Worker {
             root_fell: false,
             draw: 0,
             looks: Looks::new(),
+            counts: Counts::new(),
             settled: 0,
             nmp_min_ply: 0,
             root_best: Move::NONE,
@@ -2035,6 +2051,7 @@ impl Worker {
             self.remedies.fill(0);
         }
         self.looks = Looks::new();
+        self.counts = Counts::new();
         self.plan = [[0; 64]; 2];
         self.swing_level = SWING_LEVEL << 16;
         self.said_level = SAID_LEVEL << 12;
@@ -2326,6 +2343,9 @@ impl Worker {
         }
         if f_v3_outward() != 0 {
             said += said / 2 * (said * raw).signum();
+        }
+        if f_o4_noise_corr() != 0 {
+            said += said * (self.counts.unit - UNIT) * 2 / 5 / UNIT;
         }
         said
     }
@@ -2908,6 +2928,8 @@ impl Worker {
         let mut chances = 0;
         let futility = static_eval + qs_fut() + qs_doubt() * f_x_terms() * (doubt - DOUBT) / 64 + qs_men() * weak_terms() * men(pos) / 8;
         let futility = if f_x_doubt_wide() != 0 { futility + fut_doubt() * doubt / 64 } else { futility };
+        let dearer = if f_o4_band_capture() != 0 { self.counts.dear[pos.stm] } else { 0 };
+        let futility = futility + dearer;
         self.keys.push(pos.hash);
         while let Some(mv) = picker
             .next(pos, self, at.as_ref())
@@ -2920,6 +2942,8 @@ impl Worker {
             if !pos.is_legal(mv) {
                 continue;
             }
+            // A capture that can just lift us to alpha (`f_o4_band_capture`).
+            let mut just = false;
             if best > -MATE_IN_MAX {
                 if in_check {
                     // One sound evasion found: quiet alternatives rarely matter.
@@ -2958,6 +2982,8 @@ impl Worker {
                             best = best.max(gain);
                             continue;
                         }
+                        // (By the margin that no count has moved.)
+                        just = f_o4_band_capture() != 0 && !pv_node && (1..=80).contains(&(gain - dearer - alpha));
                     }
                     if tried >= qs_moves() && !pv_node && mv.to() != previous.to() && !mv.is_promo() {
                         continue;
@@ -3013,6 +3039,9 @@ impl Worker {
             if self.stopped {
                 self.keys.pop();
                 return 0;
+            }
+            if just {
+                self.counts.note_capture(pos.stm, score > alpha);
             }
             if score > best {
                 best = score;
@@ -3554,7 +3583,12 @@ impl Worker {
             // was probably a good one, whatever the search later says.
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
                 let level = if f_r2_swing_level() != 0 { self.swing_level >> 16 } else { 60 * f_x_swing() };
-                let bonus = (hist_swing() * (level - swing)).clamp(-1200, 1200);
+                let mut bonus = hist_swing() * (level - swing);
+                if f_o4_swing_unit() != 0 {
+                    self.counts.note_swing(swing);
+                    bonus = bonus * self.counts.calm / UNIT;
+                }
+                let bonus = bonus.clamp(-1200, 1200);
                 // The level follows the swings: all lessons together add up to
                 // no more than it has moved.
                 if f_r2_swing_level() != 0 {
@@ -3591,6 +3625,8 @@ impl Worker {
         let hinted = f_p_closest_hint() != 0 && !pv_node && entry.is_some_and(|e| e.bound == BOUND_UPPER && !e.mv.is_none());
 
         // ----- Leaving early -----
+        // The lead is half to a whole of the margin (`Counts::note_lead`).
+        let mut on_edge = false;
         if !pv_node && !testing && !narrow {
             // Reverse futility: so far ahead that the remaining depth will not
             // change it. The margin has to go on growing with depth: a wrong
@@ -3624,6 +3660,14 @@ impl Worker {
                     margin += 25 * (previous.number == 1) as i32 - 12 * (previous.number >= 8) as i32;
                 }
                 let mut margin = margin.max(depth * 4);
+                // (By the margin that no count has moved.)
+                on_edge = follows_tide() && depth <= 6 && (margin / 2..margin).contains(&(eval - beta));
+                if f_o4_noise_lead() != 0 {
+                    margin = margin * self.counts.unit / UNIT;
+                }
+                if f_o4_tide_lead() != 0 {
+                    margin = (margin - self.counts.push(pos.stm, 24)).max(depth * 4);
+                }
                 // Of the rules that ask for a part of it, the one that asks least counts:
                 // two of them do not make a quarter out of two halves.
                 let full = margin;
@@ -3796,6 +3840,7 @@ impl Worker {
             }
 
             // Null move: if passing still beats beta, the position is too good.
+            let push = if f_o4_tide_proof() != 0 { self.counts.push(pos.stm, 24) } else { 0 };
             if depth >= 3
                 && cut_node
                 && !test_hash
@@ -3804,7 +3849,7 @@ impl Worker {
                 // after the null move is too shallow to see that threat.
                 && (f_l_null_thin() == 0 || depth < 7 || eval >= beta + 30)
                 && (f_t3_null_raw() == 0 || depth < 9 || raw_eval >= beta)
-                && static_eval
+                && static_eval + push
                     >= beta - nmp_margin_depth() * depth + nmp_margin_base() - nmp_trend() * f_x_terms() * (slope - RISE) / 128
                         + nmp_doubt() * f_x_terms() * (doubt - DOUBT) / 64
                 && !previous.mv.is_none()
@@ -3812,7 +3857,7 @@ impl Worker {
                 && ply >= self.nmp_min_ply
                 && beta > -MATE_IN_MAX
             {
-                let r = nmp_base() + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(3 * PLY) + nmp_men() * weak_terms() * men(pos) / 8;
+                let r = nmp_base() + depth * nmp_slope() + ((eval - beta + push) * PLY / nmp_eval_div()).min(3 * PLY) + nmp_men() * weak_terms() * men(pos) / 8;
                 let left = depth - r / PLY;
                 let mut next = *pos;
                 next.make_null();
@@ -4030,7 +4075,10 @@ impl Worker {
                 if self.stack[s].extended < se_most() {
                     extension += ramp(se_second()) + ramp(se_third());
                 }
-            } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
+            } else if score >= beta + if f_o4_tide_proof() != 0 { self.counts.push(pos.stm, -12).max(0) } else { 0 }
+                && score.abs() < MATE_IN_MAX
+                && !pv_node
+            {
                 // Even without the hash move something beats beta.
                 if f_l_multi_soft() == 0 || depth < 10 {
                     return beta + (score - beta) * se_multi() / 100;
@@ -4268,6 +4316,13 @@ impl Worker {
             && previous.number == 1
             && alpha - static_eval >= 40;
         let few = if vain { (few / 2).max(1) } else { few };
+        let few = if f_o4_band_count() | f_o4_noise_count() != 0 {
+            let room = if f_o4_band_count() != 0 { self.counts.room[pos.stm] } else { UNIT };
+            let unit = if f_o4_noise_count() != 0 { self.counts.unit } else { UNIT };
+            ((few * room + unit / 2) / unit).max(1)
+        } else {
+            few
+        };
         // What an exchange may lose, by how far the evaluation is below alpha.
         let behind = if in_check { 0 } else { (alpha - static_eval).clamp(-256, 256) };
         let risk = 128 + see_behind() * weak_terms() * behind / 256;
@@ -4529,9 +4584,11 @@ impl Worker {
                 let reach = (depth * PLY - own - 300 * (quiet as i32 * f_x_prune()) - (node * prune_node() + mark * prune_mark()) / 1024).max(0);
                 let checks = at.danger.gives_check(pt, mv.to());
                 let near = reach <= prune_depth() * PLY;
+                let push = if f_o4_tide_hope() != 0 { self.counts.push(pos.stm, 24) } else { 0 };
                 if quiet {
                     if !in_check && !checks && near && alpha < MATE_IN_MAX {
-                        let hope = static_eval + acquainted + fut_base() + fut_mult() * reach / PLY
+                        let hope = static_eval
+                            + push + acquainted + fut_base() + fut_mult() * reach / PLY
                             + fut_doubt() * doubt_margin / 64 + 96 * f_v3_hope() * said / 64
                             + fut_trend() * f_x_terms() * slope / 128
                             + fut_men() * f_x_terms() * men(pos) / 8;
@@ -4557,7 +4614,7 @@ impl Worker {
                             }
                         }
                     }
-                    let poor = -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - 200 * unseen;
+                    let poor = -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - 200 * unseen - 125 * push;
                     // Near the leaves three quarters of that are enough where
                     // the tables agree: a bad sum is surer without one voice for it.
                     let agreed = f_c_hist_agree() != 0
@@ -4608,7 +4665,7 @@ impl Worker {
                     let ending = f_t_last_piece() != 0 && pos.takes_last_piece(mv);
                     let near = near && !(f_c_take_back() != 0 && previous.mv.is_noisy() && previous.mv.to() == mv.to());
                     if f_a3_no_capture_futility() == 0 && !in_check && !checks && near && !mv.is_promo() && !ending && alpha < MATE_IN_MAX {
-                        let mut margin = cfut_base() + cfut_mult() * reach / PLY + hist / 8;
+                        let mut margin = cfut_base() + cfut_mult() * reach / PLY + hist / 8 + push;
                         if f_x_doubt_wide() != 0 {
                             margin += fut_doubt() * doubt_margin / 64;
                         }
@@ -5062,6 +5119,9 @@ impl Worker {
                 if f_d3_raised() != 0 && raised > 0 {
                     spared += PLY;
                 }
+                if f_o4_tide_depth() != 0 && !root {
+                    spared -= self.counts.push(pos.stm, PLY / 2);
+                }
                 if f_d3_tilt() != 0 {
                     spared += (new_depth - 7).clamp(-4, 4) * PLY / 8;
                 }
@@ -5224,7 +5284,8 @@ impl Worker {
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
                 // Quiescence alone says that this quiet beats alpha, and by
                 // little: there it errs most, as it sees no quiet answer.
-                if f_l_confirm() != 0 && d <= 0 && quiet && score > alpha && score <= alpha + 20 && !self.stopped {
+                let slight = if f_o4_tide_leaf() != 0 { 20 - self.counts.push(pos.stm, 24) } else { 20 };
+                if f_l_confirm() != 0 && d <= 0 && quiet && score > alpha && score <= alpha + slight && !self.stopped {
                     looked = 1;
                     score = -self.search(&next, -alpha - 1, -alpha, 1, ply + 1, !cut_node);
                 }
@@ -5340,6 +5401,19 @@ impl Worker {
                 if reply.is_capture() && reply.to() != mv.to() {
                     lost |= bit(reply.to()) & pos.colors[pos.stm];
                 }
+            }
+
+            // The second half of the count that ends the quiets (`Counts::note_late`).
+            if f_o4_band_count() != 0
+                && quiet
+                && prunable
+                && depth <= 6
+                && !pv_node
+                && !testing
+                && seen > 1
+                && (few / 2 + 1..=few).contains(&count)
+            {
+                self.counts.note_late(pos.stm, score > alpha);
             }
 
             // (Once a move has raised alpha, only one that beats it counts;
@@ -5468,6 +5542,9 @@ impl Worker {
             self.rivals[slot] = rivals;
         }
 
+        if on_edge && tried != 0 {
+            self.counts.note_lead(pos.stm, best_score < beta);
+        }
         if tried == 0 {
             return if testing {
                 alpha
@@ -5493,6 +5570,13 @@ impl Worker {
         // its size suggests: pull it towards beta.
         if f_z_high_pull() == 0 && best_score >= beta && best_score.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
             best_score = (best_score * depth + beta) / (depth + 1);
+        }
+
+        // How far the result lies from the evaluation, where it says anything.
+        if follows_noise() && !testing && !in_check && best_score.abs() < MATE_IN_MAX && !best_move.is_noisy() {
+            let off = best_score - own_eval;
+            let tells = if best_score >= beta { off > 0 } else { off < 0 || pv_node };
+            self.counts.note_result(if tells { off.abs() } else { 0 });
         }
 
         // How many of three speak against a node that fails low with moves left
@@ -5701,6 +5785,9 @@ impl Worker {
             delta += guess * guess / 16000;
             if f_r3_width() != 0 && depth >= 8 && self.barred.is_empty() {
                 delta = (delta + self.drift.min(64) / 4 - 5).max(3);
+            }
+            if f_o4_noise_window() != 0 && depth >= 8 {
+                delta = (delta * self.counts.unit / UNIT * self.counts.unit / UNIT).max(3);
             }
             alpha = (guess - delta).max(-INF);
             beta = (guess + delta).min(INF);
@@ -5990,7 +6077,13 @@ impl Worker {
             self.draw = -(result.score / 8).clamp(-12, 12);
             // (Not in `aspire`, which searches further lines too.)
             self.fell_before = fell;
-            let score = self.aspire(pos, depth, result.score, result.best);
+            let guess = if f_o4_window_back() != 0 && depth >= 8 && result.score.abs() < MATE_IN_MAX {
+                let before = last_scores[1..4].iter().sum::<i32>() / 3;
+                result.score - ((result.score - before) / 4).clamp(-10, 10)
+            } else {
+                result.score
+            };
+            let score = self.aspire(pos, depth, guess, result.best);
             fell = self.root_fell;
             debug_assert_eq!(self.keys.len(), game_len);
             // A partly searched iteration still counts if it found a new best move.
@@ -6021,7 +6114,7 @@ impl Worker {
             }
             result.score = score;
             result.depth = depth;
-            if f_r3_width() != 0 {
+            if f_r3_width() | f_o4_window_back() != 0 {
                 last_scores.rotate_right(1);
                 last_scores[0] = score;
                 self.drift = last_scores.windows(2).map(|w| (w[0] - w[1]).abs()).sum();
@@ -6093,7 +6186,8 @@ impl Worker {
                     let least = if f_r3_still() != 0 && hi == lo && same >= TRAVEL { 1.0 } else { 3.0 };
                     let scale = (tm_share() as f64 / 100.0 - frac)
                         * (tm_travel() as f64 / 1000.0)
-                        * (hi - lo).max(least).sqrt();
+                        * (hi - lo).max(least).sqrt()
+                        * if f_o4_noise_clock() != 0 { (UNIT + self.counts.unit) as f64 / (2 * UNIT) as f64 } else { 1.0 };
                     self.target_ms = if self.held.is_none() { soft_ms as f64 * scale } else { f64::MAX };
                     if self.time_is_up(soft_ms as f64 * scale) || self.over {
                         break;

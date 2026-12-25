@@ -24,6 +24,7 @@ mod tests;
 mod chess960_tests;
 #[cfg(threats)]
 mod threats;
+mod tide;
 mod tt;
 mod types;
 mod uci;

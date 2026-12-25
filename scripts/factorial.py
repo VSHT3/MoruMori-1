@@ -42,7 +42,7 @@ the few that matter much and too much in the rest. There most switches are drawn
 from a narrow N(m, T1^2) and a few from a wide N(m, T2^2); T1, T2, m and the
 share of the few are left to the games. From half of the first night it foretold
 the worths in the other half with a squared error of 1.0 instead of 1.4, and it
-promised that night's 36 +11 Elo where the first reading promised +29 and a match
+promised that night's 36 +10 Elo where the first reading promised +29 and a match
 gave +15 +/- 8. In the second stage, whose clear losers were gone, it gained
 nothing, and it does not choose better: it is for sizes and promises
 (EXPERIMENTS.md, "Can the same games tell more?"). It leaves out the exam and
@@ -51,7 +51,8 @@ what two switches give together. `check` tries it on made-up switches.
 With --flip 1 every pair speaks for every switch, 1.33 times as much as with
 0.75; only what two switches give each other cannot be seen then. How many
 switches play costs next to nothing (400 in 11,600 pairs: 1.8% wider errors), so
-dropping some during a run gains the others nothing.
+dropping some during a run gains the others nothing. But the more play, the more
+are on in every build: the worths are then those in a larger company.
 
 A switch may leave others without effect where it is on (--silences): there
 those count as off, and a set takes either it or them, whichever is worth more.

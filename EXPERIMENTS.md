@@ -194,6 +194,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `f_lmr_table`: learned late-move reductions | `experiment/inventor` | rejected |
 | Quiet-move policy from the accumulator (offline only) | `experiment/inventor` | rejected |
 | A forecast of the evaluation after every quiet move (`exp/glance`, `exp/free-forecast`, `exp/known-forecast`, 2026-12-25) | `f_g3_asked_drop`, `f_g3_known_drop`, `f_g3_free_drop`, `f_g3_free_keep`, `f_g3_free_quiet` | rejected |
+| The refit of the quiet tables read again: a look is missing, not a weight (`rules/three-refit`, 2026-12-25) | `f_g3_quiet_null`, `f_g3_quiet_two`, `f_g3_order_signs` | open |
 | Switches with nothing visible in 2,000 games | `f_capt_fut`, `f_pawn_hist`, `f_rfp_ttpv`, `f_qs_exact`, `f_halfmove` | inconclusive |
 | `f_hindsight`: depth adjusted after the fact |  | inconclusive |
 | `f_post_lmr`: continuation history from the re-search after a reduction | `try/post-lmr` | rejected |
@@ -1725,7 +1726,8 @@ marked *uncertain*.
   | the true evaluation after the move | 81% | 78% | 73% | 79% |
   | tables, facts and the true evaluation | 86% | 82% | 79% | **83%** |
 
-  So the evaluation really knows 17 points more than all we have. A mistake made on the way: the histories were first read after the moves had been
+  So the evaluation really knows 17 points more than all we have. (Today's order looks worse here than it is: moves that lose in the exchange were counted against it; with
+  them last it has 64%. See "The refit of the quiet tables read again".) A mistake made on the way: the histories were first read after the moves had been
   judged, and the judging search had taught them its verdict; that showed 91% for the tables alone.
 - **The forms** (share of the true evaluation's hits in the first three that each keeps by itself; the line was 90%):
 
@@ -1764,6 +1766,43 @@ marked *uncertain*.
   `f_g3_free_keep`, `f_g3_free_quiet` on `exp/free-forecast` 87065ca, with `f_c3_ask_all`); forecast +22 (+8 to +35) there, not yet played.
 - Code: tool `exp/glance`, ceiling `exp/free-forecast`, the rule without a forecast `exp/known-forecast` ad0eac4.
 - To extend: only with an output that is trained together with the network and gets the changes of the threats, or if the free ceiling wins far more than forecast.
+
+### The refit of the quiet tables read again: a look is missing, not a weight (`rules/three-refit`, 2026-12-25)
+
+- Date: 2026-12-25. Alex's agent.
+- What and why: in "A forecast of the evaluation after every quiet move" all tables and facts, fitted anew, had the right left-out quiet among the first three
+  in 67% of nodes, today's order in 56%. Which weights carry that, and is it a gain without a network output?
+- Counted: `96aa132`, self-play at 100,000 nodes a move, every legal move of a node that failed low searched by itself: 75,240 nodes of 67 games, fitted on
+  one half of the games and read on the other; what was chosen, read once more on 75,524 nodes of 45 new games.
+- **Most of the 11 points is one fact the search uses already.** Right move first / among the first three, all depths:
+
+  | Order of the left-out quiets | |
+  |---|---|
+  | today's | 31 / 56.5 |
+  | today's, moves that lose in the exchange last | 38 / 64.0 |
+  | five history weights fitted, no danger terms | 35 / 61.7 |
+  | weights and danger terms fitted | 40 / 66.6 |
+  | and whether the move threatens to win a piece | 42 / 68.6 |
+
+  Those losers are left out for losing; counting them against today's order was unfair to it. The fit proper adds 3 to 5 points. It wants the continuation tables at about half
+  their share, a check 1.8 times, a piece saved about twice, an attack on something dearer 4.4 times as loud. Tuning by games had left all three signs where they are.
+- It is not a repair of the histories' level either: a choice within a node does not see a shift that all its moves share.
+- **For the one quiet of quiescence the order hardly matters:** by history +2.7, by today's whole order +2.8, by the fit +3.0 Elo (each +/- 0.8, by the sums of the record above).
+- **At depth 1 to 3 no sign pays** (check, piece saved, threat, killer, history, place), alone or with a cut expected: -5 to +1.1, and the best of them was
+  nothing on new games.
+- **Where a look is missing**, at the first node of quiescence, evaluation up to 30 below alpha:
+
+  | | First games | New games |
+  |---|---|---|
+  | the best quiet after a null move (`f_g3_quiet_null`) | +1.13 +/- 0.66 | +1.06 +/- 0.54 |
+  | the two best where a cut is expected (`f_g3_quiet_two`) | +1.52 +/- 0.57 | +1.48 +/- 0.56 |
+  | 31 to 60 below, a check or a piece saved | +0.46 +/- 0.46 | +0.21 +/- 0.26, dropped |
+  | depth 1 to 3, cut expected: first check, killer or castling left out | +1.08 +/- 0.77 | **+0.04 +/- 0.46, dropped** |
+
+- What a fit on sampled verdicts is worth shows in the last line: the best of some 200 lines on one sample was nothing on the next. **Read what you choose on new games before you build a guess on it.**
+- `f_g3_order_signs` goes half the way to the fitted signs, to have it played. Guesses at 60+0.6: null +1 (-2 to +4), two +1.5 (-2 to +5), signs 0 (-4 to +3).
+- Verdict: open, the three switches wait for the third round's games. The refit as a source of Elo of its own is rejected.
+- Code: `rules/three-refit`, all off, bench 1368262. To depth 12 on 160 positions each takes 1.01 to 1.03 times the instructions, +/- 0.04.
 
 ### Switches with nothing visible in 2,000 games
 

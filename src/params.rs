@@ -1848,7 +1848,8 @@ params! {
     // the figures here are those of later games, which had no part in the choice.
     // "Price": wrong answers for the nodes they save, 1 for what a ply more or less
     // of an average late look at the same depth costs. A cut below 1 is a good one, a
-    // look above 1 too. "Without": the price where that fact alone does not hold.
+    // look above 1 too. "Without": the price where that fact alone does not hold
+    // (this one from the first 48 games).
     //
     // A lead of any size cuts if their move stood eighth or later in its list, our
     // evaluation rises and nothing cheaper attacks a piece of ours: 0.46 +/- 0.05.
@@ -1856,15 +1857,15 @@ params! {
     f_c4_late_rising = 0, 0, 1;
     // The same in the first six plies for replies to a move of the principal
     // variation, now or before, where the evaluation has risen by more than 50:
-    // 0.23 +/- 0.09. (Further from the root 1.0, rising by less 1.2, elsewhere 0.5.)
+    // 0.23 +/- 0.09. (After other moves 1.2, rising by less 0.5, further from the root 1.0.)
     f_c4_near_line = 0, 0, 1;
     // An eighth of the usual lead cuts where a cut is expected, the evaluation rises
     // and the table's move is a capture: 0.32 +/- 0.05. (Without the capture 1.9.)
     f_c4_capture_rising = 0, 0, 1;
     // The other way: a lead of less than twice the margin does not cut if our last
     // move was quiet, no piece of theirs hangs and the table has a result from nearly
-    // this depth. Such cuts are wrong at 6.9 +/- 1.6; where one of theirs hangs none
-    // of them was. (`f_t3_rfp_unexpected`: none at the last ply where none is expected.)
+    // this depth. Such cuts are wrong at 6.9 +/- 1.6; where a piece of theirs hangs,
+    // once in 2,500. (`f_t3_rfp_unexpected`: none at the last ply where none is expected.)
     f_c4_known_quiet = 0, 0, 1;
     // Up to three plies from the leaves the count of quiets does not leave out a move
     // among the first eight that loses nothing in the exchange, if the opponent's last
@@ -1877,11 +1878,11 @@ params! {
     // (`f_p_count_good` spares them up to twice the count, wherever they stand.)
     f_c4_good_late = 0, 0, 1;
     // A late quiet gets a ply back if their move stood fourth or later, the table has
-    // no move here and the histories praise ours: 2.3 +/- 0.2. (After an early move
-    // of theirs 0.8, without the praise 0.9, with a move in the table 1.4.)
+    // no move here and the histories praise ours: 1.9 +/- 0.1. (After an early move
+    // of theirs 0.8, without the praise 1.1, with a move in the table 1.4.)
     f_c4_late_praised = 0, 0, 1;
     // A ply back if nothing so far came within 20 of alpha, but this move leaves the
-    // evaluation within 25 of it: 2.5 +/- 0.2. (Each alone: 0.6 and 0.8.)
+    // evaluation within 25 of it: 2.5 +/- 0.1. (Each alone: 0.8 and 0.7.)
     f_c4_short_near = 0, 0, 1;
     // A ply less with eight plies or more to go if the evaluation after the move is
     // more than 60 below alpha and nothing attacked the man that moves: 0.14 +/- 0.09.

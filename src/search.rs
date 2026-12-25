@@ -2296,7 +2296,9 @@ impl Worker {
         if f_p4_deep_history() != 0 && self.deep_lesson {
             learn(&mut self.deep_main[main_index(pos.stm, at.danger.by_any, mv)], bonus);
             for row in at.rows {
-                learn(&mut self.deep_cont[row + pt], bonus);
+                if row != CONT_NONE * 768 {
+                    learn(&mut self.deep_cont[row + pt], bonus * cont_rate() / 128);
+                }
             }
         }
     }
@@ -3686,11 +3688,15 @@ impl Worker {
         // No cut is expected with ten plies left and more, and a fact says so too: the
         // table holds the node clearly below alpha, from however shallow a search
         // (`f_p4_known_low`), or the evaluation lies far below (`f_p4_behind`).
-        if f_p4_known_low() | f_p4_behind() != 0 && (10..=19).contains(&depth) && !root && !pv_node && !testing && !cut_node {
+        if f_p4_known_low() | f_p4_behind() != 0 && (10..=19).contains(&depth) && !root && !pv_node && !testing && !cut_node && alpha.abs() < MATE_IN_MAX {
             let low = f_p4_known_low() != 0
                 && entry.is_some_and(|e| e.bound == BOUND_UPPER && e.score <= alpha - 25 && e.score > -MATE_IN_MAX);
             let behind = f_p4_behind() != 0 && depth >= 13 && !in_check && static_eval <= alpha - if depth >= 16 { 75 } else { 150 };
-            depth -= low as i32 + behind as i32;
+            depth -= (low | behind) as i32;
+            // What is left to search the table may hold already.
+            if low | behind && pos.halfmove < 90 && let Some(e) = entry && e.depth >= depth && e.settles(alpha, beta) {
+                return e.score;
+            }
         }
 
         // The hash move will be tested against the others: a deep enough
@@ -5207,9 +5213,10 @@ impl Worker {
                     spared += PLY / 2;
                 }
                 // Half of what the ordinary histories say makes room for what deep
-                // nodes have taught. (Those stand some 4000 lower on the whole.)
+                // nodes have taught. (The ordinary ones stand some 7000 lower: 7,600 in
+                // games of 1,000,000 nodes a move, 6,900 at 5,000,000.)
                 if f_p4_deep_history() != 0 && depth >= 10 && quiet && !testing {
-                    spared += (hist + 4000 - self.deep_history(pos, mv, &at)) * PLY / eff_hist_quiet() / 2;
+                    spared += (hist + 7000 - self.deep_history(pos, mv, &at)) * PLY / eff_hist_quiet() / 2;
                 }
                 if let Some(e) = &last_time {
                     match e.moves.iter().position(|&m| m == mv) {
@@ -5430,7 +5437,7 @@ impl Worker {
             // A late move beats alpha where all were to fail: by our counts half of these
             // are wrong at ten plies left and more.
             if f_p4_again() | f_p4_again_twice() != 0
-                && ((10..=12).contains(&depth) || new_ground && depth <= 15)
+                && ((10..=12).contains(&depth) || f_p4_again() != 0 && new_ground && depth <= 15)
                 && !testing
                 && !cut_node
                 && !pv_node

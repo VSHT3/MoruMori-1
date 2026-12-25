@@ -1783,19 +1783,24 @@ params! {
     // asked again a ply deeper: at 10-12 always, at 13-15 where the table knew nothing of
     // the node within four plies. (From 16 on the price is no longer worth it.)
     // Acts 260 times, 6% of all nodes, and takes back 44 verdicts.
+    // (Like idea: Stockfish, Caissa and others.)
     f_p4_again = 0, 0, 1;
     // Beside `f_p4_again` a second ply at 10-12 (alone it gives the first one there): it
     // mended 600 points of winning chance a search for 200,000 of 6 million nodes.
     // Acts 245 times, 5% of all nodes.
+    // (Like idea: Stockfish 16, Hobbes, Pawnocchio, GaiaChess.)
     f_p4_again_twice = 0, 0, 1;
     // Where no cut is expected and the table holds the node 25 or more below alpha, from
     // however shallow a search, the whole node is a ply shallower, from 10 to 19: it was
     // wrong in 2 of 360 / 3 of 217 / 0 of 80, others in 47 of 366 / 22 of 272 / 10 of 188.
     // (At 20 and more 2 of 35, no better than others: left alone.)
     // Acts 1,860 / 510 / 130 times, at a fifth of all nodes from ten plies on.
+    // (Like idea: Clover, Reckless, Coda, GaiaChess.)
     f_p4_known_low = 0, 0, 1;
     // The same where the evaluation lies far below alpha: 150 at 13-15 (4 wrong of 220), 75
-    // at 16-19 (0 of 137, others 10 of 131). Acts 520 / 220 times.
+    // at 16-19 (0 of 137, others 10 of 131). Acts 520 / 220 times. Where both rules act,
+    // the node is one ply shallower, not two.
+    // (Like idea: Clover, Koivisto, Stockfish, Reckless.)
     f_p4_behind = 0, 0, 1;
     // A second set of quiet histories that only nodes with eight plies left and more teach;
     // from 10 on it has half the say in how deep a late quiet is looked at. With both in one
@@ -1808,6 +1813,7 @@ params! {
     // 150 and more below alpha 0 looks of 920 were wrong (0 of 279 / 283 / 217 / 141), from
     // 60 below on up 59 of 1352 / 17 of 518 / 5 of 145 / 0 of 64. Two of three looks have
     // half a ply less and more, one of 27 has half a ply more.
+    // (Like idea: Coda, Incipit.)
     f_p4_after = 0, 0, 1;
     // Refutations below a node take depth from its late moves today. At 13-15 it is the
     // other way round: five and more 17 wrong of 605, fewer 4 of 849. All count as the mean
@@ -1818,6 +1824,7 @@ params! {
     // failed looks are wrong there in 39 of 586 / 10 of 229 / 3 of 43, elsewhere in 33 of
     // 2386 / 11 of 1225 / 2 of 545. (In doubt: a deeper look mended only a quarter.)
     // Acts on 20,000 looks, one of seven.
+    // (Like idea: GaiaChess, Triumviratus.)
     f_p4_cut = 0, 0, 1;
     // From the thirteenth move on half a ply less: 12 wrong of 1190 / 6 of 689 / 1 of 294 /
     // 0 of 171, moves before it 60 of 1782 / 15 of 765 / 4 of 294 / 1 of 117. Acts on
@@ -1827,6 +1834,7 @@ params! {
     // less from 20 on (1 of 270). A million nodes there lose a fiftieth to a hundredth of
     // the points that they lose at 10-12. Acts on 12,000 looks, and more the longer the
     // search: the one rule here that a longer clock would show better.
+    // (Like idea: Stockfish, Coda, Triumviratus.)
     f_p4_tall = 0, 0, 1;
 }
 

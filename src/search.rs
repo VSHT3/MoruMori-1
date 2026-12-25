@@ -2327,6 +2327,15 @@ impl Worker {
             let trend = if two == NO_SCORE { 0 } else { own_eval - two };
             static_eval = own_eval - lean(swing, trend);
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
+            if self.count.on && !pv_node && (best - beta).abs() < 80 && pos.halfmove < 90 {
+                let up = &self.stack[ply + SS - 1];
+                let class = if up.mv.is_none() { 0 } else { 1 + (up.number > 1) as i32 + (up.number > 4) as i32 + 3 * (best >= beta) as i32 };
+                let weight = self.draw(ask::PAT, class);
+                if weight > 0.0 {
+                    let more = [best, static_eval, class];
+                    self.ask(pos, Ask { kind: ask::PAT, weight, next: None, depth: 0, ply, cut_node: false, beta, entry, more: &more });
+                }
+            }
             // Standing still while a pawn attacks a piece costs a move to save
             // it: the evaluation alone is worth less then.
             if f_t_bite() != 0

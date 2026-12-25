@@ -17,7 +17,8 @@ pub const MOVE: usize = 3;
 pub const NULL: usize = 4;
 pub const SING: usize = 5;
 pub const HOPE: usize = 6;
-pub const KINDS: usize = 7;
+pub const PAT: usize = 7;
+pub const KINDS: usize = 8;
 
 pub struct Count {
     pub on: bool,
@@ -80,6 +81,7 @@ impl Worker {
         c.rng ^= c.rng >> 7;
         c.rng ^= c.rng << 17;
         let more = match (kind, depth) {
+            (PAT, _) => 40.0,
             (QNODE, 0) => 6.0,
             (QNODE, _) => 4.0,
             (NODE, ..=6) => 8.0,
@@ -166,7 +168,7 @@ impl Worker {
         // What the search does today, with all it knows.
         let from = self.nodes;
         let today = match a.kind {
-            QNODE => self.qsearch(pos, bound - 1, bound, a.ply),
+            QNODE | PAT => self.qsearch(pos, bound - 1, bound, a.ply),
             MOVE | HOPE => -self.search(a.next.unwrap(), -bound, -bound + 1, a.depth, a.ply + 1, !a.cut_node),
             TTCUT => {
                 // As if the table did not know this node: a search in earnest.

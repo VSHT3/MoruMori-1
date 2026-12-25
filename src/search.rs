@@ -1175,7 +1175,7 @@ impl Worker {
         // leaks with the size of the step, the more the nearer it is to its
         // limit, so what was learned stays while nothing speaks against it.
         let share = ((depth + 1) * corr_sum_gain() / 16).min(corr_sum_rate());
-        let step = diff.clamp(-128, 128) * CORR_GRAIN * share / 256;
+        let step = diff.clamp(-corr_clip(), corr_clip()) * CORR_GRAIN * share / 256;
         let limit = corr_limit() * CORR_GRAIN;
         for slot in self.corr_slots(pos, ply) {
             let e = &mut self.hist.corr[slot];
@@ -1749,7 +1749,7 @@ impl Worker {
             // A quiet move after which the evaluation swung towards the mover
             // was probably a good one, whatever the search later says.
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
-                let bonus = (-hist_swing() * swing).clamp(-1200, 1200);
+                let bonus = (-hist_swing() * swing).clamp(-swing_most(), swing_most());
                 learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
             }
             // A move spared much effort that did not hurt its side deserves
@@ -1768,7 +1768,7 @@ impl Worker {
             && depth >= se_depth() + former_pv as i32
             && (ply as i32) < self.root_depth * 2
             && entry.is_some_and(|e| {
-                e.depth >= depth - 3
+                e.depth >= depth - se_known()
                     && (e.bound == BOUND_LOWER || e.bound == BOUND_EXACT)
                     && e.score.abs() < MATE_IN_MAX
                     && pos.is_pseudo_legal(e.mv)
@@ -1821,7 +1821,7 @@ impl Worker {
                 && ply >= self.nmp_min_ply
                 && beta > -MATE_IN_MAX
             {
-                let r = nmp_base() + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(3 * PLY) + nmp_men() * men(pos) / 8;
+                let r = nmp_base() + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(nmp_most()) + nmp_men() * men(pos) / 8;
                 let left = depth - r / PLY;
                 let mut next = *pos;
                 next.make_null();
@@ -1903,7 +1903,7 @@ impl Worker {
                     let next = self.play(pos, mv, ply);
                     self.stack[s].number = 0;
                     let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
-                    let d = (depth - 4).max(0);
+                    let d = (depth - probcut_less()).max(0);
                     if score >= bar && d > 0 {
                         score = -self.search(&next, -bar, -bar + 1, d, ply + 1, false);
                     }
@@ -1936,7 +1936,7 @@ impl Worker {
         }
 
         // No hash move at a node expected to matter: search shallower first.
-        if depth >= 4 && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing {
+        if depth >= blind_from() && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing {
             depth -= 1;
         }
 
@@ -2353,7 +2353,7 @@ impl Worker {
         // A score far above beta from a shallow search is less certain than
         // its size suggests: pull it towards beta.
         if best_score >= beta && best_score.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
-            best_score = (best_score * depth + beta) / (depth + 1);
+            best_score = (best_score * depth * 128 + beta * beta_weight()) / (depth * 128 + beta_weight());
         }
 
         // ----- What the tables learn from it -----
@@ -2445,7 +2445,7 @@ impl Worker {
         let mut delta = asp_delta();
         let (mut alpha, mut beta) = (-INF, INF);
         if depth >= 4 {
-            delta += guess * guess / 16000;
+            delta += guess * guess / asp_score();
             alpha = (guess - delta).max(-INF);
             beta = (guess + delta).min(INF);
         }
@@ -2465,7 +2465,7 @@ impl Worker {
             } else {
                 return v;
             }
-            delta += delta / 2;
+            delta += delta * asp_grow() / 128;
             if delta > 1500 {
                 alpha = -INF;
                 beta = INF;

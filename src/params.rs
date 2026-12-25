@@ -56,6 +56,10 @@ params! {
     // ----- The window at the root -----
     // Aspiration half-width at the start of an iteration.
     asp_delta = 9, 3, 40, 1.2;
+    // Wider by the square of the score over this, and by this share (1/128) of
+    // itself after every miss.
+    asp_score = 16000, 3000, 100000, 1500.0;
+    asp_grow = 64, 16, 256, 7.0;
     // What a draw costs the side that is better at the root, and gives the
     // other: this share (1/128) of the root score, up to a limit.
     draw_share = 16, 0, 128, 3.0;
@@ -104,6 +108,7 @@ params! {
     hist_keep = 91, 40, 100, 3.0;
     // The swing of the evaluation at which a quiet move earns by itself.
     hist_swing = 8, 0, 24, 1.0;
+    swing_most = 1200, 200, 5000, 110.0;
 
     // A quiet move that no reply answers, where one was expected to, earns
     // this much for each place it stood back in its list, from the given
@@ -146,6 +151,8 @@ params! {
     // overshoots the error it answers (scripts/put_params.py holds it).
     corr_sum_rate = 64, 8, 128, 5.0;
     corr_limit = 49, 12, 127, 4.0;
+    // An error counts up to this many centipawns.
+    corr_clip = 128, 32, 512, 10.0;
     // Slots a side of each table, as a power of two.
     corr_bits = 16, 12, 16;
     // What the network's score is worth by the men on the board (search.rs), and
@@ -300,6 +307,8 @@ params! {
 
     // ----- The hash move against the others -----
     se_depth = 5, 3, 10, 0.5;
+    // How many plies less than the node the hash score may have been searched.
+    se_known = 3, 1, 8, 0.4;
     // Depth of the test, percent of the depth left.
     se_share = 47, 30, 75, 2.5;
     se_margin = 11, 2, 48, 1.5;
@@ -319,6 +328,13 @@ params! {
     // Share of the measured lead over beta several cutting moves return.
     se_multi = 54, 0, 100, 6.0;
 
+    // Without a hash move a node that matters is searched a ply shallower from
+    // this depth on.
+    blind_from = 4, 2, 12, 0.4;
+    // A cutoff's score is drawn towards beta, with this weight (1/128) against
+    // one a ply for the score.
+    beta_weight = 128, 0, 1024, 14.0;
+
     // ----- Leaving nodes early -----
     // Evaluation above beta by mult * depth + curve * depth^2 / 16.
     rfp_margin = 45, 8, 150, 5.0;
@@ -332,6 +348,8 @@ params! {
     nmp_base = 5094, 2048, 8192, 250.0;
     nmp_slope = 335, 100, 700, 25.0;
     nmp_eval_div = 192, 80, 500, 16.0;
+    // Most that the lead may add.
+    nmp_most = 3072, 512, 8192, 250.0;
     nmp_margin_base = 136, 0, 400, 20.0;
     nmp_margin_depth = 23, 0, 60, 2.5;
     // Share (1/128) of the way from the depth of the test to the node's own at
@@ -342,6 +360,8 @@ params! {
     calm_lead = 0, -100, 300, 4.0;
     // ProbCut: a capture that beats beta by this much at reduced depth.
     probcut_depth = 4, 1, 8, 0.5;
+    // Plies its search is shallower than the node.
+    probcut_less = 4, 1, 8, 0.4;
     probcut_margin = 172, 40, 400, 14.0;
     probcut_better = 30, 0, 150, 8.0;
 

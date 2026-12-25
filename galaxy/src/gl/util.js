@@ -17,14 +17,16 @@ function compile(gl, type, source) {
 /**
  * Compiles and links a program. Sources without a `#version` line get the
  * GLSL ES 3.00 header and highp defaults. `uniforms` maps names (arrays
- * without their `[0]`) to locations.
+ * without their `[0]`) to locations. `kept`: outputs of the vertex shader that
+ * go into a transform feedback buffer, one after the other.
  */
-export function program(gl, vs, fs) {
+export function program(gl, vs, fs, kept = null) {
   const vertex = compile(gl, gl.VERTEX_SHADER, vs);
   const fragment = compile(gl, gl.FRAGMENT_SHADER, fs);
   const linked = gl.createProgram();
   gl.attachShader(linked, vertex);
   gl.attachShader(linked, fragment);
+  if (kept) gl.transformFeedbackVaryings(linked, kept, gl.INTERLEAVED_ATTRIBS);
   gl.linkProgram(linked);
   if (!gl.getProgramParameter(linked, gl.LINK_STATUS) && !gl.isContextLost()) {
     const log = [vertex, fragment].map((s) => gl.getShaderInfoLog(s)).concat(gl.getProgramInfoLog(linked));

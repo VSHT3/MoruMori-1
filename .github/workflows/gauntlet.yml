@@ -35,11 +35,11 @@ on:
         required: true
         default: "1094977"
       set:
-        description: "Opponents: a (RubiChess, Stockfish 12, Seer, Koivisto), top (PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax) or quanticade (Phoenix 4.0)"
+        description: "Opponents: a (RubiChess, Stockfish 12, Seer, Koivisto), top (PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax), peers (Quanticade, pawnocchio, Hobbes, Stormphrax, Igel, Incipit, Berserk, Halogen) or quanticade (Phoenix 4.0)"
         required: true
         default: top
         type: choice
-        options: [top, a, quanticade]
+        options: [top, a, peers, quanticade]
       tc:
         description: Real clock, seconds+increment
         required: true
@@ -71,6 +71,8 @@ defaults:
     # Explicit bash runs with -o pipefail, so `fastchess | tee` fails as it should.
     shell: bash
 env:
+  # Incipit's one binary would take AVX-512 by itself; the opponents play AVX2.
+  INCIPIT_ISA: avx2
   FASTCHESS_TAG: v1.8.3-alpha
   FASTCHESS_SHA256: 7ab4879eda78de88f210d87c04c65f9ea274d20e18d4f1745c6a3ddd8ef35d7e
 jobs:

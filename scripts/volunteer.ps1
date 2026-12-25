@@ -4,6 +4,7 @@
 #   volunteer.cmd setup NAME              download, build and check the engine (a few minutes, once)
 #   volunteer.cmd start [TIME] [THREADS]  play in the background for TIME: 8h (the default), 45m,
 #                                         or 0 for until `stop`; THREADS defaults to all cores but two
+#                                         (all, if there are four or fewer)
 #   volunteer.cmd status                  is it running, how much is made
 #   volunteer.cmd stop                    end after the games in progress (seconds)
 #   volunteer.cmd pack                    put the finished data in one file to send us
@@ -146,7 +147,8 @@ function PowerPause { [Native]::Paused() }
 
 # An engine whose script was ended from outside (Task Manager) plays on alone.
 function StopLeftover {
-    Get-Process -Name "MoruMori-1-$GEN" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $bin } | Stop-Process -Force -PassThru |
+    Get-Process -Name 'MoruMori-1-v*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and [IO.Path]::GetDirectoryName($_.Path) -eq $dir } | Stop-Process -Force -PassThru |
         ForEach-Object { $_.WaitForExit() }
 }
 
@@ -175,6 +177,14 @@ function Tidy($file) {
     $records
 }
 
+# What a run that was cut off left behind: an engine that plays on alone, and
+# its file. Only for when nothing is running.
+function Leftovers {
+    StopLeftover
+    Remove-Item "$dir\data\current\*.stop"
+    Get-ChildItem -LiteralPath "$dir\data\current" -Filter *.bin | ForEach-Object { [void](Tidy $_.FullName) }
+}
+
 # Runs a program with everything it prints going to the build log.
 function Logged($program, $arguments) {
     $ErrorActionPreference = 'Continue'   # words on stderr are not an error
@@ -191,6 +201,7 @@ function Download($url, $name) {
 function Setup($name) {
     $name = $name.ToLowerInvariant()
     if ($name -cnotmatch '^[a-z0-9][a-z0-9-]{1,23}\z') { Die 'setup needs a name for your data: 2-24 letters (without accents), digits or dashes, e.g. setup peter' }
+    if ($name -eq 'yourname') { Die 'put a name of your own in place of yourname, e.g. setup peter' }
     if (-not [Environment]::Is64BitProcess -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
         Die 'this needs 64-bit Windows on an Intel or AMD processor, and the normal PowerShell, not the one marked (x86)'
     }
@@ -199,9 +210,10 @@ function Setup($name) {
     $lock = Lock 'setup'
     if (-not $lock) { Die 'setup is already running in another window' }
     if (Locked 'run') { Die 'it is running; stop it first' }
-    StopLeftover
-    if ((Test-Path "$dir\data\done\*.bin") -and -not (Test-Path "$dir\data\done\*-$GEN-*.bin")) {
-        Die 'you have finished data of an older engine: run pack and send it first'
+    # A pack is of one engine and one name.
+    Leftovers
+    if (Get-ChildItem -LiteralPath "$dir\data\done" -Filter *.bin | Where-Object { $_.Name -cnotlike "vol-$name-n$NODES-$GEN-*" }) {
+        Die "you have finished data of an older engine or under another name: pack it and send it first, with: $(Hint 'pack')"
     }
     Set-Location -LiteralPath $dir
     LoadNative
@@ -211,7 +223,7 @@ function Setup($name) {
     $rustup = "$cargoHome\bin\rustup.exe"
     if (-not (Test-Path -LiteralPath $rustup)) {
         $answer = Read-Host "Rust is not installed. Install it into $cargoHome (no admin needed)? [y/N]"
-        if ($answer -notmatch '^\s*y') { Die 'Rust is needed: https://rustup.rs' }
+        if ($answer -notmatch '^\s*y') { Die 'Rust is needed: run setup again and answer y, or install it yourself from https://rustup.rs' }
         Write-Host 'installing Rust'
         Download 'https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-gnu/rustup-init.exe' 'rustup-init.exe'
         $env:RUSTUP_INIT_SKIP_PATH_CHECK = 'yes'
@@ -271,8 +283,12 @@ function Start-Games($time, $threads) {
     if ($time -cnotmatch '^(0|[0-9]{1,5}[hm])\z') { Die "TIME is like 8h, 45m or 0 (until stop), not '$time'" }
     $seconds = 0
     if ($time -cmatch 'h') { $seconds = [long]$time.TrimEnd('h') * 3600 } elseif ($time -cmatch 'm') { $seconds = [long]$time.TrimEnd('m') * 60 }
-    if (-not $threads) { $threads = [Environment]::ProcessorCount; if ($threads -gt 4) { $threads -= 2 } }
-    if ("$threads" -notmatch '^[1-9][0-9]{0,2}\z') { Die "THREADS is a number, not '$threads'" }
+    $cores = [Environment]::ProcessorCount
+    if (-not $threads) { $threads = $cores; if ($threads -gt 4) { $threads -= 2 } }
+    # Not more threads than cores: a slip like 1000 would bring the computer to its knees.
+    if ("$threads" -notmatch '^[1-9][0-9]{0,3}\z' -or [int]$threads -gt $cores) {
+        Die "THREADS is a number from 1 to $cores, the cores of this computer, not '$threads'"
+    }
     $end = 0
     if ($seconds) { $end = (Now) + $seconds }
     Remove-Item -LiteralPath "$dir\STOP" -ErrorAction SilentlyContinue
@@ -307,9 +323,7 @@ function Run([long]$end, [int]$threads) {
         $name = (Get-Content -LiteralPath "$dir\name" -TotalCount 1).Trim()
         [IO.File]::WriteAllText("$dir\run.info", "$end $threads")
         Say "start: $(Plural $threads), $(Until $end)"
-        StopLeftover
-        Remove-Item "$dir\data\current\*.stop"
-        Get-ChildItem -LiteralPath "$dir\data\current" -Filter *.bin | ForEach-Object { [void](Tidy $_.FullName) }
+        Leftovers
         $paused = ''
         while (-not ($reason = Halt)) {
             if ($why = PowerPause) {
@@ -378,7 +392,7 @@ function Status {
             Get-Content -LiteralPath $_.FullName -Tail 50 | Select-String '(\d+) positions/s' | Select-Object -Last 1 } | Select-Object -First 1
         if ($speed) { Write-Host "speed: $($speed.Matches[0].Groups[1].Value) positions a second" }
     } elseif ($last -match '\] end: (.*)') { Write-Host "not running (last run: $($Matches[1]))" }
-    elseif ($last) { Write-Host "not running (the last run was cut off, perhaps by a restart; nothing is lost, go on with: $(Hint 'start'))" }
+    elseif ($last) { Write-Host "not running (the last run was cut off, perhaps by a restart; nothing is lost, go on with: $(Hint 'start') or take what there is with: $(Hint 'pack'))" }
     else { Write-Host 'not running' }
     $done = Records "$dir\data\done"
     Write-Host "$($done + (Records "$dir\data\current")) positions made, $done of them ready to pack"
@@ -401,6 +415,7 @@ function Pack {
         Get-ChildItem -LiteralPath $_.FullName -Filter 'vol-*' | Move-Item -Destination "$dir\data\done"
         Remove-Item -LiteralPath $_.FullName -Recurse
     }
+    if (-not (Locked 'run')) { Leftovers }
     $files = @(Get-ChildItem -LiteralPath "$dir\data\done" -Filter *.bin | Sort-Object Name | ForEach-Object { $_.Name })
     if (-not $files) { Die "nothing finished yet: a file is ready every $CHUNK positions, or after stop" }
     $name = (Get-Content -LiteralPath "$dir\name" -TotalCount 1).Trim()
@@ -448,7 +463,7 @@ switch ($Command) {
     'stop' { Stop-Games }
     'pack' { Pack }
     default {
-        Get-Content -LiteralPath $PSCommandPath -TotalCount 9 | Select-Object -Skip 3 | ForEach-Object { $_ -replace '^# ?', '' } | Write-Host
+        Get-Content -LiteralPath $PSCommandPath -TotalCount 10 | Select-Object -Skip 3 | ForEach-Object { $_ -replace '^# ?', '' } | Write-Host
         exit 2
     }
 }

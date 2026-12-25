@@ -59,7 +59,7 @@ fn perft_suite() -> bool {
     ok
 }
 
-fn main() {
+pub fn main() {
     attacks::init();
     position::init_cuckoo();
     search::init_tables();

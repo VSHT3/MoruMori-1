@@ -1,10 +1,10 @@
 # A match between two of our own builds, on the node clock or (`clock` real)
 # the wall clock, with `threads` search threads each, split over many runners:
-# each shard plays `pairs` game pairs on its own slice of the v4 book, and
+# each shard plays `pairs` game pairs on its own slice of the book (v4), and
 # `scripts/gha_match.py combine RUN_ID` adds the shards up. Start it with
 # `scripts/gha_match.py dispatch` (docs/testing.md).
 name: Match
-run-name: "match ${{ inputs.name }}: ${{ inputs.new_ref }} vs ${{ inputs.base_ref }} ${{ inputs.tc }}${{ inputs.threads != '1' && format(' {0}T', inputs.threads) || '' }}${{ inputs.clock == 'real' && ' real' || '' }} ${{ inputs.shards }}x${{ inputs.pairs }}"
+run-name: "match ${{ inputs.name }}: ${{ inputs.new_ref }} vs ${{ inputs.base_ref }}${{ inputs.book != 'MoruMori-v4' && format(' book {0}', inputs.book) || '' }} ${{ inputs.tc }}${{ inputs.threads != '1' && format(' {0}T', inputs.threads) || '' }}${{ inputs.clock == 'real' && ' real' || '' }} ${{ inputs.shards }}x${{ inputs.pairs }}"
 on:
   workflow_dispatch:
     inputs:
@@ -72,6 +72,10 @@ on:
         options: [games, bench]
         required: false
         default: games
+      book:
+        description: Opening book, a file of books/ at the ref this workflow runs from, without .epd
+        required: false
+        default: MoruMori-v4
 permissions:
   contents: read
 defaults:
@@ -88,6 +92,10 @@ jobs:
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: books
+          persist-credentials: false
       - id: plan
         env:
           SHARDS: ${{ inputs.shards }}
@@ -101,7 +109,10 @@ jobs:
           THREADS: ${{ inputs.threads }}
           CLOCK: ${{ inputs.clock }}
           EQUAL_NODES: ${{ inputs.equal_nodes }}
+          BOOK: ${{ inputs.book }}
         run: |
+          [[ $BOOK =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "book must be the name of a file in books/, without .epd"; exit 1; }
+          [[ -s books/$BOOK.epd ]] || { echo "there is no books/$BOOK.epd at the ref this workflow runs from"; exit 1; }
           [[ $SHARDS =~ ^[1-9][0-9]*$ && $SHARDS -le 256 ]] || { echo "shards must be 1..256"; exit 1; }
           [[ $PAIRS =~ ^[1-9][0-9]*$ ]] || { echo "pairs must be a positive integer"; exit 1; }
           [[ $HASH_MB =~ ^[1-9][0-9]*$ ]] || { echo "hash must be a positive integer"; exit 1; }
@@ -115,8 +126,11 @@ jobs:
           for net in "$NEW_NET" "$BASE_NET"; do
             [[ $net == - || $net == https://* ]] || { echo "nets must be - or an https URL: $net"; exit 1; }
           done
-          if (( SHARDS * PAIRS > 8192 )); then
-            echo "::warning::$((SHARDS * PAIRS)) pairs > 8192 lines of the v4 book: openings repeat"
+          LINES_IN_BOOK=$(wc -l < "books/$BOOK.epd")
+          if (( SHARDS * PAIRS > LINES_IN_BOOK )); then
+            OVER="$((SHARDS * PAIRS)) pairs > $LINES_IN_BOOK lines of $BOOK: openings repeat"
+            [[ $BOOK == MoruMori-v4 ]] || { echo "$OVER"; exit 1; }
+            echo "::warning::$OVER"
           fi
           echo "shards=$(seq -s, 0 $((SHARDS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
 
@@ -144,6 +158,7 @@ jobs:
       BASE_BENCH: ${{ inputs.base_bench }}
       THREADS: ${{ inputs.threads }}
       CLOCK: ${{ inputs.clock }}
+      BOOK: ${{ inputs.book }}
       RATE: ${{ inputs.clock == 'real' && 'none' || inputs.equal_nodes == 'true' && 'equal' || inputs.rate }}
       OUT: ${{ github.workspace }}/out
     steps:
@@ -155,6 +170,7 @@ jobs:
             scripts/gha_match.py
             scripts/speed_games.txt
             .github/actions/look
+            books
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/checkout@v7
@@ -250,6 +266,9 @@ jobs:
       - name: Games
         run: |
           START=$(( SHARD * PAIRS + 1 ))
+          BOOK_SHA256=$(sha256sum < "lane/books/$BOOK.epd" | cut -d' ' -f1)
+          echo "BOOK_SHA256=$BOOK_SHA256" >> "$GITHUB_ENV"
+          echo "book $BOOK, $(wc -l < "lane/books/$BOOK.epd") lines, SHA-256 $BOOK_SHA256"
           echo "START=$START" >> "$GITHUB_ENV"
           if [[ $CLOCK == real ]]; then
             NEW_RATE=0 BASE_RATE=0
@@ -279,7 +298,7 @@ jobs:
           cat > "$RUNNER_TEMP/play" <<'END'
           first=$1 count=$2; shift 2
           (( count > 0 )) || exit 0
-          exec "$@" -openings file=new/books/MoruMori-v4.epd format=epd order=random start=$first -srand $SEED \
+          exec "$@" -openings file=lane/books/$BOOK.epd format=epd order=random start=$first -srand $SEED \
             -games 2 -rounds $count -repeat >> "$OUT/fastchess.log" 2>&1
           END
           # Under the real clock nothing may run beside the games, and
@@ -344,6 +363,7 @@ jobs:
           python3 lane/scripts/gha_match.py summarize --log "$OUT/fastchess.log" --pgn "$OUT/games.pgn" \
             --out "$OUT/summary.json" --name "$NAME" --run-id "$GITHUB_RUN_ID" --tc "$TC" --seed "$SEED" \
             --cpu "$CPU" --nproc "$NPROC" --concurrency "$GAMES_AT_ONCE" --threads "$THREADS" --clock "$CLOCK" --rate "$RATE" \
+            --book "$BOOK" --book-sha256 "$BOOK_SHA256" \
             --seconds "{\"setup\": $((T1 - T0)), \"build\": $((T2 - T1)), \"bench\": $((T3 - T2)), \"games\": $((T4 - T3))}" \
             --shard "$SHARD" --shards "$SHARDS" --pairs "$PAIRS" --start "$START" --hash "$HASH_MB" \
             --new-ref "$NEW_REF" --new-sha "$(git -C new rev-parse HEAD)" --new-net "$NEW_NET" \

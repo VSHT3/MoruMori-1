@@ -42,7 +42,8 @@ SDE = ('https://downloadmirror.intel.com/934942/sde-external-10.17.0-2026-12-02-
 # instrumented build:
 #   plain  bench 13 and 15, a processor without AVX-VNNI
 #   vnni   the same, one with it
-#   both   the two added up: the recipe of .github/workflows/ccrl.yml
+#   both   the two added up: the recipe of .github/workflows/ccrl.yml for the
+#          AVX2 half of its file (scripts/both.py)
 #   games  long searches with 256 MB, with and without
 LLVM = '-C llvm-args='
 RECIPES = {
@@ -300,7 +301,7 @@ def workflow(args):
     tool = 'python scripts/recipes.py'
     published = f'''
       - run: |
-          gh run download {args.published} -R {REPO} -n ccrl-windows-avx2-1 -D published
+          gh run download {args.published} -R {REPO} -n ccrl-windows-x64-1 -D published
           cd published && 7z x *.zip && mv *.exe ../builds/published.exe
         env:
           GH_TOKEN: ${{{{ github.token }}}}''' if args.published else ''

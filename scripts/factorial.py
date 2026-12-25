@@ -76,14 +76,19 @@ number for all switches that the games choose. It has the weight it earns.
 Several runs are fitted together. In those of a shorter clock or of another
 company every b_i may be off by some d_i ~ N(0, D^2), D again chosen by the
 games, so that they count for what they foretell of the last run given. All
-worths are given for that one, its clock and its company.
+worths are given for that one, its clock and its company. All runs must be on one
+book: two are refused, for games on them are two measures (Elo reads larger on
+v5, and fewer pairs end level). With --two-books the runs on another book than
+the last one's count as earlier runs do, with a scatter of the results of
+their own and off by some d_i each: they foretell, and nothing is added up.
 
 Both sides of a pair are the same program at one node rate, so the games do not
 charge a switch for the time it takes. The speed of each side is therefore
 noted for every pair, a second regression says what each switch costs in nodes
 per second over whole games, and analyse takes that off, at the price of the
 clock the worths are given for (book v4: 1.65 Elo a percent at 10+0.1, 0.94 at
-60+0.6; between them by the logarithm of the clock, so 1.33 at 20+0.2).
+60+0.6; between them by the logarithm of the clock, so 1.33 at 20+0.2; on
+another book nobody has measured it, and analyse says so).
 """
 
 import argparse
@@ -108,6 +113,7 @@ PAIR_ELO = 400 / math.log(10)
 # Elo that half the speed costs on book v4, by the seconds of the clock (EXPERIMENTS.md, "price of speed").
 # The second is 114.8 times v3's fall from clock to clock (80 +/- 23) and 60.5 +/- 12.8, at 2M against 1M nodes a move, together.
 HALF_SPEED = {10: 114.8, 60: 65}
+SPEED_BOOK = "MoruMori-v4"
 # More switches than this are not taken at once.
 MOST = 80
 
@@ -439,15 +445,17 @@ def either_or(worth, cost, silent):
     return cost
 
 
-def judge(plus, minus, shares, y, earlier, cost, exam=0, most=MOST, silent=()):
+def judge(plus, minus, shares, y, earlier, cost, exam=0, most=MOST, silent=(), book=None):
     """`shares`: per pair and switch, or one number. `earlier` marks the pairs of a shorter clock
-    or of another company: their b_i may be off by a d_i. Worths are those of the other pairs."""
+    or of another company or book: their b_i may be off by a d_i. Worths are those of the other pairs.
+    `book`: per pair, if there are two; each has its own scatter."""
     import numpy as np
     x, z = columns(plus, minus, shares)
     x = x.astype(float)
     share = np.broadcast_to(shares, x.shape)[~earlier][0]
     scale = np.ones(len(y))
-    for part in (earlier, ~earlier):
+    book = np.zeros(len(y)) if book is None else book
+    for part in (chosen & (book == one) for chosen in (earlier, ~earlier) for one in np.unique(book)):
         if part.any():
             _, _, left = least_squares(x[part], y[part])
             scale[part] = math.sqrt(left @ left / (part.sum() - x.shape[1]))
@@ -459,20 +467,30 @@ def judge(plus, minus, shares, y, earlier, cost, exam=0, most=MOST, silent=()):
     return dict(x=x, y=y, share=share, b=b, se=se, left=left, z=z, belief=belief, on=on, cost=cost)
 
 
-def read(sources, fixed=()):
+def read(sources, fixed=(), two_books=False):
     """Rows of all chains. A run may know switches that an earlier one did not have yet: those were off.
-    `fixed`: groups (names, since) of switches that are on in every build that knows the switch `since`."""
-    files, heads, rows = [], [], []
+    `fixed`: groups (names, since) of switches that are on in every build that knows the switch `since`.
+    The books come one a chain; two of them only if `two_books`."""
+    files, wheres, rows = [], [], []
     with tempfile.TemporaryDirectory() as tmp:
         for source in sources:
             if source.isdigit():
                 where = os.path.join(tmp, source)
                 subprocess.run(["gh", "run", "download", source, "--pattern", "chain-*", "--dir", where], check=True)
                 files += sorted(Path(where).glob("chain-*/factorial.jsonl"))
+                wheres += [f"run {source}"] * (len(files) - len(wheres))
             else:
                 files.append(Path(source))
+                wheres.append(source)
         texts = [path.read_text().splitlines() for path in files]
     heads = [json.loads(text[0]) for text in texts]
+    played = {}
+    for head, where in zip(heads, wheres):
+        played.setdefault(head["book"], where)
+    if not two_books:
+        spsa.one_book(played)
+    named = {sha: spsa.one_book({sha: where}) for sha, where in played.items()}
+    books = [named[head["book"]] for head in heads]
     names = list(dict.fromkeys(n for head in heads for n in head["names"]))
     if len({head["node_time"] == 0 for head in heads}) > 1:
         sys.exit("runs on the node clock and on the real clock do not go together")
@@ -486,15 +504,16 @@ def read(sources, fixed=()):
             k, opening, plus, minus, *rest = json.loads(line)
             plus, minus = ("".join(bits[place[n]] if n in place else str(there[n]) for n in names) for bits in (plus, minus))
             rows.append([chain, k, opening, plus, minus, *rest, float(head["tc"].split("+")[0]), company])
-    return names, heads[0]["node_time"] == 0, rows, heads
+    return names, heads[0]["node_time"] == 0, rows, heads, books
 
 
 def analyse(a):
     import numpy as np
     fixed = [(group.split(","), since) for group, since in (text.split(":") for text in a.fixed)]
-    names, real, rows, heads = read(a.sources, fixed)
+    names, real, rows, heads, books = read(a.sources, fixed, a.two_books)
     fixed = [n for group, _ in fixed for n in group]
     chains = len(heads)
+    book = np.array([books[r[0]] for r in rows])
     plus, minus = (np.array([[int(c) for c in r[side]] for r in rows]) for side in (3, 4))
     shares = np.array([r[11] for r in rows], float)
     silent = []
@@ -523,14 +542,14 @@ def analyse(a):
     speed = -price * (slower + np.array([float(freed.get(n, 0)) / 100 for n in names])) * (not real)
     shares = shares[:, played]
     # Worths are those of the last run, at its clock and in its company.
-    earlier = (clock != clock[-1]) | (shares != shares[-1]).any(1)
+    earlier = (clock != clock[-1]) | (shares != shares[-1]).any(1) | (book != book[-1])
     exam = np.zeros(k)
     if a.exam:
         said = dict(line.split()[:2] for line in open(a.exam) if line.startswith("f_"))
         known = np.array([n in said for n in names])
         exam[known] = [float(said[n]) for n, there in zip(names, known) if there]
         exam[known] = (exam[known] - exam[known].mean()) / exam[known].std()
-    found = judge(plus, minus, shares, y, earlier, cost + speed, exam, silent=silent)
+    found = judge(plus, minus, shares, y, earlier, cost + speed, exam, silent=silent, book=book)
     asked = found["cost"] - speed
     share = found["share"]
     b, se, belief, on = found["b"], found["se"], found["belief"], found["on"]
@@ -539,7 +558,7 @@ def analyse(a):
         # Beside what silences it, a fixed rule has no say.
         base[others] &= not on[one]
     on, base = on | base, np.isin(names, fixed)
-    print("; ".join(f"{(clock == c).sum()} pairs at {c:g} s" for c in sorted(set(clock))))
+    print("; ".join(f"{((clock == c) & (book == on_book)).sum()} pairs at {c:g} s on {on_book}" for on_book, c in sorted(set(zip(book, clock)))))
     counts = [int((result == v).sum()) for v in (-2, -1, 0, 1, 2)]
     print(f"{n} pairs of {chains} chains, {k} switches; pairs by wins - losses {counts}, "
           f"variance {result.var():.3f}; first side {y.mean():+.2f} +/- {1.96 * y.std() / math.sqrt(n):.2f} Elo (should be 0)")
@@ -562,6 +581,8 @@ def analyse(a):
           "measured: least squares, +/- 95%. likely: after shrinking, +/- 95%; P: chance to be above zero.\n"
           "in the set: what the chosen set loses without it (or would gain with it).\n"
           f"speed: nodes per second with it, +/- {196 * slower_se.mean():.2f}%, at {price / 100:.2f} Elo a percent; not yet taken off the columns before.")
+    if book[-1] != SPEED_BOOK and not real:
+        print(f"That price was measured on {SPEED_BOOK}; on {book[-1]} nobody has measured it.")
     print(f"{'switch':<26}{'measured':>16}{'likely':>16}{'P':>6}{'in the set':>12}{'speed':>9}  odd endings")
     odd = np.array([bool(r[8]) for r in rows])
     unit = np.eye(k, len(belief.mean))
@@ -616,7 +637,7 @@ def analyse(a):
     show("Only those with P > 0.95", sure)
 
     # The second reading: most switches worth little, a few much.
-    kinds = [json.dumps([head[key] for key in ("tc", "flip", "on", "out_of_play", "names")]) for head in heads]
+    kinds = [json.dumps([head[key] for key in ("tc", "book", "flip", "on", "out_of_play", "names")]) for head in heads]
     place = {kind: i for i, kind in enumerate(dict.fromkeys(kinds[::-1]))}
     runs = np.array([len(place) - 1 - place[kinds[r[0]]] for r in rows])
     tails = Tails(*run_by_run((plus - minus).astype(float), y, runs))
@@ -776,6 +797,7 @@ def main():
     n.add_argument("--freed", default="", metavar="NAME=PERCENT,...", help="speed that deleting the old rule gives beyond what the games show")
     n.add_argument("--fixed", action="append", default=[], metavar="NAMES:SINCE",
                    help="switches that are part of the engine in the runs that know the switch SINCE; once for each round that fixed some")
+    n.add_argument("--two-books", action="store_true", help="take runs on another book as earlier runs, with a scatter of their own, instead of refusing them")
     n.add_argument("--exam", help="a forecast for the switches: lines of name and figure, larger is better")
     n.add_argument("--plan", help="write what a second run needs: the set, and the switches to leave out of play")
     sub.add_parser("check", help="the second reading of `analyse` on made-up switches")

@@ -1767,6 +1767,7 @@ params! {
     // The refit itself, half of the way: in the order of the quiets a check counts a
     // third more, a piece saved half more, an attack on something dearer nearly three
     // times as much. (Tuning by games had left all three where they are.)
+    // (Like idea: Stockfish, Reckless, Coda.)
     f_g3_order_signs = 0, 0, 1;
 }
 

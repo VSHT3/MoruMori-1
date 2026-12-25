@@ -9,8 +9,8 @@
 #   scripts/screen.sh f_a+f_b rfp_margin=90    two switches together; a value
 #   NODES=30000  MAXROUNDS=1000 (2,000 games)  CONC=<all cores>  AFFINITY=16-31
 #
-# Fixed-node games play identically on every machine, so results from rented
-# machines, Nimue and the laptops can be put side by side; the bench line at
+# Fixed-node games play identically on every machine, so results from
+# different machines can be put side by side; the bench line at
 # the top of the results file proves the build was the same. Fixed nodes do not
 # see what a switch costs in speed: test one that changes it on the node clock
 # (see scripts/sprt.sh).

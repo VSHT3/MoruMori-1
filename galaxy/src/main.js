@@ -239,6 +239,7 @@ async function load() {
   window.app = {
     galaxy, board, director, nets, game, Position, ui,
     get net() { return shown?.net ?? loaded.net; },
+    get newest() { return newest; },
     get position() { return current; },
     get activity() { return lit?.activity; },
     get time() { return time; },
@@ -380,14 +381,14 @@ function changeTo(loaded, hidden) {
 const BRING = {
   search: async () => {
     const { SearchScene } = await import('./scenes/search.js');
-    return { scene: new SearchScene(window.app) };
+    return new SearchScene(window.app);
   },
   training: async () => {
-    const { TrainingScene, ABOUT } = await import('./scenes/training.js');
-    return { scene: new TrainingScene(window.app), about: ABOUT };
+    const { TrainingScene } = await import('./scenes/training.js');
+    return new TrainingScene(window.app);
   },
 };
-const brought = new Map(); // name -> { scene, about } once it is there, null while it comes
+const brought = new Map(); // name -> the scene once it is there, null while it comes
 
 /** Asks for a scene. A transition that runs is finished first. */
 function enter(name) {
@@ -408,9 +409,9 @@ async function bring(name) {
   brought.set(name, null);
   ui.sceneProgress(name, 0);
   try {
-    const there = await BRING[name]();
-    await there.scene.load((fraction) => ui.sceneProgress(name, fraction));
-    brought.set(name, there);
+    const scene = await BRING[name]();
+    await scene.load((fraction) => ui.sceneProgress(name, fraction));
+    brought.set(name, scene);
   } catch (error) {
     console.error(error);
     brought.delete(name);
@@ -463,17 +464,24 @@ function depart(name) {
   if (why) toggleWhy();
   setPlaying(false);
   lookAway(0);
-  active = { name, scene: brought.get(name).scene, wasPlaying, leaving: false, width: 256 };
+  active = { name, scene: brought.get(name), wasPlaying, leaving: false, width: 256 };
   active.scene.enter(time, 'network');
   ui.scene(name);
 }
 
 /** A scene has let go: the network is the page's own again. */
 function arrive() {
-  const { name, wasPlaying, width } = active;
+  const { name, scene, wasPlaying, width } = active;
   active = null;
   ui.scene('network');
-  if (name === 'training') {
+  if (name === 'training' && scene.isToday) {
+    // The scene has already changed to the newest network: it stays as it stands.
+    shown = newest;
+    wanted = newest.entry.id;
+    ui.version(newest.entry);
+    lit = null;
+    light(current, { start: time - 60, quiet: true });
+  } else if (name === 'training') {
     lit = null;
     changeTo(newest, width);
     restUntil = time + MORPH + 0.3;

@@ -11,6 +11,19 @@ its opponent, clock, number of games and error margin. Differences measured
 under different conditions cannot be added up. None of these are ratings on
 a public list.
 
+What the words in the results mean (more in `docs/testing.md`):
+
+- `+/-` is the 95% margin. `60+0.6` is 60 seconds a game and 0.6 more a move.
+- Ptnml: how many pairs of games (one opening, both colours) brought our side 0,
+  1/2, 1, 1 1/2 and 2 points.
+- Node clock: a build pays for the nodes it searches, at the speed measured for
+  it, so other work on the machine does not disturb the match.
+- H1, H0: a test that ends a match early had seen enough, for (H1) or against
+  (H0) the change. Such a result leans towards its verdict; "without the lean"
+  is our estimate of the figure with that taken off.
+- Book v4: our own openings, in which one side already leads a little.
+- SPSA: a way to tune many numbers at once by games.
+
 ## Releasing a version
 
 1. Bump `version` in `Cargo.toml`, rebuild, run `cargo test --release`.
@@ -34,6 +47,270 @@ a public list.
    which publishes to a separate repository and only on request).
 
 ## Versions
+
+### 0.3.1 (2026-12-25)
+
+A network that sees pairs of pawns, a search without the seven rules that
+were not ours and with new ones that 32,202 games chose, and an engine that
+gets on with more chess apps. An early build was about level with 0.3.0. The
+new rules and 25 new weights have since won 17.1 +/- 7.7 Elo at 60+0.6, in a
+match that stopped early and so reads a little high. Last came a newer network,
+taught by games of 0.3.0 as well: +14.7 +/- 5.0 at 10+0.1 over the one in those
+builds. **The finished version is 32.8 +/- 6.3 Elo above 0.3.0 at 60+0.6.**
+Against 16 other engines it reads about 3737 to 3774 on the scale of the CCRL Blitz
+list, depending on who they are; the tables are below.
+
+- **Search:** the seven rules named under 0.3.0 are gone. That cost 15.3
+  +/- 4.9 Elo against 0.3.0 (node clock 10+0.1, 4,000 games, Ptnml [7, 477,
+  1203, 311, 2]). One question behind them was asked again in our own games
+  and has an answer of our own: at a node where a reply was expected to
+  refute and none did, the quiet move that led there earns the more, the
+  later it stood in its list. +7.2 +/- 5.5 (10+0.1, 3,390 games, stopped
+  early at H1; about +6.2 without the lean). Others reward this move too.
+  - 33 constants tuned again by SPSA (31,584 games at 10+0.1): +5.2 +/- 4.9
+    against the values before (node clock 10+0.1, 4,004 games, Ptnml [1,
+    377, 1188, 433, 3], run 51544022027). Not played at 60+0.6.
+  - Then 25 new weights, for facts the search did not ask for before, such as
+    the trend of the evaluation and the men on the board (SPSA, 58,588 games at
+    5+0.05): +5.8 +/- 4.7 on top (node clock 10+0.1, 4,004 games, Ptnml [4,
+    339, 1249, 406, 4], run 51575410944). In the games that chose the new rules
+    they read +5.9 +/- 3.4 at 60+0.6, before the 2.8% of speed they cost there,
+    about 2.6 Elo. They are in the match of the new rules below.
+  - Not ours, and still in: after a reduced look beats alpha, two margins
+    (42 + 2 a ply, and 8) decide whether the next look goes a ply deeper or
+    shallower. Shape and numbers stood in our first commit without a source
+    and lie among Stockfish's. Always looking at the normal depth instead
+    lost 9.2 +/- 6.1 (10+0.1, 2,720 games, stopped early at H0). One of the new
+    rules adds a fact of ours to it: a ply shallower too where the
+    evaluation after the move had promised what the first look found.
+  - The same holds for the rule that says which entry of the hash table is
+    given up for a new one: it stands there since our first commit, and
+    Stockfish and others have it so. Ours is being worked out from a
+    measurement of what an entry still saves later.
+- **New rules:** 36 changes to how the engine decides which moves to
+  look at and how far: 29 new rules, and seven old ones taken out or made
+  plainer. What they are about, with the number of each:
+  - *The end of a line (6).* There the engine looks at captures only; it now
+    believes a deeper look it has had before, never drops a move that takes
+    back, and may try one quiet check.
+  - *Pieces under attack (4).* A pinned piece no longer counts as a defender,
+    and with a piece of its own attacked the engine looks for a way to save it
+    before it looks at even exchanges elsewhere.
+  - *Plans and threats (7).* A move that follows the plan of the best line,
+    pushes a pawn with a free road or may refute the move about to be played
+    is looked at further, one that undoes the last move, drifts or ignores a
+    threat less far.
+  - *What is not looked at (5).* The engine is mostly slower to leave moves
+    out: the first rivals of its best line, for one, always get a look.
+  - *What it remembers (6).* A result that rests on captures alone counts
+    half, and a move that failed is blamed by the time it cost.
+  - *Draws (1).* The side that stands better values a draw a little lower.
+  - *Old rules (7).* The best known is the "killer move" (try first what
+    refuted a neighbouring position): in these games we could measure no loss
+    without any of the seven.
+  - **How they were chosen:** 170 such ideas were built into one program as
+    switches. Before every pair of games lots were drawn for which side plays
+    with which of them, about three in eight at first; all results together
+    then say what each is worth. 32,202 games: 11,620 pairs at 20+0.2, then
+    4,481 at 60+0.6 around the best of the first night.
+  - **Certain by themselves are two:** the earlier, deeper look that settles a
+    position where only captures would be looked at, +7.2 +/- 1.9, and the
+    move that takes back and is never dropped, +4.0 +/- 2.0.
+  - **What the games cannot say:** each effect is known to about 2 Elo, and 30
+    of the 36 lie between 0 and 2. Some of them are probably worth nothing, and
+    we cannot tell which. Two are in for their speed only. Before the match the
+    set promised +29 (-5 to +64) by our analysis and +17 +/- 13 by a second
+    count of the same games.
+  - **The match,** node clock 60+0.6, Hash 256, book v4, against the engine
+    without them: **+15.2 +/- 7.9** (1,258 games, Ptnml [0, 80, 414, 135, 0],
+    run 51696587221). With the 25 weights named under Search as well, which is
+    the search of this version, against the engine with neither: **+17.1 +/-
+    7.7** (1,060 games, Ptnml [0, 48, 382, 100, 0], run 51696676491). Both
+    stopped early at H1, so they lean upwards: without the lean about +14.0
+    and +16.2. What the weights add to the rules, two matches this short
+    cannot say.
+  - Twelve of the 36 resemble ideas of other engines. All rules, the losers
+    and whom to name are in `EXPERIMENTS.md`, "The factorial of 170 rules".
+- Network: `pp1024g8es`, 1,024 wide with eight king buckets as in 0.3.0, and
+  new inputs for pairs of pawns that stand on the same or on neighbouring
+  files, 18.2 MB (`docs/threats-v2.md`, "Pawn pairs"). The set is Pawnocchio's
+  idea, as Stockfish and others use it; the numbering is ours. It is one network
+  trained on 7.17B positions of our own games, from scratch: 6.72B out of games
+  of 0.2.7, 0.2.8 and 0.2.9 and 452M out of games of 0.3.0, seven passes and a
+  last stage of one pass over the same rows. It was taught by our labeller at
+  full weight, with 10% for the game's result.
+  - **In games,** node clock: **+14.7 +/- 5.0** against `pp1024g8s` at 10+0.1
+    (4,000 games, Ptnml [5, 324, 1177, 485, 9], both in the engine `31280db`),
+    and level with `pp1024g8ds` at 60+0.6, both in the search of this version:
+    +0.5 +/- 5.9 (2,040 games, Ptnml [0, 155, 707, 158, 0], run 51723932267).
+    We had said before that match that at or above zero the newer one goes in.
+  - Two came before it. All three were trained from scratch, none out of another.
+    - `pp1024g8s` brought the new inputs and learned from the 6.72B older
+      positions. Against the network of 0.3.0, node clock: +16.5 +/- 5.0 at
+      10+0.1 (4,000 games, Ptnml [8, 318, 1156, 512, 6]) and **+15.7 +/- 6.7** at
+      60+0.6 (2,000 games, Ptnml [0, 148, 616, 234, 2], run 51401217591); counted
+      with the speed the two had in the games themselves, +11.5 and about +12.3.
+      The matches of the new rules above and those of the earlier builds below
+      were played with it.
+    - `pp1024g8ds` added 364M positions out of games of 0.3.0, rows dealt out at
+      random and a lower rate behind the inputs. Against `pp1024g8s`, node clock:
+      +6.5 +/- 5.1 at 10+0.1 (4,000 games, Ptnml [6, 387, 1139, 462, 6]) and
+      **+11.9 +/- 6.0** at 60+0.6 in the search of this version (2,048 games,
+      Ptnml [0, 131, 693, 199, 1], run 51712029273).
+  - `pp1024g8es` has 88M more new positions than `pp1024g8ds`, and its inputs
+    learn at half the peak rate. Both came at once, so neither is measured alone.
+  - SHA-256 9f4cb4a0adeda415e49b47befc9d7f0fb01f2170e037045cbdb14af90ef68d40.
+- Bench 1213486 (1368262 with `pp1024g8s`, 1477748 with `pp1024g8ds`).
+- **Clock:** the time for a move falls with the share of the search that its
+  best move took, and grows with the root of the range the score covered in
+  the last six iterations. Node clock: +5.4 +/- 4.8 at 10+0.1 (3,962 games)
+  and +7.3 +/- 4.9 at 40 moves in 12 seconds (3,754 games). Real clock,
+  10+0.1: +12.1 +/- 7.6 (861 pairs, Ptnml [0, 149, 510, 195, 7], stopped
+  early at H1; about +10.6 without the lean, run 51569029322). No time
+  losses in any of them.
+- **Slow chess apps:** the engine measures what the app takes from its clock
+  on every move and plans with it; nothing has to be set. With 0 to 600 ms
+  lost a move, on six clocks, 26 of 84 games were lost on time before and 9
+  of 168 now, all nine where the loss exceeds the increment and less than a
+  second a move is left. With a fast app no limit changed in 36,435 moves.
+  `Move Overhead` is now kept back for every move up to the time control: at
+  40 moves in 12 s with 100 ms lost a move, 15 of 15 periods ran out before,
+  0 of 15 now.
+- **New for chess apps:** `MultiPV`, pondering (`Ponder`, `go ponder`,
+  `ponderhit`), `go searchmoves`, `go mate`, `Clear Hash` and
+  `UCI_ShowWDL`; `go nodes` counts the nodes of all threads
+  (`docs/using.md`). The package has one file for Windows, one for Linux and
+  one for Android phones and ARM Linux. The first two hold an AVX2 and an
+  AVX-512 build and start the one that suits the processor.
+- **Chess960:** the option `UCI_Chess960`. Positions may name the castling
+  rooks by `KQkq` or by their files (`HAha`); castling is written as the king
+  taking its own rook (`f1h1`) and read that way or as the king's move. All 960
+  starts give the published move counts to depth 5. The network has never seen
+  such a game: after a random move of each side it is 44 centipawns off our own
+  deep search, in ordinary chess 15 (measured with `pp1024g8s`). How strong the
+  engine is there we have not measured.
+- Memory: the hash table is made when it is first needed. An app that asks
+  for 16 MB gets 63 MB at the most instead of 307 at the start; with Hash 400
+  and then Threads 2 it is 719 MB instead of 1,139.
+- Fixed:
+  - A position that can repeat was scored below the draw at 66 of 1,306 such
+    nodes of the search and 168 of 474 of quiescence, and left false bounds
+    in the hash table.
+  - A mate was announced that the fifty-move rule prevents: in 42 of 2,500
+    pawnless endings before, in none now.
+  - An en passant square that nobody may use no longer hides a repetition.
+  - `bestmove` does not wait for the helper threads, and a helper that the
+    system refuses does not end the engine.
+  - A chess app that crashed or was closed during a search took the engine
+    with it, and the system reported a crash of the engine. It ends quietly
+    now. A clock of 2^63 ms no longer overflows.
+- The static exchange evaluation is written anew by an author who had seen
+  neither the old one nor another engine's: ours lay too near Ethereal's.
+  It gave the same answers with 0.5% fewer instructions; with the new rules it
+  knows pins as well, so its answers differ now. Whose ideas stand in
+  the kernels, the threat inputs, the head of the network and the hand-written
+  evaluation is now said in the source.
+- Speed: build `22b96bd` made 6.0 to 7.7% fewer nodes a second than 0.3.0 on
+  five x86 processors (`bench`), most of it for the pairs of pawns. Three
+  rounds of exact work won back 4.0% (median of eight runners, evaluation),
+  2.6 +/- 0.9% (waiting for the hash table) and 2.0% (mean of eight runners in
+  whole games, sliders and threats). The AVX2 build chooses AVX-VNNI as it
+  runs, where the processor has it.
+- **Against 0.3.0: +4.9 +/- 6.5 Elo** (571 wins, 543 losses, 886 draws; 2,000
+  games at 60+0.6, node clock, each at its own rate, Hash 256, book v4, run
+  51428533762), Ptnml [1, 162, 647, 188, 2], no time losses. Played by
+  `22b96bd`, which has `pp1024g8s`, the new search and clock, but neither the
+  new rules nor the constants tuned again nor the work on speed.
+- Against 0.3.0 on the clock: **+32.8 +/- 6.3 Elo** (633 wins, 441 losses, 966
+  draws; 2040 games at 60+0.6, node clock, each at its own rate, Hash 256, book
+  v4, run 51736024474), Ptnml [0, 96, 636, 288, 0], no time losses. We had said
+  +30 (+18 to +42) before it. Played by `d650006`, the final build; only texts
+  changed after it.
+- A later candidate, `4c6523f`, with both tunes and without the new rules:
+  **+24.7 +/- 7.2** against 0.3.0 at 10+0.1 (594 wins, 452 losses, 954 draws;
+  2,000 games, node clock, Ptnml [4, 143, 567, 279, 7], no time losses). Not
+  played at 60+0.6, where our gains have often been smaller.
+- **The finished version against other engines** (`d650006`; in brackets their
+  CCRL Blitz and 40/15 ratings, as `scripts/gha_gauntlet.py` has them; GitHub's
+  free machines, real clock 60+0.6, Hash 64, one thread, own openings, 2,744
+  games, no time losses on either side). Three sets, because the answer
+  depends on the opponents:
+
+  | Five near the top (run 51749786003) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|
+  | PlentyChess 8.0.0 (3773, 3617) | 16, 46, 154 | 43.1% | 3724 | 3568 |
+  | Reckless 0.9.0 (3769, 3621) | 24, 42, 150 | 45.8% | 3740 | 3592 |
+  | Viridithas 20.0.0 (3751, 3610) | 27, 34, 155 | 48.4% | 3740 | 3599 |
+  | Obsidian 16.0 (3749, 3605) | 22, 39, 155 | 46.1% | 3722 | 3578 |
+  | Stormphrax 8.0.0 (3747, 3607) | 38, 29, 149 | 52.1% | 3761 | 3621 |
+
+  **3737 +/- 11 on the scale of the CCRL Blitz list and 3592 +/- 11 on that
+  of the 40/15 list** (1,080 games; a local estimate, not a list rating).
+  0.3.0 had 3709 +/- 10 on the Blitz scale in its own run and 3715 +/- 9 in the
+  one below.
+
+  | Eight near our own rating (run 51749813208) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|
+  | Quanticade Phoenix 4.0 (3761, 3605) | 13, 17, 90 | 48.3% | 3749 | 3593 |
+  | pawnocchio 2.0 (3759, not listed) | 12, 28, 80 | 43.3% | 3712 | |
+  | Hobbes 4.0 (3759, 3610) | 15, 22, 83 | 47.1% | 3739 | 3590 |
+  | Stormphrax 8.0.0 (3747, 3607) | 18, 19, 83 | 49.6% | 3744 | 3604 |
+  | Igel 3.9.0 (3744, 3602) | 22, 19, 79 | 51.2% | 3753 | 3611 |
+  | Incipit 0.6.0 (3743, not listed) | 20, 19, 81 | 50.4% | 3746 | |
+  | Berserk 14 (3742, 3600) | 17, 19, 84 | 49.2% | 3736 | 3594 |
+  | Halogen 16.0.0 (3723, 3592) | 27, 16, 77 | 54.6% | 3755 | 3624 |
+
+  About 3742 +/- 12 on the Blitz scale (960 games) and 3603 +/- 14 on the 40/15
+  scale (the 720 games against the six that are on that list).
+
+  | Four rated below us (run 51749800187) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|
+  | RubiChess 20240817 (3693, 3567) | 49, 16, 111 | 59.4% | 3759 | 3633 |
+  | Stockfish 12 (3657, 3542) | 78, 14, 84 | 68.2% | 3789 | 3674 |
+  | Seer 2.8.0 (3641, 3542) | 73, 9, 94 | 68.2% | 3773 | 3674 |
+  | Koivisto 9.0 (3632, 3522) | 78, 10, 88 | 69.3% | 3774 | 3664 |
+
+  About 3774 +/- 17 on the Blitz scale and 3661 +/- 17 on the 40/15 scale (704
+  games); 0.3.0 had 3750 +/- 12 on the Blitz scale. The margins count the games
+  only, not the uncertainty of the opponents' own ratings.
+- An early build against five engines near the top of the CCRL lists (in brackets their
+  Blitz and 40/15 ratings there, read on 18 December; `SET=top`, GitHub's free machines, real clock
+  60+0.6, Hash 64, own openings, 0.3.0 on the same openings and
+  machines, 360 games per build and opponent, no time losses; run
+  51508350025). Played by `1a0667a`, which has the first two rounds of work
+  on speed too, not yet the constants tuned again or the new rules, and one
+  rule at the root that was taken out afterwards:
+
+  | Opponent | 0.3.1 (`1a0667a`): wins, losses, draws | Score | 0.3.0 score | Blitz scale (0.3.1) |
+  |---|---|---|---|---|
+  | PlentyChess 8.0.0 (3773, 3617) | 37, 88, 235 | 42.9% | 40.6% | 3723 |
+  | Reckless 0.9.0 (3769, 3621) | 30, 108, 222 | 39.2% | 38.9% | 3693 |
+  | Viridithas 20.0.0 (3751, 3610) | 39, 83, 238 | 43.9% | 44.0% | 3708 |
+  | Obsidian 16.0 (3749, 3605) | 41, 79, 240 | 44.7% | 46.2% | 3712 |
+  | Stormphrax 8.0.0 (3747, 3607) | 49, 58, 253 | 48.8% | 49.6% | 3738 |
+
+  About 3715 +/- 9 on the scale of the CCRL Blitz list and 3569 +/- 9 on that
+  of the 40/15 list (1,800 games; a local estimate, not a list rating). 0.3.0
+  in the same run has the same two figures, so +0 +/- 13 (unpaired margin).
+  These five read our versions up to that time 40 to 60 points lower on the Blitz scale than four
+  engines rated 3,632 to 3,693 do. For 0.2.7 they gave 3444 +/- 12 on the 40/15
+  scale; the list itself had it at 3527 +/- 35 on 24 December (146 games).
+- What we learned:
+  - Parts do not add up. The network and the clock rule each won their own
+    match, the rules taken out cost what they cost, and the whole of that day
+    (`22b96bd`) stood 5 above 0.3.0, not certain to be above it at all.
+  - Many small questions can share the same games. They find the few large
+    effects; a small one stays inside its margin, and only a match of its own
+    says what a set is worth.
+  - A rule can be right less often and still win: the two margins above pick
+    the better depth less often than no margins do, and are worth about 8
+    Elo.
+  - Compare versions by long searches, not by `bench`: on Windows 0.3.0 is
+    5.7% ahead of a candidate for this version in one and 0.5 +/- 1.4% in the
+    other.
+  - Did not work: looking only below the bound that failed at the root (+4.5
+    +/- 4.8 at 10+0.1, +0.2 +/- 6.4 at 60+0.6), and a steeper line for the
+    best move's share of the time (+3.3 +/- 4.8).
 
 ### 0.3.0 (2026-12-23)
 

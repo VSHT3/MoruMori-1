@@ -412,6 +412,7 @@ params! {
     // the other on the stopping rule. The plan then adds a fifth at most, not a
     // half, and without an increment nothing, so that the two together do not
     // starve the last moves. The most a move may take off the clock stays.
+    // (Like idea: Stockfish 2 to 11, Triumviratus, Coda, Caissa, Cinder.)
     f_k_plan = 0, 0, 1;
 }
 

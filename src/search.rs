@@ -515,6 +515,9 @@ pub struct Worker {
     plan: [[u64; 64]; 2],
     /// The swing that teaches nothing, in 1/65536 centipawn (`f_r2_swing_level`).
     swing_level: i32,
+    /// The mean of what the tables lately said of the quiets that were looked at,
+    /// in 1/4096 (`f_m3_level`).
+    said_level: i32,
     /// Hash of the root of the last search in this game (0: none).
     last_root: u64,
     /// Entries of `keys` before this one lie behind a null move.
@@ -582,6 +585,12 @@ pub struct Worker {
     /// By ply and move: how often it worked and how often it failed at the
     /// nodes of this ply in this iteration (`f_d3_cousins`).
     cousins: Vec<(u8, u8)>,
+    /// The move that beat the bar last in the test of a hash move against the
+    /// others, with the mark of `told_at` (`f_m3_rival`).
+    challengers: Vec<u64>,
+    /// [the reply that refuted a node's first move][quiet], both by piece and
+    /// target: what did and did not work against such a reply (`f_m3_remedies`).
+    remedies: Vec<i16>,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -608,6 +617,7 @@ fn chances(score: i32, men: u32) -> [i32; 3] {
 fn learn(entry: &mut i16, bonus: i32) {
     let v = *entry as i32;
     let bonus = if f_g_new() != 0 && v == 0 { 2 * bonus } else { bonus };
+    let bonus = if f_m3_first_lesson() != 0 && v == 0 { bonus / 2 } else { bonus };
     let b = bonus.clamp(-HIST_MAX, HIST_MAX);
     *entry = (v + b - v * b.abs() / HIST_MAX) as i16;
 }
@@ -645,6 +655,10 @@ const SWING_LEVEL: i32 = 60;
 fn swing_lift() -> i32 {
     if f_r2_swing_level() != 0 { 6500 } else { 5000 * f_x_swing() }
 }
+
+/// Where `Worker::said_level` begins and what it is measured from: the mean over
+/// whole games (counted: 1,500 in the first twenty plies, 9,000 after eighty).
+const SAID_LEVEL: i32 = 2500;
 
 /// `f_x_surprise`: the lesson `bonus` for a move of which the tables together
 /// said `history`: little if they were right, up to 1.4 times if they were wrong.
@@ -1121,6 +1135,19 @@ fn nudging() -> bool {
     f_o_loose() | f_o_loose_line() | hang | f_o_uncover() | f_o_answer() | f_o_answer_hit() | f_o_peek() | f_o_unplayed() | f_o_block() | f_p_null_names() != 0
 }
 
+/// Whether a rule asks how the evaluation stands after the next quiet
+/// (`Worker::put_off`).
+#[inline(always)]
+fn auditioning() -> bool {
+    f_m3_audition() | f_m3_audition_low() != 0
+}
+
+/// Whether a rule may put a move right after the hash move (`Picker::second`).
+#[inline(always)]
+fn seconding() -> bool {
+    f_rroot_displaced() | f_rroot_displaced_true() | f_m3_rival() != 0
+}
+
 const ST_HASH: u8 = 0;
 const ST_GEN_NOISY: u8 = 1;
 const ST_GOOD_NOISY: u8 = 2;
@@ -1132,6 +1159,9 @@ const ST_DONE: u8 = 7;
 
 /// The picker compares this many keys at a time.
 const GROUP: usize = 8;
+
+/// Captures that `f_m3_capture_waits` lets wait in one node.
+const WAITING: usize = 8;
 
 /// Hands out moves one at a time, most promising first, generating each
 /// class only when it is reached: hash move, captures that keep material,
@@ -1147,7 +1177,8 @@ struct Picker {
     stage: u8,
     tt: Move,
     killer: Move,
-    /// To be tried right after the hash move (at the root: `displaced`).
+    /// To be tried right after the hash move (at the root: `displaced`,
+    /// elsewhere its rival, `f_m3_rival`).
     second: Move,
     /// Only captures and promotions (unless in check).
     noisy_only: bool,
@@ -1161,6 +1192,16 @@ struct Picker {
     alarm: u64,
     /// Where the opponent has just captured, for `f_t_retake`.
     retake: Option<usize>,
+    /// `Worker::put_off`: the score of the quiet handed out last, and which quiets
+    /// were asked already, by a mark that few of them share.
+    handed: i32,
+    heard: [u64; 4],
+    /// `f_m3_capture_waits`: the captures that wait, how many they are, how many
+    /// of them were handed out, and how many quiets.
+    waiting: [Move; WAITING],
+    waits: usize,
+    waited: usize,
+    quiets_out: usize,
 }
 
 impl Picker {
@@ -1181,6 +1222,12 @@ impl Picker {
             lifted: [0; 2],
             alarm: 0,
             retake: None,
+            handed: 0,
+            heard: [0; 4],
+            waiting: [Move::NONE; WAITING],
+            waits: 0,
+            waited: 0,
+            quiets_out: 0,
         }
     }
 
@@ -1246,7 +1293,7 @@ impl Picker {
     /// The move was handed out right after the hash move.
     #[inline(always)]
     fn was_second(&self, m: Move) -> bool {
-        f_rroot_displaced() | f_rroot_displaced_true() != 0 && m == self.second
+        seconding() && m == self.second
     }
 
     /// The move that comes after the one just handed out, if it is known.
@@ -1594,7 +1641,7 @@ impl Picker {
                 ST_GEN_NOISY => {
                     self.generate_noisy(pos, w, at);
                     self.stage = ST_GOOD_NOISY;
-                    if f_rroot_displaced() | f_rroot_displaced_true() != 0 && self.second != self.tt && !self.second.is_none() {
+                    if seconding() && self.second != self.tt && !self.second.is_none() {
                         return Some(self.second);
                     }
                 }
@@ -1624,6 +1671,23 @@ impl Picker {
                     if f_o_urgent() != 0 && self.alarm != 0 && self.alarm & (bit(m.from()) | bit(m.to())) == 0 {
                         least = least.max(1);
                     }
+                    // One that keeps the material, but whose like has mostly
+                    // failed, comes after two quiets: neither before them all
+                    // nor behind the last.
+                    if f_m3_capture_waits() != 0
+                        && !self.noisy_only
+                        && self.waits < WAITING
+                        && !m.is_promo()
+                        && !pos.in_check()
+                        && let Some(at) = at
+                        && (self.alarm == 0 || self.alarm & (bit(m.from()) | bit(m.to())) != 0)
+                        && hist_entry(&w.hist.capt, capt_index(pos, at.danger.by_any, m)) < 0
+                        && pos.see_ge(m, 0)
+                    {
+                        self.waiting[self.waits] = m;
+                        self.waits += 1;
+                        continue;
+                    }
                     if !pos.see_ge(m, least) {
                         self.list.set(self.bad_end, m);
                         self.bad_end += 1;
@@ -1648,15 +1712,24 @@ impl Picker {
                     self.stage = ST_QUIET;
                 }
                 ST_QUIET => {
-                    if self.skip_quiets || self.cur == self.end {
+                    let over = self.skip_quiets || self.cur == self.end;
+                    if f_m3_capture_waits() != 0 && self.waited < self.waits && (over || self.quiets_out >= 2) {
+                        self.waited += 1;
+                        return Some(self.waiting[self.waited - 1]);
+                    }
+                    if over {
                         self.stage = ST_BAD_NOISY;
                         self.cur = 0;
                         continue;
                     }
-                    let (m, _) = self.pick_best();
+                    let (m, score) = self.pick_best();
                     if m == self.tt || m == self.killer || self.was_second(m) {
                         continue;
                     }
+                    if auditioning() {
+                        self.handed = score;
+                    }
+                    self.quiets_out += f_m3_capture_waits() as usize;
                     return Some(m);
                 }
                 ST_BAD_NOISY => {
@@ -1687,6 +1760,7 @@ impl Worker {
             past: Vec::new(),
             plan: [[0; 64]; 2],
             swing_level: SWING_LEVEL << 16,
+            said_level: SAID_LEVEL << 12,
             last_root: 0,
             null_floor: 0,
             root_nodes: vec![0; 4096],
@@ -1723,6 +1797,8 @@ impl Worker {
             told: vec![0; TOLD],
             rivals: vec![Rivals::new(0); RIVALS],
             cousins: vec![(0, 0); COUSIN_PLIES * 4096],
+            challengers: vec![0; TOLD],
+            remedies: vec![0; 768 * 768],
         }
     }
 
@@ -1735,10 +1811,25 @@ impl Worker {
         self.hist.corr.fill(0);
         self.told.fill(0);
         self.rivals.fill(Rivals::new(0));
+        // (Not touched, and so not even in memory, while their rules are off.)
+        if f_m3_rival() != 0 {
+            self.challengers.fill(0);
+        }
+        if f_m3_remedies() != 0 {
+            self.remedies.fill(0);
+        }
         self.looks = Looks::new();
         self.plan = [[0; 64]; 2];
         self.swing_level = SWING_LEVEL << 16;
+        self.said_level = SAID_LEVEL << 12;
         self.last_root = 0;
+    }
+
+    /// How far the histories stand above the level that the rules reading them
+    /// were made for.
+    #[inline(always)]
+    fn lift(&self) -> i32 {
+        if f_m3_level() != 0 { (self.said_level >> 12) - SAID_LEVEL } else { swing_lift() + 5500 * f_x_surprise() }
     }
 
     /// The kinds of late moves that `f_s_self` keeps apart: evasions; checks
@@ -2336,7 +2427,7 @@ impl Worker {
         let at = self.lookup(pos, ply);
         let mut list = MoveList::new();
         pos.gen_moves(&mut list, false, true);
-        let mut most = if point { -INF } else { 5000 + swing_lift() + 5500 * f_x_surprise() };
+        let mut most = if point { -INF } else { 5000 + self.lift() };
         let mut best = None;
         for &mv in list.as_slice() {
             let pt = type_of(pos.piece_on(mv.from()));
@@ -2561,7 +2652,7 @@ impl Worker {
                         && tried > 0
                         && let Some(at) = &at
                     {
-                        let said = self.quiet_history(pos, mv, at) - swing_lift() - 5500 * f_x_surprise();
+                        let said = self.quiet_history(pos, mv, at) - self.lift();
                         most += if said > 0 { 1 } else { -((said < -hist_spare()) as i32) };
                     }
                     let before = self.stack[ply + SS - 1].static_eval;
@@ -2786,6 +2877,44 @@ impl Worker {
         let (slot, mark) = Self::told_at(pos, mv);
         let holds = score >= bar && score.abs() < MATE_IN_MAX;
         self.told[slot] = if holds { mark | (score as i16 as u16 as u64) << 8 | look.min(255) as u64 } else { 0 };
+    }
+
+    /// The move that beat the bar when `mv` was last tested against the others
+    /// here; none if none did, or that is not known.
+    #[inline(always)]
+    fn rival(&self, pos: &Position, mv: Move) -> Move {
+        let (slot, mark) = Self::told_at(pos, mv);
+        let known = self.challengers[slot];
+        if known >> 32 << 32 == mark { Move(known as u16) } else { Move::NONE }
+    }
+
+    /// Whether the quiet `mv`, which has just come up, goes back into its list
+    /// because the evaluation after it, which its search needs anyway, lies below
+    /// alpha. Each is asked once; the last of a list has nothing to wait for.
+    #[inline(never)]
+    fn put_off(&mut self, pos: &Position, picker: &mut Picker, mv: Move, alpha: i32, ply: usize) -> bool {
+        let mark = (mv.from() ^ 5 * mv.to()) & 255;
+        let known = &mut picker.heard[mark / 64];
+        if *known >> (mark % 64) & 1 != 0 || !pos.is_legal(mv) {
+            return false;
+        }
+        *known |= 1 << (mark % 64);
+        let next = self.play(pos, mv, ply);
+        if next.in_check() {
+            return false;
+        }
+        let mut lead = self.evaluate_after(&next, ply).0 - alpha;
+        // The network does not see that something can be taken.
+        if lead > -60 && !pos.see_ge(mv, 0) {
+            lead = -60;
+        }
+        if lead >= -25 {
+            return false;
+        }
+        picker.cur -= 1;
+        picker.set_score(picker.cur, picker.handed + 240 * lead.max(-300));
+        picker.quiets_out -= f_m3_capture_waits() as usize;
+        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3626,7 +3755,9 @@ impl Worker {
         // before the lead fades into a draw.
         let stuck = f_n_progress() != 0 && !in_check && pos.halfmove >= 10 && static_eval > 0;
         let killer = if f_killer() != 0 && f_z_killer() == 0 && f_z_killer_taught() == 0 { self.stack[s].killer } else { Move::NONE };
-        let mut picker = Picker::new(tt_move, killer, false);
+        // In the test of the hash move, what beat the bar last time comes first.
+        let hoped = if f_m3_rival() != 0 && !excluded.is_none() { self.rival(pos, excluded) } else { tt_move };
+        let mut picker = Picker::new(hoped, killer, false);
         picker.hints.taken = named;
         picker.hints.deep = depth >= 3;
         if f_o_unplayed() != 0 && self.stack[s - 2].wanted != self.stack[s - 2].mv {
@@ -3641,6 +3772,21 @@ impl Worker {
         if root && f_rroot_displaced() | f_rroot_displaced_true() != 0 {
             picker.second = self.displaced;
         }
+        // The hash move's rival in its last test comes right after it.
+        if f_m3_rival() != 0 && !root && !testing && depth >= se_depth() && !tt_move.is_none() {
+            let rival = self.rival(pos, tt_move);
+            if pos.is_pseudo_legal(rival) {
+                picker.second = rival;
+            }
+        }
+        // How many quiets may go back in line for the evaluation after them. None where
+        // the node itself stands below alpha: there all would, at the price of an
+        // evaluation each.
+        let judged = f_m3_audition() != 0 && depth >= 5 || f_m3_audition_low() != 0 && (3..5).contains(&depth);
+        let mut hear = 6 * (judged && !root && !in_check && static_eval >= alpha && alpha.abs() < MATE_IN_MAX) as i32;
+        // The reply that refuted the first move, and its row in `remedies`.
+        let mut answer = Move::NONE;
+        let mut remedy = 0;
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
         let mut seen = 0usize;
@@ -3668,6 +3814,11 @@ impl Worker {
         let mut cut_cost = 0;
         // The same of the best move so far (`f_r2_overtaken`).
         let mut best_cost = 0;
+        // The depth at which each of the `quiets` was looked at last
+        // (`f_m3_fair_blame`), and how far above beta the evaluation after the
+        // move that cut lies (`f_m3_unsaid`).
+        let mut looks = [0i32; 64];
+        let mut foretold = 0;
         let (mut n_quiets, mut n_noisies) = (0, 0);
         let tt_noisy = tt_move.is_noisy() && !hinted || tested.is_noisy();
         let alpha_before = alpha;
@@ -3712,7 +3863,17 @@ impl Worker {
         let room = few;
 
         self.keys.push(pos.hash);
-        while let Some(mv) = picker.next(pos, self, Some(&at)) {
+        while let Some(mut mv) = picker.next(pos, self, Some(&at)) {
+            while hear > 0
+                && picker.stage == ST_QUIET
+                && picker.cur < picker.end
+                && !mv.is_noisy()
+                && mv != excluded
+                && self.put_off(pos, &mut picker, mv, alpha, ply)
+            {
+                hear -= 1;
+                mv = picker.next(pos, self, Some(&at)).unwrap_or(mv);
+            }
             if mv == excluded || !pos.is_legal(mv) || partial && self.barred.contains(&mv) {
                 continue;
             }
@@ -3730,7 +3891,7 @@ impl Worker {
             let praised = f_p_count_good() | f_p_count_each() != 0
                 && quiet
                 && (few + 1..=2 * few).contains(&count)
-                && self.quiet_history(pos, mv, &at) > swing_lift() + 5500 * f_x_surprise();
+                && self.quiet_history(pos, mv, &at) > self.lift();
             // How far the best so far fell short of what the evaluation promises.
             let unseen = if f_promise() == 0 || best_score <= -MATE_IN_MAX {
                 0
@@ -3793,7 +3954,10 @@ impl Worker {
             if quiet {
                 // The two switches lift all histories by about so much (counted).
                 let said = if f_s_shrink() != 0 { self.agreed_history(pos, mv, &at) } else { self.quiet_history(pos, mv, &at) };
-                hist = said - swing_lift() - 5500 * f_x_surprise();
+                hist = said - self.lift();
+                if f_m3_level() != 0 {
+                    self.said_level += ((said << 12) - self.said_level) >> 13;
+                }
                 own -= 75 * f_x_deep() * (depth - 8).max(0);
                 own -= hist * PLY / eff_hist_quiet();
                 own -= at.danger.stake(pt, mv.from(), mv.to()) * eff_danger() / 64;
@@ -3992,7 +4156,7 @@ impl Worker {
             tried += 1;
             self.stack[s].number = seen as i32;
             if f_x_surprise() != 0 {
-                self.stack[s].history = hist + swing_lift() + 5500;
+                self.stack[s].history = hist + self.lift();
             }
             let nodes_before = self.nodes;
             if f_d3_hard_won() != 0 {
@@ -4104,6 +4268,33 @@ impl Worker {
                     } else {
                         spared += PLY / 2 * f_t3_same_reply() * (refuter.1 - 1).min(2);
                     }
+                }
+                if quiet && !in_check && !next.in_check() {
+                    // The opponent takes the piece that something cheaper of his
+                    // attacks, wherever another one goes.
+                    let leaves = at.danger.threatened != 0 && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
+                    if f_m3_leaves_hanging() != 0 && leaves {
+                        spared += PLY;
+                    }
+                    // The network sees it near alpha, and nothing can be taken.
+                    if f_m3_near_safe() != 0 && !leaves && stands != -INF && stands >= alpha - 40 && pos.see_ge(mv, 0) {
+                        spared -= PLY / 2;
+                    }
+                    // It guards, blocks or hits what refuted the first move.
+                    if f_m3_meets() != 0 && depth <= 8 && !answer.is_none() && hist > -4000 && meets(pos, mv, answer) {
+                        spared -= PLY / 2;
+                    }
+                    if f_m3_remedies() != 0 && remedy != 0 && hist > -4000 {
+                        let said = self.remedies[(remedy - 1) * 768 + pos.piece_on(mv.from()) * 64 + mv.to()] as i32;
+                        spared -= (said * PLY / 8000).clamp(-PLY / 2, PLY / 2);
+                    }
+                }
+                if quiet && f_m3_louder() != 0 {
+                    spared -= hist * PLY / eff_hist_quiet() / 2;
+                }
+                // Good history, but this time the evaluation after the move says no.
+                if quiet && f_m3_good_history_only() != 0 && depth >= 8 && hist > 0 && stands != -INF && stands < alpha - 75 {
+                    spared += hist * PLY / eff_hist_quiet() * (2 + f_m3_louder()) / 2;
                 }
                 if promised && raised == 0 {
                     spared -= PLY / 2;
@@ -4497,6 +4688,7 @@ impl Worker {
                         if !best_move.is_noisy() && n_quiets < quiets.len() {
                             quiets[n_quiets] = best_move;
                             costs[n_quiets] = best_cost;
+                            looks[n_quiets] = vouched;
                             n_quiets += 1;
                         } else if best_move.is_noisy() && n_noisies < noisies.len() {
                             noisies[n_noisies] = best_move;
@@ -4536,6 +4728,10 @@ impl Worker {
                         if f_d3_cousins() != 0 {
                             self.tell_cousins(ply, mv, true);
                         }
+                        if f_m3_unsaid() != 0 && quiet && !next.in_check() {
+                            let known = self.probe(&next, ply + 1).filter(|e| e.eval != NO_SCORE);
+                            foretold = known.map_or(0, |e| -e.eval - beta);
+                        }
                         break;
                     }
                 }
@@ -4551,6 +4747,15 @@ impl Worker {
                 self.tell_cousins(ply, mv, mv == best_move);
             }
             if mv != best_move {
+                if f_m3_meets() | f_m3_remedies() != 0
+                    && tried == 1
+                    && let Some(e) = self.probe(&next, ply + 1)
+                    && e.bound & BOUND_LOWER != 0
+                    && next.is_pseudo_legal(e.mv)
+                {
+                    answer = e.mv;
+                    remedy = 1 + next.piece_on(e.mv.from()) * 64 + e.mv.to();
+                }
                 // The reply that refuted it took a piece that had stood
                 // there before.
                 if f_o_answer() | f_o_answer_hit() != 0
@@ -4567,6 +4772,7 @@ impl Worker {
                         near_misses |= (looked_twice as u64) << n_quiets;
                     }
                     quiets[n_quiets] = mv;
+                    looks[n_quiets] = looked;
                     if f_o_costly() | f_o_costly_more() != 0 {
                         costs[n_quiets] = self.nodes - nodes_before;
                     }
@@ -4649,18 +4855,49 @@ impl Worker {
         if best_score >= beta {
             self.stack[s].cutoffs += 1;
         }
+        if f_m3_rival() != 0 && best_score >= beta && !excluded.is_none() {
+            let (slot, mark) = Self::told_at(pos, excluded);
+            self.challengers[slot] = mark | best_move.0 as u64;
+        }
         if best_score >= beta && !hollow {
             // Reward the move that refuted this node; penalise those tried
             // before it. A cutoff the evaluation did not foresee says more.
             let unforeseen = !in_check && static_eval <= alpha_before;
-            let lesson = |mult, sub, max| lesson(vouched + unforeseen as i32 * hist_surprise(), mult, sub, max);
+            let by_depth = |depth, mult, sub, max| lesson(depth + unforeseen as i32 * hist_surprise(), mult, sub, max);
+            let lesson = |mult, sub, max| by_depth(vouched, mult, sub, max);
             if !best_move.is_noisy() {
                 self.stack[s].killer = best_move;
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
                 let bonus = if f_z_killer_taught() != 0 { bonus * 5 / 4 } else { bonus };
+                // What the evaluation after the move said already, the tables
+                // need not hold; what it denied, they alone can say.
+                let bonus = if f_m3_unsaid() == 0 {
+                    bonus
+                } else if foretold < 0 {
+                    bonus * 3 / 2
+                } else if foretold > 25 {
+                    bonus * 3 / 4
+                } else {
+                    bonus
+                };
                 let malus = lesson(malus_mult(), malus_sub(), malus_max());
                 self.learn_quiet(pos, best_move, &at, bonus);
+                if f_m3_remedies() != 0 && remedy != 0 {
+                    let row = (remedy - 1) * 768;
+                    let slot = |mv: Move| row + pos.piece_on(mv.from()) * 64 + mv.to();
+                    learn(&mut self.remedies[slot(best_move)], bonus);
+                    for &q in &quiets[..n_quiets] {
+                        learn(&mut self.remedies[slot(q)], -malus);
+                    }
+                }
                 for (i, &q) in quiets[..n_quiets].iter().enumerate() {
+                    // Blamed for the look it had, not for the depth of the node; a
+                    // quarter more in all, so that the sum of blame stays.
+                    let malus = if f_m3_fair_blame() != 0 {
+                        by_depth((looks[i] + 1).clamp(1, vouched.max(1)), malus_mult(), malus_sub(), malus_max()) * 5 / 4
+                    } else {
+                        malus
+                    };
                     let malus = if f_o_costly_more() != 0 {
                         if costs[i] > 2 * cut_cost {
                             malus * 2

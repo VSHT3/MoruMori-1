@@ -459,9 +459,9 @@ def judge(plus, minus, shares, y, earlier, cost, exam=0, most=MOST, silent=()):
     return dict(x=x, y=y, share=share, b=b, se=se, left=left, z=z, belief=belief, on=on, cost=cost)
 
 
-def read(sources, fixed=(), since=""):
+def read(sources, fixed=()):
     """Rows of all chains. A run may know switches that an earlier one did not have yet: those were off.
-    `fixed`: switches that are on in every build that knows the switch `since`."""
+    `fixed`: groups (names, since) of switches that are on in every build that knows the switch `since`."""
     files, heads, rows = [], [], []
     with tempfile.TemporaryDirectory() as tmp:
         for source in sources:
@@ -480,7 +480,7 @@ def read(sources, fixed=(), since=""):
         place = {n: i for i, n in enumerate(head["names"])}
         q = head["flip"]
         # What is no switch there.
-        there = {n: int(n in fixed and since in place) for n in names if n not in place}
+        there = {n: int(any(n in group and since in place for group, since in fixed)) for n in names if n not in place}
         company = tuple(there[n] if n in there else 0 if n in head["out_of_play"] else q / 2 + (1 - q) * (n in head["on"]) for n in names)
         for line in text[1:]:
             k, opening, plus, minus, *rest = json.loads(line)
@@ -491,8 +491,9 @@ def read(sources, fixed=(), since=""):
 
 def analyse(a):
     import numpy as np
-    fixed, since = a.fixed.split(":") if a.fixed else ("", "")
-    names, real, rows, heads = read(a.sources, fixed.split(","), since)
+    fixed = [(group.split(","), since) for group, since in (text.split(":") for text in a.fixed)]
+    names, real, rows, heads = read(a.sources, fixed)
+    fixed = [n for group, _ in fixed for n in group]
     chains = len(heads)
     plus, minus = (np.array([[int(c) for c in r[side]] for r in rows]) for side in (3, 4))
     shares = np.array([r[11] for r in rows], float)
@@ -533,11 +534,11 @@ def analyse(a):
     asked = found["cost"] - speed
     share = found["share"]
     b, se, belief, on = found["b"], found["se"], found["belief"], found["on"]
-    base = np.isin(names, fixed.split(","))
+    base = np.isin(names, fixed)
     for one, others in silent:
         # Beside what silences it, a fixed rule has no say.
         base[others] &= not on[one]
-    on, base = on | base, np.isin(names, fixed.split(","))
+    on, base = on | base, np.isin(names, fixed)
     print("; ".join(f"{(clock == c).sum()} pairs at {c:g} s" for c in sorted(set(clock))))
     counts = [int((result == v).sum()) for v in (-2, -1, 0, 1, 2)]
     print(f"{n} pairs of {chains} chains, {k} switches; pairs by wins - losses {counts}, "
@@ -773,7 +774,8 @@ def main():
     n.add_argument("--silences", action="append", default=[], metavar="ONE:OTHERS[:SINCE]",
                    help="where ONE is on, the OTHERS do nothing; with SINCE only in runs that do not know that switch yet")
     n.add_argument("--freed", default="", metavar="NAME=PERCENT,...", help="speed that deleting the old rule gives beyond what the games show")
-    n.add_argument("--fixed", default="", metavar="NAMES:SINCE", help="switches that are part of the engine in the runs that know the switch SINCE")
+    n.add_argument("--fixed", action="append", default=[], metavar="NAMES:SINCE",
+                   help="switches that are part of the engine in the runs that know the switch SINCE; once for each round that fixed some")
     n.add_argument("--exam", help="a forecast for the switches: lines of name and figure, larger is better")
     n.add_argument("--plan", help="write what a second run needs: the set, and the switches to leave out of play")
     sub.add_parser("check", help="the second reading of `analyse` on made-up switches")

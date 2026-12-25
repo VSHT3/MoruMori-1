@@ -5273,11 +5273,11 @@ impl Worker {
                 if f_p4_number() != 0 && depth >= 10 && seen > 12 {
                     spared += PLY / 2;
                 }
-                // Half of what the ordinary histories say makes room for what deep
-                // nodes have taught. (The ordinary ones stand some 7000 lower: 7,600 in
-                // games of 1,000,000 nodes a move, 6,900 at 5,000,000.)
+                // What deep nodes have taught, beside the ordinary histories and with half
+                // their weight. (Their mean at these looks, in games of 400,000 nodes a move:
+                // 3,000 at the start, 5,500 at plies 30 to 60, 11,000 later.)
                 if f_p4_deep_history() != 0 && depth >= 10 && quiet && !testing {
-                    spared += (hist + 7000 - self.deep_history(pos, mv, &at)) * PLY / eff_hist_quiet() / 2;
+                    spared += (5000 - self.deep_history(pos, mv, &at)) * PLY / eff_hist_quiet() / 2;
                 }
                 if let Some(e) = &last_time {
                     match e.moves.iter().position(|&m| m == mv) {

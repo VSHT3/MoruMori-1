@@ -397,6 +397,9 @@ params! {
     f_k_lead = 0, 0, 1;
     // The best move's share of the nodes counts more steeply.
     f_k_steep = 0, 0, 1;
+    // The engine keeps the average of its own searches at what they aim for
+    // (`Even` in search.rs), so that no new search ages tm_travel again.
+    f_k_even = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

@@ -277,6 +277,53 @@ fn portion(men: u32, to_go: u64, by_worth: bool, by_chance: bool) -> f64 {
     (moves + 2) as f64 / (rest / weight(men as f64) + 2.0)
 }
 
+/// `f_k_even`: how long the searches of this game took, in shares of what they
+/// aimed at. The stopping rule is made to ask for one share on average, but a
+/// constant that did so for one search does not for the next, and calm play
+/// with few men asks for half of it.
+///
+/// Counted on 2,040 games of our own. The next ten moves are foretold about
+/// best by an average in which each move back counts a tenth less, against a
+/// prior of six moves that took what they aimed at, and no move for more than
+/// 2.5: one in twenty took longer. The correction stays between two limits. Moves 41 to
+/// 60 asked for two thirds of a share, so the upper one is 1.5; after a run of
+/// hard moves the lower one still leaves the next most of its time.
+#[derive(Clone, Copy, Default)]
+struct Even {
+    /// The last search that counted: the length of the game then, its position.
+    plies: usize,
+    hash: u64,
+    /// The sum of the shares and the number of moves, both fading.
+    taken: f64,
+    moves: f64,
+}
+
+impl Even {
+    const PRIOR: f64 = 6.0;
+    const KEEP: f64 = 0.9;
+    const LONG: f64 = 2.5;
+    const LEAST: f64 = 0.8;
+    const MOST: f64 = 1.5;
+
+    /// What brings the average back to one, for the next move of `game` (the
+    /// hashes of the positions before). In another game, or in a position set
+    /// up without one, nothing is known.
+    #[cold]
+    fn factor(&mut self, game: &[u64]) -> f64 {
+        if game.get(self.plies) != Some(&self.hash) {
+            *self = Even::default();
+        }
+        ((Self::PRIOR + self.moves) / (Self::PRIOR + self.taken)).clamp(Self::LEAST, Self::MOST)
+    }
+
+    #[cold]
+    fn learn(&mut self, game: &[u64], hash: u64, share: f64) {
+        (self.plies, self.hash) = (game.len(), hash);
+        self.taken = self.taken * Self::KEEP + share.min(Self::LONG);
+        self.moves = self.moves * Self::KEEP + 1.0;
+    }
+}
+
 /// After at least `min_nodes`, a completed iteration ends the search if the
 /// best move has stayed the same over the last `iterations` iterations and
 /// the scores of those iterations and the one before lie within `margin`.
@@ -444,6 +491,9 @@ pub struct Worker {
     grace_ms: u64,
     /// From here on the search may end between two root moves.
     cut_ms: u64,
+    /// When an iteration first ended past the target, pondering or not.
+    due_ms: Option<u64>,
+    even: Even,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1069,6 +1119,8 @@ impl Worker {
             adrift: false,
             grace_ms: 0,
             cut_ms: u64::MAX,
+            due_ms: None,
+            even: Even::default(),
         }
     }
 
@@ -1081,6 +1133,7 @@ impl Worker {
         self.hist.corr.fill(0);
         self.plan = [[0; 64]; 2];
         self.awaited = 0;
+        self.even = Even::default();
     }
 
     pub fn forget_network(&mut self) {
@@ -1264,7 +1317,11 @@ impl Worker {
     /// milliseconds, those of pondering among them, are used up. A search that
     /// still ponders goes on, and remembers the answer.
     fn time_is_up(&mut self, target: f64) -> bool {
-        let up = self.spent_ms() as f64 >= target;
+        let spent = self.spent_ms();
+        let up = spent as f64 >= target;
+        if up {
+            self.due_ms.get_or_insert(spent);
+        }
         match &mut self.held {
             Some(held) => {
                 held.ready = up;
@@ -1272,6 +1329,19 @@ impl Worker {
             }
             None => up,
         }
+    }
+
+    /// The milliseconds that the search just ended would have taken on the
+    /// clock alone, with `cap` for its hard limit: pondering may have gone on
+    /// past them. None if it was not our own rules that ended it, but a guess
+    /// that was not played, a stop by the user or a limit of another kind.
+    fn own_time(&self, cap: u64) -> Option<u64> {
+        if self.held.is_some() {
+            return None;
+        }
+        let spent = self.spent_ms();
+        let own = self.due_ms.or((self.stopped && spent >= cap.min(self.cut_ms)).then_some(spent))?;
+        Some(own.min(cap))
     }
 
     /// The reply to `best` to expect: from its line, or else the hash table's.
@@ -2529,7 +2599,7 @@ impl Worker {
         }
         self.root_pv.clear();
         self.held = None;
-        (self.adrift, self.grace_ms, self.cut_ms) = (false, 0, u64::MAX);
+        (self.adrift, self.grace_ms, self.cut_ms, self.due_ms) = (false, 0, u64::MAX, None);
         self.wdl_men = limits.show_wdl.then(|| pos.occ().count_ones());
         self.castling_root = (limits.chess960 || pos.apart != 0).then_some(*pos);
         self.barred.clear();
@@ -2546,6 +2616,8 @@ impl Worker {
         }
 
         let (mut soft_ms, mut managed) = (u64::MAX, false);
+        // `f_k_even`: the correction, the target with it, and the hard limit.
+        let (mut even, mut aim, mut cap) = (1.0, 0.0, u64::MAX);
         self.hard_ms = u64::MAX;
         self.node_limit = limits.nodes.unwrap_or(u64::MAX);
         if main {
@@ -2584,6 +2656,14 @@ impl Worker {
                 }
                 (soft_ms, self.hard_ms, self.grace_ms) = limits.budget(pos.stm, men, share).unwrap();
                 managed = true;
+                if f_k_even() != 0 {
+                    even = self.even.factor(&self.keys);
+                    // A forced move tells nothing, nor does a target so short
+                    // that a millisecond is a tenth of it.
+                    if legal.len - self.barred.len() > 1 && soft_ms >= 10 {
+                        (aim, cap) = (soft_ms as f64 * even, self.hard_ms);
+                    }
+                }
                 if legal.len == 1 {
                     soft_ms = soft_ms.min(1);
                 }
@@ -2692,6 +2772,9 @@ impl Worker {
                     let mut scale = (tm_share() as f64 / 100.0 - frac)
                         * (tm_travel() as f64 / 1000.0)
                         * (hi - lo).max(3.0).sqrt();
+                    if f_k_even() != 0 {
+                        scale *= even;
+                    }
                     if f_k_worth() != 0 && !(80.0..=920.0).contains(&now) {
                         scale *= 0.5;
                     }
@@ -2744,6 +2827,12 @@ impl Worker {
         result.nodes = self.nodes;
         if main {
             result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));
+            if f_k_even() != 0
+                && aim > 0.0
+                && let Some(own) = self.own_time(cap)
+            {
+                self.even.learn(&self.keys, pos.hash, own as f64 / aim);
+            }
             if f_k_foreseen() != 0 {
                 self.awaited = 0;
                 if !result.ponder.is_none() {
@@ -2876,6 +2965,112 @@ mod period_tests {
                 assert_eq!(portion(start, 1, by_worth, by_chance), 1.0);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod even_tests {
+    use super::*;
+
+    /// The correction of a game brings what its searches take back to what they
+    /// aim for, one move does not swing it, and it keeps between its limits.
+    #[test]
+    fn the_average_comes_back_to_one() {
+        // How long the searches ask for, and what is left of the difference.
+        for (asks, left) in [(1.0, 0.0), (0.85, 0.07), (1.15, 0.06), (0.7, 0.15)] {
+            let (mut even, mut game) = (Even::default(), Vec::new());
+            for n in 0..60u64 {
+                let factor = even.factor(&game);
+                assert!(n > 0 || factor == 1.0);
+                if n >= 30 {
+                    assert!((asks * factor - 1.0).abs() <= left, "{asks}: {factor}");
+                }
+                even.learn(&game, 2 * n, asks);
+                game.extend([2 * n, 2 * n + 1]);
+            }
+        }
+        for (share, least, most) in [(0.0, 1.1, 1.2), (4.9, 0.8, 0.9)] {
+            let mut even = Even::default();
+            even.learn(&[], 7, share);
+            assert!((least..most).contains(&even.factor(&[7, 8])), "{share}");
+            let mut game = Vec::new();
+            for n in 0..100 {
+                even.learn(&game, n, share);
+                game.push(n);
+            }
+            assert!([Even::LEAST, Even::MOST].contains(&even.factor(&game)), "{share}");
+        }
+    }
+
+    /// Nothing is carried into another game, whether the app says that it is
+    /// one or not, nor into a position set up without its moves.
+    #[test]
+    fn another_game_starts_from_nothing() {
+        let learned = || {
+            let (mut even, mut game) = (Even::default(), vec![1, 2, 3]);
+            for n in 0..10 {
+                even.learn(&game, 100 + n, 0.5);
+                game.extend([100 + n, 200 + n]);
+            }
+            (even, game)
+        };
+        let (even, game) = learned();
+        assert!({ even }.factor(&game) > 1.2);
+        // A forced move, a move out of the app's book or a guess that was not
+        // played, none of which counted, does not end the game.
+        assert!({ even }.factor(&[&game[..], &[7, 8, 9, 10]].concat()) > 1.2);
+        let mut other = game.clone();
+        other[game.len() - 2] = 5;
+        for next in [&[][..], &[1], &game[..game.len() - 2], &other] {
+            let mut even = even;
+            assert_eq!(even.factor(next), 1.0, "{next:?}");
+            assert_eq!(even.factor(&game), 1.0);
+        }
+        crate::tests::init();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        w.even = even;
+        w.clear();
+        assert_eq!(w.even.factor(&game), 1.0);
+    }
+
+    /// A search counts for as long as it would have run on the clock alone.
+    #[test]
+    fn only_our_own_time_counts() {
+        crate::tests::init();
+        let search = |limits: Limits, hit: Option<u64>, stop: Option<u64>| {
+            let run = move || {
+                let mut w = Worker::new(0, Shared::new(1, 1));
+                let sh = w.sh.clone();
+                let after = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
+                std::thread::scope(|scope| {
+                    scope.spawn(|| {
+                        if let Some(ms) = hit {
+                            after(ms);
+                            *sh.hit.lock().unwrap() = Some(Instant::now());
+                        }
+                        if let Some(ms) = stop {
+                            after(ms);
+                            sh.stop.store(true, Relaxed);
+                        }
+                    });
+                    w.iterate(&Position::startpos(), &limits);
+                });
+                let cap = limits.budget(WHITE, 32, 1.0).unwrap().1;
+                (w.own_time(cap), w.spent_ms(), cap)
+            };
+            std::thread::Builder::new().stack_size(32 << 20).spawn(run).unwrap().join().unwrap()
+        };
+        let clock = |ms| Limits { time: [Some(ms); 2], silent: true, node_time: 1, ..Limits::default() };
+        let (own, spent, cap) = search(clock(60_000), None, None);
+        assert_eq!(own, Some(spent.min(cap)));
+        // Long enough pondered: the answer was ready, and what came later is free.
+        let (own, spent, _) = search(Limits { ponder: true, ..clock(20_000) }, Some(100), None);
+        assert!(own.is_some_and(|own| own < spent), "{own:?} {spent}");
+        // Another move was played than the one pondered on.
+        assert_eq!(search(Limits { ponder: true, ..clock(20_000) }, None, Some(50)).0, None);
+        // The user wants the move now, or the depth is reached.
+        assert_eq!(search(clock(1 << 40), None, Some(50)).0, None);
+        assert_eq!(search(Limits { depth: Some(3), ..clock(1 << 40) }, None, None).0, None);
     }
 }
 

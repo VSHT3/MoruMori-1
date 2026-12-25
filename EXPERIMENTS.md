@@ -163,6 +163,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A second result for each position in the hash table (`exp/long-think-beside`) | `exp/long-think-count` | rejected |
 | Kept results against new searches of the same node | `exp/long-think-count` | measured |
 | What moves with the length of a search, and whether it hurts (2026-12-25) | `exp/long-drift-count`, `exp/fresh-tables`, `f_fresh` | measured |
+| A null-move cut checked only where a squeeze is possible (`rules/null-own`) | `rules/null-own-w`, `f_null_check` | open |
 | The first candidate for 0.3.1 as a whole (2026-12-23) |  | inconclusive |
 | Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`) | `exp/v4-own-AB`, `exp/v4-own-AB2`, `exp/v4-own-A2` | rejected |
 | A quiet hash move tried first in quiescence (`exp/v4-own-C`) |  | rejected |
@@ -903,6 +904,70 @@ marked *uncertain*.
   found, and nothing repaired.
 - Code: `exp/long-drift-count`; `exp/fresh-tables` (`f_fresh`, off) empties the
   tables before every move, to ask the same question in games.
+
+### A null-move cut checked only where a squeeze is possible (`rules/null-own`)
+
+- Date: 2026-12-25. Damián's agent (NullAuthor), who had not seen the present
+  check. One thread, the bundled network.
+- Question: when is a cut by the null move wrong, above all in zugzwang, and
+  which check is worth its nodes? Today a cut from depth 14 on is searched again
+  at the reduced depth, with null moves forbidden for a share of the plies below.
+- Counted: 122,794 null-move cuts in 51 games of self-play (20,000 to 200,000
+  nodes a move), each node searched at its own depth without a null move. Wrong:
+  0.50% of the cuts, by 30 centipawns or more 0.083%, squeezes of that size
+  0.006%. They get rarer and smaller with depth: depth 12 and more is 7% of the
+  cuts and holds 0.6% of the errors of 30 centipawns. Few moves that lose
+  nothing is the best single sign of a squeeze; blocked pawns say nothing.
+- The rule: the side to move has one piece beside its pawns, at most 12 moves
+  that lose nothing in an exchange (`nmp_few`), and no pawn move among them. Then
+  a move must beat beta too, at 75% of the depth (`nmp_look`), with this node cut
+  neither by a pass nor by its evaluation. If none does, the node is searched in
+  full. It asks at 3.6% of the right cuts and can reach at most 7% of the wrong
+  ones and 32% of the squeezes of 30 centipawns.
+- Checking a null-move cut by a real search is a known idea (Stockfish and
+  others; Incipit also looks at the lone piece). When to ask, and how deep, comes
+  from our own positions.
+- Measured on 73 squeezes from our own searches (confirmed with 400,000 nodes a
+  side, no null move): is the squeezed node judged rightly, depth 3 to 20? The
+  same on `next/0.3.1-w` (`e300d6c`), where the cut is also kept in the hash table.
+
+  | | wrong of 1,314 | still wrong at depth 20, of 73 | nodes to depth 11, 1,613 positions | bench |
+  |---|---|---|---|---|
+  | main, today's check | 640 | 14 | 0 | 1389273 |
+  | main, this rule | **298** | 10 | +1.2 +/- 0.8% | 1378645 |
+  | main, no check | 753 | 38 | -0.03 +/- 0.06% | 1389451 |
+  | `-w`, today's check | 635 | 12 | 0 | 1438832 |
+  | `-w`, this rule | **308** | 10 | +1.5 +/- 0.9% | 1447166 |
+  | `-w`, no check | 729 | 36 | -0.09 +/- 0.12% | 1438827 |
+
+  The verdicts move by about 10 with what the process searched before.
+- One ply up nothing is gained: at the position before the squeezing move, depth 3
+  to 12, 322 of 720 wrong with the rule, 327 without a check, 329 with today's.
+- 57 puzzles, one move alone squeezing the other side: all solved within 500,000
+  nodes with the rule, with today's check and with none. 84 positions two to seven
+  plies earlier: the rule takes 1.17 [1.00, 1.36] times the nodes of no check.
+- Matches, main, 15,000 nodes a move: +1.4 [-2.3, +5.1] against no check (500
+  pairs from endings of our own games), +0.6 [-7.0, +8.2] against today's check (300
+  pairs, book v4). They show no more than that nothing large happens, and do not
+  charge for time. On `-w` no match was played.
+- The hash table on `-w`: a refused cut stores nothing. An accepted one stores the
+  pass's score, except in a possible squeeze, where the look, always deeper, has
+  left its own entry. Storing the pass's score there too gave the same verdicts
+  (303 against 308), but in 123,653 accepted cuts (the 73 squeezes as roots, depth
+  18) such an entry answered 1,045 times above the bar that a move had reached, and
+  30 times the check would have refused; in 500 endings (depth 13) 424 and 8 times
+  of 84,342.
+- Doubts: no gain in strength is shown, so no check at all remains defensible. The
+  73 were collected with a limit of 12 such moves, so they cannot prove that
+  limit; a harvest without one gave 12 squeezes, two of them above it, and there
+  the rule errs in 18 of 216 verdicts, no check in 81, today's in 69; limits of 15
+  and 20 were no better. Right and wrong come from our own deeper search. The Mac
+  was loaded, so speed was not measured.
+- What decides: a match of the rule against the check it replaces, 60+0.6, bounds
+  -10 to 0. If it passes, the same for no check (`f_null_check` 0, tune build
+  only) against the rule; the switch goes with the answer.
+- Verdict: open.
+- Code: `rules/null-own` on main, `rules/null-own-w` on `next/0.3.1-w`.
 
 ### The first candidate for 0.3.1 as a whole (2026-12-23)
 

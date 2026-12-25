@@ -280,6 +280,13 @@ params! {
     nmp_eval_div = 192, 80, 500, 16.0;
     nmp_margin_base = 136, 0, 400, 20.0;
     nmp_margin_depth = 23, 0, 60, 2.5;
+    // Not trusted by itself where the side has one piece beside its pawns and
+    // at most this many moves that lose nothing: then a move must beat beta
+    // too, at this percentage of the depth.
+    nmp_few = 12, 0, 30, 1.0;
+    nmp_look = 75, 20, 100, 5.0;
+    // Off, no null-move cut is checked at all.
+    f_null_check = 1, 0, 1;
     // ProbCut: a capture that beats beta by this much at reduced depth.
     probcut_depth = 4, 1, 8, 0.5;
     probcut_margin = 172, 40, 400, 14.0;

@@ -525,7 +525,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Where 0.3.1's evaluation lost its speed (`speed/eval-031`) |  | adopted |
 | Search speed for 0.3.1: waiting for the hash table (`speed/search-031`) | `speed/search-031-rejected` | adopted |
 | The same search tree once more, with pawn pairs and the new search (`speed/two`) |  | adopted |
-| One Windows file with the AVX2 and the AVX-512 build in it (`speed/three`, `scripts/both.py`) |  | open |
+| One Windows file with the AVX2 and the AVX-512 build in it (`speed/three`, `scripts/both.py`) |  | adopted |
 | The network's rows asked for sooner, and work put off (`speed/three`) |  | open |
 | NEON output layer and hash prefetch on ARM |  | adopted |
 | Fused accumulator update and output layer |  | adopted |
@@ -8179,23 +8179,39 @@ node count unchanged unless noted.
 
 - Date: 2026-12-25. SpeedThree, Alex's side.
 - Why: a rating list plays one file on all its machines, and that was the AVX2
-  one. The kernels for AVX-512 are worth 14 to 22% there ("AVX-512 kernels";
-  Windows 1.22) on AMD from Zen 4, Intel Ice Lake to Rocket Lake and newer
-  Xeons, and no list ever ran them.
+  one. The kernels for AVX-512 (AMD from Zen 4, Intel Ice Lake to Rocket Lake,
+  Xeon from 2021) lay in a second file that no list ever ran.
 - What: the engine compiled twice as a library, linked behind a `main` that
-  asks the processor. One network for both: 20.7 MB against 20.3 MB. Whole
+  asks the processor and calls one of the two. One process, nothing unpacked,
+  nothing written. One network for both: 19.2 MB against 18.9 MB. Whole
   engines, because the rows lie in memory in the order the kernels want.
-- Measured: bench 1389273 on an emulated Haswell and an emulated Ice Lake,
-  AVX-512 instructions on the second alone, also built with a profile of both.
-  Refuses Nehalem, Sandy and Ivy Bridge in one line. The AVX2 half against the
-  AVX2 build: cycles -0.2 +/- 0.4% (nimue, slow cores). The AVX-512 half
-  against the AVX-512 build: 0.7% more instructions, start-up included.
-- Forecast, not measured: nothing on processors without AVX-512; on those with
-  it the 14 to 22% above, at 1.65 or 0.93 Elo a percent +13 to +36.
-- Not done: the Windows workflow has not run with it; the AVX-512 half has not
-  run on a real processor.
-- Verdict: open, until the workflow (`ccrl.yml`) has passed on the branch.
-- Code: `speed/three`, first commit.
+- Measured on eight windows-2022 runners with the ZIP of the workflow (run
+  51692695578), beside the two files the old recipe makes from the same source
+  (0.3.1's), 24 and 40 rounds in turns, bench / long searches with 256 MB:
+
+  | Processor | Machines | One file against the AVX2 file | The AVX-512 file against it |
+  |---|---|---|---|
+  | EPYC 9V74 (Zen 4) | 2 | +12.5 / +11.1% | +10.9 / +9.6% |
+  | Xeon 8573C | 3 | +17.6 / +15.3% | +16.4 / +14.1% |
+  | Xeon 8370C (Ice Lake) | 1 | +24.0 / +21.0% | +23.6 / +22.0% |
+  | EPYC 7763, no AVX-512 | 2 | +0.5 / +0.2% | cannot run it |
+
+  Bench 1392113 everywhere. Each machine: one process, no child, the same few
+  system libraries as the old file, no file of its own on disk, ends within 26
+  ms of `quit`, nothing left when killed; Windows Defender finds nothing.
+- Emulated: bench and nine searches (two threads, new hash tables, several
+  lines, pondering, Chess960) on a Haswell and an Ice Lake; one polite line on
+  a Nehalem. In the Linux file every instruction of the wide kind stands in a
+  function of the AVX-512 half (disassembled).
+- Predicted +18% (+12 to +23) with AVX-512; Zen 4 stays just below that range.
+  Zen 5 was not measured.
+- Found on the way: five of 50 runs of the UCI tests failed on runners with
+  four threads (two tests of time and node limits); they now run one after the
+  other. Intel's emulator crashes in itself when a detached thread ends in a
+  static musl program, so the Linux file's helper threads play outside it.
+- Verdict: adopted for 0.3.1 on the release branch, not yet in `main`.
+- Code: `release/0.3.1-onefile` (Windows), `release/0.3.1-linux` a757175 (the
+  Linux file and the tests); all jobs passed in run 51702057255.
 
 ### The network's rows asked for sooner, and work put off (`speed/three`)
 

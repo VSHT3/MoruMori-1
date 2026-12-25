@@ -306,7 +306,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | How a period of 40 moves is shared out (2026-12-23) | `time/share-and-range`, `time/period` | rejected |
 | `f_stop_rule`: when to stop, measured move by move | `exp/stop-rule` | rejected |
 | The clock priced in Elo (2026-12-24) | `f_k_late`, `f_k_worth` | rejected |
-| 0.3.1 leaves a fifth of its clock, and two ways to spend it (`time/travel`, `f_k_even`, `f_k_plan`, 2026-12-25) |  | open |
+| 0.3.1 leaves a fifth of its clock, and two ways to spend it (`time/travel`, `f_k_even`, `f_k_plan`, 2026-12-25) | `time/plan` | open |
 | 40 moves in 15 minutes ran dry before the control (2026-12-22) | `rc/0.3.0` | adopted |
 | `f_tm_fall`: scale the soft limit by the fall of the score | `search/tunables`, `tune/long-clock`, `fix/own-rules` | rejected |
 | `tm_mtg` 65: more of each `movestogo` period early | `search/tunables` | rejected |
@@ -4433,8 +4433,14 @@ none is left there under its old name.
     place of 18. With `f_k_even` as well +5.0. The counts come from the games that
     the replay plays, so this flatters it; of earlier gains on paper a third to
     two thirds arrived.
-- Verdict: open. `f_k_plan` plays now, 20+0.2 real clock (run 51788683247, forecast +4),
-  and in the clock factorial at 10+0.1. `tm_travel` stays 740.
+- Match of `f_k_plan`: `time/plan` 4c9e256 against 63906a2, the same build with the switch
+  off, 20+0.2 real clock, Hash 64, book v5, all 3,360 games planned, run 51788683247:
+  **+6.0 +/- 5.0**, 764 wins, 706 losses, 1,890 draws, Ptnml [0, 272, 1079, 328, 1], LLR 2.55
+  of [0, 10], so no bound was reached; no losses on time. Forecast +4 (0 to +8). Left at the
+  end, median, won / drawn / lost: 5.9 / 2.0 / 0.9 s, without it 8.2 / 4.4 / 2.7; it uses 90%
+  of its clock, not 84%.
+- Verdict: open. `f_k_plan` is likely a gain at 20+0.2; it also plays in the clock factorial
+  at 10+0.1 and at 40 moves in 20 s, and needs 60+0.6 before it goes in. `tm_travel` stays 740.
 - To extend: a clock match with moves to go before any of this ships; and at 10+0.1
   the plan's least clock in the replay is 56 ms, so watch losses on time.
 

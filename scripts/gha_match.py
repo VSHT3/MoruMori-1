@@ -4,7 +4,7 @@
   scripts/gha_match.py dispatch --name NAME --new REF --base REF \
       --new-bench N --base-bench N [--new-net URL|FILE|-] [--base-net ...] \
       [--tc 60+0.6] [--hash 256] [--shards 20] [--pairs 50] [--seed S] [--equal-nodes] \
-      [--threads 1] [--real-clock] [--rate games|bench]
+      [--threads 1] [--real-clock] [--rate games|bench] [--book MoruMori-v4]
   scripts/gha_match.py combine RUN_ID [RUN_ID ...] [--elo0 0 --elo1 20]
   scripts/gha_match.py watch RUN_ID [--elo0 0 --elo1 20] [--dry-run]
   scripts/gha_match.py stats LL LD DD+WL WD WW [--elo0 0 --elo1 20]
@@ -26,7 +26,9 @@ plays on the wall clock, without NodeTime and with nothing else running
 beside the games: for changes of the time management, and for several threads, because the node clock adds up the
 nodes of all threads and cannot see how they shared the processor. --rate
 says how the new side's node rate is measured: `games` (the default) by
-speed-ratio, `bench` by its own bench, as before 2026-12-24. combine downloads every shard's summary,
+speed-ratio, `bench` by its own bench, as before 2026-12-24. --book names another file of books/ (without
+.epd) at the ref the workflow runs from (--ref), and more pairs than that has lines are refused (on v4 there is a
+warning); two matches with one --seed on two books of one length play the same line numbers of each. combine downloads every shard's summary,
 adds the pentanomials and prints Elo, normalised Elo and the SPRT LLR as
 fastchess computes them (model=normalized, alpha = beta = 0.05). stats does
 the same for counts given on the command line, in fastchess's Ptnml(0-2)
@@ -35,7 +37,7 @@ order: from the first engine's view, pairs scoring 0, 0.5, 1, 1.5, 2.
 watch is the sequential test over a running match: the shards publish their
 log at every tenth of their games, watch adds the finished pairs up, and as
 soon as the LLR leaves (-2.94, 2.94) it cancels the run and combines what is
-there. Runs of different threads or clocks are never added up. If the bounds are never reached the match plays to its end, which is
+there. Runs of different threads, clocks or books are never added up. If the bounds are never reached the match plays to its end, which is
 the cap. tally does the sums for any set of fastchess logs, finished or not
 (the second lane stops itself with it). The Elo of a match that stopped early
 leans towards the verdict: use it for the decision, never publish it.
@@ -63,6 +65,7 @@ import threading
 import time
 
 WORKFLOW = "match.yml"
+BOOK = "MoruMori-v4"
 NET_RELEASE = "nets-test"
 CLOCK_MS = 6000  # a side's clock in speed_ratio: three seats a board take under two minutes
 GAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "speed_games.txt")
@@ -275,6 +278,7 @@ def summarize(a):
         "name": a.name, "run_id": a.run_id, "shard": a.shard, "shards": a.shards,
         "pairs_requested": a.pairs, "opening_start": a.start, "seed": a.seed, "tc": a.tc, "hash": a.hash,
         "threads": a.threads, "clock": a.clock,
+        "book": a.book, "book_sha256": a.book_sha256,
         "new": {"ref": a.new_ref, "sha": a.new_sha, "net": a.new_net, "bench": a.new_bench,
                 "nps": a.new_nps, "node_time": a.new_rate},
         "base": {"ref": a.base_ref, "sha": a.base_sha, "net": a.base_net, "bench": a.base_bench,
@@ -526,13 +530,25 @@ def plan_of(title):
     return int(m[3]), int(m[4]), int(m[1] or 1), "real" if m[2] else "node"
 
 
-def kind(threads, clock):
-    return f"{threads} thread{'s' if threads > 1 else ''}, {clock} clock"
+def book_of(title):
+    """The book of a run, from its title; the default is not named."""
+    m = re.search(r" vs \S+ book (\S+) ", title)
+    return m[1] if m else BOOK
+
+
+def kind(threads, clock, book):
+    return f"{threads} thread{'s' if threads > 1 else ''}, {clock} clock, book {book}"
 
 
 def dispatch(a):
     if a.real_clock and a.equal_nodes:
         sys.exit("--equal-nodes needs the node clock")
+    book = os.path.join("books", a.book + ".epd")  # as this checkout has it; the run takes that of --ref
+    if os.path.exists(book) and a.shards * a.pairs > (lines := sum(1 for _ in open(book))):
+        over = f"{a.shards * a.pairs} pairs > {lines} lines of {a.book}: openings would repeat"
+        if a.book != BOOK:
+            sys.exit(over)
+        print(f"warning: {over}", file=sys.stderr)
     nets = {}
     for side in ("new", "base"):
         net = getattr(a, f"{side}_net")
@@ -541,8 +557,6 @@ def dispatch(a):
                 sys.exit(f"--{side}-net: {net} is neither -, an https URL nor a file")
             net = publish_net(net)
         nets[side] = net
-    if a.shards * a.pairs > 8192:
-        print(f"warning: {a.shards * a.pairs} pairs > 8192 book lines; openings will repeat", file=sys.stderr)
     fields = {
         "name": a.name, "new_ref": pin(a.new), "base_ref": pin(a.base), "new_net": nets["new"], "base_net": nets["base"],
         "new_bench": a.new_bench, "base_bench": a.base_bench, "tc": a.tc, "hash": a.hash,
@@ -555,6 +569,8 @@ def dispatch(a):
         fields["clock"] = "real"
     if a.rate != "games":
         fields["rate"] = a.rate
+    if a.book != BOOK:
+        fields["book"] = a.book
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
     cmd = ["workflow", "run", WORKFLOW]
     if a.ref:
@@ -623,11 +639,11 @@ def watch(a):
 
 
 def combine(a):
-    shards, cap, cancelled, kinds = [], 0, False, {}
+    shards, cap, cancelled, kinds, books = [], 0, False, {}, {}
     for run in a.run_ids:
         info = json.loads(gh("run", "view", str(run), "--json", "displayTitle,conclusion"))
         planned, pairs, threads, clock = plan_of(info["displayTitle"])
-        kinds.setdefault(kind(threads, clock), f"run {run}")
+        kinds.setdefault(kind(threads, clock, book_of(info["displayTitle"])), f"run {run}")
         cap += planned * pairs
         cancelled |= info["conclusion"] == "cancelled"
         with tempfile.TemporaryDirectory() as tmp:
@@ -637,8 +653,11 @@ def combine(a):
                 if os.path.exists(summary):
                     shards.append(json.load(open(summary)))
                     # Shards from before there was a choice do not say.
-                    how = kind(shards[-1].get("threads", 1), shards[-1].get("clock", "node"))
-                    kinds.setdefault(how, f"run {run} {os.path.basename(os.path.dirname(log))}")
+                    how = kind(shards[-1].get("threads", 1), shards[-1].get("clock", "node"), shards[-1].get("book", BOOK))
+                    where = f"run {run} {os.path.basename(os.path.dirname(log))}"
+                    kinds.setdefault(how, where)
+                    if shards[-1].get("book_sha256"):  # one name, but maybe not one file on every branch
+                        books.setdefault(shards[-1]["book_sha256"], where)
                     continue
                 ptnml, w, l, d, forfeits = tally([log])  # cancelled while it played
                 if w + l + d:
@@ -647,6 +666,9 @@ def combine(a):
     if len(kinds) > 1:
         sys.exit("not added up, these are different matches: "
                  + "; ".join(f"{how} ({where})" for how, where in kinds.items()))
+    if len(books) > 1:
+        sys.exit("not added up, the book was not the same file: "
+                 + "; ".join(f"SHA-256 {sha[:12]} ({where})" for sha, where in books.items()))
     if not shards:
         sys.exit("no games found")
     whole = [s for s in shards if "new" in s]
@@ -654,7 +676,8 @@ def combine(a):
         first = whole[0]
         print(f"{first['name']}: new {first['new']['ref']} ({first['new']['sha'][:10]}, net {first['new']['net']}) vs "
               f"base {first['base']['ref']} ({first['base']['sha'][:10]}, net {first['base']['net']}), "
-              f"{clock} clock {first['tc']}, Hash {first['hash']}" + (f", {threads} threads" if threads > 1 else ""))
+              f"{clock} clock {first['tc']}, Hash {first['hash']}" + (f", {threads} threads" if threads > 1 else "")
+              + (f", book {first['book']}" if first.get("book", BOOK) != BOOK else ""))
     else:
         print(info["displayTitle"])
     ptnml = [sum(s["ptnml"][i] for s in shards) for i in range(5)]
@@ -700,6 +723,7 @@ def main():
     d.add_argument("--real-clock", action="store_true", help="the wall clock instead of the node clock")
     d.add_argument("--rate", choices=("games", "bench"), default="games",
                    help="how the new side's NodeTime is measured: speed-ratio on positions from games, or its bench")
+    d.add_argument("--book", default=BOOK, help="a file of books/ at --ref, without .epd")
     d.set_defaults(func=dispatch)
 
     c = sub.add_parser("combine", help="combine the shards of one or more runs")
@@ -759,6 +783,8 @@ def main():
     z.add_argument("--threads", type=int, default=1)
     z.add_argument("--clock", choices=("node", "real"), default="node")
     z.add_argument("--rate", choices=("games", "bench", "equal", "none"), default="bench")
+    z.add_argument("--book", default=BOOK)
+    z.add_argument("--book-sha256", default="")
     z.set_defaults(func=summarize)
 
     a = p.parse_args()

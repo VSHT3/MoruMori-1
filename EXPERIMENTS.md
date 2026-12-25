@@ -481,6 +481,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Node clock (UCI `NodeTime`) |  | adopted |
 | Round-robin opening rotation |  | adopted |
 | Does book v4 reward the wrong changes?, 2026-12-24 |  | measured |
+| Do v4's openings far from level tell less again? (book v5, 2026-12-25) |  | adopted |
 | SPRT bounds, adjudication, core affinity, book size |  | adopted |
 | Rating-limited Stockfish as a scale (`scripts/strength.sh`) |  | rejected |
 | Clock length of strength matches |  | adopted |
@@ -7428,6 +7429,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | Where the last 41 Elo to the top five sit: our costly mistakes searched again | 0.058 [0.050, 0.066] points a game; about 60% of the excess are moves that 64 times the nodes do not mend | a diagnosis |
 | Opening book v4: one side leads by 40-75 cp | the same gap measured nElo 234 on v4, 204 on v1, 167 on v3 | adopted (`sprt.sh` default) |
 | Does book v4 reward the wrong changes? (131 finished matches, 176,246 pairs, by the opening's distance from level) | openings under 50 cp show 0.94 +/- 0.11 of a match's gain, normalised 1.01 +/- 0.11; those over 95 cp tell the least | measurement: v4 stays |
+| Do v4's openings far from level tell less again? (book v5 is v4 without them; 52,331 new pairs) | the 1,840 openings 95 cp or more from level carry 0.58 of the average information per game (90% range 0.42 to 0.76), p = 0.0002 | adopted: v5 may be asked for, v4 stays the default |
 | Fixed-node gains on the clock | search gains vanish with depth; network gains keep about two thirds | adopted as a rule |
 | Node clock (`NodeTime`) | deterministic under load; charges a slower build | adopted |
 | Error by kind of position (tree lab) | 0.2.6: game 25, beside 50, tree quiet 80, tree capture 479 | a diagnosis; does not predict Elo |
@@ -7782,7 +7784,50 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   on GitHub).
 - **To extend:** v4 without its 1,840 openings over 95 cp. By this table that
   saves about 6% of the games, 12% at 60+0.6. The bands were looked at before
-  the cut was chosen, so expect less.
+  the cut was chosen, so expect less. Done: this is book v5, tried on new games
+  in the next record.
+
+### Do v4's openings far from level tell less again? (book v5, 2026-12-25)
+
+- **What was asked:** book v5 is v4 without the 1,840 openings (22%) that a
+  200,000-node search of ours puts 95 cp or more from level; the other 6,352
+  lines are unchanged. That cut was chosen after looking at 131 matches (the
+  record above), so those matches cannot prove it. One question to new games:
+  do the far openings again carry less information per game than the average
+  opening of v4?
+- **The rule, fixed before any of these games was read:**
+  - Games: everything of our own on v4 that finished between 24 December, 14:20
+    and 25 December, 08:00 UTC. Left out were matches of under 400 pairs, with
+    over 1% time losses or more than 100 Elo apart. The script and the list of
+    levels were frozen by checksum.
+  - Statistic: R, the information per game of the far openings divided by the
+    average of v4 (the square of what a change moves a pair's result, over the
+    variance of that result). p is the share of 100,000 random draws of 1,840
+    openings that lie as low. Openings are drawn, not pairs, so pairs on one
+    opening stay together.
+  - Yes if p is under 0.05. No if not yes and the games rule out R = 0.82, the
+    value of the old matches. Otherwise "cannot tell". No games are added later.
+- **Measured:** 52,331 pairs, 11,688 of them on far openings: 45 matches with
+  36,230 pairs and two stages of a factorial with 16,101 pairs.
+- **Result: yes.** **R = 0.58, 90% range 0.42 to 0.76, p = 0.0002.** The matches
+  show it alone (z = -3.1); the two stages lean the same way, too weakly to say
+  it alone (-1.4 and -0.8).
+- **What it is worth:** a game on v5 says about **12% more** than one on v4 (7 to
+  17%, 90% range), so about a tenth fewer games for the same certainty. Reckoned
+  from R, not played: no match on v5 has been set beside one on v4.
+- **How far to trust it:** if the old value 0.82 is the true one, this check would
+  have said yes in 40% of cases, and 5% if there were nothing. A check that says
+  yes at such odds tends to overstate the size. By the old value the gain is 5%,
+  so expect the lower end of the range rather than the upper.
+- **What changes with the book:** Elo figures of v4 and v5 do not compare, the
+  same gap reads larger on v5 (5 to 10%, reckoned). The price of speed was
+  measured on v4 only.
+- **Verdict:** adopted as a choice: `OPENINGS=v5`, and `--book MoruMori-v5` for
+  matches, tunes and factorials on GitHub Actions. No default changes.
+  When to use which: `docs/testing.md`, "v4 or v5".
+- **Code:** `books/MoruMori-v5.epd`, `scripts/openings.sh`, `tools/book-v5-now`.
+- **To extend:** the price of speed on v5: `main` at half its node rate against
+  itself, as was done for v4.
 
 ### SPRT bounds, adjudication, core affinity, book size
 

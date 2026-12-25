@@ -12,9 +12,10 @@ async function request(name) {
 }
 
 /**
- * Resolves to { run, net(i), layout(i), links(i), games }: run.json; the network
+ * Resolves to { run, net(i), layout(i), links(i), games, results }: run.json; the network
  * of snapshot i, ready for evaluate(); its stars' places as in a layout.bin; the
- * star pairs of its links; games.json. Tells `onProgress` how much is there, 0..1.
+ * star pairs of its links; games.json; and `results`, how each game the network
+ * was trained on ended, two bits a game, lowest first. Tells `onProgress` how much is there, 0..1.
  */
 export async function loadTraining(onProgress = () => {}) {
   const [run, games] = await Promise.all(['run.json', 'games.json'].map(async (name) => (await request(name)).json()));
@@ -24,10 +25,10 @@ export async function loadTraining(onProgress = () => {}) {
   const starts = [0];
   for (const { links } of snapshots) starts.push(starts.at(-1) + 2 * links);
 
-  const sizes = { 'nets.bin': bytes * snapshots.length, 'places.bin': 16 * hidden * snapshots.length, 'links.bin': 2 * starts.at(-1) };
+  const sizes = { 'nets.bin': bytes * snapshots.length, 'places.bin': 16 * hidden * snapshots.length, 'links.bin': 2 * starts.at(-1), 'results.bin': Math.ceil(run.data.games / 4) };
   const whole = Object.values(sizes).reduce((a, b) => a + b, 0);
   let there = 0;
-  const [nets, places, links] = await Promise.all(Object.entries(sizes).map(async ([name, size]) => {
+  const [nets, places, links, results] = await Promise.all(Object.entries(sizes).map(async ([name, size]) => {
     const file = new Uint8Array(size);
     const reader = (await request(name)).body.getReader();
     let at = 0;
@@ -46,6 +47,7 @@ export async function loadTraining(onProgress = () => {}) {
   return {
     run,
     games,
+    results: new Uint8Array(results),
     net: (i) => (parsed[i] ??= parseNet(nets.slice(snapshots[i].offset, snapshots[i].offset + bytes))),
     layout: (i) => new Float32Array(places, 16 * hidden * i, 4 * hidden),
     links: (i) => new Uint16Array(links, 2 * starts[i], starts[i + 1] - starts[i]),

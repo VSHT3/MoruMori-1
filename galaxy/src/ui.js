@@ -254,26 +254,16 @@ export class Interface {
 
   // ---- What follows the picture ----
 
+  /** The score in pawns; null hides the number and keeps its place. */
   score(value) {
-    const text = signed(value);
+    const text = value === null ? null : signed(value);
     if (text === this.scoreText) return;
     this.scoreText = text;
+    part('score').style.visibility = text === null ? 'hidden' : '';
+    if (text === null) return;
     // A blank where the sign would be; the number font gives every character the same width.
     part('score').textContent = text.padStart(5);
     part('score').setAttribute('aria-label', `${text} pawns, from White's side`);
-  }
-
-  /** One quiet word in the picture: its right edge at x, its middle at y, `light` 0..1; null hides it. */
-  word(text, at, light = 1) {
-    const word = part('word');
-    const key = text === null ? null : `${text}|${at.x.toFixed(1)}|${at.y.toFixed(1)}|${light.toFixed(3)}`;
-    if (key === this.wordKey) return;
-    this.wordKey = key;
-    word.hidden = text === null;
-    if (text === null) return;
-    this.#text('word', text);
-    word.style.opacity = light.toFixed(3);
-    word.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px) translate(-100%, -50%)`;
   }
 
   /** The ring around a node, `wide` pixels from side to side; null hides it. */

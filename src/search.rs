@@ -5853,17 +5853,10 @@ impl Worker {
         }
         // At a node of the principal variation whose score is exact nothing cuts, so
         // nothing was taught: the best quiet earns what one that cuts does
-        // (`f_u4_line`), those that failed beside it are blamed (`f_u4_line_rest`).
-        if f_u4_line() | f_u4_line_rest() != 0 && pv_node && !testing && !hollow && raised > 0 && best_score < beta && !best_move.is_noisy() {
-            if f_u4_line() != 0 {
-                self.learn_quiet(pos, best_move, &at, lesson(depth, hist_mult(), hist_sub(), hist_max()));
-            }
-            if f_u4_line_rest() != 0 {
-                let malus = lesson(depth, malus_mult(), malus_sub(), malus_max());
-                for &q in &quiets[..n_quiets] {
-                    self.learn_quiet(pos, q, &at, -malus);
-                }
-            }
+        // (`f_u4_line`). Those that failed beside it are not blamed: the histories sank
+        // for it, and at equal nodes the answers were worse (counted).
+        if f_u4_line() != 0 && pv_node && !testing && !hollow && raised > 0 && best_score < beta && !best_move.is_noisy() {
+            self.learn_quiet(pos, best_move, &at, lesson(depth, hist_mult(), hist_sub(), hist_max()));
         }
         if best_score >= beta {
             self.stack[s].cutoffs += 1;

@@ -3460,7 +3460,7 @@ impl Worker {
         // that passed their first look and failed the second.
         let mut closest = (alpha - 30, Move::NONE);
         let mut near_misses = 0u64;
-        // The best evaluation after a late move so far (`f_d3_best_yet`).
+        // The best evaluation after a late move so far (`f_d3_beside_best`).
         let mut best_after = -INF;
         // A move was refuted by the third reply or a later one (`f_d3_hard_won`).
         let mut hard_won = false;
@@ -3966,10 +3966,9 @@ impl Worker {
                     kind = self.kind_of_move(pos, &next, mv, &at, hist, &picker);
                     spared -= self.looks.shift(place, kind);
                 }
-                if f_d3_best_yet() | f_d3_behind_best() != 0 && stands > -INF {
+                if f_d3_beside_best() != 0 && stands > -INF {
                     if best_after > -INF {
-                        spared -= PLY * f_d3_best_yet() * (stands > best_after) as i32;
-                        spared += PLY * f_d3_behind_best() * (stands < best_after - 90) as i32;
+                        spared += PLY * (stands < best_after - 90) as i32 - PLY / 2 * (stands > best_after) as i32;
                     }
                     best_after = best_after.max(stands);
                 }
@@ -3993,7 +3992,10 @@ impl Worker {
                     spared += PLY;
                 }
                 if f_d3_far_out() != 0 {
-                    spared += PLY / 2 * ((3..=10).contains(&ply) as i32 - (ply >= 16) as i32);
+                    spared += PLY / 4 * (3..=10).contains(&ply) as i32 - PLY / 2 * (ply >= 16) as i32;
+                }
+                if f_d3_raised() != 0 && raised > 0 {
+                    spared += PLY;
                 }
                 if f_d3_tilt() != 0 {
                     spared += (new_depth - 7).clamp(-4, 4) * PLY / 8;

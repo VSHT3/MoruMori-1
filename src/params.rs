@@ -1096,43 +1096,47 @@ params! {
     f_r2_mated_beta = 0, 0, 1;
     // ----- Where depth goes -----
     // Counted in our own games at 300,000 nodes a move: first looks drawn by lot and
-    // asked again in a copy of the process, 280,000 late ones that had failed, half
-    // of them at full depth and half one ply deeper, and 90,000 first moves one or
-    // two plies deeper. "Pays 0.6" means that more depth turns 0.6 times as many
-    // answers for the same nodes as in other looks at the same kind of node, with
-    // the same depth left and spared as much. The first figure is for the full
-    // depth, the second for one ply; 95% ranges are a factor of 1.2 to 1.5 each way.
-    // A late move after which our evaluation is better than after any late move
-    // before it gets a ply back: pays 1.7 and 1.3.
-    f_d3_best_yet = 0, 0, 1;
-    // The other half: 90 or more below the best of those before it, a ply less.
-    // Pays 0.3 and 0.6, and it is every second late look.
-    f_d3_behind_best = 0, 0, 1;
+    // asked again in a copy of the process, 230,000 late ones that had failed at full
+    // depth, 860,000 one ply deeper, and 125,000 first moves one or two plies deeper.
+    // "Pays 0.6" means that more depth turns 0.6 times as many answers for the same
+    // nodes as in other looks at the same kind of node, with the same depth left and
+    // spared as much. The first figure is for the full depth, the second for one ply;
+    // 95% ranges are a factor of 1.2 to 1.4 each way for the first and 1.1 to 1.25
+    // for the second, taking the looks as independent.
+    // Late moves by our evaluation after them, held against the best of the late moves
+    // before them: 90 or more below it a ply less (every second late look; pays 0.4
+    // and 0.55), better than it half a ply back (pays 1.7 and 1.2).
+    f_d3_beside_best = 0, 0, 1;
     // A late move after which our evaluation is more than 100 below alpha gets a ply
-    // less, on top of what the distance takes off: one ply pays 0.23. Half of all
+    // less, on top of what the distance takes off: one ply pays 0.16. Half of all
     // late looks are such.
     f_d3_far_below = 0, 0, 1;
     // The first late move of a node gets a ply back: it is the next in line if the
-    // first move fails. Pays 1.7 and 1.9; from the third move on nothing of it is left.
+    // first move fails. Pays 1.7 and 1.8, the one after it 1.2.
     f_d3_next_in_line = 0, 0, 1;
     // Where no cut was expected and an earlier late move was refuted only by the third
     // reply or a later one, the rest get a ply back: the opponent's answers are hard
-    // to find here. Pays 2.4 and 1.6 to 2.6.
+    // to find here. Pays 2.7 and 2.5.
     f_d3_hard_won = 0, 0, 1;
     // Where no cut was expected but their move here stood third or later in its
-    // list, late moves get a ply back: the place was not foreseen. Pays 2.7 and 2.6.
+    // list, late moves get a ply back: the place was not foreseen. Pays 2.7 and 2.5.
     f_d3_late_guest = 0, 0, 1;
     // The mark of a former principal variation gives late moves too much depth: a
     // ply less off the variation, unless their move here stood third or later. Pays
-    // 0.3 and 0.6, no better counting only answers that moved the root score, and
-    // takes a quarter of the nodes of late looks.
+    // 0.3 and 0.6 (0.4 and 0.8 by answers that moved the root score), and takes a
+    // quarter of the nodes of late looks.
     f_d3_worn_mark = 0, 0, 1;
-    // Late moves three to ten plies from the root get half a ply less (pay 0.6 and
-    // 0.7), from the sixteenth on half a ply more (pay 1.5 and 1.4).
+    // Late moves three to ten plies from the root get a quarter ply less (pay 0.6 and
+    // 0.85), from the sixteenth on half a ply more (pay 1.5 and 1.5).
     f_d3_far_out = 0, 0, 1;
+    // Once a move has raised alpha on the principal variation, the later ones get a ply
+    // less: pay 0.55 and 0.43. (Known in public engines, which take depth off after a
+    // new best move there. A ply for each such move read -3.5 +/- 5.0 in our search
+    // of 16 December.)
+    f_d3_raised = 0, 0, 1;
     // Late looks near the leaves up to half a ply deeper, those with more than
     // seven plies left up to half a ply shallower: a root score that moves for it
-    // costs some twenty times the nodes at ten plies that it costs at four.
+    // costs fifteen to twenty times the nodes at ten plies that it costs at four.
     f_d3_tilt = 0, 0, 1;
     // After a late quiet of our own that was spared two plies, and while the evaluation
     // does not rise, late moves get half a ply less: pay 0.6 and 0.5.
@@ -1144,16 +1148,16 @@ params! {
     // moves past the tenth in 0.1%.
     f_d3_rivals = 0, 0, 1;
     // The first move gets half a ply more where the table's entry is four plies
-    // shallower or more: two plies pay 1.3 to 1.4, one 1.2 to 1.5. (Known in public
-    // engines the other way round: less depth for a node with so old an entry.)
+    // shallower or more: two plies pay 1.4, one 1.5. (Known in public engines the
+    // other way round: less depth for a node with so old an entry.)
     f_d3_old_answer = 0, 0, 1;
     // The first move by the sum that would spare a late move depth: half a ply more
-    // where it speaks against the move, for such a cut is refuted two plies deeper
-    // twice as often for the same nodes (one ply says the same), and to pay for it a
-    // quarter less where the sum speaks for the move by more than a ply (0.5).
+    // where it speaks against the move, for more depth refutes such a cut 1.8 times as
+    // often for the same nodes, and to pay for it a quarter less where the sum
+    // speaks for the move by more than a ply (0.55).
     f_d3_against_odds = 0, 0, 1;
     // A late move that has worked in this iteration at another node of the same ply
-    // gets half a ply back (pays 1.3 and 1.4), one that has failed there three
+    // gets half a ply back (pays 1.3 and 1.5), one that has failed there three
     // times and never worked half a ply less (pays 0.8).
     f_d3_cousins = 0, 0, 1;
 }

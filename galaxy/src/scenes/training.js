@@ -1,7 +1,7 @@
 // The scene Training. The network of the page goes out. One game is played in
 // the dark, then there are as many points of light as games the small network was
 // trained on. Their light falls into the empty middle, and there that network
-// comes to be, snapshot by snapshot of a real training run. Then the 38 times
+// comes to be, snapshot by snapshot of a real training run. Then the 36 times
 // as many positions of today's network, and that one itself.
 //
 // First a show that follows PLAN, then the visitor is free to scrub, orbit and
@@ -14,7 +14,7 @@ import { calibrate, evaluate, signal } from '../net.js';
 import { LOBE, edgeBlocks, nodeIds, placeNodes } from '../scene.js';
 import { loadTraining } from '../training/data.js';
 
-const TODAY = 7.6e9; // positions the network of today was trained on (docs/threats-v2.md)
+const TODAY = 7.17e9; // positions the network of today was trained on (docs/threats-v2.md)
 
 // Seconds, those of the show from its start.
 const PLAN = {
@@ -39,7 +39,7 @@ const PLAN = {
   order: 5, // the slow swell while the clusters part
   dry: [41.5, 44], // no more light falls
   again: [45.6, 50.6], // the camera draws back once more
-  wider: [46.2, 50.4], // the light runs out over 38 times the field
+  wider: [46.2, 50.4], // the light runs out over 36 times the field
   collapse: [50.4, 55.2], // everything falls in
   home: [50.8, 56.6], // the camera comes back
   today: 54.2, // the small network turns into today's
@@ -267,11 +267,11 @@ export class TrainingScene {
 
   get about() {
     const { hidden, data } = this.#data.run;
-    const small = `From their positions a small network of ${hidden} stars a side is trained. Today's network was trained on 7.6 billion positions`;
+    const small = `From their positions a small network of ${hidden} stars a side is trained. Today's network was trained on 7.17 billion positions`;
     const examples = 'The boards you can read are examples.';
     // Where points are left out, none stands for one game.
     if (this.#field.step > 1) return `MoruMori-1 played ${whole(data.games)} games against itself. ${small}. ${examples}`;
-    return `Each point is one game MoruMori-1 played against itself, ${whole(data.games)} in all: white if White won, violet if Black won, blue for a draw. ${small}: the field grows to 38 times its size, and there one point stands for about sixty games. ${examples}`;
+    return `Each point is one game MoruMori-1 played against itself, ${whole(data.games)} in all: white if White won, violet if Black won, blue for a draw. ${small}: the field grows to 36 times its size, and there one point stands for about sixty games. ${examples}`;
   }
 
   // ---- Loading ----

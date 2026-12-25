@@ -6,7 +6,7 @@
 # the noise of one such chain (scripts/gha_spsa.py explains). Start it with
 # `scripts/gha_spsa.py dispatch`.
 name: SPSA
-run-name: "spsa ${{ inputs.name }}: ${{ inputs.ref }} ${{ inputs.tc }} ${{ inputs.chains }}x${{ inputs.games }} r ${{ inputs.r_end }} steps x${{ inputs.c_scale }}"
+run-name: "spsa ${{ inputs.name }}: ${{ inputs.ref }}${{ inputs.book != 'MoruMori-v4' && format(' book {0}', inputs.book) || '' }} ${{ inputs.tc }} ${{ inputs.chains }}x${{ inputs.games }} r ${{ inputs.r_end }} steps x${{ inputs.c_scale }}"
 on:
   workflow_dispatch:
     inputs:
@@ -48,15 +48,19 @@ on:
       exclude:
         description: Constants left at their values (space-separated)
         required: false
-        default: "tm_soft tm_stability tm_nodes"
+        default: "tm_soft tm_share tm_travel"
       flip:
         description: "Play a factorial of the switches (f_*, 0 or 1, now 0) instead (scripts/factorial.py): chance that a switch differs between the sides"
         required: false
         default: ""
       switches:
-        description: "Factorial: further options, --on f_a,f_b --out-of-play f_c,f_d --real-clock"
+        description: "Factorial: further options, --on f_a,f_b --out-of-play f_c,f_d --real-clock --threads N"
         required: false
         default: ""
+      book:
+        description: Opening book, a file of books/ at the ref this workflow runs from, without .epd
+        required: false
+        default: MoruMori-v4
 permissions:
   contents: read
 defaults:
@@ -72,6 +76,10 @@ jobs:
     outputs:
       chains: ${{ steps.plan.outputs.chains }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: books
+          persist-credentials: false
       - id: plan
         env:
           CHAINS: ${{ inputs.chains }}
@@ -84,7 +92,11 @@ jobs:
           EXCLUDE: ${{ inputs.exclude }}
           FLIP: ${{ inputs.flip }}
           SWITCHES: ${{ inputs.switches }}
+          BOOK: ${{ inputs.book }}
         run: |
+          [[ $BOOK =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "book must be the name of a file in books/, without .epd"; exit 1; }
+          [[ -s books/$BOOK.epd ]] || { echo "there is no books/$BOOK.epd at the ref this workflow runs from"; exit 1; }
+          [[ $BOOK != *-frc-* ]] || { echo "the tuner plays standard chess: $BOOK is for Chess960"; exit 1; }
           [[ $CHAINS =~ ^[1-9][0-9]*$ && $CHAINS -le 256 ]] || { echo "chains must be 1..256"; exit 1; }
           [[ $GAMES =~ ^[1-9][0-9]*$ ]] || { echo "games must be a positive integer"; exit 1; }
           [[ $TC =~ ^[0-9.]+\+[0-9.]*[1-9][0-9.]*$ ]] || { echo "tc must be seconds+increment, increment > 0"; exit 1; }
@@ -94,7 +106,7 @@ jobs:
           [[ $MINUTES =~ ^[1-9][0-9]*$ && $MINUTES -le 340 ]] || { echo "minutes must be 1..340"; exit 1; }
           [[ $EXCLUDE =~ ^[a-z0-9_\ ]*$ ]] || { echo "exclude: names of constants only"; exit 1; }
           [[ -z $FLIP || $FLIP =~ ^(1|0?\.[0-9]+)$ ]] || { echo "flip must be above 0 and at most 1"; exit 1; }
-          [[ $SWITCHES =~ ^((--on|--out-of-play)\ [a-z0-9_,]+\ ?|--real-clock\ ?)*$ ]] || { echo "switches: --real-clock, --on or --out-of-play and names"; exit 1; }
+          [[ $SWITCHES =~ ^((--on|--out-of-play)\ [a-z0-9_,]+\ ?|--threads\ [1-9][0-9]*\ ?|--real-clock\ ?)*$ ]] || { echo "switches: --real-clock, --threads N, --on or --out-of-play and names"; exit 1; }
           echo "chains=$(seq -s, 0 $((CHAINS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
 
   chain:
@@ -116,8 +128,16 @@ jobs:
       EXCLUDE: ${{ inputs.exclude }}
       FLIP: ${{ inputs.flip }}
       SWITCHES: ${{ inputs.switches }}
+      BOOK: ${{ inputs.book }}
       OUT: ${{ github.workspace }}/out
     steps:
+      # The book comes from where the workflow runs, so that a ref from before
+      # the book can be tuned on it.
+      - uses: actions/checkout@v7
+        with:
+          path: lane
+          sparse-checkout: books
+          persist-credentials: false
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
@@ -156,13 +176,19 @@ jobs:
           cat "$RUNNER_TEMP/nps"
       - name: Chain
         run: |
-          export PATH="$HOME/fastchess:$PATH" OPENINGS=v4
+          export PATH="$HOME/fastchess:$PATH" OPENINGS="$GITHUB_WORKSPACE/lane/books/$BOOK.epd"
+          echo "book $BOOK, $(wc -l < "$OPENINGS") lines, SHA-256 $(sha256sum < "$OPENINGS" | cut -d' ' -f1)" | tee "$OUT/book.txt"
           cd src
           SEED=$(( ${{ github.run_id }} % 100000 * 1000 + CHAIN + 1 ))
           if [[ -n $FLIP ]]; then
             timeout -k 2m -s TERM "${MINUTES}m" python3 scripts/factorial.py run --engine target/tune/release/MoruMori-1 \
               --tc "$TC" --node-time "$RATE" --hash "$HASH_MB" --flip "$FLIP" --seed "$SEED" --cpus "0-$((NPROC - 1))" \
               --nice 0 --out "$OUT/factorial.jsonl" $SWITCHES 2>&1 | tee "$OUT/factorial.log" || true
+            # The time limit ends a chain and is no fault, but one that played no pair is:
+            # its file is missing or has the header alone.
+            lines=$(cat "$OUT/factorial.jsonl" 2>/dev/null | wc -l || true)
+            ((lines > 1)) || { echo "::error::chain $CHAIN played no pair: $(tail -1 "$OUT/factorial.log")"; exit 1; }
+            echo "$((lines - 1)) pairs"
             exit
           fi
           # spsa.py saves after every point and stops cleanly on TERM, so the
@@ -173,6 +199,8 @@ jobs:
             --state "$OUT/spsa.json" --pgn none --print-every 100 ${EXCLUDE:+--exclude $EXCLUDE} \
             2>&1 | tee "$OUT/spsa.log" || true
           python3 scripts/spsa.py --state "$OUT/spsa.json" --report | tee "$OUT/report.txt"
+          python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["points"] == 0)' "$OUT/spsa.json" ||
+            { echo "::error::chain $CHAIN played no game: $(tail -1 "$OUT/spsa.log")"; exit 1; }
       - uses: actions/upload-artifact@v7
         if: always()
         with:

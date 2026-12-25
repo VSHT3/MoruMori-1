@@ -555,11 +555,11 @@ fn search_is_deterministic() {
 #[cfg(feature = "tune")]
 #[test]
 fn answers_without_the_helpers() {
-    use crate::search::{Shared, Worker, go};
+    use crate::search::{self, Shared, go};
     use std::time::Instant;
     init();
     let sh = Shared::new(1, 2);
-    let mut workers: Vec<_> = (0..2).map(|id| Worker::new(id, sh.clone())).collect();
+    let mut workers = search::workers(&sh);
     let limits = Limits { movetime: Some(20), silent: true, ..Limits::default() };
     std::thread::Builder::new()
         .stack_size(32 << 20)

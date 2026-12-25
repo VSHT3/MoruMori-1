@@ -18,14 +18,22 @@ use crate::attacks::{
     between, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, piece_attacks, rook_attacks,
 };
 use crate::eval;
-use crate::nnue::{self, Accumulators};
+use crate::machine::Crew;
+use crate::nnue::{self, Accumulators, Nearby, Network};
 use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
 use crate::types::*;
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+#[cfg(not(single))]
+pub use std::time::Instant;
+#[cfg(single)]
+pub use crate::single::{Instant, go};
+
+/// Nodes between two looks at the clock. The old processors that need a host
+/// of their own may take a second for 1,024.
+const CHECK_NODES: u64 = if cfg!(any(feature = "hosted", feature = "console")) { 64 } else { 1024 };
 
 /// One ply in the units effort is counted in.
 const PLY: i32 = 1024;
@@ -137,19 +145,43 @@ fn place(number: i32) -> i32 {
 pub struct Shared {
     pub tt: TT,
     pub stop: AtomicBool,
+    /// Every thread writes its own, a thousand times a second at the most, so
+    /// that they may share cache lines.
     pub nodes: Vec<AtomicU64>,
     /// When the opponent played the move a `Limits::ponder` search expects.
     pub hit: Mutex<Option<Instant>>,
+    /// Where the threads belong.
+    pub crew: Crew,
+    /// A copy of the network for every place of the crew.
+    networks: Vec<Mutex<Nearby>>,
 }
 
 impl Shared {
     pub fn new(hash_mb: usize, threads: usize) -> Arc<Shared> {
+        Shared::with(hash_mb, Crew::new(threads))
+    }
+    fn with(hash_mb: usize, crew: Crew) -> Arc<Shared> {
         Arc::new(Shared {
-            tt: TT::new(hash_mb),
+            tt: TT::on(crew.clone(), hash_mb),
             stop: AtomicBool::new(false),
-            nodes: (0..threads).map(|_| AtomicU64::new(0)).collect(),
+            nodes: (0..crew.threads()).map(|_| AtomicU64::new(0)).collect(),
             hit: Mutex::new(None),
+            networks: (0..crew.places()).map(|_| Mutex::default()).collect(),
+            crew,
         })
+    }
+    /// The active network, or the copy at the place of this thread.
+    fn network(&self, thread: usize) -> Option<&'static Network> {
+        match self.networks.get(self.crew.place(thread)) {
+            None => nnue::network(),
+            Some(copy) => copy.lock().unwrap().network(),
+        }
+    }
+    /// Give the copies of the network back. No search may be running.
+    pub fn forget_networks(&self) {
+        for copy in &self.networks {
+            copy.lock().unwrap().forget();
+        }
     }
     pub fn total_nodes(&self) -> u64 {
         self.nodes.iter().map(|n| n.load(Relaxed)).sum()
@@ -324,8 +356,14 @@ struct Histories {
     /// [previous move's class and piece-to (+1 empty row)][piece-to]
     cont: [i16; (CONT_NONE + 1) * 768],
     /// [table][side][hash]
-    corr: [i16; CORR_TABLES * 2 * CORR_SIZE],
+    corr: Corrections,
 }
+
+#[cfg(not(feature = "console"))]
+type Corrections = [i16; CORR_TABLES * 2 * CORR_SIZE];
+/// Apart from the rest: the first PSP has the room, but not in one piece.
+#[cfg(feature = "console")]
+type Corrections = Box<[i16]>;
 
 impl Histories {
     fn new() -> Box<Histories> {
@@ -337,14 +375,22 @@ impl Histories {
             if p.is_null() {
                 std::alloc::handle_alloc_error(layout);
             }
+            // A box is the one field for which zeros are not valid.
+            #[cfg(feature = "console")]
+            (&raw mut (*p).corr).write(vec![0; CORR_TABLES * 2 * CORR_SIZE].into_boxed_slice());
             Box::from_raw(p)
         }
     }
 }
 
+/// One thread's part of the search, on pages of its own: what a thread writes
+/// at every node shares no cache line with a neighbour's, nor a memory.
+#[cfg_attr(not(single), repr(align(4096)))]
 pub struct Worker {
     pub id: usize,
     pub sh: Arc<Shared>,
+    /// The network to ask, chosen when a search begins.
+    net: Option<&'static Network>,
     hist: Box<Histories>,
     stack: [Stack; MAX_PLY + SS + 4],
     nnue: Accumulators,
@@ -643,6 +689,13 @@ struct Picker {
     taken: u64,
     /// Where the quiets lifted for that start and end.
     lifted: [u64; 2],
+    /// Key of the best move left, once `upcoming` has looked for it (never the
+    /// lowest value, which says that it has not).
+    top: i32,
+    /// The hash entry of that move was asked for and is probably still near;
+    /// and the same of the move handed out last.
+    top_asked: bool,
+    asked: bool,
 }
 
 impl Picker {
@@ -660,6 +713,9 @@ impl Picker {
             alarm: 0,
             taken: 0,
             lifted: [0; 2],
+            top: i32::MIN,
+            top_asked: false,
+            asked: false,
         }
     }
 
@@ -709,7 +765,10 @@ impl Picker {
     /// with its score. Requires `cur < end`.
     #[inline(always)]
     fn pick_best(&mut self) -> (Move, i32) {
-        let key = self.best_key();
+        let key = if self.top != i32::MIN { self.top } else { self.best_key() };
+        self.top = i32::MIN;
+        self.asked = std::mem::replace(&mut self.top_asked, false);
+        debug_assert_eq!(key, self.best_key());
         let best = MAX_MOVES - 1 - (key & 255) as usize;
         debug_assert!(self.cur <= best && best < self.end);
         self.list.swap(self.cur, best);
@@ -722,11 +781,16 @@ impl Picker {
         (self.list.get(self.cur - 1), key >> 8)
     }
 
-    /// The move that comes after the one just handed out, if it is known.
+    /// The move that comes after the one just handed out, if it is known. The
+    /// caller asks for its hash entry.
     #[inline(always)]
-    fn upcoming(&self) -> Option<Move> {
+    fn upcoming(&mut self) -> Option<Move> {
         let ordered = matches!(self.stage, ST_GOOD_NOISY | ST_QUIET) && self.cur < self.end;
-        ordered.then(|| self.list.get(MAX_MOVES - 1 - (self.best_key() & 255) as usize))
+        ordered.then(|| {
+            self.top = self.best_key();
+            self.top_asked = true;
+            self.list.get(MAX_MOVES - 1 - (self.top & 255) as usize)
+        })
     }
 
     /// Order the quiet moves from `start` on by what the histories say of
@@ -954,7 +1018,9 @@ impl Picker {
                         continue;
                     }
                     // Likely to be searched: ask for its hash entry.
-                    w.sh.tt.prefetch(pos.table_key_after(m));
+                    if !self.asked {
+                        w.sh.tt.prefetch(pos.table_key_after(m));
+                    }
                     // Captures that lose material wait until after the quiets;
                     // and while something cheaper attacks one of our pieces,
                     // mere exchanges elsewhere wait too: they leave it hanging.
@@ -1003,6 +1069,7 @@ impl Worker {
     pub fn new(id: usize, sh: Arc<Shared>) -> Worker {
         Worker {
             id,
+            net: sh.network(id),
             sh,
             hist: Histories::new(),
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
@@ -1047,6 +1114,7 @@ impl Worker {
     }
 
     pub fn forget_network(&mut self) {
+        self.net = None;
         self.nnue.forget_network();
     }
 
@@ -1058,7 +1126,7 @@ impl Worker {
         if let Some(value) = eval::mating_a_lone_king(pos) {
             return value;
         }
-        match nnue::network() {
+        match self.net {
             Some(net) => {
                 let mut value = self.nnue.evaluate(net, pos, ply);
                 #[cfg(test)]
@@ -1185,6 +1253,8 @@ impl Worker {
 
     fn check_stop(&mut self) {
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
+        #[cfg(single)]
+        crate::single::hear(&self.sh);
         if self.held.is_some() {
             self.start_clock_on_hit();
         }
@@ -1341,18 +1411,17 @@ impl Worker {
         (-self.adjusted(next, raw, self.correction(next, ply + 1)), entry)
     }
 
-    /// Make `mv` at `ply`: the position after it, with the network, the stack
-    /// and the caches told about the move.
+    /// Make `mv` at `ply` in `next`, a copy of `pos`, with the network, the
+    /// stack and the caches told about the move. (Given back by value, the new
+    /// position was copied a second time.)
     #[inline(always)]
-    fn play(&mut self, pos: &Position, mv: Move, ply: usize) -> Position {
-        let mut next = *pos;
+    fn play(&mut self, pos: &Position, next: &mut Position, mv: Move, ply: usize) {
         next.make(mv);
         self.sh.tt.prefetch(next.table_key());
         self.nnue.push(ply + 1, pos, mv);
         self.stack[ply + SS].mv = mv;
         self.stack[ply + SS].cont = cont_row(pos, mv);
-        self.prefetch_corr(&next, ply + 1);
-        next
+        self.prefetch_corr(next, ply + 1);
     }
 
     /// A quiet check for quiescence once its captures are used up: after a
@@ -1405,7 +1474,7 @@ impl Worker {
     fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
-        if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
+        if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
         if self.stopped {
@@ -1536,7 +1605,8 @@ impl Worker {
                     }
                 }
             }
-            let next = self.play(pos, mv, ply);
+            let mut next = *pos;
+            self.play(pos, &mut next, mv, ply);
             tried += 1;
             let spent = self.check_spent;
             if !in_check && !mv.is_noisy() && next.in_check() {
@@ -1612,7 +1682,7 @@ impl Worker {
         }
         self.pv_len[ply] = 0;
         self.nodes += 1;
-        if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
+        if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
         if self.stopped {
@@ -1900,7 +1970,8 @@ impl Worker {
                     if !pos.is_legal(mv) || !pos.see_ge(mv, bar - static_eval) {
                         continue;
                     }
-                    let next = self.play(pos, mv, ply);
+                    let mut next = *pos;
+                    self.play(pos, &mut next, mv, ply);
                     self.stack[s].number = 0;
                     let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
                     let d = (depth - probcut_less()).max(0);
@@ -2003,7 +2074,11 @@ impl Worker {
         node += eff_ply() * ((ply as i32).min(32) - PLIES) / 8;
         node += eff_place() * place(previous.number) / 8;
 
-        let at = at.unwrap_or_else(|| self.lookup(pos, ply));
+        // (Put where it stays: a closure's answer was copied once more.)
+        if at.is_none() {
+            let _ = at.insert(self.lookup(pos, ply));
+        }
+        let Some(at) = &at else { unreachable!() };
         self.stack[s].threats = at.danger.by_any;
         self.stack[s].pawns = at.pawns;
         let mut picker = Picker::new(tt_move, false);
@@ -2036,7 +2111,7 @@ impl Worker {
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
 
         self.keys.push(pos.hash);
-        while let Some(mv) = picker.next(pos, self, Some(&at)) {
+        while let Some(mv) = picker.next(pos, self, Some(at)) {
             if mv == excluded || !pos.is_legal(mv) || partial && self.barred.contains(&mv) {
                 continue;
             }
@@ -2049,7 +2124,7 @@ impl Worker {
             // they say nothing about how good the quiets are. (RubiChess,
             // Caissa and Koivisto have this idea too.)
             let count = seen as i32 - n_noisies as i32;
-            let praised = quiet && (few + 1..=few * lmp_praised() / 128).contains(&count) && self.quiet_history(pos, mv, &at) > 0;
+            let praised = quiet && (few + 1..=few * lmp_praised() / 128).contains(&count) && self.quiet_history(pos, mv, at) > 0;
             // How far the best so far fell short of what the evaluation
             // promises: then more late quiets are tried, and a bad history
             // excuses less. In check the promise is the evaluation before it.
@@ -2073,7 +2148,7 @@ impl Worker {
             let mut own = spare(quiet, depth, seen);
             let hist;
             if quiet {
-                hist = self.quiet_history(pos, mv, &at);
+                hist = self.quiet_history(pos, mv, at);
                 own -= hist * PLY / eff_hist_quiet();
                 own -= at.danger.stake(pt, mv.from(), mv.to()) * eff_danger() / 64;
                 own -= eff_attack() * at.danger.attacks_dearer(pt, mv.to()) as i32;
@@ -2127,7 +2202,9 @@ impl Worker {
                         continue;
                     }
                     // Likely to be searched: ask for its hash entry.
-                    self.sh.tt.prefetch(pos.table_key_after(mv));
+                    if !picker.asked {
+                        self.sh.tt.prefetch(pos.table_key_after(mv));
+                    }
                     let mut loss = see_quiet() * (reach / 32) * (reach / 32) / 1024 * risk / 128;
                     // A piece that something cheaper attacks is half lost where it
                     // stands: about what it would lose by staying may go with it.
@@ -2156,7 +2233,8 @@ impl Worker {
             if seen > 1 && let Some(m) = picker.upcoming() {
                 self.sh.tt.prefetch(pos.table_key_after(m));
             }
-            let next = self.play(pos, mv, ply);
+            let mut next = *pos;
+            self.play(pos, &mut next, mv, ply);
             tried += 1;
             self.stack[s].number = seen as i32;
             let nodes_before = self.nodes;
@@ -2288,6 +2366,11 @@ impl Worker {
                 self.keys.pop();
                 return 0;
             }
+            // After more than a small subtree what was asked for before it has
+            // been pushed out of the near caches again.
+            if self.nodes - nodes_before > 64 {
+                picker.top_asked = false;
+            }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
             }
@@ -2386,13 +2469,13 @@ impl Worker {
             if !best_move.is_noisy() {
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
                 let malus = lesson(malus_mult(), malus_sub(), malus_max());
-                self.learn_quiet(pos, best_move, &at, bonus);
+                self.learn_quiet(pos, best_move, at, bonus);
                 for (i, &q) in quiets[..n_quiets].iter().enumerate() {
                     // Order is to save nodes: what took more of them than the
                     // move that cut is blamed more.
                     let share = if costs[i] > cut_cost { malus_dear() } else { malus_cheap() };
                     let malus = malus * share / 128;
-                    self.learn_quiet(pos, q, &at, -malus);
+                    self.learn_quiet(pos, q, at, -malus);
                 }
             } else {
                 let bonus = lesson(capt_mult(), capt_sub(), capt_max());
@@ -2519,7 +2602,8 @@ impl Worker {
                 *e = (*e as i32 * hist_keep() / 100) as i16;
             }
         }
-        if let Some(net) = nnue::network() {
+        self.net = self.sh.network(self.id);
+        if let Some(net) = self.net {
             self.nnue.reset(net, pos);
         }
         let game_len = self.keys.len();
@@ -2729,41 +2813,83 @@ impl Worker {
     }
 }
 
+/// The workers of a search. Each is made by a thread at its place, so that its
+/// tables lie there.
+pub fn workers(sh: &Arc<Shared>) -> Vec<Box<Worker>> {
+    let made: Vec<Mutex<Option<Box<Worker>>>> = sh.nodes.iter().map(|_| Mutex::default()).collect();
+    sh.crew.share(made.len(), |id| *made[id].lock().unwrap() = Some(Box::new(Worker::new(id, sh.clone()))));
+    made.into_iter().map(|w| w.into_inner().unwrap().unwrap()).collect()
+}
+
+/// Forget everything the workers have learned (new game).
+pub fn clear(workers: &mut [Box<Worker>]) {
+    let sh = workers[0].sh.clone();
+    let workers: Vec<_> = workers.iter_mut().map(Mutex::new).collect();
+    sh.crew.share(workers.len(), |id| workers[id].lock().unwrap().clear());
+}
+
+/// So many helpers are started by a thread of their own.
+#[cfg(not(single))]
+const MANY_HELPERS: usize = 16;
+
 /// Stack of a helper thread: the search recurses deeply.
+#[cfg(not(single))]
 const HELPER_STACK: usize = 16 << 20;
 
 /// Run a search on all workers; the first is the main thread and decides
 /// when to stop. Its result goes to `answer` at once: a helper that the
 /// operating system keeps from running must not cost time on the clock. The
 /// function returns the result when the helpers have ended too.
-pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
+#[cfg(not(single))]
+pub fn go(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     go_with(workers, pos, limits, HELPER_STACK, answer)
 }
 
 /// `go` with helpers of the given stack size. A helper that the system
 /// refuses (its limit of threads or memory is reached) is done without.
-fn go_with(workers: &mut [Worker], pos: &Position, limits: &Limits, stack: usize, answer: impl FnOnce(&SearchResult)) -> SearchResult {
+#[cfg(not(single))]
+fn go_with(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, stack: usize, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     let sh = workers[0].sh.clone();
     sh.tt.new_search();
     for n in &sh.nodes {
         n.store(0, Relaxed);
     }
     let (main, helpers) = workers.split_first_mut().unwrap();
+    sh.crew.settle(0);
+    for h in helpers.iter_mut() {
+        h.keys.clone_from(&main.keys);
+    }
+    let sh = &sh;
     let result = std::thread::scope(|scope| {
-        for h in helpers {
-            h.keys.clone_from(&main.keys);
-            let helper_limits =
-                Limits { silent: true, multi_pv: limits.multi_pv, searchmoves: limits.searchmoves.clone(), ..Limits::default() };
-            let id = h.id;
-            let started = std::thread::Builder::new()
-                .stack_size(stack)
-                .spawn_scoped(scope, move || h.iterate(pos, &helper_limits));
-            if let Err(e) = started {
-                if !limits.silent {
-                    println!("info string searching with {id} threads, the system refuses another: {e}");
+        let many = helpers.len() > MANY_HELPERS;
+        let start = move || {
+            for h in helpers {
+                // A search that is over needs no more of them.
+                if many && sh.stop.load(Relaxed) {
+                    break;
                 }
-                break;
+                let helper_limits =
+                    Limits { silent: true, multi_pv: limits.multi_pv, searchmoves: limits.searchmoves.clone(), ..Limits::default() };
+                let id = h.id;
+                let started = std::thread::Builder::new().stack_size(stack).spawn_scoped(scope, move || {
+                    sh.crew.settle(id);
+                    h.iterate(pos, &helper_limits)
+                });
+                if let Err(e) = started {
+                    if !limits.silent {
+                        println!("info string searching with {id} threads, the system refuses another: {e}");
+                    }
+                    break;
+                }
             }
+        };
+        // To start hundreds of threads takes milliseconds, which the main
+        // thread does not wait for. A system that refuses this one thread
+        // would have refused the others.
+        if !many {
+            start();
+        } else if let Err(e) = std::thread::Builder::new().spawn_scoped(scope, start) {
+            println!("info string searching with 1 thread, the system refuses another: {e}");
         }
         let result = main.iterate(pos, limits);
         // "go infinite" must not answer until told to stop, nor a pondering
@@ -2778,7 +2904,7 @@ fn go_with(workers: &mut [Worker], pos: &Position, limits: &Limits, stack: usize
     SearchResult { nodes: sh.total_nodes(), ..result }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(single)))]
 mod thread_tests {
     use super::*;
 
@@ -2787,11 +2913,38 @@ mod thread_tests {
     fn answers_when_a_helper_is_refused() {
         crate::tests::init();
         let sh = Shared::new(1, 3);
-        let mut workers: Vec<_> = (0..3).map(|id| Worker::new(id, sh.clone())).collect();
+        let mut workers = workers(&sh);
         let limits = Limits { depth: Some(4), silent: true, ..Limits::default() };
         // No machine has room for a stack of half its address space.
         let result = go_with(&mut workers, &Position::startpos(), &limits, isize::MAX as usize & !0xFFFF, |_| ());
         assert!(result.depth == 4 && !result.best.is_none());
+    }
+
+    /// Places that this machine may not have, and more threads than it has
+    /// processors: every thread searches, again and again, and is done when
+    /// the search is.
+    #[test]
+    fn a_crew_spread_over_places_searches() {
+        crate::tests::init();
+        let sh = Shared::with(1, crate::machine::imagined(&[2, 1, 1], 20));
+        assert_eq!(sh.networks.len(), 3);
+        let mut all = workers(&sh);
+        assert!(all.iter().enumerate().all(|(i, w)| w.id == i && std::ptr::from_ref(&**w).addr() % 4096 == 0));
+        std::thread::scope(|scope| {
+            // On a thread that may be told where to run.
+            scope.spawn(|| {
+                for _ in 0..3 {
+                    sh.stop.store(false, Relaxed);
+                    let limits = Limits { movetime: Some(20), silent: true, ..Limits::default() };
+                    let result = go(&mut all, &Position::startpos(), &limits, |_| ());
+                    assert!(result.depth > 0 && !result.best.is_none());
+                    // Those that were started before it was over, in order.
+                    assert!(sh.nodes[0].load(Relaxed) > 0);
+                }
+                clear(&mut all);
+                assert!(all.iter().all(|w| w.hist.main.iter().chain(&w.hist.cont).all(|&e| e == 0)));
+            });
+        });
     }
 }
 
@@ -3165,8 +3318,13 @@ mod slow_tests {
             let limits = Limits { movetime: Some(5_000), overhead: 40, depth: Some(1), silent: true, ..Limits::default() };
             w.iterate(&Position::startpos(), &limits);
             assert_eq!(w.hard_ms, 4_960);
-            w.start = Instant::now().checked_sub(std::time::Duration::from_secs(20)).unwrap();
-            assert!((20_000..2_000_000).contains(&w.spent_ms()), "{}", w.spent_ms());
+            // The clock of `cfg(single)` begins with the program and knows no
+            // earlier moment.
+            #[cfg(not(single))]
+            {
+                w.start = Instant::now().checked_sub(std::time::Duration::from_secs(20)).unwrap();
+                assert!((20_000..2_000_000).contains(&w.spent_ms()), "{}", w.spent_ms());
+            }
             (w.node_time, w.nodes) = (50, 12_345);
             assert_eq!(w.spent_ms(), 246);
         });

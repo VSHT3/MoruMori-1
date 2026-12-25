@@ -303,7 +303,17 @@ fn changed(a: &[u8; 64], b: &[u8; 64]) -> u64 {
         vgetq_lane_u64::<0>(vreinterpretq_u64_u8(vpaddq_u8(set, set)))
     }
     #[cfg(not(any(target_feature = "avx2", target_arch = "aarch64")))]
-    a.iter().zip(b).enumerate().fold(0, |set, (sq, (x, y))| set | ((x != y) as u64) << sq)
+    {
+        // Eight squares at a time: the top bit of each byte that differs,
+        // gathered into the lowest eight by a multiplication.
+        const LOW: u64 = 0x7F7F_7F7F_7F7F_7F7F;
+        let eight = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap());
+        a.chunks_exact(8).zip(b.chunks_exact(8)).enumerate().fold(0, |set, (rank, (x, y))| {
+            let x = eight(x) ^ eight(y);
+            let differ = ((x & LOW) + LOW | x) & !LOW;
+            set | ((differ >> 7).wrapping_mul(0x0102_0408_1020_4080) >> 56) << (8 * rank)
+        })
+    }
 }
 
 /// The most pieces two boards differ by, in one direction.

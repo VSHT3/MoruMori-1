@@ -333,9 +333,9 @@ Engine: {TITLE}, UCI, written from scratch in Rust. Open source (GPL-3.0): https
 Authors: Damián and Alexander (Slovakia). AI-assisted: we wrote it with AI coding assistance.
 Credit: many search and network ideas come from other open-source engines, among them Stockfish, Reckless, Obsidian, Alexandria, PlentyChess, Viridithas, Stormphrax, Pawnocchio, Berserk, Caissa and Triumviratus. No code or weights from them; two old search rules that lie close to Stockfish's are named in HISTORY.md. The embedded neural network was trained only on games our own engine played against itself, with no third-party weights, no evaluations from other engines and no game databases (a larger network of our own, trained on the same self-play, served as its teacher).
 
-Estimated strength: about 3,715 on the Blitz scale and 3,570 on 40/15 (± 9), one thread. This is our own estimate, from 1,800 games of an early build at 60+0.6 (64 MB hash, our openings) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0. Version 0.3.0 scored the same there. The same five put 0.2.7 at 3,444 on 40/15; your list had it at 3,527 ± 35 on 24 December.
+Estimated strength: about 3,737 to 3,774 on the Blitz scale and 3,592 to 3,661 on 40/15, depending on the opponents, one thread. This is our own estimate, from 2,744 games at 60+0.6 (64 MB hash, our openings): 3,737 ± 11 (Blitz) and 3,592 ± 11 (40/15) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0; 3,742 ± 12 and 3,603 ± 14 against eight engines near its own rating; 3,774 ± 17 and 3,661 ± 17 against RubiChess 20240817, Stockfish 12, Seer 2.8.0 and Koivisto 9.0. The first five put 0.2.7 at 3,444 on 40/15; your list had it at 3,527 ± 35 on 24 December.
 
-New search rules and a newer network came after that test: the finished version scored +33 ± 6 Elo against 0.3.0 in 2,040 games at 60+0.6 (633 wins, 441 losses, 966 draws).
+Against 0.3.0 it scored +33 ± 6 Elo in 2,040 games at 60+0.6 (633 wins, 441 losses, 966 draws).
 
 Windows x64 download (one file for every processor with AVX2; on many newer ones it uses AVX-512): {url}
 SHA-256: {digest}

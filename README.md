@@ -28,15 +28,21 @@ Version 0.3.1 played 2,040 games against 0.3.0, one minute a game and 0.6 second
 more for each move. It won 633, drew 966 and lost 441. That is about **33 Elo
 stronger**, give or take 6.
 
-An early build of 0.3.1 also played 1,800 games against five engines near the top
-of the CCRL lists: PlentyChess, Reckless, Viridithas, Obsidian and Stormphrax. It
-won 196, drew 1,188 and lost 416. That is about **3715** on the scale of the CCRL
-Blitz list. It is our own estimate: CCRL has not tested this version yet. On
-24 December 2026 its 40/15 list had our version 0.2.7 at 3527, give or take 35.
+It also played 2,744 games against 16 engines from the CCRL lists, some of the
+strongest among them. The answer depends on who sits on the other side:
 
-Version 0.3.0 scored the same in that test. In 2,000 games against it another
-early build of 0.3.1 won 571, drew 886 and lost 543, too close to tell the two
-apart.
+| Opponents | Games | Won, drawn, lost | On the CCRL Blitz scale |
+|---|---|---|---|
+| Five near the top: PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax | 1,080 | 127, 763, 190 | about **3737** |
+| Eight about as strong as we are, such as Quanticade, Hobbes, Igel and Berserk | 960 | 144, 657, 159 | about **3742** |
+| Four a bit weaker: RubiChess, Stockfish 12, Seer, Koivisto | 704 | 278, 377, 49 | about **3774** |
+
+Each number can be off by 11 to 17 points. They are our own estimates: CCRL has
+not tested this version yet. On 24 December 2026 its 40/15 list had our version
+0.2.7 at 3527, give or take 35.
+
+An early build of 0.3.1 was hardly stronger than 0.3.0. In 2,000 games it won 571,
+drew 886 and lost 543.
 
 After that we changed how the engine searches: 36 changes to its rules, chosen
 by 32,202 games, and 25 new numbers found by tuning. The changed engine played

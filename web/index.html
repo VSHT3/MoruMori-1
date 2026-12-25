@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Play MoruMori-1</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="page.js"></script>
+</head>
+<body>
+
+<svg class="drawings" aria-hidden="true">
+  <symbol id="pawn" viewBox="0 0 100 100">
+    <path d="M43 45h14c1 16 7 24 14 32H29c7-8 13-16 14-32z"/>
+    <circle cx="50" cy="30" r="14"/>
+    <rect x="35" y="42" width="30" height="7" rx="3.5"/>
+    <path d="M22 90v-6q0-7 7-7h42q7 0 7 7v6z"/>
+  </symbol>
+  <symbol id="knight" viewBox="0 0 100 100">
+    <path d="M33 77c0-15 14-20 16-32-5 5-11 6-16 7-4 5-9 8-14 5-4-3-3-8 0-12l13-19c1-5 4-9 8-11l1-9 11 8c18 3 29 18 29 40 0 9-1 16-3 23z"/>
+    <path class="mark" d="M57 25c8 5 12 15 12 27"/>
+    <circle class="dot" cx="41" cy="30" r="3.2"/>
+    <path d="M20 90v-6q0-7 7-7h52q7 0 7 7v6z"/>
+  </symbol>
+  <symbol id="bishop" viewBox="0 0 100 100">
+    <path d="M41 60h18c1 8 5 12 10 17H31c5-5 9-9 10-17z"/>
+    <path d="M50 19c12 9 19 19 19 28 0 7-4 12-9 15H40c-5-3-9-8-9-15 0-9 7-19 19-28z"/>
+    <path class="mark" d="M57 32L46 45"/>
+    <circle cx="50" cy="14" r="6"/>
+    <rect x="34" y="59" width="32" height="7" rx="3.5"/>
+    <path d="M22 90v-6q0-7 7-7h42q7 0 7 7v6z"/>
+  </symbol>
+  <symbol id="rook" viewBox="0 0 100 100">
+    <path d="M34 40h32l3 37H31z"/>
+    <path d="M25 15h12v8h7v-8h12v8h7v-8h12v19l-8 8H33l-8-8z"/>
+    <path d="M20 90v-6q0-7 7-7h46q7 0 7 7v6z"/>
+  </symbol>
+  <symbol id="queen" viewBox="0 0 100 100">
+    <path d="M17 32l15 20 3-31 15 27 15-27 3 31 15-20-9 45H26z"/>
+    <circle cx="16" cy="28" r="5.5"/><circle cx="35" cy="17" r="5.5"/><circle cx="65" cy="17" r="5.5"/><circle cx="84" cy="28" r="5.5"/>
+    <path class="mark" d="M29 66h42"/>
+    <path d="M20 90v-6q0-7 7-7h46q7 0 7 7v6z"/>
+  </symbol>
+  <symbol id="king" viewBox="0 0 100 100">
+    <path d="M46 8h8v7h7v8h-7v12h-8V23h-7v-8h7z"/>
+    <path d="M50 40c7-12 32-10 32 9 0 12-10 17-13 28H31c-3-11-13-16-13-28 0-19 25-21 32-9z"/>
+    <path class="mark" d="M50 42v24M31 66h38"/>
+    <path d="M20 90v-6q0-7 7-7h46q7 0 7 7v6z"/>
+  </symbol>
+</svg>
+
+<main>
+  <div id="table">
+    <div id="bar" role="img" aria-label="Evaluation: level"><i></i><span id="score"></span></div>
+    <div id="board" role="grid" aria-label="Chessboard"></div>
+  </div>
+
+  <div id="side">
+    <h1>MoruMori-1</h1>
+    <p id="status" role="status">Loading the board</p>
+    <div id="loading" hidden>
+      <label for="progress">Loading the network, once</label>
+      <progress id="progress" max="1" value="0"></progress>
+    </div>
+    <button id="retry" class="main" hidden>Try again</button>
+
+    <div class="buttons">
+      <button id="new" aria-expanded="false" aria-controls="colours">New game</button>
+      <button id="back">Take back</button>
+      <button id="flip">Flip board</button>
+      <button id="copy">Copy PGN</button>
+    </div>
+    <div id="colours" role="group" aria-label="Your colour" hidden>
+      <button data-colour="w">White</button>
+      <button data-colour="b">Black</button>
+      <button data-colour="">Either</button>
+    </div>
+
+    <label class="field">Strength <select id="strength"></select></label>
+
+    <ol id="moves" aria-label="Moves" tabindex="0"></ol>
+
+    <dl id="thought">
+      <div><dt>Evaluation</dt><dd id="value">–</dd></div>
+      <div><dt>Depth</dt><dd id="depth">–</dd></div>
+      <div class="line"><dt>Expected line</dt><dd id="line">–</dd></div>
+    </dl>
+  </div>
+</main>
+
+<dialog id="promotion" aria-label="Promote the pawn to">
+  <button value="q" aria-label="Queen"></button>
+  <button value="r" aria-label="Rook"></button>
+  <button value="b" aria-label="Bishop"></button>
+  <button value="n" aria-label="Knight"></button>
+</dialog>
+
+<noscript>This page needs JavaScript.</noscript>
+</body>
+</html>

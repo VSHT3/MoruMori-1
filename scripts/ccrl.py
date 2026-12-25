@@ -29,7 +29,7 @@ NETWORK = ROOT / 'nets' / f'{NAME}.nnue'
 # Size of the network file, and the node count of `bench 13` (the `Bench:` line
 # of the commit being released): every package is checked against both.
 NETWORK_BYTES = 18203744
-BENCH = 1477748
+BENCH = 1213486
 
 # Name, compiler flags, processors, and the number of runners that try the
 # build (which processor a runner has is chance); with 0 it gets no file of its
@@ -334,7 +334,7 @@ Engine: {TITLE}, UCI, written from scratch in Rust. Open source (GPL-3.0): https
 Authors: Damián and Alexander (Slovakia). AI-assisted: we wrote it with AI coding assistance.
 Credit: many search and network ideas come from other open-source engines, among them Stockfish, Reckless, Obsidian, Alexandria, PlentyChess, Viridithas, Stormphrax and Pawnocchio. No code or weights from them. The embedded neural network was trained only on games our own engine played against itself, with no third-party weights, no evaluations from other engines and no game databases (a larger network of our own, trained on the same self-play, served as its teacher).
 
-Estimated strength: about 3,715 on the Blitz scale and 3,570 on 40/15 (± 9), one thread, from our own 1,800 games of an early build of this version at 60+0.6 (64 MB hash, our own openings) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0 at full strength; 0.3.0 came out level (± 13) on the same openings in the same run. In 2,000 games against 0.3.0 at 60+0.6 another early build scored +5 ± 6.5 Elo. Neither build has the last changes to the search, 36 rules and 25 weights: against the same engine without them these scored +17 ± 8 Elo in 1,060 games at 60+0.6, a match that stopped early and so reads a little high. Nor do they have the final network, trained with games of 0.3.0 as well: +6.5 ± 5.1 Elo against theirs in 4,000 games at 10+0.1. The finished version against 0.3.0 at 60+0.6: [[FINAL]]. Against these five our versions read 40 to 50 points lower on the Blitz scale than against older engines rated 3,630-3,690. This is a local estimate, not a CCRL rating.
+Estimated strength: about 3,715 on the Blitz scale and 3,570 on 40/15 (± 9), one thread, from our own 1,800 games of an early build of this version at 60+0.6 (64 MB hash, our own openings) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0 at full strength; 0.3.0 came out level (± 13) on the same openings in the same run. In 2,000 games against 0.3.0 at 60+0.6 another early build scored +5 ± 6.5 Elo. Neither build has the last changes to the search, 36 rules and 25 weights: against the same engine without them these scored +17 ± 8 Elo in 1,060 games at 60+0.6, a match that stopped early and so reads a little high. Nor do they have the final network, trained with games of 0.3.0 as well: +14.7 ± 5.0 Elo against theirs in 4,000 games at 10+0.1. The finished version against 0.3.0 at 60+0.6: [[FINAL]]. Against these five our versions read 40 to 50 points lower on the Blitz scale than against older engines rated 3,630-3,690. This is a local estimate, not a CCRL rating.
 
 Windows x64 download (one file for every processor with AVX2; it uses AVX-512 where the processor has it): {url}
 SHA-256: {digest}

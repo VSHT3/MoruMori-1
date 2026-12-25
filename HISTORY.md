@@ -42,8 +42,8 @@ were not ours and with new ones that 32,202 games chose, and an engine that
 gets on with more chess apps. An early build was about level with 0.3.0. The
 new rules and 25 new weights have since won 17.1 +/- 7.7 Elo at 60+0.6, in a
 match that stopped early and so reads a little high. Last came a newer network,
-taught by games of 0.3.0 as well: +6.5 +/- 5.1 at 10+0.1. The finished version
-against 0.3.0: [[FINAL]].
+taught by games of 0.3.0 as well: +14.7 +/- 5.0 at 10+0.1 over the one in those
+builds. The finished version against 0.3.0: [[FINAL]].
 
 - **Search:** the seven rules named under 0.3.0 are gone. That cost 15.3
   +/- 4.9 Elo against 0.3.0 (node clock 10+0.1, 4,000 games, Ptnml [7, 477,
@@ -116,36 +116,35 @@ against 0.3.0: [[FINAL]].
     cannot say.
   - Twelve of the 36 resemble ideas of other engines. All rules, the losers
     and whom to name are in `EXPERIMENTS.md`, "The factorial of 170 rules".
-- Network: `pp1024g8ds`, 1,024 wide with eight king buckets as in 0.3.0, and
+- Network: `pp1024g8es`, 1,024 wide with eight king buckets as in 0.3.0, and
   new inputs for pairs of pawns that stand on the same or on neighbouring
   files, 18.2 MB (`docs/threats-v2.md`, "Pawn pairs"). The set is Pawnocchio's
-  idea, as Stockfish and others use it; the numbering is ours. We came to it in
-  two steps, each a network trained from scratch on our own games: seven passes,
-  then a last stage of one pass over the same rows. Both were taught by our
-  labeller at full weight, with 10% for the game's result.
-  - **First the new inputs:** `pp1024g8s`, trained on 6.72B positions out of
-    games of 0.2.7, 0.2.8 and 0.2.9. Against the network of 0.3.0, node clock:
-    +16.5 +/- 5.0 at 10+0.1 (4,000 games, Ptnml [8, 318, 1156, 512, 6]) and
-    **+15.7 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 148, 616, 234, 2], run
-    51401217591). Counted with the speed the two had in the games themselves:
-    +11.5 and about +12.3.
-  - **Then newer games:** `pp1024g8ds`, the same shape, trained on 7.08B
-    positions, those 6.72B and 364M out of games of 0.3.0. Against
-    `pp1024g8s`, node clock: +6.5 +/- 5.1 at 10+0.1 (4,000 games, Ptnml [6,
-    387, 1139, 462, 6], both in the engine `31280db`), and at 60+0.6, both in
-    the search of this version, **+11.9 +/- 6.0** (2,048 games played to the
-    end, Ptnml [0, 131, 693, 199, 1], run 51712029273).
-  - Two things more are different in the second, so what each of the three is
-    worth is not measured at this size. All rows were dealt out at random
-    beforehand, where whole games used to lie together. And in the seven passes
-    the layers after the inputs learned at 0.4 of the rate. The rate itself
-    falls from 4e-3 to 3e-6, in the last stage from 2e-4 to 3e-6. The new games
-    got their labels from four copies of the labeller taught on new games, each
-    game from one that had not seen it.
-  - The matches of the new rules above and those of the earlier builds below
-    were played with `pp1024g8s`.
-  - SHA-256 ef7e278fc5502bc3a03d438a6007a4b20796bdeb7fc4de051f40d80c384956c1.
-- Bench 1477748 (1368262 with `pp1024g8s`).
+  idea, as Stockfish and others use it; the numbering is ours. It is one network
+  trained on 7.17B positions of our own games, from scratch: 6.72B out of games
+  of 0.2.7, 0.2.8 and 0.2.9 and 452M out of games of 0.3.0, seven passes and a
+  last stage of one pass over the same rows. It was taught by our labeller at
+  full weight, with 10% for the game's result.
+  - **In games,** node clock: **+14.7 +/- 5.0** against `pp1024g8s` at 10+0.1
+    (4,000 games, Ptnml [5, 324, 1177, 485, 9], both in the engine `31280db`),
+    and [[NETES]] against `pp1024g8ds` at 60+0.6, both in the search of this
+    version (2,040 games, run 51723932267).
+  - Two came before it. All three were trained from scratch, none out of another.
+    - `pp1024g8s` brought the new inputs and learned from the 6.72B older
+      positions. Against the network of 0.3.0, node clock: +16.5 +/- 5.0 at
+      10+0.1 (4,000 games, Ptnml [8, 318, 1156, 512, 6]) and **+15.7 +/- 6.7** at
+      60+0.6 (2,000 games, Ptnml [0, 148, 616, 234, 2], run 51401217591); counted
+      with the speed the two had in the games themselves, +11.5 and about +12.3.
+      The matches of the new rules above and those of the earlier builds below
+      were played with it.
+    - `pp1024g8ds` added 364M positions out of games of 0.3.0, rows dealt out at
+      random and a lower rate behind the inputs. Against `pp1024g8s`, node clock:
+      +6.5 +/- 5.1 at 10+0.1 (4,000 games, Ptnml [6, 387, 1139, 462, 6]) and
+      **+11.9 +/- 6.0** at 60+0.6 in the search of this version (2,048 games,
+      Ptnml [0, 131, 693, 199, 1], run 51712029273).
+  - `pp1024g8es` has 88M more new positions than `pp1024g8ds`, and its inputs
+    learn at half the peak rate. Both came at once, so neither is measured alone.
+  - SHA-256 9f4cb4a0adeda415e49b47befc9d7f0fb01f2170e037045cbdb14af90ef68d40.
+- Bench 1213486 (1368262 with `pp1024g8s`, 1477748 with `pp1024g8ds`).
 - **Clock:** the time for a move falls with the share of the search that its
   best move took, and grows with the root of the range the score covered in
   the last six iterations. Node clock: +5.4 +/- 4.8 at 10+0.1 (3,962 games)

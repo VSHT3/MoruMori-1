@@ -39,8 +39,8 @@ against the one without them and scored 52.5%. We ended that match as soon as it
 was clearly won, so the real gain may be a little smaller.
 
 The last change is a newer network, which has also learned from games of version
-0.3.0. In 4,000 fast games it scored 50.9% against the one before. The finished
-version against 0.3.0: [[FINAL]].
+0.3.0. In 4,000 fast games it scored 52.1% against the one in those early builds.
+The finished version against 0.3.0: [[FINAL]].
 
 New is also how well it works with chess apps: it can show several lines, think
 while it is your turn, and cope with slow apps.

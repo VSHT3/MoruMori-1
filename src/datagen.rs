@@ -1,8 +1,10 @@
 //! Self-play training data for the neural network evaluation.
 //!
 //!   MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]
-//!                      [random N] [explore N] [opening N] [win N] [dfrc N]
-//!                      [siblings N] [sibnodes N] [sibtemp N]
+//!                      [random N] [explore N] [opening N] [win N]
+//!                      [frc N] [frcplies N] [dfrc N]
+//!                      [siblings N] [sibmen A B C] [sibnodes N] [sibtemp N]
+//!                      [siblook N]
 //!                      [adaptive MIN K T] [moves]
 //!
 //! Every thread plays games against itself from randomised openings, with a
@@ -16,9 +18,10 @@
 //! 5 en passant, 8..11 promotion to knight..queen, 12..15 the same with a
 //! capture, 2 and 3 castling). The records themselves do not change.
 //!
-//! With `dfrc N`, N games in a thousand start not from the standard
-//! position but from a double Fischer-random one (see `dfrc_start`), and
-//! then take their random plies as usual.
+//! With `frc N`, N games in a thousand start not from the standard position
+//! but from a Chess960 one, the same for both sides, after `frcplies`
+//! random plies instead of `random`; with `dfrc N` from a double
+//! Fischer-random one, after the usual random plies (see `fischer_start`).
 
 use crate::position::Position;
 use crate::search::{Limits, Settle, Shared, Worker};
@@ -55,6 +58,11 @@ pub const SIBLING_FLAG: u8 = 8;
 ///           only the score is a training target, not the result
 ///           bit 3: a position beside the game, not of it (see `sibling`);
 ///           the records of a game come first, then its side positions
+///           bits 4 to 7: the castling rights (`Position::castling`), each
+///           with the outermost rook of its side; no network reads them.
+///           0 in files older than 2026-12-25, whatever the rights were.
+///           The trainer clears them and uses bit 4 itself; relabel and
+///           `scripts/volunteer.sh check` read them
 ///   28, 29  White king square, Black king square
 ///   30..32  game ply
 pub fn pack(pos: &Position, white_score: i32, ply: usize) -> [u8; RECORD_SIZE] {
@@ -69,16 +77,16 @@ pub fn pack(pos: &Position, white_score: i32, ply: usize) -> [u8; RECORD_SIZE] {
     }
     r[24..26].copy_from_slice(&(white_score.clamp(-32000, 32000) as i16).to_le_bytes());
     r[26] = 1;
-    r[27] = pos.stm as u8;
+    r[27] = pos.stm as u8 | pos.castling << 4;
     r[28] = pos.king_sq(WHITE) as u8;
     r[29] = pos.king_sq(BLACK) as u8;
     r[30..32].copy_from_slice(&(ply.min(65535) as u16).to_le_bytes());
     r
 }
 
-struct Rng(u64);
+pub struct Rng(pub u64);
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub fn next(&mut self) -> u64 {
         // splitmix64
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
@@ -86,39 +94,49 @@ impl Rng {
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
     }
-    fn below(&mut self, n: usize) -> usize {
+    pub fn below(&mut self, n: usize) -> usize {
         ((self.next() as u128 * n as u128) >> 64) as usize
     }
 }
 
-/// A double Fischer-random start: each side's back rank drawn on its own
-/// from the 960 Chess960 arrangements (bishops on squares of both colours,
-/// king between the rooks), pawns at home, White to move. Without castling
-/// rights: these games are from before the engine could castle in Chess960.
-/// Records carry no castling rights, so nothing else changes.
-fn dfrc_start(rng: &mut Rng) -> Position {
-    let mut fen = String::with_capacity(64);
+/// A Chess960 start: a back rank drawn from the 960 arrangements (bishops on
+/// squares of both colours, king between the rooks), pawns at home, White to
+/// move, everyone may castle. `double`: each side draws its own.
+pub fn fischer_start(rng: &mut Rng, double: bool) -> Position {
+    let mut row = [b'.'; 8];
+    let (mut fen, mut rights) = (String::with_capacity(64), String::new());
     for black in [true, false] {
-        let mut row = [b'.'; 8];
-        // Even files and odd files are squares of opposite colours on any rank.
-        row[2 * rng.below(4)] = b'b';
-        row[2 * rng.below(4) + 1] = b'b';
-        for piece in [b'q', b'n', b'n'] {
-            let empty = row.iter().filter(|&&c| c == b'.').count();
-            let k = rng.below(empty);
-            let file = (0..8).filter(|&f| row[f] == b'.').nth(k).unwrap();
-            row[file] = piece;
+        if black || double {
+            row = back_rank(rng);
         }
-        // The last three free squares, left to right: rook, king, rook.
-        for piece in [b'r', b'k', b'r'] {
-            let file = row.iter().position(|&c| c == b'.').unwrap();
-            row[file] = piece;
+        let side = row.map(|c| if black { c } else { c.to_ascii_uppercase() });
+        fen.push_str(std::str::from_utf8(&side).unwrap());
+        fen.push_str(if black { "/pppppppp/8/8/8/8/PPPPPPPP/" } else { " w " });
+        for (file, _) in side.iter().enumerate().filter(|(_, c)| c.eq_ignore_ascii_case(&b'r')) {
+            rights.push((if black { b'a' } else { b'A' } + file as u8) as char);
         }
-        let row = row.map(|c| if black { c } else { c.to_ascii_uppercase() });
-        fen.push_str(std::str::from_utf8(&row).unwrap());
-        fen.push_str(if black { "/pppppppp/8/8/8/8/PPPPPPPP/" } else { " w - - 0 1" });
     }
-    Position::from_fen(&fen).expect("a Fischer-random start is a legal position")
+    Position::from_fen(&(fen + &rights + " - 0 1")).expect("a Fischer-random start is a legal position")
+}
+
+/// One of the 960 back ranks, all equally likely, in small letters.
+fn back_rank(rng: &mut Rng) -> [u8; 8] {
+    let mut row = [b'.'; 8];
+    // Even files and odd files are squares of opposite colours on any rank.
+    row[2 * rng.below(4)] = b'b';
+    row[2 * rng.below(4) + 1] = b'b';
+    for piece in [b'q', b'n', b'n'] {
+        let empty = row.iter().filter(|&&c| c == b'.').count();
+        let k = rng.below(empty);
+        let file = (0..8).filter(|&f| row[f] == b'.').nth(k).unwrap();
+        row[file] = piece;
+    }
+    // The last three free squares, left to right: rook, king, rook.
+    for piece in [b'r', b'k', b'r'] {
+        let file = row.iter().position(|&c| c == b'.').unwrap();
+        row[file] = piece;
+    }
+    row
 }
 
 /// Deterministic paired-match openings, generated from our legal moves only.
@@ -243,8 +261,13 @@ struct Config {
     random_plies: usize,
     /// Openings worse than this for either side are thrown away.
     max_opening_score: i32,
-    /// Games per thousand that start from a double Fischer-random position
-    /// (`dfrc_start`) instead of the standard one.
+    /// Games per thousand that start from a Chess960 position and from a
+    /// double Fischer-random one (`fischer_start`) instead of the standard
+    /// one, and the random plies of the former. Few of those: the network
+    /// is most often wrong in the first moves, and the engine has to play
+    /// them itself from the bare start.
+    frc: usize,
+    frc_plies: usize,
     dfrc: usize,
     /// Chance per thousand, at each move of the game, of playing a random
     /// legal move instead of the best one. The search only ever labels
@@ -258,9 +281,18 @@ struct Config {
     /// drawn towards good moves: a move the search put `sibling_temp`
     /// centipawns below the best is e times less likely than one as good
     /// as the best. A temperature of 0 draws uniformly.
-    siblings: usize,
+    ///
+    /// The chance may differ with the men on the board (`sibmen`, groups as in
+    /// `men_group`). Games spend most of their moves in endings, the clock and
+    /// so the search spend most of theirs with many men on the board.
+    siblings: [usize; 3],
     sibling_nodes: u64,
     sibling_temp: i32,
+    /// First look for the reply with one part in `sibling_look` of
+    /// `sibling_nodes`, and spend the whole budget only where a record can
+    /// come of it: not in check, and no capture or promotion as the reply.
+    /// 0: no such look.
+    sibling_look: u64,
     /// `adaptive`: searches past their minimum end as soon as the root is
     /// settled (see `Settle`), for the game's searches and, with the
     /// minimum scaled to their budget, for the side positions'.
@@ -272,6 +304,40 @@ struct Config {
     draw_plies: u32,
     draw_from_ply: usize,
     max_plies: usize,
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        Config {
+            nodes: 5000,
+            random_plies: 8,
+            // The three score thresholds are in the units of the network that
+            // plays. Since 0.2.1 those are fixed (a knight is about 320), and
+            // these values are for them: an opening may be up to a little less
+            // than a piece out of balance, and a game is called won once the
+            // score has been past 1200 for four moves running, where 99.9% of
+            // games go the same way. The previous values (500, 2000, 8) were
+            // set for the hand-written evaluation and then used with networks
+            // whose numbers were up to 2.7 times larger.
+            max_opening_score: 300,
+            frc: 0,
+            frc_plies: 2,
+            dfrc: 0,
+            explore: 0,
+            siblings: [0; 3],
+            sibling_nodes: 0,
+            sibling_temp: 100,
+            sibling_look: 0,
+            settle: None,
+            sibling_settle: None,
+            win_score: 1200,
+            win_plies: 4,
+            draw_score: 6,
+            draw_plies: 10,
+            draw_from_ply: 80,
+            max_plies: 500,
+        }
+    }
 }
 
 struct Totals {
@@ -398,6 +464,12 @@ fn search(
     (r.best, r.score)
 }
 
+/// Which of the three chances of `Config::siblings` holds for a position with
+/// this many men: up to 13, 14 to 20, 21 and more.
+fn men_group(men: u32) -> usize {
+    (men > 13) as usize + (men > 20) as usize
+}
+
 /// How many replies are followed from a side step before giving up on
 /// finding a quiet position.
 pub const SIBLING_STEPS: usize = 3;
@@ -472,9 +544,24 @@ fn sibling(
 
     let length = history.len();
     let mut found = None;
-    for _ in 0..SIBLING_STEPS {
+    for step in 0..SIBLING_STEPS {
         if side.legal_moves().len == 0 || side.halfmove >= 100 || side.is_insufficient_material() {
             break;
+        }
+        if cfg.sibling_look > 0 {
+            if side.in_check() && step + 1 == SIBLING_STEPS {
+                break;
+            }
+            let look = (cfg.sibling_nodes / cfg.sibling_look).max(1);
+            let (reply, score) = search(worker, &side, history, look, cfg.sibling_settle, Some(&mut spent.side));
+            if score.abs() >= MATE_IN_MAX {
+                break;
+            }
+            if side.in_check() || reply.is_noisy() {
+                history.push(side.hash);
+                side.make(reply);
+                continue;
+            }
         }
         let (reply, score) =
             search(worker, &side, history, cfg.sibling_nodes, cfg.sibling_settle, Some(&mut spent.side));
@@ -512,11 +599,17 @@ fn play_game(
     worker.sh.tt.clear();
     worker.clear();
 
-    let mut pos =
-        if cfg.dfrc > 0 && rng.below(1000) < cfg.dfrc { dfrc_start(rng) } else { Position::startpos() };
+    let draw = if cfg.frc + cfg.dfrc > 0 { rng.below(1000) } else { 1000 };
+    let (mut pos, random_plies) = if draw < cfg.dfrc {
+        (fischer_start(rng, true), cfg.random_plies)
+    } else if draw < cfg.dfrc + cfg.frc {
+        (fischer_start(rng, false), cfg.frc_plies)
+    } else {
+        (Position::startpos(), cfg.random_plies)
+    };
     let mut history: Vec<u64> = Vec::with_capacity(512);
     // An odd or even number of random moves, so both sides get to move first.
-    let plies = cfg.random_plies + (rng.next() & 1) as usize;
+    let plies = random_plies + (rng.next() & 1) as usize;
     for _ in 0..plies {
         let legal = pos.legal_moves();
         if legal.len == 0 {
@@ -590,7 +683,8 @@ fn play_game(
             moves.extend_from_slice(&best.0.to_le_bytes());
         }
         history.push(pos.hash);
-        if cfg.siblings > 0 && rng.below(1000) < cfg.siblings {
+        let chance = cfg.siblings[men_group(pos.occ().count_ones())];
+        if chance > 0 && rng.below(1000) < chance {
             if let Some((record, reply)) = sibling(worker, rng, cfg, &pos, best, score, &mut history, spent) {
                 beside.extend_from_slice(&record);
                 beside_moves.extend_from_slice(&reply.0.to_le_bytes());
@@ -617,6 +711,17 @@ fn play_game(
     records.extend_from_slice(&beside);
     moves.extend_from_slice(&beside_moves);
     Some(result)
+}
+
+/// A run that was killed can leave half a record at the end of its file, and
+/// everything written after it would be read out of step. Cuts it off.
+fn cut_half_record(path: &str, data: &std::fs::File) {
+    let length = data.metadata().map_or(0, |m| m.len());
+    let half = length % RECORD_SIZE as u64;
+    if half > 0 {
+        println!("datagen: {path} ends in the middle of a record, {half} bytes cut off");
+        data.set_len(length - half).expect("cannot shorten the data file");
+    }
 }
 
 /// Opens `<file>.moves` with exactly one entry per record already in
@@ -657,14 +762,20 @@ pub fn run(args: &[String]) {
         eprintln!(
             "usage: MoruMori-1 datagen <file> [threads N] [positions N] [nodes N] [seed N]\n\
              \x20      [random N]   random plies at the start of each game (default 8)\n\
+             \x20      [frc N]      games per thousand that start from a Chess960 position (default 0)\n\
+             \x20      [frcplies N] random plies at the start of those (default 2)\n\
              \x20      [dfrc N]     games per thousand that start from a double Fischer-random\n\
-             \x20                   back rank (no castling in them), then take the random plies (default 0)\n\
+             \x20                   position, then take the random plies (default 0)\n\
              \x20      [explore N]  chance per thousand of a random move at any later ply (default 0)\n\
              \x20      [siblings N] chance per thousand, per position, of also labelling a position\n\
              \x20                   one step beside the game (default 0)\n\
+             \x20      [sibmen A B C] the same with a chance of its own for up to 13, 14 to 20\n\
+             \x20                   and 21 or more men on the board\n\
              \x20      [sibnodes N] node budget of those searches (default: half of nodes)\n\
              \x20      [sibtemp N]  how far below the best move, in centipawns, makes a side step\n\
              \x20                   e times less likely; 0 draws uniformly (default 100)\n\
+             \x20      [siblook N]  look for the reply with one part in N of sibnodes first, and spend\n\
+             \x20                   the whole only where a record can come of it (default 0: no look)\n\
              \x20      [adaptive MIN K T] after MIN nodes, end a search once its best move has held\n\
              \x20                   for K iterations and its score moved at most T over them;\n\
              \x20                   nodes stays the most (side positions: MIN scaled to sibnodes)\n\
@@ -677,32 +788,7 @@ pub fn run(args: &[String]) {
     let mut seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(1, |d| d.as_nanos() as u64);
-    let mut cfg = Config {
-        nodes: 5000,
-        random_plies: 8,
-        // The three score thresholds are in the units of the network that
-        // plays. Since 0.2.1 those are fixed (a knight is about 320), and
-        // these values are for them: an opening may be up to a little less
-        // than a piece out of balance, and a game is called won once the
-        // score has been past 1200 for four moves running, where 99.9% of
-        // games go the same way. The previous values (500, 2000, 8) were
-        // set for the hand-written evaluation and then used with networks
-        // whose numbers were up to 2.7 times larger.
-        max_opening_score: 300,
-        dfrc: 0,
-        explore: 0,
-        siblings: 0,
-        sibling_nodes: 0,
-        sibling_temp: 100,
-        settle: None,
-        sibling_settle: None,
-        win_score: 1200,
-        win_plies: 4,
-        draw_score: 6,
-        draw_plies: 10,
-        draw_from_ply: 80,
-        max_plies: 500,
-    };
+    let mut cfg = Config::default();
     let mut with_moves = false;
     let mut i = 1;
     while i < args.len() {
@@ -721,6 +807,16 @@ pub fn run(args: &[String]) {
             i += 4;
             continue;
         }
+        if args[i] == "sibmen" {
+            let values: Vec<usize> = args[i + 1..].iter().take(3).map_while(|a| a.parse().ok()).collect();
+            let &[few, some, many] = values.as_slice() else {
+                eprintln!("usage: sibmen A B C (chances per thousand for up to 13, 14 to 20, 21 or more men)");
+                return;
+            };
+            cfg.siblings = [few, some, many].map(|v| v.min(1000));
+            i += 4;
+            continue;
+        }
         let Some(value) = args.get(i + 1) else {
             eprintln!("option '{}' needs a value", args[i]);
             return;
@@ -733,10 +829,13 @@ pub fn run(args: &[String]) {
             ("seed", Ok(v)) => seed = v,
             ("random", Ok(v)) => cfg.random_plies = v as usize,
             ("explore", Ok(v)) => cfg.explore = (v as usize).min(1000),
-            ("siblings", Ok(v)) => cfg.siblings = (v as usize).min(1000),
+            ("siblings", Ok(v)) => cfg.siblings = [(v as usize).min(1000); 3],
             ("sibnodes", Ok(v)) => cfg.sibling_nodes = v.max(1),
             ("sibtemp", Ok(v)) => cfg.sibling_temp = v as i32,
+            ("siblook", Ok(v)) => cfg.sibling_look = v,
             ("opening", Ok(v)) => cfg.max_opening_score = v as i32,
+            ("frc", Ok(v)) => cfg.frc = (v as usize).min(1000),
+            ("frcplies", Ok(v)) => cfg.frc_plies = v as usize,
             ("dfrc", Ok(v)) => cfg.dfrc = (v as usize).min(1000),
             ("win", Ok(v)) => cfg.win_score = (v as i32).max(1),
             (name, _) => {
@@ -759,6 +858,7 @@ pub fn run(args: &[String]) {
         eprintln!("cannot open {path}: {e}");
         std::process::exit(1);
     });
+    cut_half_record(path, &file);
     let moves_file = with_moves.then(|| open_moves(path, &file));
     let file = Mutex::new((file, crate::journal::open("selfplay"), moves_file));
     let stop_file = format!("{path}.stop");
@@ -778,14 +878,25 @@ pub fn run(args: &[String]) {
         cfg.explore,
         cfg.win_score
     );
+    if cfg.frc > 0 {
+        println!(
+            "datagen: {}/1000 of the games start from a Chess960 position, {} random plies",
+            cfg.frc, cfg.frc_plies
+        );
+    }
     if cfg.dfrc > 0 {
         println!("datagen: {}/1000 of the games start from a double Fischer-random position", cfg.dfrc);
     }
-    if cfg.siblings > 0 {
+    if cfg.siblings != [0; 3] {
+        let [few, some, many] = cfg.siblings;
+        let chance = if few == some && some == many { few.to_string() } else { format!("{few}, {some}, {many}") };
         println!(
-            "datagen: side positions at {}/1000 of the game's, {} nodes each, temperature {}",
-            cfg.siblings, cfg.sibling_nodes, cfg.sibling_temp
+            "datagen: side positions at {chance}/1000 of the game's, {} nodes each, temperature {}",
+            cfg.sibling_nodes, cfg.sibling_temp
         );
+        if cfg.sibling_look > 0 {
+            println!("datagen: a first look at each with a part in {} of the nodes", cfg.sibling_look);
+        }
     }
     if let (Some(s), Some(side)) = (cfg.settle, cfg.sibling_settle) {
         println!(
@@ -878,4 +989,90 @@ fn report(totals: &Totals, start: std::time::Instant) {
         spent.game.summary(),
         if spent.side.count > 0 { format!("; side {}", spent.side.summary()) } else { String::new() }
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Plays games until `n` were kept, with the hand-written evaluation.
+    /// Records and moves of each, and what the searches spent.
+    fn games(n: usize, seed: u64, cfg: Config) -> (Vec<(Vec<u8>, Vec<u8>)>, Spent) {
+        crate::tests::init();
+        let play = move || {
+            let (mut worker, mut rng) = (Worker::new(0, Shared::new(8, 1)), Rng(seed));
+            let (mut out, mut spent) = (Vec::new(), Spent::new());
+            while out.len() < n {
+                let (mut records, mut moves) = (Vec::new(), Vec::new());
+                if play_game(&mut worker, &mut rng, &cfg, &mut records, &mut moves, &mut spent).is_some() {
+                    out.push((records, moves));
+                }
+            }
+            (out, spent)
+        };
+        std::thread::Builder::new().stack_size(32 << 20).spawn(play).unwrap().join().unwrap()
+    }
+
+    /// With `siblook` the positions beside the game are still quiet ones with
+    /// a quiet reply, and each costs fewer nodes.
+    #[test]
+    fn a_look_saves_the_search_of_positions_that_give_no_record() {
+        let mut price = [0.0; 2];
+        for (k, look) in [0, 8].into_iter().enumerate() {
+            let cfg = Config { nodes: 400, siblings: [1000; 3], sibling_nodes: 400, sibling_look: look, ..Config::default() };
+            let (games, spent) = games(6, 5, cfg);
+            let mut rows = 0;
+            for (records, moves) in &games {
+                assert_eq!(records.len() / RECORD_SIZE, moves.len() / 2);
+                for (r, m) in records.chunks_exact(RECORD_SIZE).zip(moves.chunks_exact(2)) {
+                    if r[27] & SIBLING_FLAG != 0 {
+                        let (pos, mv) = (crate::relabel::record_position(r, 0), Move(u16::from_le_bytes([m[0], m[1]])));
+                        assert!(!pos.in_check() && !mv.is_noisy() && r[27] & EXPLORED_FLAG != 0, "{}", pos.fen());
+                        rows += 1;
+                    }
+                }
+            }
+            assert!(rows > 100, "{rows}");
+            price[k] = spent.side.nodes as f64 / rows as f64;
+        }
+        assert!(price[1] < 0.9 * price[0], "{price:?}");
+    }
+
+    /// A file that ends inside a record is cut back to whole ones before more
+    /// is written, and one that does not stays as it is.
+    #[test]
+    fn half_a_record_is_cut_off() {
+        let path = std::env::temp_dir().join(format!("morumori-half-{}.bin", std::process::id()));
+        let name = path.to_str().unwrap();
+        let bytes: Vec<u8> = (0..3 * RECORD_SIZE as u8 + 11).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        for _ in 0..2 {
+            let mut data = OpenOptions::new().append(true).open(&path).unwrap();
+            cut_half_record(name, &data);
+            data.write_all(&[7; RECORD_SIZE]).unwrap();
+        }
+        let after = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(after, [&bytes[..3 * RECORD_SIZE], &[7; 2 * RECORD_SIZE]].concat());
+    }
+
+    /// Games get their scores back from `relabel` with the same engine
+    /// and budget. Not all: a record does not say what came before the first
+    /// one of its game, nor its fifty-move counter.
+    #[test]
+    fn a_game_is_searched_again_as_it_was() {
+        let (games, _) = games(24, 11, Config { nodes: 300, frc: 300, ..Config::default() });
+        let again = move || {
+            let mut worker = Worker::new(0, Shared::new(8, 1));
+            let mut same = 0;
+            for (game, _) in &games {
+                let (mut new, mut side) = (game.clone(), vec![0; game.len() / RECORD_SIZE * crate::relabel::SIDE_SIZE]);
+                crate::relabel::relabel_game(&mut worker, &mut new, &mut side, 300, false);
+                same += (new == *game) as usize;
+            }
+            (same, games.len())
+        };
+        let (same, all) = std::thread::Builder::new().stack_size(32 << 20).spawn(again).unwrap().join().unwrap();
+        assert!(same * 3 > all * 2, "{same} of {all}");
+    }
 }

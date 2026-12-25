@@ -119,7 +119,7 @@ before the new rules; with them: [[MATCH]].
     (2,000 games, Ptnml [0, 148, 616, 234, 2], run 51401217591). Counted
     with the speed the two had in the games themselves: +11.5 and about +12.3.
   - SHA-256 14f573f1cf6e5fb46b0e42e5c166f36b6ed0f8eb9e7f8eb55b0e2c112e0ecb2c.
-- Bench [[SET]] (1392113 before the new rules).
+- Bench 1368262 (1392113 before the new rules).
 - **Clock:** the time for a move falls with the share of the search that its
   best move took, and grows with the root of the range the score covered in
   the last six iterations. Node clock: +5.4 +/- 4.8 at 10+0.1 (3,962 games)
@@ -138,8 +138,9 @@ before the new rules; with them: [[MATCH]].
 - **New for chess apps:** `MultiPV`, pondering (`Ponder`, `go ponder`,
   `ponderhit`), `go searchmoves`, `go mate`, `Clear Hash` and
   `UCI_ShowWDL`; `go nodes` counts the nodes of all threads
-  (`docs/using.md`). The package has one file for Android phones and ARM
-  Linux beside the two for Windows.
+  (`docs/using.md`). The package has one file for Windows, one for Linux and
+  one for Android phones and ARM Linux. The first two hold an AVX2 and an
+  AVX-512 build and start the one that suits the processor.
 - **Chess960:** the option `UCI_Chess960`. Positions may name the castling
   rooks by `KQkq` or by their files (`HAha`); castling is written as the king
   taking its own rook (`f1h1`) and read that way or as the king's move. All 960
@@ -172,8 +173,8 @@ before the new rules; with them: [[MATCH]].
   five x86 processors (`bench`), most of it for the pairs of pawns. Three
   rounds of exact work won back 4.0% (median of eight runners, evaluation),
   2.6 +/- 0.9% (waiting for the hash table) and 2.0% (mean of eight runners in
-  whole games, sliders and threats). The AVX2 file chooses AVX-VNNI as it runs,
-  where the processor has it.
+  whole games, sliders and threats). The AVX2 build chooses AVX-VNNI as it
+  runs, where the processor has it.
 - **Against 0.3.0: +4.9 +/- 6.5 Elo** (571 wins, 543 losses, 886 draws; 2,000
   games at 60+0.6, node clock, each at its own rate, Hash 256, book v4, run
   51428533762), Ptnml [1, 162, 647, 188, 2], no time losses. Played by

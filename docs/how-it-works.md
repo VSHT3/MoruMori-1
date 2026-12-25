@@ -54,13 +54,12 @@ second one; whether the move is searched at all follows from the same facts,
 with those about the node counting less. The hash move is instead
 measured against all others (singular extensions of up to three plies,
 multi-cut, negative extensions). Whole nodes are cut by null move with
-verification, reverse futility, razoring and ProbCut; single moves are left
-out by move count, futility, history and exchange evaluation. Moves are
-ordered by the hash move, exchange evaluation, a killer move, and butterfly,
-pawn-structure, capture and continuation histories, with a table of its own
-for the first plies. Static evaluations are adjusted by correction history
-keyed on pawn structure, each side's pieces, minor pieces and kings, and the
-last moves.
+verification, reverse futility and ProbCut; single moves are left out by move
+count, futility, history and exchange evaluation. Moves are ordered by the hash
+move, exchange evaluation, and butterfly, pawn-structure, capture and
+continuation histories, with a table of its own for the first plies. Static
+evaluations are adjusted by correction history keyed on pawn structure, each
+side's pieces, minor pieces and kings, and the last moves.
 
 **Clock** (`Limits::budget` in `src/search.rs`). Without moves to go, the share
 of a move is 1/22 of the clock and three quarters of the increment; the search

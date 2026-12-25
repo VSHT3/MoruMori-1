@@ -30,9 +30,12 @@ Stormphrax. It won 196, drew 1,188 and lost 416. From that score we get a rating
 of about **3715** on the CCRL Blitz list. CCRL has not tested this version yet.
 
 Version 0.3.0 scored the same in that test. In 2,000 games against it another
-early build of 0.3.1 won 571, drew 886 and lost 543. So 0.3.1 is about as
-strong. What is new is mostly how well it works with chess apps: it can show
-several lines, think while it is your turn, and cope with slow apps.
+early build of 0.3.1 won 571, drew 886 and lost 543, so that build was about as
+strong. After that, 32,202 games chose 36 changes to how the engine searches.
+With them, against the same engine without them: [[MATCH]].
+
+New is also how well it works with chess apps: it can show several lines, think
+while it is your turn, and cope with slow apps.
 
 ## Play against it
 

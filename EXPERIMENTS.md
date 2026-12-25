@@ -177,7 +177,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | After a fail low at the root, look only below the bound that failed (`exp/root-window`) |  | inconclusive |
 | Two changes to the window at the root (2026-12-21, the search of 0.2.9) | `test/asp-raise`, `test/asp-stable` | rejected |
 | SPSA tune of all search constants (`scripts/spsa.py`) | `search/tunables`, `tune/s029` | adopted |
-| The fourth tune: 25 weights for facts the search did not ask for | `tune/v4-E` | open |
+| The fourth tune: 25 weights for facts the search did not ask for | `tune/v4-E` | adopted |
 | One more step along the slopes of three tunes | `tune/v3-C-d`, `tune/v3-step`, `tune/v3-half` | rejected |
 | Ten weights for long searches, four for the first move | `tune/fifth` | open |
 | `f_eval_hist` and `f_cutoff_cnt` as a pair |  | adopted |
@@ -238,7 +238,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What a node buys at each depth: first moves, late moves (2026-12-24) | `search/v5a`, `f_x_lead_more`, `f_x_lead_untested` | measured |
 | `f_told`: the test of the hash move against the others, counted and remembered (2026-12-24) | `rules/night-two`, `rules/told`, `rules/told-on`, `exp/singular-count` | open |
 | Endgame tables of our own (2026-12-24) | `feature/own-tables` | rejected |
-| The factorial of 170 rules (2026-12-24) | `search/v5b`, `rules/auto-plain`, `rules/auto-terms`, `rules/night-two`, `rules/all` | open |
+| The factorial of 170 rules (2026-12-24) | `search/v5b`, `rules/auto-plain`, `rules/auto-terms`, `rules/night-two`, `rules/all` | adopted |
 
 **Time management**
 
@@ -1430,7 +1430,8 @@ marked *uncertain*.
   - at 60+0.6: stopped after 65 of 704 pairs to free the runners (-16 +/- 28,
     which says nothing). The rules chosen by the factorial play there with and
     without these weights in the night to 2026-12-25.
-- Verdict: open until that match is read.
+- Verdict: adopted, beside the 36 rules of "The factorial of 170 rules".
+  [[MATCH]]
 - Code: `tune/v4-E` (`ff07f37`), merged with main in `next/0.3.1-v4e`.
 
 ### One more step along the slopes of three tunes
@@ -3227,7 +3228,7 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
     its sentence before the first game, not after it.
 - To extend: a second factorial with the mended forms and new rules (`rules/night-two`). If the
   set should fail, the two certain rules and the few behind them are left to try as a small set.
-- Verdict: open until the matches are read. [[MATCH]]
+- Verdict: adopted, all 36, beside the 25 weights of the fourth tune. [[MATCH]]
 - Code: all switches, off, `c2aabc1` (stage one: `rules/all` `ac8174a`), with
   `scripts/factorial.py`; the set as plain code `rules/auto-plain` `28d4399` and, with the 25
   weights, `rules/auto-terms` `5316277`; the same tidied for main `next/0.3.1-w` and

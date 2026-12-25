@@ -9,10 +9,6 @@
 //! worth a few Elo, about a twentieth of the sensible range. Ranges are wide
 //! on purpose: the tuner clips at them. Entries without a step, like the
 //! `f_*` switches, are not tuned.
-//!
-//! The switches that stand at 1 are the 35 rules (and the fourth tune's terms)
-//! which the first night chose and 0.3.1 has as plain code; the 36th, pins in the
-//! exchange, is plain code here too. They are not drawn in the second night.
 
 #[cfg(feature = "tune")]
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
@@ -100,9 +96,8 @@ params! {
     // Share (1/128) of a lesson the continuation and pawn histories take.
     cont_rate = 121, 12, 128, 7.0;
     pawn_rate = 128, 12, 128, 7.0;
-    // Percent of a cutoff's lesson a cut from the hash table gives the from-to
-    // history, and costs the early quiet move that led into it.
-    hash_main = 0, 0, 100, 5.0;
+    // Percent of a cutoff's lesson that a cut from the hash table costs the early
+    // quiet move that led into it.
     hash_blame = 0, 0, 100, 5.0;
     // Plies of depth added to a cutoff's lesson when the evaluation stood at
     // or below alpha.
@@ -111,10 +106,9 @@ params! {
     learn_deep = 67, 0, 400, 20.0;
     // Percent of the from-to history kept from one search to the next.
     hist_keep = 91, 40, 100, 3.0;
-    // A cutoff from the hash table teaches this percentage of a searched one.
-    hist_hash = 40, 0, 120, 6.0;
     // The swing of the evaluation at which a quiet move earns by itself.
     hist_swing = 8, 0, 24, 1.0;
+    swing_most = 1200, 200, 5000, 110.0;
 
     // A quiet move that no reply answers, where one was expected to, earns
     // this much for each place it stood back in its list, from the given
@@ -130,6 +124,8 @@ params! {
     order_threat = 971, 0, 2400, 90.0;
     // Bonus for attacking a dearer piece from a square no cheaper one attacks.
     order_attack = 2883, 0, 16000, 600.0;
+    // Share (1/128) of that for a piece that the reply to an earlier move took.
+    order_hit = 128, 0, 512, 14.0;
     // Captures: victim value * w / 16 beside the capture history; exchanges
     // may lose this share of the score (1/1024) and still count as good.
     order_victim = 252, 100, 600, 22.0;
@@ -155,8 +151,14 @@ params! {
     // overshoots the error it answers (scripts/put_params.py holds it).
     corr_sum_rate = 64, 8, 128, 5.0;
     corr_limit = 49, 12, 127, 4.0;
+    // An error counts up to this many centipawns.
+    corr_clip = 128, 32, 512, 10.0;
     // Slots a side of each table, as a power of two.
     corr_bits = 16, 12, 16;
+    // What the network's score is worth by the men on the board (search.rs), and
+    // with a pawn of either side a step from promotion, in 1/1024.
+    men_share = 128, 0, 512, 16.0;
+    worth_seventh = 865, 400, 1300, 20.0;
     // Fifty-move counter: the evaluation loses w / 2048 of itself by move fifty.
     fade = 513, 0, 2048, 90.0;
 
@@ -180,8 +182,6 @@ params! {
     // A node that fails low takes the mark of its parent once more moves than
     // this were tried.
     mark_spread = 0, 0, 8;
-    // Trend of the evaluation over two plies, per 128 centipawns.
-    eff_trend = 187, -300, 1500, 70.0;
     // Size of the correction, per 32 centipawns.
     eff_doubt = 235, -500, 2000, 90.0;
     // How far the evaluation lies below alpha, per 256 centipawns.
@@ -191,7 +191,6 @@ params! {
     eff_hist_quiet = 11288, 3000, 20000, 600.0;
     eff_hist_noisy = 6478, 2500, 14000, 550.0;
     eff_tt_noisy = 905, 0, 3072, 110.0;
-    eff_killer = 490, -500, 3072, 110.0;
     eff_check = 1020, 0, 3072, 110.0;
     // (per 64 centipawns at stake); and for a capture that it takes back.
     eff_danger = 42, -100, 400, 20.0;
@@ -308,6 +307,8 @@ params! {
 
     // ----- The hash move against the others -----
     se_depth = 5, 3, 10, 0.5;
+    // How many plies less than the node the hash score may have been searched.
+    se_known = 3, 1, 8, 0.4;
     // Depth of the test, percent of the depth left.
     se_share = 47, 30, 75, 2.5;
     se_margin = 9, 2, 48, 1.5;
@@ -326,8 +327,13 @@ params! {
     se_neg_alpha = 1048, 0, 3072, 120.0;
     // Share of the measured lead over beta several cutting moves return.
     se_multi = 54, 0, 100, 6.0;
-    told_age = 1, 0, 3;
-    told_cut = 0, 0, 3;
+
+    // Without a hash move a node that matters is searched a ply shallower from
+    // this depth on.
+    blind_from = 4, 2, 12, 0.4;
+    // A cutoff's score is drawn towards beta, with this weight (1/128) against
+    // one a ply for the score.
+    beta_weight = 128, 0, 1024, 14.0;
 
     // ----- Leaving nodes early -----
     // Evaluation above beta by mult * depth + curve * depth^2 / 16.
@@ -338,8 +344,6 @@ params! {
     rfp_doubt = 40, 0, 512, 24.0;
     rfp_quiet = 20, 0, 120, 6.0;
     rfp_keep = 58, 0, 100, 6.0;
-    razor_margin = 231, 30, 600, 20.0;
-    razor_curve = 60, 0, 300, 12.0;
     // Null move: base + depth * slope + lead / div plies, in 1/1024 ply.
     nmp_base = 5094, 2048, 8192, 250.0;
     nmp_slope = 335, 100, 700, 25.0;
@@ -348,12 +352,18 @@ params! {
     nmp_most = 3072, 512, 8192, 250.0;
     nmp_margin_base = 128, 0, 400, 20.0;
     nmp_margin_depth = 23, 0, 60, 2.5;
+    // Share (1/128) of the way from the depth of the test to the node's own at
+    // which the hash table hears of a cut by the null move.
+    null_told = 64, 0, 128, 7.0;
+    // A node at beta or above with nothing hanging: a ply less from this depth.
+    calm_depth = 5, 2, 16, 0.5;
+    calm_lead = 0, -100, 300, 4.0;
     // ProbCut: a capture that beats beta by this much at reduced depth.
     probcut_depth = 4, 1, 8, 0.5;
+    // Plies its search is shallower than the node.
+    probcut_less = 4, 1, 8, 0.4;
     probcut_margin = 172, 40, 400, 14.0;
     probcut_better = 30, 0, 150, 8.0;
-    // A nearly deep enough hash score this far above beta is believed.
-    hash_far = 271, 60, 900, 25.0;
 
     // ----- Quiescence -----
     // A hash score of at least this depth that comes so near to beta, or to
@@ -453,7 +463,12 @@ params! {
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
-
+    // An expected cut node without a hash move is searched a ply shallower.
+    f_blind_ply = 1, 0, 1;
+    // ----- Rules of the third night, each behind a switch -----
+    eff_killer = 490, -500, 3072, 110.0;
+    razor_margin = 231, 30, 600, 20.0;
+    razor_curve = 60, 0, 300, 12.0;
     // ----- Third round: the last three plies and quiescence (`f_l3_*`) -----
     // Counts: 37,000 verdicts with 0 to 3 plies left, from 51 of our own games at
     // 300,000 nodes a move, asked again of a search to depth 8 or more. "Wrong" is

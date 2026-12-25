@@ -766,16 +766,35 @@ gained +1 to +13 Elo on top of theirs (Stockfish: 3.5% nps, +1 to +2 at
 LTC). The first network with them, R = 2 on rows 768 wide, was no gain; from
 0.2.9 on the rows are 192 wide, and there R = 5 paid (`EXPERIMENTS.md`).
 
-**The bundled network** (`pp1024g8s`) [[NET]] is one network, not an average of
-several. Trained from scratch (seed 1): 1,024 wide, eight king buckets, threat
-and pawn-pair rows 192 wide, R = 5. Seven passes over all our clean games,
-about 7.6 billion records; the target is 0.9 our labeller and 0.1 the game's
-result, weight decay 0.1, dead units refilled until 0.6 of the run (0 of 512
-dead at the end). Then a last stage of one pass at rate 2e-4. The `s` in the
-name: the size of its output was matched to that of `n1024`, the network of
-0.3.0, in each piece-count group (factors 0.972 to 1.009), which changes no
-order of moves inside a group. The engine reproduces it exactly on 200
-positions.
+**The bundled network** is `pp1024g8es`: 1,024 wide, eight king buckets, threat
+and pawn-pair rows 192 wide, R = 5. It is one network trained from scratch (seed
+1), not an average of several. Seven passes over 7.17 billion positions of our own
+games, 6.72 billion from 0.2.7, 0.2.8 and 0.2.9 and 452 million from 0.3.0, dealt
+out at random beforehand; then a last stage of one pass over the same rows.
+
+- Target: 0.9 our labeller and 0.1 the game's result. The labels of the new games
+  come from four copies of the labeller, each game from one that had not seen it.
+- Rate in the seven passes: 2e-3 falling to 3e-6 for the inputs, 1.6e-3 to 2.4e-6
+  for the layers after them. Last stage: 2e-4 to 3e-6 for all.
+- Batch 16,384, weight decay 0.1, sparsity penalty 0.01, dead units refilled eight
+  times in the seven passes and twice in the last stage (none dead at the end),
+  rounding trained in over the last tenth of the passes and all of the last stage.
+
+Two came before it, each trained from scratch as well:
+
+- `pp1024g8s`, the first with these inputs, without games of 0.3.0. Its files hold
+  7.75 billion records; 6.72 billion positions a pass are trained on, the rest are
+  captures (993 million) and rows held out (40 million). The `s` in the name: the
+  size of its output was matched to that of `n1024`, the network of 0.3.0, in each
+  piece-count group (factors 0.972 to 1.009), which changes no order of moves
+  inside a group.
+- `pp1024g8ds`: 364 million positions from 0.3.0 on top, the rows dealt out at
+  random where whole games used to lie together, and 0.4 of the rate, which began
+  at 4e-3, for the layers after the inputs. `pp1024g8es` has 88 million positions
+  more, and only its inputs learn slower: half the peak rate, while the layers
+  after them keep their 1.6e-3.
+
+What each won in games stands in `HISTORY.md` under 0.3.1.
 
 **Feature set** (as designed, plus a rank limit). Two pawns, any colours,
 both on ranks 2-7, at most one file apart and at most R ranks apart (R =

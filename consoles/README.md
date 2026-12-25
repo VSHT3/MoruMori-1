@@ -22,7 +22,7 @@ on a console that has been opened for it, or in an emulator (PPSSPP, Azahar).
 
 Tried in the emulators only, on both models of each: a game by the buttons,
 taking a move back, and `Bench` 6 with the 36348 positions it had everywhere
-(since version 0.3.1 they are 32507).
+(since version 0.3.1 they are 31640).
 Nobody has started either file on a real console yet, and the stylus has not
 been tried.
 

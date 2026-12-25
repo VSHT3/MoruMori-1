@@ -1033,6 +1033,9 @@ impl Worker {
         if let Some(value) = eval::mating_a_lone_king(pos) {
             return value;
         }
+        if let Some(mini) = crate::credit::MINI.get() {
+            return mini.eval(pos);
+        }
         match nnue::network() {
             Some(net) => {
                 let value = self.nnue.evaluate(net, pos, ply);
@@ -2427,6 +2430,10 @@ impl Worker {
 
     /// Iterative deepening from `pos`. `self.keys` must already hold the
     /// hashes of the earlier game positions.
+    pub fn main_line(&self) -> &[Move] {
+        &self.root_pv
+    }
+
     pub fn iterate(&mut self, pos: &Position, limits: &Limits) -> SearchResult {
         let main = self.id == 0;
         self.start = limits.start.unwrap_or_else(Instant::now);

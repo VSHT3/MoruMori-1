@@ -1,5 +1,6 @@
 mod attacks;
 mod bench;
+mod credit;
 #[cfg(target_arch = "x86_64")]
 mod cpu;
 mod datagen;
@@ -76,6 +77,7 @@ pub fn main() {
         Some("openings") => datagen::openings(),
         Some("openings2") => datagen::openings2(&args[1..]),
         Some("relabel") => relabel::run(&args[1..]),
+        Some("credit") => credit::run(&args[1..]),
         Some("review") => {
             if let Err(e) = review::run(&args[1..]) {
                 eprintln!("{e}");

@@ -14,6 +14,8 @@ pub const BOUND_EXACT: u8 = 3;
 
 const BUCKET_ENTRIES: usize = 4;
 const AGE_MASK: u8 = 31;
+/// All of an entry but its move and its age.
+const KEPT: u64 = 0x07FF_FFFF_FFFF_0000;
 
 #[repr(align(64))]
 struct Bucket([[AtomicU64; 2]; BUCKET_ENTRIES]);
@@ -127,6 +129,14 @@ impl TTEntry {
             BOUND_UPPER => self.score <= alpha,
             _ => false,
         }
+    }
+
+    /// All that a result of this bound and score says, the stored one says too.
+    #[inline(always)]
+    fn covers(&self, bound: u8, score: i32) -> bool {
+        self.bound & bound == bound
+            && (bound & BOUND_LOWER == 0 || self.score >= score)
+            && (bound & BOUND_UPPER == 0 || self.score <= score)
     }
 
     /// `eval`, or the stored score where that is known to be nearer the truth.
@@ -289,8 +299,9 @@ impl TT {
     ) {
         let age = self.age.load(Relaxed);
         let bucket = self.bucket(hash);
+        let score = score_to_tt(score, ply);
         let mut slot = &bucket.0[0];
-        let mut worst = i32::MAX;
+        let mut least = i32::MAX;
         for e in &bucket.0 {
             let data = e[1].load(Relaxed);
             if data == 0 {
@@ -303,33 +314,37 @@ impl TT {
                     return;
                 }
                 let old = unpack(data);
-                let old_age = (data >> 59) as u8;
                 if mv.is_none() {
                     mv = old.mv;
                 }
-                // Keep a deeper result for the same position from this search,
-                // but still remember the newer best move.
-                if bound != BOUND_EXACT && old_age == age && depth + 4 + 2 * pv as i32 <= old.depth
-                {
-                    if mv != old.mv {
-                        let patched = (data & !0xFFFF) | mv.0 as u64;
-                        e[0].store(hash ^ patched, Relaxed);
-                        e[1].store(patched, Relaxed);
-                    }
+                // We searched because the old result did not answer, and the
+                // same will be asked again: so the new one goes in. Only where
+                // the old one is deeper and says all that the new one says, or
+                // is more than twice as deep, does it stay, with the newer
+                // move and as if written now.
+                if old.depth > depth && (old.depth > 2 * depth + 2 || old.covers(bound, score)) {
+                    let kept = data & KEPT | mv.0 as u64 | (age as u64) << 59;
+                    e[0].store(hash ^ kept, Relaxed);
+                    e[1].store(kept, Relaxed);
                     return;
                 }
                 slot = e;
                 break;
             }
-            // Otherwise replace the shallowest, oldest entry.
-            let old_age = (data >> 59) as u8;
-            let quality = (data >> 48 & 255) as i32 - 8 * (age.wrapping_sub(old_age) & AGE_MASK) as i32;
-            if quality < worst {
-                worst = quality;
+            // A full bucket loses the result worth least. A ply of depth counts
+            // one, any search at all against quiescence one more, and every
+            // search of ours since it was written takes three away. (Depth
+            // against age is a common measure; the numbers are counted in our
+            // own games.)
+            let searches = (age.wrapping_sub((data >> 59) as u8) & AGE_MASK) as i32;
+            let old_depth = (data >> 48 & 255) as i32;
+            let worth = old_depth + (old_depth > 0) as i32 - 3 * searches;
+            if worth < least {
+                least = worth;
                 slot = e;
             }
         }
-        let data = pack(mv, score_to_tt(score, ply), eval, depth, bound, pv, age);
+        let data = pack(mv, score, eval, depth, bound, pv, age);
         slot[0].store(hash ^ data, Relaxed);
         slot[1].store(data, Relaxed);
     }

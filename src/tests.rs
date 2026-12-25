@@ -383,8 +383,9 @@ fn hash_table_round_trip() {
 }
 
 /// A table has the size asked for. Five positions for one bucket of four: the
-/// one of an earlier search goes first, however deep, then the shallowest.
-/// What a new result does not know, the old one still tells.
+/// one of three searches ago goes first, though it is deeper, then the
+/// shallowest. What a new result does not know, the old one still tells, and
+/// it stays if it says as much from deeper or is more than twice as deep.
 #[test]
 fn hash_table_keeps_what_matters() {
     for mb in [1, 3, 16] {
@@ -397,7 +398,7 @@ fn hash_table_keeps_what_matters() {
     let put = |key: u64, depth: i32| tt.store(key, mv, 10, 20, depth, BOUND_LOWER, false, 0);
     let there = || (1..=6).filter(|&key| tt.probe(key, 0).is_some()).collect::<Vec<u64>>();
     put(1, 11);
-    for _ in 0..2 {
+    for _ in 0..3 {
         tt.new_search();
     }
     for (key, depth) in [(2, 5), (3, 3), (4, 4), (5, 1)] {
@@ -415,6 +416,20 @@ fn hash_table_keeps_what_matters() {
     tt.store(2, Move::NONE, 7, 20, 6, BOUND_UPPER, false, 0);
     let e = tt.probe(2, 0).unwrap();
     assert!((e.score, e.depth, e.bound) == (7, 6, BOUND_UPPER) && e.mv == mv);
+    let other = Move::new(11, 27, DOUBLE_PUSH);
+    for (score, depth, bound, left) in [
+        (9, 5, BOUND_UPPER, (7, 6, BOUND_UPPER)),   // says less, from less deep
+        (9, 5, BOUND_LOWER, (9, 5, BOUND_LOWER)),   // says something else
+        (12, 4, BOUND_LOWER, (12, 4, BOUND_LOWER)), // says more
+        (12, 9, BOUND_LOWER, (12, 9, BOUND_LOWER)),
+        (15, 3, BOUND_EXACT, (12, 9, BOUND_LOWER)), // not half as deep
+        (15, 4, BOUND_EXACT, (15, 4, BOUND_EXACT)),
+        (15, 0, BOUND_UPPER, (15, 4, BOUND_EXACT)),
+    ] {
+        tt.store(2, other, score, 20, depth, bound, false, 0);
+        let e = tt.probe(2, 0).unwrap();
+        assert!((e.score, e.depth, e.bound) == left && e.mv == other);
+    }
     tt.clear();
     assert!(there().is_empty());
 }

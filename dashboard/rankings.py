@@ -16,8 +16,9 @@ _MAX_BYTES = 8 * 1024 * 1024
 _FRESH_SECONDS = 60 * 60
 _RETRY_SECONDS = 60
 
-# CCRL adds hardware to the display name. Do not match other versions or settings.
-_ENGINE = re.compile(r"MoruMori-1(?: (?:32|64)-bit)?(?: [1-9][0-9]*CPU)?")
+# CCRL adds hardware to the display name, and made "MoruMori 1.0.2.7" of
+# "MoruMori-1 0.2.7". Of several versions the ranked or else the best one counts.
+_ENGINE = re.compile(r"MoruMori(?:-1)?(?: [0-9]+(?:\.[0-9]+)*)?(?: (?:32|64)-bit)?(?: [1-9][0-9]*CPU)?")
 _COMPUTED_ON = re.compile(r"Computed on ([A-Za-z]+ [0-9]{1,2}, [0-9]{4}) with\b")
 # CCRL repeats tied places on each row, e.g. 4&#8209;5. Both engines rank fourth.
 _RANK = re.compile(r"([1-9][0-9]*)(?:[-‑–][1-9][0-9]*)?")
@@ -84,7 +85,7 @@ class _RatingTable(HTMLParser):
         place = _RANK.fullmatch(rank_text)
         if not name or (rank_text and not place) or not _ELO.fullmatch(elo_text):
             if match:
-                raise ValueError("Invalid CCRL rank or Elo for MoruMori-1")
+                raise ValueError("Invalid CCRL rank or Elo for MoruMori")
             return
         self.has_rows = True
         rank = int(place[1]) if place else None

@@ -930,16 +930,6 @@ body[data-tour] .interface > :not(.tour) * {
   right: calc(var(--edge) - 0.65rem);
 }
 
-/* A word that a scene writes into the picture */
-
-.word {
-  position: absolute;
-  top: 0;
-  left: 0;
-  color: var(--quiet);
-  white-space: nowrap;
-}
-
 /* What the pointer is on */
 
 .ring,

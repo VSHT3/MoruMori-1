@@ -258,11 +258,12 @@ fn static_exchange() {
 }
 
 /// What `side` gains by the exchange on `to`, where a piece worth `standing`
-/// waits to be taken: the definition itself, one capture at a time.
-fn plain_exchange(pos: &Position, to: usize, occ: u64, side: usize, standing: i32) -> i32 {
+/// waits to be taken: the definition itself, one capture at a time. Pieces in
+/// `held` take no part in it, but a king may not take what they guard.
+fn plain_exchange(pos: &Position, to: usize, occ: u64, side: usize, standing: i32, held: u64) -> i32 {
     let attackers = |occ: u64, c: usize| pos.attackers_to(to, occ) & occ & pos.colors[c];
     for pt in PAWN..=KING {
-        let kind = attackers(occ, side) & pos.pieces[pt];
+        let kind = attackers(occ, side) & pos.pieces[pt] & !held;
         if kind == 0 {
             continue;
         }
@@ -270,9 +271,28 @@ fn plain_exchange(pos: &Position, to: usize, occ: u64, side: usize, standing: i3
         if pt == KING && attackers(left, side ^ 1) != 0 {
             return 0;
         }
-        return (standing - plain_exchange(pos, to, left, side ^ 1, SEE_VALUE[pt])).max(0);
+        return (standing - plain_exchange(pos, to, left, side ^ 1, SEE_VALUE[pt], held)).max(0);
     }
     0
+}
+
+/// Every piece without which its king would stand in reach of another piece: ours
+/// before the move, theirs once the piece has gone from `from` to `to`. Not if
+/// `to` lies on that line, along which a pinned piece may move.
+fn plain_pins(pos: &Position, from: usize, to: usize) -> u64 {
+    let moved = pos.occ() & !bit(from) | bit(to);
+    let mut pins = 0;
+    for piece in (0..64).filter(|&sq| sq != to && moved & bit(sq) != 0) {
+        let side = pos.piece_on(piece) / 6;
+        let king = pos.king_sq(side);
+        let board = if side == pos.stm { pos.occ() } else { moved };
+        let reach = |occ: u64| pos.attackers_to(king, occ) & occ & pos.colors[side ^ 1];
+        let by = reach(board ^ bit(piece)) & !reach(board);
+        if piece != king && by != 0 && attacks::line(king, lsb(by)) & bit(to) == 0 {
+            pins |= bit(piece);
+        }
+    }
+    pins
 }
 
 /// The same for a whole move: what it wins, less what the other side then does.
@@ -292,7 +312,7 @@ fn plain_see(pos: &Position, mv: Move) -> i32 {
         standing = SEE_VALUE[mv.promo_type()];
         won += standing - SEE_VALUE[PAWN];
     }
-    won - plain_exchange(pos, to, occ, pos.stm ^ 1, standing)
+    won - plain_exchange(pos, to, occ, pos.stm ^ 1, standing, plain_pins(pos, from, to))
 }
 
 #[test]
@@ -502,10 +522,11 @@ fn mates_before_the_fifty_moves_are_over() {
 /// The side that is lost takes the draw there is: a stalemate, a repetition.
 #[test]
 fn saves_the_draw() {
+    // A draw is worth up to 12 centipawns to the side that is behind.
     // The white king has no move: the rook gives check until it is taken.
-    assert_eq!(search("8/R7/8/8/8/6k1/5q2/7K w - - 0 1", 12).1, 0);
+    assert!(search("8/R7/8/8/8/6k1/5q2/7K w - - 0 1", 12).1.abs() <= 12);
     // A queen checks for ever from e8 and h5; without that White is lost.
-    assert_eq!(search("6k1/6p1/8/7Q/8/8/1q4PP/r5BK w - - 0 1", 9).1, 0);
+    assert!(search("6k1/6p1/8/7Q/8/8/1q4PP/r5BK w - - 0 1", 9).1.abs() <= 12);
 }
 
 /// The same search takes the same nodes, and so does the first of a new

@@ -997,8 +997,8 @@ impl Position {
         true
     }
 
-    /// Whether an arbitrary 16-bit move (from the hash table or a killer
-    /// slot) is one `gen_moves` would produce here.
+    /// Whether an arbitrary 16-bit move (from the hash table) is one
+    /// `gen_moves` would produce here.
     pub fn is_pseudo_legal(&self, mv: Move) -> bool {
         if mv.is_none() {
             return false;
@@ -1155,7 +1155,7 @@ impl Position {
         if ahead < 0 || ahead >= at_stake {
             return ahead >= 0;
         }
-        self.outlasts_exchange(to, self.occ() & !gone | bit(to), at_stake - ahead)
+        self.outlasts_exchange(from, to, self.occ() & !gone | bit(to), at_stake - ahead)
     }
 
     /// Whether the mover, with a piece on `to` and enough won, still has enough
@@ -1166,8 +1166,11 @@ impl Position {
     /// They take only to leave us short, and we only to have enough again: a
     /// capture that does not is the last. So the exchange goes by rounds of two
     /// captures, and after each we stand as at the start with another `owed`.
+    ///
+    /// A pinned piece neither defends nor takes back: counting it in calls good
+    /// captures bad, and bad ones good.
     #[inline(never)]
-    fn outlasts_exchange(&self, to: usize, mut occ: u64, mut owed: i32) -> bool {
+    fn outlasts_exchange(&self, from: usize, to: usize, mut occ: u64, mut owed: i32) -> bool {
         let [ours, theirs] = [self.colors[self.stm], self.colors[self.stm ^ 1]];
         // All that could take if no line were shut: nobody else ever will.
         let ring = self.attackers_to(to, 0);
@@ -1176,8 +1179,9 @@ impl Position {
         }
         let steps = self.pieces[PAWN] | self.pieces[KNIGHT] | self.pieces[KING];
         let near = |occ: u64| ring & occ & (steps | queen_attacks(to, occ));
+        let able = !self.held_back(from, to);
         while owed > 0 {
-            let foes = near(occ) & theirs;
+            let foes = near(occ) & theirs & able;
             if foes == 0 {
                 return true;
             }
@@ -1189,9 +1193,14 @@ impl Position {
             let (taker, square) = self.cheapest(foes);
             occ ^= square;
             let friends = near(occ) & ours;
-            // A king comes last, and may take only what nobody takes back.
+            // A king comes last, and may take only what nobody takes back; a
+            // pinned piece guards the square from it all the same.
             if friends == 0 || taker == KING {
                 return friends != 0;
+            }
+            let friends = friends & able;
+            if friends == 0 {
+                return false;
             }
             let (avenger, square) = self.cheapest(friends);
             occ ^= square;
@@ -1201,6 +1210,30 @@ impl Position {
             owed += SEE_VALUE[avenger] - SEE_VALUE[taker];
         }
         true
+    }
+
+    /// The pieces of both sides that a pin keeps out of an exchange on `to`,
+    /// begun by the piece on `from`: they may only move along the line to their
+    /// king. Of ours those count that were pinned before that move, of theirs
+    /// those that are after it (a pawn taken en passant still counts as there).
+    /// (Stormphrax has this idea too.)
+    #[inline(always)]
+    fn held_back(&self, from: usize, to: usize) -> u64 {
+        let (us, them) = (self.stm, self.stm ^ 1);
+        let occ = self.occ() & !bit(from) | bit(to);
+        let king = self.king_sq(them);
+        let mut snipers = (rook_rays(king) & (self.pieces[ROOK] | self.pieces[QUEEN])
+            | bishop_rays(king) & (self.pieces[BISHOP] | self.pieces[QUEEN]))
+            & self.colors[us]
+            & occ;
+        let mut theirs = 0;
+        while snipers != 0 {
+            let blockers = between(king, pop_lsb(&mut snipers)) & occ;
+            if blockers.is_power_of_two() {
+                theirs |= blockers & self.colors[them];
+            }
+        }
+        self.pinned & !line(self.king_sq(us), to) | theirs & !line(king, to)
     }
 
     /// Pieces of both sides worth less than `value`, kings left out. Added up

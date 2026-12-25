@@ -42,6 +42,7 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(threats)");
     println!("cargo::rustc-check-cfg=cfg(avx512)");
     println!("cargo::rustc-check-cfg=cfg(pawn_pairs)");
+    println!("cargo::rustc-check-cfg=cfg(passenger)");
     host_without_threads();
     host_without_system();
 

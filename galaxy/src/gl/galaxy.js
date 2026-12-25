@@ -46,6 +46,7 @@ export const LOOK = {
     widen: 0.35, // how much wider the strongest are
     near: 21,
     nearest: 1.25, // times that width, at most
+    afar: 60, // from this distance on everything loses light as fast as it gets small
     blur: [2, 5], // most pixels of defocus: weak, strong
     flare: 0.3, // light of a line whose value grows
     thread: 0.55, // of an input fibre that woke a star
@@ -209,6 +210,16 @@ export const LOOK = {
   // its scale: from where to where it fades out, and the point comes up.
   body: { fades: [0.002, 0.016], comes: [0.003, 0.02], point: 2.6, light: 9, halo: 0.35 }, // pixels, light
 
+  // A network coming into being (`galaxy.birth`). `seconds`: how long each kind
+  // is meant to take from 0 to 1; flares and drawing are as quick as in the
+  // opening then. `settle`: at the end, until the last flare is out.
+  // `order`: when, on the way of `lines`, those of each block draw themselves.
+  birth: {
+    seconds: { stars: 16, links: 10, lines: 8, rings: 6, sun: 2 },
+    settle: 1.2,
+    order: { input: [0.7, 1], pair: [0, 0.35], mix: [0.2, 0.6], deep: [0.45, 0.75], out: [0.65, 0.85], direct: [0, 0.6] },
+  },
+
   // From one state of the same net to the next (`galaxy.evolve`). In seconds:
   // how long a link takes to draw itself, and to spring back.
   evolve: { link: 0.3, letGo: 0.12, spread: 0.85 }, // the last: over which part of the time the links change
@@ -236,7 +247,7 @@ const KINDS = ['square', 'star', 'product', 'ring1', 'ring2', 'score'];
 const PATHS = ['input', 'pair', 'mix', 'deep', 'out', 'direct'];
 const [SQUARE, STAR, PRODUCT, NEURON1, , SUN] = KINDS.keys();
 const COLUMNS = 64; // width of the node textures
-const DATA_ROWS = 4; // texels per node: place, focus; value, flash, nearness, opacity; its change in each wave, its throw; seconds since its lock, how far it has split off, how much it bulges, seconds since it was lit in the opening
+const DATA_ROWS = 4; // texels per node: place, focus; value, flash, nearness, opacity; its change in each wave, its throw; seconds since its lock, how far it has split off, how much it bulges, seconds since it was lit in the opening or born
 const RECORD = 10; // 16-bit words per connection: two ends, the value before at both ends, after each wave, its path; when it draws itself in the opening and for how long
 const CLOCK = 500; // units per second of those times
 const WAVES = 3; // so many signals can run through the network at once
@@ -316,6 +327,8 @@ uniform float uBody, uShine; // size of the whole network, and its light
 uniform float uEvolve; // 0..1 between two states of the same net, or negative
 uniform float uFocus, uAperture, uTime, uReveal, uDim;
 uniform float uOpening; // seconds, or negative
+uniform float uRoom; // light of the room and its dust
+uniform vec2 uBirth; // how far links and lines have come in being born, in seconds, or negative: all are there
 uniform vec2 uDepth; // distance of the nearest star, of the farthest from there
 uniform float uBudget; // the part of their light that flashes have left when many come at once
 uniform float uHush; // how much light whatever does not act gives up
@@ -395,7 +408,7 @@ vec4 ribbon(vec4 clip, vec4 along, float side, float width, float blurLimit, out
   clip.xy += vec2(-dir.y, dir.x) * side * reach * 2.0 / uSize * clip.w;
   return clip;
 }
-float perspective(float w) { return clamp(${num(LOOK.lines.near)} / max(w, 0.05), 0.35, ${num(LOOK.lines.nearest)}); }
+float perspective(float w) { return min(max(${num(LOOK.lines.near)} / max(w, 0.05), 0.35 * min(1.0, ${num(LOOK.lines.afar)} / max(w, 0.05))), ${num(LOOK.lines.nearest)}); }
 float nearFade(float w) { return smoothstep(0.2, 1.1, w); }
 `;
 
@@ -514,6 +527,15 @@ void main() {
   float age = ageOf(na, nb);
   float there = drawn(t, age, ${num(LOOK.lock.line)});
   float tip = 0.0, early = 0.0;
+  if (uBirth.y >= 0.0) {
+    const vec2 ORDER[6] = ${list('vec2', PATHS.map((name) => vec(LOOK.birth.order[name])))};
+    float own = uBirth.y - mix(ORDER[path].x, ORDER[path].y, h1.y + 0.5) * ${num(LOOK.birth.seconds.lines - LOOK.opening.line)};
+    vec2 opened = openingLine(t, clamp(own / ${num(LOOK.opening.line)}, 0.0, 1.0));
+    vec2 ends = openingLink(t, na, nb, ${num(LOOK.opening.line)});
+    if (ends.x < opened.x) opened = ends;
+    there *= opened.x;
+    light *= 1.0 + ${num(LOOK.opening.laterHead)} * opened.y;
+  }
   if (uOpening >= 0.0) {
     vec2 times = aLast.zw * ${num(32767 / CLOCK)};
     vec2 opened = path == 0
@@ -625,6 +647,16 @@ void main() {
     tip = opened.y;
   }
   if (gone > 0.0) there *= 1.0 - smoothstep(0.0, 0.12, t - 1.0 + gone * 1.12);
+  if (uBirth.x >= 0.0) {
+    vec2 opened = openingLink(t, na, nb, ${num(LOOK.opening.link)});
+    if (!ring) {
+      float own = uBirth.x - hash3(min(aEnds.x, aEnds.y), max(aEnds.x, aEnds.y), 9u).x * ${num(LOOK.birth.seconds.links - LOOK.opening.link)};
+      vec2 turn = openingLine(t, clamp(own / ${num(LOOK.opening.link)}, 0.0, 1.0));
+      if (turn.x < opened.x) opened = turn;
+    }
+    there *= opened.x;
+    tip = max(tip, opened.y);
+  }
   if (uLeaving < 0.5) bow.y -= ${num(LOOK.lock.slack)} * length(d) * exp(-max(age, 0.0) / 0.03);
   vec4 clip = uViewProj * vec4(A.xyz + d * t + bow * 4.0 * t * (1.0 - t), 1.0);
   vec4 along = uViewProj * vec4(d + bow * 4.0 * (1.0 - 2.0 * t), 0.0);
@@ -721,7 +753,7 @@ void main() {
   float phase = mix(ia.x, ib.x, t), far = depthOf(clip.w);
   vec3 tint = abs(aLook.w) < 0.5 ? ramp(mix(ia.y, ib.y, t)) : aLook.w < 0.0 ? VIOLET : ramp(phase * 0.85 + (ia.y - 0.4) * 0.45);
   float chosen = max(A.w, B.w);
-  float shown = lit(phase) * nearFade(clip.w) * min(state(na).w, state(nb).w) * mix(1.0, 0.3, uDim * (1.0 - chosen)) * mix(1.15, 0.6, far);
+  float shown = lit(phase) * nearFade(clip.w) * min(state(na).w, state(nb).w) * step(0.0, min(locks(na).w, locks(nb).w)) * mix(1.0, 0.3, uDim * (1.0 - chosen)) * mix(1.15, 0.6, far);
   float width = ${num(LOOK.bolts.width)} * perspective(clip.w) * depthWidth(far) * (1.0 + 0.5 * min(back, 1.0));
   if (since <= 0.0 || (thread + back) * shown < 2e-3) width = 0.0;
   float cover;
@@ -790,13 +822,14 @@ void main() {
 #endif
 
   float light = lit(I.x) * S.w * energy * smoothstep(0.12, 0.7, clip.w);
+  if (w > ${num(LOOK.lines.afar)}) light *= pow(${num(LOOK.lines.afar)} / w, 0.4);
   light *= mix(1.0, mix(mix(${num(LOOK.focus.restNodes)}, ${num(LOOK.focus.neighbours)}, S.z), kind >= ${NEURON1} ? 2.0 : ${num(LOOK.focus.star)}, P.w), uDim);
   light *= (1.0 + ${num(NODE.dark)} * min(flash, 0.0)) * (1.0 - uHush * (1.0 - min(abs(flash) * 2.0, 1.0)) * float(kind != ${SUN}));
   flash = max(flash, 0.0);
   light *= 1.0 + 1.6 * kindle(I.x);
   bool star = kind == ${STAR} || kind == ${PRODUCT};
   if (star) light *= mix(depthLight(depthOf(w)), 1.0, max(P.w, S.z) * uDim);
-  if (uOpening >= 0.0) light *= smoothstep(0.0, 0.06, locks(gl_InstanceID).w);
+  if (uOpening >= 0.0 || uBirth.x >= 0.0) light *= smoothstep(0.0, 0.06, locks(gl_InstanceID).w);
   light *= 1.0 + 0.09 * sin(uTime * (0.5 + 0.7 * I.w) + I.w * 40.0);
   if (kind == ${SQUARE}) reach = 0.0; // only the place its lines leave from
 #ifdef HALO
@@ -890,8 +923,8 @@ void main() {
     float disc = 1.0 - smoothstep(1.0 - soft, 1.0 + soft, q);
     float z = sqrt(max(1.0 - q * q, 0.0));
     vec3 n = vec3(vAt / vShape.x, z);
-    // Outside a tiny bead this would run away; at full size it stays as it is.
-    float above = clamp(dot(n, vec3(-0.2747, 0.8242, 0.4952)), 0.0, mix(1.0, 3.0, smoothstep(0.4, 1.0, uBody)));
+    // Outside a bead of a pixel or two this would run away; larger ones stay as they are.
+    float above = clamp(dot(n, vec3(-0.2747, 0.8242, 0.4952)), 0.0, mix(1.0, 3.0, smoothstep(0.4, 1.0, uBody) * smoothstep(1.5, 3.0, vShape.x)));
     float rim = (1.0 - z) * (1.0 - z);
     float bead = rim * (0.3 + 0.9 * awake) + 0.05 + 0.12 * above + awake * (0.25 + 0.6 * z);
     light = tint * bead * disc;
@@ -929,7 +962,7 @@ void main() {
   float core = max(sqrt(own * own + blur * blur), 0.8);
   float energy = pow(own * own / (core * core), 0.75);
   float twinkle = 0.65 + 0.35 * sin(uTime * (0.2 + 0.5 * h.y) + g.z * 40.0);
-  float light = ${num(LOOK.dust.light)} * edge.x * edge.y * edge.z * (0.35 + 0.9 * u.y) * twinkle * energy * smoothstep(0.5, 2.0, clip.w);
+  float light = ${num(LOOK.dust.light)} * edge.x * edge.y * edge.z * (0.35 + 0.9 * u.y) * twinkle * energy * smoothstep(0.5, 2.0, clip.w) * uRoom;
   vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
   float reach = core * 1.6 + 1.0;
   clip.xy += corner * reach * 2.0 / uSize * clip.w;
@@ -1204,6 +1237,10 @@ class Layer {
     this.starts = null; // of the drawing of each connection in the opening, and how long it takes
     this.lengths = null;
     this.litAt = new Float32Array(count);
+    this.turns = null; // of each node as the network is born, 0..1 within its kind
+    this.turnsBy = null;
+    this.born = [-1, -1]; // for the shaders: links, lines
+    this.birthLeft = null; // how much of this net was there when it began to leave
     this.live = 0;
     this.chosenLight = 1;
     this.activity = 0;
@@ -2089,7 +2126,13 @@ class Layer {
   }
 
   /** Works out places, drift, values and focus of all nodes. `focus` 0..1: how far it has eased. */
-  update(time, focus, opening) {
+  update(time, focus, opening, birth) {
+    if (birth) {
+      this.turnFor(birth.order);
+      const { links, lines } = LOOK.birth.seconds;
+      this.born[0] = clamp01(birth.links || 0) * links;
+      this.born[1] = clamp01(birth.lines || 0) * lines;
+    } else this.born[0] = this.born[1] = -1;
     if (opening !== null && this.starts === null && this.signals) this.schedule();
     const { litAt } = this;
     const { count, data, origin, goal, kind, seed, delay, from, waves, shown, focusFrom, focusTo, role, fronts, phase } = this;
@@ -2173,6 +2216,12 @@ class Layer {
       data[l + 2] = 0;
       data[l + 3] = opening === null ? 99 : opening - litAt[n];
       if (opening !== null && kind[n] !== SQUARE && opening > litAt[n]) light += Math.exp((litAt[n] - opening) / 0.22) * (kind[n] === SUN ? 1.4 : 0.8);
+      if (birth) {
+        const since = this.bornSince(n, birth);
+        data[l + 3] = since;
+        if (since > 0 && since < LOOK.birth.settle) light += Math.exp(-since / 0.22) * (1 - smoothstep(0.7 * LOOK.birth.settle, LOOK.birth.settle, since)) * (kind[n] === SUN ? 1.4 : 0.8);
+        if (since <= 0) opacity = 0;
+      }
       if (gliding) {
         const since = seconds - lock[n] * this.glide;
         const parted = seconds - split[n] * this.glide;
@@ -2274,6 +2323,55 @@ class Layer {
       focusTo[2 * product] = 0.3;
       for (let n = 0; n < 16; n++) belongs(id.ring1 + n, 0.3);
     }
+  }
+
+  // ---- Being born ----
+
+  /**
+   * The turn of every node among its kind, the same however often the net
+   * evolves. `order`: node values, the strongest stars come first and the two
+   * halves take turns; without it the order is drawn from a seed.
+   */
+  takeTurns(order) {
+    const { count, id, hidden, kind } = this;
+    this.turnsBy = order;
+    this.turns = new Float32Array(count);
+    const strength = (n) => (order ? order[n] : 0);
+    for (let side = 0; side < 2; side++) {
+      const stars = Array.from({ length: hidden }, (_, i) => id.star + side * hidden + i);
+      stars.sort((a, b) => strength(b) - strength(a) || hash(a, 31) - hash(b, 31));
+      stars.forEach((n, k) => (this.turns[n] = (2 * k + side) / (2 * hidden - 1)));
+    }
+    for (let n = 0; n < count; n++) {
+      if (kind[n] === PRODUCT) this.turns[n] = LOOK.birth.order.pair[1] * hash(n, 31);
+      else if (n >= id.ring1 && n < id.ring2) this.turns[n] = (n - id.ring1) / 32;
+      else if (n >= id.ring2 && n < id.score) this.turns[n] = 0.5 + (n - id.ring2) / 62;
+    }
+  }
+
+  /** Sets the turns for this `order`, unless they are; one for another shape counts as none. */
+  turnFor(order) {
+    const own = order?.length === this.count ? order : null;
+    if (!this.turns || this.turnsBy !== own) this.takeTurns(own);
+  }
+
+  /** Seconds since node n was born, negative before. Works as if every part of `birth` took the time meant for it. */
+  bornSince(n, birth) {
+    const { id, kind, turns, data, rows, hidden } = this;
+    const k = kind[n];
+    if (k === SQUARE) return 99;
+    const part = k === STAR ? 'stars' : k === PRODUCT ? 'lines' : k === SUN ? 'sun' : 'rings';
+    if (!(birth[part] > 0)) return -99;
+    const whole = LOOK.birth.seconds[part];
+    // The lines to a node draw themselves first.
+    const lead = k === STAR ? 0 : LOOK.opening.line;
+    const since = Math.min(1, birth[part]) * whole - lead - turns[n] * (whole - lead - LOOK.birth.settle);
+    if (k !== PRODUCT) return since;
+    const half = hidden / 2;
+    const index = n - id.product;
+    const star = id.star + Math.floor(index / half) * hidden + (index % half);
+    const at = 12 * COLUMNS * rows + 3;
+    return Math.min(since, Math.max(data[at + 4 * star], data[at + 4 * (star + half)]));
   }
 
   // ---- The opening ----
@@ -2480,6 +2578,12 @@ export class Galaxy {
     this.front = null; // 0 to 1.25: holds the last wave there, as long as it is set
     this.stampFront = null;
     this.stampOpening = null;
+    this.room = 1; // 0..1: light of the room, its floor and the dust
+    // null: everything is there. Else { stars, links, lines, rings, sun }, 0..1
+    // each: how much of the network has come into being, one by one in a fixed
+    // order; `order`, if given: node values, the strongest stars come first.
+    this.birth = null;
+    this.stampBirth = null;
     this.stats = { liveEdges: 0, strongEdges: 0 };
     this.onlost = null;
     this.lost = false;
@@ -2586,6 +2690,7 @@ export class Galaxy {
       const still = { places: next.home };
       next.depart(1, old, start, still, time, morph);
       old.depart(-1, next, { places: old.placed.slice() }, end, time, morph);
+      old.birthLeft = this.birth && { ...this.birth };
       this.leaving = old;
     } else {
       this.spare = old;
@@ -2663,14 +2768,32 @@ export class Galaxy {
   }
 
   update(time) {
-    if ((time === this.stamp && this.opening === this.stampOpening && this.front === this.stampFront) || !this.layer) return;
+    // The numbers in `birth` may change at any time.
+    if ((time === this.stamp && this.birth === null && this.stampBirth === null && this.opening === this.stampOpening && this.front === this.stampFront) || !this.layer) return;
     if (this.front !== null) this.layer.hold(this.front, time);
     const eased = this.focusEase(time);
-    this.layer.update(time, eased, this.opening);
-    if (this.leaving && !this.leaving.isGone(time)) this.leaving.update(time, eased, null);
+    this.layer.update(time, eased, this.opening, this.birth);
+    if (this.leaving && !this.leaving.isGone(time)) this.leaving.update(time, eased, null, this.leaving.birthLeft);
     this.stamp = time;
     this.stampOpening = this.opening;
     this.stampFront = this.front;
+    this.stampBirth = this.birth;
+  }
+
+  /** The star nodes of the present net in the order in which they are born with the present `birth.order`. */
+  get birthOrder() {
+    const { layer } = this;
+    if (!layer) return new Uint16Array(0);
+    layer.turnFor(this.birth?.order);
+    const { id, turns } = layer;
+    return Uint16Array.from({ length: id.product - id.star }, (_, i) => id.star + i).sort((a, b) => turns[a] - turns[b]);
+  }
+
+  /** Whether anything of the network has come into being. */
+  isBorn(time) {
+    const { birth, leaving } = this;
+    if (birth === null || (leaving && !leaving.isGone(time))) return true;
+    return birth.stars > 0 || birth.links > 0 || birth.lines > 0 || birth.rings > 0 || birth.sun > 0;
   }
 
   // ---- Between the scene and the screen ----
@@ -2714,11 +2837,12 @@ export class Galaxy {
     const { viewProj, proj } = camera.matrices(this.cssWidth / this.cssHeight);
     const m = this.drawnTogether(viewProj);
     const opacity = 4 * COLUMNS * rows + 3;
+    const born = 12 * COLUMNS * rows + 3;
     const perUnit = 0.5 * proj[5] * this.cssHeight * this.body.scale;
     let node = -1;
     let least = Infinity;
     for (let n = id.star; n < count; n++) {
-      if (data[opacity + 4 * n] < 0.5) continue;
+      if (data[opacity + 4 * n] < 0.5 || data[born + 4 * n] <= 0) continue;
       const x = data[4 * n];
       const y = data[4 * n + 1];
       const z = data[4 * n + 2];
@@ -2881,6 +3005,7 @@ export class Galaxy {
   useLayer(u, layer) {
     const { gl } = this;
     gl.uniform1f(u.uDensity, layer.density);
+    if (u.uBirth) gl.uniform2fv(u.uBirth, layer.born);
     gl.uniform1f(u.uHush, layer.hush);
     gl.uniform1f(u.uBudget, layer.budget);
     gl.uniform2f(u.uDepth, this.nearest, this.depth);
@@ -3016,10 +3141,10 @@ export class Galaxy {
 
   drawScene(time, camera, jitterX, jitterY) {
     const { gl, frame, scene, haze } = this;
-    const { light } = this.body;
+    const light = this.isBorn(time) ? this.body.light : 0;
     if (light > 0) this.update(time);
     this.setFrame(time, camera, jitterX, jitterY);
-    const there = this.shine > 0; // else nothing of the network costs anything
+    const there = light > 0 && this.shine > 0; // else nothing of the network costs anything
     if (there) this.uploadLayers();
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
@@ -3042,9 +3167,12 @@ export class Galaxy {
     this.drawRoom(there);
     this.addLight();
     if (there) this.drawNodes('halos', scene);
-    this.useInScene('dust', scene);
-    gl.bindVertexArray(this.empty);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, LOOK.dust.count);
+    if (this.room > 0) {
+      const u = this.useInScene('dust', scene);
+      gl.uniform1f(u.uRoom, this.room);
+      gl.bindVertexArray(this.empty);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, LOOK.dust.count);
+    }
     if (there) {
       this.lines('web', 'web', this.webVertices, scene);
       this.drawBolts();
@@ -3098,8 +3226,8 @@ export class Galaxy {
     const { gl, frame } = this;
     const u = this.use('room', ((there && this.haze) || this.black).texture);
     gl.uniform1i(u.uHaze, 0);
-    gl.uniform1f(u.uActivity, this.layer ? this.layer.activity * Math.min(1, 2 * frame.reveal) * this.shine * this.body.scale ** 2 : 0);
-    gl.uniform1f(u.uRoom, this.opening === null ? 1 : 0.12 + 0.88 * smoothstep(...LOOK.opening.dark, this.opening));
+    gl.uniform1f(u.uActivity, there && this.layer ? this.layer.activity * Math.min(1, 2 * frame.reveal) * this.shine * this.body.scale ** 2 : 0);
+    gl.uniform1f(u.uRoom, this.room * (this.opening === null ? 1 : 0.12 + 0.88 * smoothstep(...LOOK.opening.dark, this.opening)));
     gl.uniform1f(u.uTime, frame.time);
     gl.uniform2f(u.uTan, 1 / frame.proj[0], 1 / frame.proj[5]);
     gl.uniform3fv(u.uEye, frame.eye);

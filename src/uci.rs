@@ -11,7 +11,9 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-pub const NAME: &str = env!("CARGO_PKG_NAME");
+/// What the engine is called in apps and on lists. Not "MoruMori-1", the name of
+/// the project: a list read version 0.2.7 of it as "MoruMori 1.0.2.7".
+pub const NAME: &str = "MoruMori";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Stack for the thread that runs the main search worker.

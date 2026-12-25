@@ -30,9 +30,17 @@ Stormphrax. It won 196, drew 1,188 and lost 416. From that score we get a rating
 of about **3715** on the CCRL Blitz list. CCRL has not tested this version yet.
 
 Version 0.3.0 scored the same in that test. In 2,000 games against it another
-early build of 0.3.1 won 571, drew 886 and lost 543. So 0.3.1 is about as
-strong. What is new is mostly how well it works with chess apps: it can show
-several lines, think while it is your turn, and cope with slow apps.
+early build of 0.3.1 won 571, drew 886 and lost 543, so that build was about as
+strong.
+
+After that we changed how the engine searches: 36 changes to its rules, chosen
+by 32,202 games, and 25 new weights. The changed engine played 1,060 games
+against the one without them and scored 52.5%. We ended that match as soon as it
+was clearly won, so the real gain may be a little smaller. The finished version
+against 0.3.0: [[FINAL]].
+
+New is also how well it works with chess apps: it can show several lines, think
+while it is your turn, and cope with slow apps.
 
 ## Play against it
 
@@ -82,25 +90,42 @@ PlentyChess, Viridithas, Stormphrax and Pawnocchio.
 ## Lend us a computer
 
 We always need more games. If you have a spare computer, it can play some for
-us. On macOS or Linux:
+us; you need no account. Copy the lines below **one at a time** and wait until
+each is done. In the first, put a name of your own in place of
+`yourname`: 2 to 24 letters without accents, digits or dashes.
+
+**On macOS or Linux**, open the Terminal (macOS: Cmd+Space, type `Terminal`,
+Enter):
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/VSHT3/MoruMori-1/main/scripts/volunteer.sh
-bash volunteer.sh setup yourname
+curl -fsSLO https://raw.githubusercontent.com/VSHT3/MoruMori-1/main/scripts/volunteer.sh && bash volunteer.sh setup yourname
 bash ~/morumori-volunteer/volunteer.sh start 8h
 ```
 
-On Windows 10 or 11, open PowerShell from the Start menu and copy these two lines
-into it, the first with your name in place of `yourname`:
+**On Windows 10 or 11**, open PowerShell from the Start menu (no admin rights
+needed):
 
 ```
 powershell -ExecutionPolicy Bypass -Command "cd ~; curl.exe -fsSLO https://raw.githubusercontent.com/VSHT3/MoruMori-1/main/scripts/volunteer.ps1; .\volunteer.ps1 setup yourname"
 morumori-volunteer\volunteer.cmd start 8h
 ```
 
-The script runs at low priority, pauses on battery and uploads nothing. When you
-are done, `pack` in place of `start 8h` makes one file for you to send us, and
-`status` and `stop` do what they say. Thank you!
+The first line takes a few minutes and ends with `ready`. If it asks to install
+Rust, the language the engine is written in, answer `y`. If it says that
+something is missing, do what it says and run the same line again.
+
+The second line plays for 8 hours in the background; you can close the window.
+In a window opened later, the same line with another last word does the rest:
+
+| in place of `start 8h` | |
+|---|---|
+| `status` | is it playing, how much is made |
+| `stop` | end now; `start 8h` goes on another day |
+| `pack` | after `stop` or the 8 hours: put it all in one file and say where the file is; that file is what you send us |
+
+The games run at the lowest priority and pause on battery, and nothing is sent
+by itself. To remove it all, delete the folder `morumori-volunteer` in your home
+folder. When we change the engine, run the first line again. Thank you!
 
 ## Read more
 

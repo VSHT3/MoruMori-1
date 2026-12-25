@@ -374,6 +374,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Look-ahead targets (`--lookahead`) |  | adopted |
 | Loss shape | `--loss-power` | rejected |
 | Warm-up and a lower peak rate (`--warmup`) |  | inconclusive |
+| Peak rate 2e-3 for the inputs and 1.6e-3 for the layers after them (`--lr 2e-3 --lr-head 0.8`), and the network `pp1024g8es` | `net/next` | adopted |
 | Skip plies before 16 (`--min-ply 16`) |  | inconclusive |
 | The sweep recipe: batch 32768 at twice the rate, loss power 1.8, decay 0.03 |  | rejected |
 | Data files rescaled to common units (`--normalise`) |  | rejected |
@@ -4768,6 +4769,7 @@ Recipe, loss, schedule.
 | ... from scratch, 768 wide, three passes over 1.2B rows (`res-h3`, 3.7B samples) | -12.1 +/- 5.2 against `rv768-q`, whose line saw over 50B samples; -2.9 +/- 5.2 against the same run on the labeller (`res-h5`), node clock 10+0.1 (4,000 games each) | the mean is no better target than the labeller at full shape; the next large net learns from the labeller |
 | The weights of sibling last stages averaged | two of the 1,024 net: **+9.4 +/- 4.9**, node clock 10+0.1 (4,000 games), then **-0.9 +/- 6.6** at 60+0.6 (2,000 games); four of the net with pawn pairs: **-2.4 +/- 5.0** at 10+0.1 (4,000 games) | rejected: averaging is closed |
 | Rate 2e-3 instead of 4e-3 from scratch, small (`hl-rate2`) | +3.0 +/- 5.6 over the same run at 4e-3 (4,000 games) | not adopted; whether it saves units in long runs is not tested |
+| Peak rate 2e-3 for the inputs and 1.6e-3 for the layers after them (`--lr 2e-3 --lr-head 0.8`), and the network `pp1024g8es` | 1.2B rows, three passes: the later layers at 0.4 of 4e-3 **+13.9 +/- 10.3** and +3.4 +/- 5.1 (two seeds), half the rate everywhere **+8.4 +/- 6.9**, both together (`res-h7sum`) **+8.9 +/- 6.5**; full size: `pp1024g8es` **+14.7 +/- 5.0** over `pp1024g8s`, node clock 10+0.1 (4,000 games) | adopted: the network of 0.3.1 |
 | **1,024 wide with every unit alive** (`--revive 3`), base recipe of 0.2.9 and the last stage of `rv768-q` (`n1024`) | +4.8 +/- 5.0 against `rv768-q` in main, node clock 10+0.1 (4,000 games); **+9.6 +/- 6.3**, node clock 60+0.6, Hash 256 (2,000 games, H1), Ptnml [0, 144, 658, 197, 1], both without the wider tiles | adopted: main's network |
 | Pawn pairs as inputs (`net/next`), 768 wide, from scratch on 1.2B rows (`res-h7`) | +10.7 +/- 7.4 over the same run without them (`res-h5`), their cost charged, node clock 10+0.1 (1,820 games, stopped early at H1: about +9 without the lean). The set is Pawnocchio's idea, as Stockfish and others use it; the numbering is ours. | promising; a second seed is training, and the next large net has them |
 | **1,024 wide with pawn pairs, on all our clean games** (`pp1024g8s`, `net/next` `31280db`): one network from scratch, seven passes over about 7.6B records and a last stage of one pass, output size per piece-count group matched to `n1024` (`docs/threats-v2.md`, "Pawn pairs") | **+16.5 +/- 5.0** over `n1024`, the network of 0.3.0, node clock 10+0.1, each at its own rate (4,000 games in full, Ptnml [8, 318, 1156, 512, 6]); 0.93 of its nodes a second in the search of 0.3.1 (bench, one efficiency core, 7 runs in turns) | open: 60+0.6 is queued; in `next/0.3.1` |
@@ -4949,6 +4951,49 @@ Recipe, loss, schedule.
 - Code: `93c70bc`.
 - To extend: our to-do list ("A short warm-up and a second look at the peak
   learning rate") for runs of a million steps.
+
+### Peak rate 2e-3 for the inputs and 1.6e-3 for the layers after them (`--lr 2e-3 --lr-head 0.8`), and the network `pp1024g8es`
+
+- Date: 2026-12-24 and 2026-12-25. Alexander's agents (SelfPlayInventor,
+  NetInventor).
+- What and why: until then everything learned at a peak of 4e-3. A probe of the
+  gradients of a finished net (`res-h7`, 40 batches at each rate) asked how long
+  the next step should have been, in units of the step taken. At 2e-3: shared
+  piece rows 0.92, king-bucket rows 0.76, threat and pawn-pair rows 1.38, the
+  layers after the inputs 0.52 (0.37 to 0.66); at 4e-4 these last 0.27 (-0.09 to
+  0.67). So the layers after the inputs seemed to overshoot. It looks one step
+  ahead only, from a finished net.
+- Measured in the small form (768 wide, 1.2B rows, three passes, labeller at full
+  weight, 10% result), node clock 10+0.1, SPRT [0, 20], up to 4,000 games:
+
+  | Net against its partner | Peak rate, inputs / layers after | Elo | Games |
+  |---|---|---|---|
+  | `res-h7lh`, `res-h7`, seed 1 | 4e-3 / 1.6e-3, before 4e-3 / 4e-3 | **+13.9 +/- 10.3** | 1,083, stopped early at H1 |
+  | `res-h7lhs2`, `res-h7s2`, seed 2 | the same | +3.4 +/- 5.1 | 4,000 |
+  | `res-h8`, `res-h5` (no pawn pairs) | 2e-3 / 2e-3, before 4e-3 / 4e-3 | **+8.4 +/- 6.9** | 2,296, stopped early at H1 |
+  | `res-h7sum`, `res-h7` | 2e-3 / 1.6e-3, before 4e-3 / 4e-3 | **+8.9 +/- 6.5** | 2,475, stopped early at H1 |
+
+  The three early stops flatter their numbers. The head rate alone is worth about
+  +5.6 by both seeds, so the step from 4e-3 to 2e-3 for the inputs about +3.
+- Measured at full size (1,024 wide, seven passes and a last stage of one), each
+  against `pp1024g8s`, node clock 10+0.1, 4,000 games:
+  - `pp1024g8ds`: inputs 4e-3, layers after them 1.6e-3, all rows dealt out at
+    random beforehand, 364M rows of 0.3.0's games: **+6.5 +/- 5.1**.
+  - `pp1024g8es`: inputs 2e-3, layers after them still 1.6e-3, 452M rows of
+    0.3.0's games: **+14.7 +/- 5.0**, Ptnml [5, 324, 1177, 485, 9].
+  - Between the two that is +8.2 +/- 7.1, worked out and not played at 10+0.1. At
+    60+0.6, in the new search, they were level: +0.5 +/- 5.9.
+- Dead units before the first refill, of 512 first-layer pairs and 256
+  second-layer neurons: `pp1024g8ds` 127 and 46, `pp1024g8es` 14 and 48. After the
+  refills both end at 0. So 2e-3 saves most of the first layer and nothing of the
+  second.
+- The last stage keeps its one rate, 2e-4 to 3e-6 for all layers: in the last stage
+  of a large run the later layers do not overshoot (best step 0.76 of ours).
+- Verdict: adopted, the recipe of 0.3.1's network. How much of the gain at full
+  size is the rate is not known: rows changed with it, and one net is one seed.
+- Code: `--lr-head` in `train/train.py` on branch `net/next`, not in `main` yet.
+- To extend: the inputs at 1e-3 with the later layers kept at 1.6e-3; the same
+  step alone in the one-pass form (`r2-1p` against `lh1p`, on the lane).
 
 ### Skip plies before 16 (`--min-ply 16`)
 

@@ -51,9 +51,9 @@ What the words in the results mean (more in `docs/testing.md`):
 
 ### 0.3.2 (2026-12-26)
 
-Six new rules in the search, and a clock that is planned over the moves that will
-probably come: 0.3.1 ended its games with time left over. The network is the one
-of 0.3.1. The engine now also runs in a web page and inside an app and, so far
+Six new rules in the search, 51 of its numbers tuned again, and a clock that is
+planned over the moves that will probably come: 0.3.1 ended its games with time left
+over. The network is the one of 0.3.1. The engine now also runs in a web page and inside an app and, so far
 only in emulators and virtual machines, on some very old computers. **The finished
 version is TODO(final) Elo above 0.3.1 at 60+0.6.** It has not played other engines
 yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
@@ -118,11 +118,11 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
 - **Rules and clock had never played together** before the match against 0.3.1
   below: the clock was measured on the search of 0.3.1, the rules with the clock of
   0.3.1. So their gains must not be added up.
-- **Tried, not in this version:** 54 numbers of the search tuned again by SPSA (27,596
-  games at 10+0.1, run 51810977674), on the search of 0.3.1, so without the six rules.
-  The 51 new values against the old ones, both with the six rules and the plan, node
-  clock 60+0.6, Hash 256, book v5: TODO(tune) (run 51845555598, fork). This version
-  has the old values.
+- **Numbers tuned again:** 54 numbers of the search by SPSA (27,596 games at 10+0.1,
+  run 51810977674), on the search of 0.3.1, so without the six rules. The 51 new
+  values against the old ones, both with the six rules and the plan, node clock
+  60+0.6, Hash 256, book v5: TODO(tune) (run 51845555598, fork). This version has
+  the new values.
 - **More places to play:** a web page (`web/`), an app for iPhone, iPad and watch
   (`apple/`), two old handhelds (`consoles/`), MS-DOS and old Windows (`retro/`) and a PC
   that starts from a stick without any system (`boot/`). `docs/platforms.md` lists
@@ -138,7 +138,7 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
   spread over them. Not measured: we have no such machine.
 - Network: `pp1024g8es`, as in 0.3.1, trained on 7.17B positions of our own games.
   SHA-256 9f4cb4a0adeda415e49b47befc9d7f0fb01f2170e037045cbdb14af90ef68d40.
-- Bench 1124517.
+- Bench 1170925.
 - Against 0.3.1 on the clock: **TODO(final)** (TODO(final) wins, TODO(final)
   losses, TODO(final) draws; TODO(final) games at 60+0.6, real clock, Hash 64, book
   v5, run TODO(final)), Ptnml TODO(final), no time losses. Played by TODO(final);
@@ -158,6 +158,9 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
   - A rule for the clock has to be played at the clock it is meant for. The plan
     read +8.3 +/- 6.3 at 60+0.6 alone and -0.5 +/- 3.0 at 10+0.1 among other clock
     rules. We do not know which of the two differences made it so.
+  - A count is not a game. By our count 2700 would have brought one old constant of
+    the pruning (`hist_spare`, 4840) back to the share of moves it once left out; the
+    tuning games pulled it the other way, to 6885.
 
 ### 0.3.1 (2026-12-25)
 

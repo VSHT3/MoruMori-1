@@ -30,8 +30,8 @@ TODO(final). That is about **TODO(final) Elo stronger**, give or take TODO(final
 
 What changed: 0.3.1 often had time left when a game was over. 0.3.2 plans its clock
 over the moves that will probably come, and keeps a little back for a slow moment. It
-also has six new rules for which moves to look at and how far. The network is the
-same.
+also has six new rules for which moves to look at and how far, and 51 of its numbers
+were tuned again in games against itself. The network is the same.
 
 0.3.2 has not played other engines yet, but 0.3.1 has: 2,744 games against 16
 engines from the CCRL lists, some of the strongest among them. The answer depends on

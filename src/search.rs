@@ -5050,11 +5050,17 @@ impl Worker {
                         }
                         n
                     };
-                    let rare = next.in_check() && pos.see_ge(mv, 0)
-                        || in_check && cut_node
-                        || at.danger.threatened == bit(mv.from())
-                        || verdict == 1
-                        || single() >= 2;
+                    let near = !in_check && static_eval < beta && static_eval >= beta - 50;
+                    let rescue = at.danger.threatened == bit(mv.from()) && self.stack[s - 2].mv.to() == mv.from();
+                    let rare = !first
+                        && (next.in_check() && pos.see_ge(mv, 0) && depth <= 8
+                            || in_check && cut_node && pos.legal_moves().len <= 2
+                            || rescue
+                            || depth <= 4 && (near || odd)
+                            || former_pv && !quiet && depth <= 9
+                            || near && (2..=4).contains(&previous.number)
+                            || single() >= 2)
+                        || verdict == 1 && self.px.chance(0.25);
                     let share = if pv_node { on_line } else if rare { of_rare } else if odd { of_odd } else { of_rest } / most;
                     p = if self.px.chance(share) { p * share } else { 0.0 };
                 }
@@ -5065,7 +5071,7 @@ impl Worker {
                     let mut heard = (9999, 9999);
                     let today = new_depth;
                     for k in [0, 1, 2, 5, 3, 7, 10] {
-                        if k == 3 && (!first || new_depth == depth - 1) || k == 7 && first || k == 10 && verdict != 1 {
+                        if k == 3 && (!first || new_depth == depth - 1) || k == 7 && first || k == 10 && verdict != 1 || k == 2 || k == 5 {
                             out += " -88888 0";
                             continue;
                         }
@@ -5112,7 +5118,7 @@ impl Worker {
                             self.play(pos, mv, ply);
                             self.stack[s].number = 1;
                         }
-                        0 => {}
+                        0 | 10 => {}
                         _ => {
                             let popped = self.keys.pop();
                             out += &self.asked_anew(pos, alpha, beta, depth + 1, ply, cut_node, 0);

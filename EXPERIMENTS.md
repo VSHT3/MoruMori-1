@@ -157,10 +157,12 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The count of cutoffs starts anew at the root (`2de839d`) |  | adopted |
 | The static evaluation corrected by how the node was reached: place and kind of the last four moves, their |  | rejected |
 | The evaluation of a node leans towards what the network said one and two plies earlier on the path | `exp/path-mean` | inconclusive |
+| What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, |  | measured |
 | Moves are left out only while the evaluation holds what it promises (`search/v5b`) | `rules/promise`, `exp/leaf-exam`, `f_promise` | open |
 | Care for the opponent's resources (`care_*`, `exp/leaf-exam`) |  | rejected |
 | A second result for each position in the hash table (`exp/long-think-beside`) | `exp/long-think-count` | rejected |
 | Kept results against new searches of the same node | `exp/long-think-count` | measured |
+| What moves with the length of a search, and whether it hurts (2026-12-25) | `exp/long-drift-count`, `exp/fresh-tables`, `f_fresh` | measured |
 | The first candidate for 0.3.1 as a whole (2026-12-23) |  | inconclusive |
 | Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`) | `exp/v4-own-AB`, `exp/v4-own-AB2`, `exp/v4-own-A2` | rejected |
 | A quiet hash move tried first in quiescence (`exp/v4-own-C`) |  | rejected |
@@ -696,6 +698,7 @@ marked *uncertain*.
 | The evaluation of a node leans towards what the network said one and two plies earlier on the path (`path_one` 36, `path_two` 24 in 1/128, each difference capped at 40; `exp/path-mean`, 2026-12-24) | +6.0 +/- 7.3 (3,000 games, 25,000 nodes); leaning away (-36, cap 120) -26 +/- 13 (1,002 games, stopped). On played lines the mean of three looks takes 13.7% off the error, inside our tree 0.5% +/- 0.3: moves in the tree are mostly bad ones | inconclusive: free, so a term for the next tuning |
 | A second result for each position in the hash table (`exp/long-think-beside` `7283c44`) | **-4.3 +/- 7.2** at 400,000 nodes a move (2,000 games), 3 to 4% slower, though 0.67 +/- 0.12 ply deeper at equal nodes | rejected |
 | Kept results against new searches of the same node (62,257 lost answers, judged by a third search) | kept wrong 33.0%, new 34.8%, -1.8 +/- 4.1; kept right in 60% of the cases where they differ, whatever their age | a measurement: no reason to trust old entries less |
+| What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, 2026-12-25) | wrong cuts among moves left out 1.30, 1.55, 1.53% at depth 1 to 3, 0.51, 0.54, 0.54% at 4 to 6; tables fill, their sums stand still | a measurement: no fault that grows with thinking time |
 | `f_told`: the test of the hash move against the others is not asked again while its last answer, "not alone", still holds | nodes to depth 18 x0.950 +/- 0.023 (840 positions); no match | open: plays in the second night's factorial (`rules/night-two` `fb12c4d`) |
 
 ### Moves are left out only while the evaluation holds what it promises (`search/v5b`)
@@ -842,6 +845,61 @@ marked *uncertain*.
   three does not show.
 - Verdict: a measurement. No reason to trust old entries less.
 - Code: `exp/long-think-count` (`LT_ASK`).
+
+### What moves with the length of a search, and whether it hurts (2026-12-25)
+
+- Date: 2026-12-25. Alex's agent (LongGame). Main `cc6796c`, one thread.
+- What and why: we lose 13.5 Elo to the five strongest engines from 10+0.1 to
+  60+0.6 ("The five strongest at two clocks"). Does a part of the search get
+  worse the longer it runs, or the longer a game lasts?
+- Counted: 18 positions of our own games, one search of 60,000,000 nodes each,
+  every quantity by plies left and by nodes spent. In three stretches cuts of
+  nine rules were drawn by lot and searched without the rule in a copy of the
+  process; "sure" is still wrong a ply deeper. 95%, positions redrawn. Moves left
+  out: by count, futility, history and exchange, captures by futility. Nodes left
+  early: reverse futility, razoring, null move, several cutting moves.
+
+  | Sure mistakes, share of the cuts and number a million nodes | 0.5-1M | 5-10M | 40-60M |
+  |---|---|---|---|
+  | moves left out, depth 1-3 | 1.30% [0.73, 1.88], 2,429 | 1.55% [0.79, 2.33], 2,683 | 1.53% [0.96, 2.24], 2,608 |
+  | depth 4-6 | 0.51% [0.18, 0.91], 815 | 0.54% [0.21, 0.89], 797 | 0.54% [0.23, 0.93], 779 |
+  | depth 7 and more | 0.33% [0.11, 0.59], 286 | 0.14% [0.01, 0.39], 136 | 0.15% [0.01, 0.42], 159 |
+  | nodes left early, depth 1-3 | 1.59% [0.57, 2.51], 5,113 | 1.78% [0.64, 2.76], 5,620 | 2.11% [0.91, 3.33], 6,510 |
+  | depth 4-6 | 0.24% [0.07, 0.45], 123 | 0.64% [0.20, 1.21], 359 | 0.50% [0.17, 0.90], 280 |
+  | depth 7 and more | 0.27% [0.11, 0.46], 77 | 0.13% [0.02, 0.29], 43 | 0.08% [0.01, 0.18], 28 |
+
+- What does move, at 1M, 10M and 60M nodes: nodes marked as once on a principal
+  variation 4.0, 1.4, 0.4% (depth 10 to 13); quiets left out by history at depth
+  10 to 13 3.0, 7.4, 12.3%, at all depths 27.9, 27.8, 28.6%; captures left out
+  only for their history 16.8, 19.6, 21.4%, with 1.4, 1.1, 1.6% of them wrong at
+  depth 1 to 3 (12 positions); mean correction
+  14.5, 18.9, 23.3 centipawns, with 75, 74, 73% of the squared error left. The
+  from-to history sinks, the other four tables rise, their sum stands still:
+  late moves are spared 3.85, 3.88, 3.88 plies.
+- The pruning by history at depth 10 to 13 is the one rule shown to err more,
+  0.9, 6.2 and 12.5 a million nodes (0.04 [0.00, 0.10], 0.11 [0.04, 0.18] and 0.13%
+  [0.04, 0.24] of its cuts, 24 positions, about 8,000 cases a stretch). They are
+  few, and one costs 5,051, 1,650 and 1,220 nodes to avoid, where the reduced
+  looks we do make find a good move for 702 to 1,006. So it still prunes rightly
+  at 60M nodes.
+- Hash table ten times too small (32 MB against 512 MB, 40,000,000 nodes, 16
+  positions): x0.97 [0.80, 1.18] nodes to the same depth.
+- Correction tables of 262,144 slots learning beside ours leave 0.8% less
+  squared error at 1M nodes and 1.1% at 60M; not worth a match. 8,192 slots are
+  not faster (0 to 6% more cycles a node, three positions).
+- In a game the tables are not emptied, so after ten moves at 10+0.1 they have
+  already seen three million nodes.
+- Two readings died with more cases: a high history reading "loses its meaning"
+  (two endgames among six positions), futility of captures "errs eight times as
+  often" (300 cases a cell; flat with 3,000).
+- Limits: the judge is our own search with our own network. A rise of a half at
+  depth 1 to 3 would not show for certain. Endgames, where the continuation
+  tables do climb, were not judged apart. What the thinning of the marks costs
+  is open.
+- Verdict: a measurement. No fault that grows with the length of a search was
+  found, and nothing repaired.
+- Code: `exp/long-drift-count`; `exp/fresh-tables` (`f_fresh`, off) empties the
+  tables before every move, to ask the same question in games.
 
 ### The first candidate for 0.3.1 as a whole (2026-12-23)
 

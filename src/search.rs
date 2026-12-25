@@ -3963,8 +3963,14 @@ impl Worker {
                 if f_v3_slide() != 0 && ply >= 2 && self.stack[s - 2].static_eval != NO_SCORE {
                     margin -= (raw_eval - self.stack[s - 2].raw_eval).clamp(-60, 60) / 2;
                 }
-                if rfp_hung() * f_x_terms() != 0 {
-                    margin += rfp_hung() * f_x_terms() * Danger::new(pos).threatened.count_ones().min(2) as i32;
+                // Pieces of ours under attack are only looked for where they decide: at a lead
+                // from nothing to the whole margin, or to any if a rule below asks for a part
+                // or a multiple of it.
+                let parts = f_o4_noise_lead() | f_o4_tide_lead() | f_t3_rfp_expected() | f_p_rfp_calm() | f_h3_lead_prey() | f_h3_lead_hung()
+                    | f_c3_calm_lead() | f_c4_late_rising() | f_c4_near_line() | f_c4_capture_rising() | f_c4_known_quiet() | f_c_rfp_raw_half() | f_c_rfp_hang();
+                let most = (margin + 2 * rfp_hung().max(0)).max(depth * 4);
+                if rfp_hung() * f_x_terms() != 0 && eval >= beta && (parts != 0 || eval - beta < most) {
+                    margin += rfp_hung() * Danger::new(pos).threatened.count_ones().min(2) as i32;
                 }
                 let mut margin = margin.max(depth * 4);
                 // (By the margin that no count has moved.)

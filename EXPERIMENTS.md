@@ -4975,7 +4975,9 @@ Recipe, loss, schedule.
   `h7council`.
 - Code: branch `experiment/council-teacher`, `train/council/`: `council.c`
   (static answers of many networks at once, 6.5 million a second on 16
-  threads), `comb.c` (mixes them into target files), `fitlib.py` (the fit).
+  threads), `comb.c` (mixes them into target files), `fitlib.py` (the fit),
+  `meanfile.py` (the form of a target file). The trainer's own option
+  `--target-files` is only in the training machines' copy of `train.py`.
 - To extend: a ruler that has foretold matches, before another council.
 
 ### The labeller's students with 8 and 16 king buckets, full size

@@ -26,6 +26,10 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
+#[path = "ask.rs"]
+pub mod ask;
+use ask::Ask;
+
 /// One ply in the units effort is counted in.
 const PLY: i32 = 1024;
 const HIST_MAX: i32 = 16384;
@@ -507,6 +511,7 @@ pub struct Worker {
     /// Where the hash move did not stand alone: how deep the others were
     /// looked at last, and the score they reached (`tell`).
     told: Vec<u64>,
+    pub count: ask::Count,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1642,6 +1647,7 @@ impl Worker {
             node_time: 0,
             check_spent: false,
             told: vec![0; TOLD],
+            count: ask::Count::new(),
         }
     }
 
@@ -2103,6 +2109,9 @@ impl Worker {
     /// count may come too late for this one: then its score says nothing.
     #[inline(always)]
     fn probe(&self, pos: &Position, ply: usize) -> Option<TTEntry> {
+        if self.count.blind == Some(pos.table_key()) {
+            return None;
+        }
         let mut entry = self.sh.tt.probe(pos.table_key(), ply)?;
         if entry.score.abs() >= MATE_IN_MAX && MATE - entry.score.abs() - ply as i32 + pos.halfmove as i32 > 100 {
             entry.bound = BOUND_NONE;
@@ -2264,10 +2273,16 @@ impl Worker {
             if !pv_node && pos.halfmove < 90 && e.settles(alpha, beta) {
                 return e.score;
             }
+            if self.count.on && !pv_node && pos.halfmove < 90 {
+                let weight = self.draw(ask::QNODE, (e.depth + 1).min(12));
+                if weight > 0.0 {
+                    self.ask(pos, Ask { kind: ask::QNODE, weight, next: None, depth: 0, ply, cut_node: false, beta, entry, more: &[] });
+                }
+            }
             // A real search that came this close to an answer is nearer the
             // truth than quiescence, which is wrong most often near the window.
             let nearing = f_t_near_hash() | f_t_near_wide() | f_t_near_far() | f_t_near_shallow() != 0;
-            if nearing && !pv_node && pos.halfmove < 90 && e.depth >= 2 - f_t_near_shallow() && e.score.abs() < MATE_IN_MAX {
+            if nearing && !self.count.judging && !pv_node && pos.halfmove < 90 && e.depth >= 2 - f_t_near_shallow() && e.score.abs() < MATE_IN_MAX {
                 let near = if f_t_near_far() != 0 {
                     40
                 } else if f_t_near_wide() != 0 {
@@ -2284,6 +2299,12 @@ impl Worker {
             }
         }
 
+        if self.count.on && !pv_node && entry.is_none() {
+            let weight = self.draw(ask::QNODE, 0);
+            if weight > 0.0 {
+                self.ask(pos, Ask { kind: ask::QNODE, weight, next: None, depth: 0, ply, cut_node: false, beta, entry, more: &[] });
+            }
+        }
         let (raw_eval, static_eval);
         let mut doubt = 0;
         let mut best;
@@ -2664,6 +2685,12 @@ impl Worker {
                 && e.eval != NO_SCORE
                 && if e.score >= beta { !cut_node && e.eval < beta } else { cut_node && e.eval > alpha };
             if !pv_node && e.depth >= depth + odd as i32 && pos.halfmove < 90 && e.settles(alpha, beta) {
+                if self.count.on {
+                    let weight = self.draw(ask::TTCUT, depth);
+                    if weight > 0.0 {
+                        self.ask(pos, Ask { kind: ask::TTCUT, weight, next: None, depth, ply, cut_node, beta, entry, more: &[] });
+                    }
+                }
                 let hollow = f_o_drawn_hash() != 0 && e.score == self.drawn(ply);
                 let teaches = f_z_hash_lesson() | f_z_lessons_both() == 0 && !hollow;
                 if teaches && e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
@@ -2696,6 +2723,12 @@ impl Worker {
             }
         }
 
+        if self.count.on && !pv_node && !testing {
+            let weight = self.draw(ask::NODE, depth);
+            if weight > 0.0 {
+                self.ask(pos, Ask { kind: ask::NODE, weight, next: None, depth, ply, cut_node, beta, entry, more: &[] });
+            }
+        }
         // A ply more than asked, and as good as an answer: a search of this
         // depth would know less.
         if f_t_near_main() != 0
@@ -3048,6 +3081,7 @@ impl Worker {
                 && ply >= self.nmp_min_ply
                 && beta > -MATE_IN_MAX
             {
+                let nodes_null = self.nodes;
                 let r = nmp_base() + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(3 * PLY) + nmp_men() * f_x_terms() * men(pos) / 8;
                 let left = depth - r / PLY;
                 let mut next = *pos;
@@ -3070,6 +3104,13 @@ impl Worker {
                 self.keys.pop();
                 if self.stopped {
                     return 0;
+                }
+                if self.count.on {
+                    let weight = self.draw(ask::NULL, depth);
+                    if weight > 0.0 {
+                        let more = [score, (self.nodes - nodes_null) as i32, left, eval, static_eval];
+                        self.ask(pos, Ask { kind: ask::NULL, weight, next: None, depth, ply, cut_node, beta, entry, more: &more });
+                    }
                 }
                 if score >= beta {
                     if score >= MATE_IN_MAX {
@@ -3241,9 +3282,17 @@ impl Worker {
         let mut others = -INF;
         if test_hash {
             let e = entry.unwrap();
+            let nodes_test = self.nodes;
             let (short, score) = self.singular(pos, &e, beta, depth, ply, cut_node, pv_node);
             if self.stopped {
                 return 0;
+            }
+            if self.count.on && !pv_node {
+                let weight = self.draw(ask::SING, depth);
+                if weight > 0.0 {
+                    let more = [short, score, (self.nodes - nodes_test) as i32];
+                    self.ask(pos, Ask { kind: ask::SING, weight, next: None, depth, ply, cut_node, beta, entry, more: &more });
+                }
             }
             if short > 0 {
                 // Alone: extend, more the further the others fell short.
@@ -3927,7 +3976,16 @@ impl Worker {
                     // Whatever stands there after the search is the reply.
                     self.stack[s + 1].mv = Move::NONE;
                 }
+                let nodes_look = self.nodes;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
+                if self.count.on && !pv_node && !testing && !self.stopped {
+                    let weight = self.draw(ask::MOVE, new_depth);
+                    if weight > 0.0 {
+                        let c = known.map_or((-1, 0, 0), |e| (e.depth, e.bound as i32, -e.score));
+                        let more = [score, (self.nodes - nodes_look) as i32, d, spared, seen as i32, quiet as i32, hist, stands, best_score, c.0, c.1, c.2, tried as i32, next.in_check() as i32];
+                        self.ask(pos, Ask { kind: ask::MOVE, weight, next: Some(&next), depth: new_depth, ply, cut_node, beta: alpha + 1, entry, more: &more });
+                    }
+                }
                 self.stack[s].spared = 0;
                 if f_s_self() != 0 && !self.stopped {
                     self.looks.note(place, kind, d, score > alpha);
@@ -4347,7 +4405,12 @@ impl Worker {
         let mut reduction = 0;
         self.root_fell = false;
         loop {
+            let nodes_window = self.nodes;
             let v = self.search(pos, alpha, beta, (depth - reduction).max(1), 0, false);
+            if let (Some(f), false) = (&self.count.roots, self.stopped) {
+                use std::io::Write;
+                let _ = f.as_ref().write_all(format!("{} {depth} {reduction} {guess} {alpha} {beta} {v} {} {}\n", self.last_root, self.nodes - nodes_window, (self.root_best != first) as i32).as_bytes());
+            }
             if self.stopped {
                 return v;
             }

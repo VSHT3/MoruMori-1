@@ -351,9 +351,11 @@ broken_record() {
     rights=standard
     if [[ " $DATAGEN " =~ \ d?frc\  ]]; then rights=chess960; fi
   fi
+  local leaves=
+  if [[ " $DATAGEN " == *" leafstart "* ]]; then leaves=1; fi
   perl -e '
     open(my $r, "<:raw", $ARGV[0]) && open(my $m, "<:raw", "$ARGV[0].moves") or die "$!\n";
-    my $rights = $ARGV[1];
+    my ($rights, $leaves) = @ARGV[1, 2];
     # The game so far: the rights by ply, those of its last record, its ply, and whether positions beside it have begun.
     my ($i, @had, $have, $last, $beside) = (0);
     while (read($r, my $record, 32)) {
@@ -376,7 +378,7 @@ broken_record() {
         }
       }
       # Bit 3 without bit 2: a game that began at a leaf of our search (datagen leafstart).
-      if (($flags & 12) == 8) { (@had, $have, $last, $beside) = () }
+      if (($flags & 12) == 8) { $bad ||= !$leaves; (@had, $have, $last, $beside) = () }
       if (($flags & 12) == 12) {
         $beside = 1;
         my $from = $ply < 3 ? 0 : $ply - 3;   # it left the game one to three plies before
@@ -392,7 +394,7 @@ broken_record() {
       }
       if ($bad) { print $i; last }
       $i++;
-    }' "$1" "$rights"
+    }' "$1" "$rights" "$leaves"
 }
 
 # Developers: a pack comes from outside, so check every byte before it gets

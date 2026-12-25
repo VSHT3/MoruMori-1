@@ -169,7 +169,9 @@ impl Line {
         let mut path = Vec::new();
         for r in game.chunks_exact(RECORD_SIZE).filter(|r| !is_beside(r)) {
             let Some(&(at, last)) = line.positions.last() else {
-                line.positions.push((ply(r), record_position(r, WK | WQ | BK | BQ)));
+                // A leaf is from a file that names the rights: none named, none there.
+                let rights = if is_leaf_start(r) { 0 } else { WK | WQ | BK | BQ };
+                line.positions.push((ply(r), record_position(r, rights)));
                 continue;
             };
             let plies = (ply(r) - at) as usize;
@@ -470,6 +472,20 @@ mod tests {
         // position, and the records do not tell which was taken.
         assert!(same * 100 > all * 95, "{same} of {all}");
         assert!(parents * 100 > all * 95, "{parents} of {all}");
+    }
+
+    /// A leaf with king and rook at home and no right named has none; the same
+    /// record of another game may be from a file that names no rights.
+    #[test]
+    fn a_leaf_has_the_rights_it_names() {
+        crate::tests::init();
+        for (fen, rights) in [("r3k2r/8/8/8/8/8/8/R3K2R w - - 0 1", 0), ("r3k2r/8/8/8/8/8/8/R3K2R w Kq - 0 1", WK | BQ)] {
+            let mut r = pack(&Position::from_fen(fen).unwrap(), 0, 50);
+            r[27] |= SIBLING_FLAG;
+            assert_eq!(Line::new(&r).positions[0].1.castling, rights, "{fen}");
+            r[27] &= !SIBLING_FLAG;
+            assert_eq!(Line::new(&r).positions[0].1.castling, if rights == 0 { 15 } else { rights }, "{fen}");
+        }
     }
 
     /// The bytes that only the trainer reads: the kings, the score within

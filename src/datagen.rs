@@ -58,9 +58,10 @@ pub fn is_beside(r: &[u8]) -> bool {
     r[27] & (SIBLING_FLAG | EXPLORED_FLAG) == SIBLING_FLAG | EXPLORED_FLAG
 }
 
-/// Whether a record is the leaf its game began at.
+/// Whether a record is the leaf its game began at. A game can end without a
+/// record (its first search finds a mate): then there is none to ask, and no.
 pub fn is_leaf_start(r: &[u8]) -> bool {
-    r[27] & (SIBLING_FLAG | EXPLORED_FLAG) == SIBLING_FLAG
+    r.get(27).is_some_and(|flags| flags & (SIBLING_FLAG | EXPLORED_FLAG) == SIBLING_FLAG)
 }
 
 /// Layout (little-endian). Bytes 0 to 26 have the fields of bulletformat's
@@ -643,6 +644,9 @@ fn leaf_start(worker: &mut Worker, cfg: &Config, spent: &mut Spent) -> Option<(P
             return Some((pos, plies));
         }
     }
+    // The game starts from an opening after all, knowing nothing of these searches.
+    worker.sh.tt.clear();
+    worker.clear();
     None
 }
 
@@ -1182,6 +1186,7 @@ mod tests {
             assert_eq!(crate::relabel::games(&data).len() - 1, kept);
             (leaves, same)
         };
+        assert!(!is_leaf_start(&[]), "a game that wrote nothing");
         let (leaves, same) = std::thread::Builder::new().stack_size(32 << 20).spawn(play).unwrap().join().unwrap();
         assert!(leaves.len() >= 20 && same == leaves.len(), "{same} of {leaves:?}");
         assert!(leaves.iter().any(|&m| m > 24) && leaves.iter().any(|&m| m < 18), "{leaves:?}");

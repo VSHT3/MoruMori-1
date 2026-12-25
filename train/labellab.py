@@ -187,7 +187,7 @@ class Lab:
         """The trainer's target for each record (winning chance, side to move)."""
         if decay:
             label = look_ahead(label.astype("<i2"), self.ply, self.explored, decay, K,
-                               beside=self.side).astype(np.int32)
+                               beside=self.side, leaf=self.leaf).astype(np.int32)
         p = sig(label * self.stm_sign)
         w = wdl * (~self.explored)
         return (1 - w) * p + w * self.result

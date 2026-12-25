@@ -1840,6 +1840,39 @@ params! {
     // times as much. (Tuning by games had left all three where they are.)
     // (Like idea: Stockfish, Reckless, Coda.)
     f_g3_order_signs = 0, 0, 1;
+    // ----- The fourth night: work that decides nothing (FourWork) -----
+    // Counted on 1,360 positions of our own games. "Wrong" is against a search of the
+    // node three plies deeper, from an empty table and without the null move, ProbCut and
+    // reverse futility there. In plain nodes of eight plies and more a ply less saves
+    // four nodes of a hundred for every 20 answers in a million nodes that it changes;
+    // each rule below that takes a ply does so where it changes about half as many.
+    //
+    // A null move that cuts at depth 14 and more is not confirmed by a search without
+    // one: of 250,000 that did 99.98% held, with one piece left as with five.
+    f_w4_no_confirm = 0, 0, 1;
+    // The exchange is not asked of a quiet that goes to a square nothing attacks: it
+    // holds in 99.7% of 28 million cases, two thirds of all quiets.
+    f_w4_empty_square = 0, 0, 1;
+    // With half a pawn to spare the null move is looked at a ply shallower.
+    f_w4_null_short = 0, 0, 1;
+    // ProbCut's second look, a twelfth of all nodes, says yes to quiescence in 98%: half
+    // of its depth is enough.
+    f_w4_prob_short = 0, 0, 1;
+    // No depth for a hash move that stands alone where the evaluation is half a pawn
+    // and more above beta and a cut is expected: the node cuts anyway (97%).
+    f_w4_sure_alone = 0, 0, 1;
+    // `f_s_high_calm` taken further, each a ply less where nothing hangs: half a pawn
+    // above beta with three or four plies left, ...
+    f_w4_calm_near = 0, 0, 1;
+    // ... another one from eight plies on, three quarters of a pawn above, ...
+    f_w4_calm_far = 0, 0, 1;
+    // ... and half a pawn above where the node bears the mark of a former principal
+    // variation, which that rule passes over.
+    f_w4_calm_marked = 0, 0, 1;
+    // A ply less, from eight on, in check where a cut is expected, ...
+    f_w4_check_cut = 0, 0, 1;
+    // ... and where a cut is expected that the table has from one to three plies less.
+    f_w4_cut_again = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

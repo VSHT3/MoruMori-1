@@ -56,12 +56,11 @@ const LEAD_PASSED: i32 = 36;
 /// .. 30-32), so that no number of men is worth more or less as a whole.
 const LEAD_BASE: [i32; 8] = [859, 905, 962, 989, 1003, 1014, 1022, 1024];
 /// `f_w_*`, in 1/1024: what a score of the network is worth in these kinds of
-/// position, beside others with as many men. Counted on 24,983 ends of principal
-/// variations of our own searches, each played out by the engine against itself:
-/// 0.49 +/- 0.06, 0.76 +/- 0.04, 1.17 +/- 0.06 and 0.71 +/- 0.06. Never farther
-/// from 1 than in 131,138 of our own games at 10+0.1, where such a phase begins.
-const WORTH_BY_KIND: [(u32, i32); 4] =
-    [(KIND_PAWNS, 512), (KIND_SEVENTH, 819), (KIND_MINORS, 1198), (KIND_UNBACKED, 819)];
+/// position, beside others with as many men. Each is half-way between two counts of
+/// our own, positions played out by the engine against itself: 24,983 ends of
+/// principal variations (0.49 +/- 0.06, 0.77 +/- 0.03, 1.17 +/- 0.06) and 12,026
+/// nodes from anywhere in the trees (0.95 +/- 0.06, 0.92 +/- 0.06, 1.09 +/- 0.09).
+const WORTH_BY_KIND: [(u32, i32); 3] = [(KIND_PAWNS, 717), (KIND_SEVENTH, 865), (KIND_MINORS, 1157)];
 /// Slots a side of a correction table; `corr_bits` says how many are used.
 const CORR_SIZE: usize = 65536;
 /// Correction tables: pawns, White's pieces, Black's pieces, minor pieces and
@@ -667,33 +666,23 @@ fn lead_worth(pos: &Position) -> i32 {
 const KIND_PAWNS: u32 = 1;
 const KIND_SEVENTH: u32 = 2;
 const KIND_MINORS: u32 = 4;
-const KIND_UNBACKED: u32 = 8;
 
-/// Which of the kinds in `asked` this position is, `value` being the network's
-/// number for the side to move.
+/// Which of the kinds in `asked` this position is.
 #[inline(always)]
-fn kinds_of(pos: &Position, value: i32, asked: u32) -> u32 {
-    let (us, them) = (pos.colors[pos.stm], pos.colors[pos.stm ^ 1]);
-    let both = |men: u64| men & us != 0 && men & them != 0;
+fn kinds_of(pos: &Position, asked: u32) -> u32 {
+    let both = |men: u64| men & pos.colors[WHITE] != 0 && men & pos.colors[BLACK] != 0;
     let pawns = pos.pieces[PAWN];
     let minors = pos.pieces[KNIGHT] | pos.pieces[BISHOP];
-    let (rooks, queens) = (pos.pieces[ROOK], pos.pieces[QUEEN]);
+    let heavy = pos.pieces[ROOK] | pos.pieces[QUEEN];
     let mut kinds = 0;
-    if asked & KIND_PAWNS != 0 && minors | rooks | queens == 0 && both(pawns) {
+    if asked & KIND_PAWNS != 0 && minors | heavy == 0 && both(pawns) {
         kinds |= KIND_PAWNS;
     }
     if asked & KIND_SEVENTH != 0 && pawns & (pos.colors[WHITE] & 0xFF << 48 | pos.colors[BLACK] & 0xFF << 8) != 0 {
         kinds |= KIND_SEVENTH;
     }
-    if asked & KIND_MINORS != 0 && rooks | queens == 0 && both(minors) && minors.count_ones() > 2 {
+    if asked & KIND_MINORS != 0 && heavy == 0 && both(minors) && minors.count_ones() > 2 {
         kinds |= KIND_MINORS;
-    }
-    if asked & KIND_UNBACKED != 0 {
-        let more = |men: u64| (men & us).count_ones() as i32 - (men & them).count_ones() as i32;
-        let material = more(pawns) + 3 * more(minors) + 5 * more(rooks) + 9 * more(queens);
-        if material.signum() * value.signum() < 0 {
-            kinds |= KIND_UNBACKED;
-        }
     }
     kinds
 }
@@ -706,7 +695,7 @@ fn resized(pos: &Position, mut value: i32, asked: u32) -> i32 {
     if asked == 0 {
         return value;
     }
-    let kinds = kinds_of(pos, value, asked);
+    let kinds = kinds_of(pos, asked);
     for (kind, worth) in WORTH_BY_KIND {
         if kinds & kind != 0 {
             value = value * worth / 1024;
@@ -1726,8 +1715,7 @@ impl Worker {
                 }
                 let asked = KIND_PAWNS * f_w_pawns() as u32
                     + KIND_SEVENTH * f_w_seventh() as u32
-                    + KIND_MINORS * f_w_minors() as u32
-                    + KIND_UNBACKED * f_w_unbacked() as u32;
+                    + KIND_MINORS * f_w_minors() as u32;
                 value = resized(pos, value, asked);
                 by_results(pos, value, f_e_tempo() != 0, f_e_exchange() != 0, f_e_lead() != 0)
             }
@@ -4932,29 +4920,26 @@ mod count_tests {
     #[test]
     fn sizes_change_by_kind_and_never_sides() {
         crate::tests::init();
-        const ALL: u32 = 15;
-        for (fen, value, kinds) in [
-            ("4k3/pp6/8/8/8/8/PP3P2/4K3 w - - 0 1", 100, KIND_PAWNS),
-            ("4k3/8/8/8/8/8/PP3P2/4K3 w - - 0 1", 100, 0),
-            ("4k3/pp6/8/8/8/8/PP3P2/4K3 w - - 0 1", -100, KIND_PAWNS | KIND_UNBACKED),
-            ("4k3/pp6/8/8/8/8/PP3P2/4K3 b - - 0 1", 100, KIND_PAWNS | KIND_UNBACKED),
-            ("4k3/P6p/8/8/8/8/7P/R3K2r w - - 0 1", 0, KIND_SEVENTH),
-            ("4k3/7p/8/8/8/8/p6P/R3K2r w - - 0 1", 0, KIND_SEVENTH),
-            ("4k3/p6p/8/8/8/8/P6P/R3K2r w - - 0 1", 0, 0),
-            ("q3k3/p7/8/8/8/8/P7/Q3K3 w - - 0 1", 50, 0),
-            ("4k1n1/p7/8/8/8/8/P7/BN2K3 w - - 0 1", 50, KIND_MINORS),
-            ("4k1n1/p7/8/8/8/8/P7/1N2K3 w - - 0 1", 50, 0),
-            ("r3k1n1/p7/8/8/8/8/P7/RN2K1N1 w - - 0 1", 50, 0),
-            ("r3k3/8/8/8/8/8/PPPP4/1N2K3 b - - 0 1", 50, KIND_UNBACKED),
+        const ALL: u32 = 7;
+        for (fen, kinds) in [
+            ("4k3/pp6/8/8/8/8/PP3P2/4K3 w - - 0 1", KIND_PAWNS),
+            ("4k3/8/8/8/8/8/PP3P2/4K3 w - - 0 1", 0),
+            ("4k3/P6p/8/8/8/8/7P/R3K2r w - - 0 1", KIND_SEVENTH),
+            ("4k3/7p/8/8/8/8/p6P/4K3 w - - 0 1", KIND_PAWNS | KIND_SEVENTH),
+            ("4k3/p6p/8/8/8/8/P6P/R3K2r w - - 0 1", 0),
+            ("q3k3/p7/8/8/8/8/P7/Q3K3 w - - 0 1", 0),
+            ("4k1n1/p7/8/8/8/8/P7/BN2K3 w - - 0 1", KIND_MINORS),
+            ("4k1n1/p7/8/8/8/8/P7/1N2K3 w - - 0 1", 0),
+            ("4k3/p7/8/8/8/8/P7/BN2K3 w - - 0 1", 0),
+            ("r3k1n1/p7/8/8/8/8/P7/RN2K1N1 w - - 0 1", 0),
         ] {
             let pos = Position::from_fen(fen).unwrap();
-            assert_eq!(kinds_of(&pos, value, ALL), kinds, "{fen} {value}");
             for asked in 0..=ALL {
-                assert_eq!(kinds_of(&pos, value, asked), kinds & asked, "{fen} {value}");
+                assert_eq!(kinds_of(&pos, asked), kinds & asked, "{fen}");
                 for value in [-MATE_IN_MAX + 1, -700, -1, 0, 1, 90, MATE_IN_MAX - 1] {
                     let now = resized(&pos, value, asked);
                     assert!(now * value >= 0 && now.abs() < MATE_IN_MAX, "{fen} {value} {now}");
-                    assert!(kinds_of(&pos, value, asked) != 0 || now == value, "{fen} {value} {now}");
+                    assert!(kinds & asked != 0 || now == value, "{fen} {value} {now}");
                     let mut waits = pos;
                     waits.stm ^= 1;
                     assert_eq!(resized(&waits, -value, asked), -now, "{fen} {value}");

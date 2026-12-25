@@ -28,6 +28,7 @@ pub struct Way {
 /// How many cases of each rule, a depth and stretch: D_ASK="9:150,1:40".
 static mut WANTED: [f64; 17] = [0.0; 17];
 static mut SHALLOW: bool = false;
+static mut DEEP: bool = false;
 static mut WAY: Way = Way { level: false, reference: 0, every: 0, keep: 116, ask: false, vain: 0, vain_from: 9000, corr: 16, floor: 9999 };
 #[inline(always)]
 pub fn way() -> Way {
@@ -165,6 +166,7 @@ pub fn run(args: &[String]) {
     let n = |i: usize, d: u64| args.get(i).and_then(|s| s.parse().ok()).unwrap_or(d);
     unsafe {
         WAY = Way { level: var("D_LEVEL", 0.0) > 0.0, reference: var("D_REF", 0.0) as i32, every: var("D_EVERY", 0.0) as u64, keep: var("D_KEEP", 116.0) as i32, ask: std::env::var("D_ASK").is_ok(), vain: var("D_VAIN", 0.0) as i32, vain_from: var("D_VAIN_FROM", 9000.0) as i32, corr: var("D_CORR", 16.0) as i32, floor: var("D_FLOOR", 9999.0) as i32 };
+        DEEP = var("D_DEEP", 0.0) > 0.0;
         SHALLOW = var("D_SHALLOW", 0.0) > 0.0;
         for w in std::env::var("D_ASK").unwrap_or_default().split(',').filter_map(|w| w.split_once(':')) {
             WANTED[w.0.parse::<usize>().unwrap()] = w.1.parse().unwrap();
@@ -254,7 +256,7 @@ pub fn ask(rule: usize, b: usize) -> bool {
         // About so many of this stretch, by the number in the stretch before.
         let length = |m: usize| (MARKS[m] - if m == 0 { 0 } else { MARKS[m - 1] }) as f64;
         let expected = EVENTS[NOW - 1][rule][b] as f64 * length(NOW) / length(NOW - 1);
-        let wanted = WANTED[rule] * if SHALLOW { [2.0, 1.0, 0.5, 0.25, 0.1, 0.05, 0.02][b] } else { [0.5, 1.0, 1.0, 1.0, 0.5, 0.2, 0.1][b] };
+        let wanted = WANTED[rule] * if DEEP { [0.02, 0.02, 0.2, 1.0, 0.5, 0.05, 0.02][b] } else if SHALLOW { [2.0, 1.0, 0.5, 0.25, 0.1, 0.05, 0.02][b] } else { [0.5, 1.0, 1.0, 1.0, 0.5, 0.2, 0.1][b] };
         let gap = (expected / wanted).max(1.0) as u64;
         if EVENTS[NOW][rule][b] < DUE[rule][b] {
             return false;

@@ -1124,9 +1124,10 @@ params! {
     f_a3_ask_network = 0, 0, 1;
     // `f_t_near_hash` in the search: "at least beta" from one or two plies less is an
     // answer, 25 centipawns clear for each, where the parent expected it and the
-    // evaluation says so too. Wrong in 5%, those with full depth in 8%. (`f_z_hash_far`
-    // took away an old rule that asked for 271 centipawns and no witness.
-    // Like idea: many engines believe a shallower hash score far above beta.)
+    // evaluation says so too. Wrong in 5% near the leaves (full depth: 8%); from depth 5
+    // on, at 1.5 million nodes a move, in 0.5% (full depth: 2.3%), and no more often
+    // the deeper. (`f_z_hash_far` took away an old rule that asked for 271 centipawns
+    // and no witness. Like idea: many engines believe a shallower score far above beta.)
     f_a3_short_answer = 0, 0, 1;
     // `f_o_costly` for captures: one that failed at more nodes than the cutting move
     // took is blamed half as much again, a cheaper one a quarter less.

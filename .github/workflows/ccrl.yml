@@ -87,6 +87,55 @@ jobs:
           path: data/ccrl/*.zip
           if-no-files-found: error
           compression-level: 0
+  # The same for Linux: one static file, by the same steps. It is left out if
+  # they fail.
+  linux:
+    needs: windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    continue-on-error: true
+    env:
+      TARGET: x86_64-unknown-linux-musl
+      EXE: target/x86_64-unknown-linux-musl/release/MoruMori-1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Processor, tools and emulator
+        run: |
+          lscpu | grep 'Model name'
+          rustup target add $TARGET && rustup component add llvm-tools
+          SHA=3e09681a4580a9385fb9446b949797ac2a36478aa0af6486ccab96481361035c
+          curl -fsSL --retry 3 -o sde.tar.xz https://downloadmirror.intel.com/934942/sde-external-10.17.0-2026-12-02-lin.tar.xz
+          echo "$SHA  sde.tar.xz" | sha256sum -c -
+          mkdir sde && tar xf sde.tar.xz -C sde
+          echo "SDE=$(find $PWD/sde -name sde64 | head -1)" >> "$GITHUB_ENV"
+      - name: Test release and full perft, AVX2
+        run: RUSTFLAGS="$(python3 scripts/ccrl.py flags avx2)" cargo test --release --locked --target $TARGET -- --include-ignored
+      - name: Profile-guided build
+        run: |
+          PROFDATA="$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata"
+          python3 scripts/both.py target/generate --target $TARGET --generate "$RUNNER_TEMP/raw"
+          for chip in hsw adl icl; do
+            "$SDE" -$chip -- target/generate bench 13 | tail -1
+            "$SDE" -$chip -- target/generate bench 15 > /dev/null
+          done
+          "$PROFDATA" merge -o "$RUNNER_TEMP/merged.profdata" "$RUNNER_TEMP/raw"
+          python3 scripts/both.py "$EXE" --target $TARGET --use "$RUNNER_TEMP/merged.profdata"
+      - name: Both halves, each on an emulated processor of its kind
+        run: python3 scripts/ccrl.py halves "$EXE" "$SDE"
+      - name: Verify the file, embedded network, UCI, clocks, bench and package
+        run: python3 scripts/ccrl.py package linux
+      - name: Refusal on an emulated old processor (Nehalem)
+        run: |
+          code=0; python3 scripts/ccrl.py runs "$EXE" "$SDE" || code=$?
+          test $code = 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ccrl-linux-linux-1
+          path: data/ccrl/*.zip
+          if-no-files-found: error
+          compression-level: 0
   # One static file for Android phones and ARM Linux, by the same steps. It is
   # left out too if they fail.
   arm:

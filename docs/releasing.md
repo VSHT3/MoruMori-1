@@ -18,9 +18,9 @@ with code 1 (`src/cpu.rs`). The script checks every package against the size of
 the network and the node count of `bench` (`NETWORK_BYTES`, `BENCH`), so a new
 network or search needs its numbers there.
 
-A ZIP of its own has one static file for Android phones and 64-bit ARM Linux,
-tested alike, also as an emulated old and newer phone; if a step fails it is
-left out. `scripts/phone_bench.sh FILE` measures it on a phone by USB.
+Two more ZIPs have one static file each: the same two builds for Linux, and
+the engine for Android phones and 64-bit ARM Linux, tested alike, also as an
+emulated old and newer phone. If a step fails the file is left out. `scripts/phone_bench.sh FILE` measures it on a phone by USB.
 
 `python3 scripts/ccrl.py publish` uploads the tested ZIPs to the signed-in
 publisher's separate `MoruMori-1-releases` repository. It creates that

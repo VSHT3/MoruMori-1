@@ -2,8 +2,8 @@
 
 A list wants one build per entry, so the Windows executable has the AVX2 and the
 AVX-512 build in it and takes the faster one the processor can run
-(scripts/both.py). The file for 64-bit ARM, which runs on Android phones and on
-ARM Linux, is left out if a step fails."""
+(scripts/both.py), and so has the one for Linux. That and the file for 64-bit
+ARM, which runs on Android phones and on ARM Linux, are left out if a step fails."""
 import argparse
 import hashlib
 import json
@@ -51,19 +51,23 @@ SAFE = 'x64'
 # products as it runs (src/nnue_sparse.rs), so it is built for any ARMv8.
 ARM, ARM_TARGET = 'arm64', 'aarch64-unknown-linux-musl'
 BUILDS[ARM] = ('-C target-cpu=generic', 'Android phones and Linux on 64-bit ARM', 1)
-SHIPPED = [*WINDOWS, ARM]
+# The Windows file's two builds for Linux, static, so that it runs on any.
+LINUX, LINUX_TARGET = 'linux', 'x86_64-unknown-linux-musl'
+BUILDS[LINUX] = (V3, f'Linux on {ANY}', 1)
+SHIPPED = [*WINDOWS, LINUX, ARM]
+UNIX = {ARM: ARM_TARGET, LINUX: LINUX_TARGET}
 CREDIT = 'Damián and Alexander (Slovakia)'
 DESCRIPTION = 'Official MoruMori-1 Windows binaries for chess engine testing'
 FORUM = 'https://kirill-kryukov.com/chess/discussion-board/posting.php?mode=post&f=7'
 
 
 def stem(build):
-    system = {ARM: 'android-linux-arm64', SAFE: 'windows-x64'}.get(build, f'windows-x64-{build}')
+    system = {ARM: 'android-linux-arm64', LINUX: 'linux-x64', SAFE: 'windows-x64'}.get(build, f'windows-x64-{build}')
     return f'{NAME}-{VERSION}-{system}'
 
 
 def exe_name(build):
-    return stem(build) + ('' if build == ARM else '.exe')
+    return stem(build) + ('' if build in UNIX else '.exe')
 
 
 ZIP = stem(SAFE) + '.zip'
@@ -93,16 +97,16 @@ def flags(build):
                      f'-C link-arg={crt}/rcrt1.o', *(f'-C link-arg={a}' for a in link)])
 
 
-def verify_elf(binary):
-    """A static, position independent ARM executable for pages of up to 64 KB (phones have 4 or 16)."""
+def verify_elf(binary, build):
+    """A static, position independent executable, on ARM for pages of up to 64 KB (phones have 4 or 16)."""
     kind, machine = struct.unpack_from('<HH', binary, 16)
-    check(binary[:6] == b'\x7fELF\x02\x01' and machine == 183, 'Expected an executable for 64-bit ARM')
+    check(binary[:6] == b'\x7fELF\x02\x01' and machine == {ARM: 183, LINUX: 62}[build], 'Another kind of executable')
     check(kind == 3, 'Not position independent')
     offset, (size, count) = struct.unpack_from('<Q', binary, 32)[0], struct.unpack_from('<HH', binary, 54)
     for at in range(offset, offset + size * count, size):
         kind, _, start, address, _, length, _, align = struct.unpack_from('<IIQQQQQQ', binary, at)
         check(kind != 3, 'Wants a dynamic linker')
-        check(kind != 1 or align >= 65536 and (address - start) % align == 0, 'Not aligned for large pages')
+        check(kind != 1 or align >= (65536 if build == ARM else 4096) and (address - start) % align == 0, 'Not aligned for the pages')
         if kind == 2:
             tags = [struct.unpack_from('<q', binary, i)[0] for i in range(start, start + length, 16)]
             check(1 not in tags[:tags.index(0)], 'Wants a shared library')
@@ -111,8 +115,8 @@ def verify_elf(binary):
 def verify_binary(binary, build):
     check(NETWORK.stat().st_size == NETWORK_BYTES, 'Another network: update NETWORK_BYTES (and BENCH)')
     check(NETWORK.read_bytes() in binary, 'The checked-in network is not embedded')
-    if build == ARM:
-        verify_elf(binary)
+    if build in UNIX:
+        verify_elf(binary, build)
         return
     check(binary[:2] == b'MZ', 'Not a Windows executable')
     pe = int.from_bytes(binary[60:64], 'little')
@@ -237,7 +241,7 @@ def speed(folder, rounds):
 
 
 def package(build):
-    target, suffix = (ARM_TARGET, '') if build == ARM else ('x86_64-pc-windows-msvc', '.exe')
+    target, suffix = (UNIX[build], '') if build in UNIX else ('x86_64-pc-windows-msvc', '.exe')
     executable = ROOT / 'target' / target / 'release' / (NAME + suffix)
     binary = executable.read_bytes()
     verify_binary(binary, build)
@@ -252,6 +256,9 @@ def package(build):
         how = f'''Extract the ZIP. Android: copy {exe} where your chess app
 looks for engines (DroidFish: the folder DroidFish/uci) and choose it there.
 Linux and Termux: chmod +x {exe}, then use it in your chess GUI.'''
+    if build == LINUX:
+        what = f'One file for {BUILDS[LINUX][1]}. It needs no other files.\n'
+        how = f'Extract the ZIP, chmod +x {exe}, then use it in your chess GUI.'
     instructions = f'''{TITLE} — {CREDIT}
 {what}UCI engine, not a standalone board.
 {how}

@@ -1094,6 +1094,58 @@ params! {
     // where games are played to their end.
     // (Like idea: Reckless, PlentyChess, Alexandria.)
     f_r2_mated_beta = 0, 0, 1;
+    // ----- Third round: captures and exchanges in the search (`f_x3_*`) -----
+    // Counted on 970,000 moves of our own games at 300,000 to 600,000 nodes a move,
+    // each asked again a ply and two plies deeper than the whole depth; the figures
+    // are those of a second set, 1,085,000 moves, looked at once with the rules fixed.
+    // "Wrong": two plies deeper it is on the other side of alpha. "Mends": the wrong
+    // ones by 30 and more that one ply more puts right for each node it costs, beside
+    // one ply more for any move at that depth (1), weighed by winning chances.
+    // Order has nothing left to win: tries before a capture that cuts take 0.4% of all
+    // nodes. Nine in ten of the mistakes with captures are looks of full depth.
+    // Bold. Where a cut is expected and the first move, a capture, fails by at most
+    // 25, it is looked at again a ply deeper: 20% are wrong; mends 3.3 +/- 0.4.
+    f_x3_first_fails = 0, 0, 1;
+    // Its partner takes the risk: from depth 5 on the first capture that takes back,
+    // where a cut is expected, is looked at a ply less. It cuts, and wrongly in 2 of
+    // 100: its nodes find 0.4 times as many mistakes as others.
+    f_x3_retake_cheap = 0, 0, 1;
+    // Bold. A capture that cuts by at most 25 where no cut was expected has to do it
+    // again a ply deeper: 18% are wrong; mends 3.4 +/- 0.6. (Beside `f_b_twice`, which
+    // asks what else speaks against a cut, of any move and by any distance.)
+    f_x3_unexpected = 0, 0, 1;
+    // Bold, and not of captures: the same for a quiet move from depth 8 on, where 18%
+    // are wrong and it mends 4.6 +/- 0.7. From depth 4 to 7 it does not pay (1.1).
+    f_x3_unexpected_quiet = 0, 0, 1;
+    // From depth 4 on a capture whose reduced look fails by at most 20 gets the whole
+    // depth and a ply: mends 1.8 +/- 0.2. (Unreduced ones that fail so: 1.1.)
+    f_x3_near_miss = 0, 0, 1;
+    // A capture that loses nothing, fails by at most 40, and leaves the opponent's men
+    // with more to guard than they can: it took the last guard of a man we hit, or
+    // each one that could take back is such a guard. A ply more mends 2.1 +/- 0.5.
+    f_x3_duty = 0, 0, 1;
+    // From depth 4 on a capture within 20 of alpha, on either side, to which the table
+    // answers with a capture on another square: the trades have not come to an end.
+    // A ply more mends 1.9 +/- 0.2 below alpha and 2.2 +/- 0.5 above it.
+    f_x3_elsewhere = 0, 0, 1;
+    // From depth 4 on a capture by a piece that fails by at most 40 and leaves us a
+    // passed pawn more: a ply more mends 2.5 +/- 0.4. (Where a pawn takes: 1.1.)
+    f_x3_passer = 0, 0, 1;
+    // Where a cut is expected all moves are spared two plies: one less for a capture
+    // that loses nothing. Reduced, they are wrong 6 and 4.6 times as often a node as
+    // others at depth 4 to 7 and from 8 on.
+    f_x3_cut_good = 0, 0, 1;
+    // The exchange before the history: a bad history neither leaves out nor reduces a
+    // capture that wins material. Of those left out as hopeless in spite of a won
+    // exchange 3% are wrong, 7% where a cut is expected, others 0.4%; nearly all had a
+    // bad history. (`f_x_cfut_floor` lifts the margin of losing captures too.)
+    f_x3_won_history = 0, 0, 1;
+    // Up to three plies from the leaves captures that lose 150 or more are left out,
+    // but for checks and those next to the king: 0.4% are wrong.
+    f_x3_sac_leaf = 0, 0, 1;
+    // ProbCut asks half the margin of a capture that takes back: its cuts are wrong in
+    // 0.2%, those of other captures in 0.6%, and 77% of its failures are good moves.
+    f_x3_prob_retake = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

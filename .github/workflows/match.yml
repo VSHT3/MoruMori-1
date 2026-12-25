@@ -1,10 +1,11 @@
 # A match between two of our own builds, on the node clock or (`clock` real)
 # the wall clock, with `threads` search threads each, split over many runners:
-# each shard plays `pairs` game pairs on its own slice of the v4 book, and
+# each shard plays `pairs` game pairs on its own slice of the book (v4, or
+# MoruMori-frc-v1 with `variant` fischerandom, which plays Chess960), and
 # `scripts/gha_match.py combine RUN_ID` adds the shards up. Start it with
 # `scripts/gha_match.py dispatch` (docs/testing.md).
 name: Match
-run-name: "match ${{ inputs.name }}: ${{ inputs.new_ref }} vs ${{ inputs.base_ref }} ${{ inputs.tc }}${{ inputs.threads != '1' && format(' {0}T', inputs.threads) || '' }}${{ inputs.clock == 'real' && ' real' || '' }} ${{ inputs.shards }}x${{ inputs.pairs }}"
+run-name: "match ${{ inputs.name }}: ${{ inputs.new_ref }} vs ${{ inputs.base_ref }} ${{ inputs.tc }}${{ inputs.variant != 'standard' && format(' {0}', inputs.variant) || '' }}${{ inputs.threads != '1' && format(' {0}T', inputs.threads) || '' }}${{ inputs.clock == 'real' && ' real' || '' }} ${{ inputs.shards }}x${{ inputs.pairs }}"
 on:
   workflow_dispatch:
     inputs:
@@ -72,6 +73,12 @@ on:
         options: [games, bench]
         required: false
         default: games
+      variant:
+        description: "standard, or fischerandom: Chess960, from books/MoruMori-frc-v1.epd"
+        type: choice
+        options: [standard, fischerandom]
+        required: false
+        default: standard
 permissions:
   contents: read
 defaults:
@@ -101,6 +108,7 @@ jobs:
           THREADS: ${{ inputs.threads }}
           CLOCK: ${{ inputs.clock }}
           EQUAL_NODES: ${{ inputs.equal_nodes }}
+          VARIANT: ${{ inputs.variant }}
         run: |
           [[ $SHARDS =~ ^[1-9][0-9]*$ && $SHARDS -le 256 ]] || { echo "shards must be 1..256"; exit 1; }
           [[ $PAIRS =~ ^[1-9][0-9]*$ ]] || { echo "pairs must be a positive integer"; exit 1; }
@@ -109,6 +117,7 @@ jobs:
           [[ $THREADS =~ ^[1-9][0-9]*$ && $THREADS -le 512 ]] || { echo "threads must be 1..512"; exit 1; }
           [[ $CLOCK == node || $CLOCK == real ]] || { echo "clock must be node or real"; exit 1; }
           [[ $CLOCK == node || $EQUAL_NODES != true ]] || { echo "equal_nodes needs the node clock"; exit 1; }
+          [[ $VARIANT == standard || $VARIANT == fischerandom ]] || { echo "variant must be standard or fischerandom"; exit 1; }
           # The node clock needs an increment or a period that is refilled
           # (src/uci.rs, node_clock).
           [[ $TC =~ ^[0-9.]+\+[0-9.]*[1-9][0-9.]*$ || $TC =~ ^[1-9][0-9]*/[1-9][0-9.]*$ ]] || { echo "tc must be seconds+increment, increment > 0, or moves/seconds"; exit 1; }
@@ -116,7 +125,7 @@ jobs:
             [[ $net == - || $net == https://* ]] || { echo "nets must be - or an https URL: $net"; exit 1; }
           done
           if (( SHARDS * PAIRS > 8192 )); then
-            echo "::warning::$((SHARDS * PAIRS)) pairs > 8192 lines of the v4 book: openings repeat"
+            echo "::warning::$((SHARDS * PAIRS)) pairs > 8192 lines of the book: openings repeat"
           fi
           echo "shards=$(seq -s, 0 $((SHARDS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
 
@@ -144,6 +153,7 @@ jobs:
       BASE_BENCH: ${{ inputs.base_bench }}
       THREADS: ${{ inputs.threads }}
       CLOCK: ${{ inputs.clock }}
+      VARIANT: ${{ inputs.variant }}
       RATE: ${{ inputs.clock == 'real' && 'none' || inputs.equal_nodes == 'true' && 'equal' || inputs.rate }}
       OUT: ${{ github.workspace }}/out
     steps:
@@ -154,6 +164,7 @@ jobs:
           sparse-checkout: |
             scripts/gha_match.py
             scripts/speed_games.txt
+            books/MoruMori-frc-v1.epd
             .github/actions/look
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -221,6 +232,12 @@ jobs:
             var=${side^^}_BENCH
             echo "$side bench $got (expected ${!var})"
             [[ $got == "${!var}" ]] || { echo "::error::$side bench $got, expected ${!var}"; exit 1; }
+            # An older build would take the castling rights for nonsense and
+            # lose its games as illegal moves.
+            if [[ $VARIANT != standard ]]; then
+              uci=$(printf 'uci\nquit\n' | "$side/target/release/MoruMori-1")
+              [[ $uci == *"option name UCI_Chess960 "* ]] || { echo "::error::$side cannot play Chess960"; exit 1; }
+            fi
           done
           # Seven interleaved runs each; NodeTime = median nps / 1000.
           for i in 1 2 3 4 5 6 7; do
@@ -273,12 +290,15 @@ jobs:
           echo "NEW_RATE=$NEW_RATE" >> "$GITHUB_ENV"
           echo "BASE_RATE=$BASE_RATE" >> "$GITHUB_ENV"
           [[ $THREADS == 1 ]] || WORDS="$THREADS threads $WORDS"
-          echo "NodeTime new $NEW_RATE base $BASE_RATE; openings $START..$(( START + PAIRS - 1 )) of seed $SEED"
+          # The Chess960 book is the lane's: a candidate's branch may be older.
+          BOOK=new/books/MoruMori-v4.epd
+          [[ $VARIANT == standard ]] || BOOK=lane/books/MoruMori-frc-v1.epd WORDS="$VARIANT $WORDS"
+          echo "NodeTime new $NEW_RATE base $BASE_RATE; openings $START..$(( START + PAIRS - 1 )) of $BOOK, seed $SEED"
           # Written before the first game, so that a shard that is cancelled
           # still says what played in it.
           python3 lane/scripts/gha_match.py setup \
             --out "$OUT/setup.json" --name "$NAME" --run-id "$GITHUB_RUN_ID" --tc "$TC" --seed "$SEED" \
-            --cpu "$CPU" --nproc "$NPROC" --concurrency "$GAMES_AT_ONCE" --threads "$THREADS" --clock "$CLOCK" --rate "$RATE" \
+            --cpu "$CPU" --nproc "$NPROC" --concurrency "$GAMES_AT_ONCE" --threads "$THREADS" --clock "$CLOCK" --rate "$RATE" --variant "$VARIANT" \
             --shard "$SHARD" --shards "$SHARDS" --pairs "$PAIRS" --start "$START" --hash "$HASH_MB" \
             --new-ref "$NEW_REF" --new-sha "$(git -C new rev-parse HEAD)" --new-net "$NEW_NET" \
             --new-bench "$NEW_BENCH" --new-nps "$NEW_NPS" --new-rate "$NEW_RATE" \
@@ -289,7 +309,7 @@ jobs:
           cat > "$RUNNER_TEMP/play" <<'END'
           first=$1 count=$2; shift 2
           (( count > 0 )) || exit 0
-          exec "$@" -openings file=new/books/MoruMori-v4.epd format=epd order=random start=$first -srand $SEED \
+          exec "$@" -variant $VARIANT -openings file=$BOOK format=epd order=random start=$first -srand $SEED \
             -games 2 -rounds $count -repeat >> "$OUT/fastchess.log" 2>&1
           END
           # Under the real clock nothing may run beside the games, and
@@ -305,7 +325,7 @@ jobs:
             until [[ $look == 10 || -e $RUNNER_TEMP/looked-$look ]]; do sleep 1; done
           done
           END
-          export START
+          export START BOOK
           if [[ $CLOCK == real ]]; then PLAY=("$RUNNER_TEMP/tenths"); else PLAY=("$RUNNER_TEMP/play" $START $PAIRS); fi
           : > "$OUT/fastchess.log"
           # The seed shuffles the book the same way in every shard; start=

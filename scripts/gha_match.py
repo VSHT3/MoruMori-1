@@ -4,7 +4,7 @@
   scripts/gha_match.py dispatch --name NAME --new REF --base REF \
       --new-bench N --base-bench N [--new-net URL|FILE|-] [--base-net ...] \
       [--tc 60+0.6] [--hash 256] [--shards 20] [--pairs 50] [--seed S] [--equal-nodes] \
-      [--threads 1] [--real-clock] [--rate games|bench]
+      [--threads 1] [--real-clock] [--rate games|bench] [--variant fischerandom]
   scripts/gha_match.py combine RUN_ID [RUN_ID ...] --elo0 0 --elo1 10
   scripts/gha_match.py watch RUN_ID --elo0 0 --elo1 10 [--dry-run]
   scripts/gha_match.py stats LL LD DD+WL WD WW [--elo0 0 --elo1 20]
@@ -27,7 +27,8 @@ plays on the wall clock, without NodeTime and with nothing else running
 beside the games: for changes of the time management, and for several threads, because the node clock adds up the
 nodes of all threads and cannot see how they shared the processor. --rate
 says how the new side's node rate is measured: `games` (the default) by
-speed-ratio, `bench` by its own bench, as before 2026-12-24. combine downloads every shard's summary,
+speed-ratio, `bench` by its own bench, as before 2026-12-24. --variant
+fischerandom plays Chess960, on books/MoruMori-frc-v1.epd. combine downloads every shard's summary,
 adds the pentanomials and prints Elo, normalised Elo and the SPRT LLR as
 fastchess computes them (model=normalized, alpha = beta = 0.05). stats does
 the same for counts given on the command line, in fastchess's Ptnml(0-2)
@@ -39,8 +40,8 @@ soon as the LLR leaves (-2.94, 2.94) it cancels the run and combines what is
 there. If the bounds are never reached the match plays to its end, which is
 the cap. watch and combine have no default bounds: 0 10 for a search change,
 0 20 for a network, -10 0 for a simplification. combine never adds up runs
-whose builds, networks, clock, threads, hash or way of measuring the rate
-differ, nor one run twice. tally does the sums for any set of fastchess logs,
+whose variant, builds, networks, clock, threads, hash or way of measuring the
+rate differ, nor one run twice. tally does the sums for any set of fastchess logs,
 finished or not (the second lane stops itself with it). The Elo of a match
 that stopped early leans towards the verdict: use it for the decision, never
 publish it.
@@ -68,6 +69,7 @@ import threading
 import time
 
 WORKFLOW = "match.yml"
+VARIANTS = ("standard", "fischerandom")
 NET_RELEASE = "nets-test"
 CLOCK_MS = 6000  # a side's clock in speed_ratio: three seats a board take under two minutes
 GAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "speed_games.txt")
@@ -263,7 +265,7 @@ def setup(a):
     out = {
         "name": a.name, "run_id": a.run_id, "shard": a.shard, "shards": a.shards,
         "pairs_requested": a.pairs, "opening_start": a.start, "seed": a.seed, "tc": a.tc, "hash": a.hash,
-        "threads": a.threads, "clock": a.clock, "rate": a.rate,
+        "threads": a.threads, "clock": a.clock, "rate": a.rate, "variant": a.variant,
         "new": {"ref": a.new_ref, "sha": a.new_sha, "net": a.new_net, "bench": a.new_bench,
                 "nps": a.new_nps, "node_time": a.new_rate},
         "base": {"ref": a.base_ref, "sha": a.base_sha, "net": a.base_net, "bench": a.base_bench,
@@ -540,7 +542,8 @@ def publish_net(path):
 def plan_of(title):
     """Shards, pairs per shard, threads and clock of a run, from the end of
     its title: `10+0.1 4T real 20x100`. One thread and the node clock, the
-    defaults, are not named."""
+    defaults, are not named, nor is standard chess: another variant stands
+    before the threads."""
     m = re.search(r"(?: (\d+)T)?( real)? (\d+)x(\d+)$", title)
     return int(m[3]), int(m[4]), int(m[1] or 1), "real" if m[2] else "node"
 
@@ -574,6 +577,8 @@ def dispatch(a):
         fields["clock"] = "real"
     if a.rate != "games":
         fields["rate"] = a.rate
+    if a.variant != "standard":
+        fields["variant"] = a.variant
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
     cmd = ["workflow", "run", WORKFLOW]
     if a.ref:
@@ -644,7 +649,8 @@ def watch(a):
 def match_of(s):
     """What must agree before two shards may be added up."""
     return {"builds": (s["new"]["sha"], s["base"]["sha"]), "networks": (s["new"]["net"], s["base"]["net"]),
-            "clock": s["tc"], "hash": s["hash"], "rate": s.get("rate", "bench")}
+            "clock": s["tc"], "hash": s["hash"], "rate": s.get("rate", "bench"),
+            "variant": s.get("variant", "standard")}
 
 
 def combine(a):
@@ -654,8 +660,8 @@ def combine(a):
     for run in a.run_ids:
         info = json.loads(gh("run", "view", str(run), "--json", "displayTitle,conclusion"))
         planned, pairs, threads, clock = plan_of(info["displayTitle"])
-        # The refs and the clock stand in the title too: a shard cut off before
-        # there was a setup.json says nothing else.
+        # The refs, the clock and the variant stand in the title too: a shard cut
+        # off before there was a setup.json says nothing else.
         what = re.sub(r"^match [^:]*: |( \d+T)?( real)? \d+x\d+$", "", info["displayTitle"])
         kinds.setdefault(f"{what}, {kind(threads, clock)}", f"run {run}")
         cap += planned * pairs
@@ -694,7 +700,8 @@ def combine(a):
         first = known[0]
         print(f"{first['name']}: new {first['new']['ref']} ({first['new']['sha'][:10]}, net {first['new']['net']}) vs "
               f"base {first['base']['ref']} ({first['base']['sha'][:10]}, net {first['base']['net']}), "
-              f"{clock} clock {first['tc']}, Hash {first['hash']}" + (f", {threads} threads" if threads > 1 else ""))
+              f"{clock} clock {first['tc']}, Hash {first['hash']}" + (f", {threads} threads" if threads > 1 else "")
+              + (f", {first['variant']}" if first.get("variant", "standard") != "standard" else ""))
     else:
         print(info["displayTitle"])
     ptnml = [sum(s["ptnml"][i] for s in shards) for i in range(5)]
@@ -742,6 +749,7 @@ def main():
     d.add_argument("--real-clock", action="store_true", help="the wall clock instead of the node clock")
     d.add_argument("--rate", choices=("games", "bench"), default="games",
                    help="how the new side's NodeTime is measured: speed-ratio on positions from games, or its bench")
+    d.add_argument("--variant", choices=VARIANTS, default="standard", help="fischerandom plays Chess960")
     d.set_defaults(func=dispatch)
 
     c = sub.add_parser("combine", help="combine the shards of one or more runs")
@@ -801,6 +809,7 @@ def main():
     b.add_argument("--threads", type=int, default=1)
     b.add_argument("--clock", choices=("node", "real"), default="node")
     b.add_argument("--rate", choices=("games", "bench", "equal", "none"), default="bench")
+    b.add_argument("--variant", choices=VARIANTS, default="standard")
     b.set_defaults(func=setup)
 
     z = sub.add_parser("summarize", help="(workflow) one shard's summary.json: its setup and its results")

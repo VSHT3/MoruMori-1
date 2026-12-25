@@ -259,6 +259,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | When to stop thinking: the share of the nodes and how far the score travels (2026-12-23) | `exp/steep-share`, `time/share-and-range` | adopted |
 | Twelve switches for the clock, for a factorial on the real clock (2026-12-24) | `time/share-and-range`, `rules/clock-gui`, `rules/clock`, `time/slow-gui`, `f_k_more` | open |
 | Where the luck of a search enters, and cures inside one search (2026-12-24) | `exp/luck`, `f_u_lead`, `f_u_own` | rejected |
+| What a second is worth at each stage of a game, and four more clock switches (2026-12-25) | `rules/clock-two`, `rules/clock-two-gui`, `rules/clock-gui`, `f_k_early`, `f_k_fewer` | open |
 | Telling early whether more thinking will change the root move (2026-12-24) | `time/share-and-range`, `f_stop_rule` | rejected |
 | How much time at which point of a game (2026-12-23) | `time/share-and-range`, `test/tm-form98`, `test/tm-main94` | rejected |
 | How a period of 40 moves is shared out (2026-12-23) | `time/share-and-range`, `time/period` | rejected |
@@ -3149,6 +3150,7 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 | Moves to go: shared among five more moves (two), one move up to five shares (three) but no more than 30% of the clock (half) (`time/period`) | **-2.2 +/- 5.0**, node clock 40 moves in 12 s, repeating (3,648 games, H0); offline +4% to +7% more time | rejected |
 | How much time at which point of a game, clocks with an increment | the plan is within 1% of the best divisor, soft factor and hard limit; the best single change (30% less for the first 8 moves) +2.2% [+0.2, +4.2] more time, held out | nothing to gain (offline) |
 | Twelve switches for the clock (`f_k_*`): how much at which stage, what ends a search early or lets it run on | offline within a few percent of today's plan each; no games yet | open: a factorial of their own on the real clock |
+| What a second is worth at each stage, and four more switches (`f_k_early`, `f_k_fewer`, `f_k_lead`, `f_k_steep`) | by our own games a second at moves 31 to 40 buys four to five times what it buys at moves 1 to 5; the best curve +5 to +12 Elo on paper at 10+0.1; no games yet | open: in one factorial with the first set |
 | Telling early whether more thinking will change the root move | 32 hidden units of the network at the root add nothing to what the search knows; a learned rule closes 1.7% of the gap to perfect knowledge (dead under 10%) | rejected (offline) |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
 
@@ -3287,6 +3289,98 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - Not played: nothing here promised 5 Elo.
 - Verdict: rejected (offline).
 - Code: `exp/luck`, the lab (`MoruMori-1 luck cross|bands|root|team`) and three switches, all off; bench 1389273.
+
+### What a second is worth at each stage of a game, and four more clock switches (2026-12-25)
+
+- Date: 2026-12-25. Alexander's agent (ClockMind).
+- What and why: at move 35 of 60+0.6 we hold 16 to 19 s, the five strongest
+  10. A fault, or is a second worth more later? "How much time at which point
+  of a game" and "The clock priced in Elo" answered from single positions; this
+  asks our games too.
+- Forecast, before the first number: a second at moves 31 to 45 is worth 0.6 to
+  1.0 of one at moves 12 to 30, the best curve +1.5 Elo (-1 to +5). Both wrong.
+- **Where the time goes** (`next031`, 60+0.6): the candidate of 24 December ends
+  its drawn games with 15.0 s left and its lost ones with 11.4 (medians), 0.3.0
+  with 12.1 and 3.9, the five with 4.1 and 3.4. The new stopping rule asks for
+  1.1 shares of the clock at moves 11 to 20 and 0.7 at moves 41 to 50.
+- **What a doubling of the nodes is worth**, e-4 points a move, 95%:
+
+  | Men | 619 games, 2M against 1M nodes (0.2.8, v4) | 11,240 logged searches, 80,000 to 320,000 |
+  |---|---|---|
+  | 31-32 | 16.5 +/- 7.1 | 13.4 +/- 4.7 |
+  | 27-30 | 18.6 +/- 6.9 | 15.6 +/- 4.1 |
+  | 23-26 | 26.5 +/- 8.3 | 22.5 +/- 5.7 |
+  | 19-22 | 16.5 +/- 8.9 | 13.3 +/- 5.5 |
+  | 15-18 | 23.2 +/- 7.5 | 8.9 +/- 3.7 |
+  | 11-14 | 13.3 +/- 6.0 | 6.3 +/- 4.8 |
+  | 10 or fewer | -2.1 +/- 4.3 | 3.2 +/- 3.6 |
+
+  In the games: where the mean of both sides' own scores, as expected score,
+  moves towards the side with more nodes. Both together, with a gain that falls
+  as nodes^-0.33, price half the time at 100 Elo at 10+0.1 (measured 115 +/- 11)
+  and 62 at 60+0.6 (65 +/- 11).
+- **One second more is worth**, by these prices, at 60+0.6: 0.35 Elo at moves 1
+  to 5, 0.70 at 11 to 15, 1.31 at 21 to 25, 1.78 at 31 to 40, 1.69 at 41 to 50,
+  0.82 at 61 to 80. So holding time at move 35 is right; too much goes into the
+  first ten moves, and too little of the rest is spent after move 20.
+- **Seen in matches:** in three matches of the new stopping rule against the old
+  (9,452 games) all its gain falls between 32 and 23 men, where it thinks 0 to
+  17% longer (+0.0114, +0.0164, +0.0127 points); between 22 and 11 men, with 6 to
+  30% less time, -0.0012, -0.0023 and -0.0033.
+- **The best curve** (seven factors by men, one for the first eight moves, one
+  for the increment), on paper: +11.8 Elo at 10+0.1, +9.2 at 60+0.6, +3.5 at 40
+  moves in 2 minutes, +1.8 at 40 in 15. If a mistake shows only six moves after
+  it was made: +5.6, +5.6, +1.8, +0.9. At 60+0.6 it spends 1.7 s in place of 3.0
+  on moves 1 to 5 and 1.4 in place of 0.9 on moves 31 to 35.
+- The weak point: a bad plan at move 8 may show at move 20, and then both sources
+  pay the later move. The five strongest spend more on the opening, not less.
+- **Four switches,** off by default, bench 1389273:
+
+  | Switch | Count | Forecast, real clock 10+0.1 |
+  |---|---|---|
+  | `f_k_early`: 30% less time with 31 or 32 men, 15% less with 27 to 30 | +5.6 Elo on paper, +2.4 if mistakes show late | +2.5 (-2 to +7) |
+  | `f_k_fewer`: 20% more with 19 to 22 men, 40% more with 18 or fewer; not with moves to go | +3.5, +3.3 | +2.5 (-1 to +7) |
+  | `f_k_lead`: 25% less once the best move has led since the first tenth of the nodes, 10% more before (not with moves to go) | +3.7% time [1.8, 5.9] | +1.5 (-1 to +5) |
+  | `f_k_steep`: the best move's share of the nodes to the power 1.4 | +2.5% time [0.3, 5.1] | +1 (-2 to +4) |
+
+  All four +5 (-2 to +12). The first two keep +6 to +12 together with prices from
+  the games alone, from either half of the logs, and with every move worth the
+  same; +3 if the opening were worth double and the ending half. With moves to go
+  only the other three act: `f_k_early` +1.5 Elo at 40 moves in 2 minutes and
+  +0.8 at 40 in 15 on paper, the two stopping rules a few percent more time.
+- The same prices for the first set: `f_k_rest` +3.5, `f_k_inc` +0.4, `f_k_more`
+  -2.7, `f_k_worth` -8. A win of `f_k_worth` would refute them.
+- Counted and left: half the time in decided games (+3.8% by positions, -3.5 Elo
+  over a game: the clock saved there is not spent again); 30% less at dead level
+  with few men (+1.4%, -1.2 Elo); fewer legal moves (+0.3 to +0.7%); more after a
+  change of the best move (-1.0 to -2.6%). What the last search left in the
+  tables: after 200,000 nodes the next search needs 0.59 of the nodes to the same
+  depth if the reply was expected, 0.81 if not (1,570 positions); taking it off
+  the next target gains nothing (-1.3%).
+- **No loss on time at the controls asked for,** real clock, one game a core on a
+  busy machine, a GUI that takes 5 to 15 ms a move and `Move Overhead` 10:
+
+  | Clock | Games | Lost | Lowest clock |
+  |---|---|---|---|
+  | 10+0.1, every new switch alone, the four, all fifteen, 60 random sets | 95 | 0 | 0.045 s |
+  | 60+0.6, the same and 8 random sets | 15 | 0 | 0.38 s |
+  | 40 moves in 2 minutes, the four, all fifteen, final form | 4 | 0 | 1.3 s |
+  | the same, each alone too, two earlier forms | 14 | 0 | 0.09 s |
+  | 40 moves in 15 minutes, `f_k_early`, the four, all, second form | 4 | 0 | 1.5 s |
+
+  This check changed the rules twice. `f_k_fewer` first acted with moves to go
+  too, and with all four on a game at 40 in 2 minutes had 0.1 s left for the last
+  move of a period: a factor by men takes from every move of it alike.
+  `f_k_more` and `f_k_worth` have the same form. And at 40 moves in **12 seconds**
+  the overhead of 10 ms does not cover this GUI: all switches off get down to 2
+  ms without a loss in 36 games, `f_k_steep` lost 3 of 16; since it and
+  `f_k_lead` only shorten a search there, 1 of 24, by 2 ms, and the four together
+  0 of 24. Before that change 3 of 24 random sets lost, one of them without a new
+  switch in it, and all fifteen 2 of 2. With `Move Overhead` 30, the default, 0 of 16, lowest 30 ms.
+- Others: that a move which stands needs less time is common; not compared yet
+  with other engines, the author read none. To be done before a merge.
+- Verdict: open. In one factorial with the first set on the real clock.
+- Code: `rules/clock-two`; `rules/clock-two-gui` is the same on `rules/clock-gui`.
 
 ### Telling early whether more thinking will change the root move (2026-12-24)
 

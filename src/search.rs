@@ -3996,6 +3996,17 @@ impl Worker {
                 && static_eval >= beta
                 && Danger::new(pos).threatened == 0
         };
+        // A shallower look found nothing here, but came near; the path expects a cut
+        // and the evaluation stands at beta: more depth than elsewhere is worth here.
+        let contested = f_h4_contested() != 0
+            && cut_node
+            && !pv_node
+            && !testing
+            && !in_check
+            && static_eval >= beta
+            && alpha.abs() < MATE_IN_MAX
+            && (ply as i32) < self.root_depth * 2
+            && entry.is_some_and(|e| e.bound == BOUND_UPPER && e.depth > 0 && (alpha - 20..=alpha).contains(&e.score));
         // A node that is about to be searched a ply or two shallower than asked
         // may find its answer in the table at the depth that is left.
         if f_h4_ask_again() != 0
@@ -4003,6 +4014,7 @@ impl Worker {
             && !testing
             && pos.halfmove < 90
             && ply >= self.nmp_min_ply
+            && !contested
             && let Some(e) = entry
             && (full_depth - 3..full_depth).contains(&e.depth)
             && e.settles(alpha, beta)
@@ -4291,6 +4303,9 @@ impl Worker {
             let known = pv_node && f_v_confirm() != 0 && entry.is_some_and(|e| e.bound == BOUND_UPPER && e.depth >= depth - 1);
             depth -= !known as i32;
         }
+        if contested && depth >= 3 {
+            depth += 1;
+        }
         // A variation node whose exact score is known from this depth already
         // is searched for its line alone: a ply less, and the time goes to
         // what is not known.
@@ -4405,21 +4420,6 @@ impl Worker {
         // that a late move is what it missed.
         if f_r_known_low() != 0 && entry.is_some_and(|e| e.bound & BOUND_UPPER != 0 && e.depth >= depth - 2 && e.score <= alpha) {
             late += PLY / 2;
-        }
-        // "At most" is an absence of finds, and the less so the nearer it came: how far
-        // below alpha a shallower look left the node.
-        if f_h4_how_low() | f_h4_contested() != 0
-            && !pv_node
-            && let Some(e) = entry
-            && e.bound == BOUND_UPPER
-            && e.depth > 0
-            && e.score <= alpha
-            && alpha.abs() < MATE_IN_MAX
-        {
-            let short = alpha - e.score;
-            late += PLY / 2 * f_h4_how_low() * ((short > 20) as i32 - (short <= 5) as i32);
-            // The evaluation says that a move should be there.
-            late -= PLY / 2 * f_h4_contested() * (!in_check && static_eval >= beta && short <= 20) as i32;
         }
         // With at most four pieces beside pawns and kings plans are long and
         // the tree is narrow: depth is worth more and costs less.

@@ -1881,12 +1881,10 @@ params! {
     // got there: wrong in 57%. From depth 6 on asked again a ply deeper: 20% change, 87 in
     // 100 of them rightly. (`f_b_store` and `f_b_teach` only doubted what was told.)
     f_h4_broken_word = 0, 0, 1;
-    // Late moves by how far below alpha a shallower "at most" lies: within 5 a node that
-    // fails low is wrong in 20 to 26%, from 21 on in 2 to 6%. Half a ply more, half a ply
-    // less. (`f_r_known_low` gave them all less, and lost.)
-    f_h4_how_low = 0, 0, 1;
-    // That "at most" within 20 of alpha, but the evaluation at beta or above: a node that
-    // fails low there is wrong in 27 to 41%. Half a ply more for late moves.
+    // The path expects a cut and the evaluation stands at beta, but a shallower search left
+    // an "at most" within 20 below alpha: a ply more. 7% of the answers change, a node spent
+    // there puts three times as many right as one at other nodes with an "at most".
+    // (Late moves by how far below alpha that "at most" lies: counted, nothing in it.)
     f_h4_contested = 0, 0, 1;
 }
 

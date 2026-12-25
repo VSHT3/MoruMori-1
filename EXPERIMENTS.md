@@ -780,7 +780,7 @@ marked *uncertain*.
 | The fourth tune: its 25 weights and the 36 rules together, against main with neither (`next/0.3.1-w-terms`) | **+17.1 +/- 7.7**, node clock 60+0.6, Hash 256 (1,060 games, stopped early at H1; about +16.2 without the lean), Ptnml [0, 48, 382, 100, 0] | adopted, 0.3.1 |
 | The finished 0.3.1 against 0.3.0 (`release/0.3.1` `d650006`) | **+32.8 +/- 6.3**, node clock 60+0.6, Hash 256 (2,040 games in full), Ptnml [0, 96, 636, 288, 0]; forecast +30 (+18 to +42) | adopted: it is version 0.3.1 |
 | Six rules of the second night's factorial: as one set against 0.3.1 (`tune/mega`) | **+5.2 +/- 6.5**, node clock 60+0.6, Hash 256, book v5 (2,000 games, Ptnml [0, 169, 632, 199, 0]); with a shorter match of the same +4.9 +/- 5.7 | adopted for 0.3.2 |
-| The fifth tune: 54 numbers after the 36 rules (`tune/five-final`) | TODO(tune), node clock 60+0.6, Hash 256, book v5 | adopted for 0.3.2 |
+| The fifth tune: 54 numbers after the 36 rules (`tune/five-final`) | **+8.3 +/- 6.5**, node clock 60+0.6, Hash 256, book v5 (2,000 games, Ptnml [0, 157, 638, 205, 0]) | adopted for 0.3.2 |
 | A null-move cut checked only where a squeeze is possible (`rules/null-own`) | wrong verdicts on 73 squeezes of our own 298 of 1,314, with today's check 640; +0.6 [-7.0, +8.2] against it at 15,000 nodes a move (300 pairs) | open: waits for its match at 60+0.6, bounds -10 to 0 |
 | Round three: thirty rules beside the network, at the root and for the clock (`rules/three-eval`, `rules/three-root`) | each from a count in our own games; ten of 31 mended before the first game, one withdrawn; no games that say anything | open: the third night's factorial |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`) | a turn with 3 to 14 men loses 0.04 points of a hundred against 30 times the nodes, one with more men 0.84; nine rules together **-23 +/- 16** at 30,000 nodes a move from starts with few men (288 games) | rejected before any clock match |
@@ -1837,7 +1837,10 @@ marked *uncertain*.
   guessed were near enough, or 27,596 games cannot tell.
 - Match, both in the search of 0.3.2 with the six rules: `c93f183` (bench 1170925) against
   `1c2463e` (1124517), node clock 60+0.6, Hash 256, book v5, run 51845555598 in the fork
-  `damiankovac0-pixel/MoruMori-1`: TODO(tune). Both had the plan of the clock, without its reserve.
+  `damiankovac0-pixel/MoruMori-1`: **+8.3 +/- 6.5**, 2,000 games (417 wins, 369
+  losses, 1,214 draws), Ptnml [0, 157, 638, 205, 0], LLR 2.42 of [0, 10] at the planned end, no
+  time losses, 1.016 +/- 0.002 of the speed. Said before the first game: in if the LLR ends above
+  zero. Both had the plan of the clock, without its reserve.
 - Verdict: adopted for 0.3.2.
 - Code: `tune/five-final` (`7e7b443`); the values on 0.3.2 `c93f183`, with the reserve of the clock `ac69f7b`.
 - To extend: a tune on the search with the six rules, begun at these values, with their own

@@ -115,14 +115,16 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     Hobbes, Clover, Pawnocchio, Viridithas, Coda, Cinder) and the fourth
     (Stockfish 16.1 to 17.1). Forms and numbers are ours. For the other three our
     comparison found none; two of them were compared in an earlier form.
-- **Rules and clock had never played together** before the match against 0.3.1
-  below: the clock was measured on the search of 0.3.1, the rules with the clock of
-  0.3.1. So their gains must not be added up.
+- **What rules and clock are worth together** was first measured in the match against
+  0.3.1 below. Before it the clock was measured on the search of 0.3.1 and the rules
+  with the clock of 0.3.1. So the gains must not be added up.
 - **Numbers tuned again:** 54 numbers of the search by SPSA (27,596 games at 10+0.1,
   run 51810977674), on the search of 0.3.1, so without the six rules. The 51 new
   values against the old ones, both with the six rules and the plan, node clock
-  60+0.6, Hash 256, book v5: TODO(tune) (run 51845555598, fork). This version has
-  the new values.
+  60+0.6, Hash 256, book v5: **+8.3 +/- 6.5** (2,000 games, Ptnml [0, 157, 638,
+  205, 0], run 51845555598, fork). No bound was reached (LLR 2.42, asked 2.94); we had
+  said before the first game that they go in if it ends above zero. This version
+  has the new values.
 - **More places to play:** a web page (`web/`), an app for iPhone, iPad and watch
   (`apple/`), two old handhelds (`consoles/`), MS-DOS and old Windows (`retro/`) and a PC
   that starts from a stick without any system (`boot/`). `docs/platforms.md` lists
@@ -143,6 +145,18 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
   losses, TODO(final) draws; TODO(final) games at 60+0.6, real clock, Hash 64, book
   v5, run TODO(final)), Ptnml TODO(final), no time losses. Played by TODO(final);
   only texts and the version number changed after it.
+- **The finished version against other engines** (`ac69f7b`; in brackets their
+  CCRL Blitz and 40/15 ratings, as `scripts/gha_gauntlet.py` has them; GitHub's
+  free machines, real clock 60+0.6, Hash 64, one thread, the openings that 0.3.1 had
+  against the same five, TODO(top) games, no time losses on either side):
+
+  | Five near the top (run TODO(top)) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|
+  | TODO(top) | | | | |
+
+  **TODO(top) on the scale of the CCRL Blitz list and TODO(top) on that
+  of the 40/15 list** (a local estimate, not a list rating). 0.3.1 had 3737 +/- 11
+  and 3592 +/- 11.
 - Runs marked "fork" are in `damiankovac0-pixel/MoruMori-1` on GitHub, Damián's copy
   of this repository; the others are here.
 - The two old rules that lie near Stockfish's (named under 0.3.1) are still in. Our
@@ -160,7 +174,8 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     rules. We do not know which of the two differences made it so.
   - A count is not a game. By our count 2700 would have brought one old constant of
     the pruning (`hist_spare`, 4840) back to the share of moves it once left out; the
-    tuning games pulled it the other way, to 6885.
+    tuning games pulled it the other way, to 6885, and the set with that value won
+    its match.
 
 ### 0.3.1 (2026-12-25)
 

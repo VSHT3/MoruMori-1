@@ -1049,11 +1049,88 @@ impl Answers {
     }
 }
 
+/// What is at stake at a node, for the rules `f_c3_*` that ask what a quiet move
+/// does. Built once in a node, when the first asks.
+struct Stakes {
+    /// Our men that the last move newly attacks.
+    fresh: u64,
+    /// Our men that are attacked and guarded by nothing.
+    loose: u64,
+    /// Where a move that newly hits something is not idle: their men, ours that
+    /// are attacked, their king and the squares around it.
+    matters: u64,
+}
+
+impl Stakes {
+    #[inline(never)]
+    fn new(pos: &Position, last: Move, danger: &Danger) -> Stakes {
+        let (us, them, occ) = (pos.stm, pos.stm ^ 1, pos.occ());
+        let hit = pos.colors[us] & danger.by_any & !pos.pieces[KING];
+        let mut fresh = 0;
+        if !last.is_none() {
+            let (from, to) = (last.from(), last.to());
+            let now = pos.piece_on(to) % 6;
+            let before = if last.is_promo() { PAWN } else { now };
+            let back = if last.is_capture() { occ | bit(from) } else { (occ | bit(from)) & !bit(to) };
+            fresh = hit & reach(them, now, to, occ) & !reach(them, before, from, back);
+        }
+        let (mut loose, mut left) = (0, hit);
+        while left != 0 {
+            let sq = pop_lsb(&mut left);
+            if pos.attackers_to(sq, occ) & pos.colors[us] == 0 {
+                loose |= bit(sq);
+            }
+        }
+        let ksq = pos.king_sq(them);
+        Stakes { fresh, loose, matters: pos.colors[them] | hit | king_attacks(ksq) | bit(ksq) }
+    }
+
+    /// What the man of type `pt` hits or guards after `mv` and did not before.
+    #[inline(always)]
+    fn new_reach(pos: &Position, pt: usize, mv: Move) -> u64 {
+        let (us, occ, from) = (pos.stm, pos.occ(), bit(mv.from()));
+        reach(us, pt, mv.to(), occ ^ from) & !reach(us, pt, mv.from(), occ) & !from
+    }
+
+    /// Whether `mv` does something for a man in danger: takes it out of reach of
+    /// something cheaper, moves it where it was attacked just now or taken (`struck`)
+    /// after an earlier move of this node, or guards one that hangs.
+    fn saves(&self, pos: &Position, pt: usize, mv: Move, danger: &Danger, struck: u64) -> bool {
+        (self.fresh | struck) >> mv.from() & 1 != 0
+            || danger.stake(pt, mv.from(), mv.to()) > 0
+            || Self::new_reach(pos, pt, mv) & (self.loose | struck) != 0
+    }
+
+    /// Whether `mv` leaves an unattacked square and newly hits nothing that matters.
+    fn is_idle(&self, pos: &Position, pt: usize, mv: Move, danger: &Danger) -> bool {
+        danger.by_any >> mv.from() & 1 == 0 && Self::new_reach(pos, pt, mv) & self.matters == 0
+    }
+}
+
 /// Whether a rule of `Answers` is on.
 #[inline(always)]
 fn answering() -> bool {
     let repaired = f_l_let_go_only() | f_l_flee_new();
     repaired | f_l_let_go() | f_l_flee() | f_l_chase() | f_l_guard() | f_l_aim() | f_l_storm() | f_l_break() != 0
+}
+
+/// Whether a rule asks some of the quiets left out again (`Worker::glance`).
+#[inline(always)]
+fn glancing() -> bool {
+    f_c3_glance() | f_c3_glance_first() | f_c3_glance_main() != 0
+}
+
+/// Which quiets left out a node asks again: those with a sign (`f_c3_glance`), ...
+const WITH_SIGN: u32 = 1;
+/// ... the first five (`f_c3_glance_first`), ...
+const FIRST_FIVE: u32 = 2;
+/// ... or all, on the principal variation (`f_c3_glance_main`).
+const ALL: u32 = 4;
+
+/// The second glances of one node: which quiets get one, and how many did.
+struct Glances {
+    kinds: u32,
+    given: u32,
 }
 
 /// Whether quiescence tries a quiet check (`Worker::late_quiet`).
@@ -2012,6 +2089,22 @@ impl Worker {
         sum >= CALL_BAR || sum + sound >= CALL_BAR && pos.see_ge(mv, 0)
     }
 
+    /// A second glance at a quiet move that a rule leaves out: whether it is one of
+    /// those the node asks, loses nothing, and the evaluation after it is up to alpha.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn glance(&mut self, pos: &Position, mv: Move, ply: usize, alpha: i32, danger: &Danger, stakes: &Stakes, lost: u64, node: &mut Glances) -> bool {
+        let pt = type_of(pos.piece_on(mv.from()));
+        let asked = node.kinds & ALL != 0
+            || node.kinds & FIRST_FIVE != 0 && node.given < 5
+            || node.kinds & WITH_SIGN != 0 && (danger.attacks_dearer(pt, mv.to()) || stakes.saves(pos, pt, mv, danger, lost));
+        if !asked || !pos.see_ge(mv, 0) {
+            return false;
+        }
+        node.given += 1;
+        let next = self.play(pos, mv, ply);
+        !next.in_check() && self.evaluate_after(&next, ply).0 >= alpha - 15
+    }
 
     /// Continuation histories remember longer than the from-to table: they
     /// take only a share of each lesson.
@@ -3317,6 +3410,16 @@ impl Worker {
                         margin + 70 * (1 - f_c_rfp_hang())
                     };
                 }
+                // An opponent who can win nothing by a capture has only quiet moves
+                // to turn a lead, and those are what the margin overrates: half of it.
+                if f_c3_calm_lead() != 0
+                    && cut_node
+                    && depth >= 4
+                    && (margin / 2..margin).contains(&(eval - beta))
+                    && !pos.threatens_more_than(59)
+                {
+                    margin /= 2;
+                }
                 if eval - beta >= margin
                     && (f_t3_rfp_unexpected() == 0 || cut_node || depth > 1)
                     // A lead that only the correction makes does not cut: the
@@ -3616,6 +3719,34 @@ impl Worker {
             return score;
         }
 
+        // A cut is expected and no move is known: half the depth names one, and
+        // where it beats beta clearly the other half would only repeat it.
+        let mut guessed = false;
+        let tt_move = if f_c3_half_look() != 0
+            && cut_node
+            && !pv_node
+            && !former_pv
+            && !testing
+            && depth >= 6
+            && tt_move.is_none()
+            && beta.abs() < MATE_IN_MAX
+        {
+            let kept = (self.stack[s], self.stack[s + 1]);
+            let score = self.search(pos, alpha, beta, depth / 2, ply, true);
+            (self.stack[s], self.stack[s + 1]) = kept;
+            if self.stopped {
+                return 0;
+            }
+            if (beta + 50..MATE_IN_MAX).contains(&score) {
+                return beta + (score - beta) / 2;
+            }
+            let named = self.probe(pos, ply).map_or(Move::NONE, |e| e.mv);
+            guessed = !named.is_none();
+            named
+        } else {
+            tt_move
+        };
+
         let unnamed = tt_move.is_none();
         // No hash move, but the position a move leads to may be known.
         let tt_move = if f_rhash_ask() != 0 && depth >= 4 && cut_node && tt_move.is_none() && !testing {
@@ -3629,7 +3760,7 @@ impl Worker {
         // counts as one without a hash move (`f_p_closest`).
         let hint = f_p_closest() | f_p_closest_hint() != 0 && !pv_node && !asked && entry.is_some_and(|e| e.bound == BOUND_UPPER);
         // (A move that is only passed over leaves the depth as it was.)
-        let blind = tt_move.is_none() && !stale || hint;
+        let blind = tt_move.is_none() && !stale || hint || guessed;
         // No hash move at a node expected to matter: search shallower first.
         let blind_ply = f_blind_ply() != 0 && f_z_blind_ply() | f_z_blind_both() == 0;
         if depth >= 4 && blind && (pv_node || cut_node && blind_ply) && !testing {
@@ -3906,6 +4037,29 @@ impl Worker {
         // known of it says so (`called_back`): the rule that ended the quiets,
         // how many of those after it were asked, and how many in a row in vain.
         let calls = f_y_called() != 0 && !testing;
+        // The rules `f_c3_*`: counted out of check, from depth 3 to 10, and but for one
+        // at null windows. First what is known of the node, then which quiets are asked.
+        let counted = !pv_node && !testing && !in_check && (3..=10).contains(&depth);
+        let near_alpha = static_eval > alpha || cut_node && static_eval > alpha - 40;
+        let mut node_glances = Glances { kinds: 0, given: 0 };
+        if glancing() {
+            if f_c3_glance() != 0 && counted && near_alpha && depth <= 6 {
+                node_glances.kinds |= WITH_SIGN;
+            }
+            if f_c3_glance_first() != 0 && counted && cut_node && depth <= 5 && static_eval >= alpha + 20 {
+                node_glances.kinds |= FIRST_FIVE;
+            }
+            if f_c3_glance_main() != 0 && pv_node && !root && !testing && !in_check && (3..=8).contains(&depth) && static_eval > alpha - 30 {
+                node_glances.kinds |= ALL;
+            }
+        }
+        let glances = glancing() && node_glances.kinds != 0;
+        let asks = calls || glances;
+        let far_behind = f_c3_vain() != 0 && counted && depth >= 4 && !cut_node && static_eval <= alpha - 75;
+        let sinks = f_c3_sunk() | f_c3_sunk_early() | f_c3_sunk_capture() | f_c3_idle() != 0 && counted;
+        let mut stakes = None;
+        // Our men that the replies to the moves searched here took.
+        let mut lost = 0u64;
         let (mut ended, mut asked, mut in_vain) = (0, 0, 0);
         let room = few;
 
@@ -3965,7 +4119,7 @@ impl Worker {
             let checks_left = f_r2_futile_checks() != 0 && ended == HOPELESS;
             let barred = ended != 0 && !(checks_left && at.danger.gives_check(type_of(pos.piece_on(mv.from())), mv.to()));
             if quiet && (barred || count > few && !praised) && prunable && best_score > -MATE_IN_MAX {
-                if !calls || in_vain >= CALL_TRIES {
+                if !asks || !glances && in_vain >= CALL_TRIES {
                     left_out = true;
                     picker.skip_quiets = if checks_left { count > few && !more } else { ended != 0 || !more };
                     asked += checks_left as usize;
@@ -4008,6 +4162,20 @@ impl Worker {
                 && !at.danger.gives_check(pt, mv.to())
                 && !at.danger.attacks_dearer(pt, mv.to())
                 && at.danger.stake(pt, mv.from(), mv.to()) <= 0
+            {
+                left_out = true;
+                asked += 1;
+                continue;
+            }
+            // Far behind where no cut is expected, a fourth quiet turns nothing.
+            if far_behind
+                && quiet
+                && seen >= 4
+                && rule == 0
+                && prunable
+                && best_score > -MATE_IN_MAX
+                && !at.danger.gives_check(pt, mv.to())
+                && !at.danger.attacks_dearer(pt, mv.to())
             {
                 left_out = true;
                 asked += 1;
@@ -4089,7 +4257,7 @@ impl Worker {
                             let lifted = nudging() && picker.was_lifted(mv)
                                 || f_x_fut_attack() != 0 && at.danger.attacks_dearer(pt, mv.to());
                             let last = mv != killer && !lifted && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
-                            if !calls {
+                            if !asks {
                                 left_out = true;
                                 if last && f_r2_futile_checks() != 0 {
                                     ended = HOPELESS;
@@ -4111,7 +4279,9 @@ impl Worker {
                         && depth <= 6
                         && hist < poor * 3 / 4
                         && self.history_agrees(pos, mv, &at);
-                    if rule == 0 && near && (hist < poor || agreed) {
+                    // At depth 3 with the evaluation at hand, bad quiets are worth their nodes.
+                    let lenient = f_c3_bad_history() != 0 && counted && depth == 3 && near_alpha;
+                    if rule == 0 && near && (hist < poor || agreed) && !lenient {
                         // Far from the leaves a bad history alone leaves out
                         // nothing: it asks for a look a ply shallower.
                         if f_a3_ask_network() != 0 && depth <= 3 && !in_check && alpha.abs() < MATE_IN_MAX {
@@ -4190,7 +4360,7 @@ impl Worker {
                 } else {
                     best_score
                 };
-                let called = calls && {
+                let called = calls && (!glances || in_vain < CALL_TRIES || !quiet || ended == 0) && {
                     let known = Known {
                         depth,
                         cut_node,
@@ -4207,6 +4377,11 @@ impl Worker {
                     };
                     self.called_back(pos, mv, ply, &at.danger, rule, hist, &known)
                 };
+                let called = called
+                    || glances && quiet && {
+                        let stakes = stakes.get_or_insert_with(|| Stakes::new(pos, previous.mv, &at.danger));
+                        self.glance(pos, mv, ply, alpha, &at.danger, stakes, lost, &mut node_glances)
+                    };
                 if !called {
                     left_out = true;
                     in_vain += (ended != 0 && quiet) as i32;
@@ -4233,6 +4408,10 @@ impl Worker {
             let nodes_before = self.nodes;
             if f_d3_hard_won() != 0 {
                 self.stack[s + 1].refuted_at = 0;
+            }
+            if glances {
+                // Whatever stands there after the search is the reply.
+                self.stack[s + 1].mv = Move::NONE;
             }
             let first = mv == tt_move && test_hash;
             let mut new_depth = depth - 1;
@@ -4288,6 +4467,29 @@ impl Worker {
                         stands = after;
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
                     }
+                    if f_a3_sunk_rest() != 0 && quiet && !pv_node && stands != -INF {
+                        sunk = if stands <= alpha - 128 { sunk + 1 } else { 0 };
+                    }
+                    // What the evaluation after the move says of it, before its search.
+                    let fall = alpha - after;
+                    if sinks && fall > 20 && prunable && best_score > -MATE_IN_MAX && alpha.abs() < MATE_IN_MAX && !at.danger.attacks_dearer(pt, mv.to()) {
+                        let out = if quiet {
+                            f_c3_sunk() != 0 && seen >= 5 && fall >= 75
+                                || f_c3_sunk_early() != 0 && seen < 5 && fall >= 120
+                                || f_c3_idle() != 0
+                                    && depth <= 8
+                                    && seen >= 5
+                                    && !cut_node
+                                    && stakes.get_or_insert_with(|| Stakes::new(pos, previous.mv, &at.danger)).is_idle(pos, pt, mv, &at.danger)
+                        } else {
+                            f_c3_sunk_capture() != 0 && picker.stage == ST_BAD_NOISY && !mv.is_promo()
+                        };
+                        if out {
+                            left_out = true;
+                            tried -= 1;
+                            continue;
+                        }
+                    }
                     known = child;
                     if let Some(e) = child {
                         if e.bound & BOUND_UPPER != 0 && -e.score > alpha {
@@ -4299,9 +4501,6 @@ impl Worker {
                             spared += eff_child_bad() * (1 - f_z_child());
                         }
                     }
-                }
-                if f_a3_sunk_rest() != 0 && quiet && !pv_node && stands != -INF {
-                    sunk = if stands <= alpha - 128 { sunk + 1 } else { 0 };
                 }
                 // Late moves are all about equally unlikely: past the first
                 // dozen the number says little more.
@@ -4760,6 +4959,13 @@ impl Worker {
             // spared effort for that.
             if f_n_gap_void() != 0 && first && score < others {
                 node -= eff_gap() * gap.min(384) / 128;
+            }
+
+            if glances && score <= alpha {
+                let reply = self.stack[s + 1].mv;
+                if reply.is_capture() && reply.to() != mv.to() {
+                    lost |= bit(reply.to()) & pos.colors[pos.stm];
+                }
             }
 
             // (Once a move has raised alpha, only one that beats it counts;

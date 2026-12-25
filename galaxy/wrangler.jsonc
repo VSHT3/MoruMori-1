@@ -1,0 +1,8 @@
+{
+  // `npm run deploy` copies the page's own files to site/ and publishes them.
+  "name": "morumori-1",
+  "compatibility_date": "2026-12-20",
+  "assets": { "directory": "./site" },
+  "workers_dev": true,
+  "preview_urls": false
+}

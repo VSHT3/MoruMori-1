@@ -27,9 +27,9 @@
 param([string]$Command, [string]$First, [string]$Second)
 
 # These lines are the same as in volunteer.sh and change together with them.
-$TAG = '98212bea540506148eb7798d7106cbc98c9e8445'   # a tag or a commit
-$GEN = 'v030c'
-$BENCH = '1493920'
+$TAG = '393ccefa720dacab032e7ac40fa78230bdb824d8'   # a tag or a commit
+$GEN = 'v031d'
+$BENCH = '1250777'
 $DATAGEN = 'nodes 3600 sibmen 250 600 1000 sibnodes 1800 win 600 moves'
 $CHUNK = 2000000          # positions per file: about 64 MB
 $MIN_FREE_GB = 5

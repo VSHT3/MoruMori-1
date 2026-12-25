@@ -449,7 +449,10 @@ fn parse_go(tokens: &[&str], overhead: u64) -> Limits {
     let mut limits = Limits { overhead, start: Some(Instant::now()), ..Limits::default() };
     let mut i = 0;
     while i < tokens.len() {
-        let value = tokens.get(i + 1).and_then(|s| s.parse::<i64>().ok());
+        // A fraction, or a number beyond 64 bits, is still a clock (`as` stops at
+        // the ends): without one the search would only end at `stop`.
+        let number = |s: &&str| s.parse::<i64>().ok().or_else(|| s.parse::<f64>().ok().map(|v| v as i64));
+        let value = tokens.get(i + 1).and_then(number);
         // Clocks can be reported as negative; treat that as nothing left.
         let ms = value.map(|v| v.max(0) as u64);
         // Some apps say "no clock" with the largest number there is: 2^40 ms
@@ -554,8 +557,9 @@ pub fn run() {
             }
             "ucinewgame" => engine.new_game(),
             "setoption" => {
-                // The one option without a value.
-                if tokens[1..].join(" ").eq_ignore_ascii_case("name clear hash") {
+                // The one option without a value; some apps send one all the same.
+                let words = tokens[1..].join(" ").to_ascii_lowercase();
+                if words == "name clear hash" || words.starts_with("name clear hash value") {
                     engine.forget();
                     continue;
                 }
@@ -626,6 +630,9 @@ pub fn run() {
                 } else {
                     let mut limits = parse_go(&tokens[1..], engine.overhead);
                     limits.searchmoves = searchmoves(&tokens[1..], &engine.pos);
+                    // Told only the opponent's clock, take ours to be the same.
+                    let stm = engine.pos.stm;
+                    limits.time[stm] = limits.time[stm].or(limits.time[stm ^ 1]);
                     engine.settle();
                     engine.go_async(limits);
                 }
@@ -830,6 +837,8 @@ mod tests {
         assert!(!l.infinite && !l.ponder);
         let l = parse_go(&["go", "ponder", "wtime", "-20", "infinite"], 0);
         assert!(l.infinite && l.ponder && l.time == [Some(0), None]);
+        let l = parse_go(&["wtime", "1000.9", "btime", "99999999999999999999", "depth", "12.0"], 0);
+        assert_eq!((l.time, l.depth), ([Some(1000), Some(1 << 40)], Some(12)));
     }
 
     /// Under a node clock a move costs its nodes and earns the increment,

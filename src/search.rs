@@ -2533,7 +2533,7 @@ mod tests {
         };
         let mut w = Worker::new(0, Shared::new(1, 1));
         for table in [&mut w.hist.main[..], &mut w.hist.pawn[..], &mut w.hist.cont[..]] {
-            table.iter_mut().for_each(|e| *e = (next() % (2 * HIST_MAX as u64 + 1)) as i16 - HIST_MAX as i16);
+            table.iter_mut().for_each(|e| *e = ((next() % (2 * HIST_MAX as u64 + 1)) as i32 - HIST_MAX) as i16);
         }
         let mut scored = 0;
         for _ in 0..200 {

@@ -78,7 +78,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | `exp/two-heads`, `exp/near-miss` | -72 (about +/- 19) and -27.9 [-53.6, -2.4] (400,000 nodes): large losses | Nothing |
 | A second result in the hash table, skipped evaluations, a small network beside the large one | `exp/long-think-beside` -4.3 +/- 7.2, though deeper; `exp/skip-eval` -8.2 +/- 7.5, with the price of speed on v4 -3.0 +/- 7.6; small network reckoned at -7 (-14 to -1) | For the small network the one gate named in its record |
 | `exp/square-holders`, additive tactical heads, threat rows 384 wide, `exp/correction-net` | What they gain at equal nodes is less than their speed costs | A much cheaper form |
-| 32-byte hash clusters (`tt/cluster`) | -2.7 +/- 5.5; even a crowded table loses at most 3.5% of the nodes to entries pushed out | A store of our own with Hash 8 (`tt/own-store`) |
+| 32-byte hash clusters (`tt/cluster`) | -2.7 +/- 5.5; even a crowded table loses at most 3.5% of the nodes to entries pushed out | The second form of a store of our own (`tt/own-store`); the first lost with Hash 8, -6.7 +/- 5.7 (10+0.1) |
 | Warm-up, `--min-ply 16`, loss power, `explore 20` | Level, or no more than two seeds differ | Nothing |
 | Endgame tables of our own | Under +1 Elo, counted | Games won by endings, see the record |
 | `tune/v3-step`, `tune/v3-half`, `test/sing-first`, `test/sing-clean`, `test/sing-long`, `test/sib-gap`, `search/cuckoo`, `search/cuckoo-qs`, `f_capt_fut`, `f_rfp_ttpv`, `f_qs_exact`, `f_nmp_cut` | Their search or their constants are gone, and none was shown above zero on a clock | The same question to the new search |
@@ -587,7 +587,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Format-3 evaluation speed, 2026-12-17 (branch `speed/f3-eval`) |  | adopted |
 | Network inference speed (huge pages, prefetch, reductions), 2026-12-16 | `experiment/eval-prefetch-push`, `experiment/eval-prefetch-view`, `experiment/eval-one-reduction` | adopted |
 | Search speed: picker, exchange evaluation, generator, 2026-12-16 | `experiment/see-floor` | adopted |
-| Hash table in 32-byte clusters (Stockfish layout), 2026-12-16 | `tt/cluster`, `tt/own-store` | rejected |
+| Hash table in 32-byte clusters (Stockfish layout), 2026-12-16 | `tt/cluster` | rejected |
+| A hash table store of our own: which result stays, which is lost (`tt/own-store`), 2026-12-25 |  | rejected |
 | Generator fixed costs |  | adopted |
 | Trainer speed |  | adopted |
 | Trainer: king buckets as row sums |  | adopted |
@@ -9483,6 +9484,7 @@ node count unchanged unless noted.
 | Picker: short lists compared one by one; history read unchecked; generator per piece type | +2.8% nps Nimue P-core, +3.5% E-core, +1.2% oci1; node clock SPRT [-10, 0] passed | adopted |
 | Exchange evaluation skipped when the picker already proved it | P-core cycles +0.3% to +0.6%, E-core -0.3%, oci1 within noise | rejected |
 | Hash table: 32-byte clusters of three 10-byte entries, 16-bit checks | node clock 10+0.1 Hash 16: -2.73 +/- 5.53, H0; Hash 32: -6.2 after 671 games, stopped | rejected |
+| A hash table store of our own: which result stays, which is lost (`tt/own-store`) | **-6.7 +/- 5.7**, node clock 10+0.1, Hash 8 (2,800 games in full, bounds -10 to 0 without a verdict); 1.05% +/- 0.12 slower | rejected in this form |
 | Generator fixed costs | -2.3% cycles per record | adopted |
 | Trainer: dense products; compiled CUDA-graph step | 2.9x; 1.8 to 3x | adopted |
 | Trainer: king buckets as row sums (Triton), compiled | 2.2x for 4 buckets at 768 | adopted |
@@ -9903,7 +9905,41 @@ node count unchanged unless noted.
   controls, many threads, or small hash; measure hit rate there first.
 - Closed 2026-12-25: even in a crowded table entries pushed out cost at most 3.5% of
   the nodes, at 1,600,000 nodes and 64 MB 1.0% ("A second result for each position in the
-  hash table"). A store of our own (`tt/own-store`) would be asked with Hash 8.
+  hash table"). A store of our own was asked with Hash 8 and lost, see the next record.
+
+### A hash table store of our own: which result stays, which is lost (`tt/own-store`), 2026-12-25
+
+- Date: 2026-12-24 to 2026-12-25. Damián's agent (HashAuthor), who had seen neither
+  our present rule nor another engine's.
+- What and why: the rule that says which entry of a full bucket is given up stands in
+  the engine since the first commit and lies near Stockfish's and others'. One of our
+  own was to take its place, so the question was "not weaker", not "stronger".
+- Counted: 6.7 million sampled results of 44 games of our own at 200,000 and 1,000,000
+  nodes a move, in tables of 1 and 8 MB that lost entries at random. A ply of depth
+  makes an entry worth a third more, every search since it was written costs it about
+  three plies (2 to 4), and a result met again is worth about twice a fresh one.
+- The rule: a full bucket loses the least depth + 1 (+ 0 for quiescence) - 3 for each
+  search since. For the same position the old result stays if it is three plies
+  deeper, one ply over quiescence, and counts as new. Depth less so much a search is
+  the usual form, in Stockfish, Ethereal and others; the numbers are ours.
+- Before the match: 6 to 20% fewer nodes to a fixed depth (sums, 1 MB; 6% with 128 MB
+  too), but at 100,000 nodes a move no better (error +0.19 +/- 0.34), and in two of
+  five settings a worse score at the same depth. Fast games at 20,000 nodes a move:
+  +1 +/- 16 (1 MB) and -6 +/- 15 (64 MB), 800 each.
+- Match: `0ed2883` (bench 1418509) against main `943f859` (1389273), node clock 10+0.1,
+  Hash 8, 2,800 games in full, run 51707455420: **-6.7 +/- 5.7**, 727 wins, 781 losses,
+  1,292 draws, Ptnml [3, 291, 868, 233, 5], LLR -2.32 of `-10 0`, so no verdict by the
+  bounds; no time losses. In the games it made 0.9895 +/- 0.0012 of the base's nodes a
+  second, which is about 1.7 of the 6.7. Forecast: 0 (-4 to +4).
+- What it teaches: nodes to a fixed depth flatter a table that forgets. Where no hash
+  move is known the search looks a ply less deep, so it gets cheaper and blinder. The
+  author had said so before the match.
+- Verdict: rejected in this form. Written before the match: without a verdict it goes in
+  only at -2 or better here and at -3 or better at 60+0.6. The second match is not
+  played; today's rule stays.
+- Code: `tt/own-store` (`0ed2883`).
+- To extend: its author writes a second form, judged by replayed traffic of the table
+  before any game.
 
 ### Generator fixed costs
 

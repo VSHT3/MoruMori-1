@@ -23,14 +23,17 @@ the network and the node count of `bench` (`NETWORK_BYTES`, `BENCH`), so a new
 network or search needs its numbers there.
 
 Two more ZIPs have one static file each: the same two builds for Linux, and
-the engine for Android phones and 64-bit ARM Linux, tested alike, also as an
-emulated old and newer phone. If a step fails the file is left out. `scripts/phone_bench.sh FILE` measures it on a phone by USB.
+one for Android phones and 64-bit ARM Linux. They pass the same tests, the ARM
+file also on two emulated phone processors, an old and a newer one. A file that
+fails a step is left out. `scripts/phone_bench.sh FILE` measures the ARM file on
+a phone connected by USB.
 
 `python3 scripts/ccrl.py publish` uploads the tested ZIPs to the signed-in
 publisher's separate `MoruMori-1-releases` repository. It creates that
 binary-only repository if needed and verifies the anonymous download
 against the local SHA-256. One publisher per version. Never replace a
-released asset; bump the version for a new build.
+released asset; bump the version for a new build. Push the tag `v<version>`
+first: the text in every ZIP links to the source there.
 
 The script does **not** post to CCRL. After verifying the release, use
 the generated title and body in a [new CCRL Public topic](https://kirill-kryukov.com/chess/discussion-board/posting.php?mode=post&f=7).

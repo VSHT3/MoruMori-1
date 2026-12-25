@@ -5053,7 +5053,7 @@ impl Worker {
                     let rare = next.in_check() && pos.see_ge(mv, 0)
                         || in_check && cut_node
                         || at.danger.threatened == bit(mv.from())
-                        || verdict == 1 && (10..=150).contains(&-over)
+                        || verdict == 1
                         || single() >= 2;
                     let share = if pv_node { on_line } else if rare { of_rare } else if odd { of_odd } else { of_rest } / most;
                     p = if self.px.chance(share) { p * share } else { 0.0 };
@@ -5064,8 +5064,8 @@ impl Worker {
                     let mut kind = -1;
                     let mut heard = (9999, 9999);
                     let today = new_depth;
-                    for k in [0, 1, 2, 5, 3, 7, 8] {
-                        if k == 3 && (!first || new_depth == depth - 1) || k == 7 && first || k == 8 && !odd {
+                    for k in [0, 1, 2, 5, 3, 7, 10] {
+                        if k == 3 && (!first || new_depth == depth - 1) || k == 7 && first || k == 10 && verdict != 1 {
                             out += " -88888 0";
                             continue;
                         }
@@ -5733,6 +5733,11 @@ impl Worker {
                 }
             }
 
+            if seen == 1 && score <= alpha && self.px.world.is_some_and(|w| w.0 == ply && w.1 == 10) {
+                // The others are taken at the word of the test.
+                self.keys.pop();
+                return score;
+            }
             // The hash move came out below what the others reached without it:
             // it does not stand above them after all, so they are no longer
             // spared effort for that.

@@ -711,6 +711,17 @@ fn play_game(
     Some(result)
 }
 
+/// A run that was killed can leave half a record at the end of its file, and
+/// everything written after it would be read out of step. Cuts it off.
+fn cut_half_record(path: &str, data: &std::fs::File) {
+    let length = data.metadata().map_or(0, |m| m.len());
+    let half = length % RECORD_SIZE as u64;
+    if half > 0 {
+        println!("datagen: {path} ends in the middle of a record, {half} bytes cut off");
+        data.set_len(length - half).expect("cannot shorten the data file");
+    }
+}
+
 /// Opens `<file>.moves` with exactly one entry per record already in
 /// `<file>`. A run that was killed can leave one game in one file and not
 /// in the other, or half a record; both files are cut back to the records
@@ -845,6 +856,7 @@ pub fn run(args: &[String]) {
         eprintln!("cannot open {path}: {e}");
         std::process::exit(1);
     });
+    cut_half_record(path, &file);
     let moves_file = with_moves.then(|| open_moves(path, &file));
     let file = Mutex::new((file, crate::journal::open("selfplay"), moves_file));
     let stop_file = format!("{path}.stop");
@@ -1022,5 +1034,23 @@ mod tests {
             price[k] = spent.side.nodes as f64 / rows as f64;
         }
         assert!(price[1] < 0.9 * price[0], "{price:?}");
+    }
+
+    /// A file that ends inside a record is cut back to whole ones before more
+    /// is written, and one that does not stays as it is.
+    #[test]
+    fn half_a_record_is_cut_off() {
+        let path = std::env::temp_dir().join(format!("morumori-half-{}.bin", std::process::id()));
+        let name = path.to_str().unwrap();
+        let bytes: Vec<u8> = (0..3 * RECORD_SIZE as u8 + 11).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        for _ in 0..2 {
+            let mut data = OpenOptions::new().append(true).open(&path).unwrap();
+            cut_half_record(name, &data);
+            data.write_all(&[7; RECORD_SIZE]).unwrap();
+        }
+        let after = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(after, [&bytes[..3 * RECORD_SIZE], &[7; 2 * RECORD_SIZE]].concat());
     }
 }

@@ -766,16 +766,32 @@ gained +1 to +13 Elo on top of theirs (Stockfish: 3.5% nps, +1 to +2 at
 LTC). The first network with them, R = 2 on rows 768 wide, was no gain; from
 0.2.9 on the rows are 192 wide, and there R = 5 paid (`EXPERIMENTS.md`).
 
-**The bundled network** (`pp1024g8ds`) [[NET]] is one network, not an average of
-several. Trained from scratch (seed 1): 1,024 wide, eight king buckets, threat
-and pawn-pair rows 192 wide, R = 5. Seven passes over all our clean games,
-about 7.6 billion records; the target is 0.9 our labeller and 0.1 the game's
-result, weight decay 0.1, dead units refilled until 0.6 of the run (0 of 512
-dead at the end). Then a last stage of one pass at rate 2e-4. The `s` in the
-name: the size of its output was matched to that of `n1024`, the network of
-0.3.0, in each piece-count group (factors 0.972 to 1.009), which changes no
-order of moves inside a group. The engine reproduces it exactly on 200
-positions.
+**The bundled network** is `pp1024g8ds`, the second of two with these inputs.
+Both are 1,024 wide with eight king buckets, threat and pawn-pair rows 192
+wide, R = 5, and each is one network trained from scratch, not an average of
+several.
+
+*The first,* `pp1024g8s` (seed 1): seven passes over all our clean games of
+0.2.7, 0.2.8 and 0.2.9, then a last stage of one pass at rate 2e-4. Its files
+hold 7.75 billion records; 6.72 billion positions a pass are trained on, the
+rest are captures (993 million) and rows held out (40 million). The target is
+0.9 our labeller and 0.1 the game's result, weight decay 0.1, dead units
+refilled until 0.6 of the run (0 of 512 dead at the end). The `s` in the name:
+the size of its output was matched to that of `n1024`, the network of 0.3.0, in
+each piece-count group (factors 0.972 to 1.009), which changes no order of
+moves inside a group. The engine reproduces it exactly on 200 positions.
+
+*The second,* `pp1024g8ds`, has the same shape, teacher and stages; its rate falls
+from 4e-3 to 3e-6, in the last stage from 2e-4 to 3e-6. Different, all at once,
+so that no part is measured alone at this size:
+
+- 364 million positions out of games of 0.3.0 on top, 7.08 billion a pass. Their
+  labels come from four copies of the labeller taught on new games, each game
+  from one that had not seen it.
+- All rows are dealt out at random beforehand; before, whole games lay together.
+- In the seven passes the layers after the inputs learn at 0.4 of the rate.
+
+What both won in games stands in `HISTORY.md` under 0.3.1.
 
 **Feature set** (as designed, plus a rank limit). Two pawns, any colours,
 both on ranks 2-7, at most one file apart and at most R ranks apart (R =

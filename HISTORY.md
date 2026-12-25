@@ -41,7 +41,8 @@ A network that sees pairs of pawns, a search without the seven rules that
 were not ours and with new ones that 32,202 games chose, and an engine that
 gets on with more chess apps. An early build was about level with 0.3.0. The
 new rules and 25 new weights have since won 17.1 +/- 7.7 Elo at 60+0.6, in a
-match that stopped early and so reads a little high. The finished version
+match that stopped early and so reads a little high. Last came a newer network,
+taught by games of 0.3.0 as well: +6.5 +/- 5.1 at 10+0.1. The finished version
 against 0.3.0: [[FINAL]].
 
 - **Search:** the seven rules named under 0.3.0 are gone. That cost 15.3
@@ -115,18 +116,35 @@ against 0.3.0: [[FINAL]].
     cannot say.
   - Twelve of the 36 resemble ideas of other engines. All rules, the losers
     and whom to name are in `EXPERIMENTS.md`, "The factorial of 170 rules".
-- Network: `pp1024g8ds` [[NET]], 1,024 wide with eight king buckets as in 0.3.0, and
+- Network: `pp1024g8ds`, 1,024 wide with eight king buckets as in 0.3.0, and
   new inputs for pairs of pawns that stand on the same or on neighbouring
-  files. The set is Pawnocchio's idea, as Stockfish and others use it; the
-  numbering is ours. One network trained from scratch, seven passes over
-  about 7.6B positions of our own games and a last stage of one pass, 18.2
-  MB (`docs/threats-v2.md`, "Pawn pairs").
-  - Against the network of 0.3.0, node clock: +16.5 +/- 5.0 at 10+0.1 (4,000
-    games, Ptnml [8, 318, 1156, 512, 6]) and **+15.7 +/- 6.7** at 60+0.6
-    (2,000 games, Ptnml [0, 148, 616, 234, 2], run 51401217591). Counted
-    with the speed the two had in the games themselves: +11.5 and about +12.3.
+  files, 18.2 MB (`docs/threats-v2.md`, "Pawn pairs"). The set is Pawnocchio's
+  idea, as Stockfish and others use it; the numbering is ours. We came to it in
+  two steps, each a network trained from scratch on our own games: seven passes,
+  then a last stage of one pass over the same rows. Both were taught by our
+  labeller at full weight, with 10% for the game's result.
+  - **First the new inputs:** `pp1024g8s`, trained on 6.72B positions out of
+    games of 0.2.7, 0.2.8 and 0.2.9. Against the network of 0.3.0, node clock:
+    +16.5 +/- 5.0 at 10+0.1 (4,000 games, Ptnml [8, 318, 1156, 512, 6]) and
+    **+15.7 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 148, 616, 234, 2], run
+    51401217591). Counted with the speed the two had in the games themselves:
+    +11.5 and about +12.3.
+  - **Then newer games:** `pp1024g8ds`, the same shape, trained on 7.08B
+    positions, those 6.72B and 364M out of games of 0.3.0. Against
+    `pp1024g8s`, node clock: +6.5 +/- 5.1 at 10+0.1 (4,000 games, Ptnml [6,
+    387, 1139, 462, 6], both in the engine `31280db`), and at 60+0.6, both in
+    the search of this version, [[NET60]] (2,048 games, run 51712029273).
+  - Two things more are different in the second, so what each of the three is
+    worth is not measured at this size. All rows were dealt out at random
+    beforehand, where whole games used to lie together. And in the seven passes
+    the layers after the inputs learned at 0.4 of the rate. The rate itself
+    falls from 4e-3 to 3e-6, in the last stage from 2e-4 to 3e-6. The new games
+    got their labels from four copies of the labeller taught on new games, each
+    game from one that had not seen it.
+  - The matches of the new rules above and those of the earlier builds below
+    were played with `pp1024g8s`.
   - SHA-256 ef7e278fc5502bc3a03d438a6007a4b20796bdeb7fc4de051f40d80c384956c1.
-- Bench 1477748.
+- Bench 1477748 (1368262 with `pp1024g8s`).
 - **Clock:** the time for a move falls with the share of the search that its
   best move took, and grows with the root of the range the score covered in
   the last six iterations. Node clock: +5.4 +/- 4.8 at 10+0.1 (3,962 games)
@@ -153,8 +171,8 @@ against 0.3.0: [[FINAL]].
   taking its own rook (`f1h1`) and read that way or as the king's move. All 960
   starts give the published move counts to depth 5. The network has never seen
   such a game: after a random move of each side it is 44 centipawns off our own
-  deep search, in ordinary chess 15. How strong the engine is there we have
-  not measured.
+  deep search, in ordinary chess 15 (measured with `pp1024g8s`). How strong the
+  engine is there we have not measured.
 - Memory: the hash table is made when it is first needed. An app that asks
   for 16 MB gets 63 MB at the most instead of 307 at the start; with Hash 400
   and then Threads 2 it is 719 MB instead of 1,139.
@@ -185,8 +203,8 @@ against 0.3.0: [[FINAL]].
 - **Against 0.3.0: +4.9 +/- 6.5 Elo** (571 wins, 543 losses, 886 draws; 2,000
   games at 60+0.6, node clock, each at its own rate, Hash 256, book v4, run
   51428533762), Ptnml [1, 162, 647, 188, 2], no time losses. Played by
-  `22b96bd`, which has the new network, search and clock, but neither the new
-  rules nor the constants tuned again nor the work on speed.
+  `22b96bd`, which has `pp1024g8s`, the new search and clock, but neither the
+  new rules nor the constants tuned again nor the work on speed.
 - Against 0.3.0 on the clock: **[[FINAL]] Elo** ([[FINAL]] wins, [[FINAL]]
   losses, [[FINAL]] draws; [[FINAL]] games at 60+0.6, node clock, each at its
   own rate, Hash 256, book v4, run [[FINAL]]), Ptnml [[FINAL]], [[FINAL]] time

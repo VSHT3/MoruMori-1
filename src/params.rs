@@ -805,7 +805,7 @@ params! {
     // searched came out below it, as many late quiets again are tried for every
     // 25 centipawns (at most nine times as many) and a bad history excuses less.
     // In check the promise is the evaluation before the checking move.
-    f_promise = 0, 0, 1;
+    f_promise = 1, 0, 1;
     // A move that these rules leave out is searched all the same if one sum of
     // what is known of it says so (`called_back`). It holds the fact that
     // `f_promise` asks, so it stands without that rule as well; then more moves
@@ -829,7 +829,7 @@ params! {
     // If the reply to a move that just failed took another piece of ours, moves
     // of that piece come earlier, where it is attacked already now. (The reply
     // may have hit it only because the move opened a line.)
-    f_o_answer_hit = 0, 0, 1;
+    f_o_answer_hit = 1, 0, 1;
     // A cutoff by a draw score teaches no move, neither when it is searched nor
     // when the hash table gives it.
     f_o_drawn_hash = 0, 0, 1;
@@ -911,7 +911,7 @@ params! {
     // Evaluation at beta and nothing cheaper attacks a piece of ours: the node is
     // searched a ply shallower (from depth 5, never on a principal variation).
     // (Like idea: Stockfish, Stormphrax, Hobbes, Gaia.)
-    f_s_high_calm = 0, 0, 1;
+    f_s_high_calm = 1, 0, 1;
     // ----- What results say of the evaluation (LabelCheck, label-check.md) -----
     // The evaluation goes to nothing as the fifty-move counter runs to 100, not
     // to three quarters: the results of 31,625 of our games fit that best.
@@ -922,7 +922,7 @@ params! {
     // own games: middlegame scores a little larger, endings smaller.
     // (Like idea: Stockfish, PlentyChess, Stormphrax, Integral, Hobbes, Clover, Pawnocchio,
     // Viridithas, Coda, Cinder; the sizes are counted on our games alone.)
-    f_men = 0, 0, 1;
+    f_men = 1, 0, 1;
     // With two and more pairs of pawns locked face to face the evaluation shrinks,
     // the more so with few pieces: by the results of our own games such a lead is
     // worth less than its number says, whatever the fifty-move counter shows.
@@ -957,7 +957,7 @@ params! {
     f_w_pawns = 0, 0, 1;
     // With a pawn of either side a step from promotion 0.84: 0.77 +/- 0.03 and
     // 0.92 +/- 0.06.
-    f_w_seventh = 0, 0, 1;
+    f_w_seventh = 1, 0, 1;
     // With bishops and knights only, on both sides and more than two, 1.13: 1.17
     // +/- 0.06 and 1.09 +/- 0.09; with `f_e_lead` on it is still 1.16 and 1.08.
     f_w_minors = 0, 0, 1;
@@ -993,7 +993,7 @@ params! {
     f_m_young_more = 0, 0, 1;
     // A cut by the null move is told to the table half-way between the depth it
     // was tested at and the node's own.
-    f_rhash_null_deep = 0, 0, 1;
+    f_rhash_null_deep = 1, 0, 1;
     // A failed quiet's blame by its nodes, steeper: twice where it took over twice
     // those of the cutting move, half where it took under a quarter.
     f_o_costly_more = 0, 0, 1;

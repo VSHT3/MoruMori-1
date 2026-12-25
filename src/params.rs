@@ -413,7 +413,7 @@ params! {
     // half, and without an increment nothing, so that the two together do not
     // starve the last moves. The most a move may take off the clock stays.
     // (Like idea: Stockfish 2 to 11, Triumviratus, Coda, Caissa, Cinder.)
-    f_k_plan = 0, 0, 1;
+    f_k_plan = 1, 0, 1;
 }
 
 #[cfg(feature = "tune")]

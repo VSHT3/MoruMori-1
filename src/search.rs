@@ -25,7 +25,7 @@ use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
 use crate::types::*;
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU16, Ordering::Relaxed};
 #[cfg(not(single))]
 pub use std::time::Instant;
 #[cfg(single)]
@@ -53,6 +53,14 @@ const PAWN_HIST: usize = 512;
 const LOW_PLIES: usize = 4;
 /// Iterations whose scores tell the time management how far the score travels.
 const TRAVEL: usize = 6;
+/// Percent of the time where all helpers hold the first thread's move, and what
+/// is added where none does (`f_m_voices`).
+const VOICES_AGREE: f64 = 90.0;
+const VOICES_DIFFER: f64 = 180.0;
+/// Least depth at which the first thread takes a helper's word (`f_m_vouch`).
+const VOUCHED: i32 = 8;
+/// Answers of `Worker::singular` that several threads keep in common.
+const TOLD: usize = 1 << 16;
 
 /// A pawn of `side` that arrives on `to` is past the middle, and from there
 /// to promotion no square is occupied or, now, in `attacked`.
@@ -137,6 +145,39 @@ fn place(number: i32) -> i32 {
     if number > 0 { number.min(16) - PLACE } else { 0 }
 }
 
+/// The place in `Shared::told` for a test of `mv`, and what marks it.
+#[inline(always)]
+fn told_at(pos: &Position, mv: Move) -> (usize, u64) {
+    let key = pos.table_key() ^ (mv.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    (key as usize % TOLD, key >> 32 << 32)
+}
+
+/// What a test found that looked `look` plies deep: the others reach `score`,
+/// and the move stands alone if that is below `bar`.
+#[inline(always)]
+fn answer(mark: u64, bar: i32, look: i32, score: i32) -> u64 {
+    mark | ((score < bar) as u64) << 24 | (score as i16 as u16 as u64) << 8 | look.clamp(1, 255) as u64
+}
+
+/// The score in a kept answer if it says which side of today's `bar` the
+/// others are on, and from a look as deep as today's. "Not alone" may be a ply
+/// older: a new test then says the same in 95 cases of 100, as often as
+/// "alone" does at one depth.
+#[inline(always)]
+fn answers(known: u64, mark: u64, bar: i32, look: i32) -> Option<i32> {
+    let (score, alone, then) = ((known >> 8) as i16 as i32, known >> 24 & 1 != 0, (known & 255) as i32);
+    let holds = if alone { score < bar && then >= look } else { score >= bar && then + 1 >= look };
+    (known >> 32 << 32 == mark && then != 0 && holds).then_some(score)
+}
+
+/// The share of its usual time a search gets whose first thread holds `best`,
+/// by the moves the helpers hold (none before they have one): about 1 on average.
+fn time_for(best: Move, helpers: impl ExactSizeIterator<Item = Move>) -> f64 {
+    let all = helpers.len() as f64;
+    let others = helpers.filter(|m| !m.is_none() && *m != best).count() as f64;
+    (VOICES_AGREE + VOICES_DIFFER * others / all) / 100.0
+}
+
 /// State shared by all search threads.
 pub struct Shared {
     pub tt: TT,
@@ -150,6 +191,14 @@ pub struct Shared {
     pub crew: Crew,
     /// A copy of the network for every place of the crew.
     networks: Vec<Mutex<Nearby>>,
+    /// `f_m_voices`: the root move each thread holds for the best, 0 before it
+    /// has one. Empty for one thread.
+    voices: Vec<AtomicU16>,
+    /// `f_m_told`: 32 bits of the position and the hash move, whether the move
+    /// stood alone, the score of the others and the depth of the look, in one
+    /// number, so that no answer is ever half one thread's and half another's.
+    /// Empty for one thread.
+    told: Vec<AtomicU64>,
 }
 
 impl Shared {
@@ -163,6 +212,12 @@ impl Shared {
             nodes: (0..crew.threads()).map(|_| AtomicU64::new(0)).collect(),
             hit: Mutex::new(None),
             networks: (0..crew.places()).map(|_| Mutex::default()).collect(),
+            voices: (0..if crew.threads() > 1 { crew.threads() } else { 0 }).map(|_| AtomicU16::new(0)).collect(),
+            told: if crew.threads() > 1 && (cfg!(feature = "tune") || f_m_told() != 0) {
+                (0..TOLD).map(|_| AtomicU64::new(0)).collect()
+            } else {
+                Vec::new()
+            },
             crew,
         })
     }
@@ -1623,13 +1678,62 @@ impl Worker {
         let lead = (e.score - beta).clamp(-128, 128);
         let margin = 16 * (se_margin() + se_former() * former as i32) + se_trust() * trust + se_lead() * lead / 32;
         let bar = e.score - depth * margin.max(16) / 256;
-        let kept = (self.stack[s], self.stack[s + 1]);
-        self.stack[s].excluded = e.mv;
         // At depth 0 quiescence would answer, which knows no excluded move.
         let look = ((depth - 1) * se_share() / 100).max(1);
+        if let Some(score) = self.told(pos, e.mv, bar, look) {
+            return (bar - score, score);
+        }
+        let kept = (self.stack[s], self.stack[s + 1]);
+        self.stack[s].excluded = e.mv;
         let score = self.search(pos, bar - 1, bar, look, ply, cut_node);
         (self.stack[s], self.stack[s + 1]) = kept;
+        self.tell(pos, e.mv, bar, look, score);
         (bar - score, score)
+    }
+
+    /// The score of the others if any thread has tested `mv` here and its
+    /// answer still holds (`answers`).
+    #[inline(always)]
+    fn told(&self, pos: &Position, mv: Move, bar: i32, look: i32) -> Option<i32> {
+        if f_m_told() == 0 || self.sh.told.is_empty() {
+            return None;
+        }
+        let (at, mark) = told_at(pos, mv);
+        answers(self.sh.told[at].load(Relaxed), mark, bar, look)
+    }
+
+    /// Tell all threads what a test has found.
+    #[inline(always)]
+    fn tell(&self, pos: &Position, mv: Move, bar: i32, look: i32, score: i32) {
+        if f_m_told() == 0 || self.sh.told.is_empty() || self.stopped || score.abs() >= MATE_IN_MAX {
+            return;
+        }
+        let (at, mark) = told_at(pos, mv);
+        self.sh.told[at].store(answer(mark, bar, look, score), Relaxed);
+    }
+
+    /// Tell the first thread which root move this one holds for the best. With
+    /// some moves barred it is only the best of the rest.
+    #[inline(always)]
+    fn speak(&self, mv: Move) {
+        if f_m_voices() != 0 && self.barred.is_empty() && self.id < self.sh.voices.len() {
+            self.sh.voices[self.id].store(mv.0, Relaxed);
+        }
+    }
+
+    /// `time_for` the moves the helpers hold now; 1 without this rule.
+    fn heard(&self, best: Move) -> f64 {
+        if f_m_voices() == 0 || self.sh.voices.len() < 2 || !self.barred.is_empty() {
+            return 1.0;
+        }
+        time_for(best, self.sh.voices[1..].iter().map(|v| Move(v.load(Relaxed))))
+    }
+
+    /// The depth of a result for the hash table, and under `f_m_vouch` whether a
+    /// helper stores it.
+    #[inline(always)]
+    fn signed(&self, depth: i32) -> i32 {
+        if f_m_vouch() != 0 && self.id != 0 { depth.clamp(0, HELPER - 1) | HELPER } else { depth }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1695,7 +1799,9 @@ impl Worker {
         }
         let former_pv = self.stack[s].former_pv;
         if let Some(e) = entry {
-            if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
+            // The first thread takes a helper's word for the last ply.
+            let vouched = f_m_vouch() != 0 && self.id == 0 && e.helper && depth >= VOUCHED && e.depth == depth - 1;
+            if !pv_node && (e.depth >= depth || vouched) && pos.halfmove < 90 && e.settles(alpha, beta) {
                 // The opponent's quiet move that allowed the cut was a poor
                 // one, if it was among the first it tried.
                 if hash_blame() != 0
@@ -1886,7 +1992,7 @@ impl Worker {
                                 Move::NONE,
                                 score,
                                 raw_eval,
-                                tested,
+                                self.signed(tested),
                                 BOUND_LOWER,
                                 former_pv,
                                 ply,
@@ -1946,7 +2052,7 @@ impl Worker {
                     }
                     if score >= bar {
                         self.keys.pop();
-                        self.sh.tt.store(pos.table_key(), mv, score, raw_eval, d + 1, BOUND_LOWER, former_pv, ply);
+                        self.sh.tt.store(pos.table_key(), mv, score, raw_eval, self.signed(d + 1), BOUND_LOWER, former_pv, ply);
                         return if score < MATE_IN_MAX { score - (bar - beta) } else { score };
                     }
                 }
@@ -2320,6 +2426,7 @@ impl Worker {
                     }
                     if root {
                         self.root_best = mv;
+                        self.speak(mv);
                         self.root_score = score;
                         self.root_pv.clear();
                         self.root_pv.extend_from_slice(&self.pv[..self.pv_len[0]]);
@@ -2420,7 +2527,7 @@ impl Worker {
             };
             // A refuted move of a principal-variation node belongs to it.
             let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
-            self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, depth, bound, keep_pv, ply);
+            self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, self.signed(depth), bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.
             if !in_check
@@ -2663,7 +2770,8 @@ impl Worker {
                     let (lo, hi) = expected.iter().fold((now, now), |(lo, hi), &e| (lo.min(e), hi.max(e)));
                     let scale = (tm_share() as f64 / 100.0 - frac)
                         * (tm_travel() as f64 / 1000.0)
-                        * (hi - lo).max(3.0).sqrt();
+                        * (hi - lo).max(3.0).sqrt()
+                        * self.heard(result.best);
                     if self.time_is_up(soft_ms as f64 * scale) {
                         break;
                     }
@@ -2748,6 +2856,9 @@ pub fn workers(sh: &Arc<Shared>) -> Vec<Box<Worker>> {
 /// Forget everything the workers have learned (new game).
 pub fn clear(workers: &mut [Box<Worker>]) {
     let sh = workers[0].sh.clone();
+    for answer in &sh.told {
+        answer.store(0, Relaxed);
+    }
     let workers: Vec<_> = workers.iter_mut().map(Mutex::new).collect();
     sh.crew.share(workers.len(), |id| workers[id].lock().unwrap().clear());
 }
@@ -2777,6 +2888,9 @@ fn go_with(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, stack: 
     sh.tt.new_search();
     for n in &sh.nodes {
         n.store(0, Relaxed);
+    }
+    for v in &sh.voices {
+        v.store(0, Relaxed);
     }
     let (main, helpers) = workers.split_first_mut().unwrap();
     sh.crew.settle(0);

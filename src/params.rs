@@ -340,6 +340,24 @@ params! {
     tm_share = 110, 101, 160, 3.0;
     tm_travel = 740, 150, 1500, 25.0;
 
+    // ----- Rules on trial: what several threads save each other -----
+    // None of them concerns a thread that is alone.
+    //
+    // The test of the hash move against the others takes a fifth of all nodes,
+    // and its answer is the one result that never reaches the hash table: every
+    // thread works it out for itself. Kept in common, it is asked once.
+    f_m_told = 0, 0, 1, 1.0;
+    // A result of a helper that lacks one ply is confirmed by the first
+    // thread's own search in 98 of 100 deep nodes, and a quarter of its nodes
+    // lie under such searches: it takes the helper's word, and spends its nodes
+    // where nobody has an answer.
+    f_m_vouch = 0, 0, 1, 1.0;
+    // Where a helper holds another root move than the first thread, that move
+    // is about ten times as likely to change in the next doubling of the search as
+    // where all agree. The clock listens: agreement ends the search sooner,
+    // and the time goes where the threads differ.
+    f_m_voices = 0, 0, 1, 1.0;
+
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.

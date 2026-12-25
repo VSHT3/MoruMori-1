@@ -5032,7 +5032,7 @@ impl Worker {
                 // (Not one that has only just come in, in the look before.)
                 new_depth -= (f_r3_stands() != 0 && self.calm >= 8 && mv == self.stood || late) as i32;
             }
-            if seen == 1 && self.px.on && !self.px.child && !root && !testing && depth >= 3 {
+            if seen == 1 && self.px.on && !self.px.child && !root && !testing && if self.px.near > 0 { depth <= self.px.near } else { depth >= 3 } {
                 // More of the kinds in question: drawn at the highest rate, then thinned.
                 let known = entry.is_some_and(|e| e.mv == mv && e.bound != BOUND_NONE);
                 let odd = !first && known;
@@ -5071,7 +5071,7 @@ impl Worker {
                     let mut heard = (9999, 9999);
                     let today = new_depth;
                     for k in [0, 1, 2, 5, 3, 7, 10] {
-                        if k == 3 && (!first || new_depth == depth - 1) || k == 7 && first || k == 10 && verdict != 1 || k == 2 || k == 5 {
+                        if k == 3 && (!first || new_depth == depth - 1) || k == 7 && first || k == 10 && (verdict != 1 || self.px.near > 0) || k == 2 || k == 5 && self.px.near == 0 {
                             out += " -88888 0";
                             continue;
                         }
@@ -5128,7 +5128,7 @@ impl Worker {
                             out += &if agree && !pv_node && !self.px.chance(0.2) {
                                 " -77777 0".to_string()
                             } else {
-                                self.asked_anew(pos, alpha, beta, depth + if depth < 13 { 4 } else { 3 }, ply, cut_node, 0x9E37_79B9_7F4A_7C15)
+                                self.asked_anew(pos, alpha, beta, depth + if self.px.near > 0 { 6 } else if depth < 13 { 4 } else { 3 }, ply, cut_node, 0x9E37_79B9_7F4A_7C15)
                             };
                             let _ = popped;
                             let f = self.node_facts(pos, &next, mv, ply, depth, cut_node, pv_node, former_pv, (alpha, beta), entry, [verdict, over, others_at, today - (depth - 1), static_eval, eval, trend, swing, said]);

@@ -27,6 +27,8 @@ pub struct Probe {
     rate: f64,
     /// Shares for nodes of a principal variation, for the kinds in question, for the rest.
     pub shares: [f64; 4],
+    /// Deepest node asked (0: all, from three plies on).
+    pub near: i32,
     rng: u64,
     file: Option<std::fs::File>,
     slot: *mut i64,
@@ -57,6 +59,7 @@ impl Probe {
             world: None,
             game: 0,
             rate: number("RATE", 1.0),
+            near: number("NEAR", 0.0) as i32,
             shares: [number("PV", 0.05), number("ODD", 2.0), number("RARE", 4.0), number("REST", 0.25)],
             rng: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
             file: path.map(|p| std::fs::OpenOptions::new().append(true).create(true).open(p).unwrap()),

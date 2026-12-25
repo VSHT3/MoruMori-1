@@ -328,6 +328,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Shapes of the layers after the products (`exp/head`, 2026-12-24) | `--revive`, `--squares`, `--shared-heads` | rejected |
 | New inputs for positions below 25 men: which one could pay (2026-12-25) | `exp/input-counts`, `inputs/passers`, `inputs/material-door` | open |
 | Locked pawns: our evaluation overrates the side ahead (2026-12-24) | `f_locked` | open |
+| The evaluation resized by kind of position (`f_w_pawns`, `f_w_seventh`, `f_w_minors`) | `rules/scales`, `rules/scales-on` | open |
 | The network in Chess960 (`UCI_Chess960`), 2026-12-24 | `feature/chess960` | measured |
 
 **Training**
@@ -3636,6 +3637,7 @@ Architecture and size, output size, quantisation.
 | Idea | Result | Verdict |
 |---|---|---|
 | Locked pawns: our evaluation overrates the side ahead (`f_locked`) | with 5 or more locked pairs it is worth 0.83 +/- 0.07 (25+ men) and 0.71 +/- 0.04 (15 to 24) of its size | open |
+| The evaluation resized by kind of position (`f_w_pawns`, `f_w_seventh`, `f_w_minors`) | at the ends of our variations a pawn ending is worth 0.49 +/- 0.06 of its number, a pawn on the 7th 0.77 +/- 0.03, minor pieces only 1.17 +/- 0.06; anywhere in the tree 0.95, 0.92, 1.09 | open |
 | Width at small data (held-out loss only) | wider lower loss | superseded |
 | Width 512 / 256 / 128 at 18.2M, old recipe | +38 / -2 / -36 at equal nodes | rejected then |
 | 512 against 256 at 41.7M | +25 at equal nodes, +6 +/- 24 on the clock | inconclusive then |
@@ -4576,6 +4578,43 @@ Architecture and size, output size, quantisation.
 - Result: the side ahead wins less often than our number says. No games yet;
   guess +1 (-2 to +4), as such positions are rare.
 - Verdict: open. A switch `f_locked` is planned.
+
+### The evaluation resized by kind of position (`f_w_pawns`, `f_w_seventh`, `f_w_minors`)
+
+- Date: 2026-12-25. Alex's agent (ScaleRules). Own networks, games and searches.
+- What and why: our own results say that the network has the size of a lead wrong
+  in some kinds of position. Does a factor help the search, and which?
+- Measured: the factor on the network's number that fits results best, beside
+  positions with as many men, margins by game. Strong games: 131,138 of our own at
+  10+0.1, first quiet position of each material. Ends of principal variations
+  (24,983, the second half on new roots) and nodes from anywhere in our search
+  trees (12,026), each played out at 6,000 nodes a move against itself.
+
+  | Kind | Strong games | End of the variation | Anywhere in the tree |
+  |---|---|---|---|
+  | Pawn ending | 0.27 +/- 0.03 | 0.49 +/- 0.06 | 0.95 +/- 0.06 |
+  | A pawn on the 7th, either side | 0.80, 0.79 | 0.77 +/- 0.03 | 0.92 +/- 0.06 |
+  | Minor pieces only, more than two | 1.17 +/- 0.04 | 1.17 +/- 0.06 | 1.09 +/- 0.09 |
+  | Lead with less material | 0.80 +/- 0.01 | 0.71 +/- 0.06 | 1.10 +/- 0.08 |
+  | One minor piece each | 0.86 +/- 0.03 | 0.90 +/- 0.06 | 1.06 +/- 0.24 |
+  | Queens only | 0.79 +/- 0.04 | 0.86 +/- 0.05 | few |
+
+- Result: much of what games show is selection. Strong play enters only the
+  endings it has checked; the search asks about all of them. Three switches, each
+  half-way between the last two columns: 0.70, 0.84, 1.13. Out: a lead with less
+  material (leaf and tree contradict each other), queens only (nothing left beside
+  `f_e_lead`), one minor each (too little), rook for a minor piece (a fixed sum,
+  `f_e_exchange` has it), five locked pairs (`f_locked`).
+- The correction tables repair none of it: they add 1 to 5% to the number in every
+  kind, for a search result is 0.98 to 1.13 times the evaluation it started from.
+- A factor by kind LEARNED during the game, counted beside the real tables: it
+  takes 0.6 to 2.3% off the error up to depth 4 outside pawn endings, and a plain
+  running sum does as well. Without the tables the error is 1.8 to 3 times as
+  large. Not built.
+- Verdict: open, no games yet. Forecast for all three +0.6 (-2 to +3.5).
+- Code: `rules/scales` f7ce9a4 (off, bench 1368262), `rules/scales-on` 7335c85.
+- To extend: before a count on game positions becomes a rule of the search, ask it
+  of positions from the search tree.
 
 ### The network in Chess960 (`UCI_Chess960`), 2026-12-24
 

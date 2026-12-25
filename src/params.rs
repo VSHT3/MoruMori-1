@@ -1102,6 +1102,7 @@ params! {
     // most 30 below alpha, tries one quiet move once the captures are used up: the
     // best by a good history. 36% of these answers are wrong, and that one move is
     // the right one in 13%; a late quiet one ply earlier is in 1 to 2%.
+    // (Not where three captures were tried before it.)
     f_l3_quiet = 0, 0, 1;
     // ... and, up to 60 below, the best quiet that attacks a dearer piece from a
     // square where nothing cheaper hits it: right in 14%, and the dearest misses.
@@ -1122,7 +1123,8 @@ params! {
     // A capture in quiescence that refutes the first move of the node before by no
     // more than 20 is asked again with a ply: 37% wrong, and the dearest of all cuts.
     f_l3_narrow_capture = 0, 0, 1;
-    // `f_t_near_hash` only where the node before did not expect the opposite:
+    // `f_t_near_hash` (and `f_t3_near_sides`) only where the node before did not
+    // expect the opposite:
     // against its expectation 56% of those answers are wrong, with it 23%.
     f_l3_near_doubt = 0, 0, 1;
     // Up to two plies from the leaves, where a cut is expected, a quiet that attacks
@@ -1182,7 +1184,7 @@ params! {
     // alpha, and 10 more for each ply it knows too little, fails without a look:
     // of 2,700 such looks (one in nine) one in 150 beat alpha.
     f_t3_known_lost = 0, 0, 1;
-    // Hopeless quiets: where the table holds a result of a ply or more on this
+    // Hopeless quiets off the principal variation: where the table holds a result of a ply or more on this
     // position, 60 more is asked. Of 3,400 quiets there that could hope for up to 60
     // above alpha 1 in 5,000 beat it by weight; at unknown nodes 1 in 55.
     f_t3_hope_known = 0, 0, 1;
@@ -1268,11 +1270,11 @@ params! {
     // three quarters. One of the two takes over in 4.5% of all visits, each of the
     // moves past the tenth in 0.1%.
     f_d3_rivals = 0, 0, 1;
-    // The first move gets half a ply more where the table's entry is four plies
+    // The first move, off the principal variation, gets half a ply more where the table's entry is four plies
     // shallower or more: two plies pay 1.4, one 1.5. (Known in public engines the
     // other way round: less depth for a node with so old an entry.)
     f_d3_old_answer = 0, 0, 1;
-    // The first move by the sum that would spare a late move depth: half a ply more
+    // The first move, off the principal variation, by the sum that would spare a late move depth: half a ply more
     // where it speaks against the move, for more depth refutes such a cut 1.8 times as
     // often for the same nodes, and to pay for it a quarter less where the sum
     // speaks for the move by more than a ply (0.55).
@@ -1333,7 +1335,7 @@ params! {
     f_m3_meets = 0, 0, 1;
     // A table of remedies, [the reply that refuted the first move][quiet]: what cut
     // and what failed after that reply was seen, wherever it was seen. It moves a
-    // late quiet by up to half a ply. (Once place and evaluation are known it tells
+    // late quiet whose history is not bad by up to half a ply. (Once place and evaluation are known it tells
     // more of a late quiet's chance than all five histories together.)
     f_m3_remedies = 0, 0, 1;
     // A pair. The history of a late quiet counts half as much again for its depth: a

@@ -2519,16 +2519,19 @@ impl Worker {
             // A real search that came this close to an answer is nearer the
             // truth than quiescence, which is wrong most often near the window.
             let nearing = f_t_near_hash() | f_t_near_wide() | f_t_near_far() | f_t_near_shallow() != 0;
+            // (`f_l3_near_doubt`: whether the node before expects the opposite.)
+            let asked = f_l3_near_doubt() != 0 && ply == self.entered;
             if f_t3_near_sides() != 0 {
                 if !pv_node && pos.halfmove < 90 && e.depth >= 1 && e.score.abs() < MATE_IN_MAX {
                     let near = if e.depth < 7 { 10 } else { 20 };
-                    if e.bound == BOUND_LOWER && e.score + near >= beta {
+                    if e.bound == BOUND_LOWER && e.score + near >= beta && !(asked && !self.hoped) {
                         return beta;
                     }
                     // (In check no evaluation says anything.)
                     if e.bound == BOUND_UPPER
                         && e.depth >= 2
                         && e.score - near <= alpha
+                        && !(asked && self.hoped)
                         && (e.depth >= 7 || e.eval == NO_SCORE || self.adjusted(pos, e.eval, self.correction(pos, ply)) < beta)
                     {
                         return alpha;
@@ -2542,8 +2545,6 @@ impl Worker {
                 } else {
                     10
                 };
-                // (`f_l3_near_doubt`: whether the node before expects the opposite.)
-                let asked = f_l3_near_doubt() != 0 && ply == self.entered;
                 if e.bound == BOUND_LOWER && e.score + near >= beta && !(asked && !self.hoped) {
                     return beta;
                 }
@@ -2712,9 +2713,16 @@ impl Worker {
                 last_quiet = mv;
                 if f_l3_quiet_proof() != 0 && score > alpha && !self.proving && !self.stopped {
                     self.proving = true;
-                    self.stack[ply + SS].number = 0;
-                    self.stack[ply + SS].spared = 0;
-                    self.stack[ply + SS].threats = Danger::new(pos).by_any;
+                    // What a search tells the next node, and quiescence does not.
+                    self.stack[ply + SS] = Stack {
+                        number: 0,
+                        spared: 0,
+                        threats: Danger::new(pos).by_any,
+                        extended: self.stack[ply + SS - 1].extended,
+                        former_pv,
+                        with_line: false,
+                        ..self.stack[ply + SS]
+                    };
                     score = -self.search(&next, -beta, -alpha, 1, ply + 1, false);
                     self.proving = false;
                 }
@@ -2934,16 +2942,15 @@ impl Worker {
             if !(f_v_restless() != 0 && beta - alpha > 1 && self.restless(pos, ply)) {
                 let asks = f_l3_narrow_capture() != 0 && beta - alpha == 1 && self.stack[ply + SS - 1].number == 1;
                 if asks {
-                    self.stack[ply + SS].static_eval = NO_SCORE;
+                    self.stack[ply + SS].mv = Move::NONE;
                 }
                 let score = self.hand_over(pos, alpha, beta, ply, cut_node);
-                let stood = self.stack[ply + SS].static_eval;
+                // (The move played last is the one that cut; none: it stood pat.)
                 narrow = asks
                     && !self.stopped
                     && (beta..=beta + 20).contains(&score)
                     && score.abs() < MATE_IN_MAX
-                    && stood != NO_SCORE
-                    && stood < beta
+                    && self.stack[ply + SS].mv.is_noisy()
                     && !pos.in_check();
                 if !narrow {
                     return score;
@@ -4435,7 +4442,7 @@ impl Worker {
                 if f_d3_tilt() != 0 {
                     spared += (new_depth - 7).clamp(-4, 4) * PLY / 8;
                 }
-                if f_d3_after_late() != 0 && !improving && two.spared >= 2 * PLY {
+                if f_d3_after_late() != 0 && !improving && two.spared >= 2 * PLY && !two.mv.is_noisy() {
                     spared += PLY / 2;
                 }
                 if let Some(e) = &last_time {

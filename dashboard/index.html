@@ -887,7 +887,7 @@ function drawRanks() {
   for(const r of boards) {
     const row = element('div','',target); row.className = 'row'
     const link = element('a',r.name,row); link.href = r.url; link.target = '_blank'; link.rel = 'noreferrer'
-    element('span',r.status==='ranked' ? `#${r.rank}` : r.status==='unlisted' ? 'Unranked' : 'Unavailable',row)
+    element('span',r.status==='ranked' ? `#${r.rank}` : r.status!=='unlisted' ? 'Unavailable' : r.elo!=null ? `rated ${r.elo}` : 'Unranked',row)
     const value = scales[r.name]
     const placement = r.ranked.length && value!=null ? '#' + number(1+r.ranked.filter(row=>row[1]>value).length) : '—'
     element('span',placement,row)

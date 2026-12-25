@@ -14,7 +14,7 @@
 import { LOOK as BODY } from './galaxy.js';
 import { ROOT } from '../search/layout.js';
 import { UNSCORED } from '../search/trace.js';
-import { clamp01, hash, program, smoothstep } from './util.js';
+import { clamp01, firstUse, hash, program, smoothstep } from './util.js';
 
 /** Everything there is to tune. Light is linear, seconds are those of the picture, widths are pixels of the screen. */
 export const LOOK = {
@@ -627,121 +627,32 @@ export function valueTint(cp, out = [0, 0, 0]) {
 /** 1..255, 128 for an even score. */
 const scoreByte = (cp) => 128 + Math.round(127 * Math.tanh(cp / LOOK.score.full));
 
-export class TreePass {
-  constructor(gl) {
-    this.gl = gl;
-    this.clock = -1; // events
-    this.pace = 1; // events per second
-    this.light = 1;
-    this.reveal = 1;
-    this.hidden = false;
-    this.tree = null;
-    this.width = 1600; // of the last picture, in CSS pixels
-    this.height = 900;
-    this.programs = {
-      lines: program(gl, standing(false), LINE_FS),
-      points: program(gl, standing(true), POINT_FS),
-      runs: program(gl, RUN_VS, LINE_FS),
-      flashes: program(gl, FLASH_VS, STAR_FS),
-      flows: program(gl, FLOW_VS, FLOW_FS),
-      glows: program(gl, GLOW_VS, STAR_FS),
-      cuts: program(gl, cutVs(false), lineFs(true)),
-      cutPoints: program(gl, cutVs(true), pointFs(true)),
-      best: program(gl, BEST_VS, LINE_FS),
-      beads: program(gl, BEAD_VS, BEAD_FS),
-      trail: program(gl, TRAIL_VS, LINE_FS),
-      bolts: program(gl, BOLT_VS, LINE_FS),
-      orb: program(gl, ORB_VS, ORB_FS),
-    };
-    const F = gl.FLOAT;
-    const B = gl.UNSIGNED_BYTE;
-    this.focusBuffer = gl.createBuffer();
-    // location, numbers, type, first word
-    this.standing = this.source(RECORD, [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6], [3, 4, F, 8], [4, 1, gl.UNSIGNED_INT, 12], [5, 4, B, 13], [6, 2, F, 14]], true);
-    const event = [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6], [3, 4, F, 8], [4, 4, B, 12]];
-    this.entered = this.source(EVENT, event);
-    this.left = this.source(EVENT, event);
-    this.best = this.source(PATH, [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6], [3, 4, F, 8], [4, 3, F, 12]]);
-    this.trail = this.source(TRAIL, [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6]]);
-    this.bolts = this.source(BOLT, [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6], [3, 2, F, 8]]);
-    this.flows = this.source(FLOW, [[0, 3, F, 0], [1, 3, F, 3], [2, 4, F, 6], [3, 3, F, 10]]);
-    this.glows = this.source(GLOW, [[0, 3, F, 0], [1, 4, F, 3], [2, 1, F, 7]]);
-    for (const [source, words, most] of [[this.flows, FLOW, MOST_FLOW], [this.glows, GLOW, MOST_GLOW]]) {
-      source.data = new Float32Array(words * most);
-      source.count = 0;
-      gl.bindBuffer(gl.ARRAY_BUFFER, source.buffer);
-      gl.bufferData(gl.ARRAY_BUFFER, source.data.byteLength, gl.DYNAMIC_DRAW);
-    }
-    this.firsts = []; // the first points, set by the scene for every picture: { node, value, lit, back }
-    this.firstEvents = new Float32Array(LOOK.firsts.most).fill(-1);
-    this.threads = []; // the threads that are drawn: { event, node, twin, length }
-    this.tint = [0, 0, 0];
-    this.arc = new Float32Array(3 * (LOOK.threads.steps + 1));
-    this.fedTint = new Float32Array(4); // the colour the orb takes from what reaches it, and how much of it
-    this.empty = gl.createVertexArray();
-    this.crowd = new Float32Array(256); // how many of each size there are at this moment
-    this.trailData = new Float32Array(TRAIL * MOST_TRAIL);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.trail.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, this.trailData.byteLength, gl.DYNAMIC_DRAW);
-    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+// What each draws: its shaders, and whose records, as lines or as points.
+const PROGRAMS = {
+  lines: [standing(false), LINE_FS, 'standing', 'lines'],
+  points: [standing(true), POINT_FS, 'standing', 'points'],
+  runs: [RUN_VS, LINE_FS, 'entered', 'lines'],
+  flashes: [FLASH_VS, STAR_FS, 'entered', 'points'],
+  flows: [FLOW_VS, FLOW_FS, 'flows', 'lines'],
+  glows: [GLOW_VS, STAR_FS, 'glows', 'points'],
+  cuts: [cutVs(false), lineFs(true), 'left', 'lines'],
+  cutPoints: [cutVs(true), pointFs(true), 'left', 'points'],
+  best: [BEST_VS, LINE_FS, 'best', 'lines'],
+  beads: [BEAD_VS, BEAD_FS, 'best', 'points'],
+  trail: [TRAIL_VS, LINE_FS, 'trail', 'lines'],
+  bolts: [BOLT_VS, LINE_FS, 'bolts', 'lines'],
+  orb: [ORB_VS, ORB_FS],
+};
+/** For `compileAhead`. */
+export const TREE_SOURCES = Object.values(PROGRAMS).map(([vs, fs]) => [vs, fs]);
 
-    this.focusNode = -1;
-    this.focusStart = -1e9;
-    this.dimFrom = 0;
-    this.dimTo = 0;
-    this.depth = new Float32Array(2);
-    this.waves = new Float32Array(6);
-    this.waveBits = new Uint32Array(2);
-  }
-
-  /** A buffer that can be drawn as lines (one record each) or as points. */
-  source(words, attributes, focus = false) {
-    const { gl } = this;
-    const buffer = gl.createBuffer();
-    const array = () => {
-      const vao = gl.createVertexArray();
-      gl.bindVertexArray(vao);
-      for (const [location] of attributes) gl.enableVertexAttribArray(location);
-      if (focus) gl.enableVertexAttribArray(7);
-      return vao;
-    };
-    const source = { buffer, words, attributes, focus, lines: array(), points: array() };
-    gl.bindVertexArray(source.lines);
-    for (const [location] of attributes) gl.vertexAttribDivisor(location, 1);
-    if (focus) gl.vertexAttribDivisor(7, 1);
-    this.aim(source, source.lines, 0);
-    this.aim(source, source.points, 0);
-    gl.bindVertexArray(null);
-    return source;
-  }
-
-  /** Lets the attributes start with record `first`. */
-  aim({ buffer, words, attributes, focus }, vao, first) {
-    const { gl } = this;
-    gl.bindVertexArray(vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    for (let i = 0; i < attributes.length; i++) {
-      const a = attributes[i];
-      const offset = 4 * (first * words + a[3]);
-      if (a[2] === gl.UNSIGNED_INT) gl.vertexAttribIPointer(a[0], a[1], a[2], 4 * words, offset);
-      else gl.vertexAttribPointer(a[0], a[1], a[2], a[2] === gl.UNSIGNED_BYTE, 4 * words, offset);
-    }
-    if (!focus) return;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.focusBuffer);
-    gl.vertexAttribPointer(7, 2, gl.UNSIGNED_BYTE, true, 4, 4 * first);
-  }
-
-  // ---- What is shown ----
-
-  setTree(tree, layout) {
-    const { gl } = this;
+/** What TreePass draws of a tree, as numbers: it needs no graphics, so that a worker can do it. */
+export class TreeData {
+  constructor(tree, layout) {
     const { count, parent, iterations } = tree;
     this.tree = tree;
     this.layout = layout;
     this.events = tree.trace.parent.length;
-    this.focusNode = -1;
-    this.focusStart = -1e9;
-    this.dimFrom = this.dimTo = 0;
 
     const { position } = layout;
     const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
@@ -762,11 +673,6 @@ export class TreePass {
     this.loadBolts();
     this.chooseBacks();
     this.chooseThreads();
-    gl.bindVertexArray(null);
-    gl.bindBuffer(gl.ARRAY_BUFFER, null);
-
-    this.stamp = new Uint32Array(count); // the picture for which a node was last put into the trail
-    this.pictures = 0;
   }
 
   /** For every event, how many events before it the ones above it were entered. */
@@ -788,7 +694,7 @@ export class TreePass {
   }
 
   loadStanding(gaps) {
-    const { gl, tree, layout, events } = this;
+    const { tree, layout, events } = this;
     const { count, parent, first, closed, score, value, outcome, node, iterations } = tree;
     const { position, size, way } = layout;
     const seen = new Uint32Array(count);
@@ -835,15 +741,11 @@ export class TreePass {
       floats[o + 14] = way[parent[n]];
       floats[o + 15] = way[n];
     }
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.standing.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, floats, gl.STATIC_DRAW);
-    this.focusBytes = new Uint8Array(4 * lines); // before, after
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.focusBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, this.focusBytes, gl.DYNAMIC_DRAW);
+    this.standing = { floats };
   }
 
   loadEvents(gaps) {
-    const { gl, tree, layout, events } = this;
+    const { tree, layout, events } = this;
     const { parent, node, trace } = tree;
     const { position, size } = layout;
     const { parent: above, left, score, value, outcome } = trace;
@@ -860,7 +762,7 @@ export class TreePass {
 
     const floats = new Float32Array(EVENT * events);
     const bytes = new Uint8Array(floats.buffer);
-    const load = (source, order, time) => {
+    const load = (order, time) => {
       let at = 0;
       const times = new Float32Array(order.length);
       const sizes = new Uint8Array(order.length);
@@ -887,14 +789,11 @@ export class TreePass {
         sizes[at] = bytes[c];
         times[at++] = time[e];
       }
-      gl.bindBuffer(gl.ARRAY_BUFFER, source.buffer);
-      gl.bufferData(gl.ARRAY_BUFFER, floats, gl.STATIC_DRAW, 0, EVENT * at);
-      source.times = times.subarray(0, at);
-      source.sizes = sizes.subarray(0, at);
+      return { floats: floats.slice(0, EVENT * at), times: times.slice(0, at), sizes: sizes.slice(0, at) };
     };
 
     const all = Uint32Array.from({ length: events }, (_, e) => e);
-    load(this.entered, all, all);
+    this.entered = load(all, all);
     // Refuted ones in the order in which they were left.
     const starts = new Uint32Array(events + 2);
     let refuted = 0;
@@ -906,11 +805,11 @@ export class TreePass {
     for (let i = 0; i <= events; i++) starts[i + 1] += starts[i];
     const order = new Uint32Array(refuted);
     for (let e = 0; e < events; e++) if (outcome[e] === 1) order[starts[left[e]]++] = e;
-    load(this.left, order, left);
+    this.left = load(order, left);
   }
 
   loadBest(iterations, parent) {
-    const { gl, layout } = this;
+    const { layout } = this;
     const { position, way } = layout;
     const steps = iterations.reduce((sum, { path }) => sum + Math.max(0, path.length - 1), 0);
     const floats = new Float32Array(PATH * Math.max(1, steps));
@@ -953,8 +852,7 @@ export class TreePass {
       }
       this.firstStep[i + 1] = at;
     });
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.best.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, floats, gl.STATIC_DRAW);
+    this.best = { floats };
   }
 
   /**
@@ -962,7 +860,7 @@ export class TreePass {
    * for every later visit to a strong branch, as deep as that visit goes at once.
    */
   loadBolts() {
-    const { gl, tree, layout, events } = this;
+    const { tree, layout, events } = this;
     const { parent, below, node, first, iterations, trace } = tree;
     const { position, size } = layout;
     const least = Math.max(8, LOOK.bolts.least * below[0]);
@@ -983,7 +881,7 @@ export class TreePass {
     bolts.sort((a, b) => a.time - b.time);
     const steps = bolts.reduce((sum, { path }) => sum + path.length - 1, 0);
     const floats = new Float32Array(BOLT * Math.max(1, steps));
-    const { bolts: source } = this;
+    const source = {};
     source.times = Float32Array.from(bolts, ({ time }) => time);
     source.sizes = Uint8Array.from(bolts, ({ size: s }) => Math.round(255 * s));
     source.first = new Uint32Array(bolts.length + 1);
@@ -1011,8 +909,7 @@ export class TreePass {
       }
       source.first[i + 1] = at;
     });
-    gl.bindBuffer(gl.ARRAY_BUFFER, source.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, floats, gl.STATIC_DRAW);
+    this.bolts = { ...source, floats };
   }
 
   /**
@@ -1057,6 +954,145 @@ export class TreePass {
       if (!best || length > best.length) best = { event, node, twin, length };
     }
     take();
+  }
+}
+
+export class TreePass {
+  constructor(gl) {
+    this.gl = gl;
+    this.clock = -1; // events
+    this.pace = 1; // events per second
+    this.light = 1;
+    this.reveal = 1;
+    this.hidden = false;
+    this.tree = null;
+    this.width = 1600; // of the last picture, in CSS pixels
+    this.height = 900;
+    this.programs = Object.fromEntries(Object.entries(PROGRAMS).map(([name, [vs, fs]]) => [name, program(gl, vs, fs)]));
+    const F = gl.FLOAT;
+    const B = gl.UNSIGNED_BYTE;
+    this.focusBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.focusBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, 4, gl.DYNAMIC_DRAW);
+    // location, numbers, type, first word
+    this.standing = this.source(RECORD, [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6], [3, 4, F, 8], [4, 1, gl.UNSIGNED_INT, 12], [5, 4, B, 13], [6, 2, F, 14]], true);
+    const event = [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6], [3, 4, F, 8], [4, 4, B, 12]];
+    this.entered = this.source(EVENT, event);
+    this.left = this.source(EVENT, event);
+    this.best = this.source(PATH, [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6], [3, 4, F, 8], [4, 3, F, 12]]);
+    this.trail = this.source(TRAIL, [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6]]);
+    this.bolts = this.source(BOLT, [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6], [3, 2, F, 8]]);
+    this.flows = this.source(FLOW, [[0, 3, F, 0], [1, 3, F, 3], [2, 4, F, 6], [3, 3, F, 10]]);
+    this.glows = this.source(GLOW, [[0, 3, F, 0], [1, 4, F, 3], [2, 1, F, 7]]);
+    for (const [source, words, most] of [[this.flows, FLOW, MOST_FLOW], [this.glows, GLOW, MOST_GLOW]]) {
+      source.data = new Float32Array(words * most);
+      source.count = 0;
+      gl.bindBuffer(gl.ARRAY_BUFFER, source.buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, source.data.byteLength, gl.DYNAMIC_DRAW);
+    }
+    this.firsts = []; // the first points, set by the scene for every picture: { node, value, lit, back }
+    this.firstEvents = new Float32Array(LOOK.firsts.most).fill(-1);
+    this.threads = []; // the threads that are drawn: { event, node, twin, length }
+    this.tint = [0, 0, 0];
+    this.arc = new Float32Array(3 * (LOOK.threads.steps + 1));
+    this.fedTint = new Float32Array(4); // the colour the orb takes from what reaches it, and how much of it
+    this.empty = gl.createVertexArray();
+    this.crowd = new Float32Array(256); // how many of each size there are at this moment
+    this.trailData = new Float32Array(TRAIL * MOST_TRAIL);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.trail.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, this.trailData.byteLength, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+
+    this.focusNode = -1;
+    this.focusStart = -1e9;
+    this.dimFrom = 0;
+    this.dimTo = 0;
+    this.depth = new Float32Array(2);
+    this.waves = new Float32Array(6);
+    this.waveBits = new Uint32Array(2);
+  }
+
+  /** A buffer that can be drawn as lines (one record each) or as points. */
+  source(words, attributes, focus = false) {
+    const { gl } = this;
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, 4 * words, gl.STATIC_DRAW); // one empty record, for firstUses
+    const array = () => {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      for (const [location] of attributes) gl.enableVertexAttribArray(location);
+      if (focus) gl.enableVertexAttribArray(7);
+      return vao;
+    };
+    const source = { buffer, words, attributes, focus, lines: array(), points: array() };
+    gl.bindVertexArray(source.lines);
+    for (const [location] of attributes) gl.vertexAttribDivisor(location, 1);
+    if (focus) gl.vertexAttribDivisor(7, 1);
+    this.aim(source, source.lines, 0);
+    this.aim(source, source.points, 0);
+    gl.bindVertexArray(null);
+    return source;
+  }
+
+  /**
+   * One step for each program: it draws nothing with it. Some graphics drivers
+   * build a program only when it is first used, which takes them longer than a frame.
+   */
+  firstUses() {
+    const { gl } = this;
+    return Object.entries(PROGRAMS).map(([name, [, , source, kind]]) => () => {
+      firstUse(gl, this.programs[name].program, source ? this[source][kind] : this.empty, kind === 'points' ? gl.POINTS : gl.TRIANGLE_STRIP, kind === 'lines');
+    });
+  }
+
+  /** Lets the attributes start with record `first`. */
+  aim({ buffer, words, attributes, focus }, vao, first) {
+    const { gl } = this;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    for (let i = 0; i < attributes.length; i++) {
+      const a = attributes[i];
+      const offset = 4 * (first * words + a[3]);
+      if (a[2] === gl.UNSIGNED_INT) gl.vertexAttribIPointer(a[0], a[1], a[2], 4 * words, offset);
+      else gl.vertexAttribPointer(a[0], a[1], a[2], a[2] === gl.UNSIGNED_BYTE, 4 * words, offset);
+    }
+    if (!focus) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.focusBuffer);
+    gl.vertexAttribPointer(7, 2, gl.UNSIGNED_BYTE, true, 4, 4 * first);
+  }
+
+  // ---- What is shown ----
+
+  /** `data`: what TreeData has worked out from both; that may have happened in a worker. */
+  setTree(tree, layout, data = new TreeData(tree, layout)) {
+    for (const part of this.setTreeInParts(tree, layout, data)) part();
+  }
+
+  /** The same as a list of steps, for a frame each. */
+  setTreeInParts(tree, layout, data) {
+    const { gl } = this;
+    const load = (buffer, numbers, use = gl.STATIC_DRAW) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, numbers, use);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    };
+    const parts = ['standing', 'entered', 'left', 'best', 'bolts'].map((name) => () => {
+      const { floats, ...more } = data[name];
+      load(this[name].buffer, floats);
+      Object.assign(this[name], more);
+    });
+    return [() => (this.tree = null), ...parts, () => {
+      const { events, box, size, order, rank, appears, found, firstStep, levels, threads } = data;
+      Object.assign(this, { tree, layout, events, box, size, order, rank, appears, found, firstStep, levels, threads });
+      this.focusNode = -1;
+      this.focusStart = -1e9;
+      this.dimFrom = this.dimTo = 0;
+      this.focusBytes = new Uint8Array(4 * (tree.count - 1)); // before, after
+      load(this.focusBuffer, this.focusBytes, gl.DYNAMIC_DRAW);
+      this.stamp = new Uint32Array(tree.count); // the picture for which a node was last put into the trail
+      this.pictures = 0;
+    }];
   }
 
   /** Where the network opens at a node: its place, that of the node before, and the way the branch takes. */

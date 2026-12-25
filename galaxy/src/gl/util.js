@@ -76,6 +76,19 @@ export function program(gl, vs, fs, kept = null) {
   return { program: linked, uniforms };
 }
 
+/**
+ * Uses a program for the first time, for a draw of which nothing is seen: all
+ * its uniforms are still 0. The target and the blending have to be the real
+ * ones, since drivers build it anew for others.
+ */
+export function firstUse(gl, handle, vao, mode, isInstanced = false) {
+  gl.useProgram(handle);
+  gl.bindVertexArray(vao);
+  if (isInstanced) gl.drawArraysInstanced(mode, 0, 4, 1);
+  else gl.drawArrays(mode, 0, mode === gl.POINTS ? 1 : 4);
+  gl.bindVertexArray(null);
+}
+
 /** A texture that can be drawn into: { texture, framebuffer, width, height }. */
 export function target(gl, format, width, height, filter = gl.LINEAR) {
   const texture = gl.createTexture();

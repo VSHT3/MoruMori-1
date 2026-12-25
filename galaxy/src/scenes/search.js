@@ -4,19 +4,19 @@
 // the number of positions it has entered.
 
 import { Camera, Director, cross, dot, fit, length, normalize, quintic, sub } from '../camera.js';
-import { SeedPass } from '../gl/seed.js';
-import { TreePass, valueTint } from '../gl/tree.js';
-import { hash } from '../gl/util.js';
+import { SEED_SOURCES, SeedPass } from '../gl/seed.js';
+import { TREE_SOURCES, TreePass, valueTint } from '../gl/tree.js';
+import { compileAhead, hash } from '../gl/util.js';
 import { evaluate, signal } from '../net.js';
 import { BOARD, SCORE, nodeIds, placeNodes } from '../scene.js';
 import { SearchEngine } from '../search/engine.js';
-import { ROOT, layoutTree } from '../search/layout.js';
-import { FLAG, OUTCOME, mergeTrace, parseTrace } from '../search/trace.js';
-import { findTwins } from '../search/twins.js';
+import { lay } from '../search/lay.js';
+import { ROOT } from '../search/layout.js';
+import { FLAG, OUTCOME, parseTrace } from '../search/trace.js';
 import { SIDES, number, signed, squareName } from '../ui.js';
 import { Flights, curve, even } from './flight.js';
-import { NumberPass } from './numbers.js';
-import { SearchBoard, seatFor } from './search-board.js';
+import { NUMBER_SOURCES, NumberPass } from './numbers.js';
+import { SEARCH_BOARD_SOURCES, SearchBoard, seatFor } from './search-board.js';
 
 /** What a button on the page may say. */
 export const SEARCH_LABEL = 'Search this position';
@@ -142,6 +142,7 @@ const clamp = (x, low, high) => Math.min(high, Math.max(low, x));
 const mix = (a, b, k) => a + (b - a) * k;
 const ramp = ([from, to], x) => quintic((x - from) / (to - from));
 const thousands = (n) => n.toLocaleString('en-US');
+const nextFrame = () => new Promise((done) => requestAnimationFrame(() => done()));
 
 // ---- Poses: a place to look at, two angles, the logarithm of the distance, the lens ----
 
@@ -429,16 +430,23 @@ export class SearchScene {
     }
     this.#network = newest;
     if (!this.#film) {
+      await nextFrame();
       // The weights are views into the file as it came.
       this.#engine = new SearchEngine(newest.net.kingBuckets.buffer);
       if (this.#app.position.toFen() !== this.#example.fen) await this.#engine.ready;
     }
+    // Everything from here on in pieces of less than a frame: the network is still on show.
+    // Two programs at a time: all together would keep the graphics process from showing any frame.
+    const sources = [...TREE_SOURCES, ...SEED_SOURCES, ...NUMBER_SOURCES, ...SEARCH_BOARD_SOURCES];
+    for (let i = 0; i < sources.length; i += 2) await compileAhead(galaxy.gl, sources.slice(i, i + 2));
     this.#picture = new TreePass(galaxy.gl);
     this.#picture.hidden = true;
     galaxy.addPass(this.#picture, { light: true });
+    await nextFrame();
     this.#seeds = new SeedPass(galaxy.gl);
     this.#seeds.setNet(newest.net, newest.layout, newest.links);
     galaxy.addPass(this.#seeds, { light: true });
+    await nextFrame();
     this.#numbers = new NumberPass(galaxy.gl);
     galaxy.addPass(this.#numbers, { light: true });
     this.#small = new SearchBoard(this.#app.board, galaxy.gl);
@@ -447,10 +455,27 @@ export class SearchScene {
       this.#trace = this.#example;
       this.#root = this.#app.Position.fromFen(this.#trace.fen);
       this.#places = new Map([[0, { position: this.#root, move: null, before: null }]]);
-      for (const work of this.#workOn(this.#trace)) work();
+      for (const work of this.#workOn(this.#trace, await lay(this.#trace))) while (!this.#workAt(work));
       this.#makeFlightReady();
-    }
+    } else await this.#useAll();
     onProgress(1);
+  }
+
+  /** Uses every program once, unseen, one for each frame: later that would hold up the picture. */
+  async #useAll() {
+    const { galaxy, position } = this.#app;
+    const { net, scale } = this.#network;
+    await nextFrame();
+    this.#seeds.setSignal(0, signal(net, position, evaluate(net, position), scale));
+    const uses = [this.#picture, this.#seeds, this.#numbers].flatMap((pass) => pass.firstUses().map((use) => [() => galaxy.scene, use]));
+    uses.push(...this.#small.firstUses().map((use) => [() => galaxy.smooth ?? galaxy.scene, use]));
+    for (const [target, use] of uses) {
+      await nextFrame();
+      // Whatever is there is drawn over before it is shown.
+      galaxy.bind(target());
+      galaxy.addLight();
+      use();
+    }
   }
 
   /** For the film: resolves when nothing is owed any more, for the present shape of the picture. */
@@ -541,21 +566,29 @@ export class SearchScene {
       if (request !== this.#request) return;
     }
     this.#trace = trace;
-    this.#work = [...this.#workOn(trace), () => this.#begin()];
+    const laid = trace === this.#laid?.trace ? null : await lay(trace);
+    if (request !== this.#request) return;
+    this.#work = [...this.#workOn(trace, laid), () => this.#begin()];
   }
 
-  /** What there is to do before a search can be shown, in parts for one frame each. */
-  #workOn(trace) {
-    const lay = [
-      () => (this.#tree = mergeTrace(trace)),
-      () => (this.#layout = layoutTree(this.#tree)),
-      () => (this.#tree.twins = findTwins(this.#tree)),
+  /** What there is to do before a search can be shown, in parts for one frame each: functions, or generators for several frames. `laid` as from lay(), or null if the picture has it. */
+  #workOn(trace, laid) {
+    const parts = laid ? [
       () => {
-        this.#picture.setTree(this.#tree, this.#layout);
+        this.#tree = laid.tree;
+        this.#layout = laid.layout;
         this.#laid = { fen: this.#root.toFen(), trace };
       },
-    ];
-    return [...(trace === this.#laid?.trace ? [] : lay), () => this.#plan(), ...PLAN.runs.map((_, k) => () => this.#askNetwork(k))];
+      ...this.#picture.setTreeInParts(laid.tree, laid.layout, laid.data),
+    ] : [];
+    return [...parts, () => this.#plan(), this.#grow(), () => this.#chooseSides(), ...PLAN.runs.map((_, k) => () => this.#askNetwork(k)), () => this.#planFlight()];
+  }
+
+  /** Does one part of it; true when it is done. */
+  #workAt(work) {
+    if (typeof work !== 'function') return work.next().done;
+    work();
+    return true;
   }
 
   /** Reads from the tree what the timetable and the camera need. */
@@ -576,12 +609,14 @@ export class SearchScene {
     const starts = iterations.slice(1).map(({ from }) => from);
     this.#table = timetable(events, this.#tries.map((node) => first[node]), starts, this.#changes.map(({ event }) => event));
 
-    this.#grow();
-    this.#chooseSides();
     this.#searched = { slot: -1, node: 0 };
+  }
+
+  /** Has the flight worked out. */
+  #planFlight() {
     if (this.#calm) return;
-    const { count: nodes, below } = this.#tree;
-    this.#flights = new Flights({ count: nodes, parent, below, position: this.#layout.position, line: this.#bestLine() });
+    const { count, parent, below } = this.#tree;
+    this.#flights = new Flights({ count, parent, below, position: this.#layout.position, line: this.#bestLine() });
   }
 
   /** Each number stands on the side of its branch where the other ones are farther away, as seen at first. */
@@ -678,7 +713,7 @@ export class SearchScene {
    * by. Of a large tree a few single nodes may stand outside; one that has
    * counted once stays, so what has to be in the picture only grows.
    */
-  #grow() {
+  *#grow() {
     const { count, first } = this.#tree;
     const { position } = this.#layout;
     const { end, clock } = this.#table;
@@ -686,7 +721,10 @@ export class SearchScene {
     const bins = 128;
     const [part, many] = VIEW.outside;
     const { below } = this.#tree;
-    const sides = OUTWARDS.map((way) => {
+    const portion = 9000; // nodes for one frame
+    const sides = [];
+    for (const [i, way] of OUTWARDS.entries()) {
+      if (i % 5 === 4) yield;
       let low = Infinity;
       let high = -Infinity;
       for (let node = 0; node < count; node++) {
@@ -694,8 +732,8 @@ export class SearchScene {
         if (far < low) low = far;
         if (far > high) high = far;
       }
-      return { way, low, scale: (bins - 1) / Math.max(high - low, 1e-6), counts: new Uint32Array(bins), nodes: new Uint32Array(bins), held: 0, most: -1 };
-    });
+      sides.push({ way, low, scale: (bins - 1) / Math.max(high - low, 1e-6), counts: new Uint32Array(bins), nodes: new Uint32Array(bins), held: 0, most: -1 });
+    }
     const inside = new Set(this.#bestLine());
     for (let node = 1; node < count; node++) if (below[node] >= VIEW.limb * count) inside.add(node);
     this.#grown = [];
@@ -703,6 +741,7 @@ export class SearchScene {
     for (let i = 0; i <= Math.ceil(end / step); i++) {
       const until = clock(Math.min(end, i * step + ahead));
       for (; node < count && first[node] <= until; node++) {
+        if (node % portion === portion - 1) yield;
         for (const side of sides) {
           const { way, low, scale, counts, nodes } = side;
           const bin = Math.floor((way[0] * position[3 * node] + way[1] * position[3 * node + 1] + way[2] * position[3 * node + 2] - low) * scale);
@@ -842,7 +881,7 @@ export class SearchScene {
   update(time) {
     this.#time = time;
     if (this.#phase === 'fold') this.#fold(time);
-    if (this.#phase === 'wait') this.#work.shift()?.();
+    if (this.#phase === 'wait' && this.#work.length && this.#workAt(this.#work[0])) this.#work.shift();
     if (this.#phase === 'run') this.#run(time);
     if (this.#phase === 'leave') this.#depart(time);
     else if (this.#phase !== 'off') this.#kindle(time);

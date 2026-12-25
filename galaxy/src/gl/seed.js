@@ -7,7 +7,7 @@
 
 import { SCORE, edgeBlocks, edgeEnds, nodeIds, placeNodes } from '../scene.js';
 import { LOOK as BODY } from './galaxy.js';
-import { clamp01, hash, program, smoothstep } from './util.js';
+import { clamp01, firstUse, hash, program, smoothstep } from './util.js';
 
 /** Light is linear, widths and radii are pixels of the screen where nothing else is said. */
 export const LOOK = {
@@ -202,6 +202,9 @@ const unit = (v) => {
 };
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
+/** For `compileAhead`. */
+export const SEED_SOURCES = [[LINE_VS, LINE_FS], [NODE_VS, NODE_FS], [SUN_VS, SUN_FS]];
+
 export class SeedPass {
   /** `galaxy.addPass(pass, { light: true })`. */
   constructor(gl) {
@@ -347,6 +350,17 @@ export class SeedPass {
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     return { vao, buffer, count: data.length / stride };
+  }
+
+  /** One step for each program, as in tree.js; after the first signal. */
+  firstUses() {
+    const { gl } = this;
+    const [{ lines, nodes }] = this.signals.values();
+    return [
+      () => firstUse(gl, this.lines.program, lines.vao, gl.TRIANGLE_STRIP, true),
+      () => firstUse(gl, this.nodes.program, nodes.vao, gl.TRIANGLE_STRIP, true),
+      () => firstUse(gl, this.suns.program, this.empty, gl.TRIANGLE_STRIP),
+    ];
   }
 
   forget(i) {

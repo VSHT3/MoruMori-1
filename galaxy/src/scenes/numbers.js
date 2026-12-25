@@ -1,7 +1,7 @@
 // Small numbers that stand beside points of the scene. They are part of the
 // picture, so that the film has them too, and as sharp as the page's own text.
 
-import { program } from '../gl/util.js';
+import { firstUse, program } from '../gl/util.js';
 
 const FONT = '"Martian Mono", ui-monospace, monospace';
 const WEIGHT = 400;
@@ -35,6 +35,9 @@ void main() {
   color = vec4(uColour * texture(uText, vec2(vAt.x, 1.0 - vAt.y)).a, 0.0);
 }`;
 
+/** For `compileAhead`. */
+export const NUMBER_SOURCES = [[VS, FS]];
+
 export class NumberPass {
   /** What is there: [{ text, at (a place in the scene), size, beside (to the right, or if negative to the left of it) and above, all in CSS pixels, colour (linear), light 0..1 }]. */
   shown = [];
@@ -48,6 +51,11 @@ export class NumberPass {
     this.#gl = gl;
     this.#program = program(gl, VS, FS);
     this.#nothing = gl.createVertexArray();
+  }
+
+  /** One step for the program, as in tree.js. */
+  firstUses() {
+    return [() => firstUse(this.#gl, this.#program.program, this.#nothing, this.#gl.TRIANGLE_STRIP)];
   }
 
   #paint(text, size) {

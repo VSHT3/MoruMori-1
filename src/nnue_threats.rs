@@ -635,6 +635,12 @@ impl Accumulators {
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
         let mut l1 = sparse::Input::new();
         let from = [WHITE, BLACK].map(|persp| self.computed_from(net, pos, ply, persp));
+        #[cfg(feature = "judge-lab")]
+        for persp in [WHITE, BLACK] {
+            if from[persp] < ply {
+                crate::judge_lab::lab().based(from[persp], persp);
+            }
+        }
         if from[0] == from[1] && from[0] < ply {
             count!(VIEWS, 2);
             for i in from[0] + 1..ply {

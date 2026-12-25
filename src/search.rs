@@ -354,6 +354,10 @@ struct Stack {
     history: i32,
     /// The quiet hash move of this node, for `f_o_unplayed`.
     wanted: Move,
+    /// What the network said here, `NO_SCORE` if nothing did.
+    raw: i32,
+    /// `leap_index` of the move made at this ply (`f_j_guess`).
+    leap: usize,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -372,7 +376,32 @@ const EMPTY_STACK: Stack = Stack {
     pawns: 0,
     history: 0,
     wanted: Move::NONE,
+    raw: NO_SCORE,
+    leap: LEAPS,
 };
+
+/// Kinds of moves `Leap` tells apart; as an index, no such move.
+const LEAPS: usize = 12 * 64 * 8;
+const LEAP_GRAIN: i32 = 16;
+
+/// How the network's evaluation changes with one kind of move, for its mover,
+/// and how far a guess made from that misses on average (1/16 centipawn).
+#[derive(Clone, Copy)]
+struct Leap {
+    change: i16,
+    miss: i16,
+}
+
+fn new_leaps() -> Vec<Leap> {
+    let worth = |victim| if victim < 6 { SEE_VALUE[victim] } else { 0 };
+    (0..LEAPS).map(|i| Leap { change: (worth(i % 8) * LEAP_GRAIN) as i16, miss: (60 * LEAP_GRAIN) as i16 }).collect()
+}
+
+/// Piece, square and what it takes.
+#[inline(always)]
+fn leap_index(pos: &Position, mv: Move) -> usize {
+    (pos.piece_on(mv.from()) * 64 + mv.to()) * 8 + victim(pos, mv)
+}
 
 pub struct SearchResult {
     pub best: Move,
@@ -484,6 +513,8 @@ pub struct Worker {
     root_pv: Vec<Move>,
     /// The positions on the line of the last finished iteration, by ply.
     line: Vec<u64>,
+    /// What moves change in the evaluation, by piece, square and capture.
+    leaps: Vec<Leap>,
     /// Root moves left out: those that `searchmoves` does not name, and those
     /// of the better lines while a further one is searched. The root is then
     /// searched as if they did not exist, and tells the hash table and the
@@ -1642,6 +1673,7 @@ impl Worker {
             node_time: 0,
             check_spent: false,
             told: vec![0; TOLD],
+            leaps: new_leaps(),
         }
     }
 
@@ -1653,6 +1685,9 @@ impl Worker {
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
         self.told.fill(0);
+        if f_j_guess() != 0 {
+            self.leaps = new_leaps();
+        }
         self.looks = Looks::new();
         self.plan = [[0; 64]; 2];
         self.swing_level = SWING_LEVEL << 16;
@@ -1700,6 +1735,29 @@ impl Worker {
         if let Some(value) = eval::mating_a_lone_king(pos) {
             return value;
         }
+        #[cfg(feature = "judge-lab")]
+        {
+            use crate::judge_lab::{Phase, lab};
+            if lab().phase != Phase::Off {
+                let kind = std::mem::replace(&mut lab().kind, 9);
+                if lab().phase == Phase::Replay {
+                    let at = lab().at;
+                    lab().at += 1;
+                    if lab().skip[at] == 0 {
+                        std::hint::black_box(self.evaluate_now(pos, ply));
+                    }
+                    return lab().tape[at] as i32;
+                }
+                let raw = self.evaluate_now(pos, ply);
+                lab().evaluated(pos, ply, raw, kind);
+                return raw;
+            }
+        }
+        self.evaluate_now(pos, ply)
+    }
+
+    #[inline(always)]
+    fn evaluate_now(&mut self, pos: &Position, ply: usize) -> i32 {
         match nnue::network() {
             Some(net) => {
                 let mut value = self.nnue.evaluate(net, pos, ply);
@@ -2110,22 +2168,140 @@ impl Worker {
         Some(entry)
     }
 
-    /// Static evaluation of `next`, reached by the move just played at `ply`
-    /// and not in check, for the side that moved, with what the hash table
-    /// holds on it. The raw evaluation stays in the table for the search of
-    /// that position to find.
+    /// What the network would say of the position at `ply`, for the side to
+    /// move, guessed from what it said of the one before, and how far off that
+    /// may be. A wrong cut costs more the deeper it is and saves the same, so
+    /// more is asked there. Only for a position the hash table does not hold.
     #[inline(always)]
-    fn evaluate_after(&mut self, next: &Position, ply: usize) -> (i32, Option<TTEntry>) {
-        let entry = self.probe(next, ply + 1);
+    fn guess(&self, pos: &Position, ply: usize, depth: i32) -> Option<(i32, i32)> {
+        let before = &self.stack[ply + SS - 1];
+        if before.raw == NO_SCORE || before.leap >= LEAPS || pos.pieces[PAWN] == 0 {
+            return None;
+        }
+        let leap = self.leaps[before.leap];
+        let errors = j_errors() + j_deeper() * (depth - 1).clamp(0, 8);
+        Some((-(before.raw + leap.change as i32 / LEAP_GRAIN), leap.miss as i32 * errors / (16 * LEAP_GRAIN) + j_room()))
+    }
+
+    /// The network said `raw` at `ply`: learn from it to guess better.
+    #[inline(always)]
+    fn learn_leap(&mut self, ply: usize, raw: i32) {
+        if f_j_guess() == 0 || ply == 0 {
+            return;
+        }
+        let before = &self.stack[ply + SS - 1];
+        if before.raw == NO_SCORE || before.leap >= LEAPS {
+            return;
+        }
+        let leap = &mut self.leaps[before.leap];
+        let off = ((-raw - before.raw) * LEAP_GRAIN - leap.change as i32).clamp(-300 * LEAP_GRAIN, 300 * LEAP_GRAIN);
+        leap.miss += ((off.abs() - leap.miss as i32) / 16) as i16;
+        leap.change += (off / 16) as i16;
+    }
+
+    /// Whether `pos`, at `ply` and to be searched to `depth`, will be cut by
+    /// reverse futility whatever the network says, and its guessed evaluation
+    /// as `adjusted` gives it.
+    #[inline(always)]
+    fn surely_ahead(&self, pos: &Position, beta: i32, depth: i32, ply: usize) -> Option<i32> {
+        let (raw, room) = self.guess(pos, ply, depth)?;
+        // Most fail here, before the corrections are read.
+        let least = rfp_margin() * depth + rfp_curve() * depth * depth / 16 - rfp_better() - rfp_swing();
+        if raw - room < beta || raw - room + 64 < beta + least || depth > prune_depth() + 1 || beta.abs() >= MATE_IN_MAX {
+            return None;
+        }
+        let correction = self.correction(pos, ply);
+        let own = self.adjusted(pos, raw, correction);
+        // All is reckoned as if the guess were too high by all it may be: a
+        // lower evaluation is also no better than two plies before.
+        let low = own - room;
+        let (previous, two, four) = (&self.stack[ply + SS - 1], self.stack[ply + SS - 2].static_eval, self.stack[ply + SS - 4].static_eval);
+        let swing = if previous.static_eval == NO_SCORE { 0 } else { low + previous.static_eval };
+        let before = if two != NO_SCORE { two } else { four };
+        let trend = if before == NO_SCORE { 1 } else { low - before };
+        let margin = rfp_margin() * depth + rfp_curve() * depth * depth / 16
+            - rfp_better() * (trend > 0) as i32
+            - rfp_swing() * (swing > 0) as i32
+            + rfp_doubt() * correction.abs() / 64
+            + f_x_terms() * (rfp_men() * men(pos) * depth / 64 - rfp_trend() * (trend.clamp(-128, 128) - RISE) / 128 - rfp_place() * place(previous.number) / 8);
+        let lead = low - lean(swing, trend) - beta;
+        if lead < margin.max(depth * 4) || own >= MATE_IN_MAX || f_d_only_king() != 0 && only_king_moves(pos) {
+            return None;
+        }
+        let hung = rfp_hung() * f_x_terms();
+        if lead < margin + 2 * hung && lead < margin + hung * Danger::new(pos).threatened.count_ones().min(2) as i32 {
+            return None;
+        }
+        Some(own)
+    }
+
+    /// A quiet move after which the evaluation swung towards the mover was
+    /// probably a good one, whatever the search later says. `pos` is the
+    /// position after it, at `ply`; above zero, `swing` speaks against it.
+    #[inline(always)]
+    fn teach_swing(&mut self, pos: &Position, swing: i32, ply: usize) {
+        let previous = &self.stack[ply + SS - 1];
+        if previous.mv.is_none() || previous.mv.is_noisy() {
+            return;
+        }
+        let level = if f_r2_swing_level() != 0 { self.swing_level >> 16 } else { 60 * f_x_swing() };
+        let bonus = (hist_swing() * (level - swing)).clamp(-1200, 1200);
+        // The level follows the swings: all lessons together add up to no more
+        // than it has moved.
+        if f_r2_swing_level() != 0 {
+            self.swing_level -= bonus;
+        }
+        let bonus = if f_x_surprise() != 0 { by_surprise(bonus, previous.history) } else { bonus };
+        learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+    }
+
+    /// Lab: how far above the bar the node truly lies that a guess, `own`,
+    /// cuts; a sample of such nodes goes to a deeper judge.
+    #[cfg(feature = "judge-lab")]
+    fn watch(&mut self, pos: &Position, beta: i32, mut depth: i32, own: i32, ply: usize) {
+        let raw = self.evaluate_now(pos, ply);
+        let correction = self.correction(pos, ply);
+        let truth = self.adjusted(pos, raw, correction);
+        let (previous, two, four) = (&self.stack[ply + SS - 1], self.stack[ply + SS - 2].static_eval, self.stack[ply + SS - 4].static_eval);
+        let swing = if previous.static_eval == NO_SCORE { 0 } else { truth + previous.static_eval };
+        let before = if two != NO_SCORE { two } else { four };
+        let trend = if before == NO_SCORE { 1 } else { truth - before };
+        let used = truth - lean(swing, trend);
+        if previous.spared >= again_back() && swing <= 0 {
+            depth += 1;
+        } else if previous.spared >= PLY && depth >= 2 && swing > again_drop() {
+            depth -= 1;
+        }
+        let margin = rfp_margin() * depth + rfp_curve() * depth * depth / 16
+            - rfp_better() * (trend > 0) as i32
+            - rfp_swing() * (swing > 0) as i32
+            + rfp_doubt() * correction.abs() / 64
+            + f_x_terms() * (rfp_men() * men(pos) * depth / 64 - rfp_trend() * (trend.clamp(-128, 128) - RISE) / 128 - rfp_place() * place(previous.number) / 8)
+            + rfp_hung() * f_x_terms() * Danger::new(pos).threatened.count_ones().min(2) as i32;
+        let over = (used - beta - margin.max(depth * 4)).min(raw - beta);
+        crate::judge_lab::lab().watched((over < 0) as usize, pos, beta, depth, over, own - truth);
+    }
+
+    /// Static evaluation of `next`, reached by the move just played at `ply`
+    /// and not in check, for the side that moved; `entry` is what the hash
+    /// table holds on it. The raw evaluation stays in the table for the search
+    /// of that position to find.
+    #[inline(always)]
+    fn evaluate_after(&mut self, next: &Position, ply: usize, entry: Option<TTEntry>) -> i32 {
         let raw = match entry {
             Some(e) if e.eval != NO_SCORE => e.eval,
             _ => {
+                #[cfg(feature = "judge-lab")]
+                {
+                    crate::judge_lab::lab().kind = 2;
+                }
                 let raw = self.evaluate(next, ply + 1);
+                self.learn_leap(ply + 1, raw);
                 self.sh.tt.store(next.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, false, ply + 1);
                 raw
             }
         };
-        (-self.adjusted(next, raw, self.correction(next, ply + 1)), entry)
+        -self.adjusted(next, raw, self.correction(next, ply + 1))
     }
 
     /// Make `mv` at `ply`: the position after it, with the network, the stack
@@ -2136,8 +2312,18 @@ impl Worker {
         next.make(mv);
         self.sh.tt.prefetch(next.table_key());
         self.nnue.push(ply + 1, pos, mv);
+        #[cfg(feature = "judge-lab")]
+        if crate::judge_lab::lab().phase == crate::judge_lab::Phase::Record {
+            let danger = Danger::new(pos);
+            let (pt, to) = (pos.piece_on(mv.from()) % 6, mv.to());
+            let last = self.stack[ply + SS - 1].mv;
+            crate::judge_lab::lab().made(pos, mv, ply, last, danger.threatened, danger.cheaper[pt] >> to & 1 != 0, danger.attacks_dearer(pt, to));
+        }
         self.stack[ply + SS].mv = mv;
         self.stack[ply + SS].cont = cont_row(pos, mv);
+        if f_j_guess() != 0 {
+            self.stack[ply + SS].leap = leap_index(pos, mv);
+        }
         self.prefetch_corr(&next, ply + 1);
         next
     }
@@ -2291,16 +2477,28 @@ impl Worker {
             raw_eval = NO_SCORE;
             static_eval = NO_SCORE;
             self.stack[ply + SS].static_eval = NO_SCORE;
+            self.stack[ply + SS].raw = NO_SCORE;
             best = -INF;
+            #[cfg(feature = "judge-lab")]
+            crate::judge_lab::lab().enter(pos, ply, NO_SCORE, 0, 0, 0, 0, 0, 0);
         } else {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
-                _ => self.evaluate(pos, ply),
+                _ => {
+                    #[cfg(feature = "judge-lab")]
+                    {
+                        crate::judge_lab::lab().kind = 0;
+                    }
+                    let raw = self.evaluate(pos, ply);
+                    self.learn_leap(ply, raw);
+                    raw
+                }
             };
             let correction = self.correction(pos, ply);
             doubt = correction.abs();
             let own_eval = self.adjusted(pos, raw_eval, correction);
             self.stack[ply + SS].static_eval = own_eval;
+            self.stack[ply + SS].raw = raw_eval;
             let [two, one] = [2, 1].map(|back| self.stack[ply + SS - back].static_eval);
             let swing = if one == NO_SCORE { 0 } else { own_eval + one };
             let trend = if two == NO_SCORE { 0 } else { own_eval - two };
@@ -2315,6 +2513,17 @@ impl Worker {
             {
                 best -= 40;
             }
+            #[cfg(feature = "judge-lab")]
+            {
+                let flags = pv_node as u8 | (former_pv as u8) << 1 | (entry.is_some() as u8) << 4;
+                let lab = crate::judge_lab::lab();
+                lab.enter(pos, ply, raw_eval, own_eval, best, alpha, beta, 0, flags);
+                lab.bar(ply, 0, best - beta);
+                if best >= beta {
+                    lab.fate(ply, crate::judge_lab::STOOD);
+                    lab.watched(2, pos, beta, 0, best - beta, 0);
+                }
+            }
             if best >= beta {
                 if best.abs() < MATE_IN_MAX && (f_r2_mated_beta() == 0 || beta.abs() < MATE_IN_MAX) {
                     best = beta + (best - beta) * qs_keep() / 100;
@@ -2327,6 +2536,8 @@ impl Worker {
             alpha = alpha.max(best);
         }
 
+        #[cfg(feature = "judge-lab")]
+        let mut left_out = 32000;
         if !in_check && !tt_move.is_noisy() && f_x_qs_hash() == 0 {
             tt_move = Move::NONE;
         }
@@ -2386,6 +2597,10 @@ impl Worker {
                     if !free {
                         let gain = futility + SEE_VALUE[victim(pos, mv)] * qs_victim() / 100;
                         if gain <= alpha {
+                            #[cfg(feature = "judge-lab")]
+                            {
+                                left_out = left_out.min(alpha - gain);
+                            }
                             best = best.max(gain);
                             continue;
                         }
@@ -2400,6 +2615,11 @@ impl Worker {
                         continue;
                     }
                 }
+            }
+            #[cfg(feature = "judge-lab")]
+            if tried == 0 {
+                crate::judge_lab::lab().bar(ply, 1, left_out);
+                crate::judge_lab::lab().fate(ply, crate::judge_lab::TOOK);
             }
             let next = self.play(pos, mv, ply);
             tried += 1;
@@ -2458,6 +2678,11 @@ impl Worker {
             }
         }
         self.keys.pop();
+        #[cfg(feature = "judge-lab")]
+        if tried == 0 {
+            crate::judge_lab::lab().bar(ply, 1, left_out);
+            crate::judge_lab::lab().fate(ply, crate::judge_lab::LEAF);
+        }
 
         if in_check && tried == 0 {
             return -MATE + ply as i32;
@@ -2752,7 +2977,33 @@ impl Worker {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => {
+                    // The two steps back that hindsight may still give count
+                    // as given.
+                    if f_j_guess() != 0 && !root && !pv_node && entry.is_none() {
+                        let most = depth + (previous.spared >= again_back()) as i32;
+                        let sure = self.surely_ahead(pos, beta, most, ply);
+                        #[cfg(feature = "judge-lab")]
+                        let sure = if let (Some(own), true) = (sure, crate::judge_lab::lab().shadow) {
+                            self.watch(pos, beta, depth, own, ply);
+                            None
+                        } else {
+                            sure
+                        };
+                        if let Some(own) = sure {
+                            #[cfg(feature = "judge-lab")]
+                            self.watch(pos, beta, depth, own, ply);
+                            if previous.static_eval != NO_SCORE {
+                                self.teach_swing(pos, own + previous.static_eval, ply);
+                            }
+                            return beta + (own - beta) * rfp_keep() / 100;
+                        }
+                    }
+                    #[cfg(feature = "judge-lab")]
+                    {
+                        crate::judge_lab::lab().kind = 1;
+                    }
                     let raw = self.evaluate(pos, ply);
+                    self.learn_leap(ply, raw);
                     // Keep it at once: a node cut before its end and visited
                     // again then skips the network.
                     self.sh.tt.store(pos.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, former_pv, ply);
@@ -2787,6 +3038,9 @@ impl Worker {
         }
         let doubt_depth = doubt * (1 - f_z_doubt_depth());
         self.stack[s].static_eval = static_eval;
+        if !testing {
+            self.stack[s].raw = raw_eval;
+        }
         // Our evaluation against the mover's own before its move: above zero,
         // the move into this node made things worse for the mover.
         let swing = if in_check || previous.static_eval == NO_SCORE {
@@ -2828,19 +3082,7 @@ impl Worker {
         }
 
         if !root && !testing && !in_check && previous.static_eval != NO_SCORE {
-            // A quiet move after which the evaluation swung towards the mover
-            // was probably a good one, whatever the search later says.
-            if !previous.mv.is_none() && !previous.mv.is_noisy() {
-                let level = if f_r2_swing_level() != 0 { self.swing_level >> 16 } else { 60 * f_x_swing() };
-                let bonus = (hist_swing() * (level - swing)).clamp(-1200, 1200);
-                // The level follows the swings: all lessons together add up to
-                // no more than it has moved.
-                if f_r2_swing_level() != 0 {
-                    self.swing_level -= bonus;
-                }
-                let bonus = if f_x_surprise() != 0 { by_surprise(bonus, previous.history) } else { bonus };
-                learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
-            }
+            self.teach_swing(pos, swing, ply);
             // A move spared much effort that did not hurt its side deserves
             // some of it back; one that did hurt deserves less still.
             if f_z_hindsight() != 0 {
@@ -2868,6 +3110,15 @@ impl Worker {
         // The move kept by a node that failed low is no proof (`f_p_closest_hint`).
         let hinted = f_p_closest_hint() != 0 && !pv_node && entry.is_some_and(|e| e.bound == BOUND_UPPER && !e.mv.is_none());
 
+        #[cfg(feature = "judge-lab")]
+        if !testing {
+            let flags = pv_node as u8 | (former_pv as u8) << 1 | (cut_node as u8) << 2 | (entry.is_some() as u8) << 4;
+            let lab = crate::judge_lab::lab();
+            lab.enter(pos, ply, raw_eval, own_eval, eval, alpha, beta, depth, flags);
+            if pv_node || in_check {
+                lab.fate(ply, crate::judge_lab::WENT_ON);
+            }
+        }
         // ----- Leaving early -----
         if !pv_node && !testing {
             // Reverse futility: so far ahead that the remaining depth will not
@@ -2903,6 +3154,11 @@ impl Worker {
                         margin + 70 * (1 - f_c_rfp_hang())
                     };
                 }
+                #[cfg(feature = "judge-lab")]
+                {
+                    let by = if eval == static_eval { (eval - beta - margin).min(raw_eval - beta) } else { eval - beta - margin };
+                    crate::judge_lab::lab().bar(ply, 0, by);
+                }
                 if eval - beta >= margin
                     // A lead that only the correction makes does not cut: the
                     // network itself must reach beta, or the hash table say so.
@@ -2914,6 +3170,10 @@ impl Worker {
                     // Where only the king can move, a lead may end in zugzwang or stalemate.
                     && !(f_d_only_king() != 0 && only_king_moves(pos))
                 {
+                    #[cfg(feature = "judge-lab")]
+                    crate::judge_lab::lab().fate(ply, crate::judge_lab::CUT);
+                    #[cfg(feature = "judge-lab")]
+                    crate::judge_lab::lab().watched(2, pos, beta, depth, eval - beta - margin, 0);
                     return beta + (eval - beta) * rfp_keep() / 100;
                 }
             }
@@ -2928,6 +3188,8 @@ impl Worker {
                     && beta.abs() < MATE_IN_MAX
                     && pos.halfmove < 90
                 {
+                    #[cfg(feature = "judge-lab")]
+                    crate::judge_lab::lab().fate(ply, crate::judge_lab::HASHED);
                     return beta + (e.score - beta) / 2;
                 }
                 // The same below alpha, only near the leaves: a node that failed
@@ -2942,6 +3204,8 @@ impl Worker {
                     && alpha.abs() < MATE_IN_MAX
                     && pos.halfmove < 90
                 {
+                    #[cfg(feature = "judge-lab")]
+                    crate::judge_lab::lab().fate(ply, crate::judge_lab::HASHED);
                     return (alpha - (alpha - e.score) / 2).max(least);
                 }
             }
@@ -2985,13 +3249,26 @@ impl Worker {
             if f_x_doubt_wide() != 0 {
                 behind += rfp_doubt() * doubt_margin / 64;
             }
+            #[cfg(feature = "judge-lab")]
+            crate::judge_lab::lab().bar(ply, 1, alpha - eval - behind);
             if (f_z_razor() == 0 && eval + behind < alpha || f_rqs_idle() != 0 && idle()) && alpha < MATE_IN_MAX {
+                #[cfg(feature = "judge-lab")]
+                let muted = std::mem::replace(&mut crate::judge_lab::lab().mute, ply);
                 let score = self.qsearch(pos, alpha, alpha + 1, ply);
+                #[cfg(feature = "judge-lab")]
+                {
+                    crate::judge_lab::lab().mute = muted;
+                    if score <= alpha {
+                        crate::judge_lab::lab().fate(ply, crate::judge_lab::RAZORED);
+                    }
+                }
                 if score <= alpha {
                     return score;
                 }
             }
 
+            #[cfg(feature = "judge-lab")]
+            crate::judge_lab::lab().fate(ply, crate::judge_lab::WENT_ON);
             if f_s_low() != 0
                 && depth >= 6
                 && !cut_node
@@ -3054,9 +3331,12 @@ impl Worker {
                 next.make_null();
                 self.sh.tt.prefetch(next.table_key());
                 self.nnue.push_null(ply + 1);
+                #[cfg(feature = "judge-lab")]
+                crate::judge_lab::lab().passed(ply);
                 self.stack[s].mv = Move::NONE;
                 self.stack[s].cont = CONT_NONE;
                 self.stack[s].number = 0;
+                self.stack[s].leap = LEAPS;
                 self.keys.push(pos.hash);
                 let floor = std::mem::replace(&mut self.null_floor, self.keys.len());
                 // A ply less for the pass; where that cuts only just, the
@@ -3737,26 +4017,6 @@ impl Worker {
                 } else if root && f_rroot_reply() != 0 {
                     spared += 150 * (self.root_reply[mv.from_to()].1.min(4) - 3);
                 }
-                if !in_check && !next.in_check() {
-                    // The evaluation of the position after the move: the
-                    // child needs it anyway, so it is only asked for early.
-                    let (after, child) = self.evaluate_after(&next, ply);
-                    if alpha.abs() < MATE_IN_MAX {
-                        stands = after;
-                        spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
-                    }
-                    known = child;
-                    if let Some(e) = child {
-                        if e.bound & BOUND_UPPER != 0 && -e.score > alpha {
-                            spared -= eff_child_good() * (1 - f_z_child());
-                            // Two in three of these beat alpha, of the others one in
-                            // thirty: the reduced look would be searched for nothing.
-                            good = f_rhash_sure() != 0;
-                        } else if e.bound & BOUND_LOWER != 0 && -e.score <= alpha {
-                            spared += eff_child_bad() * (1 - f_z_child());
-                        }
-                    }
-                }
                 // Late moves are all about equally unlikely: past the first
                 // dozen the number says little more.
                 spared -= eff_many() * (seen as i32 - 12).clamp(0, 32);
@@ -3896,19 +4156,76 @@ impl Worker {
                 }
                 // On a principal variation, now or before, only a share of
                 // what speaks against a move counts.
-                if spared > 0 {
-                    let kept = eff_pv_share() * pv_node as i32 + eff_ttpv_share() * (former_pv && !pv_node) as i32;
-                    spared -= spared * kept / 128;
+                let look = |mut spared: i32, good: bool| {
+                    if spared > 0 {
+                        let kept = eff_pv_share() * pv_node as i32 + eff_ttpv_share() * (former_pv && !pv_node) as i32;
+                        spared -= spared * kept / 128;
+                    }
+                    if pv_node && !root && f_v_theirs() != 0 {
+                        spared += if ply & 1 == 1 { -PLY / 4 } else { PLY / 4 };
+                    }
+                    if good {
+                        spared = spared.min(0);
+                    }
+                    (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
+                        + eff_pv_after() * pv_node as i32
+                        + eff_pv_first() * (pv_node && seen <= 5) as i32
+                };
+                // The evaluation after the move, if nothing is in check.
+                let by_after = |after: i32| if alpha.abs() < MATE_IN_MAX { eff_after() * (after - alpha).clamp(-384, 384) / 128 } else { 0 };
+                let mut foregone = None;
+                if !in_check && !next.in_check() {
+                    let entry = self.probe(&next, ply + 1);
+                    if f_j_guess() != 0
+                        && !root
+                        && entry.is_none()
+                        && let Some((raw, room)) = self.guess(&next, ply + 1, 1)
+                        && raw - room > -alpha
+                        && ply + 2 < MAX_PLY
+                    {
+                        // As deep as the look would be if the guess were too
+                        // high by all it may be, and a ply given back.
+                        let deep = look(spared - by_after(room - raw), false);
+                        let most = plies(deep, next.hash).max(1) + (new_depth * PLY - deep >= again_back()) as i32;
+                        self.stack[s].number = seen as i32;
+                        foregone = self.surely_ahead(&next, -alpha, most, ply + 1);
+                        if foregone.is_some() && self.is_draw(&next, ply + 1) {
+                            foregone = None;
+                        }
+                        #[cfg(feature = "judge-lab")]
+                        if let Some(own) = foregone {
+                            let truth = self.evaluate_now(&next, ply + 1);
+                            let true_look = look(spared - by_after(-self.adjusted(&next, truth, self.correction(&next, ply + 1))), false);
+                            self.stack[s].spared = new_depth * PLY - true_look;
+                            self.watch(&next, -alpha, plies(true_look, next.hash).max(1), own, ply + 1);
+                            if crate::judge_lab::lab().shadow {
+                                foregone = None;
+                            }
+                            self.stack[s].spared = 0;
+                        }
+                    }
+                    known = entry;
+                    if foregone.is_none() {
+                        // The child needs its evaluation anyway, so it is only
+                        // asked for early.
+                        let after = self.evaluate_after(&next, ply, entry);
+                        if alpha.abs() < MATE_IN_MAX {
+                            stands = after;
+                        }
+                        spared -= by_after(after);
+                        if let Some(e) = entry {
+                            if e.bound & BOUND_UPPER != 0 && -e.score > alpha {
+                                spared -= eff_child_good() * (1 - f_z_child());
+                                // Two in three of these beat alpha, of the others one in
+                                // thirty: the reduced look would be searched for nothing.
+                                good = f_rhash_sure() != 0;
+                            } else if e.bound & BOUND_LOWER != 0 && -e.score <= alpha {
+                                spared += eff_child_bad() * (1 - f_z_child());
+                            }
+                        }
+                    }
                 }
-                if pv_node && !root && f_v_theirs() != 0 {
-                    spared += if ply & 1 == 1 { -PLY / 4 } else { PLY / 4 };
-                }
-                if good {
-                    spared = spared.min(0);
-                }
-                let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
-                    + eff_pv_after() * pv_node as i32
-                    + eff_pv_first() * (pv_node && seen <= 5) as i32;
+                let look = look(spared, good);
                 let mut d = plies(look, next.hash).max(1);
                 // The fraction of a ply is a matter of chance. Where the table
                 // holds the move as refuted at the whole plies, the lot falls
@@ -3927,7 +4244,14 @@ impl Worker {
                     // Whatever stands there after the search is the reply.
                     self.stack[s + 1].mv = Move::NONE;
                 }
-                score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
+                score = if let Some(own) = foregone {
+                    // The child would be cut on this at once.
+                    self.nodes += 1;
+                    self.teach_swing(&next, own + self.stack[s].static_eval, ply + 1);
+                    alpha - (own + alpha) * rfp_keep() / 100
+                } else {
+                    -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true)
+                };
                 self.stack[s].spared = 0;
                 if f_s_self() != 0 && !self.stopped {
                     self.looks.note(place, kind, d, score > alpha);

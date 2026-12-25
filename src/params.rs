@@ -1094,6 +1094,16 @@ params! {
     // where games are played to their end.
     // (Like idea: Reckless, PlentyChess, Alexandria.)
     f_r2_mated_beta = 0, 0, 1;
+    // A node surely far above beta is cut without asking the network: on a
+    // guess, from the evaluation before the move and what such moves changed
+    // before.
+    // (Like idea: several engines ask a second, small network there.)
+    f_j_guess = 0, 0, 1;
+    // Surely: by so many mean errors of such guesses (1/16), more for each ply
+    // of depth, and centipawns.
+    j_errors = 20, 0, 160;
+    j_deeper = 4, 0, 64;
+    j_room = 10, 0, 100;
 }
 
 #[cfg(feature = "tune")]

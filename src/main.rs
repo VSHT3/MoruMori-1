@@ -5,6 +5,8 @@ mod cpu;
 mod datagen;
 mod eval;
 mod journal;
+#[cfg(feature = "judge-lab")]
+mod judge_lab;
 mod looks;
 mod nnue;
 mod params;
@@ -72,6 +74,8 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        #[cfg(feature = "judge-lab")]
+        Some("judgelab") => judge_lab::run(&args[1..]),
         Some("play") => play::run(&args[1..]),
         Some("datagen") => datagen::run(&args[1..]),
         Some("openings") => datagen::openings(),

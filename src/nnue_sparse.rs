@@ -544,6 +544,14 @@ fn output_by_layers<const DOT: bool>(head: &Head, l1: &Input) -> i64 {
     for i in 0..L2 {
         sum += ((y2[i] + 32) >> 6).clamp(0, 127) * head.l3_w[i];
     }
+    #[cfg(feature = "judge-lab")]
+    {
+        let last = &mut crate::judge_lab::lab().last;
+        last[..2 * L1].copy_from_slice(&x.0);
+        for i in 0..L2 {
+            last[2 * L1 + i] = ((y2[i] + 32) >> 6).clamp(0, 127) as u8;
+        }
+    }
     sum as i64 + head.l3_b as i64 + 16 * y1[L1 - 1] as i64
 }
 

@@ -22,7 +22,7 @@ the proof is prove.py's. --explain only says what each winner is and does in
 this set. Needs rustfmt, tree-sitter and tree-sitter-rust, as strip.py does;
 run it with the Python that has them. --cargo is the command that builds, for a
 lock."""
-import argparse, difflib, json, os, re, shlex, subprocess, sys, time
+import argparse, difflib, fcntl, json, os, re, shlex, subprocess, sys, time
 from pathlib import Path
 import tree_sitter, tree_sitter_rust
 
@@ -283,9 +283,17 @@ class Harvest:
 
 class Tree:
     """The tree on the disk, and rustc's opinion of it."""
-    def __init__(self, path, cargo, target):
-        self.path, self.cargo, self.target = path, cargo, target
-        self.log = []
+    def __init__(self, path, cargo, target, lock=None):
+        self.path, self.cargo, self.target, self.lock, self.held = path, cargo, target, lock, None
+
+    def hold(self):
+        """The machine's build lock: kept over many short builds, or each would wait behind somebody's long one."""
+        if self.lock and not self.held:
+            f = open(self.lock, "a"); fcntl.flock(f, fcntl.LOCK_EX); self.held = (f, time.time())
+
+    def let_go(self, after=0):
+        if self.held and time.time() - self.held[1] >= after:
+            self.held[0].close(); self.held = None; time.sleep(0.3)
 
     def write(self, texts):
         for p in (self.path / "src").rglob("*.rs"):
@@ -298,8 +306,9 @@ class Tree:
         self.texts = dict(texts)
 
     def run(self, *args, quick=False):
-        env = dict(os.environ, **(QUICK if quick else {}))
-        return subprocess.run([*self.cargo, *args, "--target-dir", str(self.target) + "-quick" * quick], cwd=self.path, text=True, capture_output=True, env=env)
+        env = dict(os.environ, **(QUICK if quick else {})); self.hold()
+        r = subprocess.run([*self.cargo, *args, "--target-dir", str(self.target) + "-quick" * quick], cwd=self.path, text=True, capture_output=True, env=env)
+        self.let_go(60); return r
 
     def check(self, *args):
         """(errors, warnings) as rustc's messages."""
@@ -410,6 +419,16 @@ def simpler(text):
                     if len(keep) < len(left):
                         one = lambda q: q[0] if len(q) == 1 else b"(" + b", ".join(q) + b")"
                         found = (p.start_byte, v.end_byte, one([x.text for x, _ in keep]) + b" = " + one([y.text for _, y in keep])); break
+            if n.type == "binary_expression":
+                # Nothing, shifted or masked, is nothing.
+                l, op, r = n.child_by_field_name("left").text, n.child_by_field_name("operator").text, n.child_by_field_name("right").text
+                gone = lambda x: re.fullmatch(rb"0(u64|i32|usize)?", x) is not None
+                if gone(l) and op in (b">>", b"<<", b"&", b"*") and pure(r.decode()) or gone(r) and op in (b"&", b"*") and pure(l.decode()): found = (n.start_byte, n.end_byte, b"0"); break
+                if gone(l) and gone(r) and op in (b"!=", b"=="): found = (n.start_byte, n.end_byte, b"true" if op == b"==" else b"false"); break
+            if n.type == "if_expression" and n.child_by_field_name("condition").text == b"false":
+                alt = n.child_by_field_name("alternative")
+                if alt is None and n.parent.type == "expression_statement": found = (*whole_lines(b, n.parent), b""); break
+                if alt is not None: found = (n.start_byte, n.end_byte, alt.named_children[0].text); break
             if n.type == "parenthesized_expression" and n.parent.type == "binary_expression" and n.named_children[0].type in ("unary_expression", "call_expression", "identifier", "field_expression", "integer_literal"):
                 i = n.named_children[0]
                 if i.type != "unary_expression" or n.parent.child_by_field_name("operator").text in (b"&&", b"||"):
@@ -809,15 +828,19 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("winners"); ap.add_argument("--rules", required=True); ap.add_argument("--onto", default="origin/main")
     ap.add_argument("--strip", required=True); ap.add_argument("--out", required=True); ap.add_argument("--reference")
+    ap.add_argument("--always", default="", help="switches that --onto already has as plain code: on in both strips")
+    ap.add_argument("--quick", action="store_true", help="skip the optimised build at the end, somebody builds the tree elsewhere anyway")
+    ap.add_argument("--lock", help="a lock file (flock) held while it builds, for at most a minute at a time")
     ap.add_argument("--cargo", default="cargo"); ap.add_argument("--explain", action="store_true", help="only say what each winner is and does in this set; builds nothing")
     a = ap.parse_args()
     began, out = time.time(), Path(a.out).resolve()
-    on = [w.partition("=")[0] for w in a.winners.replace(" ", ",").split(",") if w and not w.endswith("=0")]
+    listed = lambda text: [w.partition("=")[0] for w in text.replace(" ", ",").split(",") if w and not w.endswith("=0")]
+    always = listed(a.always); on = [w for w in listed(a.winners) if w not in always]
     work = out.parent / (out.name + ".parts"); say = lambda *x: print(f"[{time.time() - began:4.0f} s]", *x, flush=True)
     if a.explain:
         tree_of(a.rules, work / "rules"); explain(a.strip, work, a.rules, on); return
     strips = {}
-    for part, names_on in (("none", ""), ("won", ",".join(on))):
+    for part, names_on in (("none", ",".join(always)), ("won", ",".join(always + on))):
         tree_of(a.rules, work / part)
         r = subprocess.run([sys.executable, a.strip, work / part / "src", names_on], text=True, capture_output=True)
         if r.returncode: sys.exit(f"strip failed: {r.stderr[-1500:]}")
@@ -825,7 +848,7 @@ def main():
     tree_of(a.onto, out); before = sources(out); say("stripped twice")
     h = Harvest(before, strips["none"], strips["won"]); byhand = []
     say(f"{len(h.winners)} places are the winners', {sum(p.wanted for p in h.common)} of {len(h.common)} common pieces go with them")
-    tree = Tree(out, shlex.split(a.cargo), out.parent / "target-check")
+    tree = Tree(out, shlex.split(a.cargo), out.parent / "target-check", a.lock)
 
     by_name, blunt = [p for p in h.common if p.wanted or h.keys(p.text, p.where) & h.asked], set()
     def compiled(quiet=False):
@@ -855,12 +878,13 @@ def main():
                 print("\n".join(m["rendered"] for m in errors)); sys.exit("does not compile, and no piece is left to add")
             if not quiet: say(f"{len(errors)} errors about {', '.join(sorted(said))[:200]}: {n} more pieces")
 
-    right = played(a.reference, on) if a.reference else None
+    right = played(a.reference, always + on) if a.reference else None
     builds, safe = 0, []
     def equal(quick=True):
         nonlocal builds
         r = tree.run("build", "--release", quick=quick); builds += 1
         if r.returncode: sys.exit(r.stderr[-3000:])
+        tree.let_go()
         return right is None or played(str(tree.target) + "-quick" * quick + "/release/MoruMori-1", []) == right
 
     def on_disk():
@@ -917,7 +941,7 @@ def main():
     polish(tree, before, byhand); del byhand[:]
     if errors := tidy(tree, before, byhand): print("\n".join(m["rendered"] for m in errors)); sys.exit("polishing broke it")
     polish(tree, before, byhand)
-    if not equal(quick=False): byhand.append("AFTER TIDYING IT PLAYS DIFFERENTLY: one of the unused things was used")
+    if not equal(quick=a.quick): byhand.append("AFTER TIDYING IT PLAYS DIFFERENTLY: one of the unused things was used")
     errors, _ = tree.check("--tests")
     for _ in range(3):
         # Tests of what is gone go too, if main does not have them.
@@ -935,7 +959,7 @@ def main():
         tree.write(emptied(texts, before)); errors, _ = tree.check("--tests")
     byhand += [f"{m['spans'][0]['file_name']}:{m['spans'][0]['line_start']}: test: {m['message']}" for m in errors]
     say("compiled and tidied")
-    mine = played(tree.target / "release/MoruMori-1", [])[0]
+    mine = played(str(tree.target) + "-quick" * a.quick + "/release/MoruMori-1", [])[0]
     diff = [sum(1 for l in difflib.unified_diff(before.get(f, "").split("\n"), tree.texts.get(f, "").split("\n"), n=0) if l[0] == s and l[:3] != s * 3) for s in "+-" for f in sorted(set(before) | set(tree.texts))]
     k = len(diff) // 2
     say(f"bench {mine}" + (f", switched {right[0]}" if right else "") + f"; +{sum(diff[:k])} -{sum(diff[k:])} lines against {a.onto}")

@@ -74,7 +74,7 @@ clean = lambda l: re.sub(r" (nps|time) \d+", "", l.strip())
 def prove(switched, plains, on, rows, jobs=int(os.environ.get("JOBS", 1))):
     setup = [f"setoption name {x} value 1" for x in on]; bad = {p: 0 for p in plains}; text = []
     with ThreadPoolExecutor(jobs) as ex:
-        S = [(name, cmds, ex.submit(play, switched, setup, cmds), [(p, ex.submit(play, p, [], cmds)) for p in plains]) for name, cmds in sessions(rows)]
+        S = [(name, cmds, ex.submit(play, switched, setup, cmds), [(p, ex.submit(play, p, [], cmds)) for p in plains]) for name, cmds in sessions(rows) if os.environ.get("ONLY", name) == name]
         for name, cmds, a, bs in S:
             a = a.result(); n = sum(c.startswith("go") for c in cmds)
             nodes = sum(int(m[1]) for x, y in zip(a, a[1:] + ["bestmove"]) if y.startswith("bestmove") and (m := re.search(r" nodes (\d+)", x)))

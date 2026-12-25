@@ -5,6 +5,8 @@ mod cpu;
 mod datagen;
 mod eval;
 mod journal;
+#[cfg(material)]
+mod material;
 mod nnue;
 mod params;
 #[cfg(pawn_pairs)]

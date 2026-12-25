@@ -481,23 +481,46 @@ pub const fn stored(i: usize) -> usize {
 #[cfg(threats)]
 pub const OFFSET: i8 = if cfg!(avx512) { i8::MIN } else { 0 };
 
+/// The numbers the material door adds to the first layer's sums, in a build
+/// that has it.
+#[derive(Clone, Copy)]
+pub struct Door<'a> {
+    #[cfg(material)]
+    row: &'a [i16; L1],
+    #[cfg(not(material))]
+    none: std::marker::PhantomData<&'a Network>,
+}
+
+impl<'a> Door<'a> {
+    #[inline(always)]
+    #[cfg_attr(not(material), allow(unused_variables))]
+    pub fn of(net: &'a Network, pos: &crate::position::Position) -> Door<'a> {
+        Door {
+            #[cfg(material)]
+            row: &net.material[crate::material::row(pos)],
+            #[cfg(not(material))]
+            none: std::marker::PhantomData,
+        }
+    }
+}
+
 /// The network's output for the first layer's input `l1`, in `UNIT`s.
 #[inline(always)]
-pub fn output(head: &Head, l1: &Input) -> i64 {
+pub fn output(head: &Head, l1: &Input, door: Door) -> i64 {
     #[cfg(avx512)]
     unsafe {
-        avx512::output(head, l1)
+        avx512::output(head, l1, door)
     }
     #[cfg(all(target_feature = "avx2", not(avx512)))]
     if std::arch::is_x86_feature_detected!("avxvnni") {
-        return unsafe { output_vnni(head, l1) };
+        return unsafe { output_vnni(head, l1, door) };
     }
     #[cfg(target_arch = "aarch64")]
     if std::arch::is_aarch64_feature_detected!("dotprod") {
-        return unsafe { output_dotprod(head, l1) };
+        return unsafe { output_dotprod(head, l1, door) };
     }
     #[cfg(not(avx512))]
-    output_by_layers::<false>(head, l1)
+    output_by_layers::<false>(head, l1, door)
 }
 
 /// `output` where the processor has AVX-VNNI (Intel from the 12th
@@ -508,8 +531,8 @@ pub fn output(head: &Head, l1: &Input) -> i64 {
 /// The processor must have AVX-VNNI.
 #[cfg(all(target_feature = "avx2", not(avx512)))]
 #[target_feature(enable = "avxvnni")]
-unsafe fn output_vnni(head: &Head, l1: &Input) -> i64 {
-    output_by_layers::<true>(head, l1)
+unsafe fn output_vnni(head: &Head, l1: &Input, door: Door) -> i64 {
+    output_by_layers::<true>(head, l1, door)
 }
 
 /// `output` where the processor has ARM's dot products, as most have since
@@ -520,16 +543,19 @@ unsafe fn output_vnni(head: &Head, l1: &Input) -> i64 {
 /// The processor must have them.
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "dotprod")]
-unsafe fn output_dotprod(head: &Head, l1: &Input) -> i64 {
-    output_by_layers::<true>(head, l1)
+unsafe fn output_dotprod(head: &Head, l1: &Input, door: Door) -> i64 {
+    output_by_layers::<true>(head, l1, door)
 }
 
 /// `output`, except on AVX-512, whose layers hand over in registers. `DOT`:
 /// with dot product instructions, within `output_vnni` or `output_dotprod`.
 #[cfg_attr(avx512, allow(dead_code))]
 #[inline(always)]
-fn output_by_layers<const DOT: bool>(head: &Head, l1: &Input) -> i64 {
-    let y1 = layer1::<DOT>(head, l1);
+#[cfg_attr(not(material), allow(unused_variables, unused_mut))]
+fn output_by_layers<const DOT: bool>(head: &Head, l1: &Input, door: Door) -> i64 {
+    let mut y1 = layer1::<DOT>(head, l1);
+    #[cfg(material)]
+    y1.iter_mut().zip(door.row).for_each(|(y, &m)| *y += m as i32);
     #[repr(align(32))]
     struct Hidden([u8; 2 * L1]);
     let mut x = Hidden([0; 2 * L1]);
@@ -1222,7 +1248,8 @@ mod avx512 {
     /// into one register (two at L1 = 32), then the rest without leaving the
     /// registers.
     #[inline(always)]
-    pub unsafe fn output(head: &Head, l1: &Input) -> i64 {
+    #[cfg_attr(not(material), allow(unused_variables))]
+    pub unsafe fn output(head: &Head, l1: &Input, door: Door) -> i64 {
         const V: usize = L1 / 16;
         const U: usize = 4;
         const { assert!((L1 == 16 || L1 == 32) && L2 == 32) };
@@ -1262,6 +1289,10 @@ mod avx512 {
             for v in 0..V {
                 let mut y = load(head.l1_b.as_ptr().add(16 * v).cast());
                 y = _mm512_add_epi32(y, _mm512_add_epi32(_mm512_add_epi32(s[0][v], s[1][v]), _mm512_add_epi32(s[2][v], s[3][v])));
+                #[cfg(material)]
+                {
+                    y = _mm512_add_epi32(y, _mm512_cvtepi16_epi32(_mm256_loadu_si256(door.row.as_ptr().add(16 * v).cast())));
+                }
                 _mm512_store_si512(y1.0.as_mut_ptr().add(16 * v).cast(), y);
                 // At most 16383, so its square is one 16-bit multiply-add.
                 let m = _mm512_min_epi32(_mm512_abs_epi32(y), _mm512_set1_epi32(16383));
@@ -1592,7 +1623,7 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     #[cfg(threats)]
     {
         #[cfg(pawn_pairs)]
-        bytes.extend_from_slice(&super::PAIR_WORD.to_le_bytes());
+        bytes.extend_from_slice(&(super::PAIR_WORD | if cfg!(material) { super::MATERIAL } else { 0 }).to_le_bytes());
         #[cfg(not(pawn_pairs))]
         bytes.extend_from_slice(&super::THREAT_SET.to_le_bytes());
         let width = if THREAT_HIDDEN == HIDDEN { 0 } else { THREAT_HIDDEN as u32 };
@@ -1621,6 +1652,8 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     for _ in 0..crate::pawn_pairs::FEATURES * THREAT_HIDDEN {
         bytes.push(uniform(20) as i8 as u8);
     }
+    #[cfg(all(material, pawn_pairs))]
+    (0..crate::material::ROWS * L1).for_each(|_| bytes.extend_from_slice(&(uniform(9_000) as i16).to_le_bytes()));
     super::parse(&bytes).unwrap()
 }
 
@@ -1782,7 +1815,11 @@ mod tests {
             let head = &net.heads[round % OUTPUT_BUCKETS];
             assert_eq!(layer1::<false>(head, &l1), scalar::layer1(head, &l1));
             // With dot products where the processor has them, and with AVX-512.
-            assert_eq!(output(head, &l1), output_by_layers::<false>(head, &l1));
+            #[cfg(material)]
+            let door = Door { row: &net.material[round * 7] };
+            #[cfg(not(material))]
+            let door = Door { none: std::marker::PhantomData };
+            assert_eq!(output(head, &l1, door), output_by_layers::<false>(head, &l1, door));
             let x: [u8; 2 * L1] = std::array::from_fn(|_| (next() % 128) as u8);
             assert_eq!(layer2::<false>(head, &x), scalar::layer2(head, &x));
         }

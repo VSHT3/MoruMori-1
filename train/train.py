@@ -74,6 +74,9 @@ TH_CLIP = 100 / QA
 # 5 (any two ranks), so that R = 5 needs no bits.
 THREAT_SET = 2
 PAWN_PAIRS = 1 << 8
+# Bit 13: the rows of the material door (--material, src/material.rs) end the file.
+MATERIAL = 1 << 13
+MATERIAL_ROWS = 24 * 24 * 7
 
 
 def king_bucket_layouts():
@@ -277,7 +280,8 @@ class SparseNet(Net):
     """
     ft_clip = FT_CLIP_8
 
-    def __init__(self, hidden, king_buckets, shared=False, threats=False, threat_hidden=0, l1=L1, pawn_pairs=0):
+    def __init__(self, hidden, king_buckets, shared=False, threats=False, threat_hidden=0, l1=L1, pawn_pairs=0,
+                 material=False):
         assert hidden % 64 == 0, "--arch sparse needs a hidden size that is a multiple of 64"
         assert l1 in (16, 32), "--l1 must be 16 or 32"
         super().__init__(hidden, king_buckets, shared)
@@ -309,6 +313,8 @@ class SparseNet(Net):
                     torch.nn.Parameter(torch.zeros(OUTPUT_BUCKETS * outputs)))
 
         self.l1_w, self.l1_b = layer(l1, hidden)
+        # --material: numbers added to the first layer's sums by the balance of men, from zero.
+        self.l1_m = torch.nn.Parameter(torch.zeros(MATERIAL_ROWS, l1)) if material else None
         self.l2_w, self.l2_b = layer(L2, 2 * l1)
         self.l3_w, self.l3_b = layer(1, L2)
         # What the output is multiplied by (--pin-scale): in the file, the
@@ -322,7 +328,17 @@ class SparseNet(Net):
     def rounded(self, t, scale):
         return t + self.qat * (torch.round(t * scale) / scale - t).detach()
 
-    def head(self, a, b, bucket, activity=False):
+    def material_row(self, us):
+        """Which row of the material door each position has (src/material.rs), from the side to move's piece inputs."""
+        idx = us[0] if isinstance(us, tuple) else us
+        there = idx < self.n_inputs
+        kinds = torch.where(there, idx % 768 // 64, 0)
+        men = torch.zeros(len(idx), 12, dtype=torch.int64, device=idx.device).scatter_add_(1, kinds, there.long())
+        kind = lambda c: ((men[:, c + 1] + men[:, c + 2]).clamp(max=3) * 6 + men[:, c + 3].clamp(max=2) * 2
+                          + men[:, c + 4].clamp(max=1))
+        return (kind(0) * 24 + kind(6)) * 7 + (men[:, 0] - men[:, 6]).clamp(-3, 3) + 3
+
+    def head(self, a, b, bucket, activity=False, door=None):
         # Shape and scales are Stockfish's at our size (docs/netformat.md).
         h = self.hidden // 2
         a, b = a.clamp(0, 1), b.clamp(0, 1)
@@ -331,6 +347,8 @@ class SparseNet(Net):
         # Every bucket's layer at once, then each position's own.
         w1, b1 = self.rounded(self.l1_w, 64), self.rounded(self.l1_b, 127 * 64)
         y1 = torch.addmm(b1, x, w1.t()).view(-1, OUTPUT_BUCKETS, self.n1)[rows, bucket]
+        if door is not None:
+            y1 = y1 + self.rounded(F.embedding(door, self.l1_m), 127 * 64)
         x2 = self.rounded(torch.cat(((y1 * y1 * SQUARE_SCALE).clamp(max=1), y1.clamp(0, 1)), dim=1), 127)
         w2, b2 = self.rounded(self.l2_w, 64), self.rounded(self.l2_b, 127 * 64)
         y2 = torch.addmm(b2, x2, w2.t()).view(-1, OUTPUT_BUCKETS, L2)[rows, bucket]
@@ -343,7 +361,8 @@ class SparseNet(Net):
         return out * self.factor
 
     def forward(self, us, them, bucket, activity=False):
-        return self.head(*self.accumulate_pair(us, them), bucket, activity)
+        door = self.material_row(us) if self.l1_m is not None else None
+        return self.head(*self.accumulate_pair(us, them), bucket, activity, door)
 
     def forward_by_lookup(self, us, them, bucket):
         pad = self.n_inputs
@@ -358,7 +377,7 @@ class SparseNet(Net):
                 a = self.add_threat_sum(a, threats)
             return a
 
-        return self.head(side(us), side(them), bucket)
+        return self.head(side(us), side(them), bucket, door=self.material_row(us) if self.l1_m is not None else None)
 
     @torch.no_grad()
     def permute_for_sparsity(self, records, unpack):
@@ -423,6 +442,8 @@ class SparseNet(Net):
         self.l1_w.clamp_(-HEAD_CLIP, HEAD_CLIP)
         self.l2_w.clamp_(-HEAD_CLIP, HEAD_CLIP)
         self.l3_w.clamp_(-L3_CLIP, L3_CLIP)
+        if self.l1_m is not None:
+            self.l1_m.clamp_(-4, 4)
 
     @torch.no_grad()
     def scale_output(self, factor):
@@ -442,6 +463,9 @@ class SparseNet(Net):
         assert max(np.abs(p[k]).max() for k in ("l1_w", "l2_w")) <= 127 and np.abs(p["l3_w"]).max() <= 32767
         assert max(np.abs(p[k]).max() for k in ("l1_b", "l2_b", "l3_b")) < 2 ** 28
         assert 1 <= p["scale"] <= 1 << 22
+        if self.l1_m is not None:
+            p["l1_m"] = q(self.l1_m, 127 * 64)
+            assert np.abs(p["l1_m"]).max() <= 32767
         if self.th_w is not None:
             p["th_w"] = q(self.th_w[: TH.FEATURES], QA)
             rows = p["th_w"]
@@ -476,7 +500,7 @@ class SparseNet(Net):
             if "pp_w" in p:
                 ranks = self.pawn_pairs
                 word13 |= PAWN_PAIRS | (0 if ranks == PP.ALL_RANKS else ranks << 9)
-            header[56:64] = np.array([word13, width], dtype="<u4").tobytes()
+            header[56:64] = np.array([word13 | (MATERIAL if "l1_m" in p else 0), width], dtype="<u4").tobytes()
         with open(path, "wb") as f:
             f.write(header)
             f.write(p["ft_w"].astype("i1").tobytes())
@@ -489,6 +513,8 @@ class SparseNet(Net):
                 f.write(p["th_w"].astype("i1").tobytes())
             if "pp_w" in p:
                 f.write(p["pp_w"].astype("i1").tobytes())
+            if "l1_m" in p:
+                f.write(p["l1_m"].astype("<i2").tobytes())
 
 
 def top_sum(w, k):
@@ -517,7 +543,8 @@ def load_teacher(path, device):
         teacher = SparseNet(hidden, layout, "ft_shared" in saved, th_w is not None,
                             th_w.shape[1] if th_w is not None else 0, saved["l1_w"].shape[0] // OUTPUT_BUCKETS,
                             PP.ranks_of(th_w.shape[0] - TH.FEATURES - 1) if th_w is not None and th_w.shape[0] > TH.FEATURES + 1
-                            else 0)
+                            else 0,
+                            material="l1_m" in saved)
     else:
         teacher = Net(hidden, layout, "ft_shared" in saved)
     if "score_w" in saved:
@@ -1003,6 +1030,12 @@ def integer_eval_sparse(net, p, rec):
     x = np.concatenate(x)
     ob = min((n - 2) // 4, OUTPUT_BUCKETS - 1)
     y1 = p["l1_w"][ob] @ x + p["l1_b"][ob]
+    if "l1_m" in p:
+        codes = [int(b) >> s & 15 for b in rec[8:24] for s in (0, 4)][:n]
+        men = lambda side, *kinds: sum(codes.count(side * 6 + k) for k in kinds)
+        kind = lambda side: min(men(side, 1, 2), 3) * 6 + min(men(side, 3), 2) * 2 + min(men(side, 4), 1)
+        difference = min(max(men(stm, 0) - men(stm ^ 1, 0), -3), 3)
+        y1 = y1 + p["l1_m"][(kind(stm) * 24 + kind(stm ^ 1)) * 7 + difference + 3]
     square = (np.clip(y1, -16383, 16383) ** 2 + (1 << 18)) >> 19
     x2 = np.concatenate((np.minimum(square, 127), np.clip((y1 + 32) >> 6, 0, 127)))
     y2 = p["l2_w"][ob] @ x2 + p["l2_b"][ob]
@@ -1257,6 +1290,9 @@ def main():
     ap.add_argument("--pair-ranks", type=int, default=5, choices=range(1, 6), metavar="R",
                     help="with --pawn-pairs, pairs at most R ranks apart (1-5; 5: any two ranks of 2-7, 1,488 "
                          "features; 2: 960, pawns side by side, chains, levers and close doubled pawns)")
+    ap.add_argument("--material", action="store_true",
+                    help="with --threats, the material door (src/material.rs): a row of numbers for the balance of men, "
+                         "4,032 rows, added to the first layer's sums")
     ap.add_argument("--pair-width", type=int, default=64, metavar="N",
                     help="with --pawn-pairs, slots per side added to --threat-width for the pawn pairs (they "
                          "share the slots: what does not fit in the sum is cut and reported)")
@@ -1478,7 +1514,10 @@ def main():
         sys.exit("--pawn-pairs needs --threats")
     # The pawn pairs' rank distance, 0 without them.
     pair_ranks = args.pair_ranks if args.pawn_pairs else 0
-    net = (SparseNet(args.hidden, layout, args.shared_inputs, args.threats, args.threat_hidden, args.l1, pair_ranks)
+    if args.material and not args.threats:
+        sys.exit("--material needs --threats")
+    net = (SparseNet(args.hidden, layout, args.shared_inputs, args.threats, args.threat_hidden, args.l1, pair_ranks,
+                     args.material)
            if args.arch == "sparse" else ARCHS[args.arch](args.hidden, layout, args.shared_inputs)).to(device)
     net.qat_inputs = args.qat_inputs
     if args.score_input:

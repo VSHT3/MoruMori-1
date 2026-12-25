@@ -13,6 +13,8 @@ tune = []
 threats = []
 # The same for pawn-pair inputs on top of the threats.
 pawn-pairs = ["threats"]
+# The material door (src/material.rs), rows of zeros for a file without it.
+material = []
 # Threat bookkeeping counters printed after `bench`.
 threat-stats = ["threats"]
 

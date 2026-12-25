@@ -48,6 +48,8 @@ const THREAT_SET: u32 = 2;
 /// 9-11: their rank distance (1-5; 0 means 5, any two ranks of 2-7).
 #[cfg_attr(not(pawn_pairs), allow(dead_code))]
 const PAWN_PAIRS: u32 = 1 << 8;
+/// Bit 13: the rows of the material door (`material`) end the file.
+const MATERIAL: u32 = 1 << 13;
 /// Header word 13 with this build's pawn pairs.
 #[cfg(all(pawn_pairs, test))]
 const PAIR_WORD: u32 = THREAT_SET | PAWN_PAIRS | if PAIR_RANKS == 5 { 0 } else { (PAIR_RANKS as u32) << 9 };
@@ -106,6 +108,10 @@ pub struct Network {
     /// The same for each pawn-pair feature.
     #[cfg(pawn_pairs)]
     pair_weights: [[i8; THREAT_HIDDEN]; crate::pawn_pairs::FEATURES],
+    /// The material door: numbers added to the first layer's sums, in their
+    /// 8128ths.
+    #[cfg(material)]
+    material: [[i16; L1]; crate::material::ROWS],
     /// Centipawns per unit of the network's output, in 1024ths.
     out_scale: i64,
 }
@@ -189,7 +195,8 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     // in bit 8 whether pawn-pair rows follow those, in bits 9-11 their rank
     // distance.
     let (threat_set, pairs, ranks) = (word(13) & 0xFF, word(13) & PAWN_PAIRS != 0, word(13) >> 9 & 7);
-    if word(13) >> 12 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
+    let door = word(13) & MATERIAL != 0;
+    if (word(13) & !MATERIAL) >> 12 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
         return Err(format!(
             "network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x} with a rank distance 0-5 in bits 9-11)",
             word(13),
@@ -233,6 +240,16 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     } else {
         0
     };
+    #[cfg(material)]
+    let (body, door) = if door {
+        body.split_at(body.len().saturating_sub(2 * L1 * crate::material::ROWS))
+    } else {
+        (body, &[][..])
+    };
+    #[cfg(not(material))]
+    if door {
+        return Err("the network has a material door: build the engine with it bundled (MORUMORI_BUNDLE=<file>)".into());
+    }
     if body.len() != BODY + threat_bytes + pair_bytes {
         return Err(format!("network file holds {} bytes of weights, expected {}", body.len(), BODY + threat_bytes + pair_bytes));
     }
@@ -253,6 +270,10 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     threat_acc::fill_rows(&mut net, (threat_set != 0).then(|| &body[BODY..BODY + threat_bytes]), pairs.then(|| &body[BODY + threat_bytes..]))?;
     #[cfg(not(sparse_net))]
     fill(&mut net, body, word(12) as i32)?;
+    #[cfg(material)]
+    for (d, b) in net.material.iter_mut().flatten().zip(door.chunks_exact(2)) {
+        *d = i16::from_le_bytes([b[0], b[1]]);
+    }
     Ok(net)
 }
 
@@ -961,7 +982,7 @@ impl Accumulators {
                 sparse::transform(&e.vals[persp], &mut l1, base);
             }
         }
-        let cp = sparse::output(&net.heads[bucket], &l1) * net.out_scale / (sparse::UNIT << 10);
+        let cp = sparse::output(&net.heads[bucket], &l1, sparse::Door::of(net, pos)) * net.out_scale / (sparse::UNIT << 10);
         // Never a score the search could mistake for a forced mate.
         cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
     }

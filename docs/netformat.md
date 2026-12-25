@@ -111,6 +111,13 @@ Choices and reasons:
   of 1,024 in the bundled network), so the layers after it do not change.
   Header word 13 says that a file has threat rows, word 14 how wide they are;
   they follow the format-3 body.
+- The material door (`src/material.rs`, `train.py --material`; no network has it
+  yet): 16 numbers, the first layer's width, added to the first layer's sums by
+  the balance of men. For each side a kind, `min(bishops + knights, 3) x 6 +
+  min(rooks, 2) x 2 + (a queen or none)`; row `(kind of the side to move x 24 +
+  kind of the other) x 7 + 3 + pawns of the side to move - the other's`, held
+  within 3: 4,032 rows, the same for all output buckets. It is looked up at an
+  evaluation, nothing is kept up from move to move.
 
 ## File format 3
 
@@ -120,13 +127,15 @@ centipawn per unit; the high 16 bits of word 3 hold the first layer's
 width L1, 16 or 32, 0 meaning 16; `train.py --l1`; word 13 = 2 if threat rows
 follow, else 0; word 14 = their width K, a multiple of 64, 0 meaning
 `HIDDEN`; bit 8 of word 13 is set if pawn-pair rows follow the threat rows,
-bits 9-11 are their rank distance R, 0 meaning 5), then: input weights
+bits 9-11 are their rank distance R, 0 meaning 5, and bit 13 if the rows of the
+material door end the file), then: input weights
 `i8 [buckets x 768][HIDDEN]`, biases `i16 [HIDDEN]`, and for each output
 bucket: L1 weights `i8 [L1][HIDDEN]`, L1 biases `i32 [L1]`, L2 weights
 `i8 [32][2 L1]`, L2 biases
 `i32 [32]`, L3 weights `i16 [32]`, L3 bias `i32`; then the threat rows
 `i8 [59,808][K]`; last, the pawn-pair rows `i8 [1,488][K]` (fewer for R below
-5, `docs/threats-v2.md`). The engine rearranges L1 and L2 into blocks of four inputs
+5, `docs/threats-v2.md`); and at the very end the material door `i16 [4,032][L1]`
+in 8128ths, where bit 13 says so. The engine rearranges L1 and L2 into blocks of four inputs
 at load. `build.rs` compiles for the format of the bundled network (cfg
 `sparse_net`, and `threats` with threat rows); format 2 is untouched.
 

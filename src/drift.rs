@@ -16,9 +16,19 @@ pub struct Way {
     pub every: u64,
     pub keep: i32,
     /// Cases to judge for each rule, depth and asked stretch (0: none).
-    pub ask: u64,
+    pub ask: bool,
+    /// Percent of a penalty for quiets of at least this reading, tried in vain where none held.
+    pub vain: i32,
+    pub vain_from: i32,
+    /// Slots a side of a correction table, as a power of two.
+    pub corr: i32,
+    /// The most a poor history takes from a capture's hope, in centipawns.
+    pub floor: i32,
 }
-static mut WAY: Way = Way { level: false, reference: 0, every: 0, keep: 116, ask: 0 };
+/// How many cases of each rule, a depth and stretch: D_ASK="9:150,1:40".
+static mut WANTED: [f64; 17] = [0.0; 17];
+static mut SHALLOW: bool = false;
+static mut WAY: Way = Way { level: false, reference: 0, every: 0, keep: 116, ask: false, vain: 0, vain_from: 9000, corr: 16, floor: 9999 };
 #[inline(always)]
 pub fn way() -> Way {
     unsafe { WAY }
@@ -52,7 +62,8 @@ keys! {
     x_n x_hist x_floor x_top x_cfut x_cfut_h x_cfut_s x_see x_see_h x_see_s
     l_n l_spared l_pass l_cutoffs l_cutoffs5 l_node l_mark l_hist l_doubt
     e_n e_raw e_static e_big e_raw2 e_static2 e_big2 e_signed_raw e_signed_static s25 s50 s75 s125 s150
-    mb_n mb mm_n mm ms_n ms mu_n mu
+    mb_n mb mm_n mm ms_n ms mu_n mu mv_n mv
+    w_nodes w_low w_high w_n w_in z_n z_draw z_repeat
     cb_n cb cm_n cm ch_n ch cu_n cu
     xb_n xb xm_n xm
 }
@@ -60,13 +71,14 @@ const N: usize = K::COUNT as usize;
 static mut T: [[[f64; N]; BANDS]; MARKS.len() + 1] = [[[0.0; N]; BANDS]; MARKS.len() + 1];
 static mut NOW: usize = 0;
 /// Reduced looks at quiets: [mark][band][expected cut node][history / 3000 + 24][looks, passed]
-static mut LOOKS: [[[[[f64; 2]; 49]; 2]; BANDS]; MARKS.len() + 1] = [[[[[0.0; 2]; 49]; 2]; BANDS]; MARKS.len() + 1];
+static mut LOOKS: [[[[[f64; 3]; 49]; 2]; BANDS]; MARKS.len() + 1] = [[[[[0.0; 3]; 49]; 2]; BANDS]; MARKS.len() + 1];
 
-pub fn look(b: usize, cut: bool, hist: i32, passed: bool) {
+pub fn look(b: usize, cut: bool, hist: i32, passed: bool, nodes: u64) {
     unsafe {
         let c = &mut LOOKS[NOW][b][cut as usize][((hist + 72000) / 3000).clamp(0, 48) as usize];
         c[0] += 1.0;
         c[1] += passed as u8 as f64;
+        c[2] += nodes as f64;
     }
 }
 static mut GAME: bool = false;
@@ -125,7 +137,7 @@ fn dump() {
                     for h in 0..49 {
                         let v = LOOKS[m][b][c][h];
                         if v[0] > 0.0 {
-                            println!("H {m} {b} {c} {h} {} {}", v[0], v[1]);
+                            println!("H {m} {b} {c} {h} {} {} {}", v[0], v[1], v[2]);
                         }
                     }
                 }
@@ -142,7 +154,7 @@ fn dump() {
         }
         EVENTS = [[[0; BANDS]; RULES]; MARKS.len() + 1];
         DUE = [[0; BANDS]; RULES];
-        LOOKS = [[[[[0.0; 2]; 49]; 2]; BANDS]; MARKS.len() + 1];
+        LOOKS = [[[[[0.0; 3]; 49]; 2]; BANDS]; MARKS.len() + 1];
         T = [[[0.0; N]; BANDS]; MARKS.len() + 1];
         NOW = 0;
     }
@@ -152,7 +164,11 @@ fn dump() {
 pub fn run(args: &[String]) {
     let n = |i: usize, d: u64| args.get(i).and_then(|s| s.parse().ok()).unwrap_or(d);
     unsafe {
-        WAY = Way { level: var("D_LEVEL", 0.0) > 0.0, reference: var("D_REF", 0.0) as i32, every: var("D_EVERY", 0.0) as u64, keep: var("D_KEEP", 116.0) as i32, ask: var("D_ASK", 0.0) as u64 }
+        WAY = Way { level: var("D_LEVEL", 0.0) > 0.0, reference: var("D_REF", 0.0) as i32, every: var("D_EVERY", 0.0) as u64, keep: var("D_KEEP", 116.0) as i32, ask: std::env::var("D_ASK").is_ok(), vain: var("D_VAIN", 0.0) as i32, vain_from: var("D_VAIN_FROM", 9000.0) as i32, corr: var("D_CORR", 16.0) as i32, floor: var("D_FLOOR", 9999.0) as i32 };
+        SHALLOW = var("D_SHALLOW", 0.0) > 0.0;
+        for w in std::env::var("D_ASK").unwrap_or_default().split(',').filter_map(|w| w.split_once(':')) {
+            WANTED[w.0.parse::<usize>().unwrap()] = w.1.parse().unwrap();
+        }
     };
     let mb = var("D_HASH", 256.0) as usize;
     let text = std::fs::read_to_string(&args[1]).unwrap();
@@ -207,8 +223,11 @@ pub mod ask {
     pub const CFUT: usize = 11;
     pub const CSEE: usize = 12;
     pub const LOOK: usize = 13;
+    pub const ZERO: usize = 14;
+    pub const KEPT: usize = 15;
+    pub const CHIST: usize = 16;
 }
-const RULES: usize = 14;
+const RULES: usize = 17;
 /// Marks whose stretch of nodes is asked, and of how many nodes the stretch before it was.
 const ASKED: [usize; 3] = [2, 5, 8];
 static mut EVENTS: [[[u64; BANDS]; RULES]; MARKS.len() + 1] = [[[0; BANDS]; RULES]; MARKS.len() + 1];
@@ -229,13 +248,13 @@ pub fn ask(rule: usize, b: usize) -> bool {
         }
         EVENTS[NOW][rule][b] += 1;
         let mark = NOW;
-        if WAY.ask == 0 || !ASKED.contains(&mark) {
+        if WANTED[rule] == 0.0 || !ASKED.contains(&mark) {
             return false;
         }
         // About so many of this stretch, by the number in the stretch before.
         let length = |m: usize| (MARKS[m] - if m == 0 { 0 } else { MARKS[m - 1] }) as f64;
         let expected = EVENTS[NOW - 1][rule][b] as f64 * length(NOW) / length(NOW - 1);
-        let wanted = WAY.ask as f64 * [1.0, 1.0, 1.0, 1.0, 0.5, 0.2, 0.1][b];
+        let wanted = WANTED[rule] * if SHALLOW { [2.0, 1.0, 0.5, 0.25, 0.1, 0.05, 0.02][b] } else { [0.5, 1.0, 1.0, 1.0, 0.5, 0.2, 0.1][b] };
         let gap = (expected / wanted).max(1.0) as u64;
         if EVENTS[NOW][rule][b] < DUE[rule][b] {
             return false;

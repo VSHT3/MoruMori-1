@@ -48,7 +48,7 @@ const TRAVEL: usize = 6;
 const SS: usize = 5;
 const PV_W: usize = MAX_PLY + 1;
 /// Slots a side of the large correction table that learns beside the real one.
-const BIG_BITS: usize = 20;
+const BIG_BITS: usize = 18;
 
 /// Effort a late move is spared before any fact about it is known,
 /// [is_quiet][depth][move number], in 1/1024 ply.
@@ -1026,9 +1026,9 @@ impl Worker {
         let last = self.stack[ply + SS - 1].cont * (CONT_NONE + 1);
         let pair = |n: usize| {
             let moves = (last + self.stack[ply + SS - n].cont) as u64;
-            (moves.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - corr_bits())) as usize
+            (moves.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - drift::way().corr)) as usize
         };
-        let slot = |table: usize, key: usize| (table * 2 + pos.stm) * CORR_SIZE + (key & ((1 << corr_bits()) - 1));
+        let slot = |table: usize, key: usize| (table * 2 + pos.stm) * CORR_SIZE + (key & ((1 << drift::way().corr) - 1));
         [
             slot(0, pos.pawn_hash as usize),
             slot(1, pos.nonpawn_hash[WHITE] as usize),
@@ -1520,6 +1520,13 @@ impl Worker {
         }
         self.seldepth = self.seldepth.max(ply);
         let root = ply == 0;
+        if !root && self.stack[ply + SS].excluded.is_none() {
+            let b = drift::band(depth);
+            let draw = self.is_draw(pos, ply);
+            drift::add(b, K::z_n, 1);
+            drift::add(b, K::z_draw, draw);
+            drift::add(b, K::z_repeat, !draw && alpha < 0 && self.can_repeat(pos, ply));
+        }
         let pv_node = beta - alpha > 1;
         let in_check = pos.in_check();
         let s = ply + SS;
@@ -1564,7 +1571,11 @@ impl Worker {
             drift::add(bd, K::v_n, 1);
         }
         if let Some(e) = entry {
-            if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
+            if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) && skip != ask::ZERO && skip != ask::KEPT {
+                let kind = if e.score == 0 { ask::ZERO } else { ask::KEPT };
+                if drift::ask(kind, bd) && drift::copy() {
+                    self.judge(pos, given, ply, cut_node, kind, bd, e.score >= beta);
+                }
                 if e.score >= beta && !tt_move.is_none() && !tt_move.is_noisy() && hist_hash() != 0 && pos.is_pseudo_legal(tt_move) {
                     let bonus = lesson(depth, hist_mult(), hist_sub(), hist_max()) * hist_hash() / 100;
                     drift::add(bd, K::ch_n, 3);
@@ -1965,6 +1976,8 @@ impl Worker {
         let mut quiets = [Move::NONE; 64];
         let mut noisies = [Move::NONE; 32];
         let (mut n_quiets, mut n_noisies) = (0, 0);
+        // Quiets tried because the histories spoke well of them.
+        let mut praised = 0u64;
         let tt_noisy = tt_move.is_noisy();
         let alpha_before = alpha;
         // Quiets after this many moves are left out.
@@ -2099,10 +2112,12 @@ impl Worker {
                 } else {
                     // A capture that cannot come near alpha even if it wins the piece.
                     if !in_check && !checks && near && !mv.is_promo() && alpha < MATE_IN_MAX {
-                        let hope = static_eval + cfut_base() + cfut_mult() * reach / PLY + SEE_VALUE[victim(pos, mv)] + hist / 8;
+                        let plain = static_eval + cfut_base() + cfut_mult() * reach / PLY + SEE_VALUE[victim(pos, mv)];
+                        let hope = plain + (hist / 8).max(-drift::way().floor);
                         if hope <= alpha {
-                            if drift::ask(ask::CFUT, bd) && drift::copy() {
-                                asked = ask::CFUT;
+                            let rule = if plain <= alpha { ask::CFUT } else { ask::CHIST };
+                            if drift::ask(rule, bd) && drift::copy() {
+                                asked = rule;
                             } else {
                                 continue;
                             }
@@ -2188,7 +2203,7 @@ impl Worker {
                 self.stack[s].spared = 0;
                 drift::add(bd, K::l_pass, score > alpha);
                 if quiet {
-                    drift::look(bd, cut_node, raw, score > alpha);
+                    drift::look(bd, cut_node, raw, score > alpha, self.nodes - nodes_before);
                 }
                 if score > alpha && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
@@ -2207,7 +2222,7 @@ impl Worker {
             if asked != 0 {
                 let spent = self.nodes - nodes_before;
                 let sure = score > alpha && -self.search(&next, -alpha - 1, -alpha, depth, ply + 1, !cut_node) > alpha;
-                drift::tell(asked, bd, score > alpha, sure, spent, score - alpha, if quiet { hist } else { 0 });
+                drift::tell(asked, bd, score > alpha, sure, spent, score - alpha, hist);
             }
             if pv_node && (seen == 1 || score > alpha) {
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
@@ -2243,6 +2258,7 @@ impl Worker {
             if mv != best_move {
                 if quiet && n_quiets < quiets.len() {
                     quiets[n_quiets] = mv;
+                    praised |= ((raw >= drift::way().vain_from) as u64) << n_quiets;
                     n_quiets += 1;
                 } else if !quiet && n_noisies < noisies.len() {
                     noisies[n_noisies] = mv;
@@ -2297,6 +2313,15 @@ impl Worker {
             learn(&mut self.hist.pawn[previous.pawns + pt], bonus * pawn_rate() / 128);
             let rows = self.cont_rows(ply - 1);
             self.learn_cont(pt, &rows, bonus);
+        }
+        if drift::way().vain != 0 && best_score <= alpha_before && !cut_node && !pv_node && !testing {
+            let malus = lesson(depth, malus_mult(), malus_sub(), malus_max()) * drift::way().vain / 100;
+            drift::add(bd, K::mv_n, praised.count_ones());
+            drift::add(bd, K::mv, -malus * praised.count_ones() as i32);
+            while praised != 0 {
+                self.learn_quiet(pos, quiets[praised.trailing_zeros() as usize], &at, -malus);
+                praised &= praised - 1;
+            }
         }
         if best_score >= beta {
             self.stack[s].cutoffs += 1;
@@ -2417,10 +2442,17 @@ impl Worker {
         }
         let mut reduction = 0;
         loop {
+            let before = self.nodes;
             let v = self.search(pos, alpha, beta, (depth - reduction).max(1), 0, false);
             if self.stopped {
                 return v;
             }
+            let spent = (self.nodes - before) as f64;
+            drift::add(6, K::w_nodes, spent);
+            drift::add(6, K::w_low, if v <= alpha { spent } else { 0.0 });
+            drift::add(6, K::w_high, if v >= beta { spent } else { 0.0 });
+            drift::add(6, K::w_n, 1);
+            drift::add(6, K::w_in, v > alpha && v < beta);
             if v <= alpha {
                 beta = (alpha + beta) / 2;
                 alpha = (v - delta).max(-INF);

@@ -4507,8 +4507,7 @@ impl Worker {
             }
             let pt = type_of(pos.piece_on(mv.from()));
             // Four late quiets in a row left the evaluation 128 below alpha. By our
-            // counts the next one then beats alpha in 1 to 3 of 1,000 cases near the
-            // leaves and in 1 of 2,000 or fewer from depth 9 on, where no count ends them.
+            // counts the next one then beats alpha in 1 to 3 of 1,000 cases.
             if sunk >= 4
                 && quiet
                 && prunable
@@ -4856,7 +4855,7 @@ impl Worker {
                         stands = after;
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
                     }
-                    if f_a3_sunk_rest() != 0 && quiet && !pv_node && stands != -INF {
+                    if f_a3_sunk_rest() != 0 && quiet && !pv_node && !testing && depth <= 8 && stands != -INF {
                         sunk = if stands <= alpha - 128 { sunk + 1 } else { 0 };
                     }
                     // What the evaluation after the move says of it, before its search.

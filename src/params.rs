@@ -1375,10 +1375,11 @@ params! {
     // OLD CONSTANTS OFF: ten of the 25 weights of the fourth tune, those that the tuner
     // left within two thirds of its own last step from zero.
     f_a3_few_terms = 0, 0, 1;
-    // The evaluation after a move, which `f_r_expected` asks, for a new use: four late
-    // quiets in a row that leave it 128 below alpha end the quiets, but for checks,
-    // attacks on something dearer and pieces saved. The next one succeeds in 0.1 to
-    // 0.3% of cases up to depth 6, in 0.05% or less from 9 on, where no count ends them.
+    // The evaluation after a move, which `f_r_expected` asks, for a new use: up to depth 8
+    // four late quiets in a row that leave it 128 below alpha end the quiets, but for
+    // checks, attacks on something dearer and pieces saved. The next one succeeds in 0.1
+    // to 0.3% of cases. (Deeper it is rarer still, but the good looks that are lost lie
+    // there; not in the test of a hash move either: GlanceMind's games.)
     f_a3_sunk_rest = 0, 0, 1;
     // The same evaluation as a second opinion: up to depth 3 a quiet that its bad
     // history leaves out is made and searched after all if the network then stands at

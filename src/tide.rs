@@ -7,6 +7,9 @@
 //! leaves the range given here, whatever the counts say. Each thread has
 //! its own counts, so that one thread plays the same game twice.
 //!
+//! (Margins that move with what the search has seen: like idea in older Stockfish
+//! and RubiChess, in other forms.)
+//!
 //! What moves with a count was decided by searches of 2,000 nodes and more, with a
 //! hash table of their own, that did not take the decision in question; the count
 //! itself is only what tells the searches apart.
@@ -21,7 +24,7 @@ pub const UNIT: i32 = 1024;
 // Where the means begin, which is also what they are measured from.
 const FAILED: i64 = ONE * 92 / 1000;
 const LATE: i64 = ONE * 50 / 1000;
-const LIFTED: i64 = ONE * 60 / 1000;
+const LIFTED: i64 = ONE * 43 / 1000;
 const STRAY: i64 = ONE * 11;
 const STIR: i64 = ONE * 100;
 
@@ -121,7 +124,7 @@ impl Counts {
     #[inline(always)]
     pub fn note_result(&mut self, off: i32) {
         take_in(&mut self.stray, off.min(300) as i64 * ONE, 12);
-        self.fresh += 1;
+        self.fresh = self.fresh.wrapping_add(1);
         if self.fresh & 255 == 0 {
             let unit = (self.stray as f32 / STRAY as f32).sqrt();
             self.unit = ((unit * UNIT as f32) as i32).clamp(UNIT * 5 / 8, UNIT * 3 / 2);
@@ -147,7 +150,7 @@ mod tests {
         for i in 0..400_000 {
             c.note_lead(i & 1, i / 2 % 250 < 23);
             c.note_late(i & 1, i / 2 % 20 == 0);
-            c.note_capture(i & 1, i / 2 % 50 < 3);
+            c.note_capture(i & 1, i / 2 % 23 == 0);
             c.note_result(if i % 10 == 0 { 110 } else { 0 });
             c.note_swing(if i % 2 == 0 { 100 } else { -100 });
         }

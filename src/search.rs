@@ -2929,7 +2929,6 @@ impl Worker {
         let futility = static_eval + qs_fut() + qs_doubt() * f_x_terms() * (doubt - DOUBT) / 64 + qs_men() * weak_terms() * men(pos) / 8;
         let futility = if f_x_doubt_wide() != 0 { futility + fut_doubt() * doubt / 64 } else { futility };
         let dearer = if f_o4_band_capture() != 0 { self.counts.dear[pos.stm] } else { 0 };
-        let futility = futility + dearer;
         self.keys.push(pos.hash);
         while let Some(mv) = picker
             .next(pos, self, at.as_ref())
@@ -2977,13 +2976,15 @@ impl Worker {
                         // worth no margin on this evaluation tells.
                         || (f_t_last_piece() != 0 && pos.takes_last_piece(mv));
                     if !free {
-                        let gain = futility + SEE_VALUE[victim(pos, mv)] * qs_victim() / 100;
+                        // (Not for a quiet check: those lift us three times as often.)
+                        let dearer = if mv.is_noisy() { dearer } else { 0 };
+                        let gain = futility + dearer + SEE_VALUE[victim(pos, mv)] * qs_victim() / 100;
                         if gain <= alpha {
                             best = best.max(gain);
                             continue;
                         }
                         // (By the margin that no count has moved.)
-                        just = f_o4_band_capture() != 0 && !pv_node && (1..=80).contains(&(gain - dearer - alpha));
+                        just = f_o4_band_capture() != 0 && mv.is_noisy() && !pv_node && (1..=80).contains(&(gain - dearer - alpha));
                     }
                     if tried >= qs_moves() && !pv_node && mv.to() != previous.to() && !mv.is_promo() {
                         continue;
@@ -5787,7 +5788,9 @@ impl Worker {
                 delta = (delta + self.drift.min(64) / 4 - 5).max(3);
             }
             if f_o4_noise_window() != 0 && depth >= 8 {
-                delta = (delta * self.counts.unit / UNIT * self.counts.unit / UNIT).max(3);
+                // (In one step and to the nearest: 9 is not to become 7 for a hair less noise.)
+                let (unit, one) = (self.counts.unit as i64, UNIT as i64);
+                delta = ((delta as i64 * unit * unit + one * one / 2) / (one * one)).max(3) as i32;
             }
             alpha = (guess - delta).max(-INF);
             beta = (guess + delta).min(INF);

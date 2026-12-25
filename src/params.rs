@@ -1740,13 +1740,14 @@ params! {
     // quiet left out would have beaten alpha in 9%, 2.3 times that for an e-fold.
     f_o4_band_count = 0, 0, 1;
     // Quiescence: up to 40 centipawns more or less for what a capture may hope for, by
-    // how often the captures that could just reach alpha did (6%; 1 to 19% by
-    // search). Of those left out 1.3% were wrong, 3.8 times that for an e-fold.
+    // how often the captures that could just reach alpha did (4%; quiet checks, which
+    // are not among them, 14%). Of those left out 1.3% were wrong, 3.8 times that for an e-fold.
     f_o4_band_capture = 0, 0, 1;
     // The noise: how far results lie from the evaluation, over the last 4,000 (9 to
     // 11 centipawns, 3.5 to 17 by search; nearly the same in the next search). A
     // centipawn of lead says a quarter less where it is 1.4 times as high (z 6.6):
     // the margin of reverse futility follows its square root, 5/8 to 3/2.
+    // (Like idea: Cinder, Triumviratus, Gaia.)
     f_o4_noise_lead = 0, 0, 1;
     // Where results are noisy, late quiets are left out wrongly less often, not more
     // (0.7 times where it is half as high again, z 2.9): the count goes the other way.
@@ -1754,9 +1755,11 @@ params! {
     // The first window at the root by the noise, 4 to 20 for 9: from the quietest to
     // the noisiest fifth of the searches the score still moves by 1.8 to 11
     // centipawns, and leaves a window of 9 in 2 to 43%.
+    // (Like idea: Reckless, Cinder.)
     f_o4_noise_window = 0, 0, 1;
     // The clock by the noise, 0.8 to 1.25 times: two plies on the score has moved
     // by 3 centipawns after the quietest fifth of the searches, by 16 after the noisiest.
+    // (Like idea: older Stockfish.)
     f_o4_noise_clock = 0, 0, 1;
     // The correction by the noise, 0.85 to 1.2 of it: the deep score goes its way by
     // 0.7 of its size in quiet searches and by 1.1 in noisy ones (z 2.9).
@@ -1768,6 +1771,7 @@ params! {
     // The first window is centred a quarter of the way back to the mean of the three
     // scores before the last: scores come back (z 26 in 9,100 iterations), and
     // it holds 82% of the next ones instead of 78%.
+    // (Like idea: Stockfish, Reckless, Berserk, Gaia.)
     f_o4_window_back = 0, 0, 1;
 }
 

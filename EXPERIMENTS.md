@@ -3808,7 +3808,8 @@ none is left there under its old name.
   - None is certain: they are the best of 240, and the shrunken figures say what is left of
     that. Half of what the set promises is `f_s_high_calm`, and most of that is its speed.
   - `f_promise` won nothing in these games. It is in for its speed and for a match of its own
-    (`search/v5b`, +3.8 +/- 4.9 at 10+0.1, 4,000 games).
+    (`search/v5b`, +3.8 +/- 4.9 at 10+0.1, 4,000 games). Counted later in clean code, 0.7 of its
+    0.97% of speed was the tune build's own: by that reading it is worth -0.1 at 60+0.6.
 - **Matches of the six together** against 0.3.1, node clock 60+0.6, Hash 256, book v5:
 
   | Builds | Games | Wins, losses, draws | Ptnml | Elo | Speed in the games |
@@ -3820,7 +3821,8 @@ none is left there under its old name.
   tree (bench 1124517). Added up as if they were one build: **+4.9 +/- 5.7** (2,600 games). No time
   losses, and neither match reached a bound (LLR 1.19 at 2,000 games). So the promise of the
   factorial (+5.8) fits, and level is not excluded. The second build carries the switches of
-  the next factorial, which probably cost it the speed. Both played with the clock of 0.3.1:
+  the next factorial and looks for attacked pieces at every node, which cost it the speed ("Is
+  the factorial's speed column right?"). Both played with the clock of 0.3.1:
   with the plan of 0.3.2 the rules play for the first time in that version's own match.
 - Clearly bad in the same games, not to be tried again as they are (each +/- 2.2 or less):
   `f_b_twice` -22.9, `f_c_forget` -22.2, `f_z_blind_both` -9.9, `f_y_called` -7.1, `f_b_teach` -5.6.

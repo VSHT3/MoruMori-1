@@ -104,8 +104,9 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     way from the depth of that test to the full one.
   - **What they are worth:** none is certain by itself. The best two read +2.3 and
     +2.1 +/- 2.0, but they are the best of 240, and the best of so many are partly
-    lucky. The fourth won nothing in these games (-0.1 +/- 1.7): it is in for its
-    speed and because it read +3.8 +/- 4.9 in a match of its own at 10+0.1.
+    lucky. The fourth won nothing in these games (-0.1 +/- 1.7): it went in for its
+    speed, most of which a later count did not find again, and because it read +3.8
+    +/- 4.9 in a match of its own at 10+0.1.
   - All six in one match against 0.3.1, node clock 60+0.6, Hash 256, book v5:
     **+5.2 +/- 6.5** (2,000 games, Ptnml [0, 169, 632, 199, 0], run 51830363553,
     fork), and +4.1 +/- 11.9 in a shorter one (600 games, Ptnml [0, 51, 191, 58, 0],

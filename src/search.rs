@@ -635,6 +635,13 @@ struct Picker {
     skip_quiets: bool,
     /// Our pieces that something cheaper attacks, and all their attackers.
     alarm: u64,
+    /// Key of the best move left, once `upcoming` has looked for it (never the
+    /// lowest value, which says that it has not).
+    top: i32,
+    /// The hash entry of that move was asked for and is probably still near;
+    /// and the same of the move handed out last.
+    top_asked: bool,
+    asked: bool,
 }
 
 impl Picker {
@@ -650,6 +657,9 @@ impl Picker {
             noisy_only,
             skip_quiets: false,
             alarm: 0,
+            top: i32::MIN,
+            top_asked: false,
+            asked: false,
         }
     }
 
@@ -699,7 +709,10 @@ impl Picker {
     /// with its score. Requires `cur < end`.
     #[inline(always)]
     fn pick_best(&mut self) -> (Move, i32) {
-        let key = self.best_key();
+        let key = if self.top != i32::MIN { self.top } else { self.best_key() };
+        self.top = i32::MIN;
+        self.asked = std::mem::replace(&mut self.top_asked, false);
+        debug_assert_eq!(key, self.best_key());
         let best = MAX_MOVES - 1 - (key & 255) as usize;
         debug_assert!(self.cur <= best && best < self.end);
         self.list.swap(self.cur, best);
@@ -712,11 +725,16 @@ impl Picker {
         (self.list.get(self.cur - 1), key >> 8)
     }
 
-    /// The move that comes after the one just handed out, if it is known.
+    /// The move that comes after the one just handed out, if it is known. The
+    /// caller asks for its hash entry.
     #[inline(always)]
-    fn upcoming(&self) -> Option<Move> {
+    fn upcoming(&mut self) -> Option<Move> {
         let ordered = matches!(self.stage, ST_GOOD_NOISY | ST_QUIET) && self.cur < self.end;
-        ordered.then(|| self.list.get(MAX_MOVES - 1 - (self.best_key() & 255) as usize))
+        ordered.then(|| {
+            self.top = self.best_key();
+            self.top_asked = true;
+            self.list.get(MAX_MOVES - 1 - (self.top & 255) as usize)
+        })
     }
 
     /// Order the quiet moves from `start` on by what the histories say of
@@ -929,7 +947,9 @@ impl Picker {
                         continue;
                     }
                     // Likely to be searched: ask for its hash entry.
-                    w.sh.tt.prefetch(pos.table_key_after(m));
+                    if !self.asked {
+                        w.sh.tt.prefetch(pos.table_key_after(m));
+                    }
                     // Captures that lose material wait until after the quiets;
                     // and while something cheaper attacks one of our pieces,
                     // mere exchanges elsewhere wait too: they leave it hanging.
@@ -2061,7 +2081,9 @@ impl Worker {
                         continue;
                     }
                     // Likely to be searched: ask for its hash entry.
-                    self.sh.tt.prefetch(pos.table_key_after(mv));
+                    if !picker.asked {
+                        self.sh.tt.prefetch(pos.table_key_after(mv));
+                    }
                     let mut loss = see_quiet() * (reach / 32) * (reach / 32) / 1024 * risk / 128;
                     // A piece that something cheaper attacks is half lost where it
                     // stands: about what it would lose by staying may go with it.
@@ -2221,6 +2243,11 @@ impl Worker {
             if self.stopped {
                 self.keys.pop();
                 return 0;
+            }
+            // After more than a small subtree what was asked for before it has
+            // been pushed out of the near caches again.
+            if self.nodes - nodes_before > 64 {
+                picker.top_asked = false;
             }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;

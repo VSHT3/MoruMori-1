@@ -5,6 +5,7 @@ mod cpu;
 mod datagen;
 mod eval;
 mod journal;
+mod moveruler;
 mod nnue;
 mod params;
 #[cfg(pawn_pairs)]
@@ -76,6 +77,7 @@ fn main() {
         Some("openings") => datagen::openings(),
         Some("openings2") => datagen::openings2(&args[1..]),
         Some("relabel") => relabel::run(&args[1..]),
+        Some("moveruler") => moveruler::run(&args[1..]),
         Some("review") => {
             if let Err(e) = review::run(&args[1..]) {
                 eprintln!("{e}");

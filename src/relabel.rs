@@ -48,9 +48,11 @@ use std::sync::Mutex;
 
 pub const SIDE_SIZE: usize = 8;
 
+pub const ALL_RIGHTS: u8 = WK | WQ | BK | BQ;
+
 /// The position of a record. Of the castling rights in `rights` it gets
 /// those whose king and rook are at home.
-fn record_position(r: &[u8], rights: u8) -> Position {
+pub fn record_position(r: &[u8], rights: u8) -> Position {
     let occ = u64::from_le_bytes(r[0..8].try_into().unwrap());
     let mut board = [b'.'; 64];
     let (mut bits, mut i) = (occ, 0);
@@ -186,7 +188,7 @@ impl Line {
         let mut path = Vec::new();
         for r in game.chunks_exact(RECORD_SIZE).filter(|r| !beside(r)) {
             let Some(&(at, last)) = line.positions.last() else {
-                line.positions.push((ply(r), record_position(r, WK | WQ | BK | BQ)));
+                line.positions.push((ply(r), record_position(r, ALL_RIGHTS)));
                 continue;
             };
             let plies = (ply(r) - at) as usize;

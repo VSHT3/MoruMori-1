@@ -310,6 +310,9 @@ params! {
     f_killer = 1, 0, 1;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+    // Every search starts with empty histories and corrections: does anything
+    // that a game piles up in them do harm? (The hash table is kept.)
+    f_fresh = 0, 0, 1;
     // Quiescence never drops a recapture for futility.
     f_qs_recapture = 0, 0, 1;
 }

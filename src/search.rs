@@ -2134,6 +2134,9 @@ impl Worker {
         self.nmp_min_ply = 0;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
         self.hist.low.fill(0);
+        if f_fresh() != 0 {
+            self.clear();
+        }
         self.null_floor = 0;
         if hist_keep() < 100 {
             for e in &mut self.hist.main {

@@ -3844,18 +3844,6 @@ impl Worker {
                 if quiet && !threat.is_none() && !next.in_check() && !meets(pos, mv, threat) {
                     spared += PLY / 2;
                 }
-                // Something cheaper attacks a piece of ours and the move leaves it
-                // there, gives no check and attacks nothing dearer.
-                if f_a3_urgent_late() != 0
-                    && quiet
-                    && !in_check
-                    && !next.in_check()
-                    && at.danger.threatened != 0
-                    && at.danger.threatened >> mv.from() & 1 == 0
-                    && !at.danger.attacks_dearer(pt, mv.to())
-                {
-                    spared += PLY;
-                }
                 // (Not after a null move or at the start: nothing is known
                 // of any move there.)
                 if f_s_unseen() != 0 && quiet {
@@ -4669,7 +4657,8 @@ impl Worker {
             // The first iterations know less than the search before did.
             if planning() && depth >= 8 {
                 self.plan = [[0; 64]; 2];
-                for (i, mv) in self.pv[..self.pv_len[0].min(4)].iter().enumerate().filter(|(_, m)| !m.is_noisy()) {
+                let known = if f_a3_plan_long() != 0 { 8 } else { 4 };
+                for (i, mv) in self.pv[..self.pv_len[0].min(known)].iter().enumerate().filter(|(_, m)| !m.is_noisy()) {
                     self.plan[pos.stm ^ (i & 1)][mv.from()] |= 1 << mv.to();
                 }
             }

@@ -1128,10 +1128,6 @@ params! {
     // took away an old rule that asked for 271 centipawns and no witness.
     // Like idea: many engines believe a shallower hash score far above beta.)
     f_a3_short_answer = 0, 0, 1;
-    // `f_o_urgent` for late moves: while something cheaper attacks a piece of ours, a
-    // quiet that leaves it there, without a check or an attack on something dearer,
-    // is looked at a ply less. (Success 0.12 times that of others.)
-    f_a3_urgent_late = 0, 0, 1;
     // `f_o_costly` for captures: one that failed at more nodes than the cutting move
     // took is blamed half as much again, a cheaper one a quarter less.
     f_a3_costly_capture = 0, 0, 1;
@@ -1153,6 +1149,10 @@ params! {
     // capture or by standing pat and counts in full (error 122 centipawns against 197
     // with half, where it lies 100 or more above the evaluation).
     f_a3_half_upper = 0, 0, 1;
+    // `f_g_plan` longer: the first eight plies of the last main line are the plan, not
+    // four. Quiets of its fifth to eighth ply succeed 1.37 times as often as others,
+    // without any favour yet; those of the first four 1.27 times, with half a ply.
+    f_a3_plan_long = 0, 0, 1;
     // `f_rqs_evade` less bold: a second quiet evasion is tried after all where the best
     // so far is within 100 of alpha. What is left out there is wrong in 21%, else in 7%.
     f_a3_evade_close = 0, 0, 1;

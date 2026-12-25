@@ -28,9 +28,10 @@ Version 0.3.2 played TODO(final) games against 0.3.1, one minute a game and 0.6
 seconds more for each move. It won TODO(final), drew TODO(final) and lost
 TODO(final). That is about **TODO(final) Elo stronger**, give or take TODO(final).
 
-What changed: 0.3.1 often had time left when a game was over, and 0.3.2 plans its
-clock better. It also has six new rules for which moves to look at and how far. The
-network is the same.
+What changed: 0.3.1 often had time left when a game was over. 0.3.2 plans its clock
+over the moves that will probably come, and keeps a little back for a slow moment. It
+also has six new rules for which moves to look at and how far. The network is the
+same.
 
 0.3.2 has not played other engines yet, but 0.3.1 has: 2,744 games against 16
 engines from the CCRL lists, some of the strongest among them. The answer depends on
@@ -46,8 +47,9 @@ Each number can be off by 11 to 17 points. They are our own estimates: CCRL has
 tested neither version yet. On 24 December 2026 its 40/15 list had our version
 0.2.7 at 3527, give or take 35.
 
-The step before was larger: 0.3.1 was about 33 Elo stronger than 0.3.0, give or
-take 6 (2,040 games). [HISTORY.md](HISTORY.md) says what each version changed.
+Before that, 0.3.1 was about 33 Elo stronger than 0.3.0, give or take 6 (2,040
+games, measured in a slightly different way). [HISTORY.md](HISTORY.md) says what each
+version changed.
 
 In a chess app the engine can show several lines, think while it is your turn, and
 cope with apps that are slow. [Where it runs](docs/platforms.md)

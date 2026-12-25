@@ -53,30 +53,37 @@ What the words in the results mean (more in `docs/testing.md`):
 
 Six new rules in the search, and a clock that is planned over the moves that will
 probably come: 0.3.1 ended its games with time left over. The network is the one
-of 0.3.1. The engine now also runs in a web page, inside an app and on some very old
-or very large computers. **The finished version is TODO(final) Elo above 0.3.1 at
-60+0.6.** It has not played other engines yet; what 0.3.1 scored against 16 of them
-stands in the entry below this one.
+of 0.3.1. The engine now also runs in a web page and inside an app and, so far
+only in emulators and virtual machines, on some very old computers. **The finished
+version is TODO(final) Elo above 0.3.1 at 60+0.6.** It has not played other engines
+yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
 
 - **Clock:** 0.3.1 used 80% of its time in the games it drew against the five
-  strongest of its opponents, they 93%. With few men on the board one move is
-  soon clearly the best and a search ends early, so the time kept for later was
-  never needed. Now the time is planned over the moves that will probably come,
-  each by the chance that it is played and by what a search takes with so many
-  men, and a move may have from 0.7 to 1.5 times the target of before. Where a
-  number of moves has to be made by a time control, it gets half of what the later
-  ones will leave.
-  - Real clock, book v5, against the same engine without it: **+8.3 +/- 6.3** at
-    60+0.6 (Hash 256, 2,000 games, Ptnml [0, 147, 658, 195, 0], run 51830349063),
-    +6.0 +/- 5.0 at 20+0.2 (Hash 64, 3,360 games, Ptnml [0, 272, 1079, 328, 1], run
-    51788683247) and +9.6 +/- 11.0 at 40 moves in 20 seconds (Hash 64, 800 games,
-    Ptnml [0, 71, 238, 89, 2], run 51811970417). No time losses in any of them.
-  - The other side of it: at 60+0.6 one game in six now comes down to about half a
-    second on the clock, before one in eighty. A single delay longer than that,
-    in the app or on the computer, would lose such a game.
+  strongest of its opponents, they 93%. We think this is why: with few men on the
+  board one move is soon clearly the best and a search ends early, so the time kept
+  for later was never needed. Now the time is planned over the moves that will
+  probably come, each by the chance that it is played and by what a search takes
+  with so many men, and a move may have from 0.7 to 1.5 times the target of before.
+  Where a number of moves has to be made by a time control, it gets half of what the
+  later ones will leave.
+  - Real clock, book v5, against the same engine without the plan: **+8.3 +/- 6.3**
+    at 60+0.6 (Hash 256, 2,000 games, Ptnml [0, 147, 658, 195, 0], run 51830349063,
+    fork), +6.0 +/- 5.0 at 20+0.2 (Hash 64, 3,360 games, Ptnml [0, 272, 1079, 328,
+    1], run 51788683247) and +9.6 +/- 11.0 at 40 moves in 20 seconds (Hash 64, 800
+    games, Ptnml [0, 71, 238, 89, 2], run 51811970417). No time losses. None of the
+    three reached the bound of its test (LLR 2.52, 2.55 and 1.72, asked 2.94).
   - At 10+0.1, beside fifteen other clock rules that were on and off by lot, it
     read -0.5 +/- 3.0 (7,179 pairs, run 51807159405). So we do not claim a gain
     for games that short.
+  - **A reserve, added after these matches:** the plan ran its clock very low. At
+    60+0.6 one game in six came down to about half a second after a move (the lowest
+    was 0.43 s), before one in eighty; at 20+0.2 nearly one in three came under 0.3
+    seconds, before one in thirty. One delay longer than that, in the app or on the
+    computer, would have lost such a game. So this version keeps one and a half
+    increments in hand, or a second where there is no increment. No move takes the
+    clock below 0.93 s at 60+0.6, 0.33 s at 20+0.2 or 1.53 s at 120+1. On paper that
+    costs 0.1 to 0.8 Elo at 60+0.6. The three matches above were played without the
+    reserve; the match against 0.3.1 below is played with it.
   - Others plan in a like way: Stockfish 2 to 11, Triumviratus, Coda, Caissa and
     Cinder. The counts behind ours come from our own games.
 - **Six new rules,** chosen as the 36 of 0.3.1 were, by games in which lots are
@@ -84,35 +91,48 @@ stands in the entry below this one.
   - Where the evaluation is already good enough and no piece of ours is attacked
     by a cheaper one, the position is searched one ply less deep, from depth 5 on.
   - The network's score counts up to a tenth more with many men on the board and
-    up to a quarter less with few, as the results of our own games say.
+    up to a quarter less with few: half of what the results of our own games ask for.
   - It counts a sixth less while a pawn of either side is one step from promotion.
-  - Late quiet moves are left out only while the moves searched so far have
-    brought what the evaluation promised.
-  - A piece that the reply to an earlier move took, and that is attacked now, may
-    leave earlier.
-  - A cut by the null move is remembered for a greater depth than it was tested at,
-    half of the way to that of the position.
-  - **What they are worth:** none is certain by itself; the best two read +2.3
-    and +2.1 +/- 2.0. All six in one match against 0.3.1, node clock 60+0.6, Hash
-    256, book v5: **+5.2 +/- 6.5** (2,000 games, Ptnml [0, 169, 632, 199, 0], run
-    51830363553), and +4.1 +/- 11.9 in a shorter one (600 games, Ptnml [0, 51, 191,
-    58, 0], run 51823992437). So probably a small gain, not a proven one.
+  - The further the best move so far falls short of what the evaluation promised,
+    the more of the late quiet moves are looked at (moves that take nothing and
+    stand late in the list).
+  - If the answer to a move just tried was to take a piece of ours, and that piece
+    is attacked now, moves that save it are tried earlier.
+  - If the engine could even pass and still stand well enough, it stops looking at
+    the position there. It now remembers this as if it had looked deeper: half of the
+    way from the depth of that test to the full one.
+  - **What they are worth:** none is certain by itself. The best two read +2.3 and
+    +2.1 +/- 2.0, but they are the best of 240, and the best of so many are partly
+    lucky. The fourth won nothing in these games (-0.1 +/- 1.7): it is in for its
+    speed and because it read +3.8 +/- 4.9 in a match of its own at 10+0.1.
+  - All six in one match against 0.3.1, node clock 60+0.6, Hash 256, book v5:
+    **+5.2 +/- 6.5** (2,000 games, Ptnml [0, 169, 632, 199, 0], run 51830363553,
+    fork), and +4.1 +/- 11.9 in a shorter one (600 games, Ptnml [0, 51, 191, 58, 0],
+    run 51823992437). Neither reached a bound. So probably a small gain, not a
+    proven one.
   - Three resemble ideas of other engines: the first (Stockfish, Stormphrax,
     Hobbes, Gaia), the second (Stockfish, PlentyChess, Stormphrax, Integral,
     Hobbes, Clover, Pawnocchio, Viridithas, Coda, Cinder) and the fourth
-    (Stockfish 16.1 to 17.1). Forms and numbers are ours. For the other three we
-    know of none.
-- **Numbers tuned again:** 54 numbers of the search by SPSA (27,596 games at 10+0.1,
-  run 51810977674), on the search of 0.3.1, so without the six rules. The 51 new values
-  against the old ones, both in the engine of this version, node clock 60+0.6,
-  Hash 256, book v5: TODO(tune) (run 51845555598).
+    (Stockfish 16.1 to 17.1). Forms and numbers are ours. For the other three our
+    comparison found none; two of them were compared in an earlier form.
+- **Rules and clock had never played together** before the match against 0.3.1
+  below: the clock was measured on the search of 0.3.1, the rules with the clock of
+  0.3.1. So their gains must not be added up.
+- **Tried, not in this version:** 54 numbers of the search tuned again by SPSA (27,596
+  games at 10+0.1, run 51810977674), on the search of 0.3.1, so without the six rules.
+  The 51 new values against the old ones, both with the six rules and the plan, node
+  clock 60+0.6, Hash 256, book v5: TODO(tune) (run 51845555598, fork). This version
+  has the old values.
 - **More places to play:** a web page (`web/`), an app for iPhone, iPad and watch
   (`apple/`), two old handhelds (`consoles/`), MS-DOS and old Windows (`retro/`) and a PC
   that starts from a stick without any system (`boot/`). `docs/platforms.md` lists
-  34 systems, processors and browsers on which the same test search counted the same
-  positions; the rarer processors were tried in an emulator only. The release has the
-  same three files as 0.3.1, the rest you build yourself. For a usual PC nothing
-  changes: 0.997 +/- 0.005 of the speed before, in whole games (run 51773392805).
+  34 systems, processors and browsers on which the engine of 24 December, before
+  these changes, counted the same positions in the same test search. The rarer
+  processors, the handhelds, DOS, old Windows and the stick were tried in emulators
+  and virtual machines only. The release has the same three files as 0.3.1, the rest
+  you build yourself. A usual PC loses nothing by it that we could measure: with the
+  new places the engine of that day ran at 0.997 +/- 0.005 of its speed without them
+  (160 games, run 51773392805).
 - **Large machines:** up to 1,024 threads, before 512. Where the processors have
   memories of their own, the threads, the hash table and copies of the network are
   spread over them. Not measured: we have no such machine.
@@ -123,19 +143,21 @@ stands in the entry below this one.
   losses, TODO(final) draws; TODO(final) games at 60+0.6, real clock, Hash 64, book
   v5, run TODO(final)), Ptnml TODO(final), no time losses. Played by TODO(final);
   only texts and the version number changed after it.
+- Runs marked "fork" are in `damiankovac0-pixel/MoruMori-1` on GitHub, Damián's copy
+  of this repository; the others are here.
 - The two old rules that lie near Stockfish's (named under 0.3.1) are still in. Our
   own way to choose what the hash table gives up read -2.5 +/- 5.9 (node clock
   10+0.1, Hash 8, 2,800 games) and was not taken.
 - **Not measured:** this version against other engines, with several threads, in
-  Chess960 and in games longer than 60+0.6.
+  Chess960, without an increment, at 40 moves in 15 minutes and in games longer than
+  60+0.6.
 - What we learned:
   - Look at the clock of finished games. That a fifth of it was left over stood in
-    the game records; our tests on single positions were too noisy to show it.
-  - A rule for the clock has to be played at the clock it is meant for: the same
-    plan read nothing at 10+0.1 and a gain from 20+0.2 on.
-  - A count is not a game. By our count 2700 would have brought one old constant of
-    the pruning (`hist_spare`, 4840) back to the share of moves it once left out;
-    the tuning games took it to 6885.
+    the game records; our tests on single positions were too noisy to show it. The
+    same look at the new games showed how low the plan ran it.
+  - A rule for the clock has to be played at the clock it is meant for. The plan
+    read +8.3 +/- 6.3 at 60+0.6 alone and -0.5 +/- 3.0 at 10+0.1 among other clock
+    rules. We do not know which of the two differences made it so.
 
 ### 0.3.1 (2026-12-25)
 

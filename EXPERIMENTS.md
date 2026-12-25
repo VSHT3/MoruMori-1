@@ -374,6 +374,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Training in pieces beyond GPU memory (`--chunk`) |  | adopted |
 | Result teachers: position only, and a labeller that also reads the search score | `experiment/labeller`, `--teacher`, `--score-input` | adopted |
 | A labeller of attention over the pieces: far better about results, worth about 5 Elo | `exp/correction-net`, `experiment/attention-teacher` | measured |
+| A council of our own networks as the teacher: the knowledge crosses, Elo does not follow | `experiment/council-teacher`, `--target-files` | inconclusive |
 | The labeller's students with 8 and 16 king buckets, full size |  | adopted |
 | Deep-search labels (20,000 nodes) as a last stage on the release net | `--target-byte` | rejected |
 | A last stage on a new generation (v027), match results |  | adopted |
@@ -4907,6 +4908,75 @@ Recipe, loss, schedule.
 - Code: branch `experiment/attention-teacher` (`train/attention/`).
 - To extend: the same labels with `--loss-scale 200`; more of the knowledge
   crossed there in a small test.
+
+### A council of our own networks as the teacher: the knowledge crosses, Elo does not follow
+
+- Date: 2026-12-24/25. Alex's agent (CouncilLab), after an argument of
+  Damián's agent (LabelThinker): one network of the student's own size passes
+  its accidents on, several of ours together know more about our results.
+- What: 768 wide, 8 king buckets, threats 192, pawn pairs, one pass over 1.23
+  billion rows (72,588 steps, `--revive 3`, seed 1). The static answer of the
+  teacher is the whole target (`--target-files`, `--teacher-weight 1 --wdl 0
+  --lookahead 0`): no search score, no result. Only the labels differ. Arm 0:
+  `pp1024g8s`. Arm 4: plain mean of the four networks 1,024 wide with pawn
+  pairs. Arm 2: plain mean of six. Arm 1: nine with fitted weights. Arm 3: arm
+  2's six and the two static answers of the attention network `s192` (its own
+  guess v, the result it foresees there t; about 0.9 mean + 0.9 t - 0.8 v).
+- Two rulers, units x1e-5, plus = better, margins by game. **"Results"**:
+  squared error against the results of 408,587 games of v030b and v030c that
+  no member had seen. **"Moves"** (from "A labeller of attention over the
+  pieces"): differences inside a tree on 21,061 quiet leaves, 10,000-node
+  scores as truth. Labels against arm 0's label, networks against arm 0's
+  network:
+
+  | Arm | Label: results | Label: moves | Network: results | Network: moves |
+  |---|---|---|---|---|
+  | 4, mean of four | +78 +/- 2 | +40 +/- 10 | +22 +/- 3 | +19 +/- 15 |
+  | 2, mean of six | +106 +/- 3 | +10 +/- 13 | +51 +/- 4 | -14 +/- 15 |
+  | 1, nine, fitted | +139 +/- 3 | +8 +/- 14 | +91 +/- 4 | -28 +/- 17 |
+  | 3, six and `s192` | +160 +/- 4 | -17 +/- 14 | **+109 +/- 4** | **-51 +/- 18** |
+
+  A network 768 wide after one pass (arm 3) reads our results 22 +/- 5 better
+  than `pp1024g8s`.
+- Games, node clock 10+0.1, Hash 64, book v4, ten hosts, 2,000 each, no
+  stopping rule. The two forecasts were made from the finished networks before
+  any score was looked at, at 0.26 Elo a unit of results and 0.35 a unit of
+  moves:
+
+  | Match | Played | "Results" foretold | "Moves" foretold |
+  |---|---|---|---|
+  | arm 4 against arm 0 | **+5.2 +/- 7.3**, Ptnml [2, 202, 565, 226, 5] | +5 | +7 |
+  | arm 3 against arm 0 | **+2.1 +/- 7.3**, Ptnml [5, 206, 566, 218, 5] | +25 | -18 |
+  | arm 3 minus arm 4, from the two | -3 +/- 10 | +20 | -24 |
+
+- **Both rulers were wrong about arm 3.** 109 units of results bought 0.02 +/-
+  0.07 Elo each, where 0.26 was expected. Neither may choose labels here again.
+  The direct match of arm 3 against arm 4 was cut at its start; arms 1 and 2
+  did not play.
+- Caveat: every arm is one training, and both matches share arm 0. The margins
+  above hold the luck of the games only. Another seed moves a network of this
+  form by about 6.5 Elo. If that is a standard deviation, a match of two arms is
+  good to +/- 19 and arm 3 minus arm 4 to +/- 21: the "results" forecast for
+  arm 3 is still outside, the "moves" forecast and the two for the pair lie at
+  the edge.
+- **A third of the rows seen three times equals all rows seen once** when the
+  label is clean: arm 4's labels on 0.41 billion rows x 3 against 1.23 billion
+  x 1, the same steps. Distance to the label on unseen games 30.2 against 29.9,
+  results 66.2 against 64.6 behind `pp1024g8s` (+/- 3.8), moves level. Read by
+  the rulers, not in games.
+- Fitted weights win on results by differences: `jp-headL` at about +0.5
+  against `rv768-q` at -0.5, the same inputs with last layers taught on
+  results. `s192`'s first answer alone adds nothing.
+- All five networks agree with the engine exactly; sizes per piece group as
+  `res-h7`'s.
+- Verdict: inconclusive for the plain mean (arm 4), which stands on the line of
+  +5 drawn beforehand; rejected for `s192` in the council. One look a row only:
+  whether a council beats the ordinary target at three looks is played as
+  `h7council`.
+- Code: branch `experiment/council-teacher`, `train/council/`: `council.c`
+  (static answers of many networks at once, 6.5 million a second on 16
+  threads), `comb.c` (mixes them into target files), `fitlib.py` (the fit).
+- To extend: a ruler that has foretold matches, before another council.
 
 ### The labeller's students with 8 and 16 king buckets, full size
 

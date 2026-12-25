@@ -129,8 +129,8 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
   34 systems, processors and browsers on which the engine of 24 December, before
   these changes, counted the same positions in the same test search. The rarer
   processors, the handhelds, DOS, old Windows and the stick were tried in emulators
-  and virtual machines only. The release has the same three files as 0.3.1, the rest
-  you build yourself. A usual PC loses nothing by it that we could measure: with the
+  and virtual machines only, the app in Apple's simulator. The release has the same
+  three files as 0.3.1, the rest you build yourself. A usual PC loses nothing by it that we could measure: with the
   new places the engine of that day ran at 0.997 +/- 0.005 of its speed without them
   (160 games, run 51773392805).
 - **Large machines:** up to 1,024 threads, before 512. Where the processors have

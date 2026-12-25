@@ -42,7 +42,7 @@ dir=${VOLUNTEER_DIR:-$HOME/morumori-volunteer}
 bin=$dir/MoruMori-1-$GEN
 
 usage() { sed -n '4,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
-die() { echo "volunteer: $*" >&2; exit 1; }
+die() { echo "volunteer: $*" | tr -d '\000-\010\013-\037\177' >&2; exit 1; }   # a pack may hold anything
 say() { echo "[$(date -u +%FT%TZ)] $*" >> "$dir/run.log"; }
 size() { wc -c < "$1" | tr -d ' '; }
 cores() { getconf _NPROCESSORS_ONLN 2>/dev/null || nproc; }
@@ -337,6 +337,24 @@ pack() {
   echo "send that file to Damián or Alexander (Google Drive, WeTransfer, ...); after that you can delete it."
 }
 
+# Developers: the first record that no game of ours can have written, if any.
+# Every record has 2 to 32 men, both kings where it says, a result, known flags
+# (datagen.rs, `pack`) and a move from a square with a man on it.
+broken_record() {
+  perl -e '
+    open(my $r, "<:raw", $ARGV[0]) && open(my $m, "<:raw", "$ARGV[0].moves") or die "$!\n";
+    my $i = 0;
+    while (read($r, my $record, 32)) {
+      read($m, my $move, 2);
+      my ($men, $result, $flags, $white, $black) = unpack("a8 x18 C4", $record);
+      my $n = unpack("%32b*", $men);
+      my $from = unpack("v", $move) & 63;
+      if ($n < 2 || $n > 32 || $result > 2 || $flags > 15 || $white > 63 || $black > 63 || $white == $black ||
+          $move eq "\0\0" || grep { !vec($men, $_, 1) } $white, $black, $from) { print $i; last }
+      $i++;
+    }' "$1"
+}
+
 # Developers: a pack comes from outside, so check every byte before it gets
 # near the training data, and never let it write outside data/volunteer/.
 check() {
@@ -344,41 +362,51 @@ check() {
   cd "$(dirname "$0")/.."
   [ -f Cargo.toml ] || die "check runs from the repository's scripts/"
   mkdir -p data/volunteer
-  local pack member key a b c d e name total seen files f
+  local pack member members key a b c d e name total seen files f
   tmp=
   trap 'rm -rf "$tmp"' EXIT
   for pack in "$@"; do
     case $pack in /*) ;; *) pack=$OLDPWD/$pack ;; esac
     rm -rf "$tmp"; tmp=$(mktemp -d)
-    tar -tzf "$pack" > /dev/null 2>&1 || die "${pack##*/}: not a pack (.tar.gz)"
+    [ -f "$pack" ] || die "${pack##*/}: no such file"
+    # gzip compares its checksum over everything; the tar of macOS does not.
+    gzip -t < "$pack" 2> /dev/null && members=$(tar -tzf "$pack" 2> /dev/null) && [ -n "$members" ] ||
+      die "${pack##*/}: cut short or damaged on the way, or not a pack at all (.tar.gz): ask for it again"
     while read -r member; do
       [[ $member == MANIFEST || $member =~ ^$FILE_RE$ ]] || die "${pack##*/}: unexpected member '$member'"
-    done < <(tar -tzf "$pack")
-    tar -xzf "$pack" -C "$tmp"
+    done <<< "$members"
+    tar -xzf "$pack" -C "$tmp" 2> /dev/null || die "${pack##*/}: cannot be unpacked"
     [ -f "$tmp/MANIFEST" ] && [ ! -L "$tmp/MANIFEST" ] || die "${pack##*/}: no manifest"
     # Every file is checked before any of them moves.
     name= seen= files= total=0
-    while read -r key a b c d e; do
+    while read -r key a b c d e || [ -n "$key" ]; do
       case $key in
-        name) name=$a ;;
+        name) [[ $a =~ ^[a-z0-9][a-z0-9-]{1,23}$ ]] || die "${pack##*/}: '$a' is not a volunteer's name"; name=$a ;;
         generation) [[ $a == "$GEN" ]] || die "${pack##*/}: generation $a, this script takes $GEN"; seen=g$seen ;;
+        tag) [[ $a == "$TAG" ]] || die "${pack##*/}: made by the engine $a, not $TAG"; seen=t$seen ;;
         bench) [[ $a == "$BENCH" ]] || die "${pack##*/}: bench $a, not $BENCH (another engine or network)"; seen=b$seen ;;
-        datagen) [[ "$a $b $c $d $e" == "$DATAGEN" ]] || die "${pack##*/}: datagen settings '$a $b $c $d $e'"; seen=d$seen ;;
+        datagen) [[ "$a $b $c $d $e" == "$DATAGEN" ]] ||
+          die "${pack##*/}: played with the settings '$a $b $c $d $e', not '$DATAGEN'"; seen=d$seen ;;
         file)
-          [[ $a == vol-$name-n$NODES-$GEN-* ]] || die "${pack##*/}: $a is not $name's $GEN file"
+          [[ -n $name && $a == vol-$name-n$NODES-$GEN-*.bin ]] || die "${pack##*/}: $a is not $name's $GEN file"
           [[ $b =~ ^[0-9]{1,12}$ && $c =~ ^[0-9a-f]{64}$ && $d =~ ^[0-9a-f]{64}$ ]] || die "${pack##*/}: bad line for $a"
-          for f in "$tmp/$a" "$tmp/$a.moves"; do
-            [ -f "$f" ] && [ ! -L "$f" ] || die "${pack##*/}: ${f##*/} missing"
+          for f in "$a" "$a.moves"; do
+            [ -f "$tmp/$f" ] && [ ! -L "$tmp/$f" ] || die "${pack##*/}: $f missing"
+            [[ $'\n'$members$'\n' == *$'\n'$f$'\n'* ]] || die "${pack##*/}: $f listed twice"
+            members=$(grep -vxF -- "$f" <<< "$members") || true
           done
           [[ $(sha "$tmp/$a") == "$c" && $(sha "$tmp/$a.moves") == "$d" ]] || die "${pack##*/}: $a damaged (checksum)"
           [[ $(size "$tmp/$a") == $(( b * 32 )) && $(size "$tmp/$a.moves") == $(( b * 2 )) ]] ||
             die "${pack##*/}: $a is not $b whole records"
+          f=$(broken_record "$tmp/$a")
+          [ -z "$f" ] || die "${pack##*/}: $a: record $f is not a position from our games"
           if [ -e "data/volunteer/$a" ]; then echo "$a: already here, skipped"
           else files="$files $a"; total=$(( total + b )); fi
           ;;
       esac
     done < "$tmp/MANIFEST"
-    [[ $seen == *g* && $seen == *b* && $seen == *d* ]] || die "${pack##*/}: manifest incomplete"
+    [[ $seen == *g* && $seen == *t* && $seen == *b* && $seen == *d* ]] || die "${pack##*/}: manifest incomplete"
+    [[ $members == MANIFEST ]] || die "${pack##*/}: the manifest says nothing of $(grep -vxF -m 1 MANIFEST <<< "$members")"
     for f in $files; do mv "$tmp/$f" "$tmp/$f.moves" data/volunteer/; done
     echo "$(date -u +%FT%TZ) ${pack##*/} $name $total" >> data/volunteer/received.log
     echo "${pack##*/}: $total positions from $name into data/volunteer/"

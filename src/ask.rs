@@ -29,6 +29,8 @@ pub struct Count {
     searches: f64,
     want: f64,
     game: i32,
+    asked: u32,
+    most: u32,
     only: u32,
     /// The key whose hash entry is not to be read.
     pub blind: Option<u64>,
@@ -47,6 +49,8 @@ impl Count {
             searches: 0.0,
             want: 0.0,
             game: 0,
+            asked: 0,
+            most: 60,
             only: u32::MAX,
             blind: None,
             out: None,
@@ -72,7 +76,7 @@ impl Worker {
     #[inline(never)]
     pub fn draw(&mut self, kind: usize, depth: i32) -> f64 {
         let c = &mut self.count;
-        let d = depth.clamp(0, 31) as usize;
+        let d = depth.clamp(0, 16) as usize;
         c.met[kind][d] += 1;
         if c.only >> kind & 1 == 0 {
             return 0.0;
@@ -93,7 +97,12 @@ impl Worker {
             _ => 1.0,
         };
         let p = (more * c.want * c.searches / (c.before[kind][d] + 1) as f64).min(1.0);
-        if (c.rng >> 11) as f64 / (1u64 << 53) as f64 >= p { 0.0 } else { 1.0 / p }
+        // No search asks more than its share, or few games are seen.
+        if c.asked >= c.most || (c.rng >> 11) as f64 / (1u64 << 53) as f64 >= p {
+            return 0.0;
+        }
+        c.asked += 1;
+        1.0 / p
     }
 
     #[inline(never)]
@@ -252,6 +261,7 @@ fn games(args: &[String]) {
             w.count.before = before;
             w.count.searches = searches;
             w.count.want = want;
+            w.count.asked = 0;
             w.count.game = id as i32;
             w.count.only = args.get(6).map_or(u32::MAX, |a| a.split(',').map(|k| 1 << k.parse::<u32>().unwrap()).sum());
             w.count.out = Some(out.clone());

@@ -1692,10 +1692,12 @@ impl Worker {
     }
 
     /// The score of the others if any thread has tested `mv` here and its
-    /// answer still holds (`answers`).
+    /// answer still holds (`answers`). (The key tells the fifty-move counter
+    /// only to ten: near its end an answer may come from before the draw, as
+    /// with the hash table's.)
     #[inline(always)]
     fn told(&self, pos: &Position, mv: Move, bar: i32, look: i32) -> Option<i32> {
-        if f_m_told() == 0 || self.sh.told.is_empty() {
+        if f_m_told() == 0 || self.sh.told.is_empty() || pos.halfmove >= 90 {
             return None;
         }
         let (at, mark) = told_at(pos, mv);
@@ -1733,7 +1735,12 @@ impl Worker {
     /// helper stores it.
     #[inline(always)]
     fn signed(&self, depth: i32) -> i32 {
-        if f_m_vouch() != 0 && self.id != 0 { depth.clamp(0, HELPER - 1) | HELPER } else { depth }
+        if f_m_vouch() == 0 {
+            return depth;
+        }
+        // (Extensions near the last iteration go beyond `HELPER`: without the limit
+        // the first thread's own result would be read as a helper's of depth 0.)
+        depth.clamp(0, HELPER - 1) | if self.id != 0 { HELPER } else { 0 }
     }
 
     #[allow(clippy::too_many_arguments)]

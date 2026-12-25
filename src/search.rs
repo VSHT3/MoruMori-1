@@ -60,7 +60,7 @@ const VOICES_DIFFER: f64 = 180.0;
 /// Least depth at which the first thread takes a helper's word (`f_m_vouch`).
 const VOUCHED: i32 = 8;
 /// Answers of `Worker::singular` that several threads keep in common.
-const TOLD: usize = 1 << 16;
+const TOLD: usize = 1 << 18;
 
 /// A pawn of `side` that arrives on `to` is past the middle, and from there
 /// to promotion no square is occupied or, now, in `attacked`.
@@ -3133,6 +3133,53 @@ mod count_tests {
 }
 
 #[cfg(test)]
+mod shared_tests {
+    use super::*;
+
+    /// An answer kept in common speaks for its own position and move, for a bar
+    /// on the same side of its score, and for looks no deeper than it is due.
+    #[test]
+    fn an_answer_holds_where_it_was_asked() {
+        crate::tests::init();
+        let (pos, mv) = (Position::startpos(), Move::new(12, 28, DOUBLE_PUSH));
+        let ((at, mark), other) = (told_at(&pos, mv), told_at(&pos, Move::new(11, 27, DOUBLE_PUSH)));
+        assert!(at < TOLD && other.1 != mark);
+        for score in [-31_000, -300, -1, 0, 1, 250, 31_000] {
+            for look in [1, 7, 120] {
+                let alone = answer(mark, score + 5, look, score);
+                let not = answer(mark, score - 5, look, score);
+                for (known, bar, asked, holds) in [
+                    (alone, score + 1, look, true),
+                    (alone, score, look, false),
+                    (alone, score + 1, look + 1, false),
+                    (not, score, look, true),
+                    (not, score + 1, look, false),
+                    (not, score, look + 1, true),
+                    (not, score, look + 2, false),
+                ] {
+                    assert_eq!(answers(known, mark, bar, asked), holds.then_some(score), "{score} {bar} {look} {asked}");
+                    assert_eq!(answers(known, other.1, bar, asked), None);
+                }
+            }
+        }
+        // An empty place knows nothing, not even for the mark 0.
+        assert_eq!(answers(0, 0, -5, 1), None);
+    }
+
+    /// The clock gives less where all agree, more with each helper that does
+    /// not, and takes a helper without a move for one that agrees.
+    #[test]
+    fn helpers_that_differ_ask_for_time() {
+        let (a, b, c) = (Move(77), Move(88), Move(99));
+        let time = |helpers: [Move; 3]| time_for(a, helpers.into_iter());
+        assert!(time([a, a, a]) < 1.0 && time([a, Move::NONE, a]) == time([a, a, a]));
+        assert!(time([a, a, a]) < time([a, b, a]) && time([a, b, a]) < time([b, c, a]));
+        assert!(time([b, c, a]) < time([b, b, b]) && time([b, b, b]) == time([c, b, c]));
+        assert!(1.0 < time([a, b, a]));
+    }
+}
+
+#[cfg(test)]
 mod slow_tests {
     use super::*;
     use crate::slow::{Board, games, step};
@@ -3278,7 +3325,7 @@ mod slow_tests {
         let mut w = Worker::new(0, Shared::new(1, 1));
         let pos = Position::startpos();
         let mv = pos.parse_move("e2e4").unwrap();
-        let entry = TTEntry { mv, score: 30, eval: 20, depth: 8, bound: BOUND_LOWER, pv: false };
+        let entry = TTEntry { mv, score: 30, eval: 20, depth: 8, bound: BOUND_LOWER, pv: false, helper: false };
         let s = 2 + SS;
         for (n, slot) in [s, s + 1].into_iter().enumerate() {
             (w.stack[slot].cutoffs, w.stack[slot].static_eval) = (70 + n as i32, 20);

@@ -2433,6 +2433,7 @@ impl Worker {
             }
             let next = self.play(pos, mv, ply);
             tried += 1;
+            self.stack[ply + SS].number = -tried;
             if f_t_learn() != 0 && tried == 1 {
                 first_tried = mv;
             }

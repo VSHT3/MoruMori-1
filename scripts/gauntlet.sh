@@ -10,6 +10,9 @@
 #   OPPONENTS=file     lines of: name  binary  blitz-rating  40/15-rating
 #   REFERENCE=1        add Stockfish 11 to the default set, as the line
 #                      that links today's numbers to the earlier ones
+#   VARIANT=fischerandom   Chess960, from the book `frc`. The ratings below are
+#                      of standard chess, so OPPONENTS has to name the set,
+#                      with one rating each: that on the Chess960 list
 #
 # Measurement only (project rules, CONTRIBUTING.md): nothing from these games may reach
 # training, tuning or test positions. The games go to data/strength/, which
@@ -72,6 +75,13 @@ ENGINE=${1:-target/release/MoruMori-1}
 TC=${TC:-10+0.1}
 GAMES=${GAMES:-60}
 CONC=${CONC:-8}
+VARIANT=${VARIANT:-standard}
+lists="Blitz 40/15"
+if [[ $VARIANT != standard ]]; then
+  [[ -n ${OPPONENTS:-} ]] || { echo "VARIANT=$VARIANT needs OPPONENTS, with ratings of Chess960" >&2; exit 1; }
+  export OPENINGS=${OPENINGS:-frc}
+  lists="Chess960"
+fi
 command -v fastchess >/dev/null || { echo "fastchess not found on PATH" >&2; exit 1; }
 [[ -x $ENGINE ]] || { echo "no such engine: $ENGINE" >&2; exit 1; }
 
@@ -99,7 +109,13 @@ fi
 present=()
 for line in "${opponents[@]}"; do
   read -r name binary _ <<<"$line"
-  if [[ -x $binary ]]; then present+=("$line"); else echo "opponent $name left out: no binary at $binary" >&2; fi
+  if [[ ! -x $binary ]]; then
+    echo "opponent $name left out: no binary at $binary" >&2
+  elif [[ $VARIANT != standard && $(printf 'uci\nquit\n' | "$binary") != *"option name UCI_Chess960 "* ]]; then
+    echo "opponent $name left out: it does not play Chess960" >&2
+  else
+    present+=("$line")
+  fi
 done
 (( ${#present[@]} )) || { echo "no opponent binary found" >&2; exit 1; }
 opponents=("${present[@]}")
@@ -112,29 +128,30 @@ ours=(-engine "cmd=$ENGINE" name=MoruMori)
 affinity=()
 [[ -n ${AFFINITY:-} ]] && affinity=(-use-affinity "$AFFINITY")
 uci() { printf 'uci\nquit\n' | "$1" | sed -n 's/^id name //p' | head -1; }
-echo "$(uci "$ENGINE")${NET:+ with $NET}, $TC, $GAMES games per opponent, $CONC at a time${AFFINITY:+ on CPUs $AFFINITY}, own openings, one thread, 64 MB hash"
+echo "$(uci "$ENGINE")${NET:+ with $NET}, $TC, $GAMES games per opponent, $CONC at a time${AFFINITY:+ on CPUs $AFFINITY}, $VARIANT, own openings, one thread, 64 MB hash"
 
 results=()
 for line in "${opponents[@]}"; do
   read -r name binary blitz long <<<"$line"
   out=$(fastchess "${ours[@]}" -engine "cmd=$binary" "name=$name" \
     -each "tc=$TC" option.Hash=64 option.Threads=1 \
-    -openings "file=$BOOK" format=epd order=random \
+    -variant "$VARIANT" -openings "file=$BOOK" format=epd order=random \
     -games 2 -rounds $((GAMES / 2)) -repeat \
     -pgnout "file=data/strength/$stamp-$name.pgn" \
     ${affinity[@]+"${affinity[@]}"} -concurrency "$CONC" -recover -ratinginterval 0)
   read -r wins losses draws < <(grep -E '^Games:' <<<"$out" | tail -1 |
     sed -E 's/.*Wins: ([0-9]+), Losses: ([0-9]+), Draws: ([0-9]+).*/\1 \2 \3/')
-  results+=("$name $blitz $long ${wins:-0} ${losses:-0} ${draws:-0} $(uci "$binary" | tr ' ' '_')")
+  results+=("$name $blitz ${long:-$blitz} ${wins:-0} ${losses:-0} ${draws:-0} $(uci "$binary" | tr ' ' '_')")
   echo "  against $name ($(uci "$binary")): ${wins:-?} wins, ${losses:-?} losses, ${draws:-?} draws"
 done
 rm -f config.json
 
-python3 - "${results[@]}" <<'PY'
+python3 - "$lists" "${results[@]}" <<'PY'
 import math, sys
 
+lists = [(label, column) for column, label in enumerate(sys.argv[1].split(), 1)]
 rows = []
-for r in sys.argv[1:]:
+for r in sys.argv[2:]:
     name, blitz, long, w, l, d, _ = r.split()
     rows.append((name, int(blitz), int(long), int(w), int(l), int(d)))
 
@@ -171,19 +188,21 @@ def estimate(column):
 
 
 print()
-print(f"  {'opponent':18s} {'score':>7s}  {'on the Blitz list':>19s}  {'on the 40/15 list':>19s}")
-for name, blitz, long, w, l, d in rows:
+print(f"  {'opponent':18s} {'score':>7s}" + "".join(f"  {f'on the {label} list':>19s}" for label, _ in lists))
+for row in rows:
+    name, (w, l, d) = row[0], row[3:]
     n = w + l + d
     if not n:
         continue
     s = (w + d / 2) / n
     if 0 < s < 1:
         diff = -400 * math.log10(1 / s - 1)
-        print(f"  {name:18s} {100 * s:6.1f}%  {blitz:5d} -> {blitz + diff:5.0f}        {long:5d} -> {long + diff:5.0f}")
+        print(f"  {name:18s} {100 * s:6.1f}%  "
+              + "        ".join(f"{row[column]:5d} -> {row[column] + diff:5.0f}" for _, column in lists))
     else:
         print(f"  {name:18s} {100 * s:6.1f}%  (all one way: no estimate from this opponent)")
 total = sum(w + l + d for _, _, _, w, l, d in rows)
-for label, column in (("Blitz", 1), ("40/15", 2)):
+for label, column in lists:
     e = estimate(column)
     if e:
         print(f"about {e[0]:.0f} +/- {e[1]:.0f} on the scale of the CCRL {label} list ({total} games, local estimate)")

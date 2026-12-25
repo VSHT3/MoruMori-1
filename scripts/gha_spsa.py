@@ -77,7 +77,9 @@ def dispatch(a):
 
 
 def combine(a):
-    chains, books = [], {}
+    if len(set(map(str, a.run_ids))) < len(a.run_ids):
+        sys.exit("a run is named twice")
+    chains, benches, books = [], {}, {}
     for run in a.run_ids:
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(["gh", "run", "download", str(run), "--pattern", "chain-*", "--dir", tmp], check=True)
@@ -85,6 +87,9 @@ def combine(a):
                 state = json.load(open(path))
                 if state["pairs"]:
                     chains.append(state)
+                    bench = Path(path).with_name("bench.txt")
+                    if bench.exists():
+                        benches.setdefault(bench.read_text().split()[0], []).append(f"run {run} {bench.parent.name}")
                     books.setdefault(state["settings"]["book"], f"run {run} {os.path.basename(os.path.dirname(path))}")
     if len(chains) < 2:
         sys.exit(f"{len(chains)} chains with games; need at least two")
@@ -93,12 +98,17 @@ def combine(a):
     # Each runner builds for its own CPU, so the binaries differ; the constants must not.
     if any(c["settings"]["names"] != names for c in chains):
         sys.exit("chains tuned different constants")
+    if len(benches) > 1:
+        sys.exit("chains with different benches, so not one engine: "
+                 + "; ".join(f"{nodes} in {where[0]} and {len(where) - 1} more" for nodes, where in benches.items()))
     n = len(chains)
     games = [c["games"] for c in chains]
     w, l, d = (sum(c[k] for c in chains) for k in ("wins", "losses", "draws"))
     s = chains[0]["settings"]
     print(f"{n} chains, {sum(games)} games ({min(games)}-{max(games)} per chain, of {s['games']} scheduled), "
           f"+{w} -{l} ={d}; {s['tc']} node clock, r_end {s['r_end']}, Hash {s['hash']}, book {book}")
+    for nodes, where in benches.items():
+        print(f"bench {nodes} in {len(where)} chains; the commit that was tuned must have the same")
     print("steps: the ones the run played, --steps times those in src/params.rs")
     print(f"\n{'name':<18}{'start':>8}{'mean':>9}{'steps':>7}{'sd':>7}{'z':>6}")
     new = {}

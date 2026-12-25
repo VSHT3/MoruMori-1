@@ -11,6 +11,7 @@ played twice, with colours reversed. `OPENINGS` picks the set:
 | `v1` | 4,096 positions after four random plies, the same from every build. The default of the other scripts. |
 | `v2` | Eight plies, filtered by a search. |
 | `v3` | As v2, but one side leads by 90 to 130 cp (10,000-node search), so fewer games end drawn. |
+| `frc` | One fixed file, `books/MoruMori-frc-v1.epd`, for Chess960: a drawn start and one random move of each side, neither side ahead by more than 60 cp (10,000-node search). |
 | a file | Any EPD file we generated (absolute, or relative to the repository root). |
 
 v2 and v3 hold `OPENING_COUNT` positions (default 8192). They depend on the
@@ -85,7 +86,7 @@ probability ratio test), not on intuition.
 `.github/workflows/match.yml` plays one match between two of our builds, on
 the node clock unless told otherwise, on many free runners at once: each shard
 (one job) builds both refs, checks their bench node counts, measures each
-side's `NodeTime` (see "What a node costs" below), and plays `pairs` game pairs on its own slice of the book (`books/MoruMori-v4.epd` unless `--book` names another; shuffled by
+side's `NodeTime` (see "What a node costs" below), and plays `pairs` game pairs on its own slice of the book (`books/MoruMori-v4.epd` for standard chess, `books/MoruMori-frc-v1.epd` for Chess960, unless `--book` names another; shuffled by
 the seed, `start=` per shard) with Fishtest adjudication. Start it and add the
 shards up with `scripts/gha_match.py` (needs `gh` signed in with write
 access):
@@ -105,10 +106,14 @@ A net is `-` (the one bundled at that ref), an https URL, or a local file,
 which `dispatch` uploads to the `nets-test` prerelease. `combine` prints the
 summed pentanomial, Elo and normalised Elo with 95% intervals and the SPRT
 LLR exactly as fastchess's `model=normalized` computes them. Each shard's
-artifact holds its PGN, the fastchess log and a `summary.json` (results,
-book with its SHA-256, rates, CPU, time losses). Shards of one run play disjoint openings while
-`shards x pairs` is at most the lines of the book (v4: 8192, v5: 6352); each run shuffles the book by its own
-seed (the run id, unless `--seed` is given), so `combine` can add runs.
+artifact holds its PGN, the fastchess log, a `setup.json` (what played: builds,
+networks, book with its SHA-256, clock, rates; written before the first game, so a cancelled shard has
+it too) and a `summary.json` (the same with results and time losses). Shards of one run play disjoint openings while
+`shards x pairs` is at most the lines of the book (v4 and the Chess960 book: 8192, v5: 6352); each run shuffles the book by its own
+seed (the run id, unless `--seed` is given), so `combine` can add runs. It
+refuses runs that are not the same match (variant, book, builds, networks, clock,
+threads, hash, way of measuring the rate) and a run named twice, and says so when games
+ended by a crash, a stall or an illegal move, which fastchess counts as lost.
 
 `watch` adds up the games of a running match (each shard publishes its log
 after every tenth of its games) and cancels the run as soon as the SPRT has
@@ -123,14 +128,19 @@ a loss on time: the debt is carried over into the next period. (On the
 node clock fastchess itself is told 40 moves in 120 seconds, with a tenth of
 the nodes a millisecond.)
 
+`--variant fischerandom` plays Chess960. Its book comes from the branch whose
+workflow runs, so the candidate's may be older, but both builds must know
+`UCI_Chess960` (0.3.1 and later). The candidate's rate is measured in
+recorded games of standard chess here too; the line `Speed in the games`, which
+`combine` prints, says whether it held.
+
 `--threads N` gives both sides N search threads and plays CPUs / N games at a
 time (one with 4 threads). Use `--real-clock` with it: the node clock adds up
 the nodes of all threads, so it does not notice when the main thread gets less
 of the processor than its helpers. Under the real clock there is no `NodeTime`,
 fastchess allows 100 ms past the end of the clock, time losses are in the
 summary, and a shard plays in tenths, so that its log is published while no
-game is running. `combine` refuses to add runs with different threads,
-clocks or books. The bench, which uses one thread, still checks both builds.
+game is running. The bench, which uses one thread, still checks both builds.
 
 Under the real clock no more games are played at once than there are physical
 cores for (two on the free runners, with one thread), so that no two share one.

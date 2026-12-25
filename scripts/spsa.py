@@ -402,6 +402,8 @@ def main():
     args.engine = str(Path(args.engine).resolve())
 
     options, steps = engine_params(args.engine)
+    if set(args.exclude) - set(steps):
+        ap.error(f"--exclude: no such constants: {sorted(set(args.exclude) - set(steps))}")
     on = {k for k, v in args.fixed.items() if v not in ("0", "")}
     names = [n for n in steps
              # A gated constant named in --only with its switch off changes nothing: a placebo.

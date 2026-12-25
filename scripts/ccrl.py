@@ -258,12 +258,14 @@ Linux and Termux: chmod +x {exe}, then use it in your chess GUI.'''
 The neural network is embedded. No other downloads or opening book required.
 Use Threads=1, Hash={'16 MB or more' if build == ARM else '256 MB'}, pondering off, EvalFile=<built-in>.
 Remove any MORUMORI_NET environment override before starting.
+Free software under the GNU GPL, version 3 or later (LICENSE.txt). Source code: https://github.com/{PROJECT}/tree/v{VERSION}
 AI-assisted development. Our own engine; many ideas come from other open-source engines (README). Weights trained only on our self-play.
 '''
     OUT.mkdir(parents=True, exist_ok=True)
     with ZipFile(OUT / (stem(build) + '.zip'), 'w', compression=ZIP_DEFLATED) as archive:
         archive.write(executable, exe)
         archive.writestr('README.txt', instructions)
+        archive.write(ROOT / 'LICENSE', 'LICENSE.txt')
 
 
 def get_package(sha):
@@ -301,7 +303,7 @@ def get_package(sha):
                 continue
             with ZipFile(assets[0]) as archive:
                 exe = exe_name(build)
-                check(sorted(archive.namelist()) == sorted([exe, 'README.txt']), 'Unexpected ZIP contents')
+                check(sorted(archive.namelist()) == sorted([exe, 'README.txt', 'LICENSE.txt']), 'Unexpected ZIP contents')
                 verify_binary(archive.read(exe), build)
                 check(archive.testzip() is None, 'Corrupt ZIP')
             assets[0].replace(OUT / name)

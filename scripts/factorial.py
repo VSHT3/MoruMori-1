@@ -54,6 +54,11 @@ switches play costs next to nothing (400 in 11,600 pairs: 1.8% wider errors), so
 dropping some during a run gains the others nothing. But the more play, the more
 are on in every build: the worths are then those in a larger company.
 
+A build with generated rules (src/made.rs) plays them beside the switches unless
+--no-made: one side has "more" of each where the other has "less". analyse then
+says whether their estimates scatter more than chance (below STOP they are given
+up) and which way each is better.
+
 A switch may leave others without effect where it is on (--silences): there
 those count as off, and a set takes either it or them, whichever is worth more.
 Where that has been mended since, a third part names a switch that only the
@@ -92,6 +97,7 @@ import json
 import math
 import os
 import random
+import re
 import signal
 import subprocess
 import sys
@@ -110,6 +116,11 @@ PAIR_ELO = 400 / math.log(10)
 HALF_SPEED = {10: 114.8, 60: 65}
 # More switches than this are not taken at once.
 MOST = 80
+OTHER = str.maketrans("+-", "-+")
+# Generated rules whose estimates scatter by less than this many sd more than chance alone are given up.
+STOP = 2.0
+# Spread of their true worths in Elo that `check` must find again.
+HOPED = 0.35
 
 
 def speed_elo(clock):
@@ -134,10 +145,15 @@ class Pairs(spsa.Tuner):
             k = self.claimed
             self.claimed += 1
         rng = random.Random(f"{self.args.seed}:{k}")
+        point = {"k": k}
         plus, minus = zip(*((0, 0) if n in self.args.out else rng.choice(((1, 0), (0, 1))) if rng.random() < self.args.flip
                             else (int(n in self.args.on),) * 2 for n in self.names))
-        return {"k": k, "opening": rng.randrange(self.book_lines) + 1,
-                "plus": dict(zip(self.names, plus)), "minus": dict(zip(self.names, minus))}
+        point |= {"opening": rng.randrange(self.book_lines) + 1, "plus": dict(zip(self.names, plus)), "minus": dict(zip(self.names, minus))}
+        if self.args.made:
+            # Generated rules: what is more for one side is less for the other.
+            signs = "".join(rng.choice("+-") for _ in self.args.made)
+            point["plus"]["Made"], point["minus"]["Made"] = signs, signs.translate(OTHER)
+        return point
 
     def apply(self, point, wins, losses, draws, odd):
         # Nodes and seconds of both sides, over both games.
@@ -145,8 +161,10 @@ class Pairs(spsa.Tuner):
         games = [plus + minus for _, (plus, minus) in speeds_in(pgn.read_text(), "plus")]
         pgn.unlink()
         speed = [round(sum(v), 3) for v in zip(*games)]
-        row = [point["k"], point["opening"], *("".join(map(str, point[side].values())) for side in ("plus", "minus")),
+        row = [point["k"], point["opening"], *("".join(str(point[side][n]) for n in self.names) for side in ("plus", "minus")),
                wins, losses, draws, odd, speed]
+        if self.args.made:
+            row.append(point["plus"]["Made"])
         with self.lock:
             self.out.write(json.dumps(row) + "\n")
             self.out.flush()
@@ -168,6 +186,13 @@ def one_cpu_a_core(cpus):
     return list(first.values())
 
 
+def made_rules(engine):
+    """Names of the engine's generated rules (src/made.rs) and the size of a step, if it has any."""
+    said = subprocess.run([engine], input="uci\nquit\n", capture_output=True, text=True, timeout=60).stdout
+    names, dose = re.search(r"^info string made (.+)$", said, re.M), re.search(r"^option name MadeDose .*default (\d+)", said, re.M)
+    return (names[1].split(), int(dose[1])) if names and dose else ([], 0)
+
+
 def run(a):
     engine = str(Path(a.engine).resolve())
     names = [n for n, o in spsa.engine_params(engine)[0].items() if n.startswith("f_") and list(o.values()) == [0, 0, 1]]
@@ -181,17 +206,22 @@ def run(a):
     book = subprocess.check_output(["bash", str(spsa.ROOT / "scripts" / "openings.sh"), engine], text=True,
                                    env=dict(os.environ, CONC="1")).strip()
     book_lines = sum(1 for line in open(book) if line.strip())
-    args = argparse.Namespace(pairs=1, limit=a.pairs, tc=a.tc, timemargin=100 if a.real_clock else 120000, hash=a.hash, nodes=None, nice=a.nice,
+    made, dose = made_rules(engine) if not a.no_made else ([], 0)
+    if not dose:
+        made = []
+    args = argparse.Namespace(made=made, pairs=1, limit=a.pairs, tc=a.tc, timemargin=100 if a.real_clock else 120000, hash=a.hash, nodes=None, nice=a.nice,
                               seed=a.seed, flip=a.flip, on=set(on), out=set(out_of_play), pgn=a.out, fixed={"NodeTime": str(a.node_time)})
     cpus = spsa.parse_cpus(a.cpus)
     cpus = one_cpu_a_core(cpus) if a.real_clock else cpus or [None] * (os.cpu_count() or 1)
     host = spsa.Host("local", engine, book, cpus)
     out = open(a.out, "x")
     out.write(json.dumps(dict(names=names, seed=a.seed, flip=a.flip, on=on, out_of_play=out_of_play, tc=a.tc, node_time=a.node_time, hash=a.hash,
-                              book=spsa.fingerprint(book), engine=spsa.fingerprint(engine))) + "\n")
+                              book=spsa.fingerprint(book), engine=spsa.fingerprint(engine),
+                              **(dict(made=made, made_dose=dose) if made else {}))) + "\n")
     out.flush()
     print(f"{len(names) - len(out_of_play)} switches around {len(on)} that are on, {a.tc} "
-          f"{'on the real clock' if a.real_clock else f'at {a.node_time} nodes/ms'}, {len(cpus)} workers", flush=True)
+          f"{'on the real clock' if a.real_clock else f'at {a.node_time} nodes/ms'}, {len(cpus)} workers"
+          + (f"; {len(made)} generated rules, {dose}/1024 ply more against less" if made else ""), flush=True)
     pairs = Pairs(args, names, book_lines, out)
     signal.signal(signal.SIGTERM, pairs.told)
     threads = [threading.Thread(target=pairs.worker, args=(host, cpu, i), name=str(i), daemon=True) for i, cpu in enumerate(cpus)]
@@ -314,11 +344,11 @@ class Tails:
     MEANS = (-3, 3, 31)
     MEAN_SD = 2.0
 
-    def __init__(self, b, v):
+    def __init__(self, b, v, means=None):
         import numpy as np
         shapes = [(t, t, 0.0) for t in self.NARROW]
         shapes += [(t, w, p) for t, w, p in itertools.product(self.NARROW, self.WIDE, self.SHARE) if w > t]
-        priors = [(*shape, m) for shape in shapes for m in np.linspace(*self.MEANS)]
+        priors = [(*shape, m) for shape in shapes for m in np.linspace(*means or self.MEANS)]
         logs, looks = [], []
         for drift in Belief.DRIFTS if len(b) > 1 else (0,):
             # All runs of a switch in one estimate; what they differ by speaks for or against the drift.
@@ -484,9 +514,48 @@ def read(sources, fixed=(), since=""):
         company = tuple(there[n] if n in there else 0 if n in head["out_of_play"] else q / 2 + (1 - q) * (n in head["on"]) for n in names)
         for line in text[1:]:
             k, opening, plus, minus, *rest = json.loads(line)
+            signs = rest.pop() if head.get("made") else ""
             plus, minus = ("".join(bits[place[n]] if n in place else str(there[n]) for n in names) for bits in (plus, minus))
-            rows.append([chain, k, opening, plus, minus, *rest, float(head["tc"].split("+")[0]), company])
+            rows.append([chain, k, opening, plus, minus, *rest, float(head["tc"].split("+")[0]), company, signs])
     return names, heads[0]["node_time"] == 0, rows, heads
+
+
+def read_made(x, signs, y):
+    """What each generated rule is worth as "more", in Elo against none of it, if "less" is worth the opposite.
+    `x`: the switches in the same pairs, fitted beside them. `signs`: +1 or -1 for the first side, the other had the opposite."""
+    import numpy as np
+    b, se, _ = least_squares(np.column_stack([x[:, (x != 0).any(0)], 2.0 * signs]), y)
+    b, se = b[-signs.shape[1]:], se[-signs.shape[1]:]
+    chi, k = (b / se) @ (b / se), len(b)
+    # More and less are two names of one rule: the belief is centred at zero.
+    return b, se, (chi - k) / math.sqrt(2 * k), Tails(b[None], se[None] ** 2, (0, 0, 1))
+
+
+def show_made(rows, heads, plus, minus, y, price):
+    """Prints the generated rules of the last run that has any, and returns what a plan needs. `price`: Elo a rule costs by itself."""
+    import numpy as np
+    last = next((h for h in reversed(heads) if h.get("made")), None)
+    if not last:
+        return {}
+    names, dose = last["made"], last["made_dose"]
+    own = np.array([heads[r[0]].get("made") == names and heads[r[0]]["made_dose"] == dose for r in rows])
+    signs = np.array([[1 if c == "+" else -1 for c in r[12]] for r, o in zip(rows, own) if o])
+    x, y = (plus - minus)[own].astype(float), y[own]
+    b, se, z, tails = read_made(x, signs, y)
+    half = np.arange(len(y)) % 2 == 0
+    halves = [least_squares(2.0 * signs[h], y[h])[0] for h in (half, ~half)]
+    print(f"\n{len(names)} generated rules in {len(y)} pairs, {dose}/1024 ply more against as much less. All worth nothing? {z:+.1f} sd "
+          f"({'yes, for all these games can tell: the stop line' if z < STOP else 'no'}); half against half, correlation {np.corrcoef(*halves)[0, 1]:+.2f}.\n"
+          f"Most spread by {tails.narrow:.2f} Elo, {100 * tails.share:.0f}% by {tails.wide:.1f}. Worth of \"more\", over none of it; below zero, \"less\" is the better one.")
+    print(f"{'fact of the node . of the move':<34}{'measured':>16}{'likely':>16}{'P(more)':>9}")
+    for i in np.argsort(-abs(tails.mean))[:30]:
+        print(f"  {names[i]:<32}{b[i]:>+8.2f} +/-{1.96 * se[i]:>4.1f}{tails.mean[i]:>+8.2f} +/-{1.96 * tails.sd[i]:>4.1f}{tails.chance[i]:>9.2f}")
+    taken = abs(tails.mean) > price
+    gain, sd = tails.of(np.sign(tails.mean) * taken)
+    signs = "".join("0" if not t else "+" if m > 0 else "-" for t, m in zip(taken, tails.mean))
+    print(f"The {taken.sum()} worth more than {price:g} Elo, each its better way: {gain - price * taken.sum():+.1f} Elo, 95% {gain - price * taken.sum() - 1.96 * sd:+.1f} to "
+          f"{gain - price * taken.sum() + 1.96 * sd:+.1f}\n  Made={signs}")
+    return dict(made=dict(signs=signs, dose=dose, gain=gain - price * taken.sum(), sd=sd, z=z))
 
 
 def analyse(a):
@@ -644,6 +713,7 @@ def analyse(a):
         again(f"The first reading's over the {base.sum()} that are fixed", on, base)
         again("This reading's over them", few, base)
     print("  " + " ".join(f"{n}=1" for n, v in zip(names, few) if v))
+    made = show_made(rows, heads, plus, minus, y, a.made_price)
     if a.plan:
         # For a second run: around this set, without the switches that are worth nothing with a
         # chance of 7 in 10. They would not make the others less exact, but keep worse company.
@@ -652,7 +722,7 @@ def analyse(a):
         gain, sd = belief.of(gain_row(on, share))
         Path(a.plan).write_text(json.dumps(dict(on=[n for n, v in zip(names, on) if v], out_of_play=lost, pairs=n,
                                                 gain=gain - speed @ on, sd=sd,
-                                                tails=dict(on=[n for n, v in zip(names, few) if v], gain=few_gain, sd=few_sd)), indent=1))
+                                                tails=dict(on=[n for n, v in zip(names, few) if v], gain=few_gain, sd=few_sd), **made), indent=1))
 
 
 # ----- The method on made-up switches -----
@@ -746,7 +816,37 @@ def check(a):
         if narrow:
             assert abs(np.mean(said) - np.mean(real)) < 4, "its promise leans"
             assert sure[0] >= 0.88 * sure[1], "its chances lean"
+    check_made()
     print("all well")
+
+
+def check_made(pairs=11600, switches=126, rules=213, runs=12):
+    """One night of generated rules beside the switches, their true worths known: of the size hoped for, and nothing."""
+    import numpy as np
+    rng = np.random.default_rng(2)
+    for size in (HOPED, 0.0):
+        far, said, real, found, inside = [], [], [], [], []
+        for _ in range(runs):
+            truth, others = rng.normal(0, size, rules), rng.normal(-0.4, 1.5, switches)
+            signs = rng.choice([-1, 1], (pairs, rules))
+            x = rng.choice([-1.0, 1.0], (pairs, switches))
+            y = x @ others + 2.0 * signs @ truth + rng.normal(0, PAIR_ELO * math.sqrt(0.43), pairs)
+            b, se, z, tails = read_made(x, signs, y)
+            m, sd = tails.of(np.sign(tails.mean))
+            far.append(z)
+            said.append(m)
+            real.append(np.sign(tails.mean) @ truth)
+            found.append([np.corrcoef(b, truth)[0, 1] if size else 0, np.sqrt(np.mean((b - truth) ** 2)), se.mean()])
+            inside.append(abs(real[-1] - m) <= 1.96 * sd)
+        right, off, error = np.mean(found, 0)
+        print(f"{rules} generated rules, true worths spread by {size} Elo: scatter {np.mean(far):+.1f} sd beyond chance, given up in {np.sum(np.array(far) < STOP)} of {runs}; "
+              f"error {off:.2f} (said {error:.2f}), correlation with the truth {right:+.2f}; each its better way said {np.mean(said):+.1f}, is {np.mean(real):+.1f} Elo")
+        assert abs(off / error - 1) < 0.1, "the errors are wrong"
+        assert np.mean(inside) >= 0.85, "the range of the sum is too narrow"
+        if size:
+            assert np.sum(np.array(far) > STOP) >= 0.8 * runs and abs(right - size / math.hypot(size, error)) < 0.05, "true worths are not found again"
+        else:
+            assert np.sum(np.array(far) > STOP) <= 0.15 * runs, "it finds worth where there is none"
 
 
 def main():
@@ -758,6 +858,7 @@ def main():
     r.add_argument("--tc", default="5+0.05")
     r.add_argument("--node-time", type=int, default=4000, help="nodes per millisecond, both sides")
     r.add_argument("--real-clock", action="store_true", help="the wall clock instead, one game a core: for rules of the time management")
+    r.add_argument("--no-made", action="store_true", help="leave the generated rules of the build (src/made.rs) off")
     r.add_argument("--flip", type=float, default=0.75, help="chance that a switch differs between the sides")
     r.add_argument("--on", default="", help="switches that are on where they do not differ, by commas")
     r.add_argument("--out-of-play", default="", help="switches that stay off")
@@ -775,6 +876,7 @@ def main():
     n.add_argument("--freed", default="", metavar="NAME=PERCENT,...", help="speed that deleting the old rule gives beyond what the games show")
     n.add_argument("--fixed", default="", metavar="NAMES:SINCE", help="switches that are part of the engine in the runs that know the switch SINCE")
     n.add_argument("--exam", help="a forecast for the switches: lines of name and figure, larger is better")
+    n.add_argument("--made-price", type=float, default=0.0, help="Elo a generated rule must be worth to be taken")
     n.add_argument("--plan", help="write what a second run needs: the set, and the switches to leave out of play")
     sub.add_parser("check", help="the second reading of `analyse` on made-up switches")
     s = sub.add_parser("simulate")

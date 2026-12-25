@@ -6,7 +6,11 @@
 //! of this is in a normal build. In the tune build `Made` takes one sign for
 //! every rule in the order of `rules()`: `+` looks deeper, `-` less deep, `0`
 //! is off; `MadeDose` is the size of a step in 1/1024 ply. scripts/factorial.py
-//! (--made) plays each rule as more against less.
+//! draws them by itself where the build has them, each rule as more against less.
+//!
+//! Not played: at a cost the other rules can live with, one night cannot see
+//! rules this mild (EXPERIMENTS.md, "Generated rules for late moves").
+#![cfg_attr(not(feature = "tune"), allow(dead_code))]
 
 /// Facts of the node, one bit each.
 pub const NODE: &[&str] = &[
@@ -126,4 +130,29 @@ pub fn print_uci_options() {
     // For scripts/factorial.py: the name of every sign.
     let names: Vec<String> = rules().map(|(n, m)| format!("{}.{}", NODE[n], MOVE[m])).collect();
     println!("info string made {}", names.join(" "));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_move_gets_the_sum_of_its_rules() {
+        let mut table = Table::default();
+        for (i, (n, m)) in rules().enumerate() {
+            table[n][m] = if i % 3 == 0 { 341 } else { -(i as i16) };
+        }
+        for seed in 1..500u32 {
+            let bits = seed.wrapping_mul(0x9E37_79B1);
+            let (node, mv) = (bits & ((1 << NODE.len()) - 1), bits >> 16);
+            let plain: i32 = rules().filter(|&(n, m)| node >> n & mv >> m & 1 != 0).map(|(n, m)| table[n][m] as i32).sum();
+            assert_eq!(worth(&gather(&table, node), mv), plain);
+        }
+    }
+
+    #[test]
+    fn pairs_left_out_are_spelled_right() {
+        assert!(LEFT_OUT.iter().all(|(n, m)| NODE.contains(n) && MOVE.contains(m)));
+        assert_eq!(rules().count() + LEFT_OUT.len(), NODE.len() * MOVE.len());
+    }
 }

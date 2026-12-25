@@ -13,6 +13,7 @@ mod params;
 mod pawn_pairs;
 mod play;
 mod position;
+mod probe;
 mod relabel;
 mod review;
 mod search;

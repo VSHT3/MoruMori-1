@@ -4,6 +4,7 @@
   scripts/factorial.py run --engine target/tune/release/MoruMori-1 --out data/f.jsonl [--tc 5+0.05]
       [--node-time 4000 | --real-clock] [--flip 0.75] [--on f_a,f_b] [--out-of-play f_c] [--cpus 0-3] [--seed 1] [--pairs N]
   scripts/factorial.py analyse RUN_ID|FILE ... [--least 0] [--without f_a,f_b] [--exam FILE] [--silences f_c:f_d,f_e] [--plan next.json]
+  scripts/factorial.py check
   scripts/factorial.py simulate [--switches 45] [--pairs 27500] [--sd 3] [--mean 0] [--between 0.5] [--flip 0.75]
       [--runs 24] [--jobs 6]
 
@@ -34,6 +35,24 @@ away the more of them are on. That pulls noisy effects towards the common mean a
 what makes the promise of a chosen set honest: the largest of 45 measured
 effects is large partly by luck. The set to switch on is every switch that is
 expected to be worth more than it costs; its range is that of the model.
+
+Below that stands a second reading of the same games, `Tails`, beside the first
+and never instead of it. One spread T for all switches believes too little in
+the few that matter much and too much in the rest. There most switches are drawn
+from a narrow N(m, T1^2) and a few from a wide N(m, T2^2); T1, T2, m and the
+share of the few are left to the games. From half of the first night it foretold
+the worths in the other half with a squared error of 1.0 instead of 1.4, and it
+promised that night's 36 +10 Elo where the first reading promised +29 and a match
+gave +15 +/- 8. In the second stage, whose clear losers were gone, it gained
+nothing, and it does not choose better: it is for sizes and promises
+(EXPERIMENTS.md, "Can the same games tell more?"). It leaves out the exam and
+what two switches give together. `check` tries it on made-up switches.
+
+With --flip 1 every pair speaks for every switch, 1.33 times as much as with
+0.75; only what two switches give each other cannot be seen then. How many
+switches play costs next to nothing (400 in 11,600 pairs: 1.8% wider errors), so
+dropping some during a run gains the others nothing. But the more play, the more
+are on in every build: the worths are then those in a larger company.
 
 A switch may leave others without effect where it is on (--silences): there
 those count as off, and a set takes either it or them, whichever is worth more.
@@ -285,6 +304,92 @@ class Belief:
         return sum(v * p for v, p in value), inside[0], inside[-1]
 
 
+class Tails:
+    """What the games say of each switch if most are worth little and a few much. Unlike `Belief` it takes the
+    least-squares estimates as independent, which they nearly are. `b`, `v`: one row a run, estimates and
+    squared errors, inf where a switch did not play; the last row is the run whose worths are asked for."""
+    NARROW = (0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3)
+    WIDE = (3, 5, 8, 12)
+    SHARE = (0.03, 0.1, 0.2)
+    MEANS = (-3, 3, 31)
+    MEAN_SD = 2.0
+
+    def __init__(self, b, v):
+        import numpy as np
+        shapes = [(t, t, 0.0) for t in self.NARROW]
+        shapes += [(t, w, p) for t, w, p in itertools.product(self.NARROW, self.WIDE, self.SHARE) if w > t]
+        priors = [(*shape, m) for shape in shapes for m in np.linspace(*self.MEANS)]
+        logs, looks = [], []
+        for drift in Belief.DRIFTS if len(b) > 1 else (0,):
+            # All runs of a switch in one estimate; what they differ by speaks for or against the drift.
+            noise = v + drift ** 2 * (np.arange(len(b)) < len(b) - 1)[:, None]
+            size = 1 / (1 / noise).sum(0)
+            one = size * (b / noise).sum(0)
+            seen = np.isfinite(noise)
+            apart = np.where(seen, np.log(np.where(seen, noise, 1)) + (b - one) ** 2 / noise, 0).sum(0) - np.log(size)
+            looks.append((one, size))
+            narrow, wide, share, centre = np.array(priors).T[:, :, None]
+            dense = sum(part[0] for part in self.parts(one, size, narrow, wide, share, centre))
+            logs.append(np.log(dense).sum(1) - apart.sum() / 2 - (centre[:, 0] / self.MEAN_SD) ** 2 / 2)
+        logs = np.array(logs)
+        weight = np.exp(logs - logs.max())
+        at = np.argwhere(weight > 1e-4)
+        self.weight = weight[tuple(at.T)] / weight[tuple(at.T)].sum()
+        one, size = (np.array([look[i] for look in looks])[at[:, 0]] for i in (0, 1))
+        narrow, wide, share, centre = np.array(priors)[at[:, 1]].T[:, :, None]
+        parts = self.parts(one, size, narrow, wide, share, centre)
+        total = parts[0][0] + parts[1][0]
+        # Per prior: mean and variance of every switch, and its chance to be above zero.
+        self.each = sum(w * m for w, m, _ in parts) / total
+        self.variance = sum(w * (s + m ** 2) for w, m, s in parts) / total - self.each ** 2
+        self.chance = self.weight @ (sum(w * above_zero(m / np.sqrt(s)) for w, m, s in parts) / total)
+        self.mean = self.weight @ self.each
+        self.sd = np.sqrt(self.weight @ (self.variance + self.each ** 2) - self.mean ** 2)
+        self.narrow, self.share = self.weight @ narrow[:, 0], self.weight @ share[:, 0]
+        two = self.weight * (share[:, 0] > 0)
+        self.wide = two @ wide[:, 0] / max(two.sum(), 1e-12)
+
+    @staticmethod
+    def parts(one, size, narrow, wide, share, centre):
+        """Weight, mean and variance of each switch as one of the many and as one of the few."""
+        import numpy as np
+        out = []
+        for spread, weight in ((narrow, 1 - share), (wide, share)):
+            total = spread ** 2 + size
+            shrink = spread ** 2 / total
+            out.append((weight * np.exp(-(one - centre) ** 2 / total / 2) / np.sqrt(total), centre + shrink * (one - centre), shrink * size))
+        return out
+
+    def of(self, c):
+        """Mean and standard deviation of the sum of c times the effects."""
+        value = self.each @ c
+        mean = self.weight @ value
+        return mean, math.sqrt(max(self.weight @ (value ** 2 + self.variance @ c ** 2) - mean ** 2, 0))
+
+
+def above_zero(z):
+    """Chance of a normal variable z standard deviations above zero to be positive (numpy has no erf)."""
+    import numpy as np
+    t = 1 / (1 + 0.2316419 * np.abs(z))
+    tail = np.exp(-z * z / 2) / math.sqrt(2 * math.pi) * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))))
+    return np.where(z > 0, 1 - tail, tail)
+
+
+def run_by_run(x, y, runs):
+    """Least squares in each run alone: estimates and squared errors, inf where a switch did not play."""
+    import numpy as np
+    b, v = np.zeros((runs.max() + 1, x.shape[1])), np.full((runs.max() + 1, x.shape[1]), np.inf)
+    for r in range(len(b)):
+        part = runs == r
+        played = (x[part] != 0).any(0)
+        if part.sum() < 2 * played.sum():
+            print(f"the second reading leaves out a run of {part.sum()} pairs with {played.sum()} switches: too few")
+            continue
+        b[r, played], se, _ = least_squares(x[part][:, played], y[part])
+        v[r, played] = se ** 2
+    return b, v
+
+
 def gain_row(on, share):
     """The gain of switching `on` (0 or 1 each) on, over everything off, as a sum over all effects."""
     import numpy as np
@@ -325,10 +430,10 @@ def worth_taking(worth, most):
     return on
 
 
-def either_or(belief, cost, silent):
+def either_or(worth, cost, silent):
     """The cost with the losing side of every --silences priced out."""
     cost = cost.copy()
-    worth = belief.mean[:len(cost)] - cost
+    worth = worth - cost
     for one, others in silent:
         cost[others if worth[one] > worth[others].clip(0).sum() else one] = 1e6
     return cost
@@ -349,7 +454,7 @@ def judge(plus, minus, shares, y, earlier, cost, exam=0, most=MOST, silent=()):
     x, z, y = x / scale[:, None], z / np.float32(scale[:, None]), y / scale
     b, se, left = least_squares(x, y)
     belief = Belief(x, z, y, earlier, np.broadcast_to(np.float64(exam), len(b)))
-    cost = either_or(belief, cost, silent)
+    cost = either_or(belief.mean[:len(cost)], cost, silent)
     on = worth_taking(belief.mean[:len(cost)] - cost, most)
     return dict(x=x, y=y, share=share, b=b, se=se, left=left, z=z, belief=belief, on=on, cost=cost)
 
@@ -476,10 +581,13 @@ def analyse(a):
     # Two switches together: one at a time on what the single effects leave.
     z, left = found["z"], found["left"]
     size, left = np.float64((z ** 2).sum(0)), np.float32(left)
+    first, second = np.triu_indices(k, 1)
+    # Where every switch differs in every pair (--flip 1), twos have nothing to tell.
+    told = size > 0
+    z, size, first, second, two = z[:, told], size[told], first[told], second[told], belief.mean[k:][told]
     g = z.T @ left / size
     g_se = np.sqrt((z ** 2).T @ left ** 2) / size
     score = np.abs(g / g_se)
-    first, second = np.triu_indices(k, 1)
     order = np.argsort(-score)
     p = np.array([math.erfc(v / math.sqrt(2)) for v in score[order]])
     # Benjamini and Hochberg: share of false finds among this one and all stronger ones.
@@ -488,7 +596,7 @@ def analyse(a):
           "makes any of them so strong. False: share of false finds among this one and the stronger ones.")
     print(f"{'':<50}{'measured':>16}{'likely':>8}{'corrected':>11}{'false':>7}")
     for rank, at in enumerate(order[:10]):
-        print(f"{names[first[at]] + ' x ' + names[second[at]]:<50}{g[at]:>+8.2f} +/-{1.96 * g_se[at]:>4.1f}{belief.mean[k + at]:>+8.2f}"
+        print(f"{names[first[at]] + ' x ' + names[second[at]]:<50}{g[at]:>+8.2f} +/-{1.96 * g_se[at]:>4.1f}{two[at]:>+8.2f}"
               f"{min(1, p[rank] * len(p)):>11.2f}{q[rank]:>7.2f}")
 
     def show(text, chosen):
@@ -505,6 +613,37 @@ def analyse(a):
               f"{m:+.1f} Elo, 95% {m - 1.96 * sd:+.1f} to {m + 1.96 * sd:+.1f}")
     sure = np.array([t[0] - speed[i] > asked[i] and t[0] > 1.645 * t[1] for i, t in enumerate(table)])
     show("Only those with P > 0.95", sure)
+
+    # The second reading: most switches worth little, a few much.
+    kinds = [json.dumps([head[key] for key in ("tc", "flip", "on", "out_of_play", "names")]) for head in heads]
+    place = {kind: i for i, kind in enumerate(dict.fromkeys(kinds[::-1]))}
+    runs = np.array([len(place) - 1 - place[kinds[r[0]]] for r in rows])
+    tails = Tails(*run_by_run((plus - minus).astype(float), y, runs))
+    asked = either_or(tails.mean, cost + speed, silent)
+    # What is fixed stays, and nothing that it silences comes beside it.
+    few = worth_taking(tails.mean - asked, MOST)
+    fixed_on = base.copy()
+    for one, others in silent:
+        fixed_on[others] &= not few[one]
+    few |= fixed_on
+    print(f"\nThe same games read again: most switches worth little, a few much. Most spread by {tails.narrow:.2f} Elo, "
+          f"{100 * tails.share:.0f}% by {tails.wide:.1f}.\nlikely, P: as above. first: what the first reading says; ! where the two choose differently.")
+    print(f"{'switch':<26}{'likely':>16}{'P':>6}{'first':>8}")
+    for i in np.argsort(-tails.mean):
+        print(f"{'* ' if few[i] else '  '}{names[i]:<24}{tails.mean[i]:>+8.2f} +/-{1.96 * tails.sd[i]:>4.1f}{tails.chance[i]:>6.2f}{table[i][0]:>+8.2f}{' !' if few[i] != on[i] else ''}")
+
+    def again(text, chosen, beside):
+        m, sd = tails.of(1.0 * chosen - beside)
+        m -= speed @ (1.0 * chosen - beside)
+        print(f"{text}: {m:+.1f} Elo, 95% {m - 1.96 * sd:+.1f} to {m + 1.96 * sd:+.1f}")
+        return m, sd
+    print()
+    again(f"The first reading's best set, {on.sum()} switches, over all off", on, 0 * on)
+    few_gain, few_sd = again(f"This reading's best set, {few.sum()} switches, over all off", few, 0 * few)
+    if base.any():
+        again(f"The first reading's over the {base.sum()} that are fixed", on, base)
+        again("This reading's over them", few, base)
+    print("  " + " ".join(f"{n}=1" for n, v in zip(names, few) if v))
     if a.plan:
         # For a second run: around this set, without the switches that are worth nothing with a
         # chance of 7 in 10. They would not make the others less exact, but keep worse company.
@@ -512,7 +651,8 @@ def analyse(a):
                 if not on[i] and (asked[i] > a.least + 1 or m - speed[i] + 0.5 * sd < 0)]
         gain, sd = belief.of(gain_row(on, share))
         Path(a.plan).write_text(json.dumps(dict(on=[n for n, v in zip(names, on) if v], out_of_play=lost, pairs=n,
-                                                gain=gain - speed @ on, sd=sd), indent=1))
+                                                gain=gain - speed @ on, sd=sd,
+                                                tails=dict(on=[n for n, v in zip(names, few) if v], gain=few_gain, sd=few_sd)), indent=1))
 
 
 # ----- The method on made-up switches -----
@@ -570,6 +710,45 @@ def simulate(a):
           f"spread found {m['spread']:.2f}, between two {m['between']:.2f}", flush=True)
 
 
+def check(a):
+    """The second reading against the first on made-up switches of three kinds, the truth known."""
+    import numpy as np
+    rng = np.random.default_rng(1)
+    kinds = {"most little, a few much": (0.8, 6, 0.05), "one spread": (1.5, 1.5, 0), "nothing at all": (0, 0, 0)}
+    for name, (narrow, wide, share) in kinds.items():
+        k, runs, error = 170, 40, 1.2
+        wrong, inside, chance, said, real = np.zeros(2), [], [], [], []
+        for _ in range(runs):
+            spread = np.where(rng.random(k) < share, wide, narrow)
+            truth = rng.normal(-0.4, spread) if narrow else np.zeros(k)
+            # Two runs: in the first the switches are worth something else, the second has only half of them.
+            v = np.full((2, k), error ** 2)
+            v[1, k // 2:] = np.inf
+            b = np.where(np.isfinite(v), truth + rng.normal(0, 1, (2, k)) * np.sqrt(np.where(np.isfinite(v), v, 0)), 0)
+            b[0] += rng.normal(0, rng.choice(Belief.DRIFTS[:3]), k)
+            tails = Tails(b, v)
+            size = 1 / (1 / v).sum(0)
+            one = size * (b / v).sum(0)
+            t2 = max(one.var() - size.mean(), 0.05)
+            plain = one.mean() + (one - one.mean()) * t2 / (t2 + size)
+            wrong += [((plain - truth) ** 2).mean() / runs, ((tails.mean - truth) ** 2).mean() / runs]
+            on = tails.mean > 0
+            m, sd = tails.of(1.0 * on)
+            said.append(m)
+            real.append(truth[on].sum())
+            inside.append(abs(truth[on].sum() - m) <= 1.96 * sd + 1e-9)
+            chance.append([(truth[tails.chance > 0.9] > 0).sum(), (tails.chance > 0.9).sum()])
+        sure = np.sum(chance, 0)
+        print(f"{name}: squared error {wrong[0]:.3f} with one spread, {wrong[1]:.3f} with two; sets said {np.mean(said):+.1f}, are {np.mean(real):+.1f} Elo, "
+              f"{100 * np.mean(inside):.0f}% inside the 95% range; of those with P > 0.9 {sure[0]} of {sure[1]} are above zero")
+        assert wrong[1] < wrong[0] * (0.8 if share else 1.05 if narrow else 1.5) + 0.02, "the second reading is off"
+        assert np.mean(inside) >= 0.88, "its range is too narrow"
+        if narrow:
+            assert abs(np.mean(said) - np.mean(real)) < 4, "its promise leans"
+            assert sure[0] >= 0.88 * sure[1], "its chances lean"
+    print("all well")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -597,6 +776,7 @@ def main():
     n.add_argument("--fixed", default="", metavar="NAMES:SINCE", help="switches that are part of the engine in the runs that know the switch SINCE")
     n.add_argument("--exam", help="a forecast for the switches: lines of name and figure, larger is better")
     n.add_argument("--plan", help="write what a second run needs: the set, and the switches to leave out of play")
+    sub.add_parser("check", help="the second reading of `analyse` on made-up switches")
     s = sub.add_parser("simulate")
     s.add_argument("--switches", type=int, default=45)
     s.add_argument("--pairs", type=int, default=27500)
@@ -610,7 +790,7 @@ def main():
     s.add_argument("--runs", type=int, default=24)
     s.add_argument("--jobs", type=int, default=6)
     a = ap.parse_args()
-    {"run": run, "analyse": analyse, "simulate": simulate}[a.cmd](a)
+    {"run": run, "analyse": analyse, "check": check, "simulate": simulate}[a.cmd](a)
 
 
 if __name__ == "__main__":

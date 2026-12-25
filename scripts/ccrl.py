@@ -379,7 +379,7 @@ def publish(repo, digests, url):
 def complete():
     """Refuse while a text still has a hole: a name in capitals between double
     square brackets stands for a number we do not have yet."""
-    holes = subprocess.run(['git', 'grep', '-noE', r'\[\[[A-Z]+\]\]'], cwd=ROOT, capture_output=True, text=True, encoding='utf-8')
+    holes = subprocess.run(['git', 'grep', '-InoE', r'\[\[[A-Z]+\]\]'], cwd=ROOT, capture_output=True, text=True, encoding='utf-8')
     # git says 1 when it found none; with 0 or a fault of its own nothing goes out.
     check(holes.returncode == 1, f'Not ready, numbers are still missing:\n{holes.stdout or holes.stderr}'.rstrip())
 

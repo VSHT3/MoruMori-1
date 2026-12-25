@@ -1098,7 +1098,7 @@ params! {
     // guess, from the evaluation before the move and what such moves changed
     // before.
     // (Like idea: several engines ask a second, small network there.)
-    f_j_guess = 0, 0, 1;
+    f_j_guess = 1, 0, 1;
     // Surely: by so many mean errors of such guesses (1/16), more for each ply
     // of depth, and centipawns.
     j_errors = 20, 0, 160;

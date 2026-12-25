@@ -1847,7 +1847,8 @@ params! {
     f_v4_level = 0, 0, 1;
     f_v4_riser = 0, 0, 1;
     f_v4_foreseen = 0, 0, 1;
-    f_v4_same_man = 0, 0, 1;
+    f_v4_forget = 0, 0, 1;
+    f_v4_clock_calm = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

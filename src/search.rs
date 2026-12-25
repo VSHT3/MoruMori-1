@@ -249,7 +249,8 @@ fn plies_by_lot(effort: i32, hash: u64) -> i32 {
 }
 
 /// `f_v4_again`, in 24ths: what is left of a score in a position that has stood on
-/// the board before, with sixteen men or more and with fewer.
+/// the board before: with many men, and with fewer than eight, or fewer than sixteen
+/// after twenty half-moves without a pawn move or capture.
 const MANY_MEN_AGAIN: i32 = 21;
 const FEW_MEN_AGAIN: i32 = 16;
 
@@ -3410,7 +3411,8 @@ impl Worker {
             && self.stack[ply + SS].excluded.is_none()
             && self.stood_before(pos, ply)
         {
-            let share = if pos.occ().count_ones() >= 16 { MANY_MEN_AGAIN } else { FEW_MEN_AGAIN };
+            let men = pos.occ().count_ones();
+            let share = if men >= 16 || men >= 8 && pos.halfmove < 20 { MANY_MEN_AGAIN } else { FEW_MEN_AGAIN };
             let (low, high) = widened(alpha, beta, share);
             self.again = true;
             let score = self.search(pos, low, high, depth, ply, cut_node);
@@ -5232,10 +5234,6 @@ impl Worker {
                     kind = self.kind_of_move(pos, &next, mv, &at, hist, &picker);
                     spared -= self.looks.shift(place, kind);
                 }
-                // The man we moved in one of the last two moves of the game, once more.
-                if f_v4_same_man() != 0 && quiet && ply & 1 == 0 && self.story.moved >> mv.from() & 1 != 0 && !in_check {
-                    spared += PLY / 2;
-                }
                 if f_d3_beside_best() != 0 && stands > -INF {
                     if best_after > -INF {
                         spared += PLY * (stands < best_after - 90) as i32 - PLY / 2 * (stands > best_after) as i32;
@@ -6087,7 +6085,14 @@ impl Worker {
             self.hist.low.fill(0);
         }
         self.again = false;
-        self.story.begin(two_on, pos, &self.past);
+        self.story.begin(two_on, pos.halfmove, self.past.last().map_or(Move::NONE, |p| p.1));
+        if f_v4_forget() != 0 && two_on {
+            // What the tables say of moves after moves was learned of positions that
+            // are mostly behind us: half of it goes with every move of the game.
+            for e in &mut self.hist.cont {
+                *e /= 2;
+            }
+        }
         let first_search = self.last_root == 0;
         self.last_root = pos.hash;
         self.line.clear();
@@ -6341,6 +6346,7 @@ impl Worker {
                     let scale = (tm_share() as f64 / 100.0 - frac)
                         * (tm_travel() as f64 / 1000.0)
                         * (hi - lo).max(least).sqrt()
+                        * if f_v4_clock_calm() != 0 && self.story.unmoved(score) { 0.75 } else { 1.0 }
                         * if f_o4_noise_clock() != 0 { (UNIT + self.counts.unit) as f64 / (2 * UNIT) as f64 } else { 1.0 };
                     self.target_ms = if self.held.is_none() { soft_ms as f64 * scale } else { f64::MAX };
                     if self.time_is_up(soft_ms as f64 * scale) || self.over {
@@ -6779,7 +6785,7 @@ mod count_tests {
         crate::tests::init();
         let mut w = Worker::new(0, Shared::new(1, 1));
         let mut pos = Position::from_fen("4k3/p7/8/8/8/8/P7/4K1N1 w - - 0 1").unwrap();
-        let mut play = |w: &mut Worker, pos: &mut Position, m: &str| {
+        let play = |w: &mut Worker, pos: &mut Position, m: &str| {
             let mv = pos.parse_move(m).unwrap();
             w.keys.push(pos.hash);
             pos.make(mv);

@@ -40,6 +40,10 @@ const CORR_SIZE: usize = 65536;
 /// kings, the last two moves, the last move and the one three plies before it.
 const CORR_TABLES: usize = 6;
 const CORR_GRAIN: i32 = 256;
+/// By men on the board (2-5, 6-9, .. 30-32), in 1/200: what a score of the
+/// network is worth more or less than its number, by the results of games of
+/// our 1,024 wide networks at 10+0.1 (logistic fit of result to score).
+const WORTH_BY_MEN: [i32; 8] = [-50, -32, -17, -10, -2, 8, 14, 21];
 const PAWN_HIST: usize = 512;
 /// Plies from the root with a quiet history of their own.
 const LOW_PLIES: usize = 4;
@@ -635,6 +639,8 @@ struct Picker {
     skip_quiets: bool,
     /// Our pieces that something cheaper attacks, and all their attackers.
     alarm: u64,
+    /// Our pieces that the replies to the first moves took.
+    taken: u64,
 }
 
 impl Picker {
@@ -650,6 +656,7 @@ impl Picker {
             noisy_only,
             skip_quiets: false,
             alarm: 0,
+            taken: 0,
         }
     }
 
@@ -899,6 +906,19 @@ impl Picker {
         if let (false, Some(at)) = (self.skip_quiets, at) {
             pos.gen_moves(&mut self.list, false, true);
             self.score_quiets(pos, w, at, start);
+            // A piece that such a reply took and that is attacked already now
+            // may leave earlier. (Those something cheaper attacks have their
+            // bonus already.)
+            let save = self.taken & at.danger.by_any & !at.danger.threatened;
+            if save != 0 {
+                for i in start..self.list.len {
+                    let m = self.list.get(i);
+                    if save >> m.from() & 1 != 0 && at.danger.by_any >> m.to() & 1 == 0 {
+                        let worth = SEE_VALUE[type_of(pos.piece_on(m.from()))] * order_threat() / 32 * order_hit() / 128;
+                        self.set_score(i, (unsafe { self.keys.get_unchecked(i).assume_init() } >> 8) + worth);
+                    }
+                }
+            }
         }
         self.cur = start;
         self.end = self.list.len;
@@ -1035,10 +1055,16 @@ impl Worker {
         }
         match nnue::network() {
             Some(net) => {
-                let value = self.nnue.evaluate(net, pos, ply);
+                let mut value = self.nnue.evaluate(net, pos, ply);
                 #[cfg(test)]
                 assert_eq!(value, nnue::evaluate_fresh(net, pos), "an accumulator at ply {ply} is not that of {}", pos.fen());
-                value
+                let group = (pos.occ().count_ones() as usize - 2) / 4;
+                value = value * (200 * 128 + WORTH_BY_MEN[group.min(7)] * men_share()) / (200 * 128);
+                let seventh = pos.colors[WHITE] & 0xFF << 48 | pos.colors[BLACK] & 0xFF << 8;
+                if pos.pieces[PAWN] & seventh != 0 {
+                    value = value * worth_seventh() / 1024;
+                }
+                value.clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1)
             }
             None => eval::evaluate(pos),
         }
@@ -1477,7 +1503,11 @@ impl Worker {
                     // matter. But at the end of the main line, whose score the
                     // root reports, all are tried. (Stockfish, Obsidian and
                     // Caissa have this idea too.)
-                    if !mv.is_noisy() && tried >= qs_evasions() && !pv_node {
+                    // So are they where the best so far is far below what the
+                    // evaluation before the check promised.
+                    let before = self.stack[ply + SS - 1].static_eval;
+                    let open = before != NO_SCORE && best < -before - promise_evade();
+                    if !mv.is_noisy() && tried >= qs_evasions() && !pv_node && !open {
                         break;
                     }
                 } else {
@@ -1810,7 +1840,9 @@ impl Worker {
                     if depth < 14 || self.nmp_min_ply != 0 {
                         // As with ProbCut: true for the depth of the test, the
                         // pass counted as a move, not for the node's own.
+                        // Told to the table part of the way up to that one.
                         let tested = (left + 1).max(0);
+                        let tested = (tested * (128 - null_told()) + depth * null_told()) / 128;
                         if score < MATE_IN_MAX && entry.is_none_or(|e| e.bound == BOUND_NONE || e.depth <= tested) {
                             self.sh.tt.store(
                                 pos.table_key(),
@@ -1882,6 +1914,20 @@ impl Worker {
                 }
                 self.keys.pop();
             }
+        }
+
+        // So good that even the null move was not needed, or was not good
+        // enough by a little: with nothing hanging a ply less will show it.
+        // (Like idea: Stockfish, Stormphrax, Hobbes, Gaia.)
+        if !pv_node
+            && !former_pv
+            && !in_check
+            && !testing
+            && depth >= calm_depth()
+            && static_eval >= beta + calm_lead()
+            && Danger::new(pos).threatened == 0
+        {
+            depth -= 1;
         }
 
         // No hash move at a node expected to matter: search shallower first.
@@ -1999,6 +2045,19 @@ impl Worker {
             // Caissa and Koivisto have this idea too.)
             let count = seen as i32 - n_noisies as i32;
             let praised = quiet && (few + 1..=few * lmp_praised() / 128).contains(&count) && self.quiet_history(pos, mv, &at) > 0;
+            // How far the best so far fell short of what the evaluation
+            // promises: then more late quiets are tried, and a bad history
+            // excuses less. In check the promise is the evaluation before it.
+            let unseen = if best_score <= -MATE_IN_MAX {
+                0
+            } else if !in_check {
+                (static_eval - best_score).max(0)
+            } else if previous.static_eval != NO_SCORE {
+                (-previous.static_eval - best_score).max(0)
+            } else {
+                0
+            };
+            let few = few + (few * unseen / promise_unit()).min(few * promise_most());
             if quiet && count > few && !praised && prunable && best_score > -MATE_IN_MAX {
                 picker.skip_quiets = true;
                 continue;
@@ -2058,7 +2117,7 @@ impl Worker {
                             continue;
                         }
                     }
-                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() {
+                    if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - promise_spare() * unseen {
                         continue;
                     }
                     // Likely to be searched: ask for its hash entry.
@@ -2249,6 +2308,16 @@ impl Worker {
                 }
             }
             if mv != best_move {
+                // The reply that refuted it took a piece that had stood there
+                // before.
+                if picker.stage <= ST_GEN_QUIET
+                    && let Some(e) = self.probe(&next, ply + 1)
+                    && e.bound & BOUND_LOWER != 0
+                    && e.mv.is_capture()
+                    && e.mv.to() != mv.to()
+                {
+                    picker.taken |= 1 << e.mv.to();
+                }
                 if quiet && n_quiets < quiets.len() {
                     quiets[n_quiets] = mv;
                     costs[n_quiets] = self.nodes - nodes_before;

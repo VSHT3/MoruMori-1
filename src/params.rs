@@ -119,6 +119,8 @@ params! {
     order_threat = 971, 0, 2400, 90.0;
     // Bonus for attacking a dearer piece from a square no cheaper one attacks.
     order_attack = 2883, 0, 16000, 600.0;
+    // Share (1/128) of that for a piece that the reply to an earlier move took.
+    order_hit = 128, 0, 512, 14.0;
     // Captures: victim value * w / 16 beside the capture history; exchanges
     // may lose this share of the score (1/1024) and still count as good.
     order_victim = 252, 100, 600, 22.0;
@@ -146,6 +148,10 @@ params! {
     corr_limit = 49, 12, 127, 4.0;
     // Slots a side of each table, as a power of two.
     corr_bits = 16, 12, 16;
+    // What the network's score is worth by the men on the board (search.rs), and
+    // with a pawn of either side a step from promotion, in 1/1024.
+    men_share = 128, 0, 512, 16.0;
+    worth_seventh = 865, 400, 1300, 20.0;
     // Fifty-move counter: the evaluation loses w / 2048 of itself by move fifty.
     fade = 513, 0, 2048, 90.0;
 
@@ -276,6 +282,12 @@ params! {
     // tried; and the first moves of a main-line node always are.
     lmp_praised = 256, 128, 1024, 20.0;
     lmp_rivals = 3, 1, 12, 0.6;
+    // Where the best move so far falls short of the evaluation: as many quiets
+    // again for each so many centipawns, at most so many times, and the history
+    // a quiet is excused for each centipawn.
+    promise_unit = 25, 5, 200, 2.5;
+    promise_most = 8, 0, 40, 0.8;
+    promise_spare = 200, 0, 1000, 20.0;
     // History below -(w per ply of effort + spare).
     hist_prune = 4456, 500, 10000, 350.0;
     hist_spare = 4840, 0, 20000, 700.0;
@@ -322,6 +334,12 @@ params! {
     nmp_eval_div = 192, 80, 500, 16.0;
     nmp_margin_base = 136, 0, 400, 20.0;
     nmp_margin_depth = 23, 0, 60, 2.5;
+    // Share (1/128) of the way from the depth of the test to the node's own at
+    // which the hash table hears of a cut by the null move.
+    null_told = 64, 0, 128, 7.0;
+    // A node at beta or above with nothing hanging: a ply less from this depth.
+    calm_depth = 5, 2, 16, 0.5;
+    calm_lead = 0, -100, 300, 4.0;
     // ProbCut: a capture that beats beta by this much at reduced depth.
     probcut_depth = 4, 1, 8, 0.5;
     probcut_margin = 172, 40, 400, 14.0;
@@ -335,6 +353,8 @@ params! {
     qs_near_alpha = 10, 0, 80, 2.0;
     // Evasions tried before the quiet ones are left out, off the main line.
     qs_evasions = 1, 1, 6, 0.3;
+    // Unless the best is this far below what the evaluation before the check promised.
+    promise_evade = 50, 0, 400, 6.0;
     // A capture must reach alpha with this much to spare.
     qs_fut = 154, 30, 450, 12.0;
     qs_victim = 100, 30, 140, 5.0;

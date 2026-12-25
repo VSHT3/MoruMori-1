@@ -2051,7 +2051,7 @@ impl Worker {
             challengers: vec![0; TOLD],
             remedies: vec![0; 768 * 768],
             px: crate::probe::Probe::new(),
-            shadows: [(); 3].map(|_| Vec::new()),
+            shadows: [(); 3].map(|_| vec![0; CORR_TABLES * 2 * CORR_SIZE]),
         }
     }
 

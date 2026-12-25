@@ -4635,11 +4635,12 @@ impl Worker {
             // They count as iterations through which this move and score stood.
             (prev_best, self.settled, self.calm) = (e.mv, begin - 1, begin - 1);
             recent = [e.score; 16];
+            self.drift = 20;
         }
         let resumed = result.score;
         // One iteration is to be left out (`f_r3_stride`).
         let mut stride = false;
-        let mut last_scores = [0i32; 5];
+        let mut last_scores = [resumed; 5];
 
         for depth in begin..=max_depth {
             if std::mem::take(&mut stride) && depth < max_depth {

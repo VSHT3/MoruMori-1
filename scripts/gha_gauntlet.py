@@ -3,7 +3,7 @@
 
   scripts/gha_gauntlet.py dispatch --name NAME --cand REF --cand-bench N \
       [--cand-net URL|FILE|-] [--ctrl v0.2.7] [--ctrl-bench 1094977] \
-      [--ctrl-net -] [--set a|top|quanticade] [--tc 60+0.6] [--overhead 100] [--threads 1] \
+      [--ctrl-net -] [--set a|top|peers|quanticade] [--tc 60+0.6] [--overhead 100] [--threads 1] \
       [--games 18] [--shards 20]
   scripts/gha_gauntlet.py combine RUN_ID [RUN_ID ...]
 
@@ -63,6 +63,10 @@ NET_RELEASE = "nets-test"
 GET = """get() { curl -fsSL --retry 3 -o "$3" "$1"; echo "$2  $3" | sha256sum -c - >/dev/null; }
 """
 
+# lld and llvm-profdata of the clang in use, where they are not on the PATH.
+LLVM = """PATH="$(dirname "$(readlink -f "$(command -v clang)")"):$PATH"
+"""
+
 
 def release(url, sha):
     return f'get {url} {sha} engine\nchmod +x engine\n'
@@ -77,7 +81,7 @@ def source(repo, tag, commit):
 # scripts/gauntlet.sh and EXPERIMENTS.md ("Second gauntlet set") record
 # them, except RubiChess: `bench` prints the 5273886 of the authors' release
 # commit ("Bench: 5273886"), not the 8774718 noted for our build, and
-# Quanticade, which is recorded here only.
+# the set `peers`, which is recorded here. None: that version is not on the list.
 ENGINES = {
     "RubiChess-20240817": (3693, 3567, 5273886, "official release zip, linux x86-64-avx2 binary and its net", GET + """
 get https://github.com/Matthies/RubiChess/releases/download/20240817/RubiChess-20240817.zip 03f613173cdd34998d8a01e972d8348791d11369c1506e96cc33467a1666bf86 r.zip
@@ -121,21 +125,53 @@ rm -rf src build.log
     "Stormphrax-8.0.0": (3747, 3607, 5933306, "official release binary stormphrax-8.0.0-avx2-bmi2", GET + release(
         "https://github.com/Ciekce/Stormphrax/releases/download/v8.0.0/stormphrax-8.0.0-avx2-bmi2",
         "01aa7cfa6135a5ddd24ad80a85945b0b1c310d7f1f3fb41e3bea4951f38ef8f7")),
-    # Blitz list of 2026-12-22 (+/- 15, 1,000 games). On the 40/15 list of
-    # 2026-12-18 it has 6 games (+/- 154): read nothing into that column.
-    # The bench depends on the compiler: clang gives 9250715, as the authors'
-    # release binary (Windows, bmi2) does; gcc fuses multiply-adds across
-    # statements and gives the 9776079 of the tagged commit.
-    "Quanticade-Phoenix-4.0": (3761, 3641, 9250715, "built from Quanticade/Quanticade Phoenix-4.0 (release has Windows binaries only), its release build with clang x86-64-bmi2, net net64 from Quanticade/Networks; its 40/15 rating rests on 6 games", GET + source("Quanticade/Quanticade", "Phoenix-4.0", "2cb3f06fef57428730f67b65b3b71e0f7927c9de") + """
+    # The engines of `peers`: Blitz list of 2026-12-22, 40/15 list of
+    # 2026-12-24, one CPU. Margins on the Blitz list, with its games:
+    # Quanticade 15 (1,000), pawnocchio 10 (3,704), Hobbes 12 (1,714),
+    # Stormphrax 10 (3,328), Igel 17 (757), Incipit 12 (1,825), Berserk 9
+    # (4,038), Halogen 8 (8,119). The benches are those of the authors' tagged
+    # commits, but for Quanticade's, which depends on the compiler: clang gives
+    # 9250715, as the authors' release binary (Windows, bmi2) does; gcc fuses
+    # multiply-adds across statements and gives the 9776079 of the tagged commit.
+    "Quanticade-Phoenix-4.0": (3761, 3605, 9250715, "built from Quanticade/Quanticade Phoenix-4.0 (release has Windows binaries only), its release build with clang x86-64-bmi2, net net64 from Quanticade/Networks", GET + source("Quanticade/Quanticade", "Phoenix-4.0", "2cb3f06fef57428730f67b65b3b71e0f7927c9de") + """
 get https://github.com/Quanticade/Networks/raw/5dfd71301f92fc9f825bda8027fba84f1151a6c4/net64.nnue b725829cf57689b8bb2373714a35fb8c60e637f4035711f34477e5e647ff0c8d src/net64.nnue
 make -C src -j"$(nproc)" CC=clang build=x86-64-bmi2 >build.log 2>&1 || { tail -50 build.log; exit 1; }
 mv src/Quanticade engine
 rm -rf src build.log
 """),
+    "pawnocchio-2.0": (3759, None, 2626237, "official release binary pawnocchio-2.0-linux-x86_64_v3; the 40/15 list has 2.0.1 only", GET + release(
+        "https://github.com/JonathanHallstrom/pawnocchio/releases/download/v2.0/pawnocchio-2.0-linux-x86_64_v3",
+        "e0b85431d1078d749e03c45bdab46a25892b90bf4c14014c5259cca3ac633046")),
+    "Hobbes-4.0": (3759, 3610, 1491378, "official release binary hobbes-linux-avx2", GET + release(
+        "https://github.com/kelseyde/hobbes-chess-engine/releases/download/4.0/hobbes-linux-avx2",
+        "d558de76f1487863d21528d84a1fed8fe4462b44da726bda90415cd46ee8cdde")),
+    "Igel-3.9.0": (3744, 3602, 2247685, "built from vshcherbyna/igel 3.9.0 (release has Windows binaries only), its clang PGO build for x86-64-v3, net 820573bc from its release 0.8", GET + LLVM + source("vshcherbyna/igel", "3.9.0", "50147bd7fda666db8f8e474edeff8c07878f7153") + """
+mkdir src/src/weights
+get https://github.com/vshcherbyna/igel/releases/download/0.8/820573bc.universal 820573bc46b4614f79470de0f15432d1d5ca3e3e9078d3b2964654e02becdc59 src/src/weights/820573bc.universal
+sed -i 's/-march=native/-march=x86-64-v3/' src/src/makefile
+make -C src/src pgo CLANGCC=clang++ CLANGLD=lld PROFDATA=llvm-profdata >build.log 2>&1 || { tail -50 build.log; exit 1; }
+mv src/src/igel engine
+rm -rf src build.log
+"""),
+    "Incipit-0.6.0": (3743, None, 3358633, "official release binary incipit-v0.6.0-linux-x86-64 (held to its AVX2 code by INCIPIT_ISA in the workflow); not on the 40/15 list", GET + release(
+        "https://github.com/adamtwiss/incipit/releases/download/v0.6.0/incipit-v0.6.0-linux-x86-64",
+        "11be35e929ab09411cd19b096c55f621c18ed434c9412a77fae977972e3c0c74")),
+    "Berserk-14": (3742, 3600, 2811728, "built from jhonnold/berserk 14 (release has Windows binaries only), its clang PGO build avx2-pext, net berserk-9b84c340af7e from berserk-networks", GET + LLVM + source("jhonnold/berserk", "14", "8ae895a6151695be4a50d4fb65b0c131659c513a") + """
+get https://github.com/jhonnold/berserk-networks/releases/download/networks/berserk-9b84c340af7e.nn 9b84c340af7e45f6e07f0046235ccb327f4ae0840c8ee2c4b97b99121e5c5084 src/src/berserk-9b84c340af7e.nn
+make -C src/src pgo ARCH=avx2-pext >build.log 2>&1 || { tail -50 build.log; exit 1; }
+mv src/src/berserk engine
+rm -rf src build.log
+"""),
+    "Halogen-16.0.0": (3723, 3592, 4323379, "official release binary Halogen-16.0.0-linux-x86_64-avx2-pext", GET + release(
+        "https://github.com/KierenP/Halogen/releases/download/v16/Halogen-16.0.0-linux-x86_64-avx2-pext",
+        "07e680ffc3a0e7c8f184dfb221e3c7da1a577f6cd3b08e5474be3c4896925e53")),
 }
 SETS = {
     "a": ["RubiChess-20240817", "Stockfish-12", "Seer-2.8.0", "Koivisto-9.0"],
     "top": ["PlentyChess-8.0.0", "Reckless-0.9.0", "Viridithas-20.0.0", "Obsidian-16.0", "Stormphrax-8.0.0"],
+    # About as strong as 0.3.x: a score near half says most about where we stand.
+    "peers": ["Quanticade-Phoenix-4.0", "pawnocchio-2.0", "Hobbes-4.0", "Stormphrax-8.0.0",
+              "Igel-3.9.0", "Incipit-0.6.0", "Berserk-14", "Halogen-16.0.0"],
     "quanticade": ["Quanticade-Phoenix-4.0"],
 }
 # What 0.2.7 measured against set a on the Blitz scale (scripts/gauntlet.sh).
@@ -269,7 +305,7 @@ def summarize(a):
 
 
 # Ratings: the Python block of scripts/gauntlet.sh, unchanged but for taking
-# its rows as an argument.
+# its rows as an argument and leaving an engine out of a list it is not on.
 
 def expected(diff):
     return 1 / (1 + 10 ** (-diff / 400))
@@ -277,7 +313,7 @@ def expected(diff):
 
 def estimate(rows, column):
     """The one rating under which the expected points equal the points made."""
-    played = [(r[column], r[3], r[4], r[5]) for r in rows if r[3] + r[4] + r[5]]
+    played = [(r[column], r[3], r[4], r[5]) for r in rows if r[column] and r[3] + r[4] + r[5]]
     points = sum(w + d / 2 for _, w, l, d in played)
     games = sum(w + l + d for _, w, l, d in played)
     if not games or points in (0, games):
@@ -311,11 +347,12 @@ def print_table(rows):
         s = (w + d / 2) / n
         if 0 < s < 1:
             diff = -400 * math.log10(1 / s - 1)
-            print(f"  {name:18s} {100 * s:6.1f}%  {blitz:5d} -> {blitz + diff:5.0f}        {long:5d} -> {long + diff:5.0f}")
+            on_long = f"{long:5d} -> {long + diff:5.0f}" if long else "  not on it"
+            print(f"  {name:18s} {100 * s:6.1f}%  {blitz:5d} -> {blitz + diff:5.0f}        {on_long}")
         else:
             print(f"  {name:18s} {100 * s:6.1f}%  (all one way: no estimate from this opponent)")
-    total = sum(w + l + d for _, _, _, w, l, d in rows)
     for label, column in (("Blitz", 1), ("40/15", 2)):
+        total = sum(sum(r[3:]) for r in rows if r[column])
         e = estimate(rows, column)
         if e:
             print(f"about {e[0]:.0f} +/- {e[1]:.0f} on the scale of the CCRL {label} list ({total} games, local estimate)")

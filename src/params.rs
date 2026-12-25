@@ -80,9 +80,8 @@ params! {
     // Share (1/128) of a lesson the continuation and pawn histories take.
     cont_rate = 121, 12, 128, 7.0;
     pawn_rate = 128, 12, 128, 7.0;
-    // Percent of a cutoff's lesson a cut from the hash table gives the from-to
-    // history, and costs the early quiet move that led into it.
-    hash_main = 0, 0, 100, 5.0;
+    // Percent of a cutoff's lesson that a cut from the hash table costs the early
+    // quiet move that led into it.
     hash_blame = 0, 0, 100, 5.0;
     // Plies of depth added to a cutoff's lesson when the evaluation stood at
     // or below alpha.
@@ -91,8 +90,6 @@ params! {
     learn_deep = 67, 0, 400, 20.0;
     // Percent of the from-to history kept from one search to the next.
     hist_keep = 91, 40, 100, 3.0;
-    // A cutoff from the hash table teaches this percentage of a searched one.
-    hist_hash = 40, 0, 120, 6.0;
     // The swing of the evaluation at which a quiet move earns by itself.
     hist_swing = 8, 0, 24, 1.0;
 
@@ -157,18 +154,15 @@ params! {
     // A node that fails low takes the mark of its parent once more moves than
     // this were tried.
     mark_spread = 0, 0, 8;
-    // Trend of the evaluation over two plies, per 128 centipawns.
-    eff_trend = 187, -300, 1500, 70.0;
     // Size of the correction, per 32 centipawns.
     eff_doubt = 235, -500, 2000, 90.0;
     // How far the evaluation lies below alpha, per 256 centipawns.
     eff_behind = 169, -500, 1500, 80.0;
     // Facts about the move: its history (divisor), a hash move that is a
-    // capture, the killer, a direct check, danger and its relief.
+    // capture, a direct check, danger and its relief.
     eff_hist_quiet = 11154, 3000, 20000, 600.0;
     eff_hist_noisy = 6478, 2500, 14000, 550.0;
     eff_tt_noisy = 905, 0, 3072, 110.0;
-    eff_killer = 490, -500, 3072, 110.0;
     eff_check = 1020, 0, 3072, 110.0;
     // (per 64 centipawns at stake); and for a capture that it takes back.
     eff_danger = 42, -100, 400, 20.0;
@@ -190,9 +184,6 @@ params! {
     // Most depth a move may gain over the plain one. Nothing limits the sum
     // along a line: from 1024 a child can be searched deeper than its parent.
     eff_over = 177, 0, 512, 100.0;
-    // Quiets after this many moves are spared no more for what is known of
-    // themselves than the most spared before.
-    eff_last = 16, 6, 255, 1.5;
     // Given back for each move past the twelfth.
     eff_many = 0, 0, 24, 2.0;
     // Share (1/128) of the effort spared that late moves get back at a node of
@@ -272,8 +263,6 @@ params! {
     rfp_doubt = 40, 0, 512, 24.0;
     rfp_quiet = 20, 0, 120, 6.0;
     rfp_keep = 58, 0, 100, 6.0;
-    razor_margin = 231, 30, 600, 20.0;
-    razor_curve = 60, 0, 300, 12.0;
     // Null move: base + depth * slope + lead / div plies, in 1/1024 ply.
     nmp_base = 5094, 2048, 8192, 250.0;
     nmp_slope = 335, 100, 700, 25.0;
@@ -284,8 +273,6 @@ params! {
     probcut_depth = 4, 1, 8, 0.5;
     probcut_margin = 172, 40, 400, 14.0;
     probcut_better = 30, 0, 150, 8.0;
-    // A nearly deep enough hash score this far above beta is believed.
-    hash_far = 271, 60, 900, 25.0;
 
     // ----- Quiescence -----
     // A capture must reach alpha with this much to spare.
@@ -307,11 +294,8 @@ params! {
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
-    f_killer = 1, 0, 1;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
-    // Quiescence never drops a recapture for futility.
-    f_qs_recapture = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

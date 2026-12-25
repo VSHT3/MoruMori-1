@@ -392,7 +392,7 @@ def analyse(a):
     # A switch that was out of play in every pair has nothing to tell.
     played = (plus != minus).any(0)
     names, plus, minus = [n for n, p in zip(names, played) if p], plus[:, played], minus[:, played]
-    silent = [(names.index(one), [names.index(n) for n in others]) for one, others in silent]
+    silent = [(names.index(one), [names.index(n) for n in others if n in names]) for one, others in silent if one in names and set(others) & set(names)]
     k, n = len(names), len(rows)
     result = np.array([r[5] - r[6] for r in rows], float)
     y = PAIR_ELO * result

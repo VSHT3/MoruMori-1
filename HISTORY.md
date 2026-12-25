@@ -38,8 +38,9 @@ a public list.
 ### 0.3.1 (2026-12-24)
 
 A network that sees pairs of pawns, a search without the seven rules that
-were not ours, and an engine that gets on with more chess apps. In strength
-it is about level with 0.3.0.
+were not ours and with new ones that 32,202 games chose, and an engine that
+gets on with more chess apps. In strength it was about level with 0.3.0
+before the new rules; with them: [[MATCH]].
 
 - **Search:** the seven rules named under 0.3.0 are gone. That cost 15.3
   +/- 4.9 Elo against 0.3.0 (node clock 10+0.1, 4,000 games, Ptnml [7, 477,
@@ -54,16 +55,59 @@ it is about level with 0.3.0.
   - Then 25 new weights, for facts the search did not ask for before, such as
     the trend of the evaluation and the men on the board (SPSA, 58,588 games at
     5+0.05): +5.8 +/- 4.7 on top (node clock 10+0.1, 4,004 games, Ptnml [4,
-    339, 1249, 406, 4], run 51575410944). Not played to the end at 60+0.6.
+    339, 1249, 406, 4], run 51575410944). In the games that chose the new rules
+    they read +5.9 +/- 3.4 at 60+0.6, before the 2.8% of speed they cost there,
+    about 2.6 Elo.
   - Not ours, and still in: after a reduced look beats alpha, two margins
     (42 + 2 a ply, and 8) decide whether the next look goes a ply deeper or
     shallower. Shape and numbers stood in our first commit without a source
     and lie among Stockfish's. Always looking at the normal depth instead
-    lost 9.2 +/- 6.1 (10+0.1, 2,720 games, stopped early at H0).
+    lost 9.2 +/- 6.1 (10+0.1, 2,720 games, stopped early at H0). One of the new
+    rules adds a fact of ours to it [[SET]]: a ply shallower too where the
+    evaluation after the move had promised what the first look found.
   - The same holds for the rule that says which entry of the hash table is
     given up for a new one: it stands there since our first commit, and
     Stockfish and others have it so. Ours is being worked out from a
     measurement of what an entry still saves later.
+- **New rules:** 36 [[SET]] changes to how the engine decides which moves to
+  look at and how far: 29 new rules, and seven old ones taken out or made
+  plainer. What they are about, with the number of each:
+  - *The end of a line (6).* There the engine looks at captures only; it now
+    believes a deeper look it has had before, never drops a move that takes
+    back, and may try one quiet check.
+  - *Pieces under attack (4).* A pinned piece no longer counts as a defender,
+    and with a piece of its own attacked the engine looks for a way to save it
+    before it looks at even exchanges elsewhere.
+  - *Plans and threats (7).* A move that follows the plan of the best line,
+    pushes a pawn with a free road or may refute the move about to be played
+    is looked at further, one that undoes the last move, drifts or ignores a
+    threat less far.
+  - *What is not looked at (5).* The engine is mostly slower to leave moves
+    out: the first rivals of its best line, for one, always get a look.
+  - *What it remembers (6).* A result that rests on captures alone counts
+    half, and a move that failed is blamed by the time it cost.
+  - *Draws (1).* The side that stands better values a draw a little lower.
+  - *Old rules (7).* The best known is the "killer move" (try first what
+    refuted a neighbouring position): in these games the engine was no worse
+    without any of the seven.
+  - **How they were chosen:** 170 such ideas were built into one program as
+    switches. Before every pair of games lots were drawn for which side plays
+    with which of them, about three in eight at first; all results together
+    then say what each is worth. 32,202 games: 11,620 pairs at 20+0.2, then
+    4,481 at 60+0.6 around the best of the first night.
+  - **Certain by themselves are two:** the earlier, deeper look that settles a
+    position where only captures would be looked at, +7.2 +/- 1.9, and the
+    move that takes back and is never dropped, +4.0 +/- 2.0.
+  - **What the games cannot say:** each effect is known to about 2 Elo, and 30
+    of the 36 lie between 0 and 2. Some of them are probably worth nothing, and
+    we cannot tell which. Two are in for their speed only. The sum is a promise,
+    not a result: +29 (-5 to +64) by our analysis, +17 +/- 13 by a second count
+    of the same games, both made before the match.
+  - **The match,** 60+0.6 on the node clock against the engine without them:
+    [[MATCH]]. With the 25 weights named under Search as well, against the
+    engine with neither: [[MATCH]].
+  - Twelve of the 36 resemble ideas of other engines. All rules, the losers
+    and whom to name are in `EXPERIMENTS.md`, "The factorial of 170 rules".
 - Network: `pp1024g8s`, 1,024 wide with eight king buckets as in 0.3.0, and
   new inputs for pairs of pawns that stand on the same or on neighbouring
   files. The set is Pawnocchio's idea, as Stockfish and others use it; the
@@ -75,7 +119,7 @@ it is about level with 0.3.0.
     (2,000 games, Ptnml [0, 148, 616, 234, 2], run 51401217591). Counted
     with the speed the two had in the games themselves: +11.5 and about +12.3.
   - SHA-256 14f573f1cf6e5fb46b0e42e5c166f36b6ed0f8eb9e7f8eb55b0e2c112e0ecb2c.
-- Bench 1392113.
+- Bench [[SET]] (1392113 before the new rules).
 - **Clock:** the time for a move falls with the share of the search that its
   best move took, and grows with the root of the range the score covered in
   the last six iterations. Node clock: +5.4 +/- 4.8 at 10+0.1 (3,962 games)
@@ -120,9 +164,10 @@ it is about level with 0.3.0.
     now. A clock of 2^63 ms no longer overflows.
 - The static exchange evaluation is written anew by an author who had seen
   neither the old one nor another engine's: ours lay too near Ethereal's.
-  Same answers, 0.5% fewer instructions. Whose ideas stand in the kernels, the
-  threat inputs, the head of the network and the hand-written evaluation is
-  now said in the source.
+  It gave the same answers with 0.5% fewer instructions; with the new rules it
+  knows pins as well [[SET]], so its answers differ now. Whose ideas stand in
+  the kernels, the threat inputs, the head of the network and the hand-written
+  evaluation is now said in the source.
 - Speed: build `22b96bd` made 6.0 to 7.7% fewer nodes a second than 0.3.0 on
   five x86 processors (`bench`), most of it for the pairs of pawns. Three
   rounds of exact work won back 4.0% (median of eight runners, evaluation),
@@ -132,19 +177,19 @@ it is about level with 0.3.0.
 - **Against 0.3.0: +4.9 +/- 6.5 Elo** (571 wins, 543 losses, 886 draws; 2,000
   games at 60+0.6, node clock, each at its own rate, Hash 256, book v4, run
   51428533762), Ptnml [1, 162, 647, 188, 2], no time losses. Played by
-  `22b96bd`, which has the new network, search and clock, but neither the
-  constants tuned again nor the work on speed. The final build has not
-  played 0.3.0.
-- A later candidate, `4c6523f`, with both tunes: **+24.7 +/- 7.2** against
-  0.3.0 at 10+0.1 (594 wins, 452 losses, 954 draws; 2,000 games, node clock,
-  Ptnml [4, 143, 567, 279, 7], no time losses). Not played at 60+0.6, where
-  our gains have often been smaller.
+  `22b96bd`, which has the new network, search and clock, but neither the new
+  rules nor the constants tuned again nor the work on speed. The final build
+  against 0.3.0 at 60+0.6: [[MATCH]].
+- A later candidate, `4c6523f`, with both tunes and without the new rules:
+  **+24.7 +/- 7.2** against 0.3.0 at 10+0.1 (594 wins, 452 losses, 954 draws;
+  2,000 games, node clock, Ptnml [4, 143, 567, 279, 7], no time losses). Not
+  played at 60+0.6, where our gains have often been smaller.
 - Against the five strongest engines we have (`SET=top`, free GitHub lane,
   real clock 60+0.6, Hash 64, own openings, 0.3.0 on the same openings and
   runners, 360 games per build and opponent, no time losses; run
   51508350025). Played by `1a0667a`, which has the first two rounds of work
-  on speed too, not yet the constants tuned again, and one rule at the root
-  that was taken out afterwards:
+  on speed too, not yet the constants tuned again or the new rules, and one
+  rule at the root that was taken out afterwards:
 
   | Opponent | 0.3.1 (`1a0667a`): wins, losses, draws | Score | 0.3.0 score | Blitz scale (0.3.1) |
   |---|---|---|---|---|
@@ -159,8 +204,11 @@ it is about level with 0.3.0.
   in the same run has the same two figures, so +0 +/- 13 (unpaired margin).
 - What we learned:
   - Parts do not add up. The network and the clock rule each won their own
-    match, the rules taken out cost what they cost, and the whole stands 5
-    above 0.3.0, not certain to be above it at all.
+    match, the rules taken out cost what they cost, and the whole of that day
+    (`22b96bd`) stood 5 above 0.3.0, not certain to be above it at all.
+  - Many small questions can share the same games. They find the few large
+    effects; a small one stays inside its margin, and only a match of its own
+    says what a set is worth.
   - A rule can be right less often and still win: the two margins above pick
     the better depth less often than no margins do, and are worth about 8
     Elo.

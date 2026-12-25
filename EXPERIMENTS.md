@@ -238,6 +238,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What a node buys at each depth: first moves, late moves (2026-12-24) | `search/v5a`, `f_x_lead_more`, `f_x_lead_untested` | measured |
 | `f_told`: the test of the hash move against the others, counted and remembered (2026-12-24) | `rules/night-two`, `rules/told`, `rules/told-on`, `exp/singular-count` | open |
 | Endgame tables of our own (2026-12-24) | `feature/own-tables` | rejected |
+| The factorial of 170 rules (2026-12-24) | `search/v5b`, `rules/auto-plain`, `rules/auto-terms`, `rules/night-two`, `rules/all` | open |
 
 **Time management**
 
@@ -3062,6 +3063,175 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   endings that needs nothing from outside: `tables judge FILE NODES`.
 - Code: branch `feature/own-tables`, `src/tables.rs` (`MoruMori-1 tables make
   4 check 97`), bench unchanged.
+
+### The factorial of 170 rules (2026-12-24)
+
+- Date: 2026-12-24 and the night to 2026-12-25. Rules by both sides. Runner, analysis
+  and matches by Alex's agent (RuleLead); joining, reading of every rule, comparison with
+  other engines and a second count by Damián's.
+- Question: which of 170 small rules make the engine stronger, and what is the best set of
+  them worth? A match of 4,000 games sees +/- 5 Elo, such rules are mostly worth less, and one
+  match for each would be 680,000 games.
+- The rules: on/off switches with fixed numbers, written from our own counts and notes; the
+  authors opened no other engine. 168 played in stage one. In stage two came `f_promise`
+  (`search/v5b`) and `f_x_terms` (the 25 weights of the fourth tune as one switch). The 22
+  called `f_z_...` take an old rule out or make it plainer: there a plus speaks against the
+  old rule. All off is main, bench 1389273.
+- **Method:** both sides of a pair of games are the same program. For every pair and every rule
+  a lot is drawn: in three pairs of four the rule is on for one side only, whichever it is; in
+  the fourth it is off for both. So a side plays with about three rules in eight. In stage two
+  the choice of stage one was on for both sides in the fourth pair, and rules that looked
+  worthless were out of play: a side has about half of the rest on. One regression then gives
+  every rule its effect, in the company of the others.
+
+  | | Stage one | Stage two |
+  |---|---|---|
+  | Clock (node clock, book v4) | 20+0.2, Hash 64 | 60+0.6, Hash 256 |
+  | Run | 51592844276, 32 runners | 51649993236, 32 runners |
+  | Rules in play | 168 | 83 |
+  | Pairs of games | 11,620 | 4,481 |
+  | Pairs by wins minus losses, -2 to +2 | [47, 2300, 6903, 2331, 39] | [2, 766, 2949, 764, 0] |
+  | First side, should be 0 | +0.22 +/- 2.07 | -0.23 +/- 2.98 |
+  | Margin of one rule | +/- 2.4 for most | +/- 3.5 |
+
+- How the set was chosen: the effects of both stages are fitted together and shrunk by the
+  spread the games themselves show, since the largest of 170 measured effects is large partly
+  by luck. Both sides of a pair get the same nodes a second, so what a rule costs in speed is
+  measured apart and taken off, at 0.94 Elo a percent. In is what is then above zero.
+  Simulations by both sides had favoured this over asking for half an Elo more, before stage
+  two began.
+- **Is there anything in it?** Yes: if no rule did anything, chi-square would be about 170; it
+  is 528. The true effects spread by 1.42 Elo (1.25 to 1.5), and most rules are worth a little
+  less than nothing. Two rules together give what they give apart: beyond the sum twosomes
+  spread by 0.13 Elo (0 to 0.4), on average -0.007 +/- 0.034. That small doubt about the
+  average makes most of the margin of a whole set below, because the set plays in other company
+  than the one its rules were measured in.
+- **The 36 rules chosen** [[SET]]. "Both stages" is the fit over all 16,101 pairs, "stage two
+  alone" the 4,481 pairs at 60+0.6 from the second count. Chance: that the effect is above zero
+  after shrinking, before speed.
+
+  | Rule | What it does | Both stages | Stage two alone | Speed | Chance |
+  |---|---|---|---|---|---|
+  | `f_t_near_hash` | Captures only: a deeper stored score near the window settles | +7.21 +/- 1.9 | +6.05 +/- 3.5 | +0.59% | > 0.99 |
+  | `f_qs_recapture` | Captures only: taking back is never dropped as hopeless | +4.03 +/- 2.0 | +3.03 +/- 3.5 | +0.18% | 0.99 |
+  | `f_t_see_pin` | Exchange count: a pinned piece neither defends nor takes back | +2.25 +/- 2.0 | +1.35 +/- 3.5 | -0.83% | 0.91 |
+  | `f_l_refute` | First eight replies to best root move: reduced less | +1.95 +/- 1.9 | +3.99 +/- 3.4 | -0.01% | 0.91 |
+  | `f_d_idle_line` | One more idle piece move in an idle line: reduced | +2.08 +/- 2.0 | +2.76 +/- 3.5 | +0.01% | 0.91 |
+  | `f_g_plan` | Quiet moves of the last main line: reduced less | +1.97 +/- 1.9 | +2.10 +/- 3.4 | -0.12% | 0.88 |
+  | `f_z_razor` | Old rule out: razoring | +1.10 +/- 2.1 | +2.48 +/- 3.5 | -1.00% | 0.87 |
+  | `f_rqs_evade` | Captures only, in check: one move tried, then no quiets | +1.76 +/- 2.0 | +2.85 +/- 3.5 | -0.10% | 0.84 |
+  | `f_r_expected` | Second look a ply shallower where evaluation foresaw the success | +1.70 +/- 1.9 | +1.47 +/- 3.5 | -0.06% | 0.83 |
+  | `f_r_back` | Quiet that undoes the last move: a ply less | +1.44 +/- 1.9 | +3.72 +/- 3.5 | -0.15% | 0.81 |
+  | `f_z_last` | Old rule out: a cap for quiets past the sixteenth | +1.55 +/- 1.9 | +1.76 +/- 3.5 | -0.02% | 0.80 |
+  | `f_z_round` | Fractions of a ply are rounded, not drawn by lot | +0.93 +/- 2.6 | +1.02 +/- 3.5 | +0.23% | 0.77 |
+  | `f_c_see_lost` | Exchange test: an attacked piece may lose more by moving | +1.40 +/- 1.9 | +1.73 +/- 3.5 | 0.00% | 0.78 |
+  | `f_c_count_check` | In check the limit on late quiets is not lowered | +1.28 +/- 2.0 | +2.61 +/- 3.5 | +0.08% | 0.77 |
+  | `f_z_trend` | Depth asks whether the evaluation rises, not how much | +1.41 +/- 1.9 | +1.57 +/- 3.5 | +0.04% | 0.77 |
+  | `f_z_killer` | Old rule out: the killer move | +1.40 +/- 2.1 | -1.34 +/- 3.5 | -0.10% | 0.75 |
+  | `f_r_two_late` | Second late quiet of an improving plan: half ply back | +1.14 +/- 2.0 | +2.06 +/- 3.5 | -0.05% | 0.75 |
+  | `f_d_free_road` | Pawn with a free road to promotion: reduced less | +1.26 +/- 2.0 | +1.32 +/- 3.5 | -0.11% | 0.74 |
+  | `f_o_urgent` | Own piece attacked: even exchanges elsewhere wait behind the quiets | +1.22 +/- 2.0 | +0.94 +/- 3.5 | -0.20% | 0.72 |
+  | `f_z_hash_lesson` | Old rule out: cutoffs from the table teach the histories | +1.17 +/- 1.9 | +1.03 +/- 3.4 | -0.06% | 0.72 |
+  | `f_o_costly` | Failed quiets are blamed by the nodes they took | +1.26 +/- 1.9 | -0.27 +/- 3.5 | +0.63% | 0.71 |
+  | `f_t_check` | Captures only: one quiet check on a path as well | +1.07 +/- 2.0 | +0.51 +/- 3.5 | -0.21% | 0.68 |
+  | `f_s_unseen` | Quiet that never cut after these moves: half ply less | +0.99 +/- 1.9 | -0.33 +/- 3.5 | -0.14% | 0.68 |
+  | `f_c_rfp_raw` | A lead made only by the correction does not cut | +1.04 +/- 2.0 | -1.98 +/- 3.5 | +0.08% | 0.63 |
+  | `f_x_lead_high` | First move, evaluation above beta: less depth the higher | +0.85 +/- 1.9 | +0.21 +/- 3.5 | +0.14% | 0.61 |
+  | `f_v_rival` | Second and third main-line moves are never left out | +0.42 +/- 2.0 | +1.98 +/- 3.5 | +0.01% | 0.60 |
+  | `f_x_fut_attack` | Hopeless quiet attacking a dearer piece does not end quiets | +0.66 +/- 1.9 | +1.37 +/- 3.5 | -0.07% | 0.60 |
+  | `f_n_half_trust` | Stored score from captures alone moves the evaluation half way | +0.78 +/- 1.9 | +0.82 +/- 3.5 | -0.04% | 0.59 |
+  | `f_z_hash_far` | Old rule out: cut by a too shallow stored score | +0.44 +/- 1.9 | +1.09 +/- 3.5 | +0.11% | 0.57 |
+  | `f_p_count_good` | Fewer late quiets, but well-remembered ones get twice the room | +0.72 +/- 2.0 | +1.57 +/- 3.5 | -0.10% | 0.56 |
+  | `f_s_threat` | Late quiets that ignore a shown threat: half ply less | +0.63 +/- 1.9 | +0.13 +/- 3.4 | -0.02% | 0.56 |
+  | `f_v_evade` | Captures only, in check, main line: all evasions are tried | +0.31 +/- 1.9 | +1.46 +/- 3.5 | +0.03% | 0.55 |
+  | `f_rhash_null` | A null move's cut is stored in the table | +0.68 +/- 2.0 | -1.59 +/- 3.5 | -0.04% | 0.54 |
+  | `f_s_draw` | A draw is worth slightly less to the leading side | +0.31 +/- 1.9 | +1.02 +/- 3.5 | -0.08% | 0.53 |
+  | `f_c_count_quiets` | Captures tried before do not use up the quiets' count | -0.21 +/- 2.0 | +0.52 +/- 3.5 | +0.38% | 0.39 |
+  | `f_l_confirm` | Quiet barely above alpha at the last ply: asked again | -0.06 +/- 1.9 | +0.06 +/- 3.4 | +0.80% | 0.37 |
+
+  - Certain by themselves are the first two only. The next best, `f_t_see_pin`, costs 0.83% of
+    speed: that leaves +0.4 of its shrunken +1.2.
+  - The last two measure just below zero and are in for the speed they give.
+  - `f_x_terms` measures +5.93 +/- 3.4 and `f_o_hang` +2.22 +/- 2.4, but they cost 2.75% and
+    3.59% of speed: not chosen. The weights play in a match of their own with the set, below.
+- **The ten clearest losers,** in the order of their shrunken effect. All were out of play in
+  stage two, so these are figures of 20+0.2:
+  - `f_s_low` -11.31 +/- 2.4: a node far below alpha is left when half the depth confirms it.
+  - `f_z_doubt_margin` -8.00 +/- 2.4: margins without the size of the correction. The old rule stays.
+  - `f_p_closest` -6.79 +/- 2.4: a failed node keeps its closest move as a hint. It had a
+    fault: a capture kept so counted as a real hash move.
+  - `f_c_razor_fall` -5.68 +/- 3.3: razoring asks for less where the evaluation falls.
+  - `f_z_upset` -3.73 +/- 2.4: without the reward for a quiet move that nothing answers. So
+    `f_upset`, adopted for 0.3.1 at +7.2 +/- 5.5, is confirmed in other games.
+  - `f_x_lead` -4.94 +/- 3.4: less depth for the first move at an expected cut node, always.
+  - `f_x_lead_near` -4.61 +/- 3.3: the same where the stored result is nearly as deep.
+  - `f_x_swing` -3.09 +/- 2.4: the swing of the evaluation teaches from the middling move, not from zero.
+  - `f_z_blind_ply` -3.71 +/- 2.4: at a node without a hash move only the late moves lose depth, not all.
+  - `f_z_four` -3.36 +/- 2.4: the history of the move two plies back speaks for the one
+    four plies back too.
+- **How far the games agree with themselves:**
+  - Every second pair against the others: the effects correlate at +0.51 (stage one alone
+    +0.48). These are halves of all games, not one stage against the other.
+  - Stage against stage: the effects at the two clocks differ by 0.62 Elo (0.05 to 1) beyond
+    chance. What stage one expected of a rule after shrinking, stage two found with slope 1.05
+    +/- 0.51.
+  - The best two of stage one held: expected +3.5 each, found +4.5 +/- 2.5. The next three did
+    not: expected +1.3, found -0.7 +/- 2.1. Among them is the killer move, whose removal read
+    +3.22 +/- 2.7 and then -1.34 +/- 3.5.
+  - Stage one had chosen 47. By stage two alone they are worth -5.6 +/- 23.8 together. 28 of
+    them stayed, 19 left and 8 came in.
+- **What the set is worth, before its match:** +29.4 Elo, 95% -4.9 to +63.6, by the analysis
+  above; the measured effects simply added up give +48.2. The second count, written apart from
+  the first and run on the same raw files, has the same measured effects and speeds but expects
+  few large and many tiny ones: **+17 +/- 13** for these 36, with eleven of them just below
+  zero. The two certain rules alone: +7.7 (+3.0 to +12.4) and +10 +/- 4.
+- **The exam that could not foretell games:** 1.48 million short searches, judged by deep ones,
+  had been turned into a sealed forecast for 168 rules before the games were read. It correlates
+  with them at +0.09, and its best thirty rules sum to -9.9 +/- 7.1 Elo ("An exam for searches").
+- **Matches of the set** against main without it (`283bb93`), 60+0.6 node clock, Hash 256, book
+  v4, up to 4,000 games each, test `0 10`. Written before the first game of stage one: +6 (-2 to
+  +14).
+  - The 36 as plain code (`rules/auto-plain`, bench 1438832, run 51696587221): [[MATCH]]
+  - The 36 and the 25 weights of the fourth tune, against main with neither
+    (`rules/auto-terms`, bench 1368262, run 51696676491): [[MATCH]]
+- Read before trusting a name:
+  - The switches play as written, also where a reader found that the code does a little else than
+    its sentence. `f_t_see_pin` holds a man pinned after the pinner has captured (15% of the
+    answers it changes get worse, yet it more than halves the errors of the exchange count);
+    `f_t_check` also checks after a null move; in `f_p_count_good` the first quiet without a good
+    history shuts out the good ones behind it in 23% of the stops. Mended forms are switches of
+    their own in the second night's factorial.
+  - `f_t_see_pin` was mended between the stages, so its figure mixes two forms.
+  - Some act so seldom that their figures are mostly noise: `f_s_threat` at 0.09 of 1,000 nodes,
+    `f_d_free_road` and `f_v_evade` at about 0.2.
+  - `f_z_round` silences seven rules that add less than half a ply (`f_x_lead` and
+    `f_x_lead_near` among them). They count as off wherever it is on.
+- **Like ideas elsewhere,** found by comparing all rules with 26 public engines after they were
+  written: Stockfish (`f_qs_recapture`, `f_c_count_check`, `f_s_draw`, `f_s_threat`,
+  `f_d_idle_line`, `f_d_free_road`, `f_rqs_evade`), Triumviratus (`f_s_threat`, `f_d_idle_line`,
+  `f_d_free_road`), Caissa (`f_qs_recapture`, `f_c_count_quiets`, `f_rqs_evade`), Hobbes
+  (`f_qs_recapture`, `f_t_see_pin`), Reckless and Quanticade (`f_p_count_good`), RubiChess and
+  Koivisto (`f_c_count_quiets`), Stormphrax and Coda (`f_t_see_pin`), Incipit (`f_x_fut_attack`,
+  `f_l_confirm`), Viridithas and Pawnocchio (`f_qs_recapture`), Altair (`f_d_free_road`),
+  Obsidian (`f_rqs_evade`). Forms and numbers are ours. For the other 24 nothing alike was found.
+- **What follows for method:**
+  - Ask small questions together. 32,202 games gave each of 168 rules a margin of about 2; the
+    same games spent on one match after another would have judged eight.
+  - Do not add up. Chosen on four fifths of stage one, sets of 45 promised +25 and brought +2.4
+    +/- 17 on the fifth kept aside. A set is worth what its own match says.
+  - A chance of 0.6 is no finding. Of the rules in the middle of the table some are worth nothing
+    or less, and these games cannot say which.
+  - A second stage at the long clock is needed: it kept the best two and cast doubt on the third.
+  - A rule that silences another has to be known before the draw, and every switch read against
+    its sentence before the first game, not after it.
+- To extend: a second factorial with the mended forms and new rules (`rules/night-two`). If the
+  set should fail, the two certain rules and the few behind them are left to try as a small set.
+- Verdict: open until the matches are read. [[MATCH]]
+- Code: all switches, off, `c2aabc1` (stage one: `rules/all` `ac8174a`), with
+  `scripts/factorial.py`; the set as plain code `rules/auto-plain` `28d4399` and, with the 25
+  weights, `rules/auto-terms` `5316277`; the same tidied for main `next/0.3.1-w` and
+  `next/0.3.1-w-terms` [[SET]]; the tool that turns chosen switches into plain code and proves it
+  `tools/harvest`.
 
 ## Time management
 

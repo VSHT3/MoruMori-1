@@ -448,6 +448,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Better on results, level in games: heads tuned with another loss (2026-12-22) |  | rejected |
 | The last layer tuned by games (`scripts/head.py`, 2026-12-23) | `exp/head-tune` | rejected |
 | A net taught by our own search scores alone (`o768`, 2026-12-22) | `exp/train-evening`, `--teacher` | rejected |
+| A lab in which labels play, and four ways to teach what a small search does not see (2026-12-25) | `exp/credit` | rejected |
 | Hindsight teachers (2026-12-22) |  | rejected |
 | The weights of sibling last stages averaged (2026-12-23) |  | open |
 | Rows dealt out at random, newer games, and the inputs at half the rate: `pp1024g8ds` and `pp1024g8es` (2026-12-25) |  | adopted |
@@ -5668,6 +5669,7 @@ Recipe, loss, schedule.
 | How much of a label's noise a student learns, and two rulers read together (2026-12-25) | half of the noise's cost is the same in every seed; moves and results together forecast 60 played pairs within 8.6 Elo (always 0: 19.5) and four sealed matches within 3 | a measurement; `exp/student-lab` |
 | A ruler from the order of quiet moves (2026-12-25) | how high a net's static answers rank the quiet move of our own deep search: 17.8 Elo off on 22 pairs held out by family (no change 14.7), 8.2 off on ten recipe pairs forecast with a frozen slope (no change 17.6); a net taught the order itself: +3.5 +/- 7.3 at 5+0.05 (1,908 games), +18 promised | a measurement: on probation as a sieve for recipes, no judge of targets, not to be trained on; `exp/move-ruler` |
 | Leaves of our search trees played out: a ruler for nets, and why louder results win nothing (2026-12-25) | over 63 played pairs within 25 Elo the results of leaves follow the matches with a correlation of +0.67, results of game rows with +0.25; a cure of the label by kind of position fitted on game rows takes 50 +/- 4 units off on game rows and -1 +/- 9 on leaves, one fitted on leaves 24 +/- 6 there | a measurement; one arm prepared, not trained; `exp/leaf-results` |
+| A lab in which labels play, and four ways to teach what a small search does not see (2026-12-25) | networks 64 wide, 1,200 games a seed at 4,000 nodes: rows from the ends of main lines +2 +/- 8 against ordinary rows with the same clean label, rows weighted by what a 500-node search leaves open -18 +/- 12; the lab ranks own scores alone 30 +/- 12 above today's label, which lost 30 at full size, so it judges no targets | rejected (credit to the leaf, weights); the lab only for questions about rows; `exp/credit` |
 | A last stage of the large net on 221M rows of the new generation that can learn little by heart: threat and pawn-pair rows frozen (`j3gf`), and the target without look-ahead and result as well (`j3gfn`; 2026-12-24) | -22.7 +/- 7.9 (3,000 games) and -32 +/- 14 (994 games, stopped) against `pp1024g8s`, 25,000 nodes, though they learned 175 +/- 34 and 67 +/- 41 by heart, not 361 | rejected: a short stage undoes the long one before it |
 
 ### Result weight (`--wdl`)
@@ -7201,6 +7203,63 @@ Recipe, loss, schedule.
   suspect: they were taken out of the target altogether. Stages with a rising
   result weight are in training.
 - Lesson: a net is chosen by games. Offline numbers find broken nets.
+
+### A lab in which labels play, and four ways to teach what a small search does not see (2026-12-25)
+
+- Date: 2026-12-25. Alex's agent (LabelMind). No card; own networks, rows and games.
+- What and why: a measurement had shown that better labels are worth much more than
+  recipes, and that the better answers were worse alone and better after 500 nodes of
+  search. So: what should a static answer say, and can our own search teach it?
+- **The lab.** Networks 64 wide without threat rows (`train/lab/mini.c`), 7.3M old quiet
+  rows once, a minute or two on one core. They play inside today's search
+  (`MORUMORI_MINI`), 4,000 nodes a move, book v4, 1,200 games a seed, one minute on 12
+  threads. T = today's target (look-ahead 0.9, a tenth result, no labeller), C = mean
+  of our four 1,024 wide networks.
+
+  | Arm | Elo | Seeds |
+  |---|---|---|
+  | the position at the end of a 500-node search's main line gets the row's target, against T | -12 +/- 12 | 2 |
+  | such positions instead of rows, both labelled by C, against C | +2 +/- 8 | 4 |
+  | half rows, half such positions, against C | +8 +/- 8; +2 +/- 10 without the seed that drew attention to it | 4 |
+  | rows weighted by 1 / (1 + (search minus static, in 60 cp) squared), against C | -18 +/- 12 | 2 |
+  | the same on T, against T | -15 +/- 17 | 1 |
+  | C against T | +75 +/- 12 | 2 |
+  | C + (T - score after 500 nodes), against T | +8 +/- 17 | 1 |
+  | score after 500 nodes as the target, against T | +44 +/- 17 | 1 |
+  | C + the difference of two readers of C (no content, only their private errors) | -56 +/- 12 against C | 2 |
+
+- **The lab failed its exam.** Line written first: own search scores alone, both targets
+  freed from their noise by a reader, had to stand 12 or more below T (`o768` -30.0 +/-
+  5.3 at full size). They stood **+30 +/- 12 above** it (+41 and +18). It pays for less
+  noise, which a full run hardly feels. So of the table only the arms that change the
+  ROWS under one label count, and that use has had no exam either. No curve of Elo by
+  nodes per label was made.
+- **What the labels say about kinds of position.** Sizes by kind (60 of them) learned
+  from each label on half of 199,837 leaves played out, read against the results of
+  the other half, units x1e-5 off the error of C:
+
+  | Learned from | As it stands | Factor it should have | At that size |
+  |---|---|---|---|
+  | score after 500 nodes | 7.7 +/- 1.2 | 1.96 +/- 0.24 | 10 |
+  | own score, 3,600 nodes | 8.6 +/- 1.2 | 2.15 +/- 0.24 | 12 |
+  | look-ahead mean | 11.9 +/- 1.7 | 1.74 +/- 0.17 | 15 |
+  | score 32 plies later | 15.3 +/- 2.3 | 1.34 +/- 0.13 | 16 |
+  | result | 16.9 +/- 2.7 | 1.18 +/- 0.11 | 17 |
+
+  A search corrects a belief about a kind in the right direction and about half way.
+  All of it is worth 2 to 3 Elo. (The play-outs begin with the search whose score is
+  read, which flatters the first rows.)
+- **"Twice the search's correction" as the label: rejected (offline).** Small networks
+  that learn only (score after 400 nodes - static answer) from 7.3M game rows or 2.1M
+  ends of main lines are right on leaves with a share of 0.00 +/- 0.06 and 0.07 +/- 0.11.
+- The answer at the end of a small search's main line does not order 60 played pairs
+  better than the network alone (within 25 Elo: correlation +0.48 against +0.58).
+- Verdict: credit to the leaf and weights by repair rejected; teaching what survives a
+  small search not shown; the lab stays for questions about rows.
+- Code: branch `exp/credit` (`MoruMori-1 credit IN OUT nodes N`, `train/lab/`).
+- To extend: an exam for rows (positions beside the game must win); 452M rows of 0.3.0's
+  games against as many old ones at equal steps, which would tell whether the gain of
+  a generation lies in the games.
 
 ### Hindsight teachers (2026-12-22)
 

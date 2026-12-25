@@ -8408,12 +8408,13 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   the other half with a squared error of 1.00 instead of 1.44, as 2.1 times the games would (1.0 to no upper limit).
   Attacked: that comes mostly from five large effects; in the second stage, without the clear losers, it is x 0.9 (0.7 to
   1.3); and the sets it chooses are no better (+0.9 +/- 8.4 and -1.2 +/- 2.1 Elo). What it does mend is
-  the promise: the first reading promised the first night's 36 rules +29.4 Elo, the second +10.9
-  (-2.6 to +24.3), and their match gave +15.2 +/- 7.9.
+  the promise: the first reading promised the first night's 36 rules +29.4 Elo, the second +10.2
+  (-3.9 to +24.3), and their match gave +15.2 +/- 7.9 (stopped early). That is one comparison, and both ranges hold it.
 - Also true, by simulation with the first night's spreads: twice the games make a night's chosen rules worth 1.3 times as
-  much, twice the rules 2.0 times. 400 switches instead of 90 widen the errors by 1.4%.
-- Verdict: a measurement: no second witness and no adaptive drawing. Every switch differing in every pair, as many
-  switches as there are, and the promise read from two spreads. Nothing here needs the games' scores to be kept.
+  much, twice the rules 2.0 times. 400 switches instead of 90 widen the errors by 1.4%;
+  but more of them are then on in every build, and what they are worth in that company may differ from ours.
+- Verdict: a measurement: no second witness and no adaptive drawing. Every switch differs in every pair, more
+  new rules come before more games, and the promise is read from two spreads. Nothing here needs the games' scores to be kept.
 - Limits: whole builds stand in for single rules where scores were needed. A small rule may mislead less than a new
   network does, but a gain of a tenth leaves no room for it.
 - Code: `scripts/factorial.py` on `tools/factorial-two`: the second reading below the first in

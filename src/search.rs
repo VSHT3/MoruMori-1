@@ -1156,6 +1156,60 @@ fn reach(c: usize, pt: usize, sq: usize, occ: u64) -> u64 {
     if pt == PAWN { pawn_attacks(c, sq) } else { piece_attacks(pt, sq, occ) }
 }
 
+/// Whether a rule of `Worker::doubtful` is on.
+#[inline(always)]
+fn doubting() -> bool {
+    let failed = f_x3_first_fails() | f_x3_near_miss() | f_x3_duty() | f_x3_passer();
+    failed | f_x3_unexpected() | f_x3_unexpected_quiet() | f_x3_elsewhere() != 0
+}
+
+/// The result of a move in a node without a window, as `Worker::doubtful` is asked.
+struct Verdict {
+    depth: i32,
+    /// Plies of the look that gave it.
+    looked: i32,
+    /// The place of the move in its list.
+    seen: usize,
+    alpha: i32,
+    score: i32,
+    cut_node: bool,
+}
+
+/// Whether the men of the opponent, in `next`, have more to guard than they can
+/// after the capture `mv` was made in `pos`: the man taken was the last guard of
+/// another that we hit, or each one that could take back is.
+fn overburdened(pos: &Position, next: &Position, mv: Move) -> bool {
+    let (us, them, to) = (pos.stm, pos.stm ^ 1, mv.to());
+    let (ours, theirs, occ) = (next.colors[us], next.colors[them], next.occ());
+    let men = theirs & !next.pieces[KING];
+    if mv.is_capture() && !mv.is_en_passant() {
+        let mut held = reach(them, type_of(pos.piece_on(to)), to, pos.occ()) & men;
+        while held != 0 {
+            let near = next.attackers_to(pop_lsb(&mut held), occ);
+            if near & ours != 0 && near & theirs == 0 {
+                return true;
+            }
+        }
+    }
+    let mut takers = next.attackers_to(to, occ) & theirs;
+    if takers == 0 {
+        return false;
+    }
+    while takers != 0 {
+        let taker = pop_lsb(&mut takers);
+        let mut held = reach(them, type_of(next.piece_on(taker)), taker, occ) & men;
+        let mut tied = false;
+        while held != 0 && !tied {
+            let near = next.attackers_to(pop_lsb(&mut held), occ);
+            tied = near & ours != 0 && near & theirs == bit(taker);
+        }
+        if !tied {
+            return false;
+        }
+    }
+    true
+}
+
 type Rows = [usize; 3];
 
 // The rules that leave a move out.
@@ -3052,6 +3106,37 @@ impl Worker {
         true
     }
 
+    /// Whether the result of the move `mv`, within 40 of alpha, is one that our
+    /// counts found wrong far more often than others (`f_x3_*`).
+    #[inline(never)]
+    fn doubtful(&self, pos: &Position, next: &Position, mv: Move, ply: usize, v: Verdict) -> bool {
+        let gap = (v.score - v.alpha).abs();
+        if !mv.is_noisy() {
+            return f_x3_unexpected_quiet() != 0 && v.score > v.alpha && !v.cut_node && v.depth >= 8 && gap <= 25;
+        }
+        // The reply that the table names takes on another square: the captures
+        // have not come to an end.
+        let elsewhere = || {
+            f_x3_elsewhere() != 0
+                && v.depth >= 4
+                && gap <= 20
+                && self.probe(next, ply + 1).is_some_and(|e| e.mv.is_capture() && e.mv.to() != mv.to())
+        };
+        if v.score > v.alpha {
+            return f_x3_unexpected() != 0 && !v.cut_node && gap <= 25 || elsewhere();
+        }
+        // A piece takes, and we have a passed pawn more than before.
+        let frees = || {
+            pos.piece_bb(pos.stm, PAWN) >> mv.from() & 1 == 0
+                && passed_pawns(next, pos.stm).count_ones() > passed_pawns(pos, pos.stm).count_ones()
+        };
+        f_x3_first_fails() != 0 && v.cut_node && v.seen == 1 && gap <= 25
+            || f_x3_near_miss() != 0 && v.depth >= 4 && v.looked < v.depth - 1 && gap <= 20
+            || f_x3_passer() != 0 && v.depth >= 4 && frees()
+            || elsewhere()
+            || f_x3_duty() != 0 && pos.see_ge(mv, 0) && overburdened(pos, next, mv)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn search(
         &mut self,
@@ -3714,6 +3799,10 @@ impl Worker {
                 }
                 self.keys.push(pos.hash);
                 while let Some(mv) = picker.next(pos, self, Some(here)) {
+                    // Taking back restores what the window was set for: half the
+                    // margin is proof enough.
+                    let retakes = f_x3_prob_retake() != 0 && previous.mv.is_noisy() && previous.mv.to() == mv.to();
+                    let bar = if retakes { (bar + beta) / 2 } else { bar };
                     if !pos.is_legal(mv) || !pos.see_ge(mv, bar - static_eval) {
                         continue;
                     }
@@ -4295,7 +4384,10 @@ impl Worker {
                     own -= if f_g_plan_full() != 0 { PLY } else { PLY / 2 };
                 }
             } else {
-                hist = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
+                let said = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
+                // What the exchange wins is on the board: a bad history of such
+                // captures elsewhere does not speak against it.
+                hist = if f_x3_won_history() != 0 && said < 0 && !in_check && pos.see_ge(mv, 1) { 0 } else { said };
                 own -= hist * PLY / eff_hist_noisy();
                 own -= eff_recapture() * (previous.mv.is_noisy() && previous.mv.to() == mv.to()) as i32;
                 // A capture that loses material, tried after all quiets, seldom
@@ -4441,6 +4533,11 @@ impl Worker {
                     }
                     if f_t_doomed() != 0 {
                         least -= at.danger.doomed(pt, mv.from());
+                    }
+                    // Up to three plies from the leaves there is no time to show
+                    // what a sacrifice was for, unless it is made at the king.
+                    if f_x3_sac_leaf() != 0 && depth <= 3 && !checks && !mv.is_promo() && king_attacks(pos.king_sq(pos.stm ^ 1)) >> mv.to() & 1 == 0 {
+                        least = least.max(-149);
                     }
                     if rule == 0 && near && !pos.see_ge(mv, least) {
                         rule = LOSING_CAPTURE;
@@ -4713,6 +4810,11 @@ impl Worker {
                 // refutation itself and saves the dear second look.
                 if f_r_alarm() != 0 {
                     spared -= PLY / 2 * alarms.min(2);
+                }
+                // Where a cut is expected everything is spared two plies: too
+                // much for a capture that loses nothing.
+                if f_x3_cut_good() != 0 && cut_node && !quiet && !in_check && pos.see_ge(mv, 0) {
+                    spared -= PLY;
                 }
                 // An earlier move failed because another piece of ours was
                 // taken: a quiet move that leaves that piece there probably
@@ -5002,6 +5104,11 @@ impl Worker {
                         d = plies_by_lot(d * PLY + more.min(PLY * 3 / 4), next.hash).max(1);
                     }
                 }
+                // The first capture that takes back, where a cut is expected, does
+                // cut 98 times in 100: a ply less shows it.
+                if f_x3_retake_cheap() != 0 && cut_node && !pv_node && !testing && depth >= 5 && !in_check && !quiet && previous.mv.is_noisy() && previous.mv.to() == mv.to() {
+                    d = (d - 1).max(1);
+                }
                 looked = d;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
                 // Quiescence alone says that this quiet beats alpha, and by
@@ -5047,6 +5154,24 @@ impl Worker {
                     looked = d;
                     score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
                 }
+            }
+            // Verdicts that our counts find wrong far more often than others are asked
+            // for again a ply deeper than the whole depth, for however many reasons.
+            if doubting()
+                && !root
+                && !pv_node
+                && !testing
+                && !self.stopped
+                && looked < depth
+                && above < se_most()
+                && (ply as i32) < 2 * self.root_depth
+                && (score - alpha).abs() <= 40
+                && score.abs() < MATE_IN_MAX
+                && self.doubtful(pos, &next, mv, ply, Verdict { depth, looked, seen, alpha, score, cut_node })
+            {
+                looked = depth;
+                self.stack[s].extended = above + 1;
+                score = -self.search(&next, -alpha - 1, -alpha, depth, ply + 1, !cut_node);
             }
             if pv_node && (seen == 1 || score > alpha) {
                 if !root && f_x_line_taken() | f_x_line_alone() | f_x_line_far() | f_m_young() | f_m_young_more() | f_m_stood() != 0 {
@@ -6140,6 +6265,27 @@ mod count_tests {
             let (worth, _) = look(&[]);
             let (_, left) = look(&keys);
             assert!(left.bound != BOUND_UPPER || left.score >= worth, "{fen}: at most {}, worth {worth}", left.score);
+        }
+    }
+
+    /// A man that guards two things at once is seen, one with help is not.
+    #[test]
+    fn guards_with_two_duties_are_found() {
+        crate::tests::init();
+        for (fen, found) in [
+            // The knight taken was the only guard of the bishop on e5.
+            ("6k1/8/2n5/1B2b3/8/8/8/4R1K1 w - - 0 1", true),
+            // A pawn guards that bishop too.
+            ("6k1/8/2np4/1B2b3/8/8/8/4R1K1 w - - 0 1", false),
+            // Only the pawn on b7 can take back, and it guards a6 against the rook.
+            ("6k1/1p6/b1np4/1B2b3/8/8/8/R3R1K1 w - - 0 1", true),
+            ("6k1/1p6/b1np4/1B2b3/8/8/8/4R1K1 w - - 0 1", false),
+        ] {
+            let pos = Position::from_fen(fen).unwrap();
+            let mv = pos.parse_move("b5c6").unwrap();
+            let mut next = pos;
+            next.make(mv);
+            assert_eq!(overburdened(&pos, &next, mv), found, "{fen}");
         }
     }
 

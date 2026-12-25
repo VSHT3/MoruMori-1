@@ -11,6 +11,19 @@ its opponent, clock, number of games and error margin. Differences measured
 under different conditions cannot be added up. None of these are ratings on
 a public list.
 
+What the words in the results mean (more in `docs/testing.md`):
+
+- `+/-` is the 95% margin. `60+0.6` is 60 seconds a game and 0.6 more a move.
+- Ptnml: how many pairs of games (one opening, both colours) brought our side 0,
+  1/2, 1, 1 1/2 and 2 points.
+- Node clock: a build pays for the nodes it searches, at the speed measured for
+  it, so other work on the machine does not disturb the match.
+- H1, H0: a test that ends a match early had seen enough, for (H1) or against
+  (H0) the change. Such a result leans towards its verdict; "without the lean"
+  is our estimate of the figure with that taken off.
+- Book v4: our own openings, in which one side already leads a little.
+- SPSA: a way to tune many numbers at once by games.
+
 ## Releasing a version
 
 1. Bump `version` in `Cargo.toml`, rebuild, run `cargo test --release`.
@@ -91,7 +104,7 @@ builds. The finished version against 0.3.0: [[FINAL]].
     half, and a move that failed is blamed by the time it cost.
   - *Draws (1).* The side that stands better values a draw a little lower.
   - *Old rules (7).* The best known is the "killer move" (try first what
-    refuted a neighbouring position): in these games the engine was no worse
+    refuted a neighbouring position): in these games we could measure no loss
     without any of the seven.
   - **How they were chosen:** 170 such ideas were built into one program as
     switches. Before every pair of games lots were drawn for which side plays
@@ -214,9 +227,10 @@ builds. The finished version against 0.3.0: [[FINAL]].
   **+24.7 +/- 7.2** against 0.3.0 at 10+0.1 (594 wins, 452 losses, 954 draws;
   2,000 games, node clock, Ptnml [4, 143, 567, 279, 7], no time losses). Not
   played at 60+0.6, where our gains have often been smaller.
-- Against the five strongest engines we have (`SET=top`, free GitHub lane,
-  real clock 60+0.6, Hash 64, own openings, 0.3.0 on the same openings and
-  runners, 360 games per build and opponent, no time losses; run
+- Against five engines near the top of the CCRL lists (in brackets their
+  Blitz and 40/15 ratings there, read on 18 December; `SET=top`, GitHub's free machines, real clock
+  60+0.6, Hash 64, own openings, 0.3.0 on the same openings and
+  machines, 360 games per build and opponent, no time losses; run
   51508350025). Played by `1a0667a`, which has the first two rounds of work
   on speed too, not yet the constants tuned again or the new rules, and one
   rule at the root that was taken out afterwards:
@@ -232,6 +246,9 @@ builds. The finished version against 0.3.0: [[FINAL]].
   About 3715 +/- 9 on the scale of the CCRL Blitz list and 3569 +/- 9 on that
   of the 40/15 list (1,800 games; a local estimate, not a list rating). 0.3.0
   in the same run has the same two figures, so +0 +/- 13 (unpaired margin).
+  These five read our versions 40 to 60 points lower on the Blitz scale than four
+  engines rated 3,632 to 3,693 do. For 0.2.7 they gave 3444 +/- 12 on the 40/15
+  scale; the list itself had it at 3527 +/- 35 on 24 December (146 games).
 - What we learned:
   - Parts do not add up. The network and the clock rule each won their own
     match, the rules taken out cost what they cost, and the whole of that day

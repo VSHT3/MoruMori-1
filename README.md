@@ -24,23 +24,25 @@ run it yourself you need Node.js: `cd galaxy && npm start`.
 
 ## How good is it?
 
-We tested an early build of version 0.3.1 in 1,800 games against five of the
-strongest engines we could find: PlentyChess, Reckless, Viridithas, Obsidian and
-Stormphrax. It won 196, drew 1,188 and lost 416. From that score we get a rating
-of about **3715** on the CCRL Blitz list. CCRL has not tested this version yet.
+The finished version 0.3.1 against 0.3.0: [[FINAL]].
+
+An early build of 0.3.1 also played 1,800 games against five engines near the top
+of the CCRL lists: PlentyChess, Reckless, Viridithas, Obsidian and Stormphrax. It
+won 196, drew 1,188 and lost 416. That is about **3715** on the scale of the CCRL
+Blitz list. It is our own estimate: CCRL has not tested this version yet. On
+24 December 2026 its 40/15 list had our version 0.2.7 at 3527, give or take 35.
 
 Version 0.3.0 scored the same in that test. In 2,000 games against it another
-early build of 0.3.1 won 571, drew 886 and lost 543, so that build was about as
-strong.
+early build of 0.3.1 won 571, drew 886 and lost 543, too close to tell the two
+apart.
 
 After that we changed how the engine searches: 36 changes to its rules, chosen
-by 32,202 games, and 25 new weights. The changed engine played 1,060 games
-against the one without them and scored 52.5%. We ended that match as soon as it
-was clearly won, so the real gain may be a little smaller.
+by 32,202 games, and 25 new numbers found by tuning. The changed engine played
+1,060 games against the one without them and scored 52.5%. We ended that match as
+soon as it passed our test, so the real gain is probably a little smaller.
 
 The last change is a newer network, which has also learned from games of version
 0.3.0. In 4,000 fast games it scored 52.1% against the one in those early builds.
-The finished version against 0.3.0: [[FINAL]].
 
 New is also how well it works with chess apps: it can show several lines, think
 while it is your turn, and cope with slow apps.
@@ -60,8 +62,8 @@ cargo build --release
 ```
 your move> e4
 
-MoruMori-1 is thinking...
-MoruMori-1 plays c5   (depth 21, evaluation +0.27, 1.7M positions)
+MoruMori is thinking...
+MoruMori plays c5   (depth 21, evaluation +0.27, 1.7M positions)
 ```
 
 Type `hint` if you are stuck and `undo` to take a move back. If you would
@@ -80,7 +82,7 @@ by hand. Later networks were trained on games of later versions.
 
 We did not invent all of this ourselves. Many of the ideas come from other
 open-source engines, among them Stockfish, Reckless, Obsidian, Alexandria,
-PlentyChess, Viridithas, Stormphrax and Pawnocchio.
+PlentyChess, Viridithas, Stormphrax, Pawnocchio, Berserk, Caissa and Triumviratus.
 
 ## Our two rules
 
@@ -95,7 +97,7 @@ PlentyChess, Viridithas, Stormphrax and Pawnocchio.
 We always need more games. If you have a spare computer, it can play some for
 us; you need no account. Copy the lines below **one at a time** and wait until
 each is done. In the first, put a name of your own in place of
-`yourname`: 2 to 24 letters without accents, digits or dashes.
+`yourname`: 2 to 24 characters, only letters without accents, digits and dashes.
 
 **On macOS or Linux**, open the Terminal (macOS: Cmd+Space, type `Terminal`,
 Enter):

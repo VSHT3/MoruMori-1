@@ -269,7 +269,6 @@ Linux and Termux: chmod +x {exe}, then use it in your chess GUI.'''
 {how}
 The neural network is embedded. No other downloads or opening book required.
 Use Threads=1, Hash={'16 MB or more' if build == ARM else '256 MB'}, pondering off, EvalFile=<built-in>.
-Remove any MORUMORI_NET environment override before starting.
 Free software under the GNU GPL, version 3 or later (LICENSE.txt). Source code: https://github.com/{PROJECT}/tree/v{VERSION}
 AI-assisted development. Our own engine; many ideas come from other open-source engines (README). Weights trained only on our self-play.
 '''
@@ -332,16 +331,18 @@ def draft(repo, digest):
 
 Engine: {TITLE}, UCI, written from scratch in Rust. Open source (GPL-3.0): https://github.com/{PROJECT}
 Authors: Damián and Alexander (Slovakia). AI-assisted: we wrote it with AI coding assistance.
-Credit: many search and network ideas come from other open-source engines, among them Stockfish, Reckless, Obsidian, Alexandria, PlentyChess, Viridithas, Stormphrax and Pawnocchio. No code or weights from them. The embedded neural network was trained only on games our own engine played against itself, with no third-party weights, no evaluations from other engines and no game databases (a larger network of our own, trained on the same self-play, served as its teacher).
+Credit: many search and network ideas come from other open-source engines, among them Stockfish, Reckless, Obsidian, Alexandria, PlentyChess, Viridithas, Stormphrax, Pawnocchio, Berserk, Caissa and Triumviratus. No code or weights from them; two old search rules that lie close to Stockfish's are named in HISTORY.md. The embedded neural network was trained only on games our own engine played against itself, with no third-party weights, no evaluations from other engines and no game databases (a larger network of our own, trained on the same self-play, served as its teacher).
 
-Estimated strength: about 3,715 on the Blitz scale and 3,570 on 40/15 (± 9), one thread, from our own 1,800 games of an early build of this version at 60+0.6 (64 MB hash, our own openings) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0 at full strength; 0.3.0 came out level (± 13) on the same openings in the same run. In 2,000 games against 0.3.0 at 60+0.6 another early build scored +5 ± 6.5 Elo. Neither build has the last changes to the search, 36 rules and 25 weights: against the same engine without them these scored +17 ± 8 Elo in 1,060 games at 60+0.6, a match that stopped early and so reads a little high. Nor do they have the final network, trained with games of 0.3.0 as well: +14.7 ± 5.0 Elo against theirs in 4,000 games at 10+0.1. The finished version against 0.3.0 at 60+0.6: [[FINAL]]. Against these five our versions read 40 to 50 points lower on the Blitz scale than against older engines rated 3,630-3,690. This is a local estimate, not a CCRL rating.
+Estimated strength: about 3,715 on the Blitz scale and 3,570 on 40/15 (± 9), one thread. This is our own estimate, from 1,800 games of an early build at 60+0.6 (64 MB hash, our openings) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0. Version 0.3.0 scored the same there. The same five put 0.2.7 at 3,444 on 40/15; your list had it at 3,527 ± 35 on 24 December.
 
-Windows x64 download (one file for every processor with AVX2; it uses AVX-512 where the processor has it): {url}
+Added since: new search rules and weights, +17 ± 8 Elo at 60+0.6 (stopped early, so a little high), and a newer network, +15 ± 5 at 10+0.1. The two need not add up. The finished version against 0.3.0 at 60+0.6: [[FINAL]].
+
+Windows x64 download (one file for every processor with AVX2; on many newer ones it uses AVX-512): {url}
 SHA-256: {digest}
 
 Extract the ZIP and load the .exe in a UCI GUI. The network is embedded; no external files, opening book or tablebases are used. UCI options: Hash, Threads, Move Overhead, MultiPV, Ponder, Clear Hash, UCI_ShowWDL, UCI_Chess960, EvalFile (leave it built-in), NodeTime (for our own tests, leave it at 0). Defaults: 1 thread, 256 MB hash, ponder off.
 
-Its name is MoruMori, without the “-1” that 0.2.7 still said: your 40/15 list has that version as “MoruMori 1.0.2.7”. Could you please list the new one as {TITLE} and keep the two together? Thank you for all the games of 0.2.7.
+The engine now calls itself {TITLE}. Version 0.2.7 still said “MoruMori-1 0.2.7”, which became “MoruMori 1.0.2.7” on your 40/15 list. Could you please list the new one as {TITLE} and keep the two together? Thank you for all the games of 0.2.7.
 
 Thanks for your time!
 Damián and Alexander'''
@@ -363,7 +364,7 @@ def publish(repo, digests, url):
               'Destination is not the dedicated public binaries repository.')
     tag, digest = 'v' + VERSION, digests[SAFE]
     others = ''.join(f'\n- {stem(b)}.zip: for {BUILDS[b][1]}. SHA-256: {d}' for b, d in digests.items() if b != SAFE)
-    others = others and f'\n\nThe same engine for other processors:{others}'
+    others = others and f'\n\nThe same engine for other systems:{others}'
     releases = json.loads(run('gh', 'release', 'list', '-R', repo, '--json', 'tagName', '--limit', '100'))
     if not any(r['tagName'] == tag for r in releases):
         run('gh', 'release', 'create', tag, *(str(OUT / (stem(b) + '.zip')) for b in digests), '-R', repo, '--title', TITLE,

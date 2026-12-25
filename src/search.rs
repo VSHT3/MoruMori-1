@@ -229,9 +229,11 @@ pub struct Limits {
 impl Limits {
     /// The time for this move in milliseconds, if there is a clock: a soft
     /// target (checked between iterations, scaled by how settled the search
-    /// looks) and a hard cap.
+    /// looks) and a hard cap. The usual ones are changed by what the moves
+    /// that will probably come are likely to need, with so many `men` on the
+    /// board; the most that a move may take off the clock stays.
     #[cold]
-    pub fn budget(&self, stm: usize) -> Option<(u64, u64)> {
+    pub fn budget(&self, stm: usize, men: u32) -> Option<(u64, u64)> {
         let clock = self.time[stm]?;
         let cost = self.gui_cost;
         // Every move up to the control loses the overhead, not only this
@@ -240,7 +242,7 @@ impl Limits {
         let moves = self.movestogo.map_or(1, |m| m.clamp(1, 40));
         let lost = self.overhead.max(cost) * moves;
         let soft = tm_soft() as u64;
-        if let Some(mtg) = self.movestogo {
+        let (t, base, soft, hard, most, share) = if let Some(mtg) = self.movestogo {
             let most = if cost + self.reserve > 0 { clock - clock / 16 } else { self.overhead.max(clock * 3 / 4) };
             let t = clock.saturating_sub((lost + self.reserve).min(most)).max(1);
             // Moves take a little over their share on average, so the clock
@@ -248,20 +250,86 @@ impl Limits {
             // searches must not starve the last moves before the control: a
             // tighter hard stop.
             let base = t / (mtg.clamp(1, 40) + 2) + self.inc[stm];
-            return Some(((base * (soft * 6 / 5) / 100).min(t), (base * 3).min(t / 2).max(1)));
+            (t, base, soft * 6 / 5, base * 3, t / 2, portion(men, mtg))
+        } else {
+            let t = clock.saturating_sub(lost).max(1);
+            // What the GUI takes of the increment is not ours to spend, and what
+            // it takes beyond that is kept back for the next 60 moves. The clock
+            // settles where the first term pays for the rest of the increment,
+            // so above the reserve; below it the moves get shorter.
+            let gain = self.inc[stm].saturating_sub(cost);
+            let kept = self.reserve + 60 * cost.saturating_sub(self.inc[stm]);
+            let free = t as i64 - kept as i64;
+            let base = (free / 22 + gain as i64 * 3 / 4).max(t as i64 / 176) as u64;
+            let share = planned(men, free as f64, gain as f64, (base * soft) as f64 / 100.0);
+            (t, base, soft, base * 4, (t * 6 / 10).min(base.max(free.max(0) as u64)), share)
+        };
+        let (mut plan, mut hard) = ((base * soft / 100).min(t), hard.min(most));
+        if share != 1.0 {
+            plan = ((plan as f64 * share) as u64).min(t);
+            hard = ((hard as f64 * share.max(1.0)) as u64).min(most);
         }
-        let t = clock.saturating_sub(lost).max(1);
-        // What the GUI takes of the increment is not ours to spend, and what
-        // it takes beyond that is kept back for the next 60 moves. The clock
-        // settles where the first term pays for the rest of the increment,
-        // so above the reserve; below it the moves get shorter.
-        let gain = self.inc[stm].saturating_sub(cost);
-        let kept = self.reserve + 60 * cost.saturating_sub(self.inc[stm]);
-        let free = t as i64 - kept as i64;
-        let base = (free / 22 + gain as i64 * 3 / 4).max(t as i64 / 176) as u64;
-        let hard = (base * 4).min(t * 6 / 10).min(base.max(free.max(0) as u64));
-        Some(((base * soft / 100).min(t), hard.max(1)))
+        Some((plan, hard.max(1)))
     }
+}
+
+/// What a search takes of its target on average by the men on the board, from
+/// 2,040 games of 0.3.1 against 0.3.0: 1.11 with all of them, .73 with
+/// sixteen, .55 with eight. Few men mean calm or decided games, and there the
+/// stopping rule ends a search early.
+fn taken(men: f64) -> f64 {
+    (men + tm_taken_men() as f64) / tm_taken_div() as f64
+}
+
+/// The game goes on after a move with so many men. In our own games it ends
+/// the sooner the fewer are left, once there are less than `tm_end_men`.
+fn goes_on(men: f64) -> f64 {
+    1.0 - (tm_end_men() as f64 - men).max(0.0) / tm_end_div() as f64
+}
+
+/// The share of the men that a move leaves on the board: in our own games it
+/// takes off a fortieth.
+fn fall() -> f64 {
+    tm_men_kept() as f64 / 1000.0
+}
+
+/// Without moves to go the clock is planned over the moves that will probably
+/// come: the target that, asked for from now on by every move, spends what is
+/// `free` and the increments still to come by the time the game will probably
+/// end, as a factor on the `usual` one. Each later move counts by the chance
+/// that it is played and by what it will take of its target: the later ones
+/// leave a third to a half of theirs, so today's may ask for it. The bounds are
+/// for the games that last much longer than most: these have nothing to live on
+/// without an increment (one as short as the app's own delays counts as none).
+/// (Like idea: Stockfish 2 to 11, Triumviratus, Coda, Caissa, Cinder.)
+fn planned(men: u32, free: f64, gain: f64, usual: f64) -> f64 {
+    let (mut then, mut chance) = (men as f64, 1.0);
+    let (mut moves, mut targets) = (0.0, 1.0);
+    for _ in 0..tm_horizon() {
+        chance *= goes_on(then);
+        // The kings stay.
+        then = (then * fall()).max(2.0);
+        moves += chance;
+        targets += chance * taken(then);
+    }
+    let most = if gain >= tm_plan_inc() as f64 { tm_plan_most() } else { tm_plan_bare() };
+    ((free + gain * moves) / targets / usual.max(1.0)).clamp(tm_plan_least() as f64 / 100.0, most as f64 / 100.0)
+}
+
+/// With `to_go` moves before the control, what this one may take, as a factor
+/// on its even share. More for one move is less for the rest of the period, so
+/// it is given only a part (`tm_ahead`, half) of what the later ones will leave
+/// of their targets; the other part is for the last moves, and what they leave
+/// is there after the control.
+fn portion(men: u32, to_go: u64) -> f64 {
+    let moves = to_go.clamp(1, 40) as i32;
+    let ahead = tm_ahead() as f64 / 100.0;
+    let mut rest = 1.0;
+    for n in 1..moves {
+        rest += (1.0 - ahead + ahead * taken(men as f64 * fall().powi(n))).min(1.0);
+    }
+    // The two are the moves that `budget` keeps to spare.
+    (moves + 2) as f64 / (rest + 2.0)
 }
 
 /// After at least `min_nodes`, a completed iteration ends the search if the
@@ -2636,7 +2704,7 @@ impl Worker {
         if main {
             if let Some(mt) = limits.movetime {
                 self.hard_ms = mt.saturating_sub(limits.overhead).max(1);
-            } else if let Some((soft, hard)) = limits.budget(pos.stm) {
+            } else if let Some((soft, hard)) = limits.budget(pos.stm, pos.occ().count_ones()) {
                 (soft_ms, self.hard_ms) = (soft, hard);
                 managed = true;
                 if legal.len == 1 {
@@ -2902,6 +2970,67 @@ fn go_with(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, stack: 
         result
     });
     SearchResult { nodes: sh.total_nodes(), ..result }
+}
+
+#[cfg(test)]
+mod period_tests {
+    use super::*;
+
+    /// Whatever stands on the board, the plan for a period of moves may not
+    /// leave less than an eighth of the usual rest at the control.
+    #[test]
+    fn a_period_has_time_for_its_last_moves() {
+        for start in 2..=32 {
+            for falls in [1.0, fall()] {
+                // Our searches take up to a fifth more than an even share.
+                let (mut rest, mut usual) = (1.0, 1.0);
+                for n in 0..40 {
+                    let to_go = 40 - n as u64;
+                    let men = (start as f64 * falls.powi(n)).round() as u32;
+                    rest *= 1.0 - 1.2 * portion(men, to_go) / (to_go + 2) as f64;
+                    usual *= 1.0 - 1.2 / (to_go + 2) as f64;
+                }
+                assert!(rest > usual / 8.0, "{start} men: {rest:.4} of {usual:.4}");
+            }
+            assert_eq!(portion(start, 1), 1.0);
+        }
+    }
+
+    /// Under the plan a game of the usual length leaves less on the clock, and
+    /// one of 250 moves still has some, also if every search takes its target.
+    #[test]
+    fn a_plan_spends_the_clock_and_no_more() {
+        for (base, gain) in [(60_000.0, 600.0), (120_000.0, 1000.0), (180_000.0, 0.0), (180_000.0, 20.0)] {
+            // What is left after so many moves by the plan or by the usual
+            // rule, if a search takes this of its target.
+            let left = |plan: bool, moves: i32, takes: &dyn Fn(f64) -> f64| {
+                let mut clock: f64 = base;
+                for n in 0..moves {
+                    let men = (32.0 * fall().powi(n)).max(2.0);
+                    let usual = 0.82 * (clock / 22.0 + 0.75 * gain);
+                    let share = if plan { planned(men.round() as u32, clock, gain, usual) } else { 1.0 };
+                    clock -= usual * share * takes(men);
+                    assert!(clock > 0.0, "{base} {gain}: move {n}");
+                    clock += gain;
+                }
+                clock / base
+            };
+            let usual = left(false, 60, &taken) * if gain >= 50.0 { 0.75 } else { 1.0 };
+            assert!((0.1..usual).contains(&left(true, 60, &taken)), "{base} {gain}");
+            assert!(left(true, 250, &taken) > 0.004, "{base} {gain}");
+            left(true, 250, &|_| 1.0);
+        }
+        for men in 2..=64 {
+            for free in [-1e6, 0.0, 1.0, 1e3, 1e9] {
+                for gain in [0.0, 20.0, 100.0, 1e6] {
+                    let share = planned(men, free, gain, 0.82 * (free / 22.0 + 0.75 * gain));
+                    let most = if gain >= tm_plan_inc() as f64 { tm_plan_most() } else { tm_plan_bare() };
+                    let bounds = tm_plan_least() as f64 / 100.0..=most as f64 / 100.0;
+                    assert!(bounds.contains(&share), "{men} men, {free} {gain}: {share}");
+                }
+            }
+        }
+    }
 }
 
 #[cfg(all(test, not(single)))]
@@ -3290,19 +3419,21 @@ mod slow_tests {
                         let mut limits = Limits { overhead, movestogo, ..Limits::default() };
                         limits.time[stm] = Some(time);
                         limits.inc[stm] = inc;
-                        assert!(limits.budget(stm ^ 1).is_none());
-                        limits.time[stm ^ 1] = Some(77_777);
-                        limits.inc[stm ^ 1] = 7_777;
-                        let (soft, hard) = limits.budget(stm).unwrap();
-                        let case = format!("{time}+{inc}, {movestogo:?} to go, overhead {overhead}: {soft} {hard}");
-                        assert!(hard >= 1 && hard <= time.saturating_sub(overhead).max(1), "{case}");
-                        assert!(soft <= time, "{case}");
-                        // One move of a long game: a tenth of its share at least, four times that at most.
-                        let share = time / 30 + inc;
-                        assert!(movestogo.is_some() || time < 60_000 || (share / 10..share * 4).contains(&soft), "{case}");
-                        limits.time[stm ^ 1] = Some(5);
-                        limits.inc[stm ^ 1] = 0;
-                        assert_eq!(limits.budget(stm), Some((soft, hard)), "{case}");
+                        assert!(limits.budget(stm ^ 1, 32).is_none());
+                        for men in [32, 20, 9, 2] {
+                            limits.time[stm ^ 1] = Some(77_777);
+                            limits.inc[stm ^ 1] = 7_777;
+                            let (soft, hard) = limits.budget(stm, men).unwrap();
+                            let case = format!("{time}+{inc}, {movestogo:?} to go, overhead {overhead}, {men} men: {soft} {hard}");
+                            assert!(hard >= 1 && hard <= time.saturating_sub(overhead).max(1), "{case}");
+                            assert!(soft <= time, "{case}");
+                            // One move of a long game: a tenth of its share at least, four times that at most.
+                            let share = time / 30 + inc;
+                            assert!(movestogo.is_some() || time < 60_000 || (share / 10..share * 4).contains(&soft), "{case}");
+                            limits.time[stm ^ 1] = Some(5);
+                            limits.inc[stm ^ 1] = 0;
+                            assert_eq!(limits.budget(stm, men), Some((soft, hard)), "{case}");
+                        }
                     }
                 }
             }

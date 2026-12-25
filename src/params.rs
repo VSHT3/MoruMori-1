@@ -439,6 +439,27 @@ params! {
     tm_soft = 82, 30, 120, 4.0;
     tm_share = 110, 101, 160, 3.0;
     tm_travel = 740, 150, 1500, 25.0;
+    // The clock is planned over the moves that will probably come (`planned` and
+    // `portion` in search.rs). These numbers are counts from our own games.
+    // A search takes (men + tm_taken_men) / tm_taken_div of its target.
+    tm_taken_men = 14, 0, 40, 2.0;
+    tm_taken_div = 41, 28, 80, 2.0;
+    // Of a thousand men so many are left after a move; and with fewer than
+    // tm_end_men it is the last with a chance of 1 / tm_end_div for each missing.
+    tm_men_kept = 975, 950, 995, 2.5;
+    tm_end_men = 24, 8, 32, 1.5;
+    tm_end_div = 440, 150, 2000, 40.0;
+    // The plan may ask for so many percent of the usual target: at least, at
+    // most, and at most where there is no increment of tm_plan_inc milliseconds.
+    tm_plan_least = 70, 40, 100, 3.0;
+    tm_plan_most = 150, 100, 250, 6.0;
+    tm_plan_bare = 110, 100, 130, 2.0;
+    tm_plan_inc = 50, 0, 1000;
+    // It looks at most so many moves ahead.
+    tm_horizon = 200, 40, 400;
+    // With moves to go: percent of what the later moves will leave of their
+    // targets that this one may ask for.
+    tm_ahead = 50, 0, 100, 5.0;
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;

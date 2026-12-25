@@ -30,9 +30,10 @@ little until its scores came close to both. All this happened before the
 release: the engine does not learn while you play. It has no opening book and no
 endgame tables.
 
-**The clock.** With an increment it plans about a twenty-fifth of the time left
-for a move, and more than half of the increment. When one move is clearly best it
-answers sooner; when its opinion keeps changing it thinks longer.
+**The clock.** With an increment it plans about a thirtieth of the time left for a
+move with all pieces on the board, up to an eighteenth when few are left, and more
+than half of the increment. When one move is clearly best it answers sooner; when
+its opinion keeps changing it thinks longer.
 
 ## For programmers
 
@@ -66,7 +67,11 @@ of a move is 1/22 of the clock and three quarters of the increment; the search
 aims at 82% of it (`tm_soft`) and never takes more than four times the share or
 60% of the clock. With moves to go,
 the time is shared among two moves more than are left, and one move takes at
-most three times its share and half the clock. Between two depths the search
+most three times its share and half the clock. The target is then planned over
+the moves that will probably come (`planned`, `portion`): searches with few men
+end early and leave much of their targets, so a move may ask for some of that
+now, without moves to go for 0.7 to 1.5 times the usual target (1.1 at most
+without an increment). Between two depths the search
 stops earlier or later than its share by how much of the effort the best move
 already has and how far the score has travelled over the last depths. What the
 chess app takes for itself on every move is measured and planned for

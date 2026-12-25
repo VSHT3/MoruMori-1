@@ -944,6 +944,24 @@ params! {
     // the figures are 10.8, 16.0 and 3.8, so the two multiply and can be told apart.
     // (Like idea: Stockfish, Ethereal, RubiChess, PlentyChess.)
     f_e_lead = 0, 0, 1;
+    // ----- What a lead is worth by kind of position (ScaleRules) -----
+    // Counted where a size decides between two lines: at the end of the principal
+    // variation of our own searches, each position played out by the engine against
+    // itself; the kind is named from the side the network calls ahead. The network's
+    // number is resized before the corrections, which learn in the new size. They
+    // repair none of this: in every kind they add 1 to 5% to it.
+    // In pawn endings (pawns on both sides) half: 0.49 +/- 0.06 of the size it has
+    // in other positions with as many men.
+    f_w_pawns = 0, 0, 1;
+    // With a pawn of either side a step from promotion a fifth less: 0.76 +/- 0.04
+    // where the side ahead has it, 0.75 +/- 0.05 where the other side has it.
+    f_w_seventh = 0, 0, 1;
+    // With bishops and knights only, on both sides and more than two, a sixth more:
+    // 1.17 +/- 0.06. (`f_e_lead` gives all positions without queens 10%.)
+    f_w_minors = 0, 0, 1;
+    // A side called ahead with less material than the other (1 3 3 5 9) is so by a
+    // fifth less: 0.71 +/- 0.06, and 0.78 +/- 0.06 with `f_e_exchange` on.
+    f_w_unbacked = 0, 0, 1;
     // ----- Variants after the first night: the best rules taken further -----
     // As `f_t_near_hash` in quiescence, but up to 20 centipawns from the window
     // (first: 10), ...

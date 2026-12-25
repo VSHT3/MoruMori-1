@@ -7655,8 +7655,10 @@ volume.
   | stored score (3,600 to 5,000 nodes) | 437 +/- 52 | 34% |
   | today, 1,000 nodes (1,814 spent) | 548 +/- 55 | 43% |
   | today, 3,600 nodes (6,002 spent) | 354 +/- 44 | 28% |
+  | today, 10,000 nodes (15,531 spent) | 247 +/- 35 | 19% |
   | stored, look-ahead as in training | 517 +/- 59 | 41% |
   | today 3,600, look-ahead | 455 +/- 56 | 36% |
+  | today 10,000, look-ahead | 436 +/- 55 | 34% |
 
   Stored minus today's 3,600: +84 +/- 39; +101 +/- 40 by the judge with today's
   net and +66 +/- 39 by the one with the old net. On 202,590 leaves of our own

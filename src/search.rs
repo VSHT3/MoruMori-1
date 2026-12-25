@@ -612,6 +612,12 @@ pub struct Worker {
     node_limit: u64,
     stopped: bool,
     node_time: u64,
+    /// Quiescence has handed a node on this path back to a search of one ply
+    /// (`f_q4_trade_ply`, `f_q4_old_no`).
+    handed_back: bool,
+    /// Above this node a quiet that beat alpha by little in quiescence is being
+    /// looked at again with a ply (`f_l_confirm`), for `f_q4_pat_unhoped`.
+    confirming: bool,
     /// Quiescence has already tried a quiet check on the path to this node
     /// (`f_t_check`): one is all it gets.
     check_spent: bool,
@@ -2041,6 +2047,8 @@ impl Worker {
             entered: usize::MAX,
             hoped: false,
             proving: false,
+            handed_back: false,
+            confirming: false,
             told: vec![0; TOLD],
             rivals: vec![Rivals::new(0); RIVALS],
             cousins: vec![(0, 0); COUSIN_PLIES * 4096],
@@ -2648,7 +2656,12 @@ impl Worker {
                 // A pawn that reaches the seventh rank threatens more than
                 // most captures win, and the evaluation sees it a move late.
                 if f_t_push7() != 0 { Self::push_to_seventh(pos) } else { None }
-            } else if checking() && !self.check_spent && !before.is_noisy() && (f_t_check_quiet() == 0 || !before.is_none()) {
+            } else if checking()
+                && !self.check_spent
+                && (!before.is_noisy() || f_q4_trade_check() != 0 && ply == self.entered)
+                && (f_q4_check_hoped() == 0 || self.hopes(ply))
+                && (f_t_check_quiet() == 0 || !before.is_none())
+            {
                 // One quiet check, after a quiet move and once on a path:
                 // checks are what quiescence misses most, and what costs most.
                 self.quiet_check(pos, ply)
@@ -2679,19 +2692,20 @@ impl Worker {
     /// Whether one of the rules `f_g3_quiet_*` is on.
     #[inline(always)]
     fn quieter() -> bool {
-        f_g3_quiet_null() | f_g3_quiet_two() != 0
+        f_g3_quiet_null() | f_g3_quiet_two() | f_q4_trade_quiet() != 0
     }
 
     /// The quiet moves that the first node of quiescence may try behind its
-    /// captures (`f_g3_quiet_*`): the best by the order of the search among those
-    /// that lose nothing in the exchange. `gap` says how far the evaluation lies
-    /// below alpha.
+    /// captures (`f_g3_quiet_*`, `f_q4_trade_quiet`): the best by the order of the
+    /// search among those that lose nothing in the exchange. `gap` says how far the
+    /// evaluation lies below alpha.
     #[inline(never)]
     fn quiet_tries(&self, pos: &Position, ply: usize, gap: i32) -> [Move; 2] {
         let mut best = [Move::NONE; 2];
         let two = f_g3_quiet_two() != 0 && self.hoped;
-        let passed = f_g3_quiet_null() != 0 && self.stack[ply + SS - 1].mv.is_none();
-        if gap > 30 || !(two || passed) {
+        let last = self.stack[ply + SS - 1].mv;
+        let one = f_g3_quiet_null() != 0 && last.is_none() || f_q4_trade_quiet() != 0 && last.is_noisy();
+        if gap > 30 || !(two || one) {
             return best;
         }
         let at = self.lookup(pos, ply);
@@ -2756,7 +2770,9 @@ impl Worker {
     #[inline(always)]
     fn handing_over() -> bool {
         let quiets = f_l3_quiet() | f_l3_quiet_point() | f_l3_after_trade();
-        quiets | f_l3_near_doubt() | f_l3_expected() | f_g3_quiet_null() | f_g3_quiet_two() != 0
+        let trades = f_q4_trade_quiet() | f_q4_trade_check() | f_q4_trade_ply() | f_q4_check_hoped() | f_q4_pat_unhoped();
+        let evasions = f_q4_evade_hoped() | f_q4_evade_own();
+        quiets | trades | evasions | f_q4_old_no() | f_l3_near_doubt() | f_l3_expected() | f_g3_quiet_null() | f_g3_quiet_two() != 0
     }
 
     /// Quiescence at depth 0 of the search, with a note of where it began.
@@ -2767,9 +2783,46 @@ impl Worker {
         }
         let before = (self.entered, self.hoped);
         (self.entered, self.hoped) = (ply, cut_node);
-        let score = self.qsearch(pos, alpha, beta, ply);
+        // Once on a path, so that the plies come to an end.
+        let may_return = f_q4_trade_ply() | f_q4_old_no() != 0 && cut_node && beta - alpha == 1 && !self.handed_back;
+        if may_return {
+            // (What stands there afterwards is this node's.)
+            self.stack[ply + SS].static_eval = NO_SCORE;
+        }
+        let mut score = self.qsearch(pos, alpha, beta, ply);
+        if may_return && !self.stopped && score <= alpha && score > -MATE_IN_MAX && self.wants_ply(pos, alpha, ply) {
+            self.handed_back = true;
+            score = self.search(pos, alpha, beta, 1, ply, cut_node);
+            self.handed_back = false;
+        }
         (self.entered, self.hoped) = before;
         score
+    }
+
+    /// Whether the "no" of quiescence at `ply`, where the search expected a cut, is
+    /// one that a real ply often turns (`f_q4_trade_ply`, `f_q4_old_no`).
+    #[inline(never)]
+    fn wants_ply(&self, pos: &Position, alpha: i32, ply: usize) -> bool {
+        let s = ply + SS;
+        let own = self.stack[s].static_eval;
+        if own != NO_SCORE {
+            return f_q4_trade_ply() != 0 && self.stack[s - 1].mv.is_noisy() && own >= alpha - 30;
+        }
+        // In check, or the table has answered: with what quiescence said before,
+        // where perhaps no cut was expected.
+        f_q4_old_no() != 0
+            && !pos.in_check()
+            && self.probe(pos, ply).is_some_and(|e| {
+                e.depth == 0 && e.eval != NO_SCORE && self.adjusted(pos, e.eval, self.read_correction(pos, ply, e.eval)) >= alpha - 30
+            })
+    }
+
+    /// Whether the search that handed over to quiescence expects the node at `ply`
+    /// to beat beta: it and its opponent's nodes take turns. (False where nothing is
+    /// known of it, in razoring and ProbCut.)
+    #[inline(always)]
+    fn hopes(&self, ply: usize) -> bool {
+        ply >= self.entered && self.hoped ^ ((ply - self.entered) & 1 != 0)
     }
 
     /// The best sound quiet move by history for quiescence, `last` left out; with
@@ -2930,7 +2983,11 @@ impl Worker {
             let swing = if one == NO_SCORE { 0 } else { own_eval + one };
             let trend = if two == NO_SCORE { 0 } else { own_eval - two };
             let hope = 15 * (f_l3_expected() != 0 && !pv_node && ply == self.entered && self.hoped) as i32;
-            static_eval = own_eval - lean(swing, trend) + hope + self.remembered(ply);
+            // A wrong "no" is asked again by the node before, a wrong "yes" is not:
+            // where nobody expects a "yes" it has to be a clearer one. (Not below such
+            // a second look: in level endings each would call for the next, without end.)
+            let doubted = 10 * (f_q4_pat_unhoped() != 0 && !pv_node && ply == self.entered && !self.hoped && !self.confirming) as i32;
+            static_eval = own_eval - lean(swing, trend) + hope - doubted + self.remembered(ply);
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
             self.stack[ply + SS].known = table_knew(best, static_eval);
             let up = &self.stack[ply + SS - 1];
@@ -3035,6 +3092,11 @@ impl Worker {
                         let said = self.quiet_history(pos, mv, at) - self.lift();
                         most += if said > 0 { 1 } else { -((said < -hist_spare()) as i32) };
                     }
+                    // One more where the search expects this side to find a move, and
+                    // one more against quiescence's own quiet check: a check that
+                    // works only because we look at two answers proves nothing.
+                    most += (f_q4_evade_hoped() != 0 && self.hopes(ply)) as i32;
+                    most += (f_q4_evade_own() != 0 && ply > self.entered && !previous.is_noisy()) as i32;
                     let before = self.stack[ply + SS - 1].static_eval;
                     let open = f_promise() != 0 && before != NO_SCORE && best < -before - 50;
                     if !mv.is_noisy() && tried >= most && !(pv_node && f_v_evade() != 0) && !open {
@@ -3170,7 +3232,11 @@ impl Worker {
             best = beta + (best - beta) * qs_keep() / 100;
         }
         let bound = if best >= beta { BOUND_LOWER } else { BOUND_UPPER };
-        self.sh.tt.store(pos.table_key(), best_move, best, raw_eval, 0, bound, former_pv, ply);
+        // What a real search left here, if not enough to answer, says more to the
+        // next one than captures alone.
+        if f_q4_spare_table() == 0 || entry.is_none_or(|e| e.bound == BOUND_NONE || e.depth == 0) {
+            self.sh.tt.store(pos.table_key(), best_move, best, raw_eval, 0, bound, former_pv, ply);
+        }
         best.max(least)
     }
 
@@ -3544,7 +3610,8 @@ impl Worker {
             // half the way: it saw captures alone.
             // (`f_a3_half_upper`: a score it holds for at least was made by a move
             // or by standing pat, and quiet moves could only add to it.)
-            let shown = |e: TTEntry| f_a3_half_upper() != 0 && e.bound == BOUND_LOWER;
+            // (`f_q4_shown`: only if a move made it, not standing pat.)
+            let shown = |e: TTEntry| f_a3_half_upper() != 0 && e.bound == BOUND_LOWER || f_q4_shown() != 0 && e.bound == BOUND_LOWER && !e.mv.is_none();
             let half = f_n_half_trust() != 0 && sharp.abs() < MATE_IN_MAX && entry.is_some_and(|e| e.depth == 0 && !shown(e));
             if half {
                 (own + sharp) / 2
@@ -5360,9 +5427,13 @@ impl Worker {
                 // Quiescence alone says that this quiet beats alpha, and by
                 // little: there it errs most, as it sees no quiet answer.
                 let slight = if f_o4_tide_leaf() != 0 { 20 - self.counts.push(pos.stm, 24) } else { 20 };
+                // Where a cut was expected the answer is the likely one.
+                let slight = if f_q4_confirm_less() != 0 && cut_node { slight / 2 } else { slight };
                 if f_l_confirm() != 0 && d <= 0 && quiet && score > alpha && score <= alpha + slight && !self.stopped {
                     looked = 1;
+                    let before = std::mem::replace(&mut self.confirming, true);
                     score = -self.search(&next, -alpha - 1, -alpha, 1, ply + 1, !cut_node);
+                    self.confirming = before;
                 }
                 if cheap && score <= alpha && d < depth - 1 && !self.stopped {
                     looked = depth - 1;

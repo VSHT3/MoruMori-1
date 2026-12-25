@@ -9,7 +9,7 @@
 //! a separate family (pawn pairs, not built here). The inputs and this set of
 //! pairs are Stockfish's idea, which Reckless, PlentyChess and others use too.
 //!
-//! The search records, at every move, only the raw changes of the threat set
+//! What a move changes is first found as raw changes of the threat set
 //! (`Delta`: two pieces, two squares, added or removed), independent of any
 //! view. A view turns them into feature indices (`index`) only when its
 //! accumulator is actually brought up to date.

@@ -3,8 +3,9 @@
 //! `docs/threats-v2.md`.
 //!
 //! What changes against the plain build:
-//! - `push` also records the move's raw threat changes (`threats::record`)
-//!   and the kings' squares; nothing is indexed there.
+//! - `push` also keeps the move, the position before it and the kings'
+//!   squares. The move's raw threat changes (`threats::record`) are worked out
+//!   once, when the first view needs them.
 //! - A view is brought up to date only when evaluated: each ply on the way
 //!   turns its raw changes into that view's features and applies them with
 //!   the ply's piece rows in one pass.
@@ -15,8 +16,8 @@
 //!   new = old - old piece part + new piece part + threat changes, the piece
 //!   parts from the refresh cache; past THREAT_HIDDEN, where no threat
 //!   reaches, simply the new piece part.
-//! - Pawn pairs (`cfg(pawn_pairs)`): `push` keeps the pawns before and after
-//!   the move, a view finds and indexes the pair changes with the threat
+//! - Pawn pairs (`cfg(pawn_pairs)`): the pawns before and after the move are
+//!   found with the threat changes, a view finds and indexes the pair changes with the threat
 //!   changes, and their rows join the threat rows (same width, same lists).
 //!
 //! Ideas that Stockfish has too: both views in one pass (`step`), the refresh
@@ -39,9 +40,22 @@ const PAIR_CHANGES: usize = 0;
 #[cfg(not(pawn_pairs))]
 const PAIR_ACTIVE: usize = 0;
 
+macro_rules! count {
+    ($c:ident, $n:expr) => {
+        #[cfg(feature = "threat-stats")]
+        stats::add(&stats::$c, $n as u64);
+    };
+}
+
 /// The threat bookkeeping of one ply.
 #[derive(Clone, Copy)]
 pub(super) struct Ply {
+    /// The move and the position before it, until a view first needs what they
+    /// change (`Ply::find_changes`): a third of the moves made lead to
+    /// positions that no evaluation needs.
+    waiting: bool,
+    mv: Move,
+    prev: MaybeUninit<Position>,
     deltas: Deltas,
     #[cfg(pawn_pairs)]
     pawns: Skeletons,
@@ -56,6 +70,9 @@ pub(super) struct Ply {
 impl Ply {
     pub(super) const fn new() -> Ply {
         Ply {
+            waiting: false,
+            mv: Move::NONE,
+            prev: MaybeUninit::uninit(),
             deltas: Deltas::new(),
             #[cfg(pawn_pairs)]
             pawns: Skeletons::new(),
@@ -65,7 +82,27 @@ impl Ply {
         }
     }
 
+    /// Work out what the move changes, if that is still to be done.
+    #[inline(always)]
+    fn find_changes(&mut self) {
+        if std::mem::take(&mut self.waiting) {
+            // SAFETY: written by `push_threats`, which alone sets `waiting`.
+            let prev = unsafe { self.prev.assume_init_ref() };
+            threats::record(prev, self.mv, &mut self.deltas);
+            count!(DELTAS, self.deltas.n);
+            #[cfg(pawn_pairs)]
+            {
+                self.pawns = Skeletons::of(prev, self.mv);
+                #[cfg(feature = "threat-stats")]
+                self.pawns.changes(|_| {
+                    count!(PAIRS, 1);
+                });
+            }
+        }
+    }
+
     pub(super) fn reset(&mut self, pos: &Position) {
+        self.waiting = false;
         self.deltas.n = 0;
         #[cfg(pawn_pairs)]
         {
@@ -271,13 +308,6 @@ pub fn print_stats() {
     println!("pawn pairs: {:.2} changes per push (in the threat rows above)", g(&PAIRS) / g(&PUSHES));
 }
 
-macro_rules! count {
-    ($c:ident, $n:expr) => {
-        #[cfg(feature = "threat-stats")]
-        stats::add(&stats::$c, $n as u64);
-    };
-}
-
 /// The squares on which two boards differ.
 #[inline(always)]
 fn changed(a: &[u8; 64], b: &[u8; 64]) -> u64 {
@@ -444,17 +474,10 @@ impl Accumulators {
     #[inline(always)]
     pub(super) fn push_threats(&mut self, ply: usize, prev: &Position, mv: Move) {
         let e = &mut self.stack[ply];
-        threats::record(prev, mv, &mut e.th.deltas);
-        #[cfg(pawn_pairs)]
-        {
-            e.th.pawns = Skeletons::of(prev, mv);
-        }
+        e.th.waiting = true;
+        e.th.mv = mv;
+        e.th.prev.write(*prev);
         count!(PUSHES, 1);
-        count!(DELTAS, e.th.deltas.n);
-        #[cfg(all(pawn_pairs, feature = "threat-stats"))]
-        e.th.pawns.changes(|_| {
-            count!(PAIRS, 1);
-        });
         let us = prev.stm;
         let from = mv.from();
         e.th.ksq = [prev.king_sq(WHITE) as u8, prev.king_sq(BLACK) as u8];
@@ -483,6 +506,7 @@ impl Accumulators {
     pub(super) fn push_null_threats(&mut self, ply: usize) {
         let ksq = self.stack[ply - 1].th.ksq;
         let e = &mut self.stack[ply];
+        e.th.waiting = false;
         e.th.deltas.n = 0;
         #[cfg(pawn_pairs)]
         {
@@ -501,6 +525,7 @@ impl Accumulators {
         let Accumulators { stack, cache, .. } = self;
         let (before, after) = stack.split_at_mut(ply);
         let (before, e) = (&before[ply - 1], &mut after[0]);
+        e.th.find_changes();
         let views = persps.map(|p| view(p, e.th.ksq[p] as usize));
         // Lists of rows to add and to take away, and their lengths, which
         // stay in registers.
@@ -776,7 +801,7 @@ mod tests {
                     acc.push(ply, &pos, mv);
                     #[cfg(pawn_pairs)]
                     {
-                        acc.stack[ply].th.pawns.changes(|_| pairs += 1);
+                        Skeletons::of(&pos, mv).changes(|_| pairs += 1);
                     }
                     pos.make(mv);
                 }

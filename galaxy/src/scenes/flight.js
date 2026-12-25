@@ -32,13 +32,14 @@ export function curve(numbers, width) {
 const ROW = 9; // numbers for one moment
 
 /**
- * A round to fly: `at(t)` -> { eye, azimuth, elevation, roll (radians), focus
+ * A round to fly: `arrives` is when the camera has come to rest, `seconds` when the rest is over, `at(t)` -> { eye, azimuth, elevation, roll (radians), focus
  * (how far away the point is that it turns about), inside (the tree, 0..1), fov (degrees) }.
  */
-export function readRound({ step, rows }) {
+export function readRound({ step, rows, arrives }) {
   const fly = curve(rows, ROW);
   return {
     seconds: (rows.length / ROW - 1) * step,
+    arrives,
     at: (t) => {
       const [x, y, z, azimuth, elevation, roll, focus, inside, fov] = fly(t / step);
       return { eye: [x, y, z], azimuth, elevation, roll, focus: Math.exp(focus), inside: Math.min(1, Math.max(0, inside)), fov };
@@ -50,17 +51,21 @@ export function readRound({ step, rows }) {
 export class Flights {
   #worker = null;
   #rounds = new Map(); // key -> round, null while it is worked out
+  #waiting = [];
 
   /** `sky` as for flight-way.js; it is copied. */
   constructor(sky) {
     this.#worker = new Worker(new URL('./flight-worker.js', import.meta.url), { type: 'module' });
-    this.#worker.onmessage = ({ data: { key, round } }) => this.#rounds.set(key, readRound(round));
+    this.#worker.onmessage = ({ data: { key, round } }) => {
+      this.#rounds.set(key, readRound(round));
+      if ([...this.#rounds.values()].every(Boolean)) this.#waiting.splice(0).forEach((done) => done());
+    };
     // Without the worker there is no flight, and the view of the whole stays.
     this.#worker.onerror = (event) => console.error(event.message || 'The flight could not be worked out');
     this.#worker.postMessage({ sky });
   }
 
-  /** Asks for a round, once. `order` as for Sky.round: { seed, from, to, lens: { fov, aspect } }. */
+  /** Asks for a round, once. `order` as for Sky.round: { seed, from, to (null: only to the tip of the line), lens: { fov, aspect } }. */
   ask(key, order) {
     if (this.#rounds.has(key)) return;
     this.#rounds.set(key, null);
@@ -74,6 +79,11 @@ export class Flights {
   /** The round, or null if it is not there yet. */
   get(key) {
     return this.#rounds.get(key) ?? null;
+  }
+
+  /** Resolves when everything that was asked for is there. */
+  arrived() {
+    return new Promise((done) => ([...this.#rounds.values()].every(Boolean) ? done() : this.#waiting.push(done)));
   }
 
   /** Stops whatever is still being worked out. */

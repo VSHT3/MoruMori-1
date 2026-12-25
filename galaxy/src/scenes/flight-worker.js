@@ -10,6 +10,6 @@ self.onmessage = ({ data }) => {
     return;
   }
   const { key, order: { seed, from, to, lens } } = data;
-  const { step, rows } = sky.round(seed, from, to, lens);
-  self.postMessage({ key, round: { step, rows } }, [rows.buffer]);
+  const { step, rows, arrives } = sky.round(seed, from, to, lens);
+  self.postMessage({ key, round: { step, rows, arrives } }, [rows.buffer]);
 };

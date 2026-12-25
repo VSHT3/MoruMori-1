@@ -632,6 +632,11 @@ pub struct Worker {
     /// [the reply that refuted a node's first move][quiet], both by piece and
     /// target: what did and did not work against such a reply (`f_m3_remedies`).
     remedies: Vec<i16>,
+    /// The quiet histories once more, taught only by nodes with eight plies left
+    /// and more, and whether the lesson at hand is one of these (`f_p4_deep_history`).
+    deep_main: Vec<i16>,
+    deep_cont: Vec<i16>,
+    deep_lesson: bool,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -2030,6 +2035,9 @@ impl Worker {
             cousins: vec![(0, 0); COUSIN_PLIES * 4096],
             challengers: vec![0; TOLD],
             remedies: vec![0; 768 * 768],
+            deep_main: vec![0; 2 * 4 * 4096],
+            deep_cont: vec![0; (CONT_NONE + 1) * 768],
+            deep_lesson: false,
         }
     }
 
@@ -2048,6 +2056,10 @@ impl Worker {
         }
         if f_m3_remedies() != 0 {
             self.remedies.fill(0);
+        }
+        if f_p4_deep_history() != 0 {
+            self.deep_main.fill(0);
+            self.deep_cont.fill(0);
         }
         self.looks = Looks::new();
         self.plan = [[0; 64]; 2];
@@ -2281,6 +2293,25 @@ impl Worker {
             learn(&mut self.hist.low[low + mv.from_to()], bonus);
         }
         self.learn_cont(pt, &at.rows, bonus);
+        if f_p4_deep_history() != 0 && self.deep_lesson {
+            learn(&mut self.deep_main[main_index(pos.stm, at.danger.by_any, mv)], bonus);
+            for row in at.rows {
+                learn(&mut self.deep_cont[row + pt], bonus);
+            }
+        }
+    }
+
+    /// `quiet_history` from the tables that only nodes with eight plies left and
+    /// more have taught (`f_p4_deep_history`).
+    #[inline(never)]
+    fn deep_history(&self, pos: &Position, mv: Move, at: &Lookup) -> i32 {
+        let pt = pos.piece_on(mv.from()) * 64 + mv.to();
+        let row = |i: usize| hist_entry(&self.deep_cont, at.rows[i] + pt);
+        (hist_entry(&self.deep_main, main_index(pos.stm, at.danger.by_any, mv)) * hist_w_main()
+            + row(0) * hist_w_one()
+            + row(1) * hist_w_two()
+            + row(2) * hist_w_four())
+            / 128
     }
 
     #[inline(always)]
@@ -3652,6 +3683,16 @@ impl Worker {
             }
         }
 
+        // No cut is expected with ten plies left and more, and a fact says so too: the
+        // table holds the node clearly below alpha, from however shallow a search
+        // (`f_p4_known_low`), or the evaluation lies far below (`f_p4_behind`).
+        if f_p4_known_low() | f_p4_behind() != 0 && (10..=19).contains(&depth) && !root && !pv_node && !testing && !cut_node {
+            let low = f_p4_known_low() != 0
+                && entry.is_some_and(|e| e.bound == BOUND_UPPER && e.score <= alpha - 25 && e.score > -MATE_IN_MAX);
+            let behind = f_p4_behind() != 0 && depth >= 13 && !in_check && static_eval <= alpha - if depth >= 16 { 75 } else { 150 };
+            depth -= low as i32 + behind as i32;
+        }
+
         // The hash move will be tested against the others: a deep enough
         // score says it is good.
         let test_hash = !root
@@ -4208,6 +4249,20 @@ impl Worker {
         if f_s_path() != 0 {
             let lates = |back: usize| (0..5).filter(|i| s >= back + 2 * i && self.stack[s - back - 2 * i].number > 3).count();
             late += PLY / 8 * (lates(2) >= 2) as i32 - PLY / 4 * (lates(1) >= 2) as i32;
+        }
+        // ----- Ten plies left and more (`f_p4_*`) -----
+        // New ground: the table has nothing of this node, or only what was found
+        // four plies shallower and more.
+        let new_ground = f_p4_again() | f_p4_again_twice() != 0
+            && depth >= 10
+            && !root
+            && !testing
+            && entry.is_none_or(|e| e.bound == BOUND_NONE || e.depth <= depth - 4);
+        if f_p4_cut() != 0 && depth >= 10 && cut_node && !testing {
+            late -= PLY;
+        }
+        if f_p4_tall() != 0 && depth >= 16 && !cut_node && !pv_node && !testing {
+            late += if depth >= 20 { PLY } else { PLY / 2 };
         }
         // What the last move changed (`Answers`).
         let mut answers = None;
@@ -4836,7 +4891,10 @@ impl Worker {
                 let mut known = None;
                 // The table holds the position after the move as good for us.
                 let mut good = false;
-                let mut spared = spared + eff_cutoffs() * (self.stack[s + 1].cutoffs - 1).clamp(0, 4);
+                // (That many refutations stand below every late move of a deep node:
+                // there they say nothing of this one, and the mean is taken.)
+                let refuted = if f_p4_cutoffs() != 0 && (13..=15).contains(&depth) { 2 } else { (self.stack[s + 1].cutoffs - 1).clamp(0, 4) };
+                let mut spared = spared + eff_cutoffs() * refuted;
                 if root && f_rroot_reply_known() != 0 {
                     let (last, times) = self.root_reply[mv.from_to()];
                     spared += spared_by_reply(last, times);
@@ -4854,6 +4912,9 @@ impl Worker {
                     if alpha.abs() < MATE_IN_MAX {
                         stands = after;
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
+                        if f_p4_after() != 0 && depth >= 10 {
+                            spared -= (eff_after() * 2 * (after - alpha + 60).clamp(-384, 384) / 128).clamp(-PLY, PLY);
+                        }
                     }
                     if f_a3_sunk_rest() != 0 && quiet && !pv_node && !testing && depth <= 8 && stands != -INF {
                         sunk = if stands <= alpha - 128 { sunk + 1 } else { 0 };
@@ -5142,6 +5203,14 @@ impl Worker {
                 if f_d3_after_late() != 0 && !improving && two.spared >= 2 * PLY && !two.mv.is_noisy() {
                     spared += PLY / 2;
                 }
+                if f_p4_number() != 0 && depth >= 10 && seen > 12 {
+                    spared += PLY / 2;
+                }
+                // Half of what the ordinary histories say makes room for what deep
+                // nodes have taught. (Those stand some 4000 lower on the whole.)
+                if f_p4_deep_history() != 0 && depth >= 10 && quiet && !testing {
+                    spared += (hist + 4000 - self.deep_history(pos, mv, &at)) * PLY / eff_hist_quiet() / 2;
+                }
                 if let Some(e) = &last_time {
                     match e.moves.iter().position(|&m| m == mv) {
                         Some(0..=1) => spared -= PLY,
@@ -5357,6 +5426,27 @@ impl Worker {
                 looked = depth;
                 self.stack[s].extended = above + 1;
                 score = -self.search(&next, -alpha - 1, -alpha, depth, ply + 1, !cut_node);
+            }
+            // A late move beats alpha where all were to fail: by our counts half of these
+            // are wrong at ten plies left and more.
+            if f_p4_again() | f_p4_again_twice() != 0
+                && ((10..=12).contains(&depth) || new_ground && depth <= 15)
+                && !testing
+                && !cut_node
+                && !pv_node
+                && seen > 1
+                && score > alpha
+                && score < MATE_IN_MAX
+                && !self.stopped
+                && above < se_most()
+                && (ply as i32) < 2 * self.root_depth
+            {
+                let full = depth - 1 + f_p4_again() + (f_p4_again_twice() != 0 && depth <= 12) as i32;
+                if looked < full {
+                    self.stack[s].extended = above + full - (depth - 1);
+                    looked = full;
+                    score = -self.search(&next, -alpha - 1, -alpha, full, ply + 1, !cut_node);
+                }
             }
             if pv_node && (seen == 1 || score > alpha) {
                 if !root && f_x_line_taken() | f_x_line_alone() | f_x_line_far() | f_m_young() | f_m_young_more() | f_m_stood() != 0 {
@@ -5613,6 +5703,7 @@ impl Worker {
             self.challengers[slot] = mark | best_move.0 as u64;
         }
         if best_score >= beta && !hollow {
+            self.deep_lesson = f_p4_deep_history() != 0 && vouched >= 8;
             // Reward the move that refuted this node; penalise those tried
             // before it. A cutoff the evaluation did not foresee says more.
             let unforeseen = !in_check && static_eval <= alpha_before;
@@ -5693,6 +5784,7 @@ impl Worker {
                 };
                 learn(&mut self.hist.capt[capt_index(pos, at.danger.by_any, n)], -malus);
             }
+            self.deep_lesson = false;
         }
 
         // `f_x_praise`, where no quiet move cut.

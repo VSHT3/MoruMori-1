@@ -3698,9 +3698,6 @@ impl Worker {
                 if rfp_hung() * f_x_terms() != 0 {
                     margin += rfp_hung() * f_x_terms() * Danger::new(pos).threatened.count_ones().min(2) as i32;
                 }
-                if f_l3_number_margin() != 0 && depth <= 3 {
-                    margin += 25 * (previous.number == 1) as i32 - 12 * (previous.number >= 8) as i32;
-                }
                 let mut margin = margin.max(depth * 4);
                 // Of the rules that ask for a part of it, the one that asks least counts:
                 // two of them do not make a quarter out of two halves.

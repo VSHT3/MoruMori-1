@@ -457,6 +457,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A loss that asks for what lasts through a game: dead in both directions (2026-12-25) |  | rejected |
 | Hindsight teachers (2026-12-22) |  | rejected |
 | The weights of sibling last stages averaged (2026-12-23) |  | open |
+| Two networks by number of men, one last stage each (2026-12-25) | `net/next`, `--piece-mix` | rejected |
 | Four changes of target or rows in the clean small form, one seed each (2026-12-25) | `exp/train-ideas`, `--inside`, `--fate` | adopted |
 | Rows dealt out at random, newer games, and the inputs at half the rate: `pp1024g8ds` and `pp1024g8es` (2026-12-25) |  | adopted |
 
@@ -596,6 +597,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Where 0.3.1's evaluation lost its speed (`speed/eval-031`) |  | adopted |
 | Search speed for 0.3.1: waiting for the hash table (`speed/search-031`) | `speed/search-031-rejected` | adopted |
 | The same search tree once more, with pawn pairs and the new search (`speed/two`) |  | adopted |
+| The same search tree once more, after 42 new rules (`speed/four`) | `speed/three`, `rules/four-work` | adopted |
 | NEON output layer and hash prefetch on ARM |  | adopted |
 | Fused accumulator update and output layer |  | adopted |
 | x86 output layer (VNNI, four sums), clamp by packing, refresh in register tiles |  | adopted |
@@ -5879,6 +5881,7 @@ Recipe, loss, schedule.
 | Rate 2e-3 instead of 4e-3 from scratch, small (`hl-rate2`) | +3.0 +/- 5.6 over the same run at 4e-3 (4,000 games) | not adopted; the long form is under "Worth finishing, with prices" |
 | Peak rate 2e-3 for the inputs and 1.6e-3 for the layers after them (`--lr 2e-3 --lr-head 0.8`), and the network `pp1024g8es` | 1.2B rows, three passes: the later layers at 0.4 of 4e-3 **+13.9 +/- 10.3** and +3.4 +/- 5.1 (two seeds), half the rate everywhere **+8.4 +/- 6.9**, both together (`res-h7sum`) **+8.9 +/- 6.5**; full size: `pp1024g8es` **+14.7 +/- 5.0** over `pp1024g8s`, node clock 10+0.1 (4,000 games) | adopted: the network of 0.3.1 |
 | Four changes of target or rows in the clean small form, one seed each (2026-12-25) | against `res-h7sum`, node clock 10+0.1: a third of the rows from 0.3.0's games (`res-h7new`) **+13.3 +/- 9.7** (1,075 games, H1); loss scale 200 with late results (`res-h7pack`) -2.3 +/- 8.2 (1,395 games, H0); half the target from a council of the net's equals (`res-h7eqhalf`) **-12.1 +/- 5.0** (4,000 games); which men will be captured, asked while training (`res-h7fate`) **-95.2 +/- 11.4** (959 games, H0) | new rows adopted for the next full run; the other three rejected |
+| Two networks by number of men, one last stage each (`pp1024g8f-many`, `pp1024g8f-few`, 2026-12-25) | static error against our look-ahead scores, 2.91M rows no net had seen: **-2.9% +/- 0.3** with 22 to 32 men, **-1.0% +/- 0.2** with 2 to 21, the line was 1.5% on both; an ordinary net of equal strength reads -1.5% and -0.7%. Where the two would change over, they differ twice as much as two ordinary stages | rejected without a match |
 | **1,024 wide with every unit alive** (`--revive 3`), base recipe of 0.2.9 and the last stage of `rv768-q` (`n1024`) | +4.8 +/- 5.0 against `rv768-q` in main, node clock 10+0.1 (4,000 games); **+9.6 +/- 6.3**, node clock 60+0.6, Hash 256 (2,000 games, H1), Ptnml [0, 144, 658, 197, 1], both without the wider tiles | adopted: main's network |
 | Pawn pairs as inputs (`net/next`), 768 wide, from scratch on 1.2B rows (`res-h7`) | +10.7 +/- 7.4 over the same run without them (`res-h5`), their cost charged, node clock 10+0.1 (1,820 games, stopped early at H1: about +9 without the lean). The set is Pawnocchio's idea, as Stockfish and others use it; the numbering is ours. | promising; a second seed is training, and the next large net has them |
 | **1,024 wide with pawn pairs, on all our clean games** (`pp1024g8s`, `net/next` `31280db`): one network from scratch, seven passes over 6.72B positions (the files hold 7.75B records; the rest are captures and rows held out) and a last stage of one pass, output size per piece-count group matched to `n1024` (`docs/threats-v2.md`, "Pawn pairs") | **+16.5 +/- 5.0** over `n1024`, the network of 0.3.0, node clock 10+0.1, each at its own rate (4,000 games in full, Ptnml [8, 318, 1156, 512, 6]); **+15.7 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 148, 616, 234, 2], run 51401217591); 0.93 of its nodes a second in the search of 0.3.1 (bench, one efficiency core, 7 runs in turns) | superseded: 0.3.1 has `pp1024g8es` (next row) |
@@ -7582,6 +7585,49 @@ Recipe, loss, schedule.
 - Verdict: open again, neither closed nor accepted. The mean of three last stages of
   `pp1024g8e` against the run's own net decides, 4,000 games at 10+0.1 with `0 10`;
   below +2 it is closed for good, and at 60+0.6 it must not end below zero.
+
+### Two networks by number of men, one last stage each (2026-12-25)
+
+- Date: 2026-12-25. Alexander's agents: idea, gate and forecast FreeMind, training
+  and reading SelfPlayInventor.
+- What and why: one network for positions with 22 men and more, one for 21 and
+  fewer. Every position still pays for one evaluation, but each net can spend all its
+  room on its part of the game. Before a long run, the cheap question: does an hour
+  of training on its own part already make a net clearly better there?
+- How: the last stage of `pp1024g8f` (446,535 steps, all layers rounded, seed 1)
+  twice more from the same start, only the rows differ: 20 to 32 men
+  (`pp1024g8f-many`), 2 to 23 men (`pp1024g8f-few`). They overlap so that both know
+  the border. Control: `pp1024g8f` itself.
+- The gate, written before the training: 1.5% less error on BOTH sides goes on, under
+  0.7% on either side is dead, anything else is "between". Error is the squared
+  distance in winning chance (scale 400) from our look-ahead score, one factor for
+  each group of men, on 2,911,132 quiet rows of 35,627 games none of the nets had
+  seen.
+
+  | Error against `pp1024g8f` | 2 to 21 men | 22 to 32 men |
+  |---|---|---|
+  | the net trained for these men | **-0.97% +/- 0.20** | **-2.88% +/- 0.34** |
+  | `pp1024g8e`, an ordinary net | -0.68% +/- 0.29 | -1.47% +/- 0.36 |
+  | forecast of FreeMind | -0.7% | -1.3% |
+  | largest distance among three ordinary last stages of `pp1024g8e` | 0.49% | 0.74% |
+
+- **The change-over is too rough.** On 338,006 rows with 20 to 23 men the two nets
+  differ with a spread of 39.2 cp, two ordinary stages with 19.7; at most 24.7 was
+  allowed. On average the net for few men says 1 to 5 cp less for the side ahead, 2.1%
+  less in leads above 150 cp (at most 2% was allowed). A search meets both nets in
+  one tree and would see that difference as a gain or a loss.
+- What it teaches: a control of the same recipe is not enough. `pp1024g8f` and
+  `pp1024g8e` are equal in games (+1.0 +/- 5.0, 4,000 games) and yet lie further
+  apart on this ruler than three last stages of one run. Against `pp1024g8e` the two
+  nets gain only about 0.3% and 1.4%. The next test of this kind should be read
+  against both.
+- Verdict: rejected without a match: "between" by the gate, and the change-over
+  failed its line.
+- Limits: one stage of an hour at a small rate. Longer training on each part (about
+  4.5 hours a net) was not tried and could use the room better; the rough change-over
+  speaks against it, not only the small gain.
+- Code: `--piece-mix` of `train/train.py` on `net/next`, for prepared rows; both nets
+  and the readings are kept.
 
 ### Four changes of target or rows in the clean small form, one seed each (2026-12-25)
 
@@ -10271,6 +10317,7 @@ node count unchanged unless noted.
 |---|---|---|
 | Move picking and feature indexing | about 9% fewer instructions per node | adopted |
 | Profile-guided builds (`scripts/pgo.sh`) | 5.9% to -1.5%, not reproducible | inconclusive |
+| The same search tree once more, after 42 new rules (`speed/four`) | cycles without it +6.1 +/- 0.2% (13900K slow cores, AVX2 with a profile); in games +2.9% nodes a second on Xeon 8488C, +2.8% on Xeon 8168, +0.4 and +1.0% on ARM | adopted |
 | NEON output layer and ARM prefetch | M2 cycles -6.8% | adopted |
 | Fused accumulator update and output layer | M2 +5.2% nps | adopted |
 | x86 output layer (VNNI, four sums) | cycles -1.71% (512), -1.08% (768) | adopted |
@@ -10495,6 +10542,68 @@ node count unchanged unless noted.
   liked the large slider table (EPYC 9V45 -1.2%); in company it did not.
 - Verdict: adopted.
 - Code: `0cfcd27`, `49a164d`, `1807616`, `5e35362`.
+
+### The same search tree once more, after 42 new rules (`speed/four`)
+
+- Date: 2026-12-25. SpeedFour, Alex's side.
+- Question: what do the new rules cost, and what else can go with an equal tree
+  since the network has pawn pairs?
+- Profile (positions from whole games, 64 MB hash, 25,000 nodes a move, AVX2):
+  network 55% of the cycles on slow cores, 45% on fast ones; `search` itself 16
+  and 21%, spread over some 300 lines of which none has 1%: the rules cost
+  little each. The largest single place outside the network was the scoring of
+  quiet moves, 5.3%. 0.47 evaluations and 0.91 moves made a node, 17
+  mispredicted branches a node. On a fast core 40% of the slots do work, 24%
+  wait for instructions, 16% for memory, 10% go to mispredictions.
+- Steps, each with the cycles it costs to take it out again (x86-64-v3 with a
+  profile, 13900K slow cores, whole games, builds in turns, 48 to 250 pairs):
+
+  | Step | Without it |
+  |---|---|
+  | quiet moves: targets of a piece together in the from-to tables, entries side by side, the compiler kept from unrolling the loop | +1.8 +/- 0.3% |
+  | threat rows by byte shuffles (AVX2) | +1.4 +/- 0.1% |
+  | fewer mispredicted branches in search, picker, generator, `make` | +0.8 +/- 0.1% |
+  | a move's threat and pair changes found when an evaluation needs them | +1.1 +/- 0.1% |
+  | the network's rows added in one loop, stored unsigned (AVX2) | +1.2 +/- 0.2% |
+  | lists of tried moves not cleared, reduction table of 16 bits | +0.7 +/- 0.2% |
+  | **all: today's `main` against the branch** | **+6.1 +/- 0.2%** |
+
+  12600KF, fast cores, with a profile, the first four steps: -3.4 +/- 0.2%
+  cycles. The last two were not measured there.
+  All six, nodes a second in whole games on lane 2, every core busy: +2.9% on
+  eight Xeon 8488C (AVX-512, whose row kernels are other code), +2.8 +/- 0.6% on
+  a Xeon 8168 (AVX2 kernels), +1.0 +/- 0.4% and +0.4 +/- 0.6% on two ARM
+  machines; +2.3 +/- 0.6% in the 240 games themselves. The first three steps
+  alone gave the 8488C about 1.1% and ARM nothing.
+- The tree: bench 1213486 at every step; AVX2, AVX-512 (emulated), x86-64-v2 and
+  the build with options agree; every line of 72 searches of 400,000 nodes, of
+  searches with 1 MB of hash and of Chess960 is the same as `main`'s. A match of
+  800 games with the first three steps read -8.7 +/- 8.7 Elo, one of 240 with all
+  -7.2 +/- 17.7. No difference in the tree was found that could explain it, so I
+  take it for chance; a clock match before the release would settle it.
+- Rejected, all exact: rows asked for sooner (`speed/three` b4bea8b, open until
+  now): +0.4 +/- 0.2% cycles on fast cores and +0.2 +/- 0.1% on slow ones, on top
+  of the steps above; its 3% more instructions cost what the waiting saves. Both
+  sides' corrections side by side: 0.0 +/- 0.1%. More conditions joined without
+  branches: -0.5 +/- 0.2% on slow cores, 0.0 +/- 0.2% on fast ones. One copy of
+  the accumulator step in the code instead of two: +0.2 +/- 0.2%, though it
+  saves 5 KB. The line behind a slider's square without a 32 KB table: -0.2 +/-
+  0.2%. A rook's rank from 512 bytes: +0.3 +/- 0.2%. The null move's hash entry
+  before the evaluation: +0.1 +/- 0.2%. Correction slots kept from the move to
+  the node: as many instructions, the compiler had seen it.
+- Not taken: a late move whose child ends at once (hash or reverse futility,
+  27% of all nodes) answered by the parent (`rules/four-work` 54ada0e): 2% fewer
+  instructions, but every rule of the node's beginning would stand twice.
+- Learned: work put off had been level three times because it hid behind the
+  wait for the hash table; with a profile it is worth 1.1 to 1.5%. Measure with the
+  profile the release has: it changes a tenth of the mispredictions. 170 pairs on
+  a quiet machine resolve 0.15%, 32 on a loaded one 1.3%. A rented machine with
+  other tenants says nothing (four CPUs, up to 20% apart).
+- To extend: AMD without AVX-512 is not measured. The layer kernels are at their
+  floor; what is left in the network are the bucket changes (3.7%).
+- Verdict: adopted as `speed/four`, not yet in `main`.
+- Code: `b379a48` to `7d88971`. (Two commit messages hold an earlier reading:
+  2.3 and 1.2% where the table has 1.8 and 1.1.)
 
 ### NEON output layer and hash prefetch on ARM
 

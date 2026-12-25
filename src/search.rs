@@ -640,6 +640,8 @@ pub struct Worker {
     deep_main: Vec<i16>,
     deep_cont: Vec<i16>,
     deep_lesson: bool,
+    /// The mean of what they lately said of late quiets, times 4096.
+    deep_level: i32,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -708,6 +710,9 @@ fn swing_lift() -> i32 {
 /// Where `Worker::said_level` begins and what it is measured from: the mean over
 /// whole games (counted: 1,500 in the first twenty plies, 9,000 after eighty).
 const SAID_LEVEL: i32 = 2500;
+
+/// Where `Worker::deep_level` begins.
+const DEEP_LEVEL: i32 = 2000;
 
 /// What the order of the quiets gives for a check, for an attack on something
 /// dearer, and for a piece at stake: half-way to our fit with `f_g3_order_signs`.
@@ -2054,6 +2059,7 @@ impl Worker {
             deep_main: vec![0; 2 * 4 * 4096],
             deep_cont: vec![0; (CONT_NONE + 1) * 768],
             deep_lesson: false,
+            deep_level: DEEP_LEVEL << 12,
         }
     }
 
@@ -2076,6 +2082,7 @@ impl Worker {
         if f_p4_deep_history() != 0 {
             self.deep_main.fill(0);
             self.deep_cont.fill(0);
+            self.deep_level = DEEP_LEVEL << 12;
         }
         self.looks = Looks::new();
         self.counts = Counts::new();
@@ -5274,10 +5281,12 @@ impl Worker {
                     spared += PLY / 2;
                 }
                 // What deep nodes have taught, beside the ordinary histories and with half
-                // their weight. (Their mean at these looks, in games of 400,000 nodes a move:
-                // 3,000 at the start, 5,500 at plies 30 to 60, 11,000 later.)
+                // their weight. The middle is their own mean of late: in games of 400,000 nodes
+                // a move it is 2,000 for sixty plies and 11,000 after ninety.
                 if f_p4_deep_history() != 0 && depth >= 10 && quiet && !testing {
-                    spared += (5000 - self.deep_history(pos, mv, &at)) * PLY / eff_hist_quiet() / 2;
+                    let deep = self.deep_history(pos, mv, &at);
+                    spared += ((self.deep_level >> 12) - deep) * PLY / eff_hist_quiet() / 2;
+                    self.deep_level += ((deep << 12) - self.deep_level) >> 13;
                 }
                 if let Some(e) = &last_time {
                     match e.moves.iter().position(|&m| m == mv) {
@@ -6796,6 +6805,8 @@ mod count_tests {
     #[test]
     fn a_saved_piece_was_attacked_and_is_safe() {
         crate::tests::init();
+        // Part of the engine by default now; each rule is asked alone here.
+        crate::params::set("f_o_answer_hit", 0);
         // The rook on d4 is attacked along the file, the knight on h1 by nothing.
         let pos = Position::from_fen("3r3k/8/8/8/3R4/8/8/K6N w - - 0 1").unwrap();
         let w = Worker::new(0, Shared::new(1, 1));

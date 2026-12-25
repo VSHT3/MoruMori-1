@@ -1889,6 +1889,54 @@ params! {
     // (Of an attacked man 1.6, with less depth 1 to 2.5.) (`f_d3_far_below` takes a
     // ply at 100 below, whatever the depth.)
     f_c4_deep_calm = 0, 0, 1;
+    // ----- The fourth night: what is known before the search (FourHash) -----
+    // Counted in our own games, a million nodes a move, table kept: 490 million nodes,
+    // the samples judged by a search four plies deeper from an empty table, the main
+    // counts once more by one eight plies deeper. What `f_t_near_hash` lives on: "at
+    // least" is a move found, "at most" only that none was. Near the window the first is
+    // right in 69% of the cases where quiescence says otherwise, the second in 42%. And 8%
+    // of all nodes ask what this very search has answered already.
+    //
+    // A node about to be searched a ply or two shallower than asked (`f_s_high_calm`, no
+    // hash move, a move that was spared much) asks the table again at the depth that is
+    // left: the search would do no more. The same answer in 99.3% of 5,100 cases.
+    f_h4_ask_again = 0, 0, 1;
+    // An answer that the table holds with less depth than was asked for (null move,
+    // ProbCut, several moves in the test of the hash move, a node made shallower), or did
+    // not take for a deeper one, is kept beside it for the same question at the same depth.
+    // Asked again, 3 of 39,000 cuts by the first three came out differently.
+    // (`f_told` believed older and shallower answers, and lost.)
+    f_h4_same_question = 0, 0, 1;
+    // What a position is worth at least is kept beside the table when an "at most" or a
+    // shallower result takes its place. Where it answers and the table does not, it is
+    // right in 66% of the cases where a new search says otherwise; an "at most" kept in
+    // the same way in 38%.
+    f_h4_at_least = 0, 0, 1;
+    // The second look goes by what the table held of the position after the move before
+    // the first one. Good for us: a ply shallower (wrong in 24%, at full depth in 23%).
+    // Refuted by three plies or more: a ply deeper (wrong in 38%, a ply less in 44%).
+    // (`f_r_expected` and `f_a3_unexpected` ask the evaluation instead.)
+    f_h4_second_word = 0, 0, 1;
+    // `f_t_near_hash` in the search, its good half alone: "at least", as deep as asked and
+    // ten short of beta at most, is a cut. The search says the same in 94%, for 5% of all
+    // nodes. (`f_t_near_main`, up to depth 6, took "at most" too, wrong in 20 to 45%.)
+    f_h4_near_least = 0, 0, 1;
+    // The table is told the whole of a score above beta; pulled towards beta is only what
+    // goes up to the parent, now from the table too. A search four plies deeper falls below
+    // the whole in 6 to 7% from depth 6 on, below the pulled one in 4 to 10%; and the whole
+    // serves the windows to come. (`f_z_high_pull` handed it up, and lost.)
+    f_h4_whole_least = 0, 0, 1;
+    // The table said "at least beta" from four plies less or more than that, and now no move
+    // got there: wrong in 57%. From depth 6 on asked again a ply deeper: 20% change, 87 in
+    // 100 of them rightly. (`f_b_store` and `f_b_teach` only doubted what was told.)
+    f_h4_broken_word = 0, 0, 1;
+    // Late moves by how far below alpha a shallower "at most" lies: within 5 a node that
+    // fails low is wrong in 20 to 26%, from 21 on in 2 to 6%. Half a ply more, half a ply
+    // less. (`f_r_known_low` gave them all less, and lost.)
+    f_h4_how_low = 0, 0, 1;
+    // That "at most" within 20 of alpha, but the evaluation at beta or above: a node that
+    // fails low there is wrong in 27 to 41%. Half a ply more for late moves.
+    f_h4_contested = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

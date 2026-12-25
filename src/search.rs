@@ -110,6 +110,8 @@ const PV_W: usize = MAX_PLY + 1;
 pub const PAST: usize = 4;
 /// Tests of the hash move whose answer a thread remembers.
 const TOLD: usize = 1 << 16;
+/// Slots of `Worker::answers`.
+const ANSWERS_KEPT: usize = 1 << 17;
 /// Positions of the principal variation whose rivals a thread remembers.
 const RIVALS: usize = 1024;
 /// Plies from the root whose nodes tell each other how a move fared.
@@ -635,6 +637,10 @@ pub struct Worker {
     /// [the reply that refuted a node's first move][quiet], both by piece and
     /// target: what did and did not work against such a reply (`f_m3_remedies`).
     remedies: Vec<i16>,
+    /// Answers that the hash table does not keep: those it holds with less depth
+    /// than was asked for (`f_h4_same_question`), and what a position is worth at
+    /// least once an "at most" has taken its place (`f_h4_at_least`).
+    answers: Vec<u64>,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1998,6 +2004,24 @@ impl Picker {
     }
 }
 
+/// What a node hands up when the hash table settles it: the score, or, where the
+/// table was told the whole of a lead above beta (`f_h4_whole_least`), as much of it
+/// as the search of that depth would have handed up.
+#[inline(always)]
+fn handed_up(e: &TTEntry, beta: i32) -> i32 {
+    if f_h4_whole_least() != 0 && e.bound == BOUND_LOWER && e.depth > 0 && e.score > beta && e.score.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
+        (e.score * e.depth + beta) / (e.depth + 1)
+    } else {
+        e.score
+    }
+}
+
+/// Whether a rule reads `Worker::answers`.
+#[inline(always)]
+fn remembering() -> bool {
+    f_h4_same_question() | f_h4_at_least() != 0
+}
+
 impl Worker {
     pub fn new(id: usize, sh: Arc<Shared>) -> Worker {
         Worker {
@@ -2062,6 +2086,7 @@ impl Worker {
             cousins: vec![(0, 0); COUSIN_PLIES * 4096],
             challengers: vec![0; TOLD],
             remedies: vec![0; 768 * 768],
+            answers: vec![0; ANSWERS_KEPT],
         }
     }
 
@@ -2080,6 +2105,9 @@ impl Worker {
         }
         if f_m3_remedies() != 0 {
             self.remedies.fill(0);
+        }
+        if remembering() {
+            self.answers.fill(0);
         }
         self.looks = Looks::new();
         self.counts = Counts::new();
@@ -2883,7 +2911,7 @@ impl Worker {
             tt_move = e.mv;
             former_pv |= e.pv;
             if !pv_node && pos.halfmove < 90 && e.settles(alpha, beta) {
-                return e.score;
+                return handed_up(&e, beta);
             }
             // A real search that came this close to an answer is nearer the
             // truth than quiescence, which is wrong most often near the window.
@@ -2920,6 +2948,32 @@ impl Worker {
                 if e.bound == BOUND_UPPER && e.score - near <= alpha && !(asked && self.hoped) {
                     return alpha;
                 }
+            }
+        }
+
+        // The answer that quiescence gave here before, where the table kept a deeper
+        // result that does not settle this window.
+        let refused = f_h4_same_question() != 0 && !pv_node && entry.is_some_and(|e| e.depth >= 4);
+        if refused && pos.halfmove < 90 {
+            let least = self.kept(pos, BOUND_LOWER).filter(|&(score, _)| score >= beta);
+            if let Some((score, _)) = least.or_else(|| self.kept(pos, BOUND_UPPER).filter(|&(score, _)| score <= alpha)) {
+                return score;
+            }
+        }
+        // What the position is worth at least, where the table says only at most.
+        if f_h4_at_least() != 0
+            && !pv_node
+            && pos.halfmove < 90
+            && entry.is_some_and(|e| e.bound == BOUND_UPPER)
+            && beta.abs() < MATE_IN_MAX
+            && let Some((score, depth)) = self.kept(pos, BOUND_LOWER)
+        {
+            if score >= beta {
+                return score;
+            }
+            // (As with the table's own word, `f_t_near_hash`.)
+            if depth >= 2 && score + 10 >= beta {
+                return beta;
             }
         }
 
@@ -3186,6 +3240,12 @@ impl Worker {
             best = beta + (best - beta) * qs_keep() / 100;
         }
         let bound = if best >= beta { BOUND_LOWER } else { BOUND_UPPER };
+        if !pv_node {
+            self.keep_least(pos, entry, 0, bound);
+            if refused {
+                self.keep_answer(pos, best, 0, bound);
+            }
+        }
         self.sh.tt.store(pos.table_key(), best_move, best, raw_eval, 0, bound, former_pv, ply);
         best.max(least)
     }
@@ -3289,6 +3349,59 @@ impl Worker {
         let (slot, mark) = Self::told_at(pos, mv);
         let holds = score >= bar && score.abs() < MATE_IN_MAX;
         self.told[slot] = if holds { mark | (score as i16 as u16 as u64) << 8 | look.min(255) as u64 } else { 0 };
+    }
+
+    /// The place of an answer in `answers`, and what marks it as this position's.
+    #[inline(always)]
+    fn answer_at(pos: &Position, bound: u8) -> (usize, u64) {
+        let key = pos.table_key();
+        ((key as usize ^ bound as usize) % ANSWERS_KEPT, key >> 32 << 32)
+    }
+
+    /// Keep an answer beside the hash table: a score that holds at least
+    /// (`BOUND_LOWER`) or at most (`BOUND_UPPER`), for a search of `depth`.
+    #[inline(always)]
+    fn keep_answer(&mut self, pos: &Position, score: i32, depth: i32, bound: u8) {
+        if score.abs() < MATE_IN_MAX && self.kept(pos, bound).is_none_or(|(_, then)| then < depth + 4) {
+            let (slot, mark) = Self::answer_at(pos, bound);
+            self.answers[slot] = mark | (score as i16 as u16 as u64) << 16 | (depth.clamp(0, 255) as u64) << 8 | bound as u64;
+        }
+    }
+
+    /// The hash table is about to keep an "at most", or an "at least" of less depth,
+    /// in place of what `entry` says at least: that stays here.
+    #[inline(always)]
+    fn keep_least(&mut self, pos: &Position, entry: Option<TTEntry>, depth: i32, bound: u8) {
+        if f_h4_at_least() != 0
+            && let Some(e) = entry
+            && e.bound & BOUND_LOWER != 0
+            && e.depth > 1
+            && (bound == BOUND_UPPER || e.depth > depth)
+        {
+            self.keep_answer(pos, e.score, e.depth, BOUND_LOWER);
+        }
+    }
+
+    /// The score and depth kept beside the table under one kind of bound.
+    #[inline(always)]
+    fn kept(&self, pos: &Position, bound: u8) -> Option<(i32, i32)> {
+        let (slot, mark) = Self::answer_at(pos, bound);
+        let known = self.answers[slot];
+        (known >> 32 << 32 == mark && known as u8 == bound).then_some(((known >> 16) as i16 as i32, (known >> 8 & 255) as i32))
+    }
+
+    /// The score kept for this very question, whether `pos` reaches beta in a
+    /// search of `depth`. `e` is what the table holds, which does not answer it.
+    #[inline(always)]
+    fn kept_answer(&self, pos: &Position, e: &TTEntry, beta: i32, depth: i32) -> Option<i32> {
+        let least = || self.kept(pos, BOUND_LOWER).filter(|&(score, then)| then >= depth && score >= beta);
+        let most = || self.kept(pos, BOUND_UPPER).filter(|&(score, then)| then >= depth && score < beta);
+        match e.bound {
+            BOUND_UPPER => least().or_else(|| if f_h4_same_question() != 0 { most() } else { None }),
+            BOUND_LOWER => least(),
+            _ => None,
+        }
+        .map(|(score, _)| score)
     }
 
     /// The move that beat the bar when `mv` was last tested against the others
@@ -3498,7 +3611,7 @@ impl Worker {
                     let rows = self.cont_rows(ply - 1);
                     self.learn_cont(pt, &rows, -malus);
                 }
-                return e.score;
+                return handed_up(&e, beta);
             }
             // An answer from a ply or two less, "at least beta", with 25 to spare
             // for each ply that is missing, which the parent expected and the
@@ -3518,6 +3631,37 @@ impl Worker {
             {
                 return e.score;
             }
+        }
+
+        // The depth this node was asked for: less may be searched.
+        let full_depth = depth;
+        // The table holds no answer, but the very same question may have had one:
+        // from the null move, ProbCut, the test of the hash move or a node made a ply
+        // shallower, which the table keeps with less depth, or from an "at least" that an
+        // "at most" took the place of. (Not where a null move is confirmed.)
+        if remembering()
+            && !pv_node
+            && !testing
+            && depth >= 2
+            && pos.halfmove < 90
+            && ply >= self.nmp_min_ply
+            && let Some(e) = &entry
+            && let Some(score) = self.kept_answer(pos, e, beta, depth)
+        {
+            return score;
+        }
+        // As deep as asked, and short of beta by ten centipawns at most: the word
+        // "at least" was given for a window that has moved since.
+        if f_h4_near_least() != 0
+            && !pv_node
+            && pos.halfmove < 90
+            && let Some(e) = entry
+            && e.depth >= depth
+            && e.bound == BOUND_LOWER
+            && e.score + 10 >= beta
+            && e.score.abs() < MATE_IN_MAX - 10
+        {
+            return beta;
         }
 
         // A ply more than asked, and as good as an answer: a search of this
@@ -3877,6 +4021,36 @@ impl Worker {
             self.sh.tt.store(pos.table_key(), mv, score, raw_eval, depth, BOUND_LOWER, former_pv, ply);
             return score;
         }
+        // So good that even the null move was not needed, or was not good
+        // enough by a little: with nothing hanging a ply less will show it.
+        let calm = |depth: i32| {
+            f_s_high_calm() != 0
+                && !pv_node
+                && !former_pv
+                && !in_check
+                && !testing
+                && depth >= 5
+                && static_eval >= beta
+                && Danger::new(pos).threatened == 0
+        };
+        // A node that is about to be searched a ply or two shallower than asked
+        // may find its answer in the table at the depth that is left.
+        if f_h4_ask_again() != 0
+            && !pv_node
+            && !testing
+            && pos.halfmove < 90
+            && ply >= self.nmp_min_ply
+            && let Some(e) = entry
+            && (full_depth - 3..full_depth).contains(&e.depth)
+            && e.settles(alpha, beta)
+        {
+            let mut left = depth;
+            left -= (e.depth < left && calm(left)) as i32;
+            left -= (left >= 4 && cut_node && tt_move.is_none() && !stale && f_blind_ply() != 0 && f_z_blind_ply() | f_z_blind_both() == 0) as i32;
+            if e.depth >= left {
+                return handed_up(&e, beta);
+            }
+        }
         // What the opponent would do if we passed (`f_s_threat`).
         let mut threat = Move::NONE;
         let mut at = None;
@@ -4016,6 +4190,9 @@ impl Worker {
                         if f_rhash_null() | f_rhash_null_deep() != 0 && score < MATE_IN_MAX && entry.is_none_or(|e| e.bound == BOUND_NONE || e.depth <= tested) {
                             self.sh.tt.store(pos.table_key(), Move::NONE, score, raw_eval, tested, BOUND_LOWER, former_pv, ply);
                         }
+                        if f_h4_same_question() != 0 {
+                            self.keep_answer(pos, score, full_depth, BOUND_LOWER);
+                        }
                         return score;
                     }
                     // Deep nodes: confirm with a real search, null move disabled,
@@ -4028,6 +4205,9 @@ impl Worker {
                         return 0;
                     }
                     if verified >= beta {
+                        if f_h4_same_question() != 0 {
+                            self.keep_answer(pos, score, full_depth, BOUND_LOWER);
+                        }
                         return score;
                     }
                 }
@@ -4093,24 +4273,18 @@ impl Worker {
                     if score >= bar {
                         self.keys.pop();
                         self.sh.tt.store(pos.table_key(), mv, score, raw_eval, d + 1, BOUND_LOWER, former_pv, ply);
-                        return if score < MATE_IN_MAX { score - (bar - beta) } else { score };
+                        let score = if score < MATE_IN_MAX { score - (bar - beta) } else { score };
+                        if f_h4_same_question() != 0 {
+                            self.keep_answer(pos, score, full_depth, BOUND_LOWER);
+                        }
+                        return score;
                     }
                 }
                 self.keys.pop();
             }
         }
 
-        // So good that even the null move was not needed, or was not good
-        // enough by a little: with nothing hanging a ply less will show it.
-        if f_s_high_calm() != 0
-            && !pv_node
-            && !former_pv
-            && !in_check
-            && !testing
-            && depth >= 5
-            && static_eval >= beta
-            && Danger::new(pos).threatened == 0
-        {
+        if calm(depth) {
             depth -= 1;
         }
 
@@ -4194,7 +4368,11 @@ impl Worker {
             {
                 // Even without the hash move something beats beta.
                 if f_l_multi_soft() == 0 || depth < 10 {
-                    return beta + (score - beta) * se_multi() / 100;
+                    let score = beta + (score - beta) * se_multi() / 100;
+                    if f_h4_same_question() != 0 {
+                        self.keep_answer(pos, score, full_depth, BOUND_LOWER);
+                    }
+                    return score;
                 }
                 // The proof has half the depth of the node: too little where so
                 // much hangs on it. A search a quarter shallower decides.
@@ -4264,6 +4442,21 @@ impl Worker {
         // that a late move is what it missed.
         if f_r_known_low() != 0 && entry.is_some_and(|e| e.bound & BOUND_UPPER != 0 && e.depth >= depth - 2 && e.score <= alpha) {
             late += PLY / 2;
+        }
+        // "At most" is an absence of finds, and the less so the nearer it came: how far
+        // below alpha a shallower look left the node.
+        if f_h4_how_low() | f_h4_contested() != 0
+            && !pv_node
+            && let Some(e) = entry
+            && e.bound == BOUND_UPPER
+            && e.depth > 0
+            && e.score <= alpha
+            && alpha.abs() < MATE_IN_MAX
+        {
+            let short = alpha - e.score;
+            late += PLY / 2 * f_h4_how_low() * ((short > 20) as i32 - (short <= 5) as i32);
+            // The evaluation says that a move should be there.
+            late -= PLY / 2 * f_h4_contested() * (!in_check && static_eval >= beta && short <= 20) as i32;
         }
         // With at most four pieces beside pawns and kings plans are long and
         // the tree is narrow: depth is worth more and costs less.
@@ -5339,7 +5532,13 @@ impl Worker {
                     // The first look surprised us; decide how deep the second goes.
                     if !root {
                         let clear = score > best_score + again_deeper() + 2 * new_depth + 9 * f_x_again() * new_depth / 8;
-                        new_depth += (clear && f_a3_no_deeper() == 0) as i32;
+                        // What the table held of the position after the move before
+                        // the first look: as good as that look says, or refuted by a
+                        // search of three plies and more (`f_h4_second_word`).
+                        let word = known.filter(|e| f_h4_second_word() != 0 && !pv_node && e.bound != BOUND_NONE);
+                        let foretold = word.is_some_and(|e| e.bound & BOUND_UPPER != 0 && -e.score > alpha);
+                        let refuted = word.is_some_and(|e| e.bound & BOUND_LOWER != 0 && -e.score <= alpha && e.depth >= 3);
+                        new_depth += (clear && f_a3_no_deeper() == 0 || refuted) as i32;
                         // The evaluation after the move had promised as much
                         // as the first look found: no surprise, so a ply less
                         // will do to confirm it.
@@ -5349,8 +5548,8 @@ impl Worker {
                         // and a ply deeper where all moves were to fail.
                         let twice = f_a3_expected_twice() != 0 && expected && stands >= alpha + 128;
                         let doubted = f_a3_unexpected() != 0 && !pv_node && stands != -INF && stands < alpha;
-                        let little = score < best_score + again_shallower() && !doubted;
-                        new_depth -= (little || expected) as i32 + twice as i32;
+                        let little = score < best_score + again_shallower() && !doubted && !refuted;
+                        new_depth -= (little || expected || foretold) as i32 + twice as i32;
                         new_depth += (doubted && !cut_node) as i32;
                     }
                     looked_twice = d < new_depth;
@@ -5713,6 +5912,8 @@ impl Worker {
         // score is pulled towards beta.)
         let mute = f_n_draw_corr() != 0 && best_score == self.drawn(ply);
 
+        // (The table is told the whole of it, `f_h4_whole_least`.)
+        let whole = best_score;
         // A score far above beta from a shallow search is less certain than
         // its size suggests: pull it towards beta.
         if f_z_high_pull() == 0 && best_score >= beta && best_score.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
@@ -5875,7 +6076,16 @@ impl Worker {
             let keep_pv = former_pv || (!root && heir);
             let kept = if f_p_closest() | f_p_closest_hint() != 0 && best_move.is_none() { closest.1 } else { best_move };
             let vouched = (vouched - (doubted && f_b_store() != 0) as i32).max(0);
-            self.sh.tt.store(pos.table_key(), kept, best_score, raw_eval, vouched, bound, keep_pv, ply);
+            if !pv_node {
+                self.keep_least(pos, entry, vouched, bound);
+                // (Four plies deeper: the table refuses the new result.)
+                let refused = entry.is_some_and(|e| e.depth >= vouched + 4);
+                if f_h4_same_question() != 0 && (vouched < full_depth || refused) {
+                    self.keep_answer(pos, best_score, full_depth, bound);
+                }
+            }
+            let told = if f_h4_whole_least() != 0 && bound == BOUND_LOWER { whole } else { best_score };
+            self.sh.tt.store(pos.table_key(), kept, told, raw_eval, vouched, bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.
             // How much of a lesson the result is, in 1/256.
@@ -5902,6 +6112,20 @@ impl Worker {
                 // only at least how far: it teaches as if twice as deep.
                 let sure = f_n_corr_exact() != 0 && bound == BOUND_EXACT;
                 self.learn_correction(pos, ply, best_score - own_eval, if sure { 2 * depth } else { depth }, worth);
+            }
+            // The table had said "at least beta" from four plies less or more than that,
+            // but no move got there: asked again, a ply deeper. (The table says "at most"
+            // now, so this comes once.)
+            if f_h4_broken_word() != 0
+                && !pv_node
+                && bound == BOUND_UPPER
+                && depth >= 6
+                && best_score > -MATE_IN_MAX
+                && previous.extended < se_most()
+                && (ply as i32) < self.root_depth * 2
+                && entry.is_some_and(|e| e.bound == BOUND_LOWER && (1..=depth - 4).contains(&e.depth) && e.score >= beta)
+            {
+                return self.search(pos, beta - 1, beta, full_depth.max(depth) + 1, ply, cut_node);
             }
         }
         best_score

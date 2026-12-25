@@ -196,7 +196,7 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     the pruning (`hist_spare`, 4840) back to the share of moves it once left out; the
     tuning games pulled it the other way, to 6885, and the set with that value
     read +8.3 +/- 6.5.
-  - Parts that won one by one do not add up, here as in 0.3.1. Only the match of
+  - Three parts that each read well alone came to less together. Only the match of
     the whole says what a version is worth.
 
 ### 0.3.1 (2026-12-25)

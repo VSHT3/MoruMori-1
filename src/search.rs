@@ -51,6 +51,8 @@ const CORR_GRAIN: i32 = 256;
 /// By men on the board (2-5, 6-9, .. 30-32), in 1/200: what a score of the
 /// network is worth more or less than its number, by the results of games of
 /// our 1,024 wide networks at 10+0.1 (logistic fit of result to score).
+/// (Like idea: Stockfish, PlentyChess, Stormphrax, Integral, Hobbes, Clover,
+/// Pawnocchio, Viridithas, Coda, Cinder.)
 const WORTH_BY_MEN: [i32; 8] = [-50, -32, -17, -10, -2, 8, 14, 21];
 const PAWN_HIST: usize = 512;
 /// Plies from the root with a quiet history of their own.
@@ -2196,6 +2198,7 @@ impl Worker {
             // How far the best so far fell short of what the evaluation
             // promises: then more late quiets are tried, and a bad history
             // excuses less. In check the promise is the evaluation before it.
+            // (Like idea: Stockfish 16.1 to 17.1.)
             let unseen = if best_score <= -MATE_IN_MAX {
                 0
             } else if !in_check {

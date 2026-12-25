@@ -3,9 +3,9 @@
 Every line below was really run, not only compiled, with the engine of 24
 December 2026. The test is always the same: `bench` searches 24 positions, and
 this engine has to look at exactly 1,389,273 positions on every system (version
-0.3.1 at 1,213,486). One wrong evaluation is usually enough to change that
-number. After it the engine has to answer over UCI with two threads (in a
-browser with its only one).
+0.3.1 at 1,213,486, version 0.3.2 at 1,124,517). One wrong evaluation is usually
+enough to change that number. After it the engine has to answer over UCI with two
+threads (in a browser with its only one).
 
 "Positions a second" is for one thread. The machines are rented by the minute
 and shared, so the same file can be nearly twice as fast an hour later. In an emulator

@@ -434,6 +434,22 @@ impl Accumulators {
     #[inline(always)]
     pub(super) fn push_threats(&mut self, ply: usize, prev: &Position, mv: Move) {
         let e = &mut self.stack[ply];
+        // The piece rows an evaluation will want, asked for while the search
+        // still waits for the hash table's entry of the new position. (Not
+        // the castling rook's; for a king that changes its bucket, in vain.)
+        // SAFETY: the network of `reset`, which stays while it is searched.
+        #[cfg(all(pawn_pairs, target_feature = "avx2", not(avx512)))]
+        if let Some(net) = unsafe { self.cache_net.as_ref() } {
+            for persp in [WHITE, BLACK] {
+                let v = view(persp, prev.king_sq(persp));
+                let ask = |(piece, sq): (u8, u8)| sparse::prefetch_row(row(net, feature(persp, v, piece as usize, sq as usize)).as_ptr());
+                ask(e.add[0]);
+                ask(e.sub[0]);
+                if e.n_sub == 2 {
+                    ask(e.sub[1]);
+                }
+            }
+        }
         threats::record(prev, mv, &mut e.th.deltas);
         #[cfg(pawn_pairs)]
         {

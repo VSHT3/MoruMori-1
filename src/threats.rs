@@ -464,7 +464,9 @@ mod places {
 
     /// `rows` with AVX2: the lookups are made of permutes within registers
     /// (gathers are slow on many processors), and a table of permutations
-    /// closes up the addresses that stay.
+    /// closes up the addresses that stay. Every row is asked for at once: the
+    /// second view's arrive while the first one is worked on, and in a game
+    /// many of them come from memory.
     ///
     /// # Safety
     /// `add` and `sub` must have room for all of them and seven more.
@@ -536,9 +538,20 @@ mod places {
                 let mask = |x: __m256i| _mm256_movemask_ps(_mm256_castsi256_ps(x)) as u32;
                 let keep = live & mask(_mm256_or_si256(single, _mm256_cmpgt_epi32(s, f)));
                 let plus = mask(d);
+                // Lanes past the last change ask for the first row of all: one
+                // line more costs less than a branch on their number.
+                let lanes = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+                let row = _mm256_and_si256(row, _mm256_cmpgt_epi32(_mm256_set1_epi32(left.min(8) as i32), lanes));
                 let mut half = |rows: __m128i, keep: u32, plus: u32| {
                     let at = _mm256_slli_epi64::<6>(_mm256_cvtepu32_epi64(rows));
                     let at = _mm256_add_epi64(at, _mm256_set1_epi64x(weights as i64));
+                    let mut each = [0usize; 4];
+                    _mm256_storeu_si256(each.as_mut_ptr().cast(), at);
+                    for row in each {
+                        for line in 0..WIDTH / 64 {
+                            _mm_prefetch::<_MM_HINT_T0>(std::ptr::without_provenance(row + 64 * line));
+                        }
+                    }
                     let (a, b) = (keep & plus & 15, keep & !plus & 15);
                     let close = |m: u32| _mm256_permutevar8x32_epi32(at, _mm256_load_si256((&raw const CLOSE_UP[m as usize]).cast()));
                     _mm256_storeu_si256(add.add(na).cast(), close(a));

@@ -674,6 +674,102 @@ impl Accumulators {
     }
 }
 
+
+/// Counting tool: means of the slope over many nodes, by bucket and role.
+pub struct Means {
+    n: [f64; OUTPUT_BUCKETS],
+    g: Vec<f64>,
+    mask: Vec<f64>,
+}
+
+impl Means {
+    pub fn new() -> Means {
+        Means { n: [0.0; OUTPUT_BUCKETS], g: vec![0.0; OUTPUT_BUCKETS * 2 * HIDDEN], mask: vec![0.0; OUTPUT_BUCKETS * 2 * HIDDEN] }
+    }
+    pub fn add(&mut self, bucket: usize, s: &sparse::Slope) {
+        self.n[bucket] += 1.0;
+        for r in 0..2 {
+            let at = (bucket * 2 + r) * HIDDEN;
+            for i in 0..HIDDEN {
+                self.g[at + i] += s.g[r][i] as f64;
+                self.mask[at + i] += s.mask[r][i] as f64;
+            }
+        }
+    }
+    pub fn write(&self, path: &str) {
+        let all: Vec<u8> = self.n.iter().chain(&self.g).chain(&self.mask).flat_map(|x| x.to_le_bytes()).collect();
+        std::fs::write(path, all).unwrap();
+        eprintln!("means of {:?} nodes", self.n);
+    }
+    /// The means of one or more files (separated by commas).
+    pub fn read(paths: &str) -> Means {
+        let mut m = Means::new();
+        for path in paths.split(',') {
+            let all: Vec<f64> = std::fs::read(path).unwrap().chunks_exact(8).map(|b| f64::from_le_bytes(b.try_into().unwrap())).collect();
+            for (d, x) in m.n.iter_mut().chain(m.g.iter_mut()).chain(m.mask.iter_mut()).zip(all) {
+                *d += x;
+            }
+        }
+        for b in 0..OUTPUT_BUCKETS {
+            for i in b * 2 * HIDDEN..(b + 1) * 2 * HIDDEN {
+                m.g[i] /= m.n[b].max(1.0);
+                m.mask[i] /= m.n[b].max(1.0);
+            }
+        }
+        m
+    }
+}
+
+impl Accumulators {
+    pub fn slope(&self, net: &Network, ply: usize, stm: usize, bucket: usize) -> sparse::Slope {
+        let v = &self.stack[ply].vals;
+        assert!(self.stack[ply].computed == [true; 2]);
+        sparse::slope(&net.heads[bucket], [&v[stm], &v[stm ^ 1]], net.out_scale)
+    }
+
+    /// The evaluation after the move into `ply + 1`, for the side that moves,
+    /// by: the slope with all changes, with the piece rows alone; the same with
+    /// mean masks (sixteen numbers a feature); with the mean slope (one number
+    /// a feature); the products exact and only the layers behind them straight.
+    pub fn linear(&self, net: &Network, ply: usize, bucket: usize, stm: usize, s: &sparse::Slope, m: Option<&Means>) -> [f32; 7] {
+        let mut t = [-s.cp; 7];
+        let (was, e) = (&self.stack[ply], &self.stack[ply + 1]);
+        assert!(e.computed == [true; 2]);
+        for r in 0..2 {
+            let p = stm ^ r;
+            let v = view(p, was.th.ksq[p] as usize);
+            let mut piece = [0f32; HIDDEN];
+            for (list, sign) in [(&e.add[..e.n_add as usize], 1.0), (&e.sub[..e.n_sub as usize], -1.0)] {
+                for &(pc, sq) in list {
+                    let w = row(net, feature(p, v, pc as usize, sq as usize));
+                    for i in 0..HIDDEN {
+                        piece[i] += sign * (w[sparse::stored(i)] ^ sparse::OFFSET) as f32;
+                    }
+                }
+            }
+            let h = HIDDEN / 2;
+            let gu = &s.gu[r];
+            for i in 0..HIDDEN {
+                let full = e.vals[p][i] as f32 - was.vals[p][i] as f32;
+                t[0] -= s.g[r][i] * full;
+                t[1] -= s.g[r][i] * piece[i];
+                if let Some(m) = m {
+                    let at = (bucket * 2 + r) * HIDDEN + i;
+                    let g = gu[i % h] * m.mask[at] as f32;
+                    t[2] -= g * full;
+                    t[3] -= g * piece[i];
+                    t[4] -= m.g[at] as f32 * full;
+                    t[5] -= m.g[at] as f32 * piece[i];
+                }
+            }
+            for j in 0..h {
+                let u = |v: &[i16; HIDDEN]| v[j].clamp(0, 255) as f32 * v[j + h].clamp(0, 255) as f32 / 512.0;
+                t[6] -= gu[j] * (u(&e.vals[p]) - u(&was.vals[p]));
+            }
+        }
+        t
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -75,6 +75,7 @@ mod threat_acc;
 pub use threat_acc::print_stats;
 #[cfg(threats)]
 use threat_acc::refresh;
+pub use threat_acc::Means;
 
 #[cfg(not(sparse_net))]
 #[repr(C, align(64))]

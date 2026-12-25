@@ -1624,6 +1624,78 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     super::parse(&bytes).unwrap()
 }
 
+
+/// Counting tool: what the output does with each product, in floating point.
+pub struct Slope {
+    pub cp: f32,
+    pub y1: [f32; L1],
+    pub s: [f32; L1],
+    pub u: [u8; HIDDEN],
+    /// Centipawns a unit of each accumulator number, by role (side to move first).
+    pub g: [Box<[f32; HIDDEN]>; 2],
+    /// The other factor of each product where this one is neither 0 nor full.
+    pub mask: [Box<[f32; HIDDEN]>; 2],
+    /// Centipawns a unit of each product, by role.
+    pub gu: [Box<[f32; HIDDEN / 2]>; 2],
+}
+
+pub fn first_weight(head: &Head, o: usize, i: usize) -> f32 {
+    let at = slot(i);
+    head.l1_w[at / 4][o * 4 + at % 4] as f32
+}
+
+pub fn slope(head: &Head, acc: [&[i16; HIDDEN]; 2], out_scale: i64) -> Slope {
+    let h = HIDDEN / 2;
+    let scale = out_scale as f32 / (UNIT << 10) as f32;
+    let mut u = [0u8; HIDDEN];
+    for r in 0..2 {
+        for j in 0..h {
+            u[r * h + j] = ((acc[r][j].clamp(0, 255) as u32 * acc[r][j + h].clamp(0, 255) as u32 + 256) >> 9) as u8;
+        }
+    }
+    let mut y1 = [0f32; L1];
+    for o in 0..L1 {
+        y1[o] = head.l1_b[o] as f32 + (0..HIDDEN).filter(|&i| u[i] != 0).map(|i| u[i] as f32 * first_weight(head, o, i)).sum::<f32>();
+    }
+    let mut x = [0f32; 2 * L1];
+    for o in 0..L1 {
+        x[o] = (y1[o] * y1[o] / (1 << SQUARE_SHIFT) as f32).min(127.0);
+        x[L1 + o] = (y1[o] / 64.0).clamp(0.0, 127.0);
+    }
+    let w2 = |o: usize, i: usize| head.l2_w[i / 4][o * 4 + i % 4] as f32;
+    let (mut sum, mut dx) = (head.l3_b as f32 + 16.0 * y1[L1 - 1], [0f32; 2 * L1]);
+    for o in 0..L2 {
+        let y = head.l2_b[o] as f32 + (0..2 * L1).map(|i| x[i] * w2(o, i)).sum::<f32>();
+        sum += (y / 64.0).clamp(0.0, 127.0) * head.l3_w[o] as f32;
+        if y > 0.0 && y < 8128.0 {
+            for i in 0..2 * L1 {
+                dx[i] += w2(o, i) * head.l3_w[o] as f32 / 64.0;
+            }
+        }
+    }
+    let mut s = [0f32; L1];
+    for o in 0..L1 {
+        s[o] = scale * (if x[o] < 127.0 { dx[o] * 2.0 * y1[o] / (1 << SQUARE_SHIFT) as f32 } else { 0.0 }
+            + if x[L1 + o] > 0.0 && x[L1 + o] < 127.0 { dx[L1 + o] / 64.0 } else { 0.0 }
+            + if o == L1 - 1 { 16.0 } else { 0.0 });
+    }
+    let mut g = [0, 1].map(|_| Box::new([0f32; HIDDEN]));
+    let mut mask = [0, 1].map(|_| Box::new([0f32; HIDDEN]));
+    let mut all = [0, 1].map(|_| Box::new([0f32; HIDDEN / 2]));
+    for r in 0..2 {
+        for j in 0..h {
+            let gu: f32 = (0..L1).map(|o| s[o] * first_weight(head, o, r * h + j)).sum();
+            all[r][j] = gu;
+            for (i, k) in [(j, j + h), (j + h, j)] {
+                if (1..255).contains(&acc[r][i]) {
+                    mask[r][i] = acc[r][k].clamp(0, 255) as f32 / 512.0;
+                    g[r][i] = gu * mask[r][i];
+                }
+            }
+        }
+    }
+    Slope { cp: sum * scale, y1, s, u, g, mask, gu: all }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -28,6 +28,8 @@ use std::time::Instant;
 
 /// One ply in the units effort is counted in.
 const PLY: i32 = 1024;
+#[path = "glance.rs"]
+pub mod glance;
 const HIST_MAX: i32 = 16384;
 /// Continuation history is kept apart for quiet and noisy earlier moves.
 const CONT_CLASSES: usize = 2;
@@ -507,6 +509,7 @@ pub struct Worker {
     /// Where the hash move did not stand alone: how deep the others were
     /// looked at last, and the score they reached (`tell`).
     told: Vec<u64>,
+    pub count: glance::Count,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1642,6 +1645,7 @@ impl Worker {
             node_time: 0,
             check_spent: false,
             told: vec![0; TOLD],
+            count: glance::Count::new(),
         }
     }
 
@@ -2303,6 +2307,7 @@ impl Worker {
             self.stack[ply + SS].static_eval = own_eval;
             let [two, one] = [2, 1].map(|back| self.stack[ply + SS - back].static_eval);
             let swing = if one == NO_SCORE { 0 } else { own_eval + one };
+            self.swing_seen(pos, ply, one, swing);
             let trend = if two == NO_SCORE { 0 } else { own_eval - two };
             static_eval = own_eval - lean(swing, trend);
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
@@ -2411,6 +2416,7 @@ impl Worker {
                 self.check_spent = true;
             }
             let score = -self.qsearch(&next, -beta, -alpha, ply + 1);
+            self.count.searched(ply, mv, 0, score, 1);
             if checking() {
                 self.check_spent = spent;
             }
@@ -2461,6 +2467,9 @@ impl Worker {
 
         if in_check && tried == 0 {
             return -MATE + ply as i32;
+        }
+        if !in_check {
+            self.count.ended(ply, best);
         }
         if best >= beta && best.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
             best = beta + (best - beta) * qs_keep() / 100;
@@ -2572,7 +2581,7 @@ impl Worker {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn search(
+    fn search_inner(
         &mut self,
         pos: &Position,
         mut alpha: i32,
@@ -2796,6 +2805,9 @@ impl Worker {
         } else {
             static_eval + previous.static_eval
         };
+        if !in_check {
+            self.swing_seen(pos, ply, previous.static_eval, swing);
+        }
         // Our evaluation against the one two plies ago.
         let now = if f_reval_rise() != 0 && eval.abs() < MATE_IN_MAX { eval } else { static_eval };
         let trend = if in_check {
@@ -4084,6 +4096,7 @@ impl Worker {
                 node -= eff_gap() * gap.min(384) / 128;
             }
 
+            self.count.searched(ply, mv, looked, score, self.nodes - nodes_before);
             // (Once a move has raised alpha, only one that beats it counts;
             // `f_s_far` puts alpha above the best score.)
             if score > best_score && (raised == 0 || score > alpha) {
@@ -4171,6 +4184,9 @@ impl Worker {
             } else {
                 self.drawn(ply)
             };
+        }
+        if !in_check && !testing {
+            self.count.ended(ply, best_score);
         }
 
         // Cutoffs that say little about the moves of this node.

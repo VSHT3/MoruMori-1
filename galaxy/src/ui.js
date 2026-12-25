@@ -184,10 +184,9 @@ export class Interface {
     const items = list.map((entry, i) => {
       const dot = make('i');
       dot.style.setProperty('--size', `${(1.15 * Math.sqrt(entry.hidden / widest)).toFixed(3)}rem`);
-      const label = entry.id === 'main' ? 'in development' : number(entry.id);
-      const button = make('button', '', dot, label, make('b'));
+      const button = make('button', '', dot, number(entry.id), make('b'));
       button.type = 'button';
-      button.setAttribute('aria-label', `${entry.id === 'main' ? 'In development' : `Version ${entry.id}`}: ${entry.title}, ${thousands(entry.hidden)} stars a side`);
+      button.setAttribute('aria-label', `Version ${entry.id}: ${entry.title}, ${thousands(entry.hidden)} stars a side`);
       if (i < 9) button.title = String(i + 1);
       button.addEventListener('click', () => this.choose(entry.id));
       this.versionButtons.set(entry.id, button);
@@ -216,7 +215,7 @@ export class Interface {
   }
 
   versionTrouble(entry, text) {
-    part('version-title').textContent = entry.id === 'main' ? 'The newest version did not load' : `Version ${entry.id} did not load`;
+    part('version-title').textContent = `Version ${entry.id} did not load`;
     part('version-stars').textContent = text;
   }
 

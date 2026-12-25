@@ -321,7 +321,7 @@ body[data-stage='title'] .mark p {
   position: absolute;
   z-index: 3;
   top: 1.2rem;
-  left: calc(var(--edge) + 8.8rem);
+  left: calc(var(--edge) + 7.8rem);
   display: flex;
   gap: 1.4rem;
 }

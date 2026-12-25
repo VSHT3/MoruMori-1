@@ -75,18 +75,19 @@ export const TONE = {
       [1 / 4, 0, 0.034, 47],
       [1 / 2, -0.06, 0.04, 29],
       [1 / 2, 0.07, 0.04, 37],
-      [3 / 4, 0.05, 0.026, 53],
-      [1, -0.09, 0.014, 31],
-      [3 / 2, 0.11, 0.01, 43],
-      [9 / 4, 0.08, 0.006, 61],
+      [3 / 4, 0.05, 0.042, 53],
+      [1, -0.09, 0.022, 31],
+      [3 / 2, 0.11, 0.015, 43],
+      [9 / 4, 0.08, 0.0085, 61],
       [3, -0.07, 0.004, 71],
     ],
     swell: 0.6,
     pan: 0.35,
     cutoff: 330,
     drift: 90,
+    thin: { below: 130, by: -6 }, // dB: the lowest notes make room for the sub
     lean: 0.45, // octaves the room opens or closes with the score
-    air: 0.022,
+    air: 0.023,
     airNote: 430,
     airPeriod: 17,
     reverb: 0.3,
@@ -94,6 +95,22 @@ export const TONE = {
   },
 
   end: { gain: 0.12, glass: 0.05 },
+
+  // The lowest voice, felt rather than heard: rare, in the middle, one at a time, and while it sounds nothing
+  // else goes below `clear` Hz. Its overtones are for loudspeakers that cannot play it. 3/8 is 55 Hz, 1/4 is 37.
+  sub: {
+    wave: [1, 0.3, 0.2, 0.11, 0.05],
+    clear: 90, floor: 28, open: 0.25, over: 0.03,
+    king: { ratio: 3 / 8, gain: 0.2, attack: 0.007, tail: 0.3 },
+    pieces: { gain: 0.09, apart: [0.6, 2.4] }, // seconds since the piece before: from no sub to all of it
+    move: { ratio: 3 / 8, gain: 0.24, attack: 0.007, tail: 0.32 },
+    home: { ratio: 3 / 8, gain: 0.12, attack: 0.008, tail: 0.24 },
+    stand: { ratio: 1 / 4, gain: 0.2, attack: 0.015, tail: 1.3 },
+    turn: { ratio: 3 / 8, gain: 0.1, attack: 0.35, tail: 0.9 },
+    dive: { from: 1 / 2, to: 1 / 4, gain: 0.21, bend: 2.2, tail: 0.4 },
+    sun: { ratio: 1 / 4, gain: 0.24, attack: 0.012, tail: 1.9 },
+    morph: { ratio: 3 / 8, gain: [0.05, 0.11], attack: 0.008, tail: 0.2 },
+  },
 
   // The picture locks at the same fractions of the way. `count` and the latch
   // go from the narrowest network of `widths` to the widest.
@@ -182,6 +199,37 @@ export const TONE = {
     },
     best: { pairs: [[3 / 2, 9 / 4], [2, 3], [3, 9 / 2], [4, 6]], gain: 0.1, step: 0.12, calm: 0.8 },
     end: { gain: 0.095, glass: 0.05, third: 5, bright: 750, tail: 2.8, duck: 0.35, hold: 2.5 },
+
+    // Single points of the tree, `near` ones louder. The little network opens out of one note and folds back into it.
+    unfold: {
+      note: 3, notes: [3 / 2, 2, 9 / 4, 9 / 2, 6], gain: 0.026, open: 0.45, wide: 0.45,
+      air: 0.022, low: 500, high: 1900,
+    },
+    // Its value, from good for Black to good for White: a touch that opens into a tone, with the third of its side.
+    value: {
+      notes: [3 / 2, 2, 9 / 4, 3, 4], thirds: [12 / 5, 5 / 2], felt: 0.06, rate: 3 / 2,
+      tone: 0.045, third: 0.024, attack: 0.09, tail: 1.3, far: 0.35,
+    },
+    back: { seconds: 1.6, from: 3, to: 3 / 2, gain: 0.022, air: 0.03, high: 2000, low: 380, home: 1, rest: 0.026, tail: 0.7 },
+    // Thousands of points: a chord of glass that breathes with them, and few drops: seconds between two at rest
+    // and in the fullest moment.
+    shimmer: {
+      seconds: 20, every: 0.6, attack: 2.5, tail: 0.8, stop: 0.15,
+      notes: [1, 3 / 2, 9 / 4, 3, 9 / 2, 6, 8, 9, 12, 16], gain: 0.036, tilt: 0.35, pan: 0.95,
+      quiet: 0.3, sway: 0.5, periods: [3.5, 8],
+      air: 0.028, low: 1500, high: 3200, drops: [3.6, 1.3], drop: 0.03, cuts: 1.8, cut: 0.024, iteration: 0.55,
+    },
+    // Along the best line: one long line over a quiet chord, both opening with the speed, and the orbs that pass.
+    // `out` is the last part of the way, in which it thins out; in the last `rest` seconds no orb is heard.
+    flight: {
+      seconds: 35, every: 0.5, attack: 3, out: 0.13, rest: 1.1, tail: 0.4,
+      hush: { to: 0.02, fade: 0.35, longest: 6, back: 1.2 }, // the bed, until the best move lands
+      line: { notes: [3 / 2, 2, 9 / 4, 3, 4], gain: 0.032, hold: 3.5, glide: 1.1, detune: 0.0016, pan: 0.5 },
+      chord: { notes: [3 / 4, 1, 3 / 2, 9 / 4], gain: 0.028, tilt: 0.4, dark: 420, octaves: 1.5, quiet: 0.5, pan: 0.8 },
+      light: { notes: [6, 9, 12], gain: 0.008, air: 0.014, low: 900, high: 2600 },
+      orb: { white: [3, 4, 9 / 2, 6], black: [3 / 2, 2, 9 / 4, 3], gain: 0.04, attack: 0.1, tail: 1, passes: 0.9, closest: 0.8 },
+    },
+    twin: { notes: [6, 9 / 2, 8], gain: 0.013, after: 0.3, attack: 0.05, tail: 0.7, closest: 2.5, calm: 2.5 },
   },
 
   training: {
@@ -214,6 +262,111 @@ export const TONE = {
       rate: [0.5, 140], grain: [0.06, 0.02], pitch: [0.2, 0.65], stray: 0.4, cutoff: 4500,
       air: [180, 1500], breath: [0, 0.06], wide: [0.15, 1],
     },
+    // The pieces go home as board.js lets them: each takes `way` seconds, or `part` of the whole if that is less.
+    home: { seconds: 2.8, pieces: 32, way: 1.1, part: 0.45, gain: 0.06, crowded: 0.35, pan: 0.35 },
+    // `far` and `near` are gains; `low` is the same touch an octave deeper, which only the near ones have.
+    // From `large` on (a strength) the touch opens into a pure `tone`, and the pieces around it ring along,
+    // the nearest first and the farthest `reach` seconds later.
+    move: {
+      notes: [1, 3 / 4], far: 0.05, near: 0.17, low: 0.2, glass: 0.012, pan: 0.5, large: 0.5,
+      tone: { note: 2, gain: 0.07, attack: 0.3, tail: 0.75 },
+      ring: { notes: [4, 9 / 2, 6, 8, 9, 12], count: 7, first: 0.09, reach: 0.5, gain: 0.011, attack: 0.03, tail: 0.32 },
+    },
+    // Before a large sound nearly everything is taken away, echo included.
+    vacuum: { seconds: 0.25, left: 0.01, close: 0.02, open: 0.0015 },
+    answer: { note: 3 / 2, gain: 0.1, glass: 3, tone: 0.016, tail: 1, x: 0.4 },
+    // Small felt touches: `pitch` 0..1 goes through these notes.
+    felts: { notes: [1 / 2, 3 / 4, 1, 3 / 2, 2, 9 / 4, 3, 4, 9 / 2, 6], decay: 0.11 },
+    // `close` is the last part of the way, in which the tones and the grains die away.
+    patter: {
+      seconds: 11, bank: 'felts', close: [0.25, 0.18],
+      notes: [[1 / 2, 1 / 2], [3 / 4, 3 / 4], [1, 1], [3 / 2, 3 / 2], [2, 2], [3, 3]],
+      tone: [0, 0.03], enter: [0.3, 0.6], attack: 2, bend: 1.5, tail: 0.08,
+      rate: [1.2, 120], grain: [0.12, 0.022], pitch: [0.15, 0.7], stray: 0.45, cutoff: 3000,
+      air: [220, 700], breath: [0, 0.03], wide: [0.35, 1],
+    },
+    // The tones lean on the neighbours of the chord that `stand` brings.
+    loose: {
+      seconds: 7.2, bank: 'locks', close: [0.03, 0],
+      notes: [[1 / 2, 9 / 16], [1, 9 / 8], [2, 9 / 4], [3, 10 / 3]],
+      tone: [0, 0.025], enter: [0.4, 0.7], attack: 1.5, bend: 2, tail: 0.05,
+      rate: [1, 130], grain: [0.13, 0.08], pitch: [0.2, 0.75], stray: 0.4, cutoff: 7000,
+      air: [260, 900], breath: [0, 0.04], wide: [0.5, 1],
+    },
+    stand: {
+      seconds: 5,
+      strings: [[1 / 4, 1], [1 / 2, 1], [3 / 4, 0.7], [1, 0.4], [3 / 2, 0.5]],
+      glass: [1, 3 / 2, 2, 3, 4, 9 / 2, 6],
+      gain: 0.2, bells: 0.06, impact: 0.22, latch: 0.12, bright: 1100, tail: 2.8,
+      hold: 0.48, fade: 0.08, // parts of the whole: until it is damped, and the time constant of that
+      // The field rings along, from the middle outwards; times are parts of the whole here too.
+      ring: { notes: [4, 6, 9 / 2, 8, 9, 6, 12, 9, 16, 12, 18], from: 0.25, to: 0.58, gain: 0.022, attack: 0.05, tail: 0.055 },
+    },
+    // Live, the birth is made in small parts with so many seconds between them, if it is at least `early` away.
+    slices: { apart: 0.03, early: 1 },
+    // The birth of the network: one piece of music over the timetable of forge.js, not a report of it. A chord
+    // that grows by one of the `voices` after the other and breathes with the activity; above it a few chosen
+    // events with room between them. No third before the sun, and no bass but at the turning points.
+    forge: {
+      voices: [2, 3, 3 / 2, 1, 9 / 4, 3 / 4, 4, 9 / 2, 6],
+      // `quiet` is what is left of the chord without any activity; each voice also has a slow swell of its own.
+      pad: {
+        every: 0.75, gain: 0.042, attack: 3.5, tilt: 0.45, quiet: 0.45, sway: 0.25, periods: [9, 17], detune: 0.0018,
+        pan: 0.75, dark: 350, octaves: 2.2,
+      },
+      // Seconds between two events: with no activity and with the most. What matters more is chosen first.
+      room: [1.7, 0.36],
+      smooth: 1.3, // seconds over which activity is taken together where forge.js does not tell it
+      // A touch, then a tone that opens out of it.
+      hit: { strong: 0.4, felt: 0.055, rate: 3 / 2, tone: 0.036, attack: 0.09, tail: 1.1, first: 1.5, snap: 1.6 },
+      // Round and soft, in the middle register; the melody goes by small steps through the notes.
+      drop: { notes: [1, 3 / 2, 2, 9 / 4, 3, 4], attack: 0.014, decay: 0.5, gain: 0.05, small: 0.5, pan: 0.7 },
+      // Light above each event: a thin overtone, and for one in `every` clear glass; hits and glass with a trace of air.
+      glint: { from: 6, tone: 0.016, attack: 0.03, tail: 0.9, every: 3, glass: 0.06, air: 0.045, low: 1900, high: 3400 },
+      // High harmonics of the chord and air, only from the activity `above` on.
+      light: {
+        notes: [6, 8, 9, 12, 16, 18, 24], gain: 0.02, periods: [7, 13], above: [0.36, 0.8], pan: 0.95,
+        air: 0.027, low: 2200, high: 3600,
+      },
+      hall: { above: 1300, gain: 1.6 }, // more of the highs into the echo
+      // Each reformation is one gesture: the strings lean on the neighbours of their notes, open, and settle.
+      gesture: {
+        part: 0.6, most: 7, top: 0.62,
+        notes: [[3 / 4, 5 / 6], [1, 9 / 8], [3 / 2, 5 / 3], [2, 9 / 4], [3, 10 / 3]], voices: 4,
+        gain: [0.026, 0.032], dark: 260, bright: [800, 1200], tail: 1.7,
+      },
+      settle: { notes: [3 / 4, 1, 3 / 2], gain: [0.035, 0.045], attack: 0.3, tail: 1.3 },
+      murmur: { notes: [3 / 4, 1, 3 / 2], gain: 0.02, every: 0.45, depth: 0.25, attack: 1.2, tail: 1, gap: 1.6, least: 4 },
+      // The rings turn: one tone that circles, fills up note by note and settles, with a few blooms in it.
+      rings: {
+        notes: [3 / 2, 2, 3], gain: 0.026, turns: 1.5, wide: 0.85, attack: 1, tail: 0.6,
+        blooms: [3, 9 / 2, 4, 6], bloom: 0.022, swell: 0.4, fade: 0.8,
+      },
+      mirror: { note: 3 / 2, images: [9 / 8, 2], gain: 0.028, pan: 0.85, tail: 1.2 },
+      thread: { from: 1, to: 3 / 2, gain: 0.026, answer: [3 / 2, 2] },
+      sun: {
+        vacuum: 0.55, quiet: 1.2,
+        strings: [[1 / 4, 1], [1 / 2, 1], [3 / 4, 0.7], [3 / 2, 0.5]], third: [5 / 2, 6 / 5], thirdGain: 0.3,
+        glass: [1, 3 / 2, 2, 3, 9 / 2, 6],
+        gain: 0.24, bells: 0.09, impact: 0.2, bright: 1500, tail: 2.8, room: 1.4,
+        back: { from: 0.1, to: 1.5, notes: [6, 3 / 2], gain: 0.02, tail: 0.5 }, // the light runs back, from the right
+      },
+    },
+    // High above the whole field: the chord stands still, only its voices go round, one behind the other.
+    above: {
+      seconds: 6, notes: [3 / 4, 1, 3 / 2, 2, 9 / 4, 3, 4], gain: 0.034, tilt: 0.45, attack: 2.4, tail: 2.6,
+      period: 15, wide: 0.95, behind: 0.3, // how much quieter a voice is at the far side of its round
+      dark: 380, bright: 950, over: 1.2, drop: 0.03, high: 3,
+    },
+    // Down into its middle: every voice sinks from its place at the side to the centre, past the neighbour of
+    // its last note, and grows; it ends where a morph() begins.
+    dive: {
+      seconds: 6, over: 1.4, tail: 0.5,
+      notes: [
+        [3 / 2, 5 / 6, 3 / 4], [2, 9 / 8, 1], [3, 5 / 3, 3 / 2], [4, 9 / 4, 2], [9 / 2, 5 / 2, 9 / 4],
+      ],
+      gain: 0.075, tilt: 0.35, far: 0.22, bend: 1.7, lean: 0.7, dark: 320, bright: 1250, wide: 1,
+    },
     today: {
       seconds: 5,
       notes: [[1 / 4, 1 / 2], [1 / 2, 1], [3 / 4, 3 / 2], [1, 2], [3 / 2, 3], [2, 4], [9 / 4, 9 / 2], [3, 6], [9 / 2, 9]],
@@ -235,6 +388,20 @@ export const TONE = {
     end: { gain: 0.095, glass: 0.06, tail: 2.6 },
   },
   reverb: { seconds: 4.6, decay: 4.2, delay: 0.022, onset: 0.03, bright: 5200, dark: 480, low: 110, wet: 0.16 },
+  // Six channels. Every sound keeps its place in the stereo mix; a part of it is taken from the front and
+  // given to the rear or the centre, so that a normal downmix is the stereo mix again. `rear` 0..1 is that part.
+  around: {
+    echo: { near: 0.1, far: 0.85, from: 0.1, to: 0.7 }, // early and late echo, and the seconds between
+    room: 0.5,
+    // How much of the sub's lowest tone the front gives up, and what the LFE gets (played 10 dB louder).
+    lfe: { less: 0.15, gain: 0.25 },
+    rear: {
+      opening: 0.22, game: 0.32, change: 0.2, end: 0.3, shimmer: 0.5, breath: 0.5, best: 0.3, twin: 0.3, chord: 0.35,
+      light: 0.55, ring: 0.35, field: 0.6, pad: 0.3, gesture: 0.25, murmur: 0.4, drop: 0.45, sun: 0.35, course: 0.3,
+    },
+    fold: 0.45, circle: 0.85, orb: { to: 0.85, seconds: 1.5 }, points: 0.8, dive: [0.25, 0.75, 0.35],
+    centre: { king: 0.5, move: 0.5, tone: 0.3, value: 0.3, sun: 0.5 },
+  },
   limiter: { threshold: -12, knee: 10, ratio: 5, attack: 0.004, release: 0.28, soft: 0.6, ceiling: 0.96 },
 };
 
@@ -377,6 +544,30 @@ const makePlucks = (rate, notes) =>
     return finish(out, rate);
   });
 
+/** For each note a small, short touch of felt. */
+const makeFelts = (rate, { notes, decay }) =>
+  notes.map((ratio, i) => {
+    const long = decay * ratio ** -0.3;
+    const out = new Float32Array(Math.ceil(6 * Math.max(long, 0.02) * rate));
+    addMode(out, rate, TONE.root * ratio, 1, long, 0.005);
+    addMode(out, rate, TONE.root * ratio * 0.5, 0.3, long, 0.007);
+    addMode(out, rate, TONE.root * ratio * 2.002, 0.22, 0.6 * long, 0.004);
+    const felt = makeFelt(rate, 0x6a3 + i);
+    for (let k = 0; k < Math.min(felt.length, out.length); k++) out[k] += 0.35 * felt[k];
+    return finish(out, rate);
+  });
+
+/** For each note a round, soft drop. */
+const makeDrops = (rate, { notes, attack, decay }) =>
+  notes.map((ratio) => {
+    const long = decay * ratio ** -0.35;
+    const out = new Float32Array(Math.ceil(6 * long * rate));
+    addMode(out, rate, TONE.root * ratio, 1, long, attack);
+    addMode(out, rate, TONE.root * ratio * 2, 0.1, 0.4 * long, attack);
+    addMode(out, rate, TONE.root * ratio * 1.03, 0.12, 0.045, attack);
+    return finish(out, rate);
+  });
+
 /** One buffer for each note: a grain of glass that rings on for a moment. */
 const makeSparks = (rate, { notes, decay }) =>
   notes.map((ratio) => {
@@ -502,6 +693,15 @@ function makeEcho(rate, seed) {
   return out;
 }
 
+/** The highest point of a wave of these sines: what the browser scales it down by. */
+function peakOf(partials) {
+  let peak = 0;
+  for (let i = 0; i < 4096; i++) {
+    peak = Math.max(peak, Math.abs(partials.reduce((sum, x, k) => sum + x * Math.sin((2 * Math.PI * (k + 1) * i) / 4096), 0)));
+  }
+  return peak;
+}
+
 /** Straight up to `soft`, then bending so that nothing passes the ceiling. */
 function softCurve() {
   const { soft, ceiling } = TONE.limiter;
@@ -582,11 +782,15 @@ function chordValues(nodes, before, id, shape) {
   return [now.map(spread), old.map(spread)];
 }
 
+// What takes its time in the scene Training and can be broken off.
+const COURSES = new Set(['dark', 'home', 'patter', 'loose', 'stand', 'forge', 'rise', 'today', 'fall', 'above', 'dive']);
+
 export class Sound {
   #live;
   #string;
   #glass;
   #bow;
+  #deep;
   #grains;
   #ticks;
   #clicks;
@@ -595,6 +799,10 @@ export class Sound {
   #impact;
   #air;
   #master;
+  #floor; // what is not the sub, without its lowest notes while that sounds
+  #subs = []; // { group, start, clear }
+  #isAround = false; // six channels
+  #space; // everything, echo included, on its way to the limiter
   #voices;
   #close; // like #voices, but nearly without echo
   #echo;
@@ -608,13 +816,17 @@ export class Sound {
   #openings = [];
   #tunes = []; // what sounds on in the scenes Search and Training
   #steps = [];
+  #shimmers = []; // the thousands of points of the scene Search, and the flight after them
   #courses = []; // the long movements of the scene Training
+  #making = null; // the rest of a course that is still being made: { parts, timer }
   #hushed = false; // the bed is held back by them
   #plucks = null;
   #cuts = null;
+  #felts = null;
+  #drops = null;
   #sparks = null;
   #lately = {}; // when a sound of each kind was last heard
-  #count = { try: 0, cut: 0, spark: 0, iteration: 0, best: 0, step: 0 };
+  #count = { twin: 0, move: 0, try: 0, cut: 0, spark: 0, iteration: 0, best: 0, step: 0 };
   #bestNotes = TONE.search.best.pairs[1]; // the notes of the best line
   #own = TONE.training.step.own;
   #tension = null;
@@ -622,7 +834,8 @@ export class Sound {
 
   /**
    * Live, create it (or resume the context) in a click: browsers keep a context
-   * silent until then.
+   * silent until then. In a context with six channels it plays in 5.1 (L R C LFE
+   * Ls Rs), else in stereo.
    */
   constructor(context) {
     this.context = context;
@@ -634,6 +847,7 @@ export class Sound {
     this.#string = wave(Array.from({ length: 20 }, (_, i) => (i + 1) ** -1.5));
     this.#glass = wave([1, 0.12, 0.05, 0.02]);
     this.#bow = wave([1, 0.32, 0.2, 0.1, 0.07, 0.04]);
+    this.#deep = wave(TONE.sub.wave);
     this.#grains = makeGrains(rate);
     this.#ticks = makeTicks(rate, TONE.morph.tick, 24, 0x6d1);
     this.#clicks = makeTicks(rate, TONE.morph.click, 16, 0x4e3);
@@ -642,36 +856,49 @@ export class Sound {
     this.#impact = this.#buffer(makeImpact(rate));
     this.#air = this.#buffer(makeAir(rate));
 
+    this.#isAround = context.destination.channelCount >= 6;
     const gain = (value) => this.#gain(value);
     this.#master = gain(TONE.master);
-    const rumble = this.#filter('highpass', 28, 0.7);
-    const limiter = context.createDynamicsCompressor();
-    for (const name of ['threshold', 'knee', 'ratio', 'attack', 'release']) {
-      limiter[name].value = TONE.limiter[name];
-    }
-    const soft = context.createWaveShaper();
-    soft.curve = softCurve();
+    this.#floor = this.#filter('highpass', TONE.sub.floor, 0.7);
     this.output = gain(1);
-    chain(this.#master, rumble, limiter, soft, this.output);
-
-    const convolver = context.createConvolver();
-    convolver.normalize = false;
-    convolver.buffer = this.#buffer(makeEcho(rate, 0x1d3b), makeEcho(rate, 0x7c95));
-    this.#echo = gain(1);
-    chain(this.#echo, convolver, gain(TONE.reverb.wet), this.#master);
-
+    this.#space = gain(1);
+    chain(this.#master, this.#floor, this.#space);
     this.#voices = gain(1);
-    this.#voices.connect(this.#master);
-    this.#voices.connect(this.#echo);
     this.#close = gain(1);
+    if (this.#isAround) {
+      for (const node of [this.#voices, this.#close, this.#master, this.#floor]) this.#discrete(node, 5);
+      this.#discrete(this.#space, 6);
+      this.#limitAround();
+    } else chain(this.#space, this.#limiter(), this.#softener(), this.output);
+
+    const echoes = [makeEcho(rate, 0x1d3b), makeEcho(rate, 0x7c95)];
+    this.#echo = gain(1);
+    chain(this.#echo, this.#convolver(echoes), gain(TONE.reverb.wet), this.#master);
+    if (this.#isAround) {
+      const { near, far, from, to } = TONE.around.echo;
+      const behind = echoes.map((echo) => echo.map((x, i) => Math.SQRT2 * mix(near, far, smoothstep(from, to, i / rate)) * x));
+      const wet = gain(TONE.reverb.wet);
+      chain(this.#echo, this.#convolver(behind), wet);
+      this.#toRear(wet, this.#master);
+    }
+
+    this.#voices.connect(this.#master);
+    this.#pair(this.#voices).connect(this.#echo);
     this.#close.connect(this.#master);
-    chain(this.#close, gain(TONE.morph.echo), this.#echo);
+    chain(this.#pair(this.#close), gain(TONE.morph.echo), this.#echo);
 
     this.#bedDuck = gain(1);
     this.#bedLevel = gain(0);
     this.#bedGate = gain(1);
-    chain(this.#bedDuck, this.#bedLevel, this.#bedGate, this.#master);
+    const thinner = this.#filter('lowshelf', TONE.bed.thin.below, 0);
+    thinner.gain.value = TONE.bed.thin.by;
+    chain(this.#bedDuck, thinner, this.#bedLevel, this.#bedGate, this.#master);
     chain(this.#bedGate, gain(TONE.bed.reverb), this.#echo);
+    if (this.#isAround) {
+      const behind = gain(Math.SQRT2 * TONE.around.room);
+      this.#bedGate.connect(behind);
+      this.#toRear(behind, this.#master);
+    }
   }
 
   /** The quiet room. Begins with the first call and never repeats; fades to `level`. */
@@ -695,6 +922,7 @@ export class Sound {
     const { last, limit } = TONE.pace;
     this.#moves = this.#makeRoom(this.#moves, start, Math.max(0.06, 0.45 * way), last, limit);
     const group = this.#group(this.#moves, start, mix(TONE.pace.level, 1, calm));
+    this.#behind(group, group.in, TONE.around.rear.game);
     this.#releaseTension(when(PHASE.ring1), 0.3 * way);
 
     const duck = this.#bedDuck.gain;
@@ -703,11 +931,11 @@ export class Sound {
     duck.setTargetAtTime(1, when(PHASE.score), 0.9);
 
     // While the network itself changes no piece has moved, and its ticks come first.
-    const morph = this.#morphs.at(-1);
+    const morph = this.#morphs.findLast(({ until }) => until !== undefined);
     const morphing = morph !== undefined && start < morph.until;
     const level = morphing ? TONE.morph.back : 1;
     if (!morphing) this.#touchBoard(group, nodes, before, start);
-    if (capture) this.#sample(group, this.#impact, start + 0.01, 1, TONE.impact.gain, group.out);
+    if (capture) this.#sample(group, this.#impact, start + 0.01, 1, TONE.impact.gain, group.in);
     this.#shimmer(group, { nodes, before, id, shape, way, when, calm, level });
     this.#chord(group, { now: chordValues(nodes, before, id, shape), way, when, calm });
 
@@ -724,7 +952,8 @@ export class Sound {
   /**
    * The opening, to the timetable of opening.js, from its second `fromSeconds`
    * on. The bed is held back until the score lights. `threads` is the number of
-   * stars of both wings.
+   * stars of both wings; with 0 the opening ends with the last piece, and the
+   * silence after it lasts until something else brings the bed back.
    */
   opening(startTime, fromSeconds = 0, { pieces = 32, threads = 2048 } = {}) {
     const gate = this.#bedGate.gain;
@@ -750,10 +979,14 @@ export class Sound {
       return group;
     });
 
-    gate.setTargetAtTime(1, clock.when(OPENING.score), TONE.opening.score.room);
-
+    this.#behind(open, open.in, TONE.around.rear.opening);
     this.#openBoard(open, close, clock);
     this.#openPieces(open, close, clock, pieces);
+    if (threads === 0) {
+      this.#hushed = true;
+      return;
+    }
+    gate.setTargetAtTime(1, clock.when(OPENING.score), TONE.opening.score.room);
     this.#openThreads(open, clock, threads);
     this.#openRings(close, clock);
     this.#openScore(open, clock.when(OPENING.score));
@@ -773,8 +1006,9 @@ export class Sound {
    * breath drawn in, a tick for every few stars from the board to the score, the
    * neurons of both rings (`deep` nets only), and one deep click as the whole
    * falls into place after `seconds`. The width of the new net sets its size.
+   * Without `bass` the click has no sub under it.
    */
-  morph(time, seconds, fromHidden, toHidden, deep = true) {
+  morph(time, seconds, fromHidden, toHidden, deep = true, bass = true) {
     const start = this.#at(time);
     const length = Math.max(0.1, seconds);
     const { widths, breath, latch } = TONE.morph;
@@ -782,6 +1016,7 @@ export class Sound {
     this.#leaveCourses(start, TONE.training.room.melt);
     this.#morphs = this.#makeRoom(this.#morphs, start, TONE.pace.cut, 0, 1);
     const group = this.#group(this.#morphs, start, 1, this.#close);
+    this.#behind(group, group.in, TONE.around.rear.change);
     group.until = start + length;
 
     this.#breathe(group, {
@@ -789,9 +1024,12 @@ export class Sound {
       from: breath.from, to: breath.to, gain: breath.gain, pan: 0, seed: 31,
     });
 
-    this.#scatter(group, this.#locks(length, size, deep), start, 1, group.out);
+    this.#scatter(group, this.#locks(length, size, deep), start, 1, group.in);
     const home = this.#buffer(...makeLatch(this.context.sampleRate, size));
-    this.#sample(group, home, start + length, 1, latch.gain, group.out);
+    this.#sample(group, home, start + length, 1, latch.gain, group.in);
+    if (!bass) return;
+    const { gain } = TONE.sub.morph;
+    this.#sub(this.#morphs, start + length, { ...TONE.sub.morph, gain: mix(...gain, size) });
   }
 
   /**
@@ -802,23 +1040,54 @@ export class Sound {
    *   iteration  the search runs outwards again, one deeper
    *   best       the best line changes; strength: from good for Black to good for White
    *   end        only that line is left
-   *   open       a node opens into the network within `seconds`
+   *   open       a node opens into the network within `seconds`; with `hush` nothing at all is heard after that,
+   *              until the best move lands
+   * and for the values, `near` 0..1 being how large it is in the picture:
+   *   unfold     at a new point the little network opens and folds up again within `seconds`
+   *   value      the point keeps its value; strength as for best
+   *   back       a value runs back from `x` to the root within `seconds`
+   *   shimmer    thousands of new points, for `seconds`, from `fromSeconds` on; `levels` [{ time, level 0..1 }] or a
+   *              function of the time says how many. Meanwhile no `try` is heard and few a `cut`; strength 0 ends it
+   *   flight     along the best line, for `seconds`, from `fromSeconds` on; `orbs` [{ time, x, white }] are the positions
+   *              that are passed, `levels` how fast it goes, told as for shimmer; strength 0 ends it
+   *   twin       a line reaches a position met before, which is at `to`
+   *   land       the best move lands on the board; the only bass of the scene. Can be called `ahead` seconds before
    * Lines and cuts that come too fast are thinned out here.
    */
-  search({ type, time, x = 0, strength = type === 'try' || type === 'cut' || type === 'best' ? 0.5 : 1, seconds }) {
-    const start = this.#at(time);
+  search({
+    type, time, x = 0, strength = ['try', 'cut', 'best', 'value'].includes(type) ? 0.5 : 1, seconds,
+    near = 1, to = 0, levels, orbs, fromSeconds = 0, ahead = 0, hush = false,
+  }) {
+    const start = this.#at(time + ahead);
+    if (ahead > 0) this.#empty(start);
     const at = clamp(x, -1, 1);
     const much = clamp(strength);
     const { fold, iteration } = TONE.search;
     this.#leaveCourses(start, TONE.training.room.melt);
-    if (type === 'fold' || type === 'open' || type === 'end') this.#count.iteration = 0;
+    if (type === 'fold' || type === 'open' || type === 'end') {
+      this.#count.iteration = 0;
+      this.#endShimmer(start, 0.4);
+    }
     if (type === 'fold' || type === 'open') {
-      this.#fold(start, Math.max(0.2, seconds ?? fold.seconds), at, much, type === 'open');
+      const length = Math.max(0.2, seconds ?? fold.seconds);
+      this.#fold(start, length, at, much, type === 'open');
+      if (hush) this.#silence(start, start + length);
     } else if (type === 'try') this.#tryLine(start, at, much);
     else if (type === 'cut') this.#cutBranch(start, at, much);
     else if (type === 'iteration') this.#deepen(start, Math.max(0.2, seconds ?? iteration.seconds), at, much);
     else if (type === 'best') this.#changeBest(start, at, much);
     else if (type === 'end') this.#settleSearch(start, much);
+    else if (type === 'unfold') this.#unfold(start, Math.max(0.3, seconds ?? 2), at, clamp(near));
+    else if (type === 'value') this.#keepValue(start, at, much, clamp(near));
+    else if (type === 'back') this.#runBack(start, Math.max(0.3, seconds ?? TONE.search.back.seconds), at, clamp(near));
+    else if (type === 'shimmer') this.#shimmerOn(start, much, seconds, Math.max(0, fromSeconds), levels);
+    else if (type === 'flight') this.#flyAlong(start, much, seconds, Math.max(0, fromSeconds), orbs, levels);
+    else if (type === 'twin') this.#meetTwin(start, at, clamp(to, -1, 1));
+    else if (type === 'land') {
+      this.#endShimmer(start, 0.4);
+      this.#unhush(start);
+      this.#landNear(start, at, 1);
+    }
     else throw new Error(`Unknown sound of the search: ${type}`);
   }
 
@@ -826,6 +1095,18 @@ export class Sound {
    * The scene Training. `strength` 0..1 is loudness throughout:
    *   dark    the network goes out star by star within `seconds`, and the bed with it
    *   spark   a position flies from `x` to the middle
+   *   home    the pieces of the board go home within `seconds`, ever faster; `pieces` is how many
+   *   move    a piece lands on the board; strength: how near it is, 1 fills the picture;
+   *           `ring` [{ distance, x }] are the pieces around it, which answer a large one
+   *   answer  the first move on the board beside it lands
+   *   patter  ever more boards within `seconds`; `touches` [{ at, x, strength }] are the first moves that land
+   *   loose   the boards, now points, fly to their places within `seconds`; `arrivals` [{ at, x }] are the first
+   *   stand   all of them have arrived and stand still; silence after `seconds`
+   *   forge   the birth of the network, all of it, sun included, to `moments`, in seconds from its beginning:
+   *           hits [{ time, star, strong 0..1, x }], latches [{ time }] (a figure stands), locks [{ time, x, ring }],
+   *           turns [{ time, size 0..1, x }], weaves [{ time }], mirror { from, to }, thread { from, snap }, sun, and
+   *           activity, a function of the time or a list [{ time, level }], 0..1. Few of the events are heard; whatever
+   *           is missing does no harm. `score` below 0 makes the last chord minor. In place of star, step, order, end
    *   rise    one game becomes all of them within `seconds`; silence after it
    *   star    the first star lights; the bed slowly returns
    *   step    a snapshot, at `progress` 0 (noise) to 1 (the network's own chord, from its last signal())
@@ -833,16 +1114,28 @@ export class Sound {
    *   end     the last snapshot stands
    *   today   as `rise`, faster and from more to far more
    *   fall    all of it falls into the middle within `seconds`; a morph() goes on from there
-   * dark, rise, today and fall can begin `fromSeconds` into their course; any of
-   * them with `strength` 0 breaks off whichever is running.
+   *   above   the view from high above, for `seconds`, slowly turning; `arrivals` [{ at, x }] are heard as soft drops
+   *   dive    from there down into the middle within `seconds`; a morph() goes on from there
+   * dark, patter, loose, forge, rise, today, fall, above and dive can begin `fromSeconds` into their
+   * course; any of them, home or stand with `strength` 0 breaks off whichever is
+   * running. `at` is in seconds from the beginning of the course.
+   *
+   * move, star and stand can be called `ahead` seconds before their moment (0.25
+   * or more): then there is a vacuum just before it.
    */
-  training({ type, time, x, strength = 1, progress = 0, seconds, fromSeconds = 0 }) {
-    const start = this.#at(time);
+  training({
+    type, time, x, strength = 1, progress = 0, seconds, fromSeconds = 0, ahead = 0,
+    pieces, touches, arrivals, ring, moments, score,
+  }) {
+    const start = this.#at(time + ahead);
+    if (ahead > 0 && strength > 0 && type !== 'forge') this.#empty(start);
     const much = clamp(strength);
     const { spark, order } = TONE.training;
-    if (type === 'dark' || type === 'rise' || type === 'today' || type === 'fall') {
-      this.#runCourse(type, start, much, seconds, fromSeconds);
-    } else if (type === 'spark') this.#flyIn(start, clamp(x ?? spark.from, -1, 1), much);
+    if (COURSES.has(type)) {
+      this.#runCourse(type, start, much, { seconds, fromSeconds, pieces, given: touches ?? arrivals, moments, score });
+    } else if (type === 'move') this.#landNear(start, clamp(x ?? 0, -1, 1), much, ring);
+    else if (type === 'answer') this.#landBeside(start, clamp(x ?? TONE.training.answer.x, -1, 1), much);
+    else if (type === 'spark') this.#flyIn(start, clamp(x ?? spark.from, -1, 1), much);
     else if (type === 'star') this.#lightStar(start, much);
     else if (type === 'step') this.#chordAt(start, clamp(progress), much);
     else if (type === 'order') this.#part(start, Math.max(0.2, seconds ?? order.seconds), much);
@@ -859,10 +1152,13 @@ export class Sound {
     this.#openings = this.#makeRoom(this.#openings, start, 1.2, 0, Infinity);
     this.#tunes = this.#makeRoom(this.#tunes, start, 1.2, 0, Infinity);
     this.#steps = this.#makeRoom(this.#steps, start, 1.2, 0, Infinity);
+    this.#stopMaking();
+    this.#endShimmer(start, 1.2);
     this.#courses = this.#makeRoom(this.#courses, start, 1.2, 0, Infinity);
     this.#releaseTension(start, 0.6);
     this.#bedLevel.gain.setTargetAtTime(0, start, 2.4);
     const group = this.#group(this.#endings, start, 1);
+    this.#behind(group, group.in, TONE.around.rear.end);
     const { gain, glass } = TONE.end;
     this.#strings(group, [[1 / 4, 0.8], [1 / 2, 1], [3 / 4, 0.6], [3 / 2, 0.35], [5 / 2, 0.2]], {
       start, turn: start + 0.4, full: start + 1.6, tail: 2.8, gain, dark: 150, bright: 700,
@@ -914,15 +1210,175 @@ export class Sound {
     return node;
   }
 
+  #convolver(echoes) {
+    const node = this.context.createConvolver();
+    node.normalize = false;
+    node.buffer = this.#buffer(...echoes);
+    return node;
+  }
+
+  #limiter() {
+    const node = this.context.createDynamicsCompressor();
+    for (const name of ['threshold', 'knee', 'ratio', 'attack', 'release']) node[name].value = TONE.limiter[name];
+    return node;
+  }
+
+  #softener() {
+    const node = this.context.createWaveShaper();
+    node.curve = softCurve();
+    return node;
+  }
+
+  // Six channels. Up to #space they travel side by side as [stereo left, stereo right, rear left, rear right,
+  // centre, lowest tone of the sub]; the first two are always the whole stereo mix.
+
+  /** Channels that are only numbered, not mixed into each other. */
+  #discrete(node, channels) {
+    node.channelCount = channels;
+    node.channelCountMode = 'explicit';
+    node.channelInterpretation = 'discrete';
+    return node;
+  }
+
+  /** Two channels, whatever comes in. */
+  #flat(value = 1) {
+    const node = this.#gain(value);
+    node.channelCount = 2;
+    node.channelCountMode = 'explicit';
+    return node;
+  }
+
+  /** The stereo mix of a node. */
+  #pair(node) {
+    if (!this.#isAround) return node;
+    const split = this.context.createChannelSplitter(2);
+    const merge = this.context.createChannelMerger(2);
+    node.connect(split);
+    split.connect(merge, 0, 0);
+    split.connect(merge, 1, 1);
+    return merge;
+  }
+
+  #toRear(stereo, target) {
+    const split = this.context.createChannelSplitter(2);
+    const merge = this.context.createChannelMerger(5);
+    chain(stereo, this.#flat(), split);
+    split.connect(merge, 0, 2);
+    split.connect(merge, 1, 3);
+    merge.connect(target);
+  }
+
+  /** The ways into a group: `in`, and what is taken from there to `back` and `middle`; the sub also has a `low`. */
+  #open(out, bus) {
+    const isSub = bus === this.#space;
+    this.#discrete(out, isSub ? 6 : 5);
+    const front = this.#flat();
+    front.connect(out);
+    if (isSub) {
+      const low = this.#gain(1);
+      const merge = this.context.createChannelMerger(6);
+      low.connect(merge, 0, 5);
+      merge.connect(out);
+      return { in: front, low };
+    }
+    const back = this.#flat();
+    this.#toRear(back, out);
+    const middle = this.#gain(1);
+    middle.channelCount = 1;
+    middle.channelCountMode = 'explicit';
+    const merge = this.context.createChannelMerger(5);
+    middle.connect(merge, 0, 4);
+    merge.connect(out);
+    return { in: front, back, middle };
+  }
+
+  /** Gives a part of a sound, a number or points [seconds, part], to the rear. */
+  #behind(group, node, part, clock, into = group.back) {
+    if (!this.#isAround) return;
+    const send = this.#flat(0);
+    if (typeof part === 'number') send.gain.value = Math.SQRT2 * part;
+    else this.#follow(send.gain, part.map(([seconds, x]) => [seconds, Math.SQRT2 * x]), clock);
+    chain(node, send, into);
+  }
+
+  /** Gives a part of what stands in the middle to the centre. */
+  #near(group, node, part) {
+    if (this.#isAround) chain(node, this.#gain(Math.SQRT2 * part), group.middle);
+  }
+
+  /** A way into a group for something that stands in the middle, near. */
+  #centred(group, part) {
+    if (!this.#isAround) return group.in;
+    const node = this.#flat();
+    node.connect(group.in);
+    this.#near(group, node, part);
+    return node;
+  }
+
+  /**
+   * The six channels out of what travelled side by side. Each has a limiter of its
+   * own, but all of them listen to the stereo mix: so they turn down together, and
+   * exactly as much as in stereo.
+   */
+  #limitAround() {
+    const { context } = this;
+    const { less, gain: low } = TONE.around.lfe;
+    const split = context.createChannelSplitter(6);
+    this.#space.connect(split);
+    const part = (node, output, value) => {
+      const gain = this.#gain(value);
+      node.connect(gain, output);
+      return gain;
+    };
+    const size = () => {
+      const node = context.createWaveShaper();
+      node.curve = Float32Array.of(1, 0, 1);
+      return node;
+    };
+    // The larger of |left| and |right|, at a quarter so that nothing leaves the curve.
+    const [left, right] = [size(), size()];
+    part(split, 0, 0.25).connect(left);
+    part(split, 1, 0.25).connect(right);
+    const apart = size();
+    left.connect(apart);
+    chain(right, this.#gain(-1), apart);
+    const loudest = this.#gain(2);
+    for (const node of [left, right, apart]) node.connect(loudest);
+
+    const half = Math.SQRT1_2;
+    const mixes = [
+      [[0, 1], [4, -half], [2, -half], [5, -less]],
+      [[1, 1], [4, -half], [3, -half], [5, -less]],
+      [[4, 1]],
+      [[5, low]],
+      [[2, 1]],
+      [[3, 1]],
+    ];
+    const all = context.createChannelMerger(6);
+    mixes.forEach((parts, channel) => {
+      // So quiet that the limiter does not hear it beside the stereo mix.
+      const quiet = this.#gain(1 / 8);
+      for (const [from, value] of parts) part(split, from, value).connect(quiet);
+      const both = context.createChannelMerger(2);
+      loudest.connect(both, 0, 0);
+      quiet.connect(both, 0, 1);
+      const limited = context.createChannelSplitter(2);
+      chain(both, this.#limiter(), limited);
+      chain(part(limited, 1, 8), this.#softener()).connect(all, 0, channel);
+    });
+    all.connect(this.output);
+  }
+
   /** Everything one event sounds with, behind one fader. */
   #group(list, start, level, bus = this.#voices) {
     const out = this.#gain(level);
     out.connect(bus);
+    const ways = this.#isAround ? this.#open(out, bus) : { in: out };
     const left = this.#panner(-0.65);
     const right = this.#panner(0.65);
-    left.connect(out);
-    right.connect(out);
-    const group = { out, left, right, level, start, end: start, sources: [], open: 0 };
+    left.connect(ways.in);
+    right.connect(ways.in);
+    const group = { out, ...ways, left, right, level, start, end: start, sources: [], open: 0 };
     list.push(group);
     return group;
   }
@@ -948,7 +1404,80 @@ export class Sound {
         playing.source.stop(group.end);
       }
     });
-    return alive;
+    if (alive.some((group) => this.#subs.some((voice) => voice.group === group))) this.#clearFloor(time);
+    // What ends before `time` may still have to be stopped until then.
+    return list.filter(({ end }) => end > this.#at(0));
+  }
+
+  /** The lowest voice, struck: a body under a touch, or under a chord. */
+  #sub(list, start, { ratio, gain, attack, tail }) {
+    return this.#sink(list, start, start + attack + 3 * tail, ratio, (source, level) =>
+      envelope(level.gain, start, start + attack, gain, tail));
+  }
+
+  /** The same from `clock`'s beginning on, sinking and growing over `length` seconds. */
+  #subSwell(list, start, length, clock, { from, to, gain, bend, tail }) {
+    const grid = Array.from({ length: 28 }, (_, i) => (length * i) / 28);
+    return this.#sink(list, start, clock.when(length + 2 * tail), from, (source, level) => {
+      this.#follow(source.frequency, ease([0, length], TONE.root * from, TONE.root * to, true), clock);
+      const grown = grid.map((time) => [time, gain * (time / length) ** bend]);
+      this.#follow(level.gain, [...grown, ...fall(length, gain, tail)], clock);
+      return clock.when(length + SILENT * tail);
+    });
+  }
+
+  /** Only one at a time: a new one takes over from the old. `shape` sets pitch and level and returns the end. */
+  #sink(list, start, clear, ratio, shape) {
+    const { over } = TONE.sub;
+    const group = this.#group(list, start, 1, this.#space);
+    const source = this.#oscillator(this.#deep, TONE.root * ratio);
+    const level = this.#gain(0);
+    const end = shape(source, level);
+    chain(source, level, group.in);
+    this.#play(group, source, start, end);
+    if (this.#isAround) {
+      // Its lowest tone alone, exactly in step.
+      const lowest = this.context.createOscillator();
+      lowest.frequency.value = TONE.root * ratio;
+      const same = this.#gain(0);
+      shape(lowest, same);
+      chain(lowest, same, this.#gain(1 / peakOf(TONE.sub.wave)), group.low);
+      this.#play(group, lowest, start, end);
+    }
+    const stop = (voice, time) => {
+      voice.group.out.gain.setTargetAtTime(0, time, over);
+      voice.group.end = Math.min(voice.group.end, time + SILENT * over);
+      voice.clear = Math.min(voice.clear, time);
+      for (const playing of voice.group.sources) playing.source.stop(voice.group.end);
+    };
+    const own = { group, start, clear };
+    this.#subs = this.#subs.filter((voice) => voice.group.end > this.#at(0));
+    for (const voice of this.#subs) {
+      if (voice.group.end <= voice.start) continue; // broken off before it began
+      if (voice.start <= start && voice.group.end > start) stop(voice, start);
+      else if (voice.start > start && voice.start < end) stop(own, voice.start);
+    }
+    this.#subs.push(own);
+    this.#clearFloor(start);
+    return group;
+  }
+
+  /** From `time` on: wherever a sub sounds, everything else stays above it. */
+  #clearFloor(time) {
+    const { clear, floor, open } = TONE.sub;
+    const { frequency } = this.#floor;
+    frequency.cancelScheduledValues(time);
+    let until = -Infinity;
+    const spans = this.#subs
+      .map(({ group, start, clear: away }) => ({ from: Math.max(start, time), to: Math.min(away, group.end) }))
+      .filter(({ from, to }) => to > from)
+      .sort((a, b) => a.from - b.from);
+    if (!spans.length) frequency.setTargetAtTime(floor, time, open);
+    spans.forEach(({ from, to }, i) => {
+      if (from > until) frequency.setTargetAtTime(clear, from, 0.01);
+      until = Math.max(until, to);
+      if ((spans[i + 1]?.from ?? Infinity) > until) frequency.setTargetAtTime(floor, until, open);
+    });
   }
 
   /** Starts a source and stops it at `end`; the last one to finish frees the group. */
@@ -984,7 +1513,7 @@ export class Sound {
   }
 
   #arpeggio(group, notes, { start, step, attack, tail, gain }) {
-    const sides = [group.out, group.left, group.right];
+    const sides = [group.in, group.left, group.right];
     notes.forEach((ratio, i) => {
       this.#tone(group, ratio, {
         start: start + i * step,
@@ -1004,7 +1533,7 @@ export class Sound {
     filter.frequency.setTargetAtTime(dark, full + 0.4 * tail, tail);
     const level = this.#gain(0);
     const end = envelope(level.gain, start, full, gain, tail);
-    chain(filter, level, group.out);
+    chain(filter, level, group.in);
     const total = voices.reduce((sum, voice) => sum + voice[1], 0);
     for (const [ratio, amount, from = ratio] of voices) {
       if (amount < 0.02) continue;
@@ -1024,7 +1553,7 @@ export class Sound {
     filter.frequency.exponentialRampToValueAtTime(to, top);
     const level = this.#gain(0);
     const end = envelope(level.gain, start, top, gain, tail);
-    chain(source, filter, level, this.#panner(pan), group.out);
+    chain(source, filter, level, this.#panner(pan), group.in);
     this.#play(group, source, start, end, hash(seed, 41) * this.#air.duration);
   }
 
@@ -1058,7 +1587,7 @@ export class Sound {
     if (!sparks.length) return;
     const hits = sparks.map(({ at, note, pan, gain }) => ({ at, sound: pick(this.#grains, note), pan, gain }));
     const filter = this.#filter('lowpass', cutoff, 0.5);
-    filter.connect(group.out);
+    filter.connect(group.in);
     this.#scatter(group, hits, start, level * TONE.grain.gain, filter);
   }
 
@@ -1077,7 +1606,7 @@ export class Sound {
   }
 
   /** One drawn-out tone; `pitch` (ratios), `level` and `pan` are points [seconds, value]. */
-  #line(group, clock, wave, { pitch, level, pan }) {
+  #line(group, clock, wave, { pitch, level, pan, into = group.in, behind = 0, behindInto }) {
     const last = level.at(-1)[0];
     if (last <= clock.from) return;
     const source = this.#oscillator(wave, TONE.root);
@@ -1086,7 +1615,8 @@ export class Sound {
     this.#follow(source.frequency, pitch.map(([seconds, ratio]) => [seconds, TONE.root * ratio]), clock);
     this.#follow(gain.gain, level, clock);
     this.#follow(place.pan, pan, clock);
-    chain(source, gain, place, group.out);
+    chain(source, gain, place, into);
+    if (behind) this.#behind(group, place, behind, clock, behindInto);
     this.#play(group, source, clock.when(level[0][0]), clock.when(last));
   }
 
@@ -1096,16 +1626,23 @@ export class Sound {
     if (!ahead.length) return;
     const first = ahead.reduce((least, { at }) => Math.min(least, at), Infinity);
     const filter = this.#filter('lowpass', cutoff, 0.5);
-    filter.connect(group.out);
-    this.#scatter(group, ahead.map((hit) => ({ ...hit, at: hit.at - first })), clock.when(first), 1, filter);
+    filter.connect(group.in);
+    const from = clock.when(first);
+    this.#scatter(group, ahead.map((hit) => ({ ...hit, at: hit.at - first })), from, 1, filter);
+    if (!this.#isAround || !ahead.some(({ rear }) => rear)) return;
+    const behind = this.#filter('lowpass', cutoff, 0.5);
+    behind.connect(group.back);
+    const moved = ahead.map((hit) => ({ ...hit, at: hit.at - first, gain: Math.SQRT2 * (hit.rear ?? 0) * hit.gain }));
+    this.#scatter(group, moved, from, 1, behind);
   }
 
   /** A sample at `seconds` of the clock, unless that is past. */
-  #strike(group, clock, seconds, buffer, { rate, gain, pan, destination = group.out }) {
-    if (seconds < clock.from) return;
+  #strike(group, clock, seconds, buffer, { rate, gain, pan, destination = group.in }) {
+    if (seconds < clock.from) return null;
     const place = this.#panner(pan);
     place.connect(destination);
     this.#sample(group, buffer, clock.when(seconds), rate, gain, place);
+    return place;
   }
 
   // The parts of the opening
@@ -1154,7 +1691,7 @@ export class Sound {
     const rush = [];
     const finale = pieceTime(n - 1, n);
     const damper = this.#gain(1);
-    damper.connect(close.out);
+    damper.connect(close.in);
     this.#follow(damper.gain, fall(finale.start + finale.seconds + 0.15, 1, felt.damp), clock);
     let before = OPENING.first[0];
     for (let k = 0; k < n; k++) {
@@ -1173,12 +1710,18 @@ export class Sound {
         });
       }
       const closed = start + seconds;
-      this.#strike(k ? close : open, clock, closed, this.#felt, {
-        destination: k ? damper : open.out,
+      const touched = this.#strike(k ? close : open, clock, closed, this.#felt, {
+        destination: k ? damper : open.in,
         rate: k ? mix(0.99, 1.01, hash(k, 66)) : 1,
         gain: k ? felt.others * Math.sqrt(clamp((closed - before) / felt.crowded, 0.1)) : felt.gain,
         pan: place,
       });
+      if (k === 0 && touched) this.#near(open, touched, TONE.around.centre.king);
+      if (closed >= clock.from) {
+        const { king, pieces: { gain: less, apart } } = TONE.sub;
+        const loud = k ? less * smoothstep(...apart, closed - before) : king.gain;
+        if (loud > 0) this.#sub(this.#openings, clock.when(closed), { ...king, gain: loud });
+      }
       before = closed;
     }
     this.#strew(open, clock, alone, cutoff);
@@ -1266,7 +1809,7 @@ export class Sound {
   /** The score lights: the bass enters for the first time and the chord finds its third. */
   #openScore(open, start) {
     const { strings, glass, gain, bells, impact, bright, tail, sparks } = TONE.opening.score;
-    this.#sample(open, this.#impact, start, 0.8, impact, open.out);
+    this.#sample(open, this.#impact, start, 0.8, impact, open.in);
     this.#strings(open, strings, { start, turn: start + 0.1, full: start + 1.1, tail, gain, dark: 160, bright });
     this.#arpeggio(open, glass, { start: start + 0.05, step: 0.09, attack: 0.35, tail, gain: bells });
     const cloud = Array.from({ length: sparks }, (_, i) => {
@@ -1310,14 +1853,15 @@ export class Sound {
   }
 
   /** A single short sound at `pan`, or on its way to `to`. */
-  #ping(bus, start, buffer, { rate = 1, gain, pan, to = pan, flight = 0 }) {
+  #ping(bus, start, buffer, { rate = 1, gain, pan, to = pan, flight = 0, centre = 0 }) {
     const group = this.#group([], start, 1, bus);
     const place = this.#panner(pan);
     if (flight > 0) {
       place.pan.setValueAtTime(clamp(pan, -1, 1), start);
       place.pan.linearRampToValueAtTime(to, start + flight);
     }
-    place.connect(group.out);
+    place.connect(group.in);
+    if (centre) this.#near(group, place, centre);
     this.#sample(group, buffer, start, rate, gain, place);
   }
 
@@ -1331,6 +1875,7 @@ export class Sound {
     const group = this.#group(this.#tunes, start, mix(0.6, 1, strength));
     const clock = { from: 0, when: (seconds) => start + seconds };
     const span = opens ? [0.05 * length, 0.9 * length] : [0.1 * length, 0.95 * length];
+    this.#behind(group, group.in, ease(span, ...(opens ? [0, TONE.around.fold] : [TONE.around.fold, 0])), clock);
     const way = (wide, narrow, pitch) => ease(span, ...(opens ? [narrow, wide] : [wide, narrow]), pitch);
 
     notes.forEach((ratio, i) => {
@@ -1352,7 +1897,7 @@ export class Sound {
       pan: [[0, x]],
     });
     const place = this.#panner(x);
-    place.connect(group.out);
+    place.connect(group.in);
     this.#sample(group, this.#touch, start + (opens ? 0 : length), 1, bell, place);
     this.#breathe(group, {
       start, top: start + 0.75 * length, tail: opens ? 0.3 * length : 0.06 * length,
@@ -1373,13 +1918,13 @@ export class Sound {
 
   /** A line shoots out: a plucked hair, higher the further from the root. */
   #tryLine(start, x, strength) {
+    if (this.#isShimmering(start)) return;
     const { notes, gain, stray } = TONE.search.try;
     const level = this.#thin('try', start, TONE.search.try);
     if (!level) return;
     const n = this.#count.try++;
-    this.#plucks ??= makePlucks(this.context.sampleRate, notes).map((data) => this.#buffer(data));
     const note = Math.round(strength * (notes.length - 1) + stray * (hash(n, 101) - 0.5));
-    this.#ping(this.#close, start, this.#plucks[clamp(note, 0, notes.length - 1)], {
+    this.#ping(this.#close, start, this.#pluckBank()[clamp(note, 0, notes.length - 1)], {
       gain: gain * level * mix(0.7, 1, hash(n, 102)),
       pan: 0.85 * x,
     });
@@ -1387,7 +1932,13 @@ export class Sound {
 
   /** A branch closes: a tick, lower and louder for a larger `strength`. */
   #cutBranch(start, x, strength) {
-    const { cut } = TONE.search;
+    const { cut, shimmer } = TONE.search;
+    if (this.#isShimmering(start)) {
+      if (!this.#thin('cut', start, { closest: shimmer.cuts, calm: shimmer.cuts })) return;
+      const drops = this.#dropBank();
+      this.#ping(this.#voices, start, drops[strength > 0.5 ? 0 : 1], { gain: shimmer.cut, pan: 0.7 * x });
+      return;
+    }
     const level = this.#thin('cut', start, cut);
     if (!level) return;
     const n = this.#count.cut++;
@@ -1403,7 +1954,9 @@ export class Sound {
     const { gain, low, high, rise, most, notes, tone } = TONE.search.iteration;
     const n = this.#count.iteration++;
     this.#tunes = this.#makeRoom(this.#tunes, start, 0.3 * length, 0.3, 3);
-    const group = this.#group(this.#tunes, start, mix(0.5, 1, strength));
+    const quieter = this.#isShimmering(start) ? TONE.search.shimmer.iteration : 1;
+    const group = this.#group(this.#tunes, start, quieter * mix(0.5, 1, strength));
+    this.#behind(group, group.in, TONE.around.rear.breath);
     const up = 2 ** Math.min(most, rise * n);
     for (const side of [-1, 1]) {
       this.#breathe(group, {
@@ -1412,7 +1965,7 @@ export class Sound {
       });
     }
     this.#tone(group, notes[Math.min(n, notes.length - 1)], {
-      start, attack: 0.4 * length, gain: tone, tail: 0.25 * length, destination: group.out,
+      start, attack: 0.4 * length, gain: tone, tail: 0.25 * length, destination: group.in,
     });
   }
 
@@ -1439,16 +1992,258 @@ export class Sound {
     bed.setTargetAtTime(duck, start, 0.2);
     bed.setTargetAtTime(1, start + hold, 1.5);
     const group = this.#group(this.#tunes, start, mix(0.6, 1, strength));
+    this.#behind(group, group.in, TONE.around.rear.best);
     const [low, high] = this.#bestNotes;
-    this.#strings(group, [[1 / 4, 0.6], [1 / 2, 1], [3 / 4, 0.6], [low / 2, 0.4], [5 / 2, 0.15]], {
+    this.#strings(group, [[3 / 4, 1], [1, 0.7], [low, 0.5], [5 / 2, 0.15]], {
       start: start + 0.3, turn: start + 0.5, full: start + 1.6, tail, gain, dark: 160, bright,
     });
     this.#arpeggio(group, [low, high, third], { start: start + 0.45, step: 0.24, attack: 0.12, tail, gain: glass });
   }
 
+  /** The little network at a new point: out of one note and back into it. */
+  #unfold(start, length, x, near) {
+    const { note, notes, gain, open, wide, air, low, high } = TONE.search.unfold;
+    const group = this.#group([], start, mix(0.35, 1, near));
+    const clock = { from: 0, when: (seconds) => start + seconds };
+    const [opened, folded] = [open * length, 0.95 * length];
+    notes.forEach((ratio, i) => {
+      const loud = gain * ratio ** -0.35;
+      const side = clamp(x + (i & 1 ? 1 : -1) * wide * mix(0.4, 1, i / notes.length), -1, 1);
+      this.#line(group, clock, this.#glass, {
+        pitch: [...ease([0, opened], note, ratio, true), ...ease([opened + 0.02, folded], ratio, note, true)],
+        level: [...ease([0, opened], 0, loud), ...fall(folded, 0.5 * loud, 0.08)],
+        pan: [...ease([0, opened], x, side), ...ease([opened + 0.02, folded], side, x)],
+      });
+    });
+    this.#wind(group, clock, {
+      note: [...ease([0, opened], low, high, true), ...ease([opened + 0.02, folded], high, low, true)],
+      level: [...ease([0, opened], 0, air), ...ease([opened + 0.02, folded], air, 0)],
+      pan: [[0, x]],
+      seed: Math.round(100 * near) + 401,
+    });
+  }
+
+  /** What the network says there stays with the point. */
+  #keepValue(start, x, strength, near) {
+    const { notes, thirds, felt, rate, tone, third, attack, tail, far } = TONE.search.value;
+    const group = this.#group([], start, mix(far, 1, near));
+    const clock = { from: 0, when: (seconds) => start + seconds };
+    const note = notes[Math.min(notes.length - 1, Math.floor(strength * notes.length))];
+    const place = this.#panner(0.7 * x);
+    place.connect(group.in);
+    this.#near(group, place, TONE.around.centre.value * (1 - Math.abs(x)));
+    this.#strike(group, clock, 0, this.#felt, { rate, gain: felt, pan: 0.7 * x });
+    this.#tone(group, note, { start: start + 0.02, attack, gain: tone, tail, destination: place });
+    // The clearer the value, the clearer its colour.
+    const sure = Math.abs(2 * strength - 1) ** 0.6;
+    this.#tone(group, thirds[strength < 0.5 ? 0 : 1], {
+      start: start + 0.1, attack: 2 * attack, gain: third * sure, tail, destination: group.in,
+    });
+    const light = { ratio: note, loud: 1, pan: 0.7 * x, isGlass: near > 0.4, airy: true, seed: Math.round(50 * strength) };
+    this.#glint({ group, clock }, 0, light);
+  }
+
+  /** From the point along the branches to the root: a falling breath that comes to rest. */
+  #runBack(start, length, x, near) {
+    const { from, to, gain, air, high, low, home, rest, tail } = TONE.search.back;
+    const group = this.#group([], start, mix(0.35, 1, near));
+    const clock = { from: 0, when: (seconds) => start + seconds };
+    const pan = ease([0, length], 0.9 * x, 0);
+    const swell = (loud) => [...ease([0, 0.4 * length], 0, loud), ...ease([0.42 * length, length], loud, 0)];
+    this.#line(group, clock, this.#glass, { pitch: ease([0, length], from, to, true), level: swell(gain), pan });
+    const seed = Math.round(100 * near) + 411;
+    this.#wind(group, clock, { note: ease([0, length], high, low, true), level: swell(air), pan, seed });
+    this.#tone(group, home, { start: start + 0.8 * length, attack: 0.25, gain: rest, tail, destination: group.in });
+  }
+
+  /** For all the points nobody can hear one by one. */
+  #shimmerOn(start, strength, seconds, from, levels) {
+    const { shimmer } = TONE.search;
+    this.#endShimmer(start, shimmer.stop);
+    const length = Math.max(1, seconds ?? shimmer.seconds);
+    if (strength === 0 || from >= length) return;
+    const clock = { from, when: (at) => start + Math.max(0, at - from) };
+    const group = this.#group(this.#shimmers, start, mix(0.5, 1, strength));
+    group.until = clock.when(length);
+    this.#behind(group, group.in, TONE.around.rear.shimmer);
+    if (from > 0) {
+      group.out.gain.setValueAtTime(0, start);
+      group.out.gain.setTargetAtTime(group.level, start, 0.3);
+    }
+    const tells = typeof levels === 'function' || levels?.length;
+    const many = tells
+      ? this.#breathing(levels, [{ time: 0 }], length)
+      : (time) => 0.35 + 0.65 * smoothstep(0, 0.5 * length, time);
+    const grid = Array.from({ length: Math.ceil(length / shimmer.every) }, (_, i) => i * shimmer.every);
+    const full = grid.map((time) => smoothstep(0, shimmer.attack, time) * mix(shimmer.quiet, 1, many(time)));
+    const { notes, gain, tilt, sway, periods, pan, air, low, high, tail, drops, drop } = shimmer;
+    notes.forEach((ratio, i) => {
+      const period = mix(...periods, hash(i, 421));
+      const loud = gain * ratio ** -tilt;
+      const turn = (time) => 0.5 + 0.5 * Math.sin(2 * Math.PI * (time / period + hash(i, 422)));
+      const level = (time, k) => loud * full[k] * (1 - sway * turn(time));
+      this.#line(group, clock, this.#glass, {
+        pitch: [[0, ratio * (1 + 0.002 * (hash(i, 423) - 0.5))]],
+        level: [...grid.map((time, k) => [time, level(time, k)]), ...fall(length, level(length, grid.length - 1), tail)],
+        pan: [[0, pan * (i & 1 ? 1 : -1) * mix(0.3, 1, hash(i, 424))]],
+      });
+    });
+    for (const side of [-1, 1]) {
+      this.#wind(group, clock, {
+        note: grid.map((time, k) => [time, mix(low, high, full[k])]),
+        level: [...grid.map((time, k) => [time, air * full[k]]), [length + tail, 0]],
+        pan: [[0, 0.8 * side]],
+        seed: 425 + side,
+      });
+    }
+    const bank = this.#dropBank();
+    for (let time = drops[0] / 2, i = 0; time < length - 0.5; i++) {
+      if (time >= from) {
+        const n = 1 + Math.floor((bank.length - 1) * hash(i, 431));
+        const place = 1.7 * hash(i, 432) - 0.85;
+        this.#strike(group, clock, time, bank[n], { rate: 1, gain: drop, pan: place });
+        const isGlass = i % 3 === Math.floor(3 * hash(Math.floor(i / 3), 433));
+        const ratio = TONE.training.forge.drop.notes[n];
+        this.#glint({ group, clock }, time, { ratio, loud: 0.7, pan: place, isGlass, airy: false, seed: i });
+      }
+      time += mix(...drops, many(time)) * mix(0.8, 1.2, hash(i, 434));
+    }
+  }
+
+  /** Along the best line: calm, and never a climax. */
+  #flyAlong(start, strength, seconds, from, orbs = [], levels) {
+    const { every, attack, out, rest, tail, hush, line, chord, light, orb, seconds: usual } = TONE.search.flight;
+    this.#endShimmer(start, from > 0 ? TONE.search.shimmer.stop : 0.8);
+    const length = Math.max(2, seconds ?? usual);
+    if (strength === 0 || from >= length) return;
+    const clock = { from, when: (at) => start + Math.max(0, at - from) };
+    const group = this.#group(this.#shimmers, start, mix(0.5, 1, strength));
+    Object.assign(group, { until: clock.when(length), flies: true });
+    const bed = this.#bedDuck.gain;
+    bed.cancelScheduledValues(start);
+    bed.setTargetAtTime(1, start, hush.back);
+    bed.setTargetAtTime(hush.to, clock.when(length - rest), hush.fade);
+    bed.setTargetAtTime(1, clock.when(length) + hush.longest, hush.back);
+    if (from > 0) {
+      group.out.gain.setValueAtTime(0, start);
+      group.out.gain.setTargetAtTime(group.level, start, 0.3);
+    }
+    const told = typeof levels === 'function' || levels?.length ? this.#breathing(levels, [{ time: 0 }], length) : null;
+    // Its fastest moment counts as full speed, however fast that is.
+    const fastest = told ? Math.max(0.05, ...Array.from({ length: Math.ceil(length) }, (_, i) => told(i))) : 1;
+    const speed = told
+      ? (time) => told(time) / fastest
+      : (time) => smoothstep(0, 0.45 * length, time) * (1 - smoothstep(0.7 * length, length, time));
+    const there = (time) => smoothstep(0, attack, time) * (1 - smoothstep((1 - out) * length, length, time));
+    const grid = Array.from({ length: Math.ceil(length / every) }, (_, i) => i * every);
+    const swell = (loud) => [...grid.map((time) => [time, loud(time) * there(time)]), [length + tail, 0]];
+
+    // The line stays on each note for a while, and goes over to the next as softly as a voice.
+    const { notes, hold, glide } = line;
+    const noteAt = (time) => notes[Math.round(speed(time + hold / 2) * (notes.length - 1))];
+    const pitch = [[0, noteAt(0)]];
+    for (let time = hold; time < length; time += hold) {
+      pitch.push(...ease([time, time + glide], noteAt(time - hold), noteAt(time), true));
+    }
+    for (const side of [-1, 1]) {
+      this.#line(group, clock, this.#bow, {
+        pitch: pitch.map(([time, ratio]) => [time, ratio * (1 + side * line.detune)]),
+        level: swell((time) => line.gain * (side > 0 ? 1 : 0.45) * mix(0.6, 1, speed(time))),
+        pan: [[0, side * line.pan]],
+      });
+    }
+
+    const filter = this.#filter('lowpass', chord.dark, 0.4);
+    filter.connect(group.in);
+    const { rear, orb: passing } = TONE.around;
+    this.#behind(group, filter, rear.chord);
+    this.#follow(filter.frequency, grid.map((time) => [time, chord.dark * 2 ** (chord.octaves * speed(time))]), clock);
+    chord.notes.forEach((ratio, i) => {
+      this.#line(group, clock, ratio < 2 ? this.#string : this.#bow, {
+        pitch: [[0, ratio * (1 + 0.002 * (hash(i, 441) - 0.5))]],
+        level: swell((time) => chord.gain * ratio ** -chord.tilt * mix(chord.quiet, 1, speed(time))),
+        pan: [[0, chord.pan * (i & 1 ? 1 : -1) * mix(0.3, 1, i / chord.notes.length)]],
+        into: filter,
+      });
+    });
+    light.notes.forEach((ratio, i) => {
+      const sway = (time) => 0.6 + 0.4 * Math.sin(2 * Math.PI * (time / (6 + 2 * i) + hash(i, 442)));
+      this.#line(group, clock, this.#glass, {
+        pitch: [[0, ratio]],
+        level: swell((time) => light.gain * speed(time) * sway(time)),
+        pan: [[0, 0.9 * (i & 1 ? 1 : -1)]],
+        behind: rear.light,
+      });
+    });
+    this.#wind(group, clock, {
+      note: grid.map((time) => [time, mix(light.low, light.high, speed(time))]),
+      level: swell((time) => light.air * speed(time)), pan: [[0, 0]], seed: 443, behind: rear.light,
+    });
+
+    let before = -Infinity;
+    [...orbs].sort((a, b) => a.time - b.time).forEach(({ time, x = 0, white = true }, i) => {
+      if (time < from || time > length - rest || time - before < orb.closest) return;
+      before = time;
+      const own = white ? orb.white : orb.black;
+      const ratio = own[Math.floor(own.length * hash(i, 444))];
+      const place = this.#panner(0);
+      place.connect(group.in);
+      this.#follow(place.pan, ease([time, time + orb.passes], 0.25 * x, clamp(x, -0.95, 0.95)), clock);
+      this.#behind(group, place, ease([time, time + passing.seconds], 0, passing.to), clock);
+      const loud = orb.gain * mix(0.5, 1, there(time));
+      this.#tone(group, ratio, { start: clock.when(time), attack: orb.attack, gain: loud, tail: orb.tail, destination: place });
+      if (white) this.#glint({ group, clock }, time, { ratio, loud: 0.9, pan: 0.5 * x, isGlass: false, airy: false, seed: i });
+    });
+  }
+
+  /** The bed goes at `start` and everything else at `end`, echo included. If no best move follows, both return by themselves. */
+  #silence(start, end) {
+    const { to, fade, longest, back } = TONE.search.flight.hush;
+    const { left, close } = TONE.training.vacuum;
+    const bed = this.#bedDuck.gain;
+    bed.cancelScheduledValues(start);
+    bed.setTargetAtTime(to, start, fade);
+    bed.setTargetAtTime(1, end + longest, back);
+    this.#space.gain.setTargetAtTime(left, end, close);
+    this.#space.gain.setTargetAtTime(1, end + longest, fade);
+  }
+
+  /** The bed comes back after the silence at the end of the flight. */
+  #unhush(start) {
+    const { gain } = this.#bedDuck;
+    gain.cancelScheduledValues(start);
+    gain.setTargetAtTime(1, start, TONE.search.flight.hush.back);
+  }
+
+  #isShimmering(time) {
+    return this.#shimmers.some(({ until, flies }) => !flies && until > time);
+  }
+
+  #endShimmer(start, fade) {
+    this.#makeRoom(this.#shimmers, start, fade, 0, Infinity);
+    if (this.#shimmers.some(({ flies }) => flies)) this.#unhush(start);
+    this.#shimmers = [];
+  }
+
+  /** The same note twice: at the end of the line, and where the position was first met. */
+  #meetTwin(start, x, to) {
+    const { notes, gain, after, attack, tail, closest, calm } = TONE.search.twin;
+    if (!this.#thin('twin', start, { closest, calm })) return;
+    const note = notes[this.#count.twin++ % notes.length];
+    const group = this.#group([], start, 1);
+    this.#behind(group, group.in, TONE.around.rear.twin);
+    [x, to].forEach((side, i) => {
+      const place = this.#panner(0.9 * side);
+      place.connect(group.in);
+      this.#tone(group, note, { start: start + i * after, attack, gain: gain * (i ? 0.7 : 1), tail, destination: place });
+    });
+  }
+
   /** Ends the long courses, if one is running, and lets the bed return. */
   #leaveCourses(start, fade) {
+    this.#stopMaking();
     this.#courses = this.#makeRoom(this.#courses, start, fade, 0, Infinity);
+    this.#refill(start);
     if (!this.#hushed) return;
     this.#hushed = false;
     const gate = this.#bedGate.gain;
@@ -1456,30 +2251,635 @@ export class Sound {
     gate.setTargetAtTime(1, start, TONE.training.room.open);
   }
 
-  #runCourse(type, start, strength, seconds, fromSeconds) {
+  #runCourse(type, start, strength, { seconds, fromSeconds, pieces, given, moments, score }) {
     const { room, [type]: course } = TONE.training;
+    if (type !== 'home') this.#stopMaking();
     if (strength === 0) {
       this.#courses = this.#makeRoom(this.#courses, start, room.stop, 0, Infinity);
+      this.#refill(start);
+      // The forge has already told the bed when to return.
+      if (this.#hushed) this.#bedGate.gain.cancelScheduledValues(start);
       return;
     }
-    if (type === 'dark' || type === 'rise') {
-      this.#courses = this.#makeRoom(this.#courses, start, room.melt, 0, Infinity);
+    const length = Math.max(0.2, seconds ?? course.seconds ?? 0);
+    if (type === 'home') {
+      this.#goHome(start, length, strength, pieces ?? course.pieces);
+      return;
+    }
+    if (course.over) this.#leaveCourses(start, course.over);
+    else if (type === 'today' || type === 'fall') this.#leaveCourses(start, room.melt);
+    else {
+      this.#courses = this.#makeRoom(this.#courses, start, type === 'stand' ? room.stop : room.melt, 0, Infinity);
+      this.#refill(start);
       for (const list of [this.#moves, this.#endings, this.#morphs, this.#tunes, this.#steps]) {
         this.#makeRoom(list, start, room.close, 0, Infinity);
       }
+      this.#endShimmer(start, room.close);
       this.#releaseTension(start, room.close);
       this.#hushed = true;
       const gate = this.#bedGate.gain;
       gate.cancelScheduledValues(start);
       gate.setTargetAtTime(0, start, room.close);
-    } else this.#leaveCourses(start, room.melt);
-    const length = Math.max(0.2, seconds ?? course.seconds);
-    if (fromSeconds < length) this.#travel(start, length, strength, Math.max(0, fromSeconds), course);
+    }
+    // These take a moment to make, and must not be late when they are needed.
+    if (type === 'dark') {
+      this.#bank('felts');
+      this.#dropBank();
+    }
+    if (type === 'stand') this.#standStill(start, length, strength);
+    else if (type === 'forge') {
+      this.#make(this.#forge(start, strength, Math.max(0, fromSeconds), moments, score), start, fromSeconds);
+    } else if (type === 'above') this.#turnAbove(start, length, strength, Math.max(0, fromSeconds), given);
+    else if (type === 'dive') this.#diveIn(start, length, strength, Math.max(0, fromSeconds));
+    else if (fromSeconds < length) this.#travel(start, length, strength, Math.max(0, fromSeconds), course, given);
   }
 
-  /** One long movement of tones, grains and air at once; `course` is one of those in TONE.training. */
-  #travel(start, length, strength, from, course) {
+  /** The pieces come home: the felt of the opening, one after the other, ever faster. */
+  #goHome(start, length, strength, pieces) {
+    const { way, part, gain, crowded, pan } = TONE.training.home;
+    const group = this.#group(this.#courses, start, mix(0.5, 1, strength), this.#close);
+    const clock = { from: 0, when: (seconds) => start + seconds };
+    const lasts = Math.min(way, part * length);
+    let before = 0;
+    for (let k = 0; k < pieces; k++) {
+      const at = lasts + (length - lasts) * (k ? (Math.log(k + 1) / Math.log(pieces)) ** 0.8 : 0);
+      this.#strike(group, clock, at, this.#felt, {
+        rate: mix(0.99, 1.01, hash(k, 181)),
+        gain: gain * Math.sqrt(clamp((at - before) / crowded, 0.1)),
+        pan: (k & 1 ? 1 : -1) * pan * hash(k, 182),
+      });
+      if (k === 0) this.#sub(this.#courses, clock.when(at), TONE.sub.home);
+      before = at;
+    }
+  }
+
+  /** A vacuum that ends at `start`. */
+  #empty(start, seconds = TONE.training.vacuum.seconds) {
+    const { left, close, open } = TONE.training.vacuum;
+    const space = this.#space.gain;
+    space.setTargetAtTime(left, this.#at(start - seconds), close);
+    space.setTargetAtTime(1, start - 2 * open, open);
+  }
+
+  /** Forgets a vacuum that was still to come. */
+  #refill(start) {
+    this.#space.gain.cancelScheduledValues(start);
+    this.#space.gain.setTargetAtTime(1, start, TONE.training.vacuum.open);
+  }
+
+  /** A piece lands on the board before us: felt, the larger the nearer. */
+  #landNear(start, x, strength, around) {
+    const { notes, far, near, low, glass, pan, large, tone, ring } = TONE.training.move;
+    const note = notes[this.#count.move++ % notes.length]; // White and Black in turn
+    const place = pan * x;
+    const centre = TONE.around.centre.move * strength ** 2;
+    this.#ping(this.#voices, start, this.#felt, { rate: note, gain: mix(far, near, strength ** 1.5), pan: place, centre });
+    this.#ping(this.#voices, start, this.#touch, { rate: note, gain: glass, pan: place });
+    if (strength <= large) return;
+    const size = ((strength - large) / (1 - large)) ** 2;
+    this.#ping(this.#voices, start, this.#felt, { rate: note / 2, gain: low * size, pan: place, centre });
+    this.#sub([], start, { ...TONE.sub.move, gain: TONE.sub.move.gain * size });
+
+    const group = this.#group([], start, size);
+    const middle = this.#panner(place);
+    middle.connect(group.in);
+    this.#near(group, middle, TONE.around.centre.tone);
+    this.#tone(group, tone.note * note, {
+      start: start + 0.02, attack: tone.attack, gain: tone.gain, tail: tone.tail, destination: middle,
+    });
+    const somewhere = (_, i) => ({ distance: i + 1 + hash(i, 191), x: x + (i & 1 ? 1 : -1) * mix(0.3, 0.9, hash(i, 192)) });
+    const pieces = [...(around ?? Array.from({ length: ring.count }, somewhere))]
+      .sort((one, two) => one.distance - two.distance)
+      .slice(0, ring.count);
+    const [closest, farthest] = [pieces[0]?.distance, pieces.at(-1)?.distance];
+    pieces.forEach((piece, i) => {
+      const away = farthest > closest ? (piece.distance - closest) / (farthest - closest) : 0;
+      const side = this.#panner(piece.x);
+      side.connect(group.in);
+      this.#behind(group, side, TONE.around.rear.ring);
+      this.#tone(group, ring.notes[i % ring.notes.length], {
+        start: start + mix(ring.first, ring.reach, away) + 0.02 * hash(i, 193),
+        attack: ring.attack, gain: ring.gain * mix(1, 0.45, away), tail: ring.tail, destination: side,
+      });
+    });
+  }
+
+  /** There is a second board: the same touch a fifth higher, and a quiet tone that stays for a moment. */
+  #landBeside(start, x, strength) {
+    const { note, gain, glass, tone, tail } = TONE.training.answer;
+    const group = this.#group([], start, mix(0.5, 1, strength));
+    const place = this.#panner(x);
+    place.connect(group.in);
+    this.#sample(group, this.#felt, start, note, gain, place);
+    this.#tone(group, glass, { start, attack: 0.25, gain: tone, tail, destination: place });
+  }
+
+  /** Everything has arrived: the latch, then the full deep chord, still without a third. */
+  #standStill(start, length, strength) {
+    const { strings, glass, gain, bells, impact, latch, bright, tail, hold, fade, ring } = TONE.training.stand;
+    const group = this.#group(this.#courses, start, mix(0.6, 1, strength));
+    this.#behind(group, group.in, TONE.around.rear.chord);
+    const home = this.#buffer(...makeLatch(this.context.sampleRate, 1));
+    this.#sample(group, home, start, 1, latch, group.in);
+    this.#sample(group, this.#impact, start, 0.8, impact, group.in);
+    this.#strings(group, strings, { start, turn: start + 0.1, full: start + 1, tail, gain, dark: 160, bright });
+    this.#arpeggio(group, glass, { start: start + 0.05, step: 0.08, attack: 0.3, tail, gain: bells });
+    const depth = this.#sub(this.#courses, start, TONE.sub.stand);
+    for (const { out } of [group, depth]) out.gain.setTargetAtTime(0, start + hold * length, fade * length);
+
+    // By itself and nearly without echo, or it would fill the silence that follows.
+    const field = this.#group(this.#courses, start, mix(0.6, 1, strength), this.#close);
+    this.#behind(field, field.in, TONE.around.rear.field);
+    ring.notes.forEach((note, i) => {
+      const way = i / (ring.notes.length - 1);
+      const side = this.#panner((i & 1 ? 1 : -1) * mix(0.1, 1, way));
+      side.connect(field.in);
+      this.#tone(field, note, {
+        start: start + mix(ring.from, ring.to, way) * length,
+        attack: ring.attack * length, gain: ring.gain * mix(1, 0.6, way), tail: ring.tail * length, destination: side,
+      });
+    });
+  }
+
+  /** Makes everything at once, or, if there is time, part by part, so that no frame waits for it. */
+  #make(parts, start, fromSeconds) {
+    const { apart, early } = TONE.training.slices;
+    const isLate = () => start - this.context.currentTime < early;
+    if (!this.#live || fromSeconds > 0 || isLate()) {
+      while (!parts.next().done);
+      return;
+    }
+    const making = { parts, timer: 0 };
+    this.#making = making;
+    const next = () => {
+      let { done } = parts.next();
+      // Timers can be slow, in a tab that nobody sees for example.
+      while (!done && isLate()) ({ done } = parts.next());
+      if (done) this.#making = null;
+      else making.timer = setTimeout(next, 1000 * apart);
+    };
+    making.timer = setTimeout(next, 1000 * apart);
+  }
+
+  #stopMaking() {
+    clearTimeout(this.#making?.timer);
+    this.#making = null;
+  }
+
+  /** The birth of the network, as one piece of music. Each `yield` ends a small part of the work. */
+  *#forge(start, strength, from, moments = {}, score = 1) {
+    const { voices, hall, sun: last } = TONE.training.forge;
+    const { mirror = null, thread = null, sun = Infinity } = moments;
+    const inOrder = (list) => (list ?? []).filter(({ time }) => time < sun).sort((a, b) => a.time - b.time);
+    const [hits, locks, latches] = [moments.hits, moments.locks, moments.latches].map(inOrder);
+    const [turns, weaves] = [moments.turns, moments.weaves].map(inOrder);
+    const everything = [...hits, ...locks, ...latches, ...turns, ...weaves];
+    if (everything.length) {
+      const clock = { from, when: (seconds) => start + Math.max(0, seconds - from) };
+      const group = this.#group(this.#courses, start, mix(0.5, 1, strength));
+      if (from > 0) {
+        group.out.gain.setValueAtTime(0, start);
+        group.out.gain.setTargetAtTime(group.level, start, 0.15);
+      }
+      chain(this.#pair(group.out), this.#filter('highpass', hall.above, 0.5), this.#gain(hall.gain), this.#echo);
+      yield;
+      const begins = Math.min(...everything.map(({ time }) => time));
+      const ends = Math.min(sun, Math.max(...everything.map(({ time }) => time)) + 3);
+      const activity = this.#breathing(moments.activity, everything, ends);
+      // Shortly before the sun nothing new begins.
+      const piece = { group, clock, activity, ends, quiet: sun - last.quiet };
+
+      // The first four stars bring a voice each; the others come evenly over all the time that is left.
+      const firsts = hits.slice(0, 4);
+      const enters = voices.map((_, i) => firsts[i]?.time
+        ?? mix(firsts.at(-1)?.time ?? begins, ends, (i - firsts.length + 1) / (voices.length - firsts.length + 1)));
+      yield;
+      yield* this.#forgeChord(piece, enters);
+      yield* this.#forgeLight(piece, enters[0]);
+      const stands = latches.filter(({ time }) => time > (firsts.at(-1)?.time ?? -1) + 1);
+      for (const [i, { time }] of stands.entries()) {
+        this.#forgeGesture(piece, stands[i - 1]?.time ?? firsts.at(-1)?.time ?? begins, time, i / Math.max(1, stands.length - 1));
+        yield;
+      }
+      this.#forgeMurmur(piece, weaves);
+      yield;
+      if (mirror) this.#forgeMirror(piece, mirror);
+      const neurons = locks.filter(({ ring }) => ring);
+      const circling = neurons.length > 1 ? { from: neurons[0].time, to: neurons.at(-1).time } : null;
+      if (circling) this.#forgeRings(piece, circling);
+      if (thread) this.#forgeThread(piece, thread);
+      yield;
+      // Nor does any small event disturb the circling tone.
+      const heard = (list) => list.filter(({ time }) => time < Math.min(piece.quiet, circling?.from ?? Infinity));
+      // The bass has two turning points: the last thread between the halves breaks, and the way out begins.
+      for (const time of [thread?.snap, stands.at(-2)?.time]) {
+        if (time >= from && time < piece.quiet) this.#sub(this.#courses, clock.when(time), TONE.sub.turn);
+      }
+      yield* this.#forgeEvents(piece, { firsts, hits: heard(hits), turns: heard(turns), locks: heard(locks), stands, thread });
+    }
+
+    if (sun === Infinity || sun < from) return;
+    const lights = start + sun - from;
+    this.#bedGate.gain.setTargetAtTime(1, lights, last.room);
+    this.#empty(lights, last.vacuum);
+    this.#lightSun(lights, strength, score);
+  }
+
+  /** How much goes on at a time, 0..1: as told, or else from how close the events lie. */
+  #breathing(told, events, ends) {
+    if (typeof told === 'function' && Number.isFinite(told(0))) return (time) => clamp(told(time));
+    if (Array.isArray(told) && told.length) {
+      return (time) => {
+        const next = told.findIndex((point) => point.time > time);
+        if (next <= 0) return clamp(told.at(next).level);
+        const [a, b] = [told[next - 1], told[next]];
+        return clamp(mix(a.level, b.level, (time - a.time) / (b.time - a.time)));
+      };
+    }
+    const { smooth } = TONE.training.forge;
+    const step = 0.25;
+    const levels = Array.from({ length: Math.ceil(ends / step) + 2 }, (_, i) =>
+      Math.log1p(events.reduce((sum, { time }) => sum + Math.exp(-(((time - i * step) / smooth) ** 2)), 0)));
+    const most = Math.max(...levels);
+    return (time) => {
+      const at = clamp(time / step, 0, levels.length - 1.001);
+      return mix(levels[Math.floor(at)], levels[Math.floor(at) + 1], at % 1) / most;
+    };
+  }
+
+  /** The chord that carries it all: no voice ever stops before the sun. */
+  *#forgeChord({ group, clock, activity, ends }, enters) {
+    const { voices, pad } = TONE.training.forge;
+    const filter = this.#filter('lowpass', pad.dark, 0.4);
+    filter.connect(group.in);
+    this.#behind(group, filter, TONE.around.rear.pad);
+    const first = enters[0];
+    const grid = Array.from({ length: Math.ceil((ends - first) / pad.every) }, (_, i) => first + i * pad.every);
+    const swell = grid.map((time) => activity(time));
+    this.#follow(filter.frequency, grid.map((time, i) => [time, pad.dark * 2 ** (pad.octaves * swell[i])]), clock);
+    for (const [i, ratio] of voices.entries()) {
+      const period = mix(...pad.periods, hash(i, 261));
+      const loud = pad.gain * Math.min(1.5, ratio ** -pad.tilt);
+      const level = grid.map((time, k) => {
+        const sway = 1 + pad.sway * Math.sin(2 * Math.PI * (time / period + hash(i, 262)));
+        return [time, loud * sway * smoothstep(0, pad.attack, time - enters[i]) * mix(pad.quiet, 1, swell[k])];
+      }).filter(([time]) => time > enters[i]);
+      if (!level.length) continue;
+      for (const side of [-1, 1]) {
+        // One of the two is weaker, or together they would throb.
+        const part = (side > 0) === (i % 2 > 0) ? 1 : 0.4;
+        this.#line(group, clock, ratio < 2 ? this.#string : this.#bow, {
+          pitch: [[enters[i], ratio * (1 + side * pad.detune * mix(0.5, 1, hash(i, 263)))]],
+          level: [[enters[i], 0], ...level.map(([time, x]) => [time, part * x]), [Math.max(ends, level.at(-1)[0] + 0.1), 0]],
+          pan: [[enters[i], side * pad.pan * mix(0.4, 1, i / voices.length)]],
+          into: filter,
+        });
+      }
+      yield;
+    }
+  }
+
+  /** The brightness over the chord, in its fuller moments only. */
+  *#forgeLight({ group, clock, activity, ends }, begins) {
+    const { pad: { every }, light } = TONE.training.forge;
+    const grid = Array.from({ length: Math.ceil((ends - begins) / every) }, (_, i) => begins + i * every);
+    const full = grid.map((time) => smoothstep(...light.above, activity(time)) * smoothstep(0, 4, time - begins));
+    for (const [i, ratio] of light.notes.entries()) {
+      const period = mix(...light.periods, hash(i, 321));
+      const sway = (time) => 0.6 + 0.4 * Math.sin(2 * Math.PI * (time / period + hash(i, 322)));
+      const level = grid.map((time, k) => [time, light.gain * full[k] * sway(time)]);
+      this.#line(group, clock, this.#glass, {
+        pitch: [[begins, ratio * (1 + 0.002 * (hash(i, 323) - 0.5))]],
+        level: [...level, [Math.max(ends, level.at(-1)[0] + 0.1), 0]],
+        pan: [[begins, light.pan * (i & 1 ? 1 : -1) * mix(0.4, 1, hash(i, 324))]],
+        behind: TONE.around.rear.light,
+      });
+      yield;
+    }
+    for (const side of [-1, 1]) {
+      this.#wind(group, clock, {
+        note: grid.map((time, k) => [time, mix(light.low, light.high, full[k])]),
+        level: [...grid.map((time, k) => [time, light.air * full[k]]), [ends, 0]],
+        pan: [[begins, 0.8 * side]],
+        seed: 325 + side,
+        behind: TONE.around.rear.light,
+      });
+      yield;
+    }
+  }
+
+  /** One reformation from one figure to the next: the strings open, and settle as it stands. */
+  #forgeGesture({ group, clock }, before, stands, grown) {
+    const { part, most, top, notes, voices, gain, dark, bright, tail } = TONE.training.forge.gesture;
+    const begins = stands - Math.min(most, part * (stands - before));
+    const opened = mix(begins, stands, top);
+    const filter = this.#filter('lowpass', dark, 0.4);
+    filter.connect(group.in);
+    this.#behind(group, filter, TONE.around.rear.gesture);
+    const opening = ease([begins, opened], dark, mix(...bright, grown), true);
+    this.#follow(filter.frequency, [...opening, [stands + tail, dark]], clock);
+    // The later, the deeper.
+    const lowest = Math.round((1 - grown) * (notes.length - voices));
+    notes.slice(lowest, lowest + voices).forEach(([note, neighbour], i) => {
+      const loud = mix(...gain, grown) * Math.min(1.3, note ** -0.3);
+      const swell = ease([begins, opened], 0, loud);
+      this.#line(group, clock, this.#string, {
+        pitch: [...ease([begins, opened], note, neighbour, true), ...ease([opened + 0.05, stands], neighbour, note, true)],
+        level: [...swell, [stands, 0.8 * loud], ...fall(stands + 0.05, 0.8 * loud, tail)],
+        pan: [[begins, 0.25 * (i - 1.5)], [opened, 0.5 * (i - 1.5)]],
+        into: filter,
+      });
+    });
+  }
+
+  /** While threads are woven: low strings that murmur, none of them counted. */
+  #forgeMurmur({ group, clock }, weaves) {
+    const { notes, gain, every, depth, attack, tail, gap, least } = TONE.training.forge.murmur;
+    const spans = [];
+    for (const { time } of weaves) {
+      const span = spans.at(-1);
+      if (span && time - span.to <= gap) {
+        span.to = time;
+        span.count++;
+      } else spans.push({ from: time, to: time, count: 1 });
+    }
+    for (const { from, to, count } of spans) {
+      if (count < least) continue;
+      notes.forEach((ratio, i) => {
+        const points = Array.from({ length: Math.ceil((to - from) / every) }, (_, k) => {
+          const time = from + (k + 0.6 * hash(k, 271 + i)) * every;
+          return [time, gain * smoothstep(0, attack, time - from) * (1 - depth * hash(k, 281 + i))];
+        });
+        this.#line(group, clock, this.#string, {
+          pitch: [[from, ratio * (1 + 0.002 * (i - 1))]],
+          level: [[from - 0.05, 0], ...points, ...fall(to + 0.3, 0.7 * gain * smoothstep(0, attack, to - from), tail)],
+          pan: [[from, 0.7 * (i - 1)]],
+          behind: TONE.around.rear.murmur,
+        });
+      });
+    }
+  }
+
+  /** The rings fill up while they turn. */
+  #forgeRings({ group, clock }, { from, to }) {
+    const { notes, gain, turns, wide, attack, tail, blooms, bloom, swell, fade } = TONE.training.forge.rings;
+    const length = to - from;
+    const grid = Array.from({ length: 33 }, (_, i) => i / 32);
+    // Round the listener and, as it settles, into the middle.
+    const angle = (way) => 2 * Math.PI * turns * smoothstep(0, 1, way);
+    const place = (way) => wide * Math.sin(angle(way)) * (1 - smoothstep(0.6, 1, way));
+    const behind = (way) => TONE.around.circle * (0.5 - 0.5 * Math.cos(angle(way))) * (1 - smoothstep(0.6, 1, way));
+    notes.forEach((ratio, i) => {
+      const enters = from + (0.5 * length * i) / notes.length;
+      const loud = gain * ratio ** -0.4;
+      const level = grid.map((way) => from + way * length).filter((time) => time > enters)
+        .map((time) => [time, loud * smoothstep(0, attack, time - enters)]);
+      this.#line(group, clock, this.#glass, {
+        pitch: [[enters, ratio]],
+        level: [[enters, 0], ...level.slice(0, -1), ...fall(to, level.at(-1)[1], tail)],
+        pan: grid.map((way) => [from + way * length, place(way)]),
+        behind: grid.map((way) => [from + way * length, behind(way)]),
+      });
+    });
+    blooms.forEach((ratio, i) => {
+      const way = (i + 0.5) / blooms.length;
+      const time = from + way * length;
+      if (time < clock.from) return;
+      const at = this.#panner(place(way));
+      at.connect(group.in);
+      this.#behind(group, at, behind(way));
+      const loud = bloom * (ratio / 3) ** -0.4;
+      this.#tone(group, ratio, { start: clock.when(time), attack: swell, gain: loud, tail: fade, destination: at });
+    });
+  }
+
+  /** The plane goes through: one tone splits into two, left and right, equally far from it. */
+  #forgeMirror({ group, clock }, { from, to }) {
+    const { note, images, gain, pan, tail } = TONE.training.forge.mirror;
+    images.forEach((image, i) => {
+      this.#line(group, clock, this.#glass, {
+        pitch: ease([mix(from, to, 0.35), to], note, image, true),
+        level: [...ease([from, mix(from, to, 0.5)], 0, gain), ...fall(to, gain, tail)],
+        pan: ease([mix(from, to, 0.35), to], 0, i ? pan : -pan),
+      });
+    });
+  }
+
+  /** The last thread between the halves stretches; that it breaks is one of the events. */
+  #forgeThread({ group, clock }, { from, snap }) {
+    const { from: low, to: high, gain } = TONE.training.forge.thread;
+    this.#line(group, clock, this.#bow, {
+      pitch: ease([from, snap], low, high, true),
+      level: [...ease([from, mix(from, snap, 0.8)], 0, gain), ...fall(snap, gain, 0.12)],
+      pan: [[from, 0]],
+    });
+  }
+
+  /** The few events that are heard by themselves, chosen by what matters, with room around each. */
+  *#forgeEvents({ group, clock, activity, quiet }, { firsts, hits, turns, locks, stands, thread }) {
+    const { room, voices, hit, drop, glint, thread: { answer } } = TONE.training.forge;
+    const wanted = [
+      ...firsts.map((event, i) => ({ ...event, kind: 'hit', weight: 10, notes: [voices[i]], loud: hit.first })),
+      ...stands.map(({ time }, i) => ({ time, kind: 'settle', weight: 9, grown: i / Math.max(1, stands.length - 1) }))
+        .filter(({ time }) => time < quiet),
+      ...hits.slice(firsts.length).map((event) => {
+        const { strong = 0.5 } = event;
+        return { ...event, kind: strong >= hit.strong ? 'hit' : 'drop', weight: 2 + 3 * strong, loud: mix(0.7, 1, strong) };
+      }),
+      ...turns.map((event) => {
+        const size = clamp(event.size ?? 0.5);
+        return { ...event, kind: 'drop', weight: 1.5 + 2 * size, loud: mix(drop.small, 1, size) };
+      }),
+      ...locks.map((event) => ({ ...event, kind: 'drop', weight: 1, loud: drop.small })),
+    ];
+    if (thread) wanted.push({ time: thread.snap, kind: 'hit', weight: 9.5, notes: answer, loud: hit.snap });
+    // Among equals a fixed order that has nothing to do with time.
+    wanted.forEach((event, i) => (event.weight += 0.3 * hash(i, 291)));
+    wanted.sort((a, b) => b.weight - a.weight);
+    const chosen = [];
+    for (const event of wanted) {
+      const gap = mix(...room, activity(event.time));
+      if (chosen.every(({ time }) => Math.abs(time - event.time) >= gap)) chosen.push(event);
+    }
+    chosen.sort((a, b) => a.time - b.time);
+    yield;
+
+    const drops = this.#dropBank();
+    let step = 2;
+    for (const [i, event] of chosen.entries()) {
+      if (i % 6 === 5) yield;
+      const { time, kind, loud, grown, x = (i & 1 ? 1 : -1) * hash(i, 292) } = event;
+      // A melody in small steps that turns round at both ends.
+      step += [-1, 1, -2, 1, -1, 2][Math.floor(6 * hash(i, 293))];
+      if (step < 0 || step >= drops.length) step = clamp(step, 0, drops.length - 1) + (step < 0 ? 1 : -1);
+      if (time < clock.from) continue;
+      const pan = drop.pan * clamp(x, -1, 1);
+      if (kind !== 'settle') {
+        // One of each few, but not always the same one.
+        const isGlass = i % glint.every === Math.floor(glint.every * hash(Math.floor(i / glint.every), 294));
+        const ratio = event.notes?.[0] ?? drop.notes[step];
+        this.#glint({ group, clock }, time, { ratio, loud, pan, isGlass, airy: isGlass || kind === 'hit', seed: i });
+      }
+      if (kind === 'drop') {
+        const place = this.#strike(group, clock, time, drops[step], { rate: 1, gain: drop.gain * loud, pan });
+        if (hash(i, 295) < 0.4) this.#behind(group, place, TONE.around.rear.drop);
+      }
+      else if (kind === 'settle') this.#forgeSettle({ group, clock }, time, grown);
+      else {
+        const { felt, rate, tone, attack, tail } = hit;
+        const notes = event.notes ?? [drop.notes[step]];
+        this.#strike(group, clock, time, this.#felt, { rate, gain: felt * loud, pan });
+        notes.forEach((ratio, k) => {
+          const place = this.#panner(notes.length > 1 ? (k ? 0.7 : -0.7) : pan);
+          place.connect(group.in);
+          this.#tone(group, ratio, { start: clock.when(time) + 0.02, attack, gain: tone * loud, tail, destination: place });
+        });
+      }
+    }
+    yield;
+  }
+
+  /** The light above a touch or a drop. */
+  #glint({ group, clock }, time, { ratio, loud, pan, isGlass, airy, seed }) {
+    const { from, tone, attack, tail, glass, air, low, high } = TONE.training.forge.glint;
+    const start = clock.when(time);
+    const overtone = ratio * 2 ** Math.ceil(Math.log2(from / ratio));
+    const place = this.#panner(-0.8 * pan);
+    place.connect(group.in);
+    this.#tone(group, overtone, { start: start + 0.02, attack, gain: tone * loud, tail, destination: place });
+    if (isGlass) this.#strike(group, clock, time, this.#touch, { rate: overtone / 8, gain: glass * loud, pan });
+    if (!airy) return;
+    this.#breathe(group, { start, top: start + 0.12, tail: 0.3, from: low, to: high, gain: air * loud, pan, seed: 330 + seed });
+  }
+
+  /** A figure stands: something deep and soft comes to rest. */
+  #forgeSettle({ group, clock }, time, grown) {
+    const { notes, gain, attack, tail } = TONE.training.forge.settle;
+    for (const ratio of notes) {
+      this.#tone(group, ratio, {
+        start: clock.when(time), attack, gain: mix(...gain, grown) * (0.5 / ratio) ** 0.5,
+        tail: tail * mix(1, 1.4, grown), destination: group.in,
+      });
+    }
+  }
+
+  /** The sun lights: the third at last, on the deepest ground, and the light runs back through the network. */
+  #lightSun(start, strength, score) {
+    const { strings, third, thirdGain, glass, gain, bells, impact, bright, tail, back } = TONE.training.forge.sun;
+    const group = this.#group(this.#courses, start, mix(0.6, 1, strength));
+    const colour = third[score < 0 ? 1 : 0];
+    this.#sub(this.#courses, start, TONE.sub.sun);
+    this.#behind(group, group.in, TONE.around.rear.sun);
+    this.#sample(group, this.#impact, start, 0.75, impact, this.#centred(group, TONE.around.centre.sun));
+    this.#strings(group, [...strings, [colour, thirdGain]], {
+      start, turn: start + 0.1, full: start + 1.1, tail, gain, dark: 160, bright: score < 0 ? 0.7 * bright : bright,
+    });
+    this.#arpeggio(group, [...glass, 2 * colour], { start: start + 0.03, step: 0.08, attack: 0.3, tail, gain: bells });
+    const clock = { from: 0, when: (seconds) => start + seconds };
+    this.#line(group, clock, this.#glass, {
+      pitch: ease([back.from, back.to], ...back.notes, true),
+      level: [...ease([0, back.from + 0.3], 0, back.gain), ...fall(back.to, back.gain, back.tail)],
+      pan: ease([back.from, back.to], 0.9, -0.7),
+    });
+  }
+
+  /** A wide chord that stands; its voices go round the listener. */
+  #turnAbove(start, length, strength, from, given = []) {
+    const { notes, gain, tilt, attack, tail, period, wide, behind, dark, bright, drop, high } = TONE.training.above;
+    const open = (time) => mix(dark, bright, smoothstep(0, attack, time));
+    const { group, clock, filter, rear } = this.#swept(start, strength, from, open, length);
+    // In six channels every voice goes round, and slowly the whole of them too.
+    const turned = (angle) => 0.5 - 0.5 * Math.cos(angle);
+    const behindAt = (time, own) => TONE.around.circle * (0.4 * turned(own) + 0.6 * turned((2 * Math.PI * time) / period));
+    notes.forEach((ratio, i) => {
+      const round = (time) => 2 * Math.PI * (time / period + i / notes.length);
+      const loud = gain * Math.min(1.4, ratio ** -tilt);
+      const level = (time) => loud * smoothstep(0, attack, time) * (1 - behind * (0.5 - 0.5 * Math.cos(round(time))));
+      const grid = Array.from({ length: Math.ceil(length / 0.4) }, (_, k) => 0.4 * k);
+      // It goes on round while it dies away.
+      const later = Array.from({ length: Math.ceil((SILENT * tail) / 0.4) }, (_, k) => length + 0.4 * k);
+      this.#line(group, clock, ratio < 2 ? this.#string : this.#bow, {
+        pitch: [[0, ratio * (1 + 0.002 * (hash(i, 301) - 0.5))]],
+        level: [...grid.map((time) => [time, level(time)]), ...fall(length, level(length), tail)],
+        pan: [...grid, ...later].map((time) => [time, wide * Math.sin(round(time))]),
+        into: filter,
+        behind: [...grid, ...later].map((time) => [time, behindAt(time, round(time))]),
+        behindInto: rear,
+      });
+    });
+    const drops = this.#dropBank();
+    given.forEach(({ at, x = 0 }, i) => {
+      const note = drops.length - 1 - Math.floor(high * hash(i, 302));
+      this.#strike(group, clock, at, drops[note], { rate: 1, gain: drop, pan: 0.8 * clamp(x, -1, 1) });
+      if (at < from) return;
+      const ratio = TONE.training.forge.drop.notes[note];
+      this.#glint({ group, clock }, at, { ratio, loud: 0.8, pan: 0.8 * x, isGlass: i % 2 === 0, airy: false, seed: i });
+    });
+  }
+
+  /** One long movement down and inwards; no noise, nothing that rises. */
+  #diveIn(start, length, strength, from) {
+    const { notes, gain, tilt, far, bend, lean, dark, bright, wide, tail } = TONE.training.dive;
+    const open = (time) => dark * (bright / dark) ** clamp(time / length) ** bend;
+    const { group, clock, filter, rear } = this.#swept(start, strength, from, open, length);
+    // It comes from in front, goes past, and closes around.
+    const [first, past, last] = TONE.around.dive;
+    const behind = [...ease([0, 0.75 * length], first, past), ...ease([0.76 * length, length], past, last)];
+    if (from < length) this.#subSwell(this.#courses, start, length, clock, TONE.sub.dive);
+    const grid = Array.from({ length: 32 }, (_, k) => (length * k) / 32);
+    notes.forEach(([high, neighbour, low], i) => {
+      const loud = gain * Math.min(1.5, low ** -tilt);
+      for (const side of [-1, 1]) {
+        const part = (side > 0) === (i % 2 > 0) ? 1 : 0.5;
+        const detune = 1 + 0.0016 * side * mix(0.5, 1, hash(i, 311));
+        // The last step sets in while the first is still under way, so that nothing stops in between.
+        const pitch = (way) => high * (neighbour / high) ** smoothstep(0, 1, way) * (low / neighbour) ** smoothstep(lean, 1, way);
+        this.#line(group, clock, low < 1 ? this.#string : this.#bow, {
+          pitch: [...grid, length].map((time) => [time, detune * pitch(time / length)]),
+          level: [
+            [0, 0],
+            ...grid.slice(1).map((time) => {
+              const way = time / length;
+              return [time, part * loud * smoothstep(0, 1.2, time) * mix(far, 1, way ** bend)];
+            }),
+            ...fall(length, part * loud, tail),
+          ],
+          pan: [...grid, length].map((time) => [time, side * wide * mix(1, 0.1, (time / length) ** bend)]),
+          into: filter,
+          behind,
+          behindInto: rear,
+        });
+      }
+    });
+  }
+
+  /** A group whose tones go through one filter; `open` tells its frequency at a time. */
+  #swept(start, strength, from, open, length) {
+    const clock = { from, when: (seconds) => start + Math.max(0, seconds - from) };
+    const group = this.#group(this.#courses, start, mix(0.5, 1, strength));
+    if (from > 0) {
+      group.out.gain.setValueAtTime(0, start);
+      group.out.gain.setTargetAtTime(group.level, start, 0.15);
+    }
+    const points = Array.from({ length: 25 }, (_, i) => [(length * i) / 24, open((length * i) / 24)]);
+    const [filter, rear] = [group.in, group.back].map((way) => {
+      if (!way) return undefined;
+      const node = this.#filter('lowpass', open(0), 0.4);
+      node.connect(way);
+      this.#follow(node.frequency, points, clock);
+      return node;
+    });
+    return { group, clock, filter, rear };
+  }
+
+  /**
+   * One long movement of tones, grains and air at once; `course` is one of those
+   * in TONE.training. `given` [{ at, x, strength }] are its first grains; from
+   * the last of them on their number grows as it began.
+   */
+  #travel(start, length, strength, from, course, given = []) {
     const { notes, tone, enter, attack, bend, tail, rate, grain, pitch, stray, cutoff, air, breath, wide } = course;
+    const { bank = 'grains', close = [0, 0] } = course;
     const clock = { from, when: (seconds) => start + Math.max(0, seconds - from) };
     const group = this.#group(this.#courses, start, mix(0.5, 1, strength), this.#close);
     if (from > 0) {
@@ -1487,13 +2887,14 @@ export class Sound {
       fader.setValueAtTime(0, start);
       fader.setTargetAtTime(group.level, start, 0.05);
     }
+    const open = (part, way) => (part > 0 ? 1 - smoothstep(1 - part, 1, way) : 1);
     // Points on the way from one value to another; everything has arrived a little before the end.
     const along = (value, since = 0) =>
       Array.from({ length: 24 }, (_, i) => [(length * i) / 24, value(Math.min(1, i / 22) ** bend, i / 24)])
         .filter(([seconds]) => seconds > since);
     const glide = ([a, b]) => along((k) => a * (b / a) ** k, -1);
     const swell = ([a, b], since, scale) => {
-      const level = (seconds, way) => scale * mix(a, b, way) * smoothstep(0, attack, seconds - since);
+      const level = (seconds, way) => scale * mix(a, b, way) * smoothstep(0, attack, seconds - since) * open(close[0], way);
       return [
         [since, 0],
         ...along((_, way) => level(way * length, way), since),
@@ -1513,6 +2914,7 @@ export class Sound {
           pitch: glide(note.map((ratio) => ratio * detune)),
           level: swell(tone, since, loud * weak),
           pan: along((k) => place * mix(...wide, k), -1),
+          behind: TONE.around.rear.course,
         });
       }
     });
@@ -1523,26 +2925,52 @@ export class Sound {
         level: swell(breath, 0, 1),
         pan: along((k) => 0.8 * side * mix(...wide, k), -1),
         seed: 171 + side,
+        behind: TONE.around.rear.course,
       });
     }
 
-    // Their number grows or dwindles by the same factor every second.
-    const growth = Math.log(rate[1] / rate[0]);
-    const count = Math.floor((length * (rate[1] - rate[0])) / growth);
-    const hits = Array.from({ length: count }, (_, i) => {
-      const way = Math.log(1 + ((i + 0.6 * hash(i, 172)) * growth) / (length * rate[0])) / growth;
+    const firsts = given.filter(({ at }) => at >= 0 && at <= length).sort((one, two) => one.at - two.at);
+    const since = firsts.at(-1)?.at ?? 0;
+    const began = firsts.length > 3 ? clamp(3 / (since - firsts.at(-4).at + 1e-3), 0.5, 0.8 * rate[1]) : rate[0];
+    // From here their number grows or dwindles by the same factor every second.
+    const left = length - since;
+    const growth = Math.log(rate[1] / began);
+    const count = Math.floor((left * (rate[1] - began)) / growth);
+    const moments = firsts.concat(Array.from({ length: Math.max(0, count) }, (_, i) => {
+      const k = i + (firsts.length ? 1 : 0) + 0.6 * hash(i, 172);
+      return { at: since + (left * Math.log(1 + (k * growth) / (left * began))) / growth };
+    }).filter(({ at }) => at <= length));
+    const sounds = this.#bank(bank);
+    const hits = moments.map(({ at, x, strength: much = 1 }, i) => {
+      const way = at / length;
       return {
-        at: way * length,
-        sound: pick(this.#grains, mix(...pitch, way) + stray * (hash(i, 173) - 0.5)),
-        pan: (i & 1 ? 1 : -1) * mix(...wide, way) * mix(0.1, 0.95, hash(i, 174)),
-        gain: mix(...grain, way) * mix(0.5, 1, hash(i, 175)),
+        at,
+        sound: pick(sounds, mix(...pitch, way) + stray * (hash(i, 173) - 0.5)),
+        pan: x === undefined ? (i & 1 ? 1 : -1) * mix(...wide, way) * mix(0.1, 0.95, hash(i, 174)) : 0.9 * clamp(x, -1, 1),
+        gain: mix(...grain, way) * mix(0.5, 1, hash(i, 175)) * mix(0.4, 1, clamp(much)) * open(close[1], way),
+        rear: TONE.around.points * smoothstep(0, 0.35, way) * hash(i, 176),
       };
     });
     this.#strew(group, clock, hits, cutoff);
   }
 
+  /** Short sounds from low to high. */
+  #bank(name) {
+    if (name === 'locks') return [...this.#clicks, ...this.#ticks];
+    if (name === 'felts') return (this.#felts ??= makeFelts(this.context.sampleRate, TONE.training.felts));
+    return this.#grains;
+  }
+
+  #dropBank() {
+    return (this.#drops ??= makeDrops(this.context.sampleRate, TONE.training.forge.drop).map((data) => this.#buffer(data)));
+  }
+
+  #pluckBank() {
+    return (this.#plucks ??= makePlucks(this.context.sampleRate, TONE.search.try.notes).map((data) => this.#buffer(data)));
+  }
+
   /** Air whose pitch (Hz), `level` and `pan` run through points [seconds, value]. */
-  #wind(group, clock, { note, level, pan, seed }) {
+  #wind(group, clock, { note, level, pan, seed, behind = 0 }) {
     const last = level.at(-1)[0];
     if (last <= clock.from) return;
     const source = this.context.createBufferSource();
@@ -1554,7 +2982,8 @@ export class Sound {
     this.#follow(band.frequency, note, clock);
     this.#follow(gain.gain, level, clock);
     this.#follow(place.pan, pan, clock);
-    chain(source, band, gain, place, group.out);
+    chain(source, band, gain, place, group.in);
+    if (behind) this.#behind(group, place, behind, clock);
     this.#play(group, source, clock.when(level[0][0]), clock.when(last), hash(seed, 41) * this.#air.duration);
   }
 
@@ -1563,8 +2992,8 @@ export class Sound {
     const { note, bell, gain, tail } = TONE.training.star;
     this.#leaveCourses(start, TONE.training.room.stop);
     const group = this.#group(this.#tunes, start, mix(0.5, 1, strength));
-    this.#sample(group, this.#touch, start, note / 4, bell, group.out);
-    this.#tone(group, note, { start, attack: 0.05, gain, tail, destination: group.out });
+    this.#sample(group, this.#touch, start, note / 4, bell, group.in);
+    this.#tone(group, note, { start, attack: 0.05, gain, tail, destination: group.in });
   }
 
   /** One position flies in, from the boards to the network. */
@@ -1591,7 +3020,7 @@ export class Sound {
       const ratio = progress >= (i + 1) / (this.#own.length + 1) ? own : noise[i];
       this.#tone(group, ratio * 2 ** ((cents * wrong * (2 * hash(n, 141 + i) - 1)) / 1200), {
         start, attack, gain: gain * Math.min(1.2, ratio ** -TONE.chord.tilt), tail,
-        destination: [group.out, group.left, group.right][i % 3],
+        destination: [group.in, group.left, group.right][i % 3],
       });
     });
     if (wrong < 0.02) return;
@@ -1648,7 +3077,7 @@ export class Sound {
     if (square < 0) return;
     const { gain, notes, pan } = TONE.touch;
     const place = this.#panner(pan * (((square >> 3) / 7) * 2 - 1));
-    place.connect(group.out);
+    place.connect(group.in);
     this.#sample(group, this.#touch, start, notes[square & 7], gain, place);
   }
 
@@ -1731,7 +3160,7 @@ export class Sound {
         attack: Math.max(0.015, way * mix(0.16, 0.05, change(i))),
         gain: (gain * loudness(i)) / Math.sqrt(Math.max(1, power)),
         tail: tail * notes[i] ** -0.2 * mix(TONE.pace.tail, 1, calm),
-        destination: side > 0.35 ? group.left : side < -0.35 ? group.right : group.out,
+        destination: side > 0.35 ? group.left : side < -0.35 ? group.right : group.in,
       });
     }
   }
@@ -1761,7 +3190,7 @@ export class Sound {
     if (calm < 0.25) return;
     const { score: bells, scoreGain } = TONE.touch;
     const bell = bells[Math.min(bells.length - 1, Math.floor(open * bells.length))];
-    this.#sample(group, this.#touch, when(PHASE.score + 0.05), bell, scoreGain * calm, group.out);
+    this.#sample(group, this.#touch, when(PHASE.score + 0.05), bell, scoreGain * calm, group.in);
   }
 
   /** Mate: the whole chord, rising out of the strings, with a long tail. */
@@ -1782,7 +3211,7 @@ export class Sound {
     // No ramps here: the release cancels what is ahead, and must not jump.
     level.gain.setTargetAtTime(gain, start, Math.max(0.03, attack));
     level.gain.setTargetAtTime(0, start + hold, tail);
-    level.connect(group.out);
+    level.connect(group.in);
     const tones = notes.map((ratio) => {
       const source = this.#oscillator(this.#glass, TONE.root * ratio);
       source.connect(level);
@@ -1846,8 +3275,8 @@ const PLAY = {
   signal: (sound, event) => sound.signal(event),
   opening: (sound, { time, fromSeconds, pieces, threads }) => sound.opening(time, fromSeconds, { pieces, threads }),
   openingEnd: (sound, { time }) => sound.openingEnd(time),
-  morph: (sound, { time, seconds, fromHidden, toHidden, deep }) =>
-    sound.morph(time, seconds, fromHidden, toHidden, deep),
+  morph: (sound, { time, seconds, fromHidden, toHidden, deep, bass }) =>
+    sound.morph(time, seconds, fromHidden, toHidden, deep, bass),
   search: (sound, event) => sound.search(event),
   training: (sound, event) => sound.training(event),
   end: (sound, { time }) => sound.end(time),
@@ -1856,10 +3285,11 @@ const PLAY = {
 
 /**
  * Renders [{ type, time, ...arguments of that method }] to a stereo AudioBuffer.
- * Those of the scenes are called 'search.fold', 'training.step' and so on.
+ * Those of the scenes are called 'search.fold', 'training.step' and so on. With
+ * `channels` 6 it is a 5.1 mix.
  */
-export async function renderSoundtrack(events, seconds, sampleRate = 48000) {
-  const context = new OfflineAudioContext(2, Math.ceil(seconds * sampleRate), sampleRate);
+export async function renderSoundtrack(events, seconds, sampleRate = 48000, { channels = 2 } = {}) {
+  const context = new OfflineAudioContext(channels, Math.ceil(seconds * sampleRate), sampleRate);
   const sound = new Sound(context);
   sound.output.connect(context.destination);
   for (const event of [...events].sort((a, b) => a.time - b.time)) {
@@ -1870,12 +3300,15 @@ export async function renderSoundtrack(events, seconds, sampleRate = 48000) {
   return context.startRendering();
 }
 
-/** A WAV file, 24-bit PCM. */
+/** A WAV file, 24-bit PCM, of one, two or six channels (L R C LFE Ls Rs). */
 export function toWav(audioBuffer) {
   const { numberOfChannels, length, sampleRate } = audioBuffer;
   const frame = 3 * numberOfChannels;
   const size = length * frame;
-  const file = new ArrayBuffer(44 + size + (size & 1));
+  // More than two channels have to be named, in a longer header.
+  const isWide = numberOfChannels > 2;
+  const head = isWide ? 68 : 44;
+  const file = new ArrayBuffer(head + size + (size & 1));
   const view = new DataView(file);
   const text = (at, word) => {
     for (let i = 0; i < word.length; i++) view.setUint8(at + i, word.charCodeAt(i));
@@ -1883,17 +3316,24 @@ export function toWav(audioBuffer) {
   text(0, 'RIFF');
   view.setUint32(4, file.byteLength - 8, true);
   text(8, 'WAVEfmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
+  view.setUint32(16, isWide ? 40 : 16, true);
+  view.setUint16(20, isWide ? 0xfffe : 1, true);
   view.setUint16(22, numberOfChannels, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * frame, true);
   view.setUint16(32, frame, true);
   view.setUint16(34, 24, true);
-  text(36, 'data');
-  view.setUint32(40, size, true);
+  if (isWide) {
+    view.setUint16(36, 22, true);
+    view.setUint16(38, 24, true);
+    view.setUint32(40, 0x60f, true); // front left and right, centre, LFE, side left and right
+    // The format's name: PCM.
+    [1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71].forEach((x, i) => view.setUint8(44 + i, x));
+  }
+  text(head - 8, 'data');
+  view.setUint32(head - 4, size, true);
 
-  const bytes = new Uint8Array(file, 44);
+  const bytes = new Uint8Array(file, head);
   for (let channel = 0; channel < numberOfChannels; channel++) {
     const data = audioBuffer.getChannelData(channel);
     for (let i = 0, at = 3 * channel; i < length; i++, at += frame) {

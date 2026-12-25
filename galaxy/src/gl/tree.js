@@ -1,5 +1,8 @@
 // The search tree, drawn as light. Every line leads to one position, every
-// point is one.
+// point is one. At nearly all of them the network was run once: that is the
+// flash, first in the network's own light, then in the colour of the value.
+// Values run back to the root. Where the search met a position again there is no
+// flash, but now and then a thread to the twin.
 //
 // What stands is worked out in the vertex shader from a few numbers per node
 // and the clock. What acts (a try running out along its line, a score that
@@ -10,7 +13,8 @@
 
 import { LOOK as BODY } from './galaxy.js';
 import { ROOT } from '../search/layout.js';
-import { clamp01, hash, program, smoothstep } from './util.js';
+import { UNSCORED } from '../search/trace.js';
+import { clamp01, firstUse, hash, program, smoothstep } from './util.js';
 
 /** Everything there is to tune. Light is linear, seconds are those of the picture, widths are pixels of the screen. */
 export const LOOK = {
@@ -21,6 +25,9 @@ export const LOOK = {
     deep: [0.06, 0.46, 1.0], // and where it is not
     white: [0.95, 0.98, 1.0], // the orb after a move of White, after one of Black
     black: [0.42, 0.24, 1.45],
+    even: [0.8, 0.9, 1.0], // a value of nothing
+    good: [[1.0, 0.83, 0.58], [1.0, 0.74, 0.43]], // good for White: a little, very
+    bad: [[0.56, 0.3, 1.7], [0.46, 0.2, 1.85]], // good for Black
   },
 
   // A new line shoots across in at most `slow`, at least `fast` seconds, else in this part of the time until the next try.
@@ -50,9 +57,25 @@ export const LOOK = {
   single: { pace: [3, 60], light: 1.0, size: 1.3 },
 
   // What acts. `budget`: so many at the same time, before they are chosen.
-  runs: { light: 1.5, linger: 0.26, budget: 900, seconds: 1.1 },
-  flare: { light: 3.2, radius: 1.9, reach: 3.4, seconds: 0.2, score: 1, other: 0.3 },
-  cuts: { light: 2.6, there: 0.13, gone: 0.36, budget: 12, width: 1.6, point: 2.1 }, // seconds until the flash has reached the parent, until all of it is gone
+  runs: { light: [1.5, 0.6], linger: 0.26, budget: 1700, seconds: 1.1 },
+  // The network, once: a small star in the colour of the value. Seconds to rise, until it has been brightest, until it
+  // is gone; light and radius (pixels) of a single one and in a crowd, while it is young and as it glows out; the size
+  // of its glow in radii; so many at once in a crowd, few and clear, those good for Black so many times more likely, being rare; fewer, down to that part, where the search
+  // stays within less than so many scene units, or they would run into one white patch; how much of the value's colour a point keeps.
+  flash: { rise: 0.08, young: 0.25, gone: 1.25, light: { young: [9, 7], old: [2.6, 1.7] }, radius: { young: [4.6, 3.5], old: [2.6, 1.8] }, reach: 7, halo: 0.085, budget: 620, violet: 1.8, spread: [1.3, 0.3], keep: [0.85, 0.12] },
+  // While it storms the branches step back behind the flashes: by so much, between these paces.
+  storm: { less: 0.36, pace: [40, 400] },
+  value: { full: 160, side: 2 }, // centipawns: about where the colour is full, and from where on it is clearly one of the two
+  // Values on their way back: seconds from the tip to the root, after which time they set off, length of the light in
+  // parts of the way, light of a single one and in a crowd, so many at once.
+  back: { seconds: 1.5, after: 0.45, tail: 0.3, light: [1.5, 0.55], budget: 26, width: 1.35, orb: 0.45 },
+  // A thread to a position met before. `apart`: each comes so many times later than the one before; seconds until it
+  // has reached the twin, until its light is back, until it is gone; the shortest and longest in scene units; how far
+  // it swings out, in parts of its length, so that nobody takes it for a branch.
+  threads: { apart: 1.8, there: 0.45, back: 1.05, gone: 1.6, length: [0.5, 4.5], light: 0.7, lent: 2.6, bow: 0.13, steps: 14 },
+  // The first points of all, for which the scene opens the whole network: light, radius in pixels.
+  firsts: { light: [3.6, 1.1], radius: [4.6, 2.2], most: 8, back: 2.6 },
+  cuts: { light: 2.6, there: 0.13, gone: 0.36, budget: 12, width: 1.6, point: 2.1, last: [0.8, 0.4] }, // seconds until the flash has reached the parent, until all of it is gone; from this part of the search on its light goes down to that, so that the end belongs to the best line
   bolts: { light: 5, head: 0.4, tail: 0.42, budget: 5, least: 0.003, width: 1.6 }, // `least`: part of all nodes that has to be under a branch
   wave: { light: 2.4, seconds: 1.1, tail: 0.1, least: 0.35 }, // of every new iteration
 
@@ -77,6 +100,10 @@ const EVENT = 13; // words per event: two ends, entered, shown, gaps, kind
 const PATH = 15; // words per step of a principal variation
 const BOLT = 10; // words per step of a bolt: two ends, way at both ends (0..1), time, size
 const TRAIL = 8;
+const FLOW = 13; // words per step of a light on its way: two ends, way at both ends, where the light is, how strong, its colour
+const GLOW = 8; // words per point of its own: place, light, colour, radius
+const MOST_FLOW = 4096;
+const MOST_GLOW = 64;
 const GAPS = [1, 3, 7, 14]; // ancestors a line may have to wait for
 const NEVER = 1e9;
 const MOST_TRAIL = 512;
@@ -108,6 +135,12 @@ vec3 scoreTint(float score) {
   float s = (score * 255.0 - 128.0) / 127.0;
   vec3 even = mix(CYAN, BLUE, 0.35);
   return mix(even, s > 0.0 ? TEAL : VIOLET * 1.25, ${num(LOOK.score.tint)} * abs(s));
+}
+/** The colour of a value: warm white where White is better, violet where Black is. */
+vec3 valueTint(float value) {
+  float s = (value * 255.0 - 128.0) / 127.0, much = pow(abs(s), 0.6);
+  vec3 side = s > 0.0 ? mix(${LOOK.colour.good.map(vec).join(', ')}, much) : mix(${LOOK.colour.bad.map(vec).join(', ')}, much);
+  return mix(${vec(LOOK.colour.even)}, side, min(abs(s) * ${num(LOOK.value.full / LOOK.value.side)}, 1.0));
 }
 /** Seconds a line has to wait until the lines before it have arrived. */
 float waiting(vec4 gaps) {
@@ -166,20 +199,36 @@ void main() {
 }`;
 const POINT_FS = pointFs(false);
 
+/** A small star: a hot core and a soft glow, both in its colour, as the network's own point has them. */
+const STAR_FS = `
+${FADE}
+in vec4 vGlow; // light, how white the core is
+out vec4 color;
+void main() {
+  float r = length(gl_PointCoord * 2.0 - 1.0);
+  float q = r * ${num(LOOK.flash.reach)};
+  float window = max(1.0 - r * r, 0.0);
+  float core = exp(-1.4 * q * q);
+  float peak = max(vGlow.r, max(vGlow.g, vGlow.b));
+  vec3 light = mix(vGlow.rgb, vec3(peak), vGlow.w * core) * core + vGlow.rgb * (${num(LOOK.flash.halo)} * window * window / (1.0 + 0.55 * q * q));
+  color = vec4(light * fade(), 0.0);
+}`;
+
 /** The light of what stands: of a line or, with POINT, of the node at its end. */
 const standing = (point) => `
-${point ? '#define POINT' : ''}
+${point ? `#define POINT
+uniform float uFirsts[${LOOK.firsts.most}]; // those are drawn on their own` : ''}
 ${COMMON}
 ${RIBBON}
 uniform vec3 uWave[2]; // of the last two iterations: how far along, light, first event
 uniform uvec2 uWaveBit;
-uniform float uFresh, uFocusEase, uFew;
+uniform float uFresh, uFocusEase, uFew, uCalm; // the last: how much of their light the branches keep in the storm
 layout(location = 0) in vec3 aFrom;
 layout(location = 1) in vec3 aTo;
 layout(location = 2) in vec2 aTimes; // entered first, left for good
 layout(location = 3) in vec4 aGaps;
 layout(location = 4) in uint aSeen; // one bit for each iteration
-layout(location = 5) in vec4 aKind; // size, score, refuted, ply
+layout(location = 5) in vec4 aKind; // size, score, refuted, value (0 if the network never ran there)
 layout(location = 6) in vec2 aWay;
 layout(location = 7) in vec2 aFocus; // before, after
 out vec4 vGlow;
@@ -210,10 +259,13 @@ void main() {
   float light = mix(${between(LOOK.lines.alive, 'strength')}, ${between(LOOK.lines.dark, 'strength')} * dark, shut);
   light += ${num(LOOK.lines.fresh)} * fresh * (0.35 + 0.65 * size) + ${num(LOOK.wave.light)} * wave * size + uFew * mix(1.0, 0.6, shut * aKind.z);
 #endif
+  light *= uCalm;
   vec3 tint = scoreTint(aKind.y);
   tint = mix(tint, WHITE, min(0.3 * fresh + 0.25 * wave, 0.4));
 
 #ifdef POINT
+  if (aKind.w > 0.0) tint = mix(tint, valueTint(aKind.w), mix(${num(LOOK.flash.keep[1])}, ${num(LOOK.flash.keep[0])}, uSingle));
+  for (int i = 0; i < ${LOOK.firsts.most}; i++) if (aTimes.x == uFirsts[i]) light = 0.0;
   vec4 clip = uViewProj * vec4(aTo, 1.0);
 #else
   vec4 clip = ribbon(aFrom, mix(aFrom, aTo, grown), t, side, 1.0);
@@ -254,7 +306,7 @@ layout(location = 0) in vec3 aFrom;
 layout(location = 1) in vec3 aTo;
 layout(location = 2) in vec2 aTimes; // entered, shown
 layout(location = 3) in vec4 aGaps;
-layout(location = 4) in vec4 aKind; // size, score, scored by the network, place in the order of choice
+layout(location = 4) in vec4 aKind; // size, score, the network's value (0 if it was not run), place in the order of choice
 out vec4 vGlow;
 uniform float uShare; // part of the events that may act
 /** 0..1: whether this one is among the chosen. */
@@ -284,29 +336,80 @@ void main() {
   vec4 clip = ribbon(mix(aFrom, aTo, tail), mix(aFrom, aTo, head), t, side, 1.35 + 0.35 * uSingle);
   float d = depthOf(clip.w);
   float cooling = exp(-max(age - uStep, 0.0) / ${num(LOOK.runs.linger * 0.5)});
-  float light = ${num(LOOK.runs.light)} * ${SINGLE} * act * cooling * (0.08 + 0.92 * t) * (0.55 + 0.45 * aKind.x) * mix(1.25, 0.5, d);
-  vec3 tint = mix(depthTint(scoreTint(aKind.y), d), WHITE, mix(0.08 + 0.3 * t, 0.15 + 0.5 * t, uSingle));
+  float light = mix(${num(LOOK.runs.light[1])}, ${num(LOOK.runs.light[0])}, uSingle) * ${SINGLE} * act * cooling * (0.08 + 0.92 * t) * (0.55 + 0.45 * aKind.x) * mix(1.25, 0.5, d);
+  vec3 tint = mix(depthTint(scoreTint(aKind.y), d), WHITE, mix(0.12 * t, 0.15 + 0.5 * t, uSingle));
   gl_Position = clip;
   vGlow = vec4(tint * light * uLight * (1.0 - 0.9 * uDim), side);
 }`;
 
-/** The node it reaches flares, most of all if the network scores it. */
-const FLARE_VS = `
+/** The network, once: first its own light, the one it folds into, then the colour of its value. */
+const FLASH_VS = `
 ${COMMON}
 ${EVENT_IN}
+uniform float uFirsts[${LOOK.firsts.most}];
 void main() {
   float age = (uClock - aTimes.x) / uPace - waiting(aGaps) - uStep;
-  float act = chosen();
+  // In a crowd each for itself, not whole branches, so that they lie apart.
+  uint h = uint(aTimes.x) * 2654435769u;
+  h = (h ^ (h >> 15u)) * 2246822519u;
+  float chance = float((h ^ (h >> 13u)) >> 8u) / 16777216.0, share = uShare * (aKind.z < 0.5 ? ${num(LOOK.flash.violet)} : 1.0);
+  float act = aKind.z <= 0.0 ? 0.0 : share >= 1.0 ? 1.0 : 1.0 - smoothstep(share * 0.9, share * 1.1, chance);
+  for (int i = 0; i < ${LOOK.firsts.most}; i++) if (aTimes.x == uFirsts[i]) act = 0.0;
   vec4 clip = uViewProj * vec4(aTo, 1.0);
-  if (age <= 0.0 || age > ${num(6 * LOOK.flare.seconds)} || act <= 0.0 || uReveal < 1.0 || clip.w < 0.1) { ${NOWHERE} vGlow = vec4(0.0); return; }
+  if (age <= 0.0 || age > ${num(LOOK.flash.gone)} || act <= 0.0 || uReveal < 1.0 || clip.w < 0.1) { ${NOWHERE} vGlow = vec4(0.0); return; }
   float d = depthOf(clip.w);
-  float burn = smoothstep(0.0, 0.03, age) * exp(-age / ${num(LOOK.flare.seconds)});
-  float light = ${num(LOOK.flare.light)} * ${SINGLE} * burn * act * ${between([LOOK.flare.other, LOOK.flare.score], 'aKind.z')} * mix(1.3, 0.5, d);
-  float radius = ${num(LOOK.flare.radius)} * mix(1.2, 0.75, d) * (0.6 + 0.4 * burn) * (1.0 + ${num(LOOK.single.size)} * uSingle);
-  vec3 tint = mix(depthTint(scoreTint(aKind.y), d), WHITE, mix(0.12 + 0.35 * burn, 0.25 + 0.5 * burn, uSingle));
+  float young = smoothstep(0.0, ${num(LOOK.flash.rise)}, age) * (1.0 - smoothstep(${num(0.6 * LOOK.flash.young)}, ${num(2 * LOOK.flash.young)}, age));
+  float glow = smoothstep(0.0, ${num(LOOK.flash.rise)}, age) * (1.0 - smoothstep(${num(LOOK.flash.young)}, ${num(LOOK.flash.gone)}, age));
+  float light = mix(mix(${num(LOOK.flash.light.old[1])}, ${num(LOOK.flash.light.old[0])}, uSingle) * glow, mix(${num(LOOK.flash.light.young[1])}, ${num(LOOK.flash.light.young[0])}, uSingle), young);
+  float radius = mix(mix(${num(LOOK.flash.radius.old[1])}, ${num(LOOK.flash.radius.old[0])}, uSingle), mix(${num(LOOK.flash.radius.young[1])}, ${num(LOOK.flash.radius.young[0])}, uSingle), young);
   gl_Position = clip;
-  gl_PointSize = 2.0 * radius * ${num(LOOK.flare.reach * 0.5)} * uGrow;
-  vGlow = vec4(tint * light * uLight * (1.0 - 0.9 * uDim), ${num(LOOK.flare.reach * 0.5)});
+  gl_PointSize = 2.0 * radius * mix(1.15, 0.8, d) * ${num(LOOK.flash.reach)} * uGrow;
+  vGlow = vec4(valueTint(aKind.z) * light * act * mix(1.15, 0.7, d) * uLight * (1.0 - 0.9 * uDim), 0.35 * young);
+}`;
+
+/** Light on its way along a path: a value going back, or a whole thread. */
+const FLOW_VS = `
+${COMMON}
+${RIBBON}
+layout(location = 0) in vec3 aFrom;
+layout(location = 1) in vec3 aTo;
+layout(location = 2) in vec4 aFlow; // way at both ends, where the light is (above 9: everywhere), how strong
+layout(location = 3) in vec3 aTint;
+uniform float uWidth;
+out vec4 vGlow;
+out float vAt; // behind the head of the light, in lengths of its tail
+void main() {
+  ${CORNER}
+  vec4 clip = ribbon(aFrom, aTo, t, side, uWidth);
+  vAt = aFlow.z > 9.0 ? 0.0 : (aFlow.z - mix(aFlow.x, aFlow.y, t)) / ${num(LOOK.back.tail)};
+  gl_Position = clip;
+  vGlow = vec4(aTint * aFlow.w * mix(1.15, 0.65, depthOf(clip.w)) * uLight * (1.0 - 0.9 * uDim), side);
+}`;
+
+const FLOW_FS = `
+${FADE}
+in vec4 vGlow;
+in float vAt;
+out vec4 color;
+void main() {
+  float q = 1.0 - vGlow.w * vGlow.w;
+  float along = vAt >= 0.0 ? exp(-3.0 * vAt) : smoothstep(-0.12, 0.0, vAt);
+  color = vec4(vGlow.rgb, 0.0) * (q * q * along * fade());
+}`;
+
+/** Single points with light, colour and size of their own. */
+const GLOW_VS = `
+${COMMON}
+layout(location = 0) in vec3 aAt;
+layout(location = 1) in vec4 aGlow; // colour, light
+layout(location = 2) in float aRadius;
+out vec4 vGlow;
+void main() {
+  vec4 clip = uViewProj * vec4(aAt, 1.0);
+  if (clip.w < 0.1 || aGlow.w <= 0.0 || uReveal < 1.0) { ${NOWHERE} vGlow = vec4(0.0); return; }
+  gl_Position = clip;
+  gl_PointSize = 2.0 * aRadius * ${num(LOOK.flash.reach)} * uGrow;
+  vGlow = vec4(aGlow.rgb * aGlow.w * uLight * (1.0 - 0.7 * uDim), 0.2);
 }`;
 
 /** Refuted: it flashes red from its end back to where the move was tried. */
@@ -378,7 +481,7 @@ layout(location = 3) in vec4 aTimes; // found, replaced, length shared with the 
 layout(location = 4) in vec3 aLong; // whole length, way of the node, 1 for a move of Black
 /** How far the line has come, and how much of this step is still there after the next line was found. */
 float headOf(float age) { return mix(aTimes.z, aLong.x, arrive(age / ${num(LOOK.best.seconds)})); }
-float staysAt(float over) { return over <= 0.0 ? 1.0 : aAlong.y <= aTimes.w + 1e-4 ? 0.0 : exp(-over / ${num(LOOK.best.fade)}); }
+float staysAt(float over) { return over <= 0.0 ? 1.0 : aAlong.y <= aTimes.w + 1e-4 ? 0.0 : max(1.07 * exp(-over / ${num(LOOK.best.fade)}) - 0.07, 0.0); }
 float pulseAt(float at) { float off = (at / aLong.x - uPulse) / ${num(LOOK.best.pulse.width)}; return exp(-off * off); }
 `;
 
@@ -478,6 +581,7 @@ void main() {
 
 const ORB_FS = `
 uniform float uGlow, uTime;
+uniform vec4 uFed; // the colour of the values that reach it, how much of it
 in vec3 vAt;
 out vec4 color;
 const vec3 ICE = ${vec(LOOK.colour.ice)}, DEEP = ${vec(LOOK.colour.deep)}, WHITE = ${vec(BODY.colour.white)};
@@ -490,7 +594,8 @@ void main() {
   float surface = disc * (0.22 + 0.78 * z) * (1.0 + 0.08 * grain);
   float window = max(1.0 - q * q / ${num(LOOK.orb.reach ** 2)}, 0.0);
   float halo = (1.0 - disc) * exp(-2.4 * max(q - 1.0, 0.0)) * window;
-  color = vec4((mix(ICE, WHITE, 0.75 * z * z) * surface * ${num(LOOK.orb.light)} + mix(DEEP, ICE, 0.35) * halo * ${num(LOOK.orb.halo)}) * uGlow, 0.0);
+  vec3 body = mix(mix(ICE, WHITE, 0.75 * z * z), uFed.rgb, uFed.a), air = mix(mix(DEEP, ICE, 0.35), uFed.rgb, uFed.a);
+  color = vec4((body * surface * ${num(LOOK.orb.light)} + air * halo * ${num(LOOK.orb.halo)}) * uGlow, 0.0);
 }`;
 
 /** The first of the sorted `values` that is greater than `x`. */
@@ -505,108 +610,49 @@ function after(values, x) {
   return low;
 }
 
+/** A value (centipawns, White's side) as a byte: 1..255, 128 for an even one, 0 for none. */
+const valueByte = (cp) => (cp === UNSCORED ? 0 : 128 + Math.round(127 * Math.tanh(cp / LOOK.value.full)));
+
+/** The colour of a value (centipawns, White's side), linear: warm white where White is better, violet where Black is. */
+export function valueTint(cp, out = [0, 0, 0]) {
+  const s = Math.tanh(cp / LOOK.value.full);
+  const { even, good, bad } = LOOK.colour;
+  const [little, very] = s > 0 ? good : bad;
+  const much = Math.abs(s) ** 0.6;
+  const sure = Math.min(1, (Math.abs(s) * LOOK.value.full) / LOOK.value.side);
+  for (let i = 0; i < 3; i++) out[i] = even[i] + (little[i] + (very[i] - little[i]) * much - even[i]) * sure;
+  return out;
+}
+
 /** 1..255, 128 for an even score. */
 const scoreByte = (cp) => 128 + Math.round(127 * Math.tanh(cp / LOOK.score.full));
 
-export class TreePass {
-  constructor(gl) {
-    this.gl = gl;
-    this.clock = -1; // events
-    this.pace = 1; // events per second
-    this.light = 1;
-    this.reveal = 1;
-    this.hidden = false;
-    this.tree = null;
-    this.width = 1600; // of the last picture, in CSS pixels
-    this.height = 900;
-    this.programs = {
-      lines: program(gl, standing(false), LINE_FS),
-      points: program(gl, standing(true), POINT_FS),
-      runs: program(gl, RUN_VS, LINE_FS),
-      flares: program(gl, FLARE_VS, POINT_FS),
-      cuts: program(gl, cutVs(false), lineFs(true)),
-      cutPoints: program(gl, cutVs(true), pointFs(true)),
-      best: program(gl, BEST_VS, LINE_FS),
-      beads: program(gl, BEAD_VS, BEAD_FS),
-      trail: program(gl, TRAIL_VS, LINE_FS),
-      bolts: program(gl, BOLT_VS, LINE_FS),
-      orb: program(gl, ORB_VS, ORB_FS),
-    };
-    const F = gl.FLOAT;
-    const B = gl.UNSIGNED_BYTE;
-    this.focusBuffer = gl.createBuffer();
-    // location, numbers, type, first word
-    this.standing = this.source(RECORD, [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6], [3, 4, F, 8], [4, 1, gl.UNSIGNED_INT, 12], [5, 4, B, 13], [6, 2, F, 14]], true);
-    const event = [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6], [3, 4, F, 8], [4, 4, B, 12]];
-    this.entered = this.source(EVENT, event);
-    this.left = this.source(EVENT, event);
-    this.best = this.source(PATH, [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6], [3, 4, F, 8], [4, 3, F, 12]]);
-    this.trail = this.source(TRAIL, [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6]]);
-    this.bolts = this.source(BOLT, [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6], [3, 2, F, 8]]);
-    this.empty = gl.createVertexArray();
-    this.crowd = new Float32Array(256); // how many of each size there are at this moment
-    this.trailData = new Float32Array(TRAIL * MOST_TRAIL);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.trail.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, this.trailData.byteLength, gl.DYNAMIC_DRAW);
-    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+// What each draws: its shaders, and whose records, as lines or as points.
+const PROGRAMS = {
+  lines: [standing(false), LINE_FS, 'standing', 'lines'],
+  points: [standing(true), POINT_FS, 'standing', 'points'],
+  runs: [RUN_VS, LINE_FS, 'entered', 'lines'],
+  flashes: [FLASH_VS, STAR_FS, 'entered', 'points'],
+  flows: [FLOW_VS, FLOW_FS, 'flows', 'lines'],
+  glows: [GLOW_VS, STAR_FS, 'glows', 'points'],
+  cuts: [cutVs(false), lineFs(true), 'left', 'lines'],
+  cutPoints: [cutVs(true), pointFs(true), 'left', 'points'],
+  best: [BEST_VS, LINE_FS, 'best', 'lines'],
+  beads: [BEAD_VS, BEAD_FS, 'best', 'points'],
+  trail: [TRAIL_VS, LINE_FS, 'trail', 'lines'],
+  bolts: [BOLT_VS, LINE_FS, 'bolts', 'lines'],
+  orb: [ORB_VS, ORB_FS],
+};
+/** For `compileAhead`. */
+export const TREE_SOURCES = Object.values(PROGRAMS).map(([vs, fs]) => [vs, fs]);
 
-    this.focusNode = -1;
-    this.focusStart = -1e9;
-    this.dimFrom = 0;
-    this.dimTo = 0;
-    this.depth = new Float32Array(2);
-    this.waves = new Float32Array(6);
-    this.waveBits = new Uint32Array(2);
-  }
-
-  /** A buffer that can be drawn as lines (one record each) or as points. */
-  source(words, attributes, focus = false) {
-    const { gl } = this;
-    const buffer = gl.createBuffer();
-    const array = () => {
-      const vao = gl.createVertexArray();
-      gl.bindVertexArray(vao);
-      for (const [location] of attributes) gl.enableVertexAttribArray(location);
-      if (focus) gl.enableVertexAttribArray(7);
-      return vao;
-    };
-    const source = { buffer, words, attributes, focus, lines: array(), points: array() };
-    gl.bindVertexArray(source.lines);
-    for (const [location] of attributes) gl.vertexAttribDivisor(location, 1);
-    if (focus) gl.vertexAttribDivisor(7, 1);
-    this.aim(source, source.lines, 0);
-    this.aim(source, source.points, 0);
-    gl.bindVertexArray(null);
-    return source;
-  }
-
-  /** Lets the attributes start with record `first`. */
-  aim({ buffer, words, attributes, focus }, vao, first) {
-    const { gl } = this;
-    gl.bindVertexArray(vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    for (let i = 0; i < attributes.length; i++) {
-      const a = attributes[i];
-      const offset = 4 * (first * words + a[3]);
-      if (a[2] === gl.UNSIGNED_INT) gl.vertexAttribIPointer(a[0], a[1], a[2], 4 * words, offset);
-      else gl.vertexAttribPointer(a[0], a[1], a[2], a[2] === gl.UNSIGNED_BYTE, 4 * words, offset);
-    }
-    if (!focus) return;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.focusBuffer);
-    gl.vertexAttribPointer(7, 2, gl.UNSIGNED_BYTE, true, 4, 4 * first);
-  }
-
-  // ---- What is shown ----
-
-  setTree(tree, layout) {
-    const { gl } = this;
+/** What TreePass draws of a tree, as numbers: it needs no graphics, so that a worker can do it. */
+export class TreeData {
+  constructor(tree, layout) {
     const { count, parent, iterations } = tree;
     this.tree = tree;
     this.layout = layout;
     this.events = tree.trace.parent.length;
-    this.focusNode = -1;
-    this.focusStart = -1e9;
-    this.dimFrom = this.dimTo = 0;
 
     const { position } = layout;
     const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
@@ -625,11 +671,8 @@ export class TreePass {
     this.loadEvents(gaps);
     this.loadBest(iterations, parent);
     this.loadBolts();
-    gl.bindVertexArray(null);
-    gl.bindBuffer(gl.ARRAY_BUFFER, null);
-
-    this.stamp = new Uint32Array(count); // the picture for which a node was last put into the trail
-    this.pictures = 0;
+    this.chooseBacks();
+    this.chooseThreads();
   }
 
   /** For every event, how many events before it the ones above it were entered. */
@@ -651,8 +694,8 @@ export class TreePass {
   }
 
   loadStanding(gaps) {
-    const { gl, tree, layout, events } = this;
-    const { count, parent, first, closed, score, outcome, ply, node, iterations } = tree;
+    const { tree, layout, events } = this;
+    const { count, parent, first, closed, score, value, outcome, node, iterations } = tree;
     const { position, size, way } = layout;
     const seen = new Uint32Array(count);
     let at = 0;
@@ -694,22 +737,18 @@ export class TreePass {
       bytes[c] = Math.round(255 * size[n]);
       bytes[c + 1] = scoreByte(score[n]);
       bytes[c + 2] = outcome[n] === 1 ? 255 : 0;
-      bytes[c + 3] = ply[n];
+      bytes[c + 3] = valueByte(value[n]);
       floats[o + 14] = way[parent[n]];
       floats[o + 15] = way[n];
     }
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.standing.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, floats, gl.STATIC_DRAW);
-    this.focusBytes = new Uint8Array(4 * lines); // before, after
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.focusBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, this.focusBytes, gl.DYNAMIC_DRAW);
+    this.standing = { floats };
   }
 
   loadEvents(gaps) {
-    const { gl, tree, layout, events } = this;
+    const { tree, layout, events } = this;
     const { parent, node, trace } = tree;
     const { position, size } = layout;
-    const { parent: above, left, score, outcome, flags } = trace;
+    const { parent: above, left, score, value, outcome } = trace;
 
     // Which ones act when not all can: chance, but the weight of what is under
     // them counts, and whoever leads to a chosen one is chosen too.
@@ -723,7 +762,7 @@ export class TreePass {
 
     const floats = new Float32Array(EVENT * events);
     const bytes = new Uint8Array(floats.buffer);
-    const load = (source, order, time) => {
+    const load = (order, time) => {
       let at = 0;
       const times = new Float32Array(order.length);
       const sizes = new Uint8Array(order.length);
@@ -745,19 +784,16 @@ export class TreePass {
         const c = 4 * (o + 12);
         bytes[c] = Math.round(255 * size[n]);
         bytes[c + 1] = scoreByte(score[e]);
-        bytes[c + 2] = flags[e] & 16 ? 255 : 0;
+        bytes[c + 2] = valueByte(value[e]);
         bytes[c + 3] = Math.round(255 * placeOf(e));
         sizes[at] = bytes[c];
         times[at++] = time[e];
       }
-      gl.bindBuffer(gl.ARRAY_BUFFER, source.buffer);
-      gl.bufferData(gl.ARRAY_BUFFER, floats, gl.STATIC_DRAW, 0, EVENT * at);
-      source.times = times.subarray(0, at);
-      source.sizes = sizes.subarray(0, at);
+      return { floats: floats.slice(0, EVENT * at), times: times.slice(0, at), sizes: sizes.slice(0, at) };
     };
 
     const all = Uint32Array.from({ length: events }, (_, e) => e);
-    load(this.entered, all, all);
+    this.entered = load(all, all);
     // Refuted ones in the order in which they were left.
     const starts = new Uint32Array(events + 2);
     let refuted = 0;
@@ -769,11 +805,11 @@ export class TreePass {
     for (let i = 0; i <= events; i++) starts[i + 1] += starts[i];
     const order = new Uint32Array(refuted);
     for (let e = 0; e < events; e++) if (outcome[e] === 1) order[starts[left[e]]++] = e;
-    load(this.left, order, left);
+    this.left = load(order, left);
   }
 
   loadBest(iterations, parent) {
-    const { gl, layout } = this;
+    const { layout } = this;
     const { position, way } = layout;
     const steps = iterations.reduce((sum, { path }) => sum + Math.max(0, path.length - 1), 0);
     const floats = new Float32Array(PATH * Math.max(1, steps));
@@ -816,8 +852,7 @@ export class TreePass {
       }
       this.firstStep[i + 1] = at;
     });
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.best.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, floats, gl.STATIC_DRAW);
+    this.best = { floats };
   }
 
   /**
@@ -825,7 +860,7 @@ export class TreePass {
    * for every later visit to a strong branch, as deep as that visit goes at once.
    */
   loadBolts() {
-    const { gl, tree, layout, events } = this;
+    const { tree, layout, events } = this;
     const { parent, below, node, first, iterations, trace } = tree;
     const { position, size } = layout;
     const least = Math.max(8, LOOK.bolts.least * below[0]);
@@ -846,7 +881,7 @@ export class TreePass {
     bolts.sort((a, b) => a.time - b.time);
     const steps = bolts.reduce((sum, { path }) => sum + path.length - 1, 0);
     const floats = new Float32Array(BOLT * Math.max(1, steps));
-    const { bolts: source } = this;
+    const source = {};
     source.times = Float32Array.from(bolts, ({ time }) => time);
     source.sizes = Uint8Array.from(bolts, ({ size: s }) => Math.round(255 * s));
     source.first = new Uint32Array(bolts.length + 1);
@@ -874,8 +909,198 @@ export class TreePass {
       }
       source.first[i + 1] = at;
     });
-    gl.bindBuffer(gl.ARRAY_BUFFER, source.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, floats, gl.STATIC_DRAW);
+    this.bolts = { ...source, floats };
+  }
+
+  /**
+   * The points whose value can be seen going back: those with nothing after
+   * them. `levels[k]` holds one in 2^k of them, so that at every pace about the
+   * same number is found quickly, and always the same ones.
+   */
+  chooseBacks() {
+    const { trace } = this.tree;
+    this.levels = [];
+    for (let k = 0; k < 14; k++) {
+      const events = [];
+      for (let e = 1; e < this.events; e++) {
+        if (trace.value[e] !== UNSCORED && trace.left[e] === e + 1 && hash(e, 21) < 2 ** -k) events.push(e);
+      }
+      this.levels.push(Uint32Array.from(events));
+    }
+  }
+
+  /** The few threads that are drawn: rare, long enough to be seen, not two of them close in time. */
+  chooseThreads() {
+    const { position } = this.layout;
+    const { apart, length: [shortest, longest] } = LOOK.threads;
+    this.threads = [];
+    let next = 0;
+    let best = null;
+    let until = 0;
+    const take = () => {
+      if (best) {
+        this.threads.push(best);
+        next = best.event * apart + 40;
+      }
+      best = null;
+    };
+    for (const { event, node, twin } of this.tree.twins ?? []) {
+      if (best && event > until) take();
+      if (event < next) continue;
+      const length = Math.hypot(...[0, 1, 2].map((k) => position[3 * node + k] - position[3 * twin + k]));
+      if (length < shortest || length > longest) continue;
+      // Of those that come soon after each other the longest.
+      if (!best) until = event * (1 + 0.4 * (apart - 1));
+      if (!best || length > best.length) best = { event, node, twin, length };
+    }
+    take();
+  }
+}
+
+export class TreePass {
+  constructor(gl) {
+    this.gl = gl;
+    this.clock = -1; // events
+    this.pace = 1; // events per second
+    this.light = 1;
+    this.reveal = 1;
+    this.hidden = false;
+    this.tree = null;
+    this.width = 1600; // of the last picture, in CSS pixels
+    this.height = 900;
+    this.programs = Object.fromEntries(Object.entries(PROGRAMS).map(([name, [vs, fs]]) => [name, program(gl, vs, fs)]));
+    const F = gl.FLOAT;
+    const B = gl.UNSIGNED_BYTE;
+    this.focusBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.focusBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, 4, gl.DYNAMIC_DRAW);
+    // location, numbers, type, first word
+    this.standing = this.source(RECORD, [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6], [3, 4, F, 8], [4, 1, gl.UNSIGNED_INT, 12], [5, 4, B, 13], [6, 2, F, 14]], true);
+    const event = [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6], [3, 4, F, 8], [4, 4, B, 12]];
+    this.entered = this.source(EVENT, event);
+    this.left = this.source(EVENT, event);
+    this.best = this.source(PATH, [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6], [3, 4, F, 8], [4, 3, F, 12]]);
+    this.trail = this.source(TRAIL, [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6]]);
+    this.bolts = this.source(BOLT, [[0, 3, F, 0], [1, 3, F, 3], [2, 2, F, 6], [3, 2, F, 8]]);
+    this.flows = this.source(FLOW, [[0, 3, F, 0], [1, 3, F, 3], [2, 4, F, 6], [3, 3, F, 10]]);
+    this.glows = this.source(GLOW, [[0, 3, F, 0], [1, 4, F, 3], [2, 1, F, 7]]);
+    for (const [source, words, most] of [[this.flows, FLOW, MOST_FLOW], [this.glows, GLOW, MOST_GLOW]]) {
+      source.data = new Float32Array(words * most);
+      source.count = 0;
+      gl.bindBuffer(gl.ARRAY_BUFFER, source.buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, source.data.byteLength, gl.DYNAMIC_DRAW);
+    }
+    this.firsts = []; // the first points, set by the scene for every picture: { node, value, lit, back }
+    this.firstEvents = new Float32Array(LOOK.firsts.most).fill(-1);
+    this.threads = []; // the threads that are drawn: { event, node, twin, length }
+    this.tint = [0, 0, 0];
+    this.arc = new Float32Array(3 * (LOOK.threads.steps + 1));
+    this.fedTint = new Float32Array(4); // the colour the orb takes from what reaches it, and how much of it
+    this.empty = gl.createVertexArray();
+    this.crowd = new Float32Array(256); // how many of each size there are at this moment
+    this.trailData = new Float32Array(TRAIL * MOST_TRAIL);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.trail.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, this.trailData.byteLength, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+
+    this.focusNode = -1;
+    this.focusStart = -1e9;
+    this.dimFrom = 0;
+    this.dimTo = 0;
+    this.depth = new Float32Array(2);
+    this.waves = new Float32Array(6);
+    this.waveBits = new Uint32Array(2);
+  }
+
+  /** A buffer that can be drawn as lines (one record each) or as points. */
+  source(words, attributes, focus = false) {
+    const { gl } = this;
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, 4 * words, gl.STATIC_DRAW); // one empty record, for firstUses
+    const array = () => {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      for (const [location] of attributes) gl.enableVertexAttribArray(location);
+      if (focus) gl.enableVertexAttribArray(7);
+      return vao;
+    };
+    const source = { buffer, words, attributes, focus, lines: array(), points: array() };
+    gl.bindVertexArray(source.lines);
+    for (const [location] of attributes) gl.vertexAttribDivisor(location, 1);
+    if (focus) gl.vertexAttribDivisor(7, 1);
+    this.aim(source, source.lines, 0);
+    this.aim(source, source.points, 0);
+    gl.bindVertexArray(null);
+    return source;
+  }
+
+  /**
+   * One step for each program: it draws nothing with it. Some graphics drivers
+   * build a program only when it is first used, which takes them longer than a frame.
+   */
+  firstUses() {
+    const { gl } = this;
+    return Object.entries(PROGRAMS).map(([name, [, , source, kind]]) => () => {
+      firstUse(gl, this.programs[name].program, source ? this[source][kind] : this.empty, kind === 'points' ? gl.POINTS : gl.TRIANGLE_STRIP, kind === 'lines');
+    });
+  }
+
+  /** Lets the attributes start with record `first`. */
+  aim({ buffer, words, attributes, focus }, vao, first) {
+    const { gl } = this;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    for (let i = 0; i < attributes.length; i++) {
+      const a = attributes[i];
+      const offset = 4 * (first * words + a[3]);
+      if (a[2] === gl.UNSIGNED_INT) gl.vertexAttribIPointer(a[0], a[1], a[2], 4 * words, offset);
+      else gl.vertexAttribPointer(a[0], a[1], a[2], a[2] === gl.UNSIGNED_BYTE, 4 * words, offset);
+    }
+    if (!focus) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.focusBuffer);
+    gl.vertexAttribPointer(7, 2, gl.UNSIGNED_BYTE, true, 4, 4 * first);
+  }
+
+  // ---- What is shown ----
+
+  /** `data`: what TreeData has worked out from both; that may have happened in a worker. */
+  setTree(tree, layout, data = new TreeData(tree, layout)) {
+    for (const part of this.setTreeInParts(tree, layout, data)) part();
+  }
+
+  /** The same as a list of steps, for a frame each. */
+  setTreeInParts(tree, layout, data) {
+    const { gl } = this;
+    const load = (buffer, numbers, use = gl.STATIC_DRAW) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, numbers, use);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    };
+    const parts = ['standing', 'entered', 'left', 'best', 'bolts'].map((name) => () => {
+      const { floats, ...more } = data[name];
+      load(this[name].buffer, floats);
+      Object.assign(this[name], more);
+    });
+    return [() => (this.tree = null), ...parts, () => {
+      const { events, box, size, order, rank, appears, found, firstStep, levels, threads } = data;
+      Object.assign(this, { tree, layout, events, box, size, order, rank, appears, found, firstStep, levels, threads });
+      this.focusNode = -1;
+      this.focusStart = -1e9;
+      this.dimFrom = this.dimTo = 0;
+      this.focusBytes = new Uint8Array(4 * (tree.count - 1)); // before, after
+      load(this.focusBuffer, this.focusBytes, gl.DYNAMIC_DRAW);
+      this.stamp = new Uint32Array(tree.count); // the picture for which a node was last put into the trail
+      this.pictures = 0;
+    }];
+  }
+
+  /** Where the network opens at a node: its place, that of the node before, and the way the branch takes. */
+  seat(node) {
+    const at = this.nodePosition(node);
+    const from = this.nodePosition(this.tree.parent[node]);
+    const length = Math.hypot(at[0] - from[0], at[1] - from[1], at[2] - from[2]) || 1;
+    return { at, from, along: at.map((x, k) => (x - from[k]) / length) };
   }
 
   // ---- Focus ----
@@ -966,6 +1191,9 @@ export class TreePass {
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.ONE, gl.ONE);
+    this.fed = 0;
+    this.fedTint[3] = 0;
+    if (this.tree && clock >= 0) this.feed(pace);
     this.drawOrb(frame, pace);
     if (this.tree && this.reveal > 0 && clock >= 0) this.drawTree(frame, pace, ease);
     gl.bindVertexArray(null);
@@ -988,13 +1216,16 @@ export class TreePass {
     gl.drawArrays(gl.POINTS, 0, there);
 
     this.drawTrail(frame, pace);
+    this.drawFlows(frame, pace);
 
     const waits = GAPS[3] * this.step;
     this.drawRuns(frame, pace, waits);
+    this.drawFlashes(frame, pace, waits);
     this.drawBest(frame, pace);
     this.drawBolts(frame, pace);
     this.drawCuts(frame, pace, waits);
     this.drawBeads(frame, pace);
+    this.drawGlows(frame, pace);
   }
 
   /** There before the first line, brighter for a moment with every iteration. */
@@ -1012,7 +1243,8 @@ export class TreePass {
     gl.uniform4f(u.uOrb, ROOT[0], ROOT[1], ROOT[2], radius);
     gl.uniform3f(u.uRound, least * grow, most * grow, 0.5 * frame.height * frame.proj[5]);
     gl.uniform1f(u.uTime, frame.time);
-    gl.uniform1f(u.uGlow, this.light * (1 + kindle * kindled) * (1 - 0.6 * dim));
+    gl.uniform4f(u.uFed, this.fedTint[0], this.fedTint[1], this.fedTint[2], Math.min(0.6, this.fedTint[3]));
+    gl.uniform1f(u.uGlow, this.light * (1 + kindle * kindled + this.fed) * (1 - 0.6 * dim));
     gl.bindVertexArray(this.empty);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
@@ -1043,6 +1275,10 @@ export class TreePass {
     gl.uniform2uiv(u.uWaveBit, this.waveBits);
     gl.uniform1f(u.uFresh, Math.min(1, Math.sqrt(LOOK.lines.calm / pace)));
     gl.uniform1f(u.uFocusEase, ease);
+    if (u.uFirsts) gl.uniform1fv(u.uFirsts, this.firstEvents);
+    const { less, pace: [slow, fast] } = LOOK.storm;
+    const storm = smoothstep(0, 1, Math.log(pace / slow) / Math.log(fast / slow)) * (1 - smoothstep(0, 1.5, (this.clock - this.events) / pace));
+    gl.uniform1f(u.uCalm, 1 - less * storm);
     const [light, crowd] = LOOK.lines.few;
     gl.uniform1f(u.uFew, light * (1 - smoothstep(0, 1, Math.sqrt(there / crowd))));
   }
@@ -1095,14 +1331,227 @@ export class TreePass {
     const count = last - first;
     if (count === 0) return;
     const share = Math.min(1, (budget * window) / (seconds * count));
-    let u = this.use('runs', frame, pace);
+    const u = this.use('runs', frame, pace);
     gl.uniform1f(u.uShare, share);
     this.aim(entered, entered.lines, first);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
-    u = this.use('flares', frame, pace);
-    gl.uniform1f(u.uShare, share);
+  }
+
+  /** A soft light for every run of the network; when there are too many, for a fair part of them. */
+  drawFlashes(frame, pace, waits) {
+    const { gl, clock, entered } = this;
+    const { budget, gone } = LOOK.flash;
+    const seconds = gone + waits + this.step;
+    const last = after(entered.times, clock);
+    const first = after(entered.times, clock - seconds * pace);
+    const count = last - first;
+    if (count === 0) return;
+    const [wide, few] = LOOK.flash.spread;
+    const room = Math.max(few, Math.min(1, this.spreadOf(pace, gone) / wide));
+    const u = this.use('flashes', frame, pace);
+    gl.uniform1f(u.uShare, Math.min(1, (budget * room * seconds) / (gone * count)));
+    gl.uniform1fv(u.uFirsts, this.firstEvents);
     gl.bindVertexArray(entered.points);
     gl.drawArrays(gl.POINTS, first, count);
+  }
+
+  /** How far apart the points of the last `seconds` lie, by a small sample that is always the same. */
+  spreadOf(pace, seconds) {
+    const { levels, clock, layout, tree } = this;
+    const { position } = layout;
+    const oldest = clock - seconds * pace;
+    const many = after(levels[0], clock) - after(levels[0], oldest);
+    const events = levels[Math.min(levels.length - 1, Math.max(0, Math.floor(Math.log2(Math.max(1, many / 60)))))];
+    let sum = 0;
+    let x = 0;
+    let y = 0;
+    let z = 0;
+    let square = 0;
+    for (let i = after(events, oldest); i < events.length && events[i] <= clock; i++) {
+      const n = 3 * tree.node[events[i]];
+      const age = (clock - events[i]) / (seconds * pace);
+      const w = 4 * age * (1 - age);
+      sum += w;
+      x += w * position[n];
+      y += w * position[n + 1];
+      z += w * position[n + 2];
+      square += w * (position[n] ** 2 + position[n + 1] ** 2 + position[n + 2] ** 2);
+    }
+    if (sum < 1e-6) return Infinity;
+    return Math.sqrt(Math.max(0, square / sum - (x * x + y * y + z * z) / (sum * sum)));
+  }
+
+  // ---- Values on their way back, threads, the first points ----
+
+  /** Adds the path from a node to the root, with a light on it that has come as far as `at` (1: the root); `head`: light of a point that runs ahead. */
+  addBack(node, at, light, tint, head) {
+    const { flows, tree, layout } = this;
+    const { parent } = tree;
+    const { position, way } = layout;
+    const { data } = flows;
+    const whole = way[node];
+    for (let n = node; n > 0 && flows.count < MOST_FLOW; n = parent[n]) {
+      const from = 1 - way[n] / whole;
+      const to = 1 - way[parent[n]] / whole;
+      if (at < from - 0.05 || at > to + 2 * LOOK.back.tail) continue;
+      this.addFlow(data, 3 * n, 3 * parent[n], position, from, to, at, light, tint);
+      if (head > 0 && at >= from && at < to) this.addGlow(n, head, LOOK.firsts.radius[0] * 0.75, tint, (at - from) / (to - from));
+    }
+  }
+
+  addFlow(data, a, b, position, from, to, at, light, tint) {
+    const o = FLOW * this.flows.count++;
+    for (let k = 0; k < 3; k++) {
+      data[o + k] = position[a + k];
+      data[o + 3 + k] = position[b + k];
+      data[o + 10 + k] = tint[k];
+    }
+    data[o + 6] = from;
+    data[o + 7] = to;
+    data[o + 8] = at;
+    data[o + 9] = light;
+  }
+
+  /** A point of light at a node, or `on` of the way from it to its parent. */
+  addGlow(node, light, radius, tint, on = 0) {
+    const { glows, layout, tree } = this;
+    if (light <= 0 || glows.count >= MOST_GLOW) return;
+    const { data } = glows;
+    const o = GLOW * glows.count++;
+    const { position } = layout;
+    const next = tree.parent[node];
+    for (let k = 0; k < 3; k++) {
+      data[o + k] = position[3 * node + k] + (position[3 * next + k] - position[3 * node + k]) * on;
+      data[o + 3 + k] = tint[k];
+    }
+    data[o + 6] = light;
+    data[o + 7] = radius;
+  }
+
+  /** Gathers for this picture what is on its way, and how much of it reaches the root. */
+  feed(pace) {
+    const { tree, clock, single, firstEvents, tint, flows, glows, levels } = this;
+    const { first, node, trace } = tree;
+    const { seconds, after: later, light: [alone, crowded], budget, orb } = LOOK.back;
+    flows.count = glows.count = 0;
+    let fed = 0;
+    const arrive = (at) => smoothstep(0.93, 1, at) * (1 - smoothstep(1, 2, at));
+
+    firstEvents.fill(-1);
+    for (let i = 0; i < this.firsts.length && i < firstEvents.length; i++) {
+      const { node: n, value, lit, back } = this.firsts[i];
+      firstEvents[i] = first[n];
+      valueTint(value, tint);
+      const { light, radius } = LOOK.firsts;
+      this.addGlow(n, lit * (light[1] + (light[0] - light[1]) * single), radius[1] + (radius[0] - radius[1]) * single, tint);
+      if (back > 0 && back < 2) {
+        const strong = LOOK.firsts.back * smoothstep(0, 0.08, back) * (1 - smoothstep(1, 1.4, back));
+        this.addBack(n, back, strong, tint, strong);
+        fed += arrive(back);
+        this.colourOrb(tint, 0.6 * arrive(back));
+      }
+    }
+
+    // Of the others so many that their number stays about the same at every pace.
+    const long = seconds * 1.4;
+    const start = later + this.step;
+    const oldest = clock - (long + start) * pace;
+    const youngest = clock - start * pace;
+    const many = after(levels[0], youngest) - after(levels[0], oldest);
+    const level = Math.min(levels.length - 1.001, Math.max(0, Math.log2(Math.max(1, many / (budget * 1.4)))));
+    const k = Math.floor(level);
+    const events = levels[k];
+    const light = crowded + (alone - crowded) * single;
+    for (let i = after(events, oldest); i < events.length && events[i] <= youngest; i++) {
+      const e = events[i];
+      if (firstEvents.includes(e)) continue;
+      const share = hash(e, 21) < 2 ** -(k + 1) ? 1 : 1 - (level - k);
+      const at = ((clock - e) / pace - start) / seconds;
+      valueTint(trace.value[e], tint);
+      this.addBack(node[e], at, light * share * smoothstep(0, 0.1, at), tint, 1.6 * single * share);
+      fed += 0.12 * share * arrive(at);
+      this.colourOrb(tint, 0.05 * share * arrive(at));
+    }
+    this.fed = orb * Math.min(1.5, fed);
+    this.feedThreads(pace);
+  }
+
+  /** A thread that has come as far as `drawn`, and the light on its way back along it, at `home` (1: the node). */
+  addThread(node, twin, drawn, light, home, lent, tint) {
+    const { flows, arc } = this;
+    const { position } = this.layout;
+    const { bow, steps } = LOOK.threads;
+    if (flows.count + 2 * steps > MOST_FLOW) return;
+    const a = 3 * node;
+    const b = 3 * twin;
+    const x = position[b] - position[a];
+    const y = position[b + 1] - position[a + 1];
+    const z = position[b + 2] - position[a + 2];
+    const square = x * x + y * y + z * z;
+    // It swings out upwards, across its own way.
+    const up = 1 / Math.max(0.05, Math.sqrt(1 - Math.min(1, (y * y) / square)));
+    const swing = 4 * bow * Math.sqrt(square) * up;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const out = swing * t * (1 - t);
+      arc[3 * i] = position[a] + x * t - ((x * y) / square) * out;
+      arc[3 * i + 1] = position[a + 1] + y * t + (1 - (y * y) / square) * out;
+      arc[3 * i + 2] = position[a + 2] + z * t - ((z * y) / square) * out;
+    }
+    for (let i = 0; i < steps * drawn; i++) this.addFlow(flows.data, 3 * i, 3 * i + 3, arc, i / steps, (i + 1) / steps, 99, light * Math.min(1, steps * drawn - i), LOOK.colour.even);
+    if (home <= 0 || home >= 2) return;
+    for (let i = steps; i > 0; i--) this.addFlow(flows.data, 3 * i, 3 * i - 3, arc, 1 - i / steps, 1 - (i - 1) / steps, home, lent, tint);
+  }
+
+  /** Mixes a colour into what the orb takes on. */
+  colourOrb(tint, much) {
+    const { fedTint: all } = this;
+    if (much <= 0) return;
+    const sum = all[3] + much;
+    for (let k = 0; k < 3; k++) all[k] += ((tint[k] - all[k]) * much) / sum;
+    all[3] = sum;
+  }
+
+  /** The thread shoots across to the twin, which lights up; its light comes back along it. */
+  feedThreads(pace) {
+    const { threads, clock, tree, tint } = this;
+    const { there, back, gone, light, lent } = LOOK.threads;
+    for (let i = 0; i < threads.length; i++) {
+      const { event, node, twin } = threads[i];
+      const age = (clock - event) / pace - this.step;
+      if (age <= 0 || age >= gone + 0.6) continue;
+      const value = tree.value[twin];
+      valueTint(value === UNSCORED ? tree.score[twin] : value, tint);
+      const drawn = 1 - (1 - clamp01(age / there)) ** 2;
+      const fades = 1 - smoothstep(back, gone, age);
+      // In the colour of nothing while it reaches out; what comes back has that of the value.
+      const home = (age - there) / (back - there);
+      this.addThread(node, twin, drawn, light * fades, home, lent * (1 - smoothstep(1.2, 2, home)), tint);
+      const radius = LOOK.flash.radius.old;
+      this.addGlow(twin, 2.4 * smoothstep(0.85 * there, 1.1 * there, age) * (1 - smoothstep(back, gone + 0.3, age)), radius[0] * 0.8, tint);
+      this.addGlow(node, 2.0 * smoothstep(0.9 * back, 1.1 * back, age) * (1 - smoothstep(back + 0.3, gone + 0.6, age)), radius[0] * 0.7, tint);
+    }
+  }
+
+  drawFlows(frame, pace) {
+    const { gl, flows } = this;
+    if (flows.count === 0) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, flows.buffer);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, flows.data, 0, FLOW * flows.count);
+    const u = this.use('flows', frame, pace);
+    gl.uniform1f(u.uWidth, LOOK.back.width);
+    gl.bindVertexArray(flows.lines);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, flows.count);
+  }
+
+  drawGlows(frame, pace) {
+    const { gl, glows } = this;
+    if (glows.count === 0) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, glows.buffer);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, glows.data, 0, GLOW * glows.count);
+    this.use('glows', frame, pace);
+    gl.bindVertexArray(glows.points);
+    gl.drawArrays(gl.POINTS, 0, glows.count);
   }
 
   /**
@@ -1131,18 +1580,23 @@ export class TreePass {
   /** The largest of the refuted branches; one by one, all of them. */
   drawCuts(frame, pace, waits) {
     const { gl, clock, left } = this;
-    const { gone, budget } = LOOK.cuts;
+    const { gone, budget, last: [from, rest] } = LOOK.cuts;
     const seconds = 1.4 * gone;
+    // Those that still wait for their line count too: when the clock slows down they would all come at once.
+    const window = seconds + waits + this.step;
     const last = after(left.times, clock);
-    const first = after(left.times, clock - (seconds + waits + this.step) * pace);
+    const first = after(left.times, clock - window * pace);
     if (last === first) return;
-    const least = this.leastSize(left, pace, seconds, budget);
+    const least = this.leastSize(left, pace, window, (budget * window) / seconds);
+    const light = 1 - (1 - rest) * smoothstep(from, 1, clock / this.events);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     let u = this.use('cuts', frame, pace);
+    gl.uniform1f(u.uLight, this.light * light);
     gl.uniform1f(u.uLeast, least);
     this.aim(left, left.lines, first);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, last - first);
     u = this.use('cutPoints', frame, pace);
+    gl.uniform1f(u.uLight, this.light * light);
     gl.uniform1f(u.uLeast, least);
     gl.bindVertexArray(left.points);
     gl.drawArrays(gl.POINTS, first, last - first);
@@ -1246,7 +1700,7 @@ export class TreePass {
   dispose() {
     const { gl } = this;
     for (const { program: p } of Object.values(this.programs)) gl.deleteProgram(p);
-    for (const { buffer, lines, points } of [this.standing, this.entered, this.left, this.best, this.trail, this.bolts]) {
+    for (const { buffer, lines, points } of [this.standing, this.entered, this.left, this.best, this.trail, this.bolts, this.flows, this.glows]) {
       gl.deleteBuffer(buffer);
       gl.deleteVertexArray(lines);
       gl.deleteVertexArray(points);

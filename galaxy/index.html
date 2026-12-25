@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>MoruMori-1</title>
+<title>MoruMori</title>
 <meta name="description" content="The neural network of our chess engine, live in 3D. Drag a piece and see what it changes.">
 <link rel="canonical" href="https://morumori-1.vsht.workers.dev/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://morumori-1.vsht.workers.dev/">
-<meta property="og:title" content="MoruMori-1">
+<meta property="og:title" content="MoruMori">
 <meta property="og:description" content="The neural network of our chess engine, live in 3D. Drag a piece and see what it changes.">
 <meta property="og:image" content="https://morumori-1.vsht.workers.dev/assets/preview.jpg">
 <meta property="og:image:width" content="1200">
@@ -45,7 +45,7 @@
 
 <main class="interface">
   <header class="mark">
-    <h1>MoruMori-1</h1>
+    <h1>MoruMori</h1>
     <p>The neural network of our chess engine.</p>
   </header>
 
@@ -66,13 +66,13 @@
     <button type="button" class="key" data-ui="about-close" aria-label="Close" title="Escape"><i class="icon-close"></i></button>
     <div class="panel-body">
       <div data-in="network">
-        <p>This is the network inside MoruMori-1, our chess engine. It scores the position on the board.</p>
+        <p>This is the network inside MoruMori, our chess engine. It scores the position on the board.</p>
         <p>Each half is one side's view, with <span class="n" data-ui="about-stars"></span> stars. Stars that react to the same positions stand close together. Teal and blue are positive, violet is negative.</p>
-        <p>The network is trained only on games the engine plays against itself. The newest one here is the one we are working on now.</p>
-        <p>In the game you see, MoruMori-1 plays both sides. White looks at about <span class="n">400,000</span> positions a move, Black at <span class="n">15,000</span>.</p>
+        <p>The network is trained only on games the engine plays against itself.</p>
+        <p>In the game you see, MoruMori plays both sides. White looks at about <span class="n">400,000</span> positions a move, Black at <span class="n">15,000</span>.</p>
         <p>Drag any piece. Click anything. H hides the text.</p>
       </div>
-      <p data-in="search" hidden>This is the tree MoruMori-1 searched for the position on the board: <span class="n" data-ui="about-positions">120,000</span> positions, just as the engine visits them, slowed down. The engine does about a million a second. A point flares when the network scores it. A branch flashes red when it is cut off.</p>
+      <p data-in="search" hidden>This is the tree MoruMori searched for the position on the board: <span class="n" data-ui="about-positions">120,000</span> positions, just as the engine visits them, slowed down. The engine does about a million a second. A point flares when the network scores it. A branch flashes red when it is cut off.</p>
       <p data-in="training" data-ui="about-training" hidden></p>
       <p>Made by Damián and Alexander. <a class="link" href="https://github.com/VSHT3/MoruMori-1" target="_blank" rel="noopener">Source on GitHub</a></p>
     </div>

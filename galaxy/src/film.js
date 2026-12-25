@@ -461,8 +461,8 @@ export function flight() {
 function growthCard(net, from, to) {
   const lines = [
     {
-      text: net.id === 'main' ? 'In development' : net.id,
-      font: net.id === 'main' ? WORDS : NUMBERS,
+      text: net.id,
+      font: NUMBERS,
       weight: 500,
       size: 34,
       colour: TEXT,
@@ -498,7 +498,7 @@ export async function createFilm(app) {
 
   await loadFonts();
   const generations = nets.list;
-  const today = generations.find(({ id }) => id === 'main') ?? generations.at(-1);
+  const today = generations.at(-1);
   const loaded = new Map();
   for (const { id } of generations) loaded.set(id, await nets.load(id));
 
@@ -600,7 +600,7 @@ export async function createFilm(app) {
       x: 0.5,
       y: 0.58,
       align: 'center',
-      lines: [{ text: 'MoruMori-1', font: WORDS, weight: 600, size: 92, colour: TEXT }],
+      lines: [{ text: 'MoruMori', font: WORDS, weight: 600, size: 92, colour: TEXT }],
     },
   ];
   const mate = game.moves.at(-1);

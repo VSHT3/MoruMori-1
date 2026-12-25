@@ -27,7 +27,7 @@ const SKIPPING = 0.6; // the rest of the opening, when the visitor skips it
 const HINT = { tour: 12, drag: 6, trouble: 8 }; // how long a line beside the moves stays
 
 // The tour follows the 11th half-move of assets/game.json, 6. cxd5. It takes the
-// score from +1.49 to +3.59, and the star that changes most, from 0.00 to 0.42,
+// score from +1.75 to +3.91, and the star that changes most, from 0.00 to 0.47,
 // is multiplied with one that is lit too.
 const TOUR_PLY = 11;
 // How far the signal has come at each stop, as `galaxy.front`: at the board, on
@@ -1624,7 +1624,7 @@ function watchPace(seconds) {
     pace.limit = pace.ratio;
     pace.limitAge = 0;
     setRatio(Math.max(1, pace.ratio * 0.85));
-  } else if (mean < 0.0176 && ++pace.good >= 6) {
+  } else if (mean < 0.0176 && ++pace.good >= 6 && !active?.scene.isResting) {
     pace.good = 0;
     const finer = Math.min(finest(), pace.ratio * 1.1);
     if (finer > pace.ratio && finer < pace.limit) setRatio(finer);

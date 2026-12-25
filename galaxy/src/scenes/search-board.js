@@ -5,7 +5,7 @@
 
 import { BOARD, squarePosition } from '../scene.js';
 import { LOOK as BODY } from '../gl/galaxy.js';
-import { program } from '../gl/util.js';
+import { firstUse, program } from '../gl/util.js';
 
 const LOOK = {
   streak: { width: 1.9, light: 1.5, height: 0.4 }, // half the soft profile in pixels, light at the head, height above the board
@@ -97,6 +97,9 @@ export function seatFor({ left, bottom, width, height }, { azimuth, elevation, t
   return { azimuth, elevation, x: -1 + 2 * left - low[0], y: -1 + 2 * bottom - low[1], depth, lens: 1 };
 }
 
+/** For `compileAhead`. */
+export const SEARCH_BOARD_SOURCES = [[VS, FS]];
+
 export class SearchBoard {
   hidden = true;
   #gl;
@@ -133,6 +136,11 @@ export class SearchBoard {
 
   get light() {
     return this.#board.light;
+  }
+
+  /** One step for the program, as in tree.js, but for the target of the solid things. */
+  firstUses() {
+    return [() => firstUse(this.#gl, this.#light.program, this.#light.vao, this.#gl.TRIANGLES)];
   }
 
   // ---- Its place in the picture ----

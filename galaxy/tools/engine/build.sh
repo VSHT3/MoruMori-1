@@ -9,8 +9,9 @@
 # Needs Rust with the target: rustup target add wasm32-wasip1
 set -euo pipefail
 
-# origin/next/ports-all on 2026-12-24 (version 0.3.0 and what came after it).
-COMMIT=1a672a3567e1f704027992a717c1ef48a9c59758
+# origin/main on 2026-12-25: version 0.3.1, whose tag has no engine for browsers
+# yet. The same `bench`, 1213486 nodes, and the same network.
+COMMIT=72f5f52e9477cfd218eb2398ede24b3cfa1f905b
 
 here=$(cd "$(dirname "$0")" && pwd)
 galaxy=$(cd "$here/../.." && pwd)
@@ -40,5 +41,6 @@ if [ "${1:-}" = check ]; then
   for features in "" trace; do
     nice -n 15 cargo build --release -j "$jobs" --features "$features" --target-dir "$work/native$features"
   done
-  nice -n 15 node "$here/check.mjs" "$work/native/release/MoruMori-1" "$work/nativetrace/release/MoruMori-1"
+  nice -n 15 node "$here/check.mjs" "$work/native/release/MoruMori-1" "$work/nativetrace/release/MoruMori-1" \
+    "$work/engine/nets/MoruMori-1.nnue"
 fi

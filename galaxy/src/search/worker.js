@@ -77,16 +77,17 @@ export class Engine {
     const ms = performance.now() - start;
     if (!answer) throw this.complaint('Not a chess position');
     const memory = this.calls.memory.buffer;
-    const [events, count, about, length] = new Uint32Array(memory, answer, 4);
+    const [events, count, about, length, values] = new Uint32Array(memory, answer, 5);
     const header = JSON.parse(new TextDecoder().decode(new Uint8Array(memory, about, length)));
     let text = JSON.stringify({ ...header, ms: Math.round(ms * 10) / 10 });
     // Events begin at a multiple of four, so that they can be read in place.
     text = new TextEncoder().encode(text + ' '.repeat(3));
     text = text.subarray(0, text.length & ~3);
-    const file = new Uint8Array(4 + text.length + count * 16);
+    const file = new Uint8Array(4 + text.length + count * 18);
     new DataView(file.buffer).setUint32(0, text.length, true);
     file.set(text, 4);
     file.set(new Uint8Array(memory, events, count * 16), 4 + text.length);
+    file.set(new Uint8Array(memory, values, count * 2), 4 + text.length + count * 16);
     return file.buffer;
   }
 }

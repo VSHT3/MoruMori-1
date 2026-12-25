@@ -10,14 +10,14 @@ const LOOK = {
   // The way beside the best line, in scene units.
   station: 0.22, // from one to the next
   sides: 24, // so many directions around the line,
-  radii: [0.42, 0.5, 0.6, 0.7, 0.85, 1.05, 1.35, 1.8], // and distances from it, to choose from; those beyond `beside` only where a limb is in the way
-  beside: 0.62,
+  radii: [0.27, 0.32, 0.37, 0.43, 0.5, 0.6, 0.75, 0.95, 1.25, 1.6], // and distances from it, to choose from; those beyond `beside` only where a limb is in the way
+  beside: 0.34,
   above: 0.75, // radians above the level of the line
-  clear: 0.42, // wanted between the lens and any limb,
+  clear: 0.27, // wanted between the lens and any limb,
   point: 0.12, // any node,
-  line: 0.42, // and the best line
+  line: 0.26, // and the best line
   limb: 0.002, // lines with this part of all nodes on them count as limbs
-  even: 0.9, // over this length the way is evened out
+  even: 0.5, // over this length the way is evened out
   entry: 1.9, // it begins so far before the root,
   exit: 0.5, // and ends so far past the tip,
   // It follows the line only as far as the crown reaches: until fewer than this part of the usual number of stars are within
@@ -26,26 +26,30 @@ const LOOK = {
   aside: { from: 0.78, by: 1.6 }, // from this part of the way on it leaves the line, by so much in the end, to the side from which the whole is seen next
 
   // Speeds in scene units a second.
-  speed: { enter: 0.38, most: 1.1, leave: 0.8, outside: 2.8, pull: 0.55 }, // pull: how fast it gathers speed from rest
+  speed: { enter: 0.36, most: 0.92, leave: 0.68, outside: 2.5, pull: 0.4 }, // pull: how fast it gathers speed from rest
   slow: { by: 0.5, within: 1.5 }, // at the two places worth seeing
 
-  ahead: 2.6, // so far along the best line it looks, in scene units,
+  ahead: 3, // so far along the best line it looks, in scene units,
   onwards: 0.3, // and this much along its own way
   level: 0.3, // radians: no steeper up or down
-  lens: { fov: 41, seconds: 7 }, // inside, in degrees; the time for the change from and to the wide one of the whole
-  calm: { way: 0.35, look: 1.15, roll: 1.0 }, // seconds over which everything is evened out
+  lens: { fov: 41, seconds: 9 }, // inside, in degrees; the time for the change from and to the wide one of the whole
+  calm: { way: 0.6, look: 2, roll: 1.6 }, // seconds over which everything is evened out
   // On the way out it turns back to the whole, past the line and the crown, so long before the end of the way and for so many
-  // seconds: the pair that keeps most in the picture. It is full with so many `stars` nearer than `near`, or with so much of
-  // the best line in it, in heights of the picture; what is close to its edges does not count (`edge`, of the half picture).
+  // seconds: the pair that keeps most in the picture. It is full with so many `stars` nearer than `near`; with less, the
+  // best line helps a little by its length in it, in heights of the picture (`line`); what is close to its edges does not count (`edge`, of the half picture).
   // Meanwhile it looks up or down to the middle of all that lies within `beside` (radians) of where it looks.
-  back: { before: [2, 3.5, 5, 6.5], seconds: [11, 14], stars: 1500, near: 8, line: 0.8, edge: 0.75, beside: 0.5 },
-  bank: { by: 0.14, most: 3 * (Math.PI / 180) }, // seconds of turning, radians
+  back: { before: [2, 4.5, 7, 9.5], seconds: [17, 21], stars: 3000, near: 9, line: 0.25, edge: 0.75, beside: 0.5 },
+  bank: { by: 0.2, most: 3 * (Math.PI / 180) }, // seconds of turning, radians
   focus: 2.6, // distance of the point it turns about when the visitor takes over inside
+  lead: 3, // seconds at the beginning in which it only begins to turn, so that nothing sets off with a jerk
   rest: 4, // seconds, at the end
-  longest: 60, // seconds in motion; on a longer way it goes faster outside
+  // A flight that only goes there ends so far before the tip, and earlier if fewer than this part of the usual number of stars are
+  // around it there. It would take so many seconds to the tip, `down` of them to the root.
+  only: { short: 1.5, part: 1.15, seconds: 35, down: 10.5 },
+  longest: 80, // seconds in motion; on a longer way it goes faster outside
   step: 0.1, // seconds between two samples
   // A round has to keep this distance from everything and turn no faster (radians a second), and the picture has to be so full all the time; else other ones are tried, at most so many, and shorter ones.
-  good: { clear: 0.2, turn: 0.6, full: 1, tries: 6 },
+  good: { clear: 0.17, turn: 0.22, full: 1.1, tries: 12 },
 };
 
 const clamp = (x, low, high) => Math.min(high, Math.max(low, x));
@@ -173,7 +177,9 @@ export class Sky {
       return crowd;
     });
     const usual = crowds.reduce((a, b) => a + b, 0) / crowds.length;
-    /** So many stations of the line are followed. */
+    /** So many stations are followed by a flight that only goes there, */
+    this.only = Math.min(crowds.findLastIndex((crowd) => crowd >= LOOK.only.part * usual) + 1, crowds.length - Math.round(LOOK.only.short / LOOK.station));
+    /** and by the others. */
     this.stations = Math.max(Math.round(least * crowds.length), crowds.findLastIndex((crowd) => crowd >= part * usual) + 1);
 
     // Two places worth a slower look: where the largest other branch leaves the line, and the fullest one.
@@ -204,12 +210,14 @@ export class Sky {
    * limbs, and changes little from one station to the next.
    */
   #through(seed, to, mirrored, part) {
-    const raw = resample(this.line, LOOK.station).slice(0, Math.round(part * this.stations));
+    const all = resample(this.line, LOOK.station);
+    const raw = all.slice(0, to ? Math.round(part * this.stations) : this.only);
     const first = normalize(sub(raw[Math.min(8, raw.length - 1)], raw[0]));
     // Out of the tree, whichever way the line itself ends.
-    const last = normalize(add(normalize(sub(raw.at(-1), raw.at(-Math.min(12, raw.length)))), normalize(sub(raw.at(-1), to.target)), 1.5));
+    const ending = normalize(sub(raw.at(-1), raw.at(-Math.min(12, raw.length))));
+    const last = to ? normalize(add(ending, normalize(sub(raw.at(-1), to.target)), 1.5)) : ending;
     const before = Math.round(LOOK.entry / LOOK.station);
-    const beyond = Math.round(LOOK.exit / LOOK.station);
+    const beyond = to ? Math.round(LOOK.exit / LOOK.station) : 0;
     const whole = [
       ...Array.from({ length: before }, (_, i) => add(raw[0], first, (i - before) * LOOK.station)),
       ...raw,
@@ -229,9 +237,10 @@ export class Sky {
     });
     // Always a little above the line. At the end it is on the side of the next view of the whole, or `mirrored` on the other,
     // so that turning back it looks across the line; mostly it comes from the opposite side.
-    const { from: parting, by: aside } = LOOK.aside;
+    const { from: parting } = LOOK.aside;
+    const aside = to ? LOOK.aside.by : 0;
     const late = Math.round(0.85 * (n - 1));
-    const right = dot(sub(to.eye, axis[late]), frames[late].side) > 0 !== mirrored;
+    const right = (to ? dot(sub(to.eye, axis[late]), frames[late].side) > 0 : false) !== mirrored;
     const goal = right ? above : Math.PI - above;
     const begin = hash(seed, 11) < 0.7 ? Math.PI - goal : goal;
     const states = sides * radii.length;
@@ -248,7 +257,7 @@ export class Sky {
           const limb = this.limbs.nearest(place, clear)?.distance ?? clear;
           const node = this.nodes.nearest(place, point)?.distance ?? point;
           const wire = this.wire.nearest(place, LOOK.line)?.distance ?? LOOK.line;
-          const cost = 40 * (1 - limb / clear) ** 1.5 + 6 * (1 - node / point) + 12 * (1 - wire / LOOK.line) + 9 * off * off + 5 * Math.abs(radii[r] - beside);
+          const cost = 40 * (1 - limb / clear) ** 1.5 + 6 * (1 - node / point) + 12 * (1 - wire / LOOK.line) + 9 * off * off + 8 * Math.abs(radii[r] - beside);
           const state = a * radii.length + r;
           for (let da = -1; da <= 1; da++) {
             for (let dr = -1; dr <= 1; dr++) {
@@ -312,15 +321,15 @@ export class Sky {
   }
 
   /**
-   * One round, from the view `from` to the view `to`, both { eye, target }, in a picture of this shape:
+   * One round, from the view `from` to the view `to`, or without `to` only to the tip of the line, with both { eye, target }, in a picture of this shape:
    * { step, rows }, for every `step` seconds a row as in flight.js, and what was measured on the way.
    */
   round(seed, from, to, lens) {
     const { clear, turn, full, tries } = LOOK.good;
     let best = null;
     for (let i = 0; i < tries; i++) {
-      const made = this.#round(seed + 10 * i, from, to, lens, i % 2 === 1, 1 - 0.12 * (i >> 1));
-      const fault = Math.max(0, 1 - made.least / clear) + 5 * Math.max(0, made.turn / turn - 1) + 2 * Math.max(0, full - made.fullest);
+      const made = this.#round(seed + 10 * i, from, to, lens, i % 2 === 1, 1 - 0.09 * (i >> 1));
+      const fault = 4 * Math.max(0, 1 - made.least / clear) + 5 * Math.max(0, made.turn / turn - 1) + 2 * Math.max(0, full - made.fullest);
       if (!best || fault < best.fault) best = { ...made, fault };
       if (fault === 0) break;
     }
@@ -352,16 +361,16 @@ export class Sky {
     const down = arc(from.target, wide, root, narrow, wrap(narrow.turn - wide.turn), 60);
 
     // Past the tip and in a wide turn back to a view of the whole.
-    const close = circle(exit, to.target);
-    const back = circle(to.eye, to.target);
-    const home = arc(to.target, back, to.target, close, wrap(close.turn - back.turn), 90).reverse();
+    const close = to && circle(exit, to.target);
+    const back = to && circle(to.eye, to.target);
+    const home = to ? arc(to.target, back, to.target, close, wrap(close.turn - back.turn), 90).reverse() : [exit];
 
     // All of it as one curve with equal steps.
     const { station } = LOOK;
     const joined = resample([...down.slice(0, -1), ...inner, ...home.slice(1)], station);
     const evened = even(joined, LOOK.even / station);
     const pinned = Math.round((1.5 * LOOK.even) / station);
-    const way = this.#cleared(evened.map((p, i) => lerp(joined[i], p, smooth(Math.min(i, joined.length - 1 - i) / (3 * pinned)))), pinned);
+    const way = this.#cleared(evened.map((p, i) => lerp(joined[i], p, smooth((to ? Math.min(i, joined.length - 1 - i) : i) / (3 * pinned)))), pinned);
 
     // Where on the way things are.
     const last = way.length - 1;
@@ -382,7 +391,7 @@ export class Sky {
         else if (i < out) {
           const k = (i - into) / (out - into);
           v = k < 0.55 ? mix(enter, most, smooth(k / 0.55)) : mix(most, leave, smooth((k - 0.55) / 0.45));
-        } else v = mix(leave, outside, smooth((i - out) / (0.35 * (last - out))));
+        } else v = mix(leave, outside, smooth((i - out) / Math.max(1, 0.35 * (last - out))));
         for (const place of slow) v *= 1 - LOOK.slow.by * Math.exp(-((((i - place) * station) / LOOK.slow.within) ** 2));
         const ends = Math.min(i, last - i) * station;
         return [Math.min(v, Math.sqrt(0.004 + 2 * pull * ends))];
@@ -394,13 +403,19 @@ export class Sky {
     };
     let moments = momentsAt(usual);
     for (let k = 1.2; moments[last] > LOOK.longest && k < 2; k += 0.2) moments = momentsAt(usual * k);
+    if (!to) {
+      const { short, seconds, down: before } = LOOK.only;
+      const part = this.only / (long(resample(this.line, station)) / station - short / station);
+      const taken = before + (seconds - before) * part;
+      moments = moments.map((moment) => (moment * taken) / moments[last]);
+    }
 
     // The same way in equal steps of time.
-    const { step, ahead, calm, rest } = LOOK;
-    const flown = moments[last];
+    const { step, ahead, calm, lead, rest } = LOOK;
+    const flown = lead + moments[last];
     const count = Math.ceil((flown + rest) / step);
     const place = (time) => {
-      const t = clamp(time, 0, flown);
+      const t = clamp(time - lead, 0, moments[last]);
       let low = 0;
       let high = last;
       while (high - low > 1) {
@@ -413,15 +428,15 @@ export class Sky {
     const pointAt = (x) => lerp(way[Math.floor(x)], way[Math.min(last, Math.floor(x) + 1)], x % 1);
     const wayAt = Array.from({ length: count + 1 }, (_, i) => place(i * step));
     const eyes = even(wayAt.map(pointAt), calm.way / step);
-    const insides = wayAt.map((x) => smooth((x - into + 10) / 14) * (1 - smooth((x - out) / 26)));
-    const passes = wayAt.findIndex((x) => x > out);
+    const insides = wayAt.map((x) => smooth((x - into + 10) / 14) * (to ? 1 - smooth((x - out) / 26) : 1));
+    const passes = to ? wayAt.findIndex((x) => x > out) : count;
     // The best line as it is followed: evened out, and going on past its tip.
     const road = resample(this.line, 0.1);
     const onward = normalize(sub(road.at(-1), road.at(-12)));
     const axis = even([...road, ...Array.from({ length: 40 }, (_, i) => add(road.at(-1), onward, 0.1 * (i + 1)))], 5);
 
     // Where it looks: at the whole from outside, along its way inside.
-    const whole = (i) => (wayAt[i] < (into + out) / 2 ? from.target : to.target);
+    const whole = (i) => (!to || wayAt[i] < (into + out) / 2 ? from.target : to.target);
     const angles = (d) => [Math.atan2(-d[0], -d[2]), Math.asin(clamp(-d[1] / length(d), -1, 1))];
     let along = null;
     let toWhole = null;
@@ -462,17 +477,24 @@ export class Sky {
         const u = (i - leaves) / turning;
         seen[i][1] = mix(seen[i][1], height, smooth(3 * u) * smooth(3 * (1 - u)));
       }
-      // At both ends it is exactly the view of the whole.
-      return even(seen, calm.look / step).map((look, i) => lerp(seen[i], look, smooth(Math.min(i, count - i) / (3 * calm.look / step))));
+      // At both ends it is exactly the view of the whole: what evening out has changed there fades out from there on.
+      const turned = even(seen, calm.look / step);
+      const fade = (4 * calm.look) / step;
+      const [first, last] = [0, count].map((i) => sub([...seen[i], 0], [...turned[i], 0]));
+      return turned.map((look, i) => {
+        const [k, l] = [1 - smooth(i / fade), to ? 1 - smooth((count - i) / fade) : 0];
+        return look.map((x, c) => x + k * first[c] + l * last[c]);
+      });
     };
     const turnAt = (row, i) => Math.hypot((row[i][0] - row[i - 1][0]) * Math.cos(row[i][1]), row[i][1] - row[i - 1][1]) / step;
     let views = null;
     let fault = Infinity;
     let fullest = 0;
     let zoom = null;
-    for (const before of LOOK.back.before) {
-      for (const seconds of LOOK.back.seconds) {
-        const leaves = Math.max(deep + 1, passes - Math.round(before / step));
+    // Without a way back there is nothing to choose.
+    for (const before of to ? LOOK.back.before : [0]) {
+      for (const seconds of to ? LOOK.back.seconds : [1]) {
+        const leaves = to ? Math.max(deep + 1, passes - Math.round(before / step)) : count + 1;
         const half = Math.min(count, leaves + Math.round((0.5 * seconds) / step));
         const shorter = between(half);
         const other = looks[half].toWhole[0] + shorter > looks[half].along[0] ? -2 * Math.PI : 2 * Math.PI;
@@ -484,7 +506,7 @@ export class Sky {
           const closing = Math.max(0, deep - (0.8 * LOOK.lens.seconds) / step);
           const last = flown / step;
           const opening = Math.max(leaves + (0.75 * seconds) / step, last - LOOK.lens.seconds / step);
-          const narrow = tried.map((_, i) => smooth((i - closing) / (LOOK.lens.seconds / step)) * (1 - smooth((i - opening) / Math.max(1, last - opening))));
+          const narrow = tried.map((_, i) => smooth((i - closing) / (LOOK.lens.seconds / step)) * (to ? 1 - smooth((i - opening) / Math.max(1, last - opening)) : 1));
           const fovs = narrow.map((k) => mix(lens.fov, LOOK.lens.fov, k));
           let least = Infinity;
           let empty = 0;
@@ -518,7 +540,7 @@ export class Sky {
       turn = Math.max(turn, turnAt(views, i));
       least = Math.min(least, this.clearance(eyes[i]));
     }
-    return { step, rows: Float32Array.from(rows.flat()), turn, least, fullest };
+    return { step, rows: Float32Array.from(rows.flat()), arrives: flown, turn, least, fullest };
   }
 
   /** How far up or down the middle of the tree lies in this direction, as an elevation; the best line counts much. */
@@ -572,7 +594,7 @@ export class Sky {
       if (inside && last) line += Math.hypot(place[0] - last[0], place[1] - last[1]) / 2;
       last = inside ? place : null;
     }
-    return { stars: 8 * stars, line, full: Math.max((8 * stars) / many, line / long) };
+    return { stars: 8 * stars, line, full: (8 * stars) / many + long * Math.min(1, line) };
   }
 
   /** How near the best line or the nearest limb is, up to 2. */

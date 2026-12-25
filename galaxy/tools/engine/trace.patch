@@ -1,5 +1,5 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index 81ab269..4f60958 100644
+index 5c70004..5e3a0a9 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -24,6 +24,9 @@ net-apart = []
@@ -13,10 +13,10 @@ index 81ab269..4f60958 100644
  library = []
  
 diff --git a/build.rs b/build.rs
-index 1efcf38..ef12a8c 100644
+index d3fd789..5f3df58 100644
 --- a/build.rs
 +++ b/build.rs
-@@ -205,7 +205,9 @@ fn host_without_threads() {
+@@ -206,7 +206,9 @@ fn host_without_threads() {
          let hosted = std::env::var_os("CARGO_FEATURE_HOSTED").is_some();
          println!("cargo::rustc-link-arg-bins=-zstack-size={}", if hosted { 2 << 20 } else { 8 << 20 });
          // What a web page calls (src/web.rs).
@@ -28,7 +28,7 @@ index 1efcf38..ef12a8c 100644
          }
      }
 diff --git a/src/main.rs b/src/main.rs
-index 6108d42..a7598e3 100644
+index 3e94866..d923643 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -1,9 +1,12 @@
@@ -45,7 +45,7 @@ index 6108d42..a7598e3 100644
  mod board;
  #[cfg(target_os = "uefi")]
  #[path = "../boot/start.rs"]
-@@ -68,6 +71,10 @@ fn perft_suite() -> bool {
+@@ -77,6 +80,10 @@ fn perft_suite() -> bool {
      ok
  }
  
@@ -53,14 +53,14 @@ index 6108d42..a7598e3 100644
 +fn main() {}
 +
 +#[cfg(not(all(feature = "trace", target_arch = "wasm32")))]
- fn main() {
+ pub fn main() {
      attacks::init();
      position::init_cuckoo();
 diff --git a/src/search.rs b/src/search.rs
-index 747f8f9..8ba6460 100644
+index 4306bea..f74778d 100644
 --- a/src/search.rs
 +++ b/src/search.rs
-@@ -27,6 +27,9 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+@@ -30,6 +30,9 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
  pub use std::time::Instant;
  #[cfg(single)]
  pub use crate::single::{Instant, go};
@@ -70,39 +70,35 @@ index 747f8f9..8ba6460 100644
  
  /// Nodes between two looks at the clock. The old processors that need a host
  /// of their own may take a second for 1,024.
-@@ -340,6 +343,8 @@ pub struct Worker {
-     node_limit: u64,
-     stopped: bool,
-     node_time: u64,
+@@ -433,6 +436,8 @@ pub struct Worker {
+     /// Quiescence has already tried a quiet check on the path to this node:
+     /// one is all it gets.
+     check_spent: bool,
 +    #[cfg(feature = "trace")]
 +    pub trace: trace::Trace,
  }
  
  /// Chances to win, draw and lose, in thousandths, of the side to move with
-@@ -923,6 +928,8 @@ impl Worker {
-             node_limit: u64::MAX,
+@@ -1075,6 +1080,8 @@ impl Worker {
              stopped: false,
              node_time: 0,
+             check_spent: false,
 +            #[cfg(feature = "trace")]
 +            trace: trace::Trace::default(),
          }
      }
  
-@@ -948,7 +955,11 @@ impl Worker {
-             return value;
-         }
-         match nnue::network() {
--            Some(net) => self.nnue.evaluate(net, pos, ply),
-+            Some(net) => {
+@@ -1104,6 +1111,8 @@ impl Worker {
+         match self.net {
+             Some(net) => {
+                 let value = self.nnue.evaluate(net, pos, ply);
 +                #[cfg(feature = "trace")]
-+                self.trace.scored(ply);
-+                self.nnue.evaluate(net, pos, ply)
-+            }
-             None => eval::evaluate(pos),
-         }
-     }
-@@ -1233,7 +1244,21 @@ impl Worker {
-         next
++                self.trace.scored(pos, ply, value);
+                 #[cfg(test)]
+                 assert_eq!(value, nnue::evaluate_fresh(net, pos), "an accumulator at ply {ply} is not that of {}", pos.fen());
+                 value
+@@ -1440,7 +1449,21 @@ impl Worker {
+         best
      }
  
 -    fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
@@ -124,16 +120,16 @@ index 747f8f9..8ba6460 100644
          self.pv_len[ply] = 0;
          self.nodes += 1;
          if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
-@@ -1244,6 +1269,8 @@ impl Worker {
+@@ -1451,6 +1474,8 @@ impl Worker {
          }
          self.seldepth = self.seldepth.max(ply);
          if self.is_draw(pos, ply) {
 +            #[cfg(feature = "trace")]
 +            self.trace.by_rule();
-             return 0;
+             return self.drawn(ply);
          }
          if ply >= MAX_PLY - 1 {
-@@ -1268,6 +1295,8 @@ impl Worker {
+@@ -1475,15 +1500,21 @@ impl Worker {
              tt_move = e.mv;
              former_pv |= e.pv;
              if !pv_node && pos.halfmove < 90 && e.settles(alpha, beta) {
@@ -141,8 +137,21 @@ index 747f8f9..8ba6460 100644
 +                self.trace.mark(trace::FROM_HASH);
                  return e.score;
              }
-         }
-@@ -1359,6 +1388,8 @@ impl Worker {
+             // A real search that came this close to an answer is nearer the
+             // truth than quiescence, which is wrong most often near the window.
+             if !pv_node && pos.halfmove < 90 && e.depth >= 2 && e.score.abs() < MATE_IN_MAX {
+                 if e.bound == BOUND_LOWER && e.score + 10 >= beta {
++                    #[cfg(feature = "trace")]
++                    self.trace.mark(trace::FROM_HASH);
+                     return beta;
+                 }
+                 if e.bound == BOUND_UPPER && e.score - 10 <= alpha {
++                    #[cfg(feature = "trace")]
++                    self.trace.mark(trace::FROM_HASH);
+                     return alpha;
+                 }
+             }
+@@ -1600,6 +1631,8 @@ impl Worker {
          self.keys.pop();
  
          if in_check && tried == 0 {
@@ -151,7 +160,7 @@ index 747f8f9..8ba6460 100644
              return -MATE + ply as i32;
          }
          if best >= beta && best.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
-@@ -1388,7 +1419,7 @@ impl Worker {
+@@ -1633,7 +1666,7 @@ impl Worker {
      }
  
      #[allow(clippy::too_many_arguments)]
@@ -160,16 +169,16 @@ index 747f8f9..8ba6460 100644
          &mut self,
          pos: &Position,
          mut alpha: i32,
-@@ -1418,6 +1449,8 @@ impl Worker {
+@@ -1663,6 +1696,8 @@ impl Worker {
  
          if !root {
              if self.is_draw(pos, ply) {
 +                #[cfg(feature = "trace")]
 +                self.trace.by_rule();
-                 return 0;
+                 return self.drawn(ply);
              }
              if ply >= MAX_PLY - 1 {
-@@ -1476,6 +1509,8 @@ impl Worker {
+@@ -1710,6 +1745,8 @@ impl Worker {
                      let rows = self.cont_rows(ply - 1);
                      self.learn_cont(pt, &rows, -malus);
                  }
@@ -178,16 +187,7 @@ index 747f8f9..8ba6460 100644
                  return e.score;
              }
          }
-@@ -1593,6 +1628,8 @@ impl Worker {
-                     && beta.abs() < MATE_IN_MAX
-                     && pos.halfmove < 90
-                 {
-+                    #[cfg(feature = "trace")]
-+                    self.trace.mark(trace::FROM_HASH);
-                     return beta + (e.score - beta) / 2;
-                 }
-             }
-@@ -1969,6 +2006,10 @@ impl Worker {
+@@ -2344,6 +2381,10 @@ impl Worker {
          self.keys.pop();
  
          if tried == 0 {
@@ -198,7 +198,7 @@ index 747f8f9..8ba6460 100644
              return if testing {
                  alpha
              } else if in_check {
-@@ -2152,6 +2193,8 @@ impl Worker {
+@@ -2530,6 +2571,8 @@ impl Worker {
              self.nnue.reset(net, pos);
          }
          let game_len = self.keys.len();
@@ -207,10 +207,10 @@ index 747f8f9..8ba6460 100644
  
          let legal = pos.legal_moves();
          // Only the root moves' entries are ever written or read.
-@@ -2207,7 +2250,11 @@ impl Worker {
- 
-         for depth in 1..=max_depth {
+@@ -2588,7 +2631,11 @@ impl Worker {
              self.root_depth = depth;
+             // An eighth of the root score, at most twelve centipawns.
+             self.draw = -(result.score / 8).clamp(-12, 12);
 +            #[cfg(feature = "trace")]
 +            let from = self.trace.events.len();
              let score = self.aspire(pos, depth, result.score, result.best);
@@ -221,10 +221,10 @@ index 747f8f9..8ba6460 100644
              result.best = self.root_best;
 diff --git a/src/trace.rs b/src/trace.rs
 new file mode 100644
-index 0000000..663b550
+index 0000000..6e84f2b
 --- /dev/null
 +++ b/src/trace.rs
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,269 @@
 +//! The feature `trace`: a record of every node a search enters, in that order,
 +//! for a page that draws the tree. The search itself is the same as without.
 +//!
@@ -241,6 +241,8 @@ index 0000000..663b550
 +pub const CAPACITY: usize = 400_000;
 +/// The parent of a root.
 +const NONE: u32 = u32::MAX;
++/// The value of an event for which the network was not asked.
++const UNASKED: i16 = i16::MIN;
 +/// Of a mate on the board; one in so many plies is worth that much less.
 +const MATE_SHOWN: i32 = 10_000;
 +
@@ -249,7 +251,7 @@ index 0000000..663b550
 +const NULL_MOVE: u8 = 4;
 +const TEST: u8 = 8;
 +/// The network looked at the position for this visit, here or, when its
-+/// parent wanted to know first, just before.
++/// parent wanted to know first, just before. What it said is in `values`.
 +const SCORED: u8 = 16;
 +pub const FROM_HASH: u8 = 32;
 +
@@ -285,11 +287,15 @@ index 0000000..663b550
 +
 +pub struct Trace {
 +    pub events: Vec<Event>,
++    /// What the network said of the position of each event, in centipawns from
++    /// White's side and before any correction of the search, or `UNASKED`.
++    pub values: Vec<i16>,
 +    iterations: Vec<Iteration>,
 +    /// The event of the node the search is in, `NONE` if it has none.
 +    here: u32,
-+    /// The network has scored the node that is entered next.
-+    ahead: bool,
++    /// The network has scored a position whose node is still to be entered:
++    /// its hash and the value.
++    ahead: Option<(u64, i16)>,
 +    /// The node returns what the rules of chess say.
 +    rule: bool,
 +    full: bool,
@@ -298,7 +304,16 @@ index 0000000..663b550
 +
 +impl Default for Trace {
 +    fn default() -> Trace {
-+        Trace { events: Vec::new(), iterations: Vec::new(), here: NONE, ahead: false, rule: false, full: false, evaluations: 0 }
++        Trace {
++            events: Vec::new(),
++            values: Vec::new(),
++            iterations: Vec::new(),
++            here: NONE,
++            ahead: None,
++            rule: false,
++            full: false,
++            evaluations: 0,
++        }
 +    }
 +}
 +
@@ -307,7 +322,10 @@ index 0000000..663b550
 +        let mut events = std::mem::take(&mut self.events);
 +        events.clear();
 +        events.reserve_exact(CAPACITY);
-+        *self = Trace { events, ..Trace::default() };
++        let mut values = std::mem::take(&mut self.values);
++        values.clear();
++        values.reserve_exact(CAPACITY);
++        *self = Trace { events, values, ..Trace::default() };
 +    }
 +
 +    pub fn mark(&mut self, flag: u8) {
@@ -320,19 +338,27 @@ index 0000000..663b550
 +        self.rule = true;
 +    }
 +
-+    /// The network scores the position at `ply`: the node's own or the next.
-+    pub fn scored(&mut self, ply: usize) {
++    /// The network says `value` of `pos`, the position at `ply`: the node's own
++    /// or one after it.
++    pub fn scored(&mut self, pos: &Position, ply: usize, value: i32) {
 +        self.evaluations += 1;
++        let value = shown(value, pos.stm) as i16;
 +        match self.events.get_mut(self.here as usize) {
-+            Some(e) if e.ply as usize == ply => e.flags |= SCORED,
-+            _ => self.ahead = true,
++            Some(e) if e.ply as usize == ply => {
++                e.flags |= SCORED;
++                self.values[self.here as usize] = value;
++            }
++            _ => self.ahead = Some((pos.hash, value)),
 +        }
 +    }
 +
 +    /// Returns the event of the node above, which `leave` wants back.
-+    fn enter(&mut self, mv: Move, ply: usize, depth: i32, flags: u8) -> u32 {
++    fn enter(&mut self, hash: u64, mv: Move, ply: usize, depth: i32, flags: u8) -> u32 {
 +        let up = self.here;
-+        let scored = if std::mem::take(&mut self.ahead) { SCORED } else { 0 };
++        let (scored, value) = match self.ahead.take() {
++            Some((of, value)) if of == hash => (SCORED, value),
++            _ => (0, UNASKED),
++        };
 +        if self.events.len() == CAPACITY {
 +            self.full = true;
 +            self.here = NONE;
@@ -358,6 +384,7 @@ index 0000000..663b550
 +            flags: flags | null | scored,
 +            outcome: STOPPED,
 +        });
++        self.values.push(value);
 +        up
 +    }
 +
@@ -421,22 +448,22 @@ index 0000000..663b550
 +            return self.qsearch(pos, alpha, beta, ply);
 +        }
 +        let test = if self.stack[ply + SS].excluded.is_none() { 0 } else { TEST };
-+        let up = self.enter(alpha, beta, depth, ply, test);
++        let up = self.enter(pos, alpha, beta, depth, ply, test);
 +        let score = self.search_node(pos, alpha, beta, depth, ply, cut_node);
 +        self.leave(up, pos.stm, alpha, beta, score);
 +        score
 +    }
 +
 +    pub(super) fn qsearch(&mut self, pos: &Position, alpha: i32, beta: i32, ply: usize) -> i32 {
-+        let up = self.enter(alpha, beta, 0, ply, QUIESCENCE);
++        let up = self.enter(pos, alpha, beta, 0, ply, QUIESCENCE);
 +        let score = self.qsearch_node(pos, alpha, beta, ply);
 +        self.leave(up, pos.stm, alpha, beta, score);
 +        score
 +    }
 +
-+    fn enter(&mut self, alpha: i32, beta: i32, depth: i32, ply: usize, flags: u8) -> u32 {
++    fn enter(&mut self, pos: &Position, alpha: i32, beta: i32, depth: i32, ply: usize, flags: u8) -> u32 {
 +        let pv = if beta - alpha > 1 { PV_NODE } else { 0 };
-+        self.trace.enter(self.stack[ply + SS - 1].mv, ply, depth, flags | pv)
++        self.trace.enter(pos.hash, self.stack[ply + SS - 1].mv, ply, depth, flags | pv)
 +    }
 +
 +    fn leave(&mut self, up: u32, stm: usize, alpha: i32, beta: i32, score: i32) {
@@ -468,7 +495,7 @@ index 0000000..663b550
 +    }
 +}
 diff --git a/src/web.rs b/src/web.rs
-index 8caab75..52e559d 100644
+index 8caab75..eca0db0 100644
 --- a/src/web.rs
 +++ b/src/web.rs
 @@ -2,10 +2,12 @@
@@ -506,7 +533,7 @@ index 8caab75..52e559d 100644
  #[unsafe(no_mangle)]
  extern "C" fn uci() {
      let text = std::mem::take(&mut *INBOX.lock().unwrap());
-@@ -48,8 +54,40 @@ extern "C" fn uci() {
+@@ -48,8 +54,41 @@ extern "C" fn uci() {
  }
  
  /// The moves of a game are in the room: prints what `board::board` says of it.
@@ -519,12 +546,13 @@ index 8caab75..52e559d 100644
 +
 +/// The last search `trace` made, with what the page reads of it.
 +#[cfg(feature = "trace")]
-+static TRACED: Mutex<Option<(search::Worker, String, [usize; 4])>> = Mutex::new(None);
++static TRACED: Mutex<Option<(Vec<Box<search::Worker>>, String, [usize; 5])>> = Mutex::new(None);
 +
 +/// A FEN is in the room: searches it with so many nodes, 16 MB of hash and
 +/// nothing kept from before, so that the same question gives the same tree.
-+/// The answer is null (and a line says why) or the place of four numbers:
-+/// where the events are, how many, where their description is, how long.
++/// The answer is null (and a line says why) or the place of five numbers:
++/// where the events are, how many, where their description is, how long, and
++/// where the network's values are, one for each event.
 +#[cfg(feature = "trace")]
 +#[unsafe(no_mangle)]
 +extern "C" fn trace(nodes: u32) -> *const usize {
@@ -539,11 +567,11 @@ index 8caab75..52e559d 100644
 +            return std::ptr::null();
 +        }
 +    };
-+    let mut worker = search::Worker::new(0, search::Shared::new(16, 1));
++    let mut workers = search::workers(&search::Shared::new(16, 1));
 +    let limits = search::Limits { nodes: Some(nodes as u64), silent: true, ..Default::default() };
-+    let result = search::go(std::slice::from_mut(&mut worker), &pos, &limits, |_| ());
-+    let about = worker.trace.describe(&pos, &result);
-+    let events = &worker.trace.events;
-+    let places = [events.as_ptr() as usize, events.len(), about.as_ptr() as usize, about.len()];
-+    traced.insert((worker, about, places)).2.as_ptr()
++    let result = search::go(&mut workers, &pos, &limits, |_| ());
++    let trace = &workers[0].trace;
++    let about = trace.describe(&pos, &result);
++    let places = [trace.events.as_ptr() as usize, trace.events.len(), about.as_ptr() as usize, about.len(), trace.values.as_ptr() as usize];
++    traced.insert((workers, about, places)).2.as_ptr()
 +}

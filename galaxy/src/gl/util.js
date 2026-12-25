@@ -14,6 +14,44 @@ function compile(gl, type, source) {
   return shader;
 }
 
+function begin(gl, vs, fs, kept) {
+  const shaders = [compile(gl, gl.VERTEX_SHADER, vs), compile(gl, gl.FRAGMENT_SHADER, fs)];
+  const linked = gl.createProgram();
+  for (const shader of shaders) gl.attachShader(linked, shader);
+  if (kept) gl.transformFeedbackVaryings(linked, kept, gl.INTERLEAVED_ATTRIBS);
+  gl.linkProgram(linked);
+  return { linked, shaders };
+}
+
+const begun = new Map(); // by their sources
+
+/** Gives the page time for a frame. */
+export const pause = (milliseconds = 0) => new Promise((done) => setTimeout(done, milliseconds));
+
+/**
+ * Has programs compiled beside the page, where the browser can do that:
+ * `program` then finds them done. `sources`: [vs, fs, kept], as it takes them.
+ */
+export async function compileAhead(gl, sources) {
+  const parallel = gl.getExtension('KHR_parallel_shader_compile');
+  const all = sources.map(([vs, fs, kept = null]) => {
+    const one = begin(gl, vs, fs, kept);
+    begun.set(vs + fs, one);
+    return one.linked;
+  });
+  await pause();
+  while (parallel && !gl.isContextLost() && !all.every((linked) => gl.getProgramParameter(linked, parallel.COMPLETION_STATUS_KHR))) await pause(16);
+}
+
+/** Runs a generator to its end, with a frame of the page between its steps; resolves to what it returns. */
+export async function inSteps(work) {
+  for (;;) {
+    const { done, value } = work.next();
+    if (done) return value;
+    await pause();
+  }
+}
+
 /**
  * Compiles and links a program. Sources without a `#version` line get the
  * GLSL ES 3.00 header and highp defaults. `uniforms` maps names (arrays
@@ -21,19 +59,13 @@ function compile(gl, type, source) {
  * go into a transform feedback buffer, one after the other.
  */
 export function program(gl, vs, fs, kept = null) {
-  const vertex = compile(gl, gl.VERTEX_SHADER, vs);
-  const fragment = compile(gl, gl.FRAGMENT_SHADER, fs);
-  const linked = gl.createProgram();
-  gl.attachShader(linked, vertex);
-  gl.attachShader(linked, fragment);
-  if (kept) gl.transformFeedbackVaryings(linked, kept, gl.INTERLEAVED_ATTRIBS);
-  gl.linkProgram(linked);
+  const { linked, shaders } = begun.get(vs + fs) ?? begin(gl, vs, fs, kept);
+  begun.delete(vs + fs);
   if (!gl.getProgramParameter(linked, gl.LINK_STATUS) && !gl.isContextLost()) {
-    const log = [vertex, fragment].map((s) => gl.getShaderInfoLog(s)).concat(gl.getProgramInfoLog(linked));
+    const log = shaders.map((s) => gl.getShaderInfoLog(s)).concat(gl.getProgramInfoLog(linked));
     throw new Error(`Shader error: ${log.filter(Boolean).join('\n')}`);
   }
-  gl.deleteShader(vertex);
-  gl.deleteShader(fragment);
+  for (const shader of shaders) gl.deleteShader(shader);
 
   const uniforms = {};
   const count = gl.getProgramParameter(linked, gl.ACTIVE_UNIFORMS) ?? 0;
@@ -42,6 +74,19 @@ export function program(gl, vs, fs, kept = null) {
     uniforms[name.replace(/\[0\]$/, '')] = gl.getUniformLocation(linked, name);
   }
   return { program: linked, uniforms };
+}
+
+/**
+ * Uses a program for the first time, for a draw of which nothing is seen: all
+ * its uniforms are still 0. The target and the blending have to be the real
+ * ones, since drivers build it anew for others.
+ */
+export function firstUse(gl, handle, vao, mode, isInstanced = false) {
+  gl.useProgram(handle);
+  gl.bindVertexArray(vao);
+  if (isInstanced) gl.drawArraysInstanced(mode, 0, 4, 1);
+  else gl.drawArrays(mode, 0, mode === gl.POINTS ? 1 : 4);
+  gl.bindVertexArray(null);
 }
 
 /** A texture that can be drawn into: { texture, framebuffer, width, height }. */

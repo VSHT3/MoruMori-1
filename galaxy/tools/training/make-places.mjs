@@ -471,9 +471,10 @@ function moments(at, hueAt, count) {
 }
 
 /** The turn after which the last cloud lies most like the layout of the network on the page. */
-function likeMain() {
-  const main = new Float32Array(readBuffer(`${ASSETS}nets/main.layout.bin`));
-  const goal = moments((i) => main.subarray(4 * i, 4 * i + 3), (i) => main[4 * i + 3], main.length / 4);
+function likeToday() {
+  const { nets, current } = JSON.parse(readFileSync(`${ASSETS}manifest.json`, 'utf8'));
+  const today = new Float32Array(readBuffer(ASSETS + nets.find(({ id }) => id === current).layout));
+  const goal = moments((i) => today.subarray(4 * i, 4 * i + 3), (i) => today[4 * i + 3], today.length / 4);
   const own = moments((i) => clouds[last].subarray(3 * i, 3 * i + 3), (i) => hue[i], hidden);
   let found = { cost: Infinity };
   const attempt = (way) => {
@@ -495,7 +496,7 @@ function likeMain() {
   return found.turn;
 }
 
-const turn = likeMain();
+const turn = likeToday();
 for (const points of clouds) transform(points, turn);
 
 // ---------------------------------------------------------------- links
@@ -592,8 +593,8 @@ const { games: played } = JSON.parse(readFileSync(join(RAW, 'data.json'), 'utf8'
 const rounded = (x, digits) => Number(x.toFixed(digits));
 const run = {
   hidden,
-  how: `A small network trained for this page, with 256 stars a side where MoruMori-1 has 1,024, on `
-    + `${total.toLocaleString('en-US')} positions from MoruMori-1's games against itself.`,
+  how: `A small network trained for this page, with 256 stars a side where MoruMori has 1,024, on `
+    + `${total.toLocaleString('en-US')} positions from MoruMori's games against itself.`,
   data: { positions: total, games: played },
   snapshots: shots.map((shot, t) => ({
     step: shot.step,

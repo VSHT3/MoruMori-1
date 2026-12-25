@@ -3,7 +3,7 @@
 //! beside `data`, so a torn write simply fails verification.
 
 use crate::types::*;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 /// Entry that holds only the static evaluation: its score means nothing
 /// and it can never cut, bound a score or vouch for a move.
@@ -35,6 +35,9 @@ unsafe impl Sync for Table {}
 unsafe extern "C" {
     fn madvise(addr: *mut core::ffi::c_void, len: usize, advice: i32) -> i32;
 }
+
+/// Megabytes of the table that replaces one the system refuses.
+const SMALL_MB: usize = if cfg!(single) { 1 } else { 64 };
 
 /// The alignment that asks `zeroed` for huge pages: their size.
 pub const HUGE: usize = 2 << 20;
@@ -71,10 +74,10 @@ thread_local! {
 impl Table {
     /// None if the system has no room for it.
     fn new(len: usize) -> Option<Table> {
-        let bytes = len * std::mem::size_of::<Bucket>();
+        let bytes = len.checked_mul(std::mem::size_of::<Bucket>())?;
         let huge = cfg!(target_os = "linux") && bytes >= HUGE;
         let align = if huge { HUGE } else { std::mem::align_of::<Bucket>() };
-        let layout = std::alloc::Layout::from_size_align(bytes, align).unwrap();
+        let layout = std::alloc::Layout::from_size_align(bytes, align).ok()?;
         unsafe {
             let p = zeroed(layout);
             if p.is_null() {
@@ -198,7 +201,8 @@ pub fn prefetch<T>(p: *const T) {
     }
     #[cfg(target_arch = "aarch64")]
     unsafe {
-        core::arch::asm!("prfm pldl1keep, [{0}]", in(reg) p, options(nostack, readonly, preserves_flags));
+        // `:x`: a watch has pointers of 32 bits in registers of 64.
+        core::arch::asm!("prfm pldl1keep, [{0:x}]", in(reg) p, options(nostack, readonly, preserves_flags));
     }
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let _ = p;
@@ -206,12 +210,14 @@ pub fn prefetch<T>(p: *const T) {
 
 impl TT {
     pub fn new(megabytes: usize) -> TT {
-        let n = (megabytes.max(1) * 1024 * 1024 / std::mem::size_of::<Bucket>()).max(1);
+        // More buckets than any system has room for if the count would not
+        // even fit a number (4 GB and more on 32 bits).
+        let n = megabytes.max(1).saturating_mul(1024 * 1024 / std::mem::size_of::<Bucket>());
         // A table the system refuses must not end the engine: a small one
         // that costs nobody else's memory takes its place.
         let buckets = Table::new(n).unwrap_or_else(|| {
-            println!("info string no memory for a hash of {megabytes} MB, using 64 MB");
-            let small = 64 * 1024 * 1024 / std::mem::size_of::<Bucket>();
+            println!("info string no memory for a hash of {megabytes} MB, using {SMALL_MB} MB");
+            let small = SMALL_MB * 1024 * 1024 / std::mem::size_of::<Bucket>();
             Table::new(small).expect("no memory for the hash table")
         });
         TT { buckets, age: AtomicU8::new(0) }
@@ -249,7 +255,15 @@ impl TT {
 
     #[inline(always)]
     fn bucket(&self, hash: u64) -> &Bucket {
+        // The upper half of the product; where a length has 32 bits, in two
+        // steps instead of a 128-bit multiplication, with the same result.
+        #[cfg(target_pointer_width = "64")]
         let i = ((hash as u128 * self.buckets.len() as u128) >> 64) as usize;
+        #[cfg(not(target_pointer_width = "64"))]
+        let i = {
+            let len = self.buckets.len() as u64;
+            (((hash >> 32) * len + ((hash & 0xFFFF_FFFF) * len >> 32)) >> 32) as usize
+        };
         unsafe { self.buckets.get_unchecked(i) }
     }
 

@@ -1,4 +1,7 @@
 //! Plays the UCI protocol against the engine's own binary, as a chess app does.
+//! `cfg(single)`: without threads it hears no `stop` or `ponderhit`, so what
+//! needs them is left out.
+#![cfg_attr(single, allow(dead_code, unused_imports))]
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -255,6 +258,7 @@ fn as_many_lines_as_there_are_moves() {
 
 /// Wherever a stop falls, all lines are there and `bestmove` is the first of
 /// them. A number of lines sent meanwhile counts from the next search on.
+#[cfg(not(single))]
 #[test]
 fn stop_between_the_lines() {
     let mut app = App::start();
@@ -312,6 +316,7 @@ fn mate_in_so_many() {
 
 /// Thinks on the opponent's time for `before` ms, during which no answer may
 /// come; then `word`, and the time until the answer.
+#[cfg(not(single))]
 fn ponder(app: &mut App, go: &str, before: u64, word: &str) -> (Vec<String>, Duration) {
     app.send(go);
     pause(before);
@@ -321,6 +326,7 @@ fn ponder(app: &mut App, go: &str, before: u64, word: &str) -> (Vec<String>, Dur
     (app.ask(word, "bestmove"), start.elapsed())
 }
 
+#[cfg(not(single))]
 #[test]
 fn no_answer_before_ponderhit() {
     let mut app = App::start();
@@ -357,6 +363,7 @@ fn no_answer_before_ponderhit() {
 }
 
 /// The time before `ponderhit` is not taken from the clock.
+#[cfg(not(single))]
 #[test]
 fn the_clock_starts_at_ponderhit() {
     let mut app = App::start();
@@ -461,6 +468,7 @@ fn chances_beside_the_score() {
 /// What an impatient app sends: a stop right after the start, a new game or
 /// an option in the middle of a search. Every search is answered once, and
 /// the engine goes on.
+#[cfg(not(single))]
 #[test]
 fn interrupted_searches() {
     let mut app = App::start();

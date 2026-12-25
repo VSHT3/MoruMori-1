@@ -5,10 +5,10 @@
 use crate::search::Limits;
 use crate::uci::Engine;
 
-const DEFAULT_DEPTH: i32 = 13;
+pub const DEFAULT_DEPTH: i32 = 13;
 
 // Mostly public test positions (the perft set, Bratko-Kopec, WAC).
-const POSITIONS: &[&str] = &[
+pub const POSITIONS: &[&str] = &[
     "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
     "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
     "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
@@ -38,7 +38,7 @@ const POSITIONS: &[&str] = &[
 pub fn run(depth: Option<i32>) {
     let depth = depth.unwrap_or(DEFAULT_DEPTH);
     let mut engine = Engine::new(16, 1);
-    let start = std::time::Instant::now();
+    let start = crate::search::Instant::now();
     let mut nodes = 0u64;
     for fen in POSITIONS {
         engine.new_game();

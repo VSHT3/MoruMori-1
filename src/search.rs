@@ -22,8 +22,15 @@ use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
 use crate::types::*;
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+#[cfg(not(single))]
+pub use std::time::Instant;
+#[cfg(single)]
+pub use crate::single::{Instant, go};
+
+/// Nodes between two looks at the clock. The old processors that need a host
+/// of their own may take a second for 1,024.
+const CHECK_NODES: u64 = if cfg!(any(feature = "hosted", feature = "console")) { 64 } else { 1024 };
 
 /// One ply in the units effort is counted in.
 const PLY: i32 = 1024;
@@ -309,8 +316,14 @@ struct Histories {
     /// [previous move's class and piece-to (+1 empty row)][piece-to]
     cont: [i16; (CONT_NONE + 1) * 768],
     /// [table][side][hash]
-    corr: [i16; CORR_TABLES * 2 * CORR_SIZE],
+    corr: Corrections,
 }
+
+#[cfg(not(feature = "console"))]
+type Corrections = [i16; CORR_TABLES * 2 * CORR_SIZE];
+/// Apart from the rest: the first PSP has the room, but not in one piece.
+#[cfg(feature = "console")]
+type Corrections = Box<[i16]>;
 
 impl Histories {
     fn new() -> Box<Histories> {
@@ -322,6 +335,9 @@ impl Histories {
             if p.is_null() {
                 std::alloc::handle_alloc_error(layout);
             }
+            // A box is the one field for which zeros are not valid.
+            #[cfg(feature = "console")]
+            (&raw mut (*p).corr).write(vec![0; CORR_TABLES * 2 * CORR_SIZE].into_boxed_slice());
             Box::from_raw(p)
         }
     }
@@ -1126,6 +1142,8 @@ impl Worker {
 
     fn check_stop(&mut self) {
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
+        #[cfg(single)]
+        crate::single::hear(&self.sh);
         if self.held.is_some() {
             self.start_clock_on_hit();
         }
@@ -1293,7 +1311,7 @@ impl Worker {
     fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
-        if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
+        if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
         if self.stopped {
@@ -1472,7 +1490,7 @@ impl Worker {
         }
         self.pv_len[ply] = 0;
         self.nodes += 1;
-        if self.nodes & 1023 == 0 || self.nodes >= self.node_limit {
+        if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
         }
         if self.stopped {
@@ -2451,18 +2469,21 @@ impl Worker {
 }
 
 /// Stack of a helper thread: the search recurses deeply.
+#[cfg(not(single))]
 const HELPER_STACK: usize = 16 << 20;
 
 /// Run a search on all workers; the first is the main thread and decides
 /// when to stop. Its result goes to `answer` at once: a helper that the
 /// operating system keeps from running must not cost time on the clock. The
 /// function returns the result when the helpers have ended too.
+#[cfg(not(single))]
 pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     go_with(workers, pos, limits, HELPER_STACK, answer)
 }
 
 /// `go` with helpers of the given stack size. A helper that the system
 /// refuses (its limit of threads or memory is reached) is done without.
+#[cfg(not(single))]
 fn go_with(workers: &mut [Worker], pos: &Position, limits: &Limits, stack: usize, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     let sh = workers[0].sh.clone();
     sh.tt.new_search();
@@ -2499,7 +2520,7 @@ fn go_with(workers: &mut [Worker], pos: &Position, limits: &Limits, stack: usize
     SearchResult { nodes: sh.total_nodes(), ..result }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(single)))]
 mod thread_tests {
     use super::*;
 
@@ -2913,8 +2934,13 @@ mod slow_tests {
             let limits = Limits { movetime: Some(5_000), overhead: 40, depth: Some(1), silent: true, ..Limits::default() };
             w.iterate(&Position::startpos(), &limits);
             assert_eq!(w.hard_ms, 4_960);
-            w.start = Instant::now().checked_sub(std::time::Duration::from_secs(20)).unwrap();
-            assert!((20_000..2_000_000).contains(&w.spent_ms()), "{}", w.spent_ms());
+            // The clock of `cfg(single)` begins with the program and knows no
+            // earlier moment.
+            #[cfg(not(single))]
+            {
+                w.start = Instant::now().checked_sub(std::time::Duration::from_secs(20)).unwrap();
+                assert!((20_000..2_000_000).contains(&w.spent_ms()), "{}", w.spent_ms());
+            }
             (w.node_time, w.nodes) = (50, 12_345);
             assert_eq!(w.spent_ms(), 246);
         });

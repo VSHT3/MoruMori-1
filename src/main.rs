@@ -1,9 +1,19 @@
+// Started by the firmware there is no command line: only boot/ plays.
+#![cfg_attr(target_os = "uefi", allow(dead_code))]
+
 mod attacks;
 mod bench;
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "wasm32", not(feature = "hosted")))]
+mod board;
+#[cfg(target_os = "uefi")]
+#[path = "../boot/start.rs"]
+mod boot;
+#[cfg(all(target_arch = "x86_64", not(target_os = "uefi")))]
 mod cpu;
+#[cfg(not(single))]
 mod datagen;
 mod eval;
+#[cfg(not(single))]
 mod journal;
 mod nnue;
 mod params;
@@ -11,9 +21,12 @@ mod params;
 mod pawn_pairs;
 mod play;
 mod position;
+#[cfg(not(single))]
 mod relabel;
 mod review;
 mod search;
+#[cfg(single)]
+mod single;
 #[cfg(test)]
 mod slow;
 #[cfg(test)]
@@ -25,6 +38,8 @@ mod threats;
 mod tt;
 mod types;
 mod uci;
+#[cfg(all(target_arch = "wasm32", not(feature = "hosted")))]
+mod web;
 
 use position::Position;
 
@@ -40,7 +55,7 @@ pub const PERFT_SUITE: &[(&str, u32, u64)] = &[
 ];
 
 fn perft_suite() -> bool {
-    let start = std::time::Instant::now();
+    let start = search::Instant::now();
     let (mut total, mut ok) = (0u64, true);
     for &(fen, depth, expected) in PERFT_SUITE {
         let nodes = Position::from_fen(fen).unwrap().perft(depth);
@@ -62,6 +77,14 @@ fn main() {
     position::init_cuckoo();
     search::init_tables();
     nnue::init();
+    #[cfg(target_os = "uefi")]
+    return boot::main();
+    #[cfg(not(target_os = "uefi"))]
+    run_command();
+}
+
+#[cfg(not(target_os = "uefi"))]
+fn run_command() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         None => uci::run(),
@@ -72,9 +95,13 @@ fn main() {
             }
         }
         Some("play") => play::run(&args[1..]),
+        #[cfg(not(single))]
         Some("datagen") => datagen::run(&args[1..]),
+        #[cfg(not(single))]
         Some("openings") => datagen::openings(),
+        #[cfg(not(single))]
         Some("openings2") => datagen::openings2(&args[1..]),
+        #[cfg(not(single))]
         Some("relabel") => relabel::run(&args[1..]),
         Some("review") => {
             if let Err(e) = review::run(&args[1..]) {

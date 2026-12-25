@@ -137,8 +137,14 @@ fn render(pos: &Position, flipped: bool, last: Option<Move>, colour: bool) -> St
 }
 
 /// Why the game is over, if it is.
-fn game_over(engine: &Engine) -> Option<String> {
-    let pos = &engine.pos;
+#[inline(always)]
+pub fn game_over(engine: &Engine) -> Option<String> {
+    ending(&engine.pos, &engine.history)
+}
+
+/// Why a game is over at `pos`, if it is, after positions with the hashes in
+/// `history`.
+pub fn ending(pos: &Position, history: &[u64]) -> Option<String> {
     if pos.legal_moves().len == 0 {
         return Some(if pos.in_check() {
             format!("Checkmate. {} wins.", if pos.stm == WHITE { "Black" } else { "White" })
@@ -152,13 +158,13 @@ fn game_over(engine: &Engine) -> Option<String> {
     if pos.is_insufficient_material() {
         return Some("Draw: not enough material to mate.".into());
     }
-    if engine.history.iter().filter(|&&h| h == pos.hash).count() >= 2 {
+    if history.iter().filter(|&&h| h == pos.hash).count() >= 2 {
         return Some("Draw by threefold repetition.".into());
     }
     None
 }
 
-fn describe_score(score: i32, stm: usize) -> String {
+pub fn describe_score(score: i32, stm: usize) -> String {
     if score.abs() >= MATE_IN_MAX {
         let moves = (MATE - score.abs() + 1) / 2;
         let winner = if (score > 0) == (stm == WHITE) { "White" } else { "Black" };
@@ -181,9 +187,8 @@ Type a move such as e4, Nf3, exd5, O-O or e2e4. Other commands:
 pub fn run(args: &[String]) {
     let mut human = WHITE;
     let mut secs = 2.0f64;
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let mut threads = (cores / 2).max(1);
-    let mut hash = 256;
+    let mut threads = (crate::uci::cores() / 2).max(1);
+    let mut hash = crate::uci::DEFAULT_HASH;
     let mut start_fen = START_FEN.to_string();
     let mut i = 0;
     while i < args.len() {
@@ -233,9 +238,11 @@ pub fn run(args: &[String]) {
         print!("{}", render(&engine.pos, flipped, last, colour));
         if let Some(reason) = game_over(&engine) {
             if !recorded && !played.is_empty() {
+                #[cfg_attr(single, allow(unused_variables))]
                 let result = if !engine.pos.in_check() || engine.pos.legal_moves().len != 0 {
                     1
                 } else if engine.pos.stm == WHITE { 0 } else { 2 };
+                #[cfg(not(single))]
                 crate::journal::record(&mut crate::journal::open("terminal"), result, 0);
                 recorded = true;
             }
@@ -250,11 +257,14 @@ pub fn run(args: &[String]) {
             };
             let result = engine.go_sync(limits);
             let text = san(&engine.pos, result.best);
+            let positions = match result.nodes {
+                n @ ..1_000_000 => format!("{}k", n / 1000),
+                n => format!("{:.1}M", n as f64 / 1e6),
+            };
             println!(
-                "\r{NAME} plays {text}   (depth {}, evaluation {}, {:.1}M positions)\n",
+                "\r{NAME} plays {text}   (depth {}, evaluation {}, {positions} positions)\n",
                 result.depth,
                 describe_score(result.score, engine.pos.stm),
-                result.nodes as f64 / 1e6
             );
             played.push(engine.pos.uci(result.best, false));
             last = Some(result.best);

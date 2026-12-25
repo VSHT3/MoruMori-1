@@ -42,6 +42,8 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(threats)");
     println!("cargo::rustc-check-cfg=cfg(avx512)");
     println!("cargo::rustc-check-cfg=cfg(pawn_pairs)");
+    host_without_threads();
+    host_without_system();
 
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let chosen = std::env::var("MORUMORI_BUNDLE").ok().filter(|s| !s.is_empty());
@@ -99,7 +101,9 @@ fn main() {
         assert!(version == 2 || hidden % 64 == 0, "a version 3 network needs a hidden size that is a multiple of 64");
         assert!((1..=32).contains(&inputs) && (1..=64).contains(&outputs), "unreasonable bucket counts");
         assert!(king.iter().all(|&b| (b as usize) < inputs), "king bucket map names a missing bucket");
-        println!("cargo::rustc-cfg=embedded_net");
+        if std::env::var_os("CARGO_FEATURE_NET_APART").is_none() {
+            println!("cargo::rustc-cfg=embedded_net");
+        }
         println!("cargo::rustc-env=MORUMORI_BUNDLED_NET={}", path.display());
     }
     if version == 3 {
@@ -182,4 +186,40 @@ fn main() {
          pub const PAIR_RANKS: usize = {pair_ranks};\n"
     );
     std::fs::write(out, text).unwrap();
+}
+
+/// `cfg(single)`: no threads to start (src/single.rs), because the target has
+/// none or `--features single` asks for it.
+fn host_without_threads() {
+    println!("cargo::rustc-check-cfg=cfg(single)");
+    // Set by the programs in consoles/ alone.
+    println!("cargo::rustc-check-cfg=cfg(feature, values(\"console\"))");
+    let target = |key: &str| std::env::var(key).unwrap_or_default();
+    let wasm = target("CARGO_CFG_TARGET_ARCH") == "wasm32";
+    if wasm || target("CARGO_CFG_TARGET_OS") == "uefi" || std::env::var_os("CARGO_FEATURE_SINGLE").is_some() {
+        println!("cargo::rustc-cfg=single");
+    }
+    if wasm {
+        // The only stack there is: 1 MB unless asked for. Hosted, on small
+        // machines, it stays near the 600 KB that the deepest search needs.
+        let hosted = std::env::var_os("CARGO_FEATURE_HOSTED").is_some();
+        println!("cargo::rustc-link-arg-bins=-zstack-size={}", if hosted { 2 << 20 } else { 8 << 20 });
+        // What a web page calls (src/web.rs).
+        for name in ["start", "room", "network", "uci", "board"].iter().filter(|_| !hosted) {
+            println!("cargo::rustc-link-arg-bins=--export={name}");
+        }
+    }
+}
+
+/// UEFI: boot/start.rs has the first instructions, and the build that a PC
+/// starts with carries one for newer processors (boot/make_image.sh).
+fn host_without_system() {
+    println!("cargo::rustc-check-cfg=cfg(morumori_twin)");
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "uefi") {
+        println!("cargo::rustc-link-arg-bins=/ENTRY:morumori_start");
+        println!("cargo::rerun-if-env-changed=MORUMORI_BOOT_TWIN");
+        if std::env::var_os("MORUMORI_BOOT_TWIN").is_some() {
+            println!("cargo::rustc-cfg=morumori_twin");
+        }
+    }
 }

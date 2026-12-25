@@ -321,6 +321,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A second, small network beside the large one (2026-12-24) | `feature/small-net`, `exp/skip-eval` | rejected |
 | What the first layer's rounding costs (2026-12-22) | `--qat`, `--qat-inputs` | measured |
 | What the integers cost, stage by stage (`exp/quant`, 2026-12-24) | `--fine-head` | open |
+| Rounding every layer together (`exp/quant`, 2026-12-25) |  | rejected |
 | Weights along the line from a stage's start to its end (2026-12-22) |  | rejected |
 | Autopsy of four finished nets (2026-12-22) |  | measured |
 | Shapes of the layers after the products (`exp/head`, 2026-12-24) | `--revive`, `--squares`, `--shared-heads` | rejected |
@@ -4360,6 +4361,52 @@ Architecture and size, output size, quantisation.
   the net as it is decide about the bit.
 - Code: branch `exp/quant` (`FINE` in `src/nnue_sparse.rs`,
   `train/fine_steps.py`, `train/fit_inputs.py`).
+
+### Rounding every layer together (`exp/quant`, 2026-12-25)
+
+- What and why: `fit_inputs.py` of the record above chooses the integers of the
+  piece rows so that their errors cancel. The same was tried for all other
+  weights, stage by stage, each with the stages before it already in integers:
+  threat and pawn-pair rows, first layer, second, third, biases.
+- Measured: loss as above, relative, 95% margins, negative is better. Fitted on
+  800,000 positions of six files (rows) and 600,000 (layers), measured on
+  other files. No games.
+  - Rows, all three kinds together by coordinate descent on the errors of
+    1.6M views, rows seen in few of them pulled to their nearest integer
+    (`train/fit_rows.py`, 20 minutes). The squared error of a hidden number
+    falls to 0.65 of what it was, on other games too. 887,392 positions of two
+    files used for nothing else, against the net as it is:
+
+    | Net | `fit_inputs.py` | `fit_rows.py` | Floats throughout |
+    |---|---|---|---|
+    | `pp1024g8s` | -0.20% +/- 0.08 | -0.20% +/- 0.08 | -1.91% +/- 0.10 |
+    | `pp1024g8ds` | -0.20% +/- 0.08 | -0.25% +/- 0.08 | -1.76% +/- 0.09 |
+
+    The gain is on v030b games (-0.5% +/- 0.16 with either), hardly on v029
+    games (-0.07% to -0.16% +/- 0.09).
+  - The layers after them, 2,000,000 positions of two files, against the rows
+    fitted:
+
+    | Fitted as well | `pp1024g8s` | `pp1024g8ds` |
+    |---|---|---|
+    | L1, towards the floats' sums | -0.05% +/- 0.05 | +0.16% +/- 0.04 |
+    | L1 and L2 | -0.07% +/- 0.05 | +0.33% +/- 0.05 |
+    | L1, L2 and L3 | -0.01% +/- 0.05 | +0.28% +/- 0.05 |
+    | L3's biases alone, taking up the mean error | -0.13% +/- 0.01 | +0.01% +/- 0.01 |
+    | L1, towards its own sums with unrounded rows | +0.05% +/- 0.02 | +0.02% +/- 0.02 |
+    | (all rows unrounded, the most the rows can still give) | -0.26% +/- 0.05 | -0.35% +/- 0.05 |
+
+    The bias won with `pp1024g8s` on v029 games only (-0.22% and, in the files
+    of the first table, -0.20%; on v030b -0.05% and +0.02%; `pp1024g8ds`
+    -0.04% to +0.09%): an offset between files, not rounding.
+- Learned: with L1 and L2 fitted the evaluation comes a fifth nearer to the
+  floats and predicts no better. Those layers trained with their weights
+  rounded, so their integers are the trained ones and the floats beside them
+  are not a target. Only what trained unrounded, the input rows, has something
+  to give back. An error in centipawns against the floats does not tell which.
+- Verdict: rejected. `fit_inputs.py` gets the same in seconds.
+- Code: branch `exp/quant` (`train/fit_rows.py`; the fits of the layers were
+  not kept).
 
 ### Weights along the line from a stage's start to its end (2026-12-22)
 

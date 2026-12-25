@@ -13,7 +13,8 @@ together. No training, no scores, the same file format and the same speed.
 
 x.nnue is the export of x.pt, or a file with the same rows and other layers
 after them (one scaled per piece-count group). It works on the CPU and takes
-seconds. Judge it on other positions than these.
+seconds. Judge it on other positions than these. fit_rows.py takes the threat
+and pawn-pair rows as well, in 20 minutes: nearer to the floats, no better in loss.
 """
 import argparse
 import struct

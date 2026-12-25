@@ -13,10 +13,6 @@ console = []
 single = []
 net-apart = []
 
-# Logarithms for the reduction table, on systems without a C library.
-[target.'cfg(target_vendor = "sony")'.dependencies]
-libm = "0.2"
-
 [profile.release]
 opt-level = 3
 lto = "fat"

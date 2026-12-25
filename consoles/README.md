@@ -37,3 +37,6 @@ reads button names and writes pictures.
 ```
 RUSTFLAGS="-C target-cpu=x86-64" MORUMORI_BUNDLE=../nets/MoruMori-1.nnue cargo run --release
 ```
+
+The PSP has no C library to take a logarithm from, so `src/maths.rs` has our own.
+`cargo test --release maths` in the main folder compares it with your computer's.

@@ -41,6 +41,7 @@ mod uci;
 mod app;
 mod console;
 mod draw;
+mod maths;
 
 #[cfg_attr(target_vendor = "sony", path = "../psp/platform.rs")]
 #[cfg_attr(target_os = "horizon", path = "../3ds/platform.rs")]

@@ -172,11 +172,11 @@ unsafe extern "C" {
 mod mathematics {
     #[unsafe(no_mangle)]
     extern "C" fn log(x: f64) -> f64 {
-        libm::log(x)
+        crate::maths::log(x)
     }
     #[unsafe(no_mangle)]
     extern "C" fn exp(x: f64) -> f64 {
-        libm::exp(x)
+        crate::maths::exp(x)
     }
 }
 

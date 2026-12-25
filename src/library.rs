@@ -23,6 +23,7 @@ mod bench;
 mod board;
 mod eval;
 mod journal;
+mod machine;
 mod nnue;
 mod params;
 #[cfg(pawn_pairs)]

@@ -298,23 +298,34 @@ unsafe extern "C" {
     fn madvise(addr: *mut core::ffi::c_void, len: usize, advice: i32) -> i32;
 }
 
-fn install(net: Box<Network>) {
-    // On Linux the weights move to memory aligned to 2 MiB and marked for
-    // transparent huge pages, so that the input weights, read at random
-    // rows, cost far fewer page-table misses.
-    #[cfg(target_os = "linux")]
-    let net = unsafe {
-        const HUGE: usize = 2 << 20;
-        let bytes = std::mem::size_of::<Network>().next_multiple_of(HUGE);
-        let layout = std::alloc::Layout::from_size_align(bytes, HUGE).unwrap();
-        let p = std::alloc::alloc(layout);
-        if p.is_null() {
-            std::alloc::handle_alloc_error(layout);
+/// The memory a network is kept in. On Linux it is aligned to 2 MiB and marked
+/// for transparent huge pages, so that the input weights, read at random
+/// rows, cost far fewer page-table misses.
+fn room() -> std::alloc::Layout {
+    let layout = std::alloc::Layout::new::<Network>();
+    if cfg!(target_os = "linux") { layout.align_to(2 << 20).unwrap().pad_to_align() } else { layout }
+}
+
+/// A copy of the network, or null if the system has no room for it.
+fn copy(net: &Network) -> *mut Network {
+    // SAFETY: the memory is new and large enough.
+    unsafe {
+        let p = std::alloc::alloc(room());
+        if !p.is_null() {
+            // MADV_HUGEPAGE before the first touch; a refusal only costs the speed-up.
+            #[cfg(target_os = "linux")]
+            madvise(p.cast(), room().size(), 14);
+            std::ptr::copy_nonoverlapping(net, p.cast::<Network>(), 1);
         }
-        // MADV_HUGEPAGE before the first touch; a refusal only costs the speed-up.
-        madvise(p.cast(), bytes, 14);
-        std::ptr::copy_nonoverlapping(&*net as *const Network, p.cast::<Network>(), 1);
-        p.cast::<Network>()
+        p.cast()
+    }
+}
+
+fn install(net: Box<Network>) {
+    #[cfg(target_os = "linux")]
+    let net = match copy(&net) {
+        p if p.is_null() => std::alloc::handle_alloc_error(room()),
+        p => p,
     };
     #[cfg(not(target_os = "linux"))]
     let net = Box::into_raw(net);
@@ -329,16 +340,52 @@ fn install(net: Box<Network>) {
 /// `net` came from `network()` and nothing uses it any more.
 pub unsafe fn free(net: &'static Network) {
     let net = std::ptr::from_ref(net).cast_mut();
-    // SAFETY: made by `install`, with this layout.
-    unsafe {
-        #[cfg(target_os = "linux")]
-        {
-            const HUGE: usize = 2 << 20;
-            let bytes = std::mem::size_of::<Network>().next_multiple_of(HUGE);
-            std::alloc::dealloc(net.cast(), std::alloc::Layout::from_size_align(bytes, HUGE).unwrap());
+    // SAFETY: made by `install`, with this layout (which is a box's where
+    // it was one).
+    unsafe { std::alloc::dealloc(net.cast(), room()) };
+}
+
+/// The active network once more, in the memory next to the thread that made
+/// the copy: a machine with several memories reads its own much faster.
+#[derive(Default)]
+pub struct Nearby(Option<(*const Network, *mut Network)>);
+
+// SAFETY: the pointers are to weights that nobody changes.
+unsafe impl Send for Nearby {}
+
+impl Nearby {
+    /// The copy, made or renewed if it is not one of the active network; that
+    /// network itself if there is no room for one.
+    pub fn network(&mut self) -> Option<&'static Network> {
+        network().map(|net| self.of(net))
+    }
+
+    fn of(&mut self, net: &'static Network) -> &'static Network {
+        if self.0.is_none_or(|(of, _)| !std::ptr::eq(of, net)) {
+            self.forget();
+            let own = copy(net);
+            if own.is_null() {
+                return net;
+            }
+            self.0 = Some((net, own));
         }
-        #[cfg(not(target_os = "linux"))]
-        drop(Box::from_raw(net));
+        // SAFETY: whoever gets it stops using it before `forget`, as with
+        // `free`.
+        self.0.map_or(net, |(_, own)| unsafe { &*own })
+    }
+
+    /// Give the copy back. No search may be using it.
+    pub fn forget(&mut self) {
+        if let Some((_, own)) = self.0.take() {
+            // SAFETY: made by `copy`, with this layout.
+            unsafe { std::alloc::dealloc(own.cast(), room()) };
+        }
+    }
+}
+
+impl Drop for Nearby {
+    fn drop(&mut self) {
+        self.forget();
     }
 }
 
@@ -1207,5 +1254,29 @@ mod divisor_tests {
                 assert_eq!(divisor.divide(small), small / d as i64, "{small} / {d}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod nearby_tests {
+    use super::*;
+
+    /// A copy holds the same weights in another place, stays while the network
+    /// does, and is replaced with it.
+    #[test]
+    fn a_copy_follows_its_network() {
+        let bytes = |net: &Network| unsafe {
+            std::slice::from_raw_parts(std::ptr::from_ref(net).cast::<u8>(), std::mem::size_of::<Network>())
+        };
+        let nets = [1, 2].map(|seed| &*Box::leak(random_network(seed)));
+        assert!(bytes(nets[0]) != bytes(nets[1]));
+        let mut near = Nearby::default();
+        for net in nets {
+            let own = near.of(net);
+            assert!(!std::ptr::eq(own, net) && bytes(own) == bytes(net));
+            assert!(std::ptr::eq(near.of(net), own));
+        }
+        near.forget();
+        assert!(near.0.is_none());
     }
 }

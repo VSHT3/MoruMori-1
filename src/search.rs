@@ -16,7 +16,8 @@
 
 use crate::attacks::{bishop_attacks, king_attacks, knight_attacks, pawn_attacks, rook_attacks};
 use crate::eval;
-use crate::nnue::{self, Accumulators};
+use crate::machine::Crew;
+use crate::nnue::{self, Accumulators, Nearby, Network};
 use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
@@ -127,19 +128,43 @@ fn place(number: i32) -> i32 {
 pub struct Shared {
     pub tt: TT,
     pub stop: AtomicBool,
+    /// Every thread writes its own, a thousand times a second at the most, so
+    /// that they may share cache lines.
     pub nodes: Vec<AtomicU64>,
     /// When the opponent played the move a `Limits::ponder` search expects.
     pub hit: Mutex<Option<Instant>>,
+    /// Where the threads belong.
+    pub crew: Crew,
+    /// A copy of the network for every place of the crew.
+    networks: Vec<Mutex<Nearby>>,
 }
 
 impl Shared {
     pub fn new(hash_mb: usize, threads: usize) -> Arc<Shared> {
+        Shared::with(hash_mb, Crew::new(threads))
+    }
+    fn with(hash_mb: usize, crew: Crew) -> Arc<Shared> {
         Arc::new(Shared {
-            tt: TT::new(hash_mb),
+            tt: TT::on(crew.clone(), hash_mb),
             stop: AtomicBool::new(false),
-            nodes: (0..threads).map(|_| AtomicU64::new(0)).collect(),
+            nodes: (0..crew.threads()).map(|_| AtomicU64::new(0)).collect(),
             hit: Mutex::new(None),
+            networks: (0..crew.places()).map(|_| Mutex::default()).collect(),
+            crew,
         })
+    }
+    /// The active network, or the copy at the place of this thread.
+    fn network(&self, thread: usize) -> Option<&'static Network> {
+        match self.networks.get(self.crew.place(thread)) {
+            None => nnue::network(),
+            Some(copy) => copy.lock().unwrap().network(),
+        }
+    }
+    /// Give the copies of the network back. No search may be running.
+    pub fn forget_networks(&self) {
+        for copy in &self.networks {
+            copy.lock().unwrap().forget();
+        }
     }
     pub fn total_nodes(&self) -> u64 {
         self.nodes.iter().map(|n| n.load(Relaxed)).sum()
@@ -343,9 +368,14 @@ impl Histories {
     }
 }
 
+/// One thread's part of the search, on pages of its own: what a thread writes
+/// at every node shares no cache line with a neighbour's, nor a memory.
+#[cfg_attr(not(single), repr(align(4096)))]
 pub struct Worker {
     pub id: usize,
     pub sh: Arc<Shared>,
+    /// The network to ask, chosen when a search begins.
+    net: Option<&'static Network>,
     hist: Box<Histories>,
     stack: [Stack; MAX_PLY + SS + 4],
     nnue: Accumulators,
@@ -970,6 +1000,7 @@ impl Worker {
     pub fn new(id: usize, sh: Arc<Shared>) -> Worker {
         Worker {
             id,
+            net: sh.network(id),
             sh,
             hist: Histories::new(),
             stack: [EMPTY_STACK; MAX_PLY + SS + 4],
@@ -1010,6 +1041,7 @@ impl Worker {
     }
 
     pub fn forget_network(&mut self) {
+        self.net = None;
         self.nnue.forget_network();
     }
 
@@ -1021,7 +1053,7 @@ impl Worker {
         if let Some(value) = eval::mating_a_lone_king(pos) {
             return value;
         }
-        match nnue::network() {
+        match self.net {
             Some(net) => {
                 let value = self.nnue.evaluate(net, pos, ply);
                 #[cfg(test)]
@@ -2266,7 +2298,8 @@ impl Worker {
                 *e = (*e as i32 * hist_keep() / 100) as i16;
             }
         }
-        if let Some(net) = nnue::network() {
+        self.net = self.sh.network(self.id);
+        if let Some(net) = self.net {
             self.nnue.reset(net, pos);
         }
         let game_len = self.keys.len();
@@ -2468,6 +2501,25 @@ impl Worker {
     }
 }
 
+/// The workers of a search. Each is made by a thread at its place, so that its
+/// tables lie there.
+pub fn workers(sh: &Arc<Shared>) -> Vec<Box<Worker>> {
+    let made: Vec<Mutex<Option<Box<Worker>>>> = sh.nodes.iter().map(|_| Mutex::default()).collect();
+    sh.crew.share(made.len(), |id| *made[id].lock().unwrap() = Some(Box::new(Worker::new(id, sh.clone()))));
+    made.into_iter().map(|w| w.into_inner().unwrap().unwrap()).collect()
+}
+
+/// Forget everything the workers have learned (new game).
+pub fn clear(workers: &mut [Box<Worker>]) {
+    let sh = workers[0].sh.clone();
+    let workers: Vec<_> = workers.iter_mut().map(Mutex::new).collect();
+    sh.crew.share(workers.len(), |id| workers[id].lock().unwrap().clear());
+}
+
+/// So many helpers are started by a thread of their own.
+#[cfg(not(single))]
+const MANY_HELPERS: usize = 16;
+
 /// Stack of a helper thread: the search recurses deeply.
 #[cfg(not(single))]
 const HELPER_STACK: usize = 16 << 20;
@@ -2477,35 +2529,55 @@ const HELPER_STACK: usize = 16 << 20;
 /// operating system keeps from running must not cost time on the clock. The
 /// function returns the result when the helpers have ended too.
 #[cfg(not(single))]
-pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
+pub fn go(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     go_with(workers, pos, limits, HELPER_STACK, answer)
 }
 
 /// `go` with helpers of the given stack size. A helper that the system
 /// refuses (its limit of threads or memory is reached) is done without.
 #[cfg(not(single))]
-fn go_with(workers: &mut [Worker], pos: &Position, limits: &Limits, stack: usize, answer: impl FnOnce(&SearchResult)) -> SearchResult {
+fn go_with(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, stack: usize, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     let sh = workers[0].sh.clone();
     sh.tt.new_search();
     for n in &sh.nodes {
         n.store(0, Relaxed);
     }
     let (main, helpers) = workers.split_first_mut().unwrap();
+    sh.crew.settle(0);
+    for h in helpers.iter_mut() {
+        h.keys.clone_from(&main.keys);
+    }
+    let sh = &sh;
     let result = std::thread::scope(|scope| {
-        for h in helpers {
-            h.keys.clone_from(&main.keys);
-            let helper_limits =
-                Limits { silent: true, multi_pv: limits.multi_pv, searchmoves: limits.searchmoves.clone(), ..Limits::default() };
-            let id = h.id;
-            let started = std::thread::Builder::new()
-                .stack_size(stack)
-                .spawn_scoped(scope, move || h.iterate(pos, &helper_limits));
-            if let Err(e) = started {
-                if !limits.silent {
-                    println!("info string searching with {id} threads, the system refuses another: {e}");
+        let many = helpers.len() > MANY_HELPERS;
+        let start = move || {
+            for h in helpers {
+                // A search that is over needs no more of them.
+                if many && sh.stop.load(Relaxed) {
+                    break;
                 }
-                break;
+                let helper_limits =
+                    Limits { silent: true, multi_pv: limits.multi_pv, searchmoves: limits.searchmoves.clone(), ..Limits::default() };
+                let id = h.id;
+                let started = std::thread::Builder::new().stack_size(stack).spawn_scoped(scope, move || {
+                    sh.crew.settle(id);
+                    h.iterate(pos, &helper_limits)
+                });
+                if let Err(e) = started {
+                    if !limits.silent {
+                        println!("info string searching with {id} threads, the system refuses another: {e}");
+                    }
+                    break;
+                }
             }
+        };
+        // To start hundreds of threads takes milliseconds, which the main
+        // thread does not wait for. A system that refuses this one thread
+        // would have refused the others.
+        if !many {
+            start();
+        } else if let Err(e) = std::thread::Builder::new().spawn_scoped(scope, start) {
+            println!("info string searching with 1 thread, the system refuses another: {e}");
         }
         let result = main.iterate(pos, limits);
         // "go infinite" must not answer until told to stop, nor a pondering
@@ -2529,11 +2601,38 @@ mod thread_tests {
     fn answers_when_a_helper_is_refused() {
         crate::tests::init();
         let sh = Shared::new(1, 3);
-        let mut workers: Vec<_> = (0..3).map(|id| Worker::new(id, sh.clone())).collect();
+        let mut workers = workers(&sh);
         let limits = Limits { depth: Some(4), silent: true, ..Limits::default() };
         // No machine has room for a stack of half its address space.
         let result = go_with(&mut workers, &Position::startpos(), &limits, isize::MAX as usize & !0xFFFF, |_| ());
         assert!(result.depth == 4 && !result.best.is_none());
+    }
+
+    /// Places that this machine may not have, and more threads than it has
+    /// processors: every thread searches, again and again, and is done when
+    /// the search is.
+    #[test]
+    fn a_crew_spread_over_places_searches() {
+        crate::tests::init();
+        let sh = Shared::with(1, crate::machine::imagined(&[2, 1, 1], 20));
+        assert_eq!(sh.networks.len(), 3);
+        let mut all = workers(&sh);
+        assert!(all.iter().enumerate().all(|(i, w)| w.id == i && std::ptr::from_ref(&**w).addr() % 4096 == 0));
+        std::thread::scope(|scope| {
+            // On a thread that may be told where to run.
+            scope.spawn(|| {
+                for _ in 0..3 {
+                    sh.stop.store(false, Relaxed);
+                    let limits = Limits { movetime: Some(20), silent: true, ..Limits::default() };
+                    let result = go(&mut all, &Position::startpos(), &limits, |_| ());
+                    assert!(result.depth > 0 && !result.best.is_none());
+                    // Those that were started before it was over, in order.
+                    assert!(sh.nodes[0].load(Relaxed) > 0);
+                }
+                clear(&mut all);
+                assert!(all.iter().all(|w| w.hist.main.iter().chain(&w.hist.cont).all(|&e| e == 0)));
+            });
+        });
     }
 }
 

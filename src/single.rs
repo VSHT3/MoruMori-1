@@ -90,7 +90,7 @@ pub fn hear(sh: &Shared) {
 }
 
 /// `search::go` on this thread.
-pub fn go(workers: &mut [Worker], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
+pub fn go(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits, answer: impl FnOnce(&SearchResult)) -> SearchResult {
     let mut limits = limits.clone();
     let hears = listen(limits.silent);
     if !hears {
@@ -231,14 +231,14 @@ mod own_stack {
 #[cfg(test)]
 mod tests {
     use crate::position::Position;
-    use crate::search::{Limits, Shared, Worker, go};
+    use crate::search::{Limits, Shared, go, workers};
 
     /// A caller with the little stack UEFI promises can still search deep.
     #[test]
     fn searches_from_a_small_stack() {
         crate::tests::init();
         let caller = std::thread::Builder::new().stack_size(128 << 10).spawn(|| {
-            let mut workers = vec![Worker::new(0, Shared::new(8, 1))];
+            let mut workers = workers(&Shared::new(8, 1));
             let pos = Position::from_fen("8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w - - 0 1").unwrap();
             go(&mut workers, &pos, &Limits { movetime: Some(500), silent: true, ..Limits::default() }, |_| ())
         });

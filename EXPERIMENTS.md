@@ -542,6 +542,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Trainer: held-out loss measured less often on large data |  | adopted |
 | Start-up time and worker memory |  | adopted |
 | Thread start and cache-line changes (unfinished branch) |  | rejected |
+| Machines with several memories and hundreds of threads (`feature/big-machines`) |  | open |
 | Threat inputs v2: engine and trainer speed, second round | `speed/thr-apply`, `speed/thr-find`, `speed/thr-trainer`, `speed/threats-all` | adopted |
 | Matches on GitHub Actions |  | adopted |
 
@@ -8053,6 +8054,7 @@ node count unchanged unless noted.
 | Trainer: held-out loss every 20,000 steps when the held-out set is large | 2.92M -> 5.7M positions/s on 6.07B records | adopted |
 | Start-up time and worker memory | launch 435 -> 5.1 ms; bench within noise | adopted |
 | Thread start and cache-line changes (unfinished branch) | speed within noise; no strength test | not taken |
+| Machines with several memories and hundreds of threads (`feature/big-machines`) | hash of 1 GB made in 65 ms instead of 111 (4 threads); 200 threads answer 74 +/- 43 ms earlier; nothing measured on two memories yet | open |
 | Threat build: row kernels without a (rows, sign) list, 12-register AVX2 tiles, x86 row prefetch | 0.614 -> 0.644 of the plain build on x86 (+4.9%), +1.7% on ARM; exact | adopted on `speed/threats-all` |
 | Threat build: change finding by NEON lanes, lazily at evaluation, or in place | -2.7%, -3.6%, -1.8% | rejected (`speed/thr-find`) |
 | Threat build: the 46 MB threat table on small pages (as on Windows) | -1.3% against huge pages (x86, 9 runs) | measurement: nothing to fix |
@@ -8542,6 +8544,40 @@ node count unchanged unless noted.
 - Verdict: not taken into `main` (superseded or unverified).
 - Code: branch `unfinished-search-review-20261214` (`3eaa716`, deleted on
   GitHub).
+
+### Machines with several memories and hundreds of threads (`feature/big-machines`)
+
+- Date: 2026-12-24.
+- What and why: large events play on servers with more than one processor,
+  each with a memory of its own. When a search has more threads than the
+  largest NUMA node (Linux) or processor group (Windows) has processors, the
+  threads are spread over the nodes, each node gets a copy of the network,
+  every worker's tables lie at its node, and the hash table is interleaved.
+  Everything else is left to the system, as is any step it refuses. Hash
+  tables are made and cleared by several threads. More than 16 helpers are
+  started by a thread of their own, so that the main one begins at once. At
+  most 1,024 threads, before 512.
+- Measured on an M2 with 8 cores, other work beside it, builds in turn:
+  - Bench unchanged, instructions +0.01% (medians of 5); bench unchanged on
+    x86-64 too (Rosetta).
+  - 4 threads, Hash 1024: table made in 65 ms against 111, a new game 22 ms
+    against 108 (medians of 3).
+  - 200 threads: the first line after 3 ms against 229; `go movetime 100`
+    answers 74 +/- 43 ms earlier (40 pairs). With 64 threads 3 +/- 14 ms
+    later, with 24 threads 1 +/- 4: no difference.
+  - `stop` to `bestmove`: no difference shown. It took 26 to 39 ms with 200
+    threads, 25 to a core, for both builds.
+  - A thread costs 5.0 MB of memory, as before.
+  - A table of 1 TiB (2^34 buckets), empty but for 500 entries, finds them
+    all.
+- Not measured: anything on a machine with more than one memory. That part
+  is type-checked for Linux and Windows and tested with invented nodes only.
+- Verdict: open until a machine with two processors shows more nodes per
+  second above one processor's threads. If it does not, the binding goes.
+- Learned: the standard library of Rust writes the zeros of an aligned
+  `alloc_zeroed` itself, except on Windows. A "sparse" table made with it is
+  not sparse.
+- Code: `src/machine.rs`, branch `feature/big-machines`.
 
 ### Threat inputs v2: engine and trainer speed, second round
 

@@ -37,7 +37,7 @@ struct Services {
 
 /// What the helpers find when they arrive.
 struct Task {
-    workers: *mut Worker,
+    workers: *mut Box<Worker>,
     pos: *const Position,
 }
 static TASK: AtomicPtr<Task> = AtomicPtr::new(null_mut());
@@ -198,7 +198,7 @@ pub fn leave() {
 const WORTH_MS: u64 = 500;
 
 /// One search with a core for every worker (`single::go` prepares it).
-pub fn search(workers: &mut [Worker], pos: &Position, limits: &Limits) -> SearchResult {
+pub fn search(workers: &mut [Box<Worker>], pos: &Position, limits: &Limits) -> SearchResult {
     let sh = workers[0].sh.clone();
     let (main, helpers) = workers.split_first_mut().unwrap();
     let places = if limits.movetime.is_some_and(|ms| ms >= WORTH_MS) { helpers.len() } else { 0 };

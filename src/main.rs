@@ -15,6 +15,7 @@ mod datagen;
 mod eval;
 #[cfg(not(single))]
 mod journal;
+mod machine;
 mod nnue;
 mod params;
 #[cfg(pawn_pairs)]

@@ -321,7 +321,7 @@ impl TT {
                 // same will be asked again: so the new one goes in. Only where
                 // the old one is deeper and says all that the new one says, or
                 // is more than twice as deep, does it stay, with the newer
-                // move and as if written now.
+                // move and as if written now. (Like idea: Viridithas, Coda.)
                 if old.depth > depth && (old.depth > 2 * depth + 2 || old.covers(bound, score)) {
                     let kept = data & KEPT | mv.0 as u64 | (age as u64) << 59;
                     e[0].store(hash ^ kept, Relaxed);
@@ -334,8 +334,8 @@ impl TT {
             // A full bucket loses the result worth least. A ply of depth counts
             // one, any search at all against quiescence one more, and every
             // search of ours since it was written takes three away. (Depth
-            // against age is a common measure; the numbers are counted in our
-            // own games.)
+            // against age is a common measure, as in Stockfish and most others;
+            // the numbers are counted in our own games.)
             let searches = (age.wrapping_sub((data >> 59) as u8) & AGE_MASK) as i32;
             let old_depth = (data >> 48 & 255) as i32;
             let worth = old_depth + (old_depth > 0) as i32 - 3 * searches;

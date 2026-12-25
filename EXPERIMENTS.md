@@ -461,6 +461,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Parts of Reckless's search taken out, alone and together, our net on both sides |  | measured |
 | The ruler beside the top five, and its limits |  | measured |
 | A wider network at long clocks, reckoned from what we measured |  | rejected |
+| Can the same games tell more? The factorial's games read in other ways |  | measured |
 | Is a bench rate fair to a wider or slower build? |  | measured |
 | Rates from whole games, and the verdicts they move | `own-rules`, `--equal-nodes` | adopted |
 | The price of speed on book v4, and eight verdicts to ask again | `exp/v4-own-C`, `f_z_razor`, `f_x_prune`, `f_z_see_hist`, `f_l_hist_keep` | measured |
@@ -508,6 +509,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | An exam for searches: short ones judged by deep ones | `search/v5b`, `exp/v4-own-A`, `test/plain-evidence-1`, `search/v2a`, `rules/all` | rejected |
 | What more nodes change in our moves | `exp/long-think-count` | measured |
 | Where the last 41 Elo to the top five sit (2026-12-24) |  | measured |
+| Can the same games tell more? |  | measured |
 
 **Infrastructure**
 
@@ -6827,6 +6829,7 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 | Cheaper pairs: narrower book, earlier resignation | about 8% (leads 45 to 105 cp) and about 6% (resign at 300 for four moves) | noted, not changed |
 | Nodes until a build settles on the right move, as a measure without games | meaningless changes lie 0.4 doublings apart; a build that won nothing in 2,000 games looks +0.23 +/- 0.33 doublings better | rejected as a measure |
 | What more nodes change in our moves (853 positions, 100,000 to 6,400,000 nodes) | four times the nodes change 31, 28 and 23% of the moves; about a quarter of the changes are for the worse at each step | a measurement |
+| Can the same games tell more? The factorial's games read in other ways | scores, length, node use, early ends and openings: 1.0 to 1.1 times as many games, or misled by style; two spreads instead of one: right about the size of the promise, no better choice | a measurement: no new witness; a second reading beside the first (`tools/factorial-two`) |
 
 ### Is a bench rate fair to a wider or slower build?
 
@@ -8357,6 +8360,66 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
   follows the outside judge from 30,000 nodes to four times the budget, but
   sees only 5 of 13 mistakes of the last kind.
 - Verdict: a diagnosis.
+
+### Can the same games tell more?
+
+- Date: 2026-12-25. Alex's agent.
+- What and why: 23,000 games give each switch of a factorial +/- 2.4 Elo, from wins, draws and
+  losses alone. If the scores, the length or the use of the clock told as much again, every night
+  would count double.
+- Data: the first night's two stages (11,620 pairs at 20+0.2, 4,481 at 60+0.6; their files hold
+  results, nodes and seconds, no scores, and the games were not kept), and 189,000 pairs of 155
+  finished matches of ours with both sides' scores at every move. "x 1.2" means: worth 1.2 times as many
+  games. Matches: slope of a reading on the true result of its match, squared, over its variance;
+  errors from leaving out one match at a time. Factorial: one half of the pairs against the plain
+  result of the other half.
+- **The law behind it.** The expected result, read from both sides' scores, wanders like a fair
+  game: the pieces of its way add up to 0.92 to 0.96 of the result's variance, and each stretch of the game
+  carries about as much of the difference in strength as of the luck (1.0 to 1.4 times as much up
+  to move 35, 0.3 to 0.8 after move 60). Then the result itself is nearly the best reading there
+  is, and nothing seen on the way can add much.
+- **Readings:**
+
+  | Reading | 10+0.1 (98 matches) | 60+0.6 (30) | In the factorial, 20+0.2 | What misleads it |
+  |---|---|---|---|---|
+  | The way of the score, stretches weighed as measured | x 1.04 +/- 0.07 | x 1.06 +/- 0.07 | no scores kept | builds stand off their result by 0.5 to 0.8 Elo beyond chance |
+  | Expected result at ply 80 instead of the result | x 0.98 +/- 0.07 | x 0.88 +/- 0.17 | | |
+  | Small swings only (steps cut at 5 points of a hundred) | x 0.61 +/- 0.47 | x 0.67 +/- 0.17 | | |
+  | Quick wins count more (result over the root of the plies) | x 1.28 +/- 0.29 | x 1.18 +/- 0.08 | | style: networks stand off by 3.2 Elo (20 times the variance of chance), searches by 0.9 |
+  | The same by the length of the pair | x 1.17 +/- 0.19 | x 1.09 +/- 0.06 | x 1.07 +/- 0.06 | half of it is gone in the factorial |
+  | Who used more nodes (correlation with the result -0.74) | | | x 0.38 +/- 0.62 alone, up to 1.06 +/- 0.35 beside the result | rules that change the use of time |
+  | A side's own score minus the other's view | useless | useless | | pure trap: hardly any noise, so it looks sharp, and it measures how loud a build is |
+
+- **Ends:** stopping at a lead of 3 pawns saves 7% of the time and gives x 1.05 +/- 0.04 an hour at
+  10+0.1 and 1.06 +/- 0.02 at 60+0.6. The boldest that held (from ply 30, scores within 0.2 or
+  beyond 2 pawns, counted at their expected result) gives 1.00 +/- 0.19 and 1.13 +/- 0.06: dead-looking positions still hold strength.
+- **Openings:** results of the same opening do not repeat (correlation 0.002 over 5,419 repeats). The
+  lead an opening gives changes the share of decided pairs but not the information: between 30 and 135 cp
+  every band is x 0.94 to 1.04 (each +/- 0.1 to 0.4) at 10+0.1. So the gain of 8% guessed under "Cheaper pairs" from the decided
+  share is not there.
+- **Drawing the mixes:** a perfectly balanced plan would be worth x 1.014. Taking the worst third
+  out after two hours gives the others x 1.0001, because every pair speaks for every switch anyway. What
+  counts is how often a switch differs: in every pair instead of three in four x 1.33, instead of nine in
+  ten x 1.11 [arithmetic]. What that hides, two switches working on each other, has shown nothing in two stages.
+- **The clock:** an hour at 20+0.2 says as much about 60+0.6 as 1.8 hours there (1.3 to 2.1; 81
+  switches in both stages, their worths differ by 0.5 Elo, 0 to 0.9).
+- **The prior.** One spread for all switches shrinks the few large effects by half and believes too
+  much in the small ones. With two spreads (most narrow, a few wide), half of the first night foretells the worths in
+  the other half with a squared error of 1.00 instead of 1.44, as 2.1 times the games would (1.0 to no upper limit).
+  Attacked: that comes mostly from five large effects; in the second stage, without the clear losers, it is x 0.9 (0.7 to
+  1.3); and the sets it chooses are no better (+0.9 +/- 8.4 and -1.2 +/- 2.1 Elo). What it does mend is
+  the promise: the first reading promised the first night's 36 rules +29.4 Elo, the second +10.9
+  (-2.6 to +24.3), and their match gave +15.2 +/- 7.9.
+- Also true, by simulation with the first night's spreads: twice the games make a night's chosen rules worth 1.3 times as
+  much, twice the rules 2.0 times. 400 switches instead of 90 widen the errors by 1.4%.
+- Verdict: a measurement: no second witness and no adaptive drawing. Every switch differing in every pair, as many
+  switches as there are, and the promise read from two spreads. Nothing here needs the games' scores to be kept.
+- Limits: whole builds stand in for single rules where scores were needed. A small rule may mislead less than a new
+  network does, but a gain of a tenth leaves no room for it.
+- Code: `scripts/factorial.py` on `tools/factorial-two`: the second reading below the first in
+  `analyse`, `check` tries it on made-up switches, `--flip 1` can be analysed.
+- To extend: 10+0.1 for half of the runners of one night. If the worths do not drift by more than they do from
+  20+0.2 to 60+0.6, an hour there says 1.5 times as much again [inference].
 
 ## Infrastructure
 

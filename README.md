@@ -31,8 +31,13 @@ of about **3715** on the CCRL Blitz list. CCRL has not tested this version yet.
 
 Version 0.3.0 scored the same in that test. In 2,000 games against it another
 early build of 0.3.1 won 571, drew 886 and lost 543, so that build was about as
-strong. After that, 32,202 games chose 36 changes to how the engine searches.
-With them, against the same engine without them: [[MATCH]].
+strong.
+
+After that we changed how the engine searches: 36 changes to its rules, chosen
+by 32,202 games, and 25 new weights. The changed engine played 1,060 games
+against the one without them and scored 52.5%. We ended that match as soon as it
+was clearly won, so the real gain may be a little smaller. The finished version
+against 0.3.0: [[FINAL]].
 
 New is also how well it works with chess apps: it can show several lines, think
 while it is your turn, and cope with slow apps.

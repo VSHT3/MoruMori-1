@@ -41,7 +41,7 @@ Matches on a clock without a stopping rule, largest gain first. The last column 
 | Threat rows that reach 192 of the 768 numbers | +12.7 +/- 7.1 | 60+0.6 node clock, 2,000 | Narrow threat rows | yes |
 | 1,024 wide with every unit alive (`n1024` over `rv768-q`) | +9.6 +/- 6.3 | 60+0.6 node clock, 2,000 | 1,024 wide with every unit alive | yes |
 
-Also adopted, but on matches that stopped at their bound, so these figures lean high: threat inputs +26.3 +/- 15.8 and eight king buckets alone +11.8 +/- 9.1 (60+0.6), the evaluation stored in the hash table at once +9.35 +/- 6.52 and threat-aware ordering of quiets +7.6 +/- 5.2 (10+0.1). For 0.3.1: the quiet move that nothing answers (`f_upset`) +7.2 +/- 5.5 (10+0.1), and the clock rule `time/share-and-range` +5.4 +/- 4.8 (10+0.1) and +7.3 +/- 4.9 (40 moves in 12 s).
+Also adopted, but on matches that stopped at their bound, so these figures lean high: threat inputs +26.3 +/- 15.8 and eight king buckets alone +11.8 +/- 9.1 (60+0.6), the evaluation stored in the hash table at once +9.35 +/- 6.52 and threat-aware ordering of quiets +7.6 +/- 5.2 (10+0.1). For 0.3.1: the quiet move that nothing answers (`f_upset`) +7.2 +/- 5.5 (10+0.1), and the clock rule `time/share-and-range` +5.4 +/- 4.8 (10+0.1) and +7.3 +/- 4.9 (40 moves in 12 s); the 36 rules a factorial chose +15.2 +/- 7.9, and with the 25 weights of the fourth tune +17.1 +/- 7.7 (60+0.6).
 
 ### What is closed
 
@@ -704,6 +704,8 @@ marked *uncertain*.
 | Kept results against new searches of the same node (62,257 lost answers, judged by a third search) | kept wrong 33.0%, new 34.8%, -1.8 +/- 4.1; kept right in 60% of the cases where they differ, whatever their age | a measurement: no reason to trust old entries less |
 | What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, 2026-12-25) | wrong cuts among moves left out 1.30, 1.55, 1.53% at depth 1 to 3, 0.51, 0.54, 0.54% at 4 to 6; tables fill, their sums stand still | a measurement: no fault that grows with thinking time |
 | `f_told`: the test of the hash move against the others is not asked again while its last answer, "not alone", still holds | nodes to depth 18 x0.950 +/- 0.023 (840 positions); no match | open: plays in the second night's factorial (`rules/night-two` `fb12c4d`) |
+| The factorial of 170 rules: the 36 it chose, played as one set (`next/0.3.1-w`) | **+15.2 +/- 7.9**, node clock 60+0.6, Hash 256 (1,258 games, stopped early at H1; about +14.0 without the lean), Ptnml [0, 80, 414, 135, 0]; promised +29 (-5 to +64) and +17 +/- 13 | adopted with the 25 weights, 0.3.1 |
+| The fourth tune: its 25 weights and the 36 rules together, against main with neither (`next/0.3.1-w-terms`) | **+17.1 +/- 7.7**, node clock 60+0.6, Hash 256 (1,060 games, stopped early at H1; about +16.2 without the lean), Ptnml [0, 48, 382, 100, 0] | adopted, 0.3.1 |
 
 ### Moves are left out only while the evaluation holds what it promises (`search/v5b`)
 
@@ -1488,11 +1490,14 @@ marked *uncertain*.
   - merged with main (`4c6523f`, bench 1392113) against 0.3.0 at 10+0.1: +24.7
     +/- 7.2, 2,000 games, Ptnml [4, 143, 567, 279, 7], no time losses. That is
     everything since 0.3.0, not the tune alone;
-  - at 60+0.6: stopped after 65 of 704 pairs to free the runners (-16 +/- 28,
-    which says nothing). The rules chosen by the factorial play there with and
-    without these weights in the night to 2026-12-25.
-- Verdict: adopted, beside the 36 rules of "The factorial of 170 rules".
-  [[MATCH]]
+  - at 60+0.6 alone: stopped after 65 of 704 pairs to free the runners (-16 +/- 28,
+    which says nothing); as one switch in stage two of "The factorial of 170 rules"
+    +5.9 +/- 3.4, before the 2.8% of speed they cost;
+  - at 60+0.6 with the 36 rules of that factorial, against main with neither:
+    **+17.1 +/- 7.7**, 1,060 games, Ptnml [0, 48, 382, 100, 0], run 51696676491, stopped
+    early at H1, so it leans upwards (about +16.2 without the lean). The 36 rules
+    alone read +15.2 +/- 7.9: what the weights add to them, these matches cannot say.
+- Verdict: adopted for 0.3.1, together with the 36 rules.
 - Code: `tune/v4-E` (`ff07f37`), merged with main in `next/0.3.1-v4e`.
 
 ### One more step along the slopes of three tunes
@@ -3169,7 +3174,7 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   spread by 0.13 Elo (0 to 0.4), on average -0.007 +/- 0.034. That small doubt about the
   average makes most of the margin of a whole set below, because the set plays in other company
   than the one its rules were measured in.
-- **The 36 rules chosen** [[SET]]. "Both stages" is the fit over all 16,101 pairs, "stage two
+- **The 36 rules chosen.** "Both stages" is the fit over all 16,101 pairs, "stage two
   alone" the 4,481 pairs at 60+0.6 from the second count. Chance: that the effect is above zero
   after shrinking, before speed.
 
@@ -3254,9 +3259,14 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
 - **Matches of the set** against main without it (`283bb93`), 60+0.6 node clock, Hash 256, book
   v4, up to 4,000 games each, test `0 10`. Written before the first game of stage one: +6 (-2 to
   +14).
-  - The 36 as plain code (`rules/auto-plain`, bench 1438832, run 51696587221): [[MATCH]]
+  - The 36 as plain code (`rules/auto-plain`, bench 1438832, run 51696587221): **+15.2 +/- 7.9**,
+    1,258 games, Ptnml [0, 80, 414, 135, 0].
   - The 36 and the 25 weights of the fourth tune, against main with neither
-    (`rules/auto-terms`, bench 1368262, run 51696676491): [[MATCH]]
+    (`rules/auto-terms`, bench 1368262, run 51696676491): **+17.1 +/- 7.7**, 1,060 games, Ptnml
+    [0, 48, 382, 100, 0].
+  - Both stopped early at H1, so they lean upwards: about +14.0 and +16.2 without the lean. Both
+    forecasts from the factorial hold them; the second count's +17 +/- 13 was the nearer one.
+  - The two differ by 2 +/- 11: that the weights add to the rules is not shown.
 - Read before trusting a name:
   - The switches play as written, also where a reader found that the code does a little else than
     its sentence. `f_t_see_pin` holds a man pinned after the pinner has captured (15% of the
@@ -3287,13 +3297,12 @@ To extend: more games, or delete (our to-do list, Search and speed, item 3).
   - A second stage at the long clock is needed: it kept the best two and cast doubt on the third.
   - A rule that silences another has to be known before the draw, and every switch read against
     its sentence before the first game, not after it.
-- To extend: a second factorial with the mended forms and new rules (`rules/night-two`). If the
-  set should fail, the two certain rules and the few behind them are left to try as a small set.
-- Verdict: adopted, all 36, beside the 25 weights of the fourth tune. [[MATCH]]
+- To extend: a second factorial with the mended forms and new rules (`rules/night-two`).
+- Verdict: adopted for 0.3.1, all 36, together with the 25 weights of the fourth tune.
 - Code: all switches, off, `c2aabc1` (stage one: `rules/all` `ac8174a`), with
   `scripts/factorial.py`; the set as plain code `rules/auto-plain` `28d4399` and, with the 25
   weights, `rules/auto-terms` `5316277`; the same tidied for main `next/0.3.1-w` and
-  `next/0.3.1-w-terms` [[SET]]; the tool that turns chosen switches into plain code and proves it
+  `next/0.3.1-w-terms`; the tool that turns chosen switches into plain code and proves it
   `tools/harvest`.
 
 ## Time management

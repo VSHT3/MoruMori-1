@@ -35,12 +35,14 @@ a public list.
 
 ## Versions
 
-### 0.3.1 (2026-12-24)
+### 0.3.1 ([[DATE]])
 
 A network that sees pairs of pawns, a search without the seven rules that
 were not ours and with new ones that 32,202 games chose, and an engine that
-gets on with more chess apps. In strength it was about level with 0.3.0
-before the new rules; with them: [[MATCH]].
+gets on with more chess apps. An early build was about level with 0.3.0. The
+new rules and 25 new weights have since won 17.1 +/- 7.7 Elo at 60+0.6, in a
+match that stopped early and so reads a little high. The finished version
+against 0.3.0: [[FINAL]].
 
 - **Search:** the seven rules named under 0.3.0 are gone. That cost 15.3
   +/- 4.9 Elo against 0.3.0 (node clock 10+0.1, 4,000 games, Ptnml [7, 477,
@@ -57,19 +59,19 @@ before the new rules; with them: [[MATCH]].
     5+0.05): +5.8 +/- 4.7 on top (node clock 10+0.1, 4,004 games, Ptnml [4,
     339, 1249, 406, 4], run 51575410944). In the games that chose the new rules
     they read +5.9 +/- 3.4 at 60+0.6, before the 2.8% of speed they cost there,
-    about 2.6 Elo.
+    about 2.6 Elo. They are in the match of the new rules below.
   - Not ours, and still in: after a reduced look beats alpha, two margins
     (42 + 2 a ply, and 8) decide whether the next look goes a ply deeper or
     shallower. Shape and numbers stood in our first commit without a source
     and lie among Stockfish's. Always looking at the normal depth instead
     lost 9.2 +/- 6.1 (10+0.1, 2,720 games, stopped early at H0). One of the new
-    rules adds a fact of ours to it [[SET]]: a ply shallower too where the
+    rules adds a fact of ours to it: a ply shallower too where the
     evaluation after the move had promised what the first look found.
   - The same holds for the rule that says which entry of the hash table is
     given up for a new one: it stands there since our first commit, and
     Stockfish and others have it so. Ours is being worked out from a
     measurement of what an entry still saves later.
-- **New rules:** 36 [[SET]] changes to how the engine decides which moves to
+- **New rules:** 36 changes to how the engine decides which moves to
   look at and how far: 29 new rules, and seven old ones taken out or made
   plainer. What they are about, with the number of each:
   - *The end of a line (6).* There the engine looks at captures only; it now
@@ -100,15 +102,20 @@ before the new rules; with them: [[MATCH]].
     move that takes back and is never dropped, +4.0 +/- 2.0.
   - **What the games cannot say:** each effect is known to about 2 Elo, and 30
     of the 36 lie between 0 and 2. Some of them are probably worth nothing, and
-    we cannot tell which. Two are in for their speed only. The sum is a promise,
-    not a result: +29 (-5 to +64) by our analysis, +17 +/- 13 by a second count
-    of the same games, both made before the match.
-  - **The match,** 60+0.6 on the node clock against the engine without them:
-    [[MATCH]]. With the 25 weights named under Search as well, against the
-    engine with neither: [[MATCH]].
+    we cannot tell which. Two are in for their speed only. Before the match the
+    set promised +29 (-5 to +64) by our analysis and +17 +/- 13 by a second
+    count of the same games.
+  - **The match,** node clock 60+0.6, Hash 256, book v4, against the engine
+    without them: **+15.2 +/- 7.9** (1,258 games, Ptnml [0, 80, 414, 135, 0],
+    run 51696587221). With the 25 weights named under Search as well, which is
+    the search of this version, against the engine with neither: **+17.1 +/-
+    7.7** (1,060 games, Ptnml [0, 48, 382, 100, 0], run 51696676491). Both
+    stopped early at H1, so they lean upwards: without the lean about +14.0
+    and +16.2. What the weights add to the rules, two matches this short
+    cannot say.
   - Twelve of the 36 resemble ideas of other engines. All rules, the losers
     and whom to name are in `EXPERIMENTS.md`, "The factorial of 170 rules".
-- Network: `pp1024g8s`, 1,024 wide with eight king buckets as in 0.3.0, and
+- Network: `pp1024g8s` [[NET]], 1,024 wide with eight king buckets as in 0.3.0, and
   new inputs for pairs of pawns that stand on the same or on neighbouring
   files. The set is Pawnocchio's idea, as Stockfish and others use it; the
   numbering is ours. One network trained from scratch, seven passes over
@@ -166,7 +173,7 @@ before the new rules; with them: [[MATCH]].
 - The static exchange evaluation is written anew by an author who had seen
   neither the old one nor another engine's: ours lay too near Ethereal's.
   It gave the same answers with 0.5% fewer instructions; with the new rules it
-  knows pins as well [[SET]], so its answers differ now. Whose ideas stand in
+  knows pins as well, so its answers differ now. Whose ideas stand in
   the kernels, the threat inputs, the head of the network and the hand-written
   evaluation is now said in the source.
 - Speed: build `22b96bd` made 6.0 to 7.7% fewer nodes a second than 0.3.0 on
@@ -179,8 +186,11 @@ before the new rules; with them: [[MATCH]].
   games at 60+0.6, node clock, each at its own rate, Hash 256, book v4, run
   51428533762), Ptnml [1, 162, 647, 188, 2], no time losses. Played by
   `22b96bd`, which has the new network, search and clock, but neither the new
-  rules nor the constants tuned again nor the work on speed. The final build
-  against 0.3.0 at 60+0.6: [[MATCH]].
+  rules nor the constants tuned again nor the work on speed.
+- Against 0.3.0 on the clock: **[[FINAL]] Elo** ([[FINAL]] wins, [[FINAL]]
+  losses, [[FINAL]] draws; [[FINAL]] games at 60+0.6, node clock, each at its
+  own rate, Hash 256, book v4, run [[FINAL]]), Ptnml [[FINAL]], [[FINAL]] time
+  losses. Played by the final build.
 - A later candidate, `4c6523f`, with both tunes and without the new rules:
   **+24.7 +/- 7.2** against 0.3.0 at 10+0.1 (594 wins, 452 losses, 954 draws;
   2,000 games, node clock, Ptnml [4, 143, 567, 279, 7], no time losses). Not

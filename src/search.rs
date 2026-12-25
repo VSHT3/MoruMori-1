@@ -613,7 +613,7 @@ pub struct Worker {
     /// (`f_t_check`): one is all it gets.
     check_spent: bool,
     /// The ply at which the search last handed over to quiescence, and whether
-    /// it expected a cut there (for rules `f_l3_*`).
+    /// it expected a cut there (for rules `f_l3_*` and `f_g3_quiet_*`).
     entered: usize,
     hoped: bool,
     /// A quiet move of quiescence is being confirmed (`f_l3_quiet_proof`).
@@ -700,6 +700,21 @@ fn swing_lift() -> i32 {
 /// Where `Worker::said_level` begins and what it is measured from: the mean over
 /// whole games (counted: 1,500 in the first twenty plies, 9,000 after eighty).
 const SAID_LEVEL: i32 = 2500;
+
+/// What the order of the quiets gives for a check, for an attack on something
+/// dearer, and for a piece at stake: half-way to our fit with `f_g3_order_signs`.
+#[inline(always)]
+fn worth_of_check() -> i32 {
+    order_check() + 3500 * f_g3_order_signs()
+}
+#[inline(always)]
+fn worth_of_attack() -> i32 {
+    order_attack() + 5000 * f_g3_order_signs()
+}
+#[inline(always)]
+fn worth_of_danger() -> i32 {
+    order_threat() + 480 * f_g3_order_signs()
+}
 
 /// `f_x_surprise`: the lesson `bonus` for a move of which the tables together
 /// said `history`: little if they were right, up to 1.4 times if they were wrong.
@@ -1520,9 +1535,9 @@ impl Picker {
             let piece = pos.piece_on(from);
             let pt = type_of(piece);
             let mut s = w.quiet_history(pos, m, at)
-                + at.danger.stake(pt, from, to) * order_threat() / 32;
-            s += order_check() * at.danger.gives_check(pt, to) as i32;
-            s += order_attack() * at.danger.attacks_dearer(pt, to) as i32;
+                + at.danger.stake(pt, from, to) * worth_of_danger() / 32;
+            s += worth_of_check() * at.danger.gives_check(pt, to) as i32;
+            s += worth_of_attack() * at.danger.attacks_dearer(pt, to) as i32;
             if let Some(low) = at.low {
                 s += hist_entry(&w.hist.low, low + m.from_to()) * hist_w_low() * (1 - f_z_low()) / 128;
                 // At the root: by the root of the share of all nodes the move
@@ -1580,7 +1595,7 @@ impl Picker {
             // towards zero, so that the sign can be put on afterwards.
             let mut values = [0i32; 8];
             for pt in 0..6 {
-                values[pt] = SEE_VALUE[pt] * order_threat() / 32;
+                values[pt] = SEE_VALUE[pt] * worth_of_danger() / 32;
             }
             let values = _mm256_loadu_si256(values.as_ptr().cast());
             let threatened = _mm256_set1_epi64x(at.danger.threatened as i64);
@@ -1629,8 +1644,8 @@ impl Picker {
                 let leaves = _mm256_and_si256(_mm256_srlv_epi32(word, _mm256_and_si256(from, set(31))), one);
                 let stake = _mm256_sign_epi32(_mm256_permutevar8x32_epi32(values, kind), _mm256_sub_epi32(leaves, look(cheaper)));
                 s = _mm256_add_epi32(s, stake);
-                s = _mm256_add_epi32(s, _mm256_and_si256(_mm256_sub_epi32(zero, look(checks)), set(order_check())));
-                s = _mm256_add_epi32(s, _mm256_and_si256(_mm256_sub_epi32(zero, look(attacks)), set(order_attack())));
+                s = _mm256_add_epi32(s, _mm256_and_si256(_mm256_sub_epi32(zero, look(checks)), set(worth_of_check())));
+                s = _mm256_add_epi32(s, _mm256_and_si256(_mm256_sub_epi32(zero, look(attacks)), set(worth_of_attack())));
 
                 // The key, as `set_score` writes it.
                 let key = _mm256_or_si256(_mm256_slli_epi32::<8>(s), number);
@@ -1705,12 +1720,12 @@ impl Picker {
                 continue;
             }
             let pt = pos.piece_on(m.from()) % 6;
-            let worth = SEE_VALUE[pt] * order_threat() / 32;
+            let worth = SEE_VALUE[pt] * worth_of_danger() / 32;
             let mut s = 0;
             if let Some(menace) = &menace {
                 let (bitten, dearer) = (danger.cheaper[pt] & to != 0, danger.attacks_dearer(pt, m.to()));
                 if menace.deed(pos, pt, m, danger.by_any, bitten, dearer, danger.gives_check(pt, m.to())) & LEAVES != 0 {
-                    s -= SEE_VALUE[KNIGHT] * order_threat() / 32;
+                    s -= SEE_VALUE[KNIGHT] * worth_of_danger() / 32;
                 }
             }
             // (What is attacked was worked out with the piece in its old place.)
@@ -1732,20 +1747,20 @@ impl Picker {
             if screens & from != 0 && !danger.gives_check(pt, m.to()) {
                 let after = occ ^ from | to;
                 if (bishop_attacks(ksq, after) & diagonal | rook_attacks(ksq, after) & straight) & !from != 0 {
-                    s += order_check();
+                    s += worth_of_check();
                 }
             }
             if f_o_unplayed() != 0 && m == hints.wanted {
-                s += order_check();
+                s += worth_of_check();
             }
             if hints.peek > 0
                 && let Some(e) = w.sh.tt.probe(pos.table_key_after(m), 0)
                 && e.depth >= hints.peek
             {
                 if e.bound & BOUND_UPPER != 0 && -e.score > hints.alpha {
-                    s += 2 * order_check();
+                    s += 2 * worth_of_check();
                 } else if e.bound & BOUND_LOWER != 0 && -e.score <= hints.alpha {
-                    s -= 2 * order_check();
+                    s -= 2 * worth_of_check();
                 }
             }
             if s != 0 {
@@ -2641,6 +2656,50 @@ impl Worker {
         None
     }
 
+    /// Whether one of the rules `f_g3_quiet_*` is on.
+    #[inline(always)]
+    fn quieter() -> bool {
+        f_g3_quiet_null() | f_g3_quiet_two() != 0
+    }
+
+    /// The quiet moves that the first node of quiescence may try behind its
+    /// captures (`f_g3_quiet_*`): the best by the order of the search among those
+    /// that lose nothing in the exchange. `gap` says how far the evaluation lies
+    /// below alpha.
+    #[inline(never)]
+    fn quiet_tries(&self, pos: &Position, ply: usize, gap: i32) -> [Move; 2] {
+        let mut best = [Move::NONE; 2];
+        let two = f_g3_quiet_two() != 0 && self.hoped;
+        let passed = f_g3_quiet_null() != 0 && self.stack[ply + SS - 1].mv.is_none();
+        if gap > 30 || !(two || passed) {
+            return best;
+        }
+        let at = self.lookup(pos, ply);
+        let mut most = [i32::MIN; 2];
+        let mut list = MoveList::new();
+        pos.gen_moves(&mut list, false, true);
+        for &mv in list.as_slice() {
+            let (from, to) = (mv.from(), mv.to());
+            let pt = type_of(pos.piece_on(from));
+            let said = self.quiet_history(pos, mv, &at)
+                + at.danger.stake(pt, from, to) * worth_of_danger() / 32
+                + worth_of_check() * at.danger.gives_check(pt, to) as i32
+                + worth_of_attack() * at.danger.attacks_dearer(pt, to) as i32;
+            if said <= most[1] || !pos.see_ge(mv, 0) || !pos.is_legal(mv) {
+                continue;
+            }
+            (best[1], most[1]) = (mv, said);
+            if said > most[0] {
+                best.swap(0, 1);
+                most.swap(0, 1);
+            }
+        }
+        if !two {
+            best[1] = Move::NONE;
+        }
+        best
+    }
+
     /// The direct check by a piece, not onto a square a pawn attacks, that has
     /// done best after the last two moves.
     fn quiet_check(&self, pos: &Position, ply: usize) -> Option<Move> {
@@ -2677,7 +2736,7 @@ impl Worker {
     #[inline(always)]
     fn handing_over() -> bool {
         let quiets = f_l3_quiet() | f_l3_quiet_point() | f_l3_after_trade();
-        quiets | f_l3_near_doubt() | f_l3_expected() != 0
+        quiets | f_l3_near_doubt() | f_l3_expected() | f_g3_quiet_null() | f_g3_quiet_two() != 0
     }
 
     /// Quiescence at depth 0 of the search, with a note of where it began.
@@ -2908,6 +2967,13 @@ impl Worker {
         let mut chances = 0;
         let futility = static_eval + qs_fut() + qs_doubt() * f_x_terms() * (doubt - DOUBT) / 64 + qs_men() * weak_terms() * men(pos) / 8;
         let futility = if f_x_doubt_wide() != 0 { futility + fut_doubt() * doubt / 64 } else { futility };
+        // The quiets of `f_g3_quiet_*`, once they are asked for, and those that
+        // were tried here before them.
+        let quieter = Self::quieter() && !in_check && !pv_node && self.entered == ply;
+        let own_gap = if quieter { alpha - self.stack[ply + SS].static_eval } else { 0 };
+        let mut tries: Option<[Move; 2]> = None;
+        let mut before = [Move::NONE; 4];
+        let mut ours = Move::NONE;
         self.keys.push(pos.hash);
         while let Some(mv) = picker
             .next(pos, self, at.as_ref())
@@ -2916,11 +2982,23 @@ impl Worker {
                 let gap = if best_move.is_none() { alpha - static_eval } else { INF };
                 self.last_chance(pos, ply, gap, last_quiet, &mut chances)
             })
+            .or_else(|| {
+                if !quieter {
+                    return None;
+                }
+                let tries = tries.get_or_insert_with(|| self.quiet_tries(pos, ply, own_gap));
+                let next = tries.iter_mut().find(|m| !m.is_none() && !before.contains(m))?;
+                ours = std::mem::replace(next, Move::NONE);
+                Some(ours)
+            })
         {
             if !pos.is_legal(mv) {
                 continue;
             }
-            if best > -MATE_IN_MAX {
+            if quieter && !mv.is_noisy() {
+                before[(tried as usize) & 3] = mv;
+            }
+            if best > -MATE_IN_MAX && (ours.is_none() || mv != ours) {
                 if in_check {
                     // One sound evasion found: quiet alternatives rarely matter.
                     let close = f_a3_evade_close() != 0 && best >= alpha - 100;

@@ -1094,6 +1094,18 @@ params! {
     // where games are played to their end.
     // (Like idea: Reckless, PlentyChess, Alexandria.)
     f_r2_mated_beta = 0, 0, 1;
+    // ----- The third night: the evaluation after a quiet move, where it costs nothing (GlanceMind) -----
+    // Our count, 100,000 nodes a move: 145 looks per 1,000 nodes go to quiets that are
+    // not a node's first move and after which the evaluation lies 75 or more below alpha;
+    // 1 in 4,000 of them beats alpha. They are left out, checks aside, where the hash
+    // table holds that evaluation (half of them), before the move is made; ...
+    f_g3_known_drop = 0, 0, 1;
+    // ... and from depth 2 on, once the move is made and its evaluation asked for, as
+    // the reduction needs it anyway. (`f_c3_sunk` does this at depth 3 to 10 from the
+    // fifth move on.)
+    f_g3_asked_drop = 0, 0, 1;
+    // What the two leave out is blamed like a move that was searched in vain.
+    f_g3_drop_blame = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

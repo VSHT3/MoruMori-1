@@ -29,6 +29,8 @@ use std::time::Instant;
 /// One ply in the units effort is counted in.
 const PLY: i32 = 1024;
 const HIST_MAX: i32 = 16384;
+/// So far below alpha the evaluation after a quiet move ends its look (`f_g3_*`).
+const SUNK: i32 = 75;
 /// Continuation history is kept apart for quiet and noisy earlier moves.
 const CONT_CLASSES: usize = 2;
 /// Continuation-history row used when there is no previous move.
@@ -3650,6 +3652,28 @@ impl Worker {
                     }
                 }
             }
+            // What the evaluation after the move is may be known already, from the
+            // hash table: then a look that hardly ever succeeds is not even begun.
+            if f_g3_known_drop() != 0
+                && rule == 0
+                && quiet
+                && !in_check
+                && prunable
+                && best_score > -MATE_IN_MAX
+                && alpha.abs() < MATE_IN_MAX
+                && !at.danger.gives_check(pt, mv.to())
+                && let Some(e) = self.sh.tt.probe(pos.table_key_after(mv), ply + 1)
+                && e.eval != NO_SCORE
+                && own_eval - raw_eval - e.eval <= alpha - SUNK
+                && !(e.bound & BOUND_UPPER != 0 && -e.score > alpha)
+            {
+                if f_g3_drop_blame() != 0 && n_quiets < quiets.len() {
+                    quiets[n_quiets] = mv;
+                    n_quiets += 1;
+                }
+                left_out = true;
+                continue;
+            }
             if rule != 0 {
                 let promised = if !in_check {
                     static_eval
@@ -3741,6 +3765,23 @@ impl Worker {
                     // The evaluation of the position after the move: the
                     // child needs it anyway, so it is only asked for early.
                     let (after, child) = self.evaluate_after(&next, ply);
+                    if f_g3_asked_drop() != 0
+                        && rule == 0
+                        && quiet
+                        && prunable
+                        && best_score > -MATE_IN_MAX
+                        && alpha.abs() < MATE_IN_MAX
+                        && after <= alpha - SUNK
+                        && !child.is_some_and(|e| e.bound & BOUND_UPPER != 0 && -e.score > alpha)
+                    {
+                        if f_g3_drop_blame() != 0 && n_quiets < quiets.len() {
+                            quiets[n_quiets] = mv;
+                            n_quiets += 1;
+                        }
+                        left_out = true;
+                        tried -= 1;
+                        continue;
+                    }
                     if alpha.abs() < MATE_IN_MAX {
                         stands = after;
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;

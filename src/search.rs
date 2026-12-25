@@ -670,7 +670,7 @@ struct Picker {
     list: MoveList,
     /// Ordering key of each generated move (`set_score`); slots are written
     /// before use.
-    keys: [std::mem::MaybeUninit<i32>; MAX_MOVES + GROUP],
+    keys: [std::mem::MaybeUninit<i32>; MAX_MOVES + 2 * GROUP],
     cur: usize,
     end: usize,
     bad_end: usize,
@@ -694,7 +694,7 @@ impl Picker {
     fn new(tt: Move, noisy_only: bool) -> Picker {
         Picker {
             list: MoveList::new(),
-            keys: [std::mem::MaybeUninit::uninit(); MAX_MOVES + GROUP],
+            keys: [std::mem::MaybeUninit::uninit(); MAX_MOVES + 2 * GROUP],
             cur: 0,
             end: 0,
             bad_end: 0,
@@ -718,12 +718,12 @@ impl Picker {
         unsafe { self.keys.get_unchecked_mut(i).write(score << 8 | (MAX_MOVES - 1 - i) as i32) };
     }
 
-    /// End the scored moves `cur..end` with a group of the lowest value, so
-    /// that `pick_best` may read whole groups.
+    /// End the scored moves `cur..end` with two groups of the lowest value, so
+    /// that `best_key` may read whole groups, two at a time.
     #[inline(always)]
     fn seal(&mut self) {
         const { assert!(MAX_MOVES == 256) };
-        unsafe { self.keys.as_mut_ptr().add(self.end).cast::<[i32; GROUP]>().write([i32::MIN; GROUP]) };
+        unsafe { self.keys.as_mut_ptr().add(self.end).cast::<[i32; 2 * GROUP]>().write([i32::MIN; 2 * GROUP]) };
     }
 
     /// The largest key in `cur..end`. Requires `cur < end`.
@@ -733,11 +733,14 @@ impl Picker {
         unsafe {
             use core::arch::x86_64::*;
             let load = |i: usize| _mm256_loadu_si256(self.keys.as_ptr().add(i).cast());
-            let mut top = load(self.cur);
-            let mut i = self.cur + GROUP;
+            // Two groups a step: the fewer steps, the seldomer their number is
+            // guessed wrong.
+            let two = |i: usize| _mm256_max_epi32(load(i), load(i + GROUP));
+            let mut top = two(self.cur);
+            let mut i = self.cur + 2 * GROUP;
             while i < self.end {
-                top = _mm256_max_epi32(top, load(i));
-                i += GROUP;
+                top = _mm256_max_epi32(top, two(i));
+                i += 2 * GROUP;
             }
             let top = _mm_max_epi32(_mm256_castsi256_si128(top), _mm256_extracti128_si256::<1>(top));
             let top = _mm_max_epi32(top, _mm_shuffle_epi32::<0b01_00_11_10>(top));
@@ -1328,7 +1331,13 @@ impl Worker {
     /// Fifty-move rule, bare material, or a repeated position. A repetition
     /// inside the search tree counts at once; one from the game history must
     /// have occurred twice. Positions from before a null move do not count.
+    #[inline(always)]
     fn is_draw(&self, pos: &Position, ply: usize) -> bool {
+        // Nothing repeats within three moves of a capture or a pawn's move.
+        if pos.halfmove < 4 { pos.is_insufficient_material() } else { self.is_draw_late(pos, ply) }
+    }
+
+    fn is_draw_late(&self, pos: &Position, ply: usize) -> bool {
         if pos.halfmove >= 100 {
             // Checkmate delivered by the hundredth half-move still counts.
             return !pos.in_check() || pos.legal_moves().len != 0;
@@ -2072,7 +2081,7 @@ impl Worker {
         let few = if former_pv { few * lmp_mark() / 100 } else { few };
         // In check the count is not lowered for a falling evaluation: none is
         // known. (Stockfish 7 to 10 had this idea too.)
-        let few = if improving || in_check { few } else { few * lmp_worse() / 100 };
+        let few = few * if improving | in_check { 100 } else { lmp_worse() } / 100;
         // A quarter fewer; those the histories praise are tried all the same.
         // (Quanticade and Reckless have this idea too.)
         let few = few * 3 / 4;
@@ -2249,8 +2258,8 @@ impl Worker {
                 // at the start: nothing is known of any move there.)
                 if quiet {
                     let i = pos.piece_on(mv.from()) * 64 + mv.to();
-                    let unseen = |row: usize| row != CONT_NONE * 768 && hist_entry(&self.hist.cont, row + i) == 0;
-                    if unseen(at.rows[0]) && unseen(at.rows[1]) {
+                    let unseen = |row: usize| (row != CONT_NONE * 768) & (hist_entry(&self.hist.cont, row + i) == 0);
+                    if unseen(at.rows[0]) & unseen(at.rows[1]) {
                         spared += PLY / 2;
                     }
                 }
@@ -2263,11 +2272,8 @@ impl Worker {
                 }
                 // Straight back to where the piece came from, and not
                 // because something cheaper attacks it: a wasted move.
-                if quiet
-                    && !two.mv.is_none()
-                    && !two.mv.is_noisy()
-                    && mv.from() == two.mv.to()
-                    && mv.to() == two.mv.from()
+                if (mv.from() == two.mv.to()) & (mv.to() == two.mv.from()) & !two.mv.is_none() & !two.mv.is_noisy()
+                    && quiet
                     && at.danger.stake(pt, mv.from(), mv.to()) <= 0
                 {
                     spared += PLY;

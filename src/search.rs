@@ -108,6 +108,10 @@ const PV_W: usize = MAX_PLY + 1;
 pub const PAST: usize = 4;
 /// Tests of the hash move whose answer a thread remembers.
 const TOLD: usize = 1 << 16;
+/// Positions of the principal variation whose rivals a thread remembers.
+const RIVALS: usize = 1024;
+/// Plies from the root whose nodes tell each other how a move fared.
+const COUSIN_PLIES: usize = 64;
 
 /// Effort a late move is spared before any fact about it is known,
 /// [is_quiet][depth][move number], in 1/1024 ply.
@@ -191,6 +195,12 @@ fn men(pos: &Position) -> i32 {
 #[inline(always)]
 fn place(number: i32) -> i32 {
     if number > 0 { number.min(16) - PLACE } else { 0 }
+}
+
+/// Where the nodes of a ply keep how a move fared there (`f_d3_cousins`).
+#[inline(always)]
+fn cousin(ply: usize, mv: Move) -> usize {
+    ply.min(COUSIN_PLIES - 1) * 4096 + mv.from_to()
 }
 
 /// `f_rroot_reply_known`: the count kept beside `last`, the reply that refuted a
@@ -367,6 +377,11 @@ struct Stack {
     history: i32,
     /// The quiet hash move of this node, for `f_o_unplayed`.
     wanted: Move,
+    /// Number of the move that made this node fail high (`f_d3_hard_won`).
+    refuted_at: i32,
+    /// The path from the root to this node is that of the last finished
+    /// iteration's line (`f_d3_choice`).
+    with_line: bool,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -385,7 +400,41 @@ const EMPTY_STACK: Stack = Stack {
     pawns: 0,
     history: 0,
     wanted: Move::NONE,
+    refuted_at: 0,
+    with_line: false,
 };
+
+/// The moves of a node that took the most nodes, most first. There is room for
+/// one more than the ten that count, as the best move is no rival.
+#[derive(Clone, Copy)]
+struct Rivals {
+    key: u64,
+    moves: [Move; 11],
+    nodes: [u64; 11],
+}
+
+impl Rivals {
+    fn new(key: u64) -> Rivals {
+        Rivals { key, moves: [Move::NONE; 11], nodes: [0; 11] }
+    }
+
+    fn insert(&mut self, mv: Move, nodes: u64) {
+        let at = self.nodes.partition_point(|&n| n >= nodes);
+        if at < self.nodes.len() {
+            self.moves[at..].rotate_right(1);
+            self.nodes[at..].rotate_right(1);
+            (self.moves[at], self.nodes[at]) = (mv, nodes);
+        }
+    }
+
+    /// The ten without `best`.
+    fn beside(mut self, best: Move) -> Rivals {
+        let at = self.moves.iter().position(|&m| m == best).unwrap_or(10);
+        self.moves[at..].rotate_left(1);
+        self.moves[10] = Move::NONE;
+        self
+    }
+}
 
 pub struct SearchResult {
     pub best: Move,
@@ -528,6 +577,11 @@ pub struct Worker {
     /// Where the hash move did not stand alone: how deep the others were
     /// looked at last, and the score they reached (`tell`).
     told: Vec<u64>,
+    /// By position of the principal variation: its rivals there (`f_d3_rivals`).
+    rivals: Vec<Rivals>,
+    /// By ply and move: how often it worked and how often it failed at the
+    /// nodes of this ply in this iteration (`f_d3_cousins`).
+    cousins: Vec<(u8, u8)>,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1667,6 +1721,8 @@ impl Worker {
             hoped: false,
             proving: false,
             told: vec![0; TOLD],
+            rivals: vec![Rivals::new(0); RIVALS],
+            cousins: vec![(0, 0); COUSIN_PLIES * 4096],
         }
     }
 
@@ -1678,6 +1734,7 @@ impl Worker {
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
         self.told.fill(0);
+        self.rivals.fill(Rivals::new(0));
         self.looks = Looks::new();
         self.plan = [[0; 64]; 2];
         self.swing_level = SWING_LEVEL << 16;
@@ -1957,6 +2014,14 @@ impl Worker {
             let e = &mut self.hist.corr[slot];
             *e = (*e as i32 + step - *e as i32 * step.abs() / limit).clamp(-limit, limit) as i16;
         }
+    }
+
+    /// `mv` was searched at `ply` and worked or failed (`f_d3_cousins`).
+    #[inline(always)]
+    fn tell_cousins(&mut self, ply: usize, mv: Move, worked: bool) {
+        let (good, bad) = &mut self.cousins[cousin(ply, mv)];
+        let count = if worked { good } else { bad };
+        *count = count.saturating_add(1);
     }
 
     fn check_stop(&mut self) {
@@ -2998,6 +3063,9 @@ impl Worker {
         self.stack[s + 1].excluded = Move::NONE;
         self.stack[s].extended = if root { 0 } else { previous.extended };
         self.stack[s + 2].cutoffs = 0;
+        if f_d3_choice() != 0 {
+            self.stack[s].with_line = (root || previous.with_line) && self.line.get(ply) == Some(&pos.hash);
+        }
         if root {
             // Nothing above the root starts the count for its children.
             self.stack[s + 1].cutoffs = 0;
@@ -3585,6 +3653,14 @@ impl Worker {
         // that passed their first look and failed the second.
         let mut closest = (alpha - 30, Move::NONE);
         let mut near_misses = 0u64;
+        // The best evaluation after a late move so far (`f_d3_beside_best`).
+        let mut best_after = -INF;
+        // A move was refuted by the third reply or a later one (`f_d3_hard_won`).
+        let mut hard_won = false;
+        // The moves that were the hardest to refute here, by the last search of
+        // this node on the principal variation and by this one (`f_d3_rivals`).
+        let mut rivals = (f_d3_rivals() != 0 && pv_node && depth >= 4 && !testing).then(|| Rivals::new(pos.hash));
+        let last_time = rivals.as_ref().map(|r| self.rivals[r.key as usize % RIVALS]).filter(|r| r.key == pos.hash);
         let mut quiets = [Move::NONE; 64];
         let mut noisies = [Move::NONE; 32];
         // Nodes each of the `quiets` took, and the move that cut (`f_o_costly`).
@@ -3919,6 +3995,9 @@ impl Worker {
                 self.stack[s].history = hist + swing_lift() + 5500;
             }
             let nodes_before = self.nodes;
+            if f_d3_hard_won() != 0 {
+                self.stack[s + 1].refuted_at = 0;
+            }
             let first = mv == tt_move && test_hash;
             let mut new_depth = depth - 1;
             if first {
@@ -4130,6 +4209,51 @@ impl Worker {
                     kind = self.kind_of_move(pos, &next, mv, &at, hist, &picker);
                     spared -= self.looks.shift(place, kind);
                 }
+                if f_d3_beside_best() != 0 && stands > -INF {
+                    if best_after > -INF {
+                        spared += PLY * (stands < best_after - 90) as i32 - PLY / 2 * (stands > best_after) as i32;
+                    }
+                    best_after = best_after.max(stands);
+                }
+                if f_d3_far_below() != 0 && stands > -INF && stands < alpha - 100 {
+                    spared += PLY;
+                }
+                if f_d3_cousins() != 0 {
+                    let (worked, failed) = self.cousins[cousin(ply, mv)];
+                    spared += PLY / 2 * ((worked == 0 && failed >= 3) as i32 - (worked > 0) as i32);
+                }
+                if f_d3_next_in_line() != 0 && seen == 2 + root as usize {
+                    spared -= PLY;
+                }
+                if hard_won && !cut_node {
+                    spared -= PLY;
+                }
+                if f_d3_late_guest() != 0 && !cut_node && !pv_node && previous.number >= 3 {
+                    spared -= PLY;
+                }
+                if f_d3_worn_mark() != 0 && former_pv && !pv_node && previous.number < 3 {
+                    spared += PLY;
+                }
+                if f_d3_choice() != 0 && self.line.len() > 3 {
+                    let early = ply < 3 || !self.stack[SS + 3].with_line;
+                    spared += if early { -PLY / 2 } else { PLY / 2 };
+                }
+                if f_d3_raised() != 0 && raised > 0 {
+                    spared += PLY;
+                }
+                if f_d3_tilt() != 0 {
+                    spared += (new_depth - 7).clamp(-4, 4) * PLY / 8;
+                }
+                if f_d3_after_late() != 0 && !improving && two.spared >= 2 * PLY {
+                    spared += PLY / 2;
+                }
+                if let Some(e) = &last_time {
+                    match e.moves.iter().position(|&m| m == mv) {
+                        Some(0..=1) => spared -= PLY,
+                        None => spared += PLY * 3 / 4,
+                        _ => {}
+                    }
+                }
                 // On a principal variation, now or before, only a share of
                 // what speaks against a move counts.
                 if spared > 0 {
@@ -4214,6 +4338,9 @@ impl Worker {
                     }
                     alarms += (score <= alpha) as i32;
                 }
+                if f_d3_hard_won() != 0 && score <= alpha {
+                    hard_won |= self.stack[s + 1].refuted_at > 2;
+                }
                 if f_r_answer() != 0 && score <= alpha {
                     let reply = self.stack[s + 1].mv;
                     // Only a piece that was attacked before the move.
@@ -4247,6 +4374,24 @@ impl Worker {
                 let cheap = f_p_first_twice() != 0 && first && extension < 0 && cut_node && !pv_node;
                 if cheap {
                     d = (d - 1).max(1);
+                }
+                // (Neither on top of an extension, nor inside the test of a hash move,
+                // nor without end down a line. Both together give three quarters.)
+                if f_d3_old_answer() | f_d3_against_odds() != 0
+                    && seen == 1
+                    && !testing
+                    && d >= 1
+                    && extension <= 0
+                    && (ply as i32) < self.root_depth * 2
+                {
+                    let aged = |e: TTEntry| mv == tt_move && e.bound != BOUND_NONE && e.depth <= depth - 4;
+                    let mut more = PLY / 2 * (f_d3_old_answer() * entry.is_some_and(aged) as i32);
+                    if f_d3_against_odds() != 0 {
+                        more += PLY / 2 * (spared > 0) as i32 - PLY / 4 * (spared < -PLY) as i32;
+                    }
+                    if more != 0 {
+                        d = plies_by_lot(d * PLY + more.min(PLY * 3 / 4), next.hash).max(1);
+                    }
                 }
                 looked = d;
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
@@ -4385,12 +4530,25 @@ impl Worker {
                             vouched = depth.min(looked + 1).max(1);
                         }
                         cut_cost = self.nodes - nodes_before;
+                        if f_d3_hard_won() != 0 {
+                            self.stack[s].refuted_at = seen as i32;
+                        }
+                        if f_d3_cousins() != 0 {
+                            self.tell_cousins(ply, mv, true);
+                        }
                         break;
                     }
                 }
             }
             if f_p_closest() | f_p_closest_hint() != 0 && best_move.is_none() && score > closest.0 {
                 closest = (score, mv);
+            }
+            // (A move that was the best for a while is a rival like the others.)
+            if let Some(rivals) = &mut rivals {
+                rivals.insert(mv, self.nodes - nodes_before);
+            }
+            if f_d3_cousins() != 0 {
+                self.tell_cousins(ply, mv, mv == best_move);
             }
             if mv != best_move {
                 // The reply that refuted it took a piece that had stood
@@ -4420,6 +4578,10 @@ impl Worker {
             }
         }
         self.keys.pop();
+        if let Some(rivals) = rivals.map(|r| r.beside(best_move)).filter(|r| !r.moves[1].is_none()) {
+            let slot = rivals.key as usize % RIVALS;
+            self.rivals[slot] = rivals;
+        }
 
         if tried == 0 {
             return if testing {
@@ -4811,6 +4973,9 @@ impl Worker {
 
         for depth in 1..=max_depth {
             self.root_depth = depth;
+            if f_d3_cousins() != 0 {
+                self.cousins.fill((0, 0));
+            }
             if f_g_low() != 0 {
                 for e in &mut self.hist.low {
                     *e = (*e as i32 * 3 / 4) as i16;
@@ -4847,7 +5012,7 @@ impl Worker {
                     self.plan[pos.stm ^ (i & 1)][mv.from()] |= 1 << mv.to();
                 }
             }
-            if f_m_young() | f_m_young_more() | f_m_stood() != 0 {
+            if f_d3_choice() | f_m_young() | f_m_young_more() | f_m_stood() != 0 {
                 self.line.clear();
                 let mut p = *pos;
                 for &mv in &self.pv[..self.pv_len[0]] {
@@ -5368,6 +5533,21 @@ mod count_tests {
         assert_eq!([Move::NONE, Move::NONE, a, a, a, a, a, a].map(&mut look), [0, 0, 0, 0, 0, 0, 150, 150]);
         assert_eq!([b, a, a, a, a, a].map(&mut look), [-450, -450, -300, -150, 0, 150]);
         assert_eq!([Move::NONE, b].map(&mut look), [0, 0]);
+    }
+
+    /// The dearest moves are kept in order, however they come in, cheaper ones drop
+    /// out at the end, and the best move is no rival.
+    #[test]
+    fn rivals_are_the_dearest_ten() {
+        let mv = |n: u64| Move::new(n as usize, 63, QUIET);
+        let mut rivals = Rivals::new(1);
+        for n in [3, 12, 7, 1, 9, 5, 11, 2, 8, 10, 4, 6] {
+            rivals.insert(mv(n), n * 100);
+        }
+        let ten = |from: [u64; 10]| from.map(mv);
+        assert!(rivals.beside(mv(20)).moves[..10] == ten([12, 11, 10, 9, 8, 7, 6, 5, 4, 3]));
+        assert!(rivals.beside(mv(11)).moves[..10] == ten([12, 10, 9, 8, 7, 6, 5, 4, 3, 2]));
+        assert!(rivals.beside(mv(11)).moves[10].is_none());
     }
 
     /// The cutoffs that reduce later root moves are those of this look at the

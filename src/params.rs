@@ -1211,6 +1211,76 @@ params! {
     // ... and 1.18 times as often where the move no longer allows the reply that
     // refuted the last: half a ply back.
     f_t3_broken_reply = 0, 0, 1;
+    // ----- Where depth goes -----
+    // Counted in our own games at 300,000 nodes a move: first looks drawn by lot and
+    // asked again in a copy of the process, 230,000 late ones that had failed at full
+    // depth, 860,000 one ply deeper, and 125,000 first moves one or two plies deeper.
+    // "Pays 0.6" means that more depth turns 0.6 times as many answers for the same
+    // nodes as in other looks at the same kind of node, with the same depth left and
+    // spared as much. The first figure is for the full depth, the second for one ply;
+    // 95% ranges are a factor of 1.2 to 1.4 each way for the first and 1.1 to 1.25
+    // for the second, taking the looks as independent.
+    // Late moves by our evaluation after them, held against the best of the late moves
+    // before them: 90 or more below it a ply less (every second late look; pays 0.4
+    // and 0.55), better than it half a ply back (pays 1.7 and 1.2).
+    f_d3_beside_best = 0, 0, 1;
+    // A late move after which our evaluation is more than 100 below alpha gets a ply
+    // less, on top of what the distance takes off: one ply pays 0.16. Half of all
+    // late looks are such.
+    f_d3_far_below = 0, 0, 1;
+    // The first late move of a node gets a ply back: it is the next in line if the
+    // first move fails. Pays 1.7 and 1.8, the one after it 1.2.
+    f_d3_next_in_line = 0, 0, 1;
+    // Where no cut was expected and an earlier late move was refuted only by the third
+    // reply or a later one, the rest get a ply back: the opponent's answers are hard
+    // to find here. Pays 2.7 and 2.5.
+    f_d3_hard_won = 0, 0, 1;
+    // Where no cut was expected but their move here stood third or later in its
+    // list, late moves get a ply back: the place was not foreseen. Pays 2.7 and 2.5.
+    f_d3_late_guest = 0, 0, 1;
+    // The mark of a former principal variation gives late moves too much depth: a
+    // ply less off the variation, unless their move here stood third or later. Pays
+    // 0.3 and 0.6 (0.4 and 0.8 by answers that moved the root score), and takes a
+    // quarter of the nodes of late looks.
+    f_d3_worn_mark = 0, 0, 1;
+    // Depth for the choice of the move: late moves on lines that leave the last main
+    // line within three plies get half a ply back, those further down it half a ply
+    // less. Followed to the end of the iteration, an answer turned by one ply changes
+    // the move to be played 1.6 times as often for the same nodes on the first (190
+    // changes in all) and 0.6 times on the second, where it changes the score 1.8 times
+    // as often. The games say which of the two counts.
+    f_d3_choice = 0, 0, 1;
+    // Once a move has raised alpha on the principal variation, the later ones get a ply
+    // less: pay 0.55 and 0.43. (Known in public engines, which take depth off after a
+    // new best move there. A ply for each such move read -3.5 +/- 5.0 in our search
+    // of 16 December.)
+    f_d3_raised = 0, 0, 1;
+    // Late looks near the leaves up to half a ply deeper, those with more than
+    // seven plies left up to half a ply shallower: a root score that moves for it
+    // costs fifteen to twenty times the nodes at ten plies that it costs at four.
+    f_d3_tilt = 0, 0, 1;
+    // After a late quiet of our own that was spared two plies, and while the evaluation
+    // does not rise, late moves get half a ply less: pay 0.6 and 0.5.
+    // (`f_r_two_late` gives half a ply back where it rises.)
+    f_d3_after_late = 0, 0, 1;
+    // On the principal variation and at the root: the two moves that were hardest to
+    // refute at the last visit get a ply back, those not among the ten hardest lose
+    // three quarters. One of the two takes over in 4.5% of all visits, each of the
+    // moves past the tenth in 0.1%.
+    f_d3_rivals = 0, 0, 1;
+    // The first move gets half a ply more where the table's entry is four plies
+    // shallower or more: two plies pay 1.4, one 1.5. (Known in public engines the
+    // other way round: less depth for a node with so old an entry.)
+    f_d3_old_answer = 0, 0, 1;
+    // The first move by the sum that would spare a late move depth: half a ply more
+    // where it speaks against the move, for more depth refutes such a cut 1.8 times as
+    // often for the same nodes, and to pay for it a quarter less where the sum
+    // speaks for the move by more than a ply (0.55).
+    f_d3_against_odds = 0, 0, 1;
+    // A late move that has worked in this iteration at another node of the same ply
+    // gets half a ply back (pays 1.3 and 1.5), one that has failed there three
+    // times and never worked half a ply less (pays 0.8).
+    f_d3_cousins = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

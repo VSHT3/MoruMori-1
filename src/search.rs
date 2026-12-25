@@ -788,14 +788,23 @@ impl Picker {
     #[inline(always)]
     fn score_quiets(&mut self, pos: &Position, w: &Worker, at: &Lookup, start: usize) {
         #[cfg(target_feature = "avx2")]
-        if at.low.is_none() {
-            return unsafe { self.score_quiets_avx2(pos, w, at, start) };
+        unsafe {
+            self.score_quiets_avx2(pos, w, at, start);
+            if let Some(low) = at.low {
+                for i in start..self.list.len {
+                    let more = hist_entry(&w.hist.low, low + self.list.get(i).from_to()) * hist_w_low() / 128;
+                    // The score stands above the slot's number (`set_score`).
+                    *self.keys.get_unchecked_mut(i).assume_init_mut() += more << 8;
+                }
+            }
         }
+        #[cfg(not(target_feature = "avx2"))]
         self.score_quiets_plain(pos, w, at, start);
     }
 
     /// The rule. `score_quiets_avx2` must be changed with it (a test holds
     /// them together).
+    #[cfg_attr(target_feature = "avx2", allow(dead_code))]
     #[inline(always)]
     fn score_quiets_plain(&mut self, pos: &Position, w: &Worker, at: &Lookup, start: usize) {
         for i in start..self.list.len {
@@ -814,9 +823,9 @@ impl Picker {
         }
     }
 
-    /// `score_quiets` away from the root: the table entries of every move
-    /// first, one by one (a gather is slow on many processors), then the sums
-    /// for eight moves at a time.
+    /// `score_quiets` without the table of the first plies: the table entries
+    /// of every move first, one by one (a gather is slow on many processors),
+    /// then the sums for eight moves at a time.
     #[cfg(target_feature = "avx2")]
     #[inline(always)]
     unsafe fn score_quiets_avx2(&mut self, pos: &Position, w: &Worker, at: &Lookup, start: usize) {
@@ -827,37 +836,47 @@ impl Picker {
         /// Type of each piece code, by byte; the last entry is never asked for.
         const TYPES: [i8; 16] = [0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 0, 0, 0];
         let len = self.list.len;
-        // Main, pawn, and the three continuation histories; piece codes.
-        let mut hist = [const { MaybeUninit::<[i16; N]>::uninit() }; 5];
-        let hist = hist.each_mut().map(|h| h.as_mut_ptr().cast::<i16>());
-        let mut pieces = MaybeUninit::<[u8; N]>::uninit();
-        let pieces = pieces.as_mut_ptr().cast::<u8>();
+        // For each move its entries in the main, the pawn and the first two
+        // continuation histories; that in the third, and the piece's code.
+        let mut four = MaybeUninit::<[[i16; 4]; N]>::uninit();
+        let mut last = MaybeUninit::<[[i16; 2]; N]>::uninit();
+        let four = four.as_mut_ptr().cast::<[i16; 4]>();
+        let last = last.as_mut_ptr().cast::<[i16; 2]>();
         unsafe {
+            let entry = |table: &[i16], i: usize| {
+                debug_assert!(i < table.len());
+                *table.get_unchecked(i)
+            };
             for i in start..len {
+                // Says nothing and does nothing, but keeps the compiler from
+                // making eight steps of this loop into one, with the numbers
+                // taken out of a register and the entries put into one by one.
+                std::arch::asm!("", options(nomem, nostack, preserves_flags));
                 let m = self.list.get(i);
                 let piece = pos.piece_on(m.from());
                 let pt = piece * 64 + m.to();
-                pieces.add(i).write(piece as u8);
-                hist[0].add(i).write(hist_entry(&w.hist.main, main_index(pos.stm, at.danger.by_any, m)) as i16);
-                hist[1].add(i).write(hist_entry(&w.hist.pawn, at.pawns + pt) as i16);
-                hist[2].add(i).write(hist_entry(&w.hist.cont, at.rows[0] + pt) as i16);
-                hist[3].add(i).write(hist_entry(&w.hist.cont, at.rows[1] + pt) as i16);
-                hist[4].add(i).write(hist_entry(&w.hist.cont, at.rows[2] + pt) as i16);
+                let h = four.add(i).cast::<i16>();
+                h.write(entry(&w.hist.main, main_index(pos.stm, at.danger.by_any, m)));
+                h.add(1).write(entry(&w.hist.pawn, at.pawns + pt));
+                h.add(2).write(entry(&w.hist.cont, at.rows[0] + pt));
+                h.add(3).write(entry(&w.hist.cont, at.rows[1] + pt));
+                let h = last.add(i).cast::<i16>();
+                h.write(entry(&w.hist.cont, at.rows[2] + pt));
+                h.add(1).write(piece as i16);
             }
             // What the last group reads past the last move.
-            pieces.add(len).cast::<[u8; GROUP]>().write([0; GROUP]);
-            for h in hist {
-                h.add(len).cast::<[i16; GROUP]>().write([0; GROUP]);
-            }
+            four.add(len).cast::<[[i16; 4]; GROUP]>().write([[0; 4]; GROUP]);
+            last.add(len).cast::<[[i16; 2]; GROUP]>().write([[0; 2]; GROUP]);
             let moves = self.list.padded();
 
             let set = |x: i32| _mm256_set1_epi32(x);
             let (one, zero) = (set(1), _mm256_setzero_si256());
             let types = _mm256_broadcastsi128_si256(_mm_loadu_si128(TYPES.as_ptr().cast()));
             // As in the plain version: value * order_threat() / 32, rounded
-            // towards zero, so that the sign can be put on afterwards.
+            // towards zero, so that the sign can be put on afterwards. Nothing
+            // for a pawn, which is never at stake, nor for a king.
             let mut values = [0i32; 8];
-            for pt in 0..6 {
+            for pt in KNIGHT..=QUEEN {
                 values[pt] = SEE_VALUE[pt] * order_threat() / 32;
             }
             let values = _mm256_loadu_si256(values.as_ptr().cast());
@@ -866,23 +885,27 @@ impl Picker {
                 let p = map.as_ptr().cast::<__m256i>();
                 (_mm256_loadu_si256(p), _mm256_loadu_si256(p.add(1)))
             };
-            let (cheaper, checks, attacks) =
-                (halves(&at.danger.cheaper), halves(&at.danger.checks), halves(&at.danger.attacks));
+            // The map of a queen in the place of a pawn's, so that all four
+            // that count are in one register.
+            let (cheaper, queens) = halves(&at.danger.cheaper);
+            let cheaper = _mm256_blend_epi32::<0b11>(cheaper, queens);
+            let checks = halves(&at.danger.checks);
+            // Queens and kings attack nothing dearer.
+            let (attacks, _) = halves(&at.danger.attacks);
+            debug_assert!(at.danger.attacks[QUEEN..].iter().all(|&a| a == 0));
             // Weights in pairs, for a multiply-add of 16-bit halves.
-            let pair = |a: i32, b: i32| set(a | b << 16);
-            let weights =
-                [pair(hist_w_main(), hist_w_pawn()), pair(hist_w_one(), hist_w_two()), pair(hist_w_four(), 0)];
-            let entries = |h: *mut i16, i: usize| _mm256_cvtepu16_epi32(_mm_loadu_si128(h.add(i).cast()));
+            let pair = |a: i32, b: i32| a as u32 as u64 | (b as u64) << 16;
+            let weights = pair(hist_w_main(), hist_w_pawn()) | pair(hist_w_one(), hist_w_two()) << 32;
+            let weights = _mm256_set1_epi64x(weights as i64);
+            let weight_four = set(hist_w_four());
 
             let mut number = _mm256_sub_epi32(set((MAX_MOVES - 1 - start) as i32), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
             let mut i = start;
             while i < len {
-                let two = |a: usize, b: usize, w: __m256i| {
-                    let both = _mm256_or_si256(entries(hist[a], i), _mm256_slli_epi32::<16>(entries(hist[b], i)));
-                    _mm256_madd_epi16(both, w)
-                };
-                let sum = _mm256_add_epi32(two(0, 1, weights[0]), two(2, 3, weights[1]));
-                let sum = _mm256_add_epi32(sum, _mm256_madd_epi16(entries(hist[4], i), weights[2]));
+                let two = |i: usize| _mm256_madd_epi16(_mm256_loadu_si256(four.add(i).cast()), weights);
+                let sum = _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_hadd_epi32(two(i), two(i + 4)));
+                let rest = _mm256_loadu_si256(last.add(i).cast());
+                let sum = _mm256_add_epi32(sum, _mm256_madd_epi16(rest, weight_four));
                 // / 128, rounded towards zero.
                 let below = _mm256_srli_epi32::<25>(_mm256_srai_epi32::<31>(sum));
                 let mut s = _mm256_srai_epi32::<7>(_mm256_add_epi32(sum, below));
@@ -890,25 +913,26 @@ impl Picker {
                 let m = _mm256_cvtepu16_epi32(_mm_loadu_si128(moves.add(i).cast()));
                 let from = _mm256_and_si256(m, set(63));
                 let to = _mm256_and_si256(_mm256_srli_epi32::<6>(m), set(63));
-                let piece = _mm256_cvtepu8_epi32(_mm_loadl_epi64(pieces.add(i).cast()));
-                let kind = _mm256_shuffle_epi8(types, _mm256_or_si256(piece, set(0x8080_8000u32 as i32)));
+                // (The three bytes above the code are zero, as is type 0.)
+                let kind = _mm256_shuffle_epi8(types, _mm256_srli_epi32::<16>(rest));
                 // Bit `to` of a map's entry for `kind`: of its twelve 32-bit
-                // halves the right one, then the bit.
+                // halves the right one, then the bit. A lookup in one register
+                // takes the number of the half modulo eight.
                 let half = _mm256_add_epi32(_mm256_add_epi32(kind, kind), _mm256_srli_epi32::<5>(to));
-                let upper = _mm256_castsi256_ps(_mm256_cmpgt_epi32(half, set(7)));
+                let upper = _mm256_cmpgt_epi32(half, set(7));
                 let at_to = _mm256_and_si256(to, set(31));
-                let look = |(low, high): (__m256i, __m256i)| {
-                    let low = _mm256_castsi256_ps(_mm256_permutevar8x32_epi32(low, half));
-                    let high = _mm256_castsi256_ps(_mm256_permutevar8x32_epi32(high, half));
-                    let word = _mm256_castps_si256(_mm256_blendv_ps(low, high, upper));
-                    _mm256_and_si256(_mm256_srlv_epi32(word, at_to), one)
-                };
+                let look = |word: __m256i| _mm256_and_si256(_mm256_srlv_epi32(word, at_to), one);
                 let word = _mm256_permutevar8x32_epi32(threatened, _mm256_srli_epi32::<5>(from));
                 let leaves = _mm256_and_si256(_mm256_srlv_epi32(word, _mm256_and_si256(from, set(31))), one);
-                let stake = _mm256_sign_epi32(_mm256_permutevar8x32_epi32(values, kind), _mm256_sub_epi32(leaves, look(cheaper)));
+                let enters = look(_mm256_permutevar8x32_epi32(cheaper, half));
+                let stake = _mm256_sign_epi32(_mm256_permutevar8x32_epi32(values, kind), _mm256_sub_epi32(leaves, enters));
                 s = _mm256_add_epi32(s, stake);
-                s = _mm256_add_epi32(s, _mm256_and_si256(_mm256_sub_epi32(zero, look(checks)), set(order_check())));
-                s = _mm256_add_epi32(s, _mm256_and_si256(_mm256_sub_epi32(zero, look(attacks)), set(order_attack())));
+                let low = _mm256_castsi256_ps(_mm256_permutevar8x32_epi32(checks.0, half));
+                let high = _mm256_castsi256_ps(_mm256_permutevar8x32_epi32(checks.1, half));
+                let check = look(_mm256_castps_si256(_mm256_blendv_ps(low, high, _mm256_castsi256_ps(upper))));
+                s = _mm256_add_epi32(s, _mm256_and_si256(_mm256_sub_epi32(zero, check), set(order_check())));
+                let attack = look(_mm256_andnot_si256(upper, _mm256_permutevar8x32_epi32(attacks, half)));
+                s = _mm256_add_epi32(s, _mm256_and_si256(_mm256_sub_epi32(zero, attack), set(order_attack())));
 
                 // The key, as `set_score` writes it.
                 let key = _mm256_or_si256(_mm256_slli_epi32::<8>(s), number);
@@ -2888,7 +2912,7 @@ mod tests {
             seed
         };
         let mut w = Worker::new(0, Shared::new(1, 1));
-        for table in [&mut w.hist.main[..], &mut w.hist.pawn[..], &mut w.hist.cont[..]] {
+        for table in [&mut w.hist.main[..], &mut w.hist.pawn[..], &mut w.hist.cont[..], &mut w.hist.low[..]] {
             table.iter_mut().for_each(|e| *e = ((next() % (2 * HIST_MAX as u64 + 1)) as i32 - HIST_MAX) as i16);
         }
         let mut scored = 0;
@@ -2905,7 +2929,7 @@ mod tests {
                     danger: Danger::new(&pos),
                     rows: [row(next()), row(next()), row(next())],
                     pawns: (next() as usize % PAWN_HIST) * 768,
-                    low: None,
+                    low: [None, Some(next() as usize % LOW_PLIES * 4096)][next() as usize % 2],
                 };
                 let mut both = [const { Vec::new() }; 2];
                 for (plain, keys) in both.iter_mut().enumerate() {

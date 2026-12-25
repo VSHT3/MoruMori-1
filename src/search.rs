@@ -90,6 +90,39 @@ fn only_king_moves(pos: &Position) -> bool {
     !pos.has_non_pawn_material(pos.stm) && ahead & !pos.occ() == 0
 }
 
+/// Some rule for positions with few men (`f_e4_*`) that spares late moves more or less is on.
+#[inline(always)]
+fn minding_few() -> bool {
+    f_e4_gives() | f_e4_runner() | f_e4_fewer() | f_e4_check() | f_e4_third() | f_e4_pawn_end() | f_e4_hits_pawn() != 0
+}
+
+/// Fourteen men or fewer: the count behind the rules `f_e4_*` is of these.
+#[inline(always)]
+fn few_men(pos: &Position) -> bool {
+    pos.occ().count_ones() <= 14
+}
+
+/// The squares in front of the pawns of `side` that are passed and a step or two from
+/// promotion, where the other side neither stands nor hits.
+fn open_steps(pos: &Position, side: usize) -> u64 {
+    let far = if side == WHITE { !0 << 40 } else { !0 >> 40 };
+    let mut pawns = passed_pawns(pos, side) & far;
+    let mut open = 0;
+    while pawns != 0 {
+        let from = pop_lsb(&mut pawns);
+        let step = if side == WHITE { from + 8 } else { from - 8 };
+        if pos.occ() >> step & 1 == 0 && pos.attackers_to(step, pos.occ()) & pos.colors[side ^ 1] == 0 {
+            open |= bit(step);
+        }
+    }
+    open
+}
+
+/// The pawns of `side` that the other side attacks and nothing guards.
+fn loose_pawns(pos: &Position, side: usize) -> u64 {
+    pos.piece_bb(side, PAWN) & pos.attacks_by(side ^ 1) & !pos.attacks_by(side)
+}
+
 /// A pawn of `side` that arrives on `to` is past the middle, and from there
 /// to promotion no square is occupied or, now, in `attacked`.
 #[inline(always)]
@@ -380,6 +413,8 @@ struct Stack {
     cutoffs: i32,
     /// Effort the move at this ply was spared, while its reduced search runs.
     spared: i32,
+    /// A leaf with few men that was given a ply (`f_e4_leaf`).
+    thin: bool,
     /// Number of the move at this ply in its node (0 when ProbCut made it).
     number: i32,
     /// The node is or was on a principal variation.
@@ -411,6 +446,7 @@ const EMPTY_STACK: Stack = Stack {
     killer: Move::NONE,
     cont: CONT_NONE,
     extended: 0,
+    thin: false,
     threats: 0,
     cutoffs: 0,
     spared: 0,
@@ -540,6 +576,8 @@ pub struct Worker {
     said_level: i32,
     /// Hash of the root of the last search in this game (0: none).
     last_root: u64,
+    /// There were pieces beside kings and pawns at the root (`f_e4_pawn_end`).
+    pieces_at_root: bool,
     /// Entries of `keys` before this one lie behind a null move.
     null_floor: usize,
     root_nodes: Vec<u64>,
@@ -1968,6 +2006,7 @@ impl Worker {
             swing_level: SWING_LEVEL << 16,
             said_level: SAID_LEVEL << 12,
             last_root: 0,
+            pieces_at_root: true,
             null_floor: 0,
             root_nodes: vec![0; 4096],
             root_reply: vec![(Move::NONE, 0); 4096],
@@ -2693,6 +2732,43 @@ impl Worker {
         score
     }
 
+    /// What the rules `f_e4_*` spare the look at a late move with few men, in 1/1024
+    /// ply. `mv` leads from `pos` to `next`; the evaluation of the node is in the stack.
+    #[inline(never)]
+    fn spared_with_few(&self, pos: &Position, next: &Position, mv: Move, ply: usize) -> i32 {
+        let s = ply + SS;
+        let (us, them) = (pos.stm, pos.stm ^ 1);
+        let pieces = |p: &Position, c: usize| (p.colors[c] & !(p.pieces[PAWN] | p.pieces[KING])).count_ones();
+        let checks = next.in_check();
+        let mut spared = 0;
+        if f_e4_gives() != 0 && !pos.see_ge(mv, 0) {
+            spared += 2 * PLY;
+        }
+        if f_e4_check() != 0 && checks && pos.pieces[QUEEN] == 0 {
+            spared += PLY;
+        }
+        if f_e4_runner() != 0 && !checks && open_steps(pos, them) & open_steps(next, them) != 0 {
+            spared += PLY;
+        }
+        if f_e4_fewer() != 0 && pieces(pos, us) < pieces(pos, them) {
+            spared += PLY / 2;
+        }
+        // Together they take no more than the strongest of them.
+        spared = spared.min(2 * PLY);
+        if f_e4_third() != 0 && !mv.is_noisy() {
+            let (two, four) = (self.stack[s - 2].mv, self.stack[s - 4].mv);
+            let walks = !two.is_none() && !two.is_noisy() && !four.is_none() && !four.is_noisy();
+            spared -= PLY / 2 * (walks && two.to() == mv.from() && four.to() == two.from() && mv.to() != two.from()) as i32;
+        }
+        if f_e4_hits_pawn() != 0 && !mv.is_noisy() && loose_pawns(next, them) & !loose_pawns(pos, them) != 0 {
+            spared -= PLY / 2;
+        }
+        if f_e4_pawn_end() != 0 && self.pieces_at_root && pieces(pos, WHITE) + pieces(pos, BLACK) == 0 {
+            spared -= PLY;
+        }
+        spared
+    }
+
     /// The best sound quiet move by history for quiescence, `last` left out; with
     /// `point` only moves that attack a dearer piece, otherwise only one that the
     /// histories praise.
@@ -3249,11 +3325,18 @@ impl Worker {
         // A capture has refuted the first move by little: this ply more has to
         // confirm it, and no evaluation may do so instead (`f_l3_narrow_capture`).
         let mut narrow = false;
+        // Quiescence left a leaf with few men a little below alpha (`f_e4_leaf`).
+        let mut thin = false;
         if depth <= 0 {
             if !(f_v_restless() != 0 && beta - alpha > 1 && self.restless(pos, ply)) {
                 let asks = f_l3_narrow_capture() != 0 && beta - alpha == 1 && self.stack[ply + SS - 1].number == 1;
                 if asks {
                     self.stack[ply + SS].mv = Move::NONE;
+                }
+                // (Not twice running down a line.)
+                let may = f_e4_leaf() != 0 && beta - alpha == 1 && ply > 0 && !self.stack[ply + SS - 1].thin && few_men(pos) && !pos.in_check();
+                if may {
+                    self.stack[ply + SS].static_eval = NO_SCORE;
                 }
                 let score = self.hand_over(pos, alpha, beta, ply, cut_node);
                 // (The move played last is the one that cut; none: it stood pat.)
@@ -3263,11 +3346,18 @@ impl Worker {
                     && score.abs() < MATE_IN_MAX
                     && self.stack[ply + SS].mv.is_noisy()
                     && !pos.in_check();
-                if !narrow {
+                if may && !self.stopped && score <= alpha && alpha.abs() < MATE_IN_MAX {
+                    let own = self.stack[ply + SS].static_eval;
+                    thin = own != NO_SCORE && (15..80).contains(&(alpha - own));
+                }
+                if !narrow && !thin {
                     return score;
                 }
             }
             depth = 1;
+        }
+        if f_e4_leaf() != 0 {
+            self.stack[ply + SS].thin = thin;
         }
         self.pv_len[ply] = 0;
         self.nodes += 1;
@@ -3662,6 +3752,10 @@ impl Worker {
                     && !pos.threatens_more_than(59)
                 {
                     margin = full / 2;
+                }
+                // With few men a part of the lead is enough, away from the leaves.
+                if f_e4_small_lead() != 0 && cut_node && depth >= 3 && few_men(pos) {
+                    margin = margin.min(if depth >= 6 { full / 2 } else { full * 3 / 4 });
                 }
                 if eval - beta >= margin
                     && (f_t3_rfp_unexpected() == 0 || cut_node || depth > 1)
@@ -4109,6 +4203,7 @@ impl Worker {
         if f_r_few_men() != 0 && (pos.occ() & !(pos.pieces[PAWN] | pos.pieces[KING])).count_ones() <= 4 {
             late -= PLY / 2;
         }
+        let sparse = minding_few() && !root && !pv_node && few_men(pos);
         // The table promised a move that beats alpha. If the search gets past
         // it, the promise was broken and one of the others has to stand in.
         // (Nodes once on a principal variation have a weight for this.)
@@ -4839,6 +4934,9 @@ impl Worker {
                     }
                 }
                 spared += late;
+                if sparse {
+                    spared += self.spared_with_few(pos, &next, mv, ply);
+                }
                 if answering() && quiet && depth >= 6 && !in_check {
                     let answers = answers.get_or_insert_with(|| Answers::new(pos, previous.mv, &at.danger));
                     spared -= answers.worth(pos, pt, mv, &at.danger);
@@ -5850,6 +5948,7 @@ impl Worker {
         }
         let first_search = self.last_root == 0;
         self.last_root = pos.hash;
+        self.pieces_at_root = pos.has_non_pawn_material(WHITE) || pos.has_non_pawn_material(BLACK);
         self.line.clear();
         self.null_floor = 0;
         if f_r3_age_by_work() != 0 {
@@ -5915,6 +6014,10 @@ impl Worker {
             } else if let Some((soft, hard)) = limits.budget(pos.stm) {
                 (soft_ms, self.hard_ms) = (soft, hard);
                 managed = true;
+                // The turns that decide come first (`f_e4_clock`).
+                if f_e4_clock() != 0 && !few_men(pos) {
+                    soft_ms = (soft_ms + soft_ms / 8).min(hard);
+                }
                 if legal.len == 1 {
                     soft_ms = soft_ms.min(1);
                 }
@@ -6306,6 +6409,28 @@ mod count_tests {
         assert_ne!(one, key("r2qk1r1/pp3ppp/2n1bn2/8/8/2N1BN2/PP3PPP/R2QK2R w - - 0 1"));
         assert_ne!(one, key("r3k2r/pp3ppp/2n1bn2/8/8/2N1BN2/PP3PPP/R2QK2R w - - 0 1"));
         assert_eq!(key("4k3/pp4pp/2n5/8/8/2B5/PP4PP/4K3 w - - 0 1"), 0);
+    }
+
+    /// The squares and pawns that the rules for few men ask for, for both colours.
+    #[test]
+    fn far_passers_and_loose_pawns_are_seen_alike_from_both_sides() {
+        crate::tests::init();
+        let sq = |name: &str| (name.as_bytes()[0] - b'a') as usize + 8 * (name.as_bytes()[1] - b'1') as usize;
+        // White's passer on a6 may step on; the one on h6 is stopped by the king.
+        let w = Position::from_fen("8/6k1/P6P/8/8/2p5/8/4K3 b - - 0 1").unwrap();
+        assert_eq!(open_steps(&w, WHITE), bit(sq("a7")));
+        assert_eq!(open_steps(&w, BLACK), bit(sq("c2")));
+        // A rook on the seventh rank holds it, one step from it a rook does not.
+        let held = Position::from_fen("8/1r4k1/P7/8/8/8/8/4K3 b - - 0 1").unwrap();
+        assert_eq!(open_steps(&held, WHITE), 0);
+        let free = Position::from_fen("8/6k1/P2r4/8/8/8/8/4K3 b - - 0 1").unwrap();
+        assert_eq!(open_steps(&free, WHITE), bit(sq("a7")));
+        // Loose is what is attacked and not guarded.
+        let l = Position::from_fen("6k1/5p2/8/r2P4/8/2P5/8/4K2R w - - 0 1").unwrap();
+        assert_eq!(loose_pawns(&l, WHITE), bit(sq("d5")));
+        assert_eq!(loose_pawns(&l, BLACK), 0);
+        let g = Position::from_fen("6k1/5p2/8/r2P4/2P5/8/8/4K2R w - - 0 1").unwrap();
+        assert_eq!(loose_pawns(&g, WHITE), 0);
     }
 
     /// What our own games correct in the evaluation is the same with colours

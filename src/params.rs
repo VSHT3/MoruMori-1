@@ -1702,6 +1702,54 @@ params! {
     // time, and three times the nodes changed the move in 2 of 134.
     // (Like idea: Alexandria, Reckless, Quanticade, Hobbes, Pawnocchio, Starzix.)
     f_r3_still = 0, 0, 1;
+    // ----- Fourth round: positions with few men (`f_e4_*`) -----
+    // Fourteen men or fewer; but for the clock, null windows only. The figures are from
+    // games of the engine against itself that stood between a win and a draw. 5,204 late
+    // moves of 46 games were drawn by lot before their look and judged by a search of 30
+    // times the nodes that neither takes the decision it judges nor leaves anything out
+    // in the two plies after it. 150 of the looks (2.9%) were dear: they failed, and the
+    // move was better than alpha by a hundredth of a game or more. With many men it is 12
+    // of 667: few men are no worse in this, and each rule is small.
+    // Games against the build without them, 30,000 nodes a move, from positions of the
+    // same kind (not those of the count): the first nine together lost, -23 +/- 16 Elo
+    // (288 games); gives, fewer, third, pawn_end and hits_pawn without the rest -1 +/- 16
+    // (344). Alone, over 2,786 games, none is off zero by more than its error of 7; hits_pawn
+    // leans up (+4), leaf, small_lead, runner and check lean down (-6 to -3). So take
+    // what the night confirms, not the lot. The clock rule has played no games.
+    // Two plies less for a move that loses in the exchange: 1 of 576 looks was dear, for
+    // 6% of the nodes.
+    f_e4_gives = 0, 0, 1;
+    // A ply less for a move that lets a passed pawn of theirs, a step or two from
+    // promotion, walk on, and does not check: 3 of 401 were dear, for 4% of the nodes.
+    f_e4_runner = 0, 0, 1;
+    // Half a ply less for the side with fewer pieces: 16 of 782 were dear (11% of the
+    // dear looks) for 16% of the nodes. A thin count.
+    f_e4_fewer = 0, 0, 1;
+    // A ply less for a check without queens on the board, which takes back the ply that
+    // every check is favoured by: 3 of 221, for 17% of the nodes. (With queens 5 of 115.)
+    f_e4_check = 0, 0, 1;
+    // Half a ply more for the third step in a row of one piece, if not straight back: it
+    // is on its way somewhere. 30 of 498, in 11 games, for 9% of the nodes.
+    f_e4_third = 0, 0, 1;
+    // A ply more in a pawn ending, if there were pieces at the root: 19 of 1,086 (8 of 987
+    // without one game), but these nodes are 0.5% of all. (`f_n_pawn_end` lengthens the
+    // way into it.)
+    f_e4_pawn_end = 0, 0, 1;
+    // Half a ply more for a quiet that newly hits an unguarded pawn: 13 of 267, in 10
+    // games, for 6% of the nodes.
+    f_e4_hits_pawn = 0, 0, 1;
+    // Reverse futility asks half the lead from depth 6 on, three quarters at depth 3 to
+    // 5, where a cut is expected: of nodes with so much and less than the whole, 265 of
+    // 267 and 73 of 73 were at least beta.
+    f_e4_small_lead = 0, 0, 1;
+    // A leaf that quiescence leaves below alpha, its evaluation 15 to 80 below, is
+    // searched a ply deep, but not two such leaves running: 13 of 45 were dear, with many
+    // men 2 of 19. Quiescence tries no quiet move, and with few men those decide.
+    f_e4_leaf = 0, 0, 1;
+    // Clock: an eighth more time for a turn with more than 14 men. With 100,000 nodes such
+    // a turn loses 0.84 points of a hundred against 30 times the nodes (85 turns, a third
+    // of it from one of them), a turn with fewer men 0.04 (155 turns).
+    f_e4_clock = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

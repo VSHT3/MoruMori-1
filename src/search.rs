@@ -17,7 +17,7 @@
 use crate::attacks::{between, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, piece_attacks, rook_attacks};
 use crate::eval;
 use crate::looks::Looks;
-use crate::menace::{ANSWERS, LEAVES, Menace, STRIKES, prey};
+use crate::menace::{ANSWERS, LEAVES, Menace, STRIKES, hangs, prey};
 use crate::nnue::{self, Accumulators};
 use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
@@ -1588,9 +1588,10 @@ impl Picker {
         let risky = if hang && calm { danger.by_any } else { 0 };
         let all = hints.peek > 0 || f_o_block() != 0 && !calm;
         let movers = save | screens;
-        // Quiets that leave a piece hanging wait (`f_h3_order`).
-        let menace = (f_h3_order() != 0 && calm).then(|| Menace::new(pos, danger.by_any, danger.threatened));
-        let stirs = menace.as_ref().is_some_and(|m| m.hung != 0);
+        // Quiets that leave a piece hanging wait (`f_h3_order`; not in the last two
+        // plies, where asking costs as much as it saves).
+        let stirs = f_h3_order() != 0 && hints.deep && calm && hangs(pos, danger.by_any, danger.threatened);
+        let menace = stirs.then(|| Menace::new(pos, danger.by_any, danger.threatened));
         if !all && !stirs && movers | risky == 0 && hints.wanted.is_none() {
             return;
         }
@@ -1608,7 +1609,7 @@ impl Picker {
             let pt = pos.piece_on(m.from()) % 6;
             let worth = SEE_VALUE[pt] * order_threat() / 32;
             let mut s = 0;
-            if stirs && let Some(menace) = &menace {
+            if let Some(menace) = &menace {
                 let (bitten, dearer) = (danger.cheaper[pt] & to != 0, danger.attacks_dearer(pt, m.to()));
                 if menace.deed(pos, pt, m, danger.by_any, bitten, dearer, danger.gives_check(pt, m.to())) & LEAVES != 0 {
                     s -= SEE_VALUE[KNIGHT] * order_threat() / 32;
@@ -3444,7 +3445,7 @@ impl Worker {
                 // is as good as lost, unless we take first.
                 if f_h3_lead_prey() | f_h3_lead_hung() != 0 && (margin.min(full * 2 / 3)..margin * 3 / 2).contains(&(eval - beta)) {
                     let danger = Danger::new(pos);
-                    let hangs = Menace::new(pos, danger.by_any, danger.threatened).hung != 0;
+                    let hangs = hangs(pos, danger.by_any, danger.threatened);
                     let prey = prey(pos, previous.menaced) != 0;
                     if f_h3_lead_prey() != 0 && prey && !hangs {
                         margin = margin.min(full * 2 / 3);
@@ -4237,12 +4238,6 @@ impl Worker {
                 return beta;
             }
             let pt = type_of(pos.piece_on(mv.from()));
-            // What a quiet move does about the threats of either side.
-            let mut deed = 0;
-            if minding() && quiet && !in_check {
-                deed = if known_deed != NO_DEED { known_deed } else { ask_deed(&mut menace, mv) };
-                left_hanging += (deed & LEAVES != 0) as i32;
-            }
             // Four late quiets in a row left the evaluation 128 below alpha. By our
             // counts the next one then beats alpha in 1 to 3 of 1,000 cases near the
             // leaves and in 1 of 2,000 or fewer from depth 9 on, where no count ends them.
@@ -4402,8 +4397,12 @@ impl Worker {
                     }
                     // It leaves a piece hanging for nothing: near the leaves such
                     // a move is searched in vain.
-                    if f_h3_out() != 0 && rule == 0 && deed & LEAVES != 0 && reach <= 4 * PLY {
-                        rule = LOSES;
+                    if f_h3_out() != 0 && rule == 0 && !in_check && reach <= 4 * PLY {
+                        known_deed = if known_deed == NO_DEED { ask_deed(&mut menace, mv) } else { known_deed };
+                        if known_deed & LEAVES != 0 {
+                            left_hanging += 1;
+                            rule = LOSES;
+                        }
                     }
                 } else {
                     // A capture that cannot come near alpha even if it wins the piece.
@@ -4484,6 +4483,14 @@ impl Worker {
                     continue;
                 }
                 in_vain = 0;
+            }
+
+            // What a quiet move does about the threats of either side. (Not asked of
+            // the first move: most nodes end there.)
+            let mut deed = 0;
+            if minding() && quiet && seen > 1 && !in_check {
+                deed = if known_deed == NO_DEED { ask_deed(&mut menace, mv) } else { known_deed };
+                left_hanging += (rule == 0 && deed & LEAVES != 0) as i32;
             }
 
             // The hash entry of the next move arrives while this one is searched.

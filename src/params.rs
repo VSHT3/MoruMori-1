@@ -1499,8 +1499,8 @@ params! {
     // a threat or make one are searched all the same: 5% of what the count leaves
     // out, and 17% of the good moves among it.
     f_h3_in = 0, 0, 1;
-    // Quiets that left a piece hanging do not use up the count of late quiets:
-    // they say nothing of those still to come.
+    // Quiets that were searched or left out for leaving a piece hanging do not use
+    // up the count of late quiets: they say nothing of those still to come.
     f_h3_count = 0, 0, 1;
     // A pair. Reverse futility asks a third less of a lead where a piece of theirs
     // still stands attacked by something cheaper after their move, and none of ours
@@ -1513,11 +1513,12 @@ params! {
     // move that lets it stand (half after four), a quarter back for one that
     // deals with it. Ratios 0.77 and 1.47.
     f_h3_same_reply = 0, 0, 1;
-    // Three quarters of a ply back for late moves where passing lost at least 50,
-    // but for those that do nothing about the reply: one in five beats alpha.
+    // Three quarters of a ply back for late moves where passing lost at least 50: one
+    // in five beats alpha. (Where it lost 100 and more, not for quiets that do
+    // nothing about the reply, `f_s_threat`: so it was counted.)
     f_h3_passed = 0, 0, 1;
-    // Bold. Quiets that leave a piece hanging for nothing wait behind the others, by
-    // the price of a knight: where a quiet cuts and a piece hung, 48% of those tried
+    // Bold. From depth 3 on quiets that leave a piece hanging for nothing wait behind
+    // the others, by the price of a knight: where a quiet cuts and a piece hung, 48% of those tried
     // before it left it there, of the cutting ones 14%.
     f_h3_order = 0, 0, 1;
     // A late capture that leaves another piece hanging: three quarters of a ply

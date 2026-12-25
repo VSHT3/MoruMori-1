@@ -133,7 +133,8 @@ against 0.3.0: [[FINAL]].
     positions, those 6.72B and 364M out of games of 0.3.0. Against
     `pp1024g8s`, node clock: +6.5 +/- 5.1 at 10+0.1 (4,000 games, Ptnml [6,
     387, 1139, 462, 6], both in the engine `31280db`), and at 60+0.6, both in
-    the search of this version, [[NET60]] (2,048 games, run 51712029273).
+    the search of this version, **+11.9 +/- 6.0** (2,048 games played to the
+    end, Ptnml [0, 131, 693, 199, 1], run 51712029273).
   - Two things more are different in the second, so what each of the three is
     worth is not measured at this size. All rows were dealt out at random
     beforehand, where whole games used to lie together. And in the seven passes

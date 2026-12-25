@@ -24,17 +24,41 @@ run it yourself you need Node.js: `cd galaxy && npm start`.
 
 ## How good is it?
 
-We tested version 0.3.0 in 1,620 games against five of the strongest engines we
-could find: PlentyChess, Reckless, Viridithas, Obsidian and Stormphrax. It won
-172, drew 1,049 and lost 399. From that score we get a rating of about **3709**
-on the CCRL Blitz list. CCRL has not tested this version yet.
+Version 0.3.1 played 2,040 games against 0.3.0, one minute a game and 0.6 seconds
+more for each move. It won 633, drew 966 and lost 441. That is about **33 Elo
+stronger**, give or take 6.
 
-Against 0.2.9, released three days earlier, it won 360 games, drew 473 and lost
-175.
+It also played 2,744 games against 16 engines from the CCRL lists, some of the
+strongest among them. The answer depends on who sits on the other side:
+
+| Opponents | Games | Won, drawn, lost | On the CCRL Blitz scale |
+|---|---|---|---|
+| Five near the top: PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax | 1,080 | 127, 763, 190 | about **3737** |
+| Eight about as strong as we are, such as Quanticade, Hobbes, Igel and Berserk | 960 | 144, 657, 159 | about **3742** |
+| Four a bit weaker: RubiChess, Stockfish 12, Seer, Koivisto | 704 | 278, 377, 49 | about **3774** |
+
+Each number can be off by 11 to 17 points. They are our own estimates: CCRL has
+not tested this version yet. On 24 December 2026 its 40/15 list had our version
+0.2.7 at 3527, give or take 35.
+
+An early build of 0.3.1 was hardly stronger than 0.3.0. In 2,000 games it won 571,
+drew 886 and lost 543.
+
+After that we changed how the engine searches: 36 changes to its rules, chosen
+by 32,202 games, and 25 new numbers found by tuning. The changed engine played
+1,060 games against the one without them and scored 52.5%. We ended that match as
+soon as it passed our test, so the real gain is probably a little smaller.
+
+The last change is a newer network, which has also learned from games of version
+0.3.0. In 4,000 fast games it scored 52.1% against the one in those early builds.
+
+New is also how well it works with chess apps: it can show several lines, think
+while it is your turn, and cope with slow apps.
 
 ## Play against it
 
-You need [Rust](https://rustup.rs) and git.
+You need [Rust](https://rustup.rs) and git
+([help for Windows, Mac and Linux](docs/using.md)).
 
 ```
 git clone https://github.com/VSHT3/MoruMori-1
@@ -46,8 +70,8 @@ cargo build --release
 ```
 your move> e4
 
-MoruMori-1 is thinking...
-MoruMori-1 plays c5   (depth 21, evaluation +0.27, 1.7M positions)
+MoruMori is thinking...
+MoruMori plays c5   (depth 21, evaluation +0.27, 1.7M positions)
 ```
 
 Type `hint` if you are stuck and `undo` to take a move back. If you would
@@ -66,7 +90,7 @@ by hand. Later networks were trained on games of later versions.
 
 We did not invent all of this ourselves. Many of the ideas come from other
 open-source engines, among them Stockfish, Reckless, Obsidian, Alexandria,
-PlentyChess, Viridithas and Stormphrax.
+PlentyChess, Viridithas, Stormphrax, Pawnocchio, Berserk, Caissa and Triumviratus.
 
 ## Our two rules
 
@@ -81,7 +105,7 @@ PlentyChess, Viridithas and Stormphrax.
 We always need more games. If you have a spare computer, it can play some for
 us; you need no account. Copy the lines below **one at a time** and wait until
 each is done. In the first, put a name of your own in place of
-`yourname`: 2 to 24 letters without accents, digits or dashes.
+`yourname`: 2 to 24 characters, only letters without accents, digits and dashes.
 
 **On macOS or Linux**, open the Terminal (macOS: Cmd+Space, type `Terminal`,
 Enter):

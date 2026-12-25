@@ -6,6 +6,7 @@
 #   bash ~/morumori-volunteer/volunteer.sh start [TIME] [THREADS]
 #                                        play in the background for TIME: 8h (the default), 45m,
 #                                        or 0 for until `stop`; THREADS defaults to all cores but two
+#                                        (all, if there are four or fewer)
 #   bash ~/morumori-volunteer/volunteer.sh status   is it running, how much is made
 #   bash ~/morumori-volunteer/volunteer.sh stop     end after the games in progress (seconds)
 #   bash ~/morumori-volunteer/volunteer.sh pack     put the finished data in one file to send us
@@ -41,7 +42,7 @@ FILE_RE="vol-[a-z0-9-]+-n$NODES-v[0-9]{3}[a-z]?-[0-9]{8}T[0-9]{6}Z\.bin(\.moves)
 dir=${VOLUNTEER_DIR:-$HOME/morumori-volunteer}
 bin=$dir/MoruMori-1-$GEN
 
-usage() { sed -n '4,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '4,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "volunteer: $*" | tr -d '\000-\010\013-\037\177' >&2; exit 1; }   # a pack may hold anything
 say() { echo "[$(date -u +%FT%TZ)] $*" >> "$dir/run.log"; }
 size() { wc -c < "$1" | tr -d ' '; }

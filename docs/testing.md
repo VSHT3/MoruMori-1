@@ -114,7 +114,7 @@ scripts/gha_match.py dispatch --name vote-4t --new my-branch --base main \
 ### What a node costs
 
 On the node clock a build pays for its nodes at its own rate, so a rate that is
-1% too high is worth about one Elo at 10+0.1. Since 2026-12-24 the baseline's
+1% too high is worth about 1.6 Elo at 10+0.1 and 0.9 at 60+0.6. Since 2026-12-24 the baseline's
 rate is its median of seven `bench` runs, and the candidate's is that times how
 fast it is beside the baseline **in whole games**: `gha_match.py speed-ratio`
 gives both builds the same seats of recorded games (`scripts/speed_games.txt`),
@@ -140,8 +140,8 @@ average out. The workflow does this, and so do the matches on our own machines;
 - Every match prints how fast the two were in its own games beside what they
   were charged: `Speed in the games: new / base 0.9356 +/- 0.0064; charged
   0.9295, -0.6%`. If the two are more than 1% apart, and more than the margin,
-  correct the Elo by hand (half speed costs 68 +/- 12 Elo at 10+0.1, 47 +/- 10
-  at 60+0.6) and look for the reason. `gha_match.py played PGN ...` gives the
+  correct the Elo by hand (on book v4 half the speed costs 115 +/- 11 Elo at
+  10+0.1 and about 65 +/- 11 at 60+0.6) and look for the reason. `gha_match.py played PGN ...` gives the
   line for any PGNs written with nodes.
 
 Runners differ (several AMD EPYC and Intel Xeon models, 4 CPUs each); each

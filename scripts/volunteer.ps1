@@ -4,6 +4,7 @@
 #   volunteer.cmd setup NAME              download, build and check the engine (a few minutes, once)
 #   volunteer.cmd start [TIME] [THREADS]  play in the background for TIME: 8h (the default), 45m,
 #                                         or 0 for until `stop`; THREADS defaults to all cores but two
+#                                         (all, if there are four or fewer)
 #   volunteer.cmd status                  is it running, how much is made
 #   volunteer.cmd stop                    end after the games in progress (seconds)
 #   volunteer.cmd pack                    put the finished data in one file to send us
@@ -462,7 +463,7 @@ switch ($Command) {
     'stop' { Stop-Games }
     'pack' { Pack }
     default {
-        Get-Content -LiteralPath $PSCommandPath -TotalCount 9 | Select-Object -Skip 3 | ForEach-Object { $_ -replace '^# ?', '' } | Write-Host
+        Get-Content -LiteralPath $PSCommandPath -TotalCount 10 | Select-Object -Skip 3 | ForEach-Object { $_ -replace '^# ?', '' } | Write-Host
         exit 2
     }
 }

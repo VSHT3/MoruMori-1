@@ -1,7 +1,9 @@
 # Using MoruMori-1
 
 You need [Rust](https://rustup.rs) and git. On Windows the Rust installer also
-asks for Microsoft's C++ build tools: let it install them.
+asks for Microsoft's C++ build tools: let it install them. On a Mac run
+`xcode-select --install` first. Linux needs a C compiler (Debian and Ubuntu:
+`sudo apt install build-essential`).
 
 ```
 git clone https://github.com/VSHT3/MoruMori-1
@@ -37,7 +39,8 @@ the computer has cores to spare, and a quarter to half of the free memory.
   switch off. Use the openings and the adjudication of your app.
 - It plays standard chess and Chess960 (`UCI_Chess960`), no other variant. Its
   network has learned from standard chess only.
-- Besides `Hash` it takes about 50 to 100 MB of memory.
+- Besides `Hash` it takes about 50 to 100 MB of memory with up to 8 threads, and
+  about 6 MB for each thread more.
 - `Move Overhead` can stay at 30. If it still loses on time, please open an
   issue with the time control and the app.
 

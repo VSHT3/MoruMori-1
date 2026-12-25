@@ -8,7 +8,8 @@
 //! and the two pawns' colours as the viewer sees them (own or the
 //! opponent's): with R = 5 (any two ranks of 2-7) 372 pairs of squares and
 //! 1,488 features, with R = 2 240 and 960. Their rows, THREAT_HIDDEN wide
-//! like the threat rows, are added into the same accumulator.
+//! like the threat rows, are added into the same accumulator. The set is
+//! Pawnocchio's idea, as Stockfish and others use it; the numbering is ours.
 //!
 //! The set changes only when a pawn appears, disappears or moves. The search
 //! keeps the pawns before and after every move (`Skeletons::of`); a view

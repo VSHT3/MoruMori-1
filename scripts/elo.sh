@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Compare a candidate with a frozen copy of our own hand-evaluated engine.
+#   scripts/elo.sh [engine] [tc] [games]
+#   default: target/release/MoruMori-1 1+0.01 100; CONC=<games at once>
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ENGINE=${1:-target/release/MoruMori-1}

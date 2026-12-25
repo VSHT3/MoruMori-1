@@ -54,13 +54,12 @@ second one; whether the move is searched at all follows from the same facts,
 with those about the node counting less. The hash move is instead
 measured against all others (singular extensions of up to three plies,
 multi-cut, negative extensions). Whole nodes are cut by null move with
-verification, reverse futility, razoring and ProbCut; single moves are left
-out by move count, futility, history and exchange evaluation. Moves are
-ordered by the hash move, exchange evaluation, a killer move, and butterfly,
-pawn-structure, capture and continuation histories, with a table of its own
-for the first plies. Static evaluations are adjusted by correction history
-keyed on pawn structure, each side's pieces, minor pieces and kings, and the
-last moves.
+verification, reverse futility and ProbCut; single moves are left out by move
+count, futility, history and exchange evaluation. Moves are ordered by the hash
+move, exchange evaluation, and butterfly, pawn-structure, capture and
+continuation histories, with a table of its own for the first plies. Static
+evaluations are adjusted by correction history keyed on pawn structure, each
+side's pieces, minor pieces and kings, and the last moves.
 
 **Clock** (`Limits::budget` in `src/search.rs`). Without moves to go, the share
 of a move is 1/22 of the clock and three quarters of the increment; the search
@@ -102,7 +101,11 @@ a short rule instead (`src/eval.rs`).
 | `src/threats.rs`, `src/pawn_pairs.rs`, `src/nnue_threats.rs` | the threat and pawn-pair inputs and how they are kept up to date |
 | `src/eval.rs` | the hand-written evaluation |
 | `src/datagen.rs`, `train/train.py` | self-play games for training, and the trainer |
-| `src/tests.rs`, `tests/uci.rs` | the tests |
+| `src/relabel.rs`, `src/journal.rs` | searching recorded positions again, the log of finished games |
+| `src/bench.rs`, `src/review.rs` | the fixed test search, the look for our own mistakes in a match |
+| `src/cpu.rs` | the message on a processor that is too old for the build |
+| `src/tests.rs`, `src/chess960_tests.rs`, `tests/uci.rs` | the tests |
+| `src/slow.rs` | the rules of chess a second time, simple and slow, for the tests to compare with |
 | `build.rs` | builds the engine for the shape of the bundled network |
 
 A good way in is `src/position.rs`, then `search` and `qsearch` in

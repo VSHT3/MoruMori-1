@@ -504,6 +504,12 @@ pub struct Worker {
     /// Quiescence has already tried a quiet check on the path to this node
     /// (`f_t_check`): one is all it gets.
     check_spent: bool,
+    /// The ply at which the search last handed over to quiescence, and whether
+    /// it expected a cut there (for rules `f_l3_*`).
+    entered: usize,
+    hoped: bool,
+    /// A quiet move of quiescence is being confirmed (`f_l3_quiet_proof`).
+    proving: bool,
     /// Where the hash move did not stand alone: how deep the others were
     /// looked at last, and the score they reached (`tell`).
     told: Vec<u64>,
@@ -1641,6 +1647,9 @@ impl Worker {
             stopped: false,
             node_time: 0,
             check_spent: false,
+            entered: usize::MAX,
+            hoped: false,
+            proving: false,
             told: vec![0; TOLD],
         }
     }
@@ -2217,6 +2226,76 @@ impl Worker {
         best
     }
 
+    /// Whether quiescence has to know what the search wanted of it.
+    #[inline(always)]
+    fn handing_over() -> bool {
+        let quiets = f_l3_quiet() | f_l3_quiet_point() | f_l3_after_trade();
+        quiets | f_l3_near_doubt() | f_l3_expected() != 0
+    }
+
+    /// Quiescence at depth 0 of the search, with a note of where it began.
+    #[inline(always)]
+    fn hand_over(&mut self, pos: &Position, alpha: i32, beta: i32, ply: usize, cut_node: bool) -> i32 {
+        if !Self::handing_over() {
+            return self.qsearch(pos, alpha, beta, ply);
+        }
+        let before = (self.entered, self.hoped);
+        (self.entered, self.hoped) = (ply, cut_node);
+        let score = self.qsearch(pos, alpha, beta, ply);
+        (self.entered, self.hoped) = before;
+        score
+    }
+
+    /// The best sound quiet move by history for quiescence, `last` left out; with
+    /// `point` only moves that attack a dearer piece, otherwise only one that the
+    /// histories praise.
+    #[inline(never)]
+    fn best_quiet(&self, pos: &Position, ply: usize, last: Move, point: bool) -> Option<Move> {
+        let at = self.lookup(pos, ply);
+        let mut list = MoveList::new();
+        pos.gen_moves(&mut list, false, true);
+        let mut most = if point { -INF } else { 5000 + swing_lift() + 5500 * f_x_surprise() };
+        let mut best = None;
+        for &mv in list.as_slice() {
+            let pt = type_of(pos.piece_on(mv.from()));
+            if mv == last || point && !at.danger.attacks_dearer(pt, mv.to()) {
+                continue;
+            }
+            let said = self.quiet_history(pos, mv, &at);
+            if said > most && pos.see_ge(mv, 0) && pos.is_legal(mv) {
+                (most, best) = (said, Some(mv));
+            }
+        }
+        best
+    }
+
+    /// The quiet moves of `f_l3_quiet`, `f_l3_quiet_point` and `f_l3_after_trade`,
+    /// each at most once in a node (`step`); `last` is the last quiet tried, `gap`
+    /// how far the evaluation lies below alpha.
+    #[inline(always)]
+    fn last_chance(&self, pos: &Position, ply: usize, gap: i32, last: Move, step: &mut u32) -> Option<Move> {
+        if f_l3_quiet() | f_l3_quiet_point() | f_l3_after_trade() == 0 || gap > 60 || *step >= 2 || pos.in_check() {
+            return None;
+        }
+        let [two, one] = [2, 1].map(|back| self.stack[ply + SS - back].mv);
+        let direct = ply == self.entered && !one.is_none() && !one.is_noisy();
+        let traded = f_l3_after_trade() != 0 && ply == self.entered.wrapping_add(1) && one.is_noisy() && two.is_noisy() && one.to() == two.to();
+        while *step < 2 {
+            *step += 1;
+            let mv = if *step == 1 {
+                if gap <= 30 && (direct && f_l3_quiet() != 0 || traded) { self.best_quiet(pos, ply, last, false) } else { None }
+            } else if direct && f_l3_quiet_point() != 0 {
+                self.best_quiet(pos, ply, last, true)
+            } else {
+                None
+            };
+            if mv.is_some() {
+                return mv;
+            }
+        }
+        None
+    }
+
     fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
         self.nodes += 1;
@@ -2275,10 +2354,12 @@ impl Worker {
                 } else {
                     10
                 };
-                if e.bound == BOUND_LOWER && e.score + near >= beta {
+                // (`f_l3_near_doubt`: whether the node before expects the opposite.)
+                let asked = f_l3_near_doubt() != 0 && ply == self.entered;
+                if e.bound == BOUND_LOWER && e.score + near >= beta && !(asked && !self.hoped) {
                     return beta;
                 }
-                if e.bound == BOUND_UPPER && e.score - near <= alpha {
+                if e.bound == BOUND_UPPER && e.score - near <= alpha && !(asked && self.hoped) {
                     return alpha;
                 }
             }
@@ -2304,7 +2385,8 @@ impl Worker {
             let [two, one] = [2, 1].map(|back| self.stack[ply + SS - back].static_eval);
             let swing = if one == NO_SCORE { 0 } else { own_eval + one };
             let trend = if two == NO_SCORE { 0 } else { own_eval - two };
-            static_eval = own_eval - lean(swing, trend);
+            let hope = 15 * (f_l3_expected() != 0 && !pv_node && ply == self.entered && self.hoped) as i32;
+            static_eval = own_eval - lean(swing, trend) + hope;
             best = entry.map_or(static_eval, |e| e.sharpen(static_eval));
             // Standing still while a pawn attacks a piece costs a move to save
             // it: the evaluation alone is worth less then.
@@ -2342,12 +2424,19 @@ impl Worker {
         let mut tried = 0;
         // The last quiet evasion that failed, for `f_p_evasion`.
         let mut vain = Move::NONE;
+        // The last quiet tried, and how many of the `last_chance`s are used up.
+        let mut last_quiet = Move::NONE;
+        let mut chances = 0;
         let futility = static_eval + qs_fut() + qs_doubt() * f_x_terms() * (doubt - DOUBT) / 64 + qs_men() * f_x_terms() * men(pos) / 8;
         let futility = if f_x_doubt_wide() != 0 { futility + fut_doubt() * doubt / 64 } else { futility };
         self.keys.push(pos.hash);
         while let Some(mv) = picker
             .next(pos, self, at.as_ref())
             .or_else(|| self.late_quiet(pos, ply, futility > alpha, &mut step))
+            .or_else(|| {
+                let gap = if best_move.is_none() { alpha - static_eval } else { INF };
+                self.last_chance(pos, ply, gap, last_quiet, &mut chances)
+            })
         {
             if !pos.is_legal(mv) {
                 continue;
@@ -2396,6 +2485,9 @@ impl Worker {
                     // Behind alpha the whole exchange has to close the gap,
                     // not its first capture alone.
                     let gap = if f_t_net_gain() != 0 && !free { (alpha - futility).max(0) } else { 0 };
+                    // A bishop for a knight is an even trade.
+                    let even = f_l3_even_trade() != 0 && mv.is_capture() && victim(pos, mv) == KNIGHT;
+                    let gap = if even { gap - (SEE_VALUE[BISHOP] - SEE_VALUE[KNIGHT]) } else { gap };
                     if !(recapture && f_qs_take_back() != 0) && !pos.see_ge(mv, qs_see() + gap) {
                         continue;
                     }
@@ -2410,7 +2502,18 @@ impl Worker {
             if checking() && !in_check && !mv.is_noisy() && next.in_check() {
                 self.check_spent = true;
             }
-            let score = -self.qsearch(&next, -beta, -alpha, ply + 1);
+            let mut score = -self.qsearch(&next, -beta, -alpha, ply + 1);
+            if f_l3_quiet() | f_l3_quiet_point() | f_l3_after_trade() | f_l3_quiet_proof() != 0 && !in_check && !mv.is_noisy() {
+                last_quiet = mv;
+                if f_l3_quiet_proof() != 0 && score > alpha && !self.proving && !self.stopped {
+                    self.proving = true;
+                    self.stack[ply + SS].number = 0;
+                    self.stack[ply + SS].spared = 0;
+                    self.stack[ply + SS].threats = Danger::new(pos).by_any;
+                    score = -self.search(&next, -beta, -alpha, 1, ply + 1, false);
+                    self.proving = false;
+                }
+            }
             if checking() {
                 self.check_spent = spent;
             }
@@ -2581,9 +2684,27 @@ impl Worker {
         ply: usize,
         cut_node: bool,
     ) -> i32 {
+        // A capture has refuted the first move by little: this ply more has to
+        // confirm it, and no evaluation may do so instead (`f_l3_narrow_capture`).
+        let mut narrow = false;
         if depth <= 0 {
             if !(f_v_restless() != 0 && beta - alpha > 1 && self.restless(pos, ply)) {
-                return self.qsearch(pos, alpha, beta, ply);
+                let asks = f_l3_narrow_capture() != 0 && beta - alpha == 1 && self.stack[ply + SS - 1].number == 1;
+                if asks {
+                    self.stack[ply + SS].static_eval = NO_SCORE;
+                }
+                let score = self.hand_over(pos, alpha, beta, ply, cut_node);
+                let stood = self.stack[ply + SS].static_eval;
+                narrow = asks
+                    && !self.stopped
+                    && (beta..=beta + 20).contains(&score)
+                    && score.abs() < MATE_IN_MAX
+                    && stood != NO_SCORE
+                    && stood < beta
+                    && !pos.in_check();
+                if !narrow {
+                    return score;
+                }
             }
             depth = 1;
         }
@@ -2869,7 +2990,7 @@ impl Worker {
         let hinted = f_p_closest_hint() != 0 && !pv_node && entry.is_some_and(|e| e.bound == BOUND_UPPER && !e.mv.is_none());
 
         // ----- Leaving early -----
-        if !pv_node && !testing {
+        if !pv_node && !testing && !narrow {
             // Reverse futility: so far ahead that the remaining depth will not
             // change it. The margin has to go on growing with depth: a wrong
             // cut below a flat one is repeated in every iteration.
@@ -2891,6 +3012,9 @@ impl Worker {
                 }
                 if rfp_hung() * f_x_terms() != 0 {
                     margin += rfp_hung() * f_x_terms() * Danger::new(pos).threatened.count_ones().min(2) as i32;
+                }
+                if f_l3_number_margin() != 0 && depth <= 3 {
+                    margin += 25 * (previous.number == 1) as i32 - 12 * (previous.number >= 8) as i32;
                 }
                 let mut margin = margin.max(depth * 4);
                 // Near the leaves a smaller lead is enough where nothing cheaper
@@ -3424,6 +3548,14 @@ impl Worker {
         // A quarter fewer; those the histories praise are tried all the same.
         let few = if f_p_count_good() | f_p_count_each() != 0 { few * 3 / 4 } else { few };
         let few = few * (128 + lmp_trend() * f_x_terms() * slope / 128) / 128;
+        let vain = f_l3_vain_quiets() != 0
+            && depth <= 3
+            && !cut_node
+            && !pv_node
+            && !in_check
+            && previous.number == 1
+            && alpha - static_eval >= 40;
+        let few = if vain { (few / 2).max(1) } else { few };
         // What an exchange may lose, by how far the evaluation is below alpha.
         let behind = if in_check { 0 } else { (alpha - static_eval).clamp(-256, 256) };
         let risk = 128 + see_behind() * f_x_terms() * behind / 256;
@@ -3466,6 +3598,11 @@ impl Worker {
                 0
             };
             let few = few + (few * unseen / 25).min(few * 8);
+            // A late quiet that attacks a dearer piece still gets its look where a
+            // cut is expected; so the list has to be gone through (`f_l3_late_threat`).
+            let threats = f_l3_late_threat() != 0 && quiet && cut_node && depth <= 2;
+            let praised = praised || threats && at.danger.attacks_dearer(type_of(pos.piece_on(mv.from())), mv.to());
+            let more = more || threats;
             let mut rule = 0;
             // Behind a hopeless quiet the checks are judged like any other: that
             // rule lets them pass. (The count of quiets ends them all.)
@@ -3484,6 +3621,25 @@ impl Worker {
                     ended = LATE;
                 }
                 rule = if ended != 0 { ended } else { LATE };
+            }
+            // The exchange alone says that a piece is won, and the evaluation is not
+            // far off: no reply is worth a look (`f_l3_won_piece`).
+            if f_l3_won_piece() != 0
+                && !quiet
+                && depth <= 2
+                && !root
+                && !pv_node
+                && !testing
+                && !in_check
+                && !narrow
+                && cut_node
+                && static_eval >= beta - 40
+                && beta.abs() < MATE_IN_MAX
+                && pos.see_ge(mv, 280)
+                && !pos.threatens_more_than(59)
+            {
+                self.keys.pop();
+                return beta;
             }
             let pt = type_of(pos.piece_on(mv.from()));
 

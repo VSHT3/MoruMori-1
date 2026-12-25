@@ -1094,6 +1094,59 @@ params! {
     // where games are played to their end.
     // (Like idea: Reckless, PlentyChess, Alexandria.)
     f_r2_mated_beta = 0, 0, 1;
+    // ----- Third round: the last three plies and quiescence (`f_l3_*`) -----
+    // Counts: 37,000 verdicts with 0 to 3 plies left, from 51 of our own games at
+    // 300,000 nodes a move, asked again of a search to depth 8 or more. "Wrong" is
+    // the other side of beta. "Loss" is in points of winning chance.
+    // Quiescence that the search enters after a quiet move, with the evaluation at
+    // most 30 below alpha, tries one quiet move once the captures are used up: the
+    // best by a good history. 36% of these answers are wrong, and that one move is
+    // the right one in 13%; a late quiet one ply earlier is in 1 to 2%.
+    f_l3_quiet = 0, 0, 1;
+    // ... and, up to 60 below, the best quiet that attacks a dearer piece from a
+    // square where nothing cheaper hits it: right in 14%, and the dearest misses.
+    f_l3_quiet_point = 0, 0, 1;
+    // The safe half: a quiet move of quiescence that beats alpha has to do it
+    // against a search of one ply too, once on a path, for there the opponent has
+    // quiet answers. Acts on the quiet check of `f_t_check` as well.
+    f_l3_quiet_proof = 0, 0, 1;
+    // One quiet move by history also where the opponent has just taken back what the
+    // search's last move took: of the captures refuted wrongly there, three in ten
+    // of the loss is a quiet move that quiescence does not look at.
+    f_l3_after_trade = 0, 0, 1;
+    // Bishop takes guarded knight is an even trade in quiescence, not a loss of 10:
+    // 22 of 25 captures left out wrongly for losing in the exchange were this one.
+    // (A limit of -50 for all, which is nearly the same, read +0.3 +/- 5.5 in the
+    // old search. Equal values for the two are common.)
+    f_l3_even_trade = 0, 0, 1;
+    // A capture in quiescence that refutes the first move of the node before by no
+    // more than 20 is asked again with a ply: 37% wrong, and the dearest of all cuts.
+    f_l3_narrow_capture = 0, 0, 1;
+    // `f_t_near_hash` only where the node before did not expect the opposite:
+    // against its expectation 56% of those answers are wrong, with it 23%.
+    f_l3_near_doubt = 0, 0, 1;
+    // Up to two plies from the leaves, where a cut is expected, a quiet that attacks
+    // a dearer piece from a safe square is not left out for coming late: it is the
+    // right move three times as often as the others left out there.
+    f_l3_late_threat = 0, 0, 1;
+    // The saving half: half as many quiets, up to three plies from the leaves,
+    // against the first move of a node, where no cut is expected and the evaluation
+    // lies 40 or more below alpha: one such node in 80 finds a quiet that cuts.
+    f_l3_vain_quiets = 0, 0, 1;
+    // Up to two plies from the leaves, where a cut is expected, a capture that wins a
+    // piece in the exchange cuts unsearched, from 40 below beta on, if the opponent
+    // threatens to win nothing: true in 99%, and the search is no surer. (Like idea:
+    // Koivisto and Berserk ask for own threats when they leave a node early; form
+    // and numbers are from our counts.)
+    f_l3_won_piece = 0, 0, 1;
+    // Near the leaves reverse futility asks 25 more against the first move of a node
+    // and 12 less against the eighth or a later one: with a lead of 20 to 40 it is
+    // wrong in 16% of the first and in 3% of the last.
+    f_l3_number_margin = 0, 0, 1;
+    // Where the node before expects a cut, the evaluation in quiescence counts 15
+    // more: of the positions up to 20 below beta there 65% are at beta or above,
+    // where none is expected 35%.
+    f_l3_expected = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

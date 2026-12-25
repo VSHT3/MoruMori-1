@@ -217,7 +217,9 @@ params! {
     eff_raised = 295, -500, 2048, 90.0;
     // Most depth a move may gain over the plain one. Nothing limits the sum
     // along a line: from 1024 a child can be searched deeper than its parent.
-    eff_over = 177, 0, 512, 100.0;
+    // Whole plies are rounded, so this is a switch: nothing below 512, a ply
+    // from there on. (Above 985 it would be two on the principal variation.)
+    eff_over = 512, 0, 960, 100.0;
     // Given back for each move past the twelfth.
     eff_many = 0, 0, 24, 2.0;
     // Share (1/128) of the effort spared that late moves get back at a node of

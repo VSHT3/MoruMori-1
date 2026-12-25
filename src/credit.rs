@@ -51,6 +51,13 @@ fn load(path: &str) -> Mini {
     Mini { table, fb: f[fb..fb + H].try_into().unwrap(), head: f[fb + H..fb + H + B3 + 8].to_vec() }
 }
 
+/// `MORUMORI_MINI=FILE`: every search of this process asks the small network.
+pub fn init() {
+    if let Ok(path) = std::env::var("MORUMORI_MINI") {
+        let _ = MINI.set(load(&path));
+    }
+}
+
 impl Mini {
     /// Centipawns for the side to move, as `fwd` of mini.c.
     pub fn eval(&self, pos: &Position) -> i32 {

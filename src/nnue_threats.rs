@@ -180,8 +180,7 @@ pub(super) fn fill_rows(net: &mut Network, rows: Option<&[u8]>, #[cfg(pawn_pairs
     let all_rows = || net.threat_weights.iter().chain(net.pair_weights.iter());
     #[cfg(not(pawn_pairs))]
     let all_rows = || net.threat_weights.iter();
-    // The trainer writes no weight below -127, and the AVX2 row pairs negate
-    // rows (`sparse::avx2::rows_into`).
+    // The trainer writes no weight below -127.
     if net.ft_weights.iter().flatten().chain(all_rows().flatten()).any(|&w| w == i8::MIN) {
         return Err("network input weight -128 (the trainer writes -127..=127)".into());
     }

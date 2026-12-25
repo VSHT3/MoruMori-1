@@ -641,6 +641,8 @@ struct Picker {
     alarm: u64,
     /// Our pieces that the replies to the first moves took.
     taken: u64,
+    /// Where the quiets lifted for that start and end.
+    lifted: [u64; 2],
 }
 
 impl Picker {
@@ -657,6 +659,7 @@ impl Picker {
             skip_quiets: false,
             alarm: 0,
             taken: 0,
+            lifted: [0; 2],
         }
     }
 
@@ -916,6 +919,8 @@ impl Picker {
                     if save >> m.from() & 1 != 0 && at.danger.by_any >> m.to() & 1 == 0 {
                         let worth = SEE_VALUE[type_of(pos.piece_on(m.from()))] * order_threat() / 32 * order_hit() / 128;
                         self.set_score(i, (unsafe { self.keys.get_unchecked(i).assume_init() } >> 8) + worth);
+                        self.lifted[0] |= bit(m.from());
+                        self.lifted[1] |= bit(m.to());
                     }
                 }
             }
@@ -2112,7 +2117,8 @@ impl Worker {
                             // The moves still to come have less history,
                             // unless this one was put before them for
                             // another reason. (Incipit has this idea too.)
-                            let lifted = at.danger.attacks_dearer(pt, mv.to());
+                            let lifted = at.danger.attacks_dearer(pt, mv.to())
+                                || picker.lifted[0] & bit(mv.from()) != 0 && picker.lifted[1] & bit(mv.to()) != 0;
                             picker.skip_quiets = !lifted && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
                             continue;
                         }
@@ -2316,7 +2322,7 @@ impl Worker {
                     && e.mv.is_capture()
                     && e.mv.to() != mv.to()
                 {
-                    picker.taken |= 1 << e.mv.to();
+                    picker.taken |= bit(e.mv.to());
                 }
                 if quiet && n_quiets < quiets.len() {
                     quiets[n_quiets] = mv;

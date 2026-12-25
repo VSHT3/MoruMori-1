@@ -1155,6 +1155,16 @@ params! {
     // A ceiling, for matches at fixed nodes: every sound quiet left out from depth 3 on
     // is asked for the evaluation after it, at no price.
     f_c3_ask_all = 0, 0, 1;
+    // Three more of the same, for matches at fixed nodes only: the true evaluation
+    // after a quiet move, before it is made and at no price. Where it lies 75 or more
+    // below alpha the move is left out unless it checks (counted: 145 looks per 1,000
+    // nodes, 1 in 4,000 of them good). Half of those looks find their evaluation in the
+    // hash table and take little time: fixed nodes flatter this rule about twofold.
+    f_g3_free_drop = 0, 0, 1;
+    // At depth 1 and 2 a sound quiet that was left out is searched if it reaches alpha.
+    f_g3_free_keep = 0, 0, 1;
+    // The first node of quiescence tries the best sound quiet that reaches alpha.
+    f_g3_free_quiet = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

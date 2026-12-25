@@ -507,6 +507,8 @@ pub struct Worker {
     /// Where the hash move did not stand alone: how deep the others were
     /// looked at last, and the score they reached (`tell`).
     told: Vec<u64>,
+    /// Where quiescence began at last (`f_g3_free_quiet`).
+    entered: usize,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1022,7 +1024,7 @@ fn answering() -> bool {
 /// Whether a rule asks some of the quiets left out again (`Worker::glance`).
 #[inline(always)]
 fn glancing() -> bool {
-    f_c3_glance() | f_c3_glance_first() | f_c3_glance_main() | f_c3_ask_all() != 0
+    f_c3_glance() | f_c3_glance_first() | f_c3_glance_main() | f_c3_ask_all() | f_g3_free_keep() != 0
 }
 
 /// Which quiets left out a node asks again: those with a sign (`f_c3_glance`), ...
@@ -1719,6 +1721,7 @@ impl Worker {
             node_time: 0,
             check_spent: false,
             told: vec![0; TOLD],
+            entered: usize::MAX,
         }
     }
 
@@ -1925,6 +1928,41 @@ impl Worker {
         node.given += 1;
         let next = self.play(pos, mv, ply);
         !next.in_check() && self.evaluate_after(&next, ply).0 >= alpha - 15
+    }
+
+    /// The evaluation after a quiet move that gives no check, for us, before it is
+    /// made. Fixed nodes only: it costs an evaluation and is counted as nothing.
+    #[inline(never)]
+    fn foretell(&mut self, pos: &Position, mv: Move, ply: usize) -> Option<i32> {
+        let next = self.play(pos, mv, ply);
+        if next.in_check() {
+            return None;
+        }
+        let raw = self.evaluate(&next, ply + 1);
+        Some(-self.adjusted(&next, raw, self.correction(&next, ply + 1)))
+    }
+
+    /// The sound quiet move with the best evaluation after it, if that lies above
+    /// alpha. By our count 10,000 of history are worth 9 centipawns beside it.
+    fn best_foretold(&mut self, pos: &Position, ply: usize, alpha: i32) -> Option<Move> {
+        let at = self.lookup(pos, ply);
+        let mut list = MoveList::new();
+        pos.gen_moves(&mut list, false, true);
+        let (mut best, mut most) = (None, i32::MIN);
+        for &mv in list.as_slice() {
+            if !pos.is_legal(mv) || !pos.see_ge(mv, 0) {
+                continue;
+            }
+            if let Some(after) = self.foretell(pos, mv, ply)
+                && after > alpha
+            {
+                let worth = after * 1000 + self.quiet_history(pos, mv, &at) * 9 / 10;
+                if worth > most {
+                    (best, most) = (Some(mv), worth);
+                }
+            }
+        }
+        best
     }
 
     /// Continuation histories remember longer than the from-to table: they
@@ -2437,15 +2475,24 @@ impl Worker {
         let mut vain = Move::NONE;
         let futility = static_eval + qs_fut() + qs_doubt() * f_x_terms() * (doubt - DOUBT) / 64 + qs_men() * f_x_terms() * men(pos) / 8;
         let futility = if f_x_doubt_wide() != 0 { futility + fut_doubt() * doubt / 64 } else { futility };
+        // (Only at the first node of quiescence, and once.)
+        let mut foretold = (f_g3_free_quiet() != 0 && !in_check && !pv_node && self.entered == ply).then_some(Move::NONE);
         self.keys.push(pos.hash);
         while let Some(mv) = picker
             .next(pos, self, at.as_ref())
             .or_else(|| self.late_quiet(pos, ply, futility > alpha, &mut step))
+            .or_else(|| {
+                if foretold != Some(Move::NONE) {
+                    return None;
+                }
+                foretold = self.best_foretold(pos, ply, alpha);
+                foretold
+            })
         {
             if !pos.is_legal(mv) {
                 continue;
             }
-            if best > -MATE_IN_MAX {
+            if best > -MATE_IN_MAX && foretold != Some(mv) {
                 if in_check {
                     // One sound evasion found: quiet alternatives rarely matter.
                     let mut most = 2 - f_rqs_evade();
@@ -2676,6 +2723,7 @@ impl Worker {
     ) -> i32 {
         if depth <= 0 {
             if !(f_v_restless() != 0 && beta - alpha > 1 && self.restless(pos, ply)) {
+                self.entered = ply;
                 return self.qsearch(pos, alpha, beta, ply);
             }
             depth = 1;
@@ -3580,6 +3628,9 @@ impl Worker {
             if f_c3_ask_all() != 0 && !root && !testing && !in_check && depth >= 3 && static_eval > alpha - 150 {
                 node_glances.kinds |= ALL;
             }
+            if f_g3_free_keep() != 0 && !root && !testing && !in_check && depth <= 2 && static_eval > alpha - 150 {
+                node_glances.kinds |= ALL;
+            }
             if f_c3_glance_main() != 0 && pv_node && !root && !testing && !in_check && (3..=8).contains(&depth) && static_eval > alpha - 30 {
                 node_glances.kinds |= ALL;
             }
@@ -3824,6 +3875,18 @@ impl Worker {
                     }
                 }
             }
+            if f_g3_free_drop() != 0
+                && rule == 0
+                && quiet
+                && !in_check
+                && prunable
+                && best_score > -MATE_IN_MAX
+                && alpha.abs() < MATE_IN_MAX
+                && self.foretell(pos, mv, ply).is_some_and(|after| after <= alpha - 75)
+            {
+                left_out = true;
+                continue;
+            }
             if rule != 0 {
                 let promised = if !in_check {
                     static_eval
@@ -3852,7 +3915,9 @@ impl Worker {
                 let called = called
                     || glances && quiet && {
                         let stakes = stakes.get_or_insert_with(|| Stakes::new(pos, previous.mv, &at.danger));
-                        self.glance(pos, mv, ply, alpha, &at.danger, stakes, lost, &mut node_glances)
+                        // At depth 1 and 2 the evaluation has to reach alpha.
+                        let bar = alpha + 15 * (depth <= 2) as i32;
+                        self.glance(pos, mv, ply, bar, &at.danger, stakes, lost, &mut node_glances)
                     };
                 if !called {
                     left_out = true;

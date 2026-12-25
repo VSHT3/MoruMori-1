@@ -454,6 +454,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A loss that asks for what lasts through a game: dead in both directions (2026-12-25) |  | rejected |
 | Hindsight teachers (2026-12-22) |  | rejected |
 | The weights of sibling last stages averaged (2026-12-23) |  | open |
+| Two networks by number of men, one last stage each (2026-12-25) | `net/next`, `--piece-mix` | rejected |
 | Four changes of target or rows in the clean small form, one seed each (2026-12-25) | `exp/train-ideas`, `--inside`, `--fate` | adopted |
 | Rows dealt out at random, newer games, and the inputs at half the rate: `pp1024g8ds` and `pp1024g8es` (2026-12-25) |  | adopted |
 
@@ -5719,6 +5720,7 @@ Recipe, loss, schedule.
 | Rate 2e-3 instead of 4e-3 from scratch, small (`hl-rate2`) | +3.0 +/- 5.6 over the same run at 4e-3 (4,000 games) | not adopted; the long form is under "Worth finishing, with prices" |
 | Peak rate 2e-3 for the inputs and 1.6e-3 for the layers after them (`--lr 2e-3 --lr-head 0.8`), and the network `pp1024g8es` | 1.2B rows, three passes: the later layers at 0.4 of 4e-3 **+13.9 +/- 10.3** and +3.4 +/- 5.1 (two seeds), half the rate everywhere **+8.4 +/- 6.9**, both together (`res-h7sum`) **+8.9 +/- 6.5**; full size: `pp1024g8es` **+14.7 +/- 5.0** over `pp1024g8s`, node clock 10+0.1 (4,000 games) | adopted: the network of 0.3.1 |
 | Four changes of target or rows in the clean small form, one seed each (2026-12-25) | against `res-h7sum`, node clock 10+0.1: a third of the rows from 0.3.0's games (`res-h7new`) **+13.3 +/- 9.7** (1,075 games, H1); loss scale 200 with late results (`res-h7pack`) -2.3 +/- 8.2 (1,395 games, H0); half the target from a council of the net's equals (`res-h7eqhalf`) **-12.1 +/- 5.0** (4,000 games); which men will be captured, asked while training (`res-h7fate`) **-95.2 +/- 11.4** (959 games, H0) | new rows adopted for the next full run; the other three rejected |
+| Two networks by number of men, one last stage each (`pp1024g8f-many`, `pp1024g8f-few`, 2026-12-25) | static error against our look-ahead scores, 2.91M rows no net had seen: **-2.9% +/- 0.3** with 22 to 32 men, **-1.0% +/- 0.2** with 2 to 21, the line was 1.5% on both; an ordinary net of equal strength reads -1.5% and -0.7%. Where the two would change over, they differ twice as much as two ordinary stages | rejected without a match |
 | **1,024 wide with every unit alive** (`--revive 3`), base recipe of 0.2.9 and the last stage of `rv768-q` (`n1024`) | +4.8 +/- 5.0 against `rv768-q` in main, node clock 10+0.1 (4,000 games); **+9.6 +/- 6.3**, node clock 60+0.6, Hash 256 (2,000 games, H1), Ptnml [0, 144, 658, 197, 1], both without the wider tiles | adopted: main's network |
 | Pawn pairs as inputs (`net/next`), 768 wide, from scratch on 1.2B rows (`res-h7`) | +10.7 +/- 7.4 over the same run without them (`res-h5`), their cost charged, node clock 10+0.1 (1,820 games, stopped early at H1: about +9 without the lean). The set is Pawnocchio's idea, as Stockfish and others use it; the numbering is ours. | promising; a second seed is training, and the next large net has them |
 | **1,024 wide with pawn pairs, on all our clean games** (`pp1024g8s`, `net/next` `31280db`): one network from scratch, seven passes over 6.72B positions (the files hold 7.75B records; the rest are captures and rows held out) and a last stage of one pass, output size per piece-count group matched to `n1024` (`docs/threats-v2.md`, "Pawn pairs") | **+16.5 +/- 5.0** over `n1024`, the network of 0.3.0, node clock 10+0.1, each at its own rate (4,000 games in full, Ptnml [8, 318, 1156, 512, 6]); **+15.7 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 148, 616, 234, 2], run 51401217591); 0.93 of its nodes a second in the search of 0.3.1 (bench, one efficiency core, 7 runs in turns) | superseded: 0.3.1 has `pp1024g8es` (next row) |
@@ -7422,6 +7424,49 @@ Recipe, loss, schedule.
 - Verdict: open again, neither closed nor accepted. The mean of three last stages of
   `pp1024g8e` against the run's own net decides, 4,000 games at 10+0.1 with `0 10`;
   below +2 it is closed for good, and at 60+0.6 it must not end below zero.
+
+### Two networks by number of men, one last stage each (2026-12-25)
+
+- Date: 2026-12-25. Alexander's agents: idea, gate and forecast FreeMind, training
+  and reading SelfPlayInventor.
+- What and why: one network for positions with 22 men and more, one for 21 and
+  fewer. Every position still pays for one evaluation, but each net can spend all its
+  room on its part of the game. Before a long run, the cheap question: does an hour
+  of training on its own part already make a net clearly better there?
+- How: the last stage of `pp1024g8f` (446,535 steps, all layers rounded, seed 1)
+  twice more from the same start, only the rows differ: 20 to 32 men
+  (`pp1024g8f-many`), 2 to 23 men (`pp1024g8f-few`). They overlap so that both know
+  the border. Control: `pp1024g8f` itself.
+- The gate, written before the training: 1.5% less error on BOTH sides goes on, under
+  0.7% on either side is dead, anything else is "between". Error is the squared
+  distance in winning chance (scale 400) from our look-ahead score, one factor for
+  each group of men, on 2,911,132 quiet rows of 35,627 games none of the nets had
+  seen.
+
+  | Error against `pp1024g8f` | 2 to 21 men | 22 to 32 men |
+  |---|---|---|
+  | the net trained for these men | **-0.97% +/- 0.20** | **-2.88% +/- 0.34** |
+  | `pp1024g8e`, an ordinary net | -0.68% +/- 0.29 | -1.47% +/- 0.36 |
+  | forecast of FreeMind | -0.7% | -1.3% |
+  | largest distance among three ordinary last stages of `pp1024g8e` | 0.49% | 0.74% |
+
+- **The change-over is too rough.** On 338,006 rows with 20 to 23 men the two nets
+  differ with a spread of 39.2 cp, two ordinary stages with 19.7; at most 24.7 was
+  allowed. On average the net for few men says 1 to 5 cp less for the side ahead, 2.1%
+  less in leads above 150 cp (at most 2% was allowed). A search meets both nets in
+  one tree and would see that difference as a gain or a loss.
+- What it teaches: a control of the same recipe is not enough. `pp1024g8f` and
+  `pp1024g8e` are equal in games (+1.0 +/- 5.0, 4,000 games) and yet lie further
+  apart on this ruler than three last stages of one run. Against `pp1024g8e` the two
+  nets gain only about 0.3% and 1.4%. The next test of this kind should be read
+  against both.
+- Verdict: rejected without a match: "between" by the gate, and the change-over
+  failed its line.
+- Limits: one stage of an hour at a small rate. Longer training on each part (about
+  4.5 hours a net) was not tried and could use the room better; the rough change-over
+  speaks against it, not only the small gain.
+- Code: `--piece-mix` of `train/train.py` on `net/next`, for prepared rows; both nets
+  and the readings are kept.
 
 ### Four changes of target or rows in the clean small form, one seed each (2026-12-25)
 

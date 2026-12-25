@@ -398,6 +398,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Nets that know the luck of their games by heart (2026-12-24) |  | measured |
 | How the network learns: signal, noise and the shape of the optimiser's steps (2026-12-24) | `net/next`, `--qat` | measured |
 | How much of a label's noise a student learns, and two rulers read together (2026-12-25) |  | measured |
+| A ruler from the order of quiet moves (2026-12-25) | `exp/move-ruler` | measured |
 | Better on results, level in games: heads tuned with another loss (2026-12-22) |  | rejected |
 | The last layer tuned by games (`scripts/head.py`, 2026-12-23) | `exp/head-tune` | rejected |
 | A net taught by our own search scores alone (`o768`, 2026-12-22) | `exp/train-evening`, `--teacher` | rejected |
@@ -4655,6 +4656,7 @@ Recipe, loss, schedule.
 | The evaluation scaled by phase half-way to one result scale (`eval_mul` 75 82 95 103 110 115 121 128, fewest pieces first) | plain net `qs768kb4-big`: **+11.5 +/- 7.6** (2,000 games, 10+0.1); the margins scaled instead: -0.9 +/- 7.5 in full, +4.9 +/- 7.6 half-way; labeller pilot net: one step that way +3.0 +/- 7.7, the other way -12.0 +/- 7.7 | open: 60+0.6, all the way, a one-factor control and the labeller's net running |
 | Nets that know the luck of their games by heart: error on rows trained on against rows never seen, for the forms we train in (2026-12-24) | the small form (198M rows, 6 passes) learns 612 +/- 52 of it (squared error against results, x1e-5), the full size (6.7B rows, 8 passes) 27 +/- 33. A stage of the small net on unseen rows of the OLD generation wins +37.8 +/- 7.3 over the same stage on its own rows (25,000 nodes, 4,000 games); two such stages of the large net on 285M new rows lose 25.5 +/- 11.0 and 31.2 +/- 10.6 (10+0.1) | a measurement: verdicts won in the small form need another look before they speak for a large net |
 | How much of a label's noise a student learns, and two rulers read together (2026-12-25) | half of the noise's cost is the same in every seed; moves and results together forecast 60 played pairs within 8.6 Elo (always 0: 19.5) and four sealed matches within 3 | a measurement; `exp/student-lab` |
+| A ruler from the order of quiet moves (2026-12-25) | how high a net's static answers rank the quiet move of our own deep search: 17.8 Elo off on 22 pairs held out by family (no change 14.7), 8.5 off on nine recipe pairs played afterwards (no change 18.4); a net taught the order itself: +3.5 +/- 7.3 at 5+0.05 (1,908 games), +18 promised | a measurement: on probation as a sieve for recipes, no judge of targets, not to be trained on; `exp/move-ruler` |
 | A last stage of the large net on 221M rows of the new generation that can learn little by heart: threat and pawn-pair rows frozen (`j3gf`), and the target without look-ahead and result as well (`j3gfn`; 2026-12-24) | -22.7 +/- 7.9 (3,000 games) and -32 +/- 14 (994 games, stopped) against `pp1024g8s`, 25,000 nodes, though they learned 175 +/- 34 and 67 +/- 41 by heart, not 361 | rejected: a short stage undoes the long one before it |
 
 ### Result weight (`--wdl`)
@@ -5928,6 +5930,65 @@ Recipe, loss, schedule.
   with the label, both against `h7sum`.
 - Code: `train/lab/mini.c`, `train/lab/rulers.py`. Data and
   sealed forecasts are kept privately.
+
+### A ruler from the order of quiet moves (2026-12-25)
+
+- Date: 2026-12-25. Alexander's agents (MoveRuler). Own nets, games and search only.
+- What and why: a full match for every recipe is dear. A net's static answers after
+  every quiet move of a position either put the move of a deep search high or not.
+  Does that follow the games?
+- **Positions.** One a game out of self-play no net was trained on: 20,148 in which our
+  search with 400,000 nodes finds a quiet move without check. The other quiet moves get
+  8,000 nodes each. Two judge nets, neither in the table; they agree about nets at 0.98
+  to 0.99. One size for each group of men and net, fitted without any match result.
+- **Four forms, fixed before any Elo was read.** 51 pairs to fit the slope and to
+  choose (a family left out each time), 22 held out by family. Weighted rms error in Elo:
+
+  | Form | Fit | Held out | Of these: base `rv768-q` (9) | Recipes and councils (13) |
+  |---|---|---|---|---|
+  | A: share of quiet moves above the deep one | **9.5** | 17.8 | 21.8 | 12.8 |
+  | B: log chance of the deep move | 10.4 | 20.1 | 27.1 | **9.2** |
+  | C: what the net's favourite costs | 14.9 | 34.7 | 47.9 | 13.0 |
+  | D: does the static gain tell a good move | 14.4 | 29.2 | 38.1 | 16.5 |
+  | no change | 20.8 | 14.7 | 11.2 | 17.4 |
+  | moves and results together (record above) | 8.0, fitted there | 11.8 | 9.7 | 13.6 |
+
+  The chosen form A fails: +3.0 [-6.9, +9.3] worse than "no change". Added to the two
+  older rulers it gains nothing (11.5 against 11.6).
+- **Where it breaks.** The six worst misses are pairs taught by different targets or rows:
+  captures kept (`rv768-n`: B says +54, played -9.7), own scores only (`o768s`: +12,
+  played -29.9), means of nets (`res-h3` against `res-h5`: +25, played -2.9), last layers
+  taught on results. The judge is our own search and likes whoever copies it. A fifth
+  form, only moves after which nothing can be taken, mends the first and not the second.
+- **Where it holds.** B with its slope frozen (3.74 Elo a unit), nine recipe pairs of
+  the screen played afterwards: 8.5 off; no change 18.4, the two older rulers 17.4, luck
+  of the matches alone 5.8. Three lines were written before their match began or ended,
+  four when the result lay there unread, two when it was known. Over 17 recipe pairs the
+  correlation is 0.93, and 0.84 with the learning rate taken out.
+- **What it reads.** Whether the plain answer sees that a quiet move loses something.
+  Among moves within 2 points of 100 of the best it says nothing about the games
+  (correlation 0.02). The squared error on the same positions follows them less (0.57).
+- **Taught directly:** last layers of `pp1024g8s`, inputs frozen, log chance of the quiet
+  move played in 600,000 positions of our own self-play, with a hold on the old answers.
+
+  | Hold | B | Older rulers: moves / results |
+  |---|---|---|
+  | weak | +19.1 | -31 / -424 |
+  | twenty times as strong | +4.9 +/- 0.2 | -0.7 / -12.8 |
+
+  Two seeds of one recipe differ by 1. The second net against its parent, node clock
+  5+0.05, 1,908 games: **+3.5 +/- 7.3** (Ptnml 4, 186, 552, 209, 2). B had promised +18, the
+  older rulers -3. The two machines read +9.7 +/- 8.5 and -15.3 +/- 14.4, further apart than
+  chance likes; one stall ended seven games on time (without their pairs: +3.5).
+- Verdict: a measurement. A mark of a good training, not a cause of strength: no loss on it.
+  On probation as a sieve for recipes of one screen, until ten pairs forecast beforehand
+  have been played; no judge of targets, rows, councils or retaught layers.
+- What we learned about measuring: **try to train on a ruler before trusting it.** One that
+  can be bought without Elo tells only between nets that did not try to buy it.
+- Code: `exp/move-ruler`: `MoruMori-1 moveruler`, `movepairs`, `calm`,
+  `scripts/moveruler.py`, `scripts/rank_heads.c`.
+- To extend: more of the rows that teach this honestly, positions beside the game with a
+  value of their own; the screen's option for their weight asks that in games.
 
 ### Better on results, level in games: heads tuned with another loss (2026-12-22)
 

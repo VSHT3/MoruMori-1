@@ -6096,9 +6096,9 @@ impl Worker {
         self.story.begin(two_on, pos.halfmove, self.past.last().map_or(Move::NONE, |p| p.1));
         if f_v4_forget() != 0 && two_on {
             // What the tables say of moves after moves was learned of positions that
-            // are mostly behind us: half of it goes with every move of the game.
+            // are mostly behind us: a quarter of it goes on to the next search.
             for e in &mut self.hist.cont {
-                *e /= 2;
+                *e /= 4;
             }
         }
         let first_search = self.last_root == 0;

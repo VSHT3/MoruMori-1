@@ -1872,8 +1872,11 @@ params! {
     // A quarter ply back for a late quiet of a bishop, rook or queen that has not moved
     // on the line since the root: ratio 1.17 to 1.21, of one that has 1.02.
     f_v4_fresh_man = 0, 0, 1;
-    // Half of what the tables say of moves after moves is forgotten from one search of
-    // a game to the next: @F@
+    // Of what the tables say of moves after moves a quarter goes on from one search of a
+    // game to the next: 13% fewer nodes to depth 17 in 667 positions of our games
+    // (+/- 2; a half kept: 10%), and the score there lies no further from that of a longer
+    // search. Forgetting more of the from-to history costs 10% instead. (That
+    // histories fade between moves is common.)
     f_v4_forget = 0, 0, 1;
     // Clock: half the time once thirty half-moves have gone without a pawn move or
     // capture, or the last four scores lay within 8 of level. Three times the nodes

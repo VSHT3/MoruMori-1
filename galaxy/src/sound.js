@@ -185,7 +185,6 @@ export const TONE = {
   },
 
   training: {
-    loosen: { seconds: 1.8, latch: 0.5, breath: { from: 0.1, gain: 0.085, low: 500, high: 1800, tail: 0.7 } },
     spark: { notes: [4, 9 / 2, 6, 20 / 3, 8, 9, 12], decay: 0.13, gain: 0.09, from: -0.9, flight: 0.4, closest: 0.03, calm: 0.5 },
     // `noise` turns into `own`, the last chord the network itself gave, note by note.
     step: {
@@ -198,6 +197,40 @@ export const TONE = {
       tail: 1.8,
       melt: 0.4,
     },
+    star: { note: 4, bell: 0.05, gain: 0.03, tail: 1.1 },
+    // The long courses go from the first to the second of each pair. `rate` is grains a second; between the
+    // two parts of the way in `enter` the notes come in one by one; `bend` is how late the movement gathers speed.
+    dark: {
+      seconds: 2,
+      notes: [[2, 3 / 2], [3, 9 / 4], [4, 3]],
+      tone: [0.012, 0], enter: [0, 0], attack: 0.15, bend: 1, tail: 0.05,
+      rate: [48, 5], grain: [0.045, 0.022], pitch: [0.75, 0.15], stray: 0.35, cutoff: 3600,
+      air: [700, 200], breath: [0.02, 0], wide: [0.9, 0.3],
+    },
+    rise: {
+      seconds: 13,
+      notes: [[0.6, 1], [0.73, 3 / 2], [0.85, 2], [1.04, 3], [1.2, 4], [1.27, 9 / 2], [1.47, 6], [1.8, 9]],
+      tone: [0.008, 0.03], enter: [0.14, 0.65], attack: 2, bend: 2, tail: 0.1,
+      rate: [0.5, 140], grain: [0.06, 0.02], pitch: [0.2, 0.65], stray: 0.4, cutoff: 4500,
+      air: [180, 1500], breath: [0, 0.06], wide: [0.15, 1],
+    },
+    today: {
+      seconds: 5,
+      notes: [[1 / 4, 1 / 2], [1 / 2, 1], [3 / 4, 3 / 2], [1, 2], [3 / 2, 3], [2, 4], [9 / 4, 9 / 2], [3, 6], [9 / 2, 9]],
+      tone: [0.015, 0.045], enter: [0, 0.3], attack: 1, bend: 1.6, tail: 1.2,
+      rate: [35, 150], grain: [0.03, 0.022], pitch: [0.2, 0.7], stray: 0.45, cutoff: 4500,
+      air: [250, 1700], breath: [0.02, 0.07], wide: [0.3, 1],
+    },
+    // Into one low note, and into the breath with which a morph begins.
+    fall: {
+      seconds: 4,
+      notes: [[1 / 2, 1 / 2], [1, 1 / 2], [3 / 2, 1 / 2], [2, 1 / 2], [3, 1 / 2], [4, 1], [9 / 2, 1], [6, 1], [9, 1]],
+      tone: [0.045, 0.012], enter: [0, 0], attack: 0.5, bend: 2, tail: 0.4,
+      rate: [40, 170], grain: [0.03, 0.016], pitch: [0.8, 0.05], stray: 0.4, cutoff: 3600,
+      air: [1700, 260], breath: [0.06, 0.05], wide: [1, 0],
+    },
+    // The bed is silent from the dark until the first star; these are time constants.
+    room: { close: 0.35, open: 2.5, stop: 0.12, melt: 0.35 },
     order: { seconds: 3, parts: [[2, 3 / 2, 3], [1, 3 / 4, 3 / 2]], gain: 0.035, pan: 0.8, tail: 1.2 },
     end: { gain: 0.095, glass: 0.06, tail: 2.6 },
   },
@@ -575,6 +608,8 @@ export class Sound {
   #openings = [];
   #tunes = []; // what sounds on in the scenes Search and Training
   #steps = [];
+  #courses = []; // the long movements of the scene Training
+  #hushed = false; // the bed is held back by them
   #plucks = null;
   #cuts = null;
   #sparks = null;
@@ -655,6 +690,7 @@ export class Sound {
     const before = previous?.length === nodes.length ? previous : new Float32Array(nodes.length);
     const calm = smoothstep(TONE.pace.fast, TONE.pace.slow, start - this.#lastMove);
     this.#lastMove = start;
+    this.#leaveCourses(start, TONE.training.room.melt);
 
     const { last, limit } = TONE.pace;
     this.#moves = this.#makeRoom(this.#moves, start, Math.max(0.06, 0.45 * way), last, limit);
@@ -693,6 +729,7 @@ export class Sound {
   opening(startTime, fromSeconds = 0, { pieces = 32, threads = 2048 } = {}) {
     const gate = this.#bedGate.gain;
     const now = this.#at(startTime);
+    this.#hushed = false;
     if (fromSeconds < OPENING.score) {
       gate.cancelScheduledValues(now);
       gate.setTargetAtTime(0, now, 0.03);
@@ -742,6 +779,7 @@ export class Sound {
     const length = Math.max(0.1, seconds);
     const { widths, breath, latch } = TONE.morph;
     const size = clamp(Math.log2(toHidden / widths[0]) / Math.log2(widths[1] / widths[0]));
+    this.#leaveCourses(start, TONE.training.room.melt);
     this.#morphs = this.#makeRoom(this.#morphs, start, TONE.pace.cut, 0, 1);
     const group = this.#group(this.#morphs, start, 1, this.#close);
     group.until = start + length;
@@ -772,6 +810,7 @@ export class Sound {
     const at = clamp(x, -1, 1);
     const much = clamp(strength);
     const { fold, iteration } = TONE.search;
+    this.#leaveCourses(start, TONE.training.room.melt);
     if (type === 'fold' || type === 'open' || type === 'end') this.#count.iteration = 0;
     if (type === 'fold' || type === 'open') {
       this.#fold(start, Math.max(0.2, seconds ?? fold.seconds), at, much, type === 'open');
@@ -785,18 +824,26 @@ export class Sound {
 
   /**
    * The scene Training. `strength` 0..1 is loudness throughout:
-   *   loosen  the finished network comes apart within `seconds`
-   *   spark   a position flies in from `x` to the middle
+   *   dark    the network goes out star by star within `seconds`, and the bed with it
+   *   spark   a position flies from `x` to the middle
+   *   rise    one game becomes all of them within `seconds`; silence after it
+   *   star    the first star lights; the bed slowly returns
    *   step    a snapshot, at `progress` 0 (noise) to 1 (the network's own chord, from its last signal())
    *   order   clusters part within `seconds`
    *   end     the last snapshot stands
+   *   today   as `rise`, faster and from more to far more
+   *   fall    all of it falls into the middle within `seconds`; a morph() goes on from there
+   * dark, rise, today and fall can begin `fromSeconds` into their course; any of
+   * them with `strength` 0 breaks off whichever is running.
    */
-  training({ type, time, x, strength = 1, progress = 0, seconds }) {
+  training({ type, time, x, strength = 1, progress = 0, seconds, fromSeconds = 0 }) {
     const start = this.#at(time);
     const much = clamp(strength);
-    const { loosen, spark, order } = TONE.training;
-    if (type === 'loosen') this.#loosen(start, Math.max(0.2, seconds ?? loosen.seconds), much);
-    else if (type === 'spark') this.#flyIn(start, clamp(x ?? spark.from, -1, 1), much);
+    const { spark, order } = TONE.training;
+    if (type === 'dark' || type === 'rise' || type === 'today' || type === 'fall') {
+      this.#runCourse(type, start, much, seconds, fromSeconds);
+    } else if (type === 'spark') this.#flyIn(start, clamp(x ?? spark.from, -1, 1), much);
+    else if (type === 'star') this.#lightStar(start, much);
     else if (type === 'step') this.#chordAt(start, clamp(progress), much);
     else if (type === 'order') this.#part(start, Math.max(0.2, seconds ?? order.seconds), much);
     else if (type === 'end') this.#settleTraining(start, much);
@@ -812,6 +859,7 @@ export class Sound {
     this.#openings = this.#makeRoom(this.#openings, start, 1.2, 0, Infinity);
     this.#tunes = this.#makeRoom(this.#tunes, start, 1.2, 0, Infinity);
     this.#steps = this.#makeRoom(this.#steps, start, 1.2, 0, Infinity);
+    this.#courses = this.#makeRoom(this.#courses, start, 1.2, 0, Infinity);
     this.#releaseTension(start, 0.6);
     this.#bedLevel.gain.setTargetAtTime(0, start, 2.4);
     const group = this.#group(this.#endings, start, 1);
@@ -1398,24 +1446,125 @@ export class Sound {
     this.#arpeggio(group, [low, high, third], { start: start + 0.45, step: 0.24, attack: 0.12, tail, gain: glass });
   }
 
-  /** The locks of a morph backwards: the latch gives, the ticks run back, and noise is let out. */
-  #loosen(start, length, strength) {
-    const { latch, breath } = TONE.training.loosen;
-    this.#moves = this.#makeRoom(this.#moves, start, 0.3 * length, 0, Infinity);
-    this.#releaseTension(start, 0.2 * length);
-    this.#morphs = this.#makeRoom(this.#morphs, start, TONE.pace.cut, 0, 1);
-    const group = this.#group(this.#morphs, start, mix(0.6, 1, strength), this.#close);
-    group.until = start + length;
-    const home = this.#buffer(...makeLatch(this.context.sampleRate, 1));
-    this.#sample(group, home, start, 1.12, latch * TONE.morph.latch.gain, group.out);
-    const hits = this.#locks(length, 1, true).map((hit) => ({ ...hit, at: length - hit.at }));
-    this.#scatter(group, hits, start, 1, group.out);
+  /** Ends the long courses, if one is running, and lets the bed return. */
+  #leaveCourses(start, fade) {
+    this.#courses = this.#makeRoom(this.#courses, start, fade, 0, Infinity);
+    if (!this.#hushed) return;
+    this.#hushed = false;
+    const gate = this.#bedGate.gain;
+    gate.cancelScheduledValues(start);
+    gate.setTargetAtTime(1, start, TONE.training.room.open);
+  }
+
+  #runCourse(type, start, strength, seconds, fromSeconds) {
+    const { room, [type]: course } = TONE.training;
+    if (strength === 0) {
+      this.#courses = this.#makeRoom(this.#courses, start, room.stop, 0, Infinity);
+      return;
+    }
+    if (type === 'dark' || type === 'rise') {
+      this.#courses = this.#makeRoom(this.#courses, start, room.melt, 0, Infinity);
+      for (const list of [this.#moves, this.#endings, this.#morphs, this.#tunes, this.#steps]) {
+        this.#makeRoom(list, start, room.close, 0, Infinity);
+      }
+      this.#releaseTension(start, room.close);
+      this.#hushed = true;
+      const gate = this.#bedGate.gain;
+      gate.cancelScheduledValues(start);
+      gate.setTargetAtTime(0, start, room.close);
+    } else this.#leaveCourses(start, room.melt);
+    const length = Math.max(0.2, seconds ?? course.seconds);
+    if (fromSeconds < length) this.#travel(start, length, strength, Math.max(0, fromSeconds), course);
+  }
+
+  /** One long movement of tones, grains and air at once; `course` is one of those in TONE.training. */
+  #travel(start, length, strength, from, course) {
+    const { notes, tone, enter, attack, bend, tail, rate, grain, pitch, stray, cutoff, air, breath, wide } = course;
+    const clock = { from, when: (seconds) => start + Math.max(0, seconds - from) };
+    const group = this.#group(this.#courses, start, mix(0.5, 1, strength), this.#close);
+    if (from > 0) {
+      const fader = group.out.gain;
+      fader.setValueAtTime(0, start);
+      fader.setTargetAtTime(group.level, start, 0.05);
+    }
+    // Points on the way from one value to another; everything has arrived a little before the end.
+    const along = (value, since = 0) =>
+      Array.from({ length: 24 }, (_, i) => [(length * i) / 24, value(Math.min(1, i / 22) ** bend, i / 24)])
+        .filter(([seconds]) => seconds > since);
+    const glide = ([a, b]) => along((k) => a * (b / a) ** k, -1);
+    const swell = ([a, b], since, scale) => {
+      const level = (seconds, way) => scale * mix(a, b, way) * smoothstep(0, attack, seconds - since);
+      return [
+        [since, 0],
+        ...along((_, way) => level(way * length, way), since),
+        ...fall(length, level(length, 1), tail),
+      ];
+    };
+
+    notes.forEach((note, i) => {
+      const since = length * mix(...enter, i / notes.length);
+      const loud = Math.min(1.2, Math.max(note[0], note[1]) ** -TONE.chord.tilt);
+      for (const side of [-1, 1]) {
+        // As in the opening, one of the two is weaker, or together they would throb.
+        const weak = (side > 0) === (i % 2 > 0) ? 1 : 0.35;
+        const detune = 1 + side * TONE.opening.shimmer.detune * mix(0.5, 1, hash(i, 161));
+        const place = side * mix(0.75, 1, i / (notes.length - 1));
+        this.#line(group, clock, this.#glass, {
+          pitch: glide(note.map((ratio) => ratio * detune)),
+          level: swell(tone, since, loud * weak),
+          pan: along((k) => place * mix(...wide, k), -1),
+        });
+      }
+    });
+
     for (const side of [-1, 1]) {
-      this.#breathe(group, {
-        start: start + breath.from * length, top: start + length, tail: breath.tail,
-        from: breath.low, to: breath.high, gain: breath.gain, pan: 0.7 * side, seed: 121 + side,
+      this.#wind(group, clock, {
+        note: glide(air),
+        level: swell(breath, 0, 1),
+        pan: along((k) => 0.8 * side * mix(...wide, k), -1),
+        seed: 171 + side,
       });
     }
+
+    // Their number grows or dwindles by the same factor every second.
+    const growth = Math.log(rate[1] / rate[0]);
+    const count = Math.floor((length * (rate[1] - rate[0])) / growth);
+    const hits = Array.from({ length: count }, (_, i) => {
+      const way = Math.log(1 + ((i + 0.6 * hash(i, 172)) * growth) / (length * rate[0])) / growth;
+      return {
+        at: way * length,
+        sound: pick(this.#grains, mix(...pitch, way) + stray * (hash(i, 173) - 0.5)),
+        pan: (i & 1 ? 1 : -1) * mix(...wide, way) * mix(0.1, 0.95, hash(i, 174)),
+        gain: mix(...grain, way) * mix(0.5, 1, hash(i, 175)),
+      };
+    });
+    this.#strew(group, clock, hits, cutoff);
+  }
+
+  /** Air whose pitch (Hz), `level` and `pan` run through points [seconds, value]. */
+  #wind(group, clock, { note, level, pan, seed }) {
+    const last = level.at(-1)[0];
+    if (last <= clock.from) return;
+    const source = this.context.createBufferSource();
+    source.buffer = this.#air;
+    source.loop = true;
+    const band = this.#filter('bandpass', note[0][1], TONE.breath.q);
+    const gain = this.#gain(0);
+    const place = this.#panner(0);
+    this.#follow(band.frequency, note, clock);
+    this.#follow(gain.gain, level, clock);
+    this.#follow(place.pan, pan, clock);
+    chain(source, band, gain, place, group.out);
+    this.#play(group, source, clock.when(level[0][0]), clock.when(last), hash(seed, 41) * this.#air.duration);
+  }
+
+  /** The first star: the note of the opening's point. */
+  #lightStar(start, strength) {
+    const { note, bell, gain, tail } = TONE.training.star;
+    this.#leaveCourses(start, TONE.training.room.stop);
+    const group = this.#group(this.#tunes, start, mix(0.5, 1, strength));
+    this.#sample(group, this.#touch, start, note / 4, bell, group.out);
+    this.#tone(group, note, { start, attack: 0.05, gain, tail, destination: group.out });
   }
 
   /** One position flies in, from the boards to the network. */
@@ -1434,6 +1583,7 @@ export class Sound {
   #chordAt(start, progress, strength) {
     const { noise, cents, gain, breath, attack, tail, melt } = TONE.training.step;
     const n = this.#count.step++;
+    this.#leaveCourses(start, TONE.training.room.stop);
     this.#steps = this.#makeRoom(this.#steps, start, melt, 0, 3);
     const group = this.#group(this.#steps, start, mix(0.5, 1, strength));
     const wrong = (1 - progress) ** 1.3;
@@ -1454,6 +1604,7 @@ export class Sound {
   /** Clusters part: one note becomes two that draw away from each other. */
   #part(start, length, strength) {
     const { parts, gain, pan, tail } = TONE.training.order;
+    this.#leaveCourses(start, TONE.training.room.stop);
     this.#tunes = this.#makeRoom(this.#tunes, start, 0.8, 0.5, 3);
     const group = this.#group(this.#tunes, start, mix(0.5, 1, strength));
     const clock = { from: 0, when: (seconds) => start + seconds };
@@ -1471,6 +1622,7 @@ export class Sound {
   /** Trained: the network's own chord, on firm ground. */
   #settleTraining(start, strength) {
     const { gain, glass, tail } = TONE.training.end;
+    this.#leaveCourses(start, TONE.training.room.stop);
     this.#steps = this.#makeRoom(this.#steps, start, 0.8, 0, Infinity);
     this.#tunes = this.#makeRoom(this.#tunes, start, 0.8, 0, Infinity);
     const group = this.#group(this.#tunes, start, mix(0.6, 1, strength));

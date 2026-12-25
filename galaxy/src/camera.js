@@ -7,7 +7,7 @@ import { OPENING } from './opening.js';
 import { BOARD, LOBE, RING1, RING2, SCORE, halfOf, inHalf, squarePosition } from './scene.js';
 
 const NEAR = 0.05;
-const FAR = 200;
+const FAR = 4000; // the scene Training looks at all its games from so far away
 const WIDE = 16 / 9;
 const DEG = Math.PI / 180;
 
@@ -350,6 +350,8 @@ export class Director {
 
   constructor() {
     this.mode = 'drift';
+    this.nearest = 1.6; // so close and so far the visitor can go
+    this.farthest = 60;
     this.still = false; // for people who asked for less motion: no drifting, no breathing, no way back by itself
   }
 
@@ -406,7 +408,7 @@ export class Director {
   /** A turn of the wheel, in pixels; positive goes away. */
   zoom(d) {
     const { goal } = this.#hand();
-    goal[LOG_DISTANCE] = clamp(goal[LOG_DISTANCE] + d * ZOOM, Math.log(1.6), Math.log(60));
+    goal[LOG_DISTANCE] = clamp(goal[LOG_DISTANCE] + d * ZOOM, Math.log(this.nearest), Math.log(this.farthest));
   }
 
   update(time) {

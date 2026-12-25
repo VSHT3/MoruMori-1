@@ -1,26 +1,17 @@
-// Many games at once: thin sheets of light in a deep lattice left of the
-// network, on which every piece is one point. Each position that is played
-// sends a spark straight into the network.
+// The first games of the disc (field.js), near enough to be read: thin sheets of
+// light on which every piece is one point. Each position that is played sends a
+// spark straight into the middle. From afar a sheet is the disc's point again.
 //
 // Everything is worked out from `clock` (seconds of play), `count`, `rate` and
 // `light`. One sheet at a time can become a real board, see `near`.
 
 import { Position } from '../chess.js';
-import { BOARD, LOBE, inHalf } from '../scene.js';
+import { BOARD } from '../scene.js';
 import { BoardPass } from './board.js';
+import { FACING, HANDOVER, SHEET, SHEETS, placeOf } from './field.js';
 import { clamp01, hash, program, smoothstep } from './util.js';
 
 const LOOK = {
-  // The lattice, in scene units: where the first sheet stands, the steps to its
-  // neighbours and how many there are, from the slowest to the quickest: one
-  // layer after another, in each one row after another. Angles in degrees.
-  size: 1.75,
-  first: [-6.5, -2.95, 2.6],
-  steps: [[-2.45, 0.12, -2.55], [0, 2.0, 0]],
-  numbers: [12, 4],
-  yaw: 14, // how far the sheets turn to the right, towards the network
-  lean: 0, // and back
-
   // seconds
   pace: [0.62, 1.15], // from move to move, the quickest and the slowest board
   uneven: 0.35, // how irregular the moves come, in parts of that
@@ -52,21 +43,22 @@ const LOOK = {
   // From the nearest sheet to the farthest.
   depth: { light: [1.15, 0.3], blue: 0.5 },
 
-  // The current.
-  speed: 2.6, // units per second of the sparks of board 0; from afar they fly faster
+  // The sparks: so many seconds to the middle, slow at first and ever faster.
+  flight: 4.6,
+  haste: 1.5, // per second
+  lost: [2, 3.2], // seconds after which they are lost in the dark
   followers: 5, // sparks that follow each played position at full rate
-  tail: [0.32, 0.7], // of a follower, of a played position
+  tail: [0.07, 0.13], // seconds, of a follower, of a played position
 
   real: 5.2, // from so many half widths away a real board is watched
   below: 46, // degrees below its normal
   others: 0.25, // light of all other sheets meanwhile
-  close: [1.2, 4], // sheets nearer than this to the eye fade
+  close: [0.12, 0.45], // sheets nearer than this to the eye fade
 };
 
-const BOARDS = LOOK.numbers.reduce((a, b) => a * b, 1);
-const STRANDS = 8;
+const BOARDS = SHEETS;
 const PAWN = 0, KNIGHT = 1, BISHOP = 2, ROOK = 3, QUEEN = 4, KING = 5;
-const SQUARE = LOOK.size / 8;
+const SQUARE = SHEET / 8;
 const POINT_FLOATS = 8;
 const LINE_FLOATS = 12;
 const POINTS = BOARDS * 40;
@@ -75,56 +67,22 @@ const PICTURE = 1440;
 const SPARK = [0.42, 0.88, 1.0];
 
 const mix = (a, b, k) => a + (b - a) * k;
+/** How far a spark is on its way, 0..1 and beyond, so many seconds after it left. */
+const wayAt = (age) => Math.expm1(LOOK.haste * age) / Math.expm1(LOOK.haste * LOOK.flight);
 const glideEase = (k) => 0.5 - 0.5 * Math.cos(Math.PI * k);
 
 // ---- The formation ----
 
 const radians = (degrees) => (degrees * Math.PI) / 180;
-/** The same for all sheets: along the files' order, from White's side to Black's, and towards the viewer. */
-const RIGHT = [Math.cos(radians(LOOK.yaw)), 0, -Math.sin(radians(LOOK.yaw))];
-const NORMAL = [
-  Math.sin(radians(LOOK.yaw)) * Math.cos(radians(LOOK.lean)),
-  Math.sin(radians(LOOK.lean)),
-  Math.cos(radians(LOOK.yaw)) * Math.cos(radians(LOOK.lean)),
-];
-const UP = [
-  NORMAL[1] * RIGHT[2] - NORMAL[2] * RIGHT[1],
-  NORMAL[2] * RIGHT[0] - NORMAL[0] * RIGHT[2],
-  NORMAL[0] * RIGHT[1] - NORMAL[1] * RIGHT[0],
-];
-
+const MIDDLE = [3, 0, 0]; // where all light falls
+const { right: RIGHT, up: UP, normal: NORMAL } = FACING;
 /** The middle of every sheet, in the order in which they appear. */
-const CENTRES = Array.from({ length: BOARDS }, (_, b) => {
-  const at = [...LOOK.first];
-  let left = b;
-  for (let i = LOOK.steps.length - 1; i >= 0; i--) {
-    const n = left % LOOK.numbers[i];
-    left = Math.floor(left / LOOK.numbers[i]);
-    for (let k = 0; k < 3; k++) at[k] += n * LOOK.steps[i][k];
-  }
-  return at;
-});
+const CENTRES = Array.from({ length: BOARDS }, (_, b) => placeOf(b));
 
 /** The corners of all sheets, four each, to frame them by. */
 export const SWARM_OUTLINE = CENTRES.flatMap((centre) =>
-  [-0.5, 0.5].flatMap((x) => [-0.5, 0.5].map((y) => centre.map((c, k) => c + LOOK.size * (RIGHT[k] * x + UP[k] * y)))),
+  [-0.5, 0.5].flatMap((x) => [-0.5, 0.5].map((y) => centre.map((c, k) => c + SHEET * (RIGHT[k] * x + UP[k] * y)))),
 );
-
-/** The strand of every sheet: the higher it stands, the higher its sparks arrive. */
-const STRAND = (() => {
-  const row = CENTRES.map((_, b) => b).sort((a, b) => CENTRES[a][1] - CENTRES[b][1] || a - b);
-  const strands = new Uint8Array(BOARDS);
-  row.forEach((b, i) => (strands[b] = Math.floor((i * STRANDS) / BOARDS)));
-  return strands;
-})();
-
-/** Where a strand enters the network unless the caller says otherwise: on the near side of White's half (0-3) or Black's. */
-function entrance(k) {
-  const half = STRANDS / 2;
-  const up = -1.5 + (4.1 * (k % half)) / (half - 1);
-  const [length, height] = LOBE.radius;
-  return inHalf(k < half ? 1 : -1, -0.82 * length * Math.sqrt(1 - (up / height) ** 2), up, 0);
-}
 
 /** How much of board b is there. The first one takes its time, the later ones overlap ever more. */
 function shownOf(b, count) {
@@ -354,11 +312,8 @@ export class SwarmPass {
   #pace = Float32Array.from({ length: BOARDS }, (_, b) => (b ? mix(...LOOK.pace, hash(b, 11)) : 0.95));
   #state = { game: 0, number: 0, start: 0, ply: 0, since: 0, after: 0, local: 0, oldGame: -1, oldPly: 0 };
 
-  #targets = new Float32Array(3 * STRANDS);
-  #ways = new Float32Array(BOARDS); // from the middle of a sheet to its target
-  #arrivals = new Float32Array(STRANDS);
   #depths = new Float32Array(BOARDS);
-  #place = { centre: [0, 0, 0], normal: [0, 0, 0], up: [0, 0, 0], eye: [0, 0, 0], half: LOOK.size / 2, game: 0, ply: 0, over: false, shown: 0 };
+  #place = { centre: [0, 0, 0], normal: [0, 0, 0], up: [0, 0, 0], eye: [0, 0, 0], half: SHEET / 2, game: 0, ply: 0, over: false, shown: 0 };
   #at = [0, 0, 0];
   #tint = [0, 0, 0]; // colours of the board being worked out
   #whites = [0, 0, 0];
@@ -378,7 +333,6 @@ export class SwarmPass {
     this.light = 1;
     /** From this second of the clock on no board begins another game. */
     this.until = Infinity;
-    this.strands = STRANDS;
 
     this.#programs = {
       sheet: program(gl, SHEET_VS, SHEET_FS),
@@ -388,7 +342,6 @@ export class SwarmPass {
     this.#sheets = this.#list(BOARDS, 12, 1);
     this.#points = this.#list(POINTS, POINT_FLOATS, 0);
     this.#lines = this.#list(LINES, LINE_FLOATS, 1);
-    this.target = entrance;
 
     const self = this;
     /** For the picture: { pass, light }, `light` as in Galaxy.addPass. */
@@ -478,7 +431,7 @@ export class SwarmPass {
    */
   boardAt(i) {
     const out = this.#place;
-    const away = (LOOK.real * LOOK.size) / 2, below = radians(LOOK.below);
+    const away = (LOOK.real * SHEET) / 2, below = radians(LOOK.below);
     for (let k = 0; k < 3; k++) {
       out.centre[k] = CENTRES[i][k];
       out.normal[k] = NORMAL[k];
@@ -511,7 +464,7 @@ export class SwarmPass {
         x += d * RIGHT[k];
         y += d * UP[k];
       }
-      if (Math.max(Math.abs(x), Math.abs(y)) > LOOK.size / 2) continue;
+      if (Math.max(Math.abs(x), Math.abs(y)) > SHEET / 2) continue;
       least = t;
       found = b;
     }
@@ -539,16 +492,7 @@ export class SwarmPass {
 
   /** Seconds the sparks of board 0 fly. */
   get flight() {
-    return this.#ways[0] / LOOK.speed;
-  }
-
-  /** (k) => [x, y, z]: where strand k ends, for all `strands` of them, read at once. */
-  set target(f) {
-    for (let k = 0; k < STRANDS; k++) this.#targets.set(f(k), 3 * k);
-    for (let b = 0; b < BOARDS; b++) {
-      const o = 3 * STRAND[b], [x, y, z] = CENTRES[b];
-      this.#ways[b] = Math.hypot(this.#targets[o] - x, this.#targets[o + 1] - y, this.#targets[o + 2] - z);
-    }
+    return LOOK.flight;
   }
 
   /** Which game a board plays as number n of its list. */
@@ -616,7 +560,6 @@ export class SwarmPass {
 
   #update(frame) {
     this.#sheets.count = this.#points.count = this.#lines.count = 0;
-    this.#arrivals.fill(0);
     const { viewProj: m } = frame;
     let nearest = Infinity, farthest = -Infinity;
     for (let b = 0; b < BOARDS; b++) {
@@ -629,19 +572,13 @@ export class SwarmPass {
     const { light, blue } = LOOK.depth;
     const near = this.#near;
     const others = near.board < 0 ? 1 : mix(1, LOOK.others, smoothstep(0, 1, near.amount));
+    const wide = (0.5 * frame.proj[5] * PICTURE) * SHEET;
     for (let b = 0; b < BOARDS; b++) {
       const here = shownOf(b, this.count);
       if (here <= 0) continue;
       const depth = clamp01((this.#depths[b] - Math.max(nearest, 1)) / Math.max(1, farthest - nearest));
-      const own = b === near.board ? 1 : others * smoothstep(...LOOK.close, this.#depths[b]);
+      const own = smoothstep(...HANDOVER, wide / Math.max(this.#depths[b], 0.05)) * (b === near.board ? 1 : others * smoothstep(...LOOK.close, this.#depths[b]));
       if (own > 0) this.#play(b, here, gain * own * light[0] * (light[1] / light[0]) ** depth, blue * depth);
-    }
-    for (let k = 0; k < STRANDS; k++) {
-      const flare = this.#arrivals[k];
-      if (flare < 0.01) continue;
-      const o = 3 * k, light = 1.7 * Math.tanh(0.8 * flare);
-      for (let i = 0; i < 3; i++) this.#at[i] = this.#targets[o + i];
-      this.#put(this.#points, this.#at, 0.045, 0.6 * light, 0.95 * light, light, 0);
     }
     for (const list of [this.#sheets, this.#points, this.#lines]) this.#send(list);
   }
@@ -833,34 +770,30 @@ export class SwarmPass {
   /** The sparks of a board that are still on their way. Each played position sends one; the faster it goes, the more follow it. */
   #emit(b, { game, start, ply }, light) {
     const { rate, clock } = this;
-    const main = Math.sqrt(light * this.light) * smoothstep(0, 0.06, rate);
-    if (main <= 0) return;
+    const main = Math.sqrt(light * this.light), flowing = smoothstep(0, 0.06, rate);
     const { first, moves } = this.#games;
-    const { followers } = LOOK;
-    const strand = STRAND[b], goal = this.#at;
+    const { followers, flight, lost } = LOOK;
     const pace = this.#pace[b];
-    // From afar they fly faster, so that all arrive in good time.
-    const speed = LOOK.speed * Math.sqrt(this.#ways[b] / this.#ways[0]);
-    const flight = this.#ways[b] / speed;
     for (let k = ply; k > 0; k--) {
       const left = this.#lands(b, start, k);
-      if (clock - left > flight + pace + 0.6) break;
+      if (clock - left > flight + pace) break;
+      // The very first one flies in any case.
+      const own = b === 0 && left === this.firstSpark ? 1 : flowing;
+      if (own <= 0) continue;
       const next = this.#lands(b, start, k + 1) - left;
-      this.#on(b, file(moves[FACTS * (first[game] + k) + 1]), rank(moves[FACTS * (first[game] + k) + 1]));
+      const to = moves[FACTS * (first[game] + k) + 1];
+      this.#on(b, file(to), rank(to));
       const [x, y, z] = this.#at;
-      for (let i = 0; i < 3; i++) goal[i] = this.#targets[3 * strand + i];
       for (let i = 0; i <= followers; i++) {
         // Those halfway between two come first, so that they thicken evenly.
         const turn = i === 3 ? 0 : i % 2 ? 1 : 2;
-        const strength = i ? smoothstep(0.16 + 0.24 * turn, 0.46 + 0.24 * turn, rate) : 1;
+        const strength = i ? smoothstep(0.16 + 0.24 * turn, 0.46 + 0.24 * turn, rate) : own;
         if (strength <= 0) continue;
         const age = clock - left - (next * (i + (i ? 0.7 * (hash(b * 64 + i, k) - 0.5) : 0))) / (followers + 1);
-        if (age <= 0) continue;
-        const head = age / flight;
-        const tail = head - (i ? LOOK.tail[0] * (0.6 + 0.8 * hash(i, k + b)) : LOOK.tail[1]) / this.#ways[b];
-        if (head > 1) this.#arrivals[strand] += (i ? 0.25 : 1) * strength * main * Math.exp((-(head - 1) * flight) / 0.09);
-        if (tail >= 1) continue;
-        this.#line(x, y, z, Math.max(0, tail), goal, Math.min(1, head), SPARK, main * strength * (i ? 0.6 : 1.7), i ? 0.9 : 1.25);
+        if (age <= 0 || age >= flight) continue;
+        const tail = wayAt(Math.max(0, age - (i ? LOOK.tail[0] * (0.6 + 0.8 * hash(i, k + b)) : LOOK.tail[1])));
+        const seen = main * strength * (1 - smoothstep(...lost, age));
+        this.#line(x, y, z, tail, MIDDLE, wayAt(age), SPARK, seen * (i ? 0.6 : 1.7), i ? 0.9 : 1.25);
       }
     }
   }

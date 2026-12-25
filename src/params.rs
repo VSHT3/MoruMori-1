@@ -344,6 +344,21 @@ params! {
     // Less time after the reply that our line expected, more after another:
     // the hash table knows the one position and not the other.
     f_k_foreseen = 0, 0, 1;
+
+    // A second set, from where a doubling of time won points in our own games
+    // and from the searches logged for the stopping rule.
+    // 30% less time with 31 or 32 men and 15% less with 27 to 30: a second
+    // there buys a third of what it buys around the thirtieth move.
+    f_k_early = 0, 0, 1;
+    // 20% more time with 19 to 22 men and 40% more with 18 or fewer: today's
+    // rule asks for little there and leaves a sixth of the clock unused.
+    f_k_fewer = 0, 0, 1;
+    // A quarter less time for a move that has led since the first tenth of the
+    // search, a tenth more for a younger one. (That a move which stands
+    // needs less time is in common use, mostly as a count of iterations.)
+    f_k_lead = 0, 0, 1;
+    // The best move's share of the nodes counts more steeply.
+    f_k_steep = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

@@ -2173,6 +2173,20 @@ impl Worker {
                         _ => 0.4,
                     };
                 }
+                if f_k_early() != 0 {
+                    share *= match men {
+                        31.. => 0.7,
+                        27..=30 => 0.85,
+                        _ => 1.0,
+                    };
+                }
+                if f_k_fewer() != 0 {
+                    share *= match men {
+                        23.. => 1.0,
+                        19..=22 => 1.2,
+                        _ => 1.4,
+                    };
+                }
                 if f_k_foreseen() != 0 && self.awaited != 0 {
                     share *= if self.awaited == pos.hash { 0.93 } else { 1.2 };
                 }
@@ -2223,6 +2237,8 @@ impl Worker {
         let mut expected = [0f64; TRAVEL];
         // Nodes after the last iterations, the latest first (`f_k_nearest`).
         let mut ends = [0u64; 3];
+        // Nodes when the best move took the lead (`f_k_lead`).
+        let mut led_from = 0;
         // The first move of the last line printed.
         let mut printed = Move::NONE;
 
@@ -2278,6 +2294,7 @@ impl Worker {
                 } else {
                     stability = 0;
                     prev_best = result.best;
+                    led_from = self.nodes;
                 }
                 if managed {
                     let nodes = self.nodes.max(1) as f64;
@@ -2300,6 +2317,13 @@ impl Worker {
                         * (hi - lo).max(3.0).sqrt();
                     if f_k_worth() != 0 && !(80.0..=920.0).contains(&now) {
                         scale *= 0.5;
+                    }
+                    if f_k_lead() != 0 {
+                        scale *= if led_from * 10 <= self.nodes { 0.75 } else { 1.1 };
+                    }
+                    if f_k_steep() != 0 {
+                        // 0.45 is the usual distance of the share from its zero point.
+                        scale *= 1.1 * ((tm_share() as f64 / 100.0 - frac) / 0.45).powf(0.4);
                     }
                     if f_k_rival() != 0 {
                         let other = legal.as_slice().iter().filter(|&&m| m != result.best);

@@ -632,12 +632,19 @@ impl Accumulators {
     /// about a sister of the capture that crossed it. So its accumulators are
     /// looked for `SEEK` plies further up, and if there are none, rebuilt
     /// `BUILD` plies above the border, where the sisters find them.
+    ///
+    /// A `guest`, the network of the other side of a border, is asked here and
+    /// there, so it finds its accumulators in the same way.
     #[inline(always)]
-    fn computed_from(&mut self, net: &Part, pos: &Position, ply: usize, persp: usize) -> usize {
+    fn computed_from(&mut self, net: &Part, pos: &Position, ply: usize, persp: usize, guest: bool) -> usize {
         const SEEK: usize = 12;
         const BUILD: usize = 8;
+        const GUEST: usize = 2;
         let own = 2 * self.part + persp;
         let (mut j, mut least, mut build) = (ply, 0, 0);
+        if guest {
+            (least, build) = (ply.saturating_sub(SEEK), ply.saturating_sub(GUEST));
+        }
         loop {
             let e = &self.stack[j];
             if e.computed[own] {
@@ -684,11 +691,24 @@ impl Accumulators {
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
+        self.ask(net, pos, ply, Network::part(pos.occ().count_ones()), false)
+    }
+
+    /// What the network on the other side of a border near by says of the
+    /// same position.
+    #[inline(never)]
+    pub fn second_opinion(&mut self, net: &Network, pos: &Position, ply: usize) -> Option<i32> {
+        let part = Network::neighbour(pos.occ().count_ones())?;
+        Some(self.ask(net, pos, ply, part, true))
+    }
+
+    #[inline(always)]
+    fn ask(&mut self, net: &Network, pos: &Position, ply: usize, part: usize, guest: bool) -> i32 {
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
-        self.part = Network::part(pos.occ().count_ones());
+        self.part = part;
         let net = &net.parts[self.part];
         let mut l1 = sparse::Input::new();
-        let from = [WHITE, BLACK].map(|persp| self.computed_from(net, pos, ply, persp));
+        let from = [WHITE, BLACK].map(|persp| self.computed_from(net, pos, ply, persp, guest));
         if from[0] == from[1] && from[0] < ply {
             count!(VIEWS, 2);
             for i in from[0] + 1..ply {
@@ -785,6 +805,8 @@ mod tests {
         let mut rng = Rng(4242);
         let mut acc = Accumulators::new();
         let (mut checked, mut specials, mut mirrors, mut buckets) = (0, 0, 0, 0);
+        // The other network asked about a board near the border.
+        let mut guests = 0;
         // Pawn-pair changes recorded (pawn-pair builds).
         #[cfg_attr(not(pawn_pairs), allow(unused_mut))]
         let mut pairs = 0usize;
@@ -834,11 +856,24 @@ mod tests {
                     }
                     checked += 1;
                 }
+                if rng.next() % 5 == 0 {
+                    let men = pos.occ().count_ones();
+                    let said = acc.second_opinion(&net, &pos, ply);
+                    assert_eq!(said, super::super::second_fresh(&net, &pos), "{}", pos.fen());
+                    assert_eq!(said.is_some(), BORDERS.iter().any(|&b| men + 2 >= b && men < b + 2), "{men} men");
+                    if said.is_some() {
+                        // Of two networks it is the other one that was asked.
+                        let other = (Network::part(men) == 0) as usize;
+                        assert!(PARTS != 2 || acc.vals(ply, WHITE).unwrap()[..] == scratch(&net.parts[other], &pos, WHITE)[..]);
+                        guests += 1;
+                    }
+                }
             }
         }
         eprintln!("{checked} checks, {specials} castling/en passant/promotions, {mirrors} mirror changes, {buckets} bucket changes, {pairs} pawn-pair changes");
         assert!(checked > 40_000 && specials > 1_000 && mirrors > 2_000 && buckets > 2_000, "{checked} {specials} {mirrors} {buckets}");
         assert!(cfg!(not(pawn_pairs)) || pairs > 50_000, "{pairs}");
+        assert!(PARTS == 1 || guests > 500, "{guests}");
     }
 
     /// The layers that answer are those for the number of men: the first for

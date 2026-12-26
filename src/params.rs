@@ -167,6 +167,12 @@ params! {
     // number), and what a score is worth by men goes without steps.
     f_n2_even = 0, 0, 1;
     n2_size = 968, 850, 1100, 12.0;
+    // Up to two men from the border a position whose evaluation lies within
+    // `n2_near` of the window gets the mean of both networks: at the nodes of
+    // the main search, and in quiescence.
+    f_n2_node = 0, 0, 1;
+    f_n2_leaf = 0, 0, 1;
+    n2_near = 24, 0, 100, 4.0;
 
     // Fifty-move counter: the evaluation loses w / 2048 of itself by move fifty.
     fade = 513, 0, 2048, 90.0;

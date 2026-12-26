@@ -1289,6 +1289,27 @@ impl Worker {
         }
     }
 
+    /// The evaluation `raw` of `pos` (the position at `ply`), just made, or
+    /// the mean with what the network on the other side of the border says, if
+    /// that is near and so is the window: there a few centipawns decide, and
+    /// two judges err less than one. Farther off the second hardly ever turns
+    /// a decision.
+    #[inline(always)]
+    fn both(&mut self, pos: &Position, ply: usize, raw: i32, alpha: i32, beta: i32) -> i32 {
+        let own = self.adjusted(pos, raw, self.correction(pos, ply));
+        if own <= alpha - n2_near() || own >= beta + n2_near() {
+            return raw;
+        }
+        let Some(net) = self.net else { return raw };
+        match self.nnue.second_opinion(net, pos, ply) {
+            Some(value) => {
+                let other = worth(pos, value, !nnue::by_the_last(pos.occ().count_ones()));
+                (raw + other) / 2
+            }
+            None => raw,
+        }
+    }
+
     #[inline(always)]
     fn lookup(&self, pos: &Position, ply: usize) -> Lookup {
         Lookup {
@@ -1550,12 +1571,15 @@ impl Worker {
     /// holds on it. The raw evaluation stays in the table for the search of
     /// that position to find.
     #[inline(always)]
-    fn evaluate_after(&mut self, next: &Position, ply: usize) -> (i32, Option<TTEntry>) {
+    fn evaluate_after(&mut self, next: &Position, ply: usize, alpha: i32) -> (i32, Option<TTEntry>) {
         let entry = self.probe(next, ply + 1);
         let raw = match entry {
             Some(e) if e.eval != NO_SCORE => e.eval,
             _ => {
-                let raw = self.evaluate(next, ply + 1);
+                let mut raw = self.evaluate(next, ply + 1);
+                if f_n2_node() != 0 {
+                    raw = self.both(next, ply + 1, raw, -alpha - 1, -alpha);
+                }
                 self.sh.tt.store(next.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, false, ply + 1);
                 raw
             }
@@ -1683,6 +1707,10 @@ impl Worker {
         } else {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
+                _ if f_n2_leaf() != 0 => {
+                    let raw = self.evaluate(pos, ply);
+                    self.both(pos, ply, raw, alpha, beta)
+                }
                 _ => self.evaluate(pos, ply),
             };
             let correction = self.correction(pos, ply);
@@ -1968,7 +1996,10 @@ impl Worker {
             raw_eval = match entry {
                 Some(e) if e.eval != NO_SCORE => e.eval,
                 _ => {
-                    let raw = self.evaluate(pos, ply);
+                    let mut raw = self.evaluate(pos, ply);
+                    if f_n2_node() != 0 {
+                        raw = self.both(pos, ply, raw, alpha, beta);
+                    }
                     // Keep it at once: a node cut before its end and visited
                     // again then skips the network.
                     self.sh.tt.store(pos.table_key(), Move::NONE, NO_SCORE, raw, 0, BOUND_NONE, former_pv, ply);
@@ -2459,7 +2490,7 @@ impl Worker {
                 if !in_check && !next.in_check() {
                     // The evaluation of the position after the move: the
                     // child needs it anyway, so it is only asked for early.
-                    let (after, child) = self.evaluate_after(&next, ply);
+                    let (after, child) = self.evaluate_after(&next, ply, alpha);
                     if alpha.abs() < MATE_IN_MAX {
                         stands = after;
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
@@ -3680,6 +3711,35 @@ mod slow_tests {
         }
         let (above, below) = (even(22, 10_400, true), even(21, 10_000, false));
         assert!((above - below).abs() < 200, "{below} {above}");
+    }
+
+    /// Within `n2_near` of the window the evaluation is the mean of both
+    /// networks, farther off, or far from the border, that of its own.
+    #[cfg(threats)]
+    #[test]
+    fn near_the_window_both_networks_are_asked() {
+        deep(|| {
+            let net: &'static Network = Box::leak(nnue::random_network(4321));
+            nnue::TEST_NETWORK.set(Some(net));
+            let mut asked = 0;
+            for pos in games(4000, 6).iter().filter(|p| !p.in_check()).step_by(7) {
+                let mut w = Worker::new(0, Shared::new(1, 1));
+                w.nnue.reset(net, pos);
+                let raw = w.evaluate(pos, 0);
+                let own = w.adjusted(pos, raw, w.correction(pos, 0));
+                let men = pos.occ().count_ones();
+                for off in [-n2_near() - 1, 1 - n2_near(), 0, n2_near() - 1, n2_near()] {
+                    let beta = own - off;
+                    let said = w.both(pos, 0, raw, beta - 1, beta);
+                    let near = off > -n2_near() - 1 && off < n2_near();
+                    let two = nnue::second_fresh(net, pos).filter(|_| near);
+                    let mean = two.map(|value| (raw + worth(pos, value, !nnue::by_the_last(men))) / 2);
+                    assert_eq!(said, mean.unwrap_or(raw), "{men} men, {off} above beta");
+                    asked += mean.is_some() as i32;
+                }
+            }
+            assert!(asked > 100, "{asked}");
+        });
     }
 
     /// With the counter near its end a score from the hash table says nothing:

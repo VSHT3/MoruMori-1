@@ -109,6 +109,16 @@ impl Network {
         }
         part
     }
+
+    /// The part on the other side of a border near by. Each was taught on
+    /// boards up to two men beyond its own (20 to 32 men, 2 to 23).
+    #[cfg(threats)]
+    fn neighbour(men: u32) -> Option<usize> {
+        const REACH: u32 = 2;
+        let near = |&i: &usize| men + REACH >= BORDERS[i] && men < BORDERS[i] + REACH;
+        // Below the border `i` the part `i` answers, above it the next.
+        (0..BORDERS.len()).find(near).map(|i| i + (men < BORDERS[i]) as usize)
+    }
 }
 
 #[cfg(not(sparse_net))]
@@ -1215,11 +1225,27 @@ pub fn by_the_last(men: u32) -> bool {
     PARTS > 1 && Network::part(men) == PARTS - 1
 }
 
+/// Only the threat build has a second network to ask.
+#[cfg(not(threats))]
+impl Accumulators {
+    pub fn second_opinion(&mut self, _: &Network, _: &Position, _: usize) -> Option<i32> {
+        None
+    }
+}
+
 /// Evaluate a position on its own, without any search state.
 pub fn evaluate_fresh(net: &Network, pos: &Position) -> i32 {
     let mut acc = Accumulators::new();
     acc.reset(net, pos);
     acc.evaluate(net, pos, 0)
+}
+
+/// The second opinion on a position on its own.
+#[cfg(all(test, threats))]
+pub fn second_fresh(net: &Network, pos: &Position) -> Option<i32> {
+    let mut acc = Accumulators::new();
+    acc.reset(net, pos);
+    acc.second_opinion(net, pos, 0)
 }
 
 /// A network of small random weights, for testing the bookkeeping.

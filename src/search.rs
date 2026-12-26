@@ -631,9 +631,11 @@ const EVASION: [i32; 5] = [20, 90, 155, 140, 150];
 /// `f_u4_capture_reply`: the weights of the captures' own table and of what they did as
 /// answers to the last move and to the one before, in 1/128.
 const CAPTURE_REPLY: [i32; 3] = [40, 72, 40];
-/// `f_u4_swing_reply`: the middling swing of the evaluation after a quiet move
-/// (counted in our own games: 54 to 69).
-const SWING_LEVEL: i32 = 60;
+/// `f_u4_swing_reply`: the swing, in centipawns, from which its lessons add up to
+/// nothing. Our count: 36 million swings after quiet moves in 39 stretches of our own
+/// games, 200,000 nodes a move: 68 in one half, 65 in the other. (At 300,000 and
+/// 1,000,000 nodes five shorter stretches gave 50 to 84.)
+const SWING_MIDDLE: i32 = 66;
 /// Where `Worker::deep_level` begins.
 const DEEP_LEVEL: i32 = 2000;
 
@@ -2376,7 +2378,7 @@ impl Worker {
                 if f_u4_swing_reply() != 0 {
                     let row = self.cont_rows(ply - 1)[0];
                     if row != CONT_NONE * 768 {
-                        let bonus = (hist_swing() * (SWING_LEVEL - swing)).clamp(-swing_most(), swing_most());
+                        let bonus = (hist_swing() * (SWING_MIDDLE - swing)).clamp(-swing_most(), swing_most());
                         let slot = row + pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
                         hint(&mut self.hist.cont[slot], bonus, f_u4_last_word() != 0);
                     }
@@ -2467,7 +2469,8 @@ impl Worker {
                     improving
                         && depth <= 9
                         && lead >= 0
-                        && [2, 4].iter().any(|back| self.stack[s - back].static_eval != NO_SCORE)
+                        // (With `f_y4_trend_two` nobody looks four plies back.)
+                        && [2, 4][..2 - f_y4_trend_two() as usize].iter().any(|back| self.stack[s - back].static_eval != NO_SCORE)
                         && (f_c4_near_line() != 0 && ply <= 6 && previous.former_pv && trend > 50
                             || f_c4_late_rising() != 0 && previous.number >= 8 && Danger::new(pos).threatened == 0)
                 };

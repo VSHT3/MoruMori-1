@@ -137,7 +137,6 @@ tables under 0.3.2 are still the newest of that kind.
   still castle. Engine and trainer can now tell them. In short trainings that won 5.8 +/-
   4.9 Elo (4,000 games at 10+0.1, node clock), but no network has had a full training
   with it, so the three of this version do not know it yet. TODO(castling-network)
-- **Clock, the last 20 moves of a period:** TODO(clock-period)
 - Networks: `pp1024g8g-many`, `pp1024g8g-fewq` and `pp1024g8g-fewn` in one file, trained on
   5.89B positions of our own games.
   SHA-256 ba8992a124b728a4ea950027a10b2d78689892f5ed3bfd1d082e7172d0f70ca7.

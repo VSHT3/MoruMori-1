@@ -1904,7 +1904,10 @@ impl Worker {
         // the evaluations before it, and `eval` is the best estimate once the
         // hash score is taken into account.
         let estimate = |own: i32| {
-            let sharp = entry.map_or(own, |e| e.sharpen(own));
+            // (Not by a score that quiescence got by standing pat: that is the
+            // evaluation once more, as another path leaned it.)
+            let pat = entry.is_some_and(|e| e.depth == 0 && e.bound == BOUND_LOWER && e.mv.is_none());
+            let sharp = if pat { own } else { entry.map_or(own, |e| e.sharpen(own)) };
             // A score that only quiescence stands behind moves the estimate
             // part of the way: it saw captures alone.
             let half = sharp.abs() < MATE_IN_MAX && entry.is_some_and(|e| e.depth == 0);
@@ -3266,6 +3269,26 @@ mod tests {
 #[cfg(test)]
 mod count_tests {
     use super::*;
+
+    /// Standing pat in quiescence is the evaluation's word, and no second one
+    /// for it: a capture that beat beta there is.
+    #[test]
+    fn standing_pat_does_not_vouch_for_the_evaluation() {
+        crate::tests::init();
+        let pos = Position::from_fen("6k1/5ppp/8/8/8/3p4/4P1PP/6K1 w - - 0 1").unwrap();
+        let mut w = Worker::new(0, Shared::new(16, 1));
+        let raw = w.evaluate(&pos, 1);
+        let take = pos.parse_move("e2d3").unwrap();
+        let mut nodes = |mv: Move| {
+            w.sh.tt.clear();
+            w.sh.tt.store(pos.table_key(), mv, raw + 400, raw, 0, BOUND_LOWER, false, 1);
+            w.nodes = 0;
+            w.search(&pos, raw - 1, raw, 1, 1, true);
+            w.nodes
+        };
+        assert_eq!(nodes(take), 1);
+        assert!(nodes(Move::NONE) > 1);
+    }
 
     /// Nor is the second look answered by what a pass left in the hash table
     /// when the same position was searched less deep, as the check before this

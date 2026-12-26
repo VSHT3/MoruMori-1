@@ -2002,7 +2002,9 @@ marked *uncertain*.
   | the long stretch's end values | its start values, in the engine it was tuned in | 20+0.2 | +8.8 +/- 5.4 | 3,122, Ptnml [1, 266, 948, 345, 1] |
 
   The two at 20+0.2 were stopped by the hour, not by their score. Forecasts before the first game: +4 (-3 to
-  +11) for each of the three. **60+0.6: run 51933085699, 1,000 pairs, not read yet.**
+  +11) for each of the three. **60+0.6 on the
+  real clock, 1,000 pairs in parts on the fork, not read yet:** 51935890932 (300 pairs) and what follows it;
+  51933085699 was stopped unread to free its places.
 - **A trap found by the other side:** the nine tuned `se_*` together make the singular margin zero in 3.7% of the
   tests (0.5% before) and hide a mate. So the three that make the margin (`se_margin`, `se_former`,
   `se_trust`) keep the old values in the final set, and so does `null_told`; the other six are tuned.

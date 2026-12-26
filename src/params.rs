@@ -1840,6 +1840,30 @@ params! {
     // times as much. (Tuning by games had left all three where they are.)
     // (Like idea: Stockfish, Reckless, Coda.)
     f_g3_order_signs = 0, 0, 1;
+
+    // ----- Round four: which moves deserve more depth (`f_i4_*`, FourSing) -----
+    // With at most twelve plies left the test of the hash move against the others is asked
+    // too where the table's "at least" is four plies and more behind, if it is as deep as
+    // the look of the test, ...
+    f_i4_older_proof = 0, 0, 1;
+    // ... and if it is not.
+    f_i4_thin_proof = 0, 0, 1;
+    // The test already with three or four plies left, where the table promises beta.
+    f_i4_early_test = 0, 0, 1;
+    // The last ply of a line off the principal variation becomes two where the evaluation
+    // lies less than 25 above beta; once on a path.
+    f_i4_slim_lead = 0, 0, 1;
+    // Off the principal variation the first move of a node gets a ply more if it was not
+    // tested, for one or more of these reasons. With two to four plies left: the
+    // evaluation lies at most 50 below beta.
+    f_i4_close_call = 0, 0, 1;
+    // With three to eight: the move is a check that loses nothing.
+    f_i4_first_check = 0, 0, 1;
+    // With nine and more: two attacked pieces of ours have a single guard each.
+    f_i4_two_held = 0, 0, 1;
+    // From three on: it answers a check, there are two answers at most, and a cut is
+    // expected.
+    f_i4_two_answers = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

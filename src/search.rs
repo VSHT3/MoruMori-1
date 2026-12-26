@@ -17,7 +17,7 @@
 use crate::attacks::{between, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, piece_attacks, rook_attacks};
 use crate::eval;
 use crate::machine::Crew;
-use crate::menace::{ANSWERS, LEAVES, Menace, STRIKES, hangs, prey};
+use crate::menace::{ANSWERS, Hanging, LEAVES, Menace, STRIKES, hangs, prey};
 use crate::nnue::{self, Accumulators, Nearby, Network};
 use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
@@ -713,6 +713,9 @@ pub struct Worker {
     /// it expected a cut there (for rules `f_l3_*`, `f_g3_quiet_*` and `f_q4_*`).
     entered: usize,
     hoped: bool,
+    /// The same as one number where only `f_g3_quiet_two` asks: that ply, if the
+    /// search expected a cut there.
+    hoping: usize,
     /// A quiet move of quiescence is being confirmed (`f_l3_quiet_proof`).
     proving: bool,
     /// By position of the principal variation: its rivals there (`f_d3_rivals`).
@@ -946,10 +949,16 @@ fn heavy_hash(pos: &Position) -> u64 {
 /// Whether quiescence has to know what the search wanted of it, or the search what it said.
 #[inline(always)]
 fn handing_over() -> bool {
+    handing_much() || f_g3_quiet_two() != 0
+}
+
+/// Whether more has to be handed over than `f_g3_quiet_two` asks for.
+#[inline(always)]
+fn handing_much() -> bool {
     let quiets = f_l3_quiet() | f_l3_quiet_point() | f_l3_after_trade() | f_l3_narrow_capture();
     let trades = f_q4_trade_quiet() | f_q4_trade_check() | f_q4_trade_ply() | f_q4_check_hoped() | f_q4_pat_unhoped();
     let others = f_q4_evade_hoped() | f_q4_evade_own() | f_q4_old_no() | f_l3_near_doubt() | f_l3_expected();
-    quiets | trades | others | f_g3_quiet_null() | f_g3_quiet_two() != 0
+    quiets | trades | others | f_g3_quiet_null() != 0
 }
 
 /// Whether a rule leaves out or asks again single quiets, so that the list goes on: those
@@ -1037,14 +1046,14 @@ fn meets(pos: &Position, mv: Move, threat: Move) -> bool {
 /// pawns, by pawns or minor pieces, by those or rooks, and by anything; our
 /// pieces standing where something cheaper hits them; and, per piece type,
 /// the squares from which it would give check.
-struct Danger {
-    by_any: u64,
-    threatened: u64,
+pub struct Danger {
+    pub by_any: u64,
+    pub threatened: u64,
     /// Per piece type, the squares hit by something cheaper, where such a
     /// piece has something to lose (never for pawns and kings).
     /// (The maps have room for eight types, so that `score_quiets` can read
     /// each into two registers.)
-    cheaper: [u64; 8],
+    pub cheaper: [u64; 8],
     checks: [u64; 8],
     /// Per piece type, the squares from which it would attack a dearer piece
     /// and where nothing cheaper attacks it.
@@ -1052,7 +1061,7 @@ struct Danger {
 }
 
 impl Danger {
-    fn new(pos: &Position) -> Danger {
+    pub fn new(pos: &Position) -> Danger {
         let us = pos.stm;
         let them = us ^ 1;
         let occ = pos.occ();
@@ -1120,12 +1129,12 @@ impl Danger {
     /// A piece of type `pt` on `to` attacks a dearer one and nothing cheaper
     /// than itself attacks it there.
     #[inline(always)]
-    fn attacks_dearer(&self, pt: usize, to: usize) -> bool {
+    pub fn attacks_dearer(&self, pt: usize, to: usize) -> bool {
         self.attacks[pt] >> to & 1 != 0
     }
 
     #[inline(always)]
-    fn gives_check(&self, pt: usize, to: usize) -> bool {
+    pub fn gives_check(&self, pt: usize, to: usize) -> bool {
         self.checks[pt] >> to & 1 != 0
     }
 
@@ -1344,6 +1353,14 @@ fn minding() -> bool {
     f_h3_leaves() | f_h3_answers() | f_h3_strikes() | f_h3_out() | f_h3_in() | f_h3_count() | f_h3_blame() | f_h3_same_reply() != 0
 }
 
+/// Whether `f_h3_out` and `f_h3_answers` are the only ones of them, and moves are left
+/// out as soon as a rule says so: then the short questions of `Hanging` do.
+#[inline(always)]
+fn minding_little() -> bool {
+    let others = f_h3_leaves() | f_h3_strikes() | f_h3_in() | f_h3_count() | f_h3_blame() | f_h3_same_reply();
+    minding() && !glancing() && others | f_h3_capture() == 0
+}
+
 /// Not asked yet.
 const NO_DEED: u8 = u8::MAX;
 
@@ -1502,6 +1519,18 @@ impl Picker {
         }
         self.cur += 1;
         (self.list.get(self.cur - 1), key >> 8)
+    }
+
+    /// The best scored move not taken this way before, the moves left where they
+    /// are: of equal ones the earliest generated comes first, whatever was taken.
+    #[inline(always)]
+    fn take_best(&mut self) -> Option<Move> {
+        let key = if self.cur < self.end { self.best_key() } else { i32::MIN };
+        (key != i32::MIN).then(|| {
+            let best = MAX_MOVES - 1 - (key & 255) as usize;
+            unsafe { self.keys.get_unchecked_mut(best).write(i32::MIN) };
+            self.list.get(best)
+        })
     }
 
     /// The move that comes after the one just handed out, if it is known. The
@@ -2001,6 +2030,7 @@ impl Worker {
             check_spent: false,
             entered: usize::MAX,
             hoped: false,
+            hoping: usize::MAX,
             handed_back: false,
             confirming: false,
             capture_replies: vec![0; 2 * CONT_ROWS * 768],
@@ -2584,33 +2614,23 @@ impl Worker {
     #[inline(never)]
     fn quiet_tries(&self, pos: &Position, ply: usize, gap: i32) -> [Move; 2] {
         let mut best = [Move::NONE; 2];
-        let two = f_g3_quiet_two() != 0 && self.hoped;
+        let two = f_g3_quiet_two() != 0 && (!handing_much() || self.hoped);
         let passed = f_g3_quiet_null() != 0 && self.stack[ply + SS - 1].mv.is_none();
         if gap > 30 || !(two || passed) {
             return best;
         }
-        let at = self.lookup(pos, ply);
-        let mut most = [i32::MIN; 2];
-        let mut list = MoveList::new();
-        pos.gen_moves(&mut list, false, true);
-        for &mv in list.as_slice() {
-            let (from, to) = (mv.from(), mv.to());
-            let pt = type_of(pos.piece_on(from));
-            let said = self.quiet_history(pos, mv, &at)
-                + at.danger.stake(pt, from, to) * order_threat() / 32
-                + order_check() * at.danger.gives_check(pt, to) as i32
-                + order_attack() * at.danger.attacks_dearer(pt, to) as i32;
-            if said <= most[1] || !pos.see_ge(mv, 0) || !pos.is_legal(mv) {
-                continue;
+        // (Without the table of the first plies.)
+        let at = Lookup { low: None, ..self.lookup(pos, ply) };
+        let mut picker = Picker::new(Move::NONE, false);
+        picker.generate_quiets(pos, self, Some(&at));
+        let mut found = 0;
+        while found < 1 + two as usize
+            && let Some(mv) = picker.take_best()
+        {
+            if pos.see_ge(mv, 0) && pos.is_legal(mv) {
+                best[found] = mv;
+                found += 1;
             }
-            (best[1], most[1]) = (mv, said);
-            if said > most[0] {
-                best.swap(0, 1);
-                most.swap(0, 1);
-            }
-        }
-        if !two {
-            best[1] = Move::NONE;
         }
         best
     }
@@ -2650,6 +2670,10 @@ impl Worker {
     /// Quiescence at depth 0 of the search, with a note of where it began.
     #[inline(always)]
     fn hand_over(&mut self, pos: &Position, alpha: i32, beta: i32, ply: usize, cut_node: bool) -> i32 {
+        if !handing_much() {
+            self.hoping = if cut_node { ply } else { usize::MAX };
+            return self.qsearch(pos, alpha, beta, ply);
+        }
         let before = (self.entered, self.hoped);
         (self.entered, self.hoped) = (ply, cut_node);
         // Once on a path, so that the plies come to an end.
@@ -2958,7 +2982,12 @@ impl Worker {
         let dearer = if f_o4_band_capture() != 0 { self.counts.dear[pos.stm] } else { 0 };
         // The quiets that quiescence's first node adds, once they are asked for, and
         // those that were tried here before them.
-        let tries_quiets = quieter() && !in_check && !pv_node && self.entered == ply;
+        let tries_quiets = if handing_much() {
+            quieter() && !in_check && !pv_node && self.entered == ply
+        } else {
+            // (All that `quiet_tries` wants to know first.)
+            quieter() && self.hoping == ply && !in_check && !pv_node && alpha - self.stack[ply + SS].static_eval <= 30
+        };
         let own_gap = if tries_quiets { alpha - self.stack[ply + SS].static_eval } else { 0 };
         let mut tries: Option<[Move; 2]> = None;
         let mut before = [Move::NONE; 4];
@@ -3801,7 +3830,7 @@ entry.map_or(Move::NONE, |e| e.mv)
                     let beats = |more: i32| {
                         let least = (margin + more).max(depth * 4);
                         // (More where results have lain far from evaluations in this game.)
-                        let least = if f_o4_noise_lead() != 0 { least * self.counts.unit / UNIT } else { least };
+                        let least = if f_o4_noise_lead() != 0 { self.counts.wary(least) } else { least };
                         lead >= least
                     };
                     let most = 2 * rfp_hung();
@@ -3973,6 +4002,9 @@ entry.map_or(Move::NONE, |e| e.mv)
                     let mut next = *pos;
                     self.play(pos, &mut next, mv, ply);
                     self.stack[s].number = 0;
+                    if quieter() && !handing_much() {
+                        self.hoping = usize::MAX;
+                    }
                     let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
                     let d = (depth - probcut_less()).max(0);
                     // What quiescence says is confirmed 98 times in 100. By our count a look
@@ -4261,7 +4293,7 @@ entry.map_or(Move::NONE, |e| e.mv)
             && alpha - static_eval >= 40;
         let few = if vain { (few / 2).max(1) } else { few };
         let few = if f_o4_band_count() | f_o4_noise_count() != 0 {
-            let room = if f_o4_band_count() != 0 { self.counts.room[pos.stm] } else { UNIT };
+            let room = if f_o4_band_count() != 0 { self.counts.room(pos.stm) } else { UNIT };
             let unit = if f_o4_noise_count() != 0 { self.counts.unit } else { UNIT };
             ((few * room + unit / 2) / unit).max(1)
         } else {
@@ -4271,6 +4303,8 @@ entry.map_or(Move::NONE, |e| e.mv)
         let behind = if in_check { 0 } else { (alpha - static_eval).clamp(-256, 256) };
         let risk = 128 + see_behind() * weak_terms() * behind / 256;
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
+        // Where the last quiets before the count tell whether it was right.
+        let tells_late = f_o4_band_count() != 0 && prunable && !pv_node && !testing && depth <= 6;
         // What a quiet may hope for beside that, by whether the table knows the node.
         let acquainted = if !pv_node && entry.is_some_and(|e| e.bound != BOUND_NONE && e.depth > 0) {
             -60 * f_t3_hope_known()
@@ -4317,6 +4351,7 @@ entry.map_or(Move::NONE, |e| e.mv)
         self.keys.push(pos.hash);
         // Pieces that hang here, built when the first quiet move asks.
         let mut menace: Option<Menace> = None;
+        let mut hanging: Option<Hanging> = None;
         let ask_deed = |menace: &mut Option<Menace>, mv: Move| {
             let danger = &at.danger;
             let menace = menace.get_or_insert_with(|| Menace::new(pos, danger.by_any, danger.threatened));
@@ -4572,6 +4607,15 @@ entry.map_or(Move::NONE, |e| e.mv)
                             continue;
                         }
                     }
+                    // It leaves a piece hanging for nothing: near the leaves such
+                    // a move is searched in vain.
+                    if minding_little() && f_h3_out() != 0 && !in_check && reach <= 4 * PLY {
+                        let hanging = hanging.get_or_insert_with(|| Hanging::new(pos, &at.danger));
+                        if hanging.leaves(pos, &at.danger, pt, mv) {
+                            left_out = true;
+                            continue;
+                        }
+                    }
                     // Likely to be searched: ask for its hash entry.
                     if !picker.asked {
                         self.sh.tt.prefetch(pos.table_key_after(mv));
@@ -4594,9 +4638,8 @@ entry.map_or(Move::NONE, |e| e.mv)
                             continue;
                         }
                     }
-                    // It leaves a piece hanging for nothing: near the leaves such
-                    // a move is searched in vain.
-                    if f_h3_out() != 0 && (!asks || rule == 0) && !in_check && reach <= 4 * PLY {
+                    // (The same where other rules ask for more of it.)
+                    if !minding_little() && f_h3_out() != 0 && (!asks || rule == 0) && !in_check && reach <= 4 * PLY {
                         known_deed = if known_deed == NO_DEED { ask_deed(&mut menace, mv) } else { known_deed };
                         if known_deed & LEAVES != 0 {
                             left_hanging += 1;
@@ -4653,7 +4696,7 @@ entry.map_or(Move::NONE, |e| e.mv)
             // What a quiet move does about the threats of either side. (Not asked of
             // the first move: most nodes end there.)
             let mut deed = 0;
-            if minding() && quiet && seen > 1 && !in_check {
+            if minding() && !minding_little() && quiet && seen > 1 && !in_check {
                 deed = if known_deed == NO_DEED { ask_deed(&mut menace, mv) } else { known_deed };
                 left_hanging += ((!asks || rule == 0) && deed & LEAVES != 0) as i32;
             }
@@ -4854,6 +4897,13 @@ entry.map_or(Move::NONE, |e| e.mv)
                 }
                 if deed & ANSWERS != 0 {
                     spared -= PLY / 2 * f_h3_answers();
+                }
+                // (Something of ours hung, and after it nothing does.)
+                if minding_little() && f_h3_answers() != 0 && quiet && !in_check {
+                    let hanging = hanging.get_or_insert_with(|| Hanging::new(pos, &at.danger));
+                    if hanging.answered(pos, &at.danger, pt, mv) {
+                        spared -= PLY / 2;
+                    }
                 }
                 if deed & STRIKES != 0 {
                     spared -= PLY / 2 * f_h3_strikes();
@@ -5168,15 +5218,8 @@ entry.map_or(Move::NONE, |e| e.mv)
             }
 
             // The second half of the count that ends the quiets (`Counts::note_late`).
-            if f_o4_band_count() != 0
-                && quiet
-                && prunable
-                && depth <= 6
-                && !pv_node
-                && !testing
-                && seen > 1
-                && (few / 2 + 1..=few).contains(&count)
-            {
+            // (count > few / 2, that is: from the first move behind the half on.)
+            if tells_late && quiet && seen > 1 && few < 2 * count && count <= few {
                 self.counts.note_late(pos.stm, score > alpha);
             }
 

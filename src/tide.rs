@@ -49,8 +49,6 @@ pub struct Counts {
     tide: i32,
     /// The square root of `stray` against its usual size.
     pub unit: i32,
-    /// By side: factor of the count that ends the quiets.
-    pub room: [i32; 2],
     /// By side: centipawns added to what a capture may hope for in quiescence.
     pub dear: [i32; 2],
     /// Factor of the lesson that a swing of the evaluation teaches.
@@ -71,6 +69,11 @@ fn whole(a: i64, b: i64) -> i32 {
     (a as f64 / b as f64) as i32
 }
 
+/// `late * UNIT / LATE` as whole numbers divide, for every `late` from 0 to `ONE`
+/// (a test tries them all).
+const SHARE_SHIFT: u32 = 44;
+const SHARE: i64 = ((UNIT as i64) << SHARE_SHIFT) / LATE + 1;
+
 /// The logarithm of a / b, near enough and never beyond two.
 #[inline(always)]
 fn apart(a: i64, b: i64) -> i32 {
@@ -88,7 +91,6 @@ impl Counts {
             fresh: 0,
             tide: 0,
             unit: UNIT,
-            room: [UNIT; 2],
             dear: [0; 2],
             calm: UNIT,
         }
@@ -117,7 +119,19 @@ impl Counts {
     #[inline(always)]
     pub fn note_late(&mut self, side: usize, beat: bool) {
         take_in(&mut self.late[side], beat as i64 * ONE, 11);
-        self.room[side] = whole(self.late[side] * UNIT as i64, LATE).clamp(UNIT * 3 / 4, UNIT * 4 / 3);
+    }
+
+    /// Factor of the count that ends the quiets of `side`.
+    #[inline(always)]
+    pub fn room(&self, side: usize) -> i32 {
+        ((self.late[side] * SHARE >> SHARE_SHIFT) as i32).clamp(UNIT * 3 / 4, UNIT * 4 / 3)
+    }
+
+    /// The lead that cuts, `margin` by the constants alone and above zero.
+    #[inline(always)]
+    pub fn wary(&self, margin: i32) -> i32 {
+        debug_assert!(margin > 0);
+        (margin * self.unit) >> UNIT.trailing_zeros()
     }
 
     /// Quiescence has searched a capture that could just lift it above alpha.
@@ -173,7 +187,7 @@ mod tests {
         assert!((c.unit - UNIT).abs() < 30, "{}", c.unit);
         assert!((c.calm - UNIT).abs() < 30, "{}", c.calm);
         assert!(c.dear.iter().all(|d| d.abs() < 8), "{:?}", c.dear);
-        assert!(c.room.iter().all(|r| (r - UNIT).abs() < 60), "{:?}", c.room);
+        assert!([0, 1].iter().all(|&side| (c.room(side) - UNIT).abs() < 60), "{:?}", c.late);
     }
 
     /// The tide is against the side whose leads fail, and no count can carry a
@@ -192,8 +206,8 @@ mod tests {
             c.note_swing(-30_000);
         }
         assert_eq!((c.tide(WHITE), c.tide(WHITE ^ 1)), (-1280, 1280));
-        assert_eq!(c.room[WHITE], 1365);
-        assert_eq!(c.room[WHITE ^ 1], 768);
+        assert_eq!(c.room(WHITE), 1365);
+        assert_eq!(c.room(WHITE ^ 1), 768);
         assert_eq!((c.dear[WHITE], c.dear[WHITE ^ 1]), (40, -40));
         assert_eq!((c.unit, c.calm), (1536, 640));
         for _ in 0..100_000 {
@@ -201,5 +215,12 @@ mod tests {
             c.note_swing(0);
         }
         assert_eq!((c.unit, c.calm), (640, 1638));
+    }
+
+    #[test]
+    fn shares_are_divided_exactly() {
+        for late in 0..=ONE {
+            assert_eq!(late * SHARE >> SHARE_SHIFT, late * UNIT as i64 / LATE, "{late}");
+        }
     }
 }

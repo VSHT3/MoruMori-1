@@ -130,25 +130,30 @@ async function request(path) {
 const readJson = async (path) => (await request(path)).json();
 const readBytes = async (path) => (await request(path)).arrayBuffer();
 
-/** Reads a file of known size, telling `progress(bytes so far, first bytes)` on the way. */
-async function stream(path, size, progress) {
-  const response = await request(path);
+/**
+ * Reads a file of known size, telling `progress(bytes so far, first bytes)` on
+ * the way. A large one comes in `pieces`, path.1 and so on (tools/pieces.mjs).
+ */
+async function stream(path, size, pieces, progress) {
   const incomplete = () => new Trouble('A file is incomplete', `assets/${path} has the wrong size.`);
   const bytes = new Uint8Array(size);
-  const reader = response.body.getReader();
   let at = 0;
-  for (;;) {
-    let piece;
-    try {
-      piece = await reader.read();
-    } catch {
-      throw incomplete();
+  for (let k = pieces ? 1 : 0; k <= pieces; k++) {
+    const response = await request(k ? `${path}.${k}` : path);
+    const reader = response.body.getReader();
+    for (;;) {
+      let piece;
+      try {
+        piece = await reader.read();
+      } catch {
+        throw incomplete();
+      }
+      if (piece.done) break;
+      if (at + piece.value.length > size) throw incomplete();
+      bytes.set(piece.value, at);
+      at += piece.value.length;
+      progress(at, bytes);
     }
-    if (piece.done) break;
-    if (at + piece.value.length > size) throw incomplete();
-    bytes.set(piece.value, at);
-    at += piece.value.length;
-    progress(at, bytes);
   }
   if (at !== size) throw incomplete();
   return bytes.buffer;
@@ -173,7 +178,7 @@ const nets = {
     const entry = this.list.find((e) => e.id === id);
     if (!entry) throw new Trouble('A version is missing', `The manifest has no version ${id}.`);
     const [file, layout, links] = await Promise.all([
-      stream(entry.file, entry.bytes, progress),
+      stream(entry.file, entry.bytes, entry.pieces ?? 0, progress),
       readBytes(entry.layout),
       readBytes(entry.links),
     ]);
@@ -790,7 +795,7 @@ function describe(node) {
   if (kind === 'star') {
     const { colour, index } = placeOf(node, kind);
     const sources = starSources(net, position, colour, index).filter(({ value }) => value !== 0);
-    const map = starMap(net, index, { colour, king: position.king(colour) }).map((weight) => weight / 255);
+    const map = starMap(net, index, { colour, king: position.king(colour), board: position.board }).map((weight) => weight / 255);
     const data = {
       title,
       state: [`${SIDES[colour]}'s view`],

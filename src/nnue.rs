@@ -196,7 +196,13 @@ pub fn network() -> Option<&'static Network> {
     unsafe { NETWORK.load(Relaxed).as_ref() }
 }
 
-fn parse(bytes: &[u8]) -> Result<Box<Part>, String> {
+/// One network of a file, checked and written to `net`: straight to its place,
+/// because a copy beside it, given back, leaves the allocator with small pages
+/// for the tables that are made next.
+///
+/// # Safety
+/// `net` has room for a part, whatever is there now.
+unsafe fn parse(bytes: &[u8], net: *mut Part) -> Result<(), String> {
     if bytes.len() < HEADER || &bytes[0..4] != MAGIC {
         return Err("not a MoruMori-1 network file".into());
     }
@@ -269,23 +275,19 @@ fn parse(bytes: &[u8]) -> Result<Box<Part>, String> {
         return Err(format!("network file holds {} bytes of weights, expected {}", body.len(), BODY + threat_bytes + pair_bytes));
     }
     // The struct is plain arrays; any padding stays zero.
-    let layout = std::alloc::Layout::new::<Part>();
-    let mut net = unsafe {
-        let p = std::alloc::alloc_zeroed(layout) as *mut Part;
-        if p.is_null() {
-            std::alloc::handle_alloc_error(layout);
-        }
-        Box::from_raw(p)
+    let net = unsafe {
+        net.write_bytes(0, 1);
+        &mut *net
     };
     #[cfg(sparse_net)]
-    sparse::fill(&mut net, &body[..BODY], word(12))?;
+    sparse::fill(net, &body[..BODY], word(12))?;
     #[cfg(all(threats, not(pawn_pairs)))]
-    threat_acc::fill_rows(&mut net, (threat_set != 0).then(|| &body[BODY..]))?;
+    threat_acc::fill_rows(net, (threat_set != 0).then(|| &body[BODY..]))?;
     #[cfg(pawn_pairs)]
-    threat_acc::fill_rows(&mut net, (threat_set != 0).then(|| &body[BODY..BODY + threat_bytes]), pairs.then(|| &body[BODY + threat_bytes..]))?;
+    threat_acc::fill_rows(net, (threat_set != 0).then(|| &body[BODY..BODY + threat_bytes]), pairs.then(|| &body[BODY + threat_bytes..]))?;
     #[cfg(not(sparse_net))]
-    fill(&mut net, body, word(12) as i32)?;
-    Ok(net)
+    fill(net, body, word(12) as i32)?;
+    Ok(())
 }
 
 /// The weights of a format 2 file, in file order.
@@ -325,17 +327,12 @@ fn fill(net: &mut Part, body: &[u8], qb: i32) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-unsafe extern "C" {
-    fn madvise(addr: *mut core::ffi::c_void, len: usize, advice: i32) -> i32;
-}
-
 /// The memory a network is kept in. On Linux it is aligned to 2 MiB and marked
 /// for transparent huge pages, so that the input weights, read at random
 /// rows, cost far fewer page-table misses.
 fn room() -> std::alloc::Layout {
     let layout = std::alloc::Layout::new::<Network>();
-    if cfg!(target_os = "linux") { layout.align_to(2 << 20).unwrap().pad_to_align() } else { layout }
+    if cfg!(target_os = "linux") { layout.align_to(crate::tt::HUGE).unwrap().pad_to_align() } else { layout }
 }
 
 /// Memory for a network, or null if the system has no room for one.
@@ -343,10 +340,9 @@ fn place() -> *mut Network {
     // SAFETY: the layout is not empty.
     unsafe {
         let p = std::alloc::alloc(room());
-        // MADV_HUGEPAGE before the first touch; a refusal only costs the speed-up.
         #[cfg(target_os = "linux")]
         if !p.is_null() {
-            madvise(p.cast(), room().size(), 14);
+            crate::tt::mark_huge(p, room().size());
         }
         p.cast()
     }
@@ -485,9 +481,8 @@ unsafe fn write(bytes: &[u8], net: *mut Network) -> Result<(), String> {
         if borders != if i == 0 { BORDER_WORD } else { 0 } {
             return Err(format!("this build reads {PARTS} network(s) with borders at {BORDERS:?} men"));
         }
-        let part = parse(bytes)?;
         // SAFETY: a `Network` is its parts, and each is written whole.
-        unsafe { net.cast::<Part>().add(i).copy_from_nonoverlapping(&raw const *part, 1) };
+        unsafe { parse(bytes, net.cast::<Part>().add(i))? };
     }
     Ok(())
 }

@@ -318,32 +318,75 @@ class SparseNet(Net):
         # compute with their weights and activations rounded as the engine
         # rounds them, while the gradient passes as if they were not.
         self.register_buffer("qat", torch.zeros(()), persistent=False)
+        self.split = 0
+
+    def divide(self, groups):
+        """--split: `groups` networks inside this one, each with its share of the products and of the head.
+
+        The products are dealt out 32 at a time, so that each group has as many that see the threats.
+        The first layer's outputs but the last, and the second layer's neurons, are cut in equal runs. Weights that
+        lead from one group into another are zero while `apart` is 1. The last output of the first layer goes
+        straight into the answer, a sum of one part a group; the second layer does not read it meanwhile.
+        So the answer is the mean of the groups' own answers, in the shape and at the speed of the undivided network."""
+        h, k = self.hidden // 2, self.n1 - 1
+        assert L2 % groups == 0 and h % (32 * groups) == 0, "--split does not divide this shape"
+        part = (torch.arange(h) // 32 % groups).repeat(2)
+        outs = torch.arange(k) * groups // k
+        neurons = torch.arange(L2) * groups // L2
+        own1 = torch.cat((outs[:, None] == part, torch.ones(1, self.hidden, dtype=torch.bool)))
+        own2 = neurons[:, None] == torch.cat((outs, torch.tensor([-1]))).repeat(2)
+        for name, t in (("own1", own1.repeat(OUTPUT_BUCKETS, 1)), ("own2", own2.repeat(OUTPUT_BUCKETS, 1)),
+                        ("part", part == torch.arange(groups)[:, None]), ("apart", torch.ones(()))):
+            self.register_buffer(name, t.float().to(self.l1_w.device), persistent=False)
+        self.split = groups
+        self.shut()
+
+    def gates(self):
+        """1 where a weight of the first and the second layer may be used, 0 where it joins two groups."""
+        return 1 - self.apart * (1 - self.own1), 1 - self.apart * (1 - self.own2)
+
+    @torch.no_grad()
+    def shut(self):
+        """Zeroes the weights that join two groups, unless the groups are joined already."""
+        for w, gate in zip((self.l1_w, self.l2_w), self.gates()):
+            w.mul_(gate)
 
     def rounded(self, t, scale):
         return t + self.qat * (torch.round(t * scale) / scale - t).detach()
 
-    def head(self, a, b, bucket, activity=False):
+    def head(self, a, b, bucket, activity=False, parts=False):
         # Shape and scales are Stockfish's at our size (docs/netformat.md).
         h = self.hidden // 2
         a, b = a.clamp(0, 1), b.clamp(0, 1)
         x = self.rounded(torch.cat((a[:, :h] * a[:, h:], b[:, :h] * b[:, h:]), dim=1), 127)
         rows = torch.arange(len(x), device=x.device)
         # Every bucket's layer at once, then each position's own.
-        w1, b1 = self.rounded(self.l1_w, 64), self.rounded(self.l1_b, 127 * 64)
+        l1_w, l2_w = self.l1_w, self.l2_w
+        if self.split:
+            l1_w, l2_w = (w * gate for w, gate in zip((l1_w, l2_w), self.gates()))
+        w1, b1 = self.rounded(l1_w, 64), self.rounded(self.l1_b, 127 * 64)
         y1 = torch.addmm(b1, x, w1.t()).view(-1, OUTPUT_BUCKETS, self.n1)[rows, bucket]
         x2 = self.rounded(torch.cat(((y1 * y1 * SQUARE_SCALE).clamp(max=1), y1.clamp(0, 1)), dim=1), 127)
-        w2, b2 = self.rounded(self.l2_w, 64), self.rounded(self.l2_b, 127 * 64)
+        w2, b2 = self.rounded(l2_w, 64), self.rounded(self.l2_b, 127 * 64)
         y2 = torch.addmm(b2, x2, w2.t()).view(-1, OUTPUT_BUCKETS, L2)[rows, bucket]
         w3 = self.rounded(self.l3_w, 1024).view(OUTPUT_BUCKETS, L2)[bucket]
-        out = (self.rounded(y2.clamp(0, 1), 127) * w3).sum(1) + self.l3_b[bucket] + y1[:, -1]
+        read = self.rounded(y2.clamp(0, 1), 127) * w3
+        out = read.sum(1) + self.l3_b[bucket] + y1[:, -1]
+        if parts:
+            # What each group would answer by itself: [group, position]. Their mean is `out` while they are apart.
+            straight = w1.view(OUTPUT_BUCKETS, self.n1, -1)[:, -1]
+            own = torch.stack([(x * p @ straight.t()).gather(1, bucket[:, None]).squeeze(1) for p in self.part])
+            own = own + read.view(len(x), self.split, -1).sum(2).t()
+            bias = self.l3_b[bucket] + b1.view(OUTPUT_BUCKETS, self.n1)[bucket, -1]
+            return out * self.factor, x.mean(), (self.split * own + bias) * self.factor
         if activity:
             # The mean product: the engine's first layer costs in proportion
             # to the products that are not zero (--sparsity).
             return out * self.factor, x.mean()
         return out * self.factor
 
-    def forward(self, us, them, bucket, activity=False):
-        return self.head(*self.accumulate_pair(us, them), bucket, activity)
+    def forward(self, us, them, bucket, activity=False, parts=False):
+        return self.head(*self.accumulate_pair(us, them), bucket, activity, parts)
 
     def forward_by_lookup(self, us, them, bucket):
         pad = self.n_inputs
@@ -1268,6 +1311,13 @@ def main():
     ap.add_argument("--l1", type=int, default=L1, choices=(16, 32),
                     help="with --arch sparse, the width of the first layer after the products (the engine "
                          "reads it from the header)")
+    ap.add_argument("--split", type=int, default=0, choices=(0, 2, 4), metavar="G",
+                    help="with --arch sparse, train G networks inside this one, each with its share of the products and "
+                         "of the head and with a loss of its own; the network's answer is the mean of theirs. Same "
+                         "file format, same speed (experiment: less luck of one training). 0: off")
+    ap.add_argument("--join", type=float, default=1.0, metavar="FRACTION",
+                    help="with --split, after this share of the steps the groups become one ordinary network, trained "
+                         "on by the ordinary loss (1: never)")
     ap.add_argument("--qat-inputs", action="store_true",
                     help="with --qat, the first layer (piece and threat rows) computes with weights rounded to "
                          "the engine's 1/255 steps as well. Rounding them only at export moves the evaluation "
@@ -1485,6 +1535,10 @@ def main():
     pair_ranks = args.pair_ranks if args.pawn_pairs else 0
     net = (SparseNet(args.hidden, layout, args.shared_inputs, args.threats, args.threat_hidden, args.l1, pair_ranks)
            if args.arch == "sparse" else ARCHS[args.arch](args.hidden, layout, args.shared_inputs)).to(device)
+    if args.split:
+        if args.arch != "sparse" or args.over_weight != 1.0 or args.loss_power != 2.0:
+            raise SystemExit("--split needs --arch sparse and the plain squared error")
+        net.divide(args.split)
     net.qat_inputs = args.qat_inputs
     if args.score_input:
         # sigmoid(score / 170) predicts results about best, so start near SCALE / 170.
@@ -1601,13 +1655,20 @@ def main():
             aim = (1 - w) * aim + w * torch.sigmoid(teacher_eval(rec, (us, them, bucket), score) / k)
         target = (1 - weight) * aim + weight * result
         penalty = 0.0
-        if train and args.sparsity:
+        own = None
+        if train and args.split:
+            out, activity, own = net(us, them, bucket, parts=True)
+            penalty = args.sparsity * activity
+        elif train and args.sparsity:
             out, activity = predict(net, us, them, bucket, score, activity=True)
             penalty = args.sparsity * activity
         else:
             out = predict(net, us, them, bucket, score)
         error = torch.sigmoid(out * (SCALE / k)) - target
         loss = error ** 2 if power == 2.0 else error.abs() ** power
+        if own is not None:
+            apart = ((torch.sigmoid(own * (SCALE / k)) - target) ** 2).mean(0)
+            loss = net.apart * apart + (1 - net.apart) * loss
         if train and args.over_weight != 1.0:
             loss = loss * torch.where(error > 0, args.over_weight, 1.0)
         return loss.mean() + penalty
@@ -1760,6 +1821,8 @@ def main():
                 m1[a], m1[b] = 0, 0
                 m2[a] = m2[b]
         net.clip()
+        if args.split:
+            net.shut()
         print(f"step {s:,}: {len(pairs)} dead pairs of {h} and {len(neurons)} second-layer neurons filled", flush=True)
 
     start, step, sampled = time.time(), 0, 0
@@ -1808,6 +1871,8 @@ def main():
             wdl.fill_(wdl_at(step))
         if isinstance(net, SparseNet) and args.qat and step >= (1 - args.qat) * steps:
             net.qat.fill_(1.0)
+        if args.split:
+            net.apart.fill_(float(step < args.join * steps))
         loss = step_on_card(step - first)
         pace[step % len(pace)].record()
         if step % 50 == 0:
@@ -1836,6 +1901,9 @@ def main():
             checkpoint()
             saved_at = time.time()
 
+    if args.split:
+        net.shut()
+        net.split = 0  # from here on an ordinary network: the weights between the groups are zero, or trained
     if isinstance(net, SparseNet):
         print("dead pairs at the end: {}/{}, second-layer neurons {}/{}".format(*dead_count()))
 

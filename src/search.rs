@@ -76,6 +76,10 @@ const SS: usize = 5;
 const PV_W: usize = MAX_PLY + 1;
 /// Moves of the game that look-backs from the root can reach.
 pub const PAST: usize = 4;
+/// Tests of the hash move whose answer a thread remembers.
+const TOLD: usize = 1 << 16;
+/// Slots of `Worker::answers`.
+const ANSWERS_KEPT: usize = 1 << 17;
 /// Positions of the principal variation whose rivals a thread remembers.
 const RIVALS: usize = 1024;
 /// Plies from the root whose nodes tell each other how a move fared.
@@ -421,8 +425,6 @@ pub struct Settle {
 #[derive(Clone, Copy)]
 struct Stack {
     static_eval: i32,
-    /// The same without the corrections (`f_reval_swing` only).
-    plain_eval: i32,
     /// The network's own number (`f_v3_slide`), the correction as it was read
     /// (`f_v3_handed`), and what the hash table knew beyond both
     /// (`f_v3_remembered`), where `static_eval` is known.

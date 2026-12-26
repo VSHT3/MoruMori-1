@@ -463,8 +463,8 @@ params! {
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
-    // ----- Rules of the third night, each behind a switch -----
-    eff_killer = 490, -500, 3072, 110.0;
+    // An expected cut node without a hash move is searched a ply shallower.
+    f_blind_ply = 1, 0, 1;
     // ----- Third round: the last three plies and quiescence (`f_l3_*`) -----
     // Counts: 37,000 verdicts with 0 to 3 plies left, from 51 of our own games at
     // 300,000 nodes a move, asked again of a search to depth 8 or more. "Wrong" is

@@ -24,6 +24,7 @@ use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
 use crate::tt::*;
 use crate::types::*;
+use crate::deep::{self, K, by, rule};
 use std::mem::MaybeUninit;
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicI16, Ordering::Relaxed};
@@ -518,6 +519,9 @@ pub struct Worker {
     /// Quiescence has already tried a quiet check on the path to this node:
     /// one is all it gets.
     check_spent: bool,
+    /// The rule that the next node called does without (counting only).
+    skip: usize,
+    capt_level: i32,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1206,6 +1210,8 @@ impl Worker {
             stopped: false,
             node_time: 0,
             check_spent: false,
+            skip: 0,
+            capt_level: 0,
         }
     }
 
@@ -1216,6 +1222,7 @@ impl Worker {
         self.hist.capt.fill(0);
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
+        self.capt_level = 0;
         self.plan = [[0; 64]; 2];
     }
 
@@ -1357,7 +1364,98 @@ impl Worker {
         }
     }
 
+    /// In a copy of the process: the node again at `depth`, without the rule.
+    #[allow(clippy::too_many_arguments)]
+    fn judge_node(&mut self, who: char, pos: &Position, (alpha, beta): (i32, i32), depth: i32, ply: usize, cut_node: bool, skip: usize, sure: bool) -> ! {
+        self.node_limit = self.nodes + deep::cap();
+        let before = self.nodes;
+        self.stack[ply + SS].must_move = false;
+        self.skip = skip;
+        let over = self.search(pos, alpha, beta, depth, ply, cut_node) >= beta;
+        let spent = self.nodes - before;
+        let mut far = 0;
+        if sure && !self.stopped {
+            let b = if over { beta + 30 } else { beta - 30 };
+            self.skip = skip;
+            let v = self.search(pos, b - 1, b, depth, ply, cut_node);
+            far = (if over { v >= b } else { v < b }) as i32;
+        }
+        deep::tell(who, over, spent, self.stopped, far)
+    }
+
+    /// In a copy of the process: does the move beat alpha at this depth?
+    #[allow(clippy::too_many_arguments)]
+    fn judge_move(&mut self, who: char, next: &Position, alpha: i32, depth: i32, ply: usize, cut_node: bool, sure: bool) -> ! {
+        self.node_limit = self.nodes + deep::cap();
+        let before = self.nodes;
+        self.stack[ply + SS].spared = 0;
+        let over = -self.search(next, -alpha - 1, -alpha, depth, ply + 1, !cut_node) > alpha;
+        let spent = self.nodes - before;
+        let mut far = 0;
+        if sure && !self.stopped {
+            let a = if over { alpha + 30 } else { alpha - 30 };
+            let v = -self.search(next, -a - 1, -a, depth, ply + 1, !cut_node);
+            far = (if over { v > a } else { v <= a }) as i32;
+        }
+        deep::tell(who, over, spent, self.stopped, far)
+    }
+
+    /// A move left out: a copy looks at it as at other late moves, one judges it.
+    #[allow(clippy::too_many_arguments)]
+    fn judge_left_out(&mut self, pos: &Position, mv: Move, alpha: i32, depth: i32, spared: i32, ply: usize, cut_node: bool) {
+        if deep::copy() {
+            let mut next = *pos;
+            self.play(pos, &mut next, mv, ply);
+            self.judge_move('J', &next, alpha, depth - 1 + deep::more(), ply, cut_node, true);
+        }
+        if deep::copy() {
+            let mut next = *pos;
+            self.play(pos, &mut next, mv, ply);
+            self.node_limit = self.nodes + deep::cap();
+            let before = self.nodes;
+            let d = plies(((depth - 1) * PLY - spared).clamp(PLY, (depth - 1).max(1) * PLY)).max(1);
+            let mut v = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
+            if v > alpha && d < depth - 1 && !self.stopped {
+                v = -self.search(&next, -alpha - 1, -alpha, depth - 1, ply + 1, !cut_node);
+            }
+            deep::tell('B', v > alpha, self.nodes - before, self.stopped, d)
+        }
+    }
+
+    /// How the tables stand: entries used, mean, mean size, near the top, near the floor.
+    fn scan(&self) {
+        let h = &self.hist;
+        let tables: [(&str, &[i16], i32); 6] = [
+            ("main", &h.main, HIST_MAX),
+            ("capt", &h.capt, HIST_MAX),
+            ("pawn", &h.pawn, HIST_MAX),
+            ("cont", &h.cont, HIST_MAX),
+            ("low", &h.low, HIST_MAX),
+            ("corr", &h.corr[..], corr_limit() * CORR_GRAIN),
+        ];
+        for (name, table, max) in tables {
+            let high = max * 8 / 10;
+            let (mut used, mut sum, mut size, mut top, mut floor) = (0u64, 0i64, 0i64, 0u64, 0u64);
+            for &e in table {
+                let v = e as i32;
+                if v != 0 {
+                    used += 1;
+                    sum += v as i64;
+                    size += v.abs() as i64;
+                    top += (v >= high) as u64;
+                    floor += (v <= -high) as u64;
+                }
+            }
+            println!("T {} {name} {} {used} {sum} {size} {top} {floor}", self.nodes, table.len());
+        }
+        println!("T {} hash {}", self.nodes, self.sh.tt.hashfull());
+    }
+
     fn check_stop(&mut self) {
+        if deep::passed(self.nodes) {
+            self.scan();
+            deep::next();
+        }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         #[cfg(single)]
         crate::single::hear(&self.sh);
@@ -1769,7 +1867,7 @@ impl Worker {
         let trust = (e.depth - depth).clamp(-3, 3);
         let lead = (e.score - beta).clamp(-128, 128);
         let margin = 16 * (se_margin() + se_former() * former as i32) + se_trust() * trust + se_lead() * lead / 32;
-        let bar = e.score - depth * margin.max(16) / 256;
+        let bar = e.score - depth.min(d_bar()) * margin.max(16) / 256;
         let kept = (self.stack[s], self.stack[s + 1]);
         self.stack[s].excluded = e.mv;
         // At depth 0 quiescence would answer, which knows no excluded move.
@@ -1827,8 +1925,12 @@ impl Worker {
         cut_node: bool,
     ) -> i32 {
         if depth <= 0 {
+            deep::add(0, K::ends, 1);
+            deep::add(0, K::ends_ply, ply as f64);
             return self.qsearch(pos, alpha, beta, ply);
         }
+        let skip = std::mem::take(&mut self.skip);
+        let (given, given_depth) = ((alpha, beta), depth);
         self.pv_len[ply] = 0;
         self.nodes += 1;
         if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
@@ -1866,6 +1968,9 @@ impl Worker {
                 return alpha;
             }
         }
+        if self.stack[s].excluded.is_none() {
+            deep::add(depth, K::visits, 1);
+        }
 
         // ----- What the hash table knows -----
         let excluded = self.stack[s].excluded;
@@ -1876,11 +1981,26 @@ impl Worker {
         let tt_move = if partial { self.first } else { entry.map_or(Move::NONE, |e| e.mv) };
         let previous = self.stack[s - 1];
         if !testing {
-            self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
+            self.stack[s].former_pv = pv_node
+                || d_mark() != 0 && entry.is_some_and(|e| e.pv)
+                || d_contest() != 0
+                    && depth >= 8
+                    && entry.is_some_and(|e| e.bound != BOUND_NONE && e.depth >= depth - 4 && (2 * e.score - alpha - beta).abs() <= 2 * d_contest());
         }
         let former_pv = self.stack[s].former_pv;
         if let Some(e) = entry {
-            if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
+            if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) && skip != rule::HASH {
+                deep::add(depth, K::cut_hash, 1);
+                if deep::ask(rule::HASH, depth, self.nodes) {
+                    let over = e.score >= beta;
+                    deep::facts(&[over as i32, cut_node as i32, former_pv as i32, ply as i32, e.depth - depth, e.score - beta, e.bound as i32]);
+                    if deep::copy() {
+                        self.judge_node('J', pos, given, given_depth + deep::more(), ply, cut_node, rule::HASH, true);
+                    }
+                    if deep::copy() {
+                        self.judge_node('B', pos, given, given_depth, ply, cut_node, rule::HASH, false);
+                    }
+                }
                 // The opponent's quiet move that allowed the cut was a poor
                 // one, if it was among the first it tried.
                 if hash_blame() != 0
@@ -2002,7 +2122,7 @@ impl Worker {
             // Reverse futility: so far ahead that the remaining depth will not
             // change it. The margin has to go on growing with depth: a wrong
             // cut below a flat one is repeated in every iteration.
-            if !in_check && !former_pv && depth <= prune_depth() + 1 && eval < MATE_IN_MAX && beta > -MATE_IN_MAX {
+            if !in_check && !former_pv && depth <= prune_depth() + 1 && eval < MATE_IN_MAX && beta > -MATE_IN_MAX && skip != rule::RFP {
                 let margin = rfp_margin() * depth + rfp_curve() * depth * depth / 16
                     - rfp_better() * improving as i32
                     - rfp_swing() * (swing > 0) as i32
@@ -2024,6 +2144,16 @@ impl Worker {
                             && beats(most.min(0))
                             && beats(rfp_hung() * Danger::new(pos).threatened.count_ones().min(2) as i32))
                 {
+                    deep::add(depth, K::cut_rfp, 1);
+                    if deep::ask(rule::RFP, depth, self.nodes) {
+                        deep::facts(&[1, cut_node as i32, former_pv as i32, ply as i32, eval - beta, improving as i32, doubt]);
+                        if deep::copy() {
+                            self.judge_node('J', pos, given, given_depth + deep::more(), ply, cut_node, rule::RFP, true);
+                        }
+                        if deep::copy() {
+                            self.judge_node('B', pos, given, given_depth, ply, cut_node, rule::RFP, false);
+                        }
+                    }
                     return beta + (eval - beta) * rfp_keep() / 100;
                 }
             }
@@ -2034,6 +2164,8 @@ impl Worker {
         if !pv_node && !in_check && !testing {
             // Null move: if passing still beats beta, the position is too good.
             if depth >= 3
+                && skip != rule::NULL
+                && d_null() != 0
                 && cut_node
                 && !test_hash
                 && !must_move
@@ -2056,7 +2188,10 @@ impl Worker {
                 self.stack[s].number = 0;
                 self.keys.push(pos.hash);
                 let floor = std::mem::replace(&mut self.null_floor, self.keys.len());
+                deep::enter(by::NULL);
+                let nodes_before = self.nodes;
                 let mut score = -self.search(&next, -beta, -beta + 1, left, ply + 1, false);
+                deep::leave(by::NULL, depth, self.nodes - nodes_before);
                 self.null_floor = floor;
                 self.keys.pop();
                 if self.stopped {
@@ -2074,7 +2209,10 @@ impl Worker {
                     // forbidden there or put back.)
                     if f_null_check() != 0 && Self::squeezed(pos) {
                         let look = (depth * nmp_look() / 100).max(1);
+                        deep::enter(by::CHECK);
+                        let nodes_before = self.nodes;
                         let real = self.by_a_move(pos, beta, look, ply);
+                        deep::leave(by::CHECK, depth, self.nodes - nodes_before);
                         if self.stopped {
                             return 0;
                         }
@@ -2089,6 +2227,16 @@ impl Worker {
                         // As with ProbCut: true for the depth of the test, the
                         // pass counted as a move, not for the node's own.
                         // Told to the table part of the way up to that one.
+                        deep::add(depth, K::cut_null, 1);
+                        if deep::ask(rule::NULL, depth, self.nodes) {
+                            deep::facts(&[1, cut_node as i32, former_pv as i32, ply as i32, left, score - beta, eval - beta, (self.nodes - nodes_before) as i32]);
+                            if deep::copy() {
+                                self.judge_node('J', pos, given, given_depth + deep::more(), ply, cut_node, rule::NULL, true);
+                            }
+                            if deep::copy() {
+                                self.judge_node('B', pos, given, given_depth, ply, cut_node, rule::NULL, false);
+                            }
+                        }
                         let tested = (left + 1).max(0);
                         let tested = (tested * (128 - null_told()) + depth * null_told()) / 128;
                         if score < MATE_IN_MAX && entry.is_none_or(|e| e.bound == BOUND_NONE || e.depth <= tested) {
@@ -2118,6 +2266,7 @@ impl Worker {
             let margin = probcut_margin() - probcut_better() * improving as i32 + probcut_doubt() * (doubt - DOUBT) / 64;
             let bar = beta + margin.max(20);
             if depth >= probcut_depth()
+                && skip != rule::PROB
                 && cut_node
                 && beta.abs() < MATE_IN_MAX
                 && !entry.is_some_and(|e| e.bound != BOUND_NONE && e.score < bar)
@@ -2134,23 +2283,45 @@ impl Worker {
                     let mut next = *pos;
                     self.play(pos, &mut next, mv, ply);
                     self.stack[s].number = 0;
+                    deep::enter(by::PROB);
+                    let nodes_before = self.nodes;
                     let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
                     let d = (depth - probcut_less()).max(0);
                     if score >= bar && d > 0 {
                         score = -self.search(&next, -bar, -bar + 1, d, ply + 1, false);
                     }
+                    deep::leave(by::PROB, depth, self.nodes - nodes_before);
                     if self.stopped {
                         self.keys.pop();
                         return 0;
                     }
                     if score >= bar {
                         self.keys.pop();
+                        deep::add(depth, K::cut_prob, 1);
+                        if deep::ask(rule::PROB, depth, self.nodes) {
+                            deep::facts(&[1, cut_node as i32, former_pv as i32, ply as i32, d, score - beta, eval - beta, (self.nodes - nodes_before) as i32]);
+                            if deep::copy() {
+                                self.judge_node('J', pos, given, given_depth + deep::more(), ply, cut_node, rule::PROB, true);
+                            }
+                            if deep::copy() {
+                                self.judge_node('B', pos, given, given_depth, ply, cut_node, rule::PROB, false);
+                            }
+                        }
                         self.sh.tt.store(pos.table_key(), mv, score, raw_eval, d + 1, BOUND_LOWER, former_pv, ply);
                         return if score < MATE_IN_MAX { score - (bar - beta) } else { score };
                     }
                 }
                 self.keys.pop();
             }
+        }
+        if !testing {
+            deep::add(depth, K::full, 1);
+            deep::add(depth, K::pv, pv_node);
+            deep::add(depth, K::marked, former_pv && !pv_node);
+            deep::add(depth, K::expcut, cut_node);
+            deep::add(depth, K::blind, cut_node && tt_move.is_none());
+            deep::add(depth, K::corr, doubt);
+            deep::add(depth, K::doubt_n, !in_check);
         }
 
         // So good that even the null move was not needed, or was not good
@@ -2163,23 +2334,57 @@ impl Worker {
             && depth >= calm_depth()
             && static_eval >= beta + calm_lead()
             && Danger::new(pos).threatened == 0
+            && skip != rule::CALM
         {
+            deep::add(depth, K::calm, 1);
+            if deep::ask(rule::CALM, depth, self.nodes) {
+                deep::facts(&[-1, cut_node as i32, former_pv as i32, ply as i32, static_eval - beta]);
+                for (who, d, skip) in [('J', given_depth + deep::more(), rule::CALM), ('B', given_depth, rule::CALM), ('R', given_depth, 0)] {
+                    if deep::copy() {
+                        self.judge_node(who, pos, given, d, ply, cut_node, skip, who == 'J');
+                    }
+                }
+            }
             depth -= 1;
         }
 
         // No hash move at a node expected to matter: search shallower first.
-        if depth >= blind_from() && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing {
+        if depth >= blind_from() && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing && skip != rule::BLIND {
+            if !pv_node && deep::ask(rule::BLIND, depth, self.nodes) {
+                deep::facts(&[-1, cut_node as i32, former_pv as i32, ply as i32, static_eval - beta]);
+                for (who, d, skip) in [('J', given_depth + deep::more(), rule::BLIND), ('B', given_depth, rule::BLIND), ('R', given_depth, 0)] {
+                    if deep::copy() {
+                        self.judge_node(who, pos, given, d, ply, cut_node, skip, who == 'J');
+                    }
+                }
+            }
             depth -= 1;
         }
 
         // ----- The hash move against the others -----
         let mut extension = 0;
         let mut gap = 0;
-        if test_hash {
+        if test_hash && skip != rule::TEST {
             let e = entry.unwrap();
+            deep::enter(by::TEST);
+            let nodes_before = self.nodes;
             let (short, score) = self.singular(pos, &e, beta, depth, ply, cut_node, pv_node);
+            deep::leave(by::TEST, depth, self.nodes - nodes_before);
             if self.stopped {
                 return 0;
+            }
+            deep::add(depth, K::tests, 1);
+            deep::add(depth, K::alone, short > 0);
+            deep::add(depth, K::refused, short > 0 && self.stack[s].extended >= se_most());
+            deep::add(depth, K::neg, short <= 0);
+            if !pv_node && deep::ask(rule::TEST, depth, self.nodes) {
+                let multi = short <= 0 && score >= beta;
+                deep::facts(&[-1, cut_node as i32, former_pv as i32, ply as i32, short, multi as i32, e.score - beta, (self.nodes - nodes_before) as i32]);
+                for (who, d, skip) in [('J', given_depth + deep::more(), 0), ('B', given_depth, rule::TEST), ('R', given_depth, 0)] {
+                    if deep::copy() {
+                        self.judge_node(who, pos, given, d, ply, cut_node, skip, who == 'J');
+                    }
+                }
             }
             if short > 0 {
                 // Alone: extend, more the further the others fell short.
@@ -2190,8 +2395,20 @@ impl Worker {
                 if self.stack[s].extended < se_most() {
                     extension += ramp(se_second()) + ramp(se_third());
                 }
-            } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
+                deep::add(depth, K::alone_two, extension >= 2 * PLY);
+                deep::add(depth, K::ext_plies, plies(extension));
+            } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node && d_multi() != 0 {
                 // Even without the hash move something beats beta.
+                deep::add(depth, K::cut_multi, 1);
+                if deep::ask(rule::MULTI, depth, self.nodes) {
+                    deep::facts(&[1, cut_node as i32, former_pv as i32, ply as i32, short, score - beta, e.score - beta, (self.nodes - nodes_before) as i32]);
+                    if deep::copy() {
+                        self.judge_node('J', pos, given, given_depth + deep::more(), ply, cut_node, rule::TEST, true);
+                    }
+                    if deep::copy() {
+                        self.judge_node('B', pos, given, given_depth, ply, cut_node, rule::TEST, false);
+                    }
+                }
                 return beta + (score - beta) * se_multi() / 100;
             } else if e.score >= beta {
                 extension = -se_neg_beta();
@@ -2302,6 +2519,12 @@ impl Worker {
             };
             let few = few + (few * unseen / promise_unit()).min(few * promise_most());
             if quiet && count > few && !praised && prunable && best_score > -MATE_IN_MAX {
+                deep::add(depth, K::out_count, !picker.skip_quiets);
+                if !picker.skip_quiets && !pv_node && !testing && deep::ask(rule::COUNT, depth, self.nodes) {
+                    let hist = self.quiet_history(pos, mv, at);
+                    deep::facts(&[0, cut_node as i32, former_pv as i32, ply as i32, seen as i32, hist, improving as i32, static_eval.max(-9999) - alpha]);
+                    self.judge_left_out(pos, mv, alpha, depth, spare(quiet, depth, seen) + node, ply, cut_node);
+                }
                 picker.skip_quiets = true;
                 continue;
             }
@@ -2335,8 +2558,13 @@ impl Worker {
                     own -= eff_plan();
                 }
             } else {
-                hist = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
+                let plain = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
+                // Read against their running mean, which climbs with every search.
+                self.capt_level += ((plain << 12) - self.capt_level) >> 12;
+                hist = if d_capt() != 0 { plain - (self.capt_level >> 12) + d_capt() } else { plain };
                 own -= hist * PLY / eff_hist_noisy();
+                deep::add(depth, K::capt_n, 1);
+                deep::add(depth, K::capt_hist, plain);
                 own -= eff_recapture() * (previous.mv.is_noisy() && previous.mv.to() == mv.to()) as i32;
             }
 
@@ -2358,10 +2586,20 @@ impl Worker {
                             let lifted = at.danger.attacks_dearer(pt, mv.to())
                                 || picker.lifted[0] & bit(mv.from()) != 0 && picker.lifted[1] & bit(mv.to()) != 0;
                             picker.skip_quiets = !lifted && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
+                            deep::add(depth, K::out_fut, 1);
+                            if !pv_node && !testing && deep::ask(rule::FUT, depth, self.nodes) {
+                                deep::facts(&[0, cut_node as i32, former_pv as i32, ply as i32, seen as i32, hist, reach / 64, static_eval - alpha]);
+                                self.judge_left_out(pos, mv, alpha, depth, own + node, ply, cut_node);
+                            }
                             continue;
                         }
                     }
                     if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - promise_spare() * unseen {
+                        deep::add(depth, K::out_hist, 1);
+                        if !pv_node && !testing && deep::ask(rule::HIST, depth, self.nodes) {
+                            deep::facts(&[0, cut_node as i32, former_pv as i32, ply as i32, seen as i32, hist, reach / 64, static_eval.max(-9999) - alpha]);
+                            self.judge_left_out(pos, mv, alpha, depth, own + node, ply, cut_node);
+                        }
                         continue;
                     }
                     // Likely to be searched: ask for its hash entry.
@@ -2375,6 +2613,11 @@ impl Worker {
                         loss += see_hung();
                     }
                     if near && !pos.see_ge(mv, -loss) {
+                        deep::add(depth, K::out_see, 1);
+                        if !pv_node && !testing && deep::ask(rule::SEE, depth, self.nodes) {
+                            deep::facts(&[0, cut_node as i32, former_pv as i32, ply as i32, seen as i32, hist, reach / 64, static_eval.max(-9999) - alpha]);
+                            self.judge_left_out(pos, mv, alpha, depth, own + node, ply, cut_node);
+                        }
                         continue;
                     }
                 } else {
@@ -2382,10 +2625,20 @@ impl Worker {
                     if !in_check && !checks && near && !mv.is_promo() && alpha < MATE_IN_MAX {
                         let hope = static_eval + cfut_base() + cfut_mult() * reach / PLY + SEE_VALUE[victim(pos, mv)] + hist / 8;
                         if hope <= alpha {
+                            deep::add(depth, K::out_cfut, 1);
+                            if !pv_node && !testing && deep::ask(rule::CFUT, depth, self.nodes) {
+                                deep::facts(&[0, cut_node as i32, former_pv as i32, ply as i32, seen as i32, hist, reach / 64, static_eval - alpha]);
+                                self.judge_left_out(pos, mv, alpha, depth, own + node, ply, cut_node);
+                            }
                             continue;
                         }
                     }
                     if near && !pos.see_ge(mv, -see_noisy() * depth * risk / 128 - hist * see_hist() / 1024) {
+                        deep::add(depth, K::out_csee, 1);
+                        if !pv_node && !testing && deep::ask(rule::CSEE, depth, self.nodes) {
+                            deep::facts(&[0, cut_node as i32, former_pv as i32, ply as i32, seen as i32, hist, reach / 64, static_eval.max(-9999) - alpha]);
+                            self.judge_left_out(pos, mv, alpha, depth, own + node, ply, cut_node);
+                        }
                         continue;
                     }
                 }
@@ -2409,6 +2662,11 @@ impl Worker {
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
             let mut score = 0;
+            deep::add(depth, K::quiets_seen, quiet);
+            let long = first && extension > 0;
+            if long {
+                deep::enter(by::LONG);
+            }
 
             // ----- How deep is the first look? -----
             let spared = own + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
@@ -2485,8 +2743,31 @@ impl Worker {
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
                 let d = plies(look).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
+                deep::enter(by::LOOK);
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
+                let looked = self.nodes - nodes_before;
+                deep::leave(by::LOOK, depth, looked);
+                deep::add(depth, K::looks, 1);
+                deep::add(depth, K::spared, spared as f64 / 1024.0);
+                deep::add(depth, K::look_pass, score > alpha);
+                if quiet && !testing {
+                    let i = pos.piece_on(mv.from()) * 64 + mv.to();
+                    let main = hist_entry(&self.hist.main, main_index(pos.stm, at.danger.by_any, mv));
+                    let c = |k: usize| hist_entry(&self.hist.cont, at.rows[k] + i);
+                    deep::says(depth, [hist, main, hist_entry(&self.hist.pawn, at.pawns + i), c(0), c(1), c(2), if stands > -9000 { (stands - alpha).clamp(-400, 400) * 10 } else { 0 }], score > alpha);
+                }
+                let f = [cut_node as i32, former_pv as i32, ply as i32, seen as i32, hist, new_depth - d, stands.max(-9999) - alpha, looked as i32, quiet as i32, if in_check { -9999 } else { static_eval - alpha }, score - alpha];
+                if score <= alpha && !pv_node && !testing && !self.stopped && deep::ask(rule::LOOK, depth, self.nodes) {
+                    deep::facts(&[0, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10]]);
+                    for (who, d) in [('J', new_depth + deep::more()), ('B', new_depth), ('C', d + 1)] {
+                        if deep::copy() {
+                            self.judge_move(who, &next, alpha, d, ply, cut_node, who == 'J');
+                        }
+                    }
+                }
+                let plain_depth = new_depth;
+                let first_look = score;
                 if score > alpha && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
                     if !root {
@@ -2498,7 +2779,21 @@ impl Worker {
                         new_depth -= (score < best_score + again_shallower() || expected) as i32;
                     }
                     if d < new_depth {
+                        deep::enter(by::SECOND);
+                        let nodes_before = self.nodes;
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
+                        deep::leave(by::SECOND, depth, self.nodes - nodes_before);
+                        deep::add(depth, K::second, 1);
+                        deep::add(depth, K::second_hold, score > alpha);
+                    }
+                    if !pv_node && !testing && !self.stopped && deep::ask(rule::PASS, depth, self.nodes) {
+                        let over = score > alpha;
+                        deep::facts(&[over as i32, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], first_look - alpha, new_depth - plain_depth, (self.nodes - nodes_before) as i32 - f[7]]);
+                        for (who, d) in [('J', plain_depth + deep::more()), ('B', new_depth + 1)] {
+                            if deep::copy() {
+                                self.judge_move(who, &next, alpha, d, ply, cut_node, who == 'J');
+                            }
+                        }
                     }
                 }
             } else if !pv_node || seen > 1 {
@@ -2512,7 +2807,20 @@ impl Worker {
                         d = plies(d * PLY - less).max(d.min(1));
                     }
                 }
+                let who = if seen == 1 { by::FIRST } else { by::PLAIN };
+                deep::enter(who);
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
+                deep::leave(who, depth, self.nodes - nodes_before);
+                if seen == 1 && !pv_node && !testing && !self.stopped && deep::ask(rule::FIRST, depth, self.nodes) {
+                    let e = entry.filter(|e| e.bound != BOUND_NONE);
+                    deep::facts(&[(score > alpha) as i32, cut_node as i32, former_pv as i32, ply as i32, tt_move.is_none() as i32, extension, d - (depth - 1), score - alpha,
+                        (self.nodes - nodes_before) as i32, quiet as i32, if in_check { -9999 } else { static_eval - alpha }, e.map_or(-1, |e| e.depth), e.map_or(-9999, |e| e.score - alpha), e.map_or(0, |e| e.bound as i32)]);
+                    for (who, d) in [('J', d + deep::more()), ('B', d + 1)] {
+                        if deep::copy() {
+                            self.judge_move(who, &next, alpha, d, ply, cut_node, who == 'J');
+                        }
+                    }
+                }
                 // Quiescence alone says that this quiet beats alpha, and by
                 // little: there it errs most, as it sees no quiet answer.
                 if d <= 0 && quiet && score > alpha && score <= alpha + again_leaf() && !self.stopped {
@@ -2520,7 +2828,13 @@ impl Worker {
                 }
             }
             if pv_node && (seen == 1 || score > alpha) {
+                deep::enter(by::PV);
+                let nodes_before = self.nodes;
                 score = -self.search(&next, -beta, -alpha, new_depth, ply + 1, false);
+                deep::leave(by::PV, depth, self.nodes - nodes_before);
+            }
+            if long {
+                deep::leave(by::LONG, depth, self.nodes - nodes_before);
             }
             if self.stopped {
                 self.keys.pop();
@@ -2653,6 +2967,23 @@ impl Worker {
         }
 
         if !testing {
+            deep::add(depth, K::high, best_score >= beta);
+            deep::add(depth, K::high_first, best_score >= beta && tried == 1);
+            deep::add(depth, K::low, best_score <= alpha_before);
+            if let Some(e) = entry
+                && !e.mv.is_none()
+                && e.bound != BOUND_NONE
+                && e.depth > 0
+                && best_score > alpha_before
+            {
+                let changed = best_move != e.mv;
+                deep::add(depth, K::move_known, 1);
+                deep::add(depth, K::move_changed, changed);
+                deep::add(depth, K::move_known_high, e.bound == BOUND_LOWER);
+                deep::add(depth, K::move_changed_high, changed && e.bound == BOUND_LOWER);
+            }
+        }
+        if !testing {
             let bound = if best_score >= beta {
                 BOUND_LOWER
             } else if pv_node && !best_move.is_none() {
@@ -2699,10 +3030,18 @@ impl Worker {
         }
         let mut reduction = 0;
         loop {
+            let nodes_before = self.nodes;
             let v = self.search(pos, alpha, beta, (depth - reduction).max(1), 0, false);
             if self.stopped {
                 return v;
             }
+            let spent = (self.nodes - nodes_before) as f64;
+            deep::add(0, K::win_n, 1);
+            deep::add(0, K::win_low, v <= alpha);
+            deep::add(0, K::win_high, v >= beta);
+            deep::add(0, K::win_nodes, spent);
+            deep::add(0, K::win_low_nodes, if v <= alpha { spent } else { 0.0 });
+            deep::add(0, K::win_high_nodes, if v >= beta { spent } else { 0.0 });
             if v <= alpha {
                 beta = (alpha + beta) / 2;
                 alpha = (v - delta).max(-INF);
@@ -2761,6 +3100,18 @@ impl Worker {
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
         self.hist.low.fill(0);
         self.null_floor = 0;
+        if d_keep_hist() == 0 {
+            self.hist.main.fill(0);
+            self.hist.pawn.fill(0);
+            self.hist.capt.fill(0);
+            self.hist.cont.fill(0);
+        }
+        if d_keep_corr() == 0 {
+            self.hist.corr.fill(0);
+        }
+        if d_keep_hash() == 0 {
+            self.sh.tt.clear();
+        }
         if hist_keep() < 100 {
             for e in &mut self.hist.main {
                 *e = (*e as i32 * hist_keep() / 100) as i16;
@@ -2825,7 +3176,8 @@ impl Worker {
         // The first move of the last line printed.
         let mut printed = Move::NONE;
 
-        for depth in 1..=max_depth {
+        let (mut depth, mut step, mut spent) = (1, 1, 0u64);
+        while depth <= max_depth {
             self.root_depth = depth;
             self.draw = -(result.score * draw_share() / 128).clamp(-draw_most(), draw_most());
             let score = self.aspire(pos, depth, result.score, result.best);
@@ -2923,6 +3275,11 @@ impl Worker {
                     }
                 }
             }
+            // Iterations that grow by less than d_stride percent a ply mostly repeat.
+            let grown = if step == 2 { d_stride() * d_stride() / 100 } else { d_stride() } as u64;
+            let last = std::mem::replace(&mut spent, self.nodes);
+            step = if depth >= 8 && self.nodes * 100 < last * grown { 2 } else { 1 };
+            depth = if depth < max_depth { (depth + step).min(max_depth) } else { depth + 1 };
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;

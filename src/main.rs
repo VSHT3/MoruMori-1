@@ -12,6 +12,7 @@ mod boot;
 mod cpu;
 #[cfg(not(single))]
 mod datagen;
+mod deep;
 mod eval;
 #[cfg(not(single))]
 mod journal;
@@ -82,6 +83,7 @@ pub fn main() {
     position::init_cuckoo();
     search::init_tables();
     nnue::init();
+    deep::init();
     #[cfg(target_os = "uefi")]
     return boot::main();
     #[cfg(not(target_os = "uefi"))]
@@ -99,6 +101,9 @@ fn run_command() {
                 std::process::exit(1);
             }
         }
+        #[cfg(feature = "tune")]
+        Some("duel") => deep::duel(&args[1..]),
+        Some("deep") => deep::run(&args[1..]),
         Some("play") => play::run(&args[1..]),
         #[cfg(not(single))]
         Some("datagen") => datagen::run(&args[1..]),

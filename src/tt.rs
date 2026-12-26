@@ -57,7 +57,7 @@ pub unsafe fn mark_huge(p: *mut u8, bytes: usize) {
     unsafe {
         // Whole pages only: a neighbour may begin on the last.
         madvise(p.cast(), bytes / HUGE * HUGE, DONTNEED);
-        madvise(p.cast(), bytes, HUGEPAGE);
+        madvise(p.cast(), bytes, if crate::deep::asks() { 15 } else { HUGEPAGE });
     }
 }
 

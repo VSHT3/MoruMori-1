@@ -1,0 +1,45 @@
+# Throwaway: games of the search against itself, each side without some of its parts drawn
+# by lot, at fixed nodes a move. run.txt: MACHINES MINUTES TURNS SEED
+name: parts of the search
+on:
+  push:
+    branches: ["bench/deep-parts"]
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.p.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: p
+        run: echo "shards=$(python3 -c 'print(list(range(int(open("run.txt").read().split()[0]))))')" >> "$GITHUB_OUTPUT"
+  play:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          cargo build --release --locked --features tune
+          target/release/MoruMori-1 bench | tail -1 | grep "^1111045 "
+          lscpu | grep "Model name"
+      - name: Play
+        run: |
+          read -r machines minutes turns seed < run.txt
+          for i in $(seq "$(nproc)"); do
+            target/release/MoruMori-1 duel books/MoruMori-v5.epd "games-${{ matrix.shard }}-$i.txt" "$turns" $((seed * 100000 + ${{ matrix.shard }} * 100 + i)) "$minutes" &
+          done
+          while sleep 300; do cat games-*.txt | awk '{n[$1]++} END {for (k in n) printf "%s: %d games  ", k, n[k]; print ""}'; [ -n "$(jobs -r)" ] || break; done
+          wait
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: games-${{ matrix.shard }}
+          path: games-*.txt

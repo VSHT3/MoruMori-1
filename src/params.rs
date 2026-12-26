@@ -472,6 +472,16 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+    d_null = 1, 0, 1;
+    d_stride = 0, 0, 400;
+    d_capt = 0, 0, 16384;
+    d_bar = 99, 0, 99;
+    d_contest = 0, 0, 400;
+    d_multi = 1, 0, 1;
+    d_mark = 1, 0, 1;
+    d_keep_hist = 1, 0, 1;
+    d_keep_corr = 1, 0, 1;
+    d_keep_hash = 1, 0, 1;
 }
 
 #[cfg(feature = "tune")]

@@ -764,7 +764,12 @@ fn read_to(file: impl std::io::Read, net: &mut Network) -> Result<(), String> {
         part.out_scale = u32::from_le_bytes(*header[52..].first_chunk().unwrap()) as i64;
         part.castles = threat_acc::castling_rows(&part.ft_weights);
     }
-    Ok(())
+    // In all these programs the network is the end of what they read.
+    match file.read_exact(&mut [0]) {
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(()),
+        Err(e) => Err(failed(e)),
+        Ok(()) => Err("the file goes on behind the network that the program was built for".into()),
+    }
 }
 
 /// Switch back to the hand-written evaluation.
@@ -1867,6 +1872,52 @@ mod read_tests {
                 file[at + byte] ^= 1;
             }
         }
-        assert!(read_to(&file[..file.len() - 1], &mut net).is_err());
+    }
+
+    /// Hands out at most `most` bytes at a time, as a console's system may.
+    struct Pieces<'a>(&'a [u8], usize);
+
+    impl std::io::Read for Pieces<'_> {
+        fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
+            let n = to.len().min(self.1);
+            self.0.read(&mut to[..n])
+        }
+    }
+
+    /// The file has to have its length, whether the system hands it out whole or
+    /// in pieces: nothing may be missing and nothing may follow, however much.
+    #[test]
+    fn a_file_of_another_length_is_refused() {
+        let file = std::fs::read(env!("MORUMORI_BUNDLED_NET")).unwrap();
+        // SAFETY: plain arrays of numbers; zeros are valid.
+        let mut net = unsafe { Box::<Network>::new_zeroed().assume_init() };
+        let mut read = |bytes: &[u8]| {
+            let whole = read_to(bytes, &mut net);
+            let pieces = read_to(Pieces(bytes, 4093), &mut net);
+            assert_eq!(whole.is_ok(), pieces.is_ok());
+            whole.is_ok()
+        };
+        assert!(read(&file));
+        // Up to a second file behind the first, by way of the lengths of the
+        // headers and of the reader's buffer, in zeros and in more of the same.
+        let (one, buffer) = (file.len() / PARTS, 1 << 16);
+        let mut longer = file.repeat(2);
+        for zeros in [false, true] {
+            if zeros {
+                longer[file.len()..].fill(0);
+            }
+            for more in [1, 2, 3, 4, 63, 64, 65, 127, 128, 129, 4093, buffer - 1, buffer, buffer + 1, 2 * buffer, one - 1, one, one + 1, file.len()] {
+                assert!(!read(&longer[..file.len() + more]), "{more} bytes more");
+            }
+        }
+        let mut ends = vec![0, 1, 63, 64, 65, 127, 128, 129, one, file.len() - buffer, file.len() - 128, file.len() - 2, file.len() - 1];
+        let mut at = 0;
+        for net in answers::networks(&file).unwrap().0 {
+            ends.extend([at, at + 64, at + 128, at + net.len() / 2, at + net.len() - 1]);
+            at += net.len();
+        }
+        for end in ends {
+            assert!(!read(&file[..end]), "only {end} bytes");
+        }
     }
 }

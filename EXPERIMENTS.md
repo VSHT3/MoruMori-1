@@ -186,6 +186,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The count of cutoffs starts anew at the root (`2de839d`) |  | adopted |
 | The static evaluation corrected by how the node was reached: place and kind of the last four moves, their |  | rejected |
 | The evaluation of a node leans towards what the network said one and two plies earlier on the path | `exp/path-mean`, `f_x_path` | rejected |
+| A seventh correction table asked only by which pieces are left, kept from move to move (offline, |  | rejected |
+| A constant for the side on move, added where a node holds its evaluation against the window (`on_move`, | `rules/on-move` | open |
 | What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, |  | measured |
 | Moves are left out only while the evaluation holds what it promises (`search/v5b`) | `rules/promise`, `exp/leaf-exam`, `f_promise` | adopted |
 | Care for the opponent's resources (`care_*`, `exp/leaf-exam`) |  | rejected |
@@ -283,6 +285,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The factorial of 170 rules (2026-12-24) | `search/v5b`, `rules/auto-plain`, `rules/auto-terms`, `rules/night-two`, `rules/all` | adopted |
 | Six rules of the second night's factorial, and their match at 60+0.6 (`rules/night-two`, `tune/mega`, 2026-12-25) | `search/v5b`, `rules/night-three`, `f_s_high_calm`, `f_men`, `f_rhash_null_deep` | adopted |
 | Round three: thirty rules beside the network, at the root and for the clock (`rules/three-eval`, `rules/three-root`) | `rules/night-two`, `rules/night-three`, `f_v3_capture`, `f_v3_left`, `f_v3_expected` | open |
+| A memory for trades: a seventh correction table by the bare pieces (`count/trade-memory`, 2026-12-26) |  | rejected |
+| What it is worth to be on move, inside the tree (`on_move`, `rules/on-move`, 2026-12-26) | `f_e_tempo` | open |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 
 **Time management**
@@ -780,6 +784,8 @@ marked *uncertain*.
 | 0.3.0 without the depth rule of its ProbCut (`test/drop-probcut`) | **-1.6 +/- 6.7**, 10+0.1 with the same nodes per millisecond for both (2,000 games) | a measurement: nothing shown |
 | The static evaluation corrected by how the node was reached: place and kind of the last four moves, their history, reduction, losses, checks, null moves (offline, 60,000 nodes) | beyond score, window, node type and what can be won at once it takes +0.9% +/- 0.7 off the squared error near the window (needed: 3%), nothing where nothing can be won; a constant for the mover does not mend verdicts either | rejected before games |
 | The evaluation of a node leans towards what the network said one and two plies earlier on the path (`path_one` 36, `path_two` 24 in 1/128, each difference capped at 40; `exp/path-mean`, 2026-12-24) | +6.0 +/- 7.3 (3,000 games, 25,000 nodes); leaning away (-36, cap 120) -26 +/- 13 (1,002 games, stopped). On played lines the mean of three looks takes 13.7% off the error, inside our tree 0.5% +/- 0.3: moves in the tree are mostly bad ones | not taken, closed: `f_x_path`, the same rule with the same numbers, **+0.41 +/- 2.4** in the first night's factorial (11,620 pairs, 20+0.2, 168 switches); the fourth tune set its two weights to 15 and -1, and with these it is in 0.3.1 |
+| A seventh correction table asked only by which pieces are left, kept from move to move (offline, `count/trade-memory`, 2026-12-26) | beyond a constant for the side to move it takes 0.2 to 0.4% (+/- 0.3 to 0.7) off the error the six tables leave, -0.6% +/- 0.5 in endings with unequal pieces; dead under 0.7% | rejected (offline) |
+| A constant for the side on move, added where a node holds its evaluation against the window (`on_move`, `rules/on-move`, 2026-12-26) | nodes of the tree are worth 20 centipawns more to the side on move than their evaluation says, 10 to 18 where nothing hangs and no check is at hand; at equal nodes 3 to 10 change nothing, 15 and more do harm. No games | open: default 0, for the next tune |
 | A second result for each position in the hash table (`exp/long-think-beside` `7283c44`) | **-4.3 +/- 7.2** at 400,000 nodes a move (2,000 games), 3 to 4% slower, though 0.67 +/- 0.12 ply deeper at equal nodes | rejected |
 | Kept results against new searches of the same node (62,257 lost answers, judged by a third search) | kept wrong 33.0%, new 34.8%, -1.8 +/- 4.1; kept right in 60% of the cases where they differ, whatever their age | a measurement: no reason to trust old entries less |
 | What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, 2026-12-25) | wrong cuts among moves left out 1.30, 1.55, 1.53% at depth 1 to 3, 0.51, 0.54, 0.54% at 4 to 6; tables fill, their sums stand still | a measurement: no fault that grows with thinking time |
@@ -4084,6 +4090,72 @@ none is left there under its old name.
 - Verdict: open.
 - Code: `rules/three-eval` (`3e49910`), `rules/three-root` (`5f060bc`), both in
   `rules/night-three`.
+
+### A memory for trades: a seventh correction table by the bare pieces (`count/trade-memory`, 2026-12-26)
+
+- What and why: the six correction tables ask by squares and by moves. Two leaves of one
+  tree with the same pieces left share more of the network's miss than two with other
+  pieces (0.23 against 0.14), so a table asked only by how many knights, bishops, rooks
+  and queens each side has left might learn "after this trade I am always too hopeful".
+  Line set before the count: dead under 0.7% of the error that the six tables leave.
+- Measured: stretches of our own games searched again as in a game, tables kept: 240 at
+  100,000 nodes a move, 160 at 500,000, 48 at 2 million, and 240 endings with at most 16
+  men and unequal pieces at 200,000. Every lesson and 325,000 nodes drawn by lot were
+  written down, each of these judged by a search of its own (20,000 nodes). The tables
+  were learned again outside the engine, all seven together; without the seventh the
+  replay gave the engine's correction at every node. Error in expected score, quiet nodes,
+  95% by games.
+
+  | Set | six tables take | best seventh, as it stands | the same beyond a constant for the side to move |
+  |---|---|---|---|
+  | 100,000 nodes | 5.9% | 1.17 +/- 0.33 | 0.34 +/- 0.3 |
+  | 500,000 | 6.3% | 1.76 +/- 0.37 | 0.40 +/- 0.4 |
+  | 2,000,000 | 5.5% | 1.67 +/- 0.80 | 0.19 +/- 0.7 |
+  | unequal endings, 200,000 | 6.3% | -0.16 +/- 0.52 | -0.56 +/- 0.5 |
+
+- **The gain is the constant and not the trade:** 1.5 to 3 centipawns for the side to move,
+  without any table, do as much. See `on_move` below.
+- Tried: 12 keys (both sides' pieces, each side apart, the difference, with bishops'
+  colours, with pawns, with the pieces at the root, the men alone, one slot for all as a
+  control), one slot for each side to move or one from White's side, rates from 1/1024 to
+  1/2 of today's, limits 25 to 3,000 centipawns, all kept to nothing kept between two
+  moves (half is best at 100,000 nodes: +0.2), deep lessons only, lessons counted from
+  the mean of their kind. A table that learns the plain lessons makes the evaluation
+  worse (-0.4 to -1.2%): they come mostly from bounds, and their mean has the wrong sign.
+- Why so little: after the six tables two nodes of a search with the same pieces but
+  another number of pawns share 3 to 6% of their miss with the same side on move, and
+  nothing (0.00 to 0.01) with the other. What the pieces alone explain is learned already.
+- Verdict: rejected (offline). No switch was built.
+- Code: `count/trade-memory` (counting build only, never to be merged).
+
+### What it is worth to be on move, inside the tree (`on_move`, `rules/on-move`, 2026-12-26)
+
+- What and why: the count above found a miss that needs no table. Judged by searches of
+  their own, quiet nodes are worth 23 centipawns more to the side on move than the
+  corrected evaluation says (22.8 +/- 1.7, 23.5 +/- 2.4, 23.4 +/- 3.7 at 100,000, 500,000
+  and 2 million nodes a move); that shift takes 7.9% off their error, more than the six
+  tables.
+- **Not made by the judge:** the same nodes judged with 20,000, 40,000 and 80,000 nodes
+  give 21.0, 20.6, 20.1 (+/- 5) and 23.8, 23.3, 22.9; to depth 10, 11, 12 and 13 18.0,
+  17.9, 18.1, 18.1 and 20.2, 20.2, 21.0, 21.0. The same for either side of the root, and
+  whether the evaluation is above or below zero.
+- **Not quite a constant:** 9 to 12 with 3 to 9 men, 30 to 36 with 16 to 21, 13 to 16 with
+  30 to 32; 11 to 13 where the evaluation is within 25 of level, 30 beyond 75; 24 to 27 at
+  depth 1 to 3, 17 at depth 10 and more. Without a check at hand and with nothing hanging
+  on either side 10 to 18 (+/- 6 to 12) are left. No difference between the two networks
+  beyond that by men.
+- It belongs to the tree, not to the network: in quiet positions of games an earlier
+  network made too much of being on move, by 6 (`f_e_tempo`, which took it off and lost -3.3 +/- 1.8 and
+  -2.1 +/- 2.4). A node of the tree mostly follows a poor move.
+- Built: `on_move` centipawns are added where a node holds its evaluation against the
+  window, in the search and in quiescence. The tables, the swings and the trend keep the
+  evaluation without it. Default 0, bench 1111045 as before.
+- Measured: score after 100,000 nodes against searches of 1.5 million (mean of `on_move` 0
+  and 10 as judges), 1,000 positions of our games, distance beside 0: -6 -0.10, 3 +0.06,
+  6 -0.23, 10 -0.01 (all +/- 1.0), 15 +1.05, 20 +1.64, 30 +2.49. The margins have been
+  tuned around 0 and hold most of it already, so the full count is too much today.
+- Verdict: open. Guess 0 to +2 Elo; it goes into the next tune, from 4.
+- Code: `rules/on-move`.
 
 ### Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25)
 

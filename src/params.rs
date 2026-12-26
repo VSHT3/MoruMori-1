@@ -400,6 +400,9 @@ params! {
     // from two.
     path_one = 13, -64, 96, 16.0;
     path_two = -1, -64, 96, 16.0;
+    // Centipawns a node adds to its evaluation for the side on move before it is
+    // held against the window.
+    on_move = 0, -8, 20, 2.0;
     // Effort spared, in 1/1024 ply: by the swing of the evaluation over the
     // last move (per 128 centipawns), by the men on the board, the plies from
     // the root and the place of the move that led here (per 8).

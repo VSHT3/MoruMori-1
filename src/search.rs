@@ -127,12 +127,14 @@ const OVER: i32 = 16;
 
 /// What a node takes off its own evaluation to lean on those of one and of
 /// two plies before: three looks at nearly the same position err less than
-/// one, but past a limit the moves have changed it. The tables learn from the
-/// evaluation that does not lean.
+/// one, but past a limit the moves have changed it. Being on move is worth
+/// something too (an old idea of hand-written evaluations): the network sees
+/// quiet positions of games, a node of the tree mostly follows a poor move. The
+/// tables learn from the evaluation without either.
 #[inline(always)]
 fn lean(swing: i32, trend: i32) -> i32 {
     const LIMIT: i32 = 40;
-    (path_one() * swing.clamp(-LIMIT, LIMIT) + path_two() * trend.clamp(-LIMIT, LIMIT)) / 128
+    (path_one() * swing.clamp(-LIMIT, LIMIT) + path_two() * trend.clamp(-LIMIT, LIMIT)) / 128 - on_move()
 }
 
 #[inline(always)]

@@ -5,6 +5,11 @@
 import { edgeBlocks, nodeIds } from './scene.js';
 
 const HEADER = 64;
+/** Bit of the inputs' word: a table of so many bytes behind the header says who answers (docs/netformat.md). */
+const HAS_TABLE = 1 << 12;
+const TABLE = 64;
+/** The kinds of board a network answers for, by byte 4 of its table: without queen and rook, with a rook alone, with a queen. */
+const KINDS = [[1, 1, 1], [0, 0, 1], [1, 1, 0], [1, 0, 0], [0, 1, 0]];
 const RING1 = 16;
 const RING2 = 32;
 const THREAT_SET = 2;
@@ -102,34 +107,55 @@ function pawnPairs(ranks) {
  * order; every block of the format starts at a multiple of four bytes, and
  * both the file and all current machines are little-endian.
  *
- * A file may hold several networks of one shape, each for so many men on the
- * board. Then this is the one for the most men, with all of them in `parts`,
- * for few men first, and in `borders` the least men of the second and so on;
+ * A file may hold several networks of one shape, each for some of the boards.
+ * Then this is the one for the most men, with all of them in `parts` and in
+ * `answers` which of them is asked, by the kind of board (KINDS) and its men;
  * the functions below take the one that the engine asks about their board.
  */
 export function parseNet(arrayBuffer) {
   if (arrayBuffer.byteLength < HEADER) throw new Error('not a MoruMori network file');
   const [, version, ...words] = new Uint32Array(arrayBuffer, 0, HEADER / 4);
-  const borders = version === 3 ? [16, 21, 26].map((bit) => (words[12] >>> bit) & 31).filter((men) => men) : [];
-  if (!borders.length) return parseOne(arrayBuffer, 0, arrayBuffer.byteLength, 0);
-  const size = arrayBuffer.byteLength / (borders.length + 1);
-  if (size % 4 || size < HEADER) throw new Error('the network file is cut short');
-  const parts = [0, ...borders].map((_, i) => parseOne(arrayBuffer, i * size, size, i ? 0 : borders.length));
-  return { ...parts.at(-1), parts, borders };
+  const inputs = version === 3 ? words[12] : 0;
+  const tabled = (inputs & HAS_TABLE) !== 0;
+  if (tabled && arrayBuffer.byteLength < HEADER + TABLE) throw new Error('the network file is cut short');
+  const borders = tabled ? [] : [16, 21, 26].map((bit) => (inputs >>> bit) & 31).filter((men) => men);
+  const count = tabled ? new Uint8Array(arrayBuffer)[HEADER + 1] : borders.length + 1;
+  const size = arrayBuffer.byteLength / count;
+  if (!count || size % 4 || size < HEADER) throw new Error('the network file is cut short');
+  const parts = Array.from({ length: count }, (_, i) => parseOne(arrayBuffer, i * size, size, i ? 0 : borders.length));
+  if (parts.some(({ table }) => (tabled ? table?.[1] !== count : table))) throw new Error('the networks of the file do not agree how many they are');
+  const answers = [0, 1, 2].map((kind) => Array.from({ length: 33 }, (_, men) => {
+    if (!tabled) return borders.filter((border) => men >= border).length;
+    const asked = parts.flatMap(({ table }, i) => (KINDS[table[4]]?.[kind] && men >= table[2] && men <= table[3] ? i : []));
+    if (men >= 2 && asked.length !== 1) throw new Error(`${asked.length} networks of the file answer for some boards with ${men} men`);
+    return asked[0];
+  }));
+  return count === 1 ? parts[0] : { ...parts[answers[2][32]], parts, answers };
+}
+
+/** How many men stand on a board, and whether queens and rooks are among them, no matter whose. */
+function menOf(board) {
+  const seen = { men: 0, queen: false, rook: false };
+  for (let sq = 0; sq < 64; sq++) {
+    if (board[sq] < 0) continue;
+    seen.men++;
+    seen.queen ||= board[sq] % 6 === 4;
+    seen.rook ||= board[sq] % 6 === 3;
+  }
+  return seen;
 }
 
 /** The network that the engine asks about a board. */
 export function netFor(net, board) {
   if (!net.parts) return net;
-  let men = 0;
-  for (let sq = 0; sq < 64; sq++) if (board[sq] >= 0) men++;
-  return net.parts[net.borders.filter((border) => men >= border).length];
+  const { men, queen, rook } = menOf(board);
+  return net.parts[net.answers[queen ? 2 : Number(rook)][men]];
 }
 
 /** The network for the most men, whatever stands on the board. */
-export const netForMany = (net) => net.parts?.at(-1) ?? net;
+export const netForMany = (net) => net.parts?.[net.answers[2][32]] ?? net;
 
-/** The network of `length` bytes at `start`, whose header names `more` behind it. */
+/** The network of `length` bytes at `start`, whose header has the borders of `more` behind it. */
 function parseOne(arrayBuffer, start, length, more) {
   const end = start + length;
   const header = new Uint32Array(arrayBuffer, start, HEADER / 4);
@@ -149,13 +175,22 @@ function parseOne(arrayBuffer, start, length, more) {
   const threatSet = inputs & 0xff;
   const pairs = (inputs & PAIR_BIT) !== 0;
   const ranks = (inputs >>> 9) & 7;
-  if ((threatSet !== 0 && threatSet !== THREAT_SET) || inputs >>> 12 & (more ? 15 : -1) || ranks > 5 || (pairs ? !threatSet : ranks)) {
+  if ((threatSet !== 0 && threatSet !== THREAT_SET) || inputs >>> 13 & (more ? 7 : -1) || ranks > 5 || (pairs ? !threatSet : ranks)) {
     throw new Error(`unknown kind of network inputs (0x${inputs.toString(16)})`);
   }
   const rowWidth = threatSet ? header[15] || hidden : 0;
   if (rowWidth > hidden) throw new Error('network threat rows are wider than the network');
 
-  let at = start + HEADER;
+  // The output layers for each number of men, without a queen and with one.
+  const table = inputs & HAS_TABLE ? new Uint8Array(arrayBuffer, start + HEADER, TABLE) : null;
+  if (table && table[0] !== 1 && table[0] !== 2) throw new Error(`a network table of version ${table[0]} is not supported (1 and 2 are)`);
+  const layers = [0, 4].map((shift) => Array.from({ length: 33 }, (_, men) => {
+    if (!table) return Math.min(Math.max(men - 2, 0) >> 2, outputBuckets - 1);
+    return table[0] === 1 ? table[8 + men] : (table[8 + men] >> shift) & 15;
+  }));
+  if (layers.flat().some((layer) => layer >= outputBuckets)) throw new Error('the network names output layers that it does not have');
+
+  let at = start + HEADER + (table ? TABLE : 0);
   const take = (Type, count) => {
     const from = at;
     at += count * Type.BYTES_PER_ELEMENT;
@@ -172,6 +207,8 @@ function parseOne(arrayBuffer, start, length, more) {
     rowWidth,
     pairs,
     kingBuckets: new Uint8Array(arrayBuffer, start + 20, 32),
+    table,
+    layers,
     /** Format 2: the unit of the output weights; format 3: centipawns per unit in 1024ths. */
     outScale,
     pieceRows: take(deep ? Int8Array : Int16Array, inputBuckets * 768 * hidden),
@@ -226,9 +263,10 @@ function pieceRow(net, colour, { flip, bucket }, piece, sq) {
 /**
  * Calls each(kind, from, to, rows, start, width) for every active input of
  * `colour`'s view. Its weights are rows[start .. start + width], for the
- * first `width` stars. Pieces have `to` = -1.
+ * first `width` stars. Pieces have `to` = -1. Only the board of the position
+ * counts: no network that the page shows knows the castling rights.
  */
-function eachInput(net, board, colour, each) {
+function eachInput(net, { board }, colour, each) {
   const { hidden, rowWidth } = net;
   const view = viewOf(net, colour, board.indexOf(colour * 6 + KING));
   const { flip } = view;
@@ -297,13 +335,12 @@ const clamp = (x, low, high) => (x < low ? low : x > high ? high : x);
 export function evaluate(whole, position) {
   const { board, stm } = position;
   const net = netFor(whole, board);
-  let men = 0;
-  for (let sq = 0; sq < 64; sq++) if (board[sq] >= 0) men++;
-  const bucket = Math.min(Math.max(men - 2, 0) >> 2, net.outputBuckets - 1);
+  const { men, queen } = menOf(board);
+  const bucket = net.layers[Number(queen)][men];
 
   const acc = [0, 1].map((colour) => {
     const sums = new Int32Array(net.bias);
-    eachInput(net, board, colour, (kind, from, to, rows, start, width) => addRow(sums, 0, rows, start, width, 1));
+    eachInput(net, position, colour, (kind, from, to, rows, start, width) => addRow(sums, 0, rows, start, width, 1));
     return sums;
   });
   const activity = { cp: 0, white: 0, bucket, acc, prod: null, ring1: null, act1: null, act2: null };
@@ -371,15 +408,16 @@ function deepScore(net, stm, activity) {
 // ---- What flows through the connections ----
 
 /** Adds the unscaled value of every connection to `edges`, which holds zeros. */
-function fillEdges(whole, { board, stm }, activity, blocks, edges) {
-  const net = netFor(whole, board);
+function fillEdges(whole, position, activity, blocks, edges) {
+  const { stm } = position;
+  const net = netFor(whole, position.board);
   const { hidden } = net;
   const { bucket, acc, prod, ring1, act1, act2 } = activity;
   const head = net.heads[bucket];
 
   for (let colour = 0; colour < 2; colour++) {
     const first = blocks.input.offset + colour * hidden;
-    eachInput(net, board, colour, (kind, from, to, rows, start, width) => {
+    eachInput(net, position, colour, (kind, from, to, rows, start, width) => {
       if (kind === PAIR) {
         addRow(edges, first + from * 2 * hidden, rows, start, width, 0.5);
         addRow(edges, first + to * 2 * hidden, rows, start, width, 0.5);
@@ -540,7 +578,7 @@ export function starMap(whole, star, { colour, king, board }) {
 export function starSources(net, position, colour, star) {
   const { board } = position;
   const sources = [];
-  eachInput(netFor(net, board), board, colour, (kind, from, to, rows, start, width) => {
+  eachInput(netFor(net, board), position, colour, (kind, from, to, rows, start, width) => {
     if (star >= width) return;
     const target = to < 0 ? -1 : board[to];
     sources.push({ kind: KIND_NAMES[kind], from, to, piece: board[from], target, value: rows[start + star] });

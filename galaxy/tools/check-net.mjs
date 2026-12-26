@@ -79,7 +79,10 @@ function samplePositions() {
 }
 
 function askEngine(samples) {
-  const input = samples.map(({ fen }) => `position fen ${fen}\neval\n`).join('') + 'quit\n';
+  // Without the castling rights: src/net.js does not know them yet, and a
+  // network may (its rows of pawns on the first and the last rank).
+  const bare = (fen) => fen.replace(/^(\S+ [wb]) \S+/, '$1 -');
+  const input = samples.map(({ fen }) => `position fen ${bare(fen)}\neval\n`).join('') + 'quit\n';
   const run = spawnSync(engine, [], {
     input,
     encoding: 'utf8',
@@ -148,7 +151,7 @@ function checkEdges(whole, position, activity) {
 function main() {
   const net = parseNet(new Uint8Array(readFileSync(netFile)).buffer);
   const threats = net.rowWidth ? `, threat rows ${net.rowWidth} wide${net.pairs ? ' with pawn pairs' : ''}` : '';
-  const several = net.parts ? `, ${net.parts.length} networks, borders at ${net.borders.join(' and ')} men` : '';
+  const several = net.parts ? `, ${net.parts.length} networks` : '';
   console.log(`${netFile}\nformat ${net.version}, ${net.hidden} wide, ${net.inputBuckets} king bucket(s)${threats}${several}`);
 
   const { samples, afterPromotion } = samplePositions();
@@ -157,6 +160,11 @@ function main() {
     `${samples.length} positions, ${PER_BAND} for each of ${BANDS} ranges of men; ` +
       `${samples.length - black} with White to move, ${black} with Black; ${afterPromotion} after a promotion`,
   );
+  if (net.parts) {
+    const asked = net.parts.map((part) => samples.filter(({ position }) => netFor(net, position.board) === part).length);
+    console.log(`networks asked: ${asked.join(', ')} times`);
+    if (asked.includes(0)) throw new Error('a network of the file is never asked, so this says nothing about it');
+  }
   const scores = askEngine(samples);
 
   let wrongScores = 0;

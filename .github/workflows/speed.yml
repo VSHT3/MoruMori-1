@@ -26,7 +26,7 @@ jobs:
       - name: Build
         run: |
           lscpu | grep "Model name"; cat /sys/kernel/mm/transparent_hugepage/enabled
-          git clone -q --branch bench/two-nets-tries "https://github.com/$GITHUB_REPOSITORY" x; git clone -q x base; git -C base checkout -q 8b0379d; for v in c3 v2; do git clone -q --branch bench/two-nets-$v "https://github.com/$GITHUB_REPOSITORY" $v; done
+          git clone -q --branch bench/two-nets-tries "https://github.com/$GITHUB_REPOSITORY" x; git clone -q x base; git -C base checkout -q 8b0379d; for v in c4 f1 v2; do git clone -q --branch bench/two-nets-$v "https://github.com/$GITHUB_REPOSITORY" $v; done
           python3 - <<'P'
           f = open('x/nets/MoruMori-1.nnue', 'rb').read(); a = bytearray(f); a[58] |= 22; open('f.nnue', 'wb').write(f); open('ff.nnue', 'wb').write(bytes(a) + f)
           P

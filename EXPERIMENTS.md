@@ -488,6 +488,9 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `few` once more, on other rows: up to 26 men, and divided by queens (2026-12-26) | `exp/own-drawers`, `--only` | adopted |
 | A third of all looks on newer games: the two halves of `pp1024g8g` (2026-12-26) |  | inconclusive |
 | Last stages of specialists at 5e-4 instead of 2e-4 (2026-12-26) |  | adopted |
+| Castling rights as inputs, played: `many` with them in two trainings (2026-12-26) | `exp/castle-rows`, `exp/castle-rows-join`, `f_t5_rights` | adopted |
+| The corrected label from the first step, maps of their own and 5e-4 in the last stages: `pp1024g8h` (2026-12-26) | `exp/own-drawers` | inconclusive |
+| A specialist branched off its parent early (`pp1024g8h-earlymany`, 2026-12-26) | `exp/own-drawers` | inconclusive |
 | A network that only the root calls, for boards without queen and rook (`exp/fourth-by-root`, 2026-12-26) |  | rejected |
 | How much of an added correction a network takes in, and how long a specialist should train (2026-12-26) |  | measured |
 | Two networks by number of men, one last stage each (2026-12-25) | `exp/two-nets`, `net/next`, `--piece-mix` | adopted |
@@ -5556,7 +5559,10 @@ decide, and what it cannot", the first record below this table.
     the small form (four pairs), +1.0 +/- 5.0 there, with other rows too. Undecided.
 - A test of the rule, written down before its games: a correction that adds knowledge
   and no quiet should read the same small as full (+3.2 +/- 3.4 there). Forecast for
-  eight small pairs +4 (-1 to +9); above +9 the rule is in trouble.
+  eight small pairs +4 (-1 to +9); above +9 the rule is in trouble. **Played: +5.0
+  +/- 3.7** (8,000 games, `t2s-corr` in "Twenty-four of our networks, weighted on games"). The
+  rule holds, but this was a mild test: a correction worth nothing at full size, or
+  worth 8, would have passed it too.
 - Verdict: a measurement. A rule for planning until a case breaks it.
 
 ### Threat inputs v2, pilot and full size
@@ -6622,6 +6628,9 @@ Recipe, loss, schedule.
 | `few` once more, on other rows: up to 26 men, and divided by queens (`mm-g-queens`, 2026-12-26) | three networks, `few` divided by queens, over `pp1024g8g`'s pair, node clock 10+0.1: **+7.2 +/- 4.8** (4,000 games), 2.5% of speed charged; over 0.3.2's pair at 60+0.6, real clock: **+11.8 +/- 6.5** (2,000 games). Error on unseen boards against the plain `few`: up to 26 men +0.24% +/- 0.10; **with a queen -2.65% +/- 0.27, without -2.83% +/- 0.16** | the division by queens adopted for 0.3.3; up to 26 men rejected |
 | A third of all looks on newer games: the two halves of `pp1024g8g` (`mm-g-pair`, 2026-12-26) | over 0.3.2's pair, node clock 10+0.1: +4.1 +/- 4.9 (4,000 games) | inconclusive; the parent of the division by queens |
 | Last stages of specialists at 5e-4 instead of 2e-4 (`pp1024g8g-many5`, `-fewq5`, `-fewn5`, 2026-12-26) | error on unseen boards against the same stage at 2e-4: `many` -0.57% +/- 0.16, `fewq` -0.19% +/- 0.17, `fewn` -0.51% +/- 0.16; without queens and 18 to 21 men +1.55% +/- 0.36 | taken for `pp1024g8h`; no match of its own |
+| Castling rights as inputs, played: `many` with them in two trainings (`mm-g-rights`, `mm-h-rights`, 2026-12-26) | node clock 10+0.1, 4,000 games each, over the same network without: **+5.8 +/- 4.9** and **+6.0 +/- 4.8**, together +5.9 +/- 3.4; at 60+0.6, with `pp1024g8h` as parent, over `pp1024g8g`'s three networks **+7.1 +/- 6.5** (2,000 games). No speed lost. 3.0% less error with 22 to 32 men on unseen boards | adopted for 0.3.3 |
+| The corrected label from the first step, maps of their own and 5e-4 in the last stages: `pp1024g8h` (`mm-h-queens`, 2026-12-26) | three networks over the three of `pp1024g8g`, node clock 10+0.1: +1.7 +/- 4.9 (4,000 games) | inconclusive; the parent of the network with castling rights |
+| A specialist branched off its parent early (`pp1024g8h-earlymany`, 2026-12-26) | `many` out of the parent at 57% of its steps, 0.60% +/- 0.18 less error than out of the finished one; three networks with it over the same with the ordinary one, node clock 10+0.1: -2.8 +/- 6.7 (2,000 games) | inconclusive: level in games, 43% of the parent saved |
 | A network that only the root calls, for boards without queen and rook (2026-12-26) | 8,000 own games: 22.2% reach such a root with at most 21 men, 6.1% of all with a lead of 0.25 to 2.00, the rest is settled | rejected by a count, not trained |
 | How much of an added correction a network takes in, and how long a specialist should train (2026-12-26) | a last stage 0.54 and 0.55, a finished base trained on 0.52, from scratch 0.50 of it, unseen games; `many` trained 519,000 steps longer: 0.2% +/- 0.2 less error, the line was 1% | measured: one last stage is enough for both |
 | Rows dealt out at random, newer games, and the inputs at half the rate (`pp1024g8ds`, `pp1024g8es`; the shape of `pp1024g8s`) | against `pp1024g8s` at 10+0.1: **+6.5 +/- 5.1** and **+14.7 +/- 5.0** (4,000 games each); at 60+0.6 in the new search `pp1024g8ds` **+11.9 +/- 6.0** over `pp1024g8s` (2,048 games), `pp1024g8es` **+0.5 +/- 5.9** over `pp1024g8ds` (2,040 games) | adopted: `pp1024g8es` is the network of 0.3.1 |
@@ -7256,10 +7265,15 @@ Recipe, loss, schedule.
   | full shape, ordinary target + (this label - mean of four), over the ordinary target (`t2-corr` against `t2-plain`), seed 1 | +3.8 +/- 4.9 | [6, 376, 1190, 424, 4] |
   | the same, seed 2 | +2.6 +/- 4.8 | [2, 376, 1215, 404, 3] |
   | **both, line +4** | **+3.2 +/- 3.4** | |
+  | small form from scratch, the same correction from the first step (`t2s-corr` against `t2s-plain`), eight pairs of 1,000 games: +8.0, +2.8, +3.5, -1.0, +1.7, +3.5, +15.3, +6.2 | **+5.0 +/- 3.7** | [14, 812, 2238, 917, 19] |
   | full shape, the label alone, over the ordinary target (`t2-label` against `t2-plain`), seed 1 | +0.8 +/- 4.9 | [2, 400, 1191, 401, 6] |
 
 - As a label it beats the mean of four in both forms. **As a correction added to
   the ordinary target in a last stage it missed its line.**
+- **From the first step, in the small form, the correction wins** (last but one line;
+  +/- 4.2 with 2 Elo of luck a network). All eight pairs count, none was stopped. The
+  margin does not hold what the small form may misjudge, so it is a reason to have the
+  correction in a full run from its first step, no proof that it pays there.
 - **The label alone is level with the ordinary target,** although it reads better on
   every ruler (leaves under match roots +56 +/- 16, strong games +27 +/- 8). The
   line was +5 for two seeds together. The second seeds were stopped before their
@@ -7273,7 +7287,7 @@ Recipe, loss, schedule.
   of both signs is copied less exactly. The mean of the two seeds wins it back.
 - Cost: 1.23 billion rows in 1.4 hours on 16 threads.
 - Verdict: passed as a label against other labels of our own; the correction in a
-  last stage inconclusive; the label alone rejected as the whole target.
+  last stage inconclusive, from the first step a gain in the small form; the label alone rejected as the whole target.
 - Followed by PuzzleMind's next label (36 networks and plain facts), which took its
   place on 2026-12-26.
 - Code: `train/council/` on branch `experiment/council-teacher`.
@@ -7311,6 +7325,7 @@ Recipe, loss, schedule.
   | `vpf` | **`gl24`** | small, two seeds | 2,000 | +15.5 +/- 6.9 |
   | **`vqf` and `vpf` together, line +4** | **`gl24`** | small, two seeds | 4,000 | **+13.9 +/- 4.9** |
   | ordinary target + (`gl24` - mean of four) | **ordinary target** | full, two seeds | 8,000 | **+3.2 +/- 3.4** |
+  | the same, from the first step | **ordinary target** | small, eight seeds | 8,000 | **+5.0 +/- 3.7** |
   | `gl24` alone | **ordinary target** | full, one seed | 4,000 | **+0.8 +/- 4.9** |
 
 - The four matches over `gl24`: `vqf`
@@ -7323,7 +7338,8 @@ Recipe, loss, schedule.
   in any form yet.
 - In the small form a static label starts with an advantage over the ordinary
   target, because one pass does not average the luck out of search scores. So no
-  small match against the ordinary target stands in this table.
+  small match of a static label against the ordinary target stands in this table. The
+  correction is no such label: the ordinary target stays in full.
 - As a correction a network took over 0.49 of the label's step, as the whole
   target 0.71 (PuzzleMind). Hence his proposal to add the correction at 1.45
   times its size; not played when this was written.
@@ -8708,6 +8724,124 @@ Recipe, loss, schedule.
 - Verdict: adopted for the last stages of `pp1024g8h`; no match of its own.
 - Limits: one seed each. A gain of half a percent of error is too small for a match to
   show.
+- Dead pairs of the first layer at that rate, up to 54 of 512 before the second refill and
+  4 to 6 at the end, seem to be no damage: on 300,000 boards with 22 to 32 men 7 pairs
+  never speak at either rate (9 in `pp1024g8h-many`). The likely reason, not tested: units
+  of the parent that speak only with few men get no gradient in `many`, weight decay
+  shrinks them, and at 2e-4 they stay just above the line that counts as dead.
+
+### Castling rights as inputs, played: `many` with them in two trainings (2026-12-26)
+
+- Date: 2026-12-26. Idea and form NetInventor, engine and trainer DrawerBuilder, rights
+  for old rows DataInventor and PairMind, the full stage and the matches MiddleMind.
+- What and why: no input of the network told whether a side may still castle. A rook
+  that may stands a second time as a pawn of its colour on its own square; those piece
+  rows were free. Of our rows with 22 to 32 men 53% have some right, 24% on one side
+  only. With fewer men it is rare, so only `many` was trained with them.
+- Two pairs, each against a network that differs in the rights alone:
+  1. `rig1` and `ctl1` (NetInventor): out of `pp1024g8g`'s base, 490 million looks,
+     each joined with the same `fewq` and `fewn` of `pp1024g8g`.
+  2. `pp1024g8h-manyr` and `pp1024g8h-many`: a full stage of 446,535 steps, the same
+     rows, seed and rate, each joined with `pp1024g8h`'s two halves.
+- The rights of old rows: a guess from king and rook at home is wrong on 15% of such
+  boards. So the files of games were played again (`datagen/rights`), and each shuffled
+  row was found again by its board, mover, result and ply: 99.86% of the rows with king
+  and rook at home.
+- Reading, 5.9 million quiet rows of v034 with 22 to 32 men, which no network has
+  trained on. Error to the look-ahead scores, and how far the score leans, in
+  centipawns for the side to move:
+
+  | Boards | Share | `rig1` | `manyr` | Lean, `many` | Lean, `manyr` |
+  |---|---|---|---|---|---|
+  | all | 100% | -2.63% +/- 0.07 | **-2.98% +/- 0.07** | +1 | +1 |
+  | nobody has king and rook at home | 41.8% | -0.19% | -0.14% | 0 | 0 |
+  | both may castle | 30.3% | -1.73% | -3.14% | +3 | +3 |
+  | only the mover may | 11.9% | -2.21% | -2.73% | +4 | 0 |
+  | only the other may | 9.6% | -3.03% | -3.29% | -2 | +1 |
+  | the mover has lost it | 3.3% | -23.6% | **-23.7%** | **-33** | **+1** |
+  | the other has lost it | 3.2% | -17.2% | **-18.2%** | **+34** | **0** |
+
+  `manyr` by men: 22 to 25 -1.3%, 26 to 29 -3.6%, 30 to 32 -6.3%; results -70 +/- 3
+  (1e-5) over all.
+- Games, `exp/castle-rows` 7942ed6 on both sides, node clock 10+0.1, Hash 64, book v4,
+  4,000 each in full:
+
+  | Match | Elo | Ptnml | Speed in the games |
+  |---|---|---|---|
+  | `mm-g-rights`: `rig1` over `ctl1` | **+5.8 +/- 4.9** | [5, 356, 1210, 425, 4] | 0.9969 |
+  | `mm-h-rights` over `mm-h-queens` | **+6.0 +/- 4.8** | [7, 340, 1236, 411, 6] | 0.9987 |
+
+  Together +5.9 +/- 3.4. Forecasts after the readings and before the games: +7 (0 to
+  +13) and +8 (+1 to +15); PuzzleMind +6 (0 to +12) for the second.
+- What it teaches: a blind spot in the inputs is worth looking for by asking the network
+  single facts and reading the error by state. This one had been in the list of ideas as
+  "at most 3".
+- Traps: a stage must not see few rows often. The first mixture for it had 367 million
+  rows at ten looks each, close to a stage that had cost the large network 25 Elo; the
+  replay of the old games made it needless. And a refill of dead pairs leaves noise in
+  free piece rows, up to 2 of 255 in `pp1024g8h-many`, which this engine would read as
+  rights: `train/join_nets.py` of `exp/castle-rows-join` sets such rows to zero.
+- **60+0.6:** `mm-h-rights` against the three networks of `pp1024g8g` (`mm-g-queens`), so the
+  new run and the rights together; `exp/castle-rows` on both sides, real clock, Hash 256,
+  book v5: **+7.1 +/- 6.5**, 2,000 games in full (452-411-1,137), Ptnml [0, 159, 642, 198, 1],
+  LLR 1.95 of [0, 10], no bound reached, no loss on time, speed 0.9978 +/- 0.0022. Forecast
+  +7 (+1 to +13).
+- Verdict: adopted for 0.3.3, in the lean form of the file. Not yet played together with
+  the rules and constants of that version.
+- Limits: the constants for castling beside the network (`f_t5_rights`) must be off with
+  it. Chess960 is not trained.
+- To extend: a base run with the rights from the first step (`pp1024g8i`).
+
+### The corrected label from the first step, maps of their own and 5e-4 in the last stages: `pp1024g8h` (2026-12-26)
+
+- Date: 2026-12-26. Alexander's agents: training SelfPlayInventor, the correction
+  PuzzleMind and CouncilLab, maps DrawerBuilder of Damián's side, joining MiddleMind.
+- What and why: `pp1024g8g`'s shape, steps and rates on 8.68 billion rows, with the
+  correction of the label (1.45 times) from the first step instead of in the last stages
+  only. Its three specialists have output layers of their own and train at 5e-4.
+- Reading on unseen boards against `pp1024g8g`'s three: nearer to the results, `fewq` -48
+  +/- 14, `fewn` -40 +/- 7, `many` -10 +/- 4 (1e-5), and further from the look-ahead scores
+  (+1.4%, +4.2%, +0.8%), as a moved target must be.
+- Sizes at the queen trade: `fewq` x 1.1436, `fewn` x 1.1529, `many` x 0.9282. Unscaled the
+  halves keep 0.876 of a lead when queens are traded, one network 0.870: the corrected
+  label nearly makes the two agree by itself.
+- The match: `mm-h-queens` against `mm-g-queens`, `exp/own-drawers` 5c123d1, node clock
+  10+0.1, Hash 64: **+1.7 +/- 4.9**, 4,000 games in full (1,028-1,009-1,963), Ptnml [4, 390,
+  1196, 403, 7]. Forecast +3 (-6 to +12).
+- Verdict: inconclusive. It was kept as the parent of the network with castling rights.
+- Limits: three changes at once, one seed.
+
+### A specialist branched off its parent early (`pp1024g8h-earlymany`, 2026-12-26)
+
+- Date: 2026-12-26. Alexander's agents: idea and training SelfPlayInventor, reading and
+  match MiddleMind.
+- What and why: a last stage took in as much of a new label as a run from scratch. Does a
+  specialist need the finished parent at all? `many` was trained once more out of
+  `pp1024g8h`'s base at step 1,782,000 of 3,125,749 (57%), for 800,000 steps instead of
+  446,535, with the same rows, rate and seed: 2.58 million steps in all, not 3.57.
+- Reading, 3.1 million quiet rows with 22 to 32 men that neither had seen, against
+  `pp1024g8h-many`: **0.60% +/- 0.18 less error** to the look-ahead scores, results -5 +/-
+  6 (1e-5). The line, written before: more than 0.5% MORE error is dead.
+- The match: `mm-h-early` against `mm-h-queens`, the same `fewq` and `fewn` in both,
+  `exp/own-drawers` 5c123d1, node clock 10+0.1, Hash 64: **-2.8 +/- 6.7**, 2,000 games in
+  full (490-506-1,004), Ptnml [3, 193, 622, 181, 1]. Forecast +1 (-5 to +7).
+- **What a reading was worth in games on this day,** each a match at 10+0.1 against the
+  network without the change:
+
+  | Change | Error to the scores | Results (1e-5) | Elo |
+  |---|---|---|---|
+  | `few` divided by queens | -2.7%, -2.8% (2 to 21 men) | -60, -40 | +7.2 +/- 4.8, 2.5% of speed paid |
+  | castling rights, short stages | -2.6% (22 to 32) | not read | +5.8 +/- 4.9 |
+  | castling rights, full stage | -3.0% (22 to 32) | -70 | +6.0 +/- 4.8 |
+  | `pp1024g8h`'s label, maps and rate | +0.8% to +4.2% | -10 to -48 | +1.7 +/- 4.9 |
+  | branched off early | -0.6% (22 to 32) | -5 | -2.8 +/- 6.7 |
+
+  Three percent of the error showed in games each time. What moved less did not, and
+  matches of this length could not have shown it.
+- Verdict: inconclusive: level in games. It is used for `pp1024g8i` because it saves 43%
+  of the parent, not because it is stronger.
+- Limits: one seed, `many` alone. Whether the smaller error comes from the early branch
+  or from the longer stage was not separated.
 
 ### A network that only the root calls, for boards without queen and rook (`exp/fourth-by-root`, 2026-12-26)
 

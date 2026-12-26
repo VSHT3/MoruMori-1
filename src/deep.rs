@@ -307,7 +307,8 @@ pub fn run(args: &[String]) {
     let n = |i: usize, d: u64| args.get(i).and_then(|s| s.parse().ok()).unwrap_or(d);
     #[cfg(feature = "tune")]
     for w in std::env::var("D_SET").unwrap_or_default().split(',').filter_map(|w| w.split_once('=')) {
-        assert!(crate::params::set(w.0, w.1.parse().unwrap()), "{}", w.0);
+        // Past the bounds too: most parts are off only there.
+        crate::params::LIST.iter().find(|p| p.name == w.0).expect(w.0).value.store(w.1.parse().unwrap(), std::sync::atomic::Ordering::Relaxed);
         crate::search::init_tables();
     }
     let text = std::fs::read_to_string(&args[0]).unwrap();

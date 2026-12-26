@@ -4,6 +4,7 @@
   scripts/gha_spsa.py dispatch --name NAME [--ref main] [--chains 20] [--games 2400]
       [--tc 10+0.1] [--steps 3] [--r-end 0.04] [--hash 32] [--minutes 320] [--exclude "tm_soft ..."]
       [--flip 0.75 [--switches "--on f_a"]]   (a factorial of the switches instead: scripts/factorial.py)
+      [--bundle NAME:OPTION=VALUE,... ...]    (options dealt as one more switch each; EvalFile a file or URL#SHA-256)
       [--book MoruMori-v4]                    (a file of books/ on the default branch, without .epd)
   scripts/gha_spsa.py combine RUN_ID [--write]
 
@@ -43,20 +44,38 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gha_match import BOOK, gh, pin  # noqa: E402
-from spsa import one_book  # noqa: E402
+from gha_match import BOOK, gh, pin, publish_net  # noqa: E402
+from spsa import fingerprint, one_book  # noqa: E402
 
 WORKFLOW = "spsa.yml"
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def with_url(bundle):
+    """A bundle whose EvalFile is a file of this machine, with the file uploaded and named by its URL and SHA-256."""
+    def place(m):
+        path, _, sha = m[1].partition("#")
+        if path.startswith("https://"):
+            if not re.fullmatch("[0-9a-f]{64}", sha):
+                sys.exit(f"{path}: needs #SHA-256")
+            return m[0]
+        if not os.path.isfile(path) or sha and fingerprint(path) != sha:
+            sys.exit(f"{path}: no such file, or not that SHA-256")
+        return f"EvalFile={publish_net(path)}#{fingerprint(path)}"
+    return re.sub(r"(?<=[:,])EvalFile=([^,]+)", place, bundle)
+
+
 def dispatch(a):
+    if a.bundle and not a.flip:
+        sys.exit("--bundle needs --flip: bundles are dealt in a factorial")
     fields = {"name": a.name, "ref": pin(a.ref), "chains": a.chains, "games": a.games, "tc": a.tc,
               "r_end": a.r_end, "c_scale": a.steps, "hash": a.hash, "minutes": a.minutes, "exclude": a.exclude}
     if a.flip:
         fields |= {"flip": a.flip, "switches": a.switches}
     if a.book != BOOK:
         fields["book"] = a.book
+    if a.bundle:
+        fields["bundles"] = " ".join(map(with_url, a.bundle))
     started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=5)
     cmd = ["workflow", "run", WORKFLOW]
     for k, v in fields.items():
@@ -152,6 +171,8 @@ def main():
     d.add_argument("--exclude", default="tm_soft tm_share tm_travel")
     d.add_argument("--flip", help="play the switches of scripts/factorial.py, each differing with this chance")
     d.add_argument("--switches", default="", help='with --flip: "--on f_a,f_b --out-of-play f_c"')
+    d.add_argument("--bundle", action="append", default=[], metavar="NAME:OPTION=VALUE,...",
+                   help="with --flip: options dealt together as one more switch (scripts/factorial.py)")
     d.add_argument("--book", default=BOOK, help="a file of books/ on the default branch, without .epd")
     c = sub.add_parser("combine")
     c.add_argument("run_ids", nargs="+")

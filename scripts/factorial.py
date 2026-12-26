@@ -3,6 +3,8 @@
 
   scripts/factorial.py run --engine target/tune/release/MoruMori-1 --out data/f.jsonl [--tc 5+0.05]
       [--node-time 4000 | --real-clock] [--flip 0.75] [--on f_a,f_b] [--out-of-play f_c] [--cpus 0-3] [--seed 1] [--pairs N]
+      [--bundle NAME:OPTION=VALUE,... ...] [--files DIR] [--bundle-flip 1]
+  scripts/factorial.py fetch --files DIR NAME:OPTION=VALUE,... ...
   scripts/factorial.py analyse RUN_ID|FILE ... [--least 0] [--without f_a,f_b] [--exam FILE] [--silences f_c:f_d,f_e] [--plan next.json]
   scripts/factorial.py simulate [--switches 45] [--pairs 27500] [--sd 3] [--mean 0] [--between 0.5] [--flip 0.75]
       [--runs 24] [--jobs 6]
@@ -54,6 +56,32 @@ noted for every pair, a second regression says what each switch costs in nodes
 per second over whole games, and analyse takes that off (half the speed costs
 65 +/- 11 Elo at 60+0.6 on book v4, so 1% costs 0.9; on another book nobody has
 measured it, and analyse says so).
+
+Other questions in the same games: a --bundle is any set of UCI options, a network
+among them, that is dealt like a switch: in every pair to one side at random, by
+draws of its own, so that rules and openings are those of the run without it. analyse
+lists it with the switches, but nothing is assumed of its size and no set takes it.
+
+  --bundle 'castle:EvalFile=https://HOST/x.nnue#SHA256,speed=0.985,bench=1234567'
+  --bundle 'history:hist_mult=400,hist_max=2800'
+
+EvalFile is a local file or a URL with the SHA-256 of the file; bench (if given) the
+nodes `bench` must count with these options, or nothing is played: the proof that the
+engine reads the network as it should. speed is the nodes per second with the bundle as
+a share of those without (a match tells it, or `gha_match.py speed-ratio`). It charges a
+slower side on the node clock: that side's NodeTime is multiplied by it. A machine that
+makes v nodes a ms makes v x speed with the bundle, so v x speed x T in T ms; the engine
+counts n nodes as n / (v x speed) ms and stops at the same node. What the figure misses
+analyse measures and takes off, once; without speed= that is all of it, as for a switch.
+
+Not in the same games: two questions about one option (refused), two networks, a
+network and rules or constants fitted to the output of another one (evaluation scale,
+margins, corrections), and a rule of the time management on the node clock. A bundle
+that differs in every pair is measured with the switches half on; what it and a switch
+do to each other shows as a two (`castle x f_men`) only where one of them sometimes
+does not differ: --flip 0.75, or --bundle-flip 0.8 (else both sides have it, or neither;
+on GitHub `--switches "--bundle-flip 0.8"`). A two is known some four times worse than a
+switch, so only large ones can be seen.
 """
 
 import argparse
@@ -62,6 +90,7 @@ import json
 import math
 import os
 import random
+import re
 import signal
 import subprocess
 import sys
@@ -92,6 +121,23 @@ class Pairs(spsa.Tuner):
         self.lock, self.stop = threading.Lock(), threading.Event()
         self.claimed, self.done, self.procs, self.error = 0, 0, set(), None
 
+    def deal(self, point):
+        """Each bundle to one side, or with 1 - --bundle-flip to both or neither. Its draws are its own."""
+        rng = random.Random(f"{self.args.seed}:{point['k']}:bundles")
+        rates = [self.args.node_time] * 2
+        for bundle in self.args.bundles.values():
+            first = rng.randrange(2)
+            has = (first, 1 - first if rng.random() < self.args.bundle_flip else first)
+            for i, side in enumerate(("plus", "minus")):
+                point["bits"][i] += str(has[i])
+                if has[i]:
+                    point[side].update(bundle["play"])
+                    rates[i] *= bundle["speed"]
+        if self.args.node_time:
+            point["rates"] = [round(rate) for rate in rates]
+            for side, rate in zip(("plus", "minus"), point["rates"]):
+                point[side]["NodeTime"] = rate
+
     def next_point(self):
         with self.lock:
             if self.claimed >= self.args.limit or self.stop.is_set():
@@ -101,8 +147,12 @@ class Pairs(spsa.Tuner):
         rng = random.Random(f"{self.args.seed}:{k}")
         plus, minus = zip(*((0, 0) if n in self.args.out else rng.choice(((1, 0), (0, 1))) if rng.random() < self.args.flip
                             else (int(n in self.args.on),) * 2 for n in self.names))
-        return {"k": k, "opening": rng.randrange(self.book_lines) + 1,
-                "plus": dict(zip(self.names, plus)), "minus": dict(zip(self.names, minus))}
+        point = {"k": k, "opening": rng.randrange(self.book_lines) + 1,
+                 "plus": dict(zip(self.names, plus)), "minus": dict(zip(self.names, minus)),
+                 "bits": ["".join(map(str, bits)) for bits in (plus, minus)]}
+        if self.args.bundles:
+            self.deal(point)
+        return point
 
     def apply(self, point, wins, losses, draws, odd):
         # Nodes and seconds of both sides, over both games.
@@ -110,8 +160,9 @@ class Pairs(spsa.Tuner):
         games = [plus + minus for _, (plus, minus) in speeds_in(pgn.read_text(), "plus")]
         pgn.unlink()
         speed = [round(sum(v), 3) for v in zip(*games)]
-        row = [point["k"], point["opening"], *("".join(map(str, point[side].values())) for side in ("plus", "minus")),
-               wins, losses, draws, odd, speed]
+        row = [point["k"], point["opening"], *point["bits"], wins, losses, draws, odd, speed]
+        if "rates" in point:
+            row.append(point["rates"])
         with self.lock:
             self.out.write(json.dumps(row) + "\n")
             self.out.flush()
@@ -133,27 +184,131 @@ def one_cpu_a_core(cpus):
     return list(first.values())
 
 
+def parse_bundle(text):
+    """NAME:OPTION=VALUE,... as (name, options, speed, bench)."""
+    name, _, rest = text.partition(":")
+    pairs = [part.partition("=")[::2] for part in rest.split(",")]
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", name) or not all(re.fullmatch(r"\w+", o) and v for o, v in pairs):
+        sys.exit(f"not a bundle NAME:OPTION=VALUE,...: {text}")
+    options = dict(pairs)
+    if len(options) < len(pairs):
+        sys.exit(f"{name}: an option twice")
+    try:
+        speed, bench = float(options.pop("speed", 1)), int(options.pop("bench", 0))
+    except ValueError:
+        sys.exit(f"{name}: speed is a share such as 0.985, bench a number of nodes")
+    if not 0.1 <= speed <= 10:
+        sys.exit(f"{name}: speed is the share of the nodes per second without it, such as 0.985")
+    return name, options, speed, bench
+
+
+def local_file(value, folder):
+    """Path and SHA-256 of a file given as PATH[#SHA256] or https://...#SHA256, fetched into `folder` once."""
+    place, _, sha = value.partition("#")
+    remote = place.startswith("https://")
+    if (remote or sha) and not re.fullmatch(r"[0-9a-f]{64}", sha):
+        sys.exit(f"{place}: needs #SHA-256, 64 hexadecimal digits")
+    path = Path(place)
+    if remote:
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{sha[:16]}-{place.rsplit('/', 1)[1]}"
+        if not path.exists():
+            part = path.with_suffix(".part")
+            if subprocess.run(["curl", "-fsSL", "--proto", "=https", "--retry", "3", "-o", str(part), place]).returncode:
+                sys.exit(f"{place}: cannot be fetched")
+            part.rename(path)
+    if not path.is_file():
+        sys.exit(f"{path}: no such file")
+    found = spsa.fingerprint(path)
+    if sha and found != sha:
+        if remote:
+            path.unlink()
+        sys.exit(f"{place}: SHA-256 {found}, expected {sha}")
+    return str(path.resolve()), found
+
+
+def fetch(a):
+    for text in a.bundles:
+        name, options, _, _ = parse_bundle(text)
+        if "EvalFile" in options:
+            print(name, *local_file(options["EvalFile"], a.files))
+
+
+def bench_with(engine, options):
+    """The nodes of `bench` under UCI with these options set, and what the engine complained about."""
+    text = "".join(f"setoption name {o} value {v}\n" for o, v in options.items())
+    out = subprocess.run([engine], input=f"uci\n{text}isready\nbench\nquit\n", capture_output=True, text=True, timeout=900).stdout
+    odd = [line for line in out.partition("uciok")[2].splitlines() if line.startswith("info string")]
+    return spsa.bench_nodes(out), odd
+
+
+def bundles_of(a, engine, names, dealt):
+    """The bundles of the command line, each tried in the engine. `dealt`: the switches in play."""
+    known, taken, bundles = spsa.engine_params(engine)[0], {}, {}
+    plain = bench_with(engine, {})[0] if a.bundle else None
+    for text in a.bundle:
+        name, options, speed, bench = parse_bundle(text)
+        if name in names or name in bundles:
+            sys.exit(f"{name}: there is a switch or a bundle of that name already")
+        if a.real_clock and speed != 1:
+            sys.exit(f"{name}: the real clock charges the speed by itself, no speed= there")
+        play, told = {}, {}
+        for option, value in options.items():
+            if option in taken or option in dealt:
+                sys.exit(f"{name}: {option} is dealt by {taken.get(option, 'the switches')} already, and one would overwrite the other")
+            taken[option] = f"the bundle {name}"
+            if option in ("Hash", "Threads", "NodeTime"):
+                sys.exit(f"{name}: {option} belongs to the clock of both sides; a slower side is charged by speed=")
+            if option == "EvalFile":
+                play[option], sha = local_file(value, a.files)
+                told[option] = f"{value.partition('#')[0].rsplit('/', 1)[-1]}#{sha}"
+                continue
+            limits = known.get(option)
+            if not limits:
+                sys.exit(f"{name}: the engine has no number {option}")
+            if not re.fullmatch(r"-?\d+", value) or not limits["min"] <= int(value) <= limits["max"]:
+                sys.exit(f"{name}: {option} goes from {limits['min']} to {limits['max']}, not {value}")
+            play[option] = told[option] = int(value)
+        nodes, odd = bench_with(engine, play)
+        if odd or not nodes:
+            sys.exit(f"{name}: the engine does not take it: {'; '.join(odd) or 'no bench'}")
+        if bench and nodes != bench:
+            sys.exit(f"{name}: bench {nodes}, expected {bench}: not the engine or the file that was meant")
+        print(f"bundle {name}: bench {nodes}, without it {plain}{' (no difference)' * (nodes == plain)}; "
+              f"{'the real clock' if a.real_clock else f'{speed:g} of the node rate'}", flush=True)
+        bundles[name] = dict(options=told, speed=speed, bench=nodes, play=play)
+    return bundles
+
+
 def run(a):
     engine = str(Path(a.engine).resolve())
     names = [n for n, o in spsa.engine_params(engine)[0].items() if n.startswith("f_") and list(o.values()) == [0, 0, 1]]
-    if not names:
+    if not names and not a.bundle:
         sys.exit(f"{engine}: no switches f_<name> = 0, 0, 1")
     on, out_of_play = ([n for n in text.split(",") if n] for text in (a.on, a.out_of_play))
     if not set(on + out_of_play) <= set(names):
         sys.exit(f"no such switches: {sorted(set(on + out_of_play) - set(names))}")
+    bundles = bundles_of(a, engine, names, set(names) - set(out_of_play))
     if a.real_clock:
         a.node_time = 0
     book = subprocess.check_output(["bash", str(spsa.ROOT / "scripts" / "openings.sh"), engine], text=True,
                                    env=dict(os.environ, CONC="1")).strip()
     book_lines = sum(1 for line in open(book) if line.strip())
     args = argparse.Namespace(pairs=1, limit=a.pairs, tc=a.tc, timemargin=100 if a.real_clock else 120000, hash=a.hash, nodes=None, nice=a.nice,
-                              seed=a.seed, flip=a.flip, on=set(on), out=set(out_of_play), pgn=a.out, fixed={"NodeTime": str(a.node_time)})
+                              seed=a.seed, flip=a.flip, on=set(on), out=set(out_of_play), pgn=a.out, fixed={"NodeTime": str(a.node_time)},
+                              bundles=bundles, bundle_flip=a.bundle_flip, node_time=a.node_time)
+    if bundles and a.node_time:
+        args.fixed = {}  # each side has its own
     cpus = spsa.parse_cpus(a.cpus)
     cpus = one_cpu_a_core(cpus) if a.real_clock else cpus or [None] * (os.cpu_count() or 1)
     host = spsa.Host("local", engine, book, cpus)
     out = open(a.out, "x")
-    out.write(json.dumps(dict(names=names, seed=a.seed, flip=a.flip, on=on, out_of_play=out_of_play, tc=a.tc, node_time=a.node_time, hash=a.hash,
-                              book=spsa.fingerprint(book), engine=spsa.fingerprint(engine))) + "\n")
+    head = dict(names=names + list(bundles), seed=a.seed, flip=a.flip, on=on, out_of_play=out_of_play, tc=a.tc, node_time=a.node_time, hash=a.hash,
+                book=spsa.fingerprint(book), engine=spsa.fingerprint(engine))
+    if bundles:
+        head |= dict(bundle_flip=a.bundle_flip, bundles={name: {k: v for k, v in b.items() if k != "play"} for name, b in bundles.items()})
+    out.write(json.dumps(head) + "\n")
     out.flush()
     print(f"{len(names) - len(out_of_play)} switches around {len(on)} that are on, {a.tc} "
           f"{'on the real clock' if a.real_clock else f'at {a.node_time} nodes/ms'}, {len(cpus)} workers", flush=True)
@@ -171,6 +326,47 @@ def run(a):
 
 
 # ----- Analysis (needs numpy) -----
+
+def bundles_in(heads):
+    """The bundles of all chains by name. One name must mean one thing."""
+    bundles = {}
+    for head in heads:
+        for name, bundle in head.get("bundles", {}).items():
+            if bundles.setdefault(name, bundle)["options"] != bundle["options"]:
+                sys.exit(f"the bundle {name} is not the same in all runs")
+    return bundles
+
+
+def tell_bundles(bundles, names, speed, x, rate, charged, found):
+    """What each bundle is worth, what the games charged it for its speed, and how it goes with the switches."""
+    import numpy as np
+    first, second = np.triu_indices(len(names), 1)
+    b, se, z, left = (found[key] for key in ("b", "se", "z", "left"))
+    slower, slower_se, _ = least_squares(x, rate + charged)
+    paid = least_squares(x, charged)[0]
+    for name in (n for n in names if n in bundles):
+        i = names.index(name)
+        print(f"\nBundle {name}: " + (", ".join(f"{o}={v}" for o, v in bundles[name]["options"].items()) or "a speed alone"))
+        print(f"  worth {b[i] - speed[i]:+.2f} +/- {1.96 * se[i]:.1f} Elo, {b[i]:+.2f} in the games and {-speed[i]:+.2f} for speed they charged too little or too much")
+        print(f"  speed {100 * (math.exp(slower[i]) - 1):+.2f}% +/- {196 * slower_se[i]:.2f}, of which the games charged "
+              f"{100 * (math.exp(paid[i]) - 1):+.2f}% (the table has what is left)")
+        # What of these columns the single ones do not say already.
+        mine = np.flatnonzero((first == i) | (second == i))
+        two = z[:, mine] - found["x"] @ np.linalg.lstsq(found["x"], z[:, mine], rcond=None)[0]
+        size = (two ** 2).sum(0)
+        mine, two, size = mine[size > 1e-6 * len(z)], two[:, size > 1e-6 * len(z)], size[size > 1e-6 * len(z)]
+        if not len(mine):
+            print("  it and every switch differed in every pair: what they do to each other cannot be seen in these games")
+            continue
+        g = two.T @ left / size
+        g_se = np.sqrt((two ** 2).T @ left ** 2) / size
+        score = g / g_se
+        print(f"  beside the switches: chi-square {score @ score:.0f} for {len(mine)} twos (about {len(mine)} if none matters, "
+              f"{len(mine) + 1.645 * math.sqrt(2 * len(mine)):.0f} is suspicious). Strongest:")
+        for at in np.argsort(-abs(score))[:3]:
+            other = names[first[mine[at]] + second[mine[at]] - i]
+            print(f"    {name} x {other}: {g[at]:+.2f} +/- {1.96 * g_se[at]:.1f}")
+
 
 def columns(plus, minus, share):
     """Regressors of the pairs: one column per switch, one per two switches. `share`: how often each
@@ -200,6 +396,8 @@ class Belief:
     # is worth over all off is an extrapolation that hangs on e. This much is thought possible.
     FADE_SD = 0.02
     EXAM_SD = 1.0
+    # A bundle is no rule among rules: next to nothing is assumed of it, and it says nothing of T.
+    BUNDLE_SD = 100.0
     DRIFTS = (0.05, 0.5, 1, 2)
     # Small rules rarely give each other more than a part of what they are worth
     # alone, and the games can hardly tell: U is thought to be about this.
@@ -207,9 +405,10 @@ class Belief:
     SPREADS = (0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 7)
     BETWEEN = (0, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.75, 1, 1.5, 2.5)
 
-    def __init__(self, x, z, y, earlier, exam):
-        """The rows are scaled to noise 1; `earlier`: see `judge`."""
+    def __init__(self, x, z, y, earlier, exam, own=None):
+        """The rows are scaled to noise 1; `earlier`, `own`: see `judge`."""
         import numpy as np
+        rule = np.ones(x.shape[1]) if own is None else 1.0 - own
         self.k = k = x.shape[1]
         # The common part e of all g_ij is a column of its own, and so is every
         # d_i once there are two runs.
@@ -234,7 +433,7 @@ class Belief:
             base -= 2 * between / self.BETWEEN_SCALE
             for spread, drift in itertools.product(self.SPREADS, self.DRIFTS if width > k + 1 else self.DRIFTS[:1]):
                 prior = np.diag([spread ** 2] * k + [self.FADE_SD ** 2] + [drift ** 2] * (width - k - 1))
-                prior[:k, :k] += self.MEAN_SD ** 2 + self.EXAM_SD ** 2 * np.outer(exam, exam)
+                prior[:k, :k] += np.outer(rule, rule) * self.MEAN_SD ** 2 + self.EXAM_SD ** 2 * np.outer(exam, exam) + np.diag(1 - rule) * self.BUNDLE_SD ** 2
                 inner = np.linalg.inv(prior) + left
                 cov = np.linalg.inv(inner)
                 b = cov @ h
@@ -318,9 +517,10 @@ def either_or(belief, cost, silent):
     return cost
 
 
-def judge(plus, minus, shares, y, earlier, cost, exam=0, most=MOST, silent=()):
+def judge(plus, minus, shares, y, earlier, cost, exam=0, most=MOST, silent=(), own=None):
     """`shares`: per pair and switch, or one number. `earlier` marks the pairs of a shorter clock
-    or of another company: their b_i may be off by a d_i. Worths are those of the other pairs."""
+    or of another company: their b_i may be off by a d_i. Worths are those of the other pairs.
+    `own`: which are bundles."""
     import numpy as np
     x, z = columns(plus, minus, shares)
     x = x.astype(float)
@@ -332,7 +532,7 @@ def judge(plus, minus, shares, y, earlier, cost, exam=0, most=MOST, silent=()):
             scale[part] = math.sqrt(left @ left / (part.sum() - x.shape[1]))
     x, z, y = x / scale[:, None], z / np.float32(scale[:, None]), y / scale
     b, se, left = least_squares(x, y)
-    belief = Belief(x, z, y, earlier, np.broadcast_to(np.float64(exam), len(b)))
+    belief = Belief(x, z, y, earlier, np.broadcast_to(np.float64(exam), len(b)), own)
     cost = either_or(belief, cost, silent)
     on = worth_taking(belief.mean[:len(cost)] - cost, most)
     return dict(x=x, y=y, share=share, b=b, se=se, left=left, z=z, belief=belief, on=on, cost=cost)
@@ -358,22 +558,26 @@ def read(sources):
         books.setdefault(head["book"], where)
     book = spsa.one_book(books)
     names = list(dict.fromkeys(n for head in heads for n in head["names"]))
+    bundles = bundles_in(heads)
     if len({head["node_time"] == 0 for head in heads}) > 1:
         sys.exit("runs on the node clock and on the real clock do not go together")
     for chain, (head, text) in enumerate(zip(heads, texts)):
         place = {n: i for i, n in enumerate(head["names"])}
         q = head["flip"]
-        company = tuple(0 if n in head["out_of_play"] or n not in place else q / 2 + (1 - q) * (n in head["on"]) for n in names)
+        # A bundle is on for one side or, in runs that do not know it, for neither: half of the company in both.
+        company = tuple(0.5 if n in bundles else 0 if n in head["out_of_play"] or n not in place else q / 2 + (1 - q) * (n in head["on"]) for n in names)
         for line in text[1:]:
             k, opening, plus, minus, *rest = json.loads(line)
             plus, minus = ("".join(bits[place[n]] if n in place else "0" for n in names) for bits in (plus, minus))
-            rows.append([chain, k, opening, plus, minus, *rest, float(head["tc"].split("+")[0]), company])
-    return names, heads[0]["node_time"] == 0, rows, len(files), book
+            # Behind the five fields of every run: the NodeTime of each side, where bundles were dealt.
+            charged = math.log(rest[5][0] / rest[5][1]) if len(rest) > 5 else 0.0
+            rows.append([chain, k, opening, plus, minus, *rest[:5], float(head["tc"].split("+")[0]), company, charged])
+    return names, heads[0]["node_time"] == 0, rows, len(files), book, bundles
 
 
 def analyse(a):
     import numpy as np
-    names, real, rows, chains, book = read(a.sources)
+    names, real, rows, chains, book, bundles = read(a.sources)
     plus, minus = (np.array([[int(c) for c in r[side]] for r in rows]) for side in (3, 4))
     shares = np.array([r[11] for r in rows], float)
     silent = []
@@ -389,9 +593,14 @@ def analyse(a):
     k, n = len(names), len(rows)
     result = np.array([r[5] - r[6] for r in rows], float)
     y = PAIR_ELO * result
-    cost = np.where(np.isin(names, a.without.split(",")), 1e6, a.least)
+    # The sets are of rules. Whether to take a bundle is a question of its own.
+    own = np.isin(names, list(bundles))
+    cost = np.where(np.isin(names, a.without.split(",")) | own, 1e6, a.least)
     timed = np.array([len(r[9]) == 4 for r in rows])
     rate = np.array([math.log(r[9][0] / r[9][1] * r[9][3] / r[9][2]) for r in rows if len(r[9]) == 4])
+    # What a NodeTime of its own has charged in the games is not taken off again.
+    charged = np.array([r[12] for r in rows])[timed]
+    rate = rate - charged
     slower, slower_se, _ = least_squares((plus - minus)[timed].astype(float), rate)
     # The real clock has charged it in the games.
     speed = -SPEED_ELO * slower * (not real)
@@ -405,7 +614,7 @@ def analyse(a):
         known = np.array([n in said for n in names])
         exam[known] = [float(said[n]) for n, there in zip(names, known) if there]
         exam[known] = (exam[known] - exam[known].mean()) / exam[known].std()
-    found = judge(plus, minus, shares, y, earlier, cost + speed, exam, silent=silent)
+    found = judge(plus, minus, shares, y, earlier, cost + speed, exam, silent=silent, own=own)
     asked = found["cost"] - speed
     share = found["share"]
     b, se, belief, on = found["b"], found["se"], found["belief"], found["on"]
@@ -414,14 +623,15 @@ def analyse(a):
     print(f"{n} pairs of {chains} chains, {k} switches; pairs by wins - losses {counts}, "
           f"variance {result.var():.3f}; first side {y.mean():+.2f} +/- {1.96 * y.std() / math.sqrt(n):.2f} Elo (should be 0)")
     halves = [least_squares(found["x"][h::2], found["y"][h::2])[0] for h in (0, 1)]
-    print(f"every second pair against the others: correlation of the effects {np.corrcoef(*halves)[0, 1]:+.2f}")
+    print(f"every second pair against the others: correlation of the effects {np.corrcoef(*(half[~own] for half in halves))[0, 1]:+.2f}")
     if a.exam:
         for text, part in (("all", known), ("those it rates above its mean", known & (exam > 0)), ("below", known & (exam < 0))):
             slope, slope_se, _ = least_squares(np.column_stack([np.ones(part.sum()), exam[part]]) / se[part, None], b[part] / se[part])
             print(f"exam against games, {text} ({part.sum()}): correlation {np.corrcoef(exam[part], b[part])[0, 1]:+.2f}, "
                   f"{slope[1]:+.2f} +/- {1.96 * slope_se[1]:.2f} Elo for one spread of the exam")
-    chi = (b / se) @ (b / se)
-    print(f"all effects zero? chi-square {chi:.0f} with {k} degrees of freedom ({(chi - k) / math.sqrt(2 * k):+.1f} sd)")
+    score = (b / se)[~own]
+    chi, free = score @ score, len(score)
+    print(f"all effects zero? chi-square {chi:.0f} with {free} degrees of freedom ({(chi - free) / math.sqrt(2 * free):+.1f} sd)" if free else "no rule in play")
     texts = ["true effects spread by", "two switches together, beyond their sum, spread by", "effects in the earlier runs differ by"]
     for which, text in enumerate(texts[:3 if earlier.any() else 2]):
         print("{} {:.2f} Elo ({} to {})".format(text, *belief.spreads(which)))
@@ -453,6 +663,7 @@ def analyse(a):
 
     # Two switches together: one at a time on what the single effects leave.
     z, left = found["z"], found["left"]
+    tell_bundles(bundles, names, speed, (plus - minus)[timed].astype(float), rate, charged, found)
     size, left = np.float64((z ** 2).sum(0)), np.float32(left)
     g = z.T @ left / size
     g_se = np.sqrt((z ** 2).T @ left ** 2) / size
@@ -482,7 +693,7 @@ def analyse(a):
         # For a second run: around this set, without the switches that are worth nothing with a
         # chance of 7 in 10. They would not make the others less exact, but keep worse company.
         lost = [names[i] for i, (m, sd, _) in enumerate(table)
-                if not on[i] and (asked[i] > a.least + 1 or m - speed[i] + 0.5 * sd < 0)]
+                if not own[i] and not on[i] and (asked[i] > a.least + 1 or m - speed[i] + 0.5 * sd < 0)]
         gain, sd = belief.of(gain_row(on, share))
         Path(a.plan).write_text(json.dumps(dict(on=[n for n, v in zip(names, on) if v], out_of_play=lost, pairs=n,
                                                 gain=gain - speed @ on, sd=sd), indent=1))
@@ -555,11 +766,17 @@ def main():
     r.add_argument("--flip", type=float, default=0.75, help="chance that a switch differs between the sides")
     r.add_argument("--on", default="", help="switches that are on where they do not differ, by commas")
     r.add_argument("--out-of-play", default="", help="switches that stay off")
+    r.add_argument("--bundle", action="append", default=[], metavar="NAME:OPTION=VALUE,...", help="options dealt together as one more switch (see above)")
+    r.add_argument("--bundle-flip", type=float, default=1.0, help="chance that a bundle differs between the sides; else both have it or neither")
+    r.add_argument("--files", default="data/bundles", help="folder for the files of bundles given by URL")
     r.add_argument("--hash", type=int, default=16)
     r.add_argument("--seed", default="1", help="settings and openings")
     r.add_argument("--cpus", help="as 0-3 (default: every CPU)")
     r.add_argument("--nice", type=int, default=10)
     r.add_argument("--pairs", type=int, default=10 ** 9, help="stop after this many (default: when told to)")
+    f = sub.add_parser("fetch", help="get the files of bundles and check their SHA-256")
+    f.add_argument("bundles", nargs="+", metavar="NAME:OPTION=VALUE,...")
+    f.add_argument("--files", default="data/bundles")
     n = sub.add_parser("analyse")
     n.add_argument("sources", nargs="+", help="runs on GitHub or files of `run`")
     n.add_argument("--least", type=float, default=0.0, help="Elo a switch must be worth to be taken")
@@ -580,7 +797,7 @@ def main():
     s.add_argument("--runs", type=int, default=24)
     s.add_argument("--jobs", type=int, default=6)
     a = ap.parse_args()
-    {"run": run, "analyse": analyse, "simulate": simulate}[a.cmd](a)
+    {"run": run, "fetch": fetch, "analyse": analyse, "simulate": simulate}[a.cmd](a)
 
 
 if __name__ == "__main__":

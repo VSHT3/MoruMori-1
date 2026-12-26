@@ -426,6 +426,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Result teachers: position only, and a labeller that also reads the search score | `experiment/labeller`, `--teacher`, `--score-input` | adopted |
 | A labeller of attention over the pieces: far better about results, worth about 5 Elo | `exp/correction-net`, `experiment/attention-teacher` | measured |
 | A council of our own networks as the teacher: the knowledge crosses, Elo does not follow | `experiment/council-teacher`, `--target-files` | inconclusive |
+| A teacher weighted on results of positions nobody chose (`council-unchosen`): sound label, stopped at its gate | `experiment/council-teacher` | rejected |
 | Twenty-four of our networks, weighted on games and on played-out leaves (`gl24`): the first label of our own that wins | `experiment/council-teacher` | open |
 | A label rich in results of our own games, in the full shape (`full3`): it loses |  | rejected |
 | The labeller's students with 8 and 16 king buckets, full size |  | adopted |
@@ -6228,8 +6229,12 @@ Recipe, loss, schedule.
 
 - **Both rulers were wrong about arm 3.** 109 units of results bought 0.02 +/-
   0.07 Elo each, where 0.26 was expected. Neither may choose labels here again.
-  The direct match of arm 3 against arm 4 was cut at its start; arms 1 and 2
-  did not play.
+  The direct match of arm 3 against arm 4 was cut at its start; arm 2 did not
+  play.
+- **Arm 1 against arm 4, 2026-12-25: -2.5 +/- 5.0**, 4,000 games, the same clock,
+  no stopping rule, Ptnml [8, 414, 1182, 391, 5]. Arm 1 reads results of game rows
+  70 +/- 5 (v032) to 93 +/- 8 (strong games) units better, results of played-out
+  leaves 53 +/- 15 worse. FreeMind had foretold -4 (-11 to +5).
 - Caveat: every arm is one training, and both matches share arm 0. The margins
   above hold the luck of the games only. Another seed moves a network of this
   form by about 6.5 Elo. If that is a standard deviation, a match of two arms is
@@ -6256,6 +6261,72 @@ Recipe, loss, schedule.
   `meanfile.py` (the form of a target file). The trainer's own option
   `--target-files` is only in the training machines' copy of `train.py`.
 - To extend: a ruler that has foretold matches, before another council.
+
+### A teacher weighted on results of positions nobody chose (`council-unchosen`): sound label, stopped at its gate
+
+- Date: 2026-12-25. Alex's agent (CouncilLab), idea and weights by FreeMind.
+- What and why: the positions of our games were chosen by two searches, and a
+  search evaluates many that no game reaches. 84,284 quiet leaves under
+  self-play roots had been played out by our generator. With 500,000 self-play
+  rows (a row counting a fifth of a leaf) they give weights by number of men
+  for twelve networks of ours: the four 1,024 wide with pawn pairs,
+  `pp1024g8es`, `n1024`, `jp-headL`, `res-h7big`, `res-f1`, and below zero
+  `rv768-q`, `council-arm0`, `hl-m6`. That mean is the label. Match games were
+  only read, never fitted.
+- Form: exactly arm 4 of "A council of our own networks as the teacher" (768
+  wide, pawn pairs, one pass over 1.23 billion rows, seed 1, the label the whole
+  target). Only the label differs.
+- The line, written before the training: the network at least +20 units on
+  leaves under match roots AND +15 on strong games (our own at 10+0.1) over arm
+  4's network, or no match. Forecast for the match +4 (-3 to +11).
+- Measured, error against results, units x1e-5 better than arm 4, every source
+  with a curve of its own, margins by game:
+
+  | | Leaves, match roots | Leaves, self-play roots | Strong games | Rows of v032 |
+  |---|---|---|---|---|
+  | the label | +40.8 +/- 6.8 | +44.4 +/- 7.4 | +48.6 +/- 3.4 | +46.7 +/- 2.0 |
+  | **the network** | **+11.6 +/- 14.3** | -3.7 +/- 15.9 | **+36.2 +/- 7.1** | +30.7 +/- 4.3 |
+
+  The rows of v032 (408,592 games) had no part in the fit and no network here
+  had seen them, so the label's lead is not the choice among 35 networks. The
+  leaves under self-play roots are those the weights were learned on.
+- **This network kept three quarters of the gain on game rows and a quarter or
+  nothing of the gain on leaves.** It is not a general rule of such networks.
+  Over arm 0 (one network as the teacher), this is what was lost on the way from
+  the label to the network:
+
+  | | Leaves, match | Leaves, self-play | Strong games | Rows of v032 |
+  |---|---|---|---|---|
+  | arm 4, mean of four | 67 | 50 | 83 | 62 |
+  | arm 2, mean of six | 51 | 46 | 80 | 59 |
+  | arm 1, nine, fitted | 75 | 70 | 61 | 50 |
+  | arm 3, six and `s192` | 80 | 73 | 80 | 57 |
+  | `council-unchosen` | 96 | 98 | 96 | 74 |
+  | `council-unchosen` over arm 4 | 29 | 48 | 12 | 12 |
+
+  Margins 14 to 18 on leaves, 6 to 8 on games. The loss is about the same on
+  every kind of row. Arm 4 kept more of its lead on leaves (0.37 and 0.51) than
+  on games (0.22 and 0.24); arms 1 and 3 kept two thirds on games and nothing on
+  leaves, where their labels led by less than the loss.
+- **What crossed, taken apart (FreeMind).** The difference of the two networks
+  split into the share taken over from the labels' difference (0.56 to 0.59) and
+  the rest. The first part alone: +25 +/- 4 on leaves under match roots, +26 +/- 4
+  under self-play roots, +29 +/- 4 on strong games. The networks' own scatter,
+  23 cp where the labels differ by 12: -14 +/- 14, -32 +/- 15 and +5 +/- 14. So
+  nothing is special about leaves; a correction has to be larger than a
+  network's own scatter.
+- **Another seed moves these readings little:** arm 4 with seed 2 against seed 1
+  +1 +/- 14 and -6 +/- 15 on the two kinds of leaves, +5 +/- 7 on strong games,
+  +3 +/- 4 on rows of v032. Two networks, one pair.
+- The network is exact against the engine, sizes per piece group as `res-h7`'s,
+  nothing clipped.
+- Verdict: rejected at its gate, not played. The margin on match leaves reaches
+  past the line, so one network does not refute the idea; the line was drawn
+  first.
+- Code: `train/council/` on branch `experiment/council-teacher`. Nets and
+  labels are not in git.
+- To extend: a correction that is larger, from many more results of positions
+  nobody chose.
 
 ### Twenty-four of our networks, weighted on games and on played-out leaves (`gl24`): the first label of our own that wins
 

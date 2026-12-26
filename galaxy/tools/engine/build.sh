@@ -9,10 +9,10 @@
 # Needs Rust with the target: rustup target add wasm32-wasip1
 set -euo pipefail
 
-# Version 0.3.2 on 2026-12-26: `bench` 1176235 nodes, the network of 0.3.1. The
-# engine reads files of its own network's shape, and with several networks
-# borders belong to the shape: when a version brings such a file, this has to
-# be that version. The search of 2026-12-26 reads one network or several.
+# The search of version 0.3.2 with the network of 0.3.1, the newest that the page
+# shows: `bench` 1176235 nodes. The engine reads files of its own network's
+# shape, and with several networks borders belong to the shape: when the page
+# shows a version with such a file, this has to be that version.
 COMMIT=2e9c0574d2aae5a6df75a3406ebc581b5c44871e
 
 here=$(cd "$(dirname "$0")" && pwd)

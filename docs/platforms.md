@@ -148,6 +148,11 @@ networks together 20 MB packed.
 | Firefox 162 | Linux on x86-64, cloud | 847,000 |
 | Safari 27.2 | macOS 15 on an Apple Mac, cloud | 495,000 |
 
+On 26 December the page was tried again in Chrome, without a window, with a file of one
+network and with a trial file of two that is as large as the one of 0.3.2. The search
+from the starting position and from an ending with 10 men gave the same depth, score,
+moves and number of positions as the program outside the browser.
+
 ## Without threads, files or an operating system
 
 One way for all of them: `cfg(single)`, which `build.rs` sets, takes the threads

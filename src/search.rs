@@ -3589,7 +3589,7 @@ entry.map_or(Move::NONE, |e| e.mv)
         // The depth at which each of the `quiets` was looked at last
         // (`f_m3_fair_blame`), and how far above beta the evaluation after the
         // move that cut lies (`f_m3_unsaid`).
-        let mut looks = [0i32; 64];
+        let mut looks = [const { MaybeUninit::<i32>::uninit() }; 64];
         let mut foretold = 0;
         let (mut n_quiets, mut n_noisies) = (0, 0);
         // Nodes each of the `noisies` took (`f_a3_costly_capture`).
@@ -3688,6 +3688,10 @@ entry.map_or(Move::NONE, |e| e.mv)
             let danger = &at.danger;
             let menace = menace.get_or_insert_with(|| Menace::new(pos, danger.by_any, danger.threatened));
             let (pt, to) = (type_of(pos.piece_on(mv.from())), mv.to());
+            // Most quiets touch none of it.
+            if menace.is_far(pt, mv, danger.by_any) {
+                return 0;
+            }
             menace.deed(pos, pt, mv, danger.by_any, danger.cheaper[pt] >> to & 1 != 0, danger.attacks_dearer(pt, to), danger.gives_check(pt, to))
         };
         // Quiets so far that left a piece hanging, and those among the `quiets`.
@@ -4530,7 +4534,7 @@ entry.map_or(Move::NONE, |e| e.mv)
                     }
                     quiets[n_quiets].write(mv);
                     if f_m3_fair_blame() != 0 {
-                        looks[n_quiets] = looked;
+                        looks[n_quiets].write(looked);
                     }
                     costs[n_quiets].write(self.nodes - nodes_before);
                     n_quiets += 1;
@@ -4646,7 +4650,8 @@ entry.map_or(Move::NONE, |e| e.mv)
                     // Blamed for the look it had, not for the depth of the node; a
                     // quarter more in all, so that the sum of blame stays.
                     let malus = if f_m3_fair_blame() != 0 {
-                        let depth = (looks[i] + 1).clamp(1, depth.max(1));
+                        // SAFETY: written together with the quiet itself.
+                        let depth = (unsafe { looks[i].assume_init() } + 1).clamp(1, depth.max(1));
                         self::lesson(depth + unforeseen as i32 * hist_surprise(), malus_mult(), malus_sub(), malus_max()) * 5 / 4
                     } else {
                         malus

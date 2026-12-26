@@ -129,6 +129,13 @@ impl Menace {
         m
     }
 
+    /// The quiet move does nothing about a threat of either side: nothing hangs, its
+    /// man neither guards alone nor stands attacked, and it attacks nothing loose.
+    #[inline(always)]
+    pub fn is_far(&self, pt: usize, mv: Move, hit: u64) -> bool {
+        self.hung == 0 && (self.posts | hit) & bit(mv.from()) == 0 && self.strikes[pt] & bit(mv.to()) == 0
+    }
+
     /// What the quiet move does: `LEAVES`, `ANSWERS`, `STRIKES`. `bitten` says
     /// that something cheaper attacks the mover on its new square, `dearer`
     /// that it attacks something dearer from there. Never in check.

@@ -570,6 +570,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Can the same games tell more? |  | measured |
 | Generated rules for late moves: 213 pairs of facts (`rules/three-generated`) |  | rejected |
 | Is the factorial's speed column right? | `speed/lead-hung`, `f_s_high_calm`, `f_promise`, `--freed` | measured |
+| Fewer rules beside each other in a draw: by leaving some out, not by drawing them less often |  | measured |
 
 **Infrastructure**
 
@@ -10187,8 +10188,33 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - The six rules again, at 60+0.6 and by the reading with two spreads: +4.9 Elo instead of +5.4, 95% about +/- 3.4. Five stand; `f_promise` was in for its speed
   and comes out at -0.1. No other switch would have come in with more than +0.2.
 - Limits: the price of a percent was measured on book v4; both nights to come play v5. Instructions are not time; the matches say how far they stand for it.
-- Verdict: a measurement: the column is right, and mended by `--freed`.
+- **Limit, found on 26 December: it holds for one switch beside the others, not for the sum of a set.** What rules share (a threat map,
+  say) is on in nearly every build of a draw, so none of them pays for it. The third night's eight rules added up to 2.9% and lost 7.5% in
+  their match. The first night had shown it already: the 36 added up to 0.2% and lost 1.5%. A set is priced by its speed in games, on the machines of the match.
+- Verdict: a measurement: the column is right for a single switch, mended by `--freed`; never add it up for a set.
 - Code: `scripts/plain_speed.py` on `tools/speed-column`; the lazy look on `speed/lead-hung`.
+
+### Fewer rules beside each other in a draw: by leaving some out, not by drawing them less often
+
+- Date: 2026-12-26. Alex's agent. No new games.
+- What and why: the third night's eight rules read -2.3 +/- 6.3 in their match, about +5 at equal speed, where the draw had promised +14. Each had been measured
+  beside 34 to 79 others. Should a rule be on in a quarter of the builds instead of half?
+- **Was it the company?** Not shown. Both stages together say +13.8 +/- 9.0 for the eight after shrinking; +4.7 +/- 6.3 at equal speed is 9 +/- 11 below
+  that. The eight best of stage one alone, chosen without a look at stage two, read +25.6 there and +14.0 +/- 11.6 in stage two.
+- **What a smaller share costs:** a rule that is on in a quarter of the builds can differ in half of the pairs at most, so its margin is 1.41 times as wide,
+  1.63 times if both sides are drawn alone [arithmetic]. The number of rules that play costs nothing.
+- Simulated: 93 rules (19 in 20 spread by 0.7 Elo, the others by 4, mean -0.6), a stage of +/- 2.1 each, then 5,000 pairs at 60+0.6; worth of the chosen set, each +/- 0.14:
+
+  | Stay for the last stage | Others on beside a rule | On in half | On in a quarter |
+  |---|---|---|---|
+  | 93 | 46 | +7.0 | |
+  | 48 | 23 | +6.9 | +6.6 |
+  | 24 | 11 | +6.9 | +6.5 |
+  | 16 | 7 | +6.8 | |
+  | 12 | 5 | +6.6 | |
+
+- Verdict: a measurement: every rule differs in every pair as before, and the last stage keeps the best 24. That halves the company at no loss.
+- Limits: the simulation knows no effect of company; it says only what the change costs, not what it wins.
 
 ## Infrastructure
 

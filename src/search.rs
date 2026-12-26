@@ -3184,19 +3184,28 @@ entry.map_or(Move::NONE, |e| e.mv)
                     margin
                 };
                 if weighing_leads() {
-                    let mut margin = margin;
-                    if rfp_hung() != 0 && eval >= beta {
-                        margin += rfp_hung() * Danger::new(pos).threatened.count_ones().min(2) as i32;
-                    }
-                    let mut margin = margin.max(depth * 4);
-                    // (By the margin that no count has moved.)
-                    on_edge = follows_tide() && depth <= 6 && (margin / 2..margin).contains(&(eval - beta));
-                    if f_o4_noise_lead() != 0 {
-                        margin = margin * self.counts.unit / UNIT;
-                    }
-                    if f_o4_tide_lead() != 0 {
-                        margin = (margin - self.counts.push(pos.stm, 24)).max(depth * 4);
-                    }
+                    // Two pieces of ours under attack by cheaper ones at most move the margin.
+                    // They are only looked for where that decides, or where a rule below
+                    // asks for a part of the margin.
+                    let with = |more: i32| {
+                        let margin = (margin + more).max(depth * 4);
+                        // (By the margin that no count has moved.)
+                        let edge = follows_tide() && depth <= 6 && (margin / 2..margin).contains(&(eval - beta));
+                        let margin = if f_o4_noise_lead() != 0 { margin * self.counts.unit / UNIT } else { margin };
+                        let margin = if f_o4_tide_lead() != 0 { (margin - self.counts.push(pos.stm, 24)).max(depth * 4) } else { margin };
+                        (margin, edge)
+                    };
+                    let verdict = |(margin, edge): (i32, bool)| (eval - beta >= margin, edge);
+                    let most = 2 * rfp_hung();
+                    let parts = f_t3_rfp_expected() | f_h3_lead_prey() | f_h3_lead_hung() | f_c3_calm_lead();
+                    let parts = parts | f_c4_late_rising() | f_c4_near_line() | f_c4_capture_rising() | f_c4_known_quiet();
+                    let hung = if eval >= beta && (parts != 0 || verdict(with(most.min(0))) != verdict(with(most.max(0)))) {
+                        rfp_hung() * Danger::new(pos).threatened.count_ones().min(2) as i32
+                    } else {
+                        0
+                    };
+                    let mut margin;
+                    (margin, on_edge) = with(hung);
                     // Of the rules that ask for a part of it, the one that asks least counts:
                     // two of them do not make a quarter out of two halves.
                     let full = margin;
@@ -3836,11 +3845,12 @@ entry.map_or(Move::NONE, |e| e.mv)
             let mut own = spare(quiet, depth, seen);
             let hist;
             if quiet {
-                hist = self.quiet_history(pos, mv, at) - if f_m3_level() != 0 { self.lift() } else { 0 };
                 if f_m3_level() != 0 {
-                    // (`lift` was read before this move is counted.)
                     let said = self.quiet_history(pos, mv, at);
+                    hist = said - self.lift();
                     self.said_level += ((said << 12) - self.said_level) >> 13;
+                } else {
+                    hist = self.quiet_history(pos, mv, at);
                 }
                 own -= hist * PLY / eff_hist_quiet();
                 own -= at.danger.stake(pt, mv.from(), mv.to()) * eff_danger() / 64;
@@ -3865,17 +3875,14 @@ entry.map_or(Move::NONE, |e| e.mv)
                     own -= eff_plan();
                 }
             } else {
-                hist = if f_x3_won_history() != 0
-                    && !in_check
-                    && hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv)) < 0
-                    && pos.see_ge(mv, 1)
-                {
+                if f_x3_won_history() != 0 {
+                    let said = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
                     // What the exchange wins is on the board: a bad history of such
                     // captures elsewhere does not speak against it.
-                    0
+                    hist = if said < 0 && !in_check && pos.see_ge(mv, 1) { 0 } else { said };
                 } else {
-                    hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv))
-                };
+                    hist = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
+                }
                 own -= hist * PLY / eff_hist_noisy();
                 own -= eff_recapture() * (previous.mv.is_noisy() && previous.mv.to() == mv.to()) as i32;
             }

@@ -46,11 +46,14 @@ some of the strongest among them. The answer depends on who sits on the other si
 
 | Opponents | Games | Won, drawn, lost | On the CCRL Blitz scale |
 |---|---|---|---|
-| Five near the top: PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax | 1,080 | TODO(men-top) |
-| Eight about as strong as we are, such as Quanticade, Hobbes, Igel and Berserk | 960 | TODO(men-peers) |
-| Four a bit weaker: RubiChess, Stockfish 12, Seer, Koivisto | 704 | TODO(men-a) |
+| Five near the top: PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax | 1,080 | 156, 751, 173 | about **3752** |
+| Eight about as strong as we are, such as Quanticade, Hobbes, Igel and Berserk | 960 | 154, 661, 145 | about **3751** |
+| Four a bit weaker: RubiChess, Stockfish 12, Seer, Koivisto | 704 | 314, 349, 41 | about **3799** |
 
-TODO(men-ratings)
+Each number can be off by 11 to 18 points. 0.3.1 had 3737, 3742 and 3774 against the
+same engines in games from the same openings. Over all games 0.3.2 has about 15 points
+more, give or take 8: so it plays better against others too, and not only against our
+own older version.
 
 These are our own estimates: CCRL has tested neither version yet. On 24 December 2026
 its 40/15 list had our version 0.2.7 at 3527, give or take 35.

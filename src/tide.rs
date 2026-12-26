@@ -32,9 +32,7 @@ pub struct Counts {
     /// Results since `unit` was worked out.
     fresh: u32,
     /// The square root of `stray` against its usual size.
-    pub unit: i32,
-    /// By side: factor of the count that ends the quiets.
-    pub room: [i32; 2],
+    unit: i32,
 }
 
 /// The mean over about 2^`shift` cases takes in one more.
@@ -43,24 +41,38 @@ fn take_in(mean: &mut i64, value: i64, shift: u32) {
     *mean += (value - *mean) >> shift;
 }
 
-/// `a / b` as `i64` divides, but several times as fast on processors with a slow
-/// divider: both are far below 2^53 and the quotient below 2^20, so the nearest
-/// `f64` never rounds up to the next whole number.
-#[inline(always)]
-fn whole(a: i64, b: i64) -> i32 {
-    (a as f64 / b as f64) as i32
-}
+/// `late * UNIT / LATE` as whole numbers divide, for every `late` from 0 to `ONE`
+/// (a test tries them all).
+const SHARE_SHIFT: u32 = 44;
+const SHARE: i64 = ((UNIT as i64) << SHARE_SHIFT) / LATE + 1;
 
 impl Counts {
     pub fn new() -> Counts {
-        Counts { late: [LATE; 2], stray: STRAY, fresh: 0, unit: UNIT, room: [UNIT; 2] }
+        Counts { late: [LATE; 2], stray: STRAY, fresh: 0, unit: UNIT }
     }
 
     /// A quiet in the second half of the count has been searched.
     #[inline(always)]
     pub fn note_late(&mut self, side: usize, beat: bool) {
         take_in(&mut self.late[side], beat as i64 * ONE, 11);
-        self.room[side] = whole(self.late[side] * UNIT as i64, LATE).clamp(UNIT * 3 / 4, UNIT * 4 / 3);
+    }
+
+    /// The count that ends the quiets, `few` by the constants alone, for `side`.
+    #[inline(always)]
+    pub fn roomy(&self, few: i32, side: usize) -> i32 {
+        (few * self.room(side) + UNIT / 2) / UNIT
+    }
+
+    #[inline(always)]
+    fn room(&self, side: usize) -> i32 {
+        ((self.late[side] * SHARE >> SHARE_SHIFT) as i32).clamp(UNIT * 3 / 4, UNIT * 4 / 3)
+    }
+
+    /// The lead that cuts, `margin` by the constants alone and above zero.
+    #[inline(always)]
+    pub fn wary(&self, margin: i32) -> i32 {
+        debug_assert!(margin > 0);
+        (margin * self.unit) >> UNIT.trailing_zeros()
     }
 
     /// A node has ended `off` centipawns from its evaluation (0: with a bound that
@@ -96,7 +108,7 @@ mod tests {
             c.note_result(if i % 10 == 0 { 110 } else { 0 });
         }
         assert!((c.unit - UNIT).abs() < 30, "{}", c.unit);
-        assert!(c.room.iter().all(|r| (r - UNIT).abs() < 60), "{:?}", c.room);
+        assert!([0, 1].iter().all(|&side| (c.room(side) - UNIT).abs() < 60), "{:?}", c.late);
     }
 
     /// No count can carry a factor out of its range.
@@ -108,10 +120,17 @@ mod tests {
             c.note_late(1, false);
             c.note_result(30_000);
         }
-        assert_eq!((c.room, c.unit), ([1365, 768], 1536));
+        assert_eq!((c.room(0), c.room(1), c.unit), (1365, 768, 1536));
         for _ in 0..100_000 {
             c.note_result(0);
         }
         assert_eq!(c.unit, 640);
+    }
+
+    #[test]
+    fn shares_are_divided_exactly() {
+        for late in 0..=ONE {
+            assert_eq!(late * SHARE >> SHARE_SHIFT, late * UNIT as i64 / LATE, "{late}");
+        }
     }
 }

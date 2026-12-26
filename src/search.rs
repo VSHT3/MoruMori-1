@@ -23,7 +23,7 @@ use crate::menace::Menace;
 use crate::nnue::{self, Accumulators, Nearby, Network};
 use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
-use crate::tide::{Counts, UNIT};
+use crate::tide::Counts;
 use crate::tt::*;
 use crate::types::*;
 use std::mem::MaybeUninit;
@@ -2053,7 +2053,7 @@ impl Worker {
                 // margin; they are only looked for where that decides.
                 // And it asks more where results have lain far from evaluations in this
                 // game. (Like idea: Cinder, Triumviratus, Gaia.)
-                let beats = |more: i32| eval - beta >= (margin + more).max(depth * 4) * self.counts.unit / UNIT;
+                let beats = |more: i32| eval - beta >= self.counts.wary((margin + more).max(depth * 4));
                 let most = 2 * rfp_hung();
                 // A lead that only the correction makes does not cut: the
                 // network itself must reach beta, or the hash table say so.
@@ -2302,11 +2302,13 @@ impl Worker {
         let few = few * lmp_few() / 128;
         let few = few * (128 + lmp_trend() * slope / 128) / 128;
         // By how often the last ones before the count still beat alpha in this game.
-        let few = ((few * self.counts.room[pos.stm] + UNIT / 2) / UNIT).max(1);
+        let few = self.counts.roomy(few, pos.stm).max(1);
         // What an exchange may lose, by how far the evaluation is below alpha.
         let behind = if in_check { 0 } else { (alpha - static_eval).clamp(-256, 256) };
         let risk = 128 + see_behind() * behind / 256;
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
+        // Where the last quiets before the count tell whether it was right.
+        let tells_late = prunable && !pv_node && !testing && depth <= 6;
         // A quiet may hope for less at a node the table knows: by our counts 1 in 5,000
         // of those that could just reach alpha does, at unknown ones 1 in 55. (Like
         // idea: Hobbes.)
@@ -2625,15 +2627,9 @@ impl Worker {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
             }
 
-            // The second half of the count that ends the quiets (`Counts::note_late`).
-            if quiet
-                && prunable
-                && depth <= 6
-                && !pv_node
-                && !testing
-                && seen > 1
-                && (few / 2 + 1..=few).contains(&count)
-            {
+            // The second half of the count that ends the quiets, from the first move
+            // after few / 2 on (`Counts::note_late`).
+            if tells_late && quiet && seen > 1 && few < 2 * count && count <= few {
                 self.counts.note_late(pos.stm, score > alpha);
             }
 

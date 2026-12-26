@@ -19,6 +19,7 @@ use crate::attacks::{
 };
 use crate::eval;
 use crate::hanging::Hanging;
+use crate::long;
 use crate::machine::Crew;
 use crate::nnue::{self, Accumulators, Nearby, Network};
 use crate::params::*;
@@ -576,6 +577,8 @@ pub struct Worker {
     /// How often the first thread has borrowed a ply (`Worker::honest`): who
     /// compares it before and after a search knows whether that one owes.
     borrowed: u64,
+    /// The next node called does without the test of its hash move (counting only).
+    no_test: bool,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1324,6 +1327,7 @@ impl Worker {
             node_time: 0,
             check_spent: false,
             borrowed: 0,
+            no_test: false,
         }
     }
 
@@ -1704,7 +1708,6 @@ impl Worker {
 
     fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
-        let nodes_at = self.nodes;
         self.nodes += 1;
         if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
@@ -2007,6 +2010,9 @@ impl Worker {
             return self.qsearch(pos, alpha, beta, ply);
         }
         self.pv_len[ply] = 0;
+        let nodes_at = self.nodes;
+        let no_test = std::mem::take(&mut self.no_test);
+        let given = depth;
         self.nodes += 1;
         if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
@@ -2081,6 +2087,27 @@ impl Worker {
                     self.learn_cont(pt, &rows, -malus);
                 }
                 return e.score;
+            }
+        }
+
+        if !pv_node && !testing && !must_move && long::on() && depth >= 4 {
+            if long::ask(long::NODE, depth, self.nodes, 1.0) {
+                let kind = entry.map_or(0, |e| e.bound as i32);
+                let gap = match entry {
+                    Some(e) if e.bound & BOUND_LOWER != 0 && e.score >= beta => e.score - beta,
+                    Some(e) if e.bound & BOUND_UPPER != 0 && e.score <= alpha => alpha - e.score,
+                    _ => -1,
+                };
+                let e = entry.map_or([-9, 0, 0, 0, 0], |e| [e.depth - depth, e.score - beta, e.pass as i32, e.times, e.work]);
+                long::facts(&[ply as i32, cut_node as i32, former_pv as i32, in_check as i32, kind, gap, e[0], e[1], e[2], e[3], e[4], tt_move.is_none() as i32]);
+                for (who, d) in [('J', given + long::more()), ('R', given), ('M', given - 1)] {
+                    if long::copy() {
+                        self.node_limit = self.nodes + long::cap();
+                        let before = self.nodes;
+                        let v = self.search(pos, alpha, beta, d, ply, cut_node);
+                        long::tell(who, v - beta, self.nodes - before, self.stopped);
+                    }
+                }
             }
         }
 
@@ -2183,6 +2210,24 @@ impl Worker {
                     && !(e.pass && f_k6_pass() != 0)
                     && pos.is_pseudo_legal(e.mv)
             });
+        if test_hash && long::on() {
+            let e = entry.unwrap();
+            long::tally(depth, 0, 1.0);
+            long::tally(depth, 1, e.pass as i32 as f64);
+            if !pv_node && long::ask(long::TEST, depth, self.nodes, if e.pass { 1.0 } else { 0.25 }) {
+                long::facts(&[ply as i32, cut_node as i32, former_pv as i32, e.pass as i32, e.depth - given, e.score - beta, e.times, e.work, (eval >= beta) as i32]);
+                for (who, d, no_test) in [('J', given + long::more(), false), ('R', given, false), ('B', given, true)] {
+                    if long::copy() {
+                        self.node_limit = self.nodes + long::cap();
+                        let before = self.nodes;
+                        self.no_test = no_test;
+                        let v = self.search(pos, alpha, beta, d, ply, cut_node);
+                        long::tell(who, v - beta, self.nodes - before, self.stopped);
+                    }
+                }
+            }
+        }
+        let test_hash = test_hash && !no_test;
 
         // ----- Leaving early -----
         if !pv_node && !testing && !must_move {
@@ -2444,6 +2489,7 @@ impl Worker {
         let mut tried = 0usize;
         let mut raised = 0;
         // The moves tried, not cleared before: most nodes try one or two.
+        let (mut works, mut worked) = (0, 0);
         let mut quiets = [const { MaybeUninit::<Move>::uninit() }; 64];
         let mut noisies = [const { MaybeUninit::<Move>::uninit() }; 32];
         // Nodes each of the `quiets` took, and the move that cut.
@@ -2733,6 +2779,36 @@ impl Worker {
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
                 let d = plies(look).max(1);
                 self.stack[s].spared = new_depth * PLY - look;
+                let child = if long::on() && depth >= 4 { self.probe(&next, ply + 1) } else { None };
+                if let Some(e) = child && e.bound != BOUND_NONE {
+                    works += e.work;
+                    worked += 1;
+                }
+                if depth >= 4 && long::on() && long::ask(long::LOOK, depth, self.nodes, 1.0) {
+                    // The child's bound turned round: 2 says "at most so much for us".
+                    let (kind, gap, late, times, work) =
+                        child.map_or((0, 0, -9, 0, 0), |e| (e.bound as i32, alpha + e.score, e.depth - d, e.times, e.work));
+                    let own = entry.map_or((0, 0, -9), |e| (e.bound as i32, e.times, e.depth - given));
+                    long::facts(&[
+                        ply as i32, cut_node as i32, former_pv as i32, pv_node as i32, seen as i32, quiet as i32, hist, d, new_depth, spared,
+                        kind, gap, late, times, work, works, worked, own.0, own.1, own.2, n_quiets as i32, tt_move.is_none() as i32,
+                    ]);
+                    for (who, look, full) in [('J', new_depth + long::more() - 1, 0), ('R', d, new_depth), ('M', (d - 1).max(1), new_depth), ('P', d + 1, new_depth)] {
+                        if long::copy() {
+                            self.node_limit = self.nodes + long::cap();
+                            let before = self.nodes;
+                            if who == 'J' {
+                                self.stack[s].spared = 0;
+                            }
+                            let mut v = -self.search(&next, -alpha - 1, -alpha, look, ply + 1, who != 'J' || !cut_node);
+                            self.stack[s].spared = 0;
+                            if v > alpha && look < full && !self.stopped {
+                                v = -self.search(&next, -alpha - 1, -alpha, full, ply + 1, !cut_node);
+                            }
+                            long::tell(who, v - alpha, self.nodes - before, self.stopped);
+                        }
+                    }
+                }
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true);
                 self.stack[s].spared = 0;
                 if score > alpha && !self.stopped {
@@ -2781,6 +2857,9 @@ impl Worker {
             }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
+                if long::on() {
+                    println!("O {} {} {} {} {} {} {} {}", self.root_depth, depth, mv.to_uci(), seen, self.nodes - nodes_before, score - alpha, beta - alpha, nodes_before);
+                }
             }
 
             if score > best_score {
@@ -2879,6 +2958,12 @@ impl Worker {
             // before it. A cutoff the evaluation did not foresee says more.
             let unforeseen = !in_check && static_eval <= alpha_before;
             let lesson = |mult, sub, max| lesson(depth + unforeseen as i32 * hist_surprise(), mult, sub, max);
+            if long::on() && !testing {
+                let again = best_move == tt_move && entry.is_some_and(|e| e.bound == BOUND_LOWER && !e.pass && e.depth >= depth - 2);
+                long::tally(depth, 2, 1.0);
+                long::tally(depth, 3, again as i32 as f64);
+                long::tally(depth, 4, (again && entry.unwrap().times >= 2) as i32 as f64);
+            }
             if !best_move.is_noisy() {
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
                 let malus = lesson(malus_mult(), malus_sub(), malus_max());

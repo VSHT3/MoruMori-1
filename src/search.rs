@@ -834,7 +834,7 @@ fn recalling() -> bool {
 /// Whether a rule moves the lead at which reverse futility cuts, or counts such leads.
 #[inline(always)]
 fn weighing_leads() -> bool {
-    let parts = f_o4_noise_lead() | f_t3_rfp_expected() | f_t3_rfp_unexpected() | f_h3_lead_prey() | f_h3_lead_hung() | f_c3_calm_lead();
+    let parts = f_t3_rfp_expected() | f_t3_rfp_unexpected() | f_h3_lead_prey() | f_h3_lead_hung() | f_c3_calm_lead();
     let facts = f_c4_late_rising() | f_c4_near_line() | f_c4_capture_rising() | f_c4_known_quiet();
     follows_tide() || parts | facts != 0
 }
@@ -2890,26 +2890,29 @@ impl Worker {
         // A capture has refuted the first move by little: this ply more has to
         // confirm it, and no evaluation may do so instead (`f_l3_narrow_capture`).
         let mut narrow = false;
-        if depth <= 0 && !handing_over() {
-            return self.qsearch(pos, alpha, beta, ply);
-        }
-        if handing_over() && depth <= 0 {
-            let asks = f_l3_narrow_capture() != 0 && beta - alpha == 1 && self.stack[ply + SS - 1].number == 1;
-            if asks {
-                self.stack[ply + SS].mv = Move::NONE;
+        if depth <= 0 {
+            if f_l3_narrow_capture() != 0 {
+                let asks = beta - alpha == 1 && self.stack[ply + SS - 1].number == 1;
+                if asks {
+                    self.stack[ply + SS].mv = Move::NONE;
+                }
+                let score = self.hand_over(pos, alpha, beta, ply, cut_node);
+                // (The move played last is the one that cut; none: it stood pat.)
+                narrow = asks
+                    && !self.stopped
+                    && (beta..=beta + 20).contains(&score)
+                    && score.abs() < MATE_IN_MAX
+                    && self.stack[ply + SS].mv.is_noisy()
+                    && !pos.in_check();
+                if !narrow {
+                    return score;
+                }
+                depth = 1;
+            } else if handing_over() {
+                return self.hand_over(pos, alpha, beta, ply, cut_node);
+            } else {
+                return self.qsearch(pos, alpha, beta, ply);
             }
-            let score = self.hand_over(pos, alpha, beta, ply, cut_node);
-            // (The move played last is the one that cut; none: it stood pat.)
-            narrow = asks
-                && !self.stopped
-                && (beta..=beta + 20).contains(&score)
-                && score.abs() < MATE_IN_MAX
-                && self.stack[ply + SS].mv.is_noisy()
-                && !pos.in_check();
-            if !narrow {
-                return score;
-            }
-            depth = 1;
         }
         self.pv_len[ply] = 0;
         self.nodes += 1;
@@ -3173,7 +3176,7 @@ entry.map_or(Move::NONE, |e| e.mv)
         // ----- Leaving early -----
         // The lead is half to a whole of the margin (`Counts::note_lead`).
         let mut on_edge = false;
-        if !pv_node && !testing && !(handing_over() && narrow) {
+        if !pv_node && !testing && !(f_l3_narrow_capture() != 0 && narrow) {
             // Reverse futility: so far ahead that the remaining depth will not
             // change it. The margin has to go on growing with depth: a wrong
             // cut below a flat one is repeated in every iteration.
@@ -3277,7 +3280,12 @@ entry.map_or(Move::NONE, |e| e.mv)
                 } else {
                     // Up to two pieces of ours under attack by cheaper ones move the
                     // margin; they are only looked for where that decides.
-                    let beats = |more: i32| eval - beta >= (margin + more).max(depth * 4);
+                    let beats = |more: i32| {
+                        let least = (margin + more).max(depth * 4);
+                        // (More where results have lain far from evaluations in this game.)
+                        let least = if f_o4_noise_lead() != 0 { least * self.counts.unit / UNIT } else { least };
+                        eval - beta >= least
+                    };
                     let most = 2 * rfp_hung();
                     // A lead that only the correction makes does not cut: the
                     // network itself must reach beta, or the hash table say so.
@@ -3764,9 +3772,9 @@ entry.map_or(Move::NONE, |e| e.mv)
             // To be asked of the network before it is searched (`f_a3_ask_network`).
             let mut ask = false;
 
-            // Past the count, quiets that answer a threat or make one are
-            // searched all the same.
             let mut known_deed = NO_DEED;
+            // Past the count, quiets that answer a threat or make one are
+            // searched all the same (`f_h3_in`).
             let within = f_h3_in() != 0
                 && quiet
                 && !in_check

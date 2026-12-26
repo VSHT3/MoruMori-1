@@ -288,6 +288,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Round three: thirty rules beside the network, at the root and for the clock (`rules/three-eval`, `rules/three-root`) | `rules/night-two`, `rules/night-three`, `f_v3_capture`, `f_v3_left`, `f_v3_expected` | open |
 | A memory for trades: a seventh correction table by the bare pieces (`count/trade-memory`, 2026-12-26) |  | rejected |
 | What it is worth to be on move, inside the tree (`on_move`, `rules/on-move`, 2026-12-26) | `f_e_tempo` | open |
+| What the memories of quiet moves say (`f_t5_*`, `rules/night-five`, 2026-12-26) |  | open |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 
 **Time management**
@@ -801,6 +802,7 @@ marked *uncertain*.
 | 0.3.0 without the depth rule of its ProbCut (`test/drop-probcut`) | **-1.6 +/- 6.7**, 10+0.1 with the same nodes per millisecond for both (2,000 games) | a measurement: nothing shown |
 | The static evaluation corrected by how the node was reached: place and kind of the last four moves, their history, reduction, losses, checks, null moves (offline, 60,000 nodes) | beyond score, window, node type and what can be won at once it takes +0.9% +/- 0.7 off the squared error near the window (needed: 3%), nothing where nothing can be won; a constant for the mover does not mend verdicts either | rejected before games |
 | The evaluation of a node leans towards what the network said one and two plies earlier on the path (`path_one` 36, `path_two` 24 in 1/128, each difference capped at 40; `exp/path-mean`, 2026-12-24) | +6.0 +/- 7.3 (3,000 games, 25,000 nodes); leaning away (-36, cap 120) -26 +/- 13 (1,002 games, stopped). On played lines the mean of three looks takes 13.7% off the error, inside our tree 0.5% +/- 0.3: moves in the tree are mostly bad ones | not taken, closed: `f_x_path`, the same rule with the same numbers, **+0.41 +/- 2.4** in the first night's factorial (11,620 pairs, 20+0.2, 168 switches); the fourth tune set its two weights to 15 and -1, and with these it is in 0.3.1 |
+| What the memories of quiet moves say: praise and blame by pawn structure, the lessons of the evaluation, the from-to table above and below zero (`f_t5_*`, `rules/night-five`, 2026-12-26) | counted, 72,000 nodes: the sum of the memories errs 0.9 to 2.5% less about which of two quiets is good with each of three rules; the network's bare answer as teacher errs more (+0.08, +0.16%). No games yet | open: in round five; the bare answer rejected (offline) |
 | A seventh correction table asked only by which pieces are left, kept from move to move (offline, `count/trade-memory`, 2026-12-26) | beyond a constant for the side to move it takes 0.2 to 0.4% (+/- 0.3 to 0.7) off the error the six tables leave, -0.6% +/- 0.5 in endings with unequal pieces; dead under 0.7% | rejected (offline) |
 | A constant for the side on move, added where a node holds its evaluation against the window (`on_move`, `rules/on-move`, 2026-12-26) | nodes of the tree are worth 20 centipawns more to the side on move than their evaluation says, 10 to 18 where nothing hangs and no check is at hand; at equal nodes 3 to 10 change nothing, 15 and more do harm. No games | open: default 0, for the next tune |
 | A second result for each position in the hash table (`exp/long-think-beside` `7283c44`) | **-4.3 +/- 7.2** at 400,000 nodes a move (2,000 games), 3 to 4% slower, though 0.67 +/- 0.12 ply deeper at equal nodes | rejected |
@@ -4139,6 +4141,47 @@ none is left there under its old name.
   tuned around 0 and hold most of it already, so the full count is too much today.
 - Verdict: open. Guess 0 to +2 Elo; it goes into the next tune, from 4.
 - Code: `rules/on-move`.
+
+### What the memories of quiet moves say (`f_t5_*`, `rules/night-five`, 2026-12-26)
+
+- What and why: two ideas read in plain words. The memory of quiet moves by pawn structure is
+  worth nothing to us (without it -1.6 +/- 2.4), which may be the fault of how it is taught.
+  And the lesson from the change of the evaluation over a quiet move takes the corrected
+  evaluation, so that the corrections might teach themselves. Lines set before the count:
+  dead under 0.5% and 0.2% less error.
+- Measured: 360 stretches of our own games at 100,000 nodes a move and 48 at 2 million,
+  tables kept as in a game. Every lesson of the quiet histories was written down; at drawn
+  nodes without a hash move a copy of the process asked every quiet move by a search a ply
+  deeper. 52,700 and 19,100 such nodes had a quiet that answers. The tables were then
+  learned again outside the engine, and gave the engine's sum for each of 4.0 million moves.
+  Error: log loss of foretelling which of two quiets of a node is the good one, one scale
+  fitted on half of the games and judged on the other, 95% by games.
+
+  | Reading | 100,000 nodes | 2,000,000 |
+  |---|---|---|
+  | without the pawn table (free weights) | +0.67 +/- 0.11% | not read |
+  | pawn table by praise alone: half the value, and 3,000 for ever praised (`f_t5_praise_only`) | -1.64 +/- 0.16 | -0.86 +/- 0.23 |
+  | swings of the evaluation in a table of their own (`f_t5_swings_apart`) | -1.24 +/- 0.17 | -2.50 +/- 0.39 |
+  | from-to table a quarter above zero, a third more below (`f_t5_from_to_worst`) | -1.52 +/- 0.13 | -1.33 +/- 0.19 |
+  | the last two together | -1.81 +/- 0.22 | -2.86 +/- 0.42 |
+  | swings of the network's bare answer in place of the corrected | +0.08 +/- 0.04 | +0.16 +/- 0.05 |
+
+- **Blame by pawn structure foretells 0.4 times as much as praise,** point for point (weights
+  0.21 +/- 0.06 and 0.55 +/- 0.04). What tells most is whether a move was ever praised under
+  these pawns at all: 56% of the good ones, 35% of all.
+- **The corrected evaluation teaches better than the bare one,** the more the longer the
+  search. Rejected.
+- **The from-to table says nothing above zero** (free weight -0.06 +/- 0.06 against 0.92 below).
+  It hears a swing at every node, and these wash out what the searches taught.
+- Each rule has a lift, so that the mean of late moves stays where it is at a million
+  nodes: nodes to depth 14 -4.0 +/- 3.6, +7.8 +/- 4.3, +0.9 +/- 3.5%; all three +2.3 +/- 3.7.
+- Score at 150,000 nodes against 1.5 million, 680 positions: -0.64 +/- 1.51, -0.67 +/- 1.25,
+  -0.64 +/- 1.48 centipawns nearer, all three -0.03 +/- 1.77. Nothing shown.
+- Doubts: a better order was worth 0.2 +/- 7.4 Elo before ("What the histories are taught").
+  Nodes with a hash move were not counted.
+- Verdict: open, three switches in round five. Guesses +1, +1.5 and +1.
+- Like idea: that praise and blame by pawn structure are not worth the same, Igel.
+- Code: `rules/night-five` (`963318e`); the counting build `count/five-memory`.
 
 ### Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25)
 

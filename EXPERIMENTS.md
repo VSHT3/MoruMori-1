@@ -7482,8 +7482,8 @@ Recipe, loss, schedule.
   games, a reading of "between" should be played and not argued about.
 - Verdict: open: the pair won on the clock and is not yet in the engine. `pp1024g8g`
   gets both halves as last stages, and a third net for 14 to 25 men, where the two
-  gain least. **Superseded on 2026-12-26: played, and it won**
-  ("Two networks by number of men, played").
+  gain least. All matches: "Two networks
+  by number of men, played".
 - Limits: one pair of nets, one seed, 10+0.1 only; at 60+0.6 not played. The gain
   shrinks from 30,000 nodes to the clock. One stage of an hour; longer training on
   each part was not tried. The control `pp1024g8f` reads weak on the ruler above.

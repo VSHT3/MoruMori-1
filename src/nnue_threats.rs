@@ -516,8 +516,22 @@ impl Accumulators {
         let cache = &mut cache[*part * 4 * INPUT_BUCKETS..];
         let (before, after) = stack.split_at_mut(ply);
         let (before, e) = (&before[ply - 1], &mut after[0]);
-        e.th.find_changes();
         let views = persps.map(|p| view(p, e.th.ksq[p] as usize));
+        if sparse::AHEAD > 0 {
+            for k in 0..N {
+                let ask = |(piece, sq): (u8, u8)| {
+                    let r = row(net, feature(persps[k], views[k], piece as usize, sq as usize));
+                    sparse::prefetch_lines::<{ sparse::AHEAD }>(r.as_ptr());
+                };
+                // (Not a castling rook's, and in vain after a null move.)
+                ask(e.add[0]);
+                ask(e.sub[0]);
+                if e.n_sub == 2 {
+                    ask(e.sub[1]);
+                }
+            }
+        }
+        e.th.find_changes();
         // Lists of rows to add and to take away, and their lengths, which
         // stay in registers.
         const { assert!(N <= 2) };
@@ -560,7 +574,7 @@ impl Accumulators {
             let plus = c.add() as usize;
             for k in 0..N {
                 let r = pair_row(net, pawn_pairs::index(persps[k], views[k].flip, c));
-                #[cfg(not(avx512))]
+                #[cfg(all(target_arch = "x86_64", not(avx512)))]
                 sparse::prefetch_row(r);
                 adds[k][na[k]].write(r);
                 subs[k][ns[k]].write(r);
@@ -568,6 +582,16 @@ impl Accumulators {
                 ns[k] += plus ^ 1;
             }
         });
+        if sparse::AHEAD > 0 {
+            for k in 0..N {
+                for (list, n) in [(&adds[k], na[k]), (&subs[k], ns[k])] {
+                    for r in &list[..n] {
+                        // SAFETY: written above.
+                        sparse::prefetch_lines::<{ THREAT_HIDDEN / 64 }>(unsafe { r.assume_init() });
+                    }
+                }
+            }
+        }
         for k in 0..N {
             let (persp, v) = (persps[k], views[k]);
             count!(PLIES, 1);

@@ -31,21 +31,18 @@ diff --git a/src/main.rs b/src/main.rs
 index 3e94866..d923643 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -1,9 +1,12 @@
+@@ -1,3 +1,5 @@
++// The page that shows a search calls that search and nothing else.
++#![cfg_attr(all(feature = "trace", target_arch = "wasm32"), allow(dead_code, unused_imports))]
  // Started by the firmware there is no command line: only boot/ plays.
  #![cfg_attr(target_os = "uefi", allow(dead_code))]
  
-+// The page that shows a search calls that search and nothing else.
-+#![cfg_attr(all(feature = "trace", target_arch = "wasm32"), allow(dead_code, unused_imports))]
-+
- mod attacks;
+@@ -5,3 +7,3 @@
  mod bench;
 -#[cfg(all(target_arch = "wasm32", not(feature = "hosted")))]
 +#[cfg(all(target_arch = "wasm32", not(any(feature = "hosted", feature = "trace"))))]
  mod board;
- #[cfg(target_os = "uefi")]
- #[path = "../boot/start.rs"]
-@@ -77,6 +80,10 @@ fn perft_suite() -> bool {
+@@ -77,6 +79,10 @@ fn perft_suite() -> bool {
      ok
  }
  

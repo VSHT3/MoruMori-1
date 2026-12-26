@@ -194,6 +194,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What moves with the length of a search, and whether it hurts (2026-12-25) | `exp/long-drift-count`, `exp/fresh-tables`, `f_fresh` | measured |
 | Constants that were set to keep something, and whether they still do (2026-12-25) |  | measured |
 | A null-move cut checked only where a squeeze is possible (`rules/null-own`) | `rules/null-own-terms`, `rules/null-own-w`, `f_null_check` | open |
+| A null-move cut that confirmed itself (`fix/pass-confirms-itself`) | `rules/null-own`, `rules/null-own-032` | open |
 | The first candidate for 0.3.1 as a whole (2026-12-23) |  | inconclusive |
 | The finished 0.3.1 against 0.3.0 (2026-12-25) |  | adopted |
 | Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`) | `exp/v4-own-AB`, `exp/v4-own-AB2`, `exp/v4-own-A2` | rejected |
@@ -1068,6 +1069,44 @@ marked *uncertain*.
 - Verdict: open.
 - Code: `rules/null-own` (`39fc339`) on main, `rules/null-own-w` (`3d1c419`) on
   `next/0.3.1-w`, `rules/null-own-terms` on `next/0.3.1-w-terms`.
+
+### A null-move cut that confirmed itself (`fix/pass-confirms-itself`)
+
+- Date: 2026-12-26. Damián's agent (NullAuthor), on the candidate for 0.3.2
+  (`ac69f7b`). One thread, the bundled network. No games.
+- What and why: from depth 14 on a cut by the null move is confirmed by a search
+  at the reduced depth, with passing forbidden for its first plies. Since
+  `null_told` (64) the hash table is told of such a cut, below depth 14, half the
+  way up to the node's own depth. In the next iteration that entry is deep enough
+  to answer the confirming search. The check checked nothing.
+- The mend: where passing is forbidden no lower bound of the hash table cuts. A
+  bound without a move alone is not enough: the table hands the move of an older
+  entry on to the pass's, and a third of the pass's answers came with one (333 of
+  893 in `bench 18`; with the rest refused, 505 of 505).
+- Counted as for `rules/null-own`: 73 squeezes of our own, verdicts at depth 3 to
+  20. The count moves by about 10 with what the process has searched before.
+
+  | | wrong of 1,314 | of them from depth 14 on, of 511 | at depth 20, of 73 | of 216, the 12 without a limit | nodes to depth 11 | to depth 15 (323 positions) | mate after | bench |
+  |---|---|---|---|---|---|---|---|---|
+  | 0.3.1 (`b132dda`) | 666 | 185 | 18 | 89 | | | not in 6,000,000 | 1213486 |
+  | `ac69f7b` | 779 | 266 | 37 | 97 | 0 | 0 | 1,337,517 | 1170925 |
+  | `null_told` 1 | 670 | 159 | 12 | 84 | | | 1,265,987 | |
+  | no bound without a move | 649 | 128 | 12 | 81 | +0.02 +/- 0.03% | +0.02 +/- 0.53% | 1,320,609 | 1166634 |
+  | **no lower bound (taken)** | **643** | **122** | **11** | 83 | +0.02 +/- 0.02% | +0.25 +/- 0.72% | 2,237,873 | 1176235 |
+  | not told deeper with one piece beside pawns | 674 | 164 | 13 | 84 | -0.28 +/- 0.66% | +0.31 +/- 2.29% | 1,200,338 | 1156265 |
+  | not stored with one piece beside pawns | 647 | 132 | 13 | 81 | +0.02 +/- 0.73% | -0.40 +/- 2.34% | 1,125,686 | 1156434 |
+
+  The mate is that of `8/8/p1p5/1p5p/1P5p/8/PPP2K1p/4R1rk w`. Its node count is one
+  draw from a wide spread: with `null_told` at eight values from 52 to 76 it is
+  found after 847,000 to 2,238,000 (median 1,177,000), on `ac69f7b` after 872,000
+  to 1,783,000 (1,275,000).
+- So 0.3.2 without the mend judges these squeezes worse than 0.3.1 does, with it
+  better. Below depth 14 nothing is checked and nothing gained (513 and 521 wrong of 803).
+- Verdict: open. A repair at no cost in nodes; not matched.
+- Code: `fix/pass-confirms-itself` on `ac69f7b`; the test is
+  `a_pass_does_not_confirm_itself`.
+- To extend: `rules/null-own-032` replaces this check and errs in 292 of 1,314. If
+  it is adopted, this mend goes with the check.
 
 ### The first candidate for 0.3.1 as a whole (2026-12-23)
 

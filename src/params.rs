@@ -472,6 +472,10 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+    // Rook against one minor piece, queens equal: the side with the minor piece gets
+    // less in our own games than the network promises it, the more the further ahead
+    // it is said to be (`minor_lead` in search.rs). For the factorial.
+    f_n_minor_lead = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

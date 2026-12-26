@@ -55,6 +55,11 @@ const CORR_GRAIN: i32 = 256;
 /// (Like idea: Stockfish, PlentyChess, Stormphrax, Integral, Hobbes, Clover,
 /// Pawnocchio, Viridithas, Coda, Cinder.)
 const WORTH_BY_MEN: [i32; 8] = [-50, -32, -17, -10, -2, 8, 14, 21];
+/// Rook against one minor piece: what a lead of the side with the minor piece is
+/// worth, in 1/1024 of the network's number, and the centipawns that side gets less
+/// on top of it. By the results of 80,000 of our own games, one position from each.
+const MINOR_LEAD: i32 = 778;
+const MINOR_LESS: i32 = 6;
 const PAWN_HIST: usize = 512;
 /// Plies from the root with a quiet history of their own.
 const LOW_PLIES: usize = 4;
@@ -601,6 +606,30 @@ fn pawn_hits(pos: &Position, by: usize) -> u64 {
     } else {
         ((pawns & !FILE_A) >> 9) | ((pawns & !FILE_H) >> 7)
     }
+}
+
+/// The network's `value` for the side to move, put right where one side has a rook
+/// more and the other a bishop or knight more, with as many queens (`f_n_minor_lead`).
+#[inline(always)]
+fn minor_lead(pos: &Position, value: i32) -> i32 {
+    // One rook more needs an odd number of them: most positions end here.
+    if pos.pieces[ROOK].count_ones() & 1 == 0 { value } else { minor_lead_odd(pos, value) }
+}
+
+/// `minor_lead` with an odd number of rooks on the board.
+#[inline(never)]
+fn minor_lead_odd(pos: &Position, value: i32) -> i32 {
+    let (us, them) = (pos.colors[pos.stm], pos.colors[pos.stm ^ 1]);
+    let more = |men: u64| (men & us).count_ones() as i32 - (men & them).count_ones() as i32;
+    // 1 if the side to move has the minor piece, -1 if the other side has it.
+    let side = more(pos.pieces[KNIGHT] | pos.pieces[BISHOP]);
+    if side.abs() != 1 || more(pos.pieces[ROOK]) != -side || more(pos.pieces[QUEEN]) != 0 {
+        return value;
+    }
+    let lead = side * value;
+    let worth = lead * if lead > 0 { MINOR_LEAD } else { 1024 } - MINOR_LESS * 1024;
+    // The division rounds towards zero: no lead is lost by rounding.
+    side * (worth / 1024)
 }
 
 /// Whether the quiet move `mv` does something about `threat`, a move of the
@@ -1237,6 +1266,9 @@ impl Worker {
                 let mut value = self.nnue.evaluate(net, pos, ply);
                 #[cfg(test)]
                 assert_eq!(value, nnue::evaluate_fresh(net, pos), "an accumulator at ply {ply} is not that of {}", pos.fen());
+                if f_n_minor_lead() != 0 {
+                    value = minor_lead(pos, value);
+                }
                 let group = (pos.occ().count_ones() as usize - 2) / 4;
                 value = value * (200 * 128 + WORTH_BY_MEN[group.min(7)] * men_share()) / (200 * 128);
                 let seventh = pos.colors[WHITE] & 0xFF << 48 | pos.colors[BLACK] & 0xFF << 8;
@@ -3270,6 +3302,41 @@ mod tests {
 #[cfg(test)]
 mod count_tests {
     use super::*;
+
+    /// A rook against one minor piece and nothing else is weighed anew, the same
+    /// for both colours and whoever is to move.
+    #[test]
+    fn a_minor_piece_leads_by_less() {
+        crate::tests::init();
+        for (fen, side) in [
+            ("4k3/pp6/8/8/8/8/PP6/R3K1n1 w - - 0 1", -1),
+            ("4k3/pp6/8/8/8/8/PP6/R3K1n1 b - - 0 1", 1),
+            ("r2qk3/8/8/8/8/8/PPPP4/B2QK3 w - - 0 1", 1),
+            ("r3k3/r7/8/8/8/8/8/RN2K3 w - - 0 1", 1),
+            ("rn2k3/8/8/8/8/8/8/RR2K3 b - - 0 1", 1),
+            // Two minor pieces, none, a queen for the rook, two rooks.
+            ("4k1b1/8/8/8/8/8/8/R3K1n1 w - - 0 1", 0),
+            ("4k3/8/8/8/8/8/8/R3K3 w - - 0 1", 0),
+            ("q3k3/8/8/8/8/8/8/R3K1n1 w - - 0 1", 0),
+            ("4k1b1/8/8/8/8/8/8/RR2K1n1 w - - 0 1", 0),
+            ("4k1n1/8/8/8/8/8/8/RR2K3 w - - 0 1", 0),
+        ] {
+            let pos = Position::from_fen(fen).unwrap();
+            let mut waits = pos;
+            waits.stm ^= 1;
+            let mut last = i32::MIN;
+            for value in -2000..=2000 {
+                let now = minor_lead(&pos, value);
+                assert_eq!(minor_lead(&waits, -value), -now, "{fen} {value}");
+                assert!(now >= last, "{fen} {value}: more is worth less");
+                last = now;
+                // As counted, in centipawns and rounded towards zero.
+                let lead = (side * value) as f64;
+                let fit = if lead > 0.0 { lead * MINOR_LEAD as f64 / 1024.0 } else { lead } - MINOR_LESS as f64;
+                assert_eq!(now, if side == 0 { value } else { side * fit.trunc() as i32 }, "{fen} {value}");
+            }
+        }
+    }
 
     /// Standing pat in quiescence is the evaluation's word, and no second one
     /// for it: a capture that beat beta there is.

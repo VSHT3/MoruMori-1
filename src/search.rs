@@ -145,8 +145,7 @@ const OVER: i32 = 16;
 #[inline(always)]
 fn lean(swing: i32, trend: i32) -> i32 {
     const LIMIT: i32 = 40;
-    let (one, two) = (path_one(), path_two() * weak_terms());
-    (one * swing.clamp(-LIMIT, LIMIT) + two * trend.clamp(-LIMIT, LIMIT)) / 128
+    (path_one() * swing.clamp(-LIMIT, LIMIT) + path_two() * weak_terms() * trend.clamp(-LIMIT, LIMIT)) / 128
 }
 
 /// `f_t3_beyond`: what a position is worth whose evaluation `own` the hash
@@ -820,6 +819,12 @@ fn noting_looks() -> bool {
     doubting() || f_m3_fair_blame() != 0
 }
 
+/// Whether one of the rules `f_g3_quiet_*` is on.
+#[inline(always)]
+fn quieter() -> bool {
+    f_g3_quiet_null() | f_g3_quiet_two() != 0
+}
+
 /// Whether a rule asks for the raw evaluation or the correction of a node above.
 #[inline(always)]
 fn recalling() -> bool {
@@ -1215,14 +1220,14 @@ struct Picker {
     /// Only captures and promotions (unless in check).
     noisy_only: bool,
     skip_quiets: bool,
+    /// Our pieces that something cheaper attacks, and all their attackers.
+    alarm: u64,
     /// Our pieces that the replies to the first moves took.
     taken: u64,
     /// Three plies or more are left (`f_h3_order`).
     deep: bool,
     /// Where the quiets lifted for that start and end.
     lifted: [u64; 2],
-    /// Our pieces that something cheaper attacks, and all their attackers.
-    alarm: u64,
     /// `Worker::put_off`: the score of the quiet handed out last, and which quiets
     /// were asked already, by a mark that few of them share.
     handed: i32,
@@ -1255,10 +1260,10 @@ impl Picker {
             second: Move::NONE,
             noisy_only,
             skip_quiets: false,
+            alarm: 0,
             taken: 0,
             deep: false,
             lifted: [0; 2],
-            alarm: 0,
             handed: 0,
             heard: [0; 4],
             waiting: [Move::NONE; WAITING],
@@ -1556,7 +1561,6 @@ impl Picker {
             if m.is_promo() {
                 s += if m.promo_type() == QUEEN { 16000 } else { -30000 };
             }
-
             self.set_score(i, s);
         }
         self.cur = 0;
@@ -1952,30 +1956,29 @@ impl Worker {
     /// share this one's structure, pieces or last moves, in centipawns. Its
     /// size also says how little the evaluation is to be trusted here.
     #[inline(always)]
-    fn plain_correction(&self, pos: &Position, ply: usize) -> i32 {
+    fn correction(&self, pos: &Position, ply: usize, raw: i32) -> i32 {
         let [p, w, b, m, l, f] = self.corr_slots(pos, ply).map(|i| hist_entry(&self.hist.corr, i));
         let m = if f_v3_heavy() != 0 { 2 * m } else if f_t3_corr_minor() != 0 { 3 * m } else { m };
-        let sum = (p * corr_pawn() + (w + b) * corr_nonpawn() + m * corr_minor() + l * corr_moves() + f * corr_moves4()) / 256 / CORR_GRAIN;
-        if f_t3_corr_far() != 0 { sum + (sum - sum.clamp(-45, 45)) / 2 } else { sum }
-    }
-
-    /// `correction` as the search reads it at a node whose network says `raw`.
-    #[inline(always)]
-    fn correction(&self, pos: &Position, ply: usize, raw: i32) -> i32 {
-        let mut said = self.plain_correction(pos, ply);
-        if f_v3_handed() != 0 && ply > 0 {
-            let before = &self.stack[ply + SS - 1];
-            if before.static_eval != NO_SCORE {
-                said = (3 * said - before.correction) / 4;
+        if f_t3_corr_far() | f_v3_handed() | f_v3_outward() | f_o4_noise_corr() != 0 {
+            let mut said = (p * corr_pawn() + (w + b) * corr_nonpawn() + m * corr_minor() + l * corr_moves() + f * corr_moves4()) / 256 / CORR_GRAIN;
+            if f_t3_corr_far() != 0 {
+                said += (said - said.clamp(-45, 45)) / 2;
             }
+            if f_v3_handed() != 0 && ply > 0 {
+                let before = &self.stack[ply + SS - 1];
+                if before.static_eval != NO_SCORE {
+                    said = (3 * said - before.correction) / 4;
+                }
+            }
+            if f_v3_outward() != 0 {
+                said += said / 2 * (said * raw).signum();
+            }
+            if f_o4_noise_corr() != 0 {
+                said += said * (self.counts.unit - UNIT) * 2 / 5 / UNIT;
+            }
+            return said;
         }
-        if f_v3_outward() != 0 {
-            said += said / 2 * (said * raw).signum();
-        }
-        if f_o4_noise_corr() != 0 {
-            said += said * (self.counts.unit - UNIT) * 2 / 5 / UNIT;
-        }
-        said
+        (p * corr_pawn() + (w + b) * corr_nonpawn() + m * corr_minor() + l * corr_moves() + f * corr_moves4()) / 256 / CORR_GRAIN
     }
 
     /// What the hash table knew two plies before beyond the evaluation, a
@@ -2251,12 +2254,6 @@ impl Worker {
             return None;
         }
         self.quiet_check(pos, ply)
-    }
-
-    /// Whether one of the rules `f_g3_quiet_*` is on.
-    #[inline(always)]
-    fn quieter() -> bool {
-        f_g3_quiet_null() | f_g3_quiet_two() != 0
     }
 
     /// The quiet moves that the first node of quiescence may try behind its
@@ -2541,7 +2538,6 @@ impl Worker {
         let at = in_check.then(|| self.lookup(pos, ply));
         let previous = self.stack[ply + SS - 1].mv;
         let mut picker = Picker::new(tt_move, true);
-
         let mut asked = false;
         let mut best_move = Move::NONE;
         let mut tried = 0;
@@ -2553,8 +2549,8 @@ impl Worker {
         let dearer = if f_o4_band_capture() != 0 { self.counts.dear[pos.stm] } else { 0 };
         // The quiets of `f_g3_quiet_*`, once they are asked for, and those that
         // were tried here before them.
-        let quieter = Self::quieter() && !in_check && !pv_node && self.entered == ply;
-        let own_gap = if quieter { alpha - self.stack[ply + SS].static_eval } else { 0 };
+        let tries_quiets = quieter() && !in_check && !pv_node && self.entered == ply;
+        let own_gap = if tries_quiets { alpha - self.stack[ply + SS].static_eval } else { 0 };
         let mut tries: Option<[Move; 2]> = None;
         let mut before = [Move::NONE; 4];
         let mut ours = Move::NONE;
@@ -2570,7 +2566,7 @@ impl Worker {
                 self.last_chance(pos, ply, gap, last_quiet, &mut chances)
             })
             .or_else(|| {
-                if !Self::quieter() || !quieter {
+                if !quieter() || !tries_quiets {
                     return None;
                 }
                 let tries = tries.get_or_insert_with(|| self.quiet_tries(pos, ply, own_gap));
@@ -2584,10 +2580,10 @@ impl Worker {
             }
             // A capture that can just lift us to alpha (`f_o4_band_capture`).
             let mut just = false;
-            if Self::quieter() && quieter && !mv.is_noisy() {
+            if quieter() && tries_quiets && !mv.is_noisy() {
                 before[(tried as usize) & 3] = mv;
             }
-            if best > -MATE_IN_MAX && (!Self::quieter() || ours.is_none() || mv != ours) {
+            if best > -MATE_IN_MAX && (!quieter() || ours.is_none() || mv != ours) {
                 if in_check {
                     // One sound evasion found: quiet alternatives rarely
                     // matter. But at the end of the main line, whose score the
@@ -2636,7 +2632,6 @@ impl Worker {
                 self.stack[ply + SS].number = 0;
             }
             tried += 1;
-
             let spent = self.check_spent;
             if !in_check && !mv.is_noisy() && next.in_check() {
                 self.check_spent = true;
@@ -2939,7 +2934,6 @@ impl Worker {
                 alpha = self.drawn(ply);
                 least = alpha;
             }
-
             if alpha >= beta {
                 return alpha;
             }
@@ -2961,7 +2955,6 @@ entry.map_or(Move::NONE, |e| e.mv)
             self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
         }
         let former_pv = self.stack[s].former_pv;
-
         if let Some(e) = entry {
             // Where passing is forbidden, a null-move cut is being confirmed. A
             // lower bound may be what a pass left there, and proves nothing.
@@ -3051,14 +3044,11 @@ entry.map_or(Move::NONE, |e| e.mv)
             // (`f_a3_half_upper`: a score it holds for at least was made by a move
             // or by standing pat, and quiet moves could only add to it.)
             let half = sharp.abs() < MATE_IN_MAX && entry.is_some_and(|e| e.depth == 0 && !(f_a3_half_upper() != 0 && e.bound == BOUND_LOWER));
-            if half {
-                let share = eval_shallow();
-                (own * (128 - share) + sharp * share) / 128
-            } else if f_t3_beyond() != 0 {
-                beyond(own, sharp, entry)
-            } else {
-                sharp
+            let share = eval_shallow();
+            if f_t3_beyond() != 0 && !half {
+                return beyond(own, sharp, entry);
             }
+            if half { (own * (128 - share) + sharp * share) / 128 } else { sharp }
         };
         let raw_eval;
         // The correction itself, for the rules that ask on which side it lies.
@@ -3340,9 +3330,7 @@ entry.map_or(Move::NONE, |e| e.mv)
                 }
                 self.keys.push(pos.hash);
                 let floor = std::mem::replace(&mut self.null_floor, self.keys.len());
-
                 let mut score = -self.search(&next, -beta, -beta + 1, left, ply + 1, false);
-
                 self.null_floor = floor;
                 self.keys.pop();
                 if self.stopped {
@@ -3352,7 +3340,6 @@ entry.map_or(Move::NONE, |e| e.mv)
                     if score >= MATE_IN_MAX {
                         score = beta;
                     }
-
                     if depth < 14 || self.nmp_min_ply != 0 {
                         // As with ProbCut: true for the depth of the test, the
                         // pass counted as a move, not for the node's own.
@@ -3383,7 +3370,6 @@ entry.map_or(Move::NONE, |e| e.mv)
                         return score;
                     }
                 }
-
                 // Passing cost about a pawn or more: the reply is a threat.
                 // (Stockfish 1 to 4 and Triumviratus have this idea too.)
                 if static_eval - score >= threat_loss() {
@@ -3526,7 +3512,6 @@ entry.map_or(Move::NONE, |e| e.mv)
         if !in_check && alpha.abs() < MATE_IN_MAX {
             node += eff_behind() * (alpha - static_eval).clamp(-256, 512) / 256;
         }
-
         node += eff_gap() * gap.min(384) / 128 - eff_alone() * (gap > 0) as i32;
         node -= eff_swing() * swing.clamp(-256, 256) / 128;
         node += eff_men() * weak_terms() * men(pos) / 8;
@@ -3549,7 +3534,6 @@ entry.map_or(Move::NONE, |e| e.mv)
         }
         self.stack[s].pawns = at.pawns;
 
-        // In the test of the hash move, what beat the bar last time comes first.
         let mut picker = Picker::new(if f_m3_rival() != 0 && !excluded.is_none() { self.rival(pos, excluded) } else { tt_move }, false);
         if f_h3_order() != 0 {
             picker.deep = depth >= 3;
@@ -3651,7 +3635,7 @@ entry.map_or(Move::NONE, |e| e.mv)
 
         // The rules `f_c3_*`: counted out of check, from depth 3 to 10, and but for one
         // at null windows. First what is known of the node, then which quiets are asked.
-        let counted = !pv_node && !testing && !in_check && (3..=10).contains(&depth);
+        let counted = !pv_node && !testing && !in_check && (3..11).contains(&depth);
         let near_alpha = static_eval > alpha || cut_node && static_eval > alpha - 40;
         let mut node_glances = Glances { kinds: 0, given: 0 };
         if glancing() {
@@ -3674,8 +3658,11 @@ entry.map_or(Move::NONE, |e| e.mv)
         let mut lost = 0u64;
         // Of the quiets asked so far: after how many the evaluation sank to 75 or more
         // below alpha, and how far below it lay after the best of them.
-        let (mut sank, mut least_fall) = (0, INF);
-        let (mut ended, mut asked, mut in_vain) = (0, 0, 0);
+        let mut sank = 0;
+        let mut least_fall = INF;
+        let mut ended = 0;
+        let mut asked = 0;
+        let mut in_vain = 0;
         // Up to three plies from the leaves, quiets past the count that three facts
         // together speak for: after a quiet move of theirs the first eight that lose
         // nothing, and those of good history where nothing is in danger.
@@ -3696,18 +3683,20 @@ entry.map_or(Move::NONE, |e| e.mv)
         let mut left_hanging = 0;
         let mut excused = 0u64;
         // The reply that refuted the last move, and how often running before.
-        let (mut reply, mut served) = (Move::NONE, 0);
+        let mut reply = Move::NONE;
+        let mut served = 0;
         while let Some(mut mv) = picker.next(pos, self, Some(at)) {
-            while auditioning()
-                && hear > 0
-                && picker.stage == ST_QUIET
-                && picker.cur < picker.end
-                && !mv.is_noisy()
-                && mv != excluded
-                && self.put_off(pos, &mut picker, mv, alpha, ply)
-            {
-                hear -= 1;
-                mv = picker.next(pos, self, Some(at)).unwrap_or(mv);
+            if auditioning() {
+                while hear > 0
+                    && picker.stage == ST_QUIET
+                    && picker.cur < picker.end
+                    && !mv.is_noisy()
+                    && mv != excluded
+                    && self.put_off(pos, &mut picker, mv, alpha, ply)
+                {
+                    hear -= 1;
+                    mv = picker.next(pos, self, Some(at)).unwrap_or(mv);
+                }
             }
             if mv == excluded || !pos.is_legal(mv) || partial && self.barred.contains(&mv) {
                 continue;
@@ -3769,26 +3758,24 @@ entry.map_or(Move::NONE, |e| e.mv)
             let more = more || within;
             // (Asked only past the count: most quiets never come here.)
             let paired = (first_eight || good_late) && quiet && prunable && ended == 0 && count > few && !praised && best_score > -MATE_IN_MAX;
-            let (mut praised, mut more) = (praised, more);
-            if paired {
-                let eighth = first_eight && static_eval > alpha - 30;
-                let good = good_late && static_eval > alpha && self.quiet_history(pos, mv, &at) > self.lift();
-                praised = eighth && seen <= 8 && pos.see_ge(mv, 0) || good;
-                more |= eighth && seen < 8 || good;
-            }
+            let eighth = paired && first_eight && static_eval > alpha - 30;
+            let good = paired && good_late && static_eval > alpha && self.quiet_history(pos, mv, at) > self.lift();
+            let praised = if f_c4_first_eight() | f_c4_good_late() != 0 && paired { eighth && seen <= 8 && pos.see_ge(mv, 0) || good } else { praised };
+            let more = more || eighth && seen < 8 || good;
             if quiet && (asks && ended != 0 || count > few && !praised) && prunable && best_score > -MATE_IN_MAX {
                 if !asks || !glances && in_vain >= CALL_TRIES {
                     left_out = true;
                     picker.skip_quiets = ended != 0 || !more;
                     asked += (threats || within || paired) as usize;
                     continue;
+                } else {
+                    if ended != 0 || threats || within || paired {
+                        asked += 1;
+                    } else if !more {
+                        ended = LATE;
+                    }
+                    rule = if ended != 0 { ended } else { LATE };
                 }
-                if ended != 0 || threats || within || paired {
-                    asked += 1;
-                } else if !more {
-                    ended = LATE;
-                }
-                rule = if ended != 0 { ended } else { LATE };
             }
             // The exchange alone says that a piece is won, and the evaluation is not
             // far off: no reply is worth a look (`f_l3_won_piece`).
@@ -3876,10 +3863,17 @@ entry.map_or(Move::NONE, |e| e.mv)
                     own -= eff_plan();
                 }
             } else {
-                let said = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
-                // What the exchange wins is on the board: a bad history of such
-                // captures elsewhere does not speak against it.
-                hist = if f_x3_won_history() != 0 && said < 0 && !in_check && pos.see_ge(mv, 1) { 0 } else { said };
+                hist = if f_x3_won_history() != 0
+                    && !in_check
+                    && hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv)) < 0
+                    && pos.see_ge(mv, 1)
+                {
+                    // What the exchange wins is on the board: a bad history of such
+                    // captures elsewhere does not speak against it.
+                    0
+                } else {
+                    hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv))
+                };
                 own -= hist * PLY / eff_hist_noisy();
                 own -= eff_recapture() * (previous.mv.is_noisy() && previous.mv.to() == mv.to()) as i32;
             }
@@ -3908,15 +3902,14 @@ entry.map_or(Move::NONE, |e| e.mv)
                             // another reason. (Incipit has this idea too.)
                             let lifted = at.danger.attacks_dearer(pt, mv.to())
                                 || picker.lifted[0] & bit(mv.from()) != 0 && picker.lifted[1] & bit(mv.to()) != 0;
-                            let last = !lifted && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
                             if asks {
                                 rule = HOPELESS;
-                                if last {
+                                if !lifted && at.danger.stake(pt, mv.from(), mv.to()) <= 0 {
                                     ended = HOPELESS;
                                 }
                             } else {
                                 left_out = true;
-                                picker.skip_quiets = last;
+                                picker.skip_quiets = !lifted && at.danger.stake(pt, mv.from(), mv.to()) <= 0;
                                 continue;
                             }
                         }
@@ -3992,7 +3985,7 @@ entry.map_or(Move::NONE, |e| e.mv)
                     }
                 }
             }
-            if rule != 0 {
+            if asks && rule != 0 {
                 let called = glances && quiet && {
                         let stakes = stakes.get_or_insert_with(|| Stakes::new(pos, previous.mv, &at.danger));
                         self.glance(pos, mv, ply, alpha, &at.danger, stakes, lost, &mut node_glances)
@@ -4020,13 +4013,12 @@ entry.map_or(Move::NONE, |e| e.mv)
             }
             let mut next = *pos;
             self.play(pos, &mut next, mv, ply);
-            if ask && !next.in_check() && self.evaluate_after(&next, ply).0 < alpha {
+            if f_a3_ask_network() != 0 && ask && !next.in_check() && self.evaluate_after(&next, ply).0 < alpha {
                 left_out = true;
                 continue;
             }
             tried += 1;
             self.stack[s].number = seen as i32;
-
             let nodes_before = self.nodes;
 
             if glances {
@@ -4047,7 +4039,6 @@ entry.map_or(Move::NONE, |e| e.mv)
             }
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
-
             let mut score = 0;
             // Plies of the look that decides.
             let mut looked = new_depth;
@@ -4059,7 +4050,6 @@ entry.map_or(Move::NONE, |e| e.mv)
                 let mut stands = -INF;
                 let mut known: Option<TTEntry> = None;
                 let mut spared = spared + eff_cutoffs() * (self.stack[s + 1].cutoffs - 1).clamp(0, 4);
-
                 if !in_check && !next.in_check() {
                     // The evaluation of the position after the move: the
                     // child needs it anyway, so it is only asked for early.
@@ -4129,7 +4119,6 @@ entry.map_or(Move::NONE, |e| e.mv)
                 if f_v4_foreseen() | f_v4_riser() | f_v4_better() != 0 {
                     spared += late;
                 }
-
                 // A reply that refutes the move we are about to play is worth
                 // more than any other; the wrong ones stood early in the list.
                 if pv_node && ply == 1 && seen as i32 <= refute_moves() {
@@ -4217,7 +4206,6 @@ entry.map_or(Move::NONE, |e| e.mv)
                 if f_x3_cut_good() != 0 && cut_node && !quiet && !in_check && pos.see_ge(mv, 0) {
                     spared -= PLY;
                 }
-
                 let two = self.stack[s - 2];
                 // The second quiet step of a plan whose first step was a late
                 // move too, and the evaluation rises: two reductions in a
@@ -4293,12 +4281,10 @@ entry.map_or(Move::NONE, |e| e.mv)
                     }
                     spared += together.clamp(-PLY, PLY);
                 }
-
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
                     + eff_pv_first() * (pv_node && seen <= 5) as i32;
                 let d = plies(look).max(1);
-
                 self.stack[s].spared = new_depth * PLY - look;
                 if noting_looks() {
                     looked = d;
@@ -4321,7 +4307,6 @@ entry.map_or(Move::NONE, |e| e.mv)
                     -self.search(&next, -alpha - 1, -alpha, d, ply + 1, true)
                 };
                 self.stack[s].spared = 0;
-
                 if score > alpha && !self.stopped {
                     // The first look surprised us; decide how deep the second goes.
                     if !root {
@@ -4349,7 +4334,6 @@ entry.map_or(Move::NONE, |e| e.mv)
                             new_depth += (doubted && !cut_node) as i32;
                         }
                     }
-
                     if d < new_depth {
                         if noting_looks() {
                             looked = new_depth;
@@ -4399,8 +4383,7 @@ entry.map_or(Move::NONE, |e| e.mv)
                 score = -self.search(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
                 // Quiescence alone says that this quiet beats alpha, and by
                 // little: there it errs most, as it sees no quiet answer.
-                let slight = if f_o4_tide_leaf() != 0 { again_leaf() - self.counts.push(pos.stm, 24) } else { again_leaf() };
-                if d <= 0 && quiet && score > alpha && score <= alpha + slight && !self.stopped {
+                if d <= 0 && quiet && score > alpha && score <= alpha + if f_o4_tide_leaf() != 0 { again_leaf() - self.counts.push(pos.stm, 24) } else { again_leaf() } && !self.stopped {
                     if noting_looks() {
                         looked = 1;
                     }
@@ -4472,7 +4455,6 @@ entry.map_or(Move::NONE, |e| e.mv)
                 if score > alpha {
                     best_move = mv;
                     alpha = score;
-
                     raised += 1;
                     if pv_node {
                         self.update_pv(ply, mv);
@@ -4523,8 +4505,8 @@ entry.map_or(Move::NONE, |e| e.mv)
                     served = if e.mv == reply { served + 1 } else { 0 };
                     reply = e.mv;
                 }
-                // The reply that refuted it took a piece that had stood
-                // there before.
+                // The reply that refuted it took a piece that had stood there
+                // before.
                 if picker.stage <= ST_GEN_QUIET
                     && let Some(e) = self.probe(&next, ply + 1)
                     && e.bound & BOUND_LOWER != 0
@@ -4869,16 +4851,18 @@ entry.map_or(Move::NONE, |e| e.mv)
         let main = self.id == 0;
         self.start = limits.start.unwrap_or_else(Instant::now);
         self.node_time = limits.node_time;
-        let worked = std::mem::take(&mut self.nodes);
+        let worked = self.nodes;
+        self.nodes = 0;
         self.stopped = false;
         self.nmp_min_ply = 0;
         // The last search was for our move before this one.
         let two_on = self.last_root != 0 && self.keys.iter().rev().nth(1) == Some(&self.last_root);
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
-
         self.hist.low.fill(0);
         self.again = false;
-        self.story.begin(two_on, self.past.last().map_or(Move::NONE, |p| p.1));
+        if f_v4_foreseen() | f_v4_riser() | f_v4_better() | f_v4_forget() != 0 {
+            self.story.begin(two_on, self.past.last().map_or(Move::NONE, |p| p.1));
+        }
         if f_v4_forget() != 0 && two_on {
             // What the tables say of moves after moves was learned of positions that
             // are mostly behind us: a quarter of it goes on to the next search.
@@ -5000,7 +4984,8 @@ entry.map_or(Move::NONE, |e| e.mv)
         self.bound_will_do = wanted == 1 && limits.soft_nodes.is_none();
         self.over = false;
         // Iterations of this search on end that came to the same score.
-        let (mut same, mut last): (usize, Option<i32>) = (0, None);
+        let mut same = 0usize;
+        let mut last: Option<i32> = None;
         let mut last_scores = [resumed; 5];
 
         for depth in 1..=max_depth {
@@ -5026,13 +5011,12 @@ entry.map_or(Move::NONE, |e| e.mv)
             }
             // (Not in `aspire`, which searches further lines too.)
             self.fell_before = fell;
-            let guess = if f_o4_window_back() != 0 && depth >= 8 && result.score.abs() < MATE_IN_MAX {
+            let score = self.aspire(pos, depth, if f_o4_window_back() != 0 && depth >= 8 && result.score.abs() < MATE_IN_MAX {
                 let before = last_scores[1..4].iter().sum::<i32>() / 3;
                 result.score - ((result.score - before) / 4).clamp(-10, 10)
             } else {
                 result.score
-            };
-            let score = self.aspire(pos, depth, guess, result.best);
+            }, result.best);
             fell = self.root_fell;
             debug_assert_eq!(self.keys.len(), game_len);
             // A partly searched iteration still counts if it found a new best move.
@@ -5162,7 +5146,7 @@ entry.map_or(Move::NONE, |e| e.mv)
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);
         result.nodes = self.nodes;
-        if result.depth > 0 {
+        if f_v4_foreseen() | f_v4_riser() | f_v4_better() | f_v4_forget() != 0 && result.depth > 0 {
             let line = if self.root_pv.first() == Some(&result.best) { &self.root_pv[..] } else { &[] };
             self.story.note(result.score, line.get(1).copied().unwrap_or(Move::NONE));
         }
@@ -6004,9 +5988,9 @@ mod slow_tests {
         let white = Position::from_fen("4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 w - - 0 1").unwrap();
         let black = Position::from_fen("4k3/pp3ppp/2n5/8/8/2N5/PP3PPP/4K3 b - - 0 1").unwrap();
         w.learn_correction(&white, 6, 100, 8);
-        assert!(w.plain_correction(&white, 6) > 0 && w.plain_correction(&black, 6) == 0);
+        assert!(w.correction(&white, 6, 0) > 0 && w.correction(&black, 6, 0) == 0);
         w.learn_correction(&black, 6, -100, 8);
-        assert!(w.plain_correction(&white, 6) > 0 && w.plain_correction(&black, 6) < 0);
+        assert!(w.correction(&white, 6, 0) > 0 && w.correction(&black, 6, 0) < 0);
         let mut late = white;
         late.halfmove = 90;
         for raw in [-400, 400] {

@@ -130,6 +130,15 @@ impl Input {
         self.bits[byte / 32] = mask;
     }
 
+    /// The bits for the products of one view, which begin at the byte `base`,
+    /// to be written as `mark` does: eight for 32 bytes.
+    #[cfg(target_feature = "avx2")]
+    #[cfg_attr(avx512, allow(dead_code))]
+    #[inline(always)]
+    fn marks(&mut self, base: usize) -> &mut [u8; HIDDEN / 64] {
+        (&mut self.bits[base / 32..][..HIDDEN / 64]).try_into().unwrap()
+    }
+
     #[cfg_attr(target_feature = "avx2", allow(dead_code))]
     #[inline(always)]
     fn words(&self) -> impl Iterator<Item = u64> + '_ {
@@ -958,6 +967,8 @@ mod avx2 {
             let zero = _mm256_setzero_si256();
             let top = _mm256_set1_epi16(255);
             let bytes = l1.bytes().add(base);
+            // Its bounds are checked here, once.
+            let marks = l1.marks(base);
             for jt in (0..H).step_by(T) {
                 let mut acc: [__m256i; R] = std::array::from_fn(|r| load(src.add(H + jt + 16 * r)));
                 rows_into(&mut acc, H + jt, H + jt + T / 2, add, sub);
@@ -974,7 +985,7 @@ mod avx2 {
                     let v = _mm256_packus_epi16(p0, p1);
                     _mm256_storeu_si256(bytes.add(j).cast(), v);
                     let mask = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(v, zero))) as u8;
-                    l1.mark(mask, base + j);
+                    marks[j / 32] = mask;
                 }
             }
         }
@@ -1043,6 +1054,7 @@ mod avx2 {
             let zero = _mm256_setzero_si256();
             let top = _mm256_set1_epi16(255);
             let out = l1.bytes().add(base);
+            let marks = l1.marks(base);
             let h = HIDDEN / 2;
             let mut j = 0;
             while j < h {
@@ -1060,7 +1072,7 @@ mod avx2 {
                 // Every byte is at most 127, so a block is not zero exactly
                 // when it is positive as a 32-bit number.
                 let mask = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(v, zero))) as u8;
-                l1.mark(mask, base + j);
+                marks[j / 32] = mask;
                 j += 32;
             }
         }

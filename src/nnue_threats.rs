@@ -630,7 +630,9 @@ impl Accumulators {
             let own = 2 * *part + persp;
             e.computed[own] = true;
             let out = &mut e.vals[own];
-            let was = view(&net.maps, persp, before.th.ksq[persp] as usize);
+            // Without a king move the view is what it was.
+            let king = before.th.ksq[persp];
+            let was = if king == e.th.ksq[persp] { v } else { view(&net.maps, persp, king as usize) };
             if was != v {
                 count!(THREAT_ROWS, na[k] + ns[k]);
                 // SAFETY: the king of `persp` moved, so `push_threats` wrote it.

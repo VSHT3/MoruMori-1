@@ -7,7 +7,7 @@
     "prestart": "npm run -s nets",
     "start": "node tools/serve.mjs",
     "predeploy": "npm run -s nets",
-    "deploy": "rm -rf site && mkdir site && cp -R index.html src assets site/ && wrangler deploy"
+    "deploy": "rm -rf site && mkdir site && cp -R index.html src assets site/ && for f in site/assets/nets/*.nnue.1; do rm -f \"${f%.1}\"; done && wrangler deploy"
   },
   "devDependencies": {
     "playwright": "^1.66.1",

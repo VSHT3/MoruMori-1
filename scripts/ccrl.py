@@ -28,8 +28,8 @@ TITLE = f'MoruMori {VERSION}'
 NETWORK = ROOT / 'nets' / f'{NAME}.nnue'
 # Size of the network file, and the node count of `bench 13` (the `Bench:` line
 # of the commit being released): every package is checked against both.
-NETWORK_BYTES = 18203744
-BENCH = 1138798
+NETWORK_BYTES = 36407488
+BENCH = 1133516
 
 # Name, compiler flags, processors, and the number of runners that try the
 # build (which processor a runner has is chance); with 0 it gets no file of its
@@ -115,7 +115,8 @@ def verify_elf(binary, build):
 
 def verify_binary(binary, build):
     check(NETWORK.stat().st_size == NETWORK_BYTES, 'Another network: update NETWORK_BYTES (and BENCH)')
-    check(NETWORK.read_bytes() in binary, 'The checked-in network is not embedded')
+    held = binary.count(NETWORK.read_bytes())
+    check(held == 1, f'The checked-in network is in the file {held} times, not once')
     if build in UNIX:
         verify_elf(binary, build)
         return
@@ -331,11 +332,11 @@ def draft(repo, digest):
 
 Engine: {TITLE}, UCI, written from scratch in Rust. Open source (GPL-3.0): https://github.com/{PROJECT}
 Authors: Damián and Alexander (Slovakia). AI-assisted: we wrote it with AI coding assistance.
-Credit: many search and network ideas come from other open-source engines, among them Stockfish, Reckless, Obsidian, Alexandria, PlentyChess, Viridithas, Stormphrax, Pawnocchio, Berserk, Caissa and Triumviratus. No code or weights from them; two old search rules that lie close to Stockfish's are named in HISTORY.md. The embedded neural network was trained only on games our own engine played against itself, with no third-party weights, no evaluations from other engines and no game databases (a larger network of our own, trained on the same self-play, served as its teacher).
+Credit: many search and network ideas come from other open-source engines, among them Stockfish, Reckless, Obsidian, Alexandria, PlentyChess, Viridithas, Stormphrax, Pawnocchio, Berserk, Caissa and Triumviratus. No code or weights from them; two old search rules that lie close to Stockfish's are named in HISTORY.md. The two embedded neural networks were trained only on games our own engine played against itself, with no third-party weights, no evaluations from other engines and no game databases (a larger network of our own, trained on the same self-play, served as their teacher).
 
 Estimated strength: about 3,733 to 3,785 on the Blitz scale and 3,587 to 3,673 on 40/15, depending on the opponents, one thread. That is our own estimate, from 2,744 games at 60+0.6 (64 MB hash, our openings): 3,733 ± 12 (Blitz) and 3,587 ± 12 (40/15) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0; 3,754 ± 12 and 3,606 ± 14 against eight engines near its own rating; 3,785 ± 17 and 3,673 ± 17 against RubiChess 20240817, Stockfish 12, Seer 2.8.0 and Koivisto 9.0. 0.3.1 had 3,737, 3,742 and 3,774 (Blitz) against the same engines, so this does not prove a gain against others. The first five put 0.2.7 at 3,444 on 40/15; your list had it at 3,527 ± 35 on 24 December.
 
-Against 0.3.1 it scored +7 ± 6 Elo in 2,000 games at 60+0.6 (451 wins, 409 losses, 1,140 draws); 0.3.1 had scored +33 ± 6 against 0.3.0 in a similar match. All games of {TITLE} named here were played before a last fix for zugzwang positions; the fix scored -1 ± 5 in a match of its own. {TITLE} uses more of its clock than 0.3.1 and keeps one and a half increments (one second without an increment) in hand for a slow moment.
+Against 0.3.1 the finished version scored TODO(men-final); 0.3.1 had scored +33 ± 6 against 0.3.0 in a similar match. The games against other engines were played before two last changes: a second network (one is used with 22 or more men on the board, the other with fewer), which scored +22 ± 7 against the same engine with one, and a fix for zugzwang positions, which scored -1 ± 5 in a match of its own. {TITLE} uses more of its clock than 0.3.1 and keeps one and a half increments (one second without an increment) in hand for a slow moment.
 
 Windows x64 download (one file for every processor with AVX2; on many newer ones it uses AVX-512): {url}
 SHA-256: {digest}
@@ -381,7 +382,7 @@ def complete():
     """Refuse while a text still has a hole: a name in capitals (digits may follow)
     between double square brackets, or a name in brackets behind TODO, stands for a
     number we do not have yet."""
-    holes = subprocess.run(['git', 'grep', '-InoE', r'\[\[[A-Z][A-Z0-9]*\]\]|TODO\([a-z]+\)'], cwd=ROOT, capture_output=True, text=True, encoding='utf-8')
+    holes = subprocess.run(['git', 'grep', '-InoE', r'\[\[[A-Z][A-Z0-9]*\]\]|TODO\([a-z-]+\)'], cwd=ROOT, capture_output=True, text=True, encoding='utf-8')
     # git says 1 when it found none; with 0 or a fault of its own nothing goes out.
     check(holes.returncode == 1, f'Not ready, numbers are still missing:\n{holes.stdout or holes.stderr}'.rstrip())
 

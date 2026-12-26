@@ -29,7 +29,7 @@ def network():
     magic, version, hidden, inputs, outputs = struct.unpack_from('<4s4I', raw)
     if magic != b'MGNA' or version not in (2, 3):
         raise ValueError('Unknown network format')
-    features = 0
+    features, networks = 0, 1
     if version == 2:
         # 16-bit input weights and biases, one 16-bit output layer per bucket, 32-bit output biases.
         weights = (768 * inputs + 1) * hidden + 2 * hidden * outputs
@@ -40,8 +40,12 @@ def network():
         # HIDDEN -> L1 -> L2 -> 1 (8-bit weights, 32-bit biases, 16-bit last layer),
         # then the 8-bit threat rows if header word 13 says so, word 14 wide, and
         # as wide the pawn-pair rows if its bit 8 is set (bits 9-11: R, 0 for 5).
+        # Bits 16-30: men from which another network of the same shape, behind
+        # this one, takes over; five for each.
         L1, outputs = outputs >> 16 or 16, outputs & 0xffff
         threats, width = struct.unpack_from('<2I', raw, 56)
+        networks += sum(threats >> bit & 31 > 0 for bit in (16, 21, 26))
+        threats &= 0xffff
         features = THREATS if threats else 0
         if threats >> 8 & 1:
             features += PAWN_PAIRS[threats >> 9 & 7 or 5]
@@ -50,10 +54,10 @@ def network():
         head_bytes = L1 * hidden + 4 * L1 + L2 * 2 * L1 + 4 * L2 + 2 * L2 + 4
         size = 64 + 768 * inputs * hidden + 2 * hidden + outputs * head_bytes + rows
         parameters, layers = 768 * inputs * hidden + hidden + outputs * head + rows, [L1, L2]
-    if len(raw) != size:
+    if len(raw) != size * networks:
         raise ValueError('Network size does not match its header')
     return dict(format=version, hidden=hidden, inputs=inputs * 768 + features, outputs=outputs, layers=layers,
-                parameters=parameters, bytes=len(raw), sha=hashlib.sha256(raw).hexdigest()[:12])
+                networks=networks, parameters=parameters * networks, bytes=len(raw), sha=hashlib.sha256(raw).hexdigest()[:12])
 
 
 def energy_reader():

@@ -300,6 +300,24 @@ pub fn prefetch<T>(p: *const T) {
     let _ = p;
 }
 
+/// The most megabytes up to `wanted`, by halves, that leave room for what the
+/// search needs beside its table and asks for later, some 7 MB. For the hosts
+/// without threads (src/single.rs), old PCs among them.
+fn fitting(wanted: usize) -> usize {
+    let mut megabytes = wanted;
+    while megabytes > SMALL_MB {
+        let (mut rest, mut table) = (Vec::<u8>::new(), Vec::<u8>::new());
+        let fits = rest.try_reserve_exact(8 << 20).is_ok() && table.try_reserve_exact(megabytes.saturating_mul(1 << 20)).is_ok();
+        // Or the compiler sees that nobody uses them and asks for nothing.
+        std::hint::black_box((&rest, &table));
+        if fits {
+            break;
+        }
+        megabytes /= 2;
+    }
+    megabytes
+}
+
 impl TT {
     /// A table for one thread.
     #[cfg(test)]
@@ -314,9 +332,12 @@ impl TT {
         let n = megabytes.max(1).saturating_mul(1024 * 1024 / std::mem::size_of::<Bucket>());
         // A table the system refuses must not end the engine: a small one
         // that costs nobody else's memory takes its place.
-        let buckets = Table::new(n, &crew).unwrap_or_else(|| {
-            println!("info string no memory for a hash of {megabytes} MB, using {SMALL_MB} MB");
-            let small = SMALL_MB * 1024 * 1024 / std::mem::size_of::<Bucket>();
+        let room = if cfg!(single) { fitting(megabytes) } else { megabytes };
+        let made = if room < megabytes { None } else { Table::new(n, &crew) };
+        let buckets = made.unwrap_or_else(|| {
+            let small_mb = if room < megabytes { room } else { SMALL_MB };
+            println!("info string no memory for a hash of {megabytes} MB, using {small_mb} MB");
+            let small = small_mb * 1024 * 1024 / std::mem::size_of::<Bucket>();
             Table::new(small, &crew).expect("no memory for the hash table")
         });
         TT { buckets, age: AtomicU8::new(0), crew }

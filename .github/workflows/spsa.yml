@@ -173,14 +173,18 @@ jobs:
           echo "$FASTCHESS_SHA256  $RUNNER_TEMP/fastchess.tar" | sha256sum -c -
           mkdir -p ~/fastchess
           tar -xf "$RUNNER_TEMP/fastchess.tar" -C ~/fastchess --strip-components=1 fastchess-linux-x86-64/fastchess
+      - name: Files of the bundles
+        if: inputs.bundles != ''
+        run: |
+          python3 lane/scripts/factorial.py fetch --files "$RUNNER_TEMP/bundles" $BUNDLES | tee "$OUT/files.txt"
+          # The network of both sides is built in: a build plays no file that parts the boards
+          # among its networks in another way than the one it was made with.
+          echo "MORUMORI_BUNDLE=$(sed -n 's/^both EvalFile \([^ ]*\) .*/\1/p' "$OUT/files.txt")" >> "$GITHUB_ENV"
       - name: Build
         run: |
           cd src
           cargo build --release --locked --features tune --target-dir target/tune
           target/tune/release/MoruMori-1 bench 2>&1 | tail -1 | tee "$OUT/bench.txt"
-      - name: Files of the bundles
-        if: inputs.bundles != ''
-        run: python3 lane/scripts/factorial.py fetch --files "$RUNNER_TEMP/bundles" $BUNDLES
       - name: Rate
         run: |
           # NodeTime for both sides = median nps of seven benches / 1000.

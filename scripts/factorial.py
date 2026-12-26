@@ -75,7 +75,8 @@ counts n nodes as n / (v x speed) ms and stops at the same node. What the figure
 analyse measures and takes off, once; without speed= that is all of it, as for a switch.
 
 The bundle called `both` is not dealt: both sides have it in every game, its speed
-changes the node rate of both, and the other bundles are tried with it. HelperFile, the
+changes the node rate of both, and the other bundles are tried with it. The workflow
+builds the engine with its network. HelperFile, the
 network of every second helper thread, is given like EvalFile:
 
   --bundle 'both:EvalFile=https://HOST/x.nnue#SHA256,bench=1234567'
@@ -253,7 +254,7 @@ def fetch(a):
         name, options, _, _ = parse_bundle(text)
         for option in FILES:
             if option in options:
-                print(name, *local_file(options[option], a.files))
+                print(name, option, *local_file(options[option], a.files))
 
 
 def bench_with(engine, options):

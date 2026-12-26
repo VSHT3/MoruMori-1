@@ -486,8 +486,7 @@ impl Accumulators {
             }
         }
         if PARTS > 1 && e.n_sub > e.n_add {
-            let men = prev.occ().count_ones();
-            e.hand = Network::part(men) != Network::part(men - 1);
+            e.hand = BORDERS.contains(&prev.occ().count_ones());
         }
     }
 
@@ -689,7 +688,13 @@ impl Accumulators {
         self.part = Network::part(pos.occ().count_ones());
         let net = &net.parts[self.part];
         let mut l1 = sparse::Input::new();
-        let from = [WHITE, BLACK].map(|persp| self.computed_from(net, pos, ply, persp));
+        // Four times in five the ply above has both views, and nothing else is
+        // to be looked at.
+        let both = 2 * self.part..2 * self.part + 2;
+        let from = match &self.memory.stack[ply.saturating_sub(1)..=ply] {
+            [before, e] if before.computed[both.clone()] == [true; 2] && e.computed[both] == [false; 2] && e.refresh == [false; 2] => [ply - 1; 2],
+            _ => [WHITE, BLACK].map(|persp| self.computed_from(net, pos, ply, persp)),
+        };
         if from[0] == from[1] && from[0] < ply {
             count!(VIEWS, 2);
             for i in from[0] + 1..ply {

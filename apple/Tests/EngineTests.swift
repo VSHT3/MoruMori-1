@@ -69,7 +69,8 @@ final class EngineTests: XCTestCase {
         let asked = Date()
         _ = try answer("stop") { $0.hasPrefix("bestmove ") }
         print("MEMORY idle \(idle) MB, thinking \(thinking) MB; STOP \(Date().timeIntervalSince(asked)) s")
-        XCTAssertLessThan(thinking, 100)
+        // Of this the engine has 40 MB, and 19 more for each further network in its file.
+        XCTAssertLessThan(thinking, 120)
         XCTAssertLessThan(Date().timeIntervalSince(asked), 0.5)
     }
 

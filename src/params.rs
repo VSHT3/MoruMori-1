@@ -472,6 +472,12 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+    // At the first search whose root calls a network of its own, or no longer
+    // does (`nnue::ROOT_ASKS`; files with such a network only): evaluations in
+    // the hash table that another network gave are asked for anew;
+    f_root_ask = 0, 0, 1;
+    // what the correction tables hold keeps this many 128ths.
+    f_root_corr = 128, 0, 128;
 }
 
 #[cfg(feature = "tune")]

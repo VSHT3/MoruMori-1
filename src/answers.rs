@@ -15,6 +15,9 @@ const MOST: usize = 8;
 pub type ByBoard = [[u8; 33]; 2];
 /// A network for each count of men on each `kind` of board.
 pub type Who = [[u8; 33]; 3];
+/// The same for a tree whose root is a board like any other, and for one whose
+/// root is a board of a network that only the root may call.
+pub type ByRoot = [Who; 2];
 
 /// Boards by their heavy pieces, no matter whose: neither queen nor rook, a
 /// rook but no queen, a queen.
@@ -34,7 +37,9 @@ fn word(net: &[u8], i: usize) -> u32 {
 
 /// The table of the network at the front of `net`, if it has one: 0 its
 /// version, 1 how many networks the file holds, 2 and 3 the least and the most
-/// men this one answers for, 4 on which kinds of board (`KINDS`), from 8 on the output layers for each number of men.
+/// men this one answers for, 4 on which kinds of board (`KINDS`), 5 whether
+/// only if the root is such a board too, from 8 on the output layers for each
+/// number of men.
 fn table(net: &[u8]) -> Option<&[u8]> {
     if word(net, 13) & HAS_TABLE == 0 { None } else { net.get(HEADER..HEADER + TABLE) }
 }
@@ -45,8 +50,9 @@ pub fn front(net: &[u8]) -> usize {
 }
 
 /// How many networks a file holds and which of them each board asks. Every
-/// board has exactly one, or the file is refused.
-pub fn networks(file: &[u8]) -> Result<(usize, Who), String> {
+/// board has exactly one, or the file is refused, and may have one more that
+/// only the root calls.
+pub fn networks(file: &[u8]) -> Result<(usize, ByRoot), String> {
     if file.len() < HEADER {
         return Err("a network file without a header".into());
     }
@@ -72,7 +78,7 @@ pub fn networks(file: &[u8]) -> Result<(usize, Who), String> {
                 *part = used.iter().filter(|&&least| men as u32 >= least).count() as u8;
             }
         }
-        return Ok((more + 1, answers));
+        return Ok((more + 1, [answers; 2]));
     }
     let parts = table(file).map_or(0, |t| t[1] as usize);
     if !(1..=MOST).contains(&parts) || file.len() % parts != 0 {
@@ -80,13 +86,15 @@ pub fn networks(file: &[u8]) -> Result<(usize, Who), String> {
     }
     const NONE: u8 = u8::MAX;
     answers = [[NONE; 33]; 3];
+    let mut called = answers;
     for (i, net) in file.chunks_exact(file.len() / parts).enumerate() {
         let table = (net.len() >= HEADER).then(|| table(net)).flatten().ok_or(format!("network {} of the file has no table, the first has one", i + 1))?;
         let (least, most, kinds) = (table[2] as usize, table[3] as usize, KINDS.get(table[4] as usize));
-        let known = matches!(table[0], 1 | 2) && table[1] as usize == parts && least >= 2 && least <= most && most <= 32 && kinds.is_some();
-        if !known || word(net, 13) >> 16 != 0 || table[5..8].iter().chain(&table[41..]).any(|&b| b != 0) {
+        let known = matches!(table[0], 1 | 2) && table[1] as usize == parts && least >= 2 && least <= most && most <= 32 && kinds.is_some() && table[5] < 2;
+        if !known || word(net, 13) >> 16 != 0 || table[6..8].iter().chain(&table[41..]).any(|&b| b != 0) {
             return Err(format!("the table of network {} of the file cannot be read: {:?}", i + 1, &table[..8]));
         }
+        let answers = if table[5] == 1 { &mut called } else { &mut answers };
         for (row, _) in answers.iter_mut().zip(kinds.unwrap()).filter(|(_, answers)| **answers) {
             for part in &mut row[least..=most] {
                 if std::mem::replace(part, i as u8) != NONE {
@@ -95,15 +103,18 @@ pub fn networks(file: &[u8]) -> Result<(usize, Who), String> {
             }
         }
     }
-    for row in &mut answers {
+    for (row, called) in answers.iter_mut().zip(&mut called) {
         if row[2..].contains(&NONE) {
             return Err("for some boards no network of the file answers".into());
         }
         // (No board has fewer men than the kings.)
         row.copy_within(2..4, 0);
         row[1] = row[0];
+        for (called, &usual) in called.iter_mut().zip(&*row).filter(|(called, _)| **called == NONE) {
+            *called = usual;
+        }
     }
-    Ok((parts, answers))
+    Ok((parts, [answers, called]))
 }
 
 /// The output layers that the network at the front of `net` asks for each
@@ -142,6 +153,13 @@ mod tests {
 
     #[test]
     fn every_board_has_one_network() {
+        // Without a network that only the root calls both tables are the same.
+        let networks = |file: &[u8]| {
+            networks(file).map(|(parts, [who, called])| {
+                assert_eq!(who, called);
+                (parts, who)
+            })
+        };
         // By queens below 22 men, in any order.
         let (parts, who) = networks(&file(&[[22, 32, 0], [2, 21, 1], [2, 21, 2]])).unwrap();
         assert_eq!(parts, 3);
@@ -170,6 +188,19 @@ mod tests {
         ] {
             assert!(networks(&file(bad)).is_err(), "{bad:?}");
         }
+        // A fourth network that only the root calls, up to 17 men and without
+        // queen and rook; the third answers there for everybody else.
+        let mut bytes = file(&[[2, 21, 1], [22, 32, 0], [2, 21, 2], [2, 17, 3]]);
+        bytes[3 * 128 + 69] = 1;
+        let (parts, [who, called]) = super::networks(&bytes).unwrap();
+        assert_eq!(parts, 4);
+        for men in 2..33 {
+            let usual = if men < 22 { [2, 2, 0] } else { [1; 3] };
+            assert_eq!(who.map(|row| row[men]), usual);
+            assert_eq!(called.map(|row| row[men]), if men < 18 { [3, 2, 0] } else { usual });
+        }
+        bytes[3 * 128 + 69] = 0;
+        assert!(networks(&bytes).is_err(), "a fourth network that always answers");
         // Each byte that has to be what it is: version, count, zeros, borders.
         for (at, value) in [(64, 0), (64, 3), (65, 1), (65, 3), (69, 1), (105, 1), (127, 1), (58, 22)] {
             for net in 0..2 {

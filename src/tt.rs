@@ -3,6 +3,8 @@
 //! beside `data`, so a torn write simply fails verification.
 
 use crate::machine::Crew;
+use crate::nnue::ROOT_ASKS;
+use crate::params::f_root_ask;
 use crate::types::*;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
@@ -15,6 +17,8 @@ pub const BOUND_EXACT: u8 = 3;
 
 const BUCKET_ENTRIES: usize = 4;
 const AGE_MASK: u8 = 31;
+/// No search has begun to ask another network (`TT::since`).
+const NEVER: u8 = 255;
 
 #[repr(align(64))]
 struct Bucket([[AtomicU64; 2]; BUCKET_ENTRIES]);
@@ -202,6 +206,9 @@ impl Drop for Table {
 pub struct TT {
     buckets: Table,
     age: AtomicU8,
+    /// The first search in which another network answered for boards like the
+    /// root (`nnue::ROOT_ASKS`), or `NEVER`.
+    since: AtomicU8,
     /// The threads that made the table and clear it.
     crew: Crew,
 }
@@ -357,7 +364,7 @@ impl TT {
             let small = small_mb * 1024 * 1024 / std::mem::size_of::<Bucket>();
             Table::new(small, &crew).expect("no memory for the hash table")
         });
-        TT { buckets, age: AtomicU8::new(0), crew }
+        TT { buckets, age: AtomicU8::new(0), since: AtomicU8::new(NEVER), crew }
     }
 
     /// Empties the table. Must not run while a search uses it.
@@ -376,10 +383,29 @@ impl TT {
             });
         }
         self.age.store(0, Relaxed);
+        self.since.store(NEVER, Relaxed);
     }
 
     pub fn new_search(&self) {
         self.age.store((self.age.load(Relaxed) + 1) & AGE_MASK, Relaxed);
+        // What is older than half a round of the counter is hardly there any
+        // more, and the count could not tell it from what is new.
+        let since = self.since.load(Relaxed);
+        if since != NEVER && self.age.load(Relaxed).wrapping_sub(since) & AGE_MASK > AGE_MASK / 2 {
+            self.since.store(NEVER, Relaxed);
+        }
+    }
+
+    /// From this search on another network answers for boards like the root.
+    pub fn other_voice(&self) {
+        self.since.store(self.age.load(Relaxed), Relaxed);
+    }
+
+    /// Whether an entry was written in search `age` before `other_voice`.
+    #[inline(always)]
+    fn old_voice(&self, age: u8) -> bool {
+        let (since, now) = (self.since.load(Relaxed), self.age.load(Relaxed));
+        since != NEVER && now.wrapping_sub(age) & AGE_MASK > now.wrapping_sub(since) & AGE_MASK
     }
 
     #[inline(always)]
@@ -403,6 +429,9 @@ impl TT {
             if e[0].load(Relaxed) ^ data == hash {
                 let mut entry = unpack(data);
                 entry.score = score_from_tt(entry.score, ply);
+                if ROOT_ASKS && f_root_ask() != 0 && self.old_voice((data >> 59) as u8) {
+                    entry.eval = NO_SCORE;
+                }
                 return Some(entry);
             }
         }
@@ -531,6 +560,7 @@ mod tests {
         let tt = std::mem::ManuallyDrop::new(TT {
             buckets: Table { ptr, len, layout },
             age: AtomicU8::new(0),
+            since: AtomicU8::new(NEVER),
             crew: Crew::new(1),
         });
         let hash = |i: u64| (i + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);

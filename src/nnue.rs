@@ -80,13 +80,16 @@ use threat_acc::refresh;
 
 /// Whether rooks have a say in which network answers where there is no queen,
 /// and whether queens have one, or the men alone.
-const ROOKS_ASK: bool = differ(0, 1);
-const QUEENS_ASK: bool = ROOKS_ASK || differ(1, 2);
+const ROOKS_ASK: bool = differ(0, 0, 0, 1) || differ(1, 0, 1, 1);
+const QUEENS_ASK: bool = ROOKS_ASK || differ(0, 1, 0, 2) || differ(1, 1, 1, 2);
+/// Whether the file has a network that only the root of a search may call.
+pub const ROOT_ASKS: bool = differ(0, 0, 1, 0) || differ(0, 1, 1, 1) || differ(0, 2, 1, 2);
 
-/// Whether two kinds of board (`answers::kind`) ever ask different networks.
-const fn differ(a: usize, b: usize) -> bool {
+/// Whether a kind of board (`answers::kind`) under one sort of root ever asks
+/// another network than one under another.
+const fn differ(root_a: usize, a: usize, root_b: usize, b: usize) -> bool {
     let mut men = 0;
-    while men < 33 && ANSWERS[a][men] == ANSWERS[b][men] {
+    while men < 33 && ANSWERS[root_a][a][men] == ANSWERS[root_b][b][men] {
         men += 1;
     }
     men < 33
@@ -99,19 +102,20 @@ pub struct Network {
 }
 
 impl Network {
-    /// The part asked about a board with `men`, with or without a `queen` and a `rook`.
+    /// The part asked about a board with `men`, with or without a `queen` and a
+    /// `rook`; `called`: in a tree whose root calls a network of its own.
     /// (Like idea: Triumviratus 8.0 chooses its input weights by the number of
     /// men, 8.1 and 9.0 by material; Stockfish 16.1 to 18 choose a whole network
     /// by the balance of material.)
     #[inline(always)]
-    fn part(men: u32, queen: bool, rook: bool) -> usize {
-        if PARTS == 1 { 0 } else { ANSWERS[answers::kind(QUEENS_ASK && queen, ROOKS_ASK && rook)][men as usize] as usize }
+    fn part(called: bool, men: u32, queen: bool, rook: bool) -> usize {
+        if PARTS == 1 { 0 } else { ANSWERS[(ROOT_ASKS && called) as usize][answers::kind(QUEENS_ASK && queen, ROOKS_ASK && rook)][men as usize] as usize }
     }
 
     /// The part asked about `pos`.
     #[inline(always)]
-    fn part_of(pos: &Position) -> usize {
-        Self::part(pos.occ().count_ones(), pos.pieces[QUEEN] != 0, pos.pieces[ROOK] != 0)
+    fn part_of(called: bool, pos: &Position) -> usize {
+        Self::part(called, pos.occ().count_ones(), pos.pieces[QUEEN] != 0, pos.pieces[ROOK] != 0)
     }
 }
 
@@ -542,7 +546,7 @@ unsafe fn write(bytes: &[u8], net: *mut Network) -> Result<(), String> {
     let size = bytes.len() / parts;
     // Which network of the file takes the place of each of the build's.
     let mut own = [None; PARTS];
-    for (&place, &answers) in ANSWERS.as_flattened().iter().zip(who.as_flattened()) {
+    for (&place, &answers) in ANSWERS.as_flattened().as_flattened().iter().zip(who.as_flattened().as_flattened()) {
         if *own[place as usize].get_or_insert(answers) != answers {
             return Err(format!("the file's {parts} networks part the boards in another way than this build's {PARTS}"));
         }
@@ -766,6 +770,11 @@ pub struct Accumulators {
     memory: Box<Memory>,
     /// The part of the network asked last.
     part: usize,
+    /// Whether the root is a board of a network that only the root may call
+    /// (never without `ROOT_ASKS`). Then this answers for every such board of
+    /// the tree, else for none: its rows stay out of trees that would only now
+    /// and then ask it, and queens and rooks do not come back but by promotion.
+    called: bool,
     /// The network the cache was filled from.
     cache_net: *const Network,
     /// Its maps, for `push`, which does not see it.
@@ -1078,6 +1087,7 @@ impl Accumulators {
         Accumulators {
             memory: Memory::new(),
             part: 0,
+            called: false,
             cache_net: std::ptr::null(),
             #[cfg(not(threats))]
             maps: Maps::read(&[0; HEADER]),
@@ -1090,8 +1100,26 @@ impl Accumulators {
         self.cache_net = std::ptr::null();
     }
 
+    /// Whether the root of the present search calls a network of its own.
+    pub fn called(&self) -> bool {
+        self.called
+    }
+
+    /// `pos` evaluated on its own as a board of this search.
+    #[cfg(test)]
+    pub fn alone(&self, net: &Network, pos: &Position) -> i32 {
+        let mut acc = Accumulators::new();
+        acc.reset_under(net, pos, self.called);
+        acc.evaluate(net, pos, 0)
+    }
+
     /// Start a search: compute both views of the root position.
     pub fn reset(&mut self, net: &Network, pos: &Position) {
+        self.reset_under(net, pos, Network::part_of(true, pos) != Network::part_of(false, pos));
+    }
+
+    fn reset_under(&mut self, net: &Network, pos: &Position, called: bool) {
+        self.called = called;
         // `sparse::listed` makes pointers to its rows from numbers.
         #[cfg(all(threats, target_feature = "avx2"))]
         let _ = std::ptr::from_ref(net).expose_provenance();
@@ -1105,7 +1133,7 @@ impl Accumulators {
                 self.maps = net.parts[0].maps;
             }
         }
-        let part = Network::part_of(pos);
+        let part = Network::part_of(called, pos);
         let cache = &mut self.memory.cache[part * 4 * INPUT_BUCKETS..];
         let e = &mut self.memory.stack[0];
         for persp in [WHITE, BLACK] {
@@ -1363,10 +1391,12 @@ fn with_random_maps(mut net: Vec<u8>, mut seed: u64, part: Option<usize>) -> Vec
     let mut table = [0; answers::TABLE];
     table[..4].copy_from_slice(&[2, 1, 2, 32]);
     if let Some(part) = part {
-        let own = ANSWERS.map(|row| (2..33).filter(|&men| row[men] as usize == part).collect::<Vec<_>>());
+        let own = |who: answers::Who| who.map(|row| (2..33).filter(|&men| row[men] as usize == part).collect::<Vec<_>>());
+        let called = ANSWERS[0].as_flattened().iter().all(|&answers| answers as usize != part);
+        let own = own(ANSWERS[called as usize]);
         let men = own.iter().find(|men| !men.is_empty()).unwrap();
         let kinds = answers::KINDS.iter().position(|kinds| *kinds == own.each_ref().map(|men| !men.is_empty())).unwrap();
-        table[1..5].copy_from_slice(&[PARTS as u8, men[0] as u8, men[men.len() - 1] as u8, kinds as u8]);
+        table[1..6].copy_from_slice(&[PARTS as u8, men[0] as u8, men[men.len() - 1] as u8, kinds as u8, called as u8]);
     }
     table[8..41].iter_mut().for_each(|b| *b = below(OUTPUT_BUCKETS.min(16)) | below(OUTPUT_BUCKETS.min(16)) << 4);
     net.splice(HEADER..HEADER, table);

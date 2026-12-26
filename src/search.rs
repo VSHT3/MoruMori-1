@@ -1236,7 +1236,7 @@ impl Worker {
             Some(net) => {
                 let mut value = self.nnue.evaluate(net, pos, ply);
                 #[cfg(test)]
-                assert_eq!(value, nnue::evaluate_fresh(net, pos), "an accumulator at ply {ply} is not that of {}", pos.fen());
+                assert_eq!(value, self.nnue.alone(net, pos), "an accumulator at ply {ply} is not that of {}", pos.fen());
                 let group = (pos.occ().count_ones() as usize - 2) / 4;
                 value = value * (200 * 128 + WORTH_BY_MEN[group.min(7)] * men_share()) / (200 * 128);
                 let seventh = pos.colors[WHITE] & 0xFF << 48 | pos.colors[BLACK] & 0xFF << 8;
@@ -2767,8 +2767,19 @@ impl Worker {
             }
         }
         self.net = self.sh.network(self.id);
+        let called = self.nnue.called();
         if let Some(net) = self.net {
             self.nnue.reset(net, pos);
+        }
+        // From here on another network answers for the boards like the root:
+        // once in most games, and back if a rook or queen has come.
+        if nnue::ROOT_ASKS && self.nnue.called() != called {
+            if self.id == 0 {
+                self.sh.tt.other_voice();
+            }
+            for e in self.hist.corr.iter_mut() {
+                *e = (*e as i32 * f_root_corr() / 128) as i16;
+            }
         }
         let game_len = self.keys.len();
 

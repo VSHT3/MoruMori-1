@@ -128,14 +128,19 @@ has one or none has.
 | 1 | networks in the file, the same in every table |
 | 2, 3 | least and most men this network answers for, both included |
 | 4 | heavy pieces: 0 any, 1 only with a queen on the board, 2 only without, 3 only without queen and rook, 4 only without a queen and with a rook |
-| 5-7 | zero |
+| 5 | 1: only if the root of the search is such a board too, else 0 |
+| 6, 7 | zero |
 | 8-40 | the output layers for each number of men, 0 to 32 |
 | 41-63 | zero |
 
 - "With a queen" means at least one, no matter whose, and so for rooks.
 - Exactly one network answers for each number of men from 2 to 32, on each of
   the three kinds of board (a queen; a rook alone; neither). `build.rs` and the loader refuse any other file. The order of
-  the networks means nothing.
+  the networks means nothing. A network with byte 5 comes on top of these: in a
+  search whose root is one of its boards it answers for all of its boards, in
+  any other search for none, so that no search asks it now and then. A promotion
+  inside such a search is still answered by the network for boards with a queen
+  or a rook.
 - In version 2 the low four bits of bytes 8 to 40 are the output layers for a
   board without a queen, the high four bits those for a board with one. In
   version 1 the byte counts for both. Any other version is refused, and so is a

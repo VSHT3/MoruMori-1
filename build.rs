@@ -81,7 +81,7 @@ fn main() {
     let mut l1 = 16;
     // How many networks of one shape stand in the file one behind the other,
     // and which of them each board asks.
-    let (mut nets, mut who) = (1, [[0; 33]; 3]);
+    let (mut nets, mut who) = (1, [[[0; 33]; 3]; 2]);
     // Bytes of weights in each of them, and whether threat rows and pawn-pair
     // rows are among these.
     let mut weights = None;
@@ -208,8 +208,9 @@ fn main() {
          /// How many networks the file holds.\n\
          pub const PARTS: usize = {nets};\n\
          /// Which of them each board asks, by the men on it (0 to 32): without\n\
-         /// queen and rook, with a rook alone, with a queen.\n\
-         pub const ANSWERS: [[u8; 33]; 3] = {who:?};\n\
+         /// queen and rook, with a rook alone, with a queen. The second table\n\
+         /// is for a tree whose root calls a network of its own.\n\
+         pub const ANSWERS: [[[u8; 33]; 3]; 2] = {who:?};\n\
          /// The file, if there is one: bytes of weights in each network, and\n\
          /// whether threat rows and pawn-pair rows are among them.\n\
          pub const BUNDLED: Option<(usize, bool, bool)> = {weights:?};\n\

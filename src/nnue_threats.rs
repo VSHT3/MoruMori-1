@@ -479,7 +479,7 @@ impl Accumulators {
                 changed.filter(|(piece, _)| type_of(*piece as usize) == kind).fold(prev.pieces[kind], |of, &(_, sq)| of ^ bit(sq as usize)) != 0
             };
             let men = prev.occ().count_ones() - (e.n_sub - e.n_add) as u32;
-            e.hand = Network::part_of(prev) != Network::part(men, QUEENS_ASK && left(QUEEN), ROOKS_ASK && left(ROOK));
+            e.hand = Network::part_of(self.called, prev) != Network::part(self.called, men, QUEENS_ASK && left(QUEEN), ROOKS_ASK && left(ROOK));
         }
     }
 
@@ -685,7 +685,7 @@ impl Accumulators {
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
-        self.part = Network::part_of(pos);
+        self.part = Network::part_of(self.called, pos);
         let net = &net.parts[self.part];
         let bucket = net.maps.head(pos);
         let mut l1 = sparse::Input::new();
@@ -794,8 +794,9 @@ mod tests {
         let mut rng = Rng(4242);
         let mut acc = Accumulators::new();
         let (mut checked, mut specials, mut mirrors, mut buckets, mut apart) = (0, 0, 0, 0, 0);
-        // Moves after which another network answers, and those by a promotion.
-        let (mut hands, mut back) = (0, 0);
+        // Moves after which another network answers, and those by a promotion;
+        // checks in trees whose root calls a network of its own.
+        let (mut hands, mut back, mut called) = (0, 0, 0);
         // Pawn-pair changes recorded (pawn-pair builds).
         #[cfg_attr(not(pawn_pairs), allow(unused_mut))]
         let mut pairs = 0usize;
@@ -803,7 +804,14 @@ mod tests {
             let start = crate::threats::tests::STARTS[game % crate::threats::tests::STARTS.len()];
             let mut pos = Position::from_fen(start).unwrap();
             acc.reset(&net, &pos);
+            let mut root = 0;
             for ply in 1..=110 {
+                // The search goes on from a later board, as in a game.
+                if ROOT_ASKS && ply - root > 20 && Network::part_of(true, &pos) != Network::part_of(false, &pos) {
+                    acc.reset(&net, &pos);
+                    assert!(acc.called);
+                    root = ply - 1;
+                }
                 let legal = pos.legal_moves();
                 if legal.len == 0 {
                     break;
@@ -813,7 +821,7 @@ mod tests {
                 let rare = pick(&|m| m.is_castle() || m.is_en_passant() || m.is_promo());
                 let king = pick(&|m| pos.piece_on(m.from()) % 6 == KING);
                 if ply > 1 && !pos.in_check() && rng.next() % 16 == 0 {
-                    acc.push_null(ply);
+                    acc.push_null(ply - root);
                     pos.make_null();
                 } else {
                     let mv = if !rare.is_empty() && rng.next() % 2 == 0 {
@@ -831,26 +839,28 @@ mod tests {
                         apart += (!mirror && changed[0] != changed[PARTS - 1]) as usize;
                     }
                     specials += (mv.is_castle() || mv.is_en_passant() || mv.is_promo()) as usize;
-                    acc.push(ply, &pos, mv);
+                    acc.push(ply - root, &pos, mv);
                     #[cfg(pawn_pairs)]
                     {
                         Skeletons::of(&pos, mv).changes(|_| pairs += 1);
                     }
-                    let before = Network::part_of(&pos);
+                    let before = Network::part_of(acc.called, &pos);
                     pos.make(mv);
-                    let hand = Network::part_of(&pos) != before;
-                    assert_eq!(acc.memory.stack[ply].hand, hand, "{}", pos.fen());
+                    let hand = Network::part_of(acc.called, &pos) != before;
+                    assert_eq!(acc.memory.stack[ply - root].hand, hand, "{}", pos.fen());
                     hands += hand as usize;
                     back += (hand && mv.is_promo()) as usize;
                 }
                 // Evaluating only sometimes leaves chains of pending updates.
                 if rng.next() % 3 == 0 {
-                    assert_eq!(acc.evaluate(&net, &pos, ply), evaluate_fresh(&net, &pos), "{}", pos.fen());
+                    let at = ply - root;
+                    assert_eq!(acc.evaluate(&net, &pos, at), acc.alone(&net, &pos), "{}", pos.fen());
                     for persp in [WHITE, BLACK] {
-                        let got = acc.vals(ply, persp).unwrap();
-                        assert!(got[..] == scratch(&net.parts[Network::part_of(&pos)], &pos, persp)[..], "view {persp} at {}", pos.fen());
+                        let got = acc.vals(at, persp).unwrap();
+                        assert!(got[..] == scratch(&net.parts[Network::part_of(acc.called, &pos)], &pos, persp)[..], "view {persp} at {}", pos.fen());
                     }
                     checked += 1;
+                    called += acc.called as usize;
                 }
             }
         }
@@ -858,6 +868,7 @@ mod tests {
         assert!(checked > 40_000 && specials > 1_000 && mirrors > 2_000 && buckets > 2_000, "{checked} {specials} {mirrors} {buckets}");
         assert!(PARTS == 1 || INPUT_BUCKETS == 1 || apart > 300, "{apart}");
         assert!((PARTS == 1 || hands > 200) && (!QUEENS_ASK || back > 50), "{hands} {back}");
+        assert!(!ROOT_ASKS || called > 100, "{called}");
         assert!(cfg!(not(pawn_pairs)) || pairs > 50_000, "{pairs}");
     }
 

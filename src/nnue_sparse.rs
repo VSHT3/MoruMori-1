@@ -385,22 +385,37 @@ pub fn add_rows<const FROM: usize, const TO: usize>(vals: &mut [i16; HIDDEN], ad
     }
 }
 
-/// Ask for the two cache lines of a row of 8-bit weights where the row
-/// passes (`apply_rows`, `update_transform_rows`) start reading it, one in
-/// each half; the hardware fetches on from there. A hint only: it can make
-/// the reads faster, never different. AVX2 only: on ARM (M2) it measured
-/// level, and on AVX-512, where the reads follow sooner, 2% slower.
-#[cfg(all(pawn_pairs, not(avx512)))]
+/// How many of the 64-byte lines of a piece row to ask for before a move's
+/// threat changes are worked out, which gives them time to arrive. All of them
+/// on ARM's own processors (four gave half as much), none on Apple's, which
+/// lose 1 to 2% by asking.
+#[cfg(threats)]
+pub const AHEAD: usize = if cfg!(all(target_arch = "aarch64", not(target_vendor = "apple"))) { HIDDEN / 64 } else { 0 };
+
+/// Ask for the first `LINES` lines of a row of 8-bit weights. A hint only: it
+/// can make the reads faster, never different.
+#[cfg(threats)]
 #[inline(always)]
-pub fn prefetch_row(r: *const i8) {
-    #[cfg(target_arch = "x86_64")]
-    unsafe {
-        use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
-        _mm_prefetch::<_MM_HINT_T0>(r);
-        _mm_prefetch::<_MM_HINT_T0>(r.wrapping_add(THREAT_HIDDEN / 2));
+pub fn prefetch_lines<const LINES: usize>(r: *const i8) {
+    for line in 0..LINES {
+        crate::tt::prefetch(r.wrapping_add(64 * line));
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    let _ = r;
+}
+
+/// Ask for a threat or pawn-pair row as its place becomes known: where `AHEAD`
+/// says so for the whole of it. With AVX2 for the two lines, one in each half,
+/// where the row passes (`apply_rows`, `update_transform_rows`) start reading
+/// it; the hardware fetches on from there. With AVX-512, where the reads
+/// follow sooner, it measured 2% slower.
+#[cfg(threats)]
+#[inline(always)]
+pub fn prefetch_narrow(r: *const i8) {
+    if AHEAD > 0 {
+        prefetch_lines::<{ THREAT_HIDDEN / 64 }>(r);
+    } else if cfg!(all(target_feature = "avx2", not(avx512))) {
+        crate::tt::prefetch(r);
+        crate::tt::prefetch(r.wrapping_add(THREAT_HIDDEN / 2));
+    }
 }
 
 /// Row `k` of a list. `threats::rows` works out where its rows lie in vector

@@ -15,6 +15,8 @@ mod bench;
 mod cpu;
 #[path = "../../src/eval.rs"]
 mod eval;
+#[path = "../../src/hanging.rs"]
+mod hanging;
 #[path = "../../src/machine.rs"]
 mod machine;
 #[path = "../../src/nnue.rs"]

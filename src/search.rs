@@ -358,6 +358,8 @@ struct Stack {
     static_eval: i32,
     mv: Move,
     excluded: Move,
+    /// The node may be cut only by a move, not by passing or by its evaluation.
+    must_move: bool,
     /// Row of the continuation-history table for the move made at this ply.
     cont: usize,
     /// Plies the singular test has added on the path to this node.
@@ -381,6 +383,7 @@ const EMPTY_STACK: Stack = Stack {
     static_eval: NO_SCORE,
     mv: Move::NONE,
     excluded: Move::NONE,
+    must_move: false,
     cont: CONT_NONE,
     extended: 0,
     threats: 0,
@@ -490,7 +493,6 @@ pub struct Worker {
     draw: i32,
     /// Iterations in a row that ended with the same best move.
     settled: i32,
-    nmp_min_ply: usize,
     root_best: Move,
     /// The score and line of `root_best` when it was found, for reporting a
     /// best move that an unfinished iteration found.
@@ -1190,7 +1192,6 @@ impl Worker {
             root_depth: 0,
             draw: 0,
             settled: 0,
-            nmp_min_ply: 0,
             root_best: Move::NONE,
             root_score: 0,
             root_pv: Vec::with_capacity(PV_W),
@@ -1778,6 +1779,43 @@ impl Worker {
         (bar - score, score)
     }
 
+    /// Whether the side to move may be in a squeeze, where every move spoils
+    /// the position and only passing would hold it. It then has one piece
+    /// beside its pawns, no pawn that could mark time, and few moves in all;
+    /// moves that lose something in an exchange do not count. (Of twelve
+    /// squeezes found in simple endings without any limit on the moves ten
+    /// look like this; of all null-move cuts a twenty-fifth.)
+    /// (Checking a null-move cut by a real search is a known idea: Stockfish
+    /// and others; Incipit also looks at the lone piece. When to ask, and how
+    /// deep, comes from our own positions.)
+    fn squeezed(pos: &Position) -> bool {
+        let pieces = pos.colors[pos.stm] & !(pos.pieces[PAWN] | pos.pieces[KING]);
+        if pieces & pieces.wrapping_sub(1) != 0 {
+            return false;
+        }
+        let mut sound = 0;
+        for &mv in pos.legal_moves().as_slice() {
+            if pos.see_ge(mv, 0) {
+                sound += 1;
+                if sound > nmp_few() || type_of(pos.piece_on(mv.from())) == PAWN {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// The node at `ply`, expected to be cut, where only a move may cut it.
+    /// The node's own counters are left as they were.
+    fn by_a_move(&mut self, pos: &Position, beta: i32, depth: i32, ply: usize) -> i32 {
+        let s = ply + SS;
+        let kept = (self.stack[s], self.stack[s + 1]);
+        self.stack[s].must_move = true;
+        let score = self.search(pos, beta - 1, beta, depth, ply, true);
+        (self.stack[s], self.stack[s + 1]) = kept;
+        score
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn search(
         &mut self,
@@ -1831,6 +1869,7 @@ impl Worker {
 
         // ----- What the hash table knows -----
         let excluded = self.stack[s].excluded;
+        let must_move = self.stack[s].must_move;
         let partial = root && !self.barred.is_empty();
         let testing = partial || !excluded.is_none();
         let entry = if testing { None } else { self.probe(pos, ply) };
@@ -1841,10 +1880,7 @@ impl Worker {
         }
         let former_pv = self.stack[s].former_pv;
         if let Some(e) = entry {
-            // Where passing is forbidden, a null-move cut is being confirmed. A
-            // lower bound may be what a pass left there, and proves nothing.
-            let proof = ply >= self.nmp_min_ply || e.bound != BOUND_LOWER;
-            if !pv_node && e.depth >= depth && pos.halfmove < 90 && proof && e.settles(alpha, beta) {
+            if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
                 // The opponent's quiet move that allowed the cut was a poor
                 // one, if it was among the first it tried.
                 if hash_blame() != 0
@@ -1929,7 +1965,7 @@ impl Worker {
             self.stack[s + 1].cutoffs = 0;
         }
 
-        if !root && !testing && !in_check && previous.static_eval != NO_SCORE {
+        if !root && !testing && !must_move && !in_check && previous.static_eval != NO_SCORE {
             // A quiet move after which the evaluation swung towards the mover
             // was probably a good one, whatever the search later says.
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
@@ -1959,7 +1995,7 @@ impl Worker {
             });
 
         // ----- Leaving early -----
-        if !pv_node && !testing {
+        if !pv_node && !testing && !must_move {
             // Reverse futility: so far ahead that the remaining depth will not
             // change it. The margin has to go on growing with depth: a wrong
             // cut below a flat one is repeated in every iteration.
@@ -1996,13 +2032,13 @@ impl Worker {
             if depth >= 3
                 && cut_node
                 && !test_hash
+                && !must_move
                 && eval >= beta
                 && static_eval
                     >= beta - nmp_margin_depth() * depth + nmp_margin_base() - nmp_trend() * (slope - RISE) / 128
                         + nmp_doubt() * (doubt - DOUBT) / 64
                 && !previous.mv.is_none()
                 && pos.has_non_pawn_material(pos.stm)
-                && ply >= self.nmp_min_ply
                 && beta > -MATE_IN_MAX
             {
                 let r = nmp_base() + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(nmp_most()) + nmp_men() * men(pos) / 8;
@@ -2026,7 +2062,26 @@ impl Worker {
                     if score >= MATE_IN_MAX {
                         score = beta;
                     }
-                    if depth < 14 || self.nmp_min_ply != 0 {
+                    // In a squeeze the pass proves nothing: it is the one
+                    // "move" that spoils nothing. There a move has to beat
+                    // beta too, at a share of the depth. If none does, the
+                    // node goes on as if passing had failed.
+                    // (Nodes below ask for themselves, so nothing has to be
+                    // forbidden there or put back.)
+                    if f_null_check() != 0 && Self::squeezed(pos) {
+                        let look = (depth * nmp_look() / 100).max(1);
+                        let real = self.by_a_move(pos, beta, look, ply);
+                        if self.stopped {
+                            return 0;
+                        }
+                        // The look leaves its own entry in the hash table, the
+                        // pass none: told as deep as below, it could answer the
+                        // next look or a later node that this check refuses.
+                        // (So it was with the check before: see EXPERIMENTS.md.)
+                        if real >= beta {
+                            return score;
+                        }
+                    } else {
                         // As with ProbCut: true for the depth of the test, the
                         // pass counted as a move, not for the node's own.
                         // Told to the table part of the way up to that one.
@@ -2044,18 +2099,6 @@ impl Worker {
                                 ply,
                             );
                         }
-                        return score;
-                    }
-                    // Deep nodes: confirm with a real search, null move disabled,
-                    // to guard against zugzwang.
-                    let left = left.max(1);
-                    self.nmp_min_ply = ply + 3 * left as usize / 4;
-                    let verified = self.search(pos, beta - 1, beta, left, ply, false);
-                    self.nmp_min_ply = 0;
-                    if self.stopped {
-                        return 0;
-                    }
-                    if verified >= beta {
                         return score;
                     }
                 }
@@ -2711,7 +2754,6 @@ impl Worker {
         self.node_time = limits.node_time;
         self.nodes = 0;
         self.stopped = false;
-        self.nmp_min_ply = 0;
         self.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
         self.hist.low.fill(0);
         self.null_floor = 0;
@@ -3225,11 +3267,10 @@ mod tests {
 mod count_tests {
     use super::*;
 
-    /// The search that confirms a null-move cut is not answered by the bound
-    /// that a pass left in the hash table. In these squeezes passing holds and
-    /// no move does. Below depth 14 nothing is confirmed and the pass beats
-    /// beta; its entry, told deeper than it was tested, must not go on doing so
-    /// where moves are asked for.
+    /// Nor is the second look answered by what a pass left in the hash table
+    /// when the same position was searched less deep, as the check before this
+    /// one was (0.3.2 before its mend). A pass leaves nothing in a squeeze. The
+    /// look itself does believe a lower bound it finds: it can only be a move's.
     #[test]
     fn a_pass_does_not_confirm_itself() {
         crate::tests::init();
@@ -3243,22 +3284,20 @@ mod count_tests {
             let beta = -least;
             let mut w = Worker::new(0, Shared::new(16, 1));
             w.keys.push(before.hash);
-            let mut next = before;
             for depth in 1..=18 {
                 w.sh.tt.new_search();
                 w.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
                 w.root_depth = depth;
-                next = before;
+                let mut next = before;
                 w.play(&before, &mut next, mv, 0);
                 let score = w.search(&next, beta - 1, beta, depth, 1, true);
-                assert!(depth < 15 || score < beta, "{fen} depth {depth}: {score}");
+                assert!(depth < 5 || score < beta, "{fen} depth {depth}: {score}");
+                let left = w.probe(&next, 1);
+                assert!(
+                    depth < 5 || left.is_none_or(|e| e.bound != BOUND_LOWER || e.score < beta),
+                    "{fen} depth {depth}: the table says beta is beaten"
+                );
             }
-            // Nor where the entry has kept the move of an older one.
-            let any = next.legal_moves().as_slice()[0];
-            w.sh.tt.store(next.table_key(), any, beta + 300, 0, 40, BOUND_LOWER, false, 1);
-            w.nmp_min_ply = 2;
-            let score = w.search(&next, beta - 1, beta, 5, 1, false);
-            assert!(score < beta, "{fen} with a move: {score}");
         }
     }
 
@@ -3332,6 +3371,74 @@ mod count_tests {
             let (worth, _) = look(&[]);
             let (_, left) = look(&keys);
             assert!(left.bound != BOUND_UPPER || left.score >= worth, "{fen}: at most {}, worth {worth}", left.score);
+        }
+    }
+
+    /// In a squeeze passing beats beta and no move does: the null move must
+    /// not cut there. The side that has just moved holds the draw or the win
+    /// by leaving the other nothing but bad moves. (All three were found in
+    /// this engine's own games and endings; without a second look the cut
+    /// stands at every depth.)
+    #[test]
+    fn passing_does_not_save_a_squeezed_side() {
+        crate::tests::init();
+        for (fen, mv, least) in [
+            ("8/8/6p1/6N1/7K/4kP2/8/8 b - - 0 11", "e3f4", -90),
+            ("8/2p5/2P5/pBk5/K7/8/8/8 b - - 4 5", "c5b6", -90),
+            ("8/8/4p3/4k3/3R4/2p5/1nK5/8 w - - 2 6", "c2c3", 90),
+        ] {
+            let before = Position::from_fen(fen).unwrap();
+            let mv = before.parse_move(mv).unwrap();
+            for depth in 5..=12 {
+                let mut w = Worker::new(0, Shared::new(1, 1));
+                w.root_depth = depth;
+                let mut next = before;
+                w.play(&before, &mut next, mv, 0);
+                w.keys.push(before.hash);
+                let score = w.search(&next, -least - 1, -least, depth, 1, true);
+                assert!(score < -least, "{fen} depth {depth}: {score}");
+                assert!(w.stack.iter().all(|s| !s.must_move) && w.keys.len() == 1 && w.null_floor == 0);
+            }
+        }
+    }
+
+    /// In a squeeze an accepted null-move cut leaves in the hash table what a
+    /// move is worth there, not what passing is. Here, against a low bar, the
+    /// cut is right at every depth, but passing is worth 732 and moving
+    /// nothing: from depth 11 on, where the look sees it, no entry may say
+    /// that a higher bar is beaten too.
+    #[test]
+    fn a_pass_in_a_squeeze_leaves_no_score() {
+        crate::tests::init();
+        let before = Position::from_fen("8/8/2K5/4r3/5k2/6N1/8/8 w - - 6 4").unwrap();
+        let mv = before.parse_move("c6d6").unwrap();
+        let mut w = Worker::new(0, Shared::new(16, 1));
+        for depth in 1..=14 {
+            w.sh.tt.new_search();
+            w.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
+            w.root_depth = depth + 1;
+            w.keys = vec![before.hash];
+            let mut next = before;
+                w.play(&before, &mut next, mv, 0);
+            w.stack[SS].number = 1;
+            assert!(w.search(&next, -148, -147, depth, 1, true) >= -147, "depth {depth}");
+            let left = w.probe(&next, 1).unwrap();
+            assert!(depth < 11 || left.bound != BOUND_LOWER || left.score < 95, "depth {depth}: {}", left.score);
+        }
+    }
+
+    /// Stopped at any node, a search leaves nothing of a second look behind.
+    #[test]
+    fn a_stop_leaves_no_trace_of_a_second_look() {
+        crate::tests::init();
+        let pos = Position::from_fen("8/8/6p1/6N1/5k1K/5P2/8/8 w - - 1 12").unwrap();
+        for limit in 1..400 {
+            let mut w = Worker::new(0, Shared::new(1, 1));
+            w.root_depth = 9;
+            w.node_limit = limit;
+            w.stack[SS].mv = Move::new(20, 29, QUIET);
+            w.search(&pos, 89, 90, 9, 1, true);
+            assert!(w.stack.iter().all(|s| !s.must_move) && w.keys.is_empty() && w.null_floor == 0, "{limit} nodes");
         }
     }
 

@@ -1170,6 +1170,24 @@ impl Picker {
     }
 }
 
+/// Whether the hash table is told the whole of a lead above beta from this depth.
+#[inline(always)]
+fn tells_whole(depth: i32) -> bool {
+    f_h4_whole_deep() != 0 && depth >= 6
+}
+
+/// What a node hands up when the hash table settles it: the score, or, where the
+/// table was told the whole of a lead above beta (`tells_whole`), as much of it as
+/// the search of that depth would have handed up.
+#[inline(always)]
+fn handed_up(e: &TTEntry, beta: i32) -> i32 {
+    if e.bound == BOUND_LOWER && tells_whole(e.depth) && e.score > beta && e.score.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
+        (e.score * e.depth * 128 + beta * beta_weight()) / (e.depth * 128 + beta_weight())
+    } else {
+        e.score
+    }
+}
+
 impl Worker {
     pub fn new(id: usize, sh: Arc<Shared>) -> Worker {
         Worker {
@@ -1617,7 +1635,7 @@ impl Worker {
             tt_move = e.mv;
             former_pv |= e.pv;
             if !pv_node && pos.halfmove < 90 && e.settles(alpha, beta) {
-                return e.score;
+                return handed_up(&e, beta);
             }
             // A real search that came this close to an answer is nearer the
             // truth than quiescence, which is wrong most often near the window.
@@ -1859,7 +1877,7 @@ impl Worker {
                     let rows = self.cont_rows(ply - 1);
                     self.learn_cont(pt, &rows, -malus);
                 }
-                return e.score;
+                return handed_up(&e, beta);
             }
         }
 
@@ -2136,6 +2154,21 @@ impl Worker {
         // No hash move at a node expected to matter: search shallower first.
         if depth >= blind_from() && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing {
             depth -= 1;
+        }
+        // A shallower look found nothing here, but came near; the path expects a cut
+        // and the evaluation stands at beta: more depth than elsewhere is worth here.
+        if f_h4_contested() != 0
+            && cut_node
+            && !pv_node
+            && !testing
+            && !in_check
+            && depth >= 3
+            && static_eval >= beta
+            && alpha.abs() < MATE_IN_MAX
+            && (ply as i32) < self.root_depth * 2
+            && entry.is_some_and(|e| e.bound == BOUND_UPPER && e.depth > 0 && (alpha - 20..=alpha).contains(&e.score))
+        {
+            depth += 1;
         }
 
         // ----- The hash move against the others -----
@@ -2559,6 +2592,8 @@ impl Worker {
         // the table may be told of them: another path here may have no draw.
         best_score = best_score.max(least);
 
+        // (The table may be told the whole of it, `tells_whole`.)
+        let whole = best_score;
         // A score far above beta from a shallow search is less certain than
         // its size suggests: pull it towards beta.
         if best_score >= beta && best_score.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
@@ -2628,7 +2663,8 @@ impl Worker {
             };
             // A refuted move of a principal-variation node belongs to it.
             let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
-            self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, depth, bound, keep_pv, ply);
+            let told = if bound == BOUND_LOWER && tells_whole(depth) { whole } else { best_score };
+            self.sh.tt.store(pos.table_key(), best_move, told, raw_eval, depth, bound, keep_pv, ply);
 
             // Teach the correction tables how far off the static evaluation was.
             if !in_check

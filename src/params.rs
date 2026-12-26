@@ -487,6 +487,27 @@ params! {
     // variation, now or before, where the evaluation has risen by more than 50:
     // 0.23 +/- 0.09. (After other moves 1.2, rising by less 0.5, further from the root 1.0.)
     f_c4_near_line = 0, 0, 1;
+
+    // ----- The fourth night: what is known before the search (FourHash) -----
+    // Counted in our own games, a million nodes a move, table kept: 490 million nodes,
+    // the samples judged by a search four plies deeper from an empty table, the main
+    // counts once more by one eight plies deeper. What `f_t_near_hash` lives on: "at
+    // least" is a move found, "at most" only that none was. Near the window the first is
+    // right in 69% of the cases where quiescence says otherwise, the second in 42%. And 8%
+    // of all nodes ask what this very search has answered already.
+    //
+    // The table is told the whole of a score above beta from depth 6 on; pulled towards
+    // beta is only what goes up to the parent, now from the table too. The whole serves
+    // the windows to come. From leads of 6 on, a search four plies deeper falls below it
+    // in 2 to 8%, below the pulled one in 0 to 7%. (`f_h4_whole_least` does so at every
+    // depth; `f_z_high_pull` handed it up, and lost.)
+    // (Like idea: Pawnocchio, Triumviratus.)
+    f_h4_whole_deep = 0, 0, 1;
+    // The path expects a cut and the evaluation stands at beta, but a shallower search left
+    // an "at most" within 20 below alpha: a ply more. 7% of the answers change, a node spent
+    // there puts three times as many right as one at other nodes with an "at most".
+    // (Late moves by how far below alpha that "at most" lies: counted, nothing in it.)
+    f_h4_contested = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

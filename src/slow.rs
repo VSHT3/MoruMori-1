@@ -259,6 +259,7 @@ fn evaluations_are_symmetric() {
         let turned = Board::of(&pos).turned().position();
         assert_eq!(eval::evaluate(&pos), eval::evaluate(&turned), "{}", pos.fen());
         assert_eq!(eval::mating_a_lone_king(&pos), eval::mating_a_lone_king(&turned), "{}", pos.fen());
+        assert_eq!(eval::castling(&pos), eval::castling(&turned), "{}", pos.fen());
         let value = nnue::evaluate_fresh(&net, &pos);
         assert_eq!(value, nnue::evaluate_fresh(&net, &turned), "turned: {}", pos.fen());
         let mirrored = Board::of(&pos).mirrored().position();

@@ -821,9 +821,9 @@ mod tests {
             let own = least.iter().rposition(|&n| n <= men).unwrap();
             let (above, below) = ((own + 1) % least.len(), (own + 7) % least.len());
             let value = evaluate_fresh(&net, &pos);
-            net.heads.swap(above, below);
+            net.parts.iter_mut().for_each(|p| p.heads.swap(above, below));
             assert_eq!(evaluate_fresh(&net, &pos), value, "{men} men");
-            net.heads.swap(own, above);
+            net.parts.iter_mut().for_each(|p| p.heads.swap(own, above));
             assert_ne!(evaluate_fresh(&net, &pos), value, "{men} men");
             if let Some(sq) = board.at.iter().position(|&p| p != NO_PIECE && p as usize % 6 != KING) {
                 board.at[sq] = NO_PIECE;

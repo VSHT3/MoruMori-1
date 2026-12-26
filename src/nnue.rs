@@ -1307,6 +1307,13 @@ impl Accumulators {
     }
 }
 
+/// Whether the second network of a pair parted by men, that for more of them,
+/// answers for `pos`.
+#[inline(always)]
+pub fn by_the_second(pos: &Position) -> bool {
+    PARTS == 2 && !QUEENS_ASK && Network::part_of(pos) == 1
+}
+
 /// Evaluate a position on its own, without any search state.
 pub fn evaluate_fresh(net: &Network, pos: &Position) -> i32 {
     let mut acc = Accumulators::new();

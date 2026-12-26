@@ -57,6 +57,23 @@ const CORR_GRAIN: i32 = 256;
 /// (Like idea: Stockfish, PlentyChess, Stormphrax, Integral, Hobbes, Clover,
 /// Pawnocchio, Viridithas, Coda, Cinder.)
 const WORTH_BY_MEN: [i32; 8] = [-50, -32, -17, -10, -2, 8, 14, 21];
+/// The same by the single man, in 1/1600: straight lines between the middles
+/// of the groups (`f_n2_even`).
+const WORTH_BY_MAN: [i32; 33] = {
+    let (mut worth, mut men) = ([0; 33], 0);
+    while men < 33 {
+        // Twice the men, from the middle of the first group on.
+        let past = if 2 * men > 7 { 2 * men - 7 } else { 0 };
+        let (group, rest) = (past / 8, (past % 8) as i32);
+        worth[men] = if group < 7 {
+            WORTH_BY_MEN[group] * (8 - rest) + WORTH_BY_MEN[group + 1] * rest
+        } else {
+            WORTH_BY_MEN[7] * 8
+        };
+        men += 1;
+    }
+    worth
+};
 const PAWN_HIST: usize = 512;
 /// Plies from the root with a quiet history of their own.
 const LOW_PLIES: usize = 4;
@@ -93,6 +110,16 @@ const COUSIN_PLIES: usize = 64;
 /// [is_quiet][depth][move number], in 1/1024 ply. (At most 14 plies
 /// within the bounds of the constants; 16 bits hold 31 and keep the table small.)
 static SPARE: [[[AtomicI16; 64]; 64]; 2] = [const { [const { [const { AtomicI16::new(0) }; 64] }; 64] }; 2];
+
+/// What a network's `value` for a board with `men` counts for, without steps
+/// and in one size for both networks of a pair (`f_n2_even`); `second` says
+/// that the one for more men gave it.
+#[inline(always)]
+fn even(men: usize, value: i32, second: bool) -> i32 {
+    let size = if second { n2_size() } else { 1024 } as i64;
+    let by_man = (1600 * 128 + WORTH_BY_MAN[men.min(32)] * men_share()) as i64;
+    (value as i64 * by_man * size / (1600 * 128 * 1024)) as i32
+}
 
 /// Fill the reduction table. Must run once at startup, and again whenever
 /// a tuning parameter changes.
@@ -2111,8 +2138,12 @@ impl Worker {
                 let mut value = self.nnue.evaluate(net, pos, ply);
                 #[cfg(test)]
                 assert_eq!(value, nnue::evaluate_fresh(net, pos), "an accumulator at ply {ply} is not that of {}", pos.fen());
-                let group = (pos.occ().count_ones() as usize - 2) / 4;
-                value = value * (200 * 128 + WORTH_BY_MEN[group.min(7)] * men_share()) / (200 * 128);
+                let men = pos.occ().count_ones() as usize;
+                if f_n2_even() != 0 {
+                    value = even(men, value, nnue::by_the_second(pos));
+                } else {
+                    value = value * (200 * 128 + WORTH_BY_MEN[((men - 2) / 4).min(7)] * men_share()) / (200 * 128);
+                }
                 let seventh = pos.colors[WHITE] & 0xFF << 48 | pos.colors[BLACK] & 0xFF << 8;
                 if pos.pieces[PAWN] & seventh != 0 {
                     value = value * worth_seventh() / 1024;
@@ -6772,6 +6803,37 @@ mod slow_tests {
                 w.iterate(pos, &Limits { nodes: Some(2500), silent: true, ..Limits::default() });
             }
         });
+    }
+
+    /// Taking one man off never moves a lead by more than two and a half in a
+    /// hundred where the network stays the same (with the steps up to ten).
+    /// Where the pair's change, the two sizes meet: that for more men says
+    /// about 1.04 times as much of one position.
+    #[test]
+    fn a_lead_goes_down_without_steps() {
+        for men in 3..=32 {
+            for second in [false, true] {
+                let (more, less) = (even(men, 10_000, second), even(men - 1, 10_000, second));
+                assert!((0..250).contains(&(more - less)), "{men} men: {less} {more}");
+            }
+        }
+        // The middles of the groups keep their worth.
+        for (group, worth) in WORTH_BY_MEN.iter().enumerate().take(7).skip(1) {
+            let middle = (even(3 + 4 * group, 10_000, false) + even(4 + 4 * group, 10_000, false)) / 2;
+            assert!((middle - 10_000 - worth * 50).abs() < 50, "{group}: {middle}");
+        }
+        let (above, below) = (even(22, 10_400, true), even(21, 10_000, false));
+        assert!((above - below).abs() < 200, "{below} {above}");
+        // Only a pair has a second size, and only from 22 men on.
+        for (fen, men) in [
+            ("r1bqkb1r/pppp1ppp/2n2n2/4p3/4P3/2N2N2/PPPP1PPP/R1BQKB1R w KQkq - 0 1", 32),
+            ("4k3/pppppppp/8/2n5/2N5/8/PPPPPPPP/4K2R w - - 0 1", 21),
+            ("3qk3/pppppppp/8/8/8/8/PPPPPPPP/3QK2R w - - 0 1", 21),
+        ] {
+            let pos = Position::from_fen(fen).unwrap();
+            assert_eq!(pos.occ().count_ones(), men);
+            assert_eq!(nnue::by_the_second(&pos), nnue::PARTS == 2 && men >= 22);
+        }
     }
 
     /// With the counter near its end a score from the hash table says nothing:

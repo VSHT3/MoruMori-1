@@ -1690,6 +1690,26 @@ params! {
     // expected.
     // (Like idea: Stockfish, Viridithas.)
     f_i4_two_answers = 0, 0, 1;
+
+    // ----- Several networks, one size (`f_n2_*`, SearchInventor) -----
+    // What a score is worth by men (`men_share`) in straight lines, not in steps of four
+    // men, and the network that a pair has for 22 men and more in the size of the other:
+    // its number counts for `n2_size` 1024ths. Lead after a trade of two men for the lead
+    // before, 288,515 trades in our own games at 2,000 nodes:
+    //                         from 22 and 23 men   18 to 21   24 to 27   the search's score
+    //   the pair, off            0.925 +/- 0.007      1.012      1.023         1.06 to 1.07
+    //   the pair, on             1.002 +/- 0.009      1.010      1.020
+    //   by queens, off           0.976 +/- 0.009      1.020      1.017
+    //   by queens, on            1.000 +/- 0.009      1.019      1.014
+    // The file by queens needs no sizes, so it gets the lines alone. On the same positions
+    // its three networks say 0.99 to 1.00 times what the one network of 0.3.1 says from 14
+    // men on, the pair's second one 1.06 (with `n2_size` its lead would be 1.058 there).
+    // Where the queens go below 22 men no such border lies: from 18 to 21 men a lead keeps
+    // 0.993 of the networks' number, with one network for both sides 0.995; and at 60+0.6 a
+    // root score means the same with and without queens (its scale by results 72 +/- 6 and
+    // 75 +/- 8 at 18 to 21 men, 2,000 games).
+    f_n2_even = 0, 0, 1;
+    n2_size = 968, 850, 1100, 12.0;
 }
 
 #[cfg(feature = "tune")]

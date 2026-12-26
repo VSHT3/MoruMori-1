@@ -520,10 +520,9 @@ pub struct Worker {
     /// Quiescence has already tried a quiet check on the path to this node:
     /// one is all it gets.
     check_spent: bool,
-    /// The ply at which the search last handed over to quiescence, and whether
-    /// it expected a cut there.
-    entered: usize,
-    hoped: bool,
+    /// The ply at which the search last handed over to quiescence, if it expected a
+    /// cut there.
+    hoping: usize,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -871,6 +870,18 @@ impl Picker {
         (self.list.get(self.cur - 1), key >> 8)
     }
 
+    /// The best scored move not taken this way before, the moves left where they
+    /// are: of equal ones the earliest generated comes first, whatever was taken.
+    #[inline(always)]
+    fn take_best(&mut self) -> Option<Move> {
+        let key = if self.cur < self.end { self.best_key() } else { i32::MIN };
+        (key != i32::MIN).then(|| {
+            let best = MAX_MOVES - 1 - (key & 255) as usize;
+            unsafe { self.keys.get_unchecked_mut(best).write(i32::MIN) };
+            self.list.get(best)
+        })
+    }
+
     /// The move that comes after the one just handed out, if it is known. The
     /// caller asks for its hash entry.
     #[inline(always)]
@@ -1214,8 +1225,7 @@ impl Worker {
             stopped: false,
             node_time: 0,
             check_spent: false,
-            entered: usize::MAX,
-            hoped: false,
+            hoping: usize::MAX,
         }
     }
 
@@ -1565,32 +1575,21 @@ impl Worker {
     /// The two quiet moves that the first node of quiescence may try behind its
     /// captures where a cut is expected: the best by the order of the search among
     /// those that lose nothing in the exchange. (By our counts the first is right
-    /// in 37 such cases of 100, the second in 25.) `gap` says how far the
-    /// evaluation lies below alpha.
+    /// in 37 such cases of 100, the second in 25.)
     #[inline(never)]
-    fn quiet_tries(&self, pos: &Position, ply: usize, gap: i32) -> [Move; 2] {
+    fn quiet_tries(&self, pos: &Position, ply: usize) -> [Move; 2] {
         let mut best = [Move::NONE; 2];
-        if gap > 30 || !self.hoped {
-            return best;
-        }
-        let at = self.lookup(pos, ply);
-        let mut most = [i32::MIN; 2];
-        let mut list = MoveList::new();
-        pos.gen_moves(&mut list, false, true);
-        for &mv in list.as_slice() {
-            let (from, to) = (mv.from(), mv.to());
-            let pt = type_of(pos.piece_on(from));
-            let said = self.quiet_history(pos, mv, &at)
-                + at.danger.stake(pt, from, to) * order_threat() / 32
-                + order_check() * at.danger.gives_check(pt, to) as i32
-                + order_attack() * at.danger.attacks_dearer(pt, to) as i32;
-            if said <= most[1] || !pos.see_ge(mv, 0) || !pos.is_legal(mv) {
-                continue;
-            }
-            (best[1], most[1]) = (mv, said);
-            if said > most[0] {
-                best.swap(0, 1);
-                most.swap(0, 1);
+        let mut found = 0;
+        // (Without the table of the first plies.)
+        let at = Lookup { low: None, ..self.lookup(pos, ply) };
+        let mut picker = Picker::new(Move::NONE, false);
+        picker.generate_quiets(pos, self, Some(&at));
+        while found < best.len()
+            && let Some(mv) = picker.take_best()
+        {
+            if pos.see_ge(mv, 0) && pos.is_legal(mv) {
+                best[found] = mv;
+                found += 1;
             }
         }
         best
@@ -1631,11 +1630,8 @@ impl Worker {
     /// Quiescence at depth 0 of the search, with a note of where it began.
     #[inline(always)]
     fn hand_over(&mut self, pos: &Position, alpha: i32, beta: i32, ply: usize, cut_node: bool) -> i32 {
-        let before = (self.entered, self.hoped);
-        (self.entered, self.hoped) = (ply, cut_node);
-        let score = self.qsearch(pos, alpha, beta, ply);
-        (self.entered, self.hoped) = before;
-        score
+        self.hoping = if cut_node { ply } else { usize::MAX };
+        self.qsearch(pos, alpha, beta, ply)
     }
 
     fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
@@ -1732,10 +1728,11 @@ impl Worker {
         let mut tried = 0;
         let futility = static_eval + qs_fut() + qs_doubt() * (doubt - DOUBT) / 64 + qs_men() * men(pos) / 8;
 
-        // The quiets that quiescence's first node adds, once they are asked for, and
-        // those that were tried here before them.
-        let tries_quiets = !in_check && !pv_node && self.entered == ply;
-        let own_gap = if tries_quiets { alpha - self.stack[ply + SS].static_eval } else { 0 };
+        // The quiets that quiescence's first node adds where a cut is expected and
+        // the evaluation is not far below alpha, once they are asked for, and those
+        // that were tried here before them.
+        let tries_quiets =
+            self.hoping == ply && !in_check && !pv_node && alpha - self.stack[ply + SS].static_eval <= 30;
         let mut tries: Option<[Move; 2]> = None;
         let mut before = [Move::NONE; 4];
         let mut ours = Move::NONE;
@@ -1747,7 +1744,7 @@ impl Worker {
                 if !tries_quiets {
                     return None;
                 }
-                let tries = tries.get_or_insert_with(|| self.quiet_tries(pos, ply, own_gap));
+                let tries = tries.get_or_insert_with(|| self.quiet_tries(pos, ply));
                 let next = tries.iter_mut().find(|m| !m.is_none() && !before.contains(m))?;
                 ours = std::mem::replace(next, Move::NONE);
                 Some(ours)
@@ -2166,6 +2163,7 @@ impl Worker {
                     let mut next = *pos;
                     self.play(pos, &mut next, mv, ply);
                     self.stack[s].number = 0;
+                    self.hoping = usize::MAX;
                     let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
                     let d = (depth - probcut_less()).max(0);
                     if score >= bar && d > 0 {

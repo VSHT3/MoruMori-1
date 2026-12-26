@@ -281,6 +281,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `f_told`: the test of the hash move against the others, counted and remembered (2026-12-24) | `rules/night-two`, `rules/told`, `rules/told-on`, `exp/singular-count` | open |
 | Endgame tables of our own (2026-12-24) | `feature/own-tables` | rejected |
 | The third night: 158 rules, eight chosen, not adopted (2026-12-26) | `rules/clean-three`, `rules/three-lean`, `rules/three-lean-text`, `f_h3_out`, `f_o4_band_count` | rejected |
+| What the eight rules of the third night cost, and what can be saved (2026-12-26) | `speed/lean-eight`, `rules/night-four-lean`, `lab/lean-eight` | goal missed, faster code kept |
 | The factorial of 170 rules (2026-12-24) | `search/v5b`, `rules/auto-plain`, `rules/auto-terms`, `rules/night-two`, `rules/all` | adopted |
 | Six rules of the second night's factorial, and their match at 60+0.6 (`rules/night-two`, `tune/mega`, 2026-12-25) | `search/v5b`, `rules/night-three`, `f_s_high_calm`, `f_men`, `f_rhash_null_deep` | adopted |
 | Round three: thirty rules beside the network, at the root and for the clock (`rules/three-eval`, `rules/three-root`) | `rules/night-two`, `rules/night-three`, `f_v3_capture`, `f_v3_left`, `f_v3_expected` | open |
@@ -3745,6 +3746,35 @@ none is left there under its old name.
   bench); `rules/three-lean` and `rules/three-lean-text` the eight as plain code, bench 1132884.
 - To extend: `f_h3_*` costs about 3% of speed by itself, the other six rules together about
   1%. Draw with fewer rules on at a time, and on the base that the match will have.
+
+### What the eight rules of the third night cost, and what can be saved (2026-12-26)
+
+- By Alex's agent (LeanEight). Goal: the same tree with all eight under 2.5% of speed, or
+  `f_h3_out` alone under 1%. **Neither was reached.** No match of its own.
+- Cycles a node against 0.3.2 with two networks, i9-13900K, eight slow cores busy, AVX2 build,
+  144 recorded games, 1.6 billion nodes a build:
+
+  | | Before | After |
+  |---|---|---|
+  | All eight | +5.4 +/- 0.7% | +4.5 +/- 0.8% |
+  | `f_h3_out` alone | | +2.0 +/- 0.7% |
+  | `f_h3_out` and `f_h3_answers` | | +2.6 +/- 0.6% |
+  | The other six | | +1.8 +/- 0.7% |
+
+  The match of the eight had charged 7.5% on GitHub's machines. The new code has not been timed
+  there.
+- **Where it goes:** the rules' own work was 3.0% of the instructions and is 2.1% now, measured
+  with rules that cost and do not act. The rest is the tree: the rules leave out cheap nodes, so
+  the nodes that remain are dearer. No exact speed-up can remove that.
+- **That share is charged rightly, and in full.** To depth 16 (48 games) the eight need
+  3.1 +/- 2.7% fewer nodes and 1.9 +/- 2.1% more cycles: no time is saved. On the node clock a
+  rule gets its dearer nodes for nothing, on a real clock it does not. Price a rule by the speed
+  ratio of whole games, not by its own work.
+- Kept: four commits on `speed/lean-eight`, together 1.23% fewer instructions, bench 1132884;
+  the same forms behind the switches of round four on `rules/night-four-lean`, the same tree in
+  82 sets of switches.
+- Without gain: selections instead of branches (3.5% fewer wrong guesses, 0.55% more
+  instructions, cycles +0.5 +/- 1.1%).
 
 ### The factorial of 170 rules (2026-12-24)
 

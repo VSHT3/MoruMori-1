@@ -468,6 +468,9 @@ params! {
     // targets that this one may ask for.
     tm_ahead = 50, 0, 100, 5.0;
 
+    f_k6_last_search = 0, 0, 1;
+    f_k6_pass = 0, 0, 1;
+
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.

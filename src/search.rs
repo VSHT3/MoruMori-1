@@ -1704,6 +1704,7 @@ impl Worker {
 
     fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
         self.pv_len[ply] = 0;
+        let nodes_at = self.nodes;
         self.nodes += 1;
         if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
             self.check_stop();
@@ -2179,6 +2180,7 @@ impl Worker {
                 e.depth >= depth - se_known()
                     && (e.bound == BOUND_LOWER || e.bound == BOUND_EXACT)
                     && e.score.abs() < MATE_IN_MAX
+                    && !(e.pass && f_k6_pass() != 0)
                     && pos.is_pseudo_legal(e.mv)
             });
 
@@ -2282,7 +2284,7 @@ impl Worker {
                         let tested = (left + 1).max(0);
                         let tested = self.honest((tested * (128 - null_told()) + depth * null_told()) / 128, owed);
                         if score < MATE_IN_MAX && entry.is_none_or(|e| e.bound == BOUND_NONE || e.depth <= tested) {
-                            self.sh.tt.store(
+                            self.sh.tt.store_noted(
                                 pos.table_key(),
                                 Move::NONE,
                                 score,
@@ -2291,6 +2293,8 @@ impl Worker {
                                 BOUND_LOWER,
                                 former_pv,
                                 ply,
+                                true,
+                                self.nodes - nodes_at,
                             );
                         }
                         return score;
@@ -2908,7 +2912,7 @@ impl Worker {
             let keep_pv = former_pv || (!root && bound == BOUND_UPPER && tried as i32 > mark_spread() && previous.former_pv);
             // A cut rests on the move that made it, anything else on all of them.
             let owed = if best_score >= beta { owed_last } else { owed_before };
-            self.sh.tt.store(pos.table_key(), best_move, best_score, raw_eval, self.signed(depth, owed), bound, keep_pv, ply);
+            self.sh.tt.store_noted(pos.table_key(), best_move, best_score, raw_eval, self.signed(depth, owed), bound, keep_pv, ply, false, self.nodes - nodes_at);
 
             // Teach the correction tables how far off the static evaluation was.
             if !in_check
@@ -4138,7 +4142,7 @@ mod slow_tests {
         let mut w = Worker::new(0, Shared::new(1, 1));
         let pos = Position::startpos();
         let mv = pos.parse_move("e2e4").unwrap();
-        let entry = TTEntry { mv, score: 30, eval: 20, depth: 8, bound: BOUND_LOWER, pv: false, lent: false };
+        let entry = TTEntry { mv, score: 30, eval: 20, depth: 8, bound: BOUND_LOWER, pv: false, lent: false, pass: false, times: 0, work: 0 };
         let s = 2 + SS;
         for (n, slot) in [s, s + 1].into_iter().enumerate() {
             (w.stack[slot].cutoffs, w.stack[slot].static_eval) = (70 + n as i32, 20);

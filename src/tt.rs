@@ -15,6 +15,8 @@ pub const BOUND_EXACT: u8 = 3;
 
 const BUCKET_ENTRIES: usize = 4;
 const AGE_MASK: u8 = 31;
+/// The lowest bits of the key hold a note on the result; the rest tells positions apart.
+const NOTE: u64 = 255;
 
 /// Added to the depth of a result that the first thread may count a ply deeper
 /// than it is (`Worker::signed`). No search is this deep, so the bit is free.
@@ -235,6 +237,12 @@ pub struct TTEntry {
     pub pv: bool,
     /// The first thread may borrow a ply here.
     pub lent: bool,
+    /// The bound was found by passing: `mv` is an older move that never made it.
+    pub pass: bool,
+    /// How many shallower results in a row had said the same before, up to 3.
+    pub times: i32,
+    /// Base-two logarithm of the nodes it took.
+    pub work: i32,
 }
 
 impl TTEntry {
@@ -280,6 +288,9 @@ fn unpack(d: u64) -> TTEntry {
         bound: (d >> 56 & 3) as u8,
         pv: d >> 58 & 1 != 0,
         lent: d >> 55 & 1 != 0,
+        pass: false,
+        times: 0,
+        work: 0,
     }
 }
 
@@ -407,9 +418,13 @@ impl TT {
             if data == 0 {
                 break;
             }
-            if e[0].load(Relaxed) ^ data == hash {
+            let note = e[0].load(Relaxed) ^ data ^ hash;
+            if note <= NOTE {
                 let mut entry = unpack(data);
                 entry.score = score_from_tt(entry.score, ply);
+                entry.pass = note & 1 != 0;
+                entry.times = (note >> 1 & 3) as i32;
+                entry.work = (note >> 3 & 31) as i32;
                 return Some(entry);
             }
         }
@@ -417,7 +432,12 @@ impl TT {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn store(
+    pub fn store(&self, hash: u64, mv: Move, score: i32, eval: i32, depth: i32, bound: u8, pv: bool, ply: usize) {
+        self.store_noted(hash, mv, score, eval, depth, bound, pv, ply, false, 0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn store_noted(
         &self,
         hash: u64,
         mut mv: Move,
@@ -427,7 +447,10 @@ impl TT {
         bound: u8,
         pv: bool,
         ply: usize,
+        pass: bool,
+        work: u64,
     ) {
+        let mut times = 0;
         // The mark does not count when results are compared.
         let (depth, lent) = (depth & (LENT - 1), depth & LENT);
         let age = self.age.load(Relaxed);
@@ -440,7 +463,8 @@ impl TT {
                 slot = e;
                 break;
             }
-            if e[0].load(Relaxed) ^ data == hash {
+            let note = e[0].load(Relaxed) ^ data ^ hash;
+            if note <= NOTE {
                 // An evaluation is never worth more than what is already known.
                 if bound == BOUND_NONE {
                     return;
@@ -452,14 +476,18 @@ impl TT {
                 }
                 // Keep a deeper result for the same position from this search,
                 // but still remember the newer best move.
-                if bound != BOUND_EXACT && old_age == age && depth + 4 + 2 * pv as i32 <= old.depth
+                let kept = old_age == age || crate::params::f_k6_last_search() != 0 && age.wrapping_sub(old_age) & AGE_MASK == 1;
+                if bound != BOUND_EXACT && kept && depth + 4 + 2 * pv as i32 <= old.depth
                 {
-                    if mv != old.mv {
-                        let patched = (data & !0xFFFF) | mv.0 as u64;
-                        e[0].store(hash ^ patched, Relaxed);
+                    if mv != old.mv || old_age != age {
+                        let patched = (data & !0xFFFF & !(31 << 59)) | mv.0 as u64 | (age as u64) << 59;
+                        e[0].store(hash ^ note ^ patched, Relaxed);
                         e[1].store(patched, Relaxed);
                     }
                     return;
+                }
+                if old.bound & bound != 0 {
+                    times = (note >> 1 & 3) + (depth > old.depth) as u64;
                 }
                 slot = e;
                 break;
@@ -473,7 +501,8 @@ impl TT {
             }
         }
         let data = pack(mv, score_to_tt(score, ply), eval, depth | lent, bound, pv, age);
-        slot[0].store(hash ^ data, Relaxed);
+        let note = pass as u64 | times.min(3) << 1 | (work.max(1).ilog2() as u64).min(31) << 3;
+        slot[0].store(hash ^ note ^ data, Relaxed);
         slot[1].store(data, Relaxed);
     }
 

@@ -534,6 +534,39 @@ params! {
     // all threads, not of the first alone.
     f_t6_joint = 0, 0, 1, 1.0;
 
+    // ----- Rules on trial: several threads in a long search -----
+    // None of them concerns a thread that is alone. The counts are from four
+    // threads with 25 million nodes together, on 20 to 40 positions of our own.
+    //
+    // A deep node takes a thread long, and another may finish the same position
+    // in the meantime. Its answer ends the work at once, from however far below,
+    // as it would have done had it been there when the node began. That happens
+    // to one in 800 of the nodes from depth 8 on, one in 100 from depth 24 on.
+    f_t7_meanwhile = 0, 0, 1, 1.0;
+    // The last helper doubts: in every second iteration it asks whether the
+    // first thread's move keeps its score, three plies deeper and in a window
+    // that costs little, then deeper still for as long as its last iteration
+    // took. If not, all threads take that refutation at its word until they are
+    // as deep, and the clock waits for the answer. (Not told, the first thread
+    // left its move later after 48 of 83 refutations, and after 156 of 584
+    // looks that found none; 14 positions.)
+    f_t7_doubter = 0, 0, 1, 1.0;
+    // The first helper goes deeper on fewer moves: in every second iteration it
+    // searches the three root moves the choice lies between, two plies deeper.
+    // If another move than the first thread's comes out best there, all threads
+    // give that one a full look at the root until they are as deep.
+    f_t7_rivals = 0, 0, 1, 1.0;
+    // A result from the hash table spares the search, and with it the lesson.
+    // The histories and corrections of a thread learn from another's result
+    // when they first meet it as if they had found it themselves: a quarter of
+    // the answers of depth 8 and more, a lesson every 100 nodes or so.
+    f_t7_lesson = 0, 0, 1, 1.0;
+    // What a draw is worth follows the root score, and each thread had its own:
+    // in four to five of ten iterations a helper's draws were worth a centipawn
+    // or two more or less, and went into the common hash table as such.
+    // With this there is one worth of a draw for all, the first thread's.
+    f_t7_draw = 0, 0, 1, 1.0;
+
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.

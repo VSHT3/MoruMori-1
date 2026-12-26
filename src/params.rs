@@ -358,6 +358,13 @@ params! {
     // A node at beta or above with nothing hanging: a ply less from this depth.
     calm_depth = 5, 2, 16, 0.5;
     calm_lead = 0, -100, 300, 4.0;
+    // Not trusted by itself where the side has one piece beside its pawns and
+    // at most this many moves that lose nothing: then a move must beat beta
+    // too, at this percentage of the depth.
+    nmp_few = 12, 0, 30, 1.0;
+    nmp_look = 75, 20, 100, 5.0;
+    // Off, no null-move cut is checked at all.
+    f_null_check = 1, 0, 1;
     // ProbCut: a capture that beats beta by this much at reduced depth.
     probcut_depth = 4, 1, 8, 0.5;
     // Plies its search is shallower than the node.

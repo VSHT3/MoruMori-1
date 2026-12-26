@@ -198,7 +198,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Our search without one of its parts, at 20,000, 100,000 and 500,000 nodes a move (2026-12-26) |  | measured |
 | Thirteen changes for long searches, played at three sizes: none wins (`rules/deep-search`, 2026-12-26) | `tune/deep-late`, `f_d5_stride`, `f_d5_capture_level`, `f_d5_bar`, `f_d5_contested` | rejected |
 | Constants that were set to keep something, and whether they still do (2026-12-25) |  | measured |
-| A null-move cut checked only where a squeeze is possible (`rules/null-own`) | `rules/null-own-032`, `speed/four`, `rules/null-own-men`, `rules/warm-zugzwang`, `rules/null-own-w` | adopted |
+| A null-move cut checked only where a squeeze is possible (`rules/null-own`) | `rules/null-own-032`, `speed/four`, `rules/null-own-men`, `rules/null-own-w`, `rules/null-own-terms` | adopted |
+| Pawn moves that only count down to a squeeze (`rules/warm-zugzwang`, 2026-12-26) | `f_z_countdown` | adopted |
 | A null-move cut that confirmed itself (`fix/pass-confirms-itself`) | `rules/null-own`, `speed/four`, `fix/hash-honest`, `rules/null-own-032` | adopted |
 | The first candidate for 0.3.1 as a whole (2026-12-23) |  | inconclusive |
 | The finished 0.3.1 against 0.3.0 (2026-12-25) |  | adopted |
@@ -253,6 +254,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What several threads cost in nodes a second |  | measured |
 | All threads on one search at the root (`exp/team`) | `exp/threads` | rejected |
 | Common move histories and a stricter hash table for several threads (`exp/threads`) | `exp/threads-hash` | open |
+| Threads that tell each other more: four rules (`rules/threads-n`, `rules/threads-two`, 2026-12-26) | `rules/threads-sum`, `f_t4_told`, `f_t4_vouch`, `f_t4_voices`, `f_t4_common` | adopted |
 | `rfp_margin` 90 instead of 75 (0.1.0 network) |  | inconclusive |
 | `lmr_quiet_div` 270 (0.1.0 network) |  | inconclusive |
 | Static evaluation into the hash table at once (audit G2) | `search/tt-eval` | adopted |
@@ -1270,35 +1272,8 @@ marked *uncertain*.
   with every one of them, and that is the network for few men, not the null move: with the network of
   0.3.1 the same builds need 2,237,873, 3,521,079 and 916,215 nodes (first, second and fourth row).
   At Hash 16 and 256 those three do not find it within 20,000,000.
-- **A win lost on the way, and brought back** (2026-12-26, `rules/warm-zugzwang` `2369057`, plain in
-  0.3.3). The mate above was looked for with tables warm from another search: 24 searches of the start
-  position with 1,000 to 24,000 nodes, then this position with 5,000,000, Hash 64, one thread. The win is
-  seen, the score staying at +100 or more to the end:
-
-  | | of 24 |
-  |---|---|
-  | 0.3.2 (`0eda676`), the mended check | 24 |
-  | 0.3.2 with this rule (`58e0050`) | 0 |
-  | the candidate for 0.3.3 (`311381f`), this rule | 0 |
-  | the same with the mend below | 24 |
-
-  The right move, Rf1, was played every time. The rule let any sound pawn move rule a squeeze out. Here
-  Black's king is shut in, the rook is tied to it, and the pawn moves only count down; a pass would be one
-  more of them, so Black passed for ever and the search settled at 0. The mend: a pawn move rules it out
-  only if the king has a sound move or the piece more than one. Bench 1276886 with and without; of 323
-  ordinary positions to depth 13 none takes another node. Not played apart.
-- **Beside that board the rule is level with the old check, not better,** counted on the whole builds,
-  Hash 64, each position after four small searches; the mend changes none of these numbers:
-
-  | Solved: move and score | 0.3.2 | 0.3.3 |
-  |---|---|---|
-  | 57 puzzles, 20,000 nodes, of 228 | 169 | 161 |
-  | 57 puzzles, 100,000 nodes | 200 | 195 |
-  | 84 positions before a squeeze, 20,000 nodes, of 336 | 139 | 146 |
-  | 84 positions, 100,000 nodes | 142 | 139 |
-
-- Learned: look for a known win with warm tables and against the version before. With empty tables the
-  same build saw it at one hash size and not at the next.
+- It had a fault: one win that 0.3.2 sees was lost with it. See the next record, also for how it
+  stands against 0.3.2 with warm tables.
 - Verdict: adopted for the version after 0.3.2. The old check, its mend and `nmp_min_ply` are gone.
 - To extend: no check at all (`f_null_check` 0, tune build only) against the rule, at the same
   clock and bounds; the switch goes with the answer.
@@ -1310,6 +1285,49 @@ marked *uncertain*.
   `a_pass_does_not_confirm_itself` from the mend. That one also put a pass's bound into the table by hand and asked that the check refuse
   it. The rule does not promise that: it believes the table and keeps the pass out of it. So the
   test now asks, from depth 5 on instead of 15, that the table never says beta is beaten.
+
+### Pawn moves that only count down to a squeeze (`rules/warm-zugzwang`, 2026-12-26)
+
+- Damián's agents (NullAuthor, Integrator). A fault of the record above and its mend.
+- What was believed: a side that has a sound pawn move cannot be in a squeeze, so its null-move cut
+  needs no check. That is wrong where the king is shut in and the one piece is tied to it. There the
+  pawn moves only count down, and a pass is one more of them: Black passes for ever, and the table keeps
+  "at least 0" at a great depth. In `8/8/p1p5/1p5p/1P5p/8/PPP2K1p/4R1rk w - - 0 1` 20,623 such passes went
+  unchecked within 2,000,000 nodes, and the score settled at 0. The right move, Rf1, was played all the same.
+- **How it was found:** with warm tables and with 0.3.2 beside it. First a search of the start position with
+  1,000, 2,000, ... 24,000 nodes, then the position with 5,000,000, Hash 64, one thread. Seen means a
+  score of +100 or more that stays to the end:
+
+  | | Win seen, of 24 |
+  |---|---|
+  | 0.3.2 (`0eda676`), the mended check from depth 14 on | 24 |
+  | 0.3.2 with the new check (`58e0050`) | 0 |
+  | the candidate for 0.3.3 (`311381f`), the new check | 0 |
+  | the candidate with the check of 0.3.2 | 24 |
+  | **the candidate with the mend** | **24** |
+
+- The mend: a pawn move rules a squeeze out only if the king has a sound move or the piece more than one.
+- What it changes elsewhere: nothing that we can see. Bench 1276886 with and without. Other node counts at 0
+  of 323 ordinary positions to depth 13, 1 of 1,613 to depth 11 and 4 of 200 at 500,000 nodes, never another
+  move. No cost in instructions above the 1% by which two runs of one build differ. **Not played apart;**
+  it plays in the match of the whole.
+- **Beside that board the new check is level with the one of 0.3.2, not better,** counted on the whole
+  builds, Hash 64, each position after four small searches. The mend changes none of these numbers:
+
+  | Solved: move and score | 0.3.2 | 0.3.3 |
+  |---|---|---|
+  | 57 puzzles, 20,000 nodes, of 228 | 169 | 161 |
+  | 57 puzzles, 100,000 nodes | 200 | 195 |
+  | 84 positions before a squeeze, 20,000 nodes, of 336 | 139 | 146 |
+  | 84 positions, 100,000 nodes | 142 | 139 |
+
+- Learned: our check before a release looked for this win from empty tables, at three hash sizes, and had passed the
+  fault. From empty tables the same build sees it at one size and not at the next. The check now has warm tables
+  and the last release beside it. A first comparison of builds of 0.3.3 only with each other had made
+  the loss look like chance.
+- Verdict: adopted for 0.3.3.
+- Code: `rules/warm-zugzwang` (`2369057`, the switch `f_z_countdown`), plain in `b42ccba`; the bench and 941 searches of
+  `scripts/prove.py` are equal. Test: `pawn_moves_only_count_down_to_a_squeeze`.
 
 ### A null-move cut that confirmed itself (`fix/pass-confirms-itself`)
 
@@ -2893,6 +2911,45 @@ none is left there under its old name.
   another thread searches their position 1.00, helpers that take the moves of
   a node in another order 1.01 (each +/- 0.03).
 - Code: `exp/threads`; the hash table's line alone is `exp/threads-hash`.
+
+### Threads that tell each other more: four rules (`rules/threads-n`, `rules/threads-two`, 2026-12-26)
+
+- Damián's agent (FourThreads).
+- What and why: with four threads 14.5% of the deeper nodes had been searched by another thread before ("What
+  several threads are worth, and what is lost"). Which results never reach the other threads?
+  - `f_t4_told`: a test of the hash move against all others (the singular test) is made once for all threads. Its answer
+    is the one result that never reaches the hash table. It stands for no deeper test. 42 of 100 tests need
+    not be made again.
+  - `f_t4_vouch`: the first thread takes a helper's result that lacks one ply. What rests on it goes into the
+    table a ply less deep, so no chain of threads claims a depth that none has searched.
+  - `f_t4_voices`: the clock hears which root moves the helpers hold.
+  - `f_t4_common`: all threads teach and ask one set of correction tables.
+- In the lab (0.3.1's search, 459 positions, four threads): the first two forms took 0.88 [0.85, 0.92] and 0.88
+  [0.85, 0.91] of the nodes to the same depth, each alone, and played no better move by a longer search
+  (+0.05 +/- 0.22% and +0.00 +/- 0.21% of winning chances). Only games could decide.
+- **All four at once** (`rules/threads-sum` `e73146d`, run 51974768590), four threads, 10+0.1 on the node
+  clock, Hash 256, book v5, 2,422 pairs:
+
+  | Switch | Elo | Speed (after 2,107 pairs) |
+  |---|---|---|
+  | `f_t4_told` | **+6.7 +/- 4.0** | -3.3% |
+  | `f_t4_vouch` | +3.4 +/- 4.0 | -0.4% |
+  | `f_t4_common` | +1.5 +/- 4.0 | -0.6% |
+  | `f_t4_voices` | +0.9 +/- 4.0 | 0 |
+
+  Looking and telling cost no instructions (0.999 +/- 0.005 times); the nodes that are saved are the cheap ones, so
+  those that remain take longer.
+- **The match of the first two as plain code** (`0774a32` against `4298f28`, three networks on both sides, run
+  51997504441 in the fork), four threads, 10+0.1 on the real clock, Hash 256, book v5: **+7.0 +/- 4.8**, 3,600
+  games, 796 wins, 724 losses, 2,080 draws, Ptnml [1, 285, 1159, 351, 4], LLR 3.37 of [0, 10], accepted. No time losses.
+  At 0.9605 +/- 0.0012 of the speed, which is in the result. An earlier part of 745 pairs (run 51994666225) was cut off
+  because its machines were needed, not for its score; with it +7.7 +/- 4.1 over 5,090 games.
+- Doubts: a short clock and four threads only. Two or eight threads and a long clock are not measured.
+- With one thread the search is the same: the bench and 941 searches equal `4298f28`.
+- Older versions of Stockfish share a like test between threads; Coda, Cinder and Ethereal have like ideas to the second rule.
+- Verdict: `told` and `vouch` adopted for 0.3.3; `voices` and `common` left out, neither shows a gain of its own.
+- Code: the switches on `rules/threads-n` (`43bdfae`, `46d3cc2`) and `rules/threads-sum`; plain on `rules/threads-two` (`0774a32`), in
+  0.3.3 as `7bc3156`.
 
 ### `rfp_margin` 90 instead of 75 (0.1.0 network)
 

@@ -11,6 +11,12 @@ use std::time::{Duration, Instant};
 /// Longer than any answer below takes, also on a busy machine.
 const PATIENCE: Duration = Duration::from_secs(60);
 
+/// The network the program was built with (build.rs).
+const BUNDLED: &str = match option_env!("MORUMORI_BUNDLED_NET") {
+    Some(path) => path,
+    None => concat!(env!("CARGO_MANIFEST_DIR"), "/nets/MoruMori-1.nnue"),
+};
+
 struct App {
     child: Child,
     stdin: ChildStdin,
@@ -137,8 +143,7 @@ fn no_mate_after_the_fifty_moves() {
 /// not grow, and nothing of the last one is left in the evaluation.
 #[test]
 fn networks_replace_each_other() {
-    let bundled = concat!(env!("CARGO_MANIFEST_DIR"), "/nets/MoruMori-1.nnue");
-    let mut bytes = std::fs::read(bundled).unwrap();
+    let mut bytes = std::fs::read(BUNDLED).unwrap();
     // In many places, as a file may hold several networks.
     for k in 0..12 {
         let at = bytes.len() * (2 * k + 1) / 24;
@@ -420,7 +425,7 @@ fn a_small_hash_stays_small() {
     let status = std::fs::read_to_string(format!("/proc/{}/status", app.child.id())).unwrap();
     let most = status.lines().find_map(|l| l.strip_prefix("VmHWM:")).unwrap().trim().trim_end_matches(" kB");
     // The network lies in the program's file and once more in memory.
-    let net = std::fs::metadata(concat!(env!("CARGO_MANIFEST_DIR"), "/nets/MoruMori-1.nnue")).unwrap().len() as i64;
+    let net = std::fs::metadata(BUNDLED).unwrap().len() as i64;
     assert!(most.parse::<i64>().unwrap() < (112 << 10) + (2 * net >> 10), "{most} kB at the most");
 }
 

@@ -615,6 +615,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Hash table in 32-byte clusters (Stockfish layout), 2026-12-16 | `tt/cluster` | rejected |
 | A hash table store of our own: which result stays, which is lost (`tt/own-store`), 2026-12-25 |  | rejected |
 | A hash table store of our own, second form (`tt/own-store-two`), 2026-12-25 |  | inconclusive |
+| Who answers whom in the hash table (`fix/hash-honest`), 2026-12-26 | `rules/null-own` | adopted |
 | Generator fixed costs |  | adopted |
 | Trainer speed |  | adopted |
 | Trainer: king buckets as row sums |  | adopted |
@@ -10604,6 +10605,7 @@ node count unchanged unless noted.
 | Hash table: 32-byte clusters of three 10-byte entries, 16-bit checks | node clock 10+0.1 Hash 16: -2.73 +/- 5.53, H0; Hash 32: -6.2 after 671 games, stopped | rejected |
 | A hash table store of our own: which result stays, which is lost (`tt/own-store`) | **-6.7 +/- 5.7**, node clock 10+0.1, Hash 8 (2,800 games in full, bounds -10 to 0 without a verdict); 1.05% +/- 0.12 slower | rejected in this form |
 | A hash table store of our own, second form (`tt/own-store-two`) | **-2.5 +/- 5.9**, node clock 10+0.1, Hash 8 (2,800 games in full, bounds -10 to 0 without a verdict); 0.71% +/- 0.11 slower | inconclusive, not adopted |
+| Who answers whom in the hash table (`fix/hash-honest`) | counted: three pairs of writer and reader answer falsely. The mends of two of them: **-0.2 +/- 5.2**, 3,200 games, node clock 20+0.2, Hash 128 (bounds -10 to 0 without a verdict); the third went with the search that confirmed a null-move cut | adopted: two repairs |
 | Generator fixed costs | -2.3% cycles per record | adopted |
 | Trainer: dense products; compiled CUDA-graph step | 2.9x; 1.8 to 3x | adopted |
 | Trainer: king buckets as row sums (Triton), compiled | 2.2x for 4 buckets at 768 | adopted |
@@ -11151,6 +11153,89 @@ node count unchanged unless noted.
   and the rule stands; today's store stays.
 - Code: `tt/own-store-two` (`3e46cd0`).
 - To extend: the same rule without its loss of speed.
+
+### Who answers whom in the hash table (`fix/hash-honest`), 2026-12-26
+
+- Date: 2026-12-26. Damián's agent (HashCheck), on the candidate for 0.3.2 with its
+  first repair (`a63e2f6`). One thread, 16 MB, the bundled network.
+- What and why: "A null-move cut that confirmed itself" was a question answered by the
+  entry it had written itself. Where else does the search do that, or trust an entry
+  for more than was tested? Every place that stores was set against every place that reads.
+- Counted: each entry carried its writer and the plies tested. Where one decided
+  something, a second search with an empty table and the same histories was asked the
+  same question, then again four plies deeper. "Wrong": the deeper one says otherwise.
+  "Anew": so often the answer of the empty table is wrong by the same measure. An
+  entry is honest if it is not wrong more often than that. Both are our own search,
+  not the truth. 80 to 1,900 cases a class, so +/- 2 to 10%.
+- What answers falsely, bench positions to depth 16 unless said otherwise:
+
+  | writer | reader | per million nodes | wrong | anew | |
+  |---|---|---|---|---|---|
+  | our pass, one move on: the other side's upper bound | the search that confirms a null-move cut | 19; level endings 499, few men 485, 73 squeezes 1,773 | 1%; 13%, 26%, 32% | in the squeezes 12% | mended |
+  | standing pat in quiescence | evaluation, then reverse futility | 99 | 31% | 16% | mended |
+  | search, upper bound | the gate of reverse futility | 21 | 46% | 21% | mended |
+  | a draw by another path, "below beta" | cut | 104 | 21% | 13% | no cheap mend |
+  | the same position nearer to the fifty-move limit or farther | cut | 17, only with the counter at 70 and more | 15% | 9% | no cheap mend |
+  | search, exact score | cut | 437 | 36% | 28% | the window lies at the score |
+
+- What is honest: lower bounds of the search (41,685 cuts per million, 7.2% against
+  6.4%) and upper ones (11,364, 9.8% against 10.6%); a pass told deeper than it was
+  tested, away from the confirming search (4,651, at most 1.5%); ProbCut (3,028, none);
+  all of them in quiescence. The evaluation alone never answers. Nothing is stored by a
+  stopped search, with a move excluded, or with root moves barred.
+- Doubtful and left: an older move under a pass's bound in the singular test (590, misses
+  its own bar in 9.5% against 8.0%). ProbCut's veto takes a lower bound for an upper one
+  (15,350; ProbCut would have cut in 23%, none of those wrong): a saving missed, no false
+  answer, and without it 2.35 +/- 1.37% more nodes to depth 11.
+- The mends, one commit each, worst first. Nodes for each alone on `a63e2f6`:
+
+  | | bench alone | bench in the branch | nodes to depth 11 (1,613 positions) | to depth 15 (323) |
+  |---|---|---|---|---|
+  | the confirming search has entries of its own (another key) | 1141885 | 1141885 | -0.01 +/- 0.02% | -0.25 +/- 0.81% |
+  | standing pat no longer sharpens the evaluation | 1124421 | 1102536 | +0.30 +/- 1.00% | +0.83 +/- 2.90% |
+  | an upper bound no longer opens reverse futility | 1209915 | 1136942 | +0.27 +/- 0.38% | -0.19 +/- 1.80% |
+  | all three | | **1136942** | | +1.27 +/- 2.85% |
+
+- The confirming search before and after its mend (per million nodes; wrong among the cuts
+  that a search confirmed; those the evaluation confirms at once were right in every case):
+
+  | | refused | after | "yes" wrong | after | "no" wrong, after |
+  |---|---|---|---|---|---|
+  | bench positions | 0 | 0 | 0.6% | 0% | |
+  | level endings | 0 | 5 | 0% | 0.9% | 56% of 18 |
+  | endings with few men | 0.3 | 48 | 5.3% | 0.7% | 34% |
+  | 73 squeezes as roots | 0.8 | 100 | 9% | 3 to 4% | 26% |
+
+  A wrong "no" costs a search of the node, no more. By a search six plies deeper without
+  any pass nearly a half of the "no" in endings with few men are wrong.
+- What it does not do: the 1,314 verdicts at the squeezed node itself stay (654 wrong,
+  653 before, 643 with all three mends); there the table is nearly empty.
+- Speed, 24 alternating rounds of `bench` on an Apple M2 busy with other work: the new
+  key alone, on the same tree, +0.16 +/- 0.49% nodes a second and -0.05 +/- 0.02%
+  instructions. There is no second probe. The builds as they are search other trees:
+  the first mend -0.90 +/- 0.48%, all three -0.24 +/- 0.52% nodes a second (0.27% more
+  instructions a node; at depth 16, 0.86% fewer).
+- **The first mend is not needed any more:** `rules/null-own` ("A null-move cut checked only where
+  a squeeze is possible") took the confirming search out, and its entries with it.
+- **Match of the other two** (`honest-two`): `next/0.3.3-honest` `f447f9a` against `next/0.3.3`
+  `6609a1c`, both with our own null move and one network, bench 1136584 against 1138798, node clock
+  20+0.2, Hash 128, book v5, run 51896028047 in the fork `damiankovac0-pixel/MoruMori-1`:
+  **-0.2 +/- 5.2**, 3,200 games as planned, 676 wins, 678 losses, 1,846 draws, Ptnml [2, 297, 1003,
+  297, 1], LLR 1.19 of [-10, 0], so no bound was reached, no time losses, at 0.999 +/- 0.001 of the
+  speed. Forecast: too small to see, as they touch about 120 cuts per million nodes, 40 of them
+  wrong. The rule before it: in, if it is not worse. The match shows no gain, and a loss of up
+  to 5 is not ruled out.
+- Verdict: the two mends in evaluation and reverse futility adopted for the version after 0.3.2, as
+  repairs; the first dropped with the search it mended.
+- With two networks by the number of men (`next/0.3.3`): bench 1111045 with the two mends, 1133516
+  without. No match with two networks yet.
+- Code: `fix/hash-honest` (all three, on `a63e2f6`), `next/0.3.3-honest` (the two, on our own null
+  move), merged into `next/0.3.3`. Tests that fail without the mends:
+  `a_pass_behind_a_move_does_not_confirm_one`,
+  `standing_pat_does_not_vouch_for_the_evaluation`,
+  `an_upper_bound_does_not_vouch_for_a_lead`.
+- To extend: the two false answers without a cheap mend (a draw by another path, the
+  fifty-move limit).
 
 ### Generator fixed costs
 

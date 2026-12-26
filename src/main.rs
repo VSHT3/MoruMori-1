@@ -42,6 +42,8 @@ mod chess960_tests;
 #[cfg(threats)]
 mod threats;
 mod tt;
+#[cfg(not(target_os = "uefi"))]
+mod fm;
 mod types;
 mod uci;
 #[cfg(all(target_arch = "wasm32", not(feature = "hosted")))]
@@ -100,6 +102,7 @@ fn run_command() {
                 std::process::exit(1);
             }
         }
+        Some("fm") => fm::run(&args[1..]),
         Some("play") => play::run(&args[1..]),
         #[cfg(not(single))]
         Some("datagen") => datagen::run(&args[1..]),

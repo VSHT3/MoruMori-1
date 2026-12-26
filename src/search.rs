@@ -377,6 +377,8 @@ struct Stack {
     former_pv: bool,
     /// Row of the pawn history for the moves of this node.
     pawns: usize,
+    bare: i32,
+    ph: u64,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -392,6 +394,8 @@ const EMPTY_STACK: Stack = Stack {
     number: 0,
     former_pv: false,
     pawns: 0,
+    bare: 0,
+    ph: 0,
 };
 
 pub struct SearchResult {
@@ -1277,6 +1281,43 @@ impl Worker {
             / 128
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn fm_examine(&mut self, pos: &Position, beta: i32, depth: i32, ply: usize, cut_node: bool, at: &Lookup, static_eval: i32) -> ! {
+        self.node_limit = self.nodes + 3_000_000;
+        self.hard_ms = u64::MAX;
+        let p = crate::fm::probe().unwrap();
+        let clip = |x: i32| x.clamp(-3000, 3000) as i16;
+        let mut row: Vec<i16> = vec![(p.n & 0xFFFF) as u16 as i16, (p.n >> 16) as i16, p.game as i16, p.search as i16, depth as i16, cut_node as i16, pos.occ().count_ones() as i16,
+            pos.in_check() as i16, clip(if pos.in_check() { 0 } else { static_eval - beta }), pos.pawn_hash as u16 as i16, (at.rows[0] / 768) as i16, (at.rows[1] / 768) as i16, (at.rows[2] / 768) as i16, 0, ply as i16, 0];
+        // The tables as the parent has them, not as this copy has changed them: the replay checks them.
+        let mut moves = Vec::new();
+        for &mv in pos.legal_moves().as_slice() {
+            if mv.is_noisy() { continue }
+            let t = type_of(pos.piece_on(mv.from()));
+            let pt = pos.piece_on(mv.from()) * 64 + mv.to();
+            row.extend([main_index(pos.stm, at.danger.by_any, mv) as i16, pt as i16,
+                pos.see_ge(mv, 0) as i16 | (at.danger.gives_check(t, mv.to()) as i16) << 1 | (at.danger.attacks_dearer(t, mv.to()) as i16) << 2, clip(at.danger.stake(t, mv.from(), mv.to()) as i32), 0, (self.quiet_history(pos, mv, at) / 4) as i16]);
+            moves.push(mv);
+        }
+        let pick = self.nodes % 10 == 0;
+        let v = self.search(pos, beta - 1, beta, depth + 1, ply, cut_node);
+        if self.stopped || v < beta && !pick {
+            crate::fm::end(None);
+        }
+        row[15] = (v >= beta) as i16;
+        row[13] = moves.len() as i16;
+        if moves.len() < 2 { crate::fm::end(None) }
+        self.keys.push(pos.hash);
+        for (i, &mv) in moves.iter().enumerate() {
+            let mut next = *pos;
+            self.play(pos, &mut next, mv, ply);
+            let v = -self.search(&next, -beta, -beta + 1, depth, ply + 1, false);
+            if self.stopped { crate::fm::end(None) }
+            row[16 + 6 * i + 4] = (v - beta).clamp(-3000, 3000) as i16;
+        }
+        crate::fm::end(Some(&row))
+    }
+
     /// Continuation histories remember longer than the from-to table: they
     /// take only a share of each lesson.
     fn learn_cont(&mut self, pt: usize, rows: &Rows, bonus: i32) {
@@ -1940,6 +1981,8 @@ impl Worker {
             self.adjusted(pos, raw_eval, correction)
         };
         self.stack[s].static_eval = own_eval;
+        if !testing { self.stack[s].bare = if in_check { 0 } else { self.adjusted(pos, raw_eval, 0) }; }
+        self.stack[s].ph = pos.pawn_hash;
         // Our evaluation against the mover's own before its move: above zero,
         // the move into this node made things worse for the mover.
         let swing = if in_check || previous.static_eval == NO_SCORE { 0 } else { own_eval + previous.static_eval };
@@ -1974,6 +2017,7 @@ impl Worker {
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
                 let bonus = (-hist_swing() * swing).clamp(-swing_most(), swing_most());
                 learn(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+                crate::fm::event(4, depth, main_index(pos.stm ^ 1, previous.threats, previous.mv), previous.ph, pos.piece_on(previous.mv.to()) * 64 + previous.mv.to(), self.cont_rows(ply - 1), bonus, swing, self.stack[s].bare + previous.bare);
             }
             // A move spared much effort that did not hurt its side deserves
             // some of it back; one that did hurt deserves less still.
@@ -2242,6 +2286,9 @@ impl Worker {
         let Some(at) = &at else { unreachable!() };
         self.stack[s].threats = at.danger.by_any;
         self.stack[s].pawns = at.pawns;
+        if !testing && !root && !pv_node && tt_move.is_none() && beta.abs() < 1500 && crate::fm::chance(depth) && crate::fm::split() {
+            self.fm_examine(pos, beta, depth, ply, cut_node, at, static_eval);
+        }
         let mut picker = Picker::new(tt_move, false);
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
@@ -2624,6 +2671,7 @@ impl Worker {
             learn(&mut self.hist.pawn[previous.pawns + pt], bonus * pawn_rate() / 128);
             let rows = self.cont_rows(ply - 1);
             self.learn_cont(pt, &rows, bonus);
+            crate::fm::event(3, depth, main_index(pos.stm ^ 1, previous.threats, previous.mv), previous.ph, pt, rows, bonus, previous.number, 0);
         }
         if best_score >= beta {
             self.stack[s].cutoffs += 1;
@@ -2635,12 +2683,15 @@ impl Worker {
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
                 let malus = lesson(malus_mult(), malus_sub(), malus_max());
                 self.learn_quiet(pos, best_move, at, bonus);
+                let ev = |k: u8, m: Move, b: i32, a: i32| crate::fm::event(k, depth, main_index(pos.stm, at.danger.by_any, m), pos.pawn_hash, pos.piece_on(m.from()) * 64 + m.to(), at.rows, b, a, 0);
+                ev(1, best_move, bonus, quiets.len() as i32);
                 for (i, &q) in quiets.iter().enumerate() {
                     // Order is to save nodes: what took more of them than the
                     // move that cut is blamed more.
                     let share = if costs[i] > cut_cost { malus_dear() } else { malus_cheap() };
                     let malus = malus * share / 128;
                     self.learn_quiet(pos, q, at, -malus);
+                    ev(2, q, -malus, i as i32);
                 }
             } else {
                 let bonus = lesson(capt_mult(), capt_sub(), capt_max());

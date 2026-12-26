@@ -600,6 +600,25 @@ impl Position {
             || (rook_attacks(sq, occ) & (self.pieces[ROOK] | self.pieces[QUEEN]) & them) != 0
     }
 
+    /// Every square attacked by side `c`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn attacks_by(&self, c: usize) -> u64 {
+        let occ = self.occ();
+        let pawns = self.pieces[PAWN] & self.colors[c];
+        let mut attacked = if c == WHITE {
+            ((pawns & !FILE_A) << 7) | ((pawns & !FILE_H) << 9)
+        } else {
+            ((pawns & !FILE_A) >> 9) | ((pawns & !FILE_H) >> 7)
+        };
+        for pt in KNIGHT..=KING {
+            let mut bb = self.pieces[pt] & self.colors[c];
+            while bb != 0 {
+                attacked |= piece_attacks(pt, pop_lsb(&mut bb), occ);
+            }
+        }
+        attacked
+    }
+
     fn update_check_info(&mut self) {
         let us = self.stm;
         let them = self.colors[us ^ 1];

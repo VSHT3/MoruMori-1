@@ -543,11 +543,12 @@ fn mates_before_the_fifty_moves_are_over() {
 /// The side that is lost takes the draw there is: a stalemate, a repetition.
 #[test]
 fn saves_the_draw() {
-    // A draw is worth up to 12 centipawns to the side that is behind.
+    // A draw is worth up to `draw_most` centipawns to the side that is behind.
+    let most = crate::params::draw_most();
     // The white king has no move: the rook gives check until it is taken.
-    assert!(search("8/R7/8/8/8/6k1/5q2/7K w - - 0 1", 12).1.abs() <= 12);
+    assert!(search("8/R7/8/8/8/6k1/5q2/7K w - - 0 1", 12).1.abs() <= most);
     // A queen checks for ever from e8 and h5; without that White is lost.
-    assert!(search("6k1/6p1/8/7Q/8/8/1q4PP/r5BK w - - 0 1", 9).1.abs() <= 12);
+    assert!(search("6k1/6p1/8/7Q/8/8/1q4PP/r5BK w - - 0 1", 9).1.abs() <= most);
 }
 
 /// The same search takes the same nodes, and so does the first of a new

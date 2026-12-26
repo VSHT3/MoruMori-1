@@ -1648,6 +1648,7 @@ impl Worker {
             let correction = self.correction(pos, ply);
             doubt = correction.abs();
             let own_eval = self.adjusted(pos, raw_eval, correction);
+            crate::tm::read(pos, 0, pv_node, alpha, self.adjusted(pos, raw_eval, 0), correction, ply, self.corr_slots(pos, ply));
             self.stack[ply + SS].static_eval = own_eval;
             let [two, one] = [2, 1].map(|back| self.stack[ply + SS - back].static_eval);
             let swing = if one == NO_SCORE { 0 } else { own_eval + one };
@@ -1916,6 +1917,8 @@ impl Worker {
         };
         let raw_eval;
         let mut doubt = 0;
+        let tm_in = crate::tm::now();
+        let mut tm_corr = 0;
         // What the tables learn from is the node's own evaluation.
         let own_eval = if in_check {
             raw_eval = NO_SCORE;
@@ -1937,6 +1940,8 @@ impl Worker {
             };
             let correction = self.correction(pos, ply);
             doubt = correction.abs();
+            tm_corr = correction;
+            crate::tm::read(pos, depth, pv_node, alpha, self.adjusted(pos, raw_eval, 0), correction, ply, self.corr_slots(pos, ply));
             self.adjusted(pos, raw_eval, correction)
         };
         self.stack[s].static_eval = own_eval;
@@ -2671,6 +2676,7 @@ impl Worker {
                 && !(bound == BOUND_UPPER && best_score >= own_eval)
                 && best_score.abs() < MATE_IN_MAX
             {
+                crate::tm::lesson(pos, depth, pv_node, bound, best_score, self.adjusted(pos, raw_eval, 0), tm_corr, ply, self.corr_slots(pos, ply), tm_in);
                 self.learn_correction(pos, ply, best_score - own_eval, depth);
             }
         }

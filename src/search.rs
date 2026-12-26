@@ -2369,10 +2369,34 @@ impl Worker {
         best
     }
 
+    /// Quiescence at `ply` says that a quiet move, which led to `next`, beats alpha:
+    /// a search of one ply has to say so too. (Rare, and apart so that it does not
+    /// stand in quiescence's way.)
+    #[cold]
+    #[inline(never)]
+    fn confirm_quiet(&mut self, pos: &Position, next: &Position, alpha: i32, beta: i32, ply: usize, former_pv: bool) -> i32 {
+        self.proving = true;
+        // What a search tells the next node, and quiescence does not.
+        let danger = Danger::new(pos);
+        self.stack[ply + SS] = Stack {
+            number: 0,
+            spared: 0,
+            threats: danger.by_any,
+            menaced: danger.threatened,
+            extended: self.stack[ply + SS - 1].extended,
+            former_pv,
+            with_line: false,
+            ..self.stack[ply + SS]
+        };
+        let score = -self.search(next, -beta, -alpha, 1, ply + 1, false);
+        self.proving = false;
+        score
+    }
+
     /// A quiet move for quiescence that has nothing left to try, of each kind at most
     /// one in a node (`step`); `last` is the last quiet tried, `gap` how far the
     /// evaluation lies below alpha.
-    #[inline(always)]
+    #[inline(never)]
     fn last_chance(&self, pos: &Position, ply: usize, gap: i32, last: Move, step: &mut u32) -> Option<Move> {
         if f_l3_quiet() | f_l3_quiet_point() | f_l3_after_trade() == 0 || gap > 60 || *step >= 2 || pos.in_check() {
             return None;
@@ -2573,6 +2597,9 @@ impl Worker {
                     return None;
                 }
                 let gap = if best_move.is_none() { alpha - static_eval } else { INF };
+                if gap > 60 || chances >= 2 || in_check {
+                    return None;
+                }
                 self.last_chance(pos, ply, gap, last_quiet, &mut chances)
             })
             .or_else(|| {
@@ -2650,21 +2677,7 @@ impl Worker {
             if f_l3_quiet() | f_l3_quiet_point() | f_l3_after_trade() | f_l3_quiet_proof() != 0 && !in_check && !mv.is_noisy() {
                 last_quiet = mv;
                 if f_l3_quiet_proof() != 0 && score > alpha && !self.proving && !self.stopped {
-                    self.proving = true;
-                    // What a search tells the next node, and quiescence does not.
-                    let danger = Danger::new(pos);
-                    self.stack[ply + SS] = Stack {
-                        number: 0,
-                        spared: 0,
-                        threats: danger.by_any,
-                        menaced: danger.threatened,
-                        extended: self.stack[ply + SS - 1].extended,
-                        former_pv,
-                        with_line: false,
-                        ..self.stack[ply + SS]
-                    };
-                    score = -self.search(&next, -beta, -alpha, 1, ply + 1, false);
-                    self.proving = false;
+                    score = self.confirm_quiet(pos, &next, alpha, beta, ply, former_pv);
                 }
             }
             self.check_spent = spent;

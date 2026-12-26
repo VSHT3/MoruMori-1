@@ -134,9 +134,16 @@ impl Counts {
         take_in(&mut self.stray, off.min(300) as i64 * ONE, 12);
         self.fresh = self.fresh.wrapping_add(1);
         if self.fresh & 255 == 0 {
-            let unit = (self.stray as f32 / STRAY as f32).sqrt();
-            self.unit = ((unit * UNIT as f32) as i32).clamp(UNIT * 5 / 8, UNIT * 3 / 2);
+            self.weigh();
         }
+    }
+
+    /// `unit`, after so many more results.
+    #[cold]
+    #[inline(never)]
+    fn weigh(&mut self) {
+        let unit = (self.stray as f32 / STRAY as f32).sqrt();
+        self.unit = ((unit * UNIT as f32) as i32).clamp(UNIT * 5 / 8, UNIT * 3 / 2);
     }
 
     /// A quiet move has moved the evaluation by `swing`.

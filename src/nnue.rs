@@ -6,7 +6,8 @@
 //! bucket the viewer's king stands in. The features of a view are summed
 //! into an "accumulator" of `HIDDEN` numbers, which changes by only a few
 //! additions and subtractions per move; a single output layer, chosen by how
-//! many pieces remain, turns the two accumulators into a score.
+//! many pieces remain, turns the two accumulators into a score. Which bucket
+//! and which output layer a board has, a network says itself (`Maps`).
 //!
 //! Accumulators live on a stack indexed by search ply and are brought up to
 //! date lazily: a node that never asks for an evaluation never pays for one.
@@ -26,8 +27,9 @@ use crate::position::Position;
 use crate::types::*;
 use std::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 
-// HIDDEN, INPUT_BUCKETS, OUTPUT_BUCKETS and KING_BUCKETS: the shape of the
-// network this binary is built for, read from the network file by build.rs.
+// HIDDEN, INPUT_BUCKETS and OUTPUT_BUCKETS: the shape of the network this
+// binary is built for, and PARTS and ANSWERS: how many of them the file holds
+// and which one each board asks; read from the network file by build.rs.
 include!(concat!(env!("OUT_DIR"), "/arch.rs"));
 
 /// Accumulator values are stored in 255ths.
@@ -41,7 +43,7 @@ const MAGIC: &[u8; 4] = b"MGNA";
 const VERSION: u32 = 2;
 #[cfg(sparse_net)]
 const VERSION: u32 = 3;
-const HEADER: usize = 64;
+use crate::answers::{self, HEADER};
 /// Header word 13 of a file with the threat inputs of docs/threats-v2.md.
 const THREAT_SET: u32 = 2;
 /// Bit 8 of header word 13: pawn-pair rows follow the threat rows. Bits
@@ -76,16 +78,14 @@ pub use threat_acc::print_stats;
 #[cfg(threats)]
 use threat_acc::refresh;
 
-/// How many networks the file holds (`BORDERS`).
-const PARTS: usize = BORDERS.len() + 1;
-/// The borders in the upper half of header word 13, five bits each.
-const BORDER_WORD: u32 = {
-    let (mut word, mut i) = (0, 0);
-    while i < BORDERS.len() {
-        word |= BORDERS[i] << (16 + 5 * i);
-        i += 1;
+/// Whether queens have a say in which network answers, or the men alone.
+const QUEENS_ASK: bool = {
+    let (mut differ, mut men) = (false, 0);
+    while men < 33 {
+        differ |= ANSWERS[0][men] != ANSWERS[1][men];
+        men += 1;
     }
-    word
+    differ
 };
 
 /// What a file holds.
@@ -95,19 +95,50 @@ pub struct Network {
 }
 
 impl Network {
-    /// The part asked about a board with `men`.
+    /// The part asked about a board with `men`, with or without a `queen`.
     /// (Like idea: Triumviratus 8.0 chooses its input weights by the number of
     /// men, 8.1 and 9.0 by material; Stockfish 16.1 to 18 choose a whole network
     /// by the balance of material.)
     #[inline(always)]
-    fn part(men: u32) -> usize {
-        // One after the other: the compiler leaves nothing of it for one part.
-        let (mut part, mut i) = (0, 0);
-        while i < BORDERS.len() {
-            part += (men >= BORDERS[i]) as usize;
-            i += 1;
-        }
-        part
+    fn part(men: u32, queen: bool) -> usize {
+        if PARTS == 1 { 0 } else { ANSWERS[(QUEENS_ASK && queen) as usize][men as usize] as usize }
+    }
+
+    /// The part asked about `pos`.
+    #[inline(always)]
+    fn part_of(pos: &Position) -> usize {
+        Self::part(pos.occ().count_ones(), pos.pieces[QUEEN] != 0)
+    }
+}
+
+/// Which of its weights a network asks for a board. Header bytes 20..52 and the
+/// table behind the header, so each network of a file has maps of its own
+/// (docs/netformat.md).
+#[derive(Clone, Copy)]
+#[repr(C, align(64))]
+struct Maps {
+    /// King bucket for each square of the queenside half (a1, b1, c1, d1, a2, ...).
+    king: [u8; 32],
+    /// Output layers by men, without a queen on the board and with one.
+    head: answers::ByBoard,
+}
+
+impl Maps {
+    /// The maps of the network at the front of `net`: its header, and what
+    /// follows the header if there is a table.
+    fn read(net: &[u8]) -> Maps {
+        Maps { king: net[20..52].try_into().unwrap(), head: answers::heads(net, OUTPUT_BUCKETS) }
+    }
+
+    /// Whether the build has every bucket and every layer the maps name.
+    fn fit(&self) -> bool {
+        self.king.iter().all(|&b| (b as usize) < INPUT_BUCKETS) && self.head.iter().flatten().all(|&b| (b as usize) < OUTPUT_BUCKETS)
+    }
+
+    /// The output layers that answer for `pos`.
+    #[inline(always)]
+    fn head(&self, pos: &Position) -> usize {
+        self.head[(pos.pieces[QUEEN] != 0) as usize][pos.occ().count_ones() as usize] as usize
     }
 }
 
@@ -123,6 +154,7 @@ struct Part {
     qb: i32,
     /// For dividing by `QA * qb` with a multiplication (see `Divisor`).
     unscale: Divisor,
+    maps: Maps,
 }
 
 /// Format 3: input weights of 8 bits, and one output network (`sparse::Head`)
@@ -143,6 +175,7 @@ struct Part {
     pair_weights: [[i8; THREAT_HIDDEN]; crate::pawn_pairs::FEATURES],
     /// Centipawns per unit of the network's output, in 1024ths.
     out_scale: i64,
+    maps: Maps,
 }
 
 /// Division of a 64-bit value by a fixed positive number, done as a
@@ -218,17 +251,21 @@ unsafe fn parse(bytes: &[u8], net: *mut Part) -> Result<(), String> {
         n => n as usize,
     };
     let shape = (word(1) as usize, word(2) as usize, (word(3) & 0xffff) as usize, l1);
-    if shape != (HIDDEN, INPUT_BUCKETS, OUTPUT_BUCKETS, L1) || bytes[20..52] != KING_BUCKETS {
+    if shape != (HIDDEN, INPUT_BUCKETS, OUTPUT_BUCKETS, L1) {
         return Err(format!(
-            "network shape {shape:?} does not match this build ({HIDDEN}, {INPUT_BUCKETS}, {OUTPUT_BUCKETS}, {L1}) or its king buckets"
+            "network shape {shape:?} does not match this build ({HIDDEN}, {INPUT_BUCKETS}, {OUTPUT_BUCKETS}, {L1})"
         ));
     }
-    let body = &bytes[HEADER..];
+    let maps = Maps::read(bytes);
+    if !maps.fit() {
+        return Err("the maps of the network name a king bucket or output layer that it does not have".into());
+    }
+    let body = bytes.get(answers::front(bytes)..).unwrap_or_default();
     // Header word 13: the threat inputs whose rows follow the rest (format 3),
     // in bit 8 whether pawn-pair rows follow those, in bits 9-11 their rank
-    // distance; the upper half is for `write`.
+    // distance; bit 12 and the upper half are for `answers`.
     let (threat_set, pairs, ranks) = (word(13) & 0xFF, word(13) & PAWN_PAIRS != 0, word(13) >> 9 & 7);
-    if word(13) >> 12 & 15 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
+    if word(13) >> 13 & 7 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
         return Err(format!(
             "network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x} with a rank distance 0-5 in bits 9-11)",
             word(13),
@@ -281,6 +318,7 @@ unsafe fn parse(bytes: &[u8], net: *mut Part) -> Result<(), String> {
         net.write_bytes(0, 1);
         &mut *net
     };
+    net.maps = maps;
     #[cfg(sparse_net)]
     sparse::fill(net, &body[..BODY], word(12))?;
     #[cfg(all(threats, not(pawn_pairs)))]
@@ -470,23 +508,25 @@ pub fn load(bytes: &[u8]) -> Result<(), String> {
 
 /// Every part of a file, one after the other, to where the network is to be.
 /// A build for several networks also takes a file with a single one, so that a
-/// network fresh from the trainer can be checked and played by it.
+/// network fresh from the trainer can be checked and played by it, and any file
+/// in which one network answers for the boards of several of the build's.
 ///
 /// # Safety
 /// `net` has room for a network.
 unsafe fn write(bytes: &[u8], net: *mut Network) -> Result<(), String> {
-    let borders = |bytes: &[u8]| bytes.get(56..60).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) >> 16 << 16);
-    // A file with one network: it answers for any number of men.
-    let alone = borders(bytes) == 0;
-    let size = if alone { bytes.len() } else { bytes.len() / PARTS };
-    for i in 0..PARTS {
-        let bytes = if alone { bytes } else { &bytes[i * size..(i + 1) * size] };
-        // The first header has the borders, the others stand as they were.
-        if borders(bytes) != if i == 0 && !alone { BORDER_WORD } else { 0 } {
-            return Err(format!("this build reads {PARTS} network(s) with borders at {BORDERS:?} men"));
+    let (parts, who) = answers::networks(bytes)?;
+    let size = bytes.len() / parts;
+    // Which network of the file takes the place of each of the build's.
+    let mut own = [None; PARTS];
+    for (&place, &answers) in ANSWERS.as_flattened().iter().zip(who.as_flattened()) {
+        if *own[place as usize].get_or_insert(answers) != answers {
+            return Err(format!("the file's {parts} networks part the boards in another way than this build's {PARTS}"));
         }
+    }
+    for (i, own) in own.into_iter().enumerate() {
+        let own = own.unwrap() as usize * size;
         // SAFETY: a `Network` is its parts, one behind the other.
-        unsafe { parse(bytes, net.cast::<Part>().add(i))? };
+        unsafe { parse(&bytes[own..own + size], net.cast::<Part>().add(i))? };
     }
     Ok(())
 }
@@ -508,9 +548,10 @@ pub fn read(mut file: impl std::io::Read) -> Result<(), String> {
         unsafe { std::slice::from_raw_parts_mut(rows.as_mut_ptr().cast(), std::mem::size_of_val(rows)) }
     }
     let failed = |e: std::io::Error| format!("cannot read the network: {e}");
-    let mut header = [0; HEADER];
-    file.read_exact(&mut header).map_err(failed)?;
-    if header != EXPECTED {
+    // With room for the table behind it.
+    let mut header = [0; HEADER + answers::TABLE];
+    file.read_exact(&mut header[..HEADER]).map_err(failed)?;
+    if header[..HEADER] != EXPECTED {
         return Err("this is another network than the program was built for".into());
     }
     let place = place();
@@ -525,8 +566,11 @@ pub fn read(mut file: impl std::io::Read) -> Result<(), String> {
     };
     for (i, part) in net.parts.iter_mut().enumerate() {
         if i > 0 {
-            file.read_exact(&mut header).map_err(failed)?;
+            file.read_exact(&mut header[..HEADER]).map_err(failed)?;
         }
+        let front = answers::front(&header);
+        file.read_exact(&mut header[HEADER..front]).map_err(failed)?;
+        part.maps = Maps::read(&header);
         file.read_exact(bytes(&mut part.ft_weights)).map_err(failed)?;
         let mut rest = vec![0; BODY - std::mem::size_of_val(&part.ft_weights)];
         file.read_exact(&mut rest).map_err(failed)?;
@@ -566,12 +610,13 @@ impl View {
     }
 }
 
+/// The view of `persp` with its king on `ksq`, in the buckets of `maps`.
 #[inline(always)]
-fn view(persp: usize, ksq: usize) -> View {
+fn view(maps: &Maps, persp: usize, ksq: usize) -> View {
     let k = ksq ^ (persp * 56);
     let mirror = if k & 7 >= 4 { 7 } else { 0 };
     let k = k ^ mirror;
-    View { flip: (persp * 56) ^ mirror, bucket: KING_BUCKETS[(k >> 3) * 4 + (k & 7)] as usize }
+    View { flip: (persp * 56) ^ mirror, bucket: maps.king[(k >> 3) * 4 + (k & 7)] as usize }
 }
 
 /// Feature offset of each piece code as seen by each side: own pieces
@@ -684,6 +729,9 @@ pub struct Accumulators {
     part: usize,
     /// The network the cache was filled from.
     cache_net: *const Network,
+    /// Its maps, for `push`, which does not see it.
+    #[cfg(not(threats))]
+    maps: Maps,
 }
 
 // The raw pointer is only compared, never dereferenced.
@@ -724,7 +772,7 @@ fn add2_sub2(
 /// `pos` and copy it out.
 #[cfg(not(threats))]
 fn refresh(net: &Part, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
-    let v = view(persp, pos.king_sq(persp));
+    let v = view(&net.maps, persp, pos.king_sq(persp));
     let c = &mut cache[v.slot(persp)];
     // A board has at most 32 pieces, so at most 32 are added and 32 removed.
     let (mut added, mut removed) = ([0usize; 32], [0usize; 32]);
@@ -992,6 +1040,8 @@ impl Accumulators {
             memory: Memory::new(),
             part: 0,
             cache_net: std::ptr::null(),
+            #[cfg(not(threats))]
+            maps: Maps::read(&[0; HEADER]),
         }
     }
 
@@ -1011,8 +1061,12 @@ impl Accumulators {
                 cache.fill(Cached::empty(part.ft_bias));
             }
             self.cache_net = net;
+            #[cfg(not(threats))]
+            {
+                self.maps = net.parts[0].maps;
+            }
         }
-        let part = Network::part(pos.occ().count_ones());
+        let part = Network::part_of(pos);
         let cache = &mut self.memory.cache[part * 4 * INPUT_BUCKETS..];
         let e = &mut self.memory.stack[0];
         for persp in [WHITE, BLACK] {
@@ -1056,8 +1110,9 @@ impl Accumulators {
             e.n_sub = 2;
             e.n_add = 2;
         }
+        #[cfg(not(threats))]
         if type_of(piece) == KING {
-            e.refresh[us] = view(us, from) != view(us, to);
+            e.refresh[us] = view(&self.maps, us, from) != view(&self.maps, us, to);
         }
         #[cfg(threats)]
         self.push_threats(ply, prev, mv);
@@ -1131,7 +1186,7 @@ impl Accumulators {
     #[cfg(all(sparse_net, not(threats)))]
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
         let net = &net.parts[0];
-        let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
+        let bucket = net.maps.head(pos);
         let mut l1 = sparse::Input::new();
         for persp in [WHITE, BLACK] {
             // The side to move's products come first.
@@ -1151,7 +1206,7 @@ impl Accumulators {
                 }
             };
             if incremental {
-                let v = view(persp, pos.king_sq(persp));
+                let v = view(&net.maps, persp, pos.king_sq(persp));
                 for i in j + 1..ply {
                     self.update(net, i, persp, v);
                 }
@@ -1172,7 +1227,7 @@ impl Accumulators {
     #[cfg(not(sparse_net))]
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
         let net = &net.parts[0];
-        let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
+        let bucket = net.maps.head(pos);
         let weights = &net.out_weights[bucket];
         let mut sum = 0;
         for persp in [WHITE, BLACK] {
@@ -1195,7 +1250,7 @@ impl Accumulators {
                 }
             };
             if incremental {
-                let v = view(persp, pos.king_sq(persp));
+                let v = view(&net.maps, persp, pos.king_sq(persp));
                 for i in j + 1..ply {
                     self.update(net, i, persp, v);
                 }
@@ -1228,7 +1283,6 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     for (i, word) in [VERSION, HIDDEN as u32, INPUT_BUCKETS as u32, OUTPUT_BUCKETS as u32].iter().enumerate() {
         bytes[4 + 4 * i..8 + 4 * i].copy_from_slice(&word.to_le_bytes());
     }
-    bytes[20..52].copy_from_slice(&KING_BUCKETS);
     bytes[52..56].copy_from_slice(&64u32.to_le_bytes());
     // Output weights are kept small enough for any hidden size to pass the
     // overflow checks in `parse`.
@@ -1242,6 +1296,7 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
         let reach = if outputs.contains(&i) { small } else { 63 };
         pair.copy_from_slice(&((seed % (2 * reach + 1)) as i16 - reach as i16).to_le_bytes());
     }
+    let bytes = with_random_maps(bytes, seed, Some(0));
     let mut net = Box::<Network>::new_uninit();
     // SAFETY: `write` fills it or fails.
     unsafe {
@@ -1252,6 +1307,78 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
 
 #[cfg(all(test, sparse_net))]
 pub use sparse::random_network;
+
+/// The file `net` of one network, given maps that follow no order at all: king
+/// buckets in its header and a table behind it. It answers for the boards of
+/// that `part` of the build, or for all.
+#[cfg(test)]
+fn with_random_maps(mut net: Vec<u8>, mut seed: u64, part: Option<usize>) -> Vec<u8> {
+    let mut below = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        ((seed >> 20) % n as u64) as u8
+    };
+    net[20..52].iter_mut().for_each(|b| *b = below(INPUT_BUCKETS));
+    net[57] |= (answers::HAS_TABLE >> 8) as u8;
+    let mut table = [0; answers::TABLE];
+    table[..4].copy_from_slice(&[2, 1, 2, 32]);
+    if let Some(part) = part {
+        let men = |queen: usize| (2..33).filter(move |&men| ANSWERS[queen][men] as usize == part);
+        let all = || men(0).chain(men(1));
+        let queens = if men(0).next().is_none() { 1 } else { 2 * men(1).next().is_none() as u8 };
+        table[1..5].copy_from_slice(&[PARTS as u8, all().min().unwrap() as u8, all().max().unwrap() as u8, queens]);
+    }
+    table[8..41].iter_mut().for_each(|b| *b = below(OUTPUT_BUCKETS.min(16)) | below(OUTPUT_BUCKETS.min(16)) << 4);
+    net.splice(HEADER..HEADER, table);
+    net
+}
+
+#[cfg(test)]
+mod maps_tests {
+    use super::*;
+
+    /// A file without a table asks the layers it always asked; one with a table
+    /// asks those that stand there, by men and by queens; and a bucket or
+    /// layers that the network does not have are refused.
+    #[test]
+    fn a_network_says_which_of_its_weights_answer() {
+        crate::attacks::init();
+        let mut own = with_random_maps(vec![0; HEADER], 0xD4A3, None);
+        let (new, (king, table)) = (Maps::read(&own), own.split_at(HEADER));
+        let mut old = [0; HEADER];
+        old[20..52].copy_from_slice(&king[20..52]);
+        let old = Maps::read(&old);
+        let mut board = crate::slow::Board { rights: 0, ..crate::slow::Board::of(&Position::startpos()) };
+        let mut queens = 0;
+        loop {
+            let pos = board.position();
+            let men = pos.occ().count_ones() as usize;
+            queens += (pos.pieces[QUEEN] != 0) as usize;
+            assert_eq!(old.head(&pos), ((men - 2) / 4).min(OUTPUT_BUCKETS - 1), "{men} men");
+            let both = table[8 + men] as usize;
+            assert_eq!(new.head(&pos), if pos.pieces[QUEEN] != 0 { both >> 4 } else { both & 15 }, "{men} men");
+            // The queens go last but for the kings, then again without them.
+            let man = |queen: bool| board.at.iter().position(|&p| p != NO_PIECE && p as usize % 6 != KING && (p as usize % 6 == QUEEN) == queen);
+            match man(false).or(man(true)) {
+                Some(sq) => board.at[sq] = NO_PIECE,
+                None => break,
+            }
+        }
+        assert_eq!(queens, 30);
+        for sq in 0..64 {
+            let mirrored = if sq & 7 > 3 { sq ^ 7 } else { sq };
+            assert_eq!(view(&new, WHITE, sq).bucket, king[20 + (mirrored >> 3) * 4 + (mirrored & 7)] as usize);
+            assert!(view(&new, WHITE, sq) == view(&old, WHITE, sq) && view(&new, WHITE, sq).bucket == view(&new, BLACK, sq ^ 56).bucket);
+        }
+        assert!(old.fit() && new.fit());
+        for (at, missing) in [(20, INPUT_BUCKETS as u8), (HEADER + 40, OUTPUT_BUCKETS as u8), (HEADER + 8, (OUTPUT_BUCKETS as u8) << 4)] {
+            let good = std::mem::replace(&mut own[at], missing);
+            assert!(!Maps::read(&own).fit(), "byte {at}");
+            own[at] = good;
+        }
+    }
+}
 
 #[cfg(all(test, not(sparse_net)))]
 mod activate_tests {
@@ -1389,7 +1516,7 @@ mod nearby_tests {
     #[cfg(sparse_net)]
     #[test]
     fn one_network_answers_for_all() {
-        let one = sparse::random_file(3, 0);
+        let one = sparse::random_file(3, None);
         let mut net = Box::<Network>::new_uninit();
         // SAFETY: `write` fills it or fails.
         let net = unsafe {

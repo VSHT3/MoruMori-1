@@ -1,6 +1,7 @@
 // Started by the firmware there is no command line: only boot/ plays.
 #![cfg_attr(target_os = "uefi", allow(dead_code))]
 
+mod answers;
 mod attacks;
 mod bench;
 #[cfg(all(target_arch = "wasm32", not(feature = "hosted")))]

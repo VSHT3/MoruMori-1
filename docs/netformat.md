@@ -53,7 +53,7 @@ in integers; the Rust engines run the layers after the first in floats.
   -> L2: 32 -> 32, i8 weights in 64ths -> clamp(round(y / 64), 0, 127)
   -> L3: 32 -> 1, i16 weights in 1024ths, + 16 x L1 output 15 (skip)
   -> x out_scale / 2^20 / 127 = centipawns
-one L1/L2/L3 per piece-count bucket (8, as in format 2)
+one L1/L2/L3 per piece-count bucket (8, as in format 2) or as the network's table says
 ```
 
 Threat rows, where a network has them, add to the first numbers of the same
@@ -104,14 +104,71 @@ Choices and reasons:
 
 ## King buckets and threats
 
-- King buckets: unchanged from format 2 (header bytes 20..52, `Unpacker`,
-  `sparse_rows.py` in the trainer); only the row type is 8 bits.
+- King buckets: as in format 2 (header bytes 20..52, `Unpacker`,
+  `sparse_rows.py` in the trainer), only the row type is 8 bits, and each
+  network of a file has its own.
 - Threat inputs (`docs/threats-v2.md`): 59,808 features per view, each with a
   row of 8-bit weights that is summed into the same 16-bit accumulator as the
   piece rows. A row reaches only the first K numbers of the accumulator (192
   of 1,024 in the bundled network), so the layers after it do not change.
   Header word 13 says that a file has threat rows, word 14 how wide they are;
   they follow the format-3 body.
+
+## Who answers
+
+A file may hold several networks of one shape, one whole network behind the
+other. Which of them a board asks, and with which of its output layers it
+answers, stands in tables. If bit 12 of header word 13 is set, a table of 64
+bytes stands between a network's header and its weights. Every network of a file
+has one or none has.
+
+| Byte | Meaning |
+|---|---|
+| 0 | version of the table, 1 or 2 |
+| 1 | networks in the file, the same in every table |
+| 2, 3 | least and most men this network answers for, both included |
+| 4 | queens: 0 either way, 1 only with a queen on the board, 2 only without |
+| 5-7 | zero |
+| 8-40 | the output layers for each number of men, 0 to 32 |
+| 41-63 | zero |
+
+- "With a queen" means at least one, no matter whose.
+- Exactly one network answers for each number of men from 2 to 32, with a queen
+  and without. `build.rs` and the loader refuse any other file. The order of
+  the networks means nothing.
+- In version 2 the low four bits of bytes 8 to 40 are the output layers for a
+  board without a queen, the high four bits those for a board with one. In
+  version 1 the byte counts for both. Any other version is refused, and so is a
+  number of output layers that the network does not have. What writes a file
+  uses version 1 wherever it can say it.
+- Without a table the output layers are (men - 2) / 4, and the borders between
+  the networks are the least men of the second, third and fourth, in bits 16-20,
+  21-25 and 26-30 of word 13 of the first header, 0 for none. A file with tables
+  has zeros there.
+
+The king bucket of a square stands in each network's own header, bytes 20 to 51
+(a1, b1, c1, d1, a2, ...; the king of files e to h is mirrored, Black's board
+turned round), so the networks of a file may differ in it too.
+
+In the engine `src/answers.rs` reads all this, for `build.rs` and for the
+loader. The build knows which network each board asks (`ANSWERS`). A file with
+other borders is refused at run time, unless each of its networks takes whole
+places of the build's: a build for three networks also plays a file with one, or
+with the two that they were made from. Two things follow for the accumulators
+(`src/nnue_threats.rs`):
+
+- Queens come back by promotion, men do not. So the network can change back
+  inside a line, and without a capture. `push_threats` marks a ply where the
+  network after the move is another than before it.
+- A king move that keeps its side of the board can change the bucket in one
+  network and not in the other. So `step` asks the network that takes the step.
+  A change of side means a rebuild in all of them.
+
+`train/join_nets.py` joins networks. `train/own_drawers.py` gives a finished
+network, or the weights that a last stage starts from, other output layers by
+copying: the network says what it said until it is trained on. In the trainer
+the maps are the tensor `maps` of the weights, and `train.py --resume` takes
+them from there.
 
 ## File format 3
 
@@ -121,10 +178,8 @@ centipawn per unit; the high 16 bits of word 3 hold the first layer's
 width L1, 16 or 32, 0 meaning 16; `train.py --l1`; word 13 = 2 if threat rows
 follow, else 0; word 14 = their width K, a multiple of 64, 0 meaning
 `HIDDEN`; bit 8 of word 13 is set if pawn-pair rows follow the threat rows,
-bits 9-11 are their rank distance R, 0 meaning 5; several whole
-networks of one shape may stand in the file one behind the other, for few men first: bits
-16-20, 21-25 and 26-30 of word 13 of the first header are the least men of the
-second, third and fourth, 0 for none), then: input weights
+bits 9-11 are their rank distance R, 0 meaning 5; bit 12 and bits 16-30: the
+section above), then, if bit 12 is set, the table, then: input weights
 `i8 [buckets x 768][HIDDEN]`, biases `i16 [HIDDEN]`, and for each output
 bucket: L1 weights `i8 [L1][HIDDEN]`, L1 biases `i32 [L1]`, L2 weights
 `i8 [32][2 L1]`, L2 biases

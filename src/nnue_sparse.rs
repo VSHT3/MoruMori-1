@@ -1680,7 +1680,7 @@ mod neon {
 /// testing the bookkeeping.
 #[cfg(test)]
 pub fn random_network(seed: u64) -> Box<super::Network> {
-    let bytes: Vec<u8> = (0..super::PARTS as u64).flat_map(|i| random_file(seed + i, if i == 0 { super::BORDER_WORD } else { 0 })).collect();
+    let bytes: Vec<u8> = (0..super::PARTS).flat_map(|i| random_file(seed + i as u64, Some(i))).collect();
     let mut net = Box::<super::Network>::new_uninit();
     // SAFETY: `write` fills it or fails.
     unsafe {
@@ -1689,10 +1689,12 @@ pub fn random_network(seed: u64) -> Box<super::Network> {
     }
 }
 
-/// The file of such a network, with these borders in its header.
+/// The file of such a network, which answers for the boards of that `part` of
+/// the build, or for all.
 #[cfg(test)]
-pub(super) fn random_file(mut seed: u64, borders: u32) -> Vec<u8> {
-    use super::{HEADER, KING_BUCKETS, MAGIC, VERSION};
+pub(super) fn random_file(mut seed: u64, part: Option<usize>) -> Vec<u8> {
+    use super::{HEADER, MAGIC, VERSION};
+    let start = seed;
     let mut next = move || {
         seed ^= seed << 13;
         seed ^= seed >> 7;
@@ -1706,12 +1708,12 @@ pub(super) fn random_file(mut seed: u64, borders: u32) -> Vec<u8> {
     for word in [VERSION, HIDDEN as u32, INPUT_BUCKETS as u32, OUTPUT_BUCKETS as u32 | l1] {
         bytes.extend_from_slice(&word.to_le_bytes());
     }
-    bytes.extend_from_slice(&KING_BUCKETS);
+    bytes.resize(52, 0);
     bytes.extend_from_slice(&(400u32 * 1024).to_le_bytes());
     #[cfg(threats)]
     {
         #[cfg(pawn_pairs)]
-        bytes.extend_from_slice(&(super::PAIR_WORD | borders).to_le_bytes());
+        bytes.extend_from_slice(&super::PAIR_WORD.to_le_bytes());
         #[cfg(not(pawn_pairs))]
         bytes.extend_from_slice(&super::THREAT_SET.to_le_bytes());
         let width = if THREAT_HIDDEN == HIDDEN { 0 } else { THREAT_HIDDEN as u32 };
@@ -1740,7 +1742,7 @@ pub(super) fn random_file(mut seed: u64, borders: u32) -> Vec<u8> {
     for _ in 0..crate::pawn_pairs::FEATURES * THREAT_HIDDEN {
         bytes.push(uniform(20) as i8 as u8);
     }
-    bytes
+    super::with_random_maps(bytes, start, part)
 }
 
 #[cfg(test)]

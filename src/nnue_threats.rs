@@ -11,7 +11,9 @@
 //!   the ply's piece rows in one pass.
 //! - Only a king move that changes its side's mirror forces a rebuild
 //!   (piece part from the refresh cache, then every threat of the board),
-//!   once, at the ply of the king move.
+//!   once, at the ply of the king move. That is one for every network of the
+//!   file; the king buckets are each network's own, so whether a move changes
+//!   the bucket is asked where one of them takes the step (`step`).
 //!   A king move that changes only the bucket keeps the threat part:
 //!   new = old - old piece part + new piece part + threat changes, the piece
 //!   parts from the refresh cache; past THREAT_HIDDEN, where no threat
@@ -61,10 +63,6 @@ pub(super) struct Ply {
     pawns: Skeletons,
     /// Both kings' squares after the move.
     ksq: [u8; 2],
-    /// A king move changed this side's bucket but not its mirror.
-    rebucket: [bool; 2],
-    /// For such a move, the board before and after it.
-    boards: [[u8; 64]; 2],
 }
 
 impl Ply {
@@ -95,7 +93,6 @@ impl Ply {
             self.pawns = Skeletons::new();
         }
         self.ksq = [pos.king_sq(WHITE) as u8, pos.king_sq(BLACK) as u8];
-        self.rebucket = [false; 2];
     }
 }
 
@@ -382,7 +379,7 @@ fn sync(net: &Part, c: &mut Cached, board: &[u8; 64], persp: usize, v: View) {
 
 /// Rebuild one view of `pos`: the cached piece part plus every threat.
 pub(super) fn refresh(net: &Part, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
-    let v = view(persp, pos.king_sq(persp));
+    let v = view(&net.maps, persp, pos.king_sq(persp));
     let c = &mut cache[v.slot(persp)];
     sync(net, c, &pos.board, persp, v);
     let mut active = [0u32; MAX_ACTIVE];
@@ -466,27 +463,20 @@ impl Accumulators {
         let us = prev.stm;
         let from = mv.from();
         e.th.ksq = [prev.king_sq(WHITE) as u8, prev.king_sq(BLACK) as u8];
-        e.th.rebucket = [false; 2];
         if type_of(prev.board[from] as usize) == KING {
             let to = mv.to();
             e.th.ksq[us] = to as u8;
-            let (a, b) = (view(us, from), view(us, to));
-            // Only a mirror change makes the threat part unusable.
-            e.refresh[us] = a.flip != b.flip;
-            if a != b && a.flip == b.flip {
-                e.th.rebucket[us] = true;
-                let mut after = prev.board;
-                for &(_, sq) in &e.sub[..e.n_sub as usize] {
-                    after[sq as usize] = NO_PIECE;
-                }
-                for &(piece, sq) in &e.add[..e.n_add as usize] {
-                    after[sq as usize] = piece;
-                }
-                e.th.boards = [prev.board, after];
-            }
+            // Only a mirror change, the king from files a-d to e-h or back,
+            // makes the threat part unusable.
+            e.refresh[us] = (from ^ to) & 4 != 0;
         }
-        if PARTS > 1 && e.n_sub > e.n_add {
-            e.hand = BORDERS.contains(&prev.occ().count_ones());
+        // Another network answers after a capture across a border, and where
+        // queens have a say after the last one goes or the first one comes.
+        if PARTS > 1 && (e.n_sub > e.n_add || QUEENS_ASK && mv.is_promo()) {
+            let changed = e.sub[..e.n_sub as usize].iter().chain(&e.add[..e.n_add as usize]);
+            let queens = changed.filter(|(piece, _)| type_of(*piece as usize) == QUEEN).fold(prev.pieces[QUEEN], |q, &(_, sq)| q ^ bit(sq as usize));
+            let men = prev.occ().count_ones() - (e.n_sub - e.n_add) as u32;
+            e.hand = Network::part_of(prev) != Network::part(men, queens != 0);
         }
     }
 
@@ -501,7 +491,6 @@ impl Accumulators {
             e.th.pawns = Skeletons::new();
         }
         e.th.ksq = ksq;
-        e.th.rebucket = [false; 2];
     }
 
     /// Compute ply `ply` of the views `persps` from ply `ply - 1`; with
@@ -515,7 +504,7 @@ impl Accumulators {
         let cache = &mut cache[*part * 4 * INPUT_BUCKETS..];
         let (before, after) = stack.split_at_mut(ply);
         let (before, e) = (&before[ply - 1], &mut after[0]);
-        let views = persps.map(|p| view(p, e.th.ksq[p] as usize));
+        let views = persps.map(|p| view(&net.maps, p, e.th.ksq[p] as usize));
         if sparse::AHEAD > 0 {
             for k in 0..N {
                 let ask = |(piece, sq): (u8, u8)| {
@@ -587,10 +576,19 @@ impl Accumulators {
             let own = 2 * *part + persp;
             e.computed[own] = true;
             let out = &mut e.vals[own];
-            if e.th.rebucket[persp] {
-                let was = view(persp, before.th.ksq[persp] as usize);
+            let was = view(&net.maps, persp, before.th.ksq[persp] as usize);
+            if was != v {
                 count!(THREAT_ROWS, na[k] + ns[k]);
-                rebucket(net, cache, out, &before.vals[own], &e.th.boards, persp, (was, v), (&mut adds[k], na[k]), (&mut subs[k], ns[k]));
+                // SAFETY: the king of `persp` moved, so `push_threats` wrote it.
+                let board = unsafe { e.th.prev.assume_init_ref() }.board;
+                let mut now = board;
+                for &(_, sq) in &e.sub[..e.n_sub as usize] {
+                    now[sq as usize] = NO_PIECE;
+                }
+                for &(piece, sq) in &e.add[..e.n_add as usize] {
+                    now[sq as usize] = piece;
+                }
+                rebucket(net, cache, out, &before.vals[own], &[board, now], persp, (was, v), (&mut adds[k], na[k]), (&mut subs[k], ns[k]));
                 if let Some((l1, stm)) = &mut fuse {
                     sparse::transform(out, l1, (persp ^ *stm) * (HIDDEN / 2));
                 }
@@ -629,7 +627,7 @@ impl Accumulators {
     /// without evaluating them (the hash table has their scores).
     ///
     /// Above a border another network answers, but this one may have been asked
-    /// about a sister of the capture that crossed it. So its accumulators are
+    /// about a sister of the move that crossed it. So its accumulators are
     /// looked for `SEEK` plies further up, and if there are none, rebuilt
     /// `BUILD` plies above the border, where the sisters find them.
     #[inline(always)]
@@ -684,9 +682,9 @@ impl Accumulators {
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
-        let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
-        self.part = Network::part(pos.occ().count_ones());
+        self.part = Network::part_of(pos);
         let net = &net.parts[self.part];
+        let bucket = net.maps.head(pos);
         let mut l1 = sparse::Input::new();
         // Four times in five the ply above has both views, and nothing else is
         // to be looked at.
@@ -743,7 +741,7 @@ mod tests {
     /// bucket and every threat row (into the first THREAT_HIDDEN values),
     /// with no cache or bookkeeping.
     fn scratch(net: &Part, pos: &Position, persp: usize) -> Vec<i16> {
-        let v = view(persp, pos.king_sq(persp));
+        let v = view(&net.maps, persp, pos.king_sq(persp));
         let mut acc = net.ft_bias.to_vec();
         let mut occ = pos.occ();
         while occ != 0 {
@@ -784,13 +782,17 @@ mod tests {
     /// Accumulators kept move by move (lazily, over several plies, across
     /// king moves that change bucket or mirror, null moves included) equal
     /// the plain sums for both views, and the evaluation equals a fresh one.
+    /// The networks of a file have maps that differ, so that a king move
+    /// often changes the bucket in one and not in the other.
     #[test]
     fn threat_accumulators_are_exact() {
         crate::attacks::init();
         let net = random_network(0x5EED);
         let mut rng = Rng(4242);
         let mut acc = Accumulators::new();
-        let (mut checked, mut specials, mut mirrors, mut buckets) = (0, 0, 0, 0);
+        let (mut checked, mut specials, mut mirrors, mut buckets, mut apart) = (0, 0, 0, 0, 0);
+        // Moves after which another network answers, and those by a promotion.
+        let (mut hands, mut back) = (0, 0);
         // Pawn-pair changes recorded (pawn-pair builds).
         #[cfg_attr(not(pawn_pairs), allow(unused_mut))]
         let mut pairs = 0usize;
@@ -819,9 +821,11 @@ mod tests {
                         legal.get(rng.next() as usize % legal.len)
                     };
                     if pos.piece_on(mv.from()) % 6 == KING {
-                        let (a, b) = (view(pos.stm, mv.from()), view(pos.stm, mv.to()));
-                        mirrors += (a.flip != b.flip) as usize;
-                        buckets += (a != b && a.flip == b.flip) as usize;
+                        let mirror = (mv.from() ^ mv.to()) & 4 != 0;
+                        let changed = net.parts.each_ref().map(|p| view(&p.maps, pos.stm, mv.from()) != view(&p.maps, pos.stm, mv.to()));
+                        mirrors += mirror as usize;
+                        buckets += (!mirror && changed[0]) as usize;
+                        apart += (!mirror && changed[0] != changed[PARTS - 1]) as usize;
                     }
                     specials += (mv.is_castle() || mv.is_en_passant() || mv.is_promo()) as usize;
                     acc.push(ply, &pos, mv);
@@ -829,21 +833,28 @@ mod tests {
                     {
                         Skeletons::of(&pos, mv).changes(|_| pairs += 1);
                     }
+                    let before = Network::part_of(&pos);
                     pos.make(mv);
+                    let hand = Network::part_of(&pos) != before;
+                    assert_eq!(acc.memory.stack[ply].hand, hand, "{}", pos.fen());
+                    hands += hand as usize;
+                    back += (hand && mv.is_promo()) as usize;
                 }
                 // Evaluating only sometimes leaves chains of pending updates.
                 if rng.next() % 3 == 0 {
                     assert_eq!(acc.evaluate(&net, &pos, ply), evaluate_fresh(&net, &pos), "{}", pos.fen());
                     for persp in [WHITE, BLACK] {
                         let got = acc.vals(ply, persp).unwrap();
-                        assert!(got[..] == scratch(&net.parts[Network::part(pos.occ().count_ones())], &pos, persp)[..], "view {persp} at {}", pos.fen());
+                        assert!(got[..] == scratch(&net.parts[Network::part_of(&pos)], &pos, persp)[..], "view {persp} at {}", pos.fen());
                     }
                     checked += 1;
                 }
             }
         }
-        eprintln!("{checked} checks, {specials} castling/en passant/promotions, {mirrors} mirror changes, {buckets} bucket changes, {pairs} pawn-pair changes");
+        eprintln!("{checked} checks, {specials} castling/en passant/promotions, {mirrors} mirror changes, {buckets} bucket changes, {apart} in one network alone, {pairs} pawn-pair changes, {hands} changes of network, {back} by promotion");
         assert!(checked > 40_000 && specials > 1_000 && mirrors > 2_000 && buckets > 2_000, "{checked} {specials} {mirrors} {buckets}");
+        assert!(PARTS == 1 || INPUT_BUCKETS == 1 || apart > 300, "{apart}");
+        assert!((PARTS == 1 || hands > 200) && (!QUEENS_ASK || back > 50), "{hands} {back}");
         assert!(cfg!(not(pawn_pairs)) || pairs > 50_000, "{pairs}");
     }
 
@@ -854,6 +865,7 @@ mod tests {
     fn the_men_choose_the_output_layers() {
         crate::attacks::init();
         let mut net = random_network(0xB0C4);
+        net.parts.iter_mut().for_each(|p| p.maps = Maps::read(&[0; HEADER]));
         let mut board = crate::slow::Board { rights: 0, ..crate::slow::Board::of(&Position::startpos()) };
         let least = [2, 6, 10, 14, 18, 22, 26, 30];
         assert_eq!(OUTPUT_BUCKETS, least.len());

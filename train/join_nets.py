@@ -1,23 +1,30 @@
 #!/usr/bin/env python3
-"""Joins up to four networks of one shape into one file; the men on the board
-choose which of them answers (docs/netformat.md, header word 13).
+"""Joins networks of one shape into one file; the men on the board, and if
+wanted the queens, choose which of them answers (docs/netformat.md, "Who answers").
 
   train/join_nets.py OUT.nnue FEW.nnue 22 MANY.nnue [--scale 1 0.95] [--engine E --records FILE.bin]
-  train/join_nets.py OUT.nnue FEW.nnue 14 MID.nnue 26 MANY.nnue
+  train/join_nets.py OUT.nnue WITH.nnue 2-21q WITHOUT.nnue 2-21n MANY.nnue 22-32
 
-The number between two networks is the least men on the board for the second.
+A number between two networks is the least men on the board for the second. A
+span after each says which men it answers for, both ends included: q only with a
+queen on the board, no matter whose, n only without. Every board needs exactly
+one network. Each keeps its own king buckets and output layers (own_drawers.py).
+Spans, or a network with output layers of its own, make a file with tables.
 --scale multiplies what each of them says (its output scale, nothing else
 about it changes). With --engine, a build that bundles or loads such a file,
 the engine must give the trainer's integers on 300 positions of FILE.bin, as
-`train.py` asks of a single network, each those of its own network.
+`train.py` asks of a single network: as many for each network, half of them
+with the fewest or the most men it answers for.
 """
 import argparse
+import re
 import struct
 import sys
 from types import SimpleNamespace
 
 import numpy as np
 
+import own_drawers as OD
 import pawn_pairs as PP
 import threats as TH
 import train as T
@@ -30,7 +37,8 @@ def read(data):
     hidden, inputs, heads, k = word[1], word[2], word[3] & 0xFFFF, word[14] or word[1]
     n1 = word[3] >> 16 or 16
     ranks = 0 if not word[13] & T.PAWN_PAIRS else word[13] >> 9 & 7 or PP.ALL_RANKS
-    at = 64
+    front = OD.read_front(data)
+    at = front.size
 
     def take(kind, *shape):
         nonlocal at
@@ -47,32 +55,69 @@ def read(data):
     if ranks:
         p["pp_w"] = take("i1", PP.features_count(ranks), k)
     assert at == len(data), f"{len(data)} bytes, {at} expected"
-    return SimpleNamespace(hidden=hidden, king_buckets=list(data[20:52]), pawn_pairs=ranks), p
+    return SimpleNamespace(hidden=hidden, king_buckets=front.king, heads=front.heads, pawn_pairs=ranks), p
+
+
+def spans(args):
+    """(files, [(networks, least men, most men, queens)], borders or None) of the command line."""
+    files, between = args[::2], args[1::2]
+    if len(between) == len(files):
+        found = [re.fullmatch(r"(\d+)-(\d+)([qn]?)", s) for s in between]
+        if not all(found):
+            sys.exit("after each network the men it answers for, such as 2-21, 2-21q or 2-21n")
+        return files, [(len(files), int(m[1]), int(m[2]), " qn".index(m[3] or " ")) for m in found], None
+    borders = [int(x) for x in between]
+    if len(files) > 4 or borders != sorted(set(borders)) or not all(3 <= b <= 31 for b in borders):
+        sys.exit("networks and rising numbers of men (3 to 31) by turns, four networks at most")
+    return files, [(len(files), a, b - 1, 0) for a, b in zip([2, *borders], [*borders, OD.MEN])], borders
+
+
+def rows_for(rows, who, answers, count, rng):
+    """`count` records, as many for each network, half of them at the ends of its span."""
+    men = np.unpackbits(rows[:, :8], axis=1).sum(1)
+    code = np.stack((rows[:, 8:24] & 15, rows[:, 8:24] >> 4), 2).reshape(len(rows), 32)
+    queen = ((code % 6 == 4) & (np.arange(32) < men[:, None])).any(1).astype(int)
+    part = np.array(who)[queen, men]
+    out = []
+    for i, (_, least, most, _) in enumerate(answers):
+        own, n = rng.permutation(np.flatnonzero(part == i)), count // len(answers)
+        edge = own[np.isin(men[own], (least, most))][: n // 2]
+        out.append(np.concatenate((edge, own[~np.isin(own, edge)][: n - len(edge)])))
+    print("positions for each network:", *map(len, out))
+    take = np.concatenate(out)
+    return rows[take], part[take]
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("out")
-    ap.add_argument("nets", nargs="+", metavar="NET [MEN NET ...]")
+    ap.add_argument("nets", nargs="+", metavar="NET [MEN NET ...] or NET SPAN ...")
     ap.add_argument("--scale", type=float, nargs="+", metavar="F")
     ap.add_argument("--engine")
     ap.add_argument("--records", help="record file the 300 positions are drawn from")
     args = ap.parse_args()
-    files, borders = args.nets[::2], [int(x) for x in args.nets[1::2]]
-    if len(files) != len(borders) + 1 or len(files) > 4 or borders != sorted(set(borders)) or not all(3 <= b <= 31 for b in borders):
-        sys.exit("networks and rising numbers of men (3 to 31) by turns, four networks at most")
+    files, answers, borders = spans(args.nets)
+    who = OD.who_answers(answers)
     scales = args.scale or [1.0] * len(files)
     if len(scales) != len(files):
         sys.exit("--scale needs a number for each network")
     data = [bytearray(open(f, "rb").read()) for f in files]
-    shape = lambda b: (bytes(b[:52]), bytes(b[56:64]), len(b))
-    if any(shape(b) != shape(data[0]) for b in data) or any(data[0][58:60]):
+    fronts = [OD.read_front(b) for b in data]
+    # Word 13 without the tables' bit, and the size without the tables.
+    shape = lambda b, f: (bytes(b[:20]), struct.unpack("<2I", b[56:64])[0] & ~OD.HAS_TABLE, bytes(b[60:64]), len(b) - f.size)
+    if any(shape(b, f) != shape(data[0], fronts[0]) for b, f in zip(data, fronts)) or any(f.answers and f.answers[0] != 1 for f in fronts) \
+            or any(data[0][58:60]):
         sys.exit("the files are not single networks of one shape")
     for b, f in zip(data, scales):
         b[52:56] = struct.pack("<I", round(struct.unpack("<I", b[52:56])[0] * f))
     nets = [read(bytes(b)) for b in data]
-    word = struct.unpack("<I", data[0][56:60])[0]
-    data[0][56:60] = struct.pack("<I", word | sum(b << (16 + 5 * i) for i, b in enumerate(borders)))
+    if borders is not None and all(f.heads == OD.OLD_HEADS for f in fronts):
+        # As before there were tables: the borders in the first header.
+        data = [OD.front(b, f.king, f.heads) + b[f.size:] for b, f in zip(data, fronts)]
+        word = struct.unpack("<I", data[0][56:60])[0] | sum(b << (16 + 5 * i) for i, b in enumerate(borders))
+        data[0] = data[0][:56] + struct.pack("<I", word) + data[0][60:]
+    else:
+        data = [OD.front(b, f.king, f.heads, a) + b[f.size:] for b, f, a in zip(data, fronts, answers)]
     with open(args.out, "wb") as f:
         f.write(b"".join(data))
     print(f"wrote {args.out}, {sum(map(len, data)):,} bytes")
@@ -80,12 +125,12 @@ def main():
         if not args.records:
             sys.exit("--engine needs --records")
         rows = np.memmap(args.records, np.uint8, "r").reshape(-1, T.RECORD)
-        rows = np.array(rows[np.random.default_rng(1).choice(len(rows), 300, replace=False)])
-        part = lambda r: sum(int(np.unpackbits(r[:8]).sum()) >= b for b in borders)
+        rng = np.random.default_rng(1)
+        rows, part = rows_for(np.array(rows[np.sort(rng.choice(len(rows), min(len(rows), 300_000), replace=False))]), who, answers, 300, rng)
+        part = {bytes(r): i for r, i in zip(rows, part)}
         # `verify_against_engine` with the network the board chooses.
-        T.integer_eval = lambda net, p, r: T.integer_eval_sparse(*nets[part(r)], r)
+        T.integer_eval = lambda net, p, r: T.integer_eval_sparse(*nets[part[bytes(r)]], r)
         T.verify_against_engine(None, None, args.out, rows, args.engine)
-        print("positions for each network:", *np.bincount([part(r) for r in rows], minlength=len(nets)))
 
 
 if __name__ == "__main__":

@@ -465,6 +465,28 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+
+    // ----- Several facts at once (night four, FourPairs) -----
+    // Our count: 6.5 million decisions of the engine in 104 games against itself (0.4,
+    // 1 and 3 million nodes a move), each tried again at other depths in a copy of the
+    // process and judged two plies deeper. Combinations of two and three of 150 facts
+    // were looked for in one half of the first 48 games and read in the other half;
+    // the figures here are those of later games, which had no part in the choice.
+    // "Price": wrong answers for the nodes they save, 1 for what a ply more or less
+    // of an average late look at the same depth costs. A cut below 1 is a good one, a
+    // look above 1 too. "Without": the price where that fact alone does not hold
+    // (this one from the first 48 games).
+    //
+    // Up to nine plies from the leaves a lead of any size cuts if their move stood
+    // eighth or later in its list, our evaluation rises and nothing cheaper attacks a
+    // piece of ours: 0.46 +/- 0.05 (at any depth).
+    // (Without the first 6.4, without the second 0.7, without the third 0.6.)
+    // (Like idea: Incipit, Stockfish, Koivisto, RubiChess.)
+    f_c4_late_rising = 0, 0, 1;
+    // The same in the first six plies for replies to a move of the principal
+    // variation, now or before, where the evaluation has risen by more than 50:
+    // 0.23 +/- 0.09. (After other moves 1.2, rising by less 0.5, further from the root 1.0.)
+    f_c4_near_line = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

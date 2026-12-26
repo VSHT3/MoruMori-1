@@ -1976,13 +1976,26 @@ impl Worker {
                 // margin; they are only looked for where that decides.
                 let beats = |more: i32| eval - beta >= (margin + more).max(depth * 4);
                 let most = 2 * rfp_hung();
+                // Three facts that say it only together (`f_c4_*`): a lead too small
+                // elsewhere cuts. (With ten plies left and more no lead is enough by
+                // itself: a wrong cut there would be repeated in every iteration. And an
+                // evaluation that nothing is known to have risen from does not rise.)
+                let together = || {
+                    improving
+                        && depth <= 9
+                        && eval >= beta
+                        && [2, 4].iter().any(|back| self.stack[s - back].static_eval != NO_SCORE)
+                        && (f_c4_near_line() != 0 && ply <= 6 && previous.former_pv && trend > 50
+                            || f_c4_late_rising() != 0 && previous.number >= 8 && Danger::new(pos).threatened == 0)
+                };
                 // A lead that only the correction makes does not cut: the
                 // network itself must reach beta, or the hash table say so.
                 if (eval != static_eval || raw_eval >= beta)
                     && (beats(most.max(0))
                         || most != 0
                             && beats(most.min(0))
-                            && beats(rfp_hung() * Danger::new(pos).threatened.count_ones().min(2) as i32))
+                            && beats(rfp_hung() * Danger::new(pos).threatened.count_ones().min(2) as i32)
+                        || f_c4_late_rising() | f_c4_near_line() != 0 && together())
                 {
                     return beta + (eval - beta) * rfp_keep() / 100;
                 }

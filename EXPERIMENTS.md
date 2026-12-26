@@ -428,6 +428,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A council of our own networks as the teacher: the knowledge crosses, Elo does not follow | `experiment/council-teacher`, `--target-files` | inconclusive |
 | A teacher weighted on results of positions nobody chose (`council-unchosen`): sound label, stopped at its gate | `experiment/council-teacher` | rejected |
 | Twenty-four of our networks, weighted on games and on played-out leaves (`gl24`): the first label of our own that wins | `experiment/council-teacher` | open |
+| Labels made of our own networks: what each one was measured against | `experiment/council-teacher` | measured |
 | A label rich in results of our own games, in the full shape (`full3`): it loses |  | rejected |
 | The labeller's students with 8 and 16 king buckets, full size |  | adopted |
 | Deep-search labels (20,000 nodes) as a last stage on the release net | `--target-byte` | rejected |
@@ -6433,7 +6434,7 @@ Recipe, loss, schedule.
 - As a correction a network took over 0.49 of the label's step, as the whole
   target 0.71 (PuzzleMind). Hence his proposal to add the correction at 1.45
   times its size; not played when this was written.
-- Verdict: measured. `vqf` is the label for the next full run, as a correction of
+- Verdict: a measurement. `vqf` is the label for the next full run, as a correction of
   the ordinary target.
 - Code: `train/council/` on branch `experiment/council-teacher`.
 

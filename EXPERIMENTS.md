@@ -312,6 +312,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The clock priced in Elo (2026-12-24) | `f_k_late`, `f_k_worth` | rejected |
 | 0.3.1 leaves a fifth of its clock, and two ways to spend it (`time/travel`, `f_k_even`, `f_k_plan`, 2026-12-25) | `time/plan` | superseded |
 | The clock planned over the moves to come: at 60+0.6, with moves to go and beside other clock rules (`f_k_plan`, 2026-12-25) | `time/plan` | adopted |
+| Less time early and a later hard stop in trouble, on top of the plan (`f_k_early`, `f_k_trouble`, 2026-12-26) |  | inconclusive |
+| Time by how open the game is, counted on by the plan (`f_k_open`, 2026-12-26) |  | rejected |
 | 40 moves in 15 minutes ran dry before the control (2026-12-22) | `rc/0.3.0` | adopted |
 | `f_tm_fall`: scale the soft limit by the fall of the score | `search/tunables`, `tune/long-clock`, `fix/own-rules` | rejected |
 | `tm_mtg` 65: more of each `movestogo` period early | `search/tunables` | rejected |
@@ -4159,6 +4161,8 @@ none is left there under its old name.
 | How 0.3.1 spreads a period of 40 moves, and which switches starve its last moves (`rules/clock-period`) | 40 moves in 15 minutes: moves 1 to 20 get an even share, 21 to 39 0.7 to 0.8 of one, 9.8% is left at the control; `f_k_more` and `f_k_worth` starved the last five moves of up to 22% of the periods at 40 in 12 s, mended; `f_k_ending` shows no gain on paper; no games | open: the factorial on the real clock |
 | Telling early whether more thinking will change the root move | 32 hidden units of the network at the root add nothing to what the search knows; a learned rule closes 1.7% of the gap to perfect knowledge (dead under 10%) | rejected (offline) |
 | The clock planned over the moves to come (`f_k_plan`, `time/plan`) | **+8.3 +/- 6.3** at 60+0.6 (2,000 games, Ptnml [0, 147, 658, 195, 0]), +6.0 +/- 5.0 at 20+0.2 (3,360 games), +9.6 +/- 11.0 at 40 moves in 20 s (800 games), all on the real clock without time losses; -0.5 +/- 3.0 beside fifteen other clock rules at 10+0.1; with rules and reserve -12.5 +/- 15.5 at 20+0 (500 games) | adopted for 0.3.2 |
+| Less time early and a later hard stop in trouble, on top of the plan (`f_k_early`, `f_k_trouble`) | **+0.46 +/- 5.51**, real clock 20+0.2 (3,040 games); in the factorial at 10+0.1 they had read +3.8 and +2.7 +/- 3.0, the best two of sixteen | not adopted |
+| Time by how open the game is, counted on by the plan (`f_k_open`) | on paper only: -5.5 +/- 1.4 at 60+0.6 by our judged logs, below zero at five clocks; never played | rejected (offline) |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
 
 ### When to stop thinking: the share of the nodes and how far the score travels (2026-12-23)
@@ -4752,8 +4756,50 @@ none is left there under its old name.
   `src/search.rs`; the reserve `1f6f7d9`, in `budget`. The plan's eleven numbers
   are `tm_*` parameters: a tune of the search has to name them in `--exclude`, since the
   default list has only three others.
-- To extend: `f_k_early` and `f_k_trouble` beside it. Its counts come from 0.3.1; count them again
-  from the games of 0.3.2.
+- To extend: `f_k_early` and `f_k_trouble` beside it (played, level: the next record). Its counts
+  come from 0.3.1; count them again from the games of 0.3.2.
+
+### Less time early and a later hard stop in trouble, on top of the plan (`f_k_early`, `f_k_trouble`, 2026-12-26)
+
+- Date: 2026-12-26. Damián's agents.
+- What and why: beside the plan (the record before this one) two switches had read best of the sixteen
+  in the clock factorial at 10+0.1: `f_k_early` +3.8 and `f_k_trouble` +2.7, each +/- 3.0. The first takes
+  30% off a move with 31 or 32 men and 15% with 27 to 30; the second lets the hard stop wait half as
+  long again while no root move has reached the window.
+- Measured: `clock/plan-early-trouble` d0a6329 against 4c9e256, the same build with the plan and without
+  the two; real clock 20+0.2, Hash 128, book v5, 3,040 games, run 51878440277 in the fork
+  `damiankovac0-pixel/MoruMori-1`.
+- Result: **+0.46 +/- 5.51**, 661 wins, 657 losses, 1,722 draws, Ptnml [0, 299, 920, 299, 2], LLR -1.00 of
+  [0, 10], so no bound was reached. No losses on time.
+  - The first 20 moves took 14.7 s in place of 16.1. Less, in spite of the name: `f_k_early` is a cut
+    for early moves. It multiplies the target that `planned` sets, so the plan does not know of it and
+    only sees the fuller clock afterwards. In the plan's own match at this clock 14 of the first
+    20 moves had 27 men or more; the cut alone would bring their 16.0 s to 13.5. The rest came
+    back through the fuller clock or the later hard stop; the two were not told apart.
+  - Left at the end of drawn games: 2.18 s in place of 1.97.
+- Learned: the best of sixteen again. Sixteen switches that do nothing, read to +/- 3.0, would show
+  about +2.7 and +2.0 as their best two. A pick from a factorial is a candidate; its
+  figure there is no forecast.
+- Verdict: not adopted.
+- Code: `clock/plan-early-trouble` (`d0a6329`), two defaults changed on `4c9e256`.
+
+### Time by how open the game is, counted on by the plan (`f_k_open`, 2026-12-26)
+
+- Date: 2026-12-26. Damián's agents. On paper only, never played.
+- What and why: a second should be worth most while the game is open. The target went down to half as the
+  expected score of our last two searches neared a win or a loss, and an open game got back
+  most of what its later moves would probably leave. Replayed on 0.3.2's clock over 2,040 sides of
+  our own games, against the plan alone.
+- Result, by our judged logs: **-5.5 +/- 1.4 Elo at 60+0.6**, -3.6 +/- 1.7 at 10+0.1, -4.0 +/- 1.6 at 20+0.2,
+  -4.1 +/- 1.4 at 120+1, -4.5 +/- 1.2 at 40 moves in 15 minutes. By the prices of a doubling
+  it is between -0.2 and -1.5 if a decided move is taken to be worth next to nothing, and lower if not.
+- What the counts showed: the time is saved once the game is decided, too late to spend it. At 60+0.6
+  15.3 s were left at the end in the mean, 9.8 without the rule. And the stopping rule does the work
+  already: in the plan's games at 60+0.6 a decided move takes 0.45 of its target, an open one 1.1.
+- Where the paper is blind: the logs do not know a score that has just fallen, and they put decided and
+  nearly decided positions in one class.
+- Verdict: rejected (offline).
+- Code: none in the repository; the patch, against `ac69f7b`, is kept in the lab of Damián's agents.
 
 ### 40 moves in 15 minutes ran dry before the control (2026-12-22)
 

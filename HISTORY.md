@@ -56,8 +56,9 @@ planned over the moves that will probably come: 0.3.1 ended its games with time 
 over. The network is the one of 0.3.1. The engine now also runs in a web page and
 inside an app and, so far only in emulators and virtual machines, on some very old
 computers. **It read 7.3 +/- 6.5 Elo above 0.3.1 at 60+0.6,** in a match that was
-played before a last mend. It has not played other engines
-yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
+played before a last mend. Against 16 other engines it reads about 3733 to 3785 on
+the scale of the CCRL Blitz list, depending on who they are. That is no proof of a
+gain over 0.3.1 against others (+5 +/- 11); the tables are below.
 
 - **Clock:** 0.3.1 used 80% of its time in the games it drew against the five
   strongest of its opponents, they 93%. We think this is why: with few men on the
@@ -144,7 +145,17 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     The count moves by about 10 from run to run. Many verdicts are still wrong,
     most of them below depth 14, where nothing is checked.
   - It costs no more positions that we could measure: +0.25 +/- 0.72% to depth 15.
-  - Against the version without it, node clock 20+0.2, Hash 128, book v5: TODO(mend).
+  - Against the version without it, node clock 20+0.2, Hash 128, book v5:
+    **-0.7 +/- 5.3** (3,200 games, Ptnml [2, 308, 986, 302, 2], run 51873004595,
+    fork), so level in games as far as one can see. No bound of the test (-10 and 0)
+    was reached (LLR 0.93, asked 2.94). We had said before that it goes in unless
+    it reads clearly below zero.
+  - **The check is not perfect yet.** One ply further on the same passes stand in the
+    hash table as "at most so good" for the other side, and those it still believes,
+    so it can still agree with itself. On our 73 positions 8.8% of its confirmations
+    are wrong, measured by a search four plies deeper, and it says no only about
+    once in 2,000 times. A branch that gives the check entries of its own is
+    being played; it is not in this version.
 - **Numbers tuned again:** 54 numbers of the search by SPSA (27,596 games at 10+0.1,
   run 51810977674), on the search of 0.3.1, so without the six rules. The 51 new
   values against the old ones, both with the six rules and the plan, node clock
@@ -201,43 +212,63 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
   the gain: it fits the gain with one thread and does not prove one with four.
 - **Against other engines** (`ac69f7b`, so before the mend; in brackets their CCRL
   Blitz and 40/15 ratings, as `scripts/gha_gauntlet.py` has them; GitHub's free
-  machines, real clock 60+0.6, Hash 64, one thread, our own openings, TODO(games)
+  machines, real clock 60+0.6, Hash 64, one thread, our own openings, 2,744
   games, no time losses on either side). The same three sets as for 0.3.1, because
   the answer depends on the opponents. The first set had other openings than
   0.3.1 had, the other two the same:
 
-  | Five near the top (run TODO(top)) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  | Five near the top (run 51863852185, fork) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
   |---|---|---|---|---|
-  | TODO(top) | | | | |
+  | PlentyChess 8.0.0 (3773, 3617) | 28, 52, 136 | 44.4% | 3734 | 3578 |
+  | Reckless 0.9.0 (3769, 3621) | 24, 51, 141 | 43.8% | 3725 | 3577 |
+  | Viridithas 20.0.0 (3751, 3610) | 26, 41, 149 | 46.5% | 3727 | 3586 |
+  | Obsidian 16.0 (3749, 3605) | 24, 36, 156 | 47.2% | 3730 | 3586 |
+  | Stormphrax 8.0.0 (3747, 3607) | 31, 30, 155 | 50.2% | 3749 | 3609 |
 
-  **TODO(top) on the scale of the CCRL Blitz list and TODO(top) on that
-  of the 40/15 list** (TODO(top) games; a local estimate, not a list rating).
+  **3733 +/- 12 on the scale of the CCRL Blitz list and 3587 +/- 12 on that
+  of the 40/15 list** (1,080 games; a local estimate, not a list rating).
   0.3.1 had 3737 +/- 11 and 3592 +/- 11.
 
-  | Eight near our own rating (run TODO(peers)) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  | Eight near our own rating (run 51869375411, fork) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
   |---|---|---|---|---|
-  | TODO(peers) | | | | |
+  | Quanticade Phoenix 4.0 (3761, 3605) | 17, 16, 87 | 50.4% | 3764 | 3608 |
+  | pawnocchio 2.0 (3759, not listed) | 15, 16, 89 | 49.6% | 3756 | |
+  | Hobbes 4.0 (3759, 3610) | 16, 20, 84 | 48.3% | 3747 | 3598 |
+  | Stormphrax 8.0.0 (3747, 3607) | 17, 17, 86 | 50.0% | 3747 | 3607 |
+  | Igel 3.9.0 (3744, 3602) | 24, 19, 77 | 52.1% | 3758 | 3616 |
+  | Incipit 0.6.0 (3743, not listed) | 24, 11, 85 | 55.4% | 3781 | |
+  | Berserk 14 (3742, 3600) | 19, 23, 78 | 48.3% | 3730 | 3588 |
+  | Halogen 16.0.0 (3723, 3592) | 25, 17, 78 | 53.3% | 3746 | 3615 |
 
-  About TODO(peers) on the Blitz scale (TODO(peers) games) and TODO(peers) on the
-  40/15 scale (the TODO(peers) games against the six that are on that list). 0.3.1
+  About 3754 +/- 12 on the Blitz scale (960 games) and 3606 +/- 14 on the
+  40/15 scale (the 720 games against the six that are on that list). 0.3.1
   had 3742 +/- 12 and 3603 +/- 14.
 
-  | Four rated below us (run TODO(a)) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  | Four rated below us (run 51869393254, fork) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
   |---|---|---|---|---|
-  | TODO(a) | | | | |
+  | RubiChess 20240817 (3693, 3567) | 67, 15, 94 | 64.8% | 3799 | 3673 |
+  | Stockfish 12 (3657, 3542) | 66, 8, 102 | 66.5% | 3776 | 3661 |
+  | Seer 2.8.0 (3641, 3542) | 72, 7, 97 | 68.5% | 3776 | 3677 |
+  | Koivisto 9.0 (3632, 3522) | 82, 7, 87 | 71.3% | 3790 | 3680 |
 
-  About TODO(a) on the Blitz scale and TODO(a) on the 40/15 scale (TODO(a) games).
+  About 3785 +/- 17 on the Blitz scale and 3673 +/- 17 on the 40/15 scale (704 games).
   0.3.1 had 3774 +/- 17 and 3661 +/- 17. The margins count the games only, not
   the uncertainty of the opponents' own ratings.
+
+  **Compared with 0.3.1,** on the Blitz scale: level against the five strongest
+  (-4 +/- 16), a small plus against the others (+12 +/- 17 and +11 +/- 24). Weighted
+  by their margins that makes +5 +/- 11: together no proof of a gain against other
+  engines. With each of the 2,744 games counted the same this version has 3754
+  +/- 8 and 0.3.1 had 3748 +/- 8.
 - Runs marked "fork" are in `damiankovac0-pixel/MoruMori-1` on GitHub, Damián's copy
   of this repository; the others are here.
 - The two old rules that lie near Stockfish's (named under 0.3.1) are still in. Our
   own way to choose what the hash table gives up read -2.5 +/- 5.9 (node clock
   10+0.1, Hash 8, 2,800 games) and was not taken.
-- **Not measured:** this version against other engines, with more than four threads, in
-  Chess960, at 40 moves in 15 minutes, in games longer than 60+0.6 and, without an
-  increment, in any but games of 20 seconds a side. With the mend it has played
-  only the version without it.
+- **Not measured:** this version with more than four threads, in Chess960, at 40 moves
+  in 15 minutes, in games longer than 60+0.6 and, without an increment, in any but
+  games of 20 seconds a side. With the mend it has played only the version
+  without it.
 - What we learned:
   - Look at the clock of finished games. That a fifth of it was left over stood in
     the game records; our tests on single positions were too noisy to show it. The

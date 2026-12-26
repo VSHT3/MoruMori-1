@@ -194,7 +194,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What moves with the length of a search, and whether it hurts (2026-12-25) | `exp/long-drift-count`, `exp/fresh-tables`, `f_fresh` | measured |
 | Constants that were set to keep something, and whether they still do (2026-12-25) |  | measured |
 | A null-move cut checked only where a squeeze is possible (`rules/null-own`) | `rules/null-own-terms`, `rules/null-own-w`, `f_null_check` | open |
-| A null-move cut that confirmed itself (`fix/pass-confirms-itself`) | `rules/null-own`, `speed/four`, `rules/null-own-032` | open |
+| A null-move cut that confirmed itself (`fix/pass-confirms-itself`) | `rules/null-own`, `speed/four`, `fix/hash-honest`, `rules/null-own-032` | adopted |
 | The first candidate for 0.3.1 as a whole (2026-12-23) |  | inconclusive |
 | The finished 0.3.1 against 0.3.0 (2026-12-25) |  | adopted |
 | 0.3.2 before its last mend: against 0.3.1, against 0.2.9 and with four threads (2026-12-26) | `speed/four` | adopted |
@@ -1114,9 +1114,17 @@ marked *uncertain*.
 - So 0.3.2 without the mend judges these squeezes worse than 0.3.1 does, with it
   better. Below depth 14 nothing is checked and nothing gained (513 and 521 wrong of 803).
 - Its match: `a63e2f6` against `ac69f7b`, node clock 20+0.2, Hash 128, book v5, 1,600 pairs planned, bounds
-  [-10, 0], run 51873004595 in the fork `damiankovac0-pixel/MoruMori-1`: TODO(mend).
+  [-10, 0], run 51873004595 in the fork `damiankovac0-pixel/MoruMori-1`: **-0.7 +/- 5.3**,
+  3,200 games, Ptnml [2, 308, 986, 302, 2], LLR 0.93, no time losses.
+  Wins, losses, draws 665, 671, 1,864, at 0.998 +/- 0.001 of the speed. No bound was reached. The rule set before
+  it: in, unless it reads clearly below zero.
 - With the six exact steps of `speed/four` in as well the bench is the same, 1176235.
-- Verdict: open. A repair at no cost in nodes.
+- **Not perfect yet** (a count by another of Damián's agents, HashCheck): one ply further on the passes stand in the table as
+  upper bounds of the other side's nodes, and those are still believed. Of the check's confirmations 8.8% are
+  wrong in the 73 squeezes by a search four plies deeper with an empty table, 0.6% in the bench positions, and
+  it says no only once in 2,000 to 3,000 times. `fix/hash-honest` gives the confirming search entries of its
+  own; its match is not finished and it is not in 0.3.2.
+- Verdict: adopted for 0.3.2. A repair at no cost in nodes.
 - Code: `fix/pass-confirms-itself` on `ac69f7b`; the test is
   `a_pass_does_not_confirm_itself`.
 - To extend: `rules/null-own-032` replaces this check and errs in 292 of 1,314. If
@@ -1181,6 +1189,17 @@ marked *uncertain*.
 - **From version to version the sum fits:** 0.3.0 over 0.2.9 +64.5 +/- 9.7, 0.3.1 over 0.3.0 +32.8 +/- 6.3
   and this one +7.3 +/- 6.5 make +105 +/- 13, against the +100.9 +/- 14.7 measured directly.
 - With four threads the margin is wider than the gain: it fits what one thread shows and proves nothing.
+- **Against 16 other engines** (real clock 60+0.6, Hash 64, one thread, 2,744 games, no time losses on either
+  side; tables in `HISTORY.md`), on the scale of the CCRL Blitz list, a local estimate:
+
+  | Opponents | Games | 0.3.2 | 0.3.1 | Difference | Run |
+  |---|---|---|---|---|---|
+  | Five near the top, other openings than 0.3.1 had | 1,080 | 3733 +/- 12 | 3737 +/- 11 | -4 +/- 16 | 51863852185 |
+  | Eight near our own rating, the same openings | 960 | 3754 +/- 12 | 3742 +/- 12 | +12 +/- 17 | 51869375411 |
+  | Four rated below us, the same openings | 704 | 3785 +/- 17 | 3774 +/- 17 | +11 +/- 24 | 51869393254 |
+
+  Weighted by the margins +5 +/- 11: it fits the +7.3 against 0.3.1 and also nothing at all. A gain this
+  small cannot be shown against other engines with 2,744 games.
 - After these games came the mend of the null move ("A null-move cut that confirmed itself") and
   `speed/four`, which leaves the tree as it is. Neither is in the numbers.
 - Verdict: adopted; it is version 0.3.2 but for that mend and the speed.

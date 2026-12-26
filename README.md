@@ -35,19 +35,20 @@ over the moves that will probably come, and keeps a little back for a slow momen
 also has six new rules for which moves to look at and how far, and 51 of its numbers
 were tuned again in games against itself. The network is the same.
 
-0.3.2 has not played other engines yet, but 0.3.1 has: 2,744 games against 16
-engines from the CCRL lists, some of the strongest among them. The answer depends on
-who sits on the other side:
+Before that mend it also played 2,744 games against 16 engines from the CCRL lists,
+some of the strongest among them. The answer depends on who sits on the other side:
 
 | Opponents | Games | Won, drawn, lost | On the CCRL Blitz scale |
 |---|---|---|---|
-| Five near the top: PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax | 1,080 | 127, 763, 190 | about **3737** |
-| Eight about as strong as we are, such as Quanticade, Hobbes, Igel and Berserk | 960 | 144, 657, 159 | about **3742** |
-| Four a bit weaker: RubiChess, Stockfish 12, Seer, Koivisto | 704 | 278, 377, 49 | about **3774** |
+| Five near the top: PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax | 1,080 | 133, 737, 210 | about **3733** |
+| Eight about as strong as we are, such as Quanticade, Hobbes, Igel and Berserk | 960 | 157, 664, 139 | about **3754** |
+| Four a bit weaker: RubiChess, Stockfish 12, Seer, Koivisto | 704 | 287, 380, 37 | about **3785** |
 
-Each number can be off by 11 to 17 points. They are our own estimates: CCRL has
-tested neither version yet. On 24 December 2026 its 40/15 list had our version
-0.2.7 at 3527, give or take 35.
+Each number can be off by 12 to 17 points. 0.3.1 had 3737, 3742 and 3774 against the
+same engines. So 0.3.2 is level with it against the strongest five and a little better
+against the rest, which is not enough to prove a gain against other engines. These
+are our own estimates: CCRL has tested neither version yet. On 24 December 2026 its
+40/15 list had our version 0.2.7 at 3527, give or take 35.
 
 Before that, 0.3.1 was about 33 Elo stronger than 0.3.0, give or take 6 (2,040
 games, measured in a slightly different way). [HISTORY.md](HISTORY.md) says what each

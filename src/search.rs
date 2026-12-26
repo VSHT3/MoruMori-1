@@ -2049,7 +2049,10 @@ impl Worker {
                 && beta > -MATE_IN_MAX
             {
                 let r = nmp_base() + depth * nmp_slope() + ((eval - beta) * PLY / nmp_eval_div()).min(nmp_most()) + nmp_men() * men(pos) / 8;
-                let left = depth - r / PLY;
+                // (`f_w4_null_short`: with half a pawn to spare a look a ply shallower says the
+                // same in all but 1 to 4 of 10,000 cases.)
+                let short = f_w4_null_short() != 0 && static_eval >= beta + 50 && depth * PLY - r >= PLY;
+                let left = depth - r / PLY - short as i32;
                 let mut next = *pos;
                 next.make_null();
                 self.sh.tt.prefetch(next.table_key());
@@ -2069,7 +2072,11 @@ impl Worker {
                     if score >= MATE_IN_MAX {
                         score = beta;
                     }
-                    if depth < 14 || self.nmp_min_ply != 0 {
+                    // (`f_w4_no_confirm`: the search below says no in 1 of 5,000 cases. With
+                    // one piece left it is asked all the same: a zugzwang there would be
+                    // hidden in every iteration.)
+                    let last = || (pos.colors[pos.stm] & !(pos.pieces[PAWN] | pos.pieces[KING])).is_power_of_two();
+                    if depth < 14 || self.nmp_min_ply != 0 || f_w4_no_confirm() != 0 && !last() {
                         // As with ProbCut: true for the depth of the test, the
                         // pass counted as a move, not for the node's own.
                         // Told to the table part of the way up to that one.
@@ -2132,6 +2139,9 @@ impl Worker {
                     self.stack[s].number = 0;
                     let mut score = -self.qsearch(&next, -bar, -bar + 1, ply + 1);
                     let d = (depth - probcut_less()).max(0);
+                    // What quiescence says is confirmed 98 times in 100. By our count a look
+                    // of half the depth is as good a witness as one four plies short.
+                    let d = if f_w4_prob_short() != 0 { d.min((d / 2).max(1)) } else { d };
                     if score >= bar && d > 0 {
                         score = -self.search(&next, -bar, -bar + 1, d, ply + 1, false);
                     }
@@ -2159,6 +2169,34 @@ impl Worker {
             && depth >= calm_depth()
             && static_eval >= beta + calm_lead()
             && Danger::new(pos).threatened == 0
+        {
+            depth -= 1;
+        }
+        // Clearly above beta, with nothing hanging, another ply changes the answer of a
+        // node half as often as elsewhere, for the same nodes: so one less (by our
+        // count) with three or four left, with eight and more, and where the mark of an
+        // old principal variation has kept the rule above away.
+        if f_w4_calm_near() | f_w4_calm_far() | f_w4_calm_marked() != 0 && !pv_node && !in_check && !testing {
+            let lead = static_eval - beta;
+            let near = f_w4_calm_near() != 0 && !former_pv && (3..=4).contains(&depth) && lead >= 50;
+            let far = f_w4_calm_far() != 0 && !former_pv && depth >= 8 && lead >= 75;
+            let marked = f_w4_calm_marked() != 0 && former_pv && depth >= 5 && lead >= 50;
+            if (near || far || marked) && Danger::new(pos).threatened == 0 {
+                depth -= 1;
+            }
+        }
+        // In check where a cut is expected it comes in 97 of 100 cases, a ply less or not.
+        if f_w4_check_cut() != 0 && in_check && cut_node && !pv_node && !testing && depth >= 8 {
+            depth -= 1;
+        }
+        // A cut that is expected and that a search one to three plies shallower has
+        // found already is asked for again a ply less deep: later, not never.
+        if f_w4_cut_again() != 0
+            && cut_node
+            && !pv_node
+            && !testing
+            && depth >= 8
+            && entry.is_some_and(|e| e.bound == BOUND_LOWER && e.score >= beta && (1..=3).contains(&(depth - e.depth)))
         {
             depth -= 1;
         }
@@ -2197,8 +2235,11 @@ impl Worker {
                 gap = short;
                 let slack = if pv_node { se_pv() } else { 0 } - se_doubt() * doubt / 64;
                 let ramp = |at: i32| ((short - slack) * PLY / (at + 1)).clamp(0, PLY);
-                extension = PLY;
-                if self.stack[s].extended < se_most() {
+                // Where the evaluation stands clearly above beta the node ends there in 97
+                // of 100 cases, however alone the hash move stands: no depth for that.
+                let sure = f_w4_sure_alone() != 0 && cut_node && !former_pv && !in_check && static_eval >= beta + 50;
+                extension = if sure { 0 } else { PLY };
+                if !sure && self.stack[s].extended < se_most() {
                     extension += ramp(se_second()) + ramp(se_third());
                 }
             } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
@@ -2385,7 +2426,10 @@ impl Worker {
                     if at.danger.threatened >> mv.from() & 1 != 0 {
                         loss += see_hung();
                     }
-                    if near && !pos.see_ge(mv, -loss) {
+                    // (Onto a square that nothing attacks nothing is lost: 99.7 times
+                    // in 100, the rest are lines that the piece itself had shut.)
+                    let free = f_w4_empty_square() != 0 && at.danger.by_any >> mv.to() & 1 == 0;
+                    if near && !free && !pos.see_ge(mv, -loss) {
                         continue;
                     }
                 } else {

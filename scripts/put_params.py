@@ -4,6 +4,7 @@
   scripts/gha_spsa.py combine RUN_ID > a.txt
   scripts/put_params.py a.txt            check, and show what would change
   scripts/put_params.py a.txt --write    and write it
+  scripts/put_params.py a.txt --several [--write]    as values for more than one thread, one thread unchanged
 
 Reads the table `gha_spsa.py combine` prints (the mean column, rounded), or
 any text holding `name=value`. The branch may differ from the one that was
@@ -28,7 +29,8 @@ def read(text):
 
 
 def main():
-    args = [a for a in sys.argv[1:] if a != "--write"]
+    several = "--several" in sys.argv
+    args = [a for a in sys.argv[1:] if a not in ("--write", "--several")]
     if len(args) != 1:
         sys.exit(__doc__)
     tuned = read(Path(args[0]).read_text())
@@ -70,7 +72,10 @@ def main():
     print(f"{len(tuned)} read, {len(changed)} change")
     if "--write" in sys.argv:
         for k, v in changed.items():
-            source, n = re.subn(rf"(\n    {k} = )-?\d+,", rf"\g<1>{v},", source)
+            if several:
+                source, n = re.subn(rf"(\n    {k} = [^;=]*?)(?: => -?\d+)?;", rf"\g<1> => {v};", source)
+            else:
+                source, n = re.subn(rf"(\n    {k} = )-?\d+,", rf"\g<1>{v},", source)
             assert n == 1, k
         PARAMS.write_text(source)
         print(f"wrote {PARAMS}")

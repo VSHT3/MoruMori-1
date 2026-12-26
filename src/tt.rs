@@ -3,6 +3,7 @@
 //! beside `data`, so a torn write simply fails verification.
 
 use crate::machine::Crew;
+use crate::params::tt_keep;
 use crate::types::*;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
@@ -452,7 +453,7 @@ impl TT {
                 }
                 // Keep a deeper result for the same position from this search,
                 // but still remember the newer best move.
-                if bound != BOUND_EXACT && old_age == age && depth + 4 + 2 * pv as i32 <= old.depth
+                if bound != BOUND_EXACT && old_age == age && depth + tt_keep() + 2 * pv as i32 <= old.depth
                 {
                     if mv != old.mv {
                         let patched = (data & !0xFFFF) | mv.0 as u64;

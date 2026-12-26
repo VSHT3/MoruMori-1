@@ -9,9 +9,23 @@
 //! worth a few Elo, about a twentieth of the sensible range. Ranges are wide
 //! on purpose: the tuner clips at them. Entries without a step, like the
 //! `f_*` switches, are not tuned.
+//!
+//! `name = default, min, max, step => other;` gives the constant another value
+//! while more than one thread searches. One thread then plays exactly as
+//! without it. In a tune build the other value is the option `<name>_several`.
 
 #[cfg(feature = "tune")]
-use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use std::sync::atomic::AtomicI32;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+static SEVERAL: AtomicBool = AtomicBool::new(false);
+
+/// Say whether more than one thread is going to search. The reduction table
+/// has to be made again after a change, which is the answer. No search may be
+/// running.
+pub fn set_several(several: bool) -> bool {
+    SEVERAL.swap(several, Relaxed) != several
+}
 
 #[cfg(feature = "tune")]
 pub struct Param {
@@ -24,16 +38,23 @@ pub struct Param {
 }
 
 macro_rules! params {
-    ($($name:ident = $default:expr, $min:expr, $max:expr $(, $step:expr)?;)*) => {
+    ($($name:ident = $default:expr, $min:expr, $max:expr $(, $step:expr $(=> $other:expr)?)?;)*) => {
         $(
             #[cfg(not(feature = "tune"))]
             #[inline(always)]
             pub fn $name() -> i32 {
+                $($(if SEVERAL.load(Relaxed) {
+                    return $other;
+                })?)?
                 $default
             }
             #[cfg(feature = "tune")]
             #[inline(always)]
             pub fn $name() -> i32 {
+                $($(if SEVERAL.load(Relaxed) {
+                    const _: i32 = $other;
+                    return several::$name.load(Relaxed);
+                })?)?
                 store::$name.load(Relaxed)
             }
         )*
@@ -46,8 +67,23 @@ macro_rules! params {
         }
 
         #[cfg(feature = "tune")]
+        #[allow(non_upper_case_globals, unused_imports)]
+        mod several {
+            use std::sync::atomic::AtomicI32;
+            $($($(pub static $name: AtomicI32 = AtomicI32::new($other);)?)?)*
+        }
+
+        #[cfg(feature = "tune")]
         pub static LIST: &[Param] = &[
             $(Param { name: stringify!($name), value: &store::$name, default: $default, min: $min, max: $max, step: 0.0 $(+ $step)? },)*
+            $($($(Param {
+                name: concat!(stringify!($name), "_several"),
+                value: &several::$name,
+                default: $other,
+                min: $min,
+                max: $max,
+                step: $step,
+            },)?)?)*
         ];
     };
 }
@@ -467,6 +503,19 @@ params! {
     // With moves to go: percent of what the later moves will leave of their
     // targets that this one may ask for.
     tm_ahead = 50, 0, 100, 5.0;
+
+    // Several threads. Least depth at which the first thread borrows a ply: it
+    // takes a helper's result that lacks one for its own, for searching on
+    // confirms it in 98 of 100 deep nodes. What rests on such a result goes into
+    // the hash table a ply less deep, as it was tested, so that the threads
+    // cannot talk each other into a depth that none has searched. (Like idea:
+    // Coda, Cinder, Ethereal.)
+    lend_from = 8, 4, 40, 1.0;
+    // Effort spared to every move of the helpers: below zero they search wider.
+    help_effort = 0, -2048, 2048, 90.0;
+    // The hash table keeps a result of this search that is deeper than the new one
+    // of the same position by so many plies.
+    tt_keep = 4, 1, 16, 0.6;
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;

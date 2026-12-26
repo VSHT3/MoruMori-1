@@ -768,11 +768,13 @@ params! {
     // opponent then has. At the same evaluation such moves beat alpha far less often: from
     // alpha to 60 above it in 18% where no piece hangs after them, in 2% where one does.
     // Asked from 60 below alpha up; all of those get back the mean, 12.
+    // (Like idea: Incipit, Coda, Triumviratus, Hobbes.)
     f_g4_after = 0, 0, 1;
     // The same for late captures, most of which are taken back: the bare evaluation stands
     // between the two takes and gives them depth for it. Of 9,200 that it puts above
     // alpha - 60 and the right count more than 100 below alpha 0.7% beat it. All captures
     // get back the mean, 112.
+    // (Like idea: Incipit, Coda, Hobbes, Clover.)
     f_g4_after_capture = 0, 0, 1;
     // A ply less for a late quiet move where a piece could be won at once: the takes came
     // before it and were not enough. A ply more mends a fifth of what it does at other late
@@ -793,20 +795,25 @@ params! {
     // Reverse futility with 4 to 8 plies left, where a cut is expected: a lead that reaches
     // the margin only with the prize cuts too. Of 5,979 such cuts 0.7% are wrong, of the
     // nodes left under the margin with nothing to win 3.3%.
+    // (Like idea: Pawnocchio, Koivisto.)
     f_g4_lead = 0, 0, 1;
     // No null move where the opponent then wins a piece worth 150 more than the lead: it
     // cut in 58 of 2,229. His capture is the threat, as if the null move had shown it.
+    // (Like idea: Berserk, Clover, RubiChess, Koivisto, Coda.)
     f_g4_null_known = 0, 0, 1;
     // An exchange begun by a man that uncovers a check: only the king may take back. One
     // in 750 of the quiets left out for what they lose, but 22% of them beat alpha: one in
     // twenty of the good moves among them.
+    // (Like idea: Stockfish.)
     f_g4_uncover = 0, 0, 1;
     // A move that loses its man on the square is not left out if whoever takes it leaves us
     // an exchange elsewhere that makes up for it: he had two duties, or a line opens. 7% of
     // the quiets and 3% of the captures left out, and half and two thirds of the good ones.
+    // (Like idea: Stockfish.)
     f_g4_amends = 0, 0, 1;
     // The same for a losing capture in quiescence, up to 50 below alpha: 56 right answers
     // for a thousand nodes, other losing captures 17, equal trades 87.
+    // (Like idea: Stockfish.)
     f_g4_qs_amends = 0, 0, 1;
 
     // ----- The fourth round: ten plies left and more (LongAuthor) -----

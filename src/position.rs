@@ -1280,7 +1280,8 @@ impl Position {
     }
 
     /// What the plain capture on `to` by our man on `from` is worth: the most
-    /// that `see_ge` grants it.
+    /// that `see_ge` grants it. (Like idea: Stockfish, Koivisto, Triumviratus. If a rule
+    /// that asks this is kept, it is written anew first.)
     fn exchange_worth(&self, from: usize, to: usize) -> i32 {
         let ring = self.attackers_to(to, 0);
         let steps = self.pieces[PAWN] | self.pieces[KNIGHT] | self.pieces[KING];

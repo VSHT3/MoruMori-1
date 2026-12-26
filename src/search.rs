@@ -19,9 +19,11 @@ use crate::attacks::{
 };
 use crate::eval;
 use crate::machine::Crew;
+use crate::menace::{ANSWERS, LEAVES, Menace};
 use crate::nnue::{self, Accumulators, Nearby, Network};
 use crate::params::*;
 use crate::position::{Position, SEE_VALUE};
+use crate::tide::{Counts, UNIT};
 use crate::tt::*;
 use crate::types::*;
 use std::mem::MaybeUninit;
@@ -488,6 +490,8 @@ pub struct Worker {
     root_depth: i32,
     /// What a draw is worth to the side to move at the root.
     draw: i32,
+    /// What this game's searches counted of their own decisions.
+    counts: Counts,
     /// Iterations in a row that ended with the same best move.
     settled: i32,
     nmp_min_ply: usize,
@@ -516,6 +520,10 @@ pub struct Worker {
     /// Quiescence has already tried a quiet check on the path to this node:
     /// one is all it gets.
     check_spent: bool,
+    /// The ply at which the search last handed over to quiescence, and whether
+    /// it expected a cut there.
+    entered: usize,
+    hoped: bool,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -734,6 +742,9 @@ struct Lookup {
     /// Row of the table for the first plies, if this node is among them.
     low: Option<usize>,
 }
+
+/// Not asked yet.
+const NO_DEED: u8 = u8::MAX;
 
 const ST_HASH: u8 = 0;
 const ST_GEN_NOISY: u8 = 1;
@@ -1189,6 +1200,7 @@ impl Worker {
             seldepth: 0,
             root_depth: 0,
             draw: 0,
+            counts: Counts::new(),
             settled: 0,
             nmp_min_ply: 0,
             root_best: Move::NONE,
@@ -1205,6 +1217,8 @@ impl Worker {
             stopped: false,
             node_time: 0,
             check_spent: false,
+            entered: usize::MAX,
+            hoped: false,
         }
     }
 
@@ -1215,6 +1229,7 @@ impl Worker {
         self.hist.capt.fill(0);
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
+        self.counts = Counts::new();
         self.plan = [[0; 64]; 2];
     }
 
@@ -1550,6 +1565,43 @@ impl Worker {
         self.quiet_check(pos, ply)
     }
 
+    /// The quiet moves that the first node of quiescence may try behind its
+    /// captures: the best by the order of the search among those that lose
+    /// nothing in the exchange. `gap` says how far the evaluation lies below
+    /// alpha.
+    #[inline(never)]
+    fn quiet_tries(&self, pos: &Position, ply: usize, gap: i32) -> [Move; 2] {
+        let mut best = [Move::NONE; 2];
+        let two = self.hoped;
+        if gap > 30 || !two {
+            return best;
+        }
+        let at = self.lookup(pos, ply);
+        let mut most = [i32::MIN; 2];
+        let mut list = MoveList::new();
+        pos.gen_moves(&mut list, false, true);
+        for &mv in list.as_slice() {
+            let (from, to) = (mv.from(), mv.to());
+            let pt = type_of(pos.piece_on(from));
+            let said = self.quiet_history(pos, mv, &at)
+                + at.danger.stake(pt, from, to) * order_threat() / 32
+                + order_check() * at.danger.gives_check(pt, to) as i32
+                + order_attack() * at.danger.attacks_dearer(pt, to) as i32;
+            if said <= most[1] || !pos.see_ge(mv, 0) || !pos.is_legal(mv) {
+                continue;
+            }
+            (best[1], most[1]) = (mv, said);
+            if said > most[0] {
+                best.swap(0, 1);
+                most.swap(0, 1);
+            }
+        }
+        if !two {
+            best[1] = Move::NONE;
+        }
+        best
+    }
+
     /// The direct check by a piece, not onto a square a pawn attacks, that has
     /// done best after the last two moves.
     fn quiet_check(&self, pos: &Position, ply: usize) -> Option<Move> {
@@ -1580,6 +1632,16 @@ impl Worker {
             }
         }
         best
+    }
+
+    /// Quiescence at depth 0 of the search, with a note of where it began.
+    #[inline(always)]
+    fn hand_over(&mut self, pos: &Position, alpha: i32, beta: i32, ply: usize, cut_node: bool) -> i32 {
+        let before = (self.entered, self.hoped);
+        (self.entered, self.hoped) = (ply, cut_node);
+        let score = self.qsearch(pos, alpha, beta, ply);
+        (self.entered, self.hoped) = before;
+        score
     }
 
     fn qsearch(&mut self, pos: &Position, mut alpha: i32, beta: i32, ply: usize) -> i32 {
@@ -1675,14 +1737,35 @@ impl Worker {
         let mut best_move = Move::NONE;
         let mut tried = 0;
         let futility = static_eval + qs_fut() + qs_doubt() * (doubt - DOUBT) / 64 + qs_men() * men(pos) / 8;
+
+        // The quiets that quiescence's first node adds, once they are asked for, and
+        // those that were tried here before them.
+        let tries_quiets = !in_check && !pv_node && self.entered == ply;
+        let own_gap = if tries_quiets { alpha - self.stack[ply + SS].static_eval } else { 0 };
+        let mut tries: Option<[Move; 2]> = None;
+        let mut before = [Move::NONE; 4];
+        let mut ours = Move::NONE;
         self.keys.push(pos.hash);
-        while let Some(mv) =
-            picker.next(pos, self, at.as_ref()).or_else(|| self.late_check(pos, ply, futility > alpha, &mut asked))
+        while let Some(mv) = picker
+            .next(pos, self, at.as_ref())
+            .or_else(|| self.late_check(pos, ply, futility > alpha, &mut asked))
+            .or_else(|| {
+                if !tries_quiets {
+                    return None;
+                }
+                let tries = tries.get_or_insert_with(|| self.quiet_tries(pos, ply, own_gap));
+                let next = tries.iter_mut().find(|m| !m.is_none() && !before.contains(m))?;
+                ours = std::mem::replace(next, Move::NONE);
+                Some(ours)
+            })
         {
             if !pos.is_legal(mv) {
                 continue;
             }
-            if best > -MATE_IN_MAX {
+            if tries_quiets && !mv.is_noisy() {
+                before[(tried as usize) & 3] = mv;
+            }
+            if best > -MATE_IN_MAX && (ours.is_none() || mv != ours) {
                 if in_check {
                     // One sound evasion found: quiet alternatives rarely
                     // matter. But at the end of the main line, whose score the
@@ -1789,7 +1872,7 @@ impl Worker {
         cut_node: bool,
     ) -> i32 {
         if depth <= 0 {
-            return self.qsearch(pos, alpha, beta, ply);
+            return self.hand_over(pos, alpha, beta, ply, cut_node);
         }
         self.pv_len[ply] = 0;
         self.nodes += 1;
@@ -1974,7 +2057,12 @@ impl Worker {
                     - rfp_place() * place(previous.number) / 8;
                 // Up to two pieces of ours under attack by cheaper ones move the
                 // margin; they are only looked for where that decides.
-                let beats = |more: i32| eval - beta >= (margin + more).max(depth * 4);
+                let beats = |more: i32| {
+                    let least = (margin + more).max(depth * 4);
+                    // (More where results have lain far from evaluations in this game.)
+                    let least = least * self.counts.unit / UNIT;
+                    eval - beta >= least
+                };
                 let most = 2 * rfp_hung();
                 // A lead that only the correction makes does not cut: the
                 // network itself must reach beta, or the hash table say so.
@@ -2208,6 +2296,8 @@ impl Worker {
         let mut costs = [const { MaybeUninit::<u64>::uninit() }; 64];
         let mut cut_cost = 0;
         let (mut n_quiets, mut n_noisies) = (0, 0);
+        // Late quiets in a row after which the evaluation lay far below alpha.
+        let mut sunk = 0;
         let tt_noisy = tt_move.is_noisy();
         let alpha_before = alpha;
         // Quiets after this many moves are left out.
@@ -2220,18 +2310,50 @@ impl Worker {
         // (Quanticade and Reckless have this idea too.)
         let few = few * lmp_few() / 128;
         let few = few * (128 + lmp_trend() * slope / 128) / 128;
+        let few = {
+            let room = self.counts.room[pos.stm];
+            let unit = UNIT;
+            ((few * room + unit / 2) / unit).max(1)
+        };
         // What an exchange may lose, by how far the evaluation is below alpha.
         let behind = if in_check { 0 } else { (alpha - static_eval).clamp(-256, 256) };
         let risk = 128 + see_behind() * behind / 256;
         let prunable = !root && pos.has_non_pawn_material(pos.stm);
+        // What a quiet may hope for beside that, by whether the table knows the node.
+        let acquainted = if !pv_node && entry.is_some_and(|e| e.bound != BOUND_NONE && e.depth > 0) { -60 } else { 0 };
+
+        let mut asked = 0;
 
         self.keys.push(pos.hash);
+        // Pieces that hang here, built when the first quiet move asks.
+        let mut menace: Option<Menace> = None;
+        let ask_deed = |menace: &mut Option<Menace>, mv: Move| {
+            let danger = &at.danger;
+            let menace = menace.get_or_insert_with(|| Menace::new(pos, danger.by_any, danger.threatened));
+            let (pt, to) = (type_of(pos.piece_on(mv.from())), mv.to());
+            // Most quiets touch none of it.
+            if menace.is_far(pt, mv, danger.by_any) {
+                return 0;
+            }
+            menace.deed(
+                pos,
+                pt,
+                mv,
+                danger.by_any,
+                danger.cheaper[pt] >> to & 1 != 0,
+                danger.attacks_dearer(pt, to),
+                danger.gives_check(pt, to),
+            )
+        };
         while let Some(mv) = picker.next(pos, self, Some(at)) {
             if mv == excluded || !pos.is_legal(mv) || partial && self.barred.contains(&mv) {
                 continue;
             }
             seen += 1;
             let quiet = !mv.is_noisy();
+            if !quiet {
+                seen -= std::mem::take(&mut asked);
+            }
             // The first moves of a main-line node are never left out:
             // they are the first rivals of the line.
             let prunable = prunable && !(pv_node && seen as i32 <= lmp_rivals());
@@ -2254,11 +2376,26 @@ impl Worker {
                 0
             };
             let few = few + (few * unseen / promise_unit()).min(few * promise_most());
-            if quiet && count > few && !praised && prunable && best_score > -MATE_IN_MAX {
+
+            let mut known_deed = NO_DEED;
+            if quiet && (count > few && !praised) && prunable && best_score > -MATE_IN_MAX {
                 picker.skip_quiets = true;
                 continue;
             }
             let pt = type_of(pos.piece_on(mv.from()));
+            // Four late quiets in a row left the evaluation 128 below alpha. By our
+            // counts the next one then beats alpha in 1 to 3 of 1,000 cases.
+            if sunk >= 4
+                && quiet
+                && prunable
+                && best_score > -MATE_IN_MAX
+                && !at.danger.gives_check(pt, mv.to())
+                && !at.danger.attacks_dearer(pt, mv.to())
+                && at.danger.stake(pt, mv.from(), mv.to()) <= 0
+            {
+                asked += 1;
+                continue;
+            }
 
             // ----- The facts of the move -----
             let mut own = spare(quiet, depth, seen);
@@ -2303,7 +2440,8 @@ impl Worker {
                     if !in_check && !checks && near && alpha < MATE_IN_MAX {
                         let hope = static_eval + fut_base() + fut_mult() * reach / PLY + fut_doubt() * doubt / 64
                             + fut_trend() * slope / 128
-                            + fut_men() * men(pos) / 8;
+                            + fut_men() * men(pos) / 8
+                            + acquainted;
                         if hope <= alpha {
                             // The moves still to come have less history,
                             // unless this one was put before them for
@@ -2330,6 +2468,14 @@ impl Worker {
                     if near && !pos.see_ge(mv, -loss) {
                         continue;
                     }
+                    // It leaves a piece hanging for nothing: near the leaves such
+                    // a move is searched in vain.
+                    if !in_check && reach <= 4 * PLY {
+                        known_deed = if known_deed == NO_DEED { ask_deed(&mut menace, mv) } else { known_deed };
+                        if known_deed & LEAVES != 0 {
+                            continue;
+                        }
+                    }
                 } else {
                     // A capture that cannot come near alpha even if it wins the piece.
                     if !in_check && !checks && near && !mv.is_promo() && alpha < MATE_IN_MAX {
@@ -2342,6 +2488,13 @@ impl Worker {
                         continue;
                     }
                 }
+            }
+
+            // What a quiet move does about the threats of either side. (Not asked of
+            // the first move: most nodes end there.)
+            let mut deed = 0;
+            if quiet && seen > 1 && !in_check {
+                deed = if known_deed == NO_DEED { ask_deed(&mut menace, mv) } else { known_deed };
             }
 
             // The hash entry of the next move arrives while this one is searched.
@@ -2376,6 +2529,9 @@ impl Worker {
                     if alpha.abs() < MATE_IN_MAX {
                         stands = after;
                         spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
+                    }
+                    if quiet && !pv_node && !testing && depth <= 8 && stands != -INF {
+                        sunk = if stands <= alpha - 128 { sunk + 1 } else { 0 };
                     }
                     if let Some(e) = child {
                         if e.bound & BOUND_UPPER != 0 && -e.score > alpha {
@@ -2412,6 +2568,10 @@ impl Worker {
                         spared += eff_unseen();
                     }
                 }
+                if deed & ANSWERS != 0 {
+                    spared -= PLY / 2;
+                }
+
                 let two = self.stack[s - 2];
                 // The second quiet step of a plan whose first step was a late
                 // move too, and the evaluation rises: two reductions in a
@@ -2432,6 +2592,13 @@ impl Worker {
                 if spared > 0 {
                     let kept = eff_pv_share() * pv_node as i32 + eff_ttpv_share() * (former_pv && !pv_node) as i32;
                     spared -= spared * kept / 128;
+                }
+                if quiet && !root {
+                    // Their move stood fourth or later, no answer to it is known yet,
+                    // and the histories praise this one.
+                    if previous.number >= 4 && hist > 6000 && tt_move.is_none() && !testing {
+                        spared -= PLY;
+                    }
                 }
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
                     + eff_pv_after() * pv_node as i32
@@ -2486,6 +2653,18 @@ impl Worker {
             }
             if root {
                 self.root_nodes[mv.from_to()] += self.nodes - nodes_before;
+            }
+
+            // The second half of the count that ends the quiets (`Counts::note_late`).
+            if quiet
+                && prunable
+                && depth <= 6
+                && !pv_node
+                && !testing
+                && seen > 1
+                && (few / 2 + 1..=few).contains(&count)
+            {
+                self.counts.note_late(pos.stm, score > alpha);
             }
 
             if score > best_score {
@@ -2550,6 +2729,13 @@ impl Worker {
         // its size suggests: pull it towards beta.
         if best_score >= beta && best_score.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
             best_score = (best_score * depth * 128 + beta * beta_weight()) / (depth * 128 + beta_weight());
+        }
+
+        // How far the result lies from the evaluation, where it says anything.
+        if !testing && !in_check && best_score.abs() < MATE_IN_MAX && !best_move.is_noisy() {
+            let off = best_score - own_eval;
+            let tells = if best_score >= beta { off > 0 } else { off < 0 || pv_node };
+            self.counts.note_result(if tells { off.abs() } else { 0 });
         }
 
         // ----- What the tables learn from it -----

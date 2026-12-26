@@ -472,6 +472,38 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+    // ----- What scales with the nodes of a search (DeepSearch) -----
+    // Off at 0. Counted on our own positions with 20,000 to 8 million nodes a move, the
+    // tables warm from the moves before.
+    //
+    // The next iteration goes two plies deeper where the last ply cost less than 0.4 times
+    // the nodes before it. A further ply multiplies them by 1.67 at 20,000 nodes, 1.58 at
+    // 100,000, 1.39 at 500,000 and 1.28 at 8 million, so in long searches most of an
+    // iteration is the one before once more. Nodes to the same depth x0.80 [0.68, 0.94]
+    // at 3 million; at 20,000 nodes it hardly acts.
+    f_d5_stride = 0, 0, 1;
+    // The history of captures is read against its running mean: it only climbs (mean of
+    // the readings 4,164, 5,365, 6,211, 6,378 at 20,000, 100,000, 500,000, 2 million nodes),
+    // and with it captures get more depth and are left out less.
+    f_d5_capture_level = 0, 0, 1;
+    // The margin by which the other moves have to fall short of the hash move stops
+    // growing at depth 12: their scores move by 7 to 8 centipawns a ply at every depth from
+    // 9 on, while the margin doubles.
+    f_d5_bar = 0, 0, 1;
+    // From depth 8 on a node whose table score, from at most four plies less, lies within
+    // 5 of the window is treated like one of a former main line. Those marks thin out:
+    // with 10 to 12 plies left 31, 26, 16 and 10% of the nodes have one.
+    f_d5_contested = 0, 0, 1;
+    // From depth 7 on a second look is not a ply shallower because the first beat the best
+    // score by little. It is then wrong in 21 to 25% of 2,141 cases (a search four plies
+    // deeper says), and the missing ply changes 411 more answers rightly than wrongly for a
+    // million nodes with 10 to 12 plies left, 203 with 13 to 15 (a ply more for first moves:
+    // 152 and 82). With 4 to 6 left it is worth nothing.
+    f_d5_second = 0, 0, 1;
+    // Idle lines keep the depth of their late piece moves (`eff_idle`) with sixteen men or fewer; from
+    // twenty on nothing changes. With few men it strikes 5.8% of the late quiet moves, with more than 25
+    // men 0.6%. From endings at 60,000 nodes a move +2.1 +/- 2.3 Elo (EXPERIMENTS.md).
+    f_z_idle = 0, 0, 1;
     // ----- Third round: the last three plies and quiescence (`f_l3_*`) -----
     // Counts: 37,000 verdicts with 0 to 3 plies left, from 51 of our own games at
     // 300,000 nodes a move, asked again of a search to depth 8 or more. "Wrong" is

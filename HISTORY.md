@@ -153,7 +153,7 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     0.3.1, in the match against it.
 - Network: `pp1024g8es`, as in 0.3.1, trained on 7.17B positions of our own games.
   SHA-256 9f4cb4a0adeda415e49b47befc9d7f0fb01f2170e037045cbdb14af90ef68d40.
-- Bench 1170925.
+- Bench 1176235 (1170925 before the mend).
 - Against 0.3.1 on the clock: **+7.3 +/- 6.5 Elo** (451 wins, 409
   losses, 1140 draws; 2000 games at 60+0.6, real clock, Hash 256, book
   v5, run 51854099725, fork), Ptnml [1, 157, 641, 201, 0], no time losses. All games

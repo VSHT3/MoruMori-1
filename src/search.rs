@@ -1841,7 +1841,10 @@ impl Worker {
         }
         let former_pv = self.stack[s].former_pv;
         if let Some(e) = entry {
-            if !pv_node && e.depth >= depth && pos.halfmove < 90 && e.settles(alpha, beta) {
+            // Where passing is forbidden, a null-move cut is being confirmed. A
+            // lower bound may be what a pass left there, and proves nothing.
+            let proof = ply >= self.nmp_min_ply || e.bound != BOUND_LOWER;
+            if !pv_node && e.depth >= depth && pos.halfmove < 90 && proof && e.settles(alpha, beta) {
                 // The opponent's quiet move that allowed the cut was a poor
                 // one, if it was among the first it tried.
                 if hash_blame() != 0
@@ -3221,6 +3224,43 @@ mod tests {
 #[cfg(test)]
 mod count_tests {
     use super::*;
+
+    /// The search that confirms a null-move cut is not answered by the bound
+    /// that a pass left in the hash table. In these squeezes passing holds and
+    /// no move does. Below depth 14 nothing is confirmed and the pass beats
+    /// beta; its entry, told deeper than it was tested, must not go on doing so
+    /// where moves are asked for.
+    #[test]
+    fn a_pass_does_not_confirm_itself() {
+        crate::tests::init();
+        for (fen, mv, least) in [
+            ("8/8/6p1/6N1/7K/4kP2/8/8 b - - 0 11", "e3f4", -90),
+            ("8/2p5/2P5/pBk5/K7/8/8/8 b - - 4 5", "c5b6", -90),
+            ("8/8/4p3/4k3/3R4/2p5/1nK5/8 w - - 2 6", "c2c3", 90),
+        ] {
+            let before = Position::from_fen(fen).unwrap();
+            let mv = before.parse_move(mv).unwrap();
+            let beta = -least;
+            let mut w = Worker::new(0, Shared::new(16, 1));
+            w.keys.push(before.hash);
+            let mut next = before;
+            for depth in 1..=18 {
+                w.sh.tt.new_search();
+                w.stack = [EMPTY_STACK; MAX_PLY + SS + 4];
+                w.root_depth = depth;
+                next = before;
+                w.play(&before, &mut next, mv, 0);
+                let score = w.search(&next, beta - 1, beta, depth, 1, true);
+                assert!(depth < 15 || score < beta, "{fen} depth {depth}: {score}");
+            }
+            // Nor where the entry has kept the move of an older one.
+            let any = next.legal_moves().as_slice()[0];
+            w.sh.tt.store(next.table_key(), any, beta + 300, 0, 40, BOUND_LOWER, false, 1);
+            w.nmp_min_ply = 2;
+            let score = w.search(&next, beta - 1, beta, 5, 1, false);
+            assert!(score < beta, "{fen} with a move: {score}");
+        }
+    }
 
     /// A side that can go back to an earlier position never scores below the
     /// draw, however far behind it is and however wide the window.

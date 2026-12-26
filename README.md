@@ -26,7 +26,9 @@ run it yourself you need Node.js: `cd galaxy && npm start`.
 
 Version 0.3.2 played 2,000 games against 0.3.1, one minute a game and 0.6
 seconds more for each move. It won 451, drew 1,140 and lost
-409. That is about **7 Elo stronger**, give or take 6.
+409. That is about **7 Elo stronger**, give or take 6. After those games we mended a
+fault of ours: in some endings every move makes things worse, and there one of the
+engine's checks had stopped working.
 
 What changed: 0.3.1 often had time left when a game was over. 0.3.2 plans its clock
 over the moves that will probably come, and keeps a little back for a slow moment. It

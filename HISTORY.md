@@ -55,8 +55,8 @@ Six new rules in the search, 51 of its numbers tuned again, and a clock that is
 planned over the moves that will probably come: 0.3.1 ended its games with time left
 over. The network is the one of 0.3.1. The engine now also runs in a web page and
 inside an app and, so far only in emulators and virtual machines, on some very old
-computers. **The finished
-version is 7.3 +/- 6.5 Elo above 0.3.1 at 60+0.6.** It has not played other engines
+computers. **It read 7.3 +/- 6.5 Elo above 0.3.1 at 60+0.6,** in a match that was
+played before a last mend. It has not played other engines
 yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
 
 - **Clock:** 0.3.1 used 80% of its time in the games it drew against the five
@@ -106,7 +106,10 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     is attacked now, moves that save it are tried earlier.
   - If the engine could even pass and still stand well enough, it stops looking at
     the position there. It now remembers this as if it had looked deeper: half of the
-    way from the depth of that test to the full one.
+    way from the depth of that test to the full one. From depth 14 on such a test is
+    checked by a second search in which nobody may pass. That check no longer
+    believes what is remembered as "at least so good", since it may come from a pass.
+    The second half is the mend, described next.
   - **What they are worth:** none is certain by itself. The best two read +2.3 and
     +2.1 +/- 2.0, but they are the best of 240, and the best of so many are partly
     lucky. The fourth won nothing in these games (-0.1 +/- 1.7): it went in for its
@@ -122,6 +125,26 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     Hobbes, Clover, Pawnocchio, Viridithas, Coda, Cinder) and the fourth
     (Stockfish 16.1 to 17.1). Forms and numbers are ours. For the other three our
     comparison found none; two of them were compared in an earlier form.
+- **A fault of ours, found after the final match and mended** (`a63e2f6`). There are
+  positions, most of them endings, in which every move makes things worse and a side
+  would gladly pass (zugzwang). The test of the sixth rule is wrong in them; that is
+  why it is checked from depth 14 on. But the new rule wrote the answer of the pass
+  into the hash table, deep enough for the check to find it there and take it as
+  its own result. The pass confirmed itself, and the guard was gone.
+  - Counted on 73 such positions of our own, searched at every depth from 3 to 20,
+    1,314 verdicts:
+
+    | | Wrong, all depths | Wrong at depth 20, of 73 |
+    |---|---|---|
+    | 0.3.1 | 666 | 18 |
+    | `ac69f7b`, which played the final match | 779 | 37 |
+    | 0.3.2 with the mend | 643 | 11 |
+
+    So without it this version would have been worse in such endings than 0.3.1.
+    The count moves by about 10 from run to run. Many verdicts are still wrong,
+    most of them below depth 14, where nothing is checked.
+  - It costs no more positions that we could measure: +0.25 +/- 0.72% to depth 15.
+  - Against the version without it, node clock 20+0.2, Hash 128, book v5: TODO(mend).
 - **Numbers tuned again:** 54 numbers of the search by SPSA (27,596 games at 10+0.1,
   run 51810977674), on the search of 0.3.1, so without the six rules. The 51 new
   values against the old ones, both with the six rules and the plan, node clock
@@ -158,8 +181,10 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
   losses, 1140 draws; 2000 games at 60+0.6, real clock, Hash 256, book
   v5, run 51854099725, fork), Ptnml [1, 157, 641, 201, 0], no time losses. All games
   that were planned are in; the bound of the test was not reached (LLR 2.01, asked
-  2.94). Played by `ac69f7b`. After it came texts, the version number and the exact
-  steps named under Speed (`7d88971`), which find the same moves sooner.
+  2.94). **Played by `ac69f7b`, without the mend** (`a63e2f6`). After the match came that
+  mend, which changes the search, the exact steps named under Speed (`7d88971`), which
+  find the same moves sooner, texts and the version number. The finished version as a
+  whole has not played 0.3.1.
   - **That is less than its parts.** In matches of their own the clock read +8.3,
     the six rules +5.2 and the tuned numbers +8.3: 21.8 if one adds them up, +/- 11.
     It is no surprise. Each part was taken because its own match looked good, and
@@ -167,27 +192,52 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     measured under other conditions: the clock on the search of 0.3.1, the rules with
     its clock, rules and numbers on the node clock. We claim the +7.3 and not the
     sum.
-- **The finished version against other engines** (`ac69f7b`; in brackets their
-  CCRL Blitz and 40/15 ratings, as `scripts/gha_gauntlet.py` has them; GitHub's
-  free machines, real clock 60+0.6, Hash 64, one thread, openings of its own, not
-  those that 0.3.1 had against the same five, TODO(top) games, no time losses on
-  either side):
+- Against 0.2.9 (`07193d9`): **+100.9 +/- 14.7 Elo** (153 wins, 40 losses, 207 draws; 400
+  games at 60+0.6, real clock, Hash 256, book v5, run 51854574515, fork), Ptnml
+  [0, 6, 76, 117, 1], no time losses. Played by `ac69f7b`.
+- With four threads a side, against 0.3.1: +8.7 +/- 15.4 Elo (90 wins, 80 losses, 230
+  draws; 400 games at 20+0.2, real clock, Hash 256, book v5, run 51864281694, fork),
+  Ptnml [1, 33, 121, 45, 0], no time losses. Played by `ac69f7b`. The margin is wider than
+  the gain: it fits the gain with one thread and does not prove one with four.
+- **Against other engines** (`ac69f7b`, so before the mend; in brackets their CCRL
+  Blitz and 40/15 ratings, as `scripts/gha_gauntlet.py` has them; GitHub's free
+  machines, real clock 60+0.6, Hash 64, one thread, our own openings, TODO(games)
+  games, no time losses on either side). The same three sets as for 0.3.1, because
+  the answer depends on the opponents. The first set had other openings than
+  0.3.1 had, the other two the same:
 
   | Five near the top (run TODO(top)) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
   |---|---|---|---|---|
   | TODO(top) | | | | |
 
   **TODO(top) on the scale of the CCRL Blitz list and TODO(top) on that
-  of the 40/15 list** (a local estimate, not a list rating). 0.3.1 had 3737 +/- 11
-  and 3592 +/- 11.
+  of the 40/15 list** (TODO(top) games; a local estimate, not a list rating).
+  0.3.1 had 3737 +/- 11 and 3592 +/- 11.
+
+  | Eight near our own rating (run TODO(peers)) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|
+  | TODO(peers) | | | | |
+
+  About TODO(peers) on the Blitz scale (TODO(peers) games) and TODO(peers) on the
+  40/15 scale (the TODO(peers) games against the six that are on that list). 0.3.1
+  had 3742 +/- 12 and 3603 +/- 14.
+
+  | Four rated below us (run TODO(a)) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|
+  | TODO(a) | | | | |
+
+  About TODO(a) on the Blitz scale and TODO(a) on the 40/15 scale (TODO(a) games).
+  0.3.1 had 3774 +/- 17 and 3661 +/- 17. The margins count the games only, not
+  the uncertainty of the opponents' own ratings.
 - Runs marked "fork" are in `damiankovac0-pixel/MoruMori-1` on GitHub, Damián's copy
   of this repository; the others are here.
 - The two old rules that lie near Stockfish's (named under 0.3.1) are still in. Our
   own way to choose what the hash table gives up read -2.5 +/- 5.9 (node clock
   10+0.1, Hash 8, 2,800 games) and was not taken.
-- **Not measured:** this version against other engines, with several threads, in
+- **Not measured:** this version against other engines, with more than four threads, in
   Chess960, at 40 moves in 15 minutes, in games longer than 60+0.6 and, without an
-  increment, in any but games of 20 seconds a side.
+  increment, in any but games of 20 seconds a side. With the mend it has played
+  only the version without it.
 - What we learned:
   - Look at the clock of finished games. That a fifth of it was left over stood in
     the game records; our tests on single positions were too noisy to show it. The
@@ -201,6 +251,10 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     read +8.3 +/- 6.5.
   - Three parts that each read well alone came to less together. Only the match of
     the whole says what a version is worth.
+  - Games did not show the fault of the pass: with it this version still read above
+    0.3.1 at 60+0.6. It was found by counting verdicts in the positions the check is
+    there for. A rule that writes into the hash table has to be read together with
+    every check that reads from it.
 
 ### 0.3.1 (2026-12-25)
 

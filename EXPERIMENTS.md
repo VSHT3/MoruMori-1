@@ -194,9 +194,10 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What moves with the length of a search, and whether it hurts (2026-12-25) | `exp/long-drift-count`, `exp/fresh-tables`, `f_fresh` | measured |
 | Constants that were set to keep something, and whether they still do (2026-12-25) |  | measured |
 | A null-move cut checked only where a squeeze is possible (`rules/null-own`) | `rules/null-own-terms`, `rules/null-own-w`, `f_null_check` | open |
-| A null-move cut that confirmed itself (`fix/pass-confirms-itself`) | `rules/null-own`, `rules/null-own-032` | open |
+| A null-move cut that confirmed itself (`fix/pass-confirms-itself`) | `rules/null-own`, `speed/four`, `rules/null-own-032` | open |
 | The first candidate for 0.3.1 as a whole (2026-12-23) |  | inconclusive |
 | The finished 0.3.1 against 0.3.0 (2026-12-25) |  | adopted |
+| 0.3.2 before its last mend: against 0.3.1, against 0.2.9 and with four threads (2026-12-26) | `speed/four` | adopted |
 | Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`) | `exp/v4-own-AB`, `exp/v4-own-AB2`, `exp/v4-own-A2` | rejected |
 | A quiet hash move tried first in quiescence (`exp/v4-own-C`) | `rules/all`, `f_x_qs_hash` | rejected |
 | 0.3.0 without its rule for the worst quiet moves (`test/drop-worst`) |  | measured |
@@ -1112,7 +1113,10 @@ marked *uncertain*.
   to 1,783,000 (1,275,000).
 - So 0.3.2 without the mend judges these squeezes worse than 0.3.1 does, with it
   better. Below depth 14 nothing is checked and nothing gained (513 and 521 wrong of 803).
-- Verdict: open. A repair at no cost in nodes; not matched.
+- Its match: `a63e2f6` against `ac69f7b`, node clock 20+0.2, Hash 128, book v5, 1,600 pairs planned, bounds
+  [-10, 0], run 51873004595 in the fork `damiankovac0-pixel/MoruMori-1`: TODO(mend).
+- With the six exact steps of `speed/four` in as well the bench is the same, 1176235.
+- Verdict: open. A repair at no cost in nodes.
 - Code: `fix/pass-confirms-itself` on `ac69f7b`; the test is
   `a_pass_does_not_confirm_itself`.
 - To extend: `rules/null-own-032` replaces this check and errs in 292 of 1,314. If
@@ -1156,6 +1160,31 @@ marked *uncertain*.
   and brought +5; both sums are wide, so this is a habit worth keeping and no proof.
 - Verdict: adopted; it is version 0.3.1.
 - Code: `release/0.3.1`.
+
+### 0.3.2 before its last mend: against 0.3.1, against 0.2.9 and with four threads (2026-12-26)
+
+- Date: 2026-12-25 and 26. Both sides' work, `ac69f7b` (bench 1170925): the search of 0.3.1 with the six
+  rules, the planned clock with its reserve and the 51 tuned numbers.
+- Measured on the real clock, Hash 256, book v5, every match played to its planned end, no time losses on
+  either side. All runs are in the fork `damiankovac0-pixel/MoruMori-1`:
+
+  | Against | Clock, threads | Games | Wins, losses, draws | Ptnml | Elo | Speed in the games | Run |
+  |---|---|---|---|---|---|---|---|
+  | 0.3.1 (`b132dda`) | 60+0.6, one | 2,000 | 451, 409, 1,140 | [1, 157, 641, 201, 0] | **+7.3 +/- 6.5** | 1.047 +/- 0.002 | 51854099725 |
+  | 0.2.9 (`07193d9`) | 60+0.6, one | 400 | 153, 40, 207 | [0, 6, 76, 117, 1] | **+100.9 +/- 14.7** | 0.931 +/- 0.005 | 51854574515 |
+  | 0.3.1 (`b132dda`) | 20+0.2, four | 400 | 90, 80, 230 | [1, 33, 121, 45, 0] | +8.7 +/- 15.4 | 1.069 +/- 0.005 | 51864281694 |
+
+- **Less than the parts:** the clock +8.3 +/- 6.3, the six rules +5.2 +/- 6.5 and the tuned numbers +8.3
+  +/- 6.5 make +21.8 +/- 11 if added. Each was taken because its own match looked good, which flatters,
+  and they were measured on other searches and clocks than the whole. Written before the match, without
+  the tuned numbers: +11 (+2 to +20).
+- **From version to version the sum fits:** 0.3.0 over 0.2.9 +64.5 +/- 9.7, 0.3.1 over 0.3.0 +32.8 +/- 6.3
+  and this one +7.3 +/- 6.5 make +105 +/- 13, against the +100.9 +/- 14.7 measured directly.
+- With four threads the margin is wider than the gain: it fits what one thread shows and proves nothing.
+- After these games came the mend of the null move ("A null-move cut that confirmed itself") and
+  `speed/four`, which leaves the tree as it is. Neither is in the numbers.
+- Verdict: adopted; it is version 0.3.2 but for that mend and the speed.
+- Code: `ac69f7b`.
 
 ### Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`)
 
@@ -3864,6 +3893,9 @@ none is left there under its old name.
   the factorial's speed column right?"). Both played with the clock of 0.3.1:
   with the plan of 0.3.2, its reserve and the tuned numbers they read +7.3 +/- 6.5 against 0.3.1
   (run 51854099725, "0.3.2" in `HISTORY.md`), less than the parts added up.
+- **A fault that these games did not show:** `f_rhash_null_deep` let a null-move cut confirm itself from
+  depth 14 on. All matches of 0.3.2 were played with the fault; it was found and mended after them
+  ("A null-move cut that confirmed itself").
 - Clearly bad in the same games, not to be tried again as they are (each +/- 2.2 or less):
   `f_b_twice` -22.9, `f_c_forget` -22.2, `f_z_blind_both` -9.9, `f_y_called` -7.1, `f_b_teach` -5.6.
 - **Like ideas elsewhere,** found by comparing with public engines after they were written, and

@@ -35,11 +35,11 @@ on:
         required: true
         default: "1094977"
       set:
-        description: "Opponents: a (RubiChess, Stockfish 12, Seer, Koivisto), top (PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax), peers (Quanticade, pawnocchio, Hobbes, Stormphrax, Igel, Incipit, Berserk, Halogen), quanticade (Phoenix 4.0), first (Stockfish 19, Triumviratus 8.0), or one of top alone"
+        description: "Opponents: a (RubiChess, Stockfish 12, Seer, Koivisto), top (PlentyChess, Reckless, Viridithas, Obsidian, Stormphrax), peers (Quanticade, pawnocchio, Hobbes, Stormphrax, Igel, Incipit, Berserk, Halogen), quanticade (Phoenix 4.0), first (Stockfish 19, Triumviratus 8.0), four (Reckless and Obsidian, for 4 threads), or one of top alone"
         required: true
         default: top
         type: choice
-        options: [top, a, peers, quanticade, first, plentychess, reckless, viridithas, obsidian, stormphrax]
+        options: [top, a, peers, quanticade, first, four, plentychess, reckless, viridithas, obsidian, stormphrax]
       tc:
         description: Real clock, seconds+increment or moves/seconds
         required: true
@@ -60,8 +60,12 @@ on:
         description: Search threads of every engine; games at a time = (CPUs - 1) / threads, at least one
         required: false
         default: "1"
+      hash:
+        description: Hash in MB per engine
+        required: false
+        default: "64"
       games:
-        description: Games per (build, opponent) per shard; 2 more than a multiple of 4
+        description: Games per (build, opponent) per shard; 2 more than a multiple of 4, or any even number without a control
         required: true
         default: "18"
       shards:
@@ -105,7 +109,9 @@ jobs:
           NODES: ${{ inputs.nodes }}
           OVERHEAD: ${{ inputs.overhead }}
           THREADS: ${{ inputs.threads }}
+          HASH_MB: ${{ inputs.hash }}
           SET: ${{ inputs.set }}
+          CTRL_REF: ${{ inputs.ctrl_ref }}
           CAND_NET: ${{ inputs.cand_net }}
           CTRL_NET: ${{ inputs.ctrl_net }}
           CAND_BENCH: ${{ inputs.cand_bench }}
@@ -114,8 +120,8 @@ jobs:
           [[ $SHARDS =~ ^[1-9][0-9]*$ && $SHARDS -le 256 ]] || { echo "shards must be 1..256"; exit 1; }
           # fastchess gives each pairing the next of the first games/2
           # openings; an odd number of them lets cand and ctrl each play
-          # every one once (scripts/gha_gauntlet.py).
-          [[ $GAMES =~ ^[1-9][0-9]*$ ]] && (( GAMES % 4 == 2 )) || { echo "games must be 2, 6, 10, 14, ..."; exit 1; }
+          # every one once (scripts/gha_gauntlet.py). cand alone plays all of them.
+          [[ $GAMES =~ ^[1-9][0-9]*$ ]] && { (( GAMES % 4 == 2 )) || { [[ $CTRL_REF == - ]] && (( GAMES % 2 == 0 )); }; } || { echo "games must be 2, 6, 10, 14, ..., or even without a control"; exit 1; }
           [[ $CAND_BENCH =~ ^[0-9]+$ && $CTRL_BENCH =~ ^[0-9]+$ ]] || { echo "benches must be node counts"; exit 1; }
           [[ $TC =~ ^[0-9.]+\+[0-9.]+$ || $TC =~ ^[1-9][0-9]*/[1-9][0-9.]*$ ]] || { echo "tc must be seconds+increment or moves/seconds"; exit 1; }
           [[ $CAND_TC == - || $CAND_TC =~ ^[0-9.]+\+[0-9.]+$ || $CAND_TC =~ ^[1-9][0-9]*/[1-9][0-9.]*$ ]] || { echo "cand_tc must be -, seconds+increment or moves/seconds"; exit 1; }
@@ -123,6 +129,7 @@ jobs:
           [[ $NODES == 0 || $CAND_TC == - ]] || { echo "nodes play without a clock: cand_tc has nothing to change"; exit 1; }
           [[ $OVERHEAD =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "overhead must be a percentage"; exit 1; }
           [[ $THREADS =~ ^[1-9][0-9]*$ && $THREADS -le 512 ]] || { echo "threads must be 1..512"; exit 1; }
+          [[ $HASH_MB =~ ^[1-9][0-9]{0,3}$ ]] || { echo "hash must be 1..9999 MB"; exit 1; }
           for net in "$CAND_NET" "$CTRL_NET"; do
             [[ $net == - || $net == https://* ]] || { echo "nets must be - or an https URL: $net"; exit 1; }
           done
@@ -183,6 +190,7 @@ jobs:
       NODES: ${{ inputs.nodes }}
       OVERHEAD: ${{ inputs.overhead }}
       THREADS: ${{ inputs.threads }}
+      HASH_MB: ${{ inputs.hash }}
       SET: ${{ inputs.set }}
       SEED: ${{ inputs.seed || github.run_id }}
       NAME: ${{ inputs.name }}
@@ -268,7 +276,11 @@ jobs:
             var=${side^^}_BENCH
             echo "$side: $out (expected ${!var})"
             [[ ${out%% *} == "${!var}" ]] || { echo "::error::$side bench ${out%% *}, expected ${!var}"; exit 1; }
-            (( THREADS == 1 )) || python3 lane/scripts/gha_gauntlet.py cores "$side/target/release/MoruMori-1" "$THREADS"
+            (( THREADS == 1 )) || python3 lane/scripts/gha_gauntlet.py cores "$side/target/release/MoruMori-1" "$THREADS" --name $side --out "$OUT/cores.json"
+          done
+          # The opponents on this same processor, one after the other.
+          (( THREADS == 1 )) || for name in $(jq -r '.[].name' <<<"$ENGINES"); do
+            python3 lane/scripts/gha_gauntlet.py cores "opp/engine-$name/engine" "$THREADS" --name "$name" --out "$OUT/cores.json"
           done
           echo "T2=$(date +%s)" >> "$GITHUB_ENV"
       - name: Games
@@ -280,7 +292,7 @@ jobs:
           # One CPU stays free where it can. An engine that thinks has all
           # its threads, and nobody ponders, so a game needs THREADS CPUs.
           CONC=$(( (NPROC - 1) / THREADS )); (( CONC > 0 )) || CONC=1
-          echo "book $BOOK ($(grep -c . "$BOOK") lines), openings $START..$(( START + ROUNDS - 1 )) of seed $SEED, $CONC at a time, $THREADS thread(s) each"
+          echo "book $BOOK ($(grep -c . "$BOOK") lines), openings $START..$(( START + ROUNDS - 1 )) of seed $SEED, $CONC at a time, $THREADS thread(s) and $HASH_MB MB each"
           # What ends a thought: one clock for all, nodes for all, or the
           # candidate's own clock beside that of the others.
           EACH=(tc=$TC); OTHERS=(); CAND=(); PLAYED=$TC
@@ -308,7 +320,7 @@ jobs:
             ~/fastchess/fastchess -tournament gauntlet -seeds 1 \
               -engine cmd=$PWD/opp/engine-$name/engine dir=$PWD/opp/engine-$name name=$name "${OTHERS[@]}" "${OPP_OPT[@]}" \
               "${OURS[@]}" \
-              -each "${EACH[@]}" option.Hash=64 option.Threads=$THREADS \
+              -each "${EACH[@]}" option.Hash=$HASH_MB option.Threads=$THREADS \
               -openings file=$BOOK format=epd order=random start=$START -srand $SEED \
               -games 2 -rounds $ROUNDS -repeat \
               -event "MoruMori-1 gauntlet $NAME $PLAYED shard $SHARD/$SHARDS cand=$CAND_REF ctrl=$CTRL_REF" \
@@ -323,11 +335,11 @@ jobs:
           jq -n --arg name "$NAME" --argjson run_id "$GITHUB_RUN_ID" --argjson shard "$SHARD" --argjson shards "$SHARDS" \
             --arg set "$SET" --arg tc "$TC" --arg cand_tc "$CAND_TC" --argjson nodes "$NODES" --argjson overhead "$OVERHEAD" --argjson games "$GAMES" --arg seed "$SEED" --argjson start "$START" \
             --arg book "$(basename "$BOOK")" --arg book_sha256 "$(sha256sum "$BOOK" | cut -d' ' -f1)" \
-            --arg cpu "$CPU" --argjson nproc "$NPROC" --argjson concurrency "$CONC" --argjson threads "$THREADS" --argjson ctrl "$CTRL" \
+            --arg cpu "$CPU" --argjson nproc "$NPROC" --argjson concurrency "$CONC" --argjson threads "$THREADS" --argjson hash "$HASH_MB" --argjson ctrl "$CTRL" \
             --arg cand_ref "$CAND_REF" --arg cand_sha "$(git -C cand rev-parse HEAD)" --arg cand_net "$CAND_NET" --argjson cand_bench "$CAND_BENCH" \
             --argjson setup $((T1 - T0)) --argjson build $((T2 - T1)) --argjson games_s $((T3 - T2)) --argjson per_opp "$per_opp" \
             '{name: $name, run_id: $run_id, shard: $shard, shards: $shards, set: $set, tc: $tc, cand_tc: $cand_tc, nodes: $nodes, overhead: $overhead, games: $games, seed: $seed,
-              opening_start: $start, book: $book, book_sha256: $book_sha256, cpu: $cpu, nproc: $nproc, concurrency: $concurrency, threads: $threads,
+              opening_start: $start, book: $book, book_sha256: $book_sha256, cpu: $cpu, nproc: $nproc, concurrency: $concurrency, threads: $threads, hash: $hash,
               cand: {ref: $cand_ref, sha: $cand_sha, net: $cand_net, bench: $cand_bench},
               ctrl: $ctrl,
               seconds: {setup: $setup, build: $build, games: $games_s, per_opponent: $per_opp}}' > "$RUNNER_TEMP/meta.json"

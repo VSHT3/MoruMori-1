@@ -4,7 +4,7 @@
   scripts/gha_gauntlet.py dispatch --name NAME --cand REF --cand-bench N \
       [--cand-net URL|FILE|-] [--ctrl v0.2.7] [--ctrl-bench 1094977] \
       [--ctrl-net -] [--set top] [--tc 60+0.6] [--overhead 100] [--threads 1] \
-      [--cand-tc 120+1.2 | --nodes 1000000] [--games 18] [--shards 20]
+      [--hash 64] [--cand-tc 120+1.2 | --nodes 1000000] [--games 18] [--shards 20]
   scripts/gha_gauntlet.py combine RUN_ID [RUN_ID ...]
 
 Two of our builds, the candidate and a control, play the same openings
@@ -27,14 +27,21 @@ increment at 10+0.1, so to compare two clocks give the shorter one the same
 share of it: --tc 10+0.1 --overhead 16.7. (Viridithas has no such option.)
 
 --threads gives every engine that many search threads; as many games run at
-once as the runner has CPUs for beside one, at least one. The hash stays at
-64 MB and the overheads as they are, for all alike. Before the first game each
-engine has to show, by its processor time in a short search, that it uses
-them (`cores`).
+once as the runner has CPUs for beside one, at least one. The overheads stay
+as they are, and so does the hash, 64 MB for every engine, unless --hash says
+otherwise. Before the first game each engine has to show, by its processor
+time in a short search, that it uses them (`cores`).
 
---ctrl - plays the candidate alone, in half the time. With the --seed of an
-earlier run it plays that run's openings again: so one build at one and at
-four threads.
+A rating with several threads is read from the opponents' list entries with as
+many cores (`CORES`); for a number of threads without entries there `combine`
+gives the scores and no rating. A hosted runner has 4 CPUs on 2 cores, so four
+threads make 2.4 to 2.75 times the nodes of one, not four times. That holds
+for both sides, but not to the same degree: each shard measures it for every
+engine, and `combine` prints it.
+
+--ctrl - plays the candidate alone, in half the time, and any even number of
+--games will do. With the --seed of an earlier run it plays that run's openings
+again: so one build at one and at four threads.
 
 --cand-tc gives the candidate a clock of its own, while the opponents and the
 control play on --tc. The same build on both sides, --cand X --ctrl X --cand-tc
@@ -220,9 +227,23 @@ SETS = {
     "stormphrax": ["Stormphrax-8.0.0"],
     # The top of the list on one CPU: how far it is to the first place.
     "first": ["Stockfish-19", "Triumviratus-8.0"],
+    # For --threads 4: two whose 4-core entries on the 40/15 list are of just this version.
+    "four": ["Reckless-0.9.0", "Obsidian-16.0"],
+}
+# Ratings on the 40/15 list with several cores, {cores: {name: rating}}: the
+# "64-bit 4CPU" entries of the same versions, complete list of 2026-12-24.
+# Margins 10 to 16. The Blitz list has none of them with 4 cores.
+CORES = {
+    4: {"Reckless-0.9.0": 3644, "Obsidian-16.0": 3635, "PlentyChess-8.0.0": 3638, "Stormphrax-8.0.0": 3634,
+        "Viridithas-20.0.0": 3631, "Stockfish-19": 3649, "Triumviratus-8.0": 3646},
 }
 # What 0.2.7 measured against set a on the Blitz scale (scripts/gauntlet.sh).
 ANCHOR = {"a": 3654}
+
+
+def on_lists(name, threads):
+    """The engine's (Blitz, 40/15) ratings with as many cores as it had threads, None where there is no entry."""
+    return ENGINES[name][:2] if threads == 1 else (None, CORES.get(threads, {}).get(name))
 
 
 def cache_key(name):
@@ -241,15 +262,21 @@ def fetch(a):
 
 
 def cores_used(path, threads, seconds=4):
-    """How many processors a search of the start position keeps busy (Linux)."""
+    """How many processors a search of the start position keeps busy (Linux),
+    and the nodes a second it reports at its end (0: it reports none)."""
     path = os.path.abspath(path)
     p = subprocess.Popen([path], cwd=os.path.dirname(path), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL, text=True, bufsize=1)
 
+    nps = 0
+
     def until(word):
+        nonlocal nps
         for line in p.stdout:
             if line.startswith(word):
                 return
+            if line.startswith("info ") and (m := re.search(r" nps (\d+)", line)):
+                nps = int(m[1])
         sys.exit(f"{path}: ended before its {word}")
 
     def busy():
@@ -267,15 +294,24 @@ def cores_used(path, threads, seconds=4):
     used = (busy() - cpu) / (time.monotonic() - wall)
     p.stdin.write("quit\n")
     p.wait(20)
-    return used
+    return used, nps
 
 
 def cores(a):
-    """Fail unless the engine's search uses the threads it is given."""
-    used = cores_used(a.engine, a.threads)
+    """Fail unless the engine's search uses the threads it is given. With --out,
+    note there how many times the nodes of one thread they make."""
+    used, nps = cores_used(a.engine, a.threads)
     print(f"{a.engine}: Threads {a.threads} keeps {used:.2f} processors busy")
     if not 0.7 * a.threads <= used <= 1.1 * a.threads:
         sys.exit(f"{a.engine}: Threads {a.threads} should keep {a.threads} busy")
+    if a.out:
+        alone = cores_used(a.engine, 1)[1]
+        print(f"  {nps} nodes a second, one thread {alone}")
+        if nps and alone:
+            seen = json.load(open(a.out)) if os.path.exists(a.out) else {}
+            seen[a.name] = round(nps / alone, 3)
+            with open(a.out, "w") as f:
+                json.dump(seen, f)
 
 
 def check(a):
@@ -288,7 +324,7 @@ def check(a):
     digest = hashlib.sha256(open(os.path.join(a.dir, "engine"), "rb").read()).hexdigest()
     info = {"name": a.name, "bench": bench, "bench_ok": found, "how": how, "sha256": digest}
     if a.threads > 1:
-        info["cores_used"] = round(cores_used(os.path.join(a.dir, "engine"), a.threads), 2)
+        info["cores_used"] = round(cores_used(os.path.join(a.dir, "engine"), a.threads)[0], 2)
     with open(os.path.join(a.dir, "engine.json"), "w") as f:
         json.dump(info, f, indent=1)
     print(json.dumps(info, indent=1))
@@ -382,6 +418,9 @@ def summarize(a):
     for path in sorted(glob.glob(os.path.join(a.engines, "*", "engine.json"))):
         info = json.load(open(path))
         out["engines"][info["name"]] = info
+    gains = os.path.join(a.dir, "cores.json")
+    if os.path.exists(gains):
+        out["thread_gain"] = json.load(open(gains))
     with open(a.out, "w") as f:
         json.dump(out, f, indent=1)
     print(json.dumps(out, indent=1))
@@ -421,7 +460,7 @@ def estimate(rows, column):
     return rating, 1.96 * math.sqrt(variance) / slope
 
 
-def print_table(rows):
+def print_table(rows, threads=1):
     print(f"  {'opponent':18s} {'score':>7s}  {'on the Blitz list':>19s}  {'on the 40/15 list':>19s}")
     for name, blitz, long, w, l, d in rows:
         n = w + l + d
@@ -430,15 +469,17 @@ def print_table(rows):
         s = (w + d / 2) / n
         if 0 < s < 1:
             diff = -400 * math.log10(1 / s - 1)
+            on_blitz = f"{blitz:5d} -> {blitz + diff:5.0f}" if blitz else f"{'  not on it':14s}"
             on_long = f"{long:5d} -> {long + diff:5.0f}" if long else "  not on it"
-            print(f"  {name:18s} {100 * s:6.1f}%  {blitz:5d} -> {blitz + diff:5.0f}        {on_long}")
+            print(f"  {name:18s} {100 * s:6.1f}%  {on_blitz}        {on_long}")
         else:
             print(f"  {name:18s} {100 * s:6.1f}%  (all one way: no estimate from this opponent)")
     for label, column in (("Blitz", 1), ("40/15", 2)):
         total = sum(sum(r[3:]) for r in rows if r[column])
         e = estimate(rows, column)
         if e:
-            print(f"about {e[0]:.0f} +/- {e[1]:.0f} on the scale of the CCRL {label} list ({total} games, local estimate)")
+            print(f"about {e[0]:.0f} +/- {e[1]:.0f} on the scale of the CCRL {label} list"
+                  + (f", entries with {threads} cores" if threads > 1 else "") + f" ({total} games, local estimate)")
 
 
 T95 = {2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365}  # Student's t by degrees of freedom
@@ -514,6 +555,20 @@ def print_speeds(shards, build, names):
         print("\n".join(lines))
 
 
+def print_gains(shards, threads):
+    """How many times the nodes of one thread each engine's threads made, by runner."""
+    gains = {}
+    for s in shards:
+        for name, x in s.get("thread_gain", {}).items():
+            gains.setdefault(name, []).append(x)
+    if gains:
+        print(f"\n{threads} threads made so many times the nodes of one (start position, 4 s; near {threads} on {threads} cores of their own):")
+    for name, x in gains.items():
+        mean = sum(x) / len(x)
+        margin = 1.96 * math.sqrt(sum((v - mean) ** 2 for v in x) / (len(x) - 1) / len(x)) if len(x) > 1 else 0
+        print(f"  {name:22s} {mean:.2f}" + (f" +/- {margin:.2f}" if margin else ""))
+
+
 # Local side.
 
 def dispatch(a):
@@ -527,8 +582,8 @@ def dispatch(a):
                 sys.exit(f"--{side}-net: {net} is neither -, an https URL nor a file")
             net = publish_net(net)
         nets[side] = net
-    if a.games % 4 != 2:
-        sys.exit("--games must be 2 more than a multiple of 4 (an odd number of openings per shard)")
+    if a.games < 2 or a.games % 2 or a.ctrl != "-" and a.games % 4 != 2:
+        sys.exit("--games must be 2 more than a multiple of 4 (an odd number of openings per shard), or even with --ctrl -")
     fields = {
         "name": a.name, "cand_ref": pin(a.cand), "cand_net": nets["cand"], "cand_bench": a.cand_bench,
         "ctrl_ref": pin(a.ctrl) if a.ctrl != "-" else "-", "ctrl_net": nets["ctrl"], "ctrl_bench": a.ctrl_bench,
@@ -539,6 +594,8 @@ def dispatch(a):
     # Only when asked for, so that a workflow from before them still takes the rest.
     if a.nodes and a.cand_tc != "-":
         sys.exit("--nodes plays without a clock: --cand-tc has nothing to change")
+    if a.hash != 64:
+        fields["hash"] = a.hash
     if a.nodes:
         fields["nodes"] = a.nodes
     if a.cand_tc != "-":
@@ -591,13 +648,13 @@ def combine(a):
         sys.exit(f"runs of different sets: {sorted(sets)}")
     if len({s.get("threads", 1) for s in shards}) > 1:
         sys.exit("runs with different numbers of threads are not added up")
-    threads = first.get("threads", 1)
+    threads, hash_mb = first.get("threads", 1), first.get("hash", 64)
     builds = ["cand", "ctrl"] if first["ctrl"] else ["cand"]
     if len({s["ctrl"] is None for s in shards}) > 1:
         sys.exit("runs with and without a control are not added up")
-    if len({(s["tc"], s.get("nodes", 0), s.get("cand_tc", "-"), s.get("overhead", 100), s["cand"]["sha"], s["cand"]["net"],
+    if len({(s["tc"], s.get("nodes", 0), s.get("cand_tc", "-"), s.get("overhead", 100), s.get("hash", 64), s["cand"]["sha"], s["cand"]["net"],
              s["ctrl"] and (s["ctrl"]["sha"], s["ctrl"]["net"])) for s in shards}) > 1:
-        sys.exit("runs of different builds, networks, clocks or move overheads are not added up")
+        sys.exit("runs of different builds, networks, clocks, hash sizes or move overheads are not added up")
     expected_shards = sum({s["run_id"]: s["shards"] for s in shards}.values())
     books = {(s["run_id"], s["book_sha256"]) for s in shards}
     nodes, cand_tc = first.get("nodes", 0), first.get("cand_tc", "-")
@@ -606,7 +663,7 @@ def combine(a):
     print(f"{first['name']}: cand {first['cand']['ref']} ({first['cand']['sha'][:10]}, net {first['cand']['net']}) " +
           (f"vs ctrl {first['ctrl']['ref']} ({first['ctrl']['sha'][:10]}, net {first['ctrl']['net']}), "
            if first["ctrl"] else "without a control, ") +
-          f"set {first['set']}, {clock}, Hash 64, " +
+          f"set {first['set']}, {clock}, Hash {hash_mb}, " +
           (f"{threads} threads each" if threads > 1 else "one thread") +
           (f", move overheads at {first['overhead']}% of each engine's own" if first.get("overhead", 100) != 100 else ""))
     print(f"shards: {len(shards)} of {expected_shards}" +
@@ -642,7 +699,7 @@ def combine(a):
         rows = []
         tl = otl = 0
         for name in SETS[first["set"]]:
-            blitz, long = ENGINES[name][:2]
+            blitz, long = on_lists(name, threads)
             w = l = d = 0
             for s in shards:
                 r = s["results"].get(build, {}).get(name)
@@ -659,9 +716,13 @@ def combine(a):
             print(f"NO RATING for {build}: " + ("it broke its games itself" if build in left_out else "no opponent is left"))
             ratings[build] = {"Blitz": None, "40/15": None}
             continue
-        print_table(rows)
-        apart = [(label, spread(rows, column)) for label, column in (("Blitz", 1), ("40/15", 2))]
-        if all(s for _, s in apart):
+        listed = any(r[1] or r[2] for r in rows)
+        if listed:
+            print_table(rows, threads)
+        else:
+            print(f"NO RATING for {build}: no list entry of these opponents with {threads} cores is noted here (CORES)")
+        apart = [(label, s) for label, column in (("Blitz", 1), ("40/15", 2)) if (s := spread(rows, column))]
+        if apart:
             print("these margins are the luck of the games alone; by how far the opponents disagree: "
                   + ", ".join(f"{label} +/- {s[0]:.0f} ({s[1]:.0f} to {s[2]:.0f})" for label, s in apart))
         games = sum(sum(r[3:]) for r in rows)
@@ -670,17 +731,21 @@ def combine(a):
             print(f"score {100 * points / games:.1f}% of {games} games")
         print_speeds(shards, build, SETS[first["set"]])
         ratings[build] = {label: estimate(rows, column) for label, column in (("Blitz", 1), ("40/15", 2))}
+        if not listed:
+            ratings[build]["no"] = estimate([(r[0], 3000, None, *r[3:]) for r in rows], 1)
+    print_gains(shards, threads)
     if len(builds) == 1:
         alarm()
         return
     print()
-    for label in ("Blitz", "40/15"):
-        c, k = ratings["cand"][label], ratings["ctrl"][label]
+    for label in ("Blitz", "40/15", "no"):
+        c, k = ratings["cand"].get(label), ratings["ctrl"].get(label)
         if c and k:
             diff = c[0] - k[0]
             # Without the openings only each margin alone: 35 to 50% too wide.
             margin = paired_margin(shards, left_out)
-            print(f"cand - ctrl on the {label} scale: {diff:+.0f} +/- "
+            print((f"cand - ctrl on the {label} scale" if label != "no" else "cand - ctrl, all opponents taken as equally strong")
+                  + f": {diff:+.0f} +/- "
                   + (f"{margin:.0f} (by opening)" if margin else f"{math.hypot(c[1], k[1]):.0f} (unpaired margin)"))
             if label == "Blitz" and first["set"] in ANCHOR and not nodes and cand_tc == "-" and not left_out:
                 print(f"anchored: {ANCHOR[first['set']]} + ({diff:+.0f}) = {ANCHOR[first['set']] + diff:.0f} "
@@ -706,7 +771,8 @@ def main():
     d.add_argument("--nodes", default=0, type=int, help="nodes a move for every engine in place of the clock")
     d.add_argument("--overhead", default=100, type=float, help="percent of its default Move Overhead each engine gets")
     d.add_argument("--threads", default=1, type=int, help="search threads of every engine")
-    d.add_argument("--games", default=18, type=int, help="games per (build, opponent) per shard, 2 mod 4")
+    d.add_argument("--hash", default=64, type=int, help="hash of every engine in MB")
+    d.add_argument("--games", default=18, type=int, help="games per (build, opponent) per shard: 2 mod 4, or even with --ctrl -")
     d.add_argument("--shards", default=20, type=int)
     d.add_argument("--seed", default="", help="opening shuffle seed (default: the run id)")
     d.add_argument("--ref", default="", help="branch holding the workflow to run (default: the default branch)")
@@ -734,6 +800,8 @@ def main():
     b = sub.add_parser("cores", help="(workflow) check that an engine uses its threads")
     b.add_argument("engine")
     b.add_argument("threads", type=int)
+    b.add_argument("--name", default="", help="the engine's name in --out")
+    b.add_argument("--out", default="", help="JSON to note in how much faster it is than with one thread")
     b.set_defaults(func=cores)
 
     o = sub.add_parser("overhead", help="(workflow) the fastchess option for a share of an engine's Move Overhead")

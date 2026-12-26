@@ -359,7 +359,7 @@ fn chess960_network_updates_are_exact() {
         }
         // Evaluating only sometimes leaves chains of pending updates.
         if rng.next() % 2 == 0 {
-            assert_eq!(acc.evaluate(&net, pos, ply), nnue::evaluate_fresh(&net, pos), "ply {ply}: {}", pos.fen());
+            assert_eq!(acc.evaluate(&net, pos, ply), acc.alone(&net, pos), "ply {ply}: {}", pos.fen());
         }
         if !mv.is_none() {
             acc.push(ply + 1, pos, mv);

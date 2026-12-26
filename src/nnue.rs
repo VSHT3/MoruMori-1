@@ -78,6 +78,8 @@ use threat_acc::refresh;
 
 /// How many networks the file holds (`BORDERS`).
 const PARTS: usize = BORDERS.len() + 1;
+/// Men by which a network is asked beyond its border (`Accumulators::reset`).
+const OVERLAP: u32 = 2;
 /// The borders in the upper half of header word 13, five bits each.
 const BORDER_WORD: u32 = {
     let (mut word, mut i) = (0, 0);
@@ -92,20 +94,6 @@ const BORDER_WORD: u32 = {
 #[repr(transparent)]
 pub struct Network {
     parts: [Part; PARTS],
-}
-
-impl Network {
-    /// The part asked about a board with `men`.
-    #[inline(always)]
-    fn part(men: u32) -> usize {
-        // One after the other: the compiler leaves nothing of it for one part.
-        let (mut part, mut i) = (0, 0);
-        while i < BORDERS.len() {
-            part += (men >= BORDERS[i]) as usize;
-            i += 1;
-        }
-        part
-    }
 }
 
 #[cfg(not(sparse_net))]
@@ -658,6 +646,8 @@ pub struct Accumulators {
     cache: Box<[Cached]>,
     /// The part of the network asked last.
     part: usize,
+    /// Where the networks change over in this search, in men.
+    borders: [u32; BORDERS.len()],
     /// The network the cache was filled from.
     cache_net: *const Network,
 }
@@ -981,6 +971,7 @@ impl Accumulators {
             stack: vec![empty; MAX_PLY + 8].into_boxed_slice(),
             cache: vec![blank; 4 * INPUT_BUCKETS * PARTS].into_boxed_slice(),
             part: 0,
+            borders: BORDERS,
             cache_net: std::ptr::null(),
         }
     }
@@ -1002,7 +993,12 @@ impl Accumulators {
             }
             self.cache_net = net;
         }
-        let part = Network::part(pos.occ().count_ones());
+        // Neighbours learned `OVERLAP` men beyond their border and more. A search
+        // that begins no further above it stays with the lower network, any
+        // other goes on with the upper one as far below: few captures cross.
+        let men = pos.occ().count_ones();
+        self.borders = BORDERS.map(|b| if men < b + OVERLAP { b + OVERLAP } else { b - OVERLAP });
+        let part = self.part_for(men);
         let cache = &mut self.cache[part * 4 * INPUT_BUCKETS..];
         let e = &mut self.stack[0];
         for persp in [WHITE, BLACK] {
@@ -1200,6 +1196,23 @@ impl Accumulators {
         let cp = net.unscale.divide((sum / QA + net.out_bias[bucket]) as i64 * SCALE);
         // Never a score the search could mistake for a forced mate.
         cp.clamp(-(MATE_IN_MAX as i64 - 1), MATE_IN_MAX as i64 - 1) as i32
+    }
+}
+
+impl Accumulators {
+    /// The network asked about a board with `men` in this search.
+    #[inline(always)]
+    fn part_for(&self, men: u32) -> usize {
+        self.borders.iter().map(|&b| (men >= b) as usize).sum()
+    }
+
+    /// `pos` on its own, by the network this search asks.
+    #[cfg(test)]
+    pub fn alone(&self, net: &Network, pos: &Position) -> i32 {
+        let mut acc = Accumulators::new();
+        acc.reset(net, pos);
+        acc.borders = self.borders;
+        acc.evaluate(net, pos, 0)
     }
 }
 

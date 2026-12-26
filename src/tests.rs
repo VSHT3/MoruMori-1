@@ -608,7 +608,7 @@ fn network_updates_are_exact() {
             if rng.next() % 3 == 0 {
                 assert_eq!(
                     acc.evaluate(&net, &pos, ply),
-                    nnue::evaluate_fresh(&net, &pos),
+                    acc.alone(&net, &pos),
                     "after {} in game {game} ply {ply}: {}",
                     mv.to_uci(),
                     pos.fen()

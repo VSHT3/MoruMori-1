@@ -601,7 +601,7 @@ def read(sources):
     if len({head.get("threads", 1) for head in heads}) > 1:
         sys.exit("runs with different numbers of threads do not go together")
     if len({json.dumps(head.get("both", {}).get("options"), sort_keys=True) for head in heads}) > 1:
-        sys.exit("runs in which both sides had other options do not go together")
+        print("note: both sides had other options (a network?) in some of these runs than in the others")
     for chain, (head, text) in enumerate(zip(heads, texts)):
         place = {n: i for i, n in enumerate(head["names"])}
         q = head["flip"]

@@ -84,6 +84,16 @@ fn free_road(pos: &Position, side: usize, to: usize, attacked: u64) -> bool {
     rank >= 4 && road & (pos.occ() | attacked) == 0
 }
 
+/// Tests of a hash move whose winner a thread remembers.
+const RIVALS: usize = 1 << 16;
+
+/// The place in `Worker::rivals` for a test of `mv`, and what marks it.
+#[inline(always)]
+fn rival_at(pos: &Position, mv: Move) -> (usize, u64) {
+    let key = pos.table_key() ^ (mv.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    (key as usize % RIVALS, key >> 32 << 32)
+}
+
 /// Stack slots before ply 0, so look-backs never go out of bounds.
 const SS: usize = 5;
 const PV_W: usize = MAX_PLY + 1;
@@ -530,6 +540,9 @@ pub struct Worker {
     /// The plan, [side][from]: target squares of the quiet moves among the
     /// first `plan_moves` of the last main line, also of the search before.
     plan: [[u64; 64]; 2],
+    /// The move that beat the bar last in the test of a hash move against the others,
+    /// by position and hash move (`rival_at`).
+    rivals: Vec<u64>,
     /// Entries of `keys` before this one lie behind a null move.
     null_floor: usize,
     root_nodes: Vec<u64>,
@@ -877,6 +890,8 @@ struct Picker {
     /// Only captures and promotions (unless in check).
     noisy_only: bool,
     skip_quiets: bool,
+    /// The move to try right after the hash move, or none.
+    second: Move,
     /// Our pieces that something cheaper attacks, and all their attackers.
     alarm: u64,
     /// Our pieces that the replies to the first moves took.
@@ -904,6 +919,7 @@ impl Picker {
             tt,
             noisy_only,
             skip_quiets: false,
+            second: Move::NONE,
             alarm: 0,
             taken: 0,
             lifted: [0; 2],
@@ -1227,6 +1243,9 @@ impl Picker {
                 ST_GEN_NOISY => {
                     self.generate_noisy(pos, w, at);
                     self.stage = ST_GOOD_NOISY;
+                    if self.second != self.tt && !self.second.is_none() {
+                        return Some(self.second);
+                    }
                 }
                 ST_GOOD_NOISY => {
                     if self.cur == self.end {
@@ -1234,7 +1253,7 @@ impl Picker {
                         continue;
                     }
                     let (m, score) = self.pick_best();
-                    if m == self.tt {
+                    if m == self.tt || m == self.second {
                         continue;
                     }
                     // Likely to be searched: ask for its hash entry.
@@ -1266,7 +1285,7 @@ impl Picker {
                         continue;
                     }
                     let (m, _) = self.pick_best();
-                    if m == self.tt {
+                    if m == self.tt || m == self.second {
                         continue;
                     }
                     return Some(m);
@@ -1298,6 +1317,7 @@ impl Worker {
             pv_len: [0; PV_W + 1],
             keys: Vec::with_capacity(1024),
             plan: [[0; 64]; 2],
+            rivals: vec![0; RIVALS],
             null_floor: 0,
             root_nodes: vec![0; 4096],
             nodes: 0,
@@ -1333,7 +1353,17 @@ impl Worker {
         self.hist.capt.fill(0);
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
+        self.rivals.fill(0);
         self.plan = [[0; 64]; 2];
+    }
+
+    /// The move that beat the bar when `mv` was last tested against the others
+    /// here; none if none did, or that is not known.
+    #[inline(always)]
+    fn rival(&self, pos: &Position, mv: Move) -> Move {
+        let (slot, mark) = rival_at(pos, mv);
+        let known = self.rivals[slot];
+        if known >> 32 << 32 == mark { Move(known as u16) } else { Move::NONE }
     }
 
     pub fn forget_network(&mut self) {
@@ -2423,7 +2453,16 @@ impl Worker {
         let Some(at) = &at else { unreachable!() };
         self.stack[s].threats = at.danger.by_any;
         self.stack[s].pawns = at.pawns;
-        let mut picker = Picker::new(tt_move, false);
+        // A test of the hash move begins with the move that beat it last time, and where
+        // it is not tested its rival of the last test comes right after it.
+        // (Like idea: Stockfish 1.6 to 8.)
+        let mut picker = Picker::new(if excluded.is_none() { tt_move } else { self.rival(pos, excluded) }, false);
+        if !root && !testing && depth >= se_depth() && !tt_move.is_none() {
+            let rival = self.rival(pos, tt_move);
+            if pos.is_pseudo_legal(rival) {
+                picker.second = rival;
+            }
+        }
         let mut best_score = -INF;
         let mut best_move = Move::NONE;
         let mut seen = 0usize;
@@ -2849,6 +2888,10 @@ impl Worker {
         }
         if best_score >= beta {
             self.stack[s].cutoffs += 1;
+            if !excluded.is_none() {
+                let (slot, mark) = rival_at(pos, excluded);
+                self.rivals[slot] = mark | best_move.0 as u64;
+            }
             // Reward the move that refuted this node; penalise those tried
             // before it. A cutoff the evaluation did not foresee says more.
             let unforeseen = !in_check && static_eval <= alpha_before;
@@ -3697,6 +3740,36 @@ mod count_tests {
             wane(&mut e, 80);
             assert!(silent(e).abs() < before);
         }
+    }
+
+    /// The move that beat the bar in a test is known for that position and hash move,
+    /// until the memory is cleared; the picker hands it out once, right after the
+    /// hash move, whether it is a capture or a quiet.
+    #[test]
+    fn a_rival_comes_second_and_once() {
+        crate::tests::init();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        let pos = Position::from_fen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3").unwrap();
+        let at = &w.lookup(&pos, 0);
+        let tt = pos.parse_move("f1b5").unwrap();
+        for name in ["f3e5", "d2d4"] {
+            let rival = pos.parse_move(name).unwrap();
+            let (slot, mark) = rival_at(&pos, tt);
+            w.rivals[slot] = mark | rival.0 as u64;
+            assert!(w.rival(&pos, tt) == rival && w.rival(&pos, rival).is_none());
+            let mut picker = Picker::new(tt, false);
+            picker.second = w.rival(&pos, tt);
+            let mut given = Vec::new();
+            while let Some(mv) = picker.next(&pos, &w, Some(at)) {
+                given.push(mv);
+            }
+            assert!(given[..2] == [tt, rival], "{name}");
+            let legal = pos.legal_moves();
+            assert_eq!(given.len(), legal.len);
+            assert!(legal.as_slice().iter().all(|mv| given.contains(mv)));
+        }
+        w.clear();
+        assert!(w.rival(&pos, tt).is_none());
     }
 
     /// In a squeeze passing beats beta and no move does: the null move must

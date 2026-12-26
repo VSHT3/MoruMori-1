@@ -86,8 +86,10 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     costs 0.1 to 0.8 Elo at 60+0.6. The three matches above were played without the
     reserve, the match against 0.3.1 below with it: there the lowest clock of this
     version was 0.93 s, that of 0.3.1 0.43 s.
-  - Without an increment, on the real clock at 20+0, a build with plan and reserve
-    (`1f6f7d9`) played TODO(zero) games against 0.3.1: TODO(zero) losses on time.
+  - Without an increment it is safer (lowest clock 0.68 s, that of 0.3.1 0.04 s; no
+    side lost on time), and with 20 seconds for the whole game it read 12.5 +/- 15.5
+    Elo below 0.3.1, which proves nothing either way (real clock, Hash 16, 500 games,
+    Ptnml [1, 71, 123, 55, 0], played by `1f6f7d9`, before the numbers were tuned).
   - Others plan in a like way: Stockfish 2 to 11, Triumviratus, Coda, Caissa and
     Cinder. The counts behind ours come from our own games.
 - **Six new rules,** chosen as the 36 of 0.3.1 were, by games in which lots are
@@ -183,8 +185,8 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
   own way to choose what the hash table gives up read -2.5 +/- 5.9 (node clock
   10+0.1, Hash 8, 2,800 games) and was not taken.
 - **Not measured:** this version against other engines, with several threads, in
-  Chess960, at 40 moves in 15 minutes and in games longer than 60+0.6; and what it is
-  worth without an increment, where we looked at losses on time only.
+  Chess960, at 40 moves in 15 minutes, in games longer than 60+0.6 and, without an
+  increment, in any but games of 20 seconds a side.
 - What we learned:
   - Look at the clock of finished games. That a fifth of it was left over stood in
     the game records; our tests on single positions were too noisy to show it. The

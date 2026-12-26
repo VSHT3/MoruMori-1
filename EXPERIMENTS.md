@@ -4028,7 +4028,7 @@ none is left there under its old name.
 | What a second is worth at each stage, and four more switches (`f_k_early`, `f_k_fewer`, `f_k_lead`, `f_k_steep`) | by our own games a second at moves 31 to 40 buys four to five times what it buys at moves 1 to 5; the best curve +5 to +12 Elo on paper at 10+0.1; no games yet | open: in one factorial with the first set |
 | How 0.3.1 spreads a period of 40 moves, and which switches starve its last moves (`rules/clock-period`) | 40 moves in 15 minutes: moves 1 to 20 get an even share, 21 to 39 0.7 to 0.8 of one, 9.8% is left at the control; `f_k_more` and `f_k_worth` starved the last five moves of up to 22% of the periods at 40 in 12 s, mended; `f_k_ending` shows no gain on paper; no games | open: the factorial on the real clock |
 | Telling early whether more thinking will change the root move | 32 hidden units of the network at the root add nothing to what the search knows; a learned rule closes 1.7% of the gap to perfect knowledge (dead under 10%) | rejected (offline) |
-| The clock planned over the moves to come (`f_k_plan`, `time/plan`) | **+8.3 +/- 6.3** at 60+0.6 (2,000 games, Ptnml [0, 147, 658, 195, 0]), +6.0 +/- 5.0 at 20+0.2 (3,360 games), +9.6 +/- 11.0 at 40 moves in 20 s (800 games), all on the real clock without time losses; -0.5 +/- 3.0 beside fifteen other clock rules at 10+0.1 | adopted for 0.3.2 |
+| The clock planned over the moves to come (`f_k_plan`, `time/plan`) | **+8.3 +/- 6.3** at 60+0.6 (2,000 games, Ptnml [0, 147, 658, 195, 0]), +6.0 +/- 5.0 at 20+0.2 (3,360 games), +9.6 +/- 11.0 at 40 moves in 20 s (800 games), all on the real clock without time losses; -0.5 +/- 3.0 beside fifteen other clock rules at 10+0.1; with rules and reserve -12.5 +/- 15.5 at 20+0 (500 games) | adopted for 0.3.2 |
 | Time constants in the SPSA tune | `tm_soft` 70 -> 79 | adopted (see Search) |
 
 ### When to stop thinking: the share of the nodes and how far the score travels (2026-12-23)
@@ -4598,6 +4598,14 @@ none is left there under its old name.
   0.3.2 against 0.3.1 (60+0.6, 2,000 games, run 51854099725 in the fork) was played with it: the
   lowest clock after a move was 0.93 s, that of 0.3.1 0.43 s, and 88% of the clock was used, as
   without the reserve.
+- **Without an increment, at 20 seconds for the whole game: -12.5 +/- 15.5,** no proof either way.
+  `1f6f7d9` (rules, plan and reserve, without the tuned numbers) against 0.3.1 at 20+0, real clock, Hash 16,
+  book v5, four games at once on a quiet machine with four threads, not on GitHub, whose match
+  workflow refuses such a clock: 500 games, 102 wins, 120 losses, 278 draws, Ptnml [1, 71, 123, 55, 0].
+  No loss on time on either side. The new build kept 1.0 to 1.7 s unspent (median) and never went
+  below 0.68 s; 0.3.1 went down to 0.04 s. So it is safer there. A likely price: a
+  second in hand is a twentieth of such a game, at 180+0 it is half a percent. Rules, plan
+  and reserve were not played one by one here.
 - **Beside other clock rules** it read **-0.5 +/- 3.0**: a factorial of 16 clock switches at 10+0.1 on
   the real clock, book v5, 7,179 pairs, each side with six of them on average (run 51807159405).
   `f_k_even` read -3.6 +/- 3.0 there and is out; `f_k_worth` -5.3 and `f_k_cut` -4.6 are clearly bad;

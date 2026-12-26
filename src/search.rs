@@ -397,6 +397,8 @@ struct Stack {
     /// `Worker::prize` of the position with this hash.
     prize: i32,
     prized: u64,
+    /// The last ply of the path to this node has become two before (`f_i4_slim_lead`).
+    lengthened: bool,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -414,6 +416,7 @@ const EMPTY_STACK: Stack = Stack {
     capt: 0,
     prize: 0,
     prized: 0,
+    lengthened: false,
 };
 
 pub struct SearchResult {
@@ -1295,6 +1298,47 @@ impl Picker {
             }
         }
     }
+}
+
+/// Whether the hash move is tested against the others where today it is not. Its result
+/// "at least" is four plies and more behind: by a search as deep as the others would be
+/// looked at, so that it is known no worse than they will be (`f_i4_older_proof`), or by
+/// a shallower one (`f_i4_thin_proof`). Or three or four plies are left, and the result
+/// promises beta (`f_i4_early_test`). With more than twelve plies to go nothing was gained
+/// by it, and no such cut shall stand near the root.
+#[inline(never)]
+fn further_test(pos: &Position, e: &TTEntry, beta: i32, depth: i32, former_pv: bool) -> bool {
+    if depth > 12 || e.bound & BOUND_LOWER == 0 || e.score.abs() >= MATE_IN_MAX {
+        return false;
+    }
+    let asks = if depth >= se_depth() + former_pv as i32 {
+        let deep = e.depth >= (depth - 1) * se_share() / 100;
+        e.depth < depth - se_known() && if deep { f_i4_older_proof() != 0 } else { f_i4_thin_proof() != 0 }
+    } else {
+        f_i4_early_test() != 0 && depth >= 3 && e.depth > 0 && e.score >= beta
+    };
+    asks && pos.is_pseudo_legal(e.mv)
+}
+
+/// Whether one of the rules that give a first move a ply is on.
+#[inline(always)]
+fn urging() -> bool {
+    f_i4_close_call() | f_i4_first_check() | f_i4_two_held() | f_i4_two_answers() != 0
+}
+
+/// Whether two or more pieces of ours stand attacked with a single guard each.
+#[inline(never)]
+fn two_held(pos: &Position, hit: u64) -> bool {
+    let ours = pos.colors[pos.stm];
+    let mut men = ours & hit & !(pos.pieces[PAWN] | pos.pieces[KING]);
+    let mut held = 0;
+    while men & men.wrapping_sub(1) != 0 || held == 1 && men != 0 {
+        held += (pos.attackers_to(pop_lsb(&mut men), pos.occ()) & ours).is_power_of_two() as i32;
+        if held == 2 {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether the hash table is told the whole of a lead above beta from this depth.
@@ -2313,6 +2357,7 @@ impl Worker {
         self.stack[s + 1].excluded = Move::NONE;
         self.stack[s].extended = if root { 0 } else { previous.extended };
         self.stack[s + 2].cutoffs = 0;
+        self.stack[s].lengthened = !root && previous.lengthened;
         if root {
             // Nothing above the root starts the count for its children.
             self.stack[s + 1].cutoffs = 0;
@@ -2645,8 +2690,17 @@ impl Worker {
         // ----- The hash move against the others -----
         let mut extension = 0;
         let mut gap = 0;
-        if test_hash {
-            let e = entry.unwrap();
+        // (The null move and ProbCut are not left out for this further question.)
+        let further = f_i4_older_proof() | f_i4_thin_proof() | f_i4_early_test() != 0;
+        let question = if test_hash {
+            entry
+        } else if further && !pv_node && !testing && (ply as i32) < self.root_depth * 2 {
+            entry.filter(|e| further_test(pos, e, beta, depth, former_pv))
+        } else {
+            None
+        };
+        let test_hash = question.is_some();
+        if let Some(e) = question {
             let (short, score) = self.singular(pos, &e, beta, depth, ply, cut_node, pv_node);
             if self.stopped {
                 return 0;
@@ -2678,6 +2732,21 @@ impl Worker {
                 // How far the best of the others came above the bar.
                 extension = (extension - se_over() * ((-short).min(128) - OVER) / 64).min(0);
             }
+        }
+
+        // A lead too small to end the node: quiescence would mostly stand pat on it. Two
+        // plies ask whether it holds. (Once on a path: where the lead passes to and fro
+        // the line would find no end.)
+        if f_i4_slim_lead() != 0
+            && depth == 1
+            && !pv_node
+            && !testing
+            && !in_check
+            && !previous.lengthened
+            && (beta..beta + 25).contains(&static_eval)
+        {
+            depth = 2;
+            self.stack[s].lengthened = true;
         }
 
         // ----- The facts of the node, as effort spared to each of its moves -----
@@ -2900,6 +2969,24 @@ impl Worker {
             }
             let above = if root { 0 } else { previous.extended };
             self.stack[s].extended = above + (first && extension > PLY) as i32;
+            // More depth for a first move that was not tested, within the bounds of the
+            // longer extensions: a ply, for however many reasons.
+            if urging()
+                && seen == 1
+                && !root
+                && !pv_node
+                && !testing
+                && !test_hash
+                && above < se_most()
+                && (ply as i32) < self.root_depth * 2
+                && (f_i4_close_call() != 0 && (2..=4).contains(&depth) && !in_check && (beta - 50..beta).contains(&static_eval)
+                    || f_i4_first_check() != 0 && (3..=8).contains(&depth) && next.in_check() && pos.see_ge(mv, 0)
+                    || f_i4_two_held() != 0 && depth >= 9 && two_held(pos, at.danger.by_any)
+                    || f_i4_two_answers() != 0 && depth >= 3 && in_check && cut_node && pos.legal_moves().len <= 2)
+            {
+                new_depth += 1;
+                self.stack[s].extended += 1;
+            }
             let mut score = 0;
             // The depth of the last look at the move.
             let mut looked = new_depth;

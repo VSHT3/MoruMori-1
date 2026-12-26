@@ -61,6 +61,10 @@ on:
         description: Opening book, a file of books/ at the ref this workflow runs from, without .epd
         required: false
         default: MoruMori-v4
+      bundles:
+        description: "Factorial: sets of UCI options dealt as one more switch each, NAME:OPTION=VALUE,... with spaces between; EvalFile=URL#SHA-256 (scripts/factorial.py)"
+        required: false
+        default: ""
 permissions:
   contents: read
 defaults:
@@ -93,6 +97,7 @@ jobs:
           FLIP: ${{ inputs.flip }}
           SWITCHES: ${{ inputs.switches }}
           BOOK: ${{ inputs.book }}
+          BUNDLES: ${{ inputs.bundles }}
         run: |
           [[ $BOOK =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "book must be the name of a file in books/, without .epd"; exit 1; }
           [[ -s books/$BOOK.epd ]] || { echo "there is no books/$BOOK.epd at the ref this workflow runs from"; exit 1; }
@@ -106,7 +111,10 @@ jobs:
           [[ $MINUTES =~ ^[1-9][0-9]*$ && $MINUTES -le 340 ]] || { echo "minutes must be 1..340"; exit 1; }
           [[ $EXCLUDE =~ ^[a-z0-9_\ ]*$ ]] || { echo "exclude: names of constants only"; exit 1; }
           [[ -z $FLIP || $FLIP =~ ^(1|0?\.[0-9]+)$ ]] || { echo "flip must be above 0 and at most 1"; exit 1; }
-          [[ $SWITCHES =~ ^((--on|--out-of-play)\ [a-z0-9_,]+\ ?|--threads\ [1-9][0-9]*\ ?|--real-clock\ ?)*$ ]] || { echo "switches: --real-clock, --threads N, --on or --out-of-play and names"; exit 1; }
+          [[ $SWITCHES =~ ^((--on|--out-of-play)\ [a-z0-9_,]+\ ?|--threads\ [1-9][0-9]*\ ?|--bundle-flip\ (1|0?\.[0-9]+)\ ?|--real-clock\ ?)*$ ]] || { echo "switches: --real-clock, --threads N, --bundle-flip Q, --on or --out-of-play and names"; exit 1; }
+          bundle='[a-z][a-z0-9_]*:[A-Za-z0-9_]+=[A-Za-z0-9._/:#%+-]+(,[A-Za-z0-9_]+=[A-Za-z0-9._/:#%+-]+)*'
+          [[ -z $BUNDLES || $BUNDLES =~ ^$bundle(\ $bundle)*$ ]] || { echo "bundles: NAME:OPTION=VALUE,... with one space between"; exit 1; }
+          [[ -z $BUNDLES || -n $FLIP ]] || { echo "bundles are dealt in a factorial: they need flip"; exit 1; }
           echo "chains=$(seq -s, 0 $((CHAINS - 1)) | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
 
   chain:
@@ -129,14 +137,17 @@ jobs:
       FLIP: ${{ inputs.flip }}
       SWITCHES: ${{ inputs.switches }}
       BOOK: ${{ inputs.book }}
+      BUNDLES: ${{ inputs.bundles }}
       OUT: ${{ github.workspace }}/out
     steps:
       # The book comes from where the workflow runs, so that a ref from before
-      # the book can be tuned on it.
+      # the book can be tuned on it; the scripts too when there are bundles.
       - uses: actions/checkout@v7
         with:
           path: lane
-          sparse-checkout: books
+          sparse-checkout: |
+            books
+            scripts
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
@@ -167,6 +178,9 @@ jobs:
           cd src
           cargo build --release --locked --features tune --target-dir target/tune
           target/tune/release/MoruMori-1 bench 2>&1 | tail -1 | tee "$OUT/bench.txt"
+      - name: Files of the bundles
+        if: inputs.bundles != ''
+        run: python3 lane/scripts/factorial.py fetch --files "$RUNNER_TEMP/bundles" $BUNDLES
       - name: Rate
         run: |
           # NodeTime for both sides = median nps of seven benches / 1000.
@@ -181,9 +195,14 @@ jobs:
           cd src
           SEED=$(( ${{ github.run_id }} % 100000 * 1000 + CHAIN + 1 ))
           if [[ -n $FLIP ]]; then
-            timeout -k 2m -s TERM "${MINUTES}m" python3 scripts/factorial.py run --engine target/tune/release/MoruMori-1 \
+            factorial=scripts/factorial.py bundles=()
+            if [[ -n $BUNDLES ]]; then
+              factorial=$GITHUB_WORKSPACE/lane/scripts/factorial.py bundles=(--files "$RUNNER_TEMP/bundles")
+              for bundle in $BUNDLES; do bundles+=(--bundle "$bundle"); done
+            fi
+            timeout -k 2m -s TERM "${MINUTES}m" python3 "$factorial" run --engine target/tune/release/MoruMori-1 \
               --tc "$TC" --node-time "$RATE" --hash "$HASH_MB" --flip "$FLIP" --seed "$SEED" --cpus "0-$((NPROC - 1))" \
-              --nice 0 --out "$OUT/factorial.jsonl" $SWITCHES 2>&1 | tee "$OUT/factorial.log" || true
+              --nice 0 --out "$OUT/factorial.jsonl" $SWITCHES "${bundles[@]}" 2>&1 | tee "$OUT/factorial.log" || true
             # The time limit ends a chain and is no fault, but one that played no pair is:
             # its file is missing or has the header alone.
             lines=$(cat "$OUT/factorial.jsonl" 2>/dev/null | wc -l || true)

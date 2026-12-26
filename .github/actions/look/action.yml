@@ -20,7 +20,9 @@ runs:
         fi
         mkdir -p "$RUNNER_TEMP/look"
         grep '^Finished game' "$OUT/fastchess.log" > "$RUNNER_TEMP/look/fastchess.log" || true
+    # Only a view for whoever watches: a failed upload must not end the shard.
     - uses: actions/upload-artifact@v7
+      continue-on-error: true
       with:
         name: look-${{ inputs.look }}-shard-${{ env.SHARD }}
         path: ${{ runner.temp }}/look/fastchess.log

@@ -202,6 +202,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The finished 0.3.1 against 0.3.0 (2026-12-25) |  | adopted |
 | 0.3.2 before its last mend: against 0.3.1, against 0.2.9 and with four threads (2026-12-26) | `speed/four` | adopted |
 | 0.3.2 with both networks: against 0.3.1 and against 16 other engines (2026-12-26) |  | adopted |
+| The sum of 0.3.3 against 0.3.2 (`next/0.3.3-sum`, 2026-12-26) |  | adopted |
 | Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`) | `exp/v4-own-AB`, `exp/v4-own-AB2`, `exp/v4-own-A2` | rejected |
 | A quiet hash move tried first in quiescence (`exp/v4-own-C`) | `rules/all`, `f_x_qs_hash` | rejected |
 | 0.3.0 without its rule for the worst quiet moves (`test/drop-worst`) |  | measured |
@@ -224,6 +225,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | One more step along the slopes of three tunes | `tune/v3-C-d`, `tune/v3-step`, `tune/v3-half` | rejected |
 | Ten weights for long searches, four for the first move | `tune/fifth` | open |
 | The fifth tune: 54 numbers after the 36 rules (`tune/five-final`, 2026-12-25) | `--exclude` | adopted |
+| The mega tune: 135 numbers at 20+0.2, and what a chain's promise is worth (`tune/mega-second`, 2026-12-26) |  | adopted |
 | `f_eval_hist` and `f_cutoff_cnt` as a pair |  | adopted |
 | `f_eval_hist`: quiet history from the evaluation swing |  | adopted |
 | `f_cutoff_cnt`: more reduction below a node full of cutoffs |  | adopted |
@@ -823,6 +825,8 @@ marked *uncertain*.
 | The finished 0.3.1 against 0.3.0 (`release/0.3.1` `d650006`) | **+32.8 +/- 6.3**, node clock 60+0.6, Hash 256 (2,040 games in full), Ptnml [0, 96, 636, 288, 0]; forecast +30 (+18 to +42) | adopted: it is version 0.3.1 |
 | Six rules of the second night's factorial: as one set against 0.3.1 (`tune/mega`) | **+5.2 +/- 6.5**, node clock 60+0.6, Hash 256, book v5 (2,000 games, Ptnml [0, 169, 632, 199, 0]); with a shorter match of the same +4.9 +/- 5.7 | adopted for 0.3.2 |
 | The fifth tune: 54 numbers after the 36 rules (`tune/five-final`) | **+8.3 +/- 6.5**, node clock 60+0.6, Hash 256, book v5 (2,000 games, Ptnml [0, 157, 638, 205, 0]) | adopted for 0.3.2 |
+| The mega tune: 135 numbers at 20+0.2, the final set of 131 (`tune/mega-second` `ddd3bbb`) | **+4.9 +/- 6.1**, real clock 60+0.6, Hash 256, book v5 (2,004 games, Ptnml [0, 146, 685, 168, 3]); at 20+0.2 +8.9 +/- 4.6 | adopted for 0.3.3, a small and uncertain gain |
+| The sum of 0.3.3 against 0.3.2 (`next/0.3.3-sum` `4298f28`) | **+13.3 +/- 6.4**, real clock 60+0.6, Hash 256, book v5 (1,932 games, Ptnml [0, 128, 636, 202, 0]) | adopted: the base of 0.3.3 |
 | A null-move cut checked only where a squeeze is possible (`rules/null-own`) | wrong verdicts on 73 squeezes of our own 298 of 1,314, with today's check 640; +0.6 [-7.0, +8.2] against it at 15,000 nodes a move (300 pairs) | open: waits for its match at 60+0.6, bounds -10 to 0 |
 | Round three: thirty rules beside the network, at the root and for the clock (`rules/three-eval`, `rules/three-root`) | each from a count in our own games; ten of 31 mended before the first game, one withdrawn; no games that say anything | open: the third night's factorial |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`) | a turn with 3 to 14 men loses 0.04 points of a hundred against 30 times the nodes, one with more men 0.84; nine rules together **-23 +/- 16** at 30,000 nodes a move from starts with few men (288 games) | rejected before any clock match |
@@ -1322,6 +1326,25 @@ marked *uncertain*.
   opponents as one observation: a gain against other engines too, beyond the margin.
 - Verdict: adopted; it is version 0.3.2.
 - Code: `ef1d5d6`.
+
+### The sum of 0.3.3 against 0.3.2 (`next/0.3.3-sum`, 2026-12-26)
+
+- Date: 2026-12-26. Both sides' work, `4298f28` with three networks, by queens below 22 men (bench 1253804), against
+  0.3.2 as released (`0eda676`, bench 1132896).
+- What is in it: the three networks ("`few` once more, on other rows"), the second look of the mega tune, our own check
+  of a null-move cut, two places where the hash table no longer vouches for itself, and the steps that win back
+  some of the speed that a second network costs.
+- Measured on the real clock, 60+0.6, Hash 256, book v5: **+13.3 +/- 6.4**, 1,932 games (449 won, 375 lost, 1,108
+  drawn), Ptnml [0, 128, 636, 202, 0], LLR 4.36 of [0, 10], accepted, no time losses, at 0.966 of the speed (run
+  51970544206, fork).
+- 966 of the 1,000 planned pairs: two of the 40 pieces broke off at a failed upload to GitHub, not in a game. The
+  pairs they had handed in by then are counted.
+- **The parts fit the whole:** the networks +11.8 +/- 6.5, the tune +4.9 +/- 6.1, the null move +1.0 +/- 6.6 and the
+  hash table -0.2 +/- 5.2 make +17.5 +/- 12.2 if added.
+- Limits: against our own last version only, one thread. What came to the branch after `4298f28` leaves the search of
+  normal chess as it is: the same bench.
+- Verdict: adopted, the base of 0.3.3.
+- Code: `4298f28`.
 
 ### Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`)
 
@@ -2052,6 +2075,82 @@ marked *uncertain*.
 - Code: `tune/five-final` (`7e7b443`); the values on 0.3.2 `c93f183`, with the reserve of the clock `ac69f7b`.
 - To extend: a tune on the search with the six rules, begun at these values, with their own
   numbers in the list. The numbers of the clock (`tm_*`) have to be named in `--exclude`.
+
+### The mega tune: 135 numbers at 20+0.2, and what a chain's promise is worth (`tune/mega-second`, 2026-12-26)
+
+- Date: 2026-12-25 to 26. Alex's agent (MegaTune).
+- What and why: our largest tune, with rented machines for one night: the numbers inside the 42
+  rules, 33 constants that no tune of the new search had touched (seven of them stood as bare numbers in
+  the code), and older ones with a slope left. It began at the end values of the fifth tune.
+- **The list:** every constant with a step was moved three steps either way over 64 positions of our
+  games; those that seldom changed a tree or do another's work stayed out, and the clock's. In a model
+  with the slopes of our old chains the gain is flat from 100 to 150 constants and falls after that.
+- **The clock:** 20+0.2 on the node clock (`NodeTime` 1500, Hash 64, book v5). In the model half the games
+  there cost 0.7 Elo if 10+0.1 agrees well with 60+0.6, and win 2 if it does not.
+- Tuned: SPSA on 0.3.1 with six more rules (`tune/mega` `30c90eb`), 5,436 games at steps x3, then 65,738 at
+  steps x4 in 41 chains on five machines, then 16,676 on 0.3.2 with two networks (`ef1d5d6`). No odd ending.
+  Every second chain agreed with the others at +0.76; the last stretch hardly moved any more.
+- Result, 28 of the 135 more than three errors from their start. The clearest, with the fifth tune's value first:
+
+  | Constant | From | To | Steps | z |
+  |---|---|---|---|---|
+  | `rfp_curve` | 19 | 41 | +5.9 | +8.5 |
+  | `se_known` | 3 | 4 | +3.7 | +7.8 |
+  | `se_depth` | 5 | 7 | +4.3 | +6.6 |
+  | `lmp_base` | 3 | 6 | +3.7 | +6.2 |
+  | `qs_see` | 0 | -33 | -4.1 | -6.2 |
+  | `hist_surprise` | 1 | 2 | +3.7 | +6.0 |
+  | `se_doubt` | 32 | 71 | +3.4 | +5.8 |
+  | `calm_lead` | 0 | 13 | +3.9 | +5.2 |
+  | `malus_cheap` | 103 | 124 | +3.1 | +5.1 |
+  | `nmp_margin_depth` | 23 | 30 | +3.2 | +4.9 |
+
+- Matches, all on the node clock and book v5 unless said:
+
+  | New | Against | Clock | Elo | Games |
+  |---|---|---|---|---|
+  | **final set `ddd3bbb`, 131 values** | `next/0.3.3` `e0d7ec6` | 20+0.2 | **+8.9 +/- 4.6** | 4,144, Ptnml [0, 337, 1296, 435, 4] |
+  | interim set `7ab0213`, 125 values, the nine `se_*` left out | the same | 10+0.1, book v4 | +2.4 +/- 4.9 | 4,000, Ptnml [5, 381, 1197, 415, 2] |
+  | the long stretch's end values | its start values, in the engine it was tuned in | 20+0.2 | +8.8 +/- 5.4 | 3,122, Ptnml [1, 266, 948, 345, 1] |
+
+  The two at 20+0.2 were stopped by the hour, not by their score. Forecasts before the first game: +4 (-3 to
+  +11) for each of the three. Of the match at 10+0.1, 706 pairs were played on a rented
+  machine whose timing was doubted later; without them it reads +0.8 +/- 6.1 (1,294 pairs).
+- **At 60+0.6:** `ddd3bbb` against `e0d7ec6`, both with 0.3.2's two networks, real clock, Hash 256, book v5:
+  **+4.9 +/- 6.1**, 2,004 games in 1,002 pairs, Ptnml [0, 146, 685, 168, 3], LLR 1.17 of [0, 10], so no bound was
+  reached; 402 won, 374 lost, 1,231 drawn over all 2,007 games, at 0.998 of the speed. Played in five runs on the
+  fork: 51935890932, 51939477362, 51943973216, 51953792072 and the finished pieces of 51933085699, which was broken
+  off. At halfway, after 522 pairs, it had stood at +10.0 +/- 8.2. The rule set before: in, if it is above zero with
+  an LLR above zero after 1,000 pairs.
+- **A trap found by the other side:** the nine tuned `se_*` together make the singular margin zero in 3.7% of the
+  tests (0.5% before) and hide a mate. So the three that make the margin (`se_margin`, `se_former`,
+  `se_trust`) keep the old values in the final set, and so does `null_told`; the other six are tuned.
+- **What a chain's promise is worth.** Values from one half of the chains, slopes from the other half:
+
+  | Tune | Constants, steps | Promised | Match |
+  |---|---|---|---|
+  | third (0.2.9) | 42, x1 | +7.2 | +0.6 +/- 5.0 |
+  | v3A | 48, x1 | +5.3 | +2.7 +/- 5.0 |
+  | v3B | 53, x1 | +4.4 | +7.0 +/- 5.0 |
+  | v3C | 34, x1 | +2.8 | +5.2 +/- 4.9 |
+  | fourth | 25, x1 | +7.5 | +5.8 +/- 4.7 |
+  | fifth | 54, x3 | +7.4 | +8.3 +/- 6.5 (60+0.6) |
+  | this one, the long stretch | 135, x4 | **+24** | **+8.8 +/- 5.4** |
+
+  The first six kept their promises: 35 together, 30 in the matches. **This one kept 0.4 of it.** The advice to
+  read every such figure as a third of itself came from steps extrapolated without games and does not hold
+  for a tune. Likely cause [inference]: 135 constants off at once make another engine than ours (three steps
+  off cost it 43 +/- 10 Elo, six steps 145 +/- 12, counted before the tune), and what helps that one need
+  not help ours. The curvature read from these two is 0.065 Elo a step squared for each constant.
+- **The fifth tune against the longer clock,** 49 constants that both moved: two of its clear moves were taken back
+  (`hist_spare` 6885 to 5930, `lmp_worse` 58 to 47); `rfp_curve`, `again_shallower`, `malus_cheap`, `se_margin`,
+  `eff_ply` and five others went on the same way.
+- `men_share` stayed at 126 although counts of scores by men had asked for 256: games show no pull that way.
+- Verdict: adopted for 0.3.3, by the rule set before the match. The gain is small and uncertain.
+- Code: `tune/mega` (the tuned engine), `tune/mega-second` (the values on `next/0.3.3`). The
+  machinery is not in the repository: chains on any machine with python3, saved after every pair, resumed by a watcher.
+- To extend: fewer constants at a time or steps x3, now that the promise is known to break above that; the
+  85 numbers that ended below two errors need not be tuned again before the search changes.
 
 ### `f_eval_hist` and `f_cutoff_cnt` as a pair
 
@@ -10500,6 +10599,8 @@ Fixed nodes, node clock, clock; yardsticks; instruments.
 - **A warning from games:** along the slopes of these tunes the matches found
   about a third of what the chains promise ("One more step along the slopes of
   three tunes"). Read every gain in the table as a third of itself.
+  (2026-12-26: that holds for steps extrapolated without games. The promises of the
+  tunes themselves were kept; see "The mega tune".)
 - Verdict: open. `scripts/gha_spsa.py` now takes `--steps 3 --r-end 0.04` by
   default; the next tune decides, at the same number of games.
 - Code: `tools/spsa-steps`; the counts and the model on Nimue, `~/longtune`

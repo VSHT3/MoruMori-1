@@ -656,6 +656,11 @@ pub struct Worker {
     /// compares it before and after a search knows whether that one owes.
     borrowed: u64,
     pub lot: LeafLot,
+    /// Scores in the network's own size: the evaluation leaves out what makes
+    /// its answer fit the results (`men_share`, `worth_seventh`). For searches
+    /// whose scores a network learns: with the factors in the rows it would
+    /// learn them, and the engine would multiply by them once more.
+    pub own_size: bool,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1405,6 +1410,7 @@ impl Worker {
             check_spent: false,
             borrowed: 0,
             lot: LeafLot::default(),
+            own_size: false,
         }
     }
 
@@ -1439,6 +1445,9 @@ impl Worker {
                 let mut value = self.nnue.evaluate(net, pos, ply);
                 #[cfg(test)]
                 assert_eq!(value, nnue::evaluate_fresh(net, pos), "an accumulator at ply {ply} is not that of {}", pos.fen());
+                if self.own_size {
+                    return value.clamp(-MATE_IN_MAX + 1, MATE_IN_MAX - 1);
+                }
                 let group = (pos.occ().count_ones() as usize - 2) / 4;
                 value = value * (200 * 128 + WORTH_BY_MEN[group.min(7)] * men_share()) / (200 * 128);
                 let seventh = pos.colors[WHITE] & 0xFF << 48 | pos.colors[BLACK] & 0xFF << 8;
@@ -3613,6 +3622,27 @@ mod tests {
 #[cfg(test)]
 mod count_tests {
     use super::*;
+
+    /// `own_size` gives the network's own answer; without it the factors by the
+    /// men on the board and for a pawn on the seventh are in it.
+    #[cfg(embedded_net)]
+    #[test]
+    fn own_size_is_the_networks_answer() {
+        crate::tests::init();
+        // Not made the network of the process: other tests count on the hand-written evaluation.
+        let net = nnue::bundled_for_tests();
+        let mut w = Worker::new(0, Shared::new(1, 1));
+        w.net = Some(net);
+        for fen in ["8/5pk1/8/8/3N4/8/5PK1/8 w - - 0 1", "8/4P1k1/8/8/3r4/8/5PK1/4R3 w - - 0 1", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKB1R b KQkq - 0 1"] {
+            let pos = Position::from_fen(fen).unwrap();
+            let own = nnue::evaluate_fresh(net, &pos);
+            w.nnue.reset(net, &pos);
+            w.own_size = true;
+            assert_eq!(w.evaluate(&pos, 0), own, "{fen}");
+            w.own_size = false;
+            assert_ne!(w.evaluate(&pos, 0), own, "{fen}");
+        }
+    }
 
     /// Standing pat in quiescence is the evaluation's word, and no second one
     /// for it: a capture that beat beta there is.

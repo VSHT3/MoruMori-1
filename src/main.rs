@@ -16,11 +16,11 @@ mod eval;
 #[cfg(not(single))]
 mod journal;
 mod machine;
-mod menace;
 /// Only the PSP uses it; tested here, beside a C library.
 #[cfg(test)]
 #[path = "../consoles/src/maths.rs"]
 mod maths;
+mod menace;
 mod nnue;
 mod params;
 #[cfg(pawn_pairs)]

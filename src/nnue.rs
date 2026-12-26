@@ -196,7 +196,11 @@ pub fn network() -> Option<&'static Network> {
     unsafe { NETWORK.load(Relaxed).as_ref() }
 }
 
-fn parse(bytes: &[u8]) -> Result<Box<Part>, String> {
+/// Checks one network of a file and lays it out at `net`.
+///
+/// # Safety
+/// `net` has room for a part.
+unsafe fn parse(bytes: &[u8], net: *mut Part) -> Result<(), String> {
     if bytes.len() < HEADER || &bytes[0..4] != MAGIC {
         return Err("not a MoruMori-1 network file".into());
     }
@@ -268,24 +272,21 @@ fn parse(bytes: &[u8]) -> Result<Box<Part>, String> {
     if body.len() != BODY + threat_bytes + pair_bytes {
         return Err(format!("network file holds {} bytes of weights, expected {}", body.len(), BODY + threat_bytes + pair_bytes));
     }
-    // The struct is plain arrays; any padding stays zero.
-    let layout = std::alloc::Layout::new::<Part>();
-    let mut net = unsafe {
-        let p = std::alloc::alloc_zeroed(layout) as *mut Part;
-        if p.is_null() {
-            std::alloc::handle_alloc_error(layout);
-        }
-        Box::from_raw(p)
+    // SAFETY: the caller's room. The struct is plain arrays of numbers, for
+    // which zeros are valid; any padding stays zero.
+    let net = unsafe {
+        net.write_bytes(0, 1);
+        &mut *net
     };
     #[cfg(sparse_net)]
-    sparse::fill(&mut net, &body[..BODY], word(12))?;
+    sparse::fill(net, &body[..BODY], word(12))?;
     #[cfg(all(threats, not(pawn_pairs)))]
-    threat_acc::fill_rows(&mut net, (threat_set != 0).then(|| &body[BODY..]))?;
+    threat_acc::fill_rows(net, (threat_set != 0).then(|| &body[BODY..]))?;
     #[cfg(pawn_pairs)]
-    threat_acc::fill_rows(&mut net, (threat_set != 0).then(|| &body[BODY..BODY + threat_bytes]), pairs.then(|| &body[BODY + threat_bytes..]))?;
+    threat_acc::fill_rows(net, (threat_set != 0).then(|| &body[BODY..BODY + threat_bytes]), pairs.then(|| &body[BODY + threat_bytes..]))?;
     #[cfg(not(sparse_net))]
-    fill(&mut net, body, word(12) as i32)?;
-    Ok(net)
+    fill(net, body, word(12) as i32)?;
+    Ok(())
 }
 
 /// The weights of a format 2 file, in file order.
@@ -485,9 +486,8 @@ unsafe fn write(bytes: &[u8], net: *mut Network) -> Result<(), String> {
         if borders != if i == 0 { BORDER_WORD } else { 0 } {
             return Err(format!("this build reads {PARTS} network(s) with borders at {BORDERS:?} men"));
         }
-        let part = parse(bytes)?;
-        // SAFETY: a `Network` is its parts, and each is written whole.
-        unsafe { net.cast::<Part>().add(i).copy_from_nonoverlapping(&raw const *part, 1) };
+        // SAFETY: a `Network` is its parts, one behind the other.
+        unsafe { parse(bytes, net.cast::<Part>().add(i))? };
     }
     Ok(())
 }

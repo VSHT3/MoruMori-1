@@ -21,6 +21,9 @@
 //! - Pawn pairs (`cfg(pawn_pairs)`): the pawns before and after the move are
 //!   found with the threat changes, a view finds and indexes the pair changes with the threat
 //!   changes, and their rows join the threat rows (same width, same lists).
+//! - A rook that may still castle has a second piece row (`castling_man`), if
+//!   the network has such rows at all (`Part::castles`). A move takes it away
+//!   with the right (`Position::castling_lost`); no move brings one.
 //!
 //! Ideas that Stockfish has too: both views in one pass (`step`), the refresh
 //! by comparing whole boards (`changed`), and a change of bucket without a
@@ -107,7 +110,8 @@ impl Ply {
 /// bookkeeping and a speed comparison on the same search tree.
 ///
 /// A file is accepted only if no accumulator can leave 16 bits: per hidden
-/// number its bias, its 32 largest piece weights and its 256 largest threat
+/// number its bias, its 32 largest piece weights (36 with castling rows) and
+/// its 256 largest threat
 /// and pawn-pair weights (a view has at most 240 threats and pawn pairs
 /// together, `pawn_pairs::MAX_ACTIVE`; none past THREAT_HIDDEN) must
 /// fit, and no input weight may
@@ -167,7 +171,8 @@ pub(super) fn fill_rows(net: &mut Part, rows: Option<&[u8]>, #[cfg(pawn_pairs)] 
     if net.ft_weights.iter().flatten().chain(all_rows().flatten()).any(|&w| w == i8::MIN) {
         return Err("network input weight -128 (the trainer writes -127..=127)".into());
     }
-    let pieces = top_sums(&net.ft_weights, 32);
+    net.castles = castling_rows(&net.ft_weights);
+    let pieces = top_sums(&net.ft_weights, if net.castles { 32 + 4 } else { 32 });
     let threats = top_sums(all_rows(), 256);
     for i in 0..HIDDEN {
         let threats = threats.get(i).copied().unwrap_or(0);
@@ -195,6 +200,27 @@ pub(super) fn fill_rows(net: &mut Part, rows: Option<&[u8]>, #[cfg(pawn_pairs)] 
         }
     }
     Ok(())
+}
+
+/// The piece code under which a rook on `sq` that may still castle stands
+/// there a second time: a pawn of its colour. No pawn stands on the first or
+/// the last rank, so those rows were free in every file, and zero.
+#[inline(always)]
+pub(super) const fn castling_man(sq: usize) -> u8 {
+    make_piece(if sq < 8 { WHITE } else { BLACK }, PAWN)
+}
+
+/// Whether a file has rows for those rooks: own ones stand on the first rank of
+/// a view, the opponent's on its last.
+pub(super) fn castling_rows(weights: &[[i8; HIDDEN]; INPUT_BUCKETS * 768]) -> bool {
+    let (own, theirs) = (0..8, 384 + 56..384 + 64);
+    weights.chunks_exact(768).any(|bucket| bucket[own.clone()].iter().chain(&bucket[theirs.clone()]).flatten().any(|&w| w != 0))
+}
+
+/// The rooks of `pos` that have a second row in `net`.
+#[inline(always)]
+fn castling_rooks(net: &Part, pos: &Position) -> u64 {
+    if net.castles { pos.castling_rooks() } else { 0 }
 }
 
 /// `n` made-up rows for speed tests: a fixed pseudo-random sequence from
@@ -328,8 +354,12 @@ fn changed(a: &[u8; 64], b: &[u8; 64]) -> u64 {
     }
 }
 
-/// The most pieces two boards differ by, in one direction.
-const PIECES: usize = 32;
+/// The most rows two boards differ by, in one direction: 32 pieces, and four
+/// rooks that may still castle.
+const PIECES: usize = 32 + 4;
+
+/// What piece rows are for: a board, and its rooks that have a second one.
+type Men<'a> = (&'a [u8; 64], u64);
 
 /// A list of rows, filled up to a length kept beside it.
 type Rows = [MaybeUninit<*const i8>];
@@ -343,7 +373,7 @@ fn differences(
     net: &Part,
     persp: usize,
     v: View,
-    (was, now): (&[u8; 64], &[u8; 64]),
+    ((was, was_rooks), (now, now_rooks)): (Men, Men),
     (add, mut na): (&mut Rows, usize),
     (sub, mut ns): (&mut Rows, usize),
 ) -> (usize, usize) {
@@ -359,20 +389,33 @@ fn differences(
         add[na].write(w(now, sq));
         na += (now != NO_PIECE) as usize;
     }
+    if was_rooks != now_rooks {
+        let (mut gone, mut come) = (was_rooks & !now_rooks, now_rooks & !was_rooks);
+        while gone != 0 {
+            let sq = pop_lsb(&mut gone);
+            sub[ns].write(w(castling_man(sq), sq));
+            ns += 1;
+        }
+        while come != 0 {
+            let sq = pop_lsb(&mut come);
+            add[na].write(w(castling_man(sq), sq));
+            na += 1;
+        }
+    }
     (na, ns)
 }
 
 /// Bring the cached piece-only accumulator `c` of the view `v` of `persp` in
-/// line with `board`.
+/// line with `men`.
 #[inline(always)]
-fn sync(net: &Part, c: &mut Cached, board: &[u8; 64], persp: usize, v: View) {
+fn sync(net: &Part, c: &mut Cached, men: Men, persp: usize, v: View) {
     let mut add = [MaybeUninit::uninit(); PIECES + 1];
     let mut sub = [MaybeUninit::uninit(); PIECES + 1];
-    let (na, ns) = differences(net, persp, v, (&c.board, board), (&mut add, 0), (&mut sub, 0));
+    let (na, ns) = differences(net, persp, v, ((&c.board, c.rooks), men), (&mut add, 0), (&mut sub, 0));
     if na + ns == 0 {
         return;
     }
-    c.board = *board;
+    (c.board, c.rooks) = (*men.0, men.1);
     let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
     sparse::add_rows::<0, HIDDEN>(&mut c.vals, add, sub);
 }
@@ -381,7 +424,7 @@ fn sync(net: &Part, c: &mut Cached, board: &[u8; 64], persp: usize, v: View) {
 pub(super) fn refresh(net: &Part, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
     let v = view(&net.maps, persp, pos.king_sq(persp));
     let c = &mut cache[v.slot(persp)];
-    sync(net, c, &pos.board, persp, v);
+    sync(net, c, (&pos.board, castling_rooks(net, pos)), persp, v);
     let mut active = [0u32; MAX_ACTIVE];
     let n = threats::active(pos, persp, v.flip, &mut active);
     let mut add = [MaybeUninit::<*const i8>::uninit(); MAX_ACTIVE + PAIR_ACTIVE];
@@ -417,7 +460,7 @@ fn rebucket(
     cache: &mut [Cached],
     out: &mut [i16; HIDDEN],
     src: &[i16; HIDDEN],
-    boards: &[[u8; 64]; 2],
+    boards: [Men; 2],
     persp: usize,
     (was, v): (View, View),
     (add, na): (&mut Rows, usize),
@@ -425,13 +468,13 @@ fn rebucket(
 ) {
     count!(REBUCKETS, 1);
     let old = &cache[was.slot(persp)];
-    let (ns, na) = differences(net, persp, was, (&old.board, &boards[0]), (&mut *sub, ns), (&mut *add, na));
+    let (ns, na) = differences(net, persp, was, ((&old.board, old.rooks), boards[0]), (&mut *sub, ns), (&mut *add, na));
     let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
     for i in 0..THREAT_HIDDEN {
         out[i] = src[i].wrapping_sub(old.vals[i]);
     }
     let new = &mut cache[v.slot(persp)];
-    sync(net, new, &boards[1], persp, v);
+    sync(net, new, boards[1], persp, v);
     for i in 0..THREAT_HIDDEN {
         out[i] = out[i].wrapping_add(new.vals[i]);
     }
@@ -573,6 +616,13 @@ impl Accumulators {
                 ns[k] += plus ^ 1;
             }
         });
+        // The rooks that may no longer castle.
+        let lost = if net.castles && e.n_sub > 0 {
+            // SAFETY: not a null move, so `push_threats` wrote it.
+            unsafe { e.th.prev.assume_init_ref() }.castling_lost(e.th.mv)
+        } else {
+            0
+        };
         for k in 0..N {
             let (persp, v) = (persps[k], views[k]);
             count!(PLIES, 1);
@@ -583,15 +633,16 @@ impl Accumulators {
             if was != v {
                 count!(THREAT_ROWS, na[k] + ns[k]);
                 // SAFETY: the king of `persp` moved, so `push_threats` wrote it.
-                let board = unsafe { e.th.prev.assume_init_ref() }.board;
-                let mut now = board;
+                let prev = unsafe { e.th.prev.assume_init_ref() };
+                let rooks = castling_rooks(net, prev);
+                let mut now = prev.board;
                 for &(_, sq) in &e.sub[..e.n_sub as usize] {
                     now[sq as usize] = NO_PIECE;
                 }
                 for &(piece, sq) in &e.add[..e.n_add as usize] {
                     now[sq as usize] = piece;
                 }
-                rebucket(net, cache, out, &before.vals[own], &[board, now], persp, (was, v), (&mut adds[k], na[k]), (&mut subs[k], ns[k]));
+                rebucket(net, cache, out, &before.vals[own], [(&prev.board, rooks), (&now, rooks & !lost)], persp, (was, v), (&mut adds[k], na[k]), (&mut subs[k], ns[k]));
                 if let Some((l1, stm)) = &mut fuse {
                     sparse::transform(out, l1, (persp ^ *stm) * (HIDDEN / 2));
                 }
@@ -611,7 +662,13 @@ impl Accumulators {
                 sub[ns].write(w(e.sub[i]));
                 ns += 1;
             }
-            count!(PIECE_ROWS, e.n_add + e.n_sub);
+            let mut lost = lost;
+            while lost != 0 {
+                let sq = pop_lsb(&mut lost);
+                sub[ns].write(w((castling_man(sq), sq as u8)));
+                ns += 1;
+            }
+            count!(PIECE_ROWS, na - threat.0 + ns - threat.1);
             let (add, sub) = unsafe { (add[..na].assume_init_ref(), sub[..ns].assume_init_ref()) };
             match &mut fuse {
                 // The side to move's products come first.
@@ -662,7 +719,8 @@ impl Accumulators {
     #[inline(never)]
     fn rebuild(&mut self, net: &Part, pos: &Position, ply: usize, at: usize, persp: usize) {
         count!(REFRESHES, 1);
-        // Only the pieces and the board are taken back, all that is read.
+        // Only the pieces, the board and the castling rights are taken back,
+        // all that is read.
         let mut pos = *pos;
         for e in self.memory.stack[at + 1..=ply].iter().rev() {
             for &(piece, sq) in &e.add[..e.n_add as usize] {
@@ -676,6 +734,11 @@ impl Accumulators {
                 pos.pieces[piece % 6] ^= bit(sq);
                 pos.colors[piece / 6] ^= bit(sq);
                 pos.board[sq] = piece as u8;
+            }
+            if e.n_sub > 0 {
+                // SAFETY: not a null move, so `push_threats` wrote it.
+                let prev = unsafe { e.th.prev.assume_init_ref() };
+                (pos.castling, pos.apart) = (prev.castling, prev.apart);
             }
         }
         let e = &mut self.memory.stack[at];
@@ -750,6 +813,15 @@ mod tests {
         while occ != 0 {
             let sq = pop_lsb(&mut occ);
             let r = row(net, feature(persp, v, pos.board[sq] as usize, sq));
+            acc.iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add((r[sparse::stored(i)] ^ sparse::OFFSET) as i16));
+        }
+        // A right for the h-side of White, its a-side, then Black's: a pawn of
+        // that colour on the rook's square.
+        for right in (0..4).filter(|r| pos.castling >> r & 1 != 0) {
+            let file = if pos.apart == 0 { [7, 0][right % 2] } else { pos.apart as usize >> (3 * right) & 7 };
+            let (colour, sq) = (right / 2, right / 2 * 56 + file);
+            assert_eq!(pos.board[sq], make_piece(colour, ROOK));
+            let r = row(net, v.bucket * 768 + (colour != persp) as usize * 384 + (sq ^ v.flip));
             acc.iter_mut().enumerate().for_each(|(i, a)| *a = a.wrapping_add((r[sparse::stored(i)] ^ sparse::OFFSET) as i16));
         }
         let mut active = [0u32; MAX_ACTIVE];
@@ -859,6 +931,154 @@ mod tests {
         assert!(PARTS == 1 || INPUT_BUCKETS == 1 || apart > 300, "{apart}");
         assert!((PARTS == 1 || hands > 200) && (!QUEENS_ASK || back > 50), "{hands} {back}");
         assert!(cfg!(not(pawn_pairs)) || pairs > 50_000, "{pairs}");
+    }
+
+    /// The rows of the rooks that may still castle, whichever way a right goes:
+    /// after every move of a game, with lines taken back and played on another
+    /// way as in a search, both views and the evaluation equal those from
+    /// scratch. The second network has only zeros there, and does without.
+    #[test]
+    fn castling_rows_are_exact() {
+        const STARTS: [&str; 13] = [
+            crate::position::START_FEN,
+            "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+            "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1",
+            // King and rook at home, and the right gone.
+            "r3k2r/pppq1ppp/2npbn2/2b1p3/2B1P3/2NPBN2/PPPQ1PPP/R3K2R w Kq - 0 1",
+            // Bishops, knights, pawns and rooks that take a rook at home.
+            "r3k2r/1p2ppb1/6p1/3B1N2/3b1n2/6P1/1P2PPB1/R3K2R b KQkq - 0 1",
+            "r3k2r/1P1q2P1/2n5/8/8/2N5/1p1Q2p1/R3K2R w KQkq - 0 1",
+            "1r2k2r/P2n1ppp/8/8/8/8/p2N1PPP/1R2K2R w Kk - 0 1",
+            // 23 men with queens, 22 without: near the borders of the networks.
+            "r2qk2r/pp3ppp/2n1b3/3p4/3P4/2N1B3/PP3PPP/R2QK2R w KQkq - 0 1",
+            "r3k2r/ppp2ppp/2n1bn2/8/8/2N1BN2/PPP2PPP/R3K2R b KQkq - 0 1",
+            // Chess960, some with other rooks beside those with the right.
+            "rk2nqrb/pppp1ppp/1b2pn2/8/8/1B2PN2/PPPP1PPP/RK2NQRB w GAga - 0 1",
+            "1rk3r1/1p4p1/8/3BB3/3bb3/8/1P4P1/1RK3R1 w GBgb - 0 1",
+            "rkr3nb/pp1p1ppp/2n1p3/2p3q1/2P3Q1/2N1P3/PP1P1PPP/RKR3NB w CAca - 0 1",
+            "r1r1k1rr/5p2/3b4/8/8/3B4/5P2/R1R1K1RR w GCgc - 0 1",
+        ];
+        crate::attacks::init();
+        let mut nets = [0xCA57, 0xCA57].map(random_network);
+        assert!(nets[0].parts.iter().all(|part| part.castles));
+        for part in nets[1].parts.iter_mut() {
+            for bucket in part.ft_weights.chunks_exact_mut(768) {
+                bucket[..8].fill([sparse::OFFSET; HIDDEN]);
+                bucket[384 + 56..384 + 64].fill([sparse::OFFSET; HIDDEN]);
+            }
+            part.castles = false;
+        }
+        let mut rng = Rng(777);
+        let mut checked = 0;
+        // Castling, a king's step, a rook's move, a rook taken, by a rook that
+        // had the right too, by a promotion; castling in Chess960; and with
+        // rights on the board: null moves, changes of mirror, of bucket, of network.
+        // Last, checks where a king and a rook stand at home without the right.
+        let mut met = [0usize; 11];
+        for (net, games) in nets.iter().zip([1200, 200]) {
+            let mut acc = Accumulators::new();
+            for game in 0..games {
+                let mut line = vec![Position::from_fen(STARTS[game % STARTS.len()]).unwrap()];
+                assert!(line[0].castling_rooks().count_ones() >= 2, "{}", line[0].fen());
+                acc.reset(net, &line[0]);
+                for _ in 0..160 {
+                    // Back up the line now and then, for a sister of a move.
+                    if rng.next() % 8 == 0 {
+                        line.truncate(1 + rng.next() as usize % line.len());
+                    }
+                    let (ply, pos) = (line.len(), *line.last().unwrap());
+                    let mut next = pos;
+                    let legal = pos.legal_moves();
+                    if legal.len == 0 || ply > 100 {
+                        line.truncate(1 + rng.next() as usize % ply);
+                        continue;
+                    }
+                    let rooks = pos.castling_rooks();
+                    if ply > 1 && !pos.in_check() && rng.next() % 12 == 0 {
+                        acc.push_null(ply);
+                        next.make_null();
+                        met[6] += (rooks != 0) as usize;
+                    } else {
+                        // One move in twelve costs a right if one can, else rather none.
+                        let (costly, free): (Vec<Move>, Vec<Move>) = legal.as_slice().iter().partition(|m| pos.castling_lost(**m) != 0);
+                        let from = if free.is_empty() || !costly.is_empty() && rng.next() % 12 == 0 { &costly } else { &free };
+                        let takes: Vec<Move> = from.iter().copied().filter(|m| m.is_capture()).collect();
+                        let from = if !takes.is_empty() && rng.next() % 3 == 0 { &takes } else { from };
+                        let mv = from[rng.next() as usize % from.len()];
+                        acc.push(ply, &pos, mv);
+                        next.make(mv);
+                        let lost = pos.castling_lost(mv);
+                        assert_eq!(next.castling_rooks(), rooks & !lost, "{} in {}", mv.to_uci(), pos.fen());
+                        let kind = type_of(pos.piece_on(mv.from()));
+                        let taken = !mv.is_castle() && lost & bit(mv.to()) != 0;
+                        if lost != 0 {
+                            met[0] += mv.is_castle() as usize;
+                            met[1] += (kind == KING && !mv.is_castle()) as usize;
+                            met[2] += (kind == ROOK) as usize;
+                            met[3] += taken as usize;
+                            met[4] += (taken && lost & bit(mv.from()) != 0) as usize;
+                            met[5] += (taken && mv.is_promo()) as usize;
+                        }
+                        if next.castling_rooks() != 0 {
+                            if kind == KING {
+                                let mirror = (mv.from() ^ mv.to()) & 4 != 0;
+                                let changed = view(&net.parts[0].maps, pos.stm, mv.from()) != view(&net.parts[0].maps, pos.stm, mv.to());
+                                met[7] += mirror as usize;
+                                met[8] += (!mirror && changed) as usize;
+                            }
+                            met[9] += (Network::part_of(&pos) != Network::part_of(&next)) as usize;
+                        }
+                    }
+                    line.push(next);
+                    if rng.next() % 3 == 0 {
+                        assert_eq!(acc.evaluate(net, &next, ply), evaluate_fresh(net, &next), "{}", next.fen());
+                        for persp in [WHITE, BLACK] {
+                            let got = acc.vals(ply, persp).unwrap();
+                            assert!(got[..] == scratch(&net.parts[Network::part_of(&next)], &next, persp)[..], "view {persp} at {}", next.fen());
+                        }
+                        checked += 1;
+                        let home = [(4, 7), (4, 0), (60, 63), (60, 56)].iter().enumerate().any(|(i, &(king, rook))| {
+                            let men = [make_piece(i / 2, KING), make_piece(i / 2, ROOK)];
+                            next.castling >> i & 1 == 0 && [next.board[king], next.board[rook]] == men
+                        });
+                        met[10] += home as usize;
+                    }
+                }
+            }
+        }
+        eprintln!("{checked} checks; castled, king, rook, taken, by such a rook, by promotion, null, mirror, bucket, network, lost at home: {met:?}");
+        assert!(checked > 40_000 && met.iter().enumerate().all(|(i, &n)| n > 100 || i == 9), "{checked} {met:?}");
+        assert!(PARTS == 1 || met[9] > 100, "{met:?}");
+    }
+
+    /// Which rows these are, by hand, for each of the 16 sets of rights with king
+    /// and rooks at home every time. Both views are mirrored, the king being on
+    /// the e-file; the opponent's pawns come 384 rows after the own ones.
+    #[test]
+    fn a_castling_rook_is_also_a_pawn_on_its_square() {
+        crate::attacks::init();
+        let net = &random_network(0xF00);
+        // White short and long, Black short and long, as White sees them and as Black does.
+        let rows = [[0, 7, 384 + 56, 384 + 63], [384 + 56, 384 + 63, 0, 7]];
+        let board = |rights: &str| Position::from_fen(&format!("r3k2r/8/8/8/8/8/8/R3K2R w {rights} - 0 1")).unwrap();
+        let mut acc = Accumulators::new();
+        for set in 0..16 {
+            let rights: String = "KQkq".chars().enumerate().filter(|(i, _)| set >> i & 1 != 0).map(|(_, c)| c).collect();
+            let pos = board(if set == 0 { "-" } else { &rights });
+            assert_eq!(pos.castling_rooks(), [bit(7), bit(0), bit(63), bit(56)].iter().enumerate().fold(0, |of, (i, b)| of | (set >> i & 1) * b));
+            acc.reset(net, &pos);
+            let part = &net.parts[Network::part_of(&pos)];
+            for persp in [WHITE, BLACK] {
+                let (with, without) = (&acc.memory.stack[0].vals[2 * Network::part_of(&pos) + persp], scratch(part, &board("-"), persp));
+                let own = rows[persp].iter().enumerate().filter(|(i, _)| set >> i & 1 != 0).map(|(_, r)| &part.ft_weights[part.maps.king[3] as usize * 768 + r]);
+                let own: Vec<_> = own.collect();
+                for i in 0..HIDDEN {
+                    let sum: i16 = own.iter().map(|r| (r[sparse::stored(i)] ^ sparse::OFFSET) as i16).sum();
+                    assert_eq!(with[i].wrapping_sub(without[i]), sum, "{rights} seen by {persp}");
+                }
+            }
+        }
+        assert!(castling_man(7) == make_piece(WHITE, PAWN) && castling_man(56) == make_piece(BLACK, PAWN));
     }
 
     /// The layers that answer are those for the number of men: the first for

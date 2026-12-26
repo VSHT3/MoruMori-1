@@ -394,6 +394,36 @@ impl Position {
         right / 2 * 56 + (self.apart >> (3 * right) & 7) as usize
     }
 
+    /// The rooks that may still castle, by their squares.
+    #[inline]
+    pub fn castling_rooks(&self) -> u64 {
+        const CORNERS: [u64; 16] = {
+            let corners = [bit(7), bit(0), bit(63), bit(56)];
+            let (mut of, mut rights) = ([0; 16], 0);
+            while rights < 16 {
+                let mut r = 0;
+                while r < 4 {
+                    of[rights] |= if rights >> r & 1 != 0 { corners[r] } else { 0 };
+                    r += 1;
+                }
+                rights += 1;
+            }
+            of
+        };
+        if self.apart != 0 {
+            return (0..4).filter(|r| self.castling >> r & 1 != 0).fold(0, |rooks, r| rooks | bit(self.rook_of_right(r)));
+        }
+        CORNERS[self.castling as usize]
+    }
+
+    /// Those of `castling_rooks` that may no longer after `mv`: the mover's
+    /// if its king goes, castling or not, one that goes, and one that is taken.
+    #[inline]
+    pub fn castling_lost(&self, mv: Move) -> u64 {
+        let king = type_of(self.piece_on(mv.from())) == KING;
+        self.castling_rooks() & (if king { self.colors[self.stm] } else { 0 } | bit(mv.from()) | bit(mv.to()))
+    }
+
     /// Where the rook of the castling move `mv` stands and where it goes.
     #[inline]
     pub fn castling_rook(&self, mv: Move) -> (usize, usize) {

@@ -250,7 +250,8 @@ fn rules_agree() {
 }
 
 /// Neither evaluation cares which side is called White, nor the network
-/// which side of the board is the left.
+/// which side of the board is the left, but for castling: a mirrored board has
+/// no rights, which a network may see.
 #[test]
 fn evaluations_are_symmetric() {
     use crate::{eval, nnue};
@@ -262,6 +263,7 @@ fn evaluations_are_symmetric() {
         let value = nnue::evaluate_fresh(&net, &pos);
         assert_eq!(value, nnue::evaluate_fresh(&net, &turned), "turned: {}", pos.fen());
         let mirrored = Board::of(&pos).mirrored().position();
+        let value = nnue::evaluate_fresh(&net, &Board { rights: 0, ..Board::of(&pos) }.position());
         assert_eq!(value, nnue::evaluate_fresh(&net, &mirrored), "mirrored: {}", pos.fen());
     }
 }

@@ -18,6 +18,7 @@ use crate::attacks::{
     between, bishop_attacks, king_attacks, knight_attacks, pawn_attacks, piece_attacks, rook_attacks,
 };
 use crate::eval;
+use crate::hanging::Hanging;
 use crate::machine::Crew;
 use crate::nnue::{self, Accumulators, Nearby, Network};
 use crate::params::*;
@@ -737,14 +738,14 @@ fn meets(pos: &Position, mv: Move, threat: Move) -> bool {
 /// pawns, by pawns or minor pieces, by those or rooks, and by anything; our
 /// pieces standing where something cheaper hits them; and, per piece type,
 /// the squares from which it would give check.
-struct Danger {
-    by_any: u64,
-    threatened: u64,
+pub struct Danger {
+    pub by_any: u64,
+    pub threatened: u64,
     /// Per piece type, the squares hit by something cheaper, where such a
     /// piece has something to lose (never for pawns and kings).
     /// (The maps have room for eight types, so that `score_quiets` can read
     /// each into two registers.)
-    cheaper: [u64; 8],
+    pub cheaper: [u64; 8],
     checks: [u64; 8],
     /// Per piece type, the squares from which it would attack a dearer piece
     /// and where nothing cheaper attacks it.
@@ -752,7 +753,7 @@ struct Danger {
 }
 
 impl Danger {
-    fn new(pos: &Position) -> Danger {
+    pub fn new(pos: &Position) -> Danger {
         let us = pos.stm;
         let them = us ^ 1;
         let occ = pos.occ();
@@ -820,12 +821,12 @@ impl Danger {
     /// A piece of type `pt` on `to` attacks a dearer one and nothing cheaper
     /// than itself attacks it there.
     #[inline(always)]
-    fn attacks_dearer(&self, pt: usize, to: usize) -> bool {
+    pub fn attacks_dearer(&self, pt: usize, to: usize) -> bool {
         self.attacks[pt] >> to & 1 != 0
     }
 
     #[inline(always)]
-    fn gives_check(&self, pt: usize, to: usize) -> bool {
+    pub fn gives_check(&self, pt: usize, to: usize) -> bool {
         self.checks[pt] >> to & 1 != 0
     }
 
@@ -2457,6 +2458,8 @@ impl Worker {
         // The quiet that this question ended the list with, until a capture comes:
         // it does not count for those.
         let mut in_vain = 0;
+        // What hangs, once a late quiet asks.
+        let mut hanging: Option<Hanging> = None;
         // What an exchange may lose, by how far the evaluation is below alpha.
         let behind = if in_check { 0 } else { (alpha - static_eval).clamp(-256, 256) };
         let risk = 128 + see_behind() * behind / 256;
@@ -2566,6 +2569,15 @@ impl Worker {
                     }
                     if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - promise_spare() * unseen {
                         continue;
+                    }
+                    // With at most four plies to go a quiet that leaves a piece hanging for
+                    // nothing is searched in vain: at the last ply 1.2% of them beat
+                    // alpha, of the other quiets there 10%. (Like idea: Triumviratus.)
+                    if !in_check && reach <= 4 * PLY {
+                        let hanging = hanging.get_or_insert_with(|| Hanging::new(pos, &at.danger));
+                        if hanging.leaves(pos, &at.danger, pt, mv) {
+                            continue;
+                        }
                     }
                     // Likely to be searched: ask for its hash entry.
                     if !picker.asked {

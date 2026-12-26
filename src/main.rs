@@ -14,6 +14,7 @@ mod cpu;
 #[cfg(not(single))]
 mod datagen;
 mod eval;
+mod hanging;
 #[cfg(not(single))]
 mod journal;
 mod machine;

@@ -34,7 +34,7 @@ jobs:
           grep -v '^#' ${{ matrix.list }}.txt | while read name src net p1 p2 r far b q; do
             (cd $src; git checkout -q src
              sed -i "s/const P1: usize = 0/const P1: usize = $p1/; s/const P2: usize = 0/const P2: usize = $p2/; s/const R: usize = 0/const R: usize = $r/; s/const FAR: bool = true/const FAR: bool = $far/; s/const B: usize = 0/const B: usize = $b/; s/const Q: usize = 0/const Q: usize = $q/" src/nnue_threats.rs
-             for k in 1 2; do MORUMORI_BUNDLE=$PWD/../$net.nnue RUSTFLAGS="-C target-cpu=${{ matrix.cpu }} -C linker=clang -C link-arg=-fuse-ld=lld -C link-arg=-Wl,--shuffle-sections=.text*=$k" cargo build --release --locked --target-dir ../t 2>&1 | grep -E "^error" -A5; cp ../t/release/MoruMori-1 ../run/$name@$k; done)
+             for k in 1 2; do MORUMORI_BUNDLE=$PWD/../$net.nnue RUSTFLAGS="-C target-cpu=${{ matrix.cpu }} -C linker=clang -C link-arg=-fuse-ld=lld -C link-arg=-Wl,--shuffle-sections=.text*=$k" cargo build --release --locked --target-dir ../t 2>&1 | { grep -E "^error" -A5 || true; }; cp ../t/release/MoruMori-1 ../run/$name@$k; done)
           done; ls run
       - name: Measure
         run: |

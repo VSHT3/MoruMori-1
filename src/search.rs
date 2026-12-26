@@ -403,6 +403,85 @@ pub struct SearchResult {
     pub nodes: u64,
 }
 
+/// Positions drawn by lot from those the search evaluates (`datagen
+/// leafstart`): a reservoir, in which every evaluation since `start` has the
+/// same chance to be, however many there were. The evaluations up to the next
+/// one taken are counted down, so off it costs one test each.
+#[derive(Default)]
+pub struct LeafLot {
+    /// Evaluations until one is taken; 0 while nothing is drawn.
+    left: u64,
+    /// `left` while drawing pauses.
+    paused: u64,
+    /// The largest of the lots that got the positions in here their place.
+    bar: f64,
+    rng: u64,
+    /// Each with the plies played before it, in the game and the search.
+    taken: Vec<(Position, usize)>,
+}
+
+impl LeafLot {
+    /// How many positions it holds.
+    pub const SIZE: usize = 12;
+
+    /// Forget what was drawn, and draw from the next evaluation on, once
+    /// `resume` is called.
+    pub fn start(&mut self, seed: u64) {
+        (self.left, self.paused, self.bar, self.rng) = (0, 1, 1.0, seed | 1);
+        self.taken.clear();
+    }
+
+    pub fn pause(&mut self) {
+        self.paused = std::mem::take(&mut self.left);
+    }
+
+    pub fn resume(&mut self) {
+        self.left = std::mem::take(&mut self.paused);
+    }
+
+    /// Hands over what was drawn and starts anew, paused.
+    pub fn take(&mut self) -> Vec<(Position, usize)> {
+        let taken = std::mem::take(&mut self.taken);
+        self.start(self.rng);
+        taken
+    }
+
+    fn next(&mut self) -> u64 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        self.rng >> 11
+    }
+
+    /// The logarithm of a lot between 0 and 1.
+    fn ln(&mut self) -> f64 {
+        ((self.next() + 1) as f64 / (1u64 << 53) as f64).ln()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn visit(&mut self, pos: &Position, plies: usize) {
+        self.left -= 1;
+        if self.left > 0 {
+            return;
+        }
+        if self.taken.len() < Self::SIZE {
+            self.taken.push((*pos, plies));
+            self.left = 1;
+            if self.taken.len() < Self::SIZE {
+                return;
+            }
+        } else {
+            let place = self.next() as usize % Self::SIZE;
+            self.taken[place] = (*pos, plies);
+        }
+        // Kim-Hung Li's algorithm L (1994): how many evaluations draw a lot
+        // that is not good enough before the next one that is.
+        self.bar *= (self.ln() / Self::SIZE as f64).exp();
+        self.left = 1 + (self.ln() / (-self.bar).ln_1p()) as u64;
+    }
+}
+
 /// The limits of a search that ponders, until its clock starts to run.
 struct Held {
     hard_ms: u64,
@@ -518,6 +597,7 @@ pub struct Worker {
     /// Quiescence has already tried a quiet check on the path to this node:
     /// one is all it gets.
     check_spent: bool,
+    pub lot: LeafLot,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1206,6 +1286,7 @@ impl Worker {
             stopped: false,
             node_time: 0,
             check_spent: false,
+            lot: LeafLot::default(),
         }
     }
 
@@ -1229,6 +1310,9 @@ impl Worker {
     /// evaluation; a lone king that can be mated has a rule of its own.
     #[inline(always)]
     fn evaluate(&mut self, pos: &Position, ply: usize) -> i32 {
+        if self.lot.left != 0 {
+            self.lot.visit(pos, self.keys.len());
+        }
         if let Some(value) = eval::mating_a_lone_king(pos) {
             return value;
         }
@@ -3791,5 +3875,38 @@ mod slow_tests {
             assert_eq!(w.adjusted(&white, raw, 0), raw);
             assert!(w.adjusted(&late, raw, 0).abs() < 400);
         }
+    }
+}
+
+#[cfg(test)]
+mod lot_tests {
+    use super::*;
+
+    /// Every evaluation has the same chance to be among those drawn, also
+    /// across a pause, and nothing is drawn while it lasts.
+    #[test]
+    fn leaves_are_drawn_by_lot() {
+        crate::tests::init();
+        let (pos, mut tenths, rounds) = (Position::startpos(), [0; 10], 4000);
+        let mut lot = LeafLot::default();
+        lot.start(77);
+        for _ in 0..rounds {
+            for n in 0..1000 {
+                if n % 100 == 0 {
+                    lot.resume();
+                }
+                assert!(lot.left != 0);
+                lot.visit(&pos, n);
+                if n % 100 == 99 {
+                    lot.pause();
+                    assert!(lot.left == 0);
+                }
+            }
+            let taken = lot.take();
+            assert_eq!(taken.len(), LeafLot::SIZE);
+            taken.iter().for_each(|&(_, n)| tenths[n / 100] += 1);
+        }
+        let each = rounds * LeafLot::SIZE / 10;
+        assert!(tenths.iter().all(|&t: &usize| t.abs_diff(each) < each / 20), "{tenths:?}, {each} each");
     }
 }

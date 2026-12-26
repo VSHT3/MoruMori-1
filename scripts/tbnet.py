@@ -11,7 +11,7 @@ import numpy as np, chess, chess.engine, chess.syzygy
 path, tbdir, n, cpus, specs = sys.argv[1], sys.argv[2], int(sys.argv[3]), [int(c) for c in sys.argv[4].split(",")], sys.argv[5:]
 a = np.fromfile(path, dtype=np.uint8).reshape(-1, 32)
 pieces = np.unpackbits(a[:, 0:8], axis=1).sum(1)
-idx = np.flatnonzero(((a[:, 27] & 8) == 0) & (pieces <= 5) & (pieces >= 3))
+idx = np.flatnonzero(((a[:, 27] & 12) != 12) & (pieces <= 5) & (pieces >= 3))
 rng = np.random.default_rng(1); idx = np.sort(rng.choice(idx, size=min(n, len(idx)), replace=False))
 occ = a[:, 0:8].copy().view("<u8")[:, 0]; PIECE = "PNBRQKpnbrqk"
 tb = chess.syzygy.open_tablebase(tbdir)

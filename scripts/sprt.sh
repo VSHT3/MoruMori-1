@@ -31,6 +31,8 @@
 # ADJUDICATE=0 plays every game to its end (default 1: Fishtest's rule, as in
 # scripts/nets.sh: resign at 600 behind for three moves, draw from move 34
 # after eight moves within 20).
+# VARIANT=fischerandom plays Chess960; OPENINGS then has to name a file of
+# such positions, for example one line for each start.
 # AFFINITY=16-31 binds the games to those CPUs (fastchess -use-affinity).
 # Default with NODES or a node clock: the line in data/affinity-nets if that
 # file exists. Clock games want one kind of core only; give it explicitly.
@@ -71,6 +73,7 @@ if [ "${ADJUDICATE:-1}" != 0 ]; then
   extra+=(-resign movecount=3 score=600 -draw movenumber=34 movecount=8 score=20)
 fi
 if [ -n "$AFFINITY" ]; then extra+=(-use-affinity "$AFFINITY"); fi
+if [ -n "${VARIANT:-}" ]; then extra+=(-variant "$VARIANT"); fi
 
 # shellcheck disable=SC2086  # the option lists are meant to be split into words
 exec fastchess \

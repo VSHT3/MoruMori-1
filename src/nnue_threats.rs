@@ -570,8 +570,8 @@ impl Accumulators {
         // Lists of rows to add and to take away, and their lengths, which
         // stay in registers.
         const { assert!(N <= 2) };
-        let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + PIECES + 1]; N];
-        let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + PIECES + 1]; N];
+        let mut adds = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + PIECES + 2]; N];
+        let mut subs = [[const { MaybeUninit::<*const i8>::uninit() }; MAX_DELTAS + PAIR_CHANGES + PIECES + 2]; N];
         let (mut na, mut ns) = ([0usize; N], [0usize; N]);
         #[cfg(target_feature = "avx2")]
         for k in 0..N {
@@ -651,18 +651,25 @@ impl Accumulators {
             }
             let (add, sub, mut na, mut ns) = (&mut adds[k], &mut subs[k], na[k], ns[k]);
             count!(THREAT_ROWS, na + ns);
+            // The kernels of AVX2 and AVX-512 take rows in pairs. Whether their
+            // number is odd is random, so a row of nothing makes it even here
+            // instead of a branch there.
+            if cfg!(target_feature = "avx2") {
+                sub[ns].write(sparse::nothing());
+                ns += (na + ns + (e.n_add + e.n_sub) as usize + lost.count_ones() as usize) & 1;
+            }
             // The threat rows lead both lists; piece rows (if any) follow.
             let threat = (na, ns);
             let src = &before.vals[own];
             let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize)).as_ptr();
-            for i in 0..e.n_add as usize {
-                add[na].write(w(e.add[i]));
-                na += 1;
+            // Two of each are written, whatever their number: what an earlier
+            // move left there is a piece and a square as well.
+            for i in 0..2 {
+                add[na + i].write(w(e.add[i]));
+                sub[ns + i].write(w(e.sub[i]));
             }
-            for i in 0..e.n_sub as usize {
-                sub[ns].write(w(e.sub[i]));
-                ns += 1;
-            }
+            na += e.n_add as usize;
+            ns += e.n_sub as usize;
             let mut lost = lost;
             while lost != 0 {
                 let sq = pop_lsb(&mut lost);

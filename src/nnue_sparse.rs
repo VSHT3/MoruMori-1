@@ -420,6 +420,18 @@ pub fn prefetch_narrow(r: *const i8) {
     }
 }
 
+/// A row of zeros, as stored: what makes the number of rows even for the kernels
+/// that take them in pairs.
+#[cfg(threats)]
+#[inline(always)]
+pub fn nothing() -> *const i8 {
+    #[repr(align(64))]
+    struct Zeros([i8; HIDDEN]);
+    static ZEROS: Zeros = Zeros([OFFSET; HIDDEN]);
+    // Like the network's rows it may come back out of a list (`listed`).
+    std::ptr::with_exposed_provenance(ZEROS.0.as_ptr().expose_provenance())
+}
+
 /// Row `k` of a list. `threats::rows` works out where its rows lie in vector
 /// registers, as numbers; a pointer to the network is made of them here
 /// (`Accumulators::reset` has exposed it). Both
@@ -769,13 +781,6 @@ mod avx2 {
         }
         t
     };
-    /// What fills the last pair when the number of rows is odd: zeros, as
-    /// stored.
-    #[cfg(threats)]
-    #[repr(align(32))]
-    struct Zeros([i8; HIDDEN]);
-    #[cfg(threats)]
-    static ZEROS: Zeros = Zeros([OFFSET; HIDDEN]);
 
     /// `rows_into` for a tile whose first `HALF` registers hold the values
     /// at `o1` and the other `HALF` those at `o2`, the threat rows
@@ -901,7 +906,7 @@ mod avx2 {
             };
             for p in 0..pairs {
                 let (x, minus_x) = row(2 * p);
-                let (y, minus_y) = if 2 * p + 1 == n { (ZEROS.0.as_ptr(), 0) } else { row(2 * p + 1) };
+                let (y, minus_y) = if 2 * p + 1 == n { (nothing(), 0) } else { row(2 * p + 1) };
                 let signs = _mm256_load_si256(SIGNS.get_unchecked(minus_x | minus_y << 1).0.as_ptr().cast());
                 pair::<R>(&mut acc, signs, |m| (load_row(x, o + 32 * m), load_row(y, o + 32 * m)));
             }
@@ -1244,12 +1249,6 @@ mod avx512 {
         t
     };
 
-    /// What fills the last pair when the number of rows is odd: zeros, as
-    /// stored.
-    #[repr(align(64))]
-    struct Zeros([i8; HIDDEN]);
-    static ZEROS: Zeros = Zeros([OFFSET; HIDDEN]);
-
     /// The 32 x `R` values from `o` on, held in registers while every row is
     /// added.
     ///
@@ -1268,7 +1267,6 @@ mod avx512 {
             let back = _mm512_set1_epi16(-raised as i16);
             let mut acc: [__m512i; R] =
                 std::array::from_fn(|r| _mm512_add_epi16(back, _mm512_loadu_si512(src.add(o + 32 * r).cast())));
-            let zeros = ZEROS.0.as_ptr();
             // Row k and whether it is taken away, by selection, not branches.
             let rest = sub.as_ptr().wrapping_sub(plus);
             let row = |k: usize| {
@@ -1279,7 +1277,7 @@ mod avx512 {
             for p in 0..pairs {
                 let (x, minus_x) = row(2 * p);
                 let last = 2 * p + 1 == n;
-                let (y, minus_y) = if last { (zeros, 0) } else { row(2 * p + 1) };
+                let (y, minus_y) = if last { (nothing(), 0) } else { row(2 * p + 1) };
                 let signs = _mm512_load_si512(SIGNS.get_unchecked(minus_x | minus_y << 1).0.as_ptr().cast());
                 for m in 0..R / 2 {
                     let a = _mm512_loadu_si512(x.add(o + 64 * m).cast());

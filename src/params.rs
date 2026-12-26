@@ -570,7 +570,7 @@ params! {
     // or more on this position, 60 more is asked. Of 3,400 quiets there that could hope
     // for up to 60 above alpha 1 in 5,000 beat it by weight; at unknown nodes 1 in 55.
     // (Like idea: Hobbes.)
-    f_t3_hope_known = 1, 0, 1;
+    f_t3_hope_known = 0, 0, 1;
     // The evaluation after a late move, which says how deep it is looked at, is
     // sharpened by the hash bound of that position: it then foretells the
     // judge's verdict 5% better and that of the look 6%.
@@ -717,7 +717,7 @@ params! {
     // checks, attacks on something dearer and pieces saved. The next one succeeds in 0.1
     // to 0.3% of cases. (Deeper it is rarer still, but the good looks that are lost lie
     // there; not in the test of a hash move either: GlanceMind's games.)
-    f_a3_sunk_rest = 1, 0, 1;
+    f_a3_sunk_rest = 0, 0, 1;
     // The same evaluation as a second opinion: up to depth 3 a quiet that its bad
     // history leaves out is made and searched after all if the network then stands at
     // alpha or above. 1 in 8 is, and nearly all that the rule loses is there.
@@ -822,7 +822,7 @@ params! {
     // Half a ply back for a late quiet after which nothing hangs any more: the
     // piece goes, is guarded, or the line is shut. Ratio 1.63.
     // (Like idea: Stockfish 6 to 13, Coda, Triumviratus.)
-    f_h3_answers = 1, 0, 1;
+    f_h3_answers = 0, 0, 1;
     // Half a ply back for a late quiet that attacks a piece nothing guards, from
     // where it does not hang itself. Ratio 1.58.
     // (Like idea: Koivisto, Triumviratus, Coda.)
@@ -831,7 +831,7 @@ params! {
     // hanging for nothing is not searched: at the last ply 1.2% of them beat alpha,
     // of the other quiets there 10%.
     // (Like idea: Triumviratus.)
-    f_h3_out = 1, 0, 1;
+    f_h3_out = 0, 0, 1;
     // Past the count of late quiets, up to three times the count, those that answer
     // a threat or make one are searched all the same: 5% of what the count leaves
     // out, and 17% of the good moves among it.
@@ -1097,7 +1097,7 @@ params! {
     // The count that ends the quiets, 3/4 to 4/3 of it by how often the quiets in its
     // second half beat alpha for that side (5%; 3 to 7.5% by search). The first
     // quiet left out would have beaten alpha in 9%, 2.3 times that for an e-fold.
-    f_o4_band_count = 1, 0, 1;
+    f_o4_band_count = 0, 0, 1;
     // Quiescence: up to 40 centipawns more or less for what a capture may hope for, by
     // how often the captures that could just reach alpha did (4%; quiet checks, which
     // are not among them, 14%). Of those left out 1.3% were wrong, 3.8 times that for an e-fold.
@@ -1107,7 +1107,7 @@ params! {
     // centipawn of lead says a quarter less where it is 1.4 times as high (z 6.6):
     // the margin of reverse futility follows its square root, 5/8 to 3/2.
     // (Like idea: Cinder, Triumviratus, Gaia.)
-    f_o4_noise_lead = 1, 0, 1;
+    f_o4_noise_lead = 0, 0, 1;
     // Where results are noisy, late quiets are left out wrongly less often, not more
     // (0.7 times where it is half as high again, z 2.9): the count goes the other way.
     f_o4_noise_count = 0, 0, 1;
@@ -1139,7 +1139,7 @@ params! {
     f_g3_quiet_null = 0, 0, 1;
     // Where a cut is expected, after any move, the two best (the first is right in 37
     // cases of 100, the second in 25). (`f_l3_quiet` has one after a quiet, by history.)
-    f_g3_quiet_two = 1, 0, 1;
+    f_g3_quiet_two = 0, 0, 1;
     // ----- Several facts at once (night four, FourPairs) -----
     // Our count: 6.5 million decisions of the engine in 104 games against itself (0.4,
     // 1 and 3 million nodes a move), each tried again at other depths in a copy of the
@@ -1182,7 +1182,7 @@ params! {
     // A late quiet gets a ply back if their move stood fourth or later, the table has
     // no move here and the histories praise ours: 1.9 +/- 0.1. (After an early move
     // of theirs 0.8, without the praise 1.1, with a move in the table 1.4.)
-    f_c4_late_praised = 1, 0, 1;
+    f_c4_late_praised = 0, 0, 1;
     // A ply back if nothing so far came within 20 of alpha, but this move leaves the
     // evaluation within 25 of it: 2.5 +/- 0.1. (Each alone: 0.8 and 0.7.)
     f_c4_short_near = 0, 0, 1;

@@ -2091,7 +2091,7 @@ impl Worker {
         }
 
         if !pv_node && !testing && !must_move && long::on() && depth >= 4 {
-            if long::ask(long::NODE, depth, self.nodes, 1.0) {
+            if long::ask(long::NODE, depth, self.nodes, 1.0, entry.map_or(0, |e| e.work)) {
                 let kind = entry.map_or(0, |e| e.bound as i32);
                 let gap = match entry {
                     Some(e) if e.bound & BOUND_LOWER != 0 && e.score >= beta => e.score - beta,
@@ -2214,7 +2214,7 @@ impl Worker {
             let e = entry.unwrap();
             long::tally(depth, 0, 1.0);
             long::tally(depth, 1, e.pass as i32 as f64);
-            if !pv_node && long::ask(long::TEST, depth, self.nodes, if e.pass { 1.0 } else { 0.25 }) {
+            if !pv_node && long::ask(long::TEST, depth, self.nodes, if e.pass { 1.0 } else { 0.25 }, e.work) {
                 long::facts(&[ply as i32, cut_node as i32, former_pv as i32, e.pass as i32, e.depth - given, e.score - beta, e.times, e.work, (eval >= beta) as i32]);
                 for (who, d, no_test) in [('J', given + long::more(), false), ('R', given, false), ('B', given, true)] {
                     if long::copy() {
@@ -2784,7 +2784,7 @@ impl Worker {
                     works += e.work;
                     worked += 1;
                 }
-                if depth >= 4 && long::on() && long::ask(long::LOOK, depth, self.nodes, 1.0) {
+                if depth >= 4 && long::on() && long::ask(long::LOOK, depth, self.nodes, 1.0, child.map_or(0, |e| e.work)) {
                     // The child's bound turned round: 2 says "at most so much for us".
                     let (kind, gap, late, times, work) =
                         child.map_or((0, 0, -9, 0, 0), |e| (e.bound as i32, alpha + e.score, e.depth - d, e.times, e.work));

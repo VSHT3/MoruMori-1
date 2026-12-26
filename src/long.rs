@@ -28,7 +28,7 @@ struct State {
     from: u64,
     to: u64,
     want: [f64; KINDS],
-    seen: [[u64; 5]; KINDS],
+    seen: [[f64; 5]; KINDS],
     since: [[u64; 5]; KINDS],
     dice: u64,
     case: u64,
@@ -50,7 +50,7 @@ pub fn init() {
             from: 0,
             to: 0,
             want: [w("K_NODE"), w("K_LOOK"), w("K_TEST")],
-            seen: [[0; 5]; KINDS],
+            seen: [[0.0; 5]; KINDS],
             since: [[0; 5]; KINDS],
             dice: var("K_SEED", 1.0) as u64 ^ 0x9E37_79B9_7F4A_7C15,
             case: 0,
@@ -78,19 +78,21 @@ unsafe extern "C" {
 }
 /// Whether this case is asked: about `want` a band over the stretch.
 #[inline(always)]
-pub fn ask(kind: usize, depth: i32, nodes: u64, share: f64) -> bool {
+pub fn ask(kind: usize, depth: i32, nodes: u64, share: f64, work: i32) -> bool {
     let s = s();
     if !s.on || s.want[kind] == 0.0 {
         return false;
     }
     let b = band(depth);
-    s.seen[kind][b] += 1;
+    // Drawn the oftener the more nodes the case took the last time.
+    let weight = (0.7 * if work > 0 { work as f64 } else { (0.5 * depth as f64).min(8.0) }).exp2();
+    s.seen[kind][b] += weight;
     if nodes < s.from || nodes >= s.to {
         return false;
     }
-    let rate = s.seen[kind][b] as f64 / nodes as f64;
+    let rate = s.seen[kind][b] / nodes as f64;
     let expected = rate * (s.to - s.from) as f64;
-    let want = share * s.want[kind] * [0.5, 1.0, 1.0, 1.0, 0.4][b];
+    let want = weight * share * s.want[kind] * [0.5, 1.0, 1.0, 1.0, 0.4][b];
     let chance = (want / expected.max(1.0)).min(1.0);
     s.dice = s.dice.wrapping_add(0x9E37_79B9_7F4A_7C15);
     let mut x = s.dice;

@@ -1316,6 +1316,9 @@ marked *uncertain*.
   | the candidate (`311381f`), the new check | 0 to 13 | |
   | **the candidate with the mend** (`7853e39`) | **24**, also with its own constants | 23 or 24 |
 
+  Two mirrored forms of the board: 24 of 24 each. From an empty table (LeanEight, Alexander's side) the
+  mate is back at all of 8 hash sizes.
+
 - What it changes elsewhere: nothing that we can see. Bench 1276886 with and without. Other node counts at 0
   of 323 ordinary positions to depth 13, 1 of 1,613 to depth 11 and 4 of 200 at 500,000 nodes, never another
   move. No cost in instructions above the 1% by which two runs of one build differ. **Not played apart;**

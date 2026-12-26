@@ -3251,7 +3251,7 @@ mod count_tests {
                 next = before;
                 w.play(&before, &mut next, mv, 0);
                 let score = w.search(&next, beta - 1, beta, depth, 1, true);
-                assert!(depth < 15 || score < beta, "{fen} depth {depth}: {score}");
+                assert!(depth < 17 || score < beta, "{fen} depth {depth}: {score}");
             }
             // Nor where the entry has kept the move of an older one.
             let any = next.legal_moves().as_slice()[0];

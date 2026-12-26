@@ -2090,6 +2090,31 @@ impl Worker {
             }
         }
 
+        if !pv_node && !testing && !must_move && long::on() && !long::WITHIN.load(Relaxed)
+            && let Some((d, score, bound)) = long::lost(pos.table_key())
+            && d >= depth
+            && pos.halfmove < 90
+            && score.abs() < MATE_IN_MAX
+            && (bound & BOUND_LOWER != 0 && score >= beta || bound & BOUND_UPPER != 0 && score <= alpha)
+        {
+            if long::ask(long::OLD, depth, self.nodes, 1.0, entry.map_or(0, |e| e.work)) {
+                long::facts(&[ply as i32, cut_node as i32, bound as i32, d - depth, score - beta]);
+                for (who, d) in [('J', given + long::more()), ('R', given)] {
+                    if long::copy() {
+                        self.node_limit = self.nodes + long::cap();
+                        let before = self.nodes;
+                        let v = self.search(pos, alpha, beta, d, ply, cut_node);
+                        long::tell(who, v - beta, self.nodes - before, self.stopped);
+                    }
+                }
+            }
+            long::WITHIN.store(true, Relaxed);
+            let v = self.search(pos, alpha, beta, given, ply, cut_node);
+            long::WITHIN.store(false, Relaxed);
+            long::tally(given, 5, 1.0);
+            long::tally(given, 6, (self.nodes - nodes_at) as f64);
+            return v;
+        }
         if !pv_node && !testing && !must_move && long::on() && depth >= 4 {
             if long::ask(long::NODE, depth, self.nodes, 1.0, entry.map_or(0, |e| e.work)) {
                 let kind = entry.map_or(0, |e| e.bound as i32);

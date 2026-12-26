@@ -486,6 +486,9 @@ impl TT {
                     }
                     return;
                 }
+                if old_age != age && depth + 4 + 2 * pv as i32 <= old.depth {
+                    crate::long::lose(hash, old.depth, score_from_tt(old.score, ply), old.bound);
+                }
                 if old.bound & bound != 0 {
                     times = (note >> 1 & 3) + (depth > old.depth) as u64;
                 }

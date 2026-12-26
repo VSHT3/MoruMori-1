@@ -20,7 +20,8 @@ fn band(depth: i32) -> usize {
 pub const NODE: usize = 0;
 pub const LOOK: usize = 1;
 pub const TEST: usize = 2;
-const KINDS: usize = 3;
+pub const OLD: usize = 3;
+const KINDS: usize = 4;
 pub const TALLY: usize = 24;
 
 struct State {
@@ -36,6 +37,23 @@ struct State {
     pub more: i32,
     tally: [[f64; TALLY]; 40],
 }
+/// Deep results of earlier searches that this one has written over: depth, score, bound.
+static mut LOST: Option<std::collections::HashMap<u64, (i32, i32, u8)>> = None;
+#[allow(static_mut_refs)]
+pub fn lose(key: u64, depth: i32, score: i32, bound: u8) {
+    if on() && bound != 0 {
+        unsafe { LOST.get_or_insert_default().insert(key, (depth, score, bound)) };
+    }
+}
+#[allow(static_mut_refs)]
+pub fn lost(key: u64) -> Option<(i32, i32, u8)> {
+    unsafe { LOST.as_ref()?.get(&key).copied() }
+}
+#[allow(static_mut_refs)]
+fn forget() {
+    unsafe { LOST = None };
+}
+pub static WITHIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static mut S: Option<Box<State>> = None;
 #[allow(static_mut_refs)]
 #[inline(always)]
@@ -49,7 +67,7 @@ pub fn init() {
             on: false,
             from: 0,
             to: 0,
-            want: [w("K_NODE"), w("K_LOOK"), w("K_TEST")],
+            want: [w("K_NODE"), w("K_LOOK"), w("K_TEST"), w("K_OLD")],
             seen: [[0.0; 5]; KINDS],
             since: [[0; 5]; KINDS],
             dice: var("K_SEED", 1.0) as u64 ^ 0x9E37_79B9_7F4A_7C15,
@@ -149,6 +167,7 @@ pub fn run(args: &[String]) {
     for (i, line) in text.lines().enumerate().skip(n(1, 0) as usize).take(n(2, 1) as usize) {
         warm(&mut e, line, nodes);
         init();
+        forget();
         let st = s();
         (st.on, st.from, st.to) = (true, nodes / 5, nodes);
         st.dice ^= (i as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93);

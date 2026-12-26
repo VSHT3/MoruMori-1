@@ -330,7 +330,12 @@ pub fn run(args: &[String]) {
         s().dice ^= (i as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93);
         e.set_position(fen, &moves).unwrap();
         println!("P {i}");
+        unsafe { crate::tt::PUSHED = [[0; 8]; 3] };
         let r = e.go_sync(Limits { nodes: Some(n(3, 1_000_000)), silent: false, ..Limits::default() });
+        #[allow(static_mut_refs)]
+        for (k, r) in unsafe { crate::tt::PUSHED }.iter().enumerate() {
+            println!("X {k} {}", r.map(|x| x.to_string()).join(" "));
+        }
         println!("R {i} depth {} best {} score {}", r.depth, r.best.to_uci(), r.score);
         dump();
     }
@@ -368,6 +373,7 @@ const PARTS: &[(&str, &[(&str, i32)])] = &[
     ("captures' history against its mean", &[("d_capt", CAPT_MEAN)]),
     ("flat margin of the test from depth 12", &[("d_bar", 12)]),
     ("marks for contested nodes", &[("d_contest", 5)]),
+    ("second look in full from seven plies on", &[("d_second", 7)]),
 ];
 #[cfg(feature = "tune")]
 const CAPT_MEAN: i32 = 6000;

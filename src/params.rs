@@ -477,6 +477,7 @@ params! {
     d_capt = 0, 0, 16384;
     d_bar = 99, 0, 99;
     d_contest = 0, 0, 400;
+    d_second = 99, 0, 99;
     d_multi = 1, 0, 1;
     d_mark = 1, 0, 1;
     d_keep_hist = 1, 0, 1;

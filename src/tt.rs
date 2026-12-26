@@ -199,6 +199,8 @@ impl Drop for Table {
     }
 }
 
+pub static mut PUSHED: [[u64; 8]; 3] = [[0; 8]; 3];
+
 pub struct TT {
     buckets: Table,
     age: AtomicU8,
@@ -462,6 +464,25 @@ impl TT {
                 worst = quality;
                 slot = e;
             }
+        }
+        // Counting: what a store pushes out, by its own kind (0 a bare evaluation, 1 quiescence,
+        // 2 a search) and by what stood there (0 empty, 1 the same position, 2 an older search,
+        // 3 a bare evaluation, 4 quiescence, 5 depth 1, 6 depth 2 and 3, 7 deeper).
+        {
+            let old = slot[1].load(Relaxed);
+            let who = if bound == BOUND_NONE { 0 } else if depth == 0 { 1 } else { 2 };
+            let was = if old == 0 {
+                0
+            } else if slot[0].load(Relaxed) ^ old == hash {
+                1
+            } else if (old >> 59) as u8 != age {
+                2
+            } else if unpack(old).bound == BOUND_NONE {
+                3
+            } else {
+                [4, 5, 6, 6, 7][unpack(old).depth.min(4) as usize]
+            };
+            unsafe { PUSHED[who][was] += 1 };
         }
         let data = pack(mv, score_to_tt(score, ply), eval, depth, bound, pv, age);
         slot[0].store(hash ^ data, Relaxed);

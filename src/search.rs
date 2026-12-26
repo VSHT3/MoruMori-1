@@ -2776,7 +2776,7 @@ impl Worker {
                         // as the first look found: no surprise, so a ply less
                         // will do to confirm it.
                         let expected = !pv_node && stands >= alpha + again_expected();
-                        new_depth -= (score < best_score + again_shallower() || expected) as i32;
+                        new_depth -= (score < best_score + again_shallower() && depth < d_second() || expected) as i32;
                     }
                     if d < new_depth {
                         deep::enter(by::SECOND);

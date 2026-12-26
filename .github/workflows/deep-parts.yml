@@ -1,5 +1,5 @@
 # Throwaway: games of the search against itself, each side without some of its parts drawn
-# by lot, at fixed nodes a move. run.txt: MACHINES MINUTES TURNS SEED
+# by lot, at fixed nodes a move. run.txt: MACHINES MINUTES TURNS SEED ROUNDS
 name: parts of the search
 on:
   push:
@@ -14,11 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: p
-        run: echo "shards=$(python3 -c 'print(list(range(int(open("run.txt").read().split()[0]))))')" >> "$GITHUB_OUTPUT"
+        run: echo "shards=$(python3 -c 'v=open("run.txt").read().split(); print(list(range(int(v[0])*int(v[4]))))')" >> "$GITHUB_OUTPUT"
   play:
     needs: plan
     strategy:
       fail-fast: false
+      max-parallel: 10
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     runs-on: ubuntu-latest
@@ -32,7 +33,7 @@ jobs:
           lscpu | grep "Model name"
       - name: Play
         run: |
-          read -r machines minutes turns seed < run.txt
+          read -r machines minutes turns seed rounds < run.txt
           for i in $(seq "$(nproc)"); do
             target/release/MoruMori-1 duel books/MoruMori-v5.epd "games-${{ matrix.shard }}-$i.txt" "$turns" $((seed * 100000 + ${{ matrix.shard }} * 100 + i)) "$minutes" &
           done

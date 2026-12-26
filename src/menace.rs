@@ -1,6 +1,5 @@
-//! What of ours stands attacked, and what a quiet move does about it, for the
-//! rules `f_h3_*`. Built from the attack maps a node has anyway, and only when
-//! the first late move asks.
+//! What of ours stands attacked, and what a quiet move does about it. Built from
+//! the attack maps a node has anyway, and only when the first late move asks.
 
 use crate::attacks::*;
 use crate::position::Position;
@@ -127,6 +126,13 @@ impl Menace {
         }
         m.strikes[KING] = 0;
         m
+    }
+
+    /// The quiet move does nothing about a threat of either side: nothing hangs, its
+    /// man neither guards alone nor stands attacked, and it attacks nothing loose.
+    #[inline(always)]
+    pub fn is_far(&self, pt: usize, mv: Move, hit: u64) -> bool {
+        self.hung == 0 && (self.posts | hit) & bit(mv.from()) == 0 && self.strikes[pt] & bit(mv.to()) == 0
     }
 
     /// What the quiet move does: `LEAVES`, `ANSWERS`, `STRIKES`. `bitten` says

@@ -1,4 +1,4 @@
-//! `f_o4_*`: what the search has counted of its own decisions in this game, and
+//! What the search has counted of its own decisions in this game, and
 //! how far its constants move for it.
 //!
 //! Every count is a running mean that goes on from one search to the next. A new
@@ -63,10 +63,18 @@ fn take_in(mean: &mut i64, value: i64, shift: u32) {
     *mean += (value - *mean) >> shift;
 }
 
+/// `a / b` as `i64` divides, but several times as fast on processors with a slow
+/// divider: both are far below 2^53 and the quotient below 2^20, so the nearest
+/// `f64` never rounds up to the next whole number.
+#[inline(always)]
+fn whole(a: i64, b: i64) -> i32 {
+    (a as f64 / b as f64) as i32
+}
+
 /// The logarithm of a / b, near enough and never beyond two.
 #[inline(always)]
 fn apart(a: i64, b: i64) -> i32 {
-    (2 * UNIT as i64 * (a - b) / (a + b).max(1)) as i32
+    whole(2 * UNIT as i64 * (a - b), (a + b).max(1))
 }
 
 impl Counts {
@@ -109,7 +117,7 @@ impl Counts {
     #[inline(always)]
     pub fn note_late(&mut self, side: usize, beat: bool) {
         take_in(&mut self.late[side], beat as i64 * ONE, 11);
-        self.room[side] = ((self.late[side] * UNIT as i64 / LATE) as i32).clamp(UNIT * 3 / 4, UNIT * 4 / 3);
+        self.room[side] = whole(self.late[side] * UNIT as i64, LATE).clamp(UNIT * 3 / 4, UNIT * 4 / 3);
     }
 
     /// Quiescence has searched a capture that could just lift it above alpha.
@@ -126,16 +134,23 @@ impl Counts {
         take_in(&mut self.stray, off.min(300) as i64 * ONE, 12);
         self.fresh = self.fresh.wrapping_add(1);
         if self.fresh & 255 == 0 {
-            let unit = (self.stray as f32 / STRAY as f32).sqrt();
-            self.unit = ((unit * UNIT as f32) as i32).clamp(UNIT * 5 / 8, UNIT * 3 / 2);
+            self.weigh();
         }
+    }
+
+    /// `unit`, after so many more results.
+    #[cold]
+    #[inline(never)]
+    fn weigh(&mut self) {
+        let unit = (self.stray as f32 / STRAY as f32).sqrt();
+        self.unit = ((unit * UNIT as f32) as i32).clamp(UNIT * 5 / 8, UNIT * 3 / 2);
     }
 
     /// A quiet move has moved the evaluation by `swing`.
     #[inline(always)]
     pub fn note_swing(&mut self, swing: i32) {
         take_in(&mut self.stir, swing.abs().min(400) as i64 * ONE, 12);
-        self.calm = (STIR * UNIT as i64 / self.stir.max(ONE)).clamp(UNIT as i64 * 5 / 8, UNIT as i64 * 8 / 5) as i32;
+        self.calm = whole(STIR * UNIT as i64, self.stir.max(ONE)).clamp(UNIT * 5 / 8, UNIT * 8 / 5);
     }
 }
 

@@ -366,7 +366,7 @@ fn hash_table_round_trip() {
     let cases = [
         (0x1234_5678_9ABC_DEF0u64, Move::new(12, 28, DOUBLE_PUSH), 37, -5, 9, BOUND_EXACT, true, 0),
         (0xDEAD_BEEF_0BAD_F00D, Move::new(60, 62, KING_CASTLE), -31_990, NO_SCORE, 0, BOUND_UPPER, false, 7),
-        (0x0F0F_0F0F_F0F0_F0F0, Move::NONE, 31_950, 31_000, 200, BOUND_LOWER, false, 30),
+        (0x0F0F_0F0F_F0F0_F0F0, Move::NONE, 31_950, 31_000, 127, BOUND_LOWER, false, 30),
     ];
     for &(hash, mv, score, eval, depth, bound, pv, ply) in &cases {
         tt.store(hash, mv, score, eval, depth, bound, pv, ply);

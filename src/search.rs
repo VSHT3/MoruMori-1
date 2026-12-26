@@ -3184,7 +3184,7 @@ entry.map_or(Move::NONE, |e| e.mv)
                     margin
                 };
                 if weighing_leads() {
-                    // Two pieces of ours under attack by cheaper ones at most move the margin.
+                    // Up to two pieces of ours under attack by cheaper ones move the margin.
                     // They are only looked for where that decides, or where a rule below
                     // asks for a part of the margin.
                     let with = |more: i32| {
@@ -3196,10 +3196,10 @@ entry.map_or(Move::NONE, |e| e.mv)
                         (margin, edge)
                     };
                     let verdict = |(margin, edge): (i32, bool)| (eval - beta >= margin, edge);
-                    let most = 2 * rfp_hung();
+                    let alike = verdict(with(0)) == verdict(with(rfp_hung())) && verdict(with(0)) == verdict(with(2 * rfp_hung()));
                     let parts = f_t3_rfp_expected() | f_h3_lead_prey() | f_h3_lead_hung() | f_c3_calm_lead();
                     let parts = parts | f_c4_late_rising() | f_c4_near_line() | f_c4_capture_rising() | f_c4_known_quiet();
-                    let hung = if eval >= beta && (parts != 0 || verdict(with(most.min(0))) != verdict(with(most.max(0)))) {
+                    let hung = if eval >= beta && (parts != 0 || !alike) {
                         rfp_hung() * Danger::new(pos).threatened.count_ones().min(2) as i32
                     } else {
                         0

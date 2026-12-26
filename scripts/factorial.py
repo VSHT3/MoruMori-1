@@ -2,7 +2,7 @@
 """Many on/off switches of the search in the same games: what each is worth.
 
   scripts/factorial.py run --engine target/tune/release/MoruMori-1 --out data/f.jsonl [--tc 5+0.05]
-      [--node-time 4000 | --real-clock] [--flip 0.75] [--on f_a,f_b] [--out-of-play f_c] [--cpus 0-3] [--seed 1] [--pairs N]
+      [--node-time 4000 | --real-clock] [--threads 4] [--flip 0.75] [--on f_a,f_b] [--out-of-play f_c] [--cpus 0-3] [--seed 1] [--pairs N]
   scripts/factorial.py analyse RUN_ID|FILE ... [--least 0] [--without f_a,f_b] [--exam FILE] [--silences f_c:f_d,f_e] [--plan next.json]
   scripts/factorial.py simulate [--switches 45] [--pairs 27500] [--sd 3] [--mean 0] [--between 0.5] [--flip 0.75]
       [--runs 24] [--jobs 6]
@@ -133,6 +133,13 @@ def one_cpu_a_core(cpus):
     return list(first.values())
 
 
+def one_game_a_group(cpus, threads):
+    """Groups of as many CPUs as an engine has threads: only one side of a game thinks at a time."""
+    if len(cpus) < threads:
+        sys.exit(f"{threads} threads need {threads} CPUs, here are {len(cpus)}")
+    return [",".join(map(str, cpus[i:i + threads])) for i in range(0, len(cpus) - threads + 1, threads)]
+
+
 def run(a):
     engine = str(Path(a.engine).resolve())
     names = [n for n, o in spsa.engine_params(engine)[0].items() if n.startswith("f_") and list(o.values()) == [0, 0, 1]]
@@ -143,16 +150,23 @@ def run(a):
         sys.exit(f"no such switches: {sorted(set(on + out_of_play) - set(names))}")
     if a.real_clock:
         a.node_time = 0
+    else:
+        # The node clock counts the nodes of all threads: each is paid as if it had a core
+        # to itself, as scripts/gha_match.py does it.
+        a.node_time *= a.threads
     book = subprocess.check_output(["bash", str(spsa.ROOT / "scripts" / "openings.sh"), engine], text=True,
                                    env=dict(os.environ, CONC="1")).strip()
     book_lines = sum(1 for line in open(book) if line.strip())
     args = argparse.Namespace(pairs=1, limit=a.pairs, tc=a.tc, timemargin=100 if a.real_clock else 120000, hash=a.hash, nodes=None, nice=a.nice,
-                              seed=a.seed, flip=a.flip, on=set(on), out=set(out_of_play), pgn=a.out, fixed={"NodeTime": str(a.node_time)})
+                              seed=a.seed, flip=a.flip, on=set(on), out=set(out_of_play), pgn=a.out, fixed={"NodeTime": str(a.node_time), "Threads": str(a.threads)})
     cpus = spsa.parse_cpus(a.cpus)
-    cpus = one_cpu_a_core(cpus) if a.real_clock else cpus or [None] * (os.cpu_count() or 1)
+    if a.threads > 1:
+        cpus = one_game_a_group(cpus or list(range(os.cpu_count() or 1)), a.threads)
+    else:
+        cpus = one_cpu_a_core(cpus) if a.real_clock else cpus or [None] * (os.cpu_count() or 1)
     host = spsa.Host("local", engine, book, cpus)
     out = open(a.out, "x")
-    out.write(json.dumps(dict(names=names, seed=a.seed, flip=a.flip, on=on, out_of_play=out_of_play, tc=a.tc, node_time=a.node_time, hash=a.hash,
+    out.write(json.dumps(dict(names=names, seed=a.seed, flip=a.flip, on=on, out_of_play=out_of_play, tc=a.tc, node_time=a.node_time, threads=a.threads, hash=a.hash,
                               book=spsa.fingerprint(book), engine=spsa.fingerprint(engine))) + "\n")
     out.flush()
     print(f"{len(names) - len(out_of_play)} switches around {len(on)} that are on, {a.tc} "
@@ -360,6 +374,8 @@ def read(sources):
     names = list(dict.fromkeys(n for head in heads for n in head["names"]))
     if len({head["node_time"] == 0 for head in heads}) > 1:
         sys.exit("runs on the node clock and on the real clock do not go together")
+    if len({head.get("threads", 1) for head in heads}) > 1:
+        sys.exit("runs with different numbers of threads do not go together")
     for chain, (head, text) in enumerate(zip(heads, texts)):
         place = {n: i for i, n in enumerate(head["names"])}
         q = head["flip"]
@@ -550,8 +566,9 @@ def main():
     r.add_argument("--engine", required=True, help="built with --features tune")
     r.add_argument("--out", required=True, help="new file, one line per pair")
     r.add_argument("--tc", default="5+0.05")
-    r.add_argument("--node-time", type=int, default=4000, help="nodes per millisecond, both sides")
+    r.add_argument("--node-time", type=int, default=4000, help="nodes per millisecond and thread, both sides")
     r.add_argument("--real-clock", action="store_true", help="the wall clock instead, one game a core: for rules of the time management")
+    r.add_argument("--threads", type=int, default=1, help="of each engine, for rules of the helper threads")
     r.add_argument("--flip", type=float, default=0.75, help="chance that a switch differs between the sides")
     r.add_argument("--on", default="", help="switches that are on where they do not differ, by commas")
     r.add_argument("--out-of-play", default="", help="switches that stay off")

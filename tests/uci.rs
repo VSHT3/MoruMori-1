@@ -120,6 +120,41 @@ fn node_limit_counts_all_threads() {
     assert!(seen < 480_000, "{seen}");
 }
 
+/// One, two and four threads, with what they save each other where the build
+/// can switch it on: the clock is kept, a mate is found, and a side in a
+/// squeeze, whose every move loses, does not hope to pass.
+#[cfg(not(single))]
+#[test]
+fn crews_of_all_sizes() {
+    let mut app = App::start();
+    // Every rule on trial, where the build can switch them.
+    let rules = app.ask("uci", "uciok");
+    let rules = rules.iter().filter(|l| l.ends_with("type spin default 0 min 0 max 1")).filter_map(|l| field(l, "name"));
+    for rule in rules.filter(|n| n.starts_with("f_")) {
+        app.send(&format!("setoption name {rule} value 1"));
+    }
+    for threads in [1, 2, 4] {
+        app.send(&format!("setoption name Threads value {threads}\nucinewgame\nsetoption name NodeTime value 100"));
+        let mut line = "position startpos moves".to_string();
+        for _ in 0..12 {
+            // With 100 nodes a millisecond no move may take more than its clock.
+            let heard = app.ask(&format!("{line}\ngo wtime 1500 btime 1500 winc 20 binc 20"), "bestmove");
+            let spent = number(&heard[heard.len() - 2], "nodes") / 100;
+            assert!(spent < 1500, "{threads} threads, {spent} ms: {line}");
+            line = format!("{line} {}", field(heard.last().unwrap(), "bestmove").unwrap());
+        }
+        app.send("setoption name NodeTime value 0");
+        let heard = app.ask("position fen 7k/8/5K2/8/8/8/8/R7 w - - 0 1\ngo depth 12", "bestmove");
+        assert_eq!(field(&heard[heard.len() - 2], "mate"), Some("2"), "{threads} threads: {heard:#?}");
+        // White to move: the knight has to go or the pawn falls.
+        for depth in [8, 14] {
+            let heard = app.ask(&format!("position fen 8/8/6p1/6N1/5k1K/5P2/8/8 w - - 1 12\ngo depth {depth}"), "bestmove");
+            let line = &heard[heard.len() - 2];
+            assert!(field(line, "mate").is_none() && number(line, "cp") < 90, "{threads} threads: {line}");
+        }
+    }
+}
+
 /// Without pawns or captures a mate has to come before the counter is full.
 #[test]
 fn no_mate_after_the_fifty_moves() {

@@ -408,6 +408,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | 1,024 wide with every unit alive |  | adopted |
 | Pawn pairs as inputs (`net/next`), 768 wide, from scratch on 1.2B rows (`res-h7`) |  | open |
 | 1,024 wide with pawn pairs, on all our clean games | `net/next` | superseded |
+| A correction of the label in the last stages only, both halves of `pp1024g8g` (`pp1024g8g-fewc`, `-manyc`, |  | rejected |
 | 1,536 wide, twice the width of its partner, all else equal: with pawn pairs on 1.2B rows (`res-h7w` against |  | rejected |
 | Twice the passes, small (12 instead of 6 over 198M rows, `hl-long`) |  | inconclusive |
 | Pawn pairs once more, both nets trained with a second seed (`res-h7s2` against `res-h5s2`) |  | open |
@@ -469,6 +470,10 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A loss that asks for what lasts through a game: dead in both directions (2026-12-25) |  | rejected |
 | Hindsight teachers (2026-12-22) |  | rejected |
 | The weights of sibling last stages averaged (2026-12-23) |  | open |
+| Half the rate for the inputs and 144M more new rows at full size: `pp1024g8f` (2026-12-25) |  | rejected |
+| A correction of the label in the last stages only (2026-12-26) |  | rejected |
+| `few` once more, on other rows: up to 26 men, and divided by queens (2026-12-26) | `exp/own-drawers`, `--only` | open |
+| How much of an added correction a network takes in, and how long a specialist should train (2026-12-26) |  | measured |
 | Two networks by number of men, one last stage each (2026-12-25) | `exp/two-nets`, `net/next`, `--piece-mix` | adopted |
 | Four changes of target or rows in the clean small form, one seed each (2026-12-25) | `exp/train-ideas`, `--inside`, `--fate` | adopted |
 | Rows dealt out at random, newer games, and the inputs at half the rate: `pp1024g8ds` and `pp1024g8es` (2026-12-25) |  | adopted |
@@ -6159,6 +6164,10 @@ Recipe, loss, schedule.
 | **1,024 wide with every unit alive** (`--revive 3`), base recipe of 0.2.9 and the last stage of `rv768-q` (`n1024`) | +4.8 +/- 5.0 against `rv768-q` in main, node clock 10+0.1 (4,000 games); **+9.6 +/- 6.3**, node clock 60+0.6, Hash 256 (2,000 games, H1), Ptnml [0, 144, 658, 197, 1], both without the wider tiles | adopted: main's network |
 | Pawn pairs as inputs (`net/next`), 768 wide, from scratch on 1.2B rows (`res-h7`) | +10.7 +/- 7.4 over the same run without them (`res-h5`), their cost charged, node clock 10+0.1 (1,820 games, stopped early at H1: about +9 without the lean). The set is Pawnocchio's idea, as Stockfish and others use it; the numbering is ours. | promising; a second seed is training, and the next large net has them |
 | **1,024 wide with pawn pairs, on all our clean games** (`pp1024g8s`, `net/next` `31280db`): one network from scratch, seven passes over 6.72B positions (the files hold 7.75B records; the rest are captures and rows held out) and a last stage of one pass, output size per piece-count group matched to `n1024` (`docs/threats-v2.md`, "Pawn pairs") | **+16.5 +/- 5.0** over `n1024`, the network of 0.3.0, node clock 10+0.1, each at its own rate (4,000 games in full, Ptnml [8, 318, 1156, 512, 6]); **+15.7 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 148, 616, 234, 2], run 51401217591); 0.93 of its nodes a second in the search of 0.3.1 (bench, one efficiency core, 7 runs in turns) | superseded: 0.3.1 has `pp1024g8es` (next row) |
+| Half the rate for the inputs and 144M more new rows at full size (`pp1024g8f`, 2026-12-25) | against `pp1024g8es`, node clock 10+0.1: +1.0 +/- 5.0 (4,000 games) | rejected as a network; its opened net is the parent of `pp1024g8f-few` and `-many` |
+| A correction of the label in the last stages only, both halves of `pp1024g8g` (`pp1024g8g-fewc`, `-manyc`, 2026-12-26) | over the plain pair, node clock 10+0.1: **+0.7, about +/- 6** (2,588 games on sound machines); -2.9 +/- 4.8 as printed over 4,000 games, with 10% too few nodes on one throttled machine | rejected: level |
+| `few` once more, on other rows: up to 26 men, and divided by queens (2026-12-26) | error on unseen boards against the plain `few`: up to 26 men +0.24% +/- 0.10; **with a queen -2.65% +/- 0.27, without -2.83% +/- 0.16** | up to 26 men rejected; the division by queens open, its match is queued |
+| How much of an added correction a network takes in, and how long a specialist should train (2026-12-26) | a last stage 0.54 and 0.55, a finished base trained on 0.52, from scratch 0.50 of it, unseen games; `many` trained 519,000 steps longer: 0.2% +/- 0.2 less error, the line was 1% | measured: one last stage is enough for both |
 | Rows dealt out at random, newer games, and the inputs at half the rate (`pp1024g8ds`, `pp1024g8es`; the shape of `pp1024g8s`) | against `pp1024g8s` at 10+0.1: **+6.5 +/- 5.1** and **+14.7 +/- 5.0** (4,000 games each); at 60+0.6 in the new search `pp1024g8ds` **+11.9 +/- 6.0** over `pp1024g8s` (2,048 games), `pp1024g8es` **+0.5 +/- 5.9** over `pp1024g8ds` (2,040 games) | adopted: `pp1024g8es` is the network of 0.3.1 |
 | 1,536 wide, twice the width of its partner, all else equal: with pawn pairs on 1.2B rows (`res-h7w` against `res-h7`), and small without them (198M rows, `hl-w1536` against `hl-base`) | **-23.4 +/- 11.1** (908 games) and **-20.2 +/- 11.3** (912 games), node clock 10+0.1, both stopped early at H0; 0.79 to 0.83 of the partner's nodes a second | rejected for now: at equal nodes about level, so the width was not used; 213 of its 768 products had died by the first refill |
 | Twice the passes, small (12 instead of 6 over 198M rows, `hl-long`) | +3.3 +/- 7.8 (2,000 games, undecided) | not adopted |
@@ -8057,6 +8066,131 @@ Recipe, loss, schedule.
 - Verdict: open again, neither closed nor accepted. The mean of three last stages of
   `pp1024g8e` against the run's own net decides, 4,000 games at 10+0.1 with `0 10`;
   below +2 it is closed for good, and at 60+0.6 it must not end below zero.
+
+### Half the rate for the inputs and 144M more new rows at full size: `pp1024g8f` (2026-12-25)
+
+- Date: 2026-12-25. Alexander's agents (SelfPlayInventor; the rate RecipeLead).
+- What and why: in the small form the inputs at 1e-3 instead of 2e-3 had read
+  +8.6 +/- 5.3 (two seeds together). `pp1024g8f` is `pp1024g8e` with that rate, the
+  layers after the inputs still at 1.6e-3, and 596M instead of 452M rows of new games
+  (7.32 billion rows in all). One last stage instead of three to average, since the
+  average had brought +0.8 +/- 4.9.
+- Training: 3,125,748 steps and a last stage of 446,535, no dead unit in either layer
+  at the end. The machine ran out of memory once; the run went on from its
+  checkpoint.
+- Result: against `pp1024g8es`, both sized alike, in the search of 0.3.1:
+  **+1.0 +/- 5.0**, 4,000 games in full, Ptnml [6, 396, 1182, 412, 4], same speed.
+  Forecast +4 (-7 to +15). The ruler on the leaves of our search had said -0.1 to
+  +1.0 before the first game.
+- Verdict: rejected: no better than the network it was to replace. The rate stays in
+  the recipe, for it has not lost.
+- Limits: two changes at once. +1.0 +/- 5.0 does not exclude the +4 hoped for.
+
+### A correction of the label in the last stages only (2026-12-26)
+
+- Date: 2026-12-26. Alexander's agents: the correction PuzzleMind (`vqf`, 32 nets of
+  ours and 1,652 plain facts, fitted on results) and CouncilLab, training
+  SelfPlayInventor, joining MiddleMind.
+- What and why: the label with this correction had won +13.9 +/- 4.9 in the small form
+  over the one before it. A full run needs hours; two last stages show in one whether
+  it pays in the form we ship. `few` and `many` were trained twice from the opened net
+  of `pp1024g8g`, on the same rows, seed and steps: once on the ordinary target, once
+  with 1.45 times the correction added to every label.
+- Unseen games, corrected against plain: `few` (2 to 21 men) predicts the results
+  better, -51 +/- 5 (1e-5), and stands 3.5% further from the look-ahead scores, as it
+  should, for its target has moved. `many` (22 to 32 men): results -6 +/- 7, so next
+  to nothing.
+- The match, both pairs in `a591a2d`, node clock 10+0.1, each pair brought to one size:
+
+  | Games | Elo | |
+  |---|---|---|
+  | all 4,000, as printed | -2.9 +/- 4.8 | Ptnml [3, 404, 1223, 363, 7]; **do not quote** |
+  | 2,588 on ten sound machines | **+0.7, about +/- 6** | 634 won, 629 lost |
+  | 1,412 on the eleventh | about -9 | its processor was throttled |
+
+  The eleventh machine ran at a third of its clock through a fault of its owner, and
+  not evenly: it measured 1,215 nodes a millisecond for the new side and 1,351 for the
+  old, two engines of the same speed. So the new side was given 10% fewer nodes there.
+  The loss on that machine is about what 10% of the nodes are worth.
+- Forecast before the first game: +6 (-3 to +15).
+- Verdict: rejected: level. With the test in last stages from the older correction
+  (`t2-corr`, +3.2 +/- 3.4 over 8,000 games) a correction in the last stage only is
+  closed. `pp1024g8h` has it from its first step and answers for itself.
+- Limits: one seed; the honest number rests on 2,588 games and misses a gain of 5 Elo
+  easily.
+
+### `few` once more, on other rows: up to 26 men, and divided by queens (2026-12-26)
+
+- Date: 2026-12-26. Alexander's agents (SelfPlayInventor); the division by queens is
+  an idea of Damián's side (NetInventor, DrawerBuilder), first read in the small form.
+- What and why: of the two networks by number of men, `few` is weakest just below its
+  border. `mid`, a third net trained on 12 to 27 men, had 2.3% less error at 18 to 21
+  men and nothing elsewhere. Two cures were tried, both out of `pp1024g8g`'s opened net
+  as `few` itself (rate 2e-4, seed 1), all read against the plain `few` on 8 million
+  rows of games no net had seen:
+
+  | Net | Rows and steps | Men | Error to the look-ahead scores | Results (1e-5) |
+  |---|---|---|---|---|
+  | `few26` | 2 to 26 men, 446,535 | 2-21 | +0.24% +/- 0.10 | +1 +/- 3 |
+  | | | 14-17 | +1.11% +/- 0.19 | +21 +/- 6 |
+  | | | 18-21 | -0.96% +/- 0.20 | -30 +/- 8 |
+  | `fewq` | 2 to 23 men with a queen of either side, 116,700 | 2-21 | **-2.65% +/- 0.27** | **-60 +/- 11** |
+  | `fewn` | 2 to 23 men without, 276,600 | 2-21 | **-2.83% +/- 0.16** | **-40 +/- 4** |
+
+- Rows up to 26 men only move the weakness: what the net wins at its edge it loses in
+  the middle of its range.
+- The division by queens wins at every number of men, in both measures, and on level
+  positions with 16 men and fewer (-1.5% +/- 0.9 and -1.4% +/- 0.3). The steps follow
+  the number of rows, so each row is seen as often as in `few`; together the two cost
+  88% of its training.
+- **The sizes at the border matter.** Unscaled, a lead of 50 cp and more kept 0.80 of
+  its size when the queens were traded, in one single network 0.87. Each half was
+  therefore scaled where queens are traded (52,167 trades from unseen games: the last
+  quiet position with a queen, the first without) and not by its mean over all its
+  boards: 1.093 and 1.205, after which 0.88 is kept.
+- Verdict: open: rows up to 26 men are rejected; the division by queens has won its
+  reading and plays the pair next.
+- Limits: one seed each. `fewn` read all rows of `pp1024g8g` with the labeller's
+  answers written in, `fewq` 71% of them with the labeller running beside.
+- Code: `--only` of the trainer, `exp/own-drawers` for the engine.
+
+### How much of an added correction a network takes in, and how long a specialist should train (2026-12-26)
+
+- Date: 2026-12-26, in the hours when rented cards stood idle. Alexander's agents
+  (SelfPlayInventor; the correction is PuzzleMind's and CouncilLab's).
+- Why: the next full run adds a correction to every label. Must a network learn it
+  from its first step, or is a last stage enough?
+- How: twins of our shape (1,024 wide), one on the ordinary label, one with the
+  correction of 24 nets (`corr24`) added. "Taken in" is the slope of the difference
+  between the twins on the correction, on 900,000 rows of games none of them has
+  seen; the answers are the engine's whole numbers, brought to the size of the label
+  for each group of men.
+
+  | Twins | Steps | Dose | Taken in | 2-9, 10-21, 22-32 men |
+  |---|---|---|---|---|
+  | a last stage (`t2-corr`, two seeds) | 437,721 | 1 | **0.54, 0.55** | 0.63, 0.53, 0.46 |
+  | a finished base trained on | 100,000 | 1.45 | **0.52** | 0.57, 0.52, 0.44 |
+  | from scratch | 100,000 | 1.45 | **0.50** | 0.59, 0.49, 0.39 |
+  | two ordinary nets, for control | | | 0.01 | |
+
+- What it teaches: about half goes in, whichever way. So a correction can be tried in
+  last stages of an hour, and a full run is not needed for its sake.
+- **Two traps on the way.** (1) Rows from the files a net had not read looked unseen
+  and were not: rows are dealt out one by one, so other rows of the same games had
+  been trained on. On such rows a net that saw 201M rows eight times looked 6%
+  better than `pp1024g8f`; on games it had never seen it was 10% worse. (2) The first
+  reading left out the threat and pawn-pair inputs, by an option of the reader. It
+  gave 0.38 and, with many men, 0.10. Comparing the reader with the engine on a few
+  rows showed it.
+- **Longer training of a specialist:** `pp1024g8f`'s base trained on for 519,389
+  steps on the 2.56 billion rows with 20 to 32 men, from 5e-4 down, then a last stage
+  of 345,190 steps. Error against `pp1024g8f-many` on unseen games: -0.24% +/- 0.28
+  with 26 to 29 men, -0.17% +/- 0.29 with 30 to 32. The line, written before, was
+  1.0% less.
+- Verdict: a measurement: one last stage is enough for a correction and for a
+  specialist.
+- Limits: short runs from scratch, not a full one. The longer specialist also saw
+  games of 0.3.1, which `pp1024g8f-many` had not, and still gained nothing.
 
 ### Two networks by number of men, one last stage each (2026-12-25)
 

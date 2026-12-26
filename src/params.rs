@@ -1690,6 +1690,25 @@ params! {
     // expected.
     // (Like idea: Stockfish, Viridithas.)
     f_i4_two_answers = 0, 0, 1;
+    // ----- Fifth round: what the memories of quiet moves say (`f_t5_*`) -----
+    // Counted in 72,000 nodes that a quiet move answers and the hash table knows no move
+    // for, from 408 stretches of our own games at 100,000 and at 2 million nodes a move;
+    // every quiet was judged by a search a ply deeper. The figures: how much less the sum
+    // of all memories errs about which of two quiets is the good one, at 100,000 and at 2
+    // million nodes; 95% +/- 0.2 and 0.2 to 0.4.
+    // The memory by pawn structure is taught by praise alone, and a move never praised
+    // under these pawns stands well below one that was, whatever the praise. Its blame
+    // foretells 0.4 times as much as its praise, a point for a point. -1.6%, -0.9%.
+    // (Like idea, that the two are not worth the same there: Igel.)
+    f_t5_praise_only = 0, 0, 1;
+    // What the evaluation after a move teaches stands in a from-to table of its own, read
+    // as loudly as the other. In one table the swings, one at every node, wash out what
+    // the searches taught, the more the longer the search. -1.2%, -2.5%.
+    f_t5_swings_apart = 0, 0, 1;
+    // The from-to table warns and does not recommend: above zero it counts a quarter,
+    // below it a third more. A free weight above zero comes out at -0.1 +/- 0.1, below
+    // at 0.9. -1.5%, -1.3%; beside the rule before another -0.6%, -0.4%.
+    f_t5_from_to_worst = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

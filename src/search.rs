@@ -742,6 +742,8 @@ pub struct Worker {
     /// [one or two plies back][the move made there][capture], each by piece and
     /// target: how captures did as answers (`f_u4_capture_reply`).
     capture_replies: Vec<i16>,
+    /// What the evaluation after quiet moves taught (`f_t5_swings_apart`), as `Histories::main`.
+    swings: Vec<i16>,
     /// The quiet histories once more, taught only by nodes with eight plies left
     /// and more, and whether the lesson at hand is one of these (`f_p4_deep_history`).
     deep_main: Vec<i16>,
@@ -1642,8 +1644,8 @@ impl Picker {
                 let piece = pos.piece_on(m.from());
                 let pt = piece * 64 + m.to();
                 let h = four.add(i).cast::<i16>();
-                h.write(entry(&w.hist.main, main_index(pos.stm, at.danger.by_any, m)));
-                h.add(1).write(entry(&w.hist.pawn, at.pawns + pt));
+                h.write(w.from_to_says(main_index(pos.stm, at.danger.by_any, m)) as i16);
+                h.add(1).write(w.pawns_say(at.pawns + pt) as i16);
                 h.add(2).write(entry(&w.hist.cont, at.rows[0] + pt));
                 h.add(3).write(entry(&w.hist.cont, at.rows[1] + pt));
                 let h = last.add(i).cast::<i16>();
@@ -2062,6 +2064,7 @@ impl Worker {
             handed_back: false,
             confirming: false,
             capture_replies: vec![0; 2 * CONT_ROWS * 768],
+            swings: vec![0; 2 * 4 * 4096],
             deep_main: vec![0; 2 * 4 * 4096],
             deep_cont: vec![0; CONT_ROWS * 768],
             deep_lesson: false,
@@ -2079,6 +2082,9 @@ impl Worker {
     /// Forget everything learned (new game).
     pub fn clear(&mut self) {
         self.hist.main.fill(0);
+        if f_t5_swings_apart() != 0 {
+            self.swings.fill(0);
+        }
         self.hist.pawn.fill(0);
         self.hist.capt.fill(0);
         self.hist.cont.fill(0);
@@ -2174,13 +2180,58 @@ impl Worker {
         })
     }
 
+    /// What the from-to table says of a quiet move, with the swings beside it or in it.
+    /// The lifts keep the mean of late moves where it was, so that the order changes
+    /// and not the depth of all of them.
+    #[inline(always)]
+    fn from_to_says(&self, slot: usize) -> i32 {
+        let (apart, worst) = (f_t5_swings_apart() != 0, f_t5_from_to_worst() != 0);
+        let mut said = hist_entry(&self.hist.main, slot);
+        if apart {
+            said += hist_entry(&self.swings, slot);
+        }
+        if worst {
+            said = match said {
+                1.. => said / 4,
+                _ if apart => said,
+                _ => said * 4 / 3,
+            };
+        }
+        match (apart, worst) {
+            (false, false) => said,
+            (true, _) => (said + 4800).clamp(-32000, 32000),
+            (false, true) => said + 4500,
+        }
+    }
+
+    /// What the table by pawn structure says of a quiet move.
+    #[inline(always)]
+    fn pawns_say(&self, slot: usize) -> i32 {
+        let said = hist_entry(&self.hist.pawn, slot);
+        if f_t5_praise_only() == 0 {
+            said
+        } else if said > 0 {
+            said / 2
+        } else {
+            -5000
+        }
+    }
+
+    /// Teach the table by pawn structure.
+    #[inline(always)]
+    fn learn_pawns(&mut self, slot: usize, bonus: i32) {
+        if f_t5_praise_only() == 0 || bonus > 0 {
+            learn_aloud(&mut self.hist.pawn[slot], bonus * pawn_rate() / 128);
+        }
+    }
+
     /// What all tables together say of a quiet move.
     #[inline(always)]
     fn quiet_history(&self, pos: &Position, mv: Move, at: &Lookup) -> i32 {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
         let [main, pawn, one, two, four] = table_weights(pos);
-        (hist_entry(&self.hist.main, main_index(pos.stm, at.danger.by_any, mv)) * main
-            + hist_entry(&self.hist.pawn, at.pawns + pt) * pawn
+        (self.from_to_says(main_index(pos.stm, at.danger.by_any, mv)) * main
+            + self.pawns_say(at.pawns + pt) * pawn
             + hist_entry(&self.hist.cont, at.rows[0] + pt) * one
             + hist_entry(&self.hist.cont, at.rows[1] + pt) * two
             + hist_entry(&self.hist.cont, at.rows[2] + pt) * four)
@@ -2250,7 +2301,7 @@ impl Worker {
     fn learn_quiet(&mut self, pos: &Position, mv: Move, at: &Lookup, bonus: i32) {
         let pt = pos.piece_on(mv.from()) * 64 + mv.to();
         learn_aloud(&mut self.hist.main[main_index(pos.stm, at.danger.by_any, mv)], bonus);
-        learn_aloud(&mut self.hist.pawn[at.pawns + pt], bonus * pawn_rate() / 128);
+        self.learn_pawns(at.pawns + pt, bonus);
         if let Some(low) = at.low {
             learn(&mut self.hist.low[low + mv.from_to()], bonus);
         }
@@ -3683,7 +3734,12 @@ entry.map_or(Move::NONE, |e| e.mv)
                 } else {
                     (-hist_swing() * swing).clamp(-swing_most(), swing_most())
                 };
-                hint_aloud(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
+                let slot = main_index(pos.stm ^ 1, previous.threats, previous.mv);
+                if f_t5_swings_apart() != 0 {
+                    learn(&mut self.swings[slot], bonus);
+                } else {
+                    hint_aloud(&mut self.hist.main[slot], bonus);
+                }
                 // As an answer to the move before it is known by its swing too. (Here from
                 // the middling swing: from zero every answer would sink a little.)
                 if f_u4_swing_reply() != 0 {
@@ -5419,7 +5475,7 @@ entry.map_or(Move::NONE, |e| e.mv)
             let bonus = (previous.number * upset_step()).min(upset_max());
             let pt = pos.piece_on(previous.mv.to()) * 64 + previous.mv.to();
             learn_aloud(&mut self.hist.main[main_index(pos.stm ^ 1, previous.threats, previous.mv)], bonus);
-            learn_aloud(&mut self.hist.pawn[previous.pawns + pt], bonus * pawn_rate() / 128);
+            self.learn_pawns(previous.pawns + pt, bonus);
             let rows = self.cont_rows(ply - 1);
             self.learn_cont(pt, &rows, bonus);
         }
@@ -5743,11 +5799,21 @@ entry.map_or(Move::NONE, |e| e.mv)
                 for e in &mut self.hist.main {
                     *e = aloud((silent(*e) as i32 * keep / 1024) as i16);
                 }
+                if f_t5_swings_apart() != 0 {
+                    for e in &mut self.swings {
+                        *e = (*e as i32 * keep / 1024) as i16;
+                    }
+                }
                 self.usual_nodes = (3 * usual + worked) / 4;
             }
         } else if hist_keep() < 100 {
             for e in &mut self.hist.main {
                 wane(e, hist_keep(), 100);
+            }
+            if f_t5_swings_apart() != 0 {
+                for e in &mut self.swings {
+                    *e = (*e as i32 * hist_keep() / 100) as i16;
+                }
             }
         }
         self.net = self.sh.network(self.id);

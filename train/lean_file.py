@@ -128,6 +128,19 @@ def to_full(net):
     return OD.front(net, own.king, own.heads, own.answers) + whole[0].tobytes() + middle.tobytes() + whole[1].tobytes() + pairs.tobytes()
 
 
+def make_lean(data):
+    """The lean form of a network file, read back and compared: nothing but the
+    rows that no board can ask may be missing."""
+    nets = OD.networks(data)
+    lean = b"".join(to_lean(net, own.answers) for net, own in nets)
+    for (net, own), (back, _) in zip(nets, OD.networks(lean)):
+        pieces, threats = rows_of(net, own)
+        counts = len(pieces), len(threats)
+        for a, b, kept in zip(split(net, own.size, *counts), split(back, OD.HEADER + OD.TABLE, *counts), (pieces, ..., threats, ...)):
+            assert np.array_equal(a[kept], b[kept]) and (kept is ... or not b[~kept].any())
+    return lean
+
+
 def boards(path, who, networks, count, rng):
     """`count` records of a file as FENs, without castling rights: as many for
     each network as there are; and how many each got."""
@@ -178,18 +191,9 @@ def main():
         sys.exit("--engine and --records go together")
     data = Path(args.source).read_bytes()
     nets = OD.networks(data)  # in the full form, whichever the file has
-    full = b"".join(OD.front(net, own.king, own.heads, own.answers) + net[own.size:] for net, own in nets)
-    lean = full if args.full else b"".join(to_lean(net, own.answers) for net, own in nets)
-    if not args.full:
-        # And back: nothing but those rows may be missing.
-        again = OD.networks(lean)
-        for (net, own), (back, _) in zip(nets, again):
-            pieces, threats = rows_of(net, own)
-            for a, b, kept in zip(split(net, own.size, len(pieces), len(threats)), split(back, OD.HEADER + OD.TABLE, len(pieces), len(threats)),
-                                  (pieces, ..., threats, ...)):
-                assert np.array_equal(a[kept], b[kept]) and (kept is ... or not b[~kept].any())
+    out = b"".join(OD.front(net, own.king, own.heads, own.answers) + net[own.size:] for net, own in nets) if args.full else make_lean(data)
     with tempfile.NamedTemporaryFile(dir=Path(args.out).resolve().parent, delete=False) as f:
-        f.write(lean)
+        f.write(out)
     try:
         if args.engine:
             who = OD.who_answers([own.answers for _, own in nets])
@@ -203,7 +207,7 @@ def main():
         Path(f.name).replace(args.out)
     finally:
         Path(f.name).unlink(missing_ok=True)
-    print(f"wrote {args.out}, {len(lean):,} bytes ({args.source}: {len(data):,})")
+    print(f"wrote {args.out}, {len(out):,} bytes ({args.source}: {len(data):,})")
 
 
 if __name__ == "__main__":

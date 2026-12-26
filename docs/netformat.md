@@ -86,6 +86,11 @@ finished networks they are zero, and those play node for node as before.
   or e8 with a rook in the corner counts as a right.
 - `train.py --no-rights` trains without the rows and sets them to zero: the control
   for a run on the same data.
+- `train/join_nets.py` sets rows to zero that no training touched, for a refill of dead
+  pairs leaves 1 or 2 of 255 in them, and the engine would read that as rights: always
+  the 16 for pawns that nothing asks, and the four corners and the 12 between them if
+  their largest weight is under 8. It says for each network whether it sees the rights.
+  Whoever puts another fact into those 16 rows has to take them out there.
 
 Choices and reasons:
 
@@ -245,7 +250,8 @@ with and without a queen and for 22 and more, has 41,646,560 bytes instead of
 in memory: there the missing rows are zeros, for the layout of the rows is part of
 the speed.
 
-`train.py` and `train/join_nets.py` write the full form. `train/lean_file.py IN OUT`
+`train.py` and `train/join_nets.py` write the full form, the latter with `--lean` this
+one, after it has cleared the rows that no training touched. `train/lean_file.py IN OUT`
 makes the lean one of it, reads that back and compares, and with `--engine` and
 `--records` asks a build for both files about 100,000 boards; `--full` goes back.
 The rule stands in `src/threats.rs` (`asked_squares`) and `src/nnue.rs`

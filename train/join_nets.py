@@ -16,7 +16,8 @@ about it changes). With --engine, a build that bundles or loads such a file,
 the engine must give the trainer's integers on 300 positions of FILE.bin, as
 `train.py` asks of a single network: as many for each network, half of them
 with the fewest or the most men it answers for. The file has all rows, also if
-one it is made of was in the lean form, which train/lean_file.py makes of it.
+one it is made of was in the lean form; with --lean it has that form itself
+(train/lean_file.py, docs/netformat.md), and the engine is asked about that file.
 
 Piece rows that no training has touched are set to zero, and it says so: a
 refill of dead pairs (train.py --revive) nudges every weight a little, those too.
@@ -36,7 +37,7 @@ import own_drawers as OD
 import pawn_pairs as PP
 import threats as TH
 import train as T
-from lean_file import to_full
+from lean_file import make_lean, to_full
 
 
 def read(data):
@@ -126,6 +127,7 @@ def main():
     ap.add_argument("out")
     ap.add_argument("nets", nargs="+", metavar="NET [MEN NET ...] or NET SPAN ...")
     ap.add_argument("--scale", type=float, nargs="+", metavar="F")
+    ap.add_argument("--lean", action="store_true", help="without the rows that no board can ask")
     ap.add_argument("--engine")
     ap.add_argument("--records", help="record file the 300 positions are drawn from")
     args = ap.parse_args()
@@ -153,9 +155,12 @@ def main():
         data[0] = data[0][:56] + struct.pack("<I", word) + data[0][60:]
     else:
         data = [OD.front(b, f.king, f.heads, a) + b[f.size:] for b, f, a in zip(data, fronts, answers)]
+    out = b"".join(data)
+    if args.lean:
+        out = make_lean(out)
     with open(args.out, "wb") as f:
-        f.write(b"".join(data))
-    print(f"wrote {args.out}, {sum(map(len, data)):,} bytes")
+        f.write(out)
+    print(f"wrote {args.out}, {len(out):,} bytes")
     if args.engine:
         if not args.records:
             sys.exit("--engine needs --records")

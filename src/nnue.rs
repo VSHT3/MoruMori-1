@@ -177,6 +177,10 @@ struct Part {
     /// The same for each pawn-pair feature.
     #[cfg(pawn_pairs)]
     pair_weights: [[i8; THREAT_HIDDEN]; crate::pawn_pairs::FEATURES],
+    /// Whether any row for a rook that may still castle is not zero
+    /// (`threat_acc::castling_man`): files without them lose no time.
+    #[cfg(threats)]
+    castles: bool,
     /// Centipawns per unit of the network's output, in 1024ths.
     out_scale: i64,
     maps: Maps,
@@ -624,6 +628,7 @@ fn read_to(mut file: impl std::io::Read, net: &mut Network) -> Result<(), String
         file.read_exact(bytes(&mut part.threat_weights)).map_err(failed)?;
         file.read_exact(bytes(&mut part.pair_weights)).map_err(failed)?;
         part.out_scale = u32::from_le_bytes(*header[52..].first_chunk().unwrap()) as i64;
+        part.castles = threat_acc::castling_rows(&part.ft_weights);
     }
     Ok(())
 }
@@ -719,6 +724,9 @@ struct Cached {
     colors: [u64; 2],
     #[cfg(threats)]
     board: [u8; 64],
+    /// The rooks that may still castle (none if `Part::castles` says no).
+    #[cfg(threats)]
+    rooks: u64,
 }
 
 impl Cached {
@@ -732,6 +740,8 @@ impl Cached {
             colors: [0; 2],
             #[cfg(threats)]
             board: [NO_PIECE; 64],
+            #[cfg(threats)]
+            rooks: 0,
         }
     }
 }
@@ -1602,7 +1612,7 @@ mod read_tests {
             };
             for (a, b) in net.parts.iter().zip(&loaded.parts) {
                 assert!(a.ft_weights == b.ft_weights && a.ft_bias == b.ft_bias && a.threat_weights == b.threat_weights && a.pair_weights == b.pair_weights);
-                assert!((a.out_scale, a.maps.king, a.maps.head) == (b.out_scale, b.maps.king, b.maps.head));
+                assert!((a.out_scale, a.maps.king, a.maps.head, a.castles) == (b.out_scale, b.maps.king, b.maps.head, b.castles));
             }
             for fen in crate::threats::tests::STARTS {
                 let pos = Position::from_fen(fen).unwrap();

@@ -39,6 +39,9 @@ RECORD = 32
 NOISY_FLAG = 2  # in byte 27, see src/datagen.rs
 EXPLORED_FLAG = 4
 SIBLING_FLAG = 8    # a position beside a game, not of it (datagen `siblings`)
+# Byte 26: the result in bits 0 and 1; with RIGHTS_KNOWN set, bits 4 to 7 are the castling rights in the engine's
+# order: White's towards h, White's towards a, then Black's. Where a row does not say, king and rook at home do.
+RIGHTS_KNOWN = 4
 QA, SCALE = 255, 400
 OUTPUT_BUCKETS = 8
 MAGIC, VERSION, HEADER = b"MGNA", 2, 64
@@ -75,6 +78,11 @@ TH_CLIP = 100 / QA
 # 5 (any two ranks), so that R = 5 needs no bits.
 THREAT_SET = 2
 PAWN_PAIRS = 1 << 8
+
+
+# A rook that may still castle has a second piece row: that of a pawn of its colour on its own square. No pawn stands
+# there, so these rows were free, and zero, in every network: own pawns on the first rank of a view, theirs on the last.
+CASTLING_ROWS = [*range(8), *range(384 + 56, 384 + 64)]
 
 
 def king_bucket_layouts():
@@ -136,6 +144,16 @@ class Net(torch.nn.Module):
         w = self.input_weights().reshape(self.n_inputs, self.hidden)
         return torch.cat((self.rounded(w, QA) if self.qat_inputs else w, self.ft_w[self.n_inputs:]))
 
+    def castling_rows(self):
+        """The largest weight of the rooks that may still castle, in the engine's units."""
+        return self.input_weights()[:, CASTLING_ROWS].abs().max().item() * QA
+
+    @torch.no_grad()
+    def clear_castling_rows(self):
+        self.ft_w[: self.n_inputs].view(self.n_buckets, 768, self.hidden)[:, CASTLING_ROWS] = 0
+        if self.shared:
+            self.ft_shared[CASTLING_ROWS] = 0
+
     def threat_rows(self):
         """The threat table as the forward pass uses it (--qat-inputs)."""
         return self.rounded(self.th_w, QA) if self.qat_inputs else self.th_w
@@ -172,7 +190,8 @@ class Net(torch.nn.Module):
         return add_rows(a, b, self.threat_rows(), us[1].contiguous(), them[1].contiguous(), TH.FEATURES)
 
     def accumulate_pieces(self, idx):
-        """One side's accumulator from its piece feature indices (padded to 32).
+        """One side's accumulator from its piece feature indices (padded to 32, or
+        36 with the rooks that may still castle).
 
         All of a position's inputs lie in one king bucket, so the layer is the
         product of a 0/1 matrix (positions x 768) with that bucket's weights.
@@ -307,6 +326,9 @@ class SparseNet(Net):
         self.pawn_pairs = int(pawn_pairs)
         rows = TH.FEATURES + 1 + (PP.features_count(self.pawn_pairs) if pawn_pairs else 0)
         self.th_w = torch.nn.Parameter(torch.zeros(rows, k)) if threats else None
+        if threats:
+            # The engine reads them in a file with threat rows, so they are not left to chance.
+            self.clear_castling_rows()
 
         def layer(outputs, inputs):
             bound = 1 / math.sqrt(inputs)
@@ -455,13 +477,15 @@ class SparseNet(Net):
                 rows = np.concatenate((rows, p["pp_w"]))
             assert np.abs(rows).max() <= 127
             # No accumulator may leave 16 bits: per hidden number, its bias,
-            # its 32 largest piece weights and its MAX_ACTIVE largest threat
+            # its 32 largest piece weights (36 if rooks that may still castle
+            # have rows) and its MAX_ACTIVE largest threat
             # and pawn-pair weights (a view has at most 240 threats and pawn
             # pairs together) must fit. The engine checks the same when it
             # loads the file.
             threat = np.zeros(h, dtype=np.int64)
             threat[: self.threat_hidden] = top_sum(rows, TH.MAX_ACTIVE)
-            worst = (np.abs(p["ft_b"]) + top_sum(p["ft_w"], 32) + threat).max()
+            pieces = 36 if p["ft_w"].reshape(self.n_buckets, 768, h)[:, CASTLING_ROWS].any() else 32
+            worst = (np.abs(p["ft_b"]) + top_sum(p["ft_w"], pieces) + threat).max()
             assert worst <= 32767, f"threat rows could overflow an accumulator (worst case {worst})"
         return p
 
@@ -573,10 +597,50 @@ def fit_teacher_scale(evals, score, k):
     return float(best)
 
 
+def castling_rooks(rec, sq, code, valid):
+    """The rooks that may still castle, [n, 4] squares: White's towards h, towards a, then Black's; 64 where there is none.
+
+    rec: whole records as numbers; squares, codes and which are real as in Unpacker. Of several rooks on that
+    side of the king the outermost is meant, as with KQkq in Chess960.
+    """
+    known, found = (rec[:, 26] & RIGHTS_KNOWN) != 0, []
+    for colour, home in ((0, 0), (1, 56)):
+        king = rec[:, 28 + colour][:, None]
+        rook = valid & (code == colour * 6 + 3) & (sq >> 3 == home >> 3)
+        towards_h = torch.where(rook & (sq > king), sq, -1).max(1).values
+        towards_a = torch.where(rook & (sq < king), sq, 64).min(1).values
+        for wing, square, corner in ((0, towards_h, home + 7), (1, towards_a, home)):
+            given = (rec[:, 26] >> (4 + 2 * colour + wing) & 1) != 0
+            guess = (king[:, 0] == home + 4) & (square == corner)
+            there = (square >= 0) & (square < 64) & torch.where(known, given, guess)
+            found.append(torch.where(there, square, 64))
+    return torch.stack(found, 1)
+
+
+def record_rooks(rec):
+    """The same for one record in plain Python: (square, colour) of each."""
+    occ, codes = int.from_bytes(bytes(rec[0:8]), "little"), [n for b in rec[8:24] for n in (int(b) & 15, int(b) >> 4)]
+    board = dict(zip((s for s in range(64) if occ >> s & 1), codes))
+    found = []
+    for colour in (0, 1):
+        king, home = int(rec[28 + colour]), 56 * colour
+        rooks = [s for s in range(home, home + 8) if board.get(s) == 6 * colour + 3]
+        for wing, corner in ((0, home + 7), (1, home)):
+            beyond = [s for s in rooks if (s < king if wing else s > king)]
+            outer = beyond[0 if wing else -1] if beyond else None
+            may = int(rec[26]) >> (4 + 2 * colour + wing) & 1 if int(rec[26]) & RIGHTS_KNOWN else king == home + 4 and outer == corner
+            if may and beyond:
+                found.append((outer, colour))
+    return found
+
+
 class Unpacker:
     """Turns raw records into feature indices and training targets, on the GPU."""
 
-    def __init__(self, king_buckets, device, threats=None, heads=None):
+    def __init__(self, king_buckets, device, threats=None, heads=None, rights=False):
+        # rights: a side's piece inputs are 36 and not 32, the last four for the rooks that may still castle.
+        self.rights = rights
+        self.rook_colour = torch.tensor([[0, 0, 1, 1]], device=device)
         # heads: the network's output layers by men, if it has maps of its own.
         self.heads = torch.tensor(heads or OD.OLD_HEADS, device=device)
         # threats: a threats.Finder; then each side's inputs are (pieces, threats).
@@ -601,11 +665,13 @@ class Unpacker:
 
         score = r[:, 24] | (r[:, 25] << 8)
         score = torch.where(score >= 32768, score - 65536, score).float()
-        result = r[:, 26].float() / 2
+        result = (r[:, 26] & 3).float() / 2
         stm = r[:, 27] & 1
         # Games with random moves in them carry no usable result.
         trusted = ((r[:, 27] & EXPLORED_FLAG) == 0).float()
         kw, kb = r[:, 28], r[:, 29] ^ 56
+
+        rooks = castling_rooks(r, sq, code, valid) if self.rights else None
 
         def view(king, flip, own):
             mirror = ((king & 7) >= 4).long() * 7
@@ -613,7 +679,11 @@ class Unpacker:
             bucket = self.kb[(k >> 3) * 4 + (k & 7)]
             side = colour if own == 0 else 1 - colour
             idx = bucket[:, None] * 768 + side * 384 + kind * 64 + (sq ^ flip ^ mirror[:, None])
-            return torch.where(valid, idx, self.pad)
+            idx = torch.where(valid, idx, self.pad)
+            if rooks is None:
+                return idx
+            pawn = bucket[:, None] * 768 + (self.rook_colour != own).long() * 384 + (rooks.clamp(max=63) ^ flip ^ mirror[:, None])
+            return torch.cat((idx, torch.where(rooks < 64, pawn, self.pad)), 1)
 
         white, black = view(kw, 0, 0), view(kb, 56, 1)
         if self.threats is not None:
@@ -719,7 +789,7 @@ def false_draws(data):
     rising = (ply[1:] > ply[:-1]) & (beside[1:] == beside[:-1])
     last = np.flatnonzero(np.r_[~rising, True])
     end = data[last]
-    false = (end[:, 26] == 1) & ~beside[last]
+    false = ((end[:, 26] & 3) == 1) & ~beside[last]
     codes = np.stack((end[:, 8:24] & 15, end[:, 8:24] >> 4), axis=2).reshape(-1, 32)
     there = np.arange(32) < np.unpackbits(end[:, :8], axis=1).sum(1)[:, None]
     count = lambda code: ((codes == code) & there).sum(1)
@@ -737,6 +807,27 @@ SCAN = 1 << 22  # records read at a time when a file is gone through
 def read_records(path, first, last):
     return np.fromfile(path, dtype=np.uint8, count=(last - first) * RECORD,
                        offset=first * RECORD).reshape(-1, RECORD)
+
+
+def knows_rights(path):
+    """Whether a file of games says who may still castle: datagen writes it into bits 4 to 7 of byte 27 since 2026-12-25.
+
+    Then some game near its beginning has a right in it; in a file from before there is none.
+    """
+    data = read_records(path, 0, 1 << 20)
+    return bool((data[:, 27] >> 4).any()) and not (data[:, 26] & RIGHTS_KNOWN).any()
+
+
+def move_rights(data, known):
+    """`data`, records of a file of games, with the castling rights in byte 26 if the file has them (`knows_rights`)."""
+    if known:
+        data[:, 26] = data[:, 26] & 3 | RIGHTS_KNOWN | data[:, 27] & 0xF0
+    data[:, 27] &= 15
+    return data
+
+
+def read_games(path, first, last, known):
+    return move_rights(read_records(path, first, last), known)
 
 
 def plies(data):
@@ -758,17 +849,18 @@ class RecordFile:
     def __init__(self, path, args, scratch=None):
         self.path, self.args = path, args
         self.rows = Path(path).stat().st_size // RECORD
+        self.known = knows_rights(path)
         self.factor = None
         slices = [(first, min(first + SCAN, self.rows)) for first in range(0, self.rows, SCAN)]
         if args.normalise:
             # Bring this file's scores into common units (see fit_scale).
             scores, results = [], []
             for first, last in slices:
-                data = read_records(path, first, last)
+                data = read_games(path, first, last, self.known)
                 quiet, score, _, _ = self.classify(data)
                 trusted = quiet & ((data[:, 27] & EXPLORED_FLAG) == 0) & (np.abs(score.astype(np.int32)) <= args.max_score)
                 scores.append(score[trusted])
-                results.append(data[trusted, 26])
+                results.append(data[trusted, 26] & 3)
             score, result = np.concatenate(scores), np.concatenate(results)
             del scores, results
             pick = subsample(len(score))
@@ -811,7 +903,7 @@ class RecordFile:
         self.start, held, early_before = self.rows, [], sum(early[:where])
         for i in range(min(where + 1, len(slices))):
             first, last = slices[i]
-            data = self.marked(read_records(path, first, last), first)
+            data = self.marked(read_games(path, first, last, self.known), first)
             _, score, _, keep = self.classify(data)
             sel = np.flatnonzero(keep)
             data = data[sel]
@@ -830,7 +922,7 @@ class RecordFile:
         """Counts over records first..last, and their targets if looking ahead."""
         args, m = self.args, last - first
         beyond = GAME_RECORDS if self.wrong is not None else LOOK_TERMS if args.lookahead else 0
-        data = read_records(self.path, first, min(last + beyond, self.rows))
+        data = read_games(self.path, first, min(last + beyond, self.rows), self.known)
         quiet, score, steady, keep = self.classify(data)
         target = wrong = None
         if args.lookahead:
@@ -879,7 +971,7 @@ class RecordFile:
     def prepare(self, first, last):
         """The training records among records first..last, scores replaced by targets."""
         args = self.args
-        data = self.marked(read_records(self.path, first, last), first)
+        data = self.marked(read_games(self.path, first, last, self.known), first)
         _, target, _, keep = self.classify(data)
         if self.targets is not None:
             target = np.frombuffer(os.pread(self.targets.fileno(), (last - first) * 2, first * 2), dtype="<i2")
@@ -979,6 +1071,9 @@ def integer_accumulators(net, ft_w, ft_b, rec, th_w=None, pp_w=None):
         for code, sq in pieces:
             a += ft_w[bucket * 768 + ((code // 6) ^ persp) * 384 + (code % 6) * 64 + (sq ^ (persp * 56) ^ mirror)]
         if th_w is not None:
+            # A rook that may still castle: a pawn of its colour as well.
+            for sq, colour in record_rooks(rec):
+                a += ft_w[bucket * 768 + (colour ^ persp) * 384 + (sq ^ (persp * 56) ^ mirror)]
             # Rows of width K reach the first K numbers (--threat-hidden).
             for f in TH.features({sq: code for code, sq in pieces}, persp, kings[persp]):
                 a[: th_w.shape[1]] += th_w[f]
@@ -1172,7 +1267,12 @@ def record_fen(rec):
                 row += (str(empty) if empty else "") + piece
                 empty = 0
         rows.append(row + (str(empty) if empty else ""))
-    return "/".join(rows) + (" w" if rec[27] & 1 == 0 else " b") + " - - 0 1"
+    # KQkq for rooks in the corners with the king on the e-file, else the rook's file (Chess960).
+    rights = ""
+    for sq, colour in record_rooks(rec):
+        letter = "qabcdefk"[sq % 8] if int(rec[28 + colour]) % 8 == 4 and sq % 8 in (0, 7) else "abcdefgh"[sq % 8]
+        rights += letter if colour else letter.upper()
+    return "/".join(rows) + (" w " if rec[27] & 1 == 0 else " b ") + (rights or "-") + " - 0 1"
 
 
 def verify_against_engine(net, quantised, net_path, records, engine):
@@ -1216,13 +1316,14 @@ def check_resumable(saved, path, args, defaults):
     """Refuses to continue a checkpoint with other data or other settings.
 
     A setting added after the checkpoint was written counts as having had
-    its default then.
+    its default then; but nobody trained with castling rights before there
+    was --no-rights.
     """
     if saved["data"] != data_fingerprint(args.data):
         sys.exit(f"cannot resume {path}: it was trained on other data\n  then: "
                  + ", ".join(f"{p} ({s:,} bytes)" for p, s in saved["data"]) + "\n  now:  "
                  + ", ".join(f"{p} ({s:,} bytes)" for p, s in data_fingerprint(args.data)))
-    then = {k: v for k, v in {**defaults, **saved["args"]}.items() if k not in RESUME_FREE}
+    then = {k: v for k, v in {**defaults, "no_rights": True, **saved["args"]}.items() if k not in RESUME_FREE}
     now = {k: v for k, v in vars(args).items() if k not in RESUME_FREE}
     changed = sorted(k for k in then.keys() | now.keys() if then.get(k) != now.get(k))
     if changed:
@@ -1332,6 +1433,9 @@ def main():
                          "stronger play would make them: what a score is worth in results moves with the "
                          "phase as the play gets stronger (EXPERIMENTS.md)")
     ap.add_argument("--max-score", type=int, default=4000, help="drop positions with a larger |score|")
+    ap.add_argument("--no-rights", action="store_true",
+                    help="with --threats: train without the rows of the rooks that may still castle, as before there "
+                         "were any; they are set to zero. The control for a run with them on the same data")
     ap.add_argument("--no-siblings", action="store_true",
                     help="leave out the positions beside the games (datagen `siblings`), "
                          "to compare a data set with and without them")
@@ -1508,7 +1612,13 @@ def main():
     # Slots per side for the threats, and with --pawn-pairs for the pawn pairs after them.
     find_width = args.threat_width + (args.pair_width if args.pawn_pairs else 0)
     finder = TH.Finder(device, find_width, pair_ranks) if args.threats else None
-    unpack = Unpacker(layout, device, finder, heads)
+    if args.threats:
+        most = net.castling_rows()
+        if args.no_rights:
+            net.clear_castling_rows()
+        print(f"castling rights: {'not trained, their rows are zero' if args.no_rights else 'a row for each rook that may still castle'}"
+              f"; the largest weight there was {most:.2f} of {QA} at the start")
+    unpack = Unpacker(layout, device, finder, heads, args.threats and not args.no_rights)
     if finder is not None and n_val:
         check_threats(finder, val[:2000], device)
         over = 0
@@ -1534,12 +1644,15 @@ def main():
         # none, or when their pawn pairs differ (one without, or another R).
         teacher_threats = getattr(teacher, "th_w", None) is not None
         teacher_pairs = teacher.pawn_pairs if teacher_threats else 0
-        if (teacher.king_buckets, teacher.heads) != (layout, net.heads) or (teacher_threats and (not args.threats or teacher_pairs != pair_ranks)):
+        # One that knows the castling rights is asked with them, whatever the student sees.
+        teacher_rights = teacher_threats and teacher.castling_rows() >= 0.5
+        if (teacher.king_buckets, teacher.heads) != (layout, net.heads) or (teacher_threats and (not args.threats or teacher_pairs != pair_ranks)) \
+                or (teacher_rights and not unpack.rights):
             same = finder is not None and finder.pawn_pairs == teacher_pairs
             width = args.threat_width + (args.pair_width if teacher_pairs else 0)
             teacher_unpack = Unpacker(teacher.king_buckets, device,
                                       (finder if same else TH.Finder(device, width, teacher_pairs)) if teacher_threats else None,
-                                      teacher.heads)
+                                      teacher.heads, teacher_rights)
     # Whether the training step is compiled and recorded as a CUDA graph (below).
     if args.eager:
         # As before 2026-12-16: bucketed first layers by the bucket split.
@@ -1772,6 +1885,8 @@ def main():
             for a, b in neurons:
                 m1[a], m1[b] = 0, 0
                 m2[a] = m2[b]
+        if args.threats and args.no_rights:
+            net.clear_castling_rows()  # a new pair's weights are nudged a little, all of them
         net.clip()
         print(f"step {s:,}: {len(pairs)} dead pairs of {h} and {len(neurons)} second-layer neurons filled", flush=True)
 

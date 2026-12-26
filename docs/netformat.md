@@ -59,6 +59,34 @@ one L1/L2/L3 per piece-count bucket (8, as in format 2) or as the network's tabl
 Threat rows, where a network has them, add to the first numbers of the same
 accumulators before the clamp.
 
+### Castling rights
+
+**A rook that may still castle stands a second time as a pawn of its own colour
+on its own square** (idea and form: NetInventor, 2026-12-26). Those piece rows,
+own pawns on the first rank of a view and the opponent's on its last, exist in every
+file, and no pawn can use them. So there is no new header and no new size. In all
+finished networks they are zero, and those play node for node as before.
+
+- The row is turned and mirrored with the king and lies in its bucket like any
+  other. Threats, pawn pairs, the number of men and the choice of the network
+  know nothing of it. With 32 men and four rights a view has 36 piece rows.
+- The engine reads them in builds with threat rows. Whether a network has any
+  that are not zero is found once, as it is loaded (`Part::castles`); one that has
+  none costs no work.
+- No move brings a right back, so a move only takes rows away
+  (`Position::castling_lost`): both of a side whose king goes, that of a rook that
+  goes, that of a rook that is taken. The board does not show it, so the refresh
+  cache keeps the rooks beside its board (`Cached::rooks`).
+- In Chess960 it is the square of the rook that has the right.
+- A row of training data says it in byte 26: bits 0 and 1 are the result, bit 2 (4)
+  says that the rights are known, bits 4 to 7 are the rights in the engine's order
+  (White towards h, White towards a, Black towards h, Black towards a). Files of
+  games have them in bits 4 to 7 of byte 27 since 2026-12-25; `train.py` moves
+  them. Where a row does not say, a king on e1 or e8 with a rook in the corner
+  counts as a right.
+- `train.py --no-rights` trains without the rows and sets them to zero: the control
+  for a run on the same data.
+
 Choices and reasons:
 
 - **8-bit input weights at the old scale (QA 255).** Halves the bytes per

@@ -28,8 +28,8 @@ Version 0.3.2 against 0.3.1, one minute a game and 0.6 seconds more for each mov
 TODO(men-final).
 
 What changed: 0.3.1 had one network for the whole game. 0.3.2 has two, one for boards
-with 22 men or more and one for emptier ones, and asks the one that fits. The same
-engine with one network lost to it: TODO(men). 0.3.1 also often had time left when a
+with 22 men or more and one for emptier ones, and asks the one that fits. Against the same
+engine with one network that won 22 Elo, give or take 7 (2,000 games). 0.3.1 also often had time left when a
 game was over. 0.3.2 plans its clock over the moves that will probably come, and keeps
 a little back for a slow moment. It has six new rules for which moves to look at and
 how far, and 51 of its numbers were tuned again in games against itself.

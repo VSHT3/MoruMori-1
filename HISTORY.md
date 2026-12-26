@@ -78,7 +78,11 @@ below.
     itself is level with the network of 0.3.1 (+1 +/- 5, 4,000 games).
   - Against the network of 0.3.1, both sides with the search of this version, node
     clock 10+0.1: **+10.8 +/- 4.9** (4,000 games, Ptnml [3, 336, 1202, 452, 7]).
-  - The same at 60+0.6 on the real clock, Hash 256, book v5: TODO(men).
+  - The same at 60+0.6 on the real clock, Hash 256, book v5: **+22.1 +/- 6.7** (2,000
+    games, Ptnml [0, 136, 602, 261, 1], run 51893086005, fork).
+    The test was passed (LLR 7.36, asked 2.94); we
+    had said before the first game that both networks go in if it ends above zero
+    with an LLR above zero.
   - The price: the engine runs at 0.96 of its speed, because the processor's fast
     memory has to serve two networks; that is counted in all three results. The
     network file has 36.4 MB instead of 18.2, so every program is 18 MB larger, and

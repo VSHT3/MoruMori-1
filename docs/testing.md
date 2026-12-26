@@ -94,7 +94,7 @@ access):
 ```
 scripts/gha_match.py dispatch --name fall-tm --new my-branch --base main \
     --new-bench NODES --base-bench NODES [--new-net nets/x.nnue] \
-    [--tc 60+0.6] [--shards 20] [--pairs 50] [--threads 4 --real-clock] \
+    [--tc 60+0.6] [--shards 20] [--pairs 50] [--threads 4 [--base-threads 1]] [--real-clock] \
     [--book MoruMori-v5]   # a file of books/ at the branch of --ref; default v4
         # prints the run id; NODES: what each ref's `bench` prints
 scripts/gha_match.py watch RUN_ID --elo0 0 --elo1 10   # stops the run once the test has decided
@@ -152,6 +152,21 @@ with 4 threads count about 35 seconds a game and at most 250 pairs a shard
 scripts/gha_match.py dispatch --name vote-4t --new my-branch --base main \
     --new-bench NODES --base-bench NODES \
     --tc 10+0.1 --hash 128 --threads 4 --real-clock --shards 20 --pairs 100   # 4,000 games
+```
+
+`--base-threads N` gives the baseline another number of threads than
+`--threads`: one build against itself says what more cores give. A free runner has 4 CPUs on
+two cores, so under the real clock four threads get there what two cores can do.
+On the node clock each side is charged for the nodes of its threads as if each
+had a core of its own, which is the machine of a rating list; the threads of one
+search still run at once and equally fast, because one game is played at a time.
+`--equal-nodes` belongs to it when both sides are one build: the rate is then the same
+bench. The title says `4v1T`, and the line `Speed in the games` how many times the
+nodes a second of one thread the runner's four really made:
+
+```
+scripts/gha_match.py dispatch --name four-v-one --new REF --base REF --new-bench NODES --base-bench NODES \
+    --threads 4 --base-threads 1 --equal-nodes --tc 60+0.6 --hash 256 --shards 40 --pairs 12
 ```
 
 ### What a node costs

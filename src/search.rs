@@ -1288,7 +1288,13 @@ impl Worker {
     #[inline(always)]
     fn cont_rows(&self, ply: usize) -> Rows {
         let s = ply + SS;
-        [1, 2, 4].map(|back| self.stack[s - back].cont * 768)
+        [1, 2, 4].map(|back| {
+            let row = self.stack[s - back].cont;
+            // (`f_y4_one_table`: one table for both classes. The corrections, which go by
+            // the last moves too, keep them apart: they are another part.)
+            let one = f_y4_one_table() != 0 && row != CONT_NONE;
+            if one { row % 768 * 768 } else { row * 768 }
+        })
     }
 
     /// What all tables together say of a quiet move.
@@ -1738,7 +1744,7 @@ impl Worker {
                             continue;
                         }
                     }
-                    if tried >= qs_moves() && !pv_node && mv.to() != previous.to() && !mv.is_promo() {
+                    if tried >= qs_moves() && f_y4_leaf_count() == 0 && !pv_node && mv.to() != previous.to() && !mv.is_promo() {
                         continue;
                     }
                     if !pos.see_ge(mv, qs_see()) {
@@ -1939,7 +1945,7 @@ impl Worker {
             0
         } else {
             let two = self.stack[s - 2].static_eval;
-            let before = if two != NO_SCORE { two } else { self.stack[s - 4].static_eval };
+            let before = if two != NO_SCORE || f_y4_trend_two() != 0 { two } else { self.stack[s - 4].static_eval };
             if before == NO_SCORE { 1 } else { own_eval - before }
         };
         let improving = trend > 0;
@@ -2037,7 +2043,7 @@ impl Worker {
         if !pv_node && !in_check && !testing {
             // Null move: if passing still beats beta, the position is too good.
             if depth >= 3
-                && cut_node
+                && (cut_node || f_y4_pass_all() != 0)
                 && !test_hash
                 && eval >= beta
                 && static_eval
@@ -2202,7 +2208,7 @@ impl Worker {
         }
 
         // No hash move at a node expected to matter: search shallower first.
-        if depth >= blind_from() && tt_move.is_none() && (pv_node || cut_node && f_blind_ply() != 0) && !testing {
+        if depth >= blind_from() && tt_move.is_none() && (pv_node && f_y4_main_blind() == 0 || cut_node && f_blind_ply() != 0) && !testing {
             depth -= 1;
         }
         // A shallower look found nothing here, but came near; the path expects a cut
@@ -2233,14 +2239,15 @@ impl Worker {
             if short > 0 {
                 // Alone: extend, more the further the others fell short.
                 gap = short;
-                let slack = if pv_node { se_pv() } else { 0 } - se_doubt() * doubt / 64;
+                let doubting = se_doubt() * (1 - f_y4_alone_doubt()) * doubt / 64;
+                let slack = if pv_node { se_pv() } else { 0 } - doubting;
                 let ramp = |at: i32| ((short - slack) * PLY / (at + 1)).clamp(0, PLY);
                 // Where the evaluation stands clearly above beta the node ends there in 97
                 // of 100 cases, however alone the hash move stands: no depth for that.
                 let sure = f_w4_sure_alone() != 0 && cut_node && !former_pv && !in_check && static_eval >= beta + 50;
                 extension = if sure { 0 } else { PLY };
                 if !sure && self.stack[s].extended < se_most() {
-                    extension += ramp(se_second()) + ramp(se_third());
+                    extension += ramp(se_second()) + ramp(se_third()) * (1 - f_y4_third_ply());
                 }
             } else if score >= beta && score.abs() < MATE_IN_MAX && !pv_node {
                 // Even without the hash move something beats beta.
@@ -2263,7 +2270,9 @@ impl Worker {
         node += eff_cut() * cut_node as i32;
         node += eff_cut_blind() * (cut_node && tt_move.is_none()) as i32;
         node += eff_all() * !(cut_node || pv_node) as i32;
-        node -= eff_in_check() * in_check as i32;
+        // In check no trend is known, so it is neither a reason nor paid back.
+        let untold = in_check && f_y4_check_trend() != 0;
+        node -= eff_in_check() * (in_check && !untold) as i32;
         // How much the node matters: it is, or was, on a principal variation.
         // That says how deep its moves deserve to be searched, not how many
         // of them: `prune_mark` weighs it apart where moves are left out.
@@ -2271,12 +2280,12 @@ impl Worker {
         if former_pv {
             mark += eff_ttpv();
             if let Some(e) = entry {
-                mark += eff_ttpv_score() * (e.bound != BOUND_NONE && e.score > alpha) as i32;
+                mark += eff_ttpv_score() * (e.bound != BOUND_NONE && e.score > alpha && f_y4_mark_score() == 0) as i32;
                 mark += eff_ttpv_depth() * (e.depth >= depth) as i32;
             }
         }
         node -= mark;
-        node += eff_worse() * !improving as i32;
+        node += eff_worse() * !(improving || untold) as i32;
         node -= eff_doubt() * doubt / 32;
         if !in_check && alpha.abs() < MATE_IN_MAX {
             node += eff_behind() * (alpha - static_eval).clamp(-256, 512) / 256;
@@ -2314,7 +2323,7 @@ impl Worker {
         let few = if former_pv { few * lmp_mark() / 100 } else { few };
         // In check the count is not lowered for a falling evaluation: none is
         // known. (Stockfish 7 to 10 had this idea too.)
-        let few = few * if improving | in_check { 100 } else { lmp_worse() } / 100;
+        let few = few * if improving | in_check || f_y4_falling_count() != 0 { 100 } else { lmp_worse() } / 100;
         // Fewer again; those the histories praise are tried all the same.
         // (Quanticade and Reckless have this idea too.)
         let few = few * lmp_few() / 128;
@@ -2365,7 +2374,7 @@ impl Worker {
             if quiet {
                 hist = self.quiet_history(pos, mv, at);
                 own -= hist * PLY / eff_hist_quiet();
-                own -= at.danger.stake(pt, mv.from(), mv.to()) * eff_danger() / 64;
+                own -= at.danger.stake(pt, mv.from(), mv.to()) * eff_danger() * (1 - f_y4_danger()) / 64;
                 own -= eff_attack() * at.danger.attacks_dearer(pt, mv.to()) as i32;
                 own += eff_tt_noisy() * tt_noisy as i32;
                 // A pawn past the middle whose way to promotion is free gets
@@ -2467,7 +2476,7 @@ impl Worker {
 
             // ----- How deep is the first look? -----
             let spared = own + node - eff_check() * next.in_check() as i32 + eff_raised() * raised;
-            if depth >= 2 && seen > 1 + root as usize {
+            if depth >= 2 && seen > 1 + (root && f_y4_root_second() == 0) as usize {
                 // The evaluation after the move, if it was asked for.
                 let mut stands = -INF;
                 let mut spared = spared + eff_cutoffs() * (self.stack[s + 1].cutoffs - 1).clamp(0, 4);
@@ -2532,7 +2541,8 @@ impl Worker {
                 // On a principal variation, now or before, only a share of
                 // what speaks against a move counts.
                 if spared > 0 {
-                    let kept = eff_pv_share() * pv_node as i32 + eff_ttpv_share() * (former_pv && !pv_node) as i32;
+                    let once = former_pv && !pv_node && f_y4_mark_share() == 0;
+                    let kept = eff_pv_share() * pv_node as i32 + eff_ttpv_share() * once as i32;
                     spared -= spared * kept / 128;
                 }
                 let look = (new_depth * PLY - spared).clamp(PLY, new_depth.max(1) * PLY + eff_over())
@@ -2557,7 +2567,8 @@ impl Worker {
                     }
                 }
             } else if !pv_node || seen > 1 {
-                let mut d = new_depth - (mv != tt_move && spared > eff_first()) as i32;
+                let dear = mv != tt_move && spared > eff_first() && f_y4_first_whole() == 0;
+                let mut d = new_depth - dear as i32;
                 // The more the evaluation lies above beta, the less will show
                 // it.
                 if cut_node && !pv_node && !testing && depth >= lead_depth() {
@@ -2687,7 +2698,8 @@ impl Worker {
             // Reward the move that refuted this node; penalise those tried
             // before it. A cutoff the evaluation did not foresee says more.
             let unforeseen = !in_check && static_eval <= alpha_before;
-            let lesson = |mult, sub, max| lesson(depth + unforeseen as i32 * hist_surprise(), mult, sub, max);
+            let surprised = hist_surprise() * (unforeseen && f_y4_foreseen() == 0) as i32;
+            let lesson = |mult, sub, max| lesson(depth + surprised, mult, sub, max);
             if !best_move.is_noisy() {
                 let bonus = lesson(hist_mult(), hist_sub(), hist_max());
                 let malus = lesson(malus_mult(), malus_sub(), malus_max());

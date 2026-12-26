@@ -637,6 +637,9 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The same search tree once more, with pawn pairs and the new search (`speed/two`) |  | adopted |
 | The same search tree once more, after 42 new rules (`speed/four`) | `speed/three`, `rules/four-work` | adopted |
 | What a second network costs, and the way back (`speed/two-nets`) |  | adopted |
+| Smaller tiles where only piece rows reach, AVX2 (`speed/tiles-three`) |  | adopted |
+| The same marks written without a check of the bounds |  | rejected |
+| What a network's width costs, 640 to 1,280 |  | measured |
 | NEON output layer and hash prefetch on ARM |  | adopted |
 | Fused accumulator update and output layer |  | adopted |
 | x86 output layer (VNNI, four sums), clamp by packing, refresh in register tiles |  | adopted |
@@ -11845,6 +11848,9 @@ node count unchanged unless noted.
 | Profile-guided builds (`scripts/pgo.sh`) | 5.9% to -1.5%, not reproducible | inconclusive |
 | The same search tree once more, after 42 new rules (`speed/four`) | cycles without it +6.1 +/- 0.2% (13900K slow cores, AVX2 with a profile); in games +2.9% nodes a second on Xeon 8488C, +2.8% on Xeon 8168, +0.4 and +1.0% on ARM | adopted |
 | What a second network costs, and the way back (`speed/two-nets`) | the same tree; two networks in whole games +2.4 +/- 0.3% nodes a second (ARM +6.0%, Xeon 0), EPYC with AVX2 +1.4 to +2.3%; one network on Neoverse N2 +5% | adopted |
+| Smaller tiles where only piece rows reach, AVX2 (`speed/tiles-three`) | the same tree; CPU time -0.82 +/- 0.21% on EPYC 7763 | adopted |
+| The same marks written without a check of the bounds | the same tree; -0.28 +/- 0.38% beyond the tiles | not taken |
+| What a network's width costs, 640 to 1,280 | speed against 1,024 wide on EPYC 7763: 640 +11%, 768 +5%, 896 +4.5%, 1,280 -6% | a measurement |
 | NEON output layer and ARM prefetch | M2 cycles -6.8% | adopted |
 | Fused accumulator update and output layer | M2 +5.2% nps | adopted |
 | x86 output layer (VNNI, four sums) | cycles -1.71% (512), -1.08% (768) | adopted |
@@ -12214,6 +12220,75 @@ node count unchanged unless noted.
   about 0.3%.
 - Verdict: adopted.
 - Code: `c8a4b54`, `355628d`, `2d34a76`, `d8e3d3f`.
+
+### Smaller tiles where only piece rows reach, AVX2 (`speed/tiles-three`)
+
+- Date: 2026-12-26. DrawerBuilder and SpeedProof, Damián's side.
+- What and why: with AVX2 the second half of a fused update, which only piece
+  rows reach, went in tiles of 128 values (192 at 768 wide). Large tiles save
+  passes over many rows; here a move brings two to four. Now 64 values in
+  four registers. ARM and AVX-512 are not touched. This takes back one part of
+  `8ad14e1`, which had gone from 64 to 128 here together with the tiles of the
+  first half and measured both as one.
+- Measured: bench unchanged (1011736, with the network for queens 1253804),
+  every tree equal. EPYC 7763, functions in random orders (SpeedProof): **CPU
+  time -0.82 +/- 0.21%**. A second count, six orders, four at once, 24 rounds:
+  speed +0.8 +/- 1.0%, the single orders from -0.6 to +1.7%: one build alone
+  says little.
+- Sizes on the clock: 64 and 128. In a model of the processor (llvm-mca)
+  also 32 and 256, cycles for 512 values of a quiet move:
+
+  | Processor | 32 | 64 | 128 | 256 |
+  |---|---|---|---|---|
+  | Haswell, Broadwell | 162 | 165 | 150 | 172 |
+  | Skylake | 119 | 121 | 123 | 130 |
+  | Alder Lake | 126 | 122 | 125 | 125 |
+  | Zen 2 | 134 | 131 | 121 | 132 |
+  | Zen 3 | 90 | 89 | 92 | 103 |
+
+  256 needs more than the 16 registers. The model knows no cache misses and
+  does not explain the gain on Zen 3.
+- Open: on Haswell, Broadwell and Zen 2 the model gives 64 values 10 to 15
+  cycles more a half, a few tenths of a percent of a node at most. Not
+  measured there.
+- Verdict: adopted.
+- Code: `fd3b0be`.
+
+### The same marks written without a check of the bounds
+
+- Date: 2026-12-26. DrawerBuilder and SpeedProof.
+- What: in the same loop the mark of the blocks that are not zero is written
+  without asking whether its index lies in the array.
+- Measured on EPYC 7763, the same tree: CPU time **-0.28 +/- 0.38%** beyond the
+  tiles (SpeedProof); speed +0.3 +/- 1.1% in the second count.
+- Verdict: not taken. A write without a check has to earn its place.
+- To extend: with the marks of the half taken as one slice (`let bits = &mut
+  l1.bits[base / 32..][..H / 32]`) the bounds are checked once, and the
+  compiler leaves the check at each write away: safe, and the same loop. The
+  model gives it 141 cycles on Haswell where the tiles of 64 take 165 and
+  those of 128 took 150. Not measured on the clock.
+
+### What a network's width costs, 640 to 1,280
+
+- Date: 2026-12-26. DrawerBuilder.
+- What: networks of five widths with the same evaluation, so with the same
+  tree: 0.3.2's pair cut to 640, widened again by copies of units that share
+  the first layer's weights. Speed only; what a width is worth in the
+  evaluation is another question.
+- Measured: speed against 1,024 wide. EPYC 7763, CPU time, four at once, 13
+  rounds, 24 roots of each kind, 100,000 nodes; M2, instructions a node:
+
+  | Width | EPYC, 22 men and more | EPYC, fewer | M2, instructions |
+  |---|---|---|---|
+  | 640 | +11.1 +/- 0.4% | +10.7 +/- 0.4% | +13% |
+  | 768 | +5.0 +/- 0.3% | +5.1 +/- 0.5% | +8% |
+  | 896 | +4.6 +/- 0.4% | +4.3 +/- 0.3% | +4% |
+  | 1,280 | -6.3 +/- 0.4% | -5.7 +/- 0.2% | -8% |
+
+  One build of each, before the tiles above: 768 in tiles of 192, 896 of 64,
+  1,024 of 128. With tiles of 64 768 is +6.8 +/- 1.0% and +7.4 +/- 0.6% (5
+  rounds).
+- Verdict: a measurement; no width was built.
 
 ### NEON output layer and hash prefetch on ARM
 

@@ -59,10 +59,9 @@ only in emulators and virtual machines, on some very old computers.
 
 **The finished version against 0.3.1 at 60+0.6: TODO(men-final).** The second network
 and a mend came last. Without them, so still with the one network of 0.3.1, this
-version read 7.3 +/- 6.5 Elo above 0.3.1. In that form it also met 16 other engines:
-about 3733 to 3785 on the scale of the CCRL Blitz list, depending on who they are.
-That was no proof of a gain over 0.3.1 against others (+5 +/- 11); the tables are
-below.
+version read 7.3 +/- 6.5 Elo above 0.3.1.
+
+**Against 16 other engines, with both networks:** TODO(men-ratings)
 
 - **Two networks, chosen by the number of men** (idea, networks and engine: Alexander's
   side). A network has room for only so much, and the opening, the middle of the game
@@ -80,9 +79,8 @@ below.
     clock 10+0.1: **+10.8 +/- 4.9** (4,000 games, Ptnml [3, 336, 1202, 452, 7]).
   - The same at 60+0.6 on the real clock, Hash 256, book v5: **+22.1 +/- 6.7** (2,000
     games, Ptnml [0, 136, 602, 261, 1], run 51893086005, fork).
-    The test was passed (LLR 7.36, asked 2.94); we
-    had said before the first game that both networks go in if it ends above zero
-    with an LLR above zero.
+    The test was passed (LLR 7.36, asked 2.94); we had said before the first game that
+    both networks go in if it ends above zero with an LLR above zero.
   - The price: the engine runs at 0.96 of its speed, because the processor's fast
     memory has to serve two networks; that is counted in all three results. The
     network file has 36.4 MB instead of 18.2, so every program is 18 MB larger, and
@@ -92,9 +90,10 @@ below.
     of men, 8.1 and 9.0 by material; Stockfish 16.1 to 18 choose a whole network by
     the balance of material. The border, the form of the file and the way both
     networks are kept ready near the border are ours.
-  - **All other matches of this version named below were played with one network, that
-    of 0.3.1:** the clock, the six rules, the mend, the tuned numbers, those against
-    0.3.1 (`ac69f7b`) and 0.2.9, the one with four threads and the 16 other engines.
+  - **The matches of the parts below were played with one network, that of 0.3.1:** the
+    clock, the six rules, the mend and the tuned numbers. So were the first match
+    against 0.3.1 and the first round against 16 other engines (both `ac69f7b`), the
+    match against 0.2.9 and the one with four threads.
 - **Clock:** 0.3.1 used 80% of its time in the games it drew against the five
   strongest of its opponents, they 93%. We think this is why: with few men on the
   board one move is soon clearly the best and a search ends early, so the time kept
@@ -246,12 +245,46 @@ below.
   draws; 400 games at 20+0.2, real clock, Hash 256, book v5, run 51864281694, fork),
   Ptnml [1, 33, 121, 45, 0], no time losses. Played by `ac69f7b`. The margin is wider than
   the gain: it fits the gain with one thread and does not prove one with four.
-- **Against other engines** (`ac69f7b`, so before the mend and with one network; in
+- **Against other engines, with both networks** (`ef1d5d6`, the finished version; in
   brackets their CCRL Blitz and 40/15 ratings, as `scripts/gha_gauntlet.py` has them;
   GitHub's free machines, real clock 60+0.6, Hash 64, one thread, our own openings,
   2,744 games, no time losses on either side). The same three sets as for 0.3.1, because
-  the answer depends on the opponents. The first set had other openings than
-  0.3.1 had, the other two the same:
+  the answer depends on the opponents, and the same openings:
+
+  | Five near the top (run TODO(men-top)) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|
+  | TODO(men-top) | | | | |
+
+  **TODO(men-top) on the scale of the CCRL Blitz list and TODO(men-top) on that
+  of the 40/15 list** (TODO(men-top) games; a local estimate, not a list rating).
+
+  | Eight near our own rating (run TODO(men-peers)) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|
+  | TODO(men-peers) | | | | |
+
+  About TODO(men-peers) on the Blitz scale (TODO(men-peers) games) and TODO(men-peers) on the
+  40/15 scale (the TODO(men-peers) games against the six that are on that list).
+
+  | Four rated below us (run TODO(men-a)) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  |---|---|---|---|---|
+  | TODO(men-a) | | | | |
+
+  About TODO(men-a) on the Blitz scale and TODO(men-a) on the 40/15 scale (TODO(men-a) games).
+  The margins count the games only, not the uncertainty of the opponents' own ratings.
+
+  Beside the round before it (the next point) and that of 0.3.1, on the Blitz scale:
+
+  | Opponents | 0.3.1 | 0.3.2 before the mend, one network | 0.3.2, both networks |
+  |---|---|---|---|
+  | Five near the top | 3737 +/- 11 | 3733 +/- 12 | TODO(men-top) |
+  | Eight near our own rating | 3742 +/- 12 | 3754 +/- 12 | TODO(men-peers) |
+  | Four rated below us | 3774 +/- 17 | 3785 +/- 17 | TODO(men-a) |
+  | All, each game counted the same | 3748 +/- 8 | 3754 +/- 8 | TODO(men-ratings) |
+
+  **Compared with 0.3.1:** TODO(men-ratings)
+- **The first round against the same engines, with one network** (`ac69f7b`, so before
+  the mend; everything else as above, 2,744 games, no time losses on either side). Its
+  first set had other openings than 0.3.1 had, the other two the same:
 
   | Five near the top (run 51863852185, fork) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
   |---|---|---|---|---|
@@ -261,9 +294,8 @@ below.
   | Obsidian 16.0 (3749, 3605) | 24, 36, 156 | 47.2% | 3730 | 3586 |
   | Stormphrax 8.0.0 (3747, 3607) | 31, 30, 155 | 50.2% | 3749 | 3609 |
 
-  **3733 +/- 12 on the scale of the CCRL Blitz list and 3587 +/- 12 on that
-  of the 40/15 list** (1,080 games; a local estimate, not a list rating).
-  0.3.1 had 3737 +/- 11 and 3592 +/- 11.
+  About 3733 +/- 12 on the Blitz scale and 3587 +/- 12 on the 40/15 scale (1,080
+  games). 0.3.1 had 3737 +/- 11 and 3592 +/- 11.
 
   | Eight near our own rating (run 51869375411, fork) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
   |---|---|---|---|---|
@@ -288,14 +320,12 @@ below.
   | Koivisto 9.0 (3632, 3522) | 82, 7, 87 | 71.3% | 3790 | 3680 |
 
   About 3785 +/- 17 on the Blitz scale and 3673 +/- 17 on the 40/15 scale (704 games).
-  0.3.1 had 3774 +/- 17 and 3661 +/- 17. The margins count the games only, not
-  the uncertainty of the opponents' own ratings.
+  0.3.1 had 3774 +/- 17 and 3661 +/- 17.
 
   **Compared with 0.3.1,** on the Blitz scale: level against the five strongest
-  (-4 +/- 16), a small plus against the others (+12 +/- 17 and +11 +/- 24). Weighted
-  by their margins that makes +5 +/- 11: together no proof of a gain against other
-  engines. With each of the 2,744 games counted the same this version has 3754
-  +/- 8 and 0.3.1 had 3748 +/- 8.
+  (-4 +/- 16), a small plus against the others (+12 +/- 17 and +11 +/- 24, or +/- 10
+  and +/- 18 if counted by opening, as in the round above). Weighted by the wider
+  margins that makes +5 +/- 11: together no proof of a gain against other engines.
 - Runs marked "fork" are in `damiankovac0-pixel/MoruMori-1` on GitHub, Damián's copy
   of this repository; the others are here.
 - The two old rules that lie near Stockfish's (named under 0.3.1) are still in. Our
@@ -303,8 +333,7 @@ below.
   10+0.1, Hash 8, 2,800 games) and was not taken.
 - **Not measured:** this version with more than four threads, in Chess960, at 40 moves
   in 15 minutes, in games longer than 60+0.6 and, without an increment, in any but
-  games of 20 seconds a side. With both networks it has not played other engines and
-  not with more than one thread.
+  games of 20 seconds a side; with both networks nothing with more than one thread.
 - What we learned:
   - Look at the clock of finished games. That a fifth of it was left over stood in
     the game records; our tests on single positions were too noisy to show it. The

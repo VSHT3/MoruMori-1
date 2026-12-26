@@ -198,6 +198,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The first candidate for 0.3.1 as a whole (2026-12-23) |  | inconclusive |
 | The finished 0.3.1 against 0.3.0 (2026-12-25) |  | adopted |
 | 0.3.2 before its last mend: against 0.3.1, against 0.2.9 and with four threads (2026-12-26) | `speed/four` | adopted |
+| 0.3.2 with both networks: against 0.3.1 and against 16 other engines (2026-12-26) |  | adopted |
 | Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`) | `exp/v4-own-AB`, `exp/v4-own-AB2`, `exp/v4-own-A2` | rejected |
 | A quiet hash move tried first in quiescence (`exp/v4-own-C`) | `rules/all`, `f_x_qs_hash` | rejected |
 | 0.3.0 without its rule for the worst quiet moves (`test/drop-worst`) |  | measured |
@@ -1199,11 +1200,32 @@ marked *uncertain*.
   | Four rated below us, the same openings | 704 | 3785 +/- 17 | 3774 +/- 17 | +11 +/- 24 | 51869393254 |
 
   Weighted by the margins +5 +/- 11: it fits the +7.3 against 0.3.1 and also nothing at all. A gain this
-  small cannot be shown against other engines with 2,744 games.
+  small cannot be shown against other engines with 2,744 games. (These margins take the two rounds for
+  strangers. Counted by opening, the last two rows are +12.0 +/- 9.5 and +11.8 +/- 18.0.)
 - After these games came the mend of the null move ("A null-move cut that confirmed itself") and
   `speed/four`, which leaves the tree as it is. Neither is in the numbers.
-- Verdict: adopted; it is version 0.3.2 but for that mend and the speed.
+- Verdict: adopted; it is version 0.3.2 but for that mend, the speed and the second network.
 - Code: `ac69f7b`.
+
+### 0.3.2 with both networks: against 0.3.1 and against 16 other engines (2026-12-26)
+
+- Date: 2026-12-26. Both sides' work, `ef1d5d6` (bench 1132896): the engine of the record above with the
+  mended null move, the six exact steps for speed and two networks by number of men.
+- Against 0.3.1 (`b132dda`), real clock 60+0.6, Hash 256, book v5: TODO(men-final).
+- **Against 16 other engines** (real clock 60+0.6, Hash 64, one thread, 2,744 games, no time losses on either
+  side; tables in `HISTORY.md`), on the scale of the CCRL Blitz list, a local estimate. All three sets had
+  the openings of 0.3.1's rounds, so the differences are counted by opening, which makes their margins
+  narrower than in the record above:
+
+  | Opponents | Games | 0.3.2 | 0.3.1 | Difference | Run |
+  |---|---|---|---|---|---|
+  | Five near the top | 1,080 | TODO(men-top) | 3737 +/- 11 | TODO(men-top) | TODO(men-top) |
+  | Eight near our own rating | 960 | TODO(men-peers) | 3742 +/- 12 | TODO(men-peers) | TODO(men-peers) |
+  | Four rated below us | 704 | TODO(men-a) | 3774 +/- 17 | TODO(men-a) | TODO(men-a) |
+
+  TODO(men-ratings)
+- Verdict: adopted; it is version 0.3.2.
+- Code: `ef1d5d6`.
 
 ### Reverse futility that asks less lead of a move its parent spared (`exp/v4-own-A`)
 

@@ -1,5 +1,5 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index 5c70004..5e3a0a9 100644
+index 0c7b45e..5541ccd 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -24,6 +24,9 @@ net-apart = []
@@ -13,10 +13,10 @@ index 5c70004..5e3a0a9 100644
  library = []
  
 diff --git a/build.rs b/build.rs
-index d3fd789..5f3df58 100644
+index 7516a0c..379d836 100644
 --- a/build.rs
 +++ b/build.rs
-@@ -206,7 +206,9 @@ fn host_without_threads() {
+@@ -226,7 +226,9 @@ fn host_without_threads() {
          let hosted = std::env::var_os("CARGO_FEATURE_HOSTED").is_some();
          println!("cargo::rustc-link-arg-bins=-zstack-size={}", if hosted { 2 << 20 } else { 8 << 20 });
          // What a web page calls (src/web.rs).
@@ -57,10 +57,10 @@ index 3e94866..d923643 100644
      attacks::init();
      position::init_cuckoo();
 diff --git a/src/search.rs b/src/search.rs
-index 4306bea..f74778d 100644
+index 342bd2e..121b694 100644
 --- a/src/search.rs
 +++ b/src/search.rs
-@@ -30,6 +30,9 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+@@ -31,6 +31,9 @@ use std::sync::atomic::{AtomicBool, AtomicI16, Ordering::Relaxed};
  pub use std::time::Instant;
  #[cfg(single)]
  pub use crate::single::{Instant, go};
@@ -70,7 +70,7 @@ index 4306bea..f74778d 100644
  
  /// Nodes between two looks at the clock. The old processors that need a host
  /// of their own may take a second for 1,024.
-@@ -433,6 +436,8 @@ pub struct Worker {
+@@ -516,6 +519,8 @@ pub struct Worker {
      /// Quiescence has already tried a quiet check on the path to this node:
      /// one is all it gets.
      check_spent: bool,
@@ -79,7 +79,7 @@ index 4306bea..f74778d 100644
  }
  
  /// Chances to win, draw and lose, in thousandths, of the side to move with
-@@ -1075,6 +1080,8 @@ impl Worker {
+@@ -1205,6 +1210,8 @@ impl Worker {
              stopped: false,
              node_time: 0,
              check_spent: false,
@@ -88,16 +88,16 @@ index 4306bea..f74778d 100644
          }
      }
  
-@@ -1104,6 +1111,8 @@ impl Worker {
+@@ -1234,6 +1241,8 @@ impl Worker {
          match self.net {
              Some(net) => {
-                 let value = self.nnue.evaluate(net, pos, ply);
+                 let mut value = self.nnue.evaluate(net, pos, ply);
 +                #[cfg(feature = "trace")]
 +                self.trace.scored(pos, ply, value);
                  #[cfg(test)]
                  assert_eq!(value, nnue::evaluate_fresh(net, pos), "an accumulator at ply {ply} is not that of {}", pos.fen());
-                 value
-@@ -1440,7 +1449,21 @@ impl Worker {
+                 let group = (pos.occ().count_ones() as usize - 2) / 4;
+@@ -1582,7 +1591,21 @@ impl Worker {
          best
      }
  
@@ -120,7 +120,7 @@ index 4306bea..f74778d 100644
          self.pv_len[ply] = 0;
          self.nodes += 1;
          if self.nodes % CHECK_NODES == 0 || self.nodes >= self.node_limit {
-@@ -1451,6 +1474,8 @@ impl Worker {
+@@ -1593,6 +1616,8 @@ impl Worker {
          }
          self.seldepth = self.seldepth.max(ply);
          if self.is_draw(pos, ply) {
@@ -129,7 +129,7 @@ index 4306bea..f74778d 100644
              return self.drawn(ply);
          }
          if ply >= MAX_PLY - 1 {
-@@ -1475,15 +1500,21 @@ impl Worker {
+@@ -1617,15 +1642,21 @@ impl Worker {
              tt_move = e.mv;
              former_pv |= e.pv;
              if !pv_node && pos.halfmove < 90 && e.settles(alpha, beta) {
@@ -139,19 +139,19 @@ index 4306bea..f74778d 100644
              }
              // A real search that came this close to an answer is nearer the
              // truth than quiescence, which is wrong most often near the window.
-             if !pv_node && pos.halfmove < 90 && e.depth >= 2 && e.score.abs() < MATE_IN_MAX {
-                 if e.bound == BOUND_LOWER && e.score + 10 >= beta {
+             if !pv_node && pos.halfmove < 90 && e.depth >= qs_near_depth() && e.score.abs() < MATE_IN_MAX {
+                 if e.bound == BOUND_LOWER && e.score + qs_near_beta() >= beta {
 +                    #[cfg(feature = "trace")]
 +                    self.trace.mark(trace::FROM_HASH);
                      return beta;
                  }
-                 if e.bound == BOUND_UPPER && e.score - 10 <= alpha {
+                 if e.bound == BOUND_UPPER && e.score - qs_near_alpha() <= alpha {
 +                    #[cfg(feature = "trace")]
 +                    self.trace.mark(trace::FROM_HASH);
                      return alpha;
                  }
              }
-@@ -1600,6 +1631,8 @@ impl Worker {
+@@ -1746,6 +1777,8 @@ impl Worker {
          self.keys.pop();
  
          if in_check && tried == 0 {
@@ -160,7 +160,7 @@ index 4306bea..f74778d 100644
              return -MATE + ply as i32;
          }
          if best >= beta && best.abs() < MATE_IN_MAX && beta.abs() < MATE_IN_MAX {
-@@ -1633,7 +1666,7 @@ impl Worker {
+@@ -1779,7 +1812,7 @@ impl Worker {
      }
  
      #[allow(clippy::too_many_arguments)]
@@ -169,7 +169,7 @@ index 4306bea..f74778d 100644
          &mut self,
          pos: &Position,
          mut alpha: i32,
-@@ -1663,6 +1696,8 @@ impl Worker {
+@@ -1809,6 +1842,8 @@ impl Worker {
  
          if !root {
              if self.is_draw(pos, ply) {
@@ -178,7 +178,7 @@ index 4306bea..f74778d 100644
                  return self.drawn(ply);
              }
              if ply >= MAX_PLY - 1 {
-@@ -1710,6 +1745,8 @@ impl Worker {
+@@ -1859,6 +1894,8 @@ impl Worker {
                      let rows = self.cont_rows(ply - 1);
                      self.learn_cont(pt, &rows, -malus);
                  }
@@ -187,7 +187,7 @@ index 4306bea..f74778d 100644
                  return e.score;
              }
          }
-@@ -2344,6 +2381,10 @@ impl Worker {
+@@ -2533,6 +2570,10 @@ impl Worker {
          self.keys.pop();
  
          if tried == 0 {
@@ -198,7 +198,7 @@ index 4306bea..f74778d 100644
              return if testing {
                  alpha
              } else if in_check {
-@@ -2530,6 +2571,8 @@ impl Worker {
+@@ -2725,6 +2766,8 @@ impl Worker {
              self.nnue.reset(net, pos);
          }
          let game_len = self.keys.len();
@@ -207,10 +207,10 @@ index 4306bea..f74778d 100644
  
          let legal = pos.legal_moves();
          // Only the root moves' entries are ever written or read.
-@@ -2588,7 +2631,11 @@ impl Worker {
+@@ -2782,7 +2825,11 @@ impl Worker {
+         for depth in 1..=max_depth {
              self.root_depth = depth;
-             // An eighth of the root score, at most twelve centipawns.
-             self.draw = -(result.score / 8).clamp(-12, 12);
+             self.draw = -(result.score * draw_share() / 128).clamp(-draw_most(), draw_most());
 +            #[cfg(feature = "trace")]
 +            let from = self.trace.events.len();
              let score = self.aspire(pos, depth, result.score, result.best);
@@ -221,7 +221,7 @@ index 4306bea..f74778d 100644
              result.best = self.root_best;
 diff --git a/src/trace.rs b/src/trace.rs
 new file mode 100644
-index 0000000..6e84f2b
+index 0000000..43613a2
 --- /dev/null
 +++ b/src/trace.rs
 @@ -0,0 +1,269 @@
@@ -370,7 +370,7 @@ index 0000000..6e84f2b
 +            Some(_) if mv.is_none() => (0, NULL_MOVE),
 +            Some(_) => {
 +                let promotion = if mv.is_promo() { mv.promo_type() } else { 0 };
-+                (mv.from_to() as u16 | (promotion as u16) << 12, 0)
++                ((mv.from() | mv.to() << 6 | promotion << 12) as u16, 0)
 +            }
 +        };
 +        self.here = self.events.len() as u32;

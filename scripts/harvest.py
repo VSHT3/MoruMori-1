@@ -35,9 +35,10 @@ ITEMS = {"function_item", "const_item", "static_item", "struct_item", "enum_item
 
 
 def walk(node):
-    yield node
-    for c in node.children:
-        yield from walk(c)
+    todo = [node]
+    while todo:
+        n = todo.pop(); yield n
+        todo += reversed(n.children)
 
 
 def parse(text):
@@ -332,11 +333,21 @@ def up(node):
 
 def outer(root, start, end, kinds):
     """The innermost node of one of these kinds around a span."""
-    best = None
-    for n in walk(root):
-        if n.start_byte <= start and n.end_byte >= end and n.type in kinds:
-            best = n
+    best, n = None, root
+    while n is not None:
+        if n.type in kinds: best = n
+        n = next((c for c in n.children if c.start_byte <= start and c.end_byte >= end), None)
     return best
+
+
+def walk_from(node, start):
+    """`walk`, but without what ends before `start`."""
+    todo = [node]
+    while todo:
+        n = todo.pop()
+        if n.end_byte > start or not start:
+            yield n
+            todo += reversed(n.children)
 
 
 def whole_lines(b, n):
@@ -360,9 +371,11 @@ def whole_lines(b, n):
 
 def simpler(text):
     """What strip.py leaves half done: blocks in blocks, patterns that always or never fit, functions without a body."""
+    # What stands before the function of the last finding was looked at already; at the end all is, once more.
+    since = 0
     while True:
-        b, root = text.encode(), parse(text); found = None
-        for n in walk(root):
+        b, root = text.encode(), parse(text); found, within = None, {}
+        for n in walk_from(root, since):
             if n.type == "block" and n.named_child_count == 1 and n.children[0].type == "{":
                 i = n.named_children[0]
                 i = i.children[0] if i.type == "expression_statement" and i.child_count == 1 else i
@@ -382,6 +395,9 @@ def simpler(text):
                     elif fixed and len(pairs) - len(fixed) == 1:
                         x, y = next(q for q in pairs if q not in fixed)
                         found = (n.start_byte, n.end_byte, b"let " + x.text + b" = " + y.text); break
+            if n.type == "call_expression" and re.search(rb"\.or_else\(\|\| (None|\{\s*(return )?None;?\s*\})\)$", n.text) and (g := n.child_by_field_name("function")).type == "field_expression" and g.child_by_field_name("field").text == b"or_else":
+                # Nothing to fall back on.
+                found = (g.child_by_field_name("value").end_byte, n.end_byte, b""); break
             if n.type == "match_arm" and (g := n.child_by_field_name("pattern").child_by_field_name("condition")) is not None and g.text in (b"false", b"true"):
                 p = n.child_by_field_name("pattern")
                 found = (*whole_lines(b, n), b"") if g.text == b"false" else (p.named_children[0].end_byte, p.end_byte, b""); break
@@ -399,12 +415,17 @@ def simpler(text):
                     found = (*whole_lines(b, n), b""); break
                 if any(c.type == "mutable_specifier" for c in n.children) and pure(v.text.decode()):
                     fn = outer(root, n.start_byte, n.end_byte, {"function_item"})
-                    if fn is not None and sum(x.type == "let_declaration" and x.child_by_field_name("pattern").text == p.text for x in walk(fn)) == 1:
+                    # All that the function holds, listed once.
+                    if fn is not None and fn.id not in within:
+                        inside = list(walk(fn)); lets = [x.child_by_field_name("pattern").text for x in inside if x.type == "let_declaration"]
+                        within[fn.id] = inside, lets
+                    if fn is not None: inside, lets = within[fn.id]
+                    if fn is not None and lets.count(p.text) == 1:
                         # Only ever read to be written again: it serves nobody.
-                        own = [x for x in walk(fn) if x.type == "expression_statement" and x.children[0].type in ("assignment_expression", "compound_assignment_expr")
+                        own = [x for x in inside if x.type == "expression_statement" and x.children[0].type in ("assignment_expression", "compound_assignment_expr")
                                and x.children[0].child_by_field_name("left").text == p.text and pure(x.children[0].child_by_field_name("right").text.decode())]
-                        uses = [x for x in walk(fn) if x.type in ("identifier", "shorthand_field_identifier") and x.text == p.text]
-                        spoken = [m for x in walk(fn) if x.type == "macro_invocation" and (m := re.search(rf"\b{p.text.decode()}\b", x.text.decode()))]
+                        uses = [x for x in inside if x.type in ("identifier", "shorthand_field_identifier") and x.text == p.text]
+                        spoken = [m for x in inside if x.type == "macro_invocation" and (m := re.search(rf"\b{p.text.decode()}\b", x.text.decode()))]
                         if own and not spoken and all(x.start_byte == p.start_byte or any(o.start_byte <= x.start_byte < o.end_byte for o in own) for x in uses):
                             for s, e in sorted((whole_lines(b, x) for x in [*own, n]), reverse=True): b = b[:s] + b[e:]
                             text = b.decode(); found = "again"; break
@@ -433,14 +454,18 @@ def simpler(text):
                 i = n.named_children[0]
                 if i.type != "unary_expression" or n.parent.child_by_field_name("operator").text in (b"&&", b"||"):
                     found = (n.start_byte, n.end_byte, i.text); break
-            if n.type == "function_item" and not n.child_by_field_name("body").named_children and n.child_by_field_name("return_type") is None and n.parent.parent.type == "impl_item" and n.parent.parent.child_by_field_name("trait") is None:
+            if n.type == "function_item" and not n.child_by_field_name("body").named_children and n.child_by_field_name("return_type") is None and n.parent.parent is not None and n.parent.parent.type == "impl_item" and n.parent.parent.child_by_field_name("trait") is None:
                 name = n.child_by_field_name("name").text
                 calls = [s for s in walk(root) if s.type == "expression_statement" and s.children[0].type == "call_expression"
                          and (g := s.children[0].child_by_field_name("function")).type == "field_expression" and g.child_by_field_name("field").text == name]
                 if text.count(name.decode() + "(") == len(calls) + 1:
                     for s, e in sorted((whole_lines(b, x) for x in calls + [n]), reverse=True): b = b[:s] + b[e:]
                     text = b.decode(); found = "again"; break
-        if found is None: return text
+        if found is None:
+            if not since: return text
+            since = 0; continue
+        fn = outer(root, n.start_byte, n.end_byte, {"function_item"})
+        since = fn.start_byte if fn is not None and found != "again" else 0
         if found != "again": text = (b[:found[0]] + found[2] + b[found[1]:]).decode()
 
 
@@ -667,13 +692,18 @@ def tidy(tree, main_vocabulary, byhand):
             return emptied(texts, main_vocabulary)
         was = dict(tree.texts); tree.write(carried_out(groups))
         if unset(tree):
-            # One of them broke it: one after the other then, and what does not work is for a person.
-            for i, g in enumerate(groups):
-                if not g: continue
-                tree.write(was); tree.write(carried_out([g]))
-                if unset(tree): refused.add(keys[i]); tree.write(was)
-                else: break
-            else: tree.write(was)
+            # One of them broke it: by halves then, and what does not work alone is for a person.
+            good = []
+            def add(some):
+                tree.write(was); tree.write(carried_out([groups[i] for i in good + some]))
+                if not unset(tree): good.extend(some)
+                elif len(some) == 1: refused.add(keys[some[0]])
+                else: add(some[:len(some) // 2]); add(some[len(some) // 2:])
+            some = [i for i, g in enumerate(groups) if g]
+            if len(some) == 1: refused.add(keys[some[0]])
+            else: add(some[:len(some) // 2]); add(some[len(some) // 2:])
+            tree.write(was)
+            if good: tree.write(carried_out([groups[i] for i in good])); unset(tree)
     return []
 
 

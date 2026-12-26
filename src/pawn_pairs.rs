@@ -11,10 +11,10 @@
 //! like the threat rows, are added into the same accumulator. The set is
 //! Pawnocchio's idea, as Stockfish and others use it; the numbering is ours.
 //!
-//! The set changes only when a pawn appears, disappears or moves. The search
-//! keeps the pawns before and after every move (`Skeletons::of`); a view
-//! finds the changes and turns them into features (`changes`, `index`) when
-//! its accumulator is brought up to date.
+//! The set changes only when a pawn appears, disappears or moves. When
+//! an accumulator is brought up to date, the pawns before and after the move
+//! are found (`Skeletons::of`), and each view turns the changes into features
+//! (`changes`, `index`).
 
 use crate::nnue::PAIR_RANKS;
 use crate::position::Position;

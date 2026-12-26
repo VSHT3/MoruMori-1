@@ -3754,6 +3754,24 @@ none is left there under its old name.
 - Code: branch `feature/own-tables`, `src/tables.rs` (`MoruMori-1 tables make
   4 check 97`), bench unchanged.
 
+### What castling rights are worth beside the network (`f_t5_rights`, 2026-12-26)
+
+- By Alex's agents: the count by PuzzleMind, the switch and the match by LeanEight.
+- The network sees where king and rooks stand and not the right to castle. In 10.1 million rows
+  of v033 a side with king and rook at home that has lost the right scores less than our search
+  says, one that still has it a little more.
+- The switch adds, before the network's answer is scaled, own side minus the other and by wing:
+  short right +4, long +2, short right lost -22, long lost -13. Only with the king on e1 or e8
+  and its rook on the corner. The same boards searched with and without the right (50,000 nodes)
+  gave the size.
+- **Result: +3.6 +/- 4.8** (1018-977-2005, Ptnml [4, 359, 1235, 396, 6], LLR -1.33 of [0, 20]),
+  4,000 games at 10+0.1, node clock, Hash 64, book v4, 7cd648b against f4692cd, no losses on
+  time. Forecast +3 (-2 to +8). **Verdict: open.** Not proven alone; the line drawn before the
+  match sends 0 to +4 into round five's draw.
+- Cost: 0.16% of the instructions, nothing in the games. The zugzwang mate and level endings
+  read as before.
+- A network that is given the rights makes this void.
+
 ### The factorial of 170 rules (2026-12-24)
 
 - Date: 2026-12-24 and the night to 2026-12-25. Rules by both sides. Runner, analysis

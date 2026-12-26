@@ -2512,7 +2512,8 @@ impl Worker {
                         // as the first look found: no surprise, so a ply less
                         // will do to confirm it.
                         let expected = !pv_node && stands >= alpha + again_expected();
-                        new_depth -= (score < best_score + again_shallower() || expected) as i32;
+                        let close = score < best_score + again_shallower() && !(f_d5_second() != 0 && depth >= 7);
+                        new_depth -= (close || expected) as i32;
                     }
                     if d < new_depth {
                         score = -self.search(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);

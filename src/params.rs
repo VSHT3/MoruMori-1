@@ -494,6 +494,12 @@ params! {
     // 5 of the window is treated like one of a former main line. Those marks thin out:
     // with 10 to 12 plies left 31, 26, 16 and 10% of the nodes have one.
     f_d5_contested = 0, 0, 1;
+    // From depth 7 on a second look is not a ply shallower because the first beat the best
+    // score by little. It is then wrong in 21 to 25% of 2,141 cases (a search four plies
+    // deeper says), and the missing ply changes 411 more answers rightly than wrongly for a
+    // million nodes with 10 to 12 plies left, 203 with 13 to 15 (a ply more for first moves:
+    // 152 and 82). With 4 to 6 left it is worth nothing.
+    f_d5_second = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

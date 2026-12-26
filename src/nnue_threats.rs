@@ -499,10 +499,9 @@ impl Accumulators {
                 e.th.boards = [prev.board, after];
             }
         }
-        // The capture that hands over to the other network: nothing of the
-        // accumulators above it can be used below.
-        if PARTS > 1 && e.n_sub > e.n_add && Network::part(prev.occ().count_ones()) != Network::part(prev.occ().count_ones() - 1) {
-            e.refresh = [true; 2];
+        if PARTS > 1 && e.n_sub > e.n_add {
+            let men = prev.occ().count_ones();
+            e.hand = Network::part(men) != Network::part(men - 1);
         }
     }
 
@@ -585,12 +584,13 @@ impl Accumulators {
         for k in 0..N {
             let (persp, v) = (persps[k], views[k]);
             count!(PLIES, 1);
-            e.computed[persp] = true;
-            let out = &mut e.vals[persp];
+            let own = 2 * *part + persp;
+            e.computed[own] = true;
+            let out = &mut e.vals[own];
             if e.th.rebucket[persp] {
                 let was = view(persp, before.th.ksq[persp] as usize);
                 count!(THREAT_ROWS, na[k] + ns[k]);
-                rebucket(net, cache, out, &before.vals[persp], &e.th.boards, persp, (was, v), (&mut adds[k], na[k]), (&mut subs[k], ns[k]));
+                rebucket(net, cache, out, &before.vals[own], &e.th.boards, persp, (was, v), (&mut adds[k], na[k]), (&mut subs[k], ns[k]));
                 if let Some((l1, stm)) = &mut fuse {
                     sparse::transform(out, l1, (persp ^ *stm) * (HIDDEN / 2));
                 }
@@ -600,7 +600,7 @@ impl Accumulators {
             count!(THREAT_ROWS, na + ns);
             // The threat rows lead both lists; piece rows (if any) follow.
             let threat = (na, ns);
-            let src = &before.vals[persp];
+            let src = &before.vals[own];
             let w = |(piece, sq): (u8, u8)| row(net, feature(persp, v, piece as usize, sq as usize)).as_ptr();
             for i in 0..e.n_add as usize {
                 add[na].write(w(e.add[i]));
@@ -627,17 +627,29 @@ impl Accumulators {
     /// at that ply first: rebuilt at `ply`, it would have to be again for every
     /// other line through the same king move, since a search passes many plies
     /// without evaluating them (the hash table has their scores).
+    ///
+    /// Above a border another network answers, but this one may have been asked
+    /// about a sister of the capture that crossed it. So its accumulators are
+    /// looked for `SEEK` plies further up, and if there are none, rebuilt
+    /// `BUILD` plies above the border, where the sisters find them.
     #[inline(always)]
     fn computed_from(&mut self, net: &Part, pos: &Position, ply: usize, persp: usize) -> usize {
-        let mut j = ply;
+        const SEEK: usize = 12;
+        const BUILD: usize = 8;
+        let own = 2 * self.part + persp;
+        let (mut j, mut least, mut build) = (ply, 0, 0);
         loop {
             let e = &self.stack[j];
-            if e.computed[persp] {
+            if e.computed[own] {
                 return j;
             }
-            if e.refresh[persp] {
-                self.rebuild(net, pos, ply, j, persp);
-                return j;
+            if PARTS > 1 && e.hand && least == 0 {
+                (least, build) = (j.saturating_sub(SEEK), j.saturating_sub(BUILD));
+            }
+            if e.refresh[persp] || (PARTS > 1 && j == least) {
+                let at = j.max(build);
+                self.rebuild(net, pos, ply, at, persp);
+                return at;
             }
             j -= 1;
         }
@@ -666,8 +678,8 @@ impl Accumulators {
             }
         }
         let e = &mut self.stack[at];
-        refresh(net, &mut self.cache[self.part * 4 * INPUT_BUCKETS..], &mut e.vals[persp], &pos, persp);
-        e.computed[persp] = true;
+        refresh(net, &mut self.cache[self.part * 4 * INPUT_BUCKETS..], &mut e.vals[2 * self.part + persp], &pos, persp);
+        e.computed[2 * self.part + persp] = true;
     }
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.
@@ -699,7 +711,7 @@ impl Accumulators {
     fn evaluate_view(&mut self, net: &Part, pos: &Position, ply: usize, persp: usize, from: usize, l1: &mut sparse::Input) {
         if from == ply {
             count!(READY, 1);
-            sparse::transform(&self.stack[ply].vals[persp], l1, (persp ^ pos.stm) * (HIDDEN / 2));
+            sparse::transform(&self.stack[ply].vals[2 * self.part + persp], l1, (persp ^ pos.stm) * (HIDDEN / 2));
             return;
         }
         count!(VIEWS, 1);
@@ -712,7 +724,8 @@ impl Accumulators {
     /// The accumulator of one view at `ply`, for tests.
     #[cfg(test)]
     pub(super) fn vals(&self, ply: usize, persp: usize) -> Option<&[i16; HIDDEN]> {
-        self.stack[ply].computed[persp].then_some(&self.stack[ply].vals[persp])
+        let own = 2 * self.part + persp;
+        self.stack[ply].computed[own].then_some(&self.stack[ply].vals[own])
     }
 }
 

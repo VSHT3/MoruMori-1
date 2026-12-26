@@ -610,10 +610,13 @@ fn row(net: &Part, feature: usize) -> &[Weight; HIDDEN] {
 #[derive(Clone, Copy)]
 #[repr(C, align(64))]
 struct Entry {
-    vals: [[i16; HIDDEN]; 2],
-    computed: [bool; 2],
+    /// Both views for each network of the file, one after the other.
+    vals: [[i16; HIDDEN]; 2 * PARTS],
+    computed: [bool; 2 * PARTS],
     /// A king move changed this view's orientation: rebuild rather than update.
     refresh: [bool; 2],
+    /// The first board after a border: another network answers from here on.
+    hand: bool,
     n_add: u8,
     n_sub: u8,
     add: [(u8, u8); 2],
@@ -962,9 +965,10 @@ fn update_and_activate<const A: usize, const S: usize>(
 impl Accumulators {
     pub fn new() -> Accumulators {
         let empty = Entry {
-            vals: [[0; HIDDEN]; 2],
-            computed: [false; 2],
+            vals: [[0; HIDDEN]; 2 * PARTS],
+            computed: [false; 2 * PARTS],
             refresh: [false; 2],
+            hand: false,
             n_add: 0,
             n_sub: 0,
             add: [(0, 0); 2],
@@ -1002,10 +1006,12 @@ impl Accumulators {
         let cache = &mut self.cache[part * 4 * INPUT_BUCKETS..];
         let e = &mut self.stack[0];
         for persp in [WHITE, BLACK] {
-            refresh(&net.parts[part], cache, &mut e.vals[persp], pos, persp);
+            refresh(&net.parts[part], cache, &mut e.vals[2 * part + persp], pos, persp);
         }
-        e.computed = [true; 2];
+        e.computed = [false; 2 * PARTS];
+        e.computed[2 * part..2 * part + 2].fill(true);
         e.refresh = [false; 2];
+        e.hand = false;
         #[cfg(threats)]
         e.th.reset(pos);
     }
@@ -1015,8 +1021,9 @@ impl Accumulators {
     #[inline]
     pub fn push(&mut self, ply: usize, prev: &Position, mv: Move) {
         let e = &mut self.stack[ply];
-        e.computed = [false; 2];
+        e.computed = [false; 2 * PARTS];
         e.refresh = [false; 2];
+        e.hand = false;
         let us = prev.stm;
         let (from, to) = (mv.from(), mv.to());
         let piece = prev.piece_on(from);
@@ -1050,8 +1057,9 @@ impl Accumulators {
     #[inline]
     pub fn push_null(&mut self, ply: usize) {
         let e = &mut self.stack[ply];
-        e.computed = [false; 2];
+        e.computed = [false; 2 * PARTS];
         e.refresh = [false; 2];
+        e.hand = false;
         e.n_add = 0;
         e.n_sub = 0;
         #[cfg(threats)]

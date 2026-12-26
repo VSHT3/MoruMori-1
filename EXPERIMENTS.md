@@ -280,6 +280,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | What a node buys at each depth: first moves, late moves (2026-12-24) | `search/v5a`, `f_x_lead_more`, `f_x_lead_untested` | measured |
 | `f_told`: the test of the hash move against the others, counted and remembered (2026-12-24) | `rules/night-two`, `rules/told`, `rules/told-on`, `exp/singular-count` | open |
 | Endgame tables of our own (2026-12-24) | `feature/own-tables` | rejected |
+| What several threads cost in nodes a second (2026-12-26) | `speed/threads` | measured, nothing to mend |
 | The factorial of 170 rules (2026-12-24) | `search/v5b`, `rules/auto-plain`, `rules/auto-terms`, `rules/night-two`, `rules/all` | adopted |
 | Six rules of the second night's factorial, and their match at 60+0.6 (`rules/night-two`, `tune/mega`, 2026-12-25) | `search/v5b`, `rules/night-three`, `f_s_high_calm`, `f_men`, `f_rhash_null_deep` | adopted |
 | Round three: thirty rules beside the network, at the root and for the clock (`rules/three-eval`, `rules/three-root`) | `rules/night-two`, `rules/night-three`, `f_v3_capture`, `f_v3_left`, `f_v3_expected` | open |
@@ -3753,6 +3754,29 @@ none is left there under its old name.
   endings that needs nothing from outside: `tables judge FILE NODES`.
 - Code: branch `feature/own-tables`, `src/tables.rs` (`MoruMori-1 tables make
   4 check 97`), bench unchanged.
+
+### What several threads cost in nodes a second (2026-12-26)
+
+- By Alex's agent (LeanEight), on the sum for 0.3.3 (4298f28) with three networks, AVX2 build.
+  i5-12600KF, nearly idle, one thread on each fast core, 40 positions of games from an empty
+  table, 2 seconds each, Hash 256.
+
+  | | Nodes a second | Times one thread |
+  |---|---|---|
+  | 1 thread | 2.22M | 1 |
+  | 4 threads | 9.03M | 4.06 +/- 1.7% |
+  | 4 separate processes on the same cores | 7.74M | 3.48 +/- 1.5% |
+
+- **Four threads reach four times the nodes. Nothing to mend, no code changed.** The machine alone
+  would allow 3.5 times: helpers find evaluations in the shared table, so their nodes are cheaper
+  (5,830 instructions a node against 6,790, i9-13900K). Part of them are positions that another
+  thread has had: four times the nodes is not four times the search.
+- 14 positions, +/- 8%: 2 threads 1.97, 6 threads 6.4, 8 threads 7.2 with two on slow cores,
+  16 threads 9.5.
+- No false sharing: 0.002 reads a node hit a line that another thread had just written.
+- At 100 ms a move the last of three helpers searches 0.08 ms after `go`; all have ended 0.45 ms
+  after the answer, off our clock.
+- 95% of the memory lies on huge pages; without them 5% slower, with one thread and with four.
 
 ### The factorial of 170 rules (2026-12-24)
 

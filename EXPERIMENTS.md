@@ -511,6 +511,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Nodes, rows and results for endings: the labels are not what is missing (2026-12-24) | `experiment/node-shares` | rejected |
 | Does the result still depend on structure once the score is known? (2026-12-22) |  | measured |
 | Rejected breaks in locked positions, played on (2026-12-24) |  | rejected |
+| New rows against old ones, and different rows against repeated ones, at equal steps (2026-12-26) |  | measured |
 
 **Testing method**
 
@@ -8136,6 +8137,7 @@ volume.
 | Side positions by the men on the board, games won at 600 (`datagen ... sibmen 250 600 1000 win 600`, generation v030c) | rows with 21 to 32 men 38% -> 52%, labels level, rows a CPU second 0.99 (x86) and 0.95 (ARM) of v030b's; the mixture in training +6.8 +/- 5.1 and -6.4 +/- 11.0 in two seeds | the generator since 2026-12-24; its worth in Elo is open |
 | Games that start in the middle (19 to 20 men on average) for a third of the rows (`hl-midB` against `hl-midA`, two seeds, 2026-12-24) | -12.2 +/- 7.4 and -12.3 +/- 7.3 (25,000 nodes, 4,000 games each), at equal rows, small form | rejected |
 | More nodes, more rows, results or exact tables for the endings (`datagen ... spend`) | ten times the nodes below 15 men costs 3.7 times the time; the best sharing-out by men and score takes 2% off the label error; what a net can learn from the labels hardly changes | rejected by count, no match |
+| New rows against old ones, and different rows against repeated ones, at equal steps (2026-12-26) | small form, 531M rows a net, 2,000 games a seed at 5+0.05: a third new rows against none +2.0 +/- 3.9, two thirds against a third -4.2 +/- 4.5, all v033 against none -0.8 +/- 4.5, labels of the small labeller against those of `pp1024g8f` +0.1 +/- 5.5; **531M different rows seen once against 177M of them seen three times +11.7 +/- 4.6** | measured: new rows teach no more than as many old ones, different rows teach more than repeated ones; what that is worth at 7.3B rows is not measured |
 
 ### Depth pilot: 5,000 against 1,250 nodes at equal positions
 
@@ -8861,6 +8863,46 @@ volume.
 - Limit: one engine played both sides, so a break it cannot use fails here too.
 - Verdict: rejected. No mode for the generator was built.
 - To extend: the same positions between two of our networks that disagree.
+
+### New rows against old ones, and different rows against repeated ones, at equal steps (2026-12-26)
+
+- Date: 2026-12-25 and 26. Alex's agent.
+- What and why: a generation of games had always been tested together with more
+  rows and more steps. Here every net gets 32,000 steps of 16,384 rows, so only the
+  rows differ. "To extend" of "A lab in which labels play" asked for this test.
+- Form: 768 wide, trained from zero, peak rate 1e-3, result weight 0.1, 531M rows
+  seen once. New rows: v030b to v032, and in the fourth line v033, with labels of
+  `pp1024g8f`; old rows: v027 to v029 with those of the small labeller, drawn so that
+  the number of men and the share of side rows are those of the new ones.
+- Measured: 2,000 games a seed at 5+0.05, all networks in one engine build; the
+  nets of a pair share their seed in the first two lines only. Margins are 95% and hold the games only; with
+  2 Elo of luck a network they grow as in the last column.
+
+  | Question | Seeds | Together | With luck |
+  |---|---|---|---|
+  | a third new rows against none | +3.5, -2.3, +5.7, +1.0 | +2.0 +/- 3.9 | 4.8 |
+  | two thirds new rows against a third | -0.5, -5.0, -7.0 | -4.2 +/- 4.5 | 5.6 |
+  | the small labeller's scores on the new rows against `pp1024g8f`'s | +0.5, -0.3 | +0.1 +/- 5.5 | 6.8 |
+  | all rows from v033 against none | -3.5, +1.7, -1.0 | -0.8 +/- 4.5 | 5.6 |
+  | **531M different old rows seen once against 177M of them seen three times** | +7.8, +11.3, +16.2 | **+11.7 +/- 4.6** | 5.6 |
+
+- Reading: which games the rows come from does not show, how many different rows
+  there are does. The nets with repeated rows end at a lower training loss (0.00424
+  to 0.00427 against 0.00448 to 0.00451) and win less: they learn part of their rows
+  by heart, as in "Nets that know the luck of their games by heart".
+- Limits:
+  - Gains of 3 to 5 Elo can hide in each of the first four lines.
+  - The nets of the last line were not trained on the same card: the 531M nets on a
+    rented one, the 177M nets on ours, with another version of the training library.
+    Trainer, steps and settings were the same; no control pair was played.
+  - One size of net and one number of rows. The full run has about 41 times as many
+    rows (7.3B) and sees each about nine times. If the loss from too few rows falls
+    with one over their number, twice as many rows would bring it about 0.3 Elo; if
+    with the root, about 1.5 Elo. That is a calculation, not a measurement.
+- Verdict: a measurement. Small tests compare recipes at the same number of looks at the
+  same number of rows, or they measure this instead.
+- To extend: the same comparison near the full size, half the rows seen twice as
+  often; only that says what more games are worth to a full run.
 
 ## Testing method
 

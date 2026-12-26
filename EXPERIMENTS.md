@@ -604,6 +604,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Search speed for 0.3.1: waiting for the hash table (`speed/search-031`) | `speed/search-031-rejected` | adopted |
 | The same search tree once more, with pawn pairs and the new search (`speed/two`) |  | adopted |
 | The same search tree once more, after 42 new rules (`speed/four`) | `speed/three`, `rules/four-work` | adopted |
+| What a second network costs, and the way back (`speed/two-nets`) |  | adopted |
 | NEON output layer and hash prefetch on ARM |  | adopted |
 | Fused accumulator update and output layer |  | adopted |
 | x86 output layer (VNNI, four sums), clamp by packing, refresh in register tiles |  | adopted |
@@ -10591,6 +10592,7 @@ node count unchanged unless noted.
 | Move picking and feature indexing | about 9% fewer instructions per node | adopted |
 | Profile-guided builds (`scripts/pgo.sh`) | 5.9% to -1.5%, not reproducible | inconclusive |
 | The same search tree once more, after 42 new rules (`speed/four`) | cycles without it +6.1 +/- 0.2% (13900K slow cores, AVX2 with a profile); in games +2.9% nodes a second on Xeon 8488C, +2.8% on Xeon 8168, +0.4 and +1.0% on ARM | adopted |
+| What a second network costs, and the way back (`speed/two-nets`) | the same tree; two networks in whole games +2.4 +/- 0.3% nodes a second (ARM +6.0%, Xeon 0), EPYC with AVX2 +1.4 to +2.3%; one network on Neoverse N2 +5% | adopted |
 | NEON output layer and ARM prefetch | M2 cycles -6.8% | adopted |
 | Fused accumulator update and output layer | M2 +5.2% nps | adopted |
 | x86 output layer (VNNI, four sums) | cycles -1.71% (512), -1.08% (768) | adopted |
@@ -10884,6 +10886,82 @@ node count unchanged unless noted.
 - Verdict: adopted, in 0.3.2 after its match against 0.3.1.
 - Code: `b379a48` to `7d88971`. (Two commit messages hold an earlier reading:
   2.3 and 1.2% where the table has 1.8 and 1.1.)
+
+### What a second network costs, and the way back (`speed/two-nets`)
+
+- Date: 2026-12-26. NetSpeed, Alex's side.
+- Question: an engine with two networks by the number of men runs at 0.96 of
+  the speed of one with a single network. Where do the 4% go, and what comes
+  back with the same tree?
+- Counted with one network twice in a file against the same network alone, so
+  that both search the same tree. CPU time a node, start-up taken off, every
+  core busy, builds in turns, each in several random orders of its functions
+  (chance placement alone moves a build by up to 2%). Roots from whole games
+  with 28, 24, 21 and 12 men, 24 of each, 100,000 nodes:
+
+  | Processor | 28 men | 24 | 21 | 12 |
+  |---|---|---|---|---|
+  | 13900K, slow cores, eight engines | +6.2 +/- 0.6% | +6.4 +/- 0.4% | +1.0 +/- 0.5% | +1.4 +/- 0.5% |
+  | the same, one engine alone | +6.0 +/- 0.4% | +6.1 +/- 0.3% | +2.8 +/- 2.1% | +3.5 +/- 1.0% |
+  | Graviton4 | +8.0 +/- 0.1% | +8.9 +/- 0.1% | +1.3 +/- 0.1% | +1.6 +/- 0.1% |
+  | EPYC 7763 / 9V74 | +5.2 / +5.8% | +5.7 / +5.7% | +2.0 / +1.0% | +1.6 / +1.2% |
+
+  Near the border (13900K) half of it, 3.2%, is work: the accumulators of the
+  network for few men have to come down over the plies above the border. The
+  other half, 3.0%, is waiting: 60% more loads of weight rows from memory.
+  Rebuilds are rare, and the network with many men has 8 more blocks that are
+  not zero (86 against 78 of 256).
+- Steps, the same tree at each (runners with AVX2 and ARM, mean of the four
+  kinds of root; Graviton4 and Axion: as measured one by one):
+
+  | Step | Graviton4 | Axion | Neoverse N2 | EPYC 7763 | EPYC 9V74 | Xeon |
+  |---|---|---|---|---|---|---|
+  | the history tables keep their huge pages | -0.6% | -0.7% | with the next | with the next | with the next | 0.0% (8488C) |
+  | accumulators on huge pages, in one piece | -0.35% | -0.2% | -0.4, -0.2% | -0.6, -0.9% | -0.8, -1.0% | -0.6% (8488C), +0.3, +0.5% (6975P) |
+  | ARM: rows asked for before they are read | -3.2% (*) | -4.3% (*) | -5.1, -5.6% | | | |
+  | less to look up before an evaluation | | | 0.0, +0.1% | -1.5, -1.4% | -1.0, -0.4% | -0.4, -0.3% (6975P) |
+  | **all, two networks** | | | **-5.5, -5.8%** | **-2.1, -2.3%** | **-1.8, -1.4%** | **0.0%** (6975P) |
+  | the same code, one network | | | -4.8, -5.7% | -0.6, -0.2% | -0.7, -0.7% | -0.4, -0.4% |
+
+  Margins 0.1 to 0.3%; (*) an earlier form that asked in loops of its own. On
+  a 13900K's slow cores all of it reads -0.3 +/- 0.3%.
+- The first step was a fault that only two networks showed: the loader's copy
+  of the second one left used memory with the allocator, the history tables
+  were put there, and memory that has been touched gets no huge pages. It never
+  shows on a system that gives huge pages to everybody.
+- In whole games (10+0.1 node clock, 800 games on eleven machines, both sides
+  with the two networks of 0.3.2): **+2.4 +/- 0.3% nodes a second**; ARM
+  (Graviton4 and Axion) +6.0%, Xeon 8488C -0.1%, a crowded Xeon 8168 +0.2 +/-
+  1.1%. The games themselves +1.7 +/- 8.9 Elo, 210-206-384. With the 0.960
+  measured before, two networks now stand at about 0.98 of the speed of one
+  there, on ARM at 1.01.
+- Two networks against one now: 1.3 to 2.5% slower on x86 than one network was
+  before this branch, on Neoverse N2 0.5 to 1% faster; against one network with
+  the same steps 1.5 to 3% on x86, 4.5% on N2.
+- Rejected, all exact:
+  - rebuilds from kept sums of the threat rows, half the rows: as many
+    instructions, +2.2 +/- 0.4% cycles in one build; near the border they are
+    not cheaper than two steps;
+  - several plies in one pass over the accumulator, though only 42% of the
+    plies between are ever used again (26% across the border): +5.3 +/- 0.3%.
+    The rows are the price of a step, not the pass;
+  - two, four or eight remembered boards for each king bucket instead of one:
+    6.7 squares to mend become 5.9, 5.4, 4.9, and cycles +0.6, +0.3, +1.2%;
+  - rows asked for sooner with AVX2: loads from memory fall by a third, time
+    does not: EPYC and Xeon 6975P 0.0 +/- 0.3% beside the steps above, 13900K
+    slow cores -0.9 to +0.7% in five forms, only a crowded Xeon 8168 gained 2%.
+    With AVX-512 +0.5 to +1.6%. Apple M2: 1 to 2% slower with whole rows. As
+    soon as the move is made (before it is known whether an evaluation
+    follows): worse everywhere;
+  - threat rows summed in 8 bits, or packed in 4: 7% of the rows have a weight
+    above 31, half of them one above 15, those of pawns most: not exact.
+- Learned: a count on one machine misled twice; what read 0 on the 13900K gave
+  1.5% on EPYC and 5% on ARM. Single builds mislead by up to 2%.
+- To extend: threat rows shared by both networks (needs its own training);
+  the units of each half sorted again for its own share of the positions,
+  about 0.3%.
+- Verdict: adopted.
+- Code: `c8a4b54`, `355628d`, `2d34a76`, `d8e3d3f`.
 
 ### NEON output layer and hash prefetch on ARM
 

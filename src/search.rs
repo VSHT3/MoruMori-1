@@ -2427,6 +2427,15 @@ impl Worker {
                     if near && hist < -hist_prune() * (reach / 64) / (PLY / 64) - hist_spare() - promise_spare() * unseen {
                         continue;
                     }
+                    // It leaves a piece hanging for nothing: near the leaves such a
+                    // move is searched in vain. (At the last ply 1.2% of them beat
+                    // alpha, of the other quiets 10%. Like idea: Triumviratus.)
+                    if !in_check && reach <= 4 * PLY {
+                        let menace = menace.get_or_insert_with(|| Menace::new(pos, &at.danger));
+                        if menace.leaves(pos, &at.danger, pt, mv) {
+                            continue;
+                        }
+                    }
                     // Likely to be searched: ask for its hash entry.
                     if !picker.asked {
                         self.sh.tt.prefetch(pos.table_key_after(mv));
@@ -2439,15 +2448,6 @@ impl Worker {
                     }
                     if near && !pos.see_ge(mv, -loss) {
                         continue;
-                    }
-                    // It leaves a piece hanging for nothing: near the leaves such a
-                    // move is searched in vain. (At the last ply 1.2% of them beat
-                    // alpha, of the other quiets 10%. Like idea: Triumviratus.)
-                    if !in_check && reach <= 4 * PLY {
-                        let menace = menace.get_or_insert_with(|| Menace::new(pos, &at.danger));
-                        if menace.leaves(pos, &at.danger, pt, mv) {
-                            continue;
-                        }
                     }
                 } else {
                     // A capture that cannot come near alpha even if it wins the piece.

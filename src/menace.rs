@@ -149,15 +149,20 @@ fn falls(pos: &Position, danger: &Danger, pt: usize, mv: Move) -> bool {
 #[inline(always)]
 fn opens(pos: &Position, mv: Move) -> bool {
     let (us, occ, from) = (pos.stm, pos.occ(), mv.from());
-    let ours = pos.colors[us];
+    let (ours, theirs) = (pos.colors[us], pos.colors[us ^ 1]);
     let after = occ & !bit(from) | bit(mv.to());
-    let sliders = pos.pieces[BISHOP] | pos.pieces[ROOK] | pos.pieces[QUEEN];
-    let mut foes = pos.attackers_to(from, occ) & pos.colors[us ^ 1] & sliders;
+    // Sliders that attack him, along lines of a kind on which he touches a piece of
+    // ours: there is seldom one.
+    let ward = ours & !(pos.pieces[PAWN] | pos.pieces[KING]);
+    let touching = |lines: u64, kind: usize| {
+        if lines & ward != 0 { lines & theirs & (pos.pieces[kind] | pos.pieces[QUEEN]) } else { 0 }
+    };
+    let mut foes = touching(bishop_attacks(from, occ), BISHOP) | touching(rook_attacks(from, occ), ROOK);
     while foes != 0 {
         let s = pop_lsb(&mut foes);
         let pt = pos.piece_on(s) % 6;
         let new = piece_attacks(pt, s, after) & !piece_attacks(pt, s, occ) & line(s, from);
-        let behind = new & ours & !(pos.pieces[PAWN] | pos.pieces[KING]) & !bit(from);
+        let behind = new & ward & !bit(from);
         if behind != 0 {
             let sq = behind.trailing_zeros() as usize;
             if cheaper_than(pos, sq) >> s & 1 != 0 || pos.attackers_to(sq, after) & ours & !bit(from) == 0 {

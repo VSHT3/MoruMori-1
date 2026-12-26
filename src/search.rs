@@ -3584,7 +3584,7 @@ entry.map_or(Move::NONE, |e| e.mv)
         // The moves that were the hardest to refute here, by the last search of
         // this node on the principal variation and by this one (`f_d3_rivals`).
         let mut rivals = if f_d3_rivals() != 0 && pv_node && depth >= 4 && !testing { Some(Rivals::new(pos.hash)) } else { None::<Rivals> };
-        let last_time = if f_d3_rivals() != 0 { rivals.as_ref().map(|r| self.rivals[r.key as usize % RIVALS]).filter(|r| r.key == pos.hash) } else { None };
+        let last_time: Option<Rivals> = if f_d3_rivals() != 0 { rivals.as_ref().map(|r| self.rivals[r.key as usize % RIVALS]).filter(|r| r.key == pos.hash) } else { None };
         // The moves tried, not cleared before: most nodes try one or two.
         let mut quiets = [const { MaybeUninit::<Move>::uninit() }; 64];
         let mut noisies = [const { MaybeUninit::<Move>::uninit() }; 32];
@@ -4057,7 +4057,7 @@ entry.map_or(Move::NONE, |e| e.mv)
             if depth >= 2 && seen > 1 + root as usize {
                 // The evaluation after the move, if it was asked for.
                 let mut stands = -INF;
-                let mut known = None;
+                let mut known: Option<TTEntry> = None;
                 let mut spared = spared + eff_cutoffs() * (self.stack[s + 1].cutoffs - 1).clamp(0, 4);
 
                 if !in_check && !next.in_check() {
@@ -5000,7 +5000,7 @@ entry.map_or(Move::NONE, |e| e.mv)
         self.bound_will_do = wanted == 1 && limits.soft_nodes.is_none();
         self.over = false;
         // Iterations of this search on end that came to the same score.
-        let (mut same, mut last) = (0, None);
+        let (mut same, mut last): (usize, Option<i32>) = (0, None);
         let mut last_scores = [resumed; 5];
 
         for depth in 1..=max_depth {

@@ -151,7 +151,9 @@ The king bucket of a square stands in each network's own header, bytes 20 to 51
 turned round), so the networks of a file may differ in it too.
 
 In the engine `src/answers.rs` reads all this, for `build.rs` and for the
-loader. The build knows which network each board asks (`ANSWERS`). A file with
+loader. A file that is cut off or too long ends the build. A program that reads
+its network from beside it (consoles, the hosted build) compares every header
+and table with those it was built for. The build knows which network each board asks (`ANSWERS`). A file with
 other borders is refused at run time, unless each of its networks takes whole
 places of the build's: a build for three networks also plays a file with one, or
 with the two that they were made from. Two things follow for the accumulators

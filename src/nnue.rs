@@ -215,6 +215,26 @@ const BODY: usize =
 #[cfg(sparse_net)]
 const BODY: usize = INPUT_BUCKETS * 768 * HIDDEN + 2 * HIDDEN + OUTPUT_BUCKETS * sparse::HEAD_BYTES;
 
+/// Bytes of the threat rows and of the pawn-pair rows behind them, in a file
+/// that has them.
+#[cfg(threats)]
+const THREAT_BYTES: usize = crate::threats::FEATURES * THREAT_HIDDEN;
+#[cfg(not(threats))]
+const THREAT_BYTES: usize = 0;
+#[cfg(pawn_pairs)]
+const PAIR_BYTES: usize = crate::pawn_pairs::FEATURES * THREAT_HIDDEN;
+#[cfg(not(pawn_pairs))]
+const PAIR_BYTES: usize = 0;
+
+/// The build ends here if its network file is cut off or too long. The program
+/// would refuse the file and play on with the hand-written evaluation.
+const _: () = {
+    if let Some((bytes, threats, pairs)) = BUNDLED {
+        let whole = BODY + if threats { THREAT_BYTES } else { 0 } + if pairs { PAIR_BYTES } else { 0 };
+        assert!(bytes == whole, "the network file to build with is not whole: its size is not what its header says");
+    }
+};
+
 static NETWORK: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
 
 #[cfg(embedded_net)]
@@ -288,7 +308,7 @@ unsafe fn parse(bytes: &[u8], net: *mut Part) -> Result<(), String> {
             if width != THREAT_HIDDEN {
                 return Err(format!("network threat rows are {width} wide, this build reads {THREAT_HIDDEN}"));
             }
-            crate::threats::FEATURES * THREAT_HIDDEN
+            THREAT_BYTES
         }
         #[cfg(not(threats))]
         THREAT_SET => {
@@ -303,7 +323,7 @@ unsafe fn parse(bytes: &[u8], net: *mut Part) -> Result<(), String> {
         if ranks != PAIR_RANKS {
             return Err(format!("network pawn pairs reach {ranks} ranks, this build reads {PAIR_RANKS}"));
         }
-        crate::pawn_pairs::FEATURES * THREAT_HIDDEN
+        PAIR_BYTES
     } else {
         0
     };
@@ -540,12 +560,41 @@ unsafe fn write(bytes: &[u8], net: *mut Network) -> Result<(), String> {
 /// the bytes go straight to their places, and only the small layers after the
 /// accumulators, whose order in memory is another, by way of a buffer.
 /// `parse` checks what a stranger's file could break; this one belongs to the
-/// program, so its shape and length are enough.
+/// program, so what stands in front of each network and the length are enough.
 #[cfg(any(feature = "console", feature = "hosted"))]
-pub fn read(mut file: impl std::io::Read) -> Result<(), String> {
+pub fn read(file: impl std::io::Read) -> Result<(), String> {
+    let place = place();
+    if place.is_null() {
+        return Err("no memory for the network".into());
+    }
+    // SAFETY: plain arrays of numbers; zeros are valid. The memory is
+    // `place`'s, and given back if nothing came of it.
+    unsafe {
+        place.write_bytes(0, 1);
+        if let Err(e) = read_to(file, &mut *place) {
+            std::alloc::dealloc(place.cast(), room());
+            return Err(e);
+        }
+    }
+    install(place);
+    Ok(())
+}
+
+#[cfg(any(feature = "console", feature = "hosted", all(test, pawn_pairs, not(target_feature = "avx2"))))]
+fn read_to(mut file: impl std::io::Read, net: &mut Network) -> Result<(), String> {
     const { assert!(cfg!(all(sparse_net, threats, pawn_pairs)) && !cfg!(target_feature = "avx2")) };
-    /// The header of the network this program was built for.
-    const EXPECTED: [u8; HEADER] = *include_bytes!(env!("MORUMORI_BUNDLED_NET")).first_chunk().unwrap();
+    /// What stands in front of each network this program was built for: its
+    /// header, and the table if it has one (else the first weights). The
+    /// boards and maps of the later ones are not in the first header.
+    const EXPECTED: [[u8; HEADER + answers::TABLE]; PARTS] = {
+        let file = include_bytes!(env!("MORUMORI_BUNDLED_NET"));
+        let (mut fronts, mut i) = ([[0; HEADER + answers::TABLE]; PARTS], 0);
+        while i < PARTS {
+            fronts[i] = *file.split_at(file.len() / PARTS * i).1.first_chunk().unwrap();
+            i += 1;
+        }
+        fronts
+    };
 
     fn bytes<const N: usize>(rows: &mut [[i8; N]]) -> &mut [u8] {
         // SAFETY: rows of i8 have no padding, and any byte is an i8.
@@ -554,26 +603,13 @@ pub fn read(mut file: impl std::io::Read) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("cannot read the network: {e}");
     // With room for the table behind it.
     let mut header = [0; HEADER + answers::TABLE];
-    file.read_exact(&mut header[..HEADER]).map_err(failed)?;
-    if header[..HEADER] != EXPECTED {
-        return Err("this is another network than the program was built for".into());
-    }
-    let place = place();
-    if place.is_null() {
-        return Err("no memory for the network".into());
-    }
-    // SAFETY: plain arrays of numbers; zeros are valid. Without a network the
-    // program ends, so the memory is not given back on the way out.
-    let net = unsafe {
-        place.write_bytes(0, 1);
-        &mut *place
-    };
-    for (i, part) in net.parts.iter_mut().enumerate() {
-        if i > 0 {
-            file.read_exact(&mut header[..HEADER]).map_err(failed)?;
-        }
+    for (part, expected) in net.parts.iter_mut().zip(&EXPECTED) {
+        file.read_exact(&mut header[..HEADER]).map_err(failed)?;
         let front = answers::front(&header);
         file.read_exact(&mut header[HEADER..front]).map_err(failed)?;
+        if header[..front] != expected[..front] {
+            return Err("this is another network than the program was built for".into());
+        }
         part.maps = Maps::read(&header);
         file.read_exact(bytes(&mut part.ft_weights)).map_err(failed)?;
         let mut rest = vec![0; BODY - std::mem::size_of_val(&part.ft_weights)];
@@ -589,7 +625,6 @@ pub fn read(mut file: impl std::io::Read) -> Result<(), String> {
         file.read_exact(bytes(&mut part.pair_weights)).map_err(failed)?;
         part.out_scale = u32::from_le_bytes(*header[52..].first_chunk().unwrap()) as i64;
     }
-    install(place);
     Ok(())
 }
 
@@ -1537,5 +1572,53 @@ mod nearby_tests {
         assert!(refused(&two) && refused(&[]) && refused(&one[..one.len() - 1]));
         two[58..60].copy_from_slice(&(7u16 | 9 << 5).to_le_bytes());
         assert!(refused(&two));
+    }
+}
+
+#[cfg(all(test, pawn_pairs, not(target_feature = "avx2")))]
+mod read_tests {
+    use super::*;
+
+    /// A program without the network in it reads what `load` would, and takes
+    /// no other file than its own: every header and table is compared, not the
+    /// first header alone.
+    #[test]
+    fn every_front_of_the_file_is_compared() {
+        crate::attacks::init();
+        let mut file = std::fs::read(env!("MORUMORI_BUNDLED_NET")).unwrap();
+        let mut net = Box::<Network>::new_uninit();
+        // SAFETY: plain arrays of numbers; zeros are valid.
+        let mut net = unsafe {
+            net.as_mut_ptr().write_bytes(0, 1);
+            net.assume_init()
+        };
+        assert_eq!(read_to(&file[..], &mut net), Ok(()));
+        {
+            let mut loaded = Box::<Network>::new_uninit();
+            // SAFETY: `write` fills it or fails.
+            let loaded = unsafe {
+                write(&file, loaded.as_mut_ptr()).unwrap();
+                loaded.assume_init()
+            };
+            for (a, b) in net.parts.iter().zip(&loaded.parts) {
+                assert!(a.ft_weights == b.ft_weights && a.ft_bias == b.ft_bias && a.threat_weights == b.threat_weights && a.pair_weights == b.pair_weights);
+                assert!((a.out_scale, a.maps.king, a.maps.head) == (b.out_scale, b.maps.king, b.maps.head));
+            }
+            for fen in crate::threats::tests::STARTS {
+                let pos = Position::from_fen(fen).unwrap();
+                assert_eq!(evaluate_fresh(&net, &pos), evaluate_fresh(&loaded, &pos), "{fen}");
+            }
+        }
+        for part in 0..PARTS {
+            let at = file.len() / PARTS * part;
+            // Scale and king buckets; in a table men, heavy pieces and output layers.
+            let front = answers::front(&file[at..]);
+            for byte in [52, 20, 51, 66, 68, 104].into_iter().filter(|&b| b < front) {
+                file[at + byte] ^= 1;
+                assert!(read_to(&file[..], &mut net).is_err(), "byte {byte} of network {part}");
+                file[at + byte] ^= 1;
+            }
+        }
+        assert!(read_to(&file[..file.len() - 1], &mut net).is_err());
     }
 }

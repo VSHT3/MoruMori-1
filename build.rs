@@ -82,6 +82,9 @@ fn main() {
     // How many networks of one shape stand in the file one behind the other,
     // and which of them each board asks.
     let (mut nets, mut who) = (1, [[0; 33]; 3]);
+    // Bytes of weights in each of them, and whether threat rows and pawn-pair
+    // rows are among these.
+    let mut weights = None;
     if path.exists() {
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.len() >= 64 && &bytes[0..4] == b"MGNA", "{} is not a network file", path.display());
@@ -129,6 +132,9 @@ fn main() {
             "the maps of {} name a king bucket or output layer that it does not have",
             path.display()
         );
+        // Whether that is a whole network, src/nnue.rs decides, which knows
+        // the sizes; the build fails there if it is not.
+        weights = Some((net(0).len() - answers::front(net(0)), threat_set == 2, pawn_pairs));
         if std::env::var_os("CARGO_FEATURE_NET_APART").is_none() {
             println!("cargo::rustc-cfg=embedded_net");
         }
@@ -204,6 +210,9 @@ fn main() {
          /// Which of them each board asks, by the men on it (0 to 32): without\n\
          /// queen and rook, with a rook alone, with a queen.\n\
          pub const ANSWERS: [[u8; 33]; 3] = {who:?};\n\
+         /// The file, if there is one: bytes of weights in each network, and\n\
+         /// whether threat rows and pawn-pair rows are among them.\n\
+         pub const BUNDLED: Option<(usize, bool, bool)> = {weights:?};\n\
          /// Width of the threat rows: they add to the first THREAT_HIDDEN numbers\n\
          /// of each side's accumulator (header word 14; 0 there means HIDDEN).\n\
          #[cfg_attr(not(threats), allow(dead_code))]\n\

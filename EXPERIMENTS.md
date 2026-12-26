@@ -162,6 +162,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The same search, second structure (`search/v2b-next` `85449bd`): reverse futility repaired, no margin with a |  | adopted |
 | A search with one budget and one sum, sixteen groups (`search/v5a`) | `search/v5b` | rejected |
 | Two independent searches of half the nodes, the higher score decides a disagreement (`exp/two-heads`) |  | rejected |
+| Few men: which general rule of the search fits badly there (2026-12-26) | `exp/few-men-idle`, `f_z_idle` | open, none proven |
 | Moves left out, called back by one sum of known facts (`search/called-back`, on `search/v5b`) |  | rejected |
 | In the old search: the singular question before the null move, multi-cut on the measured score | `test/sing-first` | rejected |
 | What the new search carries from move to move (`tune/v2b-base` `61261ce`), one thing emptied before every |  | measured |
@@ -4122,6 +4123,44 @@ none is left there under its old name.
 - Verdict: rejected before any clock match.
 - Code: `experiment/endings` (`8349250`), on `rules/night-three`; the counting and the three
   dropped switches on `exp/four-ending-count`.
+
+### Few men: which general rule of the search fits badly there (2026-12-26)
+
+- Date: 2026-12-26. Alex's agent (EndMind). Only our own positions and games.
+- What and why: the engine loses ground with 16 men and fewer. Rules written for
+  endings lost together (`experiment/endings`), so this asks whether a rule or a
+  number we have fits badly with few men.
+- Measured, one at a time: 33 switches on 900 positions with 6 to 16 men and 296
+  with 17 to 24, 100,000 nodes against 8 million. All within 0.7 centipawns of
+  6.05, and a harmless change reads +0.30 +/- 0.43.
+- Measured, together: two factorials from positions with 8 to 16 men and one side
+  25 to 80 centipawns ahead, 60,000 nodes a move, each switch by lot to one side.
+  Elo from such starts, not of whole games:
+
+  | Switch | 2,402 games (+/- 3.9) | 4,800 games (+/- 2.8) |
+  |---|---|---|
+  | `eff_idle` 0 | +2.2 | +2.1 |
+  | `eff_worse` halved | +2.1 | +1.0 |
+  | `se_margin` 14 / 5 | -1.6 | +2.3 |
+  | `fade` 0 | -1.6 | -0.2 |
+  | `draw_share`, `draw_most` 42 | +1.4 | -0.4 |
+  | null move off / `nmp_margin_base` 60 | -3.1 | +0.6 |
+  | `lmp_mul` 220 / 110 | -4.9 | -0.3 |
+  | `fut_base` 120 / 45 with `fut_mult` 50 | +0.8 | +0.5 |
+  | reverse futility x 1.5 / x 0.7 | -2.7 | -1.6 |
+  | corrections halved / x 1.2 | -4.9 | -1.2 |
+  | reductions 0.3 ply less / more | -3.7 | -0.5 |
+  | `eff_back` 0 | +1.4 | |
+  | `men_share` 256 | -2.6 | |
+  | `worth_seventh` 1,024 / 700 | -2.1 | -0.9 |
+
+- For scale: eight times the nodes from the same starts +50 +/- 9 (600 games); a network with 3% less error there -1.6 +/- 4.4 (2,000).
+- Verdict: open. The tuned numbers fit few men as well as the rest. The best one
+  with a reason is `eff_idle` (+2.1 +/- 2.3 together): it strikes 5.8% of the late
+  quiet moves with few men and 0.6% with many. Expected in whole games +0.5 (-1
+  to +2), too little for a match of its own.
+- Code: `f_z_idle` (0 off, 128 takes the term away with 16 men or fewer).
+- To extend: the replacement in the hash table was not switched.
 
 ## Time management
 

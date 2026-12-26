@@ -465,6 +465,11 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+    // How much of `eff_idle` (1/128) is not taken with sixteen men or fewer; from twenty
+    // on it stays whole. With few men it strikes 5.8% of the late quiet moves, with more
+    // than 25 men 0.6%. Without it, 7,106 duels of our own from endings at 60,000 nodes a
+    // move read +2.1 +/- 2.3 Elo (EXPERIMENTS.md). 0 is off, 128 takes all of it.
+    f_z_idle = 0, 0, 128;
 }
 
 #[cfg(feature = "tune")]

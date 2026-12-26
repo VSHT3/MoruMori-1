@@ -2281,7 +2281,10 @@ impl Worker {
                         own -= eff_road();
                     }
                 } else if ply >= 8 && pos.halfmove as usize >= ply {
-                    own += eff_idle();
+                    // With few men such lines are ten times as common, and a king or
+                    // a rook on its way needs the depth: less of it with fewer than
+                    // twenty men, least with sixteen.
+                    own += eff_idle() * (128 - (4 - men(pos)).clamp(0, 4) * f_z_idle() / 4) / 128;
                 }
                 // Part of our plan, the last main line.
                 if self.plan[pos.stm][mv.from()] >> mv.to() & 1 != 0 {

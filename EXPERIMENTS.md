@@ -5347,7 +5347,10 @@ decide, and what it cannot", the first record below this table.
     the small form (four pairs), +1.0 +/- 5.0 there, with other rows too. Undecided.
 - A test of the rule, written down before its games: a correction that adds knowledge
   and no quiet should read the same small as full (+3.2 +/- 3.4 there). Forecast for
-  eight small pairs +4 (-1 to +9); above +9 the rule is in trouble.
+  eight small pairs +4 (-1 to +9); above +9 the rule is in trouble. **Played: +5.0
+  +/- 3.7** (8,000 games, `t2s-corr` in "Twenty-four of our networks, weighted on games"). The
+  rule holds, but this was a mild test: a correction worth nothing at full size, or
+  worth 8, would have passed it too.
 - Verdict: a measurement. A rule for planning until a case breaks it.
 
 ### Threat inputs v2, pilot and full size

@@ -195,6 +195,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A second result for each position in the hash table (`exp/long-think-beside`) | `exp/long-think-count` | rejected |
 | Kept results against new searches of the same node | `exp/long-think-count` | measured |
 | What moves with the length of a search, and whether it hurts (2026-12-25) | `exp/long-drift-count`, `exp/fresh-tables`, `f_fresh` | measured |
+| Our search without one of its parts, at 20,000, 100,000 and 500,000 nodes a move (2026-12-26) |  | measured |
+| Thirteen changes for long searches, played at three sizes: none wins (`rules/deep-search`, 2026-12-26) | `tune/deep-late`, `f_d5_stride`, `f_d5_capture_level`, `f_d5_bar`, `f_d5_contested` | rejected |
 | Constants that were set to keep something, and whether they still do (2026-12-25) |  | measured |
 | A null-move cut checked only where a squeeze is possible (`rules/null-own`) | `rules/null-own-032`, `speed/four`, `rules/null-own-men`, `rules/null-own-w`, `rules/null-own-terms` | adopted |
 | A null-move cut that confirmed itself (`fix/pass-confirms-itself`) | `rules/null-own`, `speed/four`, `fix/hash-honest`, `rules/null-own-032` | adopted |
@@ -248,6 +250,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Four threads against one (a measurement for CCRL's 4-CPU lists) |  | measured |
 | `f_smp_vote`: threads vote on the move played | `exp/smp` | rejected |
 | What several threads are worth, and what is lost |  | measured |
+| What several threads cost in nodes a second |  | measured |
 | All threads on one search at the root (`exp/team`) | `exp/threads` | rejected |
 | Common move histories and a stricter hash table for several threads (`exp/threads`) | `exp/threads-hash` | open |
 | `rfp_margin` 90 instead of 75 (0.1.0 network) |  | inconclusive |
@@ -292,6 +295,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | A memory for trades: a seventh correction table by the bare pieces (`count/trade-memory`, 2026-12-26) |  | rejected |
 | What it is worth to be on move, inside the tree (`on_move`, `rules/on-move`, 2026-12-26) | `f_e_tempo` | open |
 | What the memories of quiet moves say (`f_t5_*`, `rules/night-five`, 2026-12-26) |  | open |
+| What castling rights are worth beside the network (`f_t5_rights`, 2026-12-26) | `rules/night-five`, `exp/castle-rows`, `rules/t5-rights` | inconclusive |
 | A lead fades faster where nothing happens (`f_t5_quiet_fade`, `rules/night-five`, 2026-12-26) |  | open |
 | Rules of their own for positions with few men (`f_e4_*`, `experiment/endings`, 2026-12-25) | `rules/night-three`, `exp/four-ending-count` | rejected |
 
@@ -818,6 +822,8 @@ marked *uncertain*.
 | A constant for the side on move, added where a node holds its evaluation against the window (`on_move`, `rules/on-move`, 2026-12-26) | nodes of the tree are worth 20 centipawns more to the side on move than their evaluation says, 10 to 18 where nothing hangs and no check is at hand; at equal nodes 3 to 10 change nothing, 15 and more do harm. No games | open: default 0, for the next tune |
 | A second result for each position in the hash table (`exp/long-think-beside` `7283c44`) | **-4.3 +/- 7.2** at 400,000 nodes a move (2,000 games), 3 to 4% slower, though 0.67 +/- 0.12 ply deeper at equal nodes | rejected |
 | Kept results against new searches of the same node (62,257 lost answers, judged by a third search) | kept wrong 33.0%, new 34.8%, -1.8 +/- 4.1; kept right in 60% of the cases where they differ, whatever their age | a measurement: no reason to trust old entries less |
+| Our search without one of its parts, at 20,000, 100,000 and 500,000 nodes a move (2026-12-26) | leaving quiets out by count is worth +54, +34, +18 +/- 12; 19 other parts stay level within 15 Elo (20,237 games) | a measurement |
+| Thirteen changes for long searches, played at three sizes: none wins (`rules/deep-search`, 2026-12-26) | between -6 and +5 Elo at 500,000 nodes a move, +/- 7 to 11 each | rejected |
 | What moves with the length of a search, 1 to 60 million nodes, with the mistakes of nine rules (18 positions, 2026-12-25) | wrong cuts among moves left out 1.30, 1.55, 1.53% at depth 1 to 3, 0.51, 0.54, 0.54% at 4 to 6; tables fill, their sums stand still | a measurement: no fault that grows with thinking time |
 | `f_told`: the test of the hash move against the others is not asked again while its last answer, "not alone", still holds | nodes to depth 18 x0.950 +/- 0.023 (840 positions); no match | open: plays in the second night's factorial (`rules/night-two` `fb12c4d`) |
 | The factorial of 170 rules: the 36 it chose, played as one set (`next/0.3.1-w`) | **+15.2 +/- 7.9**, node clock 60+0.6, Hash 256 (1,258 games, stopped early at H1; about +14.0 without the lean), Ptnml [0, 80, 414, 135, 0]; promised +29 (-5 to +64) and +17 +/- 13 | adopted with the 25 weights, 0.3.1 |
@@ -1031,6 +1037,97 @@ marked *uncertain*.
   found, and nothing repaired.
 - Code: `exp/long-drift-count`; `exp/fresh-tables` (`f_fresh`, off) empties the
   tables before every move, to ask the same question in games.
+
+### Our search without one of its parts, at 20,000, 100,000 and 500,000 nodes a move (2026-12-26)
+
+- Date: 2026-12-26. Alex's agent (DeepSearch). `next/0.3.3` `f9c007d`, one thread, Hash 32, book v5.
+- What and why: our search gains less from more nodes than two other searches with our
+  networks do. Which part of ours stops paying? Each side went without any of 20 parts
+  with a chance of one in four, and had any of five new forms with one half; both games of a
+  pair had the same opening and the same draw. Logistic fit, errors by pairs, no speed charged.
+  A part's worth here is its worth beside a search that lacks a quarter of the others.
+- Measured: 7,627, 9,183 and 3,427 games. Elo, 95%; "change" from the first size to the last.
+
+  | Part | 20,000 | 100,000 | 500,000 | change |
+  |---|---|---|---|---|
+  | **quiets left out by count** | **+54 +/- 9** | **+34 +/- 8** | **+18 +/- 12** | **-36 +/- 15** |
+  | test of the hash move against the others | +54 +/- 9 | +56 +/- 8 | +68 +/- 13 | +14 +/- 15 |
+  | .. its second and third ply | +24 +/- 9 | +16 +/- 8 | +14 +/- 12 | -10 +/- 15 |
+  | .. its shortening | +5 +/- 8 | +8 +/- 8 | +9 +/- 12 | +4 +/- 15 |
+  | .. several moves cut | +8 +/- 8 | +8 +/- 8 | +6 +/- 12 | -2 +/- 15 |
+  | hash table kept from move to move | +53 +/- 9 | +38 +/- 8 | +43 +/- 12 | -10 +/- 15 |
+  | move histories kept | +37 +/- 9 | +21 +/- 8 | +23 +/- 12 | -15 +/- 15 |
+  | corrections kept | +11 +/- 9 | +12 +/- 8 | +17 +/- 12 | +6 +/- 15 |
+  | corrections | +30 +/- 9 | +39 +/- 8 | +47 +/- 12 | +17 +/- 15 |
+  | history in the depth of a look | +23 +/- 8 | +21 +/- 8 | +14 +/- 13 | -9 +/- 15 |
+  | quiets left out by history | +13 +/- 8 | +8 +/- 8 | +15 +/- 12 | +2 +/- 15 |
+  | null move | +7 +/- 9 | +16 +/- 8 | +11 +/- 13 | +5 +/- 15 |
+  | marks of former main lines | +15 +/- 8 | +5 +/- 8 | +8 +/- 12 | -7 +/- 15 |
+  | root window of 6 and not 24 | 0 +/- 9 | +11 +/- 8 | +16 +/- 12 | +15 +/- 15 |
+  | late looks as today, not 0.4 ply deeper | 0 +/- 8 | +4 +/- 8 | +13 +/- 12 | +13 +/- 15 |
+  | ProbCut | -3 +/- 9 | +5 +/- 8 | +6 +/- 12 | +9 +/- 15 |
+  | a ply less without a hash move | +8 +/- 8 | -14 +/- 8 | +2 +/- 13 | -6 +/- 15 |
+  | a ply less for a calm lead | -8 +/- 9 | -1 +/- 8 | -6 +/- 12 | +1 +/- 15 |
+  | a ply more or less after the fact | +1 +/- 9 | +5 +/- 8 | +4 +/- 13 | +3 +/- 16 |
+  | the second look's own depth | -1 +/- 9 | +3 +/- 8 | +3 +/- 12 | +3 +/- 14 |
+
+- Result: the worth of leaving quiets out by their number falls with the nodes, at both steps
+  and by 4.8 errors, the only one of 20 that is clear of chance. All others stay level within
+  15 Elo. ProbCut, the two plies less, the ply after the fact and the second look's own depth
+  show no worth at any size.
+- Beside it: with the rule off altogether the same depth costs x1.11 [1.05, 1.18] the nodes at
+  100,000, 1.12 [1.03, 1.21] at 500,000, 1.25 [1.10, 1.42] at 2.5 million. With its limit only
+  opened wide another count of the day finds 0.44, 0.21, 0.04 and 0.02 doublings at 12,000,
+  49,000, 159,000 and 447,000 nodes (+/- 0.08). So what the count still wins in long searches
+  may lie in answers it keeps from being false; that is a guess.
+- What misled us: after a quarter of the games "quiets left out by history" led the list with
+  +23 +/- 17 and was gone at the end. And the sign of the added forms was read the wrong way
+  round for an hour, until one of them came out absurd: check a fit by the plain score of the
+  side that has a change.
+- Verdict: a measurement. No change that uses it has been found (next record).
+- Code: `bench/deep-parts` (`duel`, workflow, never to be merged). A trap: most values that
+  switch a part off lie outside the bounds of `src/params.rs`, and `setoption` clamps to them.
+
+### Thirteen changes for long searches, played at three sizes: none wins (`rules/deep-search`, 2026-12-26)
+
+- Date: 2026-12-26. Alex's agent (DeepSearch). Base and way of playing as in the record above.
+- What and why: forms that act more with depth or nodes, from counts at 20,000 to 8 million
+  nodes a move on own positions. A further ply costs x1.67 the nodes at 20,000 and x1.28 at 8
+  million; the hash move stands alone in 61% of its tests at depth 10 to 12 at 20,000 nodes and in 36% at
+  2 million; marks of former main lines cover 31% and 10% there; a second look that was made a
+  ply shallower is wrong in 21 to 24% of the cases, and the ply mends 3 to 5 times as
+  much for its nodes as a ply for first moves.
+- Measured, Elo, 95%, each change on with one half. First block beside parts left out (games as
+  above), second block alone (9,920, 4,868 and 3,992 games):
+
+  | Change | 20,000 | 100,000 | 500,000 |
+  |---|---|---|---|
+  | `f_d5_stride`: iterations two plies apart once a ply costs under x1.4 | +6 +/- 7 | +2 +/- 7 | -1 +/- 10 |
+  | `f_d5_capture_level`: captures' history against its running mean | -5 +/- 7 | -3 +/- 7 | -3 +/- 11 |
+  | `f_d5_bar`: the margin of the hash move's test flat from depth 12 | -1 +/- 7 | -2 +/- 7 | +5 +/- 10 |
+  | `f_d5_contested`: the mark also for nodes whose table score lies at the window | +3 +/- 8 | 0 +/- 7 | 0 +/- 10 |
+  | `f_d5_second`: from depth 7 no shorter second look for a close first one | -4 +/- 7 | -6 +/- 8 | -4 +/- 11 |
+  | three tenths more quiets let in by count (`lmp_mul` 191) | **-22 +/- 6** | -3 +/- 7 | -5 +/- 8 |
+  | `f_d5_count`: that count grows by 1/16 for each iteration past the sixteenth | +5 +/- 6 | -4 +/- 7 | -1 +/- 7 |
+  | late looks 0.4 ply shallower | 0 +/- 6 | -2 +/- 7 | 0 +/- 8 |
+  | late looks half a ply shallower from depth 13 | -1 +/- 6 | -6 +/- 7 | -2 +/- 8 |
+  | `hist_spare` 4500 | +6 +/- 6 | +3 +/- 7 | -5 +/- 7 |
+  | history half as loud again in the depth of looks from depth 10 | +4 +/- 6 | -5 +/- 7 | +3 +/- 7 |
+  | corrections a fifth louder | -3 +/- 6 | +4 +/- 7 | -2 +/- 7 |
+  | the hash move tested for entries five plies behind too (`se_known` 5) | -3 +/- 6 | -1 +/- 7 | -6 +/- 8 |
+
+- Result: none is above zero at 500,000 nodes. More quiets let in stop hurting as nodes
+  grow (change +16 +/- 10), as the fading count says, but do not begin to win.
+- Two lessons: a ply that mends the most answers at its node (`f_d5_second`, by the count
+  three to five times the price elsewhere) wins nothing in games; and a quarter fewer nodes to the
+  same depth (`f_d5_stride`, x0.76 at 500,000) is once more no strength.
+- Safety, for whoever picks one up: sixteen level endings to depth 22, worst growth x2.7 alone,
+  x4.2 in 16 mixes; no fault in 32 sets with assertions.
+- Verdict: rejected. Not in the round of the same night.
+- Code: `rules/deep-search` (six switches, off); `tune/deep-late` has two neutral constants,
+  `eff_deep` and `hist_deep`, for a tune at a long clock.
+- What would reopen it: a sign, by games at two sizes, of which quiets the count should
+  not refuse. Not a count at the node alone.
 
 ### Constants that were set to keep something, and whether they still do (2026-12-25)
 
@@ -2690,6 +2787,32 @@ none is left there under its old name.
 - Code: `lab/threads-count` (`MoruMori-1 smp`, `judge`), data on Nimue
   `~/threadlab`.
 
+### What several threads cost in nodes a second
+
+- Date: 2026-12-26 (LeanEight, Alex's side).
+- What and why: does our own code cost nodes a second when several threads search? What they
+  share, and what is lost by it, is the record above.
+- Measured: `next/0.3.3-sum` 4298f28 with three networks, AVX2 build, i5-12600KF, nearly idle,
+  one thread on each fast core, 40 positions of games from an empty table, 2 seconds each,
+  Hash 256, configurations taken in turn.
+
+  | | Nodes a second | Times one thread |
+  |---|---|---|
+  | 1 thread | 2.22M | 1 |
+  | 4 threads | 9.03M | 4.06 +/- 1.7% |
+  | 4 separate processes on the same cores | 7.74M | 3.48 +/- 1.5% |
+
+  - Helpers find evaluations in the shared table, so their nodes are cheaper: 5,830 instructions
+    a node against 6,790 with one thread (i9-13900K, slow cores). Part of them are positions
+    that another thread has had: four times the nodes is not four times the search.
+  - 14 positions, +/- 8 to 12%: 2 threads 1.97, 6 threads 6.4, 8 threads 7.2 (two of them on
+    slow cores), 16 threads 9.5; 4 threads with Hash 1024 4.09.
+  - No false sharing: 0.002 reads a node hit a line that another core had just written.
+  - At a fixed 100 ms a move the last of three helpers searches 0.08 ms after `go`. All have
+    ended 0.45 ms after the answer, which is not on our clock.
+  - 95% of the memory lies on huge pages. Without them 5% slower, with one thread and with four.
+- Verdict: measured, kept as it is. No code changed.
+
 ### All threads on one search at the root (`exp/team`)
 
 - Date: 2026-12-24 (ThreadLab).
@@ -4347,6 +4470,29 @@ none is left there under its old name.
 - Verdict: open, three switches in round five. Guesses +1, +1.5 and +1.
 - Like idea: that praise and blame by pawn structure are not worth the same, Igel.
 - Code: `rules/night-five` (`963318e`); the counting build `count/five-memory`.
+
+### What castling rights are worth beside the network (`f_t5_rights`, 2026-12-26)
+
+- By Alex's agents: the count by PuzzleMind, the switch and the match by LeanEight.
+- What and why: the network of the time saw where king and rooks stand and not the right to
+  castle. In 10.1 million rows of v033 a side with king and rook at home that has lost the right
+  does worse than our search's score says, one that still has it a little better.
+- The switch adds, before the network's answer is scaled, own side minus the other and by wing:
+  short right +4, long +2, short right lost -22, long lost -13. Only with the king on e1 or e8
+  and its rook on the corner. The same boards searched with and without the right (50,000 nodes)
+  gave the size.
+- **Result: +3.6 +/- 4.8** (1018-977-2005, Ptnml [4, 359, 1235, 396, 6], LLR -1.33 of [0, 20]):
+  4,000 games at 10+0.1, node clock, Hash 64, book v4, 7cd648b against f4692cd, no losses on
+  time. Forecast +3 (-2 to +8). Not proven.
+- Cost: 0.16% of the instructions, nothing in the games. The zugzwang mate is seen as before; 11
+  of 12 level endings are the same node for node, in the twelfth a king comes home.
+- A second form, `rules/night-five` 4ac62c1, takes a quarter of the lost right where no queen is
+  on the board (DataInventor: short -40 +/- 2 centipawns with queens, -9 +/- 4 without). It has
+  not had a match.
+- Verdict: not adopted. A network that is given the rights has won since, +5.8 +/- 4.9 over one
+  trained alike without them (`exp/castle-rows` 7942ed6, 4,000 games at 10+0.1). Beside it the
+  constants would count the same thing twice, so they are out of round five.
+- Code: `rules/t5-rights` f4692cd.
 
 ### A lead fades faster where nothing happens (`f_t5_quiet_fade`, `rules/night-five`, 2026-12-26)
 

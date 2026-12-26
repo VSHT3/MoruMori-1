@@ -474,7 +474,8 @@ params! {
     f_blind_ply = 1, 0, 1;
     // ----- What scales with the nodes of a search (DeepSearch) -----
     // Off at 0. Counted on our own positions with 20,000 to 8 million nodes a move, the
-    // tables warm from the moves before.
+    // tables warm from the moves before. Played at 20,000, 100,000 and 500,000 nodes a move:
+    // none is above zero (EXPERIMENTS.md, "Thirteen changes for long searches").
     //
     // The next iteration goes two plies deeper where the last ply cost less than 0.4 times
     // the nodes before it. A further ply multiplies them by 1.67 at 20,000 nodes, 1.58 at
@@ -495,14 +496,14 @@ params! {
     // with 10 to 12 plies left 31, 26, 16 and 10% of the nodes have one.
     f_d5_contested = 0, 0, 1;
     // From depth 7 on a second look is not a ply shallower because the first beat the best
-    // score by little. It is then wrong in 21 to 25% of 2,141 cases (a search four plies
-    // deeper says), and the missing ply changes 411 more answers rightly than wrongly for a
-    // million nodes with 10 to 12 plies left, 203 with 13 to 15 (a ply more for first moves:
-    // 152 and 82). With 4 to 6 left it is worth nothing.
+    // score by little. It is then wrong in 21 to 24% of 5,727 cases (a search four plies
+    // deeper says), and the missing ply changes 278 more answers rightly than wrongly for a
+    // million nodes with 10 to 12 plies left, 153 with 13 to 15 (a ply more for first moves:
+    // 54 and 73).
     f_d5_second = 0, 0, 1;
     // Past the sixteenth iteration the number of quiets a node tries grows by a sixteenth
     // of itself for each one. In games of this search without some of its parts, leaving
-    // quiets out by their number is worth 53 +/- 9 Elo at 20,000 nodes a move, 34 +/- 8 at
+    // quiets out by their number is worth 54 +/- 9 Elo at 20,000 nodes a move, 34 +/- 8 at
     // 100,000 and 18 +/- 12 at 500,000 (iterations 11, 15 and 21), the only one of 20 parts
     // that fades; it was tuned at some 200,000 to 600,000.
     f_d5_count = 0, 0, 1;

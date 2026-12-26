@@ -479,7 +479,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The weights of sibling last stages averaged (2026-12-23) |  | open |
 | Half the rate for the inputs and 144M more new rows at full size: `pp1024g8f` (2026-12-25) |  | rejected |
 | A correction of the label in the last stages only (2026-12-26) |  | rejected |
-| `few` once more, on other rows: up to 26 men, and divided by queens (2026-12-26) | `exp/own-drawers`, `--only` | rejected |
+| `few` once more, on other rows: up to 26 men, and divided by queens (2026-12-26) | `exp/own-drawers`, `--only` | adopted |
 | A third of all looks on newer games: the two halves of `pp1024g8g` (2026-12-26) |  | inconclusive |
 | Last stages of specialists at 5e-4 instead of 2e-4 (2026-12-26) |  | adopted |
 | A network that only the root calls, for boards without queen and rook (`exp/fourth-by-root`, 2026-12-26) |  | rejected |
@@ -6371,7 +6371,7 @@ Recipe, loss, schedule.
 | **1,024 wide with pawn pairs, on all our clean games** (`pp1024g8s`, `net/next` `31280db`): one network from scratch, seven passes over 6.72B positions (the files hold 7.75B records; the rest are captures and rows held out) and a last stage of one pass, output size per piece-count group matched to `n1024` (`docs/threats-v2.md`, "Pawn pairs") | **+16.5 +/- 5.0** over `n1024`, the network of 0.3.0, node clock 10+0.1, each at its own rate (4,000 games in full, Ptnml [8, 318, 1156, 512, 6]); **+15.7 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 148, 616, 234, 2], run 51401217591); 0.93 of its nodes a second in the search of 0.3.1 (bench, one efficiency core, 7 runs in turns) | superseded: 0.3.1 has `pp1024g8es` (next row) |
 | Half the rate for the inputs and 144M more new rows at full size (`pp1024g8f`, 2026-12-25) | against `pp1024g8es`, node clock 10+0.1: +1.0 +/- 5.0 (4,000 games) | rejected as a network; its opened net is the parent of `pp1024g8f-few` and `-many` |
 | A correction of the label in the last stages only, both halves of `pp1024g8g` (`pp1024g8g-fewc`, `-manyc`, 2026-12-26) | over the plain pair, node clock 10+0.1: **+0.7, about +/- 6** (2,588 games on sound machines); -2.9 +/- 4.8 as printed over 4,000 games, with 10% too few nodes on one throttled machine | rejected: level |
-| `few` once more, on other rows: up to 26 men, and divided by queens (`mm-g-queens`, 2026-12-26) | three networks, `few` divided by queens, over `pp1024g8g`'s pair, node clock 10+0.1: **+7.2 +/- 4.8** (4,000 games), 2.5% of speed charged. Error on unseen boards against the plain `few`: up to 26 men +0.24% +/- 0.10; **with a queen -2.65% +/- 0.27, without -2.83% +/- 0.16** | up to 26 men rejected; the division by queens open, 60+0.6 decides |
+| `few` once more, on other rows: up to 26 men, and divided by queens (`mm-g-queens`, 2026-12-26) | three networks, `few` divided by queens, over `pp1024g8g`'s pair, node clock 10+0.1: **+7.2 +/- 4.8** (4,000 games), 2.5% of speed charged; over 0.3.2's pair at 60+0.6, real clock: **+11.8 +/- 6.5** (2,000 games). Error on unseen boards against the plain `few`: up to 26 men +0.24% +/- 0.10; **with a queen -2.65% +/- 0.27, without -2.83% +/- 0.16** | the division by queens adopted for 0.3.3; up to 26 men rejected |
 | A third of all looks on newer games: the two halves of `pp1024g8g` (`mm-g-pair`, 2026-12-26) | over 0.3.2's pair, node clock 10+0.1: +4.1 +/- 4.9 (4,000 games) | inconclusive; the parent of the division by queens |
 | Last stages of specialists at 5e-4 instead of 2e-4 (`pp1024g8g-many5`, `-fewq5`, `-fewn5`, 2026-12-26) | error on unseen boards against the same stage at 2e-4: `many` -0.57% +/- 0.16, `fewq` -0.19% +/- 0.17, `fewn` -0.51% +/- 0.16; without queens and 18 to 21 men +1.55% +/- 0.36 | taken for `pp1024g8h`; no match of its own |
 | A network that only the root calls, for boards without queen and rook (2026-12-26) | 8,000 own games: 22.2% reach such a root with at most 21 men, 6.1% of all with a lead of 0.25 to 2.00, the rest is settled | rejected by a count, not trained |
@@ -8401,8 +8401,13 @@ Recipe, loss, schedule.
   4,000 games in full (1,062-979-1,959), Ptnml [7, 327, 1244, 420, 2], LLR 4.17 of
   [0, 20], accepted. The third network costs 2.5% of the speed; that is in the number
   (0.9752 charged, 0.9756 +/- 0.0011 in the games). Forecast +6 (-2 to +14).
-- Verdict: rows up to 26 men are rejected; the division by queens is open: it has
-  passed 10+0.1, and 60+0.6 against 0.3.2's pair decides.
+- **60+0.6 decided:** the same three networks against the two of 0.3.2, 5c123d1 on both
+  sides, real clock, Hash 256, book v5: **+11.8 +/- 6.5**, 2,000 games in full
+  (453-385-1,162), Ptnml [0, 147, 640, 211, 2], LLR 3.76 of [0, 10], accepted (run
+  51953738367). In the games they ran at 0.9778 +/- 0.0020 of the pair's speed. This is
+  the whole step from 0.3.2's networks, with the newer rows of `pp1024g8g` in it; the
+  division alone is the match before.
+- Verdict: the division by queens is adopted, for 0.3.3; rows up to 26 men are rejected.
 - Limits: one seed each. `fewn` read all rows of `pp1024g8g` with the labeller's
   answers written in, `fewq` 71% of them with the labeller running beside.
 - Code: `--only` of the trainer, `exp/own-drawers` for the engine.

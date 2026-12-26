@@ -3725,7 +3725,7 @@ entry.map_or(Move::NONE, |e| e.mv)
                         && (f_t3_rfp_unexpected() == 0 || cut_node || depth > 1)
                         // A lead that only the correction makes does not cut: the
                         // network itself must reach beta, or the hash table say so.
-                        && (eval != static_eval || raw_eval >= beta || lead > eval - beta)
+                        && (eval != static_eval || raw_eval >= beta)
                     {
                         return beta + lead * rfp_keep() / 100;
                     }
@@ -3736,7 +3736,7 @@ entry.map_or(Move::NONE, |e| e.mv)
                     let most = 2 * rfp_hung();
                     // A lead that only the correction makes does not cut: the
                     // network itself must reach beta, or the hash table say so.
-                    if (eval != static_eval || raw_eval >= beta || lead > eval - beta)
+                    if (eval != static_eval || raw_eval >= beta)
                         && (beats(most.max(0))
                             || most != 0
                                 && beats(most.min(0))

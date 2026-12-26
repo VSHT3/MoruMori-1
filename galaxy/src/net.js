@@ -8,6 +8,9 @@ const HEADER = 64;
 /** Bit of the inputs' word: a table of so many bytes behind the header says who answers (docs/netformat.md). */
 const HAS_TABLE = 1 << 12;
 const TABLE = 64;
+/** Only with a table: rows that no board can ask are not in the file, and the table says how long the network is. */
+const IS_LEAN = 1 << 13;
+const LENGTH = HEADER + 44;
 /** The kinds of board a network answers for, by byte 4 of its table: without queen and rook, with a rook alone, with a queen. */
 const KINDS = [[1, 1, 1], [0, 0, 1], [1, 1, 0], [1, 0, 0], [0, 1, 0]];
 const RING1 = 16;
@@ -19,6 +22,9 @@ const LIMIT = 32000 - 128 - 1;
 /** An activation of 1 (127) times a last weight of 1 (1024) times the output scale's 1024ths. */
 const UNIT = BigInt(127 * 1024 * 1024);
 
+const PAWN = 0;
+const ROOK = 3;
+const QUEEN = 4;
 const KING = 5;
 const PIECE = 0;
 const THREAT = 1;
@@ -102,6 +108,41 @@ function pawnPairs(ranks) {
 
 // ---- The file ----
 
+/** For each row its place among those that a lean file has: the rows of which `asked` is true. */
+function placesOf(asked) {
+  let count = 0;
+  return { places: Int32Array.from(asked, (there) => (there ? count++ : -1)), count };
+}
+
+/**
+ * The rows that a network in the lean form has: those that some board of its
+ * can ask (docs/netformat.md). Its own king stands on files a to d and in the
+ * row's bucket, no pawn that is a target on the first or the last rank, of two
+ * pieces of one type only the one on the lower square counts, and there may be
+ * no queens, or no queens and rooks. Pawns keep their piece rows on all ranks.
+ */
+function askedRows(kingBuckets, inputBuckets, kinds) {
+  const gone = (type) => (type === QUEEN && !kinds[2]) || (type === ROOK && !kinds[1] && !kinds[2]);
+  const pieces = Array.from({ length: inputBuckets * 768 }, (_, row) => {
+    const type = Math.floor((row % 384) / 64);
+    if (type !== KING || row % 768 >= 384) return !gone(type);
+    return (row & 7) < 4 && kingBuckets[((row & 63) >> 3) * 4 + (row & 7)] === Math.floor(row / 768);
+  });
+  const threats = [];
+  for (let attacker = 0; attacker < 10; attacker++) {
+    for (let target = 0; target < 10; target++) {
+      const [type, hit] = [attacker % 5, target % 5];
+      if (!((TARGETS[type] >> hit) & 1)) continue;
+      LINES[kindOf(attacker)].forEach((lines, from) => {
+        for (const to of lines.flat().sort((a, b) => a - b)) {
+          threats.push(!gone(type) && !gone(hit) && (hit !== PAWN || (to >= 8 && to < 56)) && (hit !== type || to > from));
+        }
+      });
+    }
+  }
+  return [placesOf(pieces), placesOf(threats)];
+}
+
 /**
  * Reads a network file. The weights are views into `arrayBuffer`, in file
  * order; every block of the format starts at a multiple of four bytes, and
@@ -120,9 +161,18 @@ export function parseNet(arrayBuffer) {
   if (tabled && arrayBuffer.byteLength < HEADER + TABLE) throw new Error('the network file is cut short');
   const borders = tabled ? [] : [16, 21, 26].map((bit) => (inputs >>> bit) & 31).filter((men) => men);
   const count = tabled ? new Uint8Array(arrayBuffer)[HEADER + 1] : borders.length + 1;
-  const size = arrayBuffer.byteLength / count;
-  if (!count || size % 4 || size < HEADER) throw new Error('the network file is cut short');
-  const parts = Array.from({ length: count }, (_, i) => parseOne(arrayBuffer, i * size, size, i ? 0 : borders.length));
+  const lean = tabled && (inputs & IS_LEAN) !== 0;
+  const parts = [];
+  let start = 0;
+  for (let i = 0; i < count; i++) {
+    const front = !lean || start + HEADER + TABLE <= arrayBuffer.byteLength;
+    const size = !lean ? arrayBuffer.byteLength / count : front ? new DataView(arrayBuffer).getUint32(start + LENGTH, true) : 0;
+    if (size % 4 || size < HEADER || start + size > arrayBuffer.byteLength) throw new Error('the network file is cut short');
+    parts.push(parseOne(arrayBuffer, start, size, i ? 0 : borders.length));
+    start += size;
+  }
+  if (!count || start !== arrayBuffer.byteLength) throw new Error('the network file has another length than its networks');
+  if (parts.some((part) => part.lean !== lean)) throw new Error('the networks of the file are not of one form');
   if (parts.some(({ table }) => (tabled ? table?.[1] !== count : table))) throw new Error('the networks of the file do not agree how many they are');
   const answers = [0, 1, 2].map((kind) => Array.from({ length: 33 }, (_, men) => {
     if (!tabled) return borders.filter((border) => men >= border).length;
@@ -175,7 +225,9 @@ function parseOne(arrayBuffer, start, length, more) {
   const threatSet = inputs & 0xff;
   const pairs = (inputs & PAIR_BIT) !== 0;
   const ranks = (inputs >>> 9) & 7;
-  if ((threatSet !== 0 && threatSet !== THREAT_SET) || inputs >>> 13 & (more ? 7 : -1) || ranks > 5 || (pairs ? !threatSet : ranks)) {
+  const lean = (inputs & IS_LEAN) !== 0;
+  if ((threatSet !== 0 && threatSet !== THREAT_SET) || inputs >>> 14 & (more ? 3 : -1) || ranks > 5 || (pairs ? !threatSet : ranks)
+    || (lean && !(threatSet && inputs & HAS_TABLE))) {
     throw new Error(`unknown kind of network inputs (0x${inputs.toString(16)})`);
   }
   const rowWidth = threatSet ? header[15] || hidden : 0;
@@ -198,23 +250,31 @@ function parseOne(arrayBuffer, start, length, more) {
     return new Type(arrayBuffer, from, count);
   };
 
+  const kingBuckets = new Uint8Array(arrayBuffer, start + 20, 32);
+  const [pieces, threats] = lean ? askedRows(kingBuckets, inputBuckets, KINDS[table[4]] ?? KINDS[0])
+    : [{ places: null, count: inputBuckets * 768 }, { places: null, count: threatFeatures }];
+
   const net = {
     version,
+    lean,
     hidden,
     deep,
     inputBuckets,
     outputBuckets,
     rowWidth,
     pairs,
-    kingBuckets: new Uint8Array(arrayBuffer, start + 20, 32),
+    kingBuckets,
     table,
     layers,
     /** Format 2: the unit of the output weights; format 3: centipawns per unit in 1024ths. */
     outScale,
-    pieceRows: take(deep ? Int8Array : Int16Array, inputBuckets * 768 * hidden),
+    pieceRows: take(deep ? Int8Array : Int16Array, pieces.count * hidden),
+    /** In the lean form the place of each row among those of the file. */
+    piecePlaces: pieces.places,
     bias: take(Int16Array, hidden),
     heads: [],
     threatRows: null,
+    threatPlaces: threats.places,
     pairRows: null,
     pairNumber: null,
   };
@@ -234,7 +294,7 @@ function parseOne(arrayBuffer, start, length, more) {
     for (let b = 0; b < outputBuckets; b++) net.heads.push({ out: take(Int16Array, 2 * hidden), outBias: 0 });
     take(Int32Array, outputBuckets).forEach((bias, b) => (net.heads[b].outBias = bias));
   }
-  if (rowWidth) net.threatRows = take(Int8Array, threatFeatures * rowWidth);
+  if (rowWidth) net.threatRows = take(Int8Array, threats.count * rowWidth);
   if (pairs) {
     const { number, count } = pawnPairs(ranks || 5);
     net.pairNumber = number;
@@ -257,7 +317,8 @@ function viewOf(net, colour, king) {
 /** Where the row of a piece on a square starts in `net.pieceRows`. */
 function pieceRow(net, colour, { flip, bucket }, piece, sq) {
   const side = piece >= 6 ? 1 : 0;
-  return (bucket * 768 + (side ^ colour) * 384 + (piece % 6) * 64 + (sq ^ flip)) * net.hidden;
+  const row = bucket * 768 + (side ^ colour) * 384 + (piece % 6) * 64 + (sq ^ flip);
+  return (net.piecePlaces?.[row] ?? row) * net.hidden;
 }
 
 /**
@@ -295,7 +356,7 @@ function eachInput(net, { board }, colour, each) {
         if ((TARGETS[type] >> hit) & 1 && (hit !== type || seenFrom < seenTo)) {
           const seen = ((target >= 6 ? 1 : 0) ^ colour) * 5 + hit;
           const feature = PAIR_BASE[attacker * 10 + seen] + reach[seenFrom * 64 + seenTo];
-          each(THREAT, from, to, net.threatRows, feature * rowWidth, rowWidth);
+          each(THREAT, from, to, net.threatRows, (net.threatPlaces?.[feature] ?? feature) * rowWidth, rowWidth);
         }
         break;
       }

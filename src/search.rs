@@ -122,6 +122,8 @@ const RISE: i32 = 48;
 const DOUBT: i32 = 20;
 /// How far the best move so far lies below alpha.
 const SHORT: i32 = 32;
+/// History of the late quiets with ten plies left and more, its sign turned.
+const HIST_DEEP: i32 = 7000;
 /// How far the others come above the bar of the singular test.
 const OVER: i32 = 16;
 
@@ -2313,6 +2315,8 @@ impl Worker {
             if quiet {
                 hist = self.quiet_history(pos, mv, at);
                 own -= hist * PLY / eff_hist_quiet();
+                own += eff_deep() * (depth - 8).max(0);
+                own -= (hist + HIST_DEEP) * PLY / eff_hist_quiet() * hist_deep() * (depth - 8).clamp(0, 12) / 128;
                 own -= at.danger.stake(pt, mv.from(), mv.to()) * eff_danger() / 64;
                 own -= eff_attack() * at.danger.attacks_dearer(pt, mv.to()) as i32;
                 own += eff_tt_noisy() * tt_noisy as i32;

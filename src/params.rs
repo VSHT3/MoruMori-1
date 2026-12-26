@@ -190,6 +190,13 @@ params! {
     // capture, a direct check, danger and its relief.
     eff_hist_quiet = 11288, 3000, 20000, 600.0;
     eff_hist_noisy = 6478, 2500, 14000, 550.0;
+    // For each ply of depth beyond the eighth (and history: up to twelve of them): effort a
+    // quiet is spared, and by how much more (1/128) its history counts, from the middle of
+    // the readings there. Failed late looks with 13 plies left and more are wrong once in
+    // 1,000 cases and less, and a reading of the histories foretells 1.7 times as much
+    // there as with 4 to 6.
+    eff_deep = 0, -400, 400, 25.0;
+    hist_deep = 0, -16, 48, 3.0;
     eff_tt_noisy = 905, 0, 3072, 110.0;
     eff_check = 1020, 0, 3072, 110.0;
     // (per 64 centipawns at stake); and for a capture that it takes back.

@@ -7,6 +7,7 @@
 //! and as the fixed opponent of `scripts/elo.sh`.
 
 use crate::attacks::*;
+use crate::params::*;
 use crate::position::Position;
 use crate::types::*;
 
@@ -114,6 +115,31 @@ fn distance(a: usize, b: usize) -> i32 {
 fn ring(sq: usize) -> i32 {
     let (f, r) = (file_of(sq) as i32, rank_of(sq) as i32);
     f.min(7 - f).min(r.min(7 - r))
+}
+
+/// What king and rook at home are worth by whether they may still castle, for the side
+/// to move: the network sees where they stand and not the right. The four numbers are
+/// from the results of 10.1 million positions of our own games beside the score that our
+/// search gave them, a fifth smaller, as the same boards searched with and without the
+/// right suggest. Standard squares only.
+#[inline(always)]
+pub fn castling(pos: &Position) -> i32 {
+    let at_home = pos.pieces[KING] & (pos.colors[WHITE] & bit(4) | pos.colors[BLACK] & bit(60));
+    if at_home == 0 || pos.apart != 0 { 0 } else { castling_worth(pos) }
+}
+
+#[inline(never)]
+fn castling_worth(pos: &Position) -> i32 {
+    let side = |c: usize| {
+        if pos.king_sq(c) != 56 * c + 4 {
+            return 0;
+        }
+        let (rooks, rights) = (pos.piece_bb(c, ROOK) >> (56 * c), pos.castling >> (2 * c));
+        let short = if rights & 1 != 0 { rights_short() } else { rights_short_lost() };
+        let long = if rights & 2 != 0 { rights_long() } else { rights_long_lost() };
+        short * (rooks >> 7 & 1) as i32 + long * (rooks & 1) as i32
+    };
+    side(pos.stm) - side(pos.stm ^ 1)
 }
 
 /// The value of a position without pawns in which one side has nothing but
@@ -316,4 +342,30 @@ pub fn evaluate(pos: &Position) -> i32 {
     let phase = phase.min(24);
     let score = (mg_score * phase + eg_score * (24 - phase)) / 24;
     (if pos.stm == WHITE { score } else { -score }) + TEMPO
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn castling_goes_by_wing_and_right() {
+        crate::tests::init();
+        let (held, lost) = ([rights_short(), rights_long()], [rights_short_lost(), rights_long_lost()]);
+        for (rights, worth) in [
+            ("KQkq", 0),
+            ("KQ", held[0] + held[1] - lost[0] - lost[1]),
+            ("Kkq", lost[1] - held[1]),
+            ("Qkq", lost[0] - held[0]),
+            ("kq", lost[0] + lost[1] - held[0] - held[1]),
+            ("-", 0),
+        ] {
+            let at = |stm: &str| castling(&Position::from_fen(&format!("r3k2r/8/8/8/8/8/8/R3K2R {stm} {rights} - 0 1")).unwrap());
+            assert_eq!((at("w"), at("b")), (worth, -worth), "{rights}");
+        }
+        // A rook gone from home, and a king gone.
+        let at = |fen: &str| castling(&Position::from_fen(fen).unwrap());
+        assert_eq!(at("4k3/8/8/8/8/8/8/1R2K2R w K - 0 1"), held[0]);
+        assert_eq!(at("4k3/8/8/8/8/8/8/R4K1R w - - 0 1"), 0);
+    }
 }

@@ -159,6 +159,12 @@ params! {
     // with a pawn of either side a step from promotion, in 1/1024.
     men_share = 128, 0, 512, 16.0;
     worth_seventh = 865, 400, 1300, 20.0;
+    // Centipawns for king and rook at home, by wing: they may still castle, or no
+    // longer (`f_t5_rights`).
+    rights_short = 4, -40, 40;
+    rights_long = 2, -40, 40;
+    rights_short_lost = -22, -80, 40;
+    rights_long_lost = -13, -80, 40;
     // Fifty-move counter: the evaluation loses w / 2048 of itself by move fifty.
     fade = 513, 0, 2048, 90.0;
 
@@ -1720,6 +1726,8 @@ params! {
     // keep their worth for longer. (That the evaluation fades with the counter at all is
     // old and common.)
     f_t5_quiet_fade = 0, 0, 1;
+    // What castling is worth beside the network, which does not see the rights.
+    f_t5_rights = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

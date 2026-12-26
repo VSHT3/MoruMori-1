@@ -146,7 +146,12 @@ the tables under 0.3.2 are still the newest of that kind.
   - The first thread may take over a result from another one that is one ply less deep than it
     wants. What rests on it is noted as one ply less deep, so that the threads cannot talk each
     other into a depth that none has searched. Coda, Cinder and Ethereal have like ideas.
-  - Four threads, real clock 10+0.1, Hash 256, book v5: TODO(threads-match).
+  - Four threads, real clock 10+0.1, Hash 256, book v5, three networks on both sides:
+    **+7.0 +/- 4.8** (3,600 games, 796 wins, 724 losses, 2,080 draws, Ptnml
+    [1, 285, 1159, 351, 4], run 51997504441, fork), no time losses. The test was passed
+    (LLR 3.37, asked 2.94). They cost 4% of the speed, which is in the result. An earlier part
+    of 1,490 games was cut off because its machines were needed; with it +7.7 +/- 4.1. Other
+    numbers of threads and longer clocks are not measured.
 - **Zugzwang: a check of our own.** Under 0.3.2 we wrote that the check of the pass is not
   perfect yet. (The engine lets a side pass; if it stands well even then, the position is
   left. In zugzwang that is wrong, because there every move makes things worse.) The old
@@ -164,12 +169,17 @@ the tables under 0.3.2 are still the newest of that kind.
     All three with the networks of 0.3.2; the tuned numbers are those of an earlier stage
     of the tune. The count moves by about 10 from run to run. It was made before the new
     networks and the six rules came in.
-  - With the new networks, on 57 such puzzles from our own searches: the engine with the six
-    rules solves 44 after 20,000 nodes (without them 41), 47 after 100,000 (50) and all 57
-    after a million.
-  - Still open: in `8/8/p1p5/1p5p/1P5p/8/PPP2K1p/4R1rk w - - 0 1` the engine finds the right
-    move, Rf1, but rarely sees that it wins. With 24 different small searches before it, it
-    saw the win 2 times (5M nodes, one thread); without the six rules, once.
+  - On the way the new check had lost a win that 0.3.2 sees. In
+    `8/8/p1p5/1p5p/1P5p/8/PPP2K1p/4R1rk w - - 0 1`, with 24 different small searches before it,
+    0.3.2 sees 24 times within 5M nodes that Rf1 wins, and the new check did not once; the move
+    it found every time. It had let every pawn move count as a way out. But where the
+    king is shut in and the piece has one move at most, pawn moves only count down to
+    the squeeze. Now it asks there too, and the win is seen 24 times of 24. This last step was
+    not played apart; it plays in the match of the whole.
+  - Beside that board 0.3.3 is level with 0.3.2, not better. 57 puzzles from our own searches,
+    each four times with different small searches before it: 161 of 228 solved after 20,000
+    nodes (0.3.2: 169) and 195 after 100,000 (200). 84 positions some moves
+    before a squeeze: 146 of 336 (139) and 139 (142).
   - In games it is level: node clock 60+0.6, Hash 256, book v5, one network,
     **+1.0 +/- 6.6** (2,000 games, Ptnml [1, 181, 629, 189, 0], run 51873027574, fork).
     The rule before it: in, if it is not worse.

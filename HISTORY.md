@@ -169,8 +169,9 @@ yet; what 0.3.1 scored against 16 of them stands in the entry below this one.
     sum.
 - **The finished version against other engines** (`ac69f7b`; in brackets their
   CCRL Blitz and 40/15 ratings, as `scripts/gha_gauntlet.py` has them; GitHub's
-  free machines, real clock 60+0.6, Hash 64, one thread, the openings that 0.3.1 had
-  against the same five, TODO(top) games, no time losses on either side):
+  free machines, real clock 60+0.6, Hash 64, one thread, openings of its own, not
+  those that 0.3.1 had against the same five, TODO(top) games, no time losses on
+  either side):
 
   | Five near the top (run TODO(top)) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
   |---|---|---|---|---|

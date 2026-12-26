@@ -80,20 +80,16 @@ impl Story {
 mod tests {
     use super::*;
 
-    /// What is remembered belongs to one game, and four searches make a story.
+    /// What is remembered belongs to one game.
     #[test]
     fn a_story_belongs_to_one_game() {
         let mut s = Story::new();
         for score in [30, 12, 25] {
             s.note(score, Move::NONE);
-            s.begin(true, Move::NONE);
-            assert!(!s.steady(20));
         }
-        s.note(18, Move::NONE);
-        assert!(s.steady(18) && !s.steady(17));
-        s.note(-12, Move::NONE);
-        assert!(!s.steady(20));
+        s.begin(true, Move::NONE);
+        assert_eq!(s.scores, [25, 12, 30, NO_SCORE]);
         s.begin(false, Move::NONE);
-        assert!(!s.steady(1000) && !s.foreseen && s.spares(1) == 0);
+        assert!(s.scores == [NO_SCORE; KEPT] && !s.foreseen && s.spares(1) == 0);
     }
 }

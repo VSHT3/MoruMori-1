@@ -500,6 +500,14 @@ params! {
     // save 1.3 +/- 1.3% of the nodes.
     // (Like idea: Igel.)
     f_t4_common = 0, 0, 1, 1.0;
+    // Where the first thread finds a result that would end the work but is not
+    // deep enough, it searches on, and in the next iterations will want it deeper
+    // still. It says so, and the first helper that meets the position searches it
+    // two plies deeper than the first thread does now. A wish asks for depth and
+    // says nothing of the score. Four threads need 4 +/- 3% fewer nodes for the
+    // same depth. (That helpers also borrow plies from each other, as the first
+    // thread does by `f_t4_vouch`, was tried: 0 +/- 3%.)
+    f_t4_wish = 0, 0, 1, 1.0;
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;

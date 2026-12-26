@@ -66,6 +66,13 @@ const VOICES_AGREE: f64 = 90.0;
 const VOICES_DIFFER: f64 = 180.0;
 /// Least depth at which the first thread borrows a ply (`f_t4_vouch`).
 const BORROWS: i32 = 8;
+/// Wishes of the first thread that stand at once (`f_t4_wish`), the least depth
+/// at which it has one, how much deeper than its own search it wants the result,
+/// and how much deeper than it had in mind a helper goes for it at the most.
+const WISHES: usize = 1 << 14;
+const WISH_FROM: i32 = 8;
+const WISH_MORE: i32 = 2;
+const WISH_MOST: i32 = 3;
 /// Answers of `Worker::singular` that several threads keep in common.
 const TOLD: usize = 1 << 18;
 
@@ -229,6 +236,10 @@ pub struct Shared {
     told: Vec<AtomicU64>,
     /// None for one thread.
     common: Option<Common>,
+    /// `f_t4_wish`: positions, by all but the last seven bits of their key, and
+    /// the depth to which the first thread would like a result. Empty for one
+    /// thread.
+    wishes: Vec<AtomicU64>,
 }
 
 impl Shared {
@@ -249,6 +260,11 @@ impl Shared {
                 Vec::new()
             },
             common: (crew.threads() > 1 && (cfg!(feature = "tune") || f_t4_common() != 0)).then(|| Common::new(crew.threads())),
+            wishes: if crew.threads() > 1 && (cfg!(feature = "tune") || f_t4_wish() != 0) {
+                (0..WISHES).map(|_| AtomicU64::new(0)).collect()
+            } else {
+                Vec::new()
+            },
             crew,
         })
     }
@@ -1989,6 +2005,28 @@ impl Worker {
         if self.id != 0 || self.borrowed != owed { honest | LENT } else { honest }
     }
 
+    /// The first thread would like a result for this position, so deep.
+    #[inline(always)]
+    fn wish(&self, key: u64, depth: i32) {
+        if let Some(wish) = self.sh.wishes.get(key as usize >> 7 & (WISHES - 1)) {
+            wish.store(key & !127 | depth.min(127) as u64, Relaxed);
+        }
+    }
+
+    /// The depth to which a helper searches this position, for which it has
+    /// `depth` in mind: a little deeper where the first thread wishes it. Only
+    /// one helper takes a wish.
+    #[inline(always)]
+    fn granted(&self, key: u64, depth: i32) -> i32 {
+        let Some(place) = self.sh.wishes.get(key as usize >> 7 & (WISHES - 1)) else { return depth };
+        let wish = place.load(Relaxed);
+        let wished = (wish & 127) as i32;
+        if wish >> 7 != key >> 7 || !(1..=WISH_MOST).contains(&(wished - depth)) {
+            return depth;
+        }
+        if place.compare_exchange(wish, 0, Relaxed, Relaxed).is_ok() { wished } else { depth }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn search(
         &mut self,
@@ -2045,6 +2083,9 @@ impl Worker {
         let must_move = self.stack[s].must_move;
         let partial = root && !self.barred.is_empty();
         let testing = partial || !excluded.is_none();
+        if f_t4_wish() != 0 && self.id != 0 && depth + WISH_MOST >= WISH_FROM + WISH_MORE && !pv_node && !testing && !must_move {
+            depth = self.granted(pos.table_key(), depth);
+        }
         let entry = if testing { None } else { self.probe(pos, ply) };
         let tt_move = if partial { self.first } else { entry.map_or(Move::NONE, |e| e.mv) };
         let previous = self.stack[s - 1];
@@ -2077,6 +2118,10 @@ impl Worker {
                     self.learn_cont(pt, &rows, -malus);
                 }
                 return e.score;
+            }
+            // Not deep enough: in the next iterations it could be.
+            if f_t4_wish() != 0 && self.id == 0 && !pv_node && depth >= WISH_FROM && e.depth < depth && e.settles(alpha, beta) {
+                self.wish(pos.table_key(), depth + WISH_MORE);
             }
         }
 
@@ -3186,6 +3231,9 @@ pub fn clear(workers: &mut [Box<Worker>]) {
     for entry in sh.common.iter().flat_map(|c| &c.corr) {
         entry.store(0, Relaxed);
     }
+    for wish in &sh.wishes {
+        wish.store(0, Relaxed);
+    }
     let workers: Vec<_> = workers.iter_mut().map(Mutex::new).collect();
     sh.crew.share(workers.len(), |id| workers[id].lock().unwrap().clear());
 }
@@ -3711,7 +3759,7 @@ mod shared_tests {
     use super::*;
 
     #[cfg(feature = "tune")]
-    const RULES: [&str; 4] = ["f_t4_told", "f_t4_vouch", "f_t4_voices", "f_t4_common"];
+    const RULES: [&str; 5] = ["f_t4_told", "f_t4_vouch", "f_t4_voices", "f_t4_common", "f_t4_wish"];
 
     /// Run `test` with the rules on, with the stack a search needs. Where the
     /// build has them off for good there is nothing to test.
@@ -3726,7 +3774,7 @@ mod shared_tests {
             }
         };
         set(1);
-        let on = f_t4_told() != 0 && f_t4_vouch() != 0 && f_t4_voices() != 0 && f_t4_common() != 0;
+        let on = [f_t4_told(), f_t4_vouch(), f_t4_voices(), f_t4_common(), f_t4_wish()].iter().all(|&rule| rule != 0);
         let end = std::thread::Builder::new().stack_size(32 << 20).spawn(move || on.then(test)).unwrap().join();
         set(0);
         assert!(end.is_ok());
@@ -3814,6 +3862,48 @@ mod shared_tests {
                 assert_eq!(w.nodes == 1 && score == 700, taken, "{case}");
                 assert_eq!(w.nodes == 1 && w.borrowed != 0, owes, "{case}");
             }
+        });
+    }
+
+    /// The first thread wishes for two plies more than it needs where the table
+    /// has the right answer from too shallow a search. One helper goes so deep, no
+    /// second one, and none that has far less or more in mind; a new game
+    /// forgets all wishes.
+    #[test]
+    fn a_wish_is_granted_once() {
+        with_rules(|| {
+            let pos = Position::from_fen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3").unwrap();
+            let key = pos.table_key();
+            let sh = Shared::new(1, 4);
+            let mut all = workers(&sh);
+            for w in &mut all {
+                w.root_depth = 12;
+                w.node_limit = 2000;
+            }
+            // Deep enough, or an answer to another question: nothing to wish.
+            for (told, bound) in [(9, BOUND_LOWER), (5, BOUND_UPPER)] {
+                sh.tt.clear();
+                sh.tt.store(key, Move::NONE, 700, 20, told, bound, false, 1);
+                all[0].search(&pos, 599, 600, 9, 1, false);
+                assert_eq!(all[1].granted(key, 9), 9, "{told} {bound}");
+                all[0].stopped = false;
+                all[0].node_limit += 2000;
+            }
+            sh.tt.clear();
+            sh.tt.store(key, Move::NONE, 700, 20, 5, BOUND_LOWER, false, 1);
+            all[0].search(&pos, 599, 600, 9, 1, false);
+            assert_eq!([all[1].granted(key ^ 1 << 60, 9), all[1].granted(key, 11), all[1].granted(key, 12), all[1].granted(key, 7)], [9, 11, 12, 7]);
+            assert_eq!([all[2].granted(key, 8), all[3].granted(key, 8), all[2].granted(key, 8)], [11, 8, 8]);
+            // The search itself takes it, and tells the table so.
+            sh.tt.clear();
+            all[0].wish(key, 9);
+            let helper = &mut all[2];
+            helper.node_limit = u64::MAX;
+            helper.search(&pos, 299, 300, 8, 1, false);
+            assert_eq!(sh.tt.probe(key, 1).unwrap().depth, 9);
+            all[0].wish(key, 9);
+            clear(&mut all);
+            assert_eq!(all[1].granted(key, 8), 8);
         });
     }
 

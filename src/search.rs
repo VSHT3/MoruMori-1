@@ -636,6 +636,9 @@ pub struct Worker {
     target_ms: f64,
     /// `f_t6_dive`, a helper: what the last search left in the table for the root.
     left: Option<TTEntry>,
+    /// The depth of the first iteration.
+    #[cfg(test)]
+    began: i32,
 }
 
 /// A node on the path of a search (`f_t6_drop`): its hash and key in the table,
@@ -1343,6 +1346,8 @@ impl Worker {
             root_keys: 0,
             target_ms: f64::MAX,
             left: None,
+            #[cfg(test)]
+            began: 0,
         }
     }
 
@@ -3192,6 +3197,10 @@ impl Worker {
             }
             None => 1,
         };
+        #[cfg(test)]
+        {
+            self.began = first;
+        }
         for depth in first..=max_depth {
             self.root_depth = depth;
             self.draw = -(result.score * draw_share() / 128).clamp(-draw_most(), draw_most());
@@ -4217,13 +4226,17 @@ mod shared_tests {
                 assert_eq!(w.known_already(legal.as_slice(), lines).is_some(), begins);
                 assert!(w.left.is_none());
             }
-            // Two searches in a row: the second finds what the first left.
+            // Read before the first thread writes over it.
             let sh = Shared::new(4, 2);
             let mut all = workers(&sh);
             let limits = Limits { depth: Some(8), silent: true, ..Limits::default() };
-            for _ in 0..2 {
+            for begins in [1, 9] {
+                if begins > 1 {
+                    sh.tt.store(pos.table_key(), mv, 30, 20, begins, BOUND_EXACT, true, 0);
+                }
                 sh.stop.store(false, Relaxed);
                 let r = go(&mut all, &pos, &limits, |_| ());
+                assert!(all[0].began == 1 && all[1].began == begins, "{} {}", all[0].began, all[1].began);
                 assert!(r.depth == 8 && legal.as_slice().contains(&r.best));
                 assert!(all.iter().all(|w| w.left.is_none()));
             }
@@ -4231,7 +4244,7 @@ mod shared_tests {
             let mut w = one_of_two(1);
             w.left = Some(TTEntry { depth: 6, ..entry });
             let r = w.iterate(&pos, &Limits { depth: Some(6), silent: true, ..Limits::default() });
-            assert!(r.depth == 6 && w.settled == 0 | (r.best == mv) as i32, "depth {}, settled {}", r.depth, w.settled);
+            assert!(r.depth == 6 && w.settled == (r.best == mv) as i32, "depth {}, settled {}", r.depth, w.settled);
         });
     }
 

@@ -5,6 +5,7 @@
 //!                      [frc N] [frcplies N] [dfrc N]
 //!                      [siblings N] [sibmen A B C] [sibnodes N] [sibtemp N]
 //!                      [siblook N] [leafstart N] [thin N M]
+//!                      [starts FILE] [toend] [jitter N]
 //!                      [adaptive MIN K T] [moves]
 //!
 //! Every thread plays games against itself from randomised openings, with a
@@ -327,6 +328,17 @@ struct Config {
     /// targets and still looks ahead through them.
     thin: usize,
     thin_nodes: u64,
+    /// Every game starts from one of these positions (`starts`), in the order
+    /// of the file from a place drawn by lot; each start is played twice in a
+    /// row. Marked in the first record like a leaf. Empty: from openings.
+    starts: &'static [[u8; RECORD_SIZE]],
+    /// No game ends by its score, won or level: only by mate, stalemate, bare
+    /// kings, repetition, the fifty-move rule, or a length no trainer reads on
+    /// from (`TO_END_PLIES`). For endings whose score says nothing.
+    to_end: bool,
+    /// Each search of the game gets up to this many per cent more or fewer
+    /// nodes, by lot, so that two games from one start may part.
+    jitter: u64,
     /// `adaptive`: searches past their minimum end as soon as the root is
     /// settled (see `Settle`), for the game's searches and, with the
     /// minimum scaled to their budget, for the side positions'.
@@ -365,6 +377,9 @@ impl Default for Config {
             leaf_start: 0,
             thin: 0,
             thin_nodes: 0,
+            starts: &[],
+            to_end: false,
+            jitter: 0,
             settle: None,
             sibling_settle: None,
             win_score: 1200,
@@ -624,6 +639,9 @@ fn sibling(
 /// none of them is called drawn before 30 plies were played (`draw_from_ply`,
 /// `draw_plies`): its result is what we want to know.
 const LEAF_PLY: usize = 60;
+/// The longest game of `toend`, plies before its start included: the trainer
+/// takes 600 records for more than a game holds.
+const TO_END_PLIES: usize = 590;
 
 /// How often, in a thousand, leaves are drawn from the search of a position
 /// with this many men (`men_group`). Our games at 10+0.1 spend 0.33 and 0.50
@@ -662,6 +680,12 @@ fn leaf_start(worker: &mut Worker, cfg: &Config, spent: &mut Spent) -> Option<(P
     None
 }
 
+/// The position of a record as a start, and the plies played before it. As with
+/// a leaf, the game knows no more than the record tells.
+fn given_start(r: &[u8; RECORD_SIZE]) -> (Position, usize) {
+    (crate::relabel::record_position(r, 0), u16::from_le_bytes([r[30], r[31]]) as usize)
+}
+
 /// An opening of random moves, and the positions before it; nothing if it is
 /// unusable.
 fn opening(worker: &mut Worker, rng: &mut Rng, cfg: &Config, spent: &mut Spent) -> Option<(Position, Vec<u64>)> {
@@ -698,11 +722,13 @@ fn opening(worker: &mut Worker, rng: &mut Rng, cfg: &Config, spent: &mut Spent) 
 /// nothing if the opening was unusable. `moves` gets the chosen move of
 /// every record, two bytes each. The positions beside the game, if
 /// any were asked for, follow the game's own. `due`: it should start at a leaf.
+/// `given`: it does start from this position, the plies played before it beside.
 fn play_game(
     worker: &mut Worker,
     rng: &mut Rng,
     cfg: &Config,
     due: bool,
+    given: Option<(Position, usize)>,
     records: &mut Vec<u8>,
     moves: &mut Vec<u8>,
     spent: &mut Spent,
@@ -712,7 +738,13 @@ fn play_game(
     worker.sh.tt.clear();
     worker.clear();
 
-    let leaf = if due { leaf_start(worker, cfg, spent) } else { None };
+    let leaf = if given.is_some() {
+        given
+    } else if due {
+        leaf_start(worker, cfg, spent)
+    } else {
+        None
+    };
     let from_leaf = leaf.is_some();
     let (mut pos, mut history) = match leaf {
         Some((pos, plies)) => (pos, vec![0; plies.min(LEAF_PLY)]),
@@ -737,14 +769,17 @@ fn play_game(
         if pos.halfmove >= 100
             || pos.is_insufficient_material()
             || history.iter().rev().take(pos.halfmove as usize).filter(|&&h| h == pos.hash).count() >= 2
-            || ply >= cfg.max_plies
+            || ply >= if cfg.to_end { TO_END_PLIES } else { cfg.max_plies }
         {
             break 1;
         }
 
         // The first record of a game from a leaf says so, and is always a target.
         let full = cfg.thin < 2 || from_leaf && records.is_empty() || rng.below(cfg.thin) == 0;
-        let nodes = if full { cfg.nodes } else { cfg.thin_nodes };
+        let mut nodes = if full { cfg.nodes } else { cfg.thin_nodes };
+        if cfg.jitter > 0 {
+            nodes = (nodes * (100 - cfg.jitter + rng.below(2 * cfg.jitter as usize + 1) as u64) / 100).max(1);
+        }
         let draws = cfg.leaf_start > 0
             && full
             && !from_leaf
@@ -759,7 +794,7 @@ fn play_game(
         let white_score = if pos.stm == WHITE { score } else { -score };
 
         // Decisive or dead-drawn games are stopped early.
-        if score.abs() >= cfg.win_score {
+        if score.abs() >= cfg.win_score && !cfg.to_end {
             win_run += 1;
             if win_run >= cfg.win_plies || score.abs() >= MATE_IN_MAX {
                 break if white_score > 0 { 2 } else { 0 };
@@ -767,7 +802,7 @@ fn play_game(
         } else {
             win_run = 0;
         }
-        if ply >= cfg.draw_from_ply && score.abs() <= cfg.draw_score {
+        if ply >= cfg.draw_from_ply && score.abs() <= cfg.draw_score && !cfg.to_end {
             draw_run += 1;
             if draw_run >= cfg.draw_plies {
                 break 1;
@@ -890,6 +925,9 @@ pub fn run(args: &[String]) {
              \x20                   and no game went to, marked in its first record (default 0: none)\n\
              \x20      [thin N M]   search one position of a game in N with nodes and train on it;\n\
              \x20                   play the other moves with M nodes (default: search them all)\n\
+             \x20      [starts FILE] every game starts from a record of FILE, each twice in a row\n\
+             \x20      [toend]      no game ends by its score, only by the rules\n\
+             \x20      [jitter N]   up to N per cent more or fewer nodes for each move, by lot (up to 90)\n\
              \x20      [adaptive MIN K T] after MIN nodes, end a search once its best move has held\n\
              \x20                   for K iterations and its score moved at most T over them;\n\
              \x20                   nodes stays the most (side positions: MIN scaled to sibnodes)\n\
@@ -909,6 +947,23 @@ pub fn run(args: &[String]) {
         if args[i] == "moves" {
             with_moves = true;
             i += 1;
+            continue;
+        }
+        if args[i] == "toend" {
+            cfg.to_end = true;
+            i += 1;
+            continue;
+        }
+        if args[i] == "starts" {
+            let read = args.get(i + 1).and_then(|name| std::fs::read(name).ok());
+            let Some(bytes) = read.filter(|b| !b.is_empty() && b.len() % RECORD_SIZE == 0) else {
+                eprintln!("usage: starts FILE (whole records of 32 bytes)");
+                return;
+            };
+            let records: Vec<[u8; RECORD_SIZE]> =
+                bytes.chunks_exact(RECORD_SIZE).map(|r| r.try_into().unwrap()).collect();
+            cfg.starts = records.leak();
+            i += 2;
             continue;
         }
         if args[i] == "adaptive" {
@@ -958,6 +1013,7 @@ pub fn run(args: &[String]) {
             ("sibtemp", Ok(v)) => cfg.sibling_temp = v as i32,
             ("siblook", Ok(v)) => cfg.sibling_look = v,
             ("leafstart", Ok(v)) => cfg.leaf_start = v as usize,
+            ("jitter", Ok(v)) => cfg.jitter = v.min(90),
             ("opening", Ok(v)) => cfg.max_opening_score = v as i32,
             ("frc", Ok(v)) => cfg.frc = (v as usize).min(1000),
             ("frcplies", Ok(v)) => cfg.frc_plies = v as usize,
@@ -1033,6 +1089,12 @@ pub fn run(args: &[String]) {
             cfg.thin, cfg.thin_nodes
         );
     }
+    if !cfg.starts.is_empty() {
+        println!("datagen: every game starts from one of {} positions given, each twice", cfg.starts.len());
+    }
+    if cfg.to_end {
+        println!("datagen: no game ends by its score");
+    }
     if let (Some(s), Some(side)) = (cfg.settle, cfg.sibling_settle) {
         println!(
             "datagen: adaptive, a search ends after {} nodes (side positions {}) once its best move held for {} iterations within {} cp",
@@ -1040,10 +1102,12 @@ pub fn run(args: &[String]) {
         );
     }
     let start = std::time::Instant::now();
+    // The next start: all threads walk through the file together, from a place of this run's own.
+    let next_start = AtomicU64::new(if cfg.starts.is_empty() { 0 } else { Rng(seed).next() % cfg.starts.len() as u64 });
 
     std::thread::scope(|scope| {
         for t in 0..threads {
-            let (file, totals) = (&file, &totals);
+            let (file, totals, next_start) = (&file, &totals, &next_start);
             std::thread::Builder::new()
                 .stack_size(32 << 20)
                 .spawn_scoped(scope, move || {
@@ -1057,9 +1121,16 @@ pub fn run(args: &[String]) {
                     }
                     // Games since the last one that began at a leaf.
                     let mut since = 0;
+                    let mut again = None;
                     while !totals.stop.load(Relaxed) {
                         let due = cfg.leaf_start > 0 && since + 1 >= cfg.leaf_start;
-                        let result = play_game(&mut worker, &mut rng, &cfg, due, &mut records, &mut moves, &mut spent);
+                        let given = again.take().or_else(|| {
+                            let n = next_start.fetch_add(1, Relaxed) % (cfg.starts.len() as u64).max(1);
+                            again = cfg.starts.get(n as usize).map(given_start);
+                            again
+                        });
+                        let result =
+                            play_game(&mut worker, &mut rng, &cfg, due, given, &mut records, &mut moves, &mut spent);
                         {
                             // Searches of unusable openings cost time too.
                             let mut all = totals.spent.lock().unwrap();
@@ -1152,7 +1223,7 @@ mod tests {
             let (mut out, mut spent) = (Vec::new(), Spent::new());
             while out.len() < n {
                 let (mut records, mut moves) = (Vec::new(), Vec::new());
-                if play_game(&mut worker, &mut rng, &cfg, false, &mut records, &mut moves, &mut spent).is_some() {
+                if play_game(&mut worker, &mut rng, &cfg, false, None, &mut records, &mut moves, &mut spent).is_some() {
                     out.push((records, moves));
                 }
             }
@@ -1225,7 +1296,7 @@ mod tests {
             for n in 0..90 {
                 let (mut records, mut moves, mut spent) = (Vec::new(), Vec::new(), Spent::new());
                 let due = n % 3 == 2;
-                if play_game(&mut worker, &mut rng, &cfg, due, &mut records, &mut moves, &mut spent).is_none() {
+                if play_game(&mut worker, &mut rng, &cfg, due, None, &mut records, &mut moves, &mut spent).is_none() {
                     continue;
                 }
                 kept += 1;
@@ -1249,6 +1320,43 @@ mod tests {
         let (leaves, same) = std::thread::Builder::new().stack_size(32 << 20).spawn(play).unwrap().join().unwrap();
         assert!(leaves.len() >= 20 && same == leaves.len(), "{same} of {leaves:?}");
         assert!(leaves.iter().any(|&m| m > 24) && leaves.iter().any(|&m| m < 18), "{leaves:?}");
+    }
+
+    /// Games from given positions, played to the end: they start there and say
+    /// so, none is broken off by its score, and the lot about the nodes parts
+    /// two games from one start.
+    #[test]
+    fn given_starts_are_played_to_the_end() {
+        crate::tests::init();
+        let play = || {
+            // Rook and pawn against rook and pawn; opposite bishops; a won queen ending.
+            let fens = ["8/5pk1/8/8/8/1r6/5PK1/3R4 w - - 0 1", "8/2b2pk1/8/8/4B3/8/5PK1/8 b - - 0 1", "8/8/3k4/8/8/3K4/3Q4/8 w - - 0 1"];
+            let cfg = Config { nodes: 400, to_end: true, jitter: 25, win_score: 1, draw_from_ply: 0, draw_score: 30000, ..Config::default() };
+            let (mut worker, mut rng) = (Worker::new(0, Shared::new(8, 1)), Rng(3));
+            let mut parted = 0;
+            for fen in fens {
+                let pos = Position::from_fen(fen).unwrap();
+                let start = pack(&pos, 0, 90);
+                let mut both = Vec::new();
+                for _ in 0..2 {
+                    let (mut records, mut moves, mut spent) = (Vec::new(), Vec::new(), Spent::new());
+                    let given = Some(given_start(&start));
+                    let result =
+                        play_game(&mut worker, &mut rng, &cfg, false, given, &mut records, &mut moves, &mut spent).unwrap();
+                    assert!(is_leaf_start(&records) && records[..24] == start[..24], "{fen}");
+                    assert_eq!(records.len() / RECORD_SIZE, moves.len() / 2);
+                    assert!(records.len() / RECORD_SIZE > 5 && records.len() / RECORD_SIZE <= TO_END_PLIES, "{fen}");
+                    if fen.contains('Q') {
+                        assert_eq!(result, 2, "a queen that does not win");
+                    }
+                    both.push(moves);
+                }
+                parted += (both[0] != both[1]) as usize;
+            }
+            parted
+        };
+        let parted = std::thread::Builder::new().stack_size(32 << 20).spawn(play).unwrap().join().unwrap();
+        assert!(parted > 0, "the lot changes nothing");
     }
 
     /// A file that ends inside a record is cut back to whole ones before more

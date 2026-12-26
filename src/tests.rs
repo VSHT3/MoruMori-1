@@ -257,6 +257,27 @@ fn static_exchange() {
     }
 }
 
+/// What the side that has just moved threatens, exchanges counted: a man that
+/// is guarded, or whose attacker is pinned, is no threat.
+#[test]
+fn threats_count_the_exchange() {
+    init();
+    for (fen, wins) in [
+        ("4k3/8/8/3n4/8/8/8/3RK3 b - - 0 1", 320),
+        // Guarded by a pawn: the rook would be lost for the knight.
+        ("4k3/8/2p5/3n4/8/8/8/3RK3 b - - 0 1", 0),
+        // The rook is pinned by the bishop and may not take the knight; ...
+        ("4k3/8/8/5n2/7b/8/5R2/4K3 b - - 0 1", 0),
+        // ... pinned along the rank it still wins the rook that pins it.
+        ("4k3/8/8/3n4/8/8/8/K2R3r b - - 0 1", 500),
+        ("4k3/8/8/8/8/8/8/3RK3 b - - 0 1", 0),
+    ] {
+        let pos = Position::from_fen(fen).unwrap();
+        let most = (0..1000).take_while(|&lead| pos.threatens_more_than(lead)).count() as i32;
+        assert_eq!(most, wins, "{fen}");
+    }
+}
+
 /// What `side` gains by the exchange on `to`, where a piece worth `standing`
 /// waits to be taken: the definition itself, one capture at a time. Pieces in
 /// `held` take no part in it, but a king may not take what they guard.

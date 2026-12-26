@@ -29,7 +29,7 @@ NETWORK = ROOT / 'nets' / f'{NAME}.nnue'
 # Size of the network file, and the node count of `bench 13` (the `Bench:` line
 # of the commit being released): every package is checked against both.
 NETWORK_BYTES = 18203744
-BENCH = 1213486
+BENCH = 1170925
 
 # Name, compiler flags, processors, and the number of runners that try the
 # build (which processor a runner has is chance); with 0 it gets no file of its
@@ -333,9 +333,9 @@ Engine: {TITLE}, UCI, written from scratch in Rust. Open source (GPL-3.0): https
 Authors: Damián and Alexander (Slovakia). AI-assisted: we wrote it with AI coding assistance.
 Credit: many search and network ideas come from other open-source engines, among them Stockfish, Reckless, Obsidian, Alexandria, PlentyChess, Viridithas, Stormphrax, Pawnocchio, Berserk, Caissa and Triumviratus. No code or weights from them; two old search rules that lie close to Stockfish's are named in HISTORY.md. The embedded neural network was trained only on games our own engine played against itself, with no third-party weights, no evaluations from other engines and no game databases (a larger network of our own, trained on the same self-play, served as its teacher).
 
-Estimated strength: about 3,737 to 3,774 on the Blitz scale and 3,592 to 3,661 on 40/15, depending on the opponents, one thread. This is our own estimate, from 2,744 games at 60+0.6 (64 MB hash, our openings): 3,737 ± 11 (Blitz) and 3,592 ± 11 (40/15) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0; 3,742 ± 12 and 3,603 ± 14 against eight engines near its own rating; 3,774 ± 17 and 3,661 ± 17 against RubiChess 20240817, Stockfish 12, Seer 2.8.0 and Koivisto 9.0. The first five put 0.2.7 at 3,444 on 40/15; your list had it at 3,527 ± 35 on 24 December.
+Estimated strength: a little above 0.3.1, which came out at about 3,737 to 3,774 on the Blitz scale and 3,592 to 3,661 on 40/15, depending on the opponents, one thread. That is our own estimate, from 2,744 games of 0.3.1 at 60+0.6 (64 MB hash, our openings): 3,737 ± 11 (Blitz) and 3,592 ± 11 (40/15) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0; 3,742 ± 12 and 3,603 ± 14 against eight engines near its own rating; 3,774 ± 17 and 3,661 ± 17 against RubiChess 20240817, Stockfish 12, Seer 2.8.0 and Koivisto 9.0. The first five put 0.2.7 at 3,444 on 40/15; your list had it at 3,527 ± 35 on 24 December.
 
-Against 0.3.0 it scored +33 ± 6 Elo in 2,040 games at 60+0.6 (633 wins, 441 losses, 966 draws).
+Against 0.3.1 it scored +7 ± 6 Elo in 2,000 games at 60+0.6 (451 wins, 409 losses, 1,140 draws); 0.3.1 had scored +33 ± 6 against 0.3.0 in a similar match. {TITLE} has not played other engines yet. It uses more of its clock than 0.3.1 and keeps one and a half increments (one second without an increment) in hand for a slow moment.
 
 Windows x64 download (one file for every processor with AVX2; on many newer ones it uses AVX-512): {url}
 SHA-256: {digest}
@@ -379,8 +379,9 @@ def publish(repo, digests, url):
 
 def complete():
     """Refuse while a text still has a hole: a name in capitals (digits may follow)
-    between double square brackets stands for a number we do not have yet."""
-    holes = subprocess.run(['git', 'grep', '-InoE', r'\[\[[A-Z][A-Z0-9]*\]\]'], cwd=ROOT, capture_output=True, text=True, encoding='utf-8')
+    between double square brackets, or a name in brackets behind TODO, stands for a
+    number we do not have yet."""
+    holes = subprocess.run(['git', 'grep', '-InoE', r'\[\[[A-Z][A-Z0-9]*\]\]|TODO\([a-z]+\)'], cwd=ROOT, capture_output=True, text=True, encoding='utf-8')
     # git says 1 when it found none; with 0 or a fault of its own nothing goes out.
     check(holes.returncode == 1, f'Not ready, numbers are still missing:\n{holes.stdout or holes.stderr}'.rstrip())
 

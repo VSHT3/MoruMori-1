@@ -2,7 +2,7 @@
 """price.py ENGINE SCRIPTS SETS RATE MINUTES SHARD BOARDS: what sets of switches cost in speed when they play. Each board
 takes a seat of a recorded game and lets the engine with all off and with six of the sets think in turns before every move, on
 the same node clock and each with its own table, all boards at once. Prints one line of JSON a seat: nodes and seconds of each."""
-import json, random, sys, threading, time
+import json, os, random, sys, threading, time
 from types import SimpleNamespace
 engine, scripts, sets, rate, minutes, shard, boards = sys.argv[1:8]
 sys.path.insert(0, scripts); import gha_match as M
@@ -11,6 +11,7 @@ S = [l.split() for l in open(sets) if l.strip() and l[0] != "#"]; S = {w[0]: w[1
 seats = [(fen, moves.split()[:240], side) for side in (0, 1) for fen, moves in (l.split(" moves ") for l in open(M.GAMES) if l[0] != "#")]
 random.Random(1).shuffle(seats)
 order = [n for r in range(200) for n in random.Random(1000 * shard + r).sample(sorted(S), len(S))]
+PLAIN = os.path.isdir("plain")     # every set is a build of its own, without options
 EACH, lock, at = min(6, len(S)), threading.Lock(), [0]
 
 def board(k):
@@ -20,8 +21,8 @@ def board(k):
             while len(mine) < EACH:
                 n = next(n for n in order if n not in mine); order.remove(n); mine.append(n)
         fen, moves, side = seats[(97 * shard + i) % len(seats)]
-        players = {n: M.Player(engine, int(rate), SimpleNamespace(hash=256, threads=1)) for n in ["off"] + mine}
-        for n in mine:
+        players = {n: M.Player(f"plain/{n}" if PLAIN else engine, int(rate), SimpleNamespace(hash=256, threads=1)) for n in ["off"] + mine}
+        for n in mine if not PLAIN else ():
             for x in S[n]: players[n].say(f"setoption name {x} value 1")
         sums, names = {n: [0.0, 0.0] for n in players}, list(players)
         for p in players.values(): p.say("ucinewgame")

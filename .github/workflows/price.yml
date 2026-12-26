@@ -26,13 +26,21 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build
         run: |
-          read -r ref shards minutes < run.txt; echo "MINUTES=$minutes" >> "$GITHUB_ENV"
+          read -r ref shards minutes plain < run.txt; echo "MINUTES=$minutes" >> "$GITHUB_ENV"
           mkdir x && cd x && git init -q && git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$ref" && git checkout -q FETCH_HEAD
-          cargo build --release --locked --features tune
+          if [[ $plain ]]; then    # each set as constants in a build of its own, as it would play
+            echo "off none" > ../all.txt; cat ../sets.txt >> ../all.txt; mkdir ../plain
+            while read -r name on; do
+              git checkout -q src/params.rs; for n in ${on//,/ }; do sed -i "s/^    $n = 0, 0, 1;/    $n = 1, 0, 1;/" src/params.rs; done
+              cargo build --release --locked 2>&1 | grep -E "^error" -A9 || true; cp target/release/MoruMori-1 "../plain/$name"; echo "$name $("../plain/$name" bench | tail -1)"
+            done < ../all.txt
+          else
+            cargo build --release --locked --features tune
+          fi
           lscpu | grep "Model name"
       - name: Price
         run: |
-          e=x/target/release/MoruMori-1; for i in 1 2 3; do $e bench | tail -1; done | tee nps
+          e=x/target/release/MoruMori-1; [[ -d plain ]] && e=plain/off; for i in 1 2 3; do $e bench | tail -1; done | tee nps
           rate=$(( $(sed -n 's/.* \([0-9]*\) nps.*/\1/p' nps | sort -n | sed -n 2p) / 1000 ))
           python3 price.py $e x/scripts sets.txt $rate "$MINUTES" ${{ matrix.shard }} "$(nproc)" > price-${{ matrix.shard }}.jsonl
           wc -l price-*.jsonl

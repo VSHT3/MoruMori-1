@@ -607,6 +607,7 @@ pub fn serve(engine: &mut Engine, lines: impl Iterator<Item = std::io::Result<Ve
                 println!("option name UCI_ShowWDL type check default false");
                 println!("option name UCI_Chess960 type check default false");
                 println!("option name EvalFile type string default <built-in>");
+                println!("option name HelperFile type string default <empty>");
                 println!("option name NodeTime type spin default 0 min 0 max 100000");
                 #[cfg(feature = "tune")]
                 crate::params::print_uci_options();
@@ -644,6 +645,14 @@ pub fn serve(engine: &mut Engine, lines: impl Iterator<Item = std::io::Result<Ve
                 if name == "uci_chess960" {
                     engine.halt();
                     engine.chess960 = value.eq_ignore_ascii_case("true");
+                    continue;
+                }
+                if name == "helperfile" {
+                    engine.new_game();
+                    if let Err(e) = nnue::load_second(&value) {
+                        println!("info string {e}");
+                    }
+                    engine.workers.lock().unwrap().iter_mut().for_each(|w| w.forget_network());
                     continue;
                 }
                 if name == "evalfile" {

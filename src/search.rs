@@ -254,6 +254,9 @@ impl Shared {
     }
     /// The active network, or the copy at the place of this thread.
     fn network(&self, thread: usize) -> Option<&'static Network> {
+        if thread % 2 == 1 && let Some(second) = nnue::second() {
+            return Some(second);
+        }
         match self.networks.get(self.crew.place(thread)) {
             None => nnue::network(),
             Some(copy) => copy.lock().unwrap().network(),

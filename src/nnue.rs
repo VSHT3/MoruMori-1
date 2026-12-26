@@ -237,6 +237,39 @@ const _: () = {
 
 static NETWORK: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
 
+/// Another network of the same shape, for every second helper thread: the two
+/// make their mistakes in different places, and a thread evaluates for itself
+/// anyway, so the second opinion costs no work (option `HelperFile`).
+static SECOND: AtomicPtr<Network> = AtomicPtr::new(std::ptr::null_mut());
+
+/// The helpers' own network, if one is loaded.
+pub fn second() -> Option<&'static Network> {
+    unsafe { SECOND.load(Relaxed).as_ref() }
+}
+
+/// Loads the helpers' network, or takes it away again where no file is named.
+/// It stays in memory until the program ends.
+pub fn load_second(path: &str) -> Result<(), String> {
+    SECOND.store(std::ptr::null_mut(), Relaxed);
+    if matches!(path, "" | "<empty>") {
+        return Ok(());
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let net = place();
+    if net.is_null() {
+        std::alloc::handle_alloc_error(room());
+    }
+    // SAFETY: the memory is `place`'s, and given back if nothing came of it.
+    unsafe {
+        if let Err(e) = write(&bytes, net) {
+            std::alloc::dealloc(net.cast(), room());
+            return Err(e);
+        }
+    }
+    SECOND.store(net, Relaxed);
+    Ok(())
+}
+
 #[cfg(embedded_net)]
 static EMBEDDED: &[u8] = include_bytes!(env!("MORUMORI_BUNDLED_NET"));
 

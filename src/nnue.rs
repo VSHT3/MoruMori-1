@@ -442,10 +442,8 @@ pub fn init() {
     }
     #[cfg(embedded_net)]
     let bundled = load(EMBEDDED);
-    // The file's bytes are gone again before the hash table is made, which
-    // takes their place.
     #[cfg(feature = "hosted")]
-    let bundled = load(&crate::single::host::network_file());
+    let bundled = read(crate::single::host::NetworkFile::open());
     #[cfg(any(embedded_net, feature = "hosted"))]
     if let Err(e) = bundled {
         eprintln!("built-in network rejected: {e}");
@@ -497,12 +495,12 @@ unsafe fn write(bytes: &[u8], net: *mut Network) -> Result<(), String> {
 }
 
 /// The bundled network from a file beside the program or packed into it: a
-/// console has no room for the file and the network at once, so the bytes go
-/// straight to their places, and only the small layers after the
+/// console or an old PC has no room for the file and the network at once, so
+/// the bytes go straight to their places, and only the small layers after the
 /// accumulators, whose order in memory is another, by way of a buffer.
 /// `parse` checks what a stranger's file could break; this one belongs to the
 /// program, so its shape and length are enough.
-#[cfg(feature = "console")]
+#[cfg(any(feature = "console", feature = "hosted"))]
 pub fn read(mut file: impl std::io::Read) -> Result<(), String> {
     const { assert!(cfg!(all(sparse_net, threats, pawn_pairs)) && !cfg!(target_feature = "avx2")) };
     /// The header of the network this program was built for.

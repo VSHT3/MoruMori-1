@@ -774,6 +774,11 @@ const EVASION: [i32; 5] = [20, 90, 155, 140, 150];
 /// `f_u4_capture_reply`: the weights of the captures' own table and of what they did as
 /// answers to the last move and to the one before, in 1/128.
 const CAPTURE_REPLY: [i32; 3] = [40, 72, 40];
+/// `f_u4_swing_reply`: the swing, in centipawns, from which its lessons add up to
+/// nothing. Our count: 36 million swings after quiet moves in 39 stretches of our own
+/// games, 200,000 nodes a move: 68 in one half, 65 in the other. (At 300,000 and
+/// 1,000,000 nodes five shorter stretches gave 50 to 84.)
+const SWING_MIDDLE: i32 = 66;
 
 /// What the order of the quiets gives for a check, for an attack on something
 /// dearer, and for a piece at stake: half-way to our fit with `f_g3_order_signs`.
@@ -3810,7 +3815,7 @@ impl Worker {
                     let row = self.cont_rows(ply - 1)[0];
                     if row != CONT_NONE * 768 {
                         let entry = &mut self.hist.cont[row + pos.piece_on(previous.mv.to()) * 64 + previous.mv.to()];
-                        Self::hint(entry, (hist_swing() * (SWING_LEVEL - swing)).clamp(-1200, 1200));
+                        Self::hint(entry, (hist_swing() * (SWING_MIDDLE - swing)).clamp(-1200, 1200));
                     }
                 }
             }

@@ -1,0 +1,42 @@
+# Throwaway: what sets of switches cost in speed when they play, on GitHub's runners. sets.txt: NAME SWITCH,SWITCH,...
+name: speed of sets
+on:
+  push:
+    branches: ["bench/four-price"]
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.p.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: p
+        run: echo "shards=$(python3 -c 'import sys; print(list(range(int(open("run.txt").read().split()[1]))))')" >> "$GITHUB_OUTPUT"
+  price:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          read -r ref shards minutes < run.txt; echo "MINUTES=$minutes" >> "$GITHUB_ENV"
+          mkdir x && cd x && git init -q && git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$ref" && git checkout -q FETCH_HEAD
+          cargo build --release --locked --features tune
+          lscpu | grep "Model name"
+      - name: Price
+        run: |
+          e=x/target/release/MoruMori-1; for i in 1 2 3; do $e bench | tail -1; done | tee nps
+          rate=$(( $(sed -n 's/.* \([0-9]*\) nps.*/\1/p' nps | sort -n | sed -n 2p) / 1000 ))
+          python3 price.py $e x/scripts sets.txt $rate "$MINUTES" ${{ matrix.shard }} "$(nproc)" > price-${{ matrix.shard }}.jsonl
+          wc -l price-*.jsonl
+      - uses: actions/upload-artifact@v7
+        with:
+          name: price-${{ matrix.shard }}
+          path: price-*.jsonl

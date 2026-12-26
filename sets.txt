@@ -1,0 +1,7 @@
+off2 f_c4_late_praised
+h3 f_h3_out,f_h3_answers
+o4 f_o4_band_count,f_o4_noise_lead
+eight f_h3_out,f_h3_answers,f_o4_band_count,f_o4_noise_lead,f_t3_hope_known,f_g3_quiet_two,f_a3_sunk_rest,f_c4_late_praised
+amends f_g4_amends
+word f_u4_last_word
+sunk f_a3_sunk_rest

@@ -17,6 +17,12 @@ the engine must give the trainer's integers on 300 positions of FILE.bin, as
 `train.py` asks of a single network: as many for each network, half of them
 with the fewest or the most men it answers for. The file has all rows, also if
 one it is made of was in the lean form, which train/lean_file.py makes of it.
+
+Piece rows that no training has touched are set to zero, and it says so: a
+refill of dead pairs (train.py --revive) nudges every weight a little, those too.
+They are the pawns on the first and last rank, of which the engine reads the
+rooks that may still castle (docs/netformat.md, "Castling rights"): in a network
+trained without the rights that noise would count as knowledge of them.
 """
 import argparse
 import re
@@ -59,6 +65,30 @@ def read(data):
         p["pp_w"] = take("i1", PP.features_count(ranks), k)
     assert at == len(data), f"{len(data)} bytes, {at} expected"
     return SimpleNamespace(hidden=hidden, king_buckets=front.king, heads=front.heads, pawn_pairs=ranks), p
+
+
+# Pawns on the first and last rank in a view's 768 piece rows: those that stand for rooks that may castle, in the
+# corners and, in Chess960 only, between them; and those that nothing ever asks.
+CORNERS = [0, 7, 384 + 56, 384 + 63]
+BETWEEN = [r for r in T.CASTLING_ROWS if r not in CORNERS]
+NOBODYS = [*range(56, 64), *range(384, 384 + 8)]
+# Of 255. A refill leaves 1 or 2; 400 steps of training with the rights gave the corners 21.
+NOISE = 8
+
+
+def clear_free_rows(name, net, front):
+    """Sets the piece rows of `net` (a bytearray) to zero that hold noise and no training, and says what it found."""
+    hidden, inputs = struct.unpack("<2I", net[8:16])
+    rows = np.frombuffer(net, np.int8, inputs * 768 * hidden, front.size).reshape(inputs, 768, hidden)
+    most = lambda which: int(np.abs(rows[:, which].astype(np.int16)).max())
+    corners, between = most(CORNERS), most(BETWEEN)
+    clear = NOBODYS + (BETWEEN if between < NOISE else []) + (CORNERS if corners < NOISE else [])
+    found = max((most([r]) for r in clear), default=0)
+    if found:
+        rows[:, clear] = 0
+        print(f"*** {name}: NOISE of up to {found} of 255 in {len(clear)} piece rows that no training touched: SET TO ZERO")
+    print(f"{name}: {f'sees the castling rights (weights up to {corners} of 255)' if corners >= NOISE else 'does not see the castling rights'}"
+          + (f", also those of Chess960 (up to {between})" if between >= NOISE else ""))
 
 
 def spans(args):
@@ -111,6 +141,8 @@ def main():
     if any(shape(b, f) != shape(data[0], fronts[0]) for b, f in zip(data, fronts)) or any(f.answers and f.answers[0] != 1 for f in fronts) \
             or any(data[0][58:60]):
         sys.exit("the files are not single networks of one shape")
+    for name, b, f in zip(files, data, fronts):
+        clear_free_rows(name.rsplit("/", 1)[-1], b, f)
     for b, f in zip(data, scales):
         b[52:56] = struct.pack("<I", round(struct.unpack("<I", b[52:56])[0] * f))
     nets = [read(bytes(b)) for b in data]

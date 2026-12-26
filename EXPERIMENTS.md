@@ -1307,6 +1307,15 @@ marked *uncertain*.
   | **the candidate with the mend** | **24** |
 
 - The mend: a pawn move rules a squeeze out only if the king has a sound move or the piece more than one.
+- **It does not hang on our constants** (counted by Alexander's side, ChessExpert). The same 24 warm tables under
+  twelve sets of constants, in each set twelve constants drawn at random and moved by one step of the tuner:
+
+  | | Win seen, of 24, in each of the twelve sets | Four pawns or more, of 24 |
+  |---|---|---|
+  | 0.3.2 | 23 or 24 | 1 to 14 |
+  | the candidate (`311381f`), the new check | 0 to 13 | |
+  | **the candidate with the mend** (`7853e39`) | **24**, also with its own constants | 23 or 24 |
+
 - What it changes elsewhere: nothing that we can see. Bench 1276886 with and without. Other node counts at 0
   of 323 ordinary positions to depth 13, 1 of 1,613 to depth 11 and 4 of 200 at 500,000 nodes, never another
   move. No cost in instructions above the 1% by which two runs of one build differ. **Not played apart;**
@@ -1322,8 +1331,8 @@ marked *uncertain*.
   | 84 positions, 100,000 nodes | 142 | 139 |
 
 - Learned: our check before a release looked for this win from empty tables, at three hash sizes, and had passed the
-  fault. From empty tables the same build sees it at one size and not at the next. The check now has warm tables
-  and the last release beside it. A first comparison of builds of 0.3.3 only with each other had made
+  fault. From empty tables the same build sees it at one size and not at the next. The check now has warm tables,
+  several sets of constants and the last release beside it. A first comparison of builds of 0.3.3 only with each other had made
   the loss look like chance.
 - Verdict: adopted for 0.3.3.
 - Code: `rules/warm-zugzwang` (`2369057`, the switch `f_z_countdown`), plain in `b42ccba`; the bench and 941 searches of

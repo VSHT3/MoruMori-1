@@ -5,7 +5,7 @@
 use crate::nnue;
 use crate::position::Position;
 use crate::tests::{Rng, init};
-use crate::types::{Move, MoveList, NO_SQ};
+use crate::types::{Move, MoveList, NO_SQ, bit};
 
 #[derive(Clone)]
 struct Slow {
@@ -275,6 +275,8 @@ fn compare(pos: &Position) {
         };
         assert_eq!(sorted(got.rooks), sorted(want.rooks.clone()), "{mv} in {}", pos.fen());
         let m = pos.parse_move(mv).unwrap();
+        assert_eq!(next.castling_rooks(), want.rooks.iter().fold(0, |rooks, &sq| rooks | bit(sq)), "{mv} in {}", pos.fen());
+        assert_eq!(next.castling_rooks(), pos.castling_rooks() & !pos.castling_lost(m), "{mv} in {}", pos.fen());
         assert!(pos.uci(m, true) == *mv, "{mv} read as {} in {}", m.to_uci(), pos.fen());
         assert_eq!(pos.key_after(m), next.hash, "{mv} in {}", pos.fen());
         if m.is_castle() {

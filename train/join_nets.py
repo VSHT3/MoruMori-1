@@ -127,7 +127,8 @@ def main():
             sys.exit("--engine needs --records")
         rows = np.memmap(args.records, np.uint8, "r").reshape(-1, T.RECORD)
         rng = np.random.default_rng(1)
-        rows, part = rows_for(np.array(rows[np.sort(rng.choice(len(rows), min(len(rows), 300_000), replace=False))]), who, answers, 300, rng)
+        rows = np.array(rows[np.sort(rng.choice(len(rows), min(len(rows), 300_000), replace=False))])
+        rows, part = rows_for(T.move_rights(rows, T.knows_rights(args.records)), who, answers, 300, rng)
         part = {bytes(r): i for r, i in zip(rows, part)}
         # `verify_against_engine` with the network the board chooses.
         T.integer_eval = lambda net, p, r: T.integer_eval_sparse(*nets[part[bytes(r)]], r)

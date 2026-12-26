@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Position, START_FEN } from '../src/chess.js';
-import { evaluate, parseNet, signal, starSources } from '../src/net.js';
+import { evaluate, netFor, parseNet, signal, starSources } from '../src/net.js';
 import { edgeBlocks } from '../src/scene.js';
 
 const inRepo = (path) => fileURLToPath(new URL(`../../${path}`, import.meta.url));
@@ -96,7 +96,8 @@ function askEngine(samples) {
 }
 
 /** Follows the unscaled connections from the board to the score; returns what does not add up. */
-function checkEdges(net, position, activity) {
+function checkEdges(whole, position, activity) {
+  const net = netFor(whole, position.board);
   const { hidden } = net;
   const { blocks } = edgeBlocks(net);
   const ones = { input: 1, pair: 1, mix: 1, deep: 1, out: 1, direct: 1 };
@@ -147,7 +148,8 @@ function checkEdges(net, position, activity) {
 function main() {
   const net = parseNet(new Uint8Array(readFileSync(netFile)).buffer);
   const threats = net.rowWidth ? `, threat rows ${net.rowWidth} wide${net.pairs ? ' with pawn pairs' : ''}` : '';
-  console.log(`${netFile}\nformat ${net.version}, ${net.hidden} wide, ${net.inputBuckets} king bucket(s)${threats}`);
+  const several = net.parts ? `, ${net.parts.length} networks, borders at ${net.borders.join(' and ')} men` : '';
+  console.log(`${netFile}\nformat ${net.version}, ${net.hidden} wide, ${net.inputBuckets} king bucket(s)${threats}${several}`);
 
   const { samples, afterPromotion } = samplePositions();
   const black = samples.filter(({ position }) => position.stm === 1).length;

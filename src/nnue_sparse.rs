@@ -23,7 +23,7 @@
 //! `integer_eval_sparse` in train/train.py reproduces.
 
 pub use super::L1;
-use super::{HIDDEN, INPUT_BUCKETS, Network};
+use super::{HIDDEN, INPUT_BUCKETS, Part};
 #[cfg(not(avx512))]
 use super::Weight;
 #[cfg(threats)]
@@ -172,7 +172,7 @@ pub fn read_head(head: &mut Head, body: &[u8], at: &mut usize) {
 /// bits), then each bucket's layers: first-layer weights output by output,
 /// biases (32 bits), second layer the same, last-layer weights (16 bits) and
 /// bias (32 bits). `out_scale` is header word 12.
-pub fn fill(net: &mut Network, body: &[u8], out_scale: u32) -> Result<(), String> {
+pub(super) fn fill(net: &mut Part, body: &[u8], out_scale: u32) -> Result<(), String> {
     if !(1..=1 << 22).contains(&out_scale) {
         return Err(format!("network output scale {out_scale} out of range"));
     }
@@ -405,7 +405,8 @@ pub fn prefetch_row(r: *const i8) {
 
 /// Row `k` of a list. `threats::rows` works out where its rows lie in vector
 /// registers, as numbers; a pointer to the network is made of them here
-/// (`Accumulators::reset` has exposed it). `avx512::tile` does the same.
+/// (`Accumulators::reset` has exposed it). Both
+/// `tile`s do the same.
 ///
 /// # Safety
 /// `k` is in the list.
@@ -465,7 +466,7 @@ pub fn update_transform_rows(
 
 /// Where byte `i` of a row of input weights is stored (threat build): on
 /// AVX2 the middle quarters of every 32 bytes are swapped, so that rows
-/// can be added in interleaved pairs (`avx2::rows_into`), on AVX-512 the
+/// can be added in interleaved pairs (`avx2::tile`), on AVX-512 the
 /// eighths of every 64 bytes likewise.
 #[cfg(threats)]
 pub const fn stored(i: usize) -> usize {
@@ -473,10 +474,10 @@ pub const fn stored(i: usize) -> usize {
 }
 
 /// What every stored byte of a row of input weights is XORed with (threat
-/// build): on AVX-512 its top bit, which makes it an unsigned number 128 too
-/// high (`avx512::tile`).
+/// build): on AVX2 and AVX-512 its top bit, which makes it an unsigned number
+/// 128 too high (`avx2::tile`, `avx512::tile`).
 #[cfg(threats)]
-pub const OFFSET: i8 = if cfg!(avx512) { i8::MIN } else { 0 };
+pub const OFFSET: i8 = if cfg!(target_feature = "avx2") { i8::MIN } else { 0 };
 
 /// The network's output for the first layer's input `l1`, in `UNIT`s.
 #[inline(always)]
@@ -711,41 +712,53 @@ mod avx2 {
 
     /// Add every row to the registers `acc`: the first half of them hold
     /// the 16 x R/2 accumulator values at `o1`, the second half those at
-    /// `o2` (threat build).
+    /// `o2` (threat build). For lists whose lengths the compiler knows; `tile`
+    /// is for the others.
     ///
     /// Rows go in pairs: the bytes of two rows are interleaved (one shuffle
-    /// per 32 bytes of each pair) and summed to 16 bits by a multiply-add
-    /// against ones, instead of widening every row on its own (one shuffle
+    /// per 32 bytes of each pair) and summed to 16 bits by a multiply-add with
+    /// their signs, instead of widening every row on its own (one shuffle
     /// per 16 bytes of each row); the shuffle port is what limits this loop
     /// on x86. Interleaving works within 128-bit halves, so rows are stored
     /// with the middle quarters of every 32 bytes swapped (`stored`). The
-    /// rows left over when both lists are odd go as one pair, the removed
-    /// row negated (no weight is -128, `fill_rows`); a single row left over
-    /// is paired with zeros.
+    /// multiply-add wants the rows unsigned, so they are stored 128 too high
+    /// (`OFFSET`), which cancels in a pair of two signs.
     #[cfg(threats)]
     #[inline(always)]
     unsafe fn rows_into<const R: usize>(acc: &mut [__m256i; R], o1: usize, o2: usize, add: &[*const i8], sub: &[*const i8]) {
         unsafe {
-            same_sign::<R, true>(acc, o1, o2, add);
-            same_sign::<R, false>(acc, o1, o2, sub);
-            let zero = _mm256_setzero_si256();
-            match (add.len() & 1 != 0, sub.len() & 1 != 0) {
-                (true, true) => {
-                    let (x, y) = (listed(add, add.len() - 1), listed(sub, sub.len() - 1));
-                    pair::<R, true>(acc, |m| (at::<R>(x, m, o1, o2), _mm256_sub_epi8(zero, at::<R>(y, m, o1, o2))));
-                }
-                (true, false) => {
-                    let x = listed(add, add.len() - 1);
-                    pair::<R, true>(acc, |m| (at::<R>(x, m, o1, o2), zero));
-                }
-                (false, true) => {
-                    let y = listed(sub, sub.len() - 1);
-                    pair::<R, false>(acc, |m| (at::<R>(y, m, o1, o2), zero));
-                }
-                (false, false) => {}
+            let zero = _mm256_set1_epi8(OFFSET);
+            for k in 0..add.len().max(sub.len()) {
+                let row = |rows: &[*const i8], m: usize| if k < rows.len() { at::<R>(listed(rows, k), m, o1, o2) } else { zero };
+                pair::<R>(acc, _mm256_load_si256(SIGNS[2].0.as_ptr().cast()), |m| (row(add, m), row(sub, m)));
             }
         }
     }
+
+    /// The signs of a pair of rows: bit 0 of the index for the first, bit 1
+    /// for the second, set for a row to take away.
+    #[cfg(threats)]
+    #[repr(align(32))]
+    struct Signs([i8; 32]);
+    #[cfg(threats)]
+    static SIGNS: [Signs; 4] = {
+        let mut t = [const { Signs([1; 32]) }; 4];
+        let mut i = 0;
+        while i < 4 * 32 {
+            if i / 32 >> (i % 2) & 1 != 0 {
+                t[i / 32].0[i % 32] = -1;
+            }
+            i += 1;
+        }
+        t
+    };
+    /// What fills the last pair when the number of rows is odd: zeros, as
+    /// stored.
+    #[cfg(threats)]
+    #[repr(align(32))]
+    struct Zeros([i8; HIDDEN]);
+    #[cfg(threats)]
+    static ZEROS: Zeros = Zeros([OFFSET; HIDDEN]);
 
     /// `rows_into` for a tile whose first `HALF` registers hold the values
     /// at `o1` and the other `HALF` those at `o2`, the threat rows
@@ -791,39 +804,16 @@ mod avx2 {
         unsafe { _mm256_loadu_si256(r.add(o).cast()) }
     }
 
-    /// Add (`PLUS`) or subtract the sum of the two rows of bytes `rows(m)`
-    /// gives for each `m` (`rows_into`).
+    /// Add the two rows of bytes that `rows(m)` gives for each `m`, each with
+    /// its sign (`rows_into`).
     #[cfg(threats)]
     #[inline(always)]
-    unsafe fn pair<const R: usize, const PLUS: bool>(acc: &mut [__m256i; R], rows: impl Fn(usize) -> (__m256i, __m256i)) {
+    unsafe fn pair<const R: usize>(acc: &mut [__m256i; R], signs: __m256i, rows: impl Fn(usize) -> (__m256i, __m256i)) {
         unsafe {
-            let ones = _mm256_set1_epi8(1);
             for m in 0..R / 2 {
                 let (a, b) = rows(m);
-                let lo = _mm256_maddubs_epi16(ones, _mm256_unpacklo_epi8(a, b));
-                let hi = _mm256_maddubs_epi16(ones, _mm256_unpackhi_epi8(a, b));
-                if PLUS {
-                    acc[2 * m] = _mm256_add_epi16(acc[2 * m], lo);
-                    acc[2 * m + 1] = _mm256_add_epi16(acc[2 * m + 1], hi);
-                } else {
-                    acc[2 * m] = _mm256_sub_epi16(acc[2 * m], lo);
-                    acc[2 * m + 1] = _mm256_sub_epi16(acc[2 * m + 1], hi);
-                }
-            }
-        }
-    }
-
-    /// Add (`PLUS`) or subtract the rows of `rows` in pairs, the last one
-    /// left out if their number is odd (`rows_into`).
-    #[cfg(threats)]
-    #[inline(always)]
-    unsafe fn same_sign<const R: usize, const PLUS: bool>(acc: &mut [__m256i; R], o1: usize, o2: usize, rows: &[*const i8]) {
-        unsafe {
-            let mut k = 0;
-            while k + 1 < rows.len() {
-                let (x, y) = (listed(rows, k), listed(rows, k + 1));
-                pair::<R, PLUS>(acc, |m| (at::<R>(x, m, o1, o2), at::<R>(y, m, o1, o2)));
-                k += 2;
+                acc[2 * m] = _mm256_add_epi16(acc[2 * m], _mm256_maddubs_epi16(_mm256_unpacklo_epi8(a, b), signs));
+                acc[2 * m + 1] = _mm256_add_epi16(acc[2 * m + 1], _mm256_maddubs_epi16(_mm256_unpackhi_epi8(a, b), signs));
             }
         }
     }
@@ -872,17 +862,42 @@ mod avx2 {
         }
     }
 
-    /// The 16 x `R` values from `o` on.
+    /// The 16 x `R` values from `o` on, held in registers while every row is
+    /// added: in one loop, those to add before those to take away. Loops of
+    /// their own for each kind have random lengths, which the processor
+    /// mispredicts. What `OFFSET` adds in all is taken back at the start.
     #[cfg(threats)]
     #[inline(always)]
     unsafe fn tile<const R: usize>(out: *mut i16, src: *const i16, o: usize, add: &[*const i8], sub: &[*const i8]) {
         unsafe {
-            let mut acc: [__m256i; R] = std::array::from_fn(|r| load(src.add(o + 16 * r)));
-            rows_into(&mut acc, o, o + 8 * R, add, sub);
+            let (plus, n) = (add.len(), add.len() + sub.len());
+            let pairs = n.div_ceil(2);
+            let raised = 128 * (2 * pairs as i32 - 2 * sub.len() as i32);
+            let back = _mm256_set1_epi16(-raised as i16);
+            let mut acc: [__m256i; R] = std::array::from_fn(|r| _mm256_add_epi16(back, load(src.add(o + 16 * r))));
+            // Row k and whether it is taken away, by selection, not branches.
+            let rest = sub.as_ptr().wrapping_sub(plus);
+            let row = |k: usize| {
+                let minus = k >= plus;
+                let list = std::hint::select_unpredictable(minus, rest, add.as_ptr());
+                (std::ptr::with_exposed_provenance::<i8>((*list.wrapping_add(k)).addr()), minus as usize)
+            };
+            for p in 0..pairs {
+                let (x, minus_x) = row(2 * p);
+                let (y, minus_y) = if 2 * p + 1 == n { (ZEROS.0.as_ptr(), 0) } else { row(2 * p + 1) };
+                let signs = _mm256_load_si256(SIGNS.get_unchecked(minus_x | minus_y << 1).0.as_ptr().cast());
+                pair::<R>(&mut acc, signs, |m| (load_row(x, o + 32 * m), load_row(y, o + 32 * m)));
+            }
             for r in 0..R {
                 _mm256_storeu_si256(out.add(o + 16 * r).cast(), acc[r]);
             }
         }
+    }
+
+    #[cfg(threats)]
+    #[inline(always)]
+    unsafe fn load_row(r: *const i8, o: usize) -> __m256i {
+        unsafe { _mm256_loadu_si256(r.add(o).cast()) }
     }
 
     /// `update_transform_tiled` when the threat rows reach only the first
@@ -1649,7 +1664,19 @@ mod neon {
 /// A network of random weights in the ranges a trained one uses, for
 /// testing the bookkeeping.
 #[cfg(test)]
-pub fn random_network(mut seed: u64) -> Box<Network> {
+pub fn random_network(seed: u64) -> Box<super::Network> {
+    let bytes: Vec<u8> = (0..super::PARTS as u64).flat_map(|i| random_file(seed + i, if i == 0 { super::BORDER_WORD } else { 0 })).collect();
+    let mut net = Box::<super::Network>::new_uninit();
+    // SAFETY: `write` fills it or fails.
+    unsafe {
+        super::write(&bytes, net.as_mut_ptr()).unwrap();
+        net.assume_init()
+    }
+}
+
+/// The file of such a network, with these borders in its header.
+#[cfg(test)]
+pub(super) fn random_file(mut seed: u64, borders: u32) -> Vec<u8> {
     use super::{HEADER, KING_BUCKETS, MAGIC, VERSION};
     let mut next = move || {
         seed ^= seed << 13;
@@ -1669,7 +1696,7 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     #[cfg(threats)]
     {
         #[cfg(pawn_pairs)]
-        bytes.extend_from_slice(&super::PAIR_WORD.to_le_bytes());
+        bytes.extend_from_slice(&(super::PAIR_WORD | borders).to_le_bytes());
         #[cfg(not(pawn_pairs))]
         bytes.extend_from_slice(&super::THREAT_SET.to_le_bytes());
         let width = if THREAT_HIDDEN == HIDDEN { 0 } else { THREAT_HIDDEN as u32 };
@@ -1698,7 +1725,7 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
     for _ in 0..crate::pawn_pairs::FEATURES * THREAT_HIDDEN {
         bytes.push(uniform(20) as i8 as u8);
     }
-    super::parse(&bytes).unwrap()
+    bytes
 }
 
 #[cfg(test)]
@@ -1856,7 +1883,7 @@ mod tests {
             let mut l1 = Input::new();
             transform(&a, &mut l1, 0);
             transform(&b, &mut l1, HIDDEN / 2);
-            let head = &net.heads[round % OUTPUT_BUCKETS];
+            let head = &net.parts[0].heads[round % OUTPUT_BUCKETS];
             assert_eq!(layer1::<false>(head, &l1), scalar::layer1(head, &l1));
             // With dot products where the processor has them, and with AVX-512.
             assert_eq!(output(head, &l1), output_by_layers::<false>(head, &l1));

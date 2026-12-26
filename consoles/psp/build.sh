@@ -5,7 +5,15 @@
 # which turns the program into the form the console loads.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export MORUMORI_BUNDLE=${MORUMORI_BUNDLE:-../nets/MoruMori-1.nnue}
+# A file with several networks (18 MB each) does not fit the first model, so
+# somebody has to choose.
+net=../nets/MoruMori-1.nnue
+if [ -z "${MORUMORI_BUNDLE:-}" ] && [ "$(wc -c <$net)" -gt 20000000 ]; then
+  echo "$net holds several networks, the first PSP has room for one. Set MORUMORI_BUNDLE" >&2
+  echo "to a file with one network for every model, or to $net for the PSP-2000 and later." >&2
+  exit 1
+fi
+export MORUMORI_BUNDLE=${MORUMORI_BUNDLE:-$net}
 target=${CARGO_TARGET_DIR:-target}
 # The processor is the console's, not this computer's (../.cargo), and the
 # program is one piece (-N), because prxgen makes one of it either way.

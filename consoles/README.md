@@ -13,16 +13,20 @@ Each script says at its top what it needs. The files are homebrew: they start
 on a console that has been opened for it, or in an emulator (PPSSPP, Azahar).
 
 - **PSP**: copy the folder `MoruMori-1` to `PSP/GAME/` on the memory stick.
-  Every model has the room, the first one too: the network is 18 MB, that
-  console leaves 24 MB to a program and lends another 4. It looks at about
-  2,700 positions a second.
-- **3DS**: copy the file to `3ds/` on the SD card. The first model has the room
-  as well. About 2,400 positions a second in the emulator, which does not tell
+  Since 0.3.2 the engine has two networks of 18 MB, one for full boards and one
+  for emptier ones. By our count a PSP-2000 or later has the room for both. The
+  first model leaves 24 MB to a program and lends another 4: enough for one. Build
+  for it with a file that holds one (`MORUMORI_BUNDLE`), such as that of 0.3.1:
+  `git show v0.3.1:nets/MoruMori-1.nnue > one.nnue`. It looks at about 2,700
+  positions a second.
+- **3DS**: copy the file to `3ds/` on the SD card. By our count every model has the
+  room for both networks. About 2,400 positions a second in the emulator, which does not tell
   the faster New 3DS from the old one.
 
-Tried in the emulators only, on both models of each: a game by the buttons,
+Tried in the emulators only and with one network, on both models of each: a game by the buttons,
 taking a move back, and `Bench` 6 with the 36348 positions it had everywhere
-(since version 0.3.1 they are 31640).
+(in version 0.3.1 they are 31640, in 0.3.2 28224, and 34478 if it is built with the
+one network of 0.3.1).
 Nobody has started either file on a real console yet, and the stylus has not
 been tried.
 

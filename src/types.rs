@@ -150,10 +150,11 @@ impl Move {
     pub const fn promo_type(self) -> usize {
         (self.flag() & 3) as usize + KNIGHT
     }
-    /// from/to pair, for butterfly-indexed tables.
+    /// Number of the from/to pair, for butterfly-indexed tables: the squares
+    /// one piece can go to lie together there.
     #[inline(always)]
     pub const fn from_to(self) -> usize {
-        (self.0 & 0xFFF) as usize
+        self.from() << 6 | self.to()
     }
 
     pub fn to_uci(self) -> String {

@@ -55,7 +55,7 @@ final class EngineTests: XCTestCase {
     func testBench() throws {
         let last = try answer("bench", within: 120) { $0.hasSuffix(" nps") && !$0.hasPrefix("info") }
         print("BENCH \(last)")
-        XCTAssertTrue(last.hasPrefix("1213486 nodes "), last)
+        XCTAssertTrue(last.hasPrefix("1132896 nodes "), last)
     }
 
     /// A search ends when told to, and thinks in a phone's memory.
@@ -69,7 +69,8 @@ final class EngineTests: XCTestCase {
         let asked = Date()
         _ = try answer("stop") { $0.hasPrefix("bestmove ") }
         print("MEMORY idle \(idle) MB, thinking \(thinking) MB; STOP \(Date().timeIntervalSince(asked)) s")
-        XCTAssertLessThan(thinking, 100)
+        // Of this the engine has 40 MB, and 19 more for each further network in its file.
+        XCTAssertLessThan(thinking, 120)
         XCTAssertLessThan(Date().timeIntervalSince(asked), 0.5)
     }
 

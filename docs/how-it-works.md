@@ -21,6 +21,8 @@ That memory is the option `Hash`.
 **Judging.** At the end of a line a small neural network gives the position a
 score, in pawns: +1.00 is about as good as a pawn more. It sees where every
 piece stands, which pieces attack which, and which pawns stand close together.
+There are two such networks: one for boards with 22 men or more, one for fewer.
+Each position asks only the one that fits.
 
 **Learning.** The network learned from billions of positions out of games that
 the engine played against itself. For each it was told how the game ended and
@@ -30,9 +32,10 @@ little until its scores came close to both. All this happened before the
 release: the engine does not learn while you play. It has no opening book and no
 endgame tables.
 
-**The clock.** With an increment it plans about a twenty-fifth of the time left
-for a move, and more than half of the increment. When one move is clearly best it
-answers sooner; when its opinion keeps changing it thinks longer.
+**The clock.** With an increment it plans about a thirtieth of the time left for a
+move with all pieces on the board, up to an eighteenth when few are left, and more
+than half of the increment. When one move is clearly best it answers sooner; when
+its opinion keeps changing it thinks longer.
 
 ## For programmers
 
@@ -64,9 +67,14 @@ side's pieces, minor pieces and kings, and the last moves.
 **Clock** (`Limits::budget` in `src/search.rs`). Without moves to go, the share
 of a move is 1/22 of the clock and three quarters of the increment; the search
 aims at 82% of it (`tm_soft`) and never takes more than four times the share or
-60% of the clock. With moves to go,
+60% of the clock, nor what would leave less than one and a half increments (or a
+second without any) in reserve. With moves to go,
 the time is shared among two moves more than are left, and one move takes at
-most three times its share and half the clock. Between two depths the search
+most three times its share and half the clock. The target is then planned over
+the moves that will probably come (`planned`, `portion`): searches with few men
+end early and leave much of their targets, so a move may ask for some of that
+now, without moves to go for 0.7 to 1.5 times the usual target (1.1 at most
+without an increment). Between two depths the search
 stops earlier or later than its share by how much of the effort the best move
 already has and how far the score has travelled over the last depths. What the
 chess app takes for itself on every move is measured and planned for
@@ -84,7 +92,9 @@ into an accumulator that changes by a few additions per move (threats and pawn
 pairs reach only its first 192 of 1,024 numbers, which keeps them small and
 fast); the two halves of each side's accumulator are multiplied pairwise and a
 small sparse head (16 -> 32 -> 1, one per piece-count group) produces the score
-([netformat.md](netformat.md)). Accumulators sit on a per-ply stack and are
+([netformat.md](netformat.md)). The bundled file holds two whole networks of this
+kind, and the number of men on the board says which one answers; near the border the
+search keeps the accumulators of both. Accumulators sit on a per-ply stack and are
 updated lazily, so nodes that are cut off before evaluating cost nothing.
 The network's file header says whether it has threat inputs, and the build
 follows it. A lone king that can be mated without pawns on the board is judged by

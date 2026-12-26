@@ -477,6 +477,12 @@ impl Accumulators {
                 e.th.boards = [prev.board, after];
             }
         }
+        // The capture that hands over to the other network: nothing of the
+        // accumulators above it can be used below.
+        #[cfg(two_nets)]
+        if prev.occ().count_ones() == MANY && e.n_sub > e.n_add {
+            e.refresh = [true; 2];
+        }
     }
 
     #[inline(always)]
@@ -498,7 +504,8 @@ impl Accumulators {
     /// in one pass.
     #[inline(always)]
     fn step<const N: usize>(&mut self, net: &Network, ply: usize, persps: [usize; N], mut fuse: Option<(&mut sparse::Input, usize)>) {
-        let Accumulators { stack, cache, .. } = self;
+        let Accumulators { stack, cache, part, .. } = self;
+        let cache = &mut cache[*part..];
         let (before, after) = stack.split_at_mut(ply);
         let (before, e) = (&before[ply - 1], &mut after[0]);
         let views = persps.map(|p| view(p, e.th.ksq[p] as usize));
@@ -636,13 +643,15 @@ impl Accumulators {
             }
         }
         let e = &mut self.stack[at];
-        refresh(net, &mut self.cache, &mut e.vals[persp], &pos, persp);
+        refresh(net, &mut self.cache[self.part..], &mut e.vals[persp], &pos, persp);
         e.computed[persp] = true;
     }
 
     /// Score of `pos`, which is the position at `ply`, for the side to move.
     pub fn evaluate(&mut self, net: &Network, pos: &Position, ply: usize) -> i32 {
         let bucket = ((pos.occ().count_ones() as usize).saturating_sub(2) / 4).min(OUTPUT_BUCKETS - 1);
+        let (net, part) = choose(net, pos.occ().count_ones());
+        self.part = part;
         let mut l1 = sparse::Input::new();
         let from = [WHITE, BLACK].map(|persp| self.computed_from(net, pos, ply, persp));
         if from[0] == from[1] && from[0] < ply {

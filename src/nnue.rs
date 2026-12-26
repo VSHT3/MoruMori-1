@@ -420,8 +420,35 @@ pub fn load_file(path: &str) -> Result<(), String> {
     load(&std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?)
 }
 
+/// The network for `MANY` men and more, where a file holds two.
+#[cfg(two_nets)]
+static SECOND: std::sync::OnceLock<Box<Network>> = std::sync::OnceLock::new();
+#[cfg(two_nets)]
+pub(crate) const MANY: u32 = 22;
+
+/// The network asked about a board with `men`, and where its part of the
+/// refresh cache begins.
+#[inline(always)]
+fn choose(net: &Network, men: u32) -> (&Network, usize) {
+    #[cfg(two_nets)]
+    if men >= MANY {
+        return (SECOND.get().map_or(net, |n| n), 4 * INPUT_BUCKETS);
+    }
+    let _ = men;
+    (net, 0)
+}
+
 /// The network of a file whose bytes are here already.
 pub fn load(bytes: &[u8]) -> Result<(), String> {
+    #[cfg(two_nets)]
+    {
+        let (few, many) = bytes.split_at(bytes.len() / 2);
+        let mut few = few.to_vec();
+        few[57] &= !(1 << 6);
+        let _ = SECOND.set(parse(many)?);
+        install(parse(&few)?);
+    }
+    #[cfg(not(two_nets))]
     install(parse(bytes)?);
     Ok(())
 }
@@ -581,6 +608,8 @@ impl Cached {
 pub struct Accumulators {
     stack: Box<[Entry]>,
     cache: Box<[Cached]>,
+    /// Where the part of the cache of the network asked last begins.
+    part: usize,
     /// The network the cache was filled from.
     cache_net: *const Network,
 }
@@ -901,7 +930,8 @@ impl Accumulators {
         let blank = Cached::empty([0; HIDDEN]);
         Accumulators {
             stack: vec![empty; MAX_PLY + 8].into_boxed_slice(),
-            cache: vec![blank; 4 * INPUT_BUCKETS].into_boxed_slice(),
+            cache: vec![blank; 4 * INPUT_BUCKETS * if cfg!(two_nets) { 2 } else { 1 }].into_boxed_slice(),
+            part: 0,
             cache_net: std::ptr::null(),
         }
     }
@@ -919,11 +949,14 @@ impl Accumulators {
         let _ = std::ptr::from_ref(net).expose_provenance();
         if !std::ptr::eq(self.cache_net, net) {
             self.cache.fill(Cached::empty(net.ft_bias));
+            #[cfg(two_nets)]
+            self.cache[4 * INPUT_BUCKETS..].fill(Cached::empty(choose(net, MANY).0.ft_bias));
             self.cache_net = net;
         }
+        let (net, part) = choose(net, pos.occ().count_ones());
         let e = &mut self.stack[0];
         for persp in [WHITE, BLACK] {
-            refresh(net, &mut self.cache, &mut e.vals[persp], pos, persp);
+            refresh(net, &mut self.cache[part..], &mut e.vals[persp], pos, persp);
         }
         e.computed = [true; 2];
         e.refresh = [false; 2];

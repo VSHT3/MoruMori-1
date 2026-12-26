@@ -332,31 +332,34 @@ fn room() -> std::alloc::Layout {
     if cfg!(target_os = "linux") { layout.align_to(2 << 20).unwrap().pad_to_align() } else { layout }
 }
 
-/// A copy of the network, or null if the system has no room for it.
-fn copy(net: &Network) -> *mut Network {
-    // SAFETY: the memory is new and large enough.
+/// Memory for a network, or null if the system has no room for one.
+fn place() -> *mut Network {
+    // SAFETY: the layout is not empty.
     unsafe {
         let p = std::alloc::alloc(room());
+        // MADV_HUGEPAGE before the first touch; a refusal only costs the speed-up.
+        #[cfg(target_os = "linux")]
         if !p.is_null() {
-            // MADV_HUGEPAGE before the first touch; a refusal only costs the speed-up.
-            #[cfg(target_os = "linux")]
             madvise(p.cast(), room().size(), 14);
-            std::ptr::copy_nonoverlapping(net, p.cast::<Network>(), 1);
         }
         p.cast()
     }
 }
 
-fn install(net: Box<Network>) {
-    #[cfg(target_os = "linux")]
-    let net = match copy(&net) {
-        p if p.is_null() => std::alloc::handle_alloc_error(room()),
-        p => p,
-    };
-    #[cfg(not(target_os = "linux"))]
-    let net = Box::into_raw(net);
-    // The one before it stays in memory, as a search may still hold it, until
-    // somebody who knows better calls `free`.
+/// A copy of the network, or null if the system has no room for it.
+fn copy(net: &Network) -> *mut Network {
+    let p = place();
+    if !p.is_null() {
+        // SAFETY: the memory is new and large enough.
+        unsafe { std::ptr::copy_nonoverlapping(net, p, 1) };
+    }
+    p
+}
+
+/// Make the network at `net`, from `place`, the active one. The one before it
+/// stays in memory, as a search may still hold it, until somebody who knows
+/// better calls `free`.
+fn install(net: *mut Network) {
     NETWORK.store(net, Relaxed);
 }
 
@@ -448,31 +451,37 @@ pub fn load_file(path: &str) -> Result<(), String> {
 
 /// The network of a file whose bytes are here already.
 pub fn load(bytes: &[u8]) -> Result<(), String> {
-    install(whole(bytes)?);
+    let net = place();
+    if net.is_null() {
+        std::alloc::handle_alloc_error(room());
+    }
+    // SAFETY: the memory is `place`'s, and given back if nothing came of it.
+    unsafe {
+        if let Err(e) = write(bytes, net) {
+            std::alloc::dealloc(net.cast(), room());
+            return Err(e);
+        }
+    }
+    install(net);
     Ok(())
 }
 
-/// Every part of a file in one piece of memory.
-fn whole(bytes: &[u8]) -> Result<Box<Network>, String> {
+/// Every part of a file, one after the other, to where the network is to be.
+///
+/// # Safety
+/// `net` has room for a network.
+unsafe fn write(bytes: &[u8], net: *mut Network) -> Result<(), String> {
     // Only the first header says that another network follows.
     if PARTS > 1 && (bytes.len() < HEADER || bytes[57] & 1 << 6 == 0) {
         return Err("this build reads two networks in one file".into());
     }
-    let layout = std::alloc::Layout::new::<Network>();
-    // SAFETY: the struct is plain arrays of numbers; zeros are valid, and each
-    // part is written whole.
-    unsafe {
-        let p = std::alloc::alloc_zeroed(layout) as *mut Network;
-        if p.is_null() {
-            std::alloc::handle_alloc_error(layout);
-        }
-        let mut net = Box::from_raw(p);
-        for (i, part) in net.parts.iter_mut().enumerate() {
-            let size = bytes.len() / PARTS;
-            std::ptr::copy_nonoverlapping(&raw const *parse(&bytes[i * size..(i + 1) * size])?, part, 1);
-        }
-        Ok(net)
+    let size = bytes.len() / PARTS;
+    for i in 0..PARTS {
+        let part = parse(&bytes[i * size..(i + 1) * size])?;
+        // SAFETY: a `Network` is its parts, and each is written whole.
+        unsafe { net.cast::<Part>().add(i).copy_from_nonoverlapping(&raw const *part, 1) };
     }
+    Ok(())
 }
 
 /// The bundled network from a file beside the program or packed into it: a
@@ -497,14 +506,15 @@ pub fn read(mut file: impl std::io::Read) -> Result<(), String> {
     if header != EXPECTED {
         return Err("this is another network than the program was built for".into());
     }
-    let layout = std::alloc::Layout::new::<Network>();
-    // SAFETY: the struct is plain arrays of numbers; zeros are valid.
-    let mut net = unsafe {
-        let p = std::alloc::alloc_zeroed(layout) as *mut Network;
-        if p.is_null() {
-            return Err("no memory for the network".into());
-        }
-        Box::from_raw(p)
+    let place = place();
+    if place.is_null() {
+        return Err("no memory for the network".into());
+    }
+    // SAFETY: plain arrays of numbers; zeros are valid. Without a network the
+    // program ends, so the memory is not given back on the way out.
+    let net = unsafe {
+        place.write_bytes(0, 1);
+        &mut *place
     };
     for (i, part) in net.parts.iter_mut().enumerate() {
         if i > 0 {
@@ -524,7 +534,7 @@ pub fn read(mut file: impl std::io::Read) -> Result<(), String> {
         file.read_exact(bytes(&mut part.pair_weights)).map_err(failed)?;
         part.out_scale = u32::from_le_bytes(*header[52..].first_chunk().unwrap()) as i64;
     }
-    install(net);
+    install(place);
     Ok(())
 }
 
@@ -1206,7 +1216,12 @@ pub fn random_network(mut seed: u64) -> Box<Network> {
         let reach = if outputs.contains(&i) { small } else { 63 };
         pair.copy_from_slice(&((seed % (2 * reach + 1)) as i16 - reach as i16).to_le_bytes());
     }
-    parse(&bytes).unwrap()
+    let mut net = Box::<Network>::new_uninit();
+    // SAFETY: `write` fills it or fails.
+    unsafe {
+        write(&bytes, net.as_mut_ptr()).unwrap();
+        net.assume_init()
+    }
 }
 
 #[cfg(all(test, sparse_net))]

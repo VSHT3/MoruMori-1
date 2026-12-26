@@ -6386,6 +6386,57 @@ Recipe, loss, schedule.
 - To extend: the version with the tenfold pull; more play-outs of positions
   nobody chose.
 
+### Labels made of our own networks: what each one was measured against
+
+- Date: 2026-12-24 to 26. Alex's agents (PuzzleMind, FreeMind, LabelThinker's
+  plan for the first, CouncilLab). One table, because "over the mean of four",
+  "over `gl24`" and "over the ordinary target" are easily confused.
+- **Four kinds of target.** *Mean of four*: the static answers of four networks
+  1,024 wide, averaged ("arm 4"). *`gl24`*: 24 networks weighted on self-play
+  games and played-out leaves. *`vqf`*: 36 networks,
+  none of them a student of a static label, weighted the same way on self-play
+  of v033, plus 1,652 plain facts of the position; *`vpf`*: the same with
+  students of static labels among them. *Ordinary target*: the labeller `labc`
+  on look-ahead search scores with 0.1 game result, what our released networks
+  learn from.
+- *Small*: 768 wide, one pass over 1.23 billion rows. *Full*: 1,024 wide, a last
+  stage of 437,721 steps on the same rows. The students of `vqf` and `vpf` saw a
+  third of the rows three times, which reads the same as all rows once with a
+  clean label. All at node clock 10+0.1, no
+  stopping rule, margins for the luck of the games.
+
+  | New label | Against | Form | Games | Elo |
+  |---|---|---|---|---|
+  | mean of four | one network's answers (`pp1024g8s`) | small | 2,000 | +5.2 +/- 7.3 |
+  | six and `s192`, rich in results | one network's answers | small | 2,000 | +2.1 +/- 7.3 |
+  | nine, fitted on game rows | **mean of four** | small | 4,000 | -2.5 +/- 5.0 |
+  | six and `s192`, rich in results | **mean of four** | full | 4,000 | **-7.7 +/- 5.1** |
+  | `gl24` | **mean of four** | small, two seeds | 4,000 | **+9.0 +/- 5.1** |
+  | `gl24` | **mean of four** | full | 4,000 | **+7.6 +/- 5.0** |
+  | `vqf` | **`gl24`** | small, two seeds | 2,000 | +12.3 +/- 7.0 |
+  | `vpf` | **`gl24`** | small, two seeds | 2,000 | +15.5 +/- 6.9 |
+  | **`vqf` and `vpf` together, line +4** | **`gl24`** | small, two seeds | 4,000 | **+13.9 +/- 4.9** |
+  | ordinary target + (`gl24` - mean of four) | **ordinary target** | full, two seeds | 8,000 | **+3.2 +/- 3.4** |
+  | `gl24` alone | **ordinary target** | full, one seed | 4,000 | **+0.8 +/- 4.9** |
+
+- The four matches over `gl24`: `vqf`
+  +15.0 +/- 10.3, Ptnml [0, 89, 285, 120, 6], and +9.7 +/- 9.5, [2, 77, 313, 107,
+  1]; `vpf` +17.7 +/- 9.9, [2, 73, 300, 122, 3], and +13.2 +/- 9.8, [0, 85, 293,
+  121, 1].
+- **Do not add the lines up.** A gain over another static label is not a gain over
+  the ordinary target: `gl24` won 7.6 over the mean of four in the full form and
+  was level with the ordinary target there. `vqf` has not met the ordinary target
+  in any form yet.
+- In the small form a static label starts with an advantage over the ordinary
+  target, because one pass does not average the luck out of search scores. So no
+  small match against the ordinary target stands in this table.
+- As a correction a network took over 0.49 of the label's step, as the whole
+  target 0.71 (PuzzleMind). Hence his proposal to add the correction at 1.45
+  times its size; not played when this was written.
+- Verdict: measured. `vqf` is the label for the next full run, as a correction of
+  the ordinary target.
+- Code: `train/council/` on branch `experiment/council-teacher`.
+
 ### A label rich in results of our own games, in the full shape (`full3`): it loses
 
 - Date: 2026-12-25. Alex's agents, plan by FreeMind, run by CouncilLab.

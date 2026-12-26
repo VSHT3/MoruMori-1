@@ -2977,7 +2977,8 @@ entry.map_or(Move::NONE, |e| e.mv)
             }
             // An answer from a ply or two less, "at least beta", with 25 to spare
             // for each ply that is missing, which the parent expected and the
-            // evaluation bears out. (After the next iteration it is too old.)
+            // evaluation bears out. (After the next iteration it is too old. Where a
+            // null move is confirmed, a pass may have left it.)
             let short = depth - e.depth;
             if f_a3_short_answer() != 0
                 && (1..=2).contains(&short)
@@ -2985,13 +2986,14 @@ entry.map_or(Move::NONE, |e| e.mv)
                 && !former_pv
                 && !in_check
                 && pos.halfmove < 90
+                && ply >= self.nmp_min_ply
                 && e.bound & BOUND_LOWER != 0
                 && e.score >= beta + 25 * short
                 && e.score < MATE_IN_MAX
                 && e.eval != NO_SCORE
                 && e.eval >= beta
             {
-                return e.score;
+                return if f_h4_whole_least() != 0 { handed_up(&e, beta) } else { e.score };
             }
         }
 
@@ -5148,7 +5150,10 @@ entry.map_or(Move::NONE, |e| e.mv)
         result.nodes = self.nodes;
         if f_v4_foreseen() | f_v4_riser() | f_v4_better() | f_v4_forget() != 0 && result.depth > 0 {
             let line = if self.root_pv.first() == Some(&result.best) { &self.root_pv[..] } else { &[] };
-            self.story.note(result.score, line.get(1).copied().unwrap_or(Move::NONE));
+            // (The only legal move gets a millisecond: a score from so few plies is no
+            // promise that the next one can fall short of.)
+            let hasty = managed && legal.len == 1;
+            self.story.note((!hasty).then_some(result.score), line.get(1).copied().unwrap_or(Move::NONE));
         }
         if main {
             result.ponder = self.reply(pos, result.best, lines.first().map_or(&self.root_pv, |l| &l.pv));

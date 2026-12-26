@@ -62,10 +62,13 @@ impl Story {
         self.speaks = self.foreseen || self.riser != 0 || self.better != 0;
     }
 
-    /// The search has ended with this score, expecting this reply.
-    pub fn note(&mut self, score: i32, reply: Move) {
-        self.scores.rotate_right(1);
-        self.scores[0] = score;
+    /// The search has ended with this score, if it is worth remembering, expecting
+    /// this reply.
+    pub fn note(&mut self, score: Option<i32>, reply: Move) {
+        if let Some(score) = score {
+            self.scores.rotate_right(1);
+            self.scores[0] = score;
+        }
         self.reply = reply;
     }
 
@@ -85,8 +88,10 @@ mod tests {
     fn a_story_belongs_to_one_game() {
         let mut s = Story::new();
         for score in [30, 12, 25] {
-            s.note(score, Move::NONE);
+            s.note(Some(score), Move::NONE);
         }
+        // The only legal move leaves the scores as they were.
+        s.note(None, Move::NONE);
         s.begin(true, Move::NONE);
         assert_eq!(s.scores, [25, 12, 30, NO_SCORE]);
         s.begin(false, Move::NONE);

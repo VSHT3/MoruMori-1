@@ -66,8 +66,9 @@ accumulators before the clamp.
 **A rook that may still castle stands a second time as a pawn of its own colour
 on its own square** (idea and form: NetInventor, 2026-12-26). Those piece rows,
 own pawns on the first rank of a view and the opponent's on its last, exist in every
-file, and no pawn can use them. So there is no new header and no new size. In all
-finished networks they are zero, and those play node for node as before.
+file, and no pawn can use them. So there is no new header and no new size. In the
+networks up to 0.3.2 they are zero, and those play node for node as before. The network for
+22 men and more in 0.3.3 is the first that uses them.
 
 - The row is turned and mirrored with the king and lies in its bucket like any
   other. Threats, pawn pairs, the number of men and the choice of the network

@@ -336,7 +336,7 @@ Credit: many search and network ideas come from other open-source engines, among
 
 Estimated strength: {TITLE} has not played other engines yet. For 0.3.2 our own estimate is about 3,751 to 3,799 on the Blitz scale and 3,607 to 3,686 on 40/15, depending on the opponents, one thread, from 2,744 games at 60+0.6 (64 MB hash, our openings): 3,752 ± 11 (Blitz) and 3,607 ± 11 (40/15) against PlentyChess 8.0.0, Reckless 0.9.0, Viridithas 20.0.0, Obsidian 16.0 and Stormphrax 8.0.0; 3,751 ± 12 and 3,609 ± 14 against eight engines near its own rating; 3,799 ± 18 and 3,686 ± 18 against RubiChess 20240817, Stockfish 12, Seer 2.8.0 and Koivisto 9.0. The first five put 0.2.7 at 3,444 on 40/15; your list had it at 3,527 ± 35 on 24 December.
 
-Against 0.3.2 it scored +13 ± 6 Elo in 1,932 games at 60+0.6 (449 wins, 375 losses, 1,108 draws); 0.3.2 had scored +29 ± 6 against 0.3.1 in a similar match. {TITLE} has three networks: one for 22 or more men on the board, and for fewer men one with a queen on the board and one without; that scored +12 ± 7 against the same engine with the two of 0.3.2. It keeps one and a half increments (one second without an increment) in hand for a slow moment.
+Against 0.3.2 it scored TODO(whole-match) at 60+0.6; 0.3.2 had scored +29 ± 6 against 0.3.1 in a similar match. {TITLE} has three networks: one for 22 or more men on the board, and for fewer men one with a queen on the board and one without; that scored +12 ± 7 against the same engine with the two of 0.3.2. The first also sees who may still castle. It keeps one and a half increments (one second without an increment) in hand for a slow moment.
 
 Windows x64 download (one file for every processor with AVX2; on many newer ones it uses AVX-512): {url}
 SHA-256: {digest}

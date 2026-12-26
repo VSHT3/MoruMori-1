@@ -27,8 +27,8 @@ on a console that has been opened for it, or in an emulator (PPSSPP, Azahar).
 
 Tried in the emulators only and with one network, on both models of each: a game by the buttons,
 taking a move back, and `Bench` 6 with the 36348 positions it had everywhere
-(in version 0.3.1 they are 31640 and in 0.3.2 28224; in 0.3.3 they are 29528 with the two
-networks of 0.3.2 and 33762 with the one of 0.3.1).
+(in version 0.3.1 they are 31640 and in 0.3.2 28224; in 0.3.3 they are 27022 with the two
+networks of 0.3.2 and 31137 with the one of 0.3.1).
 Nobody has started either file on a real console yet, and the stylus has not
 been tried.
 

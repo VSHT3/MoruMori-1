@@ -24,16 +24,16 @@ run it yourself you need Node.js: `cd galaxy && npm start`.
 
 ## How good is it?
 
-Version 0.3.3 played 1,932 games against 0.3.2, one minute a game and 0.6 seconds more
-for each move. It won 449, drew 1,108 and lost 375. That is about **13 Elo stronger**,
-give or take 6.
+Version 0.3.3 played TODO(whole-match) games against 0.3.2, one minute a game and 0.6
+seconds more for each move.
 
 What changed: 0.3.2 had two networks, one for boards with 22 men or more and one for
 emptier ones. 0.3.3 has three. It asks the first on full boards as before, and on emptier
 ones there is one for boards with a queen and one for boards without. With nothing but
-the new networks the engine won 12 Elo, give or take 7 (2,000 games). 131 numbers of the
-search were tuned again in games against itself. And in our test positions in which
-every move makes things worse it is now wrong half as often.
+the new networks the engine won 12 Elo, give or take 7 (2,000 games). Then the one for full
+boards learned to see who may still castle, which won another 7, give or take 7 (2,000
+games, with a newer training). 131 numbers of the search were tuned again in games against
+itself, and six rules are new in it.
 
 0.3.3 has not played other engines yet. 0.3.2 played 2,744 games against 16 engines from
 the CCRL lists, some of the strongest among them. The answer depends on who sits on the

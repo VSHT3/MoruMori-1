@@ -20,7 +20,8 @@ That memory is the option `Hash`.
 
 **Judging.** At the end of a line a small neural network gives the position a
 score, in pawns: +1.00 is about as good as a pawn more. It sees where every
-piece stands, which pieces attack which, and which pawns stand close together.
+piece stands, which pieces attack which, and which pawns stand close together. On full boards it
+also sees who may still castle.
 There are three such networks: one for boards with 22 men or more, and for fewer men
 one for boards with a queen and one for boards without. Each position asks only the
 one that fits.
@@ -49,7 +50,8 @@ masks.
 **Search** (`src/search.rs`). Iterative-deepening principal variation search
 with aspiration windows and a shared lock-free transposition table
 (`src/tt.rs`), whose key also tells apart how near the fifty-move rule is.
-Threads cooperate only through that table (Lazy SMP). The search counts
+Threads cooperate through that table (Lazy SMP) and through a small one of tests of
+the hash move. The search counts
 effort in 1/1024 of a ply: what is known about a node (its type, what the
 hash table says, how its evaluation stands and has moved) and about a move
 (its number, its history, the danger it enters or leaves, the position after

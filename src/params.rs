@@ -470,6 +470,10 @@ params! {
 
     f_k6_last_search = 0, 0, 1;
     f_k6_pass = 0, 0, 1;
+    f_k6_steady = 0, 0, 1;
+    f_k6_lead = 0, 0, 1;
+    f_k6_far = 0, 0, 1;
+    f_k6_rest = 0, 0, 1;
 
     // Tests only: the first helper overlooks a stop for this many milliseconds.
     smp_late = 0, 0, 10000;

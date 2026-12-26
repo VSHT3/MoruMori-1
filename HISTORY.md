@@ -57,9 +57,9 @@ that is planned over the moves that will probably come: 0.3.1 ended its games wi
 time left over. The engine now also runs in a web page and inside an app and, so far
 only in emulators and virtual machines, on some very old computers.
 
-**The finished version against 0.3.1 at 60+0.6: TODO(men-final).** The second network
-and a mend came last. Without them, so still with the one network of 0.3.1, this
-version read 7.3 +/- 6.5 Elo above 0.3.1.
+**The finished version reads 29.2 +/- 6.4 Elo above 0.3.1 at 60+0.6.** The second
+network and a mend came last. Without them, so still with the one network of 0.3.1,
+this version read 7.3 +/- 6.5 Elo above 0.3.1.
 
 **Against 16 other engines, with both networks:** TODO(men-ratings)
 
@@ -223,7 +223,11 @@ version read 7.3 +/- 6.5 Elo above 0.3.1.
   of our own games.
   SHA-256 77e7b203b3fe54bcc50616070ed076cd44743a6ea188646ed5a218951af59907.
 - Bench 1132896 (1176235 with the network of 0.3.1, 1170925 also without the mend).
-- Against 0.3.1 on the clock: TODO(men-final).
+- Against 0.3.1 on the clock: **+29.2 +/- 6.4 Elo** (514 wins, 346
+  losses, 1140 draws; 2000 games at 60+0.6, real clock, Hash 256, book
+  v5, run 51904558786, fork), Ptnml [0, 101, 632, 265, 2], no time losses.
+  The test was passed (LLR 10.42, asked 2.94).
+  Played by `ef1d5d6`, with both networks and the mend.
 - The version before the mend and with one network against 0.3.1: **+7.3 +/- 6.5 Elo**
   (451 wins, 409 losses, 1140 draws; 2000 games at 60+0.6, real clock, Hash 256, book
   v5, run 51854099725, fork), Ptnml [1, 157, 641, 201, 0], no time losses. All games

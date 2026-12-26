@@ -24,8 +24,9 @@ run it yourself you need Node.js: `cd galaxy && npm start`.
 
 ## How good is it?
 
-Version 0.3.2 against 0.3.1, one minute a game and 0.6 seconds more for each move:
-TODO(men-final).
+Version 0.3.2 played 2,000 games against 0.3.1, one minute a game and 0.6 seconds more
+for each move. It won 514, drew 1,140 and lost 346. That is about **29 Elo stronger**,
+give or take 6.
 
 What changed: 0.3.1 had one network for the whole game. 0.3.2 has two, one for boards
 with 22 men or more and one for emptier ones, and asks the one that fits. Against the

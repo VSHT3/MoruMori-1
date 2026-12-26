@@ -1211,7 +1211,8 @@ marked *uncertain*.
 
 - Date: 2026-12-26. Both sides' work, `ef1d5d6` (bench 1132896): the engine of the record above with the
   mended null move, the six exact steps for speed and two networks by number of men.
-- Against 0.3.1 (`b132dda`), real clock 60+0.6, Hash 256, book v5: TODO(men-final).
+- Against 0.3.1 (`b132dda`), real clock 60+0.6, Hash 256, book v5: **+29.2 +/- 6.4** (2,000 games, 514 won, 346 lost,
+  1,140 drawn, Ptnml [0, 101, 632, 265, 2], LLR 10.42 of [0, 10], run 51904558786, fork), no time losses.
 - **Against 16 other engines** (real clock 60+0.6, Hash 64, one thread, 2,744 games, no time losses on either
   side; tables in `HISTORY.md`), on the scale of the CCRL Blitz list, a local estimate. All three sets had
   the openings of 0.3.1's rounds, so the differences are counted by opening, which makes their margins

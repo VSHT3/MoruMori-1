@@ -336,7 +336,7 @@ Credit: many search and network ideas come from other open-source engines, among
 
 Estimated strength: TODO(men-ratings) The first five put 0.2.7 at 3,444 on 40/15; your list had it at 3,527 ± 35 on 24 December.
 
-Against 0.3.1 the finished version scored TODO(men-final); 0.3.1 had scored +33 ± 6 against 0.3.0 in a similar match. {TITLE} has two networks, one for 22 or more men on the board and one for fewer; that scored +22 ± 7 against the same engine with one. It uses more of its clock than 0.3.1 and keeps one and a half increments (one second without an increment) in hand for a slow moment.
+Against 0.3.1 it scored +29 ± 6 Elo in 2,000 games at 60+0.6 (514 wins, 346 losses, 1,140 draws); 0.3.1 had scored +33 ± 6 against 0.3.0 in a similar match. {TITLE} has two networks, one for 22 or more men on the board and one for fewer; that scored +22 ± 7 against the same engine with one. It uses more of its clock than 0.3.1 and keeps one and a half increments (one second without an increment) in hand for a slow moment.
 
 Windows x64 download (one file for every processor with AVX2; on many newer ones it uses AVX-512): {url}
 SHA-256: {digest}

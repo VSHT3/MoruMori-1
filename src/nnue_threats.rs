@@ -559,6 +559,7 @@ impl Accumulators {
                 // Without branches: whether a change is an addition is random.
                 let (f, keep) = threats::row(persps[k], views[k].flip, d);
                 let r = threat_row(net, f);
+                sparse::prefetch_narrow(r);
                 // Both lists hold every change of the move (`MAX_DELTAS`).
                 unsafe {
                     adds.get_unchecked_mut(k).get_unchecked_mut(na[k]).write(r);
@@ -574,24 +575,13 @@ impl Accumulators {
             let plus = c.add() as usize;
             for k in 0..N {
                 let r = pair_row(net, pawn_pairs::index(persps[k], views[k].flip, c));
-                #[cfg(all(target_arch = "x86_64", not(avx512)))]
-                sparse::prefetch_row(r);
+                sparse::prefetch_narrow(r);
                 adds[k][na[k]].write(r);
                 subs[k][ns[k]].write(r);
                 na[k] += plus;
                 ns[k] += plus ^ 1;
             }
         });
-        if sparse::AHEAD > 0 {
-            for k in 0..N {
-                for (list, n) in [(&adds[k], na[k]), (&subs[k], ns[k])] {
-                    for r in &list[..n] {
-                        // SAFETY: written above.
-                        sparse::prefetch_lines::<{ THREAT_HIDDEN / 64 }>(unsafe { r.assume_init() });
-                    }
-                }
-            }
-        }
         for k in 0..N {
             let (persp, v) = (persps[k], views[k]);
             count!(PLIES, 1);

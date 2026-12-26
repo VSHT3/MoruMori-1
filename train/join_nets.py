@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Joins networks of one shape into one file; the men on the board, and if
-wanted the queens, choose which of them answers (docs/netformat.md, "Who answers").
+wanted the queens and rooks, choose which of them answers (docs/netformat.md, "Who answers").
 
   train/join_nets.py OUT.nnue FEW.nnue 22 MANY.nnue [--scale 1 0.95] [--engine E --records FILE.bin]
   train/join_nets.py OUT.nnue WITH.nnue 2-21q WITHOUT.nnue 2-21n MANY.nnue 22-32
 
 A number between two networks is the least men on the board for the second. A
 span after each says which men it answers for, both ends included: q only with a
-queen on the board, no matter whose, n only without. Every board needs exactly
-one network. Each keeps its own king buckets and output layers (own_drawers.py).
+queen on the board, no matter whose, n only without; and of the boards without
+one, r only those with a rook, m only those without (minor pieces and pawns).
+Every board needs exactly one network. Each keeps its own king buckets and output layers (own_drawers.py).
 Spans, or a network with output layers of its own, make a file with tables.
 --scale multiplies what each of them says (its output scale, nothing else
 about it changes). With --engine, a build that bundles or loads such a file,
@@ -59,13 +60,13 @@ def read(data):
 
 
 def spans(args):
-    """(files, [(networks, least men, most men, queens)], borders or None) of the command line."""
+    """(files, [(networks, least men, most men, number in OD.KINDS)], borders or None) of the command line."""
     files, between = args[::2], args[1::2]
     if len(between) == len(files):
-        found = [re.fullmatch(r"(\d+)-(\d+)([qn]?)", s) for s in between]
+        found = [re.fullmatch(r"(\d+)-(\d+)([qnmr]?)", s) for s in between]
         if not all(found):
-            sys.exit("after each network the men it answers for, such as 2-21, 2-21q or 2-21n")
-        return files, [(len(files), int(m[1]), int(m[2]), " qn".index(m[3] or " ")) for m in found], None
+            sys.exit("after each network the men it answers for, such as 2-21, 2-21q, 2-21n, 2-21r or 2-21m")
+        return files, [(len(files), int(m[1]), int(m[2]), " qnmr".index(m[3] or " ")) for m in found], None
     borders = [int(x) for x in between]
     if len(files) > 4 or borders != sorted(set(borders)) or not all(3 <= b <= 31 for b in borders):
         sys.exit("networks and rising numbers of men (3 to 31) by turns, four networks at most")
@@ -76,8 +77,8 @@ def rows_for(rows, who, answers, count, rng):
     """`count` records, as many for each network, half of them at the ends of its span."""
     men = np.unpackbits(rows[:, :8], axis=1).sum(1)
     code = np.stack((rows[:, 8:24] & 15, rows[:, 8:24] >> 4), 2).reshape(len(rows), 32)
-    queen = ((code % 6 == 4) & (np.arange(32) < men[:, None])).any(1).astype(int)
-    part = np.array(who)[queen, men]
+    queen, rook = (((code % 6 == kind) & (np.arange(32) < men[:, None])).any(1) for kind in (4, 3))
+    part = np.array(who)[np.where(queen, 2, rook), men]
     out = []
     for i, (_, least, most, _) in enumerate(answers):
         own, n = rng.permutation(np.flatnonzero(part == i)), count // len(answers)

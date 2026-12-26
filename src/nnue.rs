@@ -78,15 +78,19 @@ pub use threat_acc::print_stats;
 #[cfg(threats)]
 use threat_acc::refresh;
 
-/// Whether queens have a say in which network answers, or the men alone.
-const QUEENS_ASK: bool = {
-    let (mut differ, mut men) = (false, 0);
-    while men < 33 {
-        differ |= ANSWERS[0][men] != ANSWERS[1][men];
+/// Whether rooks have a say in which network answers where there is no queen,
+/// and whether queens have one, or the men alone.
+const ROOKS_ASK: bool = differ(0, 1);
+const QUEENS_ASK: bool = ROOKS_ASK || differ(1, 2);
+
+/// Whether two kinds of board (`answers::kind`) ever ask different networks.
+const fn differ(a: usize, b: usize) -> bool {
+    let mut men = 0;
+    while men < 33 && ANSWERS[a][men] == ANSWERS[b][men] {
         men += 1;
     }
-    differ
-};
+    men < 33
+}
 
 /// What a file holds.
 #[repr(transparent)]
@@ -95,19 +99,19 @@ pub struct Network {
 }
 
 impl Network {
-    /// The part asked about a board with `men`, with or without a `queen`.
+    /// The part asked about a board with `men`, with or without a `queen` and a `rook`.
     /// (Like idea: Triumviratus 8.0 chooses its input weights by the number of
     /// men, 8.1 and 9.0 by material; Stockfish 16.1 to 18 choose a whole network
     /// by the balance of material.)
     #[inline(always)]
-    fn part(men: u32, queen: bool) -> usize {
-        if PARTS == 1 { 0 } else { ANSWERS[(QUEENS_ASK && queen) as usize][men as usize] as usize }
+    fn part(men: u32, queen: bool, rook: bool) -> usize {
+        if PARTS == 1 { 0 } else { ANSWERS[answers::kind(QUEENS_ASK && queen, ROOKS_ASK && rook)][men as usize] as usize }
     }
 
     /// The part asked about `pos`.
     #[inline(always)]
     fn part_of(pos: &Position) -> usize {
-        Self::part(pos.occ().count_ones(), pos.pieces[QUEEN] != 0)
+        Self::part(pos.occ().count_ones(), pos.pieces[QUEEN] != 0, pos.pieces[ROOK] != 0)
     }
 }
 
@@ -1324,10 +1328,10 @@ fn with_random_maps(mut net: Vec<u8>, mut seed: u64, part: Option<usize>) -> Vec
     let mut table = [0; answers::TABLE];
     table[..4].copy_from_slice(&[2, 1, 2, 32]);
     if let Some(part) = part {
-        let men = |queen: usize| (2..33).filter(move |&men| ANSWERS[queen][men] as usize == part);
-        let all = || men(0).chain(men(1));
-        let queens = if men(0).next().is_none() { 1 } else { 2 * men(1).next().is_none() as u8 };
-        table[1..5].copy_from_slice(&[PARTS as u8, all().min().unwrap() as u8, all().max().unwrap() as u8, queens]);
+        let own = ANSWERS.map(|row| (2..33).filter(|&men| row[men] as usize == part).collect::<Vec<_>>());
+        let men = own.iter().find(|men| !men.is_empty()).unwrap();
+        let kinds = answers::KINDS.iter().position(|kinds| *kinds == own.each_ref().map(|men| !men.is_empty())).unwrap();
+        table[1..5].copy_from_slice(&[PARTS as u8, men[0] as u8, men[men.len() - 1] as u8, kinds as u8]);
     }
     table[8..41].iter_mut().for_each(|b| *b = below(OUTPUT_BUCKETS.min(16)) | below(OUTPUT_BUCKETS.min(16)) << 4);
     net.splice(HEADER..HEADER, table);

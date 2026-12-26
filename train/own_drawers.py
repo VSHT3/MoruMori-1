@@ -27,6 +27,10 @@ MEN = 33  # 0 to 32
 # Output layers by men, for a board without a queen and for one with at least
 # one: four numbers of men share a set, as in every file without a table.
 OLD_HEADS = [[min(max(men - 2, 0) // 4, 7) for men in range(MEN)]] * 2
+# Boards by their heavy pieces: neither queen nor rook, a rook but no queen, a
+# queen. For byte 4 of a table: its words, and which of these it means.
+KINDS = [("", (0, 1, 2)), (" with a queen", (2,)), (" without a queen", (0, 1)),
+         (" without queen and rook", (0,)), (" with a rook, without a queen", (1,))]
 # train.py's layout for eight king buckets.
 KING_8 = [0, 1, 2, 3] + [4, 4, 5, 5] + [6] * 8 + [7] * 16
 
@@ -53,7 +57,7 @@ MAPS = {
     "few-with": (KING_8, digits(*["00 11 23 45 67 777777"] * 2)),
     "few-without": (KING_8, digits(*["00 12 34 56 77 777777"] * 2)),
 }
-# What each is asked about, where no file says it: least men, most men, queens as in `front`.
+# What each is asked about, where no file says it: least men, most men, number in `KINDS`.
 ASKED = {"few": (2, 21, 0), "many": (22, 32, 0), "few-with": (2, 21, 1), "few-without": (2, 21, 2)}
 
 
@@ -74,8 +78,7 @@ def describe(heads):
 def front(header, king, heads, answers=None):
     """What stands before the weights: the 64 bytes of `header` with these king
     buckets and, if the output layers are not the old ones or `answers` = (networks in
-    the file, least men, most men, queens: 0 either way, 1 only with, 2 only
-    without) is given, the table behind it."""
+    the file, least men, most men, number in `KINDS`) is given, the table behind it."""
     header = bytearray(header[:HEADER])
     header[20:52] = bytes(king)
     word = struct.unpack("<I", header[56:60])[0] & 0xFFFF & ~HAS_TABLE
@@ -87,8 +90,8 @@ def front(header, king, heads, answers=None):
     # Version 1 wherever it can say it: one number for both kinds of board.
     by_queens = heads[0] != heads[1]
     both = [a | b << 4 for a, b in zip(*heads)] if by_queens else heads[0]
-    count, least, most, queens = answers or (1, 2, 32, 0)
-    return bytes(header) + bytes([1 + by_queens, count, least, most, queens, 0, 0, 0, *both]).ljust(TABLE, b"\0")
+    count, least, most, kinds = answers or (1, 2, 32, 0)
+    return bytes(header) + bytes([1 + by_queens, count, least, most, kinds, 0, 0, 0, *both]).ljust(TABLE, b"\0")
 
 
 def read_front(net):
@@ -98,7 +101,7 @@ def read_front(net):
     if not word & HAS_TABLE:
         return SimpleNamespace(size=HEADER, king=list(net[20:52]), heads=OLD_HEADS, answers=None)
     table = net[HEADER: HEADER + TABLE]
-    if len(table) != TABLE or table[0] not in (1, 2) or any(table[5:8]) or any(table[8 + MEN:]):
+    if len(table) != TABLE or table[0] not in (1, 2) or table[4] >= len(KINDS) or any(table[5:8]) or any(table[8 + MEN:]):
         sys.exit("a table behind the header that cannot be read")
     both = list(table[8: 8 + MEN])
     heads = [both, both] if table[0] == 1 else [[b & 15 for b in both], [b >> 4 for b in both]]
@@ -125,19 +128,20 @@ def networks(data):
 
 
 def who_answers(answers):
-    """[without a queen, with one][men] -> which of these networks ([(count, least,
-    most, queens)]); stops if a board has none or two."""
-    who = [[None] * MEN for _ in range(2)]
-    for i, (_, least, most, queens) in enumerate(answers):
-        for queen in (0, 1):
-            for men in range(least, most + 1) if queens != 1 + queen else ():
-                if who[queen][men] is not None:
-                    sys.exit(f"two networks answer for {men} men {'with' if queen else 'without'} a queen")
-                who[queen][men] = i
-    for queen in (0, 1):
-        if None in who[queen][2:]:
-            sys.exit(f"no network answers for {who[queen].index(None, 2)} men {'with' if queen else 'without'} a queen")
-        who[queen][:2] = [who[queen][2]] * 2
+    """[neither queen nor rook, a rook alone, a queen][men] -> which of these networks
+    ([(count, least, most, number in `KINDS`)]); stops if a board has none or two."""
+    words = [KINDS[i][0] for i in (3, 4, 1)]
+    who = [[None] * MEN for _ in words]
+    for i, (_, least, most, kinds) in enumerate(answers):
+        for kind in KINDS[kinds][1]:
+            for men in range(least, most + 1):
+                if who[kind][men] is not None:
+                    sys.exit(f"two networks answer for {men} men{words[kind]}")
+                who[kind][men] = i
+    for row, word in zip(who, words):
+        if None in row[2:]:
+            sys.exit(f"no network answers for {row.index(None, 2)} men{word}")
+        row[:2] = [row[2]] * 2
     return who
 
 
@@ -168,13 +172,13 @@ def parents(old, new, count, name, forced):
 def copies(old_king, old_heads, name, answers, king_buckets, layers, forced):
     """The old king bucket and output layers that each new one of the map `name`
     copies, for a network with these `answers` (as in `front`)."""
-    (king, heads), (_, least, most, queens) = MAPS[name], answers
+    (king, heads), (_, least, most, kinds) = MAPS[name], answers
     if max(king) >= king_buckets or max(map(max, heads)) >= layers:
         sys.exit(f"the map '{name}' needs more king buckets or output layers than there are")
-    boards = [(queen, men) for queen in (0, 1) if queens != 1 + queen for men in range(least, most + 1)]
+    boards = [(queen, men) for queen in sorted({kind // 2 for kind in KINDS[kinds][1]}) for men in range(least, most + 1)]
     from_king = parents(old_king, king, king_buckets, "king bucket", forced)
     from_head = parents([old_heads[q][m] for q, m in boards], [heads[q][m] for q, m in boards], layers, "output layers", forced)
-    print(f"{name}, for {least} to {most} men{['', ' with queens', ' without queens'][queens]}: output layers {describe(heads)}")
+    print(f"{name}, for {least} to {most} men{KINDS[kinds][0]}: output layers {describe(heads)}")
     print(f"  copies of {from_head}, king buckets of {from_king}")
     return from_king, from_head
 

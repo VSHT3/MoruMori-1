@@ -13,6 +13,19 @@ const MOST: usize = 8;
 /// A number for each count of men, 0 to 32: on a board without a queen, and on
 /// one with at least one, no matter whose.
 pub type ByBoard = [[u8; 33]; 2];
+/// A network for each count of men on each `kind` of board.
+pub type Who = [[u8; 33]; 3];
+
+/// Boards by their heavy pieces, no matter whose: neither queen nor rook, a
+/// rook but no queen, a queen.
+#[inline(always)]
+pub const fn kind(queen: bool, rook: bool) -> usize {
+    if queen { 2 } else { rook as usize }
+}
+
+/// The kinds a network answers for, by byte 4 of its table: all, only with a
+/// queen, only without, neither queen nor rook, a rook but no queen.
+pub const KINDS: [[bool; 3]; 5] = [[true; 3], [false, false, true], [true, true, false], [true, false, false], [false, true, false]];
 
 /// Word `i` of the header at the front of `net`.
 fn word(net: &[u8], i: usize) -> u32 {
@@ -21,8 +34,7 @@ fn word(net: &[u8], i: usize) -> u32 {
 
 /// The table of the network at the front of `net`, if it has one: 0 its
 /// version, 1 how many networks the file holds, 2 and 3 the least and the most
-/// men this one answers for, 4 whether only with a queen (1) or without (2),
-/// from 8 on the output layers for each number of men.
+/// men this one answers for, 4 on which kinds of board (`KINDS`), from 8 on the output layers for each number of men.
 fn table(net: &[u8]) -> Option<&[u8]> {
     if word(net, 13) & HAS_TABLE == 0 { None } else { net.get(HEADER..HEADER + TABLE) }
 }
@@ -34,11 +46,11 @@ pub fn front(net: &[u8]) -> usize {
 
 /// How many networks a file holds and which of them each board asks. Every
 /// board has exactly one, or the file is refused.
-pub fn networks(file: &[u8]) -> Result<(usize, ByBoard), String> {
+pub fn networks(file: &[u8]) -> Result<(usize, Who), String> {
     if file.len() < HEADER {
         return Err("a network file without a header".into());
     }
-    let mut answers = [[0; 33]; 2];
+    let mut answers = [[0; 33]; 3];
     if word(file, 13) & HAS_TABLE == 0 {
         // Without tables: bits 16 to 30 of word 13 are the least men of the
         // second network, the third and the fourth.
@@ -67,19 +79,15 @@ pub fn networks(file: &[u8]) -> Result<(usize, ByBoard), String> {
         return Err(format!("the file's table speaks of {parts} networks, which cannot be"));
     }
     const NONE: u8 = u8::MAX;
-    answers = [[NONE; 33]; 2];
+    answers = [[NONE; 33]; 3];
     for (i, net) in file.chunks_exact(file.len() / parts).enumerate() {
         let table = (net.len() >= HEADER).then(|| table(net)).flatten().ok_or(format!("network {} of the file has no table, the first has one", i + 1))?;
-        let (least, most, queens) = (table[2] as usize, table[3] as usize, table[4]);
-        let known = matches!(table[0], 1 | 2) && table[1] as usize == parts && least >= 2 && least <= most && most <= 32 && queens <= 2;
+        let (least, most, kinds) = (table[2] as usize, table[3] as usize, KINDS.get(table[4] as usize));
+        let known = matches!(table[0], 1 | 2) && table[1] as usize == parts && least >= 2 && least <= most && most <= 32 && kinds.is_some();
         if !known || word(net, 13) >> 16 != 0 || table[5..8].iter().chain(&table[41..]).any(|&b| b != 0) {
             return Err(format!("the table of network {} of the file cannot be read: {:?}", i + 1, &table[..8]));
         }
-        for (queen, row) in answers.iter_mut().enumerate() {
-            // 1 is only with, so not the row without; 2 the other way round.
-            if queens as usize == 1 + queen {
-                continue;
-            }
+        for (row, _) in answers.iter_mut().zip(kinds.unwrap()).filter(|(_, answers)| **answers) {
             for part in &mut row[least..=most] {
                 if std::mem::replace(part, i as u8) != NONE {
                     return Err("two networks of the file answer for the same board".into());
@@ -117,13 +125,13 @@ pub fn heads(net: &[u8], layers: usize) -> ByBoard {
 mod tests {
     use super::*;
 
-    /// Networks of nothing but a header and a table: least men, most men, queens.
+    /// Networks of nothing but a header and a table: least men, most men, kinds of board.
     fn file(nets: &[[u8; 3]]) -> Vec<u8> {
         let mut bytes = Vec::new();
-        for &[least, most, queens] in nets {
+        for &[least, most, kinds] in nets {
             let mut net = [0; HEADER + TABLE];
             net[56..60].copy_from_slice(&HAS_TABLE.to_le_bytes());
-            net[64..69].copy_from_slice(&[1, nets.len() as u8, least, most, queens]);
+            net[64..69].copy_from_slice(&[1, nets.len() as u8, least, most, kinds]);
             for men in 0..33 {
                 net[72 + men] = (men / 5) as u8;
             }
@@ -138,11 +146,28 @@ mod tests {
         let (parts, who) = networks(&file(&[[22, 32, 0], [2, 21, 1], [2, 21, 2]])).unwrap();
         assert_eq!(parts, 3);
         for men in 2..33 {
-            assert_eq!([who[0][men], who[1][men]], if men < 22 { [2, 1] } else { [0, 0] });
+            assert_eq!(who.map(|row| row[men]), if men < 22 { [2, 2, 1] } else { [0; 3] });
         }
-        assert_eq!(networks(&file(&[[2, 32, 0]])).unwrap(), (1, [[0; 33]; 2]));
-        // Two for a board, none for a board, more men than there are.
-        for bad in [&[[2, 22, 0], [22, 32, 0]][..], &[[2, 20, 0], [22, 32, 0]], &[[2, 21, 1], [22, 32, 0]], &[[2, 33, 0]], &[[2, 32, 3]], &[[1, 32, 0]]] {
+        // By rooks too where there is no queen, up to another number of men.
+        let (parts, who) = networks(&file(&[[2, 21, 1], [2, 15, 3], [2, 15, 4], [16, 21, 2], [22, 32, 0]])).unwrap();
+        assert_eq!(parts, 5);
+        for men in 2..33 {
+            let expected = [(2, [1, 2, 0]), (16, [3, 3, 0]), (22, [4; 3])].iter().rfind(|(least, _)| men >= *least).unwrap().1;
+            assert_eq!(who.map(|row| row[men]), expected);
+        }
+        assert_eq!(networks(&file(&[[2, 32, 0]])).unwrap(), (1, [[0; 33]; 3]));
+        // Two for a board, none for a board, more men than there are, no such kind.
+        for bad in [
+            &[[2, 22, 0], [22, 32, 0]][..],
+            &[[2, 20, 0], [22, 32, 0]],
+            &[[2, 21, 1], [22, 32, 0]],
+            &[[2, 32, 1], [2, 32, 3]],
+            &[[2, 32, 1], [2, 32, 4]],
+            &[[2, 32, 1], [2, 32, 2], [2, 32, 3]],
+            &[[2, 32, 5]],
+            &[[2, 33, 0]],
+            &[[1, 32, 0]],
+        ] {
             assert!(networks(&file(bad)).is_err(), "{bad:?}");
         }
         // Each byte that has to be what it is: version, count, zeros, borders.
@@ -163,13 +188,13 @@ mod tests {
     #[test]
     fn borders_in_the_header_still_count() {
         let mut bytes = vec![0; 4 * HEADER];
-        assert_eq!(networks(&bytes).unwrap(), (1, [[0; 33]; 2]));
+        assert_eq!(networks(&bytes).unwrap(), (1, [[0; 33]; 3]));
         bytes[56..60].copy_from_slice(&(14u32 << 16 | 22 << 21).to_le_bytes());
         assert!(networks(&bytes).is_err(), "four networks' bytes, three networks");
         let (parts, who) = networks(&bytes[..3 * HEADER]).unwrap();
         assert_eq!(parts, 3);
         for men in 0..33 {
-            assert_eq!([who[0][men], who[1][men]], [(men >= 14) as u8 + (men >= 22) as u8; 2]);
+            assert_eq!(who.map(|row| row[men]), [(men >= 14) as u8 + (men >= 22) as u8; 3]);
         }
         bytes[56..60].copy_from_slice(&(22u32 << 16 | 14 << 21).to_le_bytes());
         assert!(networks(&bytes[..3 * HEADER]).is_err());

@@ -81,7 +81,7 @@ fn main() {
     let mut l1 = 16;
     // How many networks of one shape stand in the file one behind the other,
     // and which of them each board asks.
-    let (mut nets, mut who) = (1, [[0; 33]; 2]);
+    let (mut nets, mut who) = (1, [[0; 33]; 3]);
     if path.exists() {
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.len() >= 64 && &bytes[0..4] == b"MGNA", "{} is not a network file", path.display());
@@ -201,9 +201,9 @@ fn main() {
          pub const OUTPUT_BUCKETS: usize = {outputs};\n\
          /// How many networks the file holds.\n\
          pub const PARTS: usize = {nets};\n\
-         /// Which of them each board asks, by the men on it (0 to 32): without a\n\
-         /// queen, and with one.\n\
-         pub const ANSWERS: [[u8; 33]; 2] = {who:?};\n\
+         /// Which of them each board asks, by the men on it (0 to 32): without\n\
+         /// queen and rook, with a rook alone, with a queen.\n\
+         pub const ANSWERS: [[u8; 33]; 3] = {who:?};\n\
          /// Width of the threat rows: they add to the first THREAT_HIDDEN numbers\n\
          /// of each side's accumulator (header word 14; 0 there means HIDDEN).\n\
          #[cfg_attr(not(threats), allow(dead_code))]\n\

@@ -471,12 +471,15 @@ impl Accumulators {
             e.refresh[us] = (from ^ to) & 4 != 0;
         }
         // Another network answers after a capture across a border, and where
-        // queens have a say after the last one goes or the first one comes.
+        // queens or rooks have a say after the last one goes or the first one
+        // comes.
         if PARTS > 1 && (e.n_sub > e.n_add || QUEENS_ASK && mv.is_promo()) {
-            let changed = e.sub[..e.n_sub as usize].iter().chain(&e.add[..e.n_add as usize]);
-            let queens = changed.filter(|(piece, _)| type_of(*piece as usize) == QUEEN).fold(prev.pieces[QUEEN], |q, &(_, sq)| q ^ bit(sq as usize));
+            let left = |kind: usize| {
+                let changed = e.sub[..e.n_sub as usize].iter().chain(&e.add[..e.n_add as usize]);
+                changed.filter(|(piece, _)| type_of(*piece as usize) == kind).fold(prev.pieces[kind], |of, &(_, sq)| of ^ bit(sq as usize)) != 0
+            };
             let men = prev.occ().count_ones() - (e.n_sub - e.n_add) as u32;
-            e.hand = Network::part_of(prev) != Network::part(men, queens != 0);
+            e.hand = Network::part_of(prev) != Network::part(men, QUEENS_ASK && left(QUEEN), ROOKS_ASK && left(ROOK));
         }
     }
 

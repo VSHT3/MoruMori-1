@@ -127,14 +127,14 @@ has one or none has.
 | 0 | version of the table, 1 or 2 |
 | 1 | networks in the file, the same in every table |
 | 2, 3 | least and most men this network answers for, both included |
-| 4 | queens: 0 either way, 1 only with a queen on the board, 2 only without |
+| 4 | heavy pieces: 0 any, 1 only with a queen on the board, 2 only without, 3 only without queen and rook, 4 only without a queen and with a rook |
 | 5-7 | zero |
 | 8-40 | the output layers for each number of men, 0 to 32 |
 | 41-63 | zero |
 
-- "With a queen" means at least one, no matter whose.
-- Exactly one network answers for each number of men from 2 to 32, with a queen
-  and without. `build.rs` and the loader refuse any other file. The order of
+- "With a queen" means at least one, no matter whose, and so for rooks.
+- Exactly one network answers for each number of men from 2 to 32, on each of
+  the three kinds of board (a queen; a rook alone; neither). `build.rs` and the loader refuse any other file. The order of
   the networks means nothing.
 - In version 2 the low four bits of bytes 8 to 40 are the output layers for a
   board without a queen, the high four bits those for a board with one. In
@@ -157,7 +157,7 @@ places of the build's: a build for three networks also plays a file with one, or
 with the two that they were made from. Two things follow for the accumulators
 (`src/nnue_threats.rs`):
 
-- Queens come back by promotion, men do not. So the network can change back
+- Queens and rooks come back by promotion, men do not. So the network can change back
   inside a line, and without a capture. `push_threats` marks a ply where the
   network after the move is another than before it.
 - A king move that keeps its side of the board can change the bucket in one

@@ -10,9 +10,6 @@ use crate::types::*;
 
 /// Searches remembered.
 const KEPT: usize = 4;
-/// Half-moves without a pawn move or capture from which on the game counts as
-/// standing still (`f_v4_stood`).
-pub const CALM: u8 = 20;
 /// The effort a late move is spared for a whole ply.
 const PLY: i32 = 1024;
 
@@ -24,8 +21,6 @@ pub struct Story {
     reply: Move,
     /// It was played (`f_v4_foreseen`).
     foreseen: bool,
-    /// The game stands still, and so does its score (`f_v4_stood`).
-    pub stands: bool,
     /// The side at the root (1) or the other (-1) stands better by now than it did in
     /// the last search (`f_v4_riser`).
     riser: i32,
@@ -42,7 +37,6 @@ impl Story {
             scores: [NO_SCORE; KEPT],
             reply: Move::NONE,
             foreseen: false,
-            stands: false,
             riser: 0,
             better: 0,
             speaks: false,
@@ -56,7 +50,6 @@ impl Story {
             *self = Story::new();
         }
         self.foreseen = f_v4_foreseen() != 0 && !self.reply.is_none() && self.reply == last;
-        self.stands = false;
         (self.riser, self.better) = (0, 0);
         self.speaks = self.foreseen;
     }

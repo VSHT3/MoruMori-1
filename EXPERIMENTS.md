@@ -484,7 +484,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | `few` once more, on other rows: up to 26 men, and divided by queens (2026-12-26) | `exp/own-drawers`, `--only` | rejected |
 | A third of all looks on newer games: the two halves of `pp1024g8g` (2026-12-26) |  | inconclusive |
 | Last stages of specialists at 5e-4 instead of 2e-4 (2026-12-26) |  | adopted |
-| Castling rights as inputs, played: `many` with them in two trainings (2026-12-26) | `exp/castle-rows`, `exp/castle-rows-join`, `f_t5_rights` | open |
+| Castling rights as inputs, played: `many` with them in two trainings (2026-12-26) | `exp/castle-rows`, `exp/castle-rows-join`, `f_t5_rights` | adopted |
 | The corrected label from the first step, maps of their own and 5e-4 in the last stages: `pp1024g8h` (2026-12-26) | `exp/own-drawers` | inconclusive |
 | A specialist branched off its parent early (`pp1024g8h-earlymany`, 2026-12-26) | `exp/own-drawers` | inconclusive |
 | A network that only the root calls, for boards without queen and rook (`exp/fourth-by-root`, 2026-12-26) |  | rejected |
@@ -6417,7 +6417,7 @@ Recipe, loss, schedule.
 | `few` once more, on other rows: up to 26 men, and divided by queens (`mm-g-queens`, 2026-12-26) | three networks, `few` divided by queens, over `pp1024g8g`'s pair, node clock 10+0.1: **+7.2 +/- 4.8** (4,000 games), 2.5% of speed charged. Error on unseen boards against the plain `few`: up to 26 men +0.24% +/- 0.10; **with a queen -2.65% +/- 0.27, without -2.83% +/- 0.16** | up to 26 men rejected; the division by queens open, 60+0.6 decides |
 | A third of all looks on newer games: the two halves of `pp1024g8g` (`mm-g-pair`, 2026-12-26) | over 0.3.2's pair, node clock 10+0.1: +4.1 +/- 4.9 (4,000 games) | inconclusive; the parent of the division by queens |
 | Last stages of specialists at 5e-4 instead of 2e-4 (`pp1024g8g-many5`, `-fewq5`, `-fewn5`, 2026-12-26) | error on unseen boards against the same stage at 2e-4: `many` -0.57% +/- 0.16, `fewq` -0.19% +/- 0.17, `fewn` -0.51% +/- 0.16; without queens and 18 to 21 men +1.55% +/- 0.36 | taken for `pp1024g8h`; no match of its own |
-| Castling rights as inputs, played: `many` with them in two trainings (`mm-g-rights`, `mm-h-rights`, 2026-12-26) | node clock 10+0.1, 4,000 games each, over the same network without: **+5.8 +/- 4.9** and **+6.0 +/- 4.8**, together +5.9 +/- 3.4; no speed lost. 3.0% less error with 22 to 32 men on unseen boards | open: 60+0.6 decides |
+| Castling rights as inputs, played: `many` with them in two trainings (`mm-g-rights`, `mm-h-rights`, 2026-12-26) | node clock 10+0.1, 4,000 games each, over the same network without: **+5.8 +/- 4.9** and **+6.0 +/- 4.8**, together +5.9 +/- 3.4; at 60+0.6, with `pp1024g8h` as parent, over `pp1024g8g`'s three networks **+7.1 +/- 6.5** (2,000 games). No speed lost. 3.0% less error with 22 to 32 men on unseen boards | adopted for 0.3.3 |
 | The corrected label from the first step, maps of their own and 5e-4 in the last stages: `pp1024g8h` (`mm-h-queens`, 2026-12-26) | three networks over the three of `pp1024g8g`, node clock 10+0.1: +1.7 +/- 4.9 (4,000 games) | inconclusive; the parent of the network with castling rights |
 | A specialist branched off its parent early (`pp1024g8h-earlymany`, 2026-12-26) | `many` out of the parent at 57% of its steps, 0.60% +/- 0.18 less error than out of the finished one; three networks with it over the same with the ordinary one, node clock 10+0.1: -2.8 +/- 6.7 (2,000 games) | inconclusive: level in games, 43% of the parent saved |
 | A network that only the root calls, for boards without queen and rook (2026-12-26) | 8,000 own games: 22.2% reach such a root with at most 21 men, 6.1% of all with a lead of 0.25 to 2.00, the rest is settled | rejected by a count, not trained |
@@ -8565,8 +8565,13 @@ Recipe, loss, schedule.
   replay of the old games made it needless. And a refill of dead pairs leaves noise in
   free piece rows, up to 2 of 255 in `pp1024g8h-many`, which this engine would read as
   rights: `train/join_nets.py` of `exp/castle-rows-join` sets such rows to zero.
-- Verdict: open: it has passed 10+0.1 twice; 60+0.6 against `pp1024g8g`'s three
-  networks decides.
+- **60+0.6:** `mm-h-rights` against the three networks of `pp1024g8g` (`mm-g-queens`), so the
+  new run and the rights together; `exp/castle-rows` on both sides, real clock, Hash 256,
+  book v5: **+7.1 +/- 6.5**, 2,000 games in full (452-411-1,137), Ptnml [0, 159, 642, 198, 1],
+  LLR 1.95 of [0, 10], no bound reached, no loss on time, speed 0.9978 +/- 0.0022. Forecast
+  +7 (+1 to +13).
+- Verdict: adopted for 0.3.3, in the lean form of the file. Not yet played together with
+  the rules and constants of that version.
 - Limits: the constants for castling beside the network (`f_t5_rights`) must be off with
   it. Chess960 is not trained.
 - To extend: a base run with the rights from the first step (`pp1024g8i`).

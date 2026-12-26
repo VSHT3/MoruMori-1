@@ -3735,16 +3735,18 @@ none is left there under its old name.
     one machine it was +3.6% instructions and 5% of cycles, still too little for the
     machines of the match. So use `scripts/set_speed.py` to compare sets, and the speed
     ratio of the match's own machines for the price.
-  - **Company.** At equal speed the set would read about +5, not +14 to +25. The draw plays
-    rules beside 34 to 79 others switched on by lot, in an engine much weaker than the
-    base; and the base of the match had 51 tuned values, a clock plan and two networks that
-    the base of the draw had not. Which of these it is was not measured.
+  - **The rest, 9 +/- 11 Elo, can be luck alone.** At equal speed the set would read
+    +4.7 +/- 6.3; both stages said +13.8 +/- 9.0 after shrinking. Other causes are possible
+    and none is shown: the rules were drawn beside 34 to 79 others, and on a base without
+    the 51 tuned values, the clock plan and the two networks that the match had. See "Fewer
+    rules beside each other in a draw".
 - Found on the way: `f_h4_near_least` and `f_a3_short_answer` let a null-move cut be
   confirmed by what the pass had left in the hash table; both are guarded on the branch.
 - Code: `rules/clean-three` has all 160 switches on the search of 0.3.2 (all off is its
   bench); `rules/three-lean` and `rules/three-lean-text` the eight as plain code, bench 1132884.
 - To extend: `f_h3_*` costs about 3% of speed by itself, the other six rules together about
-  1%. Draw with fewer rules on at a time, and on the base that the match will have.
+  1% (instructions, one machine). Keep the best 24 for the last stage, and draw on the base
+  that the match will have.
 
 ### The factorial of 170 rules (2026-12-24)
 

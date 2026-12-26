@@ -472,6 +472,28 @@ params! {
     smp_late = 0, 0, 10000;
     // An expected cut node without a hash move is searched a ply shallower.
     f_blind_ply = 1, 0, 1;
+    // ----- What scales with the nodes of a search (DeepSearch) -----
+    // Off at 0. Counted on our own positions with 20,000 to 8 million nodes a move, the
+    // tables warm from the moves before.
+    //
+    // The next iteration goes two plies deeper where the last ply cost less than 0.4 times
+    // the nodes before it. A further ply multiplies them by 1.67 at 20,000 nodes, 1.58 at
+    // 100,000, 1.39 at 500,000 and 1.28 at 8 million, so in long searches most of an
+    // iteration is the one before once more. Nodes to the same depth x0.80 [0.68, 0.94]
+    // at 3 million; at 20,000 nodes it hardly acts.
+    f_d5_stride = 0, 0, 1;
+    // The history of captures is read against its running mean: it only climbs (mean of
+    // the readings 4,164, 5,365, 6,211, 6,378 at 20,000, 100,000, 500,000, 2 million nodes),
+    // and with it captures get more depth and are left out less.
+    f_d5_capture_level = 0, 0, 1;
+    // The margin by which the other moves have to fall short of the hash move stops
+    // growing at depth 12: their scores move by 7 to 8 centipawns a ply at every depth from
+    // 9 on, while the margin doubles.
+    f_d5_bar = 0, 0, 1;
+    // From depth 8 on a node whose table score, from at most four plies less, lies within
+    // 5 of the window is treated like one of a former main line. Those marks thin out:
+    // with 10 to 12 plies left 31, 26, 16 and 10% of the nodes have one.
+    f_d5_contested = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

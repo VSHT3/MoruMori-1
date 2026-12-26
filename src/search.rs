@@ -518,6 +518,8 @@ pub struct Worker {
     /// Quiescence has already tried a quiet check on the path to this node:
     /// one is all it gets.
     check_spent: bool,
+    /// Running mean of the captures' history where it is asked, times 4,096.
+    capt_level: i32,
 }
 
 /// Chances to win, draw and lose, in thousandths, of the side to move with
@@ -1206,6 +1208,7 @@ impl Worker {
             stopped: false,
             node_time: 0,
             check_spent: false,
+            capt_level: 0,
         }
     }
 
@@ -1217,6 +1220,7 @@ impl Worker {
         self.hist.cont.fill(0);
         self.hist.corr.fill(0);
         self.plan = [[0; 64]; 2];
+        self.capt_level = 0;
     }
 
     pub fn forget_network(&mut self) {
@@ -1769,7 +1773,8 @@ impl Worker {
         let trust = (e.depth - depth).clamp(-3, 3);
         let lead = (e.score - beta).clamp(-128, 128);
         let margin = 16 * (se_margin() + se_former() * former as i32) + se_trust() * trust + se_lead() * lead / 32;
-        let bar = e.score - depth * margin.max(16) / 256;
+        let reach = if f_d5_bar() != 0 { depth.min(12) } else { depth };
+        let bar = e.score - reach * margin.max(16) / 256;
         let kept = (self.stack[s], self.stack[s + 1]);
         self.stack[s].excluded = e.mv;
         // At depth 0 quiescence would answer, which knows no excluded move.
@@ -1876,7 +1881,13 @@ impl Worker {
         let tt_move = if partial { self.first } else { entry.map_or(Move::NONE, |e| e.mv) };
         let previous = self.stack[s - 1];
         if !testing {
-            self.stack[s].former_pv = pv_node || entry.is_some_and(|e| e.pv);
+            self.stack[s].former_pv = pv_node
+                || entry.is_some_and(|e| e.pv)
+                || f_d5_contested() != 0
+                    && depth >= 8
+                    && entry.is_some_and(|e| {
+                        e.bound != BOUND_NONE && e.depth >= depth - 4 && (alpha - 5..=beta + 5).contains(&e.score)
+                    });
         }
         let former_pv = self.stack[s].former_pv;
         if let Some(e) = entry {
@@ -2335,7 +2346,13 @@ impl Worker {
                     own -= eff_plan();
                 }
             } else {
-                hist = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
+                let said = hist_entry(&self.hist.capt, capt_index(pos, at.danger.by_any, mv));
+                hist = if f_d5_capture_level() != 0 {
+                    self.capt_level += ((said << 12) - self.capt_level) >> 12;
+                    said - (self.capt_level >> 12) + 6000
+                } else {
+                    said
+                };
                 own -= hist * PLY / eff_hist_noisy();
                 own -= eff_recapture() * (previous.mv.is_noisy() && previous.mv.to() == mv.to()) as i32;
             }
@@ -2824,8 +2841,12 @@ impl Worker {
         let mut expected = [0f64; TRAVEL];
         // The first move of the last line printed.
         let mut printed = Move::NONE;
+        // Plies from the last iteration to this one, and the nodes up to then.
+        let (mut step, mut before) = (1, 0);
+        let mut depth = 0;
 
-        for depth in 1..=max_depth {
+        while depth < max_depth {
+            depth = (depth + step).min(max_depth);
             self.root_depth = depth;
             self.draw = -(result.score * draw_share() / 128).clamp(-draw_most(), draw_most());
             let score = self.aspire(pos, depth, result.score, result.best);
@@ -2863,7 +2884,7 @@ impl Worker {
             }
             let score = result.score;
             if result.best == prev_best {
-                self.settled += 1;
+                self.settled += step;
             } else {
                 self.settled = 0;
                 prev_best = result.best;
@@ -2899,7 +2920,10 @@ impl Worker {
                     if depth == 1 {
                         expected.fill(now);
                     }
-                    expected[depth as usize % TRAVEL] = now;
+                    // (A ply that was passed over counts like the one after it.)
+                    for d in depth - step + 1..=depth {
+                        expected[d as usize % TRAVEL] = now;
+                    }
                     let (lo, hi) = expected.iter().fold((now, now), |(lo, hi), &e| (lo.min(e), hi.max(e)));
                     let scale = (tm_share() as f64 / 100.0 - frac)
                         * (tm_travel() as f64 / 1000.0)
@@ -2913,7 +2937,9 @@ impl Worker {
                 }
                 if let Some(s) = limits.settle {
                     let k = s.iterations.min(15) as usize;
-                    recent[depth as usize & 15] = score;
+                    for d in depth - step + 1..=depth {
+                        recent[d as usize & 15] = score;
+                    }
                     if self.nodes >= s.min_nodes && self.settled >= k as i32 {
                         let window = (depth as usize - k..=depth as usize).map(|d| recent[d & 15]);
                         let (lo, hi) = window.fold((INF, -INF), |(lo, hi), v| (lo.min(v), hi.max(v)));
@@ -2922,6 +2948,13 @@ impl Worker {
                         }
                     }
                 }
+            }
+            if f_d5_stride() != 0 {
+                // One more ply cost less than two fifths of all nodes before it: the
+                // next iteration would mostly be this one again.
+                let spent = std::mem::replace(&mut before, self.nodes);
+                let grown = if step == 2 { 196 } else { 140 };
+                step = if depth >= 8 && self.nodes * 100 < spent * grown { 2 } else { 1 };
             }
         }
         self.sh.nodes[self.id].store(self.nodes, Relaxed);

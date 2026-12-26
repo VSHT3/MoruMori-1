@@ -980,7 +980,9 @@ fn recalling() -> bool {
 #[inline(always)]
 fn weighing_leads() -> bool {
     let parts = f_o4_noise_lead() | f_t3_rfp_expected() | f_t3_rfp_unexpected() | f_h3_lead_prey() | f_h3_lead_hung() | f_c3_calm_lead();
-    let facts = f_c4_late_rising() | f_c4_near_line() | f_c4_capture_rising() | f_c4_known_quiet();
+    // (`f_c4_late_rising` and `f_c4_near_line` are asked on either way, after the plain
+    // margin: they need no map of attacks at every node.)
+    let facts = f_c4_capture_rising() | f_c4_known_quiet();
     follows_tide() || parts | facts != 0
 }
 
@@ -3740,7 +3742,8 @@ entry.map_or(Move::NONE, |e| e.mv)
                         && (beats(most.max(0))
                             || most != 0
                                 && beats(most.min(0))
-                                && beats(rfp_hung() * Danger::new(pos).threatened.count_ones().min(2) as i32))
+                                && beats(rfp_hung() * Danger::new(pos).threatened.count_ones().min(2) as i32)
+                            || f_c4_late_rising() | f_c4_near_line() != 0 && together())
                     {
                         return beta + lead * rfp_keep() / 100;
                     }

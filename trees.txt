@@ -1,0 +1,7 @@
+# name source on shadow : the builds as they play
+b32 b32 0 0
+b0 b0 0 0
+new new 0 0
+out newg 1 0
+h3 newg 3 0
+rest newg 252 0

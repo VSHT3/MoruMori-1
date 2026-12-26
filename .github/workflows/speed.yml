@@ -1,0 +1,31 @@
+# Throwaway: speed of a few builds in turns on GitHub's runners, over whole games.
+name: speed of the eight rules
+on:
+  push:
+    branches: ["bench/lean-eight"]
+permissions:
+  contents: read
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {list: rules}
+          - {list: trees, long: 1}
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          lscpu | grep "Model name"
+          c() { git clone -q --depth 1 --branch $2 "https://github.com/$GITHUB_REPOSITORY" src/$1; }
+          mkdir src; c new speed/lean-eight; c oldg lab/lean-eight; c b0 rules/three-lean-text; cp -r src/new src/newg; python3 gate.py src/newg/src/search.rs
+          git clone -q "https://github.com/$GITHUB_REPOSITORY" src/b32; git -C src/b32 checkout -q ef1d5d6
+          bash build.sh ${{ matrix.list }}.txt; LONG=${{ matrix.long }} python3 games.py
+      - name: Measure
+        run: |
+          python3 seat.py ${SECS:-4200} $(grep -v '^#' ${{ matrix.list }}.txt | cut -d' ' -f1); lscpu | grep "Model name"
+      - uses: actions/upload-artifact@v4
+        with: {name: "rows-${{ matrix.list }}", path: rows.json}

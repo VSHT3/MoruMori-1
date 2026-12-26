@@ -218,12 +218,10 @@ impl TTEntry {
     /// The stored score answers a search of the window (alpha, beta).
     #[inline(always)]
     pub fn settles(&self, alpha: i32, beta: i32) -> bool {
-        match self.bound {
-            BOUND_EXACT => true,
-            BOUND_LOWER => self.score >= beta,
-            BOUND_UPPER => self.score <= alpha,
-            _ => false,
-        }
+        const { assert!(BOUND_EXACT == BOUND_LOWER | BOUND_UPPER) };
+        // Which bound it is follows no pattern: only the answer is a branch.
+        self.bound == BOUND_EXACT
+            || (self.bound & BOUND_LOWER != 0) & (self.score >= beta) | (self.bound & BOUND_UPPER != 0) & (self.score <= alpha)
     }
 
     /// `eval`, or the stored score where that is known to be nearer the truth.

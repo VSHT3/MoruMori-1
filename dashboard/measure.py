@@ -43,10 +43,13 @@ def network():
         # Bits 16-30: men from which another network of the same shape, behind
         # this one, takes over; five for each. Or bit 12: 64 bytes behind each
         # header say who answers, the second of them how many networks there are.
+        # Bit 13: rows that no board can ask are not in the file, and bytes 44 to
+        # 47 of those 64 say how long each network is.
         L1, outputs = outputs >> 16 or 16, outputs & 0xffff
         threats, width = struct.unpack_from('<2I', raw, 56)
         table = 64 if threats >> 12 & 1 else 0
         networks = raw[65] if table else 1 + sum(threats >> bit & 31 > 0 for bit in (16, 21, 26))
+        lean = threats >> 13 & 1
         threats &= 0xfff
         features = THREATS if threats else 0
         if threats >> 8 & 1:
@@ -56,10 +59,16 @@ def network():
         head_bytes = L1 * hidden + 4 * L1 + L2 * 2 * L1 + 4 * L2 + 2 * L2 + 4
         size = 64 + table + 768 * inputs * hidden + 2 * hidden + outputs * head_bytes + rows
         parameters, layers = 768 * inputs * hidden + hidden + outputs * head + rows, [L1, L2]
-    if len(raw) != size * networks:
+    whole, missing = size * networks, 0
+    if version == 3 and lean:
+        whole = 0
+        for _ in range(networks):
+            whole += struct.unpack_from('<I', raw, whole + 108)[0]
+        missing = size * networks - whole  # weights of one byte each
+    if len(raw) != whole:
         raise ValueError('Network size does not match its header')
     return dict(format=version, hidden=hidden, inputs=inputs * 768 + features, outputs=outputs, layers=layers,
-                networks=networks, parameters=parameters * networks, bytes=len(raw), sha=hashlib.sha256(raw).hexdigest()[:12])
+                networks=networks, parameters=parameters * networks - missing, bytes=len(raw), sha=hashlib.sha256(raw).hexdigest()[:12])
 
 
 def energy_reader():

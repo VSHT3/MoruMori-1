@@ -15,7 +15,8 @@ Spans, or a network with output layers of its own, make a file with tables.
 about it changes). With --engine, a build that bundles or loads such a file,
 the engine must give the trainer's integers on 300 positions of FILE.bin, as
 `train.py` asks of a single network: as many for each network, half of them
-with the fewest or the most men it answers for.
+with the fewest or the most men it answers for. The file has all rows, also if
+one it is made of was in the lean form, which train/lean_file.py makes of it.
 """
 import argparse
 import re
@@ -29,6 +30,7 @@ import own_drawers as OD
 import pawn_pairs as PP
 import threats as TH
 import train as T
+from lean_file import to_full
 
 
 def read(data):
@@ -102,7 +104,7 @@ def main():
     scales = args.scale or [1.0] * len(files)
     if len(scales) != len(files):
         sys.exit("--scale needs a number for each network")
-    data = [bytearray(open(f, "rb").read()) for f in files]
+    data = [bytearray(to_full(open(f, "rb").read())) for f in files]
     fronts = [OD.read_front(b) for b in data]
     # Word 13 without the tables' bit, and the size without the tables.
     shape = lambda b, f: (bytes(b[:20]), struct.unpack("<2I", b[56:64])[0] & ~OD.HAS_TABLE, bytes(b[60:64]), len(b) - f.size)

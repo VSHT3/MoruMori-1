@@ -343,6 +343,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | The network asked for both sides to move, from the same accumulators (offline, 2026-12-24) |  | rejected |
 | New inputs for positions below 25 men, by small nets from zero (2026-12-25): passed pawns with way, guard and | `inputs/passers`, `exp/passers-kings`, `inputs/material-door` | open |
 | The network in Chess960, which it never learned (`UCI_Chess960`, `feature/chess960`) |  | measured |
+| Rule: what the small training form can decide, and what it cannot (2026-12-26) |  | measured |
 | Threat inputs v2, pilot and full size | `inputs/threats-v2`, `speed/threats-all`, `speed/thr-trainer`, `--threats` | adopted |
 | Narrow threat rows (`train.py --threat-hidden K`) | `inputs/threats-half` | adopted |
 | Pawn-pair inputs (branch `inputs/pawn-pairs`) |  | rejected |
@@ -4921,6 +4922,9 @@ none is left there under its old name.
 
 Architecture and size, output size, quantisation.
 
+Before testing anything on a small network, read "Rule: what the small training form can
+decide, and what it cannot", the first record below this table.
+
 | Idea | Result | Verdict |
 |---|---|---|
 | Locked pawns: our evaluation overrates the side ahead (`f_locked`) | with 5 or more locked pairs it is worth 0.83 +/- 0.07 (25+ men) and 0.71 +/- 0.04 (15 to 24) of its size | open |
@@ -4967,6 +4971,66 @@ Architecture and size, output size, quantisation.
 | New inputs for positions below 25 men, by small nets from zero (2026-12-25): passed pawns with way, guard and rooks (`inputs/passers`); with both kings (`exp/passers-kings`); material as a row beside the accumulator (`inputs/material-door`) | small nets, 128 wide, 24M rows, error off in units: pawn pairs 116 (known winner), passed pawns 24 to 35, with the kings alone 16 and on top nothing, the material door 3 to 5 (a second seed alone: 5 to 10). No games | open: one arm of `inputs/passers`, 14 minutes of a card; the other two rejected offline |
 | Shapes of the layers after the products (`exp/head`, 2026-12-24): first layer 32 wide; second layer read squared as well; a part of the weights common to all heads; 14 shapes screened on frozen products | 32 wide **-4.7 +/- 9.7**, node clock 10+0.1 (1,191 games, stopped early, H0), at 0.961 of the speed; the other two not played, held-out loss -0.4% and +0.4% | 32 wide rejected; the other two unproven |
 | The network in Chess960, which it never learned (`UCI_Chess960`, `feature/chess960`) | error against our own search of 200,000 nodes, root mean square: 44 centipawns after a random move of each side against 15 in normal chess; 92 against 81 in the middle of games | measurement: usable, weaker in the opening |
+
+### Rule: what the small training form can decide, and what it cannot (2026-12-26)
+
+- Date: 2026-12-26. Alex's agent. Worked out from matches already in this file; no new network
+  and no new game.
+- **The rule: count rows per weight, then looks.** A label is wrong in two ways: by
+  luck, and by what it does not know. Luck averages out when there are many different
+  rows for each weight; missing knowledge never does. So a network short of rows
+  prefers the quiet label, a full one the informed label.
+- What held at full size, and what did not:
+
+  | Finding | Small | Full |
+  |---|---|---|
+  | the label of 24 networks over the mean of four | +9.0 +/- 5.1 | +7.6 +/- 5.0 |
+  | threat inputs, speed charged, 60+0.6 | +9.5 +/- 7.7 | +26.3 +/- 15.8 |
+  | inputs at a peak rate of 2e-3 for 4e-3 | +8.9 +/- 6.5, with the slower later layers | about +8.2 +/- 7.1, worked out and not played, the rows changed too; level at 60+0.6 |
+  | own search scores as the target | +30 +/- 12 (64 wide) | **-30.0 +/- 5.3** |
+  | the mean of our networks as the target, over the labeller | +61 (198M rows, 6 looks) | **-2.9 +/- 5.2** (1.2B rows, 3 looks, 768 wide); as a stage at full shape -5.9 +/- 5.1 |
+  | a last stage on few rows the network had not seen | +37.8 +/- 7.3 | **-25.5 +/- 11.0 and -31.2 +/- 10.6** |
+
+- Rows per weight, from the size of the network file at one byte a weight, beside what
+  "Nets that know the luck of their games by heart" found learned by heart:
+
+  | Network | Rows per weight | Looks | By heart (result) |
+  |---|---|---|---|
+  | small form of 198M rows (`hl-base`) | 12 | 6 | 612 +/- 52 |
+  | pilot, threat rows 768 wide | 15 | 8 | 533 +/- 57 |
+  | last stage of the large network on 285M rows (`g8new`) | 16 | 2 | 507 +/- 45 |
+  | pilot, threat rows 192 wide | 52 | 8 | 305 +/- 55 |
+  | clean small form, 1.2B rows (`res-h7`) | 74 | 3 | -11 +/- 33 |
+  | pilot without threat rows | 300 | 8 | 122 +/- 56 |
+  | `pp1024g8s` | 370 | 8 | 27 +/- 33 |
+
+  The small sides of the three reversals had 12 to 17 rows per weight.
+- **Do not decide in the small form:**
+  1. *Which of two targets is better when one is quieter than the other* (static
+     answers, means of networks, own scores, against the ordinary target). Smallest
+     test instead: twin last stages at full shape on 1.2B rows (437,721 steps, 76 and
+     91 minutes on two rented cards), then 4,000 games. Two labels of the same kind
+     may stay in the small form.
+  2. *How hard the network holds against luck*: rows and length of the last stage,
+     looks, decay, result weight, loss scale. A last stage is tested on the finished
+     full network itself: `g8new` took a thirteenth of the steps above and 905 games.
+     The other numbers need the clean form with three looks and two seeds, never one
+     look: the package of loss scale 200 and late results read +4.4 +/- 4.9 at one and -2.3 +/- 8.2
+     at three.
+- **It may still decide** gross faults (`res-h7fate`, -95), labels of one kind against
+  each other, and new inputs that win. An input that loses narrowly there is not
+  rejected: inputs read too low when rows are short.
+- Limits:
+  - The rule was found after the fact, from about ten cases, some with wide margins.
+  - That the twin stage is right rests on little. Only for the mean of networks is
+    there a run from scratch as well, and both say no more than "no better".
+  - The margins of loss scale and late results at one and three looks overlap.
+  - The inputs at 1e-3 went into `pp1024g8f` on one-look tests alone: +6.9 +/- 3.8 in
+    the small form (four pairs), +1.0 +/- 5.0 there, with other rows too. Undecided.
+- A test of the rule, written down before its games: a correction that adds knowledge
+  and no quiet should read the same small as full (+3.2 +/- 3.4 there). Forecast for
+  eight small pairs +4 (-1 to +9); above +9 the rule is in trouble.
+- Verdict: a measurement. A rule for planning until a case breaks it.
 
 ### Threat inputs v2, pilot and full size
 

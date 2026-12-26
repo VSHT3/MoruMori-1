@@ -28,8 +28,8 @@ TITLE = f'MoruMori {VERSION}'
 NETWORK = ROOT / 'nets' / f'{NAME}.nnue'
 # Size of the network file, and the node count of `bench 13` (the `Bench:` line
 # of the commit being released): every package is checked against both.
-NETWORK_BYTES = 36407488
-BENCH = 1011736
+NETWORK_BYTES = 41646560
+BENCH = 1253804
 
 # Name, compiler flags, processors, and the number of runners that try the
 # build (which processor a runner has is chance); with 0 it gets no file of its

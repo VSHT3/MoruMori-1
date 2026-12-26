@@ -159,6 +159,15 @@ params! {
     // with a pawn of either side a step from promotion, in 1/1024.
     men_share = 128, 0, 512, 16.0;
     worth_seventh = 865, 400, 1300, 20.0;
+
+    // ----- Two networks by the number of men -----
+    // Two men traded across the border take 8% off a lead in the evaluation,
+    // while the search sees it grow by 4%. So both networks speak in one size
+    // (the score of that for more men counts for `n2_size` 1024ths of its
+    // number), and what a score is worth by men goes without steps.
+    f_n2_even = 0, 0, 1;
+    n2_size = 968, 850, 1100, 12.0;
+
     // Fifty-move counter: the evaluation loses w / 2048 of itself by move fifty.
     fade = 513, 0, 2048, 90.0;
 

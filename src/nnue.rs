@@ -1208,6 +1208,13 @@ impl Accumulators {
     }
 }
 
+/// Whether the file holds several networks and the last of them, that for the
+/// most men, answers for a board with so many.
+#[inline(always)]
+pub fn by_the_last(men: u32) -> bool {
+    PARTS > 1 && Network::part(men) == PARTS - 1
+}
+
 /// Evaluate a position on its own, without any search state.
 pub fn evaluate_fresh(net: &Network, pos: &Position) -> i32 {
     let mut acc = Accumulators::new();

@@ -176,6 +176,20 @@ fn lean(swing: i32, trend: i32) -> i32 {
     (one * swing.clamp(-LIMIT, LIMIT) + two * trend.clamp(-LIMIT, LIMIT)) / 128
 }
 
+/// What `f_g4_after` and `f_g4_after_capture` take off the evaluation after a late
+/// move, in the mean over their nodes. It is given back to all of them, so that the
+/// depth is shared out anew and not made less.
+const LEFT_QUIET: i32 = 12;
+const LEFT_CAPTURE: i32 = 112;
+
+/// What the evaluation leaves out where the side to move wins `won` at once by the
+/// exchange of a piece: the network was taught on positions where nothing hangs.
+/// Counted on nodes of our own games against searches of five to eight plies.
+#[inline(always)]
+fn unsaid(won: i32) -> i32 {
+    (3 * (won - 40) / 4).max(0)
+}
+
 /// `f_t3_beyond`: what a position is worth whose evaluation `own` the hash
 /// score contradicts (`sharp`): more than "at least", less than "at most".
 #[inline(always)]
@@ -399,6 +413,12 @@ struct Stack {
     /// The path from the root to this node is that of the last finished
     /// iteration's line (`f_d3_choice`).
     with_line: bool,
+    /// `Worker::prize` of the position with this hash.
+    prize: i32,
+    prized: u64,
+    /// The entry of the captures' history for the move at this ply
+    /// (`f_g4_lesson_capture`).
+    taught: usize,
 }
 
 const EMPTY_STACK: Stack = Stack {
@@ -423,6 +443,9 @@ const EMPTY_STACK: Stack = Stack {
     wanted: Move::NONE,
     refuted_at: 0,
     with_line: false,
+    prize: 0,
+    prized: 0,
+    taught: 0,
 };
 
 /// The moves of a node that took the most nodes, most first. There is room for
@@ -2619,6 +2642,28 @@ impl Worker {
         (-self.adjusted(next, raw, self.read_correction(next, ply + 1, raw)), entry)
     }
 
+    /// What the side to move at `pos`, the position at `ply`, can win at once by the
+    /// exchange of a piece and its evaluation does not say (`unsaid`). Nothing in
+    /// check. It is kept on the stack: the node before asks for it, the node itself,
+    /// and the two after.
+    fn prize(&mut self, pos: &Position, ply: usize) -> i32 {
+        let s = ply + SS;
+        if self.stack[s].prized == pos.hash {
+            return self.stack[s].prize;
+        }
+        // What we attack is what we attacked before the last move, unless the man
+        // that moved stood in one of our lines. Mostly no piece of theirs is on it.
+        let last = &self.stack[s - 1];
+        let mv = last.mv;
+        let known = last.number > 0 && last.threats & bit(mv.from()) == 0 && !mv.is_castle() && !mv.is_en_passant();
+        let hit = if known { last.threats } else { pos.attacks_by(pos.stm) };
+        let prize = if pos.in_check() { 0 } else { unsaid(pos.best_exchange(hit & !pos.pieces[PAWN]).0) };
+        debug_assert!(f_t_pin_danger() != 0 || pos.in_check() || prize == unsaid(pos.best_exchange(!pos.pieces[PAWN]).0));
+        self.stack[s].prized = pos.hash;
+        self.stack[s].prize = prize;
+        prize
+    }
+
     /// Make `mv` at `ply`: the position after it, with the network, the stack
     /// and the caches told about the move.
     #[inline(always)]
@@ -3073,7 +3118,10 @@ impl Worker {
                     // A bishop for a knight is an even trade.
                     let even = f_l3_even_trade() != 0 && mv.is_capture() && victim(pos, mv) == KNIGHT;
                     let gap = if even { gap - (SEE_VALUE[BISHOP] - SEE_VALUE[KNIGHT]) } else { gap };
-                    if !(recapture && f_qs_take_back() != 0) && !pos.see_ge(mv, qs_see() + gap) {
+                    if !(recapture && f_qs_take_back() != 0)
+                        && !pos.see_ge(mv, qs_see() + gap)
+                        && !(f_g4_qs_amends() != 0 && alpha - static_eval <= 50 && mv.is_capture() && pos.is_amended(mv))
+                    {
                         continue;
                     }
                 }
@@ -3610,6 +3658,15 @@ impl Worker {
         }
         let doubt_depth = doubt * (1 - f_z_doubt_depth());
         self.stack[s].static_eval = static_eval;
+        let prize = if f_g4_swing() == 0 {
+            0
+        } else if !in_check && depth >= 3 {
+            self.prize(pos, ply)
+        } else {
+            // Not asked, and the nodes below are not to read an old one.
+            (self.stack[s].prize, self.stack[s].prized) = (0, 0);
+            0
+        };
         // Our evaluation against the mover's own before its move: above zero,
         // the move into this node made things worse for the mover.
         let swing = if in_check || previous.static_eval == NO_SCORE {
@@ -3619,14 +3676,17 @@ impl Worker {
         } else {
             static_eval + previous.static_eval
         };
+        // The same with what each side could win at once.
+        let plain_swing = swing;
+        let swing = if f_g4_swing() != 0 && !in_check && previous.static_eval != NO_SCORE { swing + prize + previous.prize } else { swing };
         // Our evaluation against the one two plies ago.
         let now = if f_reval_rise() != 0 && eval.abs() < MATE_IN_MAX { eval } else { static_eval };
         let trend = if in_check {
             0
         } else {
-            let two = self.stack[s - 2].static_eval;
-            let before = if two != NO_SCORE { two } else { self.stack[s - 4].static_eval };
-            if before == NO_SCORE { 1 } else { now - before }
+            let two = if self.stack[s - 2].static_eval != NO_SCORE { &self.stack[s - 2] } else { &self.stack[s - 4] };
+            let before = two.static_eval;
+            if before == NO_SCORE { 1 } else { now - before + f_g4_swing() * (prize - two.prize) }
         };
         let improving = trend > 0;
         let slope = trend.clamp(-128, 128);
@@ -3662,7 +3722,9 @@ impl Worker {
             // was probably a good one, whatever the search later says.
             if !previous.mv.is_none() && !previous.mv.is_noisy() {
                 let level = if f_r2_swing_level() != 0 { self.swing_level >> 16 } else { 60 * f_x_swing() };
-                let mut bonus = hist_swing() * (level - swing);
+                // Before a move is praised: does it leave a piece hanging?
+                let told = if f_g4_lesson() != 0 && plain_swing < 0 { plain_swing + self.prize(pos, ply) } else { plain_swing };
+                let mut bonus = hist_swing() * (level - told);
                 if f_o4_swing_unit() != 0 {
                     self.counts.note_swing(swing);
                     bonus = bonus * self.counts.calm / UNIT;
@@ -3685,6 +3747,21 @@ impl Worker {
             } else if previous.spared >= PLY && depth >= 2 && !former_pv && swing > again_drop() {
                 depth -= 1;
             }
+        }
+
+        // Captures too, once what we win by taking back is counted in: then the
+        // evaluation does not have to wait for the end of the exchange.
+        if f_g4_lesson_capture() != 0
+            && !root
+            && !testing
+            && !in_check
+            && previous.static_eval != NO_SCORE
+            && previous.number > 0
+            && previous.mv.is_capture()
+            && !previous.mv.is_promo()
+        {
+            let bonus = (-hist_swing() * (plain_swing + self.prize(pos, ply)) / 2).clamp(-600, 600);
+            learn(&mut self.hist.capt[previous.taught], bonus);
         }
 
         // The hash move will be tested against the others: a deep enough
@@ -3744,6 +3821,9 @@ impl Worker {
                 if f_o4_tide_lead() != 0 {
                     margin = (margin - self.counts.push(pos.stm, 24)).max(depth * 4);
                 }
+                // The lead with what can be won at once (`f_g4_lead`).
+                let near = eval == static_eval && eval >= beta && (margin - unsaid(SEE_VALUE[QUEEN])..margin).contains(&(eval - beta));
+                let eval = if f_g4_lead() != 0 && cut_node && (4..=8).contains(&depth) && near { eval + self.prize(pos, ply) } else { eval };
                 // Of the rules that ask for a part of it, the one that asks least counts:
                 // two of them do not make a quarter out of two halves.
                 let full = margin;
@@ -3917,7 +3997,7 @@ impl Worker {
 
             // Null move: if passing still beats beta, the position is too good.
             let push = if f_o4_tide_proof() != 0 { self.counts.push(pos.stm, 24) } else { 0 };
-            if depth >= 3
+            let passes = depth >= 3
                 && cut_node
                 && !test_hash
                 && eval >= beta
@@ -3931,8 +4011,27 @@ impl Worker {
                 && !previous.mv.is_none()
                 && pos.has_non_pawn_material(pos.stm)
                 && ply >= self.nmp_min_ply
-                && beta > -MATE_IN_MAX
-            {
+                && beta > -MATE_IN_MAX;
+            // Where the opponent then wins by an exchange well more than the lead,
+            // passing fails, and his capture is the reply that shows it.
+            let foreseen = if f_g4_null_known() != 0 && passes {
+                let mut next = *pos;
+                next.make_null();
+                let (won, mv) = next.best_exchange(next.attacks_by(next.stm) & !next.pieces[PAWN]);
+                (won >= eval - beta + 150).then_some(mv)
+            } else {
+                None
+            };
+            if let Some(mv) = foreseen {
+                null_failed = true;
+                stung = true;
+                if f_p_null_names() != 0 {
+                    named = bit(mv.to());
+                }
+                if f_s_threat() != 0 {
+                    threat = mv;
+                }
+            } else if passes {
                 let r = nmp_base() + depth * nmp_slope() + ((eval - beta + push) * PLY / nmp_eval_div()).min(3 * PLY) + nmp_men() * weak_terms() * men(pos) / 8;
                 let left = depth - r / PLY;
                 let mut next = *pos;
@@ -4723,7 +4822,11 @@ impl Worker {
                         let point = checks || at.danger.attacks_dearer(pt, mv.to());
                         loss = if point { loss * 2 } else { loss * 3 / 4 };
                     }
-                    if rule == 0 && near && !pos.see_ge(mv, -loss) {
+                    if rule == 0
+                        && near
+                        && !pos.see_ge(mv, -loss)
+                        && !(f_g4_amends() != 0 && !in_check && reach <= 7 * PLY && pos.is_amended(mv))
+                    {
                         rule = LOSES;
                     }
                     // It leaves a piece hanging for nothing: near the leaves such
@@ -4778,7 +4881,11 @@ impl Worker {
                     if f_x3_sac_leaf() != 0 && depth <= 3 && !checks && !mv.is_promo() && king_attacks(pos.king_sq(pos.stm ^ 1)) >> mv.to() & 1 == 0 {
                         least = least.max(-149);
                     }
-                    if rule == 0 && near && !pos.see_ge(mv, least) {
+                    if rule == 0
+                        && near
+                        && !pos.see_ge(mv, least)
+                        && !(f_g4_amends() != 0 && !in_check && least <= 0 && reach <= 7 * PLY && mv.is_capture() && pos.is_amended(mv))
+                    {
                         rule = LOSING_CAPTURE;
                     }
                 }
@@ -4841,6 +4948,9 @@ impl Worker {
             }
             tried += 1;
             self.stack[s].number = seen as i32;
+            if f_g4_lesson_capture() != 0 && !quiet {
+                self.stack[s].taught = capt_index(pos, at.danger.by_any, mv);
+            }
             if f_x_surprise() != 0 {
                 self.stack[s].history = hist + self.lift();
             }
@@ -4909,9 +5019,14 @@ impl Worker {
                         Some(e) if f_t3_after_hash() != 0 && e.depth > 0 => -e.sharpen(-after),
                         _ => after,
                     };
+                    // What the opponent then wins at once by an exchange is not in it.
+                    // (Quiets far below alpha have no more to lose by it.)
+                    let counts = if quiet { f_g4_after() != 0 && new_depth >= 2 && after > alpha - 60 } else { f_g4_after_capture() != 0 };
+                    let after = if counts { after - self.prize(&next, ply + 1) } else { after };
                     if alpha.abs() < MATE_IN_MAX {
                         stands = after;
-                        spared -= eff_after() * (after - alpha).clamp(-384, 384) / 128;
+                        let back = if !counts { 0 } else if quiet { LEFT_QUIET } else { LEFT_CAPTURE };
+                        spared -= eff_after() * (after + back - alpha).clamp(-384, 384) / 128;
                     }
                     if f_a3_sunk_rest() != 0 && quiet && !pv_node && !testing && depth <= 8 && stands != -INF {
                         sunk = if stands <= alpha - 128 { sunk + 1 } else { 0 };
@@ -4982,6 +5097,10 @@ impl Worker {
                 }
                 if quiet && !threat.is_none() && !next.in_check() && !meets(pos, mv, threat) {
                     spared += PLY / 2;
+                }
+                // A piece could be won instead: if that was not enough, this is not.
+                if f_g4_forgone() != 0 && quiet && !root && !in_check && self.prize(pos, ply) >= unsaid(200) {
+                    spared += PLY;
                 }
                 // (Not after a null move or at the start: nothing is known
                 // of any move there.)

@@ -1840,6 +1840,61 @@ params! {
     // times as much. (Tuning by games had left all three where they are.)
     // (Like idea: Stockfish, Reckless, Coda.)
     f_g3_order_signs = 0, 0, 1;
+    // ----- Round four: what an exchange wins and no evaluation says (FourSwap) -----
+    // Counted on nodes of our own games at 0.3 to 1.5 million nodes a move, each asked
+    // again in a copy of the process; the figures are those of later games, in which no
+    // rule was looked for. The network was taught on positions where nothing hangs. Where
+    // the side to move wins a piece at once by an exchange, its evaluation lies below a
+    // search of five to eight plies: by 166 for the exchange, 282 for a piece, 366 to 447
+    // for more, by 24 where nothing is to be won. What it leaves out ("the prize") is three
+    // quarters of what is won, less 30; with it added the spread of the error falls from
+    // 152 to 114. What the OTHER side would win if it were its turn says nothing: the side
+    // to move can still see to it.
+    //
+    // The depth of a late quiet move goes by the evaluation after it: less the prize the
+    // opponent then has. At the same evaluation such moves beat alpha far less often: from
+    // alpha to 60 above it in 18% where no piece hangs after them, in 2% where one does.
+    // Asked from 60 below alpha up; all of those get back the mean, 12.
+    f_g4_after = 0, 0, 1;
+    // The same for late captures, most of which are taken back: the bare evaluation stands
+    // between the two takes and gives them depth for it. Of 9,200 that it puts above
+    // alpha - 60 and the right count more than 100 below alpha 0.7% beat it. All captures
+    // get back the mean, 112.
+    f_g4_after_capture = 0, 0, 1;
+    // A ply less for a late quiet move where a piece could be won at once: the takes came
+    // before it and were not enough. A ply more mends a fifth of what it does at other late
+    // looks for the same nodes, a ply less spoils nothing that counts (0.00 +/- 0.23, 1.5).
+    f_g4_forgone = 0, 0, 1;
+    // Whether and how fast the evaluation rises, and what the last move did to it, with the
+    // prizes of both sides counted in: a man taken that hung before is no swing. They move
+    // the margins, and give or take a ply after a late move. Where only this says that we
+    // rise, 85 of 100 nodes beat alpha from an evaluation 70 below it. (From depth 3 on.)
+    f_g4_swing = 0, 0, 1;
+    // The lesson of a quiet move from the swing of the evaluation: before it is praised, a
+    // piece it leaves hanging counts against it. (With that in all lessons they go with
+    // what the move was worth by 0.78, today's by 0.69.)
+    f_g4_lesson = 0, 0, 1;
+    // The same lesson for captures, half as loud. They had none, for the bare swing says
+    // less of them, 0.59; with the prize of taking back it is 0.74.
+    f_g4_lesson_capture = 0, 0, 1;
+    // Reverse futility with 4 to 8 plies left, where a cut is expected: a lead that reaches
+    // the margin only with the prize cuts too. Of 5,979 such cuts 0.7% are wrong, of the
+    // nodes left under the margin with nothing to win 3.3%.
+    f_g4_lead = 0, 0, 1;
+    // No null move where the opponent then wins a piece worth 150 more than the lead: it
+    // cut in 58 of 2,229. His capture is the threat, as if the null move had shown it.
+    f_g4_null_known = 0, 0, 1;
+    // An exchange begun by a man that uncovers a check: only the king may take back. One
+    // in 750 of the quiets left out for what they lose, but 22% of them beat alpha: one in
+    // twenty of the good moves among them.
+    f_g4_uncover = 0, 0, 1;
+    // A move that loses its man on the square is not left out if whoever takes it leaves us
+    // an exchange elsewhere that makes up for it: he had two duties, or a line opens. 7% of
+    // the quiets and 3% of the captures left out, and half and two thirds of the good ones.
+    f_g4_amends = 0, 0, 1;
+    // The same for a losing capture in quiescence, up to 50 below alpha: 56 right answers
+    // for a thousand nodes, other losing captures 17, equal trades 87.
+    f_g4_qs_amends = 0, 0, 1;
 }
 
 #[cfg(feature = "tune")]

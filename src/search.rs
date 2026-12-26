@@ -622,7 +622,7 @@ pub struct Worker {
     /// The best root move when this iteration began (`f_r3_stands`).
     stood: Move,
     /// One line is wanted and its score is no label: an iteration may end
-    /// with a bound (`f_r3_high_ends`, `f_r3_stop_high`).
+    /// with a bound.
     bound_will_do: bool,
     /// The time was up at a score above the window (`f_r3_stop_high`).
     over: bool,
@@ -643,9 +643,9 @@ pub struct Worker {
     root_fell: bool,
     /// What a draw is worth to the side to move at the root (`f_s_draw`).
     draw: i32,
-    /// What this game's searches counted of their own decisions (`f_o4_*`).
+    /// What this game's searches counted of their own decisions.
     counts: Counts,
-    /// What the searches before this one in the game came to (`f_v4_*`).
+    /// What the searches before this one in the game came to.
     story: Story,
     /// The path to this node has led through a position that the game had seen
     /// once before the root (`f_v4_again`).
@@ -681,7 +681,7 @@ pub struct Worker {
     /// (`f_t_check`): one is all it gets.
     check_spent: bool,
     /// The ply at which the search last handed over to quiescence, and whether
-    /// it expected a cut there (for rules `f_l3_*` and `f_g3_quiet_*`).
+    /// it expected a cut there.
     entered: usize,
     hoped: bool,
     /// A quiet move of quiescence is being confirmed (`f_l3_quiet_proof`).
@@ -837,6 +837,17 @@ fn weighing_leads() -> bool {
     let parts = f_o4_noise_lead() | f_t3_rfp_expected() | f_t3_rfp_unexpected() | f_h3_lead_prey() | f_h3_lead_hung() | f_c3_calm_lead();
     let facts = f_c4_late_rising() | f_c4_near_line() | f_c4_capture_rising() | f_c4_known_quiet();
     follows_tide() || parts | facts != 0
+}
+
+/// The logarithm of `x` to the base of two, within 0.00001, for a normal number above
+/// zero. (`f32::log2` is the system's own and may round differently on another one; the
+/// same search has to take the same nodes everywhere.)
+#[inline(always)]
+fn doublings(x: f32) -> f32 {
+    let bits = x.to_bits();
+    let m = f32::from_bits(bits & 0x007F_FFFF | 0x3F80_0000) - 1.0;
+    let part = m * (1.442_553_2 + m * (-0.718_281_9 + m * (0.458_270_73 + m * (-0.279_537_98 + m * (0.123_451_35 - m * 0.026_457_403)))));
+    ((bits >> 23) as i32 - 127) as f32 + part
 }
 
 /// How far the hash table moved an evaluation from `own` to `eval`: at most a
@@ -1198,7 +1209,7 @@ const ST_DONE: u8 = 6;
 /// The picker compares this many keys at a time.
 const GROUP: usize = 8;
 
-/// Captures that `f_m3_capture_waits` lets wait in one node.
+/// Captures that may wait in one node.
 const WAITING: usize = 8;
 
 /// Hands out moves one at a time, most promising first, generating each
@@ -1214,8 +1225,8 @@ struct Picker {
     bad_end: usize,
     stage: u8,
     tt: Move,
-    /// To be tried right after the hash move (at the root: `displaced`,
-    /// elsewhere its rival, `f_m3_rival`).
+    /// To be tried right after the hash move: its rival in the last test, or at
+    /// the root the move it took the place of.
     second: Move,
     /// Only captures and promotions (unless in check).
     noisy_only: bool,
@@ -1800,7 +1811,6 @@ impl Worker {
         if f_d3_rivals() != 0 {
             self.rivals.fill(Rivals::new(0));
         }
-        // (Not touched, and so not even in memory, while their rules are off.)
         if f_m3_rival() != 0 {
             self.challengers.fill(0);
         }
@@ -2257,7 +2267,7 @@ impl Worker {
     }
 
     /// The quiet moves that the first node of quiescence may try behind its
-    /// captures (`f_g3_quiet_*`): the best by the order of the search among those
+    /// captures: the best by the order of the search among those
     /// that lose nothing in the exchange. `gap` says how far the evaluation lies
     /// below alpha.
     #[inline(never)]
@@ -2359,9 +2369,9 @@ impl Worker {
         best
     }
 
-    /// The quiet moves of `f_l3_quiet`, `f_l3_quiet_point` and `f_l3_after_trade`,
-    /// each at most once in a node (`step`); `last` is the last quiet tried, `gap`
-    /// how far the evaluation lies below alpha.
+    /// A quiet move for quiescence that has nothing left to try, of each kind at most
+    /// one in a node (`step`); `last` is the last quiet tried, `gap` how far the
+    /// evaluation lies below alpha.
     #[inline(always)]
     fn last_chance(&self, pos: &Position, ply: usize, gap: i32, last: Move, step: &mut u32) -> Option<Move> {
         if f_l3_quiet() | f_l3_quiet_point() | f_l3_after_trade() == 0 || gap > 60 || *step >= 2 || pos.in_check() {
@@ -2547,8 +2557,8 @@ impl Worker {
         let futility = static_eval + qs_fut() + qs_doubt() * (doubt - DOUBT) / 64 + qs_men() * weak_terms() * men(pos) / 8;
 
         let dearer = if f_o4_band_capture() != 0 { self.counts.dear[pos.stm] } else { 0 };
-        // The quiets of `f_g3_quiet_*`, once they are asked for, and those that
-        // were tried here before them.
+        // The quiets that quiescence's first node adds, once they are asked for, and
+        // those that were tried here before them.
         let tries_quiets = quieter() && !in_check && !pv_node && self.entered == ply;
         let own_gap = if tries_quiets { alpha - self.stack[ply + SS].static_eval } else { 0 };
         let mut tries: Option<[Move; 2]> = None;
@@ -3529,9 +3539,8 @@ entry.map_or(Move::NONE, |e| e.mv)
         node += eff_ply() * ((ply as i32).min(32) - PLIES) / 8;
         node += eff_place() * place(previous.number) / 8;
 
-        // Switches: facts of the node that count for the first look at late
-        // moves only, not for leaving moves out.
-        // What the game has shown so far (`Story`).
+        // What the game has shown so far counts for the first look at late moves
+        // only, not for leaving moves out.
         let late = if f_v4_foreseen() | f_v4_riser() | f_v4_better() != 0 && self.story.speaks && !root { self.story.spares(ply) } else { 0 };
 
         // (Put where it stays: a closure's answer was copied once more.)
@@ -3644,8 +3653,7 @@ entry.map_or(Move::NONE, |e| e.mv)
             0
         };
 
-        // The rules `f_c3_*`: counted out of check, from depth 3 to 10, and but for one
-        // at null windows. First what is known of the node, then which quiets are asked.
+        // (Counted out of check, from depth 3 to 10, and at null windows.)
         let counted = !pv_node && !testing && !in_check && (3..11).contains(&depth);
         let near_alpha = static_eval > alpha || cut_node && static_eval > alpha - 40;
         let mut node_glances = Glances { kinds: 0, given: 0 };
@@ -4119,7 +4127,7 @@ entry.map_or(Move::NONE, |e| e.mv)
                     spared += eff_settled() * (self.settled.min(16) - 8) / 8;
                     if f_r3_by_effort() != 0 && depth >= 8 {
                         // Doublings above 1/128 of all nodes.
-                        let share = (self.root_nodes[mv.from_to()].max(1) as f32 * 128.0 / self.nodes as f32).log2();
+                        let share = doublings(self.root_nodes[mv.from_to()].max(1) as f32 * 128.0 / self.nodes as f32);
                         spared -= (200.0 * share.clamp(-2.0, 6.0)) as i32;
                     }
                     if f_r3_aftermath() != 0 && self.fell_before {
@@ -5697,6 +5705,15 @@ mod count_tests {
             let mut next = pos;
             next.make(mv);
             assert_eq!(overburdened(&pos, &next, mv), found, "{fen}");
+        }
+    }
+
+    /// Doublings are counted as the logarithm counts them, up to a hair.
+    #[test]
+    fn doublings_are_a_logarithm() {
+        for i in 1..200_000 {
+            let x = i as f32 / 137.0;
+            assert!((doublings(x) - x.log2()).abs() < 0.00002, "{x}");
         }
     }
 

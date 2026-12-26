@@ -1,4 +1,4 @@
-//! `f_o4_*`: what the search has counted of its own decisions in this game, and
+//! What the search has counted of its own decisions in this game, and
 //! how far its constants move for it.
 //!
 //! Every count is a running mean that goes on from one search to the next. A new

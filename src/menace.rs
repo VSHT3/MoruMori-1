@@ -1,6 +1,5 @@
-//! What of ours stands attacked, and what a quiet move does about it, for the
-//! rules `f_h3_*`. Built from the attack maps a node has anyway, and only when
-//! the first late move asks.
+//! What of ours stands attacked, and what a quiet move does about it. Built from
+//! the attack maps a node has anyway, and only when the first late move asks.
 
 use crate::attacks::*;
 use crate::position::Position;

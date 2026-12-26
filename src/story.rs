@@ -1,4 +1,4 @@
-//! `f_v4_*`: what the game has shown so far, by the searches for our own moves.
+//! What the game has shown so far, by the searches for our own moves.
 //!
 //! Each thread keeps the scores its last searches came to and the reply it expected.
 //! They hold only for a game that goes on: a search of any other position than the

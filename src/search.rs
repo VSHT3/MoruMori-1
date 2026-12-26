@@ -1909,6 +1909,9 @@ impl Worker {
     /// moves that lose something in an exchange do not count. (Of twelve
     /// squeezes found in simple endings without any limit on the moves ten
     /// look like this; of all null-move cuts a twenty-fifth.)
+    /// Pawns that can still move do not help a side whose king is shut in and whose piece has
+    /// one move at most: they only count down to the squeeze, and a pass would be
+    /// one more of their moves.
     /// (Checking a null-move cut by a real search is a known idea: Stockfish
     /// and others; Incipit also looks at the lone piece. When to ask, and how
     /// deep, comes from our own positions.)
@@ -1917,11 +1920,17 @@ impl Worker {
         if pieces & pieces.wrapping_sub(1) != 0 {
             return false;
         }
-        let mut sound = 0;
+        // `room` stays below 2 while the king has no move and the piece one at most.
+        let (mut sound, mut room, mut pawns) = (0, 0, false);
         for &mv in pos.legal_moves().as_slice() {
             if pos.see_ge(mv, 0) {
                 sound += 1;
-                if sound > nmp_few() || type_of(pos.piece_on(mv.from())) == PAWN {
+                match type_of(pos.piece_on(mv.from())) {
+                    PAWN => pawns = true,
+                    KING => room += 2,
+                    _ => room += 1,
+                }
+                if sound > nmp_few() || pawns && room > 1 {
                     return false;
                 }
             }
@@ -3762,6 +3771,25 @@ mod count_tests {
             assert!(w.search(&next, -148, -147, depth, 1, true) >= -147, "depth {depth}");
             let left = w.probe(&next, 1).unwrap();
             assert!(depth < 11 || left.bound != BOUND_LOWER || left.score < 95, "depth {depth}: {}", left.score);
+        }
+    }
+
+    /// Black's king is shut in and its rook tied to it: when the pawns have
+    /// made their last moves it is mate. A pass would put that off for ever.
+    #[test]
+    fn pawn_moves_only_count_down_to_a_squeeze() {
+        crate::tests::init();
+        for (fen, squeezed) in [
+            ("8/8/p1p5/1p5p/1P5p/8/PPP2K1p/5Rrk b - - 1 1", true),
+            ("8/8/p7/2P5/1pP4p/1P5p/P4K1p/5Rrk b - - 0 5", true),
+            // No pawn can move.
+            ("8/8/8/p7/PpP5/1P5p/5K1p/5Rrk b - - 0 5", true),
+            // The king has a move, the rook has more than one, or there is a second piece.
+            ("8/8/p7/2P5/1pP4p/1P5p/P4K2/5Rrk b - - 0 5", false),
+            ("2R5/8/p7/2P5/1pP4p/1P5p/P4K1p/r6k b - - 0 5", false),
+            ("n7/8/p7/2P5/1pP4p/1P5p/P4K1p/5Rrk b - - 0 5", false),
+        ] {
+            assert_eq!(Worker::squeezed(&Position::from_fen(fen).unwrap()), squeezed, "{fen}");
         }
     }
 

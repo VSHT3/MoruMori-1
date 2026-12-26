@@ -6362,9 +6362,14 @@ Recipe, loss, schedule.
   | full shape, ordinary target + (this label - mean of four), over the ordinary target (`t2-corr` against `t2-plain`), seed 1 | +3.8 +/- 4.9 | [6, 376, 1190, 424, 4] |
   | the same, seed 2 | +2.6 +/- 4.8 | [2, 376, 1215, 404, 3] |
   | **both, line +4** | **+3.2 +/- 3.4** | |
+  | full shape, the label alone, over the ordinary target (`t2-label` against `t2-plain`), seed 1 | +0.8 +/- 4.9 | [2, 400, 1191, 401, 6] |
 
 - As a label it beats the mean of four in both forms. **As a correction added to
   the ordinary target in a last stage it missed its line.**
+- **The label alone is level with the ordinary target,** although it reads better on
+  every ruler (leaves under match roots +56 +/- 16, strong games +27 +/- 8). The
+  line was +5 for two seeds together. The second seeds were stopped before their
+  first game: they would have needed +9 (stopped for futility, not by a bound).
 - **How many networks it needs.** Choice and weights on self-play only, units
   over arm 4's label on match leaves and strong games together: 24 networks 126,
   21 124, 18 123, 15 109, 13 100, 11 89, 9 78, 7 50. All 24 with a tenfold pull
@@ -6373,9 +6378,10 @@ Recipe, loss, schedule.
   not taken over costs 17 to 53 units, alike in both seeds. A label with weights
   of both signs is copied less exactly. The mean of the two seeds wins it back.
 - Cost: 1.23 billion rows in 1.4 hours on 16 threads.
-- Verdict: passed as a label, in the small form and in the full shape; the
-  correction in a last stage inconclusive. Whether the label alone beats the
-  ordinary target is not in this record yet.
+- Verdict: passed as a label against other labels of our own; the correction in a
+  last stage inconclusive; the label alone rejected as the whole target.
+- Followed by PuzzleMind's next label (36 networks and plain facts), which took its
+  place on 2026-12-26.
 - Code: `train/council/` on branch `experiment/council-teacher`.
 - To extend: the version with the tenfold pull; more play-outs of positions
   nobody chose.

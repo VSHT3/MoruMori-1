@@ -213,9 +213,9 @@ fn parse(bytes: &[u8]) -> Result<Box<Part>, String> {
     let body = &bytes[HEADER..];
     // Header word 13: the threat inputs whose rows follow the rest (format 3),
     // in bit 8 whether pawn-pair rows follow those, in bits 9-11 their rank
-    // distance.
+    // distance; bit 14 is for `whole`.
     let (threat_set, pairs, ranks) = (word(13) & 0xFF, word(13) & PAWN_PAIRS != 0, word(13) >> 9 & 7);
-    if word(13) >> 12 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
+    if (word(13) >> 12) & if PARTS > 1 { !4 } else { !0 } != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
         return Err(format!(
             "network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x} with a rank distance 0-5 in bits 9-11)",
             word(13),
@@ -455,15 +455,9 @@ pub fn load(bytes: &[u8]) -> Result<(), String> {
 /// Every part of a file in one piece of memory.
 fn whole(bytes: &[u8]) -> Result<Box<Network>, String> {
     // Only the first header says that another network follows.
-    #[cfg(two_nets)]
-    let bytes = &{
-        let mut bytes = bytes.to_vec();
-        if bytes.len() < HEADER || bytes[57] & 1 << 6 == 0 {
-            return Err("this build reads two networks in one file".into());
-        }
-        bytes[57] &= !(1 << 6);
-        bytes
-    };
+    if PARTS > 1 && (bytes.len() < HEADER || bytes[57] & 1 << 6 == 0) {
+        return Err("this build reads two networks in one file".into());
+    }
     let layout = std::alloc::Layout::new::<Network>();
     // SAFETY: the struct is plain arrays of numbers; zeros are valid, and each
     // part is written whole.

@@ -8168,7 +8168,14 @@ Recipe, loss, schedule.
   answers written in, `fewq` 71% of them with the labeller running beside.
 - Code: `--only` of the trainer, `exp/own-drawers` for the engine.
 - To extend: threat rows shared by all networks of a file. They are 11.8 of a
-  network's 18.2 MB, and their part of the sum could be kept once for all.
+  network's 18.2 MB, so three networks would be 31 MB instead of 55. **For speed there
+  is little in it,** counted with one network three times in a file against the same
+  one alone (the same trees; 64 roots drawn from whole games, eight engines on slow
+  cores of a 13900K, start-up taken off): instructions +1.8%, cycles +1.4 +/- 0.4% to
+  +2.3 +/- 0.5% at 40,000 nodes and +0.8 +/- 1.4% at 400,000. With the threat rows of
+  one place for all three nothing comes back that the margins show (0 +/- 1% and -1
+  +/- 3%). The other networks add 3% to the threat rows summed and 2.5% to the piece
+  rows. In the match the third network cost 2.5% over two.
 
 ### A third of all looks on newer games: the two halves of `pp1024g8g` (2026-12-26)
 

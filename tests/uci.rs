@@ -155,6 +155,32 @@ fn crews_of_all_sizes() {
     }
 }
 
+/// Every second helper asks a network of its own: one thread never does, a crew
+/// still finds the mate, and a file can be refused and taken away.
+#[test]
+fn helpers_with_their_own_network() {
+    let mut bytes = std::fs::read(BUNDLED).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle..middle + 100_000].reverse();
+    let other = std::env::temp_dir().join(format!("morumori-helper-{}.nnue", std::process::id()));
+    std::fs::write(&other, &bytes).unwrap();
+    let mut app = App::start();
+    let mut look = |text: &str| {
+        let heard = app.ask(&format!("{text}\nucinewgame\nposition startpos moves e2e4 c7c5\ngo depth 9"), "bestmove");
+        let nodes = number(&heard[heard.len() - 2], "nodes");
+        (nodes, heard.iter().any(|l| l.contains("cannot read")))
+    };
+    let (alone, _) = look("setoption name Threads value 1");
+    assert_eq!(look(&format!("setoption name HelperFile value {}", other.display())), (alone, false));
+    assert_eq!(look("setoption name HelperFile value /nowhere.nnue"), (alone, true));
+    app.send(&format!("setoption name HelperFile value {}\nsetoption name Threads value 4", other.display()));
+    for file in ["", "setoption name HelperFile value <empty>\n"] {
+        let heard = app.ask(&format!("{file}position fen 7k/8/5K2/8/8/8/8/R7 w - - 0 1\ngo depth 12"), "bestmove");
+        assert_eq!(field(&heard[heard.len() - 2], "mate"), Some("2"), "{heard:#?}");
+    }
+    std::fs::remove_file(other).unwrap();
+}
+
 /// Without pawns or captures a mate has to come before the counter is full.
 #[test]
 fn no_mate_after_the_fifty_moves() {

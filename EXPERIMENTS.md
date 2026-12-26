@@ -462,7 +462,8 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Hindsight teachers (2026-12-22) |  | rejected |
 | The weights of sibling last stages averaged (2026-12-23) |  | open |
 | Two networks by number of men, one last stage each (2026-12-25) | `exp/two-nets`, `net/next`, `--piece-mix` | adopted |
-| Output layers of their own for the networks of a file (2026-12-26) | `train/own_drawers.py`, `src/answers.rs` | open: not trained yet |
+| Output layers of their own for the networks of a file (2026-12-26) |  | open |
+| Castling rights as inputs: a rook that may still castle is also a pawn on its square (2026-12-26) | `exp/castle-rows`, `--no-rights` | open |
 | Four changes of target or rows in the clean small form, one seed each (2026-12-25) | `exp/train-ideas`, `--inside`, `--fate` | adopted |
 | Rows dealt out at random, newer games, and the inputs at half the rate: `pp1024g8ds` and `pp1024g8es` (2026-12-25) |  | adopted |
 
@@ -6098,6 +6099,7 @@ Recipe, loss, schedule.
 | Four changes of target or rows in the clean small form, one seed each (2026-12-25) | against `res-h7sum`, node clock 10+0.1: a third of the rows from 0.3.0's games (`res-h7new`) **+13.3 +/- 9.7** (1,075 games, H1); loss scale 200 with late results (`res-h7pack`) -2.3 +/- 8.2 (1,395 games, H0); half the target from a council of the net's equals (`res-h7eqhalf`) **-12.1 +/- 5.0** (4,000 games); which men will be captured, asked while training (`res-h7fate`) **-95.2 +/- 11.4** (959 games, H0) | new rows adopted for the next full run; the other three rejected |
 | Two networks by number of men, one last stage each (`pp1024g8f-many`, `pp1024g8f-few`, 2026-12-25) | as one engine over `pp1024g8f`: **+12.2 +/- 4.8**, node clock 10+0.1, 4% of speed charged (4,000 games). Static error against our look-ahead scores, 2.91M rows no net had seen: **-2.9% +/- 0.3** with 22 to 32 men, **-1.0% +/- 0.2** with 2 to 21, the line was 1.5% on both; an ordinary net of equal strength reads -1.5% and -0.7%. Where the two change over, they differ twice as much as two ordinary stages, which does no visible harm. Over `pp1024g8es` in the search of 0.3.2: **+10.8 +/- 4.9**, node clock 10+0.1 (4,000 games), and at 60+0.6, real clock, **+22.1 +/- 6.7** (2,000 games) | adopted: the networks of 0.3.2; first rejected at its gate without a match, then won on the clock |
 | Output layers of their own for the networks of a file (2026-12-26) | eight sets at work in each network instead of three to five, as copies: bench 1111045 and 200,000 evaluations unchanged. On held-out rows only 5 men alone (+0.6% of the error there) and 6 alone (+0.4%) win. A third network costs 2.4 +/- 0.3% of speed on x86, a fourth 2.7% more | open: goes into stages that are trained anyway |
+| Castling rights as inputs: a rook that may still castle is also a pawn on its square (2026-12-26) | bench 1111045 with today's networks, whose rows are zero. In the small form 1.6% less error on rows of games with 22 to 32 men, 0.8% on leaves of searches. No measurable cost in speed: +0.2 +/- 0.2% on x86 | open: not trained at full size |
 | **1,024 wide with every unit alive** (`--revive 3`), base recipe of 0.2.9 and the last stage of `rv768-q` (`n1024`) | +4.8 +/- 5.0 against `rv768-q` in main, node clock 10+0.1 (4,000 games); **+9.6 +/- 6.3**, node clock 60+0.6, Hash 256 (2,000 games, H1), Ptnml [0, 144, 658, 197, 1], both without the wider tiles | adopted: main's network |
 | Pawn pairs as inputs (`net/next`), 768 wide, from scratch on 1.2B rows (`res-h7`) | +10.7 +/- 7.4 over the same run without them (`res-h5`), their cost charged, node clock 10+0.1 (1,820 games, stopped early at H1: about +9 without the lean). The set is Pawnocchio's idea, as Stockfish and others use it; the numbering is ours. | promising; a second seed is training, and the next large net has them |
 | **1,024 wide with pawn pairs, on all our clean games** (`pp1024g8s`, `net/next` `31280db`): one network from scratch, seven passes over 6.72B positions (the files hold 7.75B records; the rest are captures and rows held out) and a last stage of one pass, output size per piece-count group matched to `n1024` (`docs/threats-v2.md`, "Pawn pairs") | **+16.5 +/- 5.0** over `n1024`, the network of 0.3.0, node clock 10+0.1, each at its own rate (4,000 games in full, Ptnml [8, 318, 1156, 512, 6]); **+15.7 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 148, 616, 234, 2], run 51401217591); 0.93 of its nodes a second in the search of 0.3.1 (bench, one efficiency core, 7 runs in turns) | superseded: 0.3.1 has `pp1024g8es` (next row) |
@@ -7975,6 +7977,77 @@ Recipe, loss, schedule.
   the opened weights of `pp1024g8g`, with inputs that stay as they are. A last stage
   moves those too.
 - Code: `src/answers.rs`, `train/own_drawers.py` (the maps are `MAPS`), `train/join_nets.py`.
+
+### Castling rights as inputs: a rook that may still castle is also a pawn on its square (2026-12-26)
+
+- Date: 2026-12-26. Idea and form: NetInventor, who found that no input of the network
+  tells whether a side may still castle. Counts: LabelCheck, PuzzleMind, NetInventor.
+  Layout of the training rows: MiddleMind. Engine, trainer and proofs: DrawerBuilder.
+- What and why: two positions that differ only in a right to castle had the same
+  evaluation. For each right there is now one more piece row in both views: that of a
+  pawn of the rook's colour on the rook's square. No pawn stands there, so those rows
+  are free, and they are zero in all 12 networks looked at. No new header, no new size,
+  and the networks of today play node for node as before (`docs/netformat.md`).
+- What the blind spot is worth, counted before the build:
+  - Scores of a search without the rights against one with them: -14.4 +/- 4.4 cp where
+    only White may castle, +16.1 +/- 4.3 where only Black may ("`relabel` searched
+    without castling rights").
+  - Results of 10.1M rows of v033 against our scores (PuzzleMind): a side whose king and
+    rook stand at home but whose right is lost does 36 cp worse than the score says.
+    That is 3.5% of the rows.
+  - Small form of the network for 22 to 32 men, two seeds against two without the rows
+    (NetInventor): **1.6% less error on rows of games, 0.8% on leaves of searches.**
+    With the right lost at home the search leaned by 35 cp against the network, now by
+    13. A row for the lost right in place of this one, or beside it, does no better.
+- Engine: a move only takes such rows away, up to two (castling, or a rook that takes a
+  rook). 4.8% of the moves do. The refresh cache keeps the rooks beside its board.
+  Whether a network has such rows is found as it is loaded.
+- Trainer: the rights come from byte 26 of a row, and from byte 27 in files of games
+  that have them there. Where a row does not say, a king and a rook at home count as a
+  right. `--no-rights` is the control on the same rows.
+- Checks:
+  - Bench 1111045 with the bundled pair, 1189905 with three networks, and the same
+    evaluation on 200,000 positions, all as before.
+  - Walks through games with a network whose rows are random: 74,574 lazy answers equal
+    those from scratch, in builds for two, three and four networks. In them 1,001
+    castlings, 1,751 rooks taken at home, 6,629 boards with king and rook at home and
+    the right lost. In a `bench` with such rows all 551,919 evaluations of the search
+    too, and 568,512 with a single network.
+  - Trainer and engine agree on 308 boards with all 16 sets of rights and Chess960 among
+    them, and after a last stage of 82 steps.
+  - A network in true shape that NetInventor trained with a trainer of its own: its
+    integers and the engine's agree on 256 of 256 boards, 16 for each set. The engine
+    from before agrees on 25 of them.
+  - A second reader (HashCheck) found no fault in 1.8 million walked answers and 21.6
+    million evaluations of searches, and the same walk caught five planted faults of
+    five.
+  - `--no-rights` writes the same file, byte for byte, as the trainer from before.
+- Speed: CPU time of the same searches by turns, 60 roots of our games with 100,000
+  nodes each, on an EPYC 7763 with four logical processors, + is faster. "Rows" is the
+  new build made to do all the work with the bundled pair, whose rows are zero, so that
+  the tree is the same:
+
+  | | new build, rows skipped | new build, rows added and taken away |
+  |---|---|---|
+  | four processes at once, 12 rounds | +0.4 +/- 0.3% | **+0.2 +/- 0.2%** |
+  | one process, 12 rounds | -1.1 +/- 2.7% | +0.2 +/- 0.5% |
+
+  So the rows cost nothing that can be measured. On an Apple M2 under heavy load the
+  timings were too unsteady to say more; there the rows took 0.5 +/- 0.7% more
+  instructions. The network that NetInventor trained with the rows ran 2.4 +/- 0.2%
+  faster a node than its control without them (four at once, 10 rounds). Those two
+  search different trees, so that is no gain of the rows.
+- Verdict: open. Not trained at full size and not played. The deciding test is a last
+  stage of the network for many men with the rows, against its control with
+  `--no-rights`, on held-out rows first and then in games.
+- Limits: a row that does not know its rights gets a guess, wrong on 15% of the boards
+  with king and rook at home (MiddleMind). Files of games from before they were recorded
+  can be given them by replay (`datagen/rights`), rows shuffled from those not. Per
+  NetInventor's count about 60% of the lean is learned in the small form; it is not
+  known whether longer training takes the rest. Constants of the search that stand for a
+  lost right have to be fitted again once a network knows it.
+- Code: `exp/castle-rows`; `castling_rows` in `src/nnue_threats.rs`,
+  `Position::castling_lost`, `train/test_rights.py`.
 
 ### Four changes of target or rows in the clean small form, one seed each (2026-12-25)
 

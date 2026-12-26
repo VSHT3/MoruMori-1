@@ -81,9 +81,9 @@ finished networks they are zero, and those play node for node as before.
 - A row of training data says it in byte 26: bits 0 and 1 are the result, bit 2 (4)
   says that the rights are known, bits 4 to 7 are the rights in the engine's order
   (White towards h, White towards a, Black towards h, Black towards a). Files of
-  games have them in bits 4 to 7 of byte 27 since 2026-12-25; `train.py` moves
-  them. Where a row does not say, a king on e1 or e8 with a rook in the corner
-  counts as a right.
+  games made with the generator of `data/frc` (from v032 on) have them in bits 4
+  to 7 of byte 27; `train.py` moves them. Where a row does not say, a king on e1
+  or e8 with a rook in the corner counts as a right.
 - `train.py --no-rights` trains without the rows and sets them to zero: the control
   for a run on the same data.
 

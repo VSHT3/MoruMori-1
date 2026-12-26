@@ -55,7 +55,7 @@ final class EngineTests: XCTestCase {
     func testBench() throws {
         let last = try answer("bench", within: 120) { $0.hasSuffix(" nps") && !$0.hasPrefix("info") }
         print("BENCH \(last)")
-        XCTAssertTrue(last.hasPrefix("1176235 nodes "), last)
+        XCTAssertTrue(last.hasPrefix("1132896 nodes "), last)
     }
 
     /// A search ends when told to, and thinks in a phone's memory.

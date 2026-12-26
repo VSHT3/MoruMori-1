@@ -51,15 +51,46 @@ What the words in the results mean (more in `docs/testing.md`):
 
 ### 0.3.2 (2026-12-26)
 
-Six new rules in the search, 51 of its numbers tuned again, and a clock that is
-planned over the moves that will probably come: 0.3.1 ended its games with time left
-over. The network is the one of 0.3.1. The engine now also runs in a web page and
-inside an app and, so far only in emulators and virtual machines, on some very old
-computers. **It read 7.3 +/- 6.5 Elo above 0.3.1 at 60+0.6,** in a match that was
-played before a last mend. Against 16 other engines it reads about 3733 to 3785 on
-the scale of the CCRL Blitz list, depending on who they are. That is no proof of a
-gain over 0.3.1 against others (+5 +/- 11); the tables are below.
+Two networks instead of one, the first for up to 21 men on the board, the second for
+22 and more; six new rules in the search, 51 of its numbers tuned again, and a clock
+that is planned over the moves that will probably come: 0.3.1 ended its games with
+time left over. The engine now also runs in a web page and inside an app and, so far
+only in emulators and virtual machines, on some very old computers.
 
+**The finished version against 0.3.1 at 60+0.6: TODO(men-final).** The second network
+and a mend came last. Without them, so still with the one network of 0.3.1, this
+version read 7.3 +/- 6.5 Elo above 0.3.1. In that form it also met 16 other engines:
+about 3733 to 3785 on the scale of the CCRL Blitz list, depending on who they are.
+That was no proof of a gain over 0.3.1 against others (+5 +/- 11); the tables are
+below.
+
+- **Two networks, chosen by the number of men** (idea, networks and engine: Alexander's
+  side). A network has room for only so much, and the opening, the middle of the game
+  and the endgame compete for it. So the file now holds two, each of the size and form
+  of the one in 0.3.1: one is asked when 22 men or more are on the board, the other
+  when there are up to 21. Each position still pays for one evaluation.
+  - Both come from one training run on 7.31B positions of our own games
+    (`pp1024g8f`). Only its last stage, about an hour on one graphics card, was run
+    once for each: for the first with positions of 2 to 23 men, for the second with 20
+    to 32. So both know the border.
+  - Against their own parent, which had that last hour on all positions, node clock
+    10+0.1: **+12.2 +/- 4.8** (4,000 games, Ptnml [1, 326, 1213, 452, 8]). The parent
+    itself is level with the network of 0.3.1 (+1 +/- 5, 4,000 games).
+  - Against the network of 0.3.1, both sides with the search of this version, node
+    clock 10+0.1: **+10.8 +/- 4.9** (4,000 games, Ptnml [3, 336, 1202, 452, 7]).
+  - The same at 60+0.6 on the real clock, Hash 256, book v5: TODO(men).
+  - The price: the engine runs at 0.96 of its speed, because the processor's fast
+    memory has to serve two networks; that is counted in all three results. The
+    network file has 36.4 MB instead of 18.2, so every program is 18 MB larger, and
+    the engine needs about 20 MB more memory. The first model of the PSP has no room
+    for both (`consoles/README.md`).
+  - Others have like ideas. Triumviratus 8.0 chooses its input weights by the number
+    of men, 8.1 and 9.0 by material; Stockfish 16.1 to 18 choose a whole network by
+    the balance of material. The border, the form of the file and the way both
+    networks are kept ready near the border are ours.
+  - **All other matches of this version named below were played with one network, that
+    of 0.3.1:** the clock, the six rules, the mend, the tuned numbers, those against
+    0.3.1 (`ac69f7b`) and 0.2.9, the one with four threads and the 16 other engines.
 - **Clock:** 0.3.1 used 80% of its time in the games it drew against the five
   strongest of its opponents, they 93%. We think this is why: with few men on the
   board one move is soon clearly the best and a search ends early, so the time kept
@@ -184,18 +215,19 @@ gain over 0.3.1 against others (+5 +/- 11); the tables are below.
   fork). On the search of this version 941 searches gave the same lines with and
   without them, on ARM and with AVX2.
   - Before these steps this version looked at 4.7 +/- 0.2% more positions a second than
-    0.3.1, in the match against it.
-- Network: `pp1024g8es`, as in 0.3.1, trained on 7.17B positions of our own games.
-  SHA-256 9f4cb4a0adeda415e49b47befc9d7f0fb01f2170e037045cbdb14af90ef68d40.
-- Bench 1176235 (1170925 before the mend).
-- Against 0.3.1 on the clock: **+7.3 +/- 6.5 Elo** (451 wins, 409
-  losses, 1140 draws; 2000 games at 60+0.6, real clock, Hash 256, book
+    0.3.1, in the match against it. The two networks take about 4% again.
+- Networks: `pp1024g8f-few` and `pp1024g8f-many` in one file, trained on 7.31B positions
+  of our own games.
+  SHA-256 77e7b203b3fe54bcc50616070ed076cd44743a6ea188646ed5a218951af59907.
+- Bench 1132896 (1176235 with the network of 0.3.1, 1170925 also without the mend).
+- Against 0.3.1 on the clock: TODO(men-final).
+- The version before the mend and with one network against 0.3.1: **+7.3 +/- 6.5 Elo**
+  (451 wins, 409 losses, 1140 draws; 2000 games at 60+0.6, real clock, Hash 256, book
   v5, run 51854099725, fork), Ptnml [1, 157, 641, 201, 0], no time losses. All games
   that were planned are in; the bound of the test was not reached (LLR 2.01, asked
-  2.94). **Played by `ac69f7b`, without the mend** (`a63e2f6`). After the match came that
-  mend, which changes the search, the exact steps named under Speed (`7d88971`), which
-  find the same moves sooner, texts and the version number. The finished version as a
-  whole has not played 0.3.1.
+  2.94). **Played by `ac69f7b`.** After that match came the mend (`a63e2f6`) and the
+  second network, which both change what the engine plays, the exact steps named under
+  Speed (`7d88971`), which find the same moves sooner, texts and the version number.
   - **That is less than its parts.** In matches of their own the clock read +8.3,
     the six rules +5.2 and the tuned numbers +8.3: 21.8 if one adds them up, +/- 11.
     It is no surprise. Each part was taken because its own match looked good, and
@@ -210,10 +242,10 @@ gain over 0.3.1 against others (+5 +/- 11); the tables are below.
   draws; 400 games at 20+0.2, real clock, Hash 256, book v5, run 51864281694, fork),
   Ptnml [1, 33, 121, 45, 0], no time losses. Played by `ac69f7b`. The margin is wider than
   the gain: it fits the gain with one thread and does not prove one with four.
-- **Against other engines** (`ac69f7b`, so before the mend; in brackets their CCRL
-  Blitz and 40/15 ratings, as `scripts/gha_gauntlet.py` has them; GitHub's free
-  machines, real clock 60+0.6, Hash 64, one thread, our own openings, 2,744
-  games, no time losses on either side). The same three sets as for 0.3.1, because
+- **Against other engines** (`ac69f7b`, so before the mend and with one network; in
+  brackets their CCRL Blitz and 40/15 ratings, as `scripts/gha_gauntlet.py` has them;
+  GitHub's free machines, real clock 60+0.6, Hash 64, one thread, our own openings,
+  2,744 games, no time losses on either side). The same three sets as for 0.3.1, because
   the answer depends on the opponents. The first set had other openings than
   0.3.1 had, the other two the same:
 
@@ -267,8 +299,8 @@ gain over 0.3.1 against others (+5 +/- 11); the tables are below.
   10+0.1, Hash 8, 2,800 games) and was not taken.
 - **Not measured:** this version with more than four threads, in Chess960, at 40 moves
   in 15 minutes, in games longer than 60+0.6 and, without an increment, in any but
-  games of 20 seconds a side. With the mend it has played only the version
-  without it.
+  games of 20 seconds a side. With both networks it has not played other engines and
+  not with more than one thread.
 - What we learned:
   - Look at the clock of finished games. That a fifth of it was left over stood in
     the game records; our tests on single positions were too noisy to show it. The
@@ -280,6 +312,9 @@ gain over 0.3.1 against others (+5 +/- 11); the tables are below.
     the pruning (`hist_spare`, 4840) back to the share of moves it once left out; the
     tuning games pulled it the other way, to 6885, and the set with that value
     read +8.3 +/- 6.5.
+  - The two networks were dropped on 25 December without a match, by such a count:
+    near the border they differ twice as much as two ordinary networks do, and we
+    thought a search that meets both would suffer from it. The games do not mind.
   - Three parts that each read well alone came to less together. Only the match of
     the whole says what a version is worth.
   - Games did not show the fault of the pass: with it this version still read above

@@ -96,6 +96,9 @@ pub struct Network {
 
 impl Network {
     /// The part asked about a board with `men`.
+    /// (Like idea: Triumviratus 8.0 chooses its input weights by the number of
+    /// men, 8.1 and 9.0 by material; Stockfish 16.1 to 18 choose a whole network
+    /// by the balance of material.)
     #[inline(always)]
     fn part(men: u32) -> usize {
         // One after the other: the compiler leaves nothing of it for one part.

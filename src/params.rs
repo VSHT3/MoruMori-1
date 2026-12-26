@@ -358,6 +358,13 @@ params! {
     // A node at beta or above with nothing hanging: a ply less from this depth.
     calm_depth = 5, 2, 16, 0.5;
     calm_lead = 0, -100, 300, 4.0;
+    // Not trusted by itself where the side has one piece beside its pawns and
+    // at most this many moves that lose nothing: then a move must beat beta
+    // too, at this percentage of the depth.
+    nmp_few = 12, 0, 30, 1.0;
+    nmp_look = 75, 20, 100, 5.0;
+    // Off, no null-move cut is checked at all.
+    f_null_check = 1, 0, 1;
     // ProbCut: a capture that beats beta by this much at reduced depth.
     probcut_depth = 4, 1, 8, 0.5;
     // Plies its search is shallower than the node.
@@ -1287,12 +1294,6 @@ params! {
     // four nodes of a hundred for every 20 answers in a million nodes that it changes;
     // each rule below that takes a ply does so where it changes about half as many.
     //
-    // A null move that cuts at depth 14 and more is not confirmed by a search without
-    // one: of 250,000 that did 99.98% held, with one piece left as with five.
-    // (With one piece left it is confirmed all the same: a win by zugzwang stayed hidden
-    // for good without that.)
-    // (Like idea: Ethereal, Obsidian, Weiss, Koivisto, Clover.)
-    f_w4_no_confirm = 0, 0, 1;
     // The exchange is not asked of a quiet that goes to a square nothing attacks: it
     // holds in 99.7% of 28 million cases, two thirds of all quiets.
     // (Like idea: Caissa, Hobbes, Triumviratus.)
@@ -1376,9 +1377,6 @@ params! {
     // OLD RULE OFF: there late moves also get back a quarter of all they were spared.
     // 15 right, 5 wrong. Tree -8%. (`f_d3_worn_mark` takes a ply off instead.)
     f_y4_mark_share = 0, 0, 1;
-    // OLD RULE OFF: the null move is tried only where a cut is expected. Wherever the
-    // evaluation reaches beta: 30 right, 35 wrong. Tree -1%.
-    f_y4_pass_all = 0, 0, 1;
     // OLD RULE OFF: the histories of moves after moves have two tables, one after quiet
     // moves and one after captures. With one the tree is as large (+0.1%).
     f_y4_one_table = 0, 0, 1;

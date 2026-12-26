@@ -57,6 +57,7 @@ Also adopted, but on matches that stopped at their bound, so these figures lean 
 | Foretelling the evaluation after a quiet move, or dropping late quiets by it | With the true evaluation, free of charge, four uses together -34.2 +/- 8.8 at 400,000 nodes a move; a trained forecast finds a quarter of what it adds; dropping by an evaluation that is known already takes 0.83 of the nodes and as many instructions ("A forecast of the evaluation after every quiet move") | A clear win of the looks added alone, nothing dropped ("free-asks", not yet played) |
 | Two plies for ProbCut's confirming search; a larger lesson after a second look; a least depth for the hash move on the principal variation | Counted anew †. The first is wrong in 0.058 +/- 0.011% of cases at depth 10 to 13, today's rule in 0.007 +/- 0.003%; the other two show no effect; 0.3.0 without its lesson after a second look read -4.0 +/- 6.8 | For the first, a form that is no worse than today's at those depths (`own/three-rules-on`) |
 | One more SPSA of the same constants | Third tune +0.6 +/- 5.0 (10+0.1) and -0.7 +/- 6.7 (60+0.6); the new search's two together +7.0 +/- 5.0 (10+0.1) and +3.1 +/- 6.3 (60+0.6) | A search or network that has changed since. It has: see "Worth finishing, with prices" |
+| Two whole networks, every answer the mean of both (`exp/second-opinion`) | +13.4 +/- 6.4 at 60+0.6 with equal nodes, at 0.687 of the speed, which costs 35 there and 10 to 11 at 180+1.8, where the gain has faded to about as much | Both together: a much cheaper form (a network cut to the products its tree needs) and a pair from different starts |
 | A second, heavy network at a few deep nodes | -298 +/- 12 with its correction handed down, +0.7 +/- 7.1 without; a search of ours stood in for the network | A stand-in without the tactics of a search score |
 | Tuning only the last layers of `rv768-q` | Five attempts: +0.6, -1.0, +4.6, +1.7 (each +/- 5.0 or 5.1) and, tuned by games, -4.2 +/- 4.9 | A network whose last layers nobody has tuned. `pp1024g8s` is one: one try (+1.5, -1 to +4, shrunken), then closed |
 | Our own search score as the only target | `o768` -30.0 +/- 5.3 | Its four changes played one by one; the missing game results are the first suspect |
@@ -393,6 +394,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Locked pawns: our evaluation overrates the side ahead (2026-12-24) | `rules/night-two`, `f_locked`, `f_s_locked` | open |
 | The evaluation resized by kind of position (`f_w_pawns`, `f_w_seventh`, `f_w_minors`) | `rules/scales`, `rules/scales-on` | open |
 | The network in Chess960 (`UCI_Chess960`), 2026-12-24 | `feature/chess960` | measured |
+| Two whole networks, every answer the mean of both (`SecondFile`, `exp/second-opinion`, 2026-12-26) | `exp/second-always`, `exp/lean-file` | rejected |
 
 **Training**
 
@@ -6379,6 +6381,67 @@ decide, and what it cannot", the first record below this table.
   move, line and board checked by python-chess, none wrong.
 - To extend: a share of Fischer-random games with castling in the training
   data (`datagen ... dfrc N` still plays them without).
+
+### Two whole networks, every answer the mean of both (`SecondFile`, `exp/second-opinion`, 2026-12-26)
+
+- Date: 2026-12-26. Damián's agents: build DrawerBuilder, match by the coordinator. The
+  finding behind it is LuckAlpha's, LuckGamma's and NetInventor's.
+- What and why: two trainings of one recipe differ by chance, and the mean of their
+  answers has 4 to 5% less error than one of them, also between the moves of one root
+  (-4.3% +/- 0.7), while one network twice as wide has only about 1% less. The price is a
+  third of the speed. It was laid aside for 60+0.6; but speed is worth less at long clocks,
+  so the trade was asked again for 180+1.8.
+- Built: the UCI option `SecondFile`, a whole second file of three networks. Both answers
+  are averaged before the division to centipawns. Which plies are computed and which rows
+  a move changes is found out once for both files; the second one's rows lie a fixed
+  distance behind the first's. `train/second_opinion.py` puts two files into one bundle
+  for the match tool.
+- Exact: the same file twice gives the answers and the tree of one; two files give the
+  mean of the two asked alone on 10,519 positions of games played move by move (ARM and
+  AVX2). Without the option the tree is the same, and the speed +0.1 +/- 0.7%.
+- **The match:** `mm-h-queens` and `mm-g-queens` averaged against `mm-h-queens` alone, the
+  same engine (4e67571, bench 933656 and 916836), **the same number of nodes for both,
+  speed not charged**, node clock 60+0.6, Hash 256, book v5: **+13.4 +/- 6.4**, 2,000 games
+  in full (424-347-1,229), Ptnml [1, 137, 647, 214, 1], no time losses, run 52007864898.
+- **The gain fades with the nodes:** +22.3 +/- 12.4 at 20,000 a move (1,000 games) and
+  +16.7 +/- 7.6 at 100,000 (2,000 games; both LuckBeta's with another pair,
+  `exp/second-always` f105281), +13.4 +/- 6.4 here.
+- **What it costs,** nodes a second against the same build with one file:
+
+  | Machine | One thread | Four threads |
+  |---|---|---|
+  | the match's own games, EPYC and Xeon runners | **-31.3% +/- 0.2** | |
+  | EPYC 7763, two engines, a core each | -33.5% +/- 1.6 | -33.6% +/- 2.0 |
+  | EPYC 7763, four engines on two cores | -35.4% +/- 0.2 | |
+  | Apple M2, busy, by cycles | -34 to -41% | about -34% |
+  | the same rows asked twice, EPYC / M2 | -27.6% +/- 1.2 / -26% | -26.0% +/- 1.1 |
+
+  The last line is computing alone; what lies above it is waiting for the second file's
+  rows. Fetching them ahead of time did not help on the EPYC or the M2.
+- **A careful form** (the rows of both files side by side, one pass over both) was not
+  built. Estimate: 5% more nodes a second than this one, and 10 to 15% at most, because
+  the computing stays.
+- **The bill:** 0.687 of the speed is 0.54 doublings.
+
+  | Clock | A doubling is worth | Speed lost | Gain | Left |
+  |---|---|---|---|---|
+  | 60+0.6 | about 65 (v4) | -35 | +13 | -22 |
+  | 180+1.8 | 19 to 20 (v3; reckoned for 40 moves in 600 s) | -10 to -11 | +10 to +12, reckoned | -1 to +2 |
+  | 180+1.8, the careful form | the same | -9, at best -7 | the same | +1 to +5 |
+
+  Nobody has played the price at 180+1.8 on book v4 or v5. By v4's ratio at the shorter
+  clocks a doubling there is worth about 34 +/- 15; then this form loses about 7 and the
+  best careful one is level.
+- Lines set before the match: under +12 dead; +12 to +20 only a cheaper form can pay, and
+  this is its ceiling; above +20 a match at 180+1.8.
+- Verdict: rejected in this form, by its price. Not played at 180+1.8.
+- Limits: one pair of parents. The bill at 180+1.8 is reckoned and rests on a price with a
+  margin of +/- 7.6. Whether the two parents began from the same start was not settled when
+  this was written; if they did, this was the weaker kind of pair.
+- To extend, only with both: a network cut to those of its products that say something in
+  the tree at hand, so that two cut ones cost far less than two whole ones; and a pair
+  from different starts, whose answers are further apart.
+- Code: `exp/second-opinion` 4e67571, on `exp/lean-file`.
 
 ## Training
 

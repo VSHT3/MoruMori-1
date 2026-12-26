@@ -326,17 +326,12 @@ fn fill(net: &mut Part, body: &[u8], qb: i32) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-unsafe extern "C" {
-    fn madvise(addr: *mut core::ffi::c_void, len: usize, advice: i32) -> i32;
-}
-
 /// The memory a network is kept in. On Linux it is aligned to 2 MiB and marked
 /// for transparent huge pages, so that the input weights, read at random
 /// rows, cost far fewer page-table misses.
 fn room() -> std::alloc::Layout {
     let layout = std::alloc::Layout::new::<Network>();
-    if cfg!(target_os = "linux") { layout.align_to(2 << 20).unwrap().pad_to_align() } else { layout }
+    if cfg!(target_os = "linux") { layout.align_to(crate::tt::HUGE).unwrap().pad_to_align() } else { layout }
 }
 
 /// Memory for a network, or null if the system has no room for one.
@@ -344,10 +339,9 @@ fn place() -> *mut Network {
     // SAFETY: the layout is not empty.
     unsafe {
         let p = std::alloc::alloc(room());
-        // MADV_HUGEPAGE before the first touch; a refusal only costs the speed-up.
         #[cfg(target_os = "linux")]
         if !p.is_null() {
-            madvise(p.cast(), room().size(), 14);
+            crate::tt::mark_huge(p, room().size());
         }
         p.cast()
     }

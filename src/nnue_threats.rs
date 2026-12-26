@@ -47,6 +47,20 @@ macro_rules! count {
     };
 }
 
+const P1: usize = 0;
+const P2: usize = 0;
+const R: usize = 0;
+const FAR: bool = true;
+const B: usize = 0;
+const Q: usize = 0;
+#[inline(always)]
+fn ask_line(p: *const i8) {
+    if !FAR { return crate::tt::prefetch(p); }
+    #[cfg(target_arch = "x86_64")]
+    unsafe { core::arch::x86_64::_mm_prefetch::<2>(p) }
+    #[cfg(target_arch = "aarch64")]
+    unsafe { core::arch::asm!("prfm pldl2keep, [{0:x}]", in(reg) p, options(nostack, readonly, preserves_flags)) }
+}
 /// The threat bookkeeping of one ply.
 #[derive(Clone, Copy)]
 pub(super) struct Ply {
@@ -357,6 +371,7 @@ fn differences(
         // Both rows without asking which there is: an empty square's is
         // overwritten by the next.
         let (was, now) = (was[sq], now[sq]);
+        if B > 0 { if was != NO_PIECE { for l in 0..B { ask_line(w(was, sq).wrapping_add(64 * l)); } } if now != NO_PIECE { for l in 0..B { ask_line(w(now, sq).wrapping_add(64 * l)); } } }
         sub[ns].write(w(was, sq));
         ns += (was != NO_PIECE) as usize;
         add[na].write(w(now, sq));
@@ -485,6 +500,21 @@ impl Accumulators {
                 e.th.boards = [prev.board, after];
             }
         }
+        if R > 0 {
+            if let Some(net) = unsafe { self.cache_net.as_ref() } {
+                let part = Network::part(prev.occ().count_ones() + e.n_add as u32 - e.n_sub as u32);
+                for persp in [WHITE, BLACK] {
+                    let v = view(persp, e.th.ksq[persp] as usize);
+                    let ask = |(piece, sq): (u8, u8)| {
+                        let r = row(&net.parts[part], feature(persp, v, piece as usize, sq as usize)).as_ptr();
+                        for l in 0..R { ask_line(r.wrapping_add(64 * l)); }
+                    };
+                    ask(e.add[0]);
+                    ask(e.sub[0]);
+                    if e.n_sub == 2 { ask(e.sub[1]); }
+                }
+            }
+        }
         if PARTS > 1 && e.n_sub > e.n_add {
             let men = prev.occ().count_ones();
             e.hand = Network::part(men) != Network::part(men - 1);
@@ -516,8 +546,19 @@ impl Accumulators {
         let cache = &mut cache[*part * 4 * INPUT_BUCKETS..];
         let (before, after) = stack.split_at_mut(ply);
         let (before, e) = (&before[ply - 1], &mut after[0]);
-        e.th.find_changes();
         let views = persps.map(|p| view(p, e.th.ksq[p] as usize));
+        if P1 > 0 {
+            for k in 0..N {
+                let ask = |(piece, sq): (u8, u8)| {
+                    let r = row(net, feature(persps[k], views[k], piece as usize, sq as usize)).as_ptr();
+                    for l in 0..P1 { ask_line(r.wrapping_add(64 * l)); }
+                };
+                ask(e.add[0]);
+                ask(e.sub[0]);
+                if e.n_sub == 2 { ask(e.sub[1]); }
+            }
+        }
+        e.th.find_changes();
         // Lists of rows to add and to take away, and their lengths, which
         // stay in registers.
         const { assert!(N <= 2) };
@@ -554,6 +595,18 @@ impl Accumulators {
                 ns[k] += (plus ^ 1) & keep as usize;
             }
         }
+        if P2 > 0 {
+            for k in 2 - P2..N {
+                for (l, n) in [(&adds[k], na[k]), (&subs[k], ns[k])] {
+                    for r in &l[..n] {
+                        let r = unsafe { r.assume_init() };
+                        ask_line(r);
+                        ask_line(r.wrapping_add(64));
+                        ask_line(r.wrapping_add(128));
+                    }
+                }
+            }
+        }
         // Pawn-pair rows join the threat rows: same width, same kernels.
         #[cfg(pawn_pairs)]
         e.th.pawns.changes(|c| {
@@ -561,7 +614,8 @@ impl Accumulators {
             for k in 0..N {
                 let r = pair_row(net, pawn_pairs::index(persps[k], views[k].flip, c));
                 #[cfg(not(avx512))]
-                sparse::prefetch_row(r);
+                if Q == 0 { sparse::prefetch_row(r); }
+                for l in 0..Q { ask_line(r.wrapping_add(64 * l)); }
                 adds[k][na[k]].write(r);
                 subs[k][ns[k]].write(r);
                 na[k] += plus;

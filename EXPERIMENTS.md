@@ -193,7 +193,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Kept results against new searches of the same node | `exp/long-think-count` | measured |
 | What moves with the length of a search, and whether it hurts (2026-12-25) | `exp/long-drift-count`, `exp/fresh-tables`, `f_fresh` | measured |
 | Constants that were set to keep something, and whether they still do (2026-12-25) |  | measured |
-| A null-move cut checked only where a squeeze is possible (`rules/null-own`) | `rules/null-own-terms`, `rules/null-own-w`, `f_null_check` | open |
+| A null-move cut checked only where a squeeze is possible (`rules/null-own`) | `rules/null-own-032`, `speed/four`, `rules/null-own-w`, `rules/null-own-terms`, `f_null_check` | adopted |
 | A null-move cut that confirmed itself (`fix/pass-confirms-itself`) | `rules/null-own`, `speed/four`, `fix/hash-honest`, `rules/null-own-032` | adopted |
 | The first candidate for 0.3.1 as a whole (2026-12-23) |  | inconclusive |
 | The finished 0.3.1 against 0.3.0 (2026-12-25) |  | adopted |
@@ -1072,14 +1072,52 @@ marked *uncertain*.
   the rule errs in 18 of 216 verdicts, no check in 81, today's in 69; limits of 15
   and 20 were no better. Right and wrong come from our own deeper search. The Mac
   was loaded, so speed was not measured.
-- What decides, and has not been played yet: a match of the rule against the check
-  it replaces, on the search of 0.3.1 (`rules/null-own-terms` `7f593b7` against
-  `8725d83`, bench 1369863 against 1368262), node clock 60+0.6, 2,000 games, bounds
-  -10 to 0. If it passes, the same for no check (`f_null_check` 0, tune build
-  only) against the rule; the switch goes with the answer.
-- Verdict: open.
+- On the candidate for 0.3.2 (`ac69f7b`, 2026-12-26), branch `rules/null-own-032`:
+  there the table is told of a null-move cut half the way up to the node's own depth
+  (`null_told` 64). Such an entry of an earlier iteration answers the check from
+  depth 14 on, which searches at the reduced depth, and so voids it:
+
+  | | wrong of 1,314 | still wrong at depth 20, of 73 | of 216, the 12 without a limit | nodes to depth 11 | bench |
+  |---|---|---|---|---|---|
+  | `ac69f7b` | 779 | 37 | 97 | 0 | 1170925 |
+  | `ac69f7b`, `null_told` near 0 | 670 | 12 | 84 | | |
+  | this rule | **292** | 6 | 36 | +2.0 +/- 0.8% | 1138798 |
+  | this rule, `null_told` near 0 | 296 | | 36 | | |
+  | no check | 779 | 36 | 97 | +0.02 +/- 0.02% | 1109461 |
+
+  In a possible squeeze the pass is not told to the table, so `null_told` acts
+  everywhere else and the two do not meet. The numbers hold: a limit of 9 moves
+  402 wrong, 15 and 20 moves 300; a look at 60% of the depth 356, at 90% 275, at
+  100% 241 (about 10 is chance). `8/8/p1p5/1p5p/1P5p/8/PPP2K1p/4R1rk w`: the mate is
+  found after 916,215 nodes, 1,337,517 on `ac69f7b`, not within 6,000,000 without a
+  check; with `null_told` at eight values from 52 to 76 after 123,000 to 916,000
+  (median 489,000), on `ac69f7b` 872,000 to 1,783,000 (1,275,000). 57 puzzles: 57
+  solved within 300,000 nodes, 56 on `ac69f7b`, in 0.88 [0.76, 1.04] times the nodes;
+  84 positions some plies earlier: 83 and 83, 1.03 [0.85, 1.24] times.
+  Left alone: the ply that `calm_depth` takes off, also after a refused pass. Without
+  it 280 wrong, the same nodes, the mate sooner (median 60,000), 55 of 57 puzzles.
+- **Its match,** against the check it replaces with that check's mend in
+  (`rules/null-own-032` `5d3a299` against `a63e2f6`, bench 1138798 against 1176235), node
+  clock 60+0.6, Hash 256, book v5, run 51873027574 in the fork
+  `damiankovac0-pixel/MoruMori-1`: **+1.0 +/- 6.6**, 2,000 games as planned, 412 wins, 406
+  losses, 1,182 draws, Ptnml [1, 181, 629, 189, 0], LLR 1.23 of [-10, 0], so no bound was
+  reached, no time losses, at 0.993 +/- 0.001 of the speed. The rule set before it: in, if
+  it is not worse. The match shows no gain in strength.
+- Why it goes in: form and numbers are our own, and in zugzwang it errs in 292 of 1,314
+  verdicts, where the mended check of 0.3.2 errs in 643.
+- With the six exact steps of `speed/four` in as well (`next/0.3.3`) the bench is the same,
+  1138798.
+- Verdict: adopted for the version after 0.3.2. The old check, its mend and `nmp_min_ply` are gone.
+- To extend: no check at all (`f_null_check` 0, tune build only) against the rule, at the same
+  clock and bounds; the switch goes with the answer.
 - Code: `rules/null-own` (`39fc339`) on main, `rules/null-own-w` (`3d1c419`) on
-  `next/0.3.1-w`, `rules/null-own-terms` on `next/0.3.1-w-terms`.
+  `next/0.3.1-w`, `rules/null-own-terms` on `next/0.3.1-w-terms`,
+  `rules/null-own-032` (`5d3a299`) on `ac69f7b`, merged into `next/0.3.3`. Tests:
+  `passing_does_not_save_a_squeezed_side`, `a_pass_in_a_squeeze_leaves_no_score`,
+  `a_stop_leaves_no_trace_of_a_second_look`, and `a_pass_does_not_confirm_itself` from the
+  mend. That one also put a pass's bound into the table by hand and asked that the check refuse
+  it. The rule does not promise that: it believes the table and keeps the pass out of it. So the
+  test now asks, from depth 5 on instead of 15, that the table never says beta is beaten.
 
 ### A null-move cut that confirmed itself (`fix/pass-confirms-itself`)
 
@@ -1123,12 +1161,13 @@ marked *uncertain*.
   upper bounds of the other side's nodes, and those are still believed. Of the check's confirmations 8.8% are
   wrong in the 73 squeezes by a search four plies deeper with an empty table, 0.6% in the bench positions, and
   it says no only once in 2,000 to 3,000 times. `fix/hash-honest` gives the confirming search entries of its
-  own; its match is not finished and it is not in 0.3.2.
+  own; its match is not finished and it is not in 0.3.2. After 0.3.2 the check itself is replaced (the record
+  above), and that step falls away with it.
 - Verdict: adopted for 0.3.2. A repair at no cost in nodes.
 - Code: `fix/pass-confirms-itself` on `ac69f7b`; the test is
   `a_pass_does_not_confirm_itself`.
-- To extend: `rules/null-own-032` replaces this check and errs in 292 of 1,314. If
-  it is adopted, this mend goes with the check.
+- Since then `rules/null-own-032` has replaced this check after 0.3.2; it errs in 292 of
+  1,314, and this mend went with the check.
 
 ### The first candidate for 0.3.1 as a whole (2026-12-23)
 

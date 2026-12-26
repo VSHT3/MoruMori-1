@@ -29,7 +29,7 @@ NETWORK = ROOT / 'nets' / f'{NAME}.nnue'
 # Size of the network file, and the node count of `bench 13` (the `Bench:` line
 # of the commit being released): every package is checked against both.
 NETWORK_BYTES = 18203744
-BENCH = 1176235
+BENCH = 1138798
 
 # Name, compiler flags, processors, and the number of runners that try the
 # build (which processor a runner has is chance); with 0 it gets no file of its

@@ -42,23 +42,29 @@ def digits(without, queens):
     return [[row[max(men - 2, 0) // 2] for men in range(MEN)] for row in rows]
 
 
-# name: (king buckets, output layers), chosen by counts of what games and
-# searches ask and by how far the boards of one set pull it apart
-# (EXPERIMENTS.md, "Output layers of their own for the two networks"). A
+def by_men(*least):
+    """The same output layers with and without a queen: the least men of each set."""
+    return [[sum(men >= a for a in least[1:]) for men in range(MEN)]] * 2
+
+
+# name: (king buckets, output layers), chosen by what games and searches ask and
+# by what a cut wins on held-out games: a little below ten men, nothing above
+# (EXPERIMENTS.md, "Output layers of their own for the networks of a file"). A
 # network that is asked about few or many men only answers for the others, whose
 # rows it may learn too, with the nearest layers.
 MAPS = {
-    # men:            2 4  6 8  10 12  14 16  18 20 | 22 24 26 28 30 32
-    "few": (KING_8, digits("00 12 33 55 67 777777",
-                           "00 12 44 55 67 777777")),
+    "few": (KING_8, by_men(2, 5, 6, 7, 8, 10, 14, 18)),
+    # men:                   2 4  6 8  10 12  14 16  18 20  22 24 26 28 30 32
     "many": (KING_8, digits("00 00 00 00 00 003367",
                             "11 11 11 11 11 124567")),
-    # The two halves of `few` where queens choose the network.
-    "few-with": (KING_8, digits(*["00 11 23 45 67 777777"] * 2)),
-    "few-without": (KING_8, digits(*["00 12 34 56 77 777777"] * 2)),
+    # Where queens choose the network: `few` with a queen on the board and
+    # without, and of those without the boards that have no rook either.
+    "few-with": (KING_8, by_men(2, 5, 6, 8, 10, 12, 14, 18)),
+    "few-without": (KING_8, by_men(2, 5, 6, 7, 8, 10, 14, 18)),
+    "few-bare": (KING_8, by_men(2, 4, 5, 6, 7, 10, 14, 18)),
 }
 # What each is asked about, where no file says it: least men, most men, number in `KINDS`.
-ASKED = {"few": (2, 21, 0), "many": (22, 32, 0), "few-with": (2, 21, 1), "few-without": (2, 21, 2)}
+ASKED = {"few": (2, 21, 0), "many": (22, 32, 0), "few-with": (2, 21, 1), "few-without": (2, 21, 2), "few-bare": (2, 21, 3)}
 
 
 def describe(heads):

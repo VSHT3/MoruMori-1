@@ -462,7 +462,7 @@ One line for each `###` heading and each table row without a heading, in the ord
 | Hindsight teachers (2026-12-22) |  | rejected |
 | The weights of sibling last stages averaged (2026-12-23) |  | open |
 | Two networks by number of men, one last stage each (2026-12-25) | `exp/two-nets`, `net/next`, `--piece-mix` | adopted |
-| Output layers of their own for the two networks (2026-12-26) | `train/own_drawers.py`, `src/answers.rs` | open: not trained yet |
+| Output layers of their own for the networks of a file (2026-12-26) | `train/own_drawers.py`, `src/answers.rs` | open: not trained yet |
 | Four changes of target or rows in the clean small form, one seed each (2026-12-25) | `exp/train-ideas`, `--inside`, `--fate` | adopted |
 | Rows dealt out at random, newer games, and the inputs at half the rate: `pp1024g8ds` and `pp1024g8es` (2026-12-25) |  | adopted |
 
@@ -6097,7 +6097,7 @@ Recipe, loss, schedule.
 | Peak rate 2e-3 for the inputs and 1.6e-3 for the layers after them (`--lr 2e-3 --lr-head 0.8`), and the network `pp1024g8es` | 1.2B rows, three passes: the later layers at 0.4 of 4e-3 **+13.9 +/- 10.3** and +3.4 +/- 5.1 (two seeds), half the rate everywhere **+8.4 +/- 6.9**, both together (`res-h7sum`) **+8.9 +/- 6.5**; full size: `pp1024g8es` **+14.7 +/- 5.0** over `pp1024g8s`, node clock 10+0.1 (4,000 games) | adopted: the network of 0.3.1 |
 | Four changes of target or rows in the clean small form, one seed each (2026-12-25) | against `res-h7sum`, node clock 10+0.1: a third of the rows from 0.3.0's games (`res-h7new`) **+13.3 +/- 9.7** (1,075 games, H1); loss scale 200 with late results (`res-h7pack`) -2.3 +/- 8.2 (1,395 games, H0); half the target from a council of the net's equals (`res-h7eqhalf`) **-12.1 +/- 5.0** (4,000 games); which men will be captured, asked while training (`res-h7fate`) **-95.2 +/- 11.4** (959 games, H0) | new rows adopted for the next full run; the other three rejected |
 | Two networks by number of men, one last stage each (`pp1024g8f-many`, `pp1024g8f-few`, 2026-12-25) | as one engine over `pp1024g8f`: **+12.2 +/- 4.8**, node clock 10+0.1, 4% of speed charged (4,000 games). Static error against our look-ahead scores, 2.91M rows no net had seen: **-2.9% +/- 0.3** with 22 to 32 men, **-1.0% +/- 0.2** with 2 to 21, the line was 1.5% on both; an ordinary net of equal strength reads -1.5% and -0.7%. Where the two change over, they differ twice as much as two ordinary stages, which does no visible harm. Over `pp1024g8es` in the search of 0.3.2: **+10.8 +/- 4.9**, node clock 10+0.1 (4,000 games), and at 60+0.6, real clock, **+22.1 +/- 6.7** (2,000 games) | adopted: the networks of 0.3.2; first rejected at its gate without a match, then won on the clock |
-| Output layers of their own for the two networks (2026-12-26) | eight sets at work in each half instead of five and three, as copies: bench 1111045 and 200,000 evaluations unchanged, speed +0.2 +/- 1.1% | open: a last stage with them and one without decide |
+| Output layers of their own for the networks of a file (2026-12-26) | eight sets at work in each network instead of three to five, as copies: bench 1111045 and 200,000 evaluations unchanged. On held-out rows only 5 men alone (+0.6% of the error there) and 6 alone (+0.4%) win. A third network costs 2.4 +/- 0.3% of speed on x86, a fourth 2.7% more | open: goes into stages that are trained anyway |
 | **1,024 wide with every unit alive** (`--revive 3`), base recipe of 0.2.9 and the last stage of `rv768-q` (`n1024`) | +4.8 +/- 5.0 against `rv768-q` in main, node clock 10+0.1 (4,000 games); **+9.6 +/- 6.3**, node clock 60+0.6, Hash 256 (2,000 games, H1), Ptnml [0, 144, 658, 197, 1], both without the wider tiles | adopted: main's network |
 | Pawn pairs as inputs (`net/next`), 768 wide, from scratch on 1.2B rows (`res-h7`) | +10.7 +/- 7.4 over the same run without them (`res-h5`), their cost charged, node clock 10+0.1 (1,820 games, stopped early at H1: about +9 without the lean). The set is Pawnocchio's idea, as Stockfish and others use it; the numbering is ours. | promising; a second seed is training, and the next large net has them |
 | **1,024 wide with pawn pairs, on all our clean games** (`pp1024g8s`, `net/next` `31280db`): one network from scratch, seven passes over 6.72B positions (the files hold 7.75B records; the rest are captures and rows held out) and a last stage of one pass, output size per piece-count group matched to `n1024` (`docs/threats-v2.md`, "Pawn pairs") | **+16.5 +/- 5.0** over `n1024`, the network of 0.3.0, node clock 10+0.1, each at its own rate (4,000 games in full, Ptnml [8, 318, 1156, 512, 6]); **+15.7 +/- 6.7** at 60+0.6 (2,000 games, Ptnml [0, 148, 616, 234, 2], run 51401217591); 0.93 of its nodes a second in the search of 0.3.1 (bench, one efficiency core, 7 runs in turns) | superseded: 0.3.1 has `pp1024g8es` (next row) |
@@ -7880,7 +7880,7 @@ Recipe, loss, schedule.
 - Code: `--piece-mix` of `train/train.py` on `net/next`, for prepared rows; both nets
   and the readings are kept.
 
-### Output layers of their own for the two networks (2026-12-26)
+### Output layers of their own for the networks of a file (2026-12-26)
 
 - Date: 2026-12-26. Idea and count of the unused layers: Damián's coordinator agent.
   Maps, converter and proofs: DrawerBuilder. The form of the tables in the file:
@@ -7890,56 +7890,90 @@ Recipe, loss, schedule.
   them, `few` five. With a map of its own each puts all eight to work, in a file of
   the same size at the same speed. Every new set starts as a copy of the one its
   boards asked before, so the network says exactly what it said. One last stage of
-  training then lets the copies grow apart.
-- What was counted: the rows of our self-play (22 million), and the evaluations
-  that searches ask for (42.5 million from 500 roots at 200,000 nodes, 35.0 million
-  from 40 roots at 2,000,000). The two differ much. Of the rows of `many` 35% have
-  30 men or more, of its evaluations in searches 13%. Searches also ask far more
-  often with a queen on the board. The shares below are the mean of both.
+  training then lets the copies grow apart. The same for the halves of `few` where
+  queens and rooks choose the network.
+- What was counted: 42 million rows of our self-play, and the evaluations that
+  searches ask for (83 million from 996 roots at 200,000 nodes, 71 million from 78
+  roots at 2,000,000). The shares below are the mean of rows and searches.
 
-  | `few` | men | share | | `many` | men | share |
-  |---|---|---|---|---|---|---|
-  | 0 | 2-5 | 6.1% | | 0 | 22-25 without a queen | 8.3% |
-  | 1 | 6-7 | 10.1% | | 1 | 22-23 with | 15.2% |
-  | 2 | 8-9 | 12.1% | | 2 | 24-25 with | 16.9% |
-  | 3 | 10-13 without a queen | 19.6% | | 3 | 26-29 without | 2.0% |
-  | 4 | 10-13 with | 5.3% | | 4 | 26-27 with | 17.0% |
-  | 5 | 14-17 | 24.1% | | 5 | 28-29 with | 16.8% |
-  | 6 | 18-19 | 10.7% | | 6 | 30-31 | 15.0% |
-  | 7 | 20-21 | 12.0% | | 7 | 32 | 8.7% |
+  | Map | sets by men, with their share in % |
+  |---|---|
+  | `few` | 2-4 (2), 5 (4), 6 (5), 7 (5), 8-9 (12), 10-13 (23), 14-17 (23), 18-21 (25) |
+  | `few-with` a queen | 2-4 (1), 5 (3), 6-7 (4), 8-9 (5), 10-11 (6), 12-13 (8), 14-17 (26), 18-21 (47) |
+  | `few-without` a queen | 2-4 (3), 5 (4), 6 (6), 7 (7), 8-9 (15), 10-13 (28), 14-17 (22), 18-21 (15) |
+  | `few-bare`, no queen and no rook | 2-3 (1), 4 (6), 5 (8), 6 (10), 7-9 (32), 10-13 (32), 14-17 (9), 18-21 (1) |
+  | `many` | without a queen 22-25 (7), 26-29 (2); with 22-23 (15), 24-25 (17), 26-27 (17), 28-29 (17); 30-31 (15), 32 (9) |
 
-  Before, `few` had 6.1, 22.2, 24.8, 24.1 and 22.8% on five sets, `many` 40.5, 35.8
-  and 23.7% on three. As a number of evenly used sets: 4.5 -> 6.5 and 2.9 -> 6.8.
-- How the cuts were chosen: a set is worth cutting where its two halves pull the
-  weights in different directions. Measured on 1.2 million rows as the distance of
-  the two mean gradients of the output layers over what chance gives. The strongest
-  cuts: queens or none at 10 to 13 men (19, by men there only 5), 32 men against 30
-  and 31 (16.5), 6 and 7 against 8 and 9 men (15.7). At 14 to 17 men it is weak
-  either way (4.3), so that set stays whole. The measure ranks cuts. It does not
-  tell their worth in Elo.
-- King buckets: unchanged. `few` uses all eight. `many` hardly uses one (the king on
-  its fifth rank or higher, 0.01 to 0.02% of its views), and the only use for it, c2
-  apart from d2, would not start as the same network. So the rebuilds stay as they
-  were: a thousand moves of our games change the bucket 106.8 times in `few` and
-  50.1 times in `many`, and the side of the board 24.7 and 10.9 times.
-- Proof that nothing changes before training: the converted file gives bench 1111045
-  as before, and the same evaluation on 200,000 positions. After a last stage of 50
-  steps on a processor the engine gives the trainer's integers on 200 positions, for
-  each half, and on 300 after both are joined.
-- Speed: CPU time of `bench` against f9c007d, builds by turns on an Apple M2 under
-  load: +0.2 +/- 1.1% for the new build with the old file, +0.2 +/- 1.1% with the
-  converted one (36 rounds). More networks do cost. With the same tree, a file of
-  three (by queens) reads -3.9 +/- 1.3% (24 rounds), one of four (by queens and
-  rooks) -7.1 +/- 1.0% (36 rounds). Not measured on x86.
-- The same tables let queens and rooks choose the network (`docs/netformat.md`, "Who
-  answers"). The pair parted into three files by queens, and into four by queens and
-  rooks, plays the same tree, 1111045.
-- Verdict: open. No network with these maps is trained yet, and no game played.
-  What decides: both halves of the next network, trained with the same rows, steps
-  and seed once with and once without the maps, node clock 10+0.1.
-- Limits: the counts come from the search of 0.3.2 and its networks. Two sets of
-  `few` hold under 7% of what is asked, one of `many` 2%; they may learn slowly in a
-  short stage.
+- **What a cut is worth, on held-out games:** one of the parent's sets, its first
+  layer too, trained once for all its boards and once for each part of them (500,000
+  rows, 1,500 steps for the whole), against the search score. In % of the error on the
+  boards of that set, +/- two standard errors of the held-out rows, one seed. A part
+  that gets as many steps as the whole sees each row more often, which favours the
+  cut. The right-hand column gives each part steps by its rows, as a real stage does:
+
+  | Men | cut | as many steps for each part | steps by rows |
+  |---|---|---|---|
+  | 2-5 | 5 alone | +1.93 +/- 0.32 | **+0.64 +/- 0.29** |
+  | 2-5 | by queens | +0.76 +/- 0.32 | -0.69 +/- 0.29 |
+  | 6-9 | 6 alone | +0.66 +/- 0.30 | **+0.44 +/- 0.28** |
+  | 6-9 | 6, 7 and 8-9 | +0.56 +/- 0.34 | +0.03 +/- 0.30 |
+  | 6-9 | in halves | +0.52 +/- 0.31 | -0.01 +/- 0.29 |
+  | 6-9 | by queens | +0.09 +/- 0.32 | -0.16 +/- 0.26 |
+  | 10-13 | in halves; by queens | -0.13 +/- 0.27; -0.34 +/- 0.27 | not run |
+  | 14-17 | in halves; by queens | -0.27 +/- 0.22; -0.10 +/- 0.22 | not run |
+  | 18-21 | in halves; by queens | -0.24 +/- 0.22; -0.22 +/- 0.21 | not run |
+  | 22-25 | in halves; by queens | -0.30 +/- 0.20; -0.04 +/- 0.17 | not run |
+  | 26-29 | in halves; by queens | -0.09 +/- 0.20; -0.10 +/- 0.17 | not run |
+  | 30-32 | 32 alone; by queens | -0.09 +/- 0.20; -0.02 +/- 0.17 | not run |
+
+  **Only 5 men alone and 6 men alone win in both, and little.** From ten men on no cut
+  wins even with the steps in its favour. Every map has a set or more to spare, and
+  those went to cuts that win nothing here (7 against 8-9 men in `few`): they cost a
+  little in so short a training, and should not in a stage of 100,000 steps or more.
+- An upper bound for whole maps, from the same test with the first layer fixed and as
+  many steps for each part: the cuts below ten men together 0.35% of the error for
+  `few`, 0.6% for `few-without`, 0.9% for `few-bare`, 0.1% for `few-with`. For
+  `many` nothing was found.
+- What was wrong before: the first maps of this day cut where the mean gradients of
+  two parts disagreed most (queens at 10 to 13 men, 32 against 30 and 31). On
+  held-out rows just these cuts win nothing. The maps of `few` and its halves were
+  chosen anew. That of `many` stayed, for want of a better one.
+- King buckets: unchanged. Every half uses all eight, or the free one has no use that
+  starts as the same network. So the rebuilds stay as they were. A thousand moves of
+  our games change the bucket 106.8 times in `few` and 50.1 times in `many`, and the
+  side of the board 24.7 and 10.9 times.
+- Proof that nothing changes before training: the pair with `few many`, and the pair
+  parted into four with `few-with few-without few-bare many`, give bench 1111045 and
+  the same evaluation on 200,000 positions. After last stages of 50 steps on a
+  processor, one for each of the four, the engine gives the trainer's integers on 200
+  positions each, and on 300 after they are joined.
+- Speed of the maps: CPU time of `bench` against f9c007d by turns, +0.2 +/- 1.1% on an
+  Apple M2 under load, measured with the first maps of the day. The table is read the
+  same way whatever stands in it.
+- **Speed of more networks:** the pair parted into three (queens) and four (queens and
+  rooks), so that all play the same tree. CPU time against the pair of f9c007d by
+  turns, on an EPYC 7763 with four logical processors:
+
+  | | new build, two networks | three | four |
+  |---|---|---|---|
+  | 60 roots of our games, 100,000 nodes each, four processes at once | +0.3 +/- 0.3% | **-2.4 +/- 0.3%** | **-5.1 +/- 0.5%** |
+  | the same, one process | -0.3 +/- 0.9% | -3.1 +/- 0.3% | -5.2 +/- 0.7% |
+  | `bench`, one process | +0.0 +/- 1.1% | -5.9 +/- 1.2% | -12.5 +/- 0.9% |
+
+  `bench` crosses the borders far more often than games do and should not be used for
+  this. Part of the price is work: 1.9% and 3.5% more instructions on the M2 for the
+  same roots. Other values for how far above a border the accumulators are looked for
+  and rebuilt (`SEEK`, `BUILD`) save at most 0.7% of the instructions.
+- By the price of speed on book v4 (half speed 114.8 Elo at 10+0.1, about 65 at 60+0.6)
+  the third network has to win about 4 Elo at equal nodes, and the fourth about 4.5
+  more, before they are worth anything at 10+0.1; about 2.5 each at 60+0.6.
+- Verdict: open. No network with these maps is trained yet, and no game played. The
+  gain to expect is too small for a match of its own: the maps go into stages that
+  are trained anyway, and the held-out error of the stage decides.
+- Limits: the maps were chosen on the same held-out rows that the table shows, so the
+  gains read a little high. The counts and tests come from the search of 0.3.2 and
+  the opened weights of `pp1024g8g`, with inputs that stay as they are. A last stage
+  moves those too.
 - Code: `src/answers.rs`, `train/own_drawers.py` (the maps are `MAPS`), `train/join_nets.py`.
 
 ### Four changes of target or rows in the clean small form, one seed each (2026-12-25)

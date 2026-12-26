@@ -3202,6 +3202,7 @@ impl Worker {
             }
             result.score = score;
             result.depth = depth;
+            long::finished(self.nodes);
             // The first iterations know less than the search before did.
             if depth >= plan_from() {
                 self.plan = [[0; 64]; 2];

@@ -85,7 +85,7 @@ pub fn ask(kind: usize, depth: i32, nodes: u64, share: f64, work: i32) -> bool {
     }
     let b = band(depth);
     // Drawn the oftener the more nodes the case took the last time.
-    let weight = (0.7 * if work > 0 { work as f64 } else { (0.5 * depth as f64).min(8.0) }).exp2();
+    let weight = (0.85 * if work > 0 { work as f64 } else { (0.5 * depth as f64).min(8.0) }).exp2();
     s.seen[kind][b] += weight;
     if nodes < s.from || nodes >= s.to {
         return false;
@@ -173,7 +173,8 @@ fn warm(e: &mut Engine, line: &str, nodes: u64) {
     let (fen, moves) = line.split_once('|').unwrap_or((line, ""));
     let moves: Vec<&str> = moves.split_whitespace().collect();
     e.new_game();
-    for k in (0..moves.len()).step_by(2) {
+    let first = moves.len().saturating_sub(2 * var("K_WARM", 9.0) as usize);
+    for k in (first..moves.len()).step_by(2) {
         e.set_position(fen, &moves[..k]).unwrap();
         e.go_sync(Limits { nodes: Some(nodes), silent: true, ..Limits::default() });
     }
@@ -205,11 +206,21 @@ pub fn tree(args: &[String]) {
             if k == 0 {
                 let r = e.go_sync(Limits { nodes: Some(nodes), silent: true, ..Limits::default() });
                 goal = r.depth;
-                warm(&mut e, line, nodes);
+                println!("D {i} {k} {goal} {} {} {} {}", r.depth, done(), r.best.to_uci(), r.score);
+                continue;
             }
-            let r = e.go_sync(Limits { nodes: Some(nodes * 8), depth: Some(goal), silent: true, ..Limits::default() });
-            println!("D {i} {k} {goal} {} {} {} {}", r.depth, r.nodes, r.best.to_uci(), r.score);
+            let r = e.go_sync(Limits { nodes: Some(nodes * 4), depth: Some(goal), silent: true, ..Limits::default() });
+            println!("D {i} {k} {goal} {} {} {} {}", r.depth, done(), r.best.to_uci(), r.score);
         }
     }
     let _ = (text, nodes);
+}
+
+static DONE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// An iteration has ended after so many nodes.
+pub fn finished(nodes: u64) {
+    DONE.store(nodes, std::sync::atomic::Ordering::Relaxed);
+}
+fn done() -> u64 {
+    DONE.load(std::sync::atomic::Ordering::Relaxed)
 }

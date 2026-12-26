@@ -44,13 +44,15 @@ const VERSION: u32 = 3;
 const HEADER: usize = 64;
 /// Header word 13 of a file with the threat inputs of docs/threats-v2.md.
 const THREAT_SET: u32 = 2;
+/// Bit 12 of header word 13: two sets of piece rows (`MANY`).
+const PHASE_WORD: u32 = (cfg!(phase) as u32) << 12;
 /// Bit 8 of header word 13: pawn-pair rows follow the threat rows. Bits
 /// 9-11: their rank distance (1-5; 0 means 5, any two ranks of 2-7).
 #[cfg_attr(not(pawn_pairs), allow(dead_code))]
 const PAWN_PAIRS: u32 = 1 << 8;
 /// Header word 13 with this build's pawn pairs.
 #[cfg(all(pawn_pairs, test))]
-const PAIR_WORD: u32 = THREAT_SET | PAWN_PAIRS | if PAIR_RANKS == 5 { 0 } else { (PAIR_RANKS as u32) << 9 };
+const PAIR_WORD: u32 = THREAT_SET | PAWN_PAIRS | if PAIR_RANKS == 5 { 0 } else { (PAIR_RANKS as u32) << 9 } | PHASE_WORD;
 
 /// One input weight: 16 bits in format 2, 8 in format 3.
 #[cfg(not(sparse_net))]
@@ -187,9 +189,9 @@ fn parse(bytes: &[u8]) -> Result<Box<Network>, String> {
     let body = &bytes[HEADER..];
     // Header word 13: the threat inputs whose rows follow the rest (format 3),
     // in bit 8 whether pawn-pair rows follow those, in bits 9-11 their rank
-    // distance.
+    // distance, in bit 12 whether there are two sets of piece rows.
     let (threat_set, pairs, ranks) = (word(13) & 0xFF, word(13) & PAWN_PAIRS != 0, word(13) >> 9 & 7);
-    if word(13) >> 12 != 0 || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
+    if word(13) >> 12 << 12 != PHASE_WORD || (pairs && threat_set != THREAT_SET) || ranks > 5 || (!pairs && ranks != 0) {
         return Err(format!(
             "network header word 13 is {:#x} (this source reads 0, {THREAT_SET} and {:#x} with a rank distance 0-5 in bits 9-11)",
             word(13),
@@ -480,7 +482,7 @@ pub fn unload() {
 }
 
 /// Orientation of one view: vertical flip for Black, horizontal mirror when
-/// the king is on files e-h, and the king's bucket.
+/// the king is on files e-h, and the king's bucket (in its set of piece rows).
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct View {
     flip: usize,
@@ -495,12 +497,30 @@ impl View {
     }
 }
 
+/// With two sets of piece rows (`cfg(phase)`), the many-men set, whose input
+/// buckets follow the others', is for this many men and more: the border of
+/// two output buckets.
+#[cfg(phase)]
+pub(crate) const MANY: u32 = 22;
+
+/// First input bucket of the set of piece rows for a board with `men`.
 #[inline(always)]
-fn view(persp: usize, ksq: usize) -> View {
+fn set_of(men: u32) -> usize {
+    #[cfg(phase)]
+    return if men >= MANY { INPUT_BUCKETS / 2 } else { 0 };
+    #[cfg(not(phase))]
+    {
+        let _ = men;
+        0
+    }
+}
+
+#[inline(always)]
+fn view(persp: usize, ksq: usize, set: usize) -> View {
     let k = ksq ^ (persp * 56);
     let mirror = if k & 7 >= 4 { 7 } else { 0 };
     let k = k ^ mirror;
-    View { flip: (persp * 56) ^ mirror, bucket: KING_BUCKETS[(k >> 3) * 4 + (k & 7)] as usize }
+    View { flip: (persp * 56) ^ mirror, bucket: KING_BUCKETS[(k >> 3) * 4 + (k & 7)] as usize + set }
 }
 
 /// Feature offset of each piece code as seen by each side: own pieces
@@ -623,7 +643,7 @@ fn add2_sub2(
 /// `pos` and copy it out.
 #[cfg(not(threats))]
 fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
-    let v = view(persp, pos.king_sq(persp));
+    let v = view(persp, pos.king_sq(persp), set_of(pos.occ().count_ones()));
     let c = &mut cache[v.slot(persp)];
     // A board has at most 32 pieces, so at most 32 are added and 32 removed.
     let (mut added, mut removed) = ([0usize; 32], [0usize; 32]);
@@ -961,7 +981,7 @@ impl Accumulators {
             e.n_add = 2;
         }
         if type_of(piece) == KING {
-            e.refresh[us] = view(us, from) != view(us, to);
+            e.refresh[us] = view(us, from, 0) != view(us, to, 0);
         }
         #[cfg(threats)]
         self.push_threats(ply, prev, mv);
@@ -1053,7 +1073,7 @@ impl Accumulators {
                 }
             };
             if incremental {
-                let v = view(persp, pos.king_sq(persp));
+                let v = view(persp, pos.king_sq(persp), set_of(pos.occ().count_ones()));
                 for i in j + 1..ply {
                     self.update(net, i, persp, v);
                 }
@@ -1096,7 +1116,7 @@ impl Accumulators {
                 }
             };
             if incremental {
-                let v = view(persp, pos.king_sq(persp));
+                let v = view(persp, pos.king_sq(persp), set_of(pos.occ().count_ones()));
                 for i in j + 1..ply {
                     self.update(net, i, persp, v);
                 }

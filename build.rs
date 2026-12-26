@@ -43,6 +43,7 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(avx512)");
     println!("cargo::rustc-check-cfg=cfg(pawn_pairs)");
     println!("cargo::rustc-check-cfg=cfg(passenger)");
+    println!("cargo::rustc-check-cfg=cfg(phase)");
     host_without_threads();
     host_without_system();
 
@@ -90,11 +91,16 @@ fn main() {
         pair_ranks = word(13) >> 9 & 7;
         assert!(threat_set == 0 || (version == 3 && threat_set == 2), "{} has threat input set {threat_set}, this source reads set 2 in format 3", path.display());
         assert!(
-            word(13) >> 12 == 0 && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
+            word(13) >> 13 == 0 && (!pawn_pairs || threat_set == 2) && pair_ranks <= 5 && (pawn_pairs || pair_ranks == 0),
             "{} has header word 13 = {:#x}, this source reads 0, 2 and 0x102 with a rank distance 0-5 in bits 9-11",
             path.display(),
             word(13)
         );
+        // Bit 12: two sets of piece rows, the second for 22 men and more.
+        if word(13) >> 12 & 1 == 1 {
+            assert!(threat_set == 2 && word(2) == 16, "a network with two sets of piece rows has threat rows and 16 input buckets");
+            println!("cargo::rustc-cfg=phase");
+        }
         threat_hidden = word(14);
         assert!(threat_hidden == 0 || threat_set != 0, "{} has a threat row width but no threat rows", path.display());
         let (hidden, inputs, outputs, king) = shape;

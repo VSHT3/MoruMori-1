@@ -47,6 +47,8 @@ pub(super) struct Ply {
     pawns: Skeletons,
     /// Both kings' squares after the move.
     ksq: [u8; 2],
+    /// First input bucket of the set of piece rows after the move.
+    set: u8,
     /// A king move changed this side's bucket but not its mirror.
     rebucket: [bool; 2],
     /// For such a move, the board before and after it.
@@ -60,6 +62,7 @@ impl Ply {
             #[cfg(pawn_pairs)]
             pawns: Skeletons::new(),
             ksq: [0; 2],
+            set: 0,
             rebucket: [false; 2],
             boards: [[NO_PIECE; 64]; 2],
         }
@@ -72,6 +75,7 @@ impl Ply {
             self.pawns = Skeletons::new();
         }
         self.ksq = [pos.king_sq(WHITE) as u8, pos.king_sq(BLACK) as u8];
+        self.set = set_of(pos.occ().count_ones()) as u8;
         self.rebucket = [false; 2];
     }
 }
@@ -367,7 +371,7 @@ fn sync(net: &Network, c: &mut Cached, board: &[u8; 64], persp: usize, v: View) 
 
 /// Rebuild one view of `pos`: the cached piece part plus every threat.
 pub(super) fn refresh(net: &Network, cache: &mut [Cached], out: &mut [i16; HIDDEN], pos: &Position, persp: usize) {
-    let v = view(persp, pos.king_sq(persp));
+    let v = view(persp, pos.king_sq(persp), set_of(pos.occ().count_ones()));
     let c = &mut cache[v.slot(persp)];
     sync(net, c, &pos.board, persp, v);
     let mut active = [0u32; MAX_ACTIVE];
@@ -440,6 +444,19 @@ fn pair_row(net: &Network, f: usize) -> *const i8 {
     unsafe { net.pair_weights.get_unchecked(f).as_ptr() }
 }
 
+/// The board before a move and after it.
+#[cold]
+fn boards(prev: &Position, add: &[(u8, u8)], sub: &[(u8, u8)]) -> [[u8; 64]; 2] {
+    let mut after = prev.board;
+    for &(_, sq) in sub {
+        after[sq as usize] = NO_PIECE;
+    }
+    for &(piece, sq) in add {
+        after[sq as usize] = piece;
+    }
+    [prev.board, after]
+}
+
 impl Accumulators {
     #[inline(always)]
     pub(super) fn push_threats(&mut self, ply: usize, prev: &Position, mv: Move) {
@@ -462,26 +479,30 @@ impl Accumulators {
         if type_of(prev.board[from] as usize) == KING {
             let to = mv.to();
             e.th.ksq[us] = to as u8;
-            let (a, b) = (view(us, from), view(us, to));
+            let (a, b) = (view(us, from, 0), view(us, to, 0));
             // Only a mirror change makes the threat part unusable.
             e.refresh[us] = a.flip != b.flip;
             if a != b && a.flip == b.flip {
                 e.th.rebucket[us] = true;
-                let mut after = prev.board;
-                for &(_, sq) in &e.sub[..e.n_sub as usize] {
-                    after[sq as usize] = NO_PIECE;
-                }
-                for &(piece, sq) in &e.add[..e.n_add as usize] {
-                    after[sq as usize] = piece;
-                }
-                e.th.boards = [prev.board, after];
+                e.th.boards = boards(prev, &e.add[..e.n_add as usize], &e.sub[..e.n_sub as usize]);
+            }
+        }
+        #[cfg(phase)]
+        {
+            let men = prev.occ().count_ones();
+            e.th.set = set_of(men + e.n_add as u32 - e.n_sub as u32) as u8;
+            // The capture that leaves the last board of the many-men set: both
+            // views change their piece rows and keep their threat part.
+            if men == MANY && e.n_sub > e.n_add {
+                e.th.rebucket = [true; 2];
+                e.th.boards = boards(prev, &e.add[..e.n_add as usize], &e.sub[..e.n_sub as usize]);
             }
         }
     }
 
     #[inline(always)]
     pub(super) fn push_null_threats(&mut self, ply: usize) {
-        let ksq = self.stack[ply - 1].th.ksq;
+        let (ksq, set) = (self.stack[ply - 1].th.ksq, self.stack[ply - 1].th.set);
         let e = &mut self.stack[ply];
         e.th.deltas.n = 0;
         #[cfg(pawn_pairs)]
@@ -489,6 +510,7 @@ impl Accumulators {
             e.th.pawns = Skeletons::new();
         }
         e.th.ksq = ksq;
+        e.th.set = set;
         e.th.rebucket = [false; 2];
     }
 
@@ -501,7 +523,7 @@ impl Accumulators {
         let Accumulators { stack, cache, .. } = self;
         let (before, after) = stack.split_at_mut(ply);
         let (before, e) = (&before[ply - 1], &mut after[0]);
-        let views = persps.map(|p| view(p, e.th.ksq[p] as usize));
+        let views = persps.map(|p| view(p, e.th.ksq[p] as usize, e.th.set as usize));
         // Lists of rows to add and to take away, and their lengths, which
         // stay in registers.
         const { assert!(N <= 2) };
@@ -558,7 +580,7 @@ impl Accumulators {
             e.computed[persp] = true;
             let out = &mut e.vals[persp];
             if e.th.rebucket[persp] {
-                let was = view(persp, before.th.ksq[persp] as usize);
+                let was = view(persp, before.th.ksq[persp] as usize, before.th.set as usize);
                 count!(THREAT_ROWS, na[k] + ns[k]);
                 rebucket(net, cache, out, &before.vals[persp], &e.th.boards, persp, (was, v), (&mut adds[k], na[k]), (&mut subs[k], ns[k]));
                 if let Some((l1, stm)) = &mut fuse {
@@ -692,7 +714,7 @@ mod tests {
     /// bucket and every threat row (into the first THREAT_HIDDEN values),
     /// with no cache or bookkeeping.
     fn scratch(net: &Network, pos: &Position, persp: usize) -> Vec<i16> {
-        let v = view(persp, pos.king_sq(persp));
+        let v = view(persp, pos.king_sq(persp), set_of(pos.occ().count_ones()));
         let mut acc = net.ft_bias.to_vec();
         let mut occ = pos.occ();
         while occ != 0 {
@@ -768,7 +790,7 @@ mod tests {
                         legal.get(rng.next() as usize % legal.len)
                     };
                     if pos.piece_on(mv.from()) % 6 == KING {
-                        let (a, b) = (view(pos.stm, mv.from()), view(pos.stm, mv.to()));
+                        let (a, b) = (view(pos.stm, mv.from(), 0), view(pos.stm, mv.to(), 0));
                         mirrors += (a.flip != b.flip) as usize;
                         buckets += (a != b && a.flip == b.flip) as usize;
                     }

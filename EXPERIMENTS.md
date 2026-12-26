@@ -1224,11 +1224,12 @@ marked *uncertain*.
 
   | Opponents | Games | 0.3.2 | 0.3.1 | Difference | Run |
   |---|---|---|---|---|---|
-  | Five near the top | 1,080 | TODO(men-top) | 3737 +/- 11 | TODO(men-top) | TODO(men-top) |
-  | Eight near our own rating | 960 | TODO(men-peers) | 3742 +/- 12 | TODO(men-peers) | TODO(men-peers) |
-  | Four rated below us | 704 | TODO(men-a) | 3774 +/- 17 | TODO(men-a) | TODO(men-a) |
+  | Five near the top | 1,080 | 3752 +/- 11 | 3737 +/- 11 | +14.8 +/- 10.2 | 51904577769, fork |
+  | Eight near our own rating | 960 | 3751 +/- 12 | 3742 +/- 12 | +8.7 +/- 10.6 | 51904589125, fork |
+  | Four rated below us | 704 | 3799 +/- 18 | 3774 +/- 17 | +25.0 +/- 18.8 | 51904600222, fork |
 
-  TODO(men-ratings)
+  Every game counted the same: 3764 +/- 8, and +15.3 +/- 7.7 over 0.3.1 with an opening over all
+  opponents as one observation: a gain against other engines too, beyond the margin.
 - Verdict: adopted; it is version 0.3.2.
 - Code: `ef1d5d6`.
 

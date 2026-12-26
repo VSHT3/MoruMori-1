@@ -61,7 +61,10 @@ only in emulators and virtual machines, on some very old computers.
 network and a mend came last. Without them, so still with the one network of 0.3.1,
 this version read 7.3 +/- 6.5 Elo above 0.3.1.
 
-**Against 16 other engines, with both networks:** TODO(men-ratings)
+Against 16 other engines the finished version reads about 3751 to 3799 on the scale of
+the CCRL Blitz list, depending on who they are. That is +15 +/- 8 compared with 0.3.1
+against the same engines: a gain against other engines too, beyond the margin. The
+tables are below.
 
 - **Two networks, chosen by the number of men** (idea, networks and engine: Alexander's
   side). A network has room for only so much, and the opening, the middle of the game
@@ -255,37 +258,54 @@ this version read 7.3 +/- 6.5 Elo above 0.3.1.
   2,744 games, no time losses on either side). The same three sets as for 0.3.1, because
   the answer depends on the opponents, and the same openings:
 
-  | Five near the top (run TODO(men-top)) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  | Five near the top (run 51904577769, fork) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
   |---|---|---|---|---|
-  | TODO(men-top) | | | | |
+  | PlentyChess 8.0.0 (3773, 3617) | 28, 38, 150 | 47.7% | 3757 | 3601 |
+  | Reckless 0.9.0 (3769, 3621) | 24, 48, 144 | 44.4% | 3730 | 3582 |
+  | Viridithas 20.0.0 (3751, 3610) | 31, 31, 154 | 50.0% | 3751 | 3610 |
+  | Obsidian 16.0 (3749, 3605) | 36, 35, 145 | 50.2% | 3751 | 3607 |
+  | Stormphrax 8.0.0 (3747, 3607) | 37, 21, 158 | 53.7% | 3773 | 3633 |
 
-  **TODO(men-top) on the scale of the CCRL Blitz list and TODO(men-top) on that
-  of the 40/15 list** (TODO(men-top) games; a local estimate, not a list rating).
+  **3752 +/- 11 on the scale of the CCRL Blitz list and 3607 +/- 11 on that
+  of the 40/15 list** (1,080 games; a local estimate, not a list rating).
 
-  | Eight near our own rating (run TODO(men-peers)) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  | Eight near our own rating (run 51904589125, fork) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
   |---|---|---|---|---|
-  | TODO(men-peers) | | | | |
+  | Quanticade Phoenix 4.0 (3761, 3605) | 17, 17, 86 | 50.0% | 3761 | 3605 |
+  | pawnocchio 2.0 (3759, not listed) | 13, 23, 84 | 45.8% | 3730 | |
+  | Hobbes 4.0 (3759, 3610) | 13, 22, 85 | 46.2% | 3733 | 3584 |
+  | Stormphrax 8.0.0 (3747, 3607) | 17, 20, 83 | 48.8% | 3738 | 3598 |
+  | Igel 3.9.0 (3744, 3602) | 25, 14, 81 | 54.6% | 3776 | 3634 |
+  | Incipit 0.6.0 (3743, not listed) | 22, 17, 81 | 52.1% | 3757 | |
+  | Berserk 14 (3742, 3600) | 20, 20, 80 | 50.0% | 3742 | 3600 |
+  | Halogen 16.0.0 (3723, 3592) | 27, 12, 81 | 56.2% | 3767 | 3636 |
 
-  About TODO(men-peers) on the Blitz scale (TODO(men-peers) games) and TODO(men-peers) on the
-  40/15 scale (the TODO(men-peers) games against the six that are on that list).
+  About 3751 +/- 12 on the Blitz scale (960 games) and 3609 +/- 14 on the
+  40/15 scale (the 720 games against the six that are on that list).
 
-  | Four rated below us (run TODO(men-a)) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
+  | Four rated below us (run 51904600222, fork) | Wins, losses, draws | Score | Blitz scale | 40/15 scale |
   |---|---|---|---|---|
-  | TODO(men-a) | | | | |
+  | RubiChess 20240817 (3693, 3567) | 56, 15, 105 | 61.6% | 3775 | 3649 |
+  | Stockfish 12 (3657, 3542) | 83, 6, 87 | 71.9% | 3820 | 3705 |
+  | Seer 2.8.0 (3641, 3542) | 84, 7, 85 | 71.9% | 3804 | 3705 |
+  | Koivisto 9.0 (3632, 3522) | 91, 13, 72 | 72.2% | 3797 | 3687 |
 
-  About TODO(men-a) on the Blitz scale and TODO(men-a) on the 40/15 scale (TODO(men-a) games).
+  About 3799 +/- 18 on the Blitz scale and 3686 +/- 18 on the 40/15 scale (704 games).
   The margins count the games only, not the uncertainty of the opponents' own ratings.
 
   Beside the round before it (the next point) and that of 0.3.1, on the Blitz scale:
 
   | Opponents | 0.3.1 | 0.3.2 before the mend, one network | 0.3.2, both networks |
   |---|---|---|---|
-  | Five near the top | 3737 +/- 11 | 3733 +/- 12 | TODO(men-top) |
-  | Eight near our own rating | 3742 +/- 12 | 3754 +/- 12 | TODO(men-peers) |
-  | Four rated below us | 3774 +/- 17 | 3785 +/- 17 | TODO(men-a) |
-  | All, each game counted the same | 3748 +/- 8 | 3754 +/- 8 | TODO(men-ratings) |
+  | Five near the top | 3737 +/- 11 | 3733 +/- 12 | **3752 +/- 11** |
+  | Eight near our own rating | 3742 +/- 12 | 3754 +/- 12 | **3751 +/- 12** |
+  | Four rated below us | 3774 +/- 17 | 3785 +/- 17 | **3799 +/- 18** |
+  | All, each game counted the same | 3748 +/- 8 | 3754 +/- 8 | **3764 +/- 8** |
 
-  **Compared with 0.3.1:** TODO(men-ratings)
+  **Compared with 0.3.1,** which met the same engines on the same openings, counted by
+  opening: +15 +/- 10 against the five strongest, +9 +/- 11 against the eight and
+  +25 +/- 19 against the four. With each of the 2,744 games counted the same that makes
+  **+15 +/- 8**: a gain against other engines too, beyond the margin.
 - **The first round against the same engines, with one network** (`ac69f7b`, so before
   the mend; everything else as above, 2,744 games, no time losses on either side). Its
   first set had other openings than 0.3.1 had, the other two the same:

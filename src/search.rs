@@ -3077,8 +3077,20 @@ impl Worker {
         let mut expected = [0f64; TRAVEL];
         // The first move of the last line printed.
         let mut printed = Move::NONE;
+        // The depth before this one was left out.
+        let mut skipped = false;
 
         for depth in 1..=max_depth {
+            // From depth 8 on, with a best move that has stood for two iterations,
+            // the next depth is left out: never two in a row, and never the last.
+            skipped = !skipped && self.settled >= 2 && (8..max_depth).contains(&depth);
+            if skipped {
+                // What looks back over the last depths finds the score before
+                // here, and not one of many depths ago.
+                expected[depth as usize % TRAVEL] = expected[(depth as usize - 1) % TRAVEL];
+                recent[depth as usize & 15] = recent[(depth as usize - 1) & 15];
+                continue;
+            }
             self.root_depth = depth;
             self.draw = -(result.score * draw_share() / 128).clamp(-draw_most(), draw_most());
             let score = self.aspire(pos, depth, result.score, result.best);
@@ -3440,6 +3452,23 @@ mod thread_tests {
         // No machine has room for a stack of half its address space.
         let result = go_with(&mut workers, &Position::startpos(), &limits, isize::MAX as usize & !0xFFFF, |_| ());
         assert!(result.depth == 4 && !result.best.is_none());
+    }
+
+    /// Depths may be left out on the way, the one asked for never: also with
+    /// several lines, with a mate and with a draw on the board.
+    #[test]
+    fn the_depth_asked_for_is_searched() {
+        crate::tests::init();
+        let mut workers = workers(&Shared::new(1, 1));
+        for fen in ["r1bqk2r/pp2bppp/2n1pn2/3p4/2PP4/2N2N2/PP2BPPP/R1BQ1RK1 b kq - 0 8", "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", "8/8/4k3/8/8/4K3/4B3/8 w - - 0 1"] {
+            let pos = Position::from_fen(fen).unwrap();
+            for (depth, multi_pv) in [(8, 1), (9, 1), (10, 3), (11, 1), (12, 1)] {
+                let limits = Limits { depth: Some(depth), multi_pv, silent: true, ..Limits::default() };
+                workers[0].sh.stop.store(false, Relaxed);
+                let result = go(&mut workers, &pos, &limits, |_| ());
+                assert!(result.depth == depth && !result.best.is_none(), "{fen} {depth}");
+            }
+        }
     }
 
     /// Places that this machine may not have, and more threads than it has
